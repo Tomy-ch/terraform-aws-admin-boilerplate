@@ -89,11 +89,17 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if len(hits) == 0 {
 			continue
 		}
-		if i := slices.IndexFunc(allows, func(l leftover) bool { return checksdecl.MatchGlob(l.glob, f) }); i >= 0 {
-			used[i] = true
-			continue
+		// 同じファイルを許す許しは、domain ごとに1つずつ在りうる（どの domain を取り除く木でも当たるように）。当たったものを
+		// すべて使ったとする。
+		allowed := false
+		for i, l := range allows {
+			if checksdecl.MatchGlob(l.glob, f) {
+				used[i], allowed = true, true
+			}
 		}
-		found = append(found, f+"（"+strings.Join(hits, "・")+"）")
+		if !allowed {
+			found = append(found, f+"（"+strings.Join(hits, "・")+"）")
+		}
 	}
 	if scanned == 0 {
 		return xerrors.Wrap(errNoLeftoverTargets, "照らすファイル")

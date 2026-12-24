@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -181,6 +181,7 @@ jobs:
           body-file: semgrep-summary.md
           details-summary: '📄 Summary'
 
+      # github-code-security:begin
       - name: Upload Semgrep SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/semgrep/out/results.sarif') != ''
         continue-on-error: true
@@ -188,6 +189,7 @@ jobs:
         with:
           sarif_file: tmp/semgrep/out/results.sarif
           category: semgrep
+      # github-code-security:end
 
       # The verdict is make's exit code, judged by scripts/iac-scan. The count only reports.
       - name: Fail if the gate failed

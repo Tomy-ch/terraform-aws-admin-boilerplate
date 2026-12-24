@@ -20,7 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/removedtree" // sample:line
+	"terraform-aws-boilerplate/scripts/lib/removedtree" // remover:line
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -101,12 +101,12 @@ func Targets() []Target {
 		{File: "pr-gate.yaml", Gated: true, Collector: "gate", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks, nil }},
 		{File: "line-verify.yaml", Collector: "line-gate", Needs: []string{SettleJob}, checks: treeChecks},
 		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
-		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // sample:line
+		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // remover:line
 	}
 }
 
-// hasRemovedCheck は、宣言が取り除いた後の木の検査を持つかを返します。 // sample:line
-func hasRemovedCheck(d checksdecl.Decl) bool { return slices.Contains(d.Names(), removedtree.Check) } // sample:line
+// hasRemovedCheck は、宣言が取り除いた後の木の検査を持つかを返します。 // remover:line
+func hasRemovedCheck(d checksdecl.Decl) bool { return slices.Contains(d.Names(), removedtree.Check) } // remover:line
 
 // treeChecks は、[checksdecl.Decl.TreeChecks] の名前の検査を宣言の順に返します。
 func treeChecks(d checksdecl.Decl) ([]checksdecl.Check, error) {

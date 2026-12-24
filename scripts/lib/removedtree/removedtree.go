@@ -1,4 +1,4 @@
-// Package removedtree は、サンプルを取り除いた後の木で走らせる線の検証の検査を決める。呼び手の workflow
+// Package removedtree は、取り除く区分をすべて取り除いた後の木で走らせる線の検証の検査を決める。呼び手の workflow
 // （[Workflow]）の job と、それを照らす検査と生成器は、ここを通す。
 //
 // 走らせる検査は、線の検証の検査（[checksdecl.Decl.TreeCheckDecls]）から [Excluded] を引いたもの。除外は

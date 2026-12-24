@@ -1,13 +1,13 @@
 name: OpenSSF Scorecard
 
+# github-code-security:replace-begin
 # 供給網の衛生の週次報告。何も止めない。結果は code scanning へ送るだけで、外部へ公開しない（ADR-0501 決定6）。
+# github-code-security:replace-with
+# = # 供給網の衛生の週次報告。何も止めない。結果は artifact に置くだけで、外部へ公開しない（ADR-0501 決定6）。
+# github-code-security:replace-end
 #
 # Scorecard の push / schedule は既定ブランチだけを評価する。既定ブランチは線のどれかである
 # 前提で、push は線（branches.json の lines）に限り、job の if: で既定ブランチに絞る。
-#
-# private なリポジトリで GitHub Advanced Security が無い場合、SARIF を code scanning へ送れない。
-# その派生リポジトリはこの workflow と、.github/egress.toml の `scorecard.yaml:scorecard` を
-# 同じ変更で削除する（片方だけだと make egress-check が落ちる）。
 
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
 
     steps:
       - name: Harden the runner
@@ -174,11 +174,13 @@ jobs:
           path: scorecard.sarif
           if-no-files-found: ignore
 
+      # github-code-security:begin
       - name: Upload Scorecard SARIF to code scanning
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: scorecard.sarif
           category: scorecard
+      # github-code-security:end
 
   # See README.md の「通知の起動条件」.
   notify-failure:

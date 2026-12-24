@@ -1,0 +1,417 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"sort"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// classDomains は、区分を持つテスト用の manifest。sample は自分のパスとサンプルの印を、paid と vendor は licensed の
+// domain で、それぞれ自分の名前空間の印を、tool は取り除く道具を持つ。
+var classDomains = []domain{
+	{name: "sample", paths: []string{"sample.txt"}},
+	{name: "paid", class: classLicensed, paths: []string{"paid.yaml"}},
+	{name: "vendor", class: classLicensed, paths: []string{"vendor.yaml"}},
+	{name: "tool", class: classRemover, paths: []string{"tool"}},
+}
+
+func classTree(t *testing.T) (string, func(string) ([]string, error)) {
+	t.Helper()
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		pinFile:        fixtureLock,
+		"sample.txt":   "s\n",
+		"paid.yaml":    "p\n",
+		"vendor.yaml":  "v\n",
+		"tool/main.go": "// sample:bogus は道具のテストの例なので解釈しない\n",
+		"README.md": "a\n<!-- sample:line -->\n<!-- paid:begin -->\npaid の説明\n<!-- paid:end -->\n" +
+			"vendor の説明 <!-- vendor:line -->\n<!-- remover:begin -->\n取り除き方\n<!-- remover:end -->\nb\n",
+	})
+	return root, listTree(root)
+}
+
+// listTree は、root の下のファイルを、作業ツリーに在るものだけ字の順に返す一覧の関数を返します。
+func listTree(root string) func(string) ([]string, error) {
+	return func(string) ([]string, error) {
+		var out []string
+		err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, err := filepath.Rel(root, p)
+			out = append(out, filepath.ToSlash(rel))
+			return err
+		})
+		sort.Strings(out)
+		return out, err
+	}
+}
+
+func names(ds []domain) []string {
+	out := make([]string, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, d.name)
+	}
+	return out
+}
+
+func Test_parseApplyArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引数が無ければ区分も domain も選ばない", func(t *testing.T) {
+			t.Parallel()
+			a, err := parseApplyArgs(nil, classDomains)
+			require.NoError(t, err)
+			assert.Equal(t, applyArgs{}, a)
+		})
+
+		t.Run("区分と licensed の domain と --dry-run を読む", func(t *testing.T) {
+			t.Parallel()
+			a, err := parseApplyArgs([]string{"--class=licensed", "--only=paid, vendor,", "--dry-run"}, classDomains)
+			require.NoError(t, err)
+			assert.Equal(t, applyArgs{class: classLicensed, only: []string{"paid", "vendor"}, dryRun: true}, a)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない区分は errUnknownClass にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseApplyArgs([]string{"--class=remover"}, classDomains)
+			require.ErrorIs(t, err, errUnknownClass)
+		})
+
+		t.Run("licensed でない domain の --only は errUnknownOnly にする", func(t *testing.T) {
+			t.Parallel()
+			for _, n := range []string{"sample", "tool", "nothing"} {
+				_, err := parseApplyArgs([]string{"--only=" + n}, classDomains)
+				require.ErrorIs(t, err, errUnknownOnly, n)
+			}
+		})
+
+		t.Run("--class=sample と --only は併せられない", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseApplyArgs([]string{"--class=sample", "--only=paid"}, classDomains)
+			require.ErrorIs(t, err, errUnknownOnly)
+		})
+
+		t.Run("知らない引数は errUsage にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseApplyArgs([]string{"--force"}, classDomains)
+			require.ErrorIs(t, err, errUsage)
+		})
+	})
+}
+
+func Test_domain_namespace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区分を書かない domain はサンプルの名前空間を使う", func(t *testing.T) {
+			t.Parallel()
+			d := domain{name: "x"}
+			assert.Equal(t, classSample, d.classOf())
+			assert.Equal(t, "sample", d.namespace())
+		})
+
+		t.Run("licensed は domain の名前、取り除く道具は remover の名前空間を使う", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "paid", classDomains[1].namespace())
+			assert.Equal(t, "remover", classDomains[3].namespace())
+			assert.Equal(t, []string{"sample", "paid", "vendor", "remover"}, namespaces(append(classDomains, domain{name: "y"})))
+		})
+	})
+}
+
+func Test_present(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パスか印の在る domain と取り除く道具を残っているものとして返す", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "vendor.yaml")))
+			files, err := list(root)
+			require.NoError(t, err)
+			got, err := present(root, classDomains, files)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"sample", "paid", "vendor", "tool"}, names(got), "vendor はパスが無くても印が残る")
+		})
+
+		t.Run("パスも印も無い domain は取り除き済みとして返さない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"README.md": "a\n<!-- paid:line -->\n"})
+			got, err := present(root, classDomains, []string{"README.md"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"paid", "tool"}, names(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない印は errBadMarker にする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"README.md": "<!-- paid:bogus -->\n"})
+			_, err := present(root, classDomains, []string{"README.md"})
+			require.ErrorIs(t, err, errBadMarker)
+		})
+
+		t.Run("読めないファイルは errRead にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := present(t.TempDir(), classDomains, []string{"missing.md"})
+			require.ErrorIs(t, err, errRead)
+		})
+	})
+}
+
+func Test_selection(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区分を選ばなければ全部と取り除く道具を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"sample", "paid", "vendor", "tool"}, names(selection(classDomains, applyArgs{})))
+		})
+
+		t.Run("一方の区分だけなら取り除く道具を残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"sample"}, names(selection(classDomains, applyArgs{class: classSample})))
+			assert.Equal(t, []string{"paid", "vendor"}, names(selection(classDomains, applyArgs{class: classLicensed})))
+		})
+
+		t.Run("--only は licensed の domain を絞る", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"vendor"}, names(selection(classDomains, applyArgs{class: classLicensed, only: []string{"vendor"}})))
+		})
+
+		t.Run("最後に残った区分を選べば取り除く道具も加える", func(t *testing.T) {
+			t.Parallel()
+			rest := []domain{classDomains[1], classDomains[3]}
+			assert.Equal(t, []string{"paid", "tool"}, names(selection(rest, applyArgs{class: classLicensed})))
+		})
+
+		t.Run("選んだ区分が取り除き済みなら空を返す", func(t *testing.T) {
+			t.Parallel()
+			rest := []domain{classDomains[1], classDomains[3]}
+			assert.Empty(t, selection(rest, applyArgs{class: classSample}))
+		})
+	})
+}
+
+func Test_scenarios(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("全部・区分ごと・licensed の domain ごとの木を、取り除く道具を除いた名前で照らす", func(t *testing.T) {
+			t.Parallel()
+			got := scenarios(classDomains)
+			labels := make([]string, 0, len(got))
+			for _, sc := range got {
+				labels = append(labels, sc.label)
+			}
+			assert.Equal(t, []string{"全部", "sample だけ", "licensed だけ", "paid だけ", "vendor だけ"}, labels)
+			assert.Equal(t, names(classDomains), names(got[0].terms))
+			assert.Equal(t, []string{"paid", "vendor"}, names(got[2].terms))
+			assert.Equal(t, []string{"paid", "vendor", "tool"}, names(got[2].removed))
+			assert.Equal(t, []string{"vendor", "tool"}, names(got[4].removed))
+		})
+
+		t.Run("一方の区分だけが残る木は全部の木だけを照らす", func(t *testing.T) {
+			t.Parallel()
+			got := scenarios([]domain{classDomains[0], classDomains[3]})
+			require.Len(t, got, 1)
+			assert.Equal(t, "全部", got[0].label)
+		})
+	})
+}
+
+func Test_stripAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ子の名前空間は、どちらを先に取り除いても同じ内容になる", func(t *testing.T) {
+			t.Parallel()
+			in := "a\n# sample:begin\nb\n# paid:begin\nc\n# paid:end\n# sample:end\nd\n# paid:line\n"
+			got1, n1, err := stripAll(in, []string{"sample", "paid"})
+			require.NoError(t, err)
+			got2, n2, err := stripAll(in, []string{"paid", "sample"})
+			require.NoError(t, err)
+			assert.Equal(t, "a\nd\n", got1)
+			assert.Equal(t, got1, got2)
+			assert.Equal(t, 3, n1, "外側を先に取り除くと、内側の印は区間と一緒に消えて数えない")
+			assert.Equal(t, 5, n2)
+		})
+
+		t.Run("選ばない名前空間の印は残す", func(t *testing.T) {
+			t.Parallel()
+			got, n, err := stripAll("a\n# paid:line\n# vendor:line\n", []string{"vendor"})
+			require.NoError(t, err)
+			assert.Equal(t, "a\n# paid:line\n", got)
+			assert.Equal(t, 1, n)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対応の取れない印はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := stripAll("# paid:begin\n", []string{"paid"})
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_run_classes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("licensed だけを取り除くと、サンプルと取り除く道具を残す", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"apply", "--class=licensed"}, root, classDomains, list, &out))
+			assert.NoFileExists(t, filepath.Join(root, "paid.yaml"))
+			assert.NoFileExists(t, filepath.Join(root, "vendor.yaml"))
+			assert.FileExists(t, filepath.Join(root, "sample.txt"))
+			assert.FileExists(t, filepath.Join(root, "tool/main.go"), "道具のテストの例の印は解釈しない")
+			b, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			assert.Equal(t, "a\n<!-- sample:line -->\n<!-- remover:begin -->\n取り除き方\n<!-- remover:end -->\nb\n", string(b))
+		})
+
+		t.Run("残った区分を取り除くと、取り除く道具も消える", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			require.NoError(t, run([]string{"apply", "--class=licensed"}, root, classDomains, list, &bytes.Buffer{}))
+			require.NoError(t, run([]string{"apply", "--class=sample"}, root, classDomains, list, &bytes.Buffer{}))
+			assert.NoFileExists(t, filepath.Join(root, "sample.txt"))
+			assert.NoDirExists(t, filepath.Join(root, "tool"))
+			b, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			assert.Equal(t, "a\nb\n", string(b))
+		})
+
+		t.Run("--only で選んだ domain だけを取り除く", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			require.NoError(t, run([]string{"apply", "--class=licensed", "--only=vendor"}, root, classDomains, list, &bytes.Buffer{}))
+			assert.FileExists(t, filepath.Join(root, "paid.yaml"))
+			assert.NoFileExists(t, filepath.Join(root, "vendor.yaml"))
+		})
+
+		t.Run("取り除き済みの区分を選べば、何も書かずに成功する", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			require.NoError(t, run([]string{"apply", "--class=licensed"}, root, classDomains, list, &bytes.Buffer{}))
+			before, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"apply", "--class=licensed"}, root, classDomains, list, &out))
+			assert.Contains(t, out.String(), "取り除くものはありません")
+			after, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(after))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("apply の引数の誤りは何も書かずに返す", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			err := run([]string{"apply", "--class=nothing"}, root, classDomains, list, &bytes.Buffer{})
+			require.ErrorIs(t, err, errUnknownClass)
+			assert.FileExists(t, filepath.Join(root, "paid.yaml"))
+		})
+
+		t.Run("ファイルの一覧を取れなければ apply は何も書かずに返す", func(t *testing.T) {
+			t.Parallel()
+			root, _ := classTree(t)
+			err := run([]string{"apply"}, root, classDomains, func(string) ([]string, error) { return nil, errListFixture }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errListFixture)
+			assert.FileExists(t, filepath.Join(root, "paid.yaml"))
+		})
+
+		t.Run("ファイルの一覧が0件なら errNoFiles にする", func(t *testing.T) {
+			t.Parallel()
+			err := run([]string{"apply"}, t.TempDir(), classDomains, func(string) ([]string, error) { return nil, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errNoFiles)
+		})
+	})
+}
+
+func Test_checkLeftovers_sharedAllow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じファイルを許す許しが2つの domain に在れば、どちらも使ったとする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"gen.md": "paid と vendor の行\n"})
+			ds := []domain{
+				{name: "paid", leftovers: []leftover{{"gen.md", "生成物"}}},
+				{name: "vendor", leftovers: []leftover{{"gen.md", "生成物"}}},
+			}
+			require.NoError(t, checkLeftovers(root, ds, []string{"gen.md"}, plan{writes: map[string]string{}}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("どのファイルにも当たらない許しは errStaleLeftover にする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"gen.md": "paid の行\n", "other.md": "x\n"})
+			ds := []domain{{name: "paid", leftovers: []leftover{{"gen.md", "生成物"}, {"none.md", "消えた"}}}}
+			err := checkLeftovers(root, ds, []string{"gen.md", "other.md"}, plan{writes: map[string]string{}})
+			require.ErrorIs(t, err, errStaleLeftover)
+		})
+	})
+}
+
+func Test_removerPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り除く道具が残るときだけ、そのパスを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"tool"}, removerPaths(classDomains, classDomains[:1]))
+			assert.Nil(t, removerPaths(classDomains, classDomains))
+		})
+	})
+}
+
+var _ = xerrors.New

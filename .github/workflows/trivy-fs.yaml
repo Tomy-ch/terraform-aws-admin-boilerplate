@@ -38,7 +38,7 @@ jobs:
     # （zizmor の excessive-permissions が広すぎると判定する）。
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
     outputs:
@@ -240,6 +240,7 @@ jobs:
         run: make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif
         shell: bash
 
+      # github-code-security:begin
       - name: Upload Trivy FS SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         continue-on-error: true
@@ -247,6 +248,7 @@ jobs:
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
+      # github-code-security:end
 
       # License inventory shares this job because it asks about the very same files, but its exit code,
       # PR comment and artifact are kept apart from the vulnerability verdict above.

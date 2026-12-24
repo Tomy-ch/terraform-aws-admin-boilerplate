@@ -85,6 +85,21 @@ func Test_gitLsFiles(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a.txt", "dir/b.txt"}, got)
 		})
+
+		t.Run("index に残っていても作業ツリーで消したファイルは返さない", func(t *testing.T) {
+			t.Parallel()
+			_, err := exec.LookPath("git")
+			require.NoError(t, err, "git が要ります")
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"a.txt": "a", "gone.txt": "g"})
+			for _, args := range [][]string{{"init", "-q"}, {"add", "a.txt", "gone.txt"}} {
+				require.NoError(t, exec.CommandContext(t.Context(), "git", append([]string{"-C", root}, args...)...).Run())
+			}
+			require.NoError(t, os.Remove(filepath.Join(root, "gone.txt")))
+			got, err := gitLsFiles(root)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a.txt"}, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -325,7 +340,7 @@ func Test_build(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeTree(t, root, map[string]string{"a.md": "<!-- sample:line -->\n", pinFile: fixtureLock})
-			p, err := build(root, nil, func(string) ([]string, error) { return []string{"a.md"}, nil })
+			p, err := build(root, []domain{{name: "x"}}, func(string) ([]string, error) { return []string{"a.md"}, nil })
 			require.NoError(t, err)
 			assert.Equal(t, 1, p.markerCount)
 		})

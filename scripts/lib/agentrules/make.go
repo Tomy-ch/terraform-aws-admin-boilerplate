@@ -837,7 +837,8 @@ var makeRules = []MakeRule{
 	{Target: "setup-organization-baseline-service-access", Claude: Ask},
 	{Target: "setup-organization-baseline-stack-instance-region-probe", Claude: Ask},
 	{Target: "setup-organization-baseline-stacksets-access", Claude: Ask},
-	{Target: "setup-remove-samples", Claude: Ask}, // sample:line
+	{Target: "setup-remove-licensed", Claude: Ask}, // remover:line
+	{Target: "setup-remove-samples", Claude: Ask},  // remover:line
 	{Target: "setup-repo", Claude: Ask},
 	{Target: "setup-ruleset-delete-undeclared", Claude: Ask},
 	{Target: "setup-security-tooling-alarm-notify", Claude: Ask},

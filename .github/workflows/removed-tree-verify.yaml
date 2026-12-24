@@ -1,6 +1,6 @@
 name: Removed Tree Verify
 
-# サンプルを取り除いた後の木で、線の検証の検査を走らせる。走らせる検査と除外の理由は scripts/lib/removedtree が、
+# 取り除く区分（サンプルと費用の掛かる道具）をすべて取り除いた後の木で、線の検証の検査を走らせる。走らせる検査と除外の理由は scripts/lib/removedtree が、
 # 取り除きの渡し方と呼び方の形は scripts/README.md の lib/removedtree/ の行が持つ。
 
 on:
@@ -130,9 +130,9 @@ jobs:
           tools: go node aqua:pnpm/pnpm
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Remove the samples
+      - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples RUNNER_MODE=host
+          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
           git add -A
 
       - name: Write the removal as a patch

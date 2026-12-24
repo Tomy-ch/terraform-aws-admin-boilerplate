@@ -11,12 +11,12 @@ on:
         description: 走らせる部分の JSON の配列（gate の changes の job の run）。空なら全部を走らせる
         type: string
         default: ''
-      # sample:begin
+      # remover:begin
       remove_samples:
         description: サンプルを取り除いた後の木で走らせるか（removed-tree-verify が true で渡す）
         type: boolean
         default: false
-      # sample:end
+      # remover:end
 
 permissions:
   contents: read
@@ -136,11 +136,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       # module の cache を持たない。download が上流から取り直すので、go.sum が上流の module と食い違えば tidy-check
       # の部分を待たずにここで落ちる。
@@ -185,11 +185,11 @@ jobs:
           exit 0
 
       - name: Comment Actions lint result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -222,11 +222,11 @@ jobs:
           exit 0
 
       - name: Comment Dockerfile lint result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -259,11 +259,11 @@ jobs:
           exit 0
 
       - name: Comment egress result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -296,11 +296,11 @@ jobs:
           exit 0
 
       - name: Comment pin-actions result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -333,11 +333,11 @@ jobs:
           exit 0
 
       - name: Comment pin-images result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -370,11 +370,11 @@ jobs:
           exit 0
 
       - name: Comment pin-runners result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -407,11 +407,11 @@ jobs:
           exit 0
 
       - name: Comment repo-settings result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -444,11 +444,11 @@ jobs:
           exit 0
 
       - name: Comment Markdown lint result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -530,11 +530,11 @@ jobs:
           exit 0
 
       - name: Comment typos result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -567,11 +567,11 @@ jobs:
           exit 0
 
       - name: Comment editorconfig-checker result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -605,11 +605,11 @@ jobs:
           exit 0
 
       - name: Comment tidy result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check'))
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check'))
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
