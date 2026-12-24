@@ -157,6 +157,18 @@ const (
 	refuseOffDefault        = "refuse-off-default"
 	eventWorkflowCall       = "workflow_call"
 	revertPlanJob           = "revert-plan"
+	// contentsRead は、permissions の contents の読み取りだけの行の値。
+	contentsRead = "contents: read"
+	// causeFormat は、読めないファイルのパスと原因を誤りへ添える文言。readFormat は、読み取りに失敗したパスを誤りへ添える文言。
+	causeFormat = "%s: %v"
+	readFormat  = "%s の読み取り"
+	// identitySuffix と workloadSuffix は、入口の `<env>-<root>` の root の部分。env/<env>/identity/ と env/<env>/ の root を表す。
+	identitySuffix = "-identity"
+	workloadSuffix = "-workload"
+	// jobChildIndent は、job の直下のキー（4桁の字下げ）より深い、そのキーの値の続きの行の字下げ。
+	jobChildIndent = "      "
+	// needsSuccessFormat は、job の if: が needs の先の job（引数）の成功を含まない違反の文言。
+	needsSuccessFormat = "job の if: に needs.%s.result == 'success' を含めてください"
 )
 
 var (
@@ -341,83 +353,17 @@ func run(dir, envFile, checksFile, rootsDir string, targetsOf func(string) ([]st
 	if envs.download, err = gomodules.ReadBeside(dir); err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(filepath.Clean(checksFile))
+	required, err := requiredWorkflows(checksFile)
 	if err != nil {
-		return xerrors.Wrapf(checksdecl.ErrDecl, "%s: %v", checksFile, err)
+		return err
 	}
-	decl, err := checksdecl.Parse(raw)
+	files, sources, err := readWorkflowSources(dir)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s", checksFile)
-	}
-	required := map[string]bool{}
-	for _, c := range decl.Checks {
-		if c.IsRequired() {
-			required[c.Workflow] = true
-		}
-	}
-	if len(required) == 0 {
-		return xerrors.Wrapf(checksdecl.ErrNoChecks, "%s: required の検査がありません", checksFile)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", dir)
-	}
-	defer func() { _ = root.Close() }()
-	entries, err := fs.ReadDir(root.FS(), ".")
-	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", dir)
-	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if !e.IsDir() {
-			names = append(names, e.Name())
-		}
-	}
-
-	var (
-		findings []lintreport.Finding
-		groups   []groupRecord
-	)
-	sources := map[string]string{}
-	files := workflow.SelectFiles(names, dir)
-	for _, p := range files {
-		raw, err := root.ReadFile(filepath.Base(p))
-		if err != nil {
-			return xerrors.Wrapf(err, "%s の読み取り", p)
-		}
-		sources[p] = string(raw)
+		return err
 	}
 	envs.delegations = callerDelegations(sources)
-	targets := 0
-	prGates := map[string]int{}
-	for _, p := range files {
-		raw := []byte(sources[p])
-		n, f := check(p, string(raw), envs)
-		targets += n
-		findings = append(findings, f...)
-		_, f = checkRevertWiring(p, string(raw))
-		findings = append(findings, f...)
-		_, f = checkDriftWiring(p, string(raw))
-		findings = append(findings, f...)
-		groups = append(groups, groupRecords(p, string(raw))...)
-		// 複数の検査を走らせる job では、job 単位の違反が検査ごとに同じ文で出るので、1件にする。
-		seen := map[lintreport.Finding]bool{}
-		for _, g := range prGateKinds {
-			n, f = checkRequiredGateJobs(p, string(raw), required, g)
-			prGates[g.noun] += n
-			for _, x := range f {
-				if !seen[x] {
-					seen[x] = true
-					findings = append(findings, x)
-				}
-			}
-		}
-	}
-	for _, w := range slices.Sorted(maps.Keys(required)) {
-		if !slices.ContainsFunc(slices.Collect(maps.Keys(sources)), func(p string) bool { return filepath.Base(p) == w }) {
-			findings = append(findings, lintreport.Finding{File: checksFile, Line: 1, Message: fmt.Sprintf("required の検査の workflow `%s` が %s にありません", w, dir)})
-		}
-	}
+	targets, findings, groups, prGates := checkWorkflows(files, sources, envs, required, prGateKinds)
+	findings = append(findings, missingRequired(checksFile, dir, required, sources)...)
 	findings = append(findings, checkCallees(dir, sources)...)
 	findings = append(findings, checkUnlockIsolation(groups)...)
 	findings = append(findings, checkHoldPairing(groups)...)
@@ -452,6 +398,110 @@ func run(dir, envFile, checksFile, rootsDir string, targetsOf func(string) ([]st
 	}
 	fmt.Fprintf(out, "✅ oidc-job-lint: OIDC で role を assume する job %d 件の environment・役割・起動条件と、root %d 件の CI の経路を確認しました\n", targets, roots)
 	return nil
+}
+
+// requiredWorkflows は、検査の宣言 checksFile の required: true の検査の workflow の名前の集合を返します。宣言を読めなければ
+// checksdecl.ErrDecl を、required: true の検査が無ければ checksdecl.ErrNoChecks を返す。
+func requiredWorkflows(checksFile string) (map[string]bool, error) {
+	raw, err := os.ReadFile(filepath.Clean(checksFile))
+	if err != nil {
+		return nil, xerrors.Wrapf(checksdecl.ErrDecl, causeFormat, checksFile, err)
+	}
+	decl, err := checksdecl.Parse(raw)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", checksFile)
+	}
+	required := map[string]bool{}
+	for _, c := range decl.Checks {
+		if c.IsRequired() {
+			required[c.Workflow] = true
+		}
+	}
+	if len(required) == 0 {
+		return nil, xerrors.Wrapf(checksdecl.ErrNoChecks, "%s: required の検査がありません", checksFile)
+	}
+	return required, nil
+}
+
+// readWorkflowSources は、dir の直下の workflow のパスの並び（workflow.SelectFiles）と、パスごとの中身を返します。
+func readWorkflowSources(dir string) ([]string, map[string]string, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, xerrors.Wrapf(err, readFormat, dir)
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return nil, nil, xerrors.Wrapf(err, readFormat, dir)
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			names = append(names, e.Name())
+		}
+	}
+	sources := map[string]string{}
+	files := workflow.SelectFiles(names, dir)
+	for _, p := range files {
+		raw, err := root.ReadFile(filepath.Base(p))
+		if err != nil {
+			return nil, nil, xerrors.Wrapf(err, readFormat, p)
+		}
+		sources[p] = string(raw)
+	}
+	return files, sources, nil
+}
+
+// checkWorkflows は、files の workflow ごとの検査を files の順に走らせ、対象の job の数、違反、concurrency の group の記録、
+// 必須検査の workflow で検査ごとにそれを走らせる job の数（検査の noun ごと）を返します。
+func checkWorkflows(files []string, sources map[string]string, envs environments, required map[string]bool, prGateKinds []gate) (int, []lintreport.Finding, []groupRecord, map[string]int) {
+	var findings []lintreport.Finding
+	groups := make([]groupRecord, 0, len(files))
+	targets := 0
+	prGates := map[string]int{}
+	for _, p := range files {
+		source := sources[p]
+		n, f := check(p, source, envs)
+		targets += n
+		findings = append(findings, f...)
+		_, f = checkRevertWiring(p, source)
+		findings = append(findings, f...)
+		_, f = checkDriftWiring(p, source)
+		findings = append(findings, f...)
+		groups = append(groups, groupRecords(p, source)...)
+		findings = append(findings, requiredGateFindings(p, source, required, prGateKinds, prGates)...)
+	}
+	return targets, findings, groups, prGates
+}
+
+// requiredGateFindings は、workflow file の、prGateKinds の検査ごとの [checkRequiredGateJobs] の違反を、同じ違反を1件に
+// まとめて返し、検査を走らせる job の数を prGates の検査の noun へ足します。複数の検査を走らせる job では、job 単位の
+// 違反が検査ごとに同じ文で出る。
+func requiredGateFindings(file, source string, required map[string]bool, prGateKinds []gate, prGates map[string]int) []lintreport.Finding {
+	var findings []lintreport.Finding
+	seen := map[lintreport.Finding]bool{}
+	for _, g := range prGateKinds {
+		n, f := checkRequiredGateJobs(file, source, required, g)
+		prGates[g.noun] += n
+		for _, x := range f {
+			if !seen[x] {
+				seen[x] = true
+				findings = append(findings, x)
+			}
+		}
+	}
+	return findings
+}
+
+// missingRequired は、required の検査の workflow のうち、sources に無いものの違反を名前の順に返します。
+func missingRequired(checksFile, dir string, required map[string]bool, sources map[string]string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, w := range slices.Sorted(maps.Keys(required)) {
+		if !slices.ContainsFunc(slices.Collect(maps.Keys(sources)), func(p string) bool { return filepath.Base(p) == w }) {
+			findings = append(findings, lintreport.Finding{File: checksFile, Line: 1, Message: fmt.Sprintf("required の検査の workflow `%s` が %s にありません", w, dir)})
+		}
+	}
+	return findings
 }
 
 // checkRequiredGateJobs は、workflow file が required の検査の workflow（required は検査の宣言の required: true の検査の
@@ -489,39 +539,72 @@ func checkRequiredGateJob(file string, job workflow.Job, preamble []workflow.Lin
 	if _, at, ok := jobKey(job, "if"); ok {
 		findings = append(findings, finding(at, "検査を走らせる必須検査の job に if: を置かないでください。走らせるかどうかは gate が決め、skip された job は成功を報告します"))
 	}
-	for _, key := range []string{"continue-on-error", "container", "services", "defaults", "env"} {
-		if _, at, ok := jobKey(job, key); ok {
-			findings = append(findings, finding(at, "検査を走らせる必須検査の job に %s: を置かないでください", key))
-		}
-	}
-	for _, l := range preamble {
-		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "検査を走らせる必須検査の workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
-		}
-	}
-	for _, l := range append(slices.Clone(preamble), job.Lines...) {
-		if commentLine.MatchString(l.Text) {
-			continue
-		}
-		if makeFlags.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i は何も検査せずに成功します"))
-		}
-		if pathKey.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "PATH を替えないでください。make を別のものに差し替えます"))
-		}
-		findings = append(findings, checkIndirect(l, finding)...)
-	}
+	findings = append(findings, forbiddenJobKeys(job, "検査を走らせる必須検査の job に %s: を置かないでください", finding)...)
+	findings = append(findings, preambleDefaultsFindings(preamble, "検査を走らせる必須検査の workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます", finding)...)
+	findings = append(findings, makeOverrideFindings(append(slices.Clone(preamble), job.Lines...),
+		"MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i は何も検査せずに成功します",
+		"PATH を替えないでください。make を別のものに差し替えます", finding)...)
 	for _, step := range workflow.SplitSteps(job) {
 		if runs, ok := stepRunLine(step); !ok || !g.marks.MatchString(runs.Text) {
 			continue
 		}
 		for _, l := range step.Lines {
-			if stepIf.MatchString(l.Text) || stepContinue.MatchString(l.Text) || stepShell.MatchString(l.Text) || stepWorkDir.MatchString(l.Text) {
+			if skipsOrRelocates(l.Text) {
 				findings = append(findings, finding(l.Number, "%sの step に if:・continue-on-error:・shell:・working-directory: を置かないでください。skip も失敗も成功として報告され、別の Makefile を走らせます", g.noun))
 			}
 		}
 	}
 	return findings
+}
+
+// hiddenJobKeys は、job の make を実行しないか、失敗を成功として報告させるか、別の場所で走らせる job の直下のキー。
+var hiddenJobKeys = []string{"continue-on-error", "container", "services", "defaults", "env"}
+
+// forbiddenJobKeys は、job の直下に在る hiddenJobKeys のキーごとに、format にキーの名前を渡した違反を返します。
+func forbiddenJobKeys(job workflow.Job, format string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, key := range hiddenJobKeys {
+		if _, at, ok := jobKey(job, key); ok {
+			findings = append(findings, finding(at, format, key))
+		}
+	}
+	return findings
+}
+
+// preambleDefaultsFindings は、workflow 全体の preamble の defaults: と env: の行ごとに、message の違反を返します。
+func preambleDefaultsFindings(preamble []workflow.Line, message string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range preamble {
+		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "%s", message))
+		}
+	}
+	return findings
+}
+
+// makeOverrideFindings は、lines のコメントでない行ごとに、MAKEFLAGS・MAKEFILES を渡す行の makeMessage の違反、PATH を
+// 替える行の pathMessage の違反、[checkIndirect] の違反を、行の順に返します。
+func makeOverrideFindings(lines []workflow.Line, makeMessage, pathMessage string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range lines {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		if makeFlags.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "%s", makeMessage))
+		}
+		if pathKey.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "%s", pathMessage))
+		}
+		findings = append(findings, checkIndirect(l, finding)...)
+	}
+	return findings
+}
+
+// skipsOrRelocates は、行が step の if:・continue-on-error:・shell:・working-directory: のキーの行かを返します。どれも step を
+// skip させるか、失敗を成功として報告させるか、別の shell や場所で走らせる。
+func skipsOrRelocates(text string) bool {
+	return stepIf.MatchString(text) || stepContinue.MatchString(text) || stepShell.MatchString(text) || stepWorkDir.MatchString(text)
 }
 
 // ifExpression は、if: の値から ${{ }} とブロックの記号を外し、空白を1つに詰めた式を返します。
@@ -553,13 +636,13 @@ type environments struct {
 func readEnvironments(path string) (environments, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return environments{}, xerrors.Wrapf(errEnvDecl, "%s: %v", path, err)
+		return environments{}, xerrors.Wrapf(errEnvDecl, causeFormat, path, err)
 	}
 	var decl []struct {
 		Name string `json:"name"`
 	}
 	if err := json.Unmarshal(raw, &decl); err != nil {
-		return environments{}, xerrors.Wrapf(errEnvDecl, "%s: %v", path, err)
+		return environments{}, xerrors.Wrapf(errEnvDecl, causeFormat, path, err)
 	}
 	out := environments{names: make([]string, 0, len(decl))}
 	for _, d := range decl {
@@ -575,13 +658,7 @@ func readEnvironments(path string) (environments, error) {
 
 // check は1つの workflow を検査し、対象の job の数と違反を返します。
 func check(file, source string, envs environments) (int, []lintreport.Finding) {
-	var findings []lintreport.Finding
-	for i, text := range strings.Split(source, "\n") {
-		if !commentLine.MatchString(text) && longKey.MatchString(text) {
-			findings = append(findings, lintreport.Finding{File: file, Line: i + 1,
-				Message: "長期のアクセスキーを参照しています。OIDC で role を assume してください（ADR-0602 決定12）"})
-		}
-	}
+	findings := longKeyFindings(file, source)
 	for _, f := range checkCanonical(source) {
 		f.File = file
 		findings = append(findings, f)
@@ -607,46 +684,15 @@ func check(file, source string, envs environments) (int, []lintreport.Finding) {
 	// entries は、CI の入口の行のうち、job の行として読めた行の数。
 	entries := 0
 	for _, job := range split.Jobs {
-		n := jobEntryLines(job)
-		entries += n
-		values, at, ok := permissionsBlock(job.Lines, "    ")
-		if ok && unreadable(values) {
+		entries += jobEntryLines(job)
+		read, target, f := checkOneJob(file, job, w)
+		if read {
 			attributed++
-			findings = append(findings, lintreport.Finding{File: file, Line: at,
-				Message: fmt.Sprintf("job %s の permissions を読めません。write-all と1行の {} は使わず、権限を1行ずつ書いてください", job.ID)})
-			continue
 		}
-		if _, _, ok := reusableCall(job); ok && assumesRole(job) {
-			attributed++
-			findings = append(findings, checkCaller(file, job, values, w)...)
-			continue
+		if target {
+			targets++
 		}
-		if name, _ := environment(job); name != "" {
-			if _, ok := opsApproveEnv(name); ok {
-				if assumesRole(job) {
-					attributed++
-				}
-				findings = append(findings, checkOpsApprove(file, job, envs, w)...)
-				continue
-			}
-		}
-		if !assumesRole(job) {
-			findings = append(findings, checkDeclaredEnvironment(file, job, envs)...)
-			// id-token の行を持つが読めない job は、下の countTokenLines の違反が原因を言う。
-			if n > 0 && !hasTokenLine(job) {
-				first := job.Lines[slices.IndexFunc(job.Lines, func(l workflow.Line) bool { return entryLine(l.Text) })].Number
-				findings = append(findings, lintreport.Finding{File: file, Line: job.Number,
-					Message: fmt.Sprintf("job %s は CI の入口（%s）を走らせますが（%d 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません", job.ID, entryNames, first)})
-			}
-			continue
-		}
-		attributed++
-		targets++
-		if kind := opsKindOf(job); kind != "" {
-			findings = append(findings, checkOpsJob(file, job, values, kind, w)...)
-			continue
-		}
-		findings = append(findings, checkJob(file, job, values, envs, w)...)
+		findings = append(findings, f...)
 	}
 	findings = append(findings, checkOpsWorkflow(file, split.Jobs)...)
 	if n := countTokenLines(source); n > attributed {
@@ -658,6 +704,57 @@ func check(file, source string, envs environments) (int, []lintreport.Finding) {
 			Message: fmt.Sprintf("CI の入口（%s）を持つ行 %d 件のうち %d 件を、job の行として読めません", entryNames, n, n-entries)})
 	}
 	return targets, findings
+}
+
+// longKeyFindings は、source のコメントでない行のうち、長期のアクセスキーを参照する行ごとの違反を返します。
+func longKeyFindings(file, source string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for i, text := range strings.Split(source, "\n") {
+		if !commentLine.MatchString(text) && longKey.MatchString(text) {
+			findings = append(findings, lintreport.Finding{File: file, Line: i + 1,
+				Message: "長期のアクセスキーを参照しています。OIDC で role を assume してください（ADR-0602 決定12）"})
+		}
+	}
+	return findings
+}
+
+// checkOneJob は、workflow w の1つの job を、その形（読めない permissions・reusable workflow の呼び出し・再確認・対象でない
+// job・ops の job・対象の job）に合う規則で検査します。token を得うる行を job の permissions として読めたか（read）と、
+// 対象の job か（target）と、違反を返す。
+func checkOneJob(file string, job workflow.Job, w workflowInfo) (read, target bool, findings []lintreport.Finding) {
+	values, at, ok := permissionsBlock(job.Lines, "    ")
+	if ok && unreadable(values) {
+		return true, false, []lintreport.Finding{{File: file, Line: at,
+			Message: fmt.Sprintf("job %s の permissions を読めません。write-all と1行の {} は使わず、権限を1行ずつ書いてください", job.ID)}}
+	}
+	if _, _, ok := reusableCall(job); ok && assumesRole(job) {
+		return true, false, checkCaller(file, job, values, w)
+	}
+	if name, _ := environment(job); name != "" {
+		if _, ok := opsApproveEnv(name); ok {
+			return assumesRole(job), false, checkOpsApprove(file, job, w.envs, w)
+		}
+	}
+	if !assumesRole(job) {
+		return false, false, checkUntargetedJob(file, job, w.envs)
+	}
+	if kind := opsKindOf(job); kind != "" {
+		return true, true, checkOpsJob(file, job, values, kind, w)
+	}
+	return true, true, checkJob(file, job, values, w.envs, w)
+}
+
+// checkUntargetedJob は、対象でない job の environment が宣言に在ることと、CI の入口を走らせるなら id-token の行を持つことを
+// 検査します。
+func checkUntargetedJob(file string, job workflow.Job, envs environments) []lintreport.Finding {
+	findings := checkDeclaredEnvironment(file, job, envs)
+	// id-token の行を持つが読めない job は、check の countTokenLines の違反が原因を言う。
+	if jobEntryLines(job) > 0 && !hasTokenLine(job) {
+		first := job.Lines[slices.IndexFunc(job.Lines, func(l workflow.Line) bool { return entryLine(l.Text) })].Number
+		findings = append(findings, lintreport.Finding{File: file, Line: job.Number,
+			Message: fmt.Sprintf("job %s は CI の入口（%s）を走らせますが（%d 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません", job.ID, entryNames, first)})
+	}
+	return findings
 }
 
 // assumesRole は、job がこの検査の対象（job の permissions に id-token: write を読める形で持つ job）かを返します。
@@ -737,14 +834,7 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	finding := func(line int, format string, args ...any) lintreport.Finding {
 		return lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job %s: ", job.ID) + fmt.Sprintf(format, args...)}
 	}
-	var findings []lintreport.Finding
-
-	for _, v := range permissions {
-		if v != "contents: read" && !idToken.MatchString(v) {
-			findings = append(findings, finding(job.Number, "permissions は contents: read と id-token: write だけにしてください（%s）", v))
-		}
-	}
-
+	findings := jobPermissionFindings(job, permissions, finding)
 	env, envLine := environment(job)
 	switch {
 	case env == "":
@@ -752,13 +842,7 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	case !slices.Contains(envs.names, env):
 		findings = append(findings, finding(envLine, "environment %s が environments.json にありません", env))
 	}
-
-	var credLines []workflow.Line
-	for _, l := range job.Lines {
-		if !commentLine.MatchString(l.Text) && !nameLine.MatchString(l.Text) && credentials.MatchString(l.Text) {
-			credLines = append(credLines, l)
-		}
-	}
+	credLines := credentialLines(job)
 	if len(credLines) != 1 {
 		return append(findings, finding(job.Number, "make ci-aws-credentials を1回だけ呼んでください（%d 回）", len(credLines)))
 	}
@@ -781,37 +865,78 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	if m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file)); kind == cientry.Plan && m != nil {
 		gateEnv = m[1]
 	}
-	if delegated, why := delegatedGate(job, w); !delegated {
-		if why != "" {
-			findings = append(findings, finding(job.Number, "検出の待ちを呼び出し元へ委ねられません（%s）", why))
-		}
-		findings = append(findings, checkDetection(job, w.jobs, gateEnv, envs.download, finding)...)
-	}
+	findings = append(findings, checkGateWait(job, w, gateEnv, envs.download, finding)...)
 	if gateEnv != "" && lockHandoffEnv(w) == gateEnv {
 		findings = append(findings, checkLockHandoff(job, gateEnv, finding)...)
 	}
-	refusal := refuseStale
-	switch kind {
-	case cientry.Plan:
-		refusal = refuseUntrusted
-	case cientry.Drift:
-		refusal = refuseOffDefault
-	}
-	findings = append(findings, checkHidden(job, cred, refusal, w, finding)...)
+	findings = append(findings, checkHidden(job, cred, refusalOf(kind), w, finding)...)
+	return append(findings, checkKind(job, cred, kind, w, finding)...)
+}
 
+// jobPermissionFindings は、対象の job の permissions の値のうち、contents: read と id-token: write のほかの値ごとの違反を
+// 返します。
+func jobPermissionFindings(job workflow.Job, permissions []string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, v := range permissions {
+		if v != contentsRead && !idToken.MatchString(v) {
+			findings = append(findings, finding(job.Number, "permissions は contents: read と id-token: write だけにしてください（%s）", v))
+		}
+	}
+	return findings
+}
+
+// credentialLines は、job のコメントと name: でない行のうち、make ci-aws-credentials を走らせる行を返します。
+func credentialLines(job workflow.Job) []workflow.Line {
+	var lines []workflow.Line
+	for _, l := range job.Lines {
+		if !commentLine.MatchString(l.Text) && !nameLine.MatchString(l.Text) && credentials.MatchString(l.Text) {
+			lines = append(lines, l)
+		}
+	}
+	return lines
+}
+
+// checkGateWait は、job が検出の待ちを呼び出し元へ委ねられなければ、委ねられない理由と、同じ workflow の検出の job を
+// 待つ規則（[checkDetection]）の違反を返します。
+func checkGateWait(job workflow.Job, w workflowInfo, gateEnv string, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	delegated, why := delegatedGate(job, w)
+	if delegated {
+		return nil
+	}
+	var findings []lintreport.Finding
+	if why != "" {
+		findings = append(findings, finding(job.Number, "検出の待ちを呼び出し元へ委ねられません（%s）", why))
+	}
+	return append(findings, checkDetection(job, w.jobs, gateEnv, download, finding)...)
+}
+
+// refusalOf は、種別 kind の job が資格情報より前に置く拒否の step の id を返します。
+func refusalOf(kind string) string {
+	switch kind {
+	case cientry.Plan:
+		return refuseUntrusted
+	case cientry.Drift:
+		return refuseOffDefault
+	}
+	return refuseStale
+}
+
+// checkKind は、資格情報を取る job を、種別 kind の規則で検査します。種別が lock の解除・lock を残す・再取り込み・plan・
+// drift のどれでもない job は apply の規則で見る。
+func checkKind(job workflow.Job, cred workflow.Line, kind string, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	switch kind {
 	case cientry.Drift:
-		return append(findings, checkDrift(job, cred, w, finding)...)
+		return checkDrift(job, cred, w, finding)
 	case cientry.Unlock:
-		return append(findings, checkUnlock(job, cred, w, finding)...)
+		return checkUnlock(job, cred, w, finding)
 	case cientry.Hold:
-		return append(findings, checkHold(job, cred, w, finding)...)
+		return checkHold(job, cred, w, finding)
 	case cientry.Reimport:
-		return append(findings, checkReimport(job, cred, w, finding)...)
+		return checkReimport(job, cred, w, finding)
 	case cientry.Plan:
-		return append(findings, checkPlan(job, cred, w, finding)...)
+		return checkPlan(job, cred, w, finding)
 	}
-	return append(findings, checkApply(job, cred, w, finding)...)
+	return checkApply(job, cred, w, finding)
 }
 
 // jobKind は、資格情報を取る job の種別を、走らせる入口と取る role から決めます。lock の解除の入口を先に、
@@ -943,7 +1068,7 @@ func checkCaller(file string, job workflow.Job, permissions []string, w workflow
 			Message: fmt.Sprintf("job %s: id-token: write を渡して呼ぶ workflow は、このリポジトリの ./.github/workflows/ の下のものにしてください（%s）", job.ID, callee)})
 	}
 	for _, v := range permissions {
-		if v != "contents: read" && !idToken.MatchString(v) {
+		if v != contentsRead && !idToken.MatchString(v) {
 			findings = append(findings, lintreport.Finding{File: file, Line: job.Number,
 				Message: fmt.Sprintf("job %s: id-token: write を渡して workflow を呼ぶ job の permissions は contents: read と id-token: write だけにしてください（%s）", job.ID, v)})
 		}
@@ -973,24 +1098,32 @@ func callerSecretFindings(file string, job workflow.Job) []lintreport.Finding {
 				Message: fmt.Sprintf("job %s: secrets: は、secret を同じ名前の ${{ secrets.<名前> }} で1つずつ渡す mapping にしてください（%s）", job.ID, strings.TrimSpace(m[2]))})
 			continue
 		}
-		n := 0
-		for _, next := range job.Lines[i+1:] {
-			if !strings.HasPrefix(next.Text, "      ") {
-				break
-			}
-			n++
-			e := callerSecret.FindStringSubmatch(next.Text)
-			if e == nil || e[1] != e[2] {
-				findings = append(findings, lintreport.Finding{File: file, Line: next.Number,
-					Message: fmt.Sprintf("job %s: secrets: の項目は `<名前>: ${{ secrets.<同じ名前> }}` にしてください（%s）", job.ID, strings.TrimSpace(next.Text))})
-			}
-		}
+		n, f := secretItemFindings(file, job.ID, job.Lines[i+1:])
+		findings = append(findings, f...)
 		if n == 0 {
 			findings = append(findings, lintreport.Finding{File: file, Line: l.Number,
 				Message: fmt.Sprintf("job %s: secrets: に渡す secret がありません", job.ID)})
 		}
 	}
 	return findings
+}
+
+// secretItemFindings は、job の secrets: の行に続く lines のうち、job の直下のキーより深い行を secrets: の項目として数え、
+// その数と、`<名前>: ${{ secrets.<同じ名前> }}` でない項目の違反を返します。
+func secretItemFindings(file, id string, lines []workflow.Line) (int, []lintreport.Finding) {
+	var findings []lintreport.Finding
+	n := 0
+	for _, next := range lines {
+		if !strings.HasPrefix(next.Text, jobChildIndent) {
+			break
+		}
+		n++
+		if e := callerSecret.FindStringSubmatch(next.Text); e == nil || e[1] != e[2] {
+			findings = append(findings, lintreport.Finding{File: file, Line: next.Number,
+				Message: fmt.Sprintf("job %s: secrets: の項目は `<名前>: ${{ secrets.<同じ名前> }}` にしてください（%s）", id, strings.TrimSpace(next.Text))})
+		}
+	}
+	return n, findings
 }
 
 // checkCallees は、id-token: write を渡して呼ばれる workflow が、dir の中に在り、workflow_call だけで起動することを
@@ -1091,50 +1224,69 @@ func refusalEnv(id string) []string {
 func checkRefusalContent(job workflow.Job, id string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, step := range workflow.SplitSteps(job) {
-		if !hasStepID(step, id) {
+		if hasStepID(step, id) {
+			findings = append(findings, refusalStepFindings(step, id, finding)...)
+		}
+	}
+	return findings
+}
+
+// refusalStepFindings は、id の拒否の step を YAML の構造で読み、[checkRefusalContent] の規則の違反を返します。
+func refusalStepFindings(step workflow.Step, id string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	read, err := readStep(step)
+	if err != nil {
+		return []lintreport.Finding{finding(step.Number, "step %s を YAML として読めません（%v）。拒否の step は YAML の構造で検査します", id, err)}
+	}
+	findings := checkRefusalKeys(read, step, id, finding)
+	envs := read.values("env")
+	if len(envs) != 1 {
+		findings = append(findings, finding(step.Number, "step %s に、env: をちょうど1つ置いてください（%d 件）。拒否の run: は env: の値を比べます", id, len(envs)))
+	}
+	values := map[string][]string{}
+	for _, env := range envs {
+		if env.Kind == yaml.MappingNode {
+			findings = append(findings, collectRefusalEnv(read, env, id, values, finding)...)
+		}
+	}
+	findings = append(findings, refusalEnvShapeFindings(step, id, values, finding)...)
+	if id == refuseUntrusted {
+		findings = append(findings, checkUntrustedBody(step, finding)...)
+	}
+	return findings
+}
+
+// collectRefusalEnv は、拒否の step の env: の mapping env の名前ごとに `<名前>: <値>` の行を values へ足し（文字列として
+// 読めない値は印の文言に替える）、比べる値（[refusalEnv]）と ACCOUNT_ID のほかの名前の違反を返します。
+func collectRefusalEnv(read stepNode, env *yaml.Node, id string, values map[string][]string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for i := 0; i+1 < len(env.Content); i += 2 {
+		k, v := env.Content[i], env.Content[i+1]
+		if k.Kind != yaml.ScalarNode {
 			continue
 		}
-		read, err := readStep(step)
-		if err != nil {
-			findings = append(findings, finding(step.Number, "step %s を YAML として読めません（%v）。拒否の step は YAML の構造で検査します", id, err))
-			continue
+		value := "（文字列として読めない値）"
+		if v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
+			value = v.Value
 		}
-		findings = append(findings, checkRefusalKeys(read, step, id, finding)...)
-		envs := read.values("env")
-		if len(envs) != 1 {
-			findings = append(findings, finding(step.Number, "step %s に、env: をちょうど1つ置いてください（%d 件）。拒否の run: は env: の値を比べます", id, len(envs)))
+		values[k.Value] = append(values[k.Value], k.Value+": "+value)
+		if !slices.ContainsFunc(append(refusalEnv(id), refusalAccountEnv), func(w string) bool { return strings.HasPrefix(w, k.Value+": ") }) {
+			findings = append(findings, finding(read.line(k), "step %s の env: に置けるのは、比べる値と ACCOUNT_ID だけです（%s）。ほかの名前は BASH_FUNC_* や BASH_ENV のようにシェルを替えます", id, k.Value))
 		}
-		values := map[string][]string{}
-		for _, env := range envs {
-			if env.Kind != yaml.MappingNode {
-				continue
-			}
-			for i := 0; i+1 < len(env.Content); i += 2 {
-				k, v := env.Content[i], env.Content[i+1]
-				if k.Kind != yaml.ScalarNode {
-					continue
-				}
-				value := "（文字列として読めない値）"
-				if v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
-					value = v.Value
-				}
-				values[k.Value] = append(values[k.Value], k.Value+": "+value)
-				if !slices.ContainsFunc(append(refusalEnv(id), refusalAccountEnv), func(w string) bool { return strings.HasPrefix(w, k.Value+": ") }) {
-					findings = append(findings, finding(read.line(k), "step %s の env: に置けるのは、比べる値と ACCOUNT_ID だけです（%s）。ほかの名前は BASH_FUNC_* や BASH_ENV のようにシェルを替えます", id, k.Value))
-				}
-			}
-		}
-		if accounts := values["ACCOUNT_ID"]; len(accounts) > 0 && !slices.Equal(accounts, []string{refusalAccountEnv}) {
-			findings = append(findings, finding(step.Number, "step %s の env: の ACCOUNT_ID は `%s` の1つにしてください", id, refusalAccountEnv))
-		}
-		for _, want := range refusalEnv(id) {
-			key, _, _ := strings.Cut(want, ":")
-			if !slices.Equal(values[key], []string{want}) {
-				findings = append(findings, finding(step.Number, "step %s の env: に `%s` をちょうど1つ、文字列の値で置いてください。拒否の run: は env: の値を比べます", id, want))
-			}
-		}
-		if id == refuseUntrusted {
-			findings = append(findings, checkUntrustedBody(step, finding)...)
+	}
+	return findings
+}
+
+// refusalEnvShapeFindings は、拒否の step の env: の名前ごとの行 values が、ACCOUNT_ID を置くなら refusalAccountEnv の1つで、
+// 比べる値（[refusalEnv]）の行をちょうど1つずつ持たなければ、その違反を返します。
+func refusalEnvShapeFindings(step workflow.Step, id string, values map[string][]string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	if accounts := values["ACCOUNT_ID"]; len(accounts) > 0 && !slices.Equal(accounts, []string{refusalAccountEnv}) {
+		findings = append(findings, finding(step.Number, "step %s の env: の ACCOUNT_ID は `%s` の1つにしてください", id, refusalAccountEnv))
+	}
+	for _, want := range refusalEnv(id) {
+		key, _, _ := strings.Cut(want, ":")
+		if !slices.Equal(values[key], []string{want}) {
+			findings = append(findings, finding(step.Number, "step %s の env: に `%s` をちょうど1つ、文字列の値で置いてください。拒否の run: は env: の値を比べます", id, want))
 		}
 	}
 	return findings
@@ -1206,78 +1358,119 @@ const (
 	stepSubColumn = 11
 )
 
+// valueFirstLineFormat は、mapping の値が行の検査が読む形でない違反の文言。引数はキーの名前と、[valueProblem]・
+// [inlineProblem]・[blockProblem] が返す理由。tagOrAnchorProblem と unclosedQuoteProblem は、その理由の文言。
+const (
+	valueFirstLineFormat = "キー %q の値は、%s。行の検査は値の最初の行だけを読みます"
+	tagOrAnchorProblem   = "タグやアンカーを付けずに書いてください"
+	unclosedQuoteProblem = "引用符を同じ行で閉じてください"
+)
+
 // checkCanonical は、workflow を YAML の構造で読み、行で読む検査が読む形と構造が一致することを検査します。キーは
 // どこでも、デコードした名前と字面が同じ素の名前で（エスケープ・引用符・明示のキー・タグ・アンカーを使わない）、
 // 同じ mapping に2つ置かない。workflow・job・step・step の env: と with: の直下のキーは決まった桁に置き、step は
 // `      - ` で始める。行で読む検査は、この形の字面を見る —— 形が違えば、YAML は if: や run: と読むのに行の検査は
 // 読まない。CR と2つ目の文書も落とす。
 func checkCanonical(source string) []lintreport.Finding {
-	finding := func(line int, format string, args ...any) lintreport.Finding {
-		return lintreport.Finding{Line: line, Message: fmt.Sprintf(format, args...)}
+	top, findings := canonicalTop(source)
+	if top == nil {
+		return findings
 	}
+	lines := strings.Split(source, "\n")
+	ids, starts := canonicalJobs(top, lines, &findings)
+	markColumns(top, topColumn, &findings, canonicalFinding)
+	walkCanonical(top, lines, &findings)
+	return append(findings, splitMismatch(source, ids, starts)...)
+}
+
+// canonicalFinding は、line 行目の、format と args で組んだ文言の違反を返します。
+func canonicalFinding(line int, format string, args ...any) lintreport.Finding {
+	return lintreport.Finding{Line: line, Message: fmt.Sprintf(format, args...)}
+}
+
+// canonicalTop は、source を1つの文書の YAML として読み、最上位の mapping を返します。BOM・CR・NEL・LS・PS を含むか、
+// YAML として読めないか、2つ目の文書を持つか、最上位が mapping でなければ、nil とその違反を返す。
+func canonicalTop(source string) (*yaml.Node, []lintreport.Finding) {
 	if strings.HasPrefix(source, "\ufeff") {
-		return []lintreport.Finding{finding(1, "workflow の先頭に BOM を置かないでください。行の検査は BOM を名前の一部として読みます")}
+		return nil, []lintreport.Finding{canonicalFinding(1, "workflow の先頭に BOM を置かないでください。行の検査は BOM を名前の一部として読みます")}
 	}
 	if i := strings.IndexAny(source, "\r\u0085\u2028\u2029"); i >= 0 {
-		return []lintreport.Finding{finding(strings.Count(source[:i], "\n")+1, "workflow に CR・NEL・LS・PS を置かないでください。行の検査は LF だけで切り、YAML はこれらでも行を切ります")}
+		return nil, []lintreport.Finding{canonicalFinding(strings.Count(source[:i], "\n")+1, "workflow に CR・NEL・LS・PS を置かないでください。行の検査は LF だけで切り、YAML はこれらでも行を切ります")}
 	}
 	dec := yaml.NewDecoder(strings.NewReader(source))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return []lintreport.Finding{finding(1, "workflow を YAML として読めません（%v）", err)}
+		return nil, []lintreport.Finding{canonicalFinding(1, "workflow を YAML として読めません（%v）", err)}
 	}
 	var extra yaml.Node
 	switch err := dec.Decode(&extra); {
 	case err == nil:
-		return []lintreport.Finding{finding(extra.Line, "workflow に2つ目の文書を置かないでください")}
+		return nil, []lintreport.Finding{canonicalFinding(extra.Line, "workflow に2つ目の文書を置かないでください")}
 	case !errors.Is(err, io.EOF):
-		return []lintreport.Finding{finding(1, "workflow の2つ目の文書を YAML として読めません（%v）", err)}
+		return nil, []lintreport.Finding{canonicalFinding(1, "workflow の2つ目の文書を YAML として読めません（%v）", err)}
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return []lintreport.Finding{finding(1, "workflow の最上位が mapping ではありません")}
+		return nil, []lintreport.Finding{canonicalFinding(1, "workflow の最上位が mapping ではありません")}
 	}
-	lines := strings.Split(source, "\n")
-	var findings []lintreport.Finding
-	var walk func(n *yaml.Node)
-	walk = func(n *yaml.Node) {
-		switch n.Kind {
-		case yaml.SequenceNode:
-			if n.Style&yaml.FlowStyle != 0 && !onOneLine(n, n.Line) {
-				findings = append(findings, finding(n.Line, "フロー形式の列を1行に収めてください。行の検査は続きの行をキーの行と読みます"))
-			}
-			for _, c := range n.Content {
-				if problem := inlineProblem(c, lines); problem != "" {
-					findings = append(findings, finding(c.Line, "列の値は、%s。行の検査は値の最初の行だけを読みます", problem))
-				}
-				walk(c)
-			}
-		case yaml.MappingNode:
-			if n.Style&yaml.FlowStyle != 0 && !onOneLine(n, n.Line) {
-				findings = append(findings, finding(n.Line, "フロー形式の mapping を1行に収めてください。行の検査は続きの行をキーの行と読みます"))
-			}
-			seen := map[string]bool{}
-			for i := 0; i+1 < len(n.Content); i += 2 {
-				k, v := n.Content[i], n.Content[i+1]
-				if problem := keyProblem(k, lines); problem != "" {
-					findings = append(findings, finding(k.Line, "キー %q は、%s。行の検査は素の名前を決まった桁で読みます", k.Value, problem))
-				}
-				if n.Style&yaml.FlowStyle != 0 {
-					if problem := inlineProblem(v, lines); problem != "" {
-						findings = append(findings, finding(v.Line, "キー %q の値は、%s。行の検査は値の最初の行だけを読みます", k.Value, problem))
-					}
-				}
-				if problem := valueProblem(k, v, lines); n.Style&yaml.FlowStyle == 0 && problem != "" {
-					findings = append(findings, finding(v.Line, "キー %q の値は、%s。行の検査は値の最初の行だけを読みます", k.Value, problem))
-				}
-				if seen[k.Value] {
-					findings = append(findings, finding(k.Line, "同じ mapping にキー %q を2つ置かないでください", k.Value))
-				}
-				seen[k.Value] = true
-				walk(v)
-			}
+	return doc.Content[0], nil
+}
+
+// walkCanonical は、n とその子孫の列と mapping のうち、行の検査が読む形でないものの違反を findings へ足します。
+func walkCanonical(n *yaml.Node, lines []string, findings *[]lintreport.Finding) {
+	switch n.Kind {
+	case yaml.SequenceNode:
+		if n.Style&yaml.FlowStyle != 0 && !onOneLine(n, n.Line) {
+			*findings = append(*findings, canonicalFinding(n.Line, "フロー形式の列を1行に収めてください。行の検査は続きの行をキーの行と読みます"))
 		}
+		for _, c := range n.Content {
+			if problem := inlineProblem(c, lines); problem != "" {
+				*findings = append(*findings, canonicalFinding(c.Line, "列の値は、%s。行の検査は値の最初の行だけを読みます", problem))
+			}
+			walkCanonical(c, lines, findings)
+		}
+	case yaml.MappingNode:
+		walkCanonicalMapping(n, lines, findings)
 	}
-	top := doc.Content[0]
+}
+
+// walkCanonicalMapping は、mapping の n とその子孫のうち、行の検査が読む形でないものの違反を findings へ足します。
+func walkCanonicalMapping(n *yaml.Node, lines []string, findings *[]lintreport.Finding) {
+	flow := n.Style&yaml.FlowStyle != 0
+	if flow && !onOneLine(n, n.Line) {
+		*findings = append(*findings, canonicalFinding(n.Line, "フロー形式の mapping を1行に収めてください。行の検査は続きの行をキーの行と読みます"))
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		*findings = append(*findings, mappingEntryFindings(k, v, flow, seen[k.Value], lines)...)
+		seen[k.Value] = true
+		walkCanonical(v, lines, findings)
+	}
+}
+
+// mappingEntryFindings は、mapping の1つの組 k・v が行の検査が読む形でない違反を返します。flow は mapping がフロー形式か、
+// dup は同じ mapping の前の組に k と同じ名前のキーが在るか。
+func mappingEntryFindings(k, v *yaml.Node, flow, dup bool, lines []string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	if problem := keyProblem(k, lines); problem != "" {
+		findings = append(findings, canonicalFinding(k.Line, "キー %q は、%s。行の検査は素の名前を決まった桁で読みます", k.Value, problem))
+	}
+	problem := valueProblem(k, v, lines)
+	if flow {
+		problem = inlineProblem(v, lines)
+	}
+	if problem != "" {
+		findings = append(findings, canonicalFinding(v.Line, valueFirstLineFormat, k.Value, problem))
+	}
+	if dup {
+		findings = append(findings, canonicalFinding(k.Line, "同じ mapping にキー %q を2つ置かないでください", k.Value))
+	}
+	return findings
+}
+
+// canonicalJobs は、workflow の最上位 top の jobs: の mapping の job ごとに [canonicalJob] の違反を findings へ足し、mapping の
+// job の id の並びと、job の id ごとの step の始まりの行を返します。
+func canonicalJobs(top *yaml.Node, lines []string, findings *[]lintreport.Finding) ([]string, map[string][]int) {
 	starts := map[string][]int{}
 	var ids []string
 	for i := 0; i+1 < len(top.Content); i += 2 {
@@ -1290,70 +1483,98 @@ func checkCanonical(source string) []lintreport.Finding {
 			if job.Kind != yaml.MappingNode {
 				continue
 			}
-			for m := 0; m+1 < len(job.Content); m += 2 {
-				jk, jv := job.Content[m], job.Content[m+1]
-				if jk.Value != "steps" || jv.Kind != yaml.SequenceNode {
-					continue
-				}
-				for _, step := range jv.Content {
-					if step.Kind == yaml.MappingNode && len(step.Content) > 0 {
-						starts[id] = append(starts[id], step.Content[0].Line)
-					}
-					if step.Kind != yaml.MappingNode || len(step.Content) == 0 {
-						findings = append(findings, finding(step.Line, "step は `      - <キー>: ` の mapping で書いてください"))
-						continue
-					}
-					first := step.Content[0]
-					if first.Line > len(lines) || !strings.HasPrefix(lines[first.Line-1], "      - ") {
-						findings = append(findings, finding(first.Line, "step は `      - <キー>: ` で始めてください。行の検査は step をこの形で切ります"))
-					}
-					for n := 0; n+1 < len(step.Content); n += 2 {
-						sk, sv := step.Content[n], step.Content[n+1]
-						if (sk.Value == "env" || sk.Value == "with") && sv.Kind == yaml.MappingNode {
-							markColumns(sv, stepSubColumn, &findings, finding)
-						}
-					}
-					markColumns(step, stepKeyColumn, &findings, finding)
-				}
-			}
-			markColumns(job, jobKeyColumn, &findings, finding)
+			starts[id] = append(starts[id], canonicalJob(job, lines, findings)...)
 			ids = append(ids, id)
-			for m := 0; m+1 < len(job.Content); m += 2 {
-				jk, jv := job.Content[m], job.Content[m+1]
-				switch {
-				case jk.Value != "steps":
-					if jv.Kind != yaml.ScalarNode {
-						deepBlocks(jv, &findings, finding)
-					}
-				case jv.Kind == yaml.SequenceNode:
-					for _, step := range jv.Content {
-						for n := 0; step.Kind == yaml.MappingNode && n+1 < len(step.Content); n += 2 {
-							if sk, sv := step.Content[n].Value, step.Content[n+1]; sk != "env" && sk != "with" && sv.Kind != yaml.ScalarNode {
-								deepBlocks(sv, &findings, finding)
-							}
-						}
-					}
-				}
+		}
+	}
+	return ids, starts
+}
+
+// canonicalJob は、job の mapping の step の形と桁、job の直下のキーの桁、深い値のブロックスカラーの違反を findings へ
+// 足し、mapping の step の始まりの行を返します。
+func canonicalJob(job *yaml.Node, lines []string, findings *[]lintreport.Finding) []int {
+	var starts []int
+	for m := 0; m+1 < len(job.Content); m += 2 {
+		if jk, jv := job.Content[m], job.Content[m+1]; jk.Value == "steps" && jv.Kind == yaml.SequenceNode {
+			starts = append(starts, canonicalSteps(jv, lines, findings)...)
+		}
+	}
+	markColumns(job, jobKeyColumn, findings, canonicalFinding)
+	for m := 0; m+1 < len(job.Content); m += 2 {
+		jk, jv := job.Content[m], job.Content[m+1]
+		switch {
+		case jk.Value != "steps":
+			if jv.Kind != yaml.ScalarNode {
+				deepBlocks(jv, findings, canonicalFinding)
+			}
+		case jv.Kind == yaml.SequenceNode:
+			stepDeepBlocks(jv, findings)
+		}
+	}
+	return starts
+}
+
+// canonicalSteps は、steps: の列 steps の step ごとに、`      - <キー>: ` の mapping でないか、キーが決まった桁に無い違反を
+// findings へ足し、mapping の step の始まりの行を返します。
+func canonicalSteps(steps *yaml.Node, lines []string, findings *[]lintreport.Finding) []int {
+	var starts []int
+	for _, step := range steps.Content {
+		if step.Kind != yaml.MappingNode || len(step.Content) == 0 {
+			*findings = append(*findings, canonicalFinding(step.Line, "step は `      - <キー>: ` の mapping で書いてください"))
+			continue
+		}
+		first := step.Content[0]
+		starts = append(starts, first.Line)
+		if first.Line > len(lines) || !strings.HasPrefix(lines[first.Line-1], "      - ") {
+			*findings = append(*findings, canonicalFinding(first.Line, "step は `      - <キー>: ` で始めてください。行の検査は step をこの形で切ります"))
+		}
+		markStepSubColumns(step, findings)
+		markColumns(step, stepKeyColumn, findings, canonicalFinding)
+	}
+	return starts
+}
+
+// markStepSubColumns は、step の env: と with: の mapping の直下のキーが決まった桁に無ければ違反を findings へ足します。
+func markStepSubColumns(step *yaml.Node, findings *[]lintreport.Finding) {
+	for n := 0; n+1 < len(step.Content); n += 2 {
+		sk, sv := step.Content[n], step.Content[n+1]
+		if (sk.Value == "env" || sk.Value == "with") && sv.Kind == yaml.MappingNode {
+			markColumns(sv, stepSubColumn, findings, canonicalFinding)
+		}
+	}
+}
+
+// stepDeepBlocks は、steps: の列 steps の step の直下の値（env: と with: を除く）の中のブロックスカラーの違反を findings へ
+// 足します（[deepBlocks]）。
+func stepDeepBlocks(steps *yaml.Node, findings *[]lintreport.Finding) {
+	for _, step := range steps.Content {
+		for n := 0; step.Kind == yaml.MappingNode && n+1 < len(step.Content); n += 2 {
+			if sk, sv := step.Content[n].Value, step.Content[n+1]; sk != "env" && sk != "with" && sv.Kind != yaml.ScalarNode {
+				deepBlocks(sv, findings, canonicalFinding)
 			}
 		}
 	}
-	markColumns(top, topColumn, &findings, finding)
-	walk(top)
+}
+
+// splitMismatch は、行の検査（workflow.SplitJobs と SplitSteps）が読む job の id の並びと step の始まりの行が、YAML の
+// 構造で読んだ ids と starts と違えば、その違反を返します。
+func splitMismatch(source string, ids []string, starts map[string][]int) []lintreport.Finding {
+	var findings []lintreport.Finding
 	split := workflow.SplitJobs(source)
-	var splitIDs []string
+	splitIDs := make([]string, 0, len(split.Jobs))
 	for _, job := range split.Jobs {
 		splitIDs = append(splitIDs, job.ID)
 	}
 	if !slices.Equal(splitIDs, ids) {
-		findings = append(findings, finding(1, "job を、行の検査は %v、YAML は %v と読みます。行の検査が読む形で書いてください", splitIDs, ids))
+		findings = append(findings, canonicalFinding(1, "job を、行の検査は %v、YAML は %v と読みます。行の検査が読む形で書いてください", splitIDs, ids))
 	}
 	for _, job := range split.Jobs {
-		var split []int
+		var steps []int
 		for _, step := range workflow.SplitSteps(job) {
-			split = append(split, step.Number)
+			steps = append(steps, step.Number)
 		}
-		if !slices.Equal(split, starts[job.ID]) {
-			findings = append(findings, finding(job.Number, "job %s の step を、行の検査は %v 行目から、YAML は %v 行目から始まると読みます。行の検査が読む形で書いてください", job.ID, split, starts[job.ID]))
+		if !slices.Equal(steps, starts[job.ID]) {
+			findings = append(findings, canonicalFinding(job.Number, "job %s の step を、行の検査は %v 行目から、YAML は %v 行目から始まると読みます。行の検査が読む形で書いてください", job.ID, steps, starts[job.ID]))
 		}
 	}
 	return findings
@@ -1404,7 +1625,7 @@ func markColumns(n *yaml.Node, column int, findings *[]lintreport.Finding, findi
 		}
 		if column != stepSubColumn {
 			if problem := blockProblem(k, v, column); problem != "" {
-				*findings = append(*findings, finding(v.Line, "キー %q の値は、%s。行の検査は値の最初の行だけを読みます", k.Value, problem))
+				*findings = append(*findings, finding(v.Line, valueFirstLineFormat, k.Value, problem))
 			}
 		}
 	}
@@ -1427,20 +1648,26 @@ func valueProblem(k, v *yaml.Node, lines []string) string {
 		return "キーと同じ行に書いてください"
 	}
 	if v.Anchor != "" || v.Style&yaml.TaggedStyle != 0 {
-		return "タグやアンカーを付けずに書いてください"
+		return tagOrAnchorProblem
 	}
 	if v.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0 {
-		end := quotedEnd(rest[v.Column-1:])
-		if end < 0 {
-			return "引用符を同じ行で閉じてください"
-		}
-		if after := strings.TrimLeft(string(rest[v.Column-1+end:]), " \t"); after != "" && !strings.HasPrefix(after, "#") {
-			return "引用符を同じ行で閉じてください"
-		}
-		return ""
+		return quotedValueProblem(rest[v.Column-1:])
 	}
 	if text := strings.TrimRight(trailingComment.ReplaceAllString(string(rest[v.Column-1:]), ""), " \t"); text != v.Value {
 		return "同じ行で終えてください（続きの行に書かない）"
+	}
+	return ""
+}
+
+// quotedValueProblem は、引用符で始まる値の、行の残り rest が、同じ行で引用符を閉じ、その後にコメントのほかを持たなければ
+// 空を、そうでなければその理由を返します。
+func quotedValueProblem(rest []rune) string {
+	end := quotedEnd(rest)
+	if end < 0 {
+		return unclosedQuoteProblem
+	}
+	if after := strings.TrimLeft(string(rest[end:]), " \t"); after != "" && !strings.HasPrefix(after, "#") {
+		return unclosedQuoteProblem
 	}
 	return ""
 }
@@ -1452,7 +1679,7 @@ func inlineProblem(v *yaml.Node, lines []string) string {
 		return ""
 	}
 	if v.Anchor != "" || v.Style&yaml.TaggedStyle != 0 {
-		return "タグやアンカーを付けずに書いてください"
+		return tagOrAnchorProblem
 	}
 	if v.Line < 1 || v.Line > len(lines) || v.Column < 1 || v.Column > len([]rune(lines[v.Line-1])) {
 		return "読める行に書いてください"
@@ -1460,7 +1687,7 @@ func inlineProblem(v *yaml.Node, lines []string) string {
 	rest := []rune(lines[v.Line-1])[v.Column-1:]
 	if v.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0 {
 		if quotedEnd(rest) < 0 {
-			return "引用符を同じ行で閉じてください"
+			return unclosedQuoteProblem
 		}
 		return ""
 	}
@@ -1511,7 +1738,7 @@ func keyProblem(k *yaml.Node, lines []string) string {
 	case k.Style != 0:
 		return "引用符やブロックで書かず、素の名前で書いてください"
 	case k.Anchor != "" || k.Tag != "!!str":
-		return "タグやアンカーを付けずに書いてください"
+		return tagOrAnchorProblem
 	case k.Line < 1 || k.Line > len(lines):
 		return "読める行に書いてください"
 	}
@@ -2089,19 +2316,28 @@ func concurrencyGroup(lines []workflow.Line, indent string) string {
 		if m := concurrencyAt.FindStringSubmatch(l.Text); m == nil || m[1] != indent {
 			continue
 		}
-		for _, next := range lines[i+1:] {
-			if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
-				continue
-			}
-			if !strings.HasPrefix(next.Text, indent+"  ") {
-				break
-			}
-			if m := groupAt.FindStringSubmatch(next.Text); m != nil && m[1] == indent+"  " {
-				return literalGroup(m[2])
-			}
+		if group, found := blockGroup(lines[i+1:], indent); found {
+			return group
 		}
 	}
 	return ""
+}
+
+// blockGroup は、indent の桁の concurrency: の行に続く lines の、その mapping の group の値を、引用符を外して返します。
+// mapping が終わるまでに group が無ければ、found は偽。空の行とコメントの行は読み飛ばす。
+func blockGroup(lines []workflow.Line, indent string) (group string, found bool) {
+	for _, next := range lines {
+		if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
+			continue
+		}
+		if !strings.HasPrefix(next.Text, indent+"  ") {
+			return "", false
+		}
+		if m := groupAt.FindStringSubmatch(next.Text); m != nil && m[1] == indent+"  " {
+			return literalGroup(m[2]), true
+		}
+	}
+	return "", false
 }
 
 // literalGroup は、1行に書いた group の値から引用符を外して返します。ブロックスカラー（| や >）とフロー形式は
@@ -2173,77 +2409,104 @@ var (
 // 越えないよう、検出の成功と、needs のすべての検査と identity root の apply の成功を含むときだけ認めます。if: は
 // [ifCondition] で読む。
 func checkDetection(job workflow.Job, jobs []workflow.Job, gateEnv string, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	type gated struct {
-		job  workflow.Job
-		gate gate
-	}
-	var detectors, upstream, targets []workflow.Job
-	var checks []gated
+	var dn detectionNeeds
 	var findings []lintreport.Finding
 	drift := isDrift(job)
 	for _, n := range needs(job) {
 		i := slices.IndexFunc(jobs, func(j workflow.Job) bool { return j.ID == n })
-		if i >= 0 && runsGate(jobs[i], detectionGate) {
-			detectors = append(detectors, jobs[i])
-			continue
-		}
-		if i >= 0 && drift && runsGate(jobs[i], targetGate) {
-			targets = append(targets, jobs[i])
-			continue
-		}
-		if i >= 0 && upstreamApply(job, jobs[i]) {
-			upstream = append(upstream, jobs[i])
-			continue
-		}
-		if i >= 0 && gateEnv != "" && jobs[i].ID == lockJobPrefix+gateEnv && runsGate(jobs[i], gate{marks: lockRun}) && runsGate(jobs[i], sourceGate) {
-			g := lockGate
-			g.inline = download
-			checks = append(checks, gated{jobs[i], g})
-			continue
-		}
-		k := slices.IndexFunc(applyGates, func(g gate) bool { return i >= 0 && runsGate(jobs[i], g) })
-		if k < 0 {
+		if i < 0 || !dn.add(job, jobs[i], drift, gateEnv, download) {
 			findings = append(findings, finding(job.Number, "needs の %s は、%s ではありません。資格情報を取る job が待つ job は、これらの形に限ります", n, allowedNeeds()))
-			continue
 		}
-		checks = append(checks, gated{jobs[i], applyGates[k]})
 	}
 	if gateEnv != "" && slices.ContainsFunc(jobs, mentionsLock) && !slices.Contains(needs(job), lockJobPrefix+gateEnv) {
 		findings = append(findings, finding(job.Number, "plan の job の needs に、受付の job %s%s を置いてください。受付の前に plan を始めます", lockJobPrefix, gateEnv))
 	}
-	if len(detectors) == 0 {
+	if len(dn.detectors) == 0 {
 		return append(findings, finding(job.Number, "needs に、make infra-code-gate を走らせる job を同じ workflow の中に置いてください。資格情報を取る job は検出より先にコードを実行しません（ADR-0601 決定9）"))
 	}
-	targetIDs := make([]string, 0, len(targets))
-	for _, t := range targets {
-		targetIDs = append(targetIDs, t.ID)
-		findings = append(findings, checkGateJob(t, targetGate, nil, finding)...)
-	}
-	for _, d := range detectors {
-		findings = append(findings, checkGateJob(d, detectionGate, targetIDs, finding)...)
-	}
-	for _, c := range checks {
-		findings = append(findings, checkGateJob(c.job, c.gate, nil, finding)...)
-	}
+	findings = append(findings, dn.gateJobFindings(finding)...)
 	// drift の job の if: は、木の job と検出の job の成功と昇格の済みを checkDriftTree が見る（if: を欠けば違反にする）。
 	cond, at, ok := ifCondition(job)
 	if !ok || drift {
 		return findings
 	}
+	return append(findings, dn.ifFindings(cond, at, finding)...)
+}
+
+// gatedJob は、資格情報を取る job が needs に置く検査の job と、それを見る規則。
+type gatedJob struct {
+	job  workflow.Job
+	gate gate
+}
+
+// detectionNeeds は、資格情報を取る job の needs の先の job を、検出の job（detectors）・同じ env の identity root の apply の
+// job（upstream）・drift の木の job（targets）・ほかの検査の job（checks）に分けたもの。
+type detectionNeeds struct {
+	detectors, upstream, targets []workflow.Job
+	checks                       []gatedJob
+}
+
+// add は、job の needs の先の dep を、その形に合う組へ足します。drift は job が drift の job か、gateEnv は job が
+// deploy-gate-<env>.yaml の plan の job ならその env、download は受付の job が置ける go-modules の download の step の正本。
+// dep がどの形でもなければ何も足さずに偽を返す。
+func (dn *detectionNeeds) add(job, dep workflow.Job, drift bool, gateEnv string, download gomodules.Download) bool {
+	switch {
+	case runsGate(dep, detectionGate):
+		dn.detectors = append(dn.detectors, dep)
+	case drift && runsGate(dep, targetGate):
+		dn.targets = append(dn.targets, dep)
+	case upstreamApply(job, dep):
+		dn.upstream = append(dn.upstream, dep)
+	case gateEnv != "" && dep.ID == lockJobPrefix+gateEnv && runsGate(dep, gate{marks: lockRun}) && runsGate(dep, sourceGate):
+		g := lockGate
+		g.inline = download
+		dn.checks = append(dn.checks, gatedJob{dep, g})
+	default:
+		k := slices.IndexFunc(applyGates, func(g gate) bool { return runsGate(dep, g) })
+		if k < 0 {
+			return false
+		}
+		dn.checks = append(dn.checks, gatedJob{dep, applyGates[k]})
+	}
+	return true
+}
+
+// gateJobFindings は、drift の木の job・検出の job・ほかの検査の job を、それぞれの規則の [checkGateJob] で検査します。
+// 検出の job は needs に drift の木の job を置ける。
+func (dn *detectionNeeds) gateJobFindings(finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	findings := make([]lintreport.Finding, 0, len(dn.targets)+len(dn.detectors)+len(dn.checks))
+	targetIDs := make([]string, 0, len(dn.targets))
+	for _, t := range dn.targets {
+		targetIDs = append(targetIDs, t.ID)
+		findings = append(findings, checkGateJob(t, targetGate, nil, finding)...)
+	}
+	for _, d := range dn.detectors {
+		findings = append(findings, checkGateJob(d, detectionGate, targetIDs, finding)...)
+	}
+	for _, c := range dn.checks {
+		findings = append(findings, checkGateJob(c.job, c.gate, nil, finding)...)
+	}
+	return findings
+}
+
+// ifFindings は、at 行目の job の if: の式 cond が、status の関数・論理和・否定を持つか、検出の job のどれかと、ほかの検査の
+// job と identity root の apply の job のすべての成功を含まなければ、その違反を返します。
+func (dn *detectionNeeds) ifFindings(cond string, at int, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
 	if escapesFailure(cond) {
 		findings = append(findings, finding(at, "job の if: に status の関数・|| ・! を置かないでください。検出の失敗を越えて走ります"))
 	}
-	if !slices.ContainsFunc(detectors, func(d workflow.Job) bool { return requiresSuccess(cond, d.ID) }) {
-		findings = append(findings, finding(at, "job の if: に needs.%s.result == 'success' を含めてください", detectors[0].ID))
+	if !slices.ContainsFunc(dn.detectors, func(d workflow.Job) bool { return requiresSuccess(cond, d.ID) }) {
+		findings = append(findings, finding(at, needsSuccessFormat, dn.detectors[0].ID))
 	}
-	for _, c := range checks {
+	for _, c := range dn.checks {
 		if !requiresSuccess(cond, c.job.ID) {
-			findings = append(findings, finding(at, "job の if: に needs.%s.result == 'success' を含めてください", c.job.ID))
+			findings = append(findings, finding(at, needsSuccessFormat, c.job.ID))
 		}
 	}
-	for _, u := range upstream {
+	for _, u := range dn.upstream {
 		if !requiresSuccess(cond, u.ID) {
-			findings = append(findings, finding(at, "job の if: に needs.%s.result == 'success' を含めてください", u.ID))
+			findings = append(findings, finding(at, needsSuccessFormat, u.ID))
 		}
 	}
 	return findings
@@ -2255,8 +2518,8 @@ func upstreamApply(job, dep workflow.Job) bool {
 	if isUnlock(job) || isHold(job) || isReimport(job) || isUnlock(dep) || isHold(dep) || isReimport(dep) || !hasLine(dep, credentials) {
 		return false
 	}
-	env, ok := strings.CutSuffix(entryRoot(job, ciApply), "-workload")
-	return ok && env != "" && entryRoot(dep, ciApply) == env+"-identity"
+	env, ok := strings.CutSuffix(entryRoot(job, ciApply), workloadSuffix)
+	return ok && env != "" && entryRoot(dep, ciApply) == env+identitySuffix
 }
 
 // checkUpstream は、workload root の apply の job が、同じ workflow の同じ env の identity root の apply の job を
@@ -2324,7 +2587,7 @@ func handoffEntries(lines []workflow.Line, env string) []workflow.Line {
 		if !isKindEntry(cientry.Plan, l.Text) {
 			continue
 		}
-		if m := entryRuns[cientry.Plan].FindStringSubmatch(l.Text); m[1] == env+"-identity" {
+		if m := entryRuns[cientry.Plan].FindStringSubmatch(l.Text); m[1] == env+identitySuffix {
 			found = append(found, l)
 		}
 	}
@@ -2345,21 +2608,29 @@ func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ..
 		for _, l := range entries {
 			inSteps[l.Number] = true
 		}
-		got := map[string][]string{}
-		for _, e := range stepEnvLines(step) {
-			if e.kind == envEntry {
-				got[e.key] = append(got[e.key], e.value)
-			}
-		}
-		for _, kv := range lockHandoff(env) {
-			if vs := got[kv[0]]; len(vs) != 1 || vs[0] != kv[1] {
-				findings = append(findings, finding(step.Lines[0].Number, "identity root の plan の入口の step の env: に、%s: %s をちょうど1つ置いてください。昇格の plan は受付が決めた先行する apply を評価します", kv[0], kv[1]))
-			}
-		}
+		findings = append(findings, stepHandoffFindings(step, env, finding)...)
 	}
 	for _, l := range handoffEntries(job.Lines, env) {
 		if !inSteps[l.Number] {
 			findings = append(findings, finding(l.Number, "identity root の plan の入口の行を step に帰属できません。受付の値の渡し先を読めません"))
+		}
+	}
+	return findings
+}
+
+// stepHandoffFindings は、identity root の plan の入口を走らせる step の env: が、lockHandoff の名前ごとに決めた値をちょうど
+// 1つ持たなければ、その違反を返します。
+func stepHandoffFindings(step workflow.Step, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	got := map[string][]string{}
+	for _, e := range stepEnvLines(step) {
+		if e.kind == envEntry {
+			got[e.key] = append(got[e.key], e.value)
+		}
+	}
+	var findings []lintreport.Finding
+	for _, kv := range lockHandoff(env) {
+		if vs := got[kv[0]]; len(vs) != 1 || vs[0] != kv[1] {
+			findings = append(findings, finding(step.Lines[0].Number, "identity root の plan の入口の step の env: に、%s: %s をちょうど1つ置いてください。昇格の plan は受付が決めた先行する apply を評価します", kv[0], kv[1]))
 		}
 	}
 	return findings
@@ -2382,15 +2653,7 @@ func allowedNeeds() string {
 // allowed が空でなければ、検査の job は needs にちょうど allowed の job（資格情報を持たない drift の木の job）を置ける。
 func checkGateJob(d workflow.Job, g gate, allowed []string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
-	// egress が生成した bullfrog の三つ組は見逃す（harden.GeneratedLines。ADR-0702 決定20）。正本と同じ go-modules の
-	// download の step も見逃す（[gate] の inline）。
-	generated := maps.Clone(harden.GeneratedLines(d))
-	if generated == nil {
-		generated = map[int]bool{}
-	}
-	for n := range g.inline.StepLines(d) {
-		generated[n] = true
-	}
+	generated := gateGenerated(d, g)
 	// 依存先が skip すると検査の job も skip され、後続は走らないまま失敗も報告されない。drift の木の job の skip は、
 	// drift の job の skip を経て、報告の job が失敗として読む（checkDriftWiring）。
 	if _, at, ok := jobKey(d, "needs"); ok {
@@ -2399,11 +2662,32 @@ func checkGateJob(d workflow.Job, g gate, allowed []string, finding func(int, st
 			findings = append(findings, finding(at, "%s %s に needs: を置かないでください（drift の job の検出の job に限り、drift の木の job だけを置けます）", g.label, d.ID))
 		}
 	}
+	findings = append(findings, gateLineFindings(d, g, generated, finding)...)
+	return append(findings, gateStepFindings(d, g, generated, finding)...)
+}
+
+// gateGenerated は、検査の job d のうち、検査の規則で見逃す行の番号の集合を返します。egress が生成した bullfrog の三つ組
+// （harden.GeneratedLines。ADR-0702 決定20）と、正本と同じ go-modules の download の step（[gate] の inline）の行である。
+func gateGenerated(d workflow.Job, g gate) map[int]bool {
+	generated := maps.Clone(harden.GeneratedLines(d))
+	if generated == nil {
+		generated = map[int]bool{}
+	}
+	for n := range g.inline.StepLines(d) {
+		generated[n] = true
+	}
+	return generated
+}
+
+// gateLineFindings は、検査の job d のコメントでない行のうち、generated のほかで skip・失敗の無視・別の場所や shell での
+// 実行をさせるキー、MAKEFLAGS・MAKEFILES を渡す行と、[checkIndirect] の違反を返します。g.env を持つ検査は step の env: を
+// 置ける（名前は [gateStepFindings] が見る）。
+func gateLineFindings(d workflow.Job, g gate, generated map[int]bool, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
 	for _, l := range d.Lines {
 		if commentLine.MatchString(l.Text) {
 			continue
 		}
-		// g.env を持つ検査は step の env: を置ける。名前は下の stepEnvFindings が見る。
 		if len(g.env) > 0 && stepEnv.MatchString(l.Text) {
 			continue
 		}
@@ -2415,6 +2699,13 @@ func checkGateJob(d workflow.Job, g gate, allowed []string, finding func(int, st
 		}
 		findings = append(findings, checkIndirect(l, finding)...)
 	}
+	return findings
+}
+
+// gateStepFindings は、検査の job d の step のうち、g の inline の step のほかで、generated でない run: が g の検査でない
+// 違反と、g.env を持つ検査なら step の env: の違反（[stepEnvFindings]）を返します。
+func gateStepFindings(d workflow.Job, g gate, generated map[int]bool, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
 	for _, step := range workflow.SplitSteps(d) {
 		if g.inline.MatchStep(step) {
 			continue
@@ -2444,11 +2735,7 @@ func checkApplyGate(job workflow.Job, jobs []workflow.Job, g gate, finding func(
 // 閉じた集合に限る。各形を拒む理由は、その違反の文が持つ。
 func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	findings := checkInherited(w.preamble, job.Lines, finding)
-	for _, key := range []string{"continue-on-error", "container", "services", "defaults", "env"} {
-		if _, at, ok := jobKey(job, key); ok {
-			findings = append(findings, finding(at, "資格情報を取る job に %s: を置かないでください", key))
-		}
-	}
+	findings = append(findings, forbiddenJobKeys(job, "資格情報を取る job に %s: を置かないでください", finding)...)
 	// egress が生成した回復の step の run: は見逃す（harden.GeneratedLines。ADR-0702 決定20）。
 	generated := harden.GeneratedLines(job)
 	handoff := ""
@@ -2461,27 +2748,43 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 		if !ok || generated[runs.Number] {
 			continue
 		}
-		entry, credStep := ciEntry.MatchString(runs.Text), credentials.MatchString(runs.Text)
-		// 拒否の確認は plan の role を取る plan と drift の job でだけ入口と同じに扱う。形と位置は checkDenied が見る。
-		if deniedLine.MatchString(runs.Text) {
-			if refusal != refuseUntrusted && (refusal != refuseOffDefault || !isDrift(job)) {
-				findings = append(findings, finding(runs.Number, "make ci-assume-denied は plan と drift の job にだけ置いてください"))
-			}
-			entry = deniedRun.MatchString(runs.Text)
+		findings = append(findings, hiddenStepFindings(job, step, runs, cred, refusal, finding)...)
+	}
+	return findings
+}
+
+// hiddenStepFindings は、資格情報を取る job の、run: の行 runs を持つ step が、資格情報より前の拒否の step・資格情報を取る
+// step・CI の入口・plan と drift の job の make ci-assume-denied のどれでもないか、それを skip させるか別の shell や場所で
+// 走らせる形の違反を返します。
+func hiddenStepFindings(job workflow.Job, step workflow.Step, runs, cred workflow.Line, refusal string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	entry, credStep := ciEntry.MatchString(runs.Text), credentials.MatchString(runs.Text)
+	// 拒否の確認は plan の role を取る plan と drift の job でだけ入口と同じに扱う。形と位置は checkDenied が見る。
+	if deniedLine.MatchString(runs.Text) {
+		if refusal != refuseUntrusted && (refusal != refuseOffDefault || !isDrift(job)) {
+			findings = append(findings, finding(runs.Number, "make ci-assume-denied は plan と drift の job にだけ置いてください"))
 		}
-		// 拒否の step と認めるのは、役割の id を持ち資格情報より前に在るものだけ。後ろの run: は資格情報を読める。
-		refuses := hasStepID(step, refusal) && step.Number < cred.Number
-		if !entry && !credStep && !refuses {
-			findings = append(findings, finding(runs.Number, "資格情報を取る job の run: は、資格情報より前の拒否の step・make ci-aws-credentials・CI の入口・plan と drift の job の make ci-assume-denied だけにしてください。ほかの run: は後続の step の PATH と環境を替えるか、資格情報を読みます"))
-		}
-		for _, l := range step.Lines {
-			switch {
-			case (entry || credStep) && (stepIf.MatchString(l.Text) || stepContinue.MatchString(l.Text) || stepShell.MatchString(l.Text) || stepWorkDir.MatchString(l.Text)):
-				findings = append(findings, finding(l.Number, "資格情報を取る step と CI の入口の step に if:・continue-on-error:・shell:・working-directory: を置かないでください。skip も失敗も成功として報告され、別の Makefile を走らせます"))
-			case !entry && !credStep && (stepShell.MatchString(l.Text) || stepWorkDir.MatchString(l.Text)):
-				// 拒否の step の if: と continue-on-error: は checkRefusal が見る。
-				findings = append(findings, finding(l.Number, "拒否の step に shell:・working-directory: を置かないでください。拒否を実行させずに通します"))
-			}
+		entry = deniedRun.MatchString(runs.Text)
+	}
+	// 拒否の step と認めるのは、役割の id を持ち資格情報より前に在るものだけ。後ろの run: は資格情報を読める。
+	refuses := hasStepID(step, refusal) && step.Number < cred.Number
+	if !entry && !credStep && !refuses {
+		findings = append(findings, finding(runs.Number, "資格情報を取る job の run: は、資格情報より前の拒否の step・make ci-aws-credentials・CI の入口・plan と drift の job の make ci-assume-denied だけにしてください。ほかの run: は後続の step の PATH と環境を替えるか、資格情報を読みます"))
+	}
+	return append(findings, hiddenStepKeyFindings(step, entry || credStep, finding)...)
+}
+
+// hiddenStepKeyFindings は、step の行のうち、入口か資格情報を取る step（entry）の if:・continue-on-error:・shell:・
+// working-directory: と、それ以外の step の shell:・working-directory: の違反を返します。
+func hiddenStepKeyFindings(step workflow.Step, entry bool, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range step.Lines {
+		switch {
+		case entry && skipsOrRelocates(l.Text):
+			findings = append(findings, finding(l.Number, "資格情報を取る step と CI の入口の step に if:・continue-on-error:・shell:・working-directory: を置かないでください。skip も失敗も成功として報告され、別の Makefile を走らせます"))
+		case !entry && (stepShell.MatchString(l.Text) || stepWorkDir.MatchString(l.Text)):
+			// 拒否の step の if: と continue-on-error: は checkRefusal が見る。
+			findings = append(findings, finding(l.Number, "拒否の step に shell:・working-directory: を置かないでください。拒否を実行させずに通します"))
 		}
 	}
 	return findings
@@ -2491,25 +2794,10 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 // 道具を差し替える形を検査します。資格情報を取る job と、検出の待ちを委ねられる呼び出し元の検出の job（[callerGateProblem]）
 // は、この規則を同じく受ける。
 func checkInherited(preamble, lines []workflow.Line, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	var findings []lintreport.Finding
-	for _, l := range append(slices.Clone(preamble), lines...) {
-		if commentLine.MatchString(l.Text) {
-			continue
-		}
-		if makeFlags.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
-		}
-		if pathKey.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と terraform を別のものに差し替えます"))
-		}
-		findings = append(findings, checkIndirect(l, finding)...)
-	}
-	for _, l := range preamble {
-		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
-		}
-	}
-	return findings
+	findings := makeOverrideFindings(append(slices.Clone(preamble), lines...),
+		"MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます",
+		"PATH を替えないでください。make と terraform を別のものに差し替えます", finding)
+	return append(findings, preambleDefaultsFindings(preamble, "資格情報を取る job か、その job が待つ検出の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます", finding)...)
 }
 
 // checkIndirect は、step の外から PATH と環境を替える書き込みと、別の場所の値を持ち込むアンカーを検査します。
@@ -2573,40 +2861,53 @@ type envLine struct {
 // 直前の名前の値がブロックスカラーのときだけ値の続きとして返さない。コメントと空の行は返さない。
 func stepEnvLines(step workflow.Step) []envLine {
 	var lines []envLine
-	in, keyIndent, inValue := false, 0, false
+	var scan envScan
 	for _, l := range step.Lines {
 		if commentLine.MatchString(l.Text) || strings.TrimSpace(l.Text) == "" {
 			continue
 		}
-		if m := stepEnv.FindStringSubmatch(l.Text); m != nil {
-			in, keyIndent, inValue = true, 0, false
-			kind := envBlock
-			if m[1] != "" && !strings.HasPrefix(m[1], "#") {
-				kind = envFlow
-			}
-			lines = append(lines, envLine{line: l, kind: kind})
-			continue
+		if e, ok := scan.read(l); ok {
+			lines = append(lines, e)
 		}
-		indent := len(l.Text) - len(strings.TrimLeft(l.Text, " "))
-		if !in || indent <= 8 {
-			in = false
-			continue
-		}
-		if keyIndent == 0 {
-			keyIndent = indent
-		}
-		if indent > keyIndent && inValue {
-			continue
-		}
-		m := stepEnvKey.FindStringSubmatch(l.Text)
-		if indent != keyIndent || m == nil {
-			lines = append(lines, envLine{line: l, kind: envUnreadable})
-			continue
-		}
-		inValue = blockScalar.MatchString(m[2])
-		lines = append(lines, envLine{line: l, kind: envEntry, key: m[1], value: m[2]})
 	}
 	return lines
+}
+
+// envScan は、step の行を順に読む間の、env: の中に居るか（in）、名前の桁（keyIndent。0 は未定）、直前の名前の値が
+// ブロックスカラーか（inValue）。
+type envScan struct {
+	in        bool
+	keyIndent int
+	inValue   bool
+}
+
+// read は、コメントでも空でもない step の行 l を読み進め、l が [stepEnvLines] の返す行なら、その行と真を返します。
+func (s *envScan) read(l workflow.Line) (envLine, bool) {
+	if m := stepEnv.FindStringSubmatch(l.Text); m != nil {
+		s.in, s.keyIndent, s.inValue = true, 0, false
+		kind := envBlock
+		if m[1] != "" && !strings.HasPrefix(m[1], "#") {
+			kind = envFlow
+		}
+		return envLine{line: l, kind: kind}, true
+	}
+	indent := len(l.Text) - len(strings.TrimLeft(l.Text, " "))
+	if !s.in || indent <= 8 {
+		s.in = false
+		return envLine{}, false
+	}
+	if s.keyIndent == 0 {
+		s.keyIndent = indent
+	}
+	if indent > s.keyIndent && s.inValue {
+		return envLine{}, false
+	}
+	m := stepEnvKey.FindStringSubmatch(l.Text)
+	if indent != s.keyIndent || m == nil {
+		return envLine{line: l, kind: envUnreadable}, true
+	}
+	s.inValue = blockScalar.MatchString(m[2])
+	return envLine{line: l, kind: envEntry, key: m[1], value: m[2]}, true
 }
 
 func stepRunLine(step workflow.Step) (workflow.Line, bool) {
@@ -2717,40 +3018,50 @@ func checkTerraform(job workflow.Job, kind string, finding func(int, string, ...
 // action を呼ばないことを検査します。step に切り出せなかった uses: は、job の行から別に数えて落とします。
 func checkSteps(job workflow.Job, cred workflow.Line, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
-	total, seen := 0, 0
-	for _, l := range job.Lines {
-		if !commentLine.MatchString(l.Text) && anyUses.MatchString(l.Text) {
-			total++
-		}
-	}
+	total, seen := usesCount(job.Lines), 0
 	for _, step := range workflow.SplitSteps(job) {
-		for _, l := range step.Lines {
-			if !commentLine.MatchString(l.Text) && anyUses.MatchString(l.Text) {
-				seen++
-			}
-		}
-		checkout, persists := false, false
-		for _, l := range step.Lines {
-			if commentLine.MatchString(l.Text) {
-				continue
-			}
-			if anyUses.MatchString(l.Text) && !stepUses.MatchString(l.Text) {
-				// 引用符付きのキーやフロースタイルの step は、下の2つの検査が読めない。
-				findings = append(findings, finding(l.Number, "uses: を読み取れません。`- uses: <action>` の形で書いてください"))
-				continue
-			}
-			checkout = checkout || checkoutUses.MatchString(l.Text)
-			persists = persists || noPersist.MatchString(l.Text)
-			if l.Number > cred.Number && stepUses.MatchString(l.Text) {
-				findings = append(findings, finding(l.Number, "資格情報を取った後の step で action を呼ばないでください。session が action へ届きます"))
-			}
-		}
-		if checkout && !persists {
-			findings = append(findings, finding(step.Number, "actions/checkout に persist-credentials: false を置いてください"))
-		}
+		seen += usesCount(step.Lines)
+		findings = append(findings, stepUsesFindings(step, cred, finding)...)
 	}
 	if total > seen {
 		findings = append(findings, finding(job.Number, "steps を読めません（uses: %d 件のうち %d 件）。step は steps: より2桁深い `- ` で書いてください", total, total-seen))
+	}
+	return findings
+}
+
+// usesCount は、lines のコメントでない行のうち、uses: を持つ行の数を返します。
+func usesCount(lines []workflow.Line) int {
+	n := 0
+	for _, l := range lines {
+		if !commentLine.MatchString(l.Text) && anyUses.MatchString(l.Text) {
+			n++
+		}
+	}
+	return n
+}
+
+// stepUsesFindings は、資格情報を持つ job の step の、読めない uses:、資格情報 cred の後で action を呼ぶ uses:、
+// persist-credentials: false を持たない actions/checkout の違反を返します。
+func stepUsesFindings(step workflow.Step, cred workflow.Line, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	checkout, persists := false, false
+	for _, l := range step.Lines {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		if anyUses.MatchString(l.Text) && !stepUses.MatchString(l.Text) {
+			// 引用符付きのキーやフロースタイルの step は、下の2つの検査が読めない。
+			findings = append(findings, finding(l.Number, "uses: を読み取れません。`- uses: <action>` の形で書いてください"))
+			continue
+		}
+		checkout = checkout || checkoutUses.MatchString(l.Text)
+		persists = persists || noPersist.MatchString(l.Text)
+		if l.Number > cred.Number && stepUses.MatchString(l.Text) {
+			findings = append(findings, finding(l.Number, "資格情報を取った後の step で action を呼ばないでください。session が action へ届きます"))
+		}
+	}
+	if checkout && !persists {
+		findings = append(findings, finding(step.Number, "actions/checkout に persist-credentials: false を置いてください"))
 	}
 	return findings
 }
@@ -2793,14 +3104,7 @@ func environment(job workflow.Job) (string, int) {
 		}
 		name, line := m[1], l.Number
 		if name == "" {
-			for _, next := range job.Lines[i+1:] {
-				if !strings.HasPrefix(next.Text, "      ") {
-					break
-				}
-				if n := envName.FindStringSubmatch(next.Text); n != nil {
-					name, line = n[1], next.Number
-				}
-			}
+			name, line = blockEnvName(job.Lines[i+1:], name, line)
 		}
 		name = strings.Trim(name, `"'`)
 		if strings.Contains(name, "${{") {
@@ -2811,42 +3115,71 @@ func environment(job workflow.Job) (string, int) {
 	return "", job.Number
 }
 
+// blockEnvName は、job の environment: の mapping の行 lines（job の直下のキーより深い行が続く間）の、最後の name: の値と
+// 行を返します。name: が無ければ name と line をそのまま返す。
+func blockEnvName(lines []workflow.Line, name string, line int) (string, int) {
+	for _, next := range lines {
+		if !strings.HasPrefix(next.Text, jobChildIndent) {
+			break
+		}
+		if n := envName.FindStringSubmatch(next.Text); n != nil {
+			name, line = n[1], next.Number
+		}
+	}
+	return name, line
+}
+
 // triggers は、workflow の on: の起動条件ごとの本文と、on: の行を返します。
 func triggers(preamble []workflow.Line) (map[string][]workflow.Line, int) {
-	out := map[string][]workflow.Line{}
 	for i, l := range preamble {
 		m := onKey.FindStringSubmatch(l.Text)
 		if m == nil {
 			continue
 		}
 		if v := strings.Trim(m[1], "[] "); v != "" {
+			out := map[string][]workflow.Line{}
 			for _, k := range strings.Split(v, ",") {
 				out[strings.Trim(strings.TrimSpace(k), `"'`)] = nil
 			}
 			return out, l.Number
 		}
-		current := ""
-		for _, next := range preamble[i+1:] {
-			if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
-				continue
-			}
-			if !strings.HasPrefix(next.Text, "  ") {
-				break
-			}
-			if k := triggerKey.FindStringSubmatch(next.Text); k != nil {
-				current = k[1]
-				out[current] = nil
-				// 値を同じ行に書いた起動条件（フロー形式）は、本文として残して検査に読ませる。
-				if k[2] != "" {
-					out[current] = append(out[current], next)
-				}
-				continue
-			}
-			out[current] = append(out[current], next)
-		}
-		return out, l.Number
+		return triggerBlock(preamble[i+1:]), l.Number
 	}
-	return out, 1
+	return map[string][]workflow.Line{}, 1
+}
+
+// triggerBlock は、on: の行に続く lines の、mapping の起動条件ごとの本文を返します。値を同じ行に書いた起動条件（フロー形式）は、
+// その行を本文として残して検査に読ませる。
+func triggerBlock(lines []workflow.Line) map[string][]workflow.Line {
+	out := map[string][]workflow.Line{}
+	current := ""
+	for _, next := range blockLines(lines, "  ") {
+		if k := triggerKey.FindStringSubmatch(next.Text); k != nil {
+			current = k[1]
+			out[current] = nil
+			if k[2] != "" {
+				out[current] = append(out[current], next)
+			}
+			continue
+		}
+		out[current] = append(out[current], next)
+	}
+	return out
+}
+
+// blockLines は、lines の先頭から、空でもコメントでもない行が indent で始まる間の、空でもコメントでもない行を返します。
+func blockLines(lines []workflow.Line, indent string) []workflow.Line {
+	var out []workflow.Line
+	for _, next := range lines {
+		if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
+			continue
+		}
+		if !strings.HasPrefix(next.Text, indent) {
+			break
+		}
+		out = append(out, next)
+	}
+	return out
 }
 
 func triggerNames(on map[string][]workflow.Line) []string {
@@ -2873,20 +3206,26 @@ func needs(job workflow.Job) []string {
 			}
 			return out
 		}
-		var out []string
-		for _, next := range job.Lines[i+1:] {
-			if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
-				continue
-			}
-			item := listItem.FindStringSubmatch(next.Text)
-			if item == nil {
-				break
-			}
-			out = append(out, item[1])
-		}
-		return out
+		return listItems(job.Lines[i+1:])
 	}
 	return nil
+}
+
+// listItems は、needs: の行に続く lines の、ブロックの並びの項目を返します。空の行とコメントの行は読み飛ばし、項目でない
+// 行で終える。
+func listItems(lines []workflow.Line) []string {
+	var out []string
+	for _, next := range lines {
+		if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
+			continue
+		}
+		item := listItem.FindStringSubmatch(next.Text)
+		if item == nil {
+			break
+		}
+		out = append(out, item[1])
+	}
+	return out
 }
 
 func hasStepID(step workflow.Step, id string) bool {
@@ -2904,16 +3243,11 @@ func cancelsNothing(lines []workflow.Line, indent string) bool {
 		if m := concurrencyAt.FindStringSubmatch(l.Text); m == nil || m[1] != indent {
 			continue
 		}
-		for _, next := range lines[i+1:] {
-			if strings.TrimSpace(next.Text) == "" || commentLine.MatchString(next.Text) {
-				continue
-			}
-			if !strings.HasPrefix(next.Text, indent+"  ") {
-				break
-			}
-			if m := noCancel.FindStringSubmatch(next.Text); m != nil && m[1] == indent+"  " {
-				return true
-			}
+		if slices.ContainsFunc(blockLines(lines[i+1:], indent+"  "), func(next workflow.Line) bool {
+			m := noCancel.FindStringSubmatch(next.Text)
+			return m != nil && m[1] == indent+"  "
+		}) {
+			return true
 		}
 	}
 	return false
@@ -2962,7 +3296,7 @@ func jobKey(job workflow.Job, key string) (string, int, bool) {
 		}
 		parts := []string{m[2]}
 		for _, next := range job.Lines[i+1:] {
-			if !strings.HasPrefix(next.Text, "      ") {
+			if !strings.HasPrefix(next.Text, jobChildIndent) {
 				break
 			}
 			parts = append(parts, strings.TrimSpace(next.Text))
@@ -3023,16 +3357,7 @@ func checkRevertWiring(file, source string) (bool, []lintreport.Finding) {
 	} else {
 		findings = append(findings, checkRevertPlan(rp, apply, filepath.Base(file), finding)...)
 	}
-
-	if nf, ok := byID["notify-failure"]; !ok {
-		findings = append(findings, finding(1, "apply の job を持つ workflow に notify-failure の job がありません"))
-	} else {
-		for _, a := range apply {
-			if !slices.Contains(needs(nf), a) {
-				findings = append(findings, finding(nf.Number, "notify-failure の needs に %s がありません", a))
-			}
-		}
-	}
+	findings = append(findings, checkNotifyFailure(byID, apply, finding)...)
 	for _, a := range apply {
 		// apply-revert は最後に成功した run の job を表示名で引くので、表示名を id と同じにしておく。
 		if slices.ContainsFunc(byID[a].Lines, func(l workflow.Line) bool { return jobName.MatchString(l.Text) }) {
@@ -3045,6 +3370,22 @@ func checkRevertWiring(file, source string) (bool, []lintreport.Finding) {
 	return true, findings
 }
 
+// checkNotifyFailure は、id ごとの job（byID）に notify-failure の job が在り、その needs が apply の job のすべてを持つことを
+// 検査します。
+func checkNotifyFailure(byID map[string]workflow.Job, apply []string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	nf, ok := byID["notify-failure"]
+	if !ok {
+		return []lintreport.Finding{finding(1, "apply の job を持つ workflow に notify-failure の job がありません")}
+	}
+	var findings []lintreport.Finding
+	for _, a := range apply {
+		if !slices.Contains(needs(nf), a) {
+			findings = append(findings, finding(nf.Number, "notify-failure の needs に %s がありません", a))
+		}
+	}
+	return findings
+}
+
 func checkRevertPlan(rp workflow.Job, apply []string, base string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
 	got := slices.Clone(needs(rp))
@@ -3052,18 +3393,39 @@ func checkRevertPlan(rp workflow.Job, apply []string, base string, finding func(
 	if !slices.Equal(got, apply) {
 		findings = append(findings, finding(rp.Number, "revert-plan の needs が apply の job（%s）と一致しません（%s）", strings.Join(apply, ", "), strings.Join(got, ", ")))
 	}
-	cond := ""
-	for _, l := range rp.Lines {
-		if m := jobIf.FindStringSubmatch(l.Text); m != nil {
-			cond = m[1]
-		}
-	}
+	cond := lastJobIf(rp)
 	for _, a := range apply {
 		if !strings.Contains(cond, "needs."+a+".result == 'failure'") {
 			findings = append(findings, finding(rp.Number, "revert-plan の if: に needs.%s.result == 'failure' がありません", a))
 		}
 	}
+	passed, workflowName, f := revertResultsFindings(rp, finding)
+	findings = append(findings, f...)
+	slices.Sort(passed)
+	if !slices.Equal(passed, apply) {
+		findings = append(findings, finding(rp.Number, "APPLY_REVERT_RESULTS が渡す job（%s）が apply の job（%s）と一致しません", strings.Join(passed, ", "), strings.Join(apply, ", ")))
+	}
+	if workflowName != base {
+		findings = append(findings, finding(rp.Number, "APPLY_REVERT_WORKFLOW が %q で、この workflow のファイル名 %q ではありません", workflowName, base))
+	}
+	return findings
+}
 
+// lastJobIf は、job の直下の if: の行のうち最後のものの、if: の後ろの字面を返します。無ければ空を返す。
+func lastJobIf(job workflow.Job) string {
+	cond := ""
+	for _, l := range job.Lines {
+		if m := jobIf.FindStringSubmatch(l.Text); m != nil {
+			cond = m[1]
+		}
+	}
+	return cond
+}
+
+// revertResultsFindings は、revert-plan の job rp の APPLY_REVERT_RESULTS が渡す job の id の並びと、最後の
+// APPLY_REVERT_WORKFLOW の値と、APPLY_REVERT_RESULTS の項が別の job の結果を参照する違反を返します。
+func revertResultsFindings(rp workflow.Job, finding func(int, string, ...any) lintreport.Finding) ([]string, string, []lintreport.Finding) {
+	var findings []lintreport.Finding
 	var passed []string
 	workflowName := ""
 	for i, l := range rp.Lines {
@@ -3074,28 +3436,26 @@ func checkRevertPlan(rp workflow.Job, apply []string, base string, finding func(
 		if m == nil {
 			continue
 		}
-		value := []string{l.Text}
-		for _, next := range rp.Lines[i+1:] {
-			if strings.TrimSpace(next.Text) != "" && !strings.HasPrefix(next.Text, m[1]+" ") {
-				break
-			}
-			value = append(value, next.Text)
-		}
-		for _, r := range revertResults.FindAllStringSubmatch(strings.Join(value, "\n"), -1) {
+		for _, r := range revertResults.FindAllStringSubmatch(continuedValue(rp.Lines[i:], m[1]), -1) {
 			if r[1] != r[2] || r[1] != r[3] || r[1] != r[4] {
 				findings = append(findings, finding(l.Number, "APPLY_REVERT_RESULTS の %s が、別の job の結果を参照しています", r[1]))
 			}
 			passed = append(passed, r[1])
 		}
 	}
-	slices.Sort(passed)
-	if !slices.Equal(passed, apply) {
-		findings = append(findings, finding(rp.Number, "APPLY_REVERT_RESULTS が渡す job（%s）が apply の job（%s）と一致しません", strings.Join(passed, ", "), strings.Join(apply, ", ")))
+	return passed, workflowName, findings
+}
+
+// continuedValue は、lines の最初の行と、それに続く、indent より深いか空白だけの行を、改行でつないで返します。
+func continuedValue(lines []workflow.Line, indent string) string {
+	value := []string{lines[0].Text}
+	for _, next := range lines[1:] {
+		if strings.TrimSpace(next.Text) != "" && !strings.HasPrefix(next.Text, indent+" ") {
+			break
+		}
+		value = append(value, next.Text)
 	}
-	if workflowName != base {
-		findings = append(findings, finding(rp.Number, "APPLY_REVERT_WORKFLOW が %q で、この workflow のファイル名 %q ではありません", workflowName, base))
-	}
-	return findings
+	return strings.Join(value, "\n")
 }
 
 func notifiesSuccess(j workflow.Job, apply string) bool {
@@ -3113,90 +3473,123 @@ func notifiesSuccess(j workflow.Job, apply string) bool {
 // lock を残す job と drift の job がちょうど1つずつあることを検査します。数えるのは対象の job（assumesRole）
 // だけである。見た root の数を返し、0件なら errNoTarget にする。
 func checkRootCoverage(rootsDir string, sources map[string]string) (int, []lintreport.Finding, error) {
-	var findings []lintreport.Finding
-	var roots []string
-	err := filepath.WalkDir(rootsDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type()&fs.ModeSymlink != 0 {
-			findings = append(findings, lintreport.Finding{File: path, Line: 1, Message: "root を置くディレクトリの symlink は読みません"})
-			return nil
-		}
-		if !d.IsDir() {
-			return nil
-		}
-		// .terraform は init が作る module と provider の写しで、root ではない。
-		if path != rootsDir && d.Name() == ".terraform" {
-			return filepath.SkipDir
-		}
-		tf, err := filepath.Glob(filepath.Join(path, "*.tf"))
-		if err != nil || len(tf) == 0 {
-			return err
-		}
-		rel, err := filepath.Rel(rootsDir, path)
-		if err != nil {
-			return err
-		}
-		parts := strings.Split(filepath.ToSlash(rel), "/")
-		switch {
-		case len(parts) == 1 && parts[0] != ".":
-			roots = append(roots, parts[0]+"-workload")
-		case len(parts) == 2 && parts[1] == "identity":
-			roots = append(roots, parts[0]+"-identity")
-		default:
-			findings = append(findings, lintreport.Finding{File: path, Line: 1,
-				Message: fmt.Sprintf("root %s が ADR-0604 決定5 の配置（<env>/ と <env>/identity/）の外にあります", filepath.ToSlash(rel))})
-		}
-		return nil
-	})
-	if err != nil {
-		return 0, nil, xerrors.Wrapf(err, "%s の読み取り", rootsDir)
+	walk := rootWalk{rootsDir: rootsDir}
+	if err := filepath.WalkDir(rootsDir, walk.visit); err != nil {
+		return 0, nil, xerrors.Wrapf(err, readFormat, rootsDir)
 	}
+	roots, findings := walk.roots, walk.findings
 	if len(roots) == 0 && len(findings) == 0 {
 		return 0, nil, xerrors.Wrapf(errNoTarget, "%s に root がありません", rootsDir)
 	}
-
 	files := slices.Sorted(maps.Keys(sources))
 	for _, root := range roots {
-		count := func(kind string, pullRequestOnly bool) int {
-			re := cientry.MustPattern(`\bmake\b.*\bci-`, `-`+regexp.QuoteMeta(root)+`(?:\s|$)`, kindOf[kind])
-			n := 0
-			for _, f := range files {
-				split := workflow.SplitJobs(sources[f])
-				if pullRequestOnly {
-					if on, _ := triggers(split.Preamble); !slices.Contains(triggerNames(on), "pull_request") {
-						continue
-					}
-				}
-				for _, job := range split.Jobs {
-					if assumesRole(job) && hasLine(job, re) {
-						n++
-					}
-				}
-			}
-			return n
-		}
-		if n := count(cientry.Plan, true); n == 0 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s を Pull Request で plan する job がありません", root)})
-		}
-		if n := count(cientry.Apply, false); n != 1 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s を apply する job が %d 件です（1件を期待）", root, n)})
-		}
-		if n := count(cientry.Unlock, false); n != 1 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の lock を外す job が %d 件です（1件を期待）", root, n)})
-		}
-		if n := count(cientry.Hold, false); n != 1 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の lock を残す job が %d 件です（1件を期待）", root, n)})
-		}
-		if n := count(cientry.Reimport, false); n > 1 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の state の取り込み直しの job が %d 件です（多くとも1件。ADR-0602 決定13）", root, n)})
-		}
-		if n := count(cientry.Drift, false); n != 1 {
-			findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の drift を検出する job が %d 件です（1件を期待。ADR-0601 決定12）", root, n)})
-		}
+		findings = append(findings, rootPathFindings(rootsDir, root, files, sources)...)
 	}
 	return len(roots), findings, nil
+}
+
+// rootWalk は、rootsDir の下を辿って見つけた root の名前の並びと、辿る途中の違反を集めます。
+type rootWalk struct {
+	rootsDir string
+	roots    []string
+	findings []lintreport.Finding
+}
+
+// visit は、filepath.WalkDir の1つのパスを受け、symlink なら違反を、*.tf を持つディレクトリなら root の名前か配置の外の
+// 違反を足します。.terraform のディレクトリ（init が作る module と provider の写しで、root ではない）の下は辿らない。
+func (w *rootWalk) visit(path string, d fs.DirEntry, err error) error {
+	if err != nil {
+		return err
+	}
+	if d.Type()&fs.ModeSymlink != 0 {
+		w.findings = append(w.findings, lintreport.Finding{File: path, Line: 1, Message: "root を置くディレクトリの symlink は読みません"})
+		return nil
+	}
+	if !d.IsDir() {
+		return nil
+	}
+	if path != w.rootsDir && d.Name() == ".terraform" {
+		return filepath.SkipDir
+	}
+	root, findings, err := rootOf(w.rootsDir, path)
+	if err != nil {
+		return err
+	}
+	if root != "" {
+		w.roots = append(w.roots, root)
+	}
+	w.findings = append(w.findings, findings...)
+	return nil
+}
+
+// rootOf は、rootsDir の下のディレクトリ path が *.tf を持てば、その root の名前（<env> は <env>-workload、<env>/identity は
+// <env>-identity）を返します。ADR-0604 決定5 の配置の外なら空の名前とその違反を、*.tf を持たなければ空の名前だけを返す。
+func rootOf(rootsDir, path string) (string, []lintreport.Finding, error) {
+	tf, err := filepath.Glob(filepath.Join(path, "*.tf"))
+	if err != nil || len(tf) == 0 {
+		return "", nil, err
+	}
+	rel, err := filepath.Rel(rootsDir, path)
+	if err != nil {
+		return "", nil, err
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	switch {
+	case len(parts) == 1 && parts[0] != ".":
+		return parts[0] + workloadSuffix, nil, nil
+	case len(parts) == 2 && parts[1] == "identity":
+		return parts[0] + identitySuffix, nil, nil
+	}
+	return "", []lintreport.Finding{{File: path, Line: 1,
+		Message: fmt.Sprintf("root %s が ADR-0604 決定5 の配置（<env>/ と <env>/identity/）の外にあります", filepath.ToSlash(rel))}}, nil
+}
+
+// rootPathFindings は、root に、Pull Request で起動する workflow の plan の job が1つ以上、apply・lock の解除・lock を残す・
+// drift の job がちょうど1つずつ、state の取り込み直しの job が多くとも1つ無ければ、その違反を返します。
+func rootPathFindings(rootsDir, root string, files []string, sources map[string]string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	count := func(kind string, pullRequestOnly bool) int {
+		return countRootJobs(root, kind, pullRequestOnly, files, sources)
+	}
+	if n := count(cientry.Plan, true); n == 0 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s を Pull Request で plan する job がありません", root)})
+	}
+	if n := count(cientry.Apply, false); n != 1 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s を apply する job が %d 件です（1件を期待）", root, n)})
+	}
+	if n := count(cientry.Unlock, false); n != 1 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の lock を外す job が %d 件です（1件を期待）", root, n)})
+	}
+	if n := count(cientry.Hold, false); n != 1 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の lock を残す job が %d 件です（1件を期待）", root, n)})
+	}
+	if n := count(cientry.Reimport, false); n > 1 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の state の取り込み直しの job が %d 件です（多くとも1件。ADR-0602 決定13）", root, n)})
+	}
+	if n := count(cientry.Drift, false); n != 1 {
+		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s の drift を検出する job が %d 件です（1件を期待。ADR-0601 決定12）", root, n)})
+	}
+	return findings
+}
+
+// countRootJobs は、files の workflow（中身は sources）の対象の job（assumesRole）のうち、root の kind の入口を走らせる
+// job の数を返します。pullRequestOnly なら、pull_request で起動する workflow の job だけを数える。
+func countRootJobs(root, kind string, pullRequestOnly bool, files []string, sources map[string]string) int {
+	re := cientry.MustPattern(`\bmake\b.*\bci-`, `-`+regexp.QuoteMeta(root)+`(?:\s|$)`, kindOf[kind])
+	n := 0
+	for _, f := range files {
+		split := workflow.SplitJobs(sources[f])
+		on, _ := triggers(split.Preamble)
+		if pullRequestOnly && !slices.Contains(triggerNames(on), "pull_request") {
+			continue
+		}
+		for _, job := range split.Jobs {
+			if assumesRole(job) && hasLine(job, re) {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 var (
@@ -3272,11 +3665,7 @@ func checkDriftTree(job workflow.Job, env, envRoot string, jobs []workflow.Job, 
 	if !ok || !runsGate(t, targetGate) {
 		return append(findings, finding(job.Number, "同じ workflow に、make ci-target-drift CI_ENV=%s を走らせる job %s を置いてください", env, target))
 	}
-	for _, l := range t.Lines {
-		if m := targetRun.FindStringSubmatch(l.Text); m != nil && m[1] != env {
-			findings = append(findings, finding(l.Number, "job %s の CI_ENV=%s が、drift の job の env %s と違います", target, m[1], env))
-		}
-	}
+	findings = append(findings, targetEnvFindings(t, env, finding)...)
 	g, ok := byID(gateID)
 	switch {
 	case !ok || !runsGate(g, detectionGate):
@@ -3287,6 +3676,25 @@ func checkDriftTree(job workflow.Job, env, envRoot string, jobs []workflow.Job, 
 		findings = append(findings, checkCheckoutRef(g, target, finding)...)
 	}
 	findings = append(findings, checkCheckoutRef(job, target, finding)...)
+	return append(findings, driftIfFindings(job, target, gateID, envRoot, finding)...)
+}
+
+// targetEnvFindings は、drift の木の job t の make ci-target-drift の CI_ENV が、drift の job の env と違う行ごとの違反を
+// 返します。
+func targetEnvFindings(t workflow.Job, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, l := range t.Lines {
+		if m := targetRun.FindStringSubmatch(l.Text); m != nil && m[1] != env {
+			findings = append(findings, finding(l.Number, "job %s の CI_ENV=%s が、drift の job の env %s と違います", t.ID, m[1], env))
+		}
+	}
+	return findings
+}
+
+// driftIfFindings は、drift の job の if: が、木の job target の root envRoot の昇格の済みと、target と検出の job gateID の
+// 成功を含み、status の関数・論理和・否定を持たないことを検査します。if: が無ければ、job の行の違反にする。
+func driftIfFindings(job workflow.Job, target, gateID, envRoot string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
 	cond, at, ok := jobKey(job, "if")
 	if !ok {
 		cond, at = "", job.Number
@@ -3382,23 +3790,7 @@ func checkDriftWiring(file, source string) (bool, []lintreport.Finding) {
 		findings = append(findings, checkDriftReport(report, wantNeeds, finding)...)
 	}
 	for _, n := range []struct{ id, cond string }{{"notify-failure", driftFailureIf}, {"notify-drift", driftNotifyIf}} {
-		j, ok := byID[n.id]
-		if !ok {
-			findings = append(findings, finding(1, "drift の job を持つ workflow に %s の job がありません", n.id))
-			continue
-		}
-		if !slices.Contains(needs(j), driftReportJob) {
-			findings = append(findings, finding(j.Number, "%s の needs に report がありません", n.id))
-		}
-		if cond, at, ok := jobKey(j, "if"); !ok || ifExpression(cond) != n.cond {
-			if !ok {
-				at = j.Number
-			}
-			findings = append(findings, finding(at, "%s の if: は ${{ %s }} だけにしてください", n.id, n.cond))
-		}
-		if !slices.ContainsFunc(j.Lines, func(l workflow.Line) bool { return notifyUses.MatchString(l.Text) }) {
-			findings = append(findings, finding(j.Number, "%s は uses: ./.github/workflows/notify.yaml で通知してください", n.id))
-		}
+		findings = append(findings, checkDriftNotify(byID, n.id, n.cond, finding)...)
 	}
 	if m, ok := byID[driftMarkJob]; !ok {
 		findings = append(findings, finding(1, "drift の job を持つ workflow に %s の job がありません。drift の通知の後に issue の印を書けません", driftMarkJob))
@@ -3406,6 +3798,29 @@ func checkDriftWiring(file, source string) (bool, []lintreport.Finding) {
 		findings = append(findings, checkDriftMark(m, finding)...)
 	}
 	return true, findings
+}
+
+// checkDriftNotify は、id ごとの job（byID）に通知の job id が在り、needs に report を持ち、if: が ${{ cond }} だけで、
+// notify.yaml で通知することを検査します。
+func checkDriftNotify(byID map[string]workflow.Job, id, cond string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	j, ok := byID[id]
+	if !ok {
+		return []lintreport.Finding{finding(1, "drift の job を持つ workflow に %s の job がありません", id)}
+	}
+	var findings []lintreport.Finding
+	if !slices.Contains(needs(j), driftReportJob) {
+		findings = append(findings, finding(j.Number, "%s の needs に report がありません", id))
+	}
+	if got, at, ok := jobKey(j, "if"); !ok || ifExpression(got) != cond {
+		if !ok {
+			at = j.Number
+		}
+		findings = append(findings, finding(at, "%s の if: は ${{ %s }} だけにしてください", id, cond))
+	}
+	if !slices.ContainsFunc(j.Lines, func(l workflow.Line) bool { return notifyUses.MatchString(l.Text) }) {
+		findings = append(findings, finding(j.Number, "%s は uses: ./.github/workflows/notify.yaml で通知してください", id))
+	}
+	return findings
 }
 
 // checkDriftMark は、issue の drift の集合の印を書く job が、報告の job と drift の通知を待ち、通知が届いたときにだけ走り、
