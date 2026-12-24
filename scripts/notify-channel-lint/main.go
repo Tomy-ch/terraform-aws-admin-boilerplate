@@ -143,35 +143,12 @@ func run(args []string, out io.Writer) error {
 	seen := map[string]bool{}
 	scheduled := 0
 	for _, path := range workflow.SelectFiles(names, *dir) {
-		raw, err := os.ReadFile(filepath.Clean(path))
+		res, err := checkWorkflow(path, d, seen)
 		if err != nil {
-			return xerrors.Wrapf(err, "%s の読み取り", path)
+			return err
 		}
-		split := workflow.SplitJobs(string(raw))
-		if !split.Found {
-			findings = append(findings, lintreport.Finding{File: path, Line: 1, Message: "jobs: が見つかりません"})
-			continue
-		}
-		callers := 0
-		for _, job := range split.Jobs {
-			if !callsNotify(job) {
-				continue
-			}
-			callers++
-			key := filepath.Base(path) + ":" + job.ID
-			seen[key] = true
-			findings = append(findings, checkCaller(path, key, job, d)...)
-		}
-		if isScheduleFile(path) {
-			res := checkSchedule(path, split)
-			findings = append(findings, res.findings...)
-			scheduled += res.checked
-		}
-		if mentions := countMentions(string(raw)); mentions != callers {
-			findings = append(findings, lintreport.Finding{File: path, Line: 1,
-				Message: fmt.Sprintf("notify.yaml を uses: で指す行が %d 行あるのに、job として読めた呼び出しは %d 件です。"+
-					"`  <job>:` の見出しの下に `    uses: ./.github/workflows/notify.yaml` と書いてください", mentions, callers)})
-		}
+		findings = append(findings, res.findings...)
+		scheduled += res.checked
 	}
 
 	if len(seen) == 0 {
@@ -198,6 +175,41 @@ func run(args []string, out io.Writer) error {
 
 	fmt.Fprintf(out, "✅ notify-channel-lint: notify.yaml を呼ぶ job %d 件の系統と、うち週次の走査の %d 件の起動条件を確認しました\n", len(seen), scheduled)
 	return nil
+}
+
+// checkWorkflow は、workflow 1本の notify.yaml の呼び出しの系統と件数を照らし、週次の走査なら通知の起動条件も照らします。
+// 見つけた呼び出しの鍵を seen に足します。
+func checkWorkflow(path string, d decl, seen map[string]bool) (scheduleCheck, error) {
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return scheduleCheck{}, xerrors.Wrapf(err, "%s の読み取り", path)
+	}
+	split := workflow.SplitJobs(string(raw))
+	if !split.Found {
+		return scheduleCheck{findings: []lintreport.Finding{{File: path, Line: 1, Message: "jobs: が見つかりません"}}}, nil
+	}
+	var res scheduleCheck
+	callers := 0
+	for _, job := range split.Jobs {
+		if !callsNotify(job) {
+			continue
+		}
+		callers++
+		key := filepath.Base(path) + ":" + job.ID
+		seen[key] = true
+		res.findings = append(res.findings, checkCaller(path, key, job, d)...)
+	}
+	if isScheduleFile(path) {
+		sched := checkSchedule(path, split)
+		res.findings = append(res.findings, sched.findings...)
+		res.checked = sched.checked
+	}
+	if mentions := countMentions(string(raw)); mentions != callers {
+		res.findings = append(res.findings, lintreport.Finding{File: path, Line: 1,
+			Message: fmt.Sprintf("notify.yaml を uses: で指す行が %d 行あるのに、job として読めた呼び出しは %d 件です。"+
+				"`  <job>:` の見出しの下に `    uses: ./.github/workflows/notify.yaml` と書いてください", mentions, callers)})
+	}
+	return res, nil
 }
 
 // countMentions は、コメント行を除き、uses と notify.yaml を同じ行に持つ行を数えます。

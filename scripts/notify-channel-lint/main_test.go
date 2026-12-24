@@ -383,3 +383,41 @@ func Test_sortedKeys(t *testing.T) {
 		assert.Equal(t, []string{"a", "b", "c"}, sortedKeys(map[string]string{"c": "", "a": "", "b": ""}))
 	})
 }
+
+func Test_checkWorkflow(t *testing.T) {
+	t.Parallel()
+
+	d := decl{channels: map[string]string{"deploy-critical": "SLACK_WEBHOOK_URL_DEPLOY_CRITICAL"}, jobs: map[string]string{"a.yaml:n": "deploy-critical"}}
+
+	t.Run("呼び出しの系統を照らし、見つけた鍵を seen に足す", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", map[string]string{"a.yaml": caller("n", criticalSecret)})
+		seen := map[string]bool{}
+		res, err := checkWorkflow(filepath.Join(wf, "a.yaml"), d, seen)
+		require.NoError(t, err)
+		assert.Empty(t, res.findings)
+		assert.Zero(t, res.checked, "週次の走査でない workflow の起動条件は照らさない")
+		assert.Equal(t, map[string]bool{"a.yaml:n": true}, seen)
+	})
+
+	t.Run("週次の走査なら起動条件も照らして数える", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", baselineSchedule)
+		res, err := checkWorkflow(filepath.Join(wf, "z-schedule.yaml"), d, map[string]bool{})
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.checked)
+		require.Len(t, res.findings, 1, "系統の宣言が無い違反だけが出る")
+		assert.Contains(t, res.findings[0].Message, "job z-schedule.yaml:notify-failure の系統が")
+	})
+
+	t.Run("jobs: が無ければ違反、読めなければエラー", func(t *testing.T) {
+		t.Parallel()
+		wf, _ := rawFixture(t, "", map[string]string{"b.yaml": "on: push\n"})
+		res, err := checkWorkflow(filepath.Join(wf, "b.yaml"), d, map[string]bool{})
+		require.NoError(t, err)
+		require.Len(t, res.findings, 1)
+		assert.Equal(t, "jobs: が見つかりません", res.findings[0].Message)
+		_, err = checkWorkflow(filepath.Join(wf, "none.yaml"), d, map[string]bool{})
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
