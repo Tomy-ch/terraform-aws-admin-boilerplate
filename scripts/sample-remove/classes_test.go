@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"terraform-aws-boilerplate/scripts/lib/markers"
 )
 
 // classDomains は、区分を持つテスト用の manifest。sample は自分のパスとサンプルの印を、paid と vendor は licensed の
@@ -249,10 +249,17 @@ func Test_scenarios(t *testing.T) {
 				labels = append(labels, sc.label)
 			}
 			assert.Equal(t, []string{"全部", "sample だけ", "licensed だけ", "paid だけ", "vendor だけ"}, labels)
-			assert.Equal(t, names(classDomains), names(got[0].terms))
-			assert.Equal(t, []string{"paid", "vendor"}, names(got[2].terms))
-			assert.Equal(t, []string{"paid", "vendor", "tool"}, names(got[2].removed))
-			assert.Equal(t, []string{"vendor", "tool"}, names(got[4].removed))
+			want := [][2][]string{
+				{names(classDomains), names(classDomains)},
+				{{"sample"}, {"sample", "tool"}},
+				{{"paid", "vendor"}, {"paid", "vendor", "tool"}},
+				{{"paid"}, {"paid", "tool"}},
+				{{"vendor"}, {"vendor", "tool"}},
+			}
+			for i, sc := range got {
+				assert.Equal(t, want[i][0], names(sc.terms), sc.label+" の terms")
+				assert.Equal(t, want[i][1], names(sc.removed), sc.label+" の removed")
+			}
 		})
 
 		t.Run("一方の区分だけが残る木は全部の木だけを照らす", func(t *testing.T) {
@@ -295,10 +302,10 @@ func Test_stripAll(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対応の取れない印はエラーにする", func(t *testing.T) {
+		t.Run("閉じていない begin は markers.ErrUnbalanced にする", func(t *testing.T) {
 			t.Parallel()
 			_, _, err := stripAll("# paid:begin\n", []string{"paid"})
-			require.Error(t, err)
+			require.ErrorIs(t, err, markers.ErrUnbalanced)
 		})
 	})
 }
@@ -341,6 +348,10 @@ func Test_run_classes(t *testing.T) {
 			require.NoError(t, run([]string{"apply", "--class=licensed", "--only=vendor"}, root, classDomains, list, &bytes.Buffer{}))
 			assert.FileExists(t, filepath.Join(root, "paid.yaml"))
 			assert.NoFileExists(t, filepath.Join(root, "vendor.yaml"))
+			b, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			assert.Equal(t, "a\n<!-- sample:line -->\n<!-- paid:begin -->\npaid の説明\n<!-- paid:end -->\n"+
+				"<!-- remover:begin -->\n取り除き方\n<!-- remover:end -->\nb\n", string(b))
 		})
 
 		t.Run("先の無いリンクとして残ったパスも消す", func(t *testing.T) {
@@ -351,6 +362,21 @@ func Test_run_classes(t *testing.T) {
 			require.NoError(t, run([]string{"apply", "--class=licensed", "--only=paid"}, root, classDomains, list, &bytes.Buffer{}))
 			_, err := os.Lstat(filepath.Join(root, "paid.yaml"))
 			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("パスを持たないサンプルも、印があれば取り除く", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{pinFile: fixtureLock, "a.md": "a\n<!-- sample:line -->\nb\n"})
+			ds := []domain{{name: "marks"}, {name: "tool", class: classRemover, paths: []string{"tool"}}}
+			writeTree(t, root, map[string]string{"tool/x.go": "x\n"})
+			require.NoError(t, run([]string{"apply", "--class=sample"}, root, ds, listTree(root), &bytes.Buffer{}))
+			b, err := os.ReadFile(filepath.Join(root, "a.md"))
+			require.NoError(t, err)
+			assert.Equal(t, "a\nb\n", string(b))
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"apply", "--class=sample"}, root, ds, listTree(root), &out))
+			assert.Contains(t, out.String(), "取り除くものはありません")
 		})
 
 		t.Run("取り除き済みの区分を選べば、何も書かずに成功する", func(t *testing.T) {
@@ -382,10 +408,18 @@ func Test_run_classes(t *testing.T) {
 		t.Run("名前空間をまたいで交差する区間は、片方だけを取り除くときに何も書かずに errBadMarker にする", func(t *testing.T) {
 			t.Parallel()
 			root, list := classTree(t)
-			writeTree(t, root, map[string]string{"x.md": "<!-- sample:begin -->\na\n<!-- paid:begin -->\nb\n<!-- sample:end -->\nc\n<!-- paid:end -->\n"})
-			err := run([]string{"apply", "--class=sample"}, root, classDomains, list, &bytes.Buffer{})
+			x := "<!-- sample:begin -->\na\n<!-- paid:begin -->\nb\n<!-- sample:end -->\nc\n<!-- paid:end -->\n"
+			writeTree(t, root, map[string]string{"x.md": x})
+			readme, err := os.ReadFile(filepath.Join(root, "README.md"))
+			require.NoError(t, err)
+			err = run([]string{"apply", "--class=sample"}, root, classDomains, list, &bytes.Buffer{})
 			require.ErrorIs(t, err, errBadMarker)
 			assert.FileExists(t, filepath.Join(root, "sample.txt"))
+			for f, want := range map[string]string{"x.md": x, "README.md": string(readme)} {
+				got, err := os.ReadFile(filepath.Join(root, f))
+				require.NoError(t, err)
+				assert.Equal(t, want, string(got), f+" を書き換えていない")
+			}
 		})
 
 		t.Run("ファイルの一覧を取れなければ apply は何も書かずに返す", func(t *testing.T) {
@@ -470,5 +504,3 @@ func Test_removerPaths(t *testing.T) {
 		})
 	})
 }
-
-var _ = xerrors.New
