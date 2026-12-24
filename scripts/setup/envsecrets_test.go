@@ -331,12 +331,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		})
 		term, _ := tty("tabp\n")
 		require.NoError(t, setEnvSecrets(secretOptions("security-plan,admin-plan"), testClient(f), term, g.fn(), true))
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if c == setSecurity || c == setPlan {
-				sets[c] = g.stdins[i]
-			}
-		}
+		sets := setStdins(g, func(c string) bool { return c == setSecurity || c == setPlan })
 		assert.Equal(t, map[string]string{setSecurity: "111111111111", setPlan: "222222222222"}, sets)
 	})
 
@@ -371,12 +366,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		term, out := tty("tabp\n")
 		require.NoError(t, setEnvSecrets(o, testClient(f), term, g.fn(), true))
 		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan・security-apply に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）\n置くもの: リポジトリ acme/infra の log-archive-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 2222）\n")
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if strings.HasPrefix(c, "secret set ") {
-				sets[c] = g.stdins[i]
-			}
-		}
+		sets := setStdins(g, func(c string) bool { return strings.HasPrefix(c, "secret set ") })
 		assert.Equal(t, map[string]string{setSecurity: "111111111111", setArchive: "222222222222", setSecApply: "111111111111"}, sets)
 	})
 
@@ -751,4 +741,16 @@ func checkSetEnvSecretsNoTerminal(t *testing.T) {
 			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
 		})
 	}
+}
+
+// setStdins は、gh の呼び出しのうち keep に当たるものを、そのとき標準入力で渡した値へ写して返します。
+func setStdins(g *fakeGH, keep func(string) bool) map[string]string {
+	sets := map[string]string{}
+	for i, c := range g.calls {
+		if keep(c) {
+			sets[c] = g.stdins[i]
+		}
+	}
+
+	return sets
 }
