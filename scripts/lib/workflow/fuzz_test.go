@@ -1,8 +1,12 @@
 package workflow
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// FuzzSplitJobs は、SplitJobs と、切り出した job ごとの StepsSpan・SplitSteps が panic せずに返ることを見る。
+// FuzzSplitJobs は、SplitJobs と、切り出した job ごとの StepsSpan・SplitSteps が panic せずに返り、job と step の行が
+// 入力の同じ番号の行のままであること、StepsSpan の範囲が job の行の中にあることを見る。
 func FuzzSplitJobs(f *testing.F) {
 	for _, s := range []string{
 		"",
@@ -13,10 +17,23 @@ func FuzzSplitJobs(f *testing.F) {
 	} {
 		f.Add(s)
 	}
-	f.Fuzz(func(_ *testing.T, source string) {
+	f.Fuzz(func(t *testing.T, source string) {
+		lines := strings.Split(source, "\n")
+		same := func(what string, ls []Line) {
+			for _, l := range ls {
+				if l.Number < 1 || l.Number > len(lines) || lines[l.Number-1] != l.Text {
+					t.Fatalf("%s の行 %d %q が入力の行と違います", what, l.Number, l.Text)
+				}
+			}
+		}
 		for _, j := range SplitJobs(source).Jobs {
-			StepsSpan(j)
-			SplitSteps(j)
+			same("job", j.Lines)
+			if from, to, ok := StepsSpan(j); ok && (from < 0 || from > to || to > len(j.Lines)) {
+				t.Fatalf("StepsSpan の範囲 [%d, %d) が job の行 %d 本の外です", from, to, len(j.Lines))
+			}
+			for _, st := range SplitSteps(j) {
+				same("step", st.Lines)
+			}
 		}
 	})
 }

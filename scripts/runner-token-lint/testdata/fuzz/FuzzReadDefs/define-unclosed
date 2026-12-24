@@ -1,2 +1,2 @@
 go test fuzz v1
-string("override define X\nA = $(GITHUB_TOKEN)\n")
+string("define X\nA = $(GITHUB_TOKEN)\n")

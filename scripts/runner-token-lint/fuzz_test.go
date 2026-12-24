@@ -11,6 +11,7 @@ func FuzzReadDefs(f *testing.F) {
 		"override define X\nbody $(GITHUB_TOKEN)\nendef\n",
 		"export B := c \\\n  d\n",
 		"define\n",
+		"define Y\nB = $(GH_TOKEN)\nendef\nC = d\n",
 		"ifeq ($(X),y)\n\t@echo $$GH_TOKEN\nendif\n",
 	} {
 		f.Add(s)

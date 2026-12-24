@@ -83,8 +83,9 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 	if err != nil {
 		return 2, err
 	}
-	if total := *fuzztime * time.Duration(len(targets)); *maxTotal > 0 && args[0] == "run" && total > *maxTotal {
-		return 2, xerrors.Wrapf(errBudget, "%d 個 × %s = %s > %s", len(targets), *fuzztime, total, *maxTotal)
+	// 積は大きな時間であふれるので、割り算で比べる（整数の切り捨てでも、積が上限を超えることと同じになる）。
+	if *maxTotal > 0 && args[0] == "run" && *fuzztime > *maxTotal/time.Duration(len(targets)) {
+		return 2, xerrors.Wrapf(errBudget, "%d 個 × %s > %s", len(targets), *fuzztime, *maxTotal)
 	}
 	if args[0] == "list" {
 		for _, t := range targets {
