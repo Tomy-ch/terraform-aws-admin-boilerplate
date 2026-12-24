@@ -57,15 +57,15 @@ In addition, **when one check has two definitions, one of them rots**. A configu
    | The execution engine (`terraform`) | Host |
    | Check tools that are a single static binary | Container. They are also installed on the host, but the default path for checks is the container |
    | Tools that need a package ecosystem install (npm / PyPI) | Container |
-   | Running the operations machinery (ADR-0702) | Container |
-   | The part of the operations machinery that runs `aws` with credentials for a real environment (ADR-0702 decision 26) | Host |
-   | The part of the operations machinery that needs a premise the tool runner's provider stage does not have: using `git`, `gh`, the GitHub API or an agent CLI with host credentials; launching `docker`, the host's `terraform` or a child `make`; taking the version manager itself or the inputs of an image build as input; handling only the terminal's standard input or the display of a list; reading host state (load) or an agent's work records; being launched every time from git hooks and agent hooks; using the CI runner's environment variables and output files outside the working tree | Host. The GitHub token is not passed into the container's environment; it is passed only to the tool launched |
+   | Running the operations substrate (ADR-0702) | Container |
+   | The part of the operations substrate that runs `aws` with credentials for a real environment (ADR-0702 decision 26) | Host |
+   | The part of the operations substrate that needs a premise the tool runner's provider stage does not have: using `git`, `gh`, the GitHub API or an agent CLI with host credentials; launching `docker`, the host's `terraform` or a child `make`; taking the version manager itself or the inputs of an image build as input; handling only the terminal's standard input or the display of a list; reading host state (load) or an agent's work records; being launched every time from git hooks and agent hooks; using the CI runner's environment variables and output files outside the working tree | Host. The GitHub token is not passed into the container's environment; it is passed only to the tool launched |
    | Tools the upstream distributes as container images | Container (the upstream image pinned by digest). No host path is mounted; the check target is copied into the container and run. CI does the same |
    | Generating and verifying package ecosystem lockfiles (pnpm, uv) | Host |
 
    Lockfiles are generated and verified on the host because the container image is built from those lockfiles. Once a lockfile drifts from the manifest, the image cannot be built. If the tool that fixes the drift were placed in the container, the means of fixing would break first.
 
-   The operations machinery is launched on the host only when the tool runner's provider stage cannot have its premise. Do not choose the host for what can have its premise there. Choosing the host loses the guarantee of decision 6 that "the tools are all present". Which entry point falls in which row is held per entry point by the comment in the .mk that holds the entry point, as a marker of a fixed form.
+   The operations substrate is launched on the host only when the tool runner's provider stage cannot have its premise. Do not choose the host for what can have its premise there. Choosing the host loses the guarantee of decision 6 that "the tools are all present". Which entry point falls in which row is held per entry point by the comment in the .mk that holds the entry point, as a marker of a fixed form.
 
 5. Do not put `terraform` in a container. The reasons are as follows.
 
@@ -73,7 +73,7 @@ In addition, **when one check has two definitions, one of them rots**. A configu
    - Adding one more container boundary to the OIDC credential handoff of ADR-0602 decision 12 adds paths
    - It is the tool people and CI launch most often, and extra time per launch accumulates
 
-6. The operations machinery runs in a container not for isolation but **to guarantee that the tools are all present**. The operations machinery calls host-side tools such as `git`, and its tests actually launch them and check the argument lists built. In an environment where they are missing, the check itself does not hold.
+6. The operations substrate runs in a container not for isolation but **to guarantee that the tools are all present**. The operations substrate calls host-side tools such as `git`, and its tests actually launch them and check the argument lists built. In an environment where they are missing, the check itself does not hold.
 7. **In CI, run the provided tools directly.** Do not wrap the disposable execution environment in another container. Double isolation on top of an already isolated environment closes no new failure mode.
 
    However, the "tools the upstream distributes as container images" of decision 4 run in that image in CI too. The container here is not for isolation; it is the form of distribution. Under the runner's network restriction (ADR-0702 decision 21) the daemon refuses to mount host paths, so the check target is passed by copying.
@@ -161,7 +161,7 @@ The AWS CLI distributor does not publish checksums, and it issues a PGP signatur
 ## Verification
 
 - Static Analysis: no per-execution-environment definition exists for the same check (decision 8)
-- Static Analysis: each entry point of the operations machinery launched on the host has the marker of a row of decision 4, and the tool it launches has code that uses the premise of that row (decision 4, `make host-entry-lint`)
+- Static Analysis: each entry point of the operations substrate launched on the host has the marker of a row of decision 4, and the tool it launches has code that uses the premise of that row (decision 4, `make host-entry-lint`)
 - Static Analysis: the means by which the CI definition provides tools reads the manifest of decision 1 (decision 2)
 - Static Analysis: the base image and upstream images are pinned by digest (decision 10)
 - **Image build**: the build fails when the runtime version does not match the manifest's declaration (decision 3)
@@ -178,7 +178,7 @@ The AWS CLI distributor does not publish checksums, and it issues a PGP signatur
 - Static Analysis: the declaration that excludes tools from the version manager's install matches the set of npm-side tools in the manifest (decision 1, `make versions-check`)
 - **Execution**: the version manager does not take the npm-side tools of the manifest as install targets (decision 1, `make mise-npm-disabled-check` run by CI)
 - **Execution**: the host path fails before launching a tool when the copy of the declaration drifts from the lockfile and when the lockfile's integrity does not match, and does not fall back to a tool of the same name on PATH (decision 17, a canary the Go entry point of `make node-tools-lock-check` runs before the main scan)
-- Static Analysis: of the prefixes that launch the operations machinery on the host, those that pass the GitHub token remove the token variables from the tool build's environment and pass the token only to the tool launched. Other host prefixes do not pass the token variables (except the unset that removes them from the build's environment). The tool runner's prefix passes the token only to the image build's secret and not into the container's environment (decisions 4 and 12, `make runner-token-lint`)
+- Static Analysis: of the prefixes that launch the operations substrate on the host, those that pass the GitHub token remove the token variables from the tool build's environment and pass the token only to the tool launched. Other host prefixes do not pass the token variables (except the unset that removes them from the build's environment). The tool runner's prefix passes the token only to the image build's secret and not into the container's environment (decisions 4 and 12, `make runner-token-lint`)
 - Static Analysis: no runner exists without a tool to run (decision 19)
 
 ## Consequences
