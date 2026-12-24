@@ -1,0 +1,476 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
+	"terraform-aws-boilerplate/scripts/lib/removedtree"
+)
+
+// fixturePlan は、fixtureTree の木から作った plan を返します。
+func fixturePlan(t *testing.T) (string, []string, plan) {
+	t.Helper()
+	root, list := fixtureTree(t)
+	p, err := build(root, fixtureDomains, func(string) ([]string, error) { return list, nil })
+	require.NoError(t, err)
+	return root, list, p
+}
+
+// withDerived は、d に、root の木から導いた paths を持つ [removedtree.Check] を足した写しを返します。
+func withDerived(t *testing.T, root string, p plan, d checksdecl.Decl) checksdecl.Decl {
+	t.Helper()
+	yes := true
+	paths, err := derivedPaths(root, p)
+	require.NoError(t, err)
+	out := checksdecl.Decl{Checks: slices.Clone(d.Checks)}
+	out.Checks = append(out.Checks, checksdecl.Check{Name: removedtree.Check, Workflow: removedtree.Workflow, Paths: paths, Scope: checksdecl.ScopeTree, Required: &yes})
+	return out
+}
+
+func Test_leftoverTerms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("領域の名前・消すパス・外す検査の名前を、重ねずに並べる", func(t *testing.T) {
+			t.Parallel()
+			ds := []domain{
+				{name: "scan", paths: []string{"scan.yaml"}, checks: []string{"scan", "scan-tree"}},
+				{name: "tool", paths: []string{"tool"}},
+			}
+			assert.Equal(t, []string{"scan", "scan.yaml", "scan-tree", "tool"}, leftoverTerms(ds))
+		})
+	})
+}
+
+func Test_afterContent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印を持つファイルは書き換えの後の中身を、ほかは今の中身を返す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			got, err := afterContent(root, "README.md", p)
+			require.NoError(t, err)
+			assert.Equal(t, "a\nb\n", got)
+			got, err = afterContent(root, "scan.properties", p)
+			require.NoError(t, err)
+			assert.Equal(t, "k=v\n", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めないファイルは errRead にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := afterContent(t.TempDir(), "missing.md", plan{writes: map[string]string{}})
+			require.ErrorIs(t, err, errRead)
+		})
+	})
+}
+
+func Test_checkLeftovers(t *testing.T) {
+	t.Parallel()
+
+	// leftoverTree は、取り除いた後に「scan」が残るファイルと残らないファイルを持つ木。
+	leftoverTree := func(t *testing.T, extra map[string]string) (string, []string, plan) {
+		t.Helper()
+		root, list, p := fixturePlan(t)
+		writeTree(t, root, extra)
+		for f := range extra {
+			list = append(list, f)
+		}
+		return root, list, p
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印で消える記述と消すパスの中の名前は残りに数えない", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			require.NoError(t, checkLeftovers(root, fixtureDomains, list, p))
+		})
+
+		t.Run("許しに当たるファイルの残りは通す", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"notes/old.md": "SCAN の経緯\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[0].leftovers = []leftover{{"notes/**", "経緯の記録"}}
+			require.NoError(t, checkLeftovers(root, ds, list, p))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り除いた後に名前が大文字小文字を問わず残れば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"docs/a.md": "See Scan.Properties\n"})
+			err := checkLeftovers(root, fixtureDomains, list, p)
+			require.ErrorIs(t, err, errLeftover)
+			assert.Contains(t, err.Error(), "docs/a.md（scan・scan.properties）")
+		})
+
+		t.Run("どの残りにも当たらない許しは落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			ds := slices.Clone(fixtureDomains)
+			ds[1].leftovers = []leftover{{"gone/**", "消えた残り"}}
+			err := checkLeftovers(root, ds, list, p)
+			require.ErrorIs(t, err, errStaleLeftover)
+			assert.Contains(t, err.Error(), "gone/**")
+		})
+
+		t.Run("読めないファイルは errRead にする", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			err := checkLeftovers(root, fixtureDomains, append(list, "missing.md"), p)
+			require.ErrorIs(t, err, errRead)
+		})
+	})
+}
+
+func Test_derivedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消すパス（ディレクトリは配下）・印を持つファイル・追加の path と宣言を字の順に重ねずに返す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			got, err := derivedPaths(root, p)
+			require.NoError(t, err)
+			want := slices.Concat([]string{
+				".github/egress.toml", ".github/workflows/scan.yaml", "README.md", "scan.properties", "tool/**",
+				checksdecl.File, pinFile, releasecheckdecl.File,
+			}, treeExtras)
+			slices.Sort(want)
+			assert.Equal(t, slices.Compact(want), got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消すパスが無ければ errMissingPath にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := derivedPaths(t.TempDir(), plan{deletes: []string{"gone"}})
+			require.ErrorIs(t, err, errMissingPath)
+		})
+	})
+}
+
+func Test_checkDerivedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言の paths が導いたものと同じなら通す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			require.NoError(t, checkDerivedPaths(root, p))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("足りない path と余分な path を挙げて落とす", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withDerived(t, root, p, treeFixture())
+			d = withTree(d, removedtree.Check, func(ps []string) []string {
+				return append(slices.DeleteFunc(ps, func(x string) bool { return x == "README.md" }), "zz/**")
+			})
+			writeChecks(t, root, d)
+			err := checkDerivedPaths(root, p)
+			require.ErrorIs(t, err, errDerivedPaths)
+			assert.Contains(t, err.Error(), "足りない: README.md / 余分: zz/**")
+		})
+
+		t.Run("同じ集合でも字の順でなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func(ps []string) []string {
+				slices.Reverse(ps)
+				return ps
+			})
+			writeChecks(t, root, d)
+			err := checkDerivedPaths(root, p)
+			require.ErrorIs(t, err, errDerivedPaths)
+			assert.Contains(t, err.Error(), "字の順")
+		})
+
+		t.Run("検査が宣言に無ければ errMissingCheck にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			writeChecks(t, root, treeFixture())
+			require.ErrorIs(t, checkDerivedPaths(root, p), errMissingCheck)
+		})
+
+		t.Run("宣言を読めなければ errRead にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			require.ErrorIs(t, checkDerivedPaths(root, p), errRead)
+		})
+	})
+}
+
+func Test_orNone(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空なら「なし」、ほかは中黒で繋ぐ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "なし", orNone(nil))
+			assert.Equal(t, "a・b", orNone([]string{"a", "b"}))
+		})
+	})
+}
+
+func Test_readChecksDecl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言を読む", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeChecks(t, root, treeFixture())
+			got, err := readChecksDecl(root)
+			require.NoError(t, err)
+			assert.Len(t, got.Checks, len(treeFixture().Checks))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルが無ければ errRead にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := readChecksDecl(t.TempDir())
+			require.ErrorIs(t, err, errRead)
+		})
+
+		t.Run("解釈できなければ errRead にする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{checksdecl.File: "{"})
+			_, err := readChecksDecl(root)
+			require.ErrorIs(t, err, errRead)
+		})
+	})
+}
+
+func Test_writeDerivedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("導いた paths を書き、checkDerivedPaths が通るようになる", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func([]string) []string { return []string{} })
+			writeChecks(t, root, d)
+			require.ErrorIs(t, checkDerivedPaths(root, p), errDerivedPaths)
+			require.NoError(t, writeDerivedPaths(root, p))
+			require.NoError(t, checkDerivedPaths(root, p))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検査が宣言に無ければ何も書かずに errMissingCheck にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			writeChecks(t, root, treeFixture())
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			require.ErrorIs(t, writeDerivedPaths(root, p), errMissingCheck)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+
+		t.Run("宣言を読めなければ errRead にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			require.ErrorIs(t, writeDerivedPaths(root, p), errRead)
+		})
+	})
+}
+
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ JSON の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+func Test_replacePaths(t *testing.T) {
+	t.Parallel()
+
+	const decl = `{
+  "checks": [
+    {
+      "name": "a",
+      "workflow": "a.yaml",
+      "paths": ["x"],
+      "scope": "tree"
+    },
+    {
+      "name": "b",
+      "workflow": "b.yaml",
+      "paths": [],
+      "scope": "tree"
+    }
+  ]
+}
+`
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名指した検査の paths だけを1行1つの配列に替え、ほかの字面を残す", func(t *testing.T) {
+			t.Parallel()
+			got, err := replacePaths([]byte(decl), "b", []string{"p/**", "q.md"})
+			require.NoError(t, err)
+			want := `{
+  "checks": [
+    {
+      "name": "a",
+      "workflow": "a.yaml",
+      "paths": ["x"],
+      "scope": "tree"
+    },
+    {
+      "name": "b",
+      "workflow": "b.yaml",
+      "paths": [
+        "p/**",
+        "q.md"
+      ],
+      "scope": "tree"
+    }
+  ]
+}
+`
+			assert.Equal(t, want, string(got))
+		})
+
+		t.Run("空の paths は [] にする", func(t *testing.T) {
+			t.Parallel()
+			got, err := replacePaths([]byte(decl), "a", nil)
+			require.NoError(t, err)
+			var d checksdecl.Decl
+			require.NoError(t, json.Unmarshal(got, &d))
+			assert.Empty(t, d.Checks[0].Paths)
+			assert.Contains(t, string(got), `"paths": [],`)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検査が無ければ errMissingCheck にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := replacePaths([]byte(decl), "c", nil)
+			require.ErrorIs(t, err, errMissingCheck)
+		})
+
+		t.Run("検査が paths を持たなければ ErrDecl にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := replacePaths([]byte(`{"checks": [{"name": "a"}]}`), "a", nil)
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+		})
+
+		t.Run("checks が無ければ ErrDecl にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := replacePaths([]byte(`{"other": []}`), "a", nil)
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+		})
+
+		t.Run("object でなければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := replacePaths([]byte(`[]`), "a", nil)
+			require.Error(t, err)
+		})
+	})
+}
+
+// editorconfig-checker-enable
+
+func Test_termHits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("大文字小文字を問わずに含む名前を、名前の順で返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"scan", "tool"}, termHits("Tool と SCAN", []string{"scan", "tool", "gone"}))
+			assert.Empty(t, termHits("無関係", []string{"scan"}))
+		})
+	})
+}
+
+func Test_checkElems(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ字面の項も、それぞれの位置で返す", func(t *testing.T) {
+			t.Parallel()
+			raw := []byte(`{"x": {"name": "a"}, "checks": [{"name": "a"}, {"name": "a"}]}`)
+			got, err := checkElems(raw)
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			for _, e := range got {
+				assert.Equal(t, string(e.raw), string(raw[e.at:e.at+len(e.raw)]))
+			}
+			assert.Greater(t, got[0].at, len(`{"x": {"name": "a"}, "checks": [`)-1)
+			assert.Greater(t, got[1].at, got[0].at)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("checks が配列でなければ ErrDecl にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkElems([]byte(`{"checks": {}}`))
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+		})
+	})
+}
+
+func Test_formatPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1行1つで宣言の字下げに書き、空なら [] にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "[\n        \"a\",\n        \"b/**\"\n      ]", formatPaths([]string{"a", "b/**"}))
+			assert.Equal(t, "[]", formatPaths(nil))
+		})
+	})
+}

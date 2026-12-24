@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
+	"terraform-aws-boilerplate/scripts/lib/removedtree"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// leftover は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由です。
+type leftover struct {
+	// glob は、checksdecl.MatchGlob の形のパス。
+	glob   string
+	reason string
+}
+
+var (
+	// errLeftover は、取り除いた後の木に、取り除いたものの名前が残ること。
+	errLeftover = xerrors.New("❌ 取り除いた後の木に、取り除いたものの名前が残ります")
+	// errStaleLeftover は、残りの許しのどれにも当たりが無いこと。
+	errStaleLeftover = xerrors.New("❌ 取り除いた後の木の残りの許しが、どの残りにも当たりません")
+	// errDerivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査の paths が、manifest と印から導いたものと違うこと。
+	errDerivedPaths = xerrors.New("❌ 取り除いた後の木の線の検証の検査の paths が、manifest と印から導いたものと違います（make sample-remove-paths-apply で書き直します）")
+)
+
+// leftoverTerms は、取り除いたものの名前です。manifest の領域の名前と、消すパスと、外す検査の名前。
+func leftoverTerms(ds []domain) []string {
+	var terms []string
+	for _, d := range ds {
+		for _, t := range append(append([]string{d.name}, d.paths...), d.checks...) {
+			if !slices.Contains(terms, t) {
+				terms = append(terms, t)
+			}
+		}
+	}
+	return terms
+}
+
+// afterContent は、取り除いた後の木での f の中身を返します。印を持つファイルは p の書き換えの後の中身、ほかは今の中身。
+func afterContent(root, f string, p plan) (string, error) {
+	if c, ok := p.writes[f]; ok {
+		return c, nil
+	}
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
+	if err != nil {
+		return "", readErr(f, err)
+	}
+	return string(b), nil
+}
+
+// checkLeftovers は、取り除いた後の木（消すパスを除いた files の、p の書き換えの後の中身）に、取り除いたものの名前が
+// 大文字小文字を問わずに残らないことを確かめます。manifest の領域の [domain.leftovers] に当たるファイルは許し、当たりの
+// 無い許しは誤りにする —— 消えた残りの許しが、後で足された残りを黙って通す。取り除いた後に作り直す生成物は、作り直す前の
+// 中身で照らす（作り直しは宣言から決まるので、許しで扱う）。
+func checkLeftovers(root string, ds []domain, files []string, p plan) error {
+	terms := leftoverTerms(ds)
+	var allows []leftover
+	for _, d := range ds {
+		allows = append(allows, d.leftovers...)
+	}
+	used := make([]bool, len(allows))
+	var found []string
+	for _, f := range files {
+		if under(f, p.deletes) {
+			continue
+		}
+		content, err := afterContent(root, f, p)
+		if err != nil {
+			return err
+		}
+		hits := termHits(content, terms)
+		if len(hits) == 0 {
+			continue
+		}
+		if i := slices.IndexFunc(allows, func(l leftover) bool { return checksdecl.MatchGlob(l.glob, f) }); i >= 0 {
+			used[i] = true
+			continue
+		}
+		found = append(found, f+"（"+strings.Join(hits, "・")+"）")
+	}
+	if len(found) > 0 {
+		return xerrors.Wrap(errLeftover, strings.Join(found, "、"))
+	}
+	var stale []string
+	for i, u := range used {
+		if !u {
+			stale = append(stale, allows[i].glob)
+		}
+	}
+	if len(stale) > 0 {
+		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
+	}
+	return nil
+}
+
+// termHits は、content が大文字小文字を問わずに含む terms を、terms の順で返します。
+func termHits(content string, terms []string) []string {
+	lower := strings.ToLower(content)
+	var hits []string
+	for _, t := range terms {
+		if strings.Contains(lower, strings.ToLower(t)) {
+			hits = append(hits, t)
+		}
+	}
+	return hits
+}
+
+// derivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査（[removedtree.Check]）の paths を返します。消すパス
+// （ディレクトリは配下の全部）、印を持つファイル、取り除き方と検査の集合を決める [treeExtras] と宣言のファイル。並びは
+// 字の順で、重ならない。
+func derivedPaths(root string, p plan) ([]string, error) {
+	var out []string
+	for _, d := range p.deletes {
+		info, err := os.Stat(filepath.Join(root, d))
+		if err != nil {
+			return nil, xerrors.Wrapf(errMissingPath, "%s", d)
+		}
+		if info.IsDir() {
+			d += "/**"
+		}
+		out = append(out, d)
+	}
+	out = append(out, p.markedFiles...)
+	out = append(out, treeExtras...)
+	out = append(out, checksdecl.File, pinFile, releasecheckdecl.File)
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// checkDerivedPaths は、宣言の [removedtree.Check] の paths が [derivedPaths] とちょうど同じであることを確かめます。
+func checkDerivedPaths(root string, p plan) error {
+	decl, err := readChecksDecl(root)
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == removedtree.Check })
+	if i < 0 {
+		return xerrors.Wrap(errMissingCheck, removedtree.Check)
+	}
+	want, err := derivedPaths(root, p)
+	if err != nil {
+		return err
+	}
+	got := decl.Checks[i].Paths
+	var missing, extra []string
+	for _, w := range want {
+		if !slices.Contains(got, w) {
+			missing = append(missing, w)
+		}
+	}
+	for _, g := range got {
+		if !slices.Contains(want, g) {
+			extra = append(extra, g)
+		}
+	}
+	switch {
+	case len(missing) > 0 || len(extra) > 0:
+		return xerrors.Wrapf(errDerivedPaths, "足りない: %s / 余分: %s", orNone(missing), orNone(extra))
+	case !slices.Equal(got, want):
+		return xerrors.Wrap(errDerivedPaths, "並びが字の順ではありません")
+	}
+	return nil
+}
+
+func orNone(xs []string) string {
+	if len(xs) == 0 {
+		return "なし"
+	}
+	return strings.Join(xs, "・")
+}
+
+// readChecksDecl は、root の検査の宣言を読みます。
+func readChecksDecl(root string) (checksdecl.Decl, error) {
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(root, checksdecl.File)))
+	if err != nil {
+		return checksdecl.Decl{}, readErr(checksdecl.File, err)
+	}
+	decl, err := checksdecl.Parse(b)
+	if err != nil {
+		return checksdecl.Decl{}, xerrors.Join(errRead, xerrors.Wrap(err, checksdecl.File))
+	}
+	return decl, nil
+}
+
+// writeDerivedPaths は、宣言の [removedtree.Check] の paths を [derivedPaths] に書き直します。ほかの字面は変えない。
+func writeDerivedPaths(root string, p plan) error {
+	path := filepath.Join(root, checksdecl.File)
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return readErr(checksdecl.File, err)
+	}
+	want, err := derivedPaths(root, p)
+	if err != nil {
+		return err
+	}
+	out, err := replacePaths(raw, removedtree.Check, want)
+	if err != nil {
+		return err
+	}
+	if _, err := checksdecl.Parse(out); err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, checksdecl.File))
+	}
+	if err := atomicwrite.Apply(map[string]string{path: string(out)}, 0o644); err != nil {
+		return xerrors.Wrap(err, "❌ 書き換えに失敗しました")
+	}
+	return nil
+}
+
+// replacePaths は、宣言 raw の検査 name の "paths" の値を、paths を1行1つで並べた配列に替えます。
+func replacePaths(raw []byte, name string, paths []string) ([]byte, error) {
+	elems, err := checkElems(raw)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range elems {
+		cf, err := topLevelFields(e.raw)
+		if err != nil {
+			return nil, err
+		}
+		var n string
+		var pv json.RawMessage
+		for _, f := range cf {
+			switch f.key {
+			case "name":
+				_ = json.Unmarshal(f.value, &n)
+			case "paths":
+				pv = f.value
+			}
+		}
+		if n != name {
+			continue
+		}
+		if pv == nil {
+			return nil, xerrors.Wrapf(checksdecl.ErrDecl, "検査 %s が paths を持ちません", name)
+		}
+		at := e.at + bytes.Index(e.raw, pv)
+		return slices.Concat(raw[:at], []byte(formatPaths(paths)), raw[at+len(pv):]), nil
+	}
+	return nil, xerrors.Wrap(errMissingCheck, name)
+}
+
+// checkElem は、宣言の checks の1つの項の元の字面と、raw の中での位置。
+type checkElem struct {
+	at  int
+	raw json.RawMessage
+}
+
+// checkElems は、宣言 raw の checks の項を、元の字面と位置とともに書かれた順で返します。
+func checkElems(raw []byte) ([]checkElem, error) {
+	fields, err := topLevelFields(raw)
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(fields, func(f rawField) bool { return f.key == "checks" })
+	if i < 0 {
+		return nil, xerrors.Wrap(checksdecl.ErrDecl, "checks がありません")
+	}
+	checks := fields[i].value
+	var raws []json.RawMessage
+	if err := json.Unmarshal(checks, &raws); err != nil {
+		return nil, xerrors.Wrap(checksdecl.ErrDecl, err.Error())
+	}
+	off := bytes.Index(raw, checks)
+	out := make([]checkElem, 0, len(raws))
+	for _, e := range raws {
+		at := bytes.Index(raw[off:], e)
+		if at < 0 {
+			return nil, xerrors.Wrap(checksdecl.ErrDecl, "検査の項の位置を決められません")
+		}
+		out = append(out, checkElem{at: off + at, raw: e})
+		off += at + len(e)
+	}
+	return out, nil
+}
+
+// formatPaths は、paths を宣言の字下げ（要素は8つ）で1行1つの配列に書きます。空なら []。
+func formatPaths(paths []string) string {
+	if len(paths) == 0 {
+		return "[]"
+	}
+	lines := make([]string, len(paths))
+	for i, p := range paths {
+		lines[i] = "        " + quote(p)
+	}
+	return "[\n" + strings.Join(lines, ",\n") + "\n      ]"
+}
