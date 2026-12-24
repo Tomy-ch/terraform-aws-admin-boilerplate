@@ -921,3 +921,225 @@ func Test_runLen(t *testing.T) {
 		}
 	})
 }
+
+func TestBlocks_fenceLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("フェンスの中の行はフェンスに属し、フェンスを開いたままにする", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{fence: "```"}
+		assert.True(t, b.fenceLine("x", false, 0))
+		assert.Equal(t, "```", b.fence)
+	})
+
+	t.Run("開き以上の長さの同じ文字種の区切りはフェンスを閉じる", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{fence: "```"}
+		assert.True(t, b.fenceLine("````", false, 0))
+		assert.Empty(t, b.fence)
+	})
+
+	t.Run("info string を持つ区切りはフェンスを閉じない", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{fence: "```"}
+		assert.True(t, b.fenceLine("```go", false, 0))
+		assert.Equal(t, "```", b.fence)
+	})
+
+	t.Run("空の行は項目の桁に届かなくてもフェンスに属する", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{fence: "```", fenceBase: 2}
+		assert.True(t, b.fenceLine("", true, 0))
+		assert.Equal(t, "```", b.fence)
+	})
+
+	t.Run("囲む項目の桁に届かない行はフェンスを閉じて属さない", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{fence: "```", fenceBase: 2}
+		assert.False(t, b.fenceLine("x", false, 0))
+		assert.Empty(t, b.fence)
+	})
+}
+
+func TestBlocks_blankLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("中身の無い項目を閉じ、段落を終える", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2}, {col: 4, empty: true}}, paragraph: true}
+		b.blankLine()
+		assert.Equal(t, []listItem{{col: 2}}, b.items)
+		assert.False(t, b.paragraph)
+	})
+
+	t.Run("中身の在る項目は閉じない", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2}}}
+		b.blankLine()
+		assert.Equal(t, []listItem{{col: 2}}, b.items)
+	})
+}
+
+func TestBlocks_matchItems(t *testing.T) {
+	t.Parallel()
+
+	t.Run("字下げが中身の桁に届く外側の項目を数え、中身を持つ項目にする", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2, empty: true}, {col: 4, empty: true}, {col: 6, empty: true}}}
+		assert.Equal(t, 2, b.matchItems(5))
+		assert.Equal(t, []listItem{{col: 2}, {col: 4}, {col: 6, empty: true}}, b.items)
+	})
+
+	t.Run("項目が無ければ 0", func(t *testing.T) {
+		t.Parallel()
+		var b Blocks
+		assert.Equal(t, 0, b.matchItems(8))
+	})
+}
+
+func TestBlocks_step(t *testing.T) {
+	t.Parallel()
+
+	cursor := func(line string) *blockCursor {
+		return &blockCursor{line: line, v: lineView{line: line}}
+	}
+
+	t.Run("フェンスの区切りはフェンスを開き、fence を返す", func(t *testing.T) {
+		t.Parallel()
+		var b Blocks
+		fence, done := b.step(cursor("~~~"))
+		assert.True(t, fence)
+		assert.True(t, done)
+		assert.Equal(t, "~~~", b.fence)
+	})
+
+	t.Run("中身の在る一覧の印は項目を開き、中身へ進めて読み続ける", func(t *testing.T) {
+		t.Parallel()
+		var b Blocks
+		c := cursor("- x")
+		fence, done := b.step(c)
+		assert.False(t, fence)
+		assert.False(t, done)
+		assert.Equal(t, []listItem{{col: 2}}, b.items)
+		assert.Equal(t, 2, c.base)
+		assert.Equal(t, 1, c.matched)
+	})
+
+	t.Run("印だけの一覧の行は項目を開いて読み終える", func(t *testing.T) {
+		t.Parallel()
+		var b Blocks
+		_, done := b.step(cursor("-"))
+		assert.True(t, done)
+		assert.Equal(t, []listItem{{col: 2, empty: true}}, b.items)
+	})
+
+	t.Run("段落の後の setext の下線は段落を終える", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{paragraph: true}
+		_, done := b.step(cursor("==="))
+		assert.True(t, done)
+		assert.False(t, b.paragraph)
+	})
+
+	t.Run("区切り線は続かない項目を閉じる", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2}}}
+		_, done := b.step(cursor("***"))
+		assert.True(t, done)
+		assert.Empty(t, b.items)
+	})
+
+	t.Run("段落の外の字下げしたコードは続かない項目を閉じる", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2}}}
+		_, done := b.step(cursor("    x"))
+		assert.True(t, done)
+		assert.Empty(t, b.items)
+	})
+
+	t.Run("遅延した続きの行は項目を残して段落を続ける", func(t *testing.T) {
+		t.Parallel()
+		b := Blocks{items: []listItem{{col: 2}}, paragraph: true}
+		c := cursor("x")
+		c.lazy = true
+		_, done := b.step(c)
+		assert.True(t, done)
+		assert.Equal(t, []listItem{{col: 2}}, b.items)
+		assert.True(t, b.paragraph)
+	})
+}
+
+func Test_lineView_prepare(t *testing.T) {
+	t.Parallel()
+
+	t.Run("文字ごとに、その文字でも空白でもない最後の位置を埋める", func(t *testing.T) {
+		t.Parallel()
+		v := lineView{line: "* - *\t"}
+		v.prepare()
+		assert.True(t, v.ready)
+		assert.Equal(t, [3]int{2, 4, 4}, v.lastBad)
+	})
+
+	t.Run("空白だけの行は -1 のまま", func(t *testing.T) {
+		t.Parallel()
+		v := lineView{line: " \t "}
+		v.prepare()
+		assert.Equal(t, [3]int{-1, -1, -1}, v.lastBad)
+	})
+}
+
+func Test_commentStripper_visible(t *testing.T) {
+	t.Parallel()
+
+	t.Run("inline code の span を丸ごと残す", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: "`<!--` x"}
+		rest, opened := s.visible(s.line)
+		assert.Equal(t, " x", rest)
+		assert.False(t, opened)
+		assert.Equal(t, "`<!--`", s.b.String())
+	})
+
+	t.Run("逃がした文字を2文字残す", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: `\<!-- x`}
+		rest, opened := s.visible(s.line)
+		assert.Equal(t, "!-- x", rest)
+		assert.False(t, opened)
+		assert.Equal(t, `\<`, s.b.String())
+	})
+
+	t.Run("コメントの開きは何も残さずにコメントを開く", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: "<!-- x"}
+		rest, opened := s.visible(s.line)
+		assert.Equal(t, " x", rest)
+		assert.True(t, opened)
+		assert.Empty(t, s.b.String())
+	})
+
+	t.Run("空のコメントは開かずに読み飛ばす", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: "<!--->x"}
+		rest, opened := s.visible(s.line)
+		assert.Equal(t, "x", rest)
+		assert.False(t, opened)
+	})
+
+	t.Run("次の印の手前までを残す", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: "ab<c"}
+		rest, opened := s.visible(s.line)
+		assert.Equal(t, "<c", rest)
+		assert.False(t, opened)
+		assert.Equal(t, "ab", s.b.String())
+	})
+
+	t.Run("印が無ければ残りを全部残す", func(t *testing.T) {
+		t.Parallel()
+		s := commentStripper{line: "abc"}
+		rest, _ := s.visible(s.line)
+		assert.Empty(t, rest)
+		assert.Equal(t, "abc", s.b.String())
+	})
+}
