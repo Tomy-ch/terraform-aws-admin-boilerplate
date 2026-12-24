@@ -33,7 +33,6 @@ var egressBranches = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 	{Branch: "production", Env: "prd", After: []string{"develop"}},
 }}
 
-// egressDocs は、develop の gate の workflow を固定し、production の gate の workflow を prd から読んだもの。
 func egressDocs(t *testing.T, prd string) map[string]wfDoc {
 	t.Helper()
 	return map[string]wfDoc{
