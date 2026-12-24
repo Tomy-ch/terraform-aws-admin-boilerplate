@@ -20,6 +20,18 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
+// LocalConfigFiles と LocalConfDirs は、mise がリポジトリの直下から探す設定ファイルと、その下のファイルをすべて読む
+// ディレクトリの候補です。在るものはどれも mise の解決した設定を変える。出典は mise 2026.12.6 の src/config/mod.rs で、
+// idiomatic な版のファイル（.node-version など）は既定で読まない。
+var (
+	LocalConfigFiles = []string{
+		".tool-versions", "mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml",
+		".config/mise.toml", ".config/mise.local.toml", ".config/mise/config.toml", ".config/mise/config.local.toml",
+		".config/mise/mise.toml", ".mise/config.toml", ".mise/config.local.toml", "mise/config.toml", "mise/config.local.toml",
+	}
+	LocalConfDirs = []string{".config/mise/conf.d", ".mise/conf.d", "mise/conf.d"}
+)
+
 // BareKeyPattern は TOML の裸キーに使える文字です。仕様が許すのは ASCII 英数字と `_` `-` だけで、
 // **数字始まりも正しい**。`.` は dotted key の区切りであって裸キーの文字ではなく、`:` や `/` を
 // 含むキー（`aqua:owner/repo` など）は引用符を要します。

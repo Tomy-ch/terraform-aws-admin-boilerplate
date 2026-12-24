@@ -1,11 +1,13 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // wfOf は、merge の木の代わりに files から workflow を読む workflows を返します。
@@ -146,13 +148,13 @@ func Test_wfStep_exprs(t *testing.T) {
 
 func Test_contractReasons(t *testing.T) {
 	t.Parallel()
-	bins := map[string]string{"promotion-order": "promotion-order", "promotion-lock": "promotion-lock"}
+	bins := map[string]string{"promotion-order": "promotion-order", "promotion-lock": "promotion-lock", "repo-settings": "repo-settings"}
 
-	t.Run("両方の契約が merge の木に在れば理由なし", func(t *testing.T) {
+	t.Run("3つの道具の契約が merge の木に在れば理由なし", func(t *testing.T) {
 		t.Parallel()
 		f := okTools()
 		assert.Empty(t, contractReasons(f.deps(), "tip", bins, wfOf(okFiles())))
-		require.Len(t, f.runs, 2)
+		require.Len(t, f.runs, 3)
 		for _, c := range f.runs {
 			assert.Equal(t, "tip", c.cwd, "contract は先頭の宣言を置いた木で起動する")
 			assert.Equal(t, []string{"contract"}, c.args)
@@ -176,6 +178,32 @@ func Test_contractReasons(t *testing.T) {
 			assert.Contains(t, got[0], c.want)
 		})
 	}
+
+	t.Run("repo-settings の契約の行を、merge の木の線の検証と照らす", func(t *testing.T) {
+		t.Parallel()
+		f := okTools()
+		files := okFiles()
+		files["line-verify.yaml"] = strings.Replace(lineVerifyYAML, "  line-gate:\n", "  line-check:\n", 1)
+		got := contractReasons(f.deps(), t.TempDir(), bins, wfOf(files))
+		assert.Equal(t, []string{"merge の木の line-verify.yaml に、出所の検査が探す job line-gate がありません"}, got)
+	})
+
+	t.Run("repo-settings の contract が契約の行を出さなければ理由にする", func(t *testing.T) {
+		t.Parallel()
+		f := okTools()
+		f.outputs["repo-settings contract"] = result{out: ""}
+		got := contractReasons(f.deps(), t.TempDir(), bins, wfOf(okFiles()))
+		assert.Equal(t, []string{"先頭の repo-settings contract が契約の行を1つも出しません"}, got)
+	})
+
+	t.Run("repo-settings の contract が失敗すれば理由にする", func(t *testing.T) {
+		t.Parallel()
+		f := okTools()
+		f.outputs["repo-settings contract"] = result{out: "❌ repo-settings: usage\n", code: 1}
+		got := contractReasons(f.deps(), t.TempDir(), bins, wfOf(okFiles()))
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "先頭の repo-settings contract が失敗しました")
+	})
 }
 
 func Test_contractLines(t *testing.T) {
@@ -325,4 +353,70 @@ func Test_wfFile_outputReasons(t *testing.T) {
 	fc, err := wfOf(comment).get("deploy-gate-admin.yaml")
 	require.NoError(t, err)
 	assert.Empty(t, fc.outputReasons("g", []string{"pr", "mode"}), "YAML の comment は参照に数えない")
+}
+
+func Test_wfFile_hasEvent(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		on   string
+		want bool
+	}{
+		"文字列の on: が同じイベント":    {on: "on: push\n", want: true},
+		"列の on: にイベントがある":     {on: "on: [pull_request, push]\n", want: true},
+		"mapping の on: に鍵がある": {on: "on:\n  push:\n    branches: [main]\n", want: true},
+		"文字列の on: が別のイベント":    {on: "on: pull_request\n"},
+		"列の on: にイベントが無い":     {on: "on: [pull_request]\n"},
+		"mapping の on: に鍵が無い": {on: "on:\n  pull_request:\n"},
+		"on: が無い":             {on: "name: x\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var f wfFile
+			require.NoError(t, yaml.Unmarshal([]byte(c.on), &f))
+			assert.Equal(t, c.want, f.hasEvent("push"))
+		})
+	}
+}
+
+func Test_sourceReasons(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"line-verify.yaml": lineVerifyYAML,
+		"other.yaml":       "on: pull_request\njobs:\n  line-gate:\n    runs-on: x\n",
+		"bad.yaml":         "on: [\n",
+	}
+	cases := map[string]struct {
+		lines []string
+		want  []string
+	}{
+		"job と event が merge の木の workflow に在れば理由は無い": {lines: []string{"event line-verify.yaml push", "job line-verify.yaml line-gate"}},
+		"job が無ければ理由":                {lines: []string{"job line-verify.yaml renamed"}, want: []string{"merge の木の line-verify.yaml に、出所の検査が探す job renamed がありません"}},
+		"workflow がそのイベントで起動しなければ理由": {lines: []string{"event other.yaml push"}, want: []string{"merge の木の other.yaml が、出所の検査が探す push で起動しません"}},
+		"workflow が無ければ理由":           {lines: []string{"job gone.yaml line-gate"}, want: []string{"merge の木に workflow gone.yaml がありません: file does not exist"}},
+		"workflow を読めなければ理由":         {lines: []string{"job bad.yaml line-gate"}},
+		"行の欄が3つでなければ理由":              {lines: []string{"job line-verify.yaml"}, want: []string{`repo-settings の契約の行 "job line-verify.yaml" を読めません`}},
+		"行の欄が多ければ理由":                 {lines: []string{"job line-verify.yaml line-gate x"}, want: []string{`repo-settings の契約の行 "job line-verify.yaml line-gate x" を読めません`}},
+		"知らない種類なら理由":                 {lines: []string{"path line-verify.yaml x"}, want: []string{`repo-settings の契約の種類 "path" を知りません`}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			wf := &workflows{read: func(name string) (string, error) {
+				if s, ok := files[name]; ok {
+					return s, nil
+				}
+				return "", os.ErrNotExist
+			}, cache: map[string]wfResult{}}
+			got := sourceReasons(c.lines, wf)
+			if name == "workflow を読めなければ理由" {
+				require.Len(t, got, 1)
+				assert.Contains(t, got[0], "merge の木の workflow bad.yaml を読めません")
+				return
+			}
+			assert.Equal(t, c.want, got)
+		})
+	}
 }

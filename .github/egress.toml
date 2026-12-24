@@ -459,6 +459,10 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+# 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."go-fuzz-schedule.yaml:go-fuzz"]
+classes = ["mise"]
+
 [job."go-lint.yaml:go-lint"]
 classes = ["mise"]
 
@@ -466,15 +470,6 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."md-lint.yaml:md-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:adr-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:skill-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:ref-record-lint"]
 classes = ["mise"]
 
 [job."notify.yaml:notify"]
@@ -512,10 +507,6 @@ extra = ["files.pythonhosted.org"]
 classes = ["mise"]
 
 [job."trivy-secret.yaml:trivy-secret"]
-classes = ["mise"]
-
-# --no-verification と --no-update で、走査そのものは外へ出ない。
-[job."secret-scan.yaml:trufflehog"]
 classes = ["mise"]
 
 [job."tidy-check.yaml:mod-tidy-check"]
@@ -562,6 +553,10 @@ classes = []
 # 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
+
+# 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
+[job."removed-tree-verify.yaml:prepare-removal"]
+classes = ["mise"]
 
 # 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-lint"]
@@ -1238,9 +1233,6 @@ classes = ["go", "docker-hub"]
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
 
-[job."trivy-fs.yaml:trivy-license"]
-classes = ["trivy"]
-
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
 
@@ -1262,10 +1254,7 @@ extra = [
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
 
-[job."hygiene.yaml:typos"]
-classes = ["mise"]
-
-[job."hygiene.yaml:editorconfig-check"]
+[job."hygiene.yaml:hygiene"]
 classes = ["mise"]
 
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で

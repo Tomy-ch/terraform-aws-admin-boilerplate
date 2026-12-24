@@ -416,9 +416,8 @@ func scanTree(files map[string]string) map[string]string {
 	tree := validTree()
 	tree["wf/a.yaml"] = "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n" +
 		"      - if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"
-	tree["wf/line-verify.yaml"] = strings.Replace(strings.Replace(tree["wf/line-verify.yaml"],
-		"      - 'main'\n", "      - 'release/**'\n      - 'hotfix/**'\n", 1),
-		"    uses: ./.github/workflows/a.yaml\n", "    uses: ./.github/workflows/a.yaml\n    permissions:\n      security-events: write\n", 1)
+	tree["wf/line-verify.yaml"] = strings.Replace(tree["wf/line-verify.yaml"], "      - 'main'\n", "      - 'release/**'\n      - 'hotfix/**'\n", 1)
+	tree = withCallers(tree)
 	for k, v := range files {
 		if v == "" {
 			delete(tree, k)

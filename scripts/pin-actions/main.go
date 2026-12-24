@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
 	"terraform-aws-boilerplate/scripts/lib/ghfiles"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
@@ -37,6 +38,9 @@ import (
 )
 
 const (
+	toolName = "pin-actions"
+	// checkName は、check を走らせる検査の、検査の宣言（checks.json）での名前です。
+	checkName    = "pin-actions-check"
 	lockFile     = ".github/actions-pin.toml"
 	filePerm     = 0o644
 	repoSegments = 2 // owner/repo
@@ -116,10 +120,10 @@ func main() {
 	}
 }
 
-// exitCode は lib/toolrun の取り決めで、固定の不備（解釈できない記法・lockfile の欠けと余り・未固定）を 1、
+// exitCode は lib/toolrun の取り決めで、固定の不備（解釈できない記法・lockfile の欠けと余り・未固定・検査の paths の覆いの欠け）を 1、
 // 検査を成り立たせられなかったこと（道具を起動できない、ref を解決できない、使い方の誤りなど）を 2 で返します。
 func exitCode(err error) int {
-	return toolrun.ExitCode(err, errLooseUses, errLockOrphanKey, errLockMissingKey, errPinDrift)
+	return toolrun.ExitCode(err, errLooseUses, errLockOrphanKey, errLockMissingKey, errPinDrift, checksdecl.ErrCoverage)
 }
 
 type toolFunc = toolrun.Func
@@ -174,7 +178,10 @@ func run(args []string, wd func() (string, error), apiBase string, tool toolFunc
 	case "apply":
 		return applyOrCheck(root, files, false)
 	case "check":
-		return applyOrCheck(root, files, true)
+		if err := applyOrCheck(root, files, true); err != nil {
+			return err
+		}
+		return checkPaths(root)
 	default:
 		return errUsage
 	}
@@ -210,6 +217,26 @@ func parseUses(path, refStr, comment string) (ref, bool) {
 // 集合そのものは ghfiles が pin-images と共通に与える。
 func targetFiles(root string) ([]string, error) {
 	return ghfiles.Collect(root)
+}
+
+// pathsInputs は、check の判定が読む入力（走査対象 ghfiles.Patterns が当たりうるファイル、lockfile、道具の build の入力）を返します。
+func pathsInputs() []checksdecl.Input {
+	var out []checksdecl.Input
+	for _, p := range ghfiles.Patterns() {
+		out = append(out, checksdecl.GlobInput(p))
+	}
+	out = append(out, checksdecl.PathInput(lockFile))
+	return append(out, checksdecl.GoToolInputs(toolName)...)
+}
+
+// checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で
+// 確かめます。
+func checkPaths(root string) error {
+	if err := checksdecl.CheckCoverage(root, checkName, pathsInputs()...); err != nil {
+		return err
+	}
+	log.Printf("✅ 検査 %s の paths が、check の読む入力を覆います", checkName)
+	return nil
 }
 
 // globFiles は root からの相対パターン pat に一致するパスを返す。

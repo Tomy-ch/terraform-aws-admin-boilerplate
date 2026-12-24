@@ -39,6 +39,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
 	"terraform-aws-boilerplate/scripts/lib/ghfiles"
 	"terraform-aws-boilerplate/scripts/lib/lockfile"
@@ -50,6 +51,9 @@ import (
 )
 
 const (
+	toolName = "pin-images"
+	// checkName は、check を走らせる検査の、検査の宣言（checks.json）での名前です。
+	checkName         = "pin-images-check"
 	lockFile          = "docker/images-pin.toml"
 	dockerfilePattern = "docker/*/Dockerfile"
 	composePattern    = "docker-compose*.yaml"
@@ -164,10 +168,10 @@ func main() {
 }
 
 // exitCode は lib/toolrun の取り決めで、固定の不備（未固定・lockfile の欠け・解釈できない参照・退行先の無い
-// 出来立ての image・hook の不備）を 1、検査を成り立たせられなかったこと（道具を起動できない、inspect が落ちた、
+// 出来立ての image・hook の不備・検査の paths の覆いの欠け）を 1、検査を成り立たせられなかったこと（道具を起動できない、inspect が落ちた、
 // 出力を解釈できない、使い方の誤りなど）を 2 で返します。
 func exitCode(err error) int {
-	return toolrun.ExitCode(err, errPinDrift, errLockMissingImage, errLooseRef, errNoStepBack, errHookMissing, errHookUncovered)
+	return toolrun.ExitCode(err, errPinDrift, errLockMissingImage, errLooseRef, errNoStepBack, errHookMissing, errHookUncovered, checksdecl.ErrCoverage)
 }
 
 type toolFunc = toolrun.Func
@@ -238,7 +242,10 @@ func run(args []string, wd func() (string, error), tool toolFunc) error {
 		if err := validateHookCoverage(root); err != nil {
 			return err
 		}
-		return applyOrCheck(root, targets, true)
+		if err := applyOrCheck(root, targets, true); err != nil {
+			return err
+		}
+		return checkPaths(root)
 	default:
 		return errUsage
 	}
@@ -285,6 +292,25 @@ func targetFiles(root string) ([]target, error) {
 // （targetFiles）と lockfile と hookFile である。
 func scannedPatterns() []string {
 	return append([]string{dockerfilePattern, composePattern, lockFile, hookFile}, ghfiles.Patterns()...)
+}
+
+// pathsInputs は、check の判定が読む入力（scannedPatterns が当たりうるファイルと、道具の build の入力）を返します。
+func pathsInputs() []checksdecl.Input {
+	var out []checksdecl.Input
+	for _, p := range scannedPatterns() {
+		out = append(out, checksdecl.GlobInput(p))
+	}
+	return append(out, checksdecl.GoToolInputs(toolName)...)
+}
+
+// checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で
+// 確かめます。
+func checkPaths(root string) error {
+	if err := checksdecl.CheckCoverage(root, checkName, pathsInputs()...); err != nil {
+		return err
+	}
+	log.Printf("✅ 検査 %s の paths が、check の読む入力を覆います", checkName)
+	return nil
 }
 
 // validateHookCoverage は、pre-commit の pin-images-check の glob が scannedPatterns を覆うかを

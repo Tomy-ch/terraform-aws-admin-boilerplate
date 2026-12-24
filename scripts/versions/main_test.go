@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/misetoml"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
@@ -138,6 +139,7 @@ func newRepo(t *testing.T, mise, dockerfile, gomod string, hostTools ...string) 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "conftest", "hcl", "layer", "decl.json"), []byte(soundLayerDecl), 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "python"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "python", "graphify.in"), []byte(soundGraphifyIn), 0o600))
+	writeChecksDecl(t, root, pathsCheck, []string{})
 
 	return root
 }
@@ -446,6 +448,17 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run([]string{"apply"}, root, &out, nil, repoTables, passSignature))
 			assert.Equal(t, soundDockerfile, readAt(t, root, "docker", "tools", "Dockerfile"))
 			assert.Equal(t, soundHostTools, readAt(t, root, ".makefiles", "host-tools.mk"))
+		})
+
+		t.Run("check は、checks.json の自身の paths が読む入力を覆わなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := newRepo(t, soundMise, soundDockerfile, soundGoMod)
+			writeChecksDecl(t, root, pathsCheck, []string{miseFile})
+			var out bytes.Buffer
+
+			err := run([]string{"check"}, root, &out, nil, repoTables, passSignature)
+			require.ErrorIs(t, err, checksdecl.ErrCoverage)
+			assert.Contains(t, err.Error(), toolsDockerfile)
 		})
 
 		t.Run("apply の直後は check が通る", func(t *testing.T) {

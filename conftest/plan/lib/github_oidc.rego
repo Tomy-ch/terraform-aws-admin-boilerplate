@@ -69,19 +69,14 @@ github_subs_consistent(eq) if {
 # env の入力にも掛ける package が読むので、deny を持たない共有の package に置く。
 bootstrap_read_role_arn := `^arn:aws:iam::([0-9]{12}):role/bootstrap/[a-z0-9]+-bootstrap-read$`
 
+# sample:begin
 # plan の role の Allow の Action のうち、サンプル（security の Security Hub CSPM の標準の購読。security-tooling/ADR-0404 の
-# 「このリポジトリの運用（公式推奨からの逸脱）」）だけが足すもの。宣言（JSON）は印を持てないので、取り除くと空になるここに置く。
+# 「このリポジトリの運用（公式推奨からの逸脱）」）だけが足すもの。宣言（JSON）は印を持てないので、ここに置く。
 # 使う側は、address と root ごとの小文字の集合（sample_plan_read_actions_for）と、小文字の和集合（sample_plan_read_action_set）を
-# 走査せずに和で足す。空の object や配列を走査すると型の検査が落ちるので、取り除いた後の形も空の集合にする。
-# sample:replace-begin
+# 和で足し、その項を自分の印で囲む。取り除くと、この宣言も使う側の項も消える。
 sample_plan_read_actions := {"aws_iam_policy.security_tooling_read[0]": {"env-security-identity": ["securityhub:GetEnabledStandards"]}}
 
 sample_plan_read_actions_for(address, root) := {lower(x) | some x in object.get(object.get(sample_plan_read_actions, address, {}), root, [])}
 
 sample_plan_read_action_set := {lower(x) | some _, by_root in sample_plan_read_actions; some _, xs in by_root; some x in xs}
-
-# sample:replace-with
-# = sample_plan_read_actions_for(_, _) := set()
-# =
-# = sample_plan_read_action_set := set()
-# sample:replace-end
+# sample:end

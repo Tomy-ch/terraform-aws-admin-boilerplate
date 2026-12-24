@@ -1,7 +1,8 @@
 // Package main は、boilerplate のサンプルを派生リポジトリから取り除くツール。
 //
-//	check            印の形と manifest と、取り除いた後の木の検査の paths を確かめる（書き換えなし・CI 用）
+//	check            印の形と manifest と、取り除いた後の木の検査の paths と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
 //	apply [--dry-run] 印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
+//	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths を、manifest と印から導いて書く
 //
 // サンプルとは、派生リポジトリが自分の構成に差し替えるか、外部の契約を要するために外して
 // よいものを指す。ファイルごと消すものは manifest が、ファイルの一部だけを消すものは
@@ -30,6 +31,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
+	"terraform-aws-boilerplate/scripts/lib/removedtree"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -51,6 +53,10 @@ type domain struct {
 	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
 	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
+	// jsonKeys は、このサンプルが JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
+	jsonKeys []jsonKey
+	// leftovers は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由。
+	leftovers []leftover
 }
 
 // manifest の最後の domain は、このツール自身を消す。
@@ -60,12 +66,20 @@ var manifest = []domain{
 		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
+		leftovers: []leftover{
+			{"scripts/release-checks-lint/main_test.go", "検査の名前の例として使う合成の宣言の文字列で、実在の検査や設定を名指さない"},
+			{".trufflehog-exclude-paths-history.txt", "全履歴の走査の抑止の理由で、trufflehog の検出器の名前と、履歴の commit に残る文字列を名指す"},
+		},
 	},
 	{
 		name:    "dependency-review",
 		paths:   []string{".github/workflows/dependency-review.yaml"},
 		actions: []string{"actions/dependency-review-action"},
 		checks:  []string{"dependency-review"},
+		leftovers: []leftover{
+			{".github/release/**", "過去のリリースノートで、派生リポジトリでは repo-setup の prune-release-notes が v0.0.0.md のほかを消す"},
+			{".codex/skills/dep-vuln-upgrade/SKILL.md", "保護されたエージェントの設定の description で、印を置けない（YAML の折り返しの値の中）"},
+		},
 	},
 	{
 		// このリポジトリの開発に使う組織の、security のアカウントの Security Hub CSPM の標準の購読
@@ -76,6 +90,10 @@ var manifest = []domain{
 			"usecases/security-tooling/internal/securityhub-standards",
 			"usecases/security-tooling/tests/securityhub_standards.tftest.hcl",
 		},
+		jsonKeys: []jsonKey{
+			{file: "conftest/hcl/infra_code/decl.json", object: []string{"infra_code_decl", "types"}, key: "resource.aws_securityhub_standards_subscription"},
+			{file: "conftest/hcl/layer/decl.json", object: []string{"layer_decl", "not_attachments"}, key: "aws_securityhub_standards_subscription"},
+		},
 	},
 	{
 		name: "sample-remove",
@@ -84,14 +102,22 @@ var manifest = []domain{
 			"scripts/lib/markers",
 			".github/workflows/sample-remove-check.yaml",
 			".github/workflows/sample-remove-tree.yaml",
+			".github/workflows/removed-tree-verify.yaml",
+			".github/actions/apply-sample-removal",
+			"scripts/lib/removedtree",
+			"scripts/required-check-lint/removed.go",
+			"scripts/required-check-lint/removed_test.go",
 			".makefiles/github/operation/sample-remove.mk",
 		},
-		checks: []string{"sample-remove-check", "sample-remove-tree"},
+		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
+		leftovers: []leftover{
+			{".makefiles/README.md", "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"},
+		},
 	},
 }
 
 var (
-	errUsage   = xerrors.New("❌ usage: sample-remove <check|apply [--dry-run]>")
+	errUsage   = xerrors.New("❌ usage: sample-remove <check|paths-apply|apply [--dry-run]>")
 	errNoFiles = xerrors.New("❌ git ls-files が1件も返しませんでした")
 	// errNoTargets は、印が1つも無いことを表す。manifest のパスだけでは、印の解釈が壊れて何も拾わなく
 	// なった状態と区別できない。
@@ -118,6 +144,7 @@ type plan struct {
 	droppedChecks []string
 	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
 	droppedReleaseChecks []string
+	droppedJSONKeys      []string
 }
 
 func main() {
@@ -162,8 +189,28 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 		if err := checkTree(root); err != nil {
 			return err
 		}
+		files, err := list(root)
+		if err != nil {
+			return err
+		}
+		if err := checkLeftovers(root, ds, files, p); err != nil {
+			return err
+		}
+		if err := checkDerivedPaths(root, p); err != nil {
+			return err
+		}
 		fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
 			p.markerCount, len(p.markedFiles), len(p.deletes), countActions(ds))
+		return nil
+	case args[0] == "paths-apply" && len(args) == 1:
+		p, err := build(root, ds, list)
+		if err != nil {
+			return err
+		}
+		if err := writeDerivedPaths(root, p); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths を書きました\n", checksdecl.File, removedtree.Check)
 		return nil
 	case args[0] == "apply" && len(args) == 1, args[0] == "apply" && len(args) == 2 && args[1] == "--dry-run":
 		p, err := build(root, ds, list)
@@ -242,6 +289,9 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		return plan{}, err
 	}
 	if err := dropReleaseChecks(root, ds, &p); err != nil {
+		return plan{}, err
+	}
+	if err := dropJSONKeys(root, ds, &p); err != nil {
 		return plan{}, err
 	}
 	return p, nil
@@ -590,6 +640,10 @@ func report(w io.Writer, p plan) {
 	fmt.Fprintf(w, "usecase ごとの必須の検査から外すもの（%d 件）:\n", len(p.droppedReleaseChecks))
 	for _, c := range p.droppedReleaseChecks {
 		fmt.Fprintf(w, "  - %s\n", c)
+	}
+	fmt.Fprintf(w, "JSON の宣言から外すキー（%d 件）:\n", len(p.droppedJSONKeys))
+	for _, k := range p.droppedJSONKeys {
+		fmt.Fprintf(w, "  - %s\n", k)
 	}
 }
 
