@@ -10,14 +10,6 @@ name: Config Scan
 # is the security-policy layer over them.
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 

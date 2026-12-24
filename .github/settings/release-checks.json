@@ -8,6 +8,7 @@
     "trivy-config",
     "sample-remove-check",
     "sample-remove-tree",
+    "removed-tree-verify",
     "md-lint",
     "hygiene",
     "secret-scan",
