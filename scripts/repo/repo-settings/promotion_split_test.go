@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
@@ -111,10 +112,11 @@ func Test_trustedExpectation(t *testing.T) {
 		require.ErrorIs(t, err, errPromotionPR)
 	})
 
-	t.Run("宣言が無ければ失敗する", func(t *testing.T) {
+	t.Run("宣言が無ければ、宣言の読み取りの誤りで失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, _, _, err := trustedExpectation(t.TempDir(), mergedPR("", "admin"), "7")
-		require.Error(t, err)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		assert.Contains(t, err.Error(), branchesFile)
 	})
 
 	t.Run("報告する workflow を1つに決められなければ errNoReporter", func(t *testing.T) {

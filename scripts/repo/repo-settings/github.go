@@ -159,10 +159,14 @@ func fetchRulesets(ctx context.Context, c githubClient, repo string, names []str
 	if err != nil {
 		return nil, nil, err
 	}
+	declared := map[string]bool{}
+	for _, n := range names {
+		declared[n] = true
+	}
 	ids := map[string][]int64{}
 	undeclared := map[string]bool{}
 	for _, r := range refs {
-		if slices.Contains(names, r.Name) {
+		if declared[r.Name] {
 			ids[r.Name] = append(ids[r.Name], r.ID)
 		} else {
 			undeclared[r.Name] = true

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -124,6 +125,20 @@ func Test_runSync(t *testing.T) {
 		require.ErrorIs(t, runSync(context.Background(), root, c, runFlags{repo: repo, only: onlyEnvironments}, &bytes.Buffer{}), errNoToken)
 		assert.Zero(t, requestCount(f))
 	})
+
+	t.Run("前提が揃えば syncSettings へ委ね、差分を GitHub へ送る", func(t *testing.T) {
+		t.Parallel()
+		routes := liveRoutes(t)
+		routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "common", "rules": []}`)
+		routes["PUT /repos/o/r/rulesets/7"] = ok(`{}`)
+		f, c := newFakeGitHub(t, routes)
+		var out bytes.Buffer
+		require.NoError(t, runSync(context.Background(), writeRepo(t, syncedCommon), c, runFlags{repo: repo, only: onlyRuleset}, &out))
+		writes := f.writes()
+		require.Len(t, writes, 1)
+		assert.Equal(t, "PUT /repos/o/r/rulesets/7", writes[0].method+" "+writes[0].target)
+		assert.Equal(t, "🔧 PUT /repos/o/r/rulesets/7\n✅ repo-settings: o/r へ 1 件の要求を送りました。make repo-settings-drift で結果を確かめてください\n", out.String())
+	})
 }
 
 func Test_runPromotionCheck(t *testing.T) {
@@ -140,8 +155,9 @@ func Test_runPromotionCheck(t *testing.T) {
 		_, c := newFakeGitHub(t, map[string]fakeResponse{})
 		c.token = ""
 		err := runPromotionCheck(subMergeSource, t.TempDir(), c, runFlags{repo: repo}, &bytes.Buffer{})
-		require.Error(t, err)
+		require.ErrorIs(t, err, fs.ErrNotExist)
 		assert.NotErrorIs(t, err, errNoToken)
+		assert.Contains(t, err.Error(), branchesFile)
 	})
 
 	t.Run("merged-reporters は token が無ければ、宣言を読まずに errNoToken を返す", func(t *testing.T) {

@@ -443,14 +443,16 @@ func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv, owner int64) envDiff {
 // diffPatterns は、宣言のパターン want と実態のパターン got（名前から id を引く）の過不足を ed へ足します。足りない
 // ものは宣言の順に、余分なものは名前の昇順に並べる。
 func diffPatterns(ed *envDiff, want []string, got map[string]int64) {
+	wantSet := map[string]bool{}
 	for _, p := range want {
+		wantSet[p] = true
 		if _, ok := got[p]; !ok {
 			ed.AddPatterns = append(ed.AddPatterns, p)
 			ed.Findings = append(ed.Findings, "パターン "+p+" がありません")
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(got)) {
-		if !slices.Contains(want, name) {
+		if !wantSet[name] {
 			ed.RemovePatterns = append(ed.RemovePatterns, got[name])
 			ed.Findings = append(ed.Findings, "宣言に無いパターン "+name+" があります")
 		}
