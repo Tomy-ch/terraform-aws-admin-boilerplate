@@ -86,7 +86,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 
 - 合格は、呼んだ検査がすべて `success` のときだけである。push 以外のイベントと、線でない ref では失敗する
 - 検査の呼び出しは、先頭の job `settle`（`sleep 60` だけを走らせ、権限を `none` にする）の成功を待つ。続けての merge の push は、
-  この待ちの間に前の run を取り消すので、取り消される run は呼び出しの job を始めない。待ちが取り消されるか落ちると、
+  この待ちの間に前の run を取り消す。待ちの間に取り消された run は呼び出しの job を始めない（待ちの後に来た push は、
+  呼び出しを始めた run を取り消す）。待ちが取り消されるか落ちると、
   呼び出しは skipped になり、`line-gate` は通らない
 - デプロイブランチの ruleset（`deploy-<branch>`）は `line-gate` を required とし、`gate` を required と
   しない。昇格の Pull Request の head は線の先頭の commit で、その push の `line-gate` を待つ。線の先頭に

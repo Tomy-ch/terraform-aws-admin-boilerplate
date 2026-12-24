@@ -324,6 +324,25 @@ func Test_gateFindings(t *testing.T) {
 		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 0）"}, got[0])
 	})
 
+	t.Run("線の検証に待ちの job が2つあれば違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "  settle:\n", "  settle:\n    runs-on: x\n  settle:\n", 1)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 2）"}, got[0])
+	})
+
+	t.Run("線の検証の call-* に if: always() を足せば、区間の違いとして違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		srcs[1].Source = strings.Replace(lineVerifySrc, "    needs: [settle]\n", "    needs: [settle]\n    if: always()\n", 1)
+		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
+		got := gateFindings(in, srcs)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います")
+	})
+
 	t.Run("線の検証の待ちの job が待つだけの形でなければ違反", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
@@ -1413,6 +1432,17 @@ func Test_waitFindings(t *testing.T) {
 			})
 		}
 
+		t.Run("行で分けると見えない書き方の step を三つ組の前に置けば、三つ組を飛ばさずに落とす", func(t *testing.T) {
+			t.Parallel()
+			triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
+			hidden := "      -\n        run: echo x\n"
+			d, j := wait(t, strings.Replace(good, "    steps:\n", "    steps:\n"+hidden+triple, 1))
+			got := waitFindings(d, j)
+			require.NotEmpty(t, got)
+			assert.Equal(t, 11, got[0].Line, messages(got))
+			assert.Contains(t, got[0].Message, "の step は、egress の生成した三つ組のほかに")
+		})
+
 		t.Run("sleep の step が無ければ落とす", func(t *testing.T) {
 			t.Parallel()
 			d, j := wait(t, strings.Replace(good, "      - name: Wait\n        run: sleep 60\n", "      - name: Wait\n        run: echo\n", 1))
@@ -1420,6 +1450,24 @@ func Test_waitFindings(t *testing.T) {
 			assert.Contains(t, msgs, "job `settle` に `sleep <秒>` の step は 1 件必要です（実際: 0）")
 		})
 	})
+}
+
+func Test_generatedTriple(t *testing.T) {
+	t.Parallel()
+
+	triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
+	job := func(t *testing.T, steps string) (wfDoc, wfJob, *yaml.Node) {
+		t.Helper()
+		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  settle:\n    runs-on: x\n    steps:\n"+steps)
+		_, s := d.jobs[0].get("steps")
+		return d, d.jobs[0], s
+	}
+	d, j, s := job(t, triple+"      - run: sleep 60\n")
+	assert.Equal(t, 3, generatedTriple(d, j, s), "先頭が三つ組なら3つ飛ばす")
+	d, j, s = job(t, "      - run: sleep 60\n      - run: sleep 1\n      - run: sleep 2\n")
+	assert.Equal(t, 0, generatedTriple(d, j, s), "三つ組が無ければ飛ばさない")
+	d, j, s = job(t, "      -\n        run: echo x\n"+triple)
+	assert.Equal(t, 0, generatedTriple(d, j, s), "行で分けると見えない step が前に在れば飛ばさない")
 }
 
 func Test_allNone(t *testing.T) {

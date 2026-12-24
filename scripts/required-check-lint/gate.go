@@ -946,10 +946,7 @@ func waitFindings(d wfDoc, j wfJob) []lintreport.Finding {
 		add(j.line, "に steps の一覧がありません")
 		return findings
 	}
-	rest := steps.Content
-	if len(hardenLines(d, j.id)) > 0 && len(rest) >= 3 {
-		rest = rest[3:] // egress が生成した三つ組（形は egress-check が持つ）
-	}
+	rest := steps.Content[generatedTriple(d, j, steps):]
 	waits := 0
 	for _, st := range rest {
 		_, r := lookup(st, "run")
@@ -963,6 +960,28 @@ func waitFindings(d wfDoc, j wfJob) []lintreport.Finding {
 		add(j.line, "に `sleep <秒>` の step は 1 件必要です（実際: %d）", waits)
 	}
 	return findings
+}
+
+// generatedTriple は、job j の steps の先頭の3つが egress の生成した三つ組なら 3 を、そうでなければ 0 を返します。三つ組の
+// 検出（harden.GeneratedLines）は行で step を分けるので、YAML の先頭の3つの step が、行で分けた先頭の3つと同じ行から
+// 始まるときだけ飛ばす —— 行で分けると見えない書き方の step を三つ組の前に置くと、飛ばす step がずれる。
+func generatedTriple(d wfDoc, j wfJob, steps *yaml.Node) int {
+	if len(hardenLines(d, j.id)) == 0 || len(steps.Content) < 3 {
+		return 0
+	}
+	for _, wj := range workflow.SplitJobs(strings.Join(d.lines, "\n")).Jobs {
+		if wj.ID != j.id {
+			continue
+		}
+		split := workflow.SplitSteps(wj)
+		for i := range 3 {
+			if len(split[i].Lines) == 0 || split[i].Lines[0].Number != steps.Content[i].Line {
+				return 0
+			}
+		}
+		return 3
+	}
+	return 0
 }
 
 // allNone は、permissions の値 v が、1つ以上の権限をすべて none とする mapping であるかを返します。1行の {} は
