@@ -30,54 +30,14 @@ const icBaseVar = "IC_BASE"
 // runInputs は、検出の job が道具を入れるときに読む、版の宣言と action です。setup-mise は go を入れるとき go-modules を呼ぶ。
 var runInputs = []string{"mise.lock", ".github/actions/setup-mise/", ".github/actions/go-modules/"}
 
-type inputKind int
-
-const (
-	inputFile         inputKind = iota // target のファイル
-	inputTree                          // target のディレクトリの下のどの深さのファイルも
-	inputAnywhere                      // どこに置いた、名前が target で終わるどのファイルも
-	inputAnywhereTree                  // どこに置いたディレクトリ target の下のどの深さのファイルも
-)
-
-// readInput は、検出が読む入力1つです。
-type readInput struct {
-	name   string
-	kind   inputKind
-	target string
-}
-
-// pathInput は、path p の入力を返します。末尾が `/` ならディレクトリで、その下のどの深さのファイルの変化も入力とする。
-func pathInput(p string) readInput {
-	if dir, ok := strings.CutSuffix(p, "/"); ok {
-		return readInput{name: p, kind: inputTree, target: dir}
-	}
-	return readInput{name: p, kind: inputFile, target: p}
-}
-
 // trackedInputs は、count が `git ls-files` の全体から読むものです。どこに足した構成ファイルと `.terraform` の下の
 // ファイルも、判定を変える。
-func trackedInputs() []readInput {
-	out := make([]readInput, 0, len(countedSuffixes)+1)
+func trackedInputs() []checksdecl.Input {
+	out := make([]checksdecl.Input, 0, len(countedSuffixes)+1)
 	for _, s := range countedSuffixes {
-		out = append(out, readInput{name: "追跡している *" + s, kind: inputAnywhere, target: s})
+		out = append(out, checksdecl.Input{Name: "追跡している *" + s, Kind: checksdecl.InputAnywhere, Target: s})
 	}
-	return append(out, readInput{name: "追跡している .terraform/ の下", kind: inputAnywhereTree, target: ".terraform"})
-}
-
-// covered は、paths のどれかが入力 in を覆うかを返します。ディレクトリとどこにでも置けるものは、どの深さの、どの名前にも
-// 当たると形で決まる glob（lib/checksdecl の Covers*）だけを覆いとする —— 見本の深さや名前にだけ当たる glob を通さない。
-func covered(paths []string, in readInput) bool {
-	switch in.kind {
-	case inputFile:
-		return slices.ContainsFunc(paths, func(g string) bool { return checksdecl.MatchGlob(g, in.target) })
-	case inputTree:
-		return slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversTree(g, in.target) })
-	case inputAnywhere:
-		return in.target != "" && slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversSuffix(g, in.target) })
-	case inputAnywhereTree:
-		return slices.ContainsFunc(paths, func(g string) bool { return checksdecl.CoversAnywhereTree(g, in.target) })
-	}
-	return false
+	return append(out, checksdecl.Input{Name: "追跡している .terraform/ の下", Kind: checksdecl.InputAnywhereTree, Target: ".terraform"})
 }
 
 // declInputs は、検出（make infra-code-gate）が読む入力を返します。code owner の対象（codeownerTargets と、道具と
@@ -86,46 +46,82 @@ func covered(paths []string, in readInput) bool {
 // icVars の変数が無いか字面で決まらないとき、icBaseVar が無いか `.` でないとき、どれかを target ごとに上書きするときは
 // errMakeDefs にする —— 読む場所を
 // 決められないまま覆いを確かめない。
-func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, files ...string) ([]readInput, error) {
+func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, files ...string) ([]checksdecl.Input, error) {
+	if err := checkICBase(defs); err != nil {
+		return nil, err
+	}
+	if err := checkTargetOverrides(defs); err != nil {
+		return nil, err
+	}
+	var out []checksdecl.Input
+	for _, p := range slices.Concat(codeownerTargets, derived, files, defs.files, runInputs, []string{gateWorkflowDir + "/"}) {
+		out = append(out, checksdecl.PathInput(p))
+	}
+	out = append(out, allowlistInputs(repo, d)...)
+	dirs, err := icVarInputs(defs)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, dirs...)
+	return append(out, trackedInputs()...), nil
+}
+
+// checkICBase は、make の定義 defs の icBaseVar が在り、どの値も `.` であることを確かめます。でなければ errMakeDefs。
+func checkICBase(defs *makeDefs) error {
 	bases := defs.vars[icBaseVar]
 	if len(bases) == 0 {
-		return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s がありません", icBaseVar)
+		return xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s がありません", icBaseVar)
 	}
 	for _, b := range bases {
 		if strings.TrimSpace(b) != "." {
-			return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s の値 %q が . ではありません", icBaseVar, b)
+			return xerrors.Wrapf(errMakeDefs, "検出が読む場所の基点の変数 %s の値 %q が . ではありません", icBaseVar, b)
 		}
 	}
-	// target ごとの値は、その target と前提の recipe で全体の値を上書きする。読む場所は全体の値からしか決めない。
+	return nil
+}
+
+// checkTargetOverrides は、make の定義 defs のどの target も、icBaseVar と icVars を target ごとに上書きしないことを
+// 確かめます。上書きすれば errMakeDefs —— target ごとの値は、その target と前提の recipe で全体の値を上書きするが、
+// 読む場所は全体の値からしか決めない。
+func checkTargetOverrides(defs *makeDefs) error {
 	watched := append([]string{icBaseVar}, icVars...)
 	for _, t := range slices.Sorted(maps.Keys(defs.rules)) {
 		for _, tv := range defs.rules[t].targetVars {
 			m := assignLine.FindStringSubmatch(strings.TrimSpace(tv))
 			if m != nil && slices.Contains(watched, m[1]) {
-				return nil, xerrors.Wrapf(errMakeDefs, "target %s が検出が読む場所の変数 %s を target ごとに上書きします", t, m[1])
+				return xerrors.Wrapf(errMakeDefs, "target %s が検出が読む場所の変数 %s を target ごとに上書きします", t, m[1])
 			}
 		}
 	}
-	var out []readInput
-	for _, p := range slices.Concat(codeownerTargets, derived, files, defs.files, runInputs, []string{gateWorkflowDir + "/"}) {
-		out = append(out, pathInput(p))
-	}
+	return nil
+}
+
+// allowlistInputs は、宣言 d の許可リストのうちリポジトリが持つ項目の、実在するソースの所在と ADR の置き場所を返します。
+// 実在しないソースの所在と読めない ADR の identity は checkDeclaration が違反にする。
+func allowlistInputs(repo string, d *declaration) []checksdecl.Input {
+	var out []checksdecl.Input
 	for _, it := range d.Allowlist {
 		if it.Owner != "repository" {
 			continue
 		}
-		// 実在しないソースの所在と読めない ADR の identity は checkDeclaration が違反にする。
 		if info, err := os.Stat(filepath.Join(repo, filepath.FromSlash(it.Source))); it.Source != "" && err == nil {
 			p := path.Clean(it.Source)
 			if info.IsDir() {
 				p += "/"
 			}
-			out = append(out, pathInput(p))
+			out = append(out, checksdecl.PathInput(p))
 		}
 		if scope, _, ok := strings.Cut(it.ADR, "/"); ok && scope != "" {
-			out = append(out, pathInput(filepath.ToSlash(adrdoc.Dir(scope))+"/"))
+			out = append(out, checksdecl.PathInput(filepath.ToSlash(adrdoc.Dir(scope))+"/"))
 		}
 	}
+	return out
+}
+
+// icVarInputs は、make の定義 defs の icVars の値が名指すディレクトリを返します。変数が無いか、値が字面で決まらなければ
+// errMakeDefs。
+func icVarInputs(defs *makeDefs) ([]checksdecl.Input, error) {
+	var out []checksdecl.Input
 	for _, name := range icVars {
 		values := defs.vars[name]
 		if len(values) == 0 {
@@ -137,35 +133,28 @@ func declInputs(repo string, d *declaration, defs *makeDefs, derived []string, f
 				return nil, xerrors.Wrapf(errMakeDefs, "検出が読む場所の変数 %s の値 %q が字面で決まりません", name, v)
 			}
 			for _, f := range fields {
-				out = append(out, pathInput(path.Clean(f)+"/"))
+				out = append(out, checksdecl.PathInput(path.Clean(f)+"/"))
 			}
 		}
 	}
-	return append(out, trackedInputs()...), nil
+	return out, nil
 }
 
 // coverageFindings は、検査の宣言 decl の検査 gateCheck の paths が、inputs のどの入力も覆うことを検査します。
 // paths が空の検査は常に走るので覆う。検査が宣言に無ければ違反にする —— 覆いを確かめる相手が無い。
-func coverageFindings(checksPath string, decl checksdecl.Decl, inputs []readInput) []lintreport.Finding {
+func coverageFindings(checksPath string, decl checksdecl.Decl, inputs []checksdecl.Input) []lintreport.Finding {
 	i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == gateCheck })
 	if i < 0 {
 		return []lintreport.Finding{{File: checksPath, Line: 1, Message: fmt.Sprintf("検査 %s がありません。検出が読む入力の変化で検出が走ることを確かめられません（ADR-0603 決定17）", gateCheck)}}
 	}
-	paths := decl.Checks[i].Paths
-	if len(paths) == 0 {
-		return nil
+	missing, err := checksdecl.Uncovered(decl, gateCheck, inputs)
+	if err != nil {
+		return []lintreport.Finding{{File: checksPath, Line: 1, Message: err.Error()}}
 	}
 	var findings []lintreport.Finding
-	seen := map[string]bool{}
-	for _, in := range inputs {
-		if seen[in.name] {
-			continue
-		}
-		seen[in.name] = true
-		if !covered(paths, in) {
-			findings = append(findings, lintreport.Finding{File: checksPath, Line: 1, Message: fmt.Sprintf(
-				"検出が読む %s の変化が、検査 %s の paths のどれにも、どの深さでも当たりません。その変更で gate が検出を呼びません（ADR-0603 決定17）", in.name, gateCheck)})
-		}
+	for _, in := range missing {
+		findings = append(findings, lintreport.Finding{File: checksPath, Line: 1, Message: fmt.Sprintf(
+			"検出が読む %s の変化が、検査 %s の paths のどれにも、どの深さでも当たりません。その変更で gate が検出を呼びません（ADR-0603 決定17）", in.Name, gateCheck)})
 	}
 	return findings
 }

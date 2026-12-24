@@ -12,6 +12,7 @@ permissions:
   contents: read
 
 jobs:
+  # check-callers:begin jobs
   call-actions-lint:
     uses: ./.github/workflows/actions-lint.yaml
     permissions:
@@ -66,19 +67,21 @@ jobs:
       contents: read
       pull-requests: write
 
-  # sample:begin
   call-sample-remove-check:
     uses: ./.github/workflows/sample-remove-check.yaml
     permissions:
       contents: read
-  # sample:end
 
-  # sample:begin
+  call-removed-tree-verify:
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-sample-remove-tree:
     uses: ./.github/workflows/sample-remove-tree.yaml
     permissions:
       contents: read
-  # sample:end
 
   call-secret-scan:
     uses: ./.github/workflows/secret-scan.yaml
@@ -158,11 +161,13 @@ jobs:
       actions: read
       pull-requests: write
       security-events: write
+  # check-callers:end
 
 
   # 理由は README.md の「通知の起動条件」。
   notify-failure:
     needs:
+      # check-callers:begin needs
       - call-actions-lint
       - call-docker-lint
       - call-egress-check
@@ -172,8 +177,9 @@ jobs:
       - call-pin-images-check
       - call-pin-runners-check
       - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-sample-remove-tree # sample:line
+      - call-sample-remove-check
+      - call-removed-tree-verify
+      - call-sample-remove-tree
       - call-secret-scan
       - call-versions-check
       - call-zizmor
@@ -186,6 +192,7 @@ jobs:
       - call-kics
       - call-semgrep
       - call-trivy-config
+      # check-callers:end
     if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/notify.yaml
     with:

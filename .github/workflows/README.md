@@ -21,6 +21,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | 供給網の衛生の報告 | 週次と既定ブランチ（線のどれか）への push | OpenSSF Scorecard の所見を code scanning へ送る。何も止めない |
 | データの流れの報告 | 週次と手動 | `codeql.yaml` が `scripts/`（go）と workflow（actions）を CodeQL で解析し、所見を code scanning へ送る。解析の job は書き込みの権限を持たず、SARIF を上げる job だけが `security-events: write` を持つ。何も止めない |
 | エージェントの設定の報告 | 週次と手動 | `agent-config-scan.yaml` が `.claude/`・`.codex/` のエージェントとスキルの定義と MCP の宣言を走査し、所見を job の要約と artifact に出す。道具に書き込みの権限を渡さない。規則を取れず走査が成り立たないときは落とす。何も止めない |
+| 読み手の fuzz | 週次と手動 | `go-fuzz-schedule.yaml` が `scripts/` の手で書いた読み手の Go の fuzz の対象を、それぞれ60秒（手動の起動では入力の秒数。1〜999秒の形だけを受け、合計は25分まで）走らせる。対象の列挙と起動は `scripts/go-fuzz` が持ち、対象が0件なら落とす。失敗の入力を artifact に上げ、失敗を保守の系統へ通知する。何も止めない |
 | 知識グラフの公開 | release_base のデプロイブランチと各線への push と手動 | `graphify.yaml` が Terraform の構成の知識グラフ（AST だけ。LLM の API と鍵を使わない）と生成元のメタデータを artifact（`graphify`、保持90日）として上げる。何も止めず、どの gate も呼ばない。公開の step は graphify の出力をランナーのファイルへ向け、ログには失敗の1行だけを出す。手元の取得は `make graphify-fetch` |
 | 上流の報告 | 週次と手動 | 宣言より新しい版や、手で写した一覧と上流とのずれを issue へ書く。何も止めない |
 | apply | env を持つデプロイブランチへの push | その env のアカウントの identity root と workload root を、この順に apply する。失敗を通知し、失敗を戻す revert のブランチを用意する |
@@ -161,16 +162,19 @@ ruleset が直接 required とする context は、merge の前に**報告され
   するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `gate` の1つだけであること
-- `pr-gate.yaml` と `line-verify.yaml` の `call-<name>` の job の集合が、それぞれが呼ぶべき宣言の検査と両方向で
-  一致し、`gate`・`line-gate` の `needs` がそれらをすべて持ち、`if:` が `always()` であること
+- `pr-gate.yaml`・`line-verify.yaml`・`scheduled-verify.yaml` の check-callers の印の間（`call-<name>` の job と、
+  `gate`・`line-gate`・`notify-failure` の `needs` の呼び出しの並び）が、`make check-callers-apply` が宣言から書くものと
+  同じで、印の間の外に `call-<name>` が無いこと。`gate`・`line-gate` の `needs` がそれらをすべて持ち、`if:` が
+  `always()` であること
 - `gate`・`line-gate`・`changes` の job の steps に、`make ci-gate`・`make ci-line-gate`・`make ci-changes`
   （`RUNNER_MODE=host`）をそのまま起動する step がちょうど1つあり、その step と job が `continue-on-error` を、
   step が `if:` を持たず、判定の step が env の `NEEDS` に `${{ toJSON(needs) }}` を受け取ること
-- `call-<name>` の job が `with:` を持たず、`secrets:` は呼ばれる側の `workflow_call.secrets` の名前へ
-  `${{ secrets.<名前> }}` を渡す形に限ること。`pr-gate.yaml` では `needs: changes` と、自分の名前を
-  `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、`line-verify.yaml`
-  では `if:` を持たないこと。plan の検査（`plan_env` を持つ）の `call-<name>` は、`needs: [changes, detect-infra-code]`
-  と、`needs.detect-infra-code.result == 'success'` を積の1項に足した `if:` を持つ（「インフラ内コードの検出への依存」）
+- 印の間の `call-<name>` の job は、`with:` を持たず、`permissions` に呼ばれる側の job の permissions の和を、`secrets:`
+  に呼ばれる側の `workflow_call.secrets` の名前へ `${{ secrets.<名前> }}` を渡す。`pr-gate.yaml` では `needs: changes`
+  と、自分の名前を `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、
+  `line-verify.yaml` と `scheduled-verify.yaml` では `needs`・`if:` を持たない。plan の検査（`plan_env` を持つ）の
+  `call-<name>` は、`needs: [changes, detect-infra-code]` と、`needs.detect-infra-code.result == 'success'` を積の1項に
+  足した `if:` を持つ（「インフラ内コードの検出への依存」）。この形は `lib/checkcallers` が持ち、手で書かない
 - `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
 - `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと
@@ -198,6 +202,7 @@ ruleset が直接 required とする context は、merge の前に**報告され
   呼び手か、同じ ref のほかの呼び手（線への push の `line-verify.yaml` と、同じ workflow 自身の `push` の起動）と
   取り消しの group を共有しうる。呼ばれた run の取り消しは呼び手の group が担う。単独の `push`・`schedule` の
   run は、同じ ref の後の run に取り消されない
+- **取り除いた後の木でも呼ばれる。** `removed-tree-verify.yaml` が入力 `remove_samples: true` で呼ぶ workflow は、checkout のすべての直後に取り除きの差分を当てる step を持ち、その回は Pull Request へ結果を書かず、artifact の名前を入力で分ける。呼ぶ検査と除外は `scripts/lib/removedtree` が持ち、形は `required-check-lint` が見る（[scripts/README.md](../../scripts/README.md) の `lib/removedtree/` の行） <!-- sample:line -->
 - **既定ブランチの code scanning は、線の検証の呼び出しが更新する。** 既定ブランチは線のどれかで、`line-verify.yaml` は
   線への push のたびに検査を path で絞らずに呼ぶ。code scanning へ SARIF を送る workflow は、その呼び出しの run で送れば、
   自身の `push` に線を含めなくてよい。呼ばれた run の `github` は呼び手の push のものなので、送る step とそれを持つ job の
@@ -971,7 +976,8 @@ truthy 側へ置く。
 | `terraform-gates.yaml:tf-lint` | 15 | 実測 約4分 |
 | `terraform-gates.yaml:tf-fmt-check`、`infra-code-gate.yaml:infra-code-gate` | 10 | 実測 3分未満 |
 | `notify.yaml:notify`、`tool-outdated-report.yaml:report`、`partitions-drift-report.yaml:report`、`closed-loop-weekly.yaml:weekly` | 15 | 実測できる完了 run が無い |
-| `md-lint.yaml:adr-lint`、`md-lint.yaml:skill-lint`、`md-lint.yaml:ref-record-lint`、`go-test.yaml:test-mapping` | 15 | 同上（新設） |
+| `go-test.yaml:test-mapping` | 15 | 同上（新設） |
+| `md-lint.yaml:md-lint` | 55 | 完了 run の実測が無い。Markdown の lint（10）と、adr-lint・skill-lint・ref-record-lint（それぞれ 15）を1つの job で順に走らせる。上限はその和 |
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
 | `deploy-gate-<env>.yaml:detect-infra-code`、`pr-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
@@ -989,12 +995,15 @@ truthy 側へ置く。
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `image-scan.yaml:scan` | 45 | 実測できる完了 run が無い（新設）。go_tools の段は mise で道具を20近く入れてからイメージを組む |
 | `image-scan.yaml:upload` | 10 | 実測できる完了 run が無い（新設）。SARIF を上げるだけ |
-| `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |
-| `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
+| `secret-scan.yaml:secret-scan` | 30 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い。gitleaks と trufflehog（それぞれ 15）を1つの job で順に走らせる。上限はその和 |
+| `scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
+| `hygiene.yaml:hygiene` | 30 | 実測できる完了 run が無い。typos と editorconfig-checker（それぞれ 15）を1つの job で順に走らせる。上限はその和 |
+| `trivy-fs.yaml:trivy-fs` | 20 | 脆弱性の走査とライセンスの棚卸し（それぞれ 10）を1つの job で順に走らせる。上限はその和 |
 | `codeql.yaml:analyze-go` | 30 | 実測できる完了 run が無い（新設）。`scripts/` を組んでから解析する |
 | `codeql.yaml:analyze-actions` | 15 | 実測できる完了 run が無い（新設） |
 | `codeql.yaml:upload` | 10 | 実測できる完了 run が無い（新設）。SARIF を上げるだけ |
 | `agent-config-scan.yaml:scan` | 10 | 実測できる完了 run が無い（新設）。手元の走査は1分未満 |
+| `go-fuzz-schedule.yaml:go-fuzz` | 30 | 実測できる完了 run が無い（新設）。対象ごとに60秒を順に走らせる |
 | `repo-settings.yaml:repo-settings-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
 | `api-budget.yaml:api-budget` | 15 | 同上（新設） |
 | `ops-migrate-<env>.yaml:apply`、`ops-migrate-<env>.yaml:verify`（6つの env） | 30 | 実測できる完了 run が無い（新設）。apply は行ごとに読み取り・記録・送信を順に行い、verify は manifest のリージョンの集合の各リージョンを 500ms 以上空けて引く。ops の role の session（3600 秒）より短く置く |
@@ -1016,7 +1025,7 @@ truthy 側へ置く。
 | セキュリティ | 走査の定期実行（`govulncheck-schedule.yaml`・`secret-scan-schedule.yaml`・`trivy-fs-schedule.yaml`・`trivy-secret-schedule.yaml`・`zizmor-schedule.yaml`）と `scorecard.yaml` の失敗と検出、`codeql.yaml`・`image-scan.yaml` の週次の失敗と取り消し（所見は code scanning にだけ出す）、`agent-config-scan.yaml` の週次の失敗と取り消し（所見は job の要約と artifact にだけ出す） |
 | critical の deploy | 管理アカウント（admin）・security・log-archive と本番（prd）の apply の成功と失敗と、drift の検出の変化と失敗 |
 | promotion の deploy | 本番へ上がる途中の段（dev・stg）の apply の成功と失敗。drift は env を問わず critical へ送る |
-| 保守 | 上流の報告（`partitions-drift-report.yaml`）と定期の検証（`scheduled-verify.yaml`）と、エージェントの作業の観測の週次の集計（`closed-loop-weekly.yaml`）の失敗 |
+| 保守 | 上流の報告（`partitions-drift-report.yaml`）と定期の検証（`scheduled-verify.yaml`）と、エージェントの作業の観測の週次の集計（`closed-loop-weekly.yaml`）と、読み手の週次の fuzz（`go-fuzz-schedule.yaml`）の失敗 |
 
 critical は、壊れると他の環境へ響く環境である。本番は利用者へ、管理アカウントは state backend と CI の
 role を通じて、security と log-archive は組織全体の検出と監査の証跡を通じて、すべての環境へ響く。env を足すときは、その役割に合う系統へ割り当てる。
@@ -1037,7 +1046,7 @@ role を通じて、security と log-archive は組織全体の検出と監査�
   outputs で渡り、terraform の出力は含まない
 
 走査の定期実行（週次）は、検査の workflow `<x>.yaml` を `workflow_call` で呼ぶ `<x>-schedule.yaml` が持つ。検査の
-workflow は通知を持たず、`<x>-schedule.yaml` が、呼んだ job の結果（呼ばれた workflow が job ごとの status を出力する
+workflow は通知を持たず、`<x>-schedule.yaml` が、呼んだ job の結果（呼ばれた workflow が検査ごとの status を出力する
 ならそれ、空なら呼んだ job 全体の result）が `failure` または `cancelled` のとき、schedule の起動に限って
 `notify.yaml` を呼ぶ。Pull Request の失敗は作者に見えている。**スケジュールの失敗は誰にも見えない** —— それが
 通知の存在理由である。`cancelled` を含めるのは、timeout やランナー障害で殺された job が `failure`

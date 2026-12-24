@@ -1,14 +1,6 @@
 name: Actions Static Analysis
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 

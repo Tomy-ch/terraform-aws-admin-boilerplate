@@ -105,6 +105,41 @@ func (s *Decl) RootHosts(repo, root string) (map[string][]string, error) {
 	return hosts, nil
 }
 
+// ModuleDirs は、root が module を辿って読むディレクトリ（root 自身を含む）を、repo 直下からのスラッシュ区切りの
+// パスで返す。RootHosts と同じ辿り方で、読み取りは repo の中に閉じる。
+func ModuleDirs(repo, root string) ([]string, error) {
+	_, dirs, err := collectTypes(repo, root)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "root "+root)
+	}
+	return dirs, nil
+}
+
+// ReferenceDirs は、usecase の reference の root が module を辿って読むディレクトリを、repo 直下からのスラッシュ区切りの
+// パスで重複なく返す。CheckReferenceRegions と同じ root を同じ辿り方で読む。reference の root が無ければ
+// ErrNoReferenceRoots。
+func ReferenceDirs(repo string) ([]string, error) {
+	roots, err := filepath.Glob(filepath.Join(repo, "usecases", "*", "reference"))
+	if err != nil {
+		return nil, xerrors.Wrap(err, "glob reference")
+	}
+	if len(roots) == 0 {
+		return nil, ErrNoReferenceRoots
+	}
+	seen := map[string]bool{}
+	for _, d := range roots {
+		rel := filepath.ToSlash(filepath.Join("usecases", filepath.Base(filepath.Dir(d)), "reference"))
+		_, dirs, err := collectTypes(repo, rel)
+		if err != nil {
+			return nil, xerrors.Wrap(err, "reference "+rel)
+		}
+		for _, dir := range dirs {
+			seen[dir] = true
+		}
+	}
+	return sortedKeys(seen), nil
+}
+
 // CheckReferenceRegions は usecase の reference の root を辿り、どのブロックの region も読めることを確かめる。宛先は
 // 求めない（ADR-0702 決定20）。
 func CheckReferenceRegions(repo string) error {

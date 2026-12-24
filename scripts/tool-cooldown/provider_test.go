@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 )
 
@@ -219,6 +220,7 @@ func useBypassGateRepo(t *testing.T, base, current string) {
 		require.NoError(t, err, "git %v: %s", args, out)
 	}
 	writeWorkTreeBypass(t, dir, current)
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 }
 
@@ -273,6 +275,16 @@ func Test_run_providerとバイパスのgate(t *testing.T) { //nolint:parallelte
 		out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, client, now, command)
 		require.ErrorIs(t, err, errBlocking)
 		assert.Contains(t, out, "はどの宣言")
+	})
+
+	t.Run("gate と audit は、checks.json の自身の paths が読む入力を覆わなければ失敗する", func(t *testing.T) {
+		useBypassGateRepo(t, "", "")
+		writeChecksDecl(t, ".", pathsCheck, []string{"mise.toml"})
+		for _, args := range [][]string{{"gate", "--base=HEAD"}, {"audit"}} {
+			_, err := runCaptured(t, args, &http.Client{Transport: unreachableUpstream{}}, now, command)
+			require.ErrorIs(t, err, checksdecl.ErrCoverage, args[0])
+			assert.Contains(t, err.Error(), bypassFile, args[0])
+		}
 	})
 
 	t.Run("gate は、base に provider の正本の lock が無ければ、今の版を足されたものとして窓に掛ける", func(t *testing.T) {

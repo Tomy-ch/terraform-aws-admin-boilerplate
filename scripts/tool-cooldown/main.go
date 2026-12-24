@@ -256,6 +256,12 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 		return reportOutdated(client, declared, opt, now, launch)
 	}
 
+	if sub == "gate" || sub == "audit" {
+		if err := checkPaths("."); err != nil {
+			return xerrors.Wrap(err, "❌ "+pathsCheck+" の paths")
+		}
+	}
+
 	bypasses, err := readBypasses(bypassFile)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ "+bypassFile)
