@@ -56,7 +56,7 @@ func loadFixtures(t *testing.T) []fixture {
 	return out
 }
 
-// buildTrees は、fixture のテスト用の木（S・T・B と、Makefile の無い E）を t.TempDir() に建て、その親を返します。
+// buildTrees は、fixture のテスト用の木（S・T・B・O と、Makefile の無い E）を t.TempDir() に建て、その親を返します。
 func buildTrees(t *testing.T) string {
 	t.Helper()
 
@@ -101,7 +101,7 @@ func buildSomeTrees(t *testing.T, only map[string]bool) string {
 	return root
 }
 
-// treeGuard は、テスト用の木の親 root の上の guard。木の直下は root の直下の段（S・T・B・E）とする。
+// treeGuard は、テスト用の木の親 root の上の guard。木の直下は root の直下の段（S・T・B・E・O）とする。
 func treeGuard(root, cwd string) guard {
 	top := func(dir string) (string, error) {
 		rel, err := filepath.Rel(root, dir)

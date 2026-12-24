@@ -112,12 +112,8 @@ func generatedCommand(t *testing.T) string {
 	for _, a := range agentrules.MakeRules() {
 		declared[a.Target] = true
 		b.WriteString(".PHONY: " + a.Target + " ## 確認\n")
-		if a.Entry != "" {
-			call := "$(call SETUP_RUN," + a.Entry
-			if a.Args != "" {
-				call += "," + a.Args
-			}
-			recipes[a.Target] = []string{call + ")"}
+		if rec := a.Recipe(); rec != "" {
+			recipes[a.Target] = []string{rec}
 		}
 	}
 	for _, n := range []string{"setup-bootstrap-check-account", "setup-bootstrap-verify", "setup-host-tools-install", "setup-sso-login", "setup-workflows-enable"} {

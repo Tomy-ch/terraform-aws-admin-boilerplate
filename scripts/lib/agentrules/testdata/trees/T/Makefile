@@ -1,5 +1,6 @@
 # テスト用の木 T。S と同じ名前の target を、違う分類で持つ（lint は [CI]、owner-op は素通し）。setup-new-entry は
-# 分類の無い setup- の入口。
+# 分類の無い setup- の入口。member-accounts-check と ci-trail は、recipe が分類の名指しと合わない読み取り。
+# setup-example-% は setup- に重なるパターン規則。
 
 override AI_QUIET_PREFIX := ai-
 
@@ -63,6 +64,7 @@ endef
 .PHONY: setup-organization-baseline-member-accounts-check ## メンバーアカウントを読む（IDS=1 で ID を伏せない）
 setup-organization-baseline-member-accounts-check:
 	$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
+	@true
 
 .PHONY: setup-account-baseline-default-vpc-check ## 既定の VPC を読む
 setup-account-baseline-default-vpc-check:
@@ -86,3 +88,5 @@ setup-dns-zone-signing-check:
 .PHONY: setup-new-entry ## 分類の無い setup の入口
 setup-new-entry:
 	@echo new
+
+setup-example-%: ; @true

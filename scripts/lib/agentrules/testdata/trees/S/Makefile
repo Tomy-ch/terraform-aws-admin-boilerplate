@@ -36,16 +36,19 @@ plan-identity: setup-bootstrap-admin-identity-init
 
 .PHONY: setup-workflows-enable ## workflow を有効にする
 .PHONY: setup-sso-login ## 資格情報を取る
-.PHONY: setup-bootstrap-check-account ## bootstrap の profile で読む
 .PHONY: setup-host-tools-install ## 道具を入れる
+
+.PHONY: setup-bootstrap-check-account ## bootstrap の profile で読む
+setup-bootstrap-check-account:
+	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE=$(TF_BOOTSTRAP_PROFILE) AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) account -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"
 
 .PHONY: setup-bootstrap-verify ## bootstrap の段を読む（PROFILE=<profile> STAGE=<stage>）
 setup-bootstrap-verify:
-	@echo verify
+	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) verify -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")
 
 .PHONY: ci-trail ## CI の run の拒否を引く（RAW=1 で原文）
 ci-trail:
-	@echo trail$(if $(filter 1,$(RAW)), -raw)
+	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)
 
 define SETUP_RUN
 @echo $(1) $(2)
@@ -62,6 +65,10 @@ endef
 .PHONY: setup-organization-baseline-member-accounts-check ## メンバーアカウントを読む（IDS=1 で ID を伏せない）
 setup-organization-baseline-member-accounts-check:
 	$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))
+
+.PHONY: setup-organization-baseline-ec2-report ## report を始める（IDS=1 で ReportId を伏せない）
+setup-organization-baseline-ec2-report:
+	$(call SETUP_RUN,ec2-report,-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -ou "$$SETUP_OU"$(if $(filter 1,$(IDS)), -ids))
 
 .PHONY: setup-account-baseline-default-vpc-check ## 既定の VPC を読む
 setup-account-baseline-default-vpc-check:

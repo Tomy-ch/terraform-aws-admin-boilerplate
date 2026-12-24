@@ -14,9 +14,15 @@ func Test_awsSecretStatic(t *testing.T) {
 
 		got := awsSecretStatic()
 
-		t.Run("名指しの操作ごとに global option の有無の2形を出し、書き込みは出さない", func(t *testing.T) {
+		t.Run("名指しの操作ごとに global option の有無の形を出し、書き込みは出さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, got, 2*len(awsSecretOps))
+			words := 0
+			for _, o := range awsSecretOps {
+				if o.word {
+					words++
+				}
+			}
+			assert.Len(t, got, 2*len(awsSecretOps)+2*words)
 			assert.Contains(t, got, "aws secretsmanager get-secret-value*")
 			assert.Contains(t, got, "aws * secretsmanager get-secret-value*")
 			assert.Contains(t, got, "aws * configure get*")
@@ -26,18 +32,25 @@ func Test_awsSecretStatic(t *testing.T) {
 			assert.NotContains(t, got, "aws configure")
 		})
 
-		t.Run("操作の名前と等しいときだけ止める操作は、末尾を空白 + * にする", func(t *testing.T) {
+		t.Run("操作の名前と等しいときだけ止める操作は、引数の無い形と末尾を空白 + * にした形にする", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, got, "aws s3api get-object *")
-			assert.Contains(t, got, "aws * s3api get-object *")
-			assert.NotContains(t, got, "aws * s3api get-object*")
+			for _, want := range []string{
+				"aws s3api get-object", "aws s3api get-object *", "aws * s3api get-object", "aws * s3api get-object *",
+				"aws kms generate-data-key", "aws kms generate-data-key *", "aws * kms generate-data-key *",
+				"aws sts assume-role *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
+			} {
+				assert.Contains(t, got, want)
+			}
+			for _, bad := range []string{"aws * s3api get-object*", "aws kms generate-data-key*", "aws * kms generate-data-key*", "aws sts assume-role*"} {
+				assert.NotContains(t, got, bad)
+			}
 		})
 
-		t.Run("数は所有者の決めた一覧（秘密を返す 34・書き込みの動詞 73・名指し 107・CLI の3つ）のとおり", func(t *testing.T) {
+		t.Run("数は所有者の決めた一覧（秘密を返す 41・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, awsSecretOps, 34)
+			assert.Len(t, awsSecretOps, 41)
 			assert.Len(t, awsWriteVerbs, 73)
-			assert.Len(t, awsWriteOps, 107)
+			assert.Len(t, awsWriteOps, 108)
 			assert.Len(t, awsWriteServices, 2)
 			assert.Len(t, awsWriteBare, 1)
 		})
@@ -67,7 +80,23 @@ func Test_awsSecret_match(t *testing.T) {
 			{name: "configure get", args: "configure get aws_access_key_id", hit: true, known: true},
 			{name: "ecr get-login は get-login-password も覆う", args: "ecr get-login-password", hit: true, known: true},
 			{name: "書き込みは当たらない", args: "ec2 create-vpc --cidr-block x", hit: false, known: true},
-			{name: "rds generate-db-auth-token は当たらない（書き込みの ask）", args: "rds generate-db-auth-token --hostname h", hit: false, known: true},
+			{name: "rds generate-db-auth-token は署名付きの token を返す", args: "rds generate-db-auth-token --hostname h", hit: true, known: true},
+			{name: "書き込みの動詞にも当たる sts assume-role", args: "sts assume-role --role-arn r --role-session-name s", hit: true, known: true},
+			{name: "assume-role-with-saml", args: "sts assume-role-with-saml --role-arn r", hit: true, known: true},
+			{name: "assume-role-with-web-identity", args: "sts assume-role-with-web-identity --role-arn r", hit: true, known: true},
+			{name: "assume-root は名指さない", args: "sts assume-root --target-principal p", hit: false, known: true},
+			{name: "iam create-access-key", args: "iam create-access-key --user-name u", hit: true, known: true},
+			{name: "iam create-service-specific-credential", args: "iam create-service-specific-credential --user-name u --service-name s", hit: true, known: true},
+			{name: "iam create-user は当たらない", args: "iam create-user --user-name u", hit: false, known: true},
+			{name: "s3api create-session", args: "s3api create-session --bucket b", hit: true, known: true},
+			{name: "s3 presign", args: "s3 presign s3://b/k", hit: true, known: true},
+			{name: "codeartifact get-authorization-token", args: "codeartifact get-authorization-token --domain d", hit: true, known: true},
+			{name: "ecr-public get-authorization-token", args: "ecr-public get-authorization-token", hit: true, known: true},
+			{name: "kms generate-data-key は平文の鍵を返す", args: "kms generate-data-key --key-id k", hit: true, known: true},
+			{name: "kms generate-data-key-pair は平文の秘密鍵を返す", args: "kms generate-data-key-pair --key-id k --key-pair-spec RSA_2048", hit: true, known: true},
+			{name: "kms generate-data-key-without-plaintext は当たらない（暗号文だけ）", args: "kms generate-data-key-without-plaintext --key-id k", hit: false, known: true},
+			{name: "kms generate-data-key-pair-without-plaintext は当たらない", args: "kms generate-data-key-pair-without-plaintext --key-id k", hit: false, known: true},
+			{name: "kms verify は当たらない（検証の結果だけ）", args: "kms verify --key-id k", hit: false, known: true},
 			{name: "引数の無い configure は当たらない", args: "configure", hit: false, known: true},
 			{name: "サービスが字面で決まらない", args: "$SVC get-secret-value", hit: false, known: false},
 		})

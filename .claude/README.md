@@ -24,7 +24,7 @@
 
 | 判定 | 置くもの |
 | --- | --- |
-| deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・復号の結果を返す操作と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard） |
+| deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・平文の鍵・そのまま使える token と署名付き URL を返す操作（`sts assume-role`・`iam create-access-key`・`s3 presign` などを含む）と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard。書き込みの入口にも、recipe が分類と合わない木にも効く） |
 | ask | 迷う操作。amend・タグの push・保護ブランチへの切り替え、terraform の import・refresh・taint・force-unlock・state の書き換え・workspace の作成と削除と選択・`providers lock`、gh の書き込み、aws（既定）、rtk の5つの形の外、生成物の Edit、make の書き込みの入口と CI・所有者・管理者の入口 |
 | 規則なし | 読み取りだけの操作。terraform の `console`・`state list`・`show`・`pull`・`workspace list`・`show`、make の読み取りの入口（`scripts/lib/agentrules` の `makeRules` に、道具に書き込みの経路が無い根拠と並べて名指す） |
 
@@ -35,7 +35,7 @@
 - **hook の ask は allow に勝つ**（実測）。allow の綴りに当たっても、command-guard が ask を返せば確認になる。
 - AWS は既定で ask にし、秘密・資格情報・復号の結果を返す操作と `--debug` を deny にする。書き込みの表も宣言に持つが、判定は ask で、静的な規則は `aws *` の ask に任せて出さない。名指しの操作の静的な規則は、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の2形を並べる —— 途中の `*` の前後の空白は両方要り、`*` は前後の空白を飛び越えない（実測）。
 - 直に打つ `terraform plan`・backend つきの `init`・`output`・`show`・`test` と `gh pr merge` は素通しにする。
-- make の `setup-` の入口は、`makeRules` がすべてを読み取り・書き込み・deny のどれかに名指す。分類の無い `setup-` の入口と、make に無い名前の分類は、`make agent-rules-apply` と `make agent-rules-check` が落とす。`ci-` の入口は接頭辞で分ける（`ci-apply-`・`ci-opsapply-` は deny、`ci-trail` は規則なし、ほかは ask）。
+- make の `setup-` の入口は、`makeRules` がすべてを読み取り・書き込み・deny のどれかに名指す。分類の無い `setup-` の入口（説明の無い規則を含む）、`setup-`・`ci-` に重なるパターン規則、make に無い名前の分類、読み取りの入口の recipe が名指しの道具・下位コマンド・引数と違うことは、`make agent-rules-apply` と `make agent-rules-check` が落とす。別の木を読む guard は、recipe の合わない読み取りと、setup- へ改名する前の名前を ask にする。`ci-` の入口は接頭辞で分ける（`ci-apply-`・`ci-opsapply-` は deny、`ci-trail` は規則なし、ほかは ask）。
 - 宣言を変えたら `make agent-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
 
 ## command-guard の状態

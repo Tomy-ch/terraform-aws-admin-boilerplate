@@ -310,6 +310,30 @@ func quietPrefix(stmts []makedecl.Statement) (string, error) {
 	return def.value, nil
 }
 
+// patternTargets は、`%` を含む規則の target を、現れた順に返します。target 固有の変数の代入と、規則として読めない行は
+// 数えない（読めない行の誤りは parseDecls が返す）。
+func patternTargets(stmts []makedecl.Statement) []string {
+	vars := collectVars(stmts)
+	var out []string
+	for _, st := range stmts {
+		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
+		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
+			continue
+		}
+		names, _, ok, err := parseRule(text, vars)
+		if err != nil || !ok {
+			continue
+		}
+		for _, n := range names {
+			if strings.Contains(n, "%") {
+				out = append(out, n)
+			}
+		}
+	}
+
+	return out
+}
+
 // patternRule は、`%` を含む target の規則。
 type patternRule struct {
 	target  string
@@ -507,6 +531,8 @@ func propagate(direct map[string]Verdict, prereqs map[string][]string) map[strin
 type MakeInfo struct {
 	targets []target
 	prereqs map[string][]string
+	// patterns は、`%` を含む規則の target（target 固有の変数の代入を除く）。
+	patterns []string
 	// Prefix は、静かに走らせる入口の接頭辞（例: ai-）。
 	Prefix string
 }
@@ -541,7 +567,7 @@ func ReadMake(stmts []makedecl.Statement) (MakeInfo, error) {
 		}
 	}
 
-	return MakeInfo{targets: targets, prereqs: prereqs, Prefix: prefix}, nil
+	return MakeInfo{targets: targets, prereqs: prereqs, patterns: patternTargets(stmts), Prefix: prefix}, nil
 }
 
 // ForbiddenTargets は、Codex に走らせない target の名前を昇順で返します。直の分類と、prerequisite を辿って届く
@@ -579,15 +605,41 @@ var ErrUnclassified = xerrors.New("分類の無い make の入口があります
 
 // MakeRule は、make の入口の Claude の分類の1行。Claude は None（読み取り。規則を出さない）・Ask・Deny のどれか。
 //
-// Entry は、読み取りの target の recipe が呼ぶ scripts/setup の入口で、Args はその後ろの固定の引数（recipe に書いた
-// ままの字面）。Entry が空の行は recipe と照らさない。Reason は分類の根拠で、読み取りの行は、道具に AWS・GitHub の
-// 書き込みの経路が無いことの在りかを書く。
+// 読み取りの行は、recipe が呼ぶ道具を必ず名指し、生成は recipe を Recipe と照らす。Entry は scripts/setup の入口
+// （recipe は `$(call SETUP*_RUN,<Entry>,<Args>)` の1行）。Program は `$(call RUN_SCRIPT_HOST_ARGS,<Program>)` で
+// 起動する運用機構で、recipe は Pre・その呼び出し・Sub（下位コマンド。空なら無し）・Args を並べた1行。Args は recipe に
+// 書いたままの字面で、許す引数のすべてである。Reason は分類の根拠で、読み取りの行は、道具に AWS・GitHub の書き込みの
+// 経路が無いことの在りかを書く。
 type MakeRule struct {
-	Target string
-	Claude Verdict
-	Entry  string
-	Args   string
-	Reason string
+	Target  string
+	Claude  Verdict
+	Entry   string
+	Program string
+	Pre     string
+	Sub     string
+	Args    string
+	Reason  string
+}
+
+// Recipe は、読み取りの行の recipe の1行を返します（Entry の行は SETUP_RUN の綴り）。入口を持たない行は空。
+func (r MakeRule) Recipe() string {
+	switch {
+	case r.Entry != "":
+		if r.Args == "" {
+			return "$(call SETUP_RUN," + r.Entry + ")"
+		}
+
+		return "$(call SETUP_RUN," + r.Entry + "," + r.Args + ")"
+	case r.Program != "":
+		sub := ""
+		if r.Sub != "" {
+			sub = " " + r.Sub
+		}
+
+		return r.Pre + "$(call RUN_SCRIPT_HOST_ARGS," + r.Program + ")" + sub + r.Args
+	default:
+		return ""
+	}
 }
 
 // MakePrefix は、名前の接頭辞で make の入口を分類する行。先に挙げた行が勝つ。
@@ -606,7 +658,14 @@ const (
 	// readSetup は、scripts/setup の入口の根拠。
 	readSetup = "scripts/setup の入口の writes が空で -apply を受けない。client.call は get-・list-・describe- と名指しの読み取りの外を起動せず（aws.go の call）、入口から作る client は入口の writes を継ぐ。scripts/setup の Test_entries が照らす"
 	// readBootstrapCheck は、scripts/bootstrap-check の根拠。
-	readBootstrapCheck = "scripts/bootstrap-check は aws だけを起動し、query.call が get-・list-・describe-・head-・simulate- の外を起動しない（account.go）"
+	readBootstrapCheck = "scripts/bootstrap-check は aws だけを起動し、query.call が get-・list-・describe-・head-・simulate- の外を起動しない（account.go）。recipe の前置きの tf-local は env-unset と region を読むだけ"
+	// readCITrail は、scripts/ci-trail の根拠。
+	readCITrail = "scripts/ci-trail が起動する aws は sts get-caller-identity と cloudtrail lookup-events だけ（main.go。scripts/ci-trail のテストの fakeAWS がほかの呼び出しを落とす）。recipe の前置きの tf-local は env-unset と region を読むだけ"
+
+	// hostPre は、運用機構をホストで起動する recipe の前置き（人が渡す profile を環境変数で渡す形）。
+	hostPre = `@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true `
+	// bootstrapPre は、bootstrap の profile で起動する recipe の前置き。
+	bootstrapPre = `@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE=$(TF_BOOTSTRAP_PROFILE) AWS_EC2_METADATA_DISABLED=true `
 )
 
 // makeRules は、make の入口の Claude の名指しの分類。**名前の末尾では選ばない** —— 読み取りは、根拠を書いてここに
@@ -660,9 +719,20 @@ var makeRules = []MakeRule{
 	{Target: "setup-security-tooling-retired-regions-check", Claude: None, Entry: "sectool-retired-regions-check", Args: ``, Reason: readSetup},
 	{Target: "setup-service-handoff-check", Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: readSetup + "。gh は secret list だけを起動する（servicehandoff.go の checkServiceHandoff）"},
 	{Target: "setup-state-backend-output-key-versions", Claude: None, Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`, Reason: readSetup},
-	{Target: "setup-bootstrap-check-account", Claude: None, Reason: readBootstrapCheck},
-	{Target: "setup-bootstrap-verify", Claude: None, Reason: readBootstrapCheck},
-	{Target: "ci-trail", Claude: None, Reason: "scripts/ci-trail が起動する aws は sts get-caller-identity と cloudtrail lookup-events だけ（main.go）"},
+	{
+		Target: "setup-bootstrap-check-account", Claude: None, Program: "bootstrap-check", Pre: bootstrapPre, Sub: "account",
+		Args: ` -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"`, Reason: readBootstrapCheck,
+	},
+	{
+		Target: "setup-bootstrap-verify", Claude: None, Program: "bootstrap-check", Pre: hostPre, Sub: "verify",
+		Args:   ` -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")`,
+		Reason: readBootstrapCheck,
+	},
+	{
+		Target: "ci-trail", Claude: None, Program: "ci-trail", Pre: hostPre,
+		Args:   ` -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)`,
+		Reason: readCITrail,
+	},
 
 	// 書き込み（ask）。
 	{Target: "setup-account-baseline-default-vpc-check", Claude: Ask},
@@ -720,6 +790,27 @@ var makeRules = []MakeRule{
 	{Target: "ops-migrate-local-apply", Claude: Deny, Reason: "実環境へ manifest を実行する（AGENTS.md トリップワイヤ 8）"},
 }
 
+// renamedTargets は、setup- へ改名する前の名前から今の名前への対。生成物には今の名前だけを出し、改名の前の宣言を持つ
+// 木を読む guard だけが、旧名を ask として知る。
+var renamedTargets = map[string]string{
+	"gh-login":                      "setup-gh-login",
+	"create-default-labels":         "setup-labels-create",
+	"delete-all-labels":             "setup-labels-delete-all",
+	"apply-branch-protection":       "setup-branch-protection-apply",
+	"apply-environments":            "setup-environments-apply",
+	"apply-vulnerability-reporting": "setup-vulnerability-reporting-apply",
+	"create-deploy-branch":          "setup-deploy-branch-create",
+	"delete-undeclared-ruleset":     "setup-ruleset-delete-undeclared",
+	"enable-workflows":              "setup-workflows-enable",
+	"host-tools-install":            "setup-host-tools-install",
+	"aws-login":                     "setup-aws-login",
+	"init-admin-identity":           "setup-bootstrap-admin-identity-init",
+	"plan-admin-identity":           "setup-bootstrap-admin-identity-plan",
+	"bootstrap-check-account":       "setup-bootstrap-check-account",
+	"sso-login":                     "setup-sso-login",
+	"bootstrap-verify":              "setup-bootstrap-verify",
+}
+
 // makePrefixes は、接頭辞の分類。makeRules に名指した target には当てない。
 var makePrefixes = []MakePrefix{
 	{Prefix: "ci-apply-", Claude: Deny, Reason: "実環境へ apply する（AGENTS.md トリップワイヤ 8）"},
@@ -728,13 +819,16 @@ var makePrefixes = []MakePrefix{
 }
 
 // unmaskVars は、伏せた出力を伏せずに出す代入。recipe と同じく、値の語に 1 が在れば deny にする（ci-trail の -raw、
-// 12桁の ID を伏せない -ids）。target は読み取りに分類したものに限る。
+// 12桁の ID を伏せない -ids）。target は makeRules に名指したもので、通常の判定（読み取り・書き込み）と独立に効く。
 var unmaskVars = map[string][]string{
 	"ci-trail":                         {"RAW"},
 	"setup-dns-zone-delegation-values": {"IDS"},
 	"setup-organization-baseline-member-accounts-check": {"IDS"},
 	"setup-organization-baseline-ec2-report-check":      {"IDS"},
 	"setup-organization-baseline-ec2-impact":            {"IDS"},
+	"setup-organization-baseline-account-ids-restore":   {"IDS"},
+	"setup-organization-baseline-ec2-report":            {"IDS"},
+	"setup-organization-baseline-ec2-report-cancel":     {"IDS"},
 }
 
 // MakeRules は、make の入口の名指しの分類の写しを返します。
@@ -770,8 +864,9 @@ func MakeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 // GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
 //
 // その木が宣言していない名前（Codex の名前で挙げた target・名指しの分類）は外し、recipe が名指しと合わない読み取りは
+// ask にする。伏せを外す代入は通常の判定と独立に、宣言した target すべてに残す。改名の前の名前（renamedTargets）は
 // ask にする。分類の無い classifiedPrefixes の target は Codex の分類に倒す。別の版の木でも、在る target は生成と同じ
-// 規則で分類し、判定を緩める向きには倒さない。
+// 規則で分類し、判定を緩める向きには倒さない。表に無いゴールは UnlistedVerdict が判定する。
 func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]MakeVerdict, error) {
 	declared := m.declared()
 	names := map[string]string{}
@@ -781,25 +876,42 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 		}
 	}
 	var rules []MakeRule
-	kept := map[string]bool{}
 	for _, r := range makeRules {
 		if !declared[r.Target] {
 			continue
 		}
-		if r.Claude == None && r.Entry != "" && checkReadRecipe(r, recipes[r.Target]) != nil {
+		if r.Claude == None && checkReadRecipe(r, recipes[r.Target]) != nil {
 			r = MakeRule{Target: r.Target, Claude: Ask}
 		}
 		rules = append(rules, r)
-		kept[r.Target] = r.Claude == None
+	}
+	for old := range renamedTargets {
+		if declared[old] {
+			rules = append(rules, MakeRule{Target: old, Claude: Ask})
+		}
 	}
 	unmask := map[string][]string{}
 	for t, vars := range unmaskVars {
-		if kept[t] {
+		if declared[t] {
 			unmask[t] = vars
 		}
 	}
 
 	return makeVerdicts(m, recipes, rules, unmask, names, false)
+}
+
+// Has は、name が宣言した target か、規則の target（宣言の無い規則・パターン規則を当てた名前を含む）かを返します。
+func (m MakeInfo) Has(name string) bool {
+	if _, ok := m.prereqs[name]; ok {
+		return true
+	}
+	for _, t := range m.targets {
+		if t.name == name {
+			return true
+		}
+	}
+
+	return false
 }
 
 // declared は、宣言した target の名前の集合を返します。
@@ -813,7 +925,8 @@ func (m MakeInfo) declared() map[string]bool {
 }
 
 // validateMakeRules は、名指しの分類と接頭辞の分類の形を確かめます。target・接頭辞が空でなく一意、判定は None・Ask・
-// Deny、None と Deny の行は理由を持ち、入口は None の行だけが持つ。誤りは ErrTable。
+// Deny、None と Deny の行は理由を持ち、入口は None の行だけが持ち、None の行は Entry か Program のちょうど1つを持つ。
+// 誤りは ErrTable。
 func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 	seen := map[string]bool{}
 	for _, r := range rules {
@@ -826,8 +939,12 @@ func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 			return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
 		case r.Claude != Ask && r.Reason == "":
 			return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
-		case r.Claude != None && (r.Entry != "" || r.Args != ""):
+		case r.Claude != None && (r.Entry != "" || r.Program != "" || r.Pre != "" || r.Sub != "" || r.Args != ""):
 			return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りの分類だけが持つ", r.Target)
+		case r.Claude == None && (r.Entry == "") == (r.Program == ""):
+			return xerrors.Wrapf(ErrTable, "%s: 読み取りの分類は Entry か Program のちょうど1つを持つ", r.Target)
+		case r.Entry != "" && (r.Pre != "" || r.Sub != ""):
+			return xerrors.Wrapf(ErrTable, "%s: Pre と Sub は Program の行だけが持つ", r.Target)
 		}
 		seen[r.Target] = true
 	}
@@ -847,6 +964,73 @@ func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 	}
 
 	return nil
+}
+
+// checkClassified は、classifiedPrefixes の名前を持つ規則（宣言の無い明示の規則を含む）がすべて名指しの分類を持ち、
+// classifiedPrefixes と makePrefixes の名前に当たりうるパターン規則が無いかを確かめます。どちらかを欠けば
+// ErrUnclassified —— パターン規則が作る名前は、具体名が宣言に現れないかぎり判定の表に載らない。
+func checkClassified(m MakeInfo, byName map[string]MakeRule) error {
+	names := make([]string, 0, len(m.targets)+len(m.prereqs))
+	for _, t := range m.targets {
+		names = append(names, t.name)
+	}
+	for name := range m.prereqs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	seen := map[string]bool{}
+	var missing []string
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		if _, ok := byName[name]; ok {
+			continue
+		}
+		for _, p := range classifiedPrefixes {
+			if strings.HasPrefix(name, p) {
+				missing = append(missing, name)
+			}
+		}
+	}
+	for _, pat := range m.patterns {
+		if overlapsClassified(pat) {
+			missing = append(missing, pat+"（パターン規則）")
+		}
+	}
+	if len(missing) > 0 {
+		return xerrors.Wrap(ErrUnclassified, strings.Join(missing, "、"))
+	}
+
+	return nil
+}
+
+// overlapsClassified は、パターン規則の target pattern が、classifiedPrefixes か makePrefixes の接頭辞で始まる名前に
+// 当たりうるかを返します。`%` の前の字面がその接頭辞で始まるか、その接頭辞の頭（空を含む）であれば当たりうる。
+func overlapsClassified(pattern string) bool {
+	head, _, _ := strings.Cut(pattern, "%")
+	prefixes := append([]string(nil), classifiedPrefixes...)
+	for _, p := range makePrefixes {
+		prefixes = append(prefixes, p.Prefix)
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(head, p) || strings.HasPrefix(p, head) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// UnlistedVerdict は、木の判定の表に無いゴール（パターン規則が作る名前など）の Claude の判定を返します。改名の前の
+// 名前は Ask、ほかは名前だけで claudeDirect と Codex の名前の分類に当てる。
+func UnlistedVerdict(name string) Verdict {
+	if _, ok := renamedTargets[name]; ok {
+		return Ask
+	}
+
+	return claudeDirect(name, nil, classify(target{name: name}, nil))
 }
 
 // claudeDirect は、target の直の Claude の判定を返します。rules の名指し、makePrefixes の接頭辞、Codex の禁止の分類
@@ -887,7 +1071,7 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 
 			continue
 		}
-		if r.Claude == None && r.Entry != "" {
+		if r.Claude == None {
 			if err := checkReadRecipe(r, recipes[r.Target]); err != nil {
 				return nil, err
 			}
@@ -895,16 +1079,8 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 		byName[r.Target] = r
 	}
 	if strict {
-		var missing []string
-		for _, t := range m.targets {
-			for _, p := range classifiedPrefixes {
-				if _, ok := byName[t.name]; !ok && strings.HasPrefix(t.name, p) {
-					missing = append(missing, t.name)
-				}
-			}
-		}
-		if len(missing) > 0 {
-			return nil, xerrors.Wrap(ErrUnclassified, strings.Join(missing, "、"))
+		if err := checkClassified(m, byName); err != nil {
+			return nil, err
 		}
 	}
 	direct := map[string]Verdict{}
@@ -918,8 +1094,12 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 	}
 	reach := map[string]map[string]bool{}
 	for target, vars := range unmask {
-		if r, ok := byName[target]; !ok || r.Claude != None {
-			return nil, xerrors.Wrapf(ErrTable, "%s: 読み取りに分類していない target の伏せを外す代入", target)
+		if !declared[target] {
+			if strict {
+				return nil, xerrors.Wrap(ErrUnknownName, target)
+			}
+
+			continue
 		}
 		reach[target] = map[string]bool{}
 		for _, v := range vars {
@@ -962,11 +1142,18 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 // setupCallRe は、scripts/setup の入口を呼ぶ recipe の1行。
 var setupCallRe = regexp.MustCompile(`^\$\(call (SETUP[A-Z_]*_RUN),(.*)\)$`)
 
-// checkReadRecipe は、読み取りの target の recipe が、`$(call SETUP*_RUN,<入口>,<固定の引数>)` の1行だけで、入口と固定の
-// 引数が名指しと等しいかを確かめます。合わなければ ErrReadRecipe。
+// checkReadRecipe は、読み取りの target の recipe が1行だけで、Entry の行は `$(call SETUP*_RUN,<入口>,<固定の引数>)` の
+// 入口と固定の引数が名指しと等しいか、Program の行は Recipe と等しいかを確かめます。合わなければ ErrReadRecipe。
 func checkReadRecipe(a MakeRule, lines []string) error {
 	if len(lines) != 1 {
 		return xerrors.Wrapf(ErrReadRecipe, "%s: recipe が1行でない（%d 行）", a.Target, len(lines))
+	}
+	if a.Program != "" {
+		if strings.TrimSpace(lines[0]) != a.Recipe() {
+			return xerrors.Wrapf(ErrReadRecipe, "%s: recipe が名指しの道具・下位コマンド・引数と違う", a.Target)
+		}
+
+		return nil
 	}
 	m := setupCallRe.FindStringSubmatch(strings.TrimSpace(lines[0]))
 	if m == nil {

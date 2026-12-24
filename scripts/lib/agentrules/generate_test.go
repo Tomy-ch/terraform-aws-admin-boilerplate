@@ -27,12 +27,8 @@ func soundMake(drop ...string) ([]makedecl.Statement, map[string][]string) {
 		}
 		declared[r.Target] = true
 		b.WriteString(".PHONY: " + r.Target + " ## [所有者] 確認\n")
-		if r.Entry != "" {
-			call := "$(call SETUP_RUN," + r.Entry
-			if r.Args != "" {
-				call += "," + r.Args
-			}
-			recipes[r.Target] = []string{call + ")"}
+		if rec := r.Recipe(); rec != "" {
+			recipes[r.Target] = []string{rec}
 		}
 	}
 	for _, n := range wantForbiddenNames {

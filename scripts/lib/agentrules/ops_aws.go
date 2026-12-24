@@ -126,7 +126,6 @@ var awsWriteOps = []awsDenyOp{
 	{svc: "s3", op: "mb"},
 	{svc: "s3", op: "rb"},
 	{svc: "s3", op: "website"},
-	{svc: "s3", op: "presign"},
 	{svc: "configure", op: "set"},
 	{svc: "configure", op: "import"},
 	{svc: "configure", op: "sso"},
@@ -135,9 +134,12 @@ var awsWriteOps = []awsDenyOp{
 	{svc: "configure", op: "agent-toolkit"},
 	{svc: "sso", op: "login"},
 	{svc: "sso", op: "logout"},
-	{svc: "rds", op: "generate-db-auth-token"},
 	{svc: "cloudformation", op: "deploy"},
 	{svc: "cloudformation", op: "package"},
+	// 暗号文・検証の結果だけを返す（平文の鍵を返さない）ので、秘密の側に置かない。
+	{svc: "kms", op: "verify"},
+	{svc: "kms", op: "generate-data-key-without-plaintext", word: true},
+	{svc: "kms", op: "generate-data-key-pair-without-plaintext", word: true},
 }
 
 // awsSecretOps は、秘密・資格情報・復号の結果・平文の鍵を返す操作と、それを表示する CLI のコマンド。許した時点で値が出力に
@@ -161,11 +163,8 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "kms", op: "encapsulate"},
 	{svc: "kms", op: "encrypt"},
 	{svc: "kms", op: "sign"},
-	{svc: "kms", op: "verify"},
-	{svc: "kms", op: "generate-data-key"},
-	{svc: "kms", op: "generate-data-key-pair"},
-	{svc: "kms", op: "generate-data-key-pair-without-plaintext"},
-	{svc: "kms", op: "generate-data-key-without-plaintext"},
+	{svc: "kms", op: "generate-data-key", word: true},
+	{svc: "kms", op: "generate-data-key-pair", word: true},
 	{svc: "kms", op: "generate-mac"},
 	{svc: "kms", op: "generate-random"},
 	{svc: "ecr", op: "get-authorization-token"},
@@ -177,6 +176,18 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "codecommit", op: "credential-helper"},
 	{svc: "configure", op: "get"},
 	{svc: "configure", op: "export-credentials"},
+	// 書き込みの動詞にも当たるが、応答が資格情報・そのまま使える token か署名付き URL なので秘密の側に置く。根拠は
+	// AWS CLI の command reference の Output（rds・s3 presign は Description と例）。
+	{svc: "rds", op: "generate-db-auth-token", word: true},             // IAM 認証で DB へ接続する署名付きの token
+	{svc: "s3", op: "presign", word: true},                             // 受け取った誰もが GET できる署名付き URL
+	{svc: "s3api", op: "create-session", word: true},                   // Credentials（SecretAccessKey・SessionToken）
+	{svc: "sts", op: "assume-role", word: true},                        // Credentials（scripts/setup/stackinstanceprobe.go の assume も取り出す）
+	{svc: "sts", op: "assume-role-with-saml", word: true},              // Credentials
+	{svc: "sts", op: "assume-role-with-web-identity", word: true},      // Credentials
+	{svc: "iam", op: "create-access-key", word: true},                  // AccessKey.SecretAccessKey
+	{svc: "iam", op: "create-service-specific-credential", word: true}, // ServicePassword・ServiceCredentialSecret
+	{svc: "codeartifact", op: "get-authorization-token", word: true},   // authorizationToken
+	{svc: "ecr-public", op: "get-authorization-token", word: true},     // authorizationData.authorizationToken（user:password）
 }
 
 // awsWriteServices は、操作を問わず書き込みとする CLI の下位コマンド（資格情報を取る・捨てる）。
@@ -187,17 +198,22 @@ var awsWriteBare = []string{"configure"}
 
 // awsSecretStatic は、awsSecretOps の Claude の静的な規則の中身を返します。
 //
-// 名指しの操作ごとに、global option の無い `aws <サービス> <操作>*` と、在る `aws * <サービス> <操作>*` の2形を並べる
-// —— 途中の `*` の前後の空白は両方要り、`*` は空に当たらない。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる
-// （安全側）。書き込み（awsWriteVerbs・awsWriteOps）は aws.any の `aws *` の ask が覆うので、静的な規則に出さない。
+// 名指しの操作ごとに、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の形を並べる ——
+// 途中の `*` の前後の空白は両方要り、`*` は空に当たらない。接頭辞で当てる操作は末尾を `*` の1形、名前と等しいときだけ
+// 当てる操作（word）は、引数の無い形と「空白 + `*`」の形の2つにする（`generate-data-key` が `-without-plaintext` を
+// 巻き込まないため）。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。書き込み（awsWriteVerbs・
+// awsWriteOps）は aws.any の `aws *` の ask が覆うので、静的な規則に出さない。
 func awsSecretStatic() []string {
-	out := make([]string, 0, 2*len(awsSecretOps))
+	out := make([]string, 0, 4*len(awsSecretOps))
 	for _, o := range awsSecretOps {
-		tail := "*"
-		if o.word {
-			tail = " *"
+		for _, lead := range []string{"aws ", "aws * "} {
+			head := lead + o.svc + " " + o.op
+			if o.word {
+				out = append(out, head, head+" *")
+			} else {
+				out = append(out, head+"*")
+			}
 		}
-		out = append(out, "aws "+o.svc+" "+o.op+tail, "aws * "+o.svc+" "+o.op+tail)
 	}
 
 	return out

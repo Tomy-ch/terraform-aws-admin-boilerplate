@@ -54,7 +54,8 @@ func namesDecls() string {
 }
 
 // asksDecls は、agentrules.ErrUnknownName・ErrUnclassified・ErrReadRecipe を避けるために run のフィクスチャが持つ、
-// make の名指しの分類の宣言と、読み取りの recipe。wantForbiddenNames に在る名前は names.mk が宣言する。
+// make の名指しの分類の宣言と、読み取りの recipe。wantForbiddenNames に在る名前は names.mk が宣言し、ここは規則と recipe
+// だけを持つ。
 func asksDecls() string {
 	var b bytes.Buffer
 	names := map[string]bool{}
@@ -62,16 +63,12 @@ func asksDecls() string {
 		names[n] = true
 	}
 	for _, a := range agentrules.MakeRules() {
-		if names[a.Target] {
-			continue
+		if !names[a.Target] {
+			b.WriteString(".PHONY: " + a.Target + " ## 確認\n")
 		}
-		b.WriteString(".PHONY: " + a.Target + " ## 確認\n" + a.Target + ":\n")
-		if a.Entry != "" {
-			call := "\t$(call SETUP_RUN," + a.Entry
-			if a.Args != "" {
-				call += "," + a.Args
-			}
-			b.WriteString(call + ")\n")
+		b.WriteString(a.Target + ":\n")
+		if rec := a.Recipe(); rec != "" {
+			b.WriteString("\t" + rec + "\n")
 		}
 	}
 
@@ -464,6 +461,31 @@ func Test_run(t *testing.T) {
 			name:  "分類の無い setup- の入口があれば agentrules.ErrUnclassified で、何も書かない",
 			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\n.PHONY: setup-new-entry ## 新しい入口\n"},
 			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "宣言の無い明示の setup- の規則があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\nsetup-example: ; @true\n"},
+			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "setup- に重なるパターン規則があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\nsetup-example-%: ; @true\n"},
+			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "ci- に重なるパターン規則があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\nci-example-%: ; @true\n"},
+			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "規則なしの ci-trail の recipe が呼び先を変えれば agentrules.ErrReadRecipe で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), "RUN_SCRIPT_HOST_ARGS,ci-trail)", "RUN_SCRIPT_HOST_ARGS,ops-migrate)", 1)},
+			want:  agentrules.ErrReadRecipe,
+		},
+		{
+			name:  "規則なしの setup-bootstrap-verify の下位コマンドが変われば agentrules.ErrReadRecipe で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), "RUN_SCRIPT_HOST_ARGS,bootstrap-check) verify", "RUN_SCRIPT_HOST_ARGS,bootstrap-check) apply", 1)},
+			want:  agentrules.ErrReadRecipe,
 		},
 		{
 			name:  "分類に在って make に無い入口があれば agentrules.ErrUnknownName で、何も書かない",

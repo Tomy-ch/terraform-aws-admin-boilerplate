@@ -712,7 +712,8 @@ func normalizeGoal(goal string) string {
 }
 
 // makeCall は、make の起動を、走る木の宣言から判定します。ゴールのうち強い方を取る。走る木の宣言を読めない・ゴールや
-// ディレクトリが字面で決まらない・別の Makefile を指すときは ask。ゴールが無ければ既定のゴールで、当てない。
+// ディレクトリが字面で決まらない・別の Makefile を指すときは ask。ゴールが無ければ既定のゴールで、当てない。判定の表に
+// 無いゴール（パターン規則が作る名前・改名の前の名前）は名前で判定する。
 func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentrules.Decision {
 	dir, vars, goals, err := makeArgs(args, assigns, cwd)
 	if err != nil {
@@ -742,9 +743,10 @@ func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentr
 	}
 	best := none
 	for _, goal := range goals {
-		v, ok := verdicts[strings.TrimPrefix(goal, info.Prefix)]
-		if !ok {
-			continue
+		name := strings.TrimPrefix(goal, info.Prefix)
+		v, ok := verdicts[name]
+		if !ok && !info.Has(name) {
+			v = agentrules.MakeVerdict{Claude: agentrules.UnlistedVerdict(name)}
 		}
 		dec := none
 		switch v.Claude {

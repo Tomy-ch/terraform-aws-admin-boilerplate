@@ -86,6 +86,17 @@ func Test_Validate(t *testing.T) {
 			require.NoError(t, Validate(ops))
 		})
 
+		t.Run("Codex の aws.codex と Claude の aws.any は同じ Pattern を持つ", func(t *testing.T) {
+			t.Parallel()
+			byID := map[string]Op{}
+			for _, op := range ops {
+				byID[op.ID] = op
+			}
+			require.Contains(t, byID, "aws.codex")
+			require.Contains(t, byID, "aws.any")
+			assert.Equal(t, byID["aws.codex"].Pattern, byID["aws.any"].Pattern)
+		})
+
 		t.Run("Claude の deny・ask の行は、どれも fixture にその行が判定を決める例を持ち、allow の行は静的な allow の例を持つ", func(t *testing.T) {
 			t.Parallel()
 			decided := map[string]bool{}

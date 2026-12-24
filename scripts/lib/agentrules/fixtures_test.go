@@ -171,7 +171,7 @@ func readBaseline(t *testing.T) []CodexRule {
 func checkFixture(t *testing.T, fx fixture) {
 	t.Helper()
 
-	trees := map[string]bool{"S": true, "T": true, "B": true, "E": true}
+	trees := map[string]bool{"S": true, "T": true, "B": true, "E": true, "O": true}
 	claude := map[Verdict]bool{None: true, Allow: true, Ask: true, Deny: true}
 	switch fx.Tool {
 	case "Bash":
@@ -196,7 +196,7 @@ func checkFixture(t *testing.T, fx fixture) {
 	for _, tr := range fx.Trees {
 		require.True(t, trees[tr], "%s: 知らない木 %q", fx.Note, tr)
 	}
-	for _, tr := range []string{"T", "B", "E"} {
+	for _, tr := range []string{"T", "B", "E", "O"} {
 		if strings.Contains(fx.Command, "../"+tr) {
 			require.True(t, contains(fx.Trees, tr), "%s: コマンドが指す木 %s が trees に無い", fx.Note, tr)
 		}

@@ -60,6 +60,14 @@ func Test_Judge(t *testing.T) {
 				}
 			})
 		}
+
+		t.Run("同じ強さなら、字面で当たった行を Unknown の行より先にする（保護ブランチの宣言を読めないときのタグ宛ての push）", func(t *testing.T) {
+			t.Parallel()
+			got := Judge("git", args("push origin v1.2.3"), MatchContext{BranchesUnknown: true})
+			assert.Equal(t, Ask, got.Verdict)
+			assert.Equal(t, "git.push.tag", got.ID)
+			assert.False(t, got.Unknown)
+		})
 	})
 }
 
