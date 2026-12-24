@@ -20,6 +20,6 @@ useDefault = true
 [allowlist]
 description = "actions-mise-pin-lint のフィクスチャ内のキャッシュキー（実在しない合成値）"
 condition = "AND"
-paths = ['''^scripts/actions-mise-pin-lint/main_test\.go$''']
+paths = ['''^scripts/workflow/actions-mise-pin-lint/main_test\.go$''']
 regexTarget = "match"
 regexes = ['mise-\d+\.\d+\.\d+-[0-9a-f]{8}']

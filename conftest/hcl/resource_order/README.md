@@ -7,12 +7,12 @@
 
 起動は `make resource-order-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の
 `tf-lint`）が TFLint の後に走らせ、apply する木では `terraform-apply.yaml` の `apply-resource-order-check` が
-走らせる。apply の job はその成功を待つ（[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、Rego のテスト（`resource-order-verify`）と、`scripts/hcl-input`・`scripts/hcl-tally` などの Go のテストである。
+走らせる。apply の job はその成功を待つ（[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、Rego のテスト（`resource-order-verify`）と、`scripts/terraform/hcl-input`・`scripts/terraform/hcl-tally` などの Go のテストである。
 
 | 段 | make | 判定するもの |
 | --- | --- | --- |
 | Rego のテスト | `resource-order-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 検査 | `resource-order-detect` | 走査の root（`usecases` `modules` `env`）の下を [`scripts/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合と、構文として読んだファイルとトップレベルの block の数を、[`scripts/hcl-tally`](../../../scripts/README.md) の独立の数えと突き合わせ、評価した規則の数を `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| 検査 | `resource-order-detect` | 走査の root（`usecases` `modules` `env`）の下を [`scripts/terraform/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合と、構文として読んだファイルとトップレベルの block の数を、[`scripts/terraform/hcl-tally`](../../../scripts/README.md) の独立の数えと突き合わせ、評価した規則の数を `deny contains` の数と突き合わせる（`tf-local policy-result`） |
 
 ## 失敗の読み方
 

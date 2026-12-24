@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // File は、宣言のリポジトリ直下からの位置。

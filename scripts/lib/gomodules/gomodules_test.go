@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"scripts/lib/workflow"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (

@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // TestID は、Rego のテストの完全な名前です。Pkg は `data.` を除いた package です。

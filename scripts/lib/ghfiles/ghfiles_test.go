@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/ghfiles"
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/ghfiles"
+	"scripts/lib/testenv"
 )
 
 func writeFile(t *testing.T, path string) {

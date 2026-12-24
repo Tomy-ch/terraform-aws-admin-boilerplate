@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/testenv"
 )
 
 func tree(t *testing.T, files ...string) string {

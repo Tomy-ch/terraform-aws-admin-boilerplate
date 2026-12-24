@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/conftestrule"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/conftestrule"
+	"scripts/lib/xerrors"
 )
 
 var (

@@ -12,7 +12,7 @@ import (
 	"os/exec"
 	"sync"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrTool は、道具を起動できない、またはシグナルで終わったことです。

@@ -259,13 +259,13 @@ Walls to restate in the report whenever they apply:
 - **PyPI の推移的な依存**には `make py-lock` が uv の `--exclude-newer` で窓を掛け、
   `make py-lock-check` がオフラインで再検査する。例外は無く、LOW でも窓が明けるまで待つ。
   uv が示したパッケージ名と版を報告する。sdist しか無い場合は wheel が必要なことを伝える。
-- **Direct declarations under `scripts/tool-cooldown`** (including only the direct dependency for PyPI):
+- **Direct declarations under `scripts/toolchain/tool-cooldown`** (including only the direct dependency for PyPI):
   the window is enforced by a repository gate rather than by
   the resolver, and that gate **fails the build** — so a blocked version is blocked by a check this
   repository owns, and a LOW score does not clear it. The escape hatch is a dated entry in
   `.github/tool-cooldown-bypass.toml` (`expires` / `issue` / `reason`, all required, three months
   maximum); a triage verdict is the evidence that belongs in `reason`, not permission to add the
-  entry. Never propose editing the window constant in `scripts/tool-cooldown`.
+  entry. Never propose editing the window constant in `scripts/toolchain/tool-cooldown`.
 - **Go direct requirements**: the Go cooldown gate enforces the window. Its dated bypass belongs in `.github/go-cooldown-bypass.toml` and requires an issue, reason and expiry. Report evidence to the user. Indirect requirements are reported by the gate.
 - **`images-pin` rule 3**: there is no aged digest to fall back to, so a LOW score still leaves the
   choice between waiting and a deliberate `days=0` bootstrap.

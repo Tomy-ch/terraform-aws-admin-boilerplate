@@ -519,12 +519,25 @@ extra = [
   "keys.openpgp.org",
 ]
 
-# 取得した所見の判定は scripts/sonar-findings を build する（go の取得）。SonarCloud には出ない。
+# 取得した所見の判定は scripts/repo/sonar-findings を build する（go の取得）。SonarCloud には出ない。
 [job."sonarcloud.yaml:findings"]
 classes = ["go"]
 
 [job."sonarcloud.yaml:report"]
 classes = []
+
+# 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
+[job."sonarcloud-branch.yaml:scan"]
+classes = []
+extra = [
+  "sonarcloud.io",
+  "api.sonarcloud.io",
+  "scanner.sonarcloud.io",
+  "binaries.sonarsource.com",
+  "keyserver.ubuntu.com",
+  "*.keyserver.ubuntu.com",
+  "keys.openpgp.org",
+]
 # sonarcloud:end
 
 # remover:begin
@@ -582,7 +595,7 @@ classes = ["mise"]
 [job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
-# 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
+# 宣言（checks.json と branches.json）と差分を git から読む。scripts/release/ci-gate は setup-go の Go で建てる。
 [job."pr-gate.yaml:changes"]
 classes = ["mise"]
 

@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (

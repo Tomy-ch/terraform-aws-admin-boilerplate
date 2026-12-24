@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/workflow"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/workflow"
+	"scripts/lib/xerrors"
 
 	"gopkg.in/yaml.v3"
 )

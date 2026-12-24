@@ -96,13 +96,13 @@ state に載らず、session が止まったことが plan に現れない。採
   - 使うリージョンの集合を持たない partition で plan が止まること（Unit Test）
   - session の削除と置換が、CI の plan と apply で落ちること（`PLAN-STATE-01`）
   - 型をこのユースケースの外に置けないこと（`LY401`）
-  - 足す入口について（`scripts/setup` の Go のテスト）
+  - 足す入口について（`scripts/aws/setup` の Go のテスト）
     - 書き込みが CreateMember だけであること
     - 前提が崩れているか、期待しない状態のメンバーが在れば書かないこと
     - Enabled の組を足さないこと
     - メールを引数と出力に載せないこと
     - 打ち込みが project の名前と違えば書かないこと
-  - 確かめの入口が、すべての組が Enabled で、自動の機微データ検出が ENABLED かつ `ALL` のときだけ通ること（`scripts/setup` の Go のテスト）
+  - 確かめの入口が、すべての組が Enabled で、自動の機微データ検出が ENABLED かつ `ALL` のときだけ通ること（`scripts/aws/setup` の Go のテスト）
 - 保証しないこと
   - 指定が security の Macie を有効にしていること（無ければ import が plan で落ちる）
   - `auto_enable` が新しいアカウントで実際に Macie を有効にすること
@@ -118,7 +118,7 @@ state に載らず、session が止まったことが plan に現れない。採
 
 - 決定1・2・3・7: `usecases/security-tooling/internal/macie/tests/` と `usecases/security-tooling/tests/macie.tftest.hcl`（Unit Test。出力 `macie_regions` の Contract を含む）、`env/security/tests/`（取り込む ID）
 - 決定3: `conftest/plan/decl.json` の `stateful_protection.protected_types`（`PLAN-STATE-01`）
-- 決定4・8: `scripts/setup` の Go のテスト
+- 決定4・8: `scripts/aws/setup` の Go のテスト
 - 実環境: M-1 の昇格と M-3b の apply の後に、所有者が `make setup-security-tooling-macie-members` を1回打ち、`make setup-security-tooling-macie-check` で確かめる
 - mock では検出できない故障: 指定が無いリージョン、`auto_enable` の効き目、CreateMember の実際の応答、メンバーの状態、自動の検出の状態。入口だけが見る
 

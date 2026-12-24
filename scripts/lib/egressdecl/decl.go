@@ -1,7 +1,7 @@
 // Package egressdecl は egress の宣言（.github/egress.toml）と、それが名指す木（workflow・ci.mk・Terraform の設定）を読む。
 //
 // 宣言の解析と検証、ジョブの実効の許可リストの展開、ジョブと root の対応、root が型を通して呼ぶ宛先の展開を持つ。
-// 宣言の読み方を、workflow を書き換える生成器（scripts/egress）の外からも同じ形で使えるように、ここ1か所に置く。
+// 宣言の読み方を、workflow を書き換える生成器（scripts/toolchain/egress）の外からも同じ形で使えるように、ここ1か所に置く。
 package egressdecl
 
 import (
@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // scalarKeys はスカラーで書くキー。それ以外のキーは配列で書く。

@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (

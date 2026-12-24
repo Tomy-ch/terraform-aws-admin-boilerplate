@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 
-	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/atomicwrite"
+	"scripts/lib/xerrors"
 )
 
 // version は、記録の JSON の形の版。読み手は、版が違う記録を読まない。

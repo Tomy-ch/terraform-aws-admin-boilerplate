@@ -124,8 +124,8 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
   - `env/<env>/identity/` が bootstrap の構成物か統制の構成物を持つ usecase 以外を呼ばないこと。統制の構成物を持つ usecase を、管理アカウント以外の identity root が呼ばないこと
   - `env/<env>/` の直下がそれらの usecase を呼ばないこと
 - Static Analysis（`make root-check`）: 各 root の backend の key が決定7 の値であり、lock file を使う設定であること（決定7・8）
-- Unit Test（`scripts/tf-local`）: plan の入口が lock を取らず、apply の入口と lock を残す入口が取ること。lock を残す入口が apply しないこと（決定8）
-- Unit Test（`scripts/tf-local`）: lock の解除が消す lock の経過時間の閾値が、apply の job の `timeout-minutes` を超えること。削除が、読んだ版の ETag を条件にすること。CI のランナー以外が取った lock を消さないこと（決定8）
+- Unit Test（`scripts/aws/tf-local`）: plan の入口が lock を取らず、apply の入口と lock を残す入口が取ること。lock を残す入口が apply しないこと（決定8）
+- Unit Test（`scripts/aws/tf-local`）: lock の解除が消す lock の経過時間の閾値が、apply の job の `timeout-minutes` を超えること。削除が、読んだ版の ETag を条件にすること。CI のランナー以外が取った lock を消さないこと（決定8）
 - Static Analysis（`make oidc-job-lint`）: lock の解除の job が、同じ root の apply の job と異なる concurrency の group を持ち、実行中の run を取り消さないこと（決定8）
 - Static Analysis（`make oidc-job-lint`）: `env/` の下で `*.tf` を持つディレクトリ（`.terraform` の下を除く）が決定5 の配置にだけ在り、その各 root に、その root を plan する job が1つ以上、apply する job と lock の解除の job と lock を残す job が1つずつあり、state の取り込み直しの job（ADR-0602 決定13）が多くとも1つであること（決定2-5・8）
 - Static Analysis（`make oidc-job-lint`）: lock を残す job が、同じ root の apply の job と同じ role・environment・concurrency の group を持ち、実行中の run を取り消さず、起動が入力の無い手動の起動だけで、terraform を lock を残す入口でだけ走らせること（決定8）
@@ -137,9 +137,9 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
 - Policy Test: identity root と workload root の plan が、許可の宣言に無い、対象の型の resource の削除、置換、管理からの除外と、宣言した取り返しのつかない属性の変更を含まないこと。各 root の許可の宣言に、その root の plan のどれにも当たらない項目が無いこと。決定13 の書く変更を含まないこと（決定11-13）。違反する入力と違反しない入力の両方で検証する（ADR-0402）
 - Policy Test（アカウントの前提の構成物を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、宣言した前提の構成物が identity root の bootstrap の usecase の下にだけ在り、workload root の usecase の下に無いこと（決定3）
 - Unit Test（前提の構成物を読む workload root の usecase）: 前提の構成物の data source の postcondition が、別の実体で plan を落とすこと（決定3）
-- Unit Test（`scripts/lib/bootstrapclose`・`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーの bootstrap の構成物を手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、変更を含む plan、取り込んだ module の resource を持たない plan、`destroy = false` でない `removed` block、管理アカウントの identity root を読めないこと、`removed` block の数が独立に数えた数と違うことで失敗すること。管理アカウントの identity root の plan の入口が、`removed` block が名指す env のメンバーの plan が gate に数えられないとき失敗すること。管理アカウントの identity root の plan の入口が、メンバーの identity root が在り、管理アカウントの state のそのメンバーの bootstrap の resource のどれかに `import` block が無いとき失敗すること。管理アカウントの identity root の plan の入口と apply の入口が、名前が `<ユースケース>_` で始まる module の resource の削除か置換か、別の名前の module への移動を含む plan で失敗すること（決定6）
-- Unit Test（`scripts/tf-local`）: メンバーアカウントの identity root の state が bootstrap の構成物を持たないとき、plan と apply の入口が作成か削除を含む plan で失敗し、apply しないこと（決定6）
-- Unit Test（`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、集合のどれかのリージョンの既定の VPC、読めないリージョン、読んだリージョンの数の不足で失敗し、手放す `removed` block が無ければ EC2 を読まないこと（決定6）
+- Unit Test（`scripts/lib/bootstrapclose`・`scripts/aws/tf-local`）: 管理アカウントの identity root にそのメンバーの bootstrap の構成物を手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、変更を含む plan、取り込んだ module の resource を持たない plan、`destroy = false` でない `removed` block、管理アカウントの identity root を読めないこと、`removed` block の数が独立に数えた数と違うことで失敗すること。管理アカウントの identity root の plan の入口が、`removed` block が名指す env のメンバーの plan が gate に数えられないとき失敗すること。管理アカウントの identity root の plan の入口が、メンバーの identity root が在り、管理アカウントの state のそのメンバーの bootstrap の resource のどれかに `import` block が無いとき失敗すること。管理アカウントの identity root の plan の入口と apply の入口が、名前が `<ユースケース>_` で始まる module の resource の削除か置換か、別の名前の module への移動を含む plan で失敗すること（決定6）
+- Unit Test（`scripts/aws/tf-local`）: メンバーアカウントの identity root の state が bootstrap の構成物を持たないとき、plan と apply の入口が作成か削除を含む plan で失敗し、apply しないこと（決定6）
+- Unit Test（`scripts/aws/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、集合のどれかのリージョンの既定の VPC、読めないリージョン、読んだリージョンの数の不足で失敗し、手放す `removed` block が無ければ EC2 を読まないこと（決定6）
 
 - Policy Test（払い出しを持つ use-case の Policy Test。未配線）: reference の plan で、サービス基盤のリポジトリの CI の4つの role のそれぞれに付ける boundary が、本リポジトリの3つの Bucket とその object、2つの鍵の ARN を対象とする操作を拒否し、4つの role にそれぞれの boundary が付くこと。本リポジトリの CI の role の権限に、払い出した Bucket の object の読み書きと払い出した鍵の復号が無く、払い出した state の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと。本リポジトリの state の鍵の Key Policy が、サービス基盤のリポジトリの CI の role に暗号の操作を許さないこと（決定16）
 - Unit Test（払い出しを持つ use-case。未配線）: 払い出しの資源を dev・stg・prd の identity root だけが持ち、管理・security・log-archive の identity root が持たないこと。6つの identity root が同じ usecase を呼ぶので、root ごとに資源の有無を見る（決定14-15）

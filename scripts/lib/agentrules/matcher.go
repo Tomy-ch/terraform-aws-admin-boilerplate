@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"scripts/lib/branchdecl"
 )
 
 // Arg は、引用を外した argv の1語。Literal は、語が字面で決まる（変数・コマンド置換・算術を含まない）かで、Prefix は語の

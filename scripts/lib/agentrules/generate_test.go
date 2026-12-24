@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/branchdecl"
+	"scripts/lib/makedecl"
 )
 
 // soundMake は、Generate が通る make の宣言と recipe。make の名指しの分類と、Codex の名前で挙げた target をすべて、

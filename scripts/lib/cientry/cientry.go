@@ -18,7 +18,7 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Makefile は CI の入口を持つ Makefile の、リポジトリの直下からのパスです。

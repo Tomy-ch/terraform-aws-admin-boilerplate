@@ -45,7 +45,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   `t.Skip` の理由に別のテストの名前を書かない（test-mapping が落とす）。理由は「なぜこの環境で確かめられないか」。
 - workflow を足すときは、`.github/egress.toml` の job、bullfrog の三つ組（`make egress-apply` と `make egress-check`）、
   `.github/notify-channels.toml` の系統を同じ commit で揃え、`make actions-lint RUNNER_MODE=host` を走らせる。
-- workflow の起動条件に新しいブランチの集合が要るときは、`scripts/repo-settings` の集合に足して
+- workflow の起動条件に新しいブランチの集合が要るときは、`scripts/repo/repo-settings` の集合に足して
   `make repo-settings-apply` で生成し、workflows の README の集合の表にも行を足す。
 - CI から host で python の道具を呼ぶ job を足すと、job-tools-lint が名指す宣言（uv と python の commands、
   python-tools の dynamic）が要る。lint が名指すとおりに足す。
@@ -86,7 +86,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 - Go のテストが module の外のファイル（`ops/control.json` など、`../../` で読む実物）を読むとき、go test はその
   変更を cache の鍵に入れず `(cached)` を返すことがある。実物を変えて確かめるときは `-count=1`。
 - Terraform だけを変えても、`scripts/` の Go のテストが Terraform のソースを直に読んで形を検査していることがある
-  （`scripts/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、その package を走らせる。
+  （`scripts/aws/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、その package を走らせる。
 - 並列のサブテストが1つの git リポジトリで worktree を作ると、CI の新しい git でだけ管理名が重なって落ちることが
   ある。サブテストごとにリポジトリを分ける。
 - 閉じた httptest のポートで「つながらない」を作ると、並列の別の server がそのポートを拾うことがある。宛先は
@@ -132,9 +132,9 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   判定の規則として評価し、`scripts/lib/regotest` の検査が落とす。`opa parse --format json <file>` の規則名で照らす。
 - `with` は規則の頭に書けない（本体で `result if { ... with ... }`）。同じ package の別ファイルと規則名がぶつかると
   落ちるので、固有の接頭辞を付ける。HCL の層の検査に fixture を足したら、fixture の一覧にも登録する。
-- `scripts/hcl-input` は定数の式を literal に畳み、単項の式（`!x`）を子の無い形で出す。退化した形（空の list・
+- `scripts/terraform/hcl-input` は定数の式を literal に畳み、単項の式（`!x`）を子の無い形で出す。退化した形（空の list・
   畳まれた式）を fixture に置いて落ちることを見る。否定の形を固定させたいなら、Rego で式の木の全体を等しさで照らす。
-- 層の検査を docker なしで実の木に当てる順は `scripts/hcl-tally` → `scripts/hcl-input`（`-listed` が要る）→
+- 層の検査を docker なしで実の木に当てる順は `scripts/terraform/hcl-tally` → `scripts/terraform/hcl-input`（`-listed` が要る）→
   `opa eval`。decl.json はディレクトリで入るので `-d` で重ねない。
 - 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/aws-terraform.md` §3。
 

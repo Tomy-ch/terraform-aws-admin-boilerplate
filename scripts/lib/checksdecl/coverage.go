@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrCoverage は、検査の paths が、その検査が読む入力を覆うかを確かめられないことを表す。
@@ -346,10 +346,10 @@ func GlobInput(p string) Input {
 	return Input{Name: p, Kind: InputGlob, Target: p}
 }
 
-// GoToolInputs は、RUN_SCRIPT が build する Go の道具 tool の入力を返します。道具の package と、それが import しうる
-// scripts/lib の全体と、module の宣言を返す。
-func GoToolInputs(tool string) []Input {
-	return PathInputs("scripts/"+tool+"/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")
+// GoToolInputs は、RUN_SCRIPT が build する Go の道具の入力を返します。dir は道具の置き場（scripts からの相対の
+// <区分>/<道具>。lib/tooldir）。道具の package と、それが import しうる scripts/lib の全体と、module の宣言を返す。
+func GoToolInputs(dir string) []Input {
+	return PathInputs("scripts/"+dir+"/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")
 }
 
 // CheckInputs は、検査か部分 name の workflow が走らせる検査の [RunInputs] と、道具が読む tool を合わせて返します。

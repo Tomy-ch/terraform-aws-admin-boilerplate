@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/makedecl"
 )
 
 // mf は、フィクスチャの1つの make のファイル。
@@ -826,12 +826,12 @@ func Test_MakeVerdicts(t *testing.T) {
 
 	recipes := map[string][]string{
 		"setup-x-check": {`$(call SETUP_RUN,x-check,-usecase "$(U)")`},
-		"ci-trail":      {`@$(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)"`},
+		"ci-trail":      {`@$(call RUN_SCRIPT_HOST_ARGS,release/ci-trail) -run "$(RUN)"`},
 	}
 	rules := verdictRules(
 		MakeRule{Target: "setup-x-check", Claude: None, Entry: "x-check", Args: `-usecase "$(U)"`, Reason: "r"},
 		MakeRule{Target: "setup-x-delete", Claude: Ask},
-		MakeRule{Target: "ci-trail", Claude: None, Program: "ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
+		MakeRule{Target: "ci-trail", Claude: None, Program: "release/ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
 		MakeRule{Target: "ops-x", Claude: Deny, Reason: "r"},
 	)
 	unmask := map[string][]string{"setup-x-check": {"IDS"}, "ci-trail": {"RAW"}, "setup-x-delete": {"IDS"}}
@@ -876,7 +876,7 @@ func Test_MakeVerdicts(t *testing.T) {
 			{name: "分類の target が宣言に無ければ ErrUnknownName", rules: append(slices.Clone(rules), MakeRule{Target: "setup-y-check", Claude: Ask}), recipes: recipes, want: ErrUnknownName},
 			{name: "分類の無い setup- の target が在れば ErrUnclassified", extra: ".PHONY: setup-y-new ## 新しい\n", rules: rules, recipes: recipes, want: ErrUnclassified},
 			{name: "読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": {"$(call SETUP_RUN,x-check, -apply)"}, "ci-trail": recipes["ci-trail"]}, want: ErrReadRecipe},
-			{name: "Program の読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"], "ci-trail": {`@$(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)" -raw`}}, want: ErrReadRecipe},
+			{name: "Program の読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"], "ci-trail": {`@$(call RUN_SCRIPT_HOST_ARGS,release/ci-trail) -run "$(RUN)" -raw`}}, want: ErrReadRecipe},
 			{name: "Program の読み取りの recipe が無ければ ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": recipes["setup-x-check"]}, want: ErrReadRecipe},
 			{name: "宣言に無い target の伏せを外す代入は ErrUnknownName", rules: rules, recipes: recipes, unmask: map[string][]string{"setup-gone": {"IDS"}}, want: ErrUnknownName},
 			{name: "宣言の無い明示の setup- の規則は ErrUnclassified", extra: "setup-example: ; @true\n", rules: rules, recipes: recipes, want: ErrUnclassified},
@@ -910,6 +910,11 @@ func Test_validateMakeRules(t *testing.T) {
 			require.NoError(t, validateMakeRules(makeRules, makePrefixes))
 		})
 
+		t.Run("Confirm の行は、規則なしで入口と端末の確認の根拠を持てば通る", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateMakeRules([]MakeRule{{Target: "x", Claude: None, Confirm: true, Entry: "e", Reason: confirmOnTerminal}}, nil))
+		})
+
 		t.Run("道具を名指さない規則なしは、根拠を持てば通る（recipe を照らさない）", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateMakeRules([]MakeRule{{Target: "x", Claude: None, Reason: "r"}}, nil))
@@ -940,6 +945,9 @@ func Test_validateMakeRules(t *testing.T) {
 			{name: "根拠の無い、道具を名指さない規則なし", rules: []MakeRule{{Target: "x", Claude: None}}},
 			{name: "道具を名指さない規則なしの前置き", rules: []MakeRule{{Target: "x", Claude: None, Pre: "@", Reason: "r"}}},
 			{name: "道具を名指さない規則なしの引数", rules: []MakeRule{{Target: "x", Claude: None, Args: " -x", Reason: "r"}}},
+			{name: "入口を名指さない Confirm", rules: []MakeRule{{Target: "x", Claude: None, Confirm: true, Reason: confirmOnTerminal}}},
+			{name: "ask の Confirm", rules: []MakeRule{{Target: "x", Claude: Ask, Confirm: true, Entry: "e"}}},
+			{name: "端末の確認の根拠を持たない Confirm", rules: []MakeRule{{Target: "x", Claude: None, Confirm: true, Entry: "e", Reason: "r"}}},
 			{name: "入口と道具の両方を持つ読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Program: "p", Reason: "r"}}},
 			{name: "前置きを持つ入口の読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Pre: "@", Reason: "r"}}},
 			{name: "空の接頭辞", prefixes: []MakePrefix{{Claude: Ask, Reason: "r"}}},
@@ -1111,13 +1119,26 @@ func Test_MakeRules(t *testing.T) {
 			t.Parallel()
 			var got []string
 			for _, r := range MakeRules() {
-				if r.Claude == None && !r.read() {
+				if r.Claude == None && !r.read() && r.Reason != confirmOnTerminal {
 					assert.NotEmpty(t, r.Reason, r.Target)
 					got = append(got, r.Target)
 				}
 			}
 			sort.Strings(got)
 			assert.Equal(t, wantFreeTargets, got)
+		})
+
+		t.Run("確認を端末からだけ読むので規則なしにした target は、宣言から独立に書いた期待とちょうど同じ", func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, r := range MakeRules() {
+				if r.Reason == confirmOnTerminal {
+					assert.Equal(t, None, r.Claude, r.Target)
+					got = append(got, r.Target)
+				}
+			}
+			sort.Strings(got)
+			assert.Equal(t, wantTerminalTargets, got)
 		})
 
 		t.Run("ask の target は、宣言から独立に書いた期待とちょうど同じ", func(t *testing.T) {
@@ -1127,7 +1148,7 @@ func Test_MakeRules(t *testing.T) {
 
 		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り", checkMakeRulesHandoff)
 
-		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す", checkMakeRulesReadSetup)
+		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/aws/setup の入口を名指す", checkMakeRulesReadSetup)
 	})
 }
 
@@ -1150,7 +1171,7 @@ func checkMakeRulesCITrail(t *testing.T) {
 	t.Parallel()
 	for _, r := range MakeRules() {
 		if r.Target == "ci-trail" {
-			assert.Equal(t, "ci-trail", r.Program)
+			assert.Equal(t, "release/ci-trail", r.Program)
 			assert.Empty(t, r.Sub)
 			assert.Contains(t, r.Args, "$(if $(filter 1,$(RAW)), -raw)")
 		}
@@ -1167,7 +1188,7 @@ func checkMakeRulesHandoff(t *testing.T) {
 	}
 }
 
-// checkMakeRulesReadSetup は、Test_MakeRules の「読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す」を確かめます。
+// checkMakeRulesReadSetup は、Test_MakeRules の「読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/aws/setup の入口を名指す」を確かめます。
 func checkMakeRulesReadSetup(t *testing.T) {
 	t.Parallel()
 	for _, r := range MakeRules() {
@@ -1176,7 +1197,7 @@ func checkMakeRulesReadSetup(t *testing.T) {
 		}
 		if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
 			assert.Empty(t, r.Entry, r.Target)
-			assert.Equal(t, "bootstrap-check", r.Program, r.Target)
+			assert.Equal(t, "aws/bootstrap-check", r.Program, r.Target)
 			assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
 
 			continue
@@ -1202,22 +1223,30 @@ var wantFreeTargets = []string{
 var wantAskTargets = []string{
 	"apply-revert", "branch-major", "branch-minor", "branch-patch", "ci-revert-push", "hotfix-patch",
 	"ops-migrate-local-outside-request", "ops-migrate-local-plan",
+	"setup-bootstrap-admin-identity-init", "setup-branch-protection-apply", "setup-deploy-branch-create",
+	"setup-environments-apply", "setup-host-tools-install", "setup-labels-delete-all",
+	"setup-ops-notification-us-east-1-retire", "setup-repo", "setup-ruleset-delete-undeclared",
+	"setup-vulnerability-reporting-apply", "setup-workflows-enable",
+	"tag-line-resume", "tag-major", "tag-minor", "tag-patch", "tag-resume", "tag-version",
+}
+
+// wantTerminalTargets は、確認を端末からだけ読むので規則なしにした setup- の書き込みの入口（Confirm の行）の期待。本体の
+// 一覧から作らない。recipe が名指した入口を呼ぶことは生成が、入口が書き込みを持つことは scripts/aws/setup の Test_entries が
+// 照らす。端末でなければ errNotTerminal で止まり書かないことは、入口の関数ごとのテストが確かめる。
+var wantTerminalTargets = []string{
 	"setup-account-baseline-default-vpc-delete", "setup-account-baseline-security-contact",
 	"setup-audit-evidence-config-replication-retry", "setup-audit-evidence-guardduty-replication-backfill",
-	"setup-audit-evidence-guardduty-replication-retry", "setup-bootstrap-admin-identity-init", "setup-bootstrap-anomaly-tag",
-	"setup-bootstrap-contacts", "setup-bootstrap-env-secrets", "setup-branch-protection-apply", "setup-deploy-branch-create",
-	"setup-dns-zone-ksk-activate", "setup-dns-zone-registrar-ds", "setup-dns-zone-registrar-ns", "setup-environments-apply",
-	"setup-host-tools-install", "setup-labels-delete-all", "setup-ops-ledger-env-secrets", "setup-ops-notification-resubscribe",
-	"setup-ops-notification-us-east-1-retire", "setup-organization-baseline-account-ids-restore",
-	"setup-organization-baseline-break-glass-login", "setup-organization-baseline-identity-center-principals",
-	"setup-organization-baseline-member-email-update", "setup-organization-baseline-member-emails",
-	"setup-organization-baseline-member-env-secrets", "setup-organization-baseline-ram-sharing",
-	"setup-organization-baseline-service-access", "setup-organization-baseline-stack-instance-region-probe",
-	"setup-organization-baseline-stacksets-access", "setup-repo", "setup-ruleset-delete-undeclared",
+	"setup-audit-evidence-guardduty-replication-retry", "setup-bootstrap-anomaly-tag", "setup-bootstrap-contacts",
+	"setup-bootstrap-env-secrets", "setup-dns-zone-ksk-activate", "setup-dns-zone-registrar-ds",
+	"setup-dns-zone-registrar-ns", "setup-ops-ledger-env-secrets", "setup-ops-notification-resubscribe",
+	"setup-organization-baseline-account-ids-restore", "setup-organization-baseline-break-glass-login",
+	"setup-organization-baseline-identity-center-principals", "setup-organization-baseline-member-email-update",
+	"setup-organization-baseline-member-emails", "setup-organization-baseline-member-env-secrets",
+	"setup-organization-baseline-ram-sharing", "setup-organization-baseline-service-access",
+	"setup-organization-baseline-stack-instance-region-probe", "setup-organization-baseline-stacksets-access",
 	"setup-security-tooling-alarm-notify", "setup-security-tooling-macie-members",
-	"setup-security-tooling-retired-regions-disable", "setup-security-tooling-sample-findings", "setup-service-handoff-set",
-	"setup-state-backend-output-key-retire", "setup-vulnerability-reporting-apply", "setup-workflows-enable",
-	"tag-line-resume", "tag-major", "tag-minor", "tag-patch", "tag-resume", "tag-version",
+	"setup-security-tooling-retired-regions-disable", "setup-security-tooling-sample-findings",
+	"setup-service-handoff-set", "setup-state-backend-output-key-retire",
 }
 
 // wantRenamed は、setup- へ改名する前の名前の期待。本体の表から作らない（改名の commit の差分を読んで挙げた）。
@@ -1589,13 +1618,57 @@ func Test_ruleVerdict(t *testing.T) {
 	})
 }
 
+func Test_MakeRule_recipe(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, MakeRule{Entry: "x"}.recipe())
+		assert.True(t, MakeRule{Entry: "x", Confirm: true}.recipe(), "Confirm の行も recipe を照らす")
+		assert.False(t, MakeRule{Claude: None, Reason: "r"}.recipe())
+	})
+}
+
 func Test_MakeRule_read(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+		assert.False(t, MakeRule{Entry: "x", Confirm: true}.read(), "Confirm の行は読み取りでない")
 		assert.True(t, MakeRule{Entry: "x"}.read())
 		assert.True(t, MakeRule{Program: "x"}.read())
 		assert.False(t, MakeRule{Claude: None, Reason: "r"}.read(), "入口を名指さない規則なしは読み取りでない")
+	})
+}
+
+func Test_validateMakeRule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateMakeRule(MakeRule{Target: "x", Claude: Ask}))
+		require.NoError(t, validateMakeRule(MakeRule{Target: "x", Claude: None, Entry: "e", Reason: "r"}))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, validateMakeRule(MakeRule{Claude: Ask}), ErrTable, "target が無い")
+		require.ErrorIs(t, validateMakeRule(MakeRule{Target: "x", Claude: None, Confirm: true, Reason: confirmOnTerminal}), ErrTable, "入口の無い Confirm")
+	})
+}
+
+func Test_validateMakePrefixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateMakePrefixes(makePrefixes))
+		require.NoError(t, validateMakePrefixes(nil))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, validateMakePrefixes([]MakePrefix{{Prefix: "a-", Claude: Ask, Reason: "r"}, {Prefix: "a-", Claude: Deny, Reason: "r"}}), ErrTable, "重複")
+		require.ErrorIs(t, validateMakePrefixes([]MakePrefix{{Prefix: "a-", Claude: None, Reason: "r"}}), ErrTable, "規則なしの接頭辞")
 	})
 }

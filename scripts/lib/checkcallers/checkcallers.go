@@ -8,7 +8,7 @@
 //	    # check-callers:begin needs   集める job の needs の、call-<name> の行の並び
 //	    # check-callers:end
 //
-// 書き込みは scripts/check-callers が、照合は required-check-lint が、同じ [Render] の結果で行う。
+// 書き込みは scripts/repo/check-callers が、照合は required-check-lint が、同じ [Render] の結果で行う。
 package checkcallers
 
 import (
@@ -19,9 +19,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/removedtree" // remover:line
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/checksdecl"
+	"scripts/lib/removedtree" // remover:line
+	"scripts/lib/xerrors"
 )
 
 // SettleJob は、線の検証の workflow で、検査の呼び出しが待つ job の id。続けての push は、この job の間に前の run を

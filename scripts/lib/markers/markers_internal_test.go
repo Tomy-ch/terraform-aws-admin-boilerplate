@@ -56,7 +56,7 @@ func TestMarkers_kind(t *testing.T) {
 
 		t.Run("名前空間に続く : の無い語は印として扱わない", func(t *testing.T) {
 			t.Parallel()
-			_, ok, err := m.kind("see scripts/sample-remove/")
+			_, ok, err := m.kind("see scripts/release/sample-remove/")
 			require.NoError(t, err)
 			assert.False(t, ok)
 		})

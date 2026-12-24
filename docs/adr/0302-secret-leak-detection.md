@@ -127,8 +127,8 @@ ADR-0602 決定12 が長期のアクセスキーをCIから排除し、ADR-0203 
 - Static Analysis: Trivyのsecret scanningが、本走査の前に実行時に作った偽の秘密を検出できること（決定2、`make trivy-secret` が本走査の前に走らせる canary）
 - Static Analysis: gitleaksが、本走査と同じ引数・設定・抑止で、実行時に作った偽の資格情報を commit した一時のリポジトリから、commit範囲・push した commit から届く履歴・全履歴のそれぞれで検出できること（決定2・6、`make secret-scan` が本走査の前に走らせる canary）。gitleaksは検出と異常終了を同じ終了コードで返すので、終了コードだけでは検出器が働いたことを確かめられない
 - Static Analysis: trufflehogが、本走査と同じ引数で、実行時に作った偽の資格情報を commit した一時のリポジトリから検証なしで検出できること（決定2、`make trufflehog-scan` が本走査の前に走らせる canary）
-- Unit Test（`scripts/secret-scan`）: commit範囲の走査が、範囲の起点が空のときと解決できないときに、検出器を起動せずに通さないこと（決定6）
-- Unit Test（`scripts/secret-scan`）: 線への push の走査が、push した commit を解決できないときに、検出器を起動せずに通さないこと（決定6）
+- Unit Test（`scripts/lint/secret-scan`）: commit範囲の走査が、範囲の起点が空のときと解決できないときに、検出器を起動せずに通さないこと（決定6）
+- Unit Test（`scripts/lint/secret-scan`）: 線への push の走査が、push した commit を解決できないときに、検出器を起動せずに通さないこと（決定6）
 - Static Analysis: 抑止エントリがfingerprintまたはpath単位であり、理由を伴うこと（決定9・10、`make secret-suppression-lint`）。抑止を広げても走査は緑のまま残るので、単位と理由は走査とは別に検める。検めるのは理由の欄が撤回条件を含むことまでで、理由の正しさは検査しない
 - Static Analysis: 定期実行のジョブが全履歴を対象としていること（決定6・8）
 

@@ -332,7 +332,7 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - Static Analysis: CI の workflow が長期のアクセスキーを参照していないこと（決定12）
 - Static Analysis: plan を行う job と apply を行う job が、異なる role を assume すること（決定13）
 - Static Analysis: plan を行う job が artifact を上げず、Pull Request へ plan の全文をコメントしないこと（決定13）
-- Unit Test（`scripts/lib/publicdiag` と `scripts/tf-local`）: 公開の面へ出す各行が、合成の入力と、固定の種から乱数で組んだ敵対的な入力のどちらに対しても、行頭から行末まで許可の文法に当たり、12桁の数字と `@` を含まないこと。全文の error の行の数が、出した診断の行と、JSON として読めなかった error の行の和に一致し、合わなければそのことを公開の面に出すこと（決定13）
+- Unit Test（`scripts/lib/publicdiag` と `scripts/aws/tf-local`）: 公開の面へ出す各行が、合成の入力と、固定の種から乱数で組んだ敵対的な入力のどちらに対しても、行頭から行末まで許可の文法に当たり、12桁の数字と `@` を含まないこと。全文の error の行の数が、出した診断の行と、JSON として読めなかった error の行の和に一致し、合わなければそのことを公開の面に出すこと（決定13）
 - Policy Test: plan の role の変更系の Action が、plan の出力の置き場への `s3:PutObject` に限られること（決定13）
 - Static Analysis: role を assume する job が `environment` を宣言していること（決定14）
 - Static Analysis: plan を行う job と apply を行う job が、異なる `environment` を宣言すること（決定14）
@@ -342,8 +342,8 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - Policy Test（apply-identity の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: apply-identity の role の、plan の出力の置き場の object に届く Allow が、plan の role が書けない key への `s3:PutObject` だけであること（決定13）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
 - Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job と state の取り込み直しの job の起動が、入力の無い手動の起動だけであること（決定13-14）
-- Unit Test（`scripts/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
-- Unit Test（`scripts/tf-local`）: identity root の taint を外す入口が、回復の対象として宣言された address の外を拒み、state に記録された同じ実体が AWS に在り作成を終えた状態にあることを確かめられなければ state を変えず、apply しないこと（決定13）
+- Unit Test（`scripts/aws/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
+- Unit Test（`scripts/aws/tf-local`）: identity root の taint を外す入口が、回復の対象として宣言された address の外を拒み、state に記録された同じ実体が AWS に在り作成を終えた状態にあることを確かめられなければ state を変えず、apply しないこと（決定13）
 - Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）
 - Policy Test: 信頼条件にワイルドカードが存在しないこと（決定15、ADR-0402）
 - Policy Test: 信頼条件の `sub` が environment 形式であり、ref 形式と event 形式を含まないこと（決定14）
