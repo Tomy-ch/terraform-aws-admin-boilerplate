@@ -1,8 +1,4 @@
----
-name: graphify
-description: >-
-  Build, or fetch the CI-published graph for the work's base branch, and query a Terraform knowledge graph to locate definitions, trace references and module inputs, or map dependencies before a refactor (「構成をグラフにして」「この resource の参照元は？」). Requires the tools container or host uv and Python. Use $repo-truth for general repository facts. Never infer safety or non-use from the graph.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Graphify
 

@@ -1,3 +1,5 @@
+> このファイルは `terraform-vocabulary.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # Terraform の語彙
 
 `make graphify` が作るグラフ（`tmp/graphify/graphify-out/graph.json`）の、ノードの名前と辺の種類の読み方。

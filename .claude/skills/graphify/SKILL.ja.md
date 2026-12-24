@@ -1,8 +1,4 @@
----
-name: graphify
-description: >-
-  Build a knowledge graph of this repository's Terraform (resources, data sources, variables, locals, outputs, module calls and the references between them) with `make graphify`, or fetch the graph CI published for the work's base branch with `make graphify-fetch`, then answer structural questions from it with `make graphify-query` — which resource reads which variable, what a module call wires in, what depends on what, where a symbol is defined. The extraction is AST-only and calls no LLM, and the output lives under `tmp/graphify/`. Use it when someone asks to map or explore the Terraform structure, trace how a value flows between blocks or modules, or wants a dependency overview before a refactor — 「構成をグラフにして」「この resource はどこから参照されている？」「module の依存を見たい」「graphify」. It assumes the tool is already set up (uv, Python and the lockfile's venv on the host, or the tools container) and reports and stops if it is not; it never installs anything. Do NOT use it as evidence that something is safe or unused — it is a reading aid, not a gate (deterministic checks are `terraform validate` / TFLint / the policy tests) — and do NOT use it to establish what the repository currently does in general (`/repo-truth`).
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Graphify
 
