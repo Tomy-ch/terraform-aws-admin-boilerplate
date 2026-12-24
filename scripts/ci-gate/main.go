@@ -1,6 +1,7 @@
 // ci-gate は、Pull Request の gate と線の検証の判定を行う（ADR-0603 決定17・18・37・38）。
 //
-//	changes: 走るべき検査を決め、GITHUB_OUTPUT の run へ JSON の配列で書く。gate の workflow の caller の job が読む。
+//	changes: 走るべき検査と部分を決め、GITHUB_OUTPUT の run へ JSON の配列で書く。gate の workflow の caller の job と、
+//	         部分を持つ検査の workflow（caller の job の入力 selected）が読む。
 //	judge:   Pull Request の gate の判定。走るべき検査を自分で決め直し、needs の結果と照らす。
 //	line:    線の検証の判定。線への push で、木の検査がすべて success であることを見る。
 //	needs:   needs のすべての job が success であることの判定。宣言を読まない。
@@ -21,6 +22,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
@@ -119,14 +121,15 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		if err != nil {
 			return err
 		}
+		run := runList(judged, files, should)
 		if sub == "changes" {
-			return writeChanges(o.output, should, len(files), out)
+			return writeChanges(o.output, run, len(files), out)
 		}
 		needs, err := parseNeeds(getenv("NEEDS"))
 		if err != nil {
 			return err
 		}
-		rows, verdict := judgePR(judged, removed, should, needs)
+		rows, verdict := judgePR(judged, removed, should, run, needs)
 		return report(o.summary, "gate", rows, verdict, out)
 	case "line":
 		if o.event != "push" {
@@ -187,7 +190,13 @@ func readDecls(g gitReader, rev string) (checksdecl.Decl, branchdecl.Branches, e
 	return d, b, nil
 }
 
-// writeChanges は、走るべき検査を JSON の配列で output へ追記する。0件は null ではなく [] と書く。
+// runList は、changes の job の出力（run）の並び。走るべき検査 should のあとに、そのうち部分を持つ検査の走る部分を
+// [checksdecl.PartRef] の字面で続ける。gate の caller の job は検査の名前で、束の workflow の step は部分の字面で選ぶ。
+func runList(judged checksdecl.Decl, files, should []string) []string {
+	return append(slices.Clone(should), judged.SelectParts(files, should)...)
+}
+
+// writeChanges は、走るべき検査と部分を JSON の配列で output へ追記する。0件は null ではなく [] と書く。
 func writeChanges(output string, should []string, nFiles int, out io.Writer) error {
 	if should == nil {
 		should = []string{}

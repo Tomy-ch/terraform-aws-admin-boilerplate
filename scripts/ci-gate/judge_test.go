@@ -117,7 +117,7 @@ func Test_judgePR(t *testing.T) {
 
 		t.Run("走るべき検査が success で走るべきでない検査が skipped なら合格", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
+			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
 				map[string]string{"a": "success", "b": "skipped", "c": "success", "info": "success"}))
 			require.NoError(t, err)
 			assert.Equal(t, []row{
@@ -131,7 +131,7 @@ func Test_judgePR(t *testing.T) {
 
 		t.Run("走るべきでない検査が success でも合格", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
+			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
 				map[string]string{"a": "success", "b": "success", "c": "success", "info": "success"}))
 			require.NoError(t, err)
 			assert.Equal(t, row{Name: "b", Required: true, Should: false, Result: "success", OK: true}, rows[2])
@@ -139,7 +139,7 @@ func Test_judgePR(t *testing.T) {
 
 		t.Run("required でない検査の失敗は合否に数えない", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
+			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
 				map[string]string{"a": "success", "b": "skipped", "c": "success", "info": "failure"}))
 			require.NoError(t, err)
 			assert.False(t, rows[4].OK)
@@ -147,7 +147,7 @@ func Test_judgePR(t *testing.T) {
 
 		t.Run("外した検査は needs に無くてよく、表に載せて合否に数えない", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
+			rows, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
 				map[string]string{"a": "success", "b": "skipped", "c": "success", "info": "success"}))
 			require.NoError(t, err)
 			require.Len(t, rows, 6)
@@ -156,7 +156,7 @@ func Test_judgePR(t *testing.T) {
 
 		t.Run("外した検査の job が needs に在れば結果を添えて表に載せ、失敗でも合否に数えない", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
+			rows, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`,
 				map[string]string{"a": "success", "b": "skipped", "c": "success", "info": "success", "gone": "failure"}))
 			require.NoError(t, err)
 			assert.Equal(t, removedResult+"（failure）", rows[5].Result)
@@ -177,7 +177,7 @@ func Test_judgePR(t *testing.T) {
 		} {
 			t.Run(name+"なら不合格", func(t *testing.T) {
 				t.Parallel()
-				_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`, results))
+				_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","c","info"]`, results))
 				require.ErrorIs(t, err, errFailed)
 			})
 		}
@@ -187,14 +187,14 @@ func Test_judgePR(t *testing.T) {
 		// changes の出力を信じると、それが過小なときに検査を省いたまま合格する。
 		t.Run("changes の出力が決め直した集合と違えば不合格", func(t *testing.T) {
 			t.Parallel()
-			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(`["a","info"]`, all))
+			rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(`["a","info"]`, all))
 			require.ErrorIs(t, err, errFailed)
 			assert.Equal(t, row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"}, rows[0])
 		})
 
 		t.Run("changes の出力が JSON でなければ不合格", func(t *testing.T) {
 			t.Parallel()
-			_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, okNeeds(``, all))
+			_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, okNeeds(``, all))
 			require.ErrorIs(t, err, errFailed)
 		})
 
@@ -203,7 +203,7 @@ func Test_judgePR(t *testing.T) {
 				t.Parallel()
 				n := okNeeds(`["a","c","info"]`, all)
 				n[changesJob] = need{Result: result, Outputs: map[string]string{"run": `["a","c","info"]`}}
-				rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, n)
+				rows, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, n)
 				require.ErrorIs(t, err, errFailed)
 				assert.Equal(t, row{Name: changesJob, Required: true, Should: true, Result: result}, rows[0])
 			})
@@ -212,13 +212,13 @@ func Test_judgePR(t *testing.T) {
 		t.Run("合否に数える検査が無ければ合格と区別する", func(t *testing.T) {
 			t.Parallel()
 			d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "info", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: boolp(false)}}}
-			_, err := judgePR(d, nil, []string{"info"}, okNeeds(`["info"]`, map[string]string{"info": "success"}))
+			_, err := judgePR(d, nil, []string{"info"}, []string{"info"}, okNeeds(`["info"]`, map[string]string{"info": "success"}))
 			require.ErrorIs(t, err, checksdecl.ErrNoChecks)
 		})
 
 		t.Run("判定する検査が0件なら合格と区別する", func(t *testing.T) {
 			t.Parallel()
-			_, err := judgePR(checksdecl.Decl{}, []string{"gone"}, nil, okNeeds(`null`, nil))
+			_, err := judgePR(checksdecl.Decl{}, []string{"gone"}, nil, nil, okNeeds(`null`, nil))
 			require.ErrorIs(t, err, checksdecl.ErrNoChecks)
 		})
 
@@ -226,7 +226,7 @@ func Test_judgePR(t *testing.T) {
 			t.Parallel()
 			n := okNeeds(`["a","c","info"]`, all)
 			n[callerJob("stray")] = need{Result: "skipped"}
-			_, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, n)
+			_, err := judgePR(judgeDecl(), []string{"gone"}, []string{"a", "c", "info"}, []string{"a", "c", "info"}, n)
 			require.ErrorIs(t, err, errNeeds)
 		})
 
@@ -234,7 +234,7 @@ func Test_judgePR(t *testing.T) {
 			t.Parallel()
 			n := okNeeds(`["a","c","info"]`, all)
 			delete(n, callerJob("b"))
-			_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, n)
+			_, err := judgePR(judgeDecl(), nil, []string{"a", "c", "info"}, []string{"a", "c", "info"}, n)
 			require.ErrorIs(t, err, errNeeds)
 		})
 	})

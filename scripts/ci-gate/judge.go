@@ -149,16 +149,16 @@ func selectChecks(judged, base checksdecl.Decl, files []string, baseRef string, 
 }
 
 // judgePR は、Pull Request の gate の判定。d は [mergeDecls] が決めた判定する検査、removed は宣言から外した検査。
-// should は gate が自分で決め直した走るべき検査で、changes の job の出力（run）と一致しなければならない。changes の
-// 出力を信じて判定すると、それが過小なときに検査を省いたまま合格する。
+// should は gate が自分で決め直した走るべき検査、run はそれに走る部分を足した並び（[runList]）で、changes の job の出力
+// （run）は run と一致しなければならない。changes の出力を信じて判定すると、それが過小なときに検査や部分を省いたまま合格する。
 //
 // 合格の条件:
 //   - needs の job の集合が、判定する検査と changes の job に一致する。外した検査の job は在っても無くてもよい。
-//   - changes の job が success で、出力が should と一致する。
+//   - changes の job が success で、出力が run と一致する。
 //   - required の検査のうち、走るべきものは success、走るべきでないものは skipped か success。
 //
 // required でない検査と外した検査は表に載せるが、合否に数えない。合否に数える検査が無ければ ErrNoChecks にする。
-func judgePR(d checksdecl.Decl, removed, should []string, needs map[string]need) ([]row, error) {
+func judgePR(d checksdecl.Decl, removed, should, run []string, needs map[string]need) ([]row, error) {
 	if err := sameSet(append([]string{changesJob}, callerJobs(d.Names())...), callerJobs(removed), needs); err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func judgePR(d checksdecl.Decl, removed, should []string, needs map[string]need)
 		rows = append(rows, row{Name: changesJob, Required: true, Should: true, Result: ch.Result})
 	} else {
 		var got []string
-		if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, should) {
+		if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, run) {
 			failed++
 			rows = append(rows, row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"})
 		} else {
