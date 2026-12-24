@@ -96,6 +96,33 @@ func Test_scanFindings(t *testing.T) {
 		}))
 	})
 
+	t.Run("起動が schedule と workflow_dispatch だけの SARIF を送る workflow は対象にしない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, find(t, map[string]string{
+			"weekly.yaml":  scanTool("  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\n", "", scanUploadStep),
+			lineVerifyFile: scanLineVerify(),
+		}))
+	})
+
+	t.Run("schedule に workflow_call を足した SARIF を送る workflow は、線で走らなければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := one(t, map[string]string{
+			"weekly.yaml":  scanTool("  schedule:\n    - cron: '0 0 * * 1'\n  workflow_call:\n", "", scanUploadStep),
+			lineVerifyFile: scanLineVerify(),
+		})
+		assert.Equal(t, "wf/weekly.yaml", got.file)
+		assert.Contains(t, got.message, "weekly.yaml は SARIF を送る step を持ちますが")
+	})
+
+	t.Run("workflow_dispatch だけの SARIF を送る workflow は、線で走らなければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := one(t, map[string]string{
+			"manual.yaml":  scanTool("  workflow_dispatch:\n", "", scanUploadStep),
+			lineVerifyFile: scanLineVerify(),
+		})
+		assert.Contains(t, got.message, "manual.yaml は SARIF を送る step を持ちますが")
+	})
+
 	t.Run("SARIF を送る step の無い workflow は、線で走らなくても対象にしない", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, find(t, map[string]string{
