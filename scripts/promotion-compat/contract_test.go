@@ -188,6 +188,14 @@ func Test_contractReasons(t *testing.T) {
 		assert.Equal(t, []string{"merge の木の line-verify.yaml に、出所の検査が探す job line-gate がありません"}, got)
 	})
 
+	t.Run("repo-settings の contract が契約の行を出さなければ理由にする", func(t *testing.T) {
+		t.Parallel()
+		f := okTools()
+		f.outputs["repo-settings contract"] = result{out: ""}
+		got := contractReasons(f.deps(), t.TempDir(), bins, wfOf(okFiles()))
+		assert.Equal(t, []string{"先頭の repo-settings contract が契約の行を1つも出しません"}, got)
+	})
+
 	t.Run("repo-settings の contract が失敗すれば理由にする", func(t *testing.T) {
 		t.Parallel()
 		f := okTools()
@@ -380,12 +388,6 @@ func Test_sourceReasons(t *testing.T) {
 		"other.yaml":       "on: pull_request\njobs:\n  line-gate:\n    runs-on: x\n",
 		"bad.yaml":         "on: [\n",
 	}
-	wf := &workflows{read: func(name string) (string, error) {
-		if s, ok := files[name]; ok {
-			return s, nil
-		}
-		return "", os.ErrNotExist
-	}, cache: map[string]wfResult{}}
 	cases := map[string]struct {
 		lines []string
 		want  []string
@@ -402,6 +404,12 @@ func Test_sourceReasons(t *testing.T) {
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			wf := &workflows{read: func(name string) (string, error) {
+				if s, ok := files[name]; ok {
+					return s, nil
+				}
+				return "", os.ErrNotExist
+			}, cache: map[string]wfResult{}}
 			got := sourceReasons(c.lines, wf)
 			if name == "workflow を読めなければ理由" {
 				require.Len(t, got, 1)
