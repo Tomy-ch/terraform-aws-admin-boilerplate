@@ -47,7 +47,7 @@ const (
 
 // 固定の1行。
 const (
-	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
+	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity|rebuild|fetch-release> ...）"
 	msgPayload = "agent-hook: hook の入力が読めません"
 	msgStale   = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
 	msgSource  = "agent-hook: binary の入力の source を読めません"
@@ -88,6 +88,14 @@ type env struct {
 	onEvent func(ctx context.Context, repo string, ev closedloop.Event) error
 	// spawnSend は、木 repo の送出を、待たずに切り離して起動する。
 	spawnSend func(ctx context.Context, repo string) error
+	// executable は、いま走っている binary の path を返す（os.Executable）。
+	executable func() (string, error)
+	// spawnBackground は、いま走っている binary を args で、待たずに切り離して起動する（作り直しと fetch）。
+	spawnBackground func(ctx context.Context, args ...string) error
+	// build は、木 root の binary を作り直す（make agent-hook-build）。
+	build func(ctx context.Context, root string) error
+	// fetch は、木 root で、origin のリリースの線の ref を取り直す。
+	fetch func(ctx context.Context, root string) error
 }
 
 // handler は1つの下位コマンド。payload が true なら、stdin の hook の入力を読んで渡す。fail は、hook の入力を読めないときと
@@ -117,12 +125,15 @@ var handlers = map[string]handler{
 	"doc-router":    {payload: true, run: runDocRouter, fail: contextFail(eventPreToolUse)},
 	"closed-loop":   {payload: true, run: runClosedLoop, fail: quietFail, deadline: closedLoopDeadline},
 	"identity":      {run: runIdentity},
+	"rebuild":       {run: runRebuild},
+	"fetch-release": {run: runFetchRelease},
 }
 
 func main() {
 	os.Exit(execute(os.Args[1:], env{
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, lookup: newGitLookup, buildID: buildID,
 		notice: sessionstart.Notice, onEvent: storeEvent, spawnSend: spawnSend,
+		executable: os.Executable, spawnBackground: spawnBackground, build: buildTree, fetch: fetchRelease,
 	}))
 }
 
@@ -252,7 +263,7 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 
 			return exitError
 		}
-		notice = msgGuardStale
+		notice = withHeal(msgGuardStale, healStale(ctx, e, project))
 	}
 	if checkContract(*contract) != nil {
 		notice = msgGuardContract

@@ -62,6 +62,8 @@ func testEnv(dir, id, stdin string) (env, *bytes.Buffer, *bytes.Buffer) {
 
 	return env{
 		stdin: strings.NewReader(stdin), stdout: &out, stderr: &errb, lookup: func(context.Context) func(string) (string, error) { return notTree }, buildID: id,
+		executable:      func() (string, error) { return "", os.ErrNotExist },
+		spawnBackground: func(context.Context, ...string) error { return nil },
 		getenv: func(k string) string {
 			if k == "CLAUDE_PROJECT_DIR" {
 				return dir

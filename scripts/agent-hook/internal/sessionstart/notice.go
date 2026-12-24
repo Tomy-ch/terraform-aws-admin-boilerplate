@@ -96,7 +96,17 @@ func notice(ctx context.Context, dir string, git gitFunc) string {
 		return strings.Join(append(fields, "差=不明（"+reason(ctx, err).Error()+"）"), " ")
 	}
 
-	return strings.Join(append(fields, "進み="+ahead, "遅れ="+behind), " ")
+	return strings.Join(append(fields, "進み="+ahead, "遅れ="+behind), " ") + mainBehind(st, base, behind)
+}
+
+// mainBehind は、main の checkout が base より遅れているときに、その意味を言う1文を返します。遅れていなければ空。hook の
+// binary はこの checkout の source から作るので、build し直しても遅れた source の規則のままである。
+func mainBehind(st state, base, behind string) string {
+	if checkoutField(st) != "checkout=main" || behind == "0" {
+		return ""
+	}
+
+	return "\n本体の checkout が origin/" + base + " より " + behind + " commit 遅れています。hook の判定は遅れた source の規則で動きます。本体を進めるのは所有者です。"
 }
 
 // reason は、ctx の期限が切れていれば ErrTimeout を、取り消されていれば ErrCanceled を、どちらでもなければ err を

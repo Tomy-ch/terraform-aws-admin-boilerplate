@@ -58,11 +58,26 @@
 
 古い binary の表は、手元の木の宣言の変更をまだ知らない —— 宣言に足したばかりの guard だけの deny は、build し直すまで効かない（所有者の決定、2026-12-24）。添える1行は、deny では stderr の2行目に、ask と当たらないときは JSON の `additionalContext` に出す。知らせは入力の断片と path を含まない。
 
+**古い binary は、自分で作り直しを起動する。** command-guard・session-start・doc-router が binary の古さに気づき、走っている binary がその木の `tmp/bin/agent-hook` そのものなら、`agent-hook rebuild` を切り離して起動し、知らせに「裏で作り直しています」を添える。hook は待たないので、10秒の期限には掛からない。その呼び出しは古い binary で判定し、次の呼び出しから新しい binary になる。
+
+- 作り直しは `tmp/bin/.agent-hook.build.lock` の flock を待たずに取り、取れなければ何もしない。並行の hook が何本来ても、build は1本である。
+- `make agent-hook-build` を10分の上限で走らせ、出力を `tmp/bin/.agent-hook.build.log` に、試した source の hash と結果を `tmp/bin/.agent-hook.build.state` に書く。
+- 同じ hash で失敗していれば、source が変わるまで作り直さず、知らせに失敗とログの場所を添える。
+- 走っている binary が別の木の binary なら、作り直さない。たとえば `CLAUDE_PROJECT_DIR` の木と、hook の cwd の木が違うときである。別の木の binary を書き換えないためである。
+- 手で打つ `make agent-hook-build` は錠を取らないので、自動の作り直しと重なりうる。2本は同じ binary と `.agent-hook.prev` を書き合い、重なったときに残る binary は保証しない。古いままなら次の hook がまた作り直しを起動し、実行形式でなければ起動部が `make agent-hook-build` を案内する。
+
+**本体の checkout の遅れは、作り直しでは直らない。** binary は遅れた source と hash が合うので、古いと判定されない。session-start は、main の checkout が手元のリリースの線より遅れていれば、そのことを1文で添える。
+
+- session-start は、セッションを始めたときと開き直したとき（`startup`・`resume`）に、`git fetch` を切り離して1回起動する。取るのは origin のリリースの線の ref で、書くのは `refs/remotes/origin/release/*` だけである。作業ツリーには触れない。
+- fetch は認証の問いを出さず、上限は1分で、失敗は黙る。数が新しくなるのは次のセッションの知らせからである。
+- 本体を進めるのは所有者である。進めた後の build し忘れは、上の作り直しが拾う。
+
 **止める側へ倒れることが前提とするもの**（どれも検査を持たない）:
 
 - `onFailure` は Claude Code v2.1.295 以降が読む。それより古い Claude Code は欄を読まずに無視し、期限切れと起動の失敗は止めずに通す（exit 2 で返す状態は、版に依らず止まる）。Claude Code の版を pin する場所は無い。
 - build に要る Go が host に無いと、binary が無い窓は build の入口のほかの Bash を打てない。所有者が自分の端末で `make agent-hook-build` を走らせる。
 - サブディレクトリから起動した窓は、この設定そのものを読まない（次の節）。
+- 自動の作り直しを持たない binary は、自分では直らない。この仕組みが入る前の binary は、1回だけ手で `make agent-hook-build` を走らせる。
 - 起動部は入口を JSON の生の文字列で照らし、Claude Code が渡す入力が正準の JSON（キーの重複と `\u` で書いたキーが無い）であることに依る。tool_input の中で `command` より前の欄が `{` か `}` を含むときと、文字列の値が `tool_input` か `command` で終わるとき（`"command` のように引用符の後ろの末尾を含む）は入口に当たらず、止まったままになる。
 - 判定できないときに通した入口は、guard の判定を通らない。Claude Code の権限の設定だけが効く。
 

@@ -22,6 +22,9 @@ func TestMain(m *testing.M) {
 			}
 			buildID = h
 		}
+		// 実行ファイルを通した検査では、作り直しと fetch を切り離して起動しても何もしない（テストの木で make や network を走らせない）。
+		noop := handler{run: func(context.Context, []string, hookpayload.Payload, env) int { return exitOK }}
+		handlers["rebuild"], handlers["fetch-release"] = noop, noop
 		if os.Getenv("AGENT_HOOK_TEST_PANIC") == "1" {
 			handlers["command-guard"] = handler{payload: true, run: func(context.Context, []string, hookpayload.Payload, env) int {
 				panic("MARKER-7f3a-not-a-secret")

@@ -73,7 +73,7 @@ func prepare(ctx context.Context, name string, args []string, p hookpayload.Payl
 			return "", "", msgDeadline
 		}
 
-		return "", "", msgStale
+		return "", "", withHeal(msgStale, healStale(ctx, e, root))
 	}
 
 	return agent, root, ""
@@ -125,8 +125,12 @@ func lookupMsg(ctx context.Context) string {
 
 // runSessionStart は、hook の cwd の checkout の状態の1行を、SessionStart の文脈へ足します。
 func runSessionStart(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
-	if _, _, msg := prepare(ctx, "session-start", args, p, e); msg != "" {
+	_, root, msg := prepare(ctx, "session-start", args, p, e)
+	if msg != "" {
 		return writeContext(e.stdout, eventSessionStart, msg)
+	}
+	if startedSession(p.Source) {
+		_ = e.spawnBackground(ctx, "fetch-release", "-root", root)
 	}
 
 	return writeContext(e.stdout, eventSessionStart, e.notice(ctx, p.Cwd))

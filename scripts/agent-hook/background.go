@@ -1,0 +1,226 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/agent-hook/internal/hookpayload"
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// 自動の作り直しの置き場（木の直下からの相対の path）。binary と同じ tmp/bin に置く。
+const (
+	binaryRel     = "tmp/bin/agent-hook"
+	buildLockRel  = "tmp/bin/.agent-hook.build.lock"
+	buildStateRel = "tmp/bin/.agent-hook.build.state"
+	buildLogRel   = "tmp/bin/.agent-hook.build.log"
+	buildTarget   = "agent-hook-build"
+)
+
+// 裏の起動の上限。作り直しは Go の cache が空でも収まる長さ、fetch は network の待ちを切る長さ。
+const (
+	rebuildTimeout = 10 * time.Minute
+	fetchTimeout   = time.Minute
+)
+
+// 古い binary の知らせに添える1行。
+const (
+	msgRebuildStarted = "binary を裏で作り直しています（次の呼び出しから新しい binary で判定します）"
+	msgRebuildFailed  = "前回の自動の作り直しが失敗しました（" + buildLogRel + "）。make agent-hook-build を走らせてください"
+)
+
+// 作り直しの結果。
+const (
+	buildFailed = "failed"
+	buildOK     = "ok"
+)
+
+// releaseRefspec は、裏の fetch が取るリリースの線の ref。refs/remotes だけを書き、作業ツリーに触れない。
+const releaseRefspec = "+refs/heads/release/*:refs/remotes/origin/release/*"
+
+// buildState は、最後に試した作り直しの source の hash と結果。同じ hash で失敗していれば、source が変わるまで繰り返さない。
+type buildState struct {
+	Hash   string `json:"hash"`
+	Result string `json:"result"`
+}
+
+// spawnBackground は、いま走っている binary を args で、待たずに切り離して起動します。標準の入出力は捨てる。
+func spawnBackground(ctx context.Context, args ...string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return xerrors.Wrap(err, "executable")
+	}
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, args...) //nolint:gosec // G204: 起動するのはこの binary 自身で、引数は固定の下位コマンドと、git が答えた作業ツリーの直下
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return xerrors.Wrap(err, args[0])
+	}
+
+	return xerrors.Wrap(cmd.Process.Release(), args[0])
+}
+
+// ownBinary は、いま走っている binary が、木 root の binary（root/tmp/bin/agent-hook）そのものかを返します。別の木の binary
+// なら、その木を作り直さない（Claude Code の木と hook の cwd の木を取り違えて、別の木の binary を書き換えないため）。
+func ownBinary(e env, root string) bool {
+	exe, err := e.executable()
+	if err != nil || root == "" {
+		return false
+	}
+	got, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return false
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(binaryRel)))
+
+	return err == nil && got == want
+}
+
+// readBuildState は、木 root の作り直しの記録を読みます。無いか読めなければ空。
+func readBuildState(root string) buildState {
+	var st buildState
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(buildStateRel))) //nolint:gosec // G304: 木の直下からの固定の相対の path
+	if err != nil || json.Unmarshal(b, &st) != nil {
+		return buildState{}
+	}
+
+	return st
+}
+
+// writeBuildState は、木 root の作り直しの記録を書きます。
+func writeBuildState(root string, st buildState) error {
+	b, err := json.Marshal(st)
+	if err != nil {
+		return xerrors.Wrap(err, "state")
+	}
+
+	return xerrors.Wrap(os.WriteFile(filepath.Join(root, filepath.FromSlash(buildStateRel)), append(b, '\n'), 0o600), "state")
+}
+
+// healStale は、木 root の binary が source と合わないときに、作り直しを裏で1回だけ起動し、知らせに添える1行を返します。
+// いま走っている binary が root の binary でなければ起動しない。同じ source の hash で作り直しが失敗していれば、起動せずに
+// 失敗を知らせる。添える1行が無ければ空。
+func healStale(ctx context.Context, e env, root string) string {
+	if !ownBinary(e, root) {
+		return ""
+	}
+	if hash, err := sourceHash(ctx, root); err == nil {
+		if st := readBuildState(root); st.Hash == hash && st.Result == buildFailed {
+			return msgRebuildFailed
+		}
+	}
+	if e.spawnBackground(ctx, "rebuild", "-root", root) != nil {
+		return ""
+	}
+
+	return msgRebuildStarted
+}
+
+// runRebuild は、木 -root の binary を `make agent-hook-build` で作り直します（hook の古さに気づいた binary が、切り離して
+// 起動する）。錠を待たずに取り、取れなければ何もしない。いま走っている binary が木の binary でないとき、source が既に binary
+// に合うとき、同じ hash で失敗しているときも何もしない。結果は記録に、出力はログに残す。どの場合も 0 で終わる。
+func runRebuild(ctx context.Context, args []string, _ hookpayload.Payload, e env) int {
+	fs := newFlags("rebuild")
+	root := fs.String("root", "", "")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *root == "" || !ownBinary(e, *root) {
+		return exitOK
+	}
+	unlock, ok := tryLock(filepath.Join(*root, filepath.FromSlash(buildLockRel)))
+	if !ok {
+		return exitOK
+	}
+	defer unlock()
+	hash, err := sourceHash(ctx, *root)
+	if err != nil || hash == e.buildID {
+		return exitOK
+	}
+	if st := readBuildState(*root); st.Hash == hash && st.Result == buildFailed {
+		return exitOK
+	}
+	result := buildOK
+	if e.build(ctx, *root) != nil {
+		result = buildFailed
+	}
+	_ = writeBuildState(*root, buildState{Hash: hash, Result: result})
+
+	return exitOK
+}
+
+// tryLock は、path に flock を待たずに取ります。取れれば外す関数と true を返す。持ち主が落ちれば OS が外す。
+func tryLock(path string) (func(), bool) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: 木の直下からの固定の相対の path
+	if err != nil {
+		return nil, false
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+
+		return nil, false
+	}
+
+	return func() { _ = f.Close() }, true
+}
+
+// buildTree は、木 root で `make -s agent-hook-build` を rebuildTimeout の内で走らせ、出力をログへ書きます。
+func buildTree(ctx context.Context, root string) error {
+	ctx, cancel := context.WithTimeout(ctx, rebuildTimeout)
+	defer cancel()
+	log, err := os.Create(filepath.Join(root, filepath.FromSlash(buildLogRel))) //nolint:gosec // G304: 木の直下からの固定の相対の path
+	if err != nil {
+		return xerrors.Wrap(err, "log")
+	}
+	defer func() { _ = log.Close() }()
+	cmd := exec.CommandContext(ctx, "make", "-s", "-C", root, buildTarget) //nolint:gosec // G204: 引数は固定の target と、木の直下
+	cmd.Dir = root
+	cmd.Stdout, cmd.Stderr = log, log
+
+	return xerrors.Wrap(cmd.Run(), buildTarget)
+}
+
+// runFetchRelease は、木 -root で、origin のリリースの線の ref を取り直します（セッションの開始で、本体の遅れの数を次の
+// セッションで新しくするため）。refs/remotes だけを書き、作業ツリーに触れない。どの誤りも黙って 0 で終わる。
+func runFetchRelease(ctx context.Context, args []string, _ hookpayload.Payload, e env) int {
+	fs := newFlags("fetch-release")
+	root := fs.String("root", "", "")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *root == "" {
+		return exitOK
+	}
+	_ = e.fetch(ctx, *root)
+
+	return exitOK
+}
+
+// fetchRelease は、木 root で、リリースの線の ref を fetchTimeout の内で取り直します。hook が渡す GIT_DIR などを外し、
+// 認証の問いを出さない。
+func fetchRelease(ctx context.Context, root string) error {
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	environ, err := gitenv.EnvContext(ctx, os.Environ())
+	if err != nil {
+		return xerrors.Wrap(err, "env")
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "-c", "core.hooksPath=/dev/null", "fetch", "--quiet", "--no-tags", "origin", releaseRefspec) //nolint:gosec // G204: 引数は固定の refspec と、git が答えた作業ツリーの直下
+	environ = append(environ, "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+	cmd.Env = environ
+
+	return xerrors.Wrap(cmd.Run(), "fetch")
+}
+
+// startedSession は、SessionStart の source が、セッションを始めたか開き直したとき（startup・resume）かを返します。
+func startedSession(source string) bool {
+	return source == "startup" || source == "resume"
+}
+
+// withHeal は、古い binary の知らせ msg に、作り直しの1行 heal を添えます。heal が空なら msg のまま。
+func withHeal(msg, heal string) string {
+	if heal == "" {
+		return msg
+	}
+
+	return msg + " " + heal
+}
