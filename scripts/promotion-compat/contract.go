@@ -56,8 +56,30 @@ func stepRefs(text string) ([]ref, bool) {
 // wfFile は、workflow のうち照合に使う欄。names は REST の job の一覧で名前がただ1つに決まる job の id → 名前。
 type wfFile struct {
 	RunName string           `yaml:"run-name"`
+	On      yaml.Node        `yaml:"on"`
 	Jobs    map[string]wfJob `yaml:"jobs"`
 	names   map[string]string
+}
+
+// hasEvent は、on: が event で起動するかを返します。on: の3つの書き方（文字列・列・mapping）を読み、ほかの形は偽。
+func (f wfFile) hasEvent(event string) bool {
+	switch f.On.Kind {
+	case yaml.ScalarNode:
+		return f.On.Value == event
+	case yaml.SequenceNode:
+		for _, n := range f.On.Content {
+			if n.Kind == yaml.ScalarNode && n.Value == event {
+				return true
+			}
+		}
+	case yaml.MappingNode:
+		for i := 0; i < len(f.On.Content); i += 2 {
+			if f.On.Content[i].Value == event {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type wfJob struct {
@@ -164,11 +186,22 @@ func (f wfFile) gateStep(file string) (string, int, error) {
 	return hits[0].job, hits[0].at, nil
 }
 
-// contractReasons は、先頭の promotion-order と promotion-lock の contract を tipDir（先頭の宣言を置いた木）で起動し、
+// contractTools は、contract の入口を持つ受付の道具と、その行を照らす関数。
+var contractTools = []struct {
+	name  string
+	check func(lines []string, wf *workflows) []string
+}{
+	{"promotion-order", orderReasons},
+	{"promotion-lock", lockReasons},
+	{"repo-settings", sourceReasons},
+}
+
+// contractReasons は、先頭の受付の道具（[contractTools]）の contract を tipDir（先頭の宣言を置いた木）で起動し、
 // その行を merge の木の workflow と照らします。
 func contractReasons(d deps, tipDir string, bins map[string]string, wf *workflows) []string {
 	var reasons []string
-	for _, tool := range []string{"promotion-order", "promotion-lock"} {
+	for _, ct := range contractTools {
+		tool := ct.name
 		out, code, err := d.exec(bins[tool], tipDir, nil, "contract")
 		switch {
 		case err != nil:
@@ -186,11 +219,7 @@ func contractReasons(d deps, tipDir string, bins map[string]string, wf *workflow
 			reasons = append(reasons, fmt.Sprintf("先頭の %s contract が契約の行を1つも出しません", tool))
 			continue
 		}
-		check := lockReasons
-		if tool == "promotion-order" {
-			check = orderReasons
-		}
-		reasons = append(reasons, check(lines, wf)...)
+		reasons = append(reasons, ct.check(lines, wf)...)
 	}
 	return reasons
 }
@@ -223,6 +252,37 @@ func orderReasons(lines []string, wf *workflows) []string {
 		}
 		if !file.hasJob(f[3]) {
 			reasons = append(reasons, fmt.Sprintf("%s の先行 %s: merge の木の %s に、受付が探す job %s がありません", f[0], f[1], f[2], f[3]))
+		}
+	}
+	return reasons
+}
+
+// sourceReasons は、repo-settings の `<種類> <workflow> <値>` の行を、merge の木の workflow と照らします。種類は job
+// （その名前の job がただ1つ在る）と event（on: がそのイベントで起動する）。
+func sourceReasons(lines []string, wf *workflows) []string {
+	var reasons []string
+	for _, l := range lines {
+		f := strings.Fields(l)
+		if len(f) != 3 {
+			reasons = append(reasons, fmt.Sprintf("repo-settings の契約の行 %q を読めません", l))
+			continue
+		}
+		file, err := wf.get(f[1])
+		if err != nil {
+			reasons = append(reasons, err.Error())
+			continue
+		}
+		switch f[0] {
+		case "job":
+			if !file.hasJob(f[2]) {
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s に、出所の検査が探す job %s がありません", f[1], f[2]))
+			}
+		case "event":
+			if !file.hasEvent(f[2]) {
+				reasons = append(reasons, fmt.Sprintf("merge の木の %s が、出所の検査が探す %s で起動しません", f[1], f[2]))
+			}
+		default:
+			reasons = append(reasons, fmt.Sprintf("repo-settings の契約の種類 %q を知りません", f[0]))
 		}
 	}
 	return reasons
