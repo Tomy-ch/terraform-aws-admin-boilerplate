@@ -2,9 +2,11 @@ package main
 
 import (
 	"go/constant"
+	"go/token"
 	"go/types"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 
 	"scripts/lib/testenv"
@@ -373,6 +376,55 @@ func Test_goProgram_indexFieldFuncs(t *testing.T) {
 	assert.Contains(t, names, "command")
 }
 
+func Test_packageErrors(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, packageErrors([]*packages.Package{{PkgPath: "a"}}))
+	err := packageErrors([]*packages.Package{{
+		PkgPath: "a",
+		Errors:  []packages.Error{{Msg: "top"}},
+		Imports: map[string]*packages.Package{"b": {PkgPath: "b", Errors: []packages.Error{{Msg: "dep"}}}},
+	}})
+	require.ErrorIs(t, err, errGoExec)
+	assert.Contains(t, err.Error(), "top")
+	assert.Contains(t, err.Error(), "dep", "依存の誤りも数える")
+}
+
+// fieldFuncNames は、field の索引を、field ごとの関数の名前の並びにします。
+func fieldFuncNames(m map[string][]funcVal) map[string][]string {
+	out := map[string][]string{}
+	for k, fs := range m {
+		for _, f := range fs {
+			out[k] = append(out[k], f.fn.String())
+		}
+	}
+	return out
+}
+
+func Test_goProgram_indexStore(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	g := fixtureProgram(t)
+	// 読み込みのときと同じ空の索引・memo・閉包から、全部の命令を1つずつ索引に入れ直す。
+	cp := *g
+	cp.fieldFuncs = map[string][]funcVal{}
+	cp.fieldUnknown = map[string]bool{}
+	cp.callMemo = map[string]absVal{}
+	cp.closure = nil
+	cp.argv = nil
+	for _, fn := range cp.module {
+		ev := newEvaluator(&cp, &frame{fn: fn})
+		for _, b := range fn.Blocks {
+			for _, ins := range b.Instrs {
+				cp.indexStore(ev, ins)
+			}
+		}
+	}
+	assert.Equal(t, fieldFuncNames(g.fieldFuncs), fieldFuncNames(cp.fieldFuncs))
+	assert.Equal(t, g.fieldUnknown, cp.fieldUnknown)
+	assert.Contains(t, fieldFuncNames(cp.fieldFuncs)[fieldKey(g.mains["tool"].Type("runner").Type(), 0)], modulePath+"/g/tool.command", "関数を入れる field")
+	assert.True(t, cp.fieldUnknown[fieldKey(g.mains["tool"].Type("relay").Type(), 0)], "field から field への写しは不明")
+}
+
 func Test_frame_key(t *testing.T) {
 	g := fixtureProgram(t)
 	fn := g.mains["tool"].Func("command")
@@ -392,6 +444,12 @@ func Test_newEvaluator(t *testing.T) {
 // evalIn は、fixture の関数 fn の中で、pred に当たる最初の値を、params を束ねて評価します。
 func evalIn(t *testing.T, fn string, params map[int]absVal, pred func(ssa.Value) bool) absVal {
 	t.Helper()
+	return evalWith(t, fn, params, pred, (*evaluator).eval)
+}
+
+// evalWith は、evalIn と同じ値を見つけ、その評価を eval に任せます。
+func evalWith(t *testing.T, fn string, params map[int]absVal, pred func(ssa.Value) bool, eval func(*evaluator, ssa.Value) absVal) absVal {
+	t.Helper()
 	analyzeMu.Lock()
 	defer analyzeMu.Unlock()
 	g := fixtureProgram(t)
@@ -408,7 +466,7 @@ func evalIn(t *testing.T, fn string, params map[int]absVal, pred func(ssa.Value)
 	for _, b := range f.Blocks {
 		for _, ins := range b.Instrs {
 			if v, ok := ins.(ssa.Value); ok && pred(v) {
-				return e.eval(v)
+				return eval(e, v)
 			}
 		}
 	}
@@ -432,6 +490,88 @@ func Test_evaluator_eval1(t *testing.T) {
 	require.Len(t, got.funcs, 1, "closure は関数値")
 	require.Len(t, got.funcs[0].free, 1)
 	assert.Contains(t, got.funcs[0].free[0].consts, `"aws"`, "自由変数に束ねた値")
+}
+
+// strConst と intConst は、評価の単体のテストに渡す SSA の定数です。
+func strConst(s string) *ssa.Const {
+	return ssa.NewConst(constant.MakeString(s), types.Typ[types.String])
+}
+
+func intConst(n int64) *ssa.Const { return ssa.NewConst(constant.MakeInt64(n), types.Typ[types.Int]) }
+
+// argvEvaluator は、引数 p に os.Args の列 elems（open なら後ろに不明な引数が続く）を束ねた evaluator を返します。
+func argvEvaluator(elems []string, open bool) (*evaluator, *ssa.Parameter) {
+	p := &ssa.Parameter{}
+	fr := &frame{params: map[*ssa.Parameter]absVal{p: {argv: &argvVal{elems: elems, open: open}}}}
+	return newEvaluator(&goProgram{}, fr), p
+}
+
+func Test_evaluator_evalMakeClosure(t *testing.T) {
+	got := evalWith(t, "runAWS", map[int]absVal{0: constVal(constant.MakeString("aws"))}, func(v ssa.Value) bool { _, ok := v.(*ssa.MakeClosure); return ok },
+		func(e *evaluator, v ssa.Value) absVal { return e.evalMakeClosure(v.(*ssa.MakeClosure)) })
+	require.Len(t, got.funcs, 1, "closure は関数値")
+	require.Len(t, got.funcs[0].free, 1)
+	assert.Contains(t, got.funcs[0].free[0].consts, `"aws"`, "自由変数に束ねた値")
+
+	e := newEvaluator(&goProgram{}, &frame{})
+	assert.True(t, e.evalMakeClosure(&ssa.MakeClosure{Fn: strConst("x")}).unknown, "関数でない値は解けない")
+}
+
+func Test_evaluator_evalConvert(t *testing.T) {
+	t.Parallel()
+	e := newEvaluator(&goProgram{}, &frame{})
+	got := e.evalConvert(&ssa.Convert{X: strConst("a")})
+	assert.Equal(t, constVal(constant.MakeString("a")).key(), got.key(), "文字列の定数はそのまま")
+	assert.True(t, e.evalConvert(&ssa.Convert{X: intConst(1)}).unknown, "文字列でない定数")
+	assert.True(t, e.evalConvert(&ssa.Convert{X: &ssa.Parameter{}}).unknown, "決まらない値")
+}
+
+func Test_evaluator_evalSlice(t *testing.T) {
+	t.Parallel()
+	e, p := argvEvaluator([]string{"tool", "fmt"}, true)
+
+	got := e.evalSlice(&ssa.Slice{X: p, Low: intConst(1)})
+	require.NotNil(t, got.argv)
+	assert.Equal(t, []string{"fmt"}, got.argv.elems)
+	assert.True(t, got.argv.open, "後ろの不明な引数を引き継ぐ")
+
+	all := e.evalSlice(&ssa.Slice{X: p})
+	require.NotNil(t, all.argv)
+	assert.Equal(t, []string{"tool", "fmt"}, all.argv.elems, "下限の無い形は全部")
+
+	for name, s := range map[string]*ssa.Slice{
+		"上限を持つ":       {X: p, High: intConst(1)},
+		"下限が決まらない":    {X: p, Low: &ssa.Parameter{}},
+		"下限が列の長さを超える": {X: p, Low: intConst(3)},
+		"列でない値":       {X: strConst("x")},
+	} {
+		assert.True(t, e.evalSlice(s).unknown, name)
+	}
+}
+
+func Test_evaluator_evalAlloc(t *testing.T) {
+	got := evalWith(t, "runAWS", map[int]absVal{0: constVal(constant.MakeString("aws"))}, func(v ssa.Value) bool { _, ok := v.(*ssa.Alloc); return ok },
+		func(e *evaluator, v ssa.Value) absVal { return e.evalAlloc(v.(*ssa.Alloc)) })
+	assert.Contains(t, got.consts, `"aws"`, "置き場に入れた値")
+
+	e := newEvaluator(&goProgram{}, &frame{})
+	assert.True(t, e.evalAlloc(&ssa.Alloc{}).unknown, "何も入れない置き場は解けない")
+}
+
+func Test_evaluator_evalArgvIndex(t *testing.T) {
+	t.Parallel()
+	e, p := argvEvaluator([]string{"tool", ""}, true)
+	got := e.evalArgvIndex(&ssa.IndexAddr{X: p, Index: intConst(0)})
+	assert.Equal(t, constVal(constant.MakeString("tool")).key(), got.key())
+	for name, x := range map[string]*ssa.IndexAddr{
+		"字面で決まらない要素": {X: p, Index: intConst(1)},
+		"範囲の外の位置":    {X: p, Index: intConst(2)},
+		"負の位置":       {X: p, Index: intConst(-1)},
+		"決まらない位置":    {X: p, Index: &ssa.Parameter{}},
+		"列でない値":      {X: strConst("x"), Index: intConst(0)},
+	} {
+		assert.True(t, e.evalArgvIndex(x).unknown, name)
+	}
 }
 
 func Test_evaluator_evalUnOp(t *testing.T) {
@@ -461,6 +601,28 @@ func Test_evaluator_evalBinOp(t *testing.T) {
 		return ok && strings.Contains(b.String(), `"fmt"`)
 	})
 	assert.True(t, unknown.unknown, "段が不明なら比較も不明")
+}
+
+func Test_binOpConst(t *testing.T) {
+	t.Parallel()
+	a, b, one := constant.MakeString("a"), constant.MakeString("b"), constant.MakeInt64(1)
+
+	c, ok := binOpConst(token.EQL, a, b)
+	require.True(t, ok)
+	assert.False(t, constant.BoolVal(c))
+	c, ok = binOpConst(token.LSS, a, b)
+	require.True(t, ok)
+	assert.True(t, constant.BoolVal(c))
+	c, ok = binOpConst(token.ADD, a, b)
+	require.True(t, ok)
+	assert.Equal(t, "ab", constant.StringVal(c), "文字列の連結")
+
+	_, ok = binOpConst(token.EQL, a, one)
+	assert.False(t, ok, "種類の違う比較")
+	_, ok = binOpConst(token.ADD, one, one)
+	assert.False(t, ok, "文字列でない +")
+	_, ok = binOpConst(token.SUB, one, one)
+	assert.False(t, ok, "ほかの演算")
 }
 
 func Test_evaluator_evalCall(t *testing.T) {
@@ -517,6 +679,21 @@ func Test_reachableBlocks(t *testing.T) {
 	assert.Empty(t, reachableBlocks(newEvaluator(g, &frame{fn: &ssa.Function{}})))
 }
 
+func Test_successors(t *testing.T) {
+	t.Parallel()
+	e := newEvaluator(&goProgram{}, &frame{})
+	then, els := &ssa.BasicBlock{Index: 1}, &ssa.BasicBlock{Index: 2}
+	branch := func(cond ssa.Value) *ssa.BasicBlock {
+		return &ssa.BasicBlock{Instrs: []ssa.Instruction{&ssa.If{Cond: cond}}, Succs: []*ssa.BasicBlock{then, els}}
+	}
+	assert.Equal(t, []*ssa.BasicBlock{then}, successors(e, branch(ssa.NewConst(constant.MakeBool(true), types.Typ[types.Bool]))), "真に決まれば then だけ")
+	assert.Equal(t, []*ssa.BasicBlock{els}, successors(e, branch(ssa.NewConst(constant.MakeBool(false), types.Typ[types.Bool]))), "偽に決まれば else だけ")
+	assert.Equal(t, []*ssa.BasicBlock{then, els}, successors(e, branch(&ssa.Parameter{})), "決まらなければ両方")
+	jump := &ssa.BasicBlock{Instrs: []ssa.Instruction{&ssa.Jump{}}, Succs: []*ssa.BasicBlock{then}}
+	assert.Equal(t, []*ssa.BasicBlock{then}, successors(e, jump), "if でなければ全部の後続")
+	assert.Empty(t, successors(e, &ssa.BasicBlock{Succs: []*ssa.BasicBlock{then}}), "命令の無いブロック")
+}
+
 func Test_sigKey(t *testing.T) {
 	g := fixtureProgram(t)
 	cmd := g.mains["tool"].Func("command")
@@ -546,43 +723,9 @@ func Test_goProgram_inClosure(t *testing.T) {
 	}
 }
 
-func Test_isFieldLoad(t *testing.T) {
-	analyzeMu.Lock()
-	defer analyzeMu.Unlock()
-	g := fixtureProgram(t)
-	var loads, others int
-	var blocks []*ssa.BasicBlock
-	for _, fn := range g.module {
-		if fn.Pkg == g.mains["tool"] {
-			blocks = append(blocks, fn.Blocks...)
-		}
-	}
-	for _, b := range blocks {
-		for _, ins := range b.Instrs {
-			st, ok := ins.(*ssa.Store)
-			if !ok {
-				continue
-			}
-			if _, isField := st.Addr.(*ssa.FieldAddr); !isField {
-				continue
-			}
-			if isFieldLoad(st.Val) {
-				loads++
-			} else {
-				others++
-			}
-		}
-	}
-	assert.Positive(t, loads, "rel.g = reg.f は field の写し")
-	assert.False(t, isFieldLoad(g.mains["tool"].Func("noop")), "関数そのものは field の読み出しではない")
-	_ = others
-}
-
-func Test_dependsOnField(t *testing.T) {
-	analyzeMu.Lock()
-	defer analyzeMu.Unlock()
-	g := fixtureProgram(t)
-	var found bool
+// toolStores は、fixture の道具の package の関数の Store 命令をすべて返します。
+func toolStores(g *goProgram) []*ssa.Store {
+	var out []*ssa.Store
 	for _, fn := range g.module {
 		if fn.Pkg != g.mains["tool"] {
 			continue
@@ -590,13 +733,36 @@ func Test_dependsOnField(t *testing.T) {
 		for _, b := range fn.Blocks {
 			for _, ins := range b.Instrs {
 				if st, ok := ins.(*ssa.Store); ok {
-					if _, isCT := st.Val.(*ssa.ChangeType); isCT && dependsOnField(st.Val, map[ssa.Value]bool{}) {
-						found = true
-					}
+					out = append(out, st)
 				}
 			}
 		}
 	}
+	return out
+}
+
+func Test_isFieldLoad(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	g := fixtureProgram(t)
+	loads := 0
+	for _, st := range toolStores(g) {
+		if _, isField := st.Addr.(*ssa.FieldAddr); isField && isFieldLoad(st.Val) {
+			loads++
+		}
+	}
+	assert.Positive(t, loads, "rel.g = reg.f は field の写し")
+	assert.False(t, isFieldLoad(g.mains["tool"].Func("noop")), "関数そのものは field の読み出しではない")
+}
+
+func Test_dependsOnField(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	g := fixtureProgram(t)
+	found := slices.ContainsFunc(toolStores(g), func(st *ssa.Store) bool {
+		_, isCT := st.Val.(*ssa.ChangeType)
+		return isCT && dependsOnField(st.Val, map[ssa.Value]bool{})
+	})
 	assert.True(t, found, "tc.h = Hook(reg.f) は、変換を経て field に依る")
 	assert.False(t, dependsOnField(g.mains["tool"].Func("noop"), map[ssa.Value]bool{}))
 }

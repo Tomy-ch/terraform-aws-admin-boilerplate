@@ -32,6 +32,9 @@ const (
 	scriptsDir          = "scripts"
 )
 
+// pathErrFormat は、読めなかったファイルかディレクトリのパスと、その理由を並べる誤りの形です。
+const pathErrFormat = "%s: %v"
+
 var errNoTarget = xerrors.New("make を走らせる job が1つもありません")
 
 func main() {
@@ -102,22 +105,11 @@ func run(ctx context.Context, e env, out io.Writer) error {
 		return err
 	}
 	a := newAnalyzer(exp)
-	tools := map[string]bool{}
-	for _, m := range makes {
-		n, err := a.needsOf(ctx, m.Inv)
-		if err != nil {
-			return xerrors.Wrapf(err, "%s:%d", m.Point.Job.File, m.Line)
-		}
-		for _, t := range n.Tools {
-			tools[t.Tool] = true
-		}
+	tools, err := goTools(ctx, a, makes, d)
+	if err != nil {
+		return err
 	}
-	for _, x := range d.Dynamic {
-		if t, ok := strings.CutPrefix(x.Runs, runsTool); ok && t != "" {
-			tools[t] = true
-		}
-	}
-	g, err := loadGoProgram(filepath.Join(e.repo, scriptsDir), sortedKeys(tools))
+	g, err := loadGoProgram(filepath.Join(e.repo, scriptsDir), tools)
 	if err != nil {
 		return err
 	}
@@ -155,6 +147,26 @@ func run(ctx context.Context, e env, out io.Writer) error {
 	return nil
 }
 
+// goTools は、make の起動 makes が起動する Go の道具と、宣言の dynamic の tool:<道具> の名前を、並べて返します。
+func goTools(ctx context.Context, a *analyzer, makes []stepMake, d *decl) ([]string, error) {
+	tools := map[string]bool{}
+	for _, m := range makes {
+		n, err := a.needsOf(ctx, m.Inv)
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s:%d", m.Point.Job.File, m.Line)
+		}
+		for _, t := range n.Tools {
+			tools[t.Tool] = true
+		}
+	}
+	for _, x := range d.Dynamic {
+		if t, ok := strings.CutPrefix(x.Runs, runsTool); ok && t != "" {
+			tools[t] = true
+		}
+	}
+	return sortedKeys(tools), nil
+}
+
 // collectMakes は、全部の job の run: の make の起動と、make を走らせる job の数を返します。
 func collectMakes(files []wfFile) ([]stepMake, int, error) {
 	var makes []stepMake
@@ -187,12 +199,12 @@ func collectMakes(files []wfFile) ([]stepMake, int, error) {
 func readWorkflows(dir, rel string) ([]wfFile, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, dir, err)
 	}
 	defer func() { _ = root.Close() }()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, dir, err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -204,7 +216,7 @@ func readWorkflows(dir, rel string) ([]wfFile, error) {
 	for _, p := range workflow.SelectFiles(names, rel) {
 		raw, err := root.ReadFile(filepath.Base(p))
 		if err != nil {
-			return nil, xerrors.Wrapf(errRead, "%s: %v", p, err)
+			return nil, xerrors.Wrapf(errRead, pathErrFormat, p, err)
 		}
 		f, err := readWorkflow(p, raw)
 		if err != nil {

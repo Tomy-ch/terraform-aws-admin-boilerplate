@@ -251,3 +251,25 @@ func Test_sortedKeys(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, sortedKeys(map[string]int{"b": 1, "a": 2}))
 	assert.Empty(t, sortedKeys(map[string]bool{}))
 }
+
+func Test_goTools(t *testing.T) {
+	t.Parallel()
+	inv := func(goal string) []stepMake {
+		return []stepMake{{Point: runPoint{Job: &wfJob{File: "w.yaml", ID: "j"}}, Line: 4, Inv: makeInvocation{Args: []string{goal}}}}
+	}
+
+	t.Run("make の起動の Go の道具と dynamic の tool: の名前を並べて返す", func(t *testing.T) {
+		t.Parallel()
+		d := &decl{Dynamic: []dynamicDecl{{Runs: "tool:b"}, {Runs: "tool:"}, {Runs: "make"}, {Runs: "name:a"}}}
+		got, err := goTools(context.Background(), fixtureAnalyzer(t), inv("iac-scan"), d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"b", "check-set"}, got)
+	})
+
+	t.Run("展開の誤りは make の起動の位置つきで返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := goTools(context.Background(), fixtureAnalyzer(t), inv("query"), &decl{})
+		require.ErrorIs(t, err, errCollect)
+		assert.Contains(t, err.Error(), "w.yaml:4")
+	})
+}
