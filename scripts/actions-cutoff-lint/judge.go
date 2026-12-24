@@ -40,8 +40,14 @@ var (
 	stepSelection = regexp.MustCompile(`\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
 )
 
+// guard は、runner の封じ込めが成ったことの条件。
+const guard = "(steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success')"
+
 // judgeIf は、判定の step の if: の形。runner の封じ込めが成ったときは、前の step の落ちと取り消しでも走る。
-const judgeIf = "(steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()"
+const judgeIf = guard + " && always()"
+
+// partPrefix は、部分の step の if: の、封じ込めの条件の後・選びの式の前の形。前の部分が落ちても、準備が成っていれば走る。
+const partPrefix = "!cancelled() && " + setupSuccess + " && "
 
 // setupSuccess は、部分の step の if: が持つ、準備の成否の条件。暗黙の success() では、前の部分の落ちが後ろの部分を隠す。
 const setupSuccess = "steps." + setupID + ".outcome == 'success'"
@@ -80,7 +86,7 @@ type resultRow struct {
 //
 //   - setup の step と判定の step の間の、id を持つ step の集合が、resultsEnv の行が結果を読む step の集合と一致する
 //   - 結果の欄が、決まった3つの形のどれかである。選びの欄を持つ行と持たない行を混ぜない
-//   - if: に選びの式を持つ step（部分の step）は、前の step が落ちても走る `!cancelled()` と準備の成否の条件を持つ。
+//   - if: に選びの式を持つ step（部分の step）の if: は、封じ込めの条件・`!cancelled()`・準備の成否・選びの式だけの決まった形。
 //     部分を持たない job の step は、前の step の結果に依る step（要約・報告）を持ちうるので見ない。走らなかった step は
 //     判定が skipped として落とすので、緑にはならない
 //   - 選びの欄は、その step の if: の選びの式と同じ式であり、if: に選びの式を持つ step の行は選びの欄を持つ
@@ -153,9 +159,14 @@ func jobJudgeMessages(steps []judgeStepNode, j int) []string {
 		}
 	}
 	for _, id := range order {
-		c := judged[id].cond
-		if stepSelection.MatchString(c) && (!strings.Contains(c, "!cancelled()") || !strings.Contains(c, setupSuccess)) {
-			out = append(out, fmt.Sprintf("部分の step `%s` の if: が `!cancelled()` と `%s` を持たず、前の部分が落ちると走りません", id, setupSuccess))
+		c := strings.TrimSpace(judged[id].cond)
+		sel := stepSelection.FindString(c)
+		if sel == "" {
+			continue
+		}
+		body := strings.TrimPrefix(c, guard+" && ")
+		if body != partPrefix+sel {
+			out = append(out, fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、入力が空でも走らないことがあります", id, guard, partPrefix, guard))
 		}
 	}
 	for k, st := range steps {

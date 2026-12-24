@@ -107,11 +107,19 @@ func Test_judgeFindings(t *testing.T) {
 		},
 		"部分の step が !cancelled() を持たなければ落とす": {
 			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \"steps.setup.outcome == 'success' && "+sel("two")),
-			want: "前の部分が落ちると走りません",
+			want: "入力が空でも走らないことがあります",
 		},
 		"部分の step が準備の成否の条件を持たなければ落とす": {
 			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \"!cancelled() && "+sel("two")),
-			want: "前の部分が落ちると走りません",
+			want: "入力が空でも走らないことがあります",
+		},
+		"部分の step の if: に入力が空なら偽の条件を前に足せば落とす": {
+			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \"inputs.selected != '' && !cancelled() && steps.setup.outcome == 'success' && "+sel("two")),
+			want: "入力が空でも走らないことがあります",
+		},
+		"部分の step の if: に封じ込めの条件を置いても通す（所見は別の行だけ）": {
+			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \""+guard+" && !cancelled() && steps.setup.outcome == 'success' && "+sel("two")+" && x"),
+			want: "末尾に && で置いてください",
 		},
 		"選びの式が if: の末尾に無ければ落とす": {
 			edit: edit("&& "+sel("two")+"\"", "&& "+sel("two")+" && true\""),
