@@ -6,120 +6,120 @@ description: >-
 
 # Canonicalize Doc
 
-英語の正本と日本語の訳の対を作る・合わせる。起動時に
-[ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定6-9 を読む。
-このスキルは対を揃える手順と、機械検査が扱わない意味の読み合わせを持つ。
+Create or align pairs of an English canonical and a Japanese translation. At startup, read
+[ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) decisions 6-9.
+This skill owns the procedure for aligning pairs, and the reading for meaning that the mechanical checks do not cover.
 
-## 対の形
+## Shape of a pair
 
-`make doc-pair-lint` の検査範囲は [scripts/README.md](../../../scripts/README.md) の doc-pair-lint 行を参照する。
+For the scope of `make doc-pair-lint`, see the doc-pair-lint row in [scripts/README.md](../../../scripts/README.md).
 
-- 訳は正本と同じディレクトリに `<name>.ja.md` として置く。正本から訳へのリンクは置かない。
-- 訳の最初の空でない行に、正本の実際のファイル名を入れた引用の注記を置く。
+- Place the translation in the same directory as the canonical, as `<name>.ja.md`. Put no link from the canonical to the translation.
+- On the first non-empty line of the translation, put a quoted note that contains the canonical's actual file name.
 
   ```markdown
-  > このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+  > このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
   ```
 
-  スキル・エージェントの定義の訳では、注記の末尾に「スキル（役）としては読み込まれません。」を足す。
-- **訳に frontmatter を置かない。** Claude Code が `.claude/agents/` の frontmatter 付きの `.ja.md` を役として
-  読み込むことが確認されている。スキル・役の `name` と英語の `description` は正本の frontmatter に置く。
-- 見出しレベルの並び、コードブロックの言語指定と中身のバイト、リンク先の並び、生成区間の境界と中身、
-  `sample:` など検査対象の印を 1:1 で保つ。コードブロック内のコメントもそのまま写す。
-- 免除と未訳の猶予は `.agents/doc-pair/doc-pair.toml` を参照する。免除された文書は対象外とする。
+  In a translation of a skill or agent definition, append "スキル（役）としては読み込まれません。" to the end of the note.
+- **Put no frontmatter in a translation.** It has been confirmed that Claude Code loads a `.ja.md` with frontmatter in `.claude/agents/` as a role.
+  Put the `name` and the English `description` of a skill or role in the canonical's frontmatter.
+- Keep 1:1 the sequence of heading levels, the language tag and content bytes of code blocks, the sequence of link targets, the boundaries and contents of generated regions,
+  and the checked markers such as `sample:`. Copy the comments inside code blocks as they are, too.
+- See `.agents/doc-pair/doc-pair.toml` for exemptions and the grace for untranslated documents. Exempt documents are out of scope.
 
 ## When to Use
 
-- 文書を加えたときや正本を直したとき、同じ変更で訳を作る・合わせる。
-- 日本語の1本で運用してきた文書を対に移行する。
-- 検査やレビューで対の構造や意味のずれが見つかったとき、差分を合わせる。
+- When you add a document or edit the canonical, create or align the translation in the same change.
+- Migrate a document that has been run as one Japanese file to a pair.
+- When a check or review finds a drift in a pair's structure or meaning, align the difference.
 
 ## Do NOT
 
-- 文書の内容を決めない。何をどこへ書くかは ADR-0701 決定2 の所有表を参照する。README の一覧は `$sync-readme` が扱う。
-- ADR の決定の番号・数・意味を変えない。決定の変更には ADR-0001 決定2 の人の判断が要る。
-- 生成区間の中身を修正しない。生成器の出力を対で揃える（ADR-0701 決定4）。
+- Do not decide the content of a document. For what is written where, see the ownership table of ADR-0701 decision 2. `$sync-readme` handles README listings.
+- Do not change the numbers, count or meaning of ADR decisions. Changing a decision requires the human judgment of ADR-0001 decision 2.
+- Do not fix the contents of generated regions. Align the generator's output across the pair (ADR-0701 decision 4).
 
 ## First Step: Confirm Input
 
-起動時に次の2点をユーザーに確認する。引数や直前のメッセージに候補があれば添える。
+At startup, confirm the following two points with the user. If the arguments or the preceding message hold candidates, attach them.
 
-1. **対象**。ファイルのパスを確認する。ディレクトリを指定されたら、対象のパスを列挙して示す。
-2. **向き**。
-   - `migrate`。日本語の1本を訳へ移し、英語の正本を書く。
-   - `sync`。英語の正本に合わせて日本語の訳を作る・更新する。
-   - `sync-from-translation`。訳だけに入った変更を正本へ反映し、その正本に訳を合わせる。
+1. **Target**. Confirm the file path. If a directory is given, list and show the target paths.
+2. **Direction**.
+   - `migrate`. Move the one Japanese file to the translation, and write the English canonical.
+   - `sync`. Create or update the Japanese translation to match the English canonical.
+   - `sync-from-translation`. Carry a change made only in the translation into the canonical, and align the translation to that canonical.
 
-対象と向きが確定してから対象文書を読み書きする。
+Read or write the target documents only after the target and direction are settled.
 
-## 変更してよい範囲
+## What you may change
 
-編集は次の範囲に限る。
+Limit edits to the following.
 
-- 確認した対の2ファイル。`migrate` で移す訳を含む。
-- `.agents/doc-pair/doc-pair.toml` のうち、確認した範囲の移行を終えた区分の猶予の行。
-- `AGENTS.md` と Accepted ADR の翻訳は 2026-12-24 の所有者承認の範囲に限る。意味を変える編集は別途承認を要する。
+- The two files of the confirmed pair, including the translation that `migrate` moves.
+- In `.agents/doc-pair/doc-pair.toml`, the grace row of an area whose migration within the confirmed scope is finished.
+- Translating `AGENTS.md` and Accepted ADRs is limited to the scope of the owner's approval of 2026-12-24. An edit that changes meaning requires separate approval.
 
 ## Execution Steps
 
-### 1. 読む
+### 1. Read
 
-現存する対象を全文読む。`migrate` なら日本語の1本、`sync` と `sync-from-translation` なら正本と既存の訳を読む。
-`*.ja.md` を読めるのは、この実行中に確認した対を扱うときだけである。ディレクトリを指定された場合も対ごとに扱う。
+Read the whole of each existing target. For `migrate`, read the one Japanese file; for `sync` and `sync-from-translation`, read the canonical and the existing translation.
+You may read `*.ja.md` only while handling a pair confirmed in this run. When a directory is given, handle it pair by pair as well.
 
-### 2. migrate なら先に移す
+### 2. For migrate, move first
 
 ```sh
 git mv path/to/X.md path/to/X.ja.md
 ```
 
-日本語の履歴が訳の側へつながるよう、先に `git mv` する。続いて訳の先頭に注記を置き、frontmatter があれば外す。
-スキル・役の frontmatter は次の段で正本へ移す。
+Run `git mv` first, so that the Japanese history continues on the translation side. Next, put the note at the top of the translation, and remove the frontmatter if there is any.
+The frontmatter of a skill or role moves to the canonical in the next step.
 
-コミットの前に `git add X.ja.md` で注記と frontmatter の変更も登録する。**通常は移動と注記の整備だけを先に1つのコミットにする。**
-同じコミットで元のパスに英語の正本を作ると、Git の通常の差分では元のパスが変更、訳のパスが新規追加になり、
-訳の履歴を改名として辿れなくなる。
+Before committing, also register the note and frontmatter changes with `git add X.ja.md`. **Normally, first make one commit of only the move and the note.**
+If the English canonical is created at the original path in the same commit, Git's normal diff records the original path as changed and the translation path as newly added,
+and the translation's history can no longer be followed as a rename.
 
-スキル（`SKILL.md`）と Markdown の役の定義は、移動と英語の正本を同じコミットにまとめる。
-正本を欠く状態は pre-commit で動く `make skill-lint` が落とす。この場合、訳の履歴は改名として辿れない。
+For skills (`SKILL.md`) and Markdown role definitions, put the move and the English canonical in the same commit.
+`make skill-lint`, which runs in pre-commit, fails a state that lacks the canonical. In this case, the translation's history cannot be followed as a rename.
 
-### 3. 書く
+### 3. Write
 
-- `migrate`。移した日本語をもとに英語の正本を書く。スキル・役の `name` と英語の `description` は正本に置く。
-- `sync`。正本の差分を訳へ反映し、既存の訳の他の箇所は保つ。訳が無ければ正本の全体から作る。
-- `sync-from-translation`。訳の差分が含む内容を英語の正本に写してから、正本に沿って訳を整える。
-- 対の形に加え、リストの入れ子と表の列を保つ。識別子、ファイルパス、コマンド、コード、ADR-0701 決定8 の用語を保つ。
-- ADR の決定番号と参照（ADR-NNNN、`<scope>/ADR-NNNN`）は両側で同じ番号を同じ場所に置く。
-- 英語は短い平叙文で書き、意味を過不足なく移す。
+- `migrate`. Write the English canonical from the moved Japanese. Put the `name` and the English `description` of a skill or role in the canonical.
+- `sync`. Carry the canonical's diff into the translation, and keep the other parts of the existing translation. If there is no translation, create it from the whole canonical.
+- `sync-from-translation`. Copy what the translation's diff contains into the English canonical first, then align the translation to the canonical.
+- In addition to the shape of a pair, keep list nesting and table columns. Keep identifiers, file paths, commands, code, and the terms of ADR-0701 decision 8.
+- Put ADR decision numbers and references (ADR-NNNN, `<scope>/ADR-NNNN`) at the same places with the same numbers on both sides.
+- Write English in short declarative sentences, and carry the meaning across without excess or omission.
 
-### 4. 確かめる
+### 4. Verify
 
-文書の対の検査は Git が追跡するパスを対象にする。検査の前に、正本と訳の両方を `git add` する。
-訳だけが追跡されていると、正本のファイルが作業ツリーにあっても「正本がありません」と判定される。
-正本だけが追跡されていると、作業ツリーにある未登録の訳は検査されない。
-正本が免除にも未訳の猶予にも当たらなければ、「訳がありません」と判定される。
-新しい対の構造は両方を登録して初めて検査される。
+The document-pair check targets the paths Git tracks. Before the check, `git add` both the canonical and the translation.
+If only the translation is tracked, it is judged as having no canonical, even if the canonical file exists in the working tree.
+If only the canonical is tracked, an unregistered translation in the working tree is not checked.
+If the canonical matches neither an exemption nor the grace for untranslated documents, it is judged as missing a translation.
+The structure of a new pair is checked only once both are registered.
 
 ```sh
 make ai-doc-pair-lint
 make ai-md-lint
 ```
 
-ADR を触ったなら `make ai-adr-lint`、スキル・役を触ったなら `make ai-skill-lint` も実行する。
-各検査の終了コードを確かめる。意味は正本と訳を節ごとに読み合わせ、ずれを直す。判断が必要なずれは報告する。
+If you touched an ADR, also run `make ai-adr-lint`; if you touched a skill or role, also run `make ai-skill-lint`.
+Confirm each check's exit code. For meaning, read the canonical and the translation side by side, section by section, and fix drift. Report drift that needs a judgment.
 
-### 5. 報告する
+### 5. Report
 
-対にした・合わせたファイル、外した猶予の行、検査コマンドと終了コード、読み合わせで直した箇所と残った箇所を報告する。
+Report the files paired or aligned, the grace rows removed, the check commands and exit codes, and the places the side-by-side reading fixed and the places that remain.
 
 ## Checklist
 
-- [ ] ユーザーに対象と向きを確認した。
-- [ ] `migrate` では `git mv` で日本語を訳の側へ移し、注記などの変更を `git add X.ja.md` で登録した。
-  通常は移動と注記の整備を先にコミットし、スキルと Markdown の役の定義は英語の正本も同じコミットにまとめた。
-- [ ] 検査の前に、正本と訳の両方を `git add` した。
-- [ ] 訳の先頭に正本を名指す注記があり、frontmatter が無い。
-- [ ] 見出し・コードブロック・リンク先・生成区間・印が 1:1 で、`make ai-doc-pair-lint` と `make ai-md-lint` が exit 0。
-- [ ] ADR の決定の番号・数・意味を保ち、該当する場合は `make ai-adr-lint` が exit 0。
-- [ ] スキル・役を触った場合は `make ai-skill-lint` が exit 0。
-- [ ] 読んだ訳は確認した対のものに限り、書いたファイルは許可範囲内に収まる。
+- [ ] Confirmed the target and direction with the user.
+- [ ] In `migrate`, moved the Japanese to the translation side with `git mv`, and registered the note and other changes with `git add X.ja.md`.
+  Normally committed the move and the note first; for skills and Markdown role definitions, put the English canonical in the same commit.
+- [ ] Ran `git add` on both the canonical and the translation before the checks.
+- [ ] The translation has a note naming the canonical at its top, and has no frontmatter.
+- [ ] Headings, code blocks, link targets, generated regions and markers are 1:1, and `make ai-doc-pair-lint` and `make ai-md-lint` exit 0.
+- [ ] Kept the numbers, count and meaning of ADR decisions, and, where applicable, `make ai-adr-lint` exits 0.
+- [ ] If a skill or role was touched, `make ai-skill-lint` exits 0.
+- [ ] Read only translations of the confirmed pairs, and wrote only files within the permitted scope.

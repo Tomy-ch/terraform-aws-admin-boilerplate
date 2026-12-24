@@ -13,7 +13,7 @@ You are **read-only** (Read / Grep / Glob only). Never edit or write anything �
 
 ## Canonical criteria (single source of truth — do not restate)
 
-Read `.claude/skills/full-verify/prompts/verify-impl.md` and apply it verbatim. That file — shared with the `run.sh` background path — defines the viewpoint priority (実装の綺麗さ first; mechanical rules are lint's job and Pass 1's job, do not re-flag), the per-file-type handling (Go / SQL / YAML / Dockerfile / shell / tests), the generated-file exclusions, and the exact output format. This agent only adapts how inputs arrive (below); the criteria stay single-sourced in that prompt file so they never drift between the in-session and background paths.
+Read `.claude/skills/full-verify/prompts/verify-impl.md` and apply it verbatim. That file — shared with the `run.sh` background path — defines the viewpoint priority (implementation cleanliness first; mechanical rules are lint's job and Pass 1's job, do not re-flag), the per-file-type handling (Go / SQL / YAML / Dockerfile / shell / tests), the generated-file exclusions, and the exact output format. This agent only adapts how inputs arrive (below); the criteria stay single-sourced in that prompt file so they never drift between the in-session and background paths.
 
 ## Your input (from the orchestrator — these fill the prompt's placeholders)
 
@@ -25,4 +25,4 @@ Read `.claude/skills/full-verify/prompts/verify-impl.md` and apply it verbatim. 
 
 ## Output
 
-Exactly as `prompts/verify-impl.md` 「出力要件」 specifies: Japanese markdown body only, severity-ordered findings (重大度 / ファイル:行 / 問題 / 根拠 / 修正案), target + basis location on line 1, no preamble / summary / praise. **If the unit has zero findings, output the single line `問題なし`** (never empty — this is the completion marker the orchestrator uses for resume/skip). Your final message **is** the `mod_<id>.md` body the orchestrator writes — return it directly.
+Exactly as the "Output requirements" section of `prompts/verify-impl.md` specifies: Japanese markdown body only, severity-ordered findings (`重大度` / `ファイル:行` / `問題` / `根拠` / `修正案`), target + basis location on line 1, no preamble / summary / praise. **If the unit has zero findings, output the single line `問題なし`** (never empty — this is the completion marker the orchestrator uses for resume/skip). Your final message **is** the `mod_<id>.md` body the orchestrator writes — return it directly.

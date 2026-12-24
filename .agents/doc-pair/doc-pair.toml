@@ -54,11 +54,71 @@ reason = "移行中の未訳（区分 C: ほかのユースケースの ADR。v1
 
 [[pending]]
 paths = [
-  ".claude/**",
-  ".codex/**",
+  ".claude/skills/commit/**",
+  ".claude/skills/impl-issue/**",
+  ".claude/skills/impl-review/**",
+  ".claude/skills/new-issue/**",
+  ".claude/skills/scaffold-test/**",
+  ".claude/skills/settle-comments/**",
+  ".claude/skills/submit-pr/**",
+  ".claude/skills/test-review/**",
+  ".codex/skills/commit/**",
+  ".codex/skills/impl-issue/**",
+  ".codex/skills/impl-review/**",
+  ".codex/skills/new-issue/**",
+  ".codex/skills/scaffold-test/**",
+  ".codex/skills/settle-comments/**",
+  ".codex/skills/submit-pr/**",
+  ".codex/skills/test-review/**",
 ]
 expires = "2027-01-31"
-reason = "移行中の未訳（区分 D: エージェントの設定。v1.0.0 のタグの前に訳す）"
+reason = "移行中の未訳（区分 D の2本目: レビューと PR の流れのスキル。v1.0.0 のタグの前に訳す）"
+
+[[pending]]
+paths = [
+  ".claude/skills/actions-pin/**",
+  ".claude/skills/back-prop/**",
+  ".claude/skills/dep-vuln-upgrade/**",
+  ".claude/skills/full-apply/**",
+  ".claude/skills/full-verify/**",
+  ".claude/skills/go-upgrade/**",
+  ".claude/skills/graphify/**",
+  ".claude/skills/how-to/**",
+  ".claude/skills/images-pin/**",
+  ".claude/skills/interpretation-audit/**",
+  ".claude/skills/question/**",
+  ".claude/skills/release-notes/**",
+  ".claude/skills/repo-ops/**",
+  ".claude/skills/repo-truth/**",
+  ".claude/skills/research/**",
+  ".claude/skills/resolve-merge/**",
+  ".claude/skills/supply-chain-triage/**",
+  ".claude/skills/sync-readme/**",
+  ".claude/skills/tool-map/**",
+  ".claude/skills/tools-upgrade/**",
+  ".codex/skills/actions-pin/**",
+  ".codex/skills/back-prop/**",
+  ".codex/skills/dep-vuln-upgrade/**",
+  ".codex/skills/full-apply/**",
+  ".codex/skills/full-verify/**",
+  ".codex/skills/go-upgrade/**",
+  ".codex/skills/graphify/**",
+  ".codex/skills/how-to/**",
+  ".codex/skills/images-pin/**",
+  ".codex/skills/interpretation-audit/**",
+  ".codex/skills/question/**",
+  ".codex/skills/release-notes/**",
+  ".codex/skills/repo-ops/**",
+  ".codex/skills/repo-truth/**",
+  ".codex/skills/research/**",
+  ".codex/skills/resolve-merge/**",
+  ".codex/skills/supply-chain-triage/**",
+  ".codex/skills/sync-readme/**",
+  ".codex/skills/tool-map/**",
+  ".codex/skills/tools-upgrade/**",
+]
+expires = "2027-01-31"
+reason = "移行中の未訳（区分 D の3本目: ほかのスキル。v1.0.0 のタグの前に訳す）"
 
 [[pending]]
 paths = [
