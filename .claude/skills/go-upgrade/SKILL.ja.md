@@ -1,15 +1,11 @@
----
-name: go-upgrade
-description: >-
-  Upgrade the Go runtime this repository's operations tooling (`scripts/`) is built on. The target version is confirmed with the user, `mise.toml` `[tools] go` is updated, `make versions-apply` propagates it to `scripts/go.mod` and `docker/tools/Dockerfile`, and the base-image digest is re-pinned — which is where the two are coupled, because a just-published `golang:` image has no aged digest to step back to and `pin-images-resolve` fails closed by design. Optionally bundles a Go module dependency refresh, which the cooldown gate then judges. Use it when moving to a new Go release. Do NOT use it to bump other pinned tools (`mise.toml` `[tools]` の他の項目は `make tool-cooldown-outdated` で棚卸しする), to refresh only a digest (`/images-pin`), or to patch one vulnerable dependency.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Go Version Upgrade
 
 `scripts/` の運用機構が使う Go の版を上げる手順。**このリポジトリの Go は運用機構の実装言語であって、
 成果物（Terraform）の言語ではない**（ADR-0702 決定6）。上げても `modules/` には影響しない。
 
-## First Step: 目標の版を確認する
+## 最初の段: 目標の版を確認する
 
 **起動直後に `AskUserQuestion` を呼ぶ。** 引数や直前の発言に版らしき文字列があっても、黙って採用しない。
 
@@ -167,7 +163,7 @@ make ai-pin-images-check
 依存を更新したならその範囲、各ゲートの判定。**commit も push もしない** —— `/commit` と `/submit-pr` が
 その持ち主である。
 
-## Notes
+## 注記
 
 - **`scripts/go.mod` / Dockerfile を手で編集しない。** `make versions-apply` が持ち主である。
   `mise.toml` を直して再実行する。
@@ -176,7 +172,7 @@ make ai-pin-images-check
 - Go の版上げは `modules/` の Terraform には影響しない。実行エンジンの版は `mise.toml` の別項目が持つ。
 - このスキルは push しない。
 
-## Checklist
+## 確認の一覧
 
 - [ ] `<TARGET>` を `AskUserQuestion` で確認した
 - [ ] リリースノートを読んだ

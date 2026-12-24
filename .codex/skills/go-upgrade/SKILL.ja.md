@@ -1,15 +1,11 @@
----
-name: go-upgrade
-description: >-
-  Upgrade the Go runtime used by repository operations tooling (「Go の版を上げる」), optionally refreshing module dependencies. Use images-pin for digest-only changes, tools-upgrade for other tools and dep-vuln-upgrade for a dependency advisory.
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Go Version Upgrade
 
 `scripts/` の運用機構が使う Go の版を上げる手順。**このリポジトリの Go は運用機構の実装言語であって、
 成果物（Terraform）の言語ではない**（ADR-0702 決定6）。上げても `modules/` には影響しない。
 
-## First Step: 目標の版を確認する
+## 最初の段: 目標の版を確認する
 
 **起動直後に現在の版を調べ、利用者の回答を待つ。** 引数や直前の発言に版らしき文字列があっても、黙って採用しない。
 
@@ -169,7 +165,7 @@ make ai-pin-images-check
 依存を更新したならその範囲、各ゲートの判定。**commit も push もしない** —— `$commit` と `$submit-pr` が
 その持ち主である。
 
-## Notes
+## 注記
 
 - **`scripts/go.mod` / Dockerfile を手で編集しない。** `make versions-apply` が持ち主である。
   `mise.toml` を直して再実行する。
@@ -178,7 +174,7 @@ make ai-pin-images-check
 - Go の版上げは `modules/` の Terraform には影響しない。実行エンジンの版は `mise.toml` の別項目が持つ。
 - このスキルは push しない。
 
-## Checklist
+## 確認の一覧
 
 - [ ] `<TARGET>` を 利用者との対話で確認した
 - [ ] リリースノートを読んだ
