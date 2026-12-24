@@ -209,6 +209,22 @@ func (b Branches) DeployForBranch(branch string) (DeployBranch, bool) {
 	return DeployBranch{}, false
 }
 
+// ErrNoEnv は、env を持たないデプロイブランチが宣言にあることを表す。[ErrDeclaration] の一種である。
+var ErrNoEnv = xerrors.Wrap(ErrDeclaration, "env を持たないデプロイブランチがあります")
+
+// RequireEnv は、デプロイブランチがどれも env を持つことを確かめ、持たないものがあれば [ErrNoEnv] を返します
+// （ADR-0603 決定36）。デプロイブランチへの経路の検査（決定31）は、env を持つデプロイブランチの ruleset が required とする
+// check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。[Validate] には含めない —— 読み手のうち、
+// デプロイブランチを作るか保護設定を生成する道具（repo-settings・repo-setup）が、書き込みの前に呼ぶ。
+func (b Branches) RequireEnv() error {
+	for _, d := range b.Deploy {
+		if d.Env == "" {
+			return xerrors.Wrapf(ErrNoEnv, "デプロイブランチ %s が env を持ちません。デプロイブランチはどれも env を持ちます（ADR-0603 決定36）", d.Branch)
+		}
+	}
+	return nil
+}
+
 // FromLine は、line（ブランチ名）が d.From のどれかの線に当たるかを返します。
 func (d DeployBranch) FromLine(line string) bool {
 	for _, prefix := range d.From {
