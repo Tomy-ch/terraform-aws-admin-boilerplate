@@ -118,7 +118,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		var notes []string
 		// remover:begin
 		if hasSelect(judged) {
-			reasons, err := removalTouched(g, o.declRev, o.base, o.head, files)
+			reasons, err := removalTouched(g, hasSelect(d), o.declRev, o.base, o.head, files)
 			if err != nil {
 				return err
 			}
@@ -251,7 +251,7 @@ func writeChanges(output string, should []string, nFiles int, notes []string, ou
 	return nil
 }
 
-// report は判定の表を out と summary へ全件書き、verdict を返す。行を落とさない。notes は表の前に1行ずつ書く。
+// report は判定の表を out と summary へ全件書き、verdict を返す。notes は表の前に1行ずつ書く。
 func report(summary, title string, rows []row, verdict error, out io.Writer, notes ...string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\n", title)

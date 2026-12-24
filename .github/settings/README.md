@@ -197,7 +197,7 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 `checks.json` の `select` が `removal` の検査（サンプルを取り除いた後の木を検査する検査）を、gate が選ぶときの範囲です。
 `make sample-remove-paths-apply` が `scripts/release/sample-remove` の manifest と取り除く道具の import から書き、
 `make sample-remove-check` が字面の一致を確かめます。手で書き換えません。読み手は `scripts/lib/removaltouch` で、
-`scripts/release/ci-gate` が base の commit の宣言を読みます（宣言を足す Pull Request だけ、Pull Request の木の宣言）。
+`scripts/release/ci-gate` が base の commit の宣言を読みます（base の `checks.json` が `select` の検査を持たないときだけ、Pull Request の木の宣言）。
 
 | キー | 意味 |
 | --- | --- |

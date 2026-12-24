@@ -107,9 +107,10 @@ func Test_run_changes_removal(t *testing.T) {
 			})
 		}
 
-		t.Run("範囲の宣言が base に無ければ head から読む", func(t *testing.T) {
+		t.Run("base の宣言が select の検査を持たなければ、範囲の宣言を head から読む", func(t *testing.T) {
 			t.Parallel()
-			dir, base := commitRepo(t, map[string]string{checksdecl.File: selectDecl, branchdecl.File: branchesFixture, "tool/a.go": "x\n"})
+			dir, base := commitRepo(t, map[string]string{checksdecl.File: repoDecl, branchdecl.File: branchesFixture, "tool/a.go": "x\n"})
+			writeFile(t, dir, checksdecl.File, selectDecl)
 			writeFile(t, dir, removaltouch.File, scopeDecl)
 			gitIn(t, dir, "add", "-A")
 			gitIn(t, dir, "commit", "-q", "-m", "head")
@@ -144,6 +145,17 @@ func Test_run_changes_removal(t *testing.T) {
 			require.ErrorIs(t, err, errNoScope)
 		})
 
+		// base の読み取りに失敗して head へ落とすと、Pull Request が範囲の宣言を狭めて select の検査を省ける。
+		t.Run("base の宣言が select の検査を持つのに範囲の宣言が base に無ければ、head に在っても errNoScope", func(t *testing.T) {
+			t.Parallel()
+			dir, base := commitRepo(t, map[string]string{checksdecl.File: selectDecl, branchdecl.File: branchesFixture})
+			writeFile(t, dir, removaltouch.File, scopeDecl)
+			gitIn(t, dir, "add", "-A")
+			gitIn(t, dir, "commit", "-q", "-m", "head")
+			_, _, err := runChanges(t, dir, base, gitIn(t, dir, "rev-parse", "HEAD"))
+			require.ErrorIs(t, err, errNoScope)
+		})
+
 		t.Run("範囲の宣言を解釈できなければ ErrScope", func(t *testing.T) {
 			t.Parallel()
 			dir, base, head := selectRepo(t, map[string]string{removaltouch.File: `{"namespaces": []}`}, map[string]string{"a.md": "x\n"})
@@ -156,39 +168,39 @@ func Test_run_changes_removal(t *testing.T) {
 func Test_removalTouched_gitFailure(t *testing.T) {
 	t.Parallel()
 	errBoom := xerrors.New("boom")
-	scope := func(rev, path string) ([]byte, error) { return []byte(scopeDecl), nil }
+	scope := func(_, _ string) ([]byte, error) { return []byte(scopeDecl), nil }
 
 	t.Run("merge-base を取れなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
-		g := gitReader{show: scope, mergeBase: func(a, b string) (string, error) { return "", errBoom }}
-		_, err := removalTouched(g, "base", "base", "head", nil)
+		g := gitReader{show: scope, mergeBase: func(_, _ string) (string, error) { return "", errBoom }}
+		_, err := removalTouched(g, true, "base", "base", "head", nil)
 		require.ErrorIs(t, err, errBoom)
 	})
 
 	t.Run("差分を取れなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
-		g := gitReader{show: scope, mergeBase: func(a, b string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return nil, errBoom }}
-		_, err := removalTouched(g, "base", "base", "head", nil)
+		g := gitReader{show: scope, mergeBase: func(_, _ string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return nil, errBoom }}
+		_, err := removalTouched(g, true, "base", "base", "head", nil)
 		require.ErrorIs(t, err, errBoom)
 	})
 
 	t.Run("差分のファイルが変更したファイルと食い違えば errPatch", func(t *testing.T) {
 		t.Parallel()
-		g := gitReader{show: scope, mergeBase: func(a, b string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return []byte("diff --git a/x b/x\n"), nil }}
-		_, err := removalTouched(g, "base", "base", "head", []string{"x", "y"})
+		g := gitReader{show: scope, mergeBase: func(_, _ string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return []byte("diff --git a/x b/x\n"), nil }}
+		_, err := removalTouched(g, true, "base", "base", "head", []string{"x", "y"})
 		require.ErrorIs(t, err, errPatch)
 	})
 
 	t.Run("中身を読めなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
-		show := func(rev, path string) ([]byte, error) {
+		show := func(_, path string) ([]byte, error) {
 			if path == removaltouch.File {
 				return []byte(scopeDecl), nil
 			}
 			return nil, errBoom
 		}
-		g := gitReader{show: show, mergeBase: func(a, b string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return []byte("diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n"), nil }}
-		_, err := removalTouched(g, "base", "base", "head", []string{"x"})
+		g := gitReader{show: show, mergeBase: func(_, _ string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return []byte("diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n"), nil }}
+		_, err := removalTouched(g, true, "base", "base", "head", []string{"x"})
 		require.ErrorIs(t, err, errBoom)
 	})
 }
