@@ -1,8 +1,7 @@
 name: Sample Remove Tree
 
-# サンプルを取り除いた後の木で、terraform validate・terraform test・Policy を走らせる。取り除いた後の木のこれらの結果は、
-# Pull Request の木の terraform-gates と同じ入力で決まる。その入力の外の変更は、取り除いた後の木での結果も変えないので、
-# gate は同じ入力（と取り除く道具）の変更でだけ呼ぶ。paths がそれらを含むことは sample-remove check が確かめる。
+# サンプルを取り除いた後の木で、terraform validate・terraform test・Policy を走らせる。gate は、変更が取り除きに関わるときだけ
+# 呼ぶ（検査の宣言の select）。関わらない変更で省いた分は、線の検証が線の push で走らせる。
 
 on:
   workflow_call:

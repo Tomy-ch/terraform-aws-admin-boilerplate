@@ -36,13 +36,6 @@ func TestParse(t *testing.T) {
 			}, d.Checks)
 		})
 
-		t.Run("select を読む", func(t *testing.T) {
-			t.Parallel()
-			d, err := Parse([]byte(`{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}]}`))
-			require.NoError(t, err)
-			assert.Equal(t, SelectRemoval, d.Checks[0].Select)
-		})
-
 		t.Run("scope に pr を読む", func(t *testing.T) {
 			t.Parallel()
 			d, err := Parse([]byte(`{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "pr", "required": true, "bases": ["line"]}]}`))
@@ -55,31 +48,25 @@ func TestParse(t *testing.T) {
 		t.Parallel()
 
 		for name, body := range map[string]string{
-			"JSON として読めない":               `{"checks": [`,
-			"未知のキー":                      `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
-			"name が規則に合わない":              `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
-			"name の重複":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
-			"workflow が yaml でない":        `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,
-			"paths が無い":                  `{"checks": [{"name": "a", "workflow": "a.yaml", "scope": "tree", "required": true}]}`,
-			"scope が未知":                  `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "x", "required": true}]}`,
-			"required が無い":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree"}]}`,
-			"plan_env の形が誤り":             `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "A B", "contexts": ["x"]}]}`,
-			"path を解釈できない":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["!x"], "scope": "tree", "required": true}]}`,
-			"plan_env に contexts が無い":    `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin"}]}`,
-			"plan_env が無いのに contexts":    `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "contexts": ["x"]}]}`,
-			"bases が未知":                  `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "bases": ["x"]}]}`,
-			"bases が空配列":                 `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "bases": []}]}`,
-			"contexts に空の名前":             `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x", ""]}]}`,
-			"contexts に空白だけの名前":          `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": [" "]}]}`,
-			"contexts の名前の前後に空白":         `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x "]}]}`,
-			"contexts の重複":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x", "x"]}]}`,
-			"select が未知":                 `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "select": "x"}]}`,
-			"select の検査が paths を持つ":      `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["a/**"], "scope": "tree", "required": true, "select": "removal"}]}`,
-			"select の検査が plan_env を持つ":   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal", "plan_env": "admin", "contexts": ["x"]}]}`,
-			"select の検査が parts を持つ":      `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal", "parts": [{"name": "p", "paths": []}]}]}`,
-			"select の検査の scope が change": `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "change", "required": true, "select": "removal"}]}`,
-			"select の検査が required でない":   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": false, "select": "removal"}]}`,
-			"宣言のあとに値がある":                 `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]} {}`,
+			"JSON として読めない":            `{"checks": [`,
+			"未知のキー":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"name が規則に合わない":           `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"name の重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"workflow が yaml でない":     `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,
+			"paths が無い":               `{"checks": [{"name": "a", "workflow": "a.yaml", "scope": "tree", "required": true}]}`,
+			"scope が未知":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "x", "required": true}]}`,
+			"required が無い":            `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree"}]}`,
+			"plan_env の形が誤り":          `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "A B", "contexts": ["x"]}]}`,
+			"path を解釈できない":            `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["!x"], "scope": "tree", "required": true}]}`,
+			"plan_env に contexts が無い": `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin"}]}`,
+			"plan_env が無いのに contexts": `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "contexts": ["x"]}]}`,
+			"bases が未知":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "bases": ["x"]}]}`,
+			"bases が空配列":              `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "bases": []}]}`,
+			"contexts に空の名前":          `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x", ""]}]}`,
+			"contexts に空白だけの名前":       `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": [" "]}]}`,
+			"contexts の名前の前後に空白":      `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x "]}]}`,
+			"contexts の重複":            `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["x", "x"]}]}`,
+			"宣言のあとに値がある":              `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]} {}`,
 		} {
 			t.Run(name+"なら誤りにする", func(t *testing.T) {
 				t.Parallel()

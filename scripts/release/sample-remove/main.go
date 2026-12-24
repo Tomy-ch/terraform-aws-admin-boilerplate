@@ -128,6 +128,7 @@ var manifest = []domain{
 			".github/actions/apply-sample-removal",
 			"scripts/lib/removedtree",
 			"scripts/lib/removaltouch",
+			"scripts/lib/checksdecl/removal_test.go",
 			"scripts/release/ci-gate/removal.go",
 			"scripts/release/ci-gate/removal_test.go",
 			".github/workflows/sample-remove-scan.yaml",

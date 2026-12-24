@@ -196,25 +196,6 @@ func TestCheck_Selected(t *testing.T) {
 		})
 	}
 
-	removal := Check{Name: "removal", Paths: []string{}, Scope: ScopeTree, Required: boolp(true), Select: SelectRemoval}
-	for name, c := range map[string]struct {
-		ch   Change
-		base string
-		want bool
-	}{
-		"select の検査は取り除きに関わる変更で走る":            {Change{Files: []string{"a.go"}, RemovalTouched: true}, "release/v0.0.0", true},
-		"select の検査は paths が空でも関わらない変更では走らない": {Change{Files: []string{"a.go"}}, "release/v0.0.0", false},
-		"select の検査は変更が0件でも関わるなら走る":           {Change{RemovalTouched: true}, "release/v0.0.0", true},
-		"select の検査はデプロイブランチ宛でも関わる変更で走る":      {Change{RemovalTouched: true}, "admin", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got, err := removal.Selected(c.ch, c.base, testBranches())
-			require.NoError(t, err)
-			assert.Equal(t, c.want, got)
-		})
-	}
-
 	t.Run("base が線でもデプロイブランチでもなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
 		_, err := plan.Selected(Change{}, "feature/x", testBranches())
