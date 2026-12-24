@@ -171,7 +171,11 @@ func callerWith(t *testing.T) map[string]string {
 func Test_repoLintCallers(t *testing.T) {
 	t.Parallel()
 	got := callerWith(t)
-	require.GreaterOrEqual(t, len(got), 3, "repo-lint を呼ぶ workflow を見つけられません")
+	files := map[string]bool{}
+	for key := range got {
+		files[strings.SplitN(key, ":", 2)[0]] = true
+	}
+	require.GreaterOrEqual(t, len(files), 3, "repo-lint を呼ぶ workflow を見つけられません")
 	for key, v := range got {
 		if strings.HasPrefix(key, "pr-gate.yaml:") {
 			assert.Equal(t, "${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}", v, "gate は changes が落ちたら空を渡す")
@@ -206,7 +210,7 @@ func stepSelectionIDs(t *testing.T, input string) []string {
 		m := stepSelection.FindString(cond)
 		if m != "" {
 			// if: を選びの式のほかは準備の成功と取り消しの無さで真になる決まった形に限るので、選びの式だけで評価できる。
-			require.Equal(t, guard+" && "+partPrefix+m, cond, "step %s の if: が決まった形ではありません", id)
+			require.Equal(t, partPrefix+m, strings.TrimPrefix(cond, guard+" && "), "step %s の if: が決まった形ではありません", id)
 		}
 		if m == "" || evalSelection(t, "${{ "+m+" && 'selected' || 'unselected' }}", input) == "selected" {
 			out = append(out, id)

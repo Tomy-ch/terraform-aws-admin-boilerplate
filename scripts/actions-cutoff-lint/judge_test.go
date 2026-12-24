@@ -19,6 +19,16 @@ func Test_judgeFindings(t *testing.T) {
 		assert.Equal(t, 1, n)
 	})
 
+	t.Run("部分の step の if: に封じ込めの条件を前置しても所見なし", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(judged, "if: \"!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"",
+			"if: \""+guard+" && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", 1)
+		require.NotEqual(t, judged, src)
+		got, n := judgeFindings("w.yaml", src)
+		assert.Empty(t, got)
+		assert.Equal(t, 1, n)
+	})
+
 	t.Run("RESULTS を持たない同じ名前の step は数えない", func(t *testing.T) {
 		t.Parallel()
 		src := "jobs:\n  gate:\n    steps:\n      - name: Judge the checks\n        run: make x\n"
@@ -116,10 +126,6 @@ func Test_judgeFindings(t *testing.T) {
 		"部分の step の if: に入力が空なら偽の条件を前に足せば落とす": {
 			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \"inputs.selected != '' && !cancelled() && steps.setup.outcome == 'success' && "+sel("two")),
 			want: "入力が空でも走らないことがあります",
-		},
-		"部分の step の if: に封じ込めの条件を置いても通す（所見は別の行だけ）": {
-			edit: edit("if: \"!cancelled() && steps.setup.outcome == 'success' && "+sel("two"), "if: \""+guard+" && !cancelled() && steps.setup.outcome == 'success' && "+sel("two")+" && x"),
-			want: "末尾に && で置いてください",
 		},
 		"選びの式が if: の末尾に無ければ落とす": {
 			edit: edit("&& "+sel("two")+"\"", "&& "+sel("two")+" && true\""),
