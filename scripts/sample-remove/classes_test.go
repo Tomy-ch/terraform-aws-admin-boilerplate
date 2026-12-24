@@ -852,5 +852,11 @@ func Test_removerPaths(t *testing.T) {
 			assert.Equal(t, []string{"tool"}, removerPaths(classDomains, classDomains[:1]))
 			assert.Nil(t, removerPaths(classDomains, classDomains))
 		})
+
+		t.Run("残る取り除く道具の文書の訳も、解釈しないパスとして返す", func(t *testing.T) {
+			t.Parallel()
+			ds := []domain{{name: "paid", class: classLicensed, paths: []string{"paid.yaml"}}, {name: "tool", class: classRemover, paths: []string{"guide.md"}}}
+			assert.Equal(t, []string{"guide.md", "guide.ja.md"}, removerPaths(ds, ds[:1]))
+		})
 	})
 }
