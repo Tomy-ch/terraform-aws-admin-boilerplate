@@ -71,7 +71,7 @@ func TestTargets(t *testing.T) {
 		// サンプルの行は字下げの揃えに加わらないよう、literal の外で足す。
 		want := map[string]string{
 			"pr-gate.yaml":          "gate||[]|false",
-			"line-verify.yaml":      "line-gate||[]|false",
+			"line-verify.yaml":      "line-gate|settle|[]|false",
 			"scheduled-verify.yaml": "notify-failure||[]|false",
 		}
 		wantGated := map[string]bool{"pr-gate.yaml": true, "line-verify.yaml": false, "scheduled-verify.yaml": false}
@@ -238,11 +238,11 @@ func TestRender(t *testing.T) {
 		assert.Equal(t, "      - call-a\n      - call-p\n      - call-c\n      - call-n\n", r.Needs)
 	})
 
-	t.Run("線の検証は needs も if も持たない", func(t *testing.T) {
+	t.Run("線の検証は待ちの job を needs に持ち、if を持たない", func(t *testing.T) {
 		t.Parallel()
 		r, err := Render(target(t, "line-verify.yaml"), decl(), read)
 		require.NoError(t, err)
-		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
+		assert.Equal(t, "  call-a:\n    needs: [settle]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
 		assert.Equal(t, "      - call-a\n", r.Needs)
 	})
 
@@ -442,7 +442,7 @@ func Test_writeJob(t *testing.T) {
 	t.Run("contents を先に、残りを名前の順に並べ、secrets が無ければ欄を書かない", func(t *testing.T) {
 		t.Parallel()
 		var b strings.Builder
-		writeJob(&b, target(t, "line-verify.yaml"), checksdecl.Check{Name: "z", Workflow: "z.yaml"}, called{perms: map[string]string{"security-events": "write", "actions": "read", "contents": "read"}})
+		writeJob(&b, target(t, "scheduled-verify.yaml"), checksdecl.Check{Name: "z", Workflow: "z.yaml"}, called{perms: map[string]string{"security-events": "write", "actions": "read", "contents": "read"}})
 		assert.Equal(t, "  call-z:\n    uses: ./.github/workflows/z.yaml\n    permissions:\n      contents: read\n      actions: read\n      security-events: write\n", b.String())
 	})
 }

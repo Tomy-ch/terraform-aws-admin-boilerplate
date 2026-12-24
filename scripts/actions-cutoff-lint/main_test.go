@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,40 @@ const sound = `jobs:
           title: "${{ steps.x.outputs.title || '## ⚠️ CUT OFF (no result produced)' }}"
 `
 
+// judged は、判定の step を持つ job 1つの workflow。判定の照合の所見を持たない。
+const judged = `jobs:
+  bundle:
+    timeout-minutes: 10
+    steps:
+      - name: Setup
+        id: setup
+        run: "true"
+      - name: First
+        id: first
+        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+        run: echo "status=success" >> "$GITHUB_OUTPUT"
+      - name: Second
+        id: second
+        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))"
+        run: "true"
+      - name: Clean
+        id: clean
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: "true"
+      - name: Judge the checks
+        if: always()
+        env:
+          RESULTS: |
+            first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one')) && 'selected' || 'unselected' }}
+            second ${{ steps.second.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two')) && 'selected' || 'unselected' }}
+            clean ${{ steps.clean.outcome }} selected
+        run: "true"
+      - name: Report the check status
+        id: status
+        if: always()
+        run: "true"
+`
+
 // editorconfig-checker-enable
 
 func Test_run(t *testing.T) {
@@ -43,8 +78,9 @@ func Test_run(t *testing.T) {
 	t.Run("3点そろっていれば通る", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": sound})}, &out))
-		assert.Contains(t, out.String(), "job 1 件")
+		require.NoError(t, run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": sound, "j.yaml": judged})}, &out))
+		assert.Contains(t, out.String(), "job 2 件")
+		assert.Contains(t, out.String(), "判定の step を持つ job 1 件")
 	})
 
 	t.Run("timeout-minutes が無ければ落ちる", func(t *testing.T) {
@@ -62,7 +98,7 @@ func Test_run(t *testing.T) {
 		// この job を checkedJobs の分母からも外す。
 		src := "jobs:\n  notify:\n    uses: ./.github/workflows/notify.yaml\n" + sound[len("jobs:\n"):]
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": src})}, &out))
+		require.NoError(t, run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": src, "j.yaml": judged})}, &out))
 	})
 
 	t.Run("コメント投稿ステップに if: が無ければ落ちる", func(t *testing.T) {
@@ -91,6 +127,33 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": src})}, &out)
 		require.Error(t, err)
 		assert.Contains(t, out.String(), "打ち切り時の見出しがありません")
+	})
+
+	t.Run("判定の step の所見を、正しい判定の job と並べても落とす", func(t *testing.T) {
+		t.Parallel()
+		broken := strings.Replace(judged, "            clean ${{ steps.clean.outcome }} selected\n", "", 1)
+		require.NotEqual(t, judged, broken)
+		var out bytes.Buffer
+		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": sound, "j.yaml": judged, "k.yaml": broken})}, &out)
+		require.Error(t, err)
+		assert.Contains(t, out.String(), "k.yaml")
+		assert.Contains(t, out.String(), "step `clean` の結果を RESULTS の行が読んでいません")
+	})
+
+	t.Run("行で読めても YAML として読めない workflow を落とす", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"j.yaml": judged, "b.yaml": sound + "  x: [\n"})}, &out)
+		require.Error(t, err)
+		assert.Contains(t, out.String(), "YAML として読めず")
+	})
+
+	t.Run("判定の step を持つ job が0件なら落ちる", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		err := run([]string{"-workflows", writeWorkflows(t, map[string]string{"a.yaml": sound})}, &out)
+		require.Error(t, err)
+		assert.Contains(t, out.String(), errNoJudge.Error())
 	})
 
 	t.Run("検査対象の job が0件なら成功で返さない", func(t *testing.T) {

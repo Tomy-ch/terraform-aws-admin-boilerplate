@@ -79,6 +79,9 @@ func (d dryRun) want() string {
 type runLine struct {
 	file string
 	text string
+	// part は、file が部分を持つ検査の workflow のとき、その行を持つ部分の [checksdecl.PartRef]。空でなければ、if: でその
+	// 部分を選ぶ step だけを数える —— 束の workflow は他の部分の make も起動する。
+	part string
 }
 
 // external は、道具の外の走査器が読む検査か、道具の check が見られない入力を持つ検査1つです。inputs は、追跡している
@@ -97,6 +100,7 @@ var zizmorConfigs = []string{".github/zizmor.yml", ".github/zizmor.yaml", "zizmo
 // make の target と検査の名前、workflow の path のうち、入力の定義と makeDryRun が字面で共有するものです。
 const (
 	runnerHost        = "RUNNER_MODE=host"
+	repoLint          = "repo-lint"
 	targetDockerLint  = "docker-lint"
 	targetZizmor      = "zizmor"
 	targetZizmorSarif = "zizmor-sarif"
@@ -120,7 +124,7 @@ const trivyYarnLock = yarnLock
 
 // trivyCwdFiles は、Trivy 0.77.0 が作業ディレクトリから既定で読む設定と抑止です（pkg/flag/global_flags.go の --config、
 // pkg/result/filter.go の DefaultIgnoreFile）。
-var trivyCwdFiles = []string{"trivy.yaml", ".trivyignore"}
+var trivyCwdFiles = []string{"trivy.yaml", ".trivyignore", ""}
 
 // isTrivyLock は、名前 base が Trivy の lockfile か（pylock.<名>.toml と *.egg を含む）を返します。
 func isTrivyLock(base string) bool {
@@ -186,7 +190,7 @@ var externals = []external{
 		// hadolint のシェルの glob `docker/*/Dockerfile` は、docker の下にディレクトリを足せば広がる。
 		check:    targetDockerLint,
 		dryRuns:  []dryRun{{target: targetDockerLint, line: "hadolint --config .hadolint.yaml docker/*/Dockerfile"}},
-		runLines: []runLine{{".github/workflows/docker-lint.yaml", "make docker-lint RUNNER_MODE=host 2>&1 | tee /tmp/hadolint.log"}},
+		runLines: []runLine{{".github/workflows/repo-lint.yaml", "make docker-lint RUNNER_MODE=host 2>&1 | tee /tmp/hadolint.log", checksdecl.PartRef(repoLint, targetDockerLint)}},
 		inputs: func([]string) []checksdecl.Input {
 			return checksdecl.PathInputs(".hadolint.yaml", "docker/")
 		},
@@ -198,8 +202,8 @@ var externals = []external{
 			{target: targetZizmorSarif, line: "zizmor --no-progress --format sarif .github/workflows .github/actions"},
 		},
 		runLines: []runLine{
-			{".github/workflows/zizmor.yaml", "make -s zizmor-sarif RUNNER_MODE=host > zizmor.sarif"},
-			{".github/workflows/zizmor.yaml", "make -s zizmor RUNNER_MODE=host | tee zizmor.log"},
+			{".github/workflows/zizmor.yaml", "make -s zizmor-sarif RUNNER_MODE=host > zizmor.sarif", ""},
+			{".github/workflows/zizmor.yaml", "make -s zizmor RUNNER_MODE=host | tee zizmor.log", ""},
 		},
 		inputs: func(tracked []string) []checksdecl.Input {
 			return append(checksdecl.PathInputs(".github/workflows/", ".github/actions/"), present(tracked, zizmorConfigs)...)
@@ -215,9 +219,9 @@ var externals = []external{
 			{target: "trivy-license TRIVY_FORMAT=json", line: "trivy fs --scanners license --exit-code 0 --skip-version-check --format json ."},
 		},
 		runLines: []runLine{
-			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json"},
-			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif"},
-			{trivyFSWorkflow, "make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json"},
+			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=json > trivy-fs.json", ""},
+			{trivyFSWorkflow, "make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif", ""},
+			{trivyFSWorkflow, "make -s trivy-license RUNNER_MODE=host TRIVY_FORMAT=json > trivy-license.json", ""},
 		},
 		inputs: trivyInputs,
 	},
@@ -225,7 +229,7 @@ var externals = []external{
 		// versions の check は、workflow が走らせる target と、その target が読む入力を前提に入力を定める。
 		check: "versions-check",
 		runLines: []runLine{{".github/workflows/versions-check.yaml",
-			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log"}},
+			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log", ""}},
 		dryRuns: []dryRun{
 			{target: targetPyLock, tail: `python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
 			{target: targetNodeLock, tail: `node-tools" lock-check -dir docker/tools/node'`},
@@ -329,10 +333,10 @@ func run(args []string, out io.Writer, ls lsFunc, exts []external) error {
 	return nil
 }
 
-// countEmpty は、paths が空の検査の数を返します。
+// countEmpty は、paths が空の検査の数を返します。部分を持つ検査は、部分ごとに数える。
 func countEmpty(decl checksdecl.Decl) int {
 	n := 0
-	for _, c := range decl.Checks {
+	for _, c := range decl.Units() {
 		if len(c.Paths) == 0 {
 			n++
 		}
@@ -418,34 +422,36 @@ func premiseFindings(repo string, e external) ([]lintreport.Finding, error) {
 			finding("Makefile", fmt.Sprintf("make -n %s の展開が %s1行ではありません（%s）", d.target, d.want(), strings.Join(lines, " / ")))
 		}
 	}
-	want := map[string][]string{}
-	var files []string
+	type scope struct{ file, part string }
+	want := map[scope][]string{}
+	var scopes []scope
 	for _, w := range e.runLines {
-		if _, ok := want[w.file]; !ok {
-			files = append(files, w.file)
+		k := scope{w.file, w.part}
+		if _, ok := want[k]; !ok {
+			scopes = append(scopes, k)
 		}
-		want[w.file] = append(want[w.file], w.text)
+		want[k] = append(want[k], w.text)
 	}
-	for _, f := range files {
-		calls, err := workflowMakeCalls(repo, f)
+	for _, k := range scopes {
+		calls, err := workflowMakeCalls(repo, k.file, k.part)
 		if err != nil {
 			return nil, err
 		}
-		for _, msg := range runLineMessages(want[f], calls) {
-			finding(f, msg)
+		for _, msg := range runLineMessages(want[k], calls) {
+			finding(k.file, msg)
 		}
 	}
 	return out, nil
 }
 
-// workflowMakeCalls は、リポジトリ repo の workflow f の step の run が make を起動する行を返します。読めなければ
-// errUnreadable。
-func workflowMakeCalls(repo, f string) ([]string, error) {
+// workflowMakeCalls は、リポジトリ repo の workflow f の step の run が make を起動する行を返します。part が空でなければ、
+// if: に部分 part の字面を持つ step だけを見る。読めなければ errUnreadable。
+func workflowMakeCalls(repo, f, part string) ([]string, error) {
 	raw, err := readRel(repo, f)
 	if err != nil {
 		return nil, err
 	}
-	runs, err := workflowRuns(f, raw)
+	runs, err := workflowRuns(f, raw, part)
 	if err != nil {
 		return nil, err
 	}
@@ -679,12 +685,13 @@ func makeCallLines(f, run string) ([]string, error) {
 	return out, nil
 }
 
-// workflowRuns は、workflow f（中身 raw）の job の step の run を返します。YAML として読めないか、run が文字列でなければ
+// workflowRuns は、workflow f（中身 raw）の job の step の run を返します。part が空でなければ、if: に部分 part の字面を持つ step だけ。YAML として読めないか、run が文字列でなければ
 // errUnreadable —— 起動の行を探せないまま前提が保たれているとは言わない。
-func workflowRuns(f, raw string) ([]string, error) {
+func workflowRuns(f, raw, part string) ([]string, error) {
 	var doc struct {
 		Jobs map[string]struct {
 			Steps []struct {
+				If  string    `yaml:"if"`
 				Run yaml.Node `yaml:"run"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
@@ -696,6 +703,7 @@ func workflowRuns(f, raw string) ([]string, error) {
 	for _, name := range slices.Sorted(maps.Keys(doc.Jobs)) {
 		for _, st := range doc.Jobs[name].Steps {
 			switch {
+			case part != "" && !strings.Contains(st.If, "'"+part+"'"):
 			case st.Run.Kind == 0:
 			case st.Run.Kind == yaml.ScalarNode && st.Run.Tag == "!!str":
 				out = append(out, st.Run.Value)

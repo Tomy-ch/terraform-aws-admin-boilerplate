@@ -76,18 +76,35 @@ func sameSet(want, optional []string, got map[string]need) error {
 	return nil
 }
 
+// changesRow は、changes の job の結果 ch の判定の行を返します。success で、出力の run が run と一致するときだけ合格。
+func changesRow(ch need, run []string) row {
+	if ch.Result != "success" {
+		return row{Name: changesJob, Required: true, Should: true, Result: ch.Result}
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, run) {
+		return row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"}
+	}
+	return row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true}
+}
+
 // mergeDecls は、base の commit の宣言 base と Pull Request の木の宣言 head から、その Pull Request で判定する検査と、
 // 宣言から外した検査の名前を返す。
 //
 //   - 両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
 //   - head にだけ在る検査（足した検査）は、head の値で判定する。base の宣言はその検査を知らない。
 //   - base にだけ在る検査（外した検査）は判定しない。外したことは宣言の差分に現れる。
+//   - 両方に在る検査の部分も同じ扱いにする（[mergeParts]）。足した部分は head の値で走らせる。
 //
 // 判定する検査の順は、base の宣言の順のあとに head にだけ在る検査を head の順で並べる。
 func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
-	inHead := map[string]bool{}
+	inHead := map[string]checksdecl.Check{}
 	for _, c := range head.Checks {
-		inHead[c.Name] = true
+		inHead[c.Name] = c
+	}
+	units := map[string][]string{}
+	for _, u := range base.Units() {
+		units[u.Name] = u.Paths
 	}
 	inBase := map[string]bool{}
 	var (
@@ -96,18 +113,77 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	)
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
-		if inHead[c.Name] {
-			judged.Checks = append(judged.Checks, c)
+		if h, ok := inHead[c.Name]; ok {
+			judged.Checks = append(judged.Checks, mergeParts(&c, h, units))
 		} else {
 			removed = append(removed, c.Name)
 		}
 	}
 	for _, c := range head.Checks {
 		if !inBase[c.Name] {
-			judged.Checks = append(judged.Checks, c)
+			judged.Checks = append(judged.Checks, mergeParts(nil, c, units))
 		}
 	}
 	return judged, removed
+}
+
+// mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う
+// 宣言を返す。units は base の宣言の、paths を自分で持つ単位（[checksdecl.Decl.Units]）の名前ごとの paths。
+//
+//   - 部分は head の並びで、base の宣言に同じ名前の単位（部分か、部分を持たない検査）が在れば、その paths と head の paths の
+//     和を使う（どちらかが空なら空）。部分を別の検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を狭められず、
+//     同じ Pull Request で足した入力でも走る
+//   - base に無い部分（足した部分）は head の paths を使う。head に無い部分（外した部分）は使わない —— その step は Pull
+//     Request の木の workflow に無い
+//   - 検査の paths は、base に在る検査なら base の paths に足した部分の paths を加え、足した検査なら部分の paths の和にする。
+//     どれかが空なら空
+//
+// 部分を持たない head の検査は、base に在れば base の値を、無ければ head の値をそのまま使う。
+func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string][]string) checksdecl.Check {
+	if len(head.Parts) == 0 {
+		if base == nil {
+			return head
+		}
+		out := *base
+		out.Parts = nil
+		return out
+	}
+	parts := mergedParts(head.Parts, units)
+	union := checksdecl.UnionPaths(parts)
+	if base == nil {
+		head.Parts, head.Paths = parts, union
+		return head
+	}
+	out := *base
+	out.Parts, out.Paths = parts, widen(base.Paths, union)
+	return out
+}
+
+// mergedParts は、head の部分 parts を、base の宣言の同じ名前の単位 units の paths と合わせて返します（[mergeParts]）。
+func mergedParts(parts []checksdecl.Part, units map[string][]string) []checksdecl.Part {
+	out := make([]checksdecl.Part, 0, len(parts))
+	for _, p := range parts {
+		if bp, ok := units[p.Name]; ok {
+			p = checksdecl.Part{Name: p.Name, Paths: widen(bp, p.Paths)}
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// widen は、base の paths と head の paths の和を、base の順のあとに head にだけ在るものを続けて返します。どちらかが空なら
+// 空（常に走る）。
+func widen(base, head []string) []string {
+	if len(base) == 0 || len(head) == 0 {
+		return []string{}
+	}
+	out := slices.Clone(base)
+	for _, g := range head {
+		if !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // selectChecks は、[mergeDecls] が決めた検査 judged のうち、その Pull Request で走るべき検査の名前を judged の順に返す。
@@ -149,33 +225,23 @@ func selectChecks(judged, base checksdecl.Decl, files []string, baseRef string, 
 }
 
 // judgePR は、Pull Request の gate の判定。d は [mergeDecls] が決めた判定する検査、removed は宣言から外した検査。
-// should は gate が自分で決め直した走るべき検査で、changes の job の出力（run）と一致しなければならない。changes の
-// 出力を信じて判定すると、それが過小なときに検査を省いたまま合格する。
+// should は gate が自分で決め直した走るべき検査、run はそれに走る部分を足した並び（[runList]）で、changes の job の出力
+// （run）は run と一致しなければならない。changes の出力を信じて判定すると、それが過小なときに検査や部分を省いたまま合格する。
 //
 // 合格の条件:
 //   - needs の job の集合が、判定する検査と changes の job に一致する。外した検査の job は在っても無くてもよい。
-//   - changes の job が success で、出力が should と一致する。
+//   - changes の job が success で、出力が run と一致する。
 //   - required の検査のうち、走るべきものは success、走るべきでないものは skipped か success。
 //
 // required でない検査と外した検査は表に載せるが、合否に数えない。合否に数える検査が無ければ ErrNoChecks にする。
-func judgePR(d checksdecl.Decl, removed, should []string, needs map[string]need) ([]row, error) {
+func judgePR(d checksdecl.Decl, removed, should, run []string, needs map[string]need) ([]row, error) {
 	if err := sameSet(append([]string{changesJob}, callerJobs(d.Names())...), callerJobs(removed), needs); err != nil {
 		return nil, err
 	}
-	ch := needs[changesJob]
-	var rows []row
+	rows := []row{changesRow(needs[changesJob], run)}
 	failed := 0
-	if ch.Result != "success" {
+	if !rows[0].OK {
 		failed++
-		rows = append(rows, row{Name: changesJob, Required: true, Should: true, Result: ch.Result})
-	} else {
-		var got []string
-		if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, should) {
-			failed++
-			rows = append(rows, row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"})
-		} else {
-			rows = append(rows, row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true})
-		}
 	}
 	counted := 0
 	for _, c := range d.Checks {
