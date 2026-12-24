@@ -14,6 +14,7 @@ package main
 //   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -85,16 +86,27 @@ func refLabel(l string) string {
 }
 
 // extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。参照の定義は使用より
-// 後ろに置けるので、1度目の読みで定義を集め、2度目の読みで使用を解決する。
+// 後ろに置けるので、まず定義を集める読みをし、その定義で読み直す。どのラベルを参照とみなすかでコメントの境界が動き、
+// 見える定義も動くので、読んだ定義が知っている定義と同じになるまで読み直す（maxReads 回まで）。
 func extract(content string, skip int) structure {
-	first := read(content, skip, nil)
-	defs := first.defs
-	if defs == nil {
-		defs = map[string]string{} // 定義が1つも無くても、2度目は解決する読みにする
+	defs := read(content, skip, nil).defs
+	var x extractor
+	for range maxReads {
+		if defs == nil {
+			defs = map[string]string{} // 定義が1つも無くても、解決する読みにする
+		}
+		x = read(content, skip, defs)
+		if maps.Equal(x.defs, defs) {
+			break
+		}
+		defs = x.defs
 	}
 
-	return read(content, skip, defs).s
+	return x.s
 }
+
+// maxReads は、extract が定義の定まるまで読み直す回数の上限。
+const maxReads = 8
 
 // read は、known を文書全体の参照の定義として1度読みます。known が nil なら定義を集める読みで、参照の使用の形を
 // ラベルによらず使用として読み飛ばす —— 定義の無いラベルとして `[` の次から読み直すと、リンクの文字の中の `<!--`

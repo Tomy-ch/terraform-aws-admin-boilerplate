@@ -512,7 +512,7 @@ func Test_statRegular(t *testing.T) {
 	require.NoError(t, statRegular(root, "a/b.md"))
 
 	locked := filepath.Join(root, "locked.md")
-	testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
+	// 中身を読まないので、root でも root でなくても nil になる。RequireNonRoot で打ち切らない。
 	require.NoError(t, os.WriteFile(locked, []byte("x"), 0o000))
 	require.NoError(t, statRegular(root, "locked.md"), "中身を読まないので、読めなくても在れば nil")
 

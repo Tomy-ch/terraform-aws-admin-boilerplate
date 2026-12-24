@@ -208,16 +208,21 @@ func Test_sync(t *testing.T) {
 		assert.Equal(t, soundADR, readADR(t, root))
 	})
 
-	t.Run("訳の区間の数が同じでも並びが正本と逆なら、どちらも書かずに誤りを返す", func(t *testing.T) {
+	t.Run("訳の区間の数が同じでも並びが正本と逆なら、正本の更新が要ってもどちらも書かずに誤りを返す", func(t *testing.T) {
 		t.Parallel()
 
-		root := writeRepo(t, soundDecl, soundADR)
+		empty := adrWith(exceptionTable, "", "")
+		root := writeRepo(t, soundDecl, empty)
 		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
-		require.NoError(t, os.WriteFile(jaFile, []byte("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n"+
-			"<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n"), 0o600))
+		reversed := "<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n" +
+			"<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\n"
+		require.NoError(t, os.WriteFile(jaFile, []byte(reversed), 0o600))
 
 		require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
-		assert.Equal(t, soundADR, readADR(t, root))
+		assert.Equal(t, empty, readADR(t, root))
+		got, err := os.ReadFile(jaFile)
+		require.NoError(t, err)
+		assert.Equal(t, reversed, string(got))
 	})
 
 	t.Run("正本の区間の更新が要っても訳の区間の並びが合わなければ、正本も書かずに誤りを返す", func(t *testing.T) {

@@ -493,3 +493,13 @@ func Test_extract_参照の定義(t *testing.T) {
 		assert.Empty(t, extract("[r]: hidden.md\n\n[a][r]\n", 1).links)
 	})
 }
+
+func Test_extract_定義の読み直し(t *testing.T) {
+	t.Parallel()
+
+	t.Run("参照でないラベルが開いたコメントの中の定義は、最初の定義にしない", func(t *testing.T) {
+		t.Parallel()
+		got := extract("[x][<!--]\n\n[r]: hidden.md\n-->\n\n[r]: visible.md\n\n[a][r]\n", 0).links
+		assert.Equal(t, []string{"visible.md", "visible.md"}, got)
+	})
+}
