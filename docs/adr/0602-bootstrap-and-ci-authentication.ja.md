@@ -1,3 +1,5 @@
+> このファイルは `0602-bootstrap-and-ci-authentication.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0602: bootstrapをCLIとimportで立ち上げ、CI認証をOIDCとする
 
 - Status: Accepted

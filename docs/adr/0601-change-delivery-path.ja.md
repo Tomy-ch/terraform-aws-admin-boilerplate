@@ -1,3 +1,5 @@
+> このファイルは `0601-change-delivery-path.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0601: 変更経路を Git に限定し、apply を merge 後の CI/CD で行う
 
 - Status: Accepted

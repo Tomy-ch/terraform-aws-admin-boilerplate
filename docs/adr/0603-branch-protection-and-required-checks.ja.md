@@ -1,3 +1,5 @@
+> このファイルは `0603-branch-protection-and-required-checks.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0603: 分岐のパターンと保護設定を単一の宣言で管理し、required checkの基準を定める
 
 - Status: Accepted
