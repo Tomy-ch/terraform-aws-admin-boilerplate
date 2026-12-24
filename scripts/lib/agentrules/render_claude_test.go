@@ -560,19 +560,7 @@ func checkHookCommandCodex(t *testing.T) {
 	assert.NotContains(t, got, "CLAUDE_PROJECT_DIR")
 	assert.NotContains(t, got, "0123abcd")
 
-	root := t.TempDir()
-	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
-	sub := filepath.Join(root, "a", "b")
-	p := filepath.Join(root, filepath.FromSlash(launcher))
-	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
-	require.NoError(t, os.MkdirAll(sub, 0o750))
-	require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\n"), 0o600))
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", got)
-	cmd.Dir = sub
-	out, err := cmd.Output()
-	require.NoError(t, err)
-	assert.Equal(t, "doc-router -agent codex\n", string(out))
-
+	// git は、外側のリポジトリを指す GIT_ の環境から切り離して走らせる。
 	var environ []string
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "GIT_") {
@@ -581,6 +569,23 @@ func checkHookCommandCodex(t *testing.T) {
 	}
 	outsideDir := t.TempDir()
 	environ = append(environ, "GIT_CEILING_DIRECTORIES="+filepath.Dir(outsideDir))
+
+	root := t.TempDir()
+	initCmd := exec.CommandContext(t.Context(), "git", "init", "-q", root)
+	initCmd.Env = environ
+	require.NoError(t, initCmd.Run())
+	sub := filepath.Join(root, "a", "b")
+	p := filepath.Join(root, filepath.FromSlash(launcher))
+	require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+	require.NoError(t, os.MkdirAll(sub, 0o750))
+	require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\n"), 0o600))
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", got)
+	cmd.Dir = sub
+	cmd.Env = environ
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	assert.Equal(t, "doc-router -agent codex\n", string(out))
+
 	for sub, want := range map[string]string{
 		"doc-router":  `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"PreToolUse"}}` + "\n",
 		"closed-loop": "",
