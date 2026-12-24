@@ -668,7 +668,8 @@ var ErrReadRecipe = xerrors.New("読み取りに分類した target の recipe �
 // ErrUnclassified は、名前で全件を分類する接頭辞の target に、分類が無いこと。
 var ErrUnclassified = xerrors.New("分類の無い make の入口があります")
 
-// MakeRule は、make の入口の Claude の分類の1行。Claude は None（読み取り。規則を出さない）・Ask・Deny のどれか。
+// MakeRule は、make の入口の Claude の分類の1行。Claude は None（規則を出さない）・Ask・Deny のどれか。None のうち
+// Entry か Program を持つ行が読み取りである。
 //
 // 読み取りの行は、recipe が呼ぶ道具を必ず名指し、生成は recipe を Recipe と照らす。Entry は scripts/setup の入口
 // （recipe は `$(call SETUP*_RUN,<Entry>,<Args>)` の1行）。Program は `$(call RUN_SCRIPT_HOST_ARGS,<Program>)` で
@@ -799,7 +800,7 @@ var makeRules = []MakeRule{
 		Reason: readCITrail,
 	},
 
-	// 書き込み（ask）。
+	// 書き込み（ask）と、読み取りと確かめないまま規則なしにした入口（Claude が None で Reason だけを持つ行）。
 	{Target: "setup-account-baseline-default-vpc-check", Claude: None, Reason: "既定の VPC と依存を読むだけで、書かない"},
 	{Target: "setup-account-baseline-default-vpc-delete", Claude: Ask},
 	{Target: "setup-account-baseline-security-contact", Claude: Ask},
@@ -870,7 +871,7 @@ var makeRules = []MakeRule{
 }
 
 // renamedTargets は、setup- へ改名する前の名前から今の名前への対。生成物には今の名前だけを出し、改名の前の宣言を持つ
-// 木を読む guard だけが、旧名を ask として知る。
+// 木を読む guard だけが、旧名を今の名前と同じ判定として知る。
 var renamedTargets = map[string]string{
 	"gh-login":                      "setup-gh-login",
 	"create-default-labels":         "setup-labels-create",
@@ -934,7 +935,7 @@ type MakeVerdict struct {
 
 // MakeVerdicts は、make target ごとの Claude の判定を返します。deny か ask か、伏せを外す代入を持つ target だけを持つ。
 //
-// target の直の判定は、rules の名指し、prefixes の接頭辞、Codex の禁止の分類（当たれば Ask）の順に最初に当たるもので、
+// target の直の判定は、rules の名指し、prefixes の接頭辞の順に最初に当たるもので、
 // どれにも当たらなければ規則なし。その後に prerequisite を辿って強い方を伝播する。rules の target が宣言に無ければ
 // ErrUnknownName、classifiedPrefixes の target が rules に無ければ ErrUnclassified、行の形が誤りなら ErrTable、
 // 読み取りの recipe が合わなければ ErrReadRecipe。unmask の target は rules で読み取りに分類したものに限る。
@@ -945,10 +946,9 @@ func MakeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 // GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
 //
 // その木に規則の無い名前（Codex の名前で挙げた target は宣言の無いもの、名指しの分類・旧名・伏せを外す代入は宣言も
-// 明示の規則も無いもの）は外し、recipe が名指しと合わない読み取りは
-// ask にする。伏せを外す代入は通常の判定と独立に、宣言した target すべてに残す。改名の前の名前（renamedTargets）は
-// ask にする。分類の無い classifiedPrefixes の target は Codex の分類に倒す。別の版の木でも、在る target は生成と同じ
-// 規則で分類し、判定を緩める向きには倒さない。表に無いゴールは UnlistedVerdict が判定する。
+// 明示の規則も無いもの）は外し、recipe が名指しと合わない読み取りと分類の無い classifiedPrefixes の target は規則なしに
+// する。伏せを外す代入は通常の判定と独立に、宣言した target すべてに残す。改名の前の名前（renamedTargets）は今の名前と
+// 同じ判定にする。表に無いゴールは UnlistedVerdict が判定する。
 func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]MakeVerdict, error) {
 	declared := m.declared()
 	names := map[string]string{}
@@ -1007,7 +1007,8 @@ func (m MakeInfo) declared() map[string]bool {
 }
 
 // validateMakeRules は、名指しの分類と接頭辞の分類の形を確かめます。target・接頭辞が空でなく一意、判定は None・Ask・
-// Deny、None と Deny の行は理由を持ち、入口は None の行だけが持ち、None の行は Entry か Program のちょうど1つを持つ。
+// Deny、None と Deny の行は理由を持ち、入口は読み取りの行（Entry か Program を持つ None の行）だけが持ち、Entry と
+// Program を両方は持たない。
 // 誤りは ErrTable。
 func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 	seen := map[string]bool{}
@@ -1112,7 +1113,7 @@ func overlapsClassified(pattern string) bool {
 }
 
 // UnlistedVerdict は、木の判定の表に無いゴール（パターン規則が作る名前など）の Claude の判定を返します。改名の前の
-// 名前は Ask、ほかは名前だけで claudeDirect と Codex の名前の分類に当てる。
+// 名前は今の名前の判定、ほかは名前だけで claudeDirect に当てる。
 func UnlistedVerdict(name string) Verdict {
 	if current, ok := renamedTargets[name]; ok {
 		return ruleVerdict(current)
@@ -1133,8 +1134,7 @@ func ruleVerdict(name string) Verdict {
 }
 
 // claudeDirect は、target の直の Claude の判定を返します。rules の名指し、makePrefixes の接頭辞の順に最初に当たるもので、
-// どちらにも当たらなければ規則なし。Codex の禁止の分類は Claude の判定に使わない —— Claude の ask は、名指しと接頭辞で
-// 残した取り消しにくい書き込みだけに置く（所有者の決定、2026-12-24）。
+// どちらにも当たらなければ規則なし。Codex の禁止の分類は Claude の判定に使わない（scripts/README.md の agent-rules/）。
 func claudeDirect(name string, rules map[string]MakeRule) Verdict {
 	if r, ok := rules[name]; ok {
 		return r.Claude

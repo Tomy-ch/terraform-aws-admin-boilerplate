@@ -803,8 +803,8 @@ func askDecls(extra string) []makedecl.Statement {
 	return stmtsOf([]mf{{name: "a.mk", content: b.String()}})
 }
 
-// verdictDecls は、MakeVerdicts の例の宣言。読み取り・書き込み・規則なし・接頭辞の deny と ask・Codex の分類の ask・
-// 名指しの deny と、それらへ prerequisite で届く親を持つ。
+// verdictDecls は、MakeVerdicts の例の宣言。読み取り・書き込み・規則なし・接頭辞の deny・Codex の禁止に当たるだけの
+// target・名指しの deny と、それらへ prerequisite で届く親を持つ。
 const verdictDecls = ".PHONY: setup-x-check ## 確認\n.PHONY: setup-x-delete ## 削除\n.PHONY: lint ## 検査\n" +
 	"ci-trail: \n.PHONY: ci-trail ## 引く\n.PHONY: parent ## 親\nparent: setup-x-check\n" +
 	".PHONY: both ## 両方\nboth: setup-x-check setup-x-delete\n" +
@@ -947,6 +947,7 @@ func Test_validateMakeRules(t *testing.T) {
 			{name: "道具を持つ書き込み", rules: []MakeRule{{Target: "x", Claude: Ask, Program: "x"}}},
 			{name: "根拠の無い、道具を名指さない規則なし", rules: []MakeRule{{Target: "x", Claude: None}}},
 			{name: "道具を名指さない規則なしの前置き", rules: []MakeRule{{Target: "x", Claude: None, Pre: "@", Reason: "r"}}},
+			{name: "道具を名指さない規則なしの引数", rules: []MakeRule{{Target: "x", Claude: None, Args: " -x", Reason: "r"}}},
 			{name: "入口と道具の両方を持つ読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Program: "p", Reason: "r"}}},
 			{name: "前置きを持つ入口の読み取り", rules: []MakeRule{{Target: "x", Claude: None, Entry: "e", Pre: "@", Reason: "r"}}},
 			{name: "空の接頭辞", prefixes: []MakePrefix{{Claude: Ask, Reason: "r"}}},
@@ -1193,7 +1194,7 @@ func checkMakeRulesReadSetup(t *testing.T) {
 	}
 }
 
-// wantFreeTargets は、読み取りと確かめないまま規則なしにした target の期待（所有者の決定、2026-12-24 で ask を外した）。
+// wantFreeTargets は、読み取りと確かめないまま規則なしにした target の期待。
 // 本体の一覧から作らない。
 var wantFreeTargets = []string{
 	"setup-account-baseline-default-vpc-check", "setup-aws-login", "setup-bootstrap-admin-identity-plan", "setup-gh-login",

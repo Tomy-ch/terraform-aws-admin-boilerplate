@@ -130,7 +130,7 @@ func Test_guard_decide(t *testing.T) {
 
 					continue
 				}
-				// 件が挙げた木（と cwd の S）だけを建てる。trees の漏れは、その木の宣言を読めない判定として表に出る。
+				// 件が挙げた木（と cwd の S）だけを建てる。trees の漏れは lib/agentrules の checkFixture が捕まえる（../X を含むコマンドは X を trees に持つ）。
 				only := map[string]bool{"S": true}
 				for _, tr := range fx.Trees {
 					only[tr] = true

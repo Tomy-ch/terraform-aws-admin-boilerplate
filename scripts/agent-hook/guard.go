@@ -55,7 +55,7 @@ var (
 	}
 	decMakeAsk = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "make.ask",
-		Reason: "実環境か GitHub に書く、CI だけ・所有者だけが走らせる make target は確かめてから走らせる",
+		Reason: "実環境か GitHub の設定に書く、取り消しにくい make target は確かめてから走らせる",
 		Basis:  "make の入口の分類（scripts/lib/agentrules）",
 	}
 	decMakeUnmask = agentrules.Decision{
@@ -350,6 +350,7 @@ func mentionsTool(command string) bool {
 }
 
 // calls は、起動の並びの判定のうち強い方を返します。dirs は起動ごとの走るディレクトリ（cwdMap）。$PWD の参照はそこで解く。
+// 期限を過ぎたら、それまでの判定を返し、残りの起動は判定しない。
 func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentrules.Decision {
 	best := none
 	for _, c := range calls {

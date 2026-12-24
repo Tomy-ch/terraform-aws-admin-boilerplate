@@ -74,7 +74,7 @@ type Op struct {
 	// Claude は Deny・Ask・Allow か None（空も None）。
 	Claude Verdict
 	// Unknown は、Pattern か Match に要る語が字面で決まらないときの Claude の判定。Deny か空（規則なし）で、Ask は
-	// 置けない —— 判定できない起動で確認を出すと、答える人の居ない窓が止まる（所有者の決定、2026-12-24）。
+	// 置けない（理由は .claude/README.md の「権限と hook」）。
 	Unknown Verdict
 	// StaticFromPattern は、Pattern の字句の組み合わせごとに、Claude の静的な規則の対（`Bash(X)` と `Bash(X *)`）を出すか。
 	StaticFromPattern bool
@@ -291,8 +291,8 @@ var ops = []Op{
 	// ここから下は Claude だけの行。Codex の判定は上の行が持つ。
 	//
 	// Claude の deny は、所有者がどんな状況でも許さない操作だけに置く（履歴の書き換え、保護 ref への push、実環境への
-	// apply、秘密を出力に載せる操作）。ask は、実環境とリポジトリの設定を変える、取り消しにくい書き込みだけに置く ——
-	// ask は所有者が答えるまでセッションを止める（所有者の決定、2026-12-24）。
+	// apply、秘密を出力に載せる操作）。ask は、実環境とリポジトリの設定を変える、取り消しにくい書き込みだけに置く
+	// （.claude/README.md の「権限と hook」）。
 	{
 		ID: "git.push.force", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce},
 		Claude: Deny, Unknown: Deny,

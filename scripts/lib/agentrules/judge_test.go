@@ -40,7 +40,7 @@ func Test_Judge(t *testing.T) {
 			id   string
 		}{
 			{name: "当たった行のうち強い方", tool: "aws", args: "secretsmanager get-secret-value", want: Deny, id: "aws.secret"},
-			{name: "同じ強さなら表で先の行（aws.write は aws.any より先）", tool: "aws", args: "iam delete-role", want: Ask, id: "aws.write"},
+			{name: "同じ強さなら表で先の行（aws.write は aws.inject より先）", tool: "aws", args: "iam delete-role --cli-input-json x", want: Ask, id: "aws.write"},
 			{name: "書き込みでない aws は規則なし", tool: "aws", args: "s3 ls", want: None},
 			{name: "global option を除いて Pattern に当てる", tool: "terraform", args: "-chdir=x apply", want: Deny, id: "tf.apply"},
 			{name: "terraform の読み取りは規則なし", tool: "terraform", args: "state list", want: None},
@@ -61,14 +61,6 @@ func Test_Judge(t *testing.T) {
 				}
 			})
 		}
-
-		t.Run("同じ強さなら、字面で当たった行を Unknown の行より先にする（保護ブランチの宣言を読めないときのタグ宛ての push）", func(t *testing.T) {
-			t.Parallel()
-			got := Judge("git", args("push origin v1.2.3"), MatchContext{BranchesUnknown: true})
-			assert.Equal(t, Ask, got.Verdict)
-			assert.Equal(t, "git.push.tag", got.ID)
-			assert.False(t, got.Unknown)
-		})
 	})
 }
 

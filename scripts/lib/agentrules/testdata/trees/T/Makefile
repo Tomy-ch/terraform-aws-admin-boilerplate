@@ -90,3 +90,7 @@ setup-new-entry:
 	@echo new
 
 setup-example-%: ; @true
+
+.PHONY: s-only ## T では規則なし
+s-only:
+	@echo s-only
