@@ -38,11 +38,12 @@ Extract two sets:
 - **The edges** — counterpart, direction, label, cited evidence. Keep `未確定` edges; they are real
   entries and can drift like any other.
 - **The placed pairs** — every `(種類, 相手)` in 候補の対応, with the edge or 内側 it maps to. Undo the
-  one escape (`\|` back to `|`) before comparing.
+  one escape (`\|` back to `|`) and read a code span delimited by a longer backquote run as
+  Markdown does, before comparing.
 
 Check the map's own shape before comparing: a pair placed more than once, or a placement naming an
-edge ID that 辺 does not have, is reported under 地図の形の誤り. A set difference cannot see a pair
-moved to a wrong or missing edge, so this check is what catches it.
+edge ID that 辺 does not have, is reported under 地図の形の誤り. This catches a pair moved to an edge that
+does not exist; a pair moved to another existing edge passes it and is caught in Step 3.
 
 ## Step 2. Re-enumerate (deterministic — do not delegate)
 
@@ -66,7 +67,9 @@ Three kinds of divergence, kept separate because they ask for different things:
 - **根拠が変わった辺** — both present, but the evidence the map cites no longer holds. For a labelled
   edge, ask whether it still supports the label; for a `未確定` edge, ask whether the structural facts
   the map records, the evidence behind each candidate, and the premise of its open question still hold
-  (a contract parameter that lost its version is a change even though nobody chose a label). Open each cited `file:line` and the ADR it names: provider shapes now reaching a public
+  (a contract parameter that lost its version is a change even though nobody chose a label). Also
+  check that each pair's `file:line` still belongs to the edge it is placed under — a pair moved to
+  the wrong existing edge is visible only here. Open each cited `file:line` and the ADR it names: provider shapes now reaching a public
   `variable`, a published contract (a README's 公開契約, a contract parameter) withdrawn or newly added,
   a pair once 内側 whose writer is no longer declared in this repository.
 

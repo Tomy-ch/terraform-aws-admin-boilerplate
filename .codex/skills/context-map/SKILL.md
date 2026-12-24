@@ -6,8 +6,9 @@ description: >-
 
 # Context Map
 
-Produces `docs/context-map.md`: one page characterising every place this repository touches something
-it does not own, using Evans's relationship vocabulary for the edges. The map's ownership is
+Produces `docs/context-map.md`: one page characterising the places this repository touches something
+it does not own — every candidate `make contact-points` enumerates, and the consumers found by looking
+for the inbound direction — using Evans's relationship vocabulary for the edges. The map's ownership is
 [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定2; it is written in
 Japanese as a single document (決定6・7), with no translation pair.
 
@@ -152,8 +153,8 @@ Write `docs/context-map.md` in Japanese:
   moves.
 - **候補の対応** — every distinct `(種類, 相手)` pair from Step 1, each mapped to one edge or to 内側
   with the declaration that writes the other side. Write the 相手 exactly as the tool printed it,
-  inside backquotes, with each `|` written as `\|` (the only escape; the audit undoes it before
-  comparing), so the pair can be compared mechanically. Each pair is placed exactly once, and each
+  inside backquotes, with each `|` written as `\|` (the audit undoes it before comparing; a 相手
+  that contains a backquote takes a longer backquote run as its delimiter, as Markdown code spans do), so the pair can be compared mechanically. Each pair is placed exactly once, and each
   edge ID it names exists in 辺. A pair the map does not place is what
   `$context-map-audit` reports first.
 - **図** — a mermaid diagram of nodes and labelled edges, no styling beyond the labels.
