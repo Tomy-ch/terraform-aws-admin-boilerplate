@@ -1,0 +1,199 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"scripts/lib/checksdecl"
+	"scripts/lib/removaltouch"
+	"scripts/lib/xerrors"
+)
+
+var (
+	// errPatch は、差分を、変更したファイルごとの行の範囲として解釈できないことを表す。gate は走るべき検査の集合を
+	// 決められない（ADR-0603 決定18）。
+	errPatch = xerrors.New("差分を解釈できません")
+	// errNoScope は、select の検査があるのに、取り除きの範囲の宣言が base の commit にも Pull Request の木にも無いことを表す。
+	errNoScope = xerrors.New("取り除きの範囲の宣言がありません")
+
+	hunkRe = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
+)
+
+// hasSelect は、判定する検査に select の検査があるかを返す。
+func hasSelect(d checksdecl.Decl) bool {
+	return slices.ContainsFunc(d.Checks, func(c checksdecl.Check) bool { return c.Select != "" })
+}
+
+// removalTouched は、base...head の変更が取り除きに関わるかの理由を返す（ADR-0603 決定17）。範囲の宣言は base の commit
+// declRev から読む。base に無いとき（宣言を足す Pull Request）だけ head から読む。差分は changedFiles が返したファイル
+// files と1件ずつ突き合わせ、食い違えば errPatch にする。
+func removalTouched(g gitReader, declRev, base, head string, files []string) ([]removaltouch.Reason, error) {
+	scope, err := readScope(g, declRev, head)
+	if err != nil {
+		return nil, err
+	}
+	mb, err := g.mergeBase(base, head)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := g.patch(base + "..." + head)
+	if err != nil {
+		return nil, err
+	}
+	sections, err := parsePatch(string(raw))
+	if err != nil {
+		return nil, err
+	}
+	if err := sameFiles(files, sections); err != nil {
+		return nil, err
+	}
+	changes := make([]removaltouch.FileChange, 0, len(sections))
+	for _, s := range sections {
+		fc, err := fileChange(g, scope, mb, head, s)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, fc)
+	}
+	return removaltouch.Judge(scope, changes), nil
+}
+
+func readScope(g gitReader, declRev, head string) (removaltouch.Scope, error) {
+	raw, err := g.show(declRev, removaltouch.File)
+	if err != nil {
+		if raw, err = g.show(head, removaltouch.File); err != nil {
+			return removaltouch.Scope{}, xerrors.Wrapf(errNoScope, "%s: %v", removaltouch.File, err)
+		}
+	}
+	s, err := removaltouch.ParseScope(raw)
+	if err != nil {
+		return removaltouch.Scope{}, xerrors.Wrap(err, removaltouch.File)
+	}
+	return s, nil
+}
+
+// section は、差分のファイル1つ。
+type section struct {
+	path      string
+	added     bool
+	deleted   bool
+	binary    bool
+	baseLines []removaltouch.Range
+	headLines []removaltouch.Range
+}
+
+// parsePatch は、[patchArgs] の差分をファイルごとに分ける。rename を分けた差分では、ヘッダの a/ と b/ のパスは同じで、
+// 長さからパスを切り出せる。引用符で囲まれたパスと、読めない hunk の見出しは errPatch にする。
+func parsePatch(raw string) ([]section, error) {
+	var out []section
+	for _, line := range strings.Split(raw, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			p, err := headerPath(strings.TrimPrefix(line, "diff --git "))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, section{path: p})
+		case len(out) == 0:
+			if line != "" {
+				return nil, xerrors.Wrapf(errPatch, "ファイルの見出しの前に行があります: %q", line)
+			}
+		case strings.HasPrefix(line, "new file mode "):
+			out[len(out)-1].added = true
+		case strings.HasPrefix(line, "deleted file mode "):
+			out[len(out)-1].deleted = true
+		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
+			out[len(out)-1].binary = true
+		case strings.HasPrefix(line, "@@"):
+			b, h, err := parseHunk(line)
+			if err != nil {
+				return nil, err
+			}
+			cur := &out[len(out)-1]
+			if b.Count > 0 {
+				cur.baseLines = append(cur.baseLines, b)
+			}
+			if h.Count > 0 {
+				cur.headLines = append(cur.headLines, h)
+			}
+		}
+	}
+	return out, nil
+}
+
+func headerPath(rest string) (string, error) {
+	n := len(rest)
+	if strings.HasPrefix(rest, `"`) || n < 7 || (n-5)%2 != 0 {
+		return "", xerrors.Wrapf(errPatch, "ファイルの見出しを読めません: %q", rest)
+	}
+	l := (n - 5) / 2
+	a, b := rest[:2+l], rest[3+l:]
+	if !strings.HasPrefix(a, "a/") || !strings.HasPrefix(b, "b/") || a[2:] != b[2:] {
+		return "", xerrors.Wrapf(errPatch, "ファイルの見出しを読めません: %q", rest)
+	}
+	return a[2:], nil
+}
+
+func parseHunk(line string) (removaltouch.Range, removaltouch.Range, error) {
+	m := hunkRe.FindStringSubmatch(line)
+	if m == nil {
+		return removaltouch.Range{}, removaltouch.Range{}, xerrors.Wrapf(errPatch, "hunk の見出しを読めません: %q", line)
+	}
+	num := func(s string) int {
+		if s == "" {
+			return 1
+		}
+		v, _ := strconv.Atoi(s)
+		return v
+	}
+	return removaltouch.Range{Start: num(m[1]), Count: num(m[2])}, removaltouch.Range{Start: num(m[3]), Count: num(m[4])}, nil
+}
+
+// sameFiles は、差分のファイルが、changedFiles が返したファイルと同じ集合かを確かめる。
+func sameFiles(files []string, sections []section) error {
+	got := make([]string, 0, len(sections))
+	for _, s := range sections {
+		got = append(got, s.path)
+	}
+	want := slices.Sorted(slices.Values(files))
+	slices.Sort(got)
+	if !slices.Equal(want, got) {
+		return xerrors.Wrapf(errPatch, "変更したファイル %d 件と、差分のファイル %d 件が食い違います", len(want), len(got))
+	}
+	return nil
+}
+
+// fileChange は、差分のファイル s の判定の入力を組み立てる。中身は、範囲の宣言のパスに当たらず、その側で行を変えたときだけ
+// 読む（基点の版は merge-base mb から）。
+func fileChange(g gitReader, scope removaltouch.Scope, mb, head string, s section) (removaltouch.FileChange, error) {
+	fc := removaltouch.FileChange{Path: s.path, BaseLines: s.baseLines, HeadLines: s.headLines, Binary: s.binary}
+	if slices.ContainsFunc(scope.Paths, func(p string) bool { return checksdecl.MatchGlob(p, s.path) }) {
+		return fc, nil
+	}
+	if len(s.baseLines) > 0 && !s.added {
+		b, err := g.show(mb, s.path)
+		if err != nil {
+			return removaltouch.FileChange{}, err
+		}
+		fc.Base = string(b)
+	}
+	if len(s.headLines) > 0 && !s.deleted {
+		b, err := g.show(head, s.path)
+		if err != nil {
+			return removaltouch.FileChange{}, err
+		}
+		fc.Head = string(b)
+	}
+	return fc, nil
+}
+
+// removalNote は、判定の理由を、job の出力と表に添える1行にする。
+func removalNote(reasons []removaltouch.Reason) string {
+	if len(reasons) == 0 {
+		return "取り除きに関わる: いいえ"
+	}
+	return fmt.Sprintf("取り除きに関わる: はい（%d ファイル。最初: %s）", len(reasons), reasons[0])
+}

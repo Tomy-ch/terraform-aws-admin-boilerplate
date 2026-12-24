@@ -673,7 +673,7 @@ func Test_writeChanges(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "out")
 			require.NoError(t, os.WriteFile(p, []byte("x=1\n"), 0o600))
 			var out bytes.Buffer
-			require.NoError(t, writeChanges(p, []string{"a"}, 3, &out))
+			require.NoError(t, writeChanges(p, []string{"a"}, 3, nil, &out))
 			got, err := os.ReadFile(p) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
 			assert.Equal(t, "x=1\nrun=[\"a\"]\n", string(got))
@@ -683,11 +683,18 @@ func Test_writeChanges(t *testing.T) {
 			t.Parallel()
 			p := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.NoError(t, writeChanges(p, nil, 0, &out))
+			require.NoError(t, writeChanges(p, nil, 0, nil, &out))
 			got, err := os.ReadFile(p) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
 			assert.Equal(t, "run=[]\n", string(got))
 			assert.Contains(t, out.String(), "走るべき検査 0 件")
+		})
+
+		t.Run("添える行を1行ずつ書く", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, writeChanges(filepath.Join(t.TempDir(), "out"), nil, 0, []string{"取り除きに関わる: いいえ"}, &out))
+			assert.Contains(t, out.String(), "ℹ️ 取り除きに関わる: いいえ\n")
 		})
 	})
 
@@ -697,13 +704,13 @@ func Test_writeChanges(t *testing.T) {
 		t.Run("出力先が無ければ使い方の誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.ErrorIs(t, writeChanges("", nil, 0, &out), errUsage)
+			require.ErrorIs(t, writeChanges("", nil, 0, nil, &out), errUsage)
 		})
 
 		t.Run("出力先を開けなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.ErrorIs(t, writeChanges(filepath.Join(t.TempDir(), "no", "dir"), nil, 0, &out), errWrite)
+			require.ErrorIs(t, writeChanges(filepath.Join(t.TempDir(), "no", "dir"), nil, 0, nil, &out), errWrite)
 		})
 	})
 }
@@ -737,6 +744,13 @@ func Test_report(t *testing.T) {
 			assert.Contains(t, got, "| a | はい | はい | failure | ❌ |\n")
 			assert.Contains(t, got, "\n❌ "+errFailed.Error()+"\n")
 			assert.Equal(t, got, out.String())
+		})
+
+		t.Run("添える行を表の前に書く", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, report("", "gate", []row{{Name: "a", OK: true, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
+			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
 		})
 
 		t.Run("summary が既にあれば追記し、前の内容を残す", func(t *testing.T) {

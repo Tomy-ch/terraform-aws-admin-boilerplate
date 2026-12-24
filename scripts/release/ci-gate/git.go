@@ -21,10 +21,17 @@ var (
 )
 
 // gitReader は、ci-gate が git から読むもの。show は rev の木の path の中身を、diff は `git diff` に args を
-// 渡した標準出力を返す。
+// 渡した標準出力を、mergeBase は2つの commit の merge-base を、patch は範囲 rng の文脈の無い差分（[patchArgs]）を返す。
 type gitReader struct {
-	show func(rev, path string) ([]byte, error)
-	diff func(args ...string) ([]byte, error)
+	show      func(rev, path string) ([]byte, error)
+	diff      func(args ...string) ([]byte, error)
+	mergeBase func(a, b string) (string, error)
+	patch     func(rng string) ([]byte, error)
+}
+
+// patchArgs は、patch が git に渡す引数。パスを引用符で囲まず、rename を分け、文脈の行を付けない。
+func patchArgs(rng string) []string {
+	return []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", rng}
 }
 
 // hostGit は、dir のリポジトリを実物の git で読む gitReader を返す。
@@ -32,6 +39,11 @@ func hostGit(dir string) gitReader {
 	return gitReader{
 		show: func(rev, path string) ([]byte, error) { return git(dir, "show", rev+":"+path) },
 		diff: func(args ...string) ([]byte, error) { return git(dir, append([]string{"diff"}, args...)...) },
+		mergeBase: func(a, b string) (string, error) {
+			out, err := git(dir, "merge-base", a, b)
+			return strings.TrimSpace(string(out)), err
+		},
+		patch: func(rng string) ([]byte, error) { return git(dir, patchArgs(rng)...) },
 	}
 }
 
