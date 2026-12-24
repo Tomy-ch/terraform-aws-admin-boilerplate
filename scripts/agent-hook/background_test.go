@@ -429,13 +429,11 @@ func Test_buildTree(t *testing.T) {
 			bin := filepath.Join(root, "tmp", "bin")
 			require.NoError(t, os.MkdirAll(bin, 0o750))
 			// recipe は印を置き、孤児になりうる子（sleep の後に late を書く）を走らせて待つ。
-			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; (sleep 2; touch late) & wait\n"
+			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; (sleep 2; touch late) & touch ready; wait\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildPrevRel)), []byte("prev"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(binaryRel)), []byte("half"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
-			require.Error(t, buildTree(ctx, root))
+			require.Error(t, buildStopped(t, root, filepath.Join(root, "ready")))
 			assert.NoFileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
 			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
 			require.NoError(t, err)
@@ -456,9 +454,7 @@ func Test_buildTree(t *testing.T) {
 			// recipe は、起動より先の時刻（手の build が後から置き直した印）を印に付けて待つ。
 			recipe := buildTarget + ":\n\t@touch -t 203001010000 tmp/bin/.agent-hook.build.running; sleep 5\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
-			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-			defer cancel()
-			require.Error(t, buildTree(ctx, root))
+			require.Error(t, buildStopped(t, root, filepath.Join(root, filepath.FromSlash(buildRunningRel))))
 			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
 			require.NoError(t, err)
 			assert.Equal(t, "manual", string(got))
@@ -561,7 +557,23 @@ func Test_spawnBackground(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, spawnBackground(t.Context(), "-test.run=^$"))
+		root := t.TempDir()
+		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
+		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\ntouch \"$PWD/ran-$1\"\n"), 0o700)) //nolint:gosec // G306: テストの binary の置き場
+		require.NoError(t, spawnBackground(t.Context(), "x", "-root", root))
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(filepath.Join(root, "ran-x"))
+
+			return err == nil
+		}, 10*time.Second, 10*time.Millisecond, "木の binary を、木の直下で起動する")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, spawnBackground(t.Context(), "x"), errSpawnArgs)
+		require.ErrorIs(t, spawnBackground(t.Context(), "x", "-y", "/r"), errSpawnArgs)
+		require.Error(t, spawnBackground(t.Context(), "x", "-root", t.TempDir()), "木に binary が無い")
 	})
 }
 
@@ -677,4 +689,22 @@ func Test_embeddedID(t *testing.T) {
 		assert.Empty(t, embeddedID(setting("-X main.buildID=")), "空の値")
 		assert.Empty(t, embeddedID(&debug.BuildInfo{}), "-ldflags が無い")
 	})
+}
+
+// buildStopped は、木 root で buildTree を走らせ、recipe が started を置いた（走り出した）のを見てから取り消し、buildTree の誤りを
+// 返します。期限の長さで待たないので、重い機械でも recipe が走る前に止めることはない。
+func buildStopped(t *testing.T, root, started string) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- buildTree(ctx, root) }()
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(started)
+
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "recipe が走り出さない")
+	cancel()
+
+	return <-done
 }

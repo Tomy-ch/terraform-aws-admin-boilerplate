@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -59,13 +60,15 @@ type buildState struct {
 	Result string `json:"result"`
 }
 
-// spawnBackground は、いま走っている binary を args で、待たずに切り離して起動します。標準の入出力は捨てる。
+// spawnBackground は、木の binary（-root の木の tmp/bin/agent-hook）を args で、待たずに切り離して起動します。args は
+// `<下位コマンド> -root <木>` の形で、木は最後の引数。起動する名前は木の直下からの固定の相対の path で、呼び手は先に、走っている
+// binary がその binary そのものであることを確かめる（ownBinary）。標準の入出力は捨てる。
 func spawnBackground(ctx context.Context, args ...string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return xerrors.Wrap(err, "executable")
+	if len(args) < 3 || args[len(args)-2] != "-root" {
+		return xerrors.Wrap(errSpawnArgs, strings.Join(args, " "))
 	}
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), exe, args...) //nolint:gosec // G204: 起動するのはこの binary 自身で、引数は固定の下位コマンドと、git が答えた作業ツリーの直下
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), "./"+binaryRel, args...) //nolint:gosec // G204: 起動するのは木の直下からの固定の相対の path の binary で、引数は固定の下位コマンドと木の直下
+	cmd.Dir = args[len(args)-1]
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return xerrors.Wrap(err, args[0])
@@ -73,6 +76,9 @@ func spawnBackground(ctx context.Context, args ...string) error {
 
 	return xerrors.Wrap(cmd.Process.Release(), args[0])
 }
+
+// errSpawnArgs は、切り離す起動の引数が `<下位コマンド> -root <木>` の形でないこと。
+var errSpawnArgs = xerrors.New("切り離す起動の引数の形が違います")
 
 // ownBinary は、いま走っている binary が、木 root の binary（root/tmp/bin/agent-hook）そのものかを返します。別の木の binary
 // なら、その木を作り直さない（Claude Code の木と hook の cwd の木を取り違えて、別の木の binary を書き換えないため）。

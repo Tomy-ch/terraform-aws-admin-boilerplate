@@ -129,7 +129,7 @@ func runSessionStart(ctx context.Context, args []string, p hookpayload.Payload, 
 	if msg != "" {
 		return writeContext(e.stdout, eventSessionStart, msg)
 	}
-	if startedSession(p.Source) {
+	if startedSession(p.Source) && ownBinary(e, root) {
 		_ = e.spawnBackground(ctx, "fetch-release", "-root", root)
 	}
 

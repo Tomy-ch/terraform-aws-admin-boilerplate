@@ -195,6 +195,7 @@ func Test_runSessionStart(t *testing.T) {
 			t.Run(agent+": hook の cwd の checkout の1行を、SessionStart の文脈へ足して 0", func(t *testing.T) {
 				t.Parallel()
 				e, r, out, errb := hookEnv(root, id)
+				e.executable = ownExe(t, root)
 				assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agent), hookInput(t, in), e))
 				event, text := contextOf(t, out.String())
 				assert.Equal(t, "SessionStart", event)
@@ -205,11 +206,21 @@ func Test_runSessionStart(t *testing.T) {
 			})
 		}
 
+		t.Run("走る binary が別の木の binary なら fetch を起動しない", func(t *testing.T) {
+			t.Parallel()
+			other, _ := hookTree(t)
+			e, r, _, _ := hookEnv(root, id)
+			e.executable = ownExe(t, other)
+			assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
+			assert.Empty(t, r.background)
+		})
+
 		t.Run("source が clear・compact なら fetch を起動しない", func(t *testing.T) {
 			t.Parallel()
 
 			for _, source := range []string{"clear", "compact"} {
 				e, r, _, _ := hookEnv(root, id)
+				e.executable = ownExe(t, root)
 				in := map[string]any{"cwd": root, "hook_event_name": "SessionStart", "session_id": "s1", "source": source}
 				assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
 				assert.Empty(t, r.background, source)

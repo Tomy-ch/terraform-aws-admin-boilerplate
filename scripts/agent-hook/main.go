@@ -94,7 +94,7 @@ type env struct {
 	spawnSend func(ctx context.Context, repo string) error
 	// executable は、いま走っている binary の path を返す（os.Executable）。
 	executable func() (string, error)
-	// spawnBackground は、いま走っている binary を args で、待たずに切り離して起動する（作り直しと fetch）。
+	// spawnBackground は、木の binary を args で、待たずに切り離して起動する（作り直しと fetch）。
 	spawnBackground func(ctx context.Context, args ...string) error
 	// build は、木 root の binary を作り直す（make agent-hook-build）。
 	build func(ctx context.Context, root string) error
