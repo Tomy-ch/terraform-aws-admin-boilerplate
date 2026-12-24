@@ -50,7 +50,7 @@ func Test_findRegions(t *testing.T) {
 		}, "生成した形でない行があります"},
 		"区間の中に表が2つある": {func(s string) string { return strings.Replace(s, exEnd, "\n    | 2つ目 |\n"+exEnd, 1) }, "生成した形でない行があります"},
 		"生成した表に手書きの行が直に続く": {func(s string) string {
-			return strings.Replace(s, "| なし |\n\n"+exEnd, "| なし |\n    | R1 | 手書きの補足 |\n\n"+exEnd, 1)
+			return strings.Replace(s, "| none |\n\n"+exEnd, "| none |\n    | R1 | 手書きの補足 |\n\n"+exEnd, 1)
 		}, "生成した形でない行があります"},
 		"区間の中身が見出しで始まらない": {func(s string) string {
 			return strings.Replace(s, exBegin+"\n", exBegin+"\n    | 行 | 文 |\n", 1)
@@ -160,9 +160,9 @@ func Test_generatedShape(t *testing.T) {
 		body   string
 	}{
 		"S3 object の区間に例外の表":     {s3ObjectRegion, generatedExceptions},
-		"見出しだけで区切りが無い":           {exceptionRegion, "| 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |"},
-		"見出しの字面だけが違う":            {exceptionRegion, strings.Replace(generatedExceptions, "| 条件 |", "| 条件の欄 |", 1)},
-		"本文の行の条件がなしでない":          {exceptionRegion, strings.Replace(generatedExceptions, "| なし |", "| あり |", 1)},
+		"見出しだけで区切りが無い":           {exceptionRegion, "| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |"},
+		"見出しの字面だけが違う":            {exceptionRegion, strings.Replace(generatedExceptions, "| Condition |", "| Condition column |", 1)},
+		"本文の行の条件が none でない":      {exceptionRegion, strings.Replace(generatedExceptions, "| none |", "| yes |", 1)},
 		"本文の行の ID が例外の ID の形でない": {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
 	} {
 		t.Run(name+"なら、区間の誤り", func(t *testing.T) {
@@ -289,11 +289,11 @@ func Test_s3Order(t *testing.T) {
 func Test_comboCells(t *testing.T) {
 	t.Parallel()
 
-	t.Run("並びの各語をバッククォートで囲んで・でつなぎ、条件をなしと書く", func(t *testing.T) {
+	t.Run("並びの各語をバッククォートで囲んでカンマでつなぎ、条件を none と書く", func(t *testing.T) {
 		t.Parallel()
 
 		c := combo{Address: "a.b", Sid: "S", Actions: []string{"x:A", "x:B"}, Resources: []string{"r1", "r2"}}
-		assert.Equal(t, "`a.b` | `S` | `x:A`・`x:B` | `r1`・`r2` | なし |", comboCells(c))
+		assert.Equal(t, "`a.b` | `S` | `x:A`, `x:B` | `r1`, `r2` | none |", comboCells(c))
 	})
 }
 
@@ -331,10 +331,10 @@ func Test_renderS3(t *testing.T) {
 			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
 		}, d)
 		assert.Equal(t, []string{
-			"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+			"| Policy (address from github-oidc) | Sid | Action | Resource | Condition |",
 			"| --- | --- | --- | --- | --- |",
-			"| `aws_iam_policy.boundary[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/branch/*` | なし |",
-			"| `aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*` | なし |",
+			"| `aws_iam_policy.boundary[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/branch/*` | none |",
+			"| `aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*` | none |",
 		}, got)
 	})
 }
@@ -455,7 +455,7 @@ func Test_copyRegions(t *testing.T) {
 	t.Parallel()
 
 	header := strings.Join(renderExceptions(nil, decl{}), "\n")
-	row := "| X1 | `Sid` | `s3:GetObject` | a | b | なし |"
+	row := "| X1 | `Sid` | `s3:GetObject` | a | b | none |"
 	src := "S\n<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n" + header + "\n" + row + "\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->\nS2"
 
 	t.Run("訳の区間の中身だけを正本の中身に置き換える", func(t *testing.T) {
@@ -492,7 +492,7 @@ func Test_copyRegions(t *testing.T) {
 		t.Parallel()
 
 		s3Header := strings.Join(renderS3(nil, decl{}), "\n")
-		s3Row := "| `Sid` | `aws_s3_object.x` | a | b | なし |"
+		s3Row := "| `Sid` | `aws_s3_object.x` | a | b | none |"
 		s3Src := "<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n" + s3Header + "\n" + s3Row + "\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->"
 		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n"+s3Header+"\n\n"+s3Row+"\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", s3Src)
 		require.ErrorIs(t, err, errRegion)
