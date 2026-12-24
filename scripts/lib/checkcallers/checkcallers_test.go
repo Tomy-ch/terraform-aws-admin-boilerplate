@@ -173,21 +173,23 @@ func TestRender(t *testing.T) {
 		assert.Empty(t, r.Needs)
 	})
 
-	t.Run("secret を渡さない対象で、呼ばれる側が secret を宣言すれば誤り", func(t *testing.T) {
+	t.Run("secret を渡さない対象で、呼ばれる側が secret を宣言すれば、required でなくとも誤り", func(t *testing.T) {
 		t.Parallel()
-		tg := Target{File: "r.yaml", NoSecrets: true, checks: func(checksdecl.Decl) ([]checksdecl.Check, error) {
-			return []checksdecl.Check{{Name: "p", Workflow: "p.yaml"}}, nil
-		}}
-		_, err := Render(tg, decl(), read)
+		optional := func(string) ([]byte, error) {
+			return []byte("on:\n  workflow_call:\n    secrets:\n      OPT:\n        required: false\njobs:\n  x:\n    permissions:\n      contents: read\n"), nil
+		}
+		tg := Target{File: "r.yaml", NoSecrets: true, checks: treeChecks}
+		_, err := Render(tg, decl(), optional)
 		require.ErrorIs(t, err, ErrCalled)
-		assert.Contains(t, err.Error(), "AWS_ACCOUNT_ID")
+		assert.Contains(t, err.Error(), "OPT")
 	})
 
-	t.Run("secret を渡さない対象でも、呼ばれる側が secret を宣言しなければ作る", func(t *testing.T) {
+	t.Run("secret を渡さない対象でも、呼ばれる側が secret を宣言しなければ、secrets の無い job を作る", func(t *testing.T) {
 		t.Parallel()
 		tg := Target{File: "r.yaml", NoSecrets: true, checks: treeChecks}
-		_, err := Render(tg, decl(), read)
+		r, err := Render(tg, decl(), read)
 		require.NoError(t, err)
+		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
 	})
 
 	t.Run("検査を選べなければ、その誤りを返す", func(t *testing.T) {
@@ -281,6 +283,10 @@ func Test_readCalled(t *testing.T) {
 		},
 		"job が permissions を持たなければ workflow の permissions を使う": {src: files["c.yaml"], perms: map[string]string{"contents": "read"}},
 		"none だけの権限は和に入れない":                                    {src: files["n.yaml"], perms: map[string]string{"contents": "read"}},
+		"secrets が空なら渡さない": {
+			src:   "on:\n  workflow_call:\n    secrets:\njobs:\n  x:\n    permissions:\n      contents: read\n",
+			perms: map[string]string{"contents": "read"},
+		},
 		"secrets は宣言の順に並べる": {
 			src:   "on:\n  workflow_call:\n    secrets:\n      B:\n      A:\njobs:\n  x:\n    permissions:\n      contents: read\n",
 			perms: map[string]string{"contents": "read"}, secrets: []string{"B", "A"},
@@ -297,13 +303,15 @@ func Test_readCalled(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		"YAML として読めない": "on: [\n",
-		"空の文書":         "",
-		"jobs が無い":     "on:\n  workflow_call:\n",
-		"jobs が空":      "on:\n  workflow_call:\njobs: {}\n",
-		"job にも workflow にも permissions が無い": "on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n",
-		"permissions が mapping でない":          "on:\n  workflow_call:\njobs:\n  x:\n    permissions: read-all\n",
-		"知らない値":                              "on:\n  workflow_call:\njobs:\n  x:\n    permissions:\n      contents: admin\n",
+		"workflow_call.secrets が mapping でない": "on:\n  workflow_call:\n    secrets: [A]\njobs:\n  x:\n    permissions:\n      contents: read\n",
+		"workflow_call.secrets が別名":           "x: &s\n  A:\non:\n  workflow_call:\n    secrets: *s\njobs:\n  x:\n    permissions:\n      contents: read\n",
+		"YAML として読めない":                        "on: [\n",
+		"空の文書":                                "",
+		"jobs が無い":                            "on:\n  workflow_call:\n",
+		"jobs が空":                             "on:\n  workflow_call:\njobs: {}\n",
+		"job にも workflow にも permissions が無い":  "on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n",
+		"permissions が mapping でない":           "on:\n  workflow_call:\njobs:\n  x:\n    permissions: read-all\n",
+		"知らない値":                               "on:\n  workflow_call:\njobs:\n  x:\n    permissions:\n      contents: admin\n",
 	}
 	for name, src := range bad {
 		t.Run(name+"なら誤り", func(t *testing.T) {

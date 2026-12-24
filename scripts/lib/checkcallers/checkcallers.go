@@ -205,10 +205,14 @@ func readCalled(raw []byte) (called, error) {
 	_, on := lookup(root, "on")
 	_, wc := lookup(on, "workflow_call")
 	_, sec := lookup(wc, "secrets")
-	if sec != nil && sec.Kind == yaml.MappingNode {
+	switch {
+	case sec == nil || sec.ShortTag() == "!!null":
+	case sec.Kind == yaml.MappingNode:
 		for i := 0; i < len(sec.Content); i += 2 {
 			out.secrets = append(out.secrets, sec.Content[i].Value)
 		}
+	default:
+		return called{}, xerrors.Wrap(ErrCalled, "workflow_call.secrets が mapping ではありません")
 	}
 	return out, nil
 }

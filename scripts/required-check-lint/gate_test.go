@@ -1272,6 +1272,31 @@ func Test_placementFindings(t *testing.T) {
 			placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
 	})
 
+	t.Run("集める job の needs が flow の並びで区間の外なら、項ごとに落とす", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
+			"    needs: [changes, call-a, call-b]\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		got := placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers)
+		require.Len(t, got, 2, messages(got))
+		assert.Equal(t, []string{
+			"job `gate` の needs の `call-a` が check-callers の needs の区間（29-30 行目）の外にあります",
+			"job `gate` の needs の `call-b` が check-callers の needs の区間（29-30 行目）の外にあります",
+		}, []string{got[0].Message, got[1].Message})
+	})
+
+	t.Run("区間が空で needs が null なら配置の違反にせず、needs の欠けは集める job の規則が落とす", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
+			"    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		assert.Empty(t, placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
+		msgs := messages(gateWorkflowFindings(regionSpec(), d, "checks.json", regionCalled(t)))
+		assert.Contains(t, msgs, "pr-gate.yaml の check-callers の needs の区間が、checks.json から作ったものと違います")
+		assert.Contains(t, msgs, "needs: に `changes` がありません")
+		assert.Contains(t, msgs, "needs: に `call-a` がありません")
+	})
+
 	t.Run("集める job の needs が並びでなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
