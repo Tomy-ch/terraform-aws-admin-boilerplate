@@ -68,7 +68,7 @@ version = "1.10.0"
 backend = "go:golang.org/x/vuln/cmd/govulncheck"
 `
 
-// lockTables は lockMise と lockSound に当てる表。孤児の検査が、fixture に無い本物の道具を名指さないように持つ。
+// 孤児の検査が、フィクスチャに無い本番用の表の項目を名指さないように専用の表を使う。
 var lockTables = sourceTables{
 	short:        map[string]string{"actionlint": "aqua:rhysd/actionlint"},
 	dist:         map[string]distSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}},
@@ -76,7 +76,7 @@ var lockTables = sourceTables{
 	githubOwners: map[string]string{"terraform-linters": "x"},
 }
 
-// lockRepo は mise.toml と mise.lock を持つ一時リポジトリの root を返す。lock が空なら mise.lock を置かない。
+// lock が空なら mise.lock を置かない。
 func lockRepo(t *testing.T, mise, lock string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -88,7 +88,6 @@ func lockRepo(t *testing.T, mise, lock string) string {
 	return root
 }
 
-// pyLockMise は、core:python と aqua の uv を lock し、pypi の道具を disable_tools で外す宣言。
 const pyLockMise = `[tools]
 python = "3.14.10"
 "aqua:astral-sh/uv" = "0.13.13"
@@ -99,7 +98,6 @@ disable_tools = ["pypi:graphifyy"]
 lockfile_platforms = ["linux-x64", "macos-arm64"]
 `
 
-// pyLockSound は、mise lock が pyLockMise に書く形の lock。pypi の道具の entry は持たない。
 const pyLockSound = `lockfile_version = 3
 
 [[tools."aqua:astral-sh/uv"]]
@@ -1273,7 +1271,6 @@ func candidates(t *testing.T, root string) []string {
 // passVerify は署名の照合を通す。署名の照合そのものは signature_test.go が持つ。
 func passVerify(string, io.Writer) error { return nil }
 
-// soundHostToolsMake は、3つの道具を MISE_LOCKED で入れる host-tools.mk。
 const soundHostToolsMake = "host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n\t@echo \"入れました\"\n"
 
 const soundToolsDockerfile = "# MISE_LOCKED=0 はコメント\nENV A=1 \\\n    MISE_LOCKED=1\nRUN mise install x\n"

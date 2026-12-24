@@ -36,14 +36,13 @@ var (
 	errLockFailed = xerrors.New("mise lock が失敗しました")
 	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
-	// mise の版が違うと、同じ宣言からでも lock の中身が変わる（新しい mise は npm・pypi の entry に行を足す）。
+	// mise の版が違うと、同じ宣言からでも lock の中身が変わる。
 	errMiseVersion = xerrors.New("mise の版が mise.toml の min_version と違います（宣言の版の mise で走らせる手順は .makefiles/README.md の「直下」の節）")
 )
 
-// miseVersionRe は min_version の形です。x.y.z でなければ、照らす版が1つに決まりません。
+// 実行ファイルとの照合に使う版を1つに定める。
 var miseVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
-// distSource は、配布元の host と、url の path が始まるべき接頭辞の一覧です。
 type distSource struct {
 	host     string
 	prefixes []string
@@ -91,8 +90,8 @@ func lockTools(root string) ([]misetoml.Entry, error) {
 const candidateDir = "tmp"
 
 // writeLock は mise.lock を `mise lock` で書き直します。取得元と照合値の解決には上流の API が要るので、
-// これを走らせるのは手元だけです。`mise lock` の前に、起動する mise の版を mise.toml の min_version と照らし、
-// 違えば何も書かずに落とします（checkMiseVersion）。
+// これを走らせるのは手元だけです。起動する mise の版が mise.toml の min_version と違えば、
+// `mise lock` を起動せず、root の mise.lock を書き換えずに落とします。
 //
 // 候補は root の下の一時ディレクトリに mise.toml と既存の mise.lock を写して作り、checkLock と verify（AWS CLI の
 // 署名の照合）が両方通ったそのファイルだけを root の mise.lock へ rename します。どちらかが落ちれば、root の
@@ -181,7 +180,8 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	return xerrors.Wrap(os.Rename(filepath.Join(dir, misetoml.LockFile), filepath.Join(root, misetoml.LockFile)), misetoml.LockFile)
 }
 
-// declaredMise は、mise.toml の中身 content の min_version を返します。無い、または x.y.z でなければ errShape です。
+// declaredMise は最上位の min_version を返します。未宣言か、読み取れた値が x.y.z に合わなければ errShape です。
+// misetoml.MinVersion のエラーはそのまま返します。
 func declaredMise(content []byte) (string, error) {
 	version, found, err := misetoml.MinVersion(content)
 	if err != nil {
@@ -380,8 +380,6 @@ var githubOwners = map[string]string{
 
 var checksumRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// sourceTables は、取得元の検査と孤児の検査が使う4つの表です。どの表で検めるかを呼び出し側から受けるために
-// 束ねます。
 type sourceTables struct {
 	short, unverified, githubOwners map[string]string
 	dist                            map[string]distSource
@@ -718,7 +716,6 @@ func lockedDockerfile(content []byte) string {
 	return ""
 }
 
-// hostToolsTarget は、手元の導入の make の target です。
 const hostToolsTarget = "host-tools-install"
 
 // hostToolsLineRes は、手元の導入の target のレシピに置いてよい行の形です（`\` の継続を1行に読み、頭の `@+-` を
@@ -726,7 +723,6 @@ const hostToolsTarget = "host-tools-install"
 var (
 	hostToolsInstallRe = regexp.MustCompile(`^MISE_LOCKED=1 mise install "[^"\s]+@[^"\s]+"$`)
 	hostToolsOtherRes  = []*regexp.Regexp{
-		// mise が在るかを見る行。在れば何もしない。
 		regexp.MustCompile(`^command -v mise >/dev/null 2>&1 \|\| \{ echo "[^"]*"; exit 1; \}$`),
 		regexp.MustCompile(`^mise reshim$`),
 		regexp.MustCompile(`^echo "[^"]*"$`),
