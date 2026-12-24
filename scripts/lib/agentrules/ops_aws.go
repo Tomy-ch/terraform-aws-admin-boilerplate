@@ -189,6 +189,28 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "iam", op: "create-service-specific-credential", word: true}, // ServicePassword・ServiceCredentialSecret
 	{svc: "codeartifact", op: "get-authorization-token", word: true},   // authorizationToken
 	{svc: "ecr-public", op: "get-authorization-token", word: true},     // authorizationData.authorizationToken（user:password）
+	// DB・cluster・インスタンスへ入る token・パスワード・鍵・資格情報（所有者の決定、2026-12-24）。根拠は AWS CLI の
+	// command reference の Output（dsql は Description と例）。
+	{svc: "redshift", op: "get-cluster-credentials", word: true},                          // DbPassword
+	{svc: "redshift", op: "get-cluster-credentials-with-iam", word: true},                 // DbPassword
+	{svc: "redshift-serverless", op: "get-credentials", word: true},                       // dbPassword
+	{svc: "dsql", op: "generate-db-connect-auth-token", word: true},                       // DB へ接続する署名付きの token
+	{svc: "dsql", op: "generate-db-connect-admin-auth-token", word: true},                 // admin で DB へ接続する token
+	{svc: "lightsail", op: "get-relational-database-master-user-password", word: true},    // masterUserPassword
+	{svc: "lightsail", op: "get-instance-access-details", word: true},                     // accessDetails.privateKey・password
+	{svc: "lightsail", op: "download-default-key-pair", word: true},                       // privateKeyBase64
+	{svc: "lightsail", op: "create-key-pair", word: true},                                 // privateKeyBase64
+	{svc: "ec2", op: "create-key-pair", word: true},                                       // KeyMaterial（暗号化されない秘密鍵）
+	{svc: "cognito-identity", op: "get-credentials-for-identity", word: true},             // Credentials（SecretKey・SessionToken）
+	{svc: "cognito-identity", op: "get-open-id-token", word: true},                        // Token（OpenID token）
+	{svc: "cognito-identity", op: "get-open-id-token-for-developer-identity", word: true}, // Token（OpenID token）
+	{svc: "sso-oidc", op: "create-token", word: true},                                     // accessToken・refreshToken
+	{svc: "emr", op: "get-cluster-session-credentials", word: true},                       // Credentials.UsernamePassword
+	{svc: "emr-containers", op: "get-managed-endpoint-session-credentials", word: true},   // credentials.token
+	{svc: "gamelift", op: "get-instance-access", word: true},                              // InstanceAccess.Credentials.Secret
+	{svc: "gamelift", op: "get-compute-access", word: true},                               // Credentials（SecretAccessKey・SessionToken）
+	{svc: "gamelift", op: "get-compute-auth-token", word: true},                           // AuthToken
+	{svc: "datazone", op: "get-environment-credentials", word: true},                      // secretAccessKey・sessionToken
 }
 
 // awsWriteServices は、操作を問わず書き込みとする CLI の下位コマンド（資格情報を取る・捨てる）。

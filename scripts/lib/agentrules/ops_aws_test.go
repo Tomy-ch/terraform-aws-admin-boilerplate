@@ -37,18 +37,18 @@ func Test_awsSecretStatic(t *testing.T) {
 			for _, want := range []string{
 				"aws s3api get-object", "aws s3api get-object *", "aws * s3api get-object", "aws * s3api get-object *",
 				"aws kms generate-data-key", "aws kms generate-data-key *", "aws * kms generate-data-key *",
-				"aws sts assume-role *", "aws * sts assume-root *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
+				"aws sts assume-role *", "aws * sts assume-root *", "aws redshift get-cluster-credentials", "aws redshift get-cluster-credentials *", "aws * gamelift get-instance-access *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
 			} {
 				assert.Contains(t, got, want)
 			}
-			for _, bad := range []string{"aws * s3api get-object*", "aws kms generate-data-key*", "aws * kms generate-data-key*", "aws sts assume-role*"} {
+			for _, bad := range []string{"aws redshift get-cluster-credentials*", "aws * s3api get-object*", "aws kms generate-data-key*", "aws * kms generate-data-key*", "aws sts assume-role*"} {
 				assert.NotContains(t, got, bad)
 			}
 		})
 
-		t.Run("数は所有者の決めた一覧（秘密を返す 42・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
+		t.Run("数は所有者の決めた一覧（秘密を返す 62・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, awsSecretOps, 42)
+			assert.Len(t, awsSecretOps, 62)
 			assert.Len(t, awsWriteVerbs, 73)
 			assert.Len(t, awsWriteOps, 108)
 			assert.Len(t, awsWriteServices, 2)
@@ -88,6 +88,18 @@ func Test_awsSecret_match(t *testing.T) {
 			{name: "iam create-access-key", args: "iam create-access-key --user-name u", hit: true, known: true},
 			{name: "iam create-service-specific-credential", args: "iam create-service-specific-credential --user-name u --service-name s", hit: true, known: true},
 			{name: "iam create-user は当たらない", args: "iam create-user --user-name u", hit: false, known: true},
+			{name: "redshift get-cluster-credentials", args: "redshift get-cluster-credentials --db-user u --cluster-identifier c", hit: true, known: true},
+			{name: "redshift get-cluster-credentials-with-iam", args: "redshift get-cluster-credentials-with-iam --cluster-identifier c", hit: true, known: true},
+			{name: "redshift describe-clusters は当たらない", args: "redshift describe-clusters", hit: false, known: true},
+			{name: "redshift-serverless get-credentials", args: "redshift-serverless get-credentials --workgroup-name w", hit: true, known: true},
+			{name: "dsql generate-db-connect-admin-auth-token", args: "dsql generate-db-connect-admin-auth-token --hostname h", hit: true, known: true},
+			{name: "lightsail get-instance-access-details", args: "lightsail get-instance-access-details --instance-name i", hit: true, known: true},
+			{name: "cognito-identity get-open-id-token", args: "cognito-identity get-open-id-token --identity-id i", hit: true, known: true},
+			{name: "sso-oidc create-token", args: "sso-oidc create-token --client-id c --client-secret s --grant-type g", hit: true, known: true},
+			{name: "emr-containers get-managed-endpoint-session-credentials", args: "emr-containers get-managed-endpoint-session-credentials --endpoint-identifier e", hit: true, known: true},
+			{name: "datazone get-environment-credentials", args: "datazone get-environment-credentials --domain-identifier d --environment-identifier e", hit: true, known: true},
+			{name: "ec2 create-key-pair", args: "ec2 create-key-pair --key-name k", hit: true, known: true},
+			{name: "ec2 create-key-pair-x のような続きの名前は当たらない", args: "ec2 create-key-pairs", hit: false, known: true},
 			{name: "s3api create-session", args: "s3api create-session --bucket b", hit: true, known: true},
 			{name: "s3 presign", args: "s3 presign s3://b/k", hit: true, known: true},
 			{name: "codeartifact get-authorization-token", args: "codeartifact get-authorization-token --domain d", hit: true, known: true},
