@@ -94,7 +94,7 @@ This section applies only to the organization used to develop this repository. W
 
 Guaranteed: `scan_type` matches the value of `inspector_on`, and `inspector_on` of account-baseline and of organization-baseline have the same value (`internal/registry-scanning/tests/`). `PLAN-RSC-02` accepts the same `scan_type` (`ENHANCED` or `BASIC`) in every region in use, together with the rule of decision 1.
 
-Not guaranteed: that the ECR API accepts the pair of `BASIC` and `CONTINUOUS_SCAN` in a PUT (RegistryScanningRule in the ECR API Reference gives `SCAN_ON_PUSH` as the frequency for `BASIC`. The current value was written by Inspector, and no PUT happens while it matches the declaration). That an apply in the reverse order of stopping and restoring passes. That Inspector restores `ENHANCED` after restoring.
+Not guaranteed: that the ECR API accepts the pair of `BASIC` and `CONTINUOUS_SCAN` in a PUT (RegistryScanningRule in the ECR API Reference gives `SCAN_ON_PUSH` as the frequency for `BASIC`. The current value was written by Inspector, and no PUT happens while it matches the declaration). That an apply passes when the order prescribed for stopping or for restoring is reversed. That Inspector restores `ENHANCED` after restoring.
 <!-- sample:end -->
 
 ## Conditions for revisiting

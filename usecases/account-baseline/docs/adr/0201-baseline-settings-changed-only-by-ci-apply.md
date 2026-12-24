@@ -75,9 +75,9 @@ For the definitions of the axes, see repository-wide/ADR-0101 (architecture-prin
 ## Guarantee scope
 
 - Guaranteed: `deny-baseline-stop` denies the Actions of decision 1, and the only exception is the CI apply role of the member envs. `deny-enable-region` denies `account:EnableRegion` without conditions
-- Not guaranteed: stopping settings and enabling opt-in regions in the management account. SCPs do not apply to the management account
-- Not guaranteed: that principals able to rewrite the CI apply role (the member's apply-identity role, the break-glass role) stop settings by way of that role
-- Not guaranteed: that a principal in a member that can create roles or rewrite trust creates a role named `<project>-<env>-ci-apply` and enters the exception. The exception matches by name, regardless of the pair of account and env
+- Not guaranteed: preventing the stopping of settings and the enabling of opt-in regions in the management account. SCPs do not apply to the management account
+- Not guaranteed: preventing principals able to rewrite the CI apply role (the member's apply-identity role, the break-glass role) from stopping settings by way of that role
+- Not guaranteed: preventing a principal in a member that can create roles or rewrite trust from creating a role named `<project>-<env>-ci-apply` and entering the exception. The exception matches by name, regardless of the pair of account and env
 - Not guaranteed: denying changes to the alternate contact and the password policy. They are not included in the Actions of decision 1
 - Not guaranteed: that the SCP actually denies requests. It is not tried in the live environment (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 11)
 

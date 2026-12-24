@@ -9,7 +9,7 @@
 
 repository-wide/ADR-0209 (default-regions-for-regional-controls) owns the set in which per-region settings are placed, how they are placed (`for_each` and `region = each.key`), and the CI path. Decisions 1 and 2 are the application of repository-wide/ADR-0209 decisions 2 and 3 to account-baseline. The decisions specific to account-baseline are decision 3 onward.
 
-EC2.7, IAM.28, Config.1, EC2.172, SSM.6, SSM.7 and EMR.2 evaluate per region. AWS SRA requires enabling Config in "each member account and AWS Region that contains the resources". Regions later than the default regions are opt-in. Enabling one widens the regions usable in the account beyond the set.
+EC2.7, IAM.28, Config.1, EC2.172, SSM.6, SSM.7 and EMR.2 evaluate per region. AWS SRA requires enabling Config in "each member account and AWS Region that contains the resources". Regions added after the default regions are opt-in. Enabling one widens the regions usable in the account beyond the set.
 
 ## Decision
 
