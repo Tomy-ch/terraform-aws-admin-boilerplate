@@ -284,16 +284,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		return out.String(), err
 	}
 
-	for _, member := range []bool{false, true} {
-		t.Run(fmt.Sprintf("端末でなければ errNotTerminal で、secret を置かない（member=%v）", member), func(t *testing.T) {
-			t.Parallel()
-
-			g := ghWorld(t)
-			err := setEnvSecrets(secretOptions("admin-plan,admin-apply"), testClient(callerWorld(t)), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn(), member)
-			require.ErrorIs(t, err, errNotTerminal)
-			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
-		})
-	}
+	t.Run("端末でなければ errNotTerminal で、secret を置かない", checkSetEnvSecretsNoTerminal)
 
 	t.Run("無い secret だけを、値を標準入力で渡し --repo を付けて置き、在るものは書かない", func(t *testing.T) {
 		t.Parallel()
@@ -340,12 +331,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		})
 		term, _ := tty("tabp\n")
 		require.NoError(t, setEnvSecrets(secretOptions("security-plan,admin-plan"), testClient(f), term, g.fn(), true))
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if c == setSecurity || c == setPlan {
-				sets[c] = g.stdins[i]
-			}
-		}
+		sets := setStdins(g, func(c string) bool { return c == setSecurity || c == setPlan })
 		assert.Equal(t, map[string]string{setSecurity: "111111111111", setPlan: "222222222222"}, sets)
 	})
 
@@ -380,12 +366,7 @@ func Test_setEnvSecrets(t *testing.T) {
 		term, out := tty("tabp\n")
 		require.NoError(t, setEnvSecrets(o, testClient(f), term, g.fn(), true))
 		assert.Contains(t, out.String(), "置くもの: リポジトリ acme/infra の security-plan・security-apply に AWS_ACCOUNT_ID（アカウント ID の末尾 1111）\n置くもの: リポジトリ acme/infra の log-archive-plan に AWS_ACCOUNT_ID（アカウント ID の末尾 2222）\n")
-		sets := map[string]string{}
-		for i, c := range g.calls {
-			if strings.HasPrefix(c, "secret set ") {
-				sets[c] = g.stdins[i]
-			}
-		}
+		sets := setStdins(g, func(c string) bool { return strings.HasPrefix(c, "secret set ") })
 		assert.Equal(t, map[string]string{setSecurity: "111111111111", setArchive: "222222222222", setSecApply: "111111111111"}, sets)
 	})
 
@@ -743,4 +724,33 @@ func Test_accountIDs(t *testing.T) {
 		require.ErrorIs(t, err, errNoAccountEnv)
 		assert.Empty(t, f.ops())
 	})
+}
+
+// checkSetEnvSecretsNoTerminal は、Test_setEnvSecrets の「端末でなければ errNotTerminal で、secret を置かない」を、
+// bootstrap と member の両方の入口で確かめます。
+func checkSetEnvSecretsNoTerminal(t *testing.T) {
+	t.Parallel()
+
+	for _, member := range []bool{false, true} {
+		t.Run(fmt.Sprintf("member=%v", member), func(t *testing.T) {
+			t.Parallel()
+
+			g := ghWorld(t)
+			err := setEnvSecrets(secretOptions("admin-plan,admin-apply"), testClient(callerWorld(t)), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn(), member)
+			require.ErrorIs(t, err, errNotTerminal)
+			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
+		})
+	}
+}
+
+// setStdins は、gh の呼び出しのうち keep に当たるものを、そのとき標準入力で渡した値へ写して返します。
+func setStdins(g *fakeGH, keep func(string) bool) map[string]string {
+	sets := map[string]string{}
+	for i, c := range g.calls {
+		if keep(c) {
+			sets[c] = g.stdins[i]
+		}
+	}
+
+	return sets
 }
