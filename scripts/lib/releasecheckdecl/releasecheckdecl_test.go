@@ -158,6 +158,15 @@ func TestDecl_check(t *testing.T) {
 		d := Decl{CommonChecks: []string{"a"}, Usecases: map[string]Usecase{" ": {Packages: []string{"p"}}}}
 		require.ErrorIs(t, d.check(), ErrShape)
 	})
+
+	t.Run("理由の空と名前の重なりが両方あれば、理由の空を先に報告する", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{CommonChecks: []string{"a"}, OtherChecks: map[string]string{"a": ""}, Usecases: map[string]Usecase{"u": {Packages: []string{"p"}}}}
+		err := d.check()
+		require.ErrorIs(t, err, ErrShape)
+		assert.Contains(t, err.Error(), `other_checks に空の名前か理由があります（"a"）`)
+		assert.NotContains(t, err.Error(), "common_checks と other_checks の両方にあります")
+	})
 }
 
 func Test_uniqueNames(t *testing.T) {

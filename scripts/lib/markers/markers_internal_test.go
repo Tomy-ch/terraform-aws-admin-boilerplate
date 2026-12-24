@@ -264,4 +264,13 @@ func Test_stripState_finish(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnbalanced)
 		assert.Contains(t, err.Error(), "3 行目")
 	})
+
+	t.Run("replace の区間と begin の区間が両方開いていれば、replace-begin を先に報告する", func(t *testing.T) {
+		t.Parallel()
+		s := stripState{replace: replaceBefore, replaceStart: 7, depth: 1, blockStart: 3}
+		err := s.finish()
+		require.ErrorIs(t, err, ErrUnbalanced)
+		assert.Contains(t, err.Error(), "7 行目の replace-begin が閉じていません")
+		assert.NotContains(t, err.Error(), "3 行目")
+	})
 }

@@ -357,6 +357,7 @@ func Test_expandJobName(t *testing.T) {
 		t.Parallel()
 		_, err := expandJobName("w", "j", "r ${{ matrix.arch }}", keys, combo, "4")
 		require.ErrorIs(t, err, ErrTargets)
+		assert.Contains(t, err.Error(), "w の j の名前が matrix に無いキー arch を指します")
 	})
 
 	t.Run("置き換えられない式は ErrTargets", func(t *testing.T) {
