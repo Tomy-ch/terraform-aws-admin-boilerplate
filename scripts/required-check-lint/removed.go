@@ -170,18 +170,41 @@ func splitByInput(st *yaml.Node) bool {
 	return m != nil && m[1] != m[2]
 }
 
-// skipsWhenRemoved は、step の if: が `!inputs.remove_samples` を `&&` の項に持つかを返します。
+// skipsWhenRemoved は、step の if: が `!inputs.remove_samples` を最も外側の `&&` の項に持つかを返します。括弧の外に
+// `||` があれば偽 —— `&&` は `||` より強く結び付くので、項に持っても全体は入力で止まらない。
 func skipsWhenRemoved(st *yaml.Node) bool {
 	_, v := lookup(st, "if")
 	if v == nil || v.Kind != yaml.ScalarNode {
 		return false
 	}
-	for _, term := range strings.Split(unwrapExpr(v.Value), "&&") {
-		if strings.TrimSpace(term) == "!inputs."+removedtree.Input {
-			return true
+	terms, ok := topLevelAnd(unwrapExpr(v.Value))
+	return ok && slices.Contains(terms, "!inputs."+removedtree.Input)
+}
+
+// topLevelAnd は、式 expr を括弧の外の `&&` で分けた項を、前後の空白を除いて返します。括弧の外に `||` があれば偽を返す。
+// 引用符の中は見ない。
+func topLevelAnd(expr string) ([]string, bool) {
+	var terms []string
+	depth, start := 0, 0
+	inQuote := false
+	for i := 0; i < len(expr); i++ {
+		switch c := expr[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case depth == 0 && strings.HasPrefix(expr[i:], "||"):
+			return nil, false
+		case depth == 0 && strings.HasPrefix(expr[i:], "&&"):
+			terms = append(terms, strings.TrimSpace(expr[start:i]))
+			start = i + 2
+			i++
 		}
 	}
-	return false
+	return append(terms, strings.TrimSpace(expr[start:])), true
 }
 
 // inputFinding は、workflow_call の入力 [removedtree.Input] が boolean で既定が false でなければ、その理由を返します。

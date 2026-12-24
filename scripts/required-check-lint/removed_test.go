@@ -371,6 +371,13 @@ func Test_calledJobFindings(t *testing.T) {
 			assert.Empty(t, msgs)
 		})
 
+		t.Run("Pull Request へ書く step を取り除いた後の木で止める job は指摘なし", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "      - if: always() && !inputs.remove_samples\n        uses: ./.github/actions/upsert-pr-comment\n"
+			_, msgs := collect(t, src)
+			assert.Empty(t, msgs)
+		})
+
 		t.Run("checkout しない job は0を返す", func(t *testing.T) {
 			t.Parallel()
 			n, msgs := collect(t, "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - run: x\n")
@@ -453,7 +460,7 @@ func Test_skipsWhenRemoved(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, cond := range []string{"always() && !inputs.remove_samples", "${{ !inputs.remove_samples }}", "a && !inputs.remove_samples && b"} {
+		for _, cond := range []string{"always() && !inputs.remove_samples", "${{ !inputs.remove_samples }}", "a && !inputs.remove_samples && b", "(a || b) && !inputs.remove_samples", "c == 'x || y' && !inputs.remove_samples"} {
 			t.Run("if: が "+cond+" なら真", func(t *testing.T) {
 				t.Parallel()
 				assert.True(t, skipsWhenRemoved(yamlNode(t, "if: "+cond+"\n")))
@@ -468,6 +475,7 @@ func Test_skipsWhenRemoved(t *testing.T) {
 			{"if: が無ければ偽", "uses: x\n"},
 			{"if: が mapping なら偽", "if:\n  a: b\n"},
 			{"積の項でなければ偽", "if: a || !inputs.remove_samples\n"},
+			{"括弧の外の || の後の積の項なら偽", "if: always() || a && !inputs.remove_samples\n"},
 			{"別の入力なら偽", "if: always() && !inputs.remove_samples_x\n"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
@@ -475,5 +483,30 @@ func Test_skipsWhenRemoved(t *testing.T) {
 				assert.False(t, skipsWhenRemoved(yamlNode(t, c.src)))
 			})
 		}
+	})
+}
+
+func Test_topLevelAnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("括弧と引用符の中を除いて && で分ける", func(t *testing.T) {
+			t.Parallel()
+			got, ok := topLevelAnd("(a && b) && c == 'x && y' && d")
+			require.True(t, ok)
+			assert.Equal(t, []string{"(a && b)", "c == 'x && y'", "d"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("括弧の外に || があれば偽", func(t *testing.T) {
+			t.Parallel()
+			_, ok := topLevelAnd("a || b && c")
+			assert.False(t, ok)
+		})
 	})
 }
