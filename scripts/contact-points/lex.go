@@ -124,10 +124,10 @@ func unquote(quoted []byte) (string, bool) {
 	return v.AsString(), true
 }
 
-// skipInlineComments は、toks[i:] の先頭の、改行を含まないコメント（行の中の /* */）を飛ばした添字を返します。
-// 宣言の名前とラベルと `{`・`=` の間に置ける。
+// skipInlineComments は、toks[i:] の先頭の `/* */` のコメント（中に改行を含むものも）を飛ばした添字を返します。
+// 宣言の名前とラベルと `{`・`=` の間に置ける。行のコメント（`#`・`//`）は行を終えるので飛ばさない。
 func skipInlineComments(toks hclsyntax.Tokens, i int) int {
-	for i < len(toks) && toks[i].Type == hclsyntax.TokenComment && !bytes.ContainsRune(toks[i].Bytes, '\n') {
+	for i < len(toks) && toks[i].Type == hclsyntax.TokenComment && bytes.HasPrefix(toks[i].Bytes, []byte("/*")) {
 		i++
 	}
 

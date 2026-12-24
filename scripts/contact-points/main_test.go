@@ -33,7 +33,7 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 func listErr(t *testing.T, dir string) error {
 	t.Helper()
 	var out bytes.Buffer
-	code, err := run([]string{"list"}, dir, &out)
+	code, err := run([]string{"list"}, dir, lexDecls, &out)
 	require.Error(t, err)
 	assert.Equal(t, 2, code)
 	assert.Empty(t, out.String())
@@ -100,7 +100,7 @@ func Test_run(t *testing.T) {
 			"usecases/u/tests/basic.tftest.hcl": "run \"x\" {}\n",
 		})
 		var out bytes.Buffer
-		code, err := run([]string{"list"}, dir, &out)
+		code, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, strings.Join([]string{
@@ -123,7 +123,7 @@ func Test_run(t *testing.T) {
 		p := "data \"aws_ssm_parameter\" \"a\" {\n  name = \"/x\"\n}\n\ndata \"aws_ssm_parameter\" \"b\" {\n  name = \"/x\"\n}\n"
 		writeTree(t, dir, map[string]string{"usecases/b/main.tf": p, "usecases/a/main.tf": p})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "parameter-read\t\"/x\"\tusecases/a/main.tf:1\nparameter-read\t\"/x\"\tusecases/a/main.tf:5\n"+
 			"parameter-read\t\"/x\"\tusecases/b/main.tf:1\nparameter-read\t\"/x\"\tusecases/b/main.tf:5\n", out.String())
@@ -134,7 +134,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"usecases/u/main.tf": "data \"aws_ssm_parameter\" \"a\" {\n  name = join(\"/\", [\n    \"a\",\n    \"b\",\n  ])\n}\n"})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "parameter-read\tjoin(\"/\", [ \"a\", \"b\", ])\tusecases/u/main.tf:1\n", out.String())
 	})
@@ -143,7 +143,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		for _, args := range [][]string{nil, {"run"}, {"list", "x"}} {
 			var out bytes.Buffer
-			code, err := run(args, t.TempDir(), &out)
+			code, err := run(args, t.TempDir(), lexDecls, &out)
 			require.ErrorIs(t, err, errUsage, args)
 			assert.Equal(t, 2, code, args)
 			assert.Empty(t, out.String(), args)
@@ -174,7 +174,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"usecases/u/README.md": "x\n", "env/dev/.terraform/v.tf": rootTF})
 		var out bytes.Buffer
-		code, err := run([]string{"list"}, dir, &out)
+		code, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.ErrorIs(t, err, errNoInput)
 		assert.Equal(t, 2, code)
 		assert.Empty(t, out.String())
@@ -185,7 +185,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"usecases/u/main.tf": "resource \"aws_s3_bucket\" \"b\" {}\n"})
 		var out bytes.Buffer
-		code, err := run([]string{"list"}, dir, &out)
+		code, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.ErrorIs(t, err, errNoContacts)
 		assert.Equal(t, 2, code)
 		assert.Empty(t, out.String())
@@ -243,7 +243,7 @@ func Test_run(t *testing.T) {
 			"terraform {\n  required_providers { aws = { source = \"hashicorp/aws\" } }\n}\n"
 		writeTree(t, dir, map[string]string{"env/dev/main.tf": body})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "dns-zone\t\"a\"\tenv/dev/main.tf:11\nprovider\thashicorp/aws\tenv/dev/main.tf:15\n", out.String())
 	})
@@ -253,7 +253,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/dev/versions.tf": "terraform {\n  required_providers {\n    aws = { version = \"~> 6.0\" }\n    random = \"~> 3.0\"\n  }\n}\n"})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "provider\thashicorp/aws\tenv/dev/versions.tf:3\nprovider\thashicorp/random\tenv/dev/versions.tf:4\n", out.String())
 	})
@@ -286,21 +286,38 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{
-			"env/dev/versions.tf": "terraform {\n  required_providers {\n    aws /* c */ = { source = \"hashicorp/aws\" }\n  }\n}\n",
-			"usecases/u/main.tf": "resource /* c */ \"aws_route53_zone\" /* d */ \"z\" /* e */ {\n  name = \"a\"\n}\n\n" +
+			"env/dev/versions.tf": "terraform {\n  required_providers {\n    aws /* c\n    */ = { source = \"hashicorp/aws\" }\n  }\n}\n",
+			"usecases/u/main.tf": "resource /* c\nc */ \"aws_route53_zone\" /* d */ \"z\" /* e */ {\n  name = \"a\"\n}\n\n" +
 				"resource \"\\u0061ws_route53_zone\" \"y\" {\n  name = \"b\"\n}\n",
 		})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
-		assert.Equal(t, "dns-zone\t\"a\"\tusecases/u/main.tf:1\ndns-zone\t\"b\"\tusecases/u/main.tf:5\nprovider\thashicorp/aws\tenv/dev/versions.tf:3\n", out.String())
+		assert.Equal(t, "dns-zone\t\"a\"\tusecases/u/main.tf:1\ndns-zone\t\"b\"\tusecases/u/main.tf:6\nprovider\thashicorp/aws\tenv/dev/versions.tf:3\n", out.String())
+	})
+
+	t.Run("後のファイルで宣言の位置が食い違えば errCount で、先に読んだファイルの候補も出さない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "usecases/u/main.tf": usecaseTF})
+		dropLater := func(rel string, src []byte) ([]decl, error) {
+			if rel == "usecases/u/main.tf" {
+				return nil, nil
+			}
+			return lexDecls(rel, src)
+		}
+		var out bytes.Buffer
+		code, err := run([]string{"list"}, dir, dropLater, &out)
+		require.ErrorIs(t, err, errCount)
+		assert.Equal(t, 2, code)
+		assert.Empty(t, out.String())
 	})
 
 	t.Run("書き出しに失敗すれば errWrite で、終了コード 2", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF})
-		code, err := run([]string{"list"}, dir, failWriter{})
+		code, err := run([]string{"list"}, dir, lexDecls, failWriter{})
 		require.ErrorIs(t, err, errWrite)
 		assert.Equal(t, 2, code)
 	})
@@ -552,7 +569,7 @@ func Test_providerSource(t *testing.T) {
 		for _, entry := range []string{
 			`{ (var.k) = "x" }`, `{ source = var.s }`, `{ source = "" }`, `{ source = "aws" }`,
 			`{ source = "a/b/c/d" }`, `{ source = "hashicorp/a ws" }`, `{ source = "hashicorp/a_ws" }`,
-			`{ source = "hashicorp/.." }`, `{ source = "-x/aws" }`, `{ source = "x/aws-" }`, `{ source = "ex..com/x/aws" }`, `var.x`, `1`,
+			`{ source = "hashicorp/.." }`, `{ source = "registry:8443/acme/aws" }`, `{ source = "registry/acme/aws" }`, `{ source = "-x/aws" }`, `{ source = "x/aws-" }`, `{ source = "ex..com/x/aws" }`, `var.x`, `1`,
 		} {
 			_, err := read(t, entry)
 			require.Error(t, err, entry)
@@ -571,7 +588,7 @@ func Test_blockContact(t *testing.T) {
 			"usecases/u/main.tf":  "data \"aws_route53_zone\" \"z\" {\n  name = \"a\"\n}\n\nresource \"aws_kms_key\" \"k\" {}\n",
 		})
 		var out bytes.Buffer
-		_, err := run([]string{"list"}, dir, &out)
+		_, err := run([]string{"list"}, dir, lexDecls, &out)
 		require.NoError(t, err)
 		assert.Equal(t, "provider\thashicorp/aws\tenv/dev/versions.tf:3\nstate-backend\ts3\tenv/dev/versions.tf:8\n", out.String())
 	})

@@ -70,9 +70,9 @@ const (
 	kindBackend  = "state-backend"
 )
 
-// providerAddr は、provider の source の形（[host[:port]/]namespace/type）。host はラベルを `.` でつないだ名前、
+// providerAddr は、provider の source の形（[host[:port]/]namespace/type）。host はラベルを `.` でつないだ2つ以上の名前、
 // namespace と type は英数字とハイフンで、ハイフンで始まらず終わらない（Terraform の provider のアドレスの規則）。
-var providerAddr = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]+)?/)?` +
+var providerAddr = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+(?::[0-9]+)?/)?` +
 	`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
 
 // contact は接触点の候補1つ。
@@ -85,16 +85,16 @@ type contact struct {
 
 func main() {
 	log.SetFlags(0)
-	code, err := run(os.Args[1:], ".", os.Stdout)
+	code, err := run(os.Args[1:], ".", lexDecls, os.Stdout)
 	if err != nil {
 		log.Print("❌ contact-points: ", err)
 	}
 	os.Exit(code)
 }
 
-// run は、base をリポジトリ直下として args の操作を行います。すべての候補を読み、欄を確かめてから、まとめて1度だけ
+// run は、base をリポジトリ直下として args の操作を行います。lex は字句の経路（main は lexDecls を渡す）。すべての候補を読み、欄を確かめてから、まとめて1度だけ
 // 書きます（途中まで書いた一覧を残さない）。
-func run(args []string, base string, out io.Writer) (int, error) {
+func run(args []string, base string, lex lexFunc, out io.Writer) (int, error) {
 	if len(args) != 1 || args[0] != "list" {
 		return 2, errUsage
 	}
@@ -104,7 +104,7 @@ func run(args []string, base string, out io.Writer) (int, error) {
 	}
 	var all []contact
 	for _, f := range files {
-		cs, err := fileContacts(base, f, lexDecls)
+		cs, err := fileContacts(base, f, lex)
 		if err != nil {
 			return 2, err
 		}
@@ -206,7 +206,7 @@ type decl struct {
 	Line int
 }
 
-// lexFunc は、ファイル rel の中身 src から、字句の経路で突き合わせに使う宣言を拾います。run は lexDecls を渡し、
+// lexFunc は、ファイル rel の中身 src から、字句の経路で突き合わせに使う宣言を拾います。main は lexDecls を渡し、
 // テストは照合の伝わり方を見るために差し替えます。
 type lexFunc func(rel string, src []byte) ([]decl, error)
 
