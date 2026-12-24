@@ -20,8 +20,18 @@ import (
 	"strings"
 )
 
-// markerPrefixes は、照らす HTML コメントの中身（前後の空白を除く）の頭。
-var markerPrefixes = []string{"sample:", "BEGIN_", "END_", "markdownlint-"}
+// markerPrefixes は、照らす HTML コメントの中身（前後の空白を除く）の頭。取り除きの印は名前空間ごとに頭が違うので、
+// markerRe が形で拾う。
+var markerPrefixes = []string{"BEGIN_", "END_", "markdownlint-"}
+
+// markerRe は、取り除きの印（`lib/markers` の形。名前空間はどれでも）と、replace の区間が戻す `= ` の行の、HTML コメントの
+// 中身（前後の空白を除く）。
+var markerRe = regexp.MustCompile(`^(?:[a-z][a-z0-9-]*:(?:begin|end|line|replace-begin|replace-with|replace-end)(?:[^A-Za-z0-9_-]|$)|=(?:[ \t]|$))`)
+
+// isMarker は、HTML コメントの中身 body が照らす印かを返します。
+func isMarker(body string) bool {
+	return markerRe.MatchString(body) || slices.ContainsFunc(markerPrefixes, func(p string) bool { return strings.HasPrefix(body, p) })
+}
 
 var (
 	atxRe      = regexp.MustCompile(`^ {0,3}(#{1,6})(?:[ \t]|$)`)
@@ -220,7 +230,7 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			}
 			x.commentBuf.WriteString(s[i : i+j])
 			x.inComment = false
-			if body := strings.TrimSpace(x.commentBuf.String()); slices.ContainsFunc(markerPrefixes, func(p string) bool { return strings.HasPrefix(body, p) }) {
+			if body := strings.TrimSpace(x.commentBuf.String()); isMarker(body) {
 				x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
 			}
 			i += j + 3
