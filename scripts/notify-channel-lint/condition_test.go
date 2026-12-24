@@ -255,6 +255,10 @@ func Test_checkSchedule(t *testing.T) {
 			func(t *testing.T) func(string) string {
 				return replaceOnce(t, "if: ${{ github.event_name", "if: ${{ always() && github.event_name")
 			}, detectionMismatch, 0},
+		{"status の無い検査の失敗の通知に検査の名前を付けると落ちる", "zizmor-schedule.yaml",
+			func(t *testing.T) func(string) string {
+				return replaceOnce(t, "  notify-failure:", "  notify-failure-license:")
+			}, "見る status を1つに決められません", 0},
 		{"status の無い検査の失敗の通知を消すと落ちる", "zizmor-schedule.yaml",
 			func(t *testing.T) func(string) string { return dropJob(t, failureJob) },
 			"scan の失敗を見る failure の通知がありません", 1},
@@ -568,6 +572,7 @@ func Test_continues(t *testing.T) {
 			return out
 		}
 		assert.True(t, continues(lines("", "      x")))
+		assert.False(t, continues(lines("      # c", "    uses: x")), "深く字下げしたコメントは続きの行ではない")
 		assert.False(t, continues(lines("    uses: x")))
 		assert.False(t, continues(nil))
 	})
@@ -724,10 +729,12 @@ func Test_mappingKeys(t *testing.T) {
 		assert.Equal(t, []string{"a", "b", "c"}, got)
 	})
 
-	t.Run("その桁で鍵として読めない行があればエラー", func(t *testing.T) {
+	t.Run("その桁で鍵として読めない行と、エスケープを含む引用符の鍵はエラー", func(t *testing.T) {
 		t.Parallel()
-		_, err := mappingKeys([]string{"  a:", "  - b"})
-		require.ErrorIs(t, err, errUnreadableOutput)
+		for _, block := range [][]string{{"  a:", "  - b"}, {`  "a-st\x61tus":`}, {"  'it''s-status':"}} {
+			_, err := mappingKeys(block)
+			require.ErrorIs(t, err, errUnreadableOutput, block)
+		}
 	})
 }
 
@@ -789,11 +796,17 @@ func Test_bindStatus(t *testing.T) {
 		assert.Equal(t, "trivy-fs-status", got)
 	})
 
-	t.Run("status が無ければ空", func(t *testing.T) {
+	t.Run("status が無ければ、検査の名前の無い通知は空", func(t *testing.T) {
 		t.Parallel()
-		got, err := bindStatus("x", nil, []string{"x"})
+		got, err := bindStatus("", nil, nil)
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	t.Run("status が無いのに検査の名前のある通知はエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := bindStatus("x", nil, []string{"x"})
+		require.ErrorIs(t, err, errStatusBinding)
 	})
 
 	t.Run("1つに決まらなければエラー", func(t *testing.T) {
@@ -868,11 +881,11 @@ func Test_classifyJobs(t *testing.T) {
 
 	t.Run("通知とそれ以外に分け、検査の名前と status を集める", func(t *testing.T) {
 		t.Parallel()
-		split := workflow.SplitJobs("jobs:\n  scan:\n    runs-on: y\n  notify-failure-x:\n    uses: ./.github/workflows/notify.yaml\n  alert:\n    uses: ./.github/workflows/notify.yaml\n")
+		split := workflow.SplitJobs("jobs:\n  scan:\n    runs-on: y\n  notify-failure-x:\n    needs: scan\n    uses: ./.github/workflows/notify.yaml\n  alert:\n    needs: scan\n    uses: ./.github/workflows/notify.yaml\n")
 		sj, findings := classifyJobs("p", t.TempDir(), split.Jobs)
 		assert.Empty(t, findings)
 		require.Len(t, sj.notify, 2)
-		assert.Equal(t, []string{"x"}, sj.checks)
+		assert.Equal(t, map[string][]string{"scan": {"x"}}, sj.checksOf, "検査の名前は、通知が needs で待つ job ごとに集める")
 		assert.Equal(t, map[string][]string{"scan": nil}, sj.statusesOf)
 	})
 
@@ -888,7 +901,10 @@ func Test_classifyJobs(t *testing.T) {
 func Test_jobCandidates(t *testing.T) {
 	t.Parallel()
 
-	sj := scheduleJobs{statusesOf: map[string][]string{"a": nil, "b": {"x-status", "y-status"}}, checks: []string{"y"}}
+	sj := scheduleJobs{
+		statusesOf: map[string][]string{"a": nil, "b": {"x-status", "y-status"}, "inv": {"inventory-license-status"}},
+		checksOf:   map[string][]string{"b": {"y"}, "scan": {"license"}},
+	}
 
 	t.Run("needs ごとに、名前が決める status の候補を集める", func(t *testing.T) {
 		t.Parallel()
@@ -898,9 +914,20 @@ func Test_jobCandidates(t *testing.T) {
 		require.Len(t, got, 2)
 		assert.Equal(t, failureCandidate("a", ""), got[0])
 		assert.Equal(t, failureCandidate("b", "x-status"), got[1])
-		got, err = jobCandidates(shapeDetection, "y", job, sj)
+	})
+
+	t.Run("別の needs の job で名前が当たれば、当たらない needs を外して候補を残す", func(t *testing.T) {
+		t.Parallel()
+		got, err := jobCandidates(shapeFailure, "y", workflow.SplitJobs("jobs:\n  n:\n    needs: [a, b]\n").Jobs[0], sj)
 		require.NoError(t, err)
-		assert.Equal(t, detectionCandidate("b", "y-status"), got[1])
+		assert.Equal(t, []candidate{failureCandidate("b", "y-status")}, got)
+	})
+
+	t.Run("別の job を待つ通知の検査の名前は、この job の status の割当に効かない", func(t *testing.T) {
+		t.Parallel()
+		got, err := jobCandidates(shapeFailure, "", workflow.SplitJobs("jobs:\n  n:\n    needs: inv\n").Jobs[0], sj)
+		require.NoError(t, err)
+		assert.Equal(t, []candidate{failureCandidate("inv", "inventory-license-status")}, got)
 	})
 
 	t.Run("needs の job が無いか、status が決まらないか、needs を読めなければエラー", func(t *testing.T) {

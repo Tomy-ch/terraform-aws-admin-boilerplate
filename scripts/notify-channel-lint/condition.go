@@ -151,10 +151,10 @@ func jobIf(job workflow.Job) (expr string, line int, ok bool, err error) {
 	return "", job.Number, false, nil
 }
 
-// continues は、job の鍵の行の後に続く行 rest の、空行の次の行が鍵より深い字下げかを返します。
+// continues は、job の鍵の行の後に続く行 rest の、空行とコメントの行を飛ばした次の行が、鍵より深い字下げかを返します。
 func continues(rest []workflow.Line) bool {
 	for _, ln := range rest {
-		if strings.TrimSpace(ln.Text) == "" {
+		if blankOrComment.MatchString(ln.Text) {
 			continue
 		}
 		return indentOf(ln.Text) > 4
@@ -243,7 +243,8 @@ func childBlock(lines []string, indent int) []string {
 	return lines
 }
 
-// mappingKeys は、ブロック block の最も浅い桁の鍵を返します。その桁で鍵として読めない行があれば errUnreadableOutput です。
+// mappingKeys は、ブロック block の最も浅い桁の鍵を返します。その桁で鍵として読めない行と、エスケープを含む引用符の鍵
+// （YAML が別の字面に戻すので、名前を字面から決められない）があれば errUnreadableOutput です。
 func mappingKeys(block []string) ([]string, error) {
 	keyIndent := -1
 	var keys []string
@@ -258,7 +259,7 @@ func mappingKeys(block []string) ([]string, error) {
 			continue
 		}
 		m := mappingKey.FindStringSubmatch(ln)
-		if m == nil {
+		if m == nil || strings.Contains(m[1], `\`) || strings.Contains(m[2], "''") {
 			return nil, errUnreadableOutput
 		}
 		keys = append(keys, keyName(m))
@@ -307,9 +308,9 @@ func statusOutputs(dir string, job workflow.Job) ([]string, error) {
 
 // bindStatus は、通知の job が見る status を名前から1つに決めます。`notify-failure-<検査>` は `<検査>-status` か
 // `-<検査>-status` で終わる status を、`notify-failure`・`notify-detection` は、どの `<検査>` にも当たらない残りの
-// status を見ます。status が無ければ空です。
+// status を見ます。`notify-failure-<検査>` には当たる status が要り、ほかは status が無ければ空です。
 func bindStatus(check string, statuses, checks []string) (string, error) {
-	if len(statuses) == 0 {
+	if len(statuses) == 0 && check == "" {
 		return "", nil
 	}
 	var picked []string
@@ -402,7 +403,7 @@ type scheduleCheck struct {
 type scheduleJobs struct {
 	notify     []workflow.Job
 	statusesOf map[string][]string // 通知でない job → 呼んだ workflow の status（無ければ空）
-	checks     []string            // `notify-failure-<検査>` の検査の名前
+	checksOf   map[string][]string // 通知でない job → それを needs で待つ `notify-failure-<検査>` の検査の名前
 }
 
 // checkSchedule は、週次の走査の workflow 1本の通知の job の名前と `if:` を照らし、通知でない job ごとに、
@@ -424,13 +425,18 @@ func checkSchedule(path string, split workflow.Split) scheduleCheck {
 
 // classifyJobs は、job を通知とそれ以外に分け、通知でない job が呼ぶ workflow の status を読みます。
 func classifyJobs(path, dir string, jobs []workflow.Job) (scheduleJobs, []lintreport.Finding) {
-	sj := scheduleJobs{statusesOf: map[string][]string{}}
+	sj := scheduleJobs{statusesOf: map[string][]string{}, checksOf: map[string][]string{}}
 	var findings []lintreport.Finding
 	for _, job := range jobs {
 		if callsNotify(job) {
 			sj.notify = append(sj.notify, job)
-			if _, check, ok := notifyShape(job.ID); ok && check != "" {
-				sj.checks = append(sj.checks, check)
+			_, check, ok := notifyShape(job.ID)
+			needs, err := jobNeeds(job)
+			if !ok || check == "" || err != nil {
+				continue
+			}
+			for _, j := range needs {
+				sj.checksOf[j] = append(sj.checksOf[j], check)
 			}
 			continue
 		}
@@ -492,20 +498,26 @@ func jobCandidates(shape, check string, job workflow.Job, sj scheduleJobs) ([]ca
 		return nil, err
 	}
 	out := make([]candidate, 0, len(needs))
+	var bindErr error
 	for _, j := range needs {
 		statuses, ok := sj.statusesOf[j]
 		if !ok {
 			return nil, xerrors.Wrapf(errNeedsNotJob, "%s", j)
 		}
-		s, err := bindStatus(check, statuses, sj.checks)
+		s, err := bindStatus(check, statuses, sj.checksOf[j])
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s が出す status", j)
+			// 別の needs の job で名前が当たれば、そちらの候補で照らす。どれにも当たらないときだけ報告する。
+			bindErr = xerrors.Wrapf(err, "%s が出す status", j)
+			continue
 		}
 		if shape == shapeFailure {
 			out = append(out, failureCandidate(j, s))
 		} else {
 			out = append(out, detectionCandidate(j, s))
 		}
+	}
+	if len(out) == 0 && bindErr != nil {
+		return nil, bindErr
 	}
 	return out, nil
 }
