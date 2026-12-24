@@ -109,39 +109,38 @@ func TestRender(t *testing.T) {
 		t.Parallel()
 		r, err := Render(target(t, "pr-gate.yaml"), decl(), read)
 		require.NoError(t, err)
-		assert.Equal(t, `  call-a:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}
-    uses: ./.github/workflows/a.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-p:
-    needs: [changes, detect-infra-code]
-    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p')) }}
-    uses: ./.github/workflows/p.yaml
-    permissions:
-      contents: write
-      actions: read
-      id-token: write
-    secrets:
-      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
-
-  call-c:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'c')) }}
-    uses: ./.github/workflows/c.yaml
-    permissions:
-      contents: read
-
-  call-n:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'n')) }}
-    uses: ./.github/workflows/n.yaml
-    permissions:
-      contents: read
-`, r.Jobs)
+		assert.Equal(t, "  call-a:\n"+
+			"    needs: changes\n"+
+			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}\n"+
+			"    uses: ./.github/workflows/a.yaml\n"+
+			"    permissions:\n"+
+			"      contents: read\n"+
+			"      pull-requests: write\n"+
+			"\n"+
+			"  call-p:\n"+
+			"    needs: [changes, detect-infra-code]\n"+
+			"    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p')) }}\n"+
+			"    uses: ./.github/workflows/p.yaml\n"+
+			"    permissions:\n"+
+			"      contents: write\n"+
+			"      actions: read\n"+
+			"      id-token: write\n"+
+			"    secrets:\n"+
+			"      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n"+
+			"\n"+
+			"  call-c:\n"+
+			"    needs: changes\n"+
+			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'c')) }}\n"+
+			"    uses: ./.github/workflows/c.yaml\n"+
+			"    permissions:\n"+
+			"      contents: read\n"+
+			"\n"+
+			"  call-n:\n"+
+			"    needs: changes\n"+
+			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'n')) }}\n"+
+			"    uses: ./.github/workflows/n.yaml\n"+
+			"    permissions:\n"+
+			"      contents: read\n", r.Jobs)
 		assert.Equal(t, "      - call-a\n      - call-p\n      - call-c\n      - call-n\n", r.Needs)
 	})
 

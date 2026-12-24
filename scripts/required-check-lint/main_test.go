@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
@@ -62,16 +63,28 @@ jobs:
     runs-on: x
     steps:
       - run: make ci-changes RUNNER_MODE=host
+  # check-callers:begin jobs
   call-a:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}
     uses: ./.github/workflows/a.yaml
+    permissions:
+      contents: read
+
   call-b:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'b')) }}
     uses: ./.github/workflows/b.yaml
+    permissions:
+      contents: read
+  # check-callers:end
   gate:
-    needs: [changes, call-a, call-b]
+    needs:
+      - changes
+      # check-callers:begin needs
+      - call-a
+      - call-b
+      # check-callers:end
     if: ${{ always() }}
     runs-on: x
     steps:
@@ -84,10 +97,17 @@ jobs:
     branches: # branch-set: lines
       - 'main'
 jobs:
+  # check-callers:begin jobs
   call-a:
     uses: ./.github/workflows/a.yaml
+    permissions:
+      contents: read
+  # check-callers:end
   line-gate:
-    needs: [call-a]
+    needs:
+      # check-callers:begin needs
+      - call-a
+      # check-callers:end
     if: always()
     runs-on: x
     steps:
@@ -100,10 +120,17 @@ jobs:
     - cron: '7 3 * * *'
   workflow_dispatch:
 jobs:
+  # check-callers:begin jobs
   call-a:
     uses: ./.github/workflows/a.yaml
+    permissions:
+      contents: read
+  # check-callers:end
   notify-failure:
-    needs: [call-a]
+    needs:
+      # check-callers:begin needs
+      - call-a
+      # check-callers:end
     if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/notify.yaml
     with:
@@ -156,8 +183,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: make promotion-egress-gate RUNNER_MODE=host
 `,
-		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
-		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",
+		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n",
+		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    permissions:\n      contents: read\n",
 	}
 }
 
@@ -176,6 +203,34 @@ func treeWith(files map[string]string) map[string]string {
 	return tree
 }
 
+// withCallers は、tree の checks.json と呼ばれる workflow から、check-callers の区間を make check-callers-apply と同じに
+// 作り直した tree を返す。作れない木は fixture の誤りなので panic にする。
+func withCallers(tree map[string]string) map[string]string {
+	d, err := checksdecl.Parse([]byte(tree["checks.json"]))
+	if err != nil {
+		panic(err)
+	}
+	read := func(w string) ([]byte, error) {
+		s, ok := tree["wf/"+w]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return []byte(s), nil
+	}
+	for _, tg := range checkcallers.Targets() {
+		r, err := checkcallers.Render(tg, d, read)
+		if err != nil {
+			panic(err)
+		}
+		out, err := checkcallers.Replace([]byte(tree["wf/"+tg.File]), r)
+		if err != nil {
+			panic(err)
+		}
+		tree["wf/"+tg.File] = string(out)
+	}
+	return tree
+}
+
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
 // planJudgeTree は、validTree に env admin の plan の検査（context は plan-admin-identity）を足し、その判定の job が
@@ -187,16 +242,7 @@ func planJudgeTree() map[string]string {
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true},
   {"name": "terraform-plan-admin", "workflow": "terraform-plan-admin.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["plan-admin-identity"]}
 ]}`
-	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n"
-	tree["wf/pr-gate.yaml"] = strings.Replace(tree["wf/pr-gate.yaml"], `  gate:
-    needs: [changes, call-a, call-b]
-`, `  call-terraform-plan-admin:
-    needs: [changes, detect-infra-code]
-    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-admin')) }}
-    uses: ./.github/workflows/terraform-plan-admin.yaml
-  gate:
-    needs: [changes, call-a, call-b, call-terraform-plan-admin]
-`, 1)
+	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n    permissions:\n      contents: read\n"
 	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
     needs: deploy-source-check-admin
     runs-on: x
@@ -214,7 +260,7 @@ func planJudgeTree() map[string]string {
           NEEDS: ${{ toJSON(needs) }}
         run: make ci-needs-judge RUNNER_MODE=host
 `
-	return tree
+	return withCallers(tree)
 }
 
 // editorconfig-checker-enable
@@ -257,7 +303,7 @@ func Test_run(t *testing.T) {
 		}{
 			"呼ぶ job から security-events: write を外す": {
 				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      security-events: write\n", "", 1)},
-				"/wf/line-verify.yaml\n    :7  " + scanPrefix + "a.yaml を呼ぶ job `call-a` の permissions に `security-events: write` を置いてください",
+				"\n    :8  " + scanPrefix + "a.yaml を呼ぶ job `call-a` の permissions に `security-events: write` を置いてください",
 			},
 			"line-verify.yaml の push から線を外す": {
 				map[string]string{"wf/line-verify.yaml": strings.Replace(scanTree(nil)["wf/line-verify.yaml"], "      - 'hotfix/**'\n", "", 1)},
@@ -380,8 +426,8 @@ func Test_run(t *testing.T) {
 		t.Run("違反は件数とともに、ファイルの順に並べて落ちる", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
-				"wf/b.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",
-				"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
+				"wf/b.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    permissions:\n      contents: read\n",
+				"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n",
 			}))
 			var out bytes.Buffer
 			err := run(runArgs(root), treeFiles, &out)
@@ -396,7 +442,7 @@ func Test_run(t *testing.T) {
 			want  string
 		}{
 			"呼ばれる workflow が pull_request で起動する": {
-				map[string]string{"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n"},
+				map[string]string{"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n"},
 				"pull_request で起動します",
 			},
 			"呼ばれる workflow の job が if: x を持つ": {

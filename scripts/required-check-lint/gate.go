@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -61,11 +62,10 @@ var (
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
 	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
-	planRun = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
-	// secretRef は、call-* の job の secrets: に置ける値。呼ぶ側の secret を1つ名指す。
-	secretRef = regexp.MustCompile(`^\$\{\{\s*secrets\.[A-Za-z_][A-Za-z0-9_]*\s*\}\}$`)
-
+	planRun   = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
 	errEvents = xerrors.New("on: のイベントを読めません")
+	// errNoCalled は、check-callers の区間を作るのに、呼ぶ workflow が読めた workflow の中に無いこと。
+	errNoCalled = xerrors.New("呼ぶ workflow がありません")
 
 	// 判定と changes の step の形。env は、make の入口が読む変数だけを置ける。ほかの変数（MAKEFLAGS など）は make の
 	// 振る舞いを替える。changes の step の id は、job の outputs が steps.changes を読むために要る。
@@ -128,7 +128,11 @@ type gateSpec struct {
 	scheduled bool
 	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
 	setup string
-	// callerShape は、空でなければ、call-* の job の形を [callerFindings] の代わりに検査する。
+	// callers は、空でなければ、call-* の job と集める job の needs を、check-callers の区間（[checkcallers.Target]）が decl
+	// から作ったものと同じであることで検査する。空なら、call-* の job の形を callerShape で検査する。
+	callers *checkcallers.Target
+	decl    checksdecl.Decl
+	// callerShape は、callers が空のときの、call-* の job の形の検査。
 	callerShape func(file string, j wfJob) []lintreport.Finding
 	// calledShape は、空でなければ、call-* の job が呼ぶ workflow を検査する。
 	calledShape func(d wfDoc) []lintreport.Finding
@@ -175,6 +179,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 		{file: lineVerifyFile, job: lineGateJob, step: lineStep, checks: treeChecks(in.decl)},
 		{file: scheduledVerifyFile, checks: treeChecks(in.decl), scheduled: true},
 	} {
+		g.callers, g.decl = callerTarget(g.file), in.decl
 		d, ok := byName[g.file]
 		switch {
 		case failed[g.file]:
@@ -210,6 +215,16 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, collisionFindings(docs, contexts)...)
 
 	return findings
+}
+
+// callerTarget は、file を書き換える check-callers の対象を返します。無ければ nil。
+func callerTarget(file string) *checkcallers.Target {
+	for _, t := range checkcallers.Targets() {
+		if t.File == file {
+			return &t
+		}
+	}
+	return nil
 }
 
 // parseWorkflow は workflow を YAML として読みます。読めないときと、文書のどこかにマージキー・別名・スカラーでない
@@ -688,6 +703,13 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 		want[id] = c
 		wantIDs = append(wantIDs, id)
 	}
+	if s.callers != nil {
+		findings = append(findings, regionFindings(s, d, checksPath, byName)...)
+		if len(callers) != len(wantIDs) {
+			add(1, "%s* の job は %d 件、%s の検査は %d 件です。call-* の job は check-callers の区間の外に置けません", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
+		}
+		return findings, wantIDs
+	}
 	got := map[string]bool{}
 	for _, j := range callers {
 		c, ok := want[j.id]
@@ -707,6 +729,57 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 		add(1, "%s* の job は %d 件、%s の検査は %d 件です", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
 	}
 	return findings, wantIDs
+}
+
+// regionFindings は、d の check-callers の区間（lib/checkcallers の印の間）が、s.decl から作ったものと字面で同じであることを
+// 検査します。呼ぶ workflow・権限・secrets・needs・if: の形は区間の生成が持つ。区間の外の集める job の needs の残りと
+// if: は、[fixedJobFindings] が見る。
+func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wfDoc) []lintreport.Finding {
+	one := func(line int, format string, args ...any) []lintreport.Finding {
+		return []lintreport.Finding{{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)}}
+	}
+	got, err := checkcallers.Extract([]byte(strings.Join(d.lines, "\n")))
+	if err != nil {
+		return one(1, "%s の check-callers の印を読めません: %v", s.file, err)
+	}
+	if len(s.checks) == 0 {
+		return nil
+	}
+	read := func(w string) ([]byte, error) {
+		c, ok := byName[w]
+		if !ok {
+			return nil, xerrors.Wrapf(errNoCalled, "%s", w)
+		}
+		return []byte(strings.Join(c.lines, "\n")), nil
+	}
+	want, err := checkcallers.Render(*s.callers, s.decl, read)
+	if xerrors.Is(err, errNoCalled) {
+		return nil // 無い・読めない呼ばれる workflow は calledFindings と parseWorkflow が指摘する
+	}
+	if err != nil {
+		return one(1, "%s の check-callers の区間を %s から作れません: %v", s.file, checksPath, err)
+	}
+	var findings []lintreport.Finding
+	for _, r := range []struct{ kind, got, want string }{
+		{checkcallers.JobsKind, got.Jobs, want.Jobs},
+		{checkcallers.NeedsKind, got.Needs, want.Needs},
+	} {
+		if r.got != r.want {
+			findings = append(findings, one(markerLine(d.lines, r.kind),
+				"%s の check-callers の %s の区間が、%s から作ったものと違います。make check-callers-apply で書き直します", s.file, r.kind, checksPath)...)
+		}
+	}
+	return findings
+}
+
+// markerLine は、lines の check-callers の kind の始まりの印の行番号を返します。無ければ 1。
+func markerLine(lines []string, kind string) int {
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "# check-callers:begin "+kind {
+			return i + 1
+		}
+	}
+	return 1
 }
 
 // oneJobFormat は、決まった役割の job がちょうど1つでないことの文。
@@ -749,8 +822,8 @@ func fixedJobFindings(s gateSpec, d wfDoc, g gateJobs, wantIDs []string) []lintr
 	return append(findings, stepFindings(s.job, d, g.judges[0], s.step)...)
 }
 
-// callerJobFindings は、call-* の job 1つの uses: が宣言の workflow を名指し、job と呼ばれる workflow が s の形であることを
-// 検査します。
+// callerJobFindings は、call-* の job 1つの uses: が宣言の workflow を名指し、job と呼ばれる workflow が s の callerShape と
+// calledShape の形であることを検査します。
 func callerJobFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, byName map[string]wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	_, uses := j.get("uses")
@@ -759,8 +832,6 @@ func callerJobFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, byN
 	}
 	if s.callerShape != nil {
 		findings = append(findings, s.callerShape(file, j)...)
-	} else {
-		findings = append(findings, callerFindings(s, file, j, c, byName[c.Workflow])...)
 	}
 	if called, ok := byName[c.Workflow]; ok && s.calledShape != nil {
 		findings = append(findings, s.calledShape(called)...)
@@ -889,105 +960,6 @@ func typesFindings(d wfDoc, types []string) []lintreport.Finding {
 		Message: fmt.Sprintf("%s の pull_request の types は %s を含めます（無いもの: %s）。判定は base に依るので、base の付け替え（edited）でも走り直します",
 			filepath.Base(d.file), strings.Join(types, ", "), strings.Join(missing, ", ")),
 	}}
-}
-
-// detectJob は、gate の workflow で plan の workflow を呼ぶ前に、インフラ内コードを検出する job の id（ADR-0601 決定9）。
-// 形は oidc-job-lint が見る。
-const detectJob = "detect-infra-code"
-
-// callerIf は、gate の workflow の call-<name> の job の if: の式（${{ }} の中身）。changes が success でなければ
-// fail open で走り、判定は gate が失敗にする。plan の検査（plan_env を持つ）は、資格情報を取る呼ばれた job が検出の成功の
-// 後にだけ始まるよう、検出の成功を積の1項に持つ。検出が成功しなければ呼ばれず、走るべき検査が skip されたので gate が
-// 失敗にする。
-func callerIf(c checksdecl.Check) string {
-	fail := "(needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), '" + c.Name + "'))"
-	if c.PlanEnv != "" {
-		return "!cancelled() && needs." + detectJob + ".result == 'success' && " + fail
-	}
-	return "!cancelled() && " + fail
-}
-
-// callerNeeds は、gate の workflow の call-<name> の job の needs: の並び。
-func callerNeeds(c checksdecl.Check) []string {
-	if c.PlanEnv != "" {
-		return []string{changesJob, detectJob}
-	}
-	return []string{changesJob}
-}
-
-// callerFindings は、call-* の job 1つが、宣言の検査をそのまま呼ぶ形であることを検査します。with: は呼ばれる側の
-// 入力を変え、secrets: inherit は呼ばれる側へすべての secret を渡す。secrets: は、呼ばれる側 called が
-// workflow_call.secrets で宣言した名前へ secret を1つずつ渡す形だけを許す。gate の workflow では、needs: が
-// [callerNeeds] で、if: が [callerIf] であることも課す。線の検証は path で絞らないので、if: を置けない。
-func callerFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, called wfDoc) []lintreport.Finding {
-	var findings []lintreport.Finding
-	add := func(line int, format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job `%s` ", j.id) + fmt.Sprintf(format, args...)})
-	}
-
-	if k, _ := j.get("with"); k != nil {
-		add(k.Line, "に with: を置けません。検査は宣言の workflow をそのまま呼びます")
-	}
-	if k, v := j.get("secrets"); k != nil {
-		findings = append(findings, secretsFindings(j.id, file, k, v, called)...)
-	}
-
-	k, v := j.get("if")
-	if !s.gated {
-		if k != nil {
-			add(k.Line, "に if: を置けません。線の検証と定期の検証は検査を path で絞らず、すべて走らせます")
-		}
-		if nk, _ := j.get("needs"); nk != nil {
-			add(nk.Line, "に needs: を置けません。前の job の失敗や skip で、検査が走らないまま終わります")
-		}
-		return findings
-	}
-	switch {
-	case k == nil:
-		add(j.line, "に if: がありません。`${{ %s }}` にします", callerIf(c))
-	case v.Kind != yaml.ScalarNode || unwrapExpr(v.Value) != callerIf(c):
-		add(k.Line, "の if: は `${{ %s }}` にします", callerIf(c))
-	}
-	want := callerNeeds(c)
-	nk, nv := j.get("needs")
-	if nk == nil {
-		add(j.line, "に needs: がありません。`needs: [%s]` にします", strings.Join(want, ", "))
-	} else if needs, ok := needsOf(nv); !ok || !slices.Equal(needs, want) {
-		add(nk.Line, "の needs: は `[%s]` だけにします", strings.Join(want, ", "))
-	}
-	return findings
-}
-
-// secretsFindings は、call-* の job の secrets: が、呼ばれる側の workflow_call.secrets の名前へ ${{ secrets.<名前> }}
-// を渡す mapping であることを検査します。
-func secretsFindings(id, file string, key, value *yaml.Node, called wfDoc) []lintreport.Finding {
-	var findings []lintreport.Finding
-	add := func(line int, format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job `%s` の secrets: ", id) + fmt.Sprintf(format, args...)})
-	}
-	if value.Kind != yaml.MappingNode {
-		add(key.Line, "は、呼ばれる側が workflow_call.secrets で宣言した名前へ1つずつ渡す mapping にします（inherit は使えません）")
-		return findings
-	}
-	declared := map[string]bool{}
-	if e, ok := called.event("workflow_call"); ok {
-		_, sec := lookup(e.value, "secrets")
-		if sec != nil && sec.Kind == yaml.MappingNode {
-			for i := 0; i+1 < len(sec.Content); i += 2 {
-				declared[sec.Content[i].Value] = true
-			}
-		}
-	}
-	for i := 0; i+1 < len(value.Content); i += 2 {
-		k, v := value.Content[i], value.Content[i+1]
-		if !declared[k.Value] {
-			add(k.Line, "の `%s` は、呼ばれる workflow の workflow_call.secrets に宣言がありません", k.Value)
-		}
-		if v.Kind != yaml.ScalarNode || !secretRef.MatchString(strings.TrimSpace(v.Value)) {
-			add(k.Line, "の `%s` の値は `${{ secrets.<名前> }}` にします", k.Value)
-		}
-	}
-	return findings
 }
 
 // stepFindings は、job j の steps に make の入口 s.run をちょうど1つ起動する step が在り、job と step が判定の
@@ -1142,6 +1114,9 @@ func unwrapExpr(v string) string {
 func needsOf(v *yaml.Node) ([]string, bool) {
 	switch v.Kind {
 	case yaml.ScalarNode:
+		if v.ShortTag() == "!!null" {
+			return []string{}, true // check-callers の区間が空のときの、印のコメントだけの needs:
+		}
 		return []string{v.Value}, true
 	case yaml.SequenceNode:
 		out := make([]string, 0, len(v.Content))

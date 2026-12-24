@@ -30,6 +30,10 @@ shell-brace-lint:
 required-check-lint:
 	@$(call RUN_SCRIPT,required-check-lint,)
 
+.PHONY: check-callers-apply ## 検査の宣言（checks.json）から、gate・線の検証・定期の検証の呼び出しの job と集める job の needs を印の間へ書く
+check-callers-apply:
+	@$(call RUN_SCRIPT,check-callers,apply)
+
 .PHONY: release-checks-lint ## usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる
 release-checks-lint:
 	@$(call RUN_SCRIPT,release-checks-lint,)

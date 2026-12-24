@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/removedtree"
@@ -80,6 +81,10 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if err != nil {
 			return err
 		}
+		content, err = withoutCallerRegions(f, content)
+		if err != nil {
+			return err
+		}
 		hits := termHits(content, terms)
 		if len(hits) == 0 {
 			continue
@@ -100,6 +105,22 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
 	}
 	return nil
+}
+
+// withoutCallerRegions は、f が check-callers の書き換える workflow なら、その印の間を空にした content を返します。印の間は
+// 取り除いた後に make check-callers-apply が、取り除いた後の検査の宣言から作り直す。印の外は照らす。
+func withoutCallerRegions(f, content string) (string, error) {
+	for _, t := range checkcallers.Targets() {
+		if f != ".github/workflows/"+t.File {
+			continue
+		}
+		out, err := checkcallers.Replace([]byte(content), checkcallers.Regions{})
+		if err != nil {
+			return "", xerrors.Join(errRead, xerrors.Wrap(err, f))
+		}
+		return string(out), nil
+	}
+	return content, nil
 }
 
 func normalizeTerm(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }

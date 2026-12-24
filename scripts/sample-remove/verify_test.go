@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/removedtree"
@@ -120,6 +121,14 @@ func Test_checkLeftovers(t *testing.T) {
 			require.NoError(t, checkLeftovers(root, fixtureDomains, list, p))
 		})
 
+		t.Run("check-callers の印の間の名前は残りに数えない", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{".github/workflows/pr-gate.yaml": "jobs:\n" +
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
+				"  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+			require.NoError(t, checkLeftovers(root, fixtureDomains, list, p))
+		})
+
 		t.Run("許しに当たるファイルの残りは通す", func(t *testing.T) {
 			t.Parallel()
 			root, list, p := leftoverTree(t, map[string]string{"notes/old.md": "SCAN の経緯\n"})
@@ -138,6 +147,34 @@ func Test_checkLeftovers(t *testing.T) {
 			err := checkLeftovers(root, fixtureDomains, list, p)
 			require.ErrorIs(t, err, errLeftover)
 			assert.Contains(t, err.Error(), "docs/a.md（scan・scan.properties）")
+		})
+
+		t.Run("check-callers の workflow でも、印の外の名前は落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{".github/workflows/line-verify.yaml": "# scan を呼ぶ\njobs:\n" +
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
+				"  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+			err := checkLeftovers(root, fixtureDomains, list, p)
+			require.ErrorIs(t, err, errLeftover)
+			assert.Contains(t, err.Error(), ".github/workflows/line-verify.yaml（scan）")
+		})
+
+		t.Run("check-callers の workflow の印を読めなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{".github/workflows/scheduled-verify.yaml": "jobs:\n  # check-callers:begin jobs\n"})
+			err := checkLeftovers(root, fixtureDomains, list, p)
+			require.ErrorIs(t, err, errRead)
+			require.ErrorIs(t, err, checkcallers.ErrMarkers)
+		})
+
+		t.Run("check-callers の workflow でない同じ名前のファイルは印の間も照らす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"docs/pr-gate.yaml": "jobs:\n" +
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
+				"  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+			err := checkLeftovers(root, fixtureDomains, list, p)
+			require.ErrorIs(t, err, errLeftover)
+			assert.Contains(t, err.Error(), "docs/pr-gate.yaml（scan・.github/workflows/scan.yaml）")
 		})
 
 		t.Run("照らすファイルが0件なら落とす", func(t *testing.T) {
