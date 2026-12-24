@@ -38,6 +38,7 @@ type applyArgs struct {
 func parseApplyArgs(args []string, ds []domain) (applyArgs, error) {
 	var a applyArgs
 	for _, arg := range args {
+		var err error
 		switch {
 		case arg == "--dry-run":
 			a.dryRun = true
@@ -47,26 +48,43 @@ func parseApplyArgs(args []string, ds []domain) (applyArgs, error) {
 				return applyArgs{}, xerrors.Wrap(errUnknownClass, a.class)
 			}
 		case strings.HasPrefix(arg, "--only="):
-			// 空の名前を捨てると、ONLY=, が何も絞らない（licensed をすべて取り除く）指定になる。
-			for _, n := range strings.Split(strings.TrimPrefix(arg, "--only="), ",") {
-				if n = strings.TrimSpace(n); n == "" {
-					return applyArgs{}, xerrors.Wrap(errUnknownOnly, "空の名前があります")
-				}
-				a.only = append(a.only, n)
+			if a.only, err = parseOnly(strings.TrimPrefix(arg, "--only=")); err != nil {
+				return applyArgs{}, err
 			}
 		default:
 			return applyArgs{}, errUsage
 		}
 	}
+	if err := checkOnly(a, ds); err != nil {
+		return applyArgs{}, err
+	}
+	return a, nil
+}
+
+// parseOnly は、--only の値をカンマで分けた名前を返します。空の名前を捨てると、ONLY=, が何も絞らない（licensed を
+// すべて取り除く）指定になるので、空の名前は errUnknownOnly にする。
+func parseOnly(v string) ([]string, error) {
+	var out []string
+	for _, n := range strings.Split(v, ",") {
+		if n = strings.TrimSpace(n); n == "" {
+			return nil, xerrors.Wrap(errUnknownOnly, "空の名前があります")
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
+// checkOnly は、--only の名前がどれも licensed の domain で、--class=sample と併せていないことを確かめます。
+func checkOnly(a applyArgs, ds []domain) error {
 	if len(a.only) > 0 && a.class == classSample {
-		return applyArgs{}, xerrors.Wrap(errUnknownOnly, "--class=sample と --only は併せられません")
+		return xerrors.Wrap(errUnknownOnly, "--class=sample と --only は併せられません")
 	}
 	for _, n := range a.only {
 		if !slices.ContainsFunc(ds, func(d domain) bool { return d.name == n && d.class == classLicensed }) {
-			return applyArgs{}, xerrors.Wrap(errUnknownOnly, n)
+			return xerrors.Wrap(errUnknownOnly, n)
 		}
 	}
-	return a, nil
+	return nil
 }
 
 // classOf は、domain の区分を返します。区分を書かない domain はサンプルである。
@@ -174,13 +192,11 @@ func nsWithout(nss, drop []string) []string {
 func selection(rest []domain, a applyArgs) []domain {
 	var sel, left []domain
 	for _, d := range rest {
-		if d.classOf() == classRemover {
-			continue
-		}
-		picked := (a.class == "" || d.classOf() == a.class) && (len(a.only) == 0 || slices.Contains(a.only, d.name))
-		if picked {
+		switch {
+		case d.classOf() == classRemover:
+		case a.picks(d):
 			sel = append(sel, d)
-		} else {
+		default:
 			left = append(left, d)
 		}
 	}
@@ -188,13 +204,23 @@ func selection(rest []domain, a applyArgs) []domain {
 		return nil
 	}
 	if len(left) == 0 {
-		for _, d := range rest {
-			if d.classOf() == classRemover {
-				sel = append(sel, d)
-			}
-		}
+		sel = append(sel, groupByClass(rest)[classRemover]...)
 	}
 	return sel
+}
+
+// picks は、domain d が区分と --only の指定に当たるかを返します。指定の無い側は、すべてに当たる。
+func (a applyArgs) picks(d domain) bool {
+	return (a.class == "" || d.classOf() == a.class) && (len(a.only) == 0 || slices.Contains(a.only, d.name))
+}
+
+// groupByClass は、ds を区分ごとに、ds の順のまま分けます。
+func groupByClass(ds []domain) map[string][]domain {
+	out := map[string][]domain{}
+	for _, d := range ds {
+		out[d.classOf()] = append(out[d.classOf()], d)
+	}
+	return out
 }
 
 // scenario は、check が取り除いた後の木を照らす1つの選び方。terms は名前の残りを照らす domain、removed は
@@ -209,28 +235,15 @@ type scenario struct {
 // 残っていれば区分ごとの木、licensed の domain が2つ以上残っていれば domain ごとの木も照らす。区分ごとと
 // domain ごとの木では取り除く道具は残るが、その印の間とパスは最後に消えるので、取り除いたものとして照らす。
 func scenarios(rest []domain) []scenario {
-	var remover []domain
-	byClass := map[string][]domain{}
-	var licensed []domain
-	for _, d := range rest {
-		switch d.classOf() {
-		case classRemover:
-			remover = append(remover, d)
-		case classLicensed:
-			licensed = append(licensed, d)
-			byClass[classLicensed] = append(byClass[classLicensed], d)
-		default:
-			byClass[classSample] = append(byClass[classSample], d)
-		}
-	}
+	byClass := groupByClass(rest)
+	with := func(ds []domain) []domain { return append(slices.Clone(ds), byClass[classRemover]...) }
 	out := []scenario{{label: "全部", terms: rest, removed: rest}}
-	with := func(ds []domain) []domain { return append(slices.Clone(ds), remover...) }
 	if len(byClass[classSample]) > 0 && len(byClass[classLicensed]) > 0 {
 		for _, c := range []string{classSample, classLicensed} {
 			out = append(out, scenario{label: c + " だけ", terms: byClass[c], removed: with(byClass[c])})
 		}
 	}
-	if len(licensed) > 1 {
+	if licensed := byClass[classLicensed]; len(licensed) > 1 {
 		for _, d := range licensed {
 			out = append(out, scenario{label: d.name + " だけ", terms: []domain{d}, removed: with([]domain{d})})
 		}

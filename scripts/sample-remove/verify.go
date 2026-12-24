@@ -65,15 +65,12 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		return xerrors.Wrap(errNoLeftoverTargets, "取り除いたものの名前")
 	}
 	// 許しは、それを持つ domain の名前だけを許す。別の domain の名前の当たりで使ったことにすると、消えた残りの許しが残る。
-	var allows []leftover
-	owner := []int{}
+	var allows []ownedLeftover
 	for i, d := range ds {
-		allows = append(allows, d.leftovers...)
-		for range d.leftovers {
-			owner = append(owner, i)
+		for _, l := range d.leftovers {
+			allows = append(allows, ownedLeftover{leftover: l, owner: i})
 		}
 	}
-	used := make([]bool, len(allows))
 	var found []string
 	scanned := 0
 	for _, f := range files {
@@ -89,23 +86,7 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if err != nil {
 			return err
 		}
-		var unallowed []string
-		for di, d := range ds {
-			hits := termHits(content, leftoverTerms([]domain{d}))
-			if len(hits) == 0 {
-				continue
-			}
-			allowed := false
-			for i, l := range allows {
-				if owner[i] == di && checksdecl.MatchGlob(l.glob, f) {
-					used[i], allowed = true, true
-				}
-			}
-			if !allowed {
-				unallowed = append(unallowed, hits...)
-			}
-		}
-		if len(unallowed) > 0 {
+		if unallowed := unallowedHits(f, content, ds, allows); len(unallowed) > 0 {
 			found = append(found, f+"（"+strings.Join(slices.Compact(unallowed), "・")+"）")
 		}
 	}
@@ -115,10 +96,45 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	if len(found) > 0 {
 		return xerrors.Wrap(errLeftover, strings.Join(found, "、"))
 	}
-	if stale := staleAllows(allows, used); len(stale) > 0 {
+	ls := make([]leftover, 0, len(allows))
+	used := make([]bool, 0, len(allows))
+	for _, a := range allows {
+		ls = append(ls, a.leftover)
+		used = append(used, a.used)
+	}
+	if stale := staleAllows(ls, used); len(stale) > 0 {
 		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
 	}
 	return nil
+}
+
+// ownedLeftover は、許しと、それを持つ domain の ds での添字と、どれかのファイルに当たったか。
+type ownedLeftover struct {
+	leftover
+	owner int
+	used  bool
+}
+
+// unallowedHits は、ファイル f の中身 content に残る ds の名前のうち、その名前の domain の許しが f に当たらないものを
+// 返します。当たった許しの used を立てる。
+func unallowedHits(f, content string, ds []domain, allows []ownedLeftover) []string {
+	var out []string
+	for di, d := range ds {
+		hits := termHits(content, leftoverTerms([]domain{d}))
+		if len(hits) == 0 {
+			continue
+		}
+		allowed := false
+		for i := range allows {
+			if a := &allows[i]; a.owner == di && checksdecl.MatchGlob(a.glob, f) {
+				a.used, allowed = true, true
+			}
+		}
+		if !allowed {
+			out = append(out, hits...)
+		}
+	}
+	return out
 }
 
 // withoutCallerRegions は、f が check-callers の書き換える workflow なら、その印の間を空にした content を返します。印の間は

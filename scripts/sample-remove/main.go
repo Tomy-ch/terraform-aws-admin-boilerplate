@@ -64,6 +64,9 @@ type domain struct {
 	leftovers []leftover
 }
 
+// makefilesReadme は、make の入口の表の生成物のパス。
+const makefilesReadme = ".makefiles/README.md"
+
 // makefilesReadmeLeftover は、make の入口の表の生成物を許す理由。印を持てず、取り除く道具が残る木では、その入口の行が
 // licensed の domain の名前を持つ。
 const makefilesReadmeLeftover = "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"
@@ -77,7 +80,7 @@ var manifest = []domain{
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
 		leftovers: []leftover{
-			{".makefiles/README.md", makefilesReadmeLeftover},
+			{makefilesReadme, makefilesReadmeLeftover},
 			{"scripts/release-checks-lint/main_test.go", "検査の名前の例として使う合成の宣言の文字列で、実在の検査や設定を名指さない"},
 			{".trufflehog-exclude-paths-history.txt", "全履歴の走査の抑止の理由で、trufflehog の検出器の名前と、履歴の commit に残る文字列を名指す"},
 		},
@@ -90,7 +93,7 @@ var manifest = []domain{
 		actions: []string{"github/codeql-action", "actions/dependency-review-action"},
 		checks:  []string{"dependency-review"},
 		leftovers: []leftover{
-			{".makefiles/README.md", makefilesReadmeLeftover},
+			{makefilesReadme, makefilesReadmeLeftover},
 			{".github/release/**", "過去のリリースノートで、派生リポジトリでは repo-setup の prune-release-notes が v0.0.0.md のほかを消す"},
 			{".codex/skills/dep-vuln-upgrade/SKILL.md", "保護されたエージェントの設定の description で、印を置けない（YAML の折り返しの値の中）"},
 		},
@@ -126,7 +129,7 @@ var manifest = []domain{
 		},
 		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
-			{".makefiles/README.md", makefilesReadmeLeftover},
+			{makefilesReadme, makefilesReadmeLeftover},
 		},
 	},
 }
