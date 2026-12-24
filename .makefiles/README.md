@@ -729,6 +729,9 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 リポジトリ直下の `Makefile`（`include` の並びと、一覧を出す `help`）と、`.makefiles/` 直下の `runner.mk`（起動の前置き）、
 `versions.mk`（版の写しの反映と照合）、`host-tools.mk`（ホストへの道具の導入）。
 
+`mise.lock` を書くのは `make mise-lock` だけである。`mise.toml` の `[tool_config]` が `locked = true` なので、`mise install`
+と道具の起動は `mise.lock` を書かず、`mise.toml` の版を変えて `make mise-lock` を走らせるまで、その道具の起動は落ちる。
+
 `make mise-lock` は、ホストの `mise` が `mise.toml` の `min_version` の版だと確かめられなければ、`mise.lock` を書かずに
 落ちる。手元の mise を入れ替えずに宣言の版で作るには、次のコマンドを走らせる。宣言の版の配布物を gitignore された `tmp/`
 の下の、実行ごとの一時ディレクトリへ取り、`SHASUMS256.txt` のうち名前がその配布物とちょうど一致する1行の照合値で照らし、
