@@ -102,8 +102,9 @@ improve）で続けてよいかを訊く。**「公式の手順に従った」�
 
 ### 3. Language rules
 
-- `SKILL.md` の本体は**英語と日本語が混在してよい**。既存のスキルがそうなっている —— 輸入した骨格が
-  英語で、このリポジトリの判断を述べる部分が日本語である。**書き換えるためだけに全訳しない。**
+- 新しく書く `SKILL.md` の本体は英語で書く。未訳の猶予は `.agents/doc-pair/doc-pair.toml` を参照する。
+  猶予の対象で英語と日本語が混在する既存スキルは、通常の手直しのついでに全訳しない。
+  英語の正本への移行は `$canonicalize-doc` の `migrate` で区分ごとに行う。
 - ただしスキルの*実行時の振る舞い*は [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md)
   決定6-11 に従う。文書の外の利用者向け出力（応答、コードコメント、`variable` / `output` の
   `description`、commit message、Pull Request）は**日本語**で、文書は英語の正本と日本語の訳の対とする。
