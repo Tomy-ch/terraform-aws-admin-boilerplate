@@ -63,6 +63,9 @@ var agentRuleExecAllow = []ruleExecAllow{
 	{file: "scripts/agent-hook/main_test.go", fn: "Test_main", reason: "テストのバイナリ自身（os.Args[0]）を子として起動し直す"},
 	{file: "scripts/agent-hook/launch_test.go", fn: "TestGeneratedHookCommand", reason: "生成した設定から読んだ hook の command を sh -c で走らせる。本文は生成物から実行時に読む"},
 	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "Test_hookCommand", reason: "hookCommand が組む command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "checkHookCommandFallback", reason: "hookCommand が組む知らせと打刻の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: "scripts/lib/agentrules/render_claude_test.go", fn: "checkHookCommandCodex", reason: "hookCommand が組む Codex の行の command を sh -c で走らせる。本文は被テスト関数の戻り値"},
+	{file: "scripts/agent-hook/notify_test.go", fn: "runCodexHook", reason: "生成した .codex/hooks.json から読んだ hook の command を sh -c で走らせる。本文は生成物から実行時に読む"},
 	{file: "scripts/agent-hook/internal/sessionstart/notice_test.go", fn: "exitErr", reason: "指定の終了値で終わる子の誤りを作る。本文は引数の終了値から組む"},
 }
 

@@ -15,14 +15,17 @@ import (
 // SettingsFile は、Claude Code の設定の生成物の path。ファイルの全体を生成器が持つ。
 const SettingsFile = ".claude/settings.json"
 
+// agentRulesApply は、この生成器の生成物の正規の更新の入口。
+const agentRulesApply = "make agent-rules-apply"
+
 // generatedPaths は、生成器と resolver だけが書き換える生成物。Claude の Edit を ask にし、正規の更新の入口を添える。
 var generatedPaths = []struct {
 	rule  string
 	entry string
 }{
-	{rule: "/" + SettingsFile, entry: "make agent-rules-apply"},
-	{rule: "/.codex/rules/*.rules", entry: "make agent-rules-apply"},
-	{rule: "/" + CodexHooksFile, entry: "make agent-rules-apply"},
+	{rule: "/" + SettingsFile, entry: agentRulesApply},
+	{rule: "/.codex/rules/*.rules", entry: agentRulesApply},
+	{rule: "/" + CodexHooksFile, entry: agentRulesApply},
 	{rule: "**/.terraform.lock.hcl", entry: "make tf-lock-apply・make tf-providers-lock"},
 	{rule: "/mise.lock", entry: "make mise-lock"},
 	{rule: "/docker/tools/node/pnpm-lock.yaml", entry: "make node-tools-lock"},

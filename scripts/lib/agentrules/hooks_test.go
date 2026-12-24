@@ -189,3 +189,83 @@ func Test_launchFailOutput(t *testing.T) {
 		}
 	})
 }
+
+func Test_validateHooks(t *testing.T) {
+	t.Parallel()
+
+	ok := HookRow{Agent: AgentClaude, Event: EventSessionStart, Sub: "x", Timeout: 1}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("matcher の無い行と、event と matcher が同じで下位コマンドの違う行を受ける", func(t *testing.T) {
+			t.Parallel()
+			other := ok
+			other.Sub = "y"
+			require.NoError(t, validateHooks([]HookRow{ok, other}))
+		})
+
+		t.Run("行が無くても受ける", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateHooks(nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, row := range map[string]HookRow{
+			"知らないエージェント":                   {Agent: "x", Event: EventSessionStart, Sub: "x", Timeout: 1},
+			"event が無い":                    {Agent: AgentClaude, Sub: "x", Timeout: 1},
+			"知らない event":                   {Agent: AgentClaude, Event: "Stop", Sub: "x", Timeout: 1},
+			"下位コマンドが無い":                    {Agent: AgentClaude, Event: EventSessionStart, Timeout: 1},
+			"timeout が無い":                  {Agent: AgentClaude, Event: EventSessionStart, Sub: "x"},
+			"SessionEnd の timeout が上限を超える": {Agent: AgentCodex, Event: EventSessionEnd, Sub: "x", Timeout: sessionEndTimeout + 1},
+		} {
+			t.Run(name+"なら ErrTable", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, validateHooks([]HookRow{row}), ErrTable)
+			})
+		}
+
+		t.Run("同じ行が2つなら ErrTable", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, validateHooks([]HookRow{ok, ok}), ErrTable)
+		})
+	})
+}
+
+func Test_hookGroups(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("エージェントの行だけを、event ごとに表の順で1行1つの組にする", func(t *testing.T) {
+			t.Parallel()
+			rows := []HookRow{
+				{Agent: AgentCodex, Event: EventSessionStart, Sub: "a", Timeout: 1},
+				{Agent: AgentClaude, Event: EventSessionStart, Sub: "b", Timeout: 2},
+				{Agent: AgentCodex, Event: EventSessionStart, Matcher: "startup", Sub: "c", Timeout: 3},
+			}
+			got, err := hookGroups(rows, AgentCodex, "v")
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			require.Len(t, got[EventSessionStart], 2)
+			assert.Empty(t, got[EventSessionStart][0].Matcher)
+			assert.Equal(t, []hookEntry{{Type: "command", Command: hookCommand(rows[0], "v"), Timeout: 1}}, got[EventSessionStart][0].Hooks)
+			assert.Equal(t, "startup", got[EventSessionStart][1].Matcher)
+			assert.Equal(t, 3, got[EventSessionStart][1].Hooks[0].Timeout)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかのエージェントの行が壊れていても ErrTable", func(t *testing.T) {
+			t.Parallel()
+			_, err := hookGroups([]HookRow{{Agent: AgentClaude, Event: EventSessionStart, Timeout: 1}}, AgentCodex, "v")
+			require.ErrorIs(t, err, ErrTable)
+		})
+	})
+}

@@ -757,3 +757,333 @@ func checkPrepareErrors(t *testing.T, root, id string) {
 		})
 	}
 }
+
+func Test_handler_failWith(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らせ方が無ければ、固定の1行を stderr に出して 1", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, errb := hookEnv(t.TempDir(), "")
+			assert.Equal(t, exitError, handler{}.failWith(e, msgPayload))
+			assert.Empty(t, out.String())
+			assert.Equal(t, msgPayload+"\n", errb.String())
+		})
+
+		t.Run("知らせ方が在れば、それに任せて終了値を返す", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, errb := hookEnv(t.TempDir(), "")
+			assert.Equal(t, exitOK, handler{fail: contextFail(eventSessionStart)}.failWith(e, msgPayload))
+			_, text := contextOf(t, out.String())
+			assert.Equal(t, msgPayload, text)
+			assert.Empty(t, errb.String())
+		})
+	})
+}
+
+func Test_writeContext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("event の文脈へ文を足す JSON を1行出し、0 を返す", func(t *testing.T) {
+			t.Parallel()
+			var out strings.Builder
+			assert.Equal(t, exitOK, writeContext(&out, eventPreToolUse, "a\n<b>"))
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"a\n<b>"}}`, out.String())
+			assert.Equal(t, 1, strings.Count(out.String(), "\n"))
+		})
+	})
+}
+
+func Test_contextFail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("固定の1行を event の文脈へ足し、stderr に何も出さずに 0", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, errb := hookEnv(t.TempDir(), "")
+			assert.Equal(t, exitOK, contextFail(eventSessionStart)(e, msgStale))
+			event, text := contextOf(t, out.String())
+			assert.Equal(t, "SessionStart", event)
+			assert.Equal(t, msgStale, text)
+			assert.Empty(t, errb.String())
+		})
+	})
+}
+
+func Test_quietFail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("固定の1行を stderr に出し、stdout に何も出さずに 0", func(t *testing.T) {
+			t.Parallel()
+			e, _, out, errb := hookEnv(t.TempDir(), "")
+			assert.Equal(t, exitOK, quietFail(e, msgStale))
+			assert.Empty(t, out.String())
+			assert.Equal(t, msgStale+"\n", errb.String())
+		})
+	})
+}
+
+func Test_parseHookArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, agent := range []string{agentrules.AgentClaude, agentrules.AgentCodex} {
+			t.Run(agent+" を受ける", func(t *testing.T) {
+				t.Parallel()
+				got, ok := parseHookArgs("x", []string{"-agent", agent})
+				assert.True(t, ok)
+				assert.Equal(t, agent, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, args := range map[string][]string{
+			"-agent が無い":   nil,
+			"知らないエージェント":   {"-agent", "gemini"},
+			"余計な引数":        {"-agent", "codex", "x"},
+			"知らない flag":    {"-agent", "codex", "-contract", "x"},
+			"-agent の値が無い": {"-agent"},
+		} {
+			t.Run(name+"なら受けない", func(t *testing.T) {
+				t.Parallel()
+				got, ok := parseHookArgs("x", args)
+				assert.False(t, ok)
+				assert.Empty(t, got)
+			})
+		}
+	})
+}
+
+func Test_binaryRoot(t *testing.T) {
+	t.Parallel()
+
+	root, _ := hookTree(t)
+	failing := func(context.Context) func(string) (string, error) {
+		return func(string) (string, error) { return "", errLookup }
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			agent, project, cwd string
+			lookup              func(context.Context) func(string) (string, error)
+			want                string
+		}{
+			"Claude Code は CLAUDE_PROJECT_DIR の作業ツリーの直下":     {agent: agentrules.AgentClaude, project: filepath.Join(root, "docs"), cwd: "/elsewhere", want: root},
+			"Claude Code で直下を問えなければ CLAUDE_PROJECT_DIR そのもの": {agent: agentrules.AgentClaude, project: filepath.Join(root, "docs"), cwd: "/elsewhere", lookup: failing, want: filepath.Join(root, "docs")},
+			"Codex は hook の cwd の作業ツリーの直下":                   {agent: agentrules.AgentCodex, cwd: filepath.Join(root, "docs"), want: root},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				e, _, _, _ := hookEnv(tc.project, "")
+				e.lookup = treeLookup(root)
+				if tc.lookup != nil {
+					e.lookup = tc.lookup
+				}
+				got, msg := binaryRoot(t.Context(), tc.agent, tc.cwd, e)
+				assert.Empty(t, msg)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Claude Code で CLAUDE_PROJECT_DIR が無ければ msgProject", func(t *testing.T) {
+			t.Parallel()
+			e, _, _, _ := hookEnv("", "")
+			got, msg := binaryRoot(t.Context(), agentrules.AgentClaude, root, e)
+			assert.Equal(t, msgProject, msg)
+			assert.Empty(t, got)
+		})
+
+		t.Run("Codex で cwd の直下を問えなければ msgLookup", func(t *testing.T) {
+			t.Parallel()
+			e, _, _, _ := hookEnv("", "")
+			e.lookup = failing
+			got, msg := binaryRoot(t.Context(), agentrules.AgentCodex, root, e)
+			assert.Equal(t, msgLookup, msg)
+			assert.Empty(t, got)
+		})
+	})
+}
+
+func Test_lookupMsg(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が生きていれば、問えないことを知らせる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, msgLookup, lookupMsg(t.Context()))
+		})
+
+		t.Run("期限が切れていれば、期限切れを知らせる", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			assert.Equal(t, msgDeadline, lookupMsg(ctx))
+		})
+	})
+}
+
+func Test_docLines(t *testing.T) {
+	t.Parallel()
+
+	root, _ := hookTree(t)
+	routes, err := docrouter.Load(root)
+	require.NoError(t, err)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			targets []string
+			want    []string
+		}{
+			"木の中の編集先ごとに1行":          {targets: []string{"docs/a.md", "x.txt"}, want: []string{docsA, "- x.txt: README.md"}},
+			"木の外の編集先は行にしない":         {targets: []string{filepath.Join(t.TempDir(), "a.md")}, want: nil},
+			".. を含む編集先は、1度だけ1行で添える": {targets: []string{"../a.md", "docs/../b.md", "x.txt"}, want: []string{"- x.txt: README.md", dotDotLine}},
+			"編集先が無ければ行も無い":          {targets: nil, want: nil},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got, err := docLines(root, root, tc.targets, routes)
+				require.NoError(t, err)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("編集先の README を調べられなければ誤りを返す", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "特権実行では読めないディレクトリも読めるため検証できない")
+			tree, _ := hookTree(t)
+			locked := filepath.Join(tree, "docs", "locked")
+			require.NoError(t, os.MkdirAll(locked, 0o750))
+			require.NoError(t, os.Chmod(locked, 0))
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o750) }) //nolint:gosec // G302: テストの後片付けで、元の権限へ戻す
+			_, err := docLines(tree, tree, []string{"docs/locked/a.md"}, routes)
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_hasDotDot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for p, want := range map[string]bool{
+			"../a.md":      true,
+			"a/../b.md":    true,
+			"/w/a/..":      true,
+			"..":           true,
+			"a..b.md":      false,
+			"x..y/z.md":    false,
+			"/w/docs/a.md": false,
+		} {
+			t.Run(p, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, want, hasDotDot(p))
+			})
+		}
+	})
+}
+
+func Test_editTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			agent string
+			in    map[string]any
+			want  []string
+			edit  bool
+		}{
+			"Claude Code の Edit は file_path":        {agent: agentrules.AgentClaude, in: edit("Edit", "/w", "/w/a.md"), want: []string{"/w/a.md"}, edit: true},
+			"Claude Code の Write も file_path":       {agent: agentrules.AgentClaude, in: edit("Write", "/w", "b.md"), want: []string{"b.md"}, edit: true},
+			"Codex の apply_patch は patch の見出し":      {agent: agentrules.AgentCodex, in: patch("/w", "*** Add File: a\n*** Delete File: b\n"), want: []string{"a", "b"}, edit: true},
+			"Codex の apply_patch の見出しが無ければ空":        {agent: agentrules.AgentCodex, in: patch("/w", "x\n"), want: nil, edit: true},
+			"編集の道具でなければ edit でない":                   {agent: agentrules.AgentClaude, in: edit("Read", "/w", "/w/a.md"), want: nil, edit: false},
+			"Codex の Edit は Claude Code の道具として読まない": {agent: agentrules.AgentCodex, in: edit("Edit", "/w", "/w/a.md"), want: nil, edit: false},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got, isEdit, err := editTargets(tc.agent, hookInput(t, tc.in))
+				require.NoError(t, err)
+				assert.Equal(t, tc.edit, isEdit)
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			agent string
+			in    map[string]any
+		}{
+			"Edit の file_path が空":       {agent: agentrules.AgentClaude, in: edit("Edit", "/w", "")},
+			"apply_patch の command が無い": {agent: agentrules.AgentCodex, in: edit("apply_patch", "/w", "x")},
+		} {
+			t.Run(name+"なら ErrPayload", func(t *testing.T) {
+				t.Parallel()
+				_, isEdit, err := editTargets(tc.agent, hookInput(t, tc.in))
+				require.ErrorIs(t, err, hookpayload.ErrPayload)
+				assert.True(t, isEdit)
+			})
+		}
+	})
+}
+
+func Test_resolveExisting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在る祖先の symlink を解き、まだ無い残りをつなぐ", func(t *testing.T) {
+			t.Parallel()
+			target := t.TempDir()
+			link := filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(target, link))
+			want, err := filepath.EvalSymlinks(target)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(want, "x", "y.md"), resolveExisting(filepath.Join(link, "x", "y.md")))
+		})
+
+		t.Run("在るパスはそのまま解く", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			want, err := filepath.EvalSymlinks(dir)
+			require.NoError(t, err)
+			assert.Equal(t, want, resolveExisting(dir))
+		})
+	})
+}
