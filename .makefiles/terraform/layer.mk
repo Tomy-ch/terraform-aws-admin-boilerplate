@@ -34,6 +34,7 @@ layer-inputs:
 	@$(call HCL_TALLY,$(LY_BASE),$(LY_OUT),$(LY_ROOTS),-files-key layer_files)
 
 .PHONY: layer-schema ## 層の検査に渡す AWS Provider の schema の一覧（lock した版ごとの和）を作る
+# host(provider-schema): terraform — ホストの terraform で provider の schema を引く
 layer-schema: layer-inputs
 	@$(call RUN_SCRIPT,provider-schema,prepare -provider $(LY_AWS_PROVIDER) -out "$(LY_SCHEMA_DIR)" -base "$(LY_BASE)" -listed "$(LY_OUT)/found.txt" $(LY_ROOTS))
 	@mkdir -p "$$TF_PLUGIN_CACHE_DIR"

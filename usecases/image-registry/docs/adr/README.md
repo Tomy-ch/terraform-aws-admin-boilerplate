@@ -4,6 +4,12 @@
 
 ## 一覧
 
+### 00 配置
+
+| ID | タイトル | Status |
+| --- | --- | --- |
+| [0001](0001-workload-root-in-each-environment-account.md) | 各環境のアカウントの workload root に repository を置き、アカウントを越えて push・pull しない | Accepted |
+
 ### 01 発火側
 
 | ID | タイトル | Status |

@@ -25,7 +25,7 @@ import (
 const (
 	rawBase      = "https://raw.githubusercontent.com"
 	fetchTimeout = 30 * time.Second
-	summaryPerm  = 0o644
+	summaryPerm  = 0o600
 
 	stateMatch       = "match"
 	stateDrift       = "drift"

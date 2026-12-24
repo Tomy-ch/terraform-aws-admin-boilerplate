@@ -8,5 +8,8 @@
 # git はホストの認証情報を使うのでツールランナーは経由しない（scripts/release と同じ扱い）。
 #
 # 出力はブランチ名 1 行だけ。コマンド置換でそのまま受けられるよう、@ で余計な行を出さない。
+# host(base-branch): git — ホストの認証で origin の線を git で引く
 base-branch:
 	@$(call RUN_SCRIPT_HOST,base-branch,)
+
+override AI_QUIET_EXCLUDE += base-branch

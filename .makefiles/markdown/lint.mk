@@ -16,9 +16,13 @@ md-fix:
 adr-lint:
 	@$(call RUN_SCRIPT,adr-lint,)
 
-.PHONY: skill-lint ## スキルが名指しした make target / スキル / パスの実在を検査
+.PHONY: skill-lint ## スキルと役が名指しした make target と、スキルが名指ししたスキル / パスの実在を検査
 skill-lint:
 	@$(call RUN_SCRIPT,skill-lint,)
+
+.PHONY: doc-router-lint ## 編集先を統べる文書を引く表（.agents/doc-router/routes.conf）の行が壊れていないかを検査
+doc-router-lint:
+	@$(call RUN_SCRIPT,doc-router-lint,)
 
 .PHONY: ref-record-lint ## ユースケースと一般 module の README が公式実装の参照記録を持つかを検査
 ref-record-lint:

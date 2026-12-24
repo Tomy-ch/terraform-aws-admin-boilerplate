@@ -7,7 +7,7 @@
 //
 // 見るもの:
 //
-//  1. `make <target>` の <target> が実在すること
+//  1. `make <target>` の <target> が実在すること（スキルの文書と、役の本文。agentbody.go）
 //  2. `/<skill>`（Codex の文書では `$<skill>` も）が、同じ環境のスキルに実在すること
 //  3. パスが実在すること
 //  4. `<skill>` §<N>（`/<skill>` §<N>・`$<skill>` §<N> も）が、そのスキルの SKILL.md が宣言する
@@ -41,6 +41,7 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/makefilter"
 	"terraform-aws-boilerplate/scripts/lib/mdscan"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -59,6 +60,8 @@ const (
 	scratchDir   = "tmp"
 	// selfPrefix は、見出しの span が参照元の文書そのものを指すことを示す直前の語です。間の空白は問いません。
 	selfPrefix = "本書の"
+	// elisionMark は、make の span の中で何かを省いた印です。語の途中の3点（綴りの誤りかもしれない）は含めない。
+	elisionMark = "..."
 )
 
 // tree は、スキルを置く環境1つです。スキルの参照は、参照元と同じ環境のスキルへ解決します ——
@@ -84,7 +87,13 @@ var (
 	phonyLine = regexp.MustCompile(`^\.PHONY:\s*(.+)$`)
 	// 規則の行。`target: prereq` の形。`X = v` はコロンが無いので当たらないが、`X := v` は
 	// 当たる —— 代入を規則から外すのは parseTargets である。
-	ruleLine = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(.*)$`)
+	ruleLine         = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(.*)$`)
+	quietPrefixLine  = regexp.MustCompile(`^override[ \t]+AI_QUIET_PREFIX[ \t]*:=[ \t]*([a-z][a-z0-9]*-)[ \t]*$`)
+	quietExcludeLine = regexp.MustCompile(`^override[ \t]+AI_QUIET_EXCLUDE[ \t]*\+=([^$\\]*)$`)
+	// quietName は、2つの変数の名前の出現。`$(` の直後（参照）のものは宣言ではない。
+	defineStart = regexp.MustCompile(`^[ \t]*(?:(?:export|override)[ \t]+)*define[ \t]+(\S+)`)
+	defineEnd   = regexp.MustCompile(`^[ \t]*endef(?:[ \t]|$)`)
+	quietName   = regexp.MustCompile(`(^|[^(])\b(AI_QUIET_PREFIX|AI_QUIET_EXCLUDE)\b`)
 	// パスに見えて参照ではないもの。空白とシェル / URL の約物を含む span は文章か command である。
 	notAPath = regexp.MustCompile("[\\s$\\\\#?!\"'()|`:;@]")
 	// Go の再帰指定（`scripts/...` の形）。パスではなく範囲の指定である。
@@ -111,8 +120,11 @@ var (
 	// errUnreachedMakefile は、.makefiles/ の .mk を makefile から include で辿れなかったことを表します
 	// （ADR-0702 決定15）。include の読み方が壊れた日に、そこのターゲットが黙って集合から落ちるのを防ぎます。
 	errUnreachedMakefile = xerrors.New("makefile から include で辿れない .mk があります")
-	errInclude           = xerrors.New("include の行を解釈できません")
-	errFindings          = xerrors.New("不整合があります")
+	// errQuietDecl は、静かに走らせる入口の接頭辞（AI_QUIET_PREFIX）か対象外（AI_QUIET_EXCLUDE）の宣言を読めないことを
+	// 表します。
+	errQuietDecl = xerrors.New("静かに走らせる入口の宣言を読めません")
+	errInclude   = xerrors.New("include の行を解釈できません")
+	errFindings  = xerrors.New("不整合があります")
 )
 
 // 終了コード。何を 2 にするかは exitCode が持ちます。
@@ -136,9 +148,9 @@ func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return exitOK
-	case xerrors.Is(err, errNoSkill), xerrors.Is(err, errNoAgent), xerrors.Is(err, errNoSkillDoc),
+	case xerrors.Is(err, errNoSkill), xerrors.Is(err, errNoAgent), xerrors.Is(err, errNoSkillDoc), xerrors.Is(err, errNoAgentBody),
 		xerrors.Is(err, errNoMakeTarget), xerrors.Is(err, errNoReference),
-		xerrors.Is(err, errSpanMismatch), xerrors.Is(err, errUnreachedMakefile):
+		xerrors.Is(err, errSpanMismatch), xerrors.Is(err, errUnreachedMakefile), xerrors.Is(err, errQuietDecl):
 		return exitNotSeen
 	default:
 		return exitFailure
@@ -184,6 +196,15 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return err
 	}
 	findings = append(findings, agents...)
+	bodies, err := collectAgentBodies(*root, inv.agents)
+	if err != nil {
+		return withFindings(out, findings, err)
+	}
+	bodyFindings, bodyRefs, err := checkAgentBodies(bodies, targets, codeSpans)
+	findings = append(findings, bodyFindings...)
+	if err != nil {
+		return withFindings(out, findings, err)
+	}
 
 	docCount, refs := 0, 0
 	for _, t := range []struct {
@@ -206,9 +227,20 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return xerrors.Wrapf(errFindings, "%d 件", len(findings))
 	}
 
-	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
-		toolName, docCount, refs, len(inv.skills.claude), len(inv.agents.claude))
+	fmt.Fprintf(out, "✅ %s: 文書 %d 件の参照 %d 件と、役の本文 %d 件の make の参照 %d 件が実在し、スキル %d 件・エージェント %d 件が両方の環境に揃っていることを確認しました\n",
+		toolName, docCount, refs, len(bodies), bodyRefs, len(inv.skills.claude), len(inv.agents.claude))
 	return nil
+}
+
+// withFindings は、検査を err で打ち切る前に、それまでに見つけた違反を out へ出し、err を返します。
+// 役の宣言の欠けは役の本文の番兵の原因でもあるので、番兵だけを出すと、どのファイルのどのキーかが消えます。
+func withFindings(out io.Writer, findings []lintreport.Finding, err error) error {
+	if len(findings) > 0 {
+		lintreport.Sort(findings)
+		fmt.Fprintf(out, "❌ %s: %d 件の不整合（検査はこの後のエラーで打ち切りました）\n\n", toolName, len(findings))
+		fmt.Fprintln(out, lintreport.Format(findings))
+	}
+	return err
 }
 
 // checkTree は、1つの環境の文書をすべて検査し、違反と、文書の件数と、確かめた参照の件数を返します。
@@ -293,11 +325,10 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 			span := s.text
 			switch {
 			case makeInvocation.MatchString(span):
-				for _, target := range makeTargets(span) {
-					refs++
-					if !e.targets.has(target) {
-						finding(line.Number, "存在しない make ターゲットを参照しています: `make "+target+"`")
-					}
+				n, problems := makeRefProblems(span, e.targets)
+				refs += n
+				for _, p := range problems {
+					finding(line.Number, p)
 				}
 			case e.skillRef.MatchString(span):
 				refs++
@@ -432,18 +463,35 @@ func (e env) headingsOf(file string) ([]string, error) {
 	return heads, nil
 }
 
+// makeRefProblems は `make ...` の span が名指す target を照らし、照らした件数と違反の文言を返します。
+// スキルの文書と役の本文が同じ規則で照らされるよう、規則はここだけが持ちます。
+func makeRefProblems(span string, targets targetSet) (int, []string) {
+	names := makeTargets(span)
+	var problems []string
+	for _, target := range names {
+		switch {
+		case targets.quietExcludedRef(target):
+			problems = append(problems, "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make "+target+"`")
+		case !targets.has(target):
+			problems = append(problems, "存在しない make ターゲットを参照しています: `make "+target+"`")
+		}
+	}
+	return len(names), problems
+}
+
 // makeTargets は `make ...` の span からターゲット名を取り出します。
 //
 // make へ渡せない形の語が出た時点で**打ち切ります**。`make test 2>&1` の `2>&1` や
 // `make DB=local migrate` の `DB=local` は、その後ろにターゲットが続くとは限らず、
-// 読み違えて存在しない名前を報告するより、読まないほうが害が小さい。
+// 読み違えて存在しない名前を報告するより、読まないほうが害が小さい。`make ... | tee` の `...` も
+// 同じく打ち切る —— 特定のターゲットではなく、何かを省いた印である。
 func makeTargets(span string) []string {
 	var targets []string
 	for _, token := range strings.Fields(span)[1:] {
 		if strings.HasPrefix(token, "-") {
 			continue
 		}
-		if !makeArgument.MatchString(token) {
+		if !makeArgument.MatchString(token) || token == elisionMark {
 			break
 		}
 		targets = append(targets, token)
@@ -454,11 +502,24 @@ func makeTargets(span string) []string {
 type targetSet struct {
 	exact    map[string]bool
 	patterns []*regexp.Regexp
+	// quietPrefix と quietExclude は、target を静かに走らせる入口（.makefiles/agents/quiet.mk）の接頭辞と、
+	// 包まない target のパターン（make の filter の形）。
+	quietPrefix  string
+	quietExclude []string
 }
 
 func (t targetSet) has(name string) bool {
 	if t.exact[name] {
 		return true
+	}
+	if t.quietPrefix != "" {
+		if inner, ok := strings.CutPrefix(name, t.quietPrefix); ok {
+			if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
+				return false
+			}
+
+			return t.has(inner)
+		}
 	}
 	for _, p := range t.patterns {
 		if p.MatchString(name) {
@@ -514,6 +575,9 @@ func collectMakeTargets(root string) (targetSet, error) {
 		for _, name := range parseTargets(string(c)) {
 			addTarget(&set, name)
 		}
+		if err := parseQuiet(string(c), &set); err != nil {
+			return set, xerrors.Wrapf(err, "%s", f)
+		}
 	}
 
 	unreached, err := unreachedMakefiles(root, reached)
@@ -523,7 +587,10 @@ func collectMakeTargets(root string) (targetSet, error) {
 	if len(unreached) > 0 {
 		return set, xerrors.Wrapf(errUnreachedMakefile, "%s", strings.Join(unreached, ", "))
 	}
-	return set, nil
+	if len(set.exact) == 0 {
+		return set, nil // 0件は呼び手が errNoMakeTarget で返す
+	}
+	return set, checkQuiet(set)
 }
 
 // includes は、make の断片 content の include の行が名指すファイルを、書かれた順に返します。
@@ -628,6 +695,91 @@ func parseTargets(content string) []string {
 		names = append(names, strings.Fields(m[1])...)
 	}
 	return names
+}
+
+func (t targetSet) quietExcluded(name string) bool {
+	return makefilter.Any(t.quietExclude, name)
+}
+
+// quietExcludedRef は、name が接頭辞を付けて対象外の target を呼んでいるかを返します。
+func (t targetSet) quietExcludedRef(name string) bool {
+	inner, ok := strings.CutPrefix(name, t.quietPrefix)
+	return t.quietPrefix != "" && ok && t.quietExcluded(inner)
+}
+
+// parseQuiet は、make の断片 content から、静かに走らせる入口の接頭辞（`override AI_QUIET_PREFIX := <接頭辞>`）と、
+// 対象外のパターン（`override AI_QUIET_EXCLUDE += <パターン> ...`。override なのは、コマンドラインの代入で一覧が
+// 消えないため）を set へ読みます。define の本文は読まない。2つの変数をほかの形で書いた行、
+// 接頭辞の2度目の代入は errQuietDecl —— 読めない形を飛ばすと、make が持つ値と、ここで照らす値が黙って割れる。
+func parseQuiet(content string, set *targetSet) error {
+	depth := 0
+	for i, line := range strings.Split(content, "\n") {
+		if strings.HasPrefix(line, "\t") {
+			continue // レシピ行
+		}
+		line = strings.TrimRight(stripComment(line), " \t")
+		if m := defineStart.FindStringSubmatch(line); m != nil {
+			if depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
+				return xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", i+1, m[1])
+			}
+			depth++
+			continue
+		}
+		if depth > 0 {
+			if defineEnd.MatchString(line) {
+				depth--
+			}
+			continue // define の本文は make が展開するまで代入ではない
+		}
+		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
+			if set.quietPrefix != "" {
+				return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", i+1)
+			}
+			set.quietPrefix = m[1]
+			continue
+		}
+		if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
+			set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
+			continue
+		}
+		if quietName.MatchString(line) {
+			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
+		}
+	}
+	if depth > 0 {
+		return xerrors.Wrapf(errQuietDecl, "閉じていない define があります")
+	}
+	return nil
+}
+
+// checkQuiet は、集めた接頭辞と対象外がそろい、対象外のパターンがどれも実在の target に当たるかを確かめます。
+func checkQuiet(set targetSet) error {
+	if set.quietPrefix == "" {
+		return xerrors.Wrapf(errQuietDecl, "AI_QUIET_PREFIX の代入がありません")
+	}
+	if len(set.quietExclude) == 0 {
+		return xerrors.Wrapf(errQuietDecl, "AI_QUIET_EXCLUDE が0件です")
+	}
+	names := make([]string, 0, len(set.exact))
+	for name := range set.exact {
+		names = append(names, name)
+	}
+	for _, p := range set.quietExclude {
+		if !anyMatch(p, names) {
+			return xerrors.Wrapf(errQuietDecl, "対象外の %s はどの target にも当たりません", p)
+		}
+	}
+	return nil
+}
+
+// anyMatch は、names のどれかが p に当たるかを返します。
+func anyMatch(p string, names []string) bool {
+	for _, n := range names {
+		if makefilter.Match(p, n) {
+			return true
+		}
+	}
+	return false
 }
 
 // addTarget は集合へ1件加えます。`%` を含むものは接尾規則なので、当たる名前の形として持ちます。
