@@ -620,15 +620,16 @@ func Test_premiseFindings(t *testing.T) {
 			assert.Contains(t, got[0].Message, "make -n py-lock-check の展開が `…python-tools\" lock-check -in x` で終わる1行ではありません", recipe)
 		}
 
-		for name, body := range map[string]string{
-			"正しい末尾の行の後にもう1行続く":         "py-lock-check:\n\t@exec \"./python-tools\" lock-check -in x\n\t@echo more\n",
-			"展開が0行（recipe の無い target）": "py-lock-check:\n",
+		for name, c := range map[string]struct{ body, shown string }{
+			"正しい末尾の行の後にもう1行続く":         {"py-lock-check:\n\t@exec \"./python-tools\" lock-check -in x\n\t@echo more\n", `（exec "./python-tools" lock-check -in x / echo more）`},
+			"展開が0行（recipe の無い target）": {"py-lock-check:\n", "（）"},
 		} {
-			r := writeRepo(t, map[string]string{"Makefile": body})
+			r := writeRepo(t, map[string]string{"Makefile": c.body})
 			got, err := premiseFindings(r, external{check: "c", dryRuns: d})
 			require.NoError(t, err, name)
 			require.Len(t, got, 1, name)
-			assert.Contains(t, got[0].Message, "で終わる1行ではありません", name)
+			assert.Equal(t, "Makefile", got[0].File, name)
+			assert.Contains(t, got[0].Message, "で終わる1行ではありません"+c.shown, name)
 		}
 	})
 
