@@ -56,7 +56,8 @@ exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせ�
 ## 知らせと打刻の hook
 
 どの hook からどの下位コマンドを起動するかは、`scripts/lib/agentrules` の hook の表が持ち、Codex の `.codex/hooks.json` も
-同じ表から作る。下の3つは作業を止めない。binary と設定の古さは command-guard と同じ照らし方で見つける。
+同じ表から作る。下の3つは作業を止めない。binary の古さは command-guard と同じ照らし方で見つける（宣言の表を読まないので、
+契約の版は渡さない）。起動部か binary が無いときも、知らせの2つは固定の1行を文脈へ渡し、closed-loop は exit 0 で終わる。
 
 | hook | event | 何をするか | 誤りのとき |
 | --- | --- | --- | --- |

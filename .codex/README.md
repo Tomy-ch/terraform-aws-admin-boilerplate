@@ -17,7 +17,7 @@
 ## 読まれる条件
 
 `config.toml`・`hooks.json`・`rules/` は、所有者がこのプロジェクトを信頼（trust）したときだけ読まれる。
-hook は、変わるたびに `/hooks` で信頼し直すまで走らない。信頼はパスごとなので、worktree のパスで
+hook は、変わるたびに `/hooks` で信頼し直すまで走らない（`hooks.json` の command は、hook の表が変わったときだけ変わる）。信頼はパスごとなので、worktree のパスで
 初めて起動したときにも求められることがある。どの設定とスキルが読まれたかは、API を呼ばない
 `codex debug prompt-input` の出力で確かめられる。
 
