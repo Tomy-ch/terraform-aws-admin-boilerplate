@@ -1,3 +1,5 @@
+> このファイルは `0101-organization-trail.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: 組織の trail を、管理イベントの読み書きを全リージョンで記録し、audit-evidence と CloudWatch Logs へ送る形で置く
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0303-organization-access-analyzer.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0303: IAM Access Analyzer の組織の外部アクセスの analyzer を、委任管理者の security の、使うリージョンに1つずつ置く
 
 - Status: Accepted

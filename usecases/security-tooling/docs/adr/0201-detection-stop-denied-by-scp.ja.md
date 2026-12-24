@@ -1,3 +1,5 @@
+> このファイルは `0201-detection-stop-denied-by-scp.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0201: 組織の検知を止める操作と隠す操作を、security の CI の apply の role の外に SCP で拒む
 
 - Status: Accepted

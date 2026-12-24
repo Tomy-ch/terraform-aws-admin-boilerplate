@@ -1,3 +1,5 @@
+> このファイルは `0403-macie-organization-configuration.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0403: Macie を、使うリージョンの委任管理者の組織の設定で新しいアカウントに有効にし、security の session を取り込んで持ち、既に在るメンバーは所有者の入口で1回足す
 
 - Status: Accepted

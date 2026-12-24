@@ -1,3 +1,5 @@
+> このファイルは `0002-account-prerequisite-service-linked-roles.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0002: workload root の usecase が前提にする service-linked role を、identity root で先に作る
 
 - Status: Accepted

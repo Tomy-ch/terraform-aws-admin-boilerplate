@@ -1,3 +1,5 @@
+> このファイルは `0001-security-account-delegated-admin.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0001: 組織の検知を security のアカウントの委任管理者で持ち、experimental で始める
 
 - Status: Accepted

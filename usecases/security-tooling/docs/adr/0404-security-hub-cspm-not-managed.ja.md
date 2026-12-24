@@ -1,3 +1,5 @@
+> このファイルは `0404-security-hub-cspm-not-managed.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0404: Security Hub CSPM の標準と組織の構成を Terraform で持たず、委任管理者の指定だけを持つ
 
 - Status: Accepted

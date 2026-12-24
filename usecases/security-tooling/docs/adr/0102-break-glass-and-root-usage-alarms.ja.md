@@ -1,3 +1,5 @@
+> このファイルは `0102-break-glass-and-root-usage-alarms.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0102: break-glass・root・`sts:AssumeRoot` の使用を、組織の trail の Log Group の metric filter と alarm で通知する
 
 - Status: Accepted

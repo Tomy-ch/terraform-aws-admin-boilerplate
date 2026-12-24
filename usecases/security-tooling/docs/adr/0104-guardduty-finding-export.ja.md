@@ -1,3 +1,5 @@
+> このファイルは `0104-guardduty-finding-export.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0104: GuardDuty の finding を、使うリージョンの委任管理者の detector から、log-archive の保管庫へ書き出す
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0301-no-organization-config-rules.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0301: AWS Config の組織のルールと conformance pack を配らない
 
 - Status: Accepted

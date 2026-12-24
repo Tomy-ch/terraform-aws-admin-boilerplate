@@ -1,3 +1,5 @@
+> このファイルは `0101-trust-by-immutable-environment-subject.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: 信頼条件を immutable 形式の environment の sub と、リポジトリと所有者の ID で限定する
 
 - Status: Accepted

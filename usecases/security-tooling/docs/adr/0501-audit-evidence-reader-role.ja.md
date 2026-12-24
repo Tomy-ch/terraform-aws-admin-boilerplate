@@ -1,3 +1,5 @@
+> このファイルは `0501-audit-evidence-reader-role.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0501: 証跡の保管庫を、security のアカウントの調査用の role 1つから、読み取りだけで読む
 
 - Status: Accepted

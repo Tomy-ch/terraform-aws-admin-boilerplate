@@ -1,3 +1,5 @@
+> このファイルは `0302-organization-config-aggregator.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0302: AWS Config の組織の aggregator を、provider の region に1つ置き、すべてのリージョンを集める
 
 - Status: Accepted

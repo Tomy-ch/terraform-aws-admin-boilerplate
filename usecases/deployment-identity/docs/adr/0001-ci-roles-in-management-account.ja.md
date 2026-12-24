@@ -1,3 +1,5 @@
+> このファイルは `0001-ci-roles-in-management-account.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0001: 管理アカウントに、IAM を変更できる CI の role を置く
 
 - Status: Accepted

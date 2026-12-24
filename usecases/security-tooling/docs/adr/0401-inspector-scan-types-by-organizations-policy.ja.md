@@ -1,3 +1,5 @@
+> このファイルは `0401-inspector-scan-types-by-organizations-policy.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0401: Inspector の scan type の有効・無効を Organizations の policy で配り、scan の設定と finding を委任管理者に残す
 
 - Status: Accepted

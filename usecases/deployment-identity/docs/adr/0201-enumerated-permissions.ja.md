@@ -1,3 +1,5 @@
+> このファイルは `0201-enumerated-permissions.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0201: CI の role の権限を、Provider が呼ぶ API から導いた Action の列挙で与える
 
 - Status: Accepted

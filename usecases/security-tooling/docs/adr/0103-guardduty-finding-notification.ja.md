@@ -1,3 +1,5 @@
+> このファイルは `0103-guardduty-finding-notification.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0103: GuardDuty の finding を、provider の region の1リージョンで、`ops-notification` の Topic へ送る
 
 - Status: Accepted
