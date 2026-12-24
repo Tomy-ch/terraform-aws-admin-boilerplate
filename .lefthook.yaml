@@ -57,6 +57,14 @@ pre-commit:
         - ".makefiles/**/*.mk"
       run: make skill-lint
 
+    # 何を見るかは scripts/README.md の host-entry-lint 行が持つ。
+    host-entry-lint:
+      glob:
+        - "Makefile"
+        - ".lefthook.yaml"
+        - ".makefiles/**/*.mk"
+        - "scripts/**/*.go"
+      run: make host-entry-lint
     docker-lint:
       glob: "docker/**/Dockerfile"
       run: make docker-lint

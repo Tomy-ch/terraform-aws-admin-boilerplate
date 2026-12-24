@@ -63,7 +63,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
 | `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
-| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの理由は、その入口を持つ `.mk` のコメントが持つ。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
+| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの区分は、入口の宣言の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（語彙と照らし方は `scripts/host-entry-lint`、`make host-entry-lint`）。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
 
 最後の1つが要る理由は呼び出し側ごとに違い、いずれも「ツールランナーが提供できない前提」に帰着する
@@ -196,6 +196,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `runner-token-lint` | GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12） |
 | `shell-brace-lint` | make のレシピ・*.sh・workflow の run で、波括弧の無い変数の直後に全角の文字が来る形を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
+| `sonar-findings` | 取得した SonarCloud の所見の頁（SONAR_PAGES）を要約に変え、BLOCKER か HIGH があれば落とす |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
 
 <!-- END_MAKE_TARGETS github/ -->
@@ -303,6 +304,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `gate-root-check` | 負荷が飽和していなければ root-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
 | `gate-tf-lint` | 負荷が飽和していなければ tf-lint を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
 | `gate-tf-validate-test` | 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
+| `host-entry-lint` | ホストで起動する入口が決定4 の区分の印を持ち、道具がその区分の前提を使うコードを持つかを検査 |
 | `load-status` | ホストの負荷の帯と、帯を決めた根拠を出す |
 | `typos` | 綴りの誤りが無いことを検査 |
 
@@ -382,6 +384,7 @@ secret scan、脆弱性・設定の走査、供給網のクールダウン。
 | `trivy-config` | Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY） |
 | `trivy-fs` | 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ） |
 | `trivy-fs-release` | 修正版のない脆弱性も含めて依存を検査（リリース昇格ゲート） |
+| `trivy-image` | 組んだイメージの OS のパッケージと道具の既知脆弱性を検査（報告のみ。IMAGE= で対象を渡す） |
 | `trivy-license` | 依存のライセンスを列挙（報告のみ） |
 | `trivy-secret` | 作業ツリーの秘密を検査（gitleaks との重複は意図的） |
 | `trufflehog-history` | 全履歴を trufflehog で走査 |

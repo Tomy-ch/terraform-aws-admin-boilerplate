@@ -17,6 +17,7 @@ TF_LOCAL_PROFILE :=
 # state の鍵の alias が無いときに init を失敗させる（fail）か、鍵を渡さずに SSE-S3 で書く（sse-s3）か。
 # sse-s3 は段2-4 で人が明示して選び、Bucket の既定が AES256 のときだけ効く（docs/setup/bootstrap.md）。
 TF_LOCAL_MISSING_STATE_KEY ?= fail
+# host(tf-local): aws,terraform — 実環境の資格情報でホストの terraform と aws を起動する（ADR-0702 決定26）
 TF_LOCAL = $(call RUN_SCRIPT_HOST,tf-local,$(1))
 
 # $(1)=env $(2)=identity|workload（ADR-0604 決定5）
@@ -48,6 +49,7 @@ plan-admin-identity: init-admin-identity
 	$(call TF_LOCAL_PLAN,admin,identity)
 
 .PHONY: bootstrap-check-account ## アカウントの準備（1-0 から 2-4）を一時 IAM user の資格情報で読んで確かめる（要 make aws-login）
+# host(bootstrap-check): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 bootstrap-check-account:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE=$(TF_BOOTSTRAP_PROFILE) AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) account -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"
 
@@ -55,6 +57,7 @@ bootstrap-check-account:
 sso-login bootstrap-verify ci-trail: export LOCAL_PROFILE = $(call literal_value,PROFILE)
 
 .PHONY: sso-login ## IAM Identity Center の profile で aws sso login する（PROFILE=<profile>）
+# host(tf-local): aws,terminal — 端末で aws の SSO のログインを行う
 sso-login:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env $(call RUN_SCRIPT_HOST_ARGS,tf-local) sso-login -profile "$$LOCAL_PROFILE"
 
@@ -65,6 +68,7 @@ BOOTSTRAP_EXECUTOR :=
 POLICY_SOURCE :=
 
 .PHONY: bootstrap-verify ## bootstrap の段の確認を実環境を読んで行う（PROFILE=<profile> STAGE=<stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users>、段4 は BOOTSTRAP_EXECUTOR=、output-policy は POLICY_SOURCE=）
+# host(bootstrap-check): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 bootstrap-verify:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,bootstrap-check) verify -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")
 
@@ -78,13 +82,14 @@ RAW :=
 SINCE :=
 
 .PHONY: ci-trail ## CI の run が AWS で拒まれた・失敗した呼び出しを CloudTrail から引く（PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>、24時間より前の run は SINCE=<Go の期間。例 72h>、メンバーは MEMBER_PROFILE=）
+# host(ci-trail): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 ci-trail:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)
 
 # terraform show は AWS を呼ばないので、環境変数は引き継がず、
 # terraform が動くのに要る PATH と HOME だけを渡す。
-# bootstrap-check へはホストの terraform の出力を標準入力で渡し、plan のパスはホストの絶対パスなので、
-# RUN_SCRIPT_HOST で起動する。
+# plan のパスはホストの絶対パスなので terraform show はホストで走らせ、その出力を標準入力で bootstrap-check へ渡す。
+# bootstrap-check は標準入力と作業木の header を読むだけなので、ツールランナーで起動する。
 PARTIAL :=
 BOOTSTRAP_CHECK_OUT = tmp/bootstrap-check
 
@@ -93,4 +98,4 @@ bootstrap-check-plan: SHELL := /bin/bash
 bootstrap-check-plan:
 	@umask 077; mkdir -p "$(BOOTSTRAP_CHECK_OUT)"
 	@umask 077; $(call TF_LOCAL,plan-header) > "$(BOOTSTRAP_CHECK_OUT)/header.txt"
-	@set -o pipefail; env -i PATH="$$PATH" HOME="$$HOME" TF_CLI_CONFIG_FILE=/dev/null CHECKPOINT_DISABLE=1 $(TF_BIN) -chdir="$(TF_BASE)/env/admin/identity" show -json "$(abspath $(PLAN))" | $(call RUN_SCRIPT_HOST,bootstrap-check,plan $(PARTIAL) -header-file "$(BOOTSTRAP_CHECK_OUT)/header.txt" -)
+	@set -o pipefail; env -i PATH="$$PATH" HOME="$$HOME" TF_CLI_CONFIG_FILE=/dev/null CHECKPOINT_DISABLE=1 $(TF_BIN) -chdir="$(TF_BASE)/env/admin/identity" show -json "$(abspath $(PLAN))" | $(call RUN_SCRIPT,bootstrap-check,plan $(PARTIAL) -header-file "$(BOOTSTRAP_CHECK_OUT)/header.txt" -)

@@ -78,7 +78,10 @@ make setup-remove-samples             # 取り除く。commit はしない
 ```
 
 SonarCloud を残す場合は、SonarCloud にプロジェクトを作り、`SONAR_TOKEN` を Actions の secret に
-登録する。登録するまでは、走査は Pull Request に「NOT RUN」と書くだけで落ちない。何がサンプルで、
+登録する。登録するまでは、走査は Pull Request に「NOT RUN」と書くだけで落ちない。Pull Request の
+解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば、`sonarcloud.yaml` の findings の job が
+落ちる。抑止は `sonar-project.properties` に理由を添えて置く。SonarCloud の画面で Accept・False positive に
+しても抑止にならず、数える。何がサンプルで、
 どう印を置くかは [`scripts/README.md`](scripts/README.md) の `sample-remove/` の行が持つ。
 <!-- sample:end -->
 
