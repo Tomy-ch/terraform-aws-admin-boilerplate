@@ -1008,6 +1008,7 @@ truthy 側へ置く。
 | `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。判定だけを走らせる |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
 | `sonarcloud.yaml` の3 job | 15 | 同上（新設） <!-- sonarcloud:line --> |
+| `sonarcloud-branch.yaml:scan` | 15 | `sonarcloud.yaml:sonarcloud` の走査と解析の待ちと同じ（新設） <!-- sonarcloud:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- remover:line --> |
 | `sample-remove-check.yaml:partial-removal` | 25 | 完了 run の実測が無い（新設）。取り除きを5回と、一方の区分だけを取り除いた木2つでの宣言と生成物の検査を順に走らせる <!-- remover:line --> |
 | `sample-remove-tree.yaml:removed-tf-validate-test`、`sample-remove-tree.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- remover:line --> |

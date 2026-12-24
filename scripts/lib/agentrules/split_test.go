@@ -587,6 +587,11 @@ func Test_indexRules(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnknownName, "strict なら宣言を求める")
 		_, err = indexRules(info, nil, []MakeRule{{Target: "setup-a", Claude: None, Entry: "x"}}, false)
 		require.ErrorIs(t, err, ErrReadRecipe)
+		confirm := MakeRule{Target: "setup-a", Claude: None, Confirm: true, Entry: "x", Reason: confirmOnTerminal}
+		_, err = indexRules(info, map[string][]string{"setup-a": {"$(call SETUP_RUN,y)"}}, []MakeRule{confirm}, false)
+		require.ErrorIs(t, err, ErrReadRecipe, "Confirm の行も、recipe が名指した入口と違えば誤り")
+		_, err = indexRules(info, map[string][]string{"setup-a": {"$(call SETUP_RUN,x)"}}, []MakeRule{confirm}, false)
+		require.NoError(t, err)
 	})
 }
 

@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/lintreport"
+
+	"scripts/lib/testenv"
 )
 
 const soundADR = `# ADR-0001: なにか
@@ -136,6 +138,18 @@ func Test_run(t *testing.T) {
 		require.Error(t, run(args(root), &out))
 		assert.Contains(t, out.String(), "索引の ADR-0200 が群 01 の見出しの下にあります")
 		assert.Contains(t, out.String(), "1 件の不整合")
+	})
+
+	t.Run("訳は ADR として数えない", func(t *testing.T) {
+		t.Parallel()
+		root := writeADRs(t, map[string]string{
+			"0001-a.md":    soundADR,
+			"0001-a.ja.md": soundADR,
+			"README.md":    index(row("0001", "0001-a.md")),
+		})
+		var out bytes.Buffer
+		require.NoError(t, run(args(root), &out))
+		assert.Contains(t, out.String(), "ADR 1 件")
 	})
 
 	t.Run("ADR が0件なら成功で返さない", func(t *testing.T) {
@@ -514,10 +528,65 @@ func Test_checkScope(t *testing.T) {
 			assert.Empty(t, findings)
 			assert.Len(t, docs, 1)
 		})
+
+		t.Run("訳は番号・slug の重複にも索引にも数えない", func(t *testing.T) {
+			t.Parallel()
+			dir := writeUseCaseADRs(t, t.TempDir(), "demo", map[string]string{
+				"0001-a.md":    soundADR,
+				"0001-a.ja.md": soundADR,
+				"README.md":    index(row("0001", "0001-a.md")),
+			})
+			docs, findings, err := checkScope(scope{name: "demo", dir: dir})
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			assert.Len(t, docs, 2)
+		})
+
+		t.Run("訳のメタデータと Status は見ない", func(t *testing.T) {
+			t.Parallel()
+			bare := strings.Replace(soundADR, "- Status: Accepted\n- Date: 2026-09-17\n- Scope: repository-wide\n", "", 1)
+			for name, ja := range map[string]string{
+				"メタデータの無い訳":     bare,
+				"Status の値の違う訳": withStatus(soundADR, "承認済み"),
+			} {
+				dir := writeUseCaseADRs(t, t.TempDir(), "demo", map[string]string{
+					"0001-a.md":    soundADR,
+					"0001-a.ja.md": ja,
+					"README.md":    index(row("0001", "0001-a.md")),
+				})
+				_, findings, err := checkScope(scope{name: "demo", dir: dir})
+				require.NoError(t, err, name)
+				assert.Empty(t, findings, name)
+			}
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("訳の本文が無い ADR を参照すれば落とす", func(t *testing.T) {
+			t.Parallel()
+			dir := writeUseCaseADRs(t, t.TempDir(), "demo", map[string]string{
+				"0001-a.md":    soundADR,
+				"0001-a.ja.md": soundADR + "\nADR-0009 を参照する。\n",
+				"README.md":    index(row("0001", "0001-a.md")),
+			})
+			_, findings, err := checkScope(scope{name: "demo", dir: dir})
+			require.NoError(t, err)
+			require.Len(t, findings, 1)
+			assert.Equal(t, filepath.Join(dir, "0001-a.ja.md"), findings[0].File)
+			assert.Contains(t, findings[0].Message, "ADR-0009")
+		})
+
+		t.Run("訳だけが在る置き場所は ADR が0件の番兵で返す", func(t *testing.T) {
+			t.Parallel()
+			dir := writeUseCaseADRs(t, t.TempDir(), "demo", map[string]string{
+				"0001-a.ja.md": soundADR,
+				"README.md":    index(),
+			})
+			_, _, err := checkScope(scope{name: "demo", dir: dir})
+			require.ErrorIs(t, err, errNoADR)
+		})
 
 		t.Run("root scope ではユースケースへの依存を落とす", func(t *testing.T) {
 			t.Parallel()
@@ -1042,6 +1111,16 @@ func Test_checkPathReferences(t *testing.T) {
 			})
 		}
 
+		t.Run("番号が訳にだけ在る ADR を指せば、番号が無いものとして落とす", func(t *testing.T) {
+			t.Parallel()
+			repo := writeRepo(t, adrs, map[string]string{"AGENTS.md": "[0002](docs/adr/0002-b.md)\n"})
+			withJa := []doc{docs[0], {path: "0002-b.ja.md", name: "0002-b.ja.md", number: 2, translation: true}}
+			findings, _, err := checkPathReferences(repo, []scopeDocs{{scope: scope{name: rootScope, dir: filepath.Join(repo, "docs", "adr")}, docs: withJa}})
+			require.NoError(t, err)
+			require.Len(t, findings, 1)
+			assert.Contains(t, findings[0].Message, "参照先の ADR-0002 が存在しません")
+		})
+
 		t.Run("use-case ADR から root の ADR へのリンクの文言が食い違えば落とす", func(t *testing.T) {
 			t.Parallel()
 			repo := writeRepo(t, adrs, map[string]string{
@@ -1216,15 +1295,18 @@ func Test_adrTarget(t *testing.T) {
 				target: "../../usecases/demo/docs/adr/0001-a.md", fromDir: "docs/adr",
 				wantDir: "usecases/demo/docs/adr", want: "0001-a.md", ok: true,
 			},
-			"入れ子からの相対参照":    {target: "../docs/adr/0001-a.md", fromDir: "scripts", want: "0001-a.md", ok: true},
-			"アンカーを落とす":      {target: "docs/adr/0001-a.md#x", fromDir: ".", want: "0001-a.md", ok: true},
-			"scheme 付きは見ない": {target: "https://example.com/docs/adr/0001-a.md", fromDir: ".", ok: false},
-			"scheme 無しの //": {target: "//docs/adr/0001-a.md", fromDir: ".", ok: false},
-			"ルートからの絶対パス":    {target: "/docs/adr/0001-a.md", fromDir: ".", ok: false},
-			"別ディレクトリは見ない":   {target: "docs/other/0001-a.md", fromDir: ".", ok: false},
-			"より深い階層は見ない":    {target: "docs/adr/sub/0001-a.md", fromDir: ".", ok: false},
-			"索引は ADR ではない":  {target: "docs/adr/README.md", fromDir: ".", ok: false},
-			"雛形は ADR ではない":  {target: "docs/adr/template.md", fromDir: ".", ok: false},
+			"入れ子からの相対参照":       {target: "../docs/adr/0001-a.md", fromDir: "scripts", want: "0001-a.md", ok: true},
+			"アンカーを落とす":         {target: "docs/adr/0001-a.md#x", fromDir: ".", want: "0001-a.md", ok: true},
+			"scheme 付きは見ない":    {target: "https://example.com/docs/adr/0001-a.md", fromDir: ".", ok: false},
+			"scheme 無しの //":    {target: "//docs/adr/0001-a.md", fromDir: ".", ok: false},
+			"ルートからの絶対パス":       {target: "/docs/adr/0001-a.md", fromDir: ".", ok: false},
+			"別ディレクトリは見ない":      {target: "docs/other/0001-a.md", fromDir: ".", ok: false},
+			"より深い階層は見ない":       {target: "docs/adr/sub/0001-a.md", fromDir: ".", ok: false},
+			"索引は ADR ではない":     {target: "docs/adr/README.md", fromDir: ".", ok: false},
+			"雛形は ADR ではない":     {target: "docs/adr/template.md", fromDir: ".", ok: false},
+			"訳を指すリンクは正本の名前で返す": {target: "docs/adr/0001-a.ja.md", fromDir: ".", want: "0001-a.md", ok: true},
+			"索引の訳は ADR ではない":   {target: "docs/adr/README.ja.md", fromDir: ".", ok: false},
+			"雛形の訳は ADR ではない":   {target: "docs/adr/template.ja.md", fromDir: ".", ok: false},
 		}
 
 		for name, tt := range tests {
@@ -1399,6 +1481,24 @@ func Test_collect(t *testing.T) {
 			assert.Equal(t, "0001-a.md", docs[0].name)
 		})
 
+		t.Run("訳は印を付けて返し、索引と雛形の訳は読まない", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{
+				"0001-a.md":      soundADR,
+				"0001-a.ja.md":   soundADR,
+				"README.ja.md":   index(row("0001", "0001-a.md")),
+				"template.ja.md": "# 雛形\n",
+			})
+			docs, findings, err := collect(root)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			require.Len(t, docs, 2)
+			assert.Equal(t, []string{"0001-a.ja.md", "0001-a.md"}, []string{docs[0].name, docs[1].name})
+			assert.Equal(t, []bool{true, false}, []bool{docs[0].translation, docs[1].translation})
+			assert.Equal(t, []int{1, 1}, []int{docs[0].number, docs[1].number})
+			assert.Equal(t, []string{"a", "a"}, []string{docs[0].slug, docs[1].slug})
+		})
+
 		t.Run("ADR の名前をしたディレクトリは読まない", func(t *testing.T) {
 			t.Parallel()
 			root := writeADRs(t, map[string]string{"0001-a.md": soundADR})
@@ -1439,6 +1539,19 @@ func Test_collect(t *testing.T) {
 			assert.Contains(t, findings[0].Message, "ファイル名が")
 		})
 
+		t.Run("訳のファイル名が規約に適合しなければ違反として返す", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{
+				"bad_name.ja.md": soundADR,
+				"0001-a.md":      soundADR,
+			})
+			docs, findings, err := collect(root)
+			require.NoError(t, err)
+			require.Len(t, docs, 1)
+			require.Len(t, findings, 1)
+			assert.Equal(t, filepath.Join(root, "bad_name.ja.md"), findings[0].File)
+		})
+
 		t.Run("読めない ADR があれば黙って飛ばさずエラー", func(t *testing.T) {
 			t.Parallel()
 			root := writeADRs(t, nil)
@@ -1446,6 +1559,19 @@ func Test_collect(t *testing.T) {
 			docs, _, err := collect(root)
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Contains(t, err.Error(), "0001-a.md")
+			assert.Nil(t, docs)
+		})
+
+		t.Run("読めない訳があれば黙って飛ばさずエラー", func(t *testing.T) {
+			t.Parallel()
+			root := writeADRs(t, map[string]string{"0001-a.md": soundADR, "0001-a.ja.md": soundADR})
+			ja := filepath.Join(root, "0001-a.ja.md")
+			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
+			require.NoError(t, os.Chmod(ja, 0o000))
+			t.Cleanup(func() { _ = os.Chmod(ja, 0o600) })
+			docs, _, err := collect(root)
+			require.ErrorIs(t, err, os.ErrPermission)
+			assert.Contains(t, err.Error(), "0001-a.ja.md")
 			assert.Nil(t, docs)
 		})
 
@@ -1876,6 +2002,13 @@ func Test_checkSupersede(t *testing.T) {
 				in:          scopes([]doc{adr("a", superseded("Superseded by repository-wide/0001-b")), target}, nil),
 				wantMessage: "参照先 repository-wide/0001-b が存在しません",
 			},
+			"宛先の slug が訳にだけ在る": {
+				in: scopes([]doc{
+					adr("a", superseded("Superseded by repository-wide/b")),
+					{path: "0002-b.ja.md", name: "0002-b.ja.md", slug: "b", source: soundADRNo("0002"), translation: true},
+				}, nil),
+				wantMessage: "Superseded by の参照先 repository-wide/b が存在しません",
+			},
 			"scope を伴わない形": {
 				in:          scopes([]doc{adr("a", superseded("Superseded by b")), target}, nil),
 				wantMessage: "形式が",
@@ -2091,6 +2224,15 @@ func Test_checkCrossReferences(t *testing.T) {
 			assert.Empty(t, checkCrossReferences([]doc{d, other}))
 			assert.Len(t, checkCrossReferences([]doc{d}), 1)
 		})
+
+		t.Run("番号が訳にだけ在れば落ちる", func(t *testing.T) {
+			t.Parallel()
+			d := doc{path: "0001-a.md", number: 1, source: "ADR-0002\n"}
+			ja := doc{path: "0002-b.ja.md", number: 2, source: soundADRNo("0002"), translation: true}
+			findings := checkCrossReferences([]doc{d, ja})
+			require.Len(t, findings, 1)
+			assert.Equal(t, "参照先の ADR-0002 が存在しません", findings[0].Message)
+		})
 	})
 }
 
@@ -2174,6 +2316,10 @@ func Test_checkScopedReferences(t *testing.T) {
 			"宛先の scope に無い番号は他 scope に在っても落とす": {
 				in:          scopes([]doc{rootADR, rootOnlyADR}, body("demo/ADR-0002")),
 				wantMessage: "参照先の demo/ADR-0002 が存在しません",
+			},
+			"宛先の scope で番号が訳にだけ在れば落とす": {
+				in:          scopes([]doc{rootADR, {path: "0002-b.ja.md", number: 2, source: soundADRNo("0002"), translation: true}}, body("repository-wide/ADR-0002")),
+				wantMessage: "参照先の repository-wide/ADR-0002 が存在しません",
 			},
 		}
 
@@ -2566,5 +2712,44 @@ func Test_checkIndex(t *testing.T) {
 			assert.Contains(t, err.Error(), "README.md")
 			assert.Nil(t, findings)
 		})
+	})
+}
+
+func Test_canonicalName(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"訳のファイル名は正本のファイル名に読み替える", "0701-documentation-ownership-and-language.ja.md", "0701-documentation-ownership-and-language.md"},
+		{"正本のファイル名はそのまま返す", "0701-documentation-ownership-and-language.md", "0701-documentation-ownership-and-language.md"},
+		{"ja の字を含むだけの名前は読み替えない", "0002-ja-md-notes.md", "0002-ja-md-notes.md"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, canonicalName(tt.in))
+		})
+	}
+}
+
+func Test_canonicalDocs(t *testing.T) {
+	t.Parallel()
+	t.Run("訳を除き、正本だけを順序を保って返す", func(t *testing.T) {
+		t.Parallel()
+		docs := []doc{
+			{name: "0001-a.md"},
+			{name: "0001-a.ja.md", translation: true},
+			{name: "0002-b.md"},
+		}
+		got := canonicalDocs(docs)
+		require.Len(t, got, 2)
+		assert.Equal(t, "0001-a.md", got[0].name)
+		assert.Equal(t, "0002-b.md", got[1].name)
+	})
+	t.Run("訳だけなら空を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, canonicalDocs([]doc{{name: "0001-a.ja.md", translation: true}}))
 	})
 }
