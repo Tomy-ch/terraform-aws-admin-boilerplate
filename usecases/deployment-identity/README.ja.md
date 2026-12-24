@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # deployment-identity
 
 GitHub Actions が長期のアクセスキーを持たずに AWS を操作するための、OIDC provider と CI の role を1つのアカウントに持つユースケース。bootstrap の構成物であり（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定1）、各 env の identity root から呼ばれる（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定3・5）。

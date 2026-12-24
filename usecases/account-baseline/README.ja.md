@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # account-baseline
 
 アカウントかリージョンに1つしか置けない安全側の設定を、全アカウントの workload root から置くユースケース。組織の側の検知は持たない（[account-baseline/ADR-0001](docs/adr/0001-workload-root-in-every-account.md)）。**experimental** であり、昇格と削除の条件は同 ADR が持つ。

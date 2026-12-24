@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # organization-baseline
 
 AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化の policy、root の資格情報の中央管理、break-glass、IAM Identity Center の permission set と割当を、管理アカウントに持つユースケース。統制の構成物であり（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定1）、管理アカウントの identity root だけが呼ぶ（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定3、[organization-baseline/ADR-0001](docs/adr/0001-governance-in-management-identity-root.md)）。

@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # security-tooling
 
 組織の検知を、security のアカウントの委任管理者で持つユースケース（[security-tooling/ADR-0001](docs/adr/0001-security-account-delegated-admin.md)）。**experimental** であり、昇格と削除の条件は [security-tooling/ADR-0001](docs/adr/0001-security-account-delegated-admin.md) が持つ。

@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # dns-zone
 
 各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。アプリケーションの有無に関わらずアカウントに置く層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)）。

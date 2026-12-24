@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # private-aws-access
 
 各環境のアカウント（dev・stg・prd）の VPC に、AWS の service への VPC Endpoint と、その Security Group・endpoint policy・alarm を持つユースケース。VPC は持たず、`network-foundation` の出力を入力で受ける（[private-aws-access/ADR-0001](docs/adr/0001-endpoints-in-each-environment-vpc.md)）。**experimental** であり、昇格と削除の条件は同 ADR の決定6・7 が持つ。

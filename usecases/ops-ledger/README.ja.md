@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ops-ledger
 
 Terraform の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-band-aws-operations.md)）の行ごとの記録を、書き換えと削除のできない形で保管するユースケース。ログ保管（log-archive）のアカウントに、Object Lock を掛けた S3 Bucket と記録を暗号化する鍵を、経路ごとに1組ずつ（CI の経路と、`local_writers` を渡したときの手元の経路）持ち、2つの Bucket の S3 サーバーアクセスログの受け口を1つ持つ（[ops-ledger/ADR-0001](docs/adr/0001-log-archive-placement.md)）。

@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ops-notification
 
 1つのアカウントに、基盤系の通知を受ける暗号化した SNS の Topic を provider の region に1つと、us-east-1 にしか出ない metric の alarm を置くアカウントでは us-east-1 に1つ、それを購読する Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）の Slack の channel の構成を1つ、通知経路の死活を見る毎日の心拍（EventBridge Scheduler）を1つ持つユースケース。各アカウントの workload root から呼ばれる常駐層である（[ops-notification/ADR-0001](docs/adr/0001-topic-per-account-in-workload-root.md)）。

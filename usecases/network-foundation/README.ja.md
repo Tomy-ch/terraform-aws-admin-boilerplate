@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # network-foundation
 
 各環境のアカウント（dev・stg・prd）に、VPC と subnet と Route Table と VPC Flow Logs を1組ずつ持つユースケース。VPC の中に資源を置く他のユースケースは、このユースケースの出力を入力で受ける（[network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)）。
