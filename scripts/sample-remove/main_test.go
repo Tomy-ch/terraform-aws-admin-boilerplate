@@ -567,15 +567,15 @@ func Test_report(t *testing.T) {
 		t.Run("消すパス・印のファイル・外す pin を件数とともに書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
-			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}, droppedReleaseChecks: []string{"scan-check"}})
-			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\nusecase ごとの必須の検査から外すもの（1 件）:\n  - scan-check\n", w.String())
+			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}, droppedReleaseChecks: []string{"scan-check"}, droppedJSONKeys: []string{"d.json: a > k"}})
+			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\nusecase ごとの必須の検査から外すもの（1 件）:\n  - scan-check\nJSON の宣言から外すキー（1 件）:\n  - d.json: a > k\n", w.String())
 		})
 
 		t.Run("空の plan でも各見出しを0件で書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
 			report(&w, plan{})
-			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\nusecase ごとの必須の検査から外すもの（0 件）:\n", w.String())
+			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\nusecase ごとの必須の検査から外すもの（0 件）:\nJSON の宣言から外すキー（0 件）:\n", w.String())
 		})
 	})
 }

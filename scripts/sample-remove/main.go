@@ -51,6 +51,8 @@ type domain struct {
 	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
 	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
+	// jsonKeys は、このサンプルが JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
+	jsonKeys []jsonKey
 }
 
 // manifest の最後の domain は、このツール自身を消す。
@@ -75,6 +77,11 @@ var manifest = []domain{
 			"usecases/security-tooling/securityhub-standards.tf",
 			"usecases/security-tooling/internal/securityhub-standards",
 			"usecases/security-tooling/tests/securityhub_standards.tftest.hcl",
+		},
+		// 標準の購読の型の分類。取り除いた後の木で購読を足す変更は、分類の宣言の変更を要する（IC010）。
+		jsonKeys: []jsonKey{
+			{file: "conftest/hcl/infra_code/decl.json", object: []string{"infra_code_decl", "types"}, key: "resource.aws_securityhub_standards_subscription"},
+			{file: "conftest/hcl/layer/decl.json", object: []string{"layer_decl", "not_attachments"}, key: "aws_securityhub_standards_subscription"},
 		},
 	},
 	{
@@ -118,6 +125,8 @@ type plan struct {
 	droppedChecks []string
 	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
 	droppedReleaseChecks []string
+	// droppedJSONKeys は、JSON の宣言から外したキー。
+	droppedJSONKeys []string
 }
 
 func main() {
@@ -242,6 +251,9 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		return plan{}, err
 	}
 	if err := dropReleaseChecks(root, ds, &p); err != nil {
+		return plan{}, err
+	}
+	if err := dropJSONKeys(root, ds, &p); err != nil {
 		return plan{}, err
 	}
 	return p, nil
@@ -590,6 +602,10 @@ func report(w io.Writer, p plan) {
 	fmt.Fprintf(w, "usecase ごとの必須の検査から外すもの（%d 件）:\n", len(p.droppedReleaseChecks))
 	for _, c := range p.droppedReleaseChecks {
 		fmt.Fprintf(w, "  - %s\n", c)
+	}
+	fmt.Fprintf(w, "JSON の宣言から外すキー（%d 件）:\n", len(p.droppedJSONKeys))
+	for _, k := range p.droppedJSONKeys {
+		fmt.Fprintf(w, "  - %s\n", k)
 	}
 }
 
