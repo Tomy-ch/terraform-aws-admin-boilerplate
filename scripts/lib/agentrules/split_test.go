@@ -101,17 +101,6 @@ func Test_tagRefspec(t *testing.T) {
 	})
 }
 
-func Test_commitShortTakesNext(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		assert.True(t, commitShortTakesNext("-am"))
-		assert.False(t, commitShortTakesNext("-mx"), "値が同じ語に付く")
-		assert.False(t, commitShortTakesNext("-av"), "値を取る文字が無い")
-	})
-}
-
 func Test_switchTail(t *testing.T) {
 	t.Parallel()
 
@@ -280,55 +269,6 @@ func Test_gitRefsWrite(t *testing.T) {
 		hit, known = gitRefsWrite([]string{"git", "blobs"}, ghAPI{method: "POST"}, testCtx)
 		assert.False(t, hit)
 		assert.True(t, known)
-	})
-}
-
-func Test_graphqlSkip(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		end, closed := graphqlSkip("# c\nx", 0)
-		assert.Equal(t, 3, end)
-		assert.True(t, closed)
-		end, closed = graphqlSkip(`"a\"b" x`, 0)
-		assert.Equal(t, 5, end)
-		assert.True(t, closed)
-		end, closed = graphqlSkip(`"""a""" x`, 0)
-		assert.Equal(t, 6, end)
-		assert.True(t, closed)
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-		_, closed := graphqlSkip(`"abc`, 0)
-		assert.False(t, closed)
-		_, closed = graphqlSkip(`"""abc`, 0)
-		assert.False(t, closed)
-	})
-}
-
-func Test_graphqlNameEnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 10, graphqlNameEnd("mutation_1 {", 0))
-		assert.Equal(t, 5, graphqlNameEnd("x a1b", 2))
-	})
-}
-
-func Test_graphqlBracket(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		depth, start := graphqlBracket('{', 0, true)
-		assert.Equal(t, []any{1, false}, []any{depth, start})
-		depth, start = graphqlBracket('}', 1, false)
-		assert.Equal(t, []any{0, true}, []any{depth, start}, "最も外の段へ戻る } は次の定義の始まり")
-		depth, start = graphqlBracket(')', 1, false)
-		assert.Equal(t, []any{0, false}, []any{depth, start})
 	})
 }
 
@@ -657,9 +597,9 @@ func Test_directVerdicts(t *testing.T) {
 		t.Parallel()
 		info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## x\n.PHONY: tag-x ## x\nci-apply-x: ; @true\n"}}))
 		require.NoError(t, err)
-		got := directVerdicts(info, nil, map[string]Verdict{"tag-x": Deny})
+		got := directVerdicts(info, nil)
 		assert.Equal(t, None, got["lint"])
-		assert.Equal(t, Ask, got["tag-x"])
+		assert.Equal(t, None, got["tag-x"], "Codex の禁止に当たるだけの target は規則なし")
 		assert.Equal(t, Deny, got["ci-apply-x"])
 	})
 }
@@ -741,7 +681,8 @@ func Test_validateOpVerdicts(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, validateOpVerdicts(Op{ID: "x", Claude: Deny, Unknown: Ask}))
+		require.NoError(t, validateOpVerdicts(Op{ID: "x", Claude: Deny, Unknown: Deny}))
+		require.NoError(t, validateOpVerdicts(Op{ID: "x", Claude: Ask}), "Unknown の無い ask は、判定できないとき規則なし")
 		require.NoError(t, validateOpVerdicts(Op{ID: "x", Codex: Forbidden}))
 		require.NoError(t, validateOpVerdicts(Op{ID: "x", Claude: Allow}))
 	})
@@ -749,11 +690,12 @@ func Test_validateOpVerdicts(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		for name, op := range map[string]Op{
-			"知らない Codex の判定":  {ID: "x", Codex: Deny},
-			"判定が無い":           {ID: "x"},
-			"条件を持つ allow":     {ID: "x", Claude: Allow, Match: anyFlag{}},
-			"Unknown の無い ask": {ID: "x", Claude: Ask},
-			"知らない Claude の判定": {ID: "x", Claude: Forbidden},
+			"知らない Codex の判定":       {ID: "x", Codex: Deny},
+			"判定が無い":                {ID: "x"},
+			"条件を持つ allow":          {ID: "x", Claude: Allow, Match: anyFlag{}},
+			"Unknown が ask":        {ID: "x", Claude: Ask, Unknown: Ask},
+			"deny の Unknown が ask": {ID: "x", Claude: Deny, Unknown: Ask},
+			"知らない Claude の判定":      {ID: "x", Claude: Forbidden},
 		} {
 			require.ErrorIs(t, validateOpVerdicts(op), ErrTable, name)
 		}

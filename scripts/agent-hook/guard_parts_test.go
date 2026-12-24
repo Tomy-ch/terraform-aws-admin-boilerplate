@@ -102,7 +102,7 @@ func Test_guard_calls(t *testing.T) {
 			assert.Equal(t, decMakeUnmask, g.calls(calls, cwdMap(file, g.cwd), 0))
 		})
 
-		t.Run("hook の期限を過ぎれば、集めた判定と ask の強い方で止める", func(t *testing.T) {
+		t.Run("hook の期限を過ぎれば、集めた判定で止め、残りの起動は判定しない", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
 			n := 0
@@ -113,7 +113,7 @@ func Test_guard_calls(t *testing.T) {
 			n = 0
 			calls, file, ok = parseShell("ls; git rebase x")
 			require.True(t, ok)
-			assert.Equal(t, decDeadline, g.calls(calls, cwdMap(file, g.cwd), 0))
+			assert.Equal(t, none, g.calls(calls, cwdMap(file, g.cwd), 0))
 		})
 
 		t.Run("cwd が決まらなくても、二重引用の $PWD の語は1語のまま（値だけが決まらない）", func(t *testing.T) {
@@ -127,21 +127,21 @@ func Test_guard_calls(t *testing.T) {
 		t.Run("$PWD は起動の走るディレクトリで解き、決まらなければ字面で決まらない語にする", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
-			calls, file, ok := parseShell(`make -C "$PWD/../T" lint; cd "$X"; make -C "$PWD" lint`)
+			calls, file, ok := parseShell(`make -C "$PWD/../T" lint; cd "$X"; make -C "$PWD" setup-branch-protection-apply`)
 			require.True(t, ok)
 			dirs := cwdMap(file, g.cwd)
 			assert.Equal(t, decMakeAsk, g.calls(calls[:1], dirs, 0))
-			assert.Equal(t, decMakeUnknown, g.calls(calls[2:], dirs, 0))
+			assert.Equal(t, none, g.calls(calls[2:], dirs, 0), "走るディレクトリが決まらなければ、どの木でも ask の名前も判定しない")
 			_ = root
 		})
 
 		t.Run("$PWD は `$PWD` の字のまま読まず、走るディレクトリに置き換える（job-tools-lint の WordLiteral と違う）", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
-			calls, file, ok := parseShell(`make -C "$PWD" lint`)
+			calls, file, ok := parseShell(`make -C "$PWD" setup-branch-protection-apply`)
 			require.True(t, ok)
-			// 字のまま読めば -C の先は木 S の下の「$PWD」で、宣言を読めない木（guard.tree）になる。
-			assert.Equal(t, none, g.calls(calls, cwdMap(file, g.cwd), 0))
+			// 字のまま読めば -C の先は木 S の下の「$PWD」で、宣言を読めない木になり、判定しない。
+			assert.Equal(t, decMakeAsk, g.calls(calls, cwdMap(file, g.cwd), 0))
 		})
 	})
 }
@@ -164,8 +164,9 @@ func Test_guard_call(t *testing.T) {
 			{name: "xargs の option の後ろ", in: "xargs -n 1 terraform apply", want: agentrules.Deny},
 			{name: "rtk の中身", in: "rtk git push --force", want: agentrules.Deny},
 			{name: "rtk run の中身", in: "rtk run terraform apply", want: agentrules.Deny},
-			{name: "rtk の塞ぐ下位コマンドは ask", in: "rtk summary", want: agentrules.Ask},
-			{name: "rtk の形の外は ask", in: "rtk git push origin x", want: agentrules.Ask},
+			{name: "rtk の下位コマンドは規則なし", in: "rtk summary", want: agentrules.None},
+			{name: "rtk の形の外は中身で判定する", in: "rtk git push origin x", want: agentrules.None},
+			{name: "rtk で包んだ deny は中身で deny", in: "rtk git push --force origin x", want: agentrules.Deny},
 			{name: "mise exec の -- の後ろ", in: "mise exec go@1 -- terraform apply", want: agentrules.Deny},
 			{name: "mise の -- の無い起動は表で判定", in: "mise ls", want: agentrules.None},
 			{name: "絶対パスは basename で見る", in: "/opt/bin/git rebase main", want: agentrules.Deny},
@@ -180,10 +181,16 @@ func Test_guard_call(t *testing.T) {
 			})
 		}
 
-		t.Run("入れ子が上限を超えれば ask", func(t *testing.T) {
+		t.Run("入れ子が上限を超えれば、中身が deny でも規則なし", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
-			assert.Equal(t, decTooDeep, g.call(ws("ls"), nil, g.cwd, maxDepth+1))
+			assert.Equal(t, none, g.call(ws("git rebase main"), nil, g.cwd, maxDepth+1))
+		})
+
+		t.Run("上限ちょうどの深さは中身を判定する", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			assert.Equal(t, agentrules.Deny, g.call(ws("git rebase main"), nil, g.cwd, maxDepth).Verdict)
 		})
 	})
 }
@@ -208,19 +215,20 @@ func Test_guard_judge(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木の branches.json が読めなければ、宣言を要る行だけが ask で、ほかの行はそのまま", func(t *testing.T) {
+		t.Run("木の branches.json が読めなければ、宣言を要る行だけが規則なしで、ほかの行はそのまま", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "S", ".github", "settings", "branches.json"), []byte("{"), 0o600))
 			assert.Equal(t, agentrules.None, g.judge("gh", ws("pr view"), g.cwd).Verdict)
-			assert.Equal(t, agentrules.Ask, g.judge("git", ws("push origin main"), g.cwd).Verdict)
+			assert.Equal(t, agentrules.None, g.judge("git", ws("push origin main"), g.cwd).Verdict)
 			assert.Equal(t, agentrules.Deny, g.judge("git", ws("push -f origin x"), g.cwd).Verdict)
 		})
 
-		t.Run("走るディレクトリが決まらなければ、宣言を要る行だけが ask", func(t *testing.T) {
+		t.Run("走るディレクトリが決まらなければ、S の保護ブランチの宣言で照らす", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
-			assert.Equal(t, agentrules.Ask, g.judge("git", ws("push origin x"), "").Verdict)
+			assert.Equal(t, agentrules.None, g.judge("git", ws("push origin x"), "").Verdict)
+			assert.Equal(t, agentrules.Deny, g.judge("git", ws("push origin production"), "").Verdict, "保護ブランチは S の宣言で照らす")
 			assert.Equal(t, agentrules.Deny, g.judge("git", ws("rebase main"), "").Verdict)
 		})
 	})
@@ -254,6 +262,17 @@ func Test_guard_branches(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ディレクトリが決まらなければ、S の宣言で照らす", func(t *testing.T) {
+			t.Parallel()
+			_, g := sGuard(t)
+			b, ok := g.branches("")
+			require.True(t, ok)
+			want, err := g.branches(g.cwd)
+			require.True(t, err)
+			assert.Equal(t, want, b)
+			assert.NotEmpty(t, b.Deploy)
+		})
 
 		t.Run("木に無ければ S のものを使い、S にも無ければ空", func(t *testing.T) {
 			t.Parallel()
@@ -306,13 +325,6 @@ func Test_guard_branches(t *testing.T) {
 			_, g := sGuard(t)
 			g.tree, g.treeErr = "", errLookup
 			_, ok := g.branches(g.cwd)
-			assert.False(t, ok)
-		})
-
-		t.Run("ディレクトリが決まらなければ ok が false", func(t *testing.T) {
-			t.Parallel()
-			_, g := sGuard(t)
-			_, ok := g.branches("")
 			assert.False(t, ok)
 		})
 
@@ -369,8 +381,8 @@ func Test_guard_env(t *testing.T) {
 			{name: "代入を後ろの make へ渡す", in: "RAW=1 make ci-trail", want: decMakeUnmask},
 			{name: "-u の値を飛ばす", in: "-u X terraform apply", want: agentrules.Decision{Verdict: agentrules.Deny}},
 			{name: "-C で走るディレクトリを変える", in: "-C ../T make lint", want: decMakeAsk},
-			{name: "-S は中身を判定できない", in: "-S x", want: decOpaque},
-			{name: "字面で決まらない語は判定できない", in: "$X", want: decOpaque},
+			{name: "-S の後ろの deny も判定しない", in: "-S terraform apply", want: none},
+			{name: "字面で決まらない語の後ろの deny も判定しない", in: "$X terraform apply", want: none},
 			{name: "字面で決まらない値の代入は代入として読む", in: "RAW=$X make ci-trail", want: decMakeUnmask},
 			{name: "コマンドが無ければ当てない", in: "A=1", want: none},
 		}
@@ -439,7 +451,7 @@ func Test_guard_shellC(t *testing.T) {
 			{name: "まとめた -lc の中を判定する", args: mk(lit("-lc"), lit("terraform apply")), want: agentrules.Deny},
 			{name: "-c の中の読めないコマンド", args: mk(lit("-c"), lit(`terraform "`)), want: agentrules.Deny},
 			{name: "-c の中の読めない、道具の無いコマンド", args: mk(lit("-c"), lit(`echo "`)), want: agentrules.None},
-			{name: "-c の中が字面で決まらなければ ask", args: mk(lit("-c"), word{literal: false}), want: agentrules.Ask},
+			{name: "-c の中が字面で決まらなければ規則なし", args: mk(lit("-c"), word{literal: false}), want: agentrules.None},
 			{name: "スクリプトの起動は読まない", args: mk(lit("x.sh")), want: agentrules.None},
 			{name: "-c の後ろが無い", args: mk(lit("-c")), want: agentrules.None},
 			{name: "長い option で止める", args: mk(lit("--norc"), lit("-c"), lit("git rebase")), want: agentrules.None},
@@ -538,9 +550,9 @@ func Test_guard_makeCall(t *testing.T) {
 			{name: "ask と伏せを外す代入なら伏せを外す deny", in: "setup-branch-protection-apply ci-trail RAW=1", want: decMakeUnmask},
 			{name: "宣言に無いゴール", in: "no-such", want: none},
 			{name: "ゴールが無ければ当てない", in: "-s", want: none},
-			{name: "別の Makefile", in: "-f x lint", want: decMakeUnknown},
-			{name: "Makefile の無い木", in: "-C ../E lint", want: decTree},
-			{name: "宣言の読めない木", in: "-C ../B lint", want: decTree},
+			{name: "別の Makefile は ask の名前も判定しない", in: "-f x setup-branch-protection-apply", want: none},
+			{name: "Makefile の無い木は ask の名前も判定しない", in: "-C ../E setup-branch-protection-apply", want: none},
+			{name: "宣言の読めない木は ask の名前も判定しない", in: "-C ../B setup-branch-protection-apply", want: none},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -550,18 +562,18 @@ func Test_guard_makeCall(t *testing.T) {
 			})
 		}
 
-		t.Run("include の読めない木は ask", func(t *testing.T) {
+		t.Run("include の読めない木は ask の名前も判定しない", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "E", "Makefile"), []byte("include missing.mk\n"), 0o600))
-			assert.Equal(t, decTree, g.makeCall(ws("-C ../E lint"), nil, g.cwd))
+			assert.Equal(t, none, g.makeCall(ws("-C ../E setup-branch-protection-apply"), nil, g.cwd))
 		})
 
-		t.Run("静かな入口の無い木は ask", func(t *testing.T) {
+		t.Run("静かな入口の無い木は ask の名前も判定しない", func(t *testing.T) {
 			t.Parallel()
 			root, g := sGuard(t)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "E", "Makefile"), []byte(".PHONY: lint ## 検査\n"), 0o600))
-			assert.Equal(t, decTree, g.makeCall(ws("-C ../E lint"), nil, g.cwd))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "E", "Makefile"), []byte(".PHONY: setup-branch-protection-apply ## 書く\n"), 0o600))
+			assert.Equal(t, none, g.makeCall(ws("-C ../E setup-branch-protection-apply"), nil, g.cwd))
 		})
 	})
 }
@@ -708,9 +720,9 @@ func Test_protect(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("panic は ask の判定にする", func(t *testing.T) {
+		t.Run("panic はその起動を判定しない（規則なし）", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, decInternal, protect(func() agentrules.Decision { panic("x") }))
+			assert.Equal(t, none, protect(func() agentrules.Decision { panic("x") }))
 		})
 	})
 }

@@ -111,7 +111,8 @@ func Test_main(t *testing.T) {
 	}{
 		{name: "deny に当たれば 2", stdin: payload(dir, "git rebase "+marker), args: guardArgs, code: 2},
 		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make ci-apply-"+marker), args: guardArgs, code: 2},
-		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: 0, ask: true},
+		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws ec2 delete-vpc --vpc-id "+marker), args: guardArgs, code: 0, ask: true},
+		{name: "aws の読み取りは規則なしで 0", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: 0},
 		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: 0},
 		{name: "Bash でない道具は、event に要る欄を見る前に 0", stdin: `{"tool_name":"Read"}`, args: guardArgs, code: 0},
 		{name: "Bash でない道具は 0", stdin: `{"cwd":"/w","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"` + marker + `"}}`, args: guardArgs, code: 0},
