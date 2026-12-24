@@ -76,6 +76,18 @@ func sameSet(want, optional []string, got map[string]need) error {
 	return nil
 }
 
+// changesRow は、changes の job の結果 ch の判定の行を返します。success で、出力の run が run と一致するときだけ合格。
+func changesRow(ch need, run []string) row {
+	if ch.Result != "success" {
+		return row{Name: changesJob, Required: true, Should: true, Result: ch.Result}
+	}
+	var got []string
+	if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, run) {
+		return row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"}
+	}
+	return row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true}
+}
+
 // mergeDecls は、base の commit の宣言 base と Pull Request の木の宣言 head から、その Pull Request で判定する検査と、
 // 宣言から外した検査の名前を返す。
 //
@@ -136,34 +148,25 @@ func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string]
 		out.Parts = nil
 		return out
 	}
-	out := head
-	var paths []string
-	always := false
-	if base != nil {
-		out = *base
-		paths = slices.Clone(base.Paths)
-		always = len(base.Paths) == 0
+	parts := mergedParts(head.Parts, units)
+	union := checksdecl.UnionPaths(parts)
+	if base == nil {
+		head.Parts, head.Paths = parts, union
+		return head
 	}
-	parts := make([]checksdecl.Part, 0, len(head.Parts))
-	for _, p := range head.Parts {
+	out := *base
+	out.Parts, out.Paths = parts, widen(base.Paths, union)
+	return out
+}
+
+// mergedParts は、head の部分 parts を、base の宣言の同じ名前の単位 units の paths と合わせて返します（[mergeParts]）。
+func mergedParts(parts []checksdecl.Part, units map[string][]string) []checksdecl.Part {
+	out := make([]checksdecl.Part, 0, len(parts))
+	for _, p := range parts {
 		if bp, ok := units[p.Name]; ok {
 			p = checksdecl.Part{Name: p.Name, Paths: widen(bp, p.Paths)}
 		}
-		parts = append(parts, p)
-		if len(p.Paths) == 0 {
-			always = true
-		}
-		for _, g := range p.Paths {
-			if !slices.Contains(paths, g) {
-				paths = append(paths, g)
-			}
-		}
-	}
-	out.Parts = parts
-	if always {
-		out.Paths = []string{}
-	} else {
-		out.Paths = paths
+		out = append(out, p)
 	}
 	return out
 }
@@ -235,20 +238,10 @@ func judgePR(d checksdecl.Decl, removed, should, run []string, needs map[string]
 	if err := sameSet(append([]string{changesJob}, callerJobs(d.Names())...), callerJobs(removed), needs); err != nil {
 		return nil, err
 	}
-	ch := needs[changesJob]
-	var rows []row
+	rows := []row{changesRow(needs[changesJob], run)}
 	failed := 0
-	if ch.Result != "success" {
+	if !rows[0].OK {
 		failed++
-		rows = append(rows, row{Name: changesJob, Required: true, Should: true, Result: ch.Result})
-	} else {
-		var got []string
-		if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, run) {
-			failed++
-			rows = append(rows, row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"})
-		} else {
-			rows = append(rows, row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true})
-		}
 	}
 	counted := 0
 	for _, c := range d.Checks {

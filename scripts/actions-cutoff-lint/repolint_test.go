@@ -219,9 +219,9 @@ func stepSelectionIDs(t *testing.T, input string) []string {
 	return out
 }
 
-func Test_repoLintJudge(t *testing.T) {
+func Test_repoLintJudge_selection(t *testing.T) {
 	t.Parallel()
-	script, rows := repoLintJudge(t)
+	_, rows := repoLintJudge(t)
 	require.NotEmpty(t, rows)
 
 	t.Run("入力が空なら、検査の step の if: の選びがどれも真で、その集合が RESULTS の行と一致する", func(t *testing.T) {
@@ -237,6 +237,13 @@ func Test_repoLintJudge(t *testing.T) {
 		assert.Equal(t, []string{"clean-tree"}, stepSelectionIDs(t, `["repo-lint"]`), "部分を1つも名指さない入力では、選びを持たない step だけが残る")
 	})
 
+}
+
+func Test_repoLintJudge_raw(t *testing.T) {
+	t.Parallel()
+	script, rows := repoLintJudge(t)
+	require.NotEmpty(t, rows)
+
 	t.Run("RESULTS が空なら落とす", func(t *testing.T) {
 		t.Parallel()
 		ok, out := runRaw(t, script, "\n")
@@ -250,6 +257,13 @@ func Test_repoLintJudge(t *testing.T) {
 		assert.False(t, ok, out)
 		assert.Contains(t, out, "success でない step: md-lint")
 	})
+
+}
+
+func Test_repoLintJudge_allSelected(t *testing.T) {
+	t.Parallel()
+	script, rows := repoLintJudge(t)
+	require.NotEmpty(t, rows)
 
 	t.Run("全部を走らせる呼び手（入力が空）では、どの step も選ばれる", func(t *testing.T) {
 		t.Parallel()
@@ -273,6 +287,13 @@ func Test_repoLintJudge(t *testing.T) {
 			assert.False(t, ok, "%s を飛ばしても緑になった: %s", skip.name, out)
 		}
 	})
+
+}
+
+func Test_repoLintJudge_partial(t *testing.T) {
+	t.Parallel()
+	script, rows := repoLintJudge(t)
+	require.NotEmpty(t, rows)
 
 	t.Run("選んだ部分だけが走り、他を選ばずに飛ばした run を通す", func(t *testing.T) {
 		t.Parallel()
@@ -298,6 +319,13 @@ func Test_repoLintJudge(t *testing.T) {
 		assert.False(t, ok, out)
 		assert.Contains(t, out, "success でない step: tidy-check")
 	})
+
+}
+
+func Test_repoLintJudge_failure(t *testing.T) {
+	t.Parallel()
+	script, rows := repoLintJudge(t)
+	require.NotEmpty(t, rows)
 
 	t.Run("選ばれた step の失敗を落とす", func(t *testing.T) {
 		t.Parallel()
@@ -344,4 +372,5 @@ func Test_repoLintJudge(t *testing.T) {
 		})
 		assert.False(t, ok, out)
 	})
+
 }

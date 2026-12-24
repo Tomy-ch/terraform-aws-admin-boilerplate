@@ -325,3 +325,65 @@ func Test_mapValue(t *testing.T) {
 	assert.Nil(t, mapValue(doc.Content[0], "b"))
 	assert.Nil(t, mapValue(nil, "a"))
 }
+
+func Test_jobFindings(t *testing.T) {
+	t.Parallel()
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(judged), &doc))
+	job := mapValue(mapValue(doc.Content[0], "jobs"), "bundle")
+	got, ok := jobFindings("w.yaml", "bundle", job)
+	assert.Empty(t, got)
+	assert.True(t, ok)
+
+	require.NoError(t, yaml.Unmarshal([]byte("steps:\n  - id: a\n    run: x\n"), &doc))
+	got, ok = jobFindings("w.yaml", "plain", doc.Content[0])
+	assert.Empty(t, got, "部分も判定も持たない job は見ない")
+	assert.False(t, ok)
+}
+
+func Test_judgedSteps(t *testing.T) {
+	t.Parallel()
+	steps := []judgeStepNode{{id: "before"}, {id: setupID}, {id: "a"}, {name: "no id"}, {id: "b"}, {name: judgeStep}}
+	judged, order, msgs := judgedSteps(steps, 5)
+	assert.Equal(t, []string{"a", "b"}, order)
+	assert.Len(t, judged, 2)
+	assert.Empty(t, msgs)
+
+	_, order, msgs = judgedSteps([]judgeStepNode{{id: "a"}, {name: judgeStep}, {id: setupID}}, 1)
+	assert.Equal(t, []string{"a"}, order, "setup が判定より後ろなら、判定より前を全部照らす")
+	assert.Equal(t, []string{"判定の step より前に id が setup の step がありません"}, msgs)
+}
+
+func Test_partIfMessages(t *testing.T) {
+	t.Parallel()
+	sel := "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+	assert.Empty(t, partIfMessages(judgeStepNode{id: "s", cond: partPrefix + sel}))
+	assert.Empty(t, partIfMessages(judgeStepNode{id: "s", cond: guard + " && " + partPrefix + sel}))
+	assert.Empty(t, partIfMessages(judgeStepNode{id: "s", cond: "always()"}), "選びの式を持たない step は見ない")
+	assert.Len(t, partIfMessages(judgeStepNode{id: "s", cond: "x && " + partPrefix + sel}), 1)
+}
+
+func Test_rowMessages(t *testing.T) {
+	t.Parallel()
+	judged := map[string]judgeStepNode{"a": {id: "a"}, "b": {id: "b"}}
+	assert.Empty(t, rowMessages([]resultRow{{label: "a", ref: "a"}, {label: "b", ref: "b"}}, judged, []string{"a", "b"}))
+	assert.Equal(t, []string{
+		"step `a` の結果を2度読んでいます",
+		"行 `z` が、setup と判定の間に無い step `z` の結果を読んでいます",
+		"step `b` の結果を RESULTS の行が読んでいません",
+	}, rowMessages([]resultRow{{label: "a", ref: "a"}, {label: "a2", ref: "a"}, {label: "z", ref: "z"}}, judged, []string{"a", "b"}))
+}
+
+func Test_parseRow(t *testing.T) {
+	t.Parallel()
+	sel := "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+	r, msg := parseRow("a ${{ steps.a.outcome }} ${{ " + sel + " && 'selected' || 'unselected' }}")
+	assert.Empty(t, msg)
+	assert.Equal(t, resultRow{label: "a", ref: "a", kind: kindOutcome, selection: sel, hasSel: true}, r)
+	_, msg = parseRow("a")
+	assert.Equal(t, "行 `a` に結果の欄がありません", msg)
+	_, msg = parseRow("a success")
+	assert.Contains(t, msg, "決まった形")
+	_, msg = parseRow("a ${{ steps.a.outcome }} maybe")
+	assert.Equal(t, "行 `a` の選びの欄 `maybe` を読めません", msg)
+}

@@ -211,3 +211,12 @@ func TestPartRef(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "b:p", PartRef("b", "p"))
 }
+
+func Test_uniquePartNames(t *testing.T) {
+	t.Parallel()
+	d := Decl{Checks: []Check{{Name: "b", Parts: []Part{{Name: "p"}, {Name: "q"}}}}}
+	seen := map[string]bool{"b": true}
+	require.NoError(t, uniquePartNames(d, seen))
+	assert.True(t, seen["p"] && seen["q"], "部分の名前を足す")
+	require.ErrorIs(t, uniquePartNames(d, map[string]bool{"q": true}), ErrDecl)
+}

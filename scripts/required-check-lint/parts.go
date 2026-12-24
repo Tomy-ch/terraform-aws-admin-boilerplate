@@ -60,26 +60,10 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 			continue
 		}
 		for _, st := range steps.Content {
-			_, v := lookup(st, "if")
-			if v == nil || v.Kind != yaml.ScalarNode || !strings.Contains(v.Value, "inputs.selected") {
-				continue
-			}
-			cond := strings.TrimSpace(unwrapExpr(v.Value))
-			refs := partRefInIf.FindAllStringSubmatch(cond, -1)
-			if len(refs) != 1 {
-				add(v.Line, "入力 selected を読む if: は、部分の選びの式をちょうど1つ持ちます（%d 個）", len(refs))
-				continue
-			}
-			ref := refs[0][1]
-			sel, ok := want[ref]
-			switch {
-			case !ok:
-				add(v.Line, "if: が、宣言に無い部分 `%s` を選びます（宣言の部分: %s）", ref, strings.Join(sortedKeys(want), ", "))
-			case !strings.HasSuffix(cond, "&& "+sel):
-				add(v.Line, "部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（入力が空なら全部を走らせる形）", ref, sel)
-			case !runStep(st):
-				// PR へのコメントの step も部分を選ぶが、検査を走らせない。部分の検査の step の数には入れない。
-			default:
+			ref, line, msg := stepPartRef(st, want)
+			if msg != "" {
+				add(line, "%s", msg)
+			} else if ref != "" && runStep(st) {
 				seen[ref] = true
 			}
 		}
@@ -90,6 +74,29 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 		}
 	}
 	return findings
+}
+
+// stepPartRef は、step st の if: が入力 selected を読むなら、それが選ぶ部分の字面を返します。if: が宣言の部分（want: 字面 →
+// 選びの式）の選びの式を末尾にちょうど1つ持つ形でなければ、その行と理由の文を返す。selected を読まない step は空を返す。
+func stepPartRef(st *yaml.Node, want map[string]string) (ref string, line int, msg string) {
+	_, v := lookup(st, "if")
+	if v == nil || v.Kind != yaml.ScalarNode || !strings.Contains(v.Value, "inputs.selected") {
+		return "", 0, ""
+	}
+	cond := strings.TrimSpace(unwrapExpr(v.Value))
+	refs := partRefInIf.FindAllStringSubmatch(cond, -1)
+	if len(refs) != 1 {
+		return "", v.Line, fmt.Sprintf("入力 selected を読む if: は、部分の選びの式をちょうど1つ持ちます（%d 個）", len(refs))
+	}
+	ref = refs[0][1]
+	sel, ok := want[ref]
+	switch {
+	case !ok:
+		return "", v.Line, fmt.Sprintf("if: が、宣言に無い部分 `%s` を選びます（宣言の部分: %s）", ref, strings.Join(sortedKeys(want), ", "))
+	case !strings.HasSuffix(cond, "&& "+sel):
+		return "", v.Line, fmt.Sprintf("部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（入力が空なら全部を走らせる形）", ref, sel)
+	}
+	return ref, v.Line, ""
 }
 
 // runStep は、step が id と run を持つ（判定の step が結果を読む検査の step の形）かを返します。

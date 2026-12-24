@@ -121,15 +121,24 @@ func Parse(raw []byte) (Decl, error) {
 		}
 		seen[c.Name] = true
 	}
+	if err := uniquePartNames(d, seen); err != nil {
+		return Decl{}, err
+	}
+	return d, nil
+}
+
+// uniquePartNames は、宣言 d の部分の名前が、検査の名前 seen とも他の部分の名前とも重ならないことを確かめます。seen へ
+// 部分の名前を足す。
+func uniquePartNames(d Decl, seen map[string]bool) error {
 	for _, c := range d.Checks {
 		for _, p := range c.Parts {
 			if seen[p.Name] {
-				return Decl{}, xerrors.Wrapf(ErrDecl, "検査 %s の部分 %s: 名前が検査か他の部分と重なっています", c.Name, p.Name)
+				return xerrors.Wrapf(ErrDecl, "検査 %s の部分 %s: 名前が検査か他の部分と重なっています", c.Name, p.Name)
 			}
 			seen[p.Name] = true
 		}
 	}
-	return d, nil
+	return nil
 }
 
 // validParts は、検査 c の部分の形を検めます。部分は plan_env を持たない検査にだけ1つ以上置き、どの部分も名前と paths を持つ。

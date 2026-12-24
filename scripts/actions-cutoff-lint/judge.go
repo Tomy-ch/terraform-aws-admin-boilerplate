@@ -110,40 +110,65 @@ func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
 	var findings []lintreport.Finding
 	checked := 0
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
-		id, job := jobs.Content[i].Value, jobs.Content[i+1]
-		steps := judgeSteps(job)
-		var judges []int
-		for k, st := range steps {
-			if st.name == judgeStep && st.results != "" {
-				judges = append(judges, k)
-			}
-		}
-		parted := slices.ContainsFunc(steps, func(st judgeStepNode) bool { return stepSelection.MatchString(st.cond) })
-		switch {
-		case len(judges) == 0 && parted:
-			findings = append(findings, lintreport.Finding{File: path, Line: job.Line, Message: fmt.Sprintf("job `%s` は部分の step を持つのに、判定の step（%s と env の %s）がありません", id, judgeStep, resultsEnv)})
-			continue
-		case len(judges) == 0:
-			continue
-		case len(judges) > 1:
-			findings = append(findings, lintreport.Finding{File: path, Line: steps[judges[1]].line, Message: fmt.Sprintf("job `%s` が判定の step を %d 個持っています。1つにしてください", id, len(judges))})
-			continue
-		}
-		j := judges[0]
-		checked++
-		msgs := jobJudgeMessages(steps, j)
-		if c := strings.TrimSpace(steps[j].cond); c != judgeIf && c != "always()" {
-			msgs = append(msgs, fmt.Sprintf("if: は `%s` か `always()` にします。ほかの形では、前の step の落ちか取り消しで判定が走らないことがあります", judgeIf))
-		}
-		for _, m := range msgs {
-			findings = append(findings, lintreport.Finding{File: path, Line: steps[j].line, Message: fmt.Sprintf("job `%s` の判定の step: %s", id, m)})
+		f, ok := jobFindings(path, jobs.Content[i].Value, jobs.Content[i+1])
+		findings = append(findings, f...)
+		if ok {
+			checked++
 		}
 	}
 	return findings, checked
 }
 
+// jobFindings は、workflow path の job id（本体 job）の判定の step の所見と、判定の step をちょうど1つ持つ（照らした）かを
+// 返します。
+func jobFindings(path, id string, job *yaml.Node) ([]lintreport.Finding, bool) {
+	steps := judgeSteps(job)
+	var judges []int
+	for k, st := range steps {
+		if st.name == judgeStep && st.results != "" {
+			judges = append(judges, k)
+		}
+	}
+	parted := slices.ContainsFunc(steps, func(st judgeStepNode) bool { return stepSelection.MatchString(st.cond) })
+	switch {
+	case len(judges) == 0 && parted:
+		return []lintreport.Finding{{File: path, Line: job.Line, Message: fmt.Sprintf("job `%s` は部分の step を持つのに、判定の step（%s と env の %s）がありません", id, judgeStep, resultsEnv)}}, false
+	case len(judges) == 0:
+		return nil, false
+	case len(judges) > 1:
+		return []lintreport.Finding{{File: path, Line: steps[judges[1]].line, Message: fmt.Sprintf("job `%s` が判定の step を %d 個持っています。1つにしてください", id, len(judges))}}, false
+	}
+	j := judges[0]
+	msgs := jobJudgeMessages(steps, j)
+	if c := strings.TrimSpace(steps[j].cond); c != judgeIf && c != "always()" {
+		msgs = append(msgs, fmt.Sprintf("if: は `%s` か `always()` にします。ほかの形では、前の step の落ちか取り消しで判定が走らないことがあります", judgeIf))
+	}
+	var out []lintreport.Finding
+	for _, m := range msgs {
+		out = append(out, lintreport.Finding{File: path, Line: steps[j].line, Message: fmt.Sprintf("job `%s` の判定の step: %s", id, m)})
+	}
+	return out, true
+}
+
 // jobJudgeMessages は、判定の step が steps[j] の job の食い違いを文で返します。
 func jobJudgeMessages(steps []judgeStepNode, j int) []string {
+	judged, order, out := judgedSteps(steps, j)
+	for _, id := range order {
+		out = append(out, partIfMessages(judged[id])...)
+	}
+	for k, st := range steps {
+		if st.id == statusID && k < j {
+			out = append(out, "id が "+statusID+" の step を判定の step より後ろに置いてください")
+		}
+	}
+	rows, msgs := parseResults(steps[j].results)
+	out = append(out, msgs...)
+	return append(out, rowMessages(rows, judged, order)...)
+}
+
+// judgedSteps は、判定の step が steps[j] の job の、setup と判定の間の id を持つ step を id ごとに、その並びと合わせて
+// 返します。setup が判定より前に無ければそれを文で返し、判定より前の step をすべて照らす。
+func judgedSteps(steps []judgeStepNode, j int) (map[string]judgeStepNode, []string, []string) {
 	var out []string
 	s := slices.IndexFunc(steps, func(st judgeStepNode) bool { return st.id == setupID })
 	if s < 0 || s > j {
@@ -158,25 +183,22 @@ func jobJudgeMessages(steps []judgeStepNode, j int) []string {
 			order = append(order, st.id)
 		}
 	}
-	for _, id := range order {
-		c := strings.TrimSpace(judged[id].cond)
-		sel := stepSelection.FindString(c)
-		if sel == "" {
-			continue
-		}
-		body := strings.TrimPrefix(c, guard+" && ")
-		if body != partPrefix+sel {
-			out = append(out, fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、入力が空でも走らないことがあります", id, guard, partPrefix, guard))
-		}
-	}
-	for k, st := range steps {
-		if st.id == statusID && k < j {
-			out = append(out, "id が "+statusID+" の step を判定の step より後ろに置いてください")
-		}
-	}
+	return judged, order, out
+}
 
-	rows, msgs := parseResults(steps[j].results)
-	out = append(out, msgs...)
+// partIfMessages は、step st が部分の step（if: に選びの式を持つ）なら、その if: が決まった形でないことを文で返します。
+func partIfMessages(st judgeStepNode) []string {
+	c := strings.TrimSpace(st.cond)
+	sel := stepSelection.FindString(c)
+	if sel == "" || strings.TrimPrefix(c, guard+" && ") == partPrefix+sel {
+		return nil
+	}
+	return []string{fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、入力が空でも走らないことがあります", st.id, guard, partPrefix, guard)}
+}
+
+// rowMessages は、RESULTS の行 rows と、判定の対象の step judged（並び order）の食い違いを文で返します。
+func rowMessages(rows []resultRow, judged map[string]judgeStepNode, order []string) []string {
+	var out []string
 	read := map[string]bool{}
 	for _, r := range rows {
 		if read[r.ref] {
@@ -228,29 +250,10 @@ func parseResults(body string) ([]resultRow, []string) {
 		if l == "" {
 			continue
 		}
-		label, rest, ok := strings.Cut(l, " ")
-		if !ok {
-			out = append(out, fmt.Sprintf("行 `%s` に結果の欄がありません", l))
+		r, msg := parseRow(l)
+		if msg != "" {
+			out = append(out, msg)
 			continue
-		}
-		value, sel := splitResult(rest)
-		ref, kind, ok := resultRef(value)
-		if !ok {
-			out = append(out, fmt.Sprintf("行 `%s` の結果の欄 `%s` が決まった形（outcome・outputs.status || 'missing'・skipped の読み替え）ではありません", label, value))
-			continue
-		}
-		r := resultRow{label: label, ref: ref, kind: kind}
-		switch sel {
-		case "":
-		case "selected":
-			r.selection, r.hasSel = sel, true
-		default:
-			m := selection.FindStringSubmatch(sel)
-			if m == nil {
-				out = append(out, fmt.Sprintf("行 `%s` の選びの欄 `%s` を読めません", label, sel))
-				continue
-			}
-			r.selection, r.hasSel = m[1], true
 		}
 		rows = append(rows, r)
 	}
@@ -267,6 +270,32 @@ func parseResults(body string) ([]resultRow, []string) {
 		out = append(out, fmt.Sprintf("%s の行のうち %d 行だけが選びの欄を持っています。持つなら全部の行に置いてください", resultsEnv, with))
 	}
 	return rows, out
+}
+
+// parseRow は、RESULTS の空でない1行 l を読みます。読めなければ、その理由の文を返す。
+func parseRow(l string) (resultRow, string) {
+	label, rest, ok := strings.Cut(l, " ")
+	if !ok {
+		return resultRow{}, fmt.Sprintf("行 `%s` に結果の欄がありません", l)
+	}
+	value, sel := splitResult(rest)
+	ref, kind, ok := resultRef(value)
+	if !ok {
+		return resultRow{}, fmt.Sprintf("行 `%s` の結果の欄 `%s` が決まった形（outcome・outputs.status || 'missing'・skipped の読み替え）ではありません", label, value)
+	}
+	r := resultRow{label: label, ref: ref, kind: kind}
+	switch sel {
+	case "":
+	case "selected":
+		r.selection, r.hasSel = sel, true
+	default:
+		m := selection.FindStringSubmatch(sel)
+		if m == nil {
+			return resultRow{}, fmt.Sprintf("行 `%s` の選びの欄 `%s` を読めません", label, sel)
+		}
+		r.selection, r.hasSel = m[1], true
+	}
+	return r, ""
 }
 
 // splitResult は、行の名前の後ろを、結果の欄と選びの欄に分けます。どちらの欄も `${{ … }}` か空白を含まない語。

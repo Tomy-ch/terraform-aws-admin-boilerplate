@@ -151,3 +151,17 @@ func Test_sortedKeys(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, sortedKeys(map[string]string{"b": "", "a": ""}))
 	assert.Empty(t, sortedKeys(nil))
 }
+
+func Test_stepPartRef(t *testing.T) {
+	t.Parallel()
+	want := map[string]string{"b:one": checksdecl.PartSelection("b", "one")}
+	ref, _, msg := stepPartRef(yamlNode(t, "if: \"x && "+checksdecl.PartSelection("b", "one")+"\"\nrun: y\n"), want)
+	assert.Equal(t, "b:one", ref)
+	assert.Empty(t, msg)
+	ref, _, msg = stepPartRef(yamlNode(t, "if: always()\nrun: y\n"), want)
+	assert.Empty(t, ref)
+	assert.Empty(t, msg, "selected を読まない step は見ない")
+	_, line, msg := stepPartRef(yamlNode(t, "id: z\nif: \"x && "+checksdecl.PartSelection("b", "two")+"\"\n"), want)
+	assert.Equal(t, 2, line)
+	assert.Contains(t, msg, "宣言に無い部分 `b:two`")
+}

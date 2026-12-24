@@ -214,3 +214,22 @@ func Test_runList_noPartSelected(t *testing.T) {
 	assert.Equal(t, []string{"lint", "lint:a", "lint:b"}, runList(d, []string{"gone/x"}, []string{"lint"}),
 		"外した部分の paths にだけ当たる変更では、残る部分を全部走らせる")
 }
+
+func Test_mergedParts(t *testing.T) {
+	t.Parallel()
+	got := mergedParts([]checksdecl.Part{{Name: "a", Paths: []string{"x"}}, {Name: "b", Paths: []string{"b/**"}}}, map[string][]string{"a": {"a/**"}})
+	assert.Equal(t, []checksdecl.Part{{Name: "a", Paths: []string{"a/**", "x"}}, {Name: "b", Paths: []string{"b/**"}}}, got)
+}
+
+func Test_changesRow(t *testing.T) {
+	t.Parallel()
+	run := []string{"lint", "lint:any"}
+	assert.True(t, changesRow(need{Result: "success", Outputs: map[string]string{"run": `["lint","lint:any"]`}}, run).OK)
+	r := changesRow(need{Result: "success", Outputs: map[string]string{"run": `["lint"]`}}, run)
+	assert.False(t, r.OK)
+	assert.Equal(t, "mismatch", r.Result)
+	r = changesRow(need{Result: "failure"}, run)
+	assert.False(t, r.OK)
+	assert.Equal(t, "failure", r.Result)
+	assert.False(t, changesRow(need{Result: "success", Outputs: map[string]string{"run": "{"}}, run).OK, "読めない出力は合格にしない")
+}
