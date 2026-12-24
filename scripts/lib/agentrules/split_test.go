@@ -20,6 +20,10 @@ func Test_splitPushWords(t *testing.T) {
 		assert.Equal(t, []string{"-u", "--delete"}, p.flags)
 		assert.True(t, p.delete)
 		assert.Equal(t, []string{"origin", "-a", "b"}, positional)
+		p, positional = splitPushWords([]string{"-d", "origin", "x"})
+		assert.Equal(t, []string{"-d"}, p.flags)
+		assert.True(t, p.delete, "-d も削除")
+		assert.Equal(t, []string{"origin", "x"}, positional)
 	})
 }
 
@@ -128,6 +132,17 @@ func Test_switchTail(t *testing.T) {
 		_, _, decided, ok = switchTail(args("$SUB x"))
 		assert.True(t, decided)
 		assert.False(t, ok)
+	})
+
+	t.Run("worktree の下位コマンドが無ければ既知の不一致、字面で決まらなければ不明", func(t *testing.T) {
+		t.Parallel()
+		for src, ok := range map[string]bool{"worktree": true, `worktree "$SUB"`: false, "worktree $SUB main": false} {
+			sub, tail, decided, gotOK := switchTail(args(src))
+			assert.Equal(t, "worktree", sub, src)
+			assert.Nil(t, tail, src)
+			assert.True(t, decided, src)
+			assert.Equal(t, ok, gotOK, src)
+		}
 	})
 }
 
@@ -549,13 +564,44 @@ func Test_patternSeeds(t *testing.T) {
 	})
 }
 
-func Test_patternDeps(t *testing.T) {
+func Test_appendPatternDeps(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"x-dev", "y-dev-%"}, patternDeps(patternRule{prereqs: []string{"x-%", "y-%-%"}}, "dev"))
-		assert.Empty(t, patternDeps(patternRule{}, "dev"))
+		prereqs := map[string][]string{"a-dev": {"z"}}
+		derived := 1
+		used := []bool{true}
+
+		next, err := appendPatternDeps(patternRule{prereqs: []string{"x-%", "y-%-%"}}, "dev", "a-dev", used, prereqs, &derived)
+		require.NoError(t, err)
+		assert.Equal(t, []patternItem{{name: "x-dev", used: used}, {name: "y-dev-%", used: used}}, next)
+		assert.Equal(t, map[string][]string{"a-dev": {"z", "x-dev", "y-dev-%"}}, prereqs)
+		assert.Equal(t, 3, derived)
+	})
+
+	t.Run("prerequisite の無いパターン規則でもキーを作る", func(t *testing.T) {
+		t.Parallel()
+		prereqs := map[string][]string{}
+		derived := 0
+
+		next, err := appendPatternDeps(patternRule{}, "dev", "a-dev", nil, prereqs, &derived)
+		require.NoError(t, err)
+		assert.Empty(t, next)
+		assert.Equal(t, map[string][]string{"a-dev": nil}, prereqs)
+		assert.Zero(t, derived)
+	})
+
+	t.Run("上限を超えた1つで止めて errShape", func(t *testing.T) {
+		t.Parallel()
+		prereqs := map[string][]string{}
+		derived := maxPatternNames - 1
+
+		next, err := appendPatternDeps(patternRule{prereqs: []string{"a-%", "b-%", "c-%"}}, "dev", "x", nil, prereqs, &derived)
+		require.ErrorIs(t, err, errShape)
+		assert.Nil(t, next)
+		assert.Equal(t, map[string][]string{"x": {"a-dev", "b-dev"}}, prereqs)
+		assert.Equal(t, maxPatternNames+1, derived)
 	})
 }
 
@@ -587,9 +633,12 @@ func Test_indexRules(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		got, err := indexRules(info, nil, []MakeRule{{Target: "setup-a", Claude: Ask}, {Target: "setup-b", Claude: Ask}, {Target: "setup-gone", Claude: Ask}}, false)
+		got, err := indexRules(info, nil, []MakeRule{{Target: "setup-a", Claude: Ask}, {Target: "setup-b", Claude: Deny}, {Target: "setup-gone", Claude: Ask}}, false)
 		require.NoError(t, err)
-		assert.Len(t, got, 2, "規則の無い target は外す")
+		assert.Equal(t, map[string]MakeRule{
+			"setup-a": {Target: "setup-a", Claude: Ask},
+			"setup-b": {Target: "setup-b", Claude: Deny},
+		}, got, "規則の無い target は外す")
 	})
 
 	t.Run("異常系", func(t *testing.T) {

@@ -116,7 +116,7 @@ func expandPart(b *strings.Builder, p syntax.WordPart, pwd string) bool {
 		b.WriteString(x.Value)
 	case *syntax.DblQuoted:
 		for _, q := range x.Parts {
-			if _, nested := q.(*syntax.DblQuoted); nested || !expandPart(b, q, pwd) {
+			if !expandQuotedPart(b, q, pwd) {
 				return false
 			}
 		}
@@ -129,6 +129,16 @@ func expandPart(b *strings.Builder, p syntax.WordPart, pwd string) bool {
 		return false
 	}
 	return true
+}
+
+// expandQuotedPart は、二重引用の中の部分 q を b へ書きます。字と $PWD の参照だけを書け、ほかの部分を含めば false。
+func expandQuotedPart(b *strings.Builder, q syntax.WordPart, pwd string) bool {
+	switch q.(type) {
+	case *syntax.Lit, *syntax.ParamExp:
+		return expandPart(b, q, pwd)
+	default:
+		return false
+	}
 }
 
 // isPWD は、$PWD をそのまま参照する形かを返します。作業ディレクトリからのパス（"$PWD/tmp/bin/<道具>"）は、字面で

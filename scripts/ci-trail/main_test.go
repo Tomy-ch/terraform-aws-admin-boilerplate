@@ -112,7 +112,7 @@ func fakeCallerIdentity(responses map[string][]byte, profile string) ([]byte, er
 	return raw, nil
 }
 
-// fakeLookup は、call を部分文字列に持つ key の応答を返す（無ければ空の Events、値が nil なら errAWS）。
+// fakeLookup は、call に含まれる key の応答を返す（無ければ空の Events、値が nil なら errAWS）。
 func fakeLookup(responses map[string][]byte, call string) ([]byte, error) {
 	for k, v := range responses {
 		if !strings.HasSuffix(k, "sts") && strings.Contains(call, k) {

@@ -450,14 +450,11 @@ func applyPatterns(patterns []patternRule, targets []target, prereqs map[string]
 			}
 			used := append([]bool(nil), it.used...)
 			used[i] = true
-			deps := patternDeps(pr, stem)
-			prereqs[it.name] = append(prereqs[it.name], deps...)
-			if derived += len(deps); derived > maxPatternNames {
-				return xerrors.Wrap(errShape, "パターン規則の連鎖が収まらない")
+			next, err := appendPatternDeps(pr, stem, it.name, used, prereqs, &derived)
+			if err != nil {
+				return err
 			}
-			for _, dep := range deps {
-				queue = append(queue, patternItem{name: dep, used: used})
-			}
+			queue = append(queue, next...)
 		}
 	}
 
@@ -487,14 +484,24 @@ func patternSeeds(n int, targets []target, prereqs map[string][]string) []patter
 	return queue
 }
 
-// patternDeps は、パターン規則 pr の prerequisite の `%` を stem で置き換えたものを返します。
-func patternDeps(pr patternRule, stem string) []string {
-	deps := make([]string, 0, len(pr.prereqs))
+// appendPatternDeps は、パターン規則 pr の prerequisite の `%` を stem で置き換えて name の prerequisite へ1つずつ足し、
+// 足した名前を次に当てる名前として返します。prerequisite の無いパターン規則でも name のキーは作る。
+// 足すたびに derived を数え、maxPatternNames を超えた時点で errShape を返す。
+func appendPatternDeps(pr patternRule, stem, name string, used []bool, prereqs map[string][]string, derived *int) ([]patternItem, error) {
+	if _, ok := prereqs[name]; !ok {
+		prereqs[name] = nil
+	}
+	next := make([]patternItem, 0, len(pr.prereqs))
 	for _, p := range pr.prereqs {
-		deps = append(deps, strings.Replace(p, "%", stem, 1))
+		dep := strings.Replace(p, "%", stem, 1)
+		prereqs[name] = append(prereqs[name], dep)
+		if *derived++; *derived > maxPatternNames {
+			return nil, xerrors.Wrap(errShape, "パターン規則の連鎖が収まらない")
+		}
+		next = append(next, patternItem{name: dep, used: used})
 	}
 
-	return deps
+	return next, nil
 }
 
 // matchPattern は、name が `%` を1つ含む pattern に当たるかと、当たったときの空でない stem を返します。
@@ -787,7 +794,7 @@ var makeRules = []MakeRule{
 		Reason: readBootstrapCheck,
 	},
 	{
-		Target: targetCITrail, Claude: None, Program: targetCITrail, Pre: hostPre,
+		Target: targetCITrail, Claude: None, Program: "ci-trail", Pre: hostPre,
 		Args:   ` -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)`,
 		Reason: readCITrail,
 	},

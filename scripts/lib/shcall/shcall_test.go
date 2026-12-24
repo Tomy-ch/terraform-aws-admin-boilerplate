@@ -229,11 +229,15 @@ func Test_newCall(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		c := newCall(firstCallExpr(t, `A=1 B="$x" go build "$1"`))
+		ce := firstCallExpr(t, `A=1 B="$x" go build "$1"`)
+		c := newCall(ce)
 		assert.Equal(t, []string{"go", "build", ""}, c.Words)
 		assert.Equal(t, []bool{true, true, false}, c.Literal)
 		assert.Equal(t, []string{"", "", "1"}, c.Params)
-		assert.Len(t, c.Nodes, 3)
+		require.Len(t, c.Nodes, len(ce.Args))
+		for i, n := range c.Nodes {
+			assert.Same(t, ce.Args[i], n, i)
+		}
 		assert.Equal(t, map[string]string{"A": "1", "B": DynamicValue}, c.Assigns)
 		assert.Equal(t, map[string]string{"A": "1", "B": ""}, c.AssignPrefix)
 		assert.Equal(t, 1, c.Line)
@@ -288,6 +292,40 @@ func Test_expandPart(t *testing.T) {
 		for _, src := range []string{`x $y`, `x "$y"`, `x "${PWD%/}"`, "x $(y)", `x "$(y)"`} {
 			var b strings.Builder
 			assert.False(t, expandPart(&b, firstWord(t, src, 1).Parts[0], "/w"), src)
+		}
+	})
+
+	t.Run("二重引用の中は字と $PWD の参照だけを受ける", func(t *testing.T) {
+		t.Parallel()
+		for name, inner := range map[string]syntax.WordPart{
+			"一重引用":     &syntax.SglQuoted{Value: "a"},
+			"二重引用の入れ子": &syntax.DblQuoted{Parts: []syntax.WordPart{&syntax.Lit{Value: "a"}}},
+		} {
+			w := &syntax.Word{Parts: []syntax.WordPart{&syntax.DblQuoted{Parts: []syntax.WordPart{inner}}}}
+			got, lit := ExpandPWD(w, "/w")
+			assert.False(t, lit, name)
+			assert.Empty(t, got, name)
+		}
+	})
+}
+
+func Test_expandQuotedPart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		require.True(t, expandQuotedPart(&b, &syntax.Lit{Value: "a"}, "/w"))
+		require.True(t, expandQuotedPart(&b, firstWord(t, `x "$PWD"`, 1).Parts[0].(*syntax.DblQuoted).Parts[0], "/w"))
+		assert.Equal(t, "a/w", b.String())
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		for _, q := range []syntax.WordPart{&syntax.SglQuoted{Value: "a"}, &syntax.DblQuoted{}, &syntax.CmdSubst{}} {
+			var b strings.Builder
+			assert.False(t, expandQuotedPart(&b, q, "/w"))
+			assert.Empty(t, b.String())
 		}
 	})
 }

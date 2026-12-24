@@ -72,28 +72,29 @@ func stepMakes(p runPoint) ([]stepMake, error) {
 // stepMakeOf は、run: の本文の1つの起動 raw が make なら、その起動を返します。make でなければ nil。
 func stepMakeOf(p runPoint, raw shCall) (*stepMake, error) {
 	line := runLine(p.Step, raw.Line)
-	where := p.Job.File + ":" + strconv.Itoa(line)
+	// 位置は誤りを返すときにだけ組む（Job を持たない起動でも、誤りでなければ読める）。
+	where := func() string { return p.Job.File + ":" + strconv.Itoa(line) }
 	if isCommandQuery(raw) {
 		return nil, nil
 	}
 	c, _, cleared, err := unwrapCallEnv(raw)
 	if err != nil {
-		return nil, xerrors.Wrapf(errMakeArgs, "%s: %v", where, err)
+		return nil, xerrors.Wrapf(errMakeArgs, "%s: %v", where(), err)
 	}
 	if cleared && c.Name() == "make" {
-		return nil, xerrors.Wrapf(errMakeArgs, "%s: env -i か変数を消す置換の後ろの make は、env を写せないので読めません", where)
+		return nil, xerrors.Wrapf(errMakeArgs, "%s: env -i か変数を消す置換の後ろの make は、env を写せないので読めません", where())
 	}
 	if c.Name() != "make" {
 		// make を、読めない前置き（sudo・timeout・xargs など）の引数として起動する形は、検査から黙って外さずに落とす。
 		if !slices.Contains(displayCommands, raw.Name()) && slices.Contains(raw.Words[1:], "make") {
-			return nil, xerrors.Wrapf(errMakeArgs, "%s: %s の引数の make は読めません", where, raw.Name())
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: %s の引数の make は読めません", where(), raw.Name())
 		}
 		return nil, nil
 	}
 	inv := makeInvocation{Env: makeEnv(p.Env)}
 	for k, v := range c.Assigns {
 		if v == shcall.DynamicValue {
-			return nil, xerrors.Wrapf(errMakeArgs, "%s: make の前置きの %s の値が字面で決まりません", where, k)
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: make の前置きの %s の値が字面で決まりません", where(), k)
 		}
 		inv.Env[k] = v
 	}
@@ -102,13 +103,13 @@ func stepMakeOf(p runPoint, raw shCall) (*stepMake, error) {
 		return nil, err
 	}
 	if len(goals) == 0 {
-		return nil, xerrors.Wrapf(errMakeArgs, "%s: make の入口がありません", where)
+		return nil, xerrors.Wrapf(errMakeArgs, "%s: make の入口がありません", where())
 	}
 	return &stepMake{Point: p, Line: line, Inv: inv, Goals: goals}, nil
 }
 
-// stepMakeArgs は、make の起動 c の引数を inv の Args に足し、入口を返します。where は誤りに添える位置。
-func stepMakeArgs(c shCall, inv *makeInvocation, where string) ([]string, error) {
+// stepMakeArgs は、make の起動 c の引数を inv の Args に足し、入口を返します。where は誤りに添える位置を返す。
+func stepMakeArgs(c shCall, inv *makeInvocation, where func() string) ([]string, error) {
 	var goals []string
 	for i := 1; i < len(c.Words); i++ {
 		w := c.Words[i]
@@ -117,7 +118,7 @@ func stepMakeArgs(c shCall, inv *makeInvocation, where string) ([]string, error)
 			// みなす。値が起動を変えれば、展開の結果が記号を含んで、要求の照合で落ちる）。
 			m := makeVarAssign.FindStringSubmatch(c.Prefix[i])
 			if m == nil {
-				return nil, xerrors.Wrapf(errMakeArgs, "%s: make の引数 %d が字面で決まりません", where, i)
+				return nil, xerrors.Wrapf(errMakeArgs, "%s: make の引数 %d が字面で決まりません", where(), i)
 			}
 			inv.Args = append(inv.Args, m[1]+"="+dynamicArg+m[1])
 			continue
@@ -125,7 +126,7 @@ func stepMakeArgs(c shCall, inv *makeInvocation, where string) ([]string, error)
 		switch {
 		case strings.HasPrefix(w, "-"):
 			if !slices.Contains(makeOptions, w) {
-				return nil, xerrors.Wrapf(errMakeArgs, "%s: make の option %s は読めません", where, w)
+				return nil, xerrors.Wrapf(errMakeArgs, "%s: make の option %s は読めません", where(), w)
 			}
 			inv.Args = append(inv.Args, w)
 		case makeVarAssign.MatchString(w):
@@ -134,7 +135,7 @@ func stepMakeArgs(c shCall, inv *makeInvocation, where string) ([]string, error)
 			inv.Args = append(inv.Args, w)
 			goals = append(goals, w)
 		default:
-			return nil, xerrors.Wrapf(errMakeArgs, "%s: make の引数 %q は読めません", where, w)
+			return nil, xerrors.Wrapf(errMakeArgs, "%s: make の引数 %q は読めません", where(), w)
 		}
 	}
 	return goals, nil

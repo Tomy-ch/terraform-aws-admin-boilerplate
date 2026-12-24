@@ -3,6 +3,7 @@ package agentrules
 import (
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -420,6 +421,23 @@ func Test_applyPatterns(t *testing.T) {
 
 		err := applyPatterns(patterns, []target{{name: "x"}}, map[string][]string{})
 		require.ErrorIs(t, err, errShape)
+	})
+
+	t.Run("単一の規則で上限を超えれば、超えた1つを足した時点で errShape", func(t *testing.T) {
+		t.Parallel()
+		deps := make([]string, 0, maxPatternNames+2)
+		want := make([]string, 0, maxPatternNames+1)
+		for i := range maxPatternNames + 2 {
+			deps = append(deps, "p-%-"+strconv.Itoa(i))
+			if i <= maxPatternNames {
+				want = append(want, "p-x-"+strconv.Itoa(i))
+			}
+		}
+		prereqs := map[string][]string{}
+
+		err := applyPatterns([]patternRule{{target: "%", prereqs: deps}}, []target{{name: "x"}}, prereqs)
+		require.ErrorIs(t, err, errShape)
+		assert.Equal(t, map[string][]string{"x": want}, prereqs)
 	})
 }
 
