@@ -2514,6 +2514,14 @@ func Test_callerJobFindings(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("呼ばれる workflow が無ければ呼ばれる側の検査を呼ばない", func(t *testing.T) {
+			t.Parallel()
+			called := false
+			s := gateSpec{calledShape: func(wfDoc) []lintreport.Finding { called = true; return nil }}
+			assert.Empty(t, callerJobFindings(s, "w.yaml", job(t, "./.github/workflows/a.yaml"), c, map[string]wfDoc{}))
+			assert.False(t, called)
+		})
+
 		t.Run("uses: が宣言の workflow でなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			got := callerJobFindings(gateSpec{}, "w.yaml", job(t, "./.github/workflows/b.yaml"), c, called)

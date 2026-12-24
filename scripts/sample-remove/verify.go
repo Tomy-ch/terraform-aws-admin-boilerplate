@@ -25,6 +25,9 @@ type leftover struct {
 var (
 	// errLeftover は、取り除いた後の木に、取り除いたものの名前が残ること。
 	errLeftover = xerrors.New("❌ 取り除いた後の木に、取り除いたものの名前が残ります")
+	// errNoLeftoverTargets は、取り除いた後の木で照らすファイルか、取り除いたものの名前が0件であること。何も照らさない
+	// 照合は、残りが無いことと区別できない。
+	errNoLeftoverTargets = xerrors.New("❌ 取り除いた後の木で、照らすファイルか取り除いたものの名前が0件です")
 	// errStaleLeftover は、残りの許しのどれにも当たりが無いこと。
 	errStaleLeftover = xerrors.New("❌ 取り除いた後の木の残りの許しが、どの残りにも当たりません")
 	// errDerivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査の paths が、manifest と印から導いたものと違うこと。
@@ -62,16 +65,21 @@ func afterContent(root, f string, p plan) (string, error) {
 // 中身で照らす（作り直しは宣言から決まるので、許しで扱う）。
 func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	terms := leftoverTerms(ds)
+	if len(terms) == 0 {
+		return xerrors.Wrap(errNoLeftoverTargets, "取り除いたものの名前")
+	}
 	var allows []leftover
 	for _, d := range ds {
 		allows = append(allows, d.leftovers...)
 	}
 	used := make([]bool, len(allows))
 	var found []string
+	scanned := 0
 	for _, f := range files {
 		if under(f, p.deletes) {
 			continue
 		}
+		scanned++
 		content, err := afterContent(root, f, p)
 		if err != nil {
 			return err
@@ -86,19 +94,27 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		}
 		found = append(found, f+"（"+strings.Join(hits, "・")+"）")
 	}
+	if scanned == 0 {
+		return xerrors.Wrap(errNoLeftoverTargets, "照らすファイル")
+	}
 	if len(found) > 0 {
 		return xerrors.Wrap(errLeftover, strings.Join(found, "、"))
 	}
+	if stale := staleAllows(allows, used); len(stale) > 0 {
+		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
+	}
+	return nil
+}
+
+// staleAllows は、used が偽の許しのパスを返します。
+func staleAllows(allows []leftover, used []bool) []string {
 	var stale []string
 	for i, u := range used {
 		if !u {
 			stale = append(stale, allows[i].glob)
 		}
 	}
-	if len(stale) > 0 {
-		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
-	}
-	return nil
+	return stale
 }
 
 // termHits は、content が大文字小文字を問わずに含む terms を、terms の順で返します。
@@ -221,30 +237,49 @@ func replacePaths(raw []byte, name string, paths []string) ([]byte, error) {
 		return nil, err
 	}
 	for _, e := range elems {
-		cf, err := topLevelFields(e.raw)
+		var c struct {
+			Name string `json:"name"`
+		}
+		if err := json.Unmarshal(e.raw, &c); err != nil {
+			return nil, xerrors.Wrap(checksdecl.ErrDecl, err.Error())
+		}
+		if c.Name != name {
+			continue
+		}
+		off, pv, err := pathsAt(e.raw)
 		if err != nil {
 			return nil, err
-		}
-		var n string
-		var pv json.RawMessage
-		for _, f := range cf {
-			switch f.key {
-			case "name":
-				_ = json.Unmarshal(f.value, &n)
-			case "paths":
-				pv = f.value
-			}
-		}
-		if n != name {
-			continue
 		}
 		if pv == nil {
 			return nil, xerrors.Wrapf(checksdecl.ErrDecl, "検査 %s が paths を持ちません", name)
 		}
-		at := e.at + bytes.Index(e.raw, pv)
+		at := e.at + off
 		return slices.Concat(raw[:at], []byte(formatPaths(paths)), raw[at+len(pv):]), nil
 	}
 	return nil, xerrors.Wrap(errMissingCheck, name)
+}
+
+// pathsAt は、検査の項 obj の "paths" の値の、obj の中での位置と元の字面を返します。キーが無ければ値は nil。位置は
+// キーの後に読んだ値から決める —— 同じ字面の値がほかのキーに在っても取り違えない。
+func pathsAt(obj json.RawMessage) (int, json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(obj))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, "検査の項が object ではありません")
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, err.Error())
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return 0, nil, xerrors.Wrap(checksdecl.ErrDecl, err.Error())
+		}
+		if t == "paths" {
+			return int(dec.InputOffset()) - len(v), v, nil
+		}
+	}
+	return 0, nil, nil
 }
 
 // checkElem は、宣言の checks の1つの項の元の字面と、raw の中での位置。

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -171,6 +172,11 @@ func Test_removedCallerFindings(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, removedCallerFindings("w.yaml", job(t, good)))
 		})
+
+		t.Run("needs: がスカラーで取り除きの job を名指せば通す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, removedCallerFindings("w.yaml", job(t, strings.Replace(good, "[prepare-removal]", "prepare-removal", 1))))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -205,6 +211,12 @@ func Test_removedCalledFindings(t *testing.T) {
 			assert.Empty(t, removedCalledFindings(parsed(t, "a.yaml", removedCalledSrc)))
 		})
 
+		t.Run("artifact の名前が入力で分かれていれば通す", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "      - uses: actions/upload-artifact@x\n        with:\n          name: report${{ inputs.remove_samples && '-removed' || '' }}\n"
+			assert.Empty(t, removedCalledFindings(parsed(t, "a.yaml", src)))
+		})
+
 		t.Run("checkout しない job は見ない", func(t *testing.T) {
 			t.Parallel()
 			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps:\n      - run: make b\n"
@@ -219,6 +231,30 @@ func Test_removedCalledFindings(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(removedCalledSrc, "      - uses: actions/checkout@x\n", "      - uses: actions/checkout@x\n      - run: make prep\n", 1)
 			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `a` の checkout の直後に")
+		})
+
+		t.Run("呼ばれる側に checkout する job が1つも無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := "on:\n  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make a\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "に checkout する job が1つもありません")
+		})
+
+		t.Run("steps が step の並びでなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps: x\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `b` の steps を step の並びとして読めません")
+		})
+
+		t.Run("job が reusable workflow を呼べば落とす", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "  b:\n    uses: ./.github/workflows/b.yaml\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `b` が reusable workflow を呼びます")
+		})
+
+		t.Run("artifact の名前が入力で分かれていなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "      - uses: actions/upload-artifact@x\n        with:\n          name: report\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src))), "の job `a` の artifact の名前が入力 `remove_samples` で分かれていません")
 		})
 
 		t.Run("checkout が最後の step なら落とす", func(t *testing.T) {
@@ -308,6 +344,83 @@ func Test_applyStep(t *testing.T) {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
 				assert.False(t, applyStep(yamlNode(t, c.src)))
+			})
+		}
+	})
+}
+
+func Test_calledJobFindings(t *testing.T) {
+	t.Parallel()
+
+	collect := func(t *testing.T, src string) (int, []string) {
+		t.Helper()
+		var msgs []string
+		n := calledJobFindings(parsed(t, "a.yaml", src).jobs[0], func(_ int, format string, args ...any) {
+			msgs = append(msgs, fmt.Sprintf(format, args...))
+		})
+		return n, msgs
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("checkout の直後に当てる job は指摘なしで checkout の数を返す", func(t *testing.T) {
+			t.Parallel()
+			n, msgs := collect(t, removedCalledSrc)
+			assert.Equal(t, 1, n)
+			assert.Empty(t, msgs)
+		})
+
+		t.Run("checkout しない job は0を返す", func(t *testing.T) {
+			t.Parallel()
+			n, msgs := collect(t, "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - run: x\n")
+			assert.Zero(t, n)
+			assert.Empty(t, msgs)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src, want string }{
+			{"job の uses: は0を返して指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    uses: ./x.yaml\n", "reusable workflow を呼びます"},
+			{"steps が無ければ0を返して指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n", "steps を step の並びとして読めません"},
+			{"当てない checkout は数えて指摘する", "on:\n  workflow_call:\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@x\n      - run: x\n", "checkout の直後に"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				_, msgs := collect(t, c.src)
+				require.Len(t, msgs, 1)
+				assert.Contains(t, msgs[0], c.want)
+			})
+		}
+	})
+}
+
+func Test_splitByInput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("with.name が入力を読めば真", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, splitByInput(yamlNode(t, "with:\n  name: r${{ inputs.remove_samples && '-x' || '' }}\n")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src string }{
+			{"with が無ければ偽", "uses: actions/upload-artifact@x\n"},
+			{"with が mapping でなければ偽", "with: x\n"},
+			{"name が無ければ偽", "with:\n  path: a\n"},
+			{"name が入力を読まなければ偽", "with:\n  name: report\n"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.False(t, splitByInput(yamlNode(t, c.src)))
 			})
 		}
 	})

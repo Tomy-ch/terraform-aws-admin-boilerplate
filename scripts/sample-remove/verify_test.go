@@ -13,6 +13,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/removedtree"
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
 // fixturePlan は、fixtureTree の木から作った plan を返します。
@@ -124,6 +125,19 @@ func Test_checkLeftovers(t *testing.T) {
 			assert.Contains(t, err.Error(), "docs/a.md（scan・scan.properties）")
 		})
 
+		t.Run("照らすファイルが0件なら落とす", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			err := checkLeftovers(root, fixtureDomains, []string{"scan.properties", "tool/main.go"}, p)
+			require.ErrorIs(t, err, errNoLeftoverTargets)
+		})
+
+		t.Run("取り除いたものの名前が0件なら落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			require.ErrorIs(t, checkLeftovers(root, nil, list, p), errNoLeftoverTargets)
+		})
+
 		t.Run("どの残りにも当たらない許しは落とす", func(t *testing.T) {
 			t.Parallel()
 			root, list, p := fixturePlan(t)
@@ -202,6 +216,22 @@ func Test_checkDerivedPaths(t *testing.T) {
 			err := checkDerivedPaths(root, p)
 			require.ErrorIs(t, err, errDerivedPaths)
 			assert.Contains(t, err.Error(), "足りない: README.md / 余分: zz/**")
+		})
+
+		t.Run("宣言の paths が重なっていれば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func(ps []string) []string { return append(ps, ps[0]) })
+			writeChecks(t, root, d)
+			require.ErrorIs(t, checkDerivedPaths(root, p), errDerivedPaths)
+		})
+
+		t.Run("消すパスが無ければ errMissingPath にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			p.deletes = append(p.deletes, "gone")
+			require.ErrorIs(t, checkDerivedPaths(root, p), errMissingPath)
 		})
 
 		t.Run("同じ集合でも字の順でなければ落とす", func(t *testing.T) {
@@ -313,6 +343,38 @@ func Test_writeDerivedPaths(t *testing.T) {
 			assert.Equal(t, before, after)
 		})
 
+		t.Run("消すパスが無ければ宣言を書き換えずに errMissingPath にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			p.deletes = append(p.deletes, "gone")
+			require.ErrorIs(t, writeDerivedPaths(root, p), errMissingPath)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+
+		t.Run("宣言の置き場に書けなければ宣言を書き換えずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "root は書き込みの拒否を受けない")
+			root, _, p := fixturePlan(t)
+			d := withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func([]string) []string { return []string{} })
+			writeChecks(t, root, d)
+			dir := filepath.Dir(filepath.Join(root, checksdecl.File))
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			require.NoError(t, os.Chmod(dir, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+			err = writeDerivedPaths(root, p)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "書き換えに失敗しました")
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+
 		t.Run("宣言を読めなければ errRead にする", func(t *testing.T) {
 			t.Parallel()
 			root, _, p := fixturePlan(t)
@@ -374,6 +436,16 @@ func Test_replacePaths(t *testing.T) {
 			assert.Equal(t, want, string(got))
 		})
 
+		t.Run("paths より前の欄が同じ字面の値を持っても paths だけを替える", func(t *testing.T) {
+			t.Parallel()
+			raw := `{"checks": [{"name": "b", "bases": [], "paths": [], "scope": "tree"}]}`
+			got, err := replacePaths([]byte(raw), "b", []string{"p"})
+			require.NoError(t, err)
+			assert.Equal(t, `{"checks": [{"name": "b", "bases": [], "paths": [
+        "p"
+      ], "scope": "tree"}]}`, string(got))
+		})
+
 		t.Run("空の paths は [] にする", func(t *testing.T) {
 			t.Parallel()
 			got, err := replacePaths([]byte(decl), "a", nil)
@@ -403,6 +475,12 @@ func Test_replacePaths(t *testing.T) {
 		t.Run("checks が無ければ ErrDecl にする", func(t *testing.T) {
 			t.Parallel()
 			_, err := replacePaths([]byte(`{"other": []}`), "a", nil)
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+		})
+
+		t.Run("checks の項が object でなければ ErrDecl にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := replacePaths([]byte(`{"checks": [1]}`), "a", nil)
 			require.ErrorIs(t, err, checksdecl.ErrDecl)
 		})
 
@@ -471,6 +549,60 @@ func Test_formatPaths(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "[\n        \"a\",\n        \"b/**\"\n      ]", formatPaths([]string{"a", "b/**"}))
 			assert.Equal(t, "[]", formatPaths(nil))
+		})
+	})
+}
+
+func Test_pathsAt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キーの後の値の位置と字面を返し、同じ字面の前の値を取り違えない", func(t *testing.T) {
+			t.Parallel()
+			obj := json.RawMessage(`{"a": [], "paths": []}`)
+			off, v, err := pathsAt(obj)
+			require.NoError(t, err)
+			assert.Equal(t, "[]", string(v))
+			assert.Equal(t, len(`{"a": [], "paths": `), off)
+		})
+
+		t.Run("キーが無ければ値は nil", func(t *testing.T) {
+			t.Parallel()
+			_, v, err := pathsAt(json.RawMessage(`{"a": 1}`))
+			require.NoError(t, err)
+			assert.Nil(t, v)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct{ name, src string }{
+			{"object でなければ ErrDecl にする", `[1]`},
+			{"値が崩れていれば ErrDecl にする", `{"a": }`},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				_, _, err := pathsAt(json.RawMessage(c.src))
+				require.ErrorIs(t, err, checksdecl.ErrDecl)
+			})
+		}
+	})
+}
+
+func Test_staleAllows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("使われなかった許しのパスだけを返す", func(t *testing.T) {
+			t.Parallel()
+			allows := []leftover{{"a/**", "x"}, {"b.md", "y"}}
+			assert.Equal(t, []string{"b.md"}, staleAllows(allows, []bool{true, false}))
+			assert.Empty(t, staleAllows(allows, []bool{true, true}))
 		})
 	})
 }

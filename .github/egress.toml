@@ -563,9 +563,9 @@ classes = ["terraform"]
 [job."sample-remove-check.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
-# 取り除きを計算するだけで、検査の道具を取らない（go・node・pnpm は mise が取る）。
+# 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
 [job."removed-tree-verify.yaml:prepare-removal"]
-classes = []
+classes = ["mise"]
 
 [job."sample-remove-tree.yaml:removed-tf-validate-test"]
 classes = ["terraform"]

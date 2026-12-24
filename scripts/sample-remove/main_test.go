@@ -34,6 +34,8 @@ var fixtureDomains = []domain{
 	{name: "tool", paths: []string{"tool"}},
 }
 
+var errListFixture = xerrors.New("一覧を得られません")
+
 func writeTree(t *testing.T, root string, files map[string]string) {
 	t.Helper()
 	for p, c := range files {
@@ -182,6 +184,34 @@ func Test_run(t *testing.T) {
 			writeChecks(t, root, withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, without("README.md")))
 			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
 			require.ErrorIs(t, err, errDerivedPaths)
+		})
+
+		t.Run("paths-apply は宣言に検査が無ければ宣言を書き換えずに errMissingCheck を返す", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, treeFixture())
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			err = run([]string{"paths-apply"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errMissingCheck)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+
+		t.Run("check は2回目のファイルの一覧を取れなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			calls := 0
+			listOnce := func(string) ([]string, error) {
+				calls++
+				if calls > 1 {
+					return nil, errListFixture
+				}
+				return list, nil
+			}
+			require.ErrorIs(t, run([]string{"check"}, root, fixtureDomains, listOnce, &bytes.Buffer{}), errListFixture)
 		})
 
 		t.Run("paths-apply は manifest のパスが無ければ何も書かずに落ちる", func(t *testing.T) {

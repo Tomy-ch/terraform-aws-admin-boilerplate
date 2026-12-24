@@ -20,6 +20,8 @@ const (
 	applyRemovalAction = localActionPrefix + "apply-sample-removal"
 	// checkoutAction は、checkout の action の uses: の `@` より前。
 	checkoutAction = "actions/checkout"
+	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
+	uploadArtifactAction = "actions/upload-artifact"
 )
 
 // removedFindings は、取り除いた後の木で線の検証の検査を走らせる workflow（[removedtree.Workflow]）が、
@@ -87,8 +89,10 @@ func removedCallerFindings(file string, j wfJob) []lintreport.Finding {
 }
 
 // removedCalledFindings は、呼ばれる workflow が workflow_call の入力 [removedtree.Input]（boolean、既定 false）を持ち、
-// checkout するすべての job が、その直後の step で入力が真のときに取り除きの差分を当てることを確かめます。当てない job は、
-// 取り除く前の木を検査して緑を返す。
+// checkout するすべての job が、その直後の step で入力が真のときに取り除きの差分を当てることを確かめます。当てない job、
+// checkout する job が1つも無い workflow、入力を渡さずに reusable workflow を呼ぶ job は、取り除く前の木を検査して緑を
+// 返す。artifact を上げる step の名前は入力で分ける —— 同じ run で直接と取り除いた後の木の両方から呼ばれ、同じ名前の
+// artifact は後から上げた側が落ちる。
 func removedCalledFindings(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -98,21 +102,52 @@ func removedCalledFindings(d wfDoc) []lintreport.Finding {
 	if f := inputFinding(d); f != "" {
 		add(1, "%s", f)
 	}
+	checkouts := 0
 	for _, j := range d.jobs {
-		_, steps := j.get("steps")
-		if steps == nil || steps.Kind != yaml.SequenceNode {
-			continue
-		}
-		for i, st := range steps.Content {
-			if !strings.HasPrefix(stepUses(st), checkoutAction+"@") {
-				continue
-			}
-			if i+1 >= len(steps.Content) || !applyStep(steps.Content[i+1]) {
-				add(st.Line, "の job `%s` の checkout の直後に、`if: inputs.%s` で `%s` を使う step がありません", j.id, removedtree.Input, applyRemovalAction)
-			}
-		}
+		checkouts += calledJobFindings(j, add)
+	}
+	if checkouts == 0 {
+		add(1, "に checkout する job が1つもありません。取り除いた後の木を読まないまま緑を返します")
 	}
 	return findings
+}
+
+// calledJobFindings は、呼ばれる workflow の job 1つを検査し、checkout の数を返します。
+func calledJobFindings(j wfJob, add func(line int, format string, args ...any)) int {
+	if k, _ := j.get("uses"); k != nil {
+		add(k.Line, "の job `%s` が reusable workflow を呼びます。入力が伝わらず、取り除く前の木で走ります", j.id)
+		return 0
+	}
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		add(j.line, "の job `%s` の steps を step の並びとして読めません", j.id)
+		return 0
+	}
+	checkouts := 0
+	for i, st := range steps.Content {
+		uses := stepUses(st)
+		if strings.HasPrefix(uses, uploadArtifactAction+"@") && !splitByInput(st) {
+			add(st.Line, "の job `%s` の artifact の名前が入力 `%s` で分かれていません。同じ run の2つの呼び出しで名前が重なります", j.id, removedtree.Input)
+		}
+		if !strings.HasPrefix(uses, checkoutAction+"@") {
+			continue
+		}
+		checkouts++
+		if i+1 >= len(steps.Content) || !applyStep(steps.Content[i+1]) {
+			add(st.Line, "の job `%s` の checkout の直後に、`if: inputs.%s` で `%s` を使う step がありません", j.id, removedtree.Input, applyRemovalAction)
+		}
+	}
+	return checkouts
+}
+
+// splitByInput は、artifact を上げる step の with.name が入力 [removedtree.Input] を読むかを返します。
+func splitByInput(st *yaml.Node) bool {
+	_, with := lookup(st, "with")
+	if with == nil || with.Kind != yaml.MappingNode {
+		return false
+	}
+	_, name := lookup(with, "name")
+	return name != nil && name.Kind == yaml.ScalarNode && strings.Contains(name.Value, "inputs."+removedtree.Input)
 }
 
 // inputFinding は、workflow_call の入力 [removedtree.Input] が boolean で既定が false でなければ、その理由を返します。
