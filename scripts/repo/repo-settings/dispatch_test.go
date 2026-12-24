@@ -139,6 +139,28 @@ func Test_runSync(t *testing.T) {
 		assert.Equal(t, "PUT /repos/o/r/rulesets/7", writes[0].method+" "+writes[0].target)
 		assert.Equal(t, "🔧 PUT /repos/o/r/rulesets/7\n✅ repo-settings: o/r へ 1 件の要求を送りました。make repo-settings-drift で結果を確かめてください\n", out.String())
 	})
+
+	for only, want := range map[string]string{
+		onlyRuleset:      "PUT /repos/o/r/rulesets/7",
+		onlyEnvironments: "PUT /repos/o/r/environments/copilot",
+	} {
+		t.Run("ruleset と environment の両方に差分があっても、-only "+only+" の側だけを書く", func(t *testing.T) {
+			t.Parallel()
+			routes := liveRoutes(t)
+			routes["GET /repos/o/r/rulesets/7"] = ok(`{"name": "common", "rules": []}`)
+			routes["PUT /repos/o/r/rulesets/7"] = ok(`{}`)
+			routes[envListPath(1)] = ok(`{"total_count": 10, "environments": [
+			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			` + applyEnvsJSON + `
+			{"name": "copilot", "protection_rules": [], "can_admins_bypass": true, "deployment_branch_policy": null}]}`)
+			routes["PUT /repos/o/r/environments/copilot"] = ok(`{}`)
+			f, c := newFakeGitHub(t, routes)
+			require.NoError(t, runSync(context.Background(), writeRepo(t, syncedCommon), c, runFlags{repo: repo, only: only}, &bytes.Buffer{}))
+			writes := f.writes()
+			require.Len(t, writes, 1)
+			assert.Equal(t, want, writes[0].method+" "+writes[0].target)
+		})
+	}
 }
 
 func Test_runPromotionCheck(t *testing.T) {
