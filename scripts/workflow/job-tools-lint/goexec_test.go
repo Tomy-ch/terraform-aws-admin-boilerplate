@@ -560,17 +560,28 @@ func Test_evaluator_evalAlloc(t *testing.T) {
 
 func Test_evaluator_evalArgvIndex(t *testing.T) {
 	t.Parallel()
-	e, p := argvEvaluator([]string{"tool", ""}, true)
-	got := e.evalArgvIndex(&ssa.IndexAddr{X: p, Index: intConst(0)})
-	assert.Equal(t, constVal(constant.MakeString("tool")).key(), got.key())
-	for name, x := range map[string]*ssa.IndexAddr{
-		"字面で決まらない要素": {X: p, Index: intConst(1)},
-		"範囲の外の位置":    {X: p, Index: intConst(2)},
-		"負の位置":       {X: p, Index: intConst(-1)},
-		"決まらない位置":    {X: p, Index: &ssa.Parameter{}},
-		"列でない値":      {X: strConst("x"), Index: intConst(0)},
+
+	t.Run("字面で決まる要素はその値を返す", func(t *testing.T) {
+		t.Parallel()
+		e, p := argvEvaluator([]string{"tool", ""}, true)
+		got := e.evalArgvIndex(&ssa.IndexAddr{X: p, Index: intConst(0)})
+		assert.Equal(t, constVal(constant.MakeString("tool")).key(), got.key())
+	})
+
+	for name, index := range map[string]func(p *ssa.Parameter) *ssa.IndexAddr{
+		"字面で決まらない要素は解けない": func(p *ssa.Parameter) *ssa.IndexAddr { return &ssa.IndexAddr{X: p, Index: intConst(1)} },
+		"範囲の外の位置は解けない":    func(p *ssa.Parameter) *ssa.IndexAddr { return &ssa.IndexAddr{X: p, Index: intConst(2)} },
+		"負の位置は解けない":       func(p *ssa.Parameter) *ssa.IndexAddr { return &ssa.IndexAddr{X: p, Index: intConst(-1)} },
+		"決まらない位置は解けない":    func(p *ssa.Parameter) *ssa.IndexAddr { return &ssa.IndexAddr{X: p, Index: &ssa.Parameter{}} },
+		"列でない値は解けない": func(*ssa.Parameter) *ssa.IndexAddr {
+			return &ssa.IndexAddr{X: strConst("x"), Index: intConst(0)}
+		},
 	} {
-		assert.True(t, e.evalArgvIndex(x).unknown, name)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, p := argvEvaluator([]string{"tool", ""}, true)
+			assert.True(t, e.evalArgvIndex(index(p)).unknown)
+		})
 	}
 }
 
