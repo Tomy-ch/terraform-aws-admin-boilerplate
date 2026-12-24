@@ -2969,6 +2969,14 @@ func Test_docScopedReferences(t *testing.T) {
 		_, _, err := docScopedReferences(body("名前.v2/ADR-0001"), numbers)
 		require.ErrorIs(t, err, errNoScopedRef)
 	})
+
+	t.Run("抽出が失敗すれば、それより前の行の違反と件数を捨てる", func(t *testing.T) {
+		t.Parallel()
+		findings, refs, err := docScopedReferences(body("nowhere/ADR-0001\n名前.v2/ADR-0001"), numbers)
+		require.ErrorIs(t, err, errNoScopedRef)
+		assert.Nil(t, findings)
+		assert.Zero(t, refs)
+	})
 }
 
 func Test_parseIndex(t *testing.T) {
@@ -3148,6 +3156,21 @@ func Test_referencesInFile(t *testing.T) {
 		assert.Equal(t, []lintreport.Finding{
 			{File: "README.md", Line: 2, Message: "リンクの文言 [0002] が指し先 0001-a.md と食い違っています"},
 		}, findings)
+		assert.Equal(t, map[string]int{"docs/adr": 2}, refs)
+		assert.Equal(t, map[string]int{"docs/adr": 2}, mentions)
+	})
+
+	t.Run("同じ件数のマップへ、ファイルをまたいで足し込む", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "a.md"), []byte("[0001](docs/adr/0001-a.md)\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "b.md"), []byte("[0001](docs/adr/0001-a.md)\n"), 0o600))
+		refs, mentions := map[string]int{}, map[string]int{}
+		for _, file := range []string{"a.md", "b.md"} {
+			findings, err := referencesInFile(repo, file, indexes, dirs, refs, mentions)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+		}
 		assert.Equal(t, map[string]int{"docs/adr": 2}, refs)
 		assert.Equal(t, map[string]int{"docs/adr": 2}, mentions)
 	})
