@@ -134,6 +134,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

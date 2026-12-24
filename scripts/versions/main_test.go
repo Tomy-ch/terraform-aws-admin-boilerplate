@@ -92,7 +92,6 @@ minimumReleaseAgeExclude:
 strictDepBuilds: true
 `
 
-// soundGraphifyIn は、extras 付きの要求の行とコメントを持つ要求。
 const soundGraphifyIn = `# 版の正本は mise.toml
 graphifyy[terraform]==0.9.1
 `
@@ -145,7 +144,6 @@ func newRepo(t *testing.T, mise, dockerfile, gomod string, hostTools ...string) 
 	return root
 }
 
-// soundLayerDecl は、soundMise の terraform の版を pin に持つ層の検査の宣言。
 const soundLayerDecl = "{\n  \"terraform_pin\": \"1.16.2\",\n  \"layer_decl\": {}\n}\n"
 
 // miseWithout は soundMise から [tools] の宣言を1つだけ落とした内容を返します。
@@ -214,7 +212,6 @@ func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// lockRunRepo は lock-check が読む5つのファイルを持つ一時リポジトリ。
 		lockRunRepo := func(t *testing.T, lock, action string) string {
 			t.Helper()
 			root := lockRepo(t, lockMise, lock)
@@ -254,13 +251,23 @@ func Test_run(t *testing.T) {
 			assert.NotContains(t, out.String(), "✅")
 		})
 
-		t.Run("lock は道具を名指して mise lock を起動する", func(t *testing.T) {
+		t.Run("lock は mise の版を照らしてから、道具を名指して mise lock を起動する", func(t *testing.T) {
 			t.Parallel()
-			f := tooltest.New(t, tooltest.WithPrelude(`cp "$ctl/lock.src" ./mise.lock`))
+			f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
+			f.Set(stepMiseVersion, "out", lockMiseVersionOut)
 			f.Set("lock", "src", lockSound)
 
 			require.NoError(t, run([]string{"lock"}, lockRepo(t, lockMise, ""), &bytes.Buffer{}, f.Tool(), lockTables, passSignature))
-			assert.Equal(t, []string{"mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
+			assert.Equal(t, []string{"mise-version", "mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
+		})
+
+		t.Run("lock は mise の版が宣言と違えば errMiseVersion で、mise lock を起動しない", func(t *testing.T) {
+			t.Parallel()
+			f := tooltest.New(t)
+			f.Set(stepMiseVersion, "out", "2026.12.14 macos-arm64\n")
+
+			require.ErrorIs(t, run([]string{"lock"}, lockRepo(t, lockMise, ""), &bytes.Buffer{}, f.Tool(), lockTables, passSignature), errMiseVersion)
+			assert.Equal(t, []string{"mise-version"}, f.Args())
 		})
 
 		t.Run("check は書き換えず errDrift を返す", func(t *testing.T) {
@@ -543,7 +550,8 @@ func Test_run(t *testing.T) {
 		t.Run("lock は署名の照合を候補に掛ける", func(t *testing.T) {
 			t.Parallel()
 			errVerify := xerrors.New("照合が落ちた")
-			f := tooltest.New(t, tooltest.WithPrelude(`cp "$ctl/lock.src" ./mise.lock`))
+			f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
+			f.Set(stepMiseVersion, "out", lockMiseVersionOut)
 			f.Set("lock", "src", lockSound)
 			sig := signatureDeps{verify: func(string, io.Writer) error { return errVerify }, git: tooltest.Missing}
 
@@ -811,7 +819,6 @@ func Test_parseMise(t *testing.T) {
 			assert.Contains(t, err.Error(), graphifyTool)
 		})
 
-		// 行は読めたが、要求するキーがそもそも [tools] に無い場合。
 		for name, src := range map[string]string{
 			"tools が無い": "[env]\ngo = \"1.27.1\"\n",
 			"空":         "",

@@ -18,6 +18,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/cooldown"
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -167,6 +168,9 @@ func Test_run(t *testing.T) {
 		{"drift に -only を渡せば usage で失敗する", []string{"drift", "-repo=o/r", "-only", "ruleset"}},
 		{"source に -base が無ければ usage で失敗する", []string{"source", "-default", "release/v1"}},
 		{"source に -env を渡せば usage で失敗する", []string{"source", "-base", "main", "-env", "x"}},
+		{"merge-source に -base を渡せば usage で失敗する", []string{"merge-source", "-repo=o/r", "-pr", "1", "-head", "x", "-base", "main"}},
+		{"merged-reporters に -env を渡せば usage で失敗する", []string{"merged-reporters", "-repo=o/r", "-pr", "1", "-head", "x", "-env", "x"}},
+		{"source に -pr を渡せば usage で失敗する", []string{"source", "-base", "main", "-pr", "1"}},
 		{"deploy-branch に -env が無ければ usage で失敗する", []string{"deploy-branch"}},
 		{"deploy-branch に -base を渡せば usage で失敗する", []string{"deploy-branch", "-env", "x", "-base", "main"}},
 		{"create-labels に -env を渡せば usage で失敗する", []string{"create-labels", "-repo=o/r", "-env", "x"}},
@@ -177,7 +181,18 @@ func Test_run(t *testing.T) {
 		{"delete-ruleset に -name が無ければ usage で失敗する", []string{"delete-ruleset", "-repo=o/r"}},
 		{"delete-ruleset に -env を渡せば usage で失敗する", []string{"delete-ruleset", "-repo=o/r", "-name", "old", "-env", "x"}},
 		{"ほかのサブコマンドに -name を渡せば usage で失敗する", []string{"drift", "-repo=o/r", "-name", "old"}},
+		{"contract に -repo を渡せば usage で失敗する", []string{"contract", "-repo=o/r"}},
+		{"contract に余分な引数を渡せば usage で失敗する", []string{"contract", "extra"}},
+		{"contract に -- を渡せば usage で失敗する", []string{"contract", "--"}},
 	}
+
+	t.Run("contract は作業ディレクトリも token も使わずに、線の検証の契約の行だけを出す", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		wd := func() (string, error) { return "", errors.New("作業ディレクトリを読んではいけない") }
+		require.NoError(t, run([]string{"contract"}, wd, githubClient{}, &out))
+		assert.Equal(t, "repo-settings: contract event line-verify.yaml push\nrepo-settings: contract job line-verify.yaml line-gate\n", out.String())
+	})
 
 	t.Run("create-deploy-branch は -env が無ければ errDeployEnvArg", func(t *testing.T) {
 		t.Parallel()
@@ -283,15 +298,59 @@ func Test_run(t *testing.T) {
 		gitT(t, root, "commit", "-q", "-m", "evil")
 		evil := gitT(t, root, "rev-parse", "HEAD")
 
+		f, c := newFakeGitHub(t, lineRoutes(t, "release/v1", head, lineRun{}))
 		var out bytes.Buffer
-		require.NoError(t, run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), githubClient{}, &out))
+		require.NoError(t, run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), c, &out))
 		assert.Contains(t, out.String(), "release/v1 から到達でき")
-		err := run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", evil, "-default", "release/v1"}, fixedWD(root), githubClient{}, &bytes.Buffer{})
+		assert.Positive(t, requestCount(f), "線の検証の run を GitHub に問う")
+		err := run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", evil, "-default", "release/v1"}, fixedWD(root), c, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSource)
+		err = run([]string{"source", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), c, &bytes.Buffer{})
+		require.ErrorIs(t, err, errNoRepo, "-repo が無ければ線の検証を読めない")
+
+		noToken := c
+		noToken.token = ""
+		err = run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), noToken, &bytes.Buffer{})
+		require.ErrorIs(t, err, errNoToken, "token が無ければ線の検証を読めない")
+
+		for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			denied := lineRoutes(t, "release/v1", head, lineRun{})
+			denied[lineRunsTarget("release/v1", head)] = fakeResponse{status: status, body: `{"message": "Bad credentials"}`}
+			_, dc := newFakeGitHub(t, denied)
+			err = run([]string{"source", "-repo=o/r", "-base", "main", "-base-sha", base, "-head-sha", head, "-default", "release/v1"}, fixedWD(root), dc, &bytes.Buffer{})
+			require.ErrorIs(t, err, ghactions.ErrAPI, "認証を拒まれた応答を成功とも不成功とも読まない（HTTP %d）", status)
+			require.NotErrorIs(t, err, errLineVerify)
+		}
+	})
+	t.Run("merge-source と merged-reporters は -repo が無ければ errNoRepo", func(t *testing.T) {
+		t.Parallel()
+		for _, sub := range []string{"merge-source", "merged-reporters"} {
+			require.ErrorIs(t, run([]string{sub, "-pr", "1", "-head", strings.Repeat("a", 40)}, fixedWD(t.TempDir()), githubClient{token: "t"}, &bytes.Buffer{}), errNoRepo)
+		}
+	})
+	t.Run("merge-source は -pr と -head の昇格の出所の検査を取り直し、merge の形を出す", func(t *testing.T) {
+		t.Parallel()
+		r := newSourceRepo(t)
+		_, c := newFakeGitHub(t, mergeSourceRoutes(t, r.head, r.base))
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"merge-source", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &out))
+		assert.Contains(t, out.String(), "--match-head-commit "+r.head)
+		require.ErrorIs(t, run([]string{"merged-reporters", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &bytes.Buffer{}), errPromotionPR,
+			"open な Pull Request を merged-reporters は受け付けない")
+	})
+	t.Run("merged-reporters は -pr と -head の merge の後の報告元を照らす", func(t *testing.T) {
+		t.Parallel()
+		r := newReporterRepo(t, nil)
+		_, c := newFakeGitHub(t, reporterRoutes(t, r, expectedRuns, expectedSuites))
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"merged-reporters", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &out))
+		assert.Contains(t, out.String(), "required の名前の check 3 件")
+		require.ErrorIs(t, run([]string{"merge-source", "-repo=o/r", "-pr", "7", "-head", r.head}, fixedWD(r.dir), c, &bytes.Buffer{}), errPromotionPR,
+			"merge 済みの Pull Request を merge-source は受け付けない")
 	})
 	t.Run("usage はすべてのサブコマンドを名指す", func(t *testing.T) {
 		t.Parallel()
-		for _, sub := range []string{"apply", "check", "drift", "sync", "source", "deploy-branch", "delete-labels", "create-labels", "enable-workflows", "create-deploy-branch", "deploy-branch-exists", "delete-ruleset"} {
+		for _, sub := range []string{"apply", "check", "drift", "sync", "source", "merge-source", "merged-reporters", "deploy-branch", "delete-labels", "create-labels", "enable-workflows", "create-deploy-branch", "deploy-branch-exists", "delete-ruleset"} {
 			assert.Contains(t, errUsage.Error(), sub)
 		}
 	})
@@ -458,8 +517,11 @@ func Test_readDeclarations(t *testing.T) {
 			writeFile(t, root, "env/y/identity/main.tf", strings.Replace(identityRootFixture, `"x"`, `"y"`, 1))
 		}, errEnvironmentMismatch},
 		{"deployment-identity の env にデプロイブランチが無ければ失敗する", func(root string) {
-			writeFile(t, root, branchesFile, `{"deploy": [{"branch": "main", "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`)
+			writeFile(t, root, branchesFile, strings.Replace(branchesFixture, `"env": "x"`, `"env": "y"`, 1))
 		}, errDeployMismatch},
+		{"env を持たないデプロイブランチがあれば宣言の検査で失敗する", func(root string) {
+			writeFile(t, root, branchesFile, strings.Replace(branchesFixture, `"release_base": true}`, `"release_base": true}, {"branch": "tools"}`, 1))
+		}, errDeclaration},
 		{"deployment-identity を呼ぶ root が無ければ失敗する", func(root string) {
 			testenv.RemoveUnder(t, root, "env")
 		}, os.ErrNotExist},
@@ -1441,3 +1503,33 @@ func Test_observe(t *testing.T) {
 		require.ErrorIs(t, err, errHTTP)
 	})
 }
+
+func Test_writeContract(t *testing.T) {
+	t.Parallel()
+
+	t.Run("引数が無ければ契約の行をすべて書く", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.NoError(t, writeContract(nil, &out))
+		assert.Equal(t, "repo-settings: contract event line-verify.yaml push\nrepo-settings: contract job line-verify.yaml line-gate\n", out.String())
+	})
+
+	t.Run("引数を渡せば何も書かずに usage で失敗する", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.ErrorIs(t, writeContract([]string{"--"}, &out), errUsage)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("出力先へ書けなければ成功を返さない", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, writeContract(nil, failWriter{}), errWriteFailed)
+	})
+}
+
+var errWriteFailed = errors.New("書き込めない")
+
+// failWriter は、書き込みをいつも失敗させる出力先。
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errWriteFailed }

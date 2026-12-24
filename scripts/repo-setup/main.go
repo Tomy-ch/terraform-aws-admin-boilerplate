@@ -2,13 +2,12 @@
 // git / gh 操作を担うツール。
 //
 //	preflight           初期化してよい状態かを確かめる（v0.0.0 タグか、宛先を上書きする環境変数があれば中止）
-//	bootstrap           gh の宛先を origin に固定し、タグを作り直し、env を持たないデプロイブランチと最初のリリース線を
-//	                    用意してデフォルトブランチを移す
+//	bootstrap           gh の宛先を origin に固定し、タグを作り直し、最初のリリース線を用意してデフォルトブランチを移す
 //
-// 作るブランチ（branches.json の deploy のうち env を持たないもの）と初期のデフォルトブランチ（最初のリリース線）、
-// 初期化前に居たら消す線は、分岐のパターンの宣言（`.github/settings/branches.json`、ADR-0603 決定1）を直下から読む。
-// env を持つデプロイブランチは、そこへの merge が apply を起動するので作らない（make create-deploy-branch が作る）。
-// release_base も env を持ちうるので、初期のデフォルトブランチにはしない。
+// 初期のデフォルトブランチ（最初のリリース線）と、初期化前に居たら消す線は、分岐のパターンの宣言
+// （`.github/settings/branches.json`、ADR-0603 決定1）を直下から読む。デプロイブランチは作らない —— どれも env を持ち
+// （ADR-0603 決定36。持たないものがある宣言は、書き込みの前に落とす）、そこへの merge が apply を起動するので、
+// make create-deploy-branch が作る。
 //
 //	prune-release-notes v0.0.0.md 以外のリリースノートを削除する
 //
@@ -58,9 +57,7 @@ var (
 )
 
 type setup struct {
-	// branches は、初期化で作るブランチ（env を持たないデプロイブランチ。宣言の順）。
-	branches []string
-	// base は、初期化後のデフォルトブランチ（最初のリリース線）。branches の末尾にも在り、初期化で作る。
+	// base は、初期化後のデフォルトブランチ（最初のリリース線）。初期化で作る。
 	base string
 	decl branchdecl.Branches
 }
@@ -71,15 +68,7 @@ func setupFromDecl(decl branchdecl.Branches) (setup, error) {
 		return setup{}, errNoReleaseLine
 	}
 
-	branches := make([]string, 0, len(decl.Deploy)+1)
-
-	for _, d := range decl.Deploy {
-		if d.Env == "" {
-			branches = append(branches, d.Branch)
-		}
-	}
-
-	return setup{branches: append(branches, line), base: line, decl: decl}, nil
+	return setup{base: line, decl: decl}, nil
 }
 
 // step は、実行する 1 コマンド。allowFail はリモートに対象が無い場合など、
@@ -121,6 +110,10 @@ func start(r runner, args []string, getwd, toplevel func() (string, error)) erro
 
 	decl, err := branchdecl.Read(filepath.Join(root, branchdecl.File))
 	if err != nil {
+		return err
+	}
+
+	if err := decl.RequireEnv(); err != nil {
 		return err
 	}
 
@@ -281,7 +274,7 @@ func runBootstrap(r runner, s setup) error {
 		return err
 	}
 
-	if err := createBranches(r, s.branches); err != nil {
+	if err := createBranches(r, []string{s.base}); err != nil {
 		return err
 	}
 
