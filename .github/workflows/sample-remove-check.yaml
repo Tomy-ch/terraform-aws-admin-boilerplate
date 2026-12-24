@@ -304,7 +304,7 @@ jobs:
         run: |
           make setup-remove-all RUNNER_MODE=host
           git add -A
-          for p in usecases/security-tooling/securityhub-standards.tf .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do test ! -e "$p" || { echo "$p survived"; exit 1; }; done
+          for p in usecases/security-tooling/securityhub-standards.tf .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
           tree=$(git write-tree)
           echo "tree=$tree" >> "$GITHUB_OUTPUT"
           git reset --quiet --hard HEAD
@@ -315,7 +315,7 @@ jobs:
           make setup-remove-samples RUNNER_MODE=host
           git add -A
           for p in .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml scripts/sample-remove; do test -e "$p" || { echo "$p is missing"; exit 1; }; done
-          for p in usecases/security-tooling/securityhub-standards.tf; do test ! -e "$p" || { echo "$p survived"; exit 1; }; done
+          for p in usecases/security-tooling/securityhub-standards.tf; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
 
       - name: A second removal of the samples changes nothing
         shell: bash
@@ -347,7 +347,7 @@ jobs:
           make setup-remove-licensed RUNNER_MODE=host
           git add -A
           for p in usecases/security-tooling/securityhub-standards.tf scripts/sample-remove; do test -e "$p" || { echo "$p is missing"; exit 1; }; done
-          for p in .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml; do test ! -e "$p" || { echo "$p survived"; exit 1; }; done
+          for p in .github/workflows/sonarcloud.yaml .github/workflows/codeql.yaml; do if [ -e "$p" ] || [ -L "$p" ]; then echo "$p survived"; exit 1; fi; done
 
       - name: A second removal of the licensed tools changes nothing
         shell: bash
