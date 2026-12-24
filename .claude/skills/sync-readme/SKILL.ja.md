@@ -1,8 +1,4 @@
----
-name: sync-readme
-description: >-
-  Update one README so its file / directory listing matches what is actually on disk beneath it — missing entries, renamed paths, removed files, outdated one-line descriptions — while respecting nested README boundaries (a subdirectory with its own README gets a one-line digest and a link, never an inlined expansion) and never touching a terraform-docs generated region. Use it when files were added, renamed or removed under a documented directory and its README no longer describes what is there. Operates on exactly one README per invocation. Do NOT use it to write a README's substantive content — 責務境界 / supported / unsupported / 公開契約 belong to `usecases/<use-case>/README.md` itself (ADR-0102 決定2, ADR-0701 決定2) — to judge prose quality, or to reconcile a README's claims with code behavior (`/impl-review` の declaration-drift レンズ).
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Sync README
 
@@ -16,7 +12,7 @@ supported / unsupported、公開契約は `usecases/<use-case>/README.md` その
 [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定2）。
 一覧が古いことと、保証が間違っていることは別の欠陥であり、後者をこのスキルが書き足さない。
 
-## When to Use
+## 使う場面
 
 - README がその配下とずれた（ファイルの追加・削除・改名、説明が古い）。
 - 入れ子の README に触れずに、1つのディレクトリの README を更新したい。
@@ -25,7 +21,7 @@ supported / unsupported、公開契約は `usecases/<use-case>/README.md` その
 **ツリー全体の README を再帰的に書き直すために使わない。** 1回の起動が扱うのは1つの README の
 スコープだけである。ツリーを洗うなら、ディレクトリごとに起動する。
 
-Do NOT use this skill for:
+使わない場面:
 
 - README の**内容**を書くこと（上記のとおり、所有は当の README とその ADR にある）。
 - 宣言と実体のずれ —— README が述べる保証が、コードの振る舞いと食い違っていること。
@@ -33,7 +29,7 @@ Do NOT use this skill for:
 - **terraform-docs の生成区間**（`AGENTS.md` トリップワイヤ4、ADR-0701 決定4）。生成区間を
   編集することは、判断を待たずに作業を止める条件である。
 
-## First Step: Confirm Input
+## 最初の段: 入力を確かめる
 
 **起動直後に `AskUserQuestion` を呼ぶ。**
 
@@ -43,11 +39,11 @@ Do NOT use this skill for:
 
 **これらが確定するまで、ファイルツリーを読まず、何も書かない。**
 
-**訳文ペアはこのリポジトリに無い**（ADR-0701 決定7）。正本は1ファイルなので、同期する相手も無い。
+**README は英語の正本で、同じ場所に日本語の訳 `README.ja.md` が在る**（ADR-0701 決定6-7）。先に正本を直し、同じ変更で訳を合わせる。
 
-## How the Sync Works
+## 同期の仕組み
 
-### Scope
+### スコープ
 
 - README の居るディレクトリが**スコープの根**である。
 - 根の直下のエントリを列挙する。
@@ -57,7 +53,7 @@ Do NOT use this skill for:
   - **README を持つディレクトリ**: 1行の要約とその README への相対リンクだけを入れる。
     **中へ再帰しない。**
 
-### Detecting drift
+### ずれの検出
 
 README が書いているエントリと、実際のエントリを突き合わせる。
 
@@ -66,7 +62,7 @@ README が書いているエントリと、実際のエントリを突き合わ�
 - **改名らしい**（説明が同じでパスが似ている）→ パスを直す。
 - **説明が古い**（役割が変わった）→ 中身から新しい役割を読み、直す。
 
-### Things NOT to touch
+### 触れないもの
 
 - **terraform-docs の生成区間。** 生成器が定めたマーカの内側は、人が書く区間ではない。
   `variable` / `output` の一覧はそこが持つので、README の散文へ写さない（ADR-0701 決定2）。
@@ -76,10 +72,10 @@ README が書いているエントリと、実際のエントリを突き合わ�
   `make egress-apply` / `make versions-apply` が書くインラインブロック。
 - 自分の README を持つ子ディレクトリの中身。
 
-## Repo Conventions
+## リポジトリの慣習
 
-- 散文は日本語である（ADR-0701 決定9）。英語のまま置くのは決定8 が挙げるもの —— HCL の識別子、
-  ファイル名・ディレクトリ名、技術用語。
+- README の正本は英語で、`README.ja.md` はその日本語の訳である（ADR-0701 決定6-7）。HCL の識別子、
+  ファイル名・ディレクトリ名、技術用語は、どちらでも綴りを変えない。
 - 既存の節の順序と体裁（表・箇条書き・散文）を保つ。ユーザーが明示的に再構成を求めた場合を除く。
 - **まだ正しい散文をそのまま残す。** 文体を理由に書き直さない。差分を最小にする。
 - **変更履歴と経緯を書かない**（ADR-0701 決定3）。「以前は」「〜に変更した」は git が持つ。
@@ -90,9 +86,9 @@ README が書いているエントリと、実際のエントリを突き合わ�
 実行中も保護され続けるもの: `AGENTS.md` / `CLAUDE.md`、Accepted ADR の本文、`LICENSE`、生成区間。
 スコープの根の下の他のファイルは**読むが書かない**。
 
-## Execution Steps
+## 実行の手順
 
-### 1. Read the target README
+### 1. 対象の README を読む
 
 全文読み、次を把握する。
 
@@ -101,7 +97,7 @@ README が書いているエントリと、実際のエントリを突き合わ�
 - 独自の慣習（「ディレクトリ構成」の表、下位の一覧）。
 - **生成区間のマーカの位置** —— どこから先が人の書く区間でないか。
 
-### 2. Enumerate the actual file tree
+### 2. 実際のファイルツリーを列挙する
 
 スコープの根の直下を列挙する。それぞれについて:
 
@@ -110,7 +106,7 @@ README が書いているエントリと、実際のエントリを突き合わ�
 - 自分の README を持つディレクトリは、その README の最初の段落だけを読んで要約を取る。
 - README を持たないディレクトリは、目立つ子を挙げてよい（深く再帰しない）。
 
-### 3. Compute the diff
+### 3. 差分を計算する
 
 3つの一覧を作る。
 
@@ -120,7 +116,7 @@ README が書いているエントリと、実際のエントリを突き合わ�
 
 **消すものが他所から参照されていたら、消す前にユーザーへ差し出す。**
 
-### 4. Apply the update
+### 4. 更新を当てる
 
 README を実態に合わせて書き直す。
 
@@ -132,14 +128,14 @@ README を実態に合わせて書き直す。
 - 無関係な節（前書き、バッジ、ライセンス）は**逐語で保つ**。
 - **生成区間へは触れない。**
 
-### 5. Verify
+### 5. 確かめる
 
 - 更新後の README のエントリが、すべて実在するファイル・ディレクトリを指すことを確かめる。
 - 無視対象を除く実在のエントリが、1つも漏れていないことを確かめる。
 - 入れ子の README を展開していないことを確かめる。
 - 生成区間が変わっていないことを確かめる（`git diff` で見る）。
 
-### 6. Verify with Markdown Lint
+### 6. Markdown Lint で確かめる
 
 ```sh
 make ai-md-fix
@@ -153,11 +149,11 @@ make ai-md-lint
 `make md-fix` はリポジトリ全体に効くので、対象と無関係な Markdown を書き換えることがある。
 完了を報告するとき、そのファイルを列挙する。
 
-### 7. Report
+### 7. 報告する
 
 足した / 消した / 直したエントリと、書いたファイルを報告する。
 
-## Checklist
+## 確認の一覧
 
 - [ ] 対象の README のパスを `AskUserQuestion` で確認した。
 - [ ] スコープの根と深さの上限を確認した。
@@ -169,7 +165,7 @@ make ai-md-lint
 - [ ] `make ai-md-lint` が綺麗に終わった。
 - [ ] 対象の README 以外のファイルを書き換えていない。
 
-## Notes
+## 補足
 
 - 入れ子の README を再帰的に書き直さない。1回の起動は1つの README のスコープを扱う。
 - 書かれているエントリを無条件に消さない。
