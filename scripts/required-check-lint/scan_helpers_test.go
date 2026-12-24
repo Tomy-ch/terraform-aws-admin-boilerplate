@@ -193,6 +193,74 @@ func Test_readUploadActions(t *testing.T) {
 	}
 }
 
+func Test_scheduledOnly(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		on   string
+		want bool
+	}{
+		"schedule だけ":                         {on: "  schedule:\n    - cron: '0 0 * * 1'\n", want: true},
+		"schedule と workflow_dispatch":        {on: "  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\n", want: true},
+		"配列の記法の schedule と workflow_dispatch": {on: "[schedule, workflow_dispatch]\n", want: true},
+		"workflow_dispatch だけ":                {on: "  workflow_dispatch:\n", want: false},
+		"schedule と workflow_call":            {on: "  schedule:\n    - cron: '0 0 * * 1'\n  workflow_call:\n", want: false},
+		"schedule と pull_request":             {on: "  schedule:\n    - cron: '0 0 * * 1'\n  pull_request:\n", want: false},
+		"schedule と push":                     {on: "  schedule:\n    - cron: '0 0 * * 1'\n  push:\n", want: false},
+		"schedule とほかのイベント":                   {on: "  schedule:\n    - cron: '0 0 * * 1'\n  merge_group:\n", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := "on:\n" + c.on + "jobs:\n  x:\n    runs-on: x\n"
+			if strings.HasPrefix(c.on, "[") {
+				src = "on: " + c.on + "jobs:\n  x:\n    runs-on: x\n"
+			}
+			assert.Equal(t, c.want, scheduledOnly(parsed(t, "wf/x.yaml", src)))
+		})
+	}
+
+	t.Run("最上位の on: が重なり、後の on: にほかのイベントがある workflow は対象から外さない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/x.yaml", "on:\n  schedule:\n    - cron: '0 0 * * 1'\non:\n  pull_request:\njobs:\n  x:\n    runs-on: x\n")
+		require.Len(t, d.events, 1, "前提: 最初の on: だけが読まれる")
+		assert.False(t, scheduledOnly(d))
+	})
+
+	t.Run("起動が1つも無い workflow は対象から外さない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, scheduledOnly(wfDoc{}))
+	})
+}
+
+func Test_onKeys(t *testing.T) {
+	t.Parallel()
+
+	mapping := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+
+	t.Run("同じキーが重なれば、その数を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, onKeys(mapping(t, "on: a\njobs: b\non: c\n")))
+	})
+	t.Run("1つだけなら 1 を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 1, onKeys(mapping(t, "on: a\njobs: b\n")))
+	})
+	t.Run("入れ子のキーは数えない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 0, onKeys(mapping(t, "jobs:\n  on: a\n")))
+	})
+	t.Run("mapping でなければ 0 を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 0, onKeys(mapping(t, "- on\n")))
+		assert.Equal(t, 0, onKeys(nil))
+	})
+}
+
 func Test_pushCoversLines(t *testing.T) {
 	t.Parallel()
 
