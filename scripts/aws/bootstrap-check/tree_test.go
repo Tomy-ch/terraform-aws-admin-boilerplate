@@ -480,3 +480,187 @@ func Test_providerName(t *testing.T) {
 		})
 	}
 }
+
+// parseBody は、src を HCL として読んだ body。
+func parseBody(t *testing.T, src string) *hclsyntax.Body {
+	t.Helper()
+
+	f, diags := hclsyntax.ParseConfig([]byte(src), "x.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors(), diags.Error())
+
+	body, ok := f.Body.(*hclsyntax.Body)
+	require.True(t, ok)
+
+	return body
+}
+
+// traversalOf は、式 src のただ1つの参照。
+func traversalOf(t *testing.T, src string) hcl.Traversal {
+	t.Helper()
+
+	expr, diags := hclsyntax.ParseExpression([]byte(src), "x.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors(), diags.Error())
+
+	vars := expr.Variables()
+	require.Len(t, vars, 1)
+
+	return vars[0]
+}
+
+func Test_classifyTreeFiles(t *testing.T) {
+	t.Parallel()
+
+	files, others := classifyTreeFiles("d", []string{"main.tf", "x.tf.json", "override.tf", "a_override.tf", "README.md", "providers.tf"})
+
+	assert.Equal(t, []string{"d/main.tf", "d/providers.tf"}, files)
+	assert.Equal(t, []string{"d/x.tf.json", "d/override.tf", "d/a_override.tf"}, others)
+
+	files, others = classifyTreeFiles("d", nil)
+	assert.Empty(t, files)
+	assert.Empty(t, others)
+}
+
+func Test_parseTreeFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイルを順に読み、すべての local の式を集める", func(t *testing.T) {
+		t.Parallel()
+
+		_, read := fakeTree(map[string]string{"a.tf": "locals {\n  x = 1\n}\n", "b.tf": "locals {\n  y = 2\n}\nmodule \"m\" {}\n"})
+
+		parsed, locals, reason := parseTreeFiles([]string{"b.tf", "a.tf"}, read)
+
+		require.Empty(t, reason)
+		require.Len(t, parsed, 2)
+		assert.Equal(t, "b.tf", parsed[0].name)
+		assert.Equal(t, "a.tf", parsed[1].name)
+		assert.Len(t, locals, 2)
+	})
+
+	for name, tc := range map[string]struct {
+		files  map[string]string
+		reason string
+	}{
+		"ファイルを読めない":        {map[string]string{}, "a.tf を読めない: "},
+		"HCL として読めない":      {map[string]string{"a.tf": "module {"}, "a.tf を HCL として読めない: "},
+		"同じ local が2か所に在る": {map[string]string{"a.tf": "locals {\n  x = 1\n}\nlocals {\n  x = 2\n}\n"}, "a.tf: local x が2か所で定義されている"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, read := fakeTree(tc.files)
+
+			parsed, locals, reason := parseTreeFiles([]string{"a.tf"}, read)
+
+			assert.Nil(t, parsed)
+			assert.Nil(t, locals)
+			assert.True(t, strings.HasPrefix(reason, tc.reason), reason)
+		})
+	}
+}
+
+func Test_addLocals(t *testing.T) {
+	t.Parallel()
+
+	locals := map[string]hclsyntax.Expression{}
+
+	assert.Empty(t, addLocals(locals, "a.tf", parseBody(t, "locals {\n  x = 1\n}\nmodule \"m\" {\n  y = 2\n}\n")))
+	assert.Len(t, locals, 1, "locals の block の外の属性は足さない")
+	assert.Contains(t, locals, "x")
+
+	assert.Equal(t, "b.tf: local x が2か所で定義されている", addLocals(locals, "b.tf", parseBody(t, "locals {\n  x = 3\n}\n")))
+}
+
+func Test_treeProblems(t *testing.T) {
+	t.Parallel()
+
+	parsed := []treeFile{
+		{name: "main.tf", body: parseBody(t, cleanMain)},
+		{name: "providers.tf", body: parseBody(t, memberProvider+cleanProviders)},
+		{name: "other.tf", body: parseBody(t, "module \"x\" {\n  source = \"../../../../outside\"\n}\n")},
+	}
+
+	orgModules, problems := treeProblems(parsed, nil)
+
+	assert.Equal(t, []string{"main.tf の module organization_baseline"}, orgModules)
+	assert.Equal(t, []string{
+		"providers.tf: provider aws.security が module の出力（module.organization_baseline）を参照する",
+		"other.tf: module x の source が木の外を経る（../../../../outside）",
+	}, problems)
+
+	orgModules, problems = treeProblems(nil, nil)
+	assert.Empty(t, orgModules)
+	assert.Empty(t, problems)
+}
+
+func Test_blockFinding(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		src     string
+		org     string
+		problem string
+	}{
+		"organization-baseline を指す module": {cleanMain, "f.tf の module organization_baseline", ""},
+		"bootstrapping が空でない": {"module \"o\" {\n  source = \"../../../usecases/organization-baseline\"\n  bootstrapping = [\"dev\"]\n}\n",
+			"f.tf の module o", "f.tf: bootstrapping に立ち上げの中のアカウントが 1 個在る"},
+		"ほかを指す module":           {"module \"x\" {\n  source = \"../../../usecases/other\"\n}\n", "", ""},
+		"木の外を経る module":          {"module \"x\" {\n  source = \"../../../../outside\"\n}\n", "", "f.tf: module x の source が木の外を経る（../../../../outside）"},
+		"module を参照する provider":  {memberProvider, "", "f.tf: provider aws.security が module の出力（module.organization_baseline）を参照する"},
+		"module を参照しない provider": {cleanProviders, "", ""},
+		"ほかの種類の block":           {"locals {\n  x = module.a.b\n}\n", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			org, problem := blockFinding("f.tf", parseBlock(t, tc.src), nil)
+
+			assert.Equal(t, tc.org, org)
+			assert.Equal(t, tc.problem, problem)
+		})
+	}
+}
+
+func Test_moduleRefWalker_walk(t *testing.T) {
+	t.Parallel()
+
+	w := &moduleRefWalker{seen: map[string]bool{}}
+	w.walk(parseBlock(t, "provider \"aws\" {\n  region = module.b.x\n  assume_role {\n    role_arn = module.a.y\n  }\n}\n").Body)
+
+	assert.ElementsMatch(t, []string{"module.b", "module.a"}, w.refs, "入れ子の block の式もたどる")
+}
+
+func Test_moduleRefWalker_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("module の参照を1回だけ足す", func(t *testing.T) {
+		t.Parallel()
+
+		w := &moduleRefWalker{seen: map[string]bool{}}
+		w.add(traversalOf(t, "module.a.x"))
+		w.add(traversalOf(t, "module.a.y"))
+		w.add(traversalOf(t, "var.v"))
+
+		assert.Equal(t, []string{"module.a"}, w.refs)
+	})
+
+	t.Run("local の参照は、その式を1回だけたどる", func(t *testing.T) {
+		t.Parallel()
+
+		locals := map[string]hclsyntax.Expression{}
+		for name, attr := range parseBody(t, "locals {\n  l = module.m.x\n}\n").Blocks[0].Body.Attributes {
+			locals[name] = attr.Expr
+		}
+
+		w := &moduleRefWalker{locals: locals, seen: map[string]bool{}}
+		w.add(traversalOf(t, "local.l"))
+		w.add(traversalOf(t, "local.missing"))
+
+		assert.Equal(t, []string{"module.m"}, w.refs)
+		assert.Equal(t, map[string]bool{"l": true}, w.seen)
+
+		w.refs = nil
+		w.add(traversalOf(t, "local.l"))
+		assert.Empty(t, w.refs, "たどった local はたどり直さない")
+	})
+}
