@@ -1,3 +1,5 @@
+> このファイルは `0101-organizational-units-and-policies.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: OU の木と、SCP・RCP・declarative policy・有効化の policy の中身と付け先を内部で固定する
 
 - Status: Accepted

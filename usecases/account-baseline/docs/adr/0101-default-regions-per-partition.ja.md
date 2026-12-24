@@ -1,3 +1,5 @@
+> このファイルは `0101-default-regions-per-partition.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: リージョンごとの設定を repository-wide/ADR-0209 の集合に置き、有効なリージョンが集合の外なら plan を止める
 
 - Status: Accepted

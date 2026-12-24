@@ -1,3 +1,5 @@
+> このファイルは `0201-baseline-settings-changed-only-by-ci-apply.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0201: アカウント単位の安全側の設定は、CI の apply の role の外から止めさせず、opt-in のリージョンは誰にも有効にさせない
 
 - Status: Accepted

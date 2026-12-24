@@ -1,3 +1,5 @@
+> このファイルは `0203-member-bootstrap-read-role.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0203: メンバーアカウントの立ち上げの plan に、StackSet で配る読み取りの role を使う
 
 - Status: Accepted

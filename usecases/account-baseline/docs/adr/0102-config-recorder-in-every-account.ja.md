@@ -1,3 +1,5 @@
+> このファイルは `0102-config-recorder-in-every-account.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0102: AWS Config を全アカウントの使うリージョンで記録し、log-archive へ配信する
 
 - Status: Accepted

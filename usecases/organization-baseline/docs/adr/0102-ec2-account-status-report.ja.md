@@ -1,3 +1,5 @@
+> このファイルは `0102-ec2-account-status-report.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0102: EC2 の account status report の出力を専用の Bucket と鍵に置き、専用の role で始める
 
 - Status: Accepted

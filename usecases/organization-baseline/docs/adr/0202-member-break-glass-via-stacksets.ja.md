@@ -1,3 +1,5 @@
+> このファイルは `0202-member-break-glass-via-stacksets.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0202: メンバーアカウントの break-glass の role を、service-managed の StackSet で配る
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0103-service-linked-roles-by-arn-reference.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0103: このユースケースは、AWS Config の記録に要る service-linked role だけを持つ
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0204-identity-center-permission-sets.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0204: IAM Identity Center の permission set を閉じた一覧で持ち、管理アカウントへは USER、メンバーへは GROUP で割り当てる
 
 - Status: Accepted

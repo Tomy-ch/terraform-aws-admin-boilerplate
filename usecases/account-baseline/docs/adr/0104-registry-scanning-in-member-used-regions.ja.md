@@ -1,3 +1,5 @@
+> このファイルは `0104-registry-scanning-in-member-used-regions.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0104: ECR の registry のスキャンの設定を、管理アカウントの外の使うリージョンに、ENHANCED・継続スキャン・全 repository で置く
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0001-workload-root-in-every-account.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0001: 全アカウントの workload root から呼び、アカウントかリージョンに1つしか置けない安全側の設定だけを持ち、experimental で始める
 
 - Status: Accepted

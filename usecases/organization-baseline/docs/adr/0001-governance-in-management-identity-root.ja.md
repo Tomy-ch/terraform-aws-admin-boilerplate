@@ -1,3 +1,5 @@
+> このファイルは `0001-governance-in-management-identity-root.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0001: 統制を管理アカウントの identity root に置き、Identity Center と root の中央管理を委任しない
 
 - Status: Accepted
