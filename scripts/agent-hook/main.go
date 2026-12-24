@@ -1,11 +1,18 @@
-// Package main は、Claude Code の hook から起動する道具。stdin の hook の入力を1度だけ読み、下位コマンドへ渡す。
+// Package main は、Claude Code と Codex の hook から起動する道具。stdin の hook の入力を1度だけ読み、下位コマンドへ渡す。
+// どの hook からどの下位コマンドを起動するかは、hook の表（scripts/lib/agentrules の HookTable）が持つ。
 //
-//	agent-hook command-guard -contract <版>   Bash のコマンドを宣言（scripts/lib/agentrules）と照らす
-//	agent-hook identity [-root <dir>]         binary の入力の hash を出す（build の入口が埋め込む値）
+//	agent-hook command-guard [-agent claude] -contract <版>     Bash のコマンドを宣言（scripts/lib/agentrules）と照らす
+//	agent-hook session-start -agent <エージェント>               checkout の状態の1行を文脈へ渡す
+//	agent-hook doc-router -agent <エージェント>                  編集先を統べる文書を、書く前に文脈へ渡す
+//	agent-hook closed-loop -agent <エージェント>                 作業の窓を打刻し、SessionStart では送出を切り離して起動する
+//	agent-hook identity [-root <dir>]                         binary の入力の hash を出す（build の入口が埋め込む値）
 //
 // command-guard は、deny なら stderr に1行を出して exit 2、ask なら確認を求める JSON を stdout に出して exit 0、当たら
 // なければ何も出さずに exit 0 で終わる。入力の異常・版の不一致・使い方の誤り・panic は、種類だけの固定の1行を stderr に
 // 出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。誤りの文に入力の断片と path は出さない。
+//
+// session-start と doc-router は、どの誤りでも exit 0 で、種類だけの固定の1行を文脈に渡す（知らせの hook が落ちても作業を
+// 止めず、黙りもしない）。closed-loop は、どの誤りでも exit 0 で stdout に何も出さず、種類だけの固定の1行を stderr に出す。
 //
 // 下位コマンドは handlers に行を足して増やす。
 package main
@@ -22,7 +29,9 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/agent-hook/internal/hookpayload"
+	"terraform-aws-boilerplate/scripts/agent-hook/internal/sessionstart"
 	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/closedloop"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -36,13 +45,14 @@ const (
 
 // 固定の1行。
 const (
-	msgUsage    = "agent-hook: 使い方の誤り（agent-hook <command-guard|identity> ...）"
+	msgUsage    = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
 	msgPayload  = "agent-hook: hook の入力が読めません"
 	msgStale    = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
 	msgContract = "agent-hook: 設定と binary の版が合いません。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject  = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal = "agent-hook: 内部の誤り"
 	msgDeadline = "agent-hook: hook の期限までに終えられません"
+	msgLookup   = "agent-hook: 作業ツリーの直下を問えません"
 )
 
 var (
@@ -52,7 +62,7 @@ var (
 	errLookup = xerrors.New("git の作業ツリーの直下を問えません")
 )
 
-// hookDeadline は、command-guard の全体の期限。hook の表の timeout（10 秒）より短くし、起動する git にも渡す。
+// hookDeadline は、hook の入力を読む下位コマンドの既定の全体の期限。起動する git にも渡す。
 const hookDeadline = 8 * time.Second
 
 // env は、下位コマンドが読む外界。
@@ -65,34 +75,58 @@ type env struct {
 	lookup func(ctx context.Context) func(dir string) (string, error)
 	// buildID は、binary に埋め込んだ入力の hash。
 	buildID string
-	// deadline は、hook の入力を読み始めてからの期限（0 なら hookDeadline）。
+	// deadline は、下位コマンドの全体の期限の上書き（0 なら上書きしない。deadlineFor）。
 	deadline time.Duration
+	// notice は、ディレクトリの checkout の状態の1行を返す（sessionstart.Notice）。
+	notice func(ctx context.Context, dir string) string
+	// onEvent は、ctx の期限の中で、木 repo の打刻の置き場へ hook の事象を反映する（closedloop.Store.OnEvent）。
+	onEvent func(ctx context.Context, repo string, ev closedloop.Event) error
+	// spawnSend は、木 repo の送出を、待たずに切り離して起動する。
+	spawnSend func(ctx context.Context, repo string) error
 }
 
-// handler は1つの下位コマンド。payload が true なら、stdin の hook の入力を読んで渡す。
+// handler は1つの下位コマンド。payload が true なら、stdin の hook の入力を読んで渡す。fail は、hook の入力を読めないときと
+// panic の知らせ方（nil なら固定の1行を stderr に出して exit 1）。
 type handler struct {
 	payload bool
 	run     func(ctx context.Context, args []string, p hookpayload.Payload, e env) int
+	fail    func(e env, msg string) int
+	// deadline は、この下位コマンドの全体の期限（0 なら hookDeadline）。
+	deadline time.Duration
+}
+
+// failWith は、h の知らせ方で msg を知らせ、終了値を返します。
+func (h handler) failWith(e env, msg string) int {
+	if h.fail != nil {
+		return h.fail(e, msg)
+	}
+	fmt.Fprintln(e.stderr, msg)
+
+	return exitError
 }
 
 // handlers は、下位コマンドの表。
 var handlers = map[string]handler{
 	"command-guard": {payload: true, run: runCommandGuard},
+	"session-start": {payload: true, run: runSessionStart, fail: contextFail(eventSessionStart)},
+	"doc-router":    {payload: true, run: runDocRouter, fail: contextFail(eventPreToolUse)},
+	"closed-loop":   {payload: true, run: runClosedLoop, fail: quietFail, deadline: closedLoopDeadline},
 	"identity":      {run: runIdentity},
 }
 
 func main() {
 	os.Exit(execute(os.Args[1:], env{
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, lookup: newGitLookup, buildID: buildID,
+		notice: sessionstart.Notice, onEvent: storeEvent, spawnSend: spawnSend,
 	}))
 }
 
-// execute は、下位コマンドを選んで走らせ、終了値を返します。panic は固定の1行と exit 1 にする。
+// execute は、下位コマンドを選んで走らせ、終了値を返します。panic は、下位コマンドの知らせ方で固定の1行にする。
 func execute(args []string, e env) (code int) {
+	var h handler
 	defer func() {
 		if r := recover(); r != nil {
-			fmt.Fprintln(e.stderr, msgInternal)
-			code = exitError
+			code = h.failWith(e, msgInternal)
 		}
 	}()
 	if len(args) == 0 {
@@ -109,30 +143,34 @@ func execute(args []string, e env) (code int) {
 	ctx := context.Background()
 	var p hookpayload.Payload
 	if h.payload {
-		deadline := e.deadline
-		if deadline == 0 {
-			deadline = hookDeadline
-		}
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, deadline)
+		ctx, cancel = context.WithTimeout(ctx, deadlineFor(h, e))
 		defer cancel()
 		b, err := readAll(ctx, e.stdin)
 		if xerrors.Is(err, context.DeadlineExceeded) {
-			fmt.Fprintln(e.stderr, msgDeadline)
-
-			return exitError
+			return h.failWith(e, msgDeadline)
 		}
 		if err == nil {
 			p, err = hookpayload.Parse(b)
 		}
 		if err != nil {
-			fmt.Fprintln(e.stderr, msgPayload)
-
-			return exitError
+			return h.failWith(e, msgPayload)
 		}
 	}
 
 	return h.run(ctx, args[1:], p, e)
+}
+
+// deadlineFor は、下位コマンド h の全体の期限を返します。外界の指定（テスト）、下位コマンドの期限、hookDeadline の順。
+func deadlineFor(h handler, e env) time.Duration {
+	switch {
+	case e.deadline != 0:
+		return e.deadline
+	case h.deadline != 0:
+		return h.deadline
+	default:
+		return hookDeadline
+	}
 }
 
 // readAll は、r を読み終えるか ctx の期限を過ぎるまで読みます。期限を過ぎれば context.DeadlineExceeded。
@@ -166,7 +204,8 @@ func newFlags(name string) *flag.FlagSet {
 func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, e env) int {
 	fs := newFlags("command-guard")
 	contract := fs.String("contract", "", "")
-	if fs.Parse(args) != nil || *contract == "" || fs.NArg() != 0 {
+	agent := fs.String("agent", agentrules.AgentClaude, "")
+	if fs.Parse(args) != nil || *contract == "" || *agent != agentrules.AgentClaude || fs.NArg() != 0 {
 		fmt.Fprintln(e.stderr, msgUsage)
 
 		return exitError
@@ -229,7 +268,7 @@ func report(dec agentrules.Decision, e env) int {
 		return exitDeny
 	case agentrules.Ask:
 		out := map[string]any{"hookSpecificOutput": map[string]string{
-			"hookEventName":            "PreToolUse",
+			"hookEventName":            eventPreToolUse,
 			"permissionDecision":       "ask",
 			"permissionDecisionReason": "command-guard: " + dec.ID + ": " + dec.Reason,
 		}}

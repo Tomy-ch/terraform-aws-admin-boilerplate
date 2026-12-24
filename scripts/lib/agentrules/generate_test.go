@@ -46,7 +46,7 @@ func Test_Generate(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Codex の rules と Claude の settings.json をすべて返し、数を数える", func(t *testing.T) {
+		t.Run("Codex の rules と hooks.json と Claude の settings.json をすべて返し、数を数える", func(t *testing.T) {
 			t.Parallel()
 			stmts, recipes := soundMake()
 			out, err := Generate(stmts, recipes, testBranches)
@@ -68,8 +68,9 @@ func Test_Generate(t *testing.T) {
 				assert.NotContains(t, settings.Permissions.Ask, rule)
 				assert.NotContains(t, settings.Permissions.Deny, rule)
 			}
-			assert.Len(t, out.Files, len(codexHeaders)+2)
+			assert.Len(t, out.Files, len(codexHeaders)+3)
 			assertProductionHook(t, readLocalSettings(t, out.Files[SettingsFile]), Contract())
+			assertProductionCodexHooks(t, out.Files[CodexHooksFile], Contract())
 		})
 	})
 

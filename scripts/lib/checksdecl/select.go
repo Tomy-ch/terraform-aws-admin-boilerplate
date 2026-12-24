@@ -1,6 +1,7 @@
 package checksdecl
 
 import (
+	"slices"
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
@@ -57,6 +58,24 @@ func (c Check) Selected(files []string, baseRef string, b branchdecl.Branches) (
 		}
 	}
 	return len(c.Paths) == 0 || touches(c.Paths, files), nil
+}
+
+// SelectParts は、走らせる検査 checks のうち部分を持つものについて、変更したファイル files で走る部分を [PartRef] の字面で、
+// 宣言の順に返します。paths が空の部分は常に走る。部分を持つ検査が走るなら、少なくとも1つの部分が走る（検査の paths は
+// 部分の paths の和）。
+func (d Decl) SelectParts(files, checks []string) []string {
+	var out []string
+	for _, c := range d.Checks {
+		if len(c.Parts) == 0 || !slices.Contains(checks, c.Name) {
+			continue
+		}
+		for _, p := range c.Parts {
+			if len(p.Paths) == 0 || touches(p.Paths, files) {
+				out = append(out, PartRef(c.Name, p.Name))
+			}
+		}
+	}
+	return out
 }
 
 func touches(patterns, files []string) bool {

@@ -215,6 +215,15 @@ func Test_gateFindings(t *testing.T) {
 		assert.Empty(t, gateFindings(in, valid()))
 	})
 
+	t.Run("部分を持つ検査の workflow が部分を選ばなければ違反にする", func(t *testing.T) {
+		t.Parallel()
+		parted := in
+		a := decl.Checks[0]
+		a.Parts = []checksdecl.Part{{Name: "one", Paths: []string{}}}
+		parted.decl = checksdecl.Decl{Checks: []checksdecl.Check{a, decl.Checks[1]}}
+		assert.Contains(t, messages(gateFindings(parted, valid())), "検査 `a` の部分の選び: 部分 `a:one` を選び、id と run を持つ検査の step がありません")
+	})
+
 	t.Run("admin の gate の workflow から egress の受付の step を外せば違反にする", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()

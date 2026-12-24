@@ -412,9 +412,6 @@ classes = []
 [job."api-budget.yaml:api-budget"]
 classes = []
 
-[job."actions-lint.yaml:actions-lint"]
-classes = ["mise"]
-
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
@@ -430,19 +427,7 @@ extra = [
 ]
 # sample:end
 
-[job."docker-lint.yaml:docker-lint"]
-classes = ["mise"]
-
-[job."egress-check.yaml:egress-check"]
-classes = ["mise"]
-
 [job."promotion-compat.yaml:promotion-compat"]
-classes = ["mise"]
-
-[job."pin-runners-check.yaml:pin-runners-check"]
-classes = ["mise"]
-
-[job."repo-settings.yaml:repo-settings-check"]
 classes = ["mise"]
 
 [job."aws-cli-signature.yaml:aws-cli-signature"]
@@ -469,9 +454,6 @@ classes = ["mise"]
 [job."go-lint.yaml:go-fmt-check"]
 classes = ["mise"]
 
-[job."md-lint.yaml:md-lint"]
-classes = ["mise"]
-
 [job."notify.yaml:notify"]
 classes = []
 extra = [
@@ -486,10 +468,7 @@ classes = ["mise"]
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
-[job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["mise"]
-
-[job."pin-images-check.yaml:pin-images-check"]
+[job."repo-lint.yaml:repo-lint"]
 classes = ["mise"]
 
 [job."versions-check.yaml:versions-check"]
@@ -507,9 +486,6 @@ extra = ["files.pythonhosted.org"]
 classes = ["mise"]
 
 [job."trivy-secret.yaml:trivy-secret"]
-classes = ["mise"]
-
-[job."tidy-check.yaml:mod-tidy-check"]
 classes = ["mise"]
 
 [job."tool-cooldown.yaml:tool-cooldown"]
@@ -1255,9 +1231,6 @@ extra = [
 ]
 
 [job."zizmor.yaml:zizmor"]
-classes = ["mise"]
-
-[job."hygiene.yaml:hygiene"]
 classes = ["mise"]
 
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で

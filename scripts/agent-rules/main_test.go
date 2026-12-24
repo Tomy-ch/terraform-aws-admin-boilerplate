@@ -143,6 +143,28 @@ func Test_run(t *testing.T) {
 		assert.NoFileExists(t, settings, "check は書かない")
 	})
 
+	t.Run("apply は .codex/hooks.json も書き、check はそれが無いか手で変えられていれば errDrift でその path を名指す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		hooks := filepath.Join(root, filepath.FromSlash(agentrules.CodexHooksFile))
+		got, err := os.ReadFile(hooks)
+		require.NoError(t, err)
+		assert.Contains(t, string(got), "load-codex-instructions.sh")
+		assert.Contains(t, string(got), `closed-loop -agent codex`)
+
+		require.NoError(t, os.WriteFile(hooks, append(got, ' '), 0o600))
+		err = run([]string{"check"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, agentrules.CodexHooksFile)
+
+		require.NoError(t, os.Remove(hooks))
+		err = run([]string{"check"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		require.ErrorContains(t, err, agentrules.CodexHooksFile)
+		assert.NoFileExists(t, hooks, "check は書かない")
+	})
+
 	t.Run("check は壊れた settings.json を errDrift でその path を名指し、元のバイトを変えない", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t)
@@ -567,13 +589,16 @@ func Test_extraRules(t *testing.T) {
 	})
 }
 
-// generatedFiles は、木の settings.json と .codex/rules の下のすべてのファイルの、path から中身への map を返します。
+// generatedFiles は、木の settings.json と .codex/hooks.json と .codex/rules の下のすべてのファイルの、path から中身への map を返します。
 func generatedFiles(t *testing.T, root string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}
 	b, err := os.ReadFile(filepath.Join(root, agentrules.SettingsFile))
 	require.NoError(t, err)
 	out[agentrules.SettingsFile] = b
+	b, err = os.ReadFile(filepath.Join(root, filepath.FromSlash(agentrules.CodexHooksFile)))
+	require.NoError(t, err)
+	out[agentrules.CodexHooksFile] = b
 	entries, err := os.ReadDir(filepath.Join(root, ".codex", "rules"))
 	require.NoError(t, err)
 	for _, e := range entries {
