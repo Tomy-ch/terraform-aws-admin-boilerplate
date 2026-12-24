@@ -519,7 +519,11 @@ test_pass_plan_reads_union_across_policy_addresses_and_roots if {
 	}}
 	p.declared_plan_actions == set() with p.plan_reads as r
 	s := {"roots": ["a", "b"], "policies": object.union(r.policies, {"y": [{"roots": ["a", "b"], "actions": ["s3:PutObject", "sns:GetTopicAttributes"]}]})}
+	# sample:replace-begin
 	p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s with data.plan.lib.sample_plan_read_action_set as set()
+	# sample:replace-with
+	# = p.declared_plan_actions == {"s3:getobject", "iam:getrole", "s3:putobject", "sns:gettopicattributes"} with p.plan_reads as s
+	# sample:replace-end
 }
 
 # 引き受けの例外は、Resource がすべて立ち上げの読み取りの role のときだけ（立ち上げの中のアカウントごとの ARN を1文に並べる）。
@@ -538,9 +542,11 @@ test_plan_role_06_bootstrap_requires_all_resources if {
 	}
 }
 
+# sample:begin
 # サンプルだけが足す Action（lib.sample_plan_read_actions）も和集合に入る。宣言の形が崩れていれば、それも使わない。
 test_plan_role_06_sample_actions if {
 	sample := {"securityhub:getenabledstandards"}
 	"securityhub:getenabledstandards" in p.declared_plan_actions with p.plan_reads as reads_for([]) with data.plan.lib.sample_plan_read_action_set as sample
 	p.declared_plan_actions == set() with p.plan_reads as {"roots": [], "policies": {}} with data.plan.lib.sample_plan_read_action_set as sample
 }
+# sample:end
