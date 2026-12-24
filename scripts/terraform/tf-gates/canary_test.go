@@ -332,6 +332,95 @@ func Test_runValidateCanary(t *testing.T) {
 	})
 }
 
+func Test_canaryRun_check(t *testing.T) {
+	t.Parallel()
+
+	t.Run("期待どおりなら何も足さず、何も書かない", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		r := &canaryRun{w: &out}
+		r.check("clean", true, "x")
+		assert.Empty(t, r.failed)
+		assert.Empty(t, out.String())
+	})
+
+	t.Run("期待どおりでなければ名前を順に足し、出力を書く", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		r := &canaryRun{w: &out}
+		r.check("clean", false, "a")
+		r.check("deprecated", false, "b")
+		assert.Equal(t, []string{"clean", "deprecated"}, r.failed)
+		assert.Equal(t, "--- canary clean の出力:\na\n--- canary deprecated の出力:\nb\n", out.String())
+	})
+}
+
+func Test_canaryRun_aborted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("落ちたケースが無ければ、誤りをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		r := &canaryRun{w: &bytes.Buffer{}}
+		err := r.aborted("clean", errTool)
+		require.ErrorIs(t, err, errTool)
+		assert.Equal(t, errTool.Error(), err.Error())
+	})
+
+	t.Run("落ちたケースがあれば、文面にだけ添える", func(t *testing.T) {
+		t.Parallel()
+		r := &canaryRun{w: &bytes.Buffer{}, failed: []string{"clean", "deprecated"}}
+		err := r.aborted("ignored", errTool)
+		require.ErrorIs(t, err, errTool)
+		require.NotErrorIs(t, err, errCanary)
+		assert.Contains(t, err.Error(), "canary ignored で打ち切りました（それまでに落ちたケース: clean deprecated）")
+	})
+}
+
+func Test_canaryRun_ignoredCase(t *testing.T) {
+	t.Parallel()
+
+	// deprecated は、deprecated のケースを建てて validate を1回走らせ、その引数と基点を返す。
+	deprecated := func(t *testing.T, tool toolFunc) (canaryOptions, string) {
+		t.Helper()
+		opts, err := parseValidateCanary(canaryArgs(t, "tmp/w"), &bytes.Buffer{}, tree(t, nil))
+		require.NoError(t, err)
+		base, err := canaryCase(opts.workDir, "deprecated", opts.reference, canaryDeprecated)
+		require.NoError(t, err)
+		_, _ = validateFixture(base, opts.data, opts.empty, tool)
+
+		return opts, base
+	}
+
+	t.Run("警告の detail で抑止した validate が通れば、何も落とさない", func(t *testing.T) {
+		t.Parallel()
+		tool := canaryTool(t, "")
+		opts, base := deprecated(t, tool)
+		var out bytes.Buffer
+		r := &canaryRun{w: &out}
+		require.NoError(t, r.ignoredCase(opts, base, tool))
+		assert.Empty(t, r.failed)
+		assert.FileExists(t, filepath.Join(opts.workDir, "ignore-aws.yaml"))
+	})
+
+	t.Run("警告の detail を取れなければ detail を落とし、誤りは返さない", func(t *testing.T) {
+		t.Parallel()
+		tool := canaryTool(t, "silent")
+		opts, base := deprecated(t, tool)
+		r := &canaryRun{w: &bytes.Buffer{}}
+		require.NoError(t, r.ignoredCase(opts, base, tool))
+		assert.Equal(t, []string{"detail"}, r.failed)
+		assert.NoFileExists(t, filepath.Join(opts.workDir, "ignore-aws.yaml"))
+	})
+
+	t.Run("抑止を当てた validate で道具を起動できなければ errTool", func(t *testing.T) {
+		t.Parallel()
+		opts, base := deprecated(t, canaryTool(t, ""))
+		r := &canaryRun{w: &bytes.Buffer{}}
+		require.ErrorIs(t, r.ignoredCase(opts, base, tooltest.Missing), errTool)
+		assert.Empty(t, r.failed)
+	})
+}
+
 func Test_validateCanary(t *testing.T) {
 	t.Parallel()
 

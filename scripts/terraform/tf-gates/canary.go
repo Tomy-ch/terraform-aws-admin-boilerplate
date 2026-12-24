@@ -36,30 +36,16 @@ func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) e
 		return err
 	}
 
-	var failed []string
-	check := func(name string, ok bool, out string) {
-		if !ok {
-			failed = append(failed, name)
-			fmt.Fprintf(w, "--- canary %s の出力:\n%s\n", name, out)
-		}
-	}
-	aborted := func(name string, err error) error {
-		if len(failed) == 0 {
-			return err
-		}
-
-		return xerrors.Wrapf(err, "canary %s で打ち切りました（それまでに落ちたケース: %s）", name, strings.Join(failed, " "))
-	}
-
+	r := &canaryRun{w: w}
 	clean, err := canaryCase(opts.workDir, "clean", opts.reference, "")
 	if err != nil {
 		return err
 	}
 	out, err := validateFixture(clean, opts.data, opts.empty, tool)
 	if xerrors.Is(err, errTool) {
-		return aborted("clean", err)
+		return r.aborted("clean", err)
 	}
-	check("clean", err == nil && strings.Contains(out, "1 ディレクトリを validate し"), out)
+	r.check("clean", err == nil && strings.Contains(out, "1 ディレクトリを validate し"), out)
 
 	deprecated, err := canaryCase(opts.workDir, "deprecated", opts.reference, canaryDeprecated)
 	if err != nil {
@@ -67,29 +53,63 @@ func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) e
 	}
 	out, err = validateFixture(deprecated, opts.data, opts.empty, tool)
 	if xerrors.Is(err, errTool) {
-		return aborted("deprecated", err)
+		return r.aborted("deprecated", err)
 	}
-	check("deprecated", xerrors.Is(err, errFailed) && strings.Contains(out, canaryWarning), out)
+	r.check("deprecated", xerrors.Is(err, errFailed) && strings.Contains(out, canaryWarning), out)
 
-	detail, err := onlyWarningDetail(filepath.Join(deprecated, "tmp", "tf-validate", "1.json"))
-	if err != nil {
-		check("detail", false, err.Error())
-	} else {
-		ignore := filepath.Join(opts.workDir, "ignore-aws.yaml")
-		if err := writeIgnore(ignore, detail); err != nil {
-			return err
-		}
-		out, err = validateFixture(deprecated, opts.data, ignore, tool)
-		if xerrors.Is(err, errTool) {
-			return aborted("ignored", err)
-		}
-		check("ignored", err == nil && strings.Contains(out, "抑止 1 件"), out)
+	if err := r.ignoredCase(opts, deprecated, tool); err != nil {
+		return err
 	}
 
-	if len(failed) > 0 {
-		return xerrors.Wrapf(errCanary, "tf-validate の canary が期待どおりでなかったケース: %s", strings.Join(failed, " "))
+	if len(r.failed) > 0 {
+		return xerrors.Wrapf(errCanary, "tf-validate の canary が期待どおりでなかったケース: %s", strings.Join(r.failed, " "))
 	}
 	fmt.Fprintln(w, "✅ tf-validate は AWS Provider の非推奨の引数で落ち、宣言に当たる警告と非推奨の無い構成で通る")
+
+	return nil
+}
+
+// canaryRun は、canary のケースの判定を w へ書きながら、期待どおりでなかったケースの名前を failed に順に集めます。
+type canaryRun struct {
+	w      io.Writer
+	failed []string
+}
+
+// check は、ok でなければケース name を failed に足し、その出力 out を w へ書きます。
+func (r *canaryRun) check(name string, ok bool, out string) {
+	if !ok {
+		r.failed = append(r.failed, name)
+		fmt.Fprintf(r.w, "--- canary %s の出力:\n%s\n", name, out)
+	}
+}
+
+// aborted は、ケース name で道具の誤り err が出たときに返す誤りです。それまでに落ちたケースがあれば、文面にだけ添えます。
+func (r *canaryRun) aborted(name string, err error) error {
+	if len(r.failed) == 0 {
+		return err
+	}
+
+	return xerrors.Wrapf(err, "canary %s で打ち切りました（それまでに落ちたケース: %s）", name, strings.Join(r.failed, " "))
+}
+
+// ignoredCase は、deprecated のケースの警告の detail から抑止の宣言を書き、それを当てた validate が通るかを判定します。
+// detail を取れなければケース detail を落とします。[errTool] は aborted の形で、宣言を書けなければその誤りを返します。
+func (r *canaryRun) ignoredCase(opts canaryOptions, deprecated string, tool toolFunc) error {
+	detail, err := onlyWarningDetail(filepath.Join(deprecated, "tmp", "tf-validate", "1.json"))
+	if err != nil {
+		r.check("detail", false, err.Error())
+
+		return nil
+	}
+	ignore := filepath.Join(opts.workDir, "ignore-aws.yaml")
+	if err := writeIgnore(ignore, detail); err != nil {
+		return err
+	}
+	out, err := validateFixture(deprecated, opts.data, ignore, tool)
+	if xerrors.Is(err, errTool) {
+		return r.aborted("ignored", err)
+	}
+	r.check("ignored", err == nil && strings.Contains(out, "抑止 1 件"), out)
 
 	return nil
 }
