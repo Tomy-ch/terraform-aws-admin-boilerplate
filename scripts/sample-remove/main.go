@@ -113,8 +113,6 @@ var manifest = []domain{
 		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
 			{".makefiles/README.md", "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"},
-			{"conftest/plan/README.md", "取り除いた後も残る plan の role の sample の仕組みを述べる。その仕組みを取り除くと消すまで"},
-			{"usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md", "取り除いた後も残る plan の role の sample の仕組みを述べる。その仕組みを取り除くと消すまで"},
 		},
 	},
 }
