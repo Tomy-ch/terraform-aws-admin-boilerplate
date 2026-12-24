@@ -84,11 +84,11 @@ func head(tools string) []string {
 func runSteps(last string, env ...string) []string {
 	out := []string{
 		"      - name: Build check",
-		"        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check",
+		"        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check",
 		"      - name: Check",
 		"        run: ./tmp/bin/policy-rego-check",
 		"      - name: Build",
-		"        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego",
+		"        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego",
 		"      - name: Entry",
 	}
 	if len(env) > 0 {

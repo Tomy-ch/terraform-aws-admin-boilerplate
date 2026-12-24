@@ -129,18 +129,17 @@ type goProgram struct {
 // toolPackage は、dir（scripts/）で、起動の名前 tool の道具の置き場（<区分>/<道具>。lib/tooldir）を返します。区分の下に
 // その名前の置き場がちょうど1つでなければ誤り（名前が重ならないことは test-mapping の -layout が照らす）。
 func toolPackage(dir, tool string) (string, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, "*", tool))
+	groups, err := os.ReadDir(dir)
 	if err != nil {
 		return "", xerrors.Wrapf(errGoExec, "%s: %v", tool, err)
 	}
 	var found []string
-	for _, m := range matches {
-		rel, err := filepath.Rel(dir, m)
-		if err != nil {
-			return "", xerrors.Wrapf(errGoExec, "%s: %v", tool, err)
+	for _, g := range groups {
+		rel := g.Name() + "/" + tool
+		if !g.IsDir() || g.Name() == "lib" || !tooldir.Valid(rel) {
+			continue
 		}
-		rel = filepath.ToSlash(rel)
-		if fi, err := os.Stat(m); err == nil && fi.IsDir() && tooldir.Valid(rel) && !strings.HasPrefix(rel, "lib/") {
+		if fi, err := os.Stat(filepath.Join(dir, g.Name(), tool)); err == nil && fi.IsDir() {
 			found = append(found, rel)
 		}
 	}

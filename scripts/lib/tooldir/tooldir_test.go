@@ -94,6 +94,14 @@ func TestScan(t *testing.T) {
 		assert.Equal(t, []string{"a/Bad_Name: 置き場が <区分>/<道具> の形でない"}, bad)
 	})
 
+	t.Run("Go のファイルを直下に持たない置き場は、道具が1段深い形として崩れ", func(t *testing.T) {
+		t.Parallel()
+		n, bad, err := Scan(mk(t, "a/x/main.go", "a/extra/probe/main.go", "a/x/internal/i/i.go"))
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		assert.Equal(t, []string{"a/extra: 置き場の直下に Go のファイルが無い"}, bad)
+	})
+
 	t.Run("道具が0件なら ErrNoTool", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := Scan(mk(t, "lib/p/p.go", "go.mod"))
@@ -106,4 +114,16 @@ func TestScan(t *testing.T) {
 		require.Error(t, err)
 		require.NotErrorIs(t, err, ErrNoTool)
 	})
+}
+
+func Test_hasGo(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	assert.False(t, hasGo(dir), "空")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), nil, 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "x.go"), 0o750))
+	assert.False(t, hasGo(dir), "Go でないファイルと、.go の名前のディレクトリだけ")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), nil, 0o600))
+	assert.True(t, hasGo(dir))
+	assert.False(t, hasGo(filepath.Join(dir, "missing")), "読めなければ無い")
 }

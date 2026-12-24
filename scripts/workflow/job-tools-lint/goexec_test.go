@@ -610,6 +610,15 @@ func Test_toolPackage(t *testing.T) {
 		assert.Equal(t, "g/tool", rel)
 	})
 
+	t.Run("木のパスに glob の文字があっても置き場を引く", func(t *testing.T) {
+		t.Parallel()
+		root := filepath.Join(t.TempDir(), "project[dev]")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "g", "tool"), 0o750))
+		rel, err := toolPackage(root, "tool")
+		require.NoError(t, err)
+		assert.Equal(t, "g/tool", rel)
+	})
+
 	t.Run("lib の下の同じ名前は道具と数えない", func(t *testing.T) {
 		t.Parallel()
 		rel, err := toolPackage(mk(t, "g/hook", "lib/hook"), "hook")

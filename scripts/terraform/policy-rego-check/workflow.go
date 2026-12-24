@@ -26,9 +26,9 @@ const (
 	// buildCheck・runCheck・buildCommand は、2つの job が最初に置く3つの run: です。go -C の -o は -C の置き場からの
 	// 相対なので、../ でリポジトリ直下の tmp/bin に置く。GOWORK=off と -mod=readonly は、go.work や vendor の自動の選択で、
 	// この検査が読まない置き場のソースがビルドに入るのを止める。
-	buildCheck   = "GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check"
+	buildCheck   = "GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check"
 	runCheck     = "./tmp/bin/policy-rego-check"
-	buildCommand = "GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego"
+	buildCommand = "GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego"
 	runShard     = `./tmp/bin/policy-rego shard -shard "$SHARD"`
 	runVerify    = `./tmp/bin/policy-rego verify -reports "$REPORTS" -shards "$TF_POLICY_SHARDS" -rego-result "$REGO" -plan-result "$PLAN"`
 	// reportsTemp は、集約の job が shard の報告を受け取る置き場です。checkout の外の、job ごとに空の置き場にする ——
