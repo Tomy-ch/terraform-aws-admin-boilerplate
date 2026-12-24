@@ -460,12 +460,9 @@ func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth i
 		return agentrules.StrongerDecision(dec, g.call(args, assigns, cwd, depth+1))
 	}
 	if rtkScripted[args[0].text] {
-		if script, found := rtkScript(args[1:]); found {
-			if !script.literal {
-				return dec
-			}
-
-			return agentrules.StrongerDecision(dec, g.script(script.text, cwd, depth+1))
+		// `-c` が rtk の option か、プログラムへ渡る引数かは位置で決まるので、値の文字列と後ろの語の両方を判定して強い方を取る。
+		if script, found := rtkScript(args[1:]); found && script.literal {
+			dec = agentrules.StrongerDecision(dec, g.script(script.text, cwd, depth+1))
 		}
 	}
 	inner, script := rtkInner(args[1:])

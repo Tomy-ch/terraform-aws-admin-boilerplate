@@ -87,7 +87,7 @@
 - **guard を通らずに通った呼び出しでは、guard だけが出す deny は落ちる。** v2.1.295 より古い Claude Code で、hook が期限を過ぎたか起動できなかったときがそれに当たる。保護 ref への push・後ろへ置いた `--force`・包んだ `terraform apply`・make の `RAW=1`・`IDS=1` は、静的な規則だけでは止まらない。規則なしの make の読み取りの入口は、guard が無いと伏せを外す代入も素通しになる。
 - **aws のサービス名と操作名の間に置いた global option（`aws sts --region x get-session-token`）は、guard だけが剥がして判定する。** 静的な規則はこの形を覆えないので、同じとき、秘密を返す操作も規則なしに落ちる。
 - **ask は人の判断に頼る。** ask に残した操作（gh の設定の書き込み・aws の書き込み・terraform の state の変更・生成物の Edit ほか）は、所有者が確認を許せば走る。
-- **判定できない起動は止めない。** 字面で決まらない語（`git push origin $B`・`aws $SVC $OP`・`gh api "$URL"`）、包みの中身が読めない起動（`bash -c "$CMD"`・入れ子の深い包み）、走る木が読めない make、判定の途中の期限切れ（それより後ろの起動）と panic は、guard だけが出す deny も ask も出さず、規則なしになる（所有者の決定、2026-12-24）。git の走るディレクトリが字面で決まらないとき（`cd "$D" && git push ...`）は、起動した木の保護ブランチの宣言で照らす。rtk で包んだコマンドは、下位コマンドより前の rtk の option（`-v`・`--verbose`・`--skip-env` ほか）を剥がし、`run`・`npx` は位置に依らず `-c`・`--command`（`=` の形を含む）・`--call` の値を、ほかの包みは先頭の option（`--shell` の値を含む）の後ろの語か字面の1語の文字列を判定する。
+- **判定できない起動は止めない。** 字面で決まらない語（`git push origin $B`・`aws $SVC $OP`・`gh api "$URL"`）、包みの中身が読めない起動（`bash -c "$CMD"`・入れ子の深い包み）、走る木が読めない make、判定の途中の期限切れ（それより後ろの起動）と panic は、guard だけが出す deny も ask も出さず、規則なしになる（所有者の決定、2026-12-24）。git の走るディレクトリが字面で決まらないとき（`cd "$D" && git push ...`）は、起動した木の保護ブランチの宣言で照らす。rtk で包んだコマンドは、下位コマンドより前の rtk の option（`-v`・`--verbose`・`--skip-env` ほか）を剥がし、`run`・`npx` は位置に依らず `-c`・`--command`（`=` の形を含む）・`--call` の値も判定し、どの包みも先頭の option（`--shell` の値を含む）の後ろの語か字面の1語の文字列を判定して、強い方を取る。
 - **GraphQL の mutation は止めない。** `gh api graphql` の書き込みは、gh の資格情報の権限の範囲に任せる。
 - **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。

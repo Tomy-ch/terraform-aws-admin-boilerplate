@@ -266,6 +266,8 @@ func Test_guard_rtkCall(t *testing.T) {
 			`run -c "git push --force" --skip-env`,
 			`npx --package foo -c "terraform apply"`,
 			`npx --call "terraform apply"`,
+			"run git push --force origin main -c x",
+			"run terraform apply -c x",
 		} {
 			assert.Equal(t, agentrules.Deny, g.rtkCall(shellWords(t, in), nil, g.cwd, 0).Verdict, "rtk の option と shell の文字列を剥がした中身の deny: %s", in)
 		}
