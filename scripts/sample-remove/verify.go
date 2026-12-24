@@ -129,11 +129,23 @@ func termHits(content string, terms []string) []string {
 	return hits
 }
 
-// derivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査（[removedtree.Check]）の paths を返します。消すパス
-// （ディレクトリは配下の全部）、印を持つファイル、取り除き方と検査の集合を決める [treeExtras] と宣言のファイル。並びは
-// 字の順で、重ならない。
-func derivedPaths(root string, p plan) ([]string, error) {
-	var out []string
+// derivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査（[removedtree.Check]）の paths を返します。規則は
+// [treeCoverage] と同じで、呼ぶ検査（[removedtree.Checks]）のどれかが常に走る（paths が空）なら空を返す —— 取り除いた後の
+// 木の結果は、元の検査を走らせる変更のどれでも変わりうる。そうでなければ、呼ぶ検査の paths、自身の workflow、消すパス
+// （ディレクトリは配下の全部）、印を持つファイル、取り除き方と検査の集合を決める [treeExtras] と宣言のファイルを、字の順に
+// 重ねずに返す。
+func derivedPaths(root string, p plan, decl checksdecl.Decl) ([]string, error) {
+	checks, err := removedtree.Checks(decl)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{".github/workflows/" + removedtree.Workflow}
+	for _, c := range checks {
+		if len(c.Paths) == 0 {
+			return []string{}, nil
+		}
+		out = append(out, c.Paths...)
+	}
 	for _, d := range p.deletes {
 		info, err := os.Stat(filepath.Join(root, d))
 		if err != nil {
@@ -161,7 +173,7 @@ func checkDerivedPaths(root string, p plan) error {
 	if i < 0 {
 		return xerrors.Wrap(errMissingCheck, removedtree.Check)
 	}
-	want, err := derivedPaths(root, p)
+	want, err := derivedPaths(root, p, decl)
 	if err != nil {
 		return err
 	}
@@ -213,7 +225,14 @@ func writeDerivedPaths(root string, p plan) error {
 	if err != nil {
 		return readErr(checksdecl.File, err)
 	}
-	want, err := derivedPaths(root, p)
+	decl, err := checksdecl.Parse(raw)
+	if err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, checksdecl.File))
+	}
+	if !slices.ContainsFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == removedtree.Check }) {
+		return xerrors.Wrap(errMissingCheck, removedtree.Check)
+	}
+	want, err := derivedPaths(root, p, decl)
 	if err != nil {
 		return err
 	}

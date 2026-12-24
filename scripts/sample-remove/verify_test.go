@@ -25,15 +25,30 @@ func fixturePlan(t *testing.T) (string, []string, plan) {
 	return root, list, p
 }
 
-// withDerived は、d に、root の木から導いた paths を持つ [removedtree.Check] を足した写しを返します。
+// withExcluded は、d に、[removedtree.Excluded] の名前のうち無いものを、線の検証の検査として足した写しを返します。
+func withExcluded(d checksdecl.Decl) checksdecl.Decl {
+	yes := true
+	out := checksdecl.Decl{Checks: slices.Clone(d.Checks)}
+	names := make([]string, 0, len(removedtree.Excluded))
+	for n := range removedtree.Excluded {
+		names = append(names, n)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		if !slices.ContainsFunc(out.Checks, func(c checksdecl.Check) bool { return c.Name == n }) {
+			out.Checks = append(out.Checks, checksdecl.Check{Name: n, Workflow: n + ".yaml", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: &yes})
+		}
+	}
+	return out
+}
+
+// withDerived は、d に除外の名前を足し、[removedtree.Check] の paths を root の木から導いたものにした写しを返します。
 func withDerived(t *testing.T, root string, p plan, d checksdecl.Decl) checksdecl.Decl {
 	t.Helper()
-	yes := true
-	paths, err := derivedPaths(root, p)
+	out := withExcluded(d)
+	paths, err := derivedPaths(root, p, out)
 	require.NoError(t, err)
-	out := checksdecl.Decl{Checks: slices.Clone(d.Checks)}
-	out.Checks = append(out.Checks, checksdecl.Check{Name: removedtree.Check, Workflow: removedtree.Workflow, Paths: paths, Scope: checksdecl.ScopeTree, Required: &yes})
-	return out
+	return withTree(out, removedtree.Check, func([]string) []string { return paths })
 }
 
 func Test_leftoverTerms(t *testing.T) {
@@ -160,20 +175,51 @@ func Test_checkLeftovers(t *testing.T) {
 func Test_derivedPaths(t *testing.T) {
 	t.Parallel()
 
+	yes := true
+	lint := func(paths ...string) checksdecl.Check {
+		return checksdecl.Check{Name: "lint", Workflow: "lint.yaml", Paths: paths, Scope: checksdecl.ScopeTree, Required: &yes}
+	}
+	fixed := func() []string {
+		return slices.Concat([]string{
+			".github/egress.toml", ".github/workflows/scan.yaml", "README.md", "scan.properties", "tool/**",
+			".github/workflows/" + removedtree.Workflow, checksdecl.File, pinFile, releasecheckdecl.File,
+		}, treeExtras)
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("消すパス（ディレクトリは配下）・印を持つファイル・追加の path と宣言を字の順に重ねずに返す", func(t *testing.T) {
+		t.Run("呼ぶ検査が無ければ、自身の workflow・消すパス（ディレクトリは配下）・印を持つファイル・追加の path と宣言を字の順に重ねずに返す", func(t *testing.T) {
 			t.Parallel()
 			root, _, p := fixturePlan(t)
-			got, err := derivedPaths(root, p)
+			got, err := derivedPaths(root, p, withExcluded(treeFixture()))
 			require.NoError(t, err)
-			want := slices.Concat([]string{
-				".github/egress.toml", ".github/workflows/scan.yaml", "README.md", "scan.properties", "tool/**",
-				checksdecl.File, pinFile, releasecheckdecl.File,
-			}, treeExtras)
+			want := fixed()
 			slices.Sort(want)
 			assert.Equal(t, slices.Compact(want), got)
+		})
+
+		t.Run("呼ぶ検査がすべて paths を持てば、その paths も足す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withExcluded(treeFixture())
+			d.Checks = append(d.Checks, lint("lint/**", "README.md"))
+			got, err := derivedPaths(root, p, d)
+			require.NoError(t, err)
+			want := append(fixed(), "lint/**")
+			slices.Sort(want)
+			assert.Equal(t, slices.Compact(want), got)
+		})
+
+		t.Run("呼ぶ検査のどれかが常に走るなら空を返す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withExcluded(treeFixture())
+			d.Checks = append(d.Checks, lint("lint/**"), checksdecl.Check{Name: "always", Workflow: "always.yaml", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: &yes})
+			got, err := derivedPaths(root, p, d)
+			require.NoError(t, err)
+			assert.NotNil(t, got)
+			assert.Empty(t, got)
 		})
 	})
 
@@ -182,8 +228,15 @@ func Test_derivedPaths(t *testing.T) {
 
 		t.Run("消すパスが無ければ errMissingPath にする", func(t *testing.T) {
 			t.Parallel()
-			_, err := derivedPaths(t.TempDir(), plan{deletes: []string{"gone"}})
+			_, err := derivedPaths(t.TempDir(), plan{deletes: []string{"gone"}}, withExcluded(treeFixture()))
 			require.ErrorIs(t, err, errMissingPath)
+		})
+
+		t.Run("除外の名前が線の検証の検査に無ければ ErrStaleExclusion にする", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			_, err := derivedPaths(root, p, treeFixture())
+			require.ErrorIs(t, err, removedtree.ErrStaleExclusion)
 		})
 	})
 }
