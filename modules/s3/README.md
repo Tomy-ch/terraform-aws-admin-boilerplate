@@ -101,5 +101,6 @@ Bucket Policy は、テストが mock の下で文書の中身を確かめられ
 | 対象 | 理由 | この module を使う他の usecase への影響 | 見直し条件 |
 | --- | --- | --- | --- |
 | MFA delete を掛けない（KICS c5b31ab9） | `usecases/state-backend/docs/adr/0102-no-mfa-delete-or-object-lock.md` | この module の Bucket は MFA delete を持たない | 同 ADR が変わったとき。`main.tf` 先頭の `kics-scan disable` も同時に見直す |
-| S3 サーバーアクセスログを持たない（Checkov CKV_AWS_18、KICS f861041c、SonarCloud S6258） | `usecases/state-backend/docs/adr/0105-no-server-access-logs.md` | この module の Bucket は、要求ごとの記録を持たない。要る usecase は、この module に配送を足す変更を先に入れる | 同 ADR が変わったとき。`main.tf` の `kics-scan disable` と `#checkov:skip=CKV_AWS_18`、`sonar-project.properties` の S6258 も同時に見直す |
+| S3 サーバーアクセスログを持たない（Checkov CKV_AWS_18、KICS f861041c） | `usecases/state-backend/docs/adr/0105-no-server-access-logs.md` | この module の Bucket は、要求ごとの記録を持たない。要る usecase は、この module に配送を足す変更を先に入れる | 同 ADR が変わったとき。`main.tf` の `kics-scan disable` と `#checkov:skip=CKV_AWS_18` も同時に見直す |
+| S3 サーバーアクセスログを持たない（SonarCloud S6258） | `usecases/state-backend/docs/adr/0105-no-server-access-logs.md` | 同上 | 同 ADR が変わったとき。`sonar-project.properties` の S6258 も同時に見直す <!-- sample:line --> |
 | リージョン間の複製を持たない（Checkov CKV_AWS_144） | `usecases/state-backend/README.md` の unsupported | リージョン障害への備えは、この module を使う usecase が持つ | 複製を要る usecase がこの module を使うとき。`main.tf` の `#checkov:skip=CKV_AWS_144` も同時に見直す |

@@ -509,10 +509,20 @@ Present the plan and **wait for approval. Do not implement before it.**
 **That approval covers Steps 4–9.** The plan enumerates the whole run, so no phase inside it needs
 approving again; the run continues to the next stopping point on its own.
 
+When the approval arrives, stamp it:
+
+```bash
+make -s closed-loop-mark NAME=planApprovedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 ## Step 4 — Implement, watching five trip-wires
 
 The plan is approved and implementation begins — the boundary between deciding and building, which
 only this skill knows:
+
+```bash
+make -s closed-loop-mark NAME=implStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
 
 Follow the approved plan. These triggers are deliberately mechanical — relying on you to *notice* that
 a decision was significant is exactly how drift goes unreported.
@@ -551,10 +561,10 @@ reading that file, not by recalling the run.
 `check` を持つ。
 
 ```bash
-make versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
-make egress-apply      # .github/egress.toml → workflow の bullfrog の with:
-make pin-actions-apply # .github/actions-pin.toml → uses: の @sha
-make pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
+make ai-versions-apply    # mise.toml       → scripts/go.mod / docker/tools/Dockerfile
+make ai-egress-apply      # .github/egress.toml → workflow の bullfrog の with:
+make ai-pin-actions-apply # .github/actions-pin.toml → uses: の @sha
+make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 ```
 
 **生成先を手で編集しない**（*トリップワイヤ* 4）。正本を直して `apply` を走らせる。
@@ -574,7 +584,7 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-`make go-fmt`、そのあと `lefthook run pre-commit --force`。これが `.lefthook.yaml` の
+`make ai-go-fmt`、そのあと `lefthook run pre-commit --force`。これが `.lefthook.yaml` の
 `pre-commit` を全部並列で回す —— **手で列挙した一覧に置き換えない**。置き換えると、新しく足された
 検査がこの経路から静かに落ちる。
 
@@ -676,6 +686,11 @@ gh pr checks <n>
 Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
 what runtime verification found, and merge with `gh pr merge <n> --merge` once that is approved.
+After the merge succeeds:
+
+```bash
+make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
 
 ## Step 9 — Close out
 

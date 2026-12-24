@@ -115,7 +115,7 @@ Triage is report-only. It never runs `resolve` / `apply`, never edits the lockfi
 ### 4. Apply
 
 ```sh
-make pin-images-apply
+make ai-pin-images-apply
 ```
 
 Pins every `FROM` / compose `image:` from the lockfile (aged images gain / refresh `@sha256:...`). fail-closed: an image not registered in the lockfile is NOT stripped to tag-only — `apply` reports it as `未登録` and exits non-zero. If this fires, an image reached a `FROM` / `image:` without going through `resolve`; re-run resolve (or remove the stray reference).
@@ -123,8 +123,8 @@ Pins every `FROM` / compose `image:` from the lockfile (aged images gain / refre
 ### 5. Verify
 
 ```sh
-make pin-images-check     # FROM + compose image: match lockfile (network-free)
-make docker-lint          # hadolint over docker/*/Dockerfile
+make ai-pin-images-check     # FROM + compose image: match lockfile (network-free)
+make ai-docker-lint          # hadolint over docker/*/Dockerfile
 ```
 
 Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
@@ -151,8 +151,8 @@ Confirm before reporting completion:
 - [ ] Current pins inventoried from `images-pin.toml` + `FROM` / compose `image:` grep
 - [ ] `make pin-images-resolve PIN_IMAGES_MIN_AGE_DAYS=<N>` run; rule 2 held images noted with reason; any rule 3 hard failure surfaced (image + adoptable date) and NOT forced through
 - [ ] Rule 3 refusal triaged via `/supply-chain-triage` only if the user wants to decide now instead of waiting (rule 2 holds left untriaged by design); any `days=0` bootstrap preceded by that evidence, never taken on urgency alone
-- [ ] `make pin-images-apply` run (no `未登録` error; every `FROM` / compose `image:` registered in the lockfile)
-- [ ] `make pin-images-check` + `make docker-lint` run and reported
+- [ ] `make ai-pin-images-apply` run (no `未登録` error; every `FROM` / compose `image:` registered in the lockfile)
+- [ ] `make ai-pin-images-check` + `make ai-docker-lint` run and reported
 - [ ] No `FROM` / compose `image:` **tag** changed (digest-only); every managed `FROM` / compose `image:` is digest-pinned (no tag-only) and registered in the lockfile
 - [ ] Rule 2 held images listed for later re-run once aged
 - [ ] No commit / stage / push performed

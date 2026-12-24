@@ -168,7 +168,7 @@ go vet ./path/to/pkg/...
 go test ./path/to/pkg/...
 ```
 
-If possible, the canonical `make go-fmt` → `make go-lint` → `make go-test`. If a test depends on a specific
+If possible, the canonical `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test`. If a test depends on a specific
 structure of the existing implementation, always confirm the fix did not break it. Do not commit a
 fix that does not go green, and if the cause requires judgment, roll it back to deferred.
 

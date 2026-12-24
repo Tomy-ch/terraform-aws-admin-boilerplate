@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,6 +59,7 @@ const (
 	dateLayoutSize   = len(dateLayout)
 	dateShape        = "YYYY-MM-DD"
 	frontMatterFence = "---"
+	followupLabel    = "追従レビュー"
 )
 
 // 読まない形の違反。走査がこれらを読めば、後ろの行の意味が変わる。
@@ -79,6 +81,11 @@ var (
 	commentStart    = regexp.MustCompile(`^ {0,3}<!--`)
 	blockQuote      = regexp.MustCompile(`^ {0,3}>`)
 	indentedCode    = regexp.MustCompile(`^( {4}| {0,3}\t)`)
+	// followupVersion は、追従レビューの読んだ版の頭。版の後ろは欄の終わりか、区切りの字（・、空白、（）。
+	followupVersion = regexp.MustCompile(`^Provider [0-9]+\.[0-9]+\.[0-9]+(?:$|[・、 （(])`)
+	followupCount   = regexp.MustCompile(`^[0-9]+$`)
+	// followupMalformed は、字下げ・引用・一覧の印（入れ子を含む）の後に置いた追従レビューの行。
+	followupMalformed = regexp.MustCompile(`^(?:[ \t]|>|[-+*][ \t]|[0-9]{1,9}[.)][ \t])+` + followupLabel)
 )
 
 // headingTails と dateTails は、見出しと日付の直後に続いてよいもの。行末も許します。
@@ -323,7 +330,13 @@ func checkReadme(path string, content []byte) ([]lintreport.Finding, error) {
 	case len(at) > 1:
 		return []lintreport.Finding{{File: path, Line: lines[at[1]].Number, Message: fmt.Sprintf("%q の見出しが %d 件あります。1つにまとめます", heading, len(at))}}, nil
 	}
-	return checkSection(path, lines[at[0]].Number, section(lines, at[0])), nil
+	orig := strings.Split(string(content), "\n")
+	body := section(lines, at[0])
+	end := len(orig)
+	if next := at[0] + 1 + len(body); next < len(lines) {
+		end = lines[next].Number - 1
+	}
+	return checkSection(path, lines[at[0]].Number, body, orig, end)
 }
 
 // 見出しの形をした行を、見出しとして読まなかった理由。
@@ -504,18 +517,31 @@ func section(lines []scanLine, start int) []scanLine {
 	return lines[start+1 : end]
 }
 
-func checkSection(path string, headingLine int, body []scanLine) []lintreport.Finding {
+// checkSection は、参照記録の節を検査します。orig は README の元の行（CRLF を LF にしたもの）で、追従レビューの
+// 行の前の空行と、その後ろの行を、フェンスとコメントを除かずに見るのに使います。追従レビューの行とその崩れた形は、
+// 版と一覧の検査から外し、checkFollowups だけが見ます。end は節の最後の元の行の番号です（次の1段目か2段目の
+// 見出しの手前、無ければ末尾）。
+func checkSection(path string, headingLine int, body []scanLine, orig []string, end int) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	add := func(line int, msg string) {
 		findings = append(findings, lintreport.Finding{File: path, Line: line, Message: msg})
 	}
 
-	if line, msg, ok := checkDate(body); !ok {
+	line, msg, dateOK := checkDate(body)
+	if !dateOK {
 		if line == 0 {
 			line = headingLine
 		}
 		add(line, msg)
 	}
+	follow, err := checkFollowups(body, orig, end, referenceDate(body, dateOK))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", path)
+	}
+	for _, f := range follow.findings {
+		add(f.Line, f.Message)
+	}
+	body = withoutLines(body, follow.lines)
 	if !hasProviderVersion(body) {
 		add(headingLine, "節に AWS Provider の version（`AWS Provider v6.70.0` の形）がありません")
 	}
@@ -527,7 +553,370 @@ func checkSection(path string, headingLine int, body []scanLine) []lintreport.Fi
 			add(f.Line, f.Message)
 		}
 	}
-	return findings
+	return findings, nil
+}
+
+// referenceDate は、dateOK なら節の `参照日: ` の行の日付を返します。dateOK でないときと、読めないときは nil です。
+func referenceDate(body []scanLine, dateOK bool) *time.Time {
+	if !dateOK {
+		return nil
+	}
+	var refDate *time.Time
+	for _, l := range body {
+		if v, found := strings.CutPrefix(l.Text, datePrefix); found {
+			if d, err := time.Parse(dateLayout, v[:dateLayoutSize]); err == nil {
+				refDate = &d
+			}
+		}
+	}
+	return refDate
+}
+
+// followups は checkFollowups の結果です。lines は、追従レビューの行とその崩れた形の行の番号です。
+type followups struct {
+	findings []lintreport.Finding
+	lines    map[int]bool
+}
+
+// checkFollowups は、節の追従レビュー（ADR-0206 決定12・13）の行を検査します。追従レビューの行が無いことは
+// 違反ではありません。行を形で拾う経路（元の行が行頭から `追従レビュー` で始まる行と、followupMalformed の崩れた
+// 形）と、isFollowupCandidate で印を外して拾う経路の2つで拾い、行の番号の集合が食い違えば、片方が拾い損ねた形が
+// あるので errCountMismatch を返します。end は節の最後の元の行の番号で、置き場はそこまでの元の行で見ます。
+func checkFollowups(body []scanLine, orig []string, end int, refDate *time.Time) (followups, error) {
+	res, wellFormed, candidates := classifyFollowups(body, orig)
+	if err := matchCandidates(candidates, res.lines); err != nil {
+		return res, err
+	}
+	for _, l := range wellFormed {
+		for _, msg := range checkFollowupLine(l.Text, refDate) {
+			res.findings = append(res.findings, lintreport.Finding{Line: l.Number, Message: msg})
+		}
+	}
+	res.findings = append(res.findings, placementFindings(res.lines, orig, end)...)
+	return res, nil
+}
+
+// classifyFollowups は、body の行を2つの経路で拾います。res.lines は形で拾った行（行頭から `追従レビュー` で始まる
+// 行と崩れた形）の番号、res.findings は崩れた形の違反、wellFormed は行頭から書いた行、candidates は
+// isFollowupCandidate で拾った行の番号です。
+func classifyFollowups(body []scanLine, orig []string) (res followups, wellFormed []scanLine, candidates map[int]bool) {
+	res = followups{lines: map[int]bool{}}
+	candidates = map[int]bool{}
+	for _, l := range body {
+		if isFollowupCandidate(l.Text) {
+			candidates[l.Number] = true
+		}
+		raw := orig[l.Number-1]
+		switch {
+		case strings.HasPrefix(raw, followupLabel) && strings.HasPrefix(l.Text, followupLabel):
+			wellFormed = append(wellFormed, l)
+			res.lines[l.Number] = true
+		case followupMalformed.MatchString(l.Text), strings.HasPrefix(l.Text, followupLabel):
+			res.lines[l.Number] = true
+			res.findings = append(res.findings, lintreport.Finding{
+				Line:    l.Number,
+				Message: "字下げした行・一覧の項目・前にコメントを置いた行の `追従レビュー:` は読みません。行頭から書きます",
+			})
+		}
+	}
+	return res, wellFormed, candidates
+}
+
+// placementFindings は、追従レビューの行の置き場を元の行で検査します。各行の前の元の行が空行で、最初の行から end
+// （節の最後の元の行の番号）までに、追従レビューの行と空行のほかの行が無いことを見ます。lines が空なら違反はありません。
+func placementFindings(lines map[int]bool, orig []string, end int) []lintreport.Finding {
+	if len(lines) == 0 {
+		return nil
+	}
+	var out []lintreport.Finding
+	first := end
+	for n := range lines {
+		first = min(first, n)
+		if n < 2 || strings.TrimSpace(orig[n-2]) != "" {
+			out = append(out, lintreport.Finding{Line: n, Message: "追従レビューの行の前に空行がありません"})
+		}
+	}
+	for n := first; n <= end; n++ {
+		if lines[n] || strings.TrimSpace(orig[n-1]) == "" {
+			continue
+		}
+		out = append(out, lintreport.Finding{
+			Line:    n,
+			Message: "追従レビューの行より後ろの節に、追従レビューの行と空行のほかの行があります。追従レビューの行は節の末尾に置きます",
+		})
+	}
+	return out
+}
+
+// matchCandidates は、2つの経路で拾った行の番号の集合が食い違えば、片側にだけ在る行を名指して errCountMismatch を
+// 返します。件数ではなく集合で比べるので、逆向きの食い違いが同じ数でも相殺しません。
+func matchCandidates(candidates, found map[int]bool) error {
+	if only := lineDiff(candidates, found); only != "" {
+		return xerrors.Wrapf(errCountMismatch, "追従レビューの候補の行と、形で拾った行が食い違います（%s）", only)
+	}
+	return nil
+}
+
+// lineDiff は、片方にだけ在る行の番号を名指す文を返します。食い違いが無ければ空です。
+func lineDiff(candidates, found map[int]bool) string {
+	var parts []string
+	for _, side := range []struct {
+		name     string
+		a, other map[int]bool
+	}{{"候補にだけ在る", candidates, found}, {"形でだけ拾った", found, candidates}} {
+		var only []int
+		for n := range side.a {
+			if !side.other[n] {
+				only = append(only, n)
+			}
+		}
+		if len(only) > 0 {
+			sort.Ints(only)
+			parts = append(parts, fmt.Sprintf("%s行: %v", side.name, only))
+		}
+	}
+	return strings.Join(parts, "、")
+}
+
+// checkFollowupLine は、行頭が `追従レビュー` の1行の形・日付・件数・版を検査し、違反の文を返します。refDate は
+// 参照日で、参照日の検査が通ったときだけ渡ります。
+func checkFollowupLine(text string, refDate *time.Time) []string {
+	f, ok := parseFollowup(text)
+	if !ok {
+		return []string{"追従レビューの行が `追従レビュー: YYYY-MM-DD（契機: …、範囲: …、読んだ版: Provider <版>…）: 対象 <n>・差異なし <n>・逸脱宣言あり <n>・差異あり <n>・未判定 <n>` の形ではありません"}
+	}
+	var msgs []string
+	date, err := time.Parse(dateLayout, f.date)
+	switch {
+	case err != nil:
+		msgs = append(msgs, fmt.Sprintf("追従レビューの日付 %q を日付（%s）として読めません", f.date, dateShape))
+	case refDate != nil && date.Before(*refDate):
+		msgs = append(msgs, fmt.Sprintf("追従レビューの日付 %s が参照日 %s より前です", f.date, refDate.Format(dateLayout)))
+	}
+	for i, name := range followupMetaNames {
+		if strings.TrimSpace(f.meta[i]) == "" {
+			msgs = append(msgs, fmt.Sprintf("追従レビューの %s が空です", name))
+		}
+	}
+	if !followupVersion.MatchString(f.meta[2]) {
+		msgs = append(msgs, "追従レビューの読んだ版が `Provider <版>` で始まりません")
+	}
+	if providerVersion.MatchString(text) {
+		msgs = append(msgs, "追従レビューの行に `AWS Provider` の版の字面があります。最初の参照の版と取り違えるので `読んだ版: Provider <版>` と書きます")
+	}
+	counts := make([]int64, len(followupCountNames))
+	for i, name := range followupCountNames {
+		v := f.counts[i]
+		n, err := strconv.ParseInt(v, 10, 32)
+		if !followupCount.MatchString(v) || err != nil {
+			msgs = append(msgs, fmt.Sprintf("追従レビューの %s の件数 %q を数として読めません", name, v))
+			return msgs
+		}
+		counts[i] = n
+	}
+	if counts[0] == 0 {
+		msgs = append(msgs, "追従レビューの対象が0件です")
+	}
+	if sum := counts[1] + counts[2] + counts[3] + counts[4]; sum != counts[0] {
+		msgs = append(msgs, fmt.Sprintf("追従レビューの判定と未判定の件数の合計 %d が、対象の %d 件と一致しません", sum, counts[0]))
+	}
+	return msgs
+}
+
+var (
+	followupMetaNames  = []string{"契機", "範囲", "読んだ版"}
+	followupCountNames = []string{"対象", "差異なし", "逸脱宣言あり", "差異あり", "未判定"}
+)
+
+// followupFields は、追従レビューの1行を欄に分けたものです。meta は契機・範囲・読んだ版、counts は
+// followupCountNames の順の件数の字面です。
+type followupFields struct {
+	date   string
+	meta   [3]string
+	counts [5]string
+}
+
+// parseFollowup は、追従レビューの1行を欄に分けます。欄の区切りは括弧の外の字面だけで読み、括弧の中の
+// `、範囲: ` や `・未判定` は欄の中身として扱います。区切りが無い・重なる・順が違うときは ok が false です。
+func parseFollowup(text string) (followupFields, bool) {
+	var f followupFields
+	rest, ok := strings.CutPrefix(text, followupLabel+": ")
+	if !ok || len(rest) < dateLayoutSize {
+		return f, false
+	}
+	f.date, rest = rest[:dateLayoutSize], rest[dateLayoutSize:]
+	rest, ok = strings.CutPrefix(rest, "（")
+	if !ok {
+		return f, false
+	}
+	end := closingParen(rest)
+	if end < 0 {
+		return f, false
+	}
+	metaText, tail := rest[:end], rest[end+len("）"):]
+	tail, ok = strings.CutPrefix(tail, ": ")
+	if !ok {
+		return f, false
+	}
+
+	if f.meta, ok = parseMeta(metaText); !ok {
+		return f, false
+	}
+	if f.counts, ok = parseCounts(tail); !ok {
+		return f, false
+	}
+	return f, true
+}
+
+// parseMeta は、括弧の中の `契機: …、範囲: …、読んだ版: …` を3つの欄に分けます。欄の名前は、括弧の外の `、` の
+// 直後でだけ読みます。最初の断片は契機の値で、その中の `範囲: ` は値の一部です。欄が重なる・順が違う・足りないときは
+// ok が false です。
+func parseMeta(metaText string) (meta [3]string, ok bool) {
+	metaText, ok = strings.CutPrefix(metaText, followupMetaNames[0]+": ")
+	if !ok {
+		return meta, false
+	}
+	all := []string{followupMetaNames[0] + ": ", followupMetaNames[1] + ": ", followupMetaNames[2] + ": "}
+	idx := 0
+	for i, part := range splitOutside(metaText, "、") {
+		if i > 0 {
+			label := metaLabel(part, all)
+			switch {
+			case label != "" && idx+1 < len(all) && label == all[idx+1]:
+				idx++
+				meta[idx] = strings.TrimPrefix(part, label)
+				continue
+			case label != "":
+				return meta, false
+			}
+			meta[idx] += "、"
+		}
+		meta[idx] += part
+	}
+	return meta, idx == len(all)-1
+}
+
+// metaLabel は、part が始まる labels の欄の名前を返します。どれでも始まらなければ空です。
+func metaLabel(part string, labels []string) string {
+	label := ""
+	for _, l := range labels {
+		if strings.HasPrefix(part, l) {
+			label = l
+		}
+	}
+	return label
+}
+
+// parseCounts は、`対象 <n>・差異なし <n>・逸脱宣言あり <n>・差異あり <n>[（…）]・未判定 <n>` を、括弧の外の `・` で
+// 分け、followupCountNames の順の件数の字面を返します。数かどうかは見ません。項目の数・名前・順が違うときは ok が
+// false です。
+func parseCounts(tail string) (counts [5]string, ok bool) {
+	items := splitOutside(tail, "・")
+	if len(items) != len(followupCountNames) {
+		return counts, false
+	}
+	for i, name := range followupCountNames {
+		v, found := strings.CutPrefix(items[i], name+" ")
+		if !found {
+			return counts, false
+		}
+		if i == 3 {
+			if v, ok = stripNote(v); !ok {
+				return counts, false
+			}
+		}
+		counts[i] = v
+	}
+	return counts, true
+}
+
+// stripNote は、差異ありの件数の後ろの `（…）` を外します。括弧が閉じない、閉じた後ろに字があるときは ok が false です。
+// 括弧が無ければ v をそのまま返します。
+func stripNote(v string) (string, bool) {
+	p := strings.Index(v, "（")
+	if p < 0 {
+		return v, true
+	}
+	if c := closingParen(v[p+len("（"):]); c < 0 || p+len("（")+c+len("）") != len(v) {
+		return v, false
+	}
+	return v[:p], true
+}
+
+// closingParen は、開いた全角の括弧の直後から始まる s で、それを閉じる `）` の位置を返します。無ければ -1 です。
+func closingParen(s string) int {
+	depth := 0
+	for i, r := range s {
+		switch r {
+		case '（':
+			depth++
+		case '）':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
+}
+
+// splitOutside は、s を全角の括弧の外の sep で分けます。
+func splitOutside(s, sep string) []string {
+	var parts []string
+	depth, from := 0, 0
+	for i, r := range s {
+		switch {
+		case r == '（':
+			depth++
+		case r == '）' && depth > 0:
+			depth--
+		case depth == 0 && strings.HasPrefix(s[i:], sep):
+			parts = append(parts, s[from:i])
+			from = i + len(sep)
+		}
+	}
+	return append(parts, s[from:])
+}
+
+// isFollowupCandidate は、字下げ・引用の `>`・一覧の印（入れ子を含む）を外すと `追従レビュー` で始まる行かを
+// 返します。checkFollowups が形で拾った行と突き合わせる、正規表現に依らない経路です。番号の印は桁数を問わない
+// （形の経路は CommonMark の9桁までなので、10桁の番号は食い違いになり、止まります）。
+func isFollowupCandidate(text string) bool {
+	t := text
+	for {
+		next := stripMarkers(t)
+		if next == t {
+			break
+		}
+		t = next
+	}
+	return strings.HasPrefix(t, followupLabel)
+}
+
+// stripMarkers は、t の行頭の字下げと引用の `>` を外し、続く一覧の印（`-`・`*`・`+` か、数字の後ろに `.` か `)`。
+// どれも後ろに空白かタブが要る）を1段だけ外したものを返します。
+func stripMarkers(t string) string {
+	t = strings.TrimLeft(t, " \t>")
+	for _, m := range []string{"-", "*", "+"} {
+		if rest, ok := strings.CutPrefix(t, m); ok && (strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "\t")) {
+			t = rest
+		}
+	}
+	if i := strings.IndexFunc(t, func(r rune) bool { return r < '0' || r > '9' }); i > 0 && i < len(t)-1 && (t[i] == '.' || t[i] == ')') && (t[i+1] == ' ' || t[i+1] == '\t') {
+		t = t[i+1:]
+	}
+	return t
+}
+
+// withoutLines は、番号が drop に在る行を除いた body を返します。
+func withoutLines(body []scanLine, drop map[int]bool) []scanLine {
+	out := make([]scanLine, 0, len(body))
+	for _, l := range body {
+		if !drop[l.Number] {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // checkDate は、節の `参照日: ` の行が1つだけ在り、日付として読めるかを返します。違反のとき、行が無ければ

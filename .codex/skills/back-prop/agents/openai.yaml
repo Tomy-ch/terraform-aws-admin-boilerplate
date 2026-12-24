@@ -1,0 +1,4 @@
+interface:
+  display_name: "宣言と実装のずれの点検"
+  short_description: "層ごとに宣言と実装のずれを点検する"
+  default_prompt: "$back-prop で宣言と実装のずれを点検し、所見を日本語で報告してください。"

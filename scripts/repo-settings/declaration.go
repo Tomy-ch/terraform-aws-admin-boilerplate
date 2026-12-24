@@ -17,6 +17,19 @@ import (
 // 分岐のパターンの単一宣言（ADR-0603 決定1）。読み方と検証は branchdecl が持つ。
 type branches = branchdecl.Branches
 
+// readBranches は、root の分岐のパターンの宣言を読み、デプロイブランチがどれも env を持つことを確かめます
+// （[branchdecl.Branches.RequireEnv]）。
+func readBranches(root string) (branches, error) {
+	b, err := branchdecl.Read(filepath.Join(root, branchesFile))
+	if err != nil {
+		return branches{}, err
+	}
+	if err := b.RequireEnv(); err != nil {
+		return branches{}, xerrors.Wrapf(err, "%s", branchesFile)
+	}
+	return b, nil
+}
+
 // environment は、デプロイの environment 1件の宣言（ADR-0603 決定4）。
 // パターンは持たず、deploy_from が種類を名指す。展開は branches から行う（同 決定3）。
 type environment struct {
@@ -263,17 +276,19 @@ const (
 	setRuleset = "ruleset"
 	setDeploy  = workflow.SetDeploy
 	setLines   = workflow.SetLines
-	// setGate は、線の ruleset の対象（env を持たないデプロイブランチと各線。[linesIncludes] と同じ集合）。
+	// setGate は、線の ruleset の対象（各線。[linesIncludes] と同じ集合）。
 	setGate = "gate"
 	// setDeployEnv は、env を持つデプロイブランチの集合（ruleset deploy-<branch> の対象を合わせたもの）。
 	setDeployEnv = "deploy-env"
+	// setReleaseBaseLines は、release_base のデプロイブランチと各線の集合（知識グラフを公開する workflow の起動条件）。
+	setReleaseBaseLines = "release-base-lines"
 )
 
-// deployNamesByEnv は、env を持つ（withEnv が真）か持たないデプロイブランチの名前を宣言の順に返します。
-func deployNamesByEnv(b branches, withEnv bool) []string {
+// envDeployNames は、env を持つデプロイブランチの名前を宣言の順に返します。
+func envDeployNames(b branches) []string {
 	var out []string
 	for _, d := range b.Deploy {
-		if (d.Env != "") == withEnv {
+		if d.Env != "" {
 			out = append(out, d.Branch)
 		}
 	}
@@ -293,14 +308,20 @@ func triggerPatterns(b branches, set string) ([]string, error) {
 	case setLines:
 		out = append(out, lineGlobs(b)...)
 	case setGate:
-		out = append(out, deployNamesByEnv(b, false)...)
 		out = append(out, lineGlobs(b)...)
 	case setDeployEnv:
-		out = append(out, deployNamesByEnv(b, true)...)
+		out = append(out, envDeployNames(b)...)
+	case setReleaseBaseLines:
+		base, ok := b.ReleaseBase()
+		if !ok {
+			return nil, xerrors.Wrapf(errBranchSet, "集合 %s の release_base のデプロイブランチがありません", set)
+		}
+		out = append(out, base.Branch)
+		out = append(out, lineGlobs(b)...)
 	default:
 		env, ok := workflow.DeployEnvOf(set)
 		if !ok {
-			return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s / %s<env>）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv, workflow.SetDeployEnvOf)
+			return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s / %s / %s<env>）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv, setReleaseBaseLines, workflow.SetDeployEnvOf)
 		}
 		d, found := b.DeployForEnv(env)
 		if !found {

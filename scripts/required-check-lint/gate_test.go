@@ -1214,7 +1214,27 @@ func Test_callerIf(t *testing.T) {
 
 	t.Run("取り消しでなければ、changes が success でないか run に名前が在るときに走る式を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "!cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'go-lint'))", callerIf("go-lint"))
+		assert.Equal(t, "!cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'go-lint'))", callerIf(checksdecl.Check{Name: "go-lint"}))
+	})
+
+	t.Run("plan の検査は、検出の成功を積の1項に持つ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "!cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-dev'))",
+			callerIf(checksdecl.Check{Name: "terraform-plan-dev", PlanEnv: "dev"}))
+	})
+}
+
+func Test_callerNeeds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan でない検査は changes だけ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"changes"}, callerNeeds(checksdecl.Check{Name: "go-lint"}))
+	})
+
+	t.Run("plan の検査は changes と検出の job", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"changes", "detect-infra-code"}, callerNeeds(checksdecl.Check{Name: "terraform-plan-dev", PlanEnv: "dev"}))
 	})
 }
 
@@ -1286,9 +1306,9 @@ func Test_callerFindings(t *testing.T) {
 		"if: が fail open しない":      {gate, "    needs: changes\n    if: ${{ contains(fromJSON(needs.changes.outputs.run), 'a') }}\n", []string{"if: は `${{ !cancelled()"}},
 		"if: に条件を足す":               {gate, "    needs: changes\n" + strings.Replace(ifA, " }}", " && false }}", 1), []string{"if: は `${{ !cancelled()"}},
 		"needs が無い":                {gate, ifA, []string{"needs: がありません"}},
-		"needs がほかの job も持つ":       {gate, "    needs: [changes, call-b]\n" + ifA, []string{"needs: は `changes` だけにします"}},
-		"needs が別の job":            {gate, "    needs: call-b\n" + ifA, []string{"needs: は `changes` だけにします"}},
-		"needs が空の配列":              {gate, "    needs: []\n" + ifA, []string{"needs: は `changes` だけにします"}},
+		"needs がほかの job も持つ":       {gate, "    needs: [changes, call-b]\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
+		"needs が別の job":            {gate, "    needs: call-b\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
+		"needs が空の配列":              {gate, "    needs: []\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
 		"線の検証の call-* が if: を持つ":   {line, "    if: always()\n", []string{"線の検証と定期の検証は検査を path で絞らず"}},
 		"線の検証の call-* が with: を持つ": {line, "    with:\n      x: y\n", []string{"with: を置けません"}},
 	} {
@@ -1299,6 +1319,41 @@ func Test_callerFindings(t *testing.T) {
 			for i, w := range cs.want {
 				assert.Equal(t, "g.yaml", got[i].File)
 				assert.Contains(t, got[i].Message, "job `call-a` ")
+				assert.Contains(t, got[i].Message, w)
+			}
+		})
+	}
+
+	plan := declCheck("a", "a.yaml", checksdecl.ScopeTree, true)
+	plan.PlanEnv = "dev"
+	ifPlan := "    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}\n"
+
+	t.Run("plan の検査は、検出の job を needs に持ち、検出の成功を積の1項に持つなら違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, callerFindings(gate, "g.yaml", job(t, "    needs: [changes, detect-infra-code]\n"+ifPlan), plan, called))
+	})
+
+	for name, cs := range map[string]struct {
+		check checksdecl.Check
+		body  string
+		want  []string
+	}{
+		"plan の検査の needs が changes だけ":          {plan, "    needs: changes\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs が検出の job だけ":           {plan, "    needs: detect-infra-code\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs が検出の job を別の job に替える": {plan, "    needs: [changes, call-b]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs の順が逆":                  {plan, "    needs: [detect-infra-code, changes]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の needs がほかの job も持つ":          {plan, "    needs: [changes, detect-infra-code, call-b]\n" + ifPlan, []string{"needs: は `[changes, detect-infra-code]` だけにします"}},
+		"plan の検査の if: が検出の成功を見ない":              {plan, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan の検査の if: が検出の成功を論理和で見る":           {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "needs.detect-infra-code.result == 'success' &&", "(needs.detect-infra-code.result == 'success' || always()) &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan の検査の if: が検出の失敗を見る":               {plan, "    needs: [changes, detect-infra-code]\n" + strings.Replace(ifPlan, "== 'success' &&", "!= 'success' &&", 1), []string{"if: は `${{ !cancelled() && needs.detect-infra-code.result == 'success'"}},
+		"plan でない検査が検出の job を needs に持つ":        {c, "    needs: [changes, detect-infra-code]\n" + ifA, []string{"needs: は `[changes]` だけにします"}},
+		"plan でない検査が検出の成功を if: に持つ":             {c, "    needs: changes\n" + ifPlan, []string{"if: は `${{ !cancelled() && (needs.changes.result"}},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			got := callerFindings(gate, "g.yaml", job(t, cs.body), cs.check, called)
+			require.Len(t, got, len(cs.want))
+			for i, w := range cs.want {
 				assert.Contains(t, got[i].Message, w)
 			}
 		})
@@ -2044,6 +2099,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
         env:
+          GH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.base_ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -2187,9 +2243,9 @@ func Test_sourceEnvFindings(t *testing.T) {
 		require.NoError(t, yaml.Unmarshal([]byte(env+"run: make deploy-source-check RUNNER_MODE=host\n"), &n))
 		return n.Content[0]
 	}
-	const full = "env:\n  BASE_REF: ${{ github.base_ref }}\n  BASE_SHA: ${{ github.event.pull_request.base.sha }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
+	const full = "env:\n  GH_TOKEN: ${{ github.token }}\n  BASE_REF: ${{ github.base_ref }}\n  BASE_SHA: ${{ github.event.pull_request.base.sha }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
 
-	t.Run("Pull Request の4つの値だけなら違反0件", func(t *testing.T) {
+	t.Run("Pull Request の4つの値と token だけなら違反0件", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, sourceEnvFindings("x.yaml", "deploy-source-check-dev", step(t, full)))
 	})
@@ -2199,6 +2255,7 @@ func Test_sourceEnvFindings(t *testing.T) {
 		"env が無い":                 "",
 		"BASE_REF の値が違う":          strings.Replace(full, "${{ github.base_ref }}", "develop", 1),
 		"DEFAULT_BRANCH が無い":      strings.Replace(full, "  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "", 1),
+		"GH_TOKEN が無い":            strings.Replace(full, "  GH_TOKEN: ${{ github.token }}\n", "", 1),
 		"名前を足す":                   full + "  MAKEFLAGS: -i\n",
 		"引用した BASE_REF の末尾に空白を置く": strings.Replace(full, "BASE_REF: ${{ github.base_ref }}", `BASE_REF: "${{ github.base_ref }} "`, 1),
 		"env が mapping でない":       "env: x\n",
@@ -2423,5 +2480,18 @@ func Test_dailySchedule(t *testing.T) {
 	t.Run("値が無ければ偽", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, dailySchedule(nil))
+	})
+}
+
+func Test_envOfLines(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前と値の行を名前から値へ読み、値の中の区切りは値に残す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, map[string]string{"A": "${{ x }}", "B": "c: d"}, envOfLines([]string{"A: ${{ x }}", "B: c: d"}))
+	})
+	t.Run("行が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, envOfLines(nil))
 	})
 }
