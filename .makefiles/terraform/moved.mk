@@ -16,13 +16,12 @@ moved-check: moved-verify moved-detect
 moved-verify:
 	$(call HCL_VERIFY,$(MV_OUT)/verify,$(MV_POLICY),$(MV_FIXTURES),$(MV_NS))
 
-# moved-check の base は最初の親の木を git（cat-file・archive）で取り出すので、ホストで起動する。
-# bundle と envs は JSON を読み書きするだけなので、ツールランナーで起動する。
+# moved-check は、base も git（cat-file・archive）で読むだけなので、どれもツールランナーで起動する（共通の git ディレクトリを読み取り専用で mount する）。
 .PHONY: moved-detect ## 最初の親の木と HEAD の木の resource と module の宣言を比べ、消えた宣言の moved・removed を検査する
 moved-detect:
 	@rm -rf $(MV_OUT)/base $(MV_OUT)/base-input $(MV_OUT)/head
 	@mkdir -p $(MV_OUT)/base-input $(MV_OUT)/head
-	@$(call RUN_SCRIPT_HOST,moved-check,base -out $(MV_OUT)/base)
+	@$(call RUN_SCRIPT,moved-check,base -out $(MV_OUT)/base)
 	@$(call HCL_TALLY,$(MV_OUT)/base,$(MV_OUT)/base-input,$(MV_ROOTS))
 	@$(call HCL_INPUT,$(MV_OUT)/base,$(MV_OUT)/base-input,$(MV_ROOTS))
 	@$(call RUN_SCRIPT,moved-check,bundle -doc $(MV_OUT)/base-input/hcl-input.json -counts $(MV_OUT)/base-input/hcl-counts.json -out $(MV_OUT)/moved-base.json)

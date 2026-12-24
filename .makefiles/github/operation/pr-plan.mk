@@ -6,6 +6,7 @@
 # PR と CHECK は人が渡す値。レシピの本文に埋めず、字面のまま環境変数で渡す。
 pr-plan: export PR_PLAN_PR = $(call literal_value,PR)
 pr-plan: export PR_PLAN_CHECK = $(call literal_value,CHECK)
+# host(pr-plan): github — ホストの gh の認証で Pull Request の check を読む
 pr-plan:
 	@$(call RUN_SCRIPT_HOST,pr-plan,-pr "$$PR_PLAN_PR" -check "$$PR_PLAN_CHECK")
 
