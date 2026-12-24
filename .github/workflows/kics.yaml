@@ -5,14 +5,6 @@ name: KICS
 # `kics-scan disable` comments. How the tool is run: ADR-0503 決定7, scripts/iac-scan.
 
 on:
-  push:
-    branches: # branch-set: deploy
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
   workflow_dispatch:
   workflow_call:
 
