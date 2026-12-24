@@ -155,7 +155,8 @@ func builtFresh(ctx context.Context, root string) bool {
 	return id != "" && err == nil && id == hash
 }
 
-// embeddedID は、build の記録の -ldflags から、`-X main.buildID=` で埋め込んだ値を返します。無ければ空。
+// embeddedID は、build の記録の -ldflags から、`-X main.buildID=` で埋め込んだ値を返します。無ければ空。-trimpath で build した
+// binary は -ldflags を記録しないので空になり、期限の後は build を終えていても前の binary へ戻す（安全な側）。
 func embeddedID(info *debug.BuildInfo) string {
 	for _, st := range info.Settings {
 		if st.Key != "-ldflags" {
@@ -249,10 +250,12 @@ func buildTree(ctx context.Context, root string) error {
 	cmd.WaitDelay = time.Second
 	start := time.Now()
 	err = cmd.Run()
-	if ctx.Err() != nil && ownMarker(root, start) && !builtFresh(ctx, root) {
-		// prev が無ければ Rename は落ち、binary はそのまま残る。
-		_ = os.Rename(filepath.Join(root, filepath.FromSlash(buildPrevRel)), filepath.Join(root, filepath.FromSlash(binaryRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
-		_ = os.Remove(filepath.Join(root, filepath.FromSlash(buildRunningRel)))                                                  //nolint:gosec // G703: 木の直下からの固定の相対の path
+	if ctx.Err() != nil && ownMarker(root, start) {
+		if !builtFresh(ctx, root) {
+			// prev が無ければ Rename は落ち、binary はそのまま残る。
+			_ = os.Rename(filepath.Join(root, filepath.FromSlash(buildPrevRel)), filepath.Join(root, filepath.FromSlash(binaryRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
+		}
+		_ = os.Remove(filepath.Join(root, filepath.FromSlash(buildRunningRel))) //nolint:gosec // G703: 木の直下からの固定の相対の path
 	}
 
 	return xerrors.Wrap(err, buildTarget)

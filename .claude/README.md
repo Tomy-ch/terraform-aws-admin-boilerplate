@@ -67,7 +67,7 @@
 - `make agent-hook-build` は、build の間だけ `tmp/bin/.agent-hook.build.running` を置き、10分の内の印が在れば始めずに落ちる。作り直しも印が在れば始めず、知らせは「別の build が走っている印があります」になる。手で打つ build と作り直しが、同じ binary と `.agent-hook.prev` を書き合わないためである。
   - 印を見てから置くまでの間は排他でないので、ほぼ同時に始めた2本は重なりうる。作り直しの make が別の build の印に拒まれて落ちたときは、失敗を記録しない。
   - 印は recipe の終わりと、INT・HUP・TERM で外す。INT・HUP・TERM では、build の前の binary も戻す。`kill -9` や OOM で落ちた build の印は残り、10分経つまで手の build と作り直しを止める。
-  - 期限で止めた作り直しは、印を外し、build の前の binary を戻す。ただし、印が起動から30秒より後に置き直されていれば（手の build のもの）触れず、binary が既に source の hash を埋め込んでいれば（build の記録の `-ldflags` を読む）戻さない。
+  - 期限で止めた作り直しは、印を外し、build の前の binary を戻す。ただし、印が起動から30秒より後に置き直されていれば（手の build のもの）どちらにも触れない。binary が既に source の hash を埋め込んでいれば（build の記録の `-ldflags` を読む）、印は外し、binary は戻さない。
   - 10分は recipe の `find -mmin -10` と Go の `rebuildTimeout` の2箇所に書いてある。BSD の find は分を切り上げるので、recipe は約9分を過ぎた印を古いと読む。
 - source の Go のファイルを変えただけで、次の hook が host で `make agent-hook-build` を走らせる。この起動は Bash の道具も command-guard も通らず、道具の呼び出しの記録に残らない。残るのは hook の知らせと、上のログと記録である。
 

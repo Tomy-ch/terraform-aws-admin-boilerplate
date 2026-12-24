@@ -662,7 +662,7 @@ func Test_embeddedID(t *testing.T) {
 	t.Parallel()
 
 	setting := func(v string) *debug.BuildInfo {
-		return &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "-trimpath", Value: "true"}, {Key: "-ldflags", Value: v}}}
+		return &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "CGO_ENABLED", Value: "0"}, {Key: "-ldflags", Value: v}}}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
