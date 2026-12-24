@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,7 +22,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-const lockMise = `[tools]
+const lockMise = `min_version = "2026.12.6"
+
+[tools]
 actionlint = "1.7.12"
 "aqua:aws/aws-cli" = "2.36.40"
 "github:terraform-linters/tflint-ruleset-aws" = "0.50.0"
@@ -32,6 +35,9 @@ actionlint = "1.7.12"
 disable_tools = ["npm:markdownlint-cli2"]
 lockfile_platforms = ["linux-x64"]
 `
+
+// lockMiseVersionOut は、lockMise の min_version と同じ版の mise の `mise --version` の stdout。
+const lockMiseVersionOut = "2026.12.6 linux-x64 (2026-12-10)\n"
 
 const lockSound = `lockfile_version = 3
 
@@ -63,7 +69,7 @@ version = "1.10.0"
 backend = "go:golang.org/x/vuln/cmd/govulncheck"
 `
 
-// lockTables は lockMise と lockSound に当てる表。孤児の検査が、fixture に無い本物の道具を名指さないように持つ。
+// 孤児の検査が、フィクスチャに無い本番用の表の項目を名指さないように専用の表を使う。
 var lockTables = sourceTables{
 	short:        map[string]string{"actionlint": "aqua:rhysd/actionlint"},
 	dist:         map[string]distSource{"aqua:aws/aws-cli": {"awscli.amazonaws.com", []string{"/awscli-exe-"}}},
@@ -71,7 +77,7 @@ var lockTables = sourceTables{
 	githubOwners: map[string]string{"terraform-linters": "x"},
 }
 
-// lockRepo は mise.toml と mise.lock を持つ一時リポジトリの root を返す。lock が空なら mise.lock を置かない。
+// lock が空なら mise.lock を置かない。
 func lockRepo(t *testing.T, mise, lock string) string {
 	t.Helper()
 	root := t.TempDir()
@@ -83,7 +89,6 @@ func lockRepo(t *testing.T, mise, lock string) string {
 	return root
 }
 
-// pyLockMise は、core:python と aqua の uv を lock し、pypi の道具を disable_tools で外す宣言。
 const pyLockMise = `[tools]
 python = "3.14.10"
 "aqua:astral-sh/uv" = "0.13.13"
@@ -94,7 +99,6 @@ disable_tools = ["pypi:graphifyy"]
 lockfile_platforms = ["linux-x64", "macos-arm64"]
 `
 
-// pyLockSound は、mise lock が pyLockMise に書く形の lock。pypi の道具の entry は持たない。
 const pyLockSound = `lockfile_version = 3
 
 [[tools."aqua:astral-sh/uv"]]
@@ -140,10 +144,126 @@ var pyLockTables = sourceTables{
 func Test_command(t *testing.T) {
 	t.Parallel()
 
-	c := command(context.Background(), "/x", []string{"A=1"}, stepMiseLock, "go", "aqua:o/r")
-	assert.Equal(t, []string{"mise", "lock", "--", "go", "aqua:o/r"}, c.Args)
-	assert.Equal(t, "/x", c.Dir)
-	assert.Equal(t, []string{"A=1"}, c.Env)
+	t.Run("lock の段は道具を境の後ろに置いて mise lock を組む", func(t *testing.T) {
+		t.Parallel()
+		c := command(context.Background(), "/x", []string{"A=1"}, stepMiseLock, "go", "aqua:o/r")
+		assert.Equal(t, []string{"mise", "lock", "--", "go", "aqua:o/r"}, c.Args)
+		assert.Equal(t, "/x", c.Dir)
+		assert.Equal(t, []string{"A=1"}, c.Env)
+	})
+
+	t.Run("版の段は mise --version を組む", func(t *testing.T) {
+		t.Parallel()
+		c := command(context.Background(), "/x", []string{"A=1"}, stepMiseVersion)
+		assert.Equal(t, []string{"mise", "--version"}, c.Args)
+		assert.Equal(t, "/x", c.Dir)
+		assert.Equal(t, []string{"A=1"}, c.Env)
+	})
+}
+
+func Test_declaredMise(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最上位の min_version を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := declaredMise([]byte(lockMise))
+		require.NoError(t, err)
+		assert.Equal(t, "2026.12.6", got)
+	})
+
+	t.Run("min_version が無ければ errShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := declaredMise([]byte("[tools]\ngo = \"1\"\n"))
+		require.ErrorIs(t, err, errShape)
+	})
+
+	t.Run("解釈できない min_version は misetoml の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := declaredMise([]byte("min_version = \"\"\n[tools]\ngo = \"1\"\n"))
+		require.ErrorIs(t, err, misetoml.ErrInvalidMinVersion)
+	})
+
+	for _, v := range []string{"2026.12", "2026.12.6-rc.1", "v2026.12.6", "2026.12.6.1"} {
+		t.Run("x.y.z でない min_version は errShape: "+v, func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredMise([]byte("min_version = \"" + v + "\"\n[tools]\ngo = \"1\"\n"))
+			require.ErrorIs(t, err, errShape)
+		})
+	}
+}
+
+func Test_checkMiseVersion(t *testing.T) {
+	t.Parallel()
+
+	const want = "2026.12.6"
+	tests := []struct {
+		name, out, errOut, rc string
+		ok                    bool
+	}{
+		{"版の後ろに続く情報は見ない", "2026.12.6 macos-arm64 (2026-12-10)\n", "", "", true},
+		{"stderr の警告があっても stdout の版で照らす", "2026.12.6 linux-x64\n", "warn: 2026.12.14\n", "", true},
+		{"新しい版", "2026.12.14 macos-arm64 (2026-12-19)\n", "", "", false},
+		{"古い版", "2026.11.7 linux-x64\n", "", "", false},
+		{"先頭が同じだけの版", "2026.12.60 linux-x64\n", "", "", false},
+		{"pre-release の版", "2026.12.6-rc.1 linux-x64\n", "", "", false},
+		{"stderr にだけ版がある", "", "2026.12.6 linux-x64\n", "", false},
+		{"出力が空", "", "", "", false},
+		{"先頭の語は同じでも 0 以外で終わる", "2026.12.6 linux-x64\n", "mise.toml の min_version に満たない\n", "1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			f := tooltest.New(t)
+			f.Set(stepMiseVersion, "out", tt.out)
+			if tt.errOut != "" {
+				f.Set(stepMiseVersion, "err", tt.errOut)
+			}
+			if tt.rc != "" {
+				f.Set(stepMiseVersion, "rc", tt.rc)
+			}
+
+			path, err := checkMiseVersion(f.Tool(), t.TempDir(), nil, want)
+
+			if tt.ok {
+				require.NoError(t, err)
+				assert.Equal(t, "/bin/sh", path, "照らした起動の実行ファイルを返す")
+				return
+			}
+			require.ErrorIs(t, err, errMiseVersion)
+			assert.Contains(t, err.Error(), want, "宣言の版を添える")
+			assert.Empty(t, path)
+		})
+	}
+
+	t.Run("0 以外で終わったときは終了コードを添える", func(t *testing.T) {
+		t.Parallel()
+		f := tooltest.New(t)
+		f.Set(stepMiseVersion, "rc", "3")
+
+		_, err := checkMiseVersion(f.Tool(), t.TempDir(), nil, want)
+
+		require.ErrorIs(t, err, errMiseVersion)
+		assert.Contains(t, err.Error(), "終了コード 3")
+	})
+
+	t.Run("違う版のときは実際の版を添える", func(t *testing.T) {
+		t.Parallel()
+		f := tooltest.New(t)
+		f.Set(stepMiseVersion, "out", "2026.12.14 macos-arm64\n")
+
+		_, err := checkMiseVersion(f.Tool(), t.TempDir(), nil, want)
+
+		require.ErrorIs(t, err, errMiseVersion)
+		assert.Contains(t, err.Error(), "2026.12.14")
+	})
+
+	t.Run("mise を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := checkMiseVersion(tooltest.Missing, t.TempDir(), nil, want)
+
+		require.ErrorIs(t, err, toolrun.ErrTool)
+	})
 }
 
 func Test_lockTools(t *testing.T) {
@@ -189,7 +309,8 @@ func Test_writeLock(t *testing.T) {
 
 	fakeLock := func(t *testing.T, lock string) *tooltest.Fake {
 		t.Helper()
-		f := tooltest.New(t, tooltest.WithPrelude(`if [ -e "$ctl/lock.src" ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
+		f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ] && [ -e "$ctl/lock.src" ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
+		f.Set(stepMiseVersion, "out", lockMiseVersionOut)
 		if lock != "" {
 			f.Set("lock", "src", lock)
 		}
@@ -203,7 +324,7 @@ func Test_writeLock(t *testing.T) {
 
 		require.NoError(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify))
 
-		assert.Equal(t, []string{"mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
+		assert.Equal(t, []string{"mise-version", "mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
 	})
 
 	t.Run("mise lock の出力を out へ流す", func(t *testing.T) {
@@ -235,24 +356,148 @@ func Test_writeLock(t *testing.T) {
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockFailed)
 	})
 
-	t.Run("mise を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+	t.Run("版の段で mise を起動できなければ toolrun.ErrTool で、照合を走らせず root の lock を変えない", func(t *testing.T) {
 		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		verify := func(string, io.Writer) error {
+			t.Error("mise を起動できないのに署名の照合を走らせた")
+			return nil
+		}
 
-		require.ErrorIs(t, writeLock(lockRepo(t, lockMise, ""), &bytes.Buffer{}, tooltest.Missing, lockTables, passVerify), toolrun.ErrTool)
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, tooltest.Missing, lockTables, verify), toolrun.ErrTool)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "old\n", string(got))
+		assert.Empty(t, candidates(t, root))
+	})
+
+	t.Run("版を照らせなければ、mise lock も照合も走らせず root の lock を変えない", func(t *testing.T) {
+		t.Parallel()
+		noMin := strings.Replace(lockMise, "min_version = \"2026.12.6\"\n", "", 1)
+		withMin := func(v string) string { return strings.Replace(lockMise, "\"2026.12.6\"", v, 1) }
+		tests := []struct {
+			name, mise, start, out, rc string
+			want                       error
+			args                       []string // nil なら mise を1度も起動しない
+		}{
+			{"新しい版", lockMise, "old\n", "2026.12.14 macos-arm64 (2026-12-19)\n", "", errMiseVersion, []string{"mise-version"}},
+			{"古い版", lockMise, "old\n", "2026.11.7 linux-x64\n", "", errMiseVersion, []string{"mise-version"}},
+			{"lock が無いまま始めた", lockMise, "", "2026.12.14 macos-arm64\n", "", errMiseVersion, []string{"mise-version"}},
+			{"出力が空", lockMise, "old\n", "", "", errMiseVersion, []string{"mise-version"}},
+			{"先頭の語は同じでも 0 以外で終わる", lockMise, "old\n", lockMiseVersionOut, "1", errMiseVersion, []string{"mise-version"}},
+			{"min_version が無い", noMin, "old\n", lockMiseVersionOut, "", errShape, nil},
+			{"min_version が x.y.z でない", withMin(`"2026.12"`), "old\n", lockMiseVersionOut, "", errShape, nil},
+			{"min_version を解釈できない", withMin(`""`), "", lockMiseVersionOut, "", misetoml.ErrInvalidMinVersion, nil},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				t.Parallel()
+				root := lockRepo(t, tt.mise, tt.start)
+				f := fakeLock(t, lockSound)
+				f.Set(stepMiseVersion, "out", tt.out)
+				if tt.rc != "" {
+					f.Set(stepMiseVersion, "rc", tt.rc)
+				}
+				verify := func(string, io.Writer) error {
+					t.Error("版を照らせないのに署名の照合を走らせた")
+					return nil
+				}
+
+				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, verify), tt.want)
+
+				assert.Equal(t, tt.args, f.Args(), "mise lock を起動しない")
+				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+				if tt.start == "" {
+					require.ErrorIs(t, err, os.ErrNotExist)
+				} else {
+					require.NoError(t, err)
+					assert.Equal(t, tt.start, string(got))
+				}
+				assert.Empty(t, candidates(t, root))
+			})
+		}
+	})
+
+	t.Run("照らす版は mise.toml の min_version から読む", func(t *testing.T) {
+		t.Parallel()
+		mise := strings.Replace(lockMise, "\"2026.12.6\"", "\"2026.12.14\"", 1)
+
+		ok := fakeLock(t, lockSound)
+		ok.Set(stepMiseVersion, "out", "2026.12.14 linux-x64\n")
+		require.NoError(t, writeLock(lockRepo(t, mise, ""), &bytes.Buffer{}, ok.Tool(), lockTables, passVerify))
+
+		old := fakeLock(t, lockSound)
+		require.ErrorIs(t, writeLock(lockRepo(t, mise, ""), &bytes.Buffer{}, old.Tool(), lockTables, passVerify), errMiseVersion)
+	})
+
+	t.Run("版の段と lock の段に同じ環境を渡す", func(t *testing.T) {
+		t.Parallel()
+		f := fakeLock(t, lockSound)
+		fake := f.Tool()
+		envs := map[string][]string{}
+		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			envs[step] = slices.Clone(env)
+			return fake(ctx, dir, env, step, operands...)
+		}
+
+		require.NoError(t, writeLock(lockRepo(t, lockMise, ""), &bytes.Buffer{}, tool, lockTables, passVerify))
+
+		require.NotEmpty(t, envs[stepMiseLock])
+		assert.Equal(t, envs[stepMiseLock], envs[stepMiseVersion])
+	})
+
+	t.Run("mise lock の段を起動できなければ toolrun.ErrTool", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "old\n")
+		f := fakeLock(t, lockSound)
+		fake := f.Tool()
+		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			c := fake(ctx, dir, env, step, operands...)
+			if step == stepMiseLock {
+				c.Dir = filepath.Join(t.TempDir(), "nonexistent")
+			}
+			return c
+		}
+
+		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, tool, lockTables, passVerify), toolrun.ErrTool)
+
+		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+		require.NoError(t, err)
+		assert.Equal(t, "old\n", string(got))
+	})
+
+	t.Run("mise lock は版を照らした実行ファイルで起動する", func(t *testing.T) {
+		t.Parallel()
+		root := lockRepo(t, lockMise, "")
+		f := fakeLock(t, lockSound)
+		fake := f.Tool()
+		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+			c := fake(ctx, dir, env, step, operands...)
+			if step == stepMiseLock {
+				c.Path, c.Err = "/nonexistent/other-mise", xerrors.New("2回目の PATH の検索の誤り")
+			}
+			return c
+		}
+
+		require.NoError(t, writeLock(root, &bytes.Buffer{}, tool, lockTables, passVerify))
+
+		assert.Equal(t, []string{"mise-version", "mise-lock actionlint aqua:aws/aws-cli github:terraform-linters/tflint-ruleset-aws go:golang.org/x/vuln/cmd/govulncheck"}, f.Args())
 	})
 
 	t.Run("lock する道具が0件なら mise を起動せずに errShape", func(t *testing.T) {
 		t.Parallel()
 		f := fakeLock(t, "")
 
-		require.ErrorIs(t, writeLock(lockRepo(t, "[tools]\n\"npm:a\" = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n", ""), &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errShape)
+		require.ErrorIs(t, writeLock(lockRepo(t, "min_version = \"2026.12.6\"\n[tools]\n\"npm:a\" = \"1\"\n[settings]\ndisable_tools = [\"npm:a\"]\n", ""), &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errShape)
 		assert.Nil(t, f.Calls())
 	})
 
 	t.Run("候補は root の tmp の下の一時ディレクトリで作り、信頼の設定を渡し、通ったら root の lock を置き換えて一時ディレクトリを消す", func(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
-		f := tooltest.New(t, tooltest.WithPrelude(`pwd -P > "$ctl/dir"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; (cd "$MISE_TRUSTED_CONFIG_PATHS" && pwd -P) > "$ctl/trusted-real"; (cd "$MISE_CEILING_PATHS" && pwd -P) > "$ctl/ceiling-real"; printf '%s' "${MISE_USE_VERSIONS_HOST-unset}" > "$ctl/versions-host"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock`))
+		f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-version ]; then pwd -P > "$ctl/version-dir"; printf '%s|%s|%s' "$MISE_TRUSTED_CONFIG_PATHS" "$MISE_CEILING_PATHS" "${MISE_USE_VERSIONS_HOST-unset}" > "$ctl/version-env"; else pwd -P > "$ctl/dir"; printf '%s|%s|%s' "$MISE_TRUSTED_CONFIG_PATHS" "$MISE_CEILING_PATHS" "${MISE_USE_VERSIONS_HOST-unset}" > "$ctl/lock-env"; printf '%s' "$MISE_TRUSTED_CONFIG_PATHS" > "$ctl/trusted"; printf '%s' "$MISE_CEILING_PATHS" > "$ctl/ceiling"; (cd "$MISE_TRUSTED_CONFIG_PATHS" && pwd -P) > "$ctl/trusted-real"; (cd "$MISE_CEILING_PATHS" && pwd -P) > "$ctl/ceiling-real"; printf '%s' "${MISE_USE_VERSIONS_HOST-unset}" > "$ctl/versions-host"; cat ./mise.lock > "$ctl/seen"; cp "$ctl/lock.src" ./mise.lock; fi`))
+		f.Set(stepMiseVersion, "out", lockMiseVersionOut)
 		f.Set("lock", "src", lockSound)
 		var verified string
 		verify := func(dir string, _ io.Writer) error {
@@ -274,6 +519,8 @@ func Test_writeLock(t *testing.T) {
 		assert.Equal(t, parent, strings.TrimSpace(f.Read("ceiling-real")), "設定の探索を候補の親で止め、root の mise.toml を読ませない")
 		assert.Equal(t, "0", f.Read("versions-host"), "照合値を mise の版の配信から取らせない")
 		assert.Equal(t, "old\n", f.Read("seen"), "既存の lock を写してから mise lock を起動する")
+		assert.Equal(t, dir, strings.TrimSpace(f.Read("version-dir")), "版を照らす起動も候補のディレクトリで走らせる")
+		assert.Equal(t, f.Read("lock-env"), f.Read("version-env"), "版を照らす起動にも mise lock と同じ環境を渡す")
 		assert.Equal(t, lockSound, verified, "照らすのは mise lock が書いた候補")
 		got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
 		require.NoError(t, err)
@@ -340,7 +587,8 @@ func Test_writeLock(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
 				root := lockRepo(t, lockMise, tt.start)
-				f := tooltest.New(t, tooltest.WithPrelude(`ROOT='`+root+`'; `+tt.edit+`; cp "$ctl/lock.src" ./mise.lock`))
+				f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ]; then ROOT='`+root+`'; `+tt.edit+`; cp "$ctl/lock.src" ./mise.lock; fi`))
+				f.Set(stepMiseVersion, "out", lockMiseVersionOut)
 				f.Set("lock", "src", lockSound)
 
 				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
@@ -1086,7 +1334,6 @@ func candidates(t *testing.T, root string) []string {
 // passVerify は署名の照合を通す。署名の照合そのものは signature_test.go が持つ。
 func passVerify(string, io.Writer) error { return nil }
 
-// soundHostToolsMake は、3つの道具を MISE_LOCKED で入れる host-tools.mk。
 const soundHostToolsMake = "host-tools-install:\n\t@command -v mise >/dev/null 2>&1 \\\n\t\t|| { echo \"mise が要ります\"; exit 1; }\n\t@MISE_LOCKED=1 mise install \"a@1\"\n\t@MISE_LOCKED=1 mise install \"b@1\"\n\t@MISE_LOCKED=1 mise install \"c@1\"\n\t@mise reshim\n\t@echo \"入れました\"\n"
 
 const soundToolsDockerfile = "# MISE_LOCKED=0 はコメント\nENV A=1 \\\n    MISE_LOCKED=1\nRUN mise install x\n"

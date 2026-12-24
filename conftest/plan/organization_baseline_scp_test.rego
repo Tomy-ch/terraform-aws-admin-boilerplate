@@ -1626,6 +1626,32 @@ test_violation_vault_exception if {
 	}
 }
 
+# Bucket の文の root のセッションの例外（Null aws:AssumedRoot = true）は、その形でだけ、Bucket の文でだけ受ける（ops-ledger/ADR-0105 決定2）。
+test_violation_vault_bucket_root_session_value if {
+	every v in [{}, {"aws:AssumedRoot": true}] {
+		c := object.union(vault_exception, {"Null": v})
+		vault_has(vault_with(0, with_key(vault_statements[0], "Condition", c)), "[PLAN-ORG-11] protect-log-vault の条件 Null")
+	}
+}
+
+test_violation_vault_bucket_null_other_key if {
+	c := object.union(vault_exception, {"Null": {"aws:MultiFactorAuthPresent": "true"}})
+	vault_has(vault_with(0, with_key(vault_statements[0], "Condition", c)), "[PLAN-ORG-11] protect-log-vault の条件 Null")
+}
+
+test_violation_vault_root_session_outside_bucket if {
+	s := vault_statements[1]
+	c := object.union(s.Condition, {"Null": {"aws:AssumedRoot": "true"}})
+	vault_has(vault_with(1, with_key(s, "Condition", c)), "[PLAN-ORG-11] protect-log-vault が kms:putkeypolicy を key について")
+}
+
+test_violation_vault_bucket_other_operator if {
+	s := vault_statements[0]
+	c := object.union(s.Condition, {"Bool": {"aws:SecureTransport": "false"}})
+	vault_has(vault_with(0, with_key(s, "Condition", c)), "[PLAN-ORG-11] protect-log-vault の条件 Bool")
+	vault_has(vault_with(0, with_key(s, "Condition", c)), "[PLAN-ORG-11] protect-log-vault が s3:putbucketpolicy を bucket について拒んでいません")
+}
+
 test_violation_vault_key_without_alias_condition if {
 	vault_has(vault_with(1, with_key(vault_statements[1], "Condition", vault_exception)), "[PLAN-ORG-11] protect-log-vault が kms:putkeypolicy を key について")
 }

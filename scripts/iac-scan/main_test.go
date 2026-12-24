@@ -25,7 +25,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("各サブコマンドへ渡し、flag の誤りを stdout へ書かない", func(t *testing.T) {
 		t.Parallel()
-		for _, sub := range []string{"trivy-config", "checkov", "kics", "semgrep"} {
+		for _, sub := range []string{"trivy-config", "checkov", "kics", "semgrep", "trivy-paths"} {
 			t.Run(sub, func(t *testing.T) {
 				t.Parallel()
 				var stdout, stderr bytes.Buffer

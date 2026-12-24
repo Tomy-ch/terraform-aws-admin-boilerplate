@@ -1,0 +1,72 @@
+package closedloop
+
+import (
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTryLock(t *testing.T) {
+	t.Parallel()
+	t.Run("持ち主がいれば待たずに ok=false、解放すれば取れる", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "a", "l")
+		release, ok, err := TryLock(path)
+		require.NoError(t, err)
+		require.True(t, ok)
+		_, ok, err = TryLock(path)
+		require.NoError(t, err)
+		assert.False(t, ok)
+		release()
+		release, ok, err = TryLock(path)
+		require.NoError(t, err)
+		require.True(t, ok)
+		release()
+	})
+	t.Run("解放はファイルを消さず、中身の無いロックのファイルも持ち主が居なければ取れる", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "l")
+		require.NoError(t, os.WriteFile(path, nil, 0o600))
+		release, ok, err := TryLock(path)
+		require.NoError(t, err)
+		require.True(t, ok)
+		release()
+		assert.FileExists(t, path)
+	})
+	t.Run("同時に取りに行っても持ち主は1つ", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "l")
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var releases []func()
+		for range 16 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				release, ok, err := TryLock(path)
+				assert.NoError(t, err)
+				if ok {
+					mu.Lock()
+					releases = append(releases, release)
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+		assert.Len(t, releases, 1)
+		for _, r := range releases {
+			r()
+		}
+	})
+	t.Run("置き場を作れなければ ErrStore", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "f")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		_, _, err := TryLock(filepath.Join(file, "l"))
+		require.ErrorIs(t, err, ErrStore)
+	})
+}

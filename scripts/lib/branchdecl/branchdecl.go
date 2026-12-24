@@ -4,7 +4,7 @@
 // 読み手は repo-settings（ruleset・environment・workflow の起動条件の生成と、デプロイブランチへ入る
 // Pull Request の検査）、apply-revert（revert のブランチの名前と、revert を置く commit の判定）、base-branch
 // （最新のリリースライン）、release（タグの基点と線の名前）、repo-setup（初期化で作るブランチと消す線）、
-// required-check-lint（宛先ごとの印の集合の展開）である。
+// required-check-lint（宛先ごとの印の集合の展開）、graphify-share（知識グラフの公開ブランチ）である。
 // 同じ宣言を各々が別の規則で読むと、一方の検査を通る宣言がもう一方で壊れる（ADR-0702 決定11）。
 package branchdecl
 
@@ -207,6 +207,22 @@ func (b Branches) DeployForBranch(branch string) (DeployBranch, bool) {
 		}
 	}
 	return DeployBranch{}, false
+}
+
+// ErrNoEnv は、env を持たないデプロイブランチが宣言にあることを表す。[ErrDeclaration] の一種である。
+var ErrNoEnv = xerrors.Wrap(ErrDeclaration, "env を持たないデプロイブランチがあります")
+
+// RequireEnv は、デプロイブランチがどれも env を持つことを確かめ、持たないものがあれば [ErrNoEnv] を返します
+// （ADR-0603 決定36）。デプロイブランチへの経路の検査（決定31）は、env を持つデプロイブランチの ruleset が required とする
+// check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。[Validate] には含めない —— 読み手のうち、
+// デプロイブランチを作るか保護設定を生成する道具（repo-settings・repo-setup）が、書き込みの前に呼ぶ。
+func (b Branches) RequireEnv() error {
+	for _, d := range b.Deploy {
+		if d.Env == "" {
+			return xerrors.Wrapf(ErrNoEnv, "デプロイブランチ %s が env を持ちません。デプロイブランチはどれも env を持ちます（ADR-0603 決定36）", d.Branch)
+		}
+	}
+	return nil
 }
 
 // FromLine は、line（ブランチ名）が d.From のどれかの線に当たるかを返します。

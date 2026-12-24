@@ -53,12 +53,16 @@ var wantForbiddenNames = []string{
 	"sso-login",
 }
 
+// quietDecl は、run が求める静かに走らせる入口の宣言。
+const quietDecl = "override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n"
+
 // namesDecls は、errUnknownName を避けるために run のフィクスチャが持つ wantForbiddenNames の宣言。
 func namesDecls() string {
 	var b bytes.Buffer
 	for _, name := range wantForbiddenNames {
 		b.WriteString(".PHONY: " + name + " ## 説明\n")
 	}
+	b.WriteString(quietDecl)
 
 	return b.String()
 }
@@ -93,7 +97,12 @@ func Test_run(t *testing.T) {
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `"apply-x",`)
+		assert.Contains(t, string(got), `"ai-apply-x",`)
+		assert.Contains(t, string(got), `"./apply-x",`, "make は goal の先頭の ./ を落とすので、その綴りも禁止する")
+		assert.Contains(t, string(got), `"./ai-apply-x",`)
 		assert.NotContains(t, string(got), `"egress-apply"`)
+		assert.NotContains(t, string(got), `"./egress-apply"`)
+		assert.NotContains(t, string(got), `"ai-egress-apply"`)
 
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
@@ -140,6 +149,83 @@ func Test_run(t *testing.T) {
 		got, err := os.ReadFile(rulesPath(root))
 		require.NoError(t, err)
 		assert.Contains(t, string(got), `"lint",`)
+		assert.Contains(t, string(got), `"ai-lint",`)
+	})
+
+	t.Run("静かに走らせる入口が宣言に無ければ errNoQuiet で、rules を書かない", func(t *testing.T) {
+		t.Parallel()
+		for name, decl := range map[string]string{
+			"変数が無い":             "x%: .always\n",
+			"規則が無い":             "override AI_QUIET_PREFIX := ai-\n",
+			"接頭辞の形でない":          "override AI_QUIET_PREFIX := ai\nai%: .always\n",
+			"別の接頭辞の規則だけ在る":      "override AI_QUIET_PREFIX := ai-\nq-%: .always\n",
+			"override で代入していない": "AI_QUIET_PREFIX := ai-\nai-%: .always\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				root := soundTree(t)
+				writeTree(t, root, map[string]string{".makefiles/names.mk": strings.ReplaceAll(namesDecls(), quietDecl, decl)})
+
+				require.ErrorIs(t, run([]string{"apply"}, root, &bytes.Buffer{}), errNoQuiet)
+				assert.NoFileExists(t, rulesPath(root))
+			})
+		}
+	})
+
+	t.Run("接頭辞を変えれば、rules はその接頭辞の綴りを禁止する", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t)
+		writeTree(t, root, map[string]string{".makefiles/names.mk": strings.ReplaceAll(namesDecls(), quietDecl,
+			"override AI_QUIET_PREFIX := q-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n")})
+
+		require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		got, err := os.ReadFile(rulesPath(root))
+		require.NoError(t, err)
+		assert.Contains(t, string(got), `"q-apply-x",`)
+		assert.NotContains(t, string(got), `"ai-apply-x"`)
+	})
+
+	t.Run("入口の検査で落ちたら、前に書いた rules を変えない", func(t *testing.T) {
+		t.Parallel()
+		for name, tc := range map[string]struct {
+			files map[string]string
+			want  error
+		}{
+			"errNoQuiet":   {files: map[string]string{".makefiles/names.mk": strings.ReplaceAll(namesDecls(), quietDecl, "x%:\n")}, want: errNoQuiet},
+			"errQuietName": {files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x\n.PHONY: ai-lint ## 検査\n"}, want: errQuietName},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				root := soundTree(t)
+				require.NoError(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+				before, err := os.ReadFile(rulesPath(root))
+				require.NoError(t, err)
+				writeTree(t, root, tc.files)
+
+				require.ErrorIs(t, run([]string{"apply"}, root, &bytes.Buffer{}), tc.want)
+				after, err := os.ReadFile(rulesPath(root))
+				require.NoError(t, err)
+				assert.Equal(t, string(before), string(after))
+			})
+		}
+	})
+
+	t.Run("接頭辞で始まる target は errQuietName で、rules を書かない", func(t *testing.T) {
+		t.Parallel()
+		for name, decl := range map[string]string{
+			"一覧に出す宣言":       ".PHONY: apply-x ## x\n.PHONY: ai-lint ## 検査\n",
+			"一覧に出ない規則":      ".PHONY: apply-x ## x\nai-lint: apply-x\n",
+			"接頭辞で始まるパターン規則": ".PHONY: apply-x ## x\nai-report-%:\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				root := soundTree(t)
+				writeTree(t, root, map[string]string{".makefiles/a.mk": decl})
+
+				require.ErrorIs(t, run([]string{"apply"}, root, &bytes.Buffer{}), errQuietName)
+				assert.NoFileExists(t, rulesPath(root))
+			})
+		}
 	})
 
 	t.Run("forbiddenNames は期待の名前をちょうど持つ", func(t *testing.T) {
@@ -800,24 +886,94 @@ func Test_render(t *testing.T) {
 
 prefix_rule(
 	pattern = ["make", [
+		"./ai-apply-x",
+		"./ai-tag-y",
+		"./apply-x",
+		"./tag-y",
+		"ai-apply-x",
+		"ai-tag-y",
 		"apply-x",
 		"tag-y",
 	]],
 	decision = "forbidden",
 	justification = "`+justification+`",
-	match = [["make", "apply-x"]],
+	match = [["make", "apply-x"], ["make", "ai-apply-x"]],
 )
 
 prefix_rule(
 	pattern = ["make", ["--silent", "-k", "-s"], [
+		"./ai-apply-x",
+		"./ai-tag-y",
+		"./apply-x",
+		"./tag-y",
+		"ai-apply-x",
+		"ai-tag-y",
 		"apply-x",
 		"tag-y",
 	]],
 	decision = "forbidden",
 	justification = "`+justification+`",
-	match = [["make", "--silent", "apply-x"]],
+	match = [["make", "--silent", "apply-x"], ["make", "--silent", "ai-apply-x"]],
 )
 `, "\t", "    ")
 
-	assert.Equal(t, want, render([]string{"apply-x", "tag-y"}))
+	t.Run("2つの rule が元の名前と接頭辞つきの名前を並べ、match にその例を置く", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, want, render([]string{"apply-x", "tag-y"}, "ai-"))
+	})
+
+	t.Run("元の名前と接頭辞つきの名前が重なっても、2つの rule のそれぞれに同じ綴りを1度だけ並べる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, 2, strings.Count(render([]string{"ai-x", "x"}, "ai-"), "\n        \"ai-x\",\n"))
+	})
+}
+
+func Test_quietPrefix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override の代入と <接頭辞>% の規則から接頭辞を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl}}))
+		require.NoError(t, err)
+		assert.Equal(t, "ai-", got)
+	})
+
+	t.Run("値が1つに決まらなければ、規則が両方在っても errNoQuiet", func(t *testing.T) {
+		t.Parallel()
+		_, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: "override AI_QUIET_PREFIX := ai-\noverride AI_QUIET_PREFIX := q-\nai-%:\nq-%:\n"}}))
+		require.ErrorIs(t, err, errNoQuiet)
+	})
+
+	for name, content := range map[string]string{
+		"接頭辞の % の規則が無ければ入口ではない":    "override AI_QUIET_PREFIX := ai-\nx: y\n",
+		"値が変数の参照なら読まない":            "P := ai-\noverride AI_QUIET_PREFIX := $(P)\nai-%:\n",
+		"+= の代入なら読まない":             "override AI_QUIET_PREFIX += ai-\nai-%:\n",
+		"override で代入していない":        "AI_QUIET_PREFIX := ai-\nai-%:\n",
+		"define の本体にだけ在る規則は入口ではない": "override AI_QUIET_PREFIX := ai-\ndefine BODY\nai-%:\nendef\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: content}}))
+			require.ErrorIs(t, err, errNoQuiet)
+		})
+	}
+
+	for name, rule := range map[string]string{
+		"接頭辞で始まるほかのパターン規則":       "ai-report-%:\n",
+		"% の前が無く接頭辞つきの名前にも当たる規則": "%-lint:\n",
+		"% の前が接頭辞の頭に収まる規則":       "a%:\n",
+	} {
+		t.Run(name+"は errQuietName", func(t *testing.T) {
+			t.Parallel()
+			_, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl + rule}}))
+			require.ErrorIs(t, err, errQuietName)
+		})
+	}
+
+	t.Run("% の前が接頭辞と食い違うパターン規則は入口とぶつからない", func(t *testing.T) {
+		t.Parallel()
+		got, err := quietPrefix(stmtsOf([]mf{{name: "q.mk", content: quietDecl + "check-set-passed/%: %\n"}}))
+		require.NoError(t, err)
+		assert.Equal(t, "ai-", got)
+	})
 }

@@ -1,7 +1,7 @@
 ---
 name: impl-review
 description: >-
-  Review implementation changes before commit or PR (「実装をレビューして」) for ADR conformance and placement, gate discipline, security, correctness and declaration drift. Route test and comment audits to test-review and settle-comments.
+  Review implementation changes before commit or PR (「実装をレビューして」) for ADR conformance and placement, gate discipline, security, correctness, declaration drift and documentation accuracy (verify claims in changed documentation against the repository tree). Route test and comment audits to test-review and settle-comments.
 ---
 
 # Impl Review
@@ -24,14 +24,14 @@ Do NOT use this skill for:
 
 | | |
 | --- | --- |
-| **Owns** | 変更そのもの（adr-conformance / adr-placement / gate-discipline / security / correctness / declaration-drift） |
+| **Owns** | 変更そのもの（adr-conformance / adr-placement / gate-discipline / security / correctness / declaration-drift / doc-accuracy） |
 | **Never** | テスト観点（`test-review`）/ コメント観点（`settle-comments`）/ 他スキルの呼び出し |
 | **Starts when** | レビュー可能な差分とその意図が存在するとき |
 | **Stops when** | tier 1 の finding が人間の設計判断を要するとき |
 
 ## Core Idea — reviewer ≠ implementer
 
-Use the read-only roles in `.codex/agents/adversarial-reviewer.toml` and `.codex/agents/review-verifier.toml`. Ask for scope and reviewer model together. Offer automatic selection of a model different from the implementer and the available reviewer models. Use the selection for every finder and verifier. If delegation is unavailable, perform each role in this session. Disclose any loss of independence and confirm before using the same model. Record the actual models and execution mode.
+Use the read-only roles in `.codex/agents/adversarial-reviewer.toml`, `.codex/agents/doc-reviewer.toml` and `.codex/agents/review-verifier.toml`. Ask for scope and reviewer model together. Offer automatic selection of a model different from the implementer and the available reviewer models. Use the selection for every finder and verifier. If delegation is unavailable, perform each role in this session. Disclose any loss of independence and confirm before using the same model. Record the actual models and execution mode.
 
 **This skill audits the change and nothing else.** It has no test lens and no comment lens, and it
 invokes no other skill. Those are `$test-review`'s and `$settle-comments`'s subjects, each asked for and
@@ -49,7 +49,7 @@ called it "high". The tiers in the Step 2 table are that ranking:
 | --- | --- | --- |
 | 1 | `adr-conformance`, `adr-placement` | 決定に従っているか、その決定が正しい範囲を拘束しているか —— コードが**何であるべきか** |
 | 2 | `gate-discipline`, `security`, `correctness` | それが**働くか** —— とくに、検査が黙って範囲を縮めていないか |
-| 3 | `declaration-drift` | 宣言と実態が**離れていないか** |
+| 3 | `declaration-drift`, `doc-accuracy` | 宣言と実態が**離れていないか** |
 
 **A change at a higher tier propagates downward; a lower tier does not, as a rule, act on a higher
 one.** ADR に反する実装を直せば、その実装に対して検証した振る舞いは無効になる。命名の指摘が決定を
@@ -104,6 +104,12 @@ git diff --name-only "origin/${BASE}...HEAD"
 
 ## Step 1 — Gather Context
 
+Record the start of the review before gathering context.
+
+```bash
+make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
+```
+
 - Resolve the base ref and produce the review target: `git diff <base>...HEAD`（未コミットなら HEAD との差分と未追跡の対象ファイルを確認）、
   および変更ファイル一覧（`git diff --name-only ...`）。
 - **触れた区分を判定する。** 区分ごとに走るレンズが変わる。
@@ -136,7 +142,9 @@ git diff --name-only "origin/${BASE}...HEAD"
 
 ## Step 2 — Fan-out Finders (different model, concurrent)
 
-Delegate one adversarial-reviewer per applicable lens, concurrently when available.
+適用するレンズごとに1役へ委任し、可能なら並行で実行する。`doc-accuracy` は `.codex/agents/doc-reviewer.toml`、
+ほかは `.codex/agents/adversarial-reviewer.toml` の役を使う。どちらにも Step 0 で選んだレビュー担当モデルを適用し、
+すべての所見を Step 3 の verifier に渡す。
 
 | Finder | Tier | Run when | 見るもの |
 | --- | --- | --- | --- |
@@ -146,9 +154,13 @@ Delegate one adversarial-reviewer per applicable lens, concurrently when availab
 | `security` | 2 | always | 最小権限、資格情報の経路、秘密の露出、注入 |
 | `correctness` | 2 | always | 論理の誤り、境界、エラーの扱い |
 | `declaration-drift` | 3 | 宣言を触れたとき | 宣言を読む側がすべて追随しているか。版・パターン・許可リストの二重化 |
+| `doc-accuracy` | 3 | 文書（`**/README.md`・`docs/**`・`usecases/*/docs/**`。`.claude/**`・`.codex/**` を除く）を触れたとき | 変わった散文の主張を木で確かめ、検査手段の無い主張や未配線の道具の記述を見る（ADR-0701 決定12・13） |
 
 各プロンプトには必ず含める: レンズ名とその定義、base ref と変更ファイル一覧と diff、そして
 **その領域を所有する ADR へのポインタ**（`docs/adr/README.md` と、該当する ADR のパス）。
+
+`doc-accuracy` には対象文書と行の方針も渡す。diff を対象とするときは変更行を含む文を、明示パスを対象とするときは
+その文書全体を見る。照合先の木は既定で作業ツリーとし、commit を指定した場合はその時点の木を渡す。
 
 ### `adr-placement` レンズの定義
 
@@ -190,7 +202,10 @@ either in passing, say so in the 補足 section as an observation and name the s
 
 ## Step 3 — Adversarial Verify
 
-Deduplicate by file, line and claim. Fold different descriptions of the same defect into the highest tier, citing the supporting lenses. Give each finding and its base ref to a separate review-verifier with the selected model. Re-read the evidence and try to refute the failure path.
+Deduplicate by file, line and claim. Fold different descriptions of the same defect into the highest tier, citing the supporting lenses.
+`doc-accuracy` と `declaration-drift` が同じ事実を返したら、1件にまとめて `declaration-drift` の所見として扱う。
+
+Give each finding and its base ref to a separate review-verifier with the selected model. Re-read the evidence and try to refute the failure path.
 
 - Keep **CONFIRMED** and **PLAUSIBLE** findings. Drop **REFUTED** (but keep a count for the report).
 - For a critical/high finding where a single verdict feels shaky, spawn 2–3 verifiers and go by majority — diversity beats one opinion on the findings that matter.
@@ -202,17 +217,17 @@ Deduplicate by file, line and claim. Fold different descriptions of the same def
 
 | 触れた区分 | 走らせるもの |
 | --- | --- |
-| `scripts/**` | `make go-test` / `make go-lint` / `make go-fmt-check` / `make test-mapping` / `make cover-gate` |
-| `docs/adr/**` / `usecases/*/docs/adr/**` | `make adr-lint` |
-| `.github/**` | `make actions-lint` / `make zizmor` / `make egress-check` / `make pin-actions-check` / `make pin-images-check` / `make pin-runners-check` |
-| `.github/settings/**` | `make required-check-lint` |
-| `docker/**` | `make docker-lint` / `make trivy-config` |
-| `*.md` | `make md-lint`。`.claude/skills/**` または `.codex/skills/**` なら `make skill-lint` も |
-| `usecases/**` / `modules/**` | `make ref-record-lint` |
-| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make tf-fmt-check` / `make tf-validate` / `make tf-test` / `make tf-lint` / `make trivy-config` / `make checkov` / `make kics` / `make semgrep` / `make tf-policy` |
-| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make tf-validate`（本走査の前に canary を走らせる）/ `make tf-policy` |
+| `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
+| `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
+| `.github/**` | `make ai-actions-lint` / `make ai-zizmor` / `make ai-egress-check` / `make ai-pin-actions-check` / `make ai-pin-images-check` / `make ai-pin-runners-check` |
+| `.github/settings/**` | `make ai-required-check-lint` |
+| `docker/**` | `make ai-docker-lint` / `make ai-trivy-config` |
+| `*.md` | `make ai-md-lint`。`.claude/skills/**` または `.codex/skills/**` なら `make ai-skill-lint` も |
+| `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
+| `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
 
-**走らせる前に `make help` で対象が実在するか確かめる。** この表は現時点の配線であり、`make` が
+**走らせる前に `make help` で対象が実在するか確かめる**（表の `ai-` を外した名前で照らす）。この表は現時点の配線であり、`make` が
 持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ
 —— 無いものを「通った」と書くのが、このスキルが最も避けるべき報告である。
 

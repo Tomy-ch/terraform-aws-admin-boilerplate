@@ -3,7 +3,7 @@ name: tool-map
 description: >-
   Inventory every command / skill / agent registered under this project's `.claude/` directory and produce an inventory table plus a Mermaid dependency map. Use it when asking what skills exist, which ones call which, or for a periodic sweep of the agent surface. Read-only by default; writes only when `--output=file` is chosen.
 argument-hint: '[--lang=en|ja] [--output=inline|file] [--output-path=<path>] [--include=commands,skills,agents]'
-allowed-tools: Bash(ls:*), Bash(find:*), Bash(test:*), Bash(make md-fix:*), Bash(make md-lint:*), Read, Write, AskUserQuestion
+allowed-tools: Bash(ls:*), Bash(find:*), Bash(test:*), Bash(make ai-md-fix:*), Bash(make ai-md-lint:*), Read, Write, AskUserQuestion
 ---
 
 # Tool Map
@@ -151,19 +151,19 @@ A short prose section calling out:
 When `--output=file`, after writing the report run:
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
 
-If `make md-lint` reports remaining errors:
+If `make ai-md-lint` reports remaining errors:
 
 1. Read the lint output.
 2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make md-fix` then `make md-lint` until clean.
+3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
 
-Do NOT report the command as complete until `make md-lint` exits cleanly.
+Do NOT report the command as complete until `make ai-md-lint` exits cleanly.
 
 `make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to the report. List any such files when reporting completion so the user can review the broader change set.
 
@@ -188,5 +188,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make md-lint` exits cleanly
+- [ ] If `--output=file`, the file was written and `make ai-md-lint` exits cleanly
 - [ ] If `--output=file`, no other path outside the confirmed output (and `make md-fix` side effects) was modified

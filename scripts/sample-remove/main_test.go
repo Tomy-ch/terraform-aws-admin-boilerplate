@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
+	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -105,6 +107,7 @@ func Test_run(t *testing.T) {
 		t.Run("check は件数を書き、何も書き換えない", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)
+			writeChecks(t, root, treeFixture())
 			var w bytes.Buffer
 			require.NoError(t, run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
 			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
@@ -144,6 +147,14 @@ func Test_run(t *testing.T) {
 				require.ErrorIs(t, err, errUsage)
 			})
 		}
+
+		t.Run("check は取り除いた後の木の検査の paths が欠けていれば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, withTree(treeFixture(), treeCheck, without("scripts/sample-remove/**")))
+			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errTreePaths)
+		})
 
 		t.Run("apply は manifest のパスが無ければ何も書かずに落ちる", func(t *testing.T) {
 			t.Parallel()
@@ -204,13 +215,24 @@ func Test_build(t *testing.T) {
 		t.Run("manifest の検査を gate の検査の宣言から外す計画を加える", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)
-			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks})
+			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks, releasecheckdecl.File: fixtureReleaseChecks})
 			ds := append(append([]domain{}, fixtureDomains...), domain{name: "scan-check", checks: []string{"scan-check"}})
 			p, err := build(root, ds, func(string) ([]string, error) { return list, nil })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"scan-check"}, p.droppedChecks)
 			assert.Contains(t, p.writes, checksdecl.File)
 			assert.NotContains(t, p.writes[checksdecl.File], "scan-check")
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.NotContains(t, p.writes[releasecheckdecl.File], "scan-check")
+		})
+
+		t.Run("usecase ごとの必須の検査の宣言を読めなければ、書かずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{checksdecl.File: fixtureChecks})
+			ds := append(append([]domain{}, fixtureDomains...), domain{name: "scan-check", checks: []string{"scan-check"}})
+			_, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.ErrorIs(t, err, errRead)
 		})
 
 		t.Run("消すパスが0件でも印があれば通す", func(t *testing.T) {
@@ -545,15 +567,15 @@ func Test_report(t *testing.T) {
 		t.Run("消すパス・印のファイル・外す pin を件数とともに書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
-			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}})
-			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\n", w.String())
+			report(&w, plan{deletes: []string{"a"}, markedFiles: []string{"z.md", "b.md"}, markerCount: 3, droppedPins: []string{"acme/scan@v1"}, droppedChecks: []string{"scan-check"}, droppedReleaseChecks: []string{"scan-check"}})
+			assert.Equal(t, "消すパス（1 件）:\n  - a\n印を取り除くファイル（2 件、印 3 個）:\n  - b.md\n  - z.md\n外す pin（1 件）:\n  - acme/scan@v1\ngate の検査から外すもの（1 件）:\n  - scan-check\nusecase ごとの必須の検査から外すもの（1 件）:\n  - scan-check\n", w.String())
 		})
 
 		t.Run("空の plan でも各見出しを0件で書く", func(t *testing.T) {
 			t.Parallel()
 			var w bytes.Buffer
 			report(&w, plan{})
-			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\n", w.String())
+			assert.Equal(t, "消すパス（0 件）:\n印を取り除くファイル（0 件、印 0 個）:\n外す pin（0 件）:\ngate の検査から外すもの（0 件）:\nusecase ごとの必須の検査から外すもの（0 件）:\n", w.String())
 		})
 	})
 }
@@ -751,4 +773,316 @@ func Test_dropChecks(t *testing.T) {
 			assert.Empty(t, p.droppedChecks)
 		})
 	})
+}
+
+const fixtureReleaseChecks = "{\n" +
+	"  \"common_checks\": [\n" +
+	"    \"a\",\n" +
+	"    \"scan-check\"\n" +
+	"  ],\n" +
+	"  \"other_checks\": {\n" +
+	"    \"other-scan\": \"理由\",\n" +
+	"    \"z\": \"理由\"\n" +
+	"  },\n" +
+	"  \"common_packages\": [],\n" +
+	"  \"usecases\": {\n" +
+	"    \"u\": {\n" +
+	"      \"packages\": [\n" +
+	"        \"plan.u\"\n" +
+	"      ]\n" +
+	"    }\n" +
+	"  },\n" +
+	"  \"excluded_usecases\": {},\n" +
+	"  \"excluded_packages\": {}\n" +
+	"}\n"
+
+func Test_dropReleaseChecks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("common_checks の manifest の検査を外し、残りを同じ書式で書く", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p))
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.Equal(t, strings.Replace(fixtureReleaseChecks, ",\n    \"scan-check\"", "", 1), p.writes[releasecheckdecl.File])
+		})
+
+		t.Run("other_checks の manifest の検査も外す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}, {name: "y", checks: []string{"other-scan"}}}, &p))
+			assert.Equal(t, []string{"scan-check", "other-scan"}, p.droppedReleaseChecks)
+			got, err := releasecheckdecl.Parse([]byte(p.writes[releasecheckdecl.File]))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a"}, got.CommonChecks)
+			assert.Equal(t, map[string]string{"z": "理由"}, got.OtherChecks)
+		})
+
+		t.Run("どちらの欄にも無い manifest の検査だけなら、書かずに通す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"gate-only"}}}, &p))
+			assert.Empty(t, p.writes)
+			assert.Empty(t, p.droppedReleaseChecks)
+		})
+
+		t.Run("宣言に在るものと無いものが混ざれば、在るものだけを外したと記録する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(root, []domain{{name: "x", checks: []string{"gate-only", "scan-check"}}}, &p))
+			assert.Equal(t, []string{"scan-check"}, p.droppedReleaseChecks)
+			assert.Equal(t, strings.Replace(fixtureReleaseChecks, ",\n    \"scan-check\"", "", 1), p.writes[releasecheckdecl.File])
+		})
+
+		t.Run("manifest に検査が無ければ宣言を読まない", func(t *testing.T) {
+			t.Parallel()
+			p := plan{writes: map[string]string{}}
+			require.NoError(t, dropReleaseChecks(t.TempDir(), []domain{{name: "x"}}, &p))
+			assert.Empty(t, p.writes)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言を読めなければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			p := plan{writes: map[string]string{}}
+			require.ErrorIs(t, dropReleaseChecks(t.TempDir(), []domain{{name: "x", checks: []string{"a"}}}, &p), errRead)
+		})
+
+		for name, body := range map[string]string{
+			"解釈できない":              "{",
+			"common_checks の欄が無い": strings.Replace(fixtureReleaseChecks, "\"common_checks\": [\n    \"a\",\n    \"scan-check\"\n  ],\n", "", 1),
+			"other_checks の欄が無い":  strings.Replace(fixtureReleaseChecks, "\"other_checks\": {\n    \"other-scan\": \"理由\",\n    \"z\": \"理由\"\n  },\n", "", 1),
+			"空の名前がある":             strings.Replace(fixtureReleaseChecks, "\"a\",", "\"\",", 1),
+		} {
+			t.Run("宣言が"+name+"なら誤りにする", func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				writeTree(t, root, map[string]string{releasecheckdecl.File: body})
+				p := plan{writes: map[string]string{}}
+				err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"scan-check"}}}, &p)
+				require.ErrorIs(t, err, errRead)
+				require.ErrorIs(t, err, releasecheckdecl.ErrShape)
+				assert.Empty(t, p.writes)
+			})
+		}
+
+		for key, check := range map[string]string{"common_checks": "scan-check", "other_checks": "other-scan"} {
+			t.Run(key+" のキーの字面が違い、書き直しの後に検査が残るなら、書かずに誤りにする", func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				odd := strings.ToUpper(key[:1]) + key[1:]
+				body := strings.Replace(fixtureReleaseChecks, "\""+key+"\"", "\""+odd+"\"", 1)
+				require.NotEqual(t, fixtureReleaseChecks, body)
+				writeTree(t, root, map[string]string{releasecheckdecl.File: body})
+				p := plan{writes: map[string]string{}}
+				err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{check}}}, &p)
+				require.ErrorIs(t, err, errStillListed)
+				assert.Empty(t, p.writes)
+				assert.Empty(t, p.droppedReleaseChecks)
+			})
+		}
+
+		// common_checks を空にすると、release-checks-lint が何も照らさない宣言になる。
+		t.Run("外すと common_checks が空になるなら、書かずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{releasecheckdecl.File: fixtureReleaseChecks})
+			p := plan{writes: map[string]string{}}
+			err := dropReleaseChecks(root, []domain{{name: "x", checks: []string{"a", "scan-check"}}}, &p)
+			require.ErrorIs(t, err, errRead)
+			require.ErrorIs(t, err, releasecheckdecl.ErrShape)
+			assert.Empty(t, p.writes)
+			assert.Empty(t, p.droppedReleaseChecks)
+		})
+	})
+}
+
+func Test_checkTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の検査を、重ねずに manifest の順で返す", func(t *testing.T) {
+		t.Parallel()
+		ds := []domain{{name: "x", checks: []string{"b", "a"}}, {name: "y"}, {name: "z", checks: []string{"a", "c"}}}
+		assert.Equal(t, []string{"b", "a", "c"}, checkTargets(ds))
+	})
+
+	t.Run("検査を持つ domain が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkTargets([]domain{{name: "x"}}))
+	})
+}
+
+func Test_rewriteReleaseChecks(t *testing.T) {
+	t.Parallel()
+
+	// 辞書順でない並びの object と、名前を持たない欄を含む宣言。
+	const unsorted = "{\n" +
+		"  \"common_checks\": [\n" +
+		"    \"z\",\n" +
+		"    \"scan-check\",\n" +
+		"    \"a\"\n" +
+		"  ],\n" +
+		"  \"other_checks\": {\n" +
+		"    \"y\": \"理由 <b>\",\n" +
+		"    \"other-scan\": \"理由\",\n" +
+		"    \"b\": \"理由\"\n" +
+		"  },\n" +
+		"  \"excluded_usecases\": {\n" +
+		"    \"zz\": \"後\",\n" +
+		"    \"aa\": \"先\"\n" +
+		"  }\n" +
+		"}\n"
+
+	t.Run("外す名前だけを除き、ほかの欄と並びを元の字面のまま残す", func(t *testing.T) {
+		t.Parallel()
+		got, err := rewriteReleaseChecks([]byte(unsorted), []string{"scan-check", "other-scan"})
+		require.NoError(t, err)
+		want := strings.NewReplacer("    \"scan-check\",\n", "", "    \"other-scan\": \"理由\",\n", "").Replace(unsorted)
+		assert.Equal(t, want, string(got))
+	})
+
+	t.Run("外す名前が無ければ、元と同じ字面を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := rewriteReleaseChecks([]byte(unsorted), []string{"gone"})
+		require.NoError(t, err)
+		assert.Equal(t, unsorted, string(got))
+	})
+
+	for name, raw := range map[string]string{
+		"object でない":                "[]",
+		"common_checks が配列でない":      `{"common_checks": {}}`,
+		"other_checks が object でない": `{"other_checks": []}`,
+		"other_checks の値が文字列でない":    `{"other_checks": {"a": 1}}`,
+		"壊れている":                     `{"common_checks": [`,
+	} {
+		t.Run(name+"なら誤りにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := rewriteReleaseChecks([]byte(raw), []string{"a"})
+			require.Error(t, err)
+		})
+	}
+}
+
+func Test_dropFromArray(t *testing.T) {
+	t.Parallel()
+
+	t.Run("外して、要素を4つの字下げで書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`["a","b","c"]`), []string{"b"})
+		require.NoError(t, err)
+		assert.Equal(t, "[\n    \"a\",\n    \"c\"\n  ]", got)
+	})
+
+	t.Run("外すものが無ければ元の字面", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`[ "a" ]`), []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, `[ "a" ]`, got)
+	})
+
+	t.Run("すべて外せば空の配列", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromArray([]byte(`["a"]`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "[]", got)
+	})
+
+	t.Run("文字列の配列でなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := dropFromArray([]byte(`[1]`), []string{"a"})
+		require.Error(t, err)
+	})
+}
+
+func Test_dropFromObject(t *testing.T) {
+	t.Parallel()
+
+	t.Run("外して、元の並びと4つの字下げで書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{"z":"1","a":"2","m":"3"}`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "{\n    \"z\": \"1\",\n    \"m\": \"3\"\n  }", got)
+	})
+
+	t.Run("外すものが無ければ元の字面", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{ "a": "1" }`), []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, `{ "a": "1" }`, got)
+	})
+
+	t.Run("すべて外せば空の object", func(t *testing.T) {
+		t.Parallel()
+		got, err := dropFromObject([]byte(`{"a":"1"}`), []string{"a"})
+		require.NoError(t, err)
+		assert.Equal(t, "{}", got)
+	})
+
+	for name, raw := range map[string]string{"object でない": `["a"]`, "値が文字列でない": `{"a":true}`} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := dropFromObject([]byte(raw), []string{"a"})
+			require.Error(t, err)
+		})
+	}
+}
+
+func Test_quote(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HTML の文字を逃がさず、引用符と制御文字は逃がす", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `"<a&b> \"x\"\n"`, quote("<a&b> \"x\"\n"))
+	})
+}
+
+func Test_readErr(t *testing.T) {
+	t.Parallel()
+
+	t.Run("パスと元のエラーを添えて errRead で包む", func(t *testing.T) {
+		t.Parallel()
+		err := readErr("a.json", xerrors.New("壊れている"))
+		require.ErrorIs(t, err, errRead)
+		assert.Contains(t, err.Error(), "a.json: 壊れている")
+	})
+}
+
+func Test_topLevelFields(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最上位のキーと値の字面を、書かれた順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := topLevelFields([]byte(`{"z": [1, 2], "a": {"k": "v"}}`))
+		require.NoError(t, err)
+		assert.Equal(t, []rawField{{key: "z", value: json.RawMessage(`[1, 2]`)}, {key: "a", value: json.RawMessage(`{"k": "v"}`)}}, got)
+	})
+
+	t.Run("空の object は0件", func(t *testing.T) {
+		t.Parallel()
+		got, err := topLevelFields([]byte(`{}`))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, raw := range map[string]string{"object でない": `[]`, "壊れている": `{"a": `, "空": ``} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := topLevelFields([]byte(raw))
+			require.Error(t, err)
+		})
+	}
 }

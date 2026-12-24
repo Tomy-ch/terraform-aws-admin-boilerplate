@@ -132,6 +132,14 @@ func Test_wordPrefix(t *testing.T) {
 	assert.Empty(t, wordPrefix(firstWord(t, `x $y/z`, 1)), "先頭が字面で決まらなければ空")
 }
 
+func Test_wordRaw(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, `"$d/x"`, wordRaw(firstWord(t, `x "$d/x"`, 1)), "引用と展開を残す")
+	assert.Equal(t, `$d/x`, wordRaw(firstWord(t, `x $d/x`, 1)))
+	assert.NotEqual(t, wordRaw(firstWord(t, `x "$d/x"`, 1)), wordRaw(firstWord(t, `x "$d/y"`, 1)), "違う語は違う原文")
+	assert.Equal(t, `'a b'`, wordRaw(firstWord(t, `x 'a b'`, 1)))
+}
+
 func Test_wordParam(t *testing.T) {
 	t.Parallel()
 	cases := map[string]string{

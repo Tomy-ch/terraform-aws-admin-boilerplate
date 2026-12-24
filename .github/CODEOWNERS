@@ -165,8 +165,10 @@ scripts/lib/tfregion/                      @Tomy-ch
 .makefiles/terraform/resource-order.mk     @Tomy-ch
 .makefiles/terraform/layer.mk              @Tomy-ch
 .github/workflows/terraform-gates.yaml     @Tomy-ch
+.github/workflows/infra-code-gate.yaml     @Tomy-ch
 # sample:begin
 .github/workflows/sample-remove-check.yaml @Tomy-ch
+.github/workflows/sample-remove-tree.yaml  @Tomy-ch
 # sample:end
 .github/workflows/terraform-plan.yaml      @Tomy-ch
 .github/workflows/terraform-apply.yaml     @Tomy-ch

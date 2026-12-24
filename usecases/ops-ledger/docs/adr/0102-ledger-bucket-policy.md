@@ -30,7 +30,7 @@
    - 1つの role を、plan と apply の両方、2つの env、`writers`・`readers`・`local_writers` の2つ以上に置かない。
 4. 書き手は ops-migrate の role だけとし、AWS のサービスと人の主体に書き込みを許さない。
 5. `writers` と `readers` は IAM role の ARN の完全一致（path を持ってよい）で受け、ワイルドカード・root・user を受けない。
-6. Bucket と鍵と配送の設定を、log-archive の CI の apply の role の外から変えさせない統制（audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply) と同じ形）は、このユースケースを env から呼ぶ変更で決める。その統制は ops-ledger/ADR-0105 (ledger-config-changed-only-by-ci-apply) が持つ。
+6. Bucket と鍵と配送の設定を、log-archive の CI の apply の role の外から変えさせない統制（audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply) と同じ形）は、ops-ledger/ADR-0105 (ledger-config-changed-only-by-ci-apply) が持つ。
 7. 手元の経路（repository-wide/ADR-0606 決定19）の記録の Bucket（ops-ledger/ADR-0001 決定1・3）の Bucket Policy は、決定1・2・4・5 と同じ形とし、入力 `local_writers` の env ごとの break-glass の role を、決定3 の apply の role と同じに扱う（`<env>/` の下への書き込みと、版の一覧と版 ID を添えた読み取り）。plan の書き手と読み手を持たない。Allow の Principal は、CI の記録の Bucket では `writers`・`readers` の role だけを、手元の経路の記録の Bucket では `local_writers` の role だけを名指す。
 
 ## 検討した代替案
