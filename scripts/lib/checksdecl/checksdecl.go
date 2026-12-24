@@ -133,9 +133,18 @@ func CallerJob(name string) string { return CallerPrefix + name }
 // デプロイブランチへ入る木の plan は、その ruleset が直接 required とする。
 func (d Decl) TreeChecks() []string {
 	var out []string
+	for _, c := range d.TreeCheckDecls() {
+		out = append(out, c.Name)
+	}
+	return out
+}
+
+// TreeCheckDecls は、[Decl.TreeChecks] と同じ検査の宣言を、宣言の順に返す。
+func (d Decl) TreeCheckDecls() []Check {
+	var out []Check
 	for _, c := range d.Checks {
 		if c.Scope == ScopeTree && c.IsRequired() && c.PlanEnv == "" {
-			out = append(out, c.Name)
+			out = append(out, c)
 		}
 	}
 	return out
