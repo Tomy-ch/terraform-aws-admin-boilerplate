@@ -96,6 +96,18 @@ func Test_readWorkflowSources(t *testing.T) {
 		_, _, err := readWorkflowSources(filepath.Join(t.TempDir(), "missing"))
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
+
+	t.Run("選んだ workflow を読めなければ走査を止め、そのパスを添えた fs.ErrNotExist を返す", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "a.yaml"), []byte("a"), 0o600))
+		require.NoError(t, os.Symlink("missing", filepath.Join(dir, "b.yaml")))
+		files, sources, err := readWorkflowSources(dir)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+		assert.Contains(t, err.Error(), dir+"/b.yaml")
+		assert.Nil(t, files)
+		assert.Nil(t, sources)
+	})
 }
 
 func Test_checkWorkflows(t *testing.T) {

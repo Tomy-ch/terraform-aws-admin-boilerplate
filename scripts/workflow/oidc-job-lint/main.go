@@ -3579,9 +3579,10 @@ func countRootJobs(root, kind string, pullRequestOnly bool, files []string, sour
 	n := 0
 	for _, f := range files {
 		split := workflow.SplitJobs(sources[f])
-		on, _ := triggers(split.Preamble)
-		if pullRequestOnly && !slices.Contains(triggerNames(on), "pull_request") {
-			continue
+		if pullRequestOnly {
+			if on, _ := triggers(split.Preamble); !slices.Contains(triggerNames(on), "pull_request") {
+				continue
+			}
 		}
 		for _, job := range split.Jobs {
 			if assumesRole(job) && hasLine(job, re) {
