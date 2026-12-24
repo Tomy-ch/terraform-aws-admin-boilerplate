@@ -309,25 +309,32 @@ func Test_checkInputsArgs(t *testing.T) {
 		}
 	})
 
-	t.Run("組み合わせの誤りは errUsage", func(t *testing.T) {
+	t.Run("組み合わせの誤りは errUsage で、誤りに応じた案内を返す", func(t *testing.T) {
 		t.Parallel()
+		const (
+			usage    = "hcl-tally inputs -base <dir> -out <dir> <root>..."
+			keyShape = "トップキーは英小文字・数字・_ にする"
+		)
 		tests := map[string]struct {
 			base, outDir        string
 			roots               []string
 			filesKey, moduleKey string
+			msg                 string
 		}{
-			"base が無い":                {outDir: "o", roots: []string{"r"}},
-			"out が無い":                 {base: "b", roots: []string{"r"}},
-			"root が無い":                {base: "b", outDir: "o"},
-			"module のキーだけ":            {base: "b", outDir: "o", roots: []string{"r"}, moduleKey: "modules"},
-			"files のキーの形が誤り":          {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "Files"},
-			"module のキーの形が誤り":         {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "files", moduleKey: "1m"},
-			"files と module のキーが同じ名前": {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "k", moduleKey: "k"},
+			"base が無い":                {outDir: "o", roots: []string{"r"}, msg: usage},
+			"out が無い":                 {base: "b", roots: []string{"r"}, msg: usage},
+			"root が無い":                {base: "b", outDir: "o", msg: usage},
+			"module のキーだけ":            {base: "b", outDir: "o", roots: []string{"r"}, moduleKey: "modules", msg: "-module-counts-key は -files-key と一緒に渡す"},
+			"files のキーの形が誤り":          {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "Files", msg: keyShape},
+			"module のキーの形が誤り":         {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "files", moduleKey: "1m", msg: keyShape},
+			"files と module のキーが同じ名前": {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "k", moduleKey: "k", msg: "-files-key と -module-counts-key に同じ名前を渡している"},
 		}
 		for name, tt := range tests {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				require.ErrorIs(t, checkInputsArgs(tt.base, tt.outDir, tt.roots, tt.filesKey, tt.moduleKey), errUsage)
+				err := checkInputsArgs(tt.base, tt.outDir, tt.roots, tt.filesKey, tt.moduleKey)
+				require.ErrorIs(t, err, errUsage)
+				assert.ErrorContains(t, err, tt.msg)
 			})
 		}
 	})

@@ -365,7 +365,7 @@ func readNamespaceLists(targets []applyTarget) ([][]string, error) {
 }
 
 // applyTargets は、各 target に lists の同じ位置の package を dir/<name> の配置で applyPolicy で掛け、すべて通ってから
-// 結果を各 target の result に書きます。どれかが落ちれば、どの結果も書きません。
+// 結果を各 target の result に順に書きます。評価に失敗した場合は書き込みを始めません。
 func applyTargets(dir, policy, decl, layer string, targets []applyTarget, lists [][]string, w io.Writer, tool toolFunc) error {
 	outs := make([][]byte, len(targets))
 	for i, t := range targets {

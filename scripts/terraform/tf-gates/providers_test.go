@@ -405,10 +405,14 @@ func Test_forEachProviderEntry(t *testing.T) {
 	t.Run("fn のエラーで止め、そのエラーを返す", func(t *testing.T) {
 		t.Parallel()
 		errStop := errors.New("stop")
-		err := forEachProviderEntry(body(t, requiredBlock(`{ source = "hashicorp/aws" }`)), "x.tf", func(string, providerEntry) error {
+		src := requiredBlock(`{ source = "hashicorp/aws" }`) + requiredBlock(`{ source = "hashicorp/aws" }`)
+		calls := 0
+		err := forEachProviderEntry(body(t, src), "x.tf", func(string, providerEntry) error {
+			calls++
 			return errStop
 		})
 		require.ErrorIs(t, err, errStop)
+		assert.Equal(t, 1, calls)
 	})
 }
 
