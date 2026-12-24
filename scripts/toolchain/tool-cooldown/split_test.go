@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,21 +14,26 @@ import (
 func Test_logBlocking(t *testing.T) {
 	t.Run("落とす理由を書き、github ならその後に error 注釈を1行だけ書く", func(t *testing.T) {
 		lines := logLines(captureLog(t, func() { logBlocking("壊れています", miseFile, true) }))
-		require.Len(t, lines, 2)
-		assert.True(t, strings.HasSuffix(lines[0], "❌ 壊れています"), lines[0])
-		assert.True(t, strings.HasSuffix(lines[1], "::error file="+miseFile+"::壊れています"), lines[1])
+		assert.Equal(t, []string{"❌ 壊れています", "::error file=" + miseFile + "::壊れています"}, lines)
 	})
 
 	t.Run("github でなければ落とす理由の1行だけを書く", func(t *testing.T) {
 		lines := logLines(captureLog(t, func() { logBlocking("壊れています", miseFile, false) }))
-		require.Len(t, lines, 1)
-		assert.True(t, strings.HasSuffix(lines[0], "❌ 壊れています"), lines[0])
+		assert.Equal(t, []string{"❌ 壊れています"}, lines)
 	})
 }
 
-// logLines は、ログの出力 out を行に分けます。末尾の改行は空の行に数えない。
+// logPrefix は、標準の log が既定の flag で行頭に付ける日付と時刻に一致します。
+var logPrefix = regexp.MustCompile(`^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} `)
+
+// logLines は、ログの出力 out を行に分け、各行の頭の日付と時刻を除いた本文を返します。末尾の改行は空の行に数えない。
 func logLines(out string) []string {
-	return strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = logPrefix.ReplaceAllString(l, "")
+	}
+
+	return lines
 }
 
 func Test_githubReleasesURL(t *testing.T) {
@@ -254,14 +260,20 @@ func Test_scanCommitPages(t *testing.T) {
 	})
 	t.Run("満杯の頁で窓を満たす commit だけが現れれば、pin が現れる頁まで読み進める", func(t *testing.T) {
 		t.Parallel()
+		page := make([]string, 0, commitsPerPage)
+		for i := 1; i < commitsPerPage; i++ {
+			page = append(page, commitJSON(fmt.Sprintf("%040x", commitsPerPage+i), daysAgo(1), "rootf"))
+		}
+		page = append(page, commitJSON(semgrepNewer, daysAgo(30), "r1"))
 		s, err := scan(t, map[string]string{
-			commitsPageURI(1): fullCommitPage(commitJSON(semgrepNewer, daysAgo(30), "r1")),
+			commitsPageURI(1): "[" + strings.Join(page, ",") + "]",
 			commitsPageURI(2): "[" + commitJSON(semgrepPin, daysAgo(40), "r0") + "]",
 		})
 		require.NoError(t, err)
 		assert.True(t, s.pinSeen)
 		assert.True(t, s.eligible)
 		require.Len(t, s.out, commitsPerPage+1)
+		assert.Equal(t, "r1", s.out[commitsPerPage-1].tree)
 		assert.Equal(t, "r0", s.out[commitsPerPage].tree)
 	})
 	t.Run("一覧が尽きれば、両方が現れていなくても読んだ分を返す", func(t *testing.T) {
