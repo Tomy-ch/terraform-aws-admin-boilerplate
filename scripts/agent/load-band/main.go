@@ -172,19 +172,8 @@ func gate(args []string, d deps) error {
 	case bandDefer:
 		return deferOrRun(name, c, *makeBin, goals, b, m, d)
 	case bandLimited:
-		jobs := 0
-		// 呼び出し元が TF_GATES_JOBS を決めているなら、それを上書きしない。
-		if v, set := d.lookupEnv("TF_GATES_JOBS"); c.jobs && (!set || v == "") {
-			jobs = jobsFor(m.cpus, activeOrUnknown(m))
-			goals = append(goals, "TF_GATES_JOBS="+strconv.Itoa(jobs))
-		}
-
-		head := fmt.Sprintf("load-band: %s を手元で実行します（負荷は高いが、この検査の並列度は変えません）", name)
-		if jobs > 0 {
-			head = fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を %d に絞ります）", name, jobs)
-		}
-
-		if err := printLines(d.out, head, reasonLine(b, m, jobs)); err != nil {
+		var err error
+		if goals, err = limitGoals(name, c, goals, m, d); err != nil {
 			return err
 		}
 	default:
@@ -194,6 +183,28 @@ func gate(args []string, d deps) error {
 	}
 
 	return d.runChild(*makeBin, goals)
+}
+
+// limitGoals は、limited の帯で起動の前の2行を書き、子へ渡す goals を返します。並列度のつまみを持つ検査には
+// TF_GATES_JOBS を足す。
+func limitGoals(name string, c check, goals []string, m measurement, d deps) ([]string, error) {
+	jobs := 0
+	// 呼び出し元が TF_GATES_JOBS を決めているなら、それを上書きしない。
+	if v, set := d.lookupEnv("TF_GATES_JOBS"); c.jobs && (!set || v == "") {
+		jobs = jobsFor(m.cpus, activeOrUnknown(m))
+		goals = append(goals, "TF_GATES_JOBS="+strconv.Itoa(jobs))
+	}
+
+	head := fmt.Sprintf("load-band: %s を手元で実行します（負荷は高いが、この検査の並列度は変えません）", name)
+	if jobs > 0 {
+		head = fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を %d に絞ります）", name, jobs)
+	}
+
+	if err := printLines(d.out, head, reasonLine(bandLimited, m, jobs)); err != nil {
+		return nil, err
+	}
+
+	return goals, nil
 }
 
 // measure は、帯を決める入力を集めます。worktree の数は制限の帯の並列度にだけ使う。
