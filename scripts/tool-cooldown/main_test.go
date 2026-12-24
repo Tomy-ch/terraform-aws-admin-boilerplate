@@ -203,6 +203,7 @@ func useMiseWorkTree(t *testing.T, content string) string {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, miseFile), []byte(content), 0o600))
 	writeSemgrepDecl(t, dir)
 	writeProviderDecl(t, dir)
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 	return dir
 }
@@ -231,6 +232,7 @@ func useGateRepo(t *testing.T, base, current string, baseFiles ...string) {
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, miseFile), []byte(current), 0o600))
+	writeChecksDecl(t, dir, pathsCheck, []string{})
 	t.Chdir(dir)
 }
 
