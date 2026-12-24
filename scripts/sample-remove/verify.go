@@ -61,15 +61,16 @@ func afterContent(root, f string, p plan) (string, error) {
 // 無い許しは誤りにする —— 消えた残りの許しが、後で足された残りを黙って通す。取り除いた後に作り直す生成物は、作り直す前の
 // 中身で照らす（作り直しは宣言から決まるので、許しで扱う）。
 func checkLeftovers(root string, ds []domain, files []string, p plan) error {
-	terms := leftoverTerms(ds)
-	if len(terms) == 0 {
+	if len(leftoverTerms(ds)) == 0 {
 		return xerrors.Wrap(errNoLeftoverTargets, "取り除いたものの名前")
 	}
-	var allows []leftover
-	for _, d := range ds {
-		allows = append(allows, d.leftovers...)
+	// 許しは、それを持つ domain の名前だけを許す。別の domain の名前の当たりで使ったことにすると、消えた残りの許しが残る。
+	var allows []ownedLeftover
+	for i, d := range ds {
+		for _, l := range d.leftovers {
+			allows = append(allows, ownedLeftover{leftover: l, owner: i})
+		}
 	}
-	used := make([]bool, len(allows))
 	var found []string
 	scanned := 0
 	for _, f := range files {
@@ -85,15 +86,9 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if err != nil {
 			return err
 		}
-		hits := termHits(content, terms)
-		if len(hits) == 0 {
-			continue
+		if unallowed := unallowedHits(f, content, ds, allows); len(unallowed) > 0 {
+			found = append(found, f+"（"+strings.Join(slices.Compact(unallowed), "・")+"）")
 		}
-		if i := slices.IndexFunc(allows, func(l leftover) bool { return checksdecl.MatchGlob(l.glob, f) }); i >= 0 {
-			used[i] = true
-			continue
-		}
-		found = append(found, f+"（"+strings.Join(hits, "・")+"）")
 	}
 	if scanned == 0 {
 		return xerrors.Wrap(errNoLeftoverTargets, "照らすファイル")
@@ -101,10 +96,45 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	if len(found) > 0 {
 		return xerrors.Wrap(errLeftover, strings.Join(found, "、"))
 	}
-	if stale := staleAllows(allows, used); len(stale) > 0 {
+	ls := make([]leftover, 0, len(allows))
+	used := make([]bool, 0, len(allows))
+	for _, a := range allows {
+		ls = append(ls, a.leftover)
+		used = append(used, a.used)
+	}
+	if stale := staleAllows(ls, used); len(stale) > 0 {
 		return xerrors.Wrap(errStaleLeftover, strings.Join(stale, "、"))
 	}
 	return nil
+}
+
+// ownedLeftover は、許しと、それを持つ domain の ds での添字と、どれかのファイルに当たったか。
+type ownedLeftover struct {
+	leftover
+	owner int
+	used  bool
+}
+
+// unallowedHits は、ファイル f の中身 content に残る ds の名前のうち、その名前の domain の許しが f に当たらないものを
+// 返します。当たった許しの used を立てる。
+func unallowedHits(f, content string, ds []domain, allows []ownedLeftover) []string {
+	var out []string
+	for di, d := range ds {
+		hits := termHits(content, leftoverTerms([]domain{d}))
+		if len(hits) == 0 {
+			continue
+		}
+		allowed := false
+		for i := range allows {
+			if a := &allows[i]; a.owner == di && checksdecl.MatchGlob(a.glob, f) {
+				a.used, allowed = true, true
+			}
+		}
+		if !allowed {
+			out = append(out, hits...)
+		}
+	}
+	return out
 }
 
 // withoutCallerRegions は、f が check-callers の書き換える workflow なら、その印の間を空にした content を返します。印の間は
@@ -166,7 +196,7 @@ func derivedPaths(root string, p plan, decl checksdecl.Decl) ([]string, error) {
 		out = append(out, c.Paths...)
 	}
 	for _, d := range p.deletes {
-		info, err := os.Stat(filepath.Join(root, d))
+		info, err := os.Lstat(filepath.Join(root, d))
 		if err != nil {
 			return nil, xerrors.Wrapf(errMissingPath, "%s", d)
 		}

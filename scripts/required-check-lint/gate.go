@@ -197,7 +197,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 			findings = append(findings, gateWorkflowFindings(g, d, in.checksPath, byName)...)
 		}
 	}
-	findings = append(findings, removedFindings(in, byName, failed)...) // sample:line
+	findings = append(findings, removedFindings(in, byName, failed)...) // remover:line
 	findings = append(findings, partsFindings(in, byName, failed)...)
 	if d, ok := byName[lineVerifyFile]; ok {
 		findings = append(findings, lineVerifyTriggerFindings(d)...)

@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/zizmor.yaml
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       pull-requests: write
 
   # See README.md の「通知の起動条件」.
