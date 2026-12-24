@@ -183,18 +183,8 @@ func readCalled(raw []byte) (called, error) {
 		if p == nil {
 			p = top
 		}
-		if p == nil || p.Kind != yaml.MappingNode {
-			return called{}, xerrors.Wrapf(ErrCalled, "job `%s` の permissions を mapping として読めません", id)
-		}
-		for k := 0; k+1 < len(p.Content); k += 2 {
-			name, v := p.Content[k].Value, p.Content[k+1]
-			r, ok := permRank[v.Value]
-			if v.Kind != yaml.ScalarNode || !ok {
-				return called{}, xerrors.Wrapf(ErrCalled, "job `%s` の permissions の %s の値 %q を知りません", id, name, v.Value)
-			}
-			if cur, seen := out.perms[name]; !seen || permRank[cur] < r {
-				out.perms[name] = v.Value
-			}
+		if err := jobPerms(out.perms, id, p); err != nil {
+			return called{}, err
 		}
 	}
 	for name, v := range out.perms {
@@ -202,23 +192,67 @@ func readCalled(raw []byte) (called, error) {
 			delete(out.perms, name)
 		}
 	}
+	secrets, err := readSecrets(root)
+	if err != nil {
+		return called{}, err
+	}
+	out.secrets = secrets
+	return out, nil
+}
+
+// jobPerms は、job id の permissions p を、権限の名前ごとに強い方を取って perms へ重ねます。p が mapping でない・値が知らない
+// 値なら誤り。
+func jobPerms(perms map[string]string, id string, p *yaml.Node) error {
+	if p == nil || p.Kind != yaml.MappingNode {
+		return xerrors.Wrapf(ErrCalled, "job `%s` の permissions を mapping として読めません", id)
+	}
+	for k := 0; k+1 < len(p.Content); k += 2 {
+		name, v := p.Content[k].Value, p.Content[k+1]
+		r, ok := permRank[v.Value]
+		if v.Kind != yaml.ScalarNode || !ok {
+			return xerrors.Wrapf(ErrCalled, "job `%s` の permissions の %s の値 %q を知りません", id, name, v.Value)
+		}
+		if cur, seen := perms[name]; !seen || permRank[cur] < r {
+			perms[name] = v.Value
+		}
+	}
+	return nil
+}
+
+// readSecrets は、workflow の root の workflow_call.secrets の名前を宣言の順に返します。無いか null のスカラーなら空、mapping
+// でなければ（別名を含む）誤り —— 読めない宣言を「宣言なし」と読むと、secret を渡さない対象の判定をすり抜ける。
+func readSecrets(root *yaml.Node) ([]string, error) {
 	_, on := lookup(root, "on")
 	_, wc := lookup(on, "workflow_call")
 	_, sec := lookup(wc, "secrets")
 	switch {
 	case sec == nil || sec.Kind == yaml.ScalarNode && sec.ShortTag() == "!!null":
+		return nil, nil
 	case sec.Kind == yaml.MappingNode:
+		var out []string
 		for i := 0; i < len(sec.Content); i += 2 {
-			out.secrets = append(out.secrets, sec.Content[i].Value)
+			out = append(out, sec.Content[i].Value)
 		}
+		return out, nil
 	default:
-		return called{}, xerrors.Wrap(ErrCalled, "workflow_call.secrets が mapping ではありません")
+		return nil, xerrors.Wrap(ErrCalled, "workflow_call.secrets が mapping ではありません")
 	}
-	return out, nil
 }
 
 // writeJob は、検査 c を呼ぶ job を b へ書きます。
 func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
+	writeHead(b, t, c)
+	writePerms(b, cd.perms)
+	if len(cd.secrets) > 0 {
+		b.WriteString("    secrets:\n")
+		for _, s := range cd.secrets {
+			fmt.Fprintf(b, "      %s: ${{ secrets.%s }}\n", s, s)
+		}
+	}
+}
+
+// writeHead は、検査 c を呼ぶ job の id・needs・if・uses・with を b へ書きます。
+func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
 	if t.Gated {
 		needs := CallerNeeds(c)
@@ -238,8 +272,12 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 			fmt.Fprintf(b, "      %s: %s\n", in.Name, in.Value)
 		}
 	}
-	names := make([]string, 0, len(cd.perms))
-	for n := range cd.perms {
+}
+
+// writePerms は、権限の和 perms を、contents を先に、残りを名前の順に b へ書きます。空なら空の mapping を書く。
+func writePerms(b *strings.Builder, perms map[string]string) {
+	names := make([]string, 0, len(perms))
+	for n := range perms {
 		names = append(names, n)
 	}
 	sort.Slice(names, func(i, j int) bool {
@@ -254,13 +292,7 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 		b.WriteString("    permissions:\n")
 	}
 	for _, n := range names {
-		fmt.Fprintf(b, "      %s: %s\n", n, cd.perms[n])
-	}
-	if len(cd.secrets) > 0 {
-		b.WriteString("    secrets:\n")
-		for _, s := range cd.secrets {
-			fmt.Fprintf(b, "      %s: ${{ secrets.%s }}\n", s, s)
-		}
+		fmt.Fprintf(b, "      %s: %s\n", n, perms[n])
 	}
 }
 

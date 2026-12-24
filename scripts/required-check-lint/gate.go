@@ -56,6 +56,9 @@ const (
 	setDeployEnv = workflow.SetDeployEnv
 )
 
+// nullTag は、YAML の null のスカラーの tag。
+const nullTag = "!!null"
+
 var (
 	// branchSetMarker は、repo-settings が branches.json から生成する行の印（行末のコメント）。
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
@@ -317,7 +320,7 @@ func readEvents(on *yaml.Node) ([]wfEvent, error) {
 // emptyEvent は、イベントの値が無い（配列や単一値の記法か、値が空か null）かを返します。マッピングでもなく空でも
 // ない値は中身を読めないので、呼び出し側は違反にする。
 func emptyEvent(v *yaml.Node) bool {
-	return v == nil || (v.Kind == yaml.ScalarNode && (v.Value == "" || v.ShortTag() == "!!null"))
+	return v == nil || (v.Kind == yaml.ScalarNode && (v.Value == "" || v.ShortTag() == nullTag))
 }
 
 // mergeTag は、yaml のマージキー（<<）の解決後の tag です。
@@ -704,19 +707,7 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 		wantIDs = append(wantIDs, id)
 	}
 	if s.callers != nil {
-		findings = append(findings, regionFindings(s, d, checksPath, byName)...)
-		findings = append(findings, placementFindings(s, d, callers)...)
-		if len(callers) != len(wantIDs) {
-			add(1, "%s* の job は %d 件、%s の検査は %d 件です。call-* の job は check-callers の区間の外に置けません", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
-		}
-		if s.calledShape != nil {
-			for _, c := range s.checks {
-				if called, ok := byName[c.Workflow]; ok {
-					findings = append(findings, s.calledShape(called)...)
-				}
-			}
-		}
-		return findings, wantIDs
+		return regionCallerFindings(s, d, checksPath, byName, callers), wantIDs
 	}
 	got := map[string]bool{}
 	for _, j := range callers {
@@ -737,6 +728,26 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 		add(1, "%s* の job は %d 件、%s の検査は %d 件です", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
 	}
 	return findings, wantIDs
+}
+
+// regionCallerFindings は、check-callers の対象の workflow d の call-* の job を、区間の字面（[regionFindings]）・配置
+// （[placementFindings]）・件数で照らし、呼ばれる workflow を s.calledShape で検査します。
+func regionCallerFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wfDoc, callers []wfJob) []lintreport.Finding {
+	findings := regionFindings(s, d, checksPath, byName)
+	findings = append(findings, placementFindings(s, d, callers)...)
+	if len(callers) != len(s.checks) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: fmt.Sprintf(
+			"%s* の job は %d 件、%s の検査は %d 件です。call-* の job は check-callers の区間の外に置けません", checksdecl.CallerPrefix, len(callers), checksPath, len(s.checks))})
+	}
+	if s.calledShape == nil {
+		return findings
+	}
+	for _, c := range s.checks {
+		if called, ok := byName[c.Workflow]; ok {
+			findings = append(findings, s.calledShape(called)...)
+		}
+	}
+	return findings
 }
 
 // regionFindings は、d の check-callers の区間（lib/checkcallers の印の間）が、s.decl から作ったものと字面で同じであることを
@@ -784,36 +795,48 @@ func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wf
 // 検査します。区間は行で読むので、印と本文を YAML の文字列の中へ置き、実の job を区間の外に書くと、字面と件数は一致したまま
 // 実の job が照らされない。
 func placementFindings(s gateSpec, d wfDoc, callers []wfJob) []lintreport.Finding {
-	var findings []lintreport.Finding
-	add := func(line int, format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)})
-	}
-	if begin, end, ok := regionSpan(d.lines, checkcallers.JobsKind); ok {
-		for _, j := range callers {
-			if j.line <= begin || j.line >= end {
-				add(j.line, "job `%s` が check-callers の jobs の区間（%d-%d 行目）の外にあります", j.id, begin, end)
-			}
-		}
-	}
-	begin, end, ok := regionSpan(d.lines, checkcallers.NeedsKind)
-	if !ok {
-		return findings
-	}
+	findings := jobPlacement(d, callers)
 	for _, j := range d.jobs {
-		if j.id != s.callers.Collector {
-			continue
+		if j.id == s.callers.Collector {
+			findings = append(findings, needsPlacement(d, j)...)
 		}
-		_, nv := j.get("needs")
-		if nv == nil || nv.Kind != yaml.SequenceNode {
-			if nv != nil && nv.ShortTag() != "!!null" {
-				add(nv.Line, "job `%s` の needs: が並びでなく、check-callers の needs の区間に置かれていません", j.id)
-			}
-			continue
+	}
+	return findings
+}
+
+// jobPlacement は、call-* の job callers が d の check-callers の jobs の区間の行の中に在ることを検査します。
+func jobPlacement(d wfDoc, callers []wfJob) []lintreport.Finding {
+	begin, end, ok := regionSpan(d.lines, checkcallers.JobsKind)
+	if !ok {
+		return nil
+	}
+	var findings []lintreport.Finding
+	for _, j := range callers {
+		if j.line <= begin || j.line >= end {
+			findings = append(findings, lintreport.Finding{File: d.file, Line: j.line,
+				Message: fmt.Sprintf("job `%s` が check-callers の jobs の区間（%d-%d 行目）の外にあります", j.id, begin, end)})
 		}
-		for _, n := range nv.Content {
-			if strings.HasPrefix(n.Value, checksdecl.CallerPrefix) && (n.Line <= begin || n.Line >= end) {
-				add(n.Line, "job `%s` の needs の `%s` が check-callers の needs の区間（%d-%d 行目）の外にあります", j.id, n.Value, begin, end)
-			}
+	}
+	return findings
+}
+
+// needsPlacement は、集める job j の needs が並びで、その call-* の項が d の check-callers の needs の区間の行の中に在ることを
+// 検査します。null の needs（区間が空）は並びとみなす。
+func needsPlacement(d wfDoc, j wfJob) []lintreport.Finding {
+	begin, end, ok := regionSpan(d.lines, checkcallers.NeedsKind)
+	_, nv := j.get("needs")
+	if !ok || nv == nil || nv.ShortTag() == nullTag {
+		return nil
+	}
+	if nv.Kind != yaml.SequenceNode {
+		return []lintreport.Finding{{File: d.file, Line: nv.Line,
+			Message: fmt.Sprintf("job `%s` の needs: が並びでなく、check-callers の needs の区間に置かれていません", j.id)}}
+	}
+	var findings []lintreport.Finding
+	for _, n := range nv.Content {
+		if strings.HasPrefix(n.Value, checksdecl.CallerPrefix) && (n.Line <= begin || n.Line >= end) {
+			findings = append(findings, lintreport.Finding{File: d.file, Line: n.Line,
+				Message: fmt.Sprintf("job `%s` の needs の `%s` が check-callers の needs の区間（%d-%d 行目）の外にあります", j.id, n.Value, begin, end)})
 		}
 	}
 	return findings
@@ -1176,7 +1199,7 @@ func unwrapExpr(v string) string {
 func needsOf(v *yaml.Node) ([]string, bool) {
 	switch v.Kind {
 	case yaml.ScalarNode:
-		if v.ShortTag() == "!!null" {
+		if v.ShortTag() == nullTag {
 			return []string{}, true // check-callers の区間が空のときの、印のコメントだけの needs:
 		}
 		return []string{v.Value}, true

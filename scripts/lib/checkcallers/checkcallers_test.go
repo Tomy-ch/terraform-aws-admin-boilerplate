@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 )
@@ -67,18 +68,17 @@ func TestTargets(t *testing.T) {
 			got[tg.File] = tg.Collector + "|" + strings.Join(tg.Needs, ",") + "|" + fmt.Sprint(tg.Inputs) + "|" + strconv.FormatBool(tg.NoSecrets)
 			gated[tg.File] = tg.Gated
 		}
-		assert.Equal(t, map[string]string{
-			"pr-gate.yaml":             "gate||[]|false",
-			"line-verify.yaml":         "line-gate||[]|false",
-			"scheduled-verify.yaml":    "notify-failure||[]|false",
-			"removed-tree-verify.yaml": "|prepare-removal|[{remove_samples true}]|true", // sample:line
-		}, got)
-		assert.Equal(t, map[string]bool{
-			"pr-gate.yaml":             true,
-			"line-verify.yaml":         false,
-			"scheduled-verify.yaml":    false,
-			"removed-tree-verify.yaml": false, // sample:line
-		}, gated)
+		// サンプルの行は字下げの揃えに加わらないよう、literal の外で足す。
+		want := map[string]string{
+			"pr-gate.yaml":          "gate||[]|false",
+			"line-verify.yaml":      "line-gate||[]|false",
+			"scheduled-verify.yaml": "notify-failure||[]|false",
+		}
+		wantGated := map[string]bool{"pr-gate.yaml": true, "line-verify.yaml": false, "scheduled-verify.yaml": false}
+		want["removed-tree-verify.yaml"] = "|prepare-removal|[{remove_samples true}]|true" // sample:line
+		wantGated["removed-tree-verify.yaml"] = false                                      // sample:line
+		assert.Equal(t, want, got)
+		assert.Equal(t, wantGated, gated)
 	})
 }
 
@@ -325,6 +325,100 @@ func Test_readCalled(t *testing.T) {
 			require.ErrorIs(t, err, ErrCalled)
 		})
 	}
+}
+
+func Test_jobPerms(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+	t.Run("名前ごとに強い方を取って重ねる", func(t *testing.T) {
+		t.Parallel()
+		perms := map[string]string{"contents": "write", "actions": "read"}
+		require.NoError(t, jobPerms(perms, "j", node(t, "contents: read\nactions: write\nissues: none\n")))
+		assert.Equal(t, map[string]string{"contents": "write", "actions": "write", "issues": "none"}, perms)
+	})
+	t.Run("mapping でない・無い permissions は誤り", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, jobPerms(map[string]string{}, "j", node(t, "read-all\n")), ErrCalled)
+		require.ErrorIs(t, jobPerms(map[string]string{}, "j", nil), ErrCalled)
+	})
+	t.Run("知らない値は誤り", func(t *testing.T) {
+		t.Parallel()
+		err := jobPerms(map[string]string{}, "j", node(t, "contents: admin\n"))
+		require.ErrorIs(t, err, ErrCalled)
+		assert.Contains(t, err.Error(), `contents の値 "admin" を知りません`)
+	})
+}
+
+func Test_readSecrets(t *testing.T) {
+	t.Parallel()
+
+	root := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"workflow_call が無い": {"on: push\n", nil},
+		"secrets が無い":       {"on:\n  workflow_call:\n", nil},
+		"secrets が null":    {"on:\n  workflow_call:\n    secrets:\n", nil},
+		"secrets を宣言の順に返す":  {"on:\n  workflow_call:\n    secrets:\n      B:\n      A:\n", []string{"B", "A"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := readSecrets(root(t, c.src))
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+	t.Run("secrets が mapping でなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := readSecrets(root(t, "on:\n  workflow_call:\n    secrets: [A]\n"))
+		require.ErrorIs(t, err, ErrCalled)
+	})
+}
+
+func Test_writeHead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("gate は needs と if を書き、with を書かない", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writeHead(&b, Target{Gated: true, Needs: []string{"ignored"}}, checksdecl.Check{Name: "a", Workflow: "a.yaml"})
+		assert.Equal(t, "  call-a:\n    needs: changes\n    if: ${{ "+CallerIf(checksdecl.Check{Name: "a"})+" }}\n    uses: ./.github/workflows/a.yaml\n", b.String())
+	})
+	t.Run("待つ job も入力も無ければ uses だけを書く", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writeHead(&b, Target{}, checksdecl.Check{Name: "a", Workflow: "a.yaml"})
+		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n", b.String())
+	})
+}
+
+func Test_writePerms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("contents を先に、残りを名前の順に書く", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writePerms(&b, map[string]string{"pull-requests": "write", "contents": "read", "actions": "read"})
+		assert.Equal(t, "    permissions:\n      contents: read\n      actions: read\n      pull-requests: write\n", b.String())
+	})
+	t.Run("空なら空の mapping を書く", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writePerms(&b, map[string]string{})
+		assert.Equal(t, "    permissions: {}\n", b.String())
+	})
 }
 
 func Test_writeJob(t *testing.T) {

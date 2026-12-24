@@ -1317,6 +1317,73 @@ func Test_placementFindings(t *testing.T) {
 	})
 }
 
+func Test_regionCallerFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("区間・配置・件数が合えば、呼ばれる側の検査だけを返す", func(t *testing.T) {
+		t.Parallel()
+		s := regionSpec()
+		var seen []string
+		s.calledShape = func(d wfDoc) []lintreport.Finding { seen = append(seen, d.file); return nil }
+		d := parsed(t, "pr-gate.yaml", prGateSrc)
+		assert.Empty(t, regionCallerFindings(s, d, "checks.json", regionCalled(t), classifyGateJobs(s, d).callers))
+		assert.Equal(t, []string{"a.yaml", "b.yaml"}, seen)
+	})
+
+	t.Run("呼ばれる側が無ければ、その呼ばれる側の検査を呼ばない", func(t *testing.T) {
+		t.Parallel()
+		s := regionSpec()
+		var seen []string
+		s.calledShape = func(d wfDoc) []lintreport.Finding { seen = append(seen, d.file); return nil }
+		called := regionCalled(t)
+		delete(called, "b.yaml")
+		d := parsed(t, "pr-gate.yaml", prGateSrc)
+		assert.Empty(t, regionCallerFindings(s, d, "checks.json", called, classifyGateJobs(s, d).callers))
+		assert.Equal(t, []string{"a.yaml"}, seen)
+	})
+
+	t.Run("件数が合わなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "pr-gate.yaml", prGateSrc)
+		got := regionCallerFindings(regionSpec(), d, "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), d).callers[:1])
+		assert.Equal(t, []lintreport.Finding{{File: "pr-gate.yaml", Line: 1,
+			Message: "call-* の job は 1 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"}}, got)
+	})
+}
+
+func Test_jobPlacement(t *testing.T) {
+	t.Parallel()
+	d := parsed(t, "pr-gate.yaml", prGateSrc)
+	callers := classifyGateJobs(regionSpec(), d).callers
+	assert.Empty(t, jobPlacement(d, callers))
+	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 26})
+	assert.Equal(t, []lintreport.Finding{{File: "pr-gate.yaml", Line: 26, Message: "job `call-x` が check-callers の jobs の区間（11-25 行目）の外にあります"}}, jobPlacement(d, outside))
+	assert.Empty(t, jobPlacement(parsed(t, "pr-gate.yaml", "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}), "区間が無ければ見ない（印の欠けは区間の照合が落とす）")
+}
+
+func Test_needsPlacement(t *testing.T) {
+	t.Parallel()
+	gate := func(t *testing.T, src string) (wfDoc, wfJob) {
+		t.Helper()
+		d := parsed(t, "pr-gate.yaml", src)
+		for _, j := range d.jobs {
+			if j.id == "gate" {
+				return d, j
+			}
+		}
+		t.Fatal("gate が無い")
+		return wfDoc{}, wfJob{}
+	}
+	d, j := gate(t, prGateSrc)
+	assert.Empty(t, needsPlacement(d, j))
+	d, j = gate(t, strings.Replace(prGateSrc, "      - changes\n", "      - changes\n      - call-a\n", 1))
+	assert.Equal(t, []lintreport.Finding{{File: "pr-gate.yaml", Line: 29,
+		Message: "job `gate` の needs の `call-a` が check-callers の needs の区間（30-33 行目）の外にあります"}}, needsPlacement(d, j))
+	d, j = gate(t, strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
+		"    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", 1))
+	assert.Empty(t, needsPlacement(d, j), "null の needs は並びとみなす")
+}
+
 func Test_regionSpan(t *testing.T) {
 	t.Parallel()
 	lines := strings.Split("jobs:\n  # check-callers:begin jobs\n  a:\n  # check-callers:end\n  # check-callers:begin needs\n", "\n")
