@@ -1259,10 +1259,13 @@ classes = ["mise"]
 [job."hygiene.yaml:editorconfig-check"]
 classes = ["mise"]
 
-# CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取り、go の言語は scripts/ を組むために
-# Go の toolchain と module を取る。
-[job."codeql.yaml:analyze"]
-classes = ["go"]
+# CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で
+# Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."codeql.yaml:analyze-go"]
+classes = ["mise"]
+
+[job."codeql.yaml:analyze-actions"]
+classes = []
 
 [job."codeql.yaml:upload"]
 classes = []
