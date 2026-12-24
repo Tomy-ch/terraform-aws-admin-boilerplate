@@ -1,3 +1,5 @@
+> このファイルは `0402-policy-test-scope-and-verification.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0402: Policy Testの適用範囲と、その検証方法を定める
 
 - Status: Accepted

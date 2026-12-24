@@ -1,3 +1,5 @@
+> このファイルは `0301-least-privilege-policy.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0301: 最小権限をdefaultとし、安全な設定をopt-inにしない
 
 - Status: Accepted

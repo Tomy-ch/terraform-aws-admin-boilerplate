@@ -1,3 +1,5 @@
+> このファイルは `0501-development-tooling-composition.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0501: 検証と運用の道具を既存ツールの組み合わせで構成する
 
 - Status: Accepted

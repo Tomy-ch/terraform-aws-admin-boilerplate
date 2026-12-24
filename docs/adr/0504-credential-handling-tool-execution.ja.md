@@ -1,3 +1,5 @@
+> このファイルは `0504-credential-handling-tool-execution.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0504: 実AWSの資格情報を扱う道具をホストで実行する
 
 - Status: Accepted
