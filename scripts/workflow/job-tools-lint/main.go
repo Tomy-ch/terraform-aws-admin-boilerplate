@@ -126,25 +126,31 @@ func run(ctx context.Context, e env, out io.Writer) error {
 	missing, stale := c.missing(), c.stale()
 	summary := fmt.Sprintf("workflow %d 件・make を走らせる job %d 件・make の起動 %d 件・Go の道具とサブコマンド %d 組（解けない関数値の呼び出し %d か所・exclusions %d 件・dynamic %d 件）",
 		len(files), jobs, len(makes), len(c.goMemo), len(c.unresolved), len(d.Exclusions), len(d.Dynamic))
-	if len(c.findings) > 0 || len(missing) > 0 || len(stale) > 0 {
-		fmt.Fprintf(out, "❌ job-tools-lint: %s\n\n", summary)
-		if len(c.findings) > 0 {
-			lintreport.Sort(c.findings)
-			fmt.Fprintln(out, lintreport.Format(c.findings))
-		}
-		for _, s := range append(missing, stale...) {
-			fmt.Fprintln(out, "❌ "+s)
-		}
-		switch {
-		case len(c.findings) > 0:
-			return xerrors.Wrapf(errViolations, "%d 件", len(c.findings))
-		case len(missing) > 0:
-			return xerrors.Wrapf(errDynMissing, "%d 件", len(missing))
-		}
-		return xerrors.Wrapf(errStale, "%d 件", len(stale))
+	return report(out, summary, c.findings, missing, stale)
+}
+
+// report は、検査の結果を out に書きます。違反・dynamic に無い起動・使われない宣言のどれかがあれば、その順で
+// errViolations・errDynMissing・errStale の最初に当たるものを返す。findings は並べ替える。
+func report(out io.Writer, summary string, findings []lintreport.Finding, missing, stale []string) error {
+	if len(findings) == 0 && len(missing) == 0 && len(stale) == 0 {
+		fmt.Fprintf(out, "✅ job-tools-lint: %s を確認しました\n", summary)
+		return nil
 	}
-	fmt.Fprintf(out, "✅ job-tools-lint: %s を確認しました\n", summary)
-	return nil
+	fmt.Fprintf(out, "❌ job-tools-lint: %s\n\n", summary)
+	if len(findings) > 0 {
+		lintreport.Sort(findings)
+		fmt.Fprintln(out, lintreport.Format(findings))
+	}
+	for _, s := range append(missing, stale...) {
+		fmt.Fprintln(out, "❌ "+s)
+	}
+	switch {
+	case len(findings) > 0:
+		return xerrors.Wrapf(errViolations, "%d 件", len(findings))
+	case len(missing) > 0:
+		return xerrors.Wrapf(errDynMissing, "%d 件", len(missing))
+	}
+	return xerrors.Wrapf(errStale, "%d 件", len(stale))
 }
 
 // goTools は、make の起動 makes が起動する Go の道具と、宣言の dynamic の tool:<道具> の名前を、並べて返します。
