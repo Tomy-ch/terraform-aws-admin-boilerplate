@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,13 @@ func Test_setOpsLedgerSecrets(t *testing.T) {
 			g := world(t)
 			term, _ := tty("no\n")
 			require.ErrorIs(t, setOpsLedgerSecrets(oslOptions("dev-ops-verify"), testClient(oslAWS(t, oslEnabled())), term, g.fn()), errNotConfirmed)
+			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
+		})
+
+		t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+			t.Parallel()
+			g := world(t)
+			require.ErrorIs(t, setOpsLedgerSecrets(oslOptions("dev-ops-verify"), testClient(oslAWS(t, oslEnabled())), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn()), errNotTerminal)
 			assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
 		})
 

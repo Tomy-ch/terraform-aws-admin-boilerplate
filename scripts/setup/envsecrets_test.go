@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -281,6 +282,15 @@ func Test_setEnvSecrets(t *testing.T) {
 
 		return out.String(), err
 	}
+
+	t.Run("端末でなければ errNotTerminal で、secret を置かない", func(t *testing.T) {
+		t.Parallel()
+
+		g := ghWorld(t)
+		err := setEnvSecrets(secretOptions("admin-plan,admin-apply"), testClient(callerWorld(t)), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), g.fn(), false)
+		require.ErrorIs(t, err, errNotTerminal)
+		assert.NotContains(t, strings.Join(g.calls, "\n"), "secret set")
+	})
 
 	t.Run("無い secret だけを、値を標準入力で渡し --repo を付けて置き、在るものは書かない", func(t *testing.T) {
 		t.Parallel()

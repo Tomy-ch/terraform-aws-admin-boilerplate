@@ -25,8 +25,8 @@
 | 判定 | 置くもの |
 | --- | --- |
 | deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・平文の鍵・そのまま使える token と署名付き URL を返す操作（`sts assume-role`・`assume-root`・`iam create-access-key`・`s3 presign`、DB・cluster・インスタンスへ入る token・パスワード・鍵を返す `redshift get-cluster-credentials`・`ec2 create-key-pair` などを含む）と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard。書き込みの入口にも、recipe が分類と合わない木にも効く） |
-| ask | 実環境とリポジトリの設定を変える、取り消しにくい書き込みだけ（所有者の決定、2026-12-24）。タグの push・保護ブランチへの切り替え、terraform の import・refresh・taint・untaint・force-unlock・state の書き換え・`init -migrate-state`・workspace の削除、gh の secret・variable・`repo edit`・release・workflow の起動と有効・無効、`gh api` の設定の path（ruleset・environment・保護・secret・variable・workflow・リリース・tag と保護 ref・webhook・collaborator・deploy key）への書き込み、aws の書き込み・権限とタグの変更・認証（guard）、`rtk init`（ホームの設定へ hook を置く）、生成物の Edit、make の `tag-*`・`branch-*`・`hotfix-patch`・`apply-revert`・`ci-reimport-*`・`ci-unlock-*`・`ci-hold-*`・`ci-revert-push`・`ops-migrate-local-plan`・`ops-migrate-local-outside-request` と、AWS か GitHub の設定を書く `setup-` の入口・`setup-host-tools-install` |
-| 規則なし | 上の2つの外のすべて。aws の読み取り、`git commit --amend`（force push は deny）、terraform の `console`・`providers lock`・workspace の作成と選択、PR・issue のコメントと review の返信（`gh api` の設定でない path を含む）、GraphQL の mutation、rtk の読み取りの形の外（`rtk find` の、コマンドを起動し・消し・ファイルへ書く option を含む）、make の検査・CI の入口・読み取りとログインの `setup-` の入口、guard が判定できない起動（字面で決まらない語・包みの中身・走る木・期限切れ・内部の誤り）。規則なしの起動は Claude Code の権限の mode が決める |
+| ask | 実環境とリポジトリの設定を変える、取り消しにくい書き込みだけ（所有者の決定、2026-12-24）。タグの push・保護ブランチへの切り替え、terraform の import・refresh・taint・untaint・force-unlock・state の書き換え・`init -migrate-state`・workspace の削除、gh の secret・variable・`repo edit`・release・workflow の起動と有効・無効、`gh api` の設定の path（ruleset・environment・保護・secret・variable・workflow・リリース・tag と保護 ref・webhook・collaborator・deploy key）への書き込み、aws の書き込み・権限とタグの変更・認証（guard）、`rtk init`（ホームの設定へ hook を置く）、生成物の Edit、make の `tag-*`・`branch-*`・`hotfix-patch`・`apply-revert`・`ci-reimport-*`・`ci-unlock-*`・`ci-hold-*`・`ci-revert-push`・`ops-migrate-local-plan`・`ops-migrate-local-outside-request` と、AWS か GitHub の設定を書き、確認を持たない `setup-` の入口・`setup-host-tools-install` |
+| 規則なし | 上の2つの外のすべて。aws の読み取り、`git commit --amend`（force push は deny）、terraform の `console`・`providers lock`・workspace の作成と選択、PR・issue のコメントと review の返信（`gh api` の設定でない path を含む）、GraphQL の mutation、rtk の読み取りの形の外（`rtk find` の、コマンドを起動し・消し・ファイルへ書く option を含む）、make の検査・CI の入口・読み取りとログインの `setup-` の入口、確認を端末からだけ読む `setup-` の書き込みの入口（端末を持たない起動では errNotTerminal で止まる）、guard が判定できない起動（字面で決まらない語・包みの中身・走る木・期限切れ・内部の誤り）。規則なしの起動は Claude Code の権限の mode が決める |
 
 **ask は所有者が答えるまでセッションを止める。** 答える人の居ない窓が止まらないよう、ask は取り消しにくい書き込みだけに置き、判定できない起動では ask を出さない（宣言の検証が、Unknown の ask を落とす）。
 
@@ -91,6 +91,9 @@
 - **GraphQL の mutation は止めない。** `gh api graphql` の書き込みは、gh の資格情報の権限の範囲に任せる。
 - **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
 - **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
+- **確認を端末からだけ読む `setup-` の書き込みの入口は、端末の判定に頼る。** 端末の判定は人が居ることの証明ではなく、`script` や expect で pty を割り当てた起動は判定を通る。止まることを保証するのは、端末を持たない素の Bash で起動したときまでである。
+- **`find` の `-exec`・`-execdir`・`-ok`・`-okdir` の中身は判定しない。** `rtk find . -exec terraform apply \;` も素の `find -exec` も、guard は包みとして読まず、規則なしになる。
+- **rtk の allow の `rtk git diff`・`rtk git log` は、`--output=<file>` で作業ツリーにファイルを書ける。** 作業ツリーの中の書き込みで git で戻せるので、allow に残す（実装の判断（レビューで承認、2026-12-25））。
 - **Codex には command-guard が無い。** Codex の rules は argv の先頭からの字句の一致だけで判定し、後ろへ置いた option・前へ置いた代入・包みを見ない（`.codex/README.md` の残るリスク）。
 
 ## rtk

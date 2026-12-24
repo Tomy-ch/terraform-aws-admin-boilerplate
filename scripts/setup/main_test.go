@@ -687,6 +687,15 @@ func Test_isTerminal(t *testing.T) {
 		assert.False(t, isTerminal(f))
 	})
 
+	t.Run("/dev/null でない文字デバイスも端末でない", func(t *testing.T) {
+		t.Parallel()
+
+		f, err := os.Open("/dev/zero")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		assert.False(t, isTerminal(f))
+	})
+
 	t.Run("通常のファイルは端末でない", func(t *testing.T) {
 		t.Parallel()
 
