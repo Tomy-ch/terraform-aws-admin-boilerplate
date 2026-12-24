@@ -1,0 +1,233 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/agentrules"
+	"terraform-aws-boilerplate/scripts/lib/closedloop"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// loopEvent は、closed-loop の hook の入力。
+func loopEvent(cwd, event, session string, extra map[string]any) map[string]any {
+	in := map[string]any{"cwd": cwd, "hook_event_name": event, "session_id": session, "transcript_path": "/t/" + marker}
+	for k, v := range extra {
+		in[k] = v
+	}
+
+	return in
+}
+
+// loopStep は、closed-loop へ流す1つの事象。
+type loopStep struct {
+	event string
+	extra map[string]any
+}
+
+// windows は、木 root の打刻の置き場の窓を返します。
+func windows(t *testing.T, root string) []closedloop.Window {
+	t.Helper()
+	ws, err := closedloop.NewStore(root).Windows()
+	require.NoError(t, err)
+
+	return ws
+}
+
+// openCount は、閉じていない窓の数を返します。
+func openCount(ws []closedloop.Window) int {
+	n := 0
+	for _, w := range ws {
+		if w.Closed == 0 {
+			n++
+		}
+	}
+
+	return n
+}
+
+func Test_runClosedLoop(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		start := func(source string) loopStep { return loopStep{"SessionStart", map[string]any{"source": source}} }
+		compact := func(trigger string) loopStep { return loopStep{"PreCompact", map[string]any{"trigger": trigger}} }
+		end := loopStep{"SessionEnd", map[string]any{"reason": "other"}}
+		cases := []struct {
+			name   string
+			steps  []loopStep
+			total  int
+			open   int
+			spawns int
+		}{
+			{name: "startup は窓を1つ開く", steps: []loopStep{start("startup")}, total: 1, open: 1, spawns: 1},
+			{name: "resume は同じ窓を続ける", steps: []loopStep{start("startup"), start("resume")}, total: 1, open: 1, spawns: 2},
+			{name: "clear は前の窓を閉じ、新しい窓を開く", steps: []loopStep{start("startup"), start("clear")}, total: 2, open: 1, spawns: 2},
+			{name: "手動の圧縮は窓を切り替える", steps: []loopStep{start("startup"), compact("manual")}, total: 2, open: 1, spawns: 1},
+			{name: "自動の圧縮は窓を変えない", steps: []loopStep{start("startup"), compact("auto")}, total: 1, open: 1, spawns: 1},
+			{name: "SessionEnd は窓を閉じ、送出を起動しない", steps: []loopStep{start("startup"), end}, total: 1, open: 0, spawns: 1},
+			{name: "fork は startup として新しい窓を開く", steps: []loopStep{start("fork")}, total: 1, open: 1, spawns: 1},
+		}
+		for _, agent := range []string{agentrules.AgentClaude, agentrules.AgentCodex} {
+			for _, tc := range cases {
+				t.Run(agent+": "+tc.name, func(t *testing.T) {
+					t.Parallel()
+					checkLoopSteps(t, agent, tc.steps, tc.total, tc.open, tc.spawns)
+				})
+			}
+		}
+
+		t.Run("hook の入力の欄を打刻の事象へ写し、エージェントは表の側の引数で決める", func(t *testing.T) {
+			t.Parallel()
+			root, id := hookTree(t)
+			e, r, _, _ := hookEnv(root, id)
+			in := hookInput(t, loopEvent(root, "PreCompact", "s9", map[string]any{"trigger": "auto", "agent_type": "claude"}))
+			assert.Equal(t, 0, runClosedLoop(t.Context(), hookFlags(agentrules.AgentCodex), in, e))
+			assert.Equal(t, []closedloop.Event{{
+				Kind: closedloop.EventPreCompact, Agent: agentrules.AgentCodex, SessionID: "s9", Trigger: "auto", Transcript: "/t/" + marker,
+			}}, r.events)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name   string
+			id     string
+			in     func(root string) map[string]any
+			msg    string
+			events int
+		}{
+			{name: "binary が古い", id: "stale", in: func(root string) map[string]any {
+				return loopEvent(root, "SessionStart", "s1", map[string]any{"source": "startup"})
+			}, msg: msgStale},
+			{name: "知らない event", in: func(root string) map[string]any { return loopEvent(root, "Stop", "s1", nil) }, msg: msgPayload},
+			{name: "cwd が作業ツリーの外", in: func(string) map[string]any {
+				return loopEvent(t.TempDir(), "SessionEnd", "s1", nil)
+			}, msg: msgLookup},
+			{name: "形の誤った session_id", in: func(root string) map[string]any {
+				return loopEvent(root, "SessionEnd", "../"+marker, nil)
+			}, msg: msgClosedLoopPrefix + closedloop.ErrEvent.Error(), events: 1},
+			{name: "知らない source", in: func(root string) map[string]any {
+				return loopEvent(root, "SessionStart", "s1", map[string]any{"source": marker})
+			}, msg: msgClosedLoopPrefix + closedloop.ErrEvent.Error(), events: 1},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name+"なら、置き場を変えず、stdout に何も出さず、固定の1行を stderr に出して 0", func(t *testing.T) {
+				t.Parallel()
+				root, id := hookTree(t)
+				if tc.id != "" {
+					id = tc.id
+				}
+				e, r, out, errb := hookEnv(root, id)
+				assert.Equal(t, 0, runClosedLoop(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, tc.in(root)), e))
+				assert.Empty(t, windows(t, root))
+				assert.Len(t, r.events, tc.events)
+				assert.Empty(t, out.String())
+				assert.Equal(t, tc.msg+"\n", errb.String())
+				assert.NotContains(t, errb.String(), marker)
+			})
+		}
+
+		t.Run("SessionStart の打刻に失敗しても送出は起動し、送出の起動に失敗しても 0", func(t *testing.T) {
+			t.Parallel()
+			root, id := hookTree(t)
+			e, _, out, errb := hookEnv(root, id)
+			e.onEvent = func(string, closedloop.Event) error { return xerrors.Wrap(closedloop.ErrBusy, marker) }
+			spawned := 0
+			e.spawnSend = func(context.Context, string) error {
+				spawned++
+
+				return xerrors.New(marker)
+			}
+			in := hookInput(t, loopEvent(root, "SessionStart", "s1", map[string]any{"source": "startup"}))
+			assert.Equal(t, 0, runClosedLoop(t.Context(), hookFlags(agentrules.AgentClaude), in, e))
+			assert.Equal(t, 1, spawned)
+			assert.Empty(t, out.String())
+			assert.Equal(t, msgClosedLoopPrefix+closedloop.ErrBusy.Error()+"\n"+msgSpawn+"\n", errb.String())
+		})
+	})
+}
+
+// checkLoopSteps は、steps の事象を順に流した後の窓の数・開いた窓の数・送出の起動の数を確かめます。窓はどれも agent の
+// session s1 のもので、stdout と stderr には何も出さない。
+func checkLoopSteps(t *testing.T, agent string, steps []loopStep, total, open, spawns int) {
+	t.Helper()
+	root, id := hookTree(t)
+	e, r, out, errb := hookEnv(root, id)
+	for _, s := range steps {
+		in := hookInput(t, loopEvent(filepath.Join(root, "docs"), s.event, "s1", s.extra))
+		assert.Equal(t, 0, runClosedLoop(t.Context(), hookFlags(agent), in, e))
+	}
+	ws := windows(t, root)
+	assert.Len(t, ws, total)
+	assert.Equal(t, open, openCount(ws))
+	for _, w := range ws {
+		assert.Equal(t, agent, w.Agent)
+		assert.Equal(t, "s1", w.SessionID)
+	}
+	assert.Len(t, r.spawns, spawns)
+	for _, s := range r.spawns {
+		assert.Equal(t, root, s)
+	}
+	assert.Empty(t, out.String())
+	assert.Empty(t, errb.String())
+}
+
+func Test_closedLoopMsg(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			err  error
+			want string
+		}{
+			"事象の誤り":    {err: xerrors.Wrapf(closedloop.ErrEvent, "agent=%q", marker), want: msgClosedLoopPrefix + closedloop.ErrEvent.Error()},
+			"ロックの誤り":   {err: closedloop.ErrBusy, want: msgClosedLoopPrefix + closedloop.ErrBusy.Error()},
+			"置き場の誤り":   {err: xerrors.Wrap(closedloop.ErrStore, marker), want: msgClosedLoopPrefix + closedloop.ErrStore.Error()},
+			"ほかの誤りの包み": {err: xerrors.New(marker), want: msgClosedLoopOther},
+		} {
+			t.Run(name+"は種類だけの固定の1行", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, closedLoopMsg(tc.err))
+			})
+		}
+	})
+}
+
+func Test_spawnSend(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("木の make closed-loop-send を待たずに起動し、hook の ctx が終わっても止めない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			done := filepath.Join(root, "sent")
+			mk := "closed-loop-send:\n\t@sleep 1; echo ok > " + done + "\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(mk), 0o600))
+			ctx, cancel := context.WithCancel(t.Context())
+			began := time.Now()
+			require.NoError(t, spawnSend(ctx, root))
+			cancel()
+			assert.Less(t, time.Since(began), 900*time.Millisecond, "送出の終わりを待たない")
+			assert.Eventually(t, func() bool {
+				b, err := os.ReadFile(done) //nolint:gosec // G304: テストの一時ディレクトリの中
+				return err == nil && strings.TrimSpace(string(b)) == "ok"
+			}, 10*time.Second, 50*time.Millisecond)
+		})
+	})
+}

@@ -1,0 +1,134 @@
+package agentrules
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// localCodexHooks は、.codex/hooks.json を、本体の型に依らずテスト自身のキーで読んだもの（Codex が読むキー）。
+type localCodexHooks struct {
+	Hooks map[string][]struct {
+		Matcher string `json:"matcher"`
+		Hooks   []struct {
+			Type                   string `json:"type"`
+			Command                string `json:"command"`
+			Timeout                int    `json:"timeout"`
+			StatusMessage          string `json:"statusMessage"`
+			AdditionalContextLimit int    `json:"additionalContextLimit"`
+		} `json:"hooks"`
+	} `json:"hooks"`
+}
+
+// readLocalCodexHooks は、hooks.json を localCodexHooks で読み、知らないキーを誤りにします。
+func readLocalCodexHooks(t *testing.T, s string) localCodexHooks {
+	t.Helper()
+	var got localCodexHooks
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&got))
+
+	return got
+}
+
+// assertProductionCodexHooks は、hooks.json が、SessionStart の先頭に CODEX.md を渡す固定の hook を、続けて本番の表の
+// Codex の行を event ごとに表の順で1つずつ置くことを確かめます。Claude の行は置かない。
+func assertProductionCodexHooks(t *testing.T, s, contract string) {
+	t.Helper()
+	got := readLocalCodexHooks(t, s)
+	want := map[string][]HookRow{}
+	for _, h := range HookTable() {
+		if h.Agent == AgentCodex {
+			want[h.Event] = append(want[h.Event], h)
+		}
+	}
+	require.Len(t, got.Hooks, len(want))
+	start := got.Hooks["SessionStart"]
+	require.NotEmpty(t, start)
+	assert.Equal(t, "startup|resume|clear|compact|fork", start[0].Matcher)
+	require.Len(t, start[0].Hooks, 1)
+	assert.True(t, strings.HasSuffix(start[0].Hooks[0].Command, `/.codex/hooks/load-codex-instructions.sh`), start[0].Hooks[0].Command)
+	assert.Equal(t, 8000, start[0].Hooks[0].AdditionalContextLimit)
+	assert.Equal(t, "CODEX.md を読み込んでいます", start[0].Hooks[0].StatusMessage)
+	for event, rows := range want {
+		groups := got.Hooks[event]
+		if event == "SessionStart" {
+			groups = groups[1:]
+		}
+		require.Len(t, groups, len(rows), event)
+		for i, h := range rows {
+			assert.Equal(t, h.Matcher, groups[i].Matcher)
+			require.Len(t, groups[i].Hooks, 1)
+			e := groups[i].Hooks[0]
+			assert.Equal(t, "command", e.Type)
+			assert.Equal(t, h.Timeout, e.Timeout)
+			assert.True(t, strings.HasPrefix(e.Command, `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `), e.Command)
+			assert.True(t, strings.HasSuffix(e.Command, `"$d/scripts/agent-hook/launch.sh" `+h.Sub+` -agent codex -contract `+contract), e.Command)
+		}
+	}
+}
+
+func Test_HookTable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本番の表は形の検査を通り、写しを書き換えても表は変わらない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateHooks(hookTable))
+			got := HookTable()
+			require.NotEmpty(t, got)
+			got[0].Sub = "x"
+			assert.NotEqual(t, "x", hookTable[0].Sub)
+		})
+
+		t.Run("SessionEnd の行は timeout を3秒にちょうど収める", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateHooks([]HookRow{{Agent: AgentCodex, Event: "SessionEnd", Sub: "x", Timeout: sessionEndTimeout}}))
+			require.ErrorIs(t, validateHooks([]HookRow{{Agent: AgentCodex, Event: "SessionEnd", Sub: "x", Timeout: sessionEndTimeout + 1}}), ErrTable)
+		})
+	})
+}
+
+func Test_RenderCodexHooks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本番の表から、固定の hook と Codex の行を置き、HTML の文字を逃がさず、末尾に改行を置く", func(t *testing.T) {
+			t.Parallel()
+			got, err := RenderCodexHooks(hookTable, "abcd")
+			require.NoError(t, err)
+			assert.True(t, strings.HasSuffix(got, "}\n"))
+			assert.NotContains(t, got, "\\u0026")
+			assert.NotContains(t, got, "-agent claude")
+			assert.NotContains(t, got, `"matcher": ""`)
+			assertProductionCodexHooks(t, got, "abcd")
+		})
+
+		t.Run("表に Codex の行が無くても、CODEX.md を渡す固定の hook だけを置く", func(t *testing.T) {
+			t.Parallel()
+			got, err := RenderCodexHooks([]HookRow{{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10}}, "abcd")
+			require.NoError(t, err)
+			h := readLocalCodexHooks(t, got)
+			require.Len(t, h.Hooks, 1)
+			require.Len(t, h.Hooks["SessionStart"], 1)
+			assert.Equal(t, codexInstructionsHook.Hooks[0].Command, h.Hooks["SessionStart"][0].Hooks[0].Command)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Claude の行だけが壊れていても ErrTable", func(t *testing.T) {
+			t.Parallel()
+			_, err := RenderCodexHooks([]HookRow{{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Timeout: 1}}, "abcd")
+			require.ErrorIs(t, err, ErrTable)
+		})
+	})
+}

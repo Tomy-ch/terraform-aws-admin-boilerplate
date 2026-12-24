@@ -15,23 +15,6 @@ import (
 // SettingsFile は、Claude Code の設定の生成物の path。ファイルの全体を生成器が持つ。
 const SettingsFile = ".claude/settings.json"
 
-// launcher は、hook の起動部の、木の直下からの相対の path。
-const launcher = "scripts/agent-hook/launch.sh"
-
-// HookRow は、Claude Code の hook の表の1行。
-type HookRow struct {
-	Event   string
-	Matcher string
-	// Sub は、scripts/agent-hook の下位コマンド。
-	Sub     string
-	Timeout int
-}
-
-// hookTable は、settings.json に登録する hook。
-var hookTable = []HookRow{
-	{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
-}
-
 // generatedPaths は、生成器と resolver だけが書き換える生成物。Claude の Edit を ask にし、正規の更新の入口を添える。
 var generatedPaths = []struct {
 	rule  string
@@ -39,6 +22,7 @@ var generatedPaths = []struct {
 }{
 	{rule: "/" + SettingsFile, entry: "make agent-rules-apply"},
 	{rule: "/.codex/rules/*.rules", entry: "make agent-rules-apply"},
+	{rule: "/" + CodexHooksFile, entry: "make agent-rules-apply"},
 	{rule: "**/.terraform.lock.hcl", entry: "make tf-lock-apply・make tf-providers-lock"},
 	{rule: "/mise.lock", entry: "make mise-lock"},
 	{rule: "/docker/tools/node/pnpm-lock.yaml", entry: "make node-tools-lock"},
@@ -236,60 +220,20 @@ func ContractVersion(in ClaudeInputs) string {
 	return string(out)
 }
 
-// hookCommand は、hook の command を返します。木の直下（$CLAUDE_PROJECT_DIR）を取れないか、起動部が読める通常のファイル
-// でなければ、固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。起動部は sh で1度だけ
-// 起動し（実行ビットや interpreter に依らない）、その終了値と出力をそのまま返す。
-func hookCommand(sub, contract string) string {
-	l := `"$d/` + launcher + `"`
-
-	return `d="${CLAUDE_PROJECT_DIR:-}"; if [ -z "$d" ] || [ ! -f ` + l + ` ] || [ ! -r ` + l + ` ]; then ` +
-		`echo 'agent-hook: 起動部（` + launcher + `）が見つかりません' >&2; exit 1; fi; ` +
-		`exec sh ` + l + ` ` + sub + ` -contract ` + contract
-}
-
 type settingsJSON struct {
 	Permissions Permissions            `json:"permissions"`
 	Hooks       map[string][]hookGroup `json:"hooks"`
 }
 
-// hookGroup は、settings.json の hooks の event の下の1つの matcher。
-type hookGroup struct {
-	Matcher string      `json:"matcher"`
-	Hooks   []hookEntry `json:"hooks"`
-}
-
-// hookEntry は、hookGroup の下の1つの command。
-type hookEntry struct {
-	Type    string `json:"type"`
-	Command string `json:"command"`
-	Timeout int    `json:"timeout"`
-}
-
-// RenderClaude は、settings.json の中身を返します。
-//
-// hook は、表の行ごとに event と matcher の下へちょうど1つ置く。同じ event と matcher の行が2つ在るか、欄の欠けた行は
-// ErrTable で落とす —— 後から hook を足す変更が、先の登録を黙って上書きしないため。
+// RenderClaude は、settings.json の中身を返します。hook は、表の Claude の行を event ごとに表の順で置く（hookGroups）。
 func RenderClaude(in ClaudeInputs) (string, error) {
 	p, err := ClaudePermissions(in)
 	if err != nil {
 		return "", err
 	}
-	contract := ContractVersion(in)
-	hooks := map[string][]hookGroup{}
-	seen := map[string]bool{}
-	for _, h := range in.Hooks {
-		key := h.Event + "\x00" + h.Matcher
-		switch {
-		case h.Event == "" || h.Matcher == "" || h.Sub == "" || h.Timeout <= 0:
-			return "", xerrors.Wrapf(ErrTable, "欄の欠けた hook の行: %+v", h)
-		case seen[key]:
-			return "", xerrors.Wrapf(ErrTable, "同じ event と matcher の hook が2つある: %s %s", h.Event, h.Matcher)
-		}
-		seen[key] = true
-		hooks[h.Event] = append(hooks[h.Event], hookGroup{
-			Matcher: h.Matcher,
-			Hooks:   []hookEntry{{Type: "command", Command: hookCommand(h.Sub, contract), Timeout: h.Timeout}},
-		})
+	hooks, err := hookGroups(in.Hooks, AgentClaude, ContractVersion(in))
+	if err != nil {
+		return "", err
 	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)

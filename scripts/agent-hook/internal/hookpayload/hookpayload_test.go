@@ -34,6 +34,13 @@ func Test_Parse(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "startup", got.Source)
 		})
+
+		t.Run("trigger を読み、transcript_path の null だけは空として受ける", func(t *testing.T) {
+			t.Parallel()
+			got, err := Parse([]byte(`{"hook_event_name":"PreCompact","trigger":"manual","transcript_path":null}`))
+			require.NoError(t, err)
+			assert.Equal(t, Payload{HookEventName: "PreCompact", Trigger: "manual"}, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -49,6 +56,9 @@ func Test_Parse(t *testing.T) {
 			"任意の欄が null":              `{"tool_name":"Bash","session_id":null}`,
 			"cwd が null":              `{"cwd":null}`,
 			"tool_input が null":       `{"tool_input":null}`,
+			"trigger が null":          `{"trigger":null}`,
+			"trigger が文字列でない":         `{"trigger":1}`,
+			"transcript_path が文字列でない": `{"transcript_path":1}`,
 			"tool_input が object でない": `{"tool_input":"ls"}`,
 		}
 		for name, in := range cases {
@@ -120,6 +130,39 @@ func Test_Payload_BashCommand(t *testing.T) {
 			t.Run(name+"なら ErrPayload", func(t *testing.T) {
 				t.Parallel()
 				_, err := Payload{ToolInput: json.RawMessage(in)}.BashCommand()
+				require.ErrorIs(t, err, ErrPayload)
+			})
+		}
+	})
+}
+
+func Test_Payload_ToolString(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名指した欄を返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := Payload{ToolInput: json.RawMessage(`{"file_path":"/w/a.md","content":"x"}`)}.ToolString("file_path")
+			require.NoError(t, err)
+			assert.Equal(t, "/w/a.md", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, in := range map[string]string{
+			"欄が無い":           `{"command":"x"}`,
+			"欄が空":            `{"file_path":""}`,
+			"欄が null":        `{"file_path":null}`,
+			"欄が文字列でない":       `{"file_path":["a"]}`,
+			"tool_input が無い": ``,
+		} {
+			t.Run(name+"なら ErrPayload", func(t *testing.T) {
+				t.Parallel()
+				_, err := Payload{ToolInput: json.RawMessage(in)}.ToolString("file_path")
 				require.ErrorIs(t, err, ErrPayload)
 			})
 		}

@@ -18,8 +18,8 @@ type Output struct {
 	Forbidden int
 }
 
-// Generate は、make の statement と recipe、保護ブランチの宣言、表から、すべての生成物（Codex の rules と Claude の
-// settings.json）を作ります。誤りがあれば何も返さない。
+// Generate は、make の statement と recipe、保護ブランチの宣言、表から、すべての生成物（Codex の rules と hooks.json、
+// Claude の settings.json）を作ります。誤りがあれば何も返さない。
 //
 // 書き込みの前に、fixture に依らない検査（表の形・Codex の match の例・同じ規則が違う判定に入らないこと）を通す。
 func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches branchdecl.Branches) (Output, error) {
@@ -43,14 +43,20 @@ func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches 
 		return Output{}, err
 	}
 	files[MakeTargetsFile] = RenderMakeTargets(forbidden, info.Prefix)
-	settings, err := RenderClaude(ClaudeInputs{
+	in := ClaudeInputs{
 		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches,
 		Rules: makeRules, Prefixes: makePrefixes, Unmask: unmaskVars, Hooks: hookTable,
-	})
+	}
+	settings, err := RenderClaude(in)
 	if err != nil {
 		return Output{}, err
 	}
 	files[SettingsFile] = settings
+	codexHooks, err := RenderCodexHooks(in.Hooks, ContractVersion(in))
+	if err != nil {
+		return Output{}, err
+	}
+	files[CodexHooksFile] = codexHooks
 
 	return Output{Files: files, Targets: info.TargetCount(), Forbidden: len(forbidden)}, nil
 }

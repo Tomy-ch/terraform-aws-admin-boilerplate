@@ -737,6 +737,7 @@
       "Bash(make ai-tag-version *)",
       "Edit(/.claude/settings.json)",
       "Edit(/.codex/rules/*.rules)",
+      "Edit(/.codex/hooks.json)",
       "Edit(**/.terraform.lock.hcl)",
       "Edit(/mise.lock)",
       "Edit(/docker/tools/node/pnpm-lock.yaml)",
@@ -1057,13 +1058,65 @@
     ]
   },
   "hooks": {
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent claude -contract jdaebpklmfmillkm",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -contract jeponeaijfnhjdik",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" command-guard -agent claude -contract jdaebpklmfmillkm",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" doc-router -agent claude -contract jdaebpklmfmillkm",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent claude -contract jdaebpklmfmillkm",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" session-start -agent claude -contract jdaebpklmfmillkm",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 1; fi; exec sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent claude -contract jdaebpklmfmillkm",
             "timeout": 10
           }
         ]

@@ -36,7 +36,7 @@ func smallInputs() ClaudeInputs {
 		Make:     map[string]MakeVerdict{"tag-x": {Claude: Deny}, "ci-trail": {Claude: Ask, Unmask: []string{"RAW"}}, "setup-x-check": {Claude: None, Unmask: []string{"IDS"}}},
 		Prefix:   "ai-",
 		Branches: testBranches,
-		Hooks:    []HookRow{{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10}},
+		Hooks:    []HookRow{{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10}},
 	}
 }
 
@@ -208,13 +208,43 @@ func Test_hookCommand(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木の直下の起動部へ下位コマンドと契約の版を渡し、起動部が無ければ固定の1行で exit 1", func(t *testing.T) {
+		t.Run("木の直下の起動部へ下位コマンドとエージェントと契約の版を渡し、起動部が無ければ固定の1行で exit 1", func(t *testing.T) {
 			t.Parallel()
-			got := hookCommand("command-guard", "0123abcd")
-			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" command-guard -contract 0123abcd`), got)
-			assert.Contains(t, got, `d="${CLAUDE_PROJECT_DIR:-}"`)
+			got := hookCommand(HookRow{Agent: AgentClaude, Sub: "command-guard"}, "0123abcd")
+			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" command-guard -agent claude -contract 0123abcd`), got)
+			assert.True(t, strings.HasPrefix(got, `d="${CLAUDE_PROJECT_DIR:-}"; `), got)
 			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent-hook/launch.sh" ]`)
 			assert.Contains(t, got, "exit 1")
+		})
+
+		t.Run("Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取る", func(t *testing.T) {
+			t.Parallel()
+			got := hookCommand(HookRow{Agent: AgentCodex, Sub: "doc-router"}, "0123abcd")
+			assert.True(t, strings.HasPrefix(got, `d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; `), got)
+			assert.NotContains(t, got, "CLAUDE_PROJECT_DIR")
+			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" doc-router -agent codex -contract 0123abcd`), got)
+
+			root := t.TempDir()
+			require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
+			sub := filepath.Join(root, "a", "b")
+			p := filepath.Join(root, filepath.FromSlash(launcher))
+			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
+			require.NoError(t, os.MkdirAll(sub, 0o750))
+			require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\n"), 0o600))
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", got)
+			cmd.Dir = sub
+			out, err := cmd.Output()
+			require.NoError(t, err)
+			assert.Equal(t, "doc-router -agent codex -contract 0123abcd\n", string(out))
+
+			outside := exec.CommandContext(t.Context(), "sh", "-c", got)
+			outside.Dir = t.TempDir()
+			var errb bytes.Buffer
+			outside.Stderr = &errb
+			var exit *exec.ExitError
+			require.ErrorAs(t, outside.Run(), &exit)
+			assert.Equal(t, 1, exit.ExitCode())
+			assert.True(t, strings.HasPrefix(errb.String(), "agent-hook: "), errb.String())
 		})
 
 		t.Run("起動部を shell で走らせ、通常のファイルでないか起動できなければ固定の1行で 1、起動できれば終了値と出力を返す", func(t *testing.T) {
@@ -226,7 +256,7 @@ func Test_hookCommand(t *testing.T) {
 			}{
 				"起動部が終了値 2 で終わる": {setup: func(t *testing.T, p string) {
 					require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$*\"\nexit 2\n"), 0o700))
-				}, code: 2, out: "command-guard -contract x\n"},
+				}, code: 2, out: "command-guard -agent claude -contract x\n"},
 				"起動部がディレクトリ": {setup: func(t *testing.T, p string) { require.NoError(t, os.MkdirAll(p, 0o750)) }, code: 1},
 				"起動部を読めない": {setup: func(t *testing.T, p string) {
 					testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
@@ -234,7 +264,7 @@ func Test_hookCommand(t *testing.T) {
 				}, code: 1},
 				"実行ビットも shebang も無い起動部も sh で起動する": {setup: func(t *testing.T, p string) {
 					require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\nexit 3\n"), 0o600))
-				}, code: 3, out: "command-guard -contract x\n"},
+				}, code: 3, out: "command-guard -agent claude -contract x\n"},
 			} {
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
@@ -242,7 +272,7 @@ func Test_hookCommand(t *testing.T) {
 					p := filepath.Join(root, filepath.FromSlash(launcher))
 					require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
 					tc.setup(t, p)
-					cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand("command-guard", "x"))
+					cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentClaude, Sub: "command-guard"}, "x"))
 					cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+root)
 					var out, errb bytes.Buffer
 					cmd.Stdout, cmd.Stderr = &out, &errb
@@ -301,26 +331,38 @@ func readLocalSettings(t *testing.T, s string) localSettings {
 	return got
 }
 
-// assertProductionHook は、settings の hook が、Bash の PreToolUse に command-guard を timeout 10 秒でちょうど1つ登録
-// することを確かめます。
+// assertProductionHook は、settings の hook が、本番の表の Claude の行を event ごとに表の順で1つずつ、その matcher と
+// timeout で登録することを確かめます。Codex の行は置かない。
 func assertProductionHook(t *testing.T, s localSettings, contract string) {
 	t.Helper()
-	require.Len(t, s.Hooks, 1)
-	pre := s.Hooks["PreToolUse"]
-	require.Len(t, pre, 1)
-	assert.Equal(t, "Bash", pre[0].Matcher)
-	require.Len(t, pre[0].Hooks, 1)
-	h := pre[0].Hooks[0]
-	assert.Equal(t, "command", h.Type)
-	assert.Equal(t, 10, h.Timeout)
-	assert.True(t, strings.HasSuffix(h.Command, `"$d/scripts/agent-hook/launch.sh" command-guard -contract `+contract), h.Command)
+	want := map[string][]HookRow{}
+	for _, h := range HookTable() {
+		if h.Agent == AgentClaude {
+			want[h.Event] = append(want[h.Event], h)
+		}
+	}
+	require.Len(t, want["PreToolUse"], 2)
+	require.Len(t, s.Hooks, len(want))
+	for event, rows := range want {
+		got := s.Hooks[event]
+		require.Len(t, got, len(rows), event)
+		for i, h := range rows {
+			assert.Equal(t, h.Matcher, got[i].Matcher)
+			require.Len(t, got[i].Hooks, 1)
+			assert.Equal(t, "command", got[i].Hooks[0].Type)
+			assert.Equal(t, h.Timeout, got[i].Hooks[0].Timeout)
+			assert.True(t, strings.HasSuffix(got[i].Hooks[0].Command, `"$d/scripts/agent-hook/launch.sh" `+h.Sub+` -agent claude -contract `+contract), got[i].Hooks[0].Command)
+		}
+	}
 }
 
-// coexistHooks は、同じ event に matcher が2つ、別の event が1つの hook の表。
+// coexistHooks は、同じ event に matcher が2つ、matcher の無い同じ event に下位コマンドが2つ、Codex の行が1つの hook の表。
 var coexistHooks = []HookRow{
-	{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
-	{Event: "PreToolUse", Matcher: "Edit|Write", Sub: "edit-guard", Timeout: 5},
-	{Event: "SessionStart", Matcher: "startup", Sub: "session-start", Timeout: 20},
+	{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
+	{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Edit|Write", Sub: "edit-guard", Timeout: 5},
+	{Agent: AgentClaude, Event: "SessionStart", Sub: "session-start", Timeout: 20},
+	{Agent: AgentClaude, Event: "SessionStart", Sub: "closed-loop", Timeout: 7},
+	{Agent: AgentCodex, Event: "SessionEnd", Sub: "closed-loop", Timeout: 3},
 }
 
 // decodeSettings は、settings.json の中身を、知らない欄を落として読みます。
@@ -365,7 +407,7 @@ func checkRenderClaudeShape(t *testing.T) {
 	assert.Equal(t, p, s.Permissions)
 	assert.Equal(t, map[string][]hookGroup{"PreToolUse": {{
 		Matcher: "Bash",
-		Hooks:   []hookEntry{{Type: "command", Command: hookCommand("command-guard", ContractVersion(smallInputs())), Timeout: 10}},
+		Hooks:   []hookEntry{{Type: "command", Command: hookCommand(smallInputs().Hooks[0], ContractVersion(smallInputs())), Timeout: 10}},
 	}}}, s.Hooks)
 }
 
@@ -384,21 +426,28 @@ func checkRenderClaudeHooks(t *testing.T) {
 		s := decodeSettings(t, out)
 		assert.Len(t, s.Hooks, 2)
 		assert.Len(t, s.Hooks["PreToolUse"], 2)
-		assert.Len(t, s.Hooks["SessionStart"], 1)
-		for _, h := range coexistHooks {
+		assert.Len(t, s.Hooks["SessionStart"], 2)
+		assert.NotContains(t, out, "-agent codex")
+		assert.NotContains(t, out, `"matcher": ""`)
+		for _, h := range coexistHooks[:4] {
 			n := 0
 			for _, g := range s.Hooks[h.Event] {
-				if g.Matcher == h.Matcher {
+				if g.Matcher == h.Matcher && strings.Contains(g.Hooks[0].Command, `launch.sh" `+h.Sub+` -agent claude -contract `) {
 					n++
 					assert.Len(t, g.Hooks, 1)
-					assert.Contains(t, g.Hooks[0].Command, `launch.sh" `+h.Sub+` -contract `)
 					assert.Equal(t, h.Timeout, g.Hooks[0].Timeout)
 				}
 			}
-			assert.Equal(t, 1, n, h.Event+" "+h.Matcher)
+			assert.Equal(t, 1, n, h.Event+" "+h.Matcher+" "+h.Sub)
 		}
 	}
-	assert.Equal(t, decodeSettings(t, first).Hooks["SessionStart"][0].Matcher, decodeSettings(t, second).Hooks["SessionStart"][0].Matcher)
+	for _, event := range []string{"PreToolUse", "SessionStart"} {
+		f, g := decodeSettings(t, first).Hooks[event], decodeSettings(t, second).Hooks[event]
+		require.Len(t, g, len(f))
+		for i := range f {
+			assert.Equal(t, f[i].Matcher, g[i].Matcher)
+		}
+	}
 }
 
 // checkRenderClaudeErrors は、Test_RenderClaude の「異常系」を確かめます。
@@ -406,10 +455,14 @@ func checkRenderClaudeErrors(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string][]HookRow{
-		"同じ event と matcher の重複": {coexistHooks[0], coexistHooks[0]},
-		"event の無い行":             {{Matcher: "Bash", Sub: "x", Timeout: 1}},
-		"下位コマンドの無い行":             {{Event: "PreToolUse", Matcher: "Bash", Timeout: 1}},
-		"timeout の無い行":           {{Event: "PreToolUse", Matcher: "Bash", Sub: "x"}},
+		"エージェント・event・matcher・下位コマンドの重複（timeout だけ違う）": {coexistHooks[2], {Agent: AgentClaude, Event: "SessionStart", Sub: "session-start", Timeout: 1}},
+		"event の無い行":                    {{Agent: AgentClaude, Matcher: "Bash", Sub: "x", Timeout: 1}},
+		"下位コマンドの無い行":                    {{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Timeout: 1}},
+		"timeout の無い行":                  {{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Sub: "x"}},
+		"エージェントの無い行":                    {{Event: "PreToolUse", Matcher: "Bash", Sub: "x", Timeout: 1}},
+		"知らないエージェントの行":                  {{Agent: "gemini", Event: "PreToolUse", Matcher: "Bash", Sub: "x", Timeout: 1}},
+		"SessionEnd の timeout が3秒を超える行": {{Agent: AgentClaude, Event: "SessionEnd", Sub: "x", Timeout: 4}},
+		"Codex の行だけが壊れている":              {coexistHooks[0], {Agent: AgentCodex, Event: "PreToolUse", Matcher: "apply_patch", Timeout: 1}},
 	}
 	for name, hooks := range cases {
 		t.Run(name+"は ErrTable", func(t *testing.T) {
