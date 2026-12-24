@@ -119,6 +119,28 @@ func collectAgents(root, dir, ext string) (map[string]bool, error) {
 // 例外の表の不備（理由が空、対象がもう片方にだけ在る状態でない）はエラーとして返します ——
 // 文書の違反ではなく、ゲート自身の宣言の誤りであるためです。
 func checkParity(inv inventory, exemptions map[subject]string) ([]lintreport.Finding, error) {
+	if err := checkExemptions(inv, exemptions); err != nil {
+		return nil, err
+	}
+
+	var findings []lintreport.Finding
+	for _, l := range []pairLayout{
+		{kindSkill, func(n string) string { return claudeTree.skillsDir + "/" + n + "/" }, func(n string) string { return codexTree.skillsDir + "/" + n + "/" }},
+		{kindAgent, func(n string) string { return claudeAgentsDir + "/" + n + claudeAgentExt }, func(n string) string { return codexAgentsDir + "/" + n + codexAgentExt }},
+	} {
+		findings = append(findings, missingPairs(inv, exemptions, l)...)
+	}
+	return findings, nil
+}
+
+// pairLayout は、対を照らす種類と、それぞれの環境での置き場所を名前から作る関数です。
+type pairLayout struct {
+	kind              kind
+	claudeAt, codexAt func(string) string
+}
+
+// checkExemptions は、例外の表の不備（理由が空、対象がもう片方にだけ在る状態でない）をまとめて返します。
+func checkExemptions(inv inventory, exemptions map[subject]string) error {
 	var errs []error
 	for _, s := range sortedSubjects(exemptions) {
 		if strings.TrimSpace(exemptions[s]) == "" {
@@ -129,37 +151,30 @@ func checkParity(inv inventory, exemptions map[subject]string) ([]lintreport.Fin
 			errs = append(errs, xerrors.Wrapf(errStaleExemption, "%s %s", s.kind, s.name))
 		}
 	}
-	if err := xerrors.Join(errs...); err != nil {
-		return nil, err
-	}
+	return xerrors.Join(errs...)
+}
 
+// missingPairs は、種類 l.kind のうち片方の環境にだけ在り、例外でないものを、在る側を名指す違反として返します。
+func missingPairs(inv inventory, exemptions map[subject]string, l pairLayout) []lintreport.Finding {
 	var findings []lintreport.Finding
-	for _, c := range []struct {
-		kind              kind
-		claudeAt, codexAt func(string) string
-	}{
-		{kindSkill, func(n string) string { return claudeTree.skillsDir + "/" + n + "/" }, func(n string) string { return codexTree.skillsDir + "/" + n + "/" }},
-		{kindAgent, func(n string) string { return claudeAgentsDir + "/" + n + claudeAgentExt }, func(n string) string { return codexAgentsDir + "/" + n + codexAgentExt }},
-	} {
-		p := inv.pairOf(c.kind)
-		for _, name := range sortedUnion(p.claude, p.codex) {
-			if p.claude[name] == p.codex[name] {
-				continue
-			}
-			if _, ok := exemptions[subject{c.kind, name}]; ok {
-				continue
-			}
-			have, missing := c.claudeAt(name), c.codexAt(name)
-			if p.codex[name] {
-				have, missing = missing, have
-			}
-			findings = append(findings, lintreport.Finding{
-				File:    have,
-				Message: fmt.Sprintf("%sの対がありません: `%s`", c.kind, missing),
-			})
+	p := inv.pairOf(l.kind)
+	for _, name := range sortedUnion(p.claude, p.codex) {
+		if p.claude[name] == p.codex[name] {
+			continue
 		}
+		if _, ok := exemptions[subject{l.kind, name}]; ok {
+			continue
+		}
+		have, missing := l.claudeAt(name), l.codexAt(name)
+		if p.codex[name] {
+			have, missing = missing, have
+		}
+		findings = append(findings, lintreport.Finding{
+			File:    have,
+			Message: fmt.Sprintf("%sの対がありません: `%s`", l.kind, missing),
+		})
 	}
-	return findings, nil
+	return findings
 }
 
 func (inv inventory) pairOf(k kind) pair {
