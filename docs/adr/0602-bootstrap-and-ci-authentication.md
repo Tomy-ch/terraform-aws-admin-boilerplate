@@ -61,7 +61,7 @@ Three points, the shape of the trust condition, the trigger of the exception, an
 
    Governance components are not bootstrap components, because they are not needed until CI can run Terraform. However, the management account's identity root also holds governance components (ADR-0604 decision 3). Therefore, only in the step 4 apply when the CI execution base is first prepared in the management account (the first trigger of decision 9), the governance components that root declares are also created. The recovery trigger (the second of decision 9) does not change governance components. Any other change to governance components always goes through the ADR-0601 path.
 
-   Besides bootstrap and governance, **account prerequisite components** are defined as "a per-account component whose existence a workload root's use-case assumes, and which does not work if created in the same apply as that use-case", and their targets are limited to service-linked roles whose names AWS decides. A service-linked role that a use-case creates in the same apply to pass its ARN to the arguments of its own resources is not one. The ADR of the use-case that holds it lists which service-linked roles are. Prerequisite components are neither bootstrap components nor governance components, because they are not needed until CI can run Terraform. However, the identity root also holds prerequisite components (ADR-0604 decision 3). Therefore, only in the step 4 apply when the CI execution base is first prepared in that account (the first trigger of decision 9), the prerequisite components that root declares are also created. If they were excluded from step 4, CI's plan against the head of a Pull Request after step 4 would show the addition of prerequisite components, and the merge condition of decision 10 would not hold. The recovery trigger (the second of decision 9) does not change prerequisite components. Any other change to prerequisite components always goes through the ADR-0601 path.
+   Besides bootstrap and governance, **account prerequisite components** are defined as "a component, one per account, whose existence a workload root's use-case assumes, and which does not work if created in the same apply as that use-case", and their targets are limited to service-linked roles whose names AWS decides. A service-linked role that a use-case creates in the same apply to pass its ARN to the arguments of its own resources is not one. The ADR of the use-case that holds it lists which service-linked roles are. Prerequisite components are neither bootstrap components nor governance components, because they are not needed until CI can run Terraform. However, the identity root also holds prerequisite components (ADR-0604 decision 3). Therefore, only in the step 4 apply when the CI execution base is first prepared in that account (the first trigger of decision 9), the prerequisite components that root declares are also created. If they were excluded from step 4, CI's plan against the head of a Pull Request after step 4 would show the addition of prerequisite components, and the merge condition of decision 10 would not hold. The recovery trigger (the second of decision 9) does not change prerequisite components. Any other change to prerequisite components always goes through the ADR-0601 path.
 
 2. Bootstrap components are also placed under `usecases/` as use-cases (ADR-0102). Being bootstrap does not exempt them from any of typed contracts (ADR-0203), the ban on Generic Escape Hatches (ADR-0204), least privilege (ADR-0301) or testing (ADR-0401).
 3. Being in the bootstrap layer means only that the trigger of application differs. The public contract and test requirements are the same as for other use cases.
@@ -94,7 +94,7 @@ Three points, the shape of the trust condition, the trigger of the exception, an
        from the CI of another account that already has a CI execution base, this trigger does not apply.**
        That path is cross-account access, and it is designed as an explicit use case per ADR-0301 decision 18
      - When recovering from a state in which no CI role of that AWS account can complete an apply that fixes the bootstrap components
-   - Method: the first trigger is done by the local apply of step 4. The second trigger does not apply. With the ADR-0301 decision 19
+   - Method: the first trigger is done by the local apply of step 4. For the second trigger, do not run apply. With the ADR-0301 decision 19
      break-glass role, write back through the AWS API only the bootstrap components that block CI's apply, to the values of the declaration in the commit that contains the fix.
      Do not write to state or lock files, and do not widen the denial of decision 11 or the users in the state key's Key Policy
    - Thereafter: changes to the same configuration go through the ADR-0601 path
@@ -176,7 +176,7 @@ Three points, the shape of the trust condition, the trigger of the exception, an
     The job handles only the tainted instances of target types in that root's state, and changes state only after confirming by reads that the AWS-side settings are
     as declared. If it cannot confirm, it does not change state. This job does not apply and
     does not change AWS resources. The diff remaining after the re-import is applied through the normal apply path.
-    In the identity root, among resources that CI's apply left tainted in state after creation failed and whose replacement hits a protection,
+    In the identity root, among resources that CI's apply left tainted in state when it failed after creating them, and whose replacement hits a protection,
     only the addresses that the README of the use-case holding them declared as recovery targets, together with the cause and the conditions for withdrawal, may have their taint
     removed within state without changing AWS resources. The job removes the taint only after confirming by reads that the same entity recorded in state exists in AWS and
     has finished creation, and if it cannot confirm, it does not change state. The remaining diff is applied through the normal apply path.
@@ -253,9 +253,9 @@ The wiring is simple, and no OIDC provider has to be created. But a credential w
 ### Option D: Limit the trust condition by ref and event
 
 There is no need for an environment declaration on the GitHub side. But the deployment branch names are copied into the trust condition, so
-the branch pattern declaration is also placed on the AWS side, and only one side can change (ADR-0603 decision 3). A scheduled plan has no
+the branch pattern declaration is also placed on the AWS side, and one side can change without the other (ADR-0603 decision 3). A scheduled plan has no
 `pull_request` trigger, so assuming the plan role needs a third form of trust condition.
-Not distinguishing events is the same as in the adopted option, and both make up for it with the workflow's trigger conditions (decision 14).
+Being unable to distinguish events is the same as in the adopted option, and both make up for it with the workflow's trigger conditions (decision 14).
 
 ### Option E: Do not include recovery in the exception
 
@@ -295,7 +295,7 @@ after the identity root's apply returns those two to their declared form, the re
 
 | Axis | Option A: outside management | Option B: all CLI + import | Option C: long-term keys | Option D: limit by ref | Option E: recovery not in the exception | Option F: separate job writes | Option K: recovery by local apply too | Adopted |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | Low (the strongest configuration is unchecked) | Medium (the trust condition exists unchecked) | Low (credentials without expiry) | Medium (branch names are also copied to the AWS side, and only one side can change) | Low (the ADR-0601 path is lost) | Low (the full text is published in the handover) | Low (humans become state writers, or the denial is lifted by hand) | High |
+| Security | Low (the strongest configuration is unchecked) | Medium (the trust condition exists unchecked) | Low (credentials without expiry) | Medium (branch names are also copied to the AWS side, and one side can change without the other) | Low (the ADR-0601 path is lost) | Low (the full text is published in the handover) | Low (humans become state writers, or the denial is lifted by hand) | High |
 | Testability | Low | Medium (Policies are duplicated) | Medium | Medium (expected values are needed per trust condition form) | Medium | Medium | Medium | High |
 | Contract Clarity | Low | Medium | Medium | Medium (the declaration is in two places) | Medium | Medium | Medium | High |
 | Scope Control | Medium | Medium | High | Medium | High | Medium | Medium | Medium (more declarations on the GitHub side) |
