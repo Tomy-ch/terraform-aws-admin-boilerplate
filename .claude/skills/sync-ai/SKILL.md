@@ -77,7 +77,7 @@ Do not write Codex mechanisms in Claude's style either.
 - When the source needs only a diff (an update to a unit that was already aligned), pass both the diff and the full text of the source —
   if the receiving side has already drifted, the diff alone does not fix it.
 
-Write the contract to `tmp/skills/sync-ai/<名前>-contract.md`. This file is the only file this skill writes.
+Write the contract to `tmp/skills/sync-ai/<name>-contract.md`. This file is the only file this skill writes.
 
 A contract for Codex goes to a recipient that **cannot ask anything**. Settle in the contract every question the recipient is likely to ask, or
 state explicitly that the recipient decides it. Resolve ambiguity here with the user.

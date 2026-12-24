@@ -31,7 +31,7 @@ gh pr checks <PR> --json name,state,link
   take in the release line.
 - **Closing and reopening a PR can leave the merge ref on the old base** (`gh run rerun --failed` also uses the same
   SHA). If you are counting on a fix on the base side, have the worker push a new head that takes it in, and confirm it
-  from the checkout line in the job log (`Merge <head> into <いまの線の head>`). Use reopening only to start CI on a
+  from the checkout line in the job log (`Merge <head> into <current-line-head>`). Use reopening only to start CI on a
   head that has no run.
 - **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
   Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
@@ -157,14 +157,14 @@ is no reason for them to wait on each other). For each env, do the following.
 
 2. Check that the required checks turn green, and that the plan lines and the list of changing resources match the
    expectation.
-3. Additional checks per destination: for prd, `make ai-promotion-order-check PR=<番号> HEAD=<SHA>` (ADR-0603 decision
+3. Additional checks per destination: for prd, `make ai-promotion-order-check PR=<number> HEAD=<SHA>` (ADR-0603 decision
    43; proceed only when the last line is `promotion-order: verdict accept`); for admin,
-   `make ai-promotion-lock-merge-check PR=<番号> HEAD=<SHA>` (ADR-0603 decisions 40-42; proceed only on 0). When called
+   `make ai-promotion-lock-merge-check PR=<number> HEAD=<SHA>` (ADR-0603 decisions 40-42; proceed only on 0). When called
    through ai-, read the verdict line from the log under `tmp/ai-logs/`.
-4. After `git fetch origin`, run `make ai-promotion-source-check PR=<番号> HEAD=<SHA>`. Proceed only on 0, and merge
-   with **the merge command it prints last** (`gh pr merge <番号> --repo <owner/name> --merge --match-head-commit <SHA>`).
+4. After `git fetch origin`, run `make ai-promotion-source-check PR=<number> HEAD=<SHA>`. Proceed only on 0, and merge
+   with **the merge command it prints last** (`gh pr merge <number> --repo <owner/name> --merge --match-head-commit <SHA>`).
    When called through ai-, read that command from `tmp/ai-logs/promotion-source-check.txt`.
-5. After the merge, run `git fetch origin`, then `make ai-promotion-reporter-check PR=<番号> HEAD=<SHA>`. If it fails,
+5. After the merge, run `git fetch origin`, then `make ai-promotion-reporter-check PR=<number> HEAD=<SHA>`. If it fails,
    stop the next promotion.
 6. Watch apply progress in the run of the destination env's apply workflow.
 
@@ -200,7 +200,7 @@ is no reason for them to wait on each other). For each env, do the following.
   the local tree with the origin line.
 - **After cutting the tag, cut the next line without delay.** Do not merge into the release line until the line exists.
   Before cutting the line, promote the old line's unpromoted merges all the way to production.
-- Once the line exists, retarget open PRs with `gh pr edit <PR> --base <新しい線>`, and ask the workers to take in the
+- Once the line exists, retarget open PRs with `gh pr edit <PR> --base <new-line>`, and ask the workers to take in the
   new line and run CI (including `promotion-compat`). Changing the target alone leaves the merge ref on the old base.
 - If the lead's helper scripts hard-code the line name, fix them after cutting the line.
 - **Question date constraints.** Separate operations that truly need a date (an irreversible reservation, for example)

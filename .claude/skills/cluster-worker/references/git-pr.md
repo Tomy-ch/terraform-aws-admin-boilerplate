@@ -19,12 +19,12 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - Recreating a worktree loses the previous round's review records in `tmp/`. Copy them first if you need them.
 - Under worktree isolation, compound git commands that cd into another worktree, and `git worktree add`, are blocked.
   Either move into the tree with the EnterWorktree path and split the work into single commands, or leave isolation
-  (ExitWorktree with keep) and run `git worktree add -b <branch> <path> origin/<線>` → `git branch --unset-upstream`.
+  (ExitWorktree with keep) and run `git worktree add -b <branch> <path> origin/<line>` → `git branch --unset-upstream`.
 - Running `git fetch origin` for everything while a promotion is running can make the deployment branch ref fail with
   "cannot lock ref", and the following `make base-branch` can then return empty. Fetch only the lines you need.
 - When you copy a worktree with `rsync` or similar, `.git` is a one-line file pointing at the gitdir, so git operations
   inside the copy rewrite **the original worktree's index**. Remove `.git` when copying (run `git init` in the copy if
-  it needs git). For checks that need a copy of the tree, build it with `git archive HEAD | tar -x -C <置き場>`.
+  it needs git). For checks that need a copy of the tree, build it with `git archive HEAD | tar -x -C <destination>`.
 
 ## 2. Commits
 
@@ -39,8 +39,8 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   fixes made inside the merge in the body, or in a separate typed commit.
 - Do not amend even when a commit body contains a mistake. Write the correct fact in the PR body.
 - If a value that must not go in (a secret-shaped value, a shape that would need a suppression) gets into an unpushed
-  branch, cut a new branch from the same base and restack by role with `git checkout <古い> -- <paths>` or
-  `git cherry-pick -n`. Before deleting the old one, confirm that `git diff <古い> <新しい>` is empty and that the old
+  branch, cut a new branch from the same base and restack by role with `git checkout <old> -- <paths>` or
+  `git cherry-pick -n`. Before deleting the old one, confirm that `git diff <old> <new>` is empty and that the old
   branch is not on origin. The full-history secret scan reads all local refs, so it never reaches zero while the old
   branch remains.
 
@@ -115,7 +115,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - Merge it in (do not rebase). Resolve conflicts with `/resolve-merge`. Do not fix generated files by hand; regenerate
   them.
 - When a PR conflicts with an earlier PR in the batch and becomes DIRTY, the lead asks you to merge in.
-- After retargeting to a new release line, merge in `origin/<新しい線>`. Changing the target alone leaves the merge ref
+- After retargeting to a new release line, merge in `origin/<new-line>`. Changing the target alone leaves the merge ref
   on the old base. Confirm that `promotion-compat` is green before sending `merge 可` again.
 - If adjacent paragraphs were each deleted by the other side and by you and they conflict, delete both, normalize to a
   single blank line, and confirm with `rg` that neither wording remains.
@@ -142,7 +142,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 ## 7. Cleanup
 
 - Worktree cleanup in a cluster is `/cluster-worker` §10.
-- After `/submit-pr`, delete the network of that worktree's compose project (`<worktree 名>_default`) (Step 10 of
+- After `/submit-pr`, delete the network of that worktree's compose project (`<worktree-name>_default`) (Step 10 of
   `/submit-pr`). Do not prune, which would also delete other windows' networks.
 - If you stacked implementation commits before the ADR wording was approved (against the paragraph after the list in
   `/cluster-worker` §2), cut a new branch from the base, put the approved ADR commit first, then cherry-pick the
@@ -155,7 +155,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - `gh api --paginate` emits each page's JSON back to back. Check total_count and duplicate IDs to confirm you read
   everything; do not say "none" from the first page alone.
 - `env.X` in `gh ... --jq` reads only exported variables.
-- The stderr of `gh release view <無いタグ>` is exactly "release not found". `gh api --include` prints the status line on
+- The stderr of `gh release view <missing-tag>` is exactly "release not found". `gh api --include` prints the status line on
   the first line of stdout even for 4xx.
 - Dependabot's docker-compose PRs do not write `docker/images-pin.toml`, so pin-images-check fails. Stack a commit of
   `make pin-images-resolve` (bare) and `make ai-pin-images-apply` on the same branch (merge the base first if the branch

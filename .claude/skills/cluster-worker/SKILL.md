@@ -198,7 +198,7 @@ When you receive the lead's instruction (`/cluster-bootstrap` §4), do the follo
 removes the worktree and the branch — the worker is inside its own worktree, so it cannot remove it itself.
 
 1. Copy the records you want to keep (plans, review records, Codex output) to
-   `tmp/worktree-records/<worker 名>-<worktree 名>/` in the main checkout. Do not copy bin or build artifacts.
+   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
 2. Confirm it is safe to remove: the PR is MERGED, zero commits are missing from origin, zero uncommitted changes.
 
    ```sh
@@ -209,7 +209,7 @@ removes the worktree and the branch — the worker is inside its own worktree, s
 
    List in the report what remains untracked (the tool workspace `.mise/`, a `tmp/` you have finished copying, and so
    on).
-3. Delete the network of that worktree's compose project (`<worktree 名>_default`). Do not prune, which would also
+3. Delete the network of that worktree's compose project (`<worktree-name>_default`). Do not prune, which would also
    delete other windows' networks.
 4. Report to the lead where you copied to, the results of the confirmation, what remains, and the network you deleted.
    The lead removes the worktree and the branch.

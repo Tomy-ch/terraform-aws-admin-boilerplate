@@ -76,7 +76,7 @@ either mode.
 make contact-points
 ```
 
-It prints `<種類>\t<相手>\t<ファイル>:<行>` (kind, counterpart, file, line) and exits non-zero when it finds nothing or cannot read its
+It prints `<kind>\t<counterpart>\t<file>:<line>` (kind, counterpart, file, line) and exits non-zero when it finds nothing or cannot read its
 input. **A non-zero exit stops this skill** — a map drawn from a partial enumeration states that the
 missing contact points do not exist. What each kind means, and what the tool deliberately does not
 judge, is in `scripts/README.md` (the section on enumerating contact points, 「接触点の列挙」).

@@ -163,7 +163,7 @@ change — only who answers, and when, changes.
 | `/commit` Step 4 | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
 | `/commit` Step 5 | How to back out of a failure | The lead answers |
 | `/commit` Step 6 | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
-| `/impl-review` Step 0 | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<最後のレビューの commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
+| `/impl-review` Step 0 | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
 | `/test-review` First Step (Resolve Scope) | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
 | `/submit-pr` Step 1 | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
 | `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
@@ -197,7 +197,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 2. In the same round, ask for know-how collection (`/cluster-lead` §9). When a window closes, the know-how in its
    context is lost.
 3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure (copy the records to
-   `tmp/worktree-records/<worker 名>-<worktree 名>/` in the main checkout, confirm it is safe to remove, delete the
+   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, delete the
    compose network, report). The worker does not invoke this skill.
 4. On receiving the report, the lead removes that worker's worktree and branch from its own worktree. A worker is
    inside its own worktree, so it cannot remove it itself.
