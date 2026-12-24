@@ -1279,6 +1279,10 @@ classes = []
 [job."codeql.yaml:upload"]
 classes = []
 
+# エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
+[job."agent-config-scan.yaml:scan"]
+classes = ["mise"]
+
 # Scorecard のデータ源（Vulnerabilities・CII-Best-Practices・Fuzzing・パッケージの情報）。publish しないので
 # api.scorecard.dev は要らない。Fuzzing は OSS-Fuzz の build log の Bucket を読み、届かないと check が
 # 内部エラーになって job が落ちる。

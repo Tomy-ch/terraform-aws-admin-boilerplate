@@ -377,6 +377,7 @@ var unverifiedSources = map[string]string{}
 // 経ずに、名指した repo の Release を取る経路なので、新しい owner が mise.toml の1行だけで入らないようにします。
 var githubOwners = map[string]string{
 	"terraform-linters": "TFLint の公式の org。.tflint.hcl の plugin も同じ org に限る（scripts/tool-cooldown の tflintTrustedOrg）",
+	"trustabl":          "エージェントの設定の走査の道具（ADR-0501 決定6）の配布元。aqua の registry に定義が無く、上流の action も同じ repo の Release を取る",
 }
 
 var checksumRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
