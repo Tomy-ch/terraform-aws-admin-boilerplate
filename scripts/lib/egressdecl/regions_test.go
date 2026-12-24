@@ -671,3 +671,244 @@ func Test_joinModule(t *testing.T) {
 		}
 	})
 }
+
+func Test_moduleInfo_addBlock(t *testing.T) {
+	t.Parallel()
+
+	newInfo := func() *moduleInfo {
+		return &moduleInfo{locals: map[string]hclsyntax.Expression{}, outputs: map[string]hclsyntax.Expression{}, calls: map[string]*moduleCall{}, regionData: map[string]bool{}}
+	}
+
+	t.Run("locals・data aws_region・output・module を足し、ほかのブロックは読まない", func(t *testing.T) {
+		t.Parallel()
+		m := newInfo()
+		body := fileBody(t, "locals {\n  a = 1\n}\ndata \"aws_region\" \"cur\" {}\ndata \"aws_region\" \"other\" {\n  region = \"x\"\n}\n"+
+			"output \"o\" {\n  value = 1\n}\nmodule \"m\" {\n  source = \"./m\"\n}\nresource \"x\" \"y\" {}\n")
+		for _, b := range body.Blocks {
+			require.NoError(t, m.addBlock(b))
+		}
+		assert.Contains(t, m.locals, "a")
+		assert.Equal(t, map[string]bool{"cur": true}, m.regionData)
+		assert.Contains(t, m.outputs, "o")
+		require.Contains(t, m.calls, "m")
+		assert.Equal(t, "./m", m.calls["m"].source)
+	})
+
+	t.Run("module の source を読めなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		body := fileBody(t, "module \"m\" {\n  source = var.x\n}\n")
+		require.Error(t, newInfo().addBlock(body.Blocks[0]))
+	})
+}
+
+func Test_moduleCallOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("source と、meta 引数でない引数を返す", func(t *testing.T) {
+		t.Parallel()
+		body := fileBody(t, "module \"m\" {\n  source = \"./m\"\n  count = 1\n  x = \"a\"\n}\n")
+		got, err := moduleCallOf(body.Blocks[0])
+		require.NoError(t, err)
+		assert.Equal(t, "./m", got.source)
+		assert.Equal(t, []string{"x"}, sortedKeys(got.args))
+	})
+
+	t.Run("source を読めなければ行と名前を添えて落とす", func(t *testing.T) {
+		t.Parallel()
+		body := fileBody(t, "module \"m\" {\n  source = var.x\n}\n")
+		_, err := moduleCallOf(body.Blocks[0])
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "1 行目: module \"m\"")
+	})
+}
+
+func Test_regionEvaluator_evalToset(t *testing.T) {
+	t.Parallel()
+
+	ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  m = { a = 1 }\n}\n"}, "r")
+	call := func(t *testing.T, src string) *hclsyntax.FunctionCallExpr {
+		t.Helper()
+		x, ok := parseExpr(t, src).(*hclsyntax.FunctionCallExpr)
+		require.True(t, ok)
+		return x
+	}
+
+	t.Run("toset の引数の集合を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := ev.evalToset(call(t, `toset(["us-east-1"])`), sc, "at")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"us-east-1": true}, got.set)
+	})
+
+	for name, src := range map[string]string{
+		"toset でない関数": `tolist(["us-east-1"])`,
+		"引数が2つ":       `toset(["a"], ["b"])`,
+		"引数が map":     `toset(local.m)`,
+	} {
+		t.Run(name+"なら解けない", func(t *testing.T) {
+			t.Parallel()
+			_, err := ev.evalToset(call(t, src), sc, "at")
+			require.ErrorIs(t, err, ErrRegionSet)
+		})
+	}
+}
+
+func Test_regionEvaluator_evalTuple(t *testing.T) {
+	t.Parallel()
+
+	ev := &regionEvaluator{rootRegion: func() (string, error) { return "ap-northeast-1", nil }, active: map[string]bool{}}
+	sc := &scope{mod: &moduleInfo{dir: "r", locals: map[string]hclsyntax.Expression{}, regionData: map[string]bool{"cur": true}}}
+	tuple := func(t *testing.T, src string) *hclsyntax.TupleConsExpr {
+		t.Helper()
+		x, ok := parseExpr(t, src).(*hclsyntax.TupleConsExpr)
+		require.True(t, ok)
+		return x
+	}
+
+	t.Run("リテラルと region 1 つに解ける参照の集合を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := ev.evalTuple(tuple(t, `["us-east-1", data.aws_region.cur.region]`), sc, "at")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"us-east-1": true, "ap-northeast-1": true}, got.set)
+	})
+
+	t.Run("region 1 つの文字列に解けない要素は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := ev.evalTuple(tuple(t, `[["us-east-1"]]`), sc, "at")
+		require.ErrorIs(t, err, ErrRegionSet)
+		assert.ErrorContains(t, err, "at: 要素が文字列のリテラルか")
+	})
+}
+
+func Test_evalObject(t *testing.T) {
+	t.Parallel()
+
+	sc := &scope{mod: &moduleInfo{dir: "r"}}
+	object := func(t *testing.T, src string) *hclsyntax.ObjectConsExpr {
+		t.Helper()
+		x, ok := parseExpr(t, src).(*hclsyntax.ObjectConsExpr)
+		require.True(t, ok)
+		return x
+	}
+
+	t.Run("key ごとの式と scope を持つ値を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := evalObject(object(t, `{ a = 1, "b" = 2 }`), sc, "at")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, sortedKeys(got.entries))
+		assert.Same(t, sc, got.scope)
+	})
+
+	t.Run("リテラルでない key は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := evalObject(object(t, `{ (local.k) = 1 }`), sc, "at")
+		require.ErrorIs(t, err, ErrRegionSet)
+	})
+}
+
+func Test_traversalName(t *testing.T) {
+	t.Parallel()
+
+	tr := parseExpr(t, `local.m["k"]`).(*hclsyntax.ScopeTraversalExpr).Traversal
+	n, ok := traversalName(tr, 1)
+	assert.True(t, ok)
+	assert.Equal(t, "m", n)
+	_, ok = traversalName(tr, 2)
+	assert.False(t, ok, "添字は属性ではない")
+	_, ok = traversalName(tr, 3)
+	assert.False(t, ok, "範囲の外")
+}
+
+func Test_regionEvaluator_dataRegion(t *testing.T) {
+	t.Parallel()
+
+	ev := &regionEvaluator{rootRegion: func() (string, error) { return "ap-northeast-1", nil }}
+	sc := &scope{mod: &moduleInfo{regionData: map[string]bool{"cur": true}}}
+	ref := func(t *testing.T, src string) hcl.Traversal {
+		t.Helper()
+		return parseExpr(t, src).(*hclsyntax.ScopeTraversalExpr).Traversal
+	}
+
+	t.Run("root の provider の region 1 つに解く", func(t *testing.T) {
+		t.Parallel()
+		got, err := ev.dataRegion(ref(t, `data.aws_region.cur.region`), sc, "at")
+		require.NoError(t, err)
+		assert.Equal(t, regionValue{set: map[string]bool{"ap-northeast-1": true}, scalar: true}, got)
+	})
+
+	for name, src := range map[string]string{
+		"aws_region でない data":     `data.aws_partition.cur.partition`,
+		"region でない属性":            `data.aws_region.cur.name`,
+		"provider か region を書く宣言": `data.aws_region.other.region`,
+	} {
+		t.Run(name+"は解けない", func(t *testing.T) {
+			t.Parallel()
+			_, err := ev.dataRegion(ref(t, src), sc, "at")
+			require.ErrorIs(t, err, ErrRegionSet)
+		})
+	}
+}
+
+func Test_regionEvaluator_traversalRoot(t *testing.T) {
+	t.Parallel()
+
+	ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  s = [\"us-east-1\"]\n}\n"}, "r")
+
+	t.Run("local を解き、続く添字と属性を返す", func(t *testing.T) {
+		t.Parallel()
+		v, rest, err := ev.traversalRoot(parseExpr(t, `local.s.a`).(*hclsyntax.ScopeTraversalExpr).Traversal, sc, "at")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"us-east-1": true}, v.set)
+		require.Len(t, rest, 1)
+	})
+
+	for name, src := range map[string]string{
+		"root の var":       `var.x`,
+		"知らない root":        `path.module`,
+		"module の出力の名前が無い": `module.m`,
+	} {
+		t.Run(name+"は解けない", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := ev.traversalRoot(parseExpr(t, src).(*hclsyntax.ScopeTraversalExpr).Traversal, sc, "at")
+			require.ErrorIs(t, err, ErrRegionSet)
+		})
+	}
+}
+
+func Test_regionEvaluator_walkEntries(t *testing.T) {
+	t.Parallel()
+
+	ev, sc := evalSetup(t, map[string]string{"r/main.tf": "locals {\n  m = { a = { b = [\"us-east-1\"] } }\n}\n"}, "r")
+	m, err := ev.local(sc, "m", "at")
+	require.NoError(t, err)
+
+	t.Run("添字と属性を順に key として当てる", func(t *testing.T) {
+		t.Parallel()
+		got, err := ev.walkEntries(m, parseExpr(t, `x.a["b"]`).(*hclsyntax.ScopeTraversalExpr).Traversal[1:], "at")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"us-east-1": true}, got.set)
+	})
+
+	t.Run("無い key は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := ev.walkEntries(m, parseExpr(t, `x.nope`).(*hclsyntax.ScopeTraversalExpr).Traversal[1:], "at")
+		require.ErrorIs(t, err, ErrRegionSet)
+		assert.ErrorContains(t, err, "at: key nope がありません")
+	})
+}
+
+func Test_stepKey(t *testing.T) {
+	t.Parallel()
+
+	tr := parseExpr(t, `x.a["b"][0]`).(*hclsyntax.ScopeTraversalExpr).Traversal
+	k, err := stepKey(tr[1], "at")
+	require.NoError(t, err)
+	assert.Equal(t, "a", k)
+	k, err = stepKey(tr[2], "at")
+	require.NoError(t, err)
+	assert.Equal(t, "b", k)
+	_, err = stepKey(tr[3], "at")
+	require.ErrorIs(t, err, ErrRegionSet, "数の添字")
+	_, err = stepKey(hcl.TraverseSplat{}, "at")
+	require.ErrorIs(t, err, ErrRegionSet, "参照の形でない")
+}
