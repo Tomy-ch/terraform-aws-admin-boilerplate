@@ -416,7 +416,7 @@ var ops = []Op{
 		Reason: "rtk の読み取りの形", Basis: basisRTKPromise,
 	},
 	{
-		ID: "rtk.allow.files", Pattern: [][]string{{"rtk"}, {"ls", "find"}},
+		ID: "rtk.allow.files", Pattern: [][]string{{"rtk"}, {"ls"}},
 		Claude: Allow, StaticFromPattern: true,
 		Reason: "rtk の読み取りの形", Basis: basisRTKPromise,
 	},
@@ -424,18 +424,6 @@ var ops = []Op{
 		ID: "rtk.init", Pattern: [][]string{{"rtk"}, {"init"}},
 		Claude: Ask, StaticFromPattern: true,
 		Reason: "rtk init はホームの設定へ、コマンドを書き換える hook を置く（リポジトリの外の書き込みで、git で戻せない）", Basis: basisRTKPromise,
-	},
-	{
-		ID: "rtk.find-exec", Pattern: [][]string{{"rtk"}, {"find"}}, Match: anyFlag{names: []string{"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"}},
-		Claude: Ask,
-		Static: pairs(
-			"rtk find -exec", "rtk find * -exec", "rtk find -execdir", "rtk find * -execdir",
-			"rtk find -ok", "rtk find * -ok", "rtk find -okdir", "rtk find * -okdir",
-			"rtk find -delete", "rtk find * -delete", "rtk find -fprint", "rtk find * -fprint",
-			"rtk find -fprint0", "rtk find * -fprint0", "rtk find -fprintf", "rtk find * -fprintf",
-			"rtk find -fls", "rtk find * -fls",
-		),
-		Reason: "rtk find からコマンドを起動せず、消さず、ファイルへ書かない。ask を外すと rtk find の allow に当たり、確認なしで走る", Basis: basisRTKPromise,
 	},
 }
 

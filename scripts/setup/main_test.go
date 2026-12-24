@@ -58,6 +58,8 @@ func Test_entries(t *testing.T) {
 
 	t.Run("Claude で規則なしにする読み取りの make の入口が呼ぶ入口は、在って書き込みを持たない", assertReadRulesHaveNoWrites)
 
+	t.Run("確認を端末からだけ読むので規則なしにする make の入口が呼ぶ入口は、在って書き込みを持つ", assertConfirmRulesWrite)
+
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", assertEntryNamedReads)
 
 	t.Run("名指しの読み取りは、動詞の形の読み取りでも、その入口の書き込みでもない", assertNamedReadsShape)
@@ -238,7 +240,7 @@ func assertReadRulesHaveNoWrites(t *testing.T) {
 
 	var named int
 	for _, a := range agentrules.MakeRules() {
-		if a.Claude != agentrules.None || a.Entry == "" {
+		if a.Claude != agentrules.None || a.Entry == "" || a.Confirm {
 			continue
 		}
 		named++
@@ -246,6 +248,25 @@ func assertReadRulesHaveNoWrites(t *testing.T) {
 		if assert.True(t, ok, a.Target+": "+a.Entry) {
 			assert.Empty(t, e.writes, a.Target+": "+a.Entry)
 			assert.False(t, e.apply, a.Target+": "+a.Entry)
+		}
+	}
+	assert.Positive(t, named)
+}
+
+// assertConfirmRulesWrite は、確認を端末からだけ読むので規則なしにした make の入口（Confirm の行）が呼ぶ入口が、在って
+// 書き込みを持つことを確かめます。書き込みを持たない入口なら、Confirm ではなく読み取りの行にする。
+func assertConfirmRulesWrite(t *testing.T) {
+	t.Parallel()
+
+	var named int
+	for _, a := range agentrules.MakeRules() {
+		if !a.Confirm {
+			continue
+		}
+		named++
+		e, ok := entries[a.Entry]
+		if assert.True(t, ok, a.Target+": "+a.Entry) {
+			assert.True(t, len(e.writes) > 0 || e.apply, a.Target+": "+a.Entry)
 		}
 	}
 	assert.Positive(t, named)
@@ -666,6 +687,7 @@ func Test_execute(t *testing.T) {
 	})
 }
 
+// Test_isTerminal は、端末でない側だけを確かめる。端末の側は、テストの中で擬似端末を作れないので確かめていない。
 func Test_isTerminal(t *testing.T) {
 	t.Parallel()
 
@@ -682,6 +704,15 @@ func Test_isTerminal(t *testing.T) {
 		t.Parallel()
 
 		f, err := os.Open(os.DevNull)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = f.Close() })
+		assert.False(t, isTerminal(f))
+	})
+
+	t.Run("/dev/null でない文字デバイスも端末でない", func(t *testing.T) {
+		t.Parallel()
+
+		f, err := os.Open("/dev/zero")
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = f.Close() })
 		assert.False(t, isTerminal(f))

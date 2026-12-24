@@ -2966,6 +2966,17 @@ func Test_retryReplication(t *testing.T) {
 		return &client{aws: f.fn(), region: testRegion, writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}}
 	}
 
+	t.Run("GuardDuty の版を運ぶ入口も、端末でなければ errNotTerminal で、job も候補のファイルも書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errNotTerminal)
+		assert.Empty(t, f.writes())
+		assert.Empty(t, written)
+	})
+
 	t.Run("状態を持たない版を運ぶときは、版を出してから NONE の manifest の job を作る", func(t *testing.T) {
 		t.Parallel()
 
