@@ -825,7 +825,7 @@ func jobPlacement(d wfDoc, callers []wfJob) []lintreport.Finding {
 func needsPlacement(d wfDoc, j wfJob) []lintreport.Finding {
 	begin, end, ok := regionSpan(d.lines, checkcallers.NeedsKind)
 	_, nv := j.get("needs")
-	if !ok || nv == nil || nv.ShortTag() == nullTag {
+	if !ok || nv == nil || nv.Kind == yaml.ScalarNode && nv.ShortTag() == nullTag {
 		return nil
 	}
 	if nv.Kind != yaml.SequenceNode {

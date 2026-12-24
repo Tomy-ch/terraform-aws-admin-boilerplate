@@ -1320,14 +1320,17 @@ func Test_placementFindings(t *testing.T) {
 func Test_regionCallerFindings(t *testing.T) {
 	t.Parallel()
 
-	t.Run("区間・配置・件数が合えば、呼ばれる側の検査だけを返す", func(t *testing.T) {
+	t.Run("区間・配置・件数が合えば、呼ばれる側の検査の指摘を宣言の順に返す", func(t *testing.T) {
 		t.Parallel()
 		s := regionSpec()
-		var seen []string
-		s.calledShape = func(d wfDoc) []lintreport.Finding { seen = append(seen, d.file); return nil }
+		s.calledShape = func(d wfDoc) []lintreport.Finding {
+			return []lintreport.Finding{{File: d.file, Line: 1, Message: "形が違います"}}
+		}
 		d := parsed(t, "pr-gate.yaml", prGateSrc)
-		assert.Empty(t, regionCallerFindings(s, d, "checks.json", regionCalled(t), classifyGateJobs(s, d).callers))
-		assert.Equal(t, []string{"a.yaml", "b.yaml"}, seen)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 1, Message: "形が違います"},
+			{File: "b.yaml", Line: 1, Message: "形が違います"},
+		}, regionCallerFindings(s, d, "checks.json", regionCalled(t), classifyGateJobs(s, d).callers))
 	})
 
 	t.Run("呼ばれる側が無ければ、その呼ばれる側の検査を呼ばない", func(t *testing.T) {
@@ -1382,6 +1385,11 @@ func Test_needsPlacement(t *testing.T) {
 	d, j = gate(t, strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
 		"    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", 1))
 	assert.Empty(t, needsPlacement(d, j), "null の needs は並びとみなす")
+	d, j = gate(t, strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
+		"    needs: !!null [changes, call-a]\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1))
+	got := needsPlacement(d, j)
+	require.Len(t, got, 1, messages(got))
+	assert.Contains(t, got[0].Message, "job `gate` の needs の `call-a` が check-callers の needs の区間", "null の tag を付けた並びも項ごとに照らす")
 }
 
 func Test_regionSpan(t *testing.T) {
