@@ -664,7 +664,7 @@ func Test_verifyContacts(t *testing.T) {
 
 		err := verifyContacts(bgOptions(), testClient(newFakeAWS(t, m)), &out, wantContact, alts)
 		require.ErrorIs(t, err, errAWSResponse)
-		assert.Contains(t, err.Error(), "make bootstrap-check-account")
+		assert.Contains(t, err.Error(), "make setup-bootstrap-check-account")
 		assert.Contains(t, err.Error(), "（City）")
 		assert.NotContains(t, err.Error(), "Minato")
 		assert.Empty(t, out.String())
@@ -890,7 +890,7 @@ func Test_tagAnomaly(t *testing.T) {
 
 		err := tagAnomaly(bgOptions(), testClient(f, tagWrite), term)
 		require.ErrorIs(t, err, errAWSResponse)
-		assert.Contains(t, err.Error(), "make bootstrap-check-account")
+		assert.Contains(t, err.Error(), "make setup-bootstrap-check-account")
 		assert.NotContains(t, out.String(), "✅ tag を付けました")
 	})
 

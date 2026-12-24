@@ -74,7 +74,7 @@ var (
 	errRegionMismatch   = xerrors.New("❌ provider と backend の region が違います")
 	errRegionNotOne     = tfregion.ErrNotOne
 	errRegionMalformed  = tfregion.ErrMalformed
-	errIdentity         = xerrors.New("❌ アカウント ID を取得できません（make aws-login を実行してください）")
+	errIdentity         = xerrors.New("❌ アカウント ID を取得できません（make setup-aws-login を実行してください）")
 	errRootCredentials  = xerrors.New("❌ root の資格情報では実行しません")
 	errToken            = xerrors.New("❌ project は英小文字と数字だけ、env はその語をハイフンでつないだものだけです")
 	errBucketKind       = xerrors.New("❌ Bucket の種類は tfstate・tfplan・tfapply のどれかです")

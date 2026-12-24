@@ -206,6 +206,61 @@ func TestDecls(t *testing.T) {
 	}
 }
 
+func TestRecipes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("target を1つだけ持つ規則の recipe の行を、継続をつないで返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"Makefile": "include .makefiles/a.mk\n.PHONY: a ## 説明\na:\n\t@echo a \\\n\t  b\n\n# 注記\n\t@echo c\n",
+				".makefiles/a.mk": "x: TF := y\nx: dep\n\t$(call RUN,x)\nV := 1\n\t@echo 閉じた後\n" +
+					"a b: c\n\t@echo 2つの target\ndefine BODY\nz:\n\t@echo 本文\nendef\nz2:\n\t@true\n",
+			})
+
+			got, err := makedecl.Recipes(root)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{
+				"a":  {"@echo a b", "@echo c"},
+				"x":  {"$(call RUN,x)"},
+				"z2": {"@true"},
+			}, got)
+		})
+
+		t.Run("規則の見出しの `;` の後ろも recipe の1行目にし、先頭の ./ を外した名前で返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"Makefile": ".PHONY: a ## 説明\na: dep ; @inline\n\t@tab\n.//b: ; @b\nc: $(call F,x;y)\n\t@c\nd:;@d\n",
+			})
+
+			got, err := makedecl.Recipes(root)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{
+				"a": {"@inline", "@tab"},
+				"b": {"@b"},
+				"c": {"@c"},
+				"d": {"@d"},
+			}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めない include は ErrRead", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"Makefile": "include .makefiles/missing.mk\n"})
+
+			_, err := makedecl.Recipes(root)
+			require.ErrorIs(t, err, makedecl.ErrRead)
+		})
+	})
+}
 func TestFiles(t *testing.T) {
 	t.Parallel()
 

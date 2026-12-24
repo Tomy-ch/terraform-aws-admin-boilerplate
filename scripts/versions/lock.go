@@ -561,7 +561,7 @@ const (
 	hostToolsMake   = ".makefiles/host-tools.mk"
 )
 
-// checkLockedInstalls は、CI とイメージのビルドと手元の導入（host-tools-install）が MISE_LOCKED で道具を入れることを
+// checkLockedInstalls は、CI とイメージのビルドと手元の導入（setup-host-tools-install）が MISE_LOCKED で道具を入れることを
 // 検めます。どれかが外れると、その経路は lock を読まずに上流の API で版を解決し、照合値も確かめません。
 func checkLockedInstalls(root string) error {
 	var problems []string
@@ -718,7 +718,7 @@ func lockedDockerfile(content []byte) string {
 	return ""
 }
 
-const hostToolsTarget = "host-tools-install"
+const hostToolsTarget = "setup-host-tools-install"
 
 // hostToolsInstallRe と hostToolsOtherRes が当てるのは、`\` の継続を1行につなぎ、頭の `@+-` を外した行です。
 var (
@@ -732,7 +732,7 @@ var (
 	miseWordRe   = regexp.MustCompile(`\bmise\b`)
 )
 
-// lockedMakefile は、host-tools-install のレシピの行がどれも hostToolsInstallRe か hostToolsOtherRes の形で、道具を
+// lockedMakefile は、setup-host-tools-install のレシピの行がどれも hostToolsInstallRe か hostToolsOtherRes の形で、道具を
 // 入れる行が1つ以上あり、ほかの target のレシピが mise の語を持たないかを見ます。読めない形の行は、道具を入れて
 // いないと言えないので落とします。問題が無ければ空を返します。
 func lockedMakefile(content []byte) string {
