@@ -2,7 +2,7 @@ name: Dependency Scan (schedule)
 
 # trivy-fs.yaml の定期実行と、その通知。検査の中身は trivy-fs.yaml が持つ。
 #
-# job ごとの通知は、呼んだ workflow が出力する job の status で見分ける。出力が空のとき（その job が status を
+# 検査ごとの通知は、呼んだ workflow が出力する検査ごとの status で見分ける。出力が空のとき（job が status を
 # 書く前に終わった）は、呼んだ job 全体の result で代える。
 
 on:

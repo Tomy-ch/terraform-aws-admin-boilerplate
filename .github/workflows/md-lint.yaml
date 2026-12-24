@@ -17,7 +17,7 @@ permissions:
 jobs:
   md-lint:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
       pull-requests: write
@@ -131,13 +131,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup mise and required tools
+        id: setup
         uses: ./.github/actions/setup-mise
         with:
-          # go は前置きの scripts/node-tools をビルドする。
+          # go は前置きの scripts/node-tools と各 lint の道具をビルドする。
           tools: go node aqua:pnpm/pnpm
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-
+      # 検査の step は、前の検査が落ちても走らせる（落ちた検査の後ろの結果を隠さない）。判定は最後の step が集める。
       - name: Run Markdown lint
         id: md-lint
         shell: bash
@@ -158,12 +159,6 @@ jobs:
 
           exit 0
 
-      # The checkout must be as clean as it was before the lint, or a later reader cannot tell a
-      # real drift from this job's own leftovers. `docker/tools/node/node_modules` is ignored, so anything
-      # reported here is something this job put in a tracked path.
-      - name: Verify the working tree is clean
-        run: git status --porcelain --untracked-files=all | tee /tmp/md-lint-dirty.log && test ! -s /tmp/md-lint-dirty.log
-
       - name: Comment Markdown lint result on PR
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -176,400 +171,100 @@ jobs:
           body-file: /tmp/md-lint.log
           details-summary: 'md-lint log'
 
-      - name: Fail if Markdown lint failed
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && steps.md-lint.outputs.status != 'success'
-        run: exit 1
-
-  # 何を見るかと、なぜ要るかは scripts/README.md の adr-lint 行が持つ。
-  adr-lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: go
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
+      # 何を見るかと、なぜ要るかは scripts/README.md の adr-lint 行が持つ。
       - name: Run ADR lint
+        id: adr-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make adr-lint RUNNER_MODE=host
 
       # v1.0.0 で削除: #141
       - name: Run plan reference lint
+        id: plan-ref-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make plan-ref-lint RUNNER_MODE=host
 
-  # 何を見るかと、なぜ要るかは scripts/README.md の skill-lint 行が持つ。
-  skill-lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: go
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
+      # 何を見るかと、なぜ要るかは scripts/README.md の skill-lint 行が持つ。
       - name: Run skill lint
+        id: skill-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make skill-lint RUNNER_MODE=host
 
       # 何を見るかは scripts/README.md の makefiles-readme 行が持つ。
       - name: Run makefiles readme check
+        id: makefiles-readme-check
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make makefiles-readme-check RUNNER_MODE=host
 
       # ホストで起動する入口の区分の印と、道具がその区分の前提を使うコードを持つか。
       # 何を見るかは scripts/README.md の host-entry-lint 行が持つ。
       - name: Run host entry lint
+        id: host-entry-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make host-entry-lint RUNNER_MODE=host
 
       # Codex に走らせない make target の rules が、make target の宣言から生成したものと一致するか。
       # 何を見るかは scripts/README.md の codex-rules 行が持つ。
       - name: Run codex rules check
+        id: codex-rules-check
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make codex-rules-check RUNNER_MODE=host
 
       # 何を見るかは scripts/README.md の doc-router-lint 行が持つ。
       - name: Run doc router lint
+        id: doc-router-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make doc-router-lint RUNNER_MODE=host
 
-  # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
-  ref-record-lint:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: go
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
+      # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
       - name: Run reference record lint
+        id: ref-record-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
         run: make ref-record-lint RUNNER_MODE=host
+
+      # The checkout must be as clean as it was before the lints, or a later reader cannot tell a
+      # real drift from this job's own leftovers. `docker/tools/node/node_modules` is ignored, so anything
+      # reported here is something this job put in a tracked path.
+      - name: Verify the working tree is clean
+        id: clean-tree
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success'
+        run: git status --porcelain --untracked-files=all | tee /tmp/md-lint-dirty.log && test ! -s /tmp/md-lint-dirty.log
+
+      # 検査の step の結果を job summary に並べ、success でないものが1つでもあれば名前を挙げて落とす。走らなかった
+      # step（skipped）も success ではないので落とす。
+      - name: Judge the checks
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        shell: bash
+        env:
+          RESULTS: |
+            md-lint ${{ steps.md-lint.outputs.status || 'missing' }}
+            adr-lint ${{ steps.adr-lint.outcome }}
+            plan-ref-lint ${{ steps.plan-ref-lint.outcome }}
+            skill-lint ${{ steps.skill-lint.outcome }}
+            makefiles-readme-check ${{ steps.makefiles-readme-check.outcome }}
+            host-entry-lint ${{ steps.host-entry-lint.outcome }}
+            codex-rules-check ${{ steps.codex-rules-check.outcome }}
+            doc-router-lint ${{ steps.doc-router-lint.outcome }}
+            ref-record-lint ${{ steps.ref-record-lint.outcome }}
+            clean-tree ${{ steps.clean-tree.outcome }}
+        run: |
+          failed=""
+          n=0
+          {
+            echo "| step | 結果 |"
+            echo "| --- | --- |"
+            while read -r name result; do
+              [ -n "$name" ] || continue
+              n=$((n + 1))
+              echo "| ${name} | ${result:-missing} |"
+              [ "${result:-}" = success ] || failed="${failed} ${name}"
+            done <<< "$RESULTS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$n" -eq 0 ]; then
+            echo "::error::判定する step が1つもありません"
+            exit 1
+          fi
+          if [ -n "$failed" ]; then
+            echo "::error::success でない step:${failed}"
+            exit 1
+          fi
+          echo "${n} 個の step がすべて success です"

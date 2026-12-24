@@ -1016,7 +1016,7 @@ role を通じて、security と log-archive は組織全体の検出と監査�
   outputs で渡り、terraform の出力は含まない
 
 走査の定期実行（週次）は、検査の workflow `<x>.yaml` を `workflow_call` で呼ぶ `<x>-schedule.yaml` が持つ。検査の
-workflow は通知を持たず、`<x>-schedule.yaml` が、呼んだ job の結果（呼ばれた workflow が job ごとの status を出力する
+workflow は通知を持たず、`<x>-schedule.yaml` が、呼んだ job の結果（呼ばれた workflow が検査ごとの status を出力する
 ならそれ、空なら呼んだ job 全体の result）が `failure` または `cancelled` のとき、schedule の起動に限って
 `notify.yaml` を呼ぶ。Pull Request の失敗は作者に見えている。**スケジュールの失敗は誰にも見えない** —— それが
 通知の存在理由である。`cancelled` を含めるのは、timeout やランナー障害で殺された job が `failure`
