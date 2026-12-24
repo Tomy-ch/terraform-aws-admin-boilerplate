@@ -85,7 +85,8 @@ func soundTree(t *testing.T) string {
 
 	root := t.TempDir()
 	writeTree(t, root, map[string]string{
-		"Makefile":                       "include .makefiles/a.mk\ninclude .makefiles/names.mk\ninclude .makefiles/asks.mk\n",
+		"Makefile":                       "include .makefiles/a.mk\ninclude .makefiles/names.mk\ninclude .makefiles/asks.mk\ninclude .makefiles/recovery.mk\n",
+		".makefiles/recovery.mk":         ".PHONY: agent-hook-build ## build\n.PHONY: agent-rules-apply ## 生成\n",
 		".makefiles/a.mk":                ".PHONY: apply-x ## x を適用\napply-x:\n\t@true\n.PHONY: egress-apply ## 宣言を反映\n",
 		".makefiles/names.mk":            namesDecls(),
 		".makefiles/asks.mk":             asksDecls(),
@@ -456,7 +457,7 @@ func Test_run(t *testing.T) {
 	}{
 		{
 			name:  "宣言が1件も無ければ makedecl.ErrNoTargets で、何も書かない",
-			files: map[string]string{".makefiles/a.mk": "apply-x:\n", ".makefiles/names.mk": "", ".makefiles/asks.mk": ""},
+			files: map[string]string{".makefiles/a.mk": "apply-x:\n", ".makefiles/names.mk": "", ".makefiles/asks.mk": "", ".makefiles/recovery.mk": ""},
 			want:  makedecl.ErrNoTargets,
 		},
 		{

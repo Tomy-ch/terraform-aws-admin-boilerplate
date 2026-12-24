@@ -38,6 +38,9 @@ func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches 
 	if err != nil {
 		return Output{}, err
 	}
+	if err := checkRecovery(info); err != nil {
+		return Output{}, err
+	}
 	files, err := RenderCodexFiles(ops)
 	if err != nil {
 		return Output{}, err

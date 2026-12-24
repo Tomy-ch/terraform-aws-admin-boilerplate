@@ -124,12 +124,14 @@ func Test_checkIdentity(t *testing.T) {
 			require.ErrorIs(t, checkIdentity(t.Context(), root, ""), errStaleBinary)
 		})
 
-		t.Run("source を読めなければ errStaleBinary", func(t *testing.T) {
+		t.Run("source を読めなければ errSourceRead", func(t *testing.T) {
 			t.Parallel()
 			testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
 			root := sourceTree(t)
 			require.NoError(t, os.Chmod(filepath.Join(root, "scripts", "go.mod"), 0o000))
-			require.ErrorIs(t, checkIdentity(t.Context(), root, "x"), errStaleBinary)
+			err := checkIdentity(t.Context(), root, "x")
+			require.ErrorIs(t, err, errSourceRead)
+			require.NotErrorIs(t, err, errStaleBinary)
 		})
 	})
 }

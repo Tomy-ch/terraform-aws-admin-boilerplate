@@ -137,9 +137,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go は mise の shim ではなく toolchain の go そのものを PATH に置く。shim を通した build では database に Go の
-      # コードが入らなかった（tracer が build を拾わなかったという見立て。確かめていない）。版は scripts/go.mod の go 行
-      # （make versions-apply が mise.toml から写す）。前の run の build cache を復元しない。
+      # 版は scripts/go.mod の go 行（make versions-apply が mise.toml から写す）。前の run の build cache を復元せずに組む。
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -159,8 +157,11 @@ jobs:
           # scripts/ の go.mod を根に持つので、自動の build は module を見つけられない。手で組む。
           build-mode: manual
 
+      # tracer は `go -C scripts build ./...` を Non-build command として飛ばし、Go が1つも抽出されなかった。
+      # module の根へは -C でなく working-directory で移る。
       - name: Build scripts
-        run: GOWORK=off go -C scripts build ./...
+        working-directory: scripts
+        run: GOWORK=off go build ./...
 
       - name: Analyze
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

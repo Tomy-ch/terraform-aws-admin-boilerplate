@@ -60,6 +60,7 @@
 | そのユースケースに固有の設計判断 | `usecases/<use-case>/docs/adr/`（[0001](docs/adr/0001-adr-process-and-placement.md) 決定12-13）。一覧は同ディレクトリの `README.md` |
 | **AWS Provider の schema は version で変わる** | 記憶ではなく Terraform MCP Server → Terraform Registry → Provider Documentation の順に確認する（[0501](docs/adr/0501-development-tooling-composition.md) 決定21）。記憶にある argument 名は、確認するまで仮説である |
 | どのテスト層が何を検出するか | [0401](docs/adr/0401-testing-policy.md) 決定4。それを担う道具は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 |
+| このリポジトリが外の何に依存し、何に依存されているか | [`docs/context-map.md`](docs/context-map.md) —— 接触点ごとの関係。所有は [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2 |
 | どの文書が何を所有し、開発の経緯はどこへ行くか | [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2・3 |
 
 ## 作業手順
