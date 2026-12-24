@@ -80,8 +80,9 @@ git mv path/to/X.md path/to/X.ja.md
 
 **移しと注記だけを先に1つの commit にする**（`git add X.ja.md` してから commit）—— 同じ commit で `X.md` を作り直すと、
 git は `X.md` の変更と `X.ja.md` の新規として記録し、rename として辿れない。ただしスキル（`SKILL.md`）と役の定義は
-例外で、移しと英語の正本を同じ commit にする —— 正本の無い状態は `make skill-lint`（pre-commit でも走る）が落とすので、
-移しだけの commit を作れない。その場合、訳の履歴は rename として辿れない。
+例外で、移しと英語の正本を同じ commit にする —— 正本を欠いたスキル・役はエージェントに読み込まれず（Codex のスキルと
+両環境の役は `make skill-lint` も落とす。pre-commit でも走る）、移しだけの commit を置けない。その場合、訳の履歴は
+rename として辿れない。
 
 ### 3. 書く
 
@@ -114,7 +115,8 @@ exit code で確かめる。検査が見ない訳の文の意味の一致は、�
 ## Checklist
 
 - [ ] 対象と向きを `AskUserQuestion` で確かめた。
-- [ ] `migrate` では `git mv` で日本語を `X.ja.md` へ移し、移しと注記だけを先に1つの commit にした。
+- [ ] `migrate` では `git mv` で日本語を `X.ja.md` へ移し、注記などの変更を `git add X.ja.md` で足した。移しと注記だけを
+  先に1つの commit にした（スキルと役の定義は、英語の正本も同じ commit にした）。
 - [ ] 検査の前に、正本と訳の両方を `git add` した。
 - [ ] 訳の先頭に注記があり、訳に frontmatter が無い。
 - [ ] 見出し・コードブロック・リンク先・生成区間・印が 1:1 で、`make ai-doc-pair-lint` が exit 0。

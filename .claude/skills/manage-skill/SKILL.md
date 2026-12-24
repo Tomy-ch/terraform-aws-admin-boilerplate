@@ -229,8 +229,8 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
 - 答えを知らない実際の問題で1度通し、契約に欄が無かった場所・埋められなかった欄をすべて直した。
 - ユーザーが出力を確認し、納得している（公式のループ）。
 - `make ai-md-lint` が通る。
-- 足したか変えた `SKILL.md`・`references/`・`prompts/` の訳を `/canonicalize-doc` で合わせ、`make ai-doc-pair-lint` が
-  exit code 0 で返った。
+- §3 で訳を合わせる対象の `SKILL.md`・`references/`・`prompts/`（対になっているもの）の訳を `/canonicalize-doc` で合わせ、
+  `make ai-doc-pair-lint` が exit code 0 で返った。
 - 新しく足したか中身を変えたスキル・役が Claude 専用でないなら、検証の後に `/sync-ai` を、この環境を
   移す元として起動した。`make skill-lint` がその存在の半分を見る —— 片側にしか無いスキル・役は落ちる。
   Claude 専用として置くなら、理由を添えて `scripts/skill-lint/` の例外の宣言へ載せる。
