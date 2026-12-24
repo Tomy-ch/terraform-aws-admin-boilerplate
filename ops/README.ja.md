@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ops
 
 Terraform の宣言の外の AWS の操作（[ADR-0606](../docs/adr/0606-out-of-band-aws-operations.md)）の宣言を置く場所です。

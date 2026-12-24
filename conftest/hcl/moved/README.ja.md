@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # 内部の resource address の変更の移行手段
 
 [ADR-0202](../../../docs/adr/0202-internal-topology-as-implementation-detail.md) 決定6（内部の resource address の変更は、

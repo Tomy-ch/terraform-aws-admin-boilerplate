@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # closed-loop
 
 エージェントの作業の観測の循環（[ADR-0703](../../docs/adr/0703-closed-loop-feedback.md)）の設定です。決定は ADR が、送出の本体は [`scripts/agent/closed-loop`](../../scripts/agent/closed-loop/main.go) と [`scripts/lib/closedloop`](../../scripts/lib/closedloop/window.go) が持ちます。

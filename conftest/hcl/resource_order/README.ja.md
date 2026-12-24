@@ -1,3 +1,5 @@
+> このファイルは `README.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # resource の作成の順序
 
 宣言した module の resource が、`depends_on` に宣言した resource を持つことを、HCL のソースで検査する
