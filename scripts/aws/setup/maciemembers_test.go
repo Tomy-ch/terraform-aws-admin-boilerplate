@@ -330,6 +330,14 @@ func Test_addMacieMembers(t *testing.T) {
 		assert.Empty(t, f.writes())
 	})
 
+	t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f, g := macieMembersWorld(t)
+		require.ErrorIs(t, addMacieMembers(macieMembersOptions(g), testClient(f, macieCreateMember), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false)), errNotTerminal)
+		assert.Empty(t, f.writes())
+	})
+
 	for name, mutate := range map[string]func(f, g *fakeAWS){
 		"資格情報が security でない": func(f, _ *fakeAWS) {
 			f.responses[getAccountInfo] = ok(`{"AccountName":"tabp-dev","AccountState":"ACTIVE"}`)

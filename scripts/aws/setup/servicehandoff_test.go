@@ -834,6 +834,18 @@ func Test_setServiceHandoffEntry(t *testing.T) {
 		return setServiceHandoffEntry(o, &client{aws: f.fn(), region: testRegion}, newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, true))
 	}
 
+	t.Run("端末でなければ errNotTerminal で、gh で1つも置かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := hoWorld(t, hoParamResult(t, "String", hoValue(t, nil)))
+		g := newHandoffGH(t)
+		o := hoOptions()
+		o.gh = g.fn()
+		err := setServiceHandoffEntry(o, &client{aws: f.fn(), region: testRegion}, newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false))
+		require.ErrorIs(t, err, errNotTerminal)
+		assert.Empty(t, g.sets())
+	})
+
 	t.Run("資格情報のアカウントの parameter を読み、3つの environment に置く", func(t *testing.T) {
 		t.Parallel()
 

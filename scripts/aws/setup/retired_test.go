@@ -320,6 +320,16 @@ func Test_disableRetiredRegions(t *testing.T) {
 		return out.String(), err
 	}
 
+	t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		hub := ok(`{"HubArn":"x"}`)
+		f := retiredWorld(t, `{}`, &hub)
+		err := disableRetiredRegions(retiredOptions(), testClient(f, "guardduty delete-detector", "securityhub disable-security-hub"), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false))
+		require.ErrorIs(t, err, errNotTerminal)
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("finding の無い detector を消し、hub を無効にする", func(t *testing.T) {
 		t.Parallel()
 

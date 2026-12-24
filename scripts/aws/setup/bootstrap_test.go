@@ -871,6 +871,14 @@ func Test_tagAnomaly(t *testing.T) {
 		assert.Empty(t, f.writes())
 	})
 
+	t.Run("端末でなければ errNotTerminal で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := anomalyWorld(t, nil)
+		require.ErrorIs(t, tagAnomaly(bgOptions(), testClient(f, tagWrite), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false)), errNotTerminal)
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("monitor が決まらなければ errPrecondition で書かない", func(t *testing.T) {
 		t.Parallel()
 

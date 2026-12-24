@@ -932,7 +932,7 @@ func Test_createSampleFinding(t *testing.T) {
 		var out bytes.Buffer
 
 		f := newFakeAWS(t, responses())
-		require.Error(t, createSampleFinding(sectoolOptions(), testClient(f, "guardduty create-sample-findings"), newTerminal(strings.NewReader(testProject+"\n"), &out, false)))
+		require.ErrorIs(t, createSampleFinding(sectoolOptions(), testClient(f, "guardduty create-sample-findings"), newTerminal(strings.NewReader(testProject+"\n"), &out, false)), errNotTerminal)
 		assert.Empty(t, f.writes())
 	})
 

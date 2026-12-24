@@ -904,17 +904,10 @@ func newHiddenReader(getState func() (func() error, error), readPassword func() 
 	return begin, read
 }
 
-// isTerminal は、f が端末か。文字デバイスでも /dev/null は端末として扱わない（< /dev/null で起動した書き込みを
-// 端末からの入力と取り違えない）。
+// isTerminal は、f が端末か。端末の ioctl で判定し、/dev/null やほかの文字デバイス（< /dev/urandom ほか）を端末と
+// 取り違えない。端末を持たない起動（エージェントの Bash を含む）では、書き込みの確認が errNotTerminal で止まる。
 func isTerminal(f *os.File) bool {
-	stat, err := f.Stat()
-	if err != nil || stat.Mode()&os.ModeCharDevice == 0 {
-		return false
-	}
-
-	null, err := os.Stat(os.DevNull)
-
-	return err == nil && !os.SameFile(stat, null)
+	return term.IsTerminal(int(f.Fd()))
 }
 
 // execute は、出力を伏せて stdout へ書き、終了コードを返す。問いは入力を待つ前に人へ見えるよう、

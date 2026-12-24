@@ -677,8 +677,11 @@ var ErrUnclassified = xerrors.New("分類の無い make の入口があります
 // 書いたままの字面で、許す引数のすべてである。Reason は分類の根拠で、読み取りの行は、道具に AWS・GitHub の書き込みの
 // 経路が無いことの在りかを書く。
 type MakeRule struct {
-	Target  string
-	Claude  Verdict
+	Target string
+	Claude Verdict
+	// Confirm は、Claude が None の書き込みの行で、入口（Entry）が確認を端末からだけ読むので規則なしにすることを表す。
+	// recipe は読み取りの行と同じく、名指した入口と固定の引数の1行であることを照らす。
+	Confirm bool
 	Entry   string
 	Program string
 	Pre     string
@@ -721,6 +724,8 @@ var classifiedPrefixes = []string{"setup-"}
 
 // 読み取りの根拠。どれも、入口が起動する道具の側に、書き込みの操作を起動しない検査が在ることを指す。
 const (
+	// confirmOnTerminal は、確認を端末からだけ読む setup- の書き込みの入口（Confirm の行）を、規則なしにする根拠。
+	confirmOnTerminal = "確認を端末からだけ読む（scripts/aws/setup の requireTTY と confirm。確認を飛ばす flag と環境変数は無い）。端末を持たない起動では errNotTerminal で止まり、書かない"
 	// readSetup は、scripts/aws/setup の入口の根拠。
 	readSetup = "scripts/aws/setup の入口の writes が空で -apply を受けない。client.call は get-・list-・describe- と名指しの読み取りの外を起動せず（aws.go の call）、入口から作る client は入口の writes を継ぐ。scripts/aws/setup の Test_entries が照らす"
 	// readBootstrapCheck は、scripts/aws/bootstrap-check の根拠。
@@ -802,55 +807,55 @@ var makeRules = []MakeRule{
 
 	// 書き込み（ask）と、読み取りと確かめないまま規則なしにした入口（Claude が None で Reason だけを持つ行）。
 	{Target: "setup-account-baseline-default-vpc-check", Claude: None, Reason: "削除の入口と同じ道具を -apply 無しで呼び、既定の VPC と依存を読む"},
-	{Target: "setup-account-baseline-default-vpc-delete", Claude: Ask},
-	{Target: "setup-account-baseline-security-contact", Claude: Ask},
-	{Target: "setup-audit-evidence-config-replication-retry", Claude: Ask},
-	{Target: "setup-audit-evidence-guardduty-replication-backfill", Claude: Ask},
-	{Target: "setup-audit-evidence-guardduty-replication-retry", Claude: Ask},
+	{Target: "setup-account-baseline-default-vpc-delete", Claude: None, Confirm: true, Entry: "account-baseline-default-vpc", Args: ` -apply,/identity`, Reason: confirmOnTerminal},
+	{Target: "setup-account-baseline-security-contact", Claude: None, Confirm: true, Entry: "account-baseline-security-contact", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-audit-evidence-config-replication-retry", Claude: None, Confirm: true, Entry: "audit-config-replication-retry", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-audit-evidence-guardduty-replication-backfill", Claude: None, Confirm: true, Entry: "audit-guardduty-replication-backfill", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`, Reason: confirmOnTerminal},
+	{Target: "setup-audit-evidence-guardduty-replication-retry", Claude: None, Confirm: true, Entry: "audit-guardduty-replication-retry", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`, Reason: confirmOnTerminal},
 	{Target: "setup-aws-login", Claude: None, Reason: "手元の SSO の session を作るだけで、実環境とリポジトリを変えない"},
 	{Target: "setup-bootstrap-admin-identity-init", Claude: Ask},
 	{Target: "setup-bootstrap-admin-identity-plan", Claude: None, Reason: "lock を取らずに plan し、出力を tmp/plan/ に残す。prerequisite の setup-bootstrap-admin-identity-init が ask なので、判定は ask になる"},
-	{Target: "setup-bootstrap-anomaly-tag", Claude: Ask},
-	{Target: "setup-bootstrap-contacts", Claude: Ask},
-	{Target: "setup-bootstrap-env-secrets", Claude: Ask},
+	{Target: "setup-bootstrap-anomaly-tag", Claude: None, Confirm: true, Entry: "bootstrap-anomaly-tag", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-bootstrap-contacts", Claude: None, Confirm: true, Entry: "bootstrap-contacts", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-bootstrap-env-secrets", Claude: None, Confirm: true, Entry: "bootstrap-env-secrets", Args: `-environments "$$SETUP_ENVIRONMENTS" -repo "$$SETUP_REPO"$(if $(REPLACE),$(if $(filter 1,$(REPLACE)), -replace,$(error REPLACE は 1 のときだけ効きます)))`, Reason: confirmOnTerminal},
 	{Target: "setup-branch-protection-apply", Claude: Ask},
 	{Target: "setup-deploy-branch-create", Claude: Ask},
-	{Target: "setup-dns-zone-ksk-activate", Claude: Ask},
-	{Target: "setup-dns-zone-registrar-ds", Claude: Ask},
-	{Target: "setup-dns-zone-registrar-ns", Claude: Ask},
+	{Target: "setup-dns-zone-ksk-activate", Claude: None, Confirm: true, Entry: "dns-ksk-activate", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-dns-zone-registrar-ds", Claude: None, Confirm: true, Entry: "dns-registrar-ds", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-dns-zone-registrar-ns", Claude: None, Confirm: true, Entry: "dns-registrar-ns", Args: ``, Reason: confirmOnTerminal},
 	{Target: "setup-environments-apply", Claude: Ask},
 	{Target: "setup-gh-login", Claude: None, Reason: "手元の gh の認証を作るだけで、実環境とリポジトリを変えない"},
 	{Target: targetHostToolsInstall, Claude: Ask},
 	{Target: "setup-labels-create", Claude: None, Reason: "宣言どおりのラベルを足すだけで、消さない。足したラベルは宣言から作り直せる"},
 	{Target: "setup-labels-delete-all", Claude: Ask},
-	{Target: "setup-ops-ledger-env-secrets", Claude: Ask},
-	{Target: "setup-ops-notification-resubscribe", Claude: Ask},
+	{Target: "setup-ops-ledger-env-secrets", Claude: None, Confirm: true, Entry: "ops-ledger-env-secrets", Args: `-environments "$$SETUP_ENVIRONMENTS" -repo "$$SETUP_REPO"$(if $(REPLACE),$(if $(filter 1,$(REPLACE)), -replace,$(error REPLACE は 1 のときだけ効きます)))`, Reason: confirmOnTerminal},
+	{Target: "setup-ops-notification-resubscribe", Claude: None, Confirm: true, Entry: "ops-resubscribe", Args: `-usecase "$(SETUP_OPS_USECASE)"`, Reason: confirmOnTerminal},
 	{Target: "setup-ops-notification-us-east-1-retire", Claude: Ask},
-	{Target: "setup-organization-baseline-account-ids-restore", Claude: Ask},
-	{Target: "setup-organization-baseline-break-glass-login", Claude: Ask},
+	{Target: "setup-organization-baseline-account-ids-restore", Claude: None, Confirm: true, Entry: "account-ids-restore", Args: `-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids)`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-break-glass-login", Claude: None, Confirm: true, Entry: "break-glass-login", Args: `-usecase "$(SETUP_USECASE)"`, Reason: confirmOnTerminal},
 	{Target: "setup-organization-baseline-ec2-report", Claude: None, Reason: "account status report を始める。S3 へ report を書くが、資源の設定は変えない"},
 	{Target: "setup-organization-baseline-ec2-report-cancel", Claude: None, Reason: "走っている report を止める。資源の設定は変えない"},
-	{Target: "setup-organization-baseline-identity-center-principals", Claude: Ask},
-	{Target: "setup-organization-baseline-member-email-update", Claude: Ask},
-	{Target: "setup-organization-baseline-member-emails", Claude: Ask},
-	{Target: "setup-organization-baseline-member-env-secrets", Claude: Ask},
-	{Target: "setup-organization-baseline-ram-sharing", Claude: Ask},
-	{Target: "setup-organization-baseline-service-access", Claude: Ask},
-	{Target: "setup-organization-baseline-stack-instance-region-probe", Claude: Ask},
-	{Target: "setup-organization-baseline-stacksets-access", Claude: Ask},
+	{Target: "setup-organization-baseline-identity-center-principals", Claude: None, Confirm: true, Entry: "identity-center-principals", Args: `-users "$$SETUP_IDC_USERS" -groups "$$SETUP_IDC_GROUPS"`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-member-email-update", Claude: None, Confirm: true, Entry: "member-email-update", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV"`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-member-emails", Claude: None, Confirm: true, Entry: "member-emails", Args: `-usecase "$(SETUP_USECASE)"`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-member-env-secrets", Claude: None, Confirm: true, Entry: "member-env-secrets", Args: `-environments "$$SETUP_ENVIRONMENTS" -repo "$$SETUP_REPO"$(if $(REPLACE),$(if $(filter 1,$(REPLACE)), -replace,$(error REPLACE は 1 のときだけ効きます)))`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-ram-sharing", Claude: None, Confirm: true, Entry: "ram-sharing", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-service-access", Claude: None, Confirm: true, Entry: "service-access", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-stack-instance-region-probe", Claude: None, Confirm: true, Entry: "stack-instance-region-probe", Args: `-usecase "$(SETUP_USECASE)"`, Reason: confirmOnTerminal},
+	{Target: "setup-organization-baseline-stacksets-access", Claude: None, Confirm: true, Entry: "stacksets-access", Args: ``, Reason: confirmOnTerminal},
 	{Target: "setup-remove-all", Claude: None, Reason: "作業ツリーの中の変更（AGENTS.md とスキルの区分の行、取り除く道具、生成物を含む）だけで、git で戻せる"}, // remover:line
 	{Target: "setup-remove-licensed", Claude: None, Reason: "作業ツリーの中の変更（費用の掛かる道具の区分の行と生成物を含む）だけで、git で戻せる"},         // remover:line
 	{Target: "setup-remove-samples", Claude: None, Reason: "作業ツリーの中の変更（AGENTS.md とスキルのサンプルの行、生成物を含む）だけで、git で戻せる"},  // remover:line
 	{Target: "setup-repo", Claude: Ask},
 	{Target: "setup-ruleset-delete-undeclared", Claude: Ask},
-	{Target: "setup-security-tooling-alarm-notify", Claude: Ask},
+	{Target: "setup-security-tooling-alarm-notify", Claude: None, Confirm: true, Entry: "sectool-alarm-notify", Args: ` -kind "$$SETUP_KIND"`, Reason: confirmOnTerminal},
 	{Target: "setup-security-tooling-dlq-read", Claude: None, Reason: "dead-letter queue の message を受け取って出す。受け取った message は見えない時間の後に戻り、消さない"},
-	{Target: "setup-security-tooling-macie-members", Claude: Ask},
-	{Target: "setup-security-tooling-retired-regions-disable", Claude: Ask},
-	{Target: "setup-security-tooling-sample-findings", Claude: Ask},
-	{Target: "setup-service-handoff-set", Claude: Ask},
+	{Target: "setup-security-tooling-macie-members", Claude: None, Confirm: true, Entry: "sectool-macie-members", Args: ` -org-profile "$$SETUP_ORG_PROFILE"`, Reason: confirmOnTerminal},
+	{Target: "setup-security-tooling-retired-regions-disable", Claude: None, Confirm: true, Entry: "sectool-retired-regions-disable", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-security-tooling-sample-findings", Claude: None, Confirm: true, Entry: "sectool-sample-findings", Args: ``, Reason: confirmOnTerminal},
+	{Target: "setup-service-handoff-set", Claude: None, Confirm: true, Entry: "service-handoff-set", Args: ``, Reason: confirmOnTerminal},
 	{Target: targetSSOLogin, Claude: None, Reason: "手元の SSO の session を作るだけで、実環境とリポジトリを変えない"},
-	{Target: "setup-state-backend-output-key-retire", Claude: Ask},
+	{Target: "setup-state-backend-output-key-retire", Claude: None, Confirm: true, Entry: "state-backend-output-key-retire", Args: `-read-profiles "$$SETUP_READ_PROFILES" -evidence "$$SETUP_EVIDENCE"$(call SETUP_STATE_BACKEND_FLAG,APPLY)$(if $(call literal_value,APPLY), -apply)`, Reason: confirmOnTerminal},
 	{Target: "setup-vulnerability-reporting-apply", Claude: Ask},
 	{Target: targetWorkflowsEnable, Claude: Ask},
 	{Target: "tag-line-resume", Claude: Ask},
@@ -956,7 +961,7 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 		if !m.Has(r.Target) {
 			continue
 		}
-		if r.Claude == None && r.read() && checkReadRecipe(r, recipes[r.Target]) != nil {
+		if r.Claude == None && r.recipe() && checkReadRecipe(r, recipes[r.Target]) != nil {
 			r = MakeRule{Target: r.Target, Claude: None, Reason: r.Reason}
 		}
 		rules = append(rules, r)
@@ -1007,37 +1012,56 @@ func (m MakeInfo) declared() map[string]bool {
 func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 	seen := map[string]bool{}
 	for _, r := range rules {
-		switch {
-		case r.Target == "":
-			return xerrors.Wrap(ErrTable, "target の無い make の分類")
-		case seen[r.Target]:
+		if seen[r.Target] {
 			return xerrors.Wrapf(ErrTable, "%s: make の分類の重複", r.Target)
-		case r.Claude != None && r.Claude != Ask && r.Claude != Deny:
-			return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
-		case r.Claude != Ask && r.Reason == "":
-			return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
-		case (r.Claude != None || !r.read()) && (r.Entry != "" || r.Program != "" || r.Pre != "" || r.Sub != "" || r.Args != ""):
-			return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りの分類だけが持つ", r.Target)
-		case r.Entry != "" && r.Program != "":
-			return xerrors.Wrapf(ErrTable, "%s: 読み取りの分類は Entry か Program の片方だけを持つ", r.Target)
-		case r.Entry != "" && (r.Pre != "" || r.Sub != ""):
-			return xerrors.Wrapf(ErrTable, "%s: Pre と Sub は Program の行だけが持つ", r.Target)
+		}
+		if err := validateMakeRule(r); err != nil {
+			return err
 		}
 		seen[r.Target] = true
 	}
-	seenPrefix := map[string]bool{}
+
+	return validateMakePrefixes(prefixes)
+}
+
+// validateMakeRule は、名指しの分類の1行の形を確かめます。誤りは ErrTable。
+func validateMakeRule(r MakeRule) error {
+	switch {
+	case r.Target == "":
+		return xerrors.Wrap(ErrTable, "target の無い make の分類")
+	case r.Claude != None && r.Claude != Ask && r.Claude != Deny:
+		return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
+	case r.Claude != Ask && r.Reason == "":
+		return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
+	case (r.Claude != None || !r.recipe()) && (r.Entry != "" || r.Program != "" || r.Pre != "" || r.Sub != "" || r.Args != ""):
+		return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りと Confirm の行だけが持つ", r.Target)
+	case r.Confirm && (r.Claude != None || r.Entry == "" || r.Reason != confirmOnTerminal):
+		return xerrors.Wrapf(ErrTable, "%s: Confirm の行は規則なしで、入口を名指し、端末の確認の根拠を持つ", r.Target)
+	case r.Entry != "" && r.Program != "":
+		return xerrors.Wrapf(ErrTable, "%s: 読み取りの分類は Entry か Program の片方だけを持つ", r.Target)
+	case r.Entry != "" && (r.Pre != "" || r.Sub != ""):
+		return xerrors.Wrapf(ErrTable, "%s: Pre と Sub は Program の行だけが持つ", r.Target)
+	}
+
+	return nil
+}
+
+// validateMakePrefixes は、接頭辞の分類の形を確かめます。接頭辞が空でなく一意で、判定は Ask か Deny、理由を持つ。誤りは
+// ErrTable。
+func validateMakePrefixes(prefixes []MakePrefix) error {
+	seen := map[string]bool{}
 	for _, p := range prefixes {
 		switch {
 		case p.Prefix == "":
 			return xerrors.Wrap(ErrTable, "空の接頭辞")
-		case seenPrefix[p.Prefix]:
+		case seen[p.Prefix]:
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の重複", p.Prefix)
 		case p.Claude != Ask && p.Claude != Deny:
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類は Ask か Deny", p.Prefix)
 		case p.Reason == "":
 			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類に理由が無い", p.Prefix)
 		}
-		seenPrefix[p.Prefix] = true
+		seen[p.Prefix] = true
 	}
 
 	return nil
@@ -1142,8 +1166,11 @@ func claudeDirect(name string, rules map[string]MakeRule) Verdict {
 	return None
 }
 
-// read は、行が読み取りとして入口（Entry か Program）を名指し、recipe を照らす行かを返します。
-func (r MakeRule) read() bool { return r.Entry != "" || r.Program != "" }
+// recipe は、行が入口（Entry か Program）を名指し、recipe を照らす行かを返します。
+func (r MakeRule) recipe() bool { return r.Entry != "" || r.Program != "" }
+
+// read は、行が読み取りの行（入口を名指し、Confirm でない規則なしの行）かを返します。
+func (r MakeRule) read() bool { return r.recipe() && !r.Confirm }
 
 // makeVerdicts は MakeVerdicts の本体。strict が false なら（guard）、宣言に無い rules の target と、分類の無い
 // classifiedPrefixes の target を誤りにしない。
@@ -1181,7 +1208,7 @@ func indexRules(m MakeInfo, recipes map[string][]string, rules []MakeRule, stric
 		if !m.Has(r.Target) {
 			continue
 		}
-		if r.Claude == None && r.read() {
+		if r.Claude == None && r.recipe() {
 			if err := checkReadRecipe(r, recipes[r.Target]); err != nil {
 				return nil, err
 			}
