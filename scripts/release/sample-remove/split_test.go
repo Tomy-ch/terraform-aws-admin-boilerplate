@@ -47,12 +47,14 @@ func Test_pruneAction(t *testing.T) {
 		assert.Empty(t, p.droppedPins)
 	})
 
-	t.Run("参照を確かめる workflow を読めなければ errRead を返し、pin を積まない", func(t *testing.T) {
+	t.Run("参照を確かめる workflow を読めなければ errRead を返し、pin を積まず、入力の行も変えない", func(t *testing.T) {
 		t.Parallel()
 		p := plan{writes: map[string]string{}}
-		_, err := pruneAction(t.TempDir(), domain{name: "scan"}, "acme/scan", []string{".github/workflows/missing.yaml"}, lines(), &p)
+		in := lines()
+		_, err := pruneAction(t.TempDir(), domain{name: "scan"}, "acme/scan", []string{".github/workflows/missing.yaml"}, in, &p)
 		require.ErrorIs(t, err, errRead)
 		assert.Empty(t, p.droppedPins)
+		assert.Equal(t, lines(), in)
 	})
 }
 

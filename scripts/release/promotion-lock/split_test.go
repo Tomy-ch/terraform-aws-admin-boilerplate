@@ -38,6 +38,7 @@ func Test_ownerApproval(t *testing.T) {
 			runOf(recoveryTitleOf(baseSHA, applyRun, 3, testPR, headSHA), "workflow_dispatch", "completed", "success", testOwner),
 			runOf(good, "push", "completed", "success", testOwner),
 			runOf(good, "workflow_dispatch", "completed", "failure", testOwner),
+			runOf(good, "workflow_dispatch", "in_progress", "success", testOwner),
 			runOf(good, "workflow_dispatch", "completed", "success", "someone-else"),
 		} {
 			ok, err := approve(r)

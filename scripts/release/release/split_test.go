@@ -106,5 +106,6 @@ func Test_recorder_nextJobsPage(t *testing.T) {
 		fx.api.set("", `{"id":42,"full_name":"other/r"}`)
 		_, err := fx.c.nextJobsPage(path, "https://api.test/repositories/42"+path+"&page=2", "")
 		require.ErrorIs(t, err, ghactions.ErrAPI)
+		assert.ErrorContains(t, err, `full_name "other/r"`)
 	})
 }
