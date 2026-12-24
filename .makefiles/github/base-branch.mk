@@ -2,14 +2,14 @@
 # -----ホスト上で実行するコマンド群-----
 .PHONY: base-branch ## 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json）
 
-# 解決は scripts/base-branch（テスト付き）が持つ。origin/HEAD も GitHub のデフォルトブランチも
-# 古い答えを黙って返す理由と「最新」の定義は scripts/base-branch のパッケージコメント。
+# 解決は scripts/release/base-branch（テスト付き）が持つ。origin/HEAD も GitHub のデフォルトブランチも
+# 古い答えを黙って返す理由と「最新」の定義は scripts/release/base-branch のパッケージコメント。
 #
-# git はホストの認証情報を使うのでツールランナーは経由しない（scripts/release と同じ扱い）。
+# git はホストの認証情報を使うのでツールランナーは経由しない（scripts/release/release と同じ扱い）。
 #
 # 出力はブランチ名 1 行だけ。コマンド置換でそのまま受けられるよう、@ で余計な行を出さない。
-# host(base-branch): git — ホストの認証で origin の線を git で引く
+# host(release/base-branch): git — ホストの認証で origin の線を git で引く
 base-branch:
-	@$(call RUN_SCRIPT_HOST,base-branch,)
+	@$(call RUN_SCRIPT_HOST,release/base-branch,)
 
 override AI_QUIET_EXCLUDE += base-branch

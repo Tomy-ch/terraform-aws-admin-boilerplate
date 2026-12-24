@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // FullSHA は、commit の完全な sha の形。

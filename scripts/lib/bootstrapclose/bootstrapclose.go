@@ -25,10 +25,10 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
+	"scripts/lib/cientry"
+	"scripts/lib/xerrors"
 )
 
 // DeclFile は、管理アカウントの env と bootstrap のユースケースの宣言の、リポジトリ直下からの位置。

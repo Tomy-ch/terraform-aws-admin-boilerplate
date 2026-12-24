@@ -14,7 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const (
@@ -36,7 +36,7 @@ var priorRuns = []string{"make promotion-lock-gate RUNNER_MODE=host", "make prom
 // make の振る舞いを替える。
 var stepKeys = []string{"name", "id", "env", "run"}
 
-// stepEnv は、受付の step の env に要る名前と値。scripts/promotion-egress の gate がこの名前で読む。
+// stepEnv は、受付の step の env に要る名前と値。scripts/release/promotion-egress の gate がこの名前で読む。
 var stepEnv = [][2]string{
 	{"GH_TOKEN", "${{ github.token }}"},
 	{"BASE_REF", "${{ github.base_ref }}"},

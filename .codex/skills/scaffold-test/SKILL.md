@@ -18,7 +18,7 @@ description: >-
 
 **table-driven の `for` ループはこのリポジトリでは違反ではない。** 輸入元の規約を持ち込まないこと
 —— `$test-review` の Lens 1 が明示的にそう述べており、既存のテストも実際に使っている
-（`scripts/tool-cooldown/outdated_test.go`、`scripts/pin-images/main_test.go`）。見るべきなのは、
+（`scripts/toolchain/tool-cooldown/outdated_test.go`、`scripts/toolchain/pin-images/main_test.go`）。見るべきなのは、
 ループが**ケースを1つの `t.Run` に畳んで、どのケースが落ちたか分からなくなっていないか**だけである。
 
 ## When to Use

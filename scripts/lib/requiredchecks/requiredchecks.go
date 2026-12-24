@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Dir は、ruleset の宣言の置き場の、リポジトリ直下からの位置。

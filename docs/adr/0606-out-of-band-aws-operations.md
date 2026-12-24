@@ -14,11 +14,11 @@
 - 一回限りの操作（backfill の job の起動）
 - CI の role では行えない回復（ADR-0602 (bootstrap-and-ci-authentication) 決定9）
 
-いまは、`scripts/setup` の書き込みの入口（ADR-0702 (repository-operations-substrate) 決定26・27）と、人の手元の shell の2つで行っている。
+いまは、`scripts/aws/setup` の書き込みの入口（ADR-0702 (repository-operations-substrate) 決定26・27）と、人の手元の shell の2つで行っている。
 
 手元の shell の作業は、誰が・どの承認で・何を打ち・AWS が何を返したかを残さない。手作業の37本を読んで分類した。shell の分岐・ループ・jq・待ちを持たずに1行1命令で書けるのは8本で、AWS の書き込みは0本だった。分岐と値の受け渡しは、実行の前に展開しなければ、承認の対象を固定できない。
 
-`scripts/setup` の入口は、規律（前提の読み取り・差分・人の確認・閉じた書き込みの一覧・読み直し）を持つ。一方で、承認の記録と、行ごとの結果と、AWS の側の証跡との照合を持たない。
+`scripts/aws/setup` の入口は、規律（前提の読み取り・差分・人の確認・閉じた書き込みの一覧・読み直し）を持つ。一方で、承認の記録と、行ごとの結果と、AWS の側の証跡との照合を持たない。
 
 AWS CLI は、shell を通さなくても、引数と環境から任意の解釈を受ける。
 
@@ -42,7 +42,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 移行のファイルは、リポジトリの `ops/` の下に置く（制御ファイルを除く）。plan は、その下の正規化した相対 path だけを受ける。
    - 移行のファイルの行は、書き込みの操作の argv をそのまま書く。値の要素の中の `${account_id}` だけは、plan が plan の session のアカウント（STS が返した、引き受けた role の session の ARN のアカウント）に置き換える。値でない要素（サービス・操作・option の名前）の `$` と、値の中の `${account_id}` の外の `$` は受けない。
    - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
-2. `scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
+2. `scripts/aws/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/aws/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
 
 ### plan と manifest
 
@@ -217,7 +217,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 承認は GitHub か人の起動に頼るので、監査性を足さない。排他の道具を、Terraform の state の排他に使う S3 の lock file（ADR-0604 (state-split-by-apply-role) 決定8）と二重にする。権限を持つ主体が常に在る。採らない。
 
-### 案E: 作らずに、`scripts/setup` の入口を足し続ける
+### 案E: 作らずに、`scripts/aws/setup` の入口を足し続ける
 
 規律は保てるが、承認の記録・行ごとの結果・AWS の側の照合を持たない。採らない（入口そのものは決定2 のとおり残す）。
 
@@ -279,14 +279,14 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 決定 | 検証 |
 | --- | --- |
 | 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる。移行のファイルの `${account_id}` が plan の session のアカウントに置き換わって manifest に入り、値でない要素の `$` と、値の中のほかの `$` で plan が落ちる |
-| 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/setup` の入口を移すときは、決定2 のとおり ADR を改める |
+| 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/aws/setup` の入口を移すときは、決定2 のとおり ADR を改める |
 | 3・5 | Unit Test：planner が作る行が型付きの操作だけで、前提・再開の型・公開の要約を欠けば落ちる |
 | 4 | Unit Test：manifest の符号化が決定的で、要素の境界の違う argv が別の digest になる |
 | 6 | Unit Test：argv の生成し直しの不一致、制御ファイルの照合の不一致、前提の変化、失効の過ぎた manifest で、書き込みを1つも送らない |
 | 7・8 | Unit Test：機構が外部のプログラムを起動しないこと（起動の口を持たない）、SDK が共有の設定ファイルを読まないこと、1つの行の要求の数を記録すること |
 | 9・10 | Unit Test：同じ読み取りの操作が、`phase: plan` のルールだけで許されているとき、plan の段では許され、apply の段（書き込みの直前の読み直し）では拒まれる。逆も同じ。`ops-migrate check` の各条件の落ちる例と通る例（未知の項目、重複した JSON の鍵、必須の欠け、空の `reason`、期限切れ、正規表現の解釈の失敗、`match` の形、死んだルール、`allow` と `approve` の部分的な重なり、規則0件、デプロイブランチの merge を承認とする env だけに限った `approve` のルール）。デプロイブランチの merge を承認とする env の plan が、`approve` に当たる行で manifest を置かないこと。plan の段で書き込みの操作を拒むこと。`check` の入力は制御ファイルの path で、同じ起動の中で、本走査の前に落ちるべき制御ファイルの canary を当てる（ADR-0702 (repository-operations-substrate) 決定25）。静的な検査として、`make ops-migrate-check` を CI の必須検査（`terraform-gates.yaml`）で走らせる（ADR-0702 (repository-operations-substrate) 決定5・19） |
 | 11 | Unit Test：組み込みの拒否の一覧の各要素が、制御ファイルの `allow` に当たっても拒まれる |
-| 12 | Policy Test（`plan.deployment_identity_ops_roles` の `PLAN-OPS-*`、identity root の reference の plan）：3つの用途の role の Allow の Action が、role ごとに宣言した閉じた集合に含まれること（許す形で照らす）。plan の role の変更系の権限が、証跡の Bucket の自分の session の manifest の key への `s3:PutObject` と、証跡の鍵のデータ鍵の生成だけであること。`terraform test`（deployment-identity の `internal/github-oidc` の `ops.tftest.hcl`）：3つの role の信頼条件が、それぞれの environment に限られること。`make repo-settings-check`・`make repo-settings-drift`：`<env>-ops-apply` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止と、ops の environment の deployment branch policy が、宣言と一致すること（ADR-0603 (branch-protection-and-required-checks) 決定49）。`make oidc-job-lint`：ops の job の起動条件が workflow_dispatch だけで、environment が入口の role と一致し、`approve` の行の再確認の job が id-token と CI の入口を持たないこと。Unit Test（`scripts/ops-migrate`）：apply の run の題・状態・`<env>-ops-apply` の承認、再確認の run の題・状態・`<env>-ops-approve` の承認、OIDC の token の `run_attempt` のどれかが違えば、承認の記録を置かず書き込みを送らない。デプロイブランチの merge を承認とする env では、environment の承認を読まずに通ること、claim の `environment`・`ref`・`sha`・`actor` のどれかが欠けるか違えば、承認の記録を置かず書き込みを送らないこと。承認者を持つ env（stg と prd）では、apply の承認が無い、`approve` の行の再確認が無い、根拠の種類がデプロイブランチの記録がある、のどれでも書き込みを送らないこと。`make repo-settings-check`：デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` が無いこと。`make oidc-job-lint`：その env の workflow が approve の job を持たず、ほかの env の workflow が持つこと |
+| 12 | Policy Test（`plan.deployment_identity_ops_roles` の `PLAN-OPS-*`、identity root の reference の plan）：3つの用途の role の Allow の Action が、role ごとに宣言した閉じた集合に含まれること（許す形で照らす）。plan の role の変更系の権限が、証跡の Bucket の自分の session の manifest の key への `s3:PutObject` と、証跡の鍵のデータ鍵の生成だけであること。`terraform test`（deployment-identity の `internal/github-oidc` の `ops.tftest.hcl`）：3つの role の信頼条件が、それぞれの environment に限られること。`make repo-settings-check`・`make repo-settings-drift`：`<env>-ops-apply` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止と、ops の environment の deployment branch policy が、宣言と一致すること（ADR-0603 (branch-protection-and-required-checks) 決定49）。`make oidc-job-lint`：ops の job の起動条件が workflow_dispatch だけで、environment が入口の role と一致し、`approve` の行の再確認の job が id-token と CI の入口を持たないこと。Unit Test（`scripts/aws/ops-migrate`）：apply の run の題・状態・`<env>-ops-apply` の承認、再確認の run の題・状態・`<env>-ops-approve` の承認、OIDC の token の `run_attempt` のどれかが違えば、承認の記録を置かず書き込みを送らない。デプロイブランチの merge を承認とする env では、environment の承認を読まずに通ること、claim の `environment`・`ref`・`sha`・`actor` のどれかが欠けるか違えば、承認の記録を置かず書き込みを送らないこと。承認者を持つ env（stg と prd）では、apply の承認が無い、`approve` の行の再確認が無い、根拠の種類がデプロイブランチの記録がある、のどれでも書き込みを送らないこと。`make repo-settings-check`：デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` が無いこと。`make oidc-job-lint`：その env の workflow が approve の job を持たず、ほかの env の workflow が持つこと |
 | 13 | 決定12・14・17・19 の検査の組で見る（CI の経路の保証は決定12 の検査、手元の経路の検出は決定17 の照合）。保証の書き分けそのものは、検査を持たない |
 | 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む。前の試行が終了も失効もしていないとき、次の k の起動が何も送らずに終える。承認の記録が無い manifest、違う digest か版 ID の組の承認の記録、`approve` の行の再確認が欠けた記録で、apply が書き込みを送らない |
 | 14 | Unit Test：再開の各型（`token` は同じトークンで送り直す、`postcondition` は送らずに読み取りで確かめる、`replan` は送らずに止まる）と、結果不明の停止 |
@@ -330,5 +330,5 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 - 記録の Put の独立の照合が要るとき（data event の費用と配信先の除外）
 - 承認者を持つ経路のテストが CI で十分に固定されたとき、または stg を塞ぐ方向が決まったとき（stg を、デプロイブランチの merge を承認とする env に加えるか）
 - デプロイブランチの merge に、所有者のほかの承認者が要る運用になったとき（dev の承認の根拠に、Pull Request の承認を含めるか）
-- `scripts/setup` の書き込みの入口を、この機構へ移すとき
+- `scripts/aws/setup` の書き込みの入口を、この機構へ移すとき
 - Terraform が、いまこの機構で行う操作を宣言として持てるようになったとき

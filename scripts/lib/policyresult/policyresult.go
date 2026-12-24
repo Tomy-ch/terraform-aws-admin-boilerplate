@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/unitresult"
+	"scripts/lib/xerrors"
 )
 
 var (

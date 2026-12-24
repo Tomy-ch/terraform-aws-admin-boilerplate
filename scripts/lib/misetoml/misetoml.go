@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // LocalConfigFiles と LocalConfDirs は、mise がリポジトリの直下から探す設定ファイルと、その下のファイルをすべて読む

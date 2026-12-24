@@ -1,5 +1,5 @@
 # Markdown の文書の対（英語の正本 X.md と日本語の訳 X.ja.md）の、免除と未訳の猶予の宣言。
-# 読むのは scripts/doc-pair-lint で、書式と glob の当て方はその decl.go が持つ。
+# 読むのは scripts/lint/doc-pair-lint で、書式と glob の当て方はその decl.go が持つ。
 #
 # [[exempt]] は訳を持たない文書で、当たる文書が訳を持てば問題になる。
 # [[pending]] はまだ訳していない文書で、当たる文書は訳を欠いてよい。訳が在れば対として照らす。

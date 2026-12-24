@@ -14,12 +14,12 @@ backend 設定の不変条件を、HCL のソースで検査する（同 ADR の
 起動は `make root-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の `tf-lint`）が
 走らせ、apply する木では `terraform-apply.yaml` の `apply-root-check` が走らせる。apply の job はその成功を待つ
 （[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、
-Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tally` などの Go のテストである。
+Rego のテスト（`root-verify`）と、`scripts/terraform/hcl-input`・`scripts/terraform/hcl-tally` などの Go のテストである。
 
 | 段 | make | 判定するもの |
 | --- | --- | --- |
 | Rego のテスト | `root-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 検査 | `root-detect` | 走査の root（`usecases` `env`）の下を [`scripts/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合を、構文として読んだファイルとトップレベルの block の数、ファイルごとの `module` block の数を、[`scripts/hcl-tally`](../../../scripts/README.md) が hcl-input とは別の経路（ファイルの列挙と行頭の正規表現）で数えた数と突き合わせ、評価した規則の数を `root.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| 検査 | `root-detect` | 走査の root（`usecases` `env`）の下を [`scripts/terraform/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合を、構文として読んだファイルとトップレベルの block の数、ファイルごとの `module` block の数を、[`scripts/terraform/hcl-tally`](../../../scripts/README.md) が hcl-input とは別の経路（ファイルの列挙と行頭の正規表現）で数えた数と突き合わせ、評価した規則の数を `root.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
 
 `tf-local policy-result` は `root.rego` の行頭の `deny contains` を数える。規則は字下げせずにこのファイルへ置く。
 
@@ -117,8 +117,8 @@ ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに
 - 宣言の正しさ。bootstrap か統制の構成物を持つのに宣言に無い usecase は、workload root から呼んでも `RT103` に当たらず、
   identity root から呼ぶと `RT101` で落ちる。各 usecase の README の責務境界と宣言の一致は機械で見ない
 - init の実際の引数。`-backend-config` による `key` などの上書きは、CI と手元の `make` の init が `bucket` と `kms_key_id`
-  だけを渡すこと（`scripts/tf-local` のテスト）で閉じており、人が手で打つ `terraform init` は見ない
-- `kms_key_id` の値が空でないこと。CI の init が state の鍵と照合した値を渡すことは `scripts/tf-local` の `stateKey` と
+  だけを渡すこと（`scripts/aws/tf-local` のテスト）で閉じており、人が手で打つ `terraform init` は見ない
+- `kms_key_id` の値が空でないこと。CI の init が state の鍵と照合した値を渡すことは `scripts/aws/tf-local` の `stateKey` と
   そのテストが見る。鍵が無い間の bootstrap の手元の init（[`docs/setup/bootstrap.md`](../../../docs/setup/bootstrap.md)
   段2-4 の `-missing sse-s3`）は鍵を渡さない
 - 行頭の `module "` とトップレベルの block の頭を数える独立の経路は、ヒアドキュメントやブロックコメントの中の行も

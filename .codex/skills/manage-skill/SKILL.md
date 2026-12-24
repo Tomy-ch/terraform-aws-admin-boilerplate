@@ -233,4 +233,4 @@ gitignore された `tmp/` の下（例 `tmp/skills/manage-skill/<skill-name>-wo
 - 新設・実質変更したスキルや役が片側専用でなければ、検証後に Claude セッションでの同期を
   follow-up に記す。受け手として実行中なら結果を返して終了する。同期の方向は
   `.claude/skills/sync-ai/SKILL.md` が定める。片側専用なら理由を添えて
-  `scripts/skill-lint/` の例外宣言へ載せる。
+  `scripts/lint/skill-lint/` の例外宣言へ載せる。

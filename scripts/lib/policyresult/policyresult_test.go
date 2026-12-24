@@ -1,7 +1,7 @@
 package policyresult
 
 import (
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/unitresult"
 
 	"os"
 	"path/filepath"

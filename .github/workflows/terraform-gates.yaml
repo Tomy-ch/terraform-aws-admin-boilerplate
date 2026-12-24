@@ -128,7 +128,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方と起動は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方と起動は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -416,7 +416,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -569,13 +569,13 @@ jobs:
       # この job の形（鍵・action・run: の並び）は policy-rego-check が決める（terraform を走らせないことの根拠）。
       # policy-rego をビルドする前に走らせる。
       - name: Build the check of the Rego test jobs
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check
 
       - name: Check that the Rego test jobs start only opa and Conftest
         run: ./tmp/bin/policy-rego-check
 
       - name: Build the Rego test command
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego
 
       - name: Run the shard of the Rego tests
         env:
@@ -718,7 +718,7 @@ jobs:
           tools: aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # go: Policy Test の段（scripts/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
+      # go: Policy Test の段（scripts/terraform/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
       # 走らせる。opa・conftest と terraform: tf-policy plan が本走査の前に走らせる canary は、ホストの PATH のものを起動する。
       # この step に secret を渡さない: plan は資格情報なしに mock_provider で走る。
       # 速い runner と遅い runner で所要が2群に分かれる。比べる材料に、CPU の数と型を出す。
@@ -871,13 +871,13 @@ jobs:
 
       # この job の形は policy-rego-check が決める。
       - name: Build the check of the Rego test jobs
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check
 
       - name: Check that the Rego test jobs start only opa and Conftest
         run: ./tmp/bin/policy-rego-check
 
       - name: Build the Rego test command
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego
 
       # 本数は tf-policy-rego の matrix の値の数。報告の名前から読まずにここで渡し、全件を入れた1本の報告を通さない。
       - name: Verify the Rego tests across the shards

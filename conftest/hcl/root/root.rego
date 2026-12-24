@@ -8,7 +8,7 @@ import data.lib.hcl_input as hcl
 
 # --- 入力の読み方 ---
 #
-# 入力は scripts/hcl-input が走査の root の下から作る JSON で、その形に触れるのは、この節と
+# 入力は scripts/terraform/hcl-input が走査の root の下から作る JSON で、その形に触れるのは、この節と
 # lib.hcl_input だけである（README「HCL の読み方」）。崩れた入力の上では、それを読む規則を評価しない。
 
 doc := input if hcl.input_ok
@@ -804,7 +804,7 @@ retired_roots := {"superset": retired_decl.superset, "subset": retired_decl.subs
 
 retired_value(d) := shared_value(d, retired_decl.name)
 
-# 外す env の名前は、scripts/setup が読む env の名前と同じ形（英小文字で始まる）に限る。数字だけの値（アカウントの ID）を
+# 外す env の名前は、scripts/aws/setup が読む env の名前と同じ形（英小文字で始まる）に限る。数字だけの値（アカウントの ID）を
 # 受けず、形の違う値はメッセージに出さない。
 retired_env(x) if {
 	is_string(x)

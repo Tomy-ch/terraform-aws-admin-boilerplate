@@ -519,7 +519,7 @@ extra = [
   "keys.openpgp.org",
 ]
 
-# 取得した所見の判定は scripts/sonar-findings を build する（go の取得）。SonarCloud には出ない。
+# 取得した所見の判定は scripts/repo/sonar-findings を build する（go の取得）。SonarCloud には出ない。
 [job."sonarcloud.yaml:findings"]
 classes = ["go"]
 
@@ -595,7 +595,7 @@ classes = ["mise"]
 [job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
-# 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
+# 宣言（checks.json と branches.json）と差分を git から読む。scripts/release/ci-gate は setup-go の Go で建てる。
 [job."pr-gate.yaml:changes"]
 classes = ["mise"]
 

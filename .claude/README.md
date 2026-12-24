@@ -40,7 +40,7 @@
 
 ## command-guard の状態
 
-起動部は `scripts/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
+起動部は `scripts/agent/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
 
 **command-guard は、判定できないときに止める側へ倒れる。** 失敗は exit 2 で返し、hook には `"onFailure": "block"` を置く。公式の hooks の文書（code.claude.com の「Block the action when a hook fails」、2026-12-24 に確認）によれば、起動できない・期限を過ぎた・0 と 2 のほかで終わった、のどれでも Claude Code が呼び出しを止める。止まったままにならないよう、判定できなかったときも、コマンドが build の入口 —— `make agent-hook-build`・`make ai-agent-hook-build`・`make agent-rules-apply`・`make ai-agent-rules-apply` —— と完全に一致すれば、起動部は通す。前後の空白、引数、代入、複合のコマンドが付けば一致しない。binary が判定できるときは、入口もその判定に従う。入口の一覧は起動部の `entries` が持ち、`make agent-rules-apply` と `make agent-rules-check` は、その target（`lib/agentrules` の `RecoveryTargets`）が make に在ることを確かめる。
 
@@ -101,7 +101,7 @@
 rtk はシェルの出力を縮めて文脈を節約する道具で、版は `mise.toml` が pin する（ADR-0501 決定33 の但し書き）。
 使ってよい形と、原文で読むものは AGENTS.md の *使うコマンド* が持つ。Codex は rtk を使わない（`.codex/rules/rtk.rules`）。
 `Makefile`・`.makefiles/`・`.github/`・`docker/`・`docker-compose.yaml`・`.lefthook.yaml`・`scripts/` の追跡された
-ファイル（Markdown と、検査の表そのものを持つ `scripts/versions/agenttools*.go` を除く）に rtk が現れないことは、`make versions-check`（`scripts/versions` の `agent-check`）が
+ファイル（Markdown と、検査の表そのものを持つ `scripts/toolchain/versions/agenttools*.go` を除く）に rtk が現れないことは、`make versions-check`（`scripts/toolchain/versions` の `agent-check`）が
 確かめる。
 
 **rtk は所有者が先に入れる。** `mise install` が入れる。入っていない手元でエージェントが `rtk` を打つと、mise の

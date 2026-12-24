@@ -71,7 +71,7 @@ IAM User Guide は管理アカウントにも作れると書く。security-tooli
   - analyzer が使うリージョンのそれぞれにちょうど1つで、type が `ORGANIZATION` で、名前が `<project>-organization-external` で、configuration と tag を書かないこと（Unit Test）
   - security の CI の role の作成と読み取りの Resource が、使うリージョンのこの名前の analyzer の ARN だけで、削除と tag の書き込みを持たないこと（deployment-identity の Unit Test）。CI の role の Allow が名指すリージョンが使うリージョンに限られること（`PLAN-REGION-08`）。`PLAN-REGION-09`: 対象の security の policy がある plan で、管理用 policy 名から `project` を、workload policy の ARN から partition とアカウントを読む。読めなければ違反とする。対応 partition では、対象の作成用・読み取り用 policy ごとに、宣言した Sid の Allow がちょうど1文、Action が所定の1つ、Condition が無く、Resource がその partition・アカウント・名前の使うリージョン全件の ARN と重複なく一致することを検査する。検査対象 role の読み取れた policy では、同名 analyzer に当たりうる他の Allow についても、Action・Resource の wildcard と policy 変数を考慮し、対象 ARN 外を含む文を違反とする。非対応 partition では、対象 policy の宣言 Sid の Allow または同名 analyzer の作成・読み取りに当たる Allow を違反とする。`PLAN-REGION-10`: `deployment_identity.organization_analyzer` の宣言の形を検査する。`name_suffix` と `policy_suffix` は `^-[a-z0-9-]+$`、`statements` のキーは `security_tooling` と `security_tooling_read` の2つで、各値は文字列の `sid` と `action` だけを持つ。欠落・型違い・余分なキーを違反とする。
   - analyzer の削除と置換の plan が `PLAN-STATE-01` で落ちること
-  - 入口が、使うリージョンの外を読まず、書き込まず、0件・2件以上・type の違い・`ACTIVE` でない状態・読めない一覧を `❌` にすること（`scripts/setup` の Go のテスト）
+  - 入口が、使うリージョンの外を読まず、書き込まず、0件・2件以上・type の違い・`ACTIVE` でない状態・読めない一覧を `❌` にすること（`scripts/aws/setup` の Go のテスト）
 - 保証しないこと
   - security の apply role には、他の構成物のために、上記の条件付き SLR 作成と、Organizations の `ListAccounts`・`ListAWSServiceAccessForOrganization`・`ListDelegatedAdministrators`・`DescribeOrganization` の Allow がある。初回 apply で作成が成功した場合に確認できるのは、その時点の SLR・委任設定・実効権限の下で作成できたことまでである。成功だけでは、使用した個々の権限や `CreateAnalyzer` 単独での充足は特定できない
   - 組織の各アカウントに service-linked role が作られ、analyzer が `ACTIVE` になること（入口を打った時点の状態だけが分かる）
@@ -88,7 +88,7 @@ IAM User Guide は管理アカウントにも作れると書く。security-tooli
 | 2 | `tests/access_analyzer.tftest.hcl`: provider の region が東京・us-east-1・eu-west-1 のときの集合、集合を持たない partition で plan が止まること | — | — |
 | 3 | deployment-identity の `permissions*.tftest.hcl`: security の作成と読み取りの文の完全一致（使うリージョンの ARN）、provider の region が us-east-1 のときの ARN、使うリージョンを持たない partition と security でない env に文が無いこと、削除と tag の書き込みが無いこと | `PLAN-REGION-08`: CI の role の Allow が名指すリージョンが使うリージョンに限られる。`PLAN-REGION-09`: 対象の security の policy がある plan で、管理用 policy 名から `project` を、workload policy の ARN から partition とアカウントを読む。読めなければ違反とする。対応 partition では、対象の作成用・読み取り用 policy ごとに、宣言した Sid の Allow がちょうど1文、Action が所定の1つ、Condition が無く、Resource がその partition・アカウント・名前の使うリージョン全件の ARN と重複なく一致することを検査する。検査対象 role の読み取れた policy では、同名 analyzer に当たりうる他の Allow についても、Action・Resource の wildcard と policy 変数を考慮し、対象 ARN 外を含む文を違反とする。非対応 partition では、対象 policy の宣言 Sid の Allow または同名 analyzer の作成・読み取りに当たる Allow を違反とする。`PLAN-REGION-10`: `deployment_identity.organization_analyzer` の宣言の形を検査する。`name_suffix` と `policy_suffix` は `^-[a-z0-9-]+$`、`statements` のキーは `security_tooling` と `security_tooling_read` の2つで、各値は文字列の `sid` と `action` だけを持つ。欠落・型違い・余分なキーを違反とする。 | 実際の作成は最初の apply |
 | 4 | — | `plan.stateful_protection` の保護の型の宣言 | — |
-| 5 | — | — | `scripts/setup` の Go のテスト（判定、使うリージョンの外を読まないこと、書き込まないこと、宣言の形の崩れで止まること） |
+| 5 | — | — | `scripts/aws/setup` の Go のテスト（判定、使うリージョンの外を読まないこと、書き込まないこと、宣言の形の崩れで止まること） |
 
 - Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記録する。**残る観測は、Integration Test の代わりにならない**
 

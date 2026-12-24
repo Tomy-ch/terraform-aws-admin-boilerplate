@@ -66,7 +66,7 @@ make setup-repo    # タグ・ブランチ・ラベル・ルールセット・en
 ```
 
 **取り消しの効かない操作を含む**（タグの一括削除、デフォルトブランチの移動）。実行前に
-[`scripts/repo-setup/`](scripts/repo-setup/) が何をするかを読むこと。
+[`scripts/repo/repo-setup/`](scripts/repo/repo-setup/) が何をするかを読むこと。
 
 <!-- remover:begin -->
 このリポジトリから取り除くものは2つの区分に分かれ、派生リポジトリは区分ごとに取り除くかを決める。
@@ -87,7 +87,7 @@ make setup-remove-all                  # 残っている区分をすべて取り
 | domain | 取り除くもの | private のリポジトリで要るもの |
 | --- | --- | --- |
 | `github-code-security` | CodeQL（`codeql.yaml`）、Dependency Review（`dependency-review.yaml`）、各走査の SARIF の code scanning への送信。Scorecard と Image Scan は残り、結果は artifact と job の要約に残る | GitHub Code Security。Team か Enterprise の plan で買え、active committer ごとに月 $30。CodeQL の CLI のライセンスは、有料の GitHub Advanced Security の下でなければ、OSS でないコードの解析と CI での database の生成を許さない |
-| `sonarcloud` | SonarCloud の走査（`sonarcloud.yaml`、`sonar-project.properties`、`scripts/sonar-findings`） | SonarCloud の組織とプロジェクト、`SONAR_TOKEN`。private のプロジェクトは 50k 行まで無料で、超えると有料の plan（月 $34 から） |
+| `sonarcloud` | SonarCloud の走査（`sonarcloud.yaml`、`sonar-project.properties`、`scripts/repo/sonar-findings`） | SonarCloud の組織とプロジェクト、`SONAR_TOKEN`。private のプロジェクトは 50k 行まで無料で、超えると有料の plan（月 $34 から） |
 
 料金は GitHub の Security plans の頁、GitHub Docs の「About code scanning」「About dependency review」、
 `github/codeql-cli-binaries` の `LICENSE.md`、SonarQube Cloud の料金の頁で、2026-12-24 に確かめた。料金と条件は

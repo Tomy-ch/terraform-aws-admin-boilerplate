@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/testenv"
 )
 
 func TestMain(m *testing.M) {

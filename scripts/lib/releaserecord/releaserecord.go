@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/driftrecord"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/unitresult"
 )
 
 // version は、記録の JSON の形の版。

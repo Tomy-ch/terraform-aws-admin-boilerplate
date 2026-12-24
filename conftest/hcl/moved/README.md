@@ -11,7 +11,7 @@
 | 段 | make | 判定するもの |
 | --- | --- | --- |
 | Rego のテスト | `moved-verify` | 各 deny の ID が違反と非違反のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 検査 | `moved-detect` | 検査する commit の最初の親の木（`scripts/moved-check base` が手元の commit から取り出す）と HEAD の木のそれぞれを `scripts/hcl-input` と `scripts/hcl-tally` で読み、`scripts/moved-check bundle` が親の木を data の `moved_base` へまとめ、HEAD の木を input にして掛ける。評価した規則の数を `moved.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| 検査 | `moved-detect` | 検査する commit の最初の親の木（`scripts/terraform/moved-check base` が手元の commit から取り出す）と HEAD の木のそれぞれを `scripts/terraform/hcl-input` と `scripts/terraform/hcl-tally` で読み、`scripts/terraform/moved-check bundle` が親の木を data の `moved_base` へまとめ、HEAD の木を input にして掛ける。評価した規則の数を `moved.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
 
 ## 比べるもの
 
@@ -21,7 +21,7 @@
   - `from` が a と同じ address（`moved` でも `removed` でもよい）
   - `removed` の `from` が a の祖先の module（たとえば `from = module.m` が `module.m.aws_x.a` を覆う）
   - `moved` の `from` が a の祖先の module のとき、`to`（`module.<名前>` の段の並び）と a の残りの module の段を HEAD の木の呼び出しで辿った先のディレクトリに、a の残りの宣言が在るか、それを `from` に名指す `moved` か `removed` が在る（移った先に無い宣言は、別に `removed` が要る）。途中のディレクトリでも、そこから見た残りの address を `from` に名指すものを数える。`to` と残りの module の段は、それぞれ4段まで辿る。同じ呼び出しの名前に行き先が2つ以上ある（override のファイルなど）ときは辿らず、覆わない
-- 退役した env の root: 消えた宣言のディレクトリ D が env の root（`env/<env>` か `env/<env>/identity`）で、HEAD の木に D の下のファイルが1つも無く、`<env>` がデプロイブランチの宣言（`.github/settings/branches.json` の `deploy`）の `env` に無いとき（宣言は `scripts/moved-check envs` が `lib/branchdecl` で読み、env の集合を data の `deploy_envs` へ渡す）、D の宣言は覆うものを求めない
+- 退役した env の root: 消えた宣言のディレクトリ D が env の root（`env/<env>` か `env/<env>/identity`）で、HEAD の木に D の下のファイルが1つも無く、`<env>` がデプロイブランチの宣言（`.github/settings/branches.json` の `deploy`）の `env` に無いとき（宣言は `scripts/terraform/moved-check envs` が `lib/branchdecl` で読み、env の集合を data の `deploy_envs` へ渡す）、D の宣言は覆うものを求めない
 - 探す場所: D の中と、D のすべての呼び手。呼び手は、親の木で D を source に解く module の呼び出し（`tests`・`reference`・Terraform が読まないファイルの呼び出しを除く）で、`module.<呼び出しの名前>.` を前に足した address で探す。呼び手は4段まで辿る
 - 範囲の確かめ: 2つの木のそれぞれに `usecases`・`modules`・`env` の `.tf` が在り、`resource` は label が2つ、`module` は1つであること
 

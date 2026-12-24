@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/fakeexec"
+	"scripts/lib/fakeexec"
 )
 
 // TestEnvContext_起動後の取り消し は t.Setenv を使うので並行にしない。

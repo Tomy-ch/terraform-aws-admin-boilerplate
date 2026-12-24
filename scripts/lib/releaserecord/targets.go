@@ -10,8 +10,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/xerrors"
 )
 
 // ErrTargets は、木から対象を数えられないこと。
@@ -23,7 +23,7 @@ const VerifyWorkflow = ".github/workflows/scheduled-verify.yaml"
 
 // ReadTargets は、fsys（固定した commit の木のリポジトリ直下）から、宣言の対象の usecase ごとの対象を数える。
 // Terraform のディレクトリは、`.tf` を直下に持つディレクトリで、`.terraform` と `tests` の下を数えない
-// （scripts/tf-gates の対象の数え方と同じ）。usecase を呼ぶ root は releasecheckdecl.CallingRoots が数える。
+// （scripts/terraform/tf-gates の対象の数え方と同じ）。usecase を呼ぶ root は releasecheckdecl.CallingRoots が数える。
 // usecase のディレクトリが無い、Terraform のディレクトリが0件、は ErrTargets。宣言の検査の job は checkJobs が数える。
 func ReadTargets(fsys fs.FS, d releasecheckdecl.Decl) (Targets, error) {
 	roots, err := releasecheckdecl.CallingRoots(fsys)

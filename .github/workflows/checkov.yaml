@@ -2,7 +2,7 @@ name: Checkov
 
 # Checkov over the Terraform tree, one of the Security layer's gates (ADR-0501 decision 6).
 # Checkov returns no severity, so any finding fails; accepted exceptions are inline
-# #checkov:skip comments. How the tool is run: ADR-0503 決定7, scripts/iac-scan.
+# #checkov:skip comments. How the tool is run: ADR-0503 決定7, scripts/terraform/iac-scan.
 
 on:
   workflow_dispatch:
@@ -191,7 +191,7 @@ jobs:
           category: checkov
       # github-code-security:end
 
-      # The verdict is make's exit code, judged by scripts/iac-scan. The count only reports.
+      # The verdict is make's exit code, judged by scripts/terraform/iac-scan. The count only reports.
       - name: Fail if the gate failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash

@@ -51,8 +51,8 @@ func TestCovered(t *testing.T) {
 		{"ファイルは当たる glob で覆う", []string{"mise.toml"}, PathInput("mise.toml"), true},
 		{"ファイルはワイルドカードの glob でも覆う", []string{"mise.*"}, PathInput("mise.lock"), true},
 		{"ファイルは当たらない glob で覆わない", []string{"mise.lock"}, PathInput("mise.toml"), false},
-		{"ディレクトリは dir/** で覆う", []string{"scripts/egress/**"}, PathInput("scripts/egress/"), true},
-		{"ディレクトリは dir/* で覆わない", []string{"scripts/egress/*"}, PathInput("scripts/egress/"), false},
+		{"ディレクトリは dir/** で覆う", []string{"scripts/toolchain/egress/**"}, PathInput("scripts/toolchain/egress/"), true},
+		{"ディレクトリは dir/* で覆わない", []string{"scripts/toolchain/egress/*"}, PathInput("scripts/toolchain/egress/"), false},
 		{"どこでもの名前は **/*字面 で覆う", []string{"**/*.tf"}, Input{Name: "*.tf", Kind: InputAnywhere, Target: ".tf"}, true},
 		{"どこでもの名前は見本の名前で覆わない", []string{"**/x.tf"}, Input{Name: "*.tf", Kind: InputAnywhere, Target: ".tf"}, false},
 		{"空の名前は覆わない", []string{"**"}, Input{Name: "空", Kind: InputAnywhere}, false},
@@ -237,7 +237,7 @@ func TestGlobInput(t *testing.T) {
 func TestGoToolInputs(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, PathInputs("scripts/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("egress"))
+	assert.Equal(t, PathInputs("scripts/toolchain/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("toolchain/egress"))
 }
 
 func TestCheckInputs(t *testing.T) {

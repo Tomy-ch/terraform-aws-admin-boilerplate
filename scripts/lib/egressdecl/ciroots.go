@@ -12,9 +12,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/workflow"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/cientry"
+	"scripts/lib/workflow"
+	"scripts/lib/xerrors"
 )
 
 var (

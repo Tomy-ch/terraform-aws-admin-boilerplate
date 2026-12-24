@@ -33,7 +33,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 ### 案C: 管理アカウントの AWS services monitor を `finops` が持つ
 
-自動で作られた monitor を人が消してから `finops` が作るか、import で取り込む。消してから apply までの間は検知が止まり、bootstrap の手順と `make setup-bootstrap-check-account`（`scripts/bootstrap-check`）の書き換えが要る。import は repository-wide/ADR-0202 (internal-topology-as-implementation-detail) 決定7 の範囲の外である。
+自動で作られた monitor を人が消してから `finops` が作るか、import で取り込む。消してから apply までの間は検知が止まり、bootstrap の手順と `make setup-bootstrap-check-account`（`scripts/aws/bootstrap-check`）の書き換えが要る。import は repository-wide/ADR-0202 (internal-topology-as-implementation-detail) 決定7 の範囲の外である。
 
 ### 評価
 

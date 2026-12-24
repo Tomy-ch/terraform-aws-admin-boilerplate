@@ -284,7 +284,7 @@ an architecture violation and as a type-design suggestion, and shipping both dou
 | `*.md` | `make ai-md-lint`。`.claude/skills/**` なら `make ai-skill-lint` も |
 | `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
 | `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
-| `.makefiles/terraform/**` / `scripts/tf-gates/**` / `scripts/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
 
 **走らせる前に `make help` で対象が実在するか確かめる**（表の `ai-` を外した名前で照らす）。 この表は現時点の配線であり、`make` が
 持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ

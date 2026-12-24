@@ -8,9 +8,9 @@ description: >-
 
 This skill defines the work procedure for generating a Japanese release note that summarizes the changes between a specified `origin` git tag and the current `HEAD`, and writes it to `.github/release/<NEW_VERSION>.md`.
 
-**このファイルは説明書ではなく契約である。** `scripts/release` がタグを打つとき
+**このファイルは説明書ではなく契約である。** `scripts/release/release` がタグを打つとき
 `git tag -a <v> -F .github/release/<v>.md` で本文として読み、`gh release create --notes-file` で
-GitHub Release の本文にもする（`scripts/release/main.go` の `notePath` / `tagSteps`）。
+GitHub Release の本文にもする（`scripts/release/release/main.go` の `notePath` / `tagSteps`）。
 **無ければタグが打てない。**
 
 形と文体の見本は `.github/release/` の既存のノートである。1件も無ければ、この回のノートが以後の見本になる。
@@ -34,7 +34,7 @@ This skill **MUST call `AskUserQuestion` immediately after invocation** to confi
 4. Validate that the answer matches `^v[0-9]+\.[0-9]+\.[0-9]+$` and that `git rev-parse <FROM>^{commit}` succeeds. Use it as `<FROM_TAG>`.
 
 **タグが1つも無いとき（初回のリリース）**は、上の 3-4 の代わりに `origin/production` を比較元の
-候補として出す。タグは `production` の先頭に打つので（`scripts/release` の `tagSteps`）、まだ
+候補として出す。タグは `production` の先頭に打つので（`scripts/release/release` の `tagSteps`）、まだ
 一度もリリースしていない `production` の先頭が「前回のリリース」に当たる。選ばれた ref を
 `<FROM_TAG>` として以下を読み替え、概要に「初回のリリースで、比較元は `production` の
 `<短い SHA>`」と書く。`<NEW_VERSION>` は既存のタグからの加算ができないので、ブランチ由来の候補を
@@ -43,7 +43,7 @@ This skill **MUST call `AskUserQuestion` immediately after invocation** to confi
 ### 2. New version (NEW_VERSION)
 
 1. `<FROM_TAG>` から patch / minor / major の候補を出す（単純な加算でよい。版の計算だけを行う
-   CLI はこのリポジトリに無い —— `scripts/release` は計算と**タグ打ちまで**を一体で持っており、
+   CLI はこのリポジトリに無い —— `scripts/release/release` は計算と**タグ打ちまで**を一体で持っており、
    ここで呼ぶと取り消しの効かない手順へ入る）。
 2. 現在のブランチからも候補を拾う（`git rev-parse --abbrev-ref HEAD`）。
    `release/vX.Y.Z` に一致するなら、**その版がこのノートの宛先である蓋然性が高い** ——
@@ -208,7 +208,7 @@ Rules for the content:
 
 - **Do not paste raw commit subjects.** Summarize them in human-readable Japanese sentences.
 - **Group by theme**, not by chronology.
-- **Reference concrete file paths or component names** when they help readers locate the change（例: `scripts/versions/`、`.github/settings/checks.json`）。
+- **Reference concrete file paths or component names** when they help readers locate the change（例: `scripts/toolchain/versions/`、`.github/settings/checks.json`）。
 - **Be honest about scope.** If a section has no content (e.g., no bug fixes), write `- 該当なし` rather than fabricating items.
 - **既存のノートがあれば、その文体に合わせる。** 無いなら、この回が見本になる。
 - **本文は 100 行程度に収める。「対応した issue」の節はこの行数に数えない。** 読者がリリースの

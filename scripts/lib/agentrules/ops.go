@@ -6,7 +6,7 @@
 package agentrules
 
 import (
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrTable は、宣言の表が生成できない形であること。

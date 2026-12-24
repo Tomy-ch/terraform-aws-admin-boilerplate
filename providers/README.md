@@ -24,7 +24,7 @@ lock を書く platform は `mise.toml` の `lockfile_platforms` から導く。
 - root の lock が正本と同じ内容であること（`make tf-lock-check`。`make tf-init` が先に走らせる）
 - 走査の root（`usecases`・`modules`・`env`）の下で git が追跡する lock が root のものに限られ、どの root の lock も追跡されていること（同上）
 - 正本の lock が `providers.toml` と同じ provider の集合と版を持ち、platform ごとの `h1:` と `zh:` を持つこと（同上）
-- root でない module の init が正本の版を使うこと（`scripts/tf-gates` の Go のテスト）
+- root でない module の init が正本の版を使うこと（`scripts/terraform/tf-gates` の Go のテスト）
 - 正本が固定する版が公開から待機期間（レジストリの窓）を経ていること（`make tool-cooldown-gate`。required の `tool-cooldown`）
 
 ## 保証しないこと

@@ -5,16 +5,16 @@ import (
 	"encoding/json"
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // CodexHooksFile は、Codex の hook の設定の生成物の path。ファイルの全体を生成器が持つ。
 const CodexHooksFile = ".codex/hooks.json"
 
 // launcher は、hook の起動部の、木の直下からの相対の path。
-const launcher = "scripts/agent-hook/launch.sh"
+const launcher = "scripts/agent/agent-hook/launch.sh"
 
-// hook の表の行が名指すエージェント。scripts/agent-hook の下位コマンドへ -agent で渡す。
+// hook の表の行が名指すエージェント。scripts/agent/agent-hook の下位コマンドへ -agent で渡す。
 const (
 	AgentClaude = "claude"
 	AgentCodex  = "codex"
@@ -28,7 +28,7 @@ const (
 	EventSessionEnd   = "SessionEnd"
 )
 
-// hook の表の下位コマンドの名前（scripts/agent-hook の handlers）と、行の timeout（秒）。
+// hook の表の下位コマンドの名前（scripts/agent/agent-hook の handlers）と、行の timeout（秒）。
 const (
 	subCommandGuard = "command-guard"
 	subClosedLoop   = "closed-loop"
@@ -53,7 +53,7 @@ type HookRow struct {
 	Event string
 	// Matcher は空でよい（その event のすべてに当たる）。
 	Matcher string
-	// Sub は、scripts/agent-hook の下位コマンド。
+	// Sub は、scripts/agent/agent-hook の下位コマンド。
 	Sub string
 	// Timeout は秒。
 	Timeout int
@@ -65,7 +65,7 @@ type HookRow struct {
 // OnFailureBlock は、hook の失敗で元の操作を止める、Claude Code の hook の onFailure の値。
 const OnFailureBlock = "block"
 
-// RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent-hook/launch.sh の entries）が通す、build
+// RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent/agent-hook/launch.sh の entries）が通す、build
 // の入口の make target。起動部は、これらと、それに ai- を付けた形を字面で持つ。生成器は、ai- を付けない形の target が make
 // に在ることを確かめる —— 改名で、止まった窓から戻る経路が黙って消えないため（ai- の形は接頭辞の宣言に従い、確かめない）。
 var RecoveryTargets = []string{"agent-hook-build", "agent-rules-apply"}
