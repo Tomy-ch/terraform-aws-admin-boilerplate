@@ -30,7 +30,7 @@
 
 すべての入力は既定値を持たない（`writers` の `config_source_accounts` と `guardduty`、`audit_reader_account_id` を除く）。
 
-固定の名前。次の5つは公開契約であり、ほかの root が名前から組んで指すので、変えるとその参照が切れる。どちらも入力と provider のアカウント・region だけから決まり、作成の plan で読める（`tests/contract.tftest.hcl`・`tests/naming.tftest.hcl`）。
+固定の名前。次の5つは公開契約であり、ほかの root が名前から組んで指すので、変えるとその参照が切れる。いずれも入力と provider のアカウント・region だけから決まり、作成の plan で読める（`tests/contract.tftest.hcl`・`tests/naming.tftest.hcl`）。
 
 | 名前 | 値 | 使う側 |
 | --- | --- | --- |
