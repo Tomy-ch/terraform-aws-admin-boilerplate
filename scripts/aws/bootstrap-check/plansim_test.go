@@ -2361,17 +2361,21 @@ func Test_planDocResolver_managedDocuments(t *testing.T) {
 	t.Run("同じ ARN が2つあれば理由を返す", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, reason := d.managedDocuments("att", []string{arn("a"), arn("a")}, testAccount)
+		docs, managed, reason := d.managedDocuments("att", []string{arn("b"), arn("a"), arn("a")}, testAccount)
 
 		assert.Equal(t, "att の policy_arns に同じ policy が2つある", reason)
+		assert.Nil(t, docs, "それまでに読んだ文書を返さない")
+		assert.Nil(t, managed, "それまでに読んだ名前を返さない")
 	})
 
 	t.Run("文書を決められなければ理由を返す", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, reason := d.managedDocuments("att", []string{arn("broken")}, testAccount)
+		docs, managed, reason := d.managedDocuments("att", []string{arn("a"), arn("broken")}, testAccount)
 
 		assert.Equal(t, "aws_iam_policy.broken の文書を JSON の object として読めない", reason)
+		assert.Nil(t, docs, "それまでに読んだ文書を返さない")
+		assert.Nil(t, managed, "それまでに読んだ名前を返さない")
 	})
 }
 

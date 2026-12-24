@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
 )
 
 const (
@@ -534,29 +535,58 @@ func Test_parseTreeFiles(t *testing.T) {
 		require.Len(t, parsed, 2)
 		assert.Equal(t, "b.tf", parsed[0].name)
 		assert.Equal(t, "a.tf", parsed[1].name)
-		assert.Len(t, locals, 2)
+		assert.Equal(t, map[string]string{"x": cty.NumberIntVal(1).GoString(), "y": cty.NumberIntVal(2).GoString()}, localValues(t, locals))
 	})
 
 	for name, tc := range map[string]struct {
 		files  map[string]string
 		reason string
 	}{
-		"ファイルを読めない":        {map[string]string{}, "a.tf を読めない: "},
-		"HCL として読めない":      {map[string]string{"a.tf": "module {"}, "a.tf を HCL として読めない: "},
-		"同じ local が2か所に在る": {map[string]string{"a.tf": "locals {\n  x = 1\n}\nlocals {\n  x = 2\n}\n"}, "a.tf: local x が2か所で定義されている"},
+		"ファイルを読めない":              {map[string]string{}, "b.tf を読めない: "},
+		"HCL として読めない":            {map[string]string{"b.tf": "module {"}, "b.tf を HCL として読めない: "},
+		"同じ local が1つのファイルに2つ在る": {map[string]string{"b.tf": "locals {\n  x = 1\n}\nlocals {\n  x = 2\n}\n"}, "b.tf: local x が2か所で定義されている"},
+		"前のファイルと同じ local が在る":    {map[string]string{"b.tf": "locals {\n  z = 1\n}\n"}, "b.tf: local z が2か所で定義されている"},
 	} {
-		t.Run(name+"なら理由を返す", func(t *testing.T) {
+		t.Run(name+"なら、部分の結果を返さずに理由を返し、後のファイルを読まない", func(t *testing.T) {
 			t.Parallel()
 
-			_, read := fakeTree(tc.files)
+			files := map[string]string{"a.tf": "locals {\n  z = 0\n}\n", "c.tf": "locals {\n  w = 3\n}\n"}
+			for k, v := range tc.files {
+				files[k] = v
+			}
 
-			parsed, locals, reason := parseTreeFiles([]string{"a.tf"}, read)
+			_, read := fakeTree(files)
+
+			var reads []string
+
+			parsed, locals, reason := parseTreeFiles([]string{"a.tf", "b.tf", "c.tf"}, func(name string) ([]byte, error) {
+				reads = append(reads, name)
+
+				return read(name)
+			})
 
 			assert.Nil(t, parsed)
 			assert.Nil(t, locals)
 			assert.True(t, strings.HasPrefix(reason, tc.reason), reason)
+			assert.Equal(t, []string{"a.tf", "b.tf"}, reads)
 		})
 	}
+}
+
+// localValues は、locals の各 local の式を、変数の無い文脈で評価した値の GoString。
+func localValues(t *testing.T, locals map[string]hclsyntax.Expression) map[string]string {
+	t.Helper()
+
+	out := map[string]string{}
+
+	for name, expr := range locals {
+		v, diags := expr.Value(nil)
+		require.False(t, diags.HasErrors(), diags.Error())
+
+		out[name] = v.GoString()
+	}
+
+	return out
 }
 
 func Test_addLocals(t *testing.T) {

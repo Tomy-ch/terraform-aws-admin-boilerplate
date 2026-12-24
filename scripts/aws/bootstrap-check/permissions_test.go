@@ -1416,11 +1416,14 @@ func Test_liveRoleDocuments(t *testing.T) {
 	t.Run("inline policy と managed policy の既定の版の文書を、この順に返す", func(t *testing.T) {
 		t.Parallel()
 
-		docs, reason, err := liveRoleDocuments(newQuery(verifyFake(t, good, nil).fn, testRegion), "r")
+		f := verifyFake(t, good, nil)
+
+		docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
 
 		require.NoError(t, err)
 		assert.Empty(t, reason)
 		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`}, docs)
+		assert.Equal(t, []string{listInline, getInline, listManaged, getPolicy, getVersion}, f.calls, "inline policy を managed policy より先に読む")
 	})
 
 	t.Run("policy が1つも無ければ、nil ではない空の一覧", func(t *testing.T) {
@@ -1460,14 +1463,18 @@ func Test_liveRoleDocuments(t *testing.T) {
 		"Document が無い":                    {getVersion, okResult(`{"PolicyVersion":{"VersionId":"v2"}}`), "get-policy-version の応答を読めない"},
 		"Document が object でない":           {getVersion, okResult(`{"PolicyVersion":{"Document":"%7B%7D"}}`), "get-policy-version の応答を読めない"},
 	} {
-		t.Run(name+"なら、文書を返さずに理由を返す", func(t *testing.T) {
+		t.Run(name+"なら、文書を返さずに理由を返し、その後の呼び出しをしない", func(t *testing.T) {
 			t.Parallel()
 
-			docs, reason, err := liveRoleDocuments(newQuery(verifyFake(t, good, map[string]awsResult{tc.key: tc.r}).fn, testRegion), "r")
+			f := verifyFake(t, good, map[string]awsResult{tc.key: tc.r})
+
+			docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
 
 			require.NoError(t, err)
 			assert.Nil(t, docs)
 			assert.Equal(t, tc.reason, reason)
+			require.NotEmpty(t, f.calls)
+			assert.Equal(t, tc.key, f.calls[len(f.calls)-1], "失敗した呼び出しで履歴が終わる")
 		})
 	}
 
@@ -3660,13 +3667,27 @@ func Test_roleContextDocs(t *testing.T) {
 	t.Run("どの role の文書も読めれば、確認を置かずに role ごとの文書を返す", func(t *testing.T) {
 		t.Parallel()
 
-		f := &fakeAWS{t: t, handler: liveHandler(n, empty, empty)}
+		inline := map[string][]string{}
+		want := map[string][]string{n.unlock: {}}
+
+		for _, role := range n.ciRoles() {
+			if role == n.unlock {
+				continue
+			}
+
+			doc := `{"Statement":[{"Sid":"` + role + `"}]}`
+			inline[role] = []string{doc}
+			want[role] = []string{doc}
+		}
+
+		f := &fakeAWS{t: t, handler: liveHandler(n, inline, empty)}
 
 		steps, docs, err := roleContextDocs(newQuery(f.fn, testRegion), n)
 
 		require.NoError(t, err)
 		assert.Empty(t, steps)
-		assert.Len(t, docs, len(n.ciRoles()))
+		assert.Equal(t, want, docs)
+		assert.NotNil(t, docs[n.unlock], "policy の無い role の文書は nil ではない空の一覧")
 	})
 
 	t.Run("文書を読めない role は一覧に入れず、読めないことを NG とする確認を置く", func(t *testing.T) {
