@@ -881,7 +881,7 @@ func Test_checkGitHubLauncher(t *testing.T) {
 		},
 		"新しくする前に起動できるかを確かめる": {
 			from: `touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; `,
-			to:   `[ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; touch -c "$$t" 2>/dev/null || true; `, want: notShape,
+			to:   `[ -x "$$t/$(1)" ]; then touch -c "$$t" 2>/dev/null || true; rm -rf "$$d" || true; `, want: notShape,
 		},
 		"build の前に token を export する": {
 			from: `set -eu;`, to: `set -eu; export GITHUB_TOKEN="$$(gh auth token)";`, want: notShape,
