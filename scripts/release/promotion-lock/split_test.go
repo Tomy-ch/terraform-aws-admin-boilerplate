@@ -32,7 +32,7 @@ func Test_ownerApproval(t *testing.T) {
 		assert.True(t, ok)
 	})
 
-	t.Run("名指しが違うか、成功でないか、所有者でなければ偽", func(t *testing.T) {
+	t.Run("名指しが違うか、完了した成功でないか、所有者でなければ偽", func(t *testing.T) {
 		t.Parallel()
 		for _, r := range []workflowRun{
 			runOf(recoveryTitleOf(baseSHA, applyRun, 3, testPR, headSHA), "workflow_dispatch", "completed", "success", testOwner),

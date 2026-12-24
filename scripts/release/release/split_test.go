@@ -82,4 +82,29 @@ func Test_recorder_nextJobsPage(t *testing.T) {
 		_, err := fx.c.nextJobsPage(path, "https://evil.test/jobs?page=2", "")
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
+
+	t.Run("idBase を持たずに repository の ID の形の次の頁を受けたら、リポジトリを照合した ID の形を返す", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set("", `{"id":42,"full_name":"o/r"}`)
+		got, err := fx.c.nextJobsPage(path, "https://api.test/repositories/42"+path+"&page=2", "")
+		require.NoError(t, err)
+		assert.Equal(t, "https://api.test/repositories/42", got)
+	})
+
+	t.Run("照合した ID と違う repository の ID の形の次の頁は ErrAPI を返す", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set("", `{"id":42,"full_name":"o/r"}`)
+		_, err := fx.c.nextJobsPage(path, "https://api.test/repositories/7"+path+"&page=2", "")
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
+
+	t.Run("リポジトリの照合に失敗すれば ErrAPI を返す", func(t *testing.T) {
+		t.Parallel()
+		fx := newFixture(t)
+		fx.api.set("", `{"id":42,"full_name":"other/r"}`)
+		_, err := fx.c.nextJobsPage(path, "https://api.test/repositories/42"+path+"&page=2", "")
+		require.ErrorIs(t, err, ghactions.ErrAPI)
+	})
 }
