@@ -245,7 +245,8 @@ func Test_guard_rtkCall(t *testing.T) {
 		t.Parallel()
 		_, g := sGuard(t)
 		assert.Equal(t, "git.push.force", g.rtkCall(ws("git push --force"), nil, g.cwd, 0).ID, "rtk の行と剥がした中身の強い方")
-		assert.Equal(t, agentrules.Ask, g.rtkCall(ws("bypass ls"), nil, g.cwd, 0).Verdict, "後ろを起動する下位コマンドは rtk の行で判定する")
+		assert.Equal(t, agentrules.None, g.rtkCall(ws("bypass ls"), nil, g.cwd, 0).Verdict, "後ろを起動する下位コマンドは中身で判定する")
+		assert.Equal(t, agentrules.Deny, g.rtkCall(ws("bypass git rebase main"), nil, g.cwd, 0).Verdict, "包んだ中身の deny は残る")
 		assert.Equal(t, agentrules.None, g.rtkCall(ws("git status"), nil, g.cwd, 0).Verdict, "allow の形は guard では当てない")
 	})
 }

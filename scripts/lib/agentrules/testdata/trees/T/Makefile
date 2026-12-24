@@ -1,4 +1,4 @@
-# テスト用の木 T。S と同じ名前の target を、違う分類で持つ（lint は [CI]、owner-op は素通し）。setup-new-entry は
+# テスト用の木 T。S と同じ名前の target を、違う分類で持つ（lint は ask の target を prerequisite に持ち、owner-op は素通し）。setup-new-entry は
 # 分類の無い setup- の入口。member-accounts-check と ci-trail は、recipe が分類の名指しと合わない読み取り。
 # setup-example-% は setup- に重なるパターン規則。
 
@@ -9,7 +9,7 @@ $(AI_QUIET_PREFIX)%: .ai-quiet-always
 	@echo quiet $*
 
 .PHONY: lint ## [CI] CI だけが走らせる
-lint:
+lint: setup-branch-protection-apply
 	@echo lint
 
 .PHONY: owner-op ## 検査

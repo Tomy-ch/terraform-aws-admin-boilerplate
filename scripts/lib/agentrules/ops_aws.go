@@ -236,7 +236,7 @@ var awsWriteBare = []string{"configure"}
 // 途中の `*` の前後の空白は両方要り、`*` は空に当たらない。接頭辞で当てる操作は末尾を `*` の1形、名前と等しいときだけ
 // 当てる操作（word）は、引数の無い形と「空白 + `*`」の形の2つにする（`generate-data-key` が `-without-plaintext` を
 // 巻き込まないため）。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。書き込み（awsWriteVerbs・
-// awsWriteOps）は aws.any の `aws *` の ask が覆うので、静的な規則に出さない。
+// awsWriteOps）の ask は guard だけが判定し、静的な規則に出さない。
 func awsSecretStatic() []string {
 	out := make([]string, 0, 4*len(awsSecretOps))
 	for _, o := range awsSecretOps {

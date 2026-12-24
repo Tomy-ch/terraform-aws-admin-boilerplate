@@ -73,8 +73,8 @@ type Op struct {
 	CodexMatch [][]string
 	// Claude は Deny・Ask・Allow か None（空も None）。
 	Claude Verdict
-	// Unknown は、Pattern か Match に要る語が字面で決まらないときの Claude の判定（Ask か Deny）。Claude が Deny か
-	// Ask の行は必ず持つ。
+	// Unknown は、Pattern か Match に要る語が字面で決まらないときの Claude の判定。Deny か空（規則なし）で、Ask は
+	// 置けない —— 判定できない起動で確認を出すと、答える人の居ない窓が止まる（所有者の決定、2026-12-24）。
 	Unknown Verdict
 	// StaticFromPattern は、Pattern の字句の組み合わせごとに、Claude の静的な規則の対（`Bash(X)` と `Bash(X *)`）を出すか。
 	StaticFromPattern bool
@@ -207,7 +207,7 @@ var ops = []Op{
 	{
 		ID: "gh.workflow", Pattern: [][]string{{"gh"}, {"workflow"}, {"run", "enable", "disable"}},
 		Codex: Forbidden, CodexFile: ghRules,
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "workflow_dispatch の起動と workflow の有効・無効は人が行う",
 		Basis:  basisGitRules,
 	},
@@ -291,8 +291,8 @@ var ops = []Op{
 	// ここから下は Claude だけの行。Codex の判定は上の行が持つ。
 	//
 	// Claude の deny は、所有者がどんな状況でも許さない操作だけに置く（履歴の書き換え、保護 ref への push、実環境への
-	// apply、秘密を出力に載せる操作）。迷う操作は ask にする。ask は所有者が答えるまでセッションを止めるので、無人で
-	// 進むのは規則の無い操作だけである。
+	// apply、秘密を出力に載せる操作）。ask は、実環境とリポジトリの設定を変える、取り消しにくい書き込みだけに置く ——
+	// ask は所有者が答えるまでセッションを止める（所有者の決定、2026-12-24）。
 	{
 		ID: "git.push.force", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce},
 		Claude: Deny, Unknown: Deny,
@@ -301,12 +301,12 @@ var ops = []Op{
 	},
 	{
 		ID: "git.push.protected", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushProtected},
-		Claude: Deny, Unknown: Ask,
+		Claude: Deny,
 		Reason: "保護ブランチへ push・削除をしない", Basis: ".github/settings/branches.json、AGENTS.md トリップワイヤ 7",
 	},
 	{
 		ID: "git.push.tag", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushTag},
-		Claude: Ask, Unknown: Ask, Static: pairs("git push --tags"),
+		Claude: Ask, Static: pairs("git push --tags"),
 		Reason: "tag を push しない。リリースのタグは所有者が打つ", Basis: basisGitRules,
 	},
 	{
@@ -320,18 +320,13 @@ var ops = []Op{
 		Reason: "rebase をしない。取り込みは merge で行う", Basis: basisGitRules,
 	},
 	{
-		ID: "git.amend", Pattern: [][]string{{"git"}, {"commit"}}, Match: gitAmend{},
-		Claude: Ask, Unknown: Ask, Static: pairs("git commit --amend"),
-		Reason: "amend をしない。修正は新しい commit として積む", Basis: basisGitRules,
-	},
-	{
 		ID: "git.history", Pattern: [][]string{{"git"}, {"filter-branch", "filter-repo"}},
 		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
 		Reason: "履歴を書き換えない", Basis: basisGitRules,
 	},
 	{
 		ID: "git.switch.protected", Pattern: [][]string{{"git"}, {"switch", "checkout", "worktree"}}, Match: gitSwitchProtected{},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Static: []string{"git switch {deploy}", "git switch {deploy} *", "git switch {line}*", "git checkout {deploy}"},
 		Reason: "保護ブランチへ切り替えない", Basis: "AGENTS.md Git 規約（保護ブランチの checkout）",
 	},
@@ -342,100 +337,78 @@ var ops = []Op{
 	},
 	{
 		ID: "tf.change", Pattern: [][]string{{"terraform"}, {"import", "refresh", "taint", "untaint", "force-unlock"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "state を変える。回復で所有者が許して走らせる", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.state.change", Pattern: [][]string{{"terraform"}, {"state"}, {"mv", "rm", "push", "replace-provider"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "state を書き換える", Basis: basisNoApplyRule,
 	},
 	{
-		ID: "tf.workspace.change", Pattern: [][]string{{"terraform"}, {"workspace"}, {"new", "delete", "select"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "backend の workspace を作る・消す・手元の選択を書く", Basis: basisNoApplyRule,
+		ID: "tf.workspace.delete", Pattern: [][]string{{"terraform"}, {"workspace"}, {"delete"}},
+		Claude: Ask, StaticFromPattern: true,
+		Reason: "backend の workspace と、その state を消す", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.init.migrate", Pattern: [][]string{{"terraform"}, {"init"}}, Match: anyFlag{names: []string{"-migrate-state", "-force-copy", "-reconfigure"}},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Reason: "backend の state を移す・backend の設定を置き換える", Basis: basisNoApplyRule,
 	},
 	{
-		ID: "tf.console", Pattern: [][]string{{"terraform"}, {"console"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "実 backend の state を読む。state の lock などの副作用を確かめていない", Basis: "所有者が規則なしに名指した terraform の読み取りに含まれない",
-	},
-	{
-		ID: "tf.lock", Pattern: [][]string{{"terraform"}, {"providers"}, {"lock"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "provider の lock は make tf-providers-lock で作る", Basis: ".makefiles/terraform/gates.mk の tf-providers-lock",
-	},
-	{
 		ID: "aws.secret", Pattern: [][]string{{"aws"}}, Match: awsSecret{},
-		Claude: Deny, Unknown: Ask, Static: awsSecretStatic(),
+		Claude: Deny, Static: awsSecretStatic(),
 		Reason: "秘密・資格情報・復号の結果を返す操作を走らせない（許した時点で値が出力に載る）",
 		Basis:  "Service Authorization Reference の access level と、CLI の command reference",
 	},
 	{
 		ID: "aws.debug", Pattern: [][]string{{"aws"}}, Match: awsDebug{},
-		Claude: Deny, Unknown: Ask, Static: pairs("aws --debug", "aws * --debug"),
+		Claude: Deny, Static: pairs("aws --debug", "aws * --debug"),
 		Reason: "--debug を使わない（資格情報を出力する）",
 		Basis:  "実測（偽の endpoint で session token を出力した）",
 	},
 	{
 		ID: "aws.write", Pattern: [][]string{{"aws"}}, Match: awsWrite{},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Reason: "AWS の書き込み・権限とタグの変更・認証は確かめてから走らせる",
 		Basis:  "Service Authorization Reference の access level と、CLI の command reference",
 	},
 	{
 		ID: "aws.inject", Pattern: [][]string{{"aws"}}, Match: awsInject{},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Reason: "入力をファイルや JSON から差し込む形は、字面から操作の中身が決まらない",
 		Basis:  "--cli-input-json・file:// の値は guard が読まない",
 	},
 	{
 		ID: "aws.s3-upload", Pattern: [][]string{{"aws"}, {"s3"}, {"cp", "sync"}}, Match: s3Upload{},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Reason: "S3 へ書く", Basis: "Service Authorization Reference の s3:PutObject（Write）",
 	},
 	{
-		ID: "aws.any", Pattern: [][]string{{"aws"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "AWS の API は確かめてから走らせる。確かめは mock・plan・CI で行う（ADR-0501 決定30）",
-		Basis:  "所有者の決定（aws は既定で確かめてから走らせる）。上の aws の行は、同じ ask のときに理由を名指すために先に置く",
-	},
-	{
 		ID: "gh.secret.write", Pattern: [][]string{{"gh"}, {"secret"}, {"set", "delete", "remove"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "secret を書かない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.variable.write", Pattern: [][]string{{"gh"}, {"variable"}, {"set", "delete"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "variable を書かない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.repo.edit", Pattern: [][]string{{"gh"}, {"repo"}, {"edit"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "リポジトリの設定を変えない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.release.write", Pattern: [][]string{{"gh"}, {"release"}, {"create", "delete", "edit", "upload"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Claude: Ask, StaticFromPattern: true,
 		Reason: "リリースを書かない。公開は所有者が make tag-version の後に行う", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.api.write", Pattern: [][]string{{"gh"}, {"api"}}, Match: ghAPIWrite{},
-		Claude: Ask, Unknown: Ask,
-		Reason: "gh api で ruleset・environment・secret・variable・workflow・保護・リリース・保護 ref を書かない",
+		Claude: Ask,
+		Reason: "gh api で ruleset・environment・secret・variable・workflow・保護・リリース・保護 ref・webhook・collaborator・deploy key を書かない",
 		Basis:  "所有者が行う操作（CLI の下位コマンドと対にした REST の path）",
-	},
-	{
-		ID: "gh.graphql.mutation", Pattern: [][]string{{"gh"}, {"api"}}, Match: ghGraphQLMutation{},
-		Claude: Ask, Unknown: Ask,
-		Reason: "GraphQL の mutation を送らない。書き込みは CLI の下位コマンドか REST で行う",
-		Basis:  "複数の操作を持つ文書では、選ばれる操作が字面から決まらない",
 	},
 	{
 		ID: "rtk.allow", Pattern: [][]string{{"rtk"}, {"git"}, {"diff", "status", "log"}},
@@ -449,35 +422,20 @@ var ops = []Op{
 	},
 	{
 		ID: "rtk.find-exec", Pattern: [][]string{{"rtk"}, {"find"}}, Match: anyFlag{names: []string{"-exec", "-execdir", "-ok", "-okdir", "-delete"}},
-		Claude: Ask, Unknown: Ask,
+		Claude: Ask,
 		Static: pairs(
 			"rtk find -exec", "rtk find * -exec", "rtk find -execdir", "rtk find * -execdir",
 			"rtk find -ok", "rtk find * -ok", "rtk find -okdir", "rtk find * -okdir",
 			"rtk find -delete", "rtk find * -delete",
 		),
-		Reason: "rtk find からコマンドを起動せず、消さない", Basis: basisRTKPromise,
-	},
-	{
-		ID: "rtk.passthrough", Pattern: [][]string{{"rtk"}, {"bypass", "proxy", "err", "test", "pipe", "npx", "rg", "gh", "aws", "curl"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "rtk から実体のコマンドへ引数を渡さない", Basis: "rtk 1.3.0 の下位コマンド（P4）",
-	},
-	{
-		ID: "rtk.blocked", Pattern: [][]string{{"rtk"}, {"run", "read", "log", "grep", "init", "summary", "smart"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "rtk のこの下位コマンドは使わない", Basis: basisRTKPromise,
-	},
-	{
-		ID: "rtk.other", Pattern: [][]string{{"rtk"}}, Match: rtkOutside{},
-		Claude: Ask, Unknown: Ask,
-		Reason: "rtk の読み取りの5つの形の外は確かめてから走らせる", Basis: basisRTKPromise,
+		Reason: "rtk find からコマンドを起動せず、消さない。ask を外すと rtk find の allow に当たり、確認なしで走る", Basis: basisRTKPromise,
 	},
 }
 
 // Validate は、表が生成できる形かを確かめます。誤りは ErrTable。
 //
 // ID は空でなく一意、Pattern は空でない。判定は知っている値だけで、Codex か Claude のどちらかを持つ。Claude が Deny か
-// Ask の行は Unknown（Ask か Deny）を持ち、判定の無い行は Match・Unknown・静的な規則を持たない。Allow の行は Match を
+// Ask の行の Unknown は Deny か空で、判定の無い行は Match・Unknown・静的な規則を持たない。Allow の行は Match を
 // 持たない（guard は allow を返さない）。静的な規則は Bash の規則として読める形である。
 func Validate(table []Op) error {
 	if len(table) == 0 {
@@ -544,8 +502,8 @@ func validateOpVerdicts(op Op) error {
 			return xerrors.Wrapf(ErrTable, "%s: allow の行は条件と Unknown を持たない", at)
 		}
 	case Ask, Deny:
-		if op.Unknown != Ask && op.Unknown != Deny {
-			return xerrors.Wrapf(ErrTable, "%s: Unknown が Ask か Deny でない", at)
+		if op.Unknown != "" && op.Unknown != Deny {
+			return xerrors.Wrapf(ErrTable, "%s: Unknown が Deny か空でない", at)
 		}
 	default:
 		return xerrors.Wrapf(ErrTable, "%s: 知らない Claude の判定 %q", at, op.Claude)

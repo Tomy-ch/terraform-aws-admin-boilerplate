@@ -52,14 +52,14 @@ func Judge(tool string, args []Arg, ctx MatchContext) Decision {
 // judgeOp は、1つの行の判定（当たらなければ None）と、それが行の Unknown かを返します。
 func judgeOp(op Op, args, rest []Arg, globalsOK bool, ctx MatchContext) (Verdict, bool) {
 	if len(op.Pattern) > 1 && !globalsOK {
-		return op.Unknown, true
+		return normalize(op.Unknown), true
 	}
 	for i, alts := range op.Pattern[1:] {
 		if i >= len(rest) {
 			return None, false
 		}
 		if !rest[i].Literal {
-			return op.Unknown, true
+			return normalize(op.Unknown), true
 		}
 		if !contains(alts, rest[i].Text) {
 			return None, false
@@ -73,7 +73,7 @@ func judgeOp(op Op, args, rest []Arg, globalsOK bool, ctx MatchContext) (Verdict
 	case hit:
 		return op.Claude, false
 	case !known:
-		return op.Unknown, true
+		return normalize(op.Unknown), true
 	default:
 		return None, false
 	}

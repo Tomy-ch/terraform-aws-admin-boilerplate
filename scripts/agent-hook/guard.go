@@ -17,7 +17,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// maxDepth は、包みと `-c` の入れ子を剥がす深さの上限。超えれば ask。
+// maxDepth は、包みと `-c` の入れ子を剥がす深さの上限。超えれば判定しない（規則なし）。
 const maxDepth = 8
 
 // word は、guard が読む1つの語。prefix は語の先頭の字面で決まる部分（代入の名前を読むため）。
@@ -42,42 +42,11 @@ type guard struct {
 	expired func() bool
 }
 
-// basisUndecidable は、字面で決まらず判定できない起動を ask にする根拠。
-const basisUndecidable = "計画 9.2"
-
 // 決まった判定の行。表の外の判定（make・読めないコマンド）の ID と理由。
 var (
 	decUnparsable = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "guard.unparsable",
 		Reason: "shell として読めず、監視する道具の名前を含むコマンドは走らせない", Basis: "計画 D10",
-	}
-	decTooDeep = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.too-deep",
-		Reason: "包みの入れ子が深く、中身を判定できない", Basis: basisUndecidable,
-	}
-	decOpaque = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.opaque",
-		Reason: "包んだコマンドの中身が字面で決まらず、判定できない", Basis: basisUndecidable,
-	}
-	decTree = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.tree",
-		Reason: "コマンドが走る木の宣言を読めず、判定できない", Basis: basisUndecidable,
-	}
-	decInternal = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.internal",
-		Reason: "判定の途中で内部の誤りが起き、この起動を判定できない", Basis: "計画 9.3",
-	}
-	decDeadline = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.deadline",
-		Reason: "hook の期限までに判定を終えられない", Basis: "計画 9.3",
-	}
-	decCwd = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "guard.cwd",
-		Reason: "走るディレクトリが字面で決まらず、木の宣言に依る判定ができない", Basis: basisUndecidable,
-	}
-	decMakeUnknown = agentrules.Decision{
-		Verdict: agentrules.Ask, ID: "make.unknown",
-		Reason: "make のゴール・ディレクトリ・ファイルが字面で決まらず、判定できない", Basis: "計画 7.1",
 	}
 	decMakeDeny = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "make.deny",
@@ -391,7 +360,7 @@ func (g guard) calls(calls []shcall.Call, dirs map[int]string, depth int) agentr
 			assigns[k] = word{text: v, prefix: c.AssignPrefix[k], literal: v != shcall.DynamicValue}
 		}
 		if g.expired != nil && g.expired() {
-			return agentrules.StrongerDecision(best, decDeadline)
+			return best
 		}
 		best = agentrules.StrongerDecision(best, protect(func() agentrules.Decision { return g.call(ws, assigns, cwd, depth) }))
 	}
@@ -433,11 +402,11 @@ func resolvePWD(w word, n *syntax.Word, cwd string) word {
 	return w
 }
 
-// protect は、f の判定を返します。f が panic すれば ask（decInternal）にし、ほかの起動の判定を失わない。
+// protect は、f の判定を返します。f が panic すればその起動を判定せず（規則なし）、ほかの起動の判定を失わない。
 func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
 	defer func() {
 		if r := recover(); r != nil {
-			dec = decInternal
+			dec = none
 		}
 	}()
 
@@ -448,7 +417,7 @@ func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
 // 判定し、make は宣言から、ほかの道具は表から判定する。argv の先頭が字面で決まらなければ道具が分からないので当てない。
 func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
 	if depth > maxDepth {
-		return decTooDeep
+		return none
 	}
 	if len(ws) == 0 || !ws[0].literal {
 		return none
@@ -602,7 +571,7 @@ func joinDir(cwd, dir string) string {
 // envNameRe は、代入の名前。
 var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// env は、env の option と代入を読み、後ろのコマンドを判定します。`-S` と `--split-string` は中身を判定できないので ask。
+// env は、env の option と代入を読み、後ろのコマンドを判定します。`-S` と `--split-string` は中身を判定できないので判定しない。
 func (g guard) env(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
 	vars := map[string]word{}
 	for k, v := range assigns {
@@ -613,11 +582,11 @@ func (g guard) env(args []word, assigns map[string]word, cwd string, depth int) 
 		name, w, isAssign := envAssignWord(a)
 		switch {
 		case envOpaque(a, isAssign):
-			return decOpaque
+			return none
 		case a.literal && envValued[a.text]:
 			next, ok := envValuedOption(args, i, cwd)
 			if !ok {
-				return decOpaque
+				return none
 			}
 			cwd = next
 			i++
@@ -711,7 +680,7 @@ func skipWrapper(tool string, args []word) ([]word, bool) {
 }
 
 // shellC は、`sh -c '<コマンド>'` の中を読んで判定します。`-c` が無ければスクリプトの起動で、中は読まない。中身が字面で
-// 決まらなければ ask。
+// 決まらなければ判定しない。
 func (g guard) shellC(args []word, cwd string, depth int) agentrules.Decision {
 	for i, a := range args {
 		if !a.literal || !strings.HasPrefix(a.text, "-") || strings.HasPrefix(a.text, "--") {
@@ -724,7 +693,7 @@ func (g guard) shellC(args []word, cwd string, depth int) agentrules.Decision {
 			return none
 		}
 		if !args[i+1].literal {
-			return decOpaque
+			return none
 		}
 		return g.script(args[i+1].text, cwd, depth+1)
 	}
@@ -839,22 +808,22 @@ func normalizeGoal(goal string) string {
 }
 
 // makeCall は、make の起動を、走る木の宣言から判定します。ゴールのうち強い方を取る。走る木の宣言を読めない・ゴールや
-// ディレクトリが字面で決まらない・別の Makefile を指すときは ask。ゴールが無ければ既定のゴールで、当てない。判定の表に
+// ディレクトリが字面で決まらない・別の Makefile を指すときは判定しない。ゴールが無ければ既定のゴールで、当てない。判定の表に
 // 無いゴール（パターン規則が作る名前・改名の前の名前）は名前で判定する。
 func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentrules.Decision {
 	dir, vars, goals, err := makeArgs(args, assigns, cwd)
 	if err != nil {
-		return decMakeUnknown
+		return none
 	}
 	if len(goals) == 0 {
 		return none
 	}
 	if dir == "" {
-		return decCwd
+		return none
 	}
 	info, verdicts, ok := treeVerdicts(dir)
 	if !ok {
-		return decTree
+		return none
 	}
 	best := none
 	for _, goal := range goals {
