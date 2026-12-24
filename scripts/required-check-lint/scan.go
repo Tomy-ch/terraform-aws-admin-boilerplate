@@ -147,8 +147,8 @@ func (r *scanRun) nestedUploads(d wfDoc, name string) {
 }
 
 // coverage は、SARIF を送る workflow d（名前 name）が、自身の push か、push が線を含む line-verify.yaml の呼び出しで線を
-// 覆うかを見ます。line-verify.yaml の呼び出しで覆うときだけ、呼ぶ job と真を返し、呼び出しの規則へ進ませる。自身の push で
-// 覆うときと、覆わない（違反を足す）ときは偽を返す。
+// 覆うかを見ます。line-verify.yaml の呼び出しで覆うなら、自身の push も覆うかに関わらず、呼ぶ job と真を返して呼び出しの
+// 規則へ進ませる。そうでなく自身の push で覆うときと、どちらでも覆わない（違反を足す）ときは偽を返す。
 func (r *scanRun) coverage(d wfDoc, name string) (wfJob, bool) {
 	if len(r.prefixes) == 0 {
 		r.add(branchdecl.File, 1, "線が宣言に1件もありません。%s が線への push で走るかを検査しないまま通しません", name)
@@ -182,7 +182,8 @@ func (r *scanRun) callerPermission(name string, caller wfJob) {
 	}
 }
 
-// siteRules は、line-verify.yaml から呼ばれる workflow d の SARIF を送る step s ごとに、step の if: の形と hashFiles の
+// siteRules は、line-verify.yaml から呼ばれ、その push が線を覆う（[scanRun.coverage] が真の）workflow d の SARIF を送る
+// step s ごとに、step の if: の形と hashFiles の
 // パス、送る composite action の中の step、送る job の if: の形と実効の permissions を検査します。job の規則は job ごとに1度。
 func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 	_, top := lookup(d.root, "permissions")

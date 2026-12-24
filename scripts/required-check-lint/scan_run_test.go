@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 // scanCalled は、workflow_call だけで起動し、SARIF を送る step を持つ workflow。
 var scanCalled = scanTool("  workflow_call:\n", "", scanUploadStep)
 
-// scanRunOf は、files の木から scanBranches で [scanRun] を作ります。
+// scanRunOf は、files の木から宣言 b で [scanRun] を作ります。
 func scanRunOf(t *testing.T, b branchdecl.Branches, files map[string]string) (*scanRun, map[string]wfDoc) {
 	t.Helper()
 	docs, byName := scanDocs(t, files)
@@ -141,6 +142,8 @@ func Test_scanRun_coverage(t *testing.T) {
 	t.Parallel()
 
 	uncovered := "on:\n  push:\n    branches:\n      - 'main'\njobs:\n" + scanCaller("a.yaml", scanCallerPerms)
+	covered := scanLineVerify(scanCaller("a.yaml", scanCallerPerms))
+	both := scanTool(scanLinesCallPush, "", scanUploadStep)
 	cases := map[string]struct {
 		branches branchdecl.Branches
 		files    map[string]string
@@ -149,27 +152,36 @@ func Test_scanRun_coverage(t *testing.T) {
 	}{
 		"呼ばれ、line-verify.yaml が線を覆えば、呼ぶ job を返す": {
 			branches: scanBranches,
-			files:    map[string]string{"line-verify.yaml": scanLineVerify(scanCaller("a.yaml", scanCallerPerms)), "a.yaml": scanCalled},
+			files:    map[string]string{"line-verify.yaml": covered, "a.yaml": scanCalled},
 			ok:       true,
 		},
-		"自身の push が線を覆えば、違反なしで呼び出しの規則へ進まない": {
+		"line-verify.yaml と自身の push の両方が線を覆えば、line-verify.yaml の呼び出しを採る": {
+			branches: scanBranches,
+			files:    map[string]string{"line-verify.yaml": covered, "a.yaml": both},
+			ok:       true,
+		},
+		"呼ばれず、自身の push が線を覆えば、違反なしで呼び出しの規則へ進まない": {
 			branches: scanBranches,
 			files:    map[string]string{"a.yaml": scanTool(scanLinesPush, "", scanUploadStep)},
 		},
-		"線が宣言に無ければ違反": {
+		"呼ばれるが line-verify.yaml が線を覆わず、自身の push が覆えば、違反なしで呼び出しの規則へ進まない": {
+			branches: scanBranches,
+			files:    map[string]string{"line-verify.yaml": uncovered, "a.yaml": both},
+		},
+		"線が宣言に無ければ、宣言の1行目に違反": {
 			branches: branchdecl.Branches{Deploy: scanBranches.Deploy},
 			files:    map[string]string{"a.yaml": scanCalled},
-			want:     []string{"線が宣言に1件もありません。a.yaml が線への push で走るかを検査しないまま通しません"},
+			want:     []string{branchdecl.File + ":1 線が宣言に1件もありません。a.yaml が線への push で走るかを検査しないまま通しません"},
 		},
-		"呼ばれるが line-verify.yaml が線を覆わず、自身の push も覆わなければ違反": {
+		"呼ばれるが line-verify.yaml が線を覆わず、自身の push も無ければ、1行目に違反": {
 			branches: scanBranches,
 			files:    map[string]string{"line-verify.yaml": uncovered, "a.yaml": scanCalled},
-			want:     []string{"a.yaml は SARIF を送る step を持ち、line-verify.yaml から呼ばれますが、line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含まず、自身の push も含みません。既定ブランチの code scanning が更新されません"},
+			want:     []string{"wf/a.yaml:1 a.yaml は SARIF を送る step を持ち、line-verify.yaml から呼ばれますが、line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含まず、自身の push も含みません。既定ブランチの code scanning が更新されません"},
 		},
-		"呼ばれず、自身の push が線を覆わなければ違反": {
+		"呼ばれず、自身の push が線を覆わなければ、push の行に違反": {
 			branches: scanBranches,
 			files:    map[string]string{"a.yaml": scanTool(scanDeployPush, "", scanUploadStep)},
-			want:     []string{"a.yaml は SARIF を送る step を持ちますが、自身の push が線（release/**・hotfix/**）を path で絞らずに含まず、line-verify.yaml からも呼ばれません。既定ブランチの code scanning が更新されません"},
+			want:     []string{"wf/a.yaml:2 a.yaml は SARIF を送る step を持ちますが、自身の push が線（release/**・hotfix/**）を path で絞らずに含まず、line-verify.yaml からも呼ばれません。既定ブランチの code scanning が更新されません"},
 		},
 	}
 	for name, c := range cases {
@@ -181,32 +193,42 @@ func Test_scanRun_coverage(t *testing.T) {
 			if c.ok {
 				assert.Equal(t, "call-x", caller.id)
 			}
-			assert.Equal(t, c.want, nilIfEmpty(runMessages(r)))
+			assert.Equal(t, c.want, nilIfEmpty(runHits(r)))
 		})
 	}
+}
+
+// runHits は、r が集めた違反を `<ファイル>:<行> <本文（接頭辞を除く）>` で返します。
+func runHits(r *scanRun) []string {
+	out := make([]string, 0, len(r.findings))
+	for _, f := range r.findings {
+		out = append(out, fmt.Sprintf("%s:%d %s", f.File, f.Line, strings.TrimPrefix(f.Message, scanPrefix)))
+	}
+	return out
 }
 
 func Test_scanRun_callerPermission(t *testing.T) {
 	t.Parallel()
 
 	cases := map[string]struct {
-		perms string
-		want  []string
+		lv   string
+		want []string
 	}{
-		"呼ぶ job が security-events: write を持てば違反でない": {perms: scanCallerPerms},
-		"呼ぶ job が security-events: write を持たなければ違反": {perms: "    permissions:\n      contents: read\n", want: []string{
-			"a.yaml を呼ぶ job `call-x` の permissions に `security-events: write` を置いてください。呼ばれた run が code scanning へ送れません"}},
+		"呼ぶ job が security-events: write を持てば違反でない": {lv: scanLineVerify(scanCaller("a.yaml", scanCallerPerms))},
+		"呼ぶ job が permissions を持たず、line-verify.yaml の permissions が security-events: write を持てば違反でない": {
+			lv: "permissions:\n  security-events: write\n" + scanLineVerify(scanCaller("a.yaml", "")),
+		},
+		"呼ぶ job にも line-verify.yaml にも permissions が無ければ、呼ぶ job の行に違反": {
+			lv:   scanLineVerify(scanCaller("a.yaml", "")),
+			want: []string{"wf/line-verify.yaml:7 a.yaml を呼ぶ job `call-x` の permissions に `security-events: write` を置いてください。呼ばれた run が code scanning へ送れません"},
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			r, _ := scanRunOf(t, scanBranches, map[string]string{"line-verify.yaml": scanLineVerify(scanCaller("a.yaml", c.perms)), "a.yaml": scanCalled})
+			r, _ := scanRunOf(t, scanBranches, map[string]string{"line-verify.yaml": c.lv, "a.yaml": scanCalled})
 			r.callerPermission("a.yaml", r.callers["a.yaml"])
-			assert.Equal(t, c.want, nilIfEmpty(runMessages(r)))
-			if len(c.want) == 1 {
-				assert.Equal(t, "wf/line-verify.yaml", r.findings[0].File)
-				assert.Equal(t, 7, r.findings[0].Line)
-			}
+			assert.Equal(t, c.want, nilIfEmpty(runHits(r)))
 		})
 	}
 }
@@ -215,25 +237,33 @@ func Test_scanRun_siteRules(t *testing.T) {
 	t.Parallel()
 
 	badStep := "      - name: Upload\n        if: github.event_name == 'push'\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567 # v4\n"
+	stepIf := " job `scan` の SARIF を送る step の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。line-verify.yaml から呼ばれた run で送らないまま成功しえます"
+	jobIf := " SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。line-verify.yaml から呼ばれた run で送らないまま成功しえます"
+	jobPerms := " SARIF を送る step を持つ job `scan` の実効の permissions に `security-events: write` がありません。code scanning へ送れません"
+	noWrite := func(wf string) string {
+		return strings.Replace(wf, "      security-events: write\n", "      contents: read\n", 1)
+	}
 	cases := map[string]struct {
 		wf   string
 		want []string
 	}{
 		"許した形の if: と security-events: write を持てば違反でない": {wf: scanCalled},
-		"送る step の if: が許した形でなければ違反": {wf: scanTool("  workflow_call:\n", "", badStep), want: []string{
-			"job `scan` の SARIF を送る step の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。line-verify.yaml から呼ばれた run で送らないまま成功しえます"}},
-		"job の if: の違反は、送る step が2つでも job ごとに1度": {wf: scanTool("  workflow_call:\n", "    if: github.ref == 'refs/heads/main'\n", scanUploadStep, scanUploadStep), want: []string{
-			"SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。line-verify.yaml から呼ばれた run で送らないまま成功しえます"}},
-		"送る job の実効の permissions に security-events: write が無ければ違反": {
-			wf:   strings.Replace(scanCalled, "      security-events: write\n", "      contents: read\n", 1),
-			want: []string{"SARIF を送る step を持つ job `scan` の実効の permissions に `security-events: write` がありません。code scanning へ送れません"}},
+		"送る step の if: が許した形でなければ、その行に違反":              {wf: scanTool("  workflow_call:\n", "", badStep), want: []string{"wf/a.yaml:10" + stepIf}},
+		"step の違反は step ごとに、job の if: と permissions の違反は job ごとに1度、step の順に出す": {
+			wf:   noWrite(scanTool("  workflow_call:\n", "    if: github.ref == 'refs/heads/main'\n", badStep, badStep)),
+			want: []string{"wf/a.yaml:11" + stepIf, "wf/a.yaml:8" + jobIf, "wf/a.yaml:4" + jobPerms, "wf/a.yaml:14" + stepIf},
+		},
+		"送る job の実効の permissions に security-events: write が無ければ、job の行に違反": {
+			wf:   noWrite(scanCalled),
+			want: []string{"wf/a.yaml:4" + jobPerms},
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			r, byName := scanRunOf(t, scanBranches, map[string]string{"a.yaml": c.wf})
 			r.siteRules(byName["a.yaml"], r.sites["a.yaml"])
-			assert.Equal(t, c.want, nilIfEmpty(runMessages(r)))
+			assert.Equal(t, c.want, nilIfEmpty(runHits(r)))
 		})
 	}
 }
