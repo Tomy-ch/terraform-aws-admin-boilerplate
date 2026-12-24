@@ -180,7 +180,7 @@ func derivedPaths(root string, p plan, decl checksdecl.Decl) ([]string, error) {
 		out = append(out, c.Paths...)
 	}
 	for _, d := range p.deletes {
-		info, err := os.Stat(filepath.Join(root, d))
+		info, err := os.Lstat(filepath.Join(root, d))
 		if err != nil {
 			return nil, xerrors.Wrapf(errMissingPath, "%s", d)
 		}

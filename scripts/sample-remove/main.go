@@ -1,4 +1,4 @@
-// Package main は、boilerplate のサンプルを派生リポジトリから取り除くツール。
+// Package main は、boilerplate のサンプルと費用の掛かる道具を、区分ごとに派生リポジトリから取り除くツール。
 //
 //	check            印の形と manifest と、取り除いた後の木の検査の paths と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
 //	apply [--class=sample|licensed] [--only=a,b] [--dry-run]
@@ -45,20 +45,20 @@ const (
 	gitTimeout = 60 * time.Second
 )
 
-// domain は、まとめて取り除くサンプルの単位。
+// domain は、まとめて取り除く単位。
 type domain struct {
 	name string
 	// class は区分（classSample・classLicensed・classRemover）。書かなければサンプル。
 	class string
 	// paths は、ファイルまたはディレクトリごと消すもの。リポジトリのルートからの相対パス。
 	paths []string
-	// actions は、このサンプルが持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
+	// actions は、この domain が持ち込んだ pin の action の名前。消したあとどこからも参照されなければ、
 	// その action の pin をすべて外す。
 	actions []string
-	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
+	// checks は、この domain が gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
 	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
-	// jsonKeys は、このサンプルが JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
+	// jsonKeys は、この domain が JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
 	jsonKeys []jsonKey
 	// leftovers は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由。
 	leftovers []leftover
@@ -187,7 +187,7 @@ func gitLsFiles(root string) ([]string, error) {
 		if len(f) == 0 {
 			continue
 		}
-		// 取り除いた直後（index へ足す前）の木では、消したファイルも index に残る。作業ツリーに無いものは数えない。
+		// 取り除いた直後（index へ足す前）の木では、消したファイルも index に残る。
 		if _, err := os.Lstat(filepath.Join(root, string(f))); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -340,7 +340,8 @@ func buildKeeping(root string, ds []domain, list func(string) ([]string, error),
 	p := plan{writes: map[string]string{}}
 	for _, d := range ds {
 		for _, path := range d.paths {
-			if _, err := os.Stat(filepath.Join(root, path)); err != nil {
+			// リンク先をたどらない。先の無いリンクも消すパスである（present と同じ）。
+			if _, err := os.Lstat(filepath.Join(root, path)); err != nil {
 				return plan{}, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
 			}
 			p.deletes = append(p.deletes, path)

@@ -167,7 +167,8 @@ jobs:
 
   # 一方の区分だけを取り除いた木。取り除く道具が残る木で、道具の検査と、取り除きが書き換える宣言と生成物の検査が通ること、
   # DRY_RUN が何も書かないこと、2回目が何も変えないことを確かめる。両方を取り除いた木は上の job と sample-remove-tree.yaml・
-  # removed-tree-verify.yaml が持つ。
+  # removed-tree-verify.yaml が持つ。取り除くたびに git add -A で index だけを合わせ、git ls-files で数える検査に、
+  # 取り除いた後に commit した木と同じものを見せる。
   partial-removal:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -296,18 +297,16 @@ jobs:
           changed=$(git status --porcelain)
           if [ -n "$changed" ]; then echo "the dry run changed the tree:"; echo "$changed"; exit 1; fi
 
-      # 一方の区分だけを取り除いた木から残りを取り除いた結果が、一度にすべてを取り除いた木と同じであることを、後の2つの
-      # 区分で比べる。
       - name: Remove every class at once for the comparison
         id: full
         shell: bash
         run: |
           make setup-remove-all RUNNER_MODE=host
           git add -A
-          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
+          tree=$(git write-tree)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
           git reset --quiet --hard HEAD
 
-      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove only the samples
         run: |
           make setup-remove-samples RUNNER_MODE=host
@@ -331,12 +330,12 @@ jobs:
         run: |
           make setup-remove-all RUNNER_MODE=host
           git add -A
-          if [ "$(git write-tree)" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
+          tree=$(git write-tree)
+          if [ -z "$FULL_TREE" ] || [ "$tree" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
 
       - name: Restore the tree before the removal
         run: git reset --quiet --hard HEAD
 
-      # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove only the licensed tools
         run: |
           make setup-remove-licensed RUNNER_MODE=host
@@ -360,7 +359,8 @@ jobs:
         run: |
           make setup-remove-all RUNNER_MODE=host
           git add -A
-          if [ "$(git write-tree)" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
+          tree=$(git write-tree)
+          if [ -z "$FULL_TREE" ] || [ "$tree" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
 
   removed-tf-lint:
     runs-on: ubuntu-24.04

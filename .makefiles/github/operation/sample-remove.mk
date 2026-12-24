@@ -10,9 +10,10 @@ sample-remove-check:
 sample-remove-paths-apply:
 	@$(call RUN_SCRIPT,sample-remove,paths-apply)
 
-# 取り除いた後に、印を持てない生成物を作り直す。子の make は取り除いた後の木を読み直す。取り除く道具が残る（区分が
-# 残っている）木では、取り除いた後の木の検査の paths も導き直す。作り直しが落ちたら、取り除いた後の木で同じ target を
-# 打ち直す（取り除く道具が消えた木では、この入口も消えている）。
+# 以下の3つの取り除きの入口は、取り除いた後に、印を持てない生成物を作り直す。子の make は取り除いた後の木を読み直す。
+# 取り除く道具が残る（区分が残っている）木では、取り除いた後の木の検査の paths も導き直す。作り直しが落ちたら、取り除いた
+# 後の木で make check-callers-apply egress-apply makefiles-readme-apply agent-rules-apply を打ち直し、道具が残る木では
+# 先に make sample-remove-paths-apply も打つ。
 .PHONY: setup-remove-samples ## サンプルを取り除き、生成物を作り直す。DRY_RUN=1 で計画だけを表示
 setup-remove-samples:
 	@$(call RUN_SCRIPT,sample-remove,apply --class=sample$(if $(DRY_RUN), --dry-run,))

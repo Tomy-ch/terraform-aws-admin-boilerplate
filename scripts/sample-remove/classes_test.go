@@ -343,6 +343,16 @@ func Test_run_classes(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(root, "vendor.yaml"))
 		})
 
+		t.Run("先の無いリンクとして残ったパスも消す", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "paid.yaml")))
+			require.NoError(t, os.Symlink(filepath.Join(root, "nowhere"), filepath.Join(root, "paid.yaml")))
+			require.NoError(t, run([]string{"apply", "--class=licensed", "--only=paid"}, root, classDomains, list, &bytes.Buffer{}))
+			_, err := os.Lstat(filepath.Join(root, "paid.yaml"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
 		t.Run("取り除き済みの区分を選べば、何も書かずに成功する", func(t *testing.T) {
 			t.Parallel()
 			root, list := classTree(t)
