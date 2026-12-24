@@ -160,6 +160,84 @@ func Test_stepFindings(t *testing.T) {
 	assert.Contains(t, messages(got), "env の `GH_TOKEN` を")
 }
 
+// nodeOf は、本文 body の YAML の最上位の node を返します。
+func nodeOf(t *testing.T, body string) *yaml.Node {
+	t.Helper()
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(body), &doc))
+	return doc.Content[0]
+}
+
+// stepsOf は、step の行（workflowOf と同じ字下げ）を並べた steps の一覧の node を返します。
+func stepsOf(t *testing.T, steps ...string) *yaml.Node {
+	t.Helper()
+	return nodeOf(t, strings.ReplaceAll("\n"+strings.Join(steps, ""), "\n      ", "\n"))
+}
+
+func Test_jobKeyFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("permissions が揃い、skip を招くキーが無ければ空", func(t *testing.T) {
+		t.Parallel()
+		job := nodeOf(t, "permissions:\n  actions: read\n  pull-requests: read\n")
+		assert.Empty(t, jobKeyFindings(job, 7, "j"))
+	})
+
+	t.Run("needs: と、欠けた permissions を挙げる", func(t *testing.T) {
+		t.Parallel()
+		job := nodeOf(t, "needs: x\npermissions:\n  actions: write\n")
+		got := jobKeyFindings(job, 7, "j")
+		require.Len(t, got, 3)
+		assert.Equal(t, 1, got[0].Line)
+		assert.Contains(t, got[0].Message, "job `j` に needs: を置けません")
+		assert.Equal(t, Finding{Line: 7, Message: "job `j` の permissions に `actions: read` を置いてください。" + permissions[0][1]}, got[1])
+		assert.Contains(t, got[2].Message, "`pull-requests: read`")
+	})
+}
+
+func Test_stepPositions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最初の出所の検査、最後の admin・prd の受付、受付の位置を返す", func(t *testing.T) {
+		t.Parallel()
+		source, lastPrior, gates := stepPositions(stepsOf(t, lockStep, sourceStep, sourceStep, orderStep, gateStep, gateStep))
+		assert.Equal(t, 1, source)
+		assert.Equal(t, 3, lastPrior)
+		assert.Equal(t, []int{4, 5}, gates)
+	})
+
+	t.Run("どれも無ければ -1 と空", func(t *testing.T) {
+		t.Parallel()
+		source, lastPrior, gates := stepPositions(stepsOf(t, "      - run: echo\n"))
+		assert.Equal(t, -1, source)
+		assert.Equal(t, -1, lastPrior)
+		assert.Empty(t, gates)
+	})
+}
+
+func Test_gateFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("出所の検査と受付の後の最後の step なら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, gateFindings(stepsOf(t, sourceStep, lockStep, gateStep), []int{2}, 0, 1))
+	})
+
+	t.Run("出所の検査より前、admin・prd の受付より前、最後でない受付を挙げる", func(t *testing.T) {
+		t.Parallel()
+		got := messages(gateFindings(stepsOf(t, gateStep, sourceStep, lockStep), []int{0}, 1, 2))
+		assert.Contains(t, got, "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください")
+		assert.Contains(t, got, "admin・prd の受付の step の後に置いてください")
+		assert.Contains(t, got, "job の最後の step に置いてください")
+	})
+
+	t.Run("出所の検査が無ければ挙げる", func(t *testing.T) {
+		t.Parallel()
+		got := messages(gateFindings(stepsOf(t, gateStep), []int{0}, -1, -1))
+		assert.Contains(t, got, "`make deploy-source-check RUNNER_MODE=host` の step の後に置いてください")
+	})
+}
+
 func Test_opaque(t *testing.T) {
 	t.Parallel()
 
