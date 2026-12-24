@@ -8,14 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const readmeHead = "| 役割 | role 名 | GitHub の environment | 使う場面 |\n| --- | --- | --- | --- |\n"
+const readmeHead = "| Role | Role name | GitHub environment | When used |\n| --- | --- | --- | --- |\n"
 
 func readmeRow(role string) string {
 	return "| " + role + " | `<project>-<env>-ci-" + role + "` | `<env>-" + role + "` | x |\n"
 }
 
 func readmeSrc(rows ...string) string {
-	return "# x\n\n| 役割 | 説明 |\n| --- | --- |\n| plan | y |\n\n" + readmeHead + strings.Join(rows, "") + "\n本文\n"
+	return "# x\n\n| Role | Description |\n| --- | --- |\n| plan | y |\n\n" + readmeHead + strings.Join(rows, "") + "\n本文\n"
 }
 
 func Test_parseReadmeRoles(t *testing.T) {
@@ -46,16 +46,16 @@ func Test_parseReadmeRoles(t *testing.T) {
 		cases := []struct {
 			name, src, reason string
 		}{
-			{"表が無い", "# x\n\n| 役割 | 説明 |\n| --- | --- |\n| plan | y |\n", "見出しの行が 0 行です"},
+			{"表が無い", "# x\n\n| Role | Description |\n| --- | --- |\n| plan | y |\n", "見出しの行が 0 行です"},
 			{"表が2つ", readmeSrc(readmeRow("plan")) + "\n" + readmeHead + readmeRow("apply"), "見出しの行が 2 行です"},
-			{"見出しが | で終わらない", "| 役割 | role 名 | x\n| --- | --- |\n| plan | a |\n", "1 行目: 見出しの行が | で終わりません"},
-			{"見出しの次が区切りでない", "| 役割 | role 名 |\n| plan | a |\n", "2 行目: 見出しの次が区切りの行ではありません"},
-			{"見出しがファイルの末尾", "| 役割 | role 名 |", "2 行目: 見出しの次が区切りの行ではありません"},
+			{"見出しが | で終わらない", "| Role | Role name | x\n| --- | --- |\n| plan | a |\n", "1 行目: 見出しの行が | で終わりません"},
+			{"見出しの次が区切りでない", "| Role | Role name |\n| plan | a |\n", "2 行目: 見出しの次が区切りの行ではありません"},
+			{"見出しがファイルの末尾", "| Role | Role name |", "2 行目: 見出しの次が区切りの行ではありません"},
 			{"行が0行", readmeSrc(), "7 行目: role の表が0行です"},
 			{"行が | で終わらない", readmeSrc("| plan | a | b | c\n"), "9 行目: | で終わらないか、列の数が見出しの 4 個と違います"},
 			{"行の列が足りない", readmeSrc("| plan | a | b |\n"), "列の数が見出しの 4 個と違います"},
 			{"エスケープした | を含む行（分割で列が増える）", readmeSrc("| plan | a \\| b | c | d |\n"), "列の数が見出しの 4 個と違います"},
-			{"区切りの列の数が見出しと違う", "| 役割 | role 名 | c |\n| --- |\n| plan | a | b |\n", "2 行目: 区切りの列 1 個が見出しの 3 個と違います"},
+			{"区切りの列の数が見出しと違う", "| Role | Role name | c |\n| --- |\n| plan | a | b |\n", "2 行目: 区切りの列 1 個が見出しの 3 個と違います"},
 			{"行末が CRLF", strings.ReplaceAll(readmeSrc(readmeRow("plan")), "\n", "\r\n"), "見出しの行が | で終わりません"},
 			{"フェンスの中の表だけが在る", "```\n" + readmeHead + readmeRow("plan") + "\n```\n", "見出しの行が 0 行です"},
 			{"役割の列が role の形でない", readmeSrc("| `plan` | a | b | c |\n"), "9 行目: role \"`plan`\" を読めません"},
