@@ -30,7 +30,7 @@ jobs:
   # job は license の棚卸しと共有なので、呼んだ job 全体の result ではなく脆弱性の走査の status を見る。
   notify-detection:
     needs: scan
-    if: ${{ always() && github.event_name == 'schedule' && needs.scan.outputs.trivy-fs-status == 'success' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.scan.result != 'cancelled' && needs.scan.outputs.trivy-fs-status == 'success' && needs.scan.outputs.count != '' && needs.scan.outputs.count != '0' }}
     uses: ./.github/workflows/notify.yaml
     with:
       detected: Trivy FS found ${{ needs.scan.outputs.count }} fixable vulnerabilities
