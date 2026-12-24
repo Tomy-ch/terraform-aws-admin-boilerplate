@@ -537,22 +537,22 @@ func Test_isMarker(t *testing.T) {
 	t.Parallel()
 
 	for body, want := range map[string]bool{
-		"sample\x3aline":              true,
-		"remover\x3abegin":            true,
-		"sonarcloud\x3aline":          true,
-		"github-code-security\x3aend": true,
-		"sample\x3areplace-with":      true,
-		"= x":                         true,
-		"=":                           true,
-		"BEGIN_MAKE_TARGETS .":        true,
-		"END_X":                       true,
-		"markdownlint-disable MD013":  true,
-		"ただの注釈":                       false,
-		"note: これは印でない":               false,
-		"sample\x3alines":             false,
-		"Sample\x3aline":              false,
-		"==":                          false,
-		"x = y":                       false,
+		"sample\x3aline":             true,
+		"remover\x3abegin":           true,
+		"some-tool\x3aline":          true,
+		"other-tool-2\x3aend":        true,
+		"sample\x3areplace-with":     true,
+		"= x":                        true,
+		"=":                          true,
+		"BEGIN_MAKE_TARGETS .":       true,
+		"END_X":                      true,
+		"markdownlint-disable MD013": true,
+		"ただの注釈":                      false,
+		"note: これは印でない":              false,
+		"sample\x3alines":            false,
+		"Sample\x3aline":             false,
+		"==":                         false,
+		"x = y":                      false,
 	} {
 		assert.Equal(t, want, isMarker(body), body)
 	}
