@@ -34,16 +34,15 @@ HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null 
 # 生成物をホストの所有者で書き出すため uid/gid を渡す（root で書くと本人が消せない）。
 # 起動の前にイメージを組み直す。run はイメージが在ると組み直さないので、Dockerfile か mise.toml を変えた後も
 # 前のイメージで走り、前のイメージに無い置き場へ名前付きの volume を付けると、volume は root の 755 で作られて書けない。
-# 組み直しの出力は、落ちたときだけ見せる（--quiet-build は落ちた段の出力も消す）。
+# host(compose-run): docker — ツールランナーのイメージを docker compose で組んでから、その service で道具を起動する
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 	RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
 	$(HOST_GITHUB_TOKEN) \
-	sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; \
-		exec docker compose run --rm -T "$$@"' compose-run $(1)
-GO_TOOL := $(call COMPOSE_RUN,go_tool_runner)
+	$(call RUN_SCRIPT_HOST_ARGS,compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
+GO_TOOL = $(call COMPOSE_RUN,go_tool_runner)
 SCRIPT_RUN_DIR = $(SCRIPT_BIN)/runner
-NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
-PY_TOOL := $(call COMPOSE_RUN,python_tool_runner)
+NODE_TOOL = $(call COMPOSE_RUN,node_tool_runner)
+PY_TOOL = $(call COMPOSE_RUN,python_tool_runner)
 endif
 
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
