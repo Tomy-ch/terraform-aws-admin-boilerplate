@@ -896,14 +896,6 @@ func Test_MakeVerdicts(t *testing.T) {
 				require.ErrorIs(t, err, tc.want)
 			})
 		}
-
-		t.Run("名前で挙げた target が宣言に無ければ ErrUnknownName", func(t *testing.T) {
-			t.Parallel()
-			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: tag-x ## x\n"}}))
-			require.NoError(t, err)
-			_, err = MakeVerdicts(info, nil, nil, nil)
-			require.ErrorIs(t, err, ErrUnknownName)
-		})
 	})
 }
 
@@ -1534,22 +1526,11 @@ func Test_makeVerdicts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Codex の名前で挙げる target は、Claude では規則なし", func(t *testing.T) {
-			t.Parallel()
-			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n.PHONY: other ## x\n"}}))
-			require.NoError(t, err)
-			got, err := makeVerdicts(info, nil, nil, nil, map[string]string{"lint": "理由"}, true)
-			require.NoError(t, err)
-			assert.Empty(t, got)
-			_, err = makeVerdicts(info, nil, nil, nil, map[string]string{"gone": "理由"}, true)
-			require.ErrorIs(t, err, ErrUnknownName, "宣言に無い名前は変わらず誤り")
-		})
-
 		t.Run("strict でなければ、宣言に無い分類を外し、分類の無い setup- を誤りにしない", func(t *testing.T) {
 			t.Parallel()
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: setup-new ## x\n"}}))
 			require.NoError(t, err)
-			got, err := makeVerdicts(info, nil, []MakeRule{{Target: "setup-gone", Claude: Ask}}, nil, nil, false)
+			got, err := makeVerdicts(info, nil, []MakeRule{{Target: "setup-gone", Claude: Ask}}, nil, false)
 			require.NoError(t, err)
 			assert.Empty(t, got, "分類の無い setup- は規則なし")
 		})
@@ -1558,21 +1539,13 @@ func Test_makeVerdicts(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("names の target が宣言に無ければ ErrUnknownName", func(t *testing.T) {
-			t.Parallel()
-			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n"}}))
-			require.NoError(t, err)
-			_, err = makeVerdicts(info, nil, nil, nil, map[string]string{"x": "理由"}, true)
-			require.ErrorIs(t, err, ErrUnknownName)
-		})
-
 		t.Run("strict なら、宣言に無い分類は ErrUnknownName、分類の無い setup- は ErrUnclassified", func(t *testing.T) {
 			t.Parallel()
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: setup-new ## x\n"}}))
 			require.NoError(t, err)
-			_, err = makeVerdicts(info, nil, []MakeRule{{Target: "setup-new", Claude: Ask}, {Target: "setup-gone", Claude: Ask}}, nil, nil, true)
+			_, err = makeVerdicts(info, nil, []MakeRule{{Target: "setup-new", Claude: Ask}, {Target: "setup-gone", Claude: Ask}}, nil, true)
 			require.ErrorIs(t, err, ErrUnknownName)
-			_, err = makeVerdicts(info, nil, nil, nil, nil, true)
+			_, err = makeVerdicts(info, nil, nil, nil, true)
 			require.ErrorIs(t, err, ErrUnclassified)
 		})
 	})
