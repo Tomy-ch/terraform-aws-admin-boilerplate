@@ -451,11 +451,22 @@ func (g guard) call(ws []word, assigns map[string]word, cwd string, depth int) a
 	}
 }
 
-// rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。
+// rtkCall は、rtk の起動を、rtk の行と、剥がした中身の判定のうち強い方で判定します。下位コマンドより前の rtk の
+// global option（`-v`・`--verbose`・`--skip-env` ほか）は剥がしてから当てる。
 func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth int) agentrules.Decision {
+	args = rtkGlobals(args)
 	dec := agentrules.Judge("rtk", toArgs(args), agentrules.MatchContext{})
 	if len(args) == 0 || !args[0].literal || !rtkPassthrough[args[0].text] {
 		return agentrules.StrongerDecision(dec, g.call(args, assigns, cwd, depth+1))
+	}
+	if rtkScripted[args[0].text] {
+		if script, found := rtkScript(args[1:]); found {
+			if !script.literal {
+				return dec
+			}
+
+			return agentrules.StrongerDecision(dec, g.script(script.text, cwd, depth+1))
+		}
 	}
 	inner, script := rtkInner(args[1:])
 	if script != "" {
@@ -465,8 +476,41 @@ func (g guard) rtkCall(args []word, assigns map[string]word, cwd string, depth i
 	return agentrules.StrongerDecision(dec, g.call(inner, assigns, cwd, depth+1))
 }
 
-// rtkInner は、rtk の、後ろを起動する下位コマンドの引数から、rtk 自身の option（`-c` を含む。値を取るのは `--shell`）
-// を剥がし、起動するコマンドの語か、shell の文字列（空白を含む字面の1語）を返します。
+// rtkGlobals は、rtk の下位コマンドより前の option（`-` で始まる字面の語）を剥がした語を返します。
+func rtkGlobals(args []word) []word {
+	for len(args) > 0 && args[0].literal && strings.HasPrefix(args[0].text, "-") {
+		args = args[1:]
+	}
+
+	return args
+}
+
+// rtkScript は、shell の文字列を値に取る option（`-c`・`--command`・`--command=<値>`、npx の `--call`）を、位置に依らず
+// 探し、その値の語と、見つけたかを返します。
+func rtkScript(args []word) (word, bool) {
+	for i, a := range args {
+		if !a.literal {
+			continue
+		}
+		switch {
+		case a.text == "-c" || a.text == "--command" || a.text == "--call":
+			if i+1 < len(args) {
+				return args[i+1], true
+			}
+
+			return word{literal: true}, true
+		case strings.HasPrefix(a.text, "--command=") || strings.HasPrefix(a.text, "--call="):
+			_, v, _ := strings.Cut(a.text, "=")
+
+			return word{text: v, literal: true}, true
+		}
+	}
+
+	return word{}, false
+}
+
+// rtkInner は、rtk の、後ろを起動する下位コマンドの引数から、先頭に続く rtk 自身の option（値を取るのは `--shell`）を
+// 剥がし、起動するコマンドの語か、shell の文字列（字面の1語）を返します。
 func rtkInner(args []word) (inner []word, script string) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -481,9 +525,10 @@ func rtkInner(args []word) (inner []word, script string) {
 	return nil, ""
 }
 
-// rtkRest は、rtk の option の後ろの語を返します。空白を含む字面の1語だけなら、shell の文字列として返す。
+// rtkRest は、rtk の option の後ろの語を返します。字面の1語だけなら、shell の文字列として返す（rtk は1語を sh -c で
+// 走らせる）。
 func rtkRest(rest []word) ([]word, string) {
-	if len(rest) == 1 && rest[0].literal && strings.ContainsAny(rest[0].text, " \t\n;|&") {
+	if len(rest) == 1 && rest[0].literal {
 		return nil, rest[0].text
 	}
 
@@ -509,6 +554,9 @@ func miseExec(args []word) ([]word, bool) {
 var rtkPassthrough = map[string]bool{
 	"bypass": true, "proxy": true, "err": true, "test": true, "run": true, "pipe": true, "summary": true, "npx": true,
 }
+
+// rtkScripted は、rtkPassthrough のうち、shell の文字列を option の値に取る下位コマンド。
+var rtkScripted = map[string]bool{"run": true, "npx": true}
 
 // judge は、表の行で判定します。git と gh は、コマンドが走る木の保護ブランチの宣言を読む。読めなければ、宣言を要る行だけが
 // その行の Unknown になり、ほかの行はそのまま判定する。
