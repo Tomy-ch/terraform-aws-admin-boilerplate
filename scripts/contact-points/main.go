@@ -70,8 +70,10 @@ const (
 	kindBackend  = "state-backend"
 )
 
-// providerAddr は、provider の source の形（[host/]namespace/type）。
-var providerAddr = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+){1,2}$`)
+// providerAddr は、provider の source の形（[host[:port]/]namespace/type）。host はラベルを `.` でつないだ名前、
+// namespace と type は英数字とハイフンで、ハイフンで始まらず終わらない（Terraform の provider のアドレスの規則）。
+var providerAddr = regexp.MustCompile(`^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*(?::[0-9]+)?/)?` +
+	`[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$`)
 
 // contact は接触点の候補1つ。
 type contact struct {
@@ -102,7 +104,7 @@ func run(args []string, base string, out io.Writer) (int, error) {
 	}
 	var all []contact
 	for _, f := range files {
-		cs, err := fileContacts(base, f)
+		cs, err := fileContacts(base, f, lexDecls)
 		if err != nil {
 			return 2, err
 		}
@@ -204,13 +206,23 @@ type decl struct {
 	Line int
 }
 
-// fileContacts は、base の下のファイル rel の接触点の候補を返します。構文の木の宣言の位置が字句の宣言の位置と
-// 合わなければ errCount です。
-func fileContacts(base, rel string) ([]contact, error) {
+// lexFunc は、ファイル rel の中身 src から、字句の経路で突き合わせに使う宣言を拾います。run は lexDecls を渡し、
+// テストは照合の伝わり方を見るために差し替えます。
+type lexFunc func(rel string, src []byte) ([]decl, error)
+
+// fileContacts は、base の下のファイル rel を読み、sourceContacts で接触点の候補を返します。
+func fileContacts(base, rel string, lex lexFunc) ([]contact, error) {
 	src, err := os.ReadFile(filepath.Clean(filepath.Join(base, filepath.FromSlash(rel))))
 	if err != nil {
 		return nil, readErr(rel, err)
 	}
+
+	return sourceContacts(rel, src, lex)
+}
+
+// sourceContacts は、ファイル rel の中身 src の接触点の候補を返します。構文の木の宣言の位置が、lex が字句から
+// 拾った宣言の位置と合わなければ errCount です。
+func sourceContacts(rel string, src []byte, lex lexFunc) ([]contact, error) {
 	file, diags := hclsyntax.ParseConfig(src, rel, hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil, readErr(rel, diags)
@@ -239,7 +251,7 @@ func fileContacts(base, rel string) ([]contact, error) {
 			}
 		}
 	}
-	lexed, err := lexDecls(rel, src)
+	lexed, err := lex(rel, src)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +303,7 @@ func terraformContacts(rel string, tf *hclsyntax.Block) ([]contact, []decl, erro
 // 古い書き方で、source を書かなければ Terraform と同じく `hashicorp/<local>` を補います。object の鍵は識別子か文字列の
 // リテラルで、source は [host/]namespace/type の形の文字列のリテラルであること。
 func providerSource(local string, attr *hclsyntax.Attribute) (string, error) {
-	source := "hashicorp/" + local
+	source := impliedSource(local)
 	switch e := attr.Expr.(type) {
 	case *hclsyntax.ObjectConsExpr:
 		for _, item := range e.Items {
@@ -319,6 +331,16 @@ func providerSource(local string, attr *hclsyntax.Attribute) (string, error) {
 	}
 
 	return source, nil
+}
+
+// impliedSource は、source を書かない要求 local に Terraform が補う source です。組み込みの terraform だけは
+// `terraform.io/builtin/terraform` になります。
+func impliedSource(local string) string {
+	if local == "terraform" {
+		return "terraform.io/builtin/terraform"
+	}
+
+	return "hashicorp/" + local
 }
 
 // objectKey は、object の鍵の名前を返します。識別子か文字列のリテラルでなければ誤りです。

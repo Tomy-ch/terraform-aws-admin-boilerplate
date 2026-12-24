@@ -282,18 +282,18 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, listErr(t, dir), errField)
 	})
 
-	t.Run("構文の木と字句で宣言の位置が食い違えば errCount で、先に読んだ候補も出さない", func(t *testing.T) {
+	t.Run("宣言の間のコメント・エスケープしたラベルも、構文の木と同じに読む", func(t *testing.T) {
 		t.Parallel()
-		// 構文の木は block として読むが、字句の経路はラベルの間のコメントで block の頭と読まない形。
-		bad := "resource /* c */ \"aws_route53_zone\" \"z\" {\n  name = \"a\"\n}\n"
-		f, diags := hclsyntax.ParseConfig([]byte(bad), "x.tf", hcl.InitialPos)
-		require.False(t, diags.HasErrors(), diags.Error())
-		body, ok := f.Body.(*hclsyntax.Body)
-		require.True(t, ok)
-		require.Len(t, body.Blocks, 1)
 		dir := t.TempDir()
-		writeTree(t, dir, map[string]string{"env/dev/versions.tf": rootTF, "usecases/u/main.tf": bad})
-		require.ErrorIs(t, listErr(t, dir), errCount)
+		writeTree(t, dir, map[string]string{
+			"env/dev/versions.tf": "terraform {\n  required_providers {\n    aws /* c */ = { source = \"hashicorp/aws\" }\n  }\n}\n",
+			"usecases/u/main.tf": "resource /* c */ \"aws_route53_zone\" /* d */ \"z\" /* e */ {\n  name = \"a\"\n}\n\n" +
+				"resource \"\\u0061ws_route53_zone\" \"y\" {\n  name = \"b\"\n}\n",
+		})
+		var out bytes.Buffer
+		_, err := run([]string{"list"}, dir, &out)
+		require.NoError(t, err)
+		assert.Equal(t, "dns-zone\t\"a\"\tusecases/u/main.tf:1\ndns-zone\t\"b\"\tusecases/u/main.tf:5\nprovider\thashicorp/aws\tenv/dev/versions.tf:3\n", out.String())
 	})
 
 	t.Run("書き出しに失敗すれば errWrite で、終了コード 2", func(t *testing.T) {
@@ -381,7 +381,7 @@ func Test_fileContacts(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/main.tf": "resource \"aws_route53_zone\" \"z\" {\n  name = \"a\"\n}\n\n" + rootTF})
-		got, err := fileContacts(dir, "env/main.tf")
+		got, err := fileContacts(dir, "env/main.tf", lexDecls)
 		require.NoError(t, err)
 		assert.Equal(t, []contact{
 			{Kind: "dns-zone", Counterpart: `"a"`, File: "env/main.tf", Line: 1},
@@ -394,7 +394,7 @@ func Test_fileContacts(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"env/main.tf": "locals {}\n"})
-		got, err := fileContacts(dir, "env/main.tf")
+		got, err := fileContacts(dir, "env/main.tf", lexDecls)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -406,12 +406,51 @@ func Test_fileContacts(t *testing.T) {
 			"env/broken.tf": "resource \"x\" {",
 			"env/label.tf":  "data \"aws_ssm_parameter\" {\n}\n",
 		})
-		_, err := fileContacts(dir, "env/missing.tf")
+		_, err := fileContacts(dir, "env/missing.tf", lexDecls)
 		require.ErrorIs(t, err, errRead)
-		_, err = fileContacts(dir, "env/broken.tf")
+		_, err = fileContacts(dir, "env/broken.tf", lexDecls)
 		require.ErrorIs(t, err, errRead)
-		_, err = fileContacts(dir, "env/label.tf")
+		_, err = fileContacts(dir, "env/label.tf", lexDecls)
 		require.ErrorIs(t, err, errRead)
+	})
+}
+
+func Test_sourceContacts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("字句の経路が宣言を拾い損ねれば、構文の木の側が拾っていても errCount", func(t *testing.T) {
+		t.Parallel()
+		none := func(string, []byte) ([]decl, error) { return nil, nil }
+		_, err := sourceContacts("x.tf", []byte(rootTF), none)
+		require.ErrorIs(t, err, errCount)
+		assert.Contains(t, err.Error(), "x.tf")
+	})
+
+	t.Run("字句の経路の誤りはそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		boom := func(rel string, _ []byte) ([]decl, error) { return nil, readErr(rel, errors.New("boom")) }
+		_, err := sourceContacts("x.tf", []byte(rootTF), boom)
+		require.ErrorIs(t, err, errRead)
+	})
+
+	t.Run("両方の経路が合えば候補を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := sourceContacts("x.tf", []byte(rootTF), lexDecls)
+		require.NoError(t, err)
+		assert.Equal(t, []contact{
+			{Kind: kindProvider, Counterpart: "hashicorp/aws", File: "x.tf", Line: 3},
+			{Kind: kindBackend, Counterpart: "s3", File: "x.tf", Line: 8},
+		}, got)
+	})
+}
+
+func Test_impliedSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組み込みの terraform だけ terraform.io/builtin、ほかは hashicorp を補う", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "terraform.io/builtin/terraform", impliedSource("terraform"))
+		assert.Equal(t, "hashicorp/aws", impliedSource("aws"))
 	})
 }
 
@@ -491,7 +530,8 @@ func Test_providerSource(t *testing.T) {
 			`{ source = "example/aws" }`:                              "example/aws",
 			`{ version = "~> 6.0", "source" = "example.com/ns/aws" }`: "example.com/ns/aws",
 			`{ version = "~> 6.0" }`:                                  "hashicorp/aws",
-			`"~> 6.0"`:                                                "hashicorp/aws",
+			`{ source = "example.com:8443/acme/aws" }`:                "example.com:8443/acme/aws",
+			`"~> 6.0"`: "hashicorp/aws",
 		} {
 			got, err := read(t, entry)
 			require.NoError(t, err, entry)
@@ -499,11 +539,20 @@ func Test_providerSource(t *testing.T) {
 		}
 	})
 
+	t.Run("source を書かない組み込みの terraform は terraform.io/builtin/terraform", func(t *testing.T) {
+		t.Parallel()
+		b := parseBlock(t, "required_providers {\n  terraform = {}\n}\n")
+		got, err := providerSource("terraform", b.Body.Attributes["terraform"])
+		require.NoError(t, err)
+		assert.Equal(t, "terraform.io/builtin/terraform", got)
+	})
+
 	t.Run("読めない鍵・リテラルでない値・形の誤った source は誤り", func(t *testing.T) {
 		t.Parallel()
 		for _, entry := range []string{
 			`{ (var.k) = "x" }`, `{ source = var.s }`, `{ source = "" }`, `{ source = "aws" }`,
-			`{ source = "a/b/c/d" }`, `{ source = "hashicorp/a ws" }`, `var.x`, `1`,
+			`{ source = "a/b/c/d" }`, `{ source = "hashicorp/a ws" }`, `{ source = "hashicorp/a_ws" }`,
+			`{ source = "hashicorp/.." }`, `{ source = "-x/aws" }`, `{ source = "x/aws-" }`, `{ source = "ex..com/x/aws" }`, `var.x`, `1`,
 		} {
 			_, err := read(t, entry)
 			require.Error(t, err, entry)

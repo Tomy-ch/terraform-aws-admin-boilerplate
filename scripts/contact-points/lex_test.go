@@ -162,3 +162,36 @@ func Test_lexedDecl(t *testing.T) {
 		})
 	}
 }
+
+func Test_unquote(t *testing.T) {
+	t.Parallel()
+
+	t.Run("エスケープを戻した字面を返す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := unquote([]byte(`"\u0061ws_x\t"`))
+		require.True(t, ok)
+		assert.Equal(t, "aws_x\t", got)
+	})
+
+	t.Run("文字列の式でないものは誤り", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{`"a`, `"${x}"`} {
+			_, ok := unquote([]byte(src))
+			assert.False(t, ok, src)
+		}
+	})
+}
+
+func Test_skipInlineComments(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の中の /* */ だけを飛ばし、改行を含むコメントでは止まる", func(t *testing.T) {
+		t.Parallel()
+		toks := lex(t, "a /* b */ /* c */ = 1 # d\n")
+		i := skipInlineComments(toks, 1)
+		assert.Equal(t, hclsyntax.TokenEqual, toks[i].Type)
+		j := skipInlineComments(toks, i+2)
+		assert.Equal(t, hclsyntax.TokenComment, toks[j].Type)
+		assert.Equal(t, len(toks), skipInlineComments(toks, len(toks)))
+	})
+}

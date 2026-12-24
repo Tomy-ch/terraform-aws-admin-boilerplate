@@ -6,6 +6,7 @@ import (
 
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 )
 
 // lexDecls は、構文の木を組み立てずに、字句の並びから突き合わせに使う宣言を拾います（ADR-0702 決定15 の別の経路）。
@@ -52,7 +53,7 @@ func lexDecls(rel string, src []byte) ([]decl, error) {
 					lineStart = true
 					continue
 				}
-				if i+1 < len(toks) && toks[i+1].Type == hclsyntax.TokenEqual && slices.Equal(stack, []string{"terraform", "required_providers"}) {
+				if next := skipInlineComments(toks, i+1); next < len(toks) && toks[next].Type == hclsyntax.TokenEqual && slices.Equal(stack, []string{"terraform", "required_providers"}) {
 					ds = append(ds, decl{What: kindProvider, Line: t.Range.Start.Line})
 				}
 			}
@@ -67,7 +68,7 @@ func lexDecls(rel string, src []byte) ([]decl, error) {
 // 返します。
 func headerLabels(toks hclsyntax.Tokens, i int) ([]string, int, bool) {
 	var labels []string
-	for i < len(toks) {
+	for i = skipInlineComments(toks, i); i < len(toks); i = skipInlineComments(toks, i) {
 		switch toks[i].Type {
 		case hclsyntax.TokenOBrace:
 			return labels, i, true
@@ -89,23 +90,48 @@ func headerLabels(toks hclsyntax.Tokens, i int) ([]string, int, bool) {
 	return nil, 0, false
 }
 
-// quotedLabel は、toks[i:] が引用符の中の字面と閉じの引用符なら、字面と次の添字を返します。補間を含むものは
-// ラベルではない。
+// quotedLabel は、toks[i:] が引用符の中の字面と閉じの引用符なら、エスケープを HCL の規則で戻した字面と次の
+// 添字を返します。補間を含むものはラベルではない。
 func quotedLabel(toks hclsyntax.Tokens, i int) (string, int, bool) {
-	var lit []byte
+	raw := []byte{'"'}
 	for i < len(toks) {
 		switch toks[i].Type {
 		case hclsyntax.TokenQuotedLit:
-			lit = append(lit, toks[i].Bytes...)
+			raw = append(raw, toks[i].Bytes...)
 			i++
 		case hclsyntax.TokenCQuote:
-			return string(lit), i + 1, true
+			label, ok := unquote(append(raw, '"'))
+			return label, i + 1, ok
 		default:
 			return "", 0, false
 		}
 	}
 
 	return "", 0, false
+}
+
+// unquote は、引用符で囲んだ字面 quoted を HCL の文字列の式として評価した値を返します。
+func unquote(quoted []byte) (string, bool) {
+	e, diags := hclsyntax.ParseExpression(quoted, "label", hcl.InitialPos)
+	if diags.HasErrors() {
+		return "", false
+	}
+	v, diags := e.Value(nil)
+	if diags.HasErrors() || !v.IsKnown() || v.IsNull() || v.Type() != cty.String {
+		return "", false
+	}
+
+	return v.AsString(), true
+}
+
+// skipInlineComments は、toks[i:] の先頭の、改行を含まないコメント（行の中の /* */）を飛ばした添字を返します。
+// 宣言の名前とラベルと `{`・`=` の間に置ける。
+func skipInlineComments(toks hclsyntax.Tokens, i int) int {
+	for i < len(toks) && toks[i].Type == hclsyntax.TokenComment && !bytes.ContainsRune(toks[i].Bytes, '\n') {
+		i++
+	}
+
+	return i
 }
 
 // lexedDecl は、階層 stack の中の block の頭 name labels が、突き合わせに使う宣言なら、それを返します。

@@ -37,3 +37,23 @@ func FuzzLexDecls(f *testing.F) {
 		}
 	})
 }
+
+// FuzzSourceContacts は、構文の木で読める入力では、字句の経路が同じ宣言を拾い、errCount にならないことを見る
+// （どちらかの経路だけが拾い損ねる形を探す）。
+func FuzzSourceContacts(f *testing.F) {
+	for _, seed := range []string{
+		rootTF,
+		usecaseTF,
+		"terraform {\n  required_providers {\n    aws /* c */ = { source = \"hashicorp/aws\" }\n  }\n}\n",
+		"resource /* c */ \"\\u0061ws_route53_zone\" z {\n}\n",
+		"locals {} # c\nresource \"aws_ssm_parameter\" \"p\" {}\n",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, src string) {
+		_, err := sourceContacts("x.tf", []byte(src), lexDecls)
+		if errors.Is(err, errCount) {
+			t.Fatalf("構文の木と字句の経路が食い違いました: %v", err)
+		}
+	})
+}
