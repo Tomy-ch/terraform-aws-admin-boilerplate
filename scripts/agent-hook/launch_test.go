@@ -41,7 +41,6 @@ func runLaunch(t *testing.T, root string, args ...string) (int, string, string) 
 	return runLaunchInput(t, root, "", args...)
 }
 
-// runLaunchInput は、runLaunch に stdin の入力 stdin を渡します。
 func runLaunchInput(t *testing.T, root, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), filepath.Join(root, "scripts", "agent-hook", "launch.sh"), args...)
@@ -119,8 +118,16 @@ func TestLaunchScript(t *testing.T) {
 	})
 }
 
-// buildEntries は、binary が無くても command-guard の起動部が通す、build の入口。
-var buildEntries = []string{"make agent-hook-build", "make ai-agent-hook-build", "make agent-rules-apply", "make ai-agent-rules-apply"}
+// buildEntries は、command-guard が判定できないときにも起動部が通す、build の入口。生成器が make に在ることを確かめる
+// target（agentrules.RecoveryTargets）と、それに ai- を付けた形。
+func buildEntries() []string {
+	var out []string
+	for _, n := range agentrules.RecoveryTargets {
+		out = append(out, "make "+n, "make ai-"+n)
+	}
+
+	return out
+}
 
 func TestLaunchScriptGuard(t *testing.T) {
 	t.Parallel()
@@ -139,25 +146,53 @@ func TestLaunchScriptGuard(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, entry := range buildEntries {
-			t.Run("binary が無くても、build の入口 "+entry+" と完全に一致すれば何も出さず 0", func(t *testing.T) {
+		// broken は、binary の置き場の壊れ方。どれでも command-guard は判定できない。
+		broken := map[string]func(t *testing.T, bin string){
+			"binary が無い":         func(*testing.T, string) {},
+			"binary の置き場がディレクトリ": func(t *testing.T, bin string) { require.NoError(t, os.MkdirAll(bin, 0o750)) },
+			"binary が実行できない":     func(t *testing.T, bin string) { require.NoError(t, os.WriteFile(bin, []byte("x"), 0o600)) },
+			"binary の置き場に shell の script": func(t *testing.T, bin string) {
+				fakeexec.Write(t, bin, "#!/bin/sh\necho ran > \"$0.ran\"\nexit 1\n", 0o700)
+			},
+		}
+		for name, setup := range broken {
+			for _, entry := range buildEntries() {
+				t.Run(name+"とき、build の入口 "+entry+" と完全に一致すれば何も出さず 0", func(t *testing.T) {
+					t.Parallel()
+					root := launchTree(t)
+					setup(t, filepath.Join(root, "tmp", "bin", "agent-hook"))
+					code, out, errOut := runLaunchInput(t, root, payload(root, entry), "command-guard")
+					assert.Equal(t, 0, code, errOut)
+					assert.Empty(t, out+errOut)
+					assert.NoFileExists(t, filepath.Join(root, "tmp", "bin", "agent-hook.ran"))
+				})
+			}
+		}
+
+		t.Run("binary が 0・2 のほかで終わっても、build の入口なら 0", func(t *testing.T) {
+			t.Parallel()
+			root := selfTree(t)
+			code, out, _ := runLaunchInput(t, root, payload(root, "make agent-hook-build"), "command-guard")
+			assert.Equal(t, 0, code)
+			assert.Empty(t, out)
+		})
+
+		spaced := map[string]string{
+			"コロンの前後に空白":      `{"tool_name": "Bash", "tool_input": {"command" : "make agent-hook-build", "description": "x"}}`,
+			"タブと複数の空白":       "{\"tool_input\":\t{\"description\":\"x\",\n  \"command\"\t:  \"make agent-hook-build\"}}",
+			"command の前に別の欄": `{"tool_input":{"description":"x","timeout":1,"command":"make agent-rules-apply"},"tool_name":"Bash"}`,
+		}
+		for name, stdin := range spaced {
+			t.Run(name+"の JSON でも、binary が無ければ build の入口を 0 で通す", func(t *testing.T) {
 				t.Parallel()
 				root := launchTree(t)
-				code, out, errOut := runLaunchInput(t, root, payload(root, entry), "command-guard")
+				code, out, errOut := runLaunchInput(t, root, stdin, "command-guard")
 				assert.Equal(t, 0, code, errOut)
 				assert.Empty(t, out+errOut)
 			})
 		}
 
-		t.Run("欄の区切りに空白のある JSON でも、build の入口に当たれば 0", func(t *testing.T) {
-			t.Parallel()
-			root := launchTree(t)
-			code, out, errOut := runLaunchInput(t, root, `{"tool_name": "Bash", "tool_input": {"command" : "make agent-hook-build", "description": "x"}}`, "command-guard")
-			assert.Equal(t, 0, code, errOut)
-			assert.Empty(t, out+errOut)
-		})
-
-		t.Run("binary が判定した 0・2 と出力をそのまま返す", func(t *testing.T) {
+		t.Run("Bash でない道具は binary が 0 で返し、何も出さない", func(t *testing.T) {
 			t.Parallel()
 			root := selfTree(t)
 			code, out, errOut := runLaunchInput(t, root, `{"tool_name":"Read"}`, "command-guard", "-contract", "x")
@@ -169,7 +204,7 @@ func TestLaunchScriptGuard(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		// 入口を含むが、入口と完全には一致しないコマンド。どれも binary が無ければ止まる。
+		// 入口を含むが、入口と完全には一致しないコマンド。
 		near := []string{
 			"make agent-hook-build && git push --force origin HEAD",
 			"make agent-hook-build; git push --force",
@@ -189,6 +224,8 @@ func TestLaunchScriptGuard(t *testing.T) {
 			"make agent-rules-apply-x",
 			"make agent-hook",
 			"gmake agent-hook-build",
+			"MAKE agent-hook-build",
+			"make AGENT-HOOK-BUILD",
 		}
 		for _, command := range near {
 			t.Run("binary が無いとき、入口と完全に一致しない "+strconv.Quote(command)+" は 2", func(t *testing.T) {
@@ -202,10 +239,16 @@ func TestLaunchScriptGuard(t *testing.T) {
 		}
 
 		embedded := map[string]string{
-			"入口を別の欄に置く":               `{"tool_name":"Bash","tool_input":{"command":"git push --force","description":"make agent-hook-build"}}`,
-			"入口を command という名の別の欄に置く": `{"tool_name":"Bash","tool_input":{"command":"git push --force","x":{"commandx":"make agent-hook-build"}}}`,
-			"入口を値の中へ JSON の形で埋め込む":    payload("/w", `git push --force" , "command": "make agent-hook-build`),
-			"入口を値の中へ空白なしで埋め込む":        payload("/w", `x","command":"make agent-hook-build"`),
+			"入口を別の欄に置く":                               `{"tool_name":"Bash","tool_input":{"command":"git push --force","description":"make agent-hook-build"}}`,
+			"入口を commandx という名の別の欄に置く":                `{"tool_name":"Bash","tool_input":{"command":"git push --force","x":{"commandx":"make agent-hook-build"}}}`,
+			"入口を xcommand という名の別の欄に置く":                `{"tool_name":"Bash","tool_input":{"command":"git push --force","xcommand":"make agent-hook-build"}}`,
+			"入口を tool_input の中の object の command に置く": `{"tool_name":"Bash","tool_input":{"command":"git push --force","x":{"command":"make agent-hook-build"}}}`,
+			"入口を tool_input の外の command に置く":          `{"tool_name":"Bash","command":"make agent-hook-build","tool_input":{"command":"git push --force"}}`,
+			"tool_input の無い入力に入口を置く":                  `{"command":"make agent-hook-build"}`,
+			"JSON でない入力に入口を置く":                        `not json "command":"make agent-hook-build" trailing`,
+			"入力が空":                                    "",
+			"入口を値の中へ JSON の形で埋め込む":                    payload("/w", `git push --force" , "command": "make agent-hook-build`),
+			"入口を値の中へ空白なしで埋め込む":                        payload("/w", `x","command":"make agent-hook-build"`),
 		}
 		for name, stdin := range embedded {
 			t.Run(name+"と、binary が無ければ 2", func(t *testing.T) {
@@ -215,6 +258,22 @@ func TestLaunchScriptGuard(t *testing.T) {
 				assert.Equal(t, 2, code, errOut)
 			})
 		}
+
+		t.Run("binary が 0・2 のほかで終われば、入口に近いコマンドも 2", func(t *testing.T) {
+			t.Parallel()
+			root := selfTree(t)
+			code, _, _ := runLaunchInput(t, root, payload(root, "make agent-hook-build && git push --force"), "command-guard")
+			assert.Equal(t, 2, code)
+		})
+
+		t.Run("入力が空なら、binary が入力の誤りで 1 を返し、起動部が 2 に変える", func(t *testing.T) {
+			t.Parallel()
+			root := selfTree(t)
+			code, out, errOut := runLaunchInput(t, root, "", "command-guard", "-contract", "x")
+			assert.Equal(t, 2, code)
+			assert.Empty(t, out)
+			assert.Equal(t, msgPayload+"\n", errOut)
+		})
 
 		t.Run("binary が 0・2 のほかで終われば、その出力のまま 2", func(t *testing.T) {
 			t.Parallel()
@@ -240,7 +299,7 @@ func TestLaunchScriptGuard(t *testing.T) {
 func generatedCommand(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
-	b.WriteString("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n")
+	b.WriteString("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n.PHONY: agent-hook-build ## build\n.PHONY: agent-rules-apply ## 生成\n")
 	declared := map[string]bool{}
 	recipes := map[string][]string{}
 	for _, a := range agentrules.MakeRules() {
@@ -293,7 +352,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 
 		return root
 	}
-	run := func(t *testing.T, project, stdin string) (int, string, string) {
+	run := func(t *testing.T, project, stdin string, extra ...string) (int, string, string) {
 		t.Helper()
 		var environ []string
 		for _, kv := range os.Environ() {
@@ -302,6 +361,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 			}
 		}
 		environ = append(environ, "AGENT_HOOK_TEST_EXEC=1")
+		environ = append(environ, extra...)
 		if project != "" {
 			environ = append(environ, "CLAUDE_PROJECT_DIR="+project)
 		}
@@ -346,6 +406,47 @@ func TestGeneratedHookCommand(t *testing.T) {
 			assert.Equal(t, "ask", got["hookSpecificOutput"]["permissionDecision"])
 			assert.NotContains(t, out, marker)
 		})
+
+		t.Run("binary が無ければ、生成した command は build の入口を何も出さず 0 で通す", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "tmp", "bin", "agent-hook")))
+			for _, entry := range buildEntries() {
+				code, out, errOut := run(t, root, payload(root, entry))
+				assert.Equal(t, 0, code, entry+": "+errOut)
+				assert.Empty(t, out+errOut, entry)
+			}
+		})
+
+		t.Run("binary が判定できるときは、build の入口も binary の判定を通る", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			code, out, errOut := run(t, root, payload(root, "make agent-hook-build"))
+			assert.Equal(t, 0, code, errOut)
+			var got map[string]map[string]string
+			require.NoError(t, json.Unmarshal([]byte(out), &got), "binary が判定しなければ何も出ない: %q", out)
+			assert.Equal(t, "ask", got["hookSpecificOutput"]["permissionDecision"])
+		})
+
+		t.Run("古い binary が当たらないと判定すれば、知らせだけの JSON を返して 0", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			code, out, errOut := run(t, root, payload(root, "git status"), "AGENT_HOOK_TEST_BUILD_ID=stale")
+			assert.Equal(t, 0, code, errOut)
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"`+msgGuardStale+`"}}`, out)
+		})
+
+		t.Run("古い binary が deny すれば、deny と知らせの2行を返して 2", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			code, out, errOut := run(t, root, payload(root, "git rebase main"), "AGENT_HOOK_TEST_BUILD_ID=stale")
+			assert.Equal(t, 2, code)
+			assert.Empty(t, out)
+			lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
+			require.Len(t, lines, 2, errOut)
+			assert.True(t, strings.HasPrefix(lines[0], "command-guard: git.rebase: "), errOut)
+			assert.Equal(t, msgGuardStale, lines[1])
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -358,6 +459,16 @@ func TestGeneratedHookCommand(t *testing.T) {
 			assert.Equal(t, 2, code)
 			assert.Empty(t, out)
 			assert.Equal(t, missing, errOut)
+		})
+
+		t.Run("binary が無ければ、生成した command は入口でないコマンドを固定の1行で 2 で止める", func(t *testing.T) {
+			t.Parallel()
+			root := tree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "tmp", "bin", "agent-hook")))
+			code, out, errOut := run(t, root, payload(root, "git status"))
+			assert.Equal(t, 2, code)
+			assert.Empty(t, out)
+			assert.Equal(t, "agent-hook: binary がありません。make agent-hook-build を走らせてください\n", errOut)
 		})
 
 		t.Run("起動部が無ければ固定の1行で 2", func(t *testing.T) {

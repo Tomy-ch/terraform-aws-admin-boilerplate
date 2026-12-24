@@ -42,7 +42,7 @@
 
 起動部は `scripts/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
 
-**command-guard は、判定できないときに止める側へ倒れる。** 失敗は exit 2 で返し、hook には `"onFailure": "block"` を置く（起動できない・期限を過ぎた・0 と 2 のほかで終わった、のどれでも Claude Code が呼び出しを止める）。止まったままにならないよう、コマンドが build の入口 —— `make agent-hook-build`・`make ai-agent-hook-build`・`make agent-rules-apply`・`make ai-agent-rules-apply` —— と完全に一致するときだけ、起動部は binary の状態を見ずに通す。前後の空白、引数、代入、複合のコマンドが付けば一致しない。
+**command-guard は、判定できないときに止める側へ倒れる。** 失敗は exit 2 で返し、hook には `"onFailure": "block"` を置く。公式の hooks の文書（code.claude.com の「Block the action when a hook fails」、2026-12-24 に確認）によれば、起動できない・期限を過ぎた・0 と 2 のほかで終わった、のどれでも Claude Code が呼び出しを止める。止まったままにならないよう、判定できなかったときも、コマンドが build の入口 —— `make agent-hook-build`・`make ai-agent-hook-build`・`make agent-rules-apply`・`make ai-agent-rules-apply` —— と完全に一致すれば、起動部は通す。前後の空白、引数、代入、複合のコマンドが付けば一致しない。binary が判定できるときは、入口もその判定に従う。入口の一覧は起動部の `entries` が持ち、`make agent-rules-apply` と `make agent-rules-check` は、その target（`lib/agentrules` の `RecoveryTargets`）が make に在ることを確かめる。
 
 | 状態 | 誰が見つけるか | 知らせ | guard だけが止める操作 | ほかの操作 |
 | --- | --- | --- | --- | --- |
@@ -51,10 +51,11 @@
 | binary だけ古い | binary | `make agent-hook-build` を案内する1行を判定に添える | binary の表で判定する | 通る |
 | 設定だけ古い・新しい | binary | `make agent-rules-apply` と `make agent-hook-build` を案内する1行を判定に添える | 同上 | 通る |
 | 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 2 | 止まる | 止まる |
-| 入力の異常・panic・期限切れ | binary（起動部が exit 2 に変える） | 種類だけの固定の1行 | 止まる | 止まる |
+| 入力の異常・source を読めない・判定の前の期限切れ・判定の外の panic | binary（起動部が exit 2 に変える） | 種類だけの固定の1行 | 止まる | 止まる |
+| 判定の途中の期限切れ・判定の中の panic | binary | 確認の理由に種類を出す | 確認を出す（ask） | 確認を出す（ask） |
 | hook の期限（10秒）を過ぎた・hook を起動できない | Claude Code | Claude Code の定型の誤り | 止まる（`onFailure`） | 止まる |
 
-古い binary の表は、手元の木の宣言の変更をまだ知らない。添える1行は、deny では stderr の2行目に、ask と当たらないときは JSON の `additionalContext` に出す。知らせは入力の断片と path を含まない。
+古い binary の表は、手元の木の宣言の変更をまだ知らない —— 宣言に足したばかりの guard だけの deny は、build し直すまで効かない（所有者の決定、2026-12-24）。添える1行は、deny では stderr の2行目に、ask と当たらないときは JSON の `additionalContext` に出す。知らせは入力の断片と path を含まない。
 
 **止める側へ倒れることが前提とするもの**（どれも検査を持たない）:
 

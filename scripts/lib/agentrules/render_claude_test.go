@@ -301,10 +301,9 @@ type localSettings struct {
 	Hooks map[string][]struct {
 		Matcher string `json:"matcher"`
 		Hooks   []struct {
-			Type    string `json:"type"`
-			Command string `json:"command"`
-			Timeout int    `json:"timeout"`
-			// OnFailure は、本番の表の command-guard の行だけが持つ。
+			Type      string `json:"type"`
+			Command   string `json:"command"`
+			Timeout   int    `json:"timeout"`
 			OnFailure string `json:"onFailure"`
 		} `json:"hooks"`
 	} `json:"hooks"`

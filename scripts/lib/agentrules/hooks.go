@@ -58,12 +58,32 @@ type HookRow struct {
 	// Timeout は秒。
 	Timeout int
 	// OnFailure は、hook が起動できないか、期限を過ぎたか、0・2 のほかで終わったときに、Claude Code が元の操作を止めるか
-	// （OnFailureBlock）。空なら止めない。Claude の行にだけ置ける（Codex の hook の設定に同じ欄があるかを確かめていない）。
+	// （OnFailureBlock）。空なら止めない。Claude の command-guard の行にだけ置ける（起動部の失敗を exit 2 にするのも
+	// command-guard だけである。hookCommand）。
 	OnFailure string
 }
 
 // OnFailureBlock は、hook の失敗で元の操作を止める、Claude Code の hook の onFailure の値。
 const OnFailureBlock = "block"
+
+// RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent-hook/launch.sh の entries）が通す、build
+// の入口の make target。起動部は、これらと、それに ai- を付けた形を字面で持つ。生成器は、これらが make に在ることを確かめる
+// —— 改名で、止まった窓から戻る経路が黙って消えないため。
+var RecoveryTargets = []string{"agent-hook-build", "agent-rules-apply"}
+
+// ErrRecovery は、起動部が通す build の入口が、make の宣言と合わないこと。
+var ErrRecovery = xerrors.New("起動部が通す build の入口が make の宣言と合いません")
+
+// checkRecovery は、RecoveryTargets がすべて info の target に在ることを確かめます。
+func checkRecovery(info MakeInfo) error {
+	for _, name := range RecoveryTargets {
+		if !slices.ContainsFunc(info.targets, func(t target) bool { return t.name == name }) {
+			return xerrors.Wrapf(ErrRecovery, "宣言に無い: %s", name)
+		}
+	}
+
+	return nil
+}
 
 // hookTable は、Claude Code と Codex に登録する hook。同じ event に複数の行を置くと、それぞれ別の hook として並ぶ。
 var hookTable = []HookRow{
@@ -110,8 +130,8 @@ type hookEntry struct {
 	OnFailure              string `json:"onFailure,omitempty"`
 }
 
-// validateHooks は、表の行の形を確かめます。欄の欠けた行、知らないエージェントか event、上限を超える SessionEnd の timeout、
-// OnFailureBlock のほかの OnFailure と Codex の行の OnFailure、エージェント・event・matcher・下位コマンドが同じ2行は ErrTable —— 後から hook を足す変更が、先の登録を黙って重ねないため。
+// validateHooks は、表の行の形を確かめ、崩れた行を ErrTable にします。エージェント・event・matcher・下位コマンドが同じ2行も
+// ErrTable —— 後から hook を足す変更が、先の登録を黙って重ねないため。
 func validateHooks(rows []HookRow) error {
 	seen := map[HookRow]bool{}
 	for _, h := range rows {
@@ -125,8 +145,8 @@ func validateHooks(rows []HookRow) error {
 			return xerrors.Wrapf(ErrTable, "知らない event の hook の行: %+v", h)
 		case h.Event == EventSessionEnd && h.Timeout > sessionEndTimeout:
 			return xerrors.Wrapf(ErrTable, "SessionEnd の timeout は %d 秒まで: %+v", sessionEndTimeout, h)
-		case h.OnFailure != "" && (h.OnFailure != OnFailureBlock || h.Agent != AgentClaude):
-			return xerrors.Wrapf(ErrTable, "onFailure は Claude の行の %q だけ: %+v", OnFailureBlock, h)
+		case h.OnFailure != "" && (h.OnFailure != OnFailureBlock || h.Agent != AgentClaude || h.Sub != subCommandGuard):
+			return xerrors.Wrapf(ErrTable, "onFailure は Claude の command-guard の行の %q だけ: %+v", OnFailureBlock, h)
 		case seen[key]:
 			return xerrors.Wrapf(ErrTable, "同じ hook の行が2つある: %+v", h)
 		}

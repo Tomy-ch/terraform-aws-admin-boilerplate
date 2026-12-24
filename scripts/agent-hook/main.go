@@ -47,14 +47,17 @@ const (
 
 // 固定の1行。
 const (
-	msgUsage    = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
-	msgPayload  = "agent-hook: hook の入力が読めません"
-	msgStale    = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
-	msgContract = "agent-hook: 設定と binary の版が合わず、binary の表で判定しました。make agent-rules-apply と make agent-hook-build を走らせてください"
-	msgProject  = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
-	msgInternal = "agent-hook: 内部の誤り"
-	msgDeadline = "agent-hook: hook の期限までに終えられません"
-	msgLookup   = "agent-hook: 作業ツリーの直下を問えません"
+	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
+	msgPayload = "agent-hook: hook の入力が読めません"
+	msgStale   = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
+	msgSource  = "agent-hook: binary の入力の source を読めません"
+	// msgGuardStale と msgGuardContract は、command-guard が binary の表で判定したうえで添える1行。
+	msgGuardStale    = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	msgGuardContract = "agent-hook: 設定と binary の版が合わず、binary の表で判定しました。make agent-rules-apply と make agent-hook-build を走らせてください"
+	msgProject       = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
+	msgInternal      = "agent-hook: 内部の誤り"
+	msgDeadline      = "agent-hook: hook の期限までに終えられません"
+	msgLookup        = "agent-hook: 作業ツリーの直下を問えません"
 )
 
 var (
@@ -239,15 +242,20 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 	}
 	var notice string
 	if err := checkIdentity(ctx, project, e.buildID); err != nil {
-		if ctx.Err() != nil {
+		switch {
+		case ctx.Err() != nil:
 			fmt.Fprintln(e.stderr, msgDeadline)
 
 			return exitError
+		case !xerrors.Is(err, errStaleBinary):
+			fmt.Fprintln(e.stderr, msgSource)
+
+			return exitError
 		}
-		notice = msgStale
+		notice = msgGuardStale
 	}
 	if checkContract(*contract) != nil {
-		notice = msgContract
+		notice = msgGuardContract
 	}
 	tree, treeErr := toplevel(p.Cwd)
 	g := guard{

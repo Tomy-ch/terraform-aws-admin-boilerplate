@@ -131,8 +131,9 @@ func Test_main(t *testing.T) {
 		{name: "下位コマンドが無ければ 1", stdin: payload(dir, "git status"), code: 1},
 		{name: "知らない下位コマンドは 1", stdin: payload(dir, "git status"), args: []string{"session-" + marker}, code: 1},
 		{name: "-contract が無ければ 1", stdin: payload(dir, "git status"), args: []string{"command-guard"}, code: 1},
-		{name: "設定だけ古い（契約の版が違う）なら binary の表で判定し、deny の1行に古いことを添えて 2", stdin: payload(dir, "git rebase "+marker), args: []string{"command-guard", "-contract", "x" + contract}, code: 2, stderr: "command-guard: git.rebase: ", notice: msgContract},
-		{name: "binary だけ古い（埋め込んだ識別が違う）なら binary の表で判定し、deny の1行に古いことを添えて 2", stdin: payload(dir, "git rebase "+marker), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: guardArgs, code: 2, stderr: "command-guard: git.rebase: ", notice: msgStale},
+		{name: "設定だけ古い（契約の版が違う）なら binary の表で判定し、deny の1行に古いことを添えて 2", stdin: payload(dir, "git rebase "+marker), args: []string{"command-guard", "-contract", "x" + contract}, code: 2, stderr: "command-guard: git.rebase: ", notice: msgGuardContract},
+		{name: "識別も契約も違えば、deny の2行目は契約の知らせ", stdin: payload(dir, "git rebase "+marker), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: []string{"command-guard", "-contract", "x" + contract}, code: 2, stderr: "command-guard: git.rebase: ", notice: msgGuardContract},
+		{name: "binary だけ古い（埋め込んだ識別が違う）なら binary の表で判定し、deny の1行に古いことを添えて 2", stdin: payload(dir, "git rebase "+marker), env: []string{"AGENT_HOOK_TEST_BUILD_ID=stale"}, args: guardArgs, code: 2, stderr: "command-guard: git.rebase: ", notice: msgGuardStale},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -294,11 +295,11 @@ func Test_runCommandGuard(t *testing.T) {
 				notice  string
 				ask     bool
 			}{
-				{name: "埋め込んだ識別が無いとき、当たらなければ 0 で知らせを文脈へ", id: "", args: []string{"-contract", agentrules.Contract()}, command: "git status", notice: msgStale},
-				{name: "契約の版が違うとき、当たらなければ 0 で知らせを文脈へ", id: id, args: []string{"-contract", "x"}, command: "git status", notice: msgContract},
-				{name: "埋め込んだ識別が無いとき、ask は確認に知らせを添える", id: "", args: []string{"-contract", agentrules.Contract()}, command: "terraform import a b", notice: msgStale, ask: true},
-				{name: "契約の版が違うとき、ask は確認に知らせを添える", id: id, args: []string{"-contract", "x"}, command: "terraform import a b", notice: msgContract, ask: true},
-				{name: "識別も契約も違うとき、契約の知らせを優先する", id: "", args: []string{"-contract", "x"}, command: "git status", notice: msgContract},
+				{name: "埋め込んだ識別が無いとき、当たらなければ 0 で知らせを文脈へ", id: "", args: []string{"-contract", agentrules.Contract()}, command: "git status", notice: msgGuardStale},
+				{name: "契約の版が違うとき、当たらなければ 0 で知らせを文脈へ", id: id, args: []string{"-contract", "x"}, command: "git status", notice: msgGuardContract},
+				{name: "埋め込んだ識別が無いとき、ask は確認に知らせを添える", id: "", args: []string{"-contract", agentrules.Contract()}, command: "terraform import a b", notice: msgGuardStale, ask: true},
+				{name: "契約の版が違うとき、ask は確認に知らせを添える", id: id, args: []string{"-contract", "x"}, command: "terraform import a b", notice: msgGuardContract, ask: true},
+				{name: "識別も契約も違うとき、契約の知らせを優先する", id: "", args: []string{"-contract", "x"}, command: "git status", notice: msgGuardContract},
 			}
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -347,6 +348,19 @@ func Test_runCommandGuard(t *testing.T) {
 			{name: "余計な引数", dir: dir, id: id, args: []string{"-contract", "x", "y"}, msg: msgUsage},
 			{name: "Claude Code でないエージェント", dir: dir, id: id, args: []string{"-agent", "codex", "-contract", agentrules.Contract()}, msg: msgUsage},
 		}
+		t.Run("binary の入力の source を読めなければ、判定せずに固定の1行で 1", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
+			dir := project(t)
+			id, err := sourceHash(t.Context(), dir)
+			require.NoError(t, err)
+			require.NoError(t, os.Chmod(filepath.Join(dir, "scripts", "go.mod"), 0o000))
+			e, out, errb := testEnv(dir, id, "")
+			assert.Equal(t, 1, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "git status"), e))
+			assert.Equal(t, msgSource+"\n", errb.String())
+			assert.Empty(t, out.String())
+		})
+
 		for _, tc := range cases {
 			t.Run(tc.name+"なら固定の1行で 1", func(t *testing.T) {
 				t.Parallel()
@@ -390,8 +404,8 @@ func Test_report(t *testing.T) {
 			e, out, errb := testEnv("", "", "")
 			d := dec
 			d.Verdict = agentrules.Deny
-			assert.Equal(t, 2, report(d, msgStale, e))
-			assert.Equal(t, "command-guard: x.y: 理由（根拠）\n"+msgStale+"\n", errb.String())
+			assert.Equal(t, 2, report(d, msgGuardStale, e))
+			assert.Equal(t, "command-guard: x.y: 理由（根拠）\n"+msgGuardStale+"\n", errb.String())
 			assert.Empty(t, out.String())
 		})
 
@@ -400,16 +414,16 @@ func Test_report(t *testing.T) {
 			e, out, errb := testEnv("", "", "")
 			d := dec
 			d.Verdict = agentrules.Ask
-			assert.Equal(t, 0, report(d, msgStale, e))
-			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"command-guard: x.y: 理由","additionalContext":"`+msgStale+`"}}`, out.String())
+			assert.Equal(t, 0, report(d, msgGuardStale, e))
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"command-guard: x.y: 理由","additionalContext":"`+msgGuardStale+`"}}`, out.String())
 			assert.Empty(t, errb.String())
 		})
 
 		t.Run("当たらないときに知らせを添えると、判定の欄の無い JSON で 0", func(t *testing.T) {
 			t.Parallel()
 			e, out, errb := testEnv("", "", "")
-			assert.Equal(t, 0, report(agentrules.Decision{Verdict: agentrules.None}, msgContract, e))
-			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"`+msgContract+`"}}`, out.String())
+			assert.Equal(t, 0, report(agentrules.Decision{Verdict: agentrules.None}, msgGuardContract, e))
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"`+msgGuardContract+`"}}`, out.String())
 			assert.Empty(t, errb.String())
 		})
 
