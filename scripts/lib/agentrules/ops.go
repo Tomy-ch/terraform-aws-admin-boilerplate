@@ -196,7 +196,7 @@ var ops = []Op{
 	{
 		ID: "gh.workflow", Pattern: [][]string{{"gh"}, {"workflow"}, {"run", "enable", "disable"}},
 		Codex: Forbidden, CodexFile: ghRules,
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "workflow_dispatch の起動と workflow の有効・無効は人が行う",
 		Basis:  "AGENTS.md Git 規約",
 	},
@@ -246,11 +246,9 @@ var ops = []Op{
 		Reason: "backend の state を移さず、backend の設定を置き換えない（AGENTS.md トリップワイヤ 8）",
 	},
 	{
-		ID: "aws.any", Pattern: [][]string{{"aws"}},
+		ID: "aws.codex", Pattern: [][]string{{"aws"}},
 		Codex: Forbidden, CodexFile: localRules,
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "AWS の API を呼ばない。確かめは mock・plan・CI で行う（ADR-0501 決定30）",
-		Basis:  "所有者の決定（aws は既定で確かめてから走らせる）",
 	},
 	{
 		ID: "install.codex", Pattern: [][]string{{"sudo", "brew", "npm", "pnpm", "pip", "pip3", "uv", "go"}, {"install", "add", "i"}},
@@ -280,6 +278,10 @@ var ops = []Op{
 	},
 
 	// ここから下は Claude だけの行。Codex の判定は上の行が持つ。
+	//
+	// Claude の deny は、所有者がどんな状況でも許さない操作だけに置く（履歴の書き換え、保護 ref への push、実環境への
+	// apply、秘密を出力に載せる操作）。迷う操作は ask にする。ask は所有者が答えるまでセッションを止めるので、無人で
+	// 進むのは規則の無い操作だけである。
 	{
 		ID: "git.push.force", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce},
 		Claude: Deny, Unknown: Deny,
@@ -293,7 +295,7 @@ var ops = []Op{
 	},
 	{
 		ID: "git.push.tag", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushTag},
-		Claude: Deny, Unknown: Ask, Static: pairs("git push --tags"),
+		Claude: Ask, Unknown: Ask, Static: pairs("git push --tags"),
 		Reason: "tag を push しない。リリースのタグは所有者が打つ", Basis: "AGENTS.md Git 規約",
 	},
 	{
@@ -308,7 +310,7 @@ var ops = []Op{
 	},
 	{
 		ID: "git.amend", Pattern: [][]string{{"git"}, {"commit"}}, Match: gitAmend{},
-		Claude: Deny, Unknown: Deny, Static: pairs("git commit --amend"),
+		Claude: Ask, Unknown: Ask, Static: pairs("git commit --amend"),
 		Reason: "amend をしない。修正は新しい commit として積む", Basis: "AGENTS.md Git 規約",
 	},
 	{
@@ -318,96 +320,104 @@ var ops = []Op{
 	},
 	{
 		ID: "git.switch.protected", Pattern: [][]string{{"git"}, {"switch", "checkout", "worktree"}}, Match: gitSwitchProtected{},
-		Claude: Deny, Unknown: Ask,
+		Claude: Ask, Unknown: Ask,
 		Static: []string{"git switch {deploy}", "git switch {deploy} *", "git switch {line}*", "git checkout {deploy}"},
 		Reason: "保護ブランチへ切り替えない", Basis: "AGENTS.md Git 規約（保護ブランチの checkout）",
 	},
 	{
-		ID: "tf.change", Pattern: [][]string{{"terraform"}, {"apply", "destroy", "import", "refresh", "taint", "untaint", "force-unlock"}},
+		ID: "tf.apply", Pattern: [][]string{{"terraform"}, {"apply", "destroy"}},
 		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "実環境と state を変えない", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "実環境へ apply しない", Basis: "AGENTS.md トリップワイヤ 8",
+	},
+	{
+		ID: "tf.change", Pattern: [][]string{{"terraform"}, {"import", "refresh", "taint", "untaint", "force-unlock"}},
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Reason: "state を変える。回復で所有者が許して走らせる", Basis: "AGENTS.md トリップワイヤ 8",
 	},
 	{
 		ID: "tf.state.change", Pattern: [][]string{{"terraform"}, {"state"}, {"mv", "rm", "push", "replace-provider"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "state を書き換えない", Basis: "AGENTS.md トリップワイヤ 8",
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Reason: "state を書き換える", Basis: "AGENTS.md トリップワイヤ 8",
 	},
 	{
-		ID: "tf.workspace.change", Pattern: [][]string{{"terraform"}, {"workspace"}, {"new", "delete"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "backend の workspace を作らず、消さない", Basis: "AGENTS.md トリップワイヤ 8",
+		ID: "tf.workspace.change", Pattern: [][]string{{"terraform"}, {"workspace"}, {"new", "delete", "select"}},
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Reason: "backend の workspace を作る・消す・手元の選択を書く", Basis: "AGENTS.md トリップワイヤ 8",
 	},
 	{
 		ID: "tf.init.migrate", Pattern: [][]string{{"terraform"}, {"init"}}, Match: anyFlag{names: []string{"-migrate-state", "-force-copy", "-reconfigure"}},
-		Claude: Deny, Unknown: Deny,
-		Reason: "backend の state を移さず、backend の設定を置き換えない", Basis: "AGENTS.md トリップワイヤ 8",
+		Claude: Ask, Unknown: Ask,
+		Reason: "backend の state を移す・backend の設定を置き換える", Basis: "AGENTS.md トリップワイヤ 8",
 	},
 	{
 		ID: "tf.lock", Pattern: [][]string{{"terraform"}, {"providers"}, {"lock"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "provider の lock は make tf-providers-lock で作る", Basis: ".makefiles/terraform/gates.mk の tf-providers-lock",
 	},
 	{
-		ID: "tf.backend.console", Pattern: [][]string{{"terraform"}, {"console"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "実 backend の state を読む", Basis: "計画 D5a",
+		ID: "aws.secret", Pattern: [][]string{{"aws"}}, Match: awsSecret{},
+		Claude: Deny, Unknown: Ask, Static: awsSecretStatic(),
+		Reason: "秘密・資格情報・復号の結果を返す操作を走らせない（許した時点で値が出力に載る）",
+		Basis:  "Service Authorization Reference の access level と、CLI の command reference",
 	},
 	{
-		ID: "tf.backend.state", Pattern: [][]string{{"terraform"}, {"state"}, {"list", "show", "pull"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "実 backend の state を読む", Basis: "計画 D5a",
+		ID: "aws.debug", Pattern: [][]string{{"aws"}}, Match: awsDebug{},
+		Claude: Deny, Unknown: Ask, Static: pairs("aws --debug", "aws * --debug"),
+		Reason: "--debug を使わない（資格情報を出力する）",
+		Basis:  "実測（偽の endpoint で session token を出力した）",
 	},
 	{
-		ID: "tf.backend.workspace", Pattern: [][]string{{"terraform"}, {"workspace"}, {"list", "show", "select"}},
-		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "実 backend の workspace を読む・選ぶ", Basis: "計画 D5a",
-	},
-	{
-		ID: "aws.deny", Pattern: [][]string{{"aws"}}, Match: awsDenied{},
-		Claude: Deny, Unknown: Deny, Static: awsDenyStatic(),
-		Reason: "AWS の書き込み・権限とタグの変更・秘密と資格情報を返す読み取り・認証をしない",
+		ID: "aws.write", Pattern: [][]string{{"aws"}}, Match: awsWrite{},
+		Claude: Ask, Unknown: Ask,
+		Reason: "AWS の書き込み・権限とタグの変更・認証は確かめてから走らせる",
 		Basis:  "Service Authorization Reference の access level と、CLI の command reference",
 	},
 	{
 		ID: "aws.inject", Pattern: [][]string{{"aws"}}, Match: awsInject{},
-		Claude: Deny, Unknown: Ask, Static: pairs("aws --debug", "aws * --debug"),
-		Reason: "--debug（資格情報を出力する）と、入力をファイルや JSON から差し込む形を使わない",
-		Basis:  "--debug は実測（偽の endpoint で session token を出力した）",
+		Claude: Ask, Unknown: Ask,
+		Reason: "入力をファイルや JSON から差し込む形は、字面から操作の中身が決まらない",
+		Basis:  "--cli-input-json・file:// の値は guard が読まない",
 	},
 	{
 		ID: "aws.s3-upload", Pattern: [][]string{{"aws"}, {"s3"}, {"cp", "sync"}}, Match: s3Upload{},
-		Claude: Deny, Unknown: Deny,
-		Reason: "S3 へ書かない（download は確かめてから走らせる）", Basis: "Service Authorization Reference の s3:PutObject（Write）",
+		Claude: Ask, Unknown: Ask,
+		Reason: "S3 へ書く", Basis: "Service Authorization Reference の s3:PutObject（Write）",
+	},
+	{
+		ID: "aws.any", Pattern: [][]string{{"aws"}},
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Reason: "AWS の API は確かめてから走らせる。確かめは mock・plan・CI で行う（ADR-0501 決定30）",
+		Basis:  "所有者の決定（aws は既定で確かめてから走らせる）。上の aws の行は、同じ ask のときに理由を名指すために先に置く",
 	},
 	{
 		ID: "gh.secret.write", Pattern: [][]string{{"gh"}, {"secret"}, {"set", "delete", "remove"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "secret を書かない", Basis: "所有者が行う操作",
 	},
 	{
 		ID: "gh.variable.write", Pattern: [][]string{{"gh"}, {"variable"}, {"set", "delete"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "variable を書かない", Basis: "所有者が行う操作",
 	},
 	{
 		ID: "gh.repo.edit", Pattern: [][]string{{"gh"}, {"repo"}, {"edit"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "リポジトリの設定を変えない", Basis: "所有者が行う操作",
 	},
 	{
 		ID: "gh.release.write", Pattern: [][]string{{"gh"}, {"release"}, {"create", "delete", "edit", "upload"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "リリースを書かない。公開は所有者が make tag-version の後に行う", Basis: "所有者が行う操作",
 	},
 	{
 		ID: "gh.api.write", Pattern: [][]string{{"gh"}, {"api"}}, Match: ghAPIWrite{},
-		Claude: Deny, Unknown: Ask,
+		Claude: Ask, Unknown: Ask,
 		Reason: "gh api で ruleset・environment・secret・variable・workflow・保護・リリース・保護 ref を書かない",
 		Basis:  "所有者が行う操作（CLI の下位コマンドと対にした REST の path）",
 	},
 	{
 		ID: "gh.graphql.mutation", Pattern: [][]string{{"gh"}, {"api"}}, Match: ghGraphQLMutation{},
-		Claude: Deny, Unknown: Ask,
+		Claude: Ask, Unknown: Ask,
 		Reason: "GraphQL の mutation を送らない。書き込みは CLI の下位コマンドか REST で行う",
 		Basis:  "複数の操作を持つ文書では、選ばれる操作が字面から決まらない",
 	},
@@ -423,7 +433,7 @@ var ops = []Op{
 	},
 	{
 		ID: "rtk.find-exec", Pattern: [][]string{{"rtk"}, {"find"}}, Match: anyFlag{names: []string{"-exec", "-execdir", "-ok", "-okdir", "-delete"}},
-		Claude: Deny, Unknown: Deny,
+		Claude: Ask, Unknown: Ask,
 		Static: pairs(
 			"rtk find -exec", "rtk find * -exec", "rtk find -execdir", "rtk find * -execdir",
 			"rtk find -ok", "rtk find * -ok", "rtk find -okdir", "rtk find * -okdir",
@@ -433,12 +443,12 @@ var ops = []Op{
 	},
 	{
 		ID: "rtk.passthrough", Pattern: [][]string{{"rtk"}, {"bypass", "proxy", "err", "test", "pipe", "npx", "rg", "gh", "aws", "curl"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "rtk から実体のコマンドへ引数を渡さない", Basis: "rtk 1.3.0 の下位コマンド（P4）",
 	},
 	{
 		ID: "rtk.blocked", Pattern: [][]string{{"rtk"}, {"run", "read", "log", "grep", "init", "summary", "smart"}},
-		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "rtk のこの下位コマンドは使わない", Basis: "P4 の rtk の約束",
 	},
 	{

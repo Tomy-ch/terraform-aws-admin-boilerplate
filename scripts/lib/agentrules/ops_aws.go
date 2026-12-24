@@ -4,10 +4,10 @@ import (
 	"strings"
 )
 
-// awsDenyVerbs は、どのサービスでも、操作の名前がこの接頭辞で始まれば止める動詞。接頭辞は、調べた 31 サービスの
+// awsWriteVerbs は、どのサービスでも、操作の名前がこの接頭辞で始まれば書き込みとする動詞。接頭辞は、調べた 31 サービスの
 // Service Authorization Reference で、その接頭辞の操作がすべて Write・Permissions management・Tagging のものである。
 // ハイフンの無いもの（enable・invoke など）は、操作の名前がその語そのものであるサービスがあるため。
-var awsDenyVerbs = []string{
+var awsWriteVerbs = []string{
 	"create-", "put-", "delete-", "update-", "attach-", "detach-", "tag-", "untag-",
 	"modify-", "run-", "enable", "disable", "register-", "deregister-", "associate-", "disassociate-",
 	"add-", "remove-", "set-", "reset-", "restore-", "terminate-", "reboot-", "import-",
@@ -20,7 +20,7 @@ var awsDenyVerbs = []string{
 	"unsubscribe",
 }
 
-// awsDenyOp は、サービスを名指して止める操作。op はその接頭辞で始まる操作に当たり、word が true なら操作の名前と
+// awsDenyOp は、サービスを名指す操作。op はその接頭辞で始まる操作に当たり、word が true なら操作の名前と
 // 等しいときだけ当たる（`s3api get-object` が `get-object-acl` を巻き込まないため）。
 type awsDenyOp struct {
 	svc  string
@@ -28,9 +28,9 @@ type awsDenyOp struct {
 	word bool
 }
 
-// awsDenyOps は、接頭辞が読み取りと書き込みに混ざるサービスの書き込みの操作、秘密・資格情報・復号の結果を返す
-// 読み取り、CLI の中で完結する認証と書き込みのコマンド。s3 cp・sync は向きで決まるので、ここに置かず s3Upload が見る。
-var awsDenyOps = []awsDenyOp{
+// awsWriteOps は、接頭辞が読み取りと書き込みに混ざるサービスの書き込みの操作と、CLI の中で完結する認証と書き込みの
+// コマンド。s3 cp・sync は向きで決まるので、ここに置かず s3Upload が見る。
+var awsWriteOps = []awsDenyOp{
 	{svc: "codecommit", op: "batch-associate-approval-rule-template-with-repositories"},
 	{svc: "codecommit", op: "batch-disassociate-approval-rule-template-from-repositories"},
 	{svc: "ec2", op: "batch-modify-ipam-routing-policy-registrations"},
@@ -49,12 +49,6 @@ var awsDenyOps = []awsDenyOp{
 	{svc: "ec2", op: "export-image"},
 	{svc: "ec2", op: "export-transit-gateway-routes"},
 	{svc: "cloudtrail", op: "generate-query"},
-	{svc: "kms", op: "generate-data-key"},
-	{svc: "kms", op: "generate-data-key-pair"},
-	{svc: "kms", op: "generate-data-key-pair-without-plaintext"},
-	{svc: "kms", op: "generate-data-key-without-plaintext"},
-	{svc: "kms", op: "generate-mac"},
-	{svc: "kms", op: "generate-random"},
 	{svc: "securityhub", op: "generate-recommended-policy-v2"},
 	{svc: "account", op: "start-primary-email-update"},
 	{svc: "backup", op: "start-backup-job"},
@@ -127,6 +121,28 @@ var awsDenyOps = []awsDenyOp{
 	{svc: "cloudformation", op: "test-type"},
 	{svc: "codecommit", op: "test-repository-triggers"},
 	{svc: "secretsmanager", op: "validate-resource-policy"},
+	{svc: "s3", op: "mv"},
+	{svc: "s3", op: "rm"},
+	{svc: "s3", op: "mb"},
+	{svc: "s3", op: "rb"},
+	{svc: "s3", op: "website"},
+	{svc: "s3", op: "presign"},
+	{svc: "configure", op: "set"},
+	{svc: "configure", op: "import"},
+	{svc: "configure", op: "sso"},
+	{svc: "configure", op: "mfa-login"},
+	{svc: "configure", op: "add-model"},
+	{svc: "configure", op: "agent-toolkit"},
+	{svc: "sso", op: "login"},
+	{svc: "sso", op: "logout"},
+	{svc: "rds", op: "generate-db-auth-token"},
+	{svc: "cloudformation", op: "deploy"},
+	{svc: "cloudformation", op: "package"},
+}
+
+// awsSecretOps は、秘密・資格情報・復号の結果・平文の鍵を返す操作と、それを表示する CLI のコマンド。許した時点で値が出力に
+// 載るので、確かめてから走らせる（ask）では足りない。
+var awsSecretOps = []awsDenyOp{
 	{svc: "secretsmanager", op: "get-secret-value"},
 	{svc: "secretsmanager", op: "batch-get-secret-value"},
 	{svc: "ssm", op: "get-parameter"},
@@ -146,72 +162,66 @@ var awsDenyOps = []awsDenyOp{
 	{svc: "kms", op: "encrypt"},
 	{svc: "kms", op: "sign"},
 	{svc: "kms", op: "verify"},
+	{svc: "kms", op: "generate-data-key"},
+	{svc: "kms", op: "generate-data-key-pair"},
+	{svc: "kms", op: "generate-data-key-pair-without-plaintext"},
+	{svc: "kms", op: "generate-data-key-without-plaintext"},
+	{svc: "kms", op: "generate-mac"},
+	{svc: "kms", op: "generate-random"},
 	{svc: "ecr", op: "get-authorization-token"},
 	{svc: "ec2", op: "get-password-data"},
 	{svc: "s3api", op: "get-object", word: true},
 	{svc: "sso", op: "get-role-credentials"},
-	{svc: "s3", op: "mv"},
-	{svc: "s3", op: "rm"},
-	{svc: "s3", op: "mb"},
-	{svc: "s3", op: "rb"},
-	{svc: "s3", op: "website"},
-	{svc: "s3", op: "presign"},
-	{svc: "configure", op: "set"},
-	{svc: "configure", op: "get"},
-	{svc: "configure", op: "export-credentials"},
-	{svc: "configure", op: "import"},
-	{svc: "configure", op: "sso"},
-	{svc: "configure", op: "mfa-login"},
-	{svc: "configure", op: "add-model"},
-	{svc: "configure", op: "agent-toolkit"},
-	{svc: "sso", op: "login"},
-	{svc: "sso", op: "logout"},
-	{svc: "rds", op: "generate-db-auth-token"},
 	{svc: "ecr", op: "get-login"},
 	{svc: "eks", op: "get-token"},
-	{svc: "cloudformation", op: "deploy"},
-	{svc: "cloudformation", op: "package"},
 	{svc: "codecommit", op: "credential-helper"},
+	{svc: "configure", op: "get"},
+	{svc: "configure", op: "export-credentials"},
 }
 
-// awsDenyServices は、操作を問わず止める CLI の下位コマンド（資格情報を取る・捨てる）。
-var awsDenyServices = []string{"login", "logout"}
+// awsWriteServices は、操作を問わず書き込みとする CLI の下位コマンド（資格情報を取る・捨てる）。
+var awsWriteServices = []string{"login", "logout"}
 
-// awsDenyBare は、引数が無いときだけ止める CLI の下位コマンド（対話で資格情報を書く `aws configure`）。
-var awsDenyBare = []string{"configure"}
+// awsWriteBare は、引数が無いときだけ書き込みとする CLI の下位コマンド（対話で資格情報を書く `aws configure`）。
+var awsWriteBare = []string{"configure"}
 
-// awsDenyStatic は、AWS の止める操作の Claude の静的な規則の中身を返します。
+// awsSecretStatic は、awsSecretOps の Claude の静的な規則の中身を返します。
 //
-// 動詞は `aws * <動詞>*` の1形で、サービスの名前が `*` に入る。名指しの操作は、global option の無い
-// `aws <サービス> <操作>*` と、在る `aws * <サービス> <操作>*` の2形を並べる —— 途中の `*` の前後の空白は両方要り、
-// `*` は空に当たらない。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる（安全側）。
-func awsDenyStatic() []string {
-	out := make([]string, 0, len(awsDenyVerbs)+2*(len(awsDenyOps)+len(awsDenyServices)+len(awsDenyBare)))
-	for _, v := range awsDenyVerbs {
-		out = append(out, "aws * "+v+"*")
-	}
-	for _, o := range awsDenyOps {
+// 名指しの操作ごとに、global option の無い `aws <サービス> <操作>*` と、在る `aws * <サービス> <操作>*` の2形を並べる
+// —— 途中の `*` の前後の空白は両方要り、`*` は空に当たらない。`*` は引数の値の「空白 + 接頭辞」にも当たり、止めすぎる
+// （安全側）。書き込み（awsWriteVerbs・awsWriteOps）は aws.any の `aws *` の ask が覆うので、静的な規則に出さない。
+func awsSecretStatic() []string {
+	out := make([]string, 0, 2*len(awsSecretOps))
+	for _, o := range awsSecretOps {
 		tail := "*"
 		if o.word {
 			tail = " *"
 		}
 		out = append(out, "aws "+o.svc+" "+o.op+tail, "aws * "+o.svc+" "+o.op+tail)
 	}
-	for _, s := range awsDenyServices {
-		out = append(out, "aws "+s+"*", "aws * "+s+"*")
-	}
-	for _, s := range awsDenyBare {
-		out = append(out, "aws "+s, "aws * "+s)
-	}
 
 	return out
 }
 
-// awsDenied は、AWS の止める操作（awsDenyVerbs・awsDenyOps・awsDenyServices・awsDenyBare）を、global option を
-// 除いたサービスと操作の名前で見る条件。
-type awsDenied struct{}
+// awsSecret は、awsSecretOps の操作を、global option を除いたサービスと操作の名前で見る条件。
+type awsSecret struct{}
 
-func (awsDenied) match(args []Arg, _ MatchContext) (bool, bool) {
+func (awsSecret) match(args []Arg, _ MatchContext) (bool, bool) {
+	return matchAWS(args, nil, awsSecretOps, nil, nil)
+}
+
+// awsWrite は、AWS の書き込み（awsWriteVerbs・awsWriteOps・awsWriteServices・awsWriteBare）を、global option を
+// 除いたサービスと操作の名前で見る条件。
+type awsWrite struct{}
+
+func (awsWrite) match(args []Arg, _ MatchContext) (bool, bool) {
+	return matchAWS(args, awsWriteVerbs, awsWriteOps, awsWriteServices, awsWriteBare)
+}
+
+// matchAWS は、global option を除いた aws の起動が、操作の名前の接頭辞 verbs・名指しの操作 named・操作を問わない
+// 下位コマンド services・引数の無いときだけの下位コマンド bare のどれかに当たるかを返します。当てるのに要る語が字面で
+// 決まらなければ known が false。
+func matchAWS(args []Arg, verbs []string, named []awsDenyOp, services, bare []string) (bool, bool) {
 	rest, ok := StripGlobals("aws", args)
 	if !ok {
 		return false, false
@@ -223,12 +233,12 @@ func (awsDenied) match(args []Arg, _ MatchContext) (bool, bool) {
 		return false, false
 	}
 	svc := rest[0].Text
-	for _, s := range awsDenyServices {
+	for _, s := range services {
 		if svc == s {
 			return true, true
 		}
 	}
-	for _, s := range awsDenyBare {
+	for _, s := range bare {
 		if svc == s && len(rest) == 1 {
 			return true, true
 		}
@@ -240,12 +250,12 @@ func (awsDenied) match(args []Arg, _ MatchContext) (bool, bool) {
 		return false, false
 	}
 	op := rest[1].Text
-	for _, v := range awsDenyVerbs {
+	for _, v := range verbs {
 		if strings.HasPrefix(op, v) {
 			return true, true
 		}
 	}
-	for _, o := range awsDenyOps {
+	for _, o := range named {
 		if svc == o.svc && (op == o.op || !o.word && strings.HasPrefix(op, o.op)) {
 			return true, true
 		}
@@ -254,11 +264,28 @@ func (awsDenied) match(args []Arg, _ MatchContext) (bool, bool) {
 	return false, true
 }
 
-// awsInject は、`--debug` と、入力を JSON・YAML・ファイルから差し込む形（`--cli-input-json`・`--cli-input-yaml`、
-// 値の `file://`・`fileb://`）を見る条件。どの位置に在っても当たる。
+// awsDebug は、`--debug`（資格情報を出力する）を見る条件。どの位置に在っても当たる。
+type awsDebug struct{}
+
+func (awsDebug) match(args []Arg, _ MatchContext) (bool, bool) {
+	return matchAWSArg(args, func(name, _ string, _ Arg) bool { return name == "--debug" })
+}
+
+// awsInject は、入力を JSON・YAML・ファイルから差し込む形（`--cli-input-json`・`--cli-input-yaml`、値の `file://`・
+// `fileb://`）を見る条件。どの位置に在っても当たる。
 type awsInject struct{}
 
 func (awsInject) match(args []Arg, _ MatchContext) (bool, bool) {
+	return matchAWSArg(args, func(name, value string, a Arg) bool {
+		return name == "--cli-input-json" || name == "--cli-input-yaml" ||
+			strings.HasPrefix(a.Text, "file://") || strings.HasPrefix(a.Text, "fileb://") ||
+			strings.HasPrefix(value, "file://") || strings.HasPrefix(value, "fileb://")
+	})
+}
+
+// matchAWSArg は、字面で決まる語のどれかが hit（`=` の前の名前・後ろの値・語そのもの）に当たるかを返します。当たらず、
+// 字面で決まらない語があれば known が false。
+func matchAWSArg(args []Arg, hit func(name, value string, a Arg) bool) (bool, bool) {
 	known := true
 	for _, a := range args {
 		if !a.Literal {
@@ -267,11 +294,7 @@ func (awsInject) match(args []Arg, _ MatchContext) (bool, bool) {
 			continue
 		}
 		name, value, _ := strings.Cut(a.Text, "=")
-		switch {
-		case name == "--debug", name == "--cli-input-json", name == "--cli-input-yaml":
-			return true, true
-		case strings.HasPrefix(a.Text, "file://"), strings.HasPrefix(a.Text, "fileb://"),
-			strings.HasPrefix(value, "file://"), strings.HasPrefix(value, "fileb://"):
+		if hit(name, value, a) {
 			return true, true
 		}
 	}

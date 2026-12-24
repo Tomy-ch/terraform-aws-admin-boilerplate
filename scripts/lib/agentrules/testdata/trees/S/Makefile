@@ -75,6 +75,15 @@ setup-account-baseline-default-vpc-delete:
 setup-dns-zone-signing-check:
 	$(call SETUP_DNS_RUN,dns-signing-check)
 
+.PHONY: ci-apply-dev-workload ## [CI] dev の workload root を apply する
+.PHONY: ci-opsapply-dev ## [CI] dev で manifest を実行する
+.PHONY: ci-unlock-dev-workload ## [CI] dev の workload root の lock を外す
+.PHONY: ops-migrate-local-apply ## [所有者] 手元で manifest を実行する
+
+.PHONY: release-all ## まとめて出す
+release-all: ci-apply-dev-workload
+	@echo release
+
 .PHONY: pr-plan ## PR の計画を出す（X=<target>）
 .PHONY: promotion-order-check ## 昇格の順を検査
 .PHONY: pin-images-resolve ## image の digest を解決

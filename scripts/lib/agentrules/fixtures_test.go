@@ -115,8 +115,8 @@ func treeMakeRules(t *testing.T) []CodexRule {
 	return rules
 }
 
-// treeClaudeInputs は、テスト用の木 S の宣言と branches.json から、Claude の設定を作る入力を組みます。ask の名指しと
-// 伏せを外す代入は、本物の名指しのうち S が宣言するものだけに絞る。
+// treeClaudeInputs は、テスト用の木 S の宣言と branches.json から、Claude の設定を作る入力を組みます。make の名指しの分類と
+// 伏せを外す代入は、本物のうち S が宣言するものだけに絞る。
 func treeClaudeInputs(t *testing.T) ClaudeInputs {
 	t.Helper()
 
@@ -129,14 +129,11 @@ func treeClaudeInputs(t *testing.T) ClaudeInputs {
 	require.NoError(t, err)
 	info, err := ReadMake(stmts)
 	require.NoError(t, err)
-	declared := map[string]bool{}
-	for _, tg := range info.targets {
-		declared[tg.name] = true
-	}
-	var asks []AskTarget
-	for _, a := range AskTargets() {
-		if declared[a.Target] {
-			asks = append(asks, a)
+	declared := info.declared()
+	var rules []MakeRule
+	for _, r := range MakeRules() {
+		if declared[r.Target] {
+			rules = append(rules, r)
 		}
 	}
 	unmask := map[string][]string{}
@@ -145,11 +142,12 @@ func treeClaudeInputs(t *testing.T) ClaudeInputs {
 			unmask[k] = v
 		}
 	}
-	verdicts, err := MakeVerdicts(info, recipes, asks, unmask)
+	verdicts, err := MakeVerdicts(info, recipes, rules, unmask)
 	require.NoError(t, err)
 
 	return ClaudeInputs{
-		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches, Asks: asks, Unmask: unmask, Hooks: hookTable,
+		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches, Rules: rules, Prefixes: makePrefixes,
+		Unmask: unmask, Hooks: hookTable,
 	}
 }
 

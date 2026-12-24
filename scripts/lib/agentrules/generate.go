@@ -34,7 +34,7 @@ func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches 
 	if err != nil {
 		return Output{}, err
 	}
-	verdicts, err := MakeVerdicts(info, recipes, askTargets, unmaskVars)
+	verdicts, err := MakeVerdicts(info, recipes, makeRules, unmaskVars)
 	if err != nil {
 		return Output{}, err
 	}
@@ -45,7 +45,7 @@ func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches 
 	files[MakeTargetsFile] = RenderMakeTargets(forbidden, info.Prefix)
 	settings, err := RenderClaude(ClaudeInputs{
 		Ops: ops, Make: verdicts, Prefix: info.Prefix, Branches: branches,
-		Asks: askTargets, Unmask: unmaskVars, Hooks: hookTable,
+		Rules: makeRules, Prefixes: makePrefixes, Unmask: unmaskVars, Hooks: hookTable,
 	})
 	if err != nil {
 		return Output{}, err

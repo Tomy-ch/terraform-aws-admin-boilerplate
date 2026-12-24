@@ -32,7 +32,7 @@ func project(t *testing.T) string {
 	s := filepath.Join(root, "S")
 	mk, err := os.ReadFile(filepath.Join(s, "Makefile"))
 	require.NoError(t, err)
-	mk = append(mk, []byte("\n.PHONY: tag-"+marker+" ## "+marker+"\n")...)
+	mk = append(mk, []byte("\n.PHONY: ci-apply-"+marker+" ## "+marker+"\n")...)
 	require.NoError(t, os.WriteFile(filepath.Join(s, "Makefile"), mk, 0o600))
 	require.NoError(t, os.MkdirAll(filepath.Join(s, "scripts"), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(s, "scripts", "go.mod"), []byte("module x\n"), 0o600))
@@ -108,8 +108,8 @@ func Test_main(t *testing.T) {
 		// stderr は、固定の1行の期待（空なら照らさない）。
 		stderr string
 	}{
-		{name: "deny に当たれば 2", stdin: payload(dir, "git commit --amend -m "+marker), args: guardArgs, code: 2},
-		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make tag-"+marker), args: guardArgs, code: 2},
+		{name: "deny に当たれば 2", stdin: payload(dir, "git rebase "+marker), args: guardArgs, code: 2},
+		{name: "目印を含む make の deny も 2", stdin: payload(dir, "make ci-apply-"+marker), args: guardArgs, code: 2},
 		{name: "ask に当たれば 0 で ask の JSON", stdin: payload(dir, "aws s3 ls "+marker), args: guardArgs, code: 0, ask: true},
 		{name: "当たらなければ 0", stdin: payload(dir, "git status "+marker), args: guardArgs, code: 0},
 		{name: "Bash でない道具は、event に要る欄を見る前に 0", stdin: `{"tool_name":"Read"}`, args: guardArgs, code: 0},
@@ -269,7 +269,7 @@ func Test_runCommandGuard(t *testing.T) {
 			id, err := sourceHash(t.Context(), dir)
 			require.NoError(t, err)
 			e, out, _ := testEnv(dir, id, "")
-			assert.Equal(t, 0, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform state list"), e))
+			assert.Equal(t, 0, runCommandGuard(t.Context(), []string{"-contract", agentrules.Contract()}, bash(dir, "terraform import a b"), e))
 			assert.Contains(t, out.String(), `"permissionDecision":"ask"`)
 		})
 	})

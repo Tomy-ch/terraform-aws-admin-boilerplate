@@ -1,6 +1,7 @@
 package agentrules
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -567,6 +568,21 @@ func Test_MakeInfo_TargetCount(t *testing.T) {
 	})
 }
 
+func Test_MakeInfo_declared(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言した target の名前を返し、宣言の無い規則と prerequisite は含めない", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: a ## a\nhidden: b\n"}}))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]bool{"a": true}, info.declared())
+		})
+	})
+}
+
 func Test_ReadMake(t *testing.T) {
 	t.Parallel()
 
@@ -750,32 +766,57 @@ func askDecls(extra string) []makedecl.Statement {
 	return stmtsOf([]mf{{name: "a.mk", content: b.String()}})
 }
 
+// verdictDecls は、MakeVerdicts の例の宣言。読み取り・書き込み・規則なし・接頭辞の deny と ask・Codex の分類の ask・
+// 名指しの deny と、それらへ prerequisite で届く親を持つ。
+const verdictDecls = ".PHONY: setup-x-check ## 確認\n.PHONY: setup-x-delete ## 削除\n.PHONY: lint ## 検査\n" +
+	"ci-trail: \n.PHONY: ci-trail ## 引く\n.PHONY: parent ## 親\nparent: setup-x-check\n" +
+	".PHONY: both ## 両方\nboth: setup-x-check setup-x-delete\n" +
+	".PHONY: ci-apply-dev ## [CI] apply\n.PHONY: ci-gate ## [CI] 判定\n.PHONY: owner-op ## [所有者] 操作\n" +
+	".PHONY: chain ## 連鎖\nchain: ci-apply-dev\n.PHONY: ops-x ## 実行\n"
+
+// verdictRules は、verdictDecls の名指しの分類に、forbiddenNames の target の書き込みの分類を足したもの。
+func verdictRules(extra ...MakeRule) []MakeRule {
+	rules := append([]MakeRule(nil), extra...)
+	for _, n := range wantForbiddenNames {
+		rules = append(rules, MakeRule{Target: n, Claude: Ask})
+	}
+
+	return rules
+}
+
 func Test_MakeVerdicts(t *testing.T) {
 	t.Parallel()
 
-	decls := ".PHONY: setup-x-check ## 確認\n.PHONY: setup-x-delete ## 削除\n.PHONY: lint ## 検査\n" +
-		"ci-trail: \n.PHONY: ci-trail ## 引く\n.PHONY: parent ## 親\nparent: setup-x-check\n" +
-		".PHONY: both ## 両方\nboth: setup-x-check setup-x-delete\n"
 	recipes := map[string][]string{"setup-x-check": {`$(call SETUP_RUN,x-check,-usecase "$(U)")`}}
-	asks := []AskTarget{{Target: "setup-x-check", Entry: "x-check", Args: `-usecase "$(U)"`}, {Target: "ci-trail"}}
+	rules := verdictRules(
+		MakeRule{Target: "setup-x-check", Claude: None, Entry: "x-check", Args: `-usecase "$(U)"`, Reason: "r"},
+		MakeRule{Target: "setup-x-delete", Claude: Ask},
+		MakeRule{Target: "ci-trail", Claude: None, Reason: "r"},
+		MakeRule{Target: "ops-x", Claude: Deny, Reason: "r"},
+	)
 	unmask := map[string][]string{"setup-x-check": {"IDS"}, "ci-trail": {"RAW"}}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名指しは ask、ほかの禁止は deny、ask へ届く親は ask で伏せを外す代入を継ぎ、deny へも届けば deny", func(t *testing.T) {
+		t.Run("読み取りは規則なしで伏せを外す代入だけを持ち、書き込みは ask、接頭辞と名指しの deny と、そこへ届く親は deny", func(t *testing.T) {
 			t.Parallel()
-			info, err := ReadMake(askDecls(decls))
+			info, err := ReadMake(askDecls(verdictDecls))
 			require.NoError(t, err)
 
-			got, err := MakeVerdicts(info, recipes, asks, unmask)
+			got, err := MakeVerdicts(info, recipes, rules, unmask)
 			require.NoError(t, err)
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-x-check"])
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent"])
-			assert.Equal(t, MakeVerdict{Claude: Deny, Unmask: []string{"IDS"}}, got["both"])
-			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-x-delete"])
-			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-sso-login"])
+			assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"IDS"}}, got["setup-x-check"])
+			assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"RAW"}}, got["ci-trail"])
+			assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"IDS"}}, got["parent"])
+			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["both"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-x-delete"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-sso-login"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["ci-apply-dev"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["ci-gate"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["owner-op"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["chain"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["ops-x"])
 			assert.NotContains(t, got, "lint")
 		})
 	})
@@ -785,22 +826,24 @@ func Test_MakeVerdicts(t *testing.T) {
 
 		cases := []struct {
 			name    string
-			asks    []AskTarget
+			extra   string
+			rules   []MakeRule
 			recipes map[string][]string
 			unmask  map[string][]string
 			want    error
 		}{
-			{name: "名指しの target が宣言に無ければ ErrUnknownName", asks: []AskTarget{{Target: "setup-y-check"}}, want: ErrUnknownName},
-			{name: "禁止に当たらない target の名指しは ErrTable", asks: []AskTarget{{Target: "lint"}}, want: ErrTable},
-			{name: "recipe が名指しと違えば ErrAskRecipe", asks: asks, recipes: map[string][]string{"setup-x-check": {"$(call SETUP_RUN,x-check, -apply)"}}, want: ErrAskRecipe},
-			{name: "名指しでない target の伏せを外す代入は ErrTable", asks: asks, recipes: recipes, unmask: map[string][]string{"setup-x-delete": {"IDS"}}, want: ErrTable},
+			{name: "分類の target が宣言に無ければ ErrUnknownName", rules: append(slices.Clone(rules), MakeRule{Target: "setup-y-check", Claude: Ask}), recipes: recipes, want: ErrUnknownName},
+			{name: "分類の無い setup- の target が在れば ErrUnclassified", extra: ".PHONY: setup-y-new ## 新しい\n", rules: rules, recipes: recipes, want: ErrUnclassified},
+			{name: "読み取りの recipe が名指しと違えば ErrReadRecipe", rules: rules, recipes: map[string][]string{"setup-x-check": {"$(call SETUP_RUN,x-check, -apply)"}}, want: ErrReadRecipe},
+			{name: "読み取りでない target の伏せを外す代入は ErrTable", rules: rules, recipes: recipes, unmask: map[string][]string{"setup-x-delete": {"IDS"}}, want: ErrTable},
+			{name: "形の誤りの分類は ErrTable", rules: append(slices.Clone(rules), MakeRule{Target: "lint", Claude: Allow}), recipes: recipes, want: ErrTable},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				info, err := ReadMake(askDecls(decls))
+				info, err := ReadMake(askDecls(verdictDecls + tc.extra))
 				require.NoError(t, err)
-				_, err = MakeVerdicts(info, tc.recipes, tc.asks, tc.unmask)
+				_, err = MakeVerdicts(info, tc.recipes, tc.rules, tc.unmask)
 				require.ErrorIs(t, err, tc.want)
 			})
 		}
@@ -815,24 +858,100 @@ func Test_MakeVerdicts(t *testing.T) {
 	})
 }
 
-func Test_checkAskRecipe(t *testing.T) {
+func Test_validateMakeRules(t *testing.T) {
 	t.Parallel()
 
-	a := AskTarget{Target: "setup-x-check", Entry: "x-check", Args: `-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids)`}
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本物の分類は通る", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateMakeRules(makeRules, makePrefixes))
+		})
+
+		t.Run("書き込みの分類は根拠を持たなくてよい", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateMakeRules([]MakeRule{{Target: "x", Claude: Ask}}, nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		good := MakeRule{Target: "x", Claude: None, Reason: "r"}
+		cases := []struct {
+			name     string
+			rules    []MakeRule
+			prefixes []MakePrefix
+		}{
+			{name: "target の無い分類", rules: []MakeRule{{Claude: Ask}}},
+			{name: "分類の重複", rules: []MakeRule{good, good}},
+			{name: "知らない分類", rules: []MakeRule{{Target: "x", Claude: Allow, Reason: "r"}}},
+			{name: "根拠の無い読み取り", rules: []MakeRule{{Target: "x", Claude: None}}},
+			{name: "根拠の無い deny", rules: []MakeRule{{Target: "x", Claude: Deny}}},
+			{name: "入口を持つ書き込み", rules: []MakeRule{{Target: "x", Claude: Ask, Entry: "x"}}},
+			{name: "空の接頭辞", prefixes: []MakePrefix{{Claude: Ask, Reason: "r"}}},
+			{name: "接頭辞の重複", prefixes: []MakePrefix{{Prefix: "a-", Claude: Ask, Reason: "r"}, {Prefix: "a-", Claude: Deny, Reason: "r"}}},
+			{name: "規則なしの接頭辞", prefixes: []MakePrefix{{Prefix: "a-", Claude: None, Reason: "r"}}},
+			{name: "理由の無い接頭辞", prefixes: []MakePrefix{{Prefix: "a-", Claude: Ask}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name+"なら ErrTable", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, validateMakeRules(tc.rules, tc.prefixes), ErrTable)
+			})
+		}
+	})
+}
+
+func Test_claudeDirect(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		rules := map[string]MakeRule{"ci-trail": {Target: "ci-trail", Claude: None}, "x-op": {Target: "x-op", Claude: Deny}}
+		cases := []struct {
+			name      string
+			target    string
+			forbidden bool
+			want      Verdict
+		}{
+			{name: "名指しは接頭辞より先（ci-trail は ci- でも規則なし）", target: "ci-trail", forbidden: true, want: None},
+			{name: "名指しの deny", target: "x-op", want: Deny},
+			{name: "先に挙げた接頭辞が勝つ（ci-apply- は deny）", target: "ci-apply-dev", forbidden: true, want: Deny},
+			{name: "ci-opsapply- は deny", target: "ci-opsapply-dev", forbidden: true, want: Deny},
+			{name: "ほかの ci- は ask", target: "ci-gate", forbidden: true, want: Ask},
+			{name: "Codex の禁止に当たる target は ask", target: "tag-patch", forbidden: true, want: Ask},
+			{name: "どれにも当たらなければ規則なし", target: "lint", want: None},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tc.want, claudeDirect(tc.target, rules, tc.forbidden))
+			})
+		}
+	})
+}
+
+func Test_checkReadRecipe(t *testing.T) {
+	t.Parallel()
+
+	a := MakeRule{Target: "setup-x-check", Entry: "x-check", Args: `-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids)`}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("1行の SETUP*_RUN の呼び出しで、入口と固定の引数が等しければ通る", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, checkAskRecipe(a, []string{`  $(call SETUP_ORG_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids))`}))
+			require.NoError(t, checkReadRecipe(a, []string{`  $(call SETUP_ORG_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids))`}))
 		})
 
 		t.Run("固定の引数の無い呼び出しと、空の固定の引数は同じ", func(t *testing.T) {
 			t.Parallel()
-			b := AskTarget{Target: "t", Entry: "y-check"}
-			require.NoError(t, checkAskRecipe(b, []string{"$(call SETUP_RUN,y-check)"}))
-			require.NoError(t, checkAskRecipe(b, []string{"$(call SETUP_RUN,y-check,)"}))
+			b := MakeRule{Target: "t", Entry: "y-check"}
+			require.NoError(t, checkReadRecipe(b, []string{"$(call SETUP_RUN,y-check)"}))
+			require.NoError(t, checkReadRecipe(b, []string{"$(call SETUP_RUN,y-check,)"}))
 		})
 	})
 
@@ -848,9 +967,9 @@ func Test_checkAskRecipe(t *testing.T) {
 			"後ろの引数を足した（/identity）":  {`$(call SETUP_RUN,x-check,-usecase "$(U)"$(if $(filter 1,$(IDS)), -ids),/identity)`},
 		}
 		for name, lines := range cases {
-			t.Run(name+"なら ErrAskRecipe", func(t *testing.T) {
+			t.Run(name+"なら ErrReadRecipe", func(t *testing.T) {
 				t.Parallel()
-				require.ErrorIs(t, checkAskRecipe(a, lines), ErrAskRecipe)
+				require.ErrorIs(t, checkReadRecipe(a, lines), ErrReadRecipe)
 			})
 		}
 	})
@@ -880,56 +999,78 @@ func Test_splitCallArgs(t *testing.T) {
 	})
 }
 
-func Test_AskTargets(t *testing.T) {
+func Test_MakeRules(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名指しの写しを返し、写しを変えても名指しは変わらない", func(t *testing.T) {
+		byClass := func(v Verdict) []string {
+			var out []string
+			for _, r := range MakeRules() {
+				if r.Claude == v {
+					out = append(out, r.Target)
+				}
+			}
+			sort.Strings(out)
+
+			return out
+		}
+
+		t.Run("分類の写しを返し、写しを変えても分類は変わらない", func(t *testing.T) {
 			t.Parallel()
-			got := AskTargets()
-			require.Len(t, got, len(askTargets))
+			got := MakeRules()
+			require.Len(t, got, len(makeRules))
 			got[0].Target = "x"
-			assert.NotEqual(t, "x", askTargets[0].Target)
+			assert.NotEqual(t, "x", makeRules[0].Target)
 		})
 
-		t.Run("名前の末尾が -check でも、書き込みを持つ入口を呼ぶ default-vpc-check は名指さない", func(t *testing.T) {
+		t.Run("読み取りの target は、宣言から独立に書いた50件の期待とちょうど同じ", func(t *testing.T) {
 			t.Parallel()
-			for _, a := range AskTargets() {
-				assert.NotEqual(t, "setup-account-baseline-default-vpc-check", a.Target)
+			assert.Equal(t, wantReadTargets, byClass(None))
+		})
+
+		t.Run("名指しの deny は ops-migrate-local-apply だけ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"ops-migrate-local-apply"}, byClass(Deny))
+		})
+
+		t.Run("名前の末尾が -check でも、書き込みを持つ入口を呼ぶ default-vpc-check は書き込み", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, byClass(Ask), "setup-account-baseline-default-vpc-check")
+		})
+
+		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り", func(t *testing.T) {
+			t.Parallel()
+			for _, r := range MakeRules() {
+				if r.Target == "setup-service-handoff-check" {
+					assert.Equal(t, MakeRule{Target: r.Target, Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: r.Reason}, r)
+				}
 			}
 		})
 
-		t.Run("名指しの target は、宣言から独立に書いた49件の期待とちょうど同じ", func(t *testing.T) {
+		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す", func(t *testing.T) {
 			t.Parallel()
-			got := make([]string, 0, len(askTargets))
-			for _, a := range AskTargets() {
-				got = append(got, a.Target)
-			}
-			sort.Strings(got)
-			assert.Equal(t, wantAskTargets, got)
-		})
+			for _, r := range MakeRules() {
+				if r.Claude != None || !strings.HasPrefix(r.Target, "setup-") {
+					continue
+				}
+				if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
+					assert.Empty(t, r.Entry, r.Target)
+					assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
 
-		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ名指し", func(t *testing.T) {
-			t.Parallel()
-			assert.Contains(t, AskTargets(), AskTarget{Target: "setup-service-handoff-check", Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`})
-		})
-
-		t.Run("名指しの target は一意", func(t *testing.T) {
-			t.Parallel()
-			seen := map[string]bool{}
-			for _, a := range AskTargets() {
-				assert.False(t, seen[a.Target], a.Target)
-				seen[a.Target] = true
+					continue
+				}
+				assert.NotEmpty(t, r.Entry, r.Target)
+				assert.True(t, strings.HasPrefix(r.Reason, readSetup), r.Target)
 			}
 		})
 	})
 }
 
-// wantAskTargets は、ask の名指しの target の期待。本体の一覧から作らないのは、名指しを外したときにテストが緑のまま
-// 残らないようにするためである（確認の入口は .makefiles/setup/*.mk の recipe を読んで挙げた）。
-var wantAskTargets = []string{
+// wantReadTargets は、読み取り（規則なし）の target の期待。本体の一覧から作らないのは、分類を外したときにテストが緑の
+// まま残らないようにするためである（.makefiles/ の recipe と、それが呼ぶ道具の書き込みの検査を読んで挙げた）。
+var wantReadTargets = []string{
 	"ci-trail",
 	"setup-account-baseline-preflight-check",
 	"setup-audit-evidence-config-replication-retry-check",
@@ -940,6 +1081,7 @@ var wantAskTargets = []string{
 	"setup-audit-evidence-guardduty-retire-removal-check",
 	"setup-audit-evidence-vault-check",
 	"setup-audit-evidence-writer-check",
+	"setup-bootstrap-check-account",
 	"setup-bootstrap-verify",
 	"setup-dns-zone-delegation-values",
 	"setup-dns-zone-signing-check",
@@ -1009,12 +1151,12 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("宣言に無い名前は外し、recipe の合わない名指しは deny のまま", func(t *testing.T) {
+		t.Run("宣言に無い名前は外し、recipe の合わない読み取りは ask、分類の無い setup- は Codex の分類に倒す", func(t *testing.T) {
 			t.Parallel()
 			content := quietDecl + ".PHONY: setup-bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
 				".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
 				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
-				".PHONY: setup-service-handoff-check ## 確認\n"
+				".PHONY: setup-service-handoff-check ## 確認\n.PHONY: setup-new-entry ## 新しい\n.PHONY: ci-apply-dev ## [CI] apply\n"
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
 			require.NoError(t, err)
 			recipes := map[string][]string{
@@ -1024,12 +1166,13 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			}
 			got, err := GuardMakeVerdicts(info, recipes)
 			require.NoError(t, err)
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-bootstrap-verify"])
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"RAW"}}, got["ci-trail"])
-			assert.Equal(t, MakeVerdict{Claude: Deny}, got["setup-dns-zone-signing-check"])
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-finops-preflight-check"])
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-service-handoff-check"])
-			assert.NotContains(t, got, "lint")
+			assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"RAW"}}, got["ci-trail"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-dns-zone-signing-check"])
+			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-new-entry"])
+			assert.Equal(t, MakeVerdict{Claude: Deny}, got["ci-apply-dev"])
+			for _, n := range []string{"setup-bootstrap-verify", "setup-finops-preflight-check", "setup-service-handoff-check", "lint"} {
+				assert.NotContains(t, got, n)
+			}
 		})
 	})
 }
@@ -1040,13 +1183,22 @@ func Test_makeVerdicts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前で挙げる target を names から読む", func(t *testing.T) {
+		t.Run("Codex の名前で挙げる target を names から読む", func(t *testing.T) {
 			t.Parallel()
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n.PHONY: other ## x\n"}}))
 			require.NoError(t, err)
-			got, err := makeVerdicts(info, nil, nil, nil, map[string]string{"lint": "理由"})
+			got, err := makeVerdicts(info, nil, nil, nil, map[string]string{"lint": "理由"}, true)
 			require.NoError(t, err)
-			assert.Equal(t, map[string]MakeVerdict{"lint": {Claude: Deny}}, got)
+			assert.Equal(t, map[string]MakeVerdict{"lint": {Claude: Ask}}, got)
+		})
+
+		t.Run("strict でなければ、宣言に無い分類を外し、分類の無い setup- を誤りにしない", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: setup-new ## x\n"}}))
+			require.NoError(t, err)
+			got, err := makeVerdicts(info, nil, []MakeRule{{Target: "setup-gone", Claude: Ask}}, nil, nil, false)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]MakeVerdict{"setup-new": {Claude: Ask}}, got)
 		})
 	})
 
@@ -1057,8 +1209,18 @@ func Test_makeVerdicts(t *testing.T) {
 			t.Parallel()
 			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n"}}))
 			require.NoError(t, err)
-			_, err = makeVerdicts(info, nil, nil, nil, map[string]string{"x": "理由"})
+			_, err = makeVerdicts(info, nil, nil, nil, map[string]string{"x": "理由"}, true)
 			require.ErrorIs(t, err, ErrUnknownName)
+		})
+
+		t.Run("strict なら、宣言に無い分類は ErrUnknownName、分類の無い setup- は ErrUnclassified", func(t *testing.T) {
+			t.Parallel()
+			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: setup-new ## x\n"}}))
+			require.NoError(t, err)
+			_, err = makeVerdicts(info, nil, []MakeRule{{Target: "setup-new", Claude: Ask}, {Target: "setup-gone", Claude: Ask}}, nil, nil, true)
+			require.ErrorIs(t, err, ErrUnknownName)
+			_, err = makeVerdicts(info, nil, nil, nil, nil, true)
+			require.ErrorIs(t, err, ErrUnclassified)
 		})
 	})
 }

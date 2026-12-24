@@ -571,75 +571,164 @@ func forbiddenFrom(m MakeInfo, names map[string]string) ([]string, error) {
 	return sorted, nil
 }
 
-// ErrAskRecipe は、ask の名指しの target の recipe が、名指しの入口と固定の引数に合わないこと。
-var ErrAskRecipe = xerrors.New("ask に名指した target の recipe が名指しと合いません")
+// ErrReadRecipe は、読み取りに分類した target の recipe が、名指しの入口と固定の引数に合わないこと。
+var ErrReadRecipe = xerrors.New("読み取りに分類した target の recipe が名指しと合いません")
 
-// AskTarget は、Claude で確かめてから走らせる make target の名指し。Entry は、recipe が呼ぶ scripts/setup の入口で、
-// Args はその後ろの固定の引数（recipe に書いたままの字面）。Entry が空の名指しは scripts/setup を呼ばない target で、
-// recipe と照らさない。
-type AskTarget struct {
+// ErrUnclassified は、名前で全件を分類する接頭辞の target に、分類が無いこと。
+var ErrUnclassified = xerrors.New("分類の無い make の入口があります")
+
+// MakeRule は、make の入口の Claude の分類の1行。Claude は None（読み取り。規則を出さない）・Ask・Deny のどれか。
+//
+// Entry は、読み取りの target の recipe が呼ぶ scripts/setup の入口で、Args はその後ろの固定の引数（recipe に書いた
+// ままの字面）。Entry が空の行は recipe と照らさない。Reason は分類の根拠で、読み取りの行は、道具に AWS・GitHub の
+// 書き込みの経路が無いことの在りかを書く。
+type MakeRule struct {
 	Target string
+	Claude Verdict
 	Entry  string
 	Args   string
+	Reason string
 }
 
-// askTargets は、ask の名指し。**名前の末尾では選ばない** —— 新しい確認の入口は、ここに足すまで deny である。
-// scripts/setup の入口を呼ぶものは、その入口が書き込みを持たないこと（scripts/setup のテスト）と、recipe が名指しの
-// 入口と固定の引数で入口を1行で呼ぶこと（MakeVerdicts）を照らす。
-var askTargets = []AskTarget{
-	{Target: "setup-account-baseline-preflight-check", Entry: "account-baseline-preflight-check", Args: ``},
-	{Target: "setup-audit-evidence-vault-check", Entry: "audit-vault-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`},
-	{Target: "setup-audit-evidence-describe-key-check", Entry: "audit-describe-key-check", Args: ``},
-	{Target: "setup-audit-evidence-writer-check", Entry: "audit-writer-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -since "$$SETUP_SINCE"`},
-	{Target: "setup-audit-evidence-config-replication-retry-check", Entry: "audit-config-replication-retry-check", Args: ``},
-	{Target: "setup-audit-evidence-guardduty-replication-retry-check", Entry: "audit-guardduty-replication-retry-check", Args: ``},
-	{Target: "setup-audit-evidence-guardduty-replication-backfill-check", Entry: "audit-guardduty-replication-backfill-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`},
-	{Target: "setup-audit-evidence-guardduty-retire-drain-check", Entry: "audit-guardduty-retire-drain-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV"`},
-	{Target: "setup-audit-evidence-guardduty-retire-removal-check", Entry: "audit-guardduty-retire-removal-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV"`},
-	{Target: "setup-dns-zone-delegation-values", Entry: "dns-delegation-values", Args: `$(if $(filter 1,$(IDS)), -ids)`},
-	{Target: "setup-dns-zone-signing-check", Entry: "dns-signing-check", Args: ``},
-	{Target: "setup-finops-preflight-check", Entry: "finops-preflight-check", Args: ``},
-	{Target: "setup-ops-ledger-stage2-check", Entry: "ops-ledger-stage2-check", Args: `-usecase "$(SETUP_OPS_LEDGER_ROOT)"`},
-	{Target: "setup-ops-notification-chatbot-role-check", Entry: "ops-chatbot-role-check", Args: ``},
-	{Target: "setup-ops-notification-workspace-check", Entry: "ops-workspace-check", Args: `-usecase "$(SETUP_OPS_USECASE)"`},
-	{Target: "setup-ops-notification-subscriptions-check", Entry: "ops-subscriptions-check", Args: `-usecase "$(SETUP_OPS_USECASE)"`},
-	{Target: "setup-organization-baseline-member-emails-check", Entry: "member-emails-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-account-quota-check", Entry: "account-quota-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-member-accounts-check", Entry: "member-accounts-check", Args: `-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids)`},
-	{Target: "setup-organization-baseline-stacksets-access-check", Entry: "stacksets-access-check", Args: ``},
-	{Target: "setup-organization-baseline-stack-instances-check", Entry: "stack-instances-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-service-access-check", Entry: "service-access-check", Args: ``},
-	{Target: "setup-organization-baseline-ram-sharing-check", Entry: "ram-sharing-check", Args: ``},
-	{Target: "setup-organization-baseline-delegated-admin-check", Entry: "delegated-admin-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-inspector-preflight-check", Entry: "inspector-preflight-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-inspector-status", Entry: "inspector-status", Args: `-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE"`},
-	{Target: "setup-organization-baseline-inspector-member-status", Entry: "inspector-member-status", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV"`},
-	{Target: "setup-organization-baseline-inspector-check", Entry: "inspector-check", Args: `-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE"`},
-	{Target: "setup-organization-baseline-guardduty-check", Entry: "guardduty-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-guardduty-member-check", Entry: "guardduty-member-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV"`},
-	{Target: "setup-organization-baseline-organization-check", Entry: "organization-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-identity-center-check", Entry: "identity-center-check", Args: ``},
-	{Target: "setup-organization-baseline-identity-center-user-check", Entry: "identity-center-user-check", Args: `-usecase "$(SETUP_USECASE)" -user "$$SETUP_IDC_USER"`},
-	{Target: "setup-organization-baseline-break-glass-check", Entry: "break-glass-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-break-glass-usage-check", Entry: "break-glass-usage-check", Args: `-usecase "$(SETUP_USECASE)"`},
-	{Target: "setup-organization-baseline-ec2-report-check", Entry: "ec2-report-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -ou "$$SETUP_OU" -report-id "$$SETUP_REPORT_ID"$(if $(filter 1,$(IDS)), -ids)`},
-	{Target: "setup-organization-baseline-ec2-impact", Entry: "ec2-impact", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -org-profile "$$SETUP_ORG_PROFILE"$(if $(filter 1,$(IDS)), -ids)`},
-	{Target: "setup-organization-baseline-ec2-defaults-check", Entry: "ec2-defaults-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -org-profile "$$SETUP_ORG_PROFILE"`},
-	{Target: "setup-organization-baseline-output-read-check", Entry: "output-read-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -deny-profiles "$$SETUP_DENY_PROFILES"`},
-	{Target: "setup-security-tooling-notification-check", Entry: "sectool-notification-check", Args: ``},
-	{Target: "setup-security-tooling-aggregator-check", Entry: "sectool-aggregator-check", Args: ``},
-	{Target: "setup-security-tooling-export-check", Entry: "sectool-export-check", Args: ``},
-	{Target: "setup-security-tooling-macie-check", Entry: "sectool-macie-check", Args: ``},
-	{Target: "setup-security-tooling-access-analyzer-check", Entry: "sectool-access-analyzer-check", Args: ``},
-	{Target: "setup-security-tooling-retired-regions-check", Entry: "sectool-retired-regions-check", Args: ``},
-	{Target: "setup-service-handoff-check", Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`},
-	{Target: "setup-state-backend-output-key-versions", Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`},
-	{Target: "setup-bootstrap-verify"},
-	{Target: "ci-trail"},
+// MakePrefix は、名前の接頭辞で make の入口を分類する行。先に挙げた行が勝つ。
+type MakePrefix struct {
+	Prefix string
+	Claude Verdict
+	Reason string
+}
+
+// classifiedPrefixes は、宣言したすべての target を makeRules で名指して分類する接頭辞。分類の無い target は
+// ErrUnclassified —— 新しい入口は、読み取りか書き込みかを決めるまで生成できない。
+var classifiedPrefixes = []string{"setup-"}
+
+// 読み取りの根拠。どれも、入口が起動する道具の側に、書き込みの操作を起動しない検査が在ることを指す。
+const (
+	// readSetup は、scripts/setup の入口の根拠。
+	readSetup = "scripts/setup の入口の writes が空で -apply を受けない。client.call は get-・list-・describe- と名指しの読み取りの外を起動せず（aws.go の call）、入口から作る client は入口の writes を継ぐ。scripts/setup の Test_entries が照らす"
+	// readBootstrapCheck は、scripts/bootstrap-check の根拠。
+	readBootstrapCheck = "scripts/bootstrap-check は aws だけを起動し、query.call が get-・list-・describe-・head-・simulate- の外を起動しない（account.go）"
+)
+
+// makeRules は、make の入口の Claude の名指しの分類。**名前の末尾では選ばない** —— 読み取りは、根拠を書いてここに
+// 足すまで規則なしにならない。classifiedPrefixes の target はすべてここに在る。
+var makeRules = []MakeRule{
+	// 読み取り（規則を出さない）。
+	{Target: "setup-account-baseline-preflight-check", Claude: None, Entry: "account-baseline-preflight-check", Args: ``, Reason: readSetup},
+	{Target: "setup-audit-evidence-vault-check", Claude: None, Entry: "audit-vault-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`, Reason: readSetup},
+	{Target: "setup-audit-evidence-describe-key-check", Claude: None, Entry: "audit-describe-key-check", Args: ``, Reason: readSetup},
+	{Target: "setup-audit-evidence-writer-check", Claude: None, Entry: "audit-writer-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -since "$$SETUP_SINCE"`, Reason: readSetup},
+	{Target: "setup-audit-evidence-config-replication-retry-check", Claude: None, Entry: "audit-config-replication-retry-check", Args: ``, Reason: readSetup},
+	{Target: "setup-audit-evidence-guardduty-replication-retry-check", Claude: None, Entry: "audit-guardduty-replication-retry-check", Args: ``, Reason: readSetup},
+	{Target: "setup-audit-evidence-guardduty-replication-backfill-check", Claude: None, Entry: "audit-guardduty-replication-backfill-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)"`, Reason: readSetup},
+	{Target: "setup-audit-evidence-guardduty-retire-drain-check", Claude: None, Entry: "audit-guardduty-retire-drain-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV"`, Reason: readSetup},
+	{Target: "setup-audit-evidence-guardduty-retire-removal-check", Claude: None, Entry: "audit-guardduty-retire-removal-check", Args: ` -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV"`, Reason: readSetup},
+	{Target: "setup-dns-zone-delegation-values", Claude: None, Entry: "dns-delegation-values", Args: `$(if $(filter 1,$(IDS)), -ids)`, Reason: readSetup},
+	{Target: "setup-dns-zone-signing-check", Claude: None, Entry: "dns-signing-check", Args: ``, Reason: readSetup},
+	{Target: "setup-finops-preflight-check", Claude: None, Entry: "finops-preflight-check", Args: ``, Reason: readSetup},
+	{Target: "setup-ops-ledger-stage2-check", Claude: None, Entry: "ops-ledger-stage2-check", Args: `-usecase "$(SETUP_OPS_LEDGER_ROOT)"`, Reason: readSetup},
+	{Target: "setup-ops-notification-chatbot-role-check", Claude: None, Entry: "ops-chatbot-role-check", Args: ``, Reason: readSetup},
+	{Target: "setup-ops-notification-workspace-check", Claude: None, Entry: "ops-workspace-check", Args: `-usecase "$(SETUP_OPS_USECASE)"`, Reason: readSetup},
+	{Target: "setup-ops-notification-subscriptions-check", Claude: None, Entry: "ops-subscriptions-check", Args: `-usecase "$(SETUP_OPS_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-member-emails-check", Claude: None, Entry: "member-emails-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-account-quota-check", Claude: None, Entry: "account-quota-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-member-accounts-check", Claude: None, Entry: "member-accounts-check", Args: `-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids)`, Reason: readSetup},
+	{Target: "setup-organization-baseline-stacksets-access-check", Claude: None, Entry: "stacksets-access-check", Args: ``, Reason: readSetup},
+	{Target: "setup-organization-baseline-stack-instances-check", Claude: None, Entry: "stack-instances-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-service-access-check", Claude: None, Entry: "service-access-check", Args: ``, Reason: readSetup},
+	{Target: "setup-organization-baseline-ram-sharing-check", Claude: None, Entry: "ram-sharing-check", Args: ``, Reason: readSetup},
+	{Target: "setup-organization-baseline-delegated-admin-check", Claude: None, Entry: "delegated-admin-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-inspector-preflight-check", Claude: None, Entry: "inspector-preflight-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-inspector-status", Claude: None, Entry: "inspector-status", Args: `-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-inspector-member-status", Claude: None, Entry: "inspector-member-status", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-inspector-check", Claude: None, Entry: "inspector-check", Args: `-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-guardduty-check", Claude: None, Entry: "guardduty-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-guardduty-member-check", Claude: None, Entry: "guardduty-member-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-organization-check", Claude: None, Entry: "organization-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-identity-center-check", Claude: None, Entry: "identity-center-check", Args: ``, Reason: readSetup},
+	{Target: "setup-organization-baseline-identity-center-user-check", Claude: None, Entry: "identity-center-user-check", Args: `-usecase "$(SETUP_USECASE)" -user "$$SETUP_IDC_USER"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-break-glass-check", Claude: None, Entry: "break-glass-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-break-glass-usage-check", Claude: None, Entry: "break-glass-usage-check", Args: `-usecase "$(SETUP_USECASE)"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-ec2-report-check", Claude: None, Entry: "ec2-report-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -ou "$$SETUP_OU" -report-id "$$SETUP_REPORT_ID"$(if $(filter 1,$(IDS)), -ids)`, Reason: readSetup},
+	{Target: "setup-organization-baseline-ec2-impact", Claude: None, Entry: "ec2-impact", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -org-profile "$$SETUP_ORG_PROFILE"$(if $(filter 1,$(IDS)), -ids)`, Reason: readSetup},
+	{Target: "setup-organization-baseline-ec2-defaults-check", Claude: None, Entry: "ec2-defaults-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -org-profile "$$SETUP_ORG_PROFILE"`, Reason: readSetup},
+	{Target: "setup-organization-baseline-output-read-check", Claude: None, Entry: "output-read-check", Args: `-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV" -deny-profiles "$$SETUP_DENY_PROFILES"`, Reason: readSetup},
+	{Target: "setup-security-tooling-notification-check", Claude: None, Entry: "sectool-notification-check", Args: ``, Reason: readSetup},
+	{Target: "setup-security-tooling-aggregator-check", Claude: None, Entry: "sectool-aggregator-check", Args: ``, Reason: readSetup},
+	{Target: "setup-security-tooling-export-check", Claude: None, Entry: "sectool-export-check", Args: ``, Reason: readSetup},
+	{Target: "setup-security-tooling-macie-check", Claude: None, Entry: "sectool-macie-check", Args: ``, Reason: readSetup},
+	{Target: "setup-security-tooling-access-analyzer-check", Claude: None, Entry: "sectool-access-analyzer-check", Args: ``, Reason: readSetup},
+	{Target: "setup-security-tooling-retired-regions-check", Claude: None, Entry: "sectool-retired-regions-check", Args: ``, Reason: readSetup},
+	{Target: "setup-service-handoff-check", Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: readSetup + "。gh は secret list だけを起動する（servicehandoff.go の checkServiceHandoff）"},
+	{Target: "setup-state-backend-output-key-versions", Claude: None, Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`, Reason: readSetup},
+	{Target: "setup-bootstrap-check-account", Claude: None, Reason: readBootstrapCheck},
+	{Target: "setup-bootstrap-verify", Claude: None, Reason: readBootstrapCheck},
+	{Target: "ci-trail", Claude: None, Reason: "scripts/ci-trail が起動する aws は sts get-caller-identity と cloudtrail lookup-events だけ（main.go）"},
+
+	// 書き込み（ask）。
+	{Target: "setup-account-baseline-default-vpc-check", Claude: Ask},
+	{Target: "setup-account-baseline-default-vpc-delete", Claude: Ask},
+	{Target: "setup-account-baseline-security-contact", Claude: Ask},
+	{Target: "setup-audit-evidence-config-replication-retry", Claude: Ask},
+	{Target: "setup-audit-evidence-guardduty-replication-backfill", Claude: Ask},
+	{Target: "setup-audit-evidence-guardduty-replication-retry", Claude: Ask},
+	{Target: "setup-aws-login", Claude: Ask},
+	{Target: "setup-bootstrap-admin-identity-init", Claude: Ask},
+	{Target: "setup-bootstrap-admin-identity-plan", Claude: Ask},
+	{Target: "setup-bootstrap-anomaly-tag", Claude: Ask},
+	{Target: "setup-bootstrap-contacts", Claude: Ask},
+	{Target: "setup-bootstrap-env-secrets", Claude: Ask},
+	{Target: "setup-branch-protection-apply", Claude: Ask},
+	{Target: "setup-deploy-branch-create", Claude: Ask},
+	{Target: "setup-dns-zone-ksk-activate", Claude: Ask},
+	{Target: "setup-dns-zone-registrar-ds", Claude: Ask},
+	{Target: "setup-dns-zone-registrar-ns", Claude: Ask},
+	{Target: "setup-environments-apply", Claude: Ask},
+	{Target: "setup-gh-login", Claude: Ask},
+	{Target: "setup-host-tools-install", Claude: Ask},
+	{Target: "setup-labels-create", Claude: Ask},
+	{Target: "setup-labels-delete-all", Claude: Ask},
+	{Target: "setup-ops-ledger-env-secrets", Claude: Ask},
+	{Target: "setup-ops-notification-resubscribe", Claude: Ask},
+	{Target: "setup-ops-notification-us-east-1-retire", Claude: Ask},
+	{Target: "setup-organization-baseline-account-ids-restore", Claude: Ask},
+	{Target: "setup-organization-baseline-break-glass-login", Claude: Ask},
+	{Target: "setup-organization-baseline-ec2-report", Claude: Ask},
+	{Target: "setup-organization-baseline-ec2-report-cancel", Claude: Ask},
+	{Target: "setup-organization-baseline-identity-center-principals", Claude: Ask},
+	{Target: "setup-organization-baseline-member-email-update", Claude: Ask},
+	{Target: "setup-organization-baseline-member-emails", Claude: Ask},
+	{Target: "setup-organization-baseline-member-env-secrets", Claude: Ask},
+	{Target: "setup-organization-baseline-ram-sharing", Claude: Ask},
+	{Target: "setup-organization-baseline-service-access", Claude: Ask},
+	{Target: "setup-organization-baseline-stack-instance-region-probe", Claude: Ask},
+	{Target: "setup-organization-baseline-stacksets-access", Claude: Ask},
+	{Target: "setup-remove-samples", Claude: Ask},
+	{Target: "setup-repo", Claude: Ask},
+	{Target: "setup-ruleset-delete-undeclared", Claude: Ask},
+	{Target: "setup-security-tooling-alarm-notify", Claude: Ask},
+	{Target: "setup-security-tooling-dlq-read", Claude: Ask},
+	{Target: "setup-security-tooling-macie-members", Claude: Ask},
+	{Target: "setup-security-tooling-retired-regions-disable", Claude: Ask},
+	{Target: "setup-security-tooling-sample-findings", Claude: Ask},
+	{Target: "setup-service-handoff-set", Claude: Ask},
+	{Target: "setup-sso-login", Claude: Ask},
+	{Target: "setup-state-backend-output-key-retire", Claude: Ask},
+	{Target: "setup-vulnerability-reporting-apply", Claude: Ask},
+	{Target: "setup-workflows-enable", Claude: Ask},
+
+	// deny。
+	{Target: "ops-migrate-local-apply", Claude: Deny, Reason: "実環境へ manifest を実行する（AGENTS.md トリップワイヤ 8）"},
+}
+
+// makePrefixes は、接頭辞の分類。makeRules に名指した target には当てない。
+var makePrefixes = []MakePrefix{
+	{Prefix: "ci-apply-", Claude: Deny, Reason: "実環境へ apply する（AGENTS.md トリップワイヤ 8）"},
+	{Prefix: "ci-opsapply-", Claude: Deny, Reason: "実環境へ manifest を実行する（AGENTS.md トリップワイヤ 8）"},
+	{Prefix: "ci-", Claude: Ask, Reason: "CI の資格情報と環境変数を前提にする"},
 }
 
 // unmaskVars は、伏せた出力を伏せずに出す代入。recipe と同じく、値の語に 1 が在れば deny にする（ci-trail の -raw、
-// 12桁の ID を伏せない -ids）。
+// 12桁の ID を伏せない -ids）。target は読み取りに分類したものに限る。
 var unmaskVars = map[string][]string{
 	"ci-trail":                         {"RAW"},
 	"setup-dns-zone-delegation-values": {"IDS"},
@@ -648,8 +737,8 @@ var unmaskVars = map[string][]string{
 	"setup-organization-baseline-ec2-impact":            {"IDS"},
 }
 
-// AskTargets は、ask の名指しを返します。
-func AskTargets() []AskTarget { return append([]AskTarget(nil), askTargets...) }
+// MakeRules は、make の入口の名指しの分類の写しを返します。
+func MakeRules() []MakeRule { return append([]MakeRule(nil), makeRules...) }
 
 // UnmaskVars は、伏せを外す代入の名指しを返します。
 func UnmaskVars() map[string][]string {
@@ -662,51 +751,46 @@ func UnmaskVars() map[string][]string {
 }
 
 // MakeVerdict は、1つの make target への Claude の判定。Unmask は、値に 1 を持てば deny になる代入の名前で、
-// prerequisite を辿って届く target のものを含む。
+// prerequisite を辿って届く target のものを含む。Claude が None でも、Unmask を持てば判定の表に載る。
 type MakeVerdict struct {
 	Claude Verdict
 	Unmask []string
 }
 
-// MakeVerdicts は、make target ごとの Claude の判定を返します。判定の無い target は持たない。
+// MakeVerdicts は、make target ごとの Claude の判定を返します。deny か ask か、伏せを外す代入を持つ target だけを持つ。
 //
-// 直の分類で禁止に当たる target は Deny で、そのうち asks に名指して recipe の照合を通るものを Ask にする。その後に
-// prerequisite を辿って強い方を伝播する。名指しの target が宣言に無ければ ErrUnknownName、禁止に当たらなければ
-// ErrTable、recipe が合わなければ ErrAskRecipe。unmask の target は asks に名指したものに限る。
-func MakeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unmask map[string][]string) (map[string]MakeVerdict, error) {
-	return makeVerdicts(m, recipes, asks, unmask, forbiddenNames)
+// target の直の判定は、rules の名指し、prefixes の接頭辞、Codex の禁止の分類（当たれば Ask）の順に最初に当たるもので、
+// どれにも当たらなければ規則なし。その後に prerequisite を辿って強い方を伝播する。rules の target が宣言に無ければ
+// ErrUnknownName、classifiedPrefixes の target が rules に無ければ ErrUnclassified、行の形が誤りなら ErrTable、
+// 読み取りの recipe が合わなければ ErrReadRecipe。unmask の target は rules で読み取りに分類したものに限る。
+func MakeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unmask map[string][]string) (map[string]MakeVerdict, error) {
+	return makeVerdicts(m, recipes, rules, unmask, forbiddenNames, true)
 }
 
 // GuardMakeVerdicts は、コマンドが走る木の make の宣言から、guard が使う判定を返します。
 //
-// その木が宣言していない名前（名前で挙げた target・ask の名指し）は外し、recipe が名指しと合わない名指しは ask にしない
-// （deny のまま）。別の版の木でも、在る target は生成と同じ規則で分類し、判定を緩める向きには倒さない。
+// その木が宣言していない名前（Codex の名前で挙げた target・名指しの分類）は外し、recipe が名指しと合わない読み取りは
+// ask にする。分類の無い classifiedPrefixes の target は Codex の分類に倒す。別の版の木でも、在る target は生成と同じ
+// 規則で分類し、判定を緩める向きには倒さない。
 func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]MakeVerdict, error) {
-	declared := map[string]bool{}
-	for _, t := range m.targets {
-		declared[t.name] = true
-	}
+	declared := m.declared()
 	names := map[string]string{}
 	for n, why := range forbiddenNames {
 		if declared[n] {
 			names[n] = why
 		}
 	}
-	direct, err := directClass(m.targets, m.prereqs, names)
-	if err != nil {
-		return nil, err
-	}
-	var asks []AskTarget
+	var rules []MakeRule
 	kept := map[string]bool{}
-	for _, a := range askTargets {
-		if !declared[a.Target] || direct[a.Target] != Deny {
+	for _, r := range makeRules {
+		if !declared[r.Target] {
 			continue
 		}
-		if a.Entry != "" && checkAskRecipe(a, recipes[a.Target]) != nil {
-			continue
+		if r.Claude == None && r.Entry != "" && checkReadRecipe(r, recipes[r.Target]) != nil {
+			r = MakeRule{Target: r.Target, Claude: Ask}
 		}
-		asks = append(asks, a)
-		kept[a.Target] = true
+		rules = append(rules, r)
+		kept[r.Target] = r.Claude == None
 	}
 	unmask := map[string][]string{}
 	for t, vars := range unmaskVars {
@@ -715,39 +799,127 @@ func GuardMakeVerdicts(m MakeInfo, recipes map[string][]string) (map[string]Make
 		}
 	}
 
-	return makeVerdicts(m, recipes, asks, unmask, names)
+	return makeVerdicts(m, recipes, rules, unmask, names, false)
 }
 
-// makeVerdicts は、名前で挙げる target を names とした MakeVerdicts。
-func makeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unmask map[string][]string, names map[string]string) (map[string]MakeVerdict, error) {
-	direct, err := directClass(m.targets, m.prereqs, names)
+// declared は、宣言した target の名前の集合を返します。
+func (m MakeInfo) declared() map[string]bool {
+	out := make(map[string]bool, len(m.targets))
+	for _, t := range m.targets {
+		out[t.name] = true
+	}
+
+	return out
+}
+
+// validateMakeRules は、名指しの分類と接頭辞の分類の形を確かめます。target・接頭辞が空でなく一意、判定は None・Ask・
+// Deny、None と Deny の行は理由を持ち、入口は None の行だけが持つ。誤りは ErrTable。
+func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
+	seen := map[string]bool{}
+	for _, r := range rules {
+		switch {
+		case r.Target == "":
+			return xerrors.Wrap(ErrTable, "target の無い make の分類")
+		case seen[r.Target]:
+			return xerrors.Wrapf(ErrTable, "%s: make の分類の重複", r.Target)
+		case r.Claude != None && r.Claude != Ask && r.Claude != Deny:
+			return xerrors.Wrapf(ErrTable, "%s: 知らない make の分類 %q", r.Target, r.Claude)
+		case r.Claude != Ask && r.Reason == "":
+			return xerrors.Wrapf(ErrTable, "%s: 読み取りと deny の分類は根拠を持つ", r.Target)
+		case r.Claude != None && (r.Entry != "" || r.Args != ""):
+			return xerrors.Wrapf(ErrTable, "%s: 入口は読み取りの分類だけが持つ", r.Target)
+		}
+		seen[r.Target] = true
+	}
+	seenPrefix := map[string]bool{}
+	for _, p := range prefixes {
+		switch {
+		case p.Prefix == "":
+			return xerrors.Wrap(ErrTable, "空の接頭辞")
+		case seenPrefix[p.Prefix]:
+			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の重複", p.Prefix)
+		case p.Claude != Ask && p.Claude != Deny:
+			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類は Ask か Deny", p.Prefix)
+		case p.Reason == "":
+			return xerrors.Wrapf(ErrTable, "%s: 接頭辞の分類に理由が無い", p.Prefix)
+		}
+		seenPrefix[p.Prefix] = true
+	}
+
+	return nil
+}
+
+// claudeDirect は、target の直の Claude の判定を返します。rules の名指し、makePrefixes の接頭辞、Codex の禁止の分類
+// （forbidden が true なら Ask）の順に最初に当たるもの。
+func claudeDirect(name string, rules map[string]MakeRule, forbidden bool) Verdict {
+	if r, ok := rules[name]; ok {
+		return r.Claude
+	}
+	for _, p := range makePrefixes {
+		if strings.HasPrefix(name, p.Prefix) {
+			return p.Claude
+		}
+	}
+	if forbidden {
+		return Ask
+	}
+
+	return None
+}
+
+// makeVerdicts は、Codex の名前で挙げる target を names とした MakeVerdicts。strict が false なら（guard）、宣言に無い
+// rules の target と、分類の無い classifiedPrefixes の target を誤りにしない。
+func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unmask map[string][]string, names map[string]string, strict bool) (map[string]MakeVerdict, error) {
+	if err := validateMakeRules(rules, makePrefixes); err != nil {
+		return nil, err
+	}
+	forbidden, err := directClass(m.targets, m.prereqs, names)
 	if err != nil {
 		return nil, err
 	}
-	declared := map[string]bool{}
-	for _, t := range m.targets {
-		declared[t.name] = true
-	}
-	named := map[string]bool{}
-	for _, a := range asks {
-		switch {
-		case !declared[a.Target]:
-			return nil, xerrors.Wrap(ErrUnknownName, a.Target)
-		case direct[a.Target] != Deny:
-			return nil, xerrors.Wrapf(ErrTable, "%s: 禁止に当たらない target を ask に名指した", a.Target)
+	declared := m.declared()
+	byName := map[string]MakeRule{}
+	for _, r := range rules {
+		if !declared[r.Target] {
+			if strict {
+				return nil, xerrors.Wrap(ErrUnknownName, r.Target)
+			}
+
+			continue
 		}
-		if a.Entry != "" {
-			if err := checkAskRecipe(a, recipes[a.Target]); err != nil {
+		if r.Claude == None && r.Entry != "" {
+			if err := checkReadRecipe(r, recipes[r.Target]); err != nil {
 				return nil, err
 			}
 		}
-		direct[a.Target] = Ask
-		named[a.Target] = true
+		byName[r.Target] = r
+	}
+	if strict {
+		var missing []string
+		for _, t := range m.targets {
+			for _, p := range classifiedPrefixes {
+				if _, ok := byName[t.name]; !ok && strings.HasPrefix(t.name, p) {
+					missing = append(missing, t.name)
+				}
+			}
+		}
+		if len(missing) > 0 {
+			return nil, xerrors.Wrap(ErrUnclassified, strings.Join(missing, "、"))
+		}
+	}
+	direct := map[string]Verdict{}
+	for name := range declared {
+		direct[name] = claudeDirect(name, byName, forbidden[name] == Deny)
+	}
+	for name := range m.prereqs {
+		if !declared[name] {
+			direct[name] = claudeDirect(name, byName, forbidden[name] == Deny)
+		}
 	}
 	reach := map[string]map[string]bool{}
 	for target, vars := range unmask {
-		if !named[target] {
-			return nil, xerrors.Wrapf(ErrTable, "%s: ask に名指していない target の伏せを外す代入", target)
+		if r, ok := byName[target]; !ok || r.Claude != None {
+			return nil, xerrors.Wrapf(ErrTable, "%s: 読み取りに分類していない target の伏せを外す代入", target)
 		}
 		reach[target] = map[string]bool{}
 		for _, v := range vars {
@@ -773,12 +945,12 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unm
 	}
 	out := map[string]MakeVerdict{}
 	for name, v := range all {
-		if v == None {
-			continue
-		}
 		var vars []string
 		for u := range reach[name] {
 			vars = append(vars, u)
+		}
+		if v == None && len(vars) == 0 {
+			continue
 		}
 		sort.Strings(vars)
 		out[name] = MakeVerdict{Claude: v, Unmask: vars}
@@ -790,20 +962,20 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, asks []AskTarget, unm
 // setupCallRe は、scripts/setup の入口を呼ぶ recipe の1行。
 var setupCallRe = regexp.MustCompile(`^\$\(call (SETUP[A-Z_]*_RUN),(.*)\)$`)
 
-// checkAskRecipe は、名指しの target の recipe が、`$(call SETUP*_RUN,<入口>,<固定の引数>)` の1行だけで、入口と固定の
-// 引数が名指しと等しいかを確かめます。合わなければ ErrAskRecipe。
-func checkAskRecipe(a AskTarget, lines []string) error {
+// checkReadRecipe は、読み取りの target の recipe が、`$(call SETUP*_RUN,<入口>,<固定の引数>)` の1行だけで、入口と固定の
+// 引数が名指しと等しいかを確かめます。合わなければ ErrReadRecipe。
+func checkReadRecipe(a MakeRule, lines []string) error {
 	if len(lines) != 1 {
-		return xerrors.Wrapf(ErrAskRecipe, "%s: recipe が1行でない（%d 行）", a.Target, len(lines))
+		return xerrors.Wrapf(ErrReadRecipe, "%s: recipe が1行でない（%d 行）", a.Target, len(lines))
 	}
 	m := setupCallRe.FindStringSubmatch(strings.TrimSpace(lines[0]))
 	if m == nil {
-		return xerrors.Wrapf(ErrAskRecipe, "%s: recipe が SETUP*_RUN の呼び出しでない", a.Target)
+		return xerrors.Wrapf(ErrReadRecipe, "%s: recipe が SETUP*_RUN の呼び出しでない", a.Target)
 	}
 	args := splitCallArgs(m[2])
 	entry, rest := args[0], strings.Join(args[1:], ",")
 	if entry != a.Entry || rest != a.Args {
-		return xerrors.Wrapf(ErrAskRecipe, "%s: 入口か固定の引数が名指しと違う", a.Target)
+		return xerrors.Wrapf(ErrReadRecipe, "%s: 入口か固定の引数が名指しと違う", a.Target)
 	}
 
 	return nil

@@ -11,22 +11,28 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/makedecl"
 )
 
-// soundMake は、Generate が通る make の宣言と recipe。名前で挙げた target と、ask の名指しをすべて、名指しどおりの
-// recipe で持つ。
-func soundMake() ([]makedecl.Statement, map[string][]string) {
+// soundMake は、Generate が通る make の宣言と recipe。make の名指しの分類と、Codex の名前で挙げた target をすべて、
+// 読み取りの名指しどおりの recipe で持つ。drop に挙げた target は宣言しない。
+func soundMake(drop ...string) ([]makedecl.Statement, map[string][]string) {
 	var b strings.Builder
 	b.WriteString(quietDecl + ".PHONY: lint ## 検査\n")
 	declared := map[string]bool{}
+	for _, n := range drop {
+		declared[n] = true
+	}
 	recipes := map[string][]string{}
-	for _, a := range AskTargets() {
-		declared[a.Target] = true
-		b.WriteString(".PHONY: " + a.Target + " ## 確認\n")
-		if a.Entry != "" {
-			call := "$(call SETUP_RUN," + a.Entry
-			if a.Args != "" {
-				call += "," + a.Args
+	for _, r := range MakeRules() {
+		if declared[r.Target] {
+			continue
+		}
+		declared[r.Target] = true
+		b.WriteString(".PHONY: " + r.Target + " ## [所有者] 確認\n")
+		if r.Entry != "" {
+			call := "$(call SETUP_RUN," + r.Entry
+			if r.Args != "" {
+				call += "," + r.Args
 			}
-			recipes[a.Target] = []string{call + ")"}
+			recipes[r.Target] = []string{call + ")"}
 		}
 	}
 	for _, n := range wantForbiddenNames {
@@ -49,17 +55,23 @@ func Test_Generate(t *testing.T) {
 			stmts, recipes := soundMake()
 			out, err := Generate(stmts, recipes, testBranches)
 			require.NoError(t, err)
-			assert.Equal(t, len(AskTargets())+len(wantForbiddenNames), out.Targets)
+			assert.Equal(t, len(MakeRules())+1, out.Targets)
 			assert.Equal(t, out.Targets-1, out.Forbidden)
 			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-setup-sso-login",`)
+			assert.Contains(t, out.Files[MakeTargetsFile], `"ai-setup-service-handoff-check",`)
 			for _, h := range codexHeaders {
 				assert.Contains(t, out.Files, h.path)
 			}
-			assert.Contains(t, out.Files[SettingsFile], `"Bash(make ci-trail)"`)
-			assert.Contains(t, out.Files[SettingsFile], `"Bash(git switch production)"`)
 			settings := readLocalSettings(t, out.Files[SettingsFile])
-			assert.Contains(t, settings.Permissions.Ask, "Bash(make setup-service-handoff-check)")
-			assert.NotContains(t, settings.Permissions.Deny, "Bash(make setup-service-handoff-check)")
+			assert.Contains(t, settings.Permissions.Ask, "Bash(git switch production)")
+			assert.Contains(t, settings.Permissions.Ask, "Bash(make setup-sso-login)")
+			assert.Contains(t, settings.Permissions.Ask, "Bash(make ai-setup-sso-login *)")
+			assert.Contains(t, settings.Permissions.Deny, "Bash(make ops-migrate-local-apply)")
+			assert.Contains(t, settings.Permissions.Deny, "Bash(make ai-ops-migrate-local-apply *)")
+			for _, rule := range []string{"Bash(make ci-trail)", "Bash(make setup-service-handoff-check)", "Bash(make setup-bootstrap-check-account)"} {
+				assert.NotContains(t, settings.Permissions.Ask, rule)
+				assert.NotContains(t, settings.Permissions.Deny, rule)
+			}
 			assert.Len(t, out.Files, len(codexHeaders)+2)
 			assertProductionHook(t, readLocalSettings(t, out.Files[SettingsFile]), Contract())
 		})
@@ -74,6 +86,7 @@ func Test_Generate(t *testing.T) {
 			broken[k] = v
 		}
 		broken["setup-dns-zone-signing-check"] = []string{"$(call SETUP_DNS_RUN,dns-signing-check, -apply)"}
+		dropped, _ := soundMake("setup-labels-delete-all")
 		cases := []struct {
 			name    string
 			stmts   []makedecl.Statement
@@ -82,7 +95,9 @@ func Test_Generate(t *testing.T) {
 		}{
 			{name: "宣言が読めなければその誤り", stmts: stmtsOf([]mf{{name: "a.mk", content: quietDecl}}), want: makedecl.ErrNoTargets},
 			{name: "名前で挙げた target が無ければ ErrUnknownName", stmts: stmtsOf([]mf{{name: "a.mk", content: quietDecl + ".PHONY: lint ## 検査\n"}}), want: ErrUnknownName},
-			{name: "ask の名指しの recipe が違えば ErrAskRecipe", stmts: stmts, recipes: broken, want: ErrAskRecipe},
+			{name: "読み取りの recipe が違えば ErrReadRecipe", stmts: stmts, recipes: broken, want: ErrReadRecipe},
+			{name: "分類の無い setup- の入口が在れば ErrUnclassified", stmts: append(stmtsOf([]mf{{name: "b.mk", content: ".PHONY: setup-new-entry ## 新しい入口\n"}}), stmts...), recipes: recipes, want: ErrUnclassified},
+			{name: "分類に在って make に無い入口があれば ErrUnknownName", stmts: dropped, recipes: recipes, want: ErrUnknownName},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name+"で、何も返さない", func(t *testing.T) {

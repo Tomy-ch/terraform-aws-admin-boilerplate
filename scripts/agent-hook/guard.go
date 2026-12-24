@@ -78,12 +78,13 @@ var (
 	}
 	decMakeDeny = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "make.deny",
-		Reason: "実環境か GitHub に触れる、CI だけ・所有者だけが走らせる make target は走らせない",
-		Basis:  "make target の宣言の分類（scripts/lib/agentrules）",
+		Reason: "実環境へ apply する make target は走らせない",
+		Basis:  "make の入口の分類（scripts/lib/agentrules）",
 	}
 	decMakeAsk = agentrules.Decision{
 		Verdict: agentrules.Ask, ID: "make.ask",
-		Reason: "実環境を読む確認の入口は確かめてから走らせる", Basis: "ask の名指し（scripts/lib/agentrules）",
+		Reason: "実環境か GitHub に書く、CI だけ・所有者だけが走らせる make target は確かめてから走らせる",
+		Basis:  "make の入口の分類（scripts/lib/agentrules）",
 	}
 	decMakeUnmask = agentrules.Decision{
 		Verdict: agentrules.Deny, ID: "make.unmask",
@@ -745,13 +746,16 @@ func (g guard) makeCall(args []word, assigns map[string]word, cwd string) agentr
 		if !ok {
 			continue
 		}
-		dec := decMakeDeny
-		if v.Claude == agentrules.Ask {
+		dec := none
+		switch v.Claude {
+		case agentrules.Deny:
+			dec = decMakeDeny
+		case agentrules.Ask:
 			dec = decMakeAsk
-			for _, name := range v.Unmask {
-				if w, has := vars[name]; has && unmasks(w) {
-					dec = decMakeUnmask
-				}
+		}
+		for _, name := range v.Unmask {
+			if w, has := vars[name]; has && unmasks(w) {
+				dec = agentrules.StrongerDecision(dec, decMakeUnmask)
 			}
 		}
 		best = agentrules.StrongerDecision(best, dec)

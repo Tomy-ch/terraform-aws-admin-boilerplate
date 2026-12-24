@@ -39,9 +39,11 @@ func Test_Judge(t *testing.T) {
 			want Verdict
 			id   string
 		}{
-			{name: "当たった行のうち強い方", tool: "aws", args: "iam delete-role", want: Deny, id: "aws.deny"},
-			{name: "deny に当たらない aws は ask", tool: "aws", args: "s3 ls", want: Ask, id: "aws.any"},
-			{name: "global option を除いて Pattern に当てる", tool: "terraform", args: "-chdir=x apply", want: Deny, id: "tf.change"},
+			{name: "当たった行のうち強い方", tool: "aws", args: "secretsmanager get-secret-value", want: Deny, id: "aws.secret"},
+			{name: "同じ強さなら表で先の行（aws.write は aws.any より先）", tool: "aws", args: "iam delete-role", want: Ask, id: "aws.write"},
+			{name: "どの行にも名指されない aws は ask", tool: "aws", args: "s3 ls", want: Ask, id: "aws.any"},
+			{name: "global option を除いて Pattern に当てる", tool: "terraform", args: "-chdir=x apply", want: Deny, id: "tf.apply"},
+			{name: "terraform の読み取りは規則なし", tool: "terraform", args: "state list", want: None},
 			{name: "Pattern の語が字面で決まらなければ Unknown", tool: "git", args: "$SUB x", want: Deny},
 			{name: "allow の行は当てない", tool: "rtk", args: "git diff", want: None},
 			{name: "表に無い道具", tool: "ls", args: "-la", want: None},

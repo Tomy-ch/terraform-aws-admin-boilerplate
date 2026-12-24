@@ -1,4 +1,5 @@
-# テスト用の木 T。S と同じ名前の target を、違う分類で持つ（lint は [CI]、owner-op は素通し）。
+# テスト用の木 T。S と同じ名前の target を、違う分類で持つ（lint は [CI]、owner-op は素通し）。setup-new-entry は
+# 分類の無い setup- の入口。
 
 override AI_QUIET_PREFIX := ai-
 
@@ -81,3 +82,7 @@ setup-dns-zone-signing-check:
 .PHONY: tf-providers-lock ## provider の lock を作る
 .PHONY: agent-rules-apply ## rules を生成
 .PHONY: tf-test ## terraform test を資格情報なしで走らせる
+
+.PHONY: setup-new-entry ## 分類の無い setup の入口
+setup-new-entry:
+	@echo new

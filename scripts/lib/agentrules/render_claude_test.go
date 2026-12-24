@@ -33,7 +33,7 @@ func smallInputs() ClaudeInputs {
 			{ID: "d", Pattern: [][]string{{"rtk"}, {"ls"}}, Claude: Allow, StaticFromPattern: true, Reason: "r"},
 			{ID: "e", Pattern: [][]string{{"rm"}}, Codex: Forbidden, CodexFile: localRules, Reason: "r"},
 		},
-		Make:     map[string]MakeVerdict{"tag-x": {Claude: Deny}, "ci-trail": {Claude: Ask, Unmask: []string{"RAW"}}},
+		Make:     map[string]MakeVerdict{"tag-x": {Claude: Deny}, "ci-trail": {Claude: Ask, Unmask: []string{"RAW"}}, "setup-x-check": {Claude: None, Unmask: []string{"IDS"}}},
 		Prefix:   "ai-",
 		Branches: testBranches,
 		Hooks:    []HookRow{{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10}},
@@ -46,24 +46,24 @@ func Test_ClaudePermissions(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行の判定ごとに静的な規則を並べ、make の綴りと生成物の Edit を足す", func(t *testing.T) {
+		t.Run("行の判定ごとに静的な規則を並べ、deny と ask の make の綴りと、生成物の Edit の ask を足す。規則なしの make は出さない", func(t *testing.T) {
 			t.Parallel()
 			got, err := ClaudePermissions(smallInputs())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"Bash(rtk ls)", "Bash(rtk ls *)"}, got.Allow)
-			assert.Equal(t, []string{
+			wantAsk := []string{
 				"Bash(aws)", "Bash(aws *)",
 				"Bash(make ci-trail)", "Bash(make ci-trail *)", "Bash(make ai-ci-trail)", "Bash(make ai-ci-trail *)",
-			}, got.Ask)
-			wantDeny := []string{
+			}
+			for _, g := range generatedPaths {
+				wantAsk = append(wantAsk, "Edit("+g.rule+")")
+			}
+			assert.Equal(t, wantAsk, got.Ask)
+			assert.Equal(t, []string{
 				"Bash(git rebase)", "Bash(git rebase *)",
 				"Bash(git switch production)", "Bash(git switch develop)", "Bash(git switch release/*)", "Bash(git switch hotfix/*)",
 				"Bash(make tag-x)", "Bash(make tag-x *)", "Bash(make ai-tag-x)", "Bash(make ai-tag-x *)",
-			}
-			for _, g := range generatedPaths {
-				wantDeny = append(wantDeny, "Edit("+g.rule+")")
-			}
-			assert.Equal(t, wantDeny, got.Deny)
+			}, got.Deny)
 		})
 
 		t.Run("fixture の claude_static が、木 S から生成した規則の判定と合う", func(t *testing.T) {
@@ -177,12 +177,13 @@ func Test_ContractVersion(t *testing.T) {
 		})
 
 		changes := map[string]func(*ClaudeInputs){
-			"行の判定":     func(in *ClaudeInputs) { in.Ops[0].Claude = Ask },
-			"行の条件":     func(in *ClaudeInputs) { in.Ops[1].Match = anyFlag{names: []string{"-x"}} },
-			"行の静的な規則":  func(in *ClaudeInputs) { in.Ops[1].Static = nil },
-			"ask の名指し": func(in *ClaudeInputs) { in.Asks = []AskTarget{{Target: "x"}} },
-			"伏せを外す代入":  func(in *ClaudeInputs) { in.Unmask = map[string][]string{"x": {"RAW"}} },
-			"hook の表":  func(in *ClaudeInputs) { in.Hooks = nil },
+			"行の判定":         func(in *ClaudeInputs) { in.Ops[0].Claude = Ask },
+			"行の条件":         func(in *ClaudeInputs) { in.Ops[1].Match = anyFlag{names: []string{"-x"}} },
+			"行の静的な規則":      func(in *ClaudeInputs) { in.Ops[1].Static = nil },
+			"make の名指しの分類": func(in *ClaudeInputs) { in.Rules = []MakeRule{{Target: "x", Claude: Ask}} },
+			"make の接頭辞の分類": func(in *ClaudeInputs) { in.Prefixes = []MakePrefix{{Prefix: "x-", Claude: Deny, Reason: "r"}} },
+			"伏せを外す代入":      func(in *ClaudeInputs) { in.Unmask = map[string][]string{"x": {"RAW"}} },
+			"hook の表":      func(in *ClaudeInputs) { in.Hooks = nil },
 		}
 		for name, change := range changes {
 			t.Run(name+"が変われば版が変わる", func(t *testing.T) {

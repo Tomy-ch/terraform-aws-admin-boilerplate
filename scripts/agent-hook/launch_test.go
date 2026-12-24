@@ -102,14 +102,14 @@ func TestLaunchScript(t *testing.T) {
 }
 
 // generatedCommand は、生成器が settings.json に書く hook の command を、テスト自身のキーで読んで返します。生成器が通る
-// make の宣言（名前で挙げる target と ask の名指し）を組んで渡す。
+// make の宣言（名前で挙げる target と make の名指しの分類）を組んで渡す。
 func generatedCommand(t *testing.T) string {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n.PHONY: .always\n")
 	declared := map[string]bool{}
 	recipes := map[string][]string{}
-	for _, a := range agentrules.AskTargets() {
+	for _, a := range agentrules.MakeRules() {
 		declared[a.Target] = true
 		b.WriteString(".PHONY: " + a.Target + " ## 確認\n")
 		if a.Entry != "" {
@@ -192,10 +192,10 @@ func TestGeneratedHookCommand(t *testing.T) {
 		t.Run("deny は本物の起動部を通って 2 で返り、出力に入力の目印を出さない", func(t *testing.T) {
 			t.Parallel()
 			root := tree(t)
-			code, out, errOut := run(t, root, payload(root, "git commit --amend -m "+marker))
+			code, out, errOut := run(t, root, payload(root, "git rebase "+marker))
 			assert.Equal(t, 2, code, errOut)
 			assert.Empty(t, out)
-			assert.True(t, strings.HasPrefix(errOut, "command-guard: git.amend: "), errOut)
+			assert.True(t, strings.HasPrefix(errOut, "command-guard: git.rebase: "), errOut)
 			assert.NotContains(t, errOut, marker)
 		})
 

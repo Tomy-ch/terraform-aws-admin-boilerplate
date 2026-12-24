@@ -163,12 +163,12 @@ func Test_entries(t *testing.T) {
 		assert.Equal(t, 42, checks)
 	})
 
-	t.Run("Claude で確かめてから走らせる make の名指しが呼ぶ入口は、在って書き込みを持たない", func(t *testing.T) {
+	t.Run("Claude で規則なしにする読み取りの make の入口が呼ぶ入口は、在って書き込みを持たない", func(t *testing.T) {
 		t.Parallel()
 
 		var named int
-		for _, a := range agentrules.AskTargets() {
-			if a.Entry == "" {
+		for _, a := range agentrules.MakeRules() {
+			if a.Claude != agentrules.None || a.Entry == "" {
 				continue
 			}
 			named++

@@ -32,7 +32,7 @@ var hookTable = []HookRow{
 	{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
 }
 
-// generatedPaths は、生成器と resolver だけが書き換える生成物。Claude の Edit を deny にし、正規の更新の入口を添える。
+// generatedPaths は、生成器と resolver だけが書き換える生成物。Claude の Edit を ask にし、正規の更新の入口を添える。
 var generatedPaths = []struct {
 	rule  string
 	entry string
@@ -56,14 +56,16 @@ type ClaudeInputs struct {
 	// Prefix は、静かに走らせる入口の接頭辞。
 	Prefix   string
 	Branches branchdecl.Branches
-	Asks     []AskTarget
+	// Rules・Prefixes は、make の入口の Claude の分類（名指しと接頭辞）。
+	Rules    []MakeRule
+	Prefixes []MakePrefix
 	Unmask   map[string][]string
 	Hooks    []HookRow
 }
 
 // ClaudePermissions は、表・make の判定・生成物の path から、Claude の静的な規則を返します。
 //
-// 行の順に並べ、同じ規則は1度だけ置く。make は、判定のある target ごとに、先頭のゴールに置く綴りと静かな入口の綴りの
+// 行の順に並べ、同じ規則は1度だけ置く。make は、deny か ask の target ごとに、先頭のゴールに置く綴りと静かな入口の綴りの
 // 対を出す（`make ./<name>`・`make -s <name>`・2つ目以降のゴールは guard が拾う）。規則が1つも無ければ ErrTable。
 func ClaudePermissions(in ClaudeInputs) (Permissions, error) {
 	if err := Validate(in.Ops); err != nil {
@@ -111,16 +113,21 @@ func ClaudePermissions(in ClaudeInputs) (Permissions, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		list := &p.Deny
-		if in.Make[name].Claude == Ask {
+		var list *[]string
+		switch in.Make[name].Claude {
+		case Deny:
+			list = &p.Deny
+		case Ask:
 			list = &p.Ask
+		default:
+			continue
 		}
 		for _, s := range pairs("make "+name, "make "+in.Prefix+name) {
 			add(list, "Bash("+s+")")
 		}
 	}
 	for _, g := range generatedPaths {
-		add(&p.Deny, "Edit("+g.rule+")")
+		add(&p.Ask, "Edit("+g.rule+")")
 	}
 	if conflict != "" {
 		return Permissions{}, xerrors.Wrapf(ErrTable, "同じ規則が違う判定に入る: %s", conflict)
@@ -172,7 +179,7 @@ func expandStatic(spec string, b branchdecl.Branches) []string {
 }
 
 // ContractVersion は、guard と設定が同じ版の宣言を見ていることを照らす契約の版（a から p の16文字。数字を含まない）を
-// 返します。表（行の判定・条件・静的な規則）・ask の名指し・伏せを外す代入・hook の表から作り、木ごとの make の宣言は
+// 返します。表（行の判定・条件・静的な規則）・make の入口の分類・伏せを外す代入・hook の表から作り、木ごとの make の宣言は
 // 含めない。
 func ContractVersion(in ClaudeInputs) string {
 	type row struct {
@@ -189,11 +196,12 @@ func ContractVersion(in ClaudeInputs) string {
 		})
 	}
 	b, err := json.Marshal(struct {
-		Rows   []row
-		Asks   []AskTarget
-		Unmask map[string][]string
-		Hooks  []HookRow
-	}{rows, in.Asks, in.Unmask, in.Hooks})
+		Rows     []row
+		Rules    []MakeRule
+		Prefixes []MakePrefix
+		Unmask   map[string][]string
+		Hooks    []HookRow
+	}{rows, in.Rules, in.Prefixes, in.Unmask, in.Hooks})
 	if err != nil {
 		panic(err)
 	}

@@ -20,7 +20,8 @@ func StrongerDecision(a, b Decision) Decision {
 }
 
 // Judge は、道具 tool の起動（args は道具の名前の後ろのすべての語）を表の Claude の行に当て、当たった行のうち強い方の
-// 判定を返します。行の順に依らず、同じ強さなら表で先の行を返す。allow の行は当てない（guard は allow を返さない）。
+// 判定を返します。行の順に依らず、同じ強さなら、字面で当たった行を Unknown の行より先にし、その中で表で先の行を返す。
+// allow の行は当てない（guard は allow を返さない）。
 //
 // 行の Pattern は道具の global option を除いた語に先頭から当てる。当てるのに要る語が字面で決まらなければ、その行の
 // Unknown を判定にする。
@@ -36,7 +37,13 @@ func Judge(tool string, args []Arg, ctx MatchContext) Decision {
 		if v == None {
 			continue
 		}
-		best = StrongerDecision(best, Decision{Verdict: v, ID: op.ID, Reason: op.Reason, Basis: op.Basis, Unknown: unknown})
+		d := Decision{Verdict: v, ID: op.ID, Reason: op.Reason, Basis: op.Basis, Unknown: unknown}
+		if best.Unknown && !unknown && rank(v) == rank(best.Verdict) {
+			best = d
+
+			continue
+		}
+		best = StrongerDecision(best, d)
 	}
 
 	return best
@@ -103,5 +110,5 @@ func Tools() []string {
 
 // Contract は、この表の契約の版（settings.json の hook の command が渡す値）を返します。
 func Contract() string {
-	return ContractVersion(ClaudeInputs{Ops: ops, Asks: askTargets, Unmask: unmaskVars, Hooks: hookTable})
+	return ContractVersion(ClaudeInputs{Ops: ops, Rules: makeRules, Prefixes: makePrefixes, Unmask: unmaskVars, Hooks: hookTable})
 }

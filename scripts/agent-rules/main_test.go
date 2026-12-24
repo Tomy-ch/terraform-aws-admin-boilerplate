@@ -53,15 +53,15 @@ func namesDecls() string {
 	return b.String()
 }
 
-// asksDecls は、agentrules.ErrUnknownName と agentrules.ErrAskRecipe を避けるために run のフィクスチャが持つ、ask の
-// 名指しの宣言と recipe。wantForbiddenNames に在る名前は names.mk が宣言する。
+// asksDecls は、agentrules.ErrUnknownName・ErrUnclassified・ErrReadRecipe を避けるために run のフィクスチャが持つ、
+// make の名指しの分類の宣言と、読み取りの recipe。wantForbiddenNames に在る名前は names.mk が宣言する。
 func asksDecls() string {
 	var b bytes.Buffer
 	names := map[string]bool{}
 	for _, n := range wantForbiddenNames {
 		names[n] = true
 	}
-	for _, a := range agentrules.AskTargets() {
+	for _, a := range agentrules.MakeRules() {
 		if names[a.Target] {
 			continue
 		}
@@ -133,7 +133,8 @@ func Test_run(t *testing.T) {
 		settings := filepath.Join(root, agentrules.SettingsFile)
 		got, err := os.ReadFile(settings)
 		require.NoError(t, err)
-		assert.Contains(t, string(got), `"Bash(make ci-trail)"`)
+		assert.Contains(t, string(got), `"Bash(make apply-x)"`)
+		assert.NotContains(t, string(got), `"Bash(make ci-trail)"`, "読み取りの ci-trail は規則なし")
 		assert.Contains(t, string(got), `"Bash(git switch production)"`)
 
 		require.NoError(t, os.Remove(settings))
@@ -455,9 +456,19 @@ func Test_run(t *testing.T) {
 			want:  branchdecl.ErrEmpty,
 		},
 		{
-			name:  "ask の名指しの recipe が違えば agentrules.ErrAskRecipe で、何も書かない",
+			name:  "読み取りの recipe が違えば agentrules.ErrReadRecipe で、何も書かない",
 			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), ",dns-signing-check", ",dns-signing-check, -apply", 1)},
-			want:  agentrules.ErrAskRecipe,
+			want:  agentrules.ErrReadRecipe,
+		},
+		{
+			name:  "分類の無い setup- の入口があれば agentrules.ErrUnclassified で、何も書かない",
+			files: map[string]string{".makefiles/a.mk": ".PHONY: apply-x ## x を適用\n.PHONY: setup-new-entry ## 新しい入口\n"},
+			want:  agentrules.ErrUnclassified,
+		},
+		{
+			name:  "分類に在って make に無い入口があれば agentrules.ErrUnknownName で、何も書かない",
+			files: map[string]string{".makefiles/asks.mk": strings.Replace(asksDecls(), ".PHONY: setup-labels-delete-all ## 確認\nsetup-labels-delete-all:\n", "", 1)},
+			want:  agentrules.ErrUnknownName,
 		},
 		{
 			name:  "名前の一覧の target が宣言に無ければ agentrules.ErrUnknownName で、何も書かない",
@@ -475,6 +486,8 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run([]string{"apply"}, root, &out), tc.want)
 			assert.NotContains(t, out.String(), "✅")
 			assert.NoFileExists(t, rulesPath(root))
+			require.ErrorIs(t, run([]string{"check"}, root, &out), tc.want, "check も同じ誤りで落ちる")
+			assert.NotContains(t, out.String(), "✅")
 		})
 	}
 }

@@ -130,7 +130,7 @@ func Test_guard_calls(t *testing.T) {
 			calls, file, ok := parseShell(`make -C "$PWD/../T" lint; cd "$X"; make -C "$PWD" lint`)
 			require.True(t, ok)
 			dirs := cwdMap(file, g.cwd)
-			assert.Equal(t, decMakeDeny, g.calls(calls[:1], dirs, 0))
+			assert.Equal(t, decMakeAsk, g.calls(calls[:1], dirs, 0))
 			assert.Equal(t, decMakeUnknown, g.calls(calls[2:], dirs, 0))
 			_ = root
 		})
@@ -155,11 +155,11 @@ func Test_guard_call(t *testing.T) {
 			{name: "xargs の option の後ろ", in: "xargs -n 1 terraform apply", want: agentrules.Deny},
 			{name: "rtk の中身", in: "rtk git push --force", want: agentrules.Deny},
 			{name: "rtk run の中身", in: "rtk run terraform apply", want: agentrules.Deny},
-			{name: "rtk の塞ぐ下位コマンド", in: "rtk summary", want: agentrules.Deny},
+			{name: "rtk の塞ぐ下位コマンドは ask", in: "rtk summary", want: agentrules.Ask},
 			{name: "rtk の形の外は ask", in: "rtk git push origin x", want: agentrules.Ask},
 			{name: "mise exec の -- の後ろ", in: "mise exec go@1 -- terraform apply", want: agentrules.Deny},
 			{name: "mise の -- の無い起動は表で判定", in: "mise ls", want: agentrules.None},
-			{name: "絶対パスは basename で見る", in: "/opt/bin/gh workflow run x", want: agentrules.Deny},
+			{name: "絶対パスは basename で見る", in: "/opt/bin/git rebase main", want: agentrules.Deny},
 			{name: "道具が字面で決まらない", in: "$T apply", want: agentrules.None},
 			{name: "表に無い道具", in: "ls -la", want: agentrules.None},
 		}
@@ -359,7 +359,7 @@ func Test_guard_env(t *testing.T) {
 		}{
 			{name: "代入を後ろの make へ渡す", in: "RAW=1 make ci-trail", want: decMakeUnmask},
 			{name: "-u の値を飛ばす", in: "-u X terraform apply", want: agentrules.Decision{Verdict: agentrules.Deny}},
-			{name: "-C で走るディレクトリを変える", in: "-C ../T make lint", want: decMakeDeny},
+			{name: "-C で走るディレクトリを変える", in: "-C ../T make lint", want: decMakeAsk},
 			{name: "-S は中身を判定できない", in: "-S x", want: decOpaque},
 			{name: "字面で決まらない語は判定できない", in: "$X", want: decOpaque},
 			{name: "字面で決まらない値の代入は代入として読む", in: "RAW=$X make ci-trail", want: decMakeUnmask},
@@ -519,11 +519,14 @@ func Test_guard_makeCall(t *testing.T) {
 			in   string
 			want agentrules.Decision
 		}{
-			{name: "deny の target", in: "setup-branch-protection-apply", want: decMakeDeny},
-			{name: "静かな入口の ask の target", in: "ai-ci-trail", want: decMakeAsk},
+			{name: "deny の target", in: "ci-apply-dev-workload", want: decMakeDeny},
+			{name: "ask の target", in: "setup-branch-protection-apply", want: decMakeAsk},
+			{name: "静かな入口の規則なしの target", in: "ai-ci-trail", want: none},
 			{name: "伏せを外す代入", in: "ci-trail RAW=1", want: decMakeUnmask},
-			{name: "伏せを外さない値", in: "ci-trail RAW=0", want: decMakeAsk},
-			{name: "ゴールのうち強い方", in: "lint ci-trail setup-branch-protection-apply", want: decMakeDeny},
+			{name: "伏せを外さない値", in: "ci-trail RAW=0", want: none},
+			{name: "ゴールのうち強い方", in: "lint ci-trail setup-branch-protection-apply", want: decMakeAsk},
+			{name: "ゴールのうち強い方（deny）", in: "setup-branch-protection-apply ci-apply-dev-workload", want: decMakeDeny},
+			{name: "ask と伏せを外す代入なら伏せを外す deny", in: "setup-branch-protection-apply ci-trail RAW=1", want: decMakeUnmask},
 			{name: "宣言に無いゴール", in: "no-such", want: none},
 			{name: "ゴールが無ければ当てない", in: "-s", want: none},
 			{name: "別の Makefile", in: "-f x lint", want: decMakeUnknown},
@@ -589,7 +592,7 @@ func Test_guard_script(t *testing.T) {
 		t.Run("読めれば起動ごとに走るディレクトリで判定し、読めなければ道具の名前を見る", func(t *testing.T) {
 			t.Parallel()
 			_, g := sGuard(t)
-			assert.Equal(t, decMakeDeny, g.script("cd ../T && make lint", g.cwd, 0))
+			assert.Equal(t, decMakeAsk, g.script("cd ../T && make lint", g.cwd, 0))
 			assert.Equal(t, decUnparsable, g.script(`make x "`, g.cwd, 0))
 			assert.Equal(t, none, g.script(`echo "`, g.cwd, 0))
 		})
