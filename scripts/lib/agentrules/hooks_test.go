@@ -148,6 +148,15 @@ func Test_RenderCodexHooks(t *testing.T) {
 		})
 	})
 
+	t.Run("契約の版が変わっても、hooks.json の字面は変わらない", func(t *testing.T) {
+		t.Parallel()
+		a, err := RenderCodexHooks(hookTable, "aaaa")
+		require.NoError(t, err)
+		b, err := RenderCodexHooks(hookTable, "bbbb")
+		require.NoError(t, err)
+		assert.Equal(t, a, b)
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -156,5 +165,27 @@ func Test_RenderCodexHooks(t *testing.T) {
 			_, err := RenderCodexHooks([]HookRow{{Agent: AgentClaude, Event: "PreToolUse", Matcher: "Bash", Timeout: 1}}, "abcd")
 			require.ErrorIs(t, err, ErrTable)
 		})
+	})
+}
+
+func Test_launchFailOutput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, event := range events {
+			t.Run(event+" の文脈へ、固定の1行を JSON で渡す printf の1文", func(t *testing.T) {
+				t.Parallel()
+				got := launchFailOutput(event)
+				body, ok := strings.CutPrefix(got, `printf '%s\n' '`)
+				require.True(t, ok, got)
+				body, ok = strings.CutSuffix(body, "'")
+				require.True(t, ok, got)
+				var out map[string]map[string]string
+				require.NoError(t, json.Unmarshal([]byte(body), &out))
+				assert.Equal(t, map[string]map[string]string{"hookSpecificOutput": {"hookEventName": event, "additionalContext": msgLaunchFail}}, out)
+			})
+		}
 	})
 }

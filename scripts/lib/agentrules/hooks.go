@@ -39,8 +39,9 @@ const (
 // events は、表の行が置ける event の閉じた一覧。綴りを誤った行は、どのエージェントも起動しない。
 var events = []string{EventPreToolUse, EventSessionStart, EventPreCompact, EventSessionEnd}
 
-// msgLaunchFail は、起動部か binary を起動できなかったとき、知らせの hook が文脈へ渡す固定の1行。
-const msgLaunchFail = "agent-hook: 起動部か binary を起動できません（make agent-hook-build を走らせてください）"
+// msgLaunchFail は、起動部か binary を起動できなかったとき（設定が binary の知らない下位コマンドや flag を渡したときも）、
+// 知らせの hook が文脈へ渡す固定の1行。
+const msgLaunchFail = "agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）"
 
 // sessionEndTimeout は、SessionEnd の行の timeout の上限（秒）。Codex は SessionEnd の hook に3秒までしか与えない。
 const sessionEndTimeout = 3

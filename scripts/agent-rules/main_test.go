@@ -589,7 +589,7 @@ func Test_extraRules(t *testing.T) {
 	})
 }
 
-// generatedFiles は、木の settings.json と .codex/rules の下のすべてのファイルの、path から中身への map を返します。
+// generatedFiles は、木の settings.json と .codex/hooks.json と .codex/rules の下のすべてのファイルの、path から中身への map を返します。
 func generatedFiles(t *testing.T, root string) map[string][]byte {
 	t.Helper()
 	out := map[string][]byte{}

@@ -23,9 +23,12 @@ const (
 // sendTarget は、送出の make の target。
 const sendTarget = "closed-loop-send"
 
-// closedLoopDeadline は、closed-loop の全体の期限。SessionEnd の hook の timeout（Codex の上限の3秒）より短くし、エージェント
-// に打ち切られる前に、期限切れを固定の1行で知らせる。
+// closedLoopDeadline は、closed-loop の全体の期限。SessionEnd の hook の timeout より短くし、エージェントに打ち切られる前に、
+// 期限切れを固定の1行で知らせる。
 const closedLoopDeadline = 2 * time.Second
+
+// writeMargin は、期限のうち、ロックを取った後の書き込みに残す時間。ロックの待ちはその手前で打ち切る。
+const writeMargin = 300 * time.Millisecond
 
 // closedLoopKinds は、hook の event の名前から、打刻の事象の種類への写し。
 var closedLoopKinds = map[string]string{
@@ -55,7 +58,7 @@ func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e 
 	ev := closedloop.Event{
 		Kind: kind, Agent: agent, SessionID: p.SessionID, Source: source, Trigger: p.Trigger, Transcript: p.TranscriptPath,
 	}
-	if err := withinDeadline(ctx, func() error { return e.onEvent(repo, ev) }); xerrors.Is(err, context.DeadlineExceeded) {
+	if err := e.onEvent(ctx, repo, ev); xerrors.Is(err, context.DeadlineExceeded) {
 		return quietFail(e, msgDeadline)
 	} else if err != nil {
 		fmt.Fprintln(e.stderr, closedLoopMsg(err))
@@ -65,19 +68,6 @@ func runClosedLoop(ctx context.Context, args []string, p hookpayload.Payload, e 
 	}
 
 	return exitOK
-}
-
-// withinDeadline は、f の終わりを ctx の期限まで待ちます。期限を過ぎれば、f を待たずに context.DeadlineExceeded を返す
-// （置き場のロックの待ちは期限を知らない。書き込みは置き換えなので、途中で終わっても読みかけの窓を残さない）。
-func withinDeadline(ctx context.Context, f func() error) error {
-	done := make(chan error, 1)
-	go func() { done <- f() }()
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		return xerrors.Wrap(context.DeadlineExceeded, "打刻")
-	}
 }
 
 // closedLoopMsg は、打刻の誤りを、種類だけの固定の1行にします。包んだ文は識別子の値を含みうるので出さない。
@@ -91,9 +81,18 @@ func closedLoopMsg(err error) string {
 	return msgClosedLoopOther
 }
 
-// storeEvent は env.onEvent の実物です。
-func storeEvent(repo string, ev closedloop.Event) error {
-	return closedloop.NewStore(repo).OnEvent(ev, false)
+// storeEvent は env.onEvent の実物です。ロックの待ちを、ctx の期限から書き込みの分（writeMargin）を引いた残りに縮める。
+// ロックを取った後は最後まで書き、途中で見捨てない。残りが無ければ打刻せずに context.DeadlineExceeded を返す。
+func storeEvent(ctx context.Context, repo string, ev closedloop.Event) error {
+	s := closedloop.NewStore(repo)
+	if deadline, ok := ctx.Deadline(); ok {
+		s.LockWait = time.Until(deadline) - writeMargin
+		if s.LockWait <= 0 {
+			return xerrors.Wrap(context.DeadlineExceeded, "打刻")
+		}
+	}
+
+	return s.OnEvent(ev, false)
 }
 
 // spawnSend は env.spawnSend の実物です。木 repo の `make -s closed-loop-send` を、新しい session で、標準入出力を

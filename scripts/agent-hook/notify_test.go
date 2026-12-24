@@ -84,12 +84,12 @@ func hookEnv(root, id string) (env, *recorder, *strings.Builder, *strings.Builde
 
 		return "checkout=main"
 	}
-	e.onEvent = func(repo string, ev closedloop.Event) error {
+	e.onEvent = func(ctx context.Context, repo string, ev closedloop.Event) error {
 		r.mu.Lock()
 		r.events = append(r.events, ev)
 		r.mu.Unlock()
 
-		return storeEvent(repo, ev)
+		return storeEvent(ctx, repo, ev)
 	}
 	e.spawnSend = func(_ context.Context, repo string) error {
 		r.mu.Lock()
@@ -130,7 +130,6 @@ func hookFlags(agent string) []string {
 	return []string{"-agent", agent}
 }
 
-// sessionStartInput は、cwd の SessionStart の入力。
 func sessionStartInput(cwd string) map[string]any {
 	return map[string]any{"cwd": cwd, "hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"}
 }
@@ -250,9 +249,11 @@ func Test_runDocRouter(t *testing.T) {
 			{name: "Claude Code の Edit の絶対パスに、最も近い README と表の文書を知らせる", agent: agentrules.AgentClaude, in: edit("Edit", root, filepath.Join(root, "docs", "a.md")), want: []string{docsA}},
 			{name: "Claude Code の Write の相対パスは cwd から解く", agent: agentrules.AgentClaude, in: edit("Write", filepath.Join(root, "docs"), "new/b.md"), want: []string{"- docs/new/b.md: docs/README.md, docs/adr/README.md"}},
 			{name: "symlink を通る編集先も、解いて木の中と読む", agent: agentrules.AgentClaude, in: edit("Edit", root, filepath.Join(link, "docs", "a.md")), want: []string{docsA}},
-			{name: "Codex の apply_patch の編集先を、patch の順に1度ずつ知らせ、木の外は飛ばす", agent: agentrules.AgentCodex, in: patch(root,
+			{name: "Codex の apply_patch の編集先を、patch の順に1度ずつ知らせ、木の外へ出る .. の編集先は引かずに添える", agent: agentrules.AgentCodex, in: patch(root,
 				"*** Begin Patch\n*** Update File: docs/a.md\n@@\n-x\n+y\n*** Add File: x.txt\n+z\n*** Delete File: ../out.md\n*** Update File: docs/a.md\n*** End Patch\n"),
-				want: []string{docsA, "- x.txt: README.md"}},
+				want: []string{docsA, "- x.txt: README.md", dotDotLine}},
+			{name: "Codex の apply_patch の .. を含む編集先は引かず、引かなかったことを添える", agent: agentrules.AgentCodex, in: patch(root, "*** Update File: docs/../docs/a.md\n*** Update File: docs/b.md\n"),
+				want: []string{"- docs/b.md: docs/README.md, docs/adr/README.md", dotDotLine}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -415,14 +416,16 @@ func Test_relInTree(t *testing.T) {
 			want   string
 			ok     bool
 		}{
-			"木の中の絶対パス":            {cwd: "/", p: filepath.Join(tree, "a", "b.md"), want: "a/b.md", ok: true},
-			"まだ無いディレクトリの下":        {cwd: "/", p: filepath.Join(tree, "x", "y", "z.md"), want: "x/y/z.md", ok: true},
-			"相対パスは cwd から":        {cwd: filepath.Join(tree, "a"), p: "b/c.md", want: "a/b/c.md", ok: true},
-			"相対パスの .. は木の外とする":    {cwd: filepath.Join(tree, "a"), p: "../c.md", ok: false},
-			"絶対パスの .. も木の外とする":    {cwd: "/", p: filepath.Join(tree, "a") + "/../c.md", ok: false},
-			"木の直下そのもの":            {cwd: "/", p: tree, ok: false},
-			"木の外":                 {cwd: tree, p: "../x.md", ok: false},
-			"名前が木の直下で始まる隣のディレクトリ": {cwd: "/", p: tree + "x/a.md", ok: false},
+			"木の中の絶対パス":                {cwd: "/", p: filepath.Join(tree, "a", "b.md"), want: "a/b.md", ok: true},
+			"まだ無いディレクトリの下":            {cwd: "/", p: filepath.Join(tree, "x", "y", "z.md"), want: "x/y/z.md", ok: true},
+			"相対パスは cwd から":            {cwd: filepath.Join(tree, "a"), p: "b/c.md", want: "a/b/c.md", ok: true},
+			"相対パスの .. は木の外とする":        {cwd: filepath.Join(tree, "a"), p: "../c.md", ok: false},
+			"絶対パスの .. も木の外とする":        {cwd: "/", p: filepath.Join(tree, "a") + "/../c.md", ok: false},
+			"名前に .. を含むだけのファイルは木の中":   {cwd: "/", p: filepath.Join(tree, "a", "a..b.md"), want: "a/a..b.md", ok: true},
+			"名前に .. を含むだけのディレクトリも木の中": {cwd: "/", p: filepath.Join(tree, "x..y", "z.md"), want: "x..y/z.md", ok: true},
+			"木の直下そのもの":                {cwd: "/", p: tree, ok: false},
+			"木の外":                     {cwd: tree, p: "../x.md", ok: false},
+			"名前が木の直下で始まる隣のディレクトリ":     {cwd: "/", p: tree + "x/a.md", ok: false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -444,7 +447,7 @@ func Test_hookTable(t *testing.T) {
 
 		t.Run("hook の入力を読む下位コマンドは、どれも表の行から起動される", checkHandlersInTable)
 
-		t.Run("closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持つ", checkClosedLoopRows)
+		t.Run("closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持ち、どの行の event も打刻の事象へ写る", checkClosedLoopRows)
 	})
 }
 
@@ -683,25 +686,27 @@ func checkHandlersInTable(t *testing.T) {
 	}
 }
 
-// checkClosedLoopRows は、Test_hookTable の「closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持つ」を確かめます。
+// checkClosedLoopRows は、Test_hookTable の「closed-loop は、どちらのエージェントでも、打刻するすべての event に表の行をちょうど1つ持ち、どの行の event も打刻の事象へ写る」を確かめます。
 func checkClosedLoopRows(t *testing.T) {
 	t.Parallel()
+	count := map[string]int{}
+	for _, row := range agentrules.HookTable() {
+		if row.Sub != "closed-loop" {
+			continue
+		}
+		_, ok := closedLoopKinds[row.Event]
+		assert.True(t, ok, "closed-loop の行の event は打刻の事象へ写る: %+v", row)
+		count[row.Agent+" "+row.Event]++
+	}
 	for _, agent := range []string{agentrules.AgentClaude, agentrules.AgentCodex} {
 		for event := range closedLoopKinds {
-			n := 0
-			for _, row := range agentrules.HookTable() {
-				if row.Agent == agent && row.Event == event && row.Sub == "closed-loop" {
-					n++
-				}
-			}
-			assert.Equal(t, 1, n, agent+" "+event)
+			assert.Equal(t, 1, count[agent+" "+event], agent+" "+event)
 		}
 	}
 }
 
 // checkPrepareErrors は、Test_prepare の「異常系」を、木 root と、その source の hash id で確かめます。
 func checkPrepareErrors(t *testing.T, root, id string) {
-	t.Helper()
 	t.Parallel()
 
 	canceled, cancel := context.WithCancel(t.Context())

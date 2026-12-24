@@ -75,12 +75,12 @@ type env struct {
 	lookup func(ctx context.Context) func(dir string) (string, error)
 	// buildID は、binary に埋め込んだ入力の hash。
 	buildID string
-	// deadline は、hook の入力を読み始めてからの期限（0 なら hookDeadline）。
+	// deadline は、下位コマンドの全体の期限の上書き（0 なら上書きしない。deadlineFor）。
 	deadline time.Duration
 	// notice は、ディレクトリの checkout の状態の1行を返す（sessionstart.Notice）。
 	notice func(ctx context.Context, dir string) string
-	// onEvent は、木 repo の打刻の置き場へ hook の事象を反映する（closedloop.Store.OnEvent）。
-	onEvent func(repo string, ev closedloop.Event) error
+	// onEvent は、ctx の期限の中で、木 repo の打刻の置き場へ hook の事象を反映する（closedloop.Store.OnEvent）。
+	onEvent func(ctx context.Context, repo string, ev closedloop.Event) error
 	// spawnSend は、木 repo の送出を、待たずに切り離して起動する。
 	spawnSend func(ctx context.Context, repo string) error
 }

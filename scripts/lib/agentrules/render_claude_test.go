@@ -511,17 +511,21 @@ func keysOf(m map[string]json.RawMessage) []string {
 // checkHookCommandFallback は、Test_hookCommand の「知らせと打刻の行は、起動部が無いか起動に失敗しても 0 で終わり、知らせの行は固定の1行を文脈へ渡す」を確かめます。
 func checkHookCommandFallback(t *testing.T) {
 	t.Parallel()
-	notify := launchFailOutput(EventPreToolUse)
+	missing := "agent-hook: 起動部（" + launcher + "）が見つかりません\n"
 	for name, tc := range map[string]struct {
 		sub    string
+		event  string
 		setup  func(t *testing.T, p string)
 		stdout string
+		stderr string
 	}{
-		"知らせ: 起動部が無い":           {sub: "doc-router", setup: func(*testing.T, string) {}, stdout: "json"},
+		"知らせ: 起動部が無い":           {sub: "doc-router", setup: func(*testing.T, string) {}, stdout: "json", stderr: missing},
 		"知らせ: 起動部が 1 で終わる":      {sub: "doc-router", setup: writeLauncher("echo x >&2; exit 1\n"), stdout: "json"},
 		"知らせ: 起動部が 0 で終われば出力だけ": {sub: "doc-router", setup: writeLauncher("echo ok\n"), stdout: "ok\n"},
-		"打刻: 起動部が無い":            {sub: "closed-loop", setup: func(*testing.T, string) {}},
-		"打刻: 起動部が 1 で終わる":       {sub: "closed-loop", setup: writeLauncher("exit 1\n")},
+		"知らせ: session-start の行は、起動に失敗すると SessionStart の文脈へ固定の1行を渡す": {sub: "session-start", event: EventSessionStart, setup: writeLauncher("exit 1\n"), stdout: "json"},
+		"打刻: 起動部が無い":                {sub: "closed-loop", setup: func(*testing.T, string) {}, stderr: missing},
+		"打刻: 起動部が 1 で終わる":           {sub: "closed-loop", setup: writeLauncher("exit 1\n")},
+		"打刻: 起動部が 0 で終われば出力をそのまま返す": {sub: "closed-loop", setup: writeLauncher("echo ok\n"), stdout: "ok\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -529,19 +533,25 @@ func checkHookCommandFallback(t *testing.T) {
 			p := filepath.Join(root, filepath.FromSlash(launcher))
 			require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
 			tc.setup(t, p)
-			cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentClaude, Event: EventPreToolUse, Sub: tc.sub}, "x"))
+			event := tc.event
+			if event == "" {
+				event = EventPreToolUse
+			}
+			cmd := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentClaude, Event: event, Sub: tc.sub}, "x"))
 			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+root)
-			var out bytes.Buffer
-			cmd.Stdout = &out
+			var out, errb bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &errb
 			require.NoError(t, cmd.Run())
 			want := tc.stdout
 			if want == "json" {
-				want = `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"PreToolUse"}}` + "\n"
+				want = `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"` + event + `"}}` + "\n"
 			}
 			assert.Equal(t, want, out.String())
+			if tc.stderr != "" {
+				assert.Equal(t, tc.stderr, errb.String())
+			}
 		})
 	}
-	assert.True(t, strings.HasPrefix(notify, "printf '%s\\n' '{"), notify)
 }
 
 // checkHookCommandCodex は、Test_hookCommand の「Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取り、契約の版を渡さない」を確かめます。
@@ -564,4 +574,15 @@ func checkHookCommandCodex(t *testing.T) {
 	out, err := cmd.Output()
 	require.NoError(t, err)
 	assert.Equal(t, "doc-router -agent codex\n", string(out))
+
+	for sub, want := range map[string]string{
+		"doc-router":  `{"hookSpecificOutput":{"additionalContext":"` + msgLaunchFail + `","hookEventName":"PreToolUse"}}` + "\n",
+		"closed-loop": "",
+	} {
+		outside := exec.CommandContext(t.Context(), "sh", "-c", hookCommand(HookRow{Agent: AgentCodex, Event: EventPreToolUse, Sub: sub}, "x"))
+		outside.Dir = t.TempDir()
+		got, err := outside.Output()
+		require.NoError(t, err, "git の木の外でも 0 で終わる: %s", sub)
+		assert.Equal(t, want, string(got), sub)
+	}
 }

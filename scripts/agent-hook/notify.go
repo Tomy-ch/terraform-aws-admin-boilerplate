@@ -26,6 +26,7 @@ const (
 	msgRoutes  = "agent-hook: doc-router の表（" + docrouter.File + "）を読めません"
 	msgResolve = "agent-hook: doc-router: 編集先を統べる文書を引けません"
 	docsHeader = "doc-router: 編集の前に、次の文書を読んでください（編集先: 文書）。"
+	dotDotLine = "- （.. を含む編集先は、統べる文書を引きません）"
 )
 
 // writeContext は、hook の出力として、event の文脈へ text を足す JSON を1行出し、exit 0 を返します。
@@ -172,10 +173,16 @@ func runDocRouter(ctx context.Context, args []string, p hookpayload.Payload, e e
 }
 
 // docLines は、作業ツリーの直下 tree の中の編集先ごとに、統べる文書を並べた1行を返します。木の外の編集先と、文書の当たらない
-// 編集先は行にしない。
+// 編集先は行にしない。`..` を含む編集先は引かず、引かなかったことを1行で添える（黙って落とさない）。
 func docLines(tree, cwd string, targets []string, routes []docrouter.Route) ([]string, error) {
 	var lines []string
+	dotDot := false
 	for _, t := range targets {
+		if hasDotDot(t) {
+			dotDot = true
+
+			continue
+		}
 		rel, ok := relInTree(tree, cwd, t)
 		if !ok {
 			continue
@@ -188,8 +195,16 @@ func docLines(tree, cwd string, targets []string, routes []docrouter.Route) ([]s
 			lines = append(lines, "- "+rel+": "+strings.Join(docs, ", "))
 		}
 	}
+	if dotDot {
+		lines = append(lines, dotDotLine)
+	}
 
 	return lines, nil
+}
+
+// hasDotDot は、パス p が `..` の段を含むかを返します。`a..b` のような名前の一部は段ではない。
+func hasDotDot(p string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..")
 }
 
 // editTargets は、編集の道具の hook の入力から編集先のパスを返します。edit は、それが編集の道具（Claude Code の Edit・Write、
@@ -239,7 +254,7 @@ func patchPaths(patch string) []string {
 // なら false。symlink は、在る祖先まで解いて比べる（まだ無いファイルも書ける）。`..` を含む p は、symlink を解く前に字面で
 // 畳むと指す先と食い違うので、木の外として扱う。
 func relInTree(tree, cwd, p string) (string, bool) {
-	if slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..") {
+	if hasDotDot(p) {
 		return "", false
 	}
 	if !filepath.IsAbs(p) {

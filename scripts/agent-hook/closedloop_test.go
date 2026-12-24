@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,6 +150,59 @@ func checkLoopSteps(t *testing.T, agent string, steps []loopStep, total, open, s
 	assert.Empty(t, errb.String())
 }
 
+func Test_storeEvent(t *testing.T) {
+	t.Parallel()
+
+	start := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: agentrules.AgentCodex, SessionID: "s1", Source: "startup"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の無い ctx なら、既定の待ちで打刻する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, storeEvent(context.Background(), root, start))
+			assert.Len(t, windows(t, root), 1)
+		})
+
+		t.Run("期限に書き込みの分が残っていれば打刻する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			require.NoError(t, storeEvent(ctx, root, start))
+			assert.Len(t, windows(t, root), 1)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限に書き込みの分が残っていなければ、打刻せずに DeadlineExceeded", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), writeMargin/2)
+			defer cancel()
+			require.ErrorIs(t, storeEvent(ctx, root, start), context.DeadlineExceeded)
+			assert.NoDirExists(t, filepath.Join(root, closedloop.Dir))
+		})
+
+		t.Run("ロックの持ち主がいれば、期限から書き込みの分を引いた残りだけ待って ErrBusy", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			release, ok, err := closedloop.TryLock(filepath.Join(root, closedloop.Dir, "state.lock"))
+			require.NoError(t, err)
+			require.True(t, ok)
+			defer release()
+			ctx, cancel := context.WithTimeout(t.Context(), writeMargin+200*time.Millisecond)
+			defer cancel()
+			require.ErrorIs(t, storeEvent(ctx, root, start), closedloop.ErrBusy)
+			assert.NoError(t, ctx.Err(), "期限の前に返る")
+			assert.Empty(t, windows(t, root))
+		})
+	})
+}
+
 func Test_closedLoopMsg(t *testing.T) {
 	t.Parallel()
 
@@ -214,7 +269,9 @@ func Test_spawnSend(t *testing.T) {
 
 		t.Run("木のディレクトリが無ければ起動の誤りを返す", func(t *testing.T) {
 			t.Parallel()
-			require.Error(t, spawnSend(t.Context(), filepath.Join(t.TempDir(), "missing")))
+			_, err := exec.LookPath("make")
+			require.NoError(t, err, "make が在り、ディレクトリが無いことだけが誤りの原因である")
+			require.ErrorIs(t, spawnSend(t.Context(), filepath.Join(t.TempDir(), "missing")), fs.ErrNotExist)
 		})
 	})
 }
@@ -266,21 +323,19 @@ func checkClosedLoopErrors(t *testing.T) {
 		})
 	}
 
-	t.Run("打刻が期限までに終わらなければ、送出を起動せず、固定の1行を stderr に出して 0", func(t *testing.T) {
+	t.Run("打刻に入った後で期限が残っていなければ、送出を起動せず、固定の1行を stderr に出して 0", func(t *testing.T) {
 		t.Parallel()
 		root, id := hookTree(t)
 		e, r, out, errb := hookEnv(root, id)
-		release := make(chan struct{})
-		t.Cleanup(func() { close(release) })
-		e.onEvent = func(string, closedloop.Event) error {
-			<-release
+		entered := false
+		e.onEvent = func(context.Context, string, closedloop.Event) error {
+			entered = true
 
-			return nil
+			return xerrors.Wrap(context.DeadlineExceeded, marker)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
 		in := hookInput(t, loopEvent(root, "SessionStart", "s1", map[string]any{"source": "startup"}))
-		assert.Equal(t, 0, runClosedLoop(ctx, hookFlags(agentrules.AgentClaude), in, e))
+		assert.Equal(t, 0, runClosedLoop(t.Context(), hookFlags(agentrules.AgentClaude), in, e))
+		assert.True(t, entered, "打刻に入った後の期限切れである")
 		assert.Empty(t, r.spawns)
 		assert.Empty(t, out.String())
 		assert.Equal(t, msgDeadline+"\n", errb.String())
@@ -290,7 +345,7 @@ func checkClosedLoopErrors(t *testing.T) {
 		t.Parallel()
 		root, id := hookTree(t)
 		e, _, out, errb := hookEnv(root, id)
-		e.onEvent = func(string, closedloop.Event) error { return xerrors.Wrap(closedloop.ErrBusy, marker) }
+		e.onEvent = func(context.Context, string, closedloop.Event) error { return xerrors.Wrap(closedloop.ErrBusy, marker) }
 		spawned := 0
 		e.spawnSend = func(context.Context, string) error {
 			spawned++

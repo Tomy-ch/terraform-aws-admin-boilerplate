@@ -553,4 +553,16 @@ func TestStore_lock(t *testing.T) {
 		_, err = st.lock()
 		require.ErrorIs(t, err, ErrBusy)
 	})
+	t.Run("LockWait を縮めれば、その上限で ErrBusy", func(t *testing.T) {
+		t.Parallel()
+		st := newTestStore(t)
+		release, err := st.lock()
+		require.NoError(t, err)
+		defer release()
+		st.LockWait = 100 * time.Millisecond
+		began := time.Now()
+		_, err = st.lock()
+		require.ErrorIs(t, err, ErrBusy)
+		assert.Less(t, time.Since(began), 2*time.Second, "既定の上限まで待たない")
+	})
 }

@@ -1,8 +1,9 @@
 #!/bin/sh
 # Claude Code と Codex の hook から agent-hook を起動する起動部。binary は make agent-hook-build が作り、ここは置き場を
 # 確かめて1度だけ起動するだけである。binary が実行できる通常のファイルでないか、実行形式（ELF・Mach-O）でなければ、
-# 固定の1行を出して exit 1 で終わる（Claude Code は止めずに続け、静的な規則だけが効く）。shell の script や shebang の
-# 無いテキストは、起動すると shell が解釈し、その終了値が binary の判定と区別できないので起動しない。
+# 固定の1行を出して exit 1 で終わる（その後の終わり方は、下位コマンドごとに hook の command が決める。lib/agentrules の
+# hookCommand）。shell の script や shebang の無いテキストは、起動すると shell が解釈し、その終了値が binary の判定と
+# 区別できないので起動しない。
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
