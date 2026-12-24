@@ -24,10 +24,11 @@ var (
 	rowIDRe = regexp.MustCompile(`[A-Z]+[0-9]+`)
 	// arnTokenRe は、組を持たない例外表の行の第4列に書いた ARN の語。
 	arnTokenRe = regexp.MustCompile("`arn:[^`]+`")
-	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
+	// generatedRowRe は、生成した表の本文の行。Action と Resource の列は、バッククォートの語を `, ` でつないだ並び。
+	// 区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
-		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| none \\|$"),
-		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| none \\|$"),
+		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
+		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
 	}
 	// separatorRe は、Markdown の表の見出しの下の区切りの行。
 	separatorRe = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$`)

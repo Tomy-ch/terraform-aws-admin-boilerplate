@@ -153,17 +153,21 @@ func Test_generatedShape(t *testing.T) {
 		require.NoError(t, generatedShape(exceptionRegion, []string{"", "  "}))
 		require.NoError(t, generatedShape(exceptionRegion, strings.Split(generatedExceptions, "\n")))
 		require.NoError(t, generatedShape(s3ObjectRegion, strings.Split(generatedS3, "\n")))
+		require.NoError(t, generatedShape(s3ObjectRegion, strings.Split(strings.Replace(generatedS3, "`s3:PutObject` |", "`s3:PutObject`, `s3:GetObject` |", 1), "\n")))
 	})
 
 	for name, tc := range map[string]struct {
 		region string
 		body   string
 	}{
-		"S3 object の区間に例外の表":     {s3ObjectRegion, generatedExceptions},
-		"見出しだけで区切りが無い":           {exceptionRegion, "| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |"},
-		"見出しの字面だけが違う":            {exceptionRegion, strings.Replace(generatedExceptions, "| Condition |", "| Condition column |", 1)},
-		"本文の行の条件が none でない":      {exceptionRegion, strings.Replace(generatedExceptions, "| none |", "| yes |", 1)},
-		"本文の行の ID が例外の ID の形でない": {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
+		"S3 object の区間に例外の表":           {s3ObjectRegion, generatedExceptions},
+		"見出しだけで区切りが無い":                 {exceptionRegion, "| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |"},
+		"見出しの字面だけが違う":                  {exceptionRegion, strings.Replace(generatedExceptions, "| Condition |", "| Condition column |", 1)},
+		"本文の行の条件が none でない":            {exceptionRegion, strings.Replace(generatedExceptions, "| none |", "| yes |", 1)},
+		"本文の行の ID が例外の ID の形でない":       {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
+		"例外の本文の行の並びを旧い・でつなぐ":           {exceptionRegion, strings.Replace(generatedExceptions, "`kms:DescribeKey` |", "`kms:DescribeKey`・`kms:ListAliases` |", 1)},
+		"S3 object の本文の行の並びを旧い・でつなぐ":   {s3ObjectRegion, strings.Replace(generatedS3, "`s3:PutObject` |", "`s3:PutObject`・`s3:GetObject` |", 1)},
+		"本文の行の Resource がバッククォートの語でない": {exceptionRegion, strings.Replace(generatedExceptions, "`arn:aws:kms:us-east-1:{account_id}:key/*`", "arn:aws:kms:us-east-1:{account_id}:key/*", 1)},
 	} {
 		t.Run(name+"なら、区間の誤り", func(t *testing.T) {
 			t.Parallel()
