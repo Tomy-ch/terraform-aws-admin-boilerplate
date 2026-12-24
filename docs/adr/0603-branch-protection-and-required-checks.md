@@ -543,12 +543,13 @@ push から取り直しの run が作られるまで以前の成功が数えら�
     - archive と木の不一致
     - commit でない SHA
   - 受付が探す名前と出力の鍵の契約が、受付の実装の探し方と一致すること。
+- `scripts/repo-settings` の Unit Test で、出所の検査（決定31）が探す線の検証の workflow・起動のイベント・job の契約が、出所の検査の実装の探し方と一致することを確かめる（決定50）。
 - 互換の検査の Unit Test で、次が失敗することを確かめる。
   - 対象の0件
   - 宣言の集合の不一致
   - build できない先頭
   - 入口を持たない先頭
-  - merge の結果の木に無い job・artifact・run-name・出力の鍵・make の入口
+  - merge の結果の木に無い job・artifact・run-name・出力の鍵・make の入口と、merge の結果の木の workflow が持たない起動のイベント
 - `make required-check-lint` で、互換の検査が線の Pull Request の gate から呼ばれ、線の検証から呼ばれないことを確かめる（決定50・51）。
 
 ## 影響
