@@ -19,7 +19,7 @@ Inspector offers Lambda code scanning only in a limited set of Regions. The "Lam
 
 ## Decision
 
-1. Distribute the enablement of Inspector scan types through the AWS Organizations Amazon Inspector policy. `organization-baseline` owns enabling the policy type, the document's shape and the attachment targets (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 13). This ADR decides which scan types and Regions are enabled.
+1. Distribute the enablement and disablement of Inspector scan types through the AWS Organizations Amazon Inspector policy. `organization-baseline` owns enabling the policy type, the document's shape and the attachment targets (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 13). This ADR decides which scan types and Regions are enabled.
 2. Enable the following scan types and Regions. This decision is the only place that enumerates the scan types and Regions (repository-wide/ADR-0701 (documentation-ownership-and-language) decision 1).
 
    | Scan type (policy key) | Regions to enable |

@@ -54,7 +54,7 @@ The IAM User Guide says it can also be created in the management account. securi
 
 | Aspect | Adopted option | Option A | Option B | Option C |
 | --- | --- | --- | --- | --- |
-| Security | Exposure and sharing outside the organization in the regions in use are queried in one place | Supported resources outside the regions in use are also included in the analysis with the organization as the zone of trust. | Exposure outside the organization is queried per account | Detection components increase in the management account |
+| Security | Exposure and sharing outside the organization in the regions in use are queried in one place | Supported resources outside the regions in use are also included in the analysis with the organization as the zone of trust. | Exposure and sharing outside the organization are queried per account | Detection components increase in the management account |
 | Cost | None (pricing page) | None | None | None |
 | Testability | Unit Test, Policy Test, the entry point's Go tests | Same | No check is added | Checks are needed in the management account's root |
 | Scope Control | `security-tooling` and the security CI role | The CI role's Resource widens to 17 regions | None | Contradicts security-tooling/ADR-0001 |
