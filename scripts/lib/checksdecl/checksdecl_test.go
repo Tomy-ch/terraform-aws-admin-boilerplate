@@ -204,6 +204,30 @@ func TestCallerJob(t *testing.T) {
 	})
 }
 
+func TestDecl_TreeCheckDecls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		yes, no := true, false
+		t.Run("scope が tree で required の宣言だけを宣言の順に返し、plan_env を持つものは外す", func(t *testing.T) {
+			t.Parallel()
+			b := Check{Name: "b", Workflow: "b.yaml", Scope: ScopeTree, Required: &yes, Paths: []string{"x/**"}}
+			a := Check{Name: "a", Workflow: "a.yaml", Scope: ScopeTree, Required: &yes}
+			d := Decl{Checks: []Check{
+				b,
+				{Name: "c", Scope: ScopeChange, Required: &yes},
+				{Name: "info", Scope: ScopeTree, Required: &no},
+				{Name: "plan", Scope: ScopeTree, Required: &yes, PlanEnv: "admin"},
+				a,
+			}}
+			assert.Equal(t, []Check{b, a}, d.TreeCheckDecls())
+			assert.Empty(t, Decl{}.TreeCheckDecls())
+		})
+	})
+}
+
 func TestDecl_TreeChecks(t *testing.T) {
 	t.Parallel()
 

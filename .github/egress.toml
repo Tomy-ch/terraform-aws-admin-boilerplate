@@ -563,6 +563,10 @@ classes = []
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
 
+# 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
+[job."removed-tree-verify.yaml:prepare-removal"]
+classes = ["mise"]
+
 # 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
 [job."sample-remove-check.yaml:removed-tf-lint"]
 classes = ["terraform"]
@@ -1278,6 +1282,10 @@ classes = []
 
 [job."codeql.yaml:upload"]
 classes = []
+
+# エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
+[job."agent-config-scan.yaml:scan"]
+classes = ["mise"]
 
 # Scorecard のデータ源（Vulnerabilities・CII-Best-Practices・Fuzzing・パッケージの情報）。publish しないので
 # api.scorecard.dev は要らない。Fuzzing は OSS-Fuzz の build log の Bucket を読み、届かないと check が
