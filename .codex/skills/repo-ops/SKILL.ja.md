@@ -1,8 +1,4 @@
----
-name: repo-ops
-description: >-
-  Operational runbook for this repository's recurring, easy-to-trip-on gotchas — the container / host split of the tool runner, the supply-chain cooldown and pin gates, the lefthook hooks and their relationship to CI, and the branch / base resolution that several commands depend on. Read-only knowledge skill: it names the exact command, it does not silently mutate state. Use it for a symptom — 「make が go: command not found で落ちる」「push が bad revision で止まる」「触っていないのに pin / cooldown / egress のゲートが落ちる」「PR が required check を待ったまま進まない」「trivy が所見なしと言うが本当に見たのか」「hook の summary の記号の意味が分からない」. Do NOT use it for a goal with no symptom behind it (`$how-to`), or to explain how something works rather than how to recover (`$repo-truth`).
----
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
 
 # Repo Ops Runbook
 
@@ -22,18 +18,18 @@ description: >-
 3. **ベースブランチは `origin` の実状態から解決する。** GitHub のデフォルトブランチは活きている
    リリース線より遅れており、それを信じた道具は1世代古い答えを返す。
 
-## Contract
+## 契約
 
 | | |
 | --- | --- |
-| **Owns** | 既知の運用症状 → 是正手順の索引（§1 以降）と、どの文書が正本かの所在（§0） |
-| **Never** | 索引に無い手順を発明する / 設計判断 / 取り消しの効かない操作の実行 |
-| **Starts when** | 症状・失敗したゲート・想定外の挙動が提示されたとき |
-| **Stops when** | 症状が索引に無い（`$how-to` / `$repo-truth` へ）、資料が矛盾する、要求が許可範囲を超える |
+| **持つもの** | 既知の運用症状 → 是正手順の索引（§1 以降）と、どの文書が正本かの所在（§0） |
+| **しないこと** | 索引に無い手順を発明する / 設計判断 / 取り消しの効かない操作の実行 |
+| **始まるとき** | 症状・失敗したゲート・想定外の挙動が提示されたとき |
+| **止まるとき** | 症状が索引に無い（`$how-to` / `$repo-truth` へ）、資料が矛盾する、要求が許可範囲を超える |
 
-## Symptom index
+## 症状の索引
 
-| Symptom | Where the fix lives |
+| 症状 | 直し方の在処 |
 | --- | --- |
 | どの文書が正本か分からない | §0 |
 | `make` が `go: command not found` / `docker: not found` で落ちる | §1 |
@@ -76,7 +72,7 @@ terraform-docs が `README.md` の中へ書く区間、`make egress-apply` / `pi
 いずれも正本ではなく写しである。正本（`.github/egress.toml`、`*-pin.toml`、`mise.toml`）が動いた
 後に追随する。**tracked なので検索から外れず、正本と同じ順位で出る。**
 
-訳文ペアはこのリポジトリには無い（ADR-0701 決定7。正本は1ファイルだけ）。
+文書の正本には、同じ場所に日本語の訳 `X.ja.md` が在る（ADR-0701 決定7）。訳は正本の後を追う。根拠には訳でなく正本の `X.md` を引く。
 
 ### 資料が食い違ったら
 
@@ -303,7 +299,7 @@ ADR-0001 が自らの検証方法として挙げた項目を、そのまま実�
 **CI の結果は、失敗したステップのログから読む。** 実行全体のログを引くと、失敗と無関係な出力が
 大量に混じる。
 
-## Constraints
+## 制約
 
 - ❌ 索引に無い手順を発明する。**無いことは finding である**（`$how-to` / `$repo-truth` へ）
 - ❌ 取り消しの効かない操作を実行する —— force push、rebase、amend してからの push、保護ブランチの
