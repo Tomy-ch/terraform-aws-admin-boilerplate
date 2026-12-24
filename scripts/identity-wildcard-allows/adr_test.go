@@ -424,3 +424,57 @@ func Test_hasAction(t *testing.T) {
 		assert.False(t, hasAction("config:PutConfigurationAggregator（バッククォートが無い）"))
 	})
 }
+
+func Test_markerPairs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("印の対を出てくる順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := markerPairs(strings.Split("a\n<!-- BEGIN_WILDCARD_A -->\nx\n<!-- END_WILDCARD_A -->\n<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->", "\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []namedRegion{{name: "WILDCARD_A", begin: 1, end: 3}, {name: "WILDCARD_B", begin: 4, end: 5}}, got)
+	})
+
+	for name, content := range map[string]string{
+		"入れ子":           "<!-- BEGIN_WILDCARD_A -->\n<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->\n<!-- END_WILDCARD_A -->",
+		"END が無い":       "<!-- BEGIN_WILDCARD_A -->\nx",
+		"BEGIN の無い END": "<!-- END_WILDCARD_A -->",
+		"名前の合わない END":   "<!-- BEGIN_WILDCARD_A -->\n<!-- END_WILDCARD_B -->",
+	} {
+		t.Run(name+"は誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := markerPairs(strings.Split(content, "\n"))
+			require.ErrorIs(t, err, errRegion)
+		})
+	}
+}
+
+func Test_copyRegions(t *testing.T) {
+	t.Parallel()
+
+	src := "S\n<!-- BEGIN_WILDCARD_A -->\nnew\nrows\n<!-- END_WILDCARD_A -->\nS2"
+
+	t.Run("訳の区間の中身だけを正本の中身に置き換える", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := copyRegions("訳\n<!-- BEGIN_WILDCARD_A -->\nold\n<!-- END_WILDCARD_A -->\n訳2", src)
+		require.NoError(t, err)
+		assert.Equal(t, "訳\n<!-- BEGIN_WILDCARD_A -->\nnew\nrows\n<!-- END_WILDCARD_A -->\n訳2", got)
+	})
+
+	t.Run("区間の数が合わなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("訳", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
+	t.Run("区間の名前が合わなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_B -->\n<!-- END_WILDCARD_B -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+}

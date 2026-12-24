@@ -160,6 +160,14 @@ func Test_checkLeftovers(t *testing.T) {
 			ds[0].leftovers = []leftover{{"notes/**", "経緯の記録"}}
 			require.NoError(t, checkLeftovers(root, ds, list, p))
 		})
+
+		t.Run("正本への許しは、その訳の残りにも当てる", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := leftoverTree(t, map[string]string{"notes/old.md": "SCAN の経緯\n", "notes/old.ja.md": "SCAN の経緯\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[0].leftovers = []leftover{{"notes/old.md", "経緯の記録"}}
+			require.NoError(t, checkLeftovers(root, ds, list, p))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -750,4 +758,23 @@ func Test_normalizeTerm(t *testing.T) {
 			assert.Equal(t, "aws-securityhub-standards", normalizeTerm("AWS_SecurityHub-Standards"))
 		})
 	})
+}
+
+func Test_canonicalDoc(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"訳は正本のパスに読み替える", "docs/adr/0101-x.ja.md", "docs/adr/0101-x.md"},
+		{"正本はそのまま返す", "docs/adr/0101-x.md", "docs/adr/0101-x.md"},
+		{"Markdown でないファイルはそのまま返す", "scripts/x.go", "scripts/x.go"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, canonicalDoc(tt.in))
+		})
+	}
 }

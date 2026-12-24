@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -267,6 +268,17 @@ func Test_build(t *testing.T) {
 			b, err := os.ReadFile(filepath.Join(root, "README.md"))
 			require.NoError(t, err)
 			assert.Contains(t, string(b), "sample:begin")
+		})
+
+		t.Run("消す文書の隣に訳が在れば、訳も消す", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"guide.md": "x\n", "guide.ja.md": "x\n"})
+			ds := slices.Clone(fixtureDomains)
+			ds[1].paths = []string{"tool", "guide.md"}
+			p, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.NoError(t, err)
+			assert.Equal(t, []string{".github/workflows/scan.yaml", "scan.properties", "tool", "guide.md", "guide.ja.md"}, p.deletes)
 		})
 
 		// tool/main.go は解釈できない印を持つ。消すパスの中まで走査すると build が落ちる。

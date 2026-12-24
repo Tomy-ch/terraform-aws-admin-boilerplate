@@ -11,11 +11,16 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -24,7 +29,9 @@ import (
 const (
 	declPath = "conftest/plan/decl.json"
 	adrPath  = "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
-	filePerm = 0o644
+	// adrTranslationPath は adrPath の日本語の訳です。在れば、同じ組の表を訳の区間にも書く。
+	adrTranslationPath = "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.ja.md"
+	filePerm           = 0o644
 )
 
 var errUsage = xerrors.New("usage: identity-wildcard-allows <apply|check|propose -inputs <dir>>")
@@ -73,27 +80,53 @@ func sync(root string, checkOnly bool, out io.Writer) error {
 		return err
 	}
 
+	writes := map[string]string{}
+	if next != string(adr) {
+		writes[adrPath] = next
+	}
+
+	jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+	ja, err := os.ReadFile(filepath.Clean(jaFile))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return xerrors.Wrapf(err, "%s の読み込み", adrTranslationPath)
+	default:
+		nextJa, err := copyRegions(string(ja), next)
+		if err != nil {
+			return err
+		}
+		if nextJa != string(ja) {
+			writes[adrTranslationPath] = nextJa
+		}
+	}
+
 	comboCount := 0
 	for _, cs := range d.ExceptionRows {
 		comboCount += len(cs)
 	}
 
-	if next == string(adr) {
+	if len(writes) == 0 {
 		_, err := fmt.Fprintf(out, "✅ %s の組の表は宣言と一致しています（例外の行 %d、組 %d、S3 object の組 %d）\n",
 			adrPath, len(d.ExceptionRows), comboCount, len(d.S3ObjectStatements))
 
 		return err
 	}
 
+	drifted := slices.Sorted(maps.Keys(writes))
 	if checkOnly {
-		return xerrors.Wrapf(errDrift, "%s（make identity-wildcard-allows-apply で書き直してください）", adrPath)
+		return xerrors.Wrapf(errDrift, "%s（make identity-wildcard-allows-apply で書き直してください）", strings.Join(drifted, "・"))
 	}
 
-	if err := atomicwrite.Apply(map[string]string{filepath.Join(root, filepath.FromSlash(adrPath)): next}, filePerm); err != nil {
+	files := make(map[string]string, len(writes))
+	for p, content := range writes {
+		files[filepath.Join(root, filepath.FromSlash(p))] = content
+	}
+	if err := atomicwrite.Apply(files, filePerm); err != nil {
 		return err
 	}
 
-	_, err = fmt.Fprintf(out, "%s の組の表を宣言から書き直しました\n", adrPath)
+	_, err = fmt.Fprintf(out, "%s の組の表を宣言から書き直しました\n", strings.Join(drifted, "・"))
 
 	return err
 }

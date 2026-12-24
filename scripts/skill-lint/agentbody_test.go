@@ -37,6 +37,22 @@ func Test_collectAgentBodies(t *testing.T) {
 			}, got)
 		})
 
+		t.Run("Claude Code の側の役の隣に訳が在れば、正本の後ろに訳の本文も返す", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/agents/a.md":    "A\n",
+				".claude/agents/a.ja.md": "> 訳\n",
+				".codex/agents/a.toml":   toml,
+			})
+			got, err := collectAgentBodies(root, both)
+			require.NoError(t, err)
+			assert.Equal(t, []agentBody{
+				{dir: claudeAgentsDir, file: ".claude/agents/a.md", body: []byte("A\n")},
+				{dir: claudeAgentsDir, file: ".claude/agents/a.ja.md", body: []byte("> 訳\n")},
+				{dir: codexAgentsDir, file: ".codex/agents/a.toml の developer_instructions", body: []byte("本文\n")},
+			}, got)
+		})
+
 		// 欠けは checkAgentDecl が違反として返す。後ろに続く役の本文は読み続ける。
 		t.Run("developer_instructions を持たないか文字列でない宣言は飛ばし、後ろの役は読む", func(t *testing.T) {
 			t.Parallel()

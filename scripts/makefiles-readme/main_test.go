@@ -87,6 +87,34 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, "✅ makefiles-readme: "+readmeFile+" の区間 3 個が宣言 5 件と一致しています\n", out.String())
 	})
 
+	t.Run("訳が在れば、apply は同じ区間を訳にも書き、check は両方を照らす", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, emptyReadme)
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		var out bytes.Buffer
+
+		require.NoError(t, run([]string{"apply"}, root, &out))
+		assert.Equal(t, appliedReadme, readReadme(t, root))
+		ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+		require.NoError(t, err)
+		assert.Equal(t, appliedReadme, string(ja))
+
+		out.Reset()
+		require.NoError(t, run([]string{"check"}, root, &out))
+		assert.Contains(t, out.String(), readmeTranslation+" の区間 3 個が宣言 5 件と一致しています")
+	})
+
+	t.Run("訳の区間だけがずれていても、check は errDrift で訳を名指す", func(t *testing.T) {
+		t.Parallel()
+		root := soundTree(t, appliedReadme)
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		var out bytes.Buffer
+
+		err := run([]string{"check"}, root, &out)
+		require.ErrorIs(t, err, errDrift)
+		assert.Contains(t, err.Error(), readmeTranslation)
+	})
+
 	t.Run("apply を2度走らせても内容は変わらない", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, appliedReadme)
@@ -808,5 +836,33 @@ func Test_renderReadme(t *testing.T) {
 
 		_, _, err := renderReadme(strings.Replace(emptyReadme, "<!-- END_MAKE_TARGETS go/ -->", "散文\n<!-- END_MAKE_TARGETS go/ -->", 1), groups())
 		require.ErrorIs(t, err, errRegion)
+	})
+}
+
+func Test_readmeFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("訳が無ければ正本だけを返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := readmeFiles(t.TempDir())
+		require.NoError(t, err)
+		assert.Equal(t, []string{readmeFile}, got)
+	})
+	t.Run("訳が在れば正本の後ろに訳を返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		path := filepath.Join(root, filepath.FromSlash(readmeTranslation))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o600))
+		got, err := readmeFiles(root)
+		require.NoError(t, err)
+		assert.Equal(t, []string{readmeFile, readmeTranslation}, got)
+	})
+	t.Run("訳の場所を調べられなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		// .makefiles をファイルにすると、その下の stat は ENOTDIR で落ちる（不在ではない）。
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".makefiles"), []byte("x"), 0o600))
+		_, err := readmeFiles(root)
+		require.Error(t, err)
 	})
 }

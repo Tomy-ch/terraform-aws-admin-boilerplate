@@ -60,6 +60,9 @@ type domain struct {
 }
 
 // manifest の最後の domain は、このツール自身を消す。
+// translationSuffix は、正本の隣に置く日本語の訳の接尾辞です（ADR-0701 決定7）。
+const translationSuffix = ".ja.md"
+
 var manifest = []domain{
 	{
 		name:    "sonarcloud",
@@ -245,6 +248,13 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 				return plan{}, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
 			}
 			p.deletes = append(p.deletes, path)
+			// 消す文書の訳（ADR-0701 決定7）も消す。訳だけが残ると、正本の無い訳になる。
+			if base, ok := strings.CutSuffix(path, ".md"); ok && !strings.HasSuffix(path, translationSuffix) {
+				ja := base + translationSuffix
+				if _, err := os.Stat(filepath.Join(root, ja)); err == nil {
+					p.deletes = append(p.deletes, ja)
+				}
+			}
 		}
 	}
 	files, err := list(root)

@@ -89,7 +89,7 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if len(hits) == 0 {
 			continue
 		}
-		if i := slices.IndexFunc(allows, func(l leftover) bool { return checksdecl.MatchGlob(l.glob, f) }); i >= 0 {
+		if i := slices.IndexFunc(allows, func(l leftover) bool { return checksdecl.MatchGlob(l.glob, canonicalDoc(f)) }); i >= 0 {
 			used[i] = true
 			continue
 		}
@@ -372,4 +372,13 @@ func formatPaths(paths []string) string {
 		lines[i] = "        " + quote(p)
 	}
 	return "[\n" + strings.Join(lines, ",\n") + "\n      ]"
+}
+
+// canonicalDoc は、日本語の訳（`X.ja.md`。ADR-0701 決定7）を正本のパス `X.md` に読み替えます。訳は正本と同じ名前を
+// 持つので、正本への許しを訳にも当てる。訳でなければそのまま返す。
+func canonicalDoc(f string) string {
+	if base, ok := strings.CutSuffix(f, translationSuffix); ok {
+		return base + ".md"
+	}
+	return f
 }

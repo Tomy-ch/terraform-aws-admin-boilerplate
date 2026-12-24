@@ -19,7 +19,10 @@ const (
 	claudeAgentsDir = ".claude/agents"
 	codexAgentsDir  = ".codex/agents"
 	claudeAgentExt  = ".md"
-	codexAgentExt   = ".toml"
+	// translationExt は、正本の隣に置く日本語の訳の接尾辞です（ADR-0701 決定7）。訳は役の定義ではないので
+	// 役の集合に数えず、本文の make の参照だけを正本と同じ規則で照らす。
+	translationExt = ".ja.md"
+	codexAgentExt  = ".toml"
 	// codexSkillMeta は、Codex のスキルが SKILL.md と並べて持つ UI の宣言です。
 	codexSkillMeta = "agents/openai.yaml"
 )
@@ -103,7 +106,7 @@ func collectAgents(root, dir, ext string) (map[string]bool, error) {
 		return nil, xerrors.Wrapf(err, "%s の読み取り", dir)
 	}
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ext) {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ext) || strings.HasSuffix(e.Name(), translationExt) {
 			continue
 		}
 		agents[strings.TrimSuffix(e.Name(), ext)] = true

@@ -173,6 +173,39 @@ func Test_sync(t *testing.T) {
 		require.NoError(t, sync(root, true, &bytes.Buffer{}))
 	})
 
+	t.Run("訳が在れば、apply は正本と同じ組の表を訳の区間にも書き、check は訳のずれも落とす", func(t *testing.T) {
+		t.Parallel()
+
+		empty := adrWith(exceptionTable, "", "")
+		// 訳は見出しが訳されていても、印の対の並びが正本と同じなら区間を書ける。
+		jaEmpty := "> 訳の注記\n\n" + strings.Replace(empty, decisionHeading, "## 決定", 1)
+		root := writeRepo(t, soundDecl, soundADR)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte(jaEmpty), 0o600))
+
+		err := sync(root, true, &bytes.Buffer{})
+		require.ErrorIs(t, err, errDrift)
+		assert.Contains(t, err.Error(), adrTranslationPath)
+
+		require.NoError(t, sync(root, false, &bytes.Buffer{}))
+		ja, err := os.ReadFile(jaFile)
+		require.NoError(t, err)
+		assert.Equal(t, "> 訳の注記\n\n"+strings.Replace(soundADR, decisionHeading, "## 決定", 1), string(ja))
+		assert.Equal(t, soundADR, readADR(t, root))
+		require.NoError(t, sync(root, true, &bytes.Buffer{}))
+	})
+
+	t.Run("訳の区間の並びが正本と合わなければ、どちらも書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		root := writeRepo(t, soundDecl, soundADR)
+		jaFile := filepath.Join(root, filepath.FromSlash(adrTranslationPath))
+		require.NoError(t, os.WriteFile(jaFile, []byte("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n"), 0o600))
+
+		require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
+		assert.Equal(t, soundADR, readADR(t, root))
+	})
+
 	t.Run("宣言の組を変えると check が落ちる", func(t *testing.T) {
 		t.Parallel()
 
