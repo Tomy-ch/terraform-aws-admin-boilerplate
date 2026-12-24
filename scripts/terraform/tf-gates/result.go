@@ -68,11 +68,42 @@ func runResult(args []string, w io.Writer) error {
 		return err
 	}
 
+	results, err := readResults(entries, out)
+	if err != nil {
+		return err
+	}
+
+	warnings, err := collectWarnings(*base, results)
+	if err != nil {
+		return err
+	}
+	remaining, suppressed, mismatches := applyIgnore(ignores, warnings)
+
+	failedDirs := reportFindings(out, results, remaining, mismatches, *ignorePath)
+
+	if *units != "" {
+		if err := unitresult.Write(*units, validateUnits(results, remaining, warnings, mismatches, *ignorePath)); err != nil {
+			return xerrors.Wrapf(errUnreadable, "単位ごとの結果を書けません: %v", err)
+		}
+	}
+
+	if err := summarizeProblems(out, failedDirs, len(remaining), len(mismatches), *ignorePath); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "✅ tf-validate: %d ディレクトリを validate し、エラーと抑止されない警告はありません（抑止 %d 件）\n",
+		len(results), suppressed)
+	return nil
+}
+
+// readResults は、一覧の各行の validate の出力を読みます。stderr は読めれば out へ引用し、読めなくても判定は
+// JSON で続けます。JSON を読めなければ [errUnreadable] です。
+func readResults(entries []manifestEntry, out io.Writer) ([]dirResult, error) {
 	var results []dirResult
 	for _, e := range entries {
 		data, err := os.ReadFile(filepath.Clean(e.json))
 		if err != nil {
-			return xerrors.Wrapf(errUnreadable, "%s: %s", e.dir, e.json)
+			return nil, xerrors.Wrapf(errUnreadable, "%s: %s", e.dir, e.json)
 		}
 		stderr, err := os.ReadFile(filepath.Clean(e.stderr))
 		if err != nil {
@@ -83,17 +114,17 @@ func runResult(args []string, w io.Writer) error {
 		}
 		r, err := parseResult(e.dir, e.code, data)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		results = append(results, r)
 	}
 
-	warnings, err := collectWarnings(*base, results)
-	if err != nil {
-		return err
-	}
-	remaining, suppressed, mismatches := applyIgnore(ignores, warnings)
+	return results, nil
+}
 
+// reportFindings は、落ちたディレクトリのエラー、抑止されない警告、件数の合わない抑止の宣言を、この順に out へ書き、
+// 落ちたディレクトリを results の順で返します。
+func reportFindings(out io.Writer, results []dirResult, remaining []warning, mismatches []ignoreMismatch, ignorePath string) []string {
 	var failedDirs []string
 	for _, r := range results {
 		if r.valid {
@@ -110,34 +141,32 @@ func runResult(args []string, w io.Writer) error {
 	}
 	for _, m := range mismatches {
 		fmt.Fprintf(out, "抑止の宣言 %s の %q（%s）: 当たった警告 %d 件、宣言 %d 件\n",
-			*ignorePath, m.entry.Summary, m.entry.Path, m.matched, m.entry.Occurrences)
+			ignorePath, m.entry.Summary, m.entry.Path, m.matched, m.entry.Occurrences)
 	}
 
-	if *units != "" {
-		if err := unitresult.Write(*units, validateUnits(results, remaining, warnings, mismatches, *ignorePath)); err != nil {
-			return xerrors.Wrapf(errUnreadable, "単位ごとの結果を書けません: %v", err)
-		}
-	}
+	return failedDirs
+}
 
+// summarizeProblems は、落ちたディレクトリ、抑止されない警告の件数、件数の合わない抑止の宣言の件数のうち在るものを
+// out へ1行ずつ書き、どれかが在れば、それらを並べた [errFailed] を返します。
+func summarizeProblems(out io.Writer, failedDirs []string, remaining, mismatches int, ignorePath string) error {
 	var problems []string
 	if len(failedDirs) > 0 {
 		fmt.Fprintf(out, "❌ tf-validate が落ちたディレクトリ: %s\n", strings.Join(failedDirs, " "))
 		problems = append(problems, fmt.Sprintf("エラーのあるディレクトリ %d 件", len(failedDirs)))
 	}
-	if len(remaining) > 0 {
-		fmt.Fprintf(out, "❌ tf-validate: 抑止されない警告が %d 件あります（抑止は %s。ADR-0501 決定13）\n", len(remaining), *ignorePath)
-		problems = append(problems, fmt.Sprintf("警告 %d 件", len(remaining)))
+	if remaining > 0 {
+		fmt.Fprintf(out, "❌ tf-validate: 抑止されない警告が %d 件あります（抑止は %s。ADR-0501 決定13）\n", remaining, ignorePath)
+		problems = append(problems, fmt.Sprintf("警告 %d 件", remaining))
 	}
-	if len(mismatches) > 0 {
-		fmt.Fprintf(out, "❌ tf-validate: 件数の合わない抑止の宣言が %d 件あります\n", len(mismatches))
-		problems = append(problems, fmt.Sprintf("件数の合わない抑止 %d 件", len(mismatches)))
+	if mismatches > 0 {
+		fmt.Fprintf(out, "❌ tf-validate: 件数の合わない抑止の宣言が %d 件あります\n", mismatches)
+		problems = append(problems, fmt.Sprintf("件数の合わない抑止 %d 件", mismatches))
 	}
 	if len(problems) > 0 {
 		return xerrors.Wrap(errFailed, strings.Join(problems, "、"))
 	}
 
-	fmt.Fprintf(out, "✅ tf-validate: %d ディレクトリを validate し、エラーと抑止されない警告はありません（抑止 %d 件）\n",
-		len(results), suppressed)
 	return nil
 }
 
@@ -252,21 +281,7 @@ func readManifest(path string) ([]manifestEntry, error) {
 // Failure です。件数の合わない抑止の宣言に当たった警告も、抑止されないものと数えます。件数の合わない宣言があれば、
 // 宣言そのものを単位とする Failure も足します（当たる警告が0件の宣言は、どのディレクトリの失敗かを決められないため）。
 func validateUnits(results []dirResult, remaining, warnings []warning, mismatches []ignoreMismatch, ignorePath string) []unitresult.Unit {
-	warned := map[string]bool{}
-	for _, w := range remaining {
-		for _, d := range w.dirs {
-			warned[d] = true
-		}
-	}
-	for _, w := range warnings {
-		for _, m := range mismatches {
-			if m.entry.matches(w) {
-				for _, d := range w.dirs {
-					warned[d] = true
-				}
-			}
-		}
-	}
+	warned := warnedDirs(remaining, warnings, mismatches)
 
 	out := make([]unitresult.Unit, 0, len(results)+1)
 	for _, r := range results {
@@ -283,4 +298,25 @@ func validateUnits(results []dirResult, remaining, warnings []warning, mismatche
 	}
 
 	return out
+}
+
+// warnedDirs は、抑止されない警告と、件数の合わない抑止の宣言に当たった警告が現れたディレクトリの集合を返します。
+func warnedDirs(remaining, warnings []warning, mismatches []ignoreMismatch) map[string]bool {
+	warned := map[string]bool{}
+	for _, w := range remaining {
+		for _, d := range w.dirs {
+			warned[d] = true
+		}
+	}
+	for _, w := range warnings {
+		for _, m := range mismatches {
+			if m.entry.matches(w) {
+				for _, d := range w.dirs {
+					warned[d] = true
+				}
+			}
+		}
+	}
+
+	return warned
 }

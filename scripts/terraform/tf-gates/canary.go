@@ -31,26 +31,8 @@ const (
 // lock に揃えます。抑止の宣言の detail は、canary の出力から取ります（版で文言が変わるため）。[errTool] の
 // ときは、ケースの判定に畳まず [errTool] を返し、それまでに落ちたケースは文面にだけ添えます。root はリポジトリ直下です。
 func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) error {
-	fset := flag.NewFlagSet("tf-gates validate の canary", flag.ContinueOnError)
-	fset.SetOutput(w)
-	data := fset.String("data", "", "TF_DATA_DIR を置くディレクトリ（絶対パス）")
-	work := fset.String("work", "", "fixture を建てるディレクトリ（中身は毎回作り直す）")
-	reference := fset.String("reference", "", "versions.tf と .terraform.lock.hcl を写す reference の root")
-	if err := fset.Parse(args); err != nil {
-		return xerrors.Wrapf(errUsage, "%v", err)
-	}
-	if *data == "" || *work == "" || *reference == "" || fset.NArg() > 0 || !filepath.IsAbs(*data) {
-		return xerrors.Wrap(errUsage, "canary -data <絶対パス> -work <tmp/ の下の相対パス> -reference <dir>")
-	}
-	workDir, err := workdir.Recreate(root, *work)
-	if xerrors.Is(err, workdir.ErrInvalid) {
-		return xerrors.Wrapf(errUsage, "-work %v", err)
-	}
+	opts, err := parseValidateCanary(args, w, root)
 	if err != nil {
-		return xerrors.Wrapf(err, "-work の作り直し")
-	}
-	empty := filepath.Join(workDir, "ignore-empty.yaml")
-	if err := writeText(empty, "warnings: []\n"); err != nil {
 		return err
 	}
 
@@ -69,21 +51,21 @@ func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) e
 		return xerrors.Wrapf(err, "canary %s で打ち切りました（それまでに落ちたケース: %s）", name, strings.Join(failed, " "))
 	}
 
-	clean, err := canaryCase(workDir, "clean", *reference, "")
+	clean, err := canaryCase(opts.workDir, "clean", opts.reference, "")
 	if err != nil {
 		return err
 	}
-	out, err := validateFixture(clean, *data, empty, tool)
+	out, err := validateFixture(clean, opts.data, opts.empty, tool)
 	if xerrors.Is(err, errTool) {
 		return aborted("clean", err)
 	}
 	check("clean", err == nil && strings.Contains(out, "1 ディレクトリを validate し"), out)
 
-	deprecated, err := canaryCase(workDir, "deprecated", *reference, canaryDeprecated)
+	deprecated, err := canaryCase(opts.workDir, "deprecated", opts.reference, canaryDeprecated)
 	if err != nil {
 		return err
 	}
-	out, err = validateFixture(deprecated, *data, empty, tool)
+	out, err = validateFixture(deprecated, opts.data, opts.empty, tool)
 	if xerrors.Is(err, errTool) {
 		return aborted("deprecated", err)
 	}
@@ -93,11 +75,11 @@ func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) e
 	if err != nil {
 		check("detail", false, err.Error())
 	} else {
-		ignore := filepath.Join(workDir, "ignore-aws.yaml")
+		ignore := filepath.Join(opts.workDir, "ignore-aws.yaml")
 		if err := writeIgnore(ignore, detail); err != nil {
 			return err
 		}
-		out, err = validateFixture(deprecated, *data, ignore, tool)
+		out, err = validateFixture(deprecated, opts.data, ignore, tool)
 		if xerrors.Is(err, errTool) {
 			return aborted("ignored", err)
 		}
@@ -110,6 +92,40 @@ func runValidateCanary(args []string, w io.Writer, tool toolFunc, root string) e
 	fmt.Fprintln(w, "✅ tf-validate は AWS Provider の非推奨の引数で落ち、宣言に当たる警告と非推奨の無い構成で通る")
 
 	return nil
+}
+
+// canaryOptions は、canary の引数を解いた値と、作り直した -work の下に置いた空の抑止の宣言です。
+type canaryOptions struct {
+	data, reference, workDir, empty string
+}
+
+// parseValidateCanary は canary の引数を解き、-work を作り直して空の抑止の宣言を置きます。引数の誤りと
+// -work の不正は [errUsage] です。root はリポジトリ直下です。
+func parseValidateCanary(args []string, w io.Writer, root string) (canaryOptions, error) {
+	fset := flag.NewFlagSet("tf-gates validate の canary", flag.ContinueOnError)
+	fset.SetOutput(w)
+	data := fset.String("data", "", "TF_DATA_DIR を置くディレクトリ（絶対パス）")
+	work := fset.String("work", "", "fixture を建てるディレクトリ（中身は毎回作り直す）")
+	reference := fset.String("reference", "", "versions.tf と .terraform.lock.hcl を写す reference の root")
+	if err := fset.Parse(args); err != nil {
+		return canaryOptions{}, xerrors.Wrapf(errUsage, "%v", err)
+	}
+	if *data == "" || *work == "" || *reference == "" || fset.NArg() > 0 || !filepath.IsAbs(*data) {
+		return canaryOptions{}, xerrors.Wrap(errUsage, "canary -data <絶対パス> -work <tmp/ の下の相対パス> -reference <dir>")
+	}
+	workDir, err := workdir.Recreate(root, *work)
+	if xerrors.Is(err, workdir.ErrInvalid) {
+		return canaryOptions{}, xerrors.Wrapf(errUsage, "-work %v", err)
+	}
+	if err != nil {
+		return canaryOptions{}, xerrors.Wrapf(err, "-work の作り直し")
+	}
+	empty := filepath.Join(workDir, "ignore-empty.yaml")
+	if err := writeText(empty, "warnings: []\n"); err != nil {
+		return canaryOptions{}, err
+	}
+
+	return canaryOptions{data: *data, reference: *reference, workDir: workDir, empty: empty}, nil
 }
 
 func validateCanary(root string) canaryFunc {

@@ -48,6 +48,76 @@ func canaryArgs(t *testing.T, work string) []string {
 	return []string{"-data", t.TempDir(), "-work", work, "-reference", ref}
 }
 
+// inCaseDir は、d が canary のケース name の基点の下かを返す。
+func inCaseDir(d, name string) bool {
+	sep := string(filepath.Separator)
+	return strings.Contains(d, sep+name+sep)
+}
+
+// missingIn は、ケース name の下では起動できない道具を返し、それ以外は next へ渡す。
+func missingIn(next toolFunc, name string) toolFunc {
+	return func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
+		if inCaseDir(d, name) {
+			return tooltest.Missing(ctx, d, env, step)
+		}
+		return next(ctx, d, env, step)
+	}
+}
+
+// missingOnValidate は、ケース name の下の validate を *count に数え、n 回目だけ起動できない道具を返す。
+func missingOnValidate(next toolFunc, name string, n int, count *int) toolFunc {
+	return func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
+		if step != stepValidate || !inCaseDir(d, name) {
+			return next(ctx, d, env, step)
+		}
+		*count++
+		if *count == n {
+			return tooltest.Missing(ctx, d, env, step)
+		}
+		return next(ctx, d, env, step)
+	}
+}
+
+// failingIn は、ケース name の下では終了コード 1 で終わる道具を返し、それ以外は next へ渡す。
+func failingIn(next toolFunc, name string) toolFunc {
+	return func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
+		if inCaseDir(d, name) {
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 1")
+		}
+		return next(ctx, d, env, step)
+	}
+}
+
+// assertCanaryWorkRejected は、-work が work のとき、何も消さず道具も起動せずに -work を名指す errUsage で
+// 終わることを確かめる。work が "<root>/keep" なら root の下の keep の絶対パスに読み替える。
+func assertCanaryWorkRejected(t *testing.T, work string) {
+	t.Helper()
+	world, root, _ := workWorld(t)
+	if work == "<root>/keep" {
+		work = filepath.Join(root, "keep")
+	}
+	before := snapshot(t, world)
+	tool, calls := fakeTool(t)
+	err := runValidateCanary(canaryArgs(t, work), &bytes.Buffer{}, tool, root)
+	require.ErrorIs(t, err, errUsage)
+	assert.Equal(t, 2, exitCode(err))
+	if work != "" {
+		assert.Contains(t, err.Error(), fmt.Sprintf("-work %q", work))
+	}
+	assert.Empty(t, calls())
+	assert.Equal(t, before, snapshot(t, world))
+}
+
+// assertUnchangedOutside は、prefix の下を除くファイルが before と after で同じことを確かめる。
+func assertUnchangedOutside(t *testing.T, before, after map[string]string, prefix string) {
+	t.Helper()
+	for rel, sum := range before {
+		if !strings.HasPrefix(rel, prefix) {
+			assert.Equal(t, sum, after[rel], rel)
+		}
+	}
+}
+
 func Test_runValidateCanary(t *testing.T) {
 	t.Parallel()
 
@@ -88,13 +158,7 @@ func Test_runValidateCanary(t *testing.T) {
 
 	t.Run("落ちることを期待するケースで道具を起動できなくても、期待どおりに落ちたと数えずに errTool", func(t *testing.T) {
 		t.Parallel()
-		actual := canaryTool(t, "")
-		tool := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			if strings.Contains(d, string(filepath.Separator)+"deprecated"+string(filepath.Separator)) {
-				return tooltest.Missing(ctx, d, env, step)
-			}
-			return actual(ctx, d, env, step)
-		}
+		tool := missingIn(canaryTool(t, ""), "deprecated")
 		var out bytes.Buffer
 		err := runValidateCanary(canaryArgs(t, "tmp/w"), &out, tool, tree(t, nil))
 		require.ErrorIs(t, err, errTool)
@@ -106,17 +170,8 @@ func Test_runValidateCanary(t *testing.T) {
 
 	t.Run("抑止の宣言を当てた validate だけを起動できなければ、errTool で終了コードは 2", func(t *testing.T) {
 		t.Parallel()
-		actual := canaryTool(t, "")
 		validates := 0
-		tool := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			if step == stepValidate && strings.Contains(d, string(filepath.Separator)+"deprecated"+string(filepath.Separator)) {
-				validates++
-				if validates == 2 {
-					return tooltest.Missing(ctx, d, env, step)
-				}
-			}
-			return actual(ctx, d, env, step)
-		}
+		tool := missingOnValidate(canaryTool(t, ""), "deprecated", 2, &validates)
 		var out bytes.Buffer
 		err := runValidateCanary(canaryArgs(t, "tmp/w"), &out, tool, tree(t, nil))
 		require.ErrorIs(t, err, errTool)
@@ -128,21 +183,8 @@ func Test_runValidateCanary(t *testing.T) {
 
 	t.Run("clean が期待どおりでなく、抑止を当てる validate だけを起動できなければ、clean を文面にだけ名指して errTool", func(t *testing.T) {
 		t.Parallel()
-		actual := canaryTool(t, "")
-		sep := string(filepath.Separator)
 		validates := 0
-		tool := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			switch {
-			case strings.Contains(d, sep+"clean"+sep):
-				return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 1")
-			case step == stepValidate && strings.Contains(d, sep+"deprecated"+sep):
-				validates++
-				if validates == 2 {
-					return tooltest.Missing(ctx, d, env, step)
-				}
-			}
-			return actual(ctx, d, env, step)
-		}
+		tool := failingIn(missingOnValidate(canaryTool(t, ""), "deprecated", 2, &validates), "clean")
 		err := runValidateCanary(canaryArgs(t, "tmp/w"), &bytes.Buffer{}, tool, tree(t, nil))
 		require.ErrorIs(t, err, errTool)
 		require.NotErrorIs(t, err, errCanary)
@@ -152,17 +194,7 @@ func Test_runValidateCanary(t *testing.T) {
 
 	t.Run("先のケースが期待どおりでなく、後のケースで道具を起動できなければ、先のケースを文面にだけ名指して errTool", func(t *testing.T) {
 		t.Parallel()
-		actual := canaryTool(t, "")
-		sep := string(filepath.Separator)
-		tool := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			switch {
-			case strings.Contains(d, sep+"clean"+sep):
-				return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 1")
-			case strings.Contains(d, sep+"deprecated"+sep):
-				return tooltest.Missing(ctx, d, env, step)
-			}
-			return actual(ctx, d, env, step)
-		}
+		tool := failingIn(missingIn(canaryTool(t, ""), "deprecated"), "clean")
 		var out bytes.Buffer
 		err := runValidateCanary(canaryArgs(t, "tmp/w"), &out, tool, tree(t, nil))
 		require.ErrorIs(t, err, errTool)
@@ -203,20 +235,7 @@ func Test_runValidateCanary(t *testing.T) {
 		} {
 			t.Run(work, func(t *testing.T) {
 				t.Parallel()
-				world, root, _ := workWorld(t)
-				if work == "<root>/keep" {
-					work = filepath.Join(root, "keep")
-				}
-				before := snapshot(t, world)
-				tool, calls := fakeTool(t)
-				err := runValidateCanary(canaryArgs(t, work), &bytes.Buffer{}, tool, root)
-				require.ErrorIs(t, err, errUsage)
-				assert.Equal(t, 2, exitCode(err))
-				if work != "" {
-					assert.Contains(t, err.Error(), fmt.Sprintf("-work %q", work))
-				}
-				assert.Empty(t, calls())
-				assert.Equal(t, before, snapshot(t, world))
+				assertCanaryWorkRejected(t, work)
 			})
 		}
 	})
@@ -247,11 +266,7 @@ func Test_runValidateCanary(t *testing.T) {
 				before := snapshot(t, world)
 				require.NoError(t, runValidateCanary(canaryArgs(t, work), &bytes.Buffer{}, canaryTool(t, ""), root))
 				after := snapshot(t, world)
-				for rel, sum := range before {
-					if !strings.HasPrefix(rel, filepath.Join("root", "tmp", "c", "work")) {
-						assert.Equal(t, sum, after[rel], rel)
-					}
-				}
+				assertUnchangedOutside(t, before, after, filepath.Join("root", "tmp", "c", "work"))
 				assert.NotContains(t, after, filepath.Join("root", "tmp", "c", "work", "old"), "前回の中身は消す")
 				assert.Contains(t, after, filepath.Join("root", "tmp", "c", "work", "clean"))
 			})
@@ -332,6 +347,41 @@ func Test_validateCanary(t *testing.T) {
 
 		require.NoError(t, validateCanary(root)(canaryArgs(t, "tmp/c/work"), &bytes.Buffer{}, canaryTool(t, "")))
 		assert.DirExists(t, filepath.Join(root, "tmp", "c", "work", "clean"))
+	})
+}
+
+func Test_parseValidateCanary(t *testing.T) {
+	t.Parallel()
+
+	t.Run("引数を解き、-work を作り直して空の抑止の宣言を置く", func(t *testing.T) {
+		t.Parallel()
+		root := tree(t, map[string]string{"tmp/c/work/old": "old"})
+		data := t.TempDir()
+		opts, err := parseValidateCanary([]string{"-data", data, "-work", "tmp/c/work", "-reference", "r"}, &bytes.Buffer{}, root)
+		require.NoError(t, err)
+		assert.Equal(t, data, opts.data)
+		assert.Equal(t, "r", opts.reference)
+		assert.NoFileExists(t, filepath.Join(opts.workDir, "old"))
+		assert.Equal(t, filepath.Join(opts.workDir, "ignore-empty.yaml"), opts.empty)
+		raw, err := os.ReadFile(opts.empty)
+		require.NoError(t, err)
+		assert.Equal(t, "warnings: []\n", string(raw))
+	})
+
+	t.Run("引数の誤りと tmp/ の下でない -work は errUsage", func(t *testing.T) {
+		t.Parallel()
+		for name, args := range map[string][]string{
+			"知らない flag":      {"-x"},
+			"-data が相対":      {"-data", "d", "-work", "tmp/w", "-reference", "r"},
+			"-reference が無い": {"-data", "/d", "-work", "tmp/w"},
+			"-work が外":       {"-data", "/d", "-work", "../x", "-reference", "r"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				_, err := parseValidateCanary(args, &bytes.Buffer{}, tree(t, nil))
+				require.ErrorIs(t, err, errUsage)
+			})
+		}
 	})
 }
 

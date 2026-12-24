@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,4 +347,92 @@ func Test_entryKey(t *testing.T) {
 			assert.Equal(t, c.want, entryKey(expr))
 		})
 	}
+}
+
+func Test_parseTFBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("HCL の本体を返す", func(t *testing.T) {
+		t.Parallel()
+		body, err := parseTFBody([]byte(requiredBlock(`{ source = "hashicorp/aws" }`)), "x.tf")
+		require.NoError(t, err)
+		require.Len(t, body.Blocks, 1)
+		assert.Equal(t, "terraform", body.Blocks[0].Type)
+	})
+
+	t.Run("壊れた HCL は、ファイル名を名指す errProviders", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseTFBody([]byte("terraform {\n"), "x.tf")
+		require.ErrorIs(t, err, errProviders)
+		assert.Contains(t, err.Error(), "x.tf: ")
+	})
+}
+
+func Test_forEachProviderEntry(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, src string) *hclsyntax.Body {
+		t.Helper()
+		b, err := parseTFBody([]byte(src), "x.tf")
+		require.NoError(t, err)
+		return b
+	}
+
+	t.Run("terraform block の required_providers の要求だけを、local の名前とともに渡す", func(t *testing.T) {
+		t.Parallel()
+		src := requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws.a] }`) +
+			"locals {\n  required_providers = 1\n}\n"
+		got := map[string]providerEntry{}
+		err := forEachProviderEntry(body(t, src), "x.tf", func(local string, e providerEntry) error {
+			got[local] = e
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]providerEntry{"aws": {source: "hashicorp/aws", aliases: []string{"aws.a"}}}, got)
+	})
+
+	t.Run("読めない要求は errProviders で、fn を呼ばない", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		err := forEachProviderEntry(body(t, requiredBlock(`{ version = "6.0.0" }`)), "x.tf", func(string, providerEntry) error {
+			called = true
+			return nil
+		})
+		require.ErrorIs(t, err, errProviders)
+		assert.False(t, called)
+	})
+
+	t.Run("fn のエラーで止め、そのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+		errStop := errors.New("stop")
+		err := forEachProviderEntry(body(t, requiredBlock(`{ source = "hashicorp/aws" }`)), "x.tf", func(string, providerEntry) error {
+			return errStop
+		})
+		require.ErrorIs(t, err, errStop)
+	})
+}
+
+func Test_fileAliases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイルの要求の別名を返す", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"a.tf": requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws.z, aws.a] }`)})
+		got, err := fileAliases(filepath.Join(d, "a.tf"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"aws.z", "aws.a"}, got)
+	})
+
+	t.Run("壊れた HCL は errProviders", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"a.tf": "terraform {\n"})
+		_, err := fileAliases(filepath.Join(d, "a.tf"))
+		require.ErrorIs(t, err, errProviders)
+	})
+
+	t.Run("ファイルを読めなければエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := fileAliases(filepath.Join(t.TempDir(), "none.tf"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 }

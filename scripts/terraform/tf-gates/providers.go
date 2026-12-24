@@ -18,6 +18,9 @@ import (
 // copyLockPerm は、root でないディレクトリに置く lock の写しの権限です。写しは追跡せず、同じ利用者の terraform だけが読みます。
 const copyLockPerm fs.FileMode = 0o600
 
+// msgSourceUnreadable は、required_providers の要求の source を文字列として読めないときの文面です（ファイル名、local の名前）。
+const msgSourceUnreadable = "%s: required_providers の %s の source を読めません"
+
 // errProviders は、ディレクトリの required_providers を読めないか、正本と合わないときのエラーです。
 var errProviders = xerrors.New("required_providers が provider の版の正本と合いません")
 
@@ -59,6 +62,27 @@ func requiredProviders(dir string) ([]string, error) {
 }
 
 func requiredIn(src []byte, name string) ([]string, error) {
+	body, err := parseTFBody(src, name)
+	if err != nil {
+		return nil, err
+	}
+	var addrs []string
+	err = forEachProviderEntry(body, name, func(local string, e providerEntry) error {
+		if parts := strings.Split(e.source, "/"); len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
+			return xerrors.Wrapf(errProviders, "%s: required_providers の %s の source %q は [host/]namespace/type ではありません", name, local, e.source)
+		}
+		addrs = append(addrs, providerAddr(e.source))
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return addrs, nil
+}
+
+// parseTFBody は、name の `.tf` の中身 src を HCL の本体として読みます。読めなければ [errProviders] です。
+func parseTFBody(src []byte, name string) (*hclsyntax.Body, error) {
 	file, diags := hclsyntax.ParseConfig(src, name, hcl.InitialPos)
 	if diags.HasErrors() {
 		return nil, xerrors.Wrapf(errProviders, "%s: %s", name, diags.Error())
@@ -67,7 +91,13 @@ func requiredIn(src []byte, name string) ([]string, error) {
 	if !ok {
 		return nil, xerrors.Wrapf(errProviders, "%s", name)
 	}
-	var addrs []string
+
+	return body, nil
+}
+
+// forEachProviderEntry は、body の terraform block の required_providers の要求を1つずつ読み、local の名前と
+// ともに fn へ渡します。読めない要求か fn のエラーで止め、そのエラーを返します。name は誤りの文面に使うファイル名です。
+func forEachProviderEntry(body *hclsyntax.Body, name string, fn func(local string, e providerEntry) error) error {
 	for _, tf := range body.Blocks {
 		if tf.Type != "terraform" {
 			continue
@@ -79,18 +109,16 @@ func requiredIn(src []byte, name string) ([]string, error) {
 			for local, attr := range rp.Body.Attributes {
 				e, err := readEntry(local, attr, name)
 				if err != nil {
-					return nil, err
+					return err
 				}
-				source := e.source
-				if parts := strings.Split(source, "/"); len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
-					return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source %q は [host/]namespace/type ではありません", name, local, source)
+				if err := fn(local, e); err != nil {
+					return err
 				}
-				addrs = append(addrs, providerAddr(source))
 			}
 		}
 	}
 
-	return addrs, nil
+	return nil
 }
 
 // providerEntry は required_providers の1つの要求です。aliases は configuration_aliases の `<local>.<alias>` です。
@@ -105,7 +133,7 @@ type providerEntry struct {
 func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEntry, error) {
 	obj, ok := attr.Expr.(*hclsyntax.ObjectConsExpr)
 	if !ok {
-		return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+		return providerEntry{}, xerrors.Wrapf(errProviders, msgSourceUnreadable, name, local)
 	}
 	var e providerEntry
 	hasSource := false
@@ -114,7 +142,7 @@ func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEn
 		case "source":
 			val, diags := item.ValueExpr.Value(nil)
 			if diags.HasErrors() || !val.IsKnown() || val.IsNull() || val.Type() != cty.String {
-				return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+				return providerEntry{}, xerrors.Wrapf(errProviders, msgSourceUnreadable, name, local)
 			}
 			e.source, hasSource = val.AsString(), true
 		case "configuration_aliases":
@@ -126,7 +154,7 @@ func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEn
 		}
 	}
 	if !hasSource {
-		return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+		return providerEntry{}, xerrors.Wrapf(errProviders, msgSourceUnreadable, name, local)
 	}
 
 	return e, nil
@@ -178,37 +206,12 @@ func configurationAliases(dir string) ([]string, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tf") {
 			continue
 		}
-		p := filepath.Join(dir, e.Name())
-		src, err := os.ReadFile(filepath.Clean(p))
+		aliases, err := fileAliases(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s", p)
+			return nil, err
 		}
-		file, diags := hclsyntax.ParseConfig(src, p, hcl.InitialPos)
-		if diags.HasErrors() {
-			return nil, xerrors.Wrapf(errProviders, "%s: %s", p, diags.Error())
-		}
-		body, ok := file.Body.(*hclsyntax.Body)
-		if !ok {
-			return nil, xerrors.Wrapf(errProviders, "%s", p)
-		}
-		for _, tf := range body.Blocks {
-			if tf.Type != "terraform" {
-				continue
-			}
-			for _, rp := range tf.Body.Blocks {
-				if rp.Type != "required_providers" {
-					continue
-				}
-				for local, attr := range rp.Body.Attributes {
-					entry, err := readEntry(local, attr, p)
-					if err != nil {
-						return nil, err
-					}
-					for _, a := range entry.aliases {
-						seen[a] = true
-					}
-				}
-			}
+		for _, a := range aliases {
+			seen[a] = true
 		}
 	}
 	out := make([]string, 0, len(seen))
@@ -216,6 +219,29 @@ func configurationAliases(dir string) ([]string, error) {
 		out = append(out, a)
 	}
 	slices.Sort(out)
+
+	return out, nil
+}
+
+// fileAliases は、`.tf` のファイル p の terraform block の required_providers が宣言する configuration_aliases を、
+// `<local>.<alias>` の形で返します。順は決めません。
+func fileAliases(p string) ([]string, error) {
+	src, err := os.ReadFile(filepath.Clean(p))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", p)
+	}
+	body, err := parseTFBody(src, p)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	err = forEachProviderEntry(body, p, func(_ string, e providerEntry) error {
+		out = append(out, e.aliases...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
 
 	return out, nil
 }
