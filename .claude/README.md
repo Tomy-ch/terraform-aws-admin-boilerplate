@@ -58,11 +58,31 @@ The launcher is `scripts/agent/agent-hook/launch.sh`, and `make agent-hook-build
 
 A stale binary's table does not yet know about changes to the declarations in the local tree — a guard-only deny just added to the declarations takes no effect until you rebuild (owner's decision, 2026-12-24). The attached line appears on the second line of stderr for deny, and in the JSON `additionalContext` for ask and for no match. Notices contain no input fragments and no paths.
 
+**A stale binary starts its own rebuild.** When command-guard, session-start or doc-router notices that the binary is stale, and the running binary is exactly that tree's `tmp/bin/agent-hook`, it starts `agent-hook rebuild` detached and replaces the notice with "Rebuilding in the background (do not run make agent-hook-build)". The hook does not wait, so it does not hit the 10-second timeout. That invocation is judged by the old binary; from the next invocation on, the new binary is used.
+
+- The rebuild takes the flock on `tmp/bin/.agent-hook.build.lock` without waiting, and does nothing if it cannot take it. However many hooks run in parallel, there is one build.
+- It runs `make agent-hook-build` with a 10-minute limit. At the limit it stops the whole make process group and leaves no child of the recipe. It writes the output to `tmp/bin/.agent-hook.build.log`, and the hash of the source it tried and the result to `tmp/bin/.agent-hook.build.state`.
+- If it already failed with the same hash, it does not rebuild until the source changes, and the notice adds the failure and the log location.
+- If the running binary belongs to another tree, it does not rebuild. For example, when the tree of `CLAUDE_PROJECT_DIR` and the tree of the hook's cwd differ. This is so that it never overwrites another tree's binary.
+- `make agent-hook-build` places `tmp/bin/.agent-hook.build.running` only during the build, and fails without starting if a mark younger than 10 minutes exists. The rebuild also does not start if the mark exists, and the notice becomes "A mark shows another build is running". This is so that a build run by hand and the rebuild do not both write the same binary and `.agent-hook.prev`.
+  - Between seeing the mark and placing it there is no mutual exclusion, so two builds started almost at the same time can overlap. When the rebuild's make is refused by another build's mark and fails, the failure is not recorded.
+  - The mark is removed at the end of the recipe and on INT, HUP and TERM. On INT, HUP and TERM, the binary from before the build is also restored. The mark of a build killed by `kill -9` or OOM remains, and stops builds by hand and rebuilds until 10 minutes pass.
+  - A rebuild stopped at the limit removes the mark and restores the binary from before the build. However, if the mark was placed again more than 30 seconds after the start (one belonging to a build by hand), it touches neither. If the binary already embeds the source's hash (read from the `-ldflags` in the build record), it removes the mark and does not restore the binary.
+  - The 10 minutes are written in two places: the recipe's `find -mmin -10` and Go's `rebuildTimeout`. BSD find rounds minutes up, so the recipe reads a mark older than about 9 minutes as stale.
+- Merely changing a Go file of the source makes the next hook run `make agent-hook-build` on the host. This invocation goes through neither the Bash tool nor command-guard, and is not left in the record of tool calls. What remains is the hook's notice and the log and record above.
+
+**A main checkout that lags behind is not fixed by the rebuild.** The binary's hash matches the lagging source, so it is not judged stale. When the main checkout lags behind the local release line, session-start adds one sentence saying so.
+
+- session-start starts `git fetch` detached once when a session starts or is reopened (`startup`, `resume`). It fetches origin's release-line refs, and the only refs it writes are `refs/remotes/origin/release/*`. It does not write FETCH_HEAD or automatic maintenance, and does not touch the working tree or HEAD (it does fetch objects).
+- The fetch never asks for authentication. The terminal prompt is stopped with `GIT_TERMINAL_PROMPT=0`; askpass is stopped on the git side by setting `GIT_ASKPASS` to empty (it fails without sending empty credentials), and on the ssh side with `SSH_ASKPASS_REQUIRE=never`. The user's ssh configuration and credential helper are used as they are. The limit is one minute, and failures are silent. The count becomes newer from the next session's notice on.
+- Advancing the main checkout is the owner's job. A forgotten build after advancing it is picked up by the rebuild above.
+
 **What falling to the blocking side assumes** (none of these has a check):
 
 - `onFailure` is read by Claude Code v2.1.295 and later. Older Claude Code ignores the field without reading it, and lets timeouts and start failures through without blocking (states that return exit 2 block regardless of version). There is no place that pins the Claude Code version.
 - If the host lacks the Go the build needs, a window without the binary cannot run any Bash other than the build entry points. The owner runs `make agent-hook-build` in their own terminal.
 - A window started from a subdirectory does not read these settings at all (next section).
+- A binary without the automatic rebuild does not fix itself. Run `make agent-hook-build` by hand once for a binary from before this mechanism.
 - The launcher matches entry points against the raw JSON string, and relies on the input Claude Code passes being canonical JSON (no duplicate keys and no keys written with `\u`). When a field before `command` in tool_input contains `{` or `}`, or when a string value ends with `tool_input` or `command` (including an end after a quote, as in `"command`), the input does not match an entry point and stays blocked.
 - An entry point let through when the guard cannot judge does not go through the guard's verdict. Only Claude Code's permission settings apply.
 
