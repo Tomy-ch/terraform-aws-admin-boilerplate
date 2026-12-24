@@ -43,7 +43,10 @@ type subject struct {
 // 理由が空の項目と、対象がもう両方に在るか、どちらにも無い項目はゲートを落とします
 // （ADR-0702 決定18）。例外は、それを要した事情が消えた日に、一緒に消えなければならない。
 var platformOnly = map[subject]string{
-	{kind: kindSkill, name: "sync-ai"}: "Claude から Codex への受け渡しを起動するスキルである。Codex の側からは受け渡しを起動できず、Codex へ移すと自分自身を呼ぶ形になる",
+	{kind: kindSkill, name: "sync-ai"}:           "Claude から Codex への受け渡しを起動するスキルである。Codex の側からは受け渡しを起動できず、Codex へ移すと自分自身を呼ぶ形になる",
+	{kind: kindSkill, name: "cluster-bootstrap"}: "Claude Code の窓どうしのメッセージと、窓ごとの worktree への出入り（EnterWorktree・ExitWorktree）を前提にしたクラスタの立ち上げである。Codex の窓はクラスタに加わらず、Codex はレビューの段としてだけ呼ばれる",
+	{kind: kindSkill, name: "cluster-lead"}:      "Claude Code の窓どうしのメッセージと /compact を前提にしたクラスタの統括の運用である。Codex の窓はクラスタに加わらず、Codex はレビューの段としてだけ呼ばれる",
+	{kind: kindSkill, name: "cluster-worker"}:    "Claude Code の窓どうしのメッセージと /compact を前提にしたクラスタの worker の運用である。Codex の窓はクラスタに加わらず、Codex はレビューの段としてだけ呼ばれる",
 }
 
 var (

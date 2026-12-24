@@ -285,10 +285,20 @@ jobs:
         run: make -k infra-code-gate RUNNER_MODE=host
 
   # check-callers:begin jobs
-  call-actions-lint:
+  call-repo-lint:
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'actions-lint')) }}
-    uses: ./.github/workflows/actions-lint.yaml
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'repo-lint')) }}
+    uses: ./.github/workflows/repo-lint.yaml
+    with:
+      selected: ${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-versions-check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
+    uses: ./.github/workflows/versions-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -301,76 +311,12 @@ jobs:
       contents: read
       pull-requests: write
 
-  call-docker-lint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'docker-lint')) }}
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'egress-check')) }}
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-promotion-compat:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'promotion-compat')) }}
     uses: ./.github/workflows/promotion-compat.yaml
     permissions:
       contents: read
-
-  call-hygiene:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'hygiene')) }}
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'md-lint')) }}
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-actions-check')) }}
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-images-check')) }}
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'pin-runners-check')) }}
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'repo-settings-check')) }}
-    uses: ./.github/workflows/repo-settings.yaml
-    permissions:
-      contents: read
-      pull-requests: write
 
   call-sample-remove-check:
     needs: changes
@@ -423,14 +369,6 @@ jobs:
     permissions:
       contents: read
 
-  call-versions-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
-    uses: ./.github/workflows/versions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-zizmor:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'zizmor')) }}
@@ -452,14 +390,6 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'go-test')) }}
     uses: ./.github/workflows/go-test.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'tidy-check')) }}
-    uses: ./.github/workflows/tidy-check.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -635,17 +565,10 @@ jobs:
     needs:
       - changes
       # check-callers:begin needs
-      - call-actions-lint
+      - call-repo-lint
+      - call-versions-check
       - call-commitlint
-      - call-docker-lint
-      - call-egress-check
       - call-promotion-compat
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
       - call-sample-remove-check
       - call-removed-tree-verify
       - call-sample-remove-tree
@@ -653,11 +576,9 @@ jobs:
       - call-tool-cooldown
       - call-go-cooldown
       - call-aws-cli-signature
-      - call-versions-check
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
       - call-infra-code-gate
       - call-terraform-plan-admin

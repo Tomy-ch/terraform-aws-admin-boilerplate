@@ -9,6 +9,74 @@
 | --- | --- |
 | `skills/<名前>/` | スキル。Codex 側の対は `.codex/skills/<名前>/`（[.codex/README.md](../.codex/README.md)） |
 | `agents/<名前>.md` | 読み取り専用の役（finder・verifier など）。スキルが並行の作業を任せる先 |
+| `settings.json` | 権限の規則（deny・ask・allow）と hook の登録。`make agent-rules-apply` の生成物で、手で編集しない（Edit は ask にしてある）。正本は `scripts/lib/agentrules` の宣言と make target の宣言で、Codex の rules（`.codex/rules/`）と同じ宣言から作る。個人の設定は `settings.local.json`（commit しない）に置く |
+
+## 権限と hook
+
+`settings.json` は2つの層を持つ。
+
+| 層 | 何をするか | 外せるか |
+| --- | --- | --- |
+| 静的な規則 | `permissions.deny`・`ask`・`allow`。その綴りに当たる起動がすべてその判定になるものだけを置く | deny は hook でも allow でも外せない |
+| command-guard | Bash の PreToolUse の hook。コマンドを shell として読み、包み（`env`・`sudo`・`xargs`・`sh -c`・`rtk` ほか）と後ろへ置いた option を見て、例外を持つ判定（make の target と代入・`git push` の宛先・`gh api` の method と path・`aws s3 cp` の向き）を出す | deny は exit 2 で止める |
+
+判定は3段に分ける。
+
+| 判定 | 置くもの |
+| --- | --- |
+| deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・平文の鍵・そのまま使える token と署名付き URL を返す操作（`sts assume-role`・`assume-root`・`iam create-access-key`・`s3 presign`、DB・cluster・インスタンスへ入る token・パスワード・鍵を返す `redshift get-cluster-credentials`・`ec2 create-key-pair` などを含む）と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard。書き込みの入口にも、recipe が分類と合わない木にも効く） |
+| ask | 迷う操作。amend・タグの push・保護ブランチへの切り替え、terraform の `console`（state の lock などの副作用を確かめていない）・import・refresh・taint・force-unlock・state の書き換え・workspace の作成と削除と選択・`providers lock`、gh の書き込み、aws（既定）、rtk の5つの形の外、生成物の Edit、make の書き込みの入口と CI・所有者・管理者の入口 |
+| 規則なし | 読み取りだけの操作。terraform の `state list`・`show`・`pull`・`workspace list`・`show`、make の読み取りの入口（`scripts/lib/agentrules` の `makeRules` に、道具に書き込みの経路が無い根拠と並べて名指す） |
+
+**ask は所有者が答えるまでセッションを止める。無人で進むのは規則なしの操作だけである。**
+
+- **非対話の起動（`claude -p`）では、ask はどの mode でも deny と同じになる**（実測、Claude Code 2.1.351）。確認を出す相手が居ないからである。対話のセッションでは、AWS の既定の ask は「確かめて選り分ける」の意味で効き、非対話の起動では止まる。
+- **プロジェクトの allow（rtk の読み取りの5つの形を含む）は、workspace trust を受け入れるまで無視される**（実測）。deny・ask・hook は trust の前から効く。
+- **hook の ask は allow に勝つ**（実測）。allow の綴りに当たっても、command-guard が ask を返せば確認になる。
+- AWS は既定で ask にし、秘密・資格情報・復号の結果を返す操作と `--debug` を deny にする。書き込みの表も宣言に持つが、判定は ask で、静的な規則は `aws *` の ask に任せて出さない。名指しの操作の静的な規則は、global option の無い `aws <サービス> <操作>` と、在る `aws * <サービス> <操作>` の2形を並べる —— 途中の `*` の前後の空白は両方要り、`*` は前後の空白を飛び越えない（実測）。
+- 直に打つ `terraform plan`・backend つきの `init`・`output`・`show`・`test` と `gh pr merge` は素通しにする。
+- make の `setup-` の入口は、`makeRules` がすべてを読み取り・書き込み・deny のどれかに名指す。分類の無い `setup-` の入口（説明の無い規則を含む）、`setup-`・`ci-` に重なるパターン規則、make に無い名前の分類、読み取りの入口の recipe が名指しの道具・下位コマンド・引数と違うことは、`make agent-rules-apply` と `make agent-rules-check` が落とす。別の木を読む guard は、recipe の合わない読み取りと、setup- へ改名する前の名前を ask にする。`ci-` の入口は接頭辞で分ける（`ci-apply-`・`ci-opsapply-` は deny、`ci-trail` は規則なし、ほかは ask）。
+- 宣言を変えたら `make agent-rules-apply` で設定を、`make agent-hook-build` で binary を作り直す。どちらかが古いと command-guard は判定せずに知らせる（次の節）。
+
+## command-guard の状態
+
+起動部は `scripts/agent-hook/launch.sh`、binary は `make agent-hook-build` が `tmp/bin/agent-hook` に作る。binary は起動のたびに、埋め込んだ入力の hash を今の source と、設定が渡す契約の版を自分の表と照らす。
+
+| 状態 | 誰が見つけるか | 知らせ | guard だけが止める操作 |
+| --- | --- | --- | --- |
+| 正常 | | deny・ask のときだけ | 止まる（ask は確認を出す） |
+| binary が無い | 起動部 | `make agent-hook-build` を案内する1行、exit 1 | 止まらない（静的な規則だけが効く） |
+| binary だけ古い | binary | `make agent-hook-build` を案内する1行、exit 1 | 同上 |
+| 設定だけ古い・新しい | binary | `make agent-rules-apply` と `make agent-hook-build` を案内する1行、exit 1 | 同上 |
+| 起動部が無い・木の直下を取れない | settings.json の command | 固定の1行、exit 1 | 同上 |
+| 入力の異常・panic | binary | 種類だけの固定の1行、exit 1 | 同上 |
+
+exit 1 は hook の誤りで、Claude Code は止めずに続ける。知らせは入力の断片と path を含まない。
+
+## 知らせと打刻の hook
+
+どの hook からどの下位コマンドを起動するかは、`scripts/lib/agentrules` の hook の表が持ち、Codex の `.codex/hooks.json` も
+同じ表から作る。下の3つは作業を止めない。binary の古さは command-guard と同じ照らし方で見つける（宣言の表を読まないので、
+契約の版は渡さない）。起動部か binary が無いときも、知らせの2つは固定の1行を文脈へ渡し、closed-loop は exit 0 で終わる。
+
+| hook | event | 何をするか | 誤りのとき |
+| --- | --- | --- | --- |
+| session-start | SessionStart | いまの checkout の1行（worktree か、branch、base の線と前後の commit 数）を文脈へ渡す | 種類だけの固定の1行を文脈へ渡し、exit 0 |
+| doc-router | Edit・Write の PreToolUse | 編集先を統べる文書（最も近い README と `.agents/doc-router/routes.conf` の行）を、書く前に文脈へ渡す。hook の cwd の作業ツリーの外の編集先は見ない | 同上 |
+| closed-loop | SessionStart・PreCompact・SessionEnd | 作業の窓を打刻する（ADR-0703）。SessionStart では、閉じた窓の送出（`make closed-loop-send`）を待たずに切り離して起動する | stdout に何も出さず、種類だけの固定の1行を stderr に出し、exit 0 |
+
+## 残るリスク
+
+設定と command-guard は誤って走らせることへの歯止めであり、資格情報を持たせないことに代わる境界ではない。
+
+- **サブディレクトリから起動すると、プロジェクトの設定が読まれない**（実測）。deny も hook も効かない。AGENTS.md はリポジトリか worktree の直下から起動することを求める。worktree から起動したときは、その worktree の写しの `settings.json` が読まれる（実測）。
+- **スクリプトと recipe の中は見ない。** `bash <script>.sh` の中、make の recipe の中、運用機構の binary を直に起動したときの中のコマンドは判定しない。make は target の名前と代入で判定する。
+- **command-guard が使えないとき、guard だけが出す deny は落ちる。** 保護 ref への push・後ろへ置いた `--force`・包んだ `terraform apply`・make の `RAW=1`・`IDS=1` は、静的な規則だけでは止まらない。規則なしの make の読み取りの入口は、guard が無いと伏せを外す代入も素通しになる。
+- **aws のサービス名と操作名の間に置いた global option（`aws sts --region x get-session-token`）は、guard だけが剥がして判定する。** 静的な規則はこの形を覆えないので、command-guard が使えないとき、秘密を返す操作も `aws *` の ask に落ちる。
+- **ask は人の判断に頼る。** ask に移した操作（gh の書き込み・aws の書き込み・terraform の state の変更・生成物の Edit ほか）は、所有者が確認を許せば走る。
+- **壊れた settings.json は、そのファイルの規則をすべて落とす**（実測。警告だけで続く）。手で編集せず、`make agent-rules-apply` が生成し、`make agent-rules-check` がずれを落とす。
+- **argv の先頭が字面で決まらないコマンド**（`$TOOL apply`）は、道具が分からないので判定しない。
+- **Codex には command-guard が無い。** Codex の rules は argv の先頭からの字句の一致だけで判定し、後ろへ置いた option・前へ置いた代入・包みを見ない（`.codex/README.md` の残るリスク）。
 
 ## rtk
 

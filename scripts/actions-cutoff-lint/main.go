@@ -12,6 +12,9 @@
 //
 //  3. コメント投稿ステップの title: が打ち切り時の見出しを持つこと
 //     tee で書きかけのファイルが残ると、コメント投稿は本文の有無では打ち切りを判別できません。
+//
+// 加えて、検査を1つの job の step に束ねた workflow の判定の step が、束ねた step の結果を漏れなく読むことを確かめます
+// （[judgeFindings]）。読み落とした step は、落ちても判定が緑を返します。
 package main
 
 import (
@@ -84,7 +87,7 @@ func run(args []string, out io.Writer) error {
 	}
 
 	var findings []lintreport.Finding
-	jobs, steps := 0, 0
+	jobs, steps, judges := 0, 0, 0
 
 	for _, path := range workflow.SelectFiles(names, *dir) {
 		raw, err := os.ReadFile(filepath.Clean(path))
@@ -99,10 +102,16 @@ func run(args []string, out io.Writer) error {
 		findings = append(findings, scan.findings...)
 		jobs += scan.checkedJobs
 		steps += scan.checkedSteps
+		jf, n := judgeFindings(path, string(raw))
+		findings = append(findings, jf...)
+		judges += n
 	}
 
 	if jobs == 0 {
 		return errNothingChecked
+	}
+	if judges == 0 {
+		findings = append(findings, lintreport.Finding{File: *dir, Line: 1, Message: errNoJudge.Error()})
 	}
 
 	if len(findings) > 0 {
@@ -111,7 +120,7 @@ func run(args []string, out io.Writer) error {
 		return xerrors.Newf("%d 件の違反", len(findings))
 	}
 
-	fmt.Fprintf(out, "✅ actions-cutoff-lint: job %d 件・コメント投稿ステップ %d 件を確認しました\n", jobs, steps)
+	fmt.Fprintf(out, "✅ actions-cutoff-lint: job %d 件・コメント投稿ステップ %d 件・判定の step を持つ job %d 件を確認しました\n", jobs, steps, judges)
 	return nil
 }
 

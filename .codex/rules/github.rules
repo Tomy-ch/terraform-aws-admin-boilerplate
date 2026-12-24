@@ -1,3 +1,5 @@
+# このファイルは make agent-rules-apply が生成する。手で編集しない。
+# 正本は scripts/lib/agentrules の宣言（ops.go）。
 # GitHub への書き込みの境界。PR の作成と更新、issue への記録までは開発の流れの中で行い、
 # merge・設定・秘密・workflow の起動・削除は人が行う。
 

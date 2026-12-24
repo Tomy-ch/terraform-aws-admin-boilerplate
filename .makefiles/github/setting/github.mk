@@ -1,5 +1,5 @@
 ## GHコマンド関連
-.PHONY: gh-login ## ghコマンドでログインを行います
+.PHONY: setup-gh-login ## ghコマンドでログインを行います
 
-gh-login:
+setup-gh-login:
 	gh auth login --hostname github.com --web

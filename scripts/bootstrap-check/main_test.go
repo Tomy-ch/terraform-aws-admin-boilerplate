@@ -523,7 +523,7 @@ func Test_execute(t *testing.T) {
 		}))
 
 		assert.Equal(t, 2, execute(accountArgs, &stdout, d))
-		assert.Equal(t, "sts get-caller-identity の Arn: arn:aws:iam::<account>:root: 一時 IAM user の資格情報ではありません。make aws-login をやり直してください\n", stdout.String())
+		assert.Equal(t, "sts get-caller-identity の Arn: arn:aws:iam::<account>:root: 一時 IAM user の資格情報ではありません。make setup-aws-login をやり直してください\n", stdout.String())
 	})
 
 	t.Run("account の出力は16進の英字に隣り合う12桁も伏せる", func(t *testing.T) {

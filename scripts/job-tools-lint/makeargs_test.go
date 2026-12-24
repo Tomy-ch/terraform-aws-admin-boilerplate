@@ -110,3 +110,81 @@ func Test_checkChildArgs(t *testing.T) {
 		require.ErrorIs(t, checkChildArgs(bad), errMakeArgs, "%v", bad)
 	}
 }
+
+func Test_stepMakeOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("make の起動を、行と入口と env つきで返す", func(t *testing.T) {
+		t.Parallel()
+		p := point("X=1 make -k a V=1", false, map[string]string{"E": "e"})
+		m, err := stepMakeOf(p, call0(t, p.Step.Run))
+		require.NoError(t, err)
+		require.NotNil(t, m)
+		assert.Equal(t, []string{"a"}, m.Goals)
+		assert.Equal(t, []string{"-k", "a", "V=1"}, m.Inv.Args)
+		assert.Equal(t, map[string]string{"E": "e", "X": "1"}, m.Inv.Env)
+		assert.Equal(t, 10, m.Line)
+	})
+
+	t.Run("make でない起動と問い合わせは nil", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"echo make x", "command -v make"} {
+			p := point(src, false, nil)
+			m, err := stepMakeOf(p, call0(t, src))
+			require.NoError(t, err, src)
+			assert.Nil(t, m, src)
+		}
+	})
+
+	t.Run("Job を持たない起動でも、誤りでなければ位置を読まない", func(t *testing.T) {
+		t.Parallel()
+		for src, isMake := range map[string]bool{"command -v make": false, "echo x": false, "make a": true} {
+			p := point(src, false, nil)
+			p.Job = nil
+			m, err := stepMakeOf(p, call0(t, src))
+			require.NoError(t, err, src)
+			assert.Equal(t, isMake, m != nil, src)
+		}
+	})
+
+	t.Run("読めない形は位置つきで落ちる", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"make RUNNER_MODE=host", `X="$y" make a`, "sudo make y", "env -i make y"} {
+			p := point(src, false, nil)
+			_, err := stepMakeOf(p, call0(t, src))
+			require.ErrorIs(t, err, errMakeArgs, src)
+			assert.Contains(t, err.Error(), "w.yaml:10", src)
+		}
+	})
+}
+
+func Test_stepMakeArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("option・変数・入口を Args に足し、入口を返す", func(t *testing.T) {
+		t.Parallel()
+		inv := makeInvocation{}
+		goals, err := stepMakeArgs(call0(t, `make -s a V="$x" W=1 b`), &inv, func() string { return "w" })
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, goals)
+		assert.Equal(t, []string{"-s", "a", "V=" + dynamicArg + "V", "W=1", "b"}, inv.Args)
+	})
+
+	t.Run("入口が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		inv := makeInvocation{}
+		goals, err := stepMakeArgs(call0(t, "make V=1"), &inv, func() string { return "w" })
+		require.NoError(t, err)
+		assert.Empty(t, goals)
+	})
+
+	t.Run("読めない引数は where を添えて落ちる", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{`make "$t"`, "make -C x y", "make a@b"} {
+			inv := makeInvocation{}
+			_, err := stepMakeArgs(call0(t, src), &inv, func() string { return "here:1" })
+			require.ErrorIs(t, err, errMakeArgs, src)
+			assert.Contains(t, err.Error(), "here:1", src)
+		}
+	})
+}
