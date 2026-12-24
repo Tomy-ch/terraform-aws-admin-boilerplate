@@ -48,7 +48,7 @@ Storing longer than the retention, and moving to a cheaper storage class partway
 
 ## Guarantee scope
 
-- Guaranteed: the default retention is COMPLIANCE and `retention_days`. The Bucket does not have `force_destroy`. The number of days for expiring the current version matches the number of retention days. A value outside the range of `retention_days` fails at plan
+- Guaranteed: the default retention is COMPLIANCE mode for `retention_days` days. The Bucket does not have `force_destroy`. The number of days for expiring the current version matches the number of retention days. A value outside the range of `retention_days` fails at plan
 - Not guaranteed: that delivered objects actually carry the default retention. Whether changing `object_lock_enabled` after the Bucket is created causes a replacement
 
 ## Verification

@@ -1,4 +1,4 @@
-# ADR-0201: Place CI's plan and apply output in dedicated Buckets that expire after the retention period
+# ADR-0201: Place CI's plan and apply output in dedicated Buckets where it expires after the retention period
 
 - Status: Accepted
 - Date: 2026-11-01

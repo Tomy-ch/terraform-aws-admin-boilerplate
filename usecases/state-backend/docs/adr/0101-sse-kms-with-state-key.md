@@ -76,7 +76,7 @@ For the definitions of the axes, see repository-wide/ADR-0101 (architecture-prin
 | Item | Content |
 | --- | --- |
 | Recommendation departed from | SSE-KMS with a CMK (Trivy AWS-0132, Checkov CKV_AWS_145). State it explicitly instead of relying on defaults (repository-wide/ADR-0207 decision 5) |
-| Reason | The stage 1 CLI cannot create a CMK (repository-wide/ADR-0602 decision 5), and the key is made by the stage 4 apply |
+| Reason | A CMK is outside what stage 1 may create with the CLI (repository-wide/ADR-0602 decision 5), and the key is made by the stage 4 apply |
 | Use-case constraints | The order of the bootstrap stages |
 | Impact | security: from stage 1 of a new account until the first CI apply that rewrites the state at stage 5, the state is SSE-S3, and from stage 1 until the stage 4 apply, the default encryption and the denial of SSE-C rely on the AWS defaults. availability and cost: none |
 | Alternatives | Option A (Alternatives considered) |

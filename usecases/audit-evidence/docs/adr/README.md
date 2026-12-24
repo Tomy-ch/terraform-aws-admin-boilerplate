@@ -25,7 +25,7 @@ Design decisions that apply only to the `audit-evidence` use case. Repository-wi
 
 | ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-archive-key-cross-account-services.md) | This use case owns the evidence key, and lets the trail, Config and GuardDuty of accounts outside the key encrypt with it in a typed way | Accepted |
+| [0201](0201-archive-key-cross-account-services.md) | This use case owns the evidence key, and lets the trail, Config and GuardDuty of accounts other than the key's account encrypt with it in a typed way | Accepted |
 
 ### 03 Monitoring
 

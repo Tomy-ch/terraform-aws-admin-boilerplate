@@ -26,4 +26,4 @@ Design decisions that apply only to the `state-backend` use case. [`docs/adr/`](
 
 | ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-plan-output-bucket.md) | Place CI's plan and apply output in dedicated Buckets that expire after the retention period | Accepted |
+| [0201](0201-plan-output-bucket.md) | Place CI's plan and apply output in dedicated Buckets where it expires after the retention period | Accepted |

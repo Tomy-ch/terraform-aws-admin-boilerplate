@@ -18,7 +18,7 @@ The AWS documentation shows no recommended values for the budget notification th
 1. Send budget and anomaly notifications only to the one Topic of `ops-notification` in the same account. Have no email destination.
 2. Set the frequency of the Cost Anomaly Detection subscription to `IMMEDIATE`.
 3. Have no budget actions. Budgets are used to detect leftover resources, and are not made a mechanism that stops things.
-4. Fix the budget notifications to three: when actual spend exceeds 85% and 100% of the budget, and when the forecast exceeds 100%.
+4. Fix the budget notifications to three: when actual spend exceeds 85% of the budget, when actual spend exceeds 100%, and when the forecast exceeds 100%.
 5. Send an anomaly notification when the impact amount is at least the input amount and also at least 40% of the expected value. The 40% is fixed.
 6. The values of decisions 4 and 5 are independent judgments, because there is no clear official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 3 item 6 and decision 4). The values are chosen as follows.
    - Actual 85%: notifies once before the overrun, and places a step at which action can be taken in the remaining days of the month
