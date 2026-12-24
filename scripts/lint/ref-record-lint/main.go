@@ -891,8 +891,9 @@ func splitOutside(s string) []string {
 // 返します。checkFollowups が形で拾った行と突き合わせる、正規表現に依らない経路です。番号の印は桁数を問わない
 // （形の経路は CommonMark の9桁までなので、10桁の番号は食い違いになり、止まります）。
 //
-// 形の経路より広く拾います。大文字小文字・ハイフン・空白・下線の揺れ（`Follow-up Review`・`Followup review`）と、
-// 訳の側の札 `追従レビュー` で始まる行も候補にします。どちらも形の経路は拾わないので食い違いになり、散文として
+// 形の経路より広く拾います。札を囲む強調と code span の印（`*`・`_`・バッククォート）、大文字小文字、ハイフン（Unicode の
+// ダッシュを含む）・空白（NBSP や全角の空白を含む）・下線の揺れ（`**Follow-up Review**`・`Follow‑up review`）と、
+// 訳の側の札 `追従レビュー` で始まる行も候補にします。どれも形の経路は拾わないので食い違いになり、散文として
 // 黙って検査を逃れずに止まります。
 func isFollowupCandidate(text string) bool {
 	t := text
@@ -903,20 +904,21 @@ func isFollowupCandidate(text string) bool {
 		}
 		t = next
 	}
-	if strings.HasPrefix(t, followupLabelJa) {
+	t = strings.TrimLeft(t, "*_`")
+	folded := foldLabel(t)
+	if strings.HasPrefix(folded, foldLabel(followupLabelJa)) {
 		return true
 	}
 	if t == "" || (t[0] != 'F' && t[0] != 'f') {
 		return false
 	}
-	return strings.HasPrefix(foldLabel(t), foldLabel(followupLabel))
+	return strings.HasPrefix(folded, foldLabel(followupLabel))
 }
 
-// foldLabel は、s を小文字にし、ハイフン・空白・タブ・下線を除いたものを返します。
+// foldLabel は、s を小文字にし、ダッシュ・空白・下線・`*`・バッククォートを除いたものを返します。
 func foldLabel(s string) string {
 	return strings.Map(func(r rune) rune {
-		switch r {
-		case '-', ' ', '\t', '_':
+		if unicode.Is(unicode.Dash, r) || unicode.IsSpace(r) || r == '_' || r == '*' || r == '`' {
 			return -1
 		}
 		return unicode.ToLower(r)

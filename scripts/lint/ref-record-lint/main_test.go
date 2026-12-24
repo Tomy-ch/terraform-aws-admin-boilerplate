@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -484,6 +485,16 @@ func Test_checkReadme(t *testing.T) {
 		assert.Contains(t, got[0].Message, "見出しがありません")
 	})
 
+	t.Run("旧い日本語の札だけの節は、見出しが無い違反", func(t *testing.T) {
+		t.Parallel()
+		old := "# x\n\n## 公式実装の参照\n\n参照日: 2026-11-19、AWS Provider v6.70.0 の文書\n\n採用した知見:\n\n- 知見 A\n\n採用しなかった知見と理由:\n\n- 知見 B: 理由\n"
+		got, err := checkReadme("R.md", []byte(old))
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, 1, got[0].Line)
+		assert.Contains(t, got[0].Message, "見出しがありません")
+	})
+
 	t.Run("見出しが2つなら2つ目の行の違反", func(t *testing.T) {
 		t.Parallel()
 		got, err := checkReadme("R.md", []byte(validSection+"\n"+validSection))
@@ -884,16 +895,18 @@ func Test_isHeading(t *testing.T) {
 		text string
 		want bool
 	}{
-		"見出しだけ":    {heading, true},
-		"空白が続く":    {heading + " <!-- x -->", true},
-		"括弧書きが続く":  {heading + "(ADR-0206 決定7・8)", true},
-		"語が続く":     {heading + "s", false},
-		"3段目":      {"#" + heading, false},
-		"3つまでの字下げ": {"   " + heading, true},
-		"4つの字下げ":   {"    " + heading, false},
-		"タブで区切る":   {"##\tOfficial implementation reference", true},
-		"空白が2つ":    {"##  Official implementation reference", true},
-		"別の見出し":    {"## Official implementation", false},
+		"見出しだけ":      {heading, true},
+		"空白が続く":      {heading + " <!-- x -->", true},
+		"括弧書きが続く":    {heading + "(ADR-0206 決定7・8)", true},
+		"語が続く":       {heading + "s", false},
+		"3段目":        {"#" + heading, false},
+		"3つまでの字下げ":   {"   " + heading, true},
+		"4つの字下げ":     {"    " + heading, false},
+		"タブで区切る":     {"##\tOfficial implementation reference", true},
+		"空白が2つ":      {"##  Official implementation reference", true},
+		"別の見出し":      {"## Official implementation", false},
+		"全角の括弧書きが続く": {heading + "（ADR-0206 決定7・8）", false},
+		"旧い日本語の見出し":  {"## 公式実装の参照", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1112,18 +1125,20 @@ func Test_checkFollowups(t *testing.T) {
 	t.Parallel()
 
 	accepted := map[string]string{
-		"追従レビューの行が無い":  "",
-		"1行":           "\n" + validFollowup + "\n",
-		"空行を挟んだ2行":     "\n" + validFollowup + "\n\n" + strings.Replace(validFollowup, "2026-12-01 (", "2026-12-20 (", 1) + "\n",
-		"参照日と同じ日":      "\n" + strings.Replace(validFollowup, "2026-12-01 (", "2026-11-19 (", 1) + "\n",
-		"書式の正しい未来の日付":  "\n" + strings.Replace(validFollowup, "2026-12-01 (", "2099-01-01 (", 1) + "\n",
-		"対象1":          "\nFollow-up review: 2026-12-01 (trigger: advisory; scope: 採用した知見の2; versions read: Provider 7.1.0): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
-		"全件が未判定":       "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0): items 2; no difference 0; deviation declared 0; difference 0; unjudged 2\n",
-		"範囲に読点と括弧":     "\nFollow-up review: 2026-12-01 (trigger: 特定の usecase; scope: 採用した知見の2 (Budgets); 4; versions read: Provider 7.1.0): items 2; no difference 2; deviation declared 0; difference 0; unjudged 0\n",
-		"フェンスの中の例は対象外": "\n```text\nFollow-up review: 例\n```\n",
-		"範囲の括弧の中の欄の名前": "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 知見 A (注記; versions read: メモ); versions read: Provider 7.1.0): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
-		"件数が32ビットの上限":  "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0): items 2147483647; no difference 2147483647; deviation declared 0; difference 0; unjudged 0\n",
-		"コメントの中の例は対象外": "\n<!-- Follow-up review: 例 -->\n",
+		"追従レビューの行が無い":     "",
+		"1行":              "\n" + validFollowup + "\n",
+		"空行を挟んだ2行":        "\n" + validFollowup + "\n\n" + strings.Replace(validFollowup, "2026-12-01 (", "2026-12-20 (", 1) + "\n",
+		"参照日と同じ日":         "\n" + strings.Replace(validFollowup, "2026-12-01 (", "2026-11-19 (", 1) + "\n",
+		"書式の正しい未来の日付":     "\n" + strings.Replace(validFollowup, "2026-12-01 (", "2099-01-01 (", 1) + "\n",
+		"対象1":             "\nFollow-up review: 2026-12-01 (trigger: advisory; scope: 採用した知見の2; versions read: Provider 7.1.0): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
+		"全件が未判定":          "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0): items 2; no difference 0; deviation declared 0; difference 0; unjudged 2\n",
+		"範囲に読点と括弧":        "\nFollow-up review: 2026-12-01 (trigger: 特定の usecase; scope: 採用した知見の2 (Budgets); 4; versions read: Provider 7.1.0): items 2; no difference 2; deviation declared 0; difference 0; unjudged 0\n",
+		"フェンスの中の例は対象外":    "\n```text\nFollow-up review: 例\n```\n",
+		"範囲の括弧の中の欄の名前":    "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 知見 A (注記; versions read: メモ); versions read: Provider 7.1.0): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
+		"読んだ版の後ろに区切りが続く":  "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0; 各文書は同日の取得): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
+		"読んだ版の後ろに括弧書きが続く": "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0 (各文書は同日の取得)): items 1; no difference 1; deviation declared 0; difference 0; unjudged 0\n",
+		"件数が32ビットの上限":     "\nFollow-up review: 2026-12-01 (trigger: 年1回; scope: 全項目; versions read: Provider 7.1.0): items 2147483647; no difference 2147483647; deviation declared 0; difference 0; unjudged 0\n",
+		"コメントの中の例は対象外":    "\n<!-- Follow-up review: 例 -->\n",
 	}
 	for name, tail := range accepted {
 		t.Run("受理: "+name, func(t *testing.T) {
@@ -1160,6 +1175,9 @@ func Test_checkFollowups(t *testing.T) {
 		{"括弧が全角", "\n" + strings.ReplaceAll(strings.ReplaceAll(validFollowup, " (trigger", "（trigger"), "取得)", "取得）") + "\n", "の形ではありません", 1},
 		{"未判定の欄が無い", "\n" + strings.Replace(validFollowup, "; unjudged 0", "", 1) + "\n", "の形ではありません", 1},
 		{"末尾に余計な字", "\n" + validFollowup + " 余計\n", "unjudged の件数", 1},
+		{"範囲が空白だけ", "\n" + strings.Replace(validFollowup, "scope: 全項目", "scope:  ", 1) + "\n", "scope が空です", 1},
+		{"差異ありの注記の前に空白が無い", "\n" + strings.Replace(validFollowup, "difference 1 (", "difference 1(", 1) + "\n", "difference の件数", 1},
+		{"欄の区切りが全角の読点", "\n" + strings.Replace(validFollowup, "; scope: ", "、scope: ", 1) + "\n", "の形ではありません", 1},
 		{"契機が空白だけ", "\n" + strings.Replace(validFollowup, "trigger: 年1回", "trigger:  ", 1) + "\n", "trigger が空です", 1},
 		{"読んだ版が不明", "\n" + strings.Replace(validFollowup, "Provider 7.1.0, 各文書は 2026-12-01 の取得", "不明", 1) + "\n", "`Provider <版>` で始まりません", 1},
 		{"読んだ版が Provider だけ", "\n" + strings.Replace(validFollowup, "Provider 7.1.0, 各文書は 2026-12-01 の取得", "Provider", 1) + "\n", "`Provider <版>` で始まりません", 1},
@@ -1269,18 +1287,25 @@ func Test_checkFollowups(t *testing.T) {
 		assert.Contains(t, err.Error(), "候補にだけ在る行")
 	})
 
-	t.Run("番兵: 札の綴りが揺れた行と訳の札の行は、散文として通さず止める", func(t *testing.T) {
-		t.Parallel()
-		for _, line := range []string{
-			strings.Replace(validFollowup, "Follow-up review", "Follow-up Review", 1),
-			strings.Replace(validFollowup, "Follow-up review", "Followup review", 1),
-			"追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 1・差異なし 0・逸脱宣言あり 0・差異あり 0・未判定 2",
-		} {
-			_, err := checkReadme("R.md", []byte(readmeWith(validSection+"\n"+line+"\n")))
-			require.ErrorIs(t, err, errCountMismatch, line)
-			assert.Contains(t, err.Error(), "候補にだけ在る行", line)
-		}
-	})
+	for name, line := range map[string]string{
+		"大文字が混じる":       strings.Replace(validFollowup, "Follow-up review", "Follow-up Review", 1),
+		"ハイフンが無い":       strings.Replace(validFollowup, "Follow-up review", "Followup review", 1),
+		"ハイフンが U+2011":  strings.Replace(validFollowup, "Follow-up review", "Follow\u2011up review", 1),
+		"空白が NBSP":      strings.Replace(validFollowup, "Follow-up review", "Follow-up\u00a0review", 1),
+		"太字で囲む":         strings.Replace(validFollowup, "Follow-up review:", "**Follow-up review:**", 1),
+		"code span で囲む": strings.Replace(validFollowup, "Follow-up review", "`Follow-up review`", 1),
+		"訳の札":           "追従レビュー: 2026-12-01（契機: 年1回、範囲: 全項目、読んだ版: Provider 7.1.0）: 対象 1・差異なし 0・逸脱宣言あり 0・差異あり 0・未判定 2",
+	} {
+		t.Run("番兵: 札が"+name+"行は、散文として通さず止める", func(t *testing.T) {
+			t.Parallel()
+			content := readmeWith(validSection + "\n" + line + "\n")
+			before, _, found := strings.Cut(content, line)
+			require.True(t, found)
+			_, err := checkReadme("R.md", []byte(content))
+			require.ErrorIs(t, err, errCountMismatch)
+			assert.Contains(t, err.Error(), fmt.Sprintf("候補にだけ在る行: [%d]", strings.Count(before, "\n")+1))
+		})
+	}
 
 	t.Run("番兵: run でも件数の食い違いで止め、候補の行を名指す", func(t *testing.T) {
 		t.Parallel()
@@ -1336,6 +1361,24 @@ func Test_checkFollowupLine(t *testing.T) {
 	})
 }
 
+func Test_foldLabel(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"Follow-up review":           "followupreview",
+		"FOLLOW_\tUP- Review":        "followupreview",
+		"Follow\u2011up\u00a0review": "followupreview",
+		"**`Follow-up review`**":     "followupreview",
+		"追従 レビュー":                    "追従レビュー",
+		"":                           "",
+	} {
+		t.Run(strconv.Quote(in), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, foldLabel(in))
+		})
+	}
+}
+
 func Test_isFollowupCandidate(t *testing.T) {
 	t.Parallel()
 
@@ -1366,6 +1409,18 @@ func Test_isFollowupCandidate(t *testing.T) {
 		"  追従レビュー: x":                  true,
 		"Follow-up: x":                 false,
 		"Followups: x":                 false,
+		"Follow\u2010up review: x":     true,
+		"Follow\u2011up review: x":     true,
+		"Follow-up\u00a0review: x":     true,
+		"Follow-up\u3000review: x":     true,
+		"Follow-up\treview: x":         true,
+		"**Follow-up review:** x":      true,
+		"_Follow-up review_: x":        true,
+		"`Follow-up review`: x":        true,
+		"追従 レビュー: x":                   true,
+		"- 追従レビュー: x":                  true,
+		"> 追従レビュー: x":                  true,
+		"*本文*":                         false,
 	} {
 		t.Run(strconv.Quote(text), func(t *testing.T) {
 			t.Parallel()
@@ -1415,6 +1470,9 @@ func Test_checkDate(t *testing.T) {
 		"空白で続く":       {"Reference date: 2026-11-19 AWS Provider v6.70.0\n", true, 1, ""},
 		"日の後ろに数字が続く":  {"Reference date: 2026-11-199\n", false, 1, "読めません"},
 		"日の後ろに文字が続く":  {"Reference date: 2026-01-01abc\n", false, 1, "読めません"},
+		"全角の括弧が続く":    {"Reference date: 2026-11-19（x）\n", false, 1, "読めません"},
+		"全角の読点が続く":    {"Reference date: 2026-11-19、x\n", false, 1, "読めません"},
+		"旧い日本語の札":     {"参照日: 2026-11-19\n", false, 0, "の行がありません"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

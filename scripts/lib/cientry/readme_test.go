@@ -47,6 +47,8 @@ func Test_parseReadmeRoles(t *testing.T) {
 			name, src, reason string
 		}{
 			{"表が無い", "# x\n\n| Role | Description |\n| --- | --- |\n| plan | y |\n", "見出しの行が 0 行です"},
+			{"見出しが旧い日本語の列名", "| 役割 | role 名 | x | y |\n| --- | --- | --- | --- |\n" + readmeRow("plan"), "見出しの行が 0 行です"},
+			{"見出しの列名が小文字", "| role | role name | x | y |\n| --- | --- | --- | --- |\n" + readmeRow("plan"), "見出しの行が 0 行です"},
 			{"表が2つ", readmeSrc(readmeRow("plan")) + "\n" + readmeHead + readmeRow("apply"), "見出しの行が 2 行です"},
 			{"見出しが | で終わらない", "| Role | Role name | x\n| --- | --- |\n| plan | a |\n", "1 行目: 見出しの行が | で終わりません"},
 			{"見出しの次が区切りでない", "| Role | Role name |\n| plan | a |\n", "2 行目: 見出しの次が区切りの行ではありません"},
