@@ -960,7 +960,7 @@ truthy 側へ置く。
 | `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml`・`deploy-gate-<env>.yaml`・`terraform-drift.yaml` のメンバーアカウントの env の job | admin の同じ役割の job と同じ | 同上 |
 | `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。判定だけを走らせる |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
-| `sonarcloud.yaml` の2 job | 15 | 同上（新設） <!-- sample:line --> |
+| `sonarcloud.yaml` の3 job | 15 | 同上（新設） <!-- sample:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- sample:line --> |
 | `sample-remove-tree.yaml:removed-tf-validate-test`、`sample-remove-tree.yaml:removed-tf-policy` | 45 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-validate-test` と同じ範囲、`tf-policy-rego` と `tf-policy-plan` を1つの job にした範囲を走らせる。上限はそれぞれの job と同じに置く <!-- sample:line --> |
 | `sample-remove-check.yaml:removed-tf-lint` | 15 | 完了 run の実測が無い（新設）。取り除いた後の木で、`terraform-gates.yaml:tf-lint`（最初の親と比べる moved-detect を除く）と `infra-code-gate.yaml:infra-code-gate` と同じ検査を走らせる <!-- sample:line --> |

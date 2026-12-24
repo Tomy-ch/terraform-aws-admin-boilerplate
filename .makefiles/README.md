@@ -196,6 +196,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `runner-token-lint` | GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12） |
 | `shell-brace-lint` | make のレシピ・*.sh・workflow の run で、波括弧の無い変数の直後に全角の文字が来る形を検査 |
 | `shell-lint` | ファイルとして置かれたシェルスクリプトを検査 |
+| `sonar-findings` | 取得した SonarCloud の所見の頁（SONAR_PAGES）を要約に変え、BLOCKER か HIGH があれば落とす |
 | `tf-job-lint` | credentials を持たずに terraform を走らせる job の権限・checkout・uses: を検査 |
 
 <!-- END_MAKE_TARGETS github/ -->
