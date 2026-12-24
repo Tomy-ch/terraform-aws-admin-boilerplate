@@ -48,7 +48,7 @@ var (
 
 // fuzzLineRe は、AST とは別の経路で数える、fuzz の対象の宣言の行の形です。`Fuzz` の直後が小文字でない名前（Go の
 // テストの名前の規則）の、レシーバの無い関数の宣言の行。
-var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz(?:[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{Nd}_][\p{L}\p{Nd}_]*)?\(`)
+var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz(?:[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\pN_][\pL\pN_]*)?\(`)
 
 // target は fuzz の対象1つ。Pkg は scripts/ からの相対の package のパス（`./lib/mdscan` の形）。
 type target struct {
