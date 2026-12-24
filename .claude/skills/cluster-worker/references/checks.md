@@ -41,7 +41,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
 - make にパターン規則の入口（`<接頭辞>%`）を足したら、読む側の2つを確かめる。`skill-lint` は `%` を任意の文字列と
   読むので `make <接頭辞><何でも>` が実在の参照として通り、Codex の rules は接頭辞つきの綴りを禁止しないので禁止を
   迂回できる。接頭辞は .mk の変数1か所に置き、両方の道具がそこから読む形にする。
-- Go の関数を足したら、対応する Test を足す。`test-mapping` が落とし、sample-remove-check と gate も連れて落ちる。
+- Go の関数を足したら、対応する Test を足す。`test-mapping` が落とし、それを呼ぶほかの検査と gate も連れて落ちる。
   `t.Skip` の理由に別のテストの名前を書かない（test-mapping が落とす）。理由は「なぜこの環境で確かめられないか」。
 - workflow を足すときは、`.github/egress.toml` の job、bullfrog の三つ組（`make egress-apply` と `make egress-check`）、
   `.github/notify-channels.toml` の系統を同じ commit で揃え、`make actions-lint RUNNER_MODE=host` を走らせる。
