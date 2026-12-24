@@ -45,7 +45,7 @@ manifest が版を固定できる範囲には限りがある。
    どの経路も、manifest の宣言を写した同じ lockfile から入れる（決定17）。
 2. 版を並べ直した設定を、イメージ側にも CI の定義側にも置かない。第二の出所を作らない。決定10 の道具も、版の出所は1つである。
 
-   イメージのビルドと CI の定義が要る写し（ランタイムの照合値、パッケージマネージャの版と配布物の照合値、version manager 本体の版と配布物の照合値）と、mise の lockfile（mise.lock。manifest の各道具について、解決した版と、platform ごとの取得元と照合値を持つ）は、manifest の宣言から生成し、宣言との一致を検査する。手で並べ直さない。CI とイメージのビルドは、道具を mise.lock からだけ解決する設定で入れる（lock に宣言と同じ版の entry が無ければ、version manager が入れずに失敗する）。version manager 本体の版は、manifest が version manager に課す下限（mise.toml の `min_version`）を宣言とし、CI とイメージのビルドはその版の配布物を照合値で確かめて入れる。手元の導入（make host-tools-install）も、道具を mise.lock からだけ解決する設定で入れる。AWS CLI の mise.lock の Linux の照合値は、lock を作るときに、配布元が配布物ごとに出す PGP の署名を配布元の鍵で照らした配布物から得る。署名を照らせない lock は採らず、元の lock を残す。照らす鍵は指紋で固定する。
+   イメージのビルドと CI の定義が要る写し（ランタイムの照合値、パッケージマネージャの版と配布物の照合値、version manager 本体の版と配布物の照合値）と、mise の lockfile（mise.lock。manifest の各道具について、解決した版と、platform ごとの取得元と照合値を持つ）は、manifest の宣言から生成し、宣言との一致を検査する。手で並べ直さない。CI とイメージのビルドは、道具を mise.lock からだけ解決する設定で入れる（lock に宣言と同じ版の entry が無ければ、version manager が入れずに失敗する）。version manager 本体の版は、manifest が version manager に課す下限（mise.toml の `min_version`）を宣言とし、CI とイメージのビルドはその版の配布物を照合値で確かめて入れる。手元の導入（make setup-host-tools-install）も、道具を mise.lock からだけ解決する設定で入れる。AWS CLI の mise.lock の Linux の照合値は、lock を作るときに、配布元が配布物ごとに出す PGP の署名を配布元の鍵で照らした配布物から得る。署名を照らせない lock は採らず、元の lock を残す。照らす鍵は指紋で固定する。
 3. **ベースイメージが提供するランタイムの版が manifest の宣言と一致することを、イメージのビルド時に検査する。** 一致しない場合はビルドを失敗させる。3経路の版が黙って割れるのを、ビルドの時点で止める。
 
 ### 実行環境
@@ -155,7 +155,7 @@ AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署�
 ## 保証範囲
 
 - 保証すること: 道具ごとに版の出所が単一であること（manifest、または決定10 の `image:` の tag）。同一の検査の定義が1箇所にあること。install を要する道具が、利用者の環境に依らず同じ依存で実行されること。ランタイムの版が3経路で一致していること（ビルド時に検査する）。npm 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版と integrity で入ること（決定17・18）。PyPI 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版とハッシュの wheel で入ること（決定15-17）
-- 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make host-tools-install）が lock の照合値で確かめるのは、mise.lock の platform（linux-x64・linux-arm64・macos-arm64）に新しく入れる取得物だけであること。既に入っている同じ版と、入った後に書き換えられたファイルは照らし直さない。mise.lock に entry の無い platform（Intel の Mac ほか）では、手元の導入は道具を入れない。AWS CLI の macOS の pkg の照合値が、配布元の真正性を表すこと。配布元は pkg の署名と期待の署名者を公開しておらず、その照合値は lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
+- 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make setup-host-tools-install）が lock の照合値で確かめるのは、mise.lock の platform（linux-x64・linux-arm64・macos-arm64）に新しく入れる取得物だけであること。既に入っている同じ版と、入った後に書き換えられたファイルは照らし直さない。mise.lock に entry の無い platform（Intel の Mac ほか）では、手元の導入は道具を入れない。AWS CLI の macOS の pkg の照合値が、配布元の真正性を表すこと。配布元は pkg の署名と期待の署名者を公開しておらず、その照合値は lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
 
 ## 検証方法
 
