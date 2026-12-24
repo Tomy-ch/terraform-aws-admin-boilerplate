@@ -132,8 +132,9 @@ func CallerJob(name string) string { return CallerPrefix + name }
 // 順に返す。plan は AWS の状態に依り、木だけでは決まらない（ADR-0603 決定13）。
 // デプロイブランチへ入る木の plan は、その ruleset が直接 required とする。
 func (d Decl) TreeChecks() []string {
-	var out []string
-	for _, c := range d.TreeCheckDecls() {
+	decls := d.TreeCheckDecls()
+	out := make([]string, 0, len(decls))
+	for _, c := range decls {
 		out = append(out, c.Name)
 	}
 	return out

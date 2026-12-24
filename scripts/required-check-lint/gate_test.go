@@ -2553,3 +2553,125 @@ func Test_envOfLines(t *testing.T) {
 		assert.Empty(t, envOfLines(nil))
 	})
 }
+
+func Test_classifyGateJobs(t *testing.T) {
+	t.Parallel()
+
+	src := "on:\n  workflow_call:\njobs:\n  changes:\n    runs-on: x\n  gate:\n    runs-on: x\n  notify-failure:\n    runs-on: x\n  setup:\n    runs-on: x\n  call-a:\n    uses: ./a.yaml\n  other:\n    runs-on: x\n"
+	ids := func(js []wfJob) []string {
+		out := []string{}
+		for _, j := range js {
+			out = append(out, j.id)
+		}
+		return out
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("gate の形では changes・判定・call-* に分け、ほかの job は数えない", func(t *testing.T) {
+			t.Parallel()
+			g := classifyGateJobs(gateSpec{job: "gate", gated: true}, parsed(t, "w.yaml", src))
+			assert.Equal(t, []string{"changes"}, ids(g.changes))
+			assert.Equal(t, []string{"gate"}, ids(g.judges))
+			assert.Equal(t, []string{"call-a"}, ids(g.callers))
+			assert.Empty(t, ids(g.notifies))
+			assert.Empty(t, ids(g.setups))
+		})
+
+		t.Run("定期の形では通知を分け、判定の job を数えない", func(t *testing.T) {
+			t.Parallel()
+			g := classifyGateJobs(gateSpec{job: "gate", scheduled: true}, parsed(t, "w.yaml", src))
+			assert.Equal(t, []string{"notify-failure"}, ids(g.notifies))
+			assert.Empty(t, ids(g.judges))
+			assert.Empty(t, ids(g.changes))
+		})
+
+		t.Run("取り除きの job を持つ形では、その job を分ける", func(t *testing.T) {
+			t.Parallel()
+			g := classifyGateJobs(gateSpec{setup: "setup"}, parsed(t, "w.yaml", src))
+			assert.Equal(t, []string{"setup"}, ids(g.setups))
+			assert.Equal(t, []string{"call-a"}, ids(g.callers))
+		})
+	})
+}
+
+func Test_callerSetFindings(t *testing.T) {
+	t.Parallel()
+
+	doc := func(t *testing.T, jobs string) (wfDoc, []wfJob) {
+		t.Helper()
+		d := parsed(t, "w.yaml", "on:\n  workflow_call:\njobs:\n"+jobs)
+		return d, classifyGateJobs(gateSpec{}, d).callers
+	}
+	s := gateSpec{checks: []checksdecl.Check{declCheck("a", "a.yaml", checksdecl.ScopeTree, true)}}
+	called := map[string]wfDoc{"a.yaml": parsed(t, "a.yaml", "on:\n  workflow_call:\njobs: {}\n")}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言の検査をちょうど呼べば指摘なしで job の id の並びを返す", func(t *testing.T) {
+			t.Parallel()
+			d, callers := doc(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n")
+			got, ids := callerSetFindings(s, d, "checks.json", called, callers)
+			assert.Empty(t, got)
+			assert.Equal(t, []string{"call-a"}, ids)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言に無い検査を呼べば落とし、件数の食い違いも挙げる", func(t *testing.T) {
+			t.Parallel()
+			d, callers := doc(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n  call-b:\n    uses: ./.github/workflows/b.yaml\n")
+			got, _ := callerSetFindings(s, d, "checks.json", called, callers)
+			assert.Contains(t, messages(got), "job `call-b` は checks.json に無い検査を呼んでいます")
+			assert.Contains(t, messages(got), "call-* の job は 2 件、checks.json の検査は 1 件です")
+		})
+
+		t.Run("宣言の検査を呼ぶ job が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			d, callers := doc(t, "  other:\n    runs-on: x\n")
+			got, _ := callerSetFindings(s, d, "checks.json", called, callers)
+			assert.Contains(t, messages(got), "checks.json の検査 `a` を呼ぶ job `call-a` がありません")
+		})
+	})
+}
+
+func Test_fixedJobFindings(t *testing.T) {
+	t.Parallel()
+
+	d := parsed(t, "w.yaml", "on:\n  workflow_call:\njobs: {}\n")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取り除きの job がちょうど1つなら、判定の job を求めない", func(t *testing.T) {
+			t.Parallel()
+			g := gateJobs{setups: []wfJob{{id: "setup"}}}
+			assert.Empty(t, fixedJobFindings(gateSpec{setup: "setup", job: "gate"}, d, g, nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, c := range []struct {
+			name string
+			s    gateSpec
+			g    gateJobs
+			want string
+		}{
+			{"取り除きの job が無ければ落とす", gateSpec{setup: "setup"}, gateJobs{}, "job `setup` は 1 件必要です（実際: 0）"},
+			{"通知の job が2つなら落とす", gateSpec{scheduled: true}, gateJobs{notifies: []wfJob{{id: "n"}, {id: "n"}}}, "job `notify-failure` は 1 件必要です（実際: 2）"},
+			{"判定の job が無ければ落とす", gateSpec{job: "gate"}, gateJobs{}, "job `gate` は 1 件必要です（実際: 0）"},
+			{"gate の形で changes が無ければ落とす", gateSpec{job: "gate", gated: true}, gateJobs{}, "job `changes` は 1 件必要です（実際: 0）"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
+				assert.Contains(t, messages(fixedJobFindings(c.s, d, c.g, nil)), c.want)
+			})
+		}
+	})
+}

@@ -22,6 +22,9 @@ const (
 	Input = "remove_samples"
 )
 
+// byRemovedIaCScan は、取り除いた後の木で IaC の走査の4つを既に持つ job を名指す理由。
+const byRemovedIaCScan = "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ"
+
 // Excluded は、取り除いた後の木で呼ばない線の検証の検査と、その理由。
 var Excluded = map[string]string{
 	"sample-remove-check": "取り除く道具の検査で、取り除いた後の木には無い。取り除いた後の木の lint と IaC の走査（removed-tf-lint・removed-iac-scan）はこの検査の job が持つ",
@@ -29,10 +32,10 @@ var Excluded = map[string]string{
 	Check:                 "この検査そのもの",
 	"terraform-gates":     "取り除いた後の木の fmt と静的検査は sample-remove-check の removed-tf-lint が、validate・test・Policy は sample-remove-tree が持つ。moved-detect は、取り除きが moved を伴わずに宣言を消すので、取り除いた後の木では落ちるのが正しい",
 	"infra-code-gate":     "sample-remove-check の removed-tf-lint が取り除いた後の木で持つ",
-	"checkov":             "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ",
-	"kics":                "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ",
-	"semgrep":             "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ",
-	"trivy-config":        "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ",
+	"checkov":             byRemovedIaCScan,
+	"kics":                byRemovedIaCScan,
+	"semgrep":             byRemovedIaCScan,
+	"trivy-config":        byRemovedIaCScan,
 	"zizmor":              "結果を SARIF で既定ブランチの code scanning へ送る。取り除いた後の木の結果は送れず、入れ子で呼ぶ送信は required-check-lint が扱わない",
 }
 
