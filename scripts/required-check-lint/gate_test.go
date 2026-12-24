@@ -1467,6 +1467,7 @@ func Test_generatedTriple(t *testing.T) {
 	d, j, s = job(t, "      - run: sleep 60\n      - run: sleep 1\n      - run: sleep 2\n")
 	assert.Equal(t, 0, generatedTriple(d, j, s), "三つ組が無ければ飛ばさない")
 	d, j, s = job(t, "      -\n        run: echo x\n"+triple)
+	require.NotEmpty(t, hardenLines(d, j.id), "行で分けた先頭は三つ組として検出される")
 	assert.Equal(t, 0, generatedTriple(d, j, s), "行で分けると見えない step が前に在れば飛ばさない")
 }
 
