@@ -61,7 +61,7 @@ var (
 func main() {
 	log.SetFlags(0)
 	if err := run(os.Args[1:], os.Stdout); err != nil {
-		if xerrors.Is(err, errNoCaller) {
+		if xerrors.Is(err, errNoCaller) || xerrors.Is(err, errNoScheduleNotify) {
 			log.Printf("❌ notify-channel-lint: %v", err)
 			os.Exit(2)
 		}
@@ -141,6 +141,7 @@ func run(args []string, out io.Writer) error {
 	}
 
 	seen := map[string]bool{}
+	scheduled := 0
 	for _, path := range workflow.SelectFiles(names, *dir) {
 		raw, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
@@ -161,6 +162,11 @@ func run(args []string, out io.Writer) error {
 			seen[key] = true
 			findings = append(findings, checkCaller(path, key, job, d)...)
 		}
+		if isScheduleFile(path) {
+			res := checkSchedule(path, split)
+			findings = append(findings, res.findings...)
+			scheduled += res.checked
+		}
 		if mentions := countMentions(string(raw)); mentions != callers {
 			findings = append(findings, lintreport.Finding{File: path, Line: 1,
 				Message: fmt.Sprintf("notify.yaml を uses: で指す行が %d 行あるのに、job として読めた呼び出しは %d 件です。"+
@@ -170,6 +176,9 @@ func run(args []string, out io.Writer) error {
 
 	if len(seen) == 0 {
 		return errNoCaller
+	}
+	if scheduled == 0 {
+		return errNoScheduleNotify
 	}
 
 	// 宣言に在って実物に無い job は、消えた job の割当か名前の書き違いです。残すと、
@@ -187,7 +196,7 @@ func run(args []string, out io.Writer) error {
 		return xerrors.Wrapf(errViolations, "%d 件", len(findings))
 	}
 
-	fmt.Fprintf(out, "✅ notify-channel-lint: notify.yaml を呼ぶ job %d 件の系統を確認しました\n", len(seen))
+	fmt.Fprintf(out, "✅ notify-channel-lint: notify.yaml を呼ぶ job %d 件の系統と、うち週次の走査の %d 件の起動条件を確認しました\n", len(seen), scheduled)
 	return nil
 }
 
