@@ -452,9 +452,9 @@ func Test_buildTree(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildPrevRel)), []byte("prev"), 0o600))
 			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(binaryRel)), []byte("manual"), 0o600))
 			// recipe は、起動より先の時刻（手の build が後から置き直した印）を印に付けて待つ。
-			recipe := buildTarget + ":\n\t@touch -t 203001010000 tmp/bin/.agent-hook.build.running; sleep 5\n"
+			recipe := buildTarget + ":\n\t@touch -t 203001010000 tmp/bin/.agent-hook.build.running; touch ready; sleep 5\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
-			require.Error(t, buildStopped(t, root, filepath.Join(root, filepath.FromSlash(buildRunningRel))))
+			require.Error(t, buildStopped(t, root, filepath.Join(root, "ready")))
 			got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(binaryRel)))
 			require.NoError(t, err)
 			assert.Equal(t, "manual", string(got))
@@ -573,6 +573,7 @@ func Test_spawnBackground(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, spawnBackground(t.Context(), "x"), errSpawnArgs)
 		require.ErrorIs(t, spawnBackground(t.Context(), "x", "-y", "/r"), errSpawnArgs)
+		require.ErrorIs(t, spawnBackground(t.Context(), "x", "-root", "rel"), errSpawnArgs, "相対の木は子で二重に解かれる")
 		require.Error(t, spawnBackground(t.Context(), "x", "-root", t.TempDir()), "木に binary が無い")
 	})
 }

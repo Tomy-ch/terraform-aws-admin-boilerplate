@@ -61,10 +61,10 @@ type buildState struct {
 }
 
 // spawnBackground は、木の binary（-root の木の tmp/bin/agent-hook）を args で、待たずに切り離して起動します。args は
-// `<下位コマンド> -root <木>` の形で、木は最後の引数。起動する名前は木の直下からの固定の相対の path で、呼び手は先に、走っている
+// `<下位コマンド> -root <木>` の形で、木は最後の引数（絶対の path。子は木の直下で起動し、同じ -root を読み直す）。起動する名前は木の直下からの固定の相対の path で、呼び手は先に、走っている
 // binary がその binary そのものであることを確かめる（ownBinary）。標準の入出力は捨てる。
 func spawnBackground(ctx context.Context, args ...string) error {
-	if len(args) < 3 || args[len(args)-2] != "-root" {
+	if len(args) < 3 || args[len(args)-2] != "-root" || !filepath.IsAbs(args[len(args)-1]) {
 		return xerrors.Wrap(errSpawnArgs, strings.Join(args, " "))
 	}
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), "./"+binaryRel, args...) //nolint:gosec // G204: 起動するのは木の直下からの固定の相対の path の binary で、引数は固定の下位コマンドと木の直下
