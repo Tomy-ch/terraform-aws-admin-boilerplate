@@ -1,7 +1,7 @@
 ---
 name: graphify
 description: >-
-  Build and query a Terraform knowledge graph to locate definitions, trace references and module inputs, or map dependencies before a refactor (「構成をグラフにして」「この resource の参照元は？」). Requires the tools container or host uv and Python. Use $repo-truth for general repository facts. Never infer safety or non-use from the graph.
+  Build, or fetch the CI-published graph for the work's base branch, and query a Terraform knowledge graph to locate definitions, trace references and module inputs, or map dependencies before a refactor (「構成をグラフにして」「この resource の参照元は？」). Requires the tools container or host uv and Python. Use $repo-truth for general repository facts. Never infer safety or non-use from the graph.
 ---
 
 # Graphify
@@ -17,14 +17,25 @@ TFLint、Policy Test などの検査が実際に示した範囲で答える。�
 [ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) が禁じており、グラフでは遵守を確認できない。
 リポジトリ全般の事実を問われたら `$repo-truth` を案内する。
 
-## 1. グラフを作る
+## 1. 共有グラフを取得するか、グラフを作る
 
-用意済みの実行環境に合わせて、どちらか一方を使う。
+作業のベース（Pull Request の base）の構造を問うときは、CI が公開ブランチごとに作った共有グラフを
+`make graphify-fetch` で取る。取得元は作業ブランチ、open な PR の base の連鎖、`origin` の追跡先の順に決まり、
+`GRAPHIFY_BRANCH=<公開ブランチ>` で明示できる。
+
+- 出力の「取得元」のブランチが作業のベースと一致するかを確かめ、違えば `GRAPHIFY_BRANCH` で指定し直す。
+- 出力の「生成元の commit」を調べている commit と照らす。それより後の変更と未コミットの変更は入っていない。
+  答えるときは、どの commit のグラフを使ったかを述べる。
+- 判定が止まったとき、共有グラフが無いか失効したとき、`gh` の認証が無いときは、出力を示して止まる。
+  別のブランチを推測して選ばない。
+- 取得先は `tmp/graphify/shared/<artifact の ID>/` で、出力が示す `GRAPH=` を付けて問う。
+
+手元の変更を含めて問うときは、用意済みの実行環境に合わせて、どちらか一方でグラフを作る。
 
 | 実行環境 | コマンド |
 | --- | --- |
-| コンテナ（既定） | `make graphify` は `python_tools` イメージで実行する |
-| ホスト | `make graphify RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
+| コンテナ（既定） | `make ai-graphify` は `python_tools` イメージで実行する |
+| ホスト | `make ai-graphify RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
 
 リポジトリ全体を `--code-only` で抽出する。`.gitignore` が除外する `tmp/` などは読まない。
 `tmp/graphify/graphify-out/` に `graph.json`、解析の補助ファイル、AST のキャッシュができる。
@@ -48,9 +59,10 @@ TFLint、Policy Test などの検査が実際に示した範囲で答える。�
 
 ```sh
 make graphify-query Q='aws_s3_bucket.this を参照しているもの'
+make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'
 ```
 
-- グラフが無ければ、先に `make graphify` を実行するよう求めて失敗する。
+- グラフが無ければ、先に `make graphify` か `make graphify-fetch` を実行するよう求めて失敗する。
 - 名前が曖昧で graphify が終了コード 3 と候補を返したら、`source_file` で対象を見分け、候補を1つ選んで問い直す。
 - 幅優先でたどった結果から、ノードの `source_file` と `source_location`（`L<行>`）を引く。
   **元の `.tf` の該当箇所を開き、定義や参照を確かめて引用する。** グラフだけで断定しない。

@@ -14,6 +14,7 @@
 .PHONY: tag-resume ## 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない)
 .PHONY: tag-line-resume ## 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch|minor|major。タグは打ち直さない)
 
+# host(release): git,github — ホストの認証で tag を push し、gh で release を作る
 RELEASE_TOOL = $(call RUN_SCRIPT_HOST,release,$(1))
 
 # 環境に残った VERSION・NEXT で取り消しの効かないタグを打ったり線を切ったりしないため、コマンドラインの値だけを、make で

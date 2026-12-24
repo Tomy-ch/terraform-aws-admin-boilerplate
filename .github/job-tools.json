@@ -24,6 +24,9 @@
     "false": {
       "from": "runner"
     },
+    "find": {
+      "from": "runner"
+    },
     "gh": {
       "from": "runner"
     },
@@ -72,6 +75,9 @@
     "pnpm": {
       "from": "mise:aqua:pnpm/pnpm"
     },
+    "python": {
+      "from": "mise:python"
+    },
     "provider-schema": {
       "from": "built"
     },
@@ -108,6 +114,9 @@
     "typos": {
       "from": "mise:aqua:crate-ci/typos"
     },
+    "uv": {
+      "from": "mise:aqua:astral-sh/uv"
+    },
     "zizmor": {
       "from": "mise:aqua:zizmorcore/zizmor"
     }
@@ -132,6 +141,16 @@
       "at": "node-tools.execProcess",
       "runs": "npm",
       "reason": "lockfile から入れた node_modules/.bin の npm の道具に process を置き換える。shebang が node を PATH から探す"
+    },
+    {
+      "at": "python-tools.command",
+      "runs": "name:python",
+      "reason": "版を確かめる段で、PATH から引いた python<major.minor>（mise の python が供給する）か venv の python を、パスのまま起動する"
+    },
+    {
+      "at": "python-tools.execProcess",
+      "runs": "name:python",
+      "reason": "lockfile から同期した venv の bin の PyPI の道具に process を置き換える。venv の python は mise の python を指す"
     },
     {
       "at": "promotion-compat.realExec",

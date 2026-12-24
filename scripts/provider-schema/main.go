@@ -38,7 +38,11 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-const outPerm = 0o644
+const (
+	outPerm = 0o644
+	// logPerm は、commit しない init.log の権限です。
+	logPerm = 0o600
+)
 
 // versionPattern は、ディレクトリ名に使ってよい版の形です。パスの区切りや `..` を含む値を通しません。
 var versionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)

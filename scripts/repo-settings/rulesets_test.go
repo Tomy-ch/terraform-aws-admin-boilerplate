@@ -316,19 +316,12 @@ func Test_renderAuthored(t *testing.T) {
 func Test_linesIncludes(t *testing.T) {
 	t.Parallel()
 
-	t.Run("env を持たないデプロイブランチを宣言の順に並べ、各線を続ける", func(t *testing.T) {
+	t.Run("デプロイブランチを含めず、各線だけを役割の順に返す", func(t *testing.T) {
 		t.Parallel()
 		b := lineBranches(
 			branchdecl.DeployBranch{Branch: "admin", Env: "admin"},
-			branchdecl.DeployBranch{Branch: "production"},
-			branchdecl.DeployBranch{Branch: "develop"},
+			branchdecl.DeployBranch{Branch: "production", Env: "prd"},
 		)
-		assert.Equal(t, []string{"refs/heads/production", "refs/heads/develop", "refs/heads/release/**/*", "refs/heads/hotfix/**/*"}, linesIncludes(b))
-	})
-
-	t.Run("env を持たないデプロイブランチが無ければ各線だけ", func(t *testing.T) {
-		t.Parallel()
-		b := lineBranches(branchdecl.DeployBranch{Branch: "admin", Env: "admin"})
 		assert.Equal(t, []string{"refs/heads/release/**/*", "refs/heads/hotfix/**/*"}, linesIncludes(b))
 	})
 }

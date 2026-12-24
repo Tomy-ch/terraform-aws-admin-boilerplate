@@ -17,5 +17,6 @@ $(SEMGREP_RULES_TGZ):
 	@mv "$@.part" "$@"
 
 .PHONY: semgrep ## Terraform の誤設定を Semgrep CE で検査（所見があれば落ちる）
+# host(iac-scan): docker — 上流のイメージを docker で起動する（決定4・7）
 semgrep: $(SEMGREP_RULES_TGZ)
 	@$(call RUN_SCRIPT_HOST,iac-scan,semgrep -base "$(TF_BASE)" -rules $(SEMGREP_RULES_TGZ) -rules-sha256 $(SEMGREP_RULES_SHA256) $(TF_ROOTS))

@@ -142,13 +142,13 @@ README を実態に合わせて書き直す。
 ### 6. Verify with Markdown Lint
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` は `markdownlint-cli2 --fix` をリポジトリ全体へ掛ける。`make md-lint` がその結果を
 `.markdownlint-cli2.yaml` に照らして検査する。残った違反は手で直す（見出しの階層、重複する見出し、
-裸の URL）。**`make md-lint` が綺麗に終わるまで、完了と報告しない。**
+裸の URL）。**`make ai-md-lint` が綺麗に終わるまで、完了と報告しない。**
 
 `make md-fix` はリポジトリ全体に効くので、対象と無関係な Markdown を書き換えることがある。
 完了を報告するとき、そのファイルを列挙する。
@@ -166,7 +166,7 @@ make md-lint
 - [ ] 自分の README を持つ子ディレクトリが、1行の要約 + リンクになっている（展開していない）。
 - [ ] **terraform-docs の生成区間へ触れていない**（`git diff` で確かめた）。
 - [ ] 消したエントリが他所から参照されていないことを確かめた。
-- [ ] `make md-lint` が綺麗に終わった。
+- [ ] `make ai-md-lint` が綺麗に終わった。
 - [ ] 対象の README 以外のファイルを書き換えていない。
 
 ## Notes

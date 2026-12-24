@@ -39,5 +39,8 @@ go-tidy-check:
 ## どの行を落とすかは scripts/go-test-fails が持つ。標準入力を読むので、ホストで起動する（今までのレシピと同じ）。
 LOG ?= /dev/stdin
 
+# host(go-test-fails): terminal — LOG=- で端末の標準入力を読む
 go-test-fails:
 	@$(call RUN_SCRIPT_HOST,go-test-fails,-log "$(LOG)" -strip "$(CURDIR)/")
+
+override AI_QUIET_EXCLUDE += go-test-fails

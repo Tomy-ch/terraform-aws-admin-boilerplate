@@ -8,7 +8,7 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0001](0001-log-archive-placement.md) | 記録の Bucket を log-archive のアカウントに1つ置く | Accepted |
+| [0001](0001-log-archive-placement.md) | 記録の Bucket を log-archive のアカウントに経路ごとに1つずつ置く | Accepted |
 
 ### 01 保管の保護
 
@@ -18,7 +18,7 @@
 | [0102](0102-ledger-bucket-policy.md) | Bucket Policy は、主体の例外を持たない Deny と、env ごとの書き手と読み手への Allow だけを持つ | Accepted |
 | [0103](0103-server-access-logs-to-cloudwatch.md) | 記録の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する | Accepted |
 | [0104](0104-deviations-replication-mfa-delete-notifications.md) | 記録の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない | Accepted |
-| [0105](0105-ledger-config-changed-only-by-ci-apply.md) | 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない | Proposed |
+| [0105](0105-ledger-config-changed-only-by-ci-apply.md) | 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない | Accepted |
 
 ### 02 鍵
 

@@ -8,34 +8,13 @@ name: Semgrep
 
 on:
   push:
-    branches: # branch-set: ruleset
+    branches: # branch-set: deploy
       - 'admin'
       - 'security'
       - 'log-archive'
       - 'production'
       - 'staging'
       - 'develop'
-      - 'release/**'
-      - 'hotfix/**'
-    paths:
-      - '.github/workflows/semgrep.yaml'
-      - '.makefiles/security/semgrep.mk'
-      - '.makefiles/runner.mk'
-      - '.makefiles/terraform/gates.mk'
-      - 'Makefile'
-      - 'docker-compose.yaml'
-      - 'docker/images-pin.toml'
-      - 'scripts/iac-scan/**'
-      - 'scripts/lib/**'
-      - 'scripts/go.mod'
-      - 'scripts/go.sum'
-      - '.github/actions/setup-mise/**'
-      - '.github/actions/go-modules/**'
-      - 'mise.toml'
-      - 'mise.lock'
-      - 'usecases/**'
-      - 'modules/**'
-      - 'env/**'
   workflow_dispatch:
   workflow_call:
 

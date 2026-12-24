@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -30,13 +31,13 @@ func fixture(t *testing.T, files map[string]string) string {
 
 func soundRepo() map[string]string {
 	return map[string]string{
-		makefile:                                 "include .makefiles/lint.mk\n\n.PHONY: help\nhelp:\n\t@echo\n",
+		makefile:                                 "include .makefiles/lint.mk\n\n.PHONY: help\nhelp:\n\t@echo\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\noverride AI_QUIET_EXCLUDE += help\n",
 		".makefiles/lint.mk":                     ".PHONY: md-lint ## Markdown を検査\nmd-lint:\n\t@echo\n",
 		".claude/skills/commit/SKILL.md":         "`make md-lint` と `make help` と `/commit` と `.makefiles/lint.mk`\n",
-		".claude/agents/reviewer.md":             "",
+		".claude/agents/reviewer.md":             "`make md-lint`\n",
 		".codex/skills/commit/SKILL.md":          "---\nname: commit\ndescription: 説明\n---\n`$commit` と `/commit`\n",
 		".codex/skills/commit/" + codexSkillMeta: "interface:\n  display_name: commit\n  short_description: 説明\n",
-		".codex/agents/reviewer.toml":            "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\"\n本文\n\"\"\"\n",
+		".codex/agents/reviewer.toml":            "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\"\n`make ai-md-lint`\n\"\"\"\n",
 	}
 }
 
@@ -51,7 +52,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, soundRepo())}, &out, nil))
 			assert.Contains(t, out.String(), "✅ skill-lint")
-			assert.Contains(t, out.String(), "文書 2 件の参照 6 件")
+			assert.Contains(t, out.String(), "文書 2 件の参照 6 件と、役の本文 2 件の make の参照 2 件")
 			assert.Contains(t, out.String(), "スキル 1 件・エージェント 1 件")
 		})
 
@@ -63,6 +64,18 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, exemptions))
 			assert.Contains(t, out.String(), "スキル 2 件")
+		})
+
+		// #2399 の基準: 素の呼び出しは、対象外でも検査の名前を挙げる文でも通す。寄せるべき行が素のまま残る向きは
+		// 字面では分けられないので、ここで落とさない。
+		t.Run("役の本文の素の呼び出しと接頭辞つきの実在の呼び出しは通し、フェンスの中は照らさない", func(t *testing.T) {
+			t.Parallel()
+			files := soundRepo()
+			files[".claude/agents/reviewer.md"] = "---\nname: reviewer\n---\n`make md-lint` で検査する。`make help` は素で呼ぶ。\n```sh\nmake ai-help\n`make ai-no-such`\n```\n"
+			files[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n`make ai-md-lint` を打つ。\n'''\n"
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
+			assert.Contains(t, out.String(), "役の本文 2 件の make の参照 3 件")
 		})
 
 		t.Run("フェンスの中は検査しない", func(t *testing.T) {
@@ -122,9 +135,51 @@ func Test_run(t *testing.T) {
 			},
 			"developer_instructions を持たない Codex のエージェント": {
 				mutate: func(f map[string]string) {
-					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"solo\"\ndescription = \"説明\"\n"
 				},
 				wantOut: "`developer_instructions` がありません",
+			},
+			"Claude Code の役の本文の綴りを誤った接頭辞つきの make ターゲット": {
+				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "本文\n`make ai-md-lnt` を打つ。\n" },
+				wantOut: "  .claude/agents/reviewer.md\n    :2  存在しない make ターゲットを参照しています: `make ai-md-lnt`",
+			},
+			"Claude Code の役の本文の、対象外への接頭辞": {
+				mutate:  func(f map[string]string) { f[".claude/agents/reviewer.md"] = "`make ai-help`\n" },
+				wantOut: "静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+			"Codex の役の developer_instructions の、対象外への接頭辞": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n本文\n`make ai-help`\n'''\n"
+				},
+				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :2  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+			"Codex の役の developer_instructions の存在しない make ターゲット": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"`make no-such`\"\n"
+				},
+				wantOut: "存在しない make ターゲットを参照しています: `make no-such`",
+			},
+			"空の developer_instructions を持つ Codex のエージェント": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"solo\"\ndescription = \"説明\"\ndeveloper_instructions = \"\"\n"
+				},
+				wantOut: "`developer_instructions` が空でない文字列ではありません",
+			},
+			// 宣言の違反と役の本文の違反を、上書きも取りこぼしもせず1つの報告に集める。
+			"宣言の違反と役の本文の2つの違反": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/reviewer.md"] = "`make ai-help` `make md-lnt`\n"
+					f[".claude/agents/solo.md"] = ""
+					f[".codex/agents/solo.toml"] = "name = \"other\"\ndescription = \"説明\"\ndeveloper_instructions = \"x\"\n"
+				},
+				wantOut: "❌ skill-lint: 3 件の不整合\n\n" +
+					"  .claude/agents/reviewer.md\n" +
+					"    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make md-lnt`\n\n" +
+					"  .codex/agents/solo.toml\n" +
+					"    :0  エージェントの宣言の `name` がファイル名と食い違います: `other`\n",
 			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
@@ -182,6 +237,31 @@ func Test_run(t *testing.T) {
 				},
 				want: errNoAgent,
 			},
+			// 合算で数えると、もう片方の環境の役で緑になる。
+			"Claude Code の側の役が1件も無い": {
+				mutate: func(f map[string]string) { delete(f, ".claude/agents/reviewer.md") },
+				want:   errNoAgentBody,
+			},
+			"Codex の側の役が1件も無い": {
+				mutate: func(f map[string]string) { delete(f, ".codex/agents/reviewer.toml") },
+				want:   errNoAgentBody,
+			},
+			"Codex の側の役から developer_instructions を1件も取り出せない": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+				},
+				want: errNoAgentBody,
+			},
+			"Claude Code の側の役の本文から make の参照を1件も読めない": {
+				mutate: func(f map[string]string) { f[".claude/agents/reviewer.md"] = "make を名指さない本文\n" },
+				want:   errNoReference,
+			},
+			"Codex の側の役の本文から make の参照を1件も読めない": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"本文\"\n"
+				},
+				want: errNoReference,
+			},
 			"Claude Code の文書から参照を1件も読めない": {
 				mutate: func(f map[string]string) {
 					f[".claude/skills/commit/SKILL.md"] = "名指しを1つも持たない散文\n"
@@ -226,6 +306,40 @@ func Test_run(t *testing.T) {
 			})
 		}
 
+		// 番兵の原因になった違反と、もう片方の環境の違反を、番兵で打ち切る前に出す。
+		hidden := map[string]struct {
+			mutate  func(map[string]string)
+			want    error
+			wantOut string
+		}{
+			"唯一の Codex の役が developer_instructions を欠く": {
+				mutate: func(f map[string]string) {
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\n"
+				},
+				want:    errNoAgentBody,
+				wantOut: "  .codex/agents/reviewer.toml\n    :0  エージェントの宣言に `developer_instructions` がありません",
+			},
+			"Claude Code の側の役の本文に make が無く、Codex の側に誤った target が在る": {
+				mutate: func(f map[string]string) {
+					f[".claude/agents/reviewer.md"] = "散文だけ\n"
+					f[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = \"`make ai-help`\"\n"
+				},
+				want:    errNoReference,
+				wantOut: "  .codex/agents/reviewer.toml の developer_instructions\n    :1  静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`",
+			},
+		}
+		for name, tt := range hidden {
+			t.Run(name+"なら、番兵で返す前に違反を出す", func(t *testing.T) {
+				t.Parallel()
+				files := soundRepo()
+				tt.mutate(files)
+				var out bytes.Buffer
+				require.ErrorIs(t, run([]string{"-root", fixture(t, files)}, &out, nil), tt.want)
+				assert.Contains(t, out.String(), "検査はこの後のエラーで打ち切りました")
+				assert.Contains(t, out.String(), tt.wantOut)
+			})
+		}
+
 		t.Run("例外の表の理由が空ならエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			files := soundRepo()
@@ -255,6 +369,31 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.Error(t, run([]string{"-no-such-flag"}, &out, nil))
+		})
+	})
+}
+
+func Test_withFindings(t *testing.T) {
+	t.Parallel()
+
+	stop := xerrors.New("打ち切り")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("違反が在れば並べ替えて出し、err をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := withFindings(&out, []lintreport.Finding{{File: "b", Line: 1, Message: "後"}, {File: "a", Line: 2, Message: "先"}}, stop)
+			require.ErrorIs(t, err, stop)
+			assert.Equal(t, "❌ skill-lint: 2 件の不整合（検査はこの後のエラーで打ち切りました）\n\n  a\n    :2  先\n\n  b\n    :1  後\n", out.String())
+		})
+
+		t.Run("違反が無ければ何も出さず、err をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.ErrorIs(t, withFindings(&out, nil, stop), stop)
+			assert.Empty(t, out.String())
 		})
 	})
 }
@@ -452,7 +591,7 @@ func Test_checkDoc(t *testing.T) {
 		return env{
 			root:     root,
 			roots:    map[string]bool{".makefiles": true, ".claude": true, "docs": true},
-			targets:  targetSet{exact: map[string]bool{"md-lint": true}},
+			targets:  targetSet{exact: map[string]bool{"md-lint": true, "base-branch": true}, quietPrefix: "ai-", quietExclude: []string{"base-branch"}},
 			skills:   map[string]bool{"commit": true, "repo-ops": true},
 			skillRef: claudeTree.skillRef,
 			sections: map[string]map[int]bool{"repo-ops": {0: true, 5: true}},
@@ -469,22 +608,23 @@ func Test_checkDoc(t *testing.T) {
 			body     string
 			wantRefs int
 		}{
-			"実在する参照は違反を生まず件数に入る":      {body: "`make md-lint` `/commit`", wantRefs: 2},
-			"参照が無ければ件数は0":             {body: "ただの散文", wantRefs: 0},
-			"フェンスの中は件数にも入らない":         {body: "```\n`make no-such`\n```", wantRefs: 0},
-			"実在する節の参照は件数に入る":          {body: "（`repo-ops` §5）", wantRefs: 1},
-			"「の」を挟んだ節の参照も読む":          {body: "`repo-ops` の §0", wantRefs: 1},
-			"並べた節の参照はそれぞれ数える":         {body: "`repo-ops` §0・§5", wantRefs: 2},
-			"§ が続かないスキル名は節の参照でない":     {body: "`repo-ops` を読む", wantRefs: 0},
-			"スキルの参照に続く実在する節も確かめる":     {body: "`/repo-ops` §5", wantRefs: 2},
-			"スキルでない名前の § は判定しない":      {body: "`no-such` §9", wantRefs: 0},
-			"本書の見出しの参照は参照元の文書で解決する":   {body: "本書の `## Step 2 —` を読む", wantRefs: 1},
-			"本書のと span の間に空白が無くても読む":  {body: "本書の`## Step 2`", wantRefs: 1},
-			"手前の .md のパスの見出しで解決する":    {body: "`docs/guide.md` → `## Test Strategy`", wantRefs: 2},
-			"いちばん近い .md のパスで解決する":     {body: "`docs/other.md` と `docs/guide.md` の `## Test`", wantRefs: 3},
-			"対になっていない見出しの形は判定しない":     {body: "`## 不具合修正` と `# v6`", wantRefs: 0},
-			"見出しが .md のパスより前なら対でない":   {body: "`## 無い` は `docs/guide.md` に", wantRefs: 1},
-			"一つに定まらない .md のパスでは判定しない": {body: "`docs/*.md` の `## 無い`", wantRefs: 1},
+			"実在する参照は違反を生まず件数に入る":       {body: "`make md-lint` `/commit`", wantRefs: 2},
+			"接頭辞つきの実在する target も件数に入る": {body: "`make ai-md-lint`", wantRefs: 1},
+			"参照が無ければ件数は0":              {body: "ただの散文", wantRefs: 0},
+			"フェンスの中は件数にも入らない":          {body: "```\n`make no-such`\n```", wantRefs: 0},
+			"実在する節の参照は件数に入る":           {body: "（`repo-ops` §5）", wantRefs: 1},
+			"「の」を挟んだ節の参照も読む":           {body: "`repo-ops` の §0", wantRefs: 1},
+			"並べた節の参照はそれぞれ数える":          {body: "`repo-ops` §0・§5", wantRefs: 2},
+			"§ が続かないスキル名は節の参照でない":      {body: "`repo-ops` を読む", wantRefs: 0},
+			"スキルの参照に続く実在する節も確かめる":      {body: "`/repo-ops` §5", wantRefs: 2},
+			"スキルでない名前の § は判定しない":       {body: "`no-such` §9", wantRefs: 0},
+			"本書の見出しの参照は参照元の文書で解決する":    {body: "本書の `## Step 2 —` を読む", wantRefs: 1},
+			"本書のと span の間に空白が無くても読む":   {body: "本書の`## Step 2`", wantRefs: 1},
+			"手前の .md のパスの見出しで解決する":     {body: "`docs/guide.md` → `## Test Strategy`", wantRefs: 2},
+			"いちばん近い .md のパスで解決する":      {body: "`docs/other.md` と `docs/guide.md` の `## Test`", wantRefs: 3},
+			"対になっていない見出しの形は判定しない":      {body: "`## 不具合修正` と `# v6`", wantRefs: 0},
+			"見出しが .md のパスより前なら対でない":    {body: "`## 無い` は `docs/guide.md` に", wantRefs: 1},
+			"一つに定まらない .md のパスでは判定しない":  {body: "`docs/*.md` の `## 無い`", wantRefs: 1},
 		}
 
 		for name, tt := range tests {
@@ -508,6 +648,8 @@ func Test_checkDoc(t *testing.T) {
 			wantRefs    int
 		}{
 			"存在しない make ターゲット":       {body: "一\n`make no-such`", wantLine: 2, wantMessage: "make ターゲット", wantRefs: 1},
+			"接頭辞つきの存在しない target":     {body: "`make ai-no-such`", wantLine: 1, wantMessage: "存在しない make ターゲット", wantRefs: 1},
+			"接頭辞つきの対象外の target":      {body: "`make ai-base-branch`", wantLine: 1, wantMessage: "対象外の target", wantRefs: 1},
 			"存在しないスキル":               {body: "`/no-such`", wantLine: 1, wantMessage: "スキル", wantRefs: 1},
 			"存在しないパス":                {body: "`.makefiles/no-such.mk`", wantLine: 1, wantMessage: "パス", wantRefs: 1},
 			"存在しない節":                 {body: "`repo-ops` §6", wantLine: 1, wantMessage: "`repo-ops` §6", wantRefs: 1},
@@ -702,6 +844,38 @@ func Test_env_headingsOf(t *testing.T) {
 	})
 }
 
+func Test_makeRefProblems(t *testing.T) {
+	t.Parallel()
+
+	targets := targetSet{exact: map[string]bool{"md-lint": true, "help": true}, quietPrefix: "ai-", quietExclude: []string{"help"}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		tests := map[string]struct {
+			span      string
+			wantRefs  int
+			wantProbs []string
+		}{
+			"素の実在の target":        {span: "make md-lint", wantRefs: 1},
+			"接頭辞つきの実在の target":    {span: "make ai-md-lint", wantRefs: 1},
+			"素の対象外":               {span: "make help", wantRefs: 1},
+			"target の無い make":     {span: "make", wantRefs: 0},
+			"綴りの誤り":               {span: "make ai-md-lnt", wantRefs: 1, wantProbs: []string{"存在しない make ターゲットを参照しています: `make ai-md-lnt`"}},
+			"対象外への接頭辞":            {span: "make ai-help", wantRefs: 1, wantProbs: []string{"静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`"}},
+			"複数の target は1つずつ照らす": {span: "make md-lint ai-help no-such", wantRefs: 3, wantProbs: []string{"静かに走らせる入口の対象外の target を接頭辞つきで呼んでいます: `make ai-help`", "存在しない make ターゲットを参照しています: `make no-such`"}},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				refs, problems := makeRefProblems(tt.span, targets)
+				assert.Equal(t, tt.wantRefs, refs)
+				assert.Equal(t, tt.wantProbs, problems)
+			})
+		}
+	})
+}
+
 func Test_makeTargets(t *testing.T) {
 	t.Parallel()
 
@@ -720,6 +894,9 @@ func Test_makeTargets(t *testing.T) {
 			"引数が無ければ空":                {span: "make", want: nil},
 			"プレースホルダもターゲットとして拾う":      {span: "make versions-<verb>", want: []string{"versions-<verb>"}},
 			"RUNNER_MODE のような後置も打ち切る": {span: "make md-lint RUNNER_MODE=host", want: []string{"md-lint"}},
+			"省略の印が出たら打ち切る":            {span: "make ... | tee", want: nil},
+			"省略の印の後ろも読まない":            {span: "make md-lint ... other", want: []string{"md-lint"}},
+			"語の途中の3点は省略の印ではない":        {span: "make ai-he...lp ai-help", want: []string{"ai-he...lp", "ai-help"}},
 		}
 
 		for name, tt := range tests {
@@ -735,8 +912,10 @@ func Test_targetSet_has(t *testing.T) {
 	t.Parallel()
 
 	set := targetSet{
-		exact:    map[string]bool{"md-lint": true, "versions-apply": true},
-		patterns: []*regexp.Regexp{regexp.MustCompile(`^pin-.+$`)},
+		exact:        map[string]bool{"md-lint": true, "versions-apply": true, "base-branch": true},
+		patterns:     []*regexp.Regexp{regexp.MustCompile(`^pin-.+$`)},
+		quietPrefix:  "ai-",
+		quietExclude: []string{"base-branch", "gate-%"},
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -748,9 +927,17 @@ func Test_targetSet_has(t *testing.T) {
 		}{
 			"厳密一致":     {name: "md-lint", want: true},
 			"接尾規則に当たる": {name: "pin-actions", want: true},
-			"プレースホルダは実在のターゲットに当てる":   {name: "versions-<verb>", want: true},
-			"当たるものが無ければ false":       {name: "no-such", want: false},
-			"プレースホルダでも当たらなければ false": {name: "nothing-<verb>", want: false},
+			"プレースホルダは実在のターゲットに当てる":     {name: "versions-<verb>", want: true},
+			"当たるものが無ければ false":         {name: "no-such", want: false},
+			"プレースホルダでも当たらなければ false":   {name: "nothing-<verb>", want: false},
+			"接頭辞を外した残りが実在すれば true":     {name: "ai-md-lint", want: true},
+			"接頭辞を外した残りが接尾規則に当たれば true": {name: "ai-pin-actions", want: true},
+			"接頭辞を外した残りのプレースホルダも当てる":    {name: "ai-<target>", want: true},
+			"接頭辞を外した残りが無ければ false":     {name: "ai-no-such", want: false},
+			"接頭辞だけなら false":            {name: "ai-", want: false},
+			"接頭辞を重ねれば false":           {name: "ai-ai-md-lint", want: false},
+			"対象外の target は false":      {name: "ai-base-branch", want: false},
+			"対象外のパターンに当たれば false":      {name: "ai-gate-x", want: false},
 		}
 
 		for name, tt := range tests {
@@ -777,10 +964,49 @@ func Test_collectMakeTargets(t *testing.T) {
 			assert.True(t, set.exact["md-lint"], "include した断片のターゲットも集める")
 		})
 
+		t.Run("静かに走らせる入口の接頭辞と対象外を、include した断片から読む", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				makefile:          "include .makefiles/q.mk\ninclude .makefiles/b.mk\n",
+				".makefiles/q.mk": "override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\n",
+				".makefiles/b.mk": ".PHONY: b\nb:\noverride AI_QUIET_EXCLUDE += b # 値を読む\n",
+			})
+			set, err := collectMakeTargets(root)
+			require.NoError(t, err)
+			assert.Equal(t, "ai-", set.quietPrefix)
+			assert.Equal(t, []string{"b"}, set.quietExclude)
+			assert.Empty(t, set.patterns, "入口のパターン規則を、何でも当たる形として持たない")
+		})
+
+		t.Run("入口の接頭辞が無いか、対象外が実在の target に当たらなければ errQuietDecl", func(t *testing.T) {
+			t.Parallel()
+			for name, mk := range map[string]string{
+				"接頭辞の代入が無い":    ".PHONY: help\nhelp:\noverride AI_QUIET_EXCLUDE += help\n",
+				"対象外が実在に当たらない": ".PHONY: help\nhelp:\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += removed\n",
+			} {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					_, err := collectMakeTargets(fixture(t, map[string]string{makefile: mk}))
+					require.ErrorIs(t, err, errQuietDecl)
+				})
+			}
+		})
+
+		t.Run("入口の宣言を読めない断片が在れば、ファイルを名指して errQuietDecl", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				makefile:          "include .makefiles/q.mk\n.PHONY: help\nhelp:\n",
+				".makefiles/q.mk": "AI_QUIET_PREFIX := ai-\n",
+			})
+			_, err := collectMakeTargets(root)
+			require.ErrorIs(t, err, errQuietDecl)
+			assert.Contains(t, err.Error(), ".makefiles/q.mk")
+		})
+
 		t.Run("注釈つきの行・複数の名前・入れ子の include を辿る", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
-				makefile:                 "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk ./.makefiles/c.mk\n",
+				makefile:                 "include .makefiles/a.mk # sample:line\ninclude .makefiles/b.mk ./.makefiles/c.mk\noverride AI_QUIET_PREFIX := ai-\noverride AI_QUIET_EXCLUDE += a\n",
 				".makefiles/a.mk":        ".PHONY: a\na:\n",
 				".makefiles/b.mk":        ".PHONY: b\nb:\ninclude .makefiles/sub/d.mk\n",
 				".makefiles/c.mk":        ".PHONY: c\nc:\ninclude .makefiles/sub/d.mk\n",
@@ -795,7 +1021,7 @@ func Test_collectMakeTargets(t *testing.T) {
 
 		t.Run(".makefiles が無ければ突き合わせない", func(t *testing.T) {
 			t.Parallel()
-			root := fixture(t, map[string]string{makefile: ".PHONY: help\nhelp:\n"})
+			root := fixture(t, map[string]string{makefile: ".PHONY: help\nhelp:\noverride AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: .always\noverride AI_QUIET_EXCLUDE += help\n"})
 			set, err := collectMakeTargets(root)
 			require.NoError(t, err)
 			assert.True(t, set.exact["help"])
@@ -1023,10 +1249,12 @@ func Test_exitCode(t *testing.T) {
 			"スキルが0件なら 2":            {err: xerrors.Wrap(errNoSkill, "x"), want: exitNotSeen},
 			"エージェントが0件なら 2":         {err: xerrors.Wrap(errNoAgent, "x"), want: exitNotSeen},
 			"文書が0件なら 2":             {err: xerrors.Wrap(errNoSkillDoc, "x"), want: exitNotSeen},
+			"照らす役の本文が0件なら 2":        {err: xerrors.Wrap(errNoAgentBody, "x"), want: exitNotSeen},
 			"ターゲットが0件なら 2":          {err: errNoMakeTarget, want: exitNotSeen},
 			"参照が0件なら 2":             {err: xerrors.Wrap(errNoReference, "x"), want: exitNotSeen},
 			"span の抽出の食い違いは 2":      {err: xerrors.Wrap(errSpanMismatch, "x"), want: exitNotSeen},
 			"include で辿れない .mk は 2": {err: xerrors.Wrap(errUnreachedMakefile, "x"), want: exitNotSeen},
+			"入口の宣言を読めなければ 2":        {err: xerrors.Wrap(errQuietDecl, "x"), want: exitNotSeen},
 			"読めない include の行は 1":    {err: xerrors.Wrap(errInclude, "x"), want: exitFailure},
 			"TOML として読めないものは 1":     {err: xerrors.Wrap(errInvalidTOML, "x"), want: exitFailure},
 			"例外の表の誤りは 1":            {err: xerrors.Wrap(errEmptyReason, "x"), want: exitFailure},
@@ -1709,4 +1937,149 @@ func Test_headOnlyIn(t *testing.T) {
 			assert.Equal(t, tt.want, headOnlyIn(tt.span, roots, root, dir, home))
 		})
 	}
+}
+
+func Test_targetSet_has_otherPrefix(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{exact: map[string]bool{"md-lint": true}, quietPrefix: "q-", quietExclude: []string{"help"}}
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{name: "宣言した接頭辞を外した残りを照らす", in: "q-md-lint", want: true},
+		{name: "宣言した接頭辞を重ねれば false", in: "q-q-md-lint"},
+		{name: "宣言していない ai- は接頭辞として扱わない", in: "ai-md-lint"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, set.has(tc.in))
+		})
+	}
+}
+
+func Test_targetSet_quietExcluded(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{quietExclude: []string{"help", "gate-%", "%-audit"}}
+	for _, tc := range []struct {
+		name, in string
+		want     bool
+	}{
+		{name: "完全一致", in: "help", want: true},
+		{name: "接頭辞のパターン", in: "gate-go", want: true},
+		{name: "接尾辞のパターン", in: "zizmor-audit", want: true},
+		{name: "make の filter と同じく % は空にも当たる", in: "gate-", want: true},
+		{name: "当たらない名前", in: "help-x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, set.quietExcluded(tc.in))
+		})
+	}
+
+	t.Run("対象外が無ければ何も外さない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, targetSet{}.quietExcluded("help"))
+	})
+}
+
+func Test_targetSet_quietExcludedRef(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{quietPrefix: "ai-", quietExclude: []string{"help"}}
+	for _, tc := range []struct {
+		name string
+		set  targetSet
+		in   string
+		want bool
+	}{
+		{name: "接頭辞つきで対象外を呼ぶ", set: set, in: "ai-help", want: true},
+		{name: "接頭辞の無い呼び方は対象外の誤用ではない", set: set, in: "help"},
+		{name: "接頭辞つきでも対象外でなければ誤用ではない", set: set, in: "ai-md-lint"},
+		{name: "接頭辞を読めていなければ判定しない", set: targetSet{quietExclude: []string{"help"}}, in: "help"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, tc.set.quietExcludedRef(tc.in))
+		})
+	}
+}
+
+func Test_parseQuiet(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override の接頭辞と += の対象外を読み、レシピ行と別の変数と参照は読まない", func(t *testing.T) {
+		t.Parallel()
+		var set targetSet
+		err := parseQuiet("override AI_QUIET_PREFIX := ai-\n$(AI_QUIET_PREFIX)%: x\n\toverride AI_QUIET_EXCLUDE += recipe\noverride AI_QUIET_EXCLUDE += a b # 注釈\noverride AI_QUIET_EXCLUDE += c\nOTHER += d\n", &set)
+		require.NoError(t, err)
+		assert.Equal(t, "ai-", set.quietPrefix)
+		assert.Equal(t, []string{"a", "b", "c"}, set.quietExclude)
+	})
+
+	t.Run("入れ子の define の外側の本文も読まない", func(t *testing.T) {
+		t.Parallel()
+		var set targetSet
+		require.NoError(t, parseQuiet("define OUTER\n  define INNER\n  endef\noverride AI_QUIET_EXCLUDE += help\nendef\noverride AI_QUIET_EXCLUDE += a\n", &set))
+		assert.Equal(t, []string{"a"}, set.quietExclude)
+	})
+
+	t.Run("define の本文の代入は読まない", func(t *testing.T) {
+		t.Parallel()
+		var set targetSet
+		require.NoError(t, parseQuiet("define BODY\noverride AI_QUIET_EXCLUDE += help\nAI_QUIET_PREFIX = x\nendef\noverride AI_QUIET_EXCLUDE += a\n", &set))
+		assert.Equal(t, []string{"a"}, set.quietExclude)
+		assert.Empty(t, set.quietPrefix)
+	})
+
+	for name, content := range map[string]string{
+		"override の無い接頭辞": "AI_QUIET_PREFIX := ai-\n",
+		"?= の接頭辞":         "override AI_QUIET_PREFIX ?= ai-\n",
+		"接頭辞の形でない値":       "override AI_QUIET_PREFIX := ai\n",
+		"接頭辞を2度代入":        "override AI_QUIET_PREFIX := ai-\noverride AI_QUIET_PREFIX := ai-\n",
+		":= の対象外":         "AI_QUIET_EXCLUDE := help\n",
+		"override の無い対象外": "AI_QUIET_EXCLUDE += help\n",
+		"行を継ぐ対象外":         "override AI_QUIET_EXCLUDE += a \\\n  b\n",
+		"define で書いた対象外":  "override define AI_QUIET_EXCLUDE\nhelp\nendef\n",
+		"閉じていない define":   "define BODY\noverride AI_QUIET_EXCLUDE += help\n",
+		"変数の参照を含む対象外":     "override AI_QUIET_EXCLUDE += $(X)\n",
+	} {
+		t.Run(name+"は errQuietDecl", func(t *testing.T) {
+			t.Parallel()
+			var set targetSet
+			require.ErrorIs(t, parseQuiet(content, &set), errQuietDecl)
+		})
+	}
+}
+
+func Test_checkQuiet(t *testing.T) {
+	t.Parallel()
+
+	exact := map[string]bool{"help": true, "gate-go": true}
+	t.Run("接頭辞と対象外がそろい、対象外がどれも実在の target に当たれば通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkQuiet(targetSet{exact: exact, quietPrefix: "ai-", quietExclude: []string{"help", "gate-%"}}))
+	})
+
+	for name, set := range map[string]targetSet{
+		"接頭辞が無い":               {exact: exact, quietExclude: []string{"help"}},
+		"対象外が0件":               {exact: exact, quietPrefix: "ai-"},
+		"どの target にも当たらない対象外": {exact: exact, quietPrefix: "ai-", quietExclude: []string{"help", "removed"}},
+	} {
+		t.Run(name+"なら errQuietDecl", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkQuiet(set), errQuietDecl)
+		})
+	}
+}
+
+func Test_anyMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("どれかが当たれば true、どれも当たらなければ false", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, anyMatch("gate-%", []string{"help", "gate-go"}))
+		assert.False(t, anyMatch("gate-%", []string{"help"}))
+	})
 }

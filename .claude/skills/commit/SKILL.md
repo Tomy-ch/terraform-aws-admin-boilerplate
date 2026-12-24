@@ -3,7 +3,7 @@ name: commit
 description: >-
   Analyze the current working-tree changes (staged + unstaged), group them into appropriately-scoped commits with the project's prefix convention (Feat / Fix / Refactor / Perf / Docs / Test / Build / CI / Chore / Style / Revert), and execute each commit in Japanese after user approval. Use it whenever changes are ready to be committed — 「コミットして」「変更をまとめて」. Respects `CLAUDE.md`'s git rules, and warns when the current branch's PR is already merged so a fresh branch is cut first. Do NOT use it to push or open a PR (`submit-pr`).
 argument-hint: '[--dry-run] [--scope=staged|all]'
-allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git reset:*), Bash(git fetch:*), Bash(git switch:*), Bash(gh pr view:*), Bash(make go-fmt:*), Bash(make go-lint:*), Bash(make go-test:*), Bash(make base-branch:*), Bash(lefthook run:*), Read, AskUserQuestion
+allowed-tools: Bash(git status:*), Bash(git diff:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*), Bash(git branch:*), Bash(git rev-parse:*), Bash(git reset:*), Bash(git fetch:*), Bash(git switch:*), Bash(gh pr view:*), Bash(make ai-go-fmt:*), Bash(make ai-go-lint:*), Bash(make ai-go-test:*), Bash(make base-branch:*), Bash(lefthook run:*), Read, AskUserQuestion
 ---
 
 # Commit
@@ -12,20 +12,20 @@ You have been invoked via `/commit`. Argument string: `$ARGUMENTS`
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `CLAUDE.md`.
 
-This command intentionally bypasses lefthook on every commit (`git commit --no-verify`) so that pre-commit checks (`make actions-lint` / `make md-lint` / `make go-test` ほか) do not fire N times during multi-commit splits. Instead, after all commits succeed, Step 6 runs the whole pre-commit hook once via `lefthook run pre-commit --force` plus `make go-fmt` as a single verification pass. The `--force` flag is what makes this work: after this command stages and commits everything the working tree is clean, so a bare `lefthook run pre-commit` would skip every command ("no matching staged files") — `--force` runs the hook anyway. Driving the real hook keeps the gate in sync with `.lefthook.yaml` and runs the commands in parallel.
+This command intentionally bypasses lefthook on every commit (`git commit --no-verify`) so that pre-commit checks (`make actions-lint` / `make md-lint` / `make go-test` ほか) do not fire N times during multi-commit splits. Instead, after all commits succeed, Step 6 runs the whole pre-commit hook once via `lefthook run pre-commit --force` plus `make ai-go-fmt` as a single verification pass. The `--force` flag is what makes this work: after this command stages and commits everything the working tree is clean, so a bare `lefthook run pre-commit` would skip every command ("no matching staged files") — `--force` runs the hook anyway. Driving the real hook keeps the gate in sync with `.lefthook.yaml` and runs the commands in parallel.
 
 ## Step 0. Auto-format
 
-Run `make go-fmt` once at the very start to absorb formatting fixes. This removes the most common source of noise from the subsequent diff inspection and reduces the chance the Step 6 verification fails on pure formatting.
+Run `make ai-go-fmt` once at the very start to absorb formatting fixes. This removes the most common source of noise from the subsequent diff inspection and reduces the chance the Step 6 verification fails on pure formatting.
 
 ```sh
-make go-fmt
+make ai-go-fmt
 ```
 
 `make go-fmt` は `scripts/` の Go だけを整形する。Markdown の体裁は `make md-fix` が持つが、
 そちらはリポジトリ全体に効くので Step 0 では走らせない —— この変更と無関係なファイルを巻き込む。
 
-If `make go-fmt` fails, abort and report the failure to the user. Do not continue. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2.
+If `make ai-go-fmt` fails, abort and report the failure to the user. Do not continue. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2.
 
 ## Step 1. Pre-flight Checks
 
@@ -92,7 +92,7 @@ Interpret the result:
     - 「このブランチのまま続ける」 — the user accepts committing on the merged branch; continue on the current branch.
 - **`state` is `CLOSED`** (closed without merge) → not blocked, but note it to the user once (the branch's PR was closed) and continue.
 
-Read `.lefthook.yaml` (if present) and extract the list of `pre-commit:` command entries. The list is displayed in Step 4 so the user knows what is being skipped during the split; Step 6 then re-runs the whole hook via `lefthook run pre-commit --force`. If `.lefthook.yaml` is absent, note that and continue (Step 6 will fall back to running only `make go-fmt`).
+Read `.lefthook.yaml` (if present) and extract the list of `pre-commit:` command entries. The list is displayed in Step 4 so the user knows what is being skipped during the split; Step 6 then re-runs the whole hook via `lefthook run pre-commit --force`. If `.lefthook.yaml` is absent, note that and continue (Step 6 will fall back to running only `make ai-go-fmt`).
 
 Parse `$ARGUMENTS`:
 
@@ -255,7 +255,7 @@ If `git add` or `git commit` fails for any group (file-path typo, mid-operation 
 
 ## Step 6. Verification
 
-After all commits succeed, run the full lefthook `pre-commit` hook once with `lefthook run pre-commit --force`, then `make go-fmt` as a final formatting pass. The `--force` flag is essential: the commits were made with `--no-verify` and the working tree is now clean, so a bare `lefthook run pre-commit` skips every command ("no matching staged files"); `--force` runs the whole hook regardless of staging. Driving the real hook (instead of a hand-enumerated command list) keeps this gate in sync with `.lefthook.yaml` — newly added `pre-commit` commands are picked up automatically — and lefthook runs them in parallel (`parallel: true`), which is much faster than a sequential re-run.
+After all commits succeed, run the full lefthook `pre-commit` hook once with `lefthook run pre-commit --force`, then `make ai-go-fmt` as a final formatting pass. The `--force` flag is essential: the commits were made with `--no-verify` and the working tree is now clean, so a bare `lefthook run pre-commit` skips every command ("no matching staged files"); `--force` runs the whole hook regardless of staging. Driving the real hook (instead of a hand-enumerated command list) keeps this gate in sync with `.lefthook.yaml` — newly added `pre-commit` commands are picked up automatically — and lefthook runs them in parallel (`parallel: true`), which is much faster than a sequential re-run.
 
 `lefthook run pre-commit --force` は `.lefthook.yaml` の `pre-commit.commands.*` をそのまま
 並列で実行する。**手で列挙した一覧に置き換えないこと** —— 置き換えると、新しく足された検査が
@@ -266,10 +266,10 @@ After all commits succeed, run the full lefthook `pre-commit` hook once with `le
 
 ### Procedure
 
-1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make go-fmt`) and note it.
+1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make ai-go-fmt`) and note it.
 2. Read lefthook's per-command summary — it lists each command with ✔️ / ❌ and a timing.
-3. Run `make go-fmt`. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
-4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make go-fmt` produced changes. lefthook が落としたコマンドを名指しで報告する —— 「検証が通りました」とだけ書くと、何が通ったのかが消える。
+3. Run `make ai-go-fmt`. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
+4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make ai-go-fmt` produced changes. lefthook が落としたコマンドを名指しで報告する —— 「検証が通りました」とだけ書くと、何が通ったのかが消える。
 5. If `lefthook run pre-commit --force` exits non-zero (any command failed), report the failing command (from lefthook's summary) and stop. Do NOT roll back commits — the failure is informational; the user decides whether to add fix-up commits or amend. Tell the user explicitly:
 
    ```txt
@@ -277,7 +277,7 @@ After all commits succeed, run the full lefthook `pre-commit` hook once with `le
    失敗したコマンド: <lefthook が ❌ を出したコマンド名>
    ```
 
-6. If lefthook passes and `make go-fmt` produced no changes, proceed to Step 7.
+6. If lefthook passes and `make ai-go-fmt` produced no changes, proceed to Step 7.
 
 > The repo's `pre-commit` commands are whole-repo `make` targets, so `--force` (which feeds an empty / `{all_files}` set) runs them correctly. If a future command relies on the `{staged_files}` template, revisit this — `--force` would pass it no files.
 
@@ -327,18 +327,18 @@ If the user passes `--no-verify` to `/commit` itself (a future-compatible flag),
 - ✅ `Co-Authored-By` footer
 - ✅ `--no-verify` on every commit produced by this command
 - ✅ Stage only the files in the current group
-- ✅ `make go-fmt` once at Step 0 before inspection
+- ✅ `make ai-go-fmt` once at Step 0 before inspection
 - ✅ Capture `ORIGINAL_HEAD` at Step 1 for safe rollback
 - ✅ At Step 1, detect a current branch whose PR is already merged (`gh pr view`) and recommend cutting a fresh branch from the base before committing (degrade gracefully when `gh` is unavailable)
 - ✅ On failure, propose `git reset --mixed <ORIGINAL_HEAD>` via `AskUserQuestion`
-- ✅ Step 6 runs the whole pre-commit hook via `lefthook run pre-commit --force` + `make go-fmt`
+- ✅ Step 6 runs the whole pre-commit hook via `lefthook run pre-commit --force` + `make ai-go-fmt`
 - ✅ Always pass `--force` to `lefthook run pre-commit` in Step 6 — without it, lefthook skips every command against the now-clean post-commit tree
 
 ## Checklist
 
 Before reporting completion, confirm:
 
-- [ ] `make go-fmt` ran successfully at Step 0
+- [ ] `make ai-go-fmt` ran successfully at Step 0
 - [ ] `ORIGINAL_HEAD` captured before any commit
 - [ ] Commits were made on a non-protected branch
 - [ ] Checked whether the current branch's PR is already merged; if so, recommended cutting a fresh branch (and acted on the user's choice)
@@ -350,6 +350,6 @@ Before reporting completion, confirm:
 - [ ] Each commit used `--no-verify` and was passed via HEREDOC
 - [ ] `git add` named files explicitly (no `-A` / `.`)
 - [ ] Generated artifacts co-located with their source change
-- [ ] Step 6 verification ran `lefthook run pre-commit --force` plus `make go-fmt` (or fell back to `make go-fmt` when lefthook / `.lefthook.yaml` was unavailable)
+- [ ] Step 6 verification ran `lefthook run pre-commit --force` plus `make ai-go-fmt` (or fell back to `make ai-go-fmt` when lefthook / `.lefthook.yaml` was unavailable)
 - [ ] Verification results (OK / FAIL / no changes) were surfaced to the user
 - [ ] No automatic push was performed

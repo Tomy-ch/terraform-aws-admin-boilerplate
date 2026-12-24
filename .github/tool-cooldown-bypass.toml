@@ -10,3 +10,10 @@
 # expires は必ず置く。期限切れ・上限（今日から 3 ヶ月）超過・どの宣言にも無いエントリは、
 # audit で失敗する。gate は、変更が触れた宣言に掛かるエントリと、変更が足すか書き換えた
 # エントリのときだけ失敗する（理由: ADR-0702 決定18、ADR-0603 決定11）。解決したらエントリを消す。
+"npm:markdownlint-cli2@0.25.0" = { expires = 2026-12-25, issue = 236, reason = "supply-chain-triage LOW 1/12: 発行者 davidanson の単独継続、gitHead=tag v0.25.0=main で tarball 全34ファイルがソースと byte 一致、差分は CHANGELOG どおりで署名なし、依存変化は js-yaml 5.5.1（17日経過・同一発行者）のみ" }
+"pypi:graphifyy@0.9.132" = { expires = 2026-12-27, issue = 236, reason = "supply-chain-triage LOW 1/12: Trusted Publisher（Graphify-Labs/graphify publish.yml）が基準と同一、provenance の commit 2229fd5=tag v0.9.132=既定ブランチ v8 で wheel 249ファイルがソースと byte 一致、Requires-Dist・entry_points 不変、差分に署名なし（全文は未読で D=1）" }
+"aqua:editorconfig-checker/editorconfig-checker@4.1.0" = { expires = 2027-01-01, issue = 236, reason = "supply-chain-triage LOW 1/12: bot 発行継続、tag 1cfc846 は main 上で goreleaser run の log と配布物時刻が一致、Go diff 全読で署名なし、新規依存なし（attestation は両版とも無し）" }
+"aqua:astral-sh/uv@0.14.0" = { expires = 2026-12-31, issue = 236, reason = "supply-chain-triage LOW 2/12: astral-releases-bot 継続、GitHub attestation が main の 5fa93ac の release.yml に結ぶ、checksum 一致、新規 crate は serde_ignored のみ" }
+"lefthook@2.3.3" = { expires = 2026-12-28, issue = 236, reason = "supply-chain-triage LOW 2/12: 発行者(mrexox・署名tag)と release.yml の provenance が連続し、checksums も一致。新しいのは opt-in の OTLP の送信(#1688、既定は無効で送り先の既定は localhost:4318)だけで、release notes に記載があり、新しい依存は無い" }
+"aqua:pnpm/pnpm@12.30.1" = { expires = 2026-12-31, issue = 236, reason = "supply-chain-triage LOW 2/12: 発行者(zkochan・署名tag)と release.yml の provenance が連続(commit 10cf4b1 は main 上)。配布物の dist/ の差分は通読して署名なし、Rust の差分(+108k行)は署名の走査のみで、新しい取得先(static.rust-lang.org・GitHub API)は release notes に記載あり" }
+"hadolint@2.17.0" = { expires = 2027-01-01, issue = 236, reason = "supply-chain-triage LOW 2/12: bot 発行継続、GitHub attestation が master の 705243a の release.yml に結ぶ、diff 23 ファイル全読で署名なし、新規依存 fast-xml は同 maintainer 作だが 12-14 作成と若い" }
