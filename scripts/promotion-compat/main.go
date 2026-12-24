@@ -11,6 +11,8 @@
 //
 //   - promotion-egress read: その先頭の木を基準の木、MERGE_SHA の木を候補の木として、受付と同じ取り出しと読み取りで読む
 //   - promotion-order contract と promotion-lock contract: 受付が GitHub で探す名前と出力の鍵が、MERGE_SHA の木の workflow に在る
+//   - repo-settings contract: 出所の検査（決定31）が探す線の検証の job が MERGE_SHA の木の workflow に在り、その workflow が
+//     探す起動のイベントで起動する
 //   - その env の deploy-gate の workflow で、base の commit を checkout する job の後の step が呼ぶ make の入口が、その先頭の
 //     Makefile に宣言されている
 //

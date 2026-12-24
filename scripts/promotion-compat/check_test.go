@@ -202,11 +202,11 @@ func Test_check(t *testing.T) {
 		}
 		assert.Equal(t, []string{
 			"promotion-egress read --env admin --base-sha " + base + " --head-sha " + merge,
-			"promotion-order contract", "promotion-lock contract",
+			"promotion-order contract", "promotion-lock contract", "repo-settings contract",
 			"promotion-egress read --env prd --base-sha " + other + " --head-sha " + merge,
-			"promotion-order contract", "promotion-lock contract",
+			"promotion-order contract", "promotion-lock contract", "repo-settings contract",
 			"promotion-egress read --env dev --base-sha " + base + " --head-sha " + merge,
-			"promotion-order contract", "promotion-lock contract",
+			"promotion-order contract", "promotion-lock contract", "repo-settings contract",
 		}, got)
 	})
 
@@ -411,7 +411,7 @@ func Test_judge(t *testing.T) {
 		tip := gitT(t, r.dir, "rev-parse", "refs/remotes/origin/develop")
 		f := okTools()
 		f.outputs["promotion-egress read"] = result{out: "x\n", code: 2}
-		v := judge(f.deps(), r.dir, t.TempDir(), merge, target{branch: "develop", env: "dev", tip: tip}, builtTools{bins: map[string]string{"promotion-egress": "promotion-egress", "promotion-order": "promotion-order", "promotion-lock": "promotion-lock"}})
+		v := judge(f.deps(), r.dir, t.TempDir(), merge, target{branch: "develop", env: "dev", tip: tip}, builtTools{bins: map[string]string{"promotion-egress": "promotion-egress", "promotion-order": "promotion-order", "promotion-lock": "promotion-lock", "repo-settings": "repo-settings"}})
 		require.Len(t, v.reasons, 3, v.reasons)
 		assert.Contains(t, v.reasons[0], "read が merge の木を読めません")
 		assert.Contains(t, v.reasons[1], "terraform-apply-dev.yaml")
