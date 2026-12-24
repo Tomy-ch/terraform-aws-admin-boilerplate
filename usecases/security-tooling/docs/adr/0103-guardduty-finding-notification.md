@@ -107,7 +107,7 @@ The form that uses the SQS managed key needs no key resource, and a human needs 
   - That the SCP denies requests to the dead-letter queue, key and alias in the real environment ("Not guaranteed" of security-tooling/ADR-0201 (detection-stop-denied-by-scp)). That the queue cannot be written by a path other than the queue policy's Allow (an IAM Allow in the same account)
   - That notifications from the period when the path was broken are re-sent after it is fixed
   - That the dead-letter queue's messages remain until the retention period expires (the CI apply role can delete the queue. The root session of `sts:AssumeRoot` is an SCP exception). That a human reads them within the retention period
-  - That the role of the reader's permission set can read messages in the real environment (only the human confirmation checks this). The reader's pattern also matches the role of another permission set whose name starts with `<名前>_` (the README of `modules/kms`)
+  - That the role of the reader's permission set can read messages in the real environment (only the human confirmation checks this). The reader's pattern also matches the role of another permission set whose name starts with `<name>_` (the README of `modules/kms`)
   - That a notification arrives exactly once. The speed of notification of subsequent occurrences. Findings auto-archived by suppression rules (which do not appear in EventBridge). That findings of member accounts are notified (the human confirmation uses security's own sample finding)
   - That `-success-rate` always fires in a period that had a failure, and does not fire in a period with no findings
   - That, in a new environment, notification is placed before detection is enabled
