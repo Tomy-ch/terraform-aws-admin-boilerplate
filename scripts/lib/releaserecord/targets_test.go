@@ -256,3 +256,189 @@ func Test_jobNames(t *testing.T) {
 		require.ErrorIs(t, err, ErrTargets)
 	})
 }
+
+// matrixNode は、src の YAML の最上位の node を返す。
+func matrixNode(t *testing.T, src string) *yaml.Node {
+	t.Helper()
+	var doc yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+	return doc.Content[0]
+}
+
+func Test_plainJobName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前が無ければ id を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := plainJobName("w", "j", "")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"j"}, got)
+	})
+
+	t.Run("名前が在れば名前を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := plainJobName("w", "j", "named")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"named"}, got)
+	})
+
+	t.Run("式を持つ名前は ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := plainJobName("w", "j", "x ${{ github.ref }}")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+}
+
+func Test_matrixValues(t *testing.T) {
+	t.Parallel()
+
+	t.Run("キーを書かれた順に、値の字面の列とともに返す", func(t *testing.T) {
+		t.Parallel()
+		keys, values, err := matrixValues("w", "j", matrixNode(t, "os: [linux, mac]\nshard: [1, 2]\n"))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"os", "shard"}, keys)
+		assert.Equal(t, map[string][]string{"os": {"linux", "mac"}, "shard": {"1", "2"}}, values)
+	})
+
+	for name, src := range map[string]string{
+		"include":    "include: [{a: 1}]\n",
+		"exclude":    "a: [1]\nexclude: [{a: 1}]\n",
+		"空の列":        "a: []\n",
+		"列でない値":      "a: 1\n",
+		"小数":         "a: [1.5]\n",
+		"真偽値":        "a: [true]\n",
+		"式の値":        "a: ['${{ x }}']\n",
+		"mapping の値": "a: [{b: 1}]\n",
+	} {
+		t.Run(name+"は ErrTargets", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := matrixValues("w", "j", matrixNode(t, src))
+			require.ErrorIs(t, err, ErrTargets)
+		})
+	}
+}
+
+func Test_matrixCombos(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前のキーほど外側に回して組み合わせる", func(t *testing.T) {
+		t.Parallel()
+		got := matrixCombos([]string{"a", "b"}, map[string][]string{"a": {"1", "2"}, "b": {"x", "y"}})
+		assert.Equal(t, [][]string{{"1", "x"}, {"1", "y"}, {"2", "x"}, {"2", "y"}}, got)
+	})
+
+	t.Run("キーが無ければ空の展開を1つ返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, [][]string{{}}, matrixCombos(nil, nil))
+	})
+}
+
+func Test_expandJobName(t *testing.T) {
+	t.Parallel()
+
+	keys := []string{"os", "shard"}
+	combo := []string{"linux", "2"}
+
+	t.Run("名前が無ければ id と値を並べる", func(t *testing.T) {
+		t.Parallel()
+		got, err := expandJobName("w", "j", "", keys, combo, "4")
+		require.NoError(t, err)
+		assert.Equal(t, "j (linux, 2)", got)
+	})
+
+	t.Run("matrix の値と job の数を置き換える", func(t *testing.T) {
+		t.Parallel()
+		got, err := expandJobName("w", "j", "r ${{ matrix.os }} ${{matrix.shard}}/${{ strategy.job-total }}", keys, combo, "4")
+		require.NoError(t, err)
+		assert.Equal(t, "r linux 2/4", got)
+	})
+
+	t.Run("matrix に無いキーは ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := expandJobName("w", "j", "r ${{ matrix.arch }}", keys, combo, "4")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	t.Run("置き換えられない式は ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := expandJobName("w", "j", "r ${{ github.ref }}", keys, combo, "4")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+}
+
+func Test_calledWorkflow(t *testing.T) {
+	t.Parallel()
+
+	verify := func(t *testing.T, src string) workflowJobs {
+		t.Helper()
+		var w workflowJobs
+		require.NoError(t, yaml.Unmarshal([]byte(src), &w))
+		return w
+	}
+
+	t.Run("call-<検査> が呼ぶリポジトリの中の workflow の位置を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := calledWorkflow(verify(t, "jobs:\n  call-checkov:\n    uses: ./.github/workflows/checkov.yaml\n"), "checkov")
+		require.NoError(t, err)
+		assert.Equal(t, ".github/workflows/checkov.yaml", got)
+	})
+
+	t.Run("呼び出しの job が無ければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := calledWorkflow(verify(t, "jobs:\n  call-checkov:\n    uses: ./.github/workflows/checkov.yaml\n"), "kics")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	for name, uses := range map[string]string{
+		"リポジトリの外の workflow": "o/r/.github/workflows/checkov.yaml@main",
+		"workflows の外のファイル": "./scripts/checkov.yaml",
+	} {
+		t.Run(name+"は ErrTargets", func(t *testing.T) {
+			t.Parallel()
+			_, err := calledWorkflow(verify(t, "jobs:\n  call-checkov:\n    uses: "+uses+"\n"), "checkov")
+			require.ErrorIs(t, err, ErrTargets)
+		})
+	}
+}
+
+func Test_workflowJobNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("job の名前を辞書順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := workflowJobNames(treeFS(), ".github/workflows/checkov.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"checkov", "named"}, got)
+	})
+
+	t.Run("matrix の job を展開する", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  r:\n    strategy:\n      matrix:\n        shard: [2, 1]\n")
+		got, err := workflowJobNames(fsys, ".github/workflows/checkov.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"r (1)", "r (2)"}, got)
+	})
+
+	t.Run("2つの job が同じ名前になれば ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  a:\n    name: x\n  b:\n    name: x\n")
+		_, err := workflowJobNames(fsys, ".github/workflows/checkov.yaml")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	t.Run("名前を決められなければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		fsys := treeFS()
+		fsys[".github/workflows/checkov.yaml"] = file("jobs:\n  a:\n    name: ${{ github.ref }}\n")
+		_, err := workflowJobNames(fsys, ".github/workflows/checkov.yaml")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+
+	t.Run("workflow が無ければ ErrTargets", func(t *testing.T) {
+		t.Parallel()
+		_, err := workflowJobNames(treeFS(), ".github/workflows/absent.yaml")
+		require.ErrorIs(t, err, ErrTargets)
+	})
+}
