@@ -43,7 +43,7 @@ The decision to "skip typing" is cheap at implementation time, but disables ever
 
    These also fall under ADR-0204 (the prohibition of Generic Escape Hatches).
 
-4. Do not provide an interface that has the user write arbitrary JSON. IAM policies, resource policies, bucket policies and the like are generated inside the boilerplate (ADR-0301).
+4. Do not provide an interface that accepts arbitrary JSON written by the user. IAM policies, resource policies, bucket policies and the like are generated inside the boilerplate (ADR-0301).
 
 ### Order of type choice
 
@@ -69,7 +69,7 @@ The decision to "skip typing" is cheap at implementation time, but disables ever
 
 ### Exceptions
 
-12. An exception is considered only when an external API has JSON as its first-class interface and converting it into a meaningful type on the boilerplate side is extremely difficult.
+12. An exception is considered only when an external API has JSON as a first-class interface and converting it into a meaningful type on the boilerplate side is extremely difficult.
 13. When an exception is adopted, the following are recorded in an ADR (as a rule, a use-case ADR).
 
     - The input concerned, and the concrete reason typing it is difficult

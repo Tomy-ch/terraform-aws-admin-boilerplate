@@ -83,7 +83,7 @@ On the other hand, copying an official module as it is lets the generality that 
    - The settings not adopted, and their reasons
    - Among the Security Hub controls checked against, those not followed, and their reasons (not following is recorded as a deviation under ADR-0207 decision 11)
 
-9. As a rule, do not leave the reference source as a code comment. Code comments are written only to explain why a value is non-obvious. The list of reference sources is separated from the code, which localizes staleness.
+9. Leaving the reference source as a code comment is not the rule. Code comments are written only to explain why a value is non-obvious. The list of reference sources is separated from the code, which localizes staleness.
 10. Do not expose the version of the official implementation consulted as a public contract to users (as with ADR-0207 decision 7). It is treated as the grounds for an implementation decision inside the boilerplate.
 
 ### Following upstream

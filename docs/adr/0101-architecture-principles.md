@@ -7,7 +7,7 @@
 
 ## Context
 
-Reusable Terraform assets follow one of two broad design directions.
+There are two broad design directions for reusable Terraform assets.
 
 1. A general-purpose module collection that thinly wraps each AWS Provider resource, so that users get the same freedom as with the resource
 2. A reference implementation that encodes a limited set of architectures in a safe and reproducible form

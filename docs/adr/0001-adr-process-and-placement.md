@@ -16,7 +16,7 @@ The preceding ADR set two rules about numbers.
 
 Together, these meant that **an ADR could not be deleted**. Deleting one left a gap, and because the number was the identity, the gap could never be filled. As a result, the ADR list became a sequence of "decisions written so far", not "decisions in force now".
 
-A real problem arose. When we decided to **drop decisions that had been over-written**, we faced two choices: close up the numbers or leave a gap. Leaving a gap hands readers a blank that says "something was here, but you cannot tell what". Closing up changes the meaning of number references already left in the git history (commit messages, Pull Request bodies).
+A real problem arose. When we decided to **drop decisions written beyond what was needed**, we faced two choices: close up the numbers or leave a gap. Leaving a gap hands readers a blank that says "something was here, but you cannot tell what". Closing up changes the meaning of number references already left in the git history (commit messages, Pull Request bodies).
 
 Which cost is heavier depends on what a number is.
 
@@ -34,7 +34,7 @@ Therefore, moving identity to the title in the file name and treating the number
 1. Design decisions are recorded as ADRs. Design decisions are not conveyed only through code, code comments, or Pull Request descriptions.
 2. ADRs are treated as immutable. A change to the content is made by superseding with a new ADR, not by rewriting the existing ADR. Fixing typos and fixing reference links are exempt from this.
    <!-- sample:begin -->
-   **While this repository is distributed as a template, immutability does not apply.** A change to the content of an Accepted ADR is made by rewriting its body, keeping it in a form that states only the decisions in force now. git holds the old body. This is because what downstream receives is the decisions at that point, not a chain of reversals. A rewrite may be applied to any Accepted ADR (including 0101, which holds the principles). If, after a rewrite, one ADR holds several decisions that should be read independently, it may be split. As an exception to "the next slot in that group" of decision 10, the split-off ADR is placed right after the original number, and the later numbers in that group shift back. When shifting, the updates decision 7 lists are made in the same change. A rewrite is also a change of decisions and still requires human approval (the *Stop points* and *Protected documents* of AGENTS.md). This override does not pass to derived repositories. Removing the sample removes this region, and only the general form above remains.
+   **While this repository is distributed as a template, immutability does not apply.** A change to the content of an Accepted ADR is made by rewriting its body, keeping it in a form that states only the decisions in force now. git holds the old body. This is because what downstream receives is the decisions at that point, not a chain of reversals. A rewrite may be applied to any Accepted ADR (including 0101, which holds the principles). If, after a rewrite, one ADR holds several decisions that should be read independently, it may be split. As an exception to "the next slot in that group" of decision 10, the split-off ADR is placed right after the original number, and the later numbers in that group are each incremented by one. When shifting, the updates decision 7 lists are made in the same change. A rewrite is also a change of decisions and still requires human approval (the *Stop points* and *Protected documents* of AGENTS.md). This override does not pass to derived repositories. Removing the sample removes this region, and only the general form above remains.
    <!-- sample:end -->
 3. Status is one of `Proposed` / `Accepted` / `Superseded by <scope>/<slug>` / `Deprecated`.
 
@@ -113,7 +113,7 @@ Therefore, moving identity to the title in the file name and treating the number
 ### What not to make an ADR
 
 24. **A rule whose violation breaks nothing is not placed in an ADR.** Visual uniformity, variation in notation, and preferences about the order of work are not decisions.
-25. Decision 24 is judged by whether one can state "what breaks when that rule is violated". What cannot be stated goes into working conventions or comments in configuration files, not into an ADR.
+25. Decision 24 is judged by whether one can state "what breaks when that rule is violated". A rule for which this cannot be stated goes into working conventions or comments in configuration files, not into an ADR.
 
 ### Review
 
@@ -133,7 +133,7 @@ Therefore, moving identity to the title in the file name and treating the number
 
 ### Option A: Keep numbers as identifiers and allow gaps (the form of the preceding ADR)
 
-The target a reference resolves to never changes. Number references in the git history are safe too. But ADRs cannot be deleted, and the list becomes a sequence of "decisions written so far", not "decisions in force now". **A decision to drop over-written decisions cannot be carried out without sacrificing the readability of the list.**
+The target a reference resolves to never changes. Number references in the git history are safe too. But ADRs cannot be deleted, and the list becomes a sequence of "decisions written so far", not "decisions in force now". **A decision to drop decisions written beyond what was needed cannot be carried out without sacrificing the readability of the list.**
 
 ### Option B: Have no numbers and manage by slug only
 
@@ -149,7 +149,7 @@ Number references in the history can be resolved. But the mapping table grows wi
 | --- | --- | --- | --- | --- |
 | Contract Clarity | Medium (the list becomes a history) | Medium (order cannot be read) | Low (the index has two purposes) | High |
 | Maintainability | Low (cannot delete) | High | Low (the mapping table grows) | High |
-| Scope Control | Low (over-writing cannot be dropped) | High | Medium | High |
+| Scope Control | Low (excess decisions cannot be dropped) | High | Medium | High |
 | Testability | High | High | Medium | High (the existence of cross-references is checked) |
 | Stability of external references | High | High | Medium | **Low (deliberately given up)** |
 

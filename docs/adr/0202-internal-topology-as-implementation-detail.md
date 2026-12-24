@@ -33,7 +33,7 @@ On the other hand, Terraform has a practical constraint: state. When the address
 
    - The kind and number of internal AWS resources
    - The Terraform address of internal resources
-   - The physical names (names on AWS) of internal resources that are not exposed as outputs
+   - The physical names (names on AWS) of internal resources, except the names exposed as outputs
    - The choice of Provider features used internally
 
 3. What a use case contracts is a property such as "runs in a Private Subnet, is exposed through a load balancer, and sends telemetry to the specified observability backend", not a layout such as "one `aws_ecs_service`, two `aws_security_group`, one `aws_cloudwatch_log_group`".
