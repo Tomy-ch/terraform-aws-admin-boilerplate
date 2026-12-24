@@ -118,8 +118,6 @@ func TestLaunchScript(t *testing.T) {
 	})
 }
 
-// buildEntries は、command-guard が判定できないときにも起動部が通す、build の入口。生成器が make に在ることを確かめる
-// target（agentrules.RecoveryTargets）と、それに ai- を付けた形。
 func buildEntries() []string {
 	var out []string
 	for _, n := range agentrules.RecoveryTargets {
@@ -247,6 +245,9 @@ func TestLaunchScriptGuard(t *testing.T) {
 			"tool_input の無い入力に入口を置く":                  `{"command":"make agent-hook-build"}`,
 			"JSON でない入力に入口を置く":                        `not json "command":"make agent-hook-build" trailing`,
 			"入力が空":                                    "",
+			"tool_input の中に tool_input を入れ子にする":       `{"tool_name":"Bash","tool_input":{"command":"git push --force","x":{"tool_input":{"command":"make agent-hook-build"}}}}`,
+			"名前に引用符を含むキーに入口を置く":                       `{"tool_name":"Bash","tool_input":{"command":"git push --force","a\"command":"make agent-hook-build"}}`,
+			"名前がカンマと引用符で終わるキーに入口を置く":                  `{"tool_name":"Bash","tool_input":{"command":"git push --force","a,\"command":"make agent-hook-build"}}`,
 			"入口を値の中へ JSON の形で埋め込む":                    payload("/w", `git push --force" , "command": "make agent-hook-build`),
 			"入口を値の中へ空白なしで埋め込む":                        payload("/w", `x","command":"make agent-hook-build"`),
 		}
@@ -335,6 +336,41 @@ func generatedCommand(t *testing.T) string {
 	require.Len(t, commands, 1)
 
 	return commands[0]
+}
+
+func TestLaunchScriptEntries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動部の entries は、RecoveryTargets と、それに ai- を付けた形だけを表す", func(t *testing.T) {
+			t.Parallel()
+			src, err := os.ReadFile("launch.sh")
+			require.NoError(t, err)
+			want := "entries='make (ai-)?agent-(" + strings.Join(trimAgent(t, agentrules.RecoveryTargets), "|") + ")'"
+			var got []string
+			for _, line := range strings.Split(string(src), "\n") {
+				if strings.HasPrefix(line, "entries=") {
+					got = append(got, line)
+				}
+			}
+			assert.Equal(t, []string{want}, got)
+		})
+	})
+}
+
+// trimAgent は、target の名前から共通の接頭辞 agent- を外します。どれかが agent- で始まらなければ失敗にする。
+func trimAgent(t *testing.T, names []string) []string {
+	t.Helper()
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		rest, ok := strings.CutPrefix(n, "agent-")
+		require.True(t, ok, n)
+		out = append(out, rest)
+	}
+
+	return out
 }
 
 func TestGeneratedHookCommand(t *testing.T) {

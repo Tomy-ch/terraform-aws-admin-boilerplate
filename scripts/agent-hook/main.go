@@ -10,7 +10,7 @@
 // command-guard は、deny なら stderr に1行を出して exit 2、ask なら確認を求める JSON を stdout に出して exit 0、当たら
 // なければ何も出さずに exit 0 で終わる。binary が source と合わないか、設定の契約の版が違うときも、binary の表で判定し、
 // 古いことを知らせる1行を添える（deny は stderr、ask と当たらないときは JSON の additionalContext）。入力の異常・使い方の
-// 誤り・期限切れ・panic は、種類だけの固定の1行を stderr に出して exit 1 で終わる（起動部がそれを exit 2 に変えて、
+// 誤り・binary の入力の source を読めない・期限切れ・panic は、種類だけの固定の1行を stderr に出して exit 1 で終わる（起動部がそれを exit 2 に変えて、
 // その呼び出しを止める。scripts/agent-hook/launch.sh）。誤りの文に入力の断片と path は出さない。
 //
 // session-start と doc-router は、どの誤りでも exit 0 で、種類だけの固定の1行を文脈に渡す（知らせの hook が落ちても作業を

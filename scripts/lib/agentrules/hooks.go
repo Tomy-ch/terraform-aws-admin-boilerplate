@@ -58,8 +58,7 @@ type HookRow struct {
 	// Timeout は秒。
 	Timeout int
 	// OnFailure は、hook が起動できないか、期限を過ぎたか、0・2 のほかで終わったときに、Claude Code が元の操作を止めるか
-	// （OnFailureBlock）。空なら止めない。Claude の command-guard の行にだけ置ける（起動部の失敗を exit 2 にするのも
-	// command-guard だけである。hookCommand）。
+	// （OnFailureBlock）。空なら止めない。Claude の command-guard の行にだけ置ける。
 	OnFailure string
 }
 
@@ -67,8 +66,8 @@ type HookRow struct {
 const OnFailureBlock = "block"
 
 // RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent-hook/launch.sh の entries）が通す、build
-// の入口の make target。起動部は、これらと、それに ai- を付けた形を字面で持つ。生成器は、これらが make に在ることを確かめる
-// —— 改名で、止まった窓から戻る経路が黙って消えないため。
+// の入口の make target。起動部は、これらと、それに ai- を付けた形を字面で持つ。生成器は、ai- を付けない形の target が make
+// に在ることを確かめる —— 改名で、止まった窓から戻る経路が黙って消えないため（ai- の形は接頭辞の宣言に従い、確かめない）。
 var RecoveryTargets = []string{"agent-hook-build", "agent-rules-apply"}
 
 // ErrRecovery は、起動部が通す build の入口が、make の宣言と合わないこと。
