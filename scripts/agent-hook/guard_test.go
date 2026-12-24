@@ -130,7 +130,7 @@ func Test_guard_decide(t *testing.T) {
 
 					continue
 				}
-				// 件が挙げた木（と cwd の S）だけを建てる。trees の漏れは、その木の宣言を読めない判定として表に出る。
+				// 件が挙げた木（と cwd の S）だけを建てる。trees の漏れは lib/agentrules の checkFixture が捕まえる（../X を含むコマンドは X を trees に持つ）。
 				only := map[string]bool{"S": true}
 				for _, tr := range fx.Trees {
 					only[tr] = true
@@ -147,13 +147,13 @@ func Test_guard_decide(t *testing.T) {
 			}
 		})
 
-		t.Run("起動の判定が panic すれば、その起動だけを guard.internal にし、ほかの起動の deny と ID を保つ", func(t *testing.T) {
+		t.Run("起動の判定が panic すれば、その起動だけを判定せず、ほかの起動の deny と ID を保つ", func(t *testing.T) {
 			t.Parallel()
 			root := buildTrees(t)
 			cwd := filepath.Join(root, "S")
 			g := treeGuard(root, cwd)
 			g.toplevel = func(string) (string, error) { panic("木の問い合わせ") }
-			assert.Equal(t, "guard.internal", g.decide("git -C ../T push origin x", cwd).ID)
+			assert.Equal(t, agentrules.None, g.decide("git -C ../T push origin x", cwd).Verdict)
 			for _, cmd := range []string{"git -C ../T push origin x; git rebase main", "git rebase main; git -C ../T push origin x"} {
 				got := g.decide(cmd, cwd)
 				assert.Equal(t, agentrules.Deny, got.Verdict, cmd)
@@ -165,8 +165,8 @@ func Test_guard_decide(t *testing.T) {
 			t.Parallel()
 			root := buildTrees(t)
 			cwd := filepath.Join(root, "S")
-			got := treeGuard(root, cwd).decide("git commit -m x --amend", cwd)
-			assert.Equal(t, "git.amend", got.ID)
+			got := treeGuard(root, cwd).decide("git push --tags", cwd)
+			assert.Equal(t, "git.push.tag", got.ID)
 			assert.NotEmpty(t, got.Reason)
 			got = treeGuard(root, cwd).decide("make ci-trail RAW=1", cwd)
 			assert.Equal(t, decMakeUnmask, got)

@@ -304,27 +304,6 @@ func Test_gitPullRebase_match(t *testing.T) {
 	})
 }
 
-func Test_gitAmend_match(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		runMatchCases(t, gitAmend{}, []matchCase{
-			{name: "--amend", args: "commit --amend", hit: true, known: true},
-			{name: "値の後ろの単独の --amend", args: "commit -m x --amend", hit: true, known: true},
-			{name: "-m の値の --amend は flag でない", args: "commit -m --amend", hit: false, known: true},
-			{name: "まとめた -am の値の --amend は flag でない", args: "commit -am --amend", hit: false, known: true},
-			{name: "-mfoo は値を付けた形", args: "commit -mfoo --amend", hit: true, known: true},
-			{name: "--message の値", args: "commit --message --amend", hit: false, known: true},
-			{name: "-- の後ろは pathspec", args: "commit -- --amend", hit: false, known: true},
-			{name: "--amend の無い commit", args: "commit --no-verify -m x", hit: false, known: true},
-			{name: "字面で決まらない語", args: "commit $F", hit: false, known: false},
-			{name: "global option の値が字面で決まらなくても読む", args: "-C $D commit", hit: false, known: true},
-			{name: "global option の位置の語が字面で決まらない", args: "$G commit --amend", hit: false, known: false},
-		})
-	})
-}
-
 func Test_gitSwitchProtected_match(t *testing.T) {
 	t.Parallel()
 
@@ -471,114 +450,6 @@ func Test_ghAPIWrite_match(t *testing.T) {
 	})
 }
 
-func Test_ghGraphQLMutation_match(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name  string
-			argv  []Arg
-			hit   bool
-			known bool
-		}{
-			{name: "query だけ", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "query=query { viewer { login } }", Literal: true, Prefix: "query=query { viewer { login } }"}}, hit: false, known: true},
-			{name: "mutation を含む", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "query=mutation { x }", Literal: true, Prefix: "query=mutation { x }"}}, hit: true, known: true},
-			{name: "@file は読めない", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-F", Literal: true, Prefix: "-F"}, {Text: "query=@q.graphql", Literal: true, Prefix: "query=@q.graphql"}}, hit: false, known: false},
-			{name: "query の field が無い", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Text: "owner=o", Literal: true, Prefix: "owner=o"}}, hit: false, known: false},
-			{name: "graphql でない endpoint", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "repos/o/r", Literal: true, Prefix: "repos/o/r"}}, hit: false, known: true},
-			{name: "引数が字面で決まらない", argv: []Arg{{Text: "api", Literal: true, Prefix: "api"}, {Text: "graphql", Literal: true, Prefix: "graphql"}, {Text: "-f", Literal: true, Prefix: "-f"}, {Prefix: "query="}}, hit: false, known: false},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				hit, known := ghGraphQLMutation{}.match(tc.argv, testCtx)
-				assert.Equal(t, tc.hit, hit)
-				assert.Equal(t, tc.known, known)
-			})
-		}
-	})
-}
-
-func Test_graphqlHasMutation(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name string
-			doc  string
-			want bool
-			ok   bool
-		}{
-			{name: "省略の query", doc: "{ viewer { login } }", want: false, ok: true},
-			{name: "名前つきの mutation", doc: "mutation M($i: X!) { addComment(input: $i) { id } }", want: true, ok: true},
-			{name: "query と mutation を両方持つ", doc: "query A { a } mutation B { b }", want: true, ok: true},
-			{name: "選択の中の mutation という field は操作でない", doc: "query { mutation { id } }", want: false, ok: true},
-			{name: "文字列の中の mutation は読まない", doc: `query { search(q: "mutation") { id } }`, want: false, ok: true},
-			{name: "ブロック文字列の中の mutation は読まない", doc: `query { search(q: """mutation""") { id } }`, want: false, ok: true},
-			{name: "コメントの中の mutation は読まない", doc: "# mutation\nquery { a }", want: false, ok: true},
-			{name: "mutations という名前は mutation でない", doc: "query mutations { a }", want: false, ok: true},
-			{name: "閉じていないブロック文字列は読めない", doc: `query { a(q: """x) }`, want: false, ok: false},
-			{name: "閉じていない文字列は読めない", doc: `query { a(q: "x) }`, want: false, ok: false},
-			{name: "ブロック文字列の中の \\\"\"\" は終わりでない", doc: `query { a(q: """left\"""right""") }`, want: false, ok: true},
-			{name: "ブロック文字列の中の \\\"\"\" の後に終わりが無ければ読めない", doc: `query { a(q: """left\"""right) }`, want: false, ok: false},
-			{name: "エスケープを含む文字列", doc: `query { a(q: "x\"mutation") } mutation { b }`, want: true, ok: true},
-			{name: "query の名前が mutation", doc: "query mutation { viewer { login } }", want: false, ok: true},
-			{name: "変数の定義を持つ query の後の mutation", doc: "query A($m: Int) { a(x: $m) } mutation B { b }", want: true, ok: true},
-			{name: "fragment の型の条件の中の名前は操作でない", doc: "fragment mutation on X { a } query { b }", want: false, ok: true},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				got, ok := graphqlHasMutation(tc.doc)
-				assert.Equal(t, tc.ok, ok)
-				assert.Equal(t, tc.want, got)
-			})
-		}
-	})
-}
-
-func Test_isNameStart(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("英字と _ だけが名前の先頭", func(t *testing.T) {
-			t.Parallel()
-			for _, c := range []byte("azAZ_") {
-				assert.True(t, isNameStart(c), string(c))
-			}
-			for _, c := range []byte("09-{ ") {
-				assert.False(t, isNameStart(c), string(c))
-			}
-		})
-	})
-}
-
-func Test_rtkOutside_match(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		runMatchCases(t, rtkOutside{}, []matchCase{
-			{name: "git diff は形の中", args: "git diff", hit: false, known: true},
-			{name: "git log は形の中", args: "git log --oneline", hit: false, known: true},
-			{name: "ls は形の中", args: "ls -la", hit: false, known: true},
-			{name: "find は形の中", args: "find . -name x", hit: false, known: true},
-			{name: "git push は形の外", args: "git push", hit: true, known: true},
-			{name: "git だけは形の外", args: "git", hit: true, known: true},
-			{name: "下位コマンドが無ければ形の外", args: "", hit: true, known: true},
-			{name: "ほかの下位コマンドは形の外", args: "summary", hit: true, known: true},
-			{name: "下位コマンドが字面で決まらない", args: "$X", hit: false, known: false},
-			{name: "git の下位コマンドが字面で決まらない", args: "git $X", hit: false, known: false},
-		})
-	})
-}
-
 func Test_restWrite(t *testing.T) {
 	t.Parallel()
 
@@ -615,31 +486,6 @@ func Test_restWrite(t *testing.T) {
 				hit, known := restWrite(segs, tc.p, testCtx)
 				assert.Equal(t, tc.hit, hit)
 				assert.Equal(t, tc.known, known)
-			})
-		}
-	})
-}
-
-func Test_blockStringEnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		cases := []struct {
-			name string
-			doc  string
-			want int
-		}{
-			{name: "閉じる位置", doc: `ab"""c`, want: 2},
-			{name: "逃がした3つの引用符は閉じない", doc: `a\"""b"""`, want: 6},
-			{name: "閉じなければ -1", doc: `a\"""b`, want: -1},
-			{name: "空", doc: ``, want: -1},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, tc.want, blockStringEnd(tc.doc, 0))
 			})
 		}
 	})

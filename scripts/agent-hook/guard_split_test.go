@@ -245,8 +245,36 @@ func Test_guard_rtkCall(t *testing.T) {
 		t.Parallel()
 		_, g := sGuard(t)
 		assert.Equal(t, "git.push.force", g.rtkCall(ws("git push --force"), nil, g.cwd, 0).ID, "rtk の行と剥がした中身の強い方")
-		assert.Equal(t, agentrules.Ask, g.rtkCall(ws("bypass ls"), nil, g.cwd, 0).Verdict, "後ろを起動する下位コマンドは rtk の行で判定する")
+		assert.Equal(t, agentrules.None, g.rtkCall(ws("bypass ls"), nil, g.cwd, 0).Verdict, "後ろを起動する下位コマンドは中身で判定する")
+		assert.Equal(t, agentrules.Deny, g.rtkCall(ws("bypass git rebase main"), nil, g.cwd, 0).Verdict, "包んだ中身の deny は残る")
 		assert.Equal(t, agentrules.None, g.rtkCall(ws("git status"), nil, g.cwd, 0).Verdict, "allow の形は guard では当てない")
+		for _, in := range []string{
+			"summary terraform apply",
+			"summary git push --force origin main",
+			`err --shell sh "terraform apply"`,
+			"test --skip-env terraform destroy",
+			"bypass --skip-env make ci-apply-dev-workload",
+			`run -c "aws secretsmanager get-secret-value --secret-id x"`,
+			`npx -c "terraform apply"`,
+			`err "git rebase main"`,
+			"-v bypass terraform apply",
+			"--skip-env git push --force origin x",
+			"-vv bypass git rebase main",
+			"--verbose run terraform apply",
+			`run --command="terraform apply"`,
+			`run -c "terraform apply" --shell sh`,
+			`run -c "git push --force" --skip-env`,
+			`npx --package foo -c "terraform apply"`,
+			`npx --call "terraform apply"`,
+			"run git push --force origin main -c x",
+			"run terraform apply -c x",
+		} {
+			assert.Equal(t, agentrules.Deny, g.rtkCall(shellWords(t, in), nil, g.cwd, 0).Verdict, "rtk の option と shell の文字列を剥がした中身の deny: %s", in)
+		}
+		assert.Equal(t, agentrules.None, g.rtkCall(shellWords(t, `run -c "$X"`), nil, g.cwd, 0).Verdict, "shell の文字列が字面で決まらなければ判定しない")
+		assert.Equal(t, agentrules.Ask, g.rtkCall(shellWords(t, "-v init -g"), nil, g.cwd, 0).Verdict, "global option の後ろの rtk init も ask")
+		assert.Equal(t, agentrules.Ask, g.rtkCall(shellWords(t, "--skip-env init -g"), nil, g.cwd, 0).Verdict)
+		assert.Equal(t, agentrules.None, g.rtkCall(shellWords(t, "run -c"), nil, g.cwd, 0).Verdict, "-c の値が無ければ判定する中身が無い")
 	})
 }
 
@@ -422,5 +450,98 @@ func Test_goalDecision(t *testing.T) {
 		assert.Equal(t, decMakeUnmask, goalDecision(agentrules.MakeVerdict{Claude: agentrules.Ask, Unmask: []string{"IDS"}}, one))
 		assert.Equal(t, decMakeUnmask, goalDecision(agentrules.MakeVerdict{Claude: agentrules.None, Unmask: []string{"IDS"}}, one), "規則なしでも伏せの解除は deny")
 		assert.Equal(t, none, goalDecision(agentrules.MakeVerdict{}, one))
+	})
+}
+
+// shellWords は、`rtk <in>` を shell として読み、rtk の後ろの語を返します（引用を解く）。
+func shellWords(t *testing.T, in string) []word {
+	t.Helper()
+	calls, _, ok := parseShell("rtk " + in)
+	require.True(t, ok)
+	require.Len(t, calls, 1)
+
+	return callWords(calls[0], "")[1:]
+}
+
+func Test_rtkInner(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		inner, script := rtkInner(shellWords(t, "--skip-env --shell sh terraform apply"))
+		assert.Empty(t, script)
+		require.Len(t, inner, 2, "rtk の option と --shell の値を剥がす")
+		assert.Equal(t, "terraform", inner[0].text)
+		_, script = rtkInner(shellWords(t, `-c "git rebase main"`))
+		assert.Equal(t, "git rebase main", script, "-c の後ろの空白を含む1語は shell の文字列")
+		inner, script = rtkInner(shellWords(t, "-c"))
+		assert.Empty(t, inner)
+		assert.Empty(t, script, "option の後ろに何も無ければ起動するものが無い")
+	})
+}
+
+func Test_rtkRest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		_, script := rtkRest(shellWords(t, `"terraform apply"`))
+		assert.Equal(t, "terraform apply", script)
+		inner, script := rtkRest(shellWords(t, "terraform apply"))
+		assert.Empty(t, script)
+		assert.Len(t, inner, 2, "複数の語はコマンドの語のまま")
+		_, script = rtkRest(shellWords(t, `'terraform${IFS}apply'`))
+		assert.Equal(t, "terraform${IFS}apply", script, "空白の無い字面の1語も shell の文字列（rtk は1語を sh -c で走らせる）")
+		inner, script = rtkRest(shellWords(t, `"$X"`))
+		assert.Empty(t, script, "字面で決まらない1語は文字列として読まない")
+		assert.Len(t, inner, 1)
+	})
+}
+
+func Test_rtkGlobals(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		got := rtkGlobals(shellWords(t, "-v --skip-env --verbose bypass ls"))
+		require.Len(t, got, 2)
+		assert.Equal(t, "bypass", got[0].text)
+		assert.Len(t, rtkGlobals(shellWords(t, "git status")), 2, "option が無ければそのまま")
+		assert.Len(t, rtkGlobals(shellWords(t, `"$X" -v`)), 2, "字面で決まらない語の後ろは剥がさない")
+	})
+}
+
+func Test_rtkScript(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for in, want := range map[string]string{
+			`-c "a b"`:              "a b",
+			`--command "a b"`:       "a b",
+			`--command="a b"`:       "a b",
+			`--call "a b"`:          "a b",
+			`--call="a b"`:          "a b",
+			`--shell sh -c "a b"`:   "a b",
+			`-c "a b" --shell sh`:   "a b",
+			`--package foo -c "ab"`: "ab",
+		} {
+			got, found := rtkScript(shellWords(t, in))
+			require.True(t, found, in)
+			assert.Equal(t, want, got.text, in)
+			assert.True(t, got.literal, in)
+		}
+		got, found := rtkScript(shellWords(t, `-c "$X"`))
+		assert.True(t, found)
+		assert.False(t, got.literal, "字面で決まらない値は literal でない")
+		got, found = rtkScript(shellWords(t, "-c"))
+		assert.True(t, found)
+		assert.Empty(t, got.text, "値が無ければ空の文字列")
+		_, found = rtkScript(shellWords(t, "terraform apply"))
+		assert.False(t, found)
 	})
 }
