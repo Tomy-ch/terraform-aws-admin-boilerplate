@@ -58,11 +58,15 @@ description: >-
 - **worker の worktree は、起動の時点では活きたリリース線の先頭に detached で置く。** 作業 branch は割り当ての
   ときに worker が切る（`/cluster-worker` §2 の手順1）。切り方は1通りに揃える。
 
+統括は自分の worktree から次を打つ。worktree の置き場は本体の checkout の直下の .claude/worktrees の下で、本体に対しては
+fetch と `git worktree add` のほかを打たない。
+
 ```sh
+ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 BASE=$(make -s base-branch)
 test -n "$BASE" || { echo "線を解決できない（fetch を疑う）"; exit 1; }
-git fetch origin "$BASE"
-git worktree add --detach .claude/worktrees/<name> "origin/$BASE"
+git -C "$ROOT" fetch origin "$BASE"
+git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$BASE"
 ```
 
 - 線の名前は `make base-branch` で得る。GitHub の既定のブランチは遅れていることがある。
@@ -78,7 +82,13 @@ git worktree add --detach .claude/worktrees/<name> "origin/$BASE"
   パスと、貼る最初の指示）。
 - 道具の版を上げる前に起動した窓は古い PATH に固定されている。その窓の手元の検証は CI に任せる。
 
-### 1.4 最初の指示
+### 1.4 常設の答えを訊く
+
+最初の指示を送る前に、統括は所有者に §2 の表の行ごとに1回ずつ訊く（AskUserQuestion にまとめてよい）。所有者の答えの
+文を、そのまま台帳の常設の答えの節に写す。答えの無い行は常設の答えにしない —— その問いは、出るたびに統括を通して
+所有者へ上げる（`/cluster-lead` §3）。
+
+### 1.5 最初の指示
 
 起動した worker へ、統括が1通で送る。
 
@@ -94,16 +104,17 @@ git worktree add --detach .claude/worktrees/<name> "origin/$BASE"
 
 - 上書きと所有者の当面の指示は、所有者の文をそのまま添える（要約すると条件節が落ちる）。台帳にも写す。
 
-### 1.5 窓の間の連絡
+### 1.6 窓の間の連絡
 
-- 窓どうしは、Claude Code のセッション間のメッセージで連絡する。生きている窓の一覧（ListAgents）で名前を確かめ、
-  その名前宛てに送る。**返事は、受けたメッセージの from をそのまま宛先にする。**
+- 窓どうしは、Claude Code のセッション間のメッセージで連絡する。生きている窓の一覧で名前を確かめ、その名前宛てに
+  送る。**返事は、受けたメッセージの from をそのまま宛先にする。**
 - 1行目で要件が分かるように書く。worker から統括へは「#<PR か issue の番号>（worker<N>）: <要件>」で始める。
 - メッセージが届かない（窓が一覧に無い、送信が失敗する）ときは、所有者に、その窓へ文を貼ってもらう。
 - 宛先には窓の名前を使う。一方、セッションの名前や ID を**リポジトリ（PR・issue・commit・文書）に書かない**
-  —— 名前は窓の間の宛先であって、公開の面に残すものではない。
+  —— 名前は窓の間の宛先であって、公開の面に残すものではない。例外は、ハーネスが commit と PR に付けるよう指示する
+  帰属の行で、その指示どおりに付ける。
 
-### 1.6 台帳を開く
+### 1.7 台帳を開く
 
 統括は記録のファイルを1つ持つ（統括の worktree の `tmp/` の下。gitignore 済み）。時刻つきで追記する。
 
@@ -140,11 +151,15 @@ git worktree add --detach .claude/worktrees/<name> "origin/$BASE"
 | `/commit` Step 4 | 分け方の承認 | 常設の答え: worker の案で commit し、分け方を報告に書く |
 | `/commit` Step 5 | 失敗からの戻し方 | 統括が答える |
 | `/commit` Step 6 | （問いではない）hook の全体の一括 | 所有者の常設の指示で走らせない。各 commit は `/commit` 自身の仕組みどおり `--no-verify` で作られ、全体の検査は CI に置く。手元は変更箇所だけ（`/cluster-worker` §6） |
-| `/impl-review`・`/test-review` Step 0 | 範囲、reviewer のモデル、Codex のモデル | 常設の答え: 範囲はリリース線との差分（応答の回は `<最後のレビューの commit>...HEAD`）、モデルは難易度で（`.claude/skills/cluster-worker/references/review.md` §2）。Codex のモデルは `--codex-model` で渡す |
+| `/impl-review` Step 0 | 範囲、reviewer のモデル、Codex のモデル | 常設の答え: 範囲はリリース線との差分（応答の回は `<最後のレビューの commit>...HEAD`）、モデルは `.claude/skills/cluster-worker/references/review.md` §2、Codex のモデルは `--codex-model` で渡す |
+| `/test-review` First Step（Resolve Scope） | 範囲、Codex のモデル（reviewer のモデルの問いは無い） | 常設の答え: 範囲はリリース線との差分（応答の回は同上）、Codex のモデルは `--codex-model` で渡す |
 | `/submit-pr` Step 1 | push の前のレビューの申し出 | 常設の答え: レビューは push の前に済んでいる（`/cluster-worker` §2）ので、進める |
 | `/submit-pr` Step 2 | 新しい PR の base | 常設の答え: 活きたリリース線 |
-| `/submit-pr` Step 5 | 題・本文・push の承認 | 常設の答え: worker が自分の feature branch へ push して PR を作る |
+| `/submit-pr` Step 2 | この branch の PR が MERGED・CLOSED | 統括が答える |
+| `/submit-pr` Step 5 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
 | `/submit-pr` Step 9 | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
+| `/impl-issue` Step 9 | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5） |
+| 昇格の承認（開いて merge する） | どの env の昇格を統括に任せるか | 既定は所有者のまま。所有者が答えた env と条件だけを常設の答えにする（`/cluster-lead` §5） |
 | `/settle-comments` Step 0 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
 
@@ -154,7 +169,7 @@ git worktree add --detach .claude/worktrees/<name> "origin/$BASE"
 
 ## 3. 増員と減員
 
-- **増員**: 1.2 から 1.4 を、足す窓の分だけ繰り返す。台帳の担当の節に行を足す。
+- **増員**: 1.2・1.3・1.5 を、足す窓の分だけ繰り返す。台帳の担当の節に行を足す。
 - **減員**: §4 で畳む。担当の途中の作業は、別の窓へ引き継ぐか、PR の状態を台帳に書いてから畳む。
 
 ## 4. 畳む（統括の手順）
@@ -165,10 +180,23 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
 1. **生きている全窓に問い合わせる**（busy も idle も）。外す一覧を見せ、「ここに残したい記録はあるか」を訊く。
    **全窓が答えるまで、何も外さない。**
 2. 同じ回でノウハウの回収を頼む（`/cluster-lead` §9）。窓が閉じると、その文脈のノウハウは失われる。
-3. **各 worker に、自分の worktree の片付けを指示する。** 手順は `/cluster-worker` §10 が持つ（記録を本体の
-   checkout の `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す、外してよいことを確かめる、compose の network
-   を消す、branch を消す）。worker はこのスキルを起動しない。
-4. 片付けの報告を受けたら、台帳の担当の節から行を外し、畳んだ時刻を書く。窓を閉じるのは所有者である。
+3. **各 worker に、片付けの前の段を指示する。** 手順は `/cluster-worker` §10 が持つ（記録を本体の checkout の
+   `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す、外してよいことを確かめる、compose の network を消す、
+   報告する）。worker はこのスキルを起動しない。
+4. 報告を受けたら、統括が自分の worktree から、その worker の worktree と branch を外す。worker は自分の worktree の中に
+   いるので、自分で外せない。
+
+   ```sh
+   ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+   git -C "$ROOT" worktree remove "$ROOT/.claude/worktrees/<name>"
+   git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
+   ```
+
+   `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
+   確かめる。残っているのが未追跡の道具の作業場所（`.mise/` など）と写し終えた `tmp/` だけなら `--force` で外す。
+   それ以外が残っていれば外さず、worker に返す。`branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけの
+   ことがあるので、線の祖先であることを確かめてから `-D` で消す。
+5. 台帳の担当の節から行を外し、畳んだ時刻を書く。窓を閉じるのは所有者である。
 
 ## Definition of Done
 

@@ -1,7 +1,8 @@
 # git と PR（worker）
 
 `/cluster-worker` §2・§3 の詳細である。禁止（force push・rebase・amend の後の push・保護ブランチの checkout）は
-`AGENTS.md` *Git 規約* が持つ。commit message の検査は `commitlint.config.js` が持つ。
+`AGENTS.md` *Git 規約* が持つ。commit message の検査は `commitlint.config.js` が持つ。make の target の呼び方（ai- の形と、
+成功のときに何も出さないので件数はログで読むこと）は `.claude/skills/cluster-worker/references/checks.md` の冒頭が持つ。
 
 ## 1. branch と worktree
 
@@ -49,7 +50,6 @@
   打ち、どの段が落ちたかを読んでから打ち直す。理由が分からないまま通すと、検査を飛ばしたのと見分けがつかない。
   報告に `--no-verify` も `LEFTHOOK=0` も付けていないことと、ログのパスを書く。
 - docker の network の枯渇（`all predefined address pools have been fully subnetted`）で落ちたら、統括に知らせる。
-- ssh だけが名前解決に落ちる時間帯がある。数分おいて `ssh -T git@github.com` が通るのを確かめてから push し直す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
   worktree からは pre-push が落ちる。不具合ではない）。
 
@@ -113,8 +113,9 @@
   そのファイルの内容が merge の commit から抜ける）。merge は解消だけで commit し、直しは後に足す。
 - 長い1行の表が衝突したら、`git checkout --conflict=diff3` で三者の版を出し、句読点で区切って `git merge-file`
   に掛けると機械で解けることが多い。区切りの印に NUL を使わない（binary と見なされる）。
-- `docker/images-pin.toml` が衝突したら、`git checkout --theirs` で base 側を取ってから `make pin-images-resolve`
-  と `make pin-images-apply` を走らせる。続けて `make versions-check`・`make egress-check`・`make pin-actions-check`。
+- `docker/images-pin.toml` が衝突したら、`git checkout --theirs` で base 側を取ってから `make pin-images-resolve`（ai- で
+  包めない target なので素で呼ぶ）と `make ai-pin-images-apply` を走らせる。続けて `make ai-versions-check`・
+  `make ai-egress-check`・`make ai-pin-actions-check`。結果はそれぞれ `tmp/ai-logs/` の下のログで読む。
 - 取り込んだ新しい入口やテストが、自分の PR が外したもの（宣言の欄・fixture・address）を読んでいないかを、
   衝突が無くても `rg` で探す。
 - 「相手の PR が消すので merge の順で解く」とした行は、取り込んだ後に消えたことと、置き換わった節が自分の
@@ -139,5 +140,5 @@
 - `gh release view <無いタグ>` の stderr はちょうど「release not found」。`gh api --include` は 4xx でも stdout の
   1行目に状態行を出す。
 - Dependabot の docker-compose の PR は `docker/images-pin.toml` を書かないので、pin-images-check が落ちる。
-  `make pin-images-resolve` と `make pin-images-apply` の commit を同じ branch に積む（base から大きく遅れていたら
+  `make pin-images-resolve`（素で）と `make ai-pin-images-apply` の commit を同じ branch に積む（base から大きく遅れていたら
   先に base を merge する）。Dependabot の PR に push すると所有者の承認は外れるので、merge 可にその旨を添える。

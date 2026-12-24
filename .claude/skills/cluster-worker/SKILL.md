@@ -82,15 +82,19 @@ gh pr checks <PR> --json name,state,link
   `git merge --ff-only <sha>`。
 - **CI の判定は、取り直した一覧で読む。** `gh pr checks --watch` の終わりは判定ではない（落ちた行を落としたまま
   exit 0 を返すことがある）—— `--watch` は待つためだけに使う。FAILURE・CANCELLED・PENDING が0件なら緑。
-  同じ head で PR Gate が2本起動して片方が取り消されたときは、head の SHA の最新の PR Gate の run が success で、
-  残りの赤が取り消した方の run の行だけなら緑と数え、報告に両方の run ID を書く（手で走らせ直さない）。
+- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: 同じ head で PR Gate が2本起動して
+  片方が取り消されると、取り消された run の行（CANCELLED と、それに連れた gate の FAILURE）が一覧に残る。head の SHA の
+  最新の PR Gate の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
+  両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら、統括が
+  決める（統括が自分で走らせ直すか、できなければ所有者に頼む）。
 - skip は件数でなく、差分が触る検査が pass かを名指しで確かめる。
 - PR のコメントに出る道具の所見（Trivy ほか）を読む。check が pass でも所見が残ることがある。
 - `mergeStateStatus` が UNKNOWN なら、間を置いて読み直す。
 
 ```text
 #<PR>（worker<N>）: merge 可 head <SHA>
-CI: SUCCESS=<n> SKIPPED=<n>（FAILURE・CANCELLED・PENDING 0。取り消した run があればその ID）/ 所見コメント: なし
+CI: SUCCESS=<n> SKIPPED=<n> FAILURE・PENDING 0 / CANCELLED <0 か「取り消された sibling の run の行だけ（run ID 2つ）」> / 所見コメント: なし
+issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 レビュー: impl <範囲・モデル・CONFIRMED の扱い> / test <同>（省いたなら「省略と見積もり」）/ 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
 順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
@@ -166,9 +170,10 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
 - 返すだけで、スキルへの書き込みは統括が行う。
 - 作業は止めず、区切りで返す。無ければ「無し」の1行。
 
-## 10. 自分の worktree を片付ける
+## 10. 自分の worktree の片付けの前の段
 
-統括の指示（`/cluster-bootstrap` §4）を受けたら、自分の worktree について行う。
+統括の指示（`/cluster-bootstrap` §4）を受けたら、自分の worktree について行う。worktree と branch を外すのは統括である
+—— worker は自分の worktree の中にいるので、自分では外せない。
 
 1. 残したい記録（計画、レビューの記録、Codex の出力）を、本体の checkout の
    `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す。bin とビルドの成果物は写さない。
@@ -180,16 +185,9 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
    git status --short --ignored
    ```
 
-   残っているのが未追跡の道具の作業場所（`.mise/` など）と写し終えた `tmp/` だけなら、`git worktree remove --force` で
-   外してよい。それ以外が残っていれば外さず、統括へ知らせる。
+   未追跡で残っているもの（道具の作業場所の `.mise/`、写し終えた `tmp/` など）を報告に並べる。
 3. その worktree の compose project の network（`<worktree 名>_default`）を消す。他の窓の分まで消す prune はしない。
-4. ローカルの branch を消す。「not fully merged」で拒まれたら、リリース線の祖先であることを確かめてから強制で消す。
-
-   ```sh
-   git merge-base --is-ancestor <branch> "origin/<線>" && git branch -D <branch>
-   ```
-
-5. 統括へ、写した先と外したものを報告する。
+4. 統括へ、写した先・確かめた結果・残っているもの・消した network を報告する。統括が worktree と branch を外す。
 
 ## Definition of Done（担当1つ）
 

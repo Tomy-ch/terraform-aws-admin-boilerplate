@@ -4,6 +4,10 @@
 照合）は `AGENTS.md` *Git 規約* と ADR-0601 決定10 が、昇格の PR の merge の手順は `.github/workflows/README.md` の
 「apply の job」の節が持つ。ここに書くのは、複数の PR を統括がまとめて流すときの手順である。
 
+**make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。ai- は成功のとき何も出さないので、所見・
+件数・最後の判定の行・出力されたコマンドは `tmp/ai-logs/<target>.txt` から読む。出力そのものが値になる target
+（`make base-branch` など）は素で呼ぶ。
+
 統括は、この手順を自動にする補助のスクリプトをリポジトリの外（自分の worktree の `tmp/` の下など）に持ってよい。
 スクリプトに頼るときも、下の照らしを落とさない。
 
@@ -45,7 +49,14 @@ gh pr checks <PR> --json name,state,link
 
 昇格の merge は、確かめた head に固定して行う。昇格の最中に線へ merge すると、走っている昇格が先頭の移動で止まり、
 開き直しになる。**merge の前に、昇格が走っていないかを見る。** 走っていれば merge 可を受け取って並べるだけにし、昇格の
-終わりを待つ。
+終わりを待つ。見るものは2つで、どちらかが在れば昇格の最中である。
+
+```sh
+gh pr list --base <デプロイブランチ> --state open --json number,headRefOid   # デプロイブランチごとに
+gh run list --workflow terraform-apply-<env>.yaml --status in_progress --limit 5   # admin は terraform-apply.yaml
+```
+
+統括が自分の補助で昇格を回しているなら、その仕掛けが走っていないかも見る。
 
 ### 2.2 重ねた木で掛ける
 
@@ -64,6 +75,16 @@ gh pr checks <PR> --json name,state,link
    ai- は失敗のときだけログの場所を出す。所見を読むときは `tmp/ai-logs/` の下のログを読む。
 4. 昇格の受付の互換（ADR-0603 決定50）も、重ねた木で照らす。PR ごとの `promotion-compat` の緑は、その PR が単独で入った
    ときの判定である。GitHub の `pull/<N>/merge` は古い base のままのことがあるので、照らす木には使わない。
+   `make promotion-compat-check` は CI の入口だが、入力を環境変数で渡せば手元でも走る（入力の正本は
+   `scripts/promotion-compat/main.go` の説明）。各デプロイブランチの先頭は `refs/remotes/origin/<branch>` から読み、
+   自分では fetch しないので、先に fetch する。
+
+   ```sh
+   git fetch origin <各デプロイブランチ>
+   BASE_SHA=<線の先頭の SHA> MERGE_SHA=<重ねた木の最後の merge の SHA> make ai-promotion-compat-check RUNNER_MODE=host
+   ```
+
+   各デプロイブランチの先頭の scripts を build するので重い。1窓で同時に1本の上限に数える。
 5. **判定は終了コードで読む。** 出力をファイルに落とし、rc を見てから merge へ進む。`check | tail -2 && merge` の形は、
    pipefail が無いと tail の終了コードを見るので、落ちても merge が走る。
 
@@ -71,6 +92,12 @@ gh pr checks <PR> --json name,state,link
 
 - 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か、
   `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。
+- merge は照らした head に固定する。ruleset が許す merge の方式は merge だけである（`.github/settings/rulesets/common.json`）。
+
+  ```sh
+  gh pr merge <PR> --merge --match-head-commit <照らした SHA>
+  ```
+
 - 先に merge した PR と衝突して DIRTY になった PR は、worker に取り込みを頼み、次の束に入れる。
 - GitHub の GraphQL の一時的な失敗で飛んだ PR は、次の束に入れ直す。
 - 別の PR の merge を前提にする PR は、本文の順に従って後ろに置く。新しい決定で順の縛りの理由が消えたら、順を見直す。
@@ -106,11 +133,13 @@ env ごとに次を行う。
    ```
 
 2. 必須検査が緑になり、plan の行と変わる resource の一覧が見込みと一致するかを見る。
-3. 宛先ごとの追加の照らし: prd は `make promotion-order-check PR=<番号> HEAD=<SHA>`（ADR-0603 決定43）、admin は
-   `make promotion-lock-merge-check PR=<番号> HEAD=<SHA>`（ADR-0603 決定40-42）。
-4. `git fetch origin` の後で `make promotion-source-check PR=<番号> HEAD=<SHA>` を打つ。0 のときだけ進み、**それが最後に
+3. 宛先ごとの追加の照らし: prd は `make ai-promotion-order-check PR=<番号> HEAD=<SHA>`（ADR-0603 決定43。最後の行が
+   `promotion-order: verdict accept` のときだけ進む）、admin は `make ai-promotion-lock-merge-check PR=<番号> HEAD=<SHA>`
+   （ADR-0603 決定40-42。0 のときだけ進む）。ai- で呼んだときは、判定の行を `tmp/ai-logs/` の下のログから読む。
+4. `git fetch origin` の後で `make ai-promotion-source-check PR=<番号> HEAD=<SHA>` を打つ。0 のときだけ進み、**それが最後に
    出す merge のコマンド**（`gh pr merge <番号> --repo <owner/name> --merge --match-head-commit <SHA>`）で merge する。
-5. merge の後に `git fetch origin` を打ち、`make promotion-reporter-check PR=<番号> HEAD=<SHA>` を打つ。落ちたら次の昇格を
+   ai- で呼んだときは、そのコマンドを `tmp/ai-logs/promotion-source-check.txt` から読む。
+5. merge の後に `git fetch origin` を打ち、`make ai-promotion-reporter-check PR=<番号> HEAD=<SHA>` を打つ。落ちたら次の昇格を
    止める。
 6. apply の進み具合は、宛先の env の apply の workflow の run で見る。
 
@@ -150,8 +179,9 @@ env ごとに次を行う。
 
 ## 5. merge の後
 
-- **閉じるはずの issue が閉じたかを見る。** 閉じるキーワードが効くのは、base が既定のブランチのときだけである。閉じて
-  いなければ completed で閉じ、根拠をコメントする。
+- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` Step 9 の行）。閉じるキーワードが効くのは、
+  base が既定のブランチのときだけである。merge の後に issue の状態を読み、merge 可の報告の判定が完了で、まだ開いていれば
+  completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らせた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
 - 合図の台帳を照らし、渡した worker に merge・昇格の結果を知らせる。
