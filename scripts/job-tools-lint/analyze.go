@@ -19,6 +19,9 @@ const checkSetDir = "job-tools-lint-check-set-dir"
 // maxDepth は、再帰の make を辿る深さの上限です。循環を止める。
 const maxDepth = 8
 
+// lineErrFormat は、読めなかった make の行と、その理由を並べる誤りの形です。
+const lineErrFormat = "%s: %v"
+
 // analyzer は、make の起動を展開し、要るものを集めます。同じ引数と env の起動は1回だけ展開する。
 type analyzer struct {
 	exp  *expander
@@ -92,7 +95,7 @@ func (a *analyzer) walk(ctx context.Context, inv makeInvocation, depth int) (*ne
 func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, line string, n *needs, depth int) (*needs, error) {
 	calls, err := parseCalls(line)
 	if err != nil {
-		return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+		return nil, xerrors.Wrapf(errCollect, lineErrFormat, line, err)
 	}
 	children := newNeeds()
 	own := newNeeds()
@@ -128,7 +131,7 @@ func (a *analyzer) recursiveLine(ctx context.Context, parent makeInvocation, lin
 func (a *analyzer) lineCall(ctx context.Context, parent makeInvocation, raw shCall, line string, own *needs, depth int) (*needs, bool, error) {
 	c, wrapped, cleared, err := unwrapCallEnv(raw)
 	if err != nil {
-		return nil, false, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+		return nil, false, xerrors.Wrapf(errCollect, lineErrFormat, line, err)
 	}
 	if name := c.Name(); name == "" || path.Base(name) != "make" {
 		return nil, false, collectCalls([]shCall{raw}, nil, own)
@@ -164,7 +167,7 @@ func childMakeInvocation(parent makeInvocation, c shCall, line string) (makeInvo
 		args = append(args, c.Words[i])
 	}
 	if err := checkChildArgs(args); err != nil {
-		return makeInvocation{}, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+		return makeInvocation{}, xerrors.Wrapf(errCollect, lineErrFormat, line, err)
 	}
 	inv := childInvocation(parent, args)
 	if len(c.Assigns) == 0 {
@@ -198,7 +201,7 @@ func (a *analyzer) checkSetChildren(ctx context.Context, parent makeInvocation, 
 		}
 		targets, err := checkset.Targets(set)
 		if err != nil {
-			return nil, xerrors.Wrapf(errCollect, "%s: %v", line, err)
+			return nil, xerrors.Wrapf(errCollect, lineErrFormat, line, err)
 		}
 		child, err := a.walk(ctx, childInvocation(parent, checkset.ChildArgs(checkSetDir, targets)), depth+1)
 		if err != nil {
