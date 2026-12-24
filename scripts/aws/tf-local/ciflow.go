@@ -397,23 +397,11 @@ func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile,
 	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
 		Permissions: permissionsRequired(mode, env, root), AppliedCheck: appliedCheckRequired(mode, env, root),
 		Started: unixNow(d)}
-	if mode == ciModeApply && root == string(cientry.RootIdentity) {
-		decl, err := readCloseDecl(d.root)
-		if err != nil {
-			return s, err
-		}
-		s.Close = closeRequired(mode, root, decl.ManagementEnv)
-	} else {
-		s.Close = closeRequired(mode, root, "")
-	}
-	if err := removeStale(out, jsonPath, tfplan); err != nil {
+	if err := ciPrepareClose(d, &s, root); err != nil {
 		return s, err
 	}
-	// 権限の段は、この後に make が build する bootstrap-check を起動する。build が落ちたときに前の build を起動しない。
-	if s.Permissions {
-		if err := os.Remove(filepath.Join(d.root, bootstrapCheckBin)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return s, xerrors.Wrapf(errCIState, "前の bootstrap-check を消せません: %v", err)
-		}
+	if err := ciRemovePrevious(d, s); err != nil {
+		return s, err
 	}
 	dir, err := localRoot(base, env, root)
 	if err != nil {
@@ -423,69 +411,132 @@ func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile,
 	if s.Key, err = ciStateKey(d, mode, env, s.Root); err != nil {
 		return s, err
 	}
-	line, err := d.readFile(header)
-	if err != nil || strings.TrimSpace(string(line)) == "" {
-		return s, errCIHeader
-	}
-	text := strings.TrimSpace(string(line)) + "\n"
-	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return s, xerrors.Wrap(errCIState, err.Error())
-	}
-	if err := os.WriteFile(filepath.Clean(out), []byte(text), 0o600); err != nil {
-		return s, xerrors.Wrap(errCIState, err.Error())
-	}
-	if _, err := io.WriteString(stdout, text); err != nil {
+	if err := ciWriteHeader(d, stdout, out, header); err != nil {
 		return s, err
 	}
 	if s.Region, err = rootRegion(dir, d.readFile); err != nil {
 		return s, err
 	}
-	work, cleanup, err := workdir.Temp(filepath.Dir(out), "prepare-")
-	if err != nil {
-		return s, xerrors.Wrap(errCIState, err.Error())
-	}
-	defer cleanup()
-	awsEnv := localEnv(d.environ, profile, "AWS_REGION="+s.Region)
-	identity, err := ciRunTool(d.tool, work, awsEnv, stepCallerIdentity, d.stderr)
-	if err != nil {
+	if err := ciResolveBackend(d, &s, env, root); err != nil {
 		return s, err
 	}
-	s.Account, err = accountOf(strings.TrimSpace(string(identity)))
-	if err != nil {
-		return s, err
-	}
-	bucket, err := bucketName(project, env, tfoutput.BucketState, s.Account, s.Region)
-	if err != nil {
-		return s, err
-	}
-	if mode != ciModeHold && mode != ciModeReimport {
-		if s.OutBucket, err = bucketName(project, env, ciOutputBucketKind(mode, root), s.Account, s.Region); err != nil {
-			return s, err
-		}
-	}
-	aliases, err := ciRunTool(d.tool, work, awsEnv, stepListAliases, d.stderr)
-	if err != nil {
-		return s, err
-	}
-	input, err := json.Marshal(map[string]string{"Bucket": bucket, "ExpectedBucketOwner": s.Account})
-	if err != nil {
-		return s, xerrors.Wrap(err, inputFile)
-	}
-	if err := os.WriteFile(filepath.Join(work, inputFile), input, 0o600); err != nil {
-		return s, xerrors.Wrap(err, inputFile)
-	}
-	encryption, err := ciRunTool(d.tool, work, awsEnv, stepBucketEncrypt, d.stderr)
-	if err != nil {
-		return s, err
-	}
-	kms, err := stateKey(project, env, s.Region, s.Account, aliases, encryption, missingFail)
-	if err != nil {
-		return s, err
-	}
-	s.InitArgs = []string{"-backend-config=bucket=" + bucket, kms}
 	s.done(stagePrepare)
 
 	return s, s.save(statePath)
+}
+
+// ciPrepareClose は、s.Close（立ち上げを閉じる順序の段を要るか）を決めます。identity root の apply だけが root の宣言を
+// 読み、読めなければその誤りを返す。
+func ciPrepareClose(d deps, s *ciState, root string) error {
+	if s.Mode != ciModeApply || root != string(cientry.RootIdentity) {
+		s.Close = closeRequired(s.Mode, root, "")
+
+		return nil
+	}
+	decl, err := readCloseDecl(d.root)
+	if err != nil {
+		return err
+	}
+	s.Close = closeRequired(s.Mode, root, decl.ManagementEnv)
+
+	return nil
+}
+
+// ciRemovePrevious は、前の起動が残した全文・JSON・plan のファイルと、権限の段を要るなら前の bootstrap-check を消します。
+// 消せなければ errCIState です。
+func ciRemovePrevious(d deps, s ciState) error {
+	if err := removeStale(s.Out, s.JSON, s.TFPlan); err != nil {
+		return err
+	}
+	// 権限の段は、この後に make が build する bootstrap-check を起動する。build が落ちたときに前の build を起動しない。
+	if s.Permissions {
+		if err := os.Remove(filepath.Join(d.root, bootstrapCheckBin)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return xerrors.Wrapf(errCIState, "前の bootstrap-check を消せません: %v", err)
+		}
+	}
+
+	return nil
+}
+
+// ciWriteHeader は、header の1行を全文 out の先頭に書き、stdout にも出します。header を読めないか空なら errCIHeader、
+// out を書けなければ errCIState です。
+func ciWriteHeader(d deps, stdout io.Writer, out, header string) error {
+	line, err := d.readFile(header)
+	if err != nil || strings.TrimSpace(string(line)) == "" {
+		return errCIHeader
+	}
+	text := strings.TrimSpace(string(line)) + "\n"
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		return xerrors.Wrap(errCIState, err.Error())
+	}
+	if err := os.WriteFile(filepath.Clean(out), []byte(text), 0o600); err != nil {
+		return xerrors.Wrap(errCIState, err.Error())
+	}
+	if _, err := io.WriteString(stdout, text); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ciResolveBackend は、s.Region と s.Profile の資格情報で aws を起動し、s.Account・s.OutBucket・s.InitArgs を決めます。
+func ciResolveBackend(d deps, s *ciState, env, root string) error {
+	work, cleanup, err := workdir.Temp(filepath.Dir(s.Out), "prepare-")
+	if err != nil {
+		return xerrors.Wrap(errCIState, err.Error())
+	}
+	defer cleanup()
+	awsEnv := localEnv(d.environ, s.Profile, "AWS_REGION="+s.Region)
+	identity, err := ciRunTool(d.tool, work, awsEnv, stepCallerIdentity, d.stderr)
+	if err != nil {
+		return err
+	}
+	s.Account, err = accountOf(strings.TrimSpace(string(identity)))
+	if err != nil {
+		return err
+	}
+	bucket, err := ciBuckets(s, env, root)
+	if err != nil {
+		return err
+	}
+	aliases, err := ciRunTool(d.tool, work, awsEnv, stepListAliases, d.stderr)
+	if err != nil {
+		return err
+	}
+	input, err := json.Marshal(map[string]string{"Bucket": bucket, "ExpectedBucketOwner": s.Account})
+	if err != nil {
+		return xerrors.Wrap(err, inputFile)
+	}
+	if err := os.WriteFile(filepath.Join(work, inputFile), input, 0o600); err != nil {
+		return xerrors.Wrap(err, inputFile)
+	}
+	encryption, err := ciRunTool(d.tool, work, awsEnv, stepBucketEncrypt, d.stderr)
+	if err != nil {
+		return err
+	}
+	kms, err := stateKey(s.Project, env, s.Region, s.Account, aliases, encryption, missingFail)
+	if err != nil {
+		return err
+	}
+	s.InitArgs = []string{"-backend-config=bucket=" + bucket, kms}
+
+	return nil
+}
+
+// ciBuckets は、state の bucket の名前を返し、全文を置く入口なら s.OutBucket に全文の bucket の名前を入れます。hold と
+// reimport の入口は全文の bucket を持たない。
+func ciBuckets(s *ciState, env, root string) (string, error) {
+	bucket, err := bucketName(s.Project, env, tfoutput.BucketState, s.Account, s.Region)
+	if err != nil {
+		return "", err
+	}
+	if s.Mode != ciModeHold && s.Mode != ciModeReimport {
+		if s.OutBucket, err = bucketName(s.Project, env, ciOutputBucketKind(s.Mode, root), s.Account, s.Region); err != nil {
+			return "", err
+		}
+	}
+
+	return bucket, nil
 }
 
 func ciStepArgs(name string, args []string, d deps, more func(*flag.FlagSet)) (string, error) {
