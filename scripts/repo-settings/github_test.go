@@ -29,16 +29,19 @@ type recorded struct {
 	contentType string
 }
 
-// fakeGitHub は "<METHOD> <path?query>" から応答を引く GitHub の代役。無い経路は 404 を返す。
+// fakeGitHub は "<METHOD> <path?query>" から応答を引く GitHub の代役。無い経路は 404 を返す。later に在る経路は、2回目からの
+// 要求にその応答を返す（読みの間に状態が変わる GitHub）。
 type fakeGitHub struct {
 	mu       sync.Mutex
 	routes   map[string]fakeResponse
+	later    map[string]fakeResponse
+	seen     map[string]int
 	requests []recorded
 }
 
 func newFakeGitHub(t *testing.T, routes map[string]fakeResponse) (*fakeGitHub, githubClient) {
 	t.Helper()
-	f := &fakeGitHub{routes: routes}
+	f := &fakeGitHub{routes: routes, later: map[string]fakeResponse{}, seen: map[string]int{}}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		key := r.Method + " " + r.URL.RequestURI()
@@ -47,7 +50,11 @@ func newFakeGitHub(t *testing.T, routes map[string]fakeResponse) (*fakeGitHub, g
 			method: r.Method, target: r.URL.RequestURI(), body: string(body), auth: r.Header.Get("Authorization"),
 			accept: r.Header.Get("Accept"), apiVersion: r.Header.Get("X-GitHub-Api-Version"), contentType: r.Header.Get("Content-Type"),
 		})
+		f.seen[key]++
 		resp, ok := f.routes[key]
+		if next, again := f.later[key]; again && f.seen[key] > 1 {
+			resp, ok = next, true
+		}
 		f.mu.Unlock()
 		if !ok {
 			w.WriteHeader(http.StatusNotFound)

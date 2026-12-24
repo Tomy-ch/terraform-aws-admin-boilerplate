@@ -9,6 +9,8 @@
 .PHONY: apply-environments ## environments.json を対象リポジトリの environment へ適用
 .PHONY: apply-vulnerability-reporting ## private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用
 .PHONY: deploy-source-check ## [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31）
+.PHONY: promotion-source-check ## 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らし、head を固定した merge のコマンドを出す（PR=・HEAD=。先に git fetch）
+.PHONY: promotion-reporter-check ## 昇格の merge の後に、required の名前の check の報告元の workflow を、merge の前の宛先の先頭の木の期待で照らす（PR=・HEAD=。先に git fetch）
 .PHONY: promotion-lock-gate ## [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42）
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
 .PHONY: promotion-order-gate ## [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定
@@ -49,9 +51,16 @@ apply-vulnerability-reporting:
 	@$(call REPO_SETTINGS_REMOTE,sync -only vulnerability-reporting)
 
 # 引数は RUN_SCRIPT_HOST の sh が環境変数から展開する。以降の target も同じ。
-# host(repo-settings): git — git merge-tree --write-tree で共通の git ディレクトリへ木を書く
+# host(repo-settings): git,github — git merge-tree --write-tree で共通の git ディレクトリへ木を書き、GitHub の API で線の検証の run を読む
 deploy-source-check:
-	@$(call RUN_SCRIPT_HOST,repo-settings,source -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}")
+	@$(call RUN_SCRIPT_HOST_GITHUB,repo-settings,source -repo "$${GITHUB_REPOSITORY:-}" -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}",GH_TOKEN)
+
+# 判定は scripts/repo-settings の merge-source と merged-reporters が持つ。
+promotion-source-check:
+	@$(call REPO_SETTINGS_REMOTE,merge-source -pr "$${PR:-}" -head "$${HEAD:-}")
+
+promotion-reporter-check:
+	@$(call REPO_SETTINGS_REMOTE,merged-reporters -pr "$${PR:-}" -head "$${HEAD:-}")
 
 # 入力と出力先は scripts/promotion-lock/main.go の gate の説明が持つ。
 # host(promotion-lock): github — GitHub の API で昇格の状態を読む
