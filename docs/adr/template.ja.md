@@ -1,3 +1,5 @@
+> このファイルは `template.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-NNNN: <決定の要約>
 
 - Status: Proposed | Accepted | Superseded by <scope>/<slug> | Deprecated

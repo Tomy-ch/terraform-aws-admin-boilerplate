@@ -1,3 +1,5 @@
+> このファイルは `0203-typed-configuration-policy.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0203: 公開設定は型付きかつ有限とし、Raw JSONと非型付き設定を禁止する
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0210-project-token-names-role-not-cloud.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0210: project の token は役割を名指し、クラウドの種類の名前を含めない
 
 - Status: Accepted

@@ -1,3 +1,5 @@
+> このファイルは `0101-architecture-principles.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0101: 保証可能性を自由度より優先する
 
 - Status: Accepted

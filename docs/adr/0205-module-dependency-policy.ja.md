@@ -1,3 +1,5 @@
+> このファイルは `0205-module-dependency-policy.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0205: 外部Terraform moduleへ依存しない
 
 - Status: Accepted

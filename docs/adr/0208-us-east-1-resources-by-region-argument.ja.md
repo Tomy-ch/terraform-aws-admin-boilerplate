@@ -1,3 +1,5 @@
+> このファイルは `0208-us-east-1-resources-by-region-argument.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0208: us-east-1 にしか置けない資源は、resource の region 引数で置く
 
 - Status: Accepted

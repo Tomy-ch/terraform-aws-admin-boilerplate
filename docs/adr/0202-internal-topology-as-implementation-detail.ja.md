@@ -1,3 +1,5 @@
+> このファイルは `0202-internal-topology-as-implementation-detail.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0202: 内部のAWS resource構成を実装詳細として扱う
 
 - Status: Accepted

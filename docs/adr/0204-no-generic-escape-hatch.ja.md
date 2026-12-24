@@ -1,3 +1,5 @@
+> このファイルは `0204-no-generic-escape-hatch.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0204: Generic Escape Hatchを提供しない
 
 - Status: Accepted
