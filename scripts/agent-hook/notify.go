@@ -73,7 +73,7 @@ func prepare(ctx context.Context, name string, args []string, p hookpayload.Payl
 			return "", "", msgDeadline
 		}
 
-		return "", "", withHeal(msgStale, healStale(ctx, e, root))
+		return "", "", healStale(ctx, e, root, msgStale, msgRebuild)
 	}
 
 	return agent, root, ""

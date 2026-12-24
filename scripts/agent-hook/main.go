@@ -50,9 +50,13 @@ const (
 	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity|rebuild|fetch-release> ...）"
 	msgPayload = "agent-hook: hook の入力が読めません"
 	msgStale   = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
+	// msgRebuild は、古い binary が作り直しを起動したときの知らせ。
+	msgRebuild = "agent-hook: binary が source と合いません。裏で作り直しています（次の呼び出しから新しい binary で判定します。make agent-hook-build は打たないでください）"
 	msgSource  = "agent-hook: binary の入力の source を読めません"
 	// msgGuardStale と msgGuardContract は、command-guard が binary の表で判定したうえで添える1行。
-	msgGuardStale    = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	msgGuardStale = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	// msgGuardRebuild は、古い binary が作り直しを起動したときの command-guard の知らせ。手で build を打つと作り直しと重なる。
+	msgGuardRebuild  = "agent-hook: binary が source と合わず、古い binary の表で判定しました。裏で作り直しています（次の呼び出しから新しい binary で判定します。make agent-hook-build は打たないでください）"
 	msgGuardContract = "agent-hook: 設定と binary の版が合わず、binary の表で判定しました。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject       = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal      = "agent-hook: 内部の誤り"
@@ -263,7 +267,7 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 
 			return exitError
 		}
-		notice = withHeal(msgGuardStale, healStale(ctx, e, project))
+		notice = healStale(ctx, e, project, msgGuardStale, msgGuardRebuild)
 	}
 	if checkContract(*contract) != nil {
 		notice = msgGuardContract

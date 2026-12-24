@@ -81,7 +81,7 @@ func TestNotice(t *testing.T) {
 		git("reset", "-q", "--hard", "HEAD~1")
 
 		assert.Equal(t, "checkout=main branch=topic base=origin/release/v1.0.0（ローカル参照） 進み=0 遅れ=1\n"+
-			"本体の checkout が origin/release/v1.0.0 より 1 commit 遅れています。hook の判定は遅れた source の規則で動きます。本体を進めるのは所有者です。",
+			"本体の checkout が origin/release/v1.0.0 より 1 commit 遅れています。この checkout から起動した窓の hook は、遅れた source の規則で判定します。本体を進めるのは所有者です。",
 			Notice(t.Context(), root))
 	})
 

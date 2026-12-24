@@ -6,8 +6,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -177,12 +179,12 @@ func Test_healStale(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木の binary が走っていれば、作り直しを切り離して起動し、起動したことを返す", func(t *testing.T) {
+		t.Run("木の binary が走っていれば、作り直しを切り離して起動し、起動したときの知らせを返す", func(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
 			e, r, _, _ := hookEnv(root, "stale")
 			e.executable = ownExe(t, root)
-			assert.Equal(t, msgRebuildStarted, healStale(t.Context(), e, root))
+			assert.Equal(t, "started", healStale(t.Context(), e, root, "stale", "started"))
 			assert.Equal(t, [][]string{{"rebuild", "-root", root}}, r.background)
 		})
 
@@ -192,7 +194,7 @@ func Test_healStale(t *testing.T) {
 			e, r, _, _ := hookEnv(root, "stale")
 			e.executable = ownExe(t, root)
 			require.NoError(t, writeBuildState(root, buildState{Hash: "old", Result: buildFailed}))
-			assert.Equal(t, msgRebuildStarted, healStale(t.Context(), e, root))
+			assert.Equal(t, "started", healStale(t.Context(), e, root, "stale", "started"))
 			assert.Len(t, r.background, 1)
 		})
 	})
@@ -206,27 +208,27 @@ func Test_healStale(t *testing.T) {
 			e, r, _, _ := hookEnv(root, "stale")
 			e.executable = ownExe(t, root)
 			require.NoError(t, writeBuildState(root, buildState{Hash: id, Result: buildFailed}))
-			assert.Equal(t, msgRebuildFailed, healStale(t.Context(), e, root))
+			assert.Equal(t, "stale "+msgRebuildFailed, healStale(t.Context(), e, root, "stale", "started"))
 			assert.Empty(t, r.background)
 		})
 
-		t.Run("走る binary が別の木の binary なら、起動せず空", func(t *testing.T) {
+		t.Run("走る binary が別の木の binary なら、起動せず古いことの知らせだけを返す", func(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
 			other, _ := hookTree(t)
 			e, r, _, _ := hookEnv(root, "stale")
 			e.executable = ownExe(t, other)
-			assert.Empty(t, healStale(t.Context(), e, root))
+			assert.Equal(t, "stale", healStale(t.Context(), e, root, "stale", "started"))
 			assert.Empty(t, r.background)
 		})
 
-		t.Run("起動に失敗すれば空", func(t *testing.T) {
+		t.Run("起動に失敗すれば、古いことの知らせだけを返す", func(t *testing.T) {
 			t.Parallel()
 			root, _ := hookTree(t)
 			e, _, _, _ := hookEnv(root, "stale")
 			e.executable = ownExe(t, root)
 			e.spawnBackground = func(context.Context, ...string) error { return errFake }
-			assert.Empty(t, healStale(t.Context(), e, root))
+			assert.Equal(t, "stale", healStale(t.Context(), e, root, "stale", "started"))
 		})
 	})
 }
@@ -286,6 +288,16 @@ func Test_runRebuild(t *testing.T) {
 			require.NoError(t, writeBuildState(root, buildState{Hash: id, Result: buildFailed}))
 			runRebuild(t.Context(), []string{"-root", root}, hookpayload.Payload{}, e)
 			assert.Empty(t, b.roots)
+		})
+
+		t.Run("手で打った build が走っていれば（印が在れば）作り直さず、失敗も記録しない", func(t *testing.T) {
+			t.Parallel()
+			root, _ := hookTree(t)
+			e, b := rebuildEnv(t, root)
+			require.NoError(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(buildRunningRel)), nil, 0o600))
+			runRebuild(t.Context(), []string{"-root", root}, hookpayload.Payload{}, e)
+			assert.Empty(t, b.roots)
+			assert.Equal(t, buildState{}, readBuildState(root))
 		})
 
 		t.Run("錠を別の作り直しが持っていれば作り直さない", func(t *testing.T) {
@@ -381,6 +393,25 @@ func Test_buildTree(t *testing.T) {
 			require.Error(t, buildTree(t.Context(), root))
 		})
 
+		t.Run("期限を過ぎれば recipe の子まで止め、build の印を外す", func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath("make"); err != nil {
+				t.Skip("make が PATH に無いので、作り直しの起動を確かめられない")
+			}
+			root := t.TempDir()
+			bin := filepath.Join(root, "tmp", "bin")
+			require.NoError(t, os.MkdirAll(bin, 0o750))
+			// recipe は印を置き、孤児になりうる子（sleep の後に late を書く）を走らせて待つ。
+			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; (sleep 2; touch late) & wait\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			require.Error(t, buildTree(ctx, root))
+			assert.NoFileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
+			time.Sleep(3 * time.Second)
+			assert.NoFileExists(t, filepath.Join(root, "late"), "make だけでなく recipe の子も止める")
+		})
+
 		t.Run("ログを開けなければ誤り", func(t *testing.T) {
 			t.Parallel()
 			require.Error(t, buildTree(t.Context(), t.TempDir()))
@@ -410,12 +441,63 @@ func Test_runFetchRelease(t *testing.T) {
 	})
 }
 
+// fetchWorld は、手元の bare の origin（release/v1.0.0 と topic を持つ）を指す clone を作り、clone の直下と、clone の外の
+// git を起動する関数を返します。上の木を見つけないよう、GIT_CEILING_DIRECTORIES を一時の置き場に掛ける。
+func fetchWorld(t *testing.T) (string, func(dir string, args ...string) string) {
+	t.Helper()
+	base := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CEILING_DIRECTORIES="+base)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(out))
+
+		return string(out)
+	}
+	src := filepath.Join(base, "src")
+	require.NoError(t, os.MkdirAll(src, 0o750))
+	git(src, "init", "-q", "-b", "release/v1.0.0")
+	git(src, "commit", "-q", "--allow-empty", "-m", "a")
+	git(src, "branch", "topic")
+	origin := filepath.Join(base, "origin.git")
+	git(base, "clone", "-q", "--bare", src, origin)
+	clone := filepath.Join(base, "clone")
+	git(base, "clone", "-q", origin, clone)
+	git(src, "commit", "-q", "--allow-empty", "-m", "b")
+	git(src, "push", "-q", origin, "release/v1.0.0", "topic")
+
+	return clone, git
+}
+
 func Test_fetchRelease(t *testing.T) {
 	t.Parallel()
 
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		clone, git := fetchWorld(t)
+		refs := func() string {
+			return git(clone, "for-each-ref", "--format=%(refname) %(if)%(symref)%(then)%(symref)%(else)%(objectname)%(end)")
+		}
+		before, head, status := refs(), git(clone, "rev-parse", "HEAD"), git(clone, "status", "--porcelain")
+		require.NoError(t, fetchRelease(t.Context(), clone))
+		after := refs()
+		assert.NotEqual(t, before, after, "release の線の ref を取り直す")
+		for _, line := range strings.Split(strings.TrimSpace(after), "\n") {
+			if !strings.HasPrefix(line, "refs/remotes/origin/release/") {
+				assert.Contains(t, before, line, "release の線の ref のほかは変えない")
+			}
+		}
+		assert.Equal(t, head, git(clone, "rev-parse", "HEAD"), "HEAD を動かさない")
+		assert.Equal(t, status, git(clone, "status", "--porcelain"), "作業ツリーと index に触れない")
+		assert.NoFileExists(t, filepath.Join(clone, ".git", "FETCH_HEAD"), "FETCH_HEAD を書かない")
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		require.Error(t, fetchRelease(t.Context(), t.TempDir()), "origin の無い木では誤り")
+		clone, git := fetchWorld(t)
+		git(clone, "remote", "remove", "origin")
+		require.Error(t, fetchRelease(t.Context(), clone), "origin の無い木では誤り")
 	})
 }
 
@@ -436,9 +518,30 @@ func Test_startedSession(t *testing.T) {
 	}
 }
 
-func Test_withHeal(t *testing.T) {
+func Test_building(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "a", withHeal("a", ""))
-	assert.Equal(t, "a b", withHeal("a", "b"))
+	marker := func(t *testing.T, age time.Duration) string {
+		t.Helper()
+		root, _ := hookTree(t)
+		ownExe(t, root)
+		p := filepath.Join(root, filepath.FromSlash(buildRunningRel))
+		require.NoError(t, os.WriteFile(p, nil, 0o600))
+		at := time.Now().Add(-age)
+		require.NoError(t, os.Chtimes(p, at, at))
+
+		return root
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, building(marker(t, rebuildTimeout-time.Minute)), "上限の内の印は走っている")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, building(marker(t, rebuildTimeout+time.Minute)), "上限を過ぎた印は、落ちた build の残り")
+		root, _ := hookTree(t)
+		assert.False(t, building(root), "印が無い")
+	})
 }

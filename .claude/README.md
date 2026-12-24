@@ -58,18 +58,19 @@
 
 古い binary の表は、手元の木の宣言の変更をまだ知らない —— 宣言に足したばかりの guard だけの deny は、build し直すまで効かない（所有者の決定、2026-12-24）。添える1行は、deny では stderr の2行目に、ask と当たらないときは JSON の `additionalContext` に出す。知らせは入力の断片と path を含まない。
 
-**古い binary は、自分で作り直しを起動する。** command-guard・session-start・doc-router が binary の古さに気づき、走っている binary がその木の `tmp/bin/agent-hook` そのものなら、`agent-hook rebuild` を切り離して起動し、知らせに「裏で作り直しています」を添える。hook は待たないので、10秒の期限には掛からない。その呼び出しは古い binary で判定し、次の呼び出しから新しい binary になる。
+**古い binary は、自分で作り直しを起動する。** command-guard・session-start・doc-router が binary の古さに気づき、走っている binary がその木の `tmp/bin/agent-hook` そのものなら、`agent-hook rebuild` を切り離して起動し、知らせを「裏で作り直しています（make agent-hook-build は打たないでください）」に替える。hook は待たないので、10秒の期限には掛からない。その呼び出しは古い binary で判定し、次の呼び出しから新しい binary になる。
 
 - 作り直しは `tmp/bin/.agent-hook.build.lock` の flock を待たずに取り、取れなければ何もしない。並行の hook が何本来ても、build は1本である。
-- `make agent-hook-build` を10分の上限で走らせ、出力を `tmp/bin/.agent-hook.build.log` に、試した source の hash と結果を `tmp/bin/.agent-hook.build.state` に書く。
+- `make agent-hook-build` を10分の上限で走らせる。期限では make の process group ごと止め、recipe の子を残さない。出力を `tmp/bin/.agent-hook.build.log` に、試した source の hash と結果を `tmp/bin/.agent-hook.build.state` に書く。
 - 同じ hash で失敗していれば、source が変わるまで作り直さず、知らせに失敗とログの場所を添える。
 - 走っている binary が別の木の binary なら、作り直さない。たとえば `CLAUDE_PROJECT_DIR` の木と、hook の cwd の木が違うときである。別の木の binary を書き換えないためである。
-- 手で打つ `make agent-hook-build` は錠を取らないので、自動の作り直しと重なりうる。2本は同じ binary と `.agent-hook.prev` を書き合い、重なったときに残る binary は保証しない。古いままなら次の hook がまた作り直しを起動し、実行形式でなければ起動部が `make agent-hook-build` を案内する。
+- `make agent-hook-build` は、build の間だけ `tmp/bin/.agent-hook.build.running` を置き、10分の内の印が在れば始めずに落ちる。作り直しも印が在れば始めず、失敗も記録しない。手で打つ build と作り直しが、同じ binary と `.agent-hook.prev` を書き合わないためである。印を見てから置くまでの間は排他でないので、ほぼ同時に始めた2本は重なりうる。
+- source の Go のファイルを変えただけで、次の hook が host で `make agent-hook-build` を走らせる。この起動は Bash の道具も command-guard も通らず、道具の呼び出しの記録に残らない。残るのは hook の知らせと、上のログと記録である。
 
 **本体の checkout の遅れは、作り直しでは直らない。** binary は遅れた source と hash が合うので、古いと判定されない。session-start は、main の checkout が手元のリリースの線より遅れていれば、そのことを1文で添える。
 
-- session-start は、セッションを始めたときと開き直したとき（`startup`・`resume`）に、`git fetch` を切り離して1回起動する。取るのは origin のリリースの線の ref で、書くのは `refs/remotes/origin/release/*` だけである。作業ツリーには触れない。
-- fetch は認証の問いを出さず、上限は1分で、失敗は黙る。数が新しくなるのは次のセッションの知らせからである。
+- session-start は、セッションを始めたときと開き直したとき（`startup`・`resume`）に、`git fetch` を切り離して1回起動する。取るのは origin のリリースの線の ref で、ref として書くのは `refs/remotes/origin/release/*` だけである。FETCH_HEAD と自動の maintenance は書かず、作業ツリーと HEAD には触れない（object は取り込む）。
+- fetch は認証の問いを出さない（`GIT_TERMINAL_PROMPT=0` と、切り離した起動が端末を持たないこと）。ssh の設定は利用者のものをそのまま使う。上限は1分で、失敗は黙る。数が新しくなるのは次のセッションの知らせからである。
 - 本体を進めるのは所有者である。進めた後の build し忘れは、上の作り直しが拾う。
 
 **止める側へ倒れることが前提とするもの**（どれも検査を持たない）:

@@ -238,7 +238,7 @@ func Test_runSessionStart(t *testing.T) {
 			e.executable = ownExe(t, root)
 			assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
 			_, text := contextOf(t, out.String())
-			assert.Equal(t, msgStale+" "+msgRebuildStarted, text)
+			assert.Equal(t, msgRebuild, text, "作り直しを起動したら、手で build を打たせる文を出さない")
 			assert.Equal(t, [][]string{{"rebuild", "-root", root}}, r.background)
 		})
 	})

@@ -520,5 +520,5 @@ func TestGeneratedHookCommand(t *testing.T) {
 	})
 }
 
-// staleLaunched は、起動部の木の binary（その木の tmp/bin/agent-hook）が古いときの知らせ。作り直しを起動したことを添える。
-const staleLaunched = msgGuardStale + " " + msgRebuildStarted
+// staleLaunched は、起動部の木の binary（その木の tmp/bin/agent-hook）が古いときの知らせ。作り直しを起動したことを言う。
+const staleLaunched = msgGuardRebuild
