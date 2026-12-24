@@ -90,6 +90,10 @@ hadolint = "2.17.0"
 # 供給網の衛生の報告。action ではなく CLI を直接実行する理由は ADR-0501 決定6。
 "aqua:ossf/scorecard" = "5.7.0"
 
+# エージェントの設定の走査（.github/workflows/agent-config-scan.yaml）。上流の action ではなく CLI を直接実行し、版をここと
+# workflow の規則の版（--rules-ref）に置く（ADR-0501 決定6）。
+"github:trustabl/agent-reliability-analyzer" = "0.1.18"
+
 "aqua:crate-ci/typos" = "1.53.0"
 
 "aqua:editorconfig-checker/editorconfig-checker" = "4.1.0"
