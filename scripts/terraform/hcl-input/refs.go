@@ -143,25 +143,7 @@ func (w *walker) walk(e hclsyntax.Expression, sc scope) (int, error) {
 
 		return -1, w.each(sc, e.Each)
 	case *hclsyntax.ForExpr:
-		if err := w.each(sc, e.CollExpr); err != nil {
-			return -1, err
-		}
-		inner := scope{within: sc.within, locals: map[string]bool{}, filter: sc.filter}
-		for name := range sc.locals {
-			inner.locals[name] = true
-		}
-		for _, name := range []string{e.KeyVar, e.ValVar} {
-			if name != "" {
-				inner.locals[name] = true
-			}
-		}
-		if err := w.each(inner, e.KeyExpr, e.ValExpr); err != nil {
-			return -1, err
-		}
-		cond := inner
-		cond.filter = true
-
-		return -1, w.each(cond, e.CondExpr)
+		return -1, w.walkFor(e, sc)
 	case *hclsyntax.ObjectConsKeyExpr:
 		if !e.ForceNonLiteral && hcl.ExprAsKeyword(e.Wrapped) != "" {
 			return -1, nil
@@ -200,6 +182,30 @@ func (w *walker) walk(e hclsyntax.Expression, sc scope) (int, error) {
 	default:
 		return -1, xerrors.Wrapf(errUnknownExpression, "%s: %T", e.Range(), e)
 	}
+}
+
+// walkFor は for 式 e を歩きます。collection は sc のまま、キー・値・条件は反復変数を locals に足した
+// スコープで歩き、条件の中だけを filter にします。
+func (w *walker) walkFor(e *hclsyntax.ForExpr, sc scope) error {
+	if err := w.each(sc, e.CollExpr); err != nil {
+		return err
+	}
+	inner := scope{within: sc.within, locals: map[string]bool{}, filter: sc.filter}
+	for name := range sc.locals {
+		inner.locals[name] = true
+	}
+	for _, name := range []string{e.KeyVar, e.ValVar} {
+		if name != "" {
+			inner.locals[name] = true
+		}
+	}
+	if err := w.each(inner, e.KeyExpr, e.ValExpr); err != nil {
+		return err
+	}
+	cond := inner
+	cond.filter = true
+
+	return w.each(cond, e.CondExpr)
 }
 
 // each は、exprs を順に、鎖の外の式として歩きます。nil の要素（for のキーや条件の欠け）は飛ばします。

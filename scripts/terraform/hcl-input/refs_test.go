@@ -624,6 +624,47 @@ func Test_checkRefs(t *testing.T) {
 	})
 }
 
+func Test_walker_walkFor(t *testing.T) {
+	t.Parallel()
+
+	forExpr := func(t *testing.T, src string) *hclsyntax.ForExpr {
+		t.Helper()
+		e, ok := parseExpr(t, src).(*hclsyntax.ForExpr)
+		require.True(t, ok, "fixture の式が for 式でない")
+
+		return e
+	}
+
+	t.Run("反復変数をキーと値と条件のスコープへ足し、条件の中だけを filter にする", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		require.NoError(t, w.walkFor(forExpr(t, `{for k, v in var.m : k => local.p if v != local.z}`), scope{}))
+		assert.Equal(t, []ref{
+			{Root: "var", Steps: []step{{Kind: stepAttr, Name: "m"}}, Within: []within{}},
+			{Root: "local", Steps: []step{{Kind: stepAttr, Name: "p"}}, Within: []within{}},
+			{Root: "local", Steps: []step{{Kind: stepAttr, Name: "z"}}, Within: []within{}, Filter: true},
+		}, w.refs)
+	})
+
+	t.Run("外のスコープの locals を引き継ぎ、呼び出し側の locals を書き換えない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		outer := map[string]bool{"each": true}
+		require.NoError(t, w.walkFor(forExpr(t, `[for x in each.value : x]`), scope{locals: outer}))
+		assert.Empty(t, w.refs)
+		assert.Equal(t, map[string]bool{"each": true}, outer)
+	})
+
+	t.Run("collection の誤りで止まり、値を歩かない", func(t *testing.T) {
+		t.Parallel()
+		w := &walker{}
+		e := forExpr(t, `[for x in var.l : local.v]`)
+		e.CollExpr = newUnknown()
+		require.ErrorIs(t, w.walkFor(e, scope{}), errUnknownExpression)
+		assert.Empty(t, w.refs)
+	})
+}
+
 func Test_walker_each(t *testing.T) {
 	t.Parallel()
 
