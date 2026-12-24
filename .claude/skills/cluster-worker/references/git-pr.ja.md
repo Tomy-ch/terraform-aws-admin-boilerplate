@@ -1,3 +1,5 @@
+> このファイルは `git-pr.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # git と PR（worker）
 
 `/cluster-worker` §2・§3 の詳細である。禁止（force push・rebase・amend の後の push・保護ブランチの checkout）は

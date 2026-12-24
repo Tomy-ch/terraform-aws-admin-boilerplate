@@ -1,3 +1,5 @@
+> このファイルは `aws-terraform.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # AWS と Terraform（worker）
 
 Provider の schema の確かめ方は `AGENTS.md` *正典となる文書* と ADR-0501 決定21、テストの層は ADR-0401 決定4、

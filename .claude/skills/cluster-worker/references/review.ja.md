@@ -1,3 +1,5 @@
+> このファイルは `review.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # レビュー（worker）
 
 `/cluster-worker` §5 の詳細である。3つの主題（`/impl-review`・`/test-review`・`/settle-comments`）とレビューへの
