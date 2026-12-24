@@ -117,6 +117,13 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "h/a: binary の名前が g/a と重なる")
 	})
 
+	t.Run("-layout で置き場が正しくても、照合の対象が0件なら番兵で返す", func(t *testing.T) {
+		t.Parallel()
+		root := writeGo(t, map[string]string{"g/a/main.go": "package main\n\nfunc main() {}\n"})
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"-root", root, "-layout"}, &out), errNoSubject)
+	})
+
 	t.Run("-layout で道具が0件なら成功で返さない", func(t *testing.T) {
 		t.Parallel()
 		root := writeGo(t, map[string]string{"lib/p/p.go": "package p\n\nfunc Foo() {}\n"})

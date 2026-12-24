@@ -416,14 +416,18 @@ const (
 	liveCheckDirFlat = "bootstrap-check"
 )
 
-// bootstrapCheckDir は、版の木 tree で bootstrap-check の package の置き場を返します。どの候補も無ければ errCILiveRun。
+// errNoChecker は、版の木に bootstrap-check の package の置き場が無いことです（errCILiveRun と合わせて返す）。
+var errNoChecker = xerrors.New("版の木に bootstrap-check の package が無い")
+
+// bootstrapCheckDir は、版の木 tree で bootstrap-check の package の置き場を返します。どの候補も無ければ errCILiveRun と
+// errNoChecker。
 func bootstrapCheckDir(tree string) (string, error) {
 	for _, dir := range bootstrapCheckDirs {
 		if fi, err := os.Stat(filepath.Join(tree, "scripts", filepath.FromSlash(dir))); err == nil && fi.IsDir() {
 			return dir, nil
 		}
 	}
-	return "", xerrors.Wrapf(errCILiveRun, "版の木に bootstrap-check の package が無い（候補 %s）", strings.Join(bootstrapCheckDirs, "・"))
+	return "", errors.Join(errCILiveRun, xerrors.Wrapf(errNoChecker, "候補 %s", strings.Join(bootstrapCheckDirs, "・")))
 }
 
 // runQuiet は、出力を捨てて段を起動し、0 でなければ失敗にします（plan の値を出さない）。

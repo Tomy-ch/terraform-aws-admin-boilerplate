@@ -120,8 +120,9 @@ func TestScan(t *testing.T) {
 
 	t.Run("直下にテストのファイルしか無い置き場も、道具が1段深い形として崩れ", func(t *testing.T) {
 		t.Parallel()
-		_, bad, err := Scan(mk(t, "a/x/main.go", "a/extra/placeholder_test.go", "a/extra/probe/main.go"))
+		n, bad, err := Scan(mk(t, "a/x/main.go", "a/extra/placeholder_test.go", "a/extra/probe/main.go"))
 		require.NoError(t, err)
+		assert.Equal(t, 1, n, "崩れた置き場は数えない")
 		assert.Equal(t, []string{"a/extra: 置き場の直下にテストでない Go のファイルが無い"}, bad)
 	})
 
@@ -130,8 +131,9 @@ func TestScan(t *testing.T) {
 		dir := mk(t, "a/x/main.go")
 		require.NoError(t, os.Symlink("a", filepath.Join(dir, "h")))
 		require.NoError(t, os.Symlink("x", filepath.Join(dir, "a", "y")))
-		_, bad, err := Scan(dir)
+		n, bad, err := Scan(dir)
 		require.NoError(t, err)
+		assert.Equal(t, 1, n, "崩れた置き場は数えない")
 		assert.Equal(t, []string{"a/y: 置き場がシンボリックリンク", "h: 区分がシンボリックリンク"}, bad)
 	})
 
@@ -185,6 +187,12 @@ func Test_hasGo(t *testing.T) {
 	t.Run("テストのファイルだけなら無い", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, hasGo(mk(t, map[string]bool{"x_test.go": false})))
+	})
+	t.Run(".go の名前のシンボリックリンクだけなら無い", func(t *testing.T) {
+		t.Parallel()
+		dir := mk(t, map[string]bool{"real.txt": false})
+		require.NoError(t, os.Symlink("real.txt", filepath.Join(dir, "main.go")))
+		assert.False(t, hasGo(dir))
 	})
 	t.Run(".go のファイルがあれば在る", func(t *testing.T) {
 		t.Parallel()

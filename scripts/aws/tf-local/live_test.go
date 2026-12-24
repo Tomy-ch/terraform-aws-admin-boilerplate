@@ -402,6 +402,7 @@ func Test_bootstrapCheckDir(t *testing.T) {
 		t.Parallel()
 		_, err := bootstrapCheckDir(mk(t))
 		require.ErrorIs(t, err, errCILiveRun)
+		require.ErrorIs(t, err, errNoChecker)
 	})
 }
 
@@ -583,7 +584,7 @@ func Test_ciRunLive(t *testing.T) {
 
 		err := ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live")
 		require.ErrorIs(t, err, errCILiveRun)
-		assert.Contains(t, err.Error(), "bootstrap-check の package が無い", "置き場を探して落ちた")
+		require.ErrorIs(t, err, errNoChecker, "置き場を探して落ちた")
 		assert.Equal(t, []string{stepGitFetch, stepGitRevParse, stepGitArchive, stepCIInit, stepCIPlanNoLock, stepCIShow}, stepsOf(t, k),
 			"版の plan まで済ませてから置き場を探し、build も評価も起動しない")
 	})
