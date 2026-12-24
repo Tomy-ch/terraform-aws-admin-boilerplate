@@ -44,7 +44,7 @@ func Test_run(t *testing.T) {
 			return nil
 		}
 		var out bytes.Buffer
-		code, err := run(context.Background(), []string{"run", "-fuzztime", "5s"}, dir, runGo, &out)
+		code, err := run(context.Background(), []string{"run", "-fuzztime", "5s"}, dir, nil, runGo, &out)
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, [][]string{
@@ -60,7 +60,7 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, map[string]string{"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc FuzzA(f *testing.F) {}\n"})
 		var got []string
 		runGo := func(_ context.Context, _ string, args []string) error { got = args; return nil }
-		code, err := run(context.Background(), []string{"run"}, dir, runGo, &bytes.Buffer{})
+		code, err := run(context.Background(), []string{"run"}, dir, nil, runGo, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, "1m0s", got[6])
@@ -78,7 +78,7 @@ func Test_run(t *testing.T) {
 			}
 			return nil
 		}
-		code, err := run(context.Background(), []string{"run"}, dir, runGo, &bytes.Buffer{})
+		code, err := run(context.Background(), []string{"run"}, dir, nil, runGo, &bytes.Buffer{})
 		require.ErrorIs(t, err, errFailed)
 		assert.Equal(t, 1, code)
 		assert.Equal(t, []string{"^FuzzA$", "^FuzzB$"}, ran)
@@ -91,7 +91,7 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
 		runGo := func(context.Context, string, []string) error { t.Fatal("go を起動しました"); return nil }
 		for _, ft := range []string{"61s", "2000000h"} {
-			code, err := run(context.Background(), []string{"run", "-fuzztime", ft, "-max-total", "2m"}, dir, runGo, &bytes.Buffer{})
+			code, err := run(context.Background(), []string{"run", "-fuzztime", ft, "-max-total", "2m"}, dir, nil, runGo, &bytes.Buffer{})
 			require.ErrorIs(t, err, errBudget, ft)
 			assert.Equal(t, 2, code, ft)
 		}
@@ -103,7 +103,7 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
 		n := 0
 		runGo := func(context.Context, string, []string) error { n++; return nil }
-		code, err := run(context.Background(), []string{"run", "-fuzztime", "60s", "-max-total", "2m"}, dir, runGo, &bytes.Buffer{})
+		code, err := run(context.Background(), []string{"run", "-fuzztime", "60s", "-max-total", "2m"}, dir, nil, runGo, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, 2, n)
@@ -113,7 +113,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"lib/a/a_test.go": twoTargets})
-		code, err := run(context.Background(), []string{"list", "-fuzztime", "1h", "-max-total", "1s"}, dir, nil, &bytes.Buffer{})
+		code, err := run(context.Background(), []string{"list", "-fuzztime", "1h", "-max-total", "1s"}, dir, nil, nil, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 	})
@@ -128,7 +128,7 @@ func Test_run(t *testing.T) {
 		})
 		runGo := func(context.Context, string, []string) error { t.Fatal("go を起動しました"); return nil }
 		var out bytes.Buffer
-		code, err := run(context.Background(), []string{"list"}, dir, runGo, &out)
+		code, err := run(context.Background(), []string{"list"}, dir, nil, runGo, &out)
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Equal(t, "./lib/0 FuzzZ\n./lib/a FuzzA\n./lib/a FuzzB\n./lib/b FuzzA\n", out.String())
@@ -140,7 +140,7 @@ func Test_run(t *testing.T) {
 		writeTree(t, dir, map[string]string{"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"})
 		for _, sub := range []string{"list", "run"} {
 			runGo := func(context.Context, string, []string) error { t.Fatal("go を起動しました"); return nil }
-			code, err := run(context.Background(), []string{sub}, dir, runGo, &bytes.Buffer{})
+			code, err := run(context.Background(), []string{sub}, dir, nil, runGo, &bytes.Buffer{})
 			require.ErrorIs(t, err, errNoTargets, sub)
 			assert.Equal(t, 2, code, sub)
 		}
@@ -151,7 +151,7 @@ func Test_run(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": twoTargets})
 		for _, args := range [][]string{nil, {"fuzz"}, {"run", "extra"}, {"run", "-fuzztime", "0s"}, {"run", "-fuzztime", "-1s"}, {"run", "-fuzztime", "10x"}, {"run", "-unknown"}, {"run", "-max-total", "-1s"}} {
-			code, err := run(context.Background(), args, dir, nil, &bytes.Buffer{})
+			code, err := run(context.Background(), args, dir, nil, nil, &bytes.Buffer{})
 			require.ErrorIs(t, err, errUsage, args)
 			assert.Equal(t, 2, code, args)
 		}
@@ -159,7 +159,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("対象を読めなければ 2 を返す", func(t *testing.T) {
 		t.Parallel()
-		code, err := run(context.Background(), []string{"list"}, filepath.Join(t.TempDir(), "missing"), nil, &bytes.Buffer{})
+		code, err := run(context.Background(), []string{"list"}, filepath.Join(t.TempDir(), "missing"), nil, nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errRead)
 		assert.Equal(t, 2, code)
 	})
@@ -179,7 +179,7 @@ func Test_discover(t *testing.T) {
 			"_skip/s_test.go":        "package broken {",
 			"c/c.go":                 "package c\n\nimport \"testing\"\n\nfunc FuzzNotATest(f *testing.F) {}\n",
 		})
-		got, err := discover(dir)
+		got, err := discover(dir, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []target{{Pkg: "./a/x", Name: "FuzzX"}, {Pkg: "./b", Name: "FuzzY"}, {Pkg: "./b", Name: "FuzzZ"}}, got)
 	})
@@ -194,9 +194,33 @@ func Test_discover(t *testing.T) {
 			"a/untagged_test.go":   "//go:build !never\n\npackage a\n\nimport \"testing\"\n\nfunc FuzzBuilt(f *testing.F) {}\n",
 			"a/broken_ios_test.go": "package broken {",
 		})
-		got, err := discover(dir)
+		got, err := discover(dir, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []target{{Pkg: "./a", Name: "FuzzA"}, {Pkg: "./a", Name: "FuzzB"}, {Pkg: "./a", Name: "FuzzBuilt"}}, got)
+	})
+
+	t.Run("GOFLAGS の build tag を渡すと、その tag のファイルも go test と同じに読む", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{
+			"a/a_test.go":   twoTargets,
+			"a/int_test.go": "//go:build integration\n\npackage a\n\nimport \"testing\"\n\nfunc FuzzInt(f *testing.F) {}\n",
+		})
+		got, err := discover(dir, nil)
+		require.NoError(t, err)
+		assert.Len(t, got, 2)
+		got, err = discover(dir, []string{"integration"})
+		require.NoError(t, err)
+		assert.Equal(t, []target{{Pkg: "./a", Name: "FuzzA"}, {Pkg: "./a", Name: "FuzzB"}, {Pkg: "./a", Name: "FuzzInt"}}, got)
+	})
+
+	t.Run("コメントの中の識別子でない func Fuzz の行は数えない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeTree(t, dir, map[string]string{"a/a_test.go": "package a\n\nimport \"testing\"\n\n/*\nfunc Fuzz.example(\nfunc Fuzz-x(\n*/\n\nfunc FuzzA(f *testing.F) {}\n"})
+		got, err := discover(dir, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []target{{Pkg: "./a", Name: "FuzzA"}}, got)
 	})
 
 	t.Run("別名で import した testing と、Fuzz の後が小文字でない名前（記号・数字・小文字でない文字）も対象にする", func(t *testing.T) {
@@ -205,7 +229,7 @@ func Test_discover(t *testing.T) {
 		writeTree(t, dir, map[string]string{
 			"a/a_test.go": "package a\n\nimport tt \"testing\"\n\nfunc Fuzz日本語(f *tt.F) {}\n\nfunc Fuzz_x(f *tt.F) {}\n\nfunc Fuzz(f *tt.F) {}\n\nfunc Fuzz1(f *tt.F) {}\n\nfunc Fuzzy(f *tt.F) {}\n",
 		})
-		got, err := discover(dir)
+		got, err := discover(dir, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []target{{Pkg: "./a", Name: "Fuzz"}, {Pkg: "./a", Name: "Fuzz1"}, {Pkg: "./a", Name: "Fuzz_x"}, {Pkg: "./a", Name: "Fuzz日本語"}}, got)
 	})
@@ -221,7 +245,7 @@ func Test_discover(t *testing.T) {
 		} {
 			dir := t.TempDir()
 			writeTree(t, dir, files)
-			_, err := discover(dir)
+			_, err := discover(dir, nil)
 			require.ErrorIs(t, err, errCount, name)
 		}
 	})
@@ -230,13 +254,13 @@ func Test_discover(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": "package a\n"})
-		_, err := discover(dir)
+		_, err := discover(dir, nil)
 		require.ErrorIs(t, err, errNoTargets)
 	})
 
 	t.Run("テストのファイルが1つも無いディレクトリも errNoTargets", func(t *testing.T) {
 		t.Parallel()
-		_, err := discover(t.TempDir())
+		_, err := discover(t.TempDir(), nil)
 		require.ErrorIs(t, err, errNoTargets)
 	})
 
@@ -244,7 +268,7 @@ func Test_discover(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc FuzzA(f *testing.F) {}\n\nfunc FuzzB(t *testing.T) {}\n"})
-		_, err := discover(dir)
+		_, err := discover(dir, nil)
 		require.ErrorIs(t, err, errCount)
 	})
 
@@ -252,7 +276,7 @@ func Test_discover(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": twoTargets, "b/b_test.go": "package b\nfunc FuzzB(f *testing.F) {"})
-		_, err := discover(dir)
+		_, err := discover(dir, nil)
 		require.ErrorIs(t, err, errRead)
 	})
 
@@ -262,7 +286,7 @@ func Test_discover(t *testing.T) {
 		dir := t.TempDir()
 		writeTree(t, dir, map[string]string{"a/a_test.go": twoTargets})
 		require.NoError(t, os.Chmod(filepath.Join(dir, "a", "a_test.go"), 0))
-		_, err := discover(dir)
+		_, err := discover(dir, nil)
 		require.ErrorIs(t, err, errRead)
 	})
 }
@@ -297,6 +321,28 @@ func Test_takesF(t *testing.T) {
 	}
 }
 
+func Test_buildTags(t *testing.T) {
+	t.Parallel()
+	for goflags, want := range map[string][]string{
+		"":                                nil,
+		"-mod=readonly":                   nil,
+		"-tags=a,b":                       {"a", "b"},
+		"--tags=a":                        {"a"},
+		"-tags a,b -mod=mod":              {"a", "b"},
+		"-tags=a -tags=c":                 {"c"},
+		"-tags":                           nil,
+		"-race -tags=integration -v=true": {"integration"},
+	} {
+		assert.Equal(t, want, buildTags(goflags), goflags)
+	}
+}
+
+func Test_splitTags(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a", "b", "c"}, splitTags("a,b c"))
+	assert.Empty(t, splitTags(""))
+}
+
 func Test_isFuzzName(t *testing.T) {
 	t.Parallel()
 	for name, want := range map[string]bool{
@@ -322,6 +368,7 @@ func Test_goRunner(t *testing.T) {
 		"printf '%s|%s|%s\\n' \"$PWD\" \"$GOWORK\" \"$*\" > \"$FAKE_GO_LOG\"\n"+
 		"[ \"$1\" = fail ] && exit 3\nexit 0\n", 0o700)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOWORK", "auto") // 親の値を off 以外にして、goRunner の上書きを見る
 
 	t.Run("go を dir で GOWORK=off にして起動し、成功なら nil を返す", func(t *testing.T) {
 		dir := t.TempDir()

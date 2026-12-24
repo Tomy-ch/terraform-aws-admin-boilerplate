@@ -48,7 +48,7 @@ var (
 
 // fuzzLineRe は、AST とは別の経路で数える、fuzz の対象の宣言の行の形です。`Fuzz` の直後が小文字でない名前（Go の
 // テストの名前の規則）の、レシーバの無い関数の宣言の行。
-var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz(?:[^\p{Ll}(\s][^(\s]*)?\(`)
+var fuzzLineRe = regexp.MustCompile(`(?m)^func Fuzz(?:[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{Nd}_][\p{L}\p{Nd}_]*)?\(`)
 
 // target は fuzz の対象1つ。Pkg は scripts/ からの相対の package のパス（`./lib/mdscan` の形）。
 type target struct {
@@ -61,14 +61,15 @@ type runFunc func(ctx context.Context, dir string, args []string) error
 
 func main() {
 	log.SetFlags(0)
-	code, err := run(context.Background(), os.Args[1:], "scripts", goRunner, os.Stdout)
+	code, err := run(context.Background(), os.Args[1:], "scripts", buildTags(os.Getenv("GOFLAGS")), goRunner, os.Stdout)
 	if err != nil {
 		log.Print("❌ go-fuzz: ", err)
 	}
 	os.Exit(code)
 }
 
-func run(ctx context.Context, args []string, scripts string, runGo runFunc, out io.Writer) (int, error) {
+// run の tags は、起動する go test が GOFLAGS から受ける build tag。列挙を go test と同じ tag で行う。
+func run(ctx context.Context, args []string, scripts string, tags []string, runGo runFunc, out io.Writer) (int, error) {
 	if len(args) == 0 || (args[0] != "list" && args[0] != "run") {
 		return 2, errUsage
 	}
@@ -79,7 +80,7 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 	if err := fl.Parse(args[1:]); err != nil || fl.NArg() != 0 || *fuzztime <= 0 || *maxTotal < 0 {
 		return 2, errUsage
 	}
-	targets, err := discover(scripts)
+	targets, err := discover(scripts, tags)
 	if err != nil {
 		return 2, err
 	}
@@ -110,7 +111,9 @@ func run(ctx context.Context, args []string, scripts string, runGo runFunc, out 
 
 // discover は、scripts の下の `*_test.go` から fuzz の対象を、package と名前の順に返します。testdata と、名前が `.` か
 // `_` で始まるディレクトリは Go が package として読まないので降りない。
-func discover(scripts string) ([]target, error) {
+func discover(scripts string, tags []string) ([]target, error) {
+	bc := build.Default
+	bc.BuildTags = tags
 	var targets []target
 	err := filepath.WalkDir(scripts, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -126,7 +129,7 @@ func discover(scripts string) ([]target, error) {
 			return nil
 		}
 		dir, name := filepath.Split(p)
-		if ok, err := build.Default.MatchFile(dir, name); err != nil {
+		if ok, err := bc.MatchFile(dir, name); err != nil {
 			return xerrors.Wrapf(errRead, "%s: %v", p, err)
 		} else if !ok {
 			return nil
@@ -170,6 +173,28 @@ func discover(scripts string) ([]target, error) {
 		return targets[i].Name < targets[j].Name
 	})
 	return targets, nil
+}
+
+// buildTags は、GOFLAGS の `-tags=a,b`・`-tags a,b`・`--tags=…` が渡す build tag を返します（後に書いたものが勝つ）。
+func buildTags(goflags string) []string {
+	var tags []string
+	fs := strings.Fields(goflags)
+	for i := 0; i < len(fs); i++ {
+		f := strings.TrimPrefix(fs[i], "-")
+		switch {
+		case strings.HasPrefix(f, "-tags=") || strings.HasPrefix(f, "tags="):
+			tags = splitTags(f[strings.Index(f, "=")+1:])
+		case (f == "tags" || f == "-tags") && i+1 < len(fs):
+			i++
+			tags = splitTags(fs[i])
+		}
+	}
+	return tags
+}
+
+// splitTags は、カンマか空白で区切った build tag の並びを返します。
+func splitTags(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
 // isFuzzName は、name が Go の fuzz の対象の名前の規則（`Fuzz` の後が空か、小文字で始まらない）に当たるかを返します。
