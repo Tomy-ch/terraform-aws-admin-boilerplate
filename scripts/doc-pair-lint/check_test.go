@@ -61,6 +61,22 @@ func Test_comparePair(t *testing.T) {
 		})
 	}
 
+	t.Run("定義の無い角括弧の地の文は、訳で言い換えてもリンクの食い違いにしない", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\nUse map[string][]byte.\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n文字列をキーにしたバイト列のマップを使う。\n"
+		assert.Empty(t, comparePair(skillPair, doc, ja))
+	})
+
+	t.Run("定義の無いラベルの後ろの inline のリンクの指し先が違えば挙げる", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\n[Note][ref](a.md)\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n[注][ref](b.md)\n"
+		got := comparePair(skillPair, doc, ja)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "1 番目: 正本 \"a.md\" / 訳 \"b.md\"")
+	})
+
 	t.Run("参照の使用が別の定義を指せば、定義の並びが同じでも挙げる", func(t *testing.T) {
 		t.Parallel()
 		doc := "# T\n\nSee [Guide][a].\n\n[a]: a.md\n[b]: b.md\n"

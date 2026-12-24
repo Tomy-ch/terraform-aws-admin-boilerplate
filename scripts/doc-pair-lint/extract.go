@@ -7,7 +7,8 @@ package main
 //     並べただけの行で閉じる。閉じなければ文書の末尾まで。フェンスの中は見出しにもリンクにも印にもならない。
 //   - 見出し: 0-3 の字下げの後ろの `#`×1-6 と空白（ATX）と、段落の行の次の `===` / `---`（setext）。
 //   - リンク: inline のリンクと画像 `[t](dest "title")`、参照の定義 `[x]: dest`、`<scheme:...>` の autolink、参照の
-//     使用 `[t][x]`・`[x][]`（文書の中の定義の指し先に解決して並べる。定義が無ければ解決できない印として並べる）。
+//     使用 `[t][x]`・`[x][]`（文書の中の定義の指し先に解決して並べる。定義の無いラベルは参照でなく、ただの文字）。
+//     参照の使用は1行の中で閉じるものだけを読み、ラベルが行をまたぐものは読まない。
 //     inline code の中と HTML コメントの中は読まない。リンクの文字の中のリンク（`[![img](a)](b)`）は外、内の順。
 //     `[x]` だけの短縮の参照は、角括弧の地の文と見分けられないので読まない。
 //   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
@@ -71,22 +72,28 @@ type extractor struct {
 	commentAt  int
 	commentBuf strings.Builder
 	prevPara   bool
-	// defs は参照の定義のラベル（正規化したもの）から指し先へ、uses は links の中の参照の使用の位置からラベルへ。
-	defs map[string]string
-	uses map[int]string
+	// defs は、この読みで出会った参照の定義（正規化したラベルから指し先へ。同じラベルは最初の定義）。known は、
+	// 先の読みで集めた文書全体の定義で、参照の使用はこれに在るラベルだけをリンクとして読む。
+	defs  map[string]string
+	known map[string]string
 }
-
-// unresolvedRef は、定義の無い参照の使用を links に並べるときの頭。どの指し先とも一致しない。
-const unresolvedRef = "\x00未定義の参照:"
 
 // refLabel は、参照のラベルを照らす形にします（大文字小文字と空白の並びを問わない）。
 func refLabel(l string) string {
 	return strings.ToLower(strings.Join(strings.Fields(l), " "))
 }
 
-// extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。
+// extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。参照の定義は使用より
+// 後ろに置けるので、1度目の読みで定義を集め、2度目の読みで使用を解決する。
 func extract(content string, skip int) structure {
-	var x extractor
+	first := read(content, skip, nil)
+
+	return read(content, skip, first.defs).s
+}
+
+// read は、known を文書全体の参照の定義として1度読みます。
+func read(content string, skip int, known map[string]string) extractor {
+	x := extractor{known: known}
 	off := 0
 	for i, line := range strings.Split(content, "\n") {
 		if i >= skip {
@@ -101,15 +108,8 @@ func extract(content string, skip int) structure {
 		x.s.markers[i].text = content[x.s.markers[i].start:x.s.markers[i].end]
 	}
 	x.s.regions = regions(content, x.s.markers)
-	for i, label := range x.uses {
-		if dest, ok := x.defs[label]; ok {
-			x.s.links[i] = dest
-		} else {
-			x.s.links[i] = unresolvedRef + label
-		}
-	}
 
-	return x.s
+	return x
 }
 
 // line は1行を読みます。off はその行の頭の、文書の中のバイトの位置。
@@ -228,16 +228,16 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			}
 			dest, textEnd, end, ok := parseLink(s, start)
 			if !ok {
+				// 定義の無いラベルは参照ではない（`map[string][]byte` のような角括弧の地の文）。`[` の次から読み直すので、
+				// 続く `[x](dest)` は inline のリンクとして読む。
 				if label, textEnd, end, ok := parseRefUse(s, start); ok {
-					if x.uses == nil {
-						x.uses = map[int]string{}
-					}
-					x.uses[len(x.s.links)] = label
-					x.s.links = append(x.s.links, "")
-					x.scan(s[start+1:textEnd], off+start+1, false)
-					i = end
+					if dest, defined := x.known[label]; defined {
+						x.s.links = append(x.s.links, dest)
+						x.scan(s[start+1:textEnd], off+start+1, false)
+						i = end
 
-					continue
+						continue
+					}
 				}
 				i = start + 1
 

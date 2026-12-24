@@ -538,15 +538,40 @@ func copyRegions(dst, src string) (string, error) {
 			return "", xerrors.Wrapf(errRegion, "%s の区間 %s は組の表の区間ではありません", adrTranslationPath, d.name)
 		}
 
-		// 訳の区間の中身も生成の形であることを求める。END が人の散文を巻き込んだ訳を、正本の表で上書きしない。
-		if err := generatedShape(d.name, dstLines[d.begin+1:d.end]); err != nil {
+		// 訳の区間の中身も、生成の形の表1つであることを求める。END が人の散文や、空行を挟んで手で書いた表の行を
+		// 巻き込んだ訳を、正本の表で上書きしない。
+		body := dstLines[d.begin+1 : d.end]
+		if err := generatedShape(d.name, body); err != nil {
 			return "", xerrors.Wrapf(err, "%s", adrTranslationPath)
+		}
+		if err := oneBlock(body); err != nil {
+			return "", xerrors.Wrapf(err, "%s の区間 %s", adrTranslationPath, d.name)
 		}
 
 		dstLines = slices.Concat(dstLines[:d.begin+1], srcLines[s.begin+1:s.end], dstLines[d.end:])
 	}
 
 	return strings.Join(dstLines, "\n"), nil
+}
+
+// oneBlock は、body の前後の空行を除いた中に空行が無いことを確かめます。
+func oneBlock(body []string) error {
+	first, last := -1, -1
+	for i, l := range body {
+		if strings.TrimSpace(l) != "" {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	for i := first + 1; i < last; i++ {
+		if strings.TrimSpace(body[i]) == "" {
+			return xerrors.Wrapf(errRegion, "表の行の間に空行があります（区間の %d 行目）", i+1)
+		}
+	}
+
+	return nil
 }
 
 // namedRegion は、印の対1つの名前と行の位置。

@@ -94,31 +94,31 @@ func extractLinks(t *testing.T) {
 	}{
 		"inline のリンクと title": {in: `[a](x.md "t") [b](<y z.md>)` + "\n", want: []string{"x.md", "y z.md"}},
 		"画像":                 {in: "![alt](img.png)\n", want: []string{"img.png"}},
-		"リンクの文字の中の画像は外、内の順":             {in: "[![b](badge.svg)](https://e.example/x)\n", want: []string{"https://e.example/x", "badge.svg"}},
-		"入れ子の角括弧":                       {in: "[a [b] c](d.md)\n", want: []string{"d.md"}},
-		"指し先の中の対の丸括弧":                   {in: "[a](f(x).md)\n", want: []string{"f(x).md"}},
-		"inline code の中は読まない":           {in: "`[a](x.md)` [b](y.md)\n", want: []string{"y.md"}},
-		"二重のバッククォートの中も読まない":             {in: "``a ` [b](x.md)`` c\n", want: nil},
-		"閉じないバッククォートはただの文字":             {in: "` [a](x.md)\n", want: []string{"x.md"}},
-		"逃がした角括弧はリンクでない":                {in: `\[a](x.md)` + "\n", want: nil},
-		"参照の定義":                         {in: "[ref]: ../a.md#h\n[r2]: <b.md> \"t\"\n", want: []string{"../a.md", "b.md"}},
-		"参照の使用は定義の指し先に解決する":             {in: "[a][Ref] [b][]\n\n[ref]: x.md\n[b]: y.md\n", want: []string{"x.md", "y.md", "x.md", "y.md"}},
-		"定義の無い参照の使用は解決できない印":            {in: "[a][nope]\n", want: []string{unresolvedRef + "nope"}},
-		"同じラベルの2つ目の定義は使わない":             {in: "[a][r]\n\n[r]: x.md\n[r]: y.md\n", want: []string{"x.md", "x.md", "y.md"}},
-		"参照の使用の文字の中の画像は外、内の順":           {in: "[![b](badge.svg)][r]\n\n[r]: x.md\n", want: []string{"x.md", "badge.svg", "x.md"}},
-		"ラベルの空白の並びの違いは問わない":             {in: "[a][Foo  Bar]\n\n[foo bar]: x.md\n", want: []string{"x.md", "x.md"}},
-		"ラベルの閉じない参照の使用はリンクでない":          {in: "[a][b\n", want: nil},
-		"短縮の参照は読まない":                    {in: "[a] と [b]\n\n[a]: x.md\n", want: []string{"x.md"}},
-		"autolink":                      {in: "<https://e.example/a#b> <mailto:a@e.example>\n", want: []string{"https://e.example/a", "mailto:a@e.example"}},
-		"HTML のタグは autolink でない":        {in: "<br> <div class=x>\n", want: nil},
-		"空白を含む autolink は autolink でない": {in: "<https://e.example/a b>\n", want: nil},
-		"ページの中のアンカーは # として残す":           {in: "[a](#sec)\n", want: []string{"#"}},
-		"*.ja.md は *.md と読み、# を除く":      {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.md", "d.md?q=1"}},
-		"フェンスの中は読まない":                   {in: "```\n[a](x.md)\n<https://e.example>\n```\n", want: nil},
-		"HTML コメントの中は読まない":              {in: "<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)\n", want: []string{"z.md"}},
-		"閉じない丸括弧はリンクでない":                {in: "[a](x.md\n", want: nil},
-		"見出しの中のリンク":                     {in: "## [a](x.md)\n", want: []string{"x.md"}},
-		"字下げ4つの参照の定義は読まない":              {in: "    [r]: x.md\n", want: nil},
+		"リンクの文字の中の画像は外、内の順":                {in: "[![b](badge.svg)](https://e.example/x)\n", want: []string{"https://e.example/x", "badge.svg"}},
+		"入れ子の角括弧":                          {in: "[a [b] c](d.md)\n", want: []string{"d.md"}},
+		"指し先の中の対の丸括弧":                      {in: "[a](f(x).md)\n", want: []string{"f(x).md"}},
+		"inline code の中は読まない":              {in: "`[a](x.md)` [b](y.md)\n", want: []string{"y.md"}},
+		"二重のバッククォートの中も読まない":                {in: "``a ` [b](x.md)`` c\n", want: nil},
+		"閉じないバッククォートはただの文字":                {in: "` [a](x.md)\n", want: []string{"x.md"}},
+		"逃がした角括弧はリンクでない":                   {in: `\[a](x.md)` + "\n", want: nil},
+		"参照の定義":                            {in: "[ref]: ../a.md#h\n[r2]: <b.md> \"t\"\n", want: []string{"../a.md", "b.md"}},
+		"参照の使用は定義の指し先に解決する":                {in: "[a][Ref] [b][]\n\n[ref]: x.md\n[b]: y.md\n", want: []string{"x.md", "y.md", "x.md", "y.md"}},
+		"定義の無いラベルは参照でなく、続く inline のリンクを読む": {in: "Use map[string][]byte. [注][ref](a.md)\n", want: []string{"a.md"}},
+		"同じラベルの2つ目の定義は使わない":                {in: "[a][r]\n\n[r]: x.md\n[r]: y.md\n", want: []string{"x.md", "x.md", "y.md"}},
+		"参照の使用の文字の中の画像は外、内の順":              {in: "[![b](badge.svg)][r]\n\n[r]: x.md\n", want: []string{"x.md", "badge.svg", "x.md"}},
+		"ラベルの空白の並びの違いは問わない":                {in: "[a][Foo  Bar]\n\n[foo bar]: x.md\n", want: []string{"x.md", "x.md"}},
+		"ラベルの閉じない参照の使用はリンクでない":             {in: "[a][b\n", want: nil},
+		"短縮の参照は読まない":                       {in: "[a] と [b]\n\n[a]: x.md\n", want: []string{"x.md"}},
+		"autolink":                         {in: "<https://e.example/a#b> <mailto:a@e.example>\n", want: []string{"https://e.example/a", "mailto:a@e.example"}},
+		"HTML のタグは autolink でない":           {in: "<br> <div class=x>\n", want: nil},
+		"空白を含む autolink は autolink でない":    {in: "<https://e.example/a b>\n", want: nil},
+		"ページの中のアンカーは # として残す":              {in: "[a](#sec)\n", want: []string{"#"}},
+		"*.ja.md は *.md と読み、# を除く":         {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.md", "d.md?q=1"}},
+		"フェンスの中は読まない":                      {in: "```\n[a](x.md)\n<https://e.example>\n```\n", want: nil},
+		"HTML コメントの中は読まない":                 {in: "<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)\n", want: []string{"z.md"}},
+		"閉じない丸括弧はリンクでない":                   {in: "[a](x.md\n", want: nil},
+		"見出しの中のリンク":                        {in: "## [a](x.md)\n", want: []string{"x.md"}},
+		"字下げ4つの参照の定義は読まない":                 {in: "    [r]: x.md\n", want: nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -457,4 +457,21 @@ func Test_markerName(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func Test_read(t *testing.T) {
+	t.Parallel()
+
+	content := "[a][r]\n\n[r]: x.md\n"
+	t.Run("定義を知らない読みは、参照の使用をリンクにせず定義を集める", func(t *testing.T) {
+		t.Parallel()
+		x := read(content, 0, nil)
+		assert.Equal(t, []string{"x.md"}, x.s.links)
+		assert.Equal(t, map[string]string{"r": "x.md"}, x.defs)
+	})
+	t.Run("知っている定義で参照の使用を解決する", func(t *testing.T) {
+		t.Parallel()
+		x := read(content, 0, map[string]string{"r": "x.md"})
+		assert.Equal(t, []string{"x.md", "x.md"}, x.s.links)
+	})
 }

@@ -481,6 +481,13 @@ func Test_copyRegions(t *testing.T) {
 		require.ErrorIs(t, err, errRegion)
 	})
 
+	t.Run("訳の区間が空行を挟んで手で書いた表の行を巻き込んでいれば上書きせずに誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := copyRegions("<!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->\n"+header+"\n\n"+row+"\n<!-- END_WILDCARD_EXCEPTION_COMBOS -->", src)
+		require.ErrorIs(t, err, errRegion)
+	})
+
 	t.Run("組の表でない名前の区間は誤り", func(t *testing.T) {
 		t.Parallel()
 
@@ -502,4 +509,30 @@ func Test_copyRegions(t *testing.T) {
 		_, err := copyRegions("<!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->\n<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", src)
 		require.ErrorIs(t, err, errRegion)
 	})
+}
+
+func Test_oneBlock(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body []string
+		ok   bool
+	}{
+		"前後の空行は問わない": {body: []string{"", "a", "b", ""}, ok: true},
+		"空":          {body: nil, ok: true},
+		"空行だけ":       {body: []string{"", " "}, ok: true},
+		"行の間の空行は誤り":  {body: []string{"a", "", "b"}},
+		"空白だけの行も空行とみなす": {body: []string{"a", " \t", "b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := oneBlock(tc.body)
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errRegion)
+			}
+		})
+	}
 }
