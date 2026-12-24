@@ -852,3 +852,11 @@ func Test_skipTitle(t *testing.T) {
 		})
 	}
 }
+
+func Test_extract_参照の定義は段落を切る(t *testing.T) {
+	t.Parallel()
+
+	got := extract("para\n[A]: <c.ja.md#x>\n---\n", 0)
+	assert.Equal(t, []string{"c.md"}, got.links)
+	assert.Empty(t, got.headings, "参照の定義の次の --- は setext の下線でない")
+}

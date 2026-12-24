@@ -479,3 +479,15 @@ func Test_checkPath(t *testing.T) {
 		assert.Len(t, checkPath(declared, 4, "免除", "a/**b"), 2)
 	})
 }
+
+func Test_parseDecl_複数行の配列(t *testing.T) {
+	t.Parallel()
+
+	content := "[[pending]]\npaths = [\"a\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n\n" +
+		"[[pending]]\npaths = [\"b\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n"
+	d, err := parseDecl([]byte(content))
+	require.NoError(t, err)
+	require.Len(t, d.pending, 2)
+	assert.Equal(t, []string{"a"}, d.pending[0].paths)
+	assert.Equal(t, []string{"b"}, d.pending[1].paths, "前の配列の要素を混ぜない")
+}
