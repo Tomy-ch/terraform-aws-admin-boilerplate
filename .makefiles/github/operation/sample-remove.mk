@@ -22,3 +22,8 @@ setup-remove-samples:
 setup-remove-licensed:
 	@$(call RUN_SCRIPT,sample-remove,apply --class=licensed$(if $(ONLY), --only=$(ONLY),)$(if $(DRY_RUN), --dry-run,))
 	@$(if $(DRY_RUN),,{ [ ! -d scripts/sample-remove ] || $(MAKE) --no-print-directory sample-remove-paths-apply; } && $(MAKE) --no-print-directory check-callers-apply egress-apply makefiles-readme-apply agent-rules-apply)
+
+.PHONY: setup-remove-all ## 残っている区分（サンプルと費用の掛かる道具）をすべて取り除き、取り除く道具も消して、生成物を作り直す。DRY_RUN=1 で計画だけを表示
+setup-remove-all:
+	@$(call RUN_SCRIPT,sample-remove,apply$(if $(DRY_RUN), --dry-run,))
+	@$(if $(DRY_RUN),,{ [ ! -d scripts/sample-remove ] || $(MAKE) --no-print-directory sample-remove-paths-apply; } && $(MAKE) --no-print-directory check-callers-apply egress-apply makefiles-readme-apply agent-rules-apply)

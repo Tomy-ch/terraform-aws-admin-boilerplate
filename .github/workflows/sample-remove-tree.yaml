@@ -139,7 +139,7 @@ jobs:
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       - name: Run terraform validate, terraform test and the bootstrap plan expectation check after the removal
@@ -273,7 +273,7 @@ jobs:
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # Rego のテストは shard に分けずに全体を、plan への適用は reference と env の root のすべてへ。

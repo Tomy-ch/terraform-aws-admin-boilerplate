@@ -77,7 +77,7 @@ func Test_parseApplyArgs(t *testing.T) {
 
 		t.Run("区分と licensed の domain と --dry-run を読む", func(t *testing.T) {
 			t.Parallel()
-			a, err := parseApplyArgs([]string{"--class=licensed", "--only=paid, vendor,", "--dry-run"}, classDomains)
+			a, err := parseApplyArgs([]string{"--class=licensed", "--only=paid, vendor", "--dry-run"}, classDomains)
 			require.NoError(t, err)
 			assert.Equal(t, applyArgs{class: classLicensed, only: []string{"paid", "vendor"}, dryRun: true}, a)
 		})
@@ -97,6 +97,14 @@ func Test_parseApplyArgs(t *testing.T) {
 			for _, n := range []string{"sample", "tool", "nothing"} {
 				_, err := parseApplyArgs([]string{"--only=" + n}, classDomains)
 				require.ErrorIs(t, err, errUnknownOnly, n)
+			}
+		})
+
+		t.Run("--only の空の名前は、何も絞らない指定にせず errUnknownOnly にする", func(t *testing.T) {
+			t.Parallel()
+			for _, v := range []string{"--only=,", "--only=", "--only=paid,"} {
+				_, err := parseApplyArgs([]string{v}, classDomains)
+				require.ErrorIs(t, err, errUnknownOnly, v)
 			}
 		})
 
@@ -151,6 +159,15 @@ func Test_present(t *testing.T) {
 			got, err := present(root, classDomains, files)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"sample", "paid", "vendor", "tool"}, names(got), "vendor はパスが無くても印が残る")
+		})
+
+		t.Run("先の無いリンクとして残ったパスも、残っているものとして返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.Symlink(filepath.Join(root, "nowhere"), filepath.Join(root, "paid.yaml")))
+			got, err := present(root, classDomains, nil)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"paid", "tool"}, names(got))
 		})
 
 		t.Run("パスも印も無い domain は取り除き済みとして返さない", func(t *testing.T) {
@@ -352,6 +369,15 @@ func Test_run_classes(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, "paid.yaml"))
 		})
 
+		t.Run("名前空間をまたいで交差する区間は、片方だけを取り除くときに何も書かずに errBadMarker にする", func(t *testing.T) {
+			t.Parallel()
+			root, list := classTree(t)
+			writeTree(t, root, map[string]string{"x.md": "<!-- sample:begin -->\na\n<!-- paid:begin -->\nb\n<!-- sample:end -->\nc\n<!-- paid:end -->\n"})
+			err := run([]string{"apply", "--class=sample"}, root, classDomains, list, &bytes.Buffer{})
+			require.ErrorIs(t, err, errBadMarker)
+			assert.FileExists(t, filepath.Join(root, "sample.txt"))
+		})
+
 		t.Run("ファイルの一覧を取れなければ apply は何も書かずに返す", func(t *testing.T) {
 			t.Parallel()
 			root, _ := classTree(t)
@@ -388,6 +414,27 @@ func Test_checkLeftovers_sharedAllow(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ほかの domain の名前の当たりだけでは、許しを使ったことにしない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"gen.md": "vendor の行\n"})
+			ds := []domain{
+				{name: "paid", leftovers: []leftover{{"gen.md", "生成物"}}},
+				{name: "vendor", leftovers: []leftover{{"gen.md", "生成物"}}},
+			}
+			err := checkLeftovers(root, ds, []string{"gen.md"}, plan{writes: map[string]string{}})
+			require.ErrorIs(t, err, errStaleLeftover)
+		})
+
+		t.Run("ほかの domain の許ししか当たらない名前は errLeftover にする", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"gen.md": "paid と vendor の行\n"})
+			ds := []domain{{name: "paid", leftovers: []leftover{{"gen.md", "生成物"}}}, {name: "vendor"}}
+			err := checkLeftovers(root, ds, []string{"gen.md"}, plan{writes: map[string]string{}})
+			require.ErrorIs(t, err, errLeftover)
+		})
 
 		t.Run("どのファイルにも当たらない許しは errStaleLeftover にする", func(t *testing.T) {
 			t.Parallel()

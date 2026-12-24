@@ -231,7 +231,7 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 			fmt.Fprintln(w, "取り除くものはありません（選んだ区分は取り除き済みです）")
 			return nil
 		}
-		p, err := buildKeeping(root, sel, list, removerPaths(rest, sel))
+		p, err := buildKeeping(root, sel, list, removerPaths(rest, sel), nsWithout(namespaces(rest), namespaces(sel)))
 		if err != nil {
 			return err
 		}
@@ -280,7 +280,8 @@ func runCheck(root string, ds []domain, list func(string) ([]string, error), w i
 	for _, sc := range scenarios(rest) {
 		sp := p
 		if len(sc.removed) != len(rest) {
-			if sp, err = build(root, sc.removed, list); err != nil {
+			others := nsWithout(namespaces(rest), namespaces(sc.removed))
+			if sp, err = buildKeeping(root, sc.removed, list, nil, others); err != nil {
 				return xerrors.Wrapf(err, "%s を取り除く木", sc.label)
 			}
 		}
@@ -315,7 +316,7 @@ func countActions(ds []domain) int {
 
 // build は、manifest と追跡されているファイルから plan を作ります。何も書き換えません。
 func build(root string, ds []domain, list func(string) ([]string, error)) (plan, error) {
-	return buildKeeping(root, ds, list, nil)
+	return buildKeeping(root, ds, list, nil, nil)
 }
 
 // removerPaths は、取り除く道具が残る（sel が取り除く道具の domain を含まない）とき、その消すパスを返します。
@@ -333,8 +334,9 @@ func removerPaths(rest, sel []domain) []string {
 }
 
 // buildKeeping は、build と同じだが、keep の下（残る取り除く道具のパス）の印を解釈しない。道具のテストは、解釈できない印を
-// 例として持つ。
-func buildKeeping(root string, ds []domain, list func(string) ([]string, error), keep []string) (plan, error) {
+// 例として持つ。書き換えたファイルは、残る名前空間 others の印もまだ解釈できることを確かめる —— 名前空間をまたいで交差する
+// 区間（sample:begin、sonarcloud:begin、sample:end、sonarcloud:end）は、片方を取り除くと他方の印を壊す。
+func buildKeeping(root string, ds []domain, list func(string) ([]string, error), keep, others []string) (plan, error) {
 	p := plan{writes: map[string]string{}}
 	for _, d := range ds {
 		for _, path := range d.paths {
@@ -366,6 +368,11 @@ func buildKeeping(root string, ds []domain, list func(string) ([]string, error),
 		}
 		if n == 0 {
 			continue
+		}
+		for _, ns := range others {
+			if _, err := markers.New(ns).Strip(content); err != nil {
+				return plan{}, xerrors.Join(errBadMarker, xerrors.Wrapf(err, "%s（%s の印を取り除いた後の %s の印）", f, strings.Join(nss, "・"), ns))
+			}
 		}
 		p.writes[f] = content
 		p.markerCount += n

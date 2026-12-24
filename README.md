@@ -78,6 +78,7 @@ make setup-repo    # タグ・ブランチ・ラベル・ルールセット・en
 make setup-remove-samples DRY_RUN=1    # 取り除くものを表示するだけ（setup-remove-licensed も同じ）
 make setup-remove-samples              # サンプルを取り除く。commit はしない
 make setup-remove-licensed             # 費用の掛かる道具を取り除く。ONLY= で下の domain に絞れる
+make setup-remove-all                  # 残っている区分をすべて取り除く
 ```
 
 一方の区分だけを取り除いた木には、もう一方を後で取り除く道具が残る。両方を取り除くと、道具そのものも消える。

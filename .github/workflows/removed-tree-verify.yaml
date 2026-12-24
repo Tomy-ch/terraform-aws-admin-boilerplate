@@ -132,7 +132,7 @@ jobs:
 
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       - name: Write the removal as a patch

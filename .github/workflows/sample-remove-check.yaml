@@ -146,7 +146,7 @@ jobs:
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # Looser than the engine on purpose, so a marker it failed to recognise still shows up here.
@@ -170,7 +170,7 @@ jobs:
   # removed-tree-verify.yaml が持つ。
   partial-removal:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
@@ -292,8 +292,20 @@ jobs:
         run: |
           make setup-remove-samples DRY_RUN=1 RUNNER_MODE=host
           make setup-remove-licensed DRY_RUN=1 RUNNER_MODE=host
+          make setup-remove-all DRY_RUN=1 RUNNER_MODE=host
           changed=$(git status --porcelain)
           if [ -n "$changed" ]; then echo "the dry run changed the tree:"; echo "$changed"; exit 1; fi
+
+      # 一方の区分だけを取り除いた木から残りを取り除いた結果が、一度にすべてを取り除いた木と同じであることを、後の2つの
+      # 区分で比べる。
+      - name: Remove every class at once for the comparison
+        id: full
+        shell: bash
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
+          git reset --quiet --hard HEAD
 
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove only the samples
@@ -311,6 +323,15 @@ jobs:
 
       - name: The checks pass on the tree without the samples
         run: make -k sample-remove-check egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint makefiles-readme-check agent-rules-check notify-channel-lint md-lint RUNNER_MODE=host
+
+      - name: Removing the rest after the samples gives the tree without every class
+        shell: bash
+        env:
+          FULL_TREE: ${{ steps.full.outputs.tree }}
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          if [ "$(git write-tree)" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
 
       - name: Restore the tree before the removal
         run: git reset --quiet --hard HEAD
@@ -331,6 +352,15 @@ jobs:
 
       - name: The checks pass on the tree without the licensed tools
         run: make -k sample-remove-check egress-check pin-actions-check required-check-lint release-checks-lint check-paths-lint makefiles-readme-check agent-rules-check notify-channel-lint md-lint RUNNER_MODE=host
+
+      - name: Removing the rest after the licensed tools gives the tree without every class
+        shell: bash
+        env:
+          FULL_TREE: ${{ steps.full.outputs.tree }}
+        run: |
+          make setup-remove-all RUNNER_MODE=host
+          git add -A
+          if [ "$(git write-tree)" != "$FULL_TREE" ]; then echo "the tree differs from the one without every class"; exit 1; fi
 
   removed-tf-lint:
     runs-on: ubuntu-24.04
@@ -460,7 +490,7 @@ jobs:
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # moved-detect は走らせない: 比べる先は検査する commit の最初の親（取り除く前の木）なので、この木では判定にならない。
@@ -606,7 +636,7 @@ jobs:
       # git ls-files で数える検査が、取り除いた後に commit した木と同じものを見るよう、index だけを合わせる。
       - name: Remove the samples and the licensed tools
         run: |
-          make setup-remove-samples setup-remove-licensed RUNNER_MODE=host
+          make setup-remove-all RUNNER_MODE=host
           git add -A
 
       # 道具の一覧は scripts/lib/checkset が持つ。

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,10 +47,12 @@ func parseApplyArgs(args []string, ds []domain) (applyArgs, error) {
 				return applyArgs{}, xerrors.Wrap(errUnknownClass, a.class)
 			}
 		case strings.HasPrefix(arg, "--only="):
+			// 空の名前を捨てると、ONLY=, が何も絞らない（licensed をすべて取り除く）指定になる。
 			for _, n := range strings.Split(strings.TrimPrefix(arg, "--only="), ",") {
-				if n = strings.TrimSpace(n); n != "" {
-					a.only = append(a.only, n)
+				if n = strings.TrimSpace(n); n == "" {
+					return applyArgs{}, xerrors.Wrap(errUnknownOnly, "空の名前があります")
 				}
+				a.only = append(a.only, n)
 			}
 		default:
 			return applyArgs{}, errUsage
@@ -128,14 +132,41 @@ func present(root string, ds []domain, files []string) ([]domain, error) {
 	}
 	var out []domain
 	for _, d := range ds {
-		if d.classOf() == classRemover || counts[d.namespace()] > 0 || slices.ContainsFunc(d.paths, func(p string) bool {
-			_, err := os.Stat(filepath.Join(root, p))
-			return err == nil
-		}) {
+		has, err := anyPath(root, d.paths)
+		if err != nil {
+			return nil, err
+		}
+		if d.classOf() == classRemover || counts[d.namespace()] > 0 || has {
 			out = append(out, d)
 		}
 	}
 	return out, nil
+}
+
+// anyPath は、paths のどれかがパスそのものとして在るかを返します。リンク先をたどらない —— 先の無いリンクも、残った
+// パスである。在るか無いか以外の失敗は返す。
+func anyPath(root string, paths []string) (bool, error) {
+	for _, p := range paths {
+		_, err := os.Lstat(filepath.Join(root, p))
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, readErr(p, err)
+		}
+	}
+	return false, nil
+}
+
+// nsWithout は、nss から drop の名前空間を除いたものを返します。
+func nsWithout(nss, drop []string) []string {
+	var out []string
+	for _, ns := range nss {
+		if !slices.Contains(drop, ns) {
+			out = append(out, ns)
+		}
+	}
+	return out
 }
 
 // selection は、残っている domain から、区分と --only で選んだものを返します。選んだ後に区分の domain が1つも

@@ -61,13 +61,17 @@ func afterContent(root, f string, p plan) (string, error) {
 // 無い許しは誤りにする —— 消えた残りの許しが、後で足された残りを黙って通す。取り除いた後に作り直す生成物は、作り直す前の
 // 中身で照らす（作り直しは宣言から決まるので、許しで扱う）。
 func checkLeftovers(root string, ds []domain, files []string, p plan) error {
-	terms := leftoverTerms(ds)
-	if len(terms) == 0 {
+	if len(leftoverTerms(ds)) == 0 {
 		return xerrors.Wrap(errNoLeftoverTargets, "取り除いたものの名前")
 	}
+	// 許しは、それを持つ domain の名前だけを許す。別の domain の名前の当たりで使ったことにすると、消えた残りの許しが残る。
 	var allows []leftover
-	for _, d := range ds {
+	owner := []int{}
+	for i, d := range ds {
 		allows = append(allows, d.leftovers...)
+		for range d.leftovers {
+			owner = append(owner, i)
+		}
 	}
 	used := make([]bool, len(allows))
 	var found []string
@@ -85,20 +89,24 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 		if err != nil {
 			return err
 		}
-		hits := termHits(content, terms)
-		if len(hits) == 0 {
-			continue
-		}
-		// 同じファイルを許す許しは、domain ごとに1つずつ在りうる（どの domain を取り除く木でも当たるように）。当たったものを
-		// すべて使ったとする。
-		allowed := false
-		for i, l := range allows {
-			if checksdecl.MatchGlob(l.glob, f) {
-				used[i], allowed = true, true
+		var unallowed []string
+		for di, d := range ds {
+			hits := termHits(content, leftoverTerms([]domain{d}))
+			if len(hits) == 0 {
+				continue
+			}
+			allowed := false
+			for i, l := range allows {
+				if owner[i] == di && checksdecl.MatchGlob(l.glob, f) {
+					used[i], allowed = true, true
+				}
+			}
+			if !allowed {
+				unallowed = append(unallowed, hits...)
 			}
 		}
-		if !allowed {
-			found = append(found, f+"（"+strings.Join(hits, "・")+"）")
+		if len(unallowed) > 0 {
+			found = append(found, f+"（"+strings.Join(slices.Compact(unallowed), "・")+"）")
 		}
 	}
 	if scanned == 0 {
