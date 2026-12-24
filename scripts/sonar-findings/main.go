@@ -1,8 +1,8 @@
 // sonar-findings は、SonarCloud が Pull Request の解析で新しく報告した未解決の所見
-// （api/issues/search の頁）を読み、影響の重大度で振り分けて SARIF と要約を書きます。
+// （api/issues/search の頁）を読み、影響の重大度で振り分けて要約を書きます。
 // BLOCKER か HIGH の所見が1件でもあれば失敗で返します（ADR-0501 決定6）。
 //
-//	sonar-findings -pages <dir> -sarif <path> -summary <path>
+//	sonar-findings -pages <dir> -summary <path>
 //
 // <dir> には取得した頁を page-1.json, page-2.json … の名前で置きます。頁が欠けている、
 // 頁どうしの total や pageSize が食い違う、所見の数が total と合わない、のどれも
@@ -25,7 +25,7 @@ import (
 )
 
 var (
-	errUsage = xerrors.New("使い方: sonar-findings -pages <dir> -sarif <path> -summary <path>")
+	errUsage = xerrors.New("使い方: sonar-findings -pages <dir> -summary <path>")
 	errWrite = xerrors.New("出力を書けません")
 	errHigh  = xerrors.New("影響の重大度が BLOCKER か HIGH の所見があります")
 )
@@ -55,12 +55,11 @@ func run(args []string, stderr io.Writer) error {
 	fset := flag.NewFlagSet("sonar-findings", flag.ContinueOnError)
 	fset.SetOutput(stderr)
 	pagesDir := fset.String("pages", "", "取得した頁（page-<n>.json）を置いたディレクトリ")
-	sarifPath := fset.String("sarif", "", "書き出す SARIF のパス")
 	summaryPath := fset.String("summary", "", "書き出す要約（Markdown）のパス")
 	if err := fset.Parse(args); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
-	if *pagesDir == "" || *sarifPath == "" || *summaryPath == "" || fset.NArg() > 0 {
+	if *pagesDir == "" || *summaryPath == "" || fset.NArg() > 0 {
 		return errUsage
 	}
 
@@ -72,11 +71,7 @@ func run(args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	doc, err := sarifJSON(findings)
-	if err != nil {
-		return err
-	}
-	if err := writeOutputs(*sarifPath, doc, *summaryPath, summary(findings)); err != nil {
+	if err := writeSummary(*summaryPath, summary(findings)); err != nil {
 		return err
 	}
 	if n := countHigh(findings); n > 0 {
@@ -87,43 +82,29 @@ func run(args []string, stderr io.Writer) error {
 	return nil
 }
 
-// writeOutputs は SARIF、要約の順に、どちらも無いパスへ新しく作って書きます。既にある出力を上書きせず、
-// どちらかを書けなければこの呼び出しが作ったものだけを消します —— 呼び手は要約が在ることを、この実行が
-// 入力を読み切った印として使います。出力先のディレクトリは呼び手がこの実行のためだけに作るもので、
-// 別の実行と共有しません。
-func writeOutputs(sarifPath string, doc []byte, summaryPath, sum string) error {
-	return writeOutputsWith(createExcl, sarifPath, doc, summaryPath, sum)
+// writeSummary は要約を無いパスへ新しく作って書きます。既にある出力を上書きせず、書けなければこの呼び出しが
+// 作ったものを消します —— 呼び手は要約が在ることを、この実行が入力を読み切った印として使います。出力先の
+// ディレクトリは呼び手がこの実行のためだけに作るもので、別の実行と共有しません。
+func writeSummary(path, sum string) error {
+	return writeSummaryWith(createExcl, path, sum)
 }
 
-func writeOutputsWith(create func(string) (io.WriteCloser, error), sarifPath string, doc []byte, summaryPath, sum string) error {
-	var created []string
-	err := createFile(create, sarifPath, doc, &created)
-	if err == nil {
-		err = createFile(create, summaryPath, []byte(sum), &created)
-	}
-	if err == nil {
-		return nil
-	}
-	for _, out := range created {
-		if rerr := os.Remove(out); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			err = errors.Join(err, rerr)
-		}
-	}
-
-	return xerrors.Wrapf(errWrite, "%v", err)
-}
-
-// createFile は path を作って data を書きます。作れたら、書けたかに関わらず created へ足します。
-func createFile(create func(string) (io.WriteCloser, error), path string, data []byte, created *[]string) error {
+func writeSummaryWith(create func(string) (io.WriteCloser, error), path, sum string) error {
 	path = filepath.Clean(path)
 	f, err := create(path)
 	if err != nil {
-		return err
+		return xerrors.Wrapf(errWrite, "%v", err)
 	}
-	*created = append(*created, path)
-	_, werr := f.Write(data)
+	_, werr := io.WriteString(f, sum)
+	err = errors.Join(werr, f.Close())
+	if err == nil {
+		return nil
+	}
+	if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		err = errors.Join(err, rerr)
+	}
 
-	return errors.Join(werr, f.Close())
+	return xerrors.Wrapf(errWrite, "%v", err)
 }
 
 func createExcl(path string) (io.WriteCloser, error) {

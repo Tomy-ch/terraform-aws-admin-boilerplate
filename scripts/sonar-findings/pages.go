@@ -21,7 +21,7 @@ var (
 
 var pageName = regexp.MustCompile(`^page-([1-9][0-9]*)\.json$`)
 
-// issue は api/issues/search が返す所見のうち、振り分けと SARIF に使う欄です。
+// issue は api/issues/search が返す所見のうち、振り分けと要約に使う欄です。
 type issue struct {
 	Key       string `json:"key"`
 	Rule      string `json:"rule"`
