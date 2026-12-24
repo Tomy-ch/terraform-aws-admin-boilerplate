@@ -21,7 +21,6 @@ reason = "Pull Request は日本語で書く。ADR-0701 決定9"
 [[pending]]
 paths = [
   "README.md",
-  "AGENTS.md",
   "CODEX.md",
   "SECURITY.md",
   "docs/adr/**",

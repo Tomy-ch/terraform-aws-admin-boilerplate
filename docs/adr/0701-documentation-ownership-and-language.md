@@ -1,4 +1,4 @@
-# ADR-0701: 文書の所有と言語を定める
+# ADR-0701: Decide the ownership and language of documents
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,119 +7,119 @@
 
 ## Context
 
-本リポジトリには性質の異なる文書が同居する。
+This repository holds documents of different kinds.
 
-- ADR（設計判断の記録）
-- AI コーディングエージェント向けの作業規約
-- ユースケースの説明（supported / unsupported、公開契約）
-- 公式実装の参照記録（ADR-0206 決定8）
-- terraform-docs が生成する input / output の一覧（ADR-0501 決定25）
+- ADRs (records of design decisions)
+- Working conventions for AI coding agents
+- Use case descriptions (supported / unsupported, public contract)
+- Records of the official implementations consulted (ADR-0206 decision 8)
+- The input / output lists that terraform-docs generates (ADR-0501 decision 25)
 
-同じ規則が複数の文書へ写ると、片方だけが古くなる。読者はどちらが正かを判定できず、規則そのものが機能しなくなる。ADR-0001 は ADR の配置と所有を決めたが、ADR 以外の文書については決めていない。
+When one rule is copied into several documents, only one copy stays current. Readers cannot tell which copy is right, and the rule stops working. ADR-0001 decided the placement and ownership of ADRs, but not of other documents.
 
-言語も決める必要がある。エージェントは文書を作業の context に読み込み、日本語の token は英語の約 1.5〜2 倍である。外部の読者には英語の文書が要る。一方、訳を併置すると原文と訳文が乖離しうる。乖離が security に関わる規則で起きた場合、訳だけを読んだ実装者は invariant を破る。
+The language must be decided too. Agents load documents into their working context, and Japanese costs about 1.5 to 2 times as many tokens as English. External readers need English documents. On the other hand, a translation placed beside the original can drift from it. If the drift hits a security rule, an implementer who read only the translation breaks the invariant.
 
 ## Decision
 
-### 所有
+### Ownership
 
-1. 1つの規則は1つの文書が所有する。他の文書はそれを参照し、再掲しない。
-2. 所有の割当を次とする。
+1. One document owns each rule. Other documents refer to it and do not restate it.
+2. Ownership is assigned as follows.
 
-   | 対象 | 所有する文書 |
+   | Subject | Owning document |
    | --- | --- |
-   | 設計判断とその根拠 | ADR（配置は ADR-0001 に従う） |
-   | AI コーディングエージェントの作業規約 | `AGENTS.md` |
-   | ユースケースの責務境界・supported / unsupported | `usecases/<use-case>/README.md`（ADR-0102 決定2） |
-   | 公式実装の参照記録 | ADR-0206 決定8 が定める位置 |
-   | リポジトリの外との接触点と、その関係（コンテキストマップ） | `docs/context-map.md` |
-   | module の input / output の一覧 | terraform-docs の生成区間 |
-   | 一覧に掲載する make ターゲットと説明 | `Makefile` と、そこから `include` で辿るファイルの `.PHONY: <名前> ## <説明>` の宣言。`.makefiles/README.md` の生成区間と `make help` は、この宣言から生成する |
-   | 開発の経緯・変更履歴 | git |
+   | Design decisions and their grounds | ADRs (placed per ADR-0001) |
+   | Working conventions for AI coding agents | `AGENTS.md` |
+   | A use case's responsibility boundary and supported / unsupported | `usecases/<use-case>/README.md` (ADR-0102 decision 2) |
+   | Records of the official implementations consulted | The location ADR-0206 decision 8 defines |
+   | The points of contact with the outside of the repository and their relations (the context map) | `docs/context-map.md` |
+   | A module's input / output list | The terraform-docs generated region |
+   | The make targets listed and their descriptions | The `.PHONY: <name> ## <description>` declarations in `Makefile` and the files reached from it by `include`. The generated regions of `.makefiles/README.md` and `make help` are generated from these declarations |
+   | Development history and change history | git |
 
-3. 文書本文に変更履歴と経緯を書かない。決定はその時点の形で書き、履歴は git が持つ。
-4. 生成区間を編集しない。生成区間を持つ文書は、生成区間と人が書く区間を機械可読な境界（生成器が定めるマーカ）で分離する。
-5. `AGENTS.md` はアーキテクチャ規則を再掲しない。エージェントが読む入口として、どの ADR が何を所有するかを指す。
+3. Document bodies do not record change history or how they came to be. A decision is written in its current form; git holds the history.
+4. Generated regions are not edited. A document with a generated region separates it from the human-written part with a machine-readable boundary (markers the generator defines).
+5. `AGENTS.md` does not restate architecture rules. As the entry point agents read, it points to which ADR owns what.
 
-### 言語
+### Language
 
-6. 文書の正本を英語とする。文書とは、リポジトリが持つ Markdown（ADR、`README.md`、`docs/**`、スキル・エージェントの定義、`AGENTS.md` ほか）を指す。
-7. 正本の文書には、日本語の訳を同じディレクトリに `<name>.ja.md` として置く。訳は正本と同じ見出しの構成・コードブロック・リンク先・生成区間と印を持ち、先頭で正本を名指す。正本は訳を案内しない。訳を持たない文書は、理由とともに宣言する（`CLAUDE.md`、リリースノート、Pull Request のテンプレート、生成物）。文書を変える変更は、同じ変更の中で正本と訳の両方を変える。正本を先に書き、訳を合わせる。
-8. 英語で書くものを次に限る。
+6. The canonical version of a document is in English. "Document" means the Markdown the repository holds (ADRs, `README.md`, `docs/**`, skill and agent definitions, `AGENTS.md`, and the rest).
+7. Each canonical document has a Japanese translation in the same directory, named `<name>.ja.md`. The translation has the same heading structure, code blocks, link targets, generated regions and markers as the canonical, and names the canonical at its top. The canonical does not point to the translation. A document without a translation is declared with its reason (`CLAUDE.md`, release notes, the Pull Request template, generated files). A change to a document changes both the canonical and the translation in the same change. The canonical is written first, and the translation follows it.
+8. Only the following are written in English.
 
-   - HCL の識別子（block label、`variable` / `output` / `local` の名前）
-   - ファイル名・ディレクトリ名
-   - commit message の prefix
-   - 技術用語（AWS のサービス名・API 名・コマンド名・HTTP status code 名等）
+   - HCL identifiers (block labels, the names of `variable` / `output` / `local`)
+   - File names and directory names
+   - The prefix of a commit message
+   - Technical terms (AWS service names, API names, command names, HTTP status code names, and so on)
 
-   この「英語で書くもの」は、文書の外の散文の言語を決める。文書は決定6 による。
+   This list of "what is written in English" decides the language of prose outside documents. Documents follow decision 6.
 
-9. 文書の外の散文を日本語で書く。対象は `variable` / `output` の `description`、コードコメント、commit message の subject と body、Pull Request の title と body とする。
-10. `terraform test` の `run` block label は HCL 識別子であり、決定8 に従い英語とする。そのテストが何を主張しているかの説明は、当該 block のコメントまたは `error_message` に日本語で書く。
-11. 外部公開を意図する文書は、決定6・7 に従う。対訳の免除は決定7 の宣言による。
+9. Prose outside documents is written in Japanese. This covers the `description` of `variable` / `output`, code comments, the subject and body of commit messages, and the title and body of Pull Requests.
+10. The `run` block label of `terraform test` is an HCL identifier and is in English per decision 8. What the test asserts is explained in Japanese in that block's comment or `error_message`.
+11. Documents intended for external publication follow decisions 6 and 7. Exemption from translation is by the declaration of decision 7.
 
-### 記述の規律
+### Writing discipline
 
-12. 検査手段を持たない規則を文書へ宣言しない。検査できない主張を保証として書かない（ADR-0401 決定3）。
-13. 配線されていない道具やコマンドを、存在するものとして記述しない。未配線であることを書く場合は、その旨を明示する。
+12. Documents do not declare rules that have no means of checking. Claims that cannot be checked are not written as guarantees (ADR-0401 decision 3).
+13. Tools or commands that are not wired are not described as if they exist. When writing that something is not wired, say so explicitly.
 
-## 検討した代替案
+## Alternatives considered
 
-### 採用案: 英語を正本とし、日本語訳を併置する
+### Adopted: English canonical with a Japanese translation beside it
 
-エージェントが読む正本と、外部の読者が読む文書が英語で揃う。日本語の token は英語の約 1.5〜2 倍であり、正本を英語にすると作業の context を食わない。訳の同期は、見出しの構成・コードブロック・リンク先・生成区間と印の 1:1 までを機械で検査する。訳の文の意味の一致は検査できないので、保証しない。
+The canonical that agents read and the documents external readers read are both in English. Japanese costs about 1.5 to 2 times as many tokens as English, so an English canonical keeps the working context small. Translation sync is checked by machine up to the 1:1 match of heading structure, code blocks, link targets, generated regions and markers. The match of meaning between the sentences cannot be checked, so it is not guaranteed.
 
-### 案B: 日本語を正本とし、英語訳を併置する
+### Option B: Japanese canonical with an English translation beside it
 
-日本語の読者には読みやすいが、エージェントが読む正本が日本語のままで、context の費用が残る。保守対象が2倍になる点は採用案と同じ。
+Easier for Japanese readers, but the canonical agents read stays Japanese, and the context cost remains. The maintenance load doubles, as with the adopted option.
 
-### 案C: 文書ごとに言語を選ぶ（規約は英語、ADR は日本語）
+### Option C: Choose the language per document (conventions in English, ADRs in Japanese)
 
-各文書で最適な言語を選べる。ただし「どちらの言語か」を文書ごとに判断する規則が新たに必要になり、判断の根拠が残らないまま混在が進む。参照のたびに言語が切り替わる。
+Each document can use the best language. But a new rule is needed to decide the language of each document, and mixing spreads without a record of the grounds. The language switches with every reference.
 
-### 却下した案: 日本語のみ
+### Rejected: Japanese only
 
-正本が1つで保守対象が増えない。ただし、エージェントが読む正本と、外部の読者が読む文書が日本語に限られ、日本語の token の費用を作業の context が負い続ける。
+One canonical, and no extra maintenance load. But the canonical agents read and the documents external readers read are limited to Japanese, and the working context keeps paying the Japanese token cost.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 採用案: 英語正本 + 訳 | 案B: 日本語正本 + 訳 | 案C: 文書ごと | 日本語のみ |
+| Axis | Adopted: English canonical + translation | Option B: Japanese canonical + translation | Option C: per document | Japanese only |
 | --- | --- | --- | --- | --- |
-| Security | 中（訳の意味の乖離は検査できない。エージェントは正本だけを読む） | 中（同左。エージェントも訳でない側を読む） | 中 | 高（正本が1つ） |
-| Testability | 中（対の構造の 1:1 を機械で検査できる。意味の一致はできない） | 中（同左） | 中 | 高（訳文の不在を検査可能） |
-| Contract Clarity | 高（正本は英語の1つ） | 高 | 低（正が文書ごとに変わる） | 高 |
-| Scope Control | 低（文書数が2倍） | 低（同左） | 中 | 高 |
-| Cognitive Load | 中（日本語の読者は訳を読む） | 中 | 高 | 低 |
-| 対外的な可読性 | 高 | 高 | 中 | 低 |
-| エージェントの context の費用 | 低 | 高 | 中 | 高 |
+| Security | Medium (drift of meaning in the translation cannot be checked; agents read only the canonical) | Medium (same; agents also read the non-translation side) | Medium | High (one canonical) |
+| Testability | Medium (the 1:1 structure of the pair can be checked by machine; the match of meaning cannot) | Medium (same) | Medium | High (the absence of translations can be checked) |
+| Contract Clarity | High (one canonical, in English) | High | Low (which side is canonical changes per document) | High |
+| Scope Control | Low (twice as many documents) | Low (same) | Medium | High |
+| Cognitive Load | Medium (Japanese readers read the translation) | Medium | High | Low |
+| Readability for external readers | High | High | Medium | Low |
+| Cost to the agent's context | Low | High | Medium | High |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 文書の保守対象が1本で済むこと
-- 訳の文の意味が正本と一致することの機械による保証
+- Keeping the documents to maintain to a single copy
+- A machine guarantee that the translation's sentences mean the same as the canonical
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 1つの規則に正本が1つ存在すること。文書の正本が英語であること。訳が、正本と同じ構造（見出しの列・コードブロック・リンク先・生成区間と印）を持つこと
-- 保証しないこと: 訳の文の意味が正本と一致すること。生成区間の内容の正しさ（生成器が保証する）
+- Guaranteed: each rule has exactly one canonical. Documents' canonicals are in English. A translation has the same structure as its canonical (the sequence of headings, code blocks, link targets, generated regions and markers)
+- Not guaranteed: that the translation's sentences mean the same as the canonical. The correctness of a generated region's content (the generator guarantees it)
 
-## 検証方法
+## Verification
 
-- Static Analysis（doc-pair-lint）: 対象の文書に訳があること。孤児の訳が無いこと。免除の宣言に理由があり、古くないこと。見出しのレベルの列・コードブロック・リンク先・生成区間と印が一致すること。訳の注記があること。スキル・役の訳が frontmatter を持たないこと（決定7）
-- Static Analysis: 生成区間のマーカが対で存在し、生成器の出力と一致すること（決定4）
-- Static Analysis: 各ユースケースに `README.md` が存在すること（ADR-0102 の検証方法と同一の検査で足りる）
-- レビュー: 決定1（再掲の不在）と決定12・13、訳の意味の一致は機械判定できない。文書を追加・変更する Pull Request のレビュー観点とする
+- Static Analysis (doc-pair-lint): each target document has a translation. No orphan translation exists. Exemption declarations have reasons and are not stale. The sequence of heading levels, code blocks, link targets, generated regions and markers match. The translation note is present. Translations of skills and agents have no frontmatter (decision 7)
+- Static Analysis: the markers of generated regions exist in pairs and match the generator's output (decision 4)
+- Static Analysis: each use case has a `README.md` (the same check as in ADR-0102's verification is enough)
+- Review: decision 1 (no restatement), decisions 12 and 13, and the match of meaning in translations cannot be judged by machine. They are review points for Pull Requests that add or change documents
 
-## 影響
+## Consequences
 
-- 既存の文書の日本語を `<name>.ja.md` へ移し、英語の正本を書く。
-- エージェントは `*.ja.md` を読まない（`AGENTS.md`）。
-- 文書を直す変更は、両側を直す。
-- 文書を追加するときは、その内容を既存のどの文書も所有していないことを先に確認する。
-- `terraform test` のテスト名は英語、その説明は日本語という形になる。
+- The Japanese of existing documents moves to `<name>.ja.md`, and an English canonical is written.
+- Agents do not read `*.ja.md` (`AGENTS.md`).
+- A change that fixes a document fixes both sides.
+- Before adding a document, first confirm that no existing document owns its content.
+- Test names in `terraform test` are in English, with their explanations in Japanese.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 訳の保守の費用が、対外的な可読性とエージェントの context の利得を超えた場合
-- 機械で検査できない訳のずれが、繰り返しレビューで見つかる場合
-- 生成区間を持つ文書が増え、マーカの検査だけでは境界を維持できなくなった場合
+- When the cost of maintaining translations exceeds the gains in external readability and agent context
+- When translation drift that machines cannot check is found repeatedly in review
+- When documents with generated regions increase, and checking the markers alone can no longer keep the boundaries
