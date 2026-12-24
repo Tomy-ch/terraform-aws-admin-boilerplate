@@ -172,7 +172,7 @@ func versionsCandidates(tracked []string) []checksdecl.Input {
 	return out
 }
 
-// sample:begin
+// github-code-security:begin
 
 // dependencyManifests は、GitHub の依存グラフが manifest として読む名前です（docs.github.com の "Dependency graph supported
 // package ecosystems"）。一覧は GitHub の側で変わり、版で固定できない。GitHub Actions の workflow は .github/workflows/ の下の
@@ -182,7 +182,7 @@ var dependencyManifests = []string{
 	"requirements.txt", "pipfile.lock", "Pipfile.lock", "pipfile", "Pipfile", "setup.py", "poetry.lock", "pyproject.toml",
 }
 
-// sample:end
+// github-code-security:end
 
 // externals は、check-paths-lint が覆いを照らす検査です。
 var externals = []external{
@@ -236,7 +236,7 @@ var externals = []external{
 		},
 		inputs: versionsCandidates,
 	},
-	// sample:begin
+	// github-code-security:begin
 	{
 		check: "dependency-review",
 		inputs: func(tracked []string) []checksdecl.Input {
@@ -244,7 +244,7 @@ var externals = []external{
 			return append(in, byName(tracked, func(base string) bool { return slices.Contains(dependencyManifests, base) })...)
 		},
 	},
-	// sample:end
+	// github-code-security:end
 }
 
 // present は、names のうち追跡しているファイル tracked に在るものの入力を返します。

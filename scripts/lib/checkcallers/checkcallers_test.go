@@ -75,8 +75,8 @@ func TestTargets(t *testing.T) {
 			"scheduled-verify.yaml": "notify-failure||[]|false",
 		}
 		wantGated := map[string]bool{"pr-gate.yaml": true, "line-verify.yaml": false, "scheduled-verify.yaml": false}
-		want["removed-tree-verify.yaml"] = "|prepare-removal|[{remove_samples true}]|true" // sample:line
-		wantGated["removed-tree-verify.yaml"] = false                                      // sample:line
+		want["removed-tree-verify.yaml"] = "|prepare-removal|[{remove_samples true}]|true" // remover:line
+		wantGated["removed-tree-verify.yaml"] = false                                      // remover:line
 		assert.Equal(t, want, got)
 		assert.Equal(t, wantGated, gated)
 	})
@@ -96,7 +96,7 @@ func TestTarget_Applies(t *testing.T) {
 		assert.True(t, tg.Applies(decl()))
 		assert.False(t, tg.Applies(checksdecl.Decl{}))
 	})
-	// sample:begin
+	// remover:begin
 	t.Run("取り除いた後の木の workflow は、宣言がその検査を持つときだけ対象にする", func(t *testing.T) {
 		t.Parallel()
 		tg := target(t, "removed-tree-verify.yaml")
@@ -105,7 +105,7 @@ func TestTarget_Applies(t *testing.T) {
 		with.Checks = append(with.Checks, checksdecl.Check{Name: "removed-tree-verify", Workflow: "removed-tree-verify.yaml", Scope: "tree", Required: &yes})
 		assert.True(t, tg.Applies(with))
 	})
-	// sample:end
+	// remover:end
 }
 
 func TestTarget_kinds(t *testing.T) {
@@ -114,7 +114,7 @@ func TestTarget_kinds(t *testing.T) {
 	assert.Equal(t, []string{JobsKind}, Target{}.kinds())
 }
 
-// sample:begin
+// remover:begin
 func Test_hasRemovedCheck(t *testing.T) {
 	t.Parallel()
 	assert.False(t, hasRemovedCheck(decl()))
@@ -123,7 +123,7 @@ func Test_hasRemovedCheck(t *testing.T) {
 	assert.True(t, hasRemovedCheck(with))
 }
 
-// sample:end
+// remover:end
 
 func TestTarget_Checks(t *testing.T) {
 	t.Parallel()

@@ -260,6 +260,17 @@ func Test_derivedPaths(t *testing.T) {
 			assert.Equal(t, slices.Compact(want), got)
 		})
 
+		t.Run("先の無いリンクの消すパスは、リンクの名前そのままで返す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			require.NoError(t, os.Symlink(filepath.Join(root, "nowhere"), filepath.Join(root, "dangling")))
+			p.deletes = append(p.deletes, "dangling")
+			got, err := derivedPaths(root, p, withExcluded(treeFixture()))
+			require.NoError(t, err)
+			assert.Contains(t, got, "dangling")
+			assert.NotContains(t, got, "dangling/**")
+		})
+
 		t.Run("呼ぶ検査がすべて paths を持てば、その paths も足す", func(t *testing.T) {
 			t.Parallel()
 			root, _, p := fixturePlan(t)

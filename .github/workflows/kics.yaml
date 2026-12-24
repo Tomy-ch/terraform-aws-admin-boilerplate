@@ -17,7 +17,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -181,6 +181,7 @@ jobs:
           body-file: kics-summary.md
           details-summary: '📄 Summary'
 
+      # github-code-security:begin
       - name: Upload KICS SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/kics/out/results.sarif') != ''
         continue-on-error: true
@@ -188,6 +189,7 @@ jobs:
         with:
           sarif_file: tmp/kics/out/results.sarif
           category: kics
+      # github-code-security:end
 
       # The verdict is make's exit code: .makefiles/security/kics.mk passes the threshold and
       # scripts/terraform/iac-scan validates it. The count only reports.

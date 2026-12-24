@@ -655,13 +655,13 @@ func Test_jobNeeds(t *testing.T) {
 const callWithOutputs = `on:
   workflow_dispatch:
   workflow_call:
-    # sample:begin
+    # remover:begin
     inputs:
       remove_samples:
         type: boolean
         outputs:
           deep-status: x
-    # sample:end
+    # remover:end
     outputs:
       a-status:
         description: x

@@ -350,11 +350,11 @@ func Test_externals(t *testing.T) {
 		for _, e := range externals {
 			names = append(names, e.check)
 		}
-		// sample:replace-begin
+		// github-code-security:replace-begin
 		assert.ElementsMatch(t, []string{"docker-lint", "zizmor", "trivy-fs", "versions-check", "dependency-review"}, names)
-		// sample:replace-with
+		// github-code-security:replace-with
 		// = assert.ElementsMatch(t, []string{"docker-lint", "zizmor", "trivy-fs", "versions-check"}, names)
-		// sample:replace-end
+		// github-code-security:replace-end
 	})
 
 	t.Run("本物の木で、前提のとおりで paths が入力を覆う", func(t *testing.T) {
@@ -377,9 +377,9 @@ func Test_externals(t *testing.T) {
 		{"x/uv.lock", "trivy-fs", "x/uv.lock"},
 		{"web/yarn.lock", "trivy-fs", "web/"},
 		{"x/requirements.txt", "trivy-fs", "x/requirements.txt"},
-		// sample:begin
+		// github-code-security:begin
 		{"x/requirements.txt", "dependency-review", "x/requirements.txt"},
-		// sample:end
+		// github-code-security:end
 	} {
 		t.Run("候補 "+c.cand+" を足すと "+c.check+" が落ちる", func(t *testing.T) {
 			t.Parallel()

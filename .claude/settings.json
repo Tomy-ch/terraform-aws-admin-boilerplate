@@ -659,6 +659,14 @@
       "Bash(make setup-organization-baseline-stacksets-access *)",
       "Bash(make ai-setup-organization-baseline-stacksets-access)",
       "Bash(make ai-setup-organization-baseline-stacksets-access *)",
+      "Bash(make setup-remove-all)",
+      "Bash(make setup-remove-all *)",
+      "Bash(make ai-setup-remove-all)",
+      "Bash(make ai-setup-remove-all *)",
+      "Bash(make setup-remove-licensed)",
+      "Bash(make setup-remove-licensed *)",
+      "Bash(make ai-setup-remove-licensed)",
+      "Bash(make ai-setup-remove-licensed *)",
       "Bash(make setup-remove-samples)",
       "Bash(make setup-remove-samples *)",
       "Bash(make ai-setup-remove-samples)",
@@ -1075,7 +1083,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent/agent-hook/launch.sh\" command-guard -agent claude -contract ifndekamcjlccoig",
+            "command": "d=\"${CLAUDE_PROJECT_DIR:-}\"; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; exit 2; fi; exec sh \"$d/scripts/agent/agent-hook/launch.sh\" command-guard -agent claude -contract gcllebnnhekiacnh",
             "timeout": 10,
             "onFailure": "block"
           }

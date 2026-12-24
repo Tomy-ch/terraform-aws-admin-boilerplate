@@ -415,7 +415,7 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
-# sample:begin
+# github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
 # OpenSSF Scorecard の要約（show-openssf-scorecard は既定で有効）が引くデータ源。
@@ -425,7 +425,7 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
-# sample:end
+# github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
 classes = ["mise"]
@@ -500,7 +500,7 @@ classes = ["mise"]
 # 公開時刻と一覧を、PyPI と python.org の API から引く。
 extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
-# sample:begin
+# sonarcloud:begin
 # 走査器の本体は binaries.sonarsource.com から、JRE と解析エンジンは scanner.sonarcloud.io から、
 # 解析の送り先は api.sonarcloud.io と sonarcloud.io。署名の検証鍵は keyserver.ubuntu.com から取り、
 # gpg がその SRV レコードを引くので配下も要る。keys.openpgp.org は scan-action の鍵の取得の代替先
@@ -525,10 +525,16 @@ classes = ["go"]
 
 [job."sonarcloud.yaml:report"]
 classes = []
+# sonarcloud:end
 
+# remover:begin
 # 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
+
+# 一方の区分だけを取り除き、残った木で宣言と生成物の検査を走らせる。go・node・pnpm を mise で入れる。
+[job."sample-remove-check.yaml:partial-removal"]
+classes = ["mise"]
 
 # 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
 [job."removed-tree-verify.yaml:prepare-removal"]
@@ -548,7 +554,7 @@ classes = ["terraform"]
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
 [job."sample-remove-check.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
-# sample:end
+# remover:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
 [job."terraform-gates.yaml:tf-fmt-check"]
@@ -1221,8 +1227,10 @@ classes = ["trivy"]
 classes = ["trivy", "docker-hub"]
 extra = ["deb.debian.org", "cdn.alpinelinux.org", "files.pythonhosted.org"]
 
+# github-code-security:begin
 [job."image-scan.yaml:upload"]
 classes = []
+# github-code-security:end
 
 [job."govulncheck.yaml:govulncheck"]
 classes = ["mise"]
@@ -1233,6 +1241,7 @@ extra = [
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
 
+# github-code-security:begin
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で
 # Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
 [job."codeql.yaml:analyze-go"]
@@ -1243,6 +1252,7 @@ classes = []
 
 [job."codeql.yaml:upload"]
 classes = []
+# github-code-security:end
 
 # エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
 [job."agent-config-scan.yaml:scan"]

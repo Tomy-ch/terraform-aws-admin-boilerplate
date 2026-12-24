@@ -146,11 +146,12 @@ gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分ける
 | --- | --- |
 | 検査の設定と定義 | `repo-lint`（部分は `actions-lint`・`docker-lint`・`egress-check`・`pin-actions-check`・`pin-images-check`・`pin-runners-check`・`repo-settings-check`・`md-lint`・`hygiene`・`tidy-check`）、`commitlint`、`zizmor` |
 | 宣言と実体のずれ | `tool-cooldown`、`go-cooldown`、`aws-cli-signature`、`versions-check` |
-| サンプルの除去 | `sample-remove-check` <!-- sample:line --> |
+| サンプルの除去 | `sample-remove-check` <!-- remover:line --> |
 | コードと構成 | `secret-scan`、`go-lint`、`go-test`、`terraform-gates`、`checkov`、`kics`、`semgrep`、`trivy-config` |
 | plan（ADR-0603 決定12-14 の例外） | `terraform-plan-admin` |
 | 合否に数えない（`required` が `false`） | `govulncheck`、`trivy-fs`、`trivy-secret`、`trivy-release-gate` |
-| 合否に数えない（サンプル） | `dependency-review`、`sonarcloud` <!-- sample:line --> |
+| 合否に数えない（GitHub Code Security が要る） | `dependency-review` <!-- github-code-security:line --> |
+| 合否に数えない（SonarCloud が要る） | `sonarcloud` <!-- sonarcloud:line --> |
 
 **ruleset に context を足したら、それを報告する job がその ruleset の対象の Pull Request で必ず報告することを確かめること。**
 GitHub は報告の無い check を「該当しない」とは読まず待ち続け、その pull request は恒久的に
@@ -160,19 +161,19 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 
 ## checks.json
 
-<!-- sample:replace-begin -->
+<!-- remover:replace-begin -->
 Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
 `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json`
 の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/release/sample-remove` が
 それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
 宣言を読みます。
-<!-- sample:replace-with -->
+<!-- remover:replace-with -->
 <!-- = Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は -->
 <!-- = `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json` -->
 <!-- = の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
 <!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の -->
 <!-- = 宣言を読みます。 -->
-<!-- sample:replace-end -->
+<!-- remover:replace-end -->
 
 | キー | 意味 |
 | --- | --- |

@@ -65,7 +65,7 @@ type HookRow struct {
 // OnFailureBlock は、hook の失敗で元の操作を止める、Claude Code の hook の onFailure の値。
 const OnFailureBlock = "block"
 
-// RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent-hook/launch.sh の entries）が通す、build
+// RecoveryTargets は、command-guard が判定できないときにも起動部（scripts/agent/agent-hook/launch.sh の entries）が通す、build
 // の入口の make target。起動部は、これらと、それに ai- を付けた形を字面で持つ。生成器は、ai- を付けない形の target が make
 // に在ることを確かめる —— 改名で、止まった窓から戻る経路が黙って消えないため（ai- の形は接頭辞の宣言に従い、確かめない）。
 var RecoveryTargets = []string{"agent-hook-build", "agent-rules-apply"}

@@ -19,7 +19,7 @@ Terraform の provider の版は別の面だが、それは `.terraform.lock.hcl
 | `make trivy-fs` | 依存の既知の脆弱性。**`--ignore-unfixed`** なので、修正版のあるものだけ |
 | `make trivy-fs-release` | 修正版の無いものも含む。リリース昇格のゲート |
 | `make govulncheck` | `scripts/` のコードの呼び出し経路が届く既知の脆弱性だけ。報告のみ |
-| `dependency-review` の job | PR が持ち込む依存の変更 <!-- sample:line --> |
+| `dependency-review` の job | PR が持ち込む依存の変更 <!-- github-code-security:line --> |
 | 手書きの一覧 | 「package current → fixed (CVE)」の行 |
 
 **`trivy-fs` が「所見なし」と言ったとき、見たことの証拠を確かめる。** 脆弱性 DB を取得できずに
