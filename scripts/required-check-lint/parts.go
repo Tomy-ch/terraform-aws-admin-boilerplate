@@ -18,7 +18,8 @@ var partRefInIf = regexp.MustCompile(`contains\(fromJSON\(inputs\.selected\), '(
 
 // partsFindings は、部分を持つ検査ごとに、その workflow の step の選びが宣言の部分と一致することを確かめます。
 //
-//   - 宣言の部分のそれぞれに、if: の末尾にその部分の選びの式（[checksdecl.PartSelection]）を持つ step が1つ以上ある
+//   - 宣言の部分のそれぞれに、if: の末尾にその部分の選びの式（[checksdecl.PartSelection]）を持ち、id と run を持つ step が
+//     1つ以上ある。その結果を判定が読むことは actions-cutoff-lint が見る
 //   - 入力 selected を読む if: は、宣言の部分のどれかの選びの式をそのまま持つ。入力が空のとき全部を走らせる形を崩した式、
 //     宣言に無い部分、他の検査の部分を名指す式は、gate でない呼び手（全部を走らせる）でもその step を飛ばしうる
 //
@@ -76,6 +77,8 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 				add(v.Line, "if: が、宣言に無い部分 `%s` を選びます（宣言の部分: %s）", ref, strings.Join(sortedKeys(want), ", "))
 			case !strings.HasSuffix(cond, "&& "+sel):
 				add(v.Line, "部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（入力が空なら全部を走らせる形）", ref, sel)
+			case !runStep(st):
+				// PR へのコメントの step も部分を選ぶが、検査を走らせない。部分の検査の step の数には入れない。
 			default:
 				seen[ref] = true
 			}
@@ -83,10 +86,17 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 	}
 	for _, ref := range sortedKeys(want) {
 		if !seen[ref] {
-			add(1, "部分 `%s` を選ぶ step がありません", ref)
+			add(1, "部分 `%s` を選び、id と run を持つ検査の step がありません", ref)
 		}
 	}
 	return findings
+}
+
+// runStep は、step が id と run を持つ（判定の step が結果を読む検査の step の形）かを返します。
+func runStep(st *yaml.Node) bool {
+	_, id := lookup(st, "id")
+	_, run := lookup(st, "run")
+	return id != nil && id.Kind == yaml.ScalarNode && id.Value != "" && run != nil
 }
 
 func sortedKeys(m map[string]string) []string {

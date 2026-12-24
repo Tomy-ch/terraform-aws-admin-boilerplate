@@ -36,11 +36,12 @@ var (
 	writesStatus = regexp.MustCompile(`(?m)echo "status=`)
 	// 選びの欄の形。step の if: の末尾の選びの式をそのまま写し、選ばれたかを selected・unselected で返す。
 	selection = regexp.MustCompile(`^\$\{\{ (\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
-	// 判定の step の if: が、前の step の落ちと取り消しでも走るか。
-	alwaysReach = regexp.MustCompile(`\balways\(\)`)
 	// step の if: の中の選びの式。
 	stepSelection = regexp.MustCompile(`\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
 )
+
+// judgeIf は、判定の step の if: の形。runner の封じ込めが成ったときは、前の step の落ちと取り消しでも走る。
+const judgeIf = "(steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()"
 
 // setupSuccess は、部分の step の if: が持つ、準備の成否の条件。暗黙の success() では、前の部分の落ちが後ろの部分を隠す。
 const setupSuccess = "steps." + setupID + ".outcome == 'success'"
@@ -85,7 +86,7 @@ type resultRow struct {
 //   - 選びの欄は、その step の if: の選びの式と同じ式であり、if: に選びの式を持つ step の行は選びの欄を持つ
 //   - 結果の欄の形が step に合う（[kindMessages]）
 //   - status の step は判定の step より後ろに置く
-//   - 判定の step は job に1つで、if: に always() を持つ。部分の step を持つ job は判定の step を持つ
+//   - 判定の step は job に1つで、if: は [judgeIf] か always()。部分の step を持つ job は判定の step を持つ
 //
 // YAML として読めない workflow は、ほかの走査が落とすので、ここでは所見にしない。
 func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
@@ -122,8 +123,8 @@ func judgeFindings(path, raw string) ([]lintreport.Finding, int) {
 		j := judges[0]
 		checked++
 		msgs := jobJudgeMessages(steps, j)
-		if !alwaysReach.MatchString(steps[j].cond) {
-			msgs = append(msgs, "if: が always() を持たず、前の step が落ちると判定が走りません")
+		if c := strings.TrimSpace(steps[j].cond); c != judgeIf && c != "always()" {
+			msgs = append(msgs, fmt.Sprintf("if: は `%s` か `always()` にします。ほかの形では、前の step の落ちか取り消しで判定が走らないことがあります", judgeIf))
 		}
 		for _, m := range msgs {
 			findings = append(findings, lintreport.Finding{File: path, Line: steps[j].line, Message: fmt.Sprintf("job `%s` の判定の step: %s", id, m)})
@@ -296,7 +297,7 @@ func kindMessages(r resultRow, st judgeStepNode) []string {
 		return []string{fmt.Sprintf("行 `%s` の step `%s` は出力の status を書くので、結果の欄は outputs.status を読む形にします", r.label, st.id)}
 	case !status && (r.kind == kindStatus || r.kind == kindSkipStatus):
 		return []string{fmt.Sprintf("行 `%s` の step `%s` は出力の status を書かないので、結果の欄は outcome を読む形にします", r.label, st.id)}
-	case selected && r.kind == kindSkipSuccess:
+	case r.hasSel && r.kind == kindSkipSuccess:
 		return []string{fmt.Sprintf("行 `%s` は選びの欄を持つので、飛ばした step を success に読み替えません", r.label)}
 	case selected && r.kind == kindStatus:
 		return []string{fmt.Sprintf("行 `%s` は選びの欄を持つので、飛ばしたことを skipped と読んでから status を読む形にします", r.label)}

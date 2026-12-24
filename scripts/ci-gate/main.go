@@ -192,8 +192,24 @@ func readDecls(g gitReader, rev string) (checksdecl.Decl, branchdecl.Branches, e
 
 // runList は、changes の job の出力（run）の並び。走るべき検査 should のあとに、そのうち部分を持つ検査の走る部分を
 // [checksdecl.PartRef] の字面で続ける。gate の caller の job は検査の名前で、束の workflow の step は部分の字面で選ぶ。
+//
+// 部分を持つ検査が走るのに部分が1つも選ばれないとき（外した部分の paths にだけ当たる変更）は、その検査の部分を全部走らせる。
+// 選ばれた部分が0の束の job は判定で落ちるので、gate の側で走らせる部分を明示する。
 func runList(judged checksdecl.Decl, files, should []string) []string {
-	return append(slices.Clone(should), judged.SelectParts(files, should)...)
+	parts := judged.SelectParts(files, should)
+	for _, c := range judged.Checks {
+		if len(c.Parts) == 0 || !slices.Contains(should, c.Name) {
+			continue
+		}
+		prefix := checksdecl.PartRef(c.Name, "")
+		if slices.ContainsFunc(parts, func(r string) bool { return strings.HasPrefix(r, prefix) }) {
+			continue
+		}
+		for _, p := range c.Parts {
+			parts = append(parts, checksdecl.PartRef(c.Name, p.Name))
+		}
+	}
+	return append(slices.Clone(should), parts...)
 }
 
 // writeChanges は、走るべき検査と部分を JSON の配列で output へ追記する。0件は null ではなく [] と書く。

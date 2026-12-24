@@ -78,7 +78,12 @@ func Test_partsFindings(t *testing.T) {
 		"宣言の部分を選ぶ step が無ければ落とす": {
 			check: bundleCheck("one", "two", "three"),
 			src:   bundleSrc,
-			want:  "部分 `b:three` を選ぶ step がありません",
+			want:  "部分 `b:three` を選び、id と run を持つ検査の step がありません",
+		},
+		"PR へのコメントの step だけが部分を選んでも、検査の step とは数えない": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "      - id: two\n", "      - uses: ./.github/actions/upsert-pr-comment\n", 1),
+			want:  "部分 `b:two` を選び、id と run を持つ検査の step がありません",
 		},
 		"宣言に無い部分を選ぶ step を落とす": {
 			check: bundleCheck("one"),
@@ -122,6 +127,14 @@ func Test_workflowPartsFindings(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "wf/b.yaml", got[0].File)
 	assert.Contains(t, got[0].Message, "検査 `b` の部分の選び: if: が、宣言に無い部分 `b:two` を選びます（宣言の部分: b:one）")
+}
+
+func Test_runStep(t *testing.T) {
+	t.Parallel()
+	assert.True(t, runStep(yamlNode(t, "id: a\nrun: make a\n")))
+	assert.False(t, runStep(yamlNode(t, "id: a\nuses: x\n")), "run の無い step")
+	assert.False(t, runStep(yamlNode(t, "run: make a\n")), "id の無い step は判定が結果を読めない")
+	assert.False(t, runStep(yamlNode(t, "id: ''\nrun: make a\n")))
 }
 
 func Test_sortedKeys(t *testing.T) {

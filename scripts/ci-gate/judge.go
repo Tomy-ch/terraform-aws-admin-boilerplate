@@ -90,6 +90,10 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	for _, c := range head.Checks {
 		inHead[c.Name] = c
 	}
+	units := map[string][]string{}
+	for _, u := range base.Units() {
+		units[u.Name] = u.Paths
+	}
 	inBase := map[string]bool{}
 	var (
 		judged  checksdecl.Decl
@@ -98,58 +102,69 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
 		if h, ok := inHead[c.Name]; ok {
-			judged.Checks = append(judged.Checks, mergeParts(c, h))
+			judged.Checks = append(judged.Checks, mergeParts(&c, h, units))
 		} else {
 			removed = append(removed, c.Name)
 		}
 	}
 	for _, c := range head.Checks {
 		if !inBase[c.Name] {
-			judged.Checks = append(judged.Checks, c)
+			judged.Checks = append(judged.Checks, mergeParts(nil, c, units))
 		}
 	}
 	return judged, removed
 }
 
-// mergeParts は、両方の宣言に在る検査の、base の宣言 base と Pull Request の木の宣言 head から、判定に使う宣言を返す。
-// 部分は head の並びで、両方に在る部分は base の paths を、head にだけ在る部分（足した部分）は head の paths を使う。base に
-// だけ在る部分（外した部分）は使わない —— 外した部分の step は Pull Request の木の workflow に無い。検査の paths は、base の
-// paths に足した部分の paths を加えたもの（どちらかが空なら空）にする。足した部分の入力だけを変える Pull Request で、束の
-// job も足した部分も走るようにするためで、両方に在る部分と検査そのものは base の値のままなので、Pull Request の側で緩めても
-// 効かない。
-func mergeParts(base, head checksdecl.Check) checksdecl.Check {
+// mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う
+// 宣言を返す。units は base の宣言の、paths を自分で持つ単位（[checksdecl.Decl.Units]）の名前ごとの paths。
+//
+//   - 部分は head の並びで、base の宣言に同じ名前の単位（部分か、部分を持たない検査）が在れば、その paths を使う。部分を別の
+//     検査へ移しても、検査を束の部分にしても、Pull Request の側で paths を緩められない
+//   - base に無い部分（足した部分）は head の paths を使う。head に無い部分（外した部分）は使わない —— その step は Pull
+//     Request の木の workflow に無い
+//   - 検査の paths は、base に在る検査なら base の paths に足した部分の paths を加え、足した検査なら部分の paths の和にする。
+//     どれかが空なら空
+//
+// 部分を持たない head の検査は、base に在れば base の値を、無ければ head の値をそのまま使う。
+func mergeParts(base *checksdecl.Check, head checksdecl.Check, units map[string][]string) checksdecl.Check {
 	if len(head.Parts) == 0 {
-		base.Parts = nil
-		return base
+		if base == nil {
+			return head
+		}
+		out := *base
+		out.Parts = nil
+		return out
 	}
-	inBase := map[string]checksdecl.Part{}
-	for _, p := range base.Parts {
-		inBase[p.Name] = p
+	out := head
+	var paths []string
+	always := false
+	if base != nil {
+		out = *base
+		paths = slices.Clone(base.Paths)
+		always = len(base.Paths) == 0
 	}
 	parts := make([]checksdecl.Part, 0, len(head.Parts))
-	paths := slices.Clone(base.Paths)
-	always := len(base.Paths) == 0
 	for _, p := range head.Parts {
-		if bp, ok := inBase[p.Name]; ok {
-			parts = append(parts, bp)
-			always = always || len(bp.Paths) == 0
-			continue
+		if bp, ok := units[p.Name]; ok {
+			p = checksdecl.Part{Name: p.Name, Paths: bp}
 		}
 		parts = append(parts, p)
-		always = always || len(p.Paths) == 0
+		if len(p.Paths) == 0 {
+			always = true
+		}
 		for _, g := range p.Paths {
 			if !slices.Contains(paths, g) {
 				paths = append(paths, g)
 			}
 		}
 	}
-	base.Parts = parts
+	out.Parts = parts
 	if always {
-		base.Paths = []string{}
+		out.Paths = []string{}
 	} else {
-		base.Paths = paths
+		out.Paths = paths
 	}
-	return base
+	return out
 }
 
 // selectChecks は、[mergeDecls] が決めた検査 judged のうち、その Pull Request で走るべき検査の名前を judged の順に返す。

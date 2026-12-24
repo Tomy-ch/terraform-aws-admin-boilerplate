@@ -154,7 +154,19 @@ func Test_judgeFindings(t *testing.T) {
 		},
 		"判定の step が always() を持たなければ落とす": {
 			edit: edit("      - name: Judge the checks\n        if: always()", "      - name: Judge the checks\n        if: success()"),
-			want: "always() を持たず",
+			want: "か `always()` にします",
+		},
+		"判定の step の if: が always() を否定すれば落とす": {
+			edit: edit("      - name: Judge the checks\n        if: always()", "      - name: Judge the checks\n        if: \"!always()\""),
+			want: "か `always()` にします",
+		},
+		"判定の step の if: が always() に success() を結べば落とす": {
+			edit: edit("      - name: Judge the checks\n        if: always()", "      - name: Judge the checks\n        if: always() && success()"),
+			want: "か `always()` にします",
+		},
+		"selected の字面の行が飛ばしを success に読み替えれば落とす": {
+			edit: edit("clean ${{ steps.clean.outcome }} selected", "clean ${{ steps.clean.outcome == 'skipped' && 'success' || steps.clean.outcome }} selected"),
+			want: "success に読み替えません",
 		},
 		"結果の欄の無い行を落とす": {
 			edit: edit("clean ${{ steps.clean.outcome }} selected", "clean"),
@@ -264,6 +276,7 @@ func Test_kindMessages(t *testing.T) {
 	assert.Len(t, kindMessages(resultRow{label: "p", kind: kindStatus}, plain), 1)
 	assert.Len(t, kindMessages(resultRow{label: "s", kind: kindStatus, selection: sel, hasSel: true}, status), 1)
 	assert.Len(t, kindMessages(resultRow{label: "p", kind: kindSkipSuccess, selection: sel, hasSel: true}, plain), 1)
+	assert.Len(t, kindMessages(resultRow{label: "p", kind: kindSkipSuccess, selection: "selected", hasSel: true}, plain), 1)
 }
 
 func Test_judgeSteps(t *testing.T) {
