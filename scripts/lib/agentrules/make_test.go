@@ -1640,3 +1640,35 @@ func Test_MakeRule_read(t *testing.T) {
 		assert.False(t, MakeRule{Claude: None, Reason: "r"}.read(), "入口を名指さない規則なしは読み取りでない")
 	})
 }
+
+func Test_validateMakeRule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateMakeRule(MakeRule{Target: "x", Claude: Ask}))
+		require.NoError(t, validateMakeRule(MakeRule{Target: "x", Claude: None, Entry: "e", Reason: "r"}))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, validateMakeRule(MakeRule{Claude: Ask}), ErrTable, "target が無い")
+		require.ErrorIs(t, validateMakeRule(MakeRule{Target: "x", Claude: None, Confirm: true, Reason: confirmOnTerminal}), ErrTable, "入口の無い Confirm")
+	})
+}
+
+func Test_validateMakePrefixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateMakePrefixes(makePrefixes))
+		require.NoError(t, validateMakePrefixes(nil))
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, validateMakePrefixes([]MakePrefix{{Prefix: "a-", Claude: Ask, Reason: "r"}, {Prefix: "a-", Claude: Deny, Reason: "r"}}), ErrTable, "重複")
+		require.ErrorIs(t, validateMakePrefixes([]MakePrefix{{Prefix: "a-", Claude: None, Reason: "r"}}), ErrTable, "規則なしの接頭辞")
+	})
+}
