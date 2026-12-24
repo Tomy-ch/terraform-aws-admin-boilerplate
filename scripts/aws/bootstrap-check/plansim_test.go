@@ -2361,7 +2361,7 @@ func Test_planDocResolver_managedDocuments(t *testing.T) {
 	t.Run("同じ ARN が2つあれば理由を返す", func(t *testing.T) {
 		t.Parallel()
 
-		docs, managed, reason := d.managedDocuments("att", []string{arn("b"), arn("a"), arn("a")}, testAccount)
+		docs, managed, reason := d.managedDocuments("att", []string{arn("a"), arn("b"), arn("a")}, testAccount)
 
 		assert.Equal(t, "att の policy_arns に同じ policy が2つある", reason)
 		assert.Nil(t, docs, "それまでに読んだ文書を返さない")

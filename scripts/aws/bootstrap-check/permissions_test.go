@@ -1395,7 +1395,10 @@ func Test_attachedNames(t *testing.T) {
 func Test_liveRoleDocuments(t *testing.T) {
 	t.Parallel()
 
-	const managedARN = "arn:aws:iam::123456789012:policy/m"
+	const (
+		managedARN = "arn:aws:iam::123456789012:policy/m"
+		secondARN  = "arn:aws:iam::123456789012:policy/n"
+	)
 
 	var (
 		listInline  = jsonKey("iam", "list-role-policies", "--role-name", "r")
@@ -1403,15 +1406,21 @@ func Test_liveRoleDocuments(t *testing.T) {
 		listManaged = jsonKey("iam", "list-attached-role-policies", "--role-name", "r")
 		getPolicy   = jsonKey("iam", "get-policy", "--policy-arn", managedARN)
 		getVersion  = jsonKey("iam", "get-policy-version", "--policy-arn", managedARN, "--version-id", "v2")
+		getPolicyN  = jsonKey("iam", "get-policy", "--policy-arn", secondARN)
+		getVersionN = jsonKey("iam", "get-policy-version", "--policy-arn", secondARN, "--version-id", "v1")
 	)
 
 	good := map[string]awsResult{
-		listInline:  okResult(`{"PolicyNames":["i"]}`),
-		getInline:   okResult(`{"RoleName":"r","PolicyName":"i","PolicyDocument":{"Statement":[{"Sid":"i"}]}}`),
-		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"}]}`),
+		listInline: okResult(`{"PolicyNames":["i"]}`),
+		getInline:  okResult(`{"RoleName":"r","PolicyName":"i","PolicyDocument":{"Statement":[{"Sid":"i"}]}}`),
+		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"},` +
+			`{"PolicyName":"n","PolicyArn":"` + secondARN + `"}]}`),
 		getPolicy:   okResult(`{"Policy":{"PolicyName":"m","DefaultVersionId":"v2"}}`),
 		getVersion:  okResult(`{"PolicyVersion":{"VersionId":"v2","Document":{"Statement":[{"Sid":"m"}]}}}`),
+		getPolicyN:  okResult(`{"Policy":{"PolicyName":"n","DefaultVersionId":"v1"}}`),
+		getVersionN: okResult(`{"PolicyVersion":{"VersionId":"v1","Document":{"Statement":[{"Sid":"n"}]}}}`),
 	}
+	allCalls := []string{listInline, getInline, listManaged, getPolicy, getVersion, getPolicyN, getVersionN}
 
 	t.Run("inline policy と managed policy の既定の版の文書を、この順に返す", func(t *testing.T) {
 		t.Parallel()
@@ -1422,8 +1431,8 @@ func Test_liveRoleDocuments(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Empty(t, reason)
-		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`}, docs)
-		assert.Equal(t, []string{listInline, getInline, listManaged, getPolicy, getVersion}, f.calls, "inline policy を managed policy より先に読む")
+		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`, `{"Statement":[{"Sid":"n"}]}`}, docs)
+		assert.Equal(t, allCalls, f.calls, "inline policy を managed policy より先に、managed policy を付いた順に読む")
 	})
 
 	t.Run("policy が1つも無ければ、nil ではない空の一覧", func(t *testing.T) {
@@ -1473,8 +1482,7 @@ func Test_liveRoleDocuments(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, docs)
 			assert.Equal(t, tc.reason, reason)
-			require.NotEmpty(t, f.calls)
-			assert.Equal(t, tc.key, f.calls[len(f.calls)-1], "失敗した呼び出しで履歴が終わる")
+			assert.Equal(t, allCalls[:slices.Index(allCalls, tc.key)+1], f.calls, "失敗した呼び出しで履歴が終わる")
 		})
 	}
 
