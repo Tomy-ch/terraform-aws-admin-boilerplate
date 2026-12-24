@@ -724,11 +724,9 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 `sh -c` に包んでいるので、fish からも同じ形で走る。
 
 ```sh
-sh -euc 'v=$1; a=mise-v$v-$2; mkdir -p tmp; d=$(mktemp -d "$PWD/tmp/mise-$v.XXXXXX"); trap "rm -rf \"$d\"" EXIT
+sh -euc 'v=$1; a=mise-v$v-$2; mkdir -p tmp; d=$(mktemp -d "$PWD/tmp/mise-$v.XXXXXX"); trap "rm -rf \"\$d\"" EXIT
 gh release download "v$v" --repo jdx/mise -p "$a" -p SHASUMS256.txt -D "$d"
-h=$(awk -v a="$a" "\$2 == a || \$2 == \"./\" a { print \$1 }" "$d/SHASUMS256.txt")
-test -n "$h"
-test "$(printf "%s\n" "$h" | wc -l | tr -d " ")" = 1
+h=$(awk -v a="$a" "\$2 == a || \$2 == \"./\" a { n++; h = \$1 } END { if (n != 1) exit 1; print h }" "$d/SHASUMS256.txt")
 printf "%s  %s\n" "$h" "$d/$a" | shasum -a 256 -c -
 mv "$d/$a" "$d/mise"
 chmod +x "$d/mise"
