@@ -202,7 +202,9 @@ ruleset が直接 required とする context は、merge の前に**報告され
   `if:`（送る composite action の中で送信へ至る step のものを含む）は、線の検証の呼び出しでも同じ値になる決まった項（runner の
   準備の成否・`always()`・`with.sarif_file` と同じパスの SARIF のファイルの有無）だけで書き、
   `line-verify.yaml` の呼ぶ job と送る job は `security-events: write` を持つ。送る reusable workflow は `line-verify.yaml` から
-  直接呼び、入れ子にしない。線の検証から呼ばれない送る workflow は、自身の `push` が線を path で絞らずに含む。その
+  直接呼び、入れ子にしない。線の検証から呼ばれない送る workflow は、自身の `push` が線を path で絞らずに含む。ただし、起動が
+  `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflow（週次の走査の `codeql.yaml` など）は、既定ブランチの code scanning を週に1度更新する
+  形なので、この規則の対象にしない。線の検証から呼ばれず自身の `push` が線を含む
   workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は
   検査しない
 

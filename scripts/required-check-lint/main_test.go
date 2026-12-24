@@ -245,6 +245,12 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(runArgs(writeFixture(t, scanTree(nil))), treeFiles, &out), out.String())
 		})
 
+		t.Run("起動が schedule と workflow_dispatch だけの SARIF を送る workflow は、線の検証から呼ばれなくても通る", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, run(runArgs(writeFixture(t, scanTree(map[string]string{"wf/w.yaml": "on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"}))), treeFiles, &out), out.String())
+		})
+
 		for name, c := range map[string]struct {
 			files map[string]string
 			want  string
@@ -282,6 +288,14 @@ func Test_run(t *testing.T) {
 			"送る step の hashFiles を with.sarif_file と違うパスにする": {
 				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "if: always() && hashFiles('x.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n        with:\n          sarif_file: y.sarif\n", 1)},
 				"/wf/a.yaml\n    :9  " + scanPrefix + "job `a` の SARIF を送る step の if: の hashFiles('x.sarif') が、送るファイル（with.sarif_file: y.sarif）と違います",
+			},
+			"schedule と workflow_dispatch に repository_dispatch を足した SARIF を送る workflow が、線の検証から呼ばれない": {
+				map[string]string{"wf/w.yaml": strings.Replace("on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "  workflow_dispatch:\n", "  workflow_dispatch:\n  repository_dispatch:\n", 1)},
+				"/wf/w.yaml\n    :1  " + scanPrefix + "w.yaml は SARIF を送る step を持ちますが",
+			},
+			"起動が空のマッピングの SARIF を送る workflow が、線の検証から呼ばれない": {
+				map[string]string{"wf/w.yaml": "on: {}\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"},
+				"/wf/w.yaml\n    :1  " + scanPrefix + "w.yaml は SARIF を送る step を持ちますが",
 			},
 			"線の検証が呼ぶ workflow が、送る reusable workflow を入れ子で呼ぶ": {
 				map[string]string{
