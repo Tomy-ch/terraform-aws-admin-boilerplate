@@ -570,6 +570,11 @@ func Test_termHits(t *testing.T) {
 			assert.Equal(t, []string{"scan", "tool"}, termHits("Tool と SCAN", []string{"scan", "tool", "gone"}))
 			assert.Empty(t, termHits("無関係", []string{"scan"}))
 		})
+
+		t.Run("ハイフンとアンダースコアの違いを同じに扱う", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"scan-tool", "a_b"}, termHits("resource.aws_scan_tool と A-B", []string{"scan-tool", "a_b"}))
+		})
 	})
 }
 
@@ -669,6 +674,19 @@ func Test_staleAllows(t *testing.T) {
 			allows := []leftover{{"a/**", "x"}, {"b.md", "y"}}
 			assert.Equal(t, []string{"b.md"}, staleAllows(allows, []bool{true, false}))
 			assert.Empty(t, staleAllows(allows, []bool{true, true}))
+		})
+	})
+}
+
+func Test_normalizeTerm(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("小文字にし、アンダースコアをハイフンに揃える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "aws-securityhub-standards", normalizeTerm("AWS_SecurityHub-Standards"))
 		})
 	})
 }

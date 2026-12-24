@@ -53,6 +53,8 @@ type domain struct {
 	// checks は、このサンプルが gate の検査の宣言（checks.json）へ持ち込んだ検査の名前。usecase ごとの必須の検査の
 	// 宣言（release-checks.json）に在れば、そこからも外す。
 	checks []string
+	// jsonKeys は、このサンプルが JSON の宣言へ持ち込んだ object のキー。取り除くと、そのキーの項を外す。
+	jsonKeys []jsonKey
 	// leftovers は、取り除いた後の木で、取り除いたものの名前が残ってよいファイルと、その理由。
 	leftovers []leftover
 }
@@ -88,6 +90,10 @@ var manifest = []domain{
 			"usecases/security-tooling/internal/securityhub-standards",
 			"usecases/security-tooling/tests/securityhub_standards.tftest.hcl",
 		},
+		jsonKeys: []jsonKey{
+			{file: "conftest/hcl/infra_code/decl.json", object: []string{"infra_code_decl", "types"}, key: "resource.aws_securityhub_standards_subscription"},
+			{file: "conftest/hcl/layer/decl.json", object: []string{"layer_decl", "not_attachments"}, key: "aws_securityhub_standards_subscription"},
+		},
 	},
 	{
 		name: "sample-remove",
@@ -106,8 +112,6 @@ var manifest = []domain{
 		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
 			{".makefiles/README.md", "make の入口の表の生成物で、取り除いた後に makefiles-readme が残った宣言から作り直す"},
-			{"conftest/plan/README.md", "取り除いた後も残る plan の role の sample の仕組みを述べる。その仕組みを取り除くと消すまで"},
-			{"usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md", "取り除いた後も残る plan の role の sample の仕組みを述べる。その仕組みを取り除くと消すまで"},
 		},
 	},
 }
@@ -140,6 +144,7 @@ type plan struct {
 	droppedChecks []string
 	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
 	droppedReleaseChecks []string
+	droppedJSONKeys      []string
 }
 
 func main() {
@@ -284,6 +289,9 @@ func build(root string, ds []domain, list func(string) ([]string, error)) (plan,
 		return plan{}, err
 	}
 	if err := dropReleaseChecks(root, ds, &p); err != nil {
+		return plan{}, err
+	}
+	if err := dropJSONKeys(root, ds, &p); err != nil {
 		return plan{}, err
 	}
 	return p, nil
@@ -632,6 +640,10 @@ func report(w io.Writer, p plan) {
 	fmt.Fprintf(w, "usecase ごとの必須の検査から外すもの（%d 件）:\n", len(p.droppedReleaseChecks))
 	for _, c := range p.droppedReleaseChecks {
 		fmt.Fprintf(w, "  - %s\n", c)
+	}
+	fmt.Fprintf(w, "JSON の宣言から外すキー（%d 件）:\n", len(p.droppedJSONKeys))
+	for _, k := range p.droppedJSONKeys {
+		fmt.Fprintf(w, "  - %s\n", k)
 	}
 }
 

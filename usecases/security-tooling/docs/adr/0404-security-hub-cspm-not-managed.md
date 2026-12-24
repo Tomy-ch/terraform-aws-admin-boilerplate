@@ -106,7 +106,11 @@ repository-wide/ADR-0207 決定11 の記録。
 ## 検証方法
 
 - Organizations の Security Hub CSPM の policy は、Policy Test の `PLAN-ORG-00`（policy の種類を SCP・RCP・EC2 の declarative policy・Inspector の policy・GuardDuty の policy に限る）と、organization-baseline の Unit Test の、組織で有効な policy の型の完全一致が拒む。型を足す変更は、この ADR の変更を伴う
+<!-- sample:replace-begin -->
 - Security Hub CSPM の resource を木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒む。分類の宣言は、Security Hub の型として `aws_securityhub_organization_admin_account` と `aws_securityhub_standards_subscription` を持つ。標準の購読を足す変更は `IC010` では拒まれない。購読が宣言に無いことを見る検査は無い
+<!-- sample:replace-with -->
+<!-- = - Security Hub CSPM の resource を木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒む。分類の宣言は、Security Hub の型として `aws_securityhub_organization_admin_account` だけを持つので、標準の購読を足す変更は `IC010` が拒み、分類の宣言の変更を伴う -->
+<!-- sample:replace-end -->
 - 実環境で有効な標準と control は、見ない
 
 ## 影響
