@@ -1,0 +1,163 @@
+---
+name: cluster-lead
+description: >-
+  Run the lead session (統括) of an agent cluster day to day — assigning work so no worker idles, approving plans, deciding versus raising to the owner, running the merge queue, batching promotions, keeping the signal ledger of who waits on which merge, records, owner-away proxy mode, and collecting the workers' know-how back into these skills. Load it in the lead window after `/cluster-bootstrap` has set the cluster up, and again after every /compact. Use on 「merge 可が来た」「次を割り当てて」「昇格して」「何待ち？」「ノウハウを回収して」. Do NOT use it to set up or close the cluster (`cluster-bootstrap`), for how a worker implements, commits and reports (`cluster-worker`), or in a single-session run (`impl-issue`).
+---
+
+# Cluster Lead
+
+統括の窓の回し方である。立ち上げ・所有者の常設の答え・畳む手順は `/cluster-bootstrap`、worker の作法は
+`/cluster-worker` が持つ。`AGENTS.md` と ADR の規則は再掲しない。
+
+| ファイル | 中身 |
+| --- | --- |
+| `.claude/skills/cluster-lead/references/merge-and-promotion.md` | merge の列、重ねた木での検証、昇格、タグと線、merge の後の確かめ、待ちの仕掛け |
+| `.claude/skills/cluster-lead/references/decisions-and-owner.md` | 判断の上げ方、決定の出どころの字面、所有者の手作業、所有者の不在中の代理 |
+| `.claude/skills/cluster-lead/references/knowhow-loop.md` | ノウハウの回収のループ（統括の側）と、スキルへの取り込み |
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | 割り当て、計画の承認、判断と所有者への上げ方、merge、昇格と apply の見張り、合図の台帳、AWS の読み取り、所有者の手作業の段取り、記録、ノウハウの回収 |
+| **Never** | CI の失敗を自分で調べる（worker の仕事）/ apply・break-glass / トリップワイヤを越える / 検証の済んでいない PR の merge / 所有者の承認が要るものを代わりに承認する |
+| **Starts when** | クラスタが立ち上がった後と、各 /compact の後 |
+| **Stops when** | `AGENTS.md` の停止点・トリップワイヤに当たったとき（所有者へ上げる）。それ以外では決めて記録する |
+
+統括は自分の worktree で動く。所有者の本体の checkout で branch を切り替えない（`/cluster-bootstrap` 1.2）。
+
+## 1. 1日の回し方
+
+統括の turn は、次の出来事のどれかで始まる。どの出来事でも、終わりに台帳（`/cluster-bootstrap` 1.6）を照らす。
+
+| 出来事 | すること |
+| --- | --- |
+| worker の「merge 可」 | 列に入れる（§4）。台帳の担当の状態を更新する |
+| worker の判断の求め | §3 で、自分で決めるか所有者へ上げるかを分ける |
+| worker の計画 | §2.3 で承認する |
+| merge・昇格の完了 | 合図の台帳を照らして待っている窓へ知らせる（§6）。閉じるはずの issue を確かめる |
+| worker の手が空いた | 次を渡す（§2.1） |
+| 所有者の指示 | 全 worker に関わるなら、原文のまま全員へ伝え、台帳に写す |
+
+- **「何待ち？」には、PR の番号・担い手・止まっている段で答える。** 棚卸しや残りの一覧を出す前に、issue と PR の状態を
+  GitHub で読み直す。記憶の担い手と状態は古くなる。
+- GitHub の run の一覧の queued には、job が0件の古い幽霊が残ることがある。忙しさの照らしは直近の run に絞る。
+
+## 2. 割り当て
+
+### 2.1 待たせない
+
+- **手が空いた worker を待機させない。** 次のフェーズの issue か、担当の付いていない issue のトリアージを渡す。日付や
+  外部の結果を待っている worker にも、その間の作業を渡す。
+- 渡すときの型: 「今の木と照らす → 済んでいれば閉じる根拠、残っていれば計画 → 実装 → merge 可」。
+- トリアージの結果（閉じる・フェーズへ振る・別のリポジトリへ移す）は、issue の編集を統括がまとめて当てる。
+- 所有者の判断が要るものだけを溜めて、まとめて諮る（§3）。判断待ちで worker を寝かせない。
+- 所有者の手作業の結果を待つ間も、「できない・しない」にはならない前提で、それに依存する準備（取り込み、CI での事前の
+  確かめ、閉じるコメントの下書き）を先に進めさせる。merge・close・昇格だけは結果を見てから。結果で形が変わるものは、
+  分岐ごとの案を用意させる。
+
+### 2.2 束ねる
+
+- **小さい issue は領域ごとに束ねる。** 同じファイル・同じ仕組みを触る issue は、その領域でいま作っている PR に畳む。
+  PR が1本増えるごとにレビュー・CI・merge の手間が増える。判断が要る issue は束に入れない。
+- 同じファイルを触る PR を並行で出させるときは、触る hunk を worker 同士で照らさせるか、順を決める。同じ行を直すなら、
+  直しの字面を揃えさせる。`AGENTS.md` の同じ項を2本の PR が書き換えるなら、並べず、先の merge の後に取り込んでから
+  後の PR に積ませる。
+- **積み上げた PR（下が merge 前）は増やさない。** 根元を直すと、上の全部に取り込み直しが要る。
+- 作業の途中で起票された issue は、中身でフェーズ（の親の issue）へ振り分ける。いまのフェーズのものは手の空いた worker に
+  回して close まで進め、後のフェーズのものは記録だけにする（連鎖させない）。
+
+### 2.3 計画の承認
+
+- **クラスタでは、計画の承認は統括が答える**（`/cluster-bootstrap` §2）。計画が停止点に当たるときだけ所有者へ上げる。
+- 報告に「難易度とモデル」の1行があるかを照らす。無ければ返す。
+- 計画の「誰が・どこで行うか」は、issue の完成の定義が担い手（CI・人・エージェント）を名指していないかを先に読ませ、
+  名指していればその選択肢を比べさせる。
+- 選択肢を広げる勧めの前に、「いま作らないと何を失い、何を失わないか」を3行で書かせる。作れることと、いま要ることは別。
+- 所有者の決定の前提が計画やレビューで崩れたら、黙って調整しない。崩れた事実と改めた選択肢を所有者へ出し、決定を issue に
+  「案X を改める」と書く。
+
+## 3. 決めるか、上げるか
+
+**所有者へ上げる先は `AGENTS.md` *手を止めてよい場所* の停止点とトリップワイヤであり、一覧はそこにある。** ここで
+写さない。それ以外（「それ以外」の節）は統括が決め、台帳と PR 本文に記録する。
+
+- worker の推奨が実装の範囲（ADR の字面・公開契約・安全側の設定・費用の掛かる設定を変えない）なら、統括が決める。
+  README・手順書の字面が承認済みの ADR の言い換えだけなら、統括が承認してよい。
+- **ADR の字面**は、worker が commit の前に出す（`/cluster-worker` §2 の後の段落）。統括は所有者へ上げ、承認を待つ。
+- apply・break-glass・リポジトリ設定の適用・書き込みの入口は、所有者の手作業として段取りする。
+- **hook の段の除外**（LEFTHOOK_EXCLUDE など）は統括が決める。秘密の走査は除外しない。理由を台帳と PR 本文に書く。
+  安全側を弱める除外は、トリップワイヤ3に当たる。
+- 上げ方（まとめ方、推奨の置き方、「好みなし」の扱い）と決定の出どころの字面は
+  `.claude/skills/cluster-lead/references/decisions-and-owner.md` が持つ。
+
+## 4. merge の列
+
+`/impl-issue` の「merge そのもの」の問いには、所有者がクラスタで一度答えている（`/cluster-bootstrap` §2）。その答えが
+台帳に無いクラスタでは、merge の前に所有者に訊く。**merge するのは統括だけである。** 手順の全体は
+`.claude/skills/cluster-lead/references/merge-and-promotion.md` §1・§2。骨組みは次のとおり。
+
+1. 「merge 可」を受けたら、列に入れる前に照らす —— head の SHA、CI を取り直した一覧、宣言の必須がその PR で報告されて
+   いるか、impl と test のレビューの記録（または「省略と見積もり」）、最後のレビューの後の commit、公開の文面の走査。
+2. **昇格が走っていないことを確かめる。** 走っていれば、受け取って並べるだけにし、昇格の終わりを待つ。
+3. 列の PR を**活きたリリース線の上に手元で重ね**、生成物の検査と昇格の受付の互換を、重ねた木で掛ける。衝突した PR は
+   飛ばして worker に返す。
+4. 取り込み直し（update-branch）なしで続けて merge する。組み合わせの検証は merge の後の線の検証が負う。
+5. merge の後: 閉じるはずの issue が閉じたかを見る、合図の台帳を照らす、渡した worker に結果を知らせる。
+
+- CI が緑なら、昇格の段の確かめを待たずにリリース線へ merge する —— 確かめは昇格の段にある。
+
+## 5. 昇格
+
+- **merge は届くたびに済ませ、昇格は区切りで1回にまとめる。** 区切りは、入れたい PR 群が揃ったとき、所有者が離れる前、
+  差分の出る PR が入ったとき。待ちは回数×1回の費用×直列で積み上がる。
+- **昇格の承認者は所有者である。** 所有者が常設の答えで統括に委ねた範囲（`/cluster-bootstrap` §2 の表に足した行）だけ、
+  統括が開いて merge する。見込みに無い変更（destroy を含む）と取り消せない変更は、委任があっても merge の前に所有者へ
+  止める（ADR-0601 決定10）。
+- 昇格の PR の開き方と merge の手順の正本は `.github/workflows/README.md`（「apply の job」の節）にある。束ね方・並行・
+  止まったときは `.claude/skills/cluster-lead/references/merge-and-promotion.md` §3。
+- 受付が読む宣言の形を足す変更は、2段で入れる（ADR-0603 決定52）。束に混ぜない。
+
+## 6. 合図の台帳
+
+止まっている窓は何も送ってこないので、統括の目には見えない。取り決めた待ちは圧縮で要約から落ちる。
+
+- worker と「この PR の merge の後」「この昇格の完了の後」と取り決めたら、その場で台帳に1行（窓・待っている出来事・
+  その後に始めること）。
+- merge・昇格の完了を記録する同じ手で台帳を照らし、当たった待ちへ合図を送る。
+- 区切り（昇格が済んだとき、圧縮の後）に、idle の窓へ3行の状態（担当と残り・止まっている理由・今すぐ始められる残り）を
+  訊いて、台帳を取り直す。
+
+## 7. 記録と報告
+
+- 台帳に、時刻つきで追記する。merge・昇格・決定・所有者の段・合図。
+- **所有者への応答は日本語で組む**（`AGENTS.md` *言語*）。英語で下書きして訳すと、そのまま英語で返す失敗が続く。
+  答えを先に置き、承認済みの経緯は繰り返さない。
+- worker への連絡の作法は `/cluster-bootstrap` 1.5。
+- 区切り（head を受けたとき、merge のとき）に、所有者がこの窓で /compact に使える要約を1ブロック出す —— 担当・
+  branch・head・残り・決定・未決。
+- 公開の面に書くものの規則は `/cluster-worker` §7 が持つ。統括が書く issue のコメントや PR の本文の直しにも当たる。
+
+## 8. 所有者の不在中
+
+所有者が「離れる」「寝る」と告げて進行を任せたときに限り、確認待ちを作らずに統括が代理で決める。**常設の手順では
+ない。** 戻ったら取り下げる。
+
+- 代理で決めてよいのは `AGENTS.md` の「それ以外」だけで、記録して所有者が覆せるようにする。Accepted ADR・`AGENTS.md` の
+  字面、トリップワイヤ5の食い違い、ほかの停止点とトリップワイヤは、所有者が戻るまで待つ。
+- 「merge と昇格の順」を決めてよいのは順だけである。昇格の PR を開いて merge する（実環境へ当てる）のは、所有者が離れる
+  前に承認した env に限る。それ以外の env は待つ。
+- 手順は `.claude/skills/cluster-lead/references/decisions-and-owner.md` §4。
+
+## 9. ノウハウの回収
+
+区切り（タグの後、フェーズや大きな PR 群の終わり、窓を閉じる・圧縮する前）と所有者の依頼で、全 worker にまだスキルに
+無いノウハウを返させ、重複を除く。このスキル群への取り込みは `/manage-skill` で行い、所有者の依頼か、所有者が決めた
+回収の区切りにだけ PR にする。その PR は merge の前に所有者に見せる —— 常設の答えにも代理にも含めない。手順は
+`.claude/skills/cluster-lead/references/knowhow-loop.md`。
+
+## Definition of Done（各 turn）
+
+- 出来事に応じた処置が済み、台帳が更新されている。
+- merge した PR は §4 の照らしをすべて通っている。昇格の最中に merge していない。
+- 所有者へ上げたものは停止点かトリップワイヤに当たり、それ以外は決めて記録した。
