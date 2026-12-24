@@ -37,7 +37,7 @@ func Test_awsSecretStatic(t *testing.T) {
 			for _, want := range []string{
 				"aws s3api get-object", "aws s3api get-object *", "aws * s3api get-object", "aws * s3api get-object *",
 				"aws kms generate-data-key", "aws kms generate-data-key *", "aws * kms generate-data-key *",
-				"aws sts assume-role *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
+				"aws sts assume-role *", "aws * sts assume-root *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
 			} {
 				assert.Contains(t, got, want)
 			}
@@ -46,9 +46,9 @@ func Test_awsSecretStatic(t *testing.T) {
 			}
 		})
 
-		t.Run("数は所有者の決めた一覧（秘密を返す 41・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
+		t.Run("数は所有者の決めた一覧（秘密を返す 42・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, awsSecretOps, 41)
+			assert.Len(t, awsSecretOps, 42)
 			assert.Len(t, awsWriteVerbs, 73)
 			assert.Len(t, awsWriteOps, 108)
 			assert.Len(t, awsWriteServices, 2)
@@ -84,7 +84,7 @@ func Test_awsSecret_match(t *testing.T) {
 			{name: "書き込みの動詞にも当たる sts assume-role", args: "sts assume-role --role-arn r --role-session-name s", hit: true, known: true},
 			{name: "assume-role-with-saml", args: "sts assume-role-with-saml --role-arn r", hit: true, known: true},
 			{name: "assume-role-with-web-identity", args: "sts assume-role-with-web-identity --role-arn r", hit: true, known: true},
-			{name: "assume-root は名指さない", args: "sts assume-root --target-principal p", hit: false, known: true},
+			{name: "assume-root", args: "sts assume-root --target-principal p", hit: true, known: true},
 			{name: "iam create-access-key", args: "iam create-access-key --user-name u", hit: true, known: true},
 			{name: "iam create-service-specific-credential", args: "iam create-service-specific-credential --user-name u --service-name s", hit: true, known: true},
 			{name: "iam create-user は当たらない", args: "iam create-user --user-name u", hit: false, known: true},

@@ -184,6 +184,7 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "sts", op: "assume-role", word: true},                        // Credentials（scripts/setup/stackinstanceprobe.go の assume も取り出す）
 	{svc: "sts", op: "assume-role-with-saml", word: true},              // Credentials
 	{svc: "sts", op: "assume-role-with-web-identity", word: true},      // Credentials
+	{svc: "sts", op: "assume-root", word: true},                        // Credentials（メンバーアカウントの root の権限の一時的な資格情報）
 	{svc: "iam", op: "create-access-key", word: true},                  // AccessKey.SecretAccessKey
 	{svc: "iam", op: "create-service-specific-credential", word: true}, // ServicePassword・ServiceCredentialSecret
 	{svc: "codeartifact", op: "get-authorization-token", word: true},   // authorizationToken

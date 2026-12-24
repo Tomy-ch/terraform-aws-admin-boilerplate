@@ -24,9 +24,9 @@
 
 | 判定 | 置くもの |
 | --- | --- |
-| deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・平文の鍵・そのまま使える token と署名付き URL を返す操作（`sts assume-role`・`iam create-access-key`・`s3 presign` などを含む）と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard。書き込みの入口にも、recipe が分類と合わない木にも効く） |
-| ask | 迷う操作。amend・タグの push・保護ブランチへの切り替え、terraform の import・refresh・taint・force-unlock・state の書き換え・workspace の作成と削除と選択・`providers lock`、gh の書き込み、aws（既定）、rtk の5つの形の外、生成物の Edit、make の書き込みの入口と CI・所有者・管理者の入口 |
-| 規則なし | 読み取りだけの操作。terraform の `console`・`state list`・`show`・`pull`・`workspace list`・`show`、make の読み取りの入口（`scripts/lib/agentrules` の `makeRules` に、道具に書き込みの経路が無い根拠と並べて名指す） |
+| deny | 所有者がどんな状況でも許さない操作だけ。git の force push・`--mirror`・rebase（`--abort` を含む）・`pull --rebase`・`filter-branch`・`filter-repo`、保護 ref への push（guard）、`terraform apply`・`destroy`、make の `ci-apply-*`・`ci-opsapply-*`・`ops-migrate-local-apply`（`ai-` の入口も）、aws の秘密・資格情報・平文の鍵・そのまま使える token と署名付き URL を返す操作（`sts assume-role`・`assume-root`・`iam create-access-key`・`s3 presign` などを含む）と `--debug`、make の伏せを外す `RAW=1`・`IDS=1`（guard。書き込みの入口にも、recipe が分類と合わない木にも効く） |
+| ask | 迷う操作。amend・タグの push・保護ブランチへの切り替え、terraform の `console`（state の lock などの副作用を確かめていない）・import・refresh・taint・force-unlock・state の書き換え・workspace の作成と削除と選択・`providers lock`、gh の書き込み、aws（既定）、rtk の5つの形の外、生成物の Edit、make の書き込みの入口と CI・所有者・管理者の入口 |
+| 規則なし | 読み取りだけの操作。terraform の `state list`・`show`・`pull`・`workspace list`・`show`、make の読み取りの入口（`scripts/lib/agentrules` の `makeRules` に、道具に書き込みの経路が無い根拠と並べて名指す） |
 
 **ask は所有者が答えるまでセッションを止める。無人で進むのは規則なしの操作だけである。**
 

@@ -44,6 +44,7 @@ func Test_Judge(t *testing.T) {
 			{name: "どの行にも名指されない aws は ask", tool: "aws", args: "s3 ls", want: Ask, id: "aws.any"},
 			{name: "global option を除いて Pattern に当てる", tool: "terraform", args: "-chdir=x apply", want: Deny, id: "tf.apply"},
 			{name: "terraform の読み取りは規則なし", tool: "terraform", args: "state list", want: None},
+			{name: "terraform console は ask", tool: "terraform", args: "console", want: Ask, id: "tf.console"},
 			{name: "Pattern の語が字面で決まらなければ Unknown", tool: "git", args: "$SUB x", want: Deny},
 			{name: "allow の行は当てない", tool: "rtk", args: "git diff", want: None},
 			{name: "表に無い道具", tool: "ls", args: "-la", want: None},

@@ -350,6 +350,11 @@ var ops = []Op{
 		Reason: "backend の state を移す・backend の設定を置き換える", Basis: "AGENTS.md トリップワイヤ 8",
 	},
 	{
+		ID: "tf.console", Pattern: [][]string{{"terraform"}, {"console"}},
+		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
+		Reason: "実 backend の state を読む。state の lock などの副作用を確かめていない", Basis: "所有者が規則なしに名指した terraform の読み取りに含まれない",
+	},
+	{
 		ID: "tf.lock", Pattern: [][]string{{"terraform"}, {"providers"}, {"lock"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "provider の lock は make tf-providers-lock で作る", Basis: ".makefiles/terraform/gates.mk の tf-providers-lock",
