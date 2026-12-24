@@ -2,6 +2,7 @@ package agentrules
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -45,41 +46,32 @@ func ClaudeVerdict(p Permissions, tool, input string) Verdict {
 	} else {
 		parts = []string{input}
 	}
-	hitAny := func(rules []string) bool {
-		for _, part := range parts {
-			for _, r := range rules {
-				if claudeRuleMatches(r, tool, part) {
-					return true
-				}
-			}
-		}
-
-		return false
-	}
 	switch {
-	case hitAny(p.Deny):
+	case slices.ContainsFunc(parts, func(part string) bool { return anyRuleMatches(p.Deny, tool, part) }):
 		return Deny
-	case hitAny(p.Ask):
+	case slices.ContainsFunc(parts, func(part string) bool { return anyRuleMatches(p.Ask, tool, part) }):
 		return Ask
-	}
-	if len(parts) == 0 {
+	case len(parts) == 0:
 		return None
 	}
 	for _, part := range parts {
-		hit := false
-		for _, r := range p.Allow {
-			if claudeRuleMatches(r, tool, part) {
-				hit = true
-
-				break
-			}
-		}
-		if !hit {
+		if !anyRuleMatches(p.Allow, tool, part) {
 			return None
 		}
 	}
 
 	return Allow
+}
+
+// anyRuleMatches は、規則 rules のどれかが道具 tool の入力の1つの部分 part に当たるかを返します。
+func anyRuleMatches(rules []string, tool, part string) bool {
+	for _, r := range rules {
+		if claudeRuleMatches(r, tool, part) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // claudeRuleMatches は、規則 rule が道具 tool の入力の1つの部分 part に当たるかを返します。

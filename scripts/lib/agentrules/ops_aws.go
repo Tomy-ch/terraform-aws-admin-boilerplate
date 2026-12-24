@@ -1,7 +1,14 @@
 package agentrules
 
 import (
+	"slices"
 	"strings"
+)
+
+// 表が繰り返し名指すサービスと操作の名前。
+const (
+	opGetAuthorizationToken = "get-authorization-token"
+	svcCognitoIdentity      = "cognito-identity"
 )
 
 // awsWriteVerbs は、どのサービスでも、操作の名前がこの接頭辞で始まれば書き込みとする動詞。接頭辞は、調べた 31 サービスの
@@ -167,7 +174,7 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "kms", op: "generate-data-key-pair", word: true},
 	{svc: "kms", op: "generate-mac"},
 	{svc: "kms", op: "generate-random"},
-	{svc: "ecr", op: "get-authorization-token"},
+	{svc: "ecr", op: opGetAuthorizationToken},
 	{svc: "ec2", op: "get-password-data"},
 	{svc: "s3api", op: "get-object", word: true},
 	{svc: "sso", op: "get-role-credentials"},
@@ -187,8 +194,8 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "sts", op: "assume-root", word: true},                        // Credentials（メンバーアカウントの root の権限の一時的な資格情報）
 	{svc: "iam", op: "create-access-key", word: true},                  // AccessKey.SecretAccessKey
 	{svc: "iam", op: "create-service-specific-credential", word: true}, // ServicePassword・ServiceCredentialSecret
-	{svc: "codeartifact", op: "get-authorization-token", word: true},   // authorizationToken
-	{svc: "ecr-public", op: "get-authorization-token", word: true},     // authorizationData.authorizationToken（user:password）
+	{svc: "codeartifact", op: opGetAuthorizationToken, word: true},     // authorizationToken
+	{svc: "ecr-public", op: opGetAuthorizationToken, word: true},       // authorizationData.authorizationToken（user:password）
 	// DB・cluster・インスタンスへ入る token・パスワード・鍵・資格情報（所有者の決定、2026-12-24）。根拠は AWS CLI の
 	// command reference の Output（dsql は Description と例）。
 	{svc: "redshift", op: "get-cluster-credentials", word: true},                          // DbPassword
@@ -201,9 +208,9 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "lightsail", op: "download-default-key-pair", word: true},                       // privateKeyBase64
 	{svc: "lightsail", op: "create-key-pair", word: true},                                 // privateKeyBase64
 	{svc: "ec2", op: "create-key-pair", word: true},                                       // KeyMaterial（暗号化されない秘密鍵）
-	{svc: "cognito-identity", op: "get-credentials-for-identity", word: true},             // Credentials（SecretKey・SessionToken）
-	{svc: "cognito-identity", op: "get-open-id-token", word: true},                        // Token（OpenID token）
-	{svc: "cognito-identity", op: "get-open-id-token-for-developer-identity", word: true}, // Token（OpenID token）
+	{svc: svcCognitoIdentity, op: "get-credentials-for-identity", word: true},             // Credentials（SecretKey・SessionToken）
+	{svc: svcCognitoIdentity, op: "get-open-id-token", word: true},                        // Token（OpenID token）
+	{svc: svcCognitoIdentity, op: "get-open-id-token-for-developer-identity", word: true}, // Token（OpenID token）
 	{svc: "sso-oidc", op: "create-token", word: true},                                     // accessToken・refreshToken
 	{svc: "emr", op: "get-cluster-session-credentials", word: true},                       // Credentials.UsernamePassword
 	{svc: "emr-containers", op: "get-managed-endpoint-session-credentials", word: true},   // credentials.token
@@ -265,32 +272,16 @@ func (awsWrite) match(args []Arg, _ MatchContext) (bool, bool) {
 // 下位コマンド services・引数の無いときだけの下位コマンド bare のどれかに当たるかを返します。当てるのに要る語が字面で
 // 決まらなければ known が false。
 func matchAWS(args []Arg, verbs []string, named []awsDenyOp, services, bare []string) (bool, bool) {
-	rest, ok := StripGlobals("aws", args)
-	if !ok {
+	rest, known := awsCommand(args)
+	switch {
+	case !known:
 		return false, false
-	}
-	if len(rest) == 0 {
+	case len(rest) == 0:
 		return false, true
 	}
-	if !rest[0].Literal {
-		return false, false
-	}
 	svc := rest[0].Text
-	// サービス名と操作名の間に置いた global option も剥がす（静的な規則はこの形を覆えない）。
-	after, ok := StripGlobals("aws", rest[1:])
-	if !ok {
-		return false, false
-	}
-	rest = append([]Arg{rest[0]}, after...)
-	for _, s := range services {
-		if svc == s {
-			return true, true
-		}
-	}
-	for _, s := range bare {
-		if svc == s && len(rest) == 1 {
-			return true, true
-		}
+	if slices.Contains(services, svc) || len(rest) == 1 && slices.Contains(bare, svc) {
+		return true, true
 	}
 	if len(rest) < 2 {
 		return false, true
@@ -298,19 +289,45 @@ func matchAWS(args []Arg, verbs []string, named []awsDenyOp, services, bare []st
 	if !rest[1].Literal {
 		return false, false
 	}
-	op := rest[1].Text
+
+	return awsOpMatches(svc, rest[1].Text, verbs, named), true
+}
+
+// awsCommand は、aws の起動から、サービス名の前と、サービス名と操作名の間の global option を除いた並び（先頭がサービス名）を
+// 返します。サービス名か global option が字面で決まらなければ known が false。
+func awsCommand(args []Arg) ([]Arg, bool) {
+	rest, ok := StripGlobals("aws", args)
+	if !ok {
+		return nil, false
+	}
+	if len(rest) == 0 {
+		return nil, true
+	}
+	if !rest[0].Literal {
+		return nil, false
+	}
+	after, ok := StripGlobals("aws", rest[1:])
+	if !ok {
+		return nil, false
+	}
+
+	return append([]Arg{rest[0]}, after...), true
+}
+
+// awsOpMatches は、サービス svc の操作 op が、操作の名前の接頭辞 verbs か名指しの操作 named に当たるかを返します。
+func awsOpMatches(svc, op string, verbs []string, named []awsDenyOp) bool {
 	for _, v := range verbs {
 		if strings.HasPrefix(op, v) {
-			return true, true
+			return true
 		}
 	}
 	for _, o := range named {
 		if svc == o.svc && (op == o.op || !o.word && strings.HasPrefix(op, o.op)) {
-			return true, true
+			return true
 		}
 	}
 
-	return false, true
+	return false
 }
 
 // awsDebug は、`--debug`（資格情報を出力する）を見る条件。どの位置に在っても当たる。
@@ -374,21 +391,34 @@ func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
 	if !ok || len(rest) < 2 {
 		return false, ok
 	}
-	valued := func(name string) bool { return s3Valued[name] || globalOptions["aws"].valued[name] }
 	if len(rest) > 2 && rest[2].Literal && rest[2].Text == "help" {
 		return false, true
 	}
+	positional, ok := s3Positionals(rest[2:])
+	if !ok || len(positional) != 2 {
+		return false, false
+	}
+
+	return s3Destination(positional[1])
+}
+
+// s3TakesValue は、aws s3 cp・sync の option か global option が、次の語を値に取るかを返します。
+func s3TakesValue(name string) bool { return s3Valued[name] || globalOptions["aws"].valued[name] }
+
+// s3Positionals は、aws s3 cp・sync の下位コマンドの後ろの語から、option とその値を除いた位置の引数を返します。option か
+// その値が字面で決まらず、語に分かれうるなら ok が false。
+func s3Positionals(words []Arg) ([]Arg, bool) {
 	var positional []Arg
-	for i := 2; i < len(rest); i++ {
-		a := rest[i]
+	for i := 0; i < len(words); i++ {
+		a := words[i]
 		switch {
 		case !a.Literal && strings.HasPrefix(a.Prefix, "-"):
 			if !a.Single || !strings.Contains(a.Prefix, "=") {
-				return false, false
+				return nil, false
 			}
-		case a.Literal && valued(a.Text):
-			if i+1 >= len(rest) || !rest[i+1].Literal && !rest[i+1].Single {
-				return false, false
+		case a.Literal && s3TakesValue(a.Text):
+			if i+1 >= len(words) || !words[i+1].Literal && !words[i+1].Single {
+				return nil, false
 			}
 			i++
 		case a.Literal && strings.HasPrefix(a.Text, "-") && a.Text != "-":
@@ -396,10 +426,13 @@ func (s3Upload) match(args []Arg, _ MatchContext) (bool, bool) {
 			positional = append(positional, a)
 		}
 	}
-	if len(positional) != 2 {
-		return false, false
-	}
-	dst := positional[1]
+
+	return positional, true
+}
+
+// s3Destination は、aws s3 cp・sync の宛先が `s3://` かを返します。字面で決まらなくても、展開の後も1語に留まり、字面で
+// 決まる先頭から手元か S3 かが分かれば判定する。
+func s3Destination(dst Arg) (bool, bool) {
 	const s3 = "s3://"
 	switch {
 	case dst.Literal:

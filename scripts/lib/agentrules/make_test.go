@@ -1046,23 +1046,24 @@ func Test_splitCallArgs(t *testing.T) {
 	})
 }
 
+// rulesByClass は、make の名指しの分類のうち、判定が v の target を昇順で返します。
+func rulesByClass(v Verdict) []string {
+	var out []string
+	for _, r := range MakeRules() {
+		if r.Claude == v {
+			out = append(out, r.Target)
+		}
+	}
+	sort.Strings(out)
+
+	return out
+}
+
 func Test_MakeRules(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-
-		byClass := func(v Verdict) []string {
-			var out []string
-			for _, r := range MakeRules() {
-				if r.Claude == v {
-					out = append(out, r.Target)
-				}
-			}
-			sort.Strings(out)
-
-			return out
-		}
 
 		t.Run("分類の写しを返し、写しを変えても分類は変わらない", func(t *testing.T) {
 			t.Parallel()
@@ -1074,70 +1075,82 @@ func Test_MakeRules(t *testing.T) {
 
 		t.Run("読み取りの target は、宣言から独立に書いた50件の期待とちょうど同じ", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, wantReadTargets, byClass(None))
+			assert.Equal(t, wantReadTargets, rulesByClass(None))
 		})
 
-		t.Run("改名の前の名前は分類に無く、今の名前はすべて分類に在る", func(t *testing.T) {
-			t.Parallel()
-			byName := map[string]bool{}
-			for _, r := range MakeRules() {
-				byName[r.Target] = true
-			}
-			assert.Equal(t, wantRenamed, renamedTargets)
-			for old, now := range renamedTargets {
-				assert.False(t, byName[old], old)
-				assert.True(t, byName[now], now)
-			}
-		})
+		t.Run("改名の前の名前は分類に無く、今の名前はすべて分類に在る", checkMakeRulesRenamed)
 
-		t.Run("規則なしの ci-trail は、ci-trail を -raw の条件つきで呼ぶ1行に限る", func(t *testing.T) {
-			t.Parallel()
-			for _, r := range MakeRules() {
-				if r.Target == "ci-trail" {
-					assert.Equal(t, "ci-trail", r.Program)
-					assert.Empty(t, r.Sub)
-					assert.Contains(t, r.Args, "$(if $(filter 1,$(RAW)), -raw)")
-				}
-			}
-		})
+		t.Run("規則なしの ci-trail は、ci-trail を -raw の条件つきで呼ぶ1行に限る", checkMakeRulesCITrail)
 
 		t.Run("名指しの deny は ops-migrate-local-apply だけ", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, []string{"ops-migrate-local-apply"}, byClass(Deny))
+			assert.Equal(t, []string{"ops-migrate-local-apply"}, rulesByClass(Deny))
 		})
 
 		t.Run("名前の末尾が -check でも、書き込みを持つ入口を呼ぶ default-vpc-check は書き込み", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, byClass(Ask), "setup-account-baseline-default-vpc-check")
+			assert.Contains(t, rulesByClass(Ask), "setup-account-baseline-default-vpc-check")
 		})
 
-		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り", func(t *testing.T) {
-			t.Parallel()
-			for _, r := range MakeRules() {
-				if r.Target == "setup-service-handoff-check" {
-					assert.Equal(t, MakeRule{Target: r.Target, Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: r.Reason}, r)
-				}
-			}
-		})
+		t.Run("setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り", checkMakeRulesHandoff)
 
-		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す", func(t *testing.T) {
-			t.Parallel()
-			for _, r := range MakeRules() {
-				if r.Claude != None || !strings.HasPrefix(r.Target, "setup-") {
-					continue
-				}
-				if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
-					assert.Empty(t, r.Entry, r.Target)
-					assert.Equal(t, "bootstrap-check", r.Program, r.Target)
-					assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
-
-					continue
-				}
-				assert.NotEmpty(t, r.Entry, r.Target)
-				assert.True(t, strings.HasPrefix(r.Reason, readSetup), r.Target)
-			}
-		})
+		t.Run("読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す", checkMakeRulesReadSetup)
 	})
+}
+
+// checkMakeRulesRenamed は、Test_MakeRules の「改名の前の名前は分類に無く、今の名前はすべて分類に在る」を確かめます。
+func checkMakeRulesRenamed(t *testing.T) {
+	t.Parallel()
+	byName := map[string]bool{}
+	for _, r := range MakeRules() {
+		byName[r.Target] = true
+	}
+	assert.Equal(t, wantRenamed, renamedTargets)
+	for old, now := range renamedTargets {
+		assert.False(t, byName[old], old)
+		assert.True(t, byName[now], now)
+	}
+}
+
+// checkMakeRulesCITrail は、Test_MakeRules の「規則なしの ci-trail は、ci-trail を -raw の条件つきで呼ぶ1行に限る」を確かめます。
+func checkMakeRulesCITrail(t *testing.T) {
+	t.Parallel()
+	for _, r := range MakeRules() {
+		if r.Target == "ci-trail" {
+			assert.Equal(t, "ci-trail", r.Program)
+			assert.Empty(t, r.Sub)
+			assert.Contains(t, r.Args, "$(if $(filter 1,$(RAW)), -raw)")
+		}
+	}
+}
+
+// checkMakeRulesHandoff は、Test_MakeRules の「setup-service-handoff-check は service-handoff-check を -since の固定の引数で呼ぶ読み取り」を確かめます。
+func checkMakeRulesHandoff(t *testing.T) {
+	t.Parallel()
+	for _, r := range MakeRules() {
+		if r.Target == "setup-service-handoff-check" {
+			assert.Equal(t, MakeRule{Target: r.Target, Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: r.Reason}, r)
+		}
+	}
+}
+
+// checkMakeRulesReadSetup は、Test_MakeRules の「読み取りの setup- の入口は、bootstrap-check の2つのほか、scripts/setup の入口を名指す」を確かめます。
+func checkMakeRulesReadSetup(t *testing.T) {
+	t.Parallel()
+	for _, r := range MakeRules() {
+		if r.Claude != None || !strings.HasPrefix(r.Target, "setup-") {
+			continue
+		}
+		if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
+			assert.Empty(t, r.Entry, r.Target)
+			assert.Equal(t, "bootstrap-check", r.Program, r.Target)
+			assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
+
+			continue
+		}
+		assert.NotEmpty(t, r.Entry, r.Target)
+		assert.True(t, strings.HasPrefix(r.Reason, readSetup), r.Target)
+	}
 }
 
 // wantRenamed は、setup- へ改名する前の名前の期待。本体の表から作らない（改名の commit の差分を読んで挙げた）。
@@ -1246,50 +1259,7 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("宣言に無い名前は外し、recipe の合わない読み取りは ask、伏せを外す代入は残し、旧名は ask、分類の無い setup- は Codex の分類に倒す", func(t *testing.T) {
-			t.Parallel()
-			content := quietDecl + ".PHONY: setup-bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
-				".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
-				".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
-				".PHONY: setup-service-handoff-check ## 確認\n.PHONY: setup-new-entry ## 新しい\n.PHONY: ci-apply-dev ## [CI] apply\n" +
-				".PHONY: setup-organization-baseline-member-accounts-check ## 確認\n.PHONY: setup-organization-baseline-ec2-report ## 書く\n" +
-				".PHONY: enable-workflows ## 改名の前\n.PHONY: parent ## 親\nparent: setup-organization-baseline-member-accounts-check\n" +
-				"setup-organization-baseline-ec2-report-cancel: ; @true\ngh-login: ; @true\n.PHONY: parent-of-old ## 親\nparent-of-old: gh-login\n" +
-				".PHONY: parent-of-cancel ## 親\nparent-of-cancel: setup-organization-baseline-ec2-report-cancel\n"
-			info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
-			require.NoError(t, err)
-			trail := MakeRules()[0]
-			for _, r := range MakeRules() {
-				if r.Target == "ci-trail" {
-					trail = r
-				}
-			}
-			recipes := map[string][]string{
-				"setup-dns-zone-signing-check":                      {"$(call SETUP_DNS_RUN,dns-signing-check, -apply)"},
-				"setup-finops-preflight-check":                      {"$(call SETUP_FINOPS_RUN,finops-preflight-check)"},
-				"setup-service-handoff-check":                       {`$(call SETUP_HANDOFF_RUN,service-handoff-check,-since "$$SETUP_SINCE")`},
-				"ci-trail":                                          {trail.Recipe()},
-				"setup-organization-baseline-member-accounts-check": {`$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))`, "@true"},
-			}
-			got, err := GuardMakeVerdicts(info, recipes)
-			require.NoError(t, err)
-			assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"RAW"}}, got["ci-trail"])
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-bootstrap-verify"], "recipe の無い Program の読み取りは ask")
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-dns-zone-signing-check"])
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-member-accounts-check"], "recipe が合わなくても IDS の deny は残る")
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent"], "親にも届く")
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report"])
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["enable-workflows"])
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-new-entry"])
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report-cancel"], "説明の無い明示の規則にも伏せの解除が効く")
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["gh-login"], "説明の無い明示の規則の旧名も ask")
-			assert.Equal(t, MakeVerdict{Claude: Ask}, got["parent-of-old"], "旧名を prerequisite に持つ親も ask")
-			assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent-of-cancel"], "伏せの解除は親へ届く")
-			assert.Equal(t, MakeVerdict{Claude: Deny}, got["ci-apply-dev"])
-			for _, n := range []string{"setup-finops-preflight-check", "setup-service-handoff-check", "lint"} {
-				assert.NotContains(t, got, n)
-			}
-		})
+		t.Run("宣言に無い名前は外し、recipe の合わない読み取りは ask、伏せを外す代入は残し、旧名は ask、分類の無い setup- は Codex の分類に倒す", checkGuardMakeVerdictsTree)
 
 		for _, explicit := range []bool{false, true} {
 			name := "説明つきの宣言"
@@ -1298,27 +1268,80 @@ func Test_GuardMakeVerdicts(t *testing.T) {
 			}
 			t.Run("改名の前の16の名前は、"+name+"でも、それを prerequisite に持つ親でも ask", func(t *testing.T) {
 				t.Parallel()
-				var b strings.Builder
-				b.WriteString(quietDecl + ".PHONY: lint ## 検査\n")
-				for old := range wantRenamed {
-					if explicit {
-						b.WriteString(old + ": ; @true\n")
-					} else {
-						b.WriteString(".PHONY: " + old + " ## 改名の前\n")
-					}
-					b.WriteString(".PHONY: parent-" + old + " ## 親\nparent-" + old + ": " + old + "\n")
-				}
-				info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: b.String()}}))
-				require.NoError(t, err)
-				got, err := GuardMakeVerdicts(info, nil)
-				require.NoError(t, err)
-				for old := range wantRenamed {
-					assert.Equal(t, Ask, got[old].Claude, old)
-					assert.Equal(t, Ask, got["parent-"+old].Claude, old)
-				}
+				checkGuardRenamed(t, explicit)
 			})
 		}
 	})
+}
+
+// checkGuardRenamed は、改名の前の16の名前を、説明つきの宣言（explicit なら説明の無い明示の規則）で持つ木で、それぞれと
+// それを prerequisite に持つ親が ask になることを確かめます。
+func checkGuardRenamed(t *testing.T, explicit bool) {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString(quietDecl + ".PHONY: lint ## 検査\n")
+	for old := range wantRenamed {
+		if explicit {
+			b.WriteString(old + ": ; @true\n")
+		} else {
+			b.WriteString(".PHONY: " + old + " ## 改名の前\n")
+		}
+		b.WriteString(".PHONY: parent-" + old + " ## 親\nparent-" + old + ": " + old + "\n")
+	}
+	info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: b.String()}}))
+	require.NoError(t, err)
+	got, err := GuardMakeVerdicts(info, nil)
+	require.NoError(t, err)
+	for old := range wantRenamed {
+		assert.Equal(t, Ask, got[old].Claude, old)
+		assert.Equal(t, Ask, got["parent-"+old].Claude, old)
+	}
+}
+
+// checkGuardMakeVerdictsTree は、Test_GuardMakeVerdicts の、別の木の宣言の読み方を確かめます。
+func checkGuardMakeVerdictsTree(t *testing.T) {
+	t.Parallel()
+	content := quietDecl + ".PHONY: setup-bootstrap-verify ## 読む\n.PHONY: ci-trail ## 引く\n" +
+		".PHONY: setup-dns-zone-signing-check ## 確認\nsetup-dns-zone-signing-check:\n\t$(call SETUP_DNS_RUN,dns-signing-check, -apply)\n" +
+		".PHONY: setup-finops-preflight-check ## 確認\nsetup-finops-preflight-check:\n\t$(call SETUP_FINOPS_RUN,finops-preflight-check)\n.PHONY: lint ## 検査\n" +
+		".PHONY: setup-service-handoff-check ## 確認\n.PHONY: setup-new-entry ## 新しい\n.PHONY: ci-apply-dev ## [CI] apply\n" +
+		".PHONY: setup-organization-baseline-member-accounts-check ## 確認\n.PHONY: setup-organization-baseline-ec2-report ## 書く\n" +
+		".PHONY: enable-workflows ## 改名の前\n.PHONY: parent ## 親\nparent: setup-organization-baseline-member-accounts-check\n" +
+		"setup-organization-baseline-ec2-report-cancel: ; @true\ngh-login: ; @true\n.PHONY: parent-of-old ## 親\nparent-of-old: gh-login\n" +
+		".PHONY: parent-of-cancel ## 親\nparent-of-cancel: setup-organization-baseline-ec2-report-cancel\n"
+	info, err := ReadMake(stmtsOf([]mf{{name: "a.mk", content: content}}))
+	require.NoError(t, err)
+	trail := MakeRules()[0]
+	for _, r := range MakeRules() {
+		if r.Target == "ci-trail" {
+			trail = r
+		}
+	}
+	recipes := map[string][]string{
+		"setup-dns-zone-signing-check":                      {"$(call SETUP_DNS_RUN,dns-signing-check, -apply)"},
+		"setup-finops-preflight-check":                      {"$(call SETUP_FINOPS_RUN,finops-preflight-check)"},
+		"setup-service-handoff-check":                       {`$(call SETUP_HANDOFF_RUN,service-handoff-check,-since "$$SETUP_SINCE")`},
+		"ci-trail":                                          {trail.Recipe()},
+		"setup-organization-baseline-member-accounts-check": {`$(call SETUP_RUN,member-accounts-check,-usecase "$(SETUP_USECASE)"$(if $(filter 1,$(IDS)), -ids))`, "@true"},
+	}
+	got, err := GuardMakeVerdicts(info, recipes)
+	require.NoError(t, err)
+	assert.Equal(t, MakeVerdict{Claude: None, Unmask: []string{"RAW"}}, got["ci-trail"])
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-bootstrap-verify"], "recipe の無い Program の読み取りは ask")
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-dns-zone-signing-check"])
+	assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-member-accounts-check"], "recipe が合わなくても IDS の deny は残る")
+	assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent"], "親にも届く")
+	assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report"])
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["enable-workflows"])
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["setup-new-entry"])
+	assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["setup-organization-baseline-ec2-report-cancel"], "説明の無い明示の規則にも伏せの解除が効く")
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["gh-login"], "説明の無い明示の規則の旧名も ask")
+	assert.Equal(t, MakeVerdict{Claude: Ask}, got["parent-of-old"], "旧名を prerequisite に持つ親も ask")
+	assert.Equal(t, MakeVerdict{Claude: Ask, Unmask: []string{"IDS"}}, got["parent-of-cancel"], "伏せの解除は親へ届く")
+	assert.Equal(t, MakeVerdict{Claude: Deny}, got["ci-apply-dev"])
+	for _, n := range []string{"setup-finops-preflight-check", "setup-service-handoff-check", "lint"} {
+		assert.NotContains(t, got, n)
+	}
 }
 
 func Test_UnlistedVerdict(t *testing.T) {

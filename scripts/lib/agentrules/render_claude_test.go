@@ -46,38 +46,9 @@ func Test_ClaudePermissions(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行の判定ごとに静的な規則を並べ、deny と ask の make の綴りと、生成物の Edit の ask を足す。規則なしの make は出さない", func(t *testing.T) {
-			t.Parallel()
-			got, err := ClaudePermissions(smallInputs())
-			require.NoError(t, err)
-			assert.Equal(t, []string{"Bash(rtk ls)", "Bash(rtk ls *)"}, got.Allow)
-			wantAsk := []string{
-				"Bash(aws)", "Bash(aws *)",
-				"Bash(make ci-trail)", "Bash(make ci-trail *)", "Bash(make ai-ci-trail)", "Bash(make ai-ci-trail *)",
-			}
-			for _, g := range generatedPaths {
-				wantAsk = append(wantAsk, "Edit("+g.rule+")")
-			}
-			assert.Equal(t, wantAsk, got.Ask)
-			assert.Equal(t, []string{
-				"Bash(git rebase)", "Bash(git rebase *)",
-				"Bash(git switch production)", "Bash(git switch develop)", "Bash(git switch release/*)", "Bash(git switch hotfix/*)",
-				"Bash(make tag-x)", "Bash(make tag-x *)", "Bash(make ai-tag-x)", "Bash(make ai-tag-x *)",
-			}, got.Deny)
-		})
+		t.Run("行の判定ごとに静的な規則を並べ、deny と ask の make の綴りと、生成物の Edit の ask を足す。規則なしの make は出さない", checkClaudePermissionsLists)
 
-		t.Run("fixture の claude_static が、木 S から生成した規則の判定と合う", func(t *testing.T) {
-			t.Parallel()
-			p, err := ClaudePermissions(treeClaudeInputs(t))
-			require.NoError(t, err)
-			for _, fx := range loadFixtures(t) {
-				input := fx.Command
-				if fx.Tool == "Edit" {
-					input = fx.Path
-				}
-				assert.Equal(t, fx.ClaudeStatic, ClaudeVerdict(p, fx.Tool, input), fx.Note)
-			}
-		})
+		t.Run("fixture の claude_static が、木 S から生成した規則の判定と合う", checkClaudePermissionsFixtures)
 
 		t.Run("同じ規則は1度だけ置く", func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +85,41 @@ func Test_ClaudePermissions(t *testing.T) {
 			require.ErrorIs(t, err, ErrTable)
 		})
 	})
+}
+
+// checkClaudePermissionsLists は、Test_ClaudePermissions の「行の判定ごとに静的な規則を並べ、deny と ask の make の綴りと、生成物の Edit の ask を足す。規則なしの make は出さない」を確かめます。
+func checkClaudePermissionsLists(t *testing.T) {
+	t.Parallel()
+	got, err := ClaudePermissions(smallInputs())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Bash(rtk ls)", "Bash(rtk ls *)"}, got.Allow)
+	wantAsk := []string{
+		"Bash(aws)", "Bash(aws *)",
+		"Bash(make ci-trail)", "Bash(make ci-trail *)", "Bash(make ai-ci-trail)", "Bash(make ai-ci-trail *)",
+	}
+	for _, g := range generatedPaths {
+		wantAsk = append(wantAsk, "Edit("+g.rule+")")
+	}
+	assert.Equal(t, wantAsk, got.Ask)
+	assert.Equal(t, []string{
+		"Bash(git rebase)", "Bash(git rebase *)",
+		"Bash(git switch production)", "Bash(git switch develop)", "Bash(git switch release/*)", "Bash(git switch hotfix/*)",
+		"Bash(make tag-x)", "Bash(make tag-x *)", "Bash(make ai-tag-x)", "Bash(make ai-tag-x *)",
+	}, got.Deny)
+}
+
+// checkClaudePermissionsFixtures は、Test_ClaudePermissions の「fixture の claude_static が、木 S から生成した規則の判定と合う」を確かめます。
+func checkClaudePermissionsFixtures(t *testing.T) {
+	t.Parallel()
+	p, err := ClaudePermissions(treeClaudeInputs(t))
+	require.NoError(t, err)
+	for _, fx := range loadFixtures(t) {
+		input := fx.Command
+		if fx.Tool == "Edit" {
+			input = fx.Path
+		}
+		assert.Equal(t, fx.ClaudeStatic, ClaudeVerdict(p, fx.Tool, input), fx.Note)
+	}
 }
 
 func Test_expandPattern(t *testing.T) {
@@ -310,122 +316,136 @@ func assertProductionHook(t *testing.T, s localSettings, contract string) {
 	assert.True(t, strings.HasSuffix(h.Command, `"$d/scripts/agent-hook/launch.sh" command-guard -contract `+contract), h.Command)
 }
 
+// coexistHooks は、同じ event に matcher が2つ、別の event が1つの hook の表。
+var coexistHooks = []HookRow{
+	{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
+	{Event: "PreToolUse", Matcher: "Edit|Write", Sub: "edit-guard", Timeout: 5},
+	{Event: "SessionStart", Matcher: "startup", Sub: "session-start", Timeout: 20},
+}
+
+// decodeSettings は、settings.json の中身を、知らない欄を落として読みます。
+func decodeSettings(t *testing.T, s string) settingsJSON {
+	t.Helper()
+	var got settingsJSON
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&got))
+
+	return got
+}
+
 func Test_RenderClaude(t *testing.T) {
 	t.Parallel()
-
-	// coexist は、同じ event に matcher が2つ、別の event が1つの hook の表。
-	coexist := []HookRow{
-		{Event: "PreToolUse", Matcher: "Bash", Sub: "command-guard", Timeout: 10},
-		{Event: "PreToolUse", Matcher: "Edit|Write", Sub: "edit-guard", Timeout: 5},
-		{Event: "SessionStart", Matcher: "startup", Sub: "session-start", Timeout: 20},
-	}
-	decode := func(t *testing.T, s string) settingsJSON {
-		t.Helper()
-		var got settingsJSON
-		dec := json.NewDecoder(strings.NewReader(s))
-		dec.DisallowUnknownFields()
-		require.NoError(t, dec.Decode(&got))
-
-		return got
-	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木 S から生成した settings.json をテスト自身のキーで読むと、規則は fixture と合い、hook は本番の1件", func(t *testing.T) {
-			t.Parallel()
-			in := treeClaudeInputs(t)
-			out, err := RenderClaude(in)
-			require.NoError(t, err)
-			got := readLocalSettings(t, out)
-			p := Permissions{Allow: got.Permissions.Allow, Ask: got.Permissions.Ask, Deny: got.Permissions.Deny}
-			for _, fx := range loadFixtures(t) {
-				input := fx.Command
-				if fx.Tool == "Edit" {
-					input = fx.Path
-				}
-				assert.Equal(t, fx.ClaudeStatic, ClaudeVerdict(p, fx.Tool, input), fx.Note)
-			}
-			assertProductionHook(t, got, ContractVersion(in))
-		})
+		t.Run("木 S から生成した settings.json をテスト自身のキーで読むと、規則は fixture と合い、hook は本番の1件", checkRenderClaudeFixtures)
 
-		t.Run("permissions と hooks だけを持ち、HTML の文字を逃がさず、末尾に改行を置く", func(t *testing.T) {
-			t.Parallel()
-			got, err := RenderClaude(smallInputs())
-			require.NoError(t, err)
-			assert.True(t, strings.HasSuffix(got, "}\n"))
-			assert.Contains(t, got, `"command": "d=\"${CLAUDE_PROJECT_DIR:-}\";`)
-			assert.NotContains(t, got, "\\u0026")
-			assert.Contains(t, got, ">&2")
-			s := decode(t, got)
-			p, err := ClaudePermissions(smallInputs())
-			require.NoError(t, err)
-			assert.Equal(t, p, s.Permissions)
-			assert.Equal(t, map[string][]hookGroup{"PreToolUse": {{
-				Matcher: "Bash",
-				Hooks:   []hookEntry{{Type: "command", Command: hookCommand("command-guard", ContractVersion(smallInputs())), Timeout: 10}},
-			}}}, s.Hooks)
-		})
+		t.Run("permissions と hooks だけを持ち、HTML の文字を逃がさず、末尾に改行を置く", checkRenderClaudeShape)
 
-		t.Run("後続の hook の登録が、どれもちょうど1回ずつ在り、権限の行を変えても同じ", func(t *testing.T) {
-			t.Parallel()
-			in := smallInputs()
-			in.Hooks = coexist
-			first, err := RenderClaude(in)
-			require.NoError(t, err)
-			in.Ops = in.Ops[:1]
-			in.Make = map[string]MakeVerdict{"apply-x": {Claude: Deny}}
-			second, err := RenderClaude(in)
-			require.NoError(t, err)
-			for _, out := range []string{first, second} {
-				s := decode(t, out)
-				assert.Len(t, s.Hooks, 2)
-				assert.Len(t, s.Hooks["PreToolUse"], 2)
-				assert.Len(t, s.Hooks["SessionStart"], 1)
-				for _, h := range coexist {
-					n := 0
-					for _, g := range s.Hooks[h.Event] {
-						if g.Matcher == h.Matcher {
-							n++
-							assert.Len(t, g.Hooks, 1)
-							assert.Contains(t, g.Hooks[0].Command, `launch.sh" `+h.Sub+` -contract `)
-							assert.Equal(t, h.Timeout, g.Hooks[0].Timeout)
-						}
-					}
-					assert.Equal(t, 1, n, h.Event+" "+h.Matcher)
-				}
-			}
-			assert.Equal(t, decode(t, first).Hooks["SessionStart"][0].Matcher, decode(t, second).Hooks["SessionStart"][0].Matcher)
-		})
+		t.Run("後続の hook の登録が、どれもちょうど1回ずつ在り、権限の行を変えても同じ", checkRenderClaudeHooks)
 	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+	t.Run("異常系", checkRenderClaudeErrors)
+}
 
-		cases := map[string][]HookRow{
-			"同じ event と matcher の重複": {coexist[0], coexist[0]},
-			"event の無い行":             {{Matcher: "Bash", Sub: "x", Timeout: 1}},
-			"下位コマンドの無い行":             {{Event: "PreToolUse", Matcher: "Bash", Timeout: 1}},
-			"timeout の無い行":           {{Event: "PreToolUse", Matcher: "Bash", Sub: "x"}},
-		}
-		for name, hooks := range cases {
-			t.Run(name+"は ErrTable", func(t *testing.T) {
-				t.Parallel()
-				in := smallInputs()
-				in.Hooks = hooks
-				_, err := RenderClaude(in)
-				require.ErrorIs(t, err, ErrTable)
-			})
-		}
+// checkRenderClaudeShape は、Test_RenderClaude の「permissions と hooks だけを持ち、HTML の文字を逃がさず、末尾に改行を置く」を確かめます。
+func checkRenderClaudeShape(t *testing.T) {
+	t.Parallel()
+	got, err := RenderClaude(smallInputs())
+	require.NoError(t, err)
+	assert.True(t, strings.HasSuffix(got, "}\n"))
+	assert.Contains(t, got, `"command": "d=\"${CLAUDE_PROJECT_DIR:-}\";`)
+	assert.NotContains(t, got, "\\u0026")
+	assert.Contains(t, got, ">&2")
+	s := decodeSettings(t, got)
+	p, err := ClaudePermissions(smallInputs())
+	require.NoError(t, err)
+	assert.Equal(t, p, s.Permissions)
+	assert.Equal(t, map[string][]hookGroup{"PreToolUse": {{
+		Matcher: "Bash",
+		Hooks:   []hookEntry{{Type: "command", Command: hookCommand("command-guard", ContractVersion(smallInputs())), Timeout: 10}},
+	}}}, s.Hooks)
+}
 
-		t.Run("壊れた表は ErrTable", func(t *testing.T) {
+// checkRenderClaudeHooks は、Test_RenderClaude の「後続の hook の登録が、どれもちょうど1回ずつ在り、権限の行を変えても同じ」を確かめます。
+func checkRenderClaudeHooks(t *testing.T) {
+	t.Parallel()
+	in := smallInputs()
+	in.Hooks = coexistHooks
+	first, err := RenderClaude(in)
+	require.NoError(t, err)
+	in.Ops = in.Ops[:1]
+	in.Make = map[string]MakeVerdict{"apply-x": {Claude: Deny}}
+	second, err := RenderClaude(in)
+	require.NoError(t, err)
+	for _, out := range []string{first, second} {
+		s := decodeSettings(t, out)
+		assert.Len(t, s.Hooks, 2)
+		assert.Len(t, s.Hooks["PreToolUse"], 2)
+		assert.Len(t, s.Hooks["SessionStart"], 1)
+		for _, h := range coexistHooks {
+			n := 0
+			for _, g := range s.Hooks[h.Event] {
+				if g.Matcher == h.Matcher {
+					n++
+					assert.Len(t, g.Hooks, 1)
+					assert.Contains(t, g.Hooks[0].Command, `launch.sh" `+h.Sub+` -contract `)
+					assert.Equal(t, h.Timeout, g.Hooks[0].Timeout)
+				}
+			}
+			assert.Equal(t, 1, n, h.Event+" "+h.Matcher)
+		}
+	}
+	assert.Equal(t, decodeSettings(t, first).Hooks["SessionStart"][0].Matcher, decodeSettings(t, second).Hooks["SessionStart"][0].Matcher)
+}
+
+// checkRenderClaudeErrors は、Test_RenderClaude の「異常系」を確かめます。
+func checkRenderClaudeErrors(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string][]HookRow{
+		"同じ event と matcher の重複": {coexistHooks[0], coexistHooks[0]},
+		"event の無い行":             {{Matcher: "Bash", Sub: "x", Timeout: 1}},
+		"下位コマンドの無い行":             {{Event: "PreToolUse", Matcher: "Bash", Timeout: 1}},
+		"timeout の無い行":           {{Event: "PreToolUse", Matcher: "Bash", Sub: "x"}},
+	}
+	for name, hooks := range cases {
+		t.Run(name+"は ErrTable", func(t *testing.T) {
 			t.Parallel()
 			in := smallInputs()
-			in.Ops = nil
+			in.Hooks = hooks
 			_, err := RenderClaude(in)
 			require.ErrorIs(t, err, ErrTable)
 		})
+	}
+
+	t.Run("壊れた表は ErrTable", func(t *testing.T) {
+		t.Parallel()
+		in := smallInputs()
+		in.Ops = nil
+		_, err := RenderClaude(in)
+		require.ErrorIs(t, err, ErrTable)
 	})
+}
+
+// checkRenderClaudeFixtures は、Test_RenderClaude の「木 S から生成した settings.json をテスト自身のキーで読むと、規則は fixture と合い、hook は本番の1件」を確かめます。
+func checkRenderClaudeFixtures(t *testing.T) {
+	t.Parallel()
+	in := treeClaudeInputs(t)
+	out, err := RenderClaude(in)
+	require.NoError(t, err)
+	got := readLocalSettings(t, out)
+	p := Permissions{Allow: got.Permissions.Allow, Ask: got.Permissions.Ask, Deny: got.Permissions.Deny}
+	for _, fx := range loadFixtures(t) {
+		input := fx.Command
+		if fx.Tool == "Edit" {
+			input = fx.Path
+		}
+		assert.Equal(t, fx.ClaudeStatic, ClaudeVerdict(p, fx.Tool, input), fx.Note)
+	}
+	assertProductionHook(t, got, ContractVersion(in))
 }
 
 // keysOf は、map のキーを返します。

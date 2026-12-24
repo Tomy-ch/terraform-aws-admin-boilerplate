@@ -116,10 +116,20 @@ const (
 	rtkRules   = ".codex/rules/rtk.rules"
 )
 
+// 表の行が繰り返し使う字句と根拠。
+const (
+	flagForce        = "--force"
+	flagDelete       = "--delete"
+	basisGitRules    = "AGENTS.md Git 規約"
+	basisNoApplyRule = "AGENTS.md トリップワイヤ 8"
+	basisOwnerOp     = "所有者が行う操作"
+	basisRTKPromise  = "P4 の rtk の約束"
+)
+
 // ops は、make の外の操作の宣言。make の target は MakeVerdicts が make の宣言から導く。
 var ops = []Op{
 	{
-		ID: "git.push.codex", Pattern: [][]string{{"git"}, {"push"}, {"--force", "--force-with-lease", "--force-if-includes", "-f", "--delete", "-d", "--mirror"}},
+		ID: "git.push.codex", Pattern: [][]string{{"git"}, {"push"}, {flagForce, "--force-with-lease", "--force-if-includes", "-f", flagDelete, "-d", "--mirror"}},
 		Codex: Forbidden, CodexFile: gitRules,
 		Reason: "履歴の書き換えと remote の ref の削除をしない（AGENTS.md Git 規約）",
 	},
@@ -139,12 +149,12 @@ var ops = []Op{
 		Reason: "amend をしない。修正は新しい commit として積む（AGENTS.md Git 規約）",
 	},
 	{
-		ID: "git.branch.codex", Pattern: [][]string{{"git"}, {"branch"}, {"-d", "-D", "--delete", "-f", "--force"}},
+		ID: "git.branch.codex", Pattern: [][]string{{"git"}, {"branch"}, {"-d", "-D", flagDelete, "-f", flagForce}},
 		Codex: Forbidden, CodexFile: gitRules,
 		Reason: "ブランチを消さない",
 	},
 	{
-		ID: "git.tag.codex", Pattern: [][]string{{"git"}, {"tag"}, {"-d", "--delete", "-f", "--force"}},
+		ID: "git.tag.codex", Pattern: [][]string{{"git"}, {"tag"}, {"-d", flagDelete, "-f", flagForce}},
 		Codex: Forbidden, CodexFile: gitRules,
 		Reason: "タグを消さない・付け替えない。リリースのタグは make tag-version を所有者が打つ",
 	},
@@ -198,7 +208,7 @@ var ops = []Op{
 		Codex: Forbidden, CodexFile: ghRules,
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
 		Reason: "workflow_dispatch の起動と workflow の有効・無効は人が行う",
-		Basis:  "AGENTS.md Git 規約",
+		Basis:  basisGitRules,
 	},
 	{
 		ID: "gh.run.codex", Pattern: [][]string{{"gh"}, {"run"}, {"rerun", "cancel", "delete"}},
@@ -273,7 +283,7 @@ var ops = []Op{
 	{
 		ID: "rtk.codex", Pattern: [][]string{{"rtk"}},
 		Codex: Forbidden, CodexFile: rtkRules,
-		CodexMatch: [][]string{{"rtk", "git", "diff"}, {"rtk", "git", "push", "--force"}, {"rtk", "bypass", "rm", "x"}, {"rtk", "grep", "x"}},
+		CodexMatch: [][]string{{"rtk", "git", "diff"}, {"rtk", "git", "push", flagForce}, {"rtk", "bypass", "rm", "x"}, {"rtk", "grep", "x"}},
 		Reason:     "Codex は rtk を使わない。出力は原文で読む（AGENTS.md 使うコマンド、.codex/README.md）",
 	},
 
@@ -286,7 +296,7 @@ var ops = []Op{
 		ID: "git.push.force", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce},
 		Claude: Deny, Unknown: Deny,
 		Static: pairs("git push --force", "git push -f", "git push --force-with-lease", "git push --force-if-includes", "git push --mirror"),
-		Reason: "履歴を書き換える push をしない", Basis: "AGENTS.md Git 規約",
+		Reason: "履歴を書き換える push をしない", Basis: basisGitRules,
 	},
 	{
 		ID: "git.push.protected", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushProtected},
@@ -296,27 +306,27 @@ var ops = []Op{
 	{
 		ID: "git.push.tag", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushTag},
 		Claude: Ask, Unknown: Ask, Static: pairs("git push --tags"),
-		Reason: "tag を push しない。リリースのタグは所有者が打つ", Basis: "AGENTS.md Git 規約",
+		Reason: "tag を push しない。リリースのタグは所有者が打つ", Basis: basisGitRules,
 	},
 	{
 		ID: "git.rebase", Pattern: [][]string{{"git"}, {"rebase"}},
 		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "rebase をしない（--abort も人が止める）", Basis: "AGENTS.md Git 規約",
+		Reason: "rebase をしない（--abort も人が止める）", Basis: basisGitRules,
 	},
 	{
 		ID: "git.pull.rebase", Pattern: [][]string{{"git"}, {"pull"}}, Match: gitPullRebase{},
 		Claude: Deny, Unknown: Deny, Static: pairs("git pull --rebase", "git pull -r"),
-		Reason: "rebase をしない。取り込みは merge で行う", Basis: "AGENTS.md Git 規約",
+		Reason: "rebase をしない。取り込みは merge で行う", Basis: basisGitRules,
 	},
 	{
 		ID: "git.amend", Pattern: [][]string{{"git"}, {"commit"}}, Match: gitAmend{},
 		Claude: Ask, Unknown: Ask, Static: pairs("git commit --amend"),
-		Reason: "amend をしない。修正は新しい commit として積む", Basis: "AGENTS.md Git 規約",
+		Reason: "amend をしない。修正は新しい commit として積む", Basis: basisGitRules,
 	},
 	{
 		ID: "git.history", Pattern: [][]string{{"git"}, {"filter-branch", "filter-repo"}},
 		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "履歴を書き換えない", Basis: "AGENTS.md Git 規約",
+		Reason: "履歴を書き換えない", Basis: basisGitRules,
 	},
 	{
 		ID: "git.switch.protected", Pattern: [][]string{{"git"}, {"switch", "checkout", "worktree"}}, Match: gitSwitchProtected{},
@@ -327,27 +337,27 @@ var ops = []Op{
 	{
 		ID: "tf.apply", Pattern: [][]string{{"terraform"}, {"apply", "destroy"}},
 		Claude: Deny, Unknown: Deny, StaticFromPattern: true,
-		Reason: "実環境へ apply しない", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "実環境へ apply しない", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.change", Pattern: [][]string{{"terraform"}, {"import", "refresh", "taint", "untaint", "force-unlock"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "state を変える。回復で所有者が許して走らせる", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "state を変える。回復で所有者が許して走らせる", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.state.change", Pattern: [][]string{{"terraform"}, {"state"}, {"mv", "rm", "push", "replace-provider"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "state を書き換える", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "state を書き換える", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.workspace.change", Pattern: [][]string{{"terraform"}, {"workspace"}, {"new", "delete", "select"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "backend の workspace を作る・消す・手元の選択を書く", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "backend の workspace を作る・消す・手元の選択を書く", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.init.migrate", Pattern: [][]string{{"terraform"}, {"init"}}, Match: anyFlag{names: []string{"-migrate-state", "-force-copy", "-reconfigure"}},
 		Claude: Ask, Unknown: Ask,
-		Reason: "backend の state を移す・backend の設定を置き換える", Basis: "AGENTS.md トリップワイヤ 8",
+		Reason: "backend の state を移す・backend の設定を置き換える", Basis: basisNoApplyRule,
 	},
 	{
 		ID: "tf.console", Pattern: [][]string{{"terraform"}, {"console"}},
@@ -397,22 +407,22 @@ var ops = []Op{
 	{
 		ID: "gh.secret.write", Pattern: [][]string{{"gh"}, {"secret"}, {"set", "delete", "remove"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "secret を書かない", Basis: "所有者が行う操作",
+		Reason: "secret を書かない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.variable.write", Pattern: [][]string{{"gh"}, {"variable"}, {"set", "delete"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "variable を書かない", Basis: "所有者が行う操作",
+		Reason: "variable を書かない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.repo.edit", Pattern: [][]string{{"gh"}, {"repo"}, {"edit"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "リポジトリの設定を変えない", Basis: "所有者が行う操作",
+		Reason: "リポジトリの設定を変えない", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.release.write", Pattern: [][]string{{"gh"}, {"release"}, {"create", "delete", "edit", "upload"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "リリースを書かない。公開は所有者が make tag-version の後に行う", Basis: "所有者が行う操作",
+		Reason: "リリースを書かない。公開は所有者が make tag-version の後に行う", Basis: basisOwnerOp,
 	},
 	{
 		ID: "gh.api.write", Pattern: [][]string{{"gh"}, {"api"}}, Match: ghAPIWrite{},
@@ -429,12 +439,12 @@ var ops = []Op{
 	{
 		ID: "rtk.allow", Pattern: [][]string{{"rtk"}, {"git"}, {"diff", "status", "log"}},
 		Claude: Allow, StaticFromPattern: true,
-		Reason: "rtk の読み取りの形", Basis: "P4 の rtk の約束",
+		Reason: "rtk の読み取りの形", Basis: basisRTKPromise,
 	},
 	{
 		ID: "rtk.allow.files", Pattern: [][]string{{"rtk"}, {"ls", "find"}},
 		Claude: Allow, StaticFromPattern: true,
-		Reason: "rtk の読み取りの形", Basis: "P4 の rtk の約束",
+		Reason: "rtk の読み取りの形", Basis: basisRTKPromise,
 	},
 	{
 		ID: "rtk.find-exec", Pattern: [][]string{{"rtk"}, {"find"}}, Match: anyFlag{names: []string{"-exec", "-execdir", "-ok", "-okdir", "-delete"}},
@@ -444,7 +454,7 @@ var ops = []Op{
 			"rtk find -ok", "rtk find * -ok", "rtk find -okdir", "rtk find * -okdir",
 			"rtk find -delete", "rtk find * -delete",
 		),
-		Reason: "rtk find からコマンドを起動せず、消さない", Basis: "P4 の rtk の約束",
+		Reason: "rtk find からコマンドを起動せず、消さない", Basis: basisRTKPromise,
 	},
 	{
 		ID: "rtk.passthrough", Pattern: [][]string{{"rtk"}, {"bypass", "proxy", "err", "test", "pipe", "npx", "rg", "gh", "aws", "curl"}},
@@ -454,12 +464,12 @@ var ops = []Op{
 	{
 		ID: "rtk.blocked", Pattern: [][]string{{"rtk"}, {"run", "read", "log", "grep", "init", "summary", "smart"}},
 		Claude: Ask, Unknown: Ask, StaticFromPattern: true,
-		Reason: "rtk のこの下位コマンドは使わない", Basis: "P4 の rtk の約束",
+		Reason: "rtk のこの下位コマンドは使わない", Basis: basisRTKPromise,
 	},
 	{
 		ID: "rtk.other", Pattern: [][]string{{"rtk"}}, Match: rtkOutside{},
 		Claude: Ask, Unknown: Ask,
-		Reason: "rtk の読み取りの5つの形の外は確かめてから走らせる", Basis: "P4 の rtk の約束",
+		Reason: "rtk の読み取りの5つの形の外は確かめてから走らせる", Basis: basisRTKPromise,
 	},
 }
 
@@ -474,52 +484,70 @@ func Validate(table []Op) error {
 	}
 	seen := map[string]bool{}
 	for _, op := range table {
-		at := op.ID
-		switch {
-		case op.ID == "":
-			return xerrors.Wrap(ErrTable, "ID の無い行")
-		case seen[op.ID]:
-			return xerrors.Wrapf(ErrTable, "%s: ID の重複", at)
-		case len(op.Pattern) == 0:
-			return xerrors.Wrapf(ErrTable, "%s: Pattern が無い", at)
-		case op.Reason == "":
-			return xerrors.Wrapf(ErrTable, "%s: 理由が無い", at)
+		if err := validateOpShape(op, seen); err != nil {
+			return err
 		}
 		seen[op.ID] = true
-		for _, alts := range op.Pattern {
-			if len(alts) == 0 {
-				return xerrors.Wrapf(ErrTable, "%s: 選択肢の無い位置", at)
-			}
-		}
-		codex := normalize(op.Codex)
-		claude := normalize(op.Claude)
-		if codex != None && codex != Forbidden {
-			return xerrors.Wrapf(ErrTable, "%s: 知らない Codex の判定 %q", at, op.Codex)
-		}
-		switch claude {
-		case None:
-			if op.Match != nil || op.Unknown != "" || op.StaticFromPattern || len(op.Static) > 0 {
-				return xerrors.Wrapf(ErrTable, "%s: Claude の判定が無いのに条件か静的な規則を持つ", at)
-			}
-			if codex == None {
-				return xerrors.Wrapf(ErrTable, "%s: Codex にも Claude にも判定が無い", at)
-			}
-		case Allow:
-			if op.Match != nil || op.Unknown != "" {
-				return xerrors.Wrapf(ErrTable, "%s: allow の行は条件と Unknown を持たない", at)
-			}
-		case Ask, Deny:
-			if op.Unknown != Ask && op.Unknown != Deny {
-				return xerrors.Wrapf(ErrTable, "%s: Unknown が Ask か Deny でない", at)
-			}
-		default:
-			return xerrors.Wrapf(ErrTable, "%s: 知らない Claude の判定 %q", at, op.Claude)
+		if err := validateOpVerdicts(op); err != nil {
+			return err
 		}
 		for _, spec := range op.Static {
 			if _, _, err := ParseClaudeRule("Bash(" + spec + ")"); err != nil {
-				return xerrors.Wrapf(ErrTable, "%s: 読めない静的な規則 %q", at, spec)
+				return xerrors.Wrapf(ErrTable, "%s: 読めない静的な規則 %q", op.ID, spec)
 			}
 		}
+	}
+
+	return nil
+}
+
+// validateOpShape は、行の ID が空でなく seen に無く、Pattern と理由を持ち、Pattern のどの位置も選択肢を持つかを確かめます。
+func validateOpShape(op Op, seen map[string]bool) error {
+	at := op.ID
+	switch {
+	case op.ID == "":
+		return xerrors.Wrap(ErrTable, "ID の無い行")
+	case seen[op.ID]:
+		return xerrors.Wrapf(ErrTable, "%s: ID の重複", at)
+	case len(op.Pattern) == 0:
+		return xerrors.Wrapf(ErrTable, "%s: Pattern が無い", at)
+	case op.Reason == "":
+		return xerrors.Wrapf(ErrTable, "%s: 理由が無い", at)
+	}
+	for _, alts := range op.Pattern {
+		if len(alts) == 0 {
+			return xerrors.Wrapf(ErrTable, "%s: 選択肢の無い位置", at)
+		}
+	}
+
+	return nil
+}
+
+// validateOpVerdicts は、行の Codex と Claude の判定が知っている値で、判定ごとに持ってよい欄だけを持つかを確かめます。
+func validateOpVerdicts(op Op) error {
+	at := op.ID
+	codex := normalize(op.Codex)
+	if codex != None && codex != Forbidden {
+		return xerrors.Wrapf(ErrTable, "%s: 知らない Codex の判定 %q", at, op.Codex)
+	}
+	switch normalize(op.Claude) {
+	case None:
+		if op.Match != nil || op.Unknown != "" || op.StaticFromPattern || len(op.Static) > 0 {
+			return xerrors.Wrapf(ErrTable, "%s: Claude の判定が無いのに条件か静的な規則を持つ", at)
+		}
+		if codex == None {
+			return xerrors.Wrapf(ErrTable, "%s: Codex にも Claude にも判定が無い", at)
+		}
+	case Allow:
+		if op.Match != nil || op.Unknown != "" {
+			return xerrors.Wrapf(ErrTable, "%s: allow の行は条件と Unknown を持たない", at)
+		}
+	case Ask, Deny:
+		if op.Unknown != Ask && op.Unknown != Deny {
+			return xerrors.Wrapf(ErrTable, "%s: Unknown が Ask か Deny でない", at)
+		}
+	default:
+		return xerrors.Wrapf(ErrTable, "%s: 知らない Claude の判定 %q", at, op.Claude)
 	}
 
 	return nil

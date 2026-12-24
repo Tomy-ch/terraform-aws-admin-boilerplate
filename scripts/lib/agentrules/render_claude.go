@@ -71,72 +71,94 @@ func ClaudePermissions(in ClaudeInputs) (Permissions, error) {
 	if err := Validate(in.Ops); err != nil {
 		return Permissions{}, err
 	}
-	var p Permissions
-	seen := map[string]*[]string{}
-	var conflict string
-	add := func(list *[]string, rule string) {
-		prev, ok := seen[rule]
-		switch {
-		case !ok:
-			seen[rule] = list
-			*list = append(*list, rule)
-		case prev != list && conflict == "":
-			conflict = rule
-		}
-	}
+	b := &permBuilder{seen: map[string]*[]string{}}
 	for _, op := range in.Ops {
-		var list *[]string
-		switch normalize(op.Claude) {
-		case Deny:
-			list = &p.Deny
-		case Ask:
-			list = &p.Ask
-		case Allow:
-			list = &p.Allow
-		default:
+		list := b.list(normalize(op.Claude), true)
+		if list == nil {
 			continue
 		}
-		var specs []string
-		if op.StaticFromPattern {
-			specs = append(specs, pairs(expandPattern(op.Pattern)...)...)
-		}
-		for _, s := range op.Static {
-			specs = append(specs, expandStatic(s, in.Branches)...)
-		}
-		for _, s := range specs {
-			add(list, "Bash("+s+")")
+		for _, spec := range opSpecs(op, in.Branches) {
+			b.add(list, "Bash("+spec+")")
 		}
 	}
-	names := make([]string, 0, len(in.Make))
-	for name := range in.Make {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		var list *[]string
-		switch in.Make[name].Claude {
-		case Deny:
-			list = &p.Deny
-		case Ask:
-			list = &p.Ask
-		default:
+	for _, name := range sortedMakeNames(in.Make) {
+		list := b.list(in.Make[name].Claude, false)
+		if list == nil {
 			continue
 		}
-		for _, s := range pairs("make "+name, "make "+in.Prefix+name) {
-			add(list, "Bash("+s+")")
+		for _, spec := range pairs("make "+name, "make "+in.Prefix+name) {
+			b.add(list, "Bash("+spec+")")
 		}
 	}
 	for _, g := range generatedPaths {
-		add(&p.Ask, "Edit("+g.rule+")")
+		b.add(&b.p.Ask, "Edit("+g.rule+")")
 	}
-	if conflict != "" {
-		return Permissions{}, xerrors.Wrapf(ErrTable, "同じ規則が違う判定に入る: %s", conflict)
+	if b.conflict != "" {
+		return Permissions{}, xerrors.Wrapf(ErrTable, "同じ規則が違う判定に入る: %s", b.conflict)
 	}
-	if len(p.Deny)+len(p.Ask)+len(p.Allow) == 0 {
+	if len(b.p.Deny)+len(b.p.Ask)+len(b.p.Allow) == 0 {
 		return Permissions{}, xerrors.Wrap(ErrTable, "Claude の規則が1つもない")
 	}
 
-	return p, nil
+	return b.p, nil
+}
+
+// permBuilder は、静的な規則を判定ごとの並びへ、同じ規則を1度だけ置いて集めるもの。conflict は、同じ規則が違う判定に
+// 入った最初の規則。
+type permBuilder struct {
+	p        Permissions
+	seen     map[string]*[]string
+	conflict string
+}
+
+// list は、判定 v の規則の並びを返します。allow は withAllow のときだけ返し、ほかの判定は nil。
+func (b *permBuilder) list(v Verdict, withAllow bool) *[]string {
+	switch {
+	case v == Deny:
+		return &b.p.Deny
+	case v == Ask:
+		return &b.p.Ask
+	case v == Allow && withAllow:
+		return &b.p.Allow
+	default:
+		return nil
+	}
+}
+
+// add は、規則 rule を並び list へ、まだ置いていなければ置きます。別の並びに置いた規則なら conflict に控える。
+func (b *permBuilder) add(list *[]string, rule string) {
+	prev, ok := b.seen[rule]
+	switch {
+	case !ok:
+		b.seen[rule] = list
+		*list = append(*list, rule)
+	case prev != list && b.conflict == "":
+		b.conflict = rule
+	}
+}
+
+// opSpecs は、表の行の静的な規則の中身（Pattern の組み合わせの対と、展開した Static）を返します。
+func opSpecs(op Op, branches branchdecl.Branches) []string {
+	var specs []string
+	if op.StaticFromPattern {
+		specs = append(specs, pairs(expandPattern(op.Pattern)...)...)
+	}
+	for _, s := range op.Static {
+		specs = append(specs, expandStatic(s, branches)...)
+	}
+
+	return specs
+}
+
+// sortedMakeNames は、make の判定の target の名前を昇順で返します。
+func sortedMakeNames(verdicts map[string]MakeVerdict) []string {
+	names := make([]string, 0, len(verdicts))
+	for name := range verdicts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	return names
 }
 
 // expandPattern は、Pattern の字句の選択肢の組み合わせを、空白でつないだ綴りの並びにします。

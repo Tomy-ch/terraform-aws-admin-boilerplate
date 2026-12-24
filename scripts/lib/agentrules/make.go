@@ -46,12 +46,22 @@ var (
 	}
 	// forbiddenNames は、名前で挙げて理由を残す target。名前を変えると ErrUnknownName で落ち、分類を見直させる。
 	forbiddenNames = map[string]string{
-		"setup-workflows-enable":        "GitHub の workflow を有効にする（API への書き込み）",
-		"setup-sso-login":               "実 AWS の資格情報を取る（setup-aws-login と同じ）",
-		"setup-bootstrap-check-account": "実 AWS のアカウントを bootstrap の profile で読む",
-		"setup-bootstrap-verify":        "実 AWS のアカウントを人が渡す profile で読む",
-		"setup-host-tools-install":      "ホストへ道具を入れる（AGENTS.md の道具の導入）",
+		targetWorkflowsEnable:       "GitHub の workflow を有効にする（API への書き込み）",
+		targetSSOLogin:              "実 AWS の資格情報を取る（setup-aws-login と同じ）",
+		targetBootstrapCheckAccount: "実 AWS のアカウントを bootstrap の profile で読む",
+		targetBootstrapVerify:       "実 AWS のアカウントを人が渡す profile で読む",
+		targetHostToolsInstall:      "ホストへ道具を入れる（AGENTS.md の道具の導入）",
 	}
+)
+
+// 分類の表が繰り返し名指す make の入口。
+const (
+	targetWorkflowsEnable       = "setup-workflows-enable"
+	targetSSOLogin              = "setup-sso-login"
+	targetBootstrapCheckAccount = "setup-bootstrap-check-account"
+	targetBootstrapVerify       = "setup-bootstrap-verify"
+	targetHostToolsInstall      = "setup-host-tools-install"
+	targetCITrail               = "ci-trail"
 )
 
 // quietVar は、静かに走らせる入口の接頭辞を持つ変数（.makefiles/agents/quiet.mk）。
@@ -278,29 +288,20 @@ func quietPrefix(stmts []makedecl.Statement) (string, error) {
 	if !ok || !def.ok || !quietPrefixRe.MatchString(def.value) {
 		return "", xerrors.Wrapf(ErrNoQuiet, "%s の値が1つの接頭辞（例: ai-）に決まりません", quietVar)
 	}
-	for _, st := range stmts {
-		m := assignRe.FindStringSubmatch(strings.TrimLeft(st.Text, " "))
-		if m != nil && m[1] == quietVar && !quietOverrideRe.MatchString(strings.TrimLeft(st.Text, " ")) {
-			return "", xerrors.Wrapf(ErrNoQuiet, "%s:%d: %s は override で代入する（コマンドラインで置き換えると、入口の綴りが rules から外れる）", st.File, st.Line, quietVar)
-		}
+	if err := checkQuietOverride(stmts); err != nil {
+		return "", err
 	}
 	found := false
 	for _, st := range stmts {
-		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
-		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
-			continue
-		}
-		names, _, ok, err := parseRule(text, vars)
-		if err != nil || !ok {
+		names, ok := ruleLineNames(st, vars)
+		if !ok {
 			continue
 		}
 		for _, n := range names {
-			switch {
-			case n == def.value+"%":
-				found = true
-			case strings.HasPrefix(n, def.value), strings.Contains(n, "%") && strings.HasPrefix(def.value, strings.SplitN(n, "%", 2)[0]):
+			if quietNameConflict(n, def.value) {
 				return "", xerrors.Wrapf(ErrQuietName, "%s:%d: %s", st.File, st.Line, n)
 			}
+			found = found || n == def.value+"%"
 		}
 	}
 	if !found {
@@ -310,20 +311,51 @@ func quietPrefix(stmts []makedecl.Statement) (string, error) {
 	return def.value, nil
 }
 
+// checkQuietOverride は、quietVar への代入がどれも override であるかを確かめます。違えば ErrNoQuiet。
+func checkQuietOverride(stmts []makedecl.Statement) error {
+	for _, st := range stmts {
+		text := strings.TrimLeft(st.Text, " ")
+		m := assignRe.FindStringSubmatch(text)
+		if m != nil && m[1] == quietVar && !quietOverrideRe.MatchString(text) {
+			return xerrors.Wrapf(ErrNoQuiet, "%s:%d: %s は override で代入する（コマンドラインで置き換えると、入口の綴りが rules から外れる）", st.File, st.Line, quietVar)
+		}
+	}
+
+	return nil
+}
+
+// quietNameConflict は、規則の target n が、静かに走らせる入口の接頭辞 prefix の `<接頭辞>%` の規則でなく、接頭辞で始まるか、
+// `%` の前が接頭辞の頭に収まるパターン規則かを返します（make が版によってそちらを選び、入口を通らない）。
+func quietNameConflict(n, prefix string) bool {
+	if n == prefix+"%" {
+		return false
+	}
+
+	return strings.HasPrefix(n, prefix) || strings.Contains(n, "%") && strings.HasPrefix(prefix, strings.SplitN(n, "%", 2)[0])
+}
+
+// ruleLineNames は、statement が規則の行なら、その target を返します。宣言・指令・代入・define と、規則として読めない
+// 行は ok が false（読めない行の誤りは parseDecls が返す）。
+func ruleLineNames(st makedecl.Statement, vars map[string]varDef) ([]string, bool) {
+	text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
+	if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
+		return nil, false
+	}
+	names, _, ok, err := parseRule(text, vars)
+	if err != nil || !ok {
+		return nil, false
+	}
+
+	return names, true
+}
+
 // patternTargets は、`%` を含む規則の target を、現れた順に返します。target 固有の変数の代入と、規則として読めない行は
 // 数えない（読めない行の誤りは parseDecls が返す）。
 func patternTargets(stmts []makedecl.Statement) []string {
 	vars := collectVars(stmts)
 	var out []string
 	for _, st := range stmts {
-		text := strings.TrimSpace(stripComment(strings.TrimLeft(st.Text, " ")))
-		if _, isDefine := makedecl.DefineName(text); text == "" || isDefine || directiveRe.MatchString(text) || assignRe.MatchString(text) {
-			continue
-		}
-		names, _, ok, err := parseRule(text, vars)
-		if err != nil || !ok {
-			continue
-		}
+		names, _ := ruleLineNames(st, vars)
 		for _, n := range names {
 			if strings.Contains(n, "%") {
 				out = append(out, n)
@@ -406,24 +438,7 @@ func applyPatterns(patterns []patternRule, targets []target, prereqs map[string]
 	if len(patterns) == 0 {
 		return nil
 	}
-	type item struct {
-		name string
-		used []bool
-	}
-	var queue []item
-	add := func(name string, used []bool) {
-		queue = append(queue, item{name: name, used: used})
-	}
-	for _, t := range targets {
-		add(t.name, make([]bool, len(patterns)))
-	}
-	for name, ps := range prereqs {
-		add(name, make([]bool, len(patterns)))
-		for _, p := range ps {
-			add(p, make([]bool, len(patterns)))
-		}
-	}
-
+	queue := patternSeeds(len(patterns), targets, prereqs)
 	derived := 0
 	for len(queue) > 0 {
 		it := queue[0]
@@ -435,21 +450,51 @@ func applyPatterns(patterns []patternRule, targets []target, prereqs map[string]
 			}
 			used := append([]bool(nil), it.used...)
 			used[i] = true
-			if _, ok := prereqs[it.name]; !ok {
-				prereqs[it.name] = nil
+			deps := patternDeps(pr, stem)
+			prereqs[it.name] = append(prereqs[it.name], deps...)
+			if derived += len(deps); derived > maxPatternNames {
+				return xerrors.Wrap(errShape, "パターン規則の連鎖が収まらない")
 			}
-			for _, p := range pr.prereqs {
-				dep := strings.Replace(p, "%", stem, 1)
-				prereqs[it.name] = append(prereqs[it.name], dep)
-				if derived++; derived > maxPatternNames {
-					return xerrors.Wrap(errShape, "パターン規則の連鎖が収まらない")
-				}
-				add(dep, used)
+			for _, dep := range deps {
+				queue = append(queue, patternItem{name: dep, used: used})
 			}
 		}
 	}
 
 	return nil
+}
+
+// patternItem は、パターン規則を当てる名前と、その連鎖で使ったパターン規則の印。
+type patternItem struct {
+	name string
+	used []bool
+}
+
+// patternSeeds は、パターン規則を当て始める名前（宣言・規則・prerequisite に現れる名前）を、どのパターン規則も使って
+// いない印で返します。
+func patternSeeds(n int, targets []target, prereqs map[string][]string) []patternItem {
+	var queue []patternItem
+	for _, t := range targets {
+		queue = append(queue, patternItem{name: t.name, used: make([]bool, n)})
+	}
+	for name, ps := range prereqs {
+		queue = append(queue, patternItem{name: name, used: make([]bool, n)})
+		for _, p := range ps {
+			queue = append(queue, patternItem{name: p, used: make([]bool, n)})
+		}
+	}
+
+	return queue
+}
+
+// patternDeps は、パターン規則 pr の prerequisite の `%` を stem で置き換えたものを返します。
+func patternDeps(pr patternRule, stem string) []string {
+	deps := make([]string, 0, len(pr.prereqs))
+	for _, p := range pr.prereqs {
+		deps = append(deps, strings.Replace(p, "%", stem, 1))
+	}
+
+	return deps
 }
 
 // matchPattern は、name が `%` を1つ含む pattern に当たるかと、当たったときの空でない stem を返します。
@@ -733,16 +778,16 @@ var makeRules = []MakeRule{
 	{Target: "setup-service-handoff-check", Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: readSetup + "。gh は secret list だけを起動する（servicehandoff.go の checkServiceHandoff）"},
 	{Target: "setup-state-backend-output-key-versions", Claude: None, Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`, Reason: readSetup},
 	{
-		Target: "setup-bootstrap-check-account", Claude: None, Program: "bootstrap-check", Pre: bootstrapPre, Sub: "account",
+		Target: targetBootstrapCheckAccount, Claude: None, Program: "bootstrap-check", Pre: bootstrapPre, Sub: "account",
 		Args: ` -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"`, Reason: readBootstrapCheck,
 	},
 	{
-		Target: "setup-bootstrap-verify", Claude: None, Program: "bootstrap-check", Pre: hostPre, Sub: "verify",
+		Target: targetBootstrapVerify, Claude: None, Program: "bootstrap-check", Pre: hostPre, Sub: "verify",
 		Args:   ` -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")`,
 		Reason: readBootstrapCheck,
 	},
 	{
-		Target: "ci-trail", Claude: None, Program: "ci-trail", Pre: hostPre,
+		Target: targetCITrail, Claude: None, Program: targetCITrail, Pre: hostPre,
 		Args:   ` -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)`,
 		Reason: readCITrail,
 	},
@@ -767,7 +812,7 @@ var makeRules = []MakeRule{
 	{Target: "setup-dns-zone-registrar-ns", Claude: Ask},
 	{Target: "setup-environments-apply", Claude: Ask},
 	{Target: "setup-gh-login", Claude: Ask},
-	{Target: "setup-host-tools-install", Claude: Ask},
+	{Target: targetHostToolsInstall, Claude: Ask},
 	{Target: "setup-labels-create", Claude: Ask},
 	{Target: "setup-labels-delete-all", Claude: Ask},
 	{Target: "setup-ops-ledger-env-secrets", Claude: Ask},
@@ -794,10 +839,10 @@ var makeRules = []MakeRule{
 	{Target: "setup-security-tooling-retired-regions-disable", Claude: Ask},
 	{Target: "setup-security-tooling-sample-findings", Claude: Ask},
 	{Target: "setup-service-handoff-set", Claude: Ask},
-	{Target: "setup-sso-login", Claude: Ask},
+	{Target: targetSSOLogin, Claude: Ask},
 	{Target: "setup-state-backend-output-key-retire", Claude: Ask},
 	{Target: "setup-vulnerability-reporting-apply", Claude: Ask},
-	{Target: "setup-workflows-enable", Claude: Ask},
+	{Target: targetWorkflowsEnable, Claude: Ask},
 
 	// deny。
 	{Target: "ops-migrate-local-apply", Claude: Deny, Reason: "実環境へ manifest を実行する（AGENTS.md トリップワイヤ 8）"},
@@ -814,14 +859,14 @@ var renamedTargets = map[string]string{
 	"apply-vulnerability-reporting": "setup-vulnerability-reporting-apply",
 	"create-deploy-branch":          "setup-deploy-branch-create",
 	"delete-undeclared-ruleset":     "setup-ruleset-delete-undeclared",
-	"enable-workflows":              "setup-workflows-enable",
-	"host-tools-install":            "setup-host-tools-install",
+	"enable-workflows":              targetWorkflowsEnable,
+	"host-tools-install":            targetHostToolsInstall,
 	"aws-login":                     "setup-aws-login",
 	"init-admin-identity":           "setup-bootstrap-admin-identity-init",
 	"plan-admin-identity":           "setup-bootstrap-admin-identity-plan",
-	"bootstrap-check-account":       "setup-bootstrap-check-account",
-	"sso-login":                     "setup-sso-login",
-	"bootstrap-verify":              "setup-bootstrap-verify",
+	"bootstrap-check-account":       targetBootstrapCheckAccount,
+	"sso-login":                     targetSSOLogin,
+	"bootstrap-verify":              targetBootstrapVerify,
 }
 
 // makePrefixes は、接頭辞の分類。makeRules に名指した target には当てない。
@@ -834,8 +879,8 @@ var makePrefixes = []MakePrefix{
 // unmaskVars は、伏せた出力を伏せずに出す代入。recipe と同じく、値の語に 1 が在れば deny にする（ci-trail の -raw、
 // 12桁の ID を伏せない -ids）。target は makeRules に名指したもので、通常の判定（読み取り・書き込み）と独立に効く。
 var unmaskVars = map[string][]string{
-	"ci-trail":                         {"RAW"},
-	"setup-dns-zone-delegation-values": {"IDS"},
+	targetCITrail:                                       {"RAW"},
+	"setup-dns-zone-delegation-values":                  {"IDS"},
 	"setup-organization-baseline-member-accounts-check": {"IDS"},
 	"setup-organization-baseline-ec2-report-check":      {"IDS"},
 	"setup-organization-baseline-ec2-impact":            {"IDS"},
@@ -984,21 +1029,8 @@ func validateMakeRules(rules []MakeRule, prefixes []MakePrefix) error {
 // classifiedPrefixes と makePrefixes の名前に当たりうるパターン規則が無いかを確かめます。どちらかを欠けば
 // ErrUnclassified —— パターン規則が作る名前は、具体名が宣言に現れないかぎり判定の表に載らない。
 func checkClassified(m MakeInfo, byName map[string]MakeRule) error {
-	names := make([]string, 0, len(m.targets)+len(m.prereqs))
-	for _, t := range m.targets {
-		names = append(names, t.name)
-	}
-	for name := range m.prereqs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	seen := map[string]bool{}
 	var missing []string
-	for _, name := range names {
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
+	for _, name := range m.ruleNames() {
 		if _, ok := byName[name]; ok {
 			continue
 		}
@@ -1018,6 +1050,25 @@ func checkClassified(m MakeInfo, byName map[string]MakeRule) error {
 	}
 
 	return nil
+}
+
+// ruleNames は、宣言した target と規則の target（宣言の無い明示の規則・パターン規則を当てた名前を含む）の名前を、重複を
+// 除いて昇順で返します。
+func (m MakeInfo) ruleNames() []string {
+	set := map[string]bool{}
+	for _, t := range m.targets {
+		set[t.name] = true
+	}
+	for name := range m.prereqs {
+		set[name] = true
+	}
+	names := make([]string, 0, len(set))
+	for name := range set {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	return names
 }
 
 // overlapsClassified は、パターン規則の target pattern が、classifiedPrefixes か makePrefixes の接頭辞で始まる名前に
@@ -1075,6 +1126,27 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 	if err != nil {
 		return nil, err
 	}
+	byName, err := indexRules(m, recipes, rules, strict)
+	if err != nil {
+		return nil, err
+	}
+	if strict {
+		if err := checkClassified(m, byName); err != nil {
+			return nil, err
+		}
+	}
+	reach, err := unmaskSeeds(m, unmask, strict)
+	if err != nil {
+		return nil, err
+	}
+	propagateUnmask(reach, m.prereqs)
+
+	return verdictTable(propagate(directVerdicts(m, byName, forbidden), m.prereqs), reach), nil
+}
+
+// indexRules は、名指しの分類を、木に規則の在る target ごとに引けるようにします。読み取りの分類は recipe を照らす。
+// strict なら、宣言に無い分類の target は ErrUnknownName。
+func indexRules(m MakeInfo, recipes map[string][]string, rules []MakeRule, strict bool) (map[string]MakeRule, error) {
 	declared := m.declared()
 	byName := map[string]MakeRule{}
 	for _, r := range rules {
@@ -1091,20 +1163,24 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 		}
 		byName[r.Target] = r
 	}
-	if strict {
-		if err := checkClassified(m, byName); err != nil {
-			return nil, err
-		}
-	}
+
+	return byName, nil
+}
+
+// directVerdicts は、宣言した target と規則の target ごとの、直の Claude の判定を返します。
+func directVerdicts(m MakeInfo, byName map[string]MakeRule, forbidden map[string]Verdict) map[string]Verdict {
 	direct := map[string]Verdict{}
-	for name := range declared {
+	for _, name := range m.ruleNames() {
 		direct[name] = claudeDirect(name, byName, forbidden[name] == Deny)
 	}
-	for name := range m.prereqs {
-		if !declared[name] {
-			direct[name] = claudeDirect(name, byName, forbidden[name] == Deny)
-		}
-	}
+
+	return direct
+}
+
+// unmaskSeeds は、伏せを外す代入を、木に規則の在る target ごとの代入の名前の集合にします。strict なら、宣言に無い
+// target は ErrUnknownName。
+func unmaskSeeds(m MakeInfo, unmask map[string][]string, strict bool) (map[string]map[string]bool, error) {
+	declared := m.declared()
 	reach := map[string]map[string]bool{}
 	for target, vars := range unmask {
 		if strict && !declared[target] {
@@ -1118,23 +1194,40 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 			reach[target][v] = true
 		}
 	}
-	all := propagate(direct, m.prereqs)
+
+	return reach, nil
+}
+
+// propagateUnmask は、伏せを外す代入を、prerequisite から親へ、変わらなくなるまで足します。
+func propagateUnmask(reach map[string]map[string]bool, prereqs map[string][]string) {
 	for changed := true; changed; {
 		changed = false
-		for name, ps := range m.prereqs {
+		for name, ps := range prereqs {
 			for _, p := range ps {
-				for v := range reach[p] {
-					if reach[name] == nil {
-						reach[name] = map[string]bool{}
-					}
-					if !reach[name][v] {
-						reach[name][v] = true
-						changed = true
-					}
-				}
+				changed = addUnmask(reach, name, reach[p]) || changed
 			}
 		}
 	}
+}
+
+// addUnmask は、target name の伏せを外す代入に vars を足し、足したものが在ったかを返します。
+func addUnmask(reach map[string]map[string]bool, name string, vars map[string]bool) bool {
+	added := false
+	for v := range vars {
+		if reach[name] == nil {
+			reach[name] = map[string]bool{}
+		}
+		if !reach[name][v] {
+			reach[name][v] = true
+			added = true
+		}
+	}
+
+	return added
+}
+
+// verdictTable は、target ごとの判定と伏せを外す代入から、deny か ask か、伏せを外す代入を持つ target の判定の表を作ります。
+func verdictTable(all map[string]Verdict, reach map[string]map[string]bool) map[string]MakeVerdict {
 	out := map[string]MakeVerdict{}
 	for name, v := range all {
 		var vars []string
@@ -1148,7 +1241,7 @@ func makeVerdicts(m MakeInfo, recipes map[string][]string, rules []MakeRule, unm
 		out[name] = MakeVerdict{Claude: v, Unmask: vars}
 	}
 
-	return out, nil
+	return out
 }
 
 // setupCallRe は、scripts/setup の入口を呼ぶ recipe の1行。

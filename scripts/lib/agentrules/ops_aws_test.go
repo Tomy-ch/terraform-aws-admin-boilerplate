@@ -12,58 +12,70 @@ func Test_awsSecretStatic(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		got := awsSecretStatic()
+		t.Run("名指しの操作ごとに global option の有無の形を出し、書き込みは出さない", checkAWSSecretStaticForms)
 
-		t.Run("名指しの操作ごとに global option の有無の形を出し、書き込みは出さない", func(t *testing.T) {
-			t.Parallel()
-			words := 0
-			for _, o := range awsSecretOps {
-				if o.word {
-					words++
-				}
-			}
-			assert.Len(t, got, 2*len(awsSecretOps)+2*words)
-			assert.Contains(t, got, "aws secretsmanager get-secret-value*")
-			assert.Contains(t, got, "aws * secretsmanager get-secret-value*")
-			assert.Contains(t, got, "aws * configure get*")
-			assert.Contains(t, got, "aws * configure export-credentials*")
-			assert.NotContains(t, got, "aws * create-*")
-			assert.NotContains(t, got, "aws * login*")
-			assert.NotContains(t, got, "aws configure")
-		})
+		t.Run("操作の名前と等しいときだけ止める操作は、引数の無い形と末尾を空白 + * にした形にする", checkAWSSecretStaticWords)
 
-		t.Run("操作の名前と等しいときだけ止める操作は、引数の無い形と末尾を空白 + * にした形にする", func(t *testing.T) {
-			t.Parallel()
-			for _, want := range []string{
-				"aws s3api get-object", "aws s3api get-object *", "aws * s3api get-object", "aws * s3api get-object *",
-				"aws kms generate-data-key", "aws kms generate-data-key *", "aws * kms generate-data-key *",
-				"aws sts assume-role *", "aws * sts assume-root *", "aws redshift get-cluster-credentials", "aws redshift get-cluster-credentials *", "aws * gamelift get-instance-access *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
-			} {
-				assert.Contains(t, got, want)
-			}
-			for _, bad := range []string{"aws redshift get-cluster-credentials*", "aws * s3api get-object*", "aws kms generate-data-key*", "aws * kms generate-data-key*", "aws sts assume-role*"} {
-				assert.NotContains(t, got, bad)
-			}
-		})
+		t.Run("数は所有者の決めた一覧（秘密を返す 65・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", checkAWSSecretStaticCounts)
 
-		t.Run("数は所有者の決めた一覧（秘密を返す 65・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり", func(t *testing.T) {
-			t.Parallel()
-			assert.Len(t, awsSecretOps, 65)
-			assert.Len(t, awsWriteVerbs, 73)
-			assert.Len(t, awsWriteOps, 108)
-			assert.Len(t, awsWriteServices, 2)
-			assert.Len(t, awsWriteBare, 1)
-		})
-
-		t.Run("秘密を返す操作と書き込みの名指しは重ならない", func(t *testing.T) {
-			t.Parallel()
-			for _, w := range awsWriteOps {
-				for _, o := range awsSecretOps {
-					assert.NotEqual(t, o, w)
-				}
-			}
-		})
+		t.Run("秘密を返す操作と書き込みの名指しは重ならない", checkAWSSecretDisjoint)
 	})
+}
+
+// checkAWSSecretStaticForms は、Test_awsSecretStatic の「名指しの操作ごとに global option の有無の形を出し、書き込みは出さない」を確かめます。
+func checkAWSSecretStaticForms(t *testing.T) {
+	t.Parallel()
+	got := awsSecretStatic()
+	words := 0
+	for _, o := range awsSecretOps {
+		if o.word {
+			words++
+		}
+	}
+	assert.Len(t, got, 2*len(awsSecretOps)+2*words)
+	assert.Contains(t, got, "aws secretsmanager get-secret-value*")
+	assert.Contains(t, got, "aws * secretsmanager get-secret-value*")
+	assert.Contains(t, got, "aws * configure get*")
+	assert.Contains(t, got, "aws * configure export-credentials*")
+	assert.NotContains(t, got, "aws * create-*")
+	assert.NotContains(t, got, "aws * login*")
+	assert.NotContains(t, got, "aws configure")
+}
+
+// checkAWSSecretStaticWords は、Test_awsSecretStatic の「操作の名前と等しいときだけ止める操作は、引数の無い形と末尾を空白 + * にした形にする」を確かめます。
+func checkAWSSecretStaticWords(t *testing.T) {
+	t.Parallel()
+	got := awsSecretStatic()
+	for _, want := range []string{
+		"aws s3api get-object", "aws s3api get-object *", "aws * s3api get-object", "aws * s3api get-object *",
+		"aws kms generate-data-key", "aws kms generate-data-key *", "aws * kms generate-data-key *",
+		"aws sts assume-role *", "aws * sts assume-root *", "aws redshift get-cluster-credentials", "aws redshift get-cluster-credentials *", "aws * gamelift get-instance-access *", "aws * iam create-access-key *", "aws s3 presign *", "aws * rds generate-db-auth-token *",
+	} {
+		assert.Contains(t, got, want)
+	}
+	for _, bad := range []string{"aws redshift get-cluster-credentials*", "aws * s3api get-object*", "aws kms generate-data-key*", "aws * kms generate-data-key*", "aws sts assume-role*"} {
+		assert.NotContains(t, got, bad)
+	}
+}
+
+// checkAWSSecretStaticCounts は、Test_awsSecretStatic の「数は所有者の決めた一覧（秘密を返す 65・書き込みの動詞 73・名指し 108・CLI の3つ）のとおり」を確かめます。
+func checkAWSSecretStaticCounts(t *testing.T) {
+	t.Parallel()
+	assert.Len(t, awsSecretOps, 65)
+	assert.Len(t, awsWriteVerbs, 73)
+	assert.Len(t, awsWriteOps, 108)
+	assert.Len(t, awsWriteServices, 2)
+	assert.Len(t, awsWriteBare, 1)
+}
+
+// checkAWSSecretDisjoint は、Test_awsSecretStatic の「秘密を返す操作と書き込みの名指しは重ならない」を確かめます。
+func checkAWSSecretDisjoint(t *testing.T) {
+	t.Parallel()
+	for _, w := range awsWriteOps {
+		for _, o := range awsSecretOps {
+			assert.NotEqual(t, o, w)
+		}
+	}
 }
 
 func Test_awsSecret_match(t *testing.T) {

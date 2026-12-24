@@ -27,124 +27,167 @@ type CodexRule struct {
 // `justification`・`match` のキーワード引数を並べた呼び出し。値は二重引用の文字列と、文字列か文字列の list を
 // 要素に持つ list。ほかの形は ErrCodexRules で落とす。
 func ParseCodexRules(src string) ([]CodexRule, error) {
-	pos := 0
-	peek := func() byte {
-		for pos < len(src) {
-			switch c := src[pos]; c {
-			case '#':
-				for pos < len(src) && src[pos] != '\n' {
-					pos++
-				}
-			case ' ', '\t', '\n', '\r':
-				pos++
-			default:
-				return c
-			}
-		}
-
-		return 0
-	}
-	ident := func() string {
-		peek()
-		start := pos
-		for pos < len(src) && (src[pos] == '_' || unicode.IsLetter(rune(src[pos])) || unicode.IsDigit(rune(src[pos]))) {
-			pos++
-		}
-
-		return src[start:pos]
-	}
-	expect := func(c byte) error {
-		if peek() != c {
-			return xerrors.Wrapf(ErrCodexRules, "%q が要る位置: %d", c, pos)
-		}
-		pos++
-
-		return nil
-	}
-	str := func() (string, error) {
-		start := pos
-		for pos++; pos < len(src) && src[pos] != '\n'; pos++ {
-			switch src[pos] {
-			case '\\':
-				pos++
-			case '"':
-				pos++
-				s, err := strconv.Unquote(src[start:pos])
-				if err != nil {
-					return "", xerrors.Wrap(ErrCodexRules, "文字列のエスケープを外せない")
-				}
-
-				return s, nil
-			}
-		}
-
-		return "", xerrors.Wrap(ErrCodexRules, "閉じていない文字列")
-	}
-	var value func() (any, error)
-	value = func() (any, error) {
-		switch peek() {
-		case '"':
-			return str()
-		case '[':
-			pos++
-			out := []any{}
-			for peek() != ']' {
-				if pos >= len(src) {
-					return nil, xerrors.Wrap(ErrCodexRules, "閉じていない list")
-				}
-				v, err := value()
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, v)
-				if peek() == ',' {
-					pos++
-				}
-			}
-			pos++
-
-			return out, nil
-		default:
-			return nil, xerrors.Wrapf(ErrCodexRules, "文字列か list の要る位置: %d", pos)
-		}
-	}
-
+	cp := &codexParser{src: src}
 	var rules []CodexRule
-	for peek() != 0 {
-		if name := ident(); name != "prefix_rule" {
-			return nil, xerrors.Wrapf(ErrCodexRules, "prefix_rule でない呼び出し: %q", name)
-		}
-		if err := expect('('); err != nil {
+	for cp.peek() != 0 {
+		r, err := cp.rule()
+		if err != nil {
 			return nil, err
-		}
-		var r CodexRule
-		for peek() != ')' {
-			if pos >= len(src) {
-				return nil, xerrors.Wrap(ErrCodexRules, "閉じていない prefix_rule")
-			}
-			key := ident()
-			if err := expect('='); err != nil {
-				return nil, err
-			}
-			v, err := value()
-			if err != nil {
-				return nil, err
-			}
-			if err := assignRuleArg(&r, key, v); err != nil {
-				return nil, err
-			}
-			if peek() == ',' {
-				pos++
-			}
-		}
-		pos++
-		if len(r.Pattern) == 0 || r.Decision == "" {
-			return nil, xerrors.Wrap(ErrCodexRules, "pattern か decision の無い prefix_rule")
 		}
 		rules = append(rules, r)
 	}
 
 	return rules, nil
+}
+
+// codexParser は、Codex の rules の中身を先頭から読む位置。
+type codexParser struct {
+	src string
+	pos int
+}
+
+// peek は、空白とコメントを読み飛ばし、次の文字を返します（読み進めない）。終わりなら 0。
+func (cp *codexParser) peek() byte {
+	for cp.pos < len(cp.src) {
+		switch c := cp.src[cp.pos]; c {
+		case '#':
+			for cp.pos < len(cp.src) && cp.src[cp.pos] != '\n' {
+				cp.pos++
+			}
+		case ' ', '\t', '\n', '\r':
+			cp.pos++
+		default:
+			return c
+		}
+	}
+
+	return 0
+}
+
+// ident は、空白とコメントの後ろの識別子を読みます。
+func (cp *codexParser) ident() string {
+	cp.peek()
+	start := cp.pos
+	for cp.pos < len(cp.src) && isIdentByte(cp.src[cp.pos]) {
+		cp.pos++
+	}
+
+	return cp.src[start:cp.pos]
+}
+
+// isIdentByte は、c が識別子に置ける文字かを返します。
+func isIdentByte(c byte) bool {
+	return c == '_' || unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c))
+}
+
+// expect は、空白とコメントの後ろの文字が c なら読み進め、違えば ErrCodexRules を返します。
+func (cp *codexParser) expect(c byte) error {
+	if cp.peek() != c {
+		return xerrors.Wrapf(ErrCodexRules, "%q が要る位置: %d", c, cp.pos)
+	}
+	cp.pos++
+
+	return nil
+}
+
+// str は、今の位置の二重引用の文字列を読み、エスケープを外した値を返します。閉じていない文字列は ErrCodexRules。
+func (cp *codexParser) str() (string, error) {
+	start := cp.pos
+	for cp.pos++; cp.pos < len(cp.src) && cp.src[cp.pos] != '\n'; cp.pos++ {
+		switch cp.src[cp.pos] {
+		case '\\':
+			cp.pos++
+		case '"':
+			cp.pos++
+			s, err := strconv.Unquote(cp.src[start:cp.pos])
+			if err != nil {
+				return "", xerrors.Wrap(ErrCodexRules, "文字列のエスケープを外せない")
+			}
+
+			return s, nil
+		}
+	}
+
+	return "", xerrors.Wrap(ErrCodexRules, "閉じていない文字列")
+}
+
+// value は、文字列か、値を要素に持つ list を読みます。
+func (cp *codexParser) value() (any, error) {
+	switch cp.peek() {
+	case '"':
+		return cp.str()
+	case '[':
+		return cp.list()
+	default:
+		return nil, xerrors.Wrapf(ErrCodexRules, "文字列か list の要る位置: %d", cp.pos)
+	}
+}
+
+// list は、今の位置の `[` から、値を `,` で区切った list を読みます。
+func (cp *codexParser) list() (any, error) {
+	cp.pos++
+	out := []any{}
+	for cp.peek() != ']' {
+		if cp.pos >= len(cp.src) {
+			return nil, xerrors.Wrap(ErrCodexRules, "閉じていない list")
+		}
+		v, err := cp.value()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+		cp.skipComma()
+	}
+	cp.pos++
+
+	return out, nil
+}
+
+// skipComma は、空白とコメントの後ろの `,` を読み飛ばします。
+func (cp *codexParser) skipComma() {
+	if cp.peek() == ',' {
+		cp.pos++
+	}
+}
+
+// rule は、1つの `prefix_rule(...)` の呼び出しを読みます。pattern か decision を欠けば ErrCodexRules。
+func (cp *codexParser) rule() (CodexRule, error) {
+	if name := cp.ident(); name != "prefix_rule" {
+		return CodexRule{}, xerrors.Wrapf(ErrCodexRules, "prefix_rule でない呼び出し: %q", name)
+	}
+	if err := cp.expect('('); err != nil {
+		return CodexRule{}, err
+	}
+	var r CodexRule
+	for cp.peek() != ')' {
+		if cp.pos >= len(cp.src) {
+			return CodexRule{}, xerrors.Wrap(ErrCodexRules, "閉じていない prefix_rule")
+		}
+		if err := cp.ruleArg(&r); err != nil {
+			return CodexRule{}, err
+		}
+		cp.skipComma()
+	}
+	cp.pos++
+	if len(r.Pattern) == 0 || r.Decision == "" {
+		return CodexRule{}, xerrors.Wrap(ErrCodexRules, "pattern か decision の無い prefix_rule")
+	}
+
+	return r, nil
+}
+
+// ruleArg は、1つのキーワード引数（`<key> = <value>`）を読み、r へ置きます。
+func (cp *codexParser) ruleArg(r *CodexRule) error {
+	key := cp.ident()
+	if err := cp.expect('='); err != nil {
+		return err
+	}
+	v, err := cp.value()
+	if err != nil {
+		return err
+	}
+
+	return assignRuleArg(r, key, v)
 }
 
 // assignRuleArg は、キーワード引数 key の値 v を r へ置きます。

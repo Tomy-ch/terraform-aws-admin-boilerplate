@@ -86,18 +86,7 @@ var generatedNotice = []string{
 // Codex が Forbidden の行は、codexHeaders に在る CodexFile を持たなければならない。rule が1つも無いファイルも
 // ErrTable で落とす —— 黙って空のファイルを書くと、そのファイルの禁止がすべて欠ける。
 func RenderCodexFiles(table []Op) (map[string]string, error) {
-	bodies := map[string]*strings.Builder{}
-	for _, h := range codexHeaders {
-		b := &strings.Builder{}
-		for _, l := range generatedNotice {
-			b.WriteString("# " + l + "\n")
-		}
-		for _, l := range h.header {
-			b.WriteString("# " + l + "\n")
-		}
-		b.WriteString("\n")
-		bodies[h.path] = b
-	}
+	bodies := codexBodies()
 	counts := map[string]int{}
 	for _, op := range table {
 		if op.Codex != Forbidden {
@@ -111,24 +100,9 @@ func RenderCodexFiles(table []Op) (map[string]string, error) {
 		if !ok {
 			return nil, xerrors.Wrapf(ErrTable, "%s: 知らない CodexFile %q", op.ID, op.CodexFile)
 		}
-		if len(op.Pattern) == 0 || op.Reason == "" {
-			return nil, xerrors.Wrapf(ErrTable, "%s: pattern か理由が無い", op.ID)
+		if err := writeCodexRule(b, op); err != nil {
+			return nil, err
 		}
-		b.WriteString("prefix_rule(\n")
-		b.WriteString("    pattern = " + starList(op.Pattern) + ",\n")
-		b.WriteString("    decision = \"forbidden\",\n")
-		b.WriteString("    justification = " + strconv.Quote(op.Reason) + ",\n")
-		if len(op.CodexMatch) > 0 {
-			ms := make([]string, 0, len(op.CodexMatch))
-			for _, m := range op.CodexMatch {
-				if !CodexMatches(CodexRule{Pattern: op.Pattern}, m) {
-					return nil, xerrors.Wrapf(ErrTable, "%s: match の例が rule に当たらない（Codex は rules の読み込みで落ちる）", op.ID)
-				}
-				ms = append(ms, starStrings(m))
-			}
-			b.WriteString("    match = [" + strings.Join(ms, ", ") + "],\n")
-		}
-		b.WriteString(")\n")
 		counts[op.CodexFile]++
 	}
 	out := map[string]string{}
@@ -140,6 +114,49 @@ func RenderCodexFiles(table []Op) (map[string]string, error) {
 	}
 
 	return out, nil
+}
+
+// codexBodies は、codexHeaders のファイルごとに、生成物の注記とファイルの注記を書いた本文を返します。
+func codexBodies() map[string]*strings.Builder {
+	bodies := map[string]*strings.Builder{}
+	for _, h := range codexHeaders {
+		b := &strings.Builder{}
+		for _, l := range generatedNotice {
+			b.WriteString("# " + l + "\n")
+		}
+		for _, l := range h.header {
+			b.WriteString("# " + l + "\n")
+		}
+		b.WriteString("\n")
+		bodies[h.path] = b
+	}
+
+	return bodies
+}
+
+// writeCodexRule は、Codex が Forbidden の行 op を、prefix_rule の呼び出しとして b へ書きます。pattern か理由が無いか、
+// match の例が rule に当たらなければ ErrTable。
+func writeCodexRule(b *strings.Builder, op Op) error {
+	if len(op.Pattern) == 0 || op.Reason == "" {
+		return xerrors.Wrapf(ErrTable, "%s: pattern か理由が無い", op.ID)
+	}
+	b.WriteString("prefix_rule(\n")
+	b.WriteString("    pattern = " + starList(op.Pattern) + ",\n")
+	b.WriteString("    decision = \"forbidden\",\n")
+	b.WriteString("    justification = " + strconv.Quote(op.Reason) + ",\n")
+	if len(op.CodexMatch) > 0 {
+		ms := make([]string, 0, len(op.CodexMatch))
+		for _, m := range op.CodexMatch {
+			if !CodexMatches(CodexRule{Pattern: op.Pattern}, m) {
+				return xerrors.Wrapf(ErrTable, "%s: match の例が rule に当たらない（Codex は rules の読み込みで落ちる）", op.ID)
+			}
+			ms = append(ms, starStrings(m))
+		}
+		b.WriteString("    match = [" + strings.Join(ms, ", ") + "],\n")
+	}
+	b.WriteString(")\n")
+
+	return nil
 }
 
 // starList は、pattern を Starlark の list の字面にします。選択肢が1つの位置は文字列、2つ以上の位置は list にする。
