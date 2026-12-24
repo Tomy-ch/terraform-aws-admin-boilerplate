@@ -455,6 +455,8 @@ func Test_runWalk_visit(t *testing.T) {
 		})
 		w := newWalk(repo)
 		require.NoError(t, w.visit(".github/actions/setup-mise"))
+		assert.True(t, w.usesMise)
+		assert.False(t, w.usesGo, "setup-mise の訪問は go-modules を覚えない")
 		require.NoError(t, w.visit(".github/actions/go-modules"))
 		assert.Equal(t, []string{".github/actions/setup-mise/", ".github/actions/go-modules/"}, w.ps)
 		assert.Equal(t, []runFile{{".github/actions/setup-mise/action.yaml", false}, {".github/actions/go-modules/action.yml", false}}, w.queue)

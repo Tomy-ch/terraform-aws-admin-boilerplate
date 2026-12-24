@@ -218,12 +218,18 @@ func Test_checkICBase(t *testing.T) {
 		require.NoError(t, checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: {".", " . "}}}))
 	})
 
-	for name, values := range map[string][]string{"基点の変数が無い": nil, "基点の値が . でない": {".", "tmp/base"}} {
+	for name, c := range map[string]struct {
+		values []string
+		msg    string
+	}{
+		"基点の変数が無い":    {nil, "基点の変数 IC_BASE がありません"},
+		"基点の値が . でない": {[]string{".", "tmp/base"}, `基点の変数 IC_BASE の値 "tmp/base" が . ではありません`},
+	} {
 		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
 			t.Parallel()
-			err := checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: values}})
+			err := checkICBase(&makeDefs{vars: map[string][]string{icBaseVar: c.values}})
 			require.ErrorIs(t, err, errMakeDefs)
-			assert.Contains(t, err.Error(), icBaseVar)
+			assert.Contains(t, err.Error(), c.msg)
 		})
 	}
 }
@@ -270,22 +276,23 @@ func Test_allowlistInputs(t *testing.T) {
 func Test_icVarInputs(t *testing.T) {
 	t.Parallel()
 
-	full := map[string][]string{"IC_ROOTS": {"usecases modules/"}, "IC_POLICY": {"conftest/hcl/lib"}, "IC_FIXTURES": {"./conftest/fx"}}
+	full := map[string][]string{"IC_ROOTS": {"usecases modules/", "env"}, "IC_POLICY": {"conftest/hcl/lib"}, "IC_FIXTURES": {"./conftest/fx"}}
 
 	t.Run("各変数の値の語をディレクトリとして返す", func(t *testing.T) {
 		t.Parallel()
 		got, err := icVarInputs(&makeDefs{vars: full})
 		require.NoError(t, err)
-		assert.Equal(t, checksdecl.PathInputs("usecases/", "modules/", "conftest/hcl/lib/", "conftest/fx/"), got)
+		assert.Equal(t, checksdecl.PathInputs("usecases/", "modules/", "env/", "conftest/hcl/lib/", "conftest/fx/"), got)
 	})
 
 	for name, c := range map[string]struct {
 		name   string
 		values []string
+		msg    string
 	}{
-		"変数が無い":     {"IC_POLICY", nil},
-		"値が空":       {"IC_ROOTS", []string{"  "}},
-		"値が変数を参照する": {"IC_FIXTURES", []string{"$(X)"}},
+		"変数が無い":     {"IC_POLICY", nil, "変数 IC_POLICY がありません"},
+		"値が空":       {"IC_ROOTS", []string{"usecases", "  "}, `変数 IC_ROOTS の値 "  " が字面で決まりません`},
+		"値が変数を参照する": {"IC_FIXTURES", []string{"$(X)"}, `変数 IC_FIXTURES の値 "$(X)" が字面で決まりません`},
 	} {
 		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
 			t.Parallel()
@@ -296,7 +303,7 @@ func Test_icVarInputs(t *testing.T) {
 			vars[c.name] = c.values
 			_, err := icVarInputs(&makeDefs{vars: vars})
 			require.ErrorIs(t, err, errMakeDefs)
-			assert.Contains(t, err.Error(), c.name)
+			assert.Contains(t, err.Error(), c.msg)
 		})
 	}
 }

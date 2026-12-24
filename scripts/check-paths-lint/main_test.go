@@ -765,9 +765,8 @@ func Test_workflowMakeCalls(t *testing.T) {
 	})
 
 	for name, files := range map[string]map[string]string{
-		"workflow が無い":       {},
-		"YAML として読めない":       {".github/workflows/x.yaml": "jobs: [\n"},
-		"run を Bash として読めない": {".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - run: \"if then\"\n"},
+		"workflow が無い": {},
+		"YAML として読めない": {".github/workflows/x.yaml": "jobs: [\n"},
 	} {
 		t.Run(name+"なら errUnreadable", func(t *testing.T) {
 			t.Parallel()
@@ -776,10 +775,27 @@ func Test_workflowMakeCalls(t *testing.T) {
 			assert.Contains(t, err.Error(), ".github/workflows/x.yaml")
 		})
 	}
+
+	t.Run("読めた run の後に Bash として読めない run があれば、途中の行を返さず errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{".github/workflows/x.yaml": "jobs:\n  a:\n    steps:\n      - run: make a\n      - run: \"if then\"\n"})
+		got, err := workflowMakeCalls(repo, ".github/workflows/x.yaml")
+		require.ErrorIs(t, err, errUnreadable)
+		assert.Contains(t, err.Error(), "Bash として読めません")
+		assert.Nil(t, got)
+	})
 }
 
 func Test_runLineMessages(t *testing.T) {
 	t.Parallel()
+
+	t.Run("二重の登録の行から2回起動すれば、1つ目の登録は回数を、2つ目は二重を報告する", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{
+			"step の run で `make a` の行から make を起動するのが1回ではありません（2 回）",
+			"起動の行 `make a` を二重に登録しています",
+		}, runLineMessages([]string{"make a", "make a"}, []string{"make a", "make a"}))
+	})
 
 	t.Run("登録した行から1回ずつ起動し、登録の無い起動が無ければ空", func(t *testing.T) {
 		t.Parallel()
@@ -792,7 +808,7 @@ func Test_runLineMessages(t *testing.T) {
 	}{
 		"登録が二重":         {[]string{"make a", "make a"}, []string{"make a"}, "起動の行 `make a` を二重に登録しています"},
 		"登録した行から起動しない":  {[]string{"make a"}, nil, "`make a` の行から make を起動するのが1回ではありません（0 回）"},
-		"登録した行から2回起動する": {[]string{"make a"}, []string{"make a", "make a"}, "（2 回）"},
+		"登録した行から2回起動する": {[]string{"make a"}, []string{"make a", "make a"}, "`make a` の行から make を起動するのが1回ではありません（2 回）"},
 		"登録の無い起動がある":    {[]string{"make a"}, []string{"make a", "make c"}, "前提としない make の起動 `make c`"},
 	} {
 		t.Run(name+"なら1件", func(t *testing.T) {
@@ -828,7 +844,8 @@ func Test_envOption(t *testing.T) {
 		"--split-string は起動に数える": {[]string{"--split-string=make x"}, 0, true},
 		"値を取るオプションは次の語まで読む":      {[]string{"-u", "FOO", "make"}, 2, false},
 		"値を取るオプションの値が無ければ起動に数える": {[]string{"--chdir"}, 0, true},
-		"短いオプションの連結は連結の規則で読む":    {[]string{"-iu123u", "make"}, 1, false},
+		"短いオプションの連結は連結の規則で読む":    {[]string{"-iu", "FOO", "make"}, 2, false},
+		"短いオプションの連結の S は起動に数える":  {[]string{"-iS", "make"}, 0, true},
 		"値を取らないオプションは1語":         {[]string{"-i", "make"}, 1, false},
 		"長いオプションは1語":             {[]string{"--ignore-environment", "make"}, 1, false},
 	} {
