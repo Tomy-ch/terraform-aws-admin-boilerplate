@@ -228,9 +228,8 @@ var externals = []external{
 	{
 		// versions の check は、workflow が走らせる target と、その target が読む入力を前提に入力を定める。
 		check: "versions-check",
-		runLines: []runLine{{".github/workflows/repo-lint.yaml",
-			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log",
-			checksdecl.PartRef(repoLint, "versions-check")}},
+		runLines: []runLine{{".github/workflows/versions-check.yaml",
+			"make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log", ""}},
 		dryRuns: []dryRun{
 			{target: targetPyLock, tail: `python-tools" lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml'`},
 			{target: targetNodeLock, tail: `node-tools" lock-check -dir docker/tools/node'`},

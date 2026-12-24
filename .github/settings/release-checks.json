@@ -15,6 +15,7 @@
   "other_checks": {
     "go-lint": "運用機構（scripts/）の Go の検査で、usecase を読まない",
     "go-test": "運用機構（scripts/）の Go のテストで、usecase の検査は terraform-gates が持つ",
+    "versions-check": "道具の版の写しの検査で、usecase を読まない",
     "zizmor": "GitHub Actions の workflow の検査で、usecase を読まない"
   },
   "common_packages": [

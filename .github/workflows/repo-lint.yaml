@@ -68,15 +68,6 @@ jobs:
             rekor.sigstore.dev
             fulcio.sigstore.dev
             awscli.amazonaws.com
-            registry-1.docker.io
-            auth.docker.io
-            production.cloudfront.docker.com
-            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
-            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
-            cdn.alpinelinux.org
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            files.pythonhosted.org
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -140,15 +131,6 @@ jobs:
             rekor.sigstore.dev
             fulcio.sigstore.dev
             awscli.amazonaws.com
-            registry-1.docker.io
-            auth.docker.io
-            production.cloudfront.docker.com
-            docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com
-            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
-            cdn.alpinelinux.org
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            files.pythonhosted.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -204,9 +186,9 @@ jobs:
 
       - name: Comment Actions lint result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -241,9 +223,9 @@ jobs:
 
       - name: Comment Dockerfile lint result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -278,9 +260,9 @@ jobs:
 
       - name: Comment egress result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -315,9 +297,9 @@ jobs:
 
       - name: Comment pin-actions result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -352,9 +334,9 @@ jobs:
 
       - name: Comment pin-images result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -389,9 +371,9 @@ jobs:
 
       - name: Comment pin-runners result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -426,9 +408,9 @@ jobs:
 
       - name: Comment repo-settings result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -439,44 +421,6 @@ jobs:
           title: "${{ steps.repo-settings-check.outputs.title || '## ⚠️ Repo Settings Check: CUT OFF (no result produced)' }}"
           body-file: /tmp/repo-settings-check.log
           details-summary: 'repo-settings log'
-
-      # -k: one drifted copy must not hide whether the others drifted too.
-      - name: Check version copies match the declaration
-        id: versions-check
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:versions-check'))
-        shell: bash
-        run: |
-          set +e
-
-          make -k versions-check mise-npm-disabled-check pin-mise-check pin-pnpm-check node-tools-lock-check node-tools-image-check py-lock-check python-tools-image-check RUNNER_MODE=host 2>&1 | tee /tmp/versions.log
-
-          code=${PIPESTATUS[0]}
-
-          if [ "$code" -eq 0 ]; then
-            echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "title=## ✅ Versions: PASS" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ Versions: FAIL" >> "$GITHUB_OUTPUT"
-          fi
-
-          exit 0
-
-      - name: Comment versions result on PR
-        # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
-        # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
-        # sample:replace-end
-        continue-on-error: true
-        uses: ./.github/actions/upsert-pr-comment
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- versions-result -->'
-          status: ${{ steps.versions-check.outputs.status }}
-          title: "${{ steps.versions-check.outputs.title || '## ⚠️ Versions Check: CUT OFF (no result produced)' }}"
-          body-file: /tmp/versions.log
-          details-summary: 'versions log'
 
       - name: Run Markdown lint
         id: md-lint
@@ -501,9 +445,9 @@ jobs:
 
       - name: Comment Markdown lint result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -588,9 +532,9 @@ jobs:
 
       - name: Comment typos result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -625,9 +569,9 @@ jobs:
 
       - name: Comment editorconfig-checker result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
@@ -639,8 +583,6 @@ jobs:
           body-file: /tmp/editorconfig.log
           details-summary: 'editorconfig-checker log'
 
-      # go mod tidy は scripts/go.mod・go.sum を書き換えうる。差分を取ったら戻し、後ろの作業ツリーの確かめが、この step の
-      # 落ちと他の検査の残したものを分けて報告できるようにする。
       - name: Tidy (check only)
         id: tidy-check
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check'))
@@ -651,7 +593,6 @@ jobs:
           make go-tidy-check RUNNER_MODE=host > /dev/null 2>&1
           code=$?
           git diff --no-color -- scripts/go.mod scripts/go.sum > /tmp/go-mod-tidy.diff
-          git checkout -- scripts/go.mod scripts/go.sum
 
           if [ "$code" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
@@ -666,15 +607,15 @@ jobs:
 
       - name: Comment tidy result on PR
         # sample:replace-begin
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check'))
         # sample:replace-with
-        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check'))
         # sample:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- go-tidy-check-result -->'
+          marker: '<!-- go-mod-tidy-check-result -->'
           status: ${{ steps.tidy-check.outputs.status }}
           title: "${{ steps.tidy-check.outputs.title || '## ⚠️ Module Tidy Check: CUT OFF (no result produced)' }}"
           body-file: /tmp/go-mod-tidy.diff
@@ -699,15 +640,14 @@ jobs:
         shell: bash
         env:
           RESULTS: |
-            actions-lint ${{ steps.actions-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint')) && 'selected' || 'unselected' }}
-            docker-lint ${{ steps.docker-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint')) && 'selected' || 'unselected' }}
-            egress-check ${{ steps.egress-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check')) && 'selected' || 'unselected' }}
-            pin-actions-check ${{ steps.pin-actions-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check')) && 'selected' || 'unselected' }}
-            pin-images-check ${{ steps.pin-images-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check')) && 'selected' || 'unselected' }}
-            pin-runners-check ${{ steps.pin-runners-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check')) && 'selected' || 'unselected' }}
-            repo-settings-check ${{ steps.repo-settings-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check')) && 'selected' || 'unselected' }}
-            versions-check ${{ steps.versions-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:versions-check')) && 'selected' || 'unselected' }}
-            md-lint ${{ steps.md-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
+            actions-lint ${{ steps.actions-lint.outcome == 'skipped' && 'skipped' || steps.actions-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:actions-lint')) && 'selected' || 'unselected' }}
+            docker-lint ${{ steps.docker-lint.outcome == 'skipped' && 'skipped' || steps.docker-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:docker-lint')) && 'selected' || 'unselected' }}
+            egress-check ${{ steps.egress-check.outcome == 'skipped' && 'skipped' || steps.egress-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:egress-check')) && 'selected' || 'unselected' }}
+            pin-actions-check ${{ steps.pin-actions-check.outcome == 'skipped' && 'skipped' || steps.pin-actions-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-actions-check')) && 'selected' || 'unselected' }}
+            pin-images-check ${{ steps.pin-images-check.outcome == 'skipped' && 'skipped' || steps.pin-images-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-images-check')) && 'selected' || 'unselected' }}
+            pin-runners-check ${{ steps.pin-runners-check.outcome == 'skipped' && 'skipped' || steps.pin-runners-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:pin-runners-check')) && 'selected' || 'unselected' }}
+            repo-settings-check ${{ steps.repo-settings-check.outcome == 'skipped' && 'skipped' || steps.repo-settings-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check')) && 'selected' || 'unselected' }}
+            md-lint ${{ steps.md-lint.outcome == 'skipped' && 'skipped' || steps.md-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             adr-lint ${{ steps.adr-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             plan-ref-lint ${{ steps.plan-ref-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             skill-lint ${{ steps.skill-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
@@ -716,9 +656,9 @@ jobs:
             codex-rules-check ${{ steps.codex-rules-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             doc-router-lint ${{ steps.doc-router-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             ref-record-lint ${{ steps.ref-record-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
-            typos ${{ steps.typos.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}
-            editorconfig-check ${{ steps.editorconfig-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}
-            tidy-check ${{ steps.tidy-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check')) && 'selected' || 'unselected' }}
+            typos ${{ steps.typos.outcome == 'skipped' && 'skipped' || steps.typos.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}
+            editorconfig-check ${{ steps.editorconfig-check.outcome == 'skipped' && 'skipped' || steps.editorconfig-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}
+            tidy-check ${{ steps.tidy-check.outcome == 'skipped' && 'skipped' || steps.tidy-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:tidy-check')) && 'selected' || 'unselected' }}
             clean-tree ${{ steps.clean-tree.outcome }} selected
         run: |
           failed=""

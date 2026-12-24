@@ -295,6 +295,14 @@ jobs:
       contents: read
       pull-requests: write
 
+  call-versions-check:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'versions-check')) }}
+    uses: ./.github/workflows/versions-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-commitlint:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'commitlint')) }}
@@ -558,6 +566,7 @@ jobs:
       - changes
       # check-callers:begin needs
       - call-repo-lint
+      - call-versions-check
       - call-commitlint
       - call-promotion-compat
       - call-sample-remove-check

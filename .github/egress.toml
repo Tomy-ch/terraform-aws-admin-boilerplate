@@ -469,9 +469,12 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."repo-lint.yaml:repo-lint"]
+classes = ["mise"]
+
+[job."versions-check.yaml:versions-check"]
 classes = ["mise", "docker-hub"]
-# versions-check の部分が node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
-# 同じく python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
+# node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
+# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
 extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
 
 [job."graphify.yaml:graphify-publish"]

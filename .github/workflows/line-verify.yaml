@@ -26,6 +26,12 @@ jobs:
       contents: read
       pull-requests: write
 
+  call-versions-check:
+    uses: ./.github/workflows/versions-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
   call-sample-remove-check:
     uses: ./.github/workflows/sample-remove-check.yaml
     permissions:
@@ -114,6 +120,7 @@ jobs:
     needs:
       # check-callers:begin needs
       - call-repo-lint
+      - call-versions-check
       - call-sample-remove-check
       - call-removed-tree-verify
       - call-sample-remove-tree

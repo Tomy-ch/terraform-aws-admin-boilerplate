@@ -144,8 +144,8 @@ gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分ける
 
 | 群 | 検査（`checks.json` の `name`） |
 | --- | --- |
-| 検査の設定と定義 | `repo-lint`（部分は `actions-lint`・`docker-lint`・`egress-check`・`pin-actions-check`・`pin-images-check`・`pin-runners-check`・`repo-settings-check`・`versions-check`・`md-lint`・`hygiene`・`tidy-check`）、`commitlint`、`zizmor` |
-| 宣言と実体のずれ | `tool-cooldown`、`go-cooldown`、`aws-cli-signature` |
+| 検査の設定と定義 | `repo-lint`（部分は `actions-lint`・`docker-lint`・`egress-check`・`pin-actions-check`・`pin-images-check`・`pin-runners-check`・`repo-settings-check`・`md-lint`・`hygiene`・`tidy-check`）、`commitlint`、`zizmor` |
+| 宣言と実体のずれ | `tool-cooldown`、`go-cooldown`、`aws-cli-signature`、`versions-check` |
 | サンプルの除去 | `sample-remove-check` <!-- sample:line --> |
 | コードと構成 | `secret-scan`、`go-lint`、`go-test`、`terraform-gates`、`checkov`、`kics`、`semgrep`、`trivy-config` |
 | plan（ADR-0603 決定12-14 の例外） | `terraform-plan-admin` |
