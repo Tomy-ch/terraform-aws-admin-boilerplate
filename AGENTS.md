@@ -19,7 +19,7 @@
 - 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— 発火側の role の PassRole と
   Service の更新の Policy Test、元にする revision の Contract Test は未作成で、決定20 の一覧の `aws_ecs_service` の行を使う
   最初のユースケースを足す変更が作る
-- サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
+- サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-16、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-22、
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
   資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
   （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
