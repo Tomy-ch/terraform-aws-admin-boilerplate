@@ -90,7 +90,6 @@ var manifest = []domain{
 			"usecases/security-tooling/internal/securityhub-standards",
 			"usecases/security-tooling/tests/securityhub_standards.tftest.hcl",
 		},
-		// 標準の購読の型の分類。取り除いた後の木で購読を足す変更は、分類の宣言の変更を要する（IC010）。
 		jsonKeys: []jsonKey{
 			{file: "conftest/hcl/infra_code/decl.json", object: []string{"infra_code_decl", "types"}, key: "resource.aws_securityhub_standards_subscription"},
 			{file: "conftest/hcl/layer/decl.json", object: []string{"layer_decl", "not_attachments"}, key: "aws_securityhub_standards_subscription"},
@@ -145,7 +144,6 @@ type plan struct {
 	droppedChecks []string
 	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
 	droppedReleaseChecks []string
-	// droppedJSONKeys は、JSON の宣言から外したキー。
 	droppedJSONKeys []string
 }
 

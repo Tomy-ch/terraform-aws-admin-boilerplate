@@ -102,7 +102,6 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	return nil
 }
 
-// normalizeTerm は、照合のために小文字にし、アンダースコアをハイフンに揃えます。
 func normalizeTerm(s string) string { return strings.ReplaceAll(strings.ToLower(s), "_", "-") }
 
 func staleAllows(allows []leftover, used []bool) []string {

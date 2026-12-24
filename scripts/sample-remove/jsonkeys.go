@@ -116,8 +116,8 @@ func removeMember(raw []byte, path []string, key string) ([]byte, error) {
 	return slices.Concat(raw[:start+cutFrom], raw[start+cutTo:]), nil
 }
 
-// memberCut は、object obj から項 ms[i] を外すために切る範囲を返します。2つ目より後の項は、前の項の値の後ろから自分の値の
-// 終わりまで（前に置いた区切りを含む）。最初の項は、`{` の後ろから後ろの区切りまで。
+// memberCut は、object obj から項 ms[i] を外すために切る範囲を返します。2つ目以降の項は、前の項の値の後ろから自分の値の
+// 終わりまで（前に置いた区切りを含む）。最初の項は、`{` の後ろから後ろの区切りまで（項が1つだけなら自分の値の終わりまで）。
 func memberCut(obj []byte, ms []jsonMember, i int) (int, int, error) {
 	if i < 0 || i >= len(ms) {
 		return 0, 0, xerrors.Wrap(errJSONShape, "項の位置が範囲の外です")
