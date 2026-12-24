@@ -1057,6 +1057,10 @@ workflow は通知を持たず、`<x>-schedule.yaml` が、呼んだ job の結�
 通知の存在理由である。`cancelled` を含めるのは、timeout やランナー障害で殺された job が `failure`
 ではなくそちらを報告するため。
 
+`<x>-schedule.yaml` の通知の job の名前と `if:` の形は `make notify-channel-lint` が照らす。failure モードは `notify-failure`（検査が複数なら
+`notify-failure-<検査>`）、検出モードは `notify-detection` と名付け、`notify-failure-<検査>` は `<検査>-status` で終わる status を、
+ほかは残りの status を見る。`if:` は1行の積で書き、項を並べ替えてよいが、足しも消しもしない。
+
 報告のみの走査は所見があっても job が緑のままなので、failure モードは決して発火しない。それらは
 検出モードで `notify.yaml` を呼び、実行者・ref・commit と所見そのものを名指しする。どのモードも
 webhook の secret が未設定なら配信を省いて run を緑のままにする —— 作られたばかりのリポジトリが、
