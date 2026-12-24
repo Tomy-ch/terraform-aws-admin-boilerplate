@@ -41,13 +41,19 @@ func comparePair(p pair, doc, ja string) []string {
 
 	a := extract(doc, frontMatterEnd(strings.Split(doc, "\n")))
 	b := extract(ja, skipJa)
+	unsettled := false
 	for _, side := range []struct {
 		name string
 		s    structure
 	}{{"正本", a}, {"訳", b}} {
 		if side.s.unsettled {
 			add("%sの参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）", side.name)
+			unsettled = true
 		}
+	}
+	// 定まらない読みの構造は、読み直しの回数で変わる。比べても意味が無いので、定まらないことだけを挙げる。
+	if unsettled {
+		return out
 	}
 
 	if s := diffSeq("見出しの階層の並び", a.headings, b.headings); s != "" {

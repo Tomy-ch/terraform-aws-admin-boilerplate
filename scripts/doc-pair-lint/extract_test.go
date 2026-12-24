@@ -515,7 +515,9 @@ func Test_extract_定義の読み直しの連鎖(t *testing.T) {
 		fmt.Fprintf(&b, "[x][<!-- %d]\n[<!-- %d]: %d.md\n-->\n", i, i+1, i+1)
 	}
 	b.WriteString("[last][<!-- 12]\n")
-	assert.Empty(t, extract(b.String(), 0).links)
+	got := extract(b.String(), 0)
+	assert.Empty(t, got.links)
+	assert.False(t, got.unsettled, "何度も読み直して定まった文書は unsettled でない")
 }
 
 func Test_extract_定義の振動(t *testing.T) {
