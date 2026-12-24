@@ -250,6 +250,15 @@ func Test_dropFileKeys(t *testing.T) {
 			assert.Equal(t, declWithoutB, p.writes["d.json"])
 			assert.Equal(t, []string{"d.json: decl > types > b"}, p.droppedJSONKeys)
 		})
+
+		t.Run("先の段の書き換えがあれば、その上に重ねる", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"d.json": declFixture})
+			p := plan{writes: map[string]string{"d.json": `{"decl": {"types": {"b": 1, "y": 2}}}`}}
+			require.NoError(t, dropFileKeys(root, "d.json", []jsonKey{{file: "d.json", object: []string{"decl", "types"}, key: "b"}}, &p))
+			assert.Equal(t, `{"decl": {"types": { "y": 2}}}`, p.writes["d.json"])
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -267,6 +276,36 @@ func Test_dropFileKeys(t *testing.T) {
 			require.ErrorIs(t, err, errMissingJSONKey)
 			assert.Empty(t, p.writes)
 			assert.Empty(t, p.droppedJSONKeys)
+		})
+	})
+}
+
+func Test_plannedContent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き換えがあればその字面を、無ければファイルの字面を返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"a.json": "disk"})
+			got, err := plannedContent(root, "a.json", &plan{writes: map[string]string{"a.json": "planned"}})
+			require.NoError(t, err)
+			assert.Equal(t, "planned", string(got))
+			got, err = plannedContent(root, "a.json", &plan{writes: map[string]string{}})
+			require.NoError(t, err)
+			assert.Equal(t, "disk", string(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き換えもファイルも無ければ errRead にする", func(t *testing.T) {
+			t.Parallel()
+			_, err := plannedContent(t.TempDir(), "gone.json", &plan{writes: map[string]string{}})
+			require.ErrorIs(t, err, errRead)
 		})
 	})
 }

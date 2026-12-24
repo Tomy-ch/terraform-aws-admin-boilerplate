@@ -226,6 +226,26 @@ func Test_build(t *testing.T) {
 			assert.NotContains(t, p.writes[releasecheckdecl.File], "scan-check")
 		})
 
+		t.Run("manifest の JSON のキーを外す計画を加える", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"d.json": declFixture})
+			ds := append(append([]domain{}, fixtureDomains...), domain{name: "decl", jsonKeys: []jsonKey{{file: "d.json", object: []string{"decl", "types"}, key: "b"}}})
+			p, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.NoError(t, err)
+			assert.Equal(t, declWithoutB, p.writes["d.json"])
+			assert.Equal(t, []string{"d.json: decl > types > b"}, p.droppedJSONKeys)
+		})
+
+		t.Run("manifest の JSON のキーが無ければ、書かずに errMissingJSONKey にする", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeTree(t, root, map[string]string{"d.json": declFixture})
+			ds := append(append([]domain{}, fixtureDomains...), domain{name: "decl", jsonKeys: []jsonKey{{file: "d.json", object: []string{"decl", "types"}, key: "z"}}})
+			_, err := build(root, ds, func(string) ([]string, error) { return list, nil })
+			require.ErrorIs(t, err, errMissingJSONKey)
+		})
+
 		t.Run("usecase ごとの必須の検査の宣言を読めなければ、書かずに誤りにする", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)

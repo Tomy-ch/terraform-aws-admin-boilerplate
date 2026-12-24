@@ -55,11 +55,11 @@ func dropJSONKeys(root string, ds []domain, p *plan) error {
 	return nil
 }
 
-// dropFileKeys は、ファイル f から keys を外した字面を p の書き換えに加えます。
+// dropFileKeys は、ファイル f から keys を外した字面を p の書き換えに加えます。先の段が f を書き換えていれば、その上に重ねる。
 func dropFileKeys(root, f string, keys []jsonKey, p *plan) error {
-	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
+	raw, err := plannedContent(root, f, p)
 	if err != nil {
-		return readErr(f, err)
+		return err
 	}
 	var dropped []string
 	for _, k := range keys {
@@ -161,4 +161,16 @@ func members(obj []byte) ([]jsonMember, error) {
 		out = append(out, jsonMember{key: key, valStart: end - len(v), valEnd: end})
 	}
 	return out, nil
+}
+
+// plannedContent は、p が既に書き換えを持つならその字面を、無ければ root のファイルの字面を返します。
+func plannedContent(root, f string, p *plan) ([]byte, error) {
+	if c, ok := p.writes[f]; ok {
+		return []byte(c), nil
+	}
+	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, f)))
+	if err != nil {
+		return nil, readErr(f, err)
+	}
+	return raw, nil
 }
