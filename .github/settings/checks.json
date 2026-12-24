@@ -88,6 +88,13 @@
       "required": true
     },
     {
+      "name": "removed-tree-verify",
+      "workflow": "removed-tree-verify.yaml",
+      "paths": [],
+      "scope": "tree",
+      "required": true
+    },
+    {
       "name": "sample-remove-tree",
       "workflow": "sample-remove-tree.yaml",
       "paths": [
