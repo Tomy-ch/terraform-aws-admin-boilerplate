@@ -17,7 +17,7 @@ import (
 )
 
 // fixtureDir は、宣言から独立した期待（scripts/lib/agentrules の fixture）の置き場。
-var fixtureDir = filepath.Join("..", "lib", "agentrules", "testdata")
+var fixtureDir = filepath.Join("..", "..", "lib", "agentrules", "testdata")
 
 // fixture は、testdata/verdicts.jsonl の1件のうち guard が読む欄。
 type fixture struct {

@@ -4,10 +4,10 @@ import (
 	"context"
 	"maps"
 	"path"
+	"scripts/lib/shcall"
 	"slices"
 	"sort"
 	"strings"
-	"scripts/lib/shcall"
 
 	"scripts/lib/checkset"
 	"scripts/lib/xerrors"

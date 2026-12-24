@@ -217,7 +217,7 @@ func Test_identityDeclared(t *testing.T) {
 
 	t.Run("リポジトリの宣言の permission set の address と key が、管理アカウントの identity root と access module の宣言と一致する", func(t *testing.T) {
 		t.Parallel()
-		raw, err := os.ReadFile(filepath.Join("..", "..", "conftest", "plan", "decl.json"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "conftest", "plan", "decl.json"))
 		require.NoError(t, err)
 		got, err := identityDeclared(raw)
 		require.NoError(t, err)
@@ -226,7 +226,7 @@ func Test_identityDeclared(t *testing.T) {
 		assert.Equal(t, idPSPrefix, d.PolicyPlan.IdentityRecovery.PermissionSet)
 
 		read := func(parts ...string) string {
-			b, err := os.ReadFile(filepath.Join(append([]string{"..", ".."}, parts...)...))
+			b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", ".."}, parts...)...))
 			require.NoError(t, err)
 			return string(b)
 		}

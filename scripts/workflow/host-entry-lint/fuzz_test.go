@@ -16,11 +16,11 @@ func FuzzShellWords(f *testing.F) {
 		"\"a\\$b\" 'c d' e | f",
 		"x >&2 # y",
 		"'open",
-		"$(call RUN_SCRIPT_HOST_ARGS,tool) sub -x \"y\"; z",
-		"$(call RUN_SCRIPT_HOST,tool,arg",
-		"x; $(call RUN_SCRIPT_HOST,tool,sub -a \"b\") && y",
-		"$(call RUN_SCRIPT_HOST,t,$(X) -y) z",
-		"$(call RUN_SCRIPT_HOST_ARGS,t) a $(B) \"c\"; d",
+		"$(call RUN_SCRIPT_HOST_ARGS,g/tool) sub -x \"y\"; z",
+		"$(call RUN_SCRIPT_HOST,g/tool,arg",
+		"x; $(call RUN_SCRIPT_HOST,g/tool,sub -a \"b\") && y",
+		"$(call RUN_SCRIPT_HOST,g/t,$(X) -y) z",
+		"$(call RUN_SCRIPT_HOST_ARGS,g/t) a $(B) \"c\"; d",
 	} {
 		f.Add(s)
 	}

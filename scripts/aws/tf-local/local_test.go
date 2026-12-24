@@ -243,9 +243,19 @@ func Test_commandAt(t *testing.T) {
 
 	t.Run("版の木の build は、木の親の bootstrap-check へ書く", func(t *testing.T) {
 		t.Parallel()
-		c := commandAt(t.TempDir())(context.Background(), "/t/scripts", nil, stepLiveGoBuild)
-		assert.Equal(t, []string{"go", "build", "-trimpath", "-o", "../../bootstrap-check", "./bootstrap-check"}, c.Args)
-		assert.Equal(t, "/t/scripts", c.Dir)
+		for _, dir := range bootstrapCheckDirs {
+			c := commandAt(t.TempDir())(context.Background(), "/t/scripts", nil, stepLiveGoBuild, dir)
+			assert.Equal(t, []string{"go", "build", "-trimpath", "-o", "../../bootstrap-check", "./" + dir}, c.Args)
+			assert.Equal(t, "/t/scripts", c.Dir)
+		}
+	})
+
+	t.Run("版の木の build は、置き場の候補でない operand を起動しない", func(t *testing.T) {
+		t.Parallel()
+		for name, ops := range map[string][]string{"無い": nil, "候補の外": {"../x"}, "2つ": {"aws/bootstrap-check", "bootstrap-check"}} {
+			c := commandAt(t.TempDir())(context.Background(), "/t/scripts", nil, stepLiveGoBuild, ops...)
+			require.Error(t, c.Err, name)
+		}
 	})
 
 	t.Run("ほかの段は command と同じ", func(t *testing.T) {

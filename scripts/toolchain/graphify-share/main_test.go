@@ -261,13 +261,13 @@ func Test_publish(t *testing.T) {
 	t.Run("公開の workflow と make が道具と同じ名前と置き場を使う", func(t *testing.T) {
 		t.Parallel()
 
-		mk, err := os.ReadFile(filepath.Join("..", "..", ".makefiles", "python", "tools.mk"))
+		mk, err := os.ReadFile(filepath.Join("..", "..", "..", ".makefiles", "python", "tools.mk"))
 		require.NoError(t, err)
 		m := regexp.MustCompile(`graphify-share,publish .*-out (\S+) `).FindSubmatch(mk)
 		require.NotNil(t, m, "tools.mk の graphify-publish が -out を渡していない")
 		publishDir := string(m[1])
 
-		wf, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", workflowFile))
+		wf, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
 		require.NoError(t, err)
 		assert.Contains(t, string(wf), "          name: "+artifactName+"\n")
 		assert.Contains(t, string(wf), "            "+publishDir+"/"+graphFile+"\n            "+publishDir+"/"+metadataFile+"\n")

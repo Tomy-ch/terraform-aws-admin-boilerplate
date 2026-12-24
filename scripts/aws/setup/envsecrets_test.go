@@ -569,7 +569,7 @@ func Test_setEnvSecrets(t *testing.T) {
 func readRepoFile(t *testing.T, name string) ([]byte, error) {
 	t.Helper()
 
-	return os.ReadFile(filepath.Join("..", "..", name))
+	return os.ReadFile(filepath.Join("..", "..", "..", name))
 }
 
 func Test_envOf(t *testing.T) {

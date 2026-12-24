@@ -284,6 +284,7 @@ const (
 	treePost = iota
 	treePre
 	treeBroken
+	treePostFlat
 )
 
 func treeKnobs(t *testing.T, kind int) map[string]string {
@@ -299,6 +300,9 @@ func treeKnobs(t *testing.T, kind int) map[string]string {
 		entries = append(entries, [2]string{"conftest/plan/decl.json", `{"policy_plan":{"deployment_identity":{}}}`})
 	case treeBroken:
 		entries = append(entries, [2]string{"conftest/plan/decl.json", declared})
+	case treePostFlat:
+		entries = [][2]string{{"env/admin/identity/main.tf", "x"}, {"scripts/bootstrap-check/main.go", "package main"},
+			{"scripts/bootstrap-check/live.go", "package main"}, {"conftest/plan/decl.json", declared}}
 	}
 
 	return map[string]string{stepGitRevParse + ".out": liveSHA + "\n", stepGitArchive + ".out": tarOf(t, entries...),
@@ -356,6 +360,46 @@ func Test_runQuiet(t *testing.T) {
 
 	d, dir, _ = liveDeps(t, map[string]string{stepCIInit + ".rc": "1"})
 	require.Error(t, runQuiet(d, dir, nil, stepCIInit))
+}
+
+func Test_bootstrapCheckDir(t *testing.T) {
+	t.Parallel()
+	mk := func(t *testing.T, dirs ...string) string {
+		t.Helper()
+		tree := t.TempDir()
+		for _, d := range dirs {
+			require.NoError(t, os.MkdirAll(filepath.Join(tree, "scripts", filepath.FromSlash(d)), 0o750))
+		}
+		return tree
+	}
+
+	t.Run("区分の下の置き場を、平らな置き場より先に返す", func(t *testing.T) {
+		t.Parallel()
+		dir, err := bootstrapCheckDir(mk(t, "aws/bootstrap-check", "bootstrap-check"))
+		require.NoError(t, err)
+		assert.Equal(t, "aws/bootstrap-check", dir)
+	})
+
+	t.Run("区分へ分ける前の木では、平らな置き場を返す", func(t *testing.T) {
+		t.Parallel()
+		dir, err := bootstrapCheckDir(mk(t, "bootstrap-check"))
+		require.NoError(t, err)
+		assert.Equal(t, "bootstrap-check", dir)
+	})
+
+	t.Run("ディレクトリでないものは置き場と数えない", func(t *testing.T) {
+		t.Parallel()
+		tree := mk(t, "aws")
+		require.NoError(t, os.WriteFile(filepath.Join(tree, "scripts", "aws", "bootstrap-check"), nil, 0o600))
+		_, err := bootstrapCheckDir(tree)
+		require.ErrorIs(t, err, errCILiveRun)
+	})
+
+	t.Run("どの候補も無ければ errCILiveRun", func(t *testing.T) {
+		t.Parallel()
+		_, err := bootstrapCheckDir(mk(t))
+		require.ErrorIs(t, err, errCILiveRun)
+	})
 }
 
 func Test_livePlan(t *testing.T) {
@@ -422,8 +466,20 @@ func Test_ciRunLive(t *testing.T) {
 			"fetch した commit を確かめてから取り出し、plan の後に版の木で build して評価する")
 		assert.Contains(t, readKnob(t, k, "build.env"), "GOWORK=off\n", "版の木の go.mod で build する")
 		assert.Equal(t, "scripts\n", readKnob(t, k, "build.pwd"), "版の木の scripts で build する")
+		assert.Equal(t, "ci-live-go-build aws/bootstrap-check\n", readKnob(t, k, "build.args"), "区分の下の置き場の package を build する")
 		assert.Equal(t, "built-from-tree\n", readKnob(t, k, "live.bin"), "版の木から build した評価器を起動する")
 		assert.Contains(t, out.String(), "# 管理アカウントへの昇格（mode normal）。先行する apply: run 42 の試行 1（版 "+liveSHA+"）\n")
+	})
+
+	t.Run("区分へ分ける前の版の木は、平らな置き場の評価器を build して live-permissions で評価する", func(t *testing.T) {
+		t.Parallel()
+
+		d, dir, k := liveDeps(t, treeKnobs(t, treePostFlat))
+
+		require.NoError(t, ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live"))
+		assert.Equal(t, "ci-live-go-build bootstrap-check\n", readKnob(t, k, "build.args"))
+		assert.Equal(t, []string{stepGitFetch, stepGitRevParse, stepGitArchive, stepCIInit, stepCIPlanNoLock, stepCIShow, stepLiveGoBuild, stepCILivePermissions}, stepsOf(t, k),
+			"平らな置き場の live.go を見て、導入後の版として評価する")
 	})
 
 	t.Run("リポジトリ直下と root のディレクトリが相対パスでも（入口の root は .）、作業ディレクトリを絶対パスにして評価する", func(t *testing.T) {

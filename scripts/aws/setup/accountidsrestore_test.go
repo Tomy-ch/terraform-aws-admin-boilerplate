@@ -86,7 +86,7 @@ func Test_accountIDsState_matches(t *testing.T) {
 	t.Run("名前・型・tier・説明は organization-baseline の internal/account-ids の宣言と同じで、parameter は prevent_destroy を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		p := filepath.Join("..", "..", "usecases", "organization-baseline", "internal", "account-ids", "main.tf")
+		p := filepath.Join("..", "..", "..", "usecases", "organization-baseline", "internal", "account-ids", "main.tf")
 		src, err := os.ReadFile(p)
 		require.NoError(t, err)
 

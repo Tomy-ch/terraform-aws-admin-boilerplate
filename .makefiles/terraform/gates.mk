@@ -35,7 +35,7 @@ TF_GATES_ROOTS_FLAG ?=
 # 無ければ取得する）。tf-gates validate が本走査の前に同じ起動の中で走らせる（ADR-0702 決定25）。
 TF_VALIDATE_CANARY_DIR = tmp/tf-validate-canary
 TF_VALIDATE_CANARY_FLAGS = -canary-data "$(abspath $(TF_VALIDATE_CANARY_DIR))/data" -canary-work "$(TF_VALIDATE_CANARY_DIR)/work" -canary-reference usecases/state-backend/reference
-# host(tf-gates): terraform — ホストの terraform を起動する（決定5）
+# host(terraform/tf-gates): terraform — ホストの terraform を起動する（決定5）
 TF_GATES = $(call RUN_SCRIPT_HOST,terraform/tf-gates,$(1) -base "$(TF_BASE)" $(TF_GATES_ROOTS_FLAG) $(2) $(TF_ROOTS))
 # validate と test が同時に起動する terraform の数の上限。空なら tf-gates が CPU の数を使う。手元で絞るときに渡す
 # （例: make tf-validate tf-test TF_GATES_JOBS=2）。
@@ -73,7 +73,7 @@ tf-lock-apply:
 	@$(call TF_GATES,lock-apply,$(TF_LOCK_FLAGS))
 
 .PHONY: tf-providers-lock ## providers/providers.toml から正本の lock を作り直し、root の lock へ写す（Terraform Registry から取得する）
-# host(tf-gates): terraform — ホストの terraform を起動する（決定5）
+# host(terraform/tf-gates): terraform — ホストの terraform を起動する（決定5）
 tf-providers-lock:
 	@mkdir -p "$$TF_PLUGIN_CACHE_DIR"
 	@$(call RUN_SCRIPT_HOST,terraform/tf-gates,lock-generate $(TF_LOCK_FLAGS) -work tmp/tf-providers-lock)

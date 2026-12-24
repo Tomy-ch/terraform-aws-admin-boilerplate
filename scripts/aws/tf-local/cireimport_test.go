@@ -58,14 +58,14 @@ func Test_bpaAddress(t *testing.T) {
 		t.Parallel()
 		require.NotEmpty(t, reimportEnvs)
 		for _, env := range reimportEnvs {
-			tf, err := os.ReadFile(filepath.Join("..", "..", "env", env, "main.tf"))
+			tf, err := os.ReadFile(filepath.Join("..", "..", "..", "env", env, "main.tf"))
 			require.NoError(t, err)
 			assert.Regexp(t, `(?m)^module "account_baseline" \{\n\s+source\s+= "\.\./\.\./usecases/account-baseline"`, string(tf), env)
 		}
-		uc, err := os.ReadFile(filepath.Join("..", "..", "usecases", "account-baseline", "main.tf"))
+		uc, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "account-baseline", "main.tf"))
 		require.NoError(t, err)
 		assert.Regexp(t, `(?m)^module "regional_controls" \{\n\s+source\s+= "\./internal/regional-controls"`, string(uc))
-		rc, err := os.ReadFile(filepath.Join("..", "..", "usecases", "account-baseline", "internal", "regional-controls", "main.tf"))
+		rc, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "account-baseline", "internal", "regional-controls", "main.tf"))
 		require.NoError(t, err)
 		assert.Regexp(t, `(?m)^resource "aws_vpc_block_public_access_options" "this" \{\n\s+for_each\s+= var\.regions\n\n\s+region\s+= each\.key\n`, string(rc))
 		assert.Regexp(t, regexp.MustCompile(`internet_gateway_block_mode = "`+bpaMode+`"`), string(rc))
@@ -303,7 +303,7 @@ func Test_reimportEnvs(t *testing.T) {
 
 	t.Run("入口を持つとする env は、ci.mk が取り込み直しの入口を持つ env と一致する", func(t *testing.T) {
 		t.Parallel()
-		mk, err := os.ReadFile(filepath.Join("..", "..", ".makefiles", "terraform", "operation", "ci.mk"))
+		mk, err := os.ReadFile(filepath.Join("..", "..", "..", ".makefiles", "terraform", "operation", "ci.mk"))
 		require.NoError(t, err)
 		var envs []string
 		for _, m := range regexp.MustCompile(`(?m)^ci-reimport-([a-z-]+)-workload:\n\t@\$\(call CI_REIMPORT,([a-z-]+),workload\)$`).FindAllStringSubmatch(string(mk), -1) {
@@ -332,7 +332,7 @@ func Test_reimportEnvs(t *testing.T) {
 
 	t.Run("管理アカウントの identity root の workflow は、apply-identity の environment で、その入口だけをちょうど1回走らせる", func(t *testing.T) {
 		t.Parallel()
-		raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "terraform-reimport-admin-identity.yaml"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "terraform-reimport-admin-identity.yaml"))
 		require.NoError(t, err)
 		run := regexp.MustCompile(`(?m)^\s+(?:-\s+)?run:\s*make (ci-reimport-[a-z-]+) RUNNER_MODE=host\s*$`)
 		var got []string
@@ -349,7 +349,7 @@ func Test_reimportEnvs(t *testing.T) {
 		t.Parallel()
 		run := regexp.MustCompile(`(?m)^\s+(?:-\s+)?run:\s*make (ci-reimport-[a-z-]+) RUNNER_MODE=host\s*$`)
 		for _, env := range reimportEnvs {
-			raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", reimportWorkflow(env)))
+			raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", reimportWorkflow(env)))
 			require.NoError(t, err, env)
 			var got []string
 			for _, m := range run.FindAllStringSubmatch(string(raw), -1) {
@@ -361,7 +361,7 @@ func Test_reimportEnvs(t *testing.T) {
 
 	t.Run("CI_REIMPORT は prepare と init の後に、取り込み直しの4段を順に、同じ state で起動する", func(t *testing.T) {
 		t.Parallel()
-		mk, err := os.ReadFile(filepath.Join("..", "..", ".makefiles", "terraform", "operation", "ci.mk"))
+		mk, err := os.ReadFile(filepath.Join("..", "..", "..", ".makefiles", "terraform", "operation", "ci.mk"))
 		require.NoError(t, err)
 		body := regexp.MustCompile(`(?s)\ndefine CI_REIMPORT\n(.*?)\nendef\n`).FindStringSubmatch(string(mk))
 		require.NotNil(t, body, "ci.mk に CI_REIMPORT がありません")

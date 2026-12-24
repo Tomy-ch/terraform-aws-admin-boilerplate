@@ -3,6 +3,7 @@ package main
 import (
 	"go/constant"
 	"go/types"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -269,10 +270,20 @@ func (g *goProgram) inClosure(fn *ssa.Function) bool {
 	return fn.Pkg != nil && g.closure[fn.Pkg.Pkg.Path()]
 }
 
-// shortFn は、関数の名前を、module の path を外した形（tf-local.appliedCommand、無名関数は $1 を付ける）にします。
+// shortFn は、関数の名前を、module の path と道具の区分を外した形（tf-local.appliedCommand、無名関数は $1 を付ける）に
+// します。道具は起動の名前（置き場の basename）で名指す。lib の package は区分でないので lib/ を残す。
 func shortFn(fn *ssa.Function) string {
 	if fn == nil {
 		return ""
 	}
-	return strings.ReplaceAll(fn.String(), modulePath+"/", "")
+	return toolGroup.ReplaceAllStringFunc(strings.ReplaceAll(fn.String(), modulePath+"/", ""), func(m string) string {
+		group, rest, _ := strings.Cut(m, "/")
+		if group == "lib" {
+			return m
+		}
+		return rest
+	})
 }
+
+// toolGroup は、module の path を外した関数の名前の中の、<区分>/<道具>. の形です。
+var toolGroup = regexp.MustCompile(`[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*\.`)

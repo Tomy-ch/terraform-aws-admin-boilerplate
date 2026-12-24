@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"scripts/lib/awsenv"
@@ -96,7 +97,14 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD")
 	case stepLiveGoBuild:
 		// 版の木の scripts で起動し、作業ディレクトリ（木の親）の bootstrap-check へ書く（ciRunLive）。
-		cmd = exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", "../../bootstrap-check", "./bootstrap-check")
+		switch {
+		case slices.Equal(operands, []string{liveCheckDir}):
+			cmd = exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", "../../bootstrap-check", "./"+liveCheckDir)
+		case slices.Equal(operands, []string{liveCheckDirFlat}):
+			cmd = exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", "../../bootstrap-check", "./"+liveCheckDirFlat)
+		default:
+			cmd = errorCommand(ctx, xerrors.Newf("%s の operand が置き場の候補でない: %q", step, operands))
+		}
 	case stepGitRevParse:
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
 	case stepRetryHead:

@@ -83,7 +83,7 @@ var (
 )
 
 // realDNSZoneDir は、写しと正本のずれを確かめるために読む、実物の dns-zone の usecase（ADR-0702 決定17）。
-const realDNSZoneDir = "../../usecases/dns-zone"
+const realDNSZoneDir = "../../../usecases/dns-zone"
 
 func realDNSZoneFile(t *testing.T, file string) ([]byte, *hclsyntax.Body) {
 	t.Helper()

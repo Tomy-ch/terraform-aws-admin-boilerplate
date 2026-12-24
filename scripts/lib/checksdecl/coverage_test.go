@@ -237,7 +237,7 @@ func TestGlobInput(t *testing.T) {
 func TestGoToolInputs(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, PathInputs("scripts/toolchain/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("egress"))
+	assert.Equal(t, PathInputs("scripts/toolchain/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("toolchain/egress"))
 }
 
 func TestCheckInputs(t *testing.T) {

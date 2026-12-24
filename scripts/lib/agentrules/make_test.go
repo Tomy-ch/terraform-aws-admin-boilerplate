@@ -831,7 +831,7 @@ func Test_MakeVerdicts(t *testing.T) {
 	rules := verdictRules(
 		MakeRule{Target: "setup-x-check", Claude: None, Entry: "x-check", Args: `-usecase "$(U)"`, Reason: "r"},
 		MakeRule{Target: "setup-x-delete", Claude: Ask},
-		MakeRule{Target: "ci-trail", Claude: None, Program: "ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
+		MakeRule{Target: "ci-trail", Claude: None, Program: "release/ci-trail", Pre: "@", Args: ` -run "$(RUN)"`, Reason: "r"},
 		MakeRule{Target: "ops-x", Claude: Deny, Reason: "r"},
 	)
 	unmask := map[string][]string{"setup-x-check": {"IDS"}, "ci-trail": {"RAW"}, "setup-x-delete": {"IDS"}}
@@ -1135,7 +1135,7 @@ func checkMakeRulesCITrail(t *testing.T) {
 	t.Parallel()
 	for _, r := range MakeRules() {
 		if r.Target == "ci-trail" {
-			assert.Equal(t, "ci-trail", r.Program)
+			assert.Equal(t, "release/ci-trail", r.Program)
 			assert.Empty(t, r.Sub)
 			assert.Contains(t, r.Args, "$(if $(filter 1,$(RAW)), -raw)")
 		}
@@ -1161,7 +1161,7 @@ func checkMakeRulesReadSetup(t *testing.T) {
 		}
 		if r.Target == "setup-bootstrap-check-account" || r.Target == "setup-bootstrap-verify" {
 			assert.Empty(t, r.Entry, r.Target)
-			assert.Equal(t, "bootstrap-check", r.Program, r.Target)
+			assert.Equal(t, "aws/bootstrap-check", r.Program, r.Target)
 			assert.Equal(t, readBootstrapCheck, r.Reason, r.Target)
 
 			continue

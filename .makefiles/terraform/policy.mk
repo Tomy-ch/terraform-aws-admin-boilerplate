@@ -70,8 +70,8 @@ ops-migrate-check:
 # reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる。CI は Rego の
 # テストを別の job で走らせ、tf-policy-eval を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
-# host(provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
-# host(tf-policy): terraform — ホストの terraform で plan を読む
+# host(terraform/provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
+# host(terraform/tf-policy): terraform — ホストの terraform で plan を読む
 override define TF_POLICY_EVAL
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,terraform/identity-wildcard-allows,check)
 	@$(call BUILD_SCRIPT_HOST,terraform/provider-schema)

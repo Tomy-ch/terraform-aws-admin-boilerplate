@@ -59,7 +59,7 @@ func Test_readOrganization(t *testing.T) {
 		_, self, _, ok := runtime.Caller(0)
 		require.True(t, ok)
 
-		dir := filepath.Join(filepath.Dir(self), "..", "..", "usecases", "organization-baseline")
+		dir := filepath.Join(filepath.Dir(self), "..", "..", "..", "usecases", "organization-baseline")
 		org, err := readOrganization(os.ReadFile, dir, testProject)
 		require.NoError(t, err)
 		assert.NotEmpty(t, org.members)

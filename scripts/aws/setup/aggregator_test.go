@@ -239,7 +239,7 @@ func Test_expectedAggregation(t *testing.T) {
 		_, self, _, ok := runtime.Caller(0)
 		require.True(t, ok)
 
-		root := filepath.Join(filepath.Dir(self), "..", "..")
+		root := filepath.Join(filepath.Dir(self), "..", "..", "..")
 		o := testOptions()
 		o.usecase, o.readFile = filepath.Join(root, "usecases", "security-tooling"), os.ReadFile
 

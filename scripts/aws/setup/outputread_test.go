@@ -851,7 +851,7 @@ func Test_outputTargets(t *testing.T) {
 	t.Run("写しと正本のずれ: リポジトリの ci.mk から、どの env も6つを引く", func(t *testing.T) {
 		t.Parallel()
 
-		src, err := os.ReadFile(path.Join("..", "..", cientry.Makefile))
+		src, err := os.ReadFile(path.Join("..", "..", "..", cientry.Makefile))
 		require.NoError(t, err)
 
 		for env, want := range map[string]int{"admin": 6, "security": 6, "log-archive": 6, "dev": 6, "stg": 6, "prd": 6} {

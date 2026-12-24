@@ -25,7 +25,7 @@ func launchTree(t *testing.T) string {
 	root := t.TempDir()
 	src, err := os.ReadFile("launch.sh")
 	require.NoError(t, err)
-	dir := filepath.Join(root, "scripts", "agent-hook")
+	dir := filepath.Join(root, "scripts", "agent", "agent-hook")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "launch.sh"), src, 0o700))
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp", "bin"), 0o750))
@@ -36,7 +36,7 @@ func launchTree(t *testing.T) string {
 // runLaunch は、木 root の起動部を引数 args で走らせ、終了値と出力を返します。
 func runLaunch(t *testing.T, root string, args ...string) (int, string, string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), filepath.Join(root, "scripts", "agent-hook", "launch.sh"), args...)
+	cmd := exec.CommandContext(t.Context(), filepath.Join(root, "scripts", "agent", "agent-hook", "launch.sh"), args...)
 	cmd.Env = append(os.Environ(), "AGENT_HOOK_TEST_EXEC=1", "AGENT_HOOK_TEST_BUILD_ID=x")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

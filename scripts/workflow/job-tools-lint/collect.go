@@ -2,10 +2,11 @@ package main
 
 import (
 	"path"
+	"scripts/lib/shcall"
 	"slices"
 	"strings"
-	"scripts/lib/shcall"
 
+	"scripts/lib/tooldir"
 	"scripts/lib/xerrors"
 )
 
@@ -148,15 +149,20 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	return nil
 }
 
-// goBuild は、go -C scripts build -o <出力> ./<道具> の形で、出力が字面で決まらない（runner.mk が mktemp -d で作った
-// 一時ディレクトリの下）なら、道具の名前と出力の原文を返します。原文が取れなければ読みません。
+// goBuild は、go -C scripts build -o <出力> ./<区分>/<道具> の形で、出力が字面で決まらない（runner.mk が mktemp -d で
+// 作った一時ディレクトリの下）なら、道具の名前（置き場の basename。lib/tooldir）と出力の原文を返します。原文が取れないか、
+// 置き場が <区分>/<道具> の形でなければ読みません。
 func goBuild(c shCall) (tool, out string, ok bool) {
 	w := c.Words
 	if len(w) != 7 || w[0] != "go" || w[1] != "-C" || w[2] != "scripts" || w[3] != "build" || w[4] != "-o" || c.Literal[5] ||
 		!strings.HasPrefix(w[6], "./") || len(c.Raw) != len(w) || c.Raw[5] == "" {
 		return "", "", false
 	}
-	return strings.TrimPrefix(w[6], "./"), c.Raw[5], true
+	dir := strings.TrimPrefix(w[6], "./")
+	if !tooldir.Valid(dir) {
+		return "", "", false
+	}
+	return tooldir.Name(dir), c.Raw[5], true
 }
 
 // installBin は、mv -f <一時の出力> <tmp/bin/<道具>> の形で、置き換える元が字面で決まらず、先が tmp/bin の直下なら、

@@ -92,7 +92,7 @@ bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp p
 ci-terraform-apply) cat "${TF_CLI_ARGS_apply##* }" >> "$k/apply.plans" 2>/dev/null; if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
 bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; cp decl.json "$k/applied.decl"; pwd > "$k/applied.pwd" ;;
 bootstrap-check-live-permissions) shift; echo "$*" > "$k/live.args"; cp live.json "$k/live.plan"; pwd > "$k/live.pwd"; cat bootstrap-check > "$k/live.bin" ;;
-ci-live-go-build) env > "$k/build.env"; basename "$PWD" > "$k/build.pwd"; echo "built-from-tree" > ../../bootstrap-check ;;
+ci-live-go-build) env > "$k/build.env"; basename "$PWD" > "$k/build.pwd"; echo "$*" > "$k/build.args"; echo "built-from-tree" > ../../bootstrap-check ;;
 bootstrap-check-live-drift) shift; echo "$*" > "$k/drift.args"; cp live.json "$k/drift.plan" ;;
 bootstrap-check-live-legacy) shift; echo "$*" > "$k/legacy.args"; cp live.json "$k/legacy.plan"; cp tree/conftest/plan/decl.json "$k/legacy.decl"; cat bootstrap-check > "$k/legacy.bin" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;

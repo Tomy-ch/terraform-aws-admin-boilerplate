@@ -252,7 +252,7 @@ func Test_readConfigShape(t *testing.T) {
 		_, self, _, ok := runtime.Caller(0)
 		require.True(t, ok)
 
-		root := filepath.Join(filepath.Dir(self), "..", "..")
+		root := filepath.Join(filepath.Dir(self), "..", "..", "..")
 		o := testOptions()
 		o.usecase = filepath.Join(root, "usecases", "account-baseline")
 		o.readFile = os.ReadFile
@@ -914,7 +914,7 @@ func Test_readContactShape(t *testing.T) {
 		require.True(t, ok)
 
 		o := testOptions()
-		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "usecases", "account-baseline")
+		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "..", "usecases", "account-baseline")
 		o.readFile = os.ReadFile
 		o.env = "admin"
 

@@ -19,14 +19,14 @@ func Test_scanFile(t *testing.T) {
 	t.Parallel()
 	t.Run("recipe の呼び出しは規則の target、define の本文は define、代入はその行を持ち主にする", func(t *testing.T) {
 		t.Parallel()
-		fs, err := scan(t, "# host(a): docker — r\nx: y\n\t@$(call RUN_SCRIPT_HOST,a,run)\n\n"+
-			"# host(b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,b)\nendef\n\n"+
-			"# host(c): github — r\nV = $(call RUN_SCRIPT_HOST_GITHUB,c,$(1))\n")
+		fs, err := scan(t, "# host(g/a): docker — r\nx: y\n\t@$(call RUN_SCRIPT_HOST,g/a,run)\n\n"+
+			"# host(g/b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,g/b)\nendef\n\n"+
+			"# host(g/c): github — r\nV = $(call RUN_SCRIPT_HOST_GITHUB,g/c,$(1))\n")
 		require.NoError(t, err)
 		require.Len(t, fs.calls, 3)
 		require.Len(t, fs.markers, 3)
 		assert.Equal(t, []string{"target:x", "define:D@6", "line:11"}, []string{fs.calls[0].owner, fs.calls[1].owner, fs.calls[2].owner})
-		assert.Equal(t, []string{"a", "b", "c"}, []string{fs.calls[0].Tool, fs.calls[1].Tool, fs.calls[2].Tool})
+		assert.Equal(t, []string{"g/a", "g/b", "g/c"}, []string{fs.calls[0].Tool, fs.calls[1].Tool, fs.calls[2].Tool})
 		assert.Equal(t, 3, fs.count)
 		assert.Equal(t, []string{"target:x"}, fs.markers[0].owners)
 		assert.Equal(t, []string{"define:D@6"}, fs.markers[1].owners)
@@ -34,7 +34,7 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run(".PHONY の行の直上の印も、その target の持ち物になる", func(t *testing.T) {
 		t.Parallel()
-		fs, err := scan(t, "# host(a): docker — r\n.PHONY: x ## 説明\nx:\n\t@$(call RUN_SCRIPT_HOST_ARGS,a) run\n")
+		fs, err := scan(t, "# host(g/a): docker — r\n.PHONY: x ## 説明\nx:\n\t@$(call RUN_SCRIPT_HOST_ARGS,g/a) run\n")
 		require.NoError(t, err)
 		require.Len(t, fs.markers, 1)
 		require.Len(t, fs.calls, 1)
@@ -43,7 +43,7 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run("空行で塊が切れた印は、どの持ち主も持たない", func(t *testing.T) {
 		t.Parallel()
-		fs, err := scan(t, "# host(a): docker — r\n\nx:\n\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		fs, err := scan(t, "# host(g/a): docker — r\n\nx:\n\t@$(call RUN_SCRIPT_HOST,g/a,run)\n")
 		require.NoError(t, err)
 		require.Len(t, fs.markers, 1)
 		assert.Empty(t, fs.markers[0].owners)
@@ -60,7 +60,7 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run("endef で閉じない define は errShape", func(t *testing.T) {
 		t.Parallel()
-		ok := "# host(b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,b)\nendef\n"
+		ok := "# host(g/b): aws — r\ndefine D\n@$(call BUILD_SCRIPT_HOST,g/b)\nendef\n"
 		_, err := scan(t, ok)
 		require.NoError(t, err)
 		_, err = scan(t, strings.TrimSuffix(ok, "endef\n"))
@@ -79,7 +79,7 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run("名前の違う define の印を流用しない。入れ子の define は errShape", func(t *testing.T) {
 		t.Parallel()
-		fs, err := scan(t, "# host(a): aws — r\ndefine RUN-A\n@$(call BUILD_SCRIPT_HOST,a)\nendef\ndefine RUN-B\n@$(call BUILD_SCRIPT_HOST,a)\nendef\n")
+		fs, err := scan(t, "# host(g/a): aws — r\ndefine RUN-A\n@$(call BUILD_SCRIPT_HOST,g/a)\nendef\ndefine RUN-B\n@$(call BUILD_SCRIPT_HOST,g/a)\nendef\n")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"define:RUN-A@2"}, fs.markers[0].owners)
 		assert.Equal(t, "define:RUN-B@5", fs.calls[1].owner)
@@ -88,7 +88,7 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run(".PHONY の行のコメントの語を target にしない", func(t *testing.T) {
 		t.Parallel()
-		fs, err := scan(t, "# host(a): docker — r\n.PHONY: x # y\nx:\n\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		fs, err := scan(t, "# host(g/a): docker — r\n.PHONY: x # y\nx:\n\t@$(call RUN_SCRIPT_HOST,g/a,run)\n")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"target:x"}, fs.markers[0].owners)
 	})
@@ -104,14 +104,14 @@ func Test_scanFile(t *testing.T) {
 	})
 	t.Run("規則の無い recipe の行は errShape", func(t *testing.T) {
 		t.Parallel()
-		_, err := scan(t, "\t@$(call RUN_SCRIPT_HOST,a,run)\n")
+		_, err := scan(t, "\t@$(call RUN_SCRIPT_HOST,g/a,run)\n")
 		require.ErrorIs(t, err, errShape)
 	})
 	t.Run("形の違う印の候補と、語彙の外の区分は誤り", func(t *testing.T) {
 		t.Parallel()
 		_, err := scan(t, "# host a: docker\nx:\n")
 		require.ErrorIs(t, err, errShape)
-		_, err = scan(t, "# host(a): network — r\nx:\n")
+		_, err = scan(t, "# host(g/a): network — r\nx:\n")
 		require.ErrorIs(t, err, errVocab)
 	})
 }
@@ -192,26 +192,26 @@ func Test_ruleNames(t *testing.T) {
 
 func Test_parseMarker(t *testing.T) {
 	t.Parallel()
-	m, err := parseMarker("a.mk", makedecl.Line{No: 3}, "## host(t-1): git,github — 理由")
+	m, err := parseMarker("a.mk", makedecl.Line{No: 3}, "## host(g/t-1): git,github — 理由")
 	require.NoError(t, err)
-	assert.Equal(t, &marker{File: "a.mk", Line: 3, Tool: "t-1", Categories: []string{"git", "github"}}, m)
-	for _, s := range []string{"# host(t): git", "# host(t): git — ", "# host(T): git — r", "# host(t): git,  — r"} {
+	assert.Equal(t, &marker{File: "a.mk", Line: 3, Tool: "g/t-1", Categories: []string{"git", "github"}}, m)
+	for _, s := range []string{"# host(g/t): git", "# host(g/t): git — ", "# host(T): git — r", "# host(g/t): git,  — r"} {
 		_, err := parseMarker("a.mk", makedecl.Line{No: 1}, s)
 		require.ErrorIs(t, err, errShape, s)
 	}
-	_, err = parseMarker("a.mk", makedecl.Line{No: 1}, "# host(t): git,nope — r")
+	_, err = parseMarker("a.mk", makedecl.Line{No: 1}, "# host(g/t): git,nope — r")
 	require.ErrorIs(t, err, errVocab)
 }
 
 func Test_reservedDef(t *testing.T) {
 	t.Parallel()
 	for s, want := range map[string][2]bool{
-		"RUN_SCRIPT = x":                             {true, true},
-		"override RUN_SCRIPT_HOST := x":              {true, true},
-		"define RUN_SCRIPT":                          {true, false},
-		"x: RUN_SCRIPT = $(call A,b)":                {true, false},
-		"x: private RUN_SCRIPT = y":                  {true, false},
-		"NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,n)": {false, false},
+		"RUN_SCRIPT = x":                               {true, true},
+		"override RUN_SCRIPT_HOST := x":                {true, true},
+		"define RUN_SCRIPT":                            {true, false},
+		"x: RUN_SCRIPT = $(call A,b)":                  {true, false},
+		"x: private RUN_SCRIPT = y":                    {true, false},
+		"NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,g/n)": {false, false},
 		"x: y": {false, false},
 	} {
 		_, plain, ok := reservedDef(s)
@@ -227,16 +227,16 @@ func Test_callSpan(t *testing.T) {
 		require.NoError(t, err)
 		return v
 	}
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST,t,a \"$(X)\")", got("\t@$(call RUN_SCRIPT_HOST,t,a \"$(X)\") # $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST"), "閉じ括弧の後ろを含めない")
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a \"$${BASE_SHA}\" #c $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"))
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a\t", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a\t# $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "tab の後の # もコメント")
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) a ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) a && echo $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "別のコマンドを含めない")
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) -m \"a # b; c\" -o x", "RUN_SCRIPT_HOST_ARGS"), "引用の中の区切りで切らない")
-	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,t) \"a\\\"b\" a\\;b $${X}", got("\t@$(call RUN_SCRIPT_HOST_ARGS,t) \"a\\\"b\" a\\;b $${X}", "RUN_SCRIPT_HOST_ARGS"), "エスケープした引用と区切りで切らない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST,g/t,a \"$(X)\")", got("\t@$(call RUN_SCRIPT_HOST,g/t,a \"$(X)\") # $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST"), "閉じ括弧の後ろを含めない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,g/t) a \"$${BASE_SHA}\" ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) a \"$${BASE_SHA}\" #c $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"))
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,g/t) a\t", got("\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) a\t# $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "tab の後の # もコメント")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,g/t) a ", got("\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) a && echo $${GITHUB_OUTPUT}", "RUN_SCRIPT_HOST_ARGS"), "別のコマンドを含めない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,g/t) -m \"a # b; c\" -o x", got("\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) -m \"a # b; c\" -o x", "RUN_SCRIPT_HOST_ARGS"), "引用の中の区切りで切らない")
+	assert.Equal(t, "$(call RUN_SCRIPT_HOST_ARGS,g/t) \"a\\\"b\" a\\;b $${X}", got("\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) \"a\\\"b\" a\\;b $${X}", "RUN_SCRIPT_HOST_ARGS"), "エスケープした引用と区切りで切らない")
 	for _, bad := range []struct{ text, prefix string }{
-		{"\t@$(call RUN_SCRIPT_HOST,t,a", "RUN_SCRIPT_HOST"},
-		{"\t@$(call RUN_SCRIPT_HOST_ARGS,t) \"a", "RUN_SCRIPT_HOST_ARGS"},
-		{"\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,t,GH_TOKEN", "RUN_SCRIPT_HOST_GITHUB_ARGS"},
+		{"\t@$(call RUN_SCRIPT_HOST,g/t,a", "RUN_SCRIPT_HOST"},
+		{"\t@$(call RUN_SCRIPT_HOST_ARGS,g/t) \"a", "RUN_SCRIPT_HOST_ARGS"},
+		{"\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,g/t,GH_TOKEN", "RUN_SCRIPT_HOST_GITHUB_ARGS"},
 	} {
 		_, err := callSpan(bad.text, 2, bad.prefix)
 		require.ErrorIs(t, err, errShape, bad.text)

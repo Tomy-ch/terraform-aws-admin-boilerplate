@@ -2,7 +2,7 @@
 
 # Codex のログインはホストに在るので、ホストで走らせる。
 .PHONY: sync-ai-handoff ## sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=<tmp/skills/sync-ai/ の下の契約> TARGETS="<.codex/skills/<name> か .codex/agents/<file>> ..."、モデルは MODEL=、上限は TIMEOUT=<Go の期間>）
-# host(sync-ai): agent-cli — ホストにログインした Codex の CLI を起動する
+# host(agent/sync-ai): agent-cli — ホストにログインした Codex の CLI を起動する
 sync-ai-handoff:
 	@$(call RUN_SCRIPT_HOST_ARGS,agent/sync-ai) -contract "$(CONTRACT)"$(foreach t,$(TARGETS), -target "$(t)")$(if $(MODEL), -model "$(MODEL)")$(if $(TIMEOUT), -timeout "$(TIMEOUT)")
 
@@ -18,7 +18,7 @@ agent-rules-check:
 # と照らす）。1回目と2回目の間は tmp/bin/agent-hook が hash を持たず、hook は判定せずに知らせる（.claude/README.md）。
 # どこかで落ちたら、build の前の binary に戻し、前の binary が無ければ途中の binary を取り除く（hash を持たない binary を残さない）。
 .PHONY: agent-hook-build ## Claude Code と Codex の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build
-# host(agent-hook): agent-hook,make,host-state — Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent/agent-hook/launch.sh）がホストで起動し、作業の窓の置き場を読み書きし、送出の make を起動する
+# host(agent/agent-hook): agent-hook,make,host-state — Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent/agent-hook/launch.sh）がホストで起動し、作業の窓の置き場を読み書きし、送出の make を起動する
 agent-hook-build:
 	@set -eu; b="$(SCRIPT_BIN)/agent-hook"; p="$(SCRIPT_BIN)/.agent-hook.prev"; \
 	if [ -f "$$b" ]; then cp -p "$$b" "$$p"; fi; \

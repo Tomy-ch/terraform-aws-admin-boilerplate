@@ -18,7 +18,7 @@ setup-organization-baseline-%: export SETUP_ENVIRONMENTS = $(call literal_value,
 setup-organization-baseline-%: export SETUP_REPO = $(call literal_value,REPO)
 
 # $(1)=入口 $(2)=入口に足す引数
-# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef
@@ -161,7 +161,7 @@ setup-organization-baseline-ec2-defaults-check:
 
 # 3.12 の手順9 は MEMBER_ENV のアカウントで行うので、region はそのアカウントの identity root の provider の region にする。
 # $(1)=入口 $(2)=入口に足す引数
-# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_MEMBER_IDENTITY_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_MEMBER_ENV/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef

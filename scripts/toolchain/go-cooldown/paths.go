@@ -13,7 +13,7 @@ const pathsCheck = "go-cooldown"
 // pathsInputs は、gate と audit が読む入力です。go.mod とバイパス lockfile と、道具そのものを返す。
 var pathsInputs = slices.Concat(
 	checksdecl.PathInputs(goModPath, bypassFile),
-	checksdecl.GoToolInputs("go-cooldown"),
+	checksdecl.GoToolInputs("toolchain/go-cooldown"),
 )
 
 // checkPaths は、リポジトリ root の検査の宣言で、pathsCheck の paths が pathsInputs と workflow の入力を覆うことを

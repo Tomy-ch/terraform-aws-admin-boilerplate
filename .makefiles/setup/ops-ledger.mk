@@ -11,7 +11,7 @@ setup-ops-ledger-%: export SETUP_ENVIRONMENTS = $(call literal_value,ENVIRONMENT
 setup-ops-ledger-%: export SETUP_REPO = $(call literal_value,REPO)
 
 # $(1)=入口 $(2)=入口に足す引数
-# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_OPS_LEDGER_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/$(SETUP_OPS_LEDGER_ROOT)")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef

@@ -147,13 +147,13 @@ func fixtureWorkflowLines() []string {
 
 func fixtureFiles() map[string]string {
 	return map[string]string{
-		"scripts/go.mod":                         "module example.com/m\n\ngo 1.27\n",
-		"scripts/terraform/policy-rego/main.go":            fixtureMain,
-		"scripts/terraform/policy-rego/tool.go":            fixtureTool,
-		"scripts/terraform/policy-rego/main_test.go":       "package main\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"terraform\")\n",
-		"scripts/terraform/policy-rego-check/main.go":      fixtureCheck,
-		"scripts/lib/helper/helper.go":           fixtureHelper,
-		".github/workflows/terraform-gates.yaml": lines(fixtureWorkflowLines()...),
+		"scripts/go.mod":                              "module example.com/m\n\ngo 1.27\n",
+		"scripts/terraform/policy-rego/main.go":       fixtureMain,
+		"scripts/terraform/policy-rego/tool.go":       fixtureTool,
+		"scripts/terraform/policy-rego/main_test.go":  "package main\n\nimport \"os/exec\"\n\nvar _ = exec.Command(\"terraform\")\n",
+		"scripts/terraform/policy-rego-check/main.go": fixtureCheck,
+		"scripts/lib/helper/helper.go":                fixtureHelper,
+		".github/workflows/terraform-gates.yaml":      lines(fixtureWorkflowLines()...),
 	}
 }
 

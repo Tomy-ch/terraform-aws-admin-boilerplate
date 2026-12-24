@@ -164,7 +164,7 @@ func Test_walker_implementations(t *testing.T) {
 
 func Test_funcName(t *testing.T) {
 	g := fixtureProgram(t)
-	assert.Equal(t, modulePath+"/tool.command", funcName(g.mains["tool"].Func("command")))
+	assert.Equal(t, modulePath+"/g/tool.command", funcName(g.mains["tool"].Func("command")))
 	assert.Empty(t, funcName(&ssa.Function{}), "package の無い関数")
 }
 
@@ -180,4 +180,7 @@ func Test_shortFn(t *testing.T) {
 	assert.Empty(t, shortFn(nil))
 	m := g.prog.MethodValue(g.prog.MethodSets.MethodSet(g.mains["tool"].Type("gitStarter").Type()).Lookup(g.mains["tool"].Pkg, "Start"))
 	assert.Equal(t, "(tool.gitStarter).Start", shortFn(m), "受け手の型からも module の path を外す")
+	hook := g.prog.ImportedPackage(modulePath + "/lib/hook")
+	require.NotNil(t, hook)
+	assert.Equal(t, "lib/hook.Register", shortFn(hook.Func("Register")), "lib は区分でないので lib/ を残す")
 }

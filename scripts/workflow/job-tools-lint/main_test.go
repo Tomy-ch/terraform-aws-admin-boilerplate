@@ -15,7 +15,7 @@ import (
 
 const e2eMakefile = `include .makefiles/x.mk
 fmt mixed dyn:
-	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./tool; exec "./tmp/bin/tool" $@'
+	@sh -c 'set -eu; mkdir -p tmp/bin; go -C scripts build -o "$$PWD/tmp/bin/tool" ./g/tool; exec "./tmp/bin/tool" $@'
 both:
 	@$(MAKE) --no-print-directory fmt && typos --version
 `
@@ -49,7 +49,7 @@ func e2eRepo(t *testing.T, workflow, declJSON string) string {
 		".github/workflows/a.yaml":      workflow,
 		".github/job-tools.json":        declJSON,
 		"scripts/go.mod":                "module " + modulePath + "\n\ngo 1.22\n",
-		"scripts/tool/main.go":          fixtureTool,
+		"scripts/g/tool/main.go":        fixtureTool,
 		"scripts/lib/hook/hook.go":      fixtureHook,
 		"scripts/lib/hook/hook_test.go": "package hook\nfunc TestX(t *testing.T) { testenv.RequireShellcheck(t) }\n",
 	}

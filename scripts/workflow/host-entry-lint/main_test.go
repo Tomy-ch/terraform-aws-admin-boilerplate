@@ -20,7 +20,7 @@ func Test_run(t *testing.T) {
 		root := t.TempDir()
 		writeTree(t, root, soundTree())
 		var out bytes.Buffer
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &out)
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc}), nil, &out)
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
 		assert.Contains(t, out.String(), "呼び出し 2 件（道具 2 個）")
@@ -29,9 +29,9 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		tree := soundTree()
-		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "$(call RUN_SCRIPT,dk,run)", "$(call RUN_SCRIPT_HOST,dk,run)", 1)
+		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "$(call RUN_SCRIPT,g/dk,run)", "$(call RUN_SCRIPT_HOST,g/dk,run)", 1)
 		writeTree(t, root, tree)
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errUnmarked)
 		assert.Equal(t, 1, code)
 	})
@@ -39,7 +39,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		writeTree(t, root, soundTree())
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": plainSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": plainSrc, "g/mk": plainSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errEvidence)
 		assert.Equal(t, 1, code)
 	})
@@ -48,10 +48,10 @@ func Test_run(t *testing.T) {
 		root := t.TempDir()
 		writeTree(t, root, soundTree())
 		var out bytes.Buffer
-		code, err := run([]string{"report"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &out)
+		code, err := run([]string{"report"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc}), nil, &out)
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
-		assert.Equal(t, "dk: docker\nmk: \n", out.String())
+		assert.Equal(t, "g/dk: docker\ng/mk: \n", out.String())
 	})
 	t.Run("使い方の誤りは 2", func(t *testing.T) {
 		t.Parallel()
@@ -65,7 +65,7 @@ func Test_run(t *testing.T) {
 		tree := soundTree()
 		tree["Makefile"] += "include .makefiles/missing.mk\n"
 		writeTree(t, root, tree)
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, makedecl.ErrRead)
 		assert.Equal(t, 2, code)
 	})
@@ -96,7 +96,7 @@ func Test_run(t *testing.T) {
 		root := t.TempDir()
 		writeTree(t, root, soundTree())
 		require.NoError(t, os.Remove(filepath.Join(root, hookFile)))
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc}), nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errHooks)
 		assert.Equal(t, 2, code)
 	})
@@ -106,7 +106,7 @@ func Test_run(t *testing.T) {
 		tree := soundTree()
 		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "\nmark:\n", "\nmark other:\n", 1)
 		writeTree(t, root, tree)
-		deps := fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc})
+		deps := fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc})
 		_, err := run([]string{"check"}, root, deps, nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errEvidence)
 		writeTree(t, root, map[string]string{hookFile: "post-commit:\n  commands:\n    m:\n      run: make -s mark\n    o:\n      run: make -s other\n"})
@@ -118,15 +118,15 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		tree := soundTree()
-		tree[".makefiles/a.mk"] += "\n# host(gt): github — r\ngh-entry:\n\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,gt) list\n"
+		tree[".makefiles/a.mk"] += "\n# host(g/gt): github — r\ngh-entry:\n\t@$(call RUN_SCRIPT_HOST_GITHUB_ARGS,g/gt) list\n"
 		writeTree(t, root, tree)
 		ghSrc := "package main\nimport \"os/exec\"\nfunc f() { _ = exec.Command(\"gh\", \"api\") }\n"
-		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc, "gt": ghSrc}), nil, &bytes.Buffer{})
+		code, err := run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc, "g/gt": ghSrc}), nil, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, 0, code)
-		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "# host(gt): github — r", "# host(gt): docker — r", 1)
+		tree[".makefiles/a.mk"] = strings.Replace(tree[".makefiles/a.mk"], "# host(g/gt): github — r", "# host(g/gt): docker — r", 1)
 		writeTree(t, root, tree)
-		_, err = run([]string{"check"}, root, fakeDeps(t, map[string]string{"dk": dockerSrc, "mk": plainSrc, "gt": dockerSrc}), nil, &bytes.Buffer{})
+		_, err = run([]string{"check"}, root, fakeDeps(t, map[string]string{"g/dk": dockerSrc, "g/mk": plainSrc, "g/gt": dockerSrc}), nil, &bytes.Buffer{})
 		require.ErrorIs(t, err, errGitHub)
 	})
 }
@@ -140,24 +140,24 @@ func Test_scanAll(t *testing.T) {
 		calls, markers, err := scanAll(root)
 		require.NoError(t, err)
 		require.Len(t, calls, 2)
-		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 5, Prefix: "RUN_SCRIPT_HOST", Tool: "dk", text: "$(call RUN_SCRIPT_HOST,dk,run)", owner: "target:scan", targets: []string{"scan"}}, calls[0])
+		assert.Equal(t, call{File: ".makefiles/a.mk", Line: 5, Prefix: "RUN_SCRIPT_HOST", Tool: "g/dk", text: "$(call RUN_SCRIPT_HOST,g/dk,run)", owner: "target:scan", targets: []string{"scan"}}, calls[0])
 		assert.Len(t, markers, 2)
 	})
 	t.Run("ホストの呼び出しが1つも無ければ errNoCalls", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": "a:\n\t@$(call RUN_SCRIPT,x,y)\n"})
+		writeTree(t, root, map[string]string{"Makefile": "a:\n\t@$(call RUN_SCRIPT,g/x,y)\n"})
 		_, _, err := scanAll(root)
 		require.ErrorIs(t, err, errNoCalls)
 	})
 	t.Run("字面の数と解釈した数が食い違えば errCount", func(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": "# host(x): docker — r\na:\n\t@$(RUN_SCRIPT_HOST) x\n"})
+		writeTree(t, root, map[string]string{"Makefile": "# host(g/x): docker — r\na:\n\t@$(RUN_SCRIPT_HOST) x\n"})
 		_, _, err := scanAll(root)
 		require.ErrorIs(t, err, errCount)
 		root = t.TempDir()
-		writeTree(t, root, map[string]string{"Makefile": "# host(x): docker — r\na:\n\t@$(call RUN_SCRIPT_HOST,x,run)\n\t@$(RUN_SCRIPT_HOST) x\n"})
+		writeTree(t, root, map[string]string{"Makefile": "# host(g/x): docker — r\na:\n\t@$(call RUN_SCRIPT_HOST,g/x,run)\n\t@$(RUN_SCRIPT_HOST) x\n"})
 		_, _, err = scanAll(root)
 		require.ErrorIs(t, err, errCount, "字面2件・解釈1件")
 	})
@@ -165,12 +165,12 @@ func Test_scanAll(t *testing.T) {
 
 func Test_check(t *testing.T) {
 	t.Parallel()
-	docker := map[string]facts{"dk": {callArgs: []string{"docker"}}}
+	docker := map[string]facts{"g/dk": {callArgs: []string{"docker"}}}
 	mk := func(cats []string, owners ...string) *marker {
-		return &marker{File: "a.mk", Line: 1, Tool: "dk", Categories: cats, owners: owners}
+		return &marker{File: "a.mk", Line: 1, Tool: "g/dk", Categories: cats, owners: owners}
 	}
 	at := func(owner string, targets ...string) []call {
-		return []call{{File: "a.mk", Line: 3, Tool: "dk", owner: owner, Prefix: "RUN_SCRIPT_HOST", targets: targets}}
+		return []call{{File: "a.mk", Line: 3, Tool: "g/dk", owner: owner, Prefix: "RUN_SCRIPT_HOST", targets: targets}}
 	}
 	t.Run("持ち主の印があれば通り、使われた印として数える", func(t *testing.T) {
 		t.Parallel()
@@ -180,7 +180,7 @@ func Test_check(t *testing.T) {
 	})
 	t.Run("別の持ち主・別の道具・別のファイルの印には当たらない", func(t *testing.T) {
 		t.Parallel()
-		for _, m := range []*marker{mk([]string{"docker"}, "target:b"), {File: "a.mk", Tool: "other", Categories: []string{"docker"}, owners: []string{"target:a"}}, {File: "b.mk", Tool: "dk", Categories: []string{"docker"}, owners: []string{"target:a"}}} {
+		for _, m := range []*marker{mk([]string{"docker"}, "target:b"), {File: "a.mk", Tool: "other", Categories: []string{"docker"}, owners: []string{"target:a"}}, {File: "b.mk", Tool: "g/dk", Categories: []string{"docker"}, owners: []string{"target:a"}}} {
 			errs := check(at("target:a"), []*marker{m}, docker, nil, nil)
 			require.NotEmpty(t, errs)
 			assert.ErrorIs(t, errs[0], errUnmarked)
@@ -222,7 +222,7 @@ func Test_check(t *testing.T) {
 	t.Run("ci-runner は、呼び出しの行か道具のコードが CI の runner の環境変数を使うときだけ通る", func(t *testing.T) {
 		t.Parallel()
 		c := at("target:a")
-		c[0].text = `$(call RUN_SCRIPT_HOST,dk,a --base "$${BASE_SHA:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`
+		c[0].text = `$(call RUN_SCRIPT_HOST,g/dk,a --base "$${BASE_SHA:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")`
 		assert.Empty(t, check(c, []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil))
 		errs := check(at("target:a"), []*marker{mk([]string{"ci-runner"}, "target:a")}, docker, nil, nil)
 		require.Len(t, errs, 1)
@@ -230,7 +230,7 @@ func Test_check(t *testing.T) {
 	})
 	t.Run("証拠を問わない表は、呼び出しの入口の target と表の区分にだけ効き、使われない行は errExempt", func(t *testing.T) {
 		t.Parallel()
-		ex := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal"}}}
+		ex := map[[2]string]exemption{{"g/dk", "help"}: {Categories: []string{"terminal"}}}
 		assert.Empty(t, check(at("target:help", "help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex))
 		errs := check(at("target:help", "help"), []*marker{mk([]string{"aws"}, "target:help")}, docker, nil, ex)
 		require.Len(t, errs, 2, "表に無い区分は証拠を問い、表の行は使われない")
@@ -244,7 +244,7 @@ func Test_check(t *testing.T) {
 		require.Len(t, errs, 2, "規則が他の target も持てば、表は効かない")
 		assert.ErrorIs(t, errs[0], errEvidence)
 		assert.ErrorIs(t, errs[1], errExempt)
-		ex2 := map[[2]string]exemption{{"dk", "help"}: {Categories: []string{"terminal", "aws"}}}
+		ex2 := map[[2]string]exemption{{"g/dk", "help"}: {Categories: []string{"terminal", "aws"}}}
 		errs = check(at("target:help", "help"), []*marker{mk([]string{"terminal"}, "target:help")}, docker, nil, ex2)
 		require.Len(t, errs, 1, "表の行の区分のうち使われないものは落とす")
 		assert.ErrorIs(t, errs[0], errExempt)

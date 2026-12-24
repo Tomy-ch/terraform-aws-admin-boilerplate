@@ -37,9 +37,30 @@ func lacksEntry(out string) bool {
 	return false
 }
 
-// tools は、先頭の scripts から build する受付の道具（パッケージのディレクトリ名）。repo-settings は、出所の検査（ADR-0603
-// 決定31）が探す線の検証の形を contract で出す。
+// tools は、先頭の scripts から build する受付の道具の名前。repo-settings は、出所の検査（ADR-0603 決定31）が探す線の
+// 検証の形を contract で出す。
 var tools = []string{"promotion-egress", "promotion-order", "promotion-lock", "repo-settings"}
+
+// toolDirs は、道具ごとの package の置き場の候補（scripts からの相対）。デプロイブランチの先頭は、区分へ分ける前の scripts を
+// 持ちうる。
+var toolDirs = map[string][]string{
+	"promotion-egress": {"release/promotion-egress", "promotion-egress"},
+	"promotion-order":  {"release/promotion-order", "promotion-order"},
+	"promotion-lock":   {"release/promotion-lock", "promotion-lock"},
+	"repo-settings":    {"repo/repo-settings", "repo-settings"},
+}
+
+var errNoToolDir = xerrors.New("道具の package が scripts の木にありません")
+
+// toolDir は、src の scripts の木で、道具 name の package の置き場（scripts からの相対）を返します。
+func toolDir(src, name string) (string, error) {
+	for _, dir := range toolDirs[name] {
+		if fi, err := os.Stat(filepath.Join(src, "scripts", filepath.FromSlash(dir))); err == nil && fi.IsDir() {
+			return dir, nil
+		}
+	}
+	return "", xerrors.Wrapf(errNoToolDir, "%s（候補 %s）", name, strings.Join(toolDirs[name], "・"))
+}
 
 var (
 	errGit   = xerrors.New("git の出力を読めません")
@@ -51,7 +72,7 @@ var (
 type deps struct {
 	// git は、dir で git を起動し、標準出力を返す。
 	git func(dir string, args ...string) ([]byte, error)
-	// build は、src の scripts のモジュールから、pkg（tools の1つ）を out へ build する。
+	// build は、src の scripts のモジュールから、道具 pkg（tools の1つ）を out へ build する。
 	build func(src, pkg, out string) error
 	// exec は、cwd で bin を起動し、標準出力と標準エラーをまとめた出力と終了コードを返す。起動できなければ err。
 	exec func(bin, cwd string, env []string, args ...string) (string, int, error)
@@ -76,9 +97,13 @@ func realGit(dir string, args ...string) ([]byte, error) {
 }
 
 func realBuild(src, pkg, out string) error {
+	dir, err := toolDir(src, pkg)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), cmdTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./"+pkg) //nolint:gosec // pkg は tools の固定の名前
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", out, "./"+dir) //nolint:gosec // dir は toolDirs の固定の置き場
 	cmd.Dir = filepath.Join(src, "scripts")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=readonly")
 	if b, err := cmd.CombinedOutput(); err != nil {

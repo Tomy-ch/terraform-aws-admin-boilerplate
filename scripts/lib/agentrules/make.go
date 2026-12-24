@@ -785,16 +785,16 @@ var makeRules = []MakeRule{
 	{Target: "setup-service-handoff-check", Claude: None, Entry: "service-handoff-check", Args: `-since "$$SETUP_SINCE"`, Reason: readSetup + "。gh は secret list だけを起動する（servicehandoff.go の checkServiceHandoff）"},
 	{Target: "setup-state-backend-output-key-versions", Claude: None, Entry: "state-backend-output-key-versions", Args: `$(call SETUP_STATE_BACKEND_FLAG,REQUIRE_SWITCHED)$(if $(call literal_value,REQUIRE_SWITCHED),-require-switched)`, Reason: readSetup},
 	{
-		Target: targetBootstrapCheckAccount, Claude: None, Program: "bootstrap-check", Pre: bootstrapPre, Sub: "account",
+		Target: targetBootstrapCheckAccount, Claude: None, Program: "aws/bootstrap-check", Pre: bootstrapPre, Sub: "account",
 		Args: ` -project $(TF_LOCAL_PROJECT) -region "$$region" -tf-base "$(TF_BASE)"`, Reason: readBootstrapCheck,
 	},
 	{
-		Target: targetBootstrapVerify, Claude: None, Program: "bootstrap-check", Pre: hostPre, Sub: "verify",
+		Target: targetBootstrapVerify, Claude: None, Program: "aws/bootstrap-check", Pre: hostPre, Sub: "verify",
 		Args:   ` -stage "$(STAGE)" -project $(TF_LOCAL_PROJECT) -region "$$region"$(if $(BOOTSTRAP_EXECUTOR), -executor "$(BOOTSTRAP_EXECUTOR)")$(if $(POLICY_SOURCE), -policy-source "$(POLICY_SOURCE)")$(if $(filter reference,$(POLICY_SOURCE)), -reference-dir "$(TF_POLICY_INPUT)/run")`,
 		Reason: readBootstrapCheck,
 	},
 	{
-		Target: targetCITrail, Claude: None, Program: "ci-trail", Pre: hostPre,
+		Target: targetCITrail, Claude: None, Program: "release/ci-trail", Pre: hostPre,
 		Args:   ` -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)`,
 		Reason: readCITrail,
 	},

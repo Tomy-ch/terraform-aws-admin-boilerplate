@@ -34,6 +34,7 @@ import (
 	"strings"
 
 	"scripts/lib/lintreport"
+	"scripts/lib/tooldir"
 	"scripts/lib/xerrors"
 )
 
@@ -65,16 +66,27 @@ func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	fs.SetOutput(out)
 	root := fs.String("root", defaultRoot, "走査するディレクトリ")
+	layout := fs.Bool("layout", false, "root の直下の区分の下の道具の置き場の形と、binary の名前の重なりも照らす（lib/tooldir）")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(err, "引数の解釈")
+	}
+	tools := 0
+	var layoutFindings []lintreport.Finding
+	if *layout {
+		n, bad, err := tooldir.Scan(*root)
+		if err != nil {
+			return xerrors.Wrap(err, "道具の置き場")
+		}
+		tools = n
+		for _, b := range bad {
+			layoutFindings = append(layoutFindings, lintreport.Finding{File: *root, Message: b})
+		}
 	}
 
 	subjects, tests, findings, err := scan(*root)
 	if err != nil {
 		return err
 	}
-	// 数えるのはディレクトリではなく対象そのものである。ディレクトリ数を代わりに使うと、
-	// 報告される件数が対象の数でなくなり、番兵も「対象が在る」と誤って答える。
 	count := 0
 	for _, s := range subjects {
 		count += len(s)
@@ -84,6 +96,7 @@ func run(args []string, out io.Writer) error {
 	}
 
 	findings = append(findings, matchSubjects(subjects, tests)...)
+	findings = append(findings, layoutFindings...)
 
 	if len(findings) > 0 {
 		lintreport.Sort(findings)
@@ -93,6 +106,9 @@ func run(args []string, out io.Writer) error {
 	}
 
 	fmt.Fprintf(out, "✅ %s: 対象 %d 件が、それぞれ 1 つの TestXxx を持つことを確認しました\n", toolName, count)
+	if *layout {
+		fmt.Fprintf(out, "✅ %s: 道具の置き場 %d 件が <区分>/<道具> の形で、binary の名前が重ならないことを確認しました\n", toolName, tools)
+	}
 	return nil
 }
 
@@ -179,7 +195,6 @@ func checkSkip(fset *token.FileSet, fn *ast.FuncDecl, rel string) []lintreport.F
 			return true
 		}
 		sel, ok := call.Fun.(*ast.SelectorExpr)
-		// SkipNow を外すと、理由を書かせる規律を**引数を取らない API で丸ごと迂回できる**。
 		if !ok || (sel.Sel.Name != "Skip" && sel.Sel.Name != "Skipf" && sel.Sel.Name != "SkipNow") {
 			return true
 		}

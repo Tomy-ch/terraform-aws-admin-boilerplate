@@ -179,14 +179,14 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
-		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..")))
+		assert.Empty(t, acceptanceDrift(t, filepath.Join("..", "..", "..")))
 	})
 
 	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、受け入れの2つのルールが在る間は stg の approve の1行になり、無ければ stg でも拒まれ、dev と prd ではいつも拒まれる", func(t *testing.T) {
 		t.Parallel()
 
 		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
-		repo := filepath.Join("..", "..")
+		repo := filepath.Join("..", "..", "..")
 		at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
 		clock := func() time.Time { return at }
 		ctl, err := loadControl(repo, "ops/control.json", at)

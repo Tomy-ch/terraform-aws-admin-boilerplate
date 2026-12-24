@@ -94,15 +94,15 @@ var gateWorkflowFixtures = map[string]string{
 // goSourceFixtures は、検出の道具と、それが import するパッケージの最小の形です。lib/b はテストだけが、lib/c は
 // lib/a だけが import します。
 var goSourceFixtures = map[string]string{
-	goModPath:                              "module example.com/m/scripts\n\ngo 1.22\n",
+	goModPath: "module example.com/m/scripts\n\ngo 1.22\n",
 	"scripts/terraform/infra-code-gate/main.go":      "package main\n\nimport _ \"example.com/m/scripts/lib/a\"\n",
 	"scripts/terraform/infra-code-gate/main_test.go": "package main\n\nimport (\n\t\"testing\"\n\n\t_ \"example.com/m/scripts/lib/b\"\n)\n",
 	"scripts/terraform/hcl-input/main.go":            "package main\n",
 	"scripts/terraform/hcl-tally/main.go":            "package main\n\nimport \"fmt\"\n",
-	"scripts/workflow/tf-job-lint/main.go":          "package main\n",
-	"scripts/lib/a/a.go":                   "package a\n\nimport _ \"example.com/m/scripts/lib/c\"\n",
-	"scripts/lib/b/b.go":                   "package b\n",
-	"scripts/lib/c/c.go":                   "package c\n",
+	"scripts/workflow/tf-job-lint/main.go":           "package main\n",
+	"scripts/lib/a/a.go":                             "package a\n\nimport _ \"example.com/m/scripts/lib/c\"\n",
+	"scripts/lib/b/b.go":                             "package b\n",
+	"scripts/lib/c/c.go":                             "package c\n",
 }
 
 // testDetectionTools は、makeFixtures の保護する入口が起動する道具のディレクトリです。
@@ -121,8 +121,8 @@ var makeFixtures = map[string]string{
 }
 
 var goTargetFixtures = []string{
-	"scripts/terraform/hcl-input/", "scripts/terraform/hcl-tally/", "scripts/terraform/infra-code-gate/",
-	"scripts/lib/a/", "scripts/lib/b/", "scripts/lib/c/", "scripts/workflow/tf-job-lint/",
+	"scripts/lib/a/", "scripts/lib/b/", "scripts/lib/c/",
+	"scripts/terraform/hcl-input/", "scripts/terraform/hcl-tally/", "scripts/terraform/infra-code-gate/", "scripts/workflow/tf-job-lint/",
 }
 
 var gateWorkflowTargets = []string{".github/workflows/terraform-apply.yaml", ".github/workflows/terraform-gates.yaml", ".github/workflows/terraform-unlock.yaml"}
@@ -334,11 +334,11 @@ func Test_runDecl(t *testing.T) {
 			},
 			"保護する入口が起動する道具が CODEOWNERS に無ければ違反": {
 				mutate: func(t *testing.T, repo string) {
-					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), makeFixtures[".makefiles/gate.mk"]+"\t@$(call RUN_SCRIPT,new-tool,)\n")
-					writeFile(t, filepath.Join(repo, "scripts/new-tool/main.go"), "package main\n")
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), makeFixtures[".makefiles/gate.mk"]+"\t@$(call RUN_SCRIPT,g/new-tool,)\n")
+					writeFile(t, filepath.Join(repo, "scripts/g/new-tool/main.go"), "package main\n")
 				},
 				want: errViolations,
-				msg:  "scripts/new-tool/ に当たる行がありません",
+				msg:  "scripts/g/new-tool/ に当たる行がありません",
 			},
 			"検出の検査の paths がディレクトリを見本の深さまでの glob でしか覆わなければ違反": {
 				mutate: func(t *testing.T, repo string) {
@@ -875,7 +875,7 @@ func Test_goTargets(t *testing.T) {
 			"module の root の import は root のディレクトリをたどる": {
 				extra: map[string]string{
 					"scripts/terraform/hcl-input/main.go": "package main\n\nimport _ \"example.com/m/scripts\"\n",
-					"scripts/root.go":           "package scripts\n",
+					"scripts/root.go":                     "package scripts\n",
 				},
 				want: append([]string{"scripts/"}, goTargetFixtures...),
 			},

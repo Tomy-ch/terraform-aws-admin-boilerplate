@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"scripts/lib/checkset"
+	"scripts/lib/tooldir"
 	"scripts/lib/xerrors"
 )
 
@@ -21,7 +22,10 @@ const (
 
 // checkSetLine は、組の入口の recipe の行（.makefiles/terraform/check-sets.mk）の字面です。check-set は、組の名前を
 // target の名前（$@）で受け、lib/checkset の組の target を子の make で走らせて、その合否を判定する。
-const checkSetLine = `@$(call RUN_SCRIPT_HOST,release/check-set,run -set $@ -make "$(MAKE)")`
+const checkSetLine = `@$(call RUN_SCRIPT_HOST,` + checkSetDir + `,run -set $@ -make "$(MAKE)")`
+
+// checkSetDir は、check-set の置き場（lib/tooldir）。
+const checkSetDir = "release/check-set"
 
 // checkSetWord は、道具の名前 check-set を語として含む字面です（check-set-passed などは含まない）。
 var checkSetWord = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])check-set(?:[^A-Za-z0-9_-]|$)`)
@@ -49,7 +53,6 @@ var (
 	dynCall     = regexp.MustCompile(`\$[({]call\s+[$]`)
 	varRef      = regexp.MustCompile(`\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]`)
 	subMake     = regexp.MustCompile(`\$[({]MAKE[)}]([^;&|\n]*)`)
-	toolName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	makeWord    = regexp.MustCompile(`^[A-Za-z0-9_.%/-]+$`)
 )
 
@@ -240,7 +243,7 @@ func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
 			name := m[1]
 			if slices.Contains(scriptLaunchers, name) {
 				tool := strings.TrimSpace(strings.TrimPrefix(m[2], ","))
-				if !toolName.MatchString(tool) {
+				if !tooldir.Valid(tool) {
 					return nil, xerrors.Wrapf(errMakeDefs, "$(call %s,%s ...) の道具の名前が字面で決まりません", name, tool)
 				}
 				tools[tool] = true
@@ -326,7 +329,7 @@ func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
 		return nil, err
 	}
 	if judges {
-		tools["check-set"] = true
+		tools[checkSetDir] = true
 	}
 	out := make([]string, 0, len(tools))
 	for t := range tools {
@@ -458,7 +461,7 @@ func (d *makeDefs) outsideFiles() []string {
 	return out
 }
 
-// toolDirs は、道具の名前を scripts/ からのディレクトリにします。
+// toolDirs は、道具の置き場（<区分>/<道具>）を、リポジトリの直下からのディレクトリにします。
 func toolDirs(tools []string) []string {
 	out := make([]string, 0, len(tools))
 	for _, t := range tools {

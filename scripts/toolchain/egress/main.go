@@ -160,7 +160,7 @@ func pathsInputs(repo string, d *egressdecl.Decl) ([]checksdecl.Input, error) {
 		ps = append(ps, dir+"/")
 	}
 	ps = append(ps, referenceTree)
-	return append(checksdecl.PathInputs(ps...), checksdecl.GoToolInputs(toolName)...), nil
+	return append(checksdecl.PathInputs(ps...), checksdecl.GoToolInputs("toolchain/"+toolName)...), nil
 }
 
 // checkPaths は、宣言を読み、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを

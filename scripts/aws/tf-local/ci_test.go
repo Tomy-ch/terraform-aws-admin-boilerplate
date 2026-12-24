@@ -81,12 +81,12 @@ func Test_roleARN(t *testing.T) {
 	t.Run("usecases/deployment-identity の role 名の規則と一致する", func(t *testing.T) {
 		t.Parallel()
 
-		uc, err := os.ReadFile(filepath.Join("..", "..", "usecases", "deployment-identity", "main.tf"))
+		uc, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "deployment-identity", "main.tf"))
 		require.NoError(t, err)
 		assert.Regexp(t, `name_prefix\s*=\s*"\$\{var\.project\}-\$\{var\.env\}"`, string(uc))
 
 		// 行の role と name の対応、および role の集合と登録簿の一致は lib/cientry の CheckTerraformRoles が見る。
-		rows, err := cientry.TerraformRolesRepo(filepath.Join("..", ".."))
+		rows, err := cientry.TerraformRolesRepo(filepath.Join("..", "..", ".."))
 		require.NoError(t, err)
 		require.NotEmpty(t, rows)
 		for _, row := range rows {
@@ -502,7 +502,7 @@ func Test_countChanges(t *testing.T) {
 func policyObjectPatterns(t *testing.T, line *regexp.Regexp, bucketVar string) []string {
 	t.Helper()
 
-	raw, err := os.ReadFile(filepath.Join("..", "..", "usecases", "deployment-identity", "internal", "github-oidc", "policies.tf"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "deployment-identity", "internal", "github-oidc", "policies.tf"))
 	require.NoError(t, err)
 
 	var hits []string
@@ -552,7 +552,7 @@ func Test_applyKey(t *testing.T) {
 		assert.False(t, iamMatches(plan, got), "apply の全文の key %s が、plan の role の Resource %v に当たらない", got, plan)
 
 		// apply の出力の Bucket の Bucket Policy と、state の鍵の apply が書く object は、state-backend の書き手の接頭辞から組む。
-		raw, err := os.ReadFile(filepath.Join("..", "..", "usecases", "state-backend", "main.tf"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "state-backend", "main.tf"))
 		require.NoError(t, err)
 		block := regexp.MustCompile(`(?s)module "apply_output" \{(.*?)\n\}`).FindStringSubmatch(string(raw))
 		require.Len(t, block, 2, "state-backend の main.tf の module \"apply_output\"")
@@ -1004,7 +1004,7 @@ func Test_oidcURL(t *testing.T) {
 	t.Run("audience は usecases/deployment-identity の OIDC provider と一致する", func(t *testing.T) {
 		t.Parallel()
 
-		tf, err := os.ReadFile(filepath.Join("..", "..", "usecases", "deployment-identity", "internal", "github-oidc", "main.tf"))
+		tf, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "deployment-identity", "internal", "github-oidc", "main.tf"))
 		require.NoError(t, err)
 		assert.Regexp(t, `client_id_list\s*=\s*\["`+regexp.QuoteMeta(oidcAudience)+`"\]`, string(tf))
 	})

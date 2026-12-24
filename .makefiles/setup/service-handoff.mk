@@ -8,7 +8,7 @@ setup-service-handoff-%: export SETUP_REPO = $(call literal_value,REPO)
 setup-service-handoff-%: export SETUP_SINCE = $(call literal_value,SINCE)
 
 # $(1)=入口 $(2)=入口に足す引数
-# host(setup): github — set と check の共通の入口。どちらも gh で environment の secret を読み書きする（set は加えて aws を起動する）
+# host(aws/setup): github — set と check の共通の入口。どちらも gh で environment の secret を読み書きする（set は加えて aws を起動する）
 define SETUP_HANDOFF_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_ENV/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$SETUP_ENV" -repo "$$SETUP_REPO" $(2)
 endef

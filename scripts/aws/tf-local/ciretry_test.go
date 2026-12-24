@@ -2372,7 +2372,7 @@ func Test_retryDirectRef(t *testing.T) {
 	// each.value のように参照を結べない式だと、初回に ARN が決まらない付与の拒否と drift を、やり直しが説明できずに止まる。
 	t.Run("github-oidc の module のすべての付与の policy_arn を、管理 policy の instance に結べる", func(t *testing.T) {
 		t.Parallel()
-		dir := filepath.Join("..", "..", "usecases", "deployment-identity", "internal", "github-oidc")
+		dir := filepath.Join("..", "..", "..", "usecases", "deployment-identity", "internal", "github-oidc")
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		found := 0

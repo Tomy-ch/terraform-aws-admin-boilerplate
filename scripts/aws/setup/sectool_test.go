@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	realSectoolDir = "../../usecases/security-tooling"
+	realSectoolDir = "../../../usecases/security-tooling"
 
 	sectoolNotificationTF = `locals {
 	finding_notification_name = "${var.project}-security-sec-guardduty"

@@ -92,12 +92,12 @@ func Test_lockKey(t *testing.T) {
 	t.Run("写しと正本のずれ", func(t *testing.T) {
 		t.Parallel()
 
-		identity, err := lockKey(filepath.Join("..", "..", "env", "admin", "identity"), os.ReadFile)
+		identity, err := lockKey(filepath.Join("..", "..", "..", "env", "admin", "identity"), os.ReadFile)
 		require.NoError(t, err)
-		workload, err := lockKey(filepath.Join("..", "..", "env", "admin"), os.ReadFile)
+		workload, err := lockKey(filepath.Join("..", "..", "..", "env", "admin"), os.ReadFile)
 		require.NoError(t, err)
 
-		raw, err := os.ReadFile(filepath.Join("..", "..", "conftest", "plan", "decl.json"))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "conftest", "plan", "decl.json"))
 		require.NoError(t, err)
 
 		type role struct {
@@ -304,13 +304,13 @@ func Test_lockStale(t *testing.T) {
 		t.Run("入口を走らせる job の timeout-minutes は、種別の lock の扱いが求める上限に従う", func(t *testing.T) {
 			t.Parallel()
 
-			entries, err := cientry.ParseRepo(filepath.Join("..", ".."))
+			entries, err := cientry.ParseRepo(filepath.Join("..", "..", ".."))
 			require.NoError(t, err)
 			want := map[string]int{}
 			for _, e := range entries {
 				want[e.Kind.Name]++
 			}
-			workflows := filepath.Join("..", "..", ".github", "workflows")
+			workflows := filepath.Join("..", "..", "..", ".github", "workflows")
 			for _, k := range cientry.Kinds() {
 				t.Run("種別 "+k.Name, func(t *testing.T) {
 					t.Parallel()
@@ -322,7 +322,7 @@ func Test_lockStale(t *testing.T) {
 		t.Run("lock の形を確かめた版は mise.toml の Terraform の版と一致する", func(t *testing.T) {
 			t.Parallel()
 
-			entries, err := misetoml.ParseFile(filepath.Join("..", "..", "mise.toml"))
+			entries, err := misetoml.ParseFile(filepath.Join("..", "..", "..", "mise.toml"))
 			require.NoError(t, err)
 
 			got, ok := misetoml.Lookup(entries, "aqua:hashicorp/terraform")

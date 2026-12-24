@@ -20,10 +20,10 @@ func sourceTree(t *testing.T) string {
 	for rel, body := range map[string]string{
 		"scripts/agent/agent-hook/main.go":      "package main\n",
 		"scripts/agent/agent-hook/main_test.go": "package main\n",
-		"scripts/lib/x/x.go":              "package x\n",
-		"scripts/lib/x/README.md":         "x\n",
-		"scripts/go.mod":                  "module m\n",
-		"scripts/other/y.go":              "package y\n",
+		"scripts/lib/x/x.go":                    "package x\n",
+		"scripts/lib/x/README.md":               "x\n",
+		"scripts/go.mod":                        "module m\n",
+		"scripts/other/y.go":                    "package y\n",
 	} {
 		p := filepath.Join(root, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))

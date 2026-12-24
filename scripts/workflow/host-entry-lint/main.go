@@ -4,7 +4,7 @@
 //	check   印と証拠を検査する
 //	report  ホストで起動する道具ごとに、証拠の在る区分を出す（印を書くときに読む。検査ではない）
 //
-// 印は、入口の宣言の直上のコメントの塊に置く `# host(<道具>): <区分>[,<区分>] — <理由>` の行。区分の語彙と証拠は
+// 印は、入口の宣言の直上のコメントの塊に置く `# host(<区分>/<道具>): <区分>[,<区分>] — <理由>` の行。区分の語彙と証拠は
 // evidence.go の categories が持つ。証拠は道具の package の単位で見るので、同じ道具の別のサブコマンドが前提を使えば
 // 通る（ADR-0503 の保証しないこと）。
 //
@@ -262,7 +262,7 @@ func report(out io.Writer, tools map[string]facts) {
 
 // listDeps は、モジュールの根 scripts の下の <tool> から辿れるこのモジュールの package の、非テストの Go のファイルを返します。
 func listDeps(scripts, tool string) ([]pkgFiles, error) {
-	cmd := exec.CommandContext(context.Background(), "go", "-C", scripts, "list", "-deps", "-f", //nolint:gosec // G204: tool は toolRe に当たる字面の名前だけ
+	cmd := exec.CommandContext(context.Background(), "go", "-C", scripts, "list", "-deps", "-f", //nolint:gosec // G204: tool は tooldir.Valid に当たる字面の置き場だけ
 		`{{if .Module}}{{if .Module.Main}}{{.Dir}}{{"\t"}}{{join .GoFiles " "}}{{end}}{{end}}`, "./"+tool)
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	out, err := cmd.Output()

@@ -337,7 +337,7 @@ func Test_externals(t *testing.T) {
 	t.Parallel()
 
 	// 本物の木に対して、各検査の make の字面が前提のままで、paths が入力を覆うことを確かめる。
-	repo, err := filepath.Abs("../..")
+	repo, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	decl, err := checksdecl.ReadDecl(repo)
 	require.NoError(t, err)

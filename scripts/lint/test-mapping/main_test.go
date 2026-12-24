@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"scripts/lib/tooldir"
+
 	"scripts/lib/lintreport"
 	"scripts/lib/xerrors"
 )
@@ -78,6 +80,38 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run([]string{"-root", root}, &out))
 			assert.Contains(t, out.String(), "対象 3 件", "2ディレクトリ・3対象")
 		})
+	})
+
+	t.Run("-layout は道具の置き場も照らし、件数を添えて成功する", func(t *testing.T) {
+		t.Parallel()
+		root := writeGo(t, map[string]string{
+			"g/a/a.go":      "package a\n\nfunc Foo() {}\n",
+			"g/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestFoo(t *testing.T) {}\n",
+			"lib/p/p.go":    "package p\n",
+		})
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"-root", root, "-layout"}, &out))
+		assert.Contains(t, out.String(), "道具の置き場 1 件")
+	})
+
+	t.Run("-layout で binary の名前が重なれば違反として返す", func(t *testing.T) {
+		t.Parallel()
+		root := writeGo(t, map[string]string{
+			"g/a/a.go":      "package a\n\nfunc Foo() {}\n",
+			"g/a/a_test.go": "package a\n\nimport \"testing\"\n\nfunc TestFoo(t *testing.T) {}\n",
+			"h/a/b.go":      "package a\n",
+		})
+		var out bytes.Buffer
+		require.Error(t, run([]string{"-root", root, "-layout"}, &out))
+		assert.Contains(t, out.String(), "h/a: binary の名前が g/a と重なる")
+	})
+
+	t.Run("-layout で道具が0件なら成功で返さない", func(t *testing.T) {
+		t.Parallel()
+		root := writeGo(t, map[string]string{"lib/p/p.go": "package p\n\nfunc Foo() {}\n"})
+		var out bytes.Buffer
+		err := run([]string{"-root", root, "-layout"}, &out)
+		require.ErrorIs(t, err, tooldir.ErrNoTool)
 	})
 
 	t.Run("異常系", func(t *testing.T) {

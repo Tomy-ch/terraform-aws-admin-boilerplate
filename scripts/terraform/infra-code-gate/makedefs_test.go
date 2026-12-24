@@ -28,7 +28,7 @@ func Test_readMakeDefs(t *testing.T) {
 		repo := makeRepo(t, map[string]string{
 			"Makefile": "include .makefiles/a.mk .makefiles/b.mk\n-include .makefiles/c.mk\n",
 			".makefiles/a.mk": "include .makefiles/shared.mk\n" +
-				"override define BODY\n\t@$(call RUN_SCRIPT,x,)\nendef\n" +
+				"override define BODY\n\t@$(call RUN_SCRIPT,g/x,)\nendef\n" +
 				"V := one \\\n  two\n" +
 				"ifeq ($(M),host)\nG :=\nelse\nG := box\nendif\n",
 			".makefiles/b.mk":      "include .makefiles/shared.mk\nt u: p q # 説明\n\techo 1\n.PHONY: t\nt: V2 = x\nt: r ; echo 2\n",
@@ -38,7 +38,7 @@ func Test_readMakeDefs(t *testing.T) {
 		d, err := readMakeDefs(repo)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"Makefile", ".makefiles/a.mk", ".makefiles/shared.mk", ".makefiles/b.mk", ".makefiles/c.mk"}, d.files)
-		assert.Equal(t, []string{"\t@$(call RUN_SCRIPT,x,)"}, d.vars["BODY"])
+		assert.Equal(t, []string{"\t@$(call RUN_SCRIPT,g/x,)"}, d.vars["BODY"])
 		assert.Equal(t, []string{" one    two"}, d.vars["V"])
 		assert.Equal(t, []string{"", " box"}, d.vars["G"], "条件の両側の値を持つ")
 		assert.Equal(t, []string{"p", "q", "r"}, d.rules["t"].prereqs)
@@ -109,12 +109,12 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 	files := map[string]string{
 		"Makefile": "include .makefiles/a.mk\n",
 		".makefiles/a.mk": "TOOL_BIN = $(call COMPOSE,x)\nCOMPOSE = sh -c '$(1)'\n" +
-			"define STEP\n\t@$(call RUN_SCRIPT_HOST,step-tool,a)\nendef\n" +
+			"define STEP\n\t@$(call RUN_SCRIPT_HOST,g/step-tool,a)\nendef\n" +
 			"WRAP = $(STEP)\n" +
-			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n\t${MAKE} --no-print-directory -j2 sub V=1\n\t${call RUN_SCRIPT_HOST_ARGS,brace-tool}\n" +
-			"pre: missing-file\n\t@$(call RUN_SCRIPT,pre-tool,x)\n" +
-			"sub:\n\t@$(call BUILD_SCRIPT_HOST,sub-tool)\n" +
-			"other:\n\t@$(call RUN_SCRIPT,unreached,x)\n",
+			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n\t${MAKE} --no-print-directory -j2 sub V=1\n\t${call RUN_SCRIPT_HOST_ARGS,g/brace-tool}\n" +
+			"pre: missing-file\n\t@$(call RUN_SCRIPT,g/pre-tool,x)\n" +
+			"sub:\n\t@$(call BUILD_SCRIPT_HOST,g/sub-tool)\n" +
+			"other:\n\t@$(call RUN_SCRIPT,g/unreached,x)\n",
 	}
 
 	t.Run("前提・変数・call・$(MAKE) の target を辿り、道具を昇順で返す。辿らない target の道具は含めない", func(t *testing.T) {
@@ -124,15 +124,15 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 		require.NoError(t, err)
 		tools, err := d.toolsFrom([]string{"entry"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"brace-tool", "pre-tool", "step-tool", "sub-tool"}, tools)
+		assert.Equal(t, []string{"g/brace-tool", "g/pre-tool", "g/step-tool", "g/sub-tool"}, tools)
 	})
 
 	for name, body := range map[string]string{
 		// どの例も、ほかの点では道具を1つ起動する（道具が0件の誤りと見分ける）。
-		"入口の target が無い":       "entry:\n\t@$(call RUN_SCRIPT,t,)\n",
-		"道具の名前が変数":             "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call RUN_SCRIPT,$(T),)\n",
-		"定義の無い call":           "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call UNKNOWN,t)\n",
-		"$(MAKE) の target が変数": "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(MAKE) $(T)\n",
+		"入口の target が無い":       "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n",
+		"道具の名前が変数":             "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call RUN_SCRIPT,$(T),)\n",
+		"定義の無い call":           "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call UNKNOWN,t)\n",
+		"$(MAKE) の target が変数": "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t$(MAKE) $(T)\n",
 		"道具が1つも無い":             "entry:\n\techo ok\n",
 	} {
 		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
@@ -154,7 +154,7 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 	t.Parallel()
 
 	const (
-		layer = "layer-check:\n\t@$(call RUN_SCRIPT_HOST,layer-tool,x)\n"
+		layer = "layer-check:\n\t@$(call RUN_SCRIPT_HOST,g/layer-tool,x)\n"
 		entry = "\t" + checkSetLine + "\n"
 	)
 
@@ -188,7 +188,7 @@ func Test_makeDefs_checkSetJudges(t *testing.T) {
 			require.NoError(t, err)
 			tools, err := d.toolsFrom([]string{"layer-check"})
 			require.NoError(t, err)
-			assert.Equal(t, []string{"check-set", "layer-tool"}, tools)
+			assert.Equal(t, []string{"g/layer-tool", "release/check-set"}, tools)
 		})
 	})
 
@@ -246,7 +246,7 @@ func Test_mentionsCheckSet(t *testing.T) {
 		"入れ子の call の中も含む":   {"$(call WRAP,$(call RUN_SCRIPT_HOST,release/check-set,run))", true},
 		"空白の後ろの名前も含む":       {"$(call RUN_SCRIPT, release/check-set)", true},
 		"名前だけの値も含む":         {"check-set", true},
-		"後ろにハイフンが続く別名は含まない": {"$(call RUN_SCRIPT_HOST,check-set-x,run)", false},
+		"後ろにハイフンが続く別名は含まない": {"$(call RUN_SCRIPT_HOST,g/check-set-x,run)", false},
 		"大文字の変数の名前は含まない":    {"touch $(CHECK_SET_DIR)/$*", false},
 		"前にハイフンが続く別名は含まない":  {"x-check-set", false},
 		"後ろに英字が続く別名は含まない":   {"check-sets", false},
@@ -288,7 +288,7 @@ func Test_makeDefs_readFile_forms(t *testing.T) {
 		d, err := readMakeDefs(makeRepo(t, map[string]string{
 			"Makefile": "sinclude .makefiles/a.mk\n.DEFAULT_GOAL := x\nexport V\nunexport\n" +
 				"define D :=\n\tbody\nendef\n" +
-				"x: export SETUP = $(call RUN_SCRIPT,tv,)\n" +
+				"x: export SETUP = $(call RUN_SCRIPT,g/tv,)\n" +
 				"$(FILE): src\n\tcp src $@\n" +
 				"y:: z\n\techo y\n",
 			".makefiles/a.mk": "",
@@ -296,7 +296,7 @@ func Test_makeDefs_readFile_forms(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, d.files, ".makefiles/a.mk")
 		assert.Equal(t, []string{"\tbody"}, d.vars["D"])
-		assert.Equal(t, []string{" export SETUP = $(call RUN_SCRIPT,tv,)"}, d.rules["x"].targetVars)
+		assert.Equal(t, []string{" export SETUP = $(call RUN_SCRIPT,g/tv,)"}, d.rules["x"].targetVars)
 		assert.Equal(t, []string{"src"}, d.rules["$(FILE)"].prereqs)
 		assert.Equal(t, []string{"z"}, d.rules["y"].prereqs)
 	})
@@ -317,24 +317,24 @@ func Test_makeDefs_toolsFrom_forms(t *testing.T) {
 		t.Parallel()
 
 		d, err := readMakeDefs(makeRepo(t, map[string]string{
-			"Makefile": "RUN_SCRIPT = sh -c 'x'; $(call RUN_SCRIPT_HOST,inner,)\n" +
-				"entry: ci-a\n\t@$(call RUN_SCRIPT,direct,)\n" +
-				"entry: export V = $(call RUN_SCRIPT,target-var,)\n" +
-				"ci-%: prep-%\n\t@$(call RUN_SCRIPT,pattern,)\n" +
-				"prep-a:\n\t@$(call RUN_SCRIPT,stem-prereq,)\n" +
-				"ci-%: export W = $(call RUN_SCRIPT,pattern-var,)\n",
+			"Makefile": "RUN_SCRIPT = sh -c 'x'; $(call RUN_SCRIPT_HOST,g/inner,)\n" +
+				"entry: ci-a\n\t@$(call RUN_SCRIPT,g/direct,)\n" +
+				"entry: export V = $(call RUN_SCRIPT,g/target-var,)\n" +
+				"ci-%: prep-%\n\t@$(call RUN_SCRIPT,g/pattern,)\n" +
+				"prep-a:\n\t@$(call RUN_SCRIPT,g/stem-prereq,)\n" +
+				"ci-%: export W = $(call RUN_SCRIPT,g/pattern-var,)\n",
 		}))
 		require.NoError(t, err)
 		tools, err := d.toolsFrom([]string{"entry"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"direct", "inner", "pattern", "pattern-var", "stem-prereq", "target-var"}, tools)
+		assert.Equal(t, []string{"g/direct", "g/inner", "g/pattern", "g/pattern-var", "g/stem-prereq", "g/target-var"}, tools)
 	})
 
 	for name, body := range map[string]string{
-		"call の先が変数":                   "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call $(CHECK),x)\n",
-		"変数に入れた $(MAKE) を使う":           "SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
-		"target ごとの変数に入れた $(MAKE) を使う": "entry: SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
-		"波括弧の call の先が変数":              "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@${call $(CHECK),x}\n",
+		"call の先が変数":                   "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@$(call $(CHECK),x)\n",
+		"変数に入れた $(MAKE) を使う":           "SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t$(SUB) other\n",
+		"target ごとの変数に入れた $(MAKE) を使う": "entry: SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t$(SUB) other\n",
+		"波括弧の call の先が変数":              "entry:\n\t@$(call RUN_SCRIPT,g/t,)\n\t@${call $(CHECK),x}\n",
 	} {
 		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
 			t.Parallel()
@@ -392,7 +392,7 @@ func Test_protectedEntries(t *testing.T) {
 
 		var body strings.Builder
 		for _, e := range protectedEntries {
-			body.WriteString(e + ":\n\t@$(call RUN_SCRIPT_HOST_ARGS," + e + "-only)\n")
+			body.WriteString(e + ":\n\t@$(call RUN_SCRIPT_HOST_ARGS,g/" + e + "-only)\n")
 		}
 		d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": body.String()}))
 		require.NoError(t, err)
@@ -400,7 +400,7 @@ func Test_protectedEntries(t *testing.T) {
 		require.NoError(t, err)
 		want := make([]string, 0, len(protectedEntries))
 		for _, e := range protectedEntries {
-			want = append(want, e+"-only")
+			want = append(want, "g/"+e+"-only")
 		}
 		assert.ElementsMatch(t, want, tools)
 		assert.ElementsMatch(t, []string{

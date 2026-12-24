@@ -9,17 +9,17 @@
 .PHONY: pin-mise-check ## Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用）
 
 ## ホストで起動する。写しを直す・照らす target は、その写しを入力にするイメージの build が落ちていても呼べる。
-# host(versions): toolchain-input — イメージの build の入力（写し）を直す。そのイメージを組めることを前提にしない
+# host(toolchain/versions): toolchain-input — イメージの build の入力（写し）を直す。そのイメージを組めることを前提にしない
 versions-apply:
 	@$(call RUN_SCRIPT_HOST,toolchain/versions,apply)
 
-# host(versions): toolchain-input — イメージの build の入力（写し）と mise.lock を照らす。そのイメージを組めることを前提にしない
+# host(toolchain/versions): toolchain-input — イメージの build の入力（写し）と mise.lock を照らす。そのイメージを組めることを前提にしない
 versions-check:
 	@$(call RUN_SCRIPT_HOST,toolchain/versions,check)
 	@$(call RUN_SCRIPT_HOST,toolchain/versions,lock-check)
 	@$(call RUN_SCRIPT_HOST,toolchain/versions,agent-check)
 
-# host(versions): toolchain-input — ホストの mise で mise.lock を書き直す
+# host(toolchain/versions): toolchain-input — ホストの mise で mise.lock を書き直す
 mise-lock:
 	@$(call RUN_SCRIPT_HOST,toolchain/versions,lock)
 
@@ -28,13 +28,13 @@ mise-lock:
 ## ほかの target は BASE を recipe の字面で読み、環境からは読まない。
 unexport BASE
 aws-cli-signature-check: export SIGNATURE_BASE = $(call literal_value,BASE)
-# host(versions): toolchain-input — イメージの build の入力（mise.lock）の照合値を照らす
+# host(toolchain/versions): toolchain-input — イメージの build の入力（mise.lock）の照合値を照らす
 aws-cli-signature-check:
 	@$(call RUN_SCRIPT_HOST_ARGS,toolchain/versions) signature-check "$$SIGNATURE_BASE"
 
 ## コンテナを経由しない。コンテナの経路は起動の前にイメージを組み直し、その mise install は Dockerfile の写しの
 ## mise 本体で mise.toml を読むので、min_version を上げた後は下限で落ちて、写しを直すここまで届かない。
-# host(pin-mise): github,toolchain-input — mise 本体の配布物の照合値を GitHub から引き、イメージの build の入力へ書く
+# host(toolchain/pin-mise): github,toolchain-input — mise 本体の配布物の照合値を GitHub から引き、イメージの build の入力へ書く
 pin-mise-resolve:
 	@$(call RUN_SCRIPT_HOST,toolchain/pin-mise,resolve)
 

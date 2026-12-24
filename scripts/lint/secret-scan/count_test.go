@@ -192,7 +192,7 @@ func Test_expected(t *testing.T) {
 	t.Run("写しと正本のずれ", func(t *testing.T) {
 		t.Parallel()
 
-		entries, err := misetoml.ParseFile(filepath.Join("..", "..", "mise.toml"))
+		entries, err := misetoml.ParseFile(filepath.Join("..", "..", "..", "mise.toml"))
 		require.NoError(t, err)
 
 		got, ok := misetoml.Lookup(entries, "aqua:gitleaks/gitleaks")

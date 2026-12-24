@@ -174,9 +174,9 @@ func fixtureProgram(t *testing.T) *goProgram {
 		fixtureDir = dir
 		files := map[string]string{
 			"go.mod":           "module " + modulePath + "\n\ngo 1.22\n",
-			"tool/main.go":     fixtureTool,
+			"g/tool/main.go":   fixtureTool,
 			"lib/hook/hook.go": fixtureHook,
-			"other/main.go":    fixtureOther,
+			"g/other/main.go":  fixtureOther,
 		}
 		for p, c := range files {
 			full := filepath.Join(dir, p)
@@ -275,7 +275,7 @@ func Test_goProgram_analyze(t *testing.T) {
 		_, res := analyzeNames(t, "self")
 		var found bool
 		for _, s := range res.Sites {
-			if strings.Contains(s.Pos, "tool/main.go") && !s.Search {
+			if strings.Contains(s.Pos, "g/tool/main.go") && !s.Search {
 				found = true
 			}
 		}
@@ -522,7 +522,7 @@ func Test_importClosure(t *testing.T) {
 	got := importClosure(g.mains["tool"])
 	keys := sortedKeys(got)
 	sort.Strings(keys)
-	assert.Equal(t, []string{modulePath + "/lib/hook", modulePath + "/tool"}, keys, "module の外と、ほかの道具を含まない")
+	assert.Equal(t, []string{modulePath + "/g/tool", modulePath + "/lib/hook"}, keys, "module の外と、ほかの道具を含まない")
 }
 
 func Test_goProgram_inClosure(t *testing.T) {
@@ -590,4 +590,51 @@ func Test_dependsOnField(t *testing.T) {
 	}
 	assert.True(t, found, "tc.h = Hook(reg.f) は、変換を経て field に依る")
 	assert.False(t, dependsOnField(g.mains["tool"].Func("noop"), map[ssa.Value]bool{}))
+}
+
+func Test_toolPackage(t *testing.T) {
+	t.Parallel()
+	mk := func(t *testing.T, dirs ...string) string {
+		t.Helper()
+		root := t.TempDir()
+		for _, d := range dirs {
+			require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o750))
+		}
+		return root
+	}
+
+	t.Run("区分の下のちょうど1つの置き場を返す", func(t *testing.T) {
+		t.Parallel()
+		rel, err := toolPackage(mk(t, "g/tool", "g/other", "h/x"), "tool")
+		require.NoError(t, err)
+		assert.Equal(t, "g/tool", rel)
+	})
+
+	t.Run("lib の下の同じ名前は道具と数えない", func(t *testing.T) {
+		t.Parallel()
+		rel, err := toolPackage(mk(t, "g/hook", "lib/hook"), "hook")
+		require.NoError(t, err)
+		assert.Equal(t, "g/hook", rel)
+	})
+
+	for name, dirs := range map[string][]string{
+		"無い":          {"g/other"},
+		"2つの区分に在る":    {"g/tool", "h/tool"},
+		"平らな置き場だけ":    {"tool/x"},
+		"lib の下だけに在る": {"lib/tool"},
+	} {
+		t.Run("誤り: "+name, func(t *testing.T) {
+			t.Parallel()
+			_, err := toolPackage(mk(t, dirs...), "tool")
+			require.ErrorIs(t, err, errGoExec)
+		})
+	}
+
+	t.Run("誤り: ディレクトリでないものは置き場と数えない", func(t *testing.T) {
+		t.Parallel()
+		root := mk(t, "g")
+		require.NoError(t, os.WriteFile(filepath.Join(root, "g", "tool"), nil, 0o600))
+		_, err := toolPackage(root, "tool")
+		require.ErrorIs(t, err, errGoExec)
+	})
 }

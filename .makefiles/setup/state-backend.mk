@@ -10,7 +10,7 @@ setup-state-backend-output-key-retire: export SETUP_READ_PROFILES = $(call liter
 setup-state-backend-output-key-retire: export SETUP_EVIDENCE = $(call literal_value,EVIDENCE)
 
 # $(1)=入口 $(2)=入口に足す引数
-# host(setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_STATE_BACKEND_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_STATE_BACKEND_USECASE)" -profiles "$$SETUP_PROFILES" $(2)
 endef

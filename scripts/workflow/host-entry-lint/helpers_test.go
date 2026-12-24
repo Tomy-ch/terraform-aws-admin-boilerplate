@@ -22,9 +22,9 @@ func soundTree() map[string]string {
 	return map[string]string{
 		"Makefile":             "include .makefiles/runner.mk\ninclude .makefiles/a.mk\n",
 		".makefiles/runner.mk": "RUN_SCRIPT_HOST = sh -c 'go -C scripts build -o x ./$(1)'\n",
-		".makefiles/a.mk": "# 説明の文。\n# host(dk): docker — docker を起動する\n.PHONY: scan ## 走査\nscan:\n\t@$(call RUN_SCRIPT_HOST,dk,run)\n\n" +
-			".PHONY: local ## コンテナ\nlocal:\n\t@$(call RUN_SCRIPT,dk,run)\n\n" +
-			"# host(mk): agent-hook — hook から毎回起動する\nmark:\n\t@$(call RUN_SCRIPT_HOST,mk,mark)\n",
+		".makefiles/a.mk": "# 説明の文。\n# host(g/dk): docker — docker を起動する\n.PHONY: scan ## 走査\nscan:\n\t@$(call RUN_SCRIPT_HOST,g/dk,run)\n\n" +
+			".PHONY: local ## コンテナ\nlocal:\n\t@$(call RUN_SCRIPT,g/dk,run)\n\n" +
+			"# host(g/mk): agent-hook — hook から毎回起動する\nmark:\n\t@$(call RUN_SCRIPT_HOST,g/mk,mark)\n",
 		".lefthook.yaml": "post-commit:\n  commands:\n    m:\n      run: make -s mark NAME=x\n",
 	}
 }

@@ -2,10 +2,10 @@ package main
 
 import (
 	"regexp"
+	"scripts/lib/shcall"
 	"slices"
 	"strconv"
 	"strings"
-	"scripts/lib/shcall"
 
 	"scripts/lib/xerrors"
 )

@@ -199,11 +199,14 @@ func ciRunLive(s ciState, d deps, stdout io.Writer, parent string) error {
 	if err := livePlan(s, d, filepath.Join(tree, rel), work, filepath.Join(work, "live.json")); err != nil {
 		return err
 	}
-	// 版の木の go.mod で build する（外の Go workspace の置き換えを受けない）。
-	if err := runQuiet(d, filepath.Join(tree, "scripts"), append(slices.Clone(d.environ), "GOWORK=off"), stepLiveGoBuild); err != nil {
+	pkg, err := bootstrapCheckDir(tree)
+	if err != nil {
+		return err
+	}
+	if err := runQuiet(d, filepath.Join(tree, "scripts"), append(slices.Clone(d.environ), "GOWORK=off"), stepLiveGoBuild, pkg); err != nil {
 		return errors.Join(errCILiveRun, xerrors.Wrap(err, "版の木の評価器を build できない"))
 	}
-	_, err = os.Stat(filepath.Join(tree, "scripts", "bootstrap-check", "live.go"))
+	_, err = os.Stat(filepath.Join(tree, "scripts", filepath.FromSlash(pkg), "live.go"))
 	switch {
 	case err == nil:
 		out, err := liveVerdict(runLiveTool(s, d, stdout, work, stepCILivePermissions, s.Project, s.Region, s.Lock.RunID, s.Lock.RunAttempt, s.Lock.HeadSHA))
@@ -404,9 +407,28 @@ func livePlan(s ciState, d deps, dir, work, planJSON string) error {
 	return xerrors.Wrap(os.WriteFile(planJSON, show.Bytes(), 0o600), "版の木の plan の JSON")
 }
 
+// bootstrapCheckDirs は、版の木の bootstrap-check の package の置き場の候補（scripts からの相対）。版の木は、区分へ分ける前の
+// scripts を持ちうる。
+var bootstrapCheckDirs = []string{liveCheckDir, liveCheckDirFlat}
+
+const (
+	liveCheckDir     = "aws/bootstrap-check"
+	liveCheckDirFlat = "bootstrap-check"
+)
+
+// bootstrapCheckDir は、版の木 tree で bootstrap-check の package の置き場を返します。どの候補も無ければ errCILiveRun。
+func bootstrapCheckDir(tree string) (string, error) {
+	for _, dir := range bootstrapCheckDirs {
+		if fi, err := os.Stat(filepath.Join(tree, "scripts", filepath.FromSlash(dir))); err == nil && fi.IsDir() {
+			return dir, nil
+		}
+	}
+	return "", xerrors.Wrapf(errCILiveRun, "版の木に bootstrap-check の package が無い（候補 %s）", strings.Join(bootstrapCheckDirs, "・"))
+}
+
 // runQuiet は、出力を捨てて段を起動し、0 でなければ失敗にします（plan の値を出さない）。
-func runQuiet(d deps, dir string, env []string, step string) error {
-	cmd := d.tool(context.Background(), dir, env, step)
+func runQuiet(d deps, dir string, env []string, step string, operands ...string) error {
+	cmd := d.tool(context.Background(), dir, env, step, operands...)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
 	code, err := toolrun.Exec(cmd)
 	if err != nil {

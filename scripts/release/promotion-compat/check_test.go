@@ -38,12 +38,61 @@ func Test_realGit(t *testing.T) {
 func Test_realBuild(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
-	require.NoError(t, os.MkdirAll(filepath.Join(src, "scripts", "broken"), 0o750))
+	dir := filepath.Join(src, "scripts", "release", "promotion-egress")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(src, "scripts", "go.mod"), []byte("module x\n\ngo 1.21\n"), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(src, "scripts", "broken", "main.go"), []byte("package main\nfunc main() { x }\n"), 0o600))
-	err := realBuild(src, "broken", filepath.Join(t.TempDir(), "bin"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\nfunc main() { x }\n"), 0o600))
+	err := realBuild(src, "promotion-egress", filepath.Join(t.TempDir(), "bin"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "go build broken")
+	assert.Contains(t, err.Error(), "go build promotion-egress")
+}
+
+func Test_toolDir(t *testing.T) {
+	t.Parallel()
+	mk := func(t *testing.T, dirs ...string) string {
+		t.Helper()
+		src := t.TempDir()
+		for _, d := range dirs {
+			require.NoError(t, os.MkdirAll(filepath.Join(src, "scripts", filepath.FromSlash(d)), 0o750))
+		}
+		return src
+	}
+
+	t.Run("区分の下の置き場を、平らな置き場より先に返す", func(t *testing.T) {
+		t.Parallel()
+		dir, err := toolDir(mk(t, "repo/repo-settings", "repo-settings"), "repo-settings")
+		require.NoError(t, err)
+		assert.Equal(t, "repo/repo-settings", dir)
+	})
+
+	t.Run("区分を持たない先頭の木では、平らな置き場を返す", func(t *testing.T) {
+		t.Parallel()
+		dir, err := toolDir(mk(t, "promotion-lock"), "promotion-lock")
+		require.NoError(t, err)
+		assert.Equal(t, "promotion-lock", dir)
+	})
+
+	t.Run("ディレクトリでないものは置き場と数えない", func(t *testing.T) {
+		t.Parallel()
+		src := mk(t, "release")
+		require.NoError(t, os.WriteFile(filepath.Join(src, "scripts", "release", "promotion-order"), nil, 0o600))
+		_, err := toolDir(src, "promotion-order")
+		require.ErrorIs(t, err, errNoToolDir)
+	})
+
+	t.Run("どの候補も無ければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := toolDir(mk(t), "promotion-egress")
+		require.ErrorIs(t, err, errNoToolDir)
+	})
+
+	t.Run("受付のどの道具も候補を持つ", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range tools {
+			assert.NotEmpty(t, toolDirs[name], name)
+		}
+		assert.Len(t, toolDirs, len(tools))
+	})
 }
 
 func Test_realExec(t *testing.T) {

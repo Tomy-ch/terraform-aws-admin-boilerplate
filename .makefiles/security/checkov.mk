@@ -4,6 +4,6 @@
 ## （結果は tmp/checkov/out）。docker を呼ぶのでホストで走る（.makefiles/README.md）。
 
 .PHONY: checkov ## Terraform の誤設定を Checkov で検査（所見があれば落ちる）
-# host(iac-scan): docker — 上流のイメージを docker で起動する（決定4・7）
+# host(terraform/iac-scan): docker — 上流のイメージを docker で起動する（決定4・7）
 checkov:
 	@$(call RUN_SCRIPT_HOST,terraform/iac-scan,checkov -base "$(TF_BASE)" $(TF_ROOTS))

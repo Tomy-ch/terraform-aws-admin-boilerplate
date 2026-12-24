@@ -13,12 +13,12 @@ node-tools-lock:
 	@pnpm -C $(NODE_TOOLS_DIR) install --lockfile-only
 
 ## 照合の前に、ホストの前置きの canary を同じ起動の中で走らせる（scripts/toolchain/node-tools）。
-# host(node-tools): lockfile — pnpm で lockfile を照合する。イメージはこの lockfile から組むので、イメージに頼らない
+# host(toolchain/node-tools): lockfile — pnpm で lockfile を照合する。イメージはこの lockfile から組むので、イメージに頼らない
 node-tools-lock-check:
 	@$(call RUN_SCRIPT_HOST,toolchain/node-tools,lock-check -dir $(NODE_TOOLS_DIR))
 
 ## GitHub の Releases の API で配布物の照合値を引くので、ホストの token を使う。
-# host(pin-pnpm): github,toolchain-input — GitHub の Releases の API で照合値を引き、イメージの build の入力へ書く
+# host(toolchain/pin-pnpm): github,toolchain-input — GitHub の Releases の API で照合値を引き、イメージの build の入力へ書く
 pin-pnpm-resolve:
 	@$(call RUN_SCRIPT_HOST_GITHUB,toolchain/pin-pnpm,resolve)
 
@@ -33,6 +33,6 @@ node-tools-image-check:
 
 .PHONY: mise-npm-disabled-check ## mise が mise.toml の npm: の道具を入れる対象にしていないか検証
 
-# host(node-tools): toolchain-input — ホストの mise 自身に、npm 側の道具を入れないことを問う
+# host(toolchain/node-tools): toolchain-input — ホストの mise 自身に、npm 側の道具を入れないことを問う
 mise-npm-disabled-check:
 	@$(call RUN_SCRIPT_HOST,toolchain/node-tools,mise-npm-disabled)

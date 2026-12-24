@@ -182,7 +182,7 @@ func Test_readOrgShape(t *testing.T) {
 	t.Run("実物の宣言を読める", func(t *testing.T) {
 		t.Parallel()
 
-		s, err := readOrgShape(os.ReadFile, "../../usecases/organization-baseline")
+		s, err := readOrgShape(os.ReadFile, "../../../usecases/organization-baseline")
 		require.NoError(t, err)
 		assert.NotEmpty(t, s.policyTypes)
 		assert.NotEmpty(t, s.features)
@@ -245,7 +245,7 @@ func Test_readBreakGlassShape(t *testing.T) {
 	t.Run("実物の宣言を読め、role の名前が StackSet の名前と同じ読み手で決まる", func(t *testing.T) {
 		t.Parallel()
 
-		dir := "../../usecases/organization-baseline"
+		dir := "../../../usecases/organization-baseline"
 		s, err := readBreakGlassShape(os.ReadFile, dir, testProject)
 		require.NoError(t, err)
 		assert.Len(t, s.users, 2)
@@ -377,7 +377,7 @@ func Test_readDelegatedShape(t *testing.T) {
 	t.Run("実物の宣言を読め、委任先が security で、主体が7つ", func(t *testing.T) {
 		t.Parallel()
 
-		s, err := readDelegatedShape(os.ReadFile, "../../usecases/organization-baseline")
+		s, err := readDelegatedShape(os.ReadFile, "../../../usecases/organization-baseline")
 		require.NoError(t, err)
 		assert.Equal(t, delegatedShape{env: "security", principals: []string{
 			"access-analyzer.amazonaws.com",

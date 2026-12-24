@@ -29,7 +29,7 @@ REPO_SETTINGS_REPO ?= $(or $(GITHUB_REPOSITORY),$(shell gh repo view --json name
 
 # GitHub へ問い合わせる target は、ホストの gh の認証情報を使うためツールランナーを経由しない
 # （ツールランナーは GITHUB_TOKEN をコンテナへ渡さない）。CI は GITHUB_TOKEN を自分で置く。
-# host(repo-settings): github — GitHub の API で保護設定を読み書きする
+# host(repo/repo-settings): github — GitHub の API で保護設定を読み書きする
 REPO_SETTINGS_REMOTE = $(call RUN_SCRIPT_HOST_GITHUB,repo/repo-settings,$(1) -repo=$(REPO_SETTINGS_REPO))
 
 repo-settings-apply:
@@ -51,7 +51,7 @@ setup-vulnerability-reporting-apply:
 	@$(call REPO_SETTINGS_REMOTE,sync -only vulnerability-reporting)
 
 # 引数は RUN_SCRIPT_HOST の sh が環境変数から展開する。以降の target も同じ。
-# host(repo-settings): git,github — git merge-tree --write-tree で共通の git ディレクトリへ木を書き、GitHub の API で線の検証の run を読む
+# host(repo/repo-settings): git,github — git merge-tree --write-tree で共通の git ディレクトリへ木を書き、GitHub の API で線の検証の run を読む
 deploy-source-check:
 	@$(call RUN_SCRIPT_HOST_GITHUB,repo/repo-settings,source -repo "$${GITHUB_REPOSITORY:-}" -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}",GH_TOKEN)
 
@@ -63,49 +63,49 @@ promotion-reporter-check:
 	@$(call REPO_SETTINGS_REMOTE,merged-reporters -pr "$${PR:-}" -head "$${HEAD:-}")
 
 # 入力と出力先は scripts/release/promotion-lock/main.go の gate の説明が持つ。
-# host(promotion-lock): github — GitHub の API で昇格の状態を読む
+# host(release/promotion-lock): github — GitHub の API で昇格の状態を読む
 promotion-lock-gate:
 	@$(call RUN_SCRIPT_HOST_GITHUB,release/promotion-lock,gate,GH_TOKEN)
 
 # 終了コードの意味は scripts/release/promotion-lock/main.go の説明が持つ。
-# host(promotion-lock): github — GitHub の API で昇格の状態を読む
+# host(release/promotion-lock): github — GitHub の API で昇格の状態を読む
 promotion-lock-merge-check:
 	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,release/promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
 # 入力と出力、終了コードの意味は scripts/release/promotion-order/main.go の説明が持つ。
-# host(promotion-order): github — GitHub の API で昇格の順を読む
+# host(release/promotion-order): github — GitHub の API で昇格の順を読む
 promotion-order-gate:
 	@$(call RUN_SCRIPT_HOST_GITHUB,release/promotion-order,gate,GH_TOKEN)
 
-# host(promotion-order): github — GitHub の API で昇格の順を読む
+# host(release/promotion-order): github — GitHub の API で昇格の順を読む
 promotion-order-check:
 	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,release/promotion-order,check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
 # 入力と出力、終了コードの意味は scripts/release/promotion-egress/main.go の説明が持つ。
-# host(promotion-egress): github — GitHub の API で昇格の通信の宣言を読む
+# host(release/promotion-egress): github — GitHub の API で昇格の通信の宣言を読む
 promotion-egress-gate:
 	@$(call RUN_SCRIPT_HOST_GITHUB,release/promotion-egress,gate,GH_TOKEN)
 
 # 入力と出力、終了コードの意味は scripts/release/promotion-compat/main.go の説明が持つ。
-# host(promotion-compat): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+# host(release/promotion-compat): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 promotion-compat-check:
 	@$(call RUN_SCRIPT_HOST,release/promotion-compat,check)
 
 # 判定は scripts/release/ci-gate が持つ。
-# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-changes:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
 
-# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-gate:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,judge --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
-# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-line-gate:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # NEEDS は ci-gate が環境変数から読む。
-# host(ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-needs-judge:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,needs --summary "$${GITHUB_STEP_SUMMARY:-}")
 

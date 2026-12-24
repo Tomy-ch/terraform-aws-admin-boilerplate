@@ -144,7 +144,7 @@ func Test_retiredRegions(t *testing.T) {
 		require.True(t, ok)
 
 		o := testOptions()
-		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "usecases", "security-tooling")
+		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "..", "usecases", "security-tooling")
 		o.readFile = os.ReadFile
 		o.region = "ap-northeast-1"
 

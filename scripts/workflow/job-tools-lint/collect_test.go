@@ -9,7 +9,7 @@ import (
 
 // runScriptLine は、runner.mk の RUN_SCRIPT_HOST が展開する形の行です（自分の一時ディレクトリへビルドして起動する）。
 const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.run.tf-policy.tmp.XXXXXX"); ` +
-	`(go -C scripts build -o "$d/tf-policy" ./tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
+	`(go -C scripts build -o "$d/tf-policy" ./g/tf-policy) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
 	`if id=$( (go tool buildid "$d/tf-policy")) && id=$(printf "%s" "$id" | sed "s|/|_|g") && [ -n "$id" ]; then t="$PWD/tmp/bin/.run.tf-policy.$id"; ` +
 	`if mkdir "$t" 2>/dev/null; then if mv -f "$d/tf-policy" "$t/tf-policy"; then rmdir "$d" || true; d="$t"; fi; ` +
 	`elif touch -c "$t" 2>/dev/null || true; [ -x "$t/tf-policy" ]; then rm -rf "$d" || true; d="$t"; fi; fi; ` +
@@ -18,7 +18,7 @@ const runScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(
 
 // buildScriptLine は、runner.mk の BUILD_SCRIPT_HOST が展開する形の行です（一時ディレクトリへビルドして tmp/bin へ置き換える）。
 const buildScriptLine = `sh -c 'set -eu; export GOWORK=off; mkdir -p tmp/bin; d=$(mktemp -d "$PWD/tmp/bin/.build.XXXXXX"); ` +
-	`(go -C scripts build -o "$d/provider-schema" ./provider-schema) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
+	`(go -C scripts build -o "$d/provider-schema" ./g/provider-schema) || { rc=$?; rmdir "$d" || true; exit $rc; }; ` +
 	`mv -f "$d/provider-schema" "$PWD/tmp/bin/provider-schema"; rmdir "$d"'`
 
 func Test_newNeeds(t *testing.T) {
@@ -47,7 +47,7 @@ func Test_collectLine(t *testing.T) {
 		t.Parallel()
 		n := newNeeds()
 		line := `sh -c 'set -eu; d=$(mktemp -d "$PWD/tmp/bin/.run.x.tmp.XXXXXX"); ` +
-			`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$d/x" ./x) || exit 1; ` +
+			`(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$d/x" ./g/x) || exit 1; ` +
 			`trap '"'"'curl -s x || true'"'"' EXIT; ` +
 			`GH_TOKEN="${GH_TOKEN:-$(gh auth token 2>/dev/null || true)}" exec "$d/x" "$@"' x run -a`
 		require.NoError(t, collectLine(line, n))
@@ -97,7 +97,7 @@ func Test_collectLine(t *testing.T) {
 		t.Run("ビルドだけで置き換えなければ、ビルドしたものに数えない", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x`, n))
 			assert.Empty(t, n.Built)
 		})
 
@@ -111,21 +111,21 @@ func Test_collectLine(t *testing.T) {
 		t.Run("別の道具の置き換えは、ビルドしたものに数えない", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; mv -f "$d/y" "$PWD/tmp/bin/y"`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x; mv -f "$d/y" "$PWD/tmp/bin/y"`, n))
 			assert.Empty(t, n.Built)
 		})
 
 		t.Run("同じ道具でも、置き換える元がビルドの出力と違えば数えない", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; mv -f "$d/y" "$PWD/tmp/bin/x"`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x; mv -f "$d/y" "$PWD/tmp/bin/x"`, n))
 			assert.Empty(t, n.Built)
 		})
 
 		t.Run("recipe の別の行のビルドとは組にしない", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x`, n))
 			require.NoError(t, collectLine(`mv -f "$d/x" "$PWD/tmp/bin/x"`, n))
 			assert.Empty(t, n.Built)
 		})
@@ -133,14 +133,14 @@ func Test_collectLine(t *testing.T) {
 		t.Run("sh -c の本文の外のビルドとは組にしない", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; sh -c 'mv -f "$d/x" "$PWD/tmp/bin/x"'`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x; sh -c 'mv -f "$d/x" "$PWD/tmp/bin/x"'`, n))
 			assert.Empty(t, n.Built)
 		})
 
 		t.Run("sh -c の本文の中で組になれば、外でもビルドしたものに数える", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`sh -c 'go -C scripts build -o "$d/x" ./x; mv -f "$d/x" "$PWD/tmp/bin/x"'; true`, n))
+			require.NoError(t, collectLine(`sh -c 'go -C scripts build -o "$d/x" ./g/x; mv -f "$d/x" "$PWD/tmp/bin/x"'; true`, n))
 			assert.Equal(t, map[string]bool{"x": true}, n.Built)
 			assert.Empty(t, n.staged, "本文のビルドを外へ持ち出さない")
 		})
@@ -148,7 +148,7 @@ func Test_collectLine(t *testing.T) {
 		t.Run("同じ出力へ別の道具をビルドし直したら、前の組だけを外す", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			calls, err := parseCalls(`go -C scripts build -o "$d/z" ./z; go -C scripts build -o "$d/t" ./x; go -C scripts build -o "$d/t" ./y`)
+			calls, err := parseCalls(`go -C scripts build -o "$d/z" ./g/z; go -C scripts build -o "$d/t" ./g/x; go -C scripts build -o "$d/t" ./g/y`)
 			require.NoError(t, err)
 			require.NoError(t, collectCalls(calls, nil, n))
 			assert.Equal(t, map[string]string{"z": `"$d/z"`, "y": `"$d/t"`}, n.staged)
@@ -157,7 +157,7 @@ func Test_collectLine(t *testing.T) {
 		t.Run("ビルドの後の置き換えで数える", func(t *testing.T) {
 			t.Parallel()
 			n := newNeeds()
-			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./x; mv -f "$d/x" "$PWD/tmp/bin/x"`, n))
+			require.NoError(t, collectLine(`go -C scripts build -o "$d/x" ./g/x; mv -f "$d/x" "$PWD/tmp/bin/x"`, n))
 			assert.Equal(t, map[string]bool{"x": true}, n.Built)
 		})
 	})
@@ -248,10 +248,12 @@ func Test_goBuild(t *testing.T) {
 	}
 	for name, src := range map[string]string{
 		"build でない": `go -C scripts test ./x`,
-		"tmp/bin へ直に書く形は一時ディレクトリへのビルドでない": `go -C scripts build -o "$PWD/tmp/bin/x" ./x`,
-		"字面で決まる出力":      `go -C scripts build -o out/x ./x`,
+		"tmp/bin へ直に書く形は一時ディレクトリへのビルドでない": `go -C scripts build -o "$PWD/tmp/bin/x" ./g/x`,
+		"字面で決まる出力":      `go -C scripts build -o out/x ./g/x`,
 		"道具が ./ で始まらない": `go -C scripts build -o "$d/x" x`,
-		"go でない":        `gox -C scripts build -o "$d/x" ./x`,
+		"go でない":        `gox -C scripts build -o "$d/x" ./g/x`,
+		"区分の無い置き場":      `go -C scripts build -o "$d/x" ./x`,
+		"3段の置き場":        `go -C scripts build -o "$d/x" ./g/h/x`,
 	} {
 		t.Run("読まない: "+name, func(t *testing.T) {
 			t.Parallel()
@@ -262,7 +264,7 @@ func Test_goBuild(t *testing.T) {
 
 	t.Run("読まない: 出力の原文が無い", func(t *testing.T) {
 		t.Parallel()
-		c := call(`go -C scripts build -o "$d/x" ./x`)
+		c := call(`go -C scripts build -o "$d/x" ./g/x`)
 		c.Raw = nil
 		_, _, ok := goBuild(c)
 		assert.False(t, ok)
@@ -270,7 +272,7 @@ func Test_goBuild(t *testing.T) {
 
 	t.Run("読まない: 出力の原文だけが空", func(t *testing.T) {
 		t.Parallel()
-		c := call(`go -C scripts build -o "$d/x" ./x`)
+		c := call(`go -C scripts build -o "$d/x" ./g/x`)
 		c.Raw[5] = ""
 		_, _, ok := goBuild(c)
 		assert.False(t, ok)
@@ -278,7 +280,7 @@ func Test_goBuild(t *testing.T) {
 
 	t.Run("道具の名前と出力の原文を返す", func(t *testing.T) {
 		t.Parallel()
-		tool, out, ok := goBuild(call(`go -C scripts build -o "$d/x" ./x`))
+		tool, out, ok := goBuild(call(`go -C scripts build -o "$d/x" ./g/x`))
 		require.True(t, ok)
 		assert.Equal(t, "x", tool)
 		assert.Equal(t, `"$d/x"`, out)

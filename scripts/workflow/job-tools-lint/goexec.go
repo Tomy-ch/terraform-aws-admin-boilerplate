@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
 
+	"scripts/lib/tooldir"
 	"scripts/lib/xerrors"
 )
 
@@ -124,6 +126,30 @@ type goProgram struct {
 	argv []string
 }
 
+// toolPackage は、dir（scripts/）で、起動の名前 tool の道具の置き場（<区分>/<道具>。lib/tooldir）を返します。区分の下に
+// その名前の置き場がちょうど1つでなければ誤り（名前が重ならないことは test-mapping の -layout が照らす）。
+func toolPackage(dir, tool string) (string, error) {
+	matches, err := filepath.Glob(filepath.Join(dir, "*", tool))
+	if err != nil {
+		return "", xerrors.Wrapf(errGoExec, "%s: %v", tool, err)
+	}
+	var found []string
+	for _, m := range matches {
+		rel, err := filepath.Rel(dir, m)
+		if err != nil {
+			return "", xerrors.Wrapf(errGoExec, "%s: %v", tool, err)
+		}
+		rel = filepath.ToSlash(rel)
+		if fi, err := os.Stat(m); err == nil && fi.IsDir() && tooldir.Valid(rel) && !strings.HasPrefix(rel, "lib/") {
+			found = append(found, rel)
+		}
+	}
+	if len(found) != 1 {
+		return "", xerrors.Wrapf(errGoExec, "道具 %s の置き場が区分の下にちょうど1つでない（%d 個: %s）", tool, len(found), strings.Join(found, "・"))
+	}
+	return found[0], nil
+}
+
 // loadGoProgram は、dir（scripts/）の、名指した道具の main package と、その依存を SSA に組みます。
 func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	cfg := &packages.Config{
@@ -134,7 +160,11 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	}
 	patterns := make([]string, 0, len(tools))
 	for _, t := range tools {
-		patterns = append(patterns, "./"+t)
+		rel, err := toolPackage(dir, t)
+		if err != nil {
+			return nil, err
+		}
+		patterns = append(patterns, "./"+rel)
 	}
 	pkgs, err := packages.Load(cfg, patterns...)
 	if err != nil {
@@ -156,7 +186,7 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 		if ssaPkgs[i] == nil || p.Name != "main" {
 			return nil, xerrors.Wrapf(errGoExec, "%s は main package ではありません", p.PkgPath)
 		}
-		g.mains[strings.TrimPrefix(p.PkgPath, modulePath+"/")] = ssaPkgs[i]
+		g.mains[tooldir.Name(strings.TrimPrefix(p.PkgPath, modulePath+"/"))] = ssaPkgs[i]
 	}
 	for fn := range ssautil.AllFunctions(prog) {
 		if fn.Pkg != nil && inModule(fn.Pkg.Pkg.Path()) {

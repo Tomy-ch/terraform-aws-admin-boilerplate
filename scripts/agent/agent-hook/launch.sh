@@ -6,7 +6,7 @@
 # 区別できないので起動しない。
 set -eu
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../../.." && pwd)
 bin="${root}/tmp/bin/agent-hook"
 if [ ! -f "${bin}" ] || [ ! -x "${bin}" ]; then
   echo 'agent-hook: binary がありません。make agent-hook-build を走らせてください' >&2

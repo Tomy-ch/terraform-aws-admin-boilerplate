@@ -300,7 +300,7 @@ func pathsInputs() []checksdecl.Input {
 	for _, p := range scannedPatterns() {
 		out = append(out, checksdecl.GlobInput(p))
 	}
-	return append(out, checksdecl.GoToolInputs(toolName)...)
+	return append(out, checksdecl.GoToolInputs("toolchain/"+toolName)...)
 }
 
 // checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で

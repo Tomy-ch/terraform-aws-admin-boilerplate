@@ -16,7 +16,7 @@ var pathsInputs = slices.Concat(
 		branchesFile, environmentsFile, vulnerabilityReportingFile, rulesetsDir+"/", labelsFile, checksdecl.File,
 		dependabotFile, workflowsDir+"/", actionsDir+"/", envDir+"/",
 	),
-	checksdecl.GoToolInputs(toolName),
+	checksdecl.GoToolInputs("repo/"+toolName),
 )
 
 // checkPaths は、リポジトリ root の検査の宣言で、pathsCheck の paths が pathsInputs と workflow の入力を覆うことを

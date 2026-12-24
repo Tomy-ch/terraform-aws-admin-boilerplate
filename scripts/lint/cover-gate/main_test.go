@@ -284,12 +284,12 @@ func Test_coverTotal(t *testing.T) {
 
 			// `go tool cover` はプロファイルが指すソースを実際に開くため、実在する
 			// パッケージの実在する範囲を指す必要がある。テストの cwd は自パッケージなので、
-			// module の根は1つ上。
+			// module の根は2つ上。
 			path := filepath.Join(t.TempDir(), "coverage.out")
-			body := "mode: set\nscripts/cover-gate/main.go:97.44,99.2 1 1\n"
+			body := "mode: set\nscripts/lint/cover-gate/main.go:97.44,99.2 1 1\n"
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
-			got, err := coverTotal("..", path)
+			got, err := coverTotal(filepath.Join("..", ".."), path)
 
 			require.NoError(t, err)
 			assert.InDelta(t, 100.0, got, 0.01)
@@ -305,7 +305,7 @@ func Test_coverTotal(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "broken.out")
 			require.NoError(t, os.WriteFile(path, []byte("not a profile\n"), 0o600))
 
-			_, err := coverTotal("..", path)
+			_, err := coverTotal(filepath.Join("..", ".."), path)
 
 			require.ErrorContains(t, err, "go tool cover")
 		})
@@ -316,7 +316,7 @@ func Test_coverTotal(t *testing.T) {
 			t.Parallel()
 
 			path := filepath.Join(t.TempDir(), "coverage.out")
-			body := "mode: set\nscripts/cover-gate/main.go:97.44,99.2 1 1\n"
+			body := "mode: set\nscripts/lint/cover-gate/main.go:97.44,99.2 1 1\n"
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
 			_, err := coverTotal(t.TempDir(), path)

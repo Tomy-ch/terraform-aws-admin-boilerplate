@@ -226,7 +226,7 @@ func pathsInputs() []checksdecl.Input {
 		out = append(out, checksdecl.GlobInput(p))
 	}
 	out = append(out, checksdecl.PathInput(lockFile))
-	return append(out, checksdecl.GoToolInputs(toolName)...)
+	return append(out, checksdecl.GoToolInputs("toolchain/"+toolName)...)
 }
 
 // checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で

@@ -16,7 +16,7 @@ import (
 )
 
 // repoLintFile は、部分を持つ検査 repo-lint の workflow の、scripts/workflow/actions-cutoff-lint からの位置。
-const repoLintFile = "../../.github/workflows/repo-lint.yaml"
+const repoLintFile = "../../../.github/workflows/repo-lint.yaml"
 
 // selectionRef は、選びの欄の式から部分の字面を取る。
 var selectionRef = regexp.MustCompile(`^\$\{\{ \(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '([^']+)'\)\) && 'selected' \|\| 'unselected' \}\}$`)
@@ -142,14 +142,14 @@ func runRaw(t *testing.T, script, results string) (bool, string) {
 // `<ファイル名>:<job id>` ごとに返します。
 func callerWith(t *testing.T) map[string]string {
 	t.Helper()
-	entries, err := os.ReadDir("../../.github/workflows")
+	entries, err := os.ReadDir("../../../.github/workflows")
 	require.NoError(t, err)
 	out := map[string]string{}
 	for _, e := range entries {
 		if !strings.HasSuffix(e.Name(), ".yaml") {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join("../../.github/workflows", e.Name())) //nolint:gosec // リポジトリの中の固定のディレクトリ
+		raw, err := os.ReadFile(filepath.Join("../../../.github/workflows", e.Name())) //nolint:gosec // リポジトリの中の固定のディレクトリ
 		require.NoError(t, err)
 		var doc yaml.Node
 		require.NoError(t, yaml.Unmarshal(raw, &doc), e.Name())

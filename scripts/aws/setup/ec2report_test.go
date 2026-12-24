@@ -575,7 +575,7 @@ func Test_readEc2Expectations(t *testing.T) {
 		_, self, _, ok := runtime.Caller(0)
 		require.True(t, ok)
 
-		dir := filepath.Join(filepath.Dir(self), "..", "..", "usecases", "organization-baseline")
+		dir := filepath.Join(filepath.Dir(self), "..", "..", "..", "usecases", "organization-baseline")
 		got, err := readEc2Expectations(os.ReadFile, dir)
 		require.NoError(t, err)
 

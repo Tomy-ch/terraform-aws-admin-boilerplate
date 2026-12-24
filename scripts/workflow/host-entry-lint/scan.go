@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"scripts/lib/makedecl"
+	"scripts/lib/tooldir"
 	"scripts/lib/xerrors"
 )
 
@@ -23,9 +24,8 @@ var (
 	callRe = regexp.MustCompile(`\$\(call (RUN_SCRIPT_HOST(?:_GITHUB)?(?:_ARGS)?|BUILD_SCRIPT_HOST),([^,)]*)`)
 	// countRe は、callRe と独立に呼び出しを数える。字面の数と解釈した数の差で、読み落としを落とす（ADR-0702 決定15）。
 	countRe = regexp.MustCompile(`(RUN_SCRIPT_HOST|BUILD_SCRIPT_HOST)`)
-	toolRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	// markerRe は、決定4 の区分の印。`# host(<道具>): <区分>[,<区分>] — <理由>`。
-	markerRe = regexp.MustCompile(`^#+ host\(([a-z0-9][a-z0-9-]*)\): ([a-z-]+(?:,[a-z-]+)*) — (\S.*)$`)
+	// markerRe は、決定4 の区分の印。`# host(<区分>/<道具>): <区分>[,<区分>] — <理由>`。道具は置き場で書く（lib/tooldir）。
+	markerRe = regexp.MustCompile(`^#+ host\((` + tooldir.Expr + `)\): ([a-z-]+(?:,[a-z-]+)*) — (\S.*)$`)
 	// markerCandRe は、印の候補。綴りを誤った印を markerRe との差で落とす。
 	markerCandRe = regexp.MustCompile(`^#+ *host\b`)
 	// inlineBuildRe は、前置きを通らずに道具をビルドする行。ホストで起動しても印の検査を外れるので拒む。
@@ -124,7 +124,7 @@ func scanFile(f makedecl.File) (fileScan, error) {
 		}
 		for _, idx := range callRe.FindAllStringSubmatchIndex(l.Text, -1) {
 			prefix, tool := l.Text[idx[2]:idx[3]], strings.TrimSpace(l.Text[idx[4]:idx[5]])
-			if !toolRe.MatchString(tool) {
+			if !tooldir.Valid(tool) {
 				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 道具の名前を字面で読めません", f.Name, l.No)
 			}
 			var targets []string
@@ -342,7 +342,7 @@ func ruleNames(trimmed string) ([]string, bool) {
 func parseMarker(file string, l makedecl.Line, trimmed string) (*marker, error) {
 	m := markerRe.FindStringSubmatch(trimmed)
 	if m == nil {
-		return nil, xerrors.Wrapf(errShape, "%s:%d: 印の形は `# host(<道具>): <区分>[,<区分>] — <理由>`", file, l.No)
+		return nil, xerrors.Wrapf(errShape, "%s:%d: 印の形は `# host(<区分>/<道具>): <区分>[,<区分>] — <理由>`", file, l.No)
 	}
 	cats := strings.Split(m[2], ",")
 	for _, c := range cats {

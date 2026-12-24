@@ -103,7 +103,7 @@ func Test_readInspectorShape(t *testing.T) {
 		require.True(t, ok)
 
 		o := testOptions()
-		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "usecases", "organization-baseline")
+		o.usecase = filepath.Join(filepath.Dir(self), "..", "..", "..", "usecases", "organization-baseline")
 		o.readFile = os.ReadFile
 		o.region = "eu-west-2"
 

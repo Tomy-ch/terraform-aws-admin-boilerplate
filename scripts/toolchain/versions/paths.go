@@ -18,7 +18,7 @@ const pathsCheck = "versions-check"
 // agent-check）と並べて、mise-npm-disabled-check・node-tools-lock-check（node-tools）、pin-mise-check（pin-mise）、
 // pin-pnpm-check（pin-pnpm）、py-lock-check（python-tools）と、道具のイメージの build（node-tools-image-check・
 // python-tools-image-check）を走らせる。
-var pathsTools = []string{"versions", "pin-mise", "pin-pnpm", "node-tools", "python-tools"}
+var pathsTools = []string{"toolchain/versions", "toolchain/pin-mise", "toolchain/pin-pnpm", "toolchain/node-tools", "toolchain/python-tools"}
 
 // dockerIgnore は、イメージの build が context（リポジトリの直下）から読む除外の宣言です。在るときだけ入力にする。
 const dockerIgnore = ".dockerignore"

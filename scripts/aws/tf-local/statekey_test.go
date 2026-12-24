@@ -88,7 +88,7 @@ func Test_stateKey(t *testing.T) {
 		t.Run("alias の名前が env/admin/identity のテストの直書きと一致する", func(t *testing.T) {
 			t.Parallel()
 
-			tftest, err := os.ReadFile(filepath.Join("..", "..", "env", "admin", "identity", "tests", "imports.tftest.hcl"))
+			tftest, err := os.ReadFile(filepath.Join("..", "..", "..", "env", "admin", "identity", "tests", "imports.tftest.hcl"))
 			require.NoError(t, err)
 			assert.Contains(t, string(tftest), `== "`+fmt.Sprintf(stateKeyAliasFormat, "tabp", "admin")+`"`)
 		})
@@ -96,7 +96,7 @@ func Test_stateKey(t *testing.T) {
 		t.Run("鍵 ID の形が deployment-identity の state_key_arn の validation と一致する", func(t *testing.T) {
 			t.Parallel()
 
-			tf, err := os.ReadFile(filepath.Join("..", "..", "usecases", "deployment-identity", "variables.tf"))
+			tf, err := os.ReadFile(filepath.Join("..", "..", "..", "usecases", "deployment-identity", "variables.tf"))
 			require.NoError(t, err)
 			_, block, found := strings.Cut(string(tf), `variable "state_key_arn" {`)
 			require.True(t, found)

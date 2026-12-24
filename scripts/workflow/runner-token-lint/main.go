@@ -287,7 +287,7 @@ func prefixed(name string, msgs ...string) []string {
 // launcherCore は、GitHub 用の前置きが持つべき形のうち、起動の区間です。%s は道具が token を読む変数の名前を選ぶ引数の
 // 番号。build ID のディレクトリへ置いた道具（置けなければ自分の一時ディレクトリの道具）を、token の変数への代入を前に
 // 置いて exec する。
-const launcherCore = `$(or $(%[1]s),GITHUB_TOKEN)="$${$(or $(%[1]s),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)"`
+const launcherCore = `$(or $(%[1]s),GITHUB_TOKEN)="$${$(or $(%[1]s),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(notdir $(1))"`
 
 // buildUnset は、ビルドの subshell の頭で token と make のコマンドラインの変数を外す字面です。unset が落ちたらビルドに
 // 進まないよう && でつなぐ（|| の左の subshell には set -e が効かない）。
@@ -295,22 +295,22 @@ const buildUnset = "(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && "
 
 // buildRun は、ビルドの subshell の残りの字面です。ビルドは launcherPrologue が mktemp -d で作った自分だけの一時
 // ディレクトリへ行う（.makefiles/runner.mk）。
-const buildRun = `go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; `
+const buildRun = `go -C scripts build -o "$$d/$(notdir $(1))" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; `
 
 // launcherPrologue は、前置きの頭の字面です。自分の一時ディレクトリを作る。
-const launcherPrologue = `sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); `
+const launcherPrologue = `sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).tmp.XXXXXX"); `
 
 // launcherPlace は、ビルドした道具を build ID のディレクトリへ置いて起動する置き場を d に決め、起動するディレクトリを除いて
 // 60分使われていない同じ道具のディレクトリを消す字面です。build ID の読み取りは token を外した subshell で行う。
-const launcherPlace = `if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && ` +
-	`id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; ` +
-	`if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; ` +
-	`elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; ` +
-	`find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; `
+const launcherPlace = `if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(notdir $(1))")) && ` +
+	`id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).$$id"; ` +
+	`if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(notdir $(1))" "$$t/$(notdir $(1))"; then rmdir "$$d" || true; d="$$t"; fi; ` +
+	`elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(notdir $(1))" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; ` +
+	`find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(notdir $(1)).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; `
 
 // hostUnsetValues は、token を渡さずビルドの環境から外すだけのホストの前置きの値の全体です。
 var hostUnsetValues = map[string]string{
-	"RUN_SCRIPT_HOST_ARGS": launcherPrologue + buildUnset + buildRun + launcherPlace + `exec "$$d/$(1)" "$$@"' $(1)`,
+	"RUN_SCRIPT_HOST_ARGS": launcherPrologue + buildUnset + buildRun + launcherPlace + `exec "$$d/$(notdir $(1))" "$$@"' $(notdir $(1))`,
 }
 
 // launcherValues は、GitHub 用の前置きごとの値の全体です。空白の並びを1つの空白に寄せて比べる。
@@ -320,7 +320,7 @@ var hostUnsetValues = map[string]string{
 // 変更で直す。
 var launcherValues = map[string]string{
 	"RUN_SCRIPT_HOST_GITHUB":      launcherPrologue + buildUnset + buildRun + launcherPlace + fmt.Sprintf(launcherCore, "3") + ` $(2)'`,
-	"RUN_SCRIPT_HOST_GITHUB_ARGS": launcherPrologue + buildUnset + buildRun + launcherPlace + fmt.Sprintf(launcherCore, "2") + ` "$$@"' $(1)`,
+	"RUN_SCRIPT_HOST_GITHUB_ARGS": launcherPrologue + buildUnset + buildRun + launcherPlace + fmt.Sprintf(launcherCore, "2") + ` "$$@"' $(notdir $(1))`,
 }
 
 // hostGitHubValue は、ツールランナーへ渡す token の値が持つべき形です。compose の secret は環境変数
@@ -591,9 +591,9 @@ func mappingValue(m *yaml.Node, key string) *yaml.Node {
 // canaryRunner と canaryCompose は、canary を組み立てる土台にする決定4 の形です。
 const canaryRunner = `HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" $(HOST_GITHUB_TOKEN) $(call RUN_SCRIPT_HOST_ARGS,toolchain/compose-run) -lock "$(CURDIR)/tmp/compose-build.lock" $(1)
-RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" $(2)'
-RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(1)" "$$@"' $(1)
-RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(1)")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(1)" "$$t/$(1)"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(1)" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(1).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$$d/$(1)" "$$@"' $(1)
+RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(notdir $(1))" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(notdir $(1))")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(notdir $(1))" "$$t/$(notdir $(1))"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(notdir $(1))" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(notdir $(1)).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(notdir $(1))" $(2)'
+RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(notdir $(1))" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(notdir $(1))")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(notdir $(1))" "$$t/$(notdir $(1))"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(notdir $(1))" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(notdir $(1)).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; $(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "$$d/$(notdir $(1))" "$$@"' $(notdir $(1))
+RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).tmp.XXXXXX"); (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o "$$d/$(notdir $(1))" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; if id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid "$$d/$(notdir $(1))")) && id=$$(printf "%s" "$$id" | sed "s|/|_|g") && [ -n "$$id" ]; then t="$$PWD/$(SCRIPT_BIN)/.run.$(notdir $(1)).$$id"; if mkdir "$$t" 2>/dev/null; then if mv -f "$$d/$(notdir $(1))" "$$t/$(notdir $(1))"; then rmdir "$$d" || true; d="$$t"; fi; elif touch -c "$$t" 2>/dev/null || true; [ -x "$$t/$(notdir $(1))" ]; then rm -rf "$$d" || true; d="$$t"; fi; fi; find "$$PWD/$(SCRIPT_BIN)" -maxdepth 1 -type d -name ".run.$(notdir $(1)).*" ! -path "$$d" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; exec "$$d/$(notdir $(1))" "$$@"' $(notdir $(1))
 `
 
 const canaryCompose = "services:\n" +
@@ -629,17 +629,17 @@ var canaryCases = map[string]canaryCase{
 		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 	},
 	"ビルドを tmp/bin へ直に書く": {
-		runner:  strings.Replace(canaryRunner, `-o "$$d/$(1)"`, `-o "$$PWD/$(SCRIPT_BIN)/$(1)"`, 1),
+		runner:  strings.Replace(canaryRunner, `-o "$$d/$(notdir $(1))"`, `-o "$$PWD/$(SCRIPT_BIN)/$(notdir $(1))"`, 1),
 		compose: canaryCompose,
 		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 	},
 	"共有の tmp/bin の道具を起動する": {
-		runner:  strings.Replace(canaryRunner, `exec "$$d/$(1)" $(2)`, `exec "./$(SCRIPT_BIN)/$(1)" $(2)`, 1),
+		runner:  strings.Replace(canaryRunner, `exec "$$d/$(notdir $(1))" $(2)`, `exec "./$(SCRIPT_BIN)/$(notdir $(1))" $(2)`, 1),
 		compose: canaryCompose,
 		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 	},
 	"古い一時ディレクトリを接頭辞で絞らずに消す": {
-		runner:  strings.Replace(canaryRunner, `-name ".run.$(1).*"`, `-name ".run.*"`, 1),
+		runner:  strings.Replace(canaryRunner, `-name ".run.$(notdir $(1)).*"`, `-name ".run.*"`, 1),
 		compose: canaryCompose,
 		want:    "RUN_SCRIPT_HOST_GITHUB: ビルドと起動が決定4 の形ではありません",
 	},
@@ -660,8 +660,8 @@ var canaryCases = map[string]canaryCase{
 	},
 	"ARGS 版のビルドを tmp/bin へ直に書く": {
 		runner: strings.Replace(canaryRunner,
-			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$d/$(1)"`,
-			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)"`, 1),
+			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$d/$(notdir $(1))"`,
+			"RUN_SCRIPT_HOST_GITHUB_ARGS = "+launcherPrologue+buildUnset+`go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(notdir $(1))"`, 1),
 		compose: canaryCompose,
 		want:    "RUN_SCRIPT_HOST_GITHUB_ARGS: ビルドと起動が決定4 の形ではありません",
 	},

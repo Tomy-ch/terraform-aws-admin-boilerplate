@@ -123,7 +123,7 @@ func Test_checker_checkMake(t *testing.T) {
 	dir := writeMakefile(t, `fmt:
 	@sh -c 'exec ./tmp/bin/tool "$$@"' tool fmt
 built:
-	@sh -c 'd=$$(mktemp -d "$$PWD/tmp/bin/.build.XXXXXX"); (go -C scripts build -o "$$d/tflint" ./tflint); mv -f "$$d/tflint" "$$PWD/tmp/bin/tflint"'
+	@sh -c 'd=$$(mktemp -d "$$PWD/tmp/bin/.build.XXXXXX"); (go -C scripts build -o "$$d/tflint" ./g/tflint); mv -f "$$d/tflint" "$$PWD/tmp/bin/tflint"'
 	@PATH="$(CURDIR)/tmp/bin:$$PATH" sh -c 'exec ./tmp/bin/tool "$$@"' tool lint
 unbuilt:
 	@sh -c 'exec ./tmp/bin/tool "$$@"' tool lint

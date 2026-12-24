@@ -39,7 +39,7 @@ cover-gate:
 ##
 ## 規約の正本は .claude/skills/scaffold-test。何を見るかは scripts/README.md の test-mapping 行。
 test-mapping:
-	@$(call RUN_SCRIPT,lint/test-mapping,)
+	@$(call RUN_SCRIPT,lint/test-mapping,-layout)
 
 .PHONY: go-tidy-check ## go.mod / go.sum が整っていることを検査
 go-tidy-check:
@@ -50,7 +50,7 @@ go-tidy-check:
 ## どの行を落とすかは scripts/lint/go-test-fails が持つ。標準入力を読むので、ホストで起動する（今までのレシピと同じ）。
 LOG ?= /dev/stdin
 
-# host(go-test-fails): terminal — LOG=- で端末の標準入力を読む
+# host(lint/go-test-fails): terminal — LOG=- で端末の標準入力を読む
 go-test-fails:
 	@$(call RUN_SCRIPT_HOST,lint/go-test-fails,-log "$(LOG)" -strip "$(CURDIR)/")
 

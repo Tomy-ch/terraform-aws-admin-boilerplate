@@ -1291,7 +1291,7 @@ func Test_ciDriftReportStep(t *testing.T) {
 
 		t.Run("上限は実物の terraform-drift.yaml の gh issue list の --limit と同じ", func(t *testing.T) {
 			t.Parallel()
-			raw, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "terraform-drift.yaml"))
+			raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", "terraform-drift.yaml"))
 			require.NoError(t, err)
 			m := regexp.MustCompile(`(?m)^\s+run: gh issue list .*--limit ([0-9]+) `).FindAllStringSubmatch(string(raw), -1)
 			require.Len(t, m, 1)

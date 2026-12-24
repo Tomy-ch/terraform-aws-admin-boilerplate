@@ -180,7 +180,7 @@ func applyOrCheck(root string, dryRun bool, out io.Writer) error {
 // pathsInputs は、check の判定が読む入力を返します。宣言（pinFile）と、workflowFiles が走査する workflowDir の木と、
 // 道具の build の入力である。
 func pathsInputs() []checksdecl.Input {
-	return append(checksdecl.PathInputs(pinFile, workflowDir+"/"), checksdecl.GoToolInputs(toolName)...)
+	return append(checksdecl.PathInputs(pinFile, workflowDir+"/"), checksdecl.GoToolInputs("toolchain/"+toolName)...)
 }
 
 // checkPaths は、検査 checkName の paths が、gate の定義と workflow と pathsInputs を覆うことを checksdecl.CheckCoverage で

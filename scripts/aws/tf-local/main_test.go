@@ -520,7 +520,7 @@ func Test_bucketName(t *testing.T) {
 			got, err := bucketName("tabp", "admin", "tfstate", "123456789012", "ap-northeast-1")
 			require.NoError(t, err)
 
-			tftest, err := os.ReadFile(filepath.Join("..", "..", "env", "admin", "identity", "tests", "imports.tftest.hcl"))
+			tftest, err := os.ReadFile(filepath.Join("..", "..", "..", "env", "admin", "identity", "tests", "imports.tftest.hcl"))
 			require.NoError(t, err)
 			assert.Contains(t, string(tftest), `== "`+got+`"`)
 		})
@@ -528,7 +528,7 @@ func Test_bucketName(t *testing.T) {
 		t.Run("docs/setup/bootstrap.md の make を使わない手順が同じ変数を外す", func(t *testing.T) {
 			t.Parallel()
 
-			doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "setup", "bootstrap.md"))
+			doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "setup", "bootstrap.md"))
 			require.NoError(t, err)
 			want := "grep -oE '^((" + strings.Join(awsenv.UnsetPrefixes, "|") + ")[A-Za-z0-9_]*|" + strings.Join(awsenv.UnsetNames, "|") + ")='"
 			assert.Contains(t, string(doc), want)
@@ -537,7 +537,7 @@ func Test_bucketName(t *testing.T) {
 		t.Run("docs/setup/bootstrap.md の make を使わない terraform の実行がすべて CLI の設定を読ませない", func(t *testing.T) {
 			t.Parallel()
 
-			doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "setup", "bootstrap.md"))
+			doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "setup", "bootstrap.md"))
 			require.NoError(t, err)
 			all := strings.Count(string(doc), "env $unset_env AWS_PROFILE=tabp-bootstrap")
 			require.Positive(t, all)
@@ -547,7 +547,7 @@ func Test_bucketName(t *testing.T) {
 		t.Run("docs/setup/bootstrap.md の段1 の組み立てと一致する", func(t *testing.T) {
 			t.Parallel()
 
-			doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "setup", "bootstrap.md"))
+			doc, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", "setup", "bootstrap.md"))
 			require.NoError(t, err)
 			assert.Contains(t, string(doc), `BUCKET="`+tfoutput.BucketName("tabp", "admin", tfoutput.BucketState, "${ACCOUNT_ID}", "${REGION}")+`"`)
 		})

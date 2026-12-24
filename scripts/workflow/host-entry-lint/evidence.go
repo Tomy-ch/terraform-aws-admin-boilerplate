@@ -99,8 +99,8 @@ type exemption struct {
 // noEvidence は、証拠を問わない入口（道具と入口の target の組）と区分。区分の前提がコードの字面に現れない入口に限る。
 // 印は要し、表の組の呼び出しで使われない行は落とす。表に無い区分の証拠は問う。
 var noEvidence = map[[2]string]exemption{
-	{"makefiles-readme", "help"}: {Categories: []string{"terminal"}, Reason: "一覧の表示だけを扱う（決定4）。表示だけであることは道具のコードの字面に現れない"},
-	{"agent-hook", "agent-hook-build"}: {
+	{"lint/makefiles-readme", "help"}: {Categories: []string{"terminal"}, Reason: "一覧の表示だけを扱う（決定4）。表示だけであることは道具のコードの字面に現れない"},
+	{"agent/agent-hook", "agent-hook-build"}: {
 		Categories: []string{agentHook},
 		Reason:     "エージェントの hook から毎回起動する（決定4）。起動するのは Claude Code と Codex の hook（.claude/settings.json と .codex/hooks.json から scripts/agent/agent-hook/launch.sh）で、.lefthook.yaml の command ではないので、区分の証拠に現れない",
 	},

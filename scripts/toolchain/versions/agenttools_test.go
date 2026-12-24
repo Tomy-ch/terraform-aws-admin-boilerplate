@@ -218,7 +218,7 @@ func Test_checkAgentTools(t *testing.T) {
 	t.Run("Markdown と表そのものは照らさず、数えない", func(t *testing.T) {
 		t.Parallel()
 		root := agentTree(t, map[string]string{
-			".github/release/v1.md":               "rtk を入れた\n",
+			".github/release/v1.md":                         "rtk を入れた\n",
 			"scripts/toolchain/versions/agenttools.go":      "\"rtk\"\n",
 			"scripts/toolchain/versions/agenttools_test.go": "rtk\n",
 		})
@@ -358,11 +358,11 @@ func checkAgentToolsProductionRoots(t *testing.T) {
 			target := targets[r]
 			require.NotEmpty(t, target, "本番の経路 %s に置く先を決めていない", r)
 			files := map[string]string{
-				"Makefile":                    "x:\n\t@true\n",
-				"docker-compose.yaml":         "services: {}\n",
-				"scripts/a/main.go":           "package main\n",
-				"scripts/agent/agent-hook/main.go":  "package main\n",
-				"scripts/lib/agentrules/a.go": "package agentrules\n",
+				"Makefile":                         "x:\n\t@true\n",
+				"docker-compose.yaml":              "services: {}\n",
+				"scripts/a/main.go":                "package main\n",
+				"scripts/agent/agent-hook/main.go": "package main\n",
+				"scripts/lib/agentrules/a.go":      "package agentrules\n",
 			}
 			files[target] = "x\nrtk ls\n"
 			_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, ruleScope{dirs: agentRuleDirs}, walkIndex, agentTree(t, files))
@@ -475,9 +475,9 @@ func checkAgentToolsProductionRuleJudgments(t *testing.T) {
 	}
 	prod := ruleScope{dirs: agentRuleDirs}
 	_, err := checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
-		"scripts/agent/agent-hook/a.go":     "package hook\n\n// rtk\n",
-		"scripts/lib/agentrules/b.go": "package agentrules\n\nvar x = \"rtk\"\n",
-		"scripts/agent-hookx/c.txt":   "rtk\n",
+		"scripts/agent/agent-hook/a.go": "package hook\n\n// rtk\n",
+		"scripts/lib/agentrules/b.go":   "package agentrules\n\nvar x = \"rtk\"\n",
+		"scripts/agent-hookx/c.txt":     "rtk\n",
 	})))
 	require.ErrorIs(t, err, errAgentToolUsed)
 	assert.Contains(t, err.Error(), "scripts/agent-hookx/c.txt:1")
@@ -486,8 +486,8 @@ func checkAgentToolsProductionRuleJudgments(t *testing.T) {
 
 	start := "package p\n\nimport \"os/exec\"\n\nvar c = exec.Command(\"rtk\")\n"
 	_, err = checkAgentTools(entriesOf(t, agentMise), testAgentTools, agentScanRoots, prod, walkIndex, agentTree(t, with(map[string]string{
-		"scripts/agent/agent-hook/a.go":     start,
-		"scripts/lib/agentrules/b.go": start,
+		"scripts/agent/agent-hook/a.go": start,
+		"scripts/lib/agentrules/b.go":   start,
 	})))
 	require.ErrorIs(t, err, errAgentToolUsed)
 	assert.Contains(t, err.Error(), "scripts/agent/agent-hook/a.go:5")
@@ -1011,7 +1011,7 @@ func Test_checkRuleDirs(t *testing.T) {
 
 	t.Run("本番の2つのディレクトリの中身は、本番の許可の一覧で通る", func(t *testing.T) {
 		t.Parallel()
-		n, err := checkRuleDirs(filepath.Join("..", ".."), ruleScope{dirs: agentRuleDirs, allow: agentRuleExecAllow}, walkIndex, testNames, testPatterns)
+		n, err := checkRuleDirs(filepath.Join("..", "..", ".."), ruleScope{dirs: agentRuleDirs, allow: agentRuleExecAllow}, walkIndex, testNames, testPatterns)
 		require.NoError(t, err)
 		assert.Positive(t, n.goFiles)
 		assert.Positive(t, n.textFiles, "scripts/agent/agent-hook/launch.sh を字句で照らす")
@@ -1019,7 +1019,7 @@ func Test_checkRuleDirs(t *testing.T) {
 
 	t.Run("本番の2つのディレクトリの中身は、許可の一覧が無ければ errAgentRuleDynamic", func(t *testing.T) {
 		t.Parallel()
-		_, err := checkRuleDirs(filepath.Join("..", ".."), ruleScope{dirs: agentRuleDirs}, walkIndex, testNames, testPatterns)
+		_, err := checkRuleDirs(filepath.Join("..", "..", ".."), ruleScope{dirs: agentRuleDirs}, walkIndex, testNames, testPatterns)
 		require.ErrorIs(t, err, errAgentRuleDynamic)
 		for _, a := range agentRuleExecAllow {
 			assert.Contains(t, err.Error(), a.file)
