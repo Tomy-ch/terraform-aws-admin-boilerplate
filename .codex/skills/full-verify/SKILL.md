@@ -56,15 +56,15 @@ in scope.
 
 When not to use:
 
-- 変更そのもののレビュー → `$impl-review`（差分が主題。こちらはリポジトリ全体）。
-- テストの監査 → `$test-review`。
+- Reviewing the change itself → `$impl-review` (its subject is the diff; this skill's is the whole repository).
+- Auditing tests → `$test-review`.
 - Applying fixes → this skill is read-only. It reports only; it does not fix.
 
 ## Positioning (Division of Labor with Other Skills)
 
 `$full-verify` (whole, non-diff **detection**) → `$full-apply` (**application**) form a pair. Use these
 two when you want to take an overview of the whole and fix it. For diff scope use `$impl-review`
-(adversarial, different model). テストの監査には `$test-review` を使う。
+(adversarial, different model). For auditing tests use `$test-review`.
 
 ## Arguments (with Defaults)
 
@@ -88,7 +88,7 @@ The analysis root is always the repository root, language is always auto-detecte
 verifiers may only list, search and read files.
 
 `file` granularity is one file = one unit. Generated artifacts (`*.gen.*` / `*_mock.go`),
-生成物のディレクトリ（このリポジトリには生成**区間**しか無い —— terraform-docs の区間、`make *-apply` が書くインラインブロック。ディレクトリ単位では除外するものが無い）, and
+generated directories (this repository has only generated **regions** — the terraform-docs regions and the inline blocks that `make *-apply` writes — so there is nothing to exclude per directory), and
 valueless files (LICENSE/lock/images/dotfiles) are always excluded. A unit with zero findings gets a
 single line `問題なし` in `mod_<id>.md`, which is skipped on resume = a completion marker.
 
