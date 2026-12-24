@@ -22,7 +22,9 @@ PYTHON_SYNC_LOCK := tmp/python-tools-sync.lock
 
 ifeq ($(RUNNER_MODE),host)
 GO_TOOL :=
+# host(node-tools): lockfile — RUNNER_MODE=host では、lockfile を frozen で入れた npm 側の道具をホストで起動する（決定7・17）
 NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
+# host(python-tools): lockfile — RUNNER_MODE=host では、lockfile をハッシュ照合つきで同期した PyPI 側の道具をホストで起動する（決定7・15）
 PY_TOOL = $(call RUN_SCRIPT_HOST_ARGS,python-tools) exec -in "$(CURDIR)/$(PYTHON_TOOLS_IN)" -lockfile "$(CURDIR)/$(PYTHON_TOOLS_LOCK)" -venv "$(CURDIR)/$(PYTHON_TOOLS_VENV)" -lock "$(CURDIR)/$(PYTHON_SYNC_LOCK)"
 else
 # ホストの gh からトークンを借りる。未認証の GitHub API は 60 req/hour・IP 単位で、
@@ -76,7 +78,7 @@ BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); d
 
 ## 提供段のコンテナに無い前提を要する道具の起動。RUN_SCRIPT と同じく直下で実行する。
 ##
-## どの前提に当たるかは呼び出し元の .mk のコメントが持つ（.makefiles/README.md）。
+## どの前提に当たるかは、呼び出し元の .mk の入口の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（scripts/host-entry-lint）。
 RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	d=$$(mktemp -d "$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX"); \
 	(go -C scripts build -o "$$d/$(1)" ./$(1)) || { rc=$$?; rmdir "$$d" || true; exit $$rc; }; \
