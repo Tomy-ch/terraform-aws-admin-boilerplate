@@ -1,157 +1,124 @@
 ---
 name: canonicalize-doc
 description: >-
-  Create or sync an English-canonical / Japanese-translation Markdown pair for a README, SKILL, or ADR, preserving heading structure, code blocks, and link targets 1:1. **This skill cannot run today**: ADR-0701 決定6 makes Japanese canonical and 決定7 forbids translation pairs (`*.ja.md`), which is exactly what this skill produces. It refuses to write anything until 決定7 has been changed in the form ADR-0001 決定2 prescribes — a 停止点 owned by ADR-0001 決定2-3, decided by a human, and **the shape of any such change is not recorded anywhere yet**. Use it once that change has landed and a document needs its counterpart produced or re-synced. Do NOT use it to write a document's content (`sync-readme` / the owning document per ADR-0701 決定2), to edit Accepted ADR bodies, or to translate ad hoc — a one-off translation that lands in the tree is exactly what 決定7 forbids.
+  Create or sync the English-canonical `X.md` / Japanese-translation `X.ja.md` pair that ADR-0701 決定6-7 require for every Markdown document — ADRs, READMEs, `docs/**`, skills, agent definitions, `AGENTS.md`. Two directions: migrate (move today's Japanese into `X.ja.md` with `git mv`, then write the English `X.md`) and sync (the canonical changed; bring `X.ja.md` back in line). It keeps headings, code blocks, link targets, generated regions and markers 1:1, writes the translation note and no frontmatter on the translation, and finishes only when `make doc-pair-lint` passes. Use it whenever a document is added or edited (the same change must update both sides), when an area of the tree is being migrated to pairs, or on 「訳を作って」「対を合わせて」「英語の正本にして」「canonicalize-doc」. It is also the one exception to "never read `*.ja.md`": it may read the single pair it was pointed at, for the duration of the run. Do NOT use it to decide what a document says (the owning document per ADR-0701 決定2; README listings are `sync-readme`), to change a decision while translating an ADR (that is a stop point under ADR-0001 決定2), or for documents the exemption list in the doc-pair declaration names.
 ---
 
 # Canonicalize Doc
 
-正本と訳文の対を作る、あるいは同期させる。**ただしこのリポジトリでは、今日それを行ってはならない。**
+文書の英語の正本 `X.md` と、日本語の訳 `X.ja.md` の対を作る・合わせる。規則の正本は
+[ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定6-9 であり、ここへ写さない。
+ここが持つのは手順と、検査が見ない部分（訳の文の意味）をどう守るかだけである。
 
-## 走る前に止まる条件（これが最初の手順である）
+## 対の形（検査が見るもの）
 
-[ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) は2つを述べている。
+`make doc-pair-lint` が照らす。何を照らすかは `scripts/README.md` の doc-pair-lint 行が持つ。手で守るのは
+次の形で、どれかが崩れると検査が落ちる。
 
-- **決定6** —— 文書の正本を日本語とする。
-- **決定7** —— 同一内容の翻訳ペアを作らない。`*.ja.md` のような訳文ファイルを置かない。
+- 訳は正本と同じディレクトリに `<name>.ja.md` として置く。正本は訳へリンクしない。
+- 訳の最初の空でない行は、正本を名指す引用の注記である。
 
-このスキルの成果物はその決定7 が禁じているものそのものである。したがって:
+  ```markdown
+  > このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+  ```
 
-1. **`docs/adr/0701-documentation-ownership-and-language.md` を開いて確かめる。** Status が
-   `Superseded by` なら、`docs/adr/README.md` の一覧から後継の ADR を辿り、その決定を読む。読んだ決定が
-   今も翻訳ペアを禁じているなら、**ここで止まる。** ユーザーへそう報せ、ファイルを1つも書かない。
-2. 決定7 の改定は**停止点**である（`AGENTS.md` *停止点*、ADR-0001 決定2-3）。改定の形は
-   ADR-0001 決定2 が持つ。
-   このスキルがその判断を代行しない。**スキルが自分で規則の例外を宣言することは、抜け道である。**
-3. 改定が済んでいるなら、改定後の決定が定める**正本の側と訳文の命名**を読み、
-   以下の既定より優先させる。このスキルの記述は、改定が landing した時点の形を先取りした
-   ものにすぎない。
-
-**このスキルが将来どう使われるかは、まだどの文書も決めていない。** ADR-0701 の *見直し条件* は
-3つ（日本語を読まない開発者の継続的な参加 / 生成区間の増加 / 決定11 の例外の増加）を挙げており、
-特定のリリースを条件に挙げてはいない。
-**したがって、ここに「いつ・どう切り替えるか」を書かない** —— 書けばそれが、どの決定にも
-支えられていない唯一の記述になる。
+  スキル・エージェントの定義の訳は、末尾に「スキル（役）としては読み込まれません。」を足す。
+- **訳は frontmatter を持たない。** `.claude/agents/` の `.ja.md` は、frontmatter があると Claude Code が
+  役として読み込む（実測）。スキルの `name` / `description` は英語で、正本の frontmatter にだけ置く。
+- 見出しのレベルの列、コードブロック（言語の札と中身のバイト）、リンク先の列、生成区間とその中身、
+  `sample:` の印は、正本と訳で同じにする。**コードブロックは訳さない** —— 中のコメントも、そのまま写す。
+- 訳を持たない文書（免除）と、移行中の未訳の区分は、doc-pair の宣言（`.agents/doc-pair/doc-pair.toml`）が持つ。
 
 ## When to Use
 
-決定7 が改定された後に:
+- 文書を足す・直す変更の中で、もう片方を合わせる（ADR-0701 決定7: 同じ変更で両側を変える。正本が先）。
+- 移行: まだ日本語の1本しか無い文書を、英語の正本と日本語の訳の対にする。
+- 対がずれた（doc-pair-lint が落ちた、レビューで意味のずれが見つかった）ので合わせ直す。
 
-- 正本しか無い文書の対の片側を作る。
-- 両方在るが、ずれた対を同期させる。
+Do NOT use it for:
 
-Supported document types（改定後の決定が別を定めればそちらが勝つ）:
-
-- Claude Code のスキル: `.claude/skills/<name>/` の `SKILL.md` とその対。
-- README: 同じディレクトリに並べる `README.md` とその対。
-- `docs/**` の文書: `docs/<path>/<name>.md` とその対。**Accepted ADR の本文は対象外**
-  —— 決定そのものであり、その変更は停止点である（ADR-0001 決定2-3）。`AGENTS.md` の *保護された文書* が守る。
-
-Do NOT use this skill for:
-
-- 文書の**内容**を書くこと。何をどこへ書くかは ADR-0701 決定2 の所有表が持ち、README の
-  同期は `sync-readme` が持つ。ここが行うのは言語の写しだけである。
-- Accepted ADR の本文。
-- terraform-docs の生成区間、`.terraform.lock.hcl`、`*-pin.toml`、workflow のインラインブロック
-  （ADR-0701 決定4、`AGENTS.md` トリップワイヤ4）。
+- 文書の**内容**を決めること。何をどこへ書くかは ADR-0701 決定2 の所有表が持ち、README の一覧は
+  `sync-readme` が持つ。ここが行うのは言語の写しだけである。
+- ADR を訳すついでに決定を変えること。決定の番号・数・意味は 1:1 に保つ。意味を変えたくなったら、
+  それは ADR の改めであり停止点である（ADR-0001 決定2）。
+- 生成区間の中身を直すこと（生成器が持つ。ADR-0701 決定4）。
 
 ## First Step: Confirm Input
 
-止まる条件を通過したうえで、**起動直後に `AskUserQuestion` を呼ぶ**。
+起動直後に `AskUserQuestion` で2つを確かめる。引数や直前のメッセージに候補があれば添える。
 
-1. **Source file path** —— ユーザーが指している文書（正本か訳文か）。
-2. **Direction** —— 何を作るか:
-   - `canonical-from-translation`: 訳文から正本を起こす。
-   - `translation-from-canonical`: 正本から訳文を起こす。
-   - `sync-both`: 両方在る。差分を突き合わせ、更新されるべき側を書き直す。
+1. **対象** —— 文書のパス（1件、またはディレクトリ。ディレクトリなら、その下の対象を列挙して見せる）。
+2. **向き** ——
+   - `migrate`: 日本語の1本しか無い。日本語を `X.ja.md` へ移し、英語の `X.md` を書く。
+   - `sync`: 正本（英語）が変わった。訳を合わせる。
+   - `sync-from-translation`: 訳の側だけが直された（本来は正本が先）。正本へ写したうえで訳を整える。
 
-手順:
-
-1. スキルの引数や直前のメッセージにパスがあれば候補として挙げる。
-2. 周囲のディレクトリを見て、対になるファイルと、実際に使われている命名の慣習を検出する。
-3. `AskUserQuestion` を呼ぶ。
-   - Question 1: 「対象のファイルパスを確認してください」（検出した候補を添える）
-   - Question 2: 「どちらの向きで作りますか？」（既に在るファイルから推奨を決めて添える）
-   - `sync-both` なら: 「この同期で、どちらを正としますか？」
-
-**パスと向きが確定するまで、翻訳のためにファイルを読み書きしない。**
+確定するまで、対象を読み書きしない。
 
 ## 変更してよい範囲
 
-`AGENTS.md` *変更してよい範囲* に従う。このスキルの実行中に触れてよいのは:
-
-- 確認した source ファイル。
-- その対となるファイル（新規作成または書き直し）。
-- それ以外は触れない。
-
-実行中も保護され続けるもの: `AGENTS.md` / `CLAUDE.md`、Accepted ADR の本文、`LICENSE`、生成区間。
+- 確認した対の2ファイル（`migrate` では `git mv` で生まれる `X.ja.md` を含む）。
+- doc-pair の宣言の、その区分の移行中の行（区分を訳し終えたら外す）。
+- それ以外は触れない。`AGENTS.md` と Accepted ADR を訳すことは所有者が承認している（2026-12-24）が、
+  意味を変える編集は承認の外である。
 
 ## Execution Steps
 
-### 1. Read the source
+### 1. 読む
 
-確認した source を全文読む。`sync-both` なら両方読む。
+対象を全文読む。`sync` なら正本と訳の両方、`migrate` なら日本語の1本。**この実行で読んでよい `.ja.md` は、
+指された対の1つだけである**（`AGENTS.md` の言語の節）。
 
-### 2. Determine the output path
-
-- `canonical-from-translation`: `foo.<訳文の接尾辞>.md` → `foo.md`（同じディレクトリ）。
-- `translation-from-canonical`: `foo.md` → `foo.<訳文の接尾辞>.md`（同じディレクトリ）。
-- `sync-both`: 正としなかった側を書き直す。
-
-接尾辞と、どちらが正本かは、改定後の決定が持つ。**ここへ写さない。**
-
-### 3. Translate (or sync)
-
-- 見出しの構造、リストの入れ子、コードブロック、リンクの宛先を**そのまま**保つ。
-- 訳すのは散文と、元から訳されていたコードブロック内のコメントだけ。
-- **訳さないもの**: 識別子、ファイルパス、コマンド、コードそのもの。ADR-0701 決定8 が英語のまま
-  置くと定めたもの（HCL の識別子、ファイル名、commit message の prefix、技術用語）は、
-  どちら側でも英語のままである。
-- スキルのファイルなら、frontmatter の規約は 改定後の決定が定めるものに従う。
-
-### 4. Write the output
-
-- 生成したファイルを出力先へ書く。
-- `sync-both` なら、正としなかった側だけへ書く。
-
-### 5. Verify
-
-- 見出しの数と文言を突き合わせる。1:1 で対応すること。
-- コードブロックがバイト単位で一致することを確かめる（散文を訳した箇所を除く）。
-- 綺麗に対応付けられなかった節を報告し、どう解決するかをユーザーへ訊く。
-
-### 6. Verify with Markdown Lint
-
-書き終えたら:
+### 2. migrate なら、まず移す
 
 ```sh
-make ai-md-fix
+git mv path/to/X.md path/to/X.ja.md
+```
+
+`git mv` を使うのは、日本語の履歴を訳の側に残すためである。そのうえで `X.ja.md` の先頭に注記を置き、frontmatter が
+あれば外す（スキル・役なら、frontmatter は次の段で正本へ写す）。
+
+**移しと注記だけを先に1つの commit にする**（`git add X.ja.md` してから commit）—— 同じ commit で `X.md` を作り直すと、
+git は `X.md` の変更と `X.ja.md` の新規として記録し、rename として辿れない。ただしスキル（`SKILL.md`）と役の定義は
+例外で、移しと英語の正本を同じ commit にする —— 正本を欠いたスキル・役はエージェントに読み込まれず（Codex のスキルと
+両環境の役は `make skill-lint` も落とす。pre-commit でも走る）、移しだけの commit を置けない。その場合、訳の履歴は
+rename として辿れない。
+
+### 3. 書く
+
+- `migrate`: `X.ja.md` から英語の `X.md` を書く。スキル・役なら frontmatter（`name`、英語の
+  `description`）を正本に置く。
+- `sync`: 正本の差分を訳へ写す。訳の他の部分は書き換えない。
+- 見出しの構造、リストの入れ子、表の列、リンク先、コードブロック、生成区間、印をそのまま保つ。
+- 訳さないもの: 識別子、ファイルパス、コマンド、コード、ADR-0701 決定8 が英語のまま置くと定めたもの。
+- ADR の決定の番号、`ADR-NNNN` の参照、`<scope>/ADR-NNNN` の参照は、両側で同じ番号を同じ場所に置く。
+- 英語は、平叙で短い文にする。意味を足さず、落とさない。
+
+### 4. 確かめる
+
+検査は git が追跡するファイルを読む。正本と訳の両方を `git add` してから走らせる —— 訳だけを足して正本を足していなければ
+「正本の無い訳」として落ち、正本だけが追跡されて訳を足していなければ、訳は照らされない（猶予の外なら「訳がありません」）。
+
+```sh
+make ai-doc-pair-lint
 make ai-md-lint
 ```
 
-`make md-fix` は `markdownlint-cli2 --fix` をリポジトリ全体へ掛け、自動で直せるもの（見出し・リスト・
-コードブロック周りの空行、行末の空白、ファイル末尾の改行）を直す。`make md-lint` がその結果を
-`.markdownlint-cli2.yaml` に照らして検査する。
+ADR を触ったなら `make ai-adr-lint`、スキル・役を触ったなら `make ai-skill-lint` も走らせる。どれも
+exit code で確かめる。検査が見ない訳の文の意味の一致は、正本と訳を節ごとに並べて読み、ずれを報告する。
 
-残った違反は手で直す（見出しの階層、重複する見出し、裸の URL —— 自動修正が解けないもの）。
-**`make ai-md-lint` が綺麗に終わるまで、完了と報告しない。**
+### 5. 報告する
 
-`make md-fix` はリポジトリ全体に効くので、対と無関係な Markdown を書き換えることがある。
-完了を報告するとき、そのファイルを列挙する。
+対にした・合わせたファイル、外した移行中の行、検査の結果（コマンドと exit code）、意味の読み合わせで
+直したところ・直せなかったところ。
 
 ## Checklist
 
-- [ ] **ADR-0701 決定7 の改定を確かめた。** 済んでいなければ、ファイルを1つも書かずに止めた。
-- [ ] source のパスを `AskUserQuestion` で確認した。
-- [ ] 向きを確認した。`sync-both` なら、どちらを正とするかも確認した。
-- [ ] 出力先が、改定後の決定が定める命名に従っている。
-- [ ] 見出しの構造とコードブロックが 1:1 である。
-- [ ] `make ai-md-lint` が綺麗に終わった。
-- [ ] 対の外のファイルを書き換えていない。
-
-## Notes
-
-- 確認した対の外のファイルを書き換えない。
-- 識別子・パス・コマンド・技術用語を訳さない。
-- **一度きりの翻訳をツリーへ落とさない。** 決定7 が禁じているのはまさにそれであり、
-  「対にしないから訳文ではない」という読み替えは通らない。
+- [ ] 対象と向きを `AskUserQuestion` で確かめた。
+- [ ] `migrate` では `git mv` で日本語を `X.ja.md` へ移し、注記などの変更を `git add X.ja.md` で足した。移しと注記だけを
+  先に1つの commit にした（スキルと役の定義は、英語の正本も同じ commit にした）。
+- [ ] 検査の前に、正本と訳の両方を `git add` した。
+- [ ] 訳の先頭に注記があり、訳に frontmatter が無い。
+- [ ] 見出し・コードブロック・リンク先・生成区間・印が 1:1 で、`make ai-doc-pair-lint` が exit 0。
+- [ ] ADR なら、決定の番号と意味を変えていない。`make ai-adr-lint` が exit 0。
+- [ ] 指された対の外の `.ja.md` を読んでいない。対の外のファイルを書き換えていない。
