@@ -287,6 +287,10 @@ func Test_readCalled(t *testing.T) {
 			src:   "on:\n  workflow_call:\n    secrets:\njobs:\n  x:\n    permissions:\n      contents: read\n",
 			perms: map[string]string{"contents": "read"},
 		},
+		"null の tag を付けた mapping の secrets も名前を拾う": {
+			src:   "on:\n  workflow_call:\n    secrets: !!null {OPT: {required: false}}\njobs:\n  x:\n    permissions:\n      contents: read\n",
+			perms: map[string]string{"contents": "read"}, secrets: []string{"OPT"},
+		},
 		"secrets は宣言の順に並べる": {
 			src:   "on:\n  workflow_call:\n    secrets:\n      B:\n      A:\njobs:\n  x:\n    permissions:\n      contents: read\n",
 			perms: map[string]string{"contents": "read"}, secrets: []string{"B", "A"},
@@ -305,6 +309,7 @@ func Test_readCalled(t *testing.T) {
 	bad := map[string]string{
 		"workflow_call.secrets が mapping でない": "on:\n  workflow_call:\n    secrets: [A]\njobs:\n  x:\n    permissions:\n      contents: read\n",
 		"workflow_call.secrets が別名":           "x: &s\n  A:\non:\n  workflow_call:\n    secrets: *s\njobs:\n  x:\n    permissions:\n      contents: read\n",
+		"workflow_call.secrets が null を指す別名":  "x: &s\non:\n  workflow_call:\n    secrets: *s\njobs:\n  x:\n    permissions:\n      contents: read\n",
 		"YAML として読めない":                        "on: [\n",
 		"空の文書":                                "",
 		"jobs が無い":                            "on:\n  workflow_call:\n",

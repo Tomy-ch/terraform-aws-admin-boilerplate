@@ -206,7 +206,7 @@ func readCalled(raw []byte) (called, error) {
 	_, wc := lookup(on, "workflow_call")
 	_, sec := lookup(wc, "secrets")
 	switch {
-	case sec == nil || sec.ShortTag() == "!!null":
+	case sec == nil || sec.Kind == yaml.ScalarNode && sec.ShortTag() == "!!null":
 	case sec.Kind == yaml.MappingNode:
 		for i := 0; i < len(sec.Content); i += 2 {
 			out.secrets = append(out.secrets, sec.Content[i].Value)
