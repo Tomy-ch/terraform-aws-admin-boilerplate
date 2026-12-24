@@ -16,6 +16,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/markers"
 	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
+	"terraform-aws-boilerplate/scripts/lib/removedtree"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -32,6 +33,8 @@ var fixtureDomains = []domain{
 	{name: "scan", paths: []string{".github/workflows/scan.yaml", "scan.properties"}, actions: []string{"acme/scan", "acme/shared"}},
 	{name: "tool", paths: []string{"tool"}},
 }
+
+var errListFixture = xerrors.New("一覧を得られません")
 
 func writeTree(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -106,12 +109,22 @@ func Test_run(t *testing.T) {
 
 		t.Run("check は件数を書き、何も書き換えない", func(t *testing.T) {
 			t.Parallel()
-			root, list := fixtureTree(t)
-			writeChecks(t, root, treeFixture())
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
 			var w bytes.Buffer
 			require.NoError(t, run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
 			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
 			assert.FileExists(t, filepath.Join(root, "scan.properties"))
+		})
+
+		t.Run("paths-apply は導いた paths を宣言へ書く", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func([]string) []string { return []string{} }))
+			var w bytes.Buffer
+			require.NoError(t, run([]string{"paths-apply"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
+			assert.Equal(t, "✅ sample-remove paths-apply: "+checksdecl.File+" の "+removedtree.Check+" の paths を書きました\n", w.String())
+			require.NoError(t, checkDerivedPaths(root, p))
 		})
 
 		t.Run("apply --dry-run は計画を書き、何も書き換えない", func(t *testing.T) {
@@ -140,7 +153,7 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, args := range [][]string{nil, {"bogus"}, {"check", "x"}, {"apply", "--force"}, {"apply", "--dry-run", "x"}} {
+		for _, args := range [][]string{nil, {"bogus"}, {"check", "x"}, {"paths-apply", "x"}, {"apply", "--force"}, {"apply", "--dry-run", "x"}} {
 			t.Run("引数 "+strings.Join(args, " ")+" は使い方のエラーにする", func(t *testing.T) {
 				t.Parallel()
 				err := run(args, t.TempDir(), fixtureDomains, noList, &bytes.Buffer{})
@@ -154,6 +167,59 @@ func Test_run(t *testing.T) {
 			writeChecks(t, root, withTree(treeFixture(), treeCheck, without("scripts/sample-remove/**")))
 			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
 			require.ErrorIs(t, err, errTreePaths)
+		})
+
+		t.Run("check は取り除いた後に名前が残れば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			writeTree(t, root, map[string]string{"docs/a.md": "scan.properties を読む\n"})
+			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return append(list, "docs/a.md"), nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errLeftover)
+		})
+
+		t.Run("check は取り除いた後の木の線の検証の検査の paths が導いたものと違えば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, without("README.md")))
+			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errDerivedPaths)
+		})
+
+		t.Run("paths-apply は宣言に検査が無ければ宣言を書き換えずに errMissingCheck を返す", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, treeFixture())
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			err = run([]string{"paths-apply"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errMissingCheck)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+		})
+
+		t.Run("check は2回目のファイルの一覧を取れなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			calls := 0
+			listOnce := func(string) ([]string, error) {
+				calls++
+				if calls > 1 {
+					return nil, errListFixture
+				}
+				return list, nil
+			}
+			require.ErrorIs(t, run([]string{"check"}, root, fixtureDomains, listOnce, &bytes.Buffer{}), errListFixture)
+		})
+
+		t.Run("paths-apply は manifest のパスが無ければ何も書かずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"README.md": "<!-- sample:line -->\n"})
+			err := run([]string{"paths-apply"}, root, fixtureDomains, func(string) ([]string, error) { return []string{"README.md"}, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errMissingPath)
 		})
 
 		t.Run("apply は manifest のパスが無ければ何も書かずに落ちる", func(t *testing.T) {

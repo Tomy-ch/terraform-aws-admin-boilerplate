@@ -126,6 +126,12 @@ type gateSpec struct {
 	gated     bool
 	types     []string
 	scheduled bool
+	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
+	setup string
+	// callerShape は、空でなければ、call-* の job の形を [callerFindings] の代わりに検査する。
+	callerShape func(file string, j wfJob) []lintreport.Finding
+	// calledShape は、空でなければ、call-* の job が呼ぶ workflow を検査する。
+	calledShape func(d wfDoc) []lintreport.Finding
 }
 
 // stepSpec は、make の入口を起動する step の形。keys は step に置ける key、env は env に置ける key。needs が真なら、
@@ -181,6 +187,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 			findings = append(findings, gateWorkflowFindings(g, d, in.checksPath, byName)...)
 		}
 	}
+	findings = append(findings, removedFindings(in, byName, failed)...) // sample:line
 	if d, ok := byName[lineVerifyFile]; ok {
 		findings = append(findings, lineVerifyTriggerFindings(d)...)
 	}
@@ -635,6 +642,45 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 		add(1, "%s の tree の検査が0件です。定期の検証が何も走らせません", checksPath)
 	}
 
+	jobs := classifyGateJobs(s, d)
+	callers, wantIDs := callerSetFindings(s, d, checksPath, byName, jobs.callers)
+	findings = append(findings, callers...)
+	return append(findings, fixedJobFindings(s, d, jobs, wantIDs)...)
+}
+
+// gateJobs は、gate の形の workflow の job を役割ごとに分けたもの。
+type gateJobs struct {
+	judges, changes, notifies, setups, callers []wfJob
+}
+
+// classifyGateJobs は、d の job を、s の形での役割ごとに分けます。
+func classifyGateJobs(s gateSpec, d wfDoc) gateJobs {
+	var g gateJobs
+	for _, j := range d.jobs {
+		switch {
+		case s.setup != "" && j.id == s.setup:
+			g.setups = append(g.setups, j)
+		case s.scheduled && j.id == notifyFailureJob:
+			g.notifies = append(g.notifies, j)
+		case !s.scheduled && j.id == s.job:
+			g.judges = append(g.judges, j)
+		case s.gated && j.id == changesJob:
+			g.changes = append(g.changes, j)
+		case strings.HasPrefix(j.id, checksdecl.CallerPrefix):
+			g.callers = append(g.callers, j)
+		}
+	}
+	return g
+}
+
+// callerSetFindings は、call-* の job の集合が s の検査と両方向で一致し、各々が s の形であることを検査し、検査ごとの
+// job の id の並びも返します。
+func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wfDoc, callers []wfJob) ([]lintreport.Finding, []string) {
+	var findings []lintreport.Finding
+	add := func(line int, format string, args ...any) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)})
+	}
+
 	want := make(map[string]checksdecl.Check, len(s.checks))
 	wantIDs := make([]string, 0, len(s.checks))
 	for _, c := range s.checks {
@@ -642,64 +688,84 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 		want[id] = c
 		wantIDs = append(wantIDs, id)
 	}
-
 	got := map[string]bool{}
-	callers := 0
-	var judges, changes, notifies []wfJob
-	for _, j := range d.jobs {
-		switch {
-		case s.scheduled && j.id == notifyFailureJob:
-			notifies = append(notifies, j)
-		case !s.scheduled && j.id == s.job:
-			judges = append(judges, j)
-		case s.gated && j.id == changesJob:
-			changes = append(changes, j)
-		case strings.HasPrefix(j.id, checksdecl.CallerPrefix):
-			callers++
-			c, ok := want[j.id]
-			if !ok {
-				add(j.line, "job `%s` は %s に無い検査を呼んでいます", j.id, checksPath)
-				continue
-			}
-			got[j.id] = true
-			_, uses := j.get("uses")
-			if exp := localWorkflowPrefix + c.Workflow; uses == nil || uses.Kind != yaml.ScalarNode || uses.Value != exp {
-				add(j.line, "job `%s` の uses: は `%s` にします", j.id, exp)
-			}
-			findings = append(findings, callerFindings(s, d.file, j, c, byName[c.Workflow])...)
+	for _, j := range callers {
+		c, ok := want[j.id]
+		if !ok {
+			add(j.line, "job `%s` は %s に無い検査を呼んでいます", j.id, checksPath)
+			continue
 		}
+		got[j.id] = true
+		findings = append(findings, callerJobFindings(s, d.file, j, c, byName)...)
 	}
 	for _, id := range wantIDs {
 		if !got[id] {
 			add(1, "%s の検査 `%s` を呼ぶ job `%s` がありません", checksPath, strings.TrimPrefix(id, checksdecl.CallerPrefix), id)
 		}
 	}
-	if callers != len(wantIDs) {
-		add(1, "%s* の job は %d 件、%s の検査は %d 件です", checksdecl.CallerPrefix, callers, checksPath, len(wantIDs))
+	if len(callers) != len(wantIDs) {
+		add(1, "%s* の job は %d 件、%s の検査は %d 件です", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
+	}
+	return findings, wantIDs
+}
+
+// oneJobFormat は、決まった役割の job がちょうど1つでないことの文。
+const oneJobFormat = "job `%s` は 1 件必要です（実際: %d）"
+
+// fixedJobFindings は、s の形が求める決まった役割の job（changes・取り除きの job・通知・判定）を検査します。
+func fixedJobFindings(s gateSpec, d wfDoc, g gateJobs, wantIDs []string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	missing := func(id string, n int) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: fmt.Sprintf(oneJobFormat, id, n)})
 	}
 
 	if s.gated {
-		if len(changes) != 1 {
-			add(1, "job `%s` は 1 件必要です（実際: %d）", changesJob, len(changes))
+		if len(g.changes) != 1 {
+			missing(changesJob, len(g.changes))
 		} else {
-			findings = append(findings, stepFindings(changesJob, d, changes[0], changesStep)...)
+			findings = append(findings, stepFindings(changesJob, d, g.changes[0], changesStep)...)
 		}
 	}
 
-	if s.scheduled {
-		if len(notifies) != 1 {
-			add(1, "job `%s` は 1 件必要です（実際: %d）", notifyFailureJob, len(notifies))
+	switch {
+	case s.setup != "":
+		if len(g.setups) != 1 {
+			missing(s.setup, len(g.setups))
+		}
+		return findings
+	case s.scheduled:
+		if len(g.notifies) != 1 {
+			missing(notifyFailureJob, len(g.notifies))
 			return findings
 		}
-		return append(findings, notifyFailureFindings(d.file, notifies[0], wantIDs)...)
+		return append(findings, notifyFailureFindings(d.file, g.notifies[0], wantIDs)...)
 	}
 
-	if len(judges) != 1 {
-		add(1, "job `%s` は 1 件必要です（実際: %d）", s.job, len(judges))
+	if len(g.judges) != 1 {
+		missing(s.job, len(g.judges))
 		return findings
 	}
-	findings = append(findings, judgeFindings(s.job, d.file, judges[0], append(append([]string{}, s.fixed...), wantIDs...))...)
-	return append(findings, stepFindings(s.job, d, judges[0], s.step)...)
+	findings = append(findings, judgeFindings(s.job, d.file, g.judges[0], append(append([]string{}, s.fixed...), wantIDs...))...)
+	return append(findings, stepFindings(s.job, d, g.judges[0], s.step)...)
+}
+
+// callerJobFindings は、call-* の job 1つの uses: が宣言の workflow を名指し、job と呼ばれる workflow が s の形であることを
+// 検査します。
+func callerJobFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, byName map[string]wfDoc) []lintreport.Finding {
+	var findings []lintreport.Finding
+	_, uses := j.get("uses")
+	if exp := localWorkflowPrefix + c.Workflow; uses == nil || uses.Kind != yaml.ScalarNode || uses.Value != exp {
+		findings = append(findings, lintreport.Finding{File: file, Line: j.line, Message: fmt.Sprintf("job `%s` の uses: は `%s` にします", j.id, exp)})
+	}
+	if s.callerShape != nil {
+		findings = append(findings, s.callerShape(file, j)...)
+	} else {
+		findings = append(findings, callerFindings(s, file, j, c, byName[c.Workflow])...)
+	}
+	if called, ok := byName[c.Workflow]; ok && s.calledShape != nil {
+		findings = append(findings, s.calledShape(called)...)
+	}
+	return findings
 }
 
 const notifyIf = "always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
