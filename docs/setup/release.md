@@ -50,6 +50,44 @@ drift の検査は、各 env のデプロイブランチの先頭を plan する
 
 線の作成は、その線の `line-verify` を起動する（API で作った ref も push の workflow を起こす。`docs/setup/bootstrap.md` の段4 と同じ）。新しい線から昇格するのは、その最初の `line-gate` が成功してからにする。
 
+<!-- sonarcloud:begin -->
+線を切ったら、新しい線へ最初の Pull Request を merge する前に、SonarCloud の main branch を新しい線の名前へ改名し、改名の後に新しい線の解析を `workflow_dispatch` で起動する。
+
+- `sonarcloud-branch.yaml` の push による自動の解析は、GitHub の既定のブランチへの push が対象である。線の作成の push は、既定のブランチが切り替わる前の event なので解析しない。そのため、改名の後の最初の解析は手で起動する。
+- 既定のブランチが新しい線へ切り替わった後、改名の前に新しい線へ push すると、その解析は main でない branch として扱われるか、plan によっては受け付けられないおそれがある。改名を先に済ませる。
+
+手順は次のとおり。
+
+1. 既定のブランチが新しい線へ切り替わったことを確かめてから、プロジェクトの key と新しい線を変数に置く。
+
+   ```sh
+   SONAR_PROJECT_KEY=$(sed -n 's/^sonar\.projectKey=//p' sonar-project.properties)
+   NEW_LINE=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name)
+   ```
+
+2. main branch を改名する。SonarCloud のプロジェクトの Administration > Branches で行うか、プロジェクトを管理できる利用者の token（`SONAR_USER_TOKEN`）で次を打つ。
+
+   ```sh
+   curl -sS --fail-with-body -X POST https://sonarcloud.io/api/project_branches/rename \
+     -H "Authorization: Bearer $SONAR_USER_TOKEN" \
+     --data-urlencode "project=$SONAR_PROJECT_KEY" \
+     --data-urlencode "name=$NEW_LINE"
+   ```
+
+3. 一覧を読み、新しい線の `isMain` が `true` であることを確かめる。`true` でなければ、4 へ進まない。
+
+   ```sh
+   curl -sS --fail-with-body --get https://sonarcloud.io/api/project_branches/list --data-urlencode "project=$SONAR_PROJECT_KEY"
+   ```
+
+4. 新しい線の解析を起動する。run が成功し、3 の一覧の `analysisDate` が新しくなったことを確かめる。
+
+   ```sh
+   gh workflow run sonarcloud-branch.yaml --ref "$NEW_LINE"
+   ```
+
+<!-- sonarcloud:end -->
+
 前の実行が異常終了して `tmp/release/<版>.lock`が残ったときは、ほかの実行が無いことを確かめてから消す。
 
 ## 4. 未達のとき

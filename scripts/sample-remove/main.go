@@ -79,7 +79,7 @@ var manifest = []domain{
 	{
 		name:    "sonarcloud",
 		class:   classLicensed,
-		paths:   []string{".github/workflows/sonarcloud.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
+		paths:   []string{".github/workflows/sonarcloud.yaml", ".github/workflows/sonarcloud-branch.yaml", "sonar-project.properties", "scripts/sonar-findings", ".makefiles/github/sonarcloud.mk"},
 		actions: []string{"SonarSource/sonarqube-scan-action"},
 		checks:  []string{"sonarcloud"},
 		leftovers: []leftover{
