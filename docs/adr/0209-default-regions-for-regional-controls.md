@@ -98,7 +98,7 @@ Config.1（"Config.1 requires that AWS Config is enabled in all Regions in which
 
 - Unit Test: `modules/default-regions/tests/`（件数と代表の要素）、権限を持つ usecase の文書の完全一致と長さ、Deny の Action とリージョンごとの Allow の Action の一致
 - Policy Test（`make tf-policy`）: 置く usecase の reference の plan のリージョンが `decl.json` の `default_regions` に過不足なく在ること、CI の role の、ARN のリージョンを `*` にした Allow と Deny の対応と Deny の集合、CI の role の Allow が名指すリージョンが使うリージョンに限られること、対象の policy が入力に在ること（`PLAN-REGION-*`）
-- `make egress-check`、`scripts/egress` の Go のテスト
+- `make egress-check`、`scripts/toolchain/egress` の Go のテスト
 
 ## 影響
 

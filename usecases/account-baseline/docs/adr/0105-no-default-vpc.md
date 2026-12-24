@@ -64,7 +64,7 @@ AWS Control Tower は、Account Factory で作るアカウントと landing zone
 - Policy Test: `deny-baseline-stop` に、主体の例外を持たない `ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet` の Deny が在ることと、CI の plan・apply の role の既定の VPC の読み取りが17リージョンに限られ、削除の Action を持たないことを確かめる（`PLAN-ORG-*`、`PLAN-REGION-*`）
 - 実 plan: 6つの workload root の CI の plan が、決定3 の検査を評価して通ること
 - 初回の削除: 入口が、組ごとに依存を数えて書かない組を出し、消した組を読み戻して0件と記録すること（`docs/setup/account-baseline.md`）。メンバーでは、立ち上げの手順（`docs/setup/member-bootstrap.md`）の中で行う
-- Unit Test（`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーの identity root の plan の入口が、17リージョンのどれかの既定の VPC、読めないリージョン、読んだリージョンが17に足りないことで失敗すること
+- Unit Test（`scripts/aws/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーの identity root の plan の入口が、17リージョンのどれかの既定の VPC、読めないリージョン、読んだリージョンが17に足りないことで失敗すること
 
 ## 影響
 

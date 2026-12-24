@@ -38,7 +38,7 @@ organization-baseline/ADR-0101 決定7 は、EC2 の declarative policy（`ec2-d
    <!-- sample:replace-with -->
    <!-- = - 抑止: Checkov の CKV_AWS_18・CKV2_AWS_62・CKV_AWS_144 と KICS の f861041c を `internal/ec2-report/main.tf` で抑止する。Checkov の CKV_AWS_18・CKV2_AWS_62・CKV_AWS_144、KICS の f861041c の理由の正本は本決定とする（repository-wide/ADR-0501 決定13）。ほかの抑止（KICS の 7ebc9038・e38a8e0a・e592a0c5・4bc4dd4c、Semgrep の 1件）の理由は、その抑止を置いたファイルのコメントが持つ。 -->
    <!-- sample:replace-end -->
-7. make の入口 `setup-organization-baseline-ec2-report`・`-check`・`-cancel`（`scripts/setup`）は、資格情報が report の role のセッションで、組織の管理アカウントであることを書き込みの前に確かめる。`-check` は、`setup-organization-baseline-ec2-report` が出した report の ID を受け、その report の Bucket と対象が一致しなければ落とす。最新の report を選ぶと、開始を打ち忘れたときに前回の `complete` を通すためである。判定の規則は手順書（`docs/setup/organization-baseline.md` 3.15）と `scripts/setup` の Go のテストが持つ。
+7. make の入口 `setup-organization-baseline-ec2-report`・`-check`・`-cancel`（`scripts/aws/setup`）は、資格情報が report の role のセッションで、組織の管理アカウントであることを書き込みの前に確かめる。`-check` は、`setup-organization-baseline-ec2-report` が出した report の ID を受け、その report の Bucket と対象が一致しなければ落とす。最新の report を選ぶと、開始を打ち忘れたときに前回の `complete` を通すためである。判定の規則は手順書（`docs/setup/organization-baseline.md` 3.15）と `scripts/aws/setup` の Go のテストが持つ。
 
 ## ネイティブ統合で解けない理由
 
@@ -98,13 +98,13 @@ Bucket の書き手と Key Policy の名指しに、wildcard の無い role の 
 ## 保証範囲
 
 - 保証すること: Bucket の設定（Public Access Block・ACL の無効・版管理・SSE-KMS・lifecycle）、Bucket Policy が Deny の6つの文だけであること、role の信頼が `organization_admin` の permission set の role の pattern に限る1つの文だけであること、role の inline policy の文、role の書き込み先と Bucket Policy の書き手と Key Policy の S3 経由の object が一致すること、Key Policy がアカウントの root を名指さず、管理を apply-identity の role（鍵の削除を除く）と break-glass の role に、読み取りを plan の role に、暗号操作を report の role と S3 経由と Bucket の object に限ること
-- 保証しないこと: report の書き込みが identity policy だけで通ること、report の書き込みが開始の資格情報の失効の後も通ること、要約の属性の名前と値の対応（`scripts/setup` の表）が当たること。いずれも初回の実行で確かめる（手順書 3.15）
+- 保証しないこと: report の書き込みが identity policy だけで通ること、report の書き込みが開始の資格情報の失効の後も通ること、要約の属性の名前と値の対応（`scripts/aws/setup` の表）が当たること。いずれも初回の実行で確かめる（手順書 3.15）
 
 ## 検証方法
 
 - Unit Test: `internal/ec2-report/tests/` が Bucket・Bucket Policy・暗号化と Key Policy・role の信頼と inline policy と排他を固定する。`tests/contract.tftest.hcl` が出力 `ec2_report` を固定する
 - Policy Test: `conftest/plan/organization_baseline_ec2_report.rego`（`PLAN-EC2R-*`）が信頼と書き込み先の一致と Key Policy の名指しの形を、`conftest/plan/resource_policy_exclusive.rego`（`PLAN-RPE-*`）が Bucket Policy と Key Policy が唯一であることと Bucket Policy の文の数を見る
-- Go のテスト: `scripts/setup` の入口の前提の検査と判定
+- Go のテスト: `scripts/aws/setup` の入口の前提の検査と判定
 - 実環境: 手順書 3.15 の初回の実行で、report の object が在ることと要約の属性の対応を確かめる
 
 ## 影響
