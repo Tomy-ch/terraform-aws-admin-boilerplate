@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -27,7 +29,7 @@ type agentBody struct {
 	body []byte
 }
 
-// collectAgentBodies は、2つの環境の役の本文を集めます。Claude Code の側は `.md` の全体、Codex の側は
+// collectAgentBodies は、2つの環境の役の本文を集めます。Claude Code の側は `.md` の全体（隣に訳が在ればその全体も）、Codex の側は
 // `.toml` の developer_instructions です。developer_instructions を持たないか文字列でない宣言は本文に
 // 入れません（欠けは checkAgentDecl が違反として報告します）。
 //
@@ -39,9 +41,18 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 		file := claudeAgentsDir + "/" + name + claudeAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailure, file)
 		}
 		bodies = append(bodies, agentBody{dir: claudeAgentsDir, file: file, body: content})
+		ja := claudeAgentsDir + "/" + name + translationExt
+		content, err = os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(ja))))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, xerrors.Wrapf(err, readFailure, ja)
+		default:
+			bodies = append(bodies, agentBody{dir: claudeAgentsDir, file: ja, body: content})
+		}
 	}
 	if len(bodies) == 0 {
 		return nil, xerrors.Wrapf(errNoAgentBody, "%s", claudeAgentsDir)
@@ -52,7 +63,7 @@ func collectAgentBodies(root string, agents pair) ([]agentBody, error) {
 		file := codexAgentsDir + "/" + name + codexAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailure, file)
 		}
 		values, err := parseTOML(content)
 		if err != nil {
