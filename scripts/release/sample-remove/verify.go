@@ -184,6 +184,10 @@ func termHits(content string, terms []string) []string {
 // （ディレクトリは配下の全部）、印を持つファイル、取り除き方と検査の集合を決める [treeExtras] と宣言のファイルを、字の順に
 // 重ねずに返す。
 func derivedPaths(root string, p plan, decl checksdecl.Decl) ([]string, error) {
+	// select で選ぶ検査は paths を持たない（gate は取り除きに関わるかで選ぶ）。
+	if i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == removedtree.Check }); i >= 0 && decl.Checks[i].Select != "" {
+		return []string{}, nil
+	}
 	checks, err := removedtree.Checks(decl)
 	if err != nil {
 		return nil, err

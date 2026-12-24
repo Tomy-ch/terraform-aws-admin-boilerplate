@@ -35,6 +35,7 @@ import (
 	"scripts/lib/checksdecl"
 	"scripts/lib/markers"
 	"scripts/lib/releasecheckdecl"
+	"scripts/lib/removaltouch"
 	"scripts/lib/removedtree"
 	"scripts/lib/xerrors"
 )
@@ -126,11 +127,16 @@ var manifest = []domain{
 			".github/workflows/removed-tree-verify.yaml",
 			".github/actions/apply-sample-removal",
 			"scripts/lib/removedtree",
+			"scripts/lib/removaltouch",
+			"scripts/release/ci-gate/removal.go",
+			"scripts/release/ci-gate/removal_test.go",
+			".github/workflows/sample-remove-scan.yaml",
+			".github/settings/removal-scope.json",
 			"scripts/workflow/required-check-lint/removed.go",
 			"scripts/workflow/required-check-lint/removed_test.go",
 			".makefiles/github/operation/sample-remove.mk",
 		},
-		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
+		checks: []string{"sample-remove-check", "sample-remove-scan", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
 			{makefilesReadme, makefilesReadmeLeftover},
 		},
@@ -221,7 +227,10 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 		if err := writeDerivedPaths(root, p); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths を書きました\n", checksdecl.File, removedtree.Check)
+		if err := writeScope(root, rest, p); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths と、%s を書きました\n", checksdecl.File, removedtree.Check, removaltouch.File)
 		return nil
 	case args[0] == "apply":
 		a, err := parseApplyArgs(args[1:], ds)
@@ -296,6 +305,9 @@ func runCheck(root string, ds []domain, list func(string) ([]string, error), w i
 		}
 	}
 	if err := checkDerivedPaths(root, p); err != nil {
+		return err
+	}
+	if err := checkScope(root, rest, p); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",

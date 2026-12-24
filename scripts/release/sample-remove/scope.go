@@ -1,0 +1,202 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"scripts/lib/atomicwrite"
+	"scripts/lib/checksdecl"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/removaltouch"
+	"scripts/lib/xerrors"
+)
+
+var (
+	errScopeDrift = xerrors.New("❌ 取り除きの範囲の宣言が、manifest から導いたものと違います（make sample-remove-paths-apply で書き直します）")
+	errImports    = xerrors.New("❌ 取り除く道具が import する package を辿れません")
+)
+
+// deriveScope は、残っている domain rest と、それをすべて取り除く plan p から、取り除きの範囲の宣言を導きます（ADR-0603
+// 決定17）。名前空間と名前は rest の印の名前空間と [leftoverTerms]。パスは、消すパス（ディレクトリは配下の全部）、取り除く
+// 道具が import する scripts の package、取り除きが書き換える宣言（検査の宣言・pin・usecase ごとの必須の検査・jsonKeys の
+// ファイル）と、この宣言自身を、字の順に重ねずに並べる。
+func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error) {
+	var paths []string
+	for _, d := range p.deletes {
+		info, err := os.Lstat(filepath.Join(root, d))
+		if err != nil {
+			return removaltouch.Scope{}, xerrors.Wrapf(errMissingPath, "%s", d)
+		}
+		if info.IsDir() {
+			d += "/**"
+		}
+		paths = append(paths, d)
+	}
+	deps, err := importClosure(root, toolPackages(root, rest))
+	if err != nil {
+		return removaltouch.Scope{}, err
+	}
+	for _, dep := range deps {
+		paths = append(paths, dep+"/**")
+	}
+	paths = append(paths, checksdecl.File, pinFile, releasecheckdecl.File, removaltouch.File)
+	for _, d := range rest {
+		for _, k := range d.jsonKeys {
+			paths = append(paths, k.file)
+		}
+	}
+	slices.Sort(paths)
+	terms := leftoverTerms(rest)
+	slices.Sort(terms)
+	return removaltouch.Scope{Namespaces: namespaces(rest), Terms: slices.Compact(terms), Paths: slices.Compact(paths)}, nil
+}
+
+// toolPackages は、rest の取り除く道具の domain が消すパスのうち、テストでない Go のファイルを持つ scripts の下の
+// ディレクトリ（取り除く道具の package）の import path を返します。取り除く道具が取り除き済みなら空。
+func toolPackages(root string, rest []domain) []string {
+	var out []string
+	for _, d := range rest {
+		if d.classOf() != classRemover {
+			continue
+		}
+		for _, p := range d.paths {
+			if strings.HasPrefix(p, "scripts/") && hasGoFiles(filepath.Join(root, filepath.FromSlash(p))) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+func hasGoFiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go")
+	})
+}
+
+// importClosure は、package pkgs が（テストを除いて）直接・間接に import する scripts の package の、リポジトリ直下からの
+// ディレクトリを字の順に返します。pkgs 自身は含めない（消すパスとして範囲に入る）。辿った package に Go のファイルが無いとき、
+// 読めないときは errImports —— 閉包が縮むと、道具の入力の変更で取り除いた後の木を検査しない。
+func importClosure(root string, pkgs []string) ([]string, error) {
+	seen := map[string]bool{}
+	for _, p := range pkgs {
+		seen[p] = true
+	}
+	queue := slices.Clone(pkgs)
+	var out []string
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		imports, err := packageImports(root, cur)
+		if err != nil {
+			return nil, err
+		}
+		for _, imp := range imports {
+			if !strings.HasPrefix(imp, "scripts/") || seen[imp] {
+				continue
+			}
+			seen[imp] = true
+			queue = append(queue, imp)
+			out = append(out, imp)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// packageImports は、package pkg の、テストでない Go のファイルの import path を返します。
+func packageImports(root, pkg string) ([]string, error) {
+	dir := filepath.Join(root, filepath.FromSlash(pkg))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errImports, "%s: %v", pkg, err)
+	}
+	var out []string
+	files := 0
+	fset := token.NewFileSet()
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		files++
+		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			return nil, xerrors.Wrapf(errImports, "%s/%s: %v", pkg, name, err)
+		}
+		for _, s := range f.Imports {
+			p, err := strconv.Unquote(s.Path.Value)
+			if err != nil {
+				return nil, xerrors.Wrapf(errImports, "%s/%s: %v", pkg, name, err)
+			}
+			out = append(out, p)
+		}
+	}
+	if files == 0 {
+		return nil, xerrors.Wrapf(errImports, "%s に Go のファイルがありません", pkg)
+	}
+	return out, nil
+}
+
+// renderScope は、宣言の字面（2つの空白で字下げした JSON と、末尾の改行）を返します。
+func renderScope(s removaltouch.Scope) ([]byte, error) {
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return nil, xerrors.Wrap(err, "取り除きの範囲の宣言の組み立て")
+	}
+	return append(b, '\n'), nil
+}
+
+// checkScope は、宣言の字面が [deriveScope] から作ったものとちょうど同じで、[removaltouch.ParseScope] で読めることを
+// 確かめます。
+func checkScope(root string, rest []domain, p plan) error {
+	want, err := deriveScope(root, rest, p)
+	if err != nil {
+		return err
+	}
+	wantRaw, err := renderScope(want)
+	if err != nil {
+		return err
+	}
+	got, err := os.ReadFile(filepath.Clean(filepath.Join(root, removaltouch.File)))
+	if err != nil {
+		return readErr(removaltouch.File, err)
+	}
+	if _, err := removaltouch.ParseScope(got); err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, removaltouch.File))
+	}
+	if !bytes.Equal(got, wantRaw) {
+		return xerrors.Wrap(errScopeDrift, removaltouch.File)
+	}
+	return nil
+}
+
+// writeScope は、宣言を [deriveScope] から書きます。
+func writeScope(root string, rest []domain, p plan) error {
+	s, err := deriveScope(root, rest, p)
+	if err != nil {
+		return err
+	}
+	raw, err := renderScope(s)
+	if err != nil {
+		return err
+	}
+	if _, err := removaltouch.ParseScope(raw); err != nil {
+		return xerrors.Join(errRead, xerrors.Wrap(err, removaltouch.File))
+	}
+	if err := atomicwrite.Apply(map[string]string{filepath.Join(root, removaltouch.File): string(raw)}, 0o644); err != nil {
+		return xerrors.Wrap(err, "❌ 書き換えに失敗しました")
+	}
+	return nil
+}

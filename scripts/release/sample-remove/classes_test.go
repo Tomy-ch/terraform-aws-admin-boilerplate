@@ -524,6 +524,7 @@ func Test_runCheck(t *testing.T) {
 			t.Parallel()
 			root, list, p := fixturePlan(t)
 			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			require.NoError(t, writeScope(root, fixtureDomains, p))
 			var w bytes.Buffer
 			require.NoError(t, runCheck(root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
 			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
