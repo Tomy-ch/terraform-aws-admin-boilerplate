@@ -334,7 +334,8 @@ func Test_statementAllows(t *testing.T) {
 	t.Parallel()
 
 	req := retryRequest{Action: createPolicyAction, Resource: r2PolicyARN}
-	st := func(raw string) map[string]json.RawMessage {
+	st := func(t *testing.T, raw string) map[string]json.RawMessage {
+		t.Helper()
 		var m map[string]json.RawMessage
 		require.NoError(t, json.Unmarshal([]byte(raw), &m))
 
@@ -352,7 +353,7 @@ func Test_statementAllows(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			match, determinate, ok := statementAllows(st(c.raw), req)
+			match, determinate, ok := statementAllows(st(t, c.raw), req)
 			assert.Equal(t, [3]bool{c.match, c.determinate, c.ok}, [3]bool{match, determinate, ok})
 		})
 	}

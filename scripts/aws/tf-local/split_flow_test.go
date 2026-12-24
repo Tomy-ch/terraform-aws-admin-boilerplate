@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,17 @@ func readOptional(t *testing.T, path string) string {
 	require.NoError(t, err)
 
 	return string(raw)
+}
+
+// savedState は、path に保存された state の JSON を読み戻します。
+func savedState(t *testing.T, path string) ciState {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var s ciState
+	require.NoError(t, json.Unmarshal(raw, &s))
+
+	return s
 }
 
 func Test_removeStale(t *testing.T) {
@@ -142,7 +154,21 @@ func Test_keepApplied(t *testing.T) {
 		assert.True(t, s.Applied)
 		assert.Equal(t, "applied", s.Stage)
 		assert.Equal(t, retryDone, s.Retry)
-		assert.FileExists(t, path)
+		saved := savedState(t, path)
+		assert.True(t, saved.Applied)
+		assert.Equal(t, "applied", saved.Stage)
+		assert.Equal(t, retryDone, saved.Retry)
+	})
+
+	t.Run("やり直しでなければ、やり直しの状態を変えずに残す", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "state.json")
+		s := ciState{Mode: ciModeApply, Stage: stageApply, Retry: retryArmed}
+		require.NoError(t, keepApplied(&s, path, 0, false))
+		saved := savedState(t, path)
+		assert.True(t, saved.Applied)
+		assert.Equal(t, "applied", saved.Stage)
+		assert.Equal(t, retryArmed, saved.Retry)
 	})
 
 	t.Run("終了コードが 0 でなければ、何も変えず書かない", func(t *testing.T) {
@@ -207,7 +233,10 @@ func Test_applyFailed(t *testing.T) {
 		require.ErrorIs(t, applyFailed(&s, path, applyTimedOut, "timeout", false), errApplyTimeout)
 		assert.Equal(t, "timeout", s.Stage)
 		assert.True(t, s.Established)
-		assert.FileExists(t, path)
+		saved := savedState(t, path)
+		assert.Equal(t, "timeout", saved.Stage)
+		assert.True(t, saved.Established)
+		assert.Empty(t, saved.Retry)
 	})
 
 	t.Run("やり直しの lock の失敗は初回の apply の失敗として残し、errApplyFailed", func(t *testing.T) {
@@ -218,6 +247,11 @@ func Test_applyFailed(t *testing.T) {
 		assert.Equal(t, stageApply, s.Stage)
 		assert.Equal(t, retryFailed, s.Retry)
 		assert.Contains(t, s.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
+		saved := savedState(t, path)
+		assert.Equal(t, stageApply, saved.Stage)
+		assert.Equal(t, retryFailed, saved.Retry)
+		assert.True(t, saved.Established)
+		assert.Contains(t, saved.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
 	})
 }
 
@@ -290,11 +324,22 @@ func Test_ciFinishSummary(t *testing.T) {
 		d, summary, output := flowOutputs(t)
 		s := ciState{Mode: ciModePlan, Root: "admin-identity", Summary: "要約"}
 		require.NoError(t, ciFinishSummary(s, d))
-		assert.NotContains(t, readOptional(t, summary), "apply が終わりました")
+		got := readOptional(t, summary)
+		assert.True(t, strings.HasPrefix(got, "### admin-identity\n\n要約\n\n"), got)
+		assert.NotContains(t, got, "apply が終わりました")
 		assert.Empty(t, readOptional(t, output))
 	})
 
-	t.Run("apply の入口で書けなければ、失敗の種類 applied を書こうとして errCIOutput", func(t *testing.T) {
+	t.Run("apply の入口で job summary を書けなければ、outputs に plan と失敗の種類 applied を書いて errCIOutput", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		output := filepath.Join(dir, "output.txt")
+		d := deps{environ: []string{"GITHUB_STEP_SUMMARY=" + dir, "GITHUB_OUTPUT=" + output}, stderr: &bytes.Buffer{}}
+		require.ErrorIs(t, ciFinishSummary(ciState{Mode: ciModeApply, Root: "admin-identity", Summary: "要約"}, d), errCIOutput)
+		assert.Equal(t, "plan=要約\nfailure=applied\n", readOptional(t, output))
+	})
+
+	t.Run("apply の入口で outputs も書けなければ、失敗の種類を書けなかった誤りも併せて errCIOutput", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		d := deps{environ: []string{"GITHUB_STEP_SUMMARY=" + dir, "GITHUB_OUTPUT=" + dir}, stderr: &bytes.Buffer{}}

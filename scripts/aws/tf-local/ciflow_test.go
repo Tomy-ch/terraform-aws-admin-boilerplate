@@ -823,6 +823,20 @@ func Test_ciPrepareState(t *testing.T) {
 		assert.False(t, s.Close)
 	})
 
+	t.Run("aws は state の隣の一時ディレクトリで起動し、state を保存してからそのディレクトリを消す", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModePlan, "tabp", "admin", "identity", "p", f.base, f.header, f.state)
+		require.NoError(t, err)
+		saved, err := loadCIState(f.state)
+		require.NoError(t, err)
+		assert.Contains(t, saved.Done, stagePrepare)
+		assert.Contains(t, readKnob(t, f.k, "calls.log"), stepCallerIdentity+" prepare-")
+		left, err := filepath.Glob(filepath.Join(filepath.Dir(f.state), "prepare-*"))
+		require.NoError(t, err)
+		assert.Empty(t, left)
+	})
+
 	t.Run("root の宣言を読めなければ、identity root の apply を準備しない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)

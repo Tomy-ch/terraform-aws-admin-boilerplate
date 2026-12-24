@@ -273,7 +273,8 @@ func Test_writeDriftRecord(t *testing.T) {
 		assert.True(t, wrote)
 		got, err := driftrecord.Read(filepath.Join(dir, "drift-record-admin-identity.json"))
 		require.NoError(t, err)
-		assert.Equal(t, driftrecord.Clean, got.Result)
+		assert.Equal(t, driftrecord.Record{State: "admin-identity", SHA: commitSHA, Tree: treeSHA, Result: driftrecord.Clean},
+			driftrecord.Record{State: got.State, SHA: got.SHA, Tree: got.Tree, Result: got.Result})
 	})
 
 	t.Run("drift でない入口と、commit を出さなかった job は書かない", func(t *testing.T) {

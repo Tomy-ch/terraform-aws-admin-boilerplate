@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/hashicorp/hcl/v2"
@@ -253,7 +254,8 @@ func Test_configResourceAttr(t *testing.T) {
 	t.Cleanup(func() { _ = root.Close() })
 	entries, err := fs.ReadDir(root.FS(), ".")
 	require.NoError(t, err)
-	entry := func(name string) fs.DirEntry {
+	entry := func(t *testing.T, name string) fs.DirEntry {
+		t.Helper()
 		for _, e := range entries {
 			if e.Name() == name {
 				return e
@@ -266,7 +268,7 @@ func Test_configResourceAttr(t *testing.T) {
 
 	t.Run("構成のファイルの block の数と attr の式を返す", func(t *testing.T) {
 		t.Parallel()
-		n, expr, ok := configResourceAttr(root, entry("main.tf"), "aws_iam_role", "r", "permissions_boundary")
+		n, expr, ok := configResourceAttr(root, entry(t, "main.tf"), "aws_iam_role", "r", "permissions_boundary")
 		require.True(t, ok)
 		assert.Equal(t, 1, n)
 		assert.NotNil(t, expr)
@@ -275,7 +277,7 @@ func Test_configResourceAttr(t *testing.T) {
 	for _, name := range []string{"note.txt", ".hidden.tf"} {
 		t.Run(name+" は構成として読まず0件", func(t *testing.T) {
 			t.Parallel()
-			n, expr, ok := configResourceAttr(root, entry(name), "aws_iam_role", "r", "permissions_boundary")
+			n, expr, ok := configResourceAttr(root, entry(t, name), "aws_iam_role", "r", "permissions_boundary")
 			assert.True(t, ok)
 			assert.Zero(t, n)
 			assert.Nil(t, expr)
@@ -285,10 +287,26 @@ func Test_configResourceAttr(t *testing.T) {
 	for _, name := range []string{"bad.tf", "saved.tf.json"} {
 		t.Run(name+" は読めないので偽", func(t *testing.T) {
 			t.Parallel()
-			_, _, ok := configResourceAttr(root, entry(name), "aws_iam_role", "r", "permissions_boundary")
+			_, _, ok := configResourceAttr(root, entry(t, name), "aws_iam_role", "r", "permissions_boundary")
 			assert.False(t, ok)
 		})
 	}
+
+	t.Run("列挙した後に消えた .tf は読めないので偽", func(t *testing.T) {
+		t.Parallel()
+		goneDir := writeConfigDir(t, map[string]string{"gone.tf": "resource \"aws_iam_role\" \"r\" {}\n"})
+		goneRoot, err := os.OpenRoot(goneDir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = goneRoot.Close() })
+		listed, err := fs.ReadDir(goneRoot.FS(), ".")
+		require.NoError(t, err)
+		require.Len(t, listed, 1)
+		require.NoError(t, os.Remove(filepath.Join(goneDir, "gone.tf")))
+		n, expr, ok := configResourceAttr(goneRoot, listed[0], "aws_iam_role", "r", "permissions_boundary")
+		assert.False(t, ok)
+		assert.Zero(t, n)
+		assert.Nil(t, expr)
+	})
 }
 
 func Test_scopePolicyARN(t *testing.T) {

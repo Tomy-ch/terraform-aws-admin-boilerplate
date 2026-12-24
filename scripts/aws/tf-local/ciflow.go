@@ -417,7 +417,13 @@ func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile,
 	if s.Region, err = rootRegion(dir, d.readFile); err != nil {
 		return s, err
 	}
-	if err := ciResolveBackend(d, &s, env, root); err != nil {
+	// state の保存は、aws を起動した一時ディレクトリを消すより先に行う（defer の cleanup は save の後に走る）。
+	work, cleanup, err := workdir.Temp(filepath.Dir(out), "prepare-")
+	if err != nil {
+		return s, xerrors.Wrap(errCIState, err.Error())
+	}
+	defer cleanup()
+	if err := ciResolveBackend(d, &s, work, env, root); err != nil {
 		return s, err
 	}
 	s.done(stagePrepare)
@@ -479,13 +485,9 @@ func ciWriteHeader(d deps, stdout io.Writer, out, header string) error {
 	return nil
 }
 
-// ciResolveBackend は、s.Region と s.Profile の資格情報で aws を起動し、s.Account・s.OutBucket・s.InitArgs を決めます。
-func ciResolveBackend(d deps, s *ciState, env, root string) error {
-	work, cleanup, err := workdir.Temp(filepath.Dir(s.Out), "prepare-")
-	if err != nil {
-		return xerrors.Wrap(errCIState, err.Error())
-	}
-	defer cleanup()
+// ciResolveBackend は、作業ディレクトリ work で s.Region と s.Profile の資格情報の aws を起動し、s.Account・s.OutBucket・
+// s.InitArgs を決めます。work は消さない。
+func ciResolveBackend(d deps, s *ciState, work, env, root string) error {
 	awsEnv := localEnv(d.environ, s.Profile, "AWS_REGION="+s.Region)
 	identity, err := ciRunTool(d.tool, work, awsEnv, stepCallerIdentity, d.stderr)
 	if err != nil {
