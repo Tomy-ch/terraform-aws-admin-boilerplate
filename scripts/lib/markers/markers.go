@@ -198,3 +198,42 @@ func restore(line string) (string, error) {
 	}
 	return g[1] + g[2], nil
 }
+
+// Layout は、1つのファイルの、名前空間1つの印の在りか。行番号は1から数える。
+type Layout struct {
+	// InRegion は、行番号ごとに、その行が印の区間に含まれるか（印の行を含む）。添字0は使わない。
+	InRegion []bool
+	// Marks は、印の行の行番号を昇順に並べたもの。
+	Marks []int
+}
+
+// Layout は、content の印の区間と印の行を返します。印の解釈に失敗するときは、[Markers.Strip] と同じエラーを返します。
+func (m Markers) Layout(content string) (Layout, error) {
+	if _, err := m.Strip(content); err != nil {
+		return Layout{}, err
+	}
+	lines := strings.Split(content, "\n")
+	l := Layout{InRegion: make([]bool, len(lines)+1)}
+	depth, replace := 0, false
+	for i, line := range lines {
+		no := i + 1
+		kind, ok, _ := m.kind(strings.TrimSuffix(line, "\r"))
+		if ok {
+			l.Marks = append(l.Marks, no)
+			l.InRegion[no] = true
+			switch kind {
+			case "begin":
+				depth++
+			case "end":
+				depth--
+			case "replace-begin":
+				replace = true
+			case "replace-end":
+				replace = false
+			}
+			continue
+		}
+		l.InRegion[no] = depth > 0 || replace
+	}
+	return l, nil
+}
