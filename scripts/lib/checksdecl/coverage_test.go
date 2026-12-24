@@ -432,6 +432,22 @@ func Test_alwaysRunFindings(t *testing.T) {
 	}
 }
 
+func Test_alwaysRunFindings_select(t *testing.T) {
+	t.Parallel()
+
+	decl := declOf(Check{Name: "a", Paths: []string{}, Select: SelectRemoval})
+	t.Run("select の検査は paths が空でも理由を求めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, alwaysRunFindings(decl, nil))
+	})
+	t.Run("select の検査が常に走る一覧に在れば外すよう求める", func(t *testing.T) {
+		t.Parallel()
+		got := alwaysRunFindings(decl, []AlwaysRunCheck{{Name: "a", Reason: "全体を読む"}})
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "検査 a は select で選ぶ検査です")
+	})
+}
+
 func Test_runWalk_visit(t *testing.T) {
 	t.Parallel()
 

@@ -114,7 +114,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		if err != nil {
 			return err
 		}
-		should, err := selectChecks(judged, d, files, o.baseRef, b, func() (branchdecl.Branches, error) {
+		should, err := selectChecks(judged, d, checksdecl.Change{Files: files}, o.baseRef, b, func() (branchdecl.Branches, error) {
 			_, hb, err := readDecls(g, o.head)
 			return hb, err
 		})

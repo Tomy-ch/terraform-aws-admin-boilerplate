@@ -191,7 +191,7 @@ func widen(base, head []string) []string {
 // Pull Request の木の分岐の宣言で選ぶ（ADR-0603 決定17）。足した検査を base の分岐の宣言で選ぶと、同じ変更が
 // 足したデプロイブランチの env を plan_env に持つ検査が、その env を知らない宣言で [checksdecl.ErrPlanEnv] になる。
 // Pull Request の木の分岐の宣言は、足した検査があるときにだけ headBranches で読む。
-func selectChecks(judged, base checksdecl.Decl, files []string, baseRef string, b branchdecl.Branches, headBranches func() (branchdecl.Branches, error)) ([]string, error) {
+func selectChecks(judged, base checksdecl.Decl, ch checksdecl.Change, baseRef string, b branchdecl.Branches, headBranches func() (branchdecl.Branches, error)) ([]string, error) {
 	inBase := map[string]bool{}
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
@@ -213,7 +213,7 @@ func selectChecks(judged, base checksdecl.Decl, files []string, baseRef string, 
 			}
 			decl = head
 		}
-		ok, err := c.Selected(files, baseRef, decl)
+		ok, err := c.Selected(ch, baseRef, decl)
 		if err != nil {
 			return nil, err
 		}

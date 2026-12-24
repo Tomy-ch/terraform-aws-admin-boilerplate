@@ -38,28 +38,28 @@ func TestDecl_Select(t *testing.T) {
 
 		t.Run("変更が0件でも常に走る検査は走らせる", func(t *testing.T) {
 			t.Parallel()
-			got, err := d.Select(nil, "release/v0.2.0", testBranches())
+			got, err := d.Select(Change{}, "release/v0.2.0", testBranches())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always"}, got)
 		})
 
 		t.Run("当たる path の検査を宣言の順に加える", func(t *testing.T) {
 			t.Parallel()
-			got, err := d.Select([]string{"env/admin/main.tf", "scripts/a.go"}, "release/v0.2.0", testBranches())
+			got, err := d.Select(Change{Files: []string{"env/admin/main.tf", "scripts/a.go"}}, "release/v0.2.0", testBranches())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always", "go", "plan"}, got)
 		})
 
 		t.Run("bases が deploy の検査はデプロイブランチ宛でだけ走らせる", func(t *testing.T) {
 			t.Parallel()
-			got, err := d.Select(nil, "production", testBranches())
+			got, err := d.Select(Change{}, "production", testBranches())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always", "release"}, got)
 		})
 
 		t.Run("plan は env へ運ばない base では走らせない", func(t *testing.T) {
 			t.Parallel()
-			got, err := d.Select([]string{"env/admin/main.tf"}, "hotfix/v0.2.1", testBranches())
+			got, err := d.Select(Change{Files: []string{"env/admin/main.tf"}}, "hotfix/v0.2.1", testBranches())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always"}, got)
 		})
@@ -70,14 +70,14 @@ func TestDecl_Select(t *testing.T) {
 
 		t.Run("base が線でもデプロイブランチでもなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
-			_, err := d.Select(nil, "feature/x", testBranches())
+			_, err := d.Select(Change{}, "feature/x", testBranches())
 			require.ErrorIs(t, err, ErrBase)
 		})
 
 		t.Run("plan_env の env を持つデプロイブランチが無ければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			bad := Decl{Checks: []Check{{Name: "plan", Paths: []string{}, Scope: ScopeTree, Required: boolp(true), PlanEnv: "security", Contexts: []string{"plan-security"}}}}
-			_, err := bad.Select(nil, "release/v0.2.0", testBranches())
+			_, err := bad.Select(Change{}, "release/v0.2.0", testBranches())
 			require.ErrorIs(t, err, ErrPlanEnv)
 		})
 	})
@@ -190,7 +190,26 @@ func TestCheck_Selected(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := plan.Selected(c.files, c.base, testBranches())
+			got, err := plan.Selected(Change{Files: c.files}, c.base, testBranches())
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	removal := Check{Name: "removal", Paths: []string{}, Scope: ScopeTree, Required: boolp(true), Select: SelectRemoval}
+	for name, c := range map[string]struct {
+		ch   Change
+		base string
+		want bool
+	}{
+		"select の検査は取り除きに関わる変更で走る":            {Change{Files: []string{"a.go"}, RemovalTouched: true}, "release/v0.0.0", true},
+		"select の検査は paths が空でも関わらない変更では走らない": {Change{Files: []string{"a.go"}}, "release/v0.0.0", false},
+		"select の検査は変更が0件でも関わるなら走る":           {Change{RemovalTouched: true}, "release/v0.0.0", true},
+		"select の検査はデプロイブランチ宛でも関わる変更で走る":      {Change{RemovalTouched: true}, "admin", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := removal.Selected(c.ch, c.base, testBranches())
 			require.NoError(t, err)
 			assert.Equal(t, c.want, got)
 		})
@@ -198,7 +217,7 @@ func TestCheck_Selected(t *testing.T) {
 
 	t.Run("base が線でもデプロイブランチでもなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
-		_, err := plan.Selected(nil, "feature/x", testBranches())
+		_, err := plan.Selected(Change{}, "feature/x", testBranches())
 		require.ErrorIs(t, err, ErrBase)
 	})
 }
