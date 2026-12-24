@@ -79,7 +79,8 @@ type marker struct {
 }
 
 // embeddedMarkerRe は、戻る行の本文の中の、`lib/markers` が印として読む形（コメントの記号の後ろの `<名前空間>:<語>`）です。
-var embeddedMarkerRe = regexp.MustCompile(`(?://|#|<!--)[ \t]*[A-Za-z0-9_-]+:[A-Za-z]`)
+// 1つ目の組が名前空間。語は `lib/markers` と同じく何でもよい（空も含む）。
+var embeddedMarkerRe = regexp.MustCompile(`(?://|#|<!--)[ \t]*([A-Za-z0-9_-]+):[A-Za-z0-9_-]*`)
 
 // restoreText と restoreBlank は、replace の区間の `=` の行を照らす形。本文を持つ行と、空行を戻す行（本文の無い行）を分ける。
 const (
@@ -171,8 +172,9 @@ func read(content string, skip int, known map[string]string) extractor {
 	if x.inFence {
 		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
 	}
+	nss := markerNamespaces(content, x.s.markers)
 	for i := range x.s.markers {
-		x.s.markers[i].text = markerText(content, x.s.markers[i])
+		x.s.markers[i].text = markerText(content, x.s.markers[i], nss)
 	}
 	x.s.regions = regions(content, x.s.markers)
 
@@ -546,14 +548,39 @@ func normalizeDest(d string) string {
 // regions は、各 BEGIN_<NAME> の印と、それより後ろの最初の END_<NAME> の印の間のバイト列を返します。対の無い
 // BEGIN_ は区間を作りません（印の並びの比較が食い違いを挙げる）。
 // markerText は、印 m の照らす字面を返します。replace の区間の `=` の行は、本文の有無だけを表す形にする。
-func markerText(content string, m marker) string {
+// markerNamespaces は、文書の取り除きの印の名前空間の集合を返します（戻る行は `=` で始まるので数えない）。
+func markerNamespaces(content string, ms []marker) map[string]bool {
+	nss := map[string]bool{}
+	for _, m := range ms {
+		body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(content[m.start:m.end], "<!--"), "-->"))
+		if ns, _, ok := strings.Cut(body, ":"); ok && markerRe.MatchString(body) {
+			nss[ns] = true
+		}
+	}
+
+	return nss
+}
+
+// embedsMarker は、戻る行の本文 body が、文書の名前空間 nss のどれかの印の形を含むかを返します。取り除く道具は文書に
+// 在る名前空間の印を、行のどこにあっても読む。
+func embedsMarker(body string, nss map[string]bool) bool {
+	for _, m := range embeddedMarkerRe.FindAllStringSubmatch(body, -1) {
+		if nss[m[1]] {
+			return true
+		}
+	}
+
+	return false
+}
+
+func markerText(content string, m marker, nss map[string]bool) string {
 	text := content[m.start:m.end]
 	if !m.restore {
 		return text
 	}
 	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
-	// 本文が取り除きの印の形を含めば、sample-remove はその行を印として読む。字面のまま照らして、ずれを見せる。
-	if embeddedMarkerRe.MatchString(body) {
+	// 本文が取り除きの印の形を含めば、取り除く道具はその行を印として読む。字面のまま照らして、ずれを見せる。
+	if embedsMarker(body, nss) {
 		return text
 	}
 	if strings.TrimSpace(strings.TrimPrefix(body, "=")) == "" {

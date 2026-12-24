@@ -877,14 +877,44 @@ func Test_markerText(t *testing.T) {
 	s0, e0 := at(0)
 	s1, e1 := at(1)
 	s2, e2 := at(2)
-	assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}))
-	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}), "本文の無い戻る行は空行")
-	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}), "戻る行でない印は字面のまま")
+	assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}, nil))
+	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}, nil), "本文の無い戻る行は空行")
+	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}, nil), "戻る行でない印は字面のまま")
 }
 
 func Test_markerText_印を含む戻る行(t *testing.T) {
 	t.Parallel()
 
 	content := "<!-- = # sample\x3aline -->"
-	assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}), "本文が印の形を含む戻る行は字面のまま")
+	assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}, map[string]bool{"sample": true}), "本文が印の形を含む戻る行は字面のまま")
+}
+
+func Test_markerNamespaces(t *testing.T) {
+	t.Parallel()
+
+	parts := []string{"<!-- sample\x3areplace-begin -->", "<!-- = # other\x3aline -->", "<!-- remover\x3aline -->", "<!-- note: x -->"}
+	content := strings.Join(parts, "")
+	var ms []marker
+	start := 0
+	for i, p := range parts {
+		ms = append(ms, marker{start: start, end: start + len(p), restore: i == 1})
+		start += len(p)
+	}
+	assert.Equal(t, map[string]bool{"sample": true, "remover": true}, markerNamespaces(content, ms), "戻る行と印でないコメントの名前空間は数えない")
+}
+
+func Test_embedsMarker(t *testing.T) {
+	t.Parallel()
+
+	nss := map[string]bool{"sample": true}
+	for body, want := range map[string]bool{
+		"= # sample\x3aline": true,
+		"= # sample\x3a1":    true,
+		"= // sample\x3a":    true,
+		"= See https://example.com/a//status\x3aready": false,
+		"= # owner\x3acontact":                         false,
+		"= Contact: replace this":                      false,
+	} {
+		assert.Equal(t, want, embedsMarker(body, nss), body)
+	}
 }

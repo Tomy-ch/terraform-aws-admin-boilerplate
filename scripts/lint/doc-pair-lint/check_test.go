@@ -61,6 +61,13 @@ func Test_comparePair(t *testing.T) {
 		})
 	}
 
+	t.Run("戻る行の本文の URL の // は、文書に無い名前空間なら印と読まない", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = See https://e.example/a//status\x3aready -->\n<!-- sample\x3areplace-end -->\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = https://e.example/a//status\x3aready を参照 -->\n<!-- sample\x3areplace-end -->\n"
+		assert.Empty(t, comparePair(skillPair, doc, ja))
+	})
+
 	t.Run("replace の区間の戻る行は、本文が英語と日本語で違っても通る", func(t *testing.T) {
 		t.Parallel()
 		doc := "# T\n\n<!-- sample\x3areplace-begin -->\nx\n<!-- sample\x3areplace-with -->\n<!-- = Contact: replace this -->\n<!-- sample\x3areplace-end -->\n"
@@ -69,6 +76,9 @@ func Test_comparePair(t *testing.T) {
 	})
 
 	for name, edit := range map[string]func(string) string{
+		"戻る行の本文の中の解釈できない印": func(s string) string {
+			return strings.Replace(s, "<!-- = 連絡先: 差し替える -->", "<!-- = # sample\x3a1 -->", 1)
+		},
 		"戻る行の本文の中の印": func(s string) string {
 			return strings.Replace(s, "<!-- = 連絡先: 差し替える -->", "<!-- = # sample\x3aline -->", 1)
 		},
