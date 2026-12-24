@@ -58,6 +58,8 @@ type structure struct {
 	links    []string
 	markers  []marker
 	regions  []region
+	// unsettled は、参照の定義が読み直しで定まらなかったことです。リンクの並びを信じられない。
+	unsettled bool
 }
 
 // extractor は、行を読み進めるあいだの状態です。
@@ -87,21 +89,25 @@ func refLabel(l string) string {
 
 // extract は content の skip 行目より後ろ（skip は読み飛ばす頭の行の数）から構造を取り出します。参照の定義は使用より
 // 後ろに置けるので、まず定義を集める読みをし、その定義で読み直す。どのラベルを参照とみなすかでコメントの境界が動き、
-// 見える定義も動くので、読んだ定義が知っている定義と同じになるまで読み直す。読み直すたびに隠れる定義は少なくとも
-// 1行を占めるので、上限は文書の行の数で足りる。
+// 見える定義も動くので、読んだ定義が知っている定義と同じになるまで読み直す。文書の行の数を上限に読み直しても
+// 定まらなければ（定義が振動する）、どの読みも信じず unsettled を立てる。
 func extract(content string, skip int) structure {
 	defs := read(content, skip, nil).defs
 	var x extractor
+	settled := false
 	for range strings.Count(content, "\n") + 2 {
 		if defs == nil {
 			defs = map[string]string{} // 定義が1つも無くても、解決する読みにする
 		}
 		x = read(content, skip, defs)
 		if maps.Equal(x.defs, defs) {
+			settled = true
+
 			break
 		}
 		defs = x.defs
 	}
+	x.s.unsettled = !settled
 
 	return x.s
 }

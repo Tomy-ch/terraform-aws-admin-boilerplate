@@ -41,6 +41,14 @@ func comparePair(p pair, doc, ja string) []string {
 
 	a := extract(doc, frontMatterEnd(strings.Split(doc, "\n")))
 	b := extract(ja, skipJa)
+	for _, side := range []struct {
+		name string
+		s    structure
+	}{{"正本", a}, {"訳", b}} {
+		if side.s.unsettled {
+			add("%sの参照の定義が定まりません（リンクの文字かラベルの中の <!-- がコメントの境界を動かします）", side.name)
+		}
+	}
 
 	if s := diffSeq("見出しの階層の並び", a.headings, b.headings); s != "" {
 		add("%s", s)

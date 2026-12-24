@@ -61,6 +61,15 @@ func Test_comparePair(t *testing.T) {
 		})
 	}
 
+	t.Run("参照の定義が定まらない側を挙げる", func(t *testing.T) {
+		t.Parallel()
+		doc := "# T\n\n[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n"
+		ja := "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n\n# 題\n\n[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n"
+		got := strings.Join(comparePair(skillPair, doc, ja), "\n")
+		assert.Contains(t, got, "正本の参照の定義が定まりません")
+		assert.Contains(t, got, "訳の参照の定義が定まりません")
+	})
+
 	t.Run("定義の無い角括弧の地の文は、訳で言い換えてもリンクの食い違いにしない", func(t *testing.T) {
 		t.Parallel()
 		doc := "# T\n\nUse map[string][]byte.\n"

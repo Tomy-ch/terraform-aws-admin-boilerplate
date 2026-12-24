@@ -517,3 +517,16 @@ func Test_extract_定義の読み直しの連鎖(t *testing.T) {
 	b.WriteString("[last][<!-- 12]\n")
 	assert.Empty(t, extract(b.String(), 0).links)
 }
+
+func Test_extract_定義の振動(t *testing.T) {
+	t.Parallel()
+
+	t.Run("定義が振動して定まらなければ unsettled を立てる", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, extract("[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n", 0).unsettled)
+	})
+	t.Run("定まれば unsettled を立てない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, extract("[a][r]\n\n[r]: x.md\n", 0).unsettled)
+	})
+}
