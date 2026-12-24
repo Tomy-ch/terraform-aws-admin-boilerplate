@@ -87,7 +87,17 @@ const goodCompose = "services:\n" +
 	"  github_token:\n" +
 	"    environment: GITHUB_TOKEN\n"
 
-const goodRunner = composePart + plainHost + goodLauncher + goodArgsLauncher
+// goodHostArgs は、runner.mk の、ビルドの環境から token を外すだけのホストの前置きと同じ形です。
+const goodHostArgs = "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \\\n" +
+	"\td=$$(mktemp -d \"$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX\"); \\\n" +
+	"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
+	"\tif id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid \"$$d/$(1)\")) && id=$$(printf \"%s\" \"$$id\" | sed \"s|/|_|g\") && [ -n \"$$id\" ]; then t=\"$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id\"; \\\n" +
+	"\tif mkdir \"$$t\" 2>/dev/null; then if mv -f \"$$d/$(1)\" \"$$t/$(1)\"; then rmdir \"$$d\" || true; d=\"$$t\"; fi; \\\n" +
+	"\telif touch -c \"$$t\" 2>/dev/null || true; [ -x \"$$t/$(1)\" ]; then rm -rf \"$$d\" || true; d=\"$$t\"; fi; fi; \\\n" +
+	"\tfind \"$$PWD/$(SCRIPT_BIN)\" -maxdepth 1 -type d -name \".run.$(1).*\" ! -path \"$$d\" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \\\n" +
+	"\texec \"$$d/$(1)\" \"$$@\"' $(1)\n"
+
+const goodRunner = composePart + plainHost + goodLauncher + goodArgsLauncher + goodHostArgs
 
 func writeFile(t *testing.T, name, body string) string {
 	t.Helper()
@@ -199,7 +209,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errFindings)
 			assert.Contains(t, out.String(), "❌ runner-token-lint: 2 件")
-			assert.Contains(t, out.String(), ":25  LEAK は GitHub 用の前置きではないのに")
+			assert.Contains(t, out.String(), ":33  LEAK は GitHub 用の前置きではないのに")
 			assert.Contains(t, out.String(), ":9  services.go_tool_runner.environment の key GH_TOKEN が token の変数です")
 		})
 
@@ -288,7 +298,7 @@ func Test_judge(t *testing.T) {
 	t.Run("GitHub 用の前置きが1つ欠けたら、その名前を挙げる", func(t *testing.T) {
 		t.Parallel()
 
-		got := judge("r.mk", readDefs(composePart+plainHost+goodLauncher))
+		got := judge("r.mk", readDefs(composePart+plainHost+goodLauncher+goodHostArgs))
 
 		assert.Equal(t, []lintreport.Finding{{File: "r.mk", Line: 1, Message: "前置き RUN_SCRIPT_HOST_GITHUB_ARGS が見つかりません"}}, got)
 	})
@@ -300,7 +310,7 @@ func Test_judge(t *testing.T) {
 
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "LEAK は GitHub 用の前置きではないのに")
-		assert.Equal(t, 25, got[0].Line)
+		assert.Equal(t, 33, got[0].Line)
 	})
 
 	t.Run("export で token の変数そのものを定義したら落とす", func(t *testing.T) {
@@ -360,14 +370,7 @@ func Test_judge(t *testing.T) {
 	})
 
 	// ビルドの環境から token を外すだけの前置きは token を渡さないので通す（RUN_SCRIPT_HOST_ARGS の形）。
-	hostArgs := "RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \\\n" +
-		"\td=$$(mktemp -d \"$$PWD/$(SCRIPT_BIN)/.run.$(1).tmp.XXXXXX\"); \\\n" +
-		"\t(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go -C scripts build -o \"$$d/$(1)\" ./$(1)) || { rc=$$?; rmdir \"$$d\" || true; exit $$rc; }; \\\n" +
-		"\tif id=$$( (unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS && go tool buildid \"$$d/$(1)\")) && id=$$(printf \"%s\" \"$$id\" | sed \"s|/|_|g\") && [ -n \"$$id\" ]; then t=\"$$PWD/$(SCRIPT_BIN)/.run.$(1).$$id\"; \\\n" +
-		"\tif mkdir \"$$t\" 2>/dev/null; then if mv -f \"$$d/$(1)\" \"$$t/$(1)\"; then rmdir \"$$d\" || true; d=\"$$t\"; fi; \\\n" +
-		"\telif touch -c \"$$t\" 2>/dev/null || true; [ -x \"$$t/$(1)\" ]; then rm -rf \"$$d\" || true; d=\"$$t\"; fi; fi; \\\n" +
-		"\tfind \"$$PWD/$(SCRIPT_BIN)\" -maxdepth 1 -type d -name \".run.$(1).*\" ! -path \"$$d\" -mmin +60 -exec rm -rf {} + 2>/dev/null || true; \\\n" +
-		"\texec \"$$d/$(1)\" \"$$@\"' $(1)\n"
+	hostArgs := goodHostArgs
 
 	for _, name := range []string{"RUN_SCRIPT", "RUN_SCRIPT_HOST"} {
 		t.Run(name+" は token に触れないので通す", func(t *testing.T) {
@@ -673,7 +676,7 @@ func Test_missingLaunchers(t *testing.T) {
 	t.Run("定義が0件なら、求める前置きをすべて順に挙げる", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS", "COMPOSE_RUN", "HOST_GITHUB_TOKEN"}, missingLaunchers(nil))
+		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB", "RUN_SCRIPT_HOST_GITHUB_ARGS", "COMPOSE_RUN", "HOST_GITHUB_TOKEN", "RUN_SCRIPT_HOST_ARGS"}, missingLaunchers(nil))
 	})
 
 	t.Run("名前の空の定義は前置きに数えない", func(t *testing.T) {
@@ -681,7 +684,7 @@ func Test_missingLaunchers(t *testing.T) {
 
 		defs := append(readDefs(composePart+goodLauncher), def{value: "RUN_SCRIPT_HOST_GITHUB_ARGS GH_TOKEN", line: 9})
 
-		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB_ARGS"}, missingLaunchers(defs))
+		assert.Equal(t, []string{"RUN_SCRIPT_HOST_GITHUB_ARGS", "RUN_SCRIPT_HOST_ARGS"}, missingLaunchers(defs))
 	})
 }
 
@@ -1514,6 +1517,7 @@ func Test_runCanary(t *testing.T) {
 		"ほかの前置きが token を渡す":                    "RUN_SCRIPT_HOST は GitHub 用の前置きではないのに",
 		"ツールランナーの前置きが token を直に渡す":             "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
 		"ツールランナーが起動に使う前置きが、ビルドの前に token を外さない": "RUN_SCRIPT_HOST_ARGS: COMPOSE_RUN が token を渡したまま起動するので",
+		"ツールランナーが起動に使う前置きが無い":                  "前置き RUN_SCRIPT_HOST_ARGS が見つかりません",
 		"service の environment に token を足す":    "services.runner.environment の key GITHUB_TOKEN",
 		"secrets を経ずに build 引数で渡す":             "services.runner.build.args.TOKEN",
 		"token の secret を実行時に渡す":               "services.runner.secrets が token の secret github_token",

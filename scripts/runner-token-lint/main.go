@@ -48,6 +48,8 @@ const (
 const (
 	composeLauncher = "COMPOSE_RUN"
 	hostGitHubVar   = "HOST_GITHUB_TOKEN"
+	// composeHostLauncher は、composeLauncher が token を渡したまま compose-run を起動する前置きです。
+	composeHostLauncher = "RUN_SCRIPT_HOST_ARGS"
 )
 
 // githubLaunchers は、token を起動した道具に渡してよい前置きです。
@@ -228,10 +230,11 @@ func judge(path string, defs []def) []lintreport.Finding {
 	return findings
 }
 
-// missingLaunchers は、決定4 が在ることを求める前置きのうち、定義の一覧に無いものを返します。
+// missingLaunchers は、決定4 が在ることを求める前置きのうち、定義の一覧に無いものを返します。composeLauncher が起動に
+// 使う composeHostLauncher も求める。
 func missingLaunchers(defs []def) []string {
 	var missing []string
-	for _, name := range append(slices.Clone(githubLaunchers), composeLauncher, hostGitHubVar) {
+	for _, name := range append(slices.Clone(githubLaunchers), composeLauncher, hostGitHubVar, composeHostLauncher) {
 		if !slices.ContainsFunc(defs, func(d def) bool { return d.name == name }) {
 			missing = append(missing, name)
 		}
@@ -673,6 +676,11 @@ var canaryCases = map[string]canaryCase{
 		runner:  strings.Replace(canaryRunner, " $(HOST_GITHUB_TOKEN) $(call", ` $(HOST_GITHUB_TOKEN) GH_TOKEN="$$(gh auth token)" $(call`, 1),
 		compose: canaryCompose,
 		want:    "COMPOSE_RUN: token の受け渡しが決定4 の形ではありません",
+	},
+	"ツールランナーが起動に使う前置きが無い": {
+		runner:  strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_ARGS = "+hostUnsetValues["RUN_SCRIPT_HOST_ARGS"]+"\n", "", 1),
+		compose: canaryCompose,
+		want:    "前置き RUN_SCRIPT_HOST_ARGS が見つかりません",
 	},
 	"ツールランナーが起動に使う前置きが、ビルドの前に token を外さない": {
 		runner: strings.Replace(canaryRunner, "RUN_SCRIPT_HOST_ARGS = "+hostUnsetValues["RUN_SCRIPT_HOST_ARGS"],

@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // fakeClock は、sleep のたびに now を進めます。onSleep があれば、進めた後に呼ぶ。
@@ -49,7 +51,7 @@ func (b *fakeBuild) tool(ctx context.Context, _ string, _ []string, step string,
 }
 
 // holdLock は、別に開いた fd で lock の錠を取り、外す関数を返します。flock は開いたファイルごとの錠なので、同じ
-// プロセスの中でも run の側と競る。
+// process の中でも run の側と競る。
 func holdLock(t *testing.T, lock string) func() {
 	t.Helper()
 	f, err := os.OpenFile(lock, os.O_CREATE|os.O_RDWR, 0o600)
@@ -75,7 +77,14 @@ func lockFree(t *testing.T, lock string) bool {
 }
 
 func newDeps(b *fakeBuild, c *fakeClock, stderr *bytes.Buffer, execTool func(argv, env []string) error) deps {
-	return deps{tool: b.tool, execTool: execTool, now: c.now, sleep: c.sleep, stderr: stderr}
+	return deps{
+		tool:     b.tool,
+		execTool: execTool,
+		environ:  func() []string { return []string{"PATH=/bin", "GITHUB_TOKEN=t1", "GH_TOKEN=t2", "RUNNER_UID=501"} },
+		now:      c.now,
+		sleep:    c.sleep,
+		stderr:   stderr,
+	}
 }
 
 func noExec(t *testing.T) func(argv, env []string) error {
@@ -88,15 +97,15 @@ func noExec(t *testing.T) func(argv, env []string) error {
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	t.Run("錠を取って組み立て、錠を返してから service で道具を起動する", func(t *testing.T) {
+	t.Run("錠を取って組み立て、錠を返してから token を外した環境で service の道具を起動する", func(t *testing.T) {
 		t.Parallel()
 		lock := filepath.Join(t.TempDir(), "tmp", "compose-build.lock")
 		b := &fakeBuild{script: "echo building"}
 		var stderr bytes.Buffer
-		var argv []string
+		var argv, env []string
 		freeAtExec := false
-		d := newDeps(b, &fakeClock{}, &stderr, func(a, _ []string) error {
-			argv = a
+		d := newDeps(b, &fakeClock{}, &stderr, func(a, e []string) error {
+			argv, env = a, e
 			freeAtExec = lockFree(t, lock)
 			return nil
 		})
@@ -108,31 +117,45 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, 1, b.calls)
 		assert.Equal(t, []string{"go_tool_runner"}, b.operands)
 		assert.Equal(t, []string{"docker", "compose", "run", "--rm", "-T", "go_tool_runner", "sh", "-c", "x y"}, argv)
+		assert.Equal(t, []string{"PATH=/bin", "RUNNER_UID=501"}, env)
 		assert.True(t, freeAtExec, "起動の時点で錠を持ったままだと、起動した道具が終わるまで次の組み立てが待つ")
 		assert.Empty(t, stderr.String(), "組み立てが通ったときは出力を見せない")
 	})
 
-	t.Run("組み立てが落ちれば、出力を見せて組み立ての終了コードで戻り、起動しない", func(t *testing.T) {
+	t.Run("組み立てが落ちれば、組み立ての終了コードで戻り、起動しない", func(t *testing.T) {
 		t.Parallel()
 		lock := filepath.Join(t.TempDir(), "compose-build.lock")
-		b := &fakeBuild{script: "echo 'failed to solve: already exists' >&2; exit 17"}
-		var stderr bytes.Buffer
+		b := &fakeBuild{script: "exit 17"}
 
-		code, err := run(context.Background(), []string{"-lock", lock, "go_tool_runner", "true"}, newDeps(b, &fakeClock{}, &stderr, noExec(t)))
+		code, err := run(context.Background(), []string{"-lock", lock, "go_tool_runner", "true"}, newDeps(b, &fakeClock{}, &bytes.Buffer{}, noExec(t)))
 
 		require.NoError(t, err)
 		assert.Equal(t, 17, code)
-		assert.Contains(t, stderr.String(), "failed to solve: already exists")
-		assert.True(t, lockFree(t, lock), "落ちた後も錠を返す")
 	})
 
-	t.Run("組み立ての道具を起動できなければ 2 で戻り、起動しない", func(t *testing.T) {
+	t.Run("組み立ての後、起動の前に中断されていれば、起動せず中断で戻る", func(t *testing.T) {
 		t.Parallel()
 		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		ctx, cancel := context.WithCancel(context.Background())
 		d := newDeps(&fakeBuild{}, &fakeClock{}, &bytes.Buffer{}, noExec(t))
 		d.tool = func(ctx context.Context, _ string, _ []string, _ string, _ ...string) *exec.Cmd {
-			return exec.CommandContext(ctx, filepath.Join(t.TempDir(), "no-such-tool"))
+			cancel()
+			// 取り消しを継がない台本で、組み立て自体は成功させる。
+			return exec.CommandContext(context.WithoutCancel(ctx), "true")
 		}
+
+		code, err := run(ctx, []string{"-lock", lock, "go_tool_runner"}, d)
+
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, interruptedExit, code)
+	})
+
+	t.Run("docker へ置き換えられなければ、道具を起動できないとして 2 で戻る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		d := newDeps(&fakeBuild{script: "true"}, &fakeClock{}, &bytes.Buffer{}, func(_, _ []string) error {
+			return xerrors.New("exec format error")
+		})
 
 		code, err := run(context.Background(), []string{"-lock", lock, "go_tool_runner"}, d)
 
@@ -159,51 +182,75 @@ func Test_run(t *testing.T) {
 	}
 }
 
-func Test_acquireLock(t *testing.T) {
+func Test_runEnv(t *testing.T) {
 	t.Parallel()
 
-	t.Run("錠を持つ相手が上限まで返さなければ、固定の文で戻り、組み立てを始めない", func(t *testing.T) {
+	got := runEnv([]string{"GITHUB_TOKEN=a", "PATH=/bin", "GH_TOKEN=b", "GITHUB_TOKEN_X=c", "X=GITHUB_TOKEN=d"})
+
+	assert.Equal(t, []string{"PATH=/bin", "GITHUB_TOKEN_X=c", "X=GITHUB_TOKEN=d"}, got, "名前が一致する変数だけを外す")
+}
+
+func Test_buildLocked(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組み立ての子は錠の fd を継ぐ", func(t *testing.T) {
 		t.Parallel()
 		lock := filepath.Join(t.TempDir(), "compose-build.lock")
-		defer holdLock(t, lock)()
-		b := &fakeBuild{script: "true"}
-		c := &fakeClock{t: time.Unix(0, 0)}
+		// 継がないと、この process だけが落ちたときに、子の組み立ての途中で錠が外れる。
+		b := &fakeBuild{script: `[ -e /dev/fd/3 ] || { echo 'fd 3 がありません' >&2; exit 9; }`}
+		var stderr bytes.Buffer
 
-		code, err := run(context.Background(), []string{"-lock", lock, "go_tool_runner"}, newDeps(b, c, &bytes.Buffer{}, noExec(t)))
-
-		require.ErrorIs(t, err, errLockBusy)
-		assert.Equal(t, 2, code)
-		assert.Zero(t, b.calls)
-		assert.Equal(t, "イメージの組み立ての錠を30分待っても取れません。同じ worktree で docker compose build が動いたままでないか確かめてください", errLockBusy.Error())
-		assert.Contains(t, errLockBusy.Error(), fmt.Sprintf("%d分", int(lockWait.Minutes())), "文の待ち時間が lockWait とずれている")
-		assert.Equal(t, int(lockWait/lockPoll), c.slept, "上限までだけ待つ")
-	})
-
-	t.Run("相手が待ちの間に錠を返せば、取って組み立てる", func(t *testing.T) {
-		t.Parallel()
-		lock := filepath.Join(t.TempDir(), "compose-build.lock")
-		release := holdLock(t, lock)
-		b := &fakeBuild{script: "true"}
-		c := &fakeClock{onSleep: func(n int) {
-			if n == 3 {
-				release()
-			}
-		}}
-		executed := false
-
-		code, err := run(context.Background(), []string{"-lock", lock, "go_tool_runner"}, newDeps(b, c, &bytes.Buffer{}, func(_, _ []string) error {
-			executed = true
-			return nil
-		}))
+		code, err := buildLocked(context.Background(), lock, "go_tool_runner", newDeps(b, &fakeClock{}, &stderr, noExec(t)))
 
 		require.NoError(t, err)
-		assert.Equal(t, 0, code)
-		assert.Equal(t, 1, b.calls)
-		assert.Equal(t, 3, c.slept)
-		assert.True(t, executed)
+		assert.Equal(t, 0, code, stderr.String())
+		assert.True(t, lockFree(t, lock))
 	})
 
-	t.Run("待ちの間にシグナルを受ければ、中断で戻る", func(t *testing.T) {
+	t.Run("組み立てが落ちれば、出力を見せて組み立ての終了コードで戻り、錠を返す", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		b := &fakeBuild{script: "echo 'failed to solve: already exists' >&2; exit 17"}
+		var stderr bytes.Buffer
+
+		code, err := buildLocked(context.Background(), lock, "go_tool_runner", newDeps(b, &fakeClock{}, &stderr, noExec(t)))
+
+		require.NoError(t, err)
+		assert.Equal(t, 17, code)
+		assert.Contains(t, stderr.String(), "failed to solve: already exists")
+		assert.True(t, lockFree(t, lock))
+	})
+
+	t.Run("組み立ての道具を起動できなければ 2 で戻る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		d := newDeps(&fakeBuild{}, &fakeClock{}, &bytes.Buffer{}, noExec(t))
+		missing := filepath.Join(t.TempDir(), "no-such-tool")
+		d.tool = func(ctx context.Context, _ string, _ []string, _ string, _ ...string) *exec.Cmd {
+			return exec.CommandContext(ctx, missing)
+		}
+
+		code, err := buildLocked(context.Background(), lock, "go_tool_runner", d)
+
+		require.Error(t, err)
+		assert.Equal(t, 2, code)
+	})
+
+	t.Run("組み立ての途中で中断されれば、中断の終了コードで戻り、錠を返す", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		b := &fakeBuild{script: "sleep 10"}
+
+		code, err := buildLocked(ctx, lock, "go_tool_runner", newDeps(b, &fakeClock{}, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, interruptedExit, code)
+		assert.True(t, lockFree(t, lock))
+	})
+
+	t.Run("錠を待つ間に中断されても、同じ中断の終了コードで戻る", func(t *testing.T) {
 		t.Parallel()
 		lock := filepath.Join(t.TempDir(), "compose-build.lock")
 		defer holdLock(t, lock)()
@@ -211,9 +258,146 @@ func Test_acquireLock(t *testing.T) {
 		b := &fakeBuild{script: "true"}
 		c := &fakeClock{onSleep: func(int) { cancel() }}
 
-		_, err := run(ctx, []string{"-lock", lock, "go_tool_runner"}, newDeps(b, c, &bytes.Buffer{}, noExec(t)))
+		code, err := buildLocked(ctx, lock, "go_tool_runner", newDeps(b, c, &bytes.Buffer{}, noExec(t)))
 
 		require.ErrorIs(t, err, errInterrupted)
+		assert.Equal(t, interruptedExit, code)
 		assert.Zero(t, b.calls)
 	})
+}
+
+func Test_acquireLock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("錠を持つ相手が上限まで返さなければ、固定の文で戻る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		defer holdLock(t, lock)()
+		c := &fakeClock{t: time.Unix(0, 0)}
+
+		f, err := acquireLock(context.Background(), lock, newDeps(&fakeBuild{}, c, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errLockBusy)
+		assert.Nil(t, f)
+		assert.Equal(t, "イメージの組み立ての錠を30分待っても取れません。同じ worktree で docker compose build が動いたままでないか確かめてください", errLockBusy.Error())
+		assert.Contains(t, errLockBusy.Error(), fmt.Sprintf("%d分", int(lockWait.Minutes())), "文の待ち時間が lockWait とずれている")
+		assert.Equal(t, int(lockWait/lockPoll), c.slept, "上限までだけ待つ")
+	})
+
+	t.Run("上限に達した後は、相手が錠を返していても取りに行かない", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		release := holdLock(t, lock)
+		c := &fakeClock{t: time.Unix(0, 0)}
+		c.onSleep = func(n int) {
+			if n == int(lockWait/lockPoll) {
+				release()
+			}
+		}
+
+		_, err := acquireLock(context.Background(), lock, newDeps(&fakeBuild{}, c, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errLockBusy)
+	})
+
+	t.Run("最後の待ちは上限までで切る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		defer holdLock(t, lock)()
+		start := time.Unix(0, 0)
+		c := &fakeClock{t: start}
+		c.onSleep = func(n int) {
+			if n == 1 {
+				// 1回目の待ちの後に、残りが lockPoll に満たない所まで時計を進める。
+				c.t = start.Add(lockWait - lockPoll/2)
+			}
+		}
+
+		_, err := acquireLock(context.Background(), lock, newDeps(&fakeBuild{}, c, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errLockBusy)
+		assert.Equal(t, start.Add(lockWait), c.t, "上限を越えて眠らない")
+	})
+
+	t.Run("相手が待ちの間に錠を返せば、取る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		release := holdLock(t, lock)
+		c := &fakeClock{onSleep: func(n int) {
+			if n == 3 {
+				release()
+			}
+		}}
+
+		f, err := acquireLock(context.Background(), lock, newDeps(&fakeBuild{}, c, &bytes.Buffer{}, noExec(t)))
+
+		require.NoError(t, err)
+		defer releaseLock(f)
+		assert.Equal(t, 3, c.slept)
+		assert.False(t, lockFree(t, lock))
+	})
+
+	t.Run("待ちの間にシグナルを受ければ、中断で戻る", func(t *testing.T) {
+		t.Parallel()
+		lock := filepath.Join(t.TempDir(), "compose-build.lock")
+		defer holdLock(t, lock)()
+		ctx, cancel := context.WithCancel(context.Background())
+		c := &fakeClock{onSleep: func(int) { cancel() }}
+
+		_, err := acquireLock(ctx, lock, newDeps(&fakeBuild{}, c, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errInterrupted)
+	})
+
+	t.Run("錠の置き場を作れなければ、錠を取れないとして戻る", func(t *testing.T) {
+		t.Parallel()
+		file := filepath.Join(t.TempDir(), "file")
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+
+		_, err := acquireLock(context.Background(), filepath.Join(file, "compose-build.lock"), newDeps(&fakeBuild{}, &fakeClock{}, &bytes.Buffer{}, noExec(t)))
+
+		require.ErrorIs(t, err, errLock)
+	})
+}
+
+func Test_releaseLock(t *testing.T) {
+	t.Parallel()
+
+	lock := filepath.Join(t.TempDir(), "compose-build.lock")
+	f, err := acquireLock(context.Background(), lock, newDeps(&fakeBuild{}, &fakeClock{}, &bytes.Buffer{}, noExec(t)))
+	require.NoError(t, err)
+	require.False(t, lockFree(t, lock))
+
+	releaseLock(f)
+
+	assert.True(t, lockFree(t, lock))
+	assert.FileExists(t, lock, "ファイルを消すと、別の process が開いた新しいファイルの錠と並び立つ")
+}
+
+func Test_command(t *testing.T) {
+	t.Parallel()
+
+	t.Run("docker compose build を、service を境の後ろに置いて組み、中断では SIGTERM を送る", func(t *testing.T) {
+		t.Parallel()
+
+		cmd := command(context.Background(), "", nil, stepBuild, "go_tool_runner")
+
+		assert.Equal(t, []string{"docker", "compose", "build", "--progress=plain", "--", "go_tool_runner"}, cmd.Args)
+		assert.NotNil(t, cmd.Cancel)
+		assert.Equal(t, stopGrace, cmd.WaitDelay)
+	})
+
+	t.Run("知らない段は panic する", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Panics(t, func() { command(context.Background(), "", nil, "run") })
+	})
+}
+
+func Test_execDocker(t *testing.T) { //nolint:paralleltest // PATH を差し替える
+	t.Setenv("PATH", t.TempDir())
+
+	err := execDocker([]string{"docker", "compose", "run"}, nil)
+
+	require.ErrorIs(t, err, exec.ErrNotFound, "PATH に docker が無ければ、置き換えずに戻る")
 }
