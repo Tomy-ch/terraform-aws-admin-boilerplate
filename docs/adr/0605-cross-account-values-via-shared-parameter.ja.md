@@ -1,3 +1,5 @@
+> このファイルは `0605-cross-account-values-via-shared-parameter.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0605: アカウントをまたぐ識別子と、同一アカウントのリポジトリ間の払い出し値の受け渡しを定める
 
 - Status: Accepted

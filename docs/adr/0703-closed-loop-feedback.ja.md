@@ -1,3 +1,5 @@
+> このファイルは `0703-closed-loop-feedback.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0703: エージェントの作業の観測を、そのリポジトリの issue tracker で閉じる循環にする
 
 - Status: Accepted

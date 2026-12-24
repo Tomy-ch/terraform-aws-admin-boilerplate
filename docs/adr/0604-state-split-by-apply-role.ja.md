@@ -1,3 +1,5 @@
+> このファイルは `0604-state-split-by-apply-role.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0604: state を apply する role ごとに分け、env ごとに identity と workload の2つの root とする
 
 - Status: Accepted

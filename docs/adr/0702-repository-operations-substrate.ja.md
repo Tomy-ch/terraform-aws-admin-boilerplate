@@ -1,3 +1,5 @@
+> このファイルは `0702-repository-operations-substrate.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # ADR-0702: リポジトリ運用機構を独立した区分とし、Goで実装する
 
 - Status: Accepted
