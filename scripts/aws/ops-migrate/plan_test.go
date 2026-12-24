@@ -159,6 +159,64 @@ func Test_loadControl(t *testing.T) {
 
 func fixedClock() time.Time { return testNow }
 
+// assertStgAcceptance は、実物の stg の受け入れの移行が、受け入れの2つのルールが在る間は stg の approve の1行になり、
+// 無ければ stg でも拒まれ、dev と prd ではいつも拒まれることを確かめます。
+func assertStgAcceptance(t *testing.T) {
+	t.Helper()
+
+	// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
+	repo := filepath.Join("..", "..", "..")
+	at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	ctl, err := loadControl(repo, "ops/control.json", at)
+	require.NoError(t, err)
+	src, err := readMigration(repo, "ops/0003-ops-accept-stg-delete-topic.json")
+	require.NoError(t, err)
+	m, err := decodeMigration(src)
+	require.NoError(t, err)
+	topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-stg-ops-accept"
+	del := []string{"sns", "delete-topic", "--topic-arn", topic}
+	read := []string{"sns", "get-topic-attributes", "--topic-arn", topic}
+	var ids []string
+	for _, r := range ctl.rules {
+		ids = append(ids, r.ID)
+	}
+	deleteRule := slices.Contains(ids, "sns-delete-stg-ops-accept-topic")
+	readRule := slices.Contains(ids, "sns-get-stg-ops-accept-topic-apply")
+	require.Equal(t, deleteRule, readRule, "受け入れの削除と読み直しのルールは、揃って在るか揃って無い")
+	fake := &fakeSNS{topics: map[string]bool{topic: true}}
+
+	got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
+	if deleteRule {
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, actionApprove, got[0].Action)
+		assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
+		assert.Equal(t, del, got[0].Argv)
+		require.Len(t, got[0].Preconditions, 1)
+		assert.Equal(t, read, got[0].Preconditions[0].Argv)
+		// plan の段は共通の読み取りのルールが、apply の段は受け入れの読み直しのルールが許す。
+		for phase, id := range map[string]string{phasePlan: "sns-get-topic-attributes", phaseApply: "sns-get-stg-ops-accept-topic-apply"} {
+			d := decide(ctl.rules, read, phase, "stg", at)
+			assert.Equal(t, actionAllow, d.Action, phase)
+			assert.Equal(t, id, d.Rule, phase)
+		}
+	} else {
+		require.ErrorIs(t, err, errDenied, "受け入れのルールを外した後は、stg でも拒む")
+		assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, "stg", at).Action)
+		assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, "stg", at).Action, "読み直しの許可も残さない")
+	}
+	assert.Empty(t, fake.sends, "plan は書き込みを送らない")
+
+	for _, env := range []string{"dev", "prd"} {
+		_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
+		require.ErrorIs(t, err, errDenied, env)
+		// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
+		assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
+		assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, env, at).Action, env)
+	}
+}
+
 func Test_planLines(t *testing.T) {
 	t.Parallel()
 
@@ -185,57 +243,7 @@ func Test_planLines(t *testing.T) {
 	t.Run("写しと正本のずれ: 実物の stg の受け入れの移行は、受け入れの2つのルールが在る間は stg の approve の1行になり、無ければ stg でも拒まれ、dev と prd ではいつも拒まれる", func(t *testing.T) {
 		t.Parallel()
 
-		// 移行のファイルと、それを許す制御ファイルのルールの組を確かめるので、実物を読む（ADR-0702 決定17 の但し書き）。
-		repo := filepath.Join("..", "..", "..")
-		at := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-		clock := func() time.Time { return at }
-		ctl, err := loadControl(repo, "ops/control.json", at)
-		require.NoError(t, err)
-		src, err := readMigration(repo, "ops/0003-ops-accept-stg-delete-topic.json")
-		require.NoError(t, err)
-		m, err := decodeMigration(src)
-		require.NoError(t, err)
-		topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-stg-ops-accept"
-		del := []string{"sns", "delete-topic", "--topic-arn", topic}
-		read := []string{"sns", "get-topic-attributes", "--topic-arn", topic}
-		var ids []string
-		for _, r := range ctl.rules {
-			ids = append(ids, r.ID)
-		}
-		deleteRule := slices.Contains(ids, "sns-delete-stg-ops-accept-topic")
-		readRule := slices.Contains(ids, "sns-get-stg-ops-accept-topic-apply")
-		require.Equal(t, deleteRule, readRule, "受け入れの削除と読み直しのルールは、揃って在るか揃って無い")
-		fake := &fakeSNS{topics: map[string]bool{topic: true}}
-
-		got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
-		if deleteRule {
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, actionApprove, got[0].Action)
-			assert.Equal(t, "sns-delete-stg-ops-accept-topic", got[0].Rule)
-			assert.Equal(t, del, got[0].Argv)
-			require.Len(t, got[0].Preconditions, 1)
-			assert.Equal(t, read, got[0].Preconditions[0].Argv)
-			// plan の段は共通の読み取りのルールが、apply の段は受け入れの読み直しのルールが許す。
-			for phase, id := range map[string]string{phasePlan: "sns-get-topic-attributes", phaseApply: "sns-get-stg-ops-accept-topic-apply"} {
-				d := decide(ctl.rules, read, phase, "stg", at)
-				assert.Equal(t, actionAllow, d.Action, phase)
-				assert.Equal(t, id, d.Rule, phase)
-			}
-		} else {
-			require.ErrorIs(t, err, errDenied, "受け入れのルールを外した後は、stg でも拒む")
-			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, "stg", at).Action)
-			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, "stg", at).Action, "読み直しの許可も残さない")
-		}
-		assert.Empty(t, fake.sends, "plan は書き込みを送らない")
-
-		for _, env := range []string{"dev", "prd"} {
-			_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
-			require.ErrorIs(t, err, errDenied, env)
-			// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
-			assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
-			assert.Equal(t, actionDeny, decide(ctl.rules, read, phaseApply, env, at).Action, env)
-		}
+		assertStgAcceptance(t)
 	})
 
 	for name, c := range map[string]struct {
@@ -887,6 +895,52 @@ func Test_allowedRegions(t *testing.T) {
 	}
 }
 
+func Test_partitionValue(t *testing.T) {
+	t.Parallel()
+
+	block := func(t *testing.T, src string) *hclsyntax.Block {
+		t.Helper()
+		file, diags := hclsyntax.ParseConfig([]byte(src), "outputs.tf", hcl.InitialPos)
+		require.False(t, diags.HasErrors())
+		body, ok := file.Body.(*hclsyntax.Body)
+		require.True(t, ok)
+		require.Len(t, body.Blocks, 1)
+
+		return body.Blocks[0]
+	}
+
+	t.Run("partition の key の最初の値の式を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := partitionValue(block(t, `output "by_partition" { value = { aws = toset(["us-east-1"]), aws = toset(["us-west-2"]) } }`), "aws")
+		require.NoError(t, err)
+		regions, err := regionLiterals(got)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1"}, regions)
+	})
+
+	t.Run("partition の key が無ければ nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := partitionValue(block(t, `output "by_partition" { value = { "aws-cn" = toset(["cn-north-1"]) } }`), "aws")
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	for name, src := range map[string]string{
+		"value が無い":              `output "by_partition" { description = "x" }`,
+		"object でない":             `output "by_partition" { value = local.x }`,
+		"評価できない partition の key": `output "by_partition" { value = { aws = toset(["us-east-1"]), (local.p) = toset(["us-west-2"]) } }`,
+	} {
+		t.Run(name+"なら errRegionSet", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := partitionValue(block(t, src), "aws")
+			require.ErrorIs(t, err, errRegionSet)
+		})
+	}
+}
+
 func Test_regionLiterals(t *testing.T) {
 	t.Parallel()
 
@@ -1170,9 +1224,34 @@ func acceptanceDrift(t *testing.T, repo string) []string {
 	t.Helper()
 
 	at := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return at }
 	c, err := readControl(filepath.Join(repo, "ops", "control.json"))
 	require.NoError(t, err)
+	rules, drift := checkDrift(t, c, at)
+
+	topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-dev-ops-accept"
+	deletes, reads := topicRuleCounts(rules, topic)
+	if (deletes > 0) != (reads > 0) {
+		drift = append(drift, "受け入れの Topic の削除と読み直しのルールの片方だけがあります")
+	}
+	src, err := readMigration(repo, testAcceptMigrationPath)
+	if err != nil {
+		if deletes+reads > 0 {
+			drift = append(drift, "受け入れの移行が無いのに、受け入れの Topic を名指すルールが残っています")
+		}
+
+		return drift
+	}
+	m, err := decodeMigration(src)
+	require.NoError(t, err)
+
+	return append(drift, planDrift(t, rules, m, topic, deletes, at)...)
+}
+
+// checkDrift は、制御ファイル c の compile したルールと、check の所見が merge を承認とする env だけに限った approve の
+// ルールにちょうど当たらないずれを返します。
+func checkDrift(t *testing.T, c control, at time.Time) ([]compiledRule, []string) {
+	t.Helper()
+
 	findings, _, err := checkControl(c, at)
 	require.NoError(t, err)
 	var drift []string
@@ -1196,11 +1275,15 @@ func acceptanceDrift(t *testing.T, repo string) []string {
 		drift = append(drift, "check の所見が、merge を承認とする env だけの approve に当たりません")
 	}
 
-	topic := "arn:aws:sns:ap-northeast-1:" + testAccount + ":tabp-dev-ops-accept"
+	return rules, drift
+}
+
+// topicRuleCounts は、rules のうち topic を引数に名指す削除（delete-topic）と読み直し（get-topic-attributes）の
+// ルールの数を返します。
+func topicRuleCounts(rules []compiledRule, topic string) (deletes, reads int) {
 	names := func(e elem) bool {
 		return (e.kind == elemLiteral && e.text == topic) || (e.kind == elemRegexp && e.re.MatchString(topic))
 	}
-	var deletes, reads int
 	for _, r := range rules {
 		if len(r.elems) < 2 || !slices.ContainsFunc(r.elems[2:], names) {
 			continue
@@ -1212,19 +1295,17 @@ func acceptanceDrift(t *testing.T, repo string) []string {
 			reads++
 		}
 	}
-	if (deletes > 0) != (reads > 0) {
-		drift = append(drift, "受け入れの Topic の削除と読み直しのルールの片方だけがあります")
-	}
-	src, err := readMigration(repo, testAcceptMigrationPath)
-	if err != nil {
-		if deletes+reads > 0 {
-			drift = append(drift, "受け入れの移行が無いのに、受け入れの Topic を名指すルールが残っています")
-		}
 
-		return drift
-	}
-	m, err := decodeMigration(src)
-	require.NoError(t, err)
+	return deletes, reads
+}
+
+// planDrift は、受け入れの移行 m の dev と stg の plan が、rules から期待する結果と違うずれを返します。deletes は
+// 受け入れの Topic を消すルールの数です。
+func planDrift(t *testing.T, rules []compiledRule, m migration, topic string, deletes int, at time.Time) []string {
+	t.Helper()
+
+	clock := func() time.Time { return at }
+	var drift []string
 	fake := &fakeSNS{topics: map[string]bool{topic: true}}
 	lines, err := planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
 	switch {
@@ -1235,14 +1316,7 @@ func acceptanceDrift(t *testing.T, repo string) []string {
 	case deletes == 0 && !xerrors.Is(err, errDenied):
 		drift = append(drift, "受け入れの Topic を消すルールが無いのに、dev の plan が拒みません")
 	}
-	stgAllowed := true
-	for _, raw := range m.Lines {
-		argv, err := substituteAccount(raw, testAccount)
-		require.NoError(t, err)
-		if d := decide(rules, argv, phaseApply, "stg", at); d.Action != actionAllow && d.Action != actionApprove {
-			stgAllowed = false
-		}
-	}
+	stgAllowed := stgPermits(t, rules, m, at)
 	if _, err := planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock); !stgAllowed && !xerrors.Is(err, errDenied) {
 		drift = append(drift, "stg で許すルールが無いのに、stg の plan が拒みません")
 	}
@@ -1251,4 +1325,20 @@ func acceptanceDrift(t *testing.T, repo string) []string {
 	}
 
 	return drift
+}
+
+// stgPermits は、移行 m のすべての行が、stg の apply の段で allow か approve に当たるかを返します。
+func stgPermits(t *testing.T, rules []compiledRule, m migration, at time.Time) bool {
+	t.Helper()
+
+	permits := true
+	for _, raw := range m.Lines {
+		argv, err := substituteAccount(raw, testAccount)
+		require.NoError(t, err)
+		if d := decide(rules, argv, phaseApply, "stg", at); d.Action != actionAllow && d.Action != actionApprove {
+			permits = false
+		}
+	}
+
+	return permits
 }
