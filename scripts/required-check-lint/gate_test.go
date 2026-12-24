@@ -11,6 +11,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -1219,8 +1220,30 @@ func Test_callerSetFindings_check_callers(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(prGateSrc, "  gate:\n", "  call-x:\n    uses: ./.github/workflows/a.yaml\n  gate:\n", 1)
 		got, _ := callerSetFindings(regionSpec(), parsed(t, "pr-gate.yaml", src), "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), parsed(t, "pr-gate.yaml", src)).callers)
-		assert.Equal(t, []lintreport.Finding{{File: "pr-gate.yaml", Line: 1,
-			Message: "call-* の job は 3 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"}}, got)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "pr-gate.yaml", Line: 26, Message: "job `call-x` が check-callers の jobs の区間（11-25 行目）の外にあります"},
+			{File: "pr-gate.yaml", Line: 1, Message: "call-* の job は 3 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"},
+		}, got)
+	})
+
+	t.Run("印と本文を YAML の文字列の中へ置き、実の job と needs を区間の外に書けば、件数と字面が合っても落とす", func(t *testing.T) {
+		t.Parallel()
+		begin := strings.Index(prGateSrc, "  # check-callers:begin jobs\n")
+		end := strings.Index(prGateSrc, "  # check-callers:end\n") + len("  # check-callers:end\n")
+		jobsRegion := prGateSrc[begin:end]
+		body := strings.TrimSuffix(strings.TrimPrefix(jobsRegion, "  # check-callers:begin jobs\n"), "  # check-callers:end\n")
+		needsRegion := "      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n"
+		src := strings.Replace(prGateSrc, jobsRegion, strings.Replace(body, "a.yaml", "b.yaml", 1), 1)
+		src = strings.Replace(src, needsRegion, "      - call-a\n      - call-b\n", 1)
+		src = strings.Replace(src, "jobs:\n", "x: |\n"+jobsRegion+needsRegion+"jobs:\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		got, _ := callerSetFindings(regionSpec(), d, "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), d).callers)
+		msgs := messages(got)
+		require.Len(t, got, 4, msgs)
+		assert.Contains(t, msgs, "job `call-a` が check-callers の jobs の区間（5-19 行目）の外にあります")
+		assert.Contains(t, msgs, "job `call-b` が check-callers の jobs の区間（5-19 行目）の外にあります")
+		assert.Contains(t, msgs, "job `gate` の needs の `call-a` が check-callers の needs の区間（20-23 行目）の外にあります")
+		assert.Contains(t, msgs, "job `gate` の needs の `call-b` が check-callers の needs の区間（20-23 行目）の外にあります")
 	})
 
 	t.Run("区間が宣言どおりなら、呼び出しの job ごとの形を見ない", func(t *testing.T) {
@@ -1229,6 +1252,57 @@ func Test_callerSetFindings_check_callers(t *testing.T) {
 		assert.Empty(t, got)
 		assert.Equal(t, []string{"call-a", "call-b"}, ids)
 	})
+}
+
+func Test_placementFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("区間の中の job と needs は違反なし", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "pr-gate.yaml", prGateSrc)
+		assert.Empty(t, placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
+	})
+
+	t.Run("集める job の needs の call-* が区間の外の行に在れば落とす", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(prGateSrc, "      - changes\n", "      - changes\n      - call-a\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		assert.Equal(t, []lintreport.Finding{{File: "pr-gate.yaml", Line: 29,
+			Message: "job `gate` の needs の `call-a` が check-callers の needs の区間（30-33 行目）の外にあります"}},
+			placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
+	})
+
+	t.Run("集める job の needs が並びでなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(prGateSrc, "    needs:\n      - changes\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
+			"    needs: changes\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		got := placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `gate` の needs: が並びでなく")
+	})
+
+	t.Run("集める job を持たない workflow は needs を見ない", func(t *testing.T) {
+		t.Parallel()
+		s := regionSpec()
+		s.callers = &checkcallers.Target{File: "pr-gate.yaml"}
+		src := strings.Replace(prGateSrc, "      - changes\n", "      - changes\n      - call-a\n", 1)
+		d := parsed(t, "pr-gate.yaml", src)
+		assert.Empty(t, placementFindings(s, d, classifyGateJobs(s, d).callers))
+	})
+}
+
+func Test_regionSpan(t *testing.T) {
+	t.Parallel()
+	lines := strings.Split("jobs:\n  # check-callers:begin jobs\n  a:\n  # check-callers:end\n  # check-callers:begin needs\n", "\n")
+	b, e, ok := regionSpan(lines, "jobs")
+	assert.Equal(t, []any{2, 4, true}, []any{b, e, ok})
+	_, _, ok = regionSpan(lines, "needs")
+	assert.False(t, ok, "end の無い begin")
+	_, _, ok = regionSpan(lines[:1], "jobs")
+	assert.False(t, ok, "印の無い本文")
+	b, e, ok = regionSpan(strings.Split("  # check-callers:begin jobs\n  # check-callers:begin jobs\n  # check-callers:end\n", "\n"), "jobs")
+	assert.Equal(t, []any{1, 3, true}, []any{b, e, ok}, "begin が2つなら最初の begin から")
 }
 
 func Test_markerLine(t *testing.T) {

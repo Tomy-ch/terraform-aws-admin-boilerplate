@@ -59,6 +59,8 @@ type Target struct {
 	Needs []string
 	// Inputs は、call-<name> の job が呼ばれる側へ with: で渡す入力。
 	Inputs []Input
+	// NoSecrets は、呼ばれる側へ secret を渡さないこと。呼ばれる側が workflow_call.secrets を宣言すれば誤りにする。
+	NoSecrets bool
 	// checks は、宣言からこの workflow が呼ぶ検査を宣言の順に選ぶ。
 	checks func(checksdecl.Decl) ([]checksdecl.Check, error)
 	// when は、空でなければ、宣言がこの workflow を対象にするかを決める。
@@ -88,7 +90,7 @@ func Targets() []Target {
 		{File: "pr-gate.yaml", Gated: true, Collector: "gate", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks, nil }},
 		{File: "line-verify.yaml", Collector: "line-gate", checks: treeChecks},
 		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
-		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, checks: removedtree.Checks, when: hasRemovedCheck}, // sample:line
+		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // sample:line
 	}
 }
 
@@ -135,6 +137,9 @@ func Render(t Target, d checksdecl.Decl, read func(workflow string) ([]byte, err
 		called, err := readCalled(raw)
 		if err != nil {
 			return Regions{}, xerrors.Wrapf(err, "%s", c.Workflow)
+		}
+		if t.NoSecrets && len(called.secrets) > 0 {
+			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: %s は secret を渡さないが、workflow_call.secrets（%s）を宣言しています", c.Workflow, t.File, strings.Join(called.secrets, ", "))
 		}
 		if i > 0 {
 			jobs.WriteString("\n")
@@ -239,7 +244,11 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 		}
 		return names[i] < names[j]
 	})
-	b.WriteString("    permissions:\n")
+	if len(names) == 0 {
+		b.WriteString("    permissions: {}\n")
+	} else {
+		b.WriteString("    permissions:\n")
+	}
 	for _, n := range names {
 		fmt.Fprintf(b, "      %s: %s\n", n, cd.perms[n])
 	}

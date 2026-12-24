@@ -705,6 +705,7 @@ func callerSetFindings(s gateSpec, d wfDoc, checksPath string, byName map[string
 	}
 	if s.callers != nil {
 		findings = append(findings, regionFindings(s, d, checksPath, byName)...)
+		findings = append(findings, placementFindings(s, d, callers)...)
 		if len(callers) != len(wantIDs) {
 			add(1, "%s* の job は %d 件、%s の検査は %d 件です。call-* の job は check-callers の区間の外に置けません", checksdecl.CallerPrefix, len(callers), checksPath, len(wantIDs))
 		}
@@ -777,6 +778,60 @@ func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wf
 		}
 	}
 	return findings
+}
+
+// placementFindings は、call-* の job と、集める job の needs の call-* の項が、実際に check-callers の区間の行の中に在ることを
+// 検査します。区間は行で読むので、印と本文を YAML の文字列の中へ置き、実の job を区間の外に書くと、字面と件数は一致したまま
+// 実の job が照らされない。
+func placementFindings(s gateSpec, d wfDoc, callers []wfJob) []lintreport.Finding {
+	var findings []lintreport.Finding
+	add := func(line int, format string, args ...any) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)})
+	}
+	if begin, end, ok := regionSpan(d.lines, checkcallers.JobsKind); ok {
+		for _, j := range callers {
+			if j.line <= begin || j.line >= end {
+				add(j.line, "job `%s` が check-callers の jobs の区間（%d-%d 行目）の外にあります", j.id, begin, end)
+			}
+		}
+	}
+	begin, end, ok := regionSpan(d.lines, checkcallers.NeedsKind)
+	if !ok {
+		return findings
+	}
+	for _, j := range d.jobs {
+		if j.id != s.callers.Collector {
+			continue
+		}
+		_, nv := j.get("needs")
+		if nv == nil || nv.Kind != yaml.SequenceNode {
+			if nv != nil && nv.ShortTag() != "!!null" {
+				add(nv.Line, "job `%s` の needs: が並びでなく、check-callers の needs の区間に置かれていません", j.id)
+			}
+			continue
+		}
+		for _, n := range nv.Content {
+			if strings.HasPrefix(n.Value, checksdecl.CallerPrefix) && (n.Line <= begin || n.Line >= end) {
+				add(n.Line, "job `%s` の needs の `%s` が check-callers の needs の区間（%d-%d 行目）の外にあります", j.id, n.Value, begin, end)
+			}
+		}
+	}
+	return findings
+}
+
+// regionSpan は、lines の check-callers の kind の区間の始まりと終わりの印の行番号を返します。無ければ ok が偽。
+func regionSpan(lines []string, kind string) (begin, end int, ok bool) {
+	for i, l := range lines {
+		t := strings.TrimSpace(l)
+		if begin == 0 && t == "# check-callers:begin "+kind {
+			begin = i + 1
+			continue
+		}
+		if begin != 0 && t == "# check-callers:end" {
+			return begin, i + 1, true
+		}
+	}
+	return 0, 0, false
 }
 
 // markerLine は、lines の check-callers の kind の始まりの印の行番号を返します。無ければ 1。

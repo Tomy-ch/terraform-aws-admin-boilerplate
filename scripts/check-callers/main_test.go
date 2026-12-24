@@ -9,6 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/checkcallers"
+	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 )
 
 const checks = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`
@@ -76,14 +79,14 @@ func Test_run(t *testing.T) {
 
 	t.Run("宣言の形が誤っていれば失敗する", func(t *testing.T) {
 		t.Parallel()
-		require.Error(t, run([]string{"apply"}, tree(t, map[string]string{".github/settings/checks.json": `{"checks": [{"name": "a"}]}`}), &bytes.Buffer{}))
+		require.ErrorIs(t, run([]string{"apply"}, tree(t, map[string]string{".github/settings/checks.json": `{"checks": [{"name": "a"}]}`}), &bytes.Buffer{}), checksdecl.ErrDecl)
 	})
 
 	t.Run("1つの workflow の印が読めなければ、どの workflow も書き換えない", func(t *testing.T) {
 		t.Parallel()
 		root := tree(t, map[string]string{".github/workflows/scheduled-verify.yaml": "jobs:\n"})
 		before := read(t, root, "pr-gate.yaml")
-		require.Error(t, run([]string{"apply"}, root, &bytes.Buffer{}))
+		require.ErrorIs(t, run([]string{"apply"}, root, &bytes.Buffer{}), checkcallers.ErrMarkers)
 		assert.Equal(t, before, read(t, root, "pr-gate.yaml"))
 		assert.Equal(t, before, read(t, root, "line-verify.yaml"))
 	})

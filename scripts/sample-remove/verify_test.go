@@ -98,6 +98,30 @@ func Test_afterContent(t *testing.T) {
 	})
 }
 
+func Test_withoutCallerRegions(t *testing.T) {
+	t.Parallel()
+
+	src := "# x\njobs:\n  # check-callers:begin jobs\n  call-scan:\n  # check-callers:end\n  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"
+	t.Run("check-callers の workflow は印の間だけを空にする", func(t *testing.T) {
+		t.Parallel()
+		got, err := withoutCallerRegions(".github/workflows/pr-gate.yaml", src)
+		require.NoError(t, err)
+		assert.Equal(t, "# x\njobs:\n  # check-callers:begin jobs\n  # check-callers:end\n  gate:\n    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", got)
+	})
+	t.Run("ほかのファイルはそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := withoutCallerRegions(".github/workflows/other.yaml", src)
+		require.NoError(t, err)
+		assert.Equal(t, src, got)
+	})
+	t.Run("check-callers の workflow の印を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := withoutCallerRegions(".github/workflows/line-verify.yaml", "jobs:\n")
+		require.ErrorIs(t, err, errRead)
+		require.ErrorIs(t, err, checkcallers.ErrMarkers)
+	})
+}
+
 func Test_checkLeftovers(t *testing.T) {
 	t.Parallel()
 

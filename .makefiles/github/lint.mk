@@ -30,7 +30,7 @@ shell-brace-lint:
 required-check-lint:
 	@$(call RUN_SCRIPT,required-check-lint,)
 
-.PHONY: check-callers-apply ## 検査の宣言（checks.json）から、gate・線の検証・定期の検証の呼び出しの job と集める job の needs を印の間へ書く
+.PHONY: check-callers-apply ## 検査の宣言（checks.json）から、検査を呼ぶ workflow（gate・線の検証・定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く
 check-callers-apply:
 	@$(call RUN_SCRIPT,check-callers,apply)
 

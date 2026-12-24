@@ -3,6 +3,7 @@ package checkcallers
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -63,14 +64,14 @@ func TestTargets(t *testing.T) {
 		got := map[string]string{}
 		gated := map[string]bool{}
 		for _, tg := range Targets() {
-			got[tg.File] = tg.Collector + "|" + strings.Join(tg.Needs, ",") + "|" + fmt.Sprint(tg.Inputs)
+			got[tg.File] = tg.Collector + "|" + strings.Join(tg.Needs, ",") + "|" + fmt.Sprint(tg.Inputs) + "|" + strconv.FormatBool(tg.NoSecrets)
 			gated[tg.File] = tg.Gated
 		}
 		assert.Equal(t, map[string]string{
-			"pr-gate.yaml":             "gate||[]",
-			"line-verify.yaml":         "line-gate||[]",
-			"scheduled-verify.yaml":    "notify-failure||[]",
-			"removed-tree-verify.yaml": "|prepare-removal|[{remove_samples true}]", // sample:line
+			"pr-gate.yaml":             "gate||[]|false",
+			"line-verify.yaml":         "line-gate||[]|false",
+			"scheduled-verify.yaml":    "notify-failure||[]|false",
+			"removed-tree-verify.yaml": "|prepare-removal|[{remove_samples true}]|true", // sample:line
 		}, got)
 		assert.Equal(t, map[string]bool{
 			"pr-gate.yaml":             true,
@@ -106,6 +107,23 @@ func TestTarget_Applies(t *testing.T) {
 	})
 	// sample:end
 }
+
+func TestTarget_kinds(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{JobsKind, NeedsKind}, Target{Collector: "gate"}.kinds())
+	assert.Equal(t, []string{JobsKind}, Target{}.kinds())
+}
+
+// sample:begin
+func Test_hasRemovedCheck(t *testing.T) {
+	t.Parallel()
+	assert.False(t, hasRemovedCheck(decl()))
+	with := decl()
+	with.Checks = append(with.Checks, checksdecl.Check{Name: "removed-tree-verify", Workflow: "removed-tree-verify.yaml", Scope: "tree", Required: &yes})
+	assert.True(t, hasRemovedCheck(with))
+}
+
+// sample:end
 
 func TestTarget_Checks(t *testing.T) {
 	t.Parallel()
@@ -153,6 +171,23 @@ func TestRender(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "  call-a:\n    needs: [prep]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
 		assert.Empty(t, r.Needs)
+	})
+
+	t.Run("secret を渡さない対象で、呼ばれる側が secret を宣言すれば誤り", func(t *testing.T) {
+		t.Parallel()
+		tg := Target{File: "r.yaml", NoSecrets: true, checks: func(checksdecl.Decl) ([]checksdecl.Check, error) {
+			return []checksdecl.Check{{Name: "p", Workflow: "p.yaml"}}, nil
+		}}
+		_, err := Render(tg, decl(), read)
+		require.ErrorIs(t, err, ErrCalled)
+		assert.Contains(t, err.Error(), "AWS_ACCOUNT_ID")
+	})
+
+	t.Run("secret を渡さない対象でも、呼ばれる側が secret を宣言しなければ作る", func(t *testing.T) {
+		t.Parallel()
+		tg := Target{File: "r.yaml", NoSecrets: true, checks: treeChecks}
+		_, err := Render(tg, decl(), read)
+		require.NoError(t, err)
 	})
 
 	t.Run("検査を選べなければ、その誤りを返す", func(t *testing.T) {
@@ -282,6 +317,13 @@ func Test_readCalled(t *testing.T) {
 func Test_writeJob(t *testing.T) {
 	t.Parallel()
 
+	t.Run("権限の和が空なら、空の mapping を書く", func(t *testing.T) {
+		t.Parallel()
+		var b strings.Builder
+		writeJob(&b, Target{}, checksdecl.Check{Name: "z", Workflow: "z.yaml"}, called{perms: map[string]string{}})
+		assert.Equal(t, "  call-z:\n    uses: ./.github/workflows/z.yaml\n    permissions: {}\n", b.String())
+	})
+
 	t.Run("待つ job と入力を持つ workflow は、needs と with を書く", func(t *testing.T) {
 		t.Parallel()
 		var b strings.Builder
@@ -326,22 +368,23 @@ func Test_spans(t *testing.T) {
 	jobs := "  # check-callers:begin jobs\n  # check-callers:end\n"
 	needs := "      # check-callers:begin needs\n      # check-callers:end\n"
 	// どのケースも、欠陥のほかは jobs と needs の対を1つずつ持つ。欠陥だけが誤りの理由になる。
-	bad := map[string]string{
-		"jobs の区間が無い":   needs,
-		"needs の区間が無い":  jobs,
-		"end の無い begin": jobs + "      # check-callers:begin needs\n",
-		"begin の無い end": jobs + needs + "  # check-callers:end\n",
-		"同じ種類が2つ":       jobs + needs + jobs,
-		"入れ子":           "  # check-callers:begin jobs\n" + needs + jobs,
-		"知らない種類":        jobs + needs + "  # check-callers:begin other\n  # check-callers:end\n",
-		"綴りの違う印":        jobs + needs + "  # check-callers:start jobs\n",
-		"end の後ろに語":     "  # check-callers:begin jobs\n  # check-callers:end jobs\n" + needs,
+	bad := map[string]struct{ src, want string }{
+		"jobs の区間が無い":   {needs, "jobs の区間がありません"},
+		"needs の区間が無い":  {jobs, "needs の区間がありません"},
+		"end の無い begin": {jobs + "      # check-callers:begin needs\n", "needs の区間がありません"},
+		"begin の無い end": {jobs + needs + "  # check-callers:end\n", "5 行目: 印 \"# check-callers:end\" を読めません"},
+		"同じ種類が2つ":       {jobs + needs + jobs, "5 行目: jobs の区間が2つ目です"},
+		"入れ子":           {"  # check-callers:begin jobs\n" + needs + "  # check-callers:end\n", "2 行目: 印 \"# check-callers:begin needs\" を読めません"},
+		"知らない種類":        {jobs + needs + "  # check-callers:begin other\n  # check-callers:end\n", "5 行目: 印 \"# check-callers:begin other\" を読めません"},
+		"綴りの違う印":        {jobs + needs + "  # check-callers:start jobs\n", "5 行目: 印 \"# check-callers:start jobs\" を読めません"},
+		"end の後ろに語":     {"  # check-callers:begin jobs\n  # check-callers:end jobs\n" + needs, "2 行目: 印 \"# check-callers:end jobs\" を読めません"},
 	}
-	for name, src := range bad {
+	for name, c := range bad {
 		t.Run(name+"なら誤り", func(t *testing.T) {
 			t.Parallel()
-			_, err := spans(strings.SplitAfter(src, "\n"), []string{JobsKind, NeedsKind})
+			_, err := spans(strings.SplitAfter(c.src, "\n"), []string{JobsKind, NeedsKind})
 			require.ErrorIs(t, err, ErrMarkers)
+			assert.Contains(t, err.Error(), c.want)
 		})
 	}
 	t.Run("種類ごとに印の行の位置を返す", func(t *testing.T) {
@@ -366,7 +409,7 @@ var (
 	jobsOnly  = Target{File: "r.yaml"}
 )
 
-func TestExtract(t *testing.T) {
+func TestTarget_Extract(t *testing.T) {
 	t.Parallel()
 
 	t.Run("印の間の本文を、印の行を含めずに返す", func(t *testing.T) {
@@ -393,7 +436,7 @@ func TestExtract(t *testing.T) {
 	})
 }
 
-func TestReplace(t *testing.T) {
+func TestTarget_Replace(t *testing.T) {
 	t.Parallel()
 
 	t.Run("印の間だけを置き換え、印と外の行を残す", func(t *testing.T) {
@@ -428,6 +471,33 @@ func TestReplace(t *testing.T) {
 		got, err := jobsOnly.Replace([]byte("jobs:\n  # check-callers:begin jobs\n  old:\n  # check-callers:end\n  tail:\n"), Regions{Jobs: "  new:\n"})
 		require.NoError(t, err)
 		assert.Equal(t, "jobs:\n  # check-callers:begin jobs\n  new:\n  # check-callers:end\n  tail:\n", string(got))
+	})
+}
+
+// FuzzSpans は、手書きの印の読み手が任意の入力で panic せず、読めたときの区間が入力の行の中に在り、begin が end より前で、
+// 区間が互いに重ならないことを確かめる。
+func FuzzSpans(f *testing.F) {
+	f.Add(wf)
+	f.Add("  # check-callers:begin jobs\n  # check-callers:end\n")
+	f.Add("  # check-callers:begin needs\n  # check-callers:begin jobs\n")
+	f.Add("# check-callers:end\n")
+	f.Fuzz(func(t *testing.T, src string) {
+		lines := strings.SplitAfter(src, "\n")
+		for _, kinds := range [][]string{{JobsKind}, {JobsKind, NeedsKind}} {
+			got, err := spans(lines, kinds)
+			if err != nil {
+				require.ErrorIs(t, err, ErrMarkers)
+				continue
+			}
+			require.Len(t, got, len(kinds))
+			for _, s := range got {
+				require.True(t, 0 <= s.begin && s.begin < s.end && s.end < len(lines), "%+v / %d", s, len(lines))
+			}
+			if n, ok := got[NeedsKind]; ok {
+				j := got[JobsKind]
+				require.True(t, j.end < n.begin || n.end < j.begin, "%+v %+v", j, n)
+			}
+		}
 	})
 }
 
