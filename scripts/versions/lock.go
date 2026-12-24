@@ -26,14 +26,22 @@ import (
 
 type toolFunc = toolrun.Func
 
-const stepMiseLock = "mise-lock"
+const (
+	stepMiseLock    = "mise-lock"
+	stepMiseVersion = "mise-version"
+)
 
 var (
 	errLock       = xerrors.New("mise.lock が mise.toml の宣言と合いません")
 	errLockFailed = xerrors.New("mise lock が失敗しました")
 	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
+	// mise の版が違うと、同じ宣言からでも lock の中身が変わる（新しい mise は npm・pypi の entry に行を足す）。
+	errMiseVersion = xerrors.New("mise の版が mise.toml の min_version と違います（宣言の版の mise で走らせる手順は .makefiles/README.md の「直下」の節）")
 )
+
+// miseVersionRe は min_version の形です。x.y.z でなければ、照らす版が1つに決まりません。
+var miseVersionRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 
 // distSource は、配布元の host と、url の path が始まるべき接頭辞の一覧です。
 type distSource struct {
@@ -50,8 +58,12 @@ var distSources = map[string]distSource{
 	"aqua:aws/aws-cli":         {"awscli.amazonaws.com", []string{"/awscli-exe-", "/AWSCLIV2-"}},
 }
 
-func command(ctx context.Context, dir string, env []string, _ string, operands ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "mise", append([]string{"lock", "--"}, operands...)...) //nolint:gosec // G204: operand は mise.toml から読んだ道具のキーで、境の後ろだけに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
+func command(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+	args := append([]string{"lock", "--"}, operands...)
+	if step == stepMiseVersion {
+		args = []string{"--version"}
+	}
+	cmd := exec.CommandContext(ctx, "mise", args...) //nolint:gosec // G204: operand は mise.toml から読んだ道具のキーで、境の後ろだけに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
 	cmd.Dir = dir
 	cmd.Env = env
 
@@ -79,7 +91,8 @@ func lockTools(root string) ([]misetoml.Entry, error) {
 const candidateDir = "tmp"
 
 // writeLock は mise.lock を `mise lock` で書き直します。取得元と照合値の解決には上流の API が要るので、
-// これを走らせるのは手元だけです。
+// これを走らせるのは手元だけです。`mise lock` の前に、起動する mise の版を mise.toml の min_version と照らし、
+// 違えば何も書かずに落とします（checkMiseVersion）。
 //
 // 候補は root の下の一時ディレクトリに mise.toml と既存の mise.lock を写して作り、checkLock と verify（AWS CLI の
 // 署名の照合）が両方通ったそのファイルだけを root の mise.lock へ rename します。どちらかが落ちれば、root の
@@ -132,7 +145,18 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 		return err
 	}
 
-	cmd := tool(context.Background(), dir, lockEnv(os.Environ(), dir, parent), stepMiseLock, keys...)
+	want, err := declaredMise(mise)
+	if err != nil {
+		return err
+	}
+	env := lockEnv(os.Environ(), dir, parent)
+	path, err := checkMiseVersion(tool, dir, env, want)
+	if err != nil {
+		return err
+	}
+
+	cmd := tool(context.Background(), dir, env, stepMiseLock, keys...)
+	cmd.Path = path
 	cmd.Stdout, cmd.Stderr = out, out
 	code, err := toolrun.Exec(cmd)
 	if err != nil {
@@ -155,6 +179,45 @@ func writeLock(root string, out io.Writer, tool toolFunc, tables sourceTables, v
 	}
 
 	return xerrors.Wrap(os.Rename(filepath.Join(dir, misetoml.LockFile), filepath.Join(root, misetoml.LockFile)), misetoml.LockFile)
+}
+
+// declaredMise は、mise.toml の中身 content の min_version を返します。無い、または x.y.z でなければ errShape です。
+func declaredMise(content []byte) (string, error) {
+	version, found, err := misetoml.MinVersion(content)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", xerrors.Wrap(errShape, miseFile+" に最上位の min_version がありません")
+	}
+	if !miseVersionRe.MatchString(version) {
+		return "", xerrors.Wrap(errShape, "min_version が x.y.z の形をしていません: "+version)
+	}
+
+	return version, nil
+}
+
+// checkMiseVersion は、mise を `--version` で起動し、終了コード 0 の stdout の先頭の語が want と同じかを確かめ、
+// 起動した実行ファイルの path を返します。writeLock はその path で `mise lock` を起動し、照らした実体と lock を
+// 書く実体を揃えます。違う、0 以外で終わった、stdout が空のときは errMiseVersion です。
+func checkMiseVersion(tool toolFunc, dir string, env []string, want string) (string, error) {
+	cmd := tool(context.Background(), dir, env, stepMiseVersion)
+	r, err := toolrun.Run(cmd)
+	if err != nil {
+		return "", err
+	}
+	if r.Code != 0 {
+		return "", xerrors.Wrapf(errMiseVersion, "宣言 %s、mise --version の終了コード %d: %s", want, r.Code, strings.TrimSpace(r.Combined))
+	}
+	got := "（出力なし）"
+	if fields := strings.Fields(r.Stdout); len(fields) > 0 {
+		got = fields[0]
+	}
+	if got != want {
+		return "", xerrors.Wrapf(errMiseVersion, "宣言 %s、実際 %s", want, got)
+	}
+
+	return cmd.Path, nil
 }
 
 // lockEnv は `mise lock` に渡す環境です。base の後ろに足すので、base が同じ名前を持っていても足した値が効きます。
