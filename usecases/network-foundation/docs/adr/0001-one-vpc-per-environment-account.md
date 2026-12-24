@@ -11,7 +11,7 @@ The VPC is the prerequisite of every use case that places resources inside a VPC
 
 ## Decision
 
-1. This use case places one VPC in each of the dev, stg and prd accounts. It does not place one in the management, security or log-archive accounts (the input `env` accepts only these three).
+1. This use case places one VPC in each of the dev, stg and prd accounts. It does not place one in the management, security or log-archive accounts (the input `env` accepts only `dev`, `stg` and `prd`).
 2. Other use cases receive this use case's outputs (the IDs of the VPC and subnets, the IDs of the Route Tables, the location of the logs) as inputs. They do not depend on the internal addresses of other use cases (repository-wide/ADR-0102 (use-case-centric-scope) decision 16).
 
 ## Alternatives considered

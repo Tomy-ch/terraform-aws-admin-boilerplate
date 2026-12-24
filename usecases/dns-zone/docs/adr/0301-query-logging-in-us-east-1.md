@@ -13,14 +13,14 @@ Security Hub's Route53.2 requires DNS query logging for public zones. Route 53 s
 
 1. Enable query logging for the public zone (Route53.2).
 2. The Log Group is `/aws/route53/<zone name>`, in us-east-1, with retention of 365 days or more, encrypted with this use case's key. `internal/query-log` holds the key and the Log Group (dns-zone/ADR-0303). Retention days and deletion protection are received as input.
-3. The resource policy is one account-level policy in us-east-1 (`<project>-<env>-dns-query-logs`). It has one statement. Principal is `route53.amazonaws.com`, Action is `logs:CreateLogStream` and `logs:PutLogEvents`, and Resource is only this use case's Log Group ARN and `:*`. It limits the requester with `aws:SourceAccount` and does not set `aws:SourceArn`. If the zone ARN is referenced, the document is not decided in the plan that creates the zone, and the Policy cannot read the document (`PLAN-INPUT-04`). The pattern `arn:aws:route53:::hostedzone/*` has no account and is not narrower than `aws:SourceAccount` (repository-wide/ADR-0301 (least-privilege-policy) decision 11). Not distinguishing other zones in the same account is placed under "What is deliberately given up".
+3. The resource policy is one account-level policy in us-east-1 (`<project>-<env>-dns-query-logs`). It has one statement. Principal is `route53.amazonaws.com`, Action is `logs:CreateLogStream` and `logs:PutLogEvents`, and Resource is only this use case's Log Group ARN followed by `:*`. It limits the requester with `aws:SourceAccount` and does not set `aws:SourceArn`. If the zone ARN is referenced, the document is not decided in the plan that creates the zone, and the Policy cannot read the document (`PLAN-INPUT-04`). The pattern `arn:aws:route53:::hostedzone/*` has no account and is not narrower than `aws:SourceAccount` (repository-wide/ADR-0301 (least-privilege-policy) decision 11). Not distinguishing other zones in the same account is placed under "What is deliberately given up".
 4. Create the query log after the resource policy is written (`depends_on` on the output of `internal/query-log`).
 
 ## Alternatives considered
 
 ### Option A: Hold no query logging
 
-It becomes a deviation from Route53.2. It also cannot be used in DNSSEC operation (confirming availability before and after signing).
+It becomes a deviation from Route53.2. Query logs also become unavailable for DNSSEC operation (confirming availability before and after signing).
 
 ### Option B: A Log Group-level resource policy (`resource_arn`)
 
@@ -32,7 +32,7 @@ It also allows writes to other Log Groups in the same account (repository-wide/A
 
 ### Option D: Use `modules/vended-log-group`
 
-It is a path that does not use a delivery destination, and the shape of the resource policy also differs.
+Route 53 query logging is a path that does not use a delivery destination, and the shape of the resource policy also differs.
 
 ## What is deliberately given up
 

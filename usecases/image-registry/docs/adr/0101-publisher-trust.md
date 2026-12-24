@@ -12,7 +12,7 @@ repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 19 applies t
 ## Decision
 
 1. The push role's trust condition is one statement. Its Principal is the OIDC provider of the input `github_oidc_provider_arn`, its Action is `sts:AssumeRoleWithWebIdentity`, and its only condition operator is `StringEquals`.
-2. The condition keys and values are the same four as deployment-identity/ADR-0101 (trust-by-immutable-environment-subject) decision 2, and the values are built from the input `repositories[*].publisher`. `sub` is `repo:<owner>@<owner_id>/<repository>@<repository_id>:environment:<environment>`.
+2. The condition keys and the rules for their values are the same four as deployment-identity/ADR-0101 (trust-by-immutable-environment-subject) decision 2, and the values are built from the input `repositories[*].publisher`. `sub` is `repo:<owner>@<owner_id>/<repository>@<repository_id>:environment:<environment>`.
 3. `publisher` receives the owner, the name, the two numeric IDs and the environment name as separate values, and does not receive the claim string. Each value is limited to the characters GitHub allows in names, and does not accept `*`, `?`, `:`, `/` or `@`.
 4. The environment name is received as an input. Unlike deployment-identity, the name and protection of the triggering side's environment are held by the triggering side's repository (repository-wide/ADR-0602 decision 19).
 5. One repository corresponds to one role and one triggering side.
@@ -21,7 +21,7 @@ repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 19 applies t
 
 ### Option A: Receive the claim string (`sub`) as an input
 
-The shape check becomes only a regular expression on the string, and validation must close wildcards and the ref form without gaps. It is close to a Generic Escape Hatch that receives the AWS and GitHub representation as is (repository-wide/ADR-0204 decision 2).
+The shape check becomes only a regular expression on the string, and validation must reject every wildcard and every ref form without gaps. It is close to a Generic Escape Hatch that receives the AWS and GitHub representation as is (repository-wide/ADR-0204 decision 2).
 
 ### Option B: The old-form `sub` (`repo:<owner>/<repo>:environment:<env>`)
 

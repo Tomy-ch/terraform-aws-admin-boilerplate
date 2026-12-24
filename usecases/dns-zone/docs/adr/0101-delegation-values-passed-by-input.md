@@ -11,7 +11,7 @@ The dev and stg zones are in other accounts, and their name servers and DS are d
 
 ## Decision
 
-1. The input `delegations` has the key `dev` or `stg`, and the value `name_servers` (four Route 53 name servers) and an optional `ds_record` (`<key tag> 13 2 <digest>`). If a zone other than prd receives a non-empty value, the plan fails.
+1. The input `delegations` takes `dev` or `stg` as each key, and as each value `name_servers` (four Route 53 name servers) and an optional `ds_record` (`<key tag> 13 2 <digest>`). If a zone other than prd receives a non-empty value, the plan fails.
 2. A human copies the values, the outputs `name_servers` and `ds_record` of the apply in the child zone's account, into the values of the prd env. docs/setup/dns-zone.md holds the procedure.
 3. The order is the child zone's apply, then copying the outputs, then the prd apply. Do not write the NS to the parent before the child zone is created. Add the DS after the child zone's signing becomes active.
 4. The TTL of the delegation NS is 3600 seconds, and the TTL of the DS is 300 seconds. The DS stops name resolution on a mismatch, so it starts short (Route 53 Developer Guide "Enabling DNSSEC signing"). The NS uses the lower bound of the range Route 53 recommends (same, "Best practices for Amazon Route 53 DNS"). The choice of values is this repository's own judgment (priority 6 in repository-wide/ADR-0207 (default-value-policy) decision 3), and this ADR is the record of the reason.

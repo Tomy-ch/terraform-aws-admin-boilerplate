@@ -23,7 +23,7 @@ The child zone's name and the assembly of the prd delegation NS name become sepa
 
 ### Option B: Split the prd parent zone into a separate use case
 
-The zone has two owners, and `force_destroy` and the replacement protection are held twice. The content of the parent zone (the delegation) can be generalized into this use case's contract (repository-wide/ADR-0102 (use-case-centric-scope) decision 5, item 1).
+The parent and child zones get two different owners, and `force_destroy` and the replacement protection are held twice. The content of the parent zone (the delegation) can be generalized into this use case's contract (repository-wide/ADR-0102 (use-case-centric-scope) decision 5, item 1).
 
 ### Option C: Hold every environment's zone in one root
 

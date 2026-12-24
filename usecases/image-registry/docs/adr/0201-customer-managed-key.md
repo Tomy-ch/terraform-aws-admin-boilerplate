@@ -41,7 +41,7 @@ The form that adds a tags variable to image-registry and `modules/kms`. It falls
 
 ## Guarantee scope
 
-- Guaranteed: repositories are encrypted with this use case's CMK, and the Key Policy limits the grantee of `kms:CreateGrant` via ECR to the role the input `registry_manager_role_arn` points to
+- Guaranteed: repositories are encrypted with this use case's CMK, and the Key Policy limits the principal allowed `kms:CreateGrant` via ECR to the role the input `registry_manager_role_arn` points to
 - Guaranteed: the repositories of `project` and `project_repositories` use the same one key. Within this use case, the resources that use `aws.shared_key` are limited to the key, the Key Policy and the alias, and the resources that use `aws.repository` and `aws.project_repository` are each limited to the `aws_ecr_repository` defined in decision 4.
 - Not guaranteed: that ECR can create grants with this shape of Key Policy at the request of the role the caller specified in `registry_manager_role_arn` (the apply role in this repository's workload root, and the resource role after the transfer to the service platform repository). That ECR creates a per-repository grant on repository creation and retires it on deletion. Neither is confirmed in real AWS. What the Unit Test and the Policy Test check is the statements of the Key Policy
 - Not guaranteed: that the account, region, role and default tags of the provider the caller passes to each alias satisfy decision 4, that the caller assigns the tokens and providers before and after the transfer as decision 5 says, or preventing the caller from using those providers for other purposes too.

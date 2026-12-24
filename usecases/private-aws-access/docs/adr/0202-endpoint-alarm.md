@@ -44,7 +44,7 @@ It cannot distinguish periods when consumers are not running from faults.
 
 ## Guarantee scope
 
-- Unit Tests and Policies (`PLAN-PAA-08`, `plan.metric_alarm_actions`) check that there is one alarm per interface endpoint, that it fires when the `PacketsDropped` sum exceeds 0, that its actions are enabled, and that the three actions are the same Topic. Only the Unit Tests check the evaluation period and count.
+- Unit Tests and Policies (`PLAN-PAA-08`, `plan.metric_alarm_actions`) check that there is one alarm per interface endpoint, that it fires when the `PacketsDropped` sum exceeds 0, that its actions are enabled, and that the three actions point to the same Topic. Only the Unit Tests check the evaluation period and count.
 - Unit Tests check, by matching the resource reference, that the alarm's dimensions point to that endpoint's own ID. The endpoint ID is not decided until creation, so the Policy checks only up to the set of dimension keys. That the created alarm's dimensions match the created endpoint's ID is not confirmed on real AWS (repository-wide/ADR-0401 (testing-policy) decision 12).
 - That the threshold catches real faults is not guaranteed. It is corrected through observation.
 

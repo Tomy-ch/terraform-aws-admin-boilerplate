@@ -16,7 +16,7 @@ The AWS Foundational Security Best Practices of AWS Security Hub have controls t
 ## Decision
 
 1. Do not create an input that selects the endpoint set. Do not receive service names or enablement booleans. The set is derived from the union of the `uses` (the capabilities that consumer uses) of each consumer in the input `ingress_from`. Do not create endpoints or Security Groups for capabilities no consumer uses.
-2. A capability is a closed vocabulary named by the consumer's action. A capability determines the set of interface services it needs and the set of Actions the endpoint policy passes.
+2. Capabilities are a closed vocabulary, each named by the consumer's action. A capability determines the set of interface services it needs and the set of Actions the endpoint policy passes.
 
     | Capability | Consumer's action | Interface services | Gateway |
     | --- | --- | --- | --- |

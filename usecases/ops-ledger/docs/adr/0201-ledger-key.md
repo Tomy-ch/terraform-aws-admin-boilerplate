@@ -7,7 +7,7 @@
 
 ## Context
 
-The records are encrypted with a customer managed key (Security Hub S3.17). Most writers are roles in accounts other than log-archive, and KMS requires, for a principal of another account, permission from both the Key Policy and the IAM policy of the principal's account (the proviso of repository-wide/ADR-0301 (least-privilege-policy) decision 12). KMS requires the principals in a Key Policy to exist and be visible (AWS KMS API Reference "PutKeyPolicy"). `modules/kms` allows a role of another account decryption via S3 (`cross_account_s3_readers`) and data key generation via S3 (`cross_account_s3_writers`). It allows a role of the same account only data key generation via S3 (`access = "write"`), generation and decryption (`access = "read-write"`), or only decryption (`access = "read"`), limited to objects under a prefix. The identity root of another account looks up the record key ARN from the alias ARN with DescribeKey (deployment-identity/ADR-0201 decision 24; `describe_key_accounts` of `modules/kms`). With a Bucket Key, the encryption context becomes the Bucket ARN, and KMS's CloudTrail keeps no per-object record.
+The records are encrypted with a customer managed key (Security Hub S3.17). Most writers are roles in accounts other than log-archive, and KMS requires, for a principal of another account, permission from both the Key Policy and the IAM policy of the principal's account (the proviso of repository-wide/ADR-0301 (least-privilege-policy) decision 12). KMS requires the principals in a Key Policy to exist and be visible (AWS KMS API Reference "PutKeyPolicy"). `modules/kms` allows a role of another account decryption via S3 (`cross_account_s3_readers`) and data key generation via S3 (`cross_account_s3_writers`), and a role of the same account only data key generation via S3 (`access = "write"`), generation and decryption (`access = "read-write"`), or only decryption (`access = "read"`). In both cases it allows these only for objects under a prefix. The identity root of another account looks up the record key ARN from the alias ARN with DescribeKey (deployment-identity/ADR-0201 decision 24; `describe_key_accounts` of `modules/kms`). With a Bucket Key, the encryption context becomes the Bucket ARN, and KMS's CloudTrail keeps no per-object record.
 
 ## Decision
 
@@ -51,7 +51,7 @@ For the definitions of the axes, see repository-wide/ADR-0101 (architecture-prin
 ## Guarantee scope
 
 - Guaranteed: the key users are split as in decision 2. The users of the local-path record key are only the roles of `local_writers`. The Bucket's default encryption is SSE-KMS with this key, without a Bucket Key
-- Not guaranteed: that the writers' and readers' IAM policies have the same permissions as the Key Policy (`deployment-identity`, which holds the writer roles, checks this). That in actual requests a single PutObject passes with only the data key generation permission (this relies on the official documentation, and is confirmed at the first start of ops-plan in dev)
+- Not guaranteed: that the writers' and readers' IAM policies have the same permissions as the Key Policy (`deployment-identity`, which holds the writer roles, checks this). That in actual requests a single PutObject passes with only the data key generation permission (this relies on the official documentation, and is to be confirmed at the first start of ops-plan in dev)
 
 ## Verification
 

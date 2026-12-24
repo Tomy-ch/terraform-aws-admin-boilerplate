@@ -7,7 +7,7 @@
 
 ## Context
 
-The push role is a credential that can place the images that run in production. With any Action other than push, it could remove the effect of immutable tags (delete a tag with `ecr:BatchDeleteImage` and then push with the same tag), loosen settings (`ecr:PutImageTagMutability`, `ecr:SetRepositoryPolicy`), or create repositories outside this use case (`ecr:CreateRepository`). repository-wide/ADR-0601 (change-delivery-path) decision 22 limits the triggering side's credentials to what the operations of decision 20, the push of artifacts, and reading scan results before deployment require.
+The push role is a credential that can place the images that run in production. With Actions other than push, it could remove the effect of immutable tags (delete a tag with `ecr:BatchDeleteImage` and then push with the same tag), loosen settings (`ecr:PutImageTagMutability`, `ecr:SetRepositoryPolicy`), or create repositories outside this use case (`ecr:CreateRepository`). repository-wide/ADR-0601 (change-delivery-path) decision 22 limits the triggering side's credentials to what the operations of decision 20, the push of artifacts, and reading scan results before deployment require.
 
 ## Decision
 

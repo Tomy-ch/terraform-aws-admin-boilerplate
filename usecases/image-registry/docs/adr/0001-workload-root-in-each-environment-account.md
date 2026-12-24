@@ -13,7 +13,7 @@ State splits the root per applying role (repository-wide/ADR-0604 (state-split-b
 
 ## Decision
 
-1. Call it from the workload root of the dev, stg and prd accounts. Do not place it in the management, security or log-archive accounts (the input `env` accepts only these three).
+1. Call it from the workload root of the dev, stg and prd accounts. Do not place it in the management, security or log-archive accounts (the input `env` accepts only `dev`, `stg` and `prd`).
 2. Each account's repository exists only for the triggering side that pushes to that account and for the pull by that account's Compute. It has no push or pull from another account and no replication between accounts (unsupported in the README). When the same image is used in several environments, the triggering side pushes it per environment.
 
 ## Alternatives considered

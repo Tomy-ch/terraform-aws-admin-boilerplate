@@ -19,7 +19,7 @@ audit-evidence records that it does not adopt the same three for the vault (audi
 
 1. Do not have cross-region replication (recorded per repository-wide/ADR-0207 (default-value-policy) decision 11).
    - Reason: the records are the audit trail of ops-migrate operations, and ops-migrate reconciles them against CloudTrail on the AWS side. While a regional outage makes the records unreadable, it is enough to stop reconciliation and wait. The replica would also need Object Lock, a key and a Bucket Policy, and there would be two record destinations
-   - Impact: during a regional outage, records cannot be written, and ops-migrate apply cannot record its intent, so it does not send (repository-wide/ADR-0606 (out-of-band-aws-operations) decision 14)
+   - Impact: during a regional outage, records cannot be written, and ops-migrate apply cannot record its intent, so it does not send the request to AWS (repository-wide/ADR-0606 (out-of-band-aws-operations) decision 14)
    - Alternative: replication to another region (not adopted, for the reason above)
    - Conditions for revisiting: when the availability requirement for the records no longer allows stopping ops-migrate
 2. Do not have MFA delete (decision 11 of the same).

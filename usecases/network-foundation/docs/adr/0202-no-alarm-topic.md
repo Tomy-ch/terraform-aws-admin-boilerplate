@@ -23,7 +23,7 @@ It becomes an unused input. Wiring that does nothing remains on the env side tha
 
 ### Option B: Place an alarm on the stop of the Log Group's ingestion
 
-It keeps firing in an environment where the stop is normal. Tilting it to the non-firing side detects nothing. The alarm would be placed in `modules/log-group`, and either every caller gains a Topic input, or an input switches whether the alarm exists.
+It keeps firing in an environment where the stop is normal. Setting it to stay quiet instead detects nothing. The alarm would be placed in `modules/log-group`, and either every caller gains a Topic input, or an input switches whether the alarm exists.
 
 ## What is deliberately given up
 

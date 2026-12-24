@@ -46,7 +46,7 @@ For the definitions of the axes, see repository-wide/ADR-0101 (architecture-prin
 ## Guarantee scope
 
 - Guaranteed: the input `env` is log-archive, and the Bucket names have the two forms of decision 3
-- Not guaranteed: the account the Buckets are actually placed in (the calling root and its credentials decide it). That env/log-archive calls this use case (after decision 4)
+- Not guaranteed: the account the Buckets are actually placed in (the calling root and its credentials decide it). That env/log-archive calls this use case (after the writer roles of decision 4 exist)
 
 ## Verification
 

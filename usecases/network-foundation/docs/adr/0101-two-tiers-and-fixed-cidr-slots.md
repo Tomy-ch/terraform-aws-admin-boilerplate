@@ -11,7 +11,7 @@ Changing a subnet's CIDR replaces the subnet, and the resources that hold ENIs i
 
 ## Decision
 
-1. There are two tiers, `private` (workload) and `isolated` (the data tier). Neither has a route out of the VPC. Even in an environment with external egress enabled, `isolated` has no route.
+1. There are two tiers, `private` (workload) and `isolated` (the data tier). Neither has a route out of the VPC. Even in an environment with external egress enabled, `isolated` has no route out of the VPC.
 2. Split the VPC's CIDR into 16 (`cidrsubnet(cidr, 4, n)`), and make each group of four a slot. Assign slot 0 to `private` and slot 1 to `isolated`, and leave slot 2 (public entry) and slot 3 (external egress) free for later tiers. The position inside each slot is determined by the position in `availability_zone_ids`.
 3. AZs are received by AZ ID, not by AZ name. The mapping between AZ names and physical zones differs per account, and an ID points to the same zone across accounts. There are 2 to 4 of them.
 4. Removing or reordering an element in the middle of `availability_zone_ids` replaces the subnets after it. When adding an AZ, add it at the end.
