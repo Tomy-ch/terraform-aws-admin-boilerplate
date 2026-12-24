@@ -75,6 +75,13 @@ func Test_parseApplyArgs(t *testing.T) {
 			assert.Equal(t, applyArgs{}, a)
 		})
 
+		t.Run("--only を重ねれば、すべての名前を順に読む", func(t *testing.T) {
+			t.Parallel()
+			a, err := parseApplyArgs([]string{"--only=paid", "--only=vendor"}, classDomains)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"paid", "vendor"}, a.only)
+		})
+
 		t.Run("区分と licensed の domain と --dry-run を読む", func(t *testing.T) {
 			t.Parallel()
 			a, err := parseApplyArgs([]string{"--class=licensed", "--only=paid, vendor", "--dry-run"}, classDomains)
@@ -98,6 +105,8 @@ func Test_parseApplyArgs(t *testing.T) {
 				_, err := parseApplyArgs([]string{"--only=" + n}, classDomains)
 				require.ErrorIs(t, err, errUnknownOnly, n)
 			}
+			_, err := parseApplyArgs([]string{"--only=nothing", "--only=vendor"}, classDomains)
+			require.ErrorIs(t, err, errUnknownOnly, "先の --only の名前も確かめる")
 		})
 
 		t.Run("--only の空の名前は、何も絞らない指定にせず errUnknownOnly にする", func(t *testing.T) {
@@ -465,6 +474,8 @@ func Test_buildKeeping(t *testing.T) {
 		t.Run("keep の下は読まず、選んだ名前空間だけを取り除く", func(t *testing.T) {
 			t.Parallel()
 			root, list := classTree(t)
+			// keep の下を読めば、選んだ名前空間の解釈できない印で落ちる。
+			writeTree(t, root, map[string]string{"tool/main.go": "// paid:bogus\n"})
 			p, err := buildKeeping(root, classDomains[1:3], list, []string{"tool"}, []string{"sample", "remover"})
 			require.NoError(t, err)
 			assert.Equal(t, []string{"paid.yaml", "vendor.yaml"}, p.deletes)
@@ -505,7 +516,7 @@ func Test_runCheck(t *testing.T) {
 			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
 			var w bytes.Buffer
 			require.NoError(t, runCheck(root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
-			assert.Contains(t, w.String(), "✅ sample-remove check:")
+			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
 		})
 	})
 

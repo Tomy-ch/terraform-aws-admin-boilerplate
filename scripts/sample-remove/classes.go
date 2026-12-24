@@ -38,7 +38,6 @@ type applyArgs struct {
 func parseApplyArgs(args []string, ds []domain) (applyArgs, error) {
 	var a applyArgs
 	for _, arg := range args {
-		var err error
 		switch {
 		case arg == "--dry-run":
 			a.dryRun = true
@@ -48,9 +47,11 @@ func parseApplyArgs(args []string, ds []domain) (applyArgs, error) {
 				return applyArgs{}, xerrors.Wrap(errUnknownClass, a.class)
 			}
 		case strings.HasPrefix(arg, "--only="):
-			if a.only, err = parseOnly(strings.TrimPrefix(arg, "--only=")); err != nil {
+			only, err := parseOnly(strings.TrimPrefix(arg, "--only="))
+			if err != nil {
 				return applyArgs{}, err
 			}
+			a.only = append(a.only, only...)
 		default:
 			return applyArgs{}, errUsage
 		}
