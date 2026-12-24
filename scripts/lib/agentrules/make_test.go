@@ -1115,7 +1115,7 @@ func Test_MakeRules(t *testing.T) {
 			assert.Equal(t, []string{"ops-migrate-local-apply"}, rulesByClass(Deny))
 		})
 
-		t.Run("確かめずに規則なしにした target は、宣言から独立に書いた12件の期待とちょうど同じ", func(t *testing.T) {
+		t.Run("確かめずに規則なしにした target は、宣言から独立に書いた期待とちょうど同じ", func(t *testing.T) {
 			t.Parallel()
 			var got []string
 			for _, r := range MakeRules() {
@@ -1199,7 +1199,10 @@ func checkMakeRulesReadSetup(t *testing.T) {
 var wantFreeTargets = []string{
 	"setup-account-baseline-default-vpc-check", "setup-aws-login", "setup-bootstrap-admin-identity-plan", "setup-gh-login",
 	"setup-labels-create", "setup-organization-baseline-ec2-report", "setup-organization-baseline-ec2-report-cancel",
-	"setup-remove-all", "setup-remove-licensed", "setup-remove-samples", "setup-security-tooling-dlq-read", "setup-sso-login",
+	"setup-remove-all",      // remover:line
+	"setup-remove-licensed", // remover:line
+	"setup-remove-samples",  // remover:line
+	"setup-security-tooling-dlq-read", "setup-sso-login",
 }
 
 // wantAskTargets は、名指しで ask に残す、実環境と GitHub の設定を変える取り消しにくい書き込みの target の期待。本体の
