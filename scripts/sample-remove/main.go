@@ -144,7 +144,7 @@ type plan struct {
 	droppedChecks []string
 	// droppedReleaseChecks は、usecase ごとの必須の検査の宣言から外した検査の名前。
 	droppedReleaseChecks []string
-	droppedJSONKeys []string
+	droppedJSONKeys      []string
 }
 
 func main() {
