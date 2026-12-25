@@ -1,5 +1,5 @@
 // required-check-lint は、保護設定が required とした context を報告する job が実在し、その workflow の
-// 起動条件が check を取りこぼさない形であることと、gate と線の検証の workflow が検査の宣言と一致することを
+// 起動条件が check を取りこぼさない形であることと、検査の workflow の起動条件と呼び出しが検査の宣言と一致することを
 // 検査します（ADR-0603 決定16-20・38）。
 //
 // 解いている問題:
@@ -8,8 +8,9 @@
 // 1件も起動しません。GitHub は報告されなかった context を「該当しない」とは解釈せず、報告を待ち続けます。
 // **その Pull Request は恒久的にマージ可能になりません。**
 //
-// 検査を走らせるかどうかの条件は gate だけが持ち、gate が呼ぶ検査は call-<name> の job として同じ run に並びます。
-// gate の needs と call-* の集合が宣言からずれると、gate は呼ばれなかった検査を見ないまま判定します。
+// 検査の workflow は自分の起動条件で起動し、gate は宣言から求めた検査の run の結論を待ちます。起動条件が宣言からずれると、
+// gate は来ない run を待ち続けるか、待たない検査が落ちたまま判定します。線の検証では、呼び出しの job の集合が宣言から
+// ずれると、呼ばれなかった検査を見ないまま判定します。
 //
 // 検査の入力は保護設定の宣言と検査の宣言そのものです。検査が独自の一覧を持つと、宣言を変えたときに片方だけが
 // 動きます。
@@ -94,7 +95,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 	fs := flag.NewFlagSet("required-check-lint", flag.ContinueOnError)
 	fs.SetOutput(out)
 	rulesetsDir := fs.String("rulesets", defaultRulesetsDir, "役割ごとの ruleset の宣言を置くディレクトリ")
-	checksPath := fs.String("checks", checksdecl.File, "gate が呼ぶ検査と path の対応の宣言のパス")
+	checksPath := fs.String("checks", checksdecl.File, "検査と path の対応の宣言のパス")
 	branchesPath := fs.String("branches", branchdecl.File, "分岐のパターンの宣言のパス")
 	workflowsDir := fs.String("workflows", defaultWorkflowsDir, "workflow を探すディレクトリ")
 	if err := fs.Parse(args); err != nil {

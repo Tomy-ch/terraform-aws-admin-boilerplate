@@ -13,7 +13,7 @@ import (
 )
 
 // 1つの job の中の step の結果を集めて判定する step（判定の step）の形。名前が judgeStep で、env の resultsEnv に
-// `<名前> <結果>`（部分を持つ job では `<名前> <結果> <選び>`）の行を並べる。gate の判定の step も同じ名前を持つが、
+// `<名前> <結果>`（部分を持つ job では `<名前> <結果> <選び>`）の行を並べる。線の検証の判定の step も同じ名前を持つが、
 // resultsEnv を持たないので対象にしない。
 const (
 	judgeStep  = "Judge the checks"
@@ -35,9 +35,9 @@ var (
 	// 出力の status を書く step か。検査の失敗を status=failure に書いて exit 0 する step は、outcome では落ちを読めない。
 	writesStatus = regexp.MustCompile(`(?m)echo "status=`)
 	// 選びの欄の形。step の if: の末尾の選びの式をそのまま写し、選ばれたかを selected・unselected で返す。
-	selection = regexp.MustCompile(`^\$\{\{ (\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
+	selection = regexp.MustCompile(`^\$\{\{ (\(needs\.select\.outputs\.run == '' \|\| contains\(fromJSON\(needs\.select\.outputs\.run\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
 	// step の if: の中の選びの式。
-	stepSelection = regexp.MustCompile(`\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
+	stepSelection = regexp.MustCompile(`\(needs\.select\.outputs\.run == '' \|\| contains\(fromJSON\(needs\.select\.outputs\.run\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
 )
 
 // guard は、runner の封じ込めが成ったことの条件。
@@ -46,10 +46,11 @@ const guard = "(steps.harden-runner.outcome == 'success' || steps.harden-runner-
 // judgeIf は、判定の step の if: の形。runner の封じ込めが成ったときは、前の step の落ちと取り消しでも走る。
 const judgeIf = guard + " && always()"
 
-// partPrefix は、部分の step の if: の、封じ込めの条件の後・選びの式の前の形。前の部分が落ちても、準備が成っていれば走る。
+// partPrefix は、部分の step の if: の、封じ込めの条件の後・選びの式の前の形。前の部分が落ちても、準備が成っていれば走る ——
+// 暗黙の success() では、前の部分の落ちが後ろの部分を隠す。
 const partPrefix = "!cancelled() && " + setupSuccess + " && "
 
-// setupSuccess は、部分の step の if: が持つ、準備の成否の条件。暗黙の success() では、前の部分の落ちが後ろの部分を隠す。
+// setupSuccess は、[partPrefix] が持つ、準備の成否の条件。
 const setupSuccess = "steps." + setupID + ".outcome == 'success'"
 
 // judgeStepNode は、判定の照合に要る step の欄。
@@ -85,7 +86,7 @@ type resultRow struct {
 // 確かめ、所見と、照らした job の数を返します。
 //
 //   - setup の step と判定の step の間の、id を持つ step の集合が、resultsEnv の行が結果を読む step の集合と一致する
-//   - 結果の欄が、決まった3つの形のどれかである。選びの欄を持つ行と持たない行を混ぜない
+//   - 結果の欄が、決まった形（[resultKind]）のどれかである。選びの欄を持つ行と持たない行を混ぜない
 //   - if: に選びの式を持つ step（部分の step）の if: は、封じ込めの条件・`!cancelled()`・準備の成否・選びの式だけの決まった形。
 //     部分を持たない job の step は、前の step の結果に依る step（要約・報告）を持ちうるので見ない。走らなかった step は
 //     判定が skipped として落とすので、緑にはならない
@@ -193,7 +194,7 @@ func partIfMessages(st judgeStepNode) []string {
 	if sel == "" || strings.TrimPrefix(c, guard+" && ") == partPrefix+sel {
 		return nil
 	}
-	return []string{fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、入力が空でも走らないことがあります", st.id, guard, partPrefix, guard)}
+	return []string{fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、選びが空でも走らないことがあります", st.id, guard, partPrefix, guard)}
 }
 
 // rowMessages は、RESULTS の行 rows と、判定の対象の step judged（並び order）の食い違いを文で返します。

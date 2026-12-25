@@ -115,7 +115,7 @@ func CoverageError(decl Decl, name string, inputs []Input) error {
 	for _, in := range missing {
 		names = append(names, in.Name)
 	}
-	return xerrors.Wrapf(ErrCoverage, "検査 %s が読む %s の変化が、%s の paths のどれにも、どの深さでも当たりません。その変更で gate が検査を呼びません（ADR-0603 決定17）",
+	return xerrors.Wrapf(ErrCoverage, "検査 %s が読む %s の変化が、%s の paths のどれにも、どの深さでも当たりません。その変更で検査が起動しません（ADR-0603 決定17）",
 		name, strings.Join(names, "・"), File)
 }
 

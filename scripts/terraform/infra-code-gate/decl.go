@@ -128,7 +128,7 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	fset := flag.NewFlagSet("decl", flag.ContinueOnError)
 	fset.SetOutput(out)
 	declPath := fset.String("decl", "", "許可リストの宣言のパス。Conftest の --data に渡すものと同じファイル")
-	checksPath := fset.String("checks", checksdecl.File, "gate が呼ぶ検査の宣言のパス")
+	checksPath := fset.String("checks", checksdecl.File, "検査の宣言のパス")
 	codeownersPath := fset.String("codeowners", defaultCodeownersPath, "code owner の宣言のパス")
 	repoFlag := fset.String("repo", repo, "リポジトリの root")
 	if err := fset.Parse(args); err != nil {
@@ -201,8 +201,8 @@ func runDecl(args []string, repo string, out io.Writer) error {
 }
 
 // requiredJobs は、検査の宣言 checksPath（repo からの path）を読んで返し、その required: true の検査の workflow の job の id も
-// 返します。gate はこれらの workflow を Pull Request の必須検査として呼ぶので、その job が required の context に当たる。
-// workflow_call で起動しない workflow は gate が呼べないので、その job を返さずに違反として返す。宣言を読めないことと
+// 返します。gate はこれらの workflow の結果を待つので、その job が必須の検査に当たる。pull_request も workflow_call も
+// 持たない workflow は Pull Request で走らないので、その job を返さずに違反として返す。宣言を読めないことと
 // workflow を読めないことはエラー、required: true の検査が無いことは errNoInput にします。
 func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintreport.Finding, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, checksPath)))
@@ -247,8 +247,8 @@ func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintrep
 		if doc.Jobs.Kind != yaml.MappingNode {
 			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
 		}
-		if !hasEvent(&doc.On, "workflow_call") {
-			findings = append(findings, lintreport.Finding{File: p, Line: 1, Message: "required の検査の workflow に workflow_call がありません。gate が呼べないので、その job は required の検査になりません"})
+		if !hasEvent(&doc.On, "pull_request") && !hasEvent(&doc.On, "workflow_call") {
+			findings = append(findings, lintreport.Finding{File: p, Line: 1, Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、その job は必須の検査になりません"})
 			continue
 		}
 		for i := 0; i+1 < len(doc.Jobs.Content); i += 2 {

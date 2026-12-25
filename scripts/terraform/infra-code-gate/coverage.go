@@ -15,8 +15,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// gateCheck は、検出を走らせる検査の、検査の宣言（checks.json）での名前です。gate はその paths に当たる変更でだけ
-// 検査を呼ぶので、検出が読む入力はどれも paths に当たらなければならない（ADR-0603 決定17）。
+// gateCheck は、検出を走らせる検査の、検査の宣言（checks.json）での名前です。その検査は paths に当たる変更でだけ
+// 起動するので、検出が読む入力はどれも paths に当たらなければならない（ADR-0603 決定17）。
 const gateCheck = "infra-code-gate"
 
 // icVars は、検出の入口（.makefiles/terraform/infra-code.mk）が、Conftest・hcl-input・hcl-tally・count と Rego のテストに
@@ -154,7 +154,7 @@ func coverageFindings(checksPath string, decl checksdecl.Decl, inputs []checksde
 	var findings []lintreport.Finding
 	for _, in := range missing {
 		findings = append(findings, lintreport.Finding{File: checksPath, Line: 1, Message: fmt.Sprintf(
-			"検出が読む %s の変化が、検査 %s の paths のどれにも、どの深さでも当たりません。その変更で gate が検出を呼びません（ADR-0603 決定17）", in.Name, gateCheck)})
+			"検出が読む %s の変化が、検査 %s の paths のどれにも、どの深さでも当たりません。その変更で検出が起動しません（ADR-0603 決定17）", in.Name, gateCheck)})
 	}
 	return findings
 }
