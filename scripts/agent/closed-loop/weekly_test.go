@@ -306,6 +306,7 @@ func Test_renderWeekly(t *testing.T) {
 	t.Parallel()
 	out := renderWeekly(until(t0), []categoryRow{{name: "feedback/ci", created: 6, open: 1, total: 3, measured: 2, recurred: 1, later: 7, waiting: 4, dropped: 5}})
 	assert.Contains(t, out, "\n完了で閉じてから14日が経った close について、同じ分類の Issue がその14日の間に作られたかと、その後に作られたかを数えます。14日が経つまでは判定できません。\n\n| 分類 | 期間に作成 | 未解決 | 合計 | 測った close | 14日以内に再発 | 14日より後に再発 | 判定できない | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| feedback/ci | 6 | 1 | 3 | 2 | 1 | 7 | 4 | 5 |\n")
+	assert.True(t, strings.HasPrefix(out, "## closed-loop の週次の集計\n\n期間: "), out)
 	assert.Contains(t, renderWeekly(until(t0), nil), "0件")
 }
 
