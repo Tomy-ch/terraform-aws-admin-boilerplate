@@ -272,6 +272,15 @@ func Test_scanWorkflow_bodyProducer(t *testing.T) {
 		}, got.findings)
 	})
 
+	t.Run("見出しのコロンの前に空白のあるコメントの job が、ほかの job の後ろに在っても、渡す job の secret は違反", func(t *testing.T) {
+		t.Parallel()
+		spaced := strings.Replace(src, "  comment:\n", "  other:\n    steps:\n      - run: x\n  comment :\n", 1)
+		require.NotEqual(t, src, spaced)
+		got := scanWorkflow("a.yaml", spaced).findings
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "job `scan` は")
+	})
+
 	t.Run("YAML として読めなければ、照らせないことを違反にする", func(t *testing.T) {
 		t.Parallel()
 		got := scanWorkflow("a.yaml", src+"        with: [\n")
