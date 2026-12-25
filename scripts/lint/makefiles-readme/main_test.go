@@ -449,8 +449,8 @@ func Test_run(t *testing.T) {
 	}
 }
 
-// runHeadingMismatch は、正本か訳の見出しの組が別の言語のとき、run が errRegion でそのファイルを名指し、どちらも
-// 書かないことを、apply と check の両方で確かめる Test_run の部分です。
+// runHeadingMismatch は、正本か訳の見出しの組が別の言語のとき、run が errRegion でそのファイルを名指し、正本と
+// 訳の内容がどちらも変わらないことを、apply と check の両方で確かめる Test_run の部分です。
 func runHeadingMismatch(t *testing.T) {
 	t.Helper()
 
