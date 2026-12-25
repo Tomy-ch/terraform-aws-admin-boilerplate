@@ -333,6 +333,7 @@ var broken = map[string]string{
 	"ほかのイベントの子から始まる on の区間":          "on:\n  workflow_call:\n" + BeginMarker + "\n    inputs: {}\n  push:\n" + EndMarker + "\njobs:\n",
 	"on の区間の値の続きが印の外に在る":             strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
 	"concurrency の値の続きが印の外に在る":       strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
+	"jobs: が2つ":                      marked + "jobs:\n",
 	"on: が2つ":                        marked + "on:\n",
 }
 
@@ -490,6 +491,15 @@ func TestReplace(t *testing.T) {
 			require.ErrorIs(t, err, ErrMarkers)
 		})
 	}
+
+	t.Run("空の区間へも置く", func(t *testing.T) {
+		t.Parallel()
+		empty, err := Replace([]byte(bare), Regions{})
+		require.NoError(t, err)
+		got, err := Replace(empty, body)
+		require.NoError(t, err)
+		assert.Equal(t, marked, string(got))
+	})
 
 	t.Run("印の間だけを置き換える", func(t *testing.T) {
 		t.Parallel()
