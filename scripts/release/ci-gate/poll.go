@@ -101,14 +101,15 @@ const (
 	pollFail
 )
 
-// runState は、検査1つの、問い合わせ1回での状態。
+// runState は、検査1つの、問い合わせ1回での状態。零値は失敗で、状態を入れ忘れた行を合格に見せない。
 type runState int
 
 const (
-	stateOK runState = iota
-	statePending
+	stateFailed runState = iota
+	stateAmbiguous
 	stateNotMade
-	stateFailed
+	statePending
+	stateOK
 )
 
 // judgeRun は、検査 e の最も新しい run r（ok は在るか）の状態と表の結果の欄を、gate の起動 start と今 now で決める。
@@ -122,7 +123,7 @@ func judgeRun(e expectation, r wfRun, ok bool, start, now time.Time) (runState, 
 	res := runResult(r, ok)
 	switch {
 	case ok && r.ambiguous:
-		return stateFailed, "宛先を決められない（" + res + "）"
+		return stateAmbiguous, "宛先を決められない（" + res + "）"
 	case !e.should && !ok:
 		return stateOK, res
 	case !e.should && r.Status != "completed":
@@ -159,7 +160,7 @@ func evaluate(exps []expectation, latest map[string]wfRun, start, now time.Time)
 	for _, e := range exps {
 		r, ok := latest[e.path]
 		st, res := judgeRun(e, r, ok, start, now)
-		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, OK: st == stateOK})
+		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, State: st, RunID: r.ID, URL: r.HTMLURL})
 		if !e.required {
 			continue
 		}
@@ -169,7 +170,7 @@ func evaluate(exps []expectation, latest map[string]wfRun, start, now time.Time)
 			pending = append(pending, e.name)
 		case stateNotMade:
 			notMade = append(notMade, e.name)
-		case stateFailed:
+		case stateFailed, stateAmbiguous:
 			failed = append(failed, e.name)
 		}
 	}
@@ -385,7 +386,7 @@ func waiting(exps []expectation, rows []row) []string {
 		return out
 	}
 	for _, r := range rows {
-		if r.Required && !r.OK {
+		if r.Required && r.State != stateOK {
 			out = append(out, r.Name)
 		}
 	}

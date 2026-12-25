@@ -25,7 +25,12 @@ type row struct {
 	Required bool
 	Should   bool
 	Result   string
-	OK       bool
+	State    runState
+	// RunID と URL は、結果を受け取った run。run が無いか、run を問い合わせない判定では零。
+	RunID int64
+	URL   string
+	// Failed は、失敗した run の中で失敗した job と step の一覧（[addFailedJobs]）。
+	Failed []string
 }
 
 func parseNeeds(raw string) (map[string]need, error) {
@@ -199,8 +204,9 @@ func judgeNeeds(needs map[string]need) ([]row, error) {
 	failed := 0
 	for _, name := range names {
 		r := row{Name: name, Required: true, Should: true, Result: needs[name].Result}
-		r.OK = r.Result == "success"
-		if !r.OK {
+		if r.Result == "success" {
+			r.State = stateOK
+		} else {
 			failed++
 		}
 		rows = append(rows, r)

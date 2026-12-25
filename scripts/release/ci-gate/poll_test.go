@@ -347,8 +347,8 @@ func Test_judgeRun(t *testing.T) {
 		"走るべきでない検査が完了していなければ待つ":             {shouldNot, running(1, wfA), true, time.Minute, statePending, "in_progress（試行 1）"},
 		"走るべきでない検査の failure は失敗":            {shouldNot, done(1, wfA, "failure"), true, time.Minute, stateFailed, "failure（試行 1）"},
 		"走るべきでない検査の cancelled は合格":          {shouldNot, done(1, wfA, "cancelled"), true, time.Minute, stateOK, "cancelled（試行 1）"},
-		"走るべき検査の run の宛先が曖昧なら、success でも失敗": {should, ambiguousOf(done(1, wfA, "success")), true, time.Minute, stateFailed, "宛先を決められない（success（試行 1））"},
-		"走るべきでない検査の run の宛先が曖昧なら失敗":         {shouldNot, ambiguousOf(running(1, wfA)), true, time.Minute, stateFailed, "宛先を決められない（in_progress（試行 1））"},
+		"走るべき検査の run の宛先が曖昧なら、success でも失敗": {should, ambiguousOf(done(1, wfA, "success")), true, time.Minute, stateAmbiguous, "宛先を決められない（success（試行 1））"},
+		"走るべきでない検査の run の宛先が曖昧なら失敗":         {shouldNot, ambiguousOf(running(1, wfA)), true, time.Minute, stateAmbiguous, "宛先を決められない（in_progress（試行 1））"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -419,8 +419,8 @@ func Test_evaluate(t *testing.T) {
 		rows, _, err := evaluate([]expectation{exp("a", wfA, true, true), exp("b", wfB, true, true)}, latestRuns([]wfRun{retried}, prQuery, t0), t0, t0.Add(time.Minute))
 		require.NoError(t, err)
 		assert.Equal(t, []row{
-			{Name: "a", Required: true, Should: true, Result: "success（試行 2）", OK: true},
-			{Name: "b", Required: true, Should: true, Result: "未着"},
+			{Name: "a", Required: true, Should: true, Result: "success（試行 2）", State: stateOK, RunID: 1},
+			{Name: "b", Required: true, Should: true, Result: "未着", State: statePending},
 		}, rows)
 	})
 }
@@ -468,7 +468,7 @@ func Test_pollRuns(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, *n)
 		assert.Equal(t, []time.Duration{pollInterval, pollInterval}, fc.slept)
-		assert.True(t, rows[0].OK)
+		assert.Equal(t, stateOK, rows[0].State)
 	})
 
 	t.Run("判定が決まらなかった問い合わせの後に、待っている検査を書き、並びが変わらなければ書き直さない", func(t *testing.T) {
@@ -725,7 +725,7 @@ func Test_waiting(t *testing.T) {
 
 	t.Run("合否に数える検査で、合格していないものだけを返す", func(t *testing.T) {
 		t.Parallel()
-		got := waiting(nil, []row{{Name: "a", Required: true, Should: true}, {Name: "b", Required: true, Should: true, OK: true}, {Name: "c", Should: true}, {Name: "d", Required: true}})
+		got := waiting(nil, []row{{Name: "a", Required: true, Should: true}, {Name: "b", Required: true, Should: true, State: stateOK}, {Name: "c", Should: true}, {Name: "d", Required: true}})
 		assert.Equal(t, []string{"a", "d"}, got)
 	})
 
@@ -752,13 +752,13 @@ func Test_realClock(t *testing.T) {
 	})
 }
 
-// fakeAPI は、list と、gate の run の作成を t0として返す runsAPI。pulls は nil なので、呼べば落ちる。created に渡された ID を覚える。
+// fakeAPI は、list と、gate の run の作成を t0、job を0件として返す runsAPI。pulls は nil なので、呼べば落ちる。created に渡された ID を覚える。
 func fakeAPI(list runsLister) (runsAPI, *int64) {
 	var got int64
 	return runsAPI{list: list, created: func(_ context.Context, id int64) (time.Time, error) {
 		got = id
 		return t0, nil
-	}}, &got
+	}, jobs: func(context.Context, int64) ([]runJob, int, error) { return nil, 0, nil }}, &got
 }
 
 // ciEnv は、gate の run の ID を持つ環境変数。
@@ -864,6 +864,24 @@ func Test_runPoll(t *testing.T) {
 			require.ErrorIs(t, err, c.want)
 		})
 	}
+
+	t.Run("失敗したら、失敗した job と step を表の後に書く", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		r := done(5, ".github/workflows/always.yaml", "failure")
+		r.HeadSHA, r.HTMLURL = "head", "https://example.com/runs/5"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+		api, _ := fakeAPI(list)
+		api.jobs = func(_ context.Context, id int64) ([]runJob, int, error) {
+			assert.Equal(t, int64(5), id)
+			return []runJob{{Name: "lint", Conclusion: "failure", Steps: []jobStep{{Name: "Run", Conclusion: "failure"}}}}, 1, nil
+		}
+		var out bytes.Buffer
+		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock())
+		require.ErrorIs(t, err, errFailed)
+		assert.Contains(t, out.String(), "| always | はい | はい | [failure（試行 1）](https://example.com/runs/5) | ❌ |")
+		assert.Contains(t, out.String(), "\n- always\n  - lint（failure）: Run（failure）\n")
+	})
 
 	t.Run("検査が終わらなければ、gate の起動から60分で errTimeout", func(t *testing.T) {
 		t.Parallel()
@@ -1231,6 +1249,7 @@ func Test_envRuns(t *testing.T) {
 		assert.NotNil(t, a.list)
 		assert.NotNil(t, a.created)
 		assert.NotNil(t, a.pulls)
+		assert.NotNil(t, a.jobs)
 	})
 
 	t.Run("どちらかが無ければ使い方の誤り", func(t *testing.T) {

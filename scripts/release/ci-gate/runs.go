@@ -39,6 +39,7 @@ type wfRun struct {
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
+	HTMLURL    string    `json:"html_url"`
 	// HeadRepository は、head のブランチを持つリポジトリ。fork の Pull Request では fork の側。
 	HeadRepository repoRef `json:"head_repository"`
 	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
@@ -110,6 +111,7 @@ type runsAPI struct {
 	list    runsLister
 	created runCreated
 	pulls   pullsLister
+	jobs    jobsLister
 }
 
 // ghAPI は、GitHub の REST API を読む runsAPI を返す。base は API の URL、repo は owner/name。
@@ -125,6 +127,9 @@ func ghAPI(client *http.Client, base, repo, token string) runsAPI {
 		},
 		pulls: func(ctx context.Context, owner, branch string) ([]listedPull, error) {
 			return ghPulls(ctx, client, repoURL, token, owner, branch)
+		},
+		jobs: func(ctx context.Context, id int64) ([]runJob, int, error) {
+			return ghJobs(ctx, client, root, token, id)
 		},
 	}
 }
