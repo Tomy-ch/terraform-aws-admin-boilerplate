@@ -125,24 +125,61 @@ func Test_countTranscript(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, counts{known: true, prompts: 1}, c)
 	})
-	t.Run("別の session の行が窓の中に在れば errTranscript で、窓の外なら数えられる", func(t *testing.T) {
+	t.Run("出所は origin.kind と promptSource のどちらか片方だけでも読み、食い違えば origin.kind で決める", func(t *testing.T) {
 		t.Parallel()
-		other := map[string]any{"sessionId": "other"}
-		_, err := countTranscript(writeTranscript(t, []tline{{at: 1, typ: "user", content: "x", extra: other}}), testSession, from, to)
-		require.ErrorIs(t, err, errTranscript)
+		kind := func(k string) map[string]any { return map[string]any{"kind": k} }
+		for name, c := range map[string]struct {
+			extra map[string]any
+			want  int
+		}{
+			"origin だけ、人でない":       {map[string]any{"origin": kind("task-notification")}, 0},
+			"promptSource だけ、人でない": {map[string]any{"promptSource": "system"}, 0},
+			"食い違い、origin は人":       {map[string]any{"origin": kind("human"), "promptSource": "system"}, 1},
+			"食い違い、origin は人でない":    {map[string]any{"origin": kind("task-notification"), "promptSource": "typed"}, 0},
+		} {
+			got, err := countTranscript(writeTranscript(t, []tline{{at: 1, typ: "user", content: "x", extra: c.extra}}), testSession, from, to)
+			require.NoError(t, err, name)
+			assert.Equal(t, counts{known: true, prompts: c.want}, got, name)
+		}
+	})
+	t.Run("作業ディレクトリの違う行も、同じ session なら数える", func(t *testing.T) {
+		t.Parallel()
 		c, err := countTranscript(writeTranscript(t, []tline{
-			{at: -1, typ: "user", content: "x", extra: other},
-			{at: 1, typ: "user", content: "x"},
+			{at: 1, typ: "user", content: "x", extra: map[string]any{"cwd": "/work/a"}},
+			{at: 2, typ: "user", content: "x", extra: map[string]any{"cwd": "/work/b"}},
 		}), testSession, from, to)
 		require.NoError(t, err)
-		assert.Equal(t, counts{known: true, prompts: 1}, c)
+		assert.Equal(t, counts{known: true, prompts: 2}, c)
 	})
-	t.Run("sessionId の無い行が窓の中に在れば errTranscript", func(t *testing.T) {
-		t.Parallel()
-		path := writeTranscript(t, []tline{{at: 1, typ: "user", content: "x", extra: map[string]any{"sessionId": nil}}})
-		_, err := countTranscript(path, testSession, from, to)
-		require.ErrorIs(t, err, errTranscript)
-	})
+	toolUse := []map[string]any{{"type": "tool_use"}}
+	other := map[string]any{"sessionId": "other"}
+	for name, l := range map[string]tline{
+		"別の session の user の行":      {typ: "user", content: "x", extra: other},
+		"別の session の assistant の行": {typ: "assistant", content: toolUse, extra: other},
+		"sessionId の欄が無い行":          {typ: "assistant", content: toolUse, drop: "sessionId"},
+		"sessionId が null の行":       {typ: "assistant", content: toolUse, extra: map[string]any{"sessionId": nil}},
+	} {
+		t.Run(name+"が窓の中に在れば、ほかの行も数えずに errTranscript", func(t *testing.T) {
+			t.Parallel()
+			l.at = 2
+			c, err := countTranscript(writeTranscript(t, []tline{{at: 1, typ: "user", content: "x"}, l}), testSession, from, to)
+			require.ErrorIs(t, err, errTranscript)
+			assert.Equal(t, counts{}, c)
+		})
+	}
+	for name, l := range map[string]tline{
+		"窓の外の行":       {at: -1, typ: "user", content: "x", extra: other},
+		"system の行":   {at: 1, typ: "system", content: "x", extra: other},
+		"subagent の行": {at: 1, typ: "assistant", content: toolUse, side: true, extra: other},
+		"isMeta の行":   {at: 1, typ: "user", content: "x", extra: map[string]any{"sessionId": "other", "isMeta": true}},
+	} {
+		t.Run("数えない行の session は照らさない: "+name, func(t *testing.T) {
+			t.Parallel()
+			c, err := countTranscript(writeTranscript(t, []tline{l, {at: 2, typ: "user", content: "x"}}), testSession, from, to)
+			require.NoError(t, err)
+			assert.Equal(t, counts{known: true, prompts: 1}, c)
+		})
+	}
 	t.Run("解釈できない行は errTranscript", func(t *testing.T) {
 		t.Parallel()
 		bad := filepath.Join(t.TempDir(), testSession+".jsonl")
@@ -163,29 +200,57 @@ func Test_openTranscript(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, f.Close())
 	})
-	t.Run("相対の場所・別の session の名前・拡張子の違い・無いファイルは errTranscript", func(t *testing.T) {
+	t.Run("別の session の名前・拡張子の違い・無いファイルは errTranscript", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		for _, n := range []string{"other.jsonl", testSession + ".txt"} {
 			require.NoError(t, os.WriteFile(filepath.Join(dir, n), nil, 0o600))
 		}
 		for _, p := range []string{
-			testSession + ".jsonl", filepath.Join(dir, "other.jsonl"), filepath.Join(dir, testSession+".txt"), filepath.Join(dir, testSession+".jsonl"),
+			filepath.Join(dir, "other.jsonl"), filepath.Join(dir, testSession+".txt"), filepath.Join(dir, testSession+".jsonl"),
 		} {
 			_, err := openTranscript(p, testSession)
 			require.ErrorIs(t, err, errTranscript, p)
 		}
 	})
-	t.Run("symlink・ディレクトリ・書き手のいない名前付きパイプは、待たずに errTranscript", func(t *testing.T) {
+	t.Run("在るファイルでも、相対の場所なら errTranscript", func(t *testing.T) {
 		t.Parallel()
-		at := func() string { return filepath.Join(t.TempDir(), testSession+".jsonl") }
-		link, dir, pipe := at(), at(), at()
+		wd, err := os.Getwd()
+		require.NoError(t, err)
+		rel, err := filepath.Rel(wd, workTranscript(t))
+		require.NoError(t, err)
+		require.FileExists(t, rel)
+		_, err = openTranscript(rel, testSession)
+		require.ErrorIs(t, err, errTranscript)
+	})
+	t.Run("symlink は errTranscript", func(t *testing.T) {
+		t.Parallel()
+		link := filepath.Join(t.TempDir(), testSession+".jsonl")
 		require.NoError(t, os.Symlink(workTranscript(t), link))
+		_, err := openTranscript(link, testSession)
+		require.ErrorIs(t, err, errTranscript)
+	})
+	t.Run("ディレクトリは errTranscript", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join(t.TempDir(), testSession+".jsonl")
 		require.NoError(t, os.Mkdir(dir, 0o700))
+		_, err := openTranscript(dir, testSession)
+		require.ErrorIs(t, err, errTranscript)
+	})
+	t.Run("書き手のいない名前付きパイプは、待たずに errTranscript", func(t *testing.T) {
+		t.Parallel()
+		pipe := filepath.Join(t.TempDir(), testSession+".jsonl")
 		require.NoError(t, syscall.Mkfifo(pipe, 0o600))
-		for _, p := range []string{link, dir, pipe} {
-			_, err := openTranscript(p, testSession)
-			require.ErrorIs(t, err, errTranscript, p)
+		done := make(chan error, 1)
+		go func() {
+			_, err := openTranscript(pipe, testSession)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, errTranscript)
+		case <-time.After(10 * time.Second):
+			t.Fatal("名前付きパイプの書き手を待っています")
 		}
 	})
 }

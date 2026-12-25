@@ -63,6 +63,7 @@ type tline struct {
 	content any
 	side    bool
 	extra   map[string]any // 同じ名前の欄は置き換える
+	drop    string         // 行から外す欄
 }
 
 // testSession は、writeTranscript の記録の session。窓の session がこれと違うと、件数は欠測になる。
@@ -78,6 +79,7 @@ func writeTranscript(t *testing.T, lines []tline) string {
 			"isSidechain": l.side, "message": map[string]any{"content": l.content},
 		}
 		maps.Copy(line, l.extra)
+		delete(line, l.drop)
 		data, err := json.Marshal(line)
 		require.NoError(t, err)
 		b.Write(append(data, '\n'))

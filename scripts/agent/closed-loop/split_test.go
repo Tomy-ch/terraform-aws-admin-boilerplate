@@ -96,6 +96,28 @@ func Test_countUser(t *testing.T) {
 		assert.Equal(t, counts{}, c)
 	})
 
+	for name, c := range map[string]struct {
+		texts []string
+		want  counts
+	}{
+		"人の文の後に差し込まれた文があっても、依頼として数える": {[]string{"please", "<system-reminder>x"}, counts{prompts: 1}},
+		"人の文が2つあっても、1行の依頼は1件":         {[]string{"a", "b"}, counts{prompts: 1}},
+		"最後の文が割り込みの印なら、割り込みだけを数える":    {[]string{"a", interruptPrefix + "]"}, counts{interrupts: 1}},
+		"割り込みの印が最後でなければ、割り込みに数えない":    {[]string{interruptPrefix + "]", "a"}, counts{prompts: 1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			blocks := make([]contentBlock, 0, len(c.texts))
+			for _, s := range c.texts {
+				blocks = append(blocks, contentBlock{Type: "text", Text: s})
+			}
+			var got counts
+			countUser(&got, transcriptLine{}, "", blocks)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
 	t.Run("道具の結果だけの行は依頼に数えない", func(t *testing.T) {
 		t.Parallel()
 
@@ -169,13 +191,19 @@ func Test_humanText(t *testing.T) {
 			assert.Equal(t, c.want, humanText(c.l, c.text))
 		})
 	}
-	for _, m := range injectedMarkers {
+	for _, m := range []string{
+		"<task-notification>", "<local-command-caveat>", "<command-name>", "<system-reminder>",
+		"This session is being continued from a previous conversation",
+	} {
 		t.Run("出所の欄が無い行は、途中に在っても外す: "+m, func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, humanText(transcriptLine{}, "a "+m))
 		})
 	}
-	for _, p := range injectedPrefixes {
+	for _, p := range []string{
+		"<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
+		"[Subagent hand-back]", "Another Claude session sent a message:",
+	} {
 		t.Run("出所の欄が無い行は、頭に在れば外す: "+p, func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, humanText(transcriptLine{}, p+"x"))
