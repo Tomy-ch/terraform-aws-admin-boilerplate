@@ -8,6 +8,14 @@ recording them.
 
 - The rule that a worker asks the lead instead of the owner is owned by `/cluster-worker` §4; the handling for each
   question is owned by `/cluster-bootstrap` §2.
+- **The owner's answers and instructions come in at the lead's window, and the lead relays them.** This is the normal route.
+  The owner typing in a worker window is an interrupt, for urgent cases only. Neither the lead nor a worker asks the owner
+  to type an approval in a worker window. What still has to be typed there is the startup line, the `統括` / `委任` line
+  (`/cluster-bootstrap` 1.3) and the answer to that window's permission confirmation. How a worker handles an interrupt is
+  owned by `/cluster-worker` §4.
+- **When a worker reports that a relayed answer cannot carry an operation, raise it to the owner in the lead's window**, with
+  what stopped it. The lead carries out the operation in the worker's place only when the owner chose that there, and only
+  within the lead window's own rules and permissions.
 - When the owner is present, gather the questions into the lead's AskUserQuestion. If worker reports have accumulated,
   batch up to 4 questions per round.
   - **Make each question readable on its own.** The owner may see only the dialog. Put the PR or issue number, what is to

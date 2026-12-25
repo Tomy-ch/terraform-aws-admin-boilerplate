@@ -39,6 +39,7 @@ at the end.
 | A worker asks for a judgment | Use §3 to sort deciding yourself from raising to the owner |
 | A worker's plan | Approve it under §2.3 |
 | A merge or promotion completes | Check the signal ledger and notify the waiting windows (§6). Confirm the issues that should close |
+| A worker reports an interrupt (the owner typed in its window) | Copy the owner's words into the ledger, check them against the other workers' assignments, and tell those affected |
 | A worker's hands are free | Hand over the next task (§2.1) |
 | An instruction from the owner | If it concerns every worker, relay it to all of them in the original words and copy it into the ledger |
 
