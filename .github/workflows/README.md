@@ -72,8 +72,8 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   base commit (the first parent of the merge commit `github.sha`, whose tree the workflow definition comes from), and judge checks present in both with the base values. Judging with the Pull Request's tree would let that Pull Request
   skip its own check by changing one line of the declaration
 - **Only additions and removals of checks are read from the declaration in the Pull Request's tree.** A check present only in the Pull Request tree's `checks.json` (an added
-  check) runs and is judged with that value. A check present only in base is, if the merge-base of base and head also has it (a check the Pull Request removed), not judged in that Pull Request
-  and is listed in the table as "removed from the declaration"; if the merge-base does not have it (a check base added after the branch point), it is judged with the base values.
+  check) runs and is judged with that value. A check present only in base is, if the merge-base of base and head also has it (a check the Pull Request removed), not judged in that Pull Request;
+  if the merge-base does not have it (a check base added after the branch point), it is judged with the base values.
   The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate decides the checks that must run once and queries their runs.** Job `gate` (`make ci-gate-poll`) decides, once at start, the checks that must run with the same
   rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied to a Pull Request into the same base or to none; when the newest run of a workflow file cannot be attributed to this base alone, that check fails instead of falling back to an older run. It judges by the conclusion
@@ -98,7 +98,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 
 On each push to a line, the workflow of every check in `checks.json` whose `scope` is `tree`, whose `required` is `true`, and that has no
 `plan_env` starts itself against that commit's tree without path filtering (checks a grouping workflow starts run from
-`removal-gate.yaml`). `line-verify.yaml` (marker `# branch-set: lines`) queries the runs that push started, and its only job
+that grouping workflow). `line-verify.yaml` (marker `# branch-set: lines`) queries the runs that push started, and its only job
 `line-gate` (`make ci-line-poll`) reports in one context (ADR-0603 decisions 37 and 38). The declaration is read from the tree of the pushed
 commit.
 

@@ -69,6 +69,17 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, "✅ check-callers: workflow 1 件を確かめ、0 件を書き換えました\n", out.String())
 	})
 
+	t.Run("線の検証の workflow は、印を持っていても書き換えの対象にしない", func(t *testing.T) {
+		t.Parallel()
+		lineVerify := "jobs:\n  # check-callers:begin jobs\n  # check-callers:end\n\n  line-gate:\n    needs:\n      # check-callers:begin needs\n      # check-callers:end\n"
+		root := tree(t, map[string]string{".github/workflows/line-verify.yaml": lineVerify})
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"apply"}, root, &out))
+		assert.Equal(t, "✅ check-callers: workflow 1 件を確かめ、1 件を書き換えました\n", out.String())
+		assert.Equal(t, lineVerify, read(t, root, "line-verify.yaml"))
+		assert.Contains(t, read(t, root, "scheduled-verify.yaml"), "call-a:")
+	})
+
 	t.Run("宣言を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, run([]string{"apply"}, tree(t, map[string]string{".github/settings/checks.json": ""}), &bytes.Buffer{}), fs.ErrNotExist)

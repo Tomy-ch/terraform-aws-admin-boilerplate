@@ -75,7 +75,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   が宣言を1行変えるだけで自分の検査を省ける
 - **検査の増減だけは Pull Request の木の宣言から読む。** Pull Request の木の `checks.json` にだけ在る検査（足した
   検査）は、その値で走らせて判定する。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
-  では判定せず、表に「宣言から外した」と載せる。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
+  では判定しない。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
   外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
   `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
@@ -99,8 +99,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 ### 線の検証
 
 線への push ごとに、`checks.json` の検査のうち `scope` が `tree` で `required` が `true`、`plan_env` を持たないものの
-workflow が、その commit の木に対して path で絞らずに自身を起動する（束ねる workflow が起動する検査は `removal-gate.yaml` から
-走る）。`line-verify.yaml`（印 `# branch-set: lines`）は、その push が起動した run を問い合わせ、ただ1つの job
+workflow が、その commit の木に対して path で絞らずに自身を起動する（束ねる workflow が起動する検査は、その束ねる
+workflow から走る）。`line-verify.yaml`（印 `# branch-set: lines`）は、その push が起動した run を問い合わせ、ただ1つの job
 `line-gate`（`make ci-line-poll`）が1つの context で報告する（ADR-0603 決定37・38）。宣言は push した commit の
 木から読む。
 

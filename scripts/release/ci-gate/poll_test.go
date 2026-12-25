@@ -860,6 +860,45 @@ func Test_runLinePoll(t *testing.T) {
 		assert.NotContains(t, out.String(), "| plan |")
 	})
 
+	withRemoval := repoOf(`{"checks": [
+	{"name": "go", "workflow": "go.yaml", "paths": ["**/*.go"], "scope": "tree", "required": true},
+	{"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}
+]}`, nil)
+	linePush := func(id int64, path, conclusion string) wfRun {
+		r := done(id, path, conclusion)
+		r.Event, r.HeadSHA, r.HeadBranch = "push", "head", "release/v0.2.0"
+		return r
+	}
+	removalWf := ".github/workflows/" + checktriggers.RemovalWorkflow
+	lineArgs := []string{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}
+
+	t.Run("取り除きで選ぶ検査は、同じ push のまとめる workflow の run が success なら合格する", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, lineQuery, runs(linePush(1, ".github/workflows/go.yaml", "success"), linePush(2, removalWf, "success")))
+		api, _ := fakeAPI(list)
+		var out bytes.Buffer
+		require.NoError(t, runWith(lineArgs, withRemoval.reader(), ciEnv, &out, api, newFakeClock().clock()))
+		assert.Contains(t, out.String(), "| removed | はい | はい | success（試行 1） | ✅ |")
+	})
+
+	for _, conclusion := range []string{"cancelled", "skipped", "failure"} {
+		t.Run("取り除きで選ぶ検査は、まとめる workflow の run が "+conclusion+" なら errFailed", func(t *testing.T) {
+			t.Parallel()
+			list, _ := listSeq(t, lineQuery, runs(linePush(1, ".github/workflows/go.yaml", "success"), linePush(2, removalWf, conclusion)))
+			api, _ := fakeAPI(list)
+			err := runWith(lineArgs, withRemoval.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+			require.ErrorIs(t, err, errFailed)
+		})
+	}
+
+	t.Run("取り除きで選ぶ検査は、呼ばれる workflow の run が success でも、まとめる workflow の run が来なければ errNotStarted", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, lineQuery, runs(linePush(1, ".github/workflows/go.yaml", "success"), linePush(2, ".github/workflows/removed.yaml", "success")))
+		api, _ := fakeAPI(list)
+		err := runWith(lineArgs, withRemoval.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		require.ErrorIs(t, err, errNotStarted)
+	})
+
 	t.Run("宣言に木の検査が1つも無ければ ErrNoChecks", func(t *testing.T) {
 		t.Parallel()
 		changeOnly := repoOf(`{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`, nil)

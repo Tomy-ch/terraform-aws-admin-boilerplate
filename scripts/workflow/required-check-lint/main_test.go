@@ -242,8 +242,78 @@ func runArgs(root string) []string {
 	}
 }
 
+// literalTreeCheck は、validTree の a.yaml を手で書いたもの。生成器（lib/checktriggers）から作ると、生成と照合が一緒に
+// 退化したときに期待値も追従して、照合が何も落とさなくなったことに気付けない。
+const literalTreeCheck = "on:\n" +
+	"  # check-triggers:begin\n" +
+	"  pull_request:\n" +
+	"    types: [opened, synchronize, reopened, edited]\n" +
+	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
+	"  push:\n" +
+	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
+	"  # check-triggers:end\n" +
+	"  workflow_call:\n" +
+	"\n" +
+	"# check-triggers-concurrency:begin\n" +
+	"concurrency:\n" +
+	"  group: a-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n" +
+	"  cancel-in-progress: true\n" +
+	"# check-triggers-concurrency:end\n" +
+	"jobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n"
+
 func Test_run(t *testing.T) {
 	t.Parallel()
+
+	t.Run("手で書いた木の検査と線の検証", func(t *testing.T) {
+		t.Parallel()
+
+		lineVerify := validTree()["wf/line-verify.yaml"]
+		check := func(t *testing.T, treeCheck, line string) (string, error) {
+			t.Helper()
+			var out bytes.Buffer
+			err := run(runArgs(writeFixture(t, treeWith(map[string]string{"wf/a.yaml": treeCheck, "wf/line-verify.yaml": line}))), treeFiles, &out)
+			return out.String(), err
+		}
+
+		t.Run("決めた形なら通る", func(t *testing.T) {
+			t.Parallel()
+			out, err := check(t, literalTreeCheck, lineVerify)
+			require.NoError(t, err, out)
+		})
+
+		const generated = "起動条件か concurrency が、検査の宣言から生成したものと違います"
+		for name, c := range map[string]struct{ from, to string }{
+			"push が無い":               {"  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n", ""},
+			"push を path で絞る":        {"  push:\n", "  push:\n    paths:\n      - 'x/**'\n"},
+			"push が片方の線だけ":           {"      - 'hotfix/**'\n  # check-triggers:end\n", "  # check-triggers:end\n"},
+			"後の run が前の run を取り消さない": {"cancel-in-progress: true", "cancel-in-progress: false"},
+		} {
+			t.Run("木の検査の"+name+"なら、その workflow を名指して落ちる", func(t *testing.T) {
+				t.Parallel()
+				require.Contains(t, literalTreeCheck, c.from)
+				out, err := check(t, strings.Replace(literalTreeCheck, c.from, c.to, 1), lineVerify)
+				require.ErrorIs(t, err, errViolations)
+				assert.Contains(t, out, "1 件の不整合")
+				assert.Contains(t, out, "/wf/a.yaml\n    :2  "+generated)
+			})
+		}
+
+		for name, c := range map[string]struct{ from, to, want string }{
+			"push を path で絞る":        {"  push:\n", "  push:\n    paths:\n      - 'x/**'\n", "line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含みません"},
+			"後の run が前の run を取り消さない": {"cancel-in-progress: true", "cancel-in-progress: false", "concurrency は `group: line-verify-${{ github.ref }}` と `cancel-in-progress: true` だけにします"},
+			"YAML が壊れている":            {"on:\n", "on: [\n", "workflow を解釈できません"},
+		} {
+			t.Run("線の検証の"+name+"なら、その workflow を名指して落ちる", func(t *testing.T) {
+				t.Parallel()
+				require.Contains(t, lineVerify, c.from)
+				out, err := check(t, literalTreeCheck, strings.Replace(lineVerify, c.from, c.to, 1))
+				require.ErrorIs(t, err, errViolations)
+				_, after, found := strings.Cut(out, "/wf/line-verify.yaml\n")
+				require.True(t, found, out)
+				assert.Contains(t, after, c.want)
+			})
+		}
+	})
 
 	t.Run("code scanning の既定ブランチの更新", func(t *testing.T) {
 		t.Parallel()
