@@ -23,6 +23,8 @@ import (
 // libPrefix は、検査の paths のうち導く部分の頭（導き方は [derivePaths]）。
 const (
 	libPrefix = "scripts/lib/"
+	// scriptsDir は、道具の package のリポジトリ直下からの頭。
+	scriptsDir = "scripts/"
 	// mkGlob は、make の定義の全体。導かずに手で書く。
 	mkGlob = ".makefiles/**"
 	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-q でも $(MAKE) を含む
@@ -101,45 +103,11 @@ func checksetTargets(target string, recipe []string) ([]string, error) {
 // 無いと、その変更で検査が走らない。.makefiles は導かない（道具が mk をデータとして読むこと、条件で変わる前提などを、
 // make のデータベースからは辿りきれない）。
 func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB) (want, findings []string, err error) {
-	raw, err := readRel(repo, workflow)
+	launched, err := launchedTools(repo, workflow, db)
 	if err != nil {
 		return nil, nil, err
 	}
-	runs, err := workflowRuns(workflow, raw, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	calls, err := workflowMakeCalls(repo, workflow, "")
-	if err != nil {
-		return nil, nil, err
-	}
-	targets := entryTargets(calls)
-	if len(targets) == 0 {
-		return nil, nil, xerrors.Wrapf(errUnreadable, "%s に make の起動がありません", workflow)
-	}
-	reach, err := db.Reach(targets, checksetTargets)
-	if err != nil {
-		return nil, nil, xerrors.Join(errMakeDB, err)
-	}
-	var manual, tools []string
-	for _, p := range c.Paths {
-		if strings.HasPrefix(p, libPrefix) {
-			continue
-		}
-		manual = append(manual, p)
-		if m := toolGlob.FindStringSubmatch(p); m != nil {
-			tools = append(tools, "scripts/"+m[1])
-		}
-	}
-	launched := map[string]string{}
-	for _, text := range reach.Texts {
-		for _, m := range toolCall.FindAllStringSubmatch(text, -1) {
-			launched["scripts/"+m[1]] = "make の入口が起動する"
-		}
-	}
-	for _, t := range goBuildTools(runs) {
-		launched[t] = "workflow が go build で起動する"
-	}
+	manual, tools := splitManual(c.Paths)
 	for _, t := range slices.Sorted(maps.Keys(launched)) {
 		if !slices.Contains(tools, t) {
 			findings = append(findings, fmt.Sprintf("検査 %s の%s道具 %s が paths にありません（%s/** を足してください）", c.Name, launched[t], t, t))
@@ -163,6 +131,55 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 		}
 	}
 	return want, findings, nil
+}
+
+// splitManual は、paths を、手で書く部分（scripts/lib の外）と、そのうち名指した道具の package（scripts/<区分>/<道具>）に分けます。
+func splitManual(paths []string) (manual, tools []string) {
+	for _, p := range paths {
+		if strings.HasPrefix(p, libPrefix) {
+			continue
+		}
+		manual = append(manual, p)
+		if m := toolGlob.FindStringSubmatch(p); m != nil {
+			tools = append(tools, scriptsDir+m[1])
+		}
+	}
+	return manual, tools
+}
+
+// launchedTools は、workflow の make の入口から辿った recipe と、workflow の go build が起動する道具の package を、起動の
+// 仕方の文とともに返します。workflow に make の起動が無ければ errUnreadable。
+func launchedTools(repo, workflow string, db makedb.DB) (map[string]string, error) {
+	raw, err := readRel(repo, workflow)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := workflowRuns(workflow, raw, "")
+	if err != nil {
+		return nil, err
+	}
+	calls, err := workflowMakeCalls(repo, workflow, "")
+	if err != nil {
+		return nil, err
+	}
+	targets := entryTargets(calls)
+	if len(targets) == 0 {
+		return nil, xerrors.Wrapf(errUnreadable, "%s に make の起動がありません", workflow)
+	}
+	reach, err := db.Reach(targets, checksetTargets)
+	if err != nil {
+		return nil, xerrors.Join(errMakeDB, err)
+	}
+	launched := map[string]string{}
+	for _, text := range reach.Texts {
+		for _, m := range toolCall.FindAllStringSubmatch(text, -1) {
+			launched[scriptsDir+m[1]] = "make の入口が起動する"
+		}
+	}
+	for _, t := range goBuildTools(runs) {
+		launched[t] = "workflow が go build で起動する"
+	}
+	return launched, nil
 }
 
 // derived は、ders の各検査の paths のあるべき並びを導き、導く途中の食い違いを blocking に、宣言と導いたものの違いを drift に
@@ -222,8 +239,8 @@ func goBuildTools(runs []string) []string {
 				continue
 			}
 			for _, w := range strings.Fields(t) {
-				if m := toolPkg.FindStringSubmatch(w); m != nil && !slices.Contains(out, "scripts/"+m[1]) {
-					out = append(out, "scripts/"+m[1])
+				if m := toolPkg.FindStringSubmatch(w); m != nil && !slices.Contains(out, scriptsDir+m[1]) {
+					out = append(out, scriptsDir+m[1])
 				}
 			}
 		}

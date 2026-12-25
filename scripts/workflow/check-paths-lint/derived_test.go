@@ -299,3 +299,34 @@ func Test_run_blocking(t *testing.T) {
 		assert.Contains(t, out.String(), "scripts/terraform/z")
 	})
 }
+
+func Test_splitManual(t *testing.T) {
+	t.Parallel()
+
+	t.Run("scripts/lib を除いた手で書く部分と、名指した道具の package を返す", func(t *testing.T) {
+		t.Parallel()
+		manual, tools := splitManual([]string{"scripts/terraform/gate/**", "scripts/lib/x/**", "env/**", "scripts/go.mod"})
+		assert.Equal(t, []string{"scripts/terraform/gate/**", "env/**", "scripts/go.mod"}, manual)
+		assert.Equal(t, []string{"scripts/terraform/gate"}, tools)
+	})
+}
+
+func Test_launchedTools(t *testing.T) {
+	t.Parallel()
+
+	t.Run("make の入口の recipe と workflow の go build が起動する道具を、起動の仕方とともに返す", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/g.yaml": "jobs:\n  j:\n    steps:\n      - run: go -C scripts build ./terraform/built\n      - run: make gate-a RUNNER_MODE=host\n",
+		})
+		got, err := launchedTools(repo, ".github/workflows/g.yaml", mustDB(t))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"scripts/terraform/gate": "make の入口が起動する", "scripts/terraform/built": "workflow が go build で起動する"}, got)
+	})
+
+	t.Run("workflow を読めなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := launchedTools(t.TempDir(), ".github/workflows/none.yaml", mustDB(t))
+		require.ErrorIs(t, err, errUnreadable)
+	})
+}
