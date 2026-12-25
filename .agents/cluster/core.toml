@@ -1,4 +1,4 @@
-# クラスタのスキルの共通の本文（ほかのリポジトリと同じ字面で持つ英語の正本）と、front matter を除いた本文の SHA-256。
+# クラスタのスキルの共通の本文（ほかのリポジトリと同じ字面で持つ英語の正本）と、本文の SHA-256（改行は LF、SKILL.md は front matter を除く）。
 # 照らすのは scripts/lint/skill-lint（core.go）で、違えば新しいハッシュを出して落ちる。
 # 共通の本文を直すリポジトリは .claude/skills/cluster-bootstrap/references/local.md が決める。写した側は本文もこの宣言も直さない。
 

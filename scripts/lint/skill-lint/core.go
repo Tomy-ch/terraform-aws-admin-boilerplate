@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"scripts/lib/lintreport"
@@ -38,7 +37,7 @@ var (
 	errCoreDecl = xerrors.New("共通の本文の宣言を読めません")
 )
 
-var coreHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var coreDeclLine = regexp.MustCompile(`^"([^"\\]+)"\s*=\s*"([0-9a-f]{64})"$`)
 
 // checkCore は、root の共通の本文と宣言を照らし、違反と、照らした文書の数を返します。
 //
@@ -83,30 +82,42 @@ func readCoreDecl(root string) (map[string]string, error) {
 	if err != nil {
 		return nil, xerrors.Join(errCoreDecl, xerrors.Wrapf(err, readFailure, coreDecl))
 	}
-	values, err := parseTOML(content)
+	declared, err := parseCoreDecl(content)
 	if err != nil {
-		return nil, xerrors.Join(errCoreDecl, err)
-	}
-	declared := map[string]string{}
-	for key, v := range values {
-		doc, err := strconv.Unquote(key)
-		if err != nil {
-			return nil, xerrors.Wrapf(errCoreDecl, "キー %s は引用符で囲んだパスではありません", key)
-		}
-		if !v.isString || !coreHash.MatchString(v.str) {
-			return nil, xerrors.Wrapf(errCoreDecl, "%s の値が SHA-256 の16進（小文字64桁）ではありません", doc)
-		}
-		declared[doc] = v.str
-	}
-	if len(declared) == 0 {
-		return nil, xerrors.Wrapf(errCoreDecl, "%s に文書が1件もありません", coreDecl)
+		return nil, xerrors.Wrap(err, coreDecl)
 	}
 	return declared, nil
 }
 
-// coreHashes は、共通の本文のパスと、front matter を除いた本文のハッシュを返します。
+// parseCoreDecl は、宣言を1行ずつ読みます。
 //
-// front matter を除くのは、description の長さの上限がリポジトリごとに違うためです。
+// 読むのは、空行・`#` で始まる行・`"パス" = "ハッシュ"` の行だけです。表の見出しなど、TOML として正しくても
+// ほかの形の行はエラーにします。読み飛ばすと、そこに書いた宣言が照らされないまま緑になるためです。
+func parseCoreDecl(content []byte) (map[string]string, error) {
+	declared := map[string]string{}
+	for i, raw := range strings.Split(string(content), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		m := coreDeclLine.FindStringSubmatch(line)
+		if m == nil {
+			return nil, xerrors.Wrapf(errCoreDecl, "%d 行目が `\"パス\" = \"SHA-256 の16進（小文字64桁）\"` の形ではありません", i+1)
+		}
+		if _, ok := declared[m[1]]; ok {
+			return nil, xerrors.Wrapf(errCoreDecl, "%d 行目の %s は2回目の宣言です", i+1, m[1])
+		}
+		declared[m[1]] = m[2]
+	}
+	if len(declared) == 0 {
+		return nil, xerrors.Wrap(errCoreDecl, "文書が1件もありません")
+	}
+	return declared, nil
+}
+
+// coreHashes は、共通の本文のパスと、本文（coreBody）のハッシュを返します。
+//
+// SKILL.md の front matter を除くのは、description の長さの上限がリポジトリごとに違うためです。
 func coreHashes(root string) (map[string]string, error) {
 	hashes := map[string]string{}
 	for _, skill := range coreSkills {
@@ -126,7 +137,7 @@ func coreHashes(root string) (map[string]string, error) {
 			if err != nil {
 				return nil, xerrors.Wrapf(err, readFailure, doc)
 			}
-			sum := sha256.Sum256(coreBody(content))
+			sum := sha256.Sum256(coreBody(doc, content))
 			hashes[doc] = hex.EncodeToString(sum[:])
 		}
 	}
@@ -137,12 +148,21 @@ func isLocalDoc(name string) bool {
 	return name == coreLocalDoc || strings.HasPrefix(name, coreLocalPrefix)
 }
 
-// coreBody は、content から先頭の front matter を除いた本文を返します。
-func coreBody(content []byte) []byte {
+// coreBody は、doc の内容 content の改行を LF に揃え、SKILL.md なら先頭の front matter を除いて返します。
+//
+// ほかの文書は front matter を持たないので、先頭が `---` でもすべて本文として残します。
+func coreBody(doc string, content []byte) []byte {
 	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	if _, ok := frontMatter([]byte(text)); ok {
-		_, rest, _ := strings.Cut(text[len(frontMatterFence):], "\n"+frontMatterFence+"\n")
-		text = rest
+	if path.Base(doc) != skillEntry {
+		return []byte(text)
 	}
-	return []byte(text)
+	lines := strings.Split(text, "\n")
+	if lines[0] != frontMatterFence {
+		return []byte(text)
+	}
+	end := slices.Index(lines[1:], frontMatterFence)
+	if end < 0 {
+		return []byte(text)
+	}
+	return []byte(strings.Join(lines[end+2:], "\n"))
 }
