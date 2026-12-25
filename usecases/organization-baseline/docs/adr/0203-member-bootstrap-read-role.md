@@ -40,20 +40,20 @@ repository-wide/ADR-0604 決定6 は、メンバーアカウントの立ち上�
    - 代替案: メンバーごとの provider の alias で role を作る。立ち上げの循環を解けない（Context）
    - 見直し条件: StackSets の service-managed の stack が service role を持てるようになったとき。メンバーアカウントへ届く provider を、立ち上げの外でもこの root が持つと決めたとき
 
-## ネイティブ統合で解けない理由
+## Why native integration cannot solve it
 
 ネイティブ統合で解けており、コードは持たない。メンバーへ role を配るのは AWS の StackSets で、テンプレートは `AWS::IAM::Role` を1つ宣言するだけである（repository-wide/ADR-0103 決定4）。
 
-## 入出力
+## Inputs and outputs
 
 - 入力: role の名前と path、プロジェクトの token、引き受けてよい管理アカウントの role の ARN、組織の Root の ID
 - 出力: 各メンバーアカウントの IAM role 1つ
 
-## 失敗時の扱い
+## Failure handling
 
-organization-baseline/ADR-0202 の「失敗時の扱い」と同じである。手順は `docs/setup/organization-baseline.md` が持つ。読み取りの Action が足りないときは、立ち上げの plan が `AccessDenied` で落ちる。書き込みへは広がらない。
+organization-baseline/ADR-0202 の「Failure handling」と同じである。手順は `docs/setup/organization-baseline.md` が持つ。読み取りの Action が足りないときは、立ち上げの plan が `AccessDenied` で落ちる。書き込みへは広がらない。
 
-## 業務要件の変更で修正が必要にならない理由
+## Why business requirement changes do not require modification
 
 中身は、メンバーの立ち上げの構成物の読み取りだけであり、業務データも業務の判断も持たない。
 

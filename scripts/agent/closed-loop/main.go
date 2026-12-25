@@ -114,11 +114,15 @@ func mark(st closedloop.Store, name string, out io.Writer) int {
 // openLog は、置き場の send.log を追記で開きます。開けなければ捨て先を返します。
 func openLog(root string) (io.Writer, func()) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
-		return io.Discard, func() {}
+		return io.Discard, func() {
+			// 捨て先は、閉じる物を持たない。
+		}
 	}
 	f, err := os.OpenFile(filepath.Clean(filepath.Join(root, logFile)), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return io.Discard, func() {}
+		return io.Discard, func() {
+			// 捨て先は、閉じる物を持たない。
+		}
 	}
 	return f, func() { _ = f.Close() }
 }

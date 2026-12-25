@@ -26,6 +26,11 @@ const (
 	identityLock  = identityState + ".tflock"
 	workloadLock  = workloadState + ".tflock"
 	applyObjects  = "/apply/*"
+
+	// stateKeyLabel は、確認の説明と理由で state の鍵を指す語。
+	stateKeyLabel = "state の鍵"
+	// descNotYetSuffix は、資源に続けて、段の前に在ってはならないことの確認の説明にする。
+	descNotYetSuffix = " がまだ無い"
 )
 
 var (
@@ -38,18 +43,18 @@ var (
 func (n names) s3Via() string { return "s3." + n.region + ".amazonaws.com" }
 
 // bucketARN は、Bucket の ARN（object の key を後ろに足して使う）。
-func bucketARN(bucket string) string { return "arn:aws:s3:::" + bucket }
+func bucketARN(bucket string) string { return arnPrefixS3 + bucket }
 
 // keyARN は、alias の鍵の ARN。読めなければ理由を返す。
 func keyARN(q *query, alias string) (string, string, error) {
-	v, reason, err := q.object("kms", "describe-key", "--key-id", alias)
+	v, reason, err := q.object("kms", "describe-key", flagKeyID, alias)
 	if err != nil || reason != "" {
 		return "", reason, err
 	}
 
 	arn, _ := at(v, "KeyMetadata", "Arn").(string)
 	if arn == "" {
-		return "", "応答を読めない", nil
+		return "", reasonUnreadable, nil
 	}
 
 	return arn, "", nil
@@ -125,7 +130,7 @@ func kmsEncryptionSteps(n names) []step {
 
 	steps := make([]step, 0, 3)
 	for _, b := range []string{n.bucket, n.planBucket, n.applyBucket} {
-		steps = append(steps, checkStep(expectWithKey(b+tail, "state の鍵", n.keyAlias,
+		steps = append(steps, checkStep(expectWithKey(b+tail, stateKeyLabel, n.keyAlias,
 			kmsEncryption, n.s3("get-bucket-encryption", b)...)))
 	}
 
@@ -196,11 +201,11 @@ func beforeApplySteps(n names) []step {
 	}, "iam", "list-open-id-connect-providers"))}
 
 	for _, r := range append(n.ciRoles(), opsRoles...) {
-		steps = append(steps, checkStep(expectError("role "+n.roleName(r)+" がまだ無い", "NoSuchEntity", "iam", "get-role", "--role-name", n.roleName(r))))
+		steps = append(steps, checkStep(expectError("role "+n.roleName(r)+descNotYetSuffix, "NoSuchEntity", "iam", cmdGetRole, flagRoleName, n.roleName(r))))
 	}
 
 	steps = append(steps,
-		checkStep(expectError("state Bucket に Bucket Policy がまだ無い", "NoSuchBucketPolicy", n.s3("get-bucket-policy", n.bucket)...)),
+		checkStep(expectError("state Bucket に Bucket Policy がまだ無い", "NoSuchBucketPolicy", n.s3(cmdGetBucketPolicy, n.bucket)...)),
 		checkStep(expectError("state Bucket に lifecycle がまだ無い", "NoSuchLifecycleConfiguration", n.s3("get-bucket-lifecycle-configuration", n.bucket)...)),
 		// 在ると、段4 の apply は鍵を作った後の alias の作成で落ち、alias の無い鍵が残る。
 		checkStep(expectJSON("state の鍵の alias（"+n.keyAlias+"）がまだ無い", func(v map[string]any) bool {
@@ -223,29 +228,29 @@ func beforeApplySteps(n names) []step {
 	)
 
 	for _, u := range breakGlassUsers {
-		steps = append(steps, checkStep(expectError("IAM user "+u+" がまだ無い", "NoSuchEntity", "iam", "get-user", "--user-name", u)))
+		steps = append(steps, checkStep(expectError("IAM user "+u+descNotYetSuffix, "NoSuchEntity", "iam", "get-user", flagUserName, u)))
 	}
 
-	breakGlass := n.project + "-break-glass"
+	breakGlass := n.project + suffixBreakGlass
 
 	steps = append(steps,
 		checkStep(expectError("IAM group break-glass がまだ無い", "NoSuchEntity", "iam", "get-group", "--group-name", "break-glass")),
-		checkStep(expectError("role "+breakGlass+" がまだ無い", "NoSuchEntity", "iam", "get-role", "--role-name", breakGlass)),
-		checkStep(expectError("StackSet "+breakGlass+" がまだ無い", "StackSetNotFoundException", "cloudformation", "describe-stack-set", "--stack-set-name", breakGlass)),
+		checkStep(expectError("role "+breakGlass+descNotYetSuffix, "NoSuchEntity", "iam", cmdGetRole, flagRoleName, breakGlass)),
+		checkStep(expectError("StackSet "+breakGlass+descNotYetSuffix, "StackSetNotFoundException", "cloudformation", "describe-stack-set", "--stack-set-name", breakGlass)),
 	)
 
 	bootstrapRead := n.project + "-bootstrap-read"
-	steps = append(steps, checkStep(expectError("StackSet "+bootstrapRead+" がまだ無い", "StackSetNotFoundException", "cloudformation", "describe-stack-set", "--stack-set-name", bootstrapRead)))
+	steps = append(steps, checkStep(expectError("StackSet "+bootstrapRead+descNotYetSuffix, "StackSetNotFoundException", "cloudformation", "describe-stack-set", "--stack-set-name", bootstrapRead)))
 
-	for _, p := range []string{n.applyIdentity + "-governance", n.applyIdentity + "-governance-2", n.applyIdentity + "-members", n.applyIdentity + "-manage", n.apply + "-workload", n.apply + "-workload-read", n.apply + "-workload-read-2", n.apply + "-workload-3", "boundary-ops-notification", "governance-read", "governance-read-2", "governance-read-3", n.applyIdentity + "-governance-3", n.applyIdentity + "-governance-4", n.applyIdentity + "-governance-5", n.applyIdentity + "-governance-6"} {
-		steps = append(steps, checkStep(expectError("policy "+n.roleName(p)+" がまだ無い", "NoSuchEntity", "iam", "get-policy", "--policy-arn", n.policyARN(p))))
+	for _, p := range []string{n.applyIdentity + "-governance", n.applyIdentity + "-governance-2", n.applyIdentity + "-members", n.applyIdentity + "-manage", n.apply + "-workload", n.apply + suffixWorkloadRead, n.apply + suffixWorkloadRead2, n.apply + "-workload-3", "boundary-ops-notification", policyGovernanceRead, "governance-read-2", policyGovernanceRead3, n.applyIdentity + "-governance-3", n.applyIdentity + "-governance-4", n.applyIdentity + "-governance-5", n.applyIdentity + "-governance-6"} {
+		steps = append(steps, checkStep(expectError("policy "+n.roleName(p)+descNotYetSuffix, "NoSuchEntity", "iam", "get-policy", "--policy-arn", n.policyARN(p))))
 	}
 
 	// 在ると、段4 の apply は import せずに上書きする。
 	return append(steps,
 		checkStep(expectError("account password policy がまだ無い", "NoSuchEntity", "iam", "get-account-password-policy")),
-		checkStep(expectError("Chatbot の service-linked role がまだ無い", "NoSuchEntity", "iam", "get-role", "--role-name", chatbotSLR)),
-		checkStep(expectError("GuardDuty の service-linked role が無い", "NoSuchEntity", "iam", "get-role", "--role-name", guardDutySLR)),
+		checkStep(expectError("Chatbot の service-linked role がまだ無い", "NoSuchEntity", "iam", cmdGetRole, flagRoleName, chatbotSLR)),
+		checkStep(expectError("GuardDuty の service-linked role が無い", "NoSuchEntity", "iam", cmdGetRole, flagRoleName, guardDutySLR)),
 	)
 }
 
@@ -399,8 +404,8 @@ func keyPolicy(v map[string]any, n names) bool {
 			fieldEq(via, "Condition", "StringEquals", "kms:ViaService"),
 		)
 	}
-	rw := []string{"kms:Decrypt", "kms:GenerateDataKey"}
-	rd := []string{"kms:Decrypt"}
+	rw := []string{actKMSDecrypt, "kms:GenerateDataKey"}
+	rd := []string{actKMSDecrypt}
 
 	return accountDelegation(stmts, n) &&
 		grant(n.plan, rd, "StringEquals", sb+identityState, sb+workloadState) &&
@@ -415,15 +420,15 @@ func keyPolicy(v map[string]any, n names) bool {
 // keyAdministrationActions は、modules/kms の Key Policy がアカウントへ委任する管理の Action（administration_actions）。
 // 暗号操作と kms:CreateGrant を含まない（ADR-0301 決定12）。
 var keyAdministrationActions = []string{
-	"kms:CancelKeyDeletion", "kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:DisableKey", "kms:DisableKeyRotation",
-	"kms:EnableKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListGrants", "kms:ListKeyPolicies", "kms:ListResourceTags",
-	"kms:PutKeyPolicy", "kms:RevokeGrant", "kms:RotateKeyOnDemand", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource", "kms:UpdateAlias", "kms:UpdateKeyDescription",
+	"kms:CancelKeyDeletion", actKMSCreateAlias, "kms:DeleteAlias", actKMSDescribeKey, "kms:DisableKey", "kms:DisableKeyRotation",
+	"kms:EnableKey", actKMSEnableKeyRotation, "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListGrants", "kms:ListKeyPolicies", "kms:ListResourceTags",
+	actKMSPutKeyPolicy, "kms:RevokeGrant", "kms:RotateKeyOnDemand", actKMSScheduleKeyDeletion, "kms:TagResource", "kms:UntagResource", "kms:UpdateAlias", "kms:UpdateKeyDescription",
 }
 
 // accountDelegation は、アカウントへの委任の文が、条件なしで、管理の Action だけを許すこと。委任を条件で絞ると、確かめた
 // 主体には見えても、CI の role が委任を使えない。
 func accountDelegation(stmts []any, n names) bool {
-	return anyStatement(stmts, fieldEq("Allow", "Effect"), fieldEq("arn:aws:iam::"+n.account+":root", "Principal", "AWS"), arrEq(keyAdministrationActions, true, "Action"), unconditioned)
+	return anyStatement(stmts, fieldEq("Allow", "Effect"), fieldEq(arnPrefixIAM+n.account+":root", "Principal", "AWS"), arrEq(keyAdministrationActions, true, "Action"), unconditioned)
 }
 
 // unconditioned は、文が Sid・Effect・Principal・Action・Resource だけを持ち、Resource が "*" であること。
@@ -457,10 +462,10 @@ func outputReader(stmts []any, n names) bool {
 	return anyStatement(stmts,
 		fieldEq("Allow", "Effect"),
 		fieldEq("*", "Principal", "AWS"),
-		arrEq([]string{"kms:Decrypt"}, false, "Action"),
+		arrEq([]string{actKMSDecrypt}, false, "Action"),
 		fieldEq(n.account, "Condition", "StringEquals", "kms:CallerAccount"),
 		fieldEq(via, "Condition", "StringEquals", "kms:ViaService"),
-		arrEq([]string{"arn:aws:iam::" + n.account + ":role/aws-reserved/sso.amazonaws.com/" + region + "AWSReservedSSO_" + n.project + "-terraform-plan_*"},
+		arrEq([]string{arnPrefixIAM + n.account + ":role/aws-reserved/sso.amazonaws.com/" + region + "AWSReservedSSO_" + n.project + "-terraform-plan_*"},
 			false, "Condition", "ArnLike", "aws:PrincipalArn"),
 		arrEq([]string{ab + "/*", pb + "/*"}, true, "Condition", "StringLike", "kms:EncryptionContext:aws:s3:arn"),
 	)
@@ -485,7 +490,7 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 
 	steps = append(steps, checkStep(expectJSON("OIDC provider の ClientIDList が sts.amazonaws.com だけ", func(v map[string]any) bool {
 		return jsonEqual(v["ClientIDList"], `["sts.amazonaws.com"]`)
-	}, "iam", "get-open-id-connect-provider", "--open-id-connect-provider-arn", "arn:aws:iam::"+n.account+":oidc-provider/"+oidcHost)))
+	}, "iam", "get-open-id-connect-provider", "--open-id-connect-provider-arn", arnPrefixIAM+n.account+":oidc-provider/"+oidcHost)))
 
 	for _, r := range n.ciRoles() {
 		inline := strings.ReplaceAll(r, "-", "_")
@@ -493,21 +498,21 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 			got, ok := v["PolicyNames"].([]any)
 
 			return ok && len(got) == 1 && got[0] == inline
-		}, "iam", "list-role-policies", "--role-name", n.roleName(r))))
+		}, "iam", "list-role-policies", flagRoleName, n.roleName(r))))
 
 		desc, want, wantIC := "role "+n.roleName(r)+" に managed policy が付いていない", []string{}, []string(nil)
 
 		switch r {
 		case n.applyIdentity:
 			desc = "role " + n.roleName(r) + " に付く managed policy が、統制の policy と委任管理者の policy と account status report の policy と組織の構成と Organizations policy の policy と manage の policy とメンバーの role の policy と統制の読み取りの policy と委任管理者の指定の読み取りの policy だけ（IAM Identity Center を有効にした後は、加えて Identity Center の書き込みと読み取りを持つ policy）"
-			want = []string{n.roleName(n.applyIdentity + "-governance"), n.roleName(n.applyIdentity + "-governance-2"), n.roleName(n.applyIdentity + "-governance-4"), n.roleName(n.applyIdentity + "-governance-5"), n.roleName(n.applyIdentity + "-governance-6"), n.roleName(n.applyIdentity + "-manage"), n.roleName(n.applyIdentity + "-members"), n.roleName("governance-read"), n.roleName("governance-read-3")}
+			want = []string{n.roleName(n.applyIdentity + "-governance"), n.roleName(n.applyIdentity + "-governance-2"), n.roleName(n.applyIdentity + "-governance-4"), n.roleName(n.applyIdentity + "-governance-5"), n.roleName(n.applyIdentity + "-governance-6"), n.roleName(n.applyIdentity + "-manage"), n.roleName(n.applyIdentity + "-members"), n.roleName(policyGovernanceRead), n.roleName(policyGovernanceRead3)}
 			wantIC = slices.Sorted(slices.Values(append(slices.Clone(want), n.roleName(n.applyIdentity+"-governance-3"))))
 		case n.apply:
 			desc = "role " + n.roleName(r) + " に付く managed policy が、workload の5つの policy だけ"
-			want = []string{n.roleName(n.apply + "-workload"), n.roleName(n.apply + "-workload-2"), n.roleName(n.apply + "-workload-3"), n.roleName(n.apply + "-workload-read"), n.roleName(n.apply + "-workload-read-2")}
+			want = []string{n.roleName(n.apply + "-workload"), n.roleName(n.apply + "-workload-2"), n.roleName(n.apply + "-workload-3"), n.roleName(n.apply + suffixWorkloadRead), n.roleName(n.apply + suffixWorkloadRead2)}
 		case n.plan:
 			desc = "role " + n.roleName(r) + " に付く managed policy が、workload の2つの読み取りの policy と統制の読み取りの policy と委任管理者の指定の読み取りの policy だけ（IAM Identity Center を有効にした後は、加えて Identity Center の読み取りの policy）"
-			want = []string{n.roleName(n.apply + "-workload-read"), n.roleName(n.apply + "-workload-read-2"), n.roleName("governance-read"), n.roleName("governance-read-3")}
+			want = []string{n.roleName(n.apply + suffixWorkloadRead), n.roleName(n.apply + suffixWorkloadRead2), n.roleName(policyGovernanceRead), n.roleName(policyGovernanceRead3)}
 			wantIC = slices.Sorted(slices.Values(append(slices.Clone(want), n.roleName("governance-read-2"))))
 		}
 
@@ -515,10 +520,10 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 			got, ok := policyNames(v, "AttachedPolicies")
 
 			return ok && (slices.Equal(got, want) || (wantIC != nil && slices.Equal(got, wantIC)))
-		}, "iam", "list-attached-role-policies", "--role-name", n.roleName(r))))
+		}, "iam", "list-attached-role-policies", flagRoleName, n.roleName(r))))
 	}
 
-	policy := n.s3("get-bucket-policy", n.bucket)
+	policy := n.s3(cmdGetBucketPolicy, n.bucket)
 
 	steps = append(steps, checkStep(expectDocument("state Bucket の Bucket Policy の文がすべて Deny で、TLS でない要求を拒む文が在る", tlsDenyPolicy, policy...)))
 
@@ -547,7 +552,7 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 	}
 
 	steps = append(steps,
-		checkStep(expectJSON("state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）", activeSymmetricKey, "kms", "describe-key", "--key-id", n.keyAlias)),
+		checkStep(expectJSON("state の鍵が有効な対称鍵（単一リージョン、AWS_KMS）", activeSymmetricKey, "kms", "describe-key", flagKeyID, n.keyAlias)),
 		checkStep(expectJSON("組織の FeatureSet が ALL", func(v map[string]any) bool {
 			return at(v, "Organization", "FeatureSet") == "ALL"
 		}, "organizations", "describe-organization")),
@@ -557,41 +562,41 @@ func stage4Steps(n names, readFile func(string) ([]byte, error)) []step {
 	for _, u := range breakGlassUsers {
 		steps = append(steps, checkStep(expectJSON("IAM user "+u+" がアクセスキーを持たない", func(v map[string]any) bool {
 			return arrayLen(v["AccessKeyMetadata"]) == 0
-		}, "iam", "list-access-keys", "--user-name", u)))
+		}, "iam", "list-access-keys", flagUserName, u)))
 	}
 
-	breakGlass := n.project + "-break-glass"
+	breakGlass := n.project + suffixBreakGlass
 
 	return append(steps,
 		checkStep(expectJSON("role "+breakGlass+" の信頼条件が MFA を求める", func(v map[string]any) bool {
 			stmts, ok := items(get(v, "Role", "AssumeRolePolicyDocument", "Statement"))
 
 			return ok && len(stmts) > 0 && everyStatement(stmts, fieldEq("true", "Condition", "Bool", "aws:MultiFactorAuthPresent"))
-		}, "iam", "get-role", "--role-name", breakGlass)),
-		checkStep(withKeyARN("state の鍵", n.keyAlias, func(key string) check {
-			return expectJSON("state の鍵の自動 rotation が 365 日", yearlyRotation, "kms", "get-key-rotation-status", "--key-id", key)
+		}, "iam", cmdGetRole, flagRoleName, breakGlass)),
+		checkStep(withKeyARN(stateKeyLabel, n.keyAlias, func(key string) check {
+			return expectJSON("state の鍵の自動 rotation が 365 日", yearlyRotation, "kms", "get-key-rotation-status", flagKeyID, key)
 		})),
-		checkStep(withKeyARN("state の鍵", n.keyAlias, func(key string) check {
+		checkStep(withKeyARN(stateKeyLabel, n.keyAlias, func(key string) check {
 			return expectDocument("state の鍵の Key Policy が、アカウントへの委任・"+n.applyIdentity+" と "+n.apply+
 				" の state と lock file と書く出力の object に限った S3 経由の暗号操作・"+n.plan+" の state の復号と書く出力の object の暗号操作・"+
 				n.unlockIdentity+" と "+n.unlock+" のそれぞれの lock file の復号・permission set "+n.project+"-terraform-plan の role の2つの出力の Bucket の object に限った復号の8文だけ", func(v map[string]any) bool {
 				return keyPolicy(v, n)
-			}, "kms", "get-key-policy", "--key-id", key, "--policy-name", "default")
+			}, "kms", "get-key-policy", flagKeyID, key, "--policy-name", "default")
 		})),
 		checkStep(expectJSON("Chatbot の service-linked role の path が "+chatbotSLRPath, func(v map[string]any) bool {
 			return at(v, "Role", "Path") == chatbotSLRPath
-		}, "iam", "get-role", "--role-name", chatbotSLR)),
+		}, "iam", cmdGetRole, flagRoleName, chatbotSLR)),
 		checkStep(expectJSON("GuardDuty の service-linked role の path が "+guardDutySLRPath, func(v map[string]any) bool {
 			return at(v, "Role", "Path") == guardDutySLRPath
-		}, "iam", "get-role", "--role-name", guardDutySLR)),
+		}, "iam", cmdGetRole, flagRoleName, guardDutySLR)),
 	)
 }
 
 func stage5Steps(n names) []step {
 	return append(kmsEncryptionSteps(n),
-		checkStep(expectWithKey("identity root の state が state の鍵の SSE-KMS で書かれている", "state の鍵", n.keyAlias, func(v map[string]any, key string) bool {
+		checkStep(expectWithKey("identity root の state が state の鍵の SSE-KMS で書かれている", stateKeyLabel, n.keyAlias, func(v map[string]any, key string) bool {
 			return v["ServerSideEncryption"] == "aws:kms" && v["SSEKMSKeyId"] == key
 		}, n.s3("head-object", n.bucket, "--key", "identity/terraform.tfstate")...)),
-		checkStep(expectDocument("Bucket Policy の例外に IAM user（段4 の実行者）が無い", noUser, n.s3("get-bucket-policy", n.bucket)...)),
+		checkStep(expectDocument("Bucket Policy の例外に IAM user（段4 の実行者）が無い", noUser, n.s3(cmdGetBucketPolicy, n.bucket)...)),
 	)
 }

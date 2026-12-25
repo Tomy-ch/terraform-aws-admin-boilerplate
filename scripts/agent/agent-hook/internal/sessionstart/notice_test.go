@@ -73,6 +73,18 @@ func TestNotice(t *testing.T) {
 		assert.Equal(t, "checkout=main branch=topic base=origin/release/v1.0.0（ローカル参照） 進み=1 遅れ=0", Notice(t.Context(), root))
 	})
 
+	t.Run("main の checkout が base より遅れていれば、その意味を言う1文を添える", func(t *testing.T) {
+		t.Parallel()
+		root, git := gitRepo(t)
+		git("commit", "-q", "--allow-empty", "-m", "a")
+		git("update-ref", "refs/remotes/origin/release/v1.0.0", git("rev-parse", "HEAD"))
+		git("reset", "-q", "--hard", "HEAD~1")
+
+		assert.Equal(t, "checkout=main branch=topic base=origin/release/v1.0.0（ローカル参照） 進み=0 遅れ=1\n"+
+			"本体の checkout が origin/release/v1.0.0 より 1 commit 遅れています。この checkout から起動した窓の hook は、遅れた source の規則で判定します。本体を進めるのは所有者です。",
+			Notice(t.Context(), root))
+	})
+
 	t.Run("空白を含む場所でも、linked worktree と detached を見分ける", func(t *testing.T) {
 		t.Parallel()
 		_, git := gitRepoAt(t, filepath.Join(t.TempDir(), "My Projects", "repo"))
@@ -562,5 +574,23 @@ func Test_runGit(t *testing.T) {
 
 		_, err = runGit(t.Context(), t.TempDir(), nil, "rev-parse", "HEAD")
 		require.Error(t, err)
+	})
+}
+
+func Test_mainBehind(t *testing.T) {
+	t.Parallel()
+
+	main := state{gitDir: "/r/.git", commonDir: "/r/.git"}
+	wt := state{gitDir: "/r/.git/worktrees/w", commonDir: "/r/.git"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, mainBehind(main, "release/v1.0.0", "3"), "origin/release/v1.0.0 より 3 commit 遅れています")
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, mainBehind(main, "release/v1.0.0", "0"), "遅れていなければ添えない")
+		assert.Empty(t, mainBehind(wt, "release/v1.0.0", "3"), "worktree の遅れは本体の遅れではない")
 	})
 }

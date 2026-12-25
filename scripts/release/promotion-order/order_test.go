@@ -347,6 +347,24 @@ func Test_decide(t *testing.T) {
 	})
 }
 
+// onRunsAt は、run の一覧を n 回目に読んだ直後にだけ f を呼ぶ onRuns を返します。
+func onRunsAt(n int, f func(w *world)) func(w *world) {
+	return func(w *world) {
+		if w.runReads == n {
+			f(w)
+		}
+	}
+}
+
+// onJobsAt は、job の一覧を n 回目に読んだ直後にだけ f を呼ぶ onJobs を返します。
+func onJobsAt(n int, f func(w *world)) func(w *world) {
+	return func(w *world) {
+		if w.jobReads == n {
+			f(w)
+		}
+	}
+}
+
 func Test_confirm(t *testing.T) {
 	t.Parallel()
 
@@ -375,11 +393,8 @@ func Test_confirm(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		r := ok(w)
-		w.onRuns = func(w *world) {
-			if w.runReads == 2 { // confirm の LatestApply が run の一覧を読んだ直後
-				w.rerun("develop", devTip, 2, "queued")
-			}
-		}
+		// confirm の LatestApply が run の一覧を読んだ直後
+		w.onRuns = onRunsAt(2, func(w *world) { w.rerun("develop", devTip, 2, "queued") })
 		got := confirm(w.api(), r)
 		assert.Equal(t, stateRunning, got.state)
 		assert.Equal(t, 3, w.runReads, "job を読んだ後に run の一覧を読み直す")
@@ -389,11 +404,8 @@ func Test_confirm(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		r := ok(w)
-		w.onJobs = func(w *world) {
-			if w.jobReads == 4 { // judge の2つと、confirm の2つ目の job の応答の直後
-				w.rerun("develop", devTip, 2, "queued")
-			}
-		}
+		// judge の2つと、confirm の2つ目の job の応答の直後
+		w.onJobs = onJobsAt(4, func(w *world) { w.rerun("develop", devTip, 2, "queued") })
 		assert.Equal(t, stateRunning, confirm(w.api(), r).state)
 	})
 
@@ -410,11 +422,7 @@ func Test_confirm(t *testing.T) {
 		w := okWorld()
 		r := ok(w)
 		w.rowHead = map[int]string{3: otherSHA}
-		w.onRuns = func(w *world) {
-			if w.runReads == 2 {
-				w.rerun("develop", devTip, 2, "completed")
-			}
-		}
+		w.onRuns = onRunsAt(2, func(w *world) { w.rerun("develop", devTip, 2, "completed") })
 		assert.Equal(t, stateUnknown, confirm(w.api(), r).state)
 	})
 
@@ -422,11 +430,8 @@ func Test_confirm(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		r := ok(w)
-		w.onRuns = func(w *world) {
-			if w.runReads == 3 { // confirm の最後の run の一覧の直後
-				w.tips["develop"] = []string{devTip, otherSHA}
-			}
-		}
+		// confirm の最後の run の一覧の直後
+		w.onRuns = onRunsAt(3, func(w *world) { w.tips["develop"] = []string{devTip, otherSHA} })
 		assert.Equal(t, stateAbsent, confirm(w.api(), r).state)
 	})
 
@@ -449,13 +454,12 @@ func Test_confirm(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			r := ok(w)
-			w.onRuns = func(w *world) {
-				if w.runReads == 2 { // confirm の LatestApply の run の一覧の直後（job はまだ読んでいない）
-					key := "develop/" + devTip
-					w.history[key] = append(w.history[key], w.applies[key]...)
-					w.applies[key] = c.after
-				}
-			}
+			// confirm の LatestApply の run の一覧の直後（job はまだ読んでいない）
+			w.onRuns = onRunsAt(2, func(w *world) {
+				key := "develop/" + devTip
+				w.history[key] = append(w.history[key], w.applies[key]...)
+				w.applies[key] = c.after
+			})
 			assert.Equal(t, c.want, confirm(w.api(), r).state)
 		})
 	}
