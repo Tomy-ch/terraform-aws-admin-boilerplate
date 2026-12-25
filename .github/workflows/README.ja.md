@@ -82,7 +82,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
   base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read` と `contents: read` だけである
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
-  run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論は、その run がこの base だけのものと決まってから評価する。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
+  run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
   検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出す
 - **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
