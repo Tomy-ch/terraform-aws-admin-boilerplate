@@ -13,6 +13,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// jsonParseFormat は、JSON を読めなかった誤りの文の書式。
+const jsonParseFormat = "JSON の解釈: %v"
+
 var (
 	errInclude       = xerrors.New("conditions.ref_name.include を1つに定められません")
 	errRulesetPolicy = xerrors.New("保護設定の宣言が ADR-0603 の要求を満たしません")
@@ -44,7 +47,7 @@ func locateInclude(src []byte) (includeSpan, error) {
 func walkValue(dec *json.Decoder, src []byte, path []string, spans *[]includeSpan) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+		return xerrors.Wrapf(errInclude, jsonParseFormat, err)
 	}
 	delim, ok := tok.(json.Delim)
 	if !ok {
@@ -56,7 +59,7 @@ func walkValue(dec *json.Decoder, src []byte, path []string, spans *[]includeSpa
 		for dec.More() {
 			keyTok, err := dec.Token()
 			if err != nil {
-				return xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+				return xerrors.Wrapf(errInclude, jsonParseFormat, err)
 			}
 			key, _ := keyTok.(string)
 			if keys[key] {
@@ -83,7 +86,7 @@ func walkValue(dec *json.Decoder, src []byte, path []string, spans *[]includeSpa
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+		return xerrors.Wrapf(errInclude, jsonParseFormat, err)
 	}
 	return nil
 }
@@ -93,7 +96,7 @@ func readInclude(dec *json.Decoder, src []byte) (includeSpan, error) {
 	keyEnd := int(dec.InputOffset())
 	tok, err := dec.Token()
 	if err != nil {
-		return includeSpan{}, xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+		return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
 		return includeSpan{}, xerrors.Wrap(errInclude, "include が配列ではありません")
@@ -102,14 +105,14 @@ func readInclude(dec *json.Decoder, src []byte) (includeSpan, error) {
 	for dec.More() {
 		item, err := dec.Token()
 		if err != nil {
-			return includeSpan{}, xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+			return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
 		}
 		if _, ok := item.(string); !ok {
 			return includeSpan{}, xerrors.Wrap(errInclude, "include の要素が文字列ではありません")
 		}
 	}
 	if _, err := dec.Token(); err != nil {
-		return includeSpan{}, xerrors.Wrapf(errInclude, "JSON の解釈: %v", err)
+		return includeSpan{}, xerrors.Wrapf(errInclude, jsonParseFormat, err)
 	}
 	lineStart := bytes.LastIndexByte(src[:keyEnd], '\n') + 1
 	line := src[lineStart:keyEnd]
@@ -188,32 +191,56 @@ var requiredRules = map[string][]string{
 	roleDeploy: {"required_status_checks"},
 }
 
+// rulesetPolicyDecl は、[checkRuleset] が見る ruleset の宣言の欄。
+type rulesetPolicyDecl struct {
+	Name        string `json:"name"`
+	Target      string `json:"target"`
+	Enforcement string `json:"enforcement"`
+	Conditions  struct {
+		RefName struct {
+			Exclude []string `json:"exclude"`
+		} `json:"ref_name"`
+	} `json:"conditions"`
+	BypassActors *[]any        `json:"bypass_actors"`
+	Rules        []rulesetRule `json:"rules"`
+}
+
 // checkRuleset は保護設定の宣言が、spec の役割について ADR-0603 決定21-23・34 の Static Analysis の項目を満たすかを
 // 見ます。enforcement・target・exclude はどの役割にも課す —— どれを緩めても、決定22 の bypass と同じく全ルールが外れる。
 // name はファイル名と等しいことを課す。突合は ruleset を名前で対応させる。
 func checkRuleset(src []byte, spec rulesetSpec) error {
-	var decl struct {
-		Name        string `json:"name"`
-		Target      string `json:"target"`
-		Enforcement string `json:"enforcement"`
-		Conditions  struct {
-			RefName struct {
-				Exclude []string `json:"exclude"`
-			} `json:"ref_name"`
-		} `json:"conditions"`
-		BypassActors *[]any        `json:"bypass_actors"`
-		Rules        []rulesetRule `json:"rules"`
-	}
+	var decl rulesetPolicyDecl
 	if err := json.Unmarshal(src, &decl); err != nil {
-		return xerrors.Wrapf(errRulesetPolicy, "JSON の解釈: %v", err)
+		return xerrors.Wrapf(errRulesetPolicy, jsonParseFormat, err)
 	}
-	var problems []string
 	required, ok := requiredRules[spec.role]
 	if !ok {
 		return xerrors.Wrapf(errRulesetPolicy, "未知の役割 %q", spec.role)
 	}
-	if decl.Name != spec.name {
-		problems = append(problems, fmt.Sprintf("name が %q ではありません", spec.name))
+	problems := rulesetShapeProblems(decl, spec.name)
+	rules, dups := rulesetRulesByType(decl.Rules)
+	problems = append(problems, dups...)
+	problems = append(problems, statusCheckProblems(rules)...)
+	for _, t := range required {
+		if _, ok := rules[t]; !ok {
+			problems = append(problems, "ルール "+t+" がありません")
+		}
+	}
+	if pr, ok := rules["pull_request"]; ok {
+		problems = append(problems, pullRequestProblems(pr)...)
+	}
+	if len(problems) > 0 {
+		return xerrors.Wrapf(errRulesetPolicy, "%s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// rulesetShapeProblems は、rules のほかの欄（name・target・enforcement・exclude・bypass_actors）が要求を満たさない
+// ものを、その順に返します。name は want と等しいことを課す。
+func rulesetShapeProblems(decl rulesetPolicyDecl, want string) []string {
+	var problems []string
+	if decl.Name != want {
+		problems = append(problems, fmt.Sprintf("name が %q ではありません", want))
 	}
 	if decl.Target != "branch" {
 		problems = append(problems, `target が "branch" ではありません`)
@@ -227,41 +254,52 @@ func checkRuleset(src []byte, spec rulesetSpec) error {
 	if decl.BypassActors == nil || len(*decl.BypassActors) != 0 {
 		problems = append(problems, "bypass_actors が空の配列ではありません")
 	}
+	return problems
+}
+
+// rulesetRulesByType は、ルールの parameters を type から引ける形にし、2件以上在った type の所見を返します。同じ
+// type が重なれば後のものを引く。
+func rulesetRulesByType(list []rulesetRule) (map[string]map[string]any, []string) {
 	rules := map[string]map[string]any{}
-	for _, r := range decl.Rules {
+	var problems []string
+	for _, r := range list {
 		if _, dup := rules[r.Type]; dup {
 			problems = append(problems, "ルール "+r.Type+" が2件以上あります")
 		}
 		rules[r.Type] = r.Parameters
 	}
-	if rsc, ok := rules["required_status_checks"]; ok {
-		checks, _ := rsc["required_status_checks"].([]any)
-		if len(checks) == 0 {
-			problems = append(problems, "required_status_checks の context が1件もありません")
-		}
-		problems = append(problems, foreignReporters(checks)...)
+	return rules, problems
+}
+
+// statusCheckProblems は、required_status_checks のルールがあれば、その context が1件も無いことと、報告元を
+// GitHub Actions に限っていない context（[foreignReporters]）を返します。
+func statusCheckProblems(rules map[string]map[string]any) []string {
+	rsc, ok := rules["required_status_checks"]
+	if !ok {
+		return nil
 	}
-	for _, t := range required {
-		if _, ok := rules[t]; !ok {
-			problems = append(problems, "ルール "+t+" がありません")
-		}
+	var problems []string
+	checks, _ := rsc["required_status_checks"].([]any)
+	if len(checks) == 0 {
+		problems = append(problems, "required_status_checks の context が1件もありません")
 	}
-	if pr, ok := rules["pull_request"]; ok {
-		if pr["required_review_thread_resolution"] != true {
-			problems = append(problems, "pull_request の required_review_thread_resolution が true ではありません")
-		}
-		if pr["require_code_owner_review"] != true {
-			problems = append(problems, "pull_request の require_code_owner_review が true ではありません")
-		}
-		if !reflect.DeepEqual(pr["allowed_merge_methods"], []any{"merge"}) {
-			problems = append(problems, `pull_request の allowed_merge_methods が ["merge"] ではありません`)
-		}
-		if n, ok := pr["required_approving_review_count"].(float64); !ok || n != math.Trunc(n) || n < 1 {
-			problems = append(problems, "pull_request の required_approving_review_count が1以上の整数ではありません")
-		}
+	return append(problems, foreignReporters(checks)...)
+}
+
+// pullRequestProblems は、pull_request のルールの parameters pr が ADR-0603 の要求を満たさない欄を返します。
+func pullRequestProblems(pr map[string]any) []string {
+	var problems []string
+	if pr["required_review_thread_resolution"] != true {
+		problems = append(problems, "pull_request の required_review_thread_resolution が true ではありません")
 	}
-	if len(problems) > 0 {
-		return xerrors.Wrapf(errRulesetPolicy, "%s", strings.Join(problems, "; "))
+	if pr["require_code_owner_review"] != true {
+		problems = append(problems, "pull_request の require_code_owner_review が true ではありません")
 	}
-	return nil
+	if !reflect.DeepEqual(pr["allowed_merge_methods"], []any{"merge"}) {
+		problems = append(problems, `pull_request の allowed_merge_methods が ["merge"] ではありません`)
+	}
+	if n, ok := pr["required_approving_review_count"].(float64); !ok || n != math.Trunc(n) || n < 1 {
+		problems = append(problems, "pull_request の required_approving_review_count が1以上の整数ではありません")
+	}
+	return problems
 }

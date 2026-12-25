@@ -155,5 +155,5 @@ func appliedCommand(ctx context.Context, root string, operands []string) *exec.C
 		return errorCommand(ctx, err)
 	}
 
-	return exec.CommandContext(ctx, bin, "applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project="+operands[0], "-region="+operands[1]) //nolint:gosec // G204: 道具は root の tmp/bin の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
+	return exec.CommandContext(ctx, bin, "applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", projectFlag+operands[0], regionFlag+operands[1]) //nolint:gosec // G204: 道具は root の tmp/bin の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
 }

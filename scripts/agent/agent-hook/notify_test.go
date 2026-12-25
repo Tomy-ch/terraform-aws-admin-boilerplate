@@ -68,6 +68,8 @@ type recorder struct {
 	notices []string
 	events  []closedloop.Event
 	spawns  []string
+	// background は、切り離して起動した下位コマンドの引数。
+	background [][]string
 }
 
 // hookEnv は、root を Claude Code の木の直下（CLAUDE_PROJECT_DIR）とし、id を埋め込んだとする外界と、その記録を返します。
@@ -96,6 +98,13 @@ func hookEnv(root, id string) (env, *recorder, *strings.Builder, *strings.Builde
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.spawns = append(r.spawns, repo)
+
+		return nil
+	}
+	e.spawnBackground = func(_ context.Context, args ...string) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.background = append(r.background, args)
 
 		return nil
 	}
@@ -186,14 +195,37 @@ func Test_runSessionStart(t *testing.T) {
 			t.Run(agent+": hook の cwd の checkout の1行を、SessionStart の文脈へ足して 0", func(t *testing.T) {
 				t.Parallel()
 				e, r, out, errb := hookEnv(root, id)
+				e.executable = ownExe(t, root)
 				assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agent), hookInput(t, in), e))
 				event, text := contextOf(t, out.String())
 				assert.Equal(t, "SessionStart", event)
 				assert.Equal(t, "checkout=main", text)
 				assert.Equal(t, []string{filepath.Join(root, "docs")}, r.notices)
+				assert.Equal(t, [][]string{{"fetch-release", "-root", root}}, r.background, "resume では fetch を1回切り離す")
 				assert.Empty(t, errb.String())
 			})
 		}
+
+		t.Run("走る binary が別の木の binary なら fetch を起動しない", func(t *testing.T) {
+			t.Parallel()
+			other, _ := hookTree(t)
+			e, r, _, _ := hookEnv(root, id)
+			e.executable = ownExe(t, other)
+			assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
+			assert.Empty(t, r.background)
+		})
+
+		t.Run("source が clear・compact なら fetch を起動しない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, source := range []string{"clear", "compact"} {
+				e, r, _, _ := hookEnv(root, id)
+				e.executable = ownExe(t, root)
+				in := map[string]any{"cwd": root, "hook_event_name": "SessionStart", "session_id": "s1", "source": source}
+				assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
+				assert.Empty(t, r.background, source)
+			}
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -207,7 +239,18 @@ func Test_runSessionStart(t *testing.T) {
 			assert.Equal(t, "SessionStart", event)
 			assert.Equal(t, msgStale, text)
 			assert.Empty(t, r.notices)
+			assert.Empty(t, r.background, "binary が木の binary でなければ作り直しも fetch も起動しない")
 			assert.Empty(t, errb.String())
+		})
+
+		t.Run("確かめに落ち、走る binary が木の binary なら、作り直しを切り離して起動し、そのことを添える", func(t *testing.T) {
+			t.Parallel()
+			e, r, out, _ := hookEnv(root, "stale")
+			e.executable = ownExe(t, root)
+			assert.Equal(t, 0, runSessionStart(t.Context(), hookFlags(agentrules.AgentClaude), hookInput(t, in), e))
+			_, text := contextOf(t, out.String())
+			assert.Equal(t, msgRebuild, text, "作り直しを起動したら、手で build を打たせる文を出さない")
+			assert.Equal(t, [][]string{{"rebuild", "-root", root}}, r.background)
 		})
 	})
 }

@@ -73,7 +73,20 @@ type fence struct {
 type marker struct {
 	text       string
 	start, end int
+	// restore は、replace の区間の `=` の行（取り除いた後に戻る行）であることです。戻る行の本文は正本では英語、訳では日本語に
+	// なるので、字面ではなく本文の有無（restoreText・restoreBlank）だけを照らす。
+	restore bool
 }
+
+// embeddedMarkerRe は、戻る行の本文の中の、`lib/markers` が印として読む形（コメントの記号の後ろの `<名前空間>:<語>`）です。
+// 1つ目の組が名前空間。語は `lib/markers` と同じく何でもよい（空も含む）。
+var embeddedMarkerRe = regexp.MustCompile(`(?://|#|<!--)[ \t]*([A-Za-z0-9_-]+):[A-Za-z0-9_-]*`)
+
+// restoreText と restoreBlank は、replace の区間の `=` の行を照らす形。本文を持つ行と、空行を戻す行（本文の無い行）を分ける。
+const (
+	restoreText  = "<!-- = (本文) -->"
+	restoreBlank = "<!-- = (空行) -->"
+)
 
 // region は、BEGIN_<NAME> の印と、それに続く最初の END_<NAME> の印の間のバイト列です。
 type region struct {
@@ -159,8 +172,9 @@ func read(content string, skip int, known map[string]string) extractor {
 	if x.inFence {
 		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
 	}
+	nss := markerNamespaces(content, x.s.markers)
 	for i := range x.s.markers {
-		x.s.markers[i].text = content[x.s.markers[i].start:x.s.markers[i].end]
+		x.s.markers[i].text = markerText(content, x.s.markers[i], nss)
 	}
 	x.s.regions = regions(content, x.s.markers)
 
@@ -296,8 +310,10 @@ func (x *extractor) commentEnd(s string, i, off int) int {
 	}
 	x.commentBuf.WriteString(s[i : i+j])
 	x.inComment = false
-	if body := strings.TrimSpace(x.commentBuf.String()); x.marker(body) {
-		x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3})
+	body := strings.TrimSpace(x.commentBuf.String())
+	restore := strings.HasPrefix(body, "=") // marker は、replace の区間の外の `=` の行を印にしない
+	if x.marker(body) {
+		x.s.markers = append(x.s.markers, marker{start: x.commentAt, end: off + i + j + 3, restore: restore})
 	}
 
 	return i + j + 3
@@ -531,6 +547,49 @@ func normalizeDest(d string) string {
 
 // regions は、各 BEGIN_<NAME> の印と、それより後ろの最初の END_<NAME> の印の間のバイト列を返します。対の無い
 // BEGIN_ は区間を作りません（印の並びの比較が食い違いを挙げる）。
+// markerText は、印 m の照らす字面を返します。replace の区間の `=` の行は、本文の有無だけを表す形にする。
+// markerNamespaces は、文書の取り除きの印の名前空間の集合を返します（戻る行は `=` で始まるので数えない）。
+func markerNamespaces(content string, ms []marker) map[string]bool {
+	nss := map[string]bool{}
+	for _, m := range ms {
+		body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(content[m.start:m.end], "<!--"), "-->"))
+		if ns, _, ok := strings.Cut(body, ":"); ok && markerRe.MatchString(body) {
+			nss[ns] = true
+		}
+	}
+
+	return nss
+}
+
+// embedsMarker は、戻る行の本文 body が、文書の名前空間 nss のどれかの印の形を含むかを返します。取り除く道具は文書に
+// 在る名前空間の印を、行のどこにあっても読む。
+func embedsMarker(body string, nss map[string]bool) bool {
+	for _, m := range embeddedMarkerRe.FindAllStringSubmatch(body, -1) {
+		if nss[m[1]] {
+			return true
+		}
+	}
+
+	return false
+}
+
+func markerText(content string, m marker, nss map[string]bool) string {
+	text := content[m.start:m.end]
+	if !m.restore {
+		return text
+	}
+	body := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(text, "<!--"), "-->"))
+	// 本文が取り除きの印の形を含めば、取り除く道具はその行を印として読む。字面のまま照らして、ずれを見せる。
+	if embedsMarker(body, nss) {
+		return text
+	}
+	if strings.TrimSpace(strings.TrimPrefix(body, "=")) == "" {
+		return restoreBlank
+	}
+
+	return restoreText
+}
+
 func regions(content string, ms []marker) []region {
 	var out []region
 	for i, m := range ms {

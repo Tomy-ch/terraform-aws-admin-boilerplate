@@ -60,6 +60,9 @@ const (
 	// branchSuffix は、revert のブランチの名前の、接頭辞の後に置く部分の形。run の番号だけで決め、
 	// 同じ run の再実行が同じ名前になるようにする。
 	branchSuffix = "apply-%d"
+	// gitRevParse と treeSuffix は、commit の木の SHA を引く `git rev-parse <commit>^{tree}` の部品。
+	gitRevParse = "rev-parse"
+	treeSuffix  = "^{tree}"
 )
 
 // revertKinds は、revert の対象にする失敗の種類。commit の宣言を AWS に対して評価した後の失敗である。
@@ -288,7 +291,7 @@ func decide(o options, r runner) ([][2]string, error) {
 		return nil, err
 	}
 	if exists {
-		want, err := r.output("git", "rev-parse", base+"^{tree}")
+		want, err := r.output("git", gitRevParse, base+treeSuffix)
 		if err != nil {
 			return nil, xerrors.Wrap(errGit, err.Error())
 		}
@@ -408,17 +411,23 @@ func lastSuccess(r runner, repo, line, workflow string, jobs []string, current i
 		if err := json.Unmarshal([]byte(raw), &listed); err != nil || listed.TotalCount == nil {
 			return "", xerrors.Wrapf(errAPI, "run %d の job の一覧", run.ID)
 		}
-		succeeded := map[string]bool{}
-		for _, j := range listed.Jobs {
-			if slices.Contains(jobs, j.Name) && j.Conclusion == "success" && j.HeadSHA == run.HeadSHA {
-				succeeded[j.Name] = true
-			}
-		}
-		if len(succeeded) == len(jobs) && shaPattern.MatchString(run.HeadSHA) {
+		if allJobsSucceeded(listed, jobs, run.HeadSHA) && shaPattern.MatchString(run.HeadSHA) {
 			return run.HeadSHA, nil
 		}
 	}
 	return "", nil
+}
+
+// allJobsSucceeded は、listed のうち head の commit で成功した job が、jobs のすべての名前を覆うかを返します。
+// 同じ名前の job の成功は1つと数える。
+func allJobsSucceeded(listed runJobs, jobs []string, head string) bool {
+	succeeded := map[string]bool{}
+	for _, j := range listed.Jobs {
+		if slices.Contains(jobs, j.Name) && j.Conclusion == "success" && j.HeadSHA == head {
+			succeeded[j.Name] = true
+		}
+	}
+	return len(succeeded) == len(jobs)
 }
 
 // revertRange は、base から head までの first-parent の merge を、revert する順（新しい順）に返します。
@@ -431,7 +440,7 @@ func revertRange(r runner, base, head string) ([]string, string, error) {
 		}
 		return nil, "", xerrors.Wrap(errGit, err.Error())
 	}
-	trees, err := r.output("git", "rev-parse", base+"^{tree}", head+"^{tree}")
+	trees, err := r.output("git", gitRevParse, base+treeSuffix, head+treeSuffix)
 	if err != nil {
 		return nil, "", xerrors.Wrap(errGit, err.Error())
 	}
@@ -494,7 +503,7 @@ func sourceHead(r runner, d branchdecl.DeployBranch, def, head string) (string, 
 		}
 		return "", "", xerrors.Wrap(errGit, err.Error())
 	}
-	trees, err := r.output("git", "rev-parse", source+"^{tree}", head+"^{tree}")
+	trees, err := r.output("git", gitRevParse, source+treeSuffix, head+treeSuffix)
 	if err != nil {
 		return "", "", xerrors.Wrap(errGit, err.Error())
 	}

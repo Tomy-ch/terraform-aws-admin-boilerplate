@@ -64,6 +64,8 @@ const (
 	defaultAPI                 = "https://api.github.com"
 	filePerm                   = 0o644
 	requestTimeout             = 2 * time.Minute
+	// readFailedFormat は、ファイルかディレクトリを読めなかった誤りに添える文の書式。
+	readFailedFormat = "%s の読み取り"
 )
 
 var (
@@ -84,44 +86,41 @@ func main() {
 	}
 }
 
+// サブコマンドのうち、引数の表と呼び分けの両方で名指すもの。
+const (
+	subMergeSource        = "merge-source"
+	subMergedReporters    = "merged-reporters"
+	subDeleteLabels       = "delete-labels"
+	subCreateLabels       = "create-labels"
+	subEnableWorkflows    = "enable-workflows"
+	subCreateDeployBranch = "create-deploy-branch"
+)
+
+// allowedFlags は、サブコマンドごとに受け付ける flag の名前。
+var allowedFlags = map[string]map[string]bool{
+	"apply": {}, "check": {}, "drift": {"repo": true}, "sync": {"repo": true, "only": true},
+	"source":       {"repo": true, "base": true, "base-sha": true, "head-sha": true, "default": true},
+	subMergeSource: {"repo": true, "pr": true, "head": true}, subMergedReporters: {"repo": true, "pr": true, "head": true},
+	"contract":      {},
+	"deploy-branch": {"env": true},
+	subDeleteLabels: {"repo": true}, subCreateLabels: {"repo": true}, subEnableWorkflows: {"repo": true},
+	subCreateDeployBranch: {"repo": true, "env": true}, "deploy-branch-exists": {"repo": true, "env": true},
+	"delete-ruleset": {"repo": true, "name": true},
+}
+
+// runFlags は、サブコマンドの後ろの flag の値。
+type runFlags struct {
+	repo, only, base, baseSHA, headSHA, def, env, name, pr, head string
+}
+
 // run は引数を解釈してサブコマンドを呼びます。依存はすべて引数で受け取ります（scripts/README.md の Test Strategy）。
 func run(args []string, wd func() (string, error), c githubClient, out io.Writer) error {
 	if len(args) == 0 {
 		return errUsage
 	}
-	fs := flag.NewFlagSet(toolName, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	repo := fs.String("repo", "", "対象のリポジトリ（owner/name）")
-	only := fs.String("only", "", "sync の対象（ruleset、environments、vulnerability-reporting のどれか）")
-	base := fs.String("base", "", "Pull Request の base のブランチ")
-	baseSHA := fs.String("base-sha", "", "Pull Request の base の commit")
-	headSHA := fs.String("head-sha", "", "Pull Request の head の commit")
-	def := fs.String("default", "", "デフォルトブランチ")
-	env := fs.String("env", "", "env の token")
-	name := fs.String("name", "", "delete-ruleset が消す ruleset の名前")
-	pr := fs.String("pr", "", "昇格の Pull Request の番号")
-	head := fs.String("head", "", "昇格の Pull Request の head の commit")
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 {
-		return errUsage
-	}
-	allowed := map[string]map[string]bool{
-		"apply": {}, "check": {}, "drift": {"repo": true}, "sync": {"repo": true, "only": true},
-		"source":       {"repo": true, "base": true, "base-sha": true, "head-sha": true, "default": true},
-		"merge-source": {"repo": true, "pr": true, "head": true}, "merged-reporters": {"repo": true, "pr": true, "head": true},
-		"contract":      {},
-		"deploy-branch": {"env": true},
-		"delete-labels": {"repo": true}, "create-labels": {"repo": true}, "enable-workflows": {"repo": true},
-		"create-deploy-branch": {"repo": true, "env": true}, "deploy-branch-exists": {"repo": true, "env": true},
-		"delete-ruleset": {"repo": true, "name": true},
-	}
-	unused := false
-	fs.Visit(func(f *flag.Flag) {
-		if !allowed[args[0]][f.Name] {
-			unused = true
-		}
-	})
-	if unused {
-		return errUsage
+	f, err := parseFlags(args[0], args[1:])
+	if err != nil {
+		return err
 	}
 	if args[0] == "contract" {
 		return writeContract(args[1:], out)
@@ -130,8 +129,43 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 	if err != nil {
 		return xerrors.Wrap(err, "作業ディレクトリの取得")
 	}
-	ctx := context.Background()
-	switch args[0] {
+	return dispatch(context.Background(), args[0], root, f, c, out)
+}
+
+// parseFlags は、サブコマンド sub の後ろの rest を flag として読みます。位置引数があるか、sub が受け付けない flag を
+// 渡したときは errUsage を返す。
+func parseFlags(sub string, rest []string) (runFlags, error) {
+	fs := flag.NewFlagSet(toolName, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var f runFlags
+	fs.StringVar(&f.repo, "repo", "", "対象のリポジトリ（owner/name）")
+	fs.StringVar(&f.only, "only", "", "sync の対象（ruleset、environments、vulnerability-reporting のどれか）")
+	fs.StringVar(&f.base, "base", "", "Pull Request の base のブランチ")
+	fs.StringVar(&f.baseSHA, "base-sha", "", "Pull Request の base の commit")
+	fs.StringVar(&f.headSHA, "head-sha", "", "Pull Request の head の commit")
+	fs.StringVar(&f.def, "default", "", "デフォルトブランチ")
+	fs.StringVar(&f.env, "env", "", "env の token")
+	fs.StringVar(&f.name, "name", "", "delete-ruleset が消す ruleset の名前")
+	fs.StringVar(&f.pr, "pr", "", "昇格の Pull Request の番号")
+	fs.StringVar(&f.head, "head", "", "昇格の Pull Request の head の commit")
+	if err := fs.Parse(rest); err != nil || fs.NArg() != 0 {
+		return runFlags{}, errUsage
+	}
+	unused := false
+	fs.Visit(func(fl *flag.Flag) {
+		if !allowedFlags[sub][fl.Name] {
+			unused = true
+		}
+	})
+	if unused {
+		return runFlags{}, errUsage
+	}
+	return f, nil
+}
+
+// dispatch は、contract のほかのサブコマンド sub を、flag の検査を済ませてから呼びます。
+func dispatch(ctx context.Context, sub, root string, f runFlags, c githubClient, out io.Writer) error {
+	switch sub {
 	case "apply":
 		return applyOrCheck(root, false, out)
 	case "check":
@@ -140,84 +174,106 @@ func run(args []string, wd func() (string, error), c githubClient, out io.Writer
 		}
 		return applyOrCheck(root, true, out)
 	case "drift":
-		if *repo == "" {
+		if f.repo == "" {
 			return errNoRepo
 		}
-		return drift(ctx, root, c, *repo, out)
+		return drift(ctx, root, c, f.repo, out)
 	case "sync":
-		switch *only {
-		case onlyRuleset, onlyEnvironments, onlyVulnerabilityReporting:
-		default:
-			return errUsage
-		}
-		if *repo == "" {
-			return errNoRepo
-		}
-		if c.token == "" {
-			return errNoToken
-		}
-		return syncSettings(ctx, root, c, *repo, *only, out)
+		return runSync(ctx, root, c, f, out)
 	case "source":
-		if *base == "" {
+		if f.base == "" {
 			return errUsage
 		}
-		return checkSource(root, sourceRequest{base: *base, baseSHA: *baseSHA, headSHA: *headSHA, def: *def}, realGit, githubLineVerifier(c, *repo), out)
-	case "merge-source", "merged-reporters":
-		if *repo == "" {
-			return errNoRepo
-		}
-		if args[0] == "merge-source" {
-			return mergeSource(root, c, *repo, *pr, *head, realGit, out)
-		}
-		return mergedReporters(root, c, *repo, *pr, *head, realGit, out)
+		return checkSource(root, sourceRequest{base: f.base, baseSHA: f.baseSHA, headSHA: f.headSHA, def: f.def}, realGit, githubLineVerifier(c, f.repo), out)
+	case subMergeSource, subMergedReporters:
+		return runPromotionCheck(sub, root, c, f, out)
 	case "deploy-branch":
-		if *env == "" {
+		if f.env == "" {
 			return errUsage
 		}
-		return deployBranch(root, *env, out)
+		return deployBranch(root, f.env, out)
 	case "deploy-branch-exists":
-		if *env == "" {
-			return errDeployEnvArg
-		}
-		if *repo == "" {
-			return errNoRepo
-		}
-		return deployBranchExists(ctx, root, c, *repo, *env, out)
+		return runDeployBranchExists(ctx, root, c, f, out)
 	case "delete-ruleset":
-		if *name == "" {
-			return errUsage
-		}
-		if *repo == "" {
-			return errNoRepo
-		}
-		if c.token == "" {
-			return errNoToken
-		}
-		return deleteRuleset(ctx, root, c, *repo, *name, out)
-	case "delete-labels", "create-labels", "enable-workflows", "create-deploy-branch":
-		return runSetup(ctx, args[0], root, c, *repo, *env, out)
+		return runDeleteRuleset(ctx, root, c, f, out)
+	case subDeleteLabels, subCreateLabels, subEnableWorkflows, subCreateDeployBranch:
+		return runSetup(ctx, sub, root, c, f.repo, f.env, out)
 	default:
 		return errUsage
 	}
 }
 
-// runSetup は、GitHub へ書き込む初期化のサブコマンドを、対象と資格情報を確かめてから呼びます。
-func runSetup(ctx context.Context, sub, root string, c githubClient, repo, env string, out io.Writer) error {
-	if sub == "create-deploy-branch" && env == "" {
-		return errDeployEnvArg
-	}
+// requireWriter は、GitHub へ書き込むサブコマンドの対象のリポジトリと資格情報があることを、その順に確かめます。
+func requireWriter(c githubClient, repo string) error {
 	if repo == "" {
 		return errNoRepo
 	}
 	if c.token == "" {
 		return errNoToken
 	}
+	return nil
+}
+
+// runSync は、sync の対象（-only）と書き込みの前提を確かめてから syncSettings を呼びます。
+func runSync(ctx context.Context, root string, c githubClient, f runFlags, out io.Writer) error {
+	switch f.only {
+	case onlyRuleset, onlyEnvironments, onlyVulnerabilityReporting:
+	default:
+		return errUsage
+	}
+	if err := requireWriter(c, f.repo); err != nil {
+		return err
+	}
+	return syncSettings(ctx, root, c, f.repo, f.only, out)
+}
+
+// runPromotionCheck は、対象のリポジトリを確かめてから、sub に応じて mergeSource か mergedReporters を呼びます。
+func runPromotionCheck(sub, root string, c githubClient, f runFlags, out io.Writer) error {
+	if f.repo == "" {
+		return errNoRepo
+	}
+	if sub == subMergeSource {
+		return mergeSource(root, c, f.repo, f.pr, f.head, realGit, out)
+	}
+	return mergedReporters(root, c, f.repo, f.pr, f.head, realGit, out)
+}
+
+// runDeployBranchExists は、-env と対象のリポジトリを確かめてから deployBranchExists を呼びます。
+func runDeployBranchExists(ctx context.Context, root string, c githubClient, f runFlags, out io.Writer) error {
+	if f.env == "" {
+		return errDeployEnvArg
+	}
+	if f.repo == "" {
+		return errNoRepo
+	}
+	return deployBranchExists(ctx, root, c, f.repo, f.env, out)
+}
+
+// runDeleteRuleset は、-name と書き込みの前提を確かめてから deleteRuleset を呼びます。
+func runDeleteRuleset(ctx context.Context, root string, c githubClient, f runFlags, out io.Writer) error {
+	if f.name == "" {
+		return errUsage
+	}
+	if err := requireWriter(c, f.repo); err != nil {
+		return err
+	}
+	return deleteRuleset(ctx, root, c, f.repo, f.name, out)
+}
+
+// runSetup は、GitHub へ書き込む初期化のサブコマンドを、対象と資格情報を確かめてから呼びます。
+func runSetup(ctx context.Context, sub, root string, c githubClient, repo, env string, out io.Writer) error {
+	if sub == subCreateDeployBranch && env == "" {
+		return errDeployEnvArg
+	}
+	if err := requireWriter(c, repo); err != nil {
+		return err
+	}
 	switch sub {
-	case "delete-labels":
+	case subDeleteLabels:
 		return deleteLabels(ctx, root, c, repo, out)
-	case "create-labels":
+	case subCreateLabels:
 		return createLabels(ctx, root, c, repo, out)
-	case "enable-workflows":
+	case subEnableWorkflows:
 		return enableWorkflows(ctx, c, repo, out)
 	default:
 		return createDeployBranch(ctx, root, c, repo, env, out)
@@ -290,11 +346,11 @@ func readDeclarations(root string) (declarations, error) {
 	}
 	dependabot, err := os.ReadFile(filepath.Clean(filepath.Join(root, dependabotFile)))
 	if err != nil {
-		return declarations{}, xerrors.Wrapf(err, "%s の読み取り", dependabotFile)
+		return declarations{}, xerrors.Wrapf(err, readFailedFormat, dependabotFile)
 	}
 	labels, err := os.ReadFile(filepath.Clean(filepath.Join(root, labelsFile)))
 	if err != nil {
-		return declarations{}, xerrors.Wrapf(err, "%s の読み取り", labelsFile)
+		return declarations{}, xerrors.Wrapf(err, readFailedFormat, labelsFile)
 	}
 	dependabotLabels, err := checkDependabotLabels(dependabot, labels)
 	if err != nil {
