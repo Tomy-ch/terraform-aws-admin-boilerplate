@@ -2089,3 +2089,96 @@ func Test_anyMatch(t *testing.T) {
 		assert.False(t, anyMatch("gate-%", []string{"help"}))
 	})
 }
+
+func Test_targetSet_hasQuiet(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{exact: map[string]bool{"md-lint": true, "help": true}, quietPrefix: "ai-", quietExclude: []string{"help"}}
+	for name, tc := range map[string]struct {
+		in           string
+		found, quiet bool
+	}{
+		"接頭辞を外した名前が実在すれば当たる":      {in: "ai-md-lint", found: true, quiet: true},
+		"接頭辞を外した名前が無ければ当たらない":     {in: "ai-none", quiet: true},
+		"接頭辞だけは当たらない":             {in: "ai-", quiet: true},
+		"接頭辞を重ねたものは当たらない":         {in: "ai-ai-md-lint", quiet: true},
+		"対象外の target を包むものは当たらない": {in: "ai-help", quiet: true},
+		"接頭辞を持たない名前は quiet でない":   {in: "md-lint"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			found, quiet := set.hasQuiet(tc.in)
+			assert.Equal(t, tc.found, found)
+			assert.Equal(t, tc.quiet, quiet)
+		})
+	}
+
+	t.Run("接頭辞が無い集合では quiet でない", func(t *testing.T) {
+		t.Parallel()
+		found, quiet := targetSet{exact: map[string]bool{"ai-x": true}}.hasQuiet("ai-x")
+		assert.False(t, found)
+		assert.False(t, quiet)
+	})
+}
+
+func Test_targetSet_hasPlaceholder(t *testing.T) {
+	t.Parallel()
+
+	set := targetSet{exact: map[string]bool{"tag-patch": true}}
+	assert.True(t, set.hasPlaceholder("tag-<種別>"), "形に当たる実在の target が在る")
+	assert.False(t, set.hasPlaceholder("branch-<種別>"), "形に当たる target が無い")
+	assert.False(t, set.hasPlaceholder("tag-patch"), "プレースホルダでない名前は対象外")
+}
+
+func Test_quietDefine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("define の開き・本文・閉じで深さを進め、真を返す", func(t *testing.T) {
+		t.Parallel()
+		depth := 0
+		for _, line := range []string{"define X", "body", "endef"} {
+			in, err := quietDefine(line, 1, &depth)
+			require.NoError(t, err)
+			assert.True(t, in, line)
+		}
+		assert.Equal(t, 0, depth)
+	})
+	t.Run("define の外の行は偽", func(t *testing.T) {
+		t.Parallel()
+		depth := 0
+		in, err := quietDefine("override AI_QUIET_PREFIX := ai-", 1, &depth)
+		require.NoError(t, err)
+		assert.False(t, in)
+	})
+	t.Run("2つの変数を define で書けば errQuietDecl", func(t *testing.T) {
+		t.Parallel()
+		depth := 0
+		_, err := quietDefine("define AI_QUIET_PREFIX", 3, &depth)
+		require.ErrorIs(t, err, errQuietDecl)
+		assert.Contains(t, err.Error(), "3 行目")
+	})
+}
+
+func Test_quietAssign(t *testing.T) {
+	t.Parallel()
+
+	t.Run("接頭辞と対象外を読む", func(t *testing.T) {
+		t.Parallel()
+		set := targetSet{}
+		require.NoError(t, quietAssign("override AI_QUIET_PREFIX := ai-", 1, &set))
+		require.NoError(t, quietAssign("override AI_QUIET_EXCLUDE += help base-branch", 2, &set))
+		require.NoError(t, quietAssign("other := 1", 3, &set))
+		assert.Equal(t, "ai-", set.quietPrefix)
+		assert.Equal(t, []string{"help", "base-branch"}, set.quietExclude)
+	})
+	t.Run("接頭辞の2度目の代入は errQuietDecl", func(t *testing.T) {
+		t.Parallel()
+		set := targetSet{quietPrefix: "ai-"}
+		require.ErrorIs(t, quietAssign("override AI_QUIET_PREFIX := x-", 4, &set), errQuietDecl)
+	})
+	t.Run("ほかの形の代入は errQuietDecl", func(t *testing.T) {
+		t.Parallel()
+		set := targetSet{}
+		require.ErrorIs(t, quietAssign("AI_QUIET_PREFIX = ai-", 5, &set), errQuietDecl)
+	})
+}

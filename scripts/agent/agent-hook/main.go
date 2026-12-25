@@ -47,12 +47,16 @@ const (
 
 // 固定の1行。
 const (
-	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity> ...）"
+	msgUsage   = "agent-hook: 使い方の誤り（agent-hook <command-guard|session-start|doc-router|closed-loop|identity|rebuild|fetch-release> ...）"
 	msgPayload = "agent-hook: hook の入力が読めません"
 	msgStale   = "agent-hook: binary が source と合いません。make agent-hook-build を走らせてください"
+	// msgRebuild は、古い binary が作り直しを起動したときの知らせ。
+	msgRebuild = "agent-hook: binary が source と合いません。裏で作り直しています（次の呼び出しから新しい binary で判定します。make agent-hook-build は打たないでください）"
 	msgSource  = "agent-hook: binary の入力の source を読めません"
 	// msgGuardStale と msgGuardContract は、command-guard が binary の表で判定したうえで添える1行。
-	msgGuardStale    = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	msgGuardStale = "agent-hook: binary が source と合わず、古い binary の表で判定しました。make agent-hook-build を走らせてください"
+	// msgGuardRebuild は、古い binary が作り直しを起動したときの command-guard の知らせ。手で build を打つと作り直しと重なる。
+	msgGuardRebuild  = "agent-hook: binary が source と合わず、古い binary の表で判定しました。裏で作り直しています（次の呼び出しから新しい binary で判定します。make agent-hook-build は打たないでください）"
 	msgGuardContract = "agent-hook: 設定と binary の版が合わず、binary の表で判定しました。make agent-rules-apply と make agent-hook-build を走らせてください"
 	msgProject       = "agent-hook: 木の直下（CLAUDE_PROJECT_DIR）を取れません"
 	msgInternal      = "agent-hook: 内部の誤り"
@@ -88,6 +92,14 @@ type env struct {
 	onEvent func(ctx context.Context, repo string, ev closedloop.Event) error
 	// spawnSend は、木 repo の送出を、待たずに切り離して起動する。
 	spawnSend func(ctx context.Context, repo string) error
+	// executable は、いま走っている binary の path を返す（os.Executable）。
+	executable func() (string, error)
+	// spawnBackground は、木の binary を args で、待たずに切り離して起動する（作り直しと fetch）。
+	spawnBackground func(ctx context.Context, args ...string) error
+	// build は、木 root の binary を作り直す（make agent-hook-build）。
+	build func(ctx context.Context, root string) error
+	// fetch は、木 root で、origin のリリースの線の ref を取り直す。
+	fetch func(ctx context.Context, root string) error
 }
 
 // handler は1つの下位コマンド。payload が true なら、stdin の hook の入力を読んで渡す。fail は、hook の入力を読めないときと
@@ -117,12 +129,15 @@ var handlers = map[string]handler{
 	"doc-router":    {payload: true, run: runDocRouter, fail: contextFail(eventPreToolUse)},
 	"closed-loop":   {payload: true, run: runClosedLoop, fail: quietFail, deadline: closedLoopDeadline},
 	"identity":      {run: runIdentity},
+	"rebuild":       {run: runRebuild},
+	"fetch-release": {run: runFetchRelease},
 }
 
 func main() {
 	os.Exit(execute(os.Args[1:], env{
 		stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getenv: os.Getenv, lookup: newGitLookup, buildID: buildID,
 		notice: sessionstart.Notice, onEvent: storeEvent, spawnSend: spawnSend,
+		executable: os.Executable, spawnBackground: spawnBackground, build: buildTree, fetch: fetchRelease,
 	}))
 }
 
@@ -252,7 +267,7 @@ func runCommandGuard(ctx context.Context, args []string, p hookpayload.Payload, 
 
 			return exitError
 		}
-		notice = msgGuardStale
+		notice = healStale(ctx, e, project, msgGuardStale, msgGuardRebuild)
 	}
 	if checkContract(*contract) != nil {
 		notice = msgGuardContract
