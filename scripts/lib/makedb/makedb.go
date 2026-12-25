@@ -1,4 +1,4 @@
-// Package makedb は、`make -p -n` が出すデータベースを読み、make の入口から辿れる規則と変数を定義したファイルを返す。
+// Package makedb は、`make -p` が出すデータベースを読み、make の入口から辿れる規則と変数を定義したファイルを返す。
 // 検査の paths の .makefiles の部分を、検査の workflow が起動する make の入口から導くために使う。
 package makedb
 
@@ -43,7 +43,7 @@ type DB struct {
 	Vars  map[string]Var
 }
 
-// Parse は、`make -p -n` の出力を読む。
+// Parse は、`make -p` が出すデータベースを読む。
 func Parse(out string) (DB, error) {
 	db := DB{Rules: map[string]Rule{}, Vars: map[string]Var{}}
 	lines := strings.Split(out, "\n")

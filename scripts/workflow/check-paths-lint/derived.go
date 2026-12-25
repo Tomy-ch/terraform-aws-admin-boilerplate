@@ -20,11 +20,11 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// 検査の paths のうち、導く部分の頭。scripts/lib の package は道具の import から、.makefiles の mk は make の入口から導く。
+// 検査の paths のうち、導く部分の頭（導き方は [derivePaths]）。
 const (
 	libPrefix = "scripts/lib/"
 	mkPrefix  = ".makefiles/"
-	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-n でも $(MAKE) を含む
+	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-q でも $(MAKE) を含む
 	// recipe の行が実行される。
 	dbSentinel = "__check_paths_db__"
 )
@@ -171,7 +171,7 @@ func derived(repo string, decl checksdecl.Decl, db makedb.DB, tracked []string, 
 	return wants, findings, nil
 }
 
-// apply は、derivers の各検査の paths を導いたものに替えて、宣言を書き直します。
+// apply は、wants が持つ各検査の paths をその値に替えて、宣言を書き直します。
 func apply(repo string, decl checksdecl.Decl, wants map[string][]string) error {
 	for i, c := range decl.Checks {
 		if w, ok := wants[c.Name]; ok {

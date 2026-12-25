@@ -8,15 +8,14 @@ import (
 	"scripts/lib/makedb"
 )
 
-// sonarExcludedDir は、SonarCloud の走査が読まない直下のディレクトリ（sonar-project.properties の除外）。直下の Markdown
-// も読まない。
+// sonarExcludedDir は、SonarCloud の走査が読まない直下のディレクトリ（sonar-project.properties の除外）。
 const sonarExcludedDir = "docs"
 
 func init() { derivers["sonarcloud"] = sonarPaths }
 
 // sonarPaths は、SonarCloud の検査の paths を、追跡しているファイル tracked の直下のディレクトリ（docs を除き、配下の全部）と
-// 直下のファイル（Markdown を除く）を字の順に並べたものにします。走査は docs と直下の Markdown を除く木の全体を読むので、
-// それだけの変更で検査を省ける。直下に名前が増えると導いたものと違って落ち、書き直しを促す。
+// 直下のファイル（Markdown を除く）を字の順に並べたものにします。走査の除外（sonar-project.properties）のうち、直下のパスで
+// 外せるものだけを省く。直下に名前が増えると導いたものと違って落ち、書き直しを促す。
 func sonarPaths(_ string, _ checksdecl.Check, _ makedb.DB, tracked []string) ([]string, []string, error) {
 	var out []string
 	for _, f := range tracked {
