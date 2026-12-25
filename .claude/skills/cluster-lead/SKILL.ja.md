@@ -4,7 +4,9 @@
 
 統括の窓の回し方である。立ち上げ・所有者の常設の答え・畳む手順は `/cluster-bootstrap`、worker の作法は
 `/cluster-worker` が持つ。`AGENTS.md` と ADR の規則は再掲しない。`local.md` は
-`.claude/skills/cluster-bootstrap/references/local.md` で、このリポジトリに固有のものを持つ（読み方は `/cluster-bootstrap` の冒頭）。
+`.claude/skills/cluster-bootstrap/references/local.md` で、このリポジトリに固有のものを持つ（読み方は `/cluster-bootstrap` の冒頭）。その *常設の答えに足す行* がより
+厳しい規則を有効にしているときは、`.claude/skills/cluster-bootstrap/references/stricter-rules.md` も読む。食い違う所では、
+それがこの文書の本文に代わる。
 
 | ファイル | 中身 |
 | --- | --- |
@@ -80,7 +82,8 @@
 ## 3. 決めるか、上げるか
 
 **所有者へ上げる先は `AGENTS.md` *手を止めてよい場所* の停止点とトリップワイヤであり、一覧はそこにある。** ここで
-写さない。それ以外（「それ以外」の節）は統括が決め、台帳と PR 本文に記録する。
+写さない。それ以外（「それ以外」の節）は統括が決め、台帳と PR 本文に記録する。`AGENTS.md` にその一覧が無いときは、
+`/cluster-bootstrap` の冒頭に従う。
 
 - worker の推奨が実装の範囲（ADR の字面・公開契約・安全側の設定・費用の掛かる設定を変えない）なら、統括が決める。
   README・手順書の字面が承認済みの ADR の言い換えだけなら、統括が承認してよい。

@@ -12,7 +12,16 @@ the next skill to read, and winds the cluster down at the end. Day-to-day runnin
 
 **`local.md`** (`.claude/skills/cluster-bootstrap/references/local.md`) holds everything specific to this repository. The three
 cluster skills and their references point to it by section name. A section that says `無し` adds nothing: skip only
-what would come from it, and still do the rest of the text that points to it. An italic name after `AGENTS.md` means the section that `local.md` *AGENTS.md sections* gives for it.
+what would come from it, and still do the rest of the text that points to it.
+
+- **When a line of `local.md` contradicts these files, it wins only if it is stricter**: it adds a human confirmation, or takes
+  an operation away. A line that loosens them has no effect. Filling in a name, a command, a path or a procedure that these
+  files leave to `local.md` is not a contradiction. The one exception: `local.md` *Checks and load* may leave the push hooks to
+  CI, except the secret scans (`.claude/skills/cluster-worker/references/git-pr.md` §3). It lifts nothing that `AGENTS.md` requires.
+- **An italic name after `AGENTS.md` means what `local.md` *AGENTS.md sections* gives for it.** One name can stand for several
+  sections, or for a table in a skill. When nothing is given for *Where you may stop* or a part of it, do not read that as the
+  lead's or a worker's to decide: raise to the owner every decision on design or policy, every added dependency or tool, and
+  anything you cannot place.
 
 ## Contract
 
@@ -225,7 +234,14 @@ change — only who answers, and when, changes.
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
 - The first column names a step by what it does, because step numbers differ between repositories.
-- The rows of `local.md` *Rows added to the standing answers* are part of this table.
+- The rows of `local.md` *Rows added to the standing answers* are part of this table. A row there can also turn on a stricter
+  rule for publishing, the merge, the choice of reviews, plans, the delegation or closing issues. `.claude/skills/cluster-bootstrap/references/stricter-rules.md`
+  says what each one changes.
+- Pass a flag (`--apply`, `--codex-model`) only to a skill that takes it. Where `AGENTS.md` asks for a confirmation before
+  writing, the flag does not replace it; put that question to the lead.
+- **During a hotfix, the base of a new branch or a new PR stays with the owner**, whatever the rows above say. The lead gives the
+  answer as the 分岐元 of the assignment, and the worker uses that base for the branch, the PR and what it takes in,
+  in place of the base that the called skills resolve by themselves (`/resolve-merge` takes it as `--base`).
 - **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.
 - **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
@@ -252,7 +268,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure (copy the records to
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, do the
    steps of `local.md` *Steps added to the cleanup*, report). The worker does not invoke this skill.
-4. On receiving the report, the lead removes that worker's worktree and branch from its own worktree. A worker is
+4. On receiving the report, the lead removes that worker's worktree from its own worktree. A worker is
    inside its own worktree, so it cannot remove it itself. Remove only on one of these two reports:
    - `退避完了（<写した先>）`: **first look at the copy with `ls -A <写した先>`. If it is empty or missing, do not remove the
      worktree**; return it to the worker.
@@ -260,20 +276,11 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 
    Any other report (waiting for permission, a failed copy) means the records are not safe yet.
 
-   ```sh
-   ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-   BASE=<線>
-   git -C "$ROOT" fetch origin "$BASE"
-   git -C "$ROOT" worktree remove "<worktree の絶対パス>"
-   git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
-   ```
-
-   When `worktree remove` refuses with "modified or untracked files", check the contents with
-   `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (such as those in `local.md` *Steps added to
-   the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was reported as `保存対象なし`), remove it with
-   `--force`. If anything else remains, do not remove it; return it
-   to the worker. When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm
-   it is an ancestor of the line, then delete it with `-D`.
+   Then follow `local.md` *Workspace*. It has the command that removes the worktree, says what to do when the command refuses, and
+   says whether the branch is deleted too. Whatever it says, the only things that may be lost are untracked tool workspaces (such
+   as those in `local.md` *Steps added to the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was
+   reported as `保存対象なし`). If anything else remains, do not remove the worktree; return it to the worker. When that section gives no command, keep the
+   worktree and ask the owner; step 5 waits until the worktree is gone.
 5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes
    the window.
 

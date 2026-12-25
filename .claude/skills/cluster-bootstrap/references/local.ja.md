@@ -27,6 +27,20 @@
 - worktree は、本体の checkout の直下の .claude/worktrees の下に置く。用意は `/cluster-bootstrap` 1.2 のほかに無い。
 - 昇格が走っている間に `git fetch origin` を全体に打つと、デプロイブランチの ref が「cannot lock ref」で落ち、
   続く `make base-branch` が空を返すことがある。
+- worktree を外す（`/cluster-bootstrap` §4 の手順4）。その branch も統括が消す。
+
+  ```sh
+  ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+  BASE=<線>
+  git -C "$ROOT" fetch origin "$BASE"
+  git -C "$ROOT" worktree remove "<worktree の絶対パス>"
+  git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
+  ```
+
+  - `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
+    確かめる。残っているのが、手順4が失ってよいとするものだけなら `--force` で外す。
+  - `branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけのことがあるので、線の祖先であることを確かめてから
+    `-D` で消す。
 - リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
   worktree からは pre-push が落ちる。不具合ではない）。
 
@@ -37,7 +51,7 @@
   値になる target（`make base-branch` など）は素で呼ぶ。
 - 手元の検査は host で走らせる。docker 経由のものは CI に任せる。
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
-- push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
+- push の hook は、push のたびに手元で走らせる。CI に任せない。push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
 - 取り消された sibling の run の規則が当たるのは、PR Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
@@ -54,6 +68,8 @@
 同時に1つの窓しか使えないもの: 無し。
 
 ## 常設の答えに足す行
+
+`.claude/skills/cluster-bootstrap/references/stricter-rules.md` の規則は、ここではどれも有効にしていない。
 
 | スキル・段 | 問い | クラスタでの扱い |
 | --- | --- | --- |
@@ -154,9 +170,11 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 ## 公開の文面で探す語
 
-| 禁じる値 | 探す語 | 理由 |
-| --- | --- | --- |
-| 12桁の数字のすべて | `(?<![0-9])[0-9]{12}(?![0-9])` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
+| 禁じるもの | 探す語 | 当てる所 | 例外 | 理由 |
+| --- | --- | --- | --- | --- |
+| 統括の役の語 | `統括` | PR・issue・commit の文面、足した行 | クラスタのスキルとその PR。足した行では、別の意味の語（プログラムの worker など）も | 運用の言葉をリポジトリに焼き込まない |
+| worker の役の語 | `worker` | PR・issue・commit の文面、足した行 | クラスタのスキルとその PR。足した行では、別の意味の語（プログラムの worker など）も | 同上 |
+| 12桁の数字のすべて | `(?<![0-9])[0-9]{12}(?![0-9])` | PR・issue・commit の文面、足した行、Codex への入力 | 無し | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
 
 ## 固有のファイル
 

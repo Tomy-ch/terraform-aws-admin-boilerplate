@@ -54,7 +54,7 @@ recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local
 ## 2. Wording for where a decision came from
 
 For the "decisions made" in a PR body or commit body, confirm the source of each decision and write it only with the
-wording below. Do not write the role words lead or worker (`統括`, `worker`) (do not bake operational vocabulary into the repository).
+wording below. Do not write anything that `local.md` *Public-text patterns* forbids there.
 
 | Source | Wording |
 | --- | --- |
@@ -140,7 +140,8 @@ The procedure is as follows.
    the owner approved before stepping away; other destinations wait until the owner returns.
 5. What waits (stop only that one item and move the rest forward): in addition to the list above, reads run with the
    owner's permissions, what `local.md` *Owner's manual steps* leaves to the owner, irreversible operations, changes that
-   weaken the safe side or widen conditions, and filing issues. A worker may draft ADR wording, but
+   weaken the safe side or widen conditions, filing issues, and what a stricter rule in force gives to the
+   owner (`/cluster-bootstrap` §2). A worker may draft ADR wording, but
    commit it only after the owner's approval.
 6. What `local.md` *Owner's manual steps* leaves to the owner, and bypassing protection, are not done under proxy either.
 7. What the proxy decided goes to workers under `統括の判断`, marked `代理の判断` so the PR body carries it (§2), and never under the owner's heading. A worker window may refuse to
