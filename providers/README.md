@@ -1,33 +1,33 @@
 # providers
 
-provider の版の正本である（ADR-0205 決定9）。
+The canonical source of provider versions (ADR-0205 decision 9).
 
-| ファイル | 役割 |
+| File | Role |
 | --- | --- |
-| `providers.toml` | 各 provider の source と版を1つに固定する宣言。人が書く。版は完全一致（`X.Y.Z`）だけを受ける |
-| `.terraform.lock.hcl` | `providers.toml` から `terraform providers lock` が書く生成物。手で編集しない |
+| `providers.toml` | Declaration that pins each provider's source and version to one. Written by humans. Only an exact version (`X.Y.Z`) is accepted |
+| `.terraform.lock.hcl` | Generated artifact that `terraform providers lock` writes from `providers.toml`. Do not edit by hand |
 
-root（`env/<x>`・`env/<x>/identity`・`usecases/<x>/reference`）の `.terraform.lock.hcl` は、この lock のバイト単位の写しである。root でない module の init（`make tf-init`）は、`required_providers` が正本と同じ集合を要求するディレクトリへこの lock を写し、すべてのディレクトリを `-lockfile=readonly` で init する。
+The `.terraform.lock.hcl` of each root (`env/<x>`, `env/<x>/identity`, `usecases/<x>/reference`) is a byte-for-byte copy of this lock. Init of non-root modules (`make tf-init`) copies this lock into directories whose `required_providers` require the same set as the canonical source, and inits every directory with `-lockfile=readonly`.
 
-## 版を上げる
+## Upgrading a version
 
-`providers.toml` の `version` を変え、次の1コマンドで正本と root の lock を作り直す。
+Change `version` in `providers.toml`, and regenerate the canonical lock and the root locks with the following single command.
 
 ```sh
 make tf-providers-lock
 ```
 
-lock を書く platform は `mise.toml` の `lockfile_platforms` から導く。
+The platforms the lock is written for are derived from `lockfile_platforms` in `mise.toml`.
 
-## 保証すること
+## What is guaranteed
 
-- root の lock が正本と同じ内容であること（`make tf-lock-check`。`make tf-init` が先に走らせる）
-- 走査の root（`usecases`・`modules`・`env`）の下で git が追跡する lock が root のものに限られ、どの root の lock も追跡されていること（同上）
-- 正本の lock が `providers.toml` と同じ provider の集合と版を持ち、platform ごとの `h1:` と `zh:` を持つこと（同上）
-- root でない module の init が正本の版を使うこと（`scripts/terraform/tf-gates` の Go のテスト）
-- 正本が固定する版が公開から待機期間（レジストリの窓）を経ていること（`make tool-cooldown-gate`。required の `tool-cooldown`）
+- Each root lock has the same content as the canonical lock (`make tf-lock-check`; `make tf-init` runs it first)
+- Under the scan roots (`usecases`, `modules`, `env`), the locks git tracks are limited to those of roots, and every root's lock is tracked (same as above)
+- The canonical lock has the same set of providers and versions as `providers.toml`, and has `h1:` and `zh:` per platform (same as above)
+- Init of non-root modules uses the canonical versions (the Go tests of `scripts/terraform/tf-gates`)
+- The versions the canonical source pins have passed the waiting period after publication (the registry window) (`make tool-cooldown-gate`; the required `tool-cooldown`)
 
-## 保証しないこと
+## What is not guaranteed
 
-- `h1:` が、どの platform の照合値かを照らすこと。数が `lockfile_platforms` と同じことと、値の形だけを見る
-- root で人が `terraform init -upgrade` や `terraform providers lock` を走らせた結果を、正本へ戻すこと。ずれは `make tf-lock-check` が落とすので、`make tf-lock-apply` で写し直すか、`make tf-providers-lock` で作り直す
+- Checking which platform each `h1:` is the checksum for. Only that the count matches `lockfile_platforms` and the shape of the values are checked
+- Bringing back into the canonical source the result of a human running `terraform init -upgrade` or `terraform providers lock` in a root. The drift is failed by `make tf-lock-check`, so re-copy with `make tf-lock-apply` or regenerate with `make tf-providers-lock`
