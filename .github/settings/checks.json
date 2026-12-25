@@ -182,7 +182,8 @@
       "workflow": "sample-remove-check.yaml",
       "paths": [],
       "scope": "tree",
-      "required": true
+      "required": true,
+      "removable": "make setup-remove-all が、取り除く道具と一緒に外す"
     },
     {
       "name": "sample-remove-scan",
@@ -190,7 +191,8 @@
       "paths": [],
       "scope": "tree",
       "required": true,
-      "select": "removal"
+      "select": "removal",
+      "removable": "make setup-remove-all が、取り除く道具と一緒に外す"
     },
     {
       "name": "removed-tree-verify",
@@ -198,7 +200,8 @@
       "paths": [],
       "scope": "tree",
       "required": true,
-      "select": "removal"
+      "select": "removal",
+      "removable": "make setup-remove-all が、取り除く道具と一緒に外す"
     },
     {
       "name": "sample-remove-tree",
@@ -206,7 +209,8 @@
       "paths": [],
       "scope": "tree",
       "required": true,
-      "select": "removal"
+      "select": "removal",
+      "removable": "make setup-remove-all が、取り除く道具と一緒に外す"
     },
     {
       "name": "secret-scan",
@@ -845,7 +849,8 @@
         "**/pnpm-lock.yaml"
       ],
       "scope": "change",
-      "required": false
+      "required": false,
+      "removable": "make setup-remove-licensed が外す（GitHub Code Security の無いリポジトリ）"
     },
     {
       "name": "govulncheck",
@@ -870,7 +875,8 @@
       "workflow": "sonarcloud.yaml",
       "paths": [],
       "scope": "tree",
-      "required": false
+      "required": false,
+      "removable": "make setup-remove-licensed が外す（SonarQube Cloud を使わないリポジトリ）"
     },
     {
       "name": "trivy-fs",
