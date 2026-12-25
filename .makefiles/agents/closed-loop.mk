@@ -6,10 +6,15 @@
 # ビルドには GITHUB_TOKEN・GH_TOKEN・MAKEFLAGS・MFLAGS を渡さない（RUN_SCRIPT_HOST_ARGS）。
 # weekly は workflow が渡す GH_TOKEN を、起動する道具にだけ渡し、ビルドには渡さない（RUN_SCRIPT_HOST_GITHUB）。
 
-.PHONY: closed-loop-report ## 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない）
-# host(agent/closed-loop): host-state — ホストのエージェントの作業記録（transcript）を読む
+.PHONY: closed-loop-report ## この clone の窓の、送出の状態と、段の間の秒数と、所見（閉じていない、打刻が前後しているなど）を出す（何も書かない）
+# host(agent/closed-loop): host-state — git の共通ディレクトリの下の、ホストのエージェントの作業の打刻を読む
 closed-loop-report:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,report)
+
+.PHONY: closed-loop-send-dry ## closed-loop-send が送る予定の宛先と label と題と本文を出す（gh を起動せず、何も書かない）
+# host(agent/closed-loop): host-state — ホストのエージェントの作業記録（transcript）を読む
+closed-loop-send-dry:
+	@$(call RUN_SCRIPT_HOST,agent/closed-loop,send-dry)
 
 .PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は git の共通ディレクトリの下の closed-loop/send.log）
 # host(agent/closed-loop): github — 利用者の gh の github.com の認証で Issue を作る
@@ -35,4 +40,4 @@ closed-loop-weekly: export CLOSED_LOOP_TO = $(call literal_value,TO)
 closed-loop-weekly:
 	@$(call RUN_SCRIPT_HOST_GITHUB,agent/closed-loop,weekly,GH_TOKEN)
 
-override AI_QUIET_EXCLUDE += closed-loop-report closed-loop-weekly
+override AI_QUIET_EXCLUDE += closed-loop-report closed-loop-send-dry closed-loop-weekly

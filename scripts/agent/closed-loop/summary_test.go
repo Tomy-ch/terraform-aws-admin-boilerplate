@@ -15,17 +15,47 @@ import (
 	"scripts/lib/closedloop"
 )
 
+func Test_phasesOf(t *testing.T) {
+	t.Parallel()
+	names := []string{"planApprovedAt", "commitAt", "mergedAt"}
+	ms := func(sec int64) int64 { return t0.UnixMilli() + sec*1000 }
+	t.Run("段は設定の並びで、最初の打刻を使い、無い段と設定に無い段を飛ばす", func(t *testing.T) {
+		t.Parallel()
+		w := closedloop.Window{Opened: ms(0), Closed: ms(100), Marks: map[string][]int64{
+			"mergedAt": {ms(90)}, "planApprovedAt": {ms(30), ms(10)}, "otherAt": {ms(5)},
+		}}
+		assert.Equal(t, []phase{{"openedAt", "planApprovedAt", 10}, {"planApprovedAt", "mergedAt", 80}, {"mergedAt", "closedAt", 10}}, phasesOf(w, names))
+	})
+	t.Run("前後した打刻は並べ直さず、負の秒数にする", func(t *testing.T) {
+		t.Parallel()
+		w := closedloop.Window{Opened: ms(0), Closed: ms(100), Marks: map[string][]int64{"planApprovedAt": {ms(50)}, "commitAt": {ms(20)}}}
+		assert.Equal(t, []phase{{"openedAt", "planApprovedAt", 50}, {"planApprovedAt", "commitAt", -30}, {"commitAt", "closedAt", 80}}, phasesOf(w, names))
+	})
+	t.Run("開いた窓は閉じた時刻へつながず、打刻が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []phase{{"openedAt", "commitAt", 20}}, phasesOf(closedloop.Window{Opened: ms(0), Marks: map[string][]int64{"commitAt": {ms(20)}}}, names))
+		assert.Empty(t, phasesOf(closedloop.Window{Opened: ms(0)}, names))
+	})
+}
+
+func Test_epochSec(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, int64(1), epochSec(1999))
+}
+
 func Test_summarize(t *testing.T) {
 	t.Parallel()
-	t.Run("Claude の窓は段の分と件数と分類を持つ", func(t *testing.T) {
+	t.Run("Claude の窓は時刻と段の間と件数と分類を持つ", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		s := summarize(ws[0], loadConfig(t, st))
-		assert.Equal(t, int64(60), s.minutes)
-		assert.Equal(t, map[string][]int64{"commitAt": {20}}, s.marks)
+		assert.Equal(t, t0.Unix(), s.opened)
+		assert.Equal(t, t0.Add(time.Hour).Unix(), s.closed)
+		assert.True(t, s.marked)
+		assert.Equal(t, []phase{{"openedAt", "commitAt", 1200}, {"commitAt", "closedAt", 2400}}, s.phases)
 		assert.Equal(t, counts{known: true, prompts: 2, toolCalls: 2, toolFailures: 1, interrupts: 1}, s.counts)
 		assert.Equal(t, []string{"feedback", "feedback/tooling", "feedback/ai-misread"}, s.labels)
 	})
@@ -35,6 +65,8 @@ func Test_summarize(t *testing.T) {
 		w := closedloop.Window{ID: "w20261223T100000Z-a1b2c3d4", Agent: "codex", SessionID: testSession, Transcript: readable, Opened: t0.UnixMilli(), Closed: t0.Add(time.Hour).UnixMilli()}
 		s := summarize(w, closedloop.Config{Marks: []string{"commitAt"}})
 		assert.False(t, s.counts.known)
+		assert.False(t, s.marked)
+		assert.Equal(t, []phase{{"openedAt", "closedAt", 3600}}, s.phases)
 		assert.Equal(t, []string{"feedback"}, s.labels)
 	})
 	t.Run("transcript が読めなければ件数は欠測", func(t *testing.T) {

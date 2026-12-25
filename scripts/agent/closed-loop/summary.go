@@ -28,13 +28,45 @@ type counts struct {
 
 // summary は、1つの窓から送ってよい事実だけを集めたものです。本文や transcript の文字列を持ちません。
 type summary struct {
-	id      string
-	agent   string
-	minutes int64
-	marks   map[string][]int64 // 段の名前 → 窓の開始からの分
-	counts  counts
-	labels  []string
+	id     string
+	agent  string
+	opened int64 // epoch 秒
+	closed int64
+	marked bool // 開いた時刻と閉じた時刻のほかに、段の打刻がある
+	phases []phase
+	counts counts
+	labels []string
 }
+
+// phase は、並びで隣り合う、打刻のある段の間です。sec は、打刻が前後していれば負になります。
+type phase struct {
+	from string
+	to   string
+	sec  int64
+}
+
+// phasesOf は、窓 w の段の間を、開いた時刻、names の並び、閉じた時刻の順に返します。段の時刻は最初の打刻を使い、打刻の無い
+// 段は飛ばす。時刻の順に並べ直さないのは、前後した打刻を短い作業に見せないため。
+func phasesOf(w closedloop.Window, names []string) []phase {
+	var out []phase
+	from, at := "openedAt", epochSec(w.Opened)
+	add := func(name string, ms int64) {
+		sec := epochSec(ms)
+		out = append(out, phase{from: from, to: name, sec: sec - at})
+		from, at = name, sec
+	}
+	for _, name := range names {
+		if ms := w.Marks[name]; len(ms) > 0 {
+			add(name, slices.Min(ms))
+		}
+	}
+	if w.Closed != 0 {
+		add("closedAt", w.Closed)
+	}
+	return out
+}
+
+func epochSec(ms int64) int64 { return time.UnixMilli(ms).Unix() }
 
 // interruptPrefix は、利用者が作業を中断したときに transcript に残る発話の頭。
 const interruptPrefix = "[Request interrupted by user"
@@ -57,13 +89,8 @@ var (
 
 // summarize は、閉じた窓 w を summary にします。Claude の窓だけ transcript を数え、Codex の窓は件数を欠測にします。
 func summarize(w closedloop.Window, cfg closedloop.Config) summary {
-	const minute = int64(time.Minute / time.Millisecond)
-	s := summary{id: w.ID, agent: w.Agent, minutes: (w.Closed - w.Opened) / minute, marks: map[string][]int64{}}
-	for _, name := range cfg.Marks {
-		for _, at := range w.Marks[name] {
-			s.marks[name] = append(s.marks[name], max(0, (at-w.Opened)/minute))
-		}
-	}
+	s := summary{id: w.ID, agent: w.Agent, opened: epochSec(w.Opened), closed: epochSec(w.Closed), phases: phasesOf(w, cfg.Marks)}
+	s.marked = len(s.phases) > 1
 	if w.Agent == "claude" {
 		if c, err := countTranscript(w.Transcript, w.SessionID, time.UnixMilli(w.Opened), time.UnixMilli(w.Closed)); err == nil {
 			s.counts = c

@@ -104,7 +104,7 @@ const (
 // 中断も0の窓は empty。打刻が無く Claude の transcript を数えられなかった窓は、閉じてから retryWindow の間は次の回まで
 // 待ち、過ぎたら empty。Codex の窓は件数を数えないので、打刻が無ければ empty。
 func decide(s summary, sinceClose time.Duration) verdict {
-	if len(s.marks) > 0 {
+	if s.marked {
 		return sendIt
 	}
 	if s.counts.known {
@@ -117,30 +117,6 @@ func decide(s summary, sinceClose time.Duration) verdict {
 		return retryLater
 	}
 	return recordEmpty
-}
-
-// report は、送る予定の題と本文を out へ出します。gh を起動せず、何も書きません。
-func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
-	ws, err := st.Windows()
-	if err != nil {
-		return err
-	}
-	idx, err := readIndex(st.Root)
-	if err != nil {
-		return err
-	}
-	for _, w := range pending(ws, idx) {
-		s := summarize(w, cfg)
-		if decide(s, st.Now().Sub(time.UnixMilli(w.Closed))) != sendIt {
-			continue
-		}
-		title, body := render(s, cfg)
-		if err := validate(title, body); err != nil {
-			return xerrors.Wrapf(err, "%s", w.ID)
-		}
-		fmt.Fprintf(out, "%s\n\n%s\n", title, body)
-	}
-	return nil
 }
 
 type sender struct {
@@ -228,7 +204,7 @@ func (sd sender) one(w closedloop.Window) error {
 		}
 		return nil
 	}
-	title, body := render(s, sd.cfg)
+	title, body := render(s)
 	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
 	}
@@ -256,7 +232,7 @@ func (sd sender) prepare(w closedloop.Window) (summary, verdict, error) {
 	if v != sendIt {
 		return s, v, nil
 	}
-	if err := validate(render(s, sd.cfg)); err != nil {
+	if err := validate(render(s)); err != nil {
 		return s, v, xerrors.Wrapf(err, "%s", w.ID)
 	}
 	return s, v, nil

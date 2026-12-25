@@ -110,16 +110,42 @@ func Test_run(t *testing.T) {
 		assert.NotContains(t, out.String(), "/home/user", "指定の値を出さない")
 		assert.Empty(t, f.calls)
 	})
-	t.Run("report は本文を出し、gh を起動しない", func(t *testing.T) {
+	t.Run("report は窓の段の間を出し、gh も git も起動しない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
 		f := newFake()
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"report"}, st, f.run, noEnv, &out))
-		assert.Contains(t, out.String(), "## 件数")
+		assert.Contains(t, out.String(), "openedAt → commitAt: 1200秒")
 		assert.Empty(t, f.calls)
 	})
+	t.Run("report と send-dry は索引が壊れていれば 1", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		require.NoError(t, os.WriteFile(filepath.Join(st.Root, indexFile), []byte("{"), 0o600))
+		assert.Equal(t, 1, run([]string{"report"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+		assert.Equal(t, 1, run([]string{"send-dry"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+	})
+	t.Run("send-dry は宛先と本文を出し、gh を起動しない", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		f := newFake()
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"send-dry"}, st, f.run, noEnv, &out))
+		assert.Contains(t, out.String(), blockStart)
+		assert.Equal(t, [][]string{{"git", "remote", "get-url", "origin"}}, f.calls)
+	})
+}
+
+func Test_shown(t *testing.T) {
+	t.Parallel()
+	var out bytes.Buffer
+	assert.Equal(t, 0, shown(nil, &out))
+	assert.Empty(t, out.String())
+	assert.Equal(t, 1, shown(errIndex, &out))
+	assert.Contains(t, out.String(), errIndex.Error())
 }
 
 // noEnv は、どの環境変数も空の getenv。
