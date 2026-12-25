@@ -515,7 +515,7 @@ func Test_run(t *testing.T) {
 			}))
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "1 件の不整合")
+			assert.Contains(t, out.String(), "2 件の不整合", "ci.yaml が宣言に無いまま線への Pull Request で起動することも挙げる")
 			assert.Contains(t, out.String(), "  "+filepath.Join(root, "rulesets", "lines.json")+"\n")
 			assert.Contains(t, out.String(), "（実際: [gate, build]）")
 		})

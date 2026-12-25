@@ -301,9 +301,11 @@ func Test_gateFindings(t *testing.T) {
 		extra.contexts = append([]requiredchecks.Context{{Name: "build", File: "r/lines.json"}}, in.contexts...)
 		srcs := append(valid(), Source{File: "wf/ci.yaml", Source: "on:\n  pull_request:\njobs:\n  build:\n    runs-on: x\n"})
 		got := gateFindings(extra, srcs)
-		require.Len(t, got, 1)
+		require.Len(t, got, 2, messages(got))
 		assert.Equal(t, filepath.Join("r", linesRulesetFile), got[0].File)
 		assert.Contains(t, got[0].Message, "（実際: [build, gate]）")
+		assert.Equal(t, "wf/ci.yaml", got[1].File)
+		assert.Contains(t, got[1].Message, "検査の宣言に無い workflow が、線への Pull Request で起動しえます")
 	})
 
 	t.Run("線の検証の workflow が push のほかのイベントでも起動すれば違反", func(t *testing.T) {
@@ -311,9 +313,10 @@ func Test_gateFindings(t *testing.T) {
 		srcs := valid()
 		srcs[1].Source = strings.Replace(lineVerifySrc, "on:\n  push:\n", "on:\n  push:\n  pull_request:\n", 1)
 		got := gateFindings(in, srcs)
-		require.Len(t, got, 1, messages(got))
+		require.Len(t, got, 2, messages(got))
 		assert.Equal(t, "wf/line-verify.yaml", got[0].File)
 		assert.Contains(t, got[0].Message, "push のほかのイベント（pull_request）")
+		assert.Contains(t, got[1].Message, "検査の宣言に無い workflow が、線への Pull Request で起動しえます")
 	})
 
 	sched := func(src string) []lintreport.Finding {

@@ -215,6 +215,8 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	}
 
 	findings = append(findings, calledFindings(in, byName, failed)...)
+	findings = append(findings, sharedWorkflowFindings(in.decl, in.checksPath)...)
+	findings = append(findings, undeclaredStartFindings(docs, prStarters(in.decl), in.branches)...)
 	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
 	findings = append(findings, sourceJobFindings(in.contexts, docs)...)
 	findings = append(findings, lockFindings(docs)...)
