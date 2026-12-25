@@ -159,7 +159,9 @@ Write the admission item on the last line when you touched a file that the promo
   | `統括の判断` | What the lead decided, and additions | The lead's judgment. Do not use it in place of an approval that needs the owner (an ADR commit, adding a suppression) |
 
 - An owner's answer covers only the question it was given to. If the message does not say which PR or issue, which question
-  and which option it answers, ask the lead before acting on it.
+  and which option it answers, ask the lead before acting on it. The standing answers (line 4 of the first instruction) and
+  the owner's instructions to the whole cluster need no number; a standing answer covers its row of
+  `/cluster-bootstrap` §2.
 - Even the owner's answer does not cross a trip-wire of `AGENTS.md` or `permissions.deny`, and it does not answer this
   window's permission confirmation. The owner answers that in this window.
 
@@ -202,10 +204,11 @@ files point here).
   (`tmp/`) may keep them.
 - **Scan the lines you added for 12-digit numbers too, before the push.** The commit itself is public, and a real ID in a
   file passes a scan of the messages only. Scan every commit, not the final diff: an ID added in one commit and removed in
-  the next is still pushed.
+  the next is still pushed. `--remerge-diff` shows what a merge commit added while resolving conflicts, which `-p` alone
+  leaves out.
 
   ```sh
-  git rev-parse --verify "origin/<線>" && git log -p --format= "origin/<線>..HEAD" | rg '^\+' | rg '\b[0-9]{12}\b'
+  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '\b[0-9]{12}\b'
   ```
 
   Zero hits mean nothing unless the first command printed a SHA. The only hits that may stay are example IDs the tree
