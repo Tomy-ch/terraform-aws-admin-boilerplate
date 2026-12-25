@@ -164,11 +164,11 @@ func Test_run(t *testing.T) {
 		},
 		"ほかのファイルの無いアンカーへのリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../b/README.md#nope)\n" },
-			want: "todo/x.md:3: リンク \"../b/README.md#nope\" のアンカー \"#nope\" が、b/README.md の見出しにも明示のアンカーにもありません",
+			want: "todo/x.md:3: リンク \"../b/README.md#nope\" のアンカー \"#nope\" が、\"b/README.md\" の見出しにも明示のアンカーにもありません",
 		},
 		"同じ文書の無いアンカーへのリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](#nope)\n" },
-			want: "todo/x.md:3: リンク \"#nope\" のアンカー \"#nope\" が、todo/x.md の見出しにも明示のアンカーにもありません",
+			want: "todo/x.md:3: リンク \"#nope\" のアンカー \"#nope\" が、\"todo/x.md\" の見出しにも明示のアンカーにもありません",
 		},
 		"パスの無いリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](gone.md#x)\n" },
@@ -259,6 +259,44 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
 		require.ErrorIs(t, err, errFindings)
 		assert.Contains(t, err.Error(), "todo/x.md:3: リンク \"../tmp/out.md\" の指し先 \"tmp/out.md\" が、追跡されたファイルにもディレクトリにもありません")
+	})
+
+	t.Run("リンクの抽出の件数が素朴な数えと食い違えば、ほかの問題と一緒に errLinkCount（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["todo/x.md"] = "# x\n\n[長い\n文字](gone.md)\n"
+		files["d/README.md"] = "# d\n"
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errLinkCount)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "todo/x.md: 抽出したリンクの数 0 が、素朴な数え（`](` と参照の定義の形の行と href・src）1 と食い違います")
+		assert.Contains(t, err.Error(), "ほかに見つけた問題 1 件:\n  d/README.md: 訳")
+	})
+
+	t.Run("パスを持つ使用が無く、同じ文書のアンカーと参照の定義だけなら errNoLinks（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{"CLAUDE.md": "@AGENTS.md\n", "todo/x.md": "# x\n\n[a](#x)\n\n[r]: x.md\n"}
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errNoLinks)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "照らしたリンク 2 本")
+	})
+
+	t.Run("パスを持つ使用が1本あれば、errNoLinks にしない", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{"CLAUDE.md": "@AGENTS.md\n", "todo/x.md": "# x\n\n[a](#x) [b](x.md)\n\n[r]: x.md\n"}
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"-root", repo(t, goodDecl, files)}, &out, fixed(keys(files)...), parseDecl, today))
+		assert.Contains(t, out.String(), "リポジトリの中を指すリンク 3 本が解決します")
+	})
+
+	t.Run("免除の文書のリンクも照らす", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["CLAUDE.md"] = "@AGENTS.md\n\n[参照](gone.md)\n"
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errFindings)
+		assert.Contains(t, err.Error(), `CLAUDE.md:3: リンク "gone.md" の指し先 "gone.md" が`)
 	})
 
 	t.Run("リポジトリの中を指すリンクが0件なら errNoLinks（終了コード 2）", func(t *testing.T) {
@@ -718,6 +756,12 @@ func Test_staleDecls(t *testing.T) {
 func Test_withFindings(t *testing.T) {
 	t.Parallel()
 
-	assert.Empty(t, withFindings(nil))
-	assert.Equal(t, "\nほかに見つけた問題 2 件:\n  a\n  b", withFindings([]string{"a", "b"}))
+	t.Run("問題が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, withFindings(nil))
+	})
+	t.Run("問題を件数と一緒に並べる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "\nほかに見つけた問題 2 件:\n  a\n  b", withFindings([]string{"a", "b"}))
+	})
 }

@@ -938,6 +938,19 @@ func Test_extractor_paragraph(t *testing.T) {
 		got := extract("First\nSecond\n---\n\nalone\n\n- item\n---\n", 0)
 		assert.Equal(t, []string{"First Second"}, got.anchorTexts, "setext の見出しは段落の行を空白でつなぐ。一覧の後ろの --- は見出しでない")
 	})
+	t.Run("ATX の見出し・参照の定義・setext の見出しの後ろの段落は、前の行を連ねない", func(t *testing.T) {
+		t.Parallel()
+		got := extract("para\n# H\nnext\n---\n\npre\n[r]: x.md\nafter\n===\nlast\n---\n", 0)
+		assert.Equal(t, []string{"H", "next", "after", "last"}, got.anchorTexts)
+	})
+	t.Run("空行で前の段落を捨てる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"New"}, extract("Old\n\nNew\n---\n", 0).anchorTexts)
+	})
+	t.Run("段落の外の字下げのコードは段落を始めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"Title"}, extract("    example\nTitle\n---\n", 0).anchorTexts)
+	})
 	t.Run("引用と一覧の中の ATX 見出しは、アンカーの文字としてだけ数える", func(t *testing.T) {
 		t.Parallel()
 		got := extract("# Top\n> ## Quoted\n- ### In list ##\n1. #### Numbered\n> - # Nested\n", 0)
@@ -954,6 +967,12 @@ func Test_extractor_paragraph(t *testing.T) {
 func Test_extractor_htmlOrAutolink(t *testing.T) {
 	t.Parallel()
 
+	t.Run("href と src は HTML のリンクとして、# の後ろを保って並べる", func(t *testing.T) {
+		t.Parallel()
+		got := extract("<a href=\"b.md#x\">t</a> <img src=c.png>\n", 0)
+		assert.Equal(t, []ref{{raw: "b.md#x", line: 1, kind: kindHTML}, {raw: "c.png", line: 1, kind: kindHTML}}, got.refs)
+	})
+
 	for name, tc := range map[string]struct {
 		in      string
 		links   []string
@@ -967,6 +986,8 @@ func Test_extractor_htmlOrAutolink(t *testing.T) {
 		"ほかのタグは読まない":              {in: `<span id="s" href="h"></span>`},
 		"autolink は autolink として": {in: `<https://e.example/#x>`, links: []string{"https://e.example/"}},
 		"inline code の中は読まない":     {in: "`<a id=\"c\">`"},
+		"属性の文字の参照は戻す":             {in: `<a id="a&amp;b"></a>`, anchors: []string{"a&b"}},
+		"属性の中の [x](y) はリンクでない":    {in: `<img alt="[x](y)" src="i.png">`, links: []string{"i.png"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

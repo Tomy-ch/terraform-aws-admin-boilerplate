@@ -484,7 +484,7 @@ func Test_diffFragments(t *testing.T) {
 func Test_fragmentKey(t *testing.T) {
 	t.Parallel()
 
-	anchors := anchorSet{"use": "h1", "pin": "id:pin"}
+	anchors := anchorSet{"use": "h1", "pin": "id:pin", "": "h2"}
 	for name, tc := range map[string]struct{ raw, want string }{
 		"# が無ければ空":              {raw: "x.md", want: ""},
 		"ほかのファイルは字面":            {raw: "x.md#Use", want: "#Use"},
@@ -492,6 +492,8 @@ func Test_fragmentKey(t *testing.T) {
 		"同じ文書の明示のアンカー":          {raw: "#pin", want: "同じ文書の id:pin"},
 		"同じ文書の当たらないアンカーは ? と字面": {raw: "#nope", want: "同じ文書の ?nope"},
 		"同じ文書の %xx は戻して引く":      {raw: "#%75se", want: "同じ文書の h1"},
+		"同じ文書の戻せない %xx は ? と字面": {raw: "#%zz", want: "同じ文書の ?%zz"},
+		"クエリだけの指し先は同じ文書":        {raw: "?view=1#use", want: "同じ文書の h1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

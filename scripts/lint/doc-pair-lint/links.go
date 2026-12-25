@@ -38,9 +38,12 @@ var (
 	strongRe     = regexp.MustCompile(`(\*\*|__)(\S(?:.*?\S)?)(\*\*|__)`)
 	emRe         = regexp.MustCompile(`(^|[^\p{L}\p{N}])[*_](\S(?:.*?\S)?)[*_]([^\p{L}\p{N}]|$)`)
 	escapeRe     = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
-	// escapedRunes は、逃がした記号を置き換えの外に置くための、Unicode の私用領域の文字への写しです。
-	escapedRunes  = strings.NewReplacer(`\*`, "\ue001", `\_`, "\ue002", `\[`, "\ue003", `\]`, "\ue004", `\<`, "\ue005", `\>`, "\ue006", "\\`", "\ue007")
-	restoredRunes = strings.NewReplacer("\ue001", "*", "\ue002", "_", "\ue003", "[", "\ue004", "]", "\ue005", "<", "\ue006", ">", "\ue007", "`")
+	// restoredEscapes は、escapedRunes の置き換えを、逃がしのバックスラッシュごと戻します（plainText が改めて読む）。
+	restoredEscapes = strings.NewReplacer("\ue001", `\*`, "\ue002", `\_`, "\ue003", `\[`, "\ue004", `\]`, "\ue005", `\<`, "\ue006", `\>`, "\ue007", "\\`", "\ue008", `\!`)
+	// escapedRunes は、逃がした記号を置き換えの外に置くための、Unicode の私用領域の文字への写しです。本文に私用領域の
+	// U+E001-U+E008 がそのまま書かれた見出しは読み違える（文書にそれを書くことは無いものとする）。
+	escapedRunes  = strings.NewReplacer(`\*`, "\ue001", `\_`, "\ue002", `\[`, "\ue003", `\]`, "\ue004", `\<`, "\ue005", `\>`, "\ue006", "\\`", "\ue007", `\!`, "\ue008")
+	restoredRunes = strings.NewReplacer("\ue001", "*", "\ue002", "_", "\ue003", "[", "\ue004", "]", "\ue005", "<", "\ue006", ">", "\ue007", "`", "\ue008", "!")
 )
 
 // tree は、追跡されたファイルと、それを持つディレクトリの集合です。
@@ -158,7 +161,7 @@ func (c *linkChecker) check(from string, l ref) (string, error) {
 		return "", err
 	}
 	if _, ok := set.find(f); !ok {
-		return fmt.Sprintf("のアンカー %q が、%s の見出しにも明示のアンカーにもありません", "#"+f, anchorFile), nil
+		return fmt.Sprintf("のアンカー %q が、%q の見出しにも明示のアンカーにもありません", "#"+f, anchorFile), nil
 	}
 
 	return "", nil
@@ -274,6 +277,12 @@ func headingAnchors(texts []string) anchorSet {
 // plainHeading は、見出しの Markdown の文字 t から、描画される文字を取り出します。inline code の中は字面のまま残し、
 // その外は plainText で読む。
 func plainHeading(t string) string {
+	// リンクの文字に inline code を含む見出し（[`API`](x.md)）は、先にリンクを文字だけにしてから code を分ける。
+	t = escapedRunes.Replace(t)
+	t = imageRe.ReplaceAllString(t, "")
+	t = inlineLinkRe.ReplaceAllString(t, "$1")
+	t = refUseRe.ReplaceAllString(t, "$1")
+	t = restoredEscapes.Replace(t)
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(t); {
@@ -354,8 +363,13 @@ func extractedCount(s structure) int {
 var (
 	naiveFenceRe = regexp.MustCompile("^\\s*(```+|~~~+)")
 	naiveDefRe   = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:`)
-	naiveAttrRe  = regexp.MustCompile(`(?i)<(?:a|img)\s[^<>]*?\b(?:href|src)\s*=\s*["']`)
+	naiveTagRe   = regexp.MustCompile(`(?i)<(a|img)(\s[^<>]*)>`)
+	naiveHrefRe  = regexp.MustCompile(`(?i)\shref\s*=`)
+	naiveSrcRe   = regexp.MustCompile(`(?i)\ssrc\s*=`)
 	naiveCodeRe  = regexp.MustCompile("`+[^`]*`+")
+	// naiveTitleRe は、リンクの指し先の後ろの title（`"..."`・`'...'`）と閉じの `)`。title の中の `](` を数えないよう、先に除く。
+	// 指し先に続くものだけを title とする（地の文の引用符の中のリンクを消さない）。
+	naiveTitleRe = regexp.MustCompile(`(\]\([^\s()]*)\s+(?:"[^"]*"|'[^']*')\s*\)`)
 )
 
 // naiveLinkCount は、抽出とは別の素朴な読みで、文書 content（skip 行目より後ろ）のリンクを数えます: コードフェンスの中・
@@ -384,10 +398,25 @@ func naiveLinkCount(content string, skip int) int {
 		// inline code の中の `<!--` はコメントを開かないので、先に inline code を除いてからコメントを除く。
 		var v string
 		v, inComment = outsideComments(naiveCodeRe.ReplaceAllString(l, ""), inComment)
-		n += strings.Count(v, "](") + len(naiveAttrRe.FindAllString(v, -1))
+		v = naiveTitleRe.ReplaceAllString(v, "$1)")
+		n += strings.Count(v, "](") + naiveAttrCount(v)
 		if naiveDefRe.MatchString(v) {
 			n++
 		}
+	}
+
+	return n
+}
+
+// naiveAttrCount は、行 v の a の href と img の src の属性の数です。
+func naiveAttrCount(v string) int {
+	n := 0
+	for _, m := range naiveTagRe.FindAllStringSubmatch(v, -1) {
+		re := naiveHrefRe
+		if strings.EqualFold(m[1], "img") {
+			re = naiveSrcRe
+		}
+		n += len(re.FindAllString(m[2], -1))
 	}
 
 	return n

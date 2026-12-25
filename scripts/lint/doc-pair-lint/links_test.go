@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -39,7 +40,7 @@ func Test_checkLinks(t *testing.T) {
 		})
 		r, err := checkLinks(root, []string{"a.md"}, tracked)
 		require.NoError(t, err)
-		assert.Equal(t, []string{`a.md:3: リンク "b.md#nope" のアンカー "#nope" が、b.md の見出しにも明示のアンカーにもありません`}, r.findings)
+		assert.Equal(t, []string{`a.md:3: リンク "b.md#nope" のアンカー "#nope" が、"b.md" の見出しにも明示のアンカーにもありません`}, r.findings)
 		assert.Empty(t, r.miscounts)
 		assert.Equal(t, 4, r.internal, "外のリンクは数えない")
 		assert.Equal(t, 2, r.pathLinks, "参照の定義と同じ文書の中のアンカーだけのリンクは、パスを持つ使用に数えない")
@@ -47,11 +48,37 @@ func Test_checkLinks(t *testing.T) {
 
 	t.Run("抽出が行をまたぐリンクを取りこぼせば、素朴な数えと食い違う", func(t *testing.T) {
 		t.Parallel()
-		root, tracked := linkRepo(t, map[string]string{"a.md": "# A\n\n[長い\n文字](gone.md) と [ok](a.md)\n"})
+		root, tracked := linkRepo(t, map[string]string{"a.md": "# A\n\n[長い\n文字](gone.md) と [bad](missing.md)\n"})
 		r, err := checkLinks(root, []string{"a.md"}, tracked)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a.md: 抽出したリンクの数 1 が、素朴な数え（`](` と参照の定義の形の行と href・src）2 と食い違います"}, r.miscounts)
-		assert.Empty(t, r.findings, "食い違った文書のリンクは照らさない")
+		assert.Empty(t, r.findings, "食い違った文書のリンクは照らさない（壊れた missing.md も挙げない）")
+		assert.Zero(t, r.internal)
+		assert.Zero(t, r.pathLinks)
+	})
+
+	t.Run("抽出が素朴な数えより多く拾っても、食い違う", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := linkRepo(t, map[string]string{"a.md": "# A\n\n```a`b\n[x](a.md)\n"})
+		r, err := checkLinks(root, []string{"a.md"}, tracked)
+		require.NoError(t, err)
+		require.Len(t, r.miscounts, 1)
+		assert.Contains(t, r.miscounts[0], "抽出したリンクの数 1 が、素朴な数え（`](` と参照の定義の形の行と href・src）0 と食い違います", "info string にバッククォートを持つ行は、抽出ではフェンスでなく、素朴な数えではフェンスになる")
+	})
+
+	t.Run("HTML の href と src は、引用符が無くても指し先とアンカーを照らす", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := linkRepo(t, map[string]string{
+			"a.md": "# A\n\n<a href=gone.md>x</a> <img src='b.md#missing'> <a data-href=\"nope.md\">y</a> <a href=\"a&amp;b.md\">z</a>\n",
+			"b.md": "# B\n", "a&b.md": "# AB\n",
+		})
+		r, err := checkLinks(root, []string{"a.md"}, tracked)
+		require.NoError(t, err)
+		assert.Empty(t, r.miscounts, "data-href はどちらの数えもリンクにしない")
+		assert.Equal(t, []string{
+			`a.md:3: リンク "gone.md" の指し先 "gone.md" が、追跡されたファイルにもディレクトリにもありません`,
+			`a.md:3: リンク "b.md#missing" のアンカー "#missing" が、"b.md" の見出しにも明示のアンカーにもありません`,
+		}, r.findings, "属性の文字の参照は戻して照らす（a&amp;b.md は a&b.md）")
 	})
 
 	t.Run("参照の定義の定まらない文書は、照らさずに挙げる", func(t *testing.T) {
@@ -61,6 +88,40 @@ func Test_checkLinks(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, r.findings, 1)
 		assert.Contains(t, r.findings[0], "a.md: 参照の定義が定まらないので、リンクを照らせません")
+	})
+
+	t.Run("照らせない文書の後ろの文書も照らす", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := linkRepo(t, map[string]string{
+			"a.md": "# A\n\n[長い\n文字](gone.md)\n",
+			"b.md": "[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n",
+			"c.md": "# C\n\n[x](gone.md)\n",
+		})
+		r, err := checkLinks(root, []string{"a.md", "b.md", "c.md"}, tracked)
+		require.NoError(t, err)
+		require.Len(t, r.miscounts, 1)
+		require.Len(t, r.findings, 2)
+		assert.Contains(t, r.findings[0], "b.md: 参照の定義が定まらない")
+		assert.Equal(t, `c.md:3: リンク "gone.md" の指し先 "gone.md" が、追跡されたファイルにもディレクトリにもありません`, r.findings[1])
+	})
+
+	t.Run("参照の使用は件数の照合で数えず、指し先は照らす", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := linkRepo(t, map[string]string{"a.md": "# A\n\n[u][d] [v][d]\n\n[d]: gone.md\n"})
+		r, err := checkLinks(root, []string{"a.md"}, tracked)
+		require.NoError(t, err)
+		assert.Empty(t, r.miscounts, "使用2つと定義1つは、素朴な数えの定義1つと揃う")
+		assert.Len(t, r.findings, 3, "定義と2つの使用のそれぞれを照らす")
+		assert.Equal(t, 2, r.pathLinks)
+	})
+
+	t.Run("front matter のある文書の行はファイルの頭から数える", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := linkRepo(t, map[string]string{"a.md": "---\nname: x\n---\n# A\n\n[x](gone.md)\n"})
+		r, err := checkLinks(root, []string{"a.md"}, tracked)
+		require.NoError(t, err)
+		require.Len(t, r.findings, 1)
+		assert.True(t, strings.HasPrefix(r.findings[0], "a.md:6: "), r.findings[0])
 	})
 
 	t.Run("文書を読めなければ errRead", func(t *testing.T) {
@@ -86,6 +147,7 @@ func Test_linkChecker_check(t *testing.T) {
 		"a/sub/README.md": "# Sub\n\n## Supported\n",
 		"a/x.go":          "package x\n",
 		"c d.md":          "# Space\n",
+		"a/nore/x.txt":    "x\n",
 	})
 	for name, tc := range map[string]struct {
 		raw  string
@@ -108,13 +170,17 @@ func Test_linkChecker_check(t *testing.T) {
 		"? の後ろは見ない":                {raw: "b.md?plain=1#bee"},
 		"バックスラッシュの逃がしを外す":          {raw: `b\.md`},
 		".md でないファイルの # の後ろは照らさない": {raw: "x.go#L1"},
-		"直下":         {raw: "/"},
-		"無い見出しのアンカー": {raw: "b.md#nope", want: `のアンカー "#nope" が、a/b.md の見出しにも明示のアンカーにもありません`},
-		"ディレクトリの README.md の無いアンカー": {raw: "sub#nope", want: `のアンカー "#nope" が、a/sub/README.md の見出しにも明示のアンカーにもありません`},
+		"直下":           {raw: "/"},
+		"空のアンカーは照らさない": {raw: "b.md#"},
+		"README の無いディレクトリのアンカーは照らさない": {raw: "nore/#x"},
+		"クエリだけの同じ文書のアンカー":             {raw: "?view=1#dup-1"},
+		"無い見出しのアンカー":                  {raw: "b.md#nope", want: `のアンカー "#nope" が、"a/b.md" の見出しにも明示のアンカーにもありません`},
+		"ディレクトリの README.md の無いアンカー":   {raw: "sub#nope", want: `のアンカー "#nope" が、"a/sub/README.md" の見出しにも明示のアンカーにもありません`},
 		"無いファイル":           {raw: "gone.md", want: `の指し先 "a/gone.md" が、追跡されたファイルにもディレクトリにもありません`},
 		"末尾が / のファイル":      {raw: "b.md/", want: `の指し先 "a/b.md" は末尾が / ですが、追跡されたファイルを持つディレクトリではありません`},
 		"外へ出る":             {raw: "../../x.md", want: "の指し先がリポジトリの外へ出ます"},
 		"/ で始まって外へ出る":      {raw: "/../b.md", want: "の指し先がリポジトリの外へ出ます"},
+		"ちょうど直下の上":         {raw: "../..", want: "の指し先がリポジトリの外へ出ます"},
 		"%2F で区切る":         {raw: "x%2F..%2F..%2Fb.md", want: "の指し先の段が %2F（/）を含みます。区切りは / で書きます"},
 		"%xx を戻せない指し先":     {raw: "%zz.md", want: "の指し先の %xx を戻せません"},
 		"%xx を戻せないアンカー":    {raw: "b.md#%zz", want: "のアンカーの %xx を戻せません"},
@@ -149,11 +215,17 @@ func Test_linkChecker_check(t *testing.T) {
 func Test_unescape(t *testing.T) {
 	t.Parallel()
 
-	got, ok := unescape("a%20b")
-	assert.True(t, ok)
-	assert.Equal(t, "a b", got)
-	_, ok = unescape("%zz")
-	assert.False(t, ok)
+	t.Run("%xx を戻す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := unescape("a%20b")
+		require.True(t, ok)
+		assert.Equal(t, "a b", got)
+	})
+	t.Run("戻せなければ偽", func(t *testing.T) {
+		t.Parallel()
+		_, ok := unescape("%zz")
+		assert.False(t, ok)
+	})
 }
 
 func Test_unescapePath(t *testing.T) {
@@ -202,14 +274,23 @@ func Test_anchorSet_find(t *testing.T) {
 	t.Parallel()
 
 	a := anchorSet{"usage": "h1", "Pin": "id:Pin"}
-	at, ok := a.find("Usage")
-	assert.True(t, ok)
-	assert.Equal(t, "h1", at, "小文字にして引く")
-	at, ok = a.find("Pin")
-	assert.True(t, ok)
-	assert.Equal(t, "id:Pin", at, "明示のアンカーはそのままの字面でも引く")
-	_, ok = a.find("nope")
-	assert.False(t, ok)
+	t.Run("小文字にして引く", func(t *testing.T) {
+		t.Parallel()
+		at, ok := a.find("Usage")
+		require.True(t, ok)
+		assert.Equal(t, "h1", at)
+	})
+	t.Run("明示のアンカーはそのままの字面でも引く", func(t *testing.T) {
+		t.Parallel()
+		at, ok := a.find("Pin")
+		require.True(t, ok)
+		assert.Equal(t, "id:Pin", at)
+	})
+	t.Run("無ければ偽", func(t *testing.T) {
+		t.Parallel()
+		_, ok := a.find("nope")
+		assert.False(t, ok)
+	})
 }
 
 func Test_linkChecker_anchorsOf(t *testing.T) {
@@ -240,6 +321,18 @@ func Test_headingAnchors(t *testing.T) {
 		t.Parallel()
 		got := headingAnchors([]string{"A", "A-1", "A", "a"})
 		assert.Equal(t, anchorSet{"a": "h0", "a-1": "h1", "a-2": "h2", "a-3": "h3"}, got)
+	})
+
+	t.Run("番号付きの名前が後から来れば、その名前にさらに番号を付ける", func(t *testing.T) {
+		t.Parallel()
+		got := headingAnchors([]string{"Dup", "Dup", "Dup-1"})
+		assert.Equal(t, anchorSet{"dup": "h0", "dup-1": "h1", "dup-1-1": "h2"}, got)
+	})
+
+	t.Run("見出しの描画される文字からアンカーを作る", func(t *testing.T) {
+		t.Parallel()
+		got := headingAnchors([]string{"See [the guide](x.md#y)", "A &amp; B", "`code` *x*", "[`API`](guide.md)", "\\![Logo](ok.png)"})
+		assert.Equal(t, anchorSet{"see-the-guide": "h0", "a--b": "h1", "code-x": "h2", "api": "h3", "logo": "h4"}, got)
 	})
 
 	t.Run("見出しが無ければ空", func(t *testing.T) {
@@ -299,6 +392,7 @@ func Test_slug(t *testing.T) {
 		"前後の空白は落とす":           {"  Usage  ", "usage"},
 		"空白の続きはそれぞれ - になる":    {"a  b", "a--b"},
 		"ドットとスラッシュは落ちる":       {"3.11 docs/setup", "311-docssetup"},
+		"結合文字は残す":             {in: "か\u3099き", want: "か\u3099き"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -351,6 +445,12 @@ func Test_naiveLinkCount(t *testing.T) {
 		"行をまたぐリンクの後ろの行の ]( を数える":          {in: "[長い\n文字](x)\n", want: 1},
 		"skip の行は数えない":                    {in: "[a](x)\n[b](y)\n", skip: 1, want: 1},
 		"リンクが無ければ0":                       {in: "# x\n", want: 0},
+		"title の中の ]( は数えない":              {in: "[ok](a.md \"例 ]( です\") [b](c.md 'd ](')\n", want: 2},
+		"コメントの中のフェンスは開かない":                {in: "<!--\n```\n-->\n[a](x)\n", want: 1},
+		"後ろに文字のあるフェンスは閉じない":               {in: "```\n```go\n[a](x)\n```\n", want: 0},
+		"data-href は数えない":                 {in: "<a data-href=\"x\" href=\"y\">\n", want: 1},
+		"引用符の無い href":                     {in: "<a href=y>\n", want: 1},
+		"地の文の引用符の中のリンクは数える":               {in: "(Guide \"[T](https://e.example/a)\").\n", want: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -377,6 +477,27 @@ func Test_outsideComments(t *testing.T) {
 			got, open := outsideComments(tc.in, tc.start)
 			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.open, open)
+		})
+	}
+}
+
+func Test_naiveAttrCount(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		in   string
+		want int
+	}{
+		"a の href":  {in: `<a href="x">`, want: 1},
+		"img の src": {in: `<IMG SRC=y>`, want: 1},
+		"a の src と img の href は数えない": {in: `<a src="x"><img href="y">`, want: 0},
+		"data-href は数えない":            {in: `<a data-href="x">`, want: 0},
+		"1つのタグの2つの href":             {in: `<a href="x" href="y">`, want: 2},
+		"タグが無ければ0":                   {in: "text", want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, naiveAttrCount(tc.in))
 		})
 	}
 }

@@ -106,13 +106,17 @@ func diffFragments(a, b structure) string {
 // その文書のアンカー anchors で当たる場所（当たらなければ "?" と字面。解決は checkLinks が挙げる）。`#` が無ければ空。
 func fragmentKey(r ref, anchors anchorSet) string {
 	target, frag, ok := strings.Cut(r.raw, "#")
+	target, _, _ = strings.Cut(target, "?") // `?` の後ろは指し先を変えない（checkLinks と同じ）
 	switch {
 	case !ok:
 		return ""
 	case target != "":
 		return "#" + frag
 	}
-	f, _ := unescape(frag)
+	f, ok := unescape(frag)
+	if !ok {
+		return "同じ文書の ?" + frag
+	}
 	if at, found := anchors.find(f); found {
 		return "同じ文書の " + at
 	}

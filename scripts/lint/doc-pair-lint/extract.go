@@ -14,6 +14,7 @@ package main
 //   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
 
 import (
+	"html"
 	"maps"
 	"regexp"
 	"slices"
@@ -61,12 +62,14 @@ var (
 	autolinkRe = regexp.MustCompile(`^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>`)
 	// notParaRe は、次の行の `---` / `===` を setext の下線にしない行の頭（一覧の項目・引用・区切り線・HTML）。
 	notParaRe = regexp.MustCompile(`^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|<|(?:[-*_][ \t]*){3,}$)`)
+	// indentedCodeRe は、字下げのコードの行の頭（空白4つかタブ）です。
+	indentedCodeRe = regexp.MustCompile("^(?: {4}|\t)")
 	// nestedAtxRe は、引用か一覧の項目の頭の後ろの ATX 見出しです。1つ目の組は `#` の後ろ。
 	nestedAtxRe = regexp.MustCompile(`^ {0,3}(?:(?:>[ \t]?|[-*+][ \t]+|\d{1,9}[.)][ \t]+)[ \t]*)+#{1,6}(?:[ \t]+(.*)|[ \t]*$)`)
 	// htmlTagOpenRe は、HTML の a か img の開きのタグです。1つ目の組はタグの名前、2つ目は属性の並び。
 	htmlTagOpenRe = regexp.MustCompile(`^<(?i:(a|img))(\s[^<>]*)?/?>`)
 	// htmlAttrRe は、二重か一重の引用符で囲んだ属性です。属性の名前の前は空白（data-id の id を拾わない）。
-	htmlAttrRe = regexp.MustCompile(`(?:^|\s)([A-Za-z][A-Za-z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
+	htmlAttrRe = regexp.MustCompile(`(?:^|\s)([A-Za-z][A-Za-z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 )
 
 // fence は、コードフェンス1つの info string（前後の空白を除く）と中身の行です。
@@ -243,6 +246,11 @@ func (x *extractor) paragraph(l string, commented bool) {
 
 		return
 	}
+	if len(x.paraLines) == 0 && indentedCodeRe.MatchString(l) {
+		x.prevPara = false // 段落の外の字下げ4つの行は字下げのコードで、段落を始めない
+
+		return
+	}
 	x.paraLines = append(x.paraLines, strings.TrimSpace(l))
 }
 
@@ -397,7 +405,7 @@ func (x *extractor) htmlOrAutolink(s string, i int) int {
 	}
 	tag := strings.ToLower(m[1])
 	for _, a := range htmlAttrRe.FindAllStringSubmatch(m[2], -1) {
-		name, val := strings.ToLower(a[1]), a[2]+a[3]
+		name, val := strings.ToLower(a[1]), html.UnescapeString(a[2]+a[3]+a[4])
 		switch {
 		case tag == "a" && name == "href", tag == "img" && name == "src":
 			x.addLink(val, kindHTML)
