@@ -38,13 +38,29 @@ var (
 	strongRe     = regexp.MustCompile(`(\*\*|__)(\S(?:.*?\S)?)(\*\*|__)`)
 	emRe         = regexp.MustCompile(`(^|[^\p{L}\p{N}])[*_](\S(?:.*?\S)?)[*_]([^\p{L}\p{N}]|$)`)
 	escapeRe     = regexp.MustCompile("\\\\([!-/:-@\\[-`{-~])")
-	// restoredEscapes は、escapedRunes の置き換えを、逃がしのバックスラッシュごと戻します（plainText が改めて読む）。
-	restoredEscapes = strings.NewReplacer("\ue001", `\*`, "\ue002", `\_`, "\ue003", `\[`, "\ue004", `\]`, "\ue005", `\<`, "\ue006", `\>`, "\ue007", "\\`", "\ue008", `\!`)
-	// escapedRunes は、逃がした記号を置き換えの外に置くための、Unicode の私用領域の文字への写しです。本文に私用領域の
+	// escapedRunes は逃がした記号（`\*` など）を Unicode の私用領域の文字へ写し、置き換えの外に置きます。restoredRunes は
+	// その文字を記号へ、restoredEscapes は逃がしのバックスラッシュごと戻します（plainText が改めて読む）。本文に私用領域の
 	// U+E001-U+E008 がそのまま書かれた見出しは読み違える（文書にそれを書くことは無いものとする）。
-	escapedRunes  = strings.NewReplacer(`\*`, "\ue001", `\_`, "\ue002", `\[`, "\ue003", `\]`, "\ue004", `\<`, "\ue005", `\>`, "\ue006", "\\`", "\ue007", `\!`, "\ue008")
-	restoredRunes = strings.NewReplacer("\ue001", "*", "\ue002", "_", "\ue003", "[", "\ue004", "]", "\ue005", "<", "\ue006", ">", "\ue007", "`", "\ue008", "!")
+	escapedRunes, restoredRunes, restoredEscapes = escapeReplacers("*_[]<>`!")
 )
+
+// escapeReplacers は、記号の並び syms のそれぞれを、逃がした形（`\` と記号）と私用領域の文字（U+E001 から順）の間で
+// 写す3つの置き換えを返します: 逃がした形から私用領域へ、私用領域から記号へ、私用領域から逃がした形へ。
+func escapeReplacers(syms string) (escaped, restored, restoredEscaped *strings.Replacer) {
+	toMark := make([]string, 0, 2*len(syms))
+	toSym := make([]string, 0, 2*len(syms))
+	toEsc := make([]string, 0, 2*len(syms))
+	next := ''
+	for _, r := range syms {
+		mark := string(next)
+		next++
+		toMark = append(toMark, `\`+string(r), mark)
+		toSym = append(toSym, mark, string(r))
+		toEsc = append(toEsc, mark, `\`+string(r))
+	}
+
+	return strings.NewReplacer(toMark...), strings.NewReplacer(toSym...), strings.NewReplacer(toEsc...)
+}
 
 // tree は、追跡されたファイルと、それを持つディレクトリの集合です。
 type tree struct {
@@ -290,6 +306,9 @@ func plainHeading(t string) string {
 	return plainCode(t)
 }
 
+// codeMark は、hideCodeSpans が inline code を退避する印の書式です。
+const codeMark = "\ue010%d\ue011"
+
 // hideCodeSpans は、t の inline code を印（私用領域の U+E010 と番号と U+E011）に置き換え、置き換えた code を返します。
 func hideCodeSpans(t string) (string, []string) {
 	var b strings.Builder
@@ -309,7 +328,7 @@ func hideCodeSpans(t string) (string, []string) {
 			continue
 		}
 		b.WriteString(t[last:i])
-		fmt.Fprintf(&b, "\ue010%d\ue011", len(spans))
+		fmt.Fprintf(&b, codeMark, len(spans))
 		spans = append(spans, t[i:end])
 		last, i = end, end
 	}
@@ -321,7 +340,7 @@ func hideCodeSpans(t string) (string, []string) {
 // showCodeSpans は、hideCodeSpans の印を、置き換えた code に戻します。
 func showCodeSpans(t string, spans []string) string {
 	for i, s := range spans {
-		t = strings.Replace(t, fmt.Sprintf("\ue010%d\ue011", i), s, 1)
+		t = strings.Replace(t, fmt.Sprintf(codeMark, i), s, 1)
 	}
 
 	return t

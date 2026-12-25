@@ -541,3 +541,21 @@ func Test_inlineLinkOutsideCode(t *testing.T) {
 		})
 	}
 }
+
+func Test_escapeReplacers(t *testing.T) {
+	t.Parallel()
+
+	esc, sym, back := escapeReplacers("*_")
+	t.Run("逃がした記号を私用領域の文字へ写す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "ab", esc.Replace(`a\*b\_`))
+	})
+	t.Run("私用領域の文字を記号へ戻す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "a*b_", sym.Replace("ab"))
+	})
+	t.Run("私用領域の文字を逃がした形へ戻す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `a\*b\_`, back.Replace("ab"))
+	})
+}
