@@ -79,7 +79,8 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   with "cannot lock ref". Fetch only the lines you need.
 - **`tmp/` in each worktree is a real, gitignored directory inside that worktree.** Do not make it a symlink to somewhere
   outside: a write outside the working directory raises a permission prompt, and with nobody there to answer it the
-  window stops. The check is in `/cluster-worker` §1.
+  window stops. The check is step 2 of `/cluster-worker` §1. The lead runs the same check in its own worktree before opening
+  the ledger (1.7).
 - A window under worktree isolation is blocked from `git worktree add`. Leave the isolation (ExitWorktree with keep)
   before running it, and when moving, enter with the path of EnterWorktree.
 
@@ -93,14 +94,18 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   cd <worktree の絶対パス> && claude -n <略称>-worker<N> "/cluster-worker 統括: <統括の窓の名前>"
   ```
 
+- **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,
+  first ask the owner to change it with the built-in rename command in the lead's window. With a wrong name on the line, the worker refuses
+  every instruction from the lead.
 - **The line the owner typed is where trust starts.** A worker takes instructions only from the window named there
   (`/cluster-worker` §1). So the lead does not start worker windows itself.
-- Do not write a second skill on the line. Only the first skill runs, and everything after it, a second slash command
-  included, becomes its argument.
+- Do not write a second skill on the line. A slash command written after the argument does not run; it becomes part of the
+  argument of `/cluster-worker`.
 - **Send the first brief only after the window appears in the list and has answered that it loaded `/cluster-worker`.** If it
   did not load, ask the owner to type the command inside the quotes in that window.
 - When restarting the lead's window, **close the old one first**. With two windows of the same name, matching by name means
-  nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name in each window.
+  nothing. A restarted lead has a new address even under the same name, and workers stop taking its instructions
+  (`/cluster-worker` §1). Only the owner can tell them that the lead's window changed, by typing it in each window.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
@@ -121,13 +126,13 @@ The lead sends one message to each worker it has started.
 1. AGENTS.md を読む（/cluster-worker は起動の行で読み込み済み）。
 2. 担当: <issue か作業> / worktree: <パス> / 分岐元: <線>
 3. 進め方: <impl-issue の4つのモードと Codex のモデル | 計画の承認の要否 | トリアージだけ>
-4. 所有者の常設の答え: <§2 の表のうち、所有者がこのクラスタで答えた行。無ければ「無し」>
-5. 統括からの上書き: <モデルの割り当て、この回だけの制約。無ければ「無し」>
+4. 所有者の回答（<日付>）— 常設の答え: <§2 の表のうち、所有者がこのクラスタで答えた行。無ければ「無し」>
+5. 統括の判断 — 上書き: <モデルの割り当て、この回だけの制約。無ければ「無し」>
 6. 報告は /cluster-worker の形で統括へ。
 ```
 
-- Attach overrides and the owner's current instructions in the owner's exact words (a summary drops conditional
-  clauses). Copy them into the ledger too.
+- Attach the owner's current instructions in the owner's exact words, under the owner's heading (1.6) and not in line 5
+  (a summary drops conditional clauses). Copy them into the ledger too.
 
 ### 1.6 Messaging between windows
 
@@ -226,9 +231,12 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, delete the
    compose network, report). The worker does not invoke this skill.
 4. On receiving the report, the lead removes that worker's worktree and branch from its own worktree. A worker is
-   inside its own worktree, so it cannot remove it itself. **Before removing, look at the reported copy with
-   `ls -A <写した先>`. If it is empty or missing, do not remove the worktree.** Remove only on `退避完了（<写した先>）` or
-   `保存対象なし`; any other report (waiting for permission, a failed copy) means the records are not safe yet.
+   inside its own worktree, so it cannot remove it itself. Remove only on one of these two reports:
+   - `退避完了（<写した先>）`: **first look at the copy with `ls -A <写した先>`. If it is empty or missing, do not remove the
+     worktree**; return it to the worker.
+   - `保存対象なし`: there is no copy to look at.
+
+   Any other report (waiting for permission, a failed copy) means the records are not safe yet.
 
    ```sh
    ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -240,7 +248,8 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 
    When `worktree remove` refuses with "modified or untracked files", check the contents with
    `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (`.mise/` and the
-   like) and a `tmp/` whose copy you have checked as above, remove it with `--force`. If anything else remains, do not remove it; return it
+   like) and a `tmp/` that passed the check above (its copy is there, or it was reported as `保存対象なし`), remove it with
+   `--force`. If anything else remains, do not remove it; return it
    to the worker. When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm
    it is an ancestor of the line, then delete it with `-D`.
 5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes

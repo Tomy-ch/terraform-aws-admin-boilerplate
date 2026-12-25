@@ -17,7 +17,7 @@ worktree, for example). Even when relying on a script, do not drop the checks be
 Do not queue on the strength of the worker's report. Re-read.
 
 ```sh
-gh pr view <PR> --json headRefOid,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -77,8 +77,9 @@ locally and find what breaks in combination before merging.
 1. From the head of the live release line, make a throwaway tree (a detached worktree under the lead's worktree, or a
    copy from `git archive`). Never push from this tree.
 2. Merge the heads of the queued PRs in order. Take a PR that conflicts out of the queue and ask its worker to take in
-   the line. **Whenever a PR leaves the queue, for whatever reason, rebuild the stacked tree from the remaining ones** — a
-   later PR may depend on the one that left.
+   the line. **Whenever a PR leaves the queue, for whatever reason, take out the PRs whose body
+   says they come after it, and rebuild the stacked tree from the rest** — the checks can pass on a dependent PR alone, so
+   they do not catch a wrong order.
 3. On the stacked tree, run the generated-output and declaration checks.
 
    ```sh
@@ -116,6 +117,11 @@ locally and find what breaks in combination before merging.
 
   ```sh
   gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  ```
+
+  Compare the three values with those from §1. Only when all three match, run the merge as a separate command.
+
+  ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
   ```
 

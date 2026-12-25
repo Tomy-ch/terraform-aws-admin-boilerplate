@@ -224,7 +224,8 @@ This pipeline is told to record things: a trip-wire it continued past, a gate it
 finding it rejected, a judgment it deferred. Step 9 owes all of them to a PR comment at the end.
 
 **They go in a file, appended as they happen** — beside the plan, under the gitignored `tmp/`, named
-for the issue. Not into the conversation.
+for the issue. Not into the conversation. Before the first entry, confirm that `tmp/` is a real directory
+inside the worktree and not a symlink (Step 3b says why).
 
 A long run outlives its own context. Whatever is only remembered gets summarized away somewhere in
 the middle, and the failure is silent in both directions: Step 9 still writes a confident PR comment,

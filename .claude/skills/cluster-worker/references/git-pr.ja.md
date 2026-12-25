@@ -54,7 +54,8 @@
 - push は `RUNNER_MODE=host git push -u origin <branch>`。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、
   綴りを違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になって
   いない。
-- **push の前にリリース線を取り込み、push の後に `mergeable` を確かめる。** base と衝突している PR では `pull_request` の
+- **push の前にリリース線を取り込み、PR ができたら `mergeable` を確かめる**（`/submit-pr` が開いた後と、その後の push の
+  たび）。base と衝突している PR では `pull_request` の
   workflow が起動せず、check の一覧は0件のままになる —— 「まだ待っている」のではない。
   `gh pr view <PR> --json mergeable,mergeStateStatus` で読む。CONFLICTING なら取り込んで（§6）push し直す。
 - **pre-push が落ちたら、打ち直す前にログを残す。** `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1` を

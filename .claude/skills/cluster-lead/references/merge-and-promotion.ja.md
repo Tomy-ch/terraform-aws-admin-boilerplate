@@ -18,7 +18,7 @@
 worker の報告を信じて列に入れない。読み直す。
 
 ```sh
-gh pr view <PR> --json headRefOid,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -70,7 +70,8 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 1. 活きたリリース線の先頭から、使い捨ての木（統括の worktree の下の detached の worktree か、`git archive` の写し）を作る。
    この木から push しない。
 2. 列の PR の head を順に merge する。衝突した PR は列から外し、worker に取り込みを頼む。**理由が何でも、列から PR を
-   抜いたら、残りだけで重ねた木を作り直す** —— 後ろの PR が、抜いた PR に依存していることがある。
+   抜いたら、その後に merge すると本文に書いた PR も抜き、残りだけで重ねた木を作り直す** —— 依存する PR が単独でも
+   検査を通ることがあり、検査では順の誤りが見つからない。
 3. 重ねた木で、生成物と宣言の検査を掛ける。
 
    ```sh
@@ -104,6 +105,11 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 
   ```sh
   gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  ```
+
+  3つの値を §1 で読んだものと比べる。すべて一致したときだけ、merge を別のコマンドとして打つ。
+
+  ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
   ```
 

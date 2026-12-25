@@ -57,7 +57,8 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - Push with `RUNNER_MODE=host git push -u origin <branch>`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`);
   if you misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are
   not on host.
-- **Merge in the release line before the push, and confirm `mergeable` after it.** A PR that conflicts with its base does
+- **Merge in the release line before the push, and confirm `mergeable` once the PR exists** (after `/submit-pr` opens it, and
+  after each later push). A PR that conflicts with its base does
   not start `pull_request` workflows, so its check list stays at zero — that is not "still waiting". Read it with
   `gh pr view <PR> --json mergeable,mergeStateStatus`. If it is CONFLICTING, merge in (§6) and push again.
 - **When pre-push fails, keep the log before retrying.** Run
