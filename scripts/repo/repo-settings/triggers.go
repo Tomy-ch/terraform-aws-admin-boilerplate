@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"scripts/lib/checksdecl"
 	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 	"scripts/lib/xerrors"
@@ -48,8 +49,9 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 		}
 	}
 	var (
-		edits []workflowEdit
-		marks int
+		edits    []workflowEdit
+		marks    int
+		triggers map[string]checktriggers.Regions
 	)
 	for _, path := range workflow.SelectFiles(names, dir) {
 		src, err := os.ReadFile(filepath.Clean(path))
@@ -57,6 +59,16 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 			return nil, 0, xerrors.Wrapf(err, readFailedFormat, path)
 		}
 		rel, _ := filepath.Rel(root, path)
+		if checktriggers.HasMarker(src) {
+			if triggers == nil {
+				if triggers, err = checkTriggers(root, b); err != nil {
+					return nil, 0, err
+				}
+			}
+			if err := sameTriggers(src, filepath.Base(path), triggers); err != nil {
+				return nil, 0, xerrors.Wrapf(err, "%s", rel)
+			}
+		}
 		rendered, n, err := renderSetLines(string(src), b, slices.Contains(applyPaths, rel))
 		if err != nil {
 			return nil, 0, xerrors.Wrapf(err, "%s", rel)
@@ -67,6 +79,32 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 		}
 	}
 	return edits, marks, nil
+}
+
+// checkTriggers は、root の検査の宣言と分岐の宣言 b から、check-triggers の区間を持つ workflow とその本文を返します。
+func checkTriggers(root string, b branches) (map[string]checktriggers.Regions, error) {
+	raw, err := os.ReadFile(filepath.Join(filepath.Clean(root), checksdecl.File))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, readFailedFormat, checksdecl.File)
+	}
+	d, err := checksdecl.Parse(raw)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", checksdecl.File)
+	}
+	return checktriggers.Render(d, b, checktriggers.Events())
+}
+
+// sameTriggers は、workflow のファイル file の本文 src の check-triggers の区間が、生成した want と同じことを確かめます。
+// [renderSetLines] は区間を読まずに残すので、手で書いた branches を印で囲む抜け道をここで塞ぐ。
+func sameTriggers(src []byte, file string, want map[string]checktriggers.Regions) error {
+	got, err := checktriggers.Extract(src)
+	if err != nil {
+		return xerrors.Join(errBranchSet, err)
+	}
+	if w, ok := want[file]; !ok || got != w {
+		return xerrors.Wrap(errBranchSet, "check-triggers の区間が宣言から生成したものと違います（make check-triggers-apply）")
+	}
+	return nil
 }
 
 // renderSetLines は、1つの workflow の印を持つ行を生成し直した本文と、印の数を返します。isApply は apply の
@@ -83,7 +121,7 @@ func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
 	}
 	begin, end, generated, err := checktriggers.OnRegion([]byte(src))
 	if err != nil {
-		return "", 0, xerrors.Wrapf(errBranchSet, "%v", err)
+		return "", 0, xerrors.Join(errBranchSet, err)
 	}
 	loose := 0
 	for i := 0; i < len(r.lines); {

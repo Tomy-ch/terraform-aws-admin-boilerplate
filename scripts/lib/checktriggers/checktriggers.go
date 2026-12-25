@@ -10,6 +10,7 @@ package checktriggers
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -33,9 +34,10 @@ const (
 	ConcurrencyEndMarker = "# check-triggers-concurrency:end"
 
 	// markerWord は、4つの印に共通の字面。
-	markerWord = "# check-triggers"
-	onLine     = "on:"
-	jobsLine   = "jobs:"
+	markerWord   = "# check-triggers"
+	onLine       = "on:"
+	workflowsDir = ".github/workflows"
+	jobsLine     = "jobs:"
 
 	// RemovalWorkflow は、取り除きに関わるかで選ぶ検査（[checksdecl.SelectRemoval]）をまとめて起動する workflow。GitHub の
 	// paths では表せない選び方なので、線への Pull Request で常に起動し、その中で判定する。
@@ -65,6 +67,10 @@ var (
 	ErrEmpty = xerrors.New("起動する検査が0件です")
 	// ErrShared は、1つの workflow のファイルを2つの検査が持つことを表す。run はファイルでしか検査に当てられない。
 	ErrShared = xerrors.New("1つの workflow を2つの検査が持ちます")
+	// ErrOwnPath は、paths を持つ検査が、自分の workflow のファイルを paths に含まないことを表す。gate は base の宣言で走るべき検査を
+	// 決め、GitHub は Pull Request の木の workflow の paths で起動する。宣言を狭める Pull Request は workflow の区間も変えるので、
+	// 自分のファイルを含めば、どちらの宣言でも起動する。
+	ErrOwnPath = xerrors.New("検査の paths が自分の workflow のファイルを含みません")
 	// ErrPlace は、生成した区間を置いた workflow を読めないか、区間の外に同じイベントか concurrency が在ることを表す。
 	ErrPlace = xerrors.New("workflow に区間を置けません")
 )
@@ -124,11 +130,11 @@ func Render(d checksdecl.Decl, b branchdecl.Branches, events []Event) (map[strin
 //
 //   - ファイル名: ほかの検査
 //   - github.workflow: 呼び手（呼ばれたときは呼び手の workflow の名前になる）
-//   - github.event_name: 同じ ref の schedule・手動の起動と、push
-//   - github.ref: Pull Request か線
+//   - Pull Request と push では github.ref: 新しい head の run だけが、同じ Pull Request か線の前の run を取り消す
+//   - ほかのイベントでは github.run_id: 定期と手動の run は、互いも push の run も取り消さない
 //   - 真偽の入力 variant（空でなければ）: 同じ run が、値を変えて2度呼ぶ呼び出し
 func concurrency(file, variant string) string {
-	group := strings.TrimSuffix(file, ".yaml") + "-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}"
+	group := strings.TrimSuffix(file, ".yaml") + "-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}"
 	if variant != "" {
 		group += "${{ inputs." + variant + " && '-" + variant + "' || '' }}"
 	}
@@ -174,6 +180,10 @@ func triggers(d checksdecl.Decl, b branchdecl.Branches, e Event) (map[string]tri
 			branches, err := lineBranches(c, b)
 			if err != nil {
 				return nil, err
+			}
+			own := path.Join(workflowsDir, c.Workflow)
+			if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(p string) bool { return checksdecl.MatchGlob(p, own) }) {
+				return nil, xerrors.Wrapf(ErrOwnPath, "%s: %s", c.Name, own)
 			}
 			paths, err := GitHubPaths(c.Paths)
 			if err != nil {
@@ -270,7 +280,7 @@ func locate(lines []string) (layout, error) {
 	r := layout{onAt: -1, jobsAt: -1, on: span{-1, -1}, concurrency: span{-1, -1}}
 	inOn := false
 	for i, raw := range lines {
-		l := strings.TrimRight(raw, "\r\n")
+		l := strings.TrimSuffix(raw, "\n")
 		switch {
 		case l == onLine && r.onAt >= 0, l == jobsLine && r.jobsAt >= 0:
 			return layout{}, xerrors.Wrapf(ErrMarkers, "%d 行目: %s が2つ目です", i+1, l)
@@ -295,7 +305,42 @@ func locate(lines []string) (layout, error) {
 	if r.on.open() || r.concurrency.open() {
 		return layout{}, xerrors.Wrap(ErrMarkers, "begin に対する end がありません")
 	}
+	if err := r.on.enclosed(lines, 2, string(PullRequest), string(Push)); err != nil {
+		return layout{}, err
+	}
+	if err := r.concurrency.enclosed(lines, 0, "concurrency"); err != nil {
+		return layout{}, err
+	}
 	return r, nil
+}
+
+// enclosed は、区間が字下げ indent の key のうち keys だけを持ち、区間の後ろの行がその key の続きでないことを確かめます。YAML の
+// コメントは mapping も一覧も閉じないので、end の行の後ろに深い字下げの行が在ると、印の間が生成したままでも値が変わる。
+func (s span) enclosed(lines []string, indent int, keys ...string) error {
+	if s.absent() {
+		return nil
+	}
+	for i := s.begin + 1; i < len(lines); i++ {
+		l := strings.TrimRight(lines[i], "\n")
+		body := strings.TrimLeft(l, " ")
+		depth := len(l) - len(body)
+		if i > s.end {
+			if body == "" || body[0] == '#' {
+				continue
+			}
+			if depth > indent {
+				return xerrors.Wrapf(ErrMarkers, "%d 行目: 区間の値が印の外へ続いています", i+1)
+			}
+			return nil
+		}
+		if i == s.end || depth > indent {
+			continue
+		}
+		if key, _, ok := strings.Cut(body, ":"); depth < indent || !ok || !slices.Contains(keys, key) {
+			return xerrors.Wrapf(ErrMarkers, "%d 行目: 印の間に置けるのは %s だけです", i+1, strings.Join(keys, "・"))
+		}
+	}
+	return nil
 }
 
 // mark は、行 l が、対の次に来るべき印（begin か end）なら位置 i を記録して true を返します。
@@ -386,6 +431,10 @@ func Replace(src []byte, want Regions) ([]byte, error) {
 	// map へ読むと、重複した key は誤りになる。
 	var doc map[string]any
 	if err := yaml.Unmarshal([]byte(out.String()), &doc); err != nil {
+		return nil, xerrors.Wrapf(ErrPlace, "%v", err)
+	}
+	// 既存の on: の子の字下げが違うと、子が生成したイベントの下へ入る。
+	if _, err := locate(strings.SplitAfter(out.String(), "\n")); err != nil {
 		return nil, xerrors.Wrapf(ErrPlace, "%v", err)
 	}
 	return []byte(out.String()), nil

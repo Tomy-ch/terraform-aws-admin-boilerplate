@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
 	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 )
@@ -108,11 +109,74 @@ func Test_renderBranchSets(t *testing.T) {
 		require.ErrorIs(t, err, errBranchSet)
 		assert.ErrorContains(t, err, filepath.Join(workflowsDir, "apply.yaml"))
 	})
+	t.Run("check-triggers の区間は、宣言から生成したものと同じなら通し、違えば失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := repo(t, map[string]string{"scan.yaml": scanWorkflow})
+		writeFile(t, root, checksdecl.File, triggerChecks)
+		want, err := checkTriggers(root, setDecl)
+		require.NoError(t, err)
+		good, err := checktriggers.Replace([]byte("on:\n  workflow_call:\njobs:\n"), want["a.yaml"])
+		require.NoError(t, err)
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), string(good))
+		_, marks, err := renderBranchSets(root, setDecl, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 2, marks)
+
+		writeFile(t, root, filepath.Join(workflowsDir, "other.yaml"), string(good))
+		_, _, err = renderBranchSets(root, setDecl, nil)
+		require.ErrorIs(t, err, errBranchSet)
+		assert.ErrorContains(t, err, "other.yaml")
+	})
+	t.Run("check-triggers の印が在るのに検査の宣言が無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := renderBranchSets(repo(t, map[string]string{"a.yaml": checktriggers.BeginMarker + "\n"}), setDecl, nil)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
 	t.Run("workflow の置き場が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := renderBranchSets(t.TempDir(), setDecl, nil)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
+}
+
+const triggerChecks = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`
+
+func Test_checkTriggers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("検査の workflow ごとの区間を返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, checksdecl.File, triggerChecks)
+		got, err := checkTriggers(root, setDecl)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Contains(t, got["a.yaml"].On, "- 'rel/**'")
+	})
+
+	t.Run("宣言を解釈できなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, checksdecl.File, "{")
+		_, err := checkTriggers(root, setDecl)
+		require.ErrorIs(t, err, checksdecl.ErrDecl)
+	})
+}
+
+func Test_sameTriggers(t *testing.T) {
+	t.Parallel()
+
+	r := checktriggers.Regions{On: "  push:\n", Concurrency: "concurrency: a\n"}
+	src, err := checktriggers.Replace([]byte("on:\njobs:\n"), r)
+	require.NoError(t, err)
+	require.NoError(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": r}))
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {On: r.On}}), errBranchSet, "concurrency の違い")
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {Concurrency: r.Concurrency}}), errBranchSet, "on の違い")
+	require.ErrorIs(t, sameTriggers(src, "b.yaml", map[string]checktriggers.Regions{"a.yaml": r}), errBranchSet, "起動しない workflow")
+	empty, err := checktriggers.Replace([]byte("on:\njobs:\n"), checktriggers.Regions{})
+	require.NoError(t, err)
+	require.ErrorIs(t, sameTriggers(empty, "b.yaml", nil), errBranchSet, "起動しない workflow の空の区間")
+	require.ErrorIs(t, sameTriggers([]byte(checktriggers.EndMarker), "a.yaml", nil), checktriggers.ErrMarkers)
 }
 
 func Test_renderSetLines(t *testing.T) {
@@ -156,6 +220,12 @@ func Test_renderSetLines(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, marks)
 		assert.Equal(t, src, got)
+	})
+	t.Run("check-triggers の印の対の誤りを、原因ごと返す", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := renderSetLines("on:\n"+checktriggers.BeginMarker+"\njobs:\n", setDecl, false)
+		require.ErrorIs(t, err, errBranchSet)
+		require.ErrorIs(t, err, checktriggers.ErrMarkers)
 	})
 	t.Run("check-triggers の印の間の branches は読まずに残し、外の印は生成する", func(t *testing.T) {
 		t.Parallel()

@@ -14,7 +14,7 @@ import (
 
 func branches() branchdecl.Branches {
 	return branchdecl.Branches{
-		Deploy: []branchdecl.DeployBranch{{Branch: "develop", Env: "dev", From: []string{"release/"}}},
+		Deploy: []branchdecl.DeployBranch{{Branch: "develop", Env: "dev", From: []string{"hotfix/"}}},
 		Lines:  branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
 	}
 }
@@ -44,8 +44,13 @@ func TestRender(t *testing.T) {
 
 	all := decl(
 		check("always", nil),
-		check("paths", func(c *checksdecl.Check) { c.Paths = []string{"a/**"}; c.Scope = checksdecl.ScopeChange }),
-		check("plan", func(c *checksdecl.Check) { c.PlanEnv = "dev"; c.Contexts = []string{"plan"} }),
+		check("paths", func(c *checksdecl.Check) { c.Paths = []string{"a/**", ".github/**"} }),
+		check("optional", func(c *checksdecl.Check) { no := false; c.Paths = []string{".github/**"}; c.Required = &no }),
+		check("plan", func(c *checksdecl.Check) {
+			c.PlanEnv = "dev"
+			c.Contexts = []string{"plan"}
+			c.Paths = []string{".github/workflows/plan.yaml"}
+		}),
 		check("line", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseLine}; c.Scope = checksdecl.ScopePR }),
 		check("deploy", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseDeploy} }),
 		check("sel-a", func(c *checksdecl.Check) { c.Select = checksdecl.SelectRemoval }),
@@ -65,12 +70,13 @@ func TestRender(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"always.yaml":   prHead + bothLines,
-			"paths.yaml":    prHead + bothLines + "    paths:\n      - 'a'\n      - 'a/**'\n",
-			"plan.yaml":     prHead + "    branches:\n      - 'release/**'\n",
+			"paths.yaml":    prHead + bothLines + "    paths:\n      - 'a'\n      - 'a/**'\n      - '.github'\n      - '.github/**'\n",
+			"optional.yaml": prHead + bothLines + "    paths:\n      - '.github'\n      - '.github/**'\n",
+			"plan.yaml":     prHead + "    branches:\n      - 'hotfix/**'\n    paths:\n      - '.github/workflows/plan.yaml'\n",
 			"line.yaml":     prHead + bothLines,
 			RemovalWorkflow: prHead + bothLines,
 		}, on(got))
-		assert.Equal(t, "concurrency:\n  group: always-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}\n  cancel-in-progress: true\n", got["always.yaml"].Concurrency)
+		assert.Equal(t, "concurrency:\n  group: always-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n  cancel-in-progress: true\n", got["always.yaml"].Concurrency)
 	})
 
 	t.Run("push は木の検査だけを、bases でも path でも絞らずに、どの線でも起動する", func(t *testing.T) {
@@ -79,6 +85,7 @@ func TestRender(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"always.yaml":   "  push:\n" + bothLines,
+			"paths.yaml":    "  push:\n" + bothLines,
 			"deploy.yaml":   "  push:\n" + bothLines,
 			RemovalWorkflow: "  push:\n" + bothLines,
 		}, on(got))
@@ -105,11 +112,12 @@ func TestRender(t *testing.T) {
 	}{
 		"検査が0件":   {decl(), Events(), ErrEmpty},
 		"イベントが0件": {decl(check("a", nil)), nil, ErrEmpty},
-		"あるイベントで起動する検査が0件":  {decl(check("a", func(c *checksdecl.Check) { c.Scope = checksdecl.ScopeChange })), []Event{PullRequest, Push}, ErrEmpty},
-		"知らないイベント":          {decl(check("a", nil)), []Event{"schedule"}, ErrPlace},
-		"写せない path":         {decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"a?"} })), Events(), ErrPath},
-		"env の無い plan":      {decl(check("a", func(c *checksdecl.Check) { c.PlanEnv = "none" })), Events(), checksdecl.ErrPlanEnv},
-		"2つの検査が同じ workflow": {decl(check("a", nil), check("b", func(c *checksdecl.Check) { c.Workflow = "a.yaml" })), Events(), ErrShared},
+		"あるイベントで起動する検査が0件":         {decl(check("a", func(c *checksdecl.Check) { c.Scope = checksdecl.ScopeChange })), []Event{PullRequest, Push}, ErrEmpty},
+		"知らないイベント":                 {decl(check("a", nil)), []Event{"schedule"}, ErrPlace},
+		"写せない path":                {decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"a?", ".github/**"} })), Events(), ErrPath},
+		"自分の workflow を含まない paths": {decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"x/**", ".github/workflows/b.yaml"} })), Events(), ErrOwnPath},
+		"env の無い plan":             {decl(check("a", func(c *checksdecl.Check) { c.PlanEnv = "none" })), Events(), checksdecl.ErrPlanEnv},
+		"2つの検査が同じ workflow":        {decl(check("a", nil), check("b", func(c *checksdecl.Check) { c.Workflow = "a.yaml" })), Events(), ErrShared},
 	} {
 		t.Run(name+"なら失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -136,9 +144,9 @@ func Test_uniqueWorkflows(t *testing.T) {
 
 func Test_triggers(t *testing.T) {
 	t.Parallel()
-	got, err := triggers(decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"x"} })), branches(), PullRequest)
+	got, err := triggers(decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{".github/workflows/a.yaml"} })), branches(), PullRequest)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]trigger{"a.yaml": {event: PullRequest, branches: []string{"release/**", "hotfix/**"}, paths: []string{"x"}}}, got)
+	assert.Equal(t, map[string]trigger{"a.yaml": {event: PullRequest, branches: []string{"release/**", "hotfix/**"}, paths: []string{".github/workflows/a.yaml"}}}, got)
 }
 
 func Test_put(t *testing.T) {
@@ -174,7 +182,7 @@ func Test_trigger_render(t *testing.T) {
 
 func Test_concurrency(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "concurrency:\n  group: a-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}${{ inputs.v && '-v' || '' }}\n  cancel-in-progress: true\n", concurrency("a.yaml", "v"))
+	assert.Equal(t, "concurrency:\n  group: a-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.v && '-v' || '' }}\n  cancel-in-progress: true\n", concurrency("a.yaml", "v"))
 }
 
 func Test_variantInputs(t *testing.T) {
@@ -197,6 +205,12 @@ func Test_variantInputs(t *testing.T) {
 		got, err := variantInputs(decl(cs...))
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{"a.yaml": removedtree.Input}, got)
+
+		rendered, err := Render(decl(cs...), branches(), Events())
+		require.NoError(t, err)
+		for file, r := range rendered {
+			assert.Equal(t, file == "a.yaml", strings.Contains(r.Concurrency, "inputs."+removedtree.Input), file)
+		}
 	})
 	// remover:end
 }
@@ -220,7 +234,19 @@ var broken = map[string]string{
 	"後ろに字面の続く印":                   strings.Replace(marked, BeginMarker, BeginMarker+" x", 1),
 	"on: が無い":                     strings.Replace(marked, "on:\n", "", 1),
 	"jobs: が無い":                   strings.Replace(marked, "jobs:\n", "", 1),
+	"CRLF の印":                     strings.Replace(marked, BeginMarker+"\n", BeginMarker+"\r\n", 1),
+	"交差した印":                       strings.NewReplacer(EndMarker+"\n", ConcurrencyBeginMarker+"\n"+EndMarker+"\n", ConcurrencyBeginMarker+"\n", "").Replace(marked),
+	"jobs: を囲む concurrency の印":    strings.Replace(marked, ConcurrencyEndMarker+"\n\n# jobs の説明\njobs:\n  a: {}\n", "jobs:\n  a: {}\n"+ConcurrencyEndMarker+"\n", 1),
+	"ほかのイベントを囲む on の印":            strings.Replace(marked, EndMarker+"\n  workflow_call:\n", "  workflow_call:\n"+EndMarker+"\n", 1),
+	"on の区間の値の続きが印の外に在る":          strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
+	"concurrency の値の続きが印の外に在る":    strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
 	"on: が2つ":                     marked + "on:\n",
+}
+
+// halves は、片方の区間だけを持つ本文。
+var halves = map[string]string{
+	"on":          strings.Replace(marked, ConcurrencyBeginMarker+"\nconcurrency:\n  group: a\n"+ConcurrencyEndMarker+"\n\n", "", 1),
+	"concurrency": strings.Replace(marked, BeginMarker+"\n  push:\n"+EndMarker+"\n", "", 1),
 }
 
 func Test_locate(t *testing.T) {
@@ -264,6 +290,16 @@ func Test_span_absent(t *testing.T) {
 	t.Parallel()
 	assert.True(t, span{-1, -1}.absent())
 	assert.False(t, span{0, 1}.absent())
+}
+
+func Test_span_enclosed(t *testing.T) {
+	t.Parallel()
+	lines := strings.SplitAfter("b\n  push:\n    x: 1\ne\n\n# c\n  y:\n", "\n")
+	require.NoError(t, span{0, 3}.enclosed(lines, 2, "push"))
+	require.NoError(t, span{-1, -1}.enclosed(lines, 2))
+	require.ErrorIs(t, span{0, 3}.enclosed(lines, 2, "pull_request"), ErrMarkers, "知らない key")
+	require.ErrorIs(t, span{0, 3}.enclosed(lines, 4, "push", "x"), ErrMarkers, "浅い key")
+	require.ErrorIs(t, span{0, 3}.enclosed(strings.SplitAfter("b\n  push:\ne\ne\n   z: 1\n", "\n"), 2, "push"), ErrMarkers, "印の外の続き")
 }
 
 func TestHasMarker(t *testing.T) {
@@ -315,11 +351,21 @@ func TestExtract(t *testing.T) {
 		require.NotErrorIs(t, err, ErrMarkers)
 	})
 
-	t.Run("片方の区間だけなら失敗する", func(t *testing.T) {
-		t.Parallel()
-		_, err := Extract([]byte(strings.Replace(bare, "on:\n", "on:\n"+BeginMarker+"\n"+EndMarker+"\n", 1)))
-		require.ErrorIs(t, err, ErrMarkers)
-	})
+	for name, src := range halves {
+		t.Run(name+"の区間だけなら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := Extract([]byte(src))
+			require.ErrorIs(t, err, ErrMarkers)
+		})
+	}
+
+	for name, src := range broken {
+		t.Run(name+"なら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := Extract([]byte(src))
+			require.ErrorIs(t, err, ErrMarkers)
+		})
+	}
 }
 
 func TestReplace(t *testing.T) {
@@ -335,15 +381,25 @@ func TestReplace(t *testing.T) {
 		assert.Equal(t, marked, string(again))
 	})
 
+	for name, src := range halves {
+		t.Run(name+"の区間だけが在れば、欠けた方だけを置く", func(t *testing.T) {
+			t.Parallel()
+			got, err := Replace([]byte(src), body)
+			require.NoError(t, err)
+			assert.Equal(t, marked, string(got))
+		})
+	}
+
 	t.Run("印の間だけを置き換える", func(t *testing.T) {
 		t.Parallel()
-		got, err := Replace([]byte(marked), Regions{On: "  schedule:\n", Concurrency: "concurrency: b\n"})
+		got, err := Replace([]byte(marked), Regions{On: "  pull_request:\n", Concurrency: "concurrency: b\n"})
 		require.NoError(t, err)
-		assert.Equal(t, strings.NewReplacer("  push:\n", "  schedule:\n", "concurrency:\n  group: a\n", "concurrency: b\n").Replace(marked), string(got))
+		assert.Equal(t, strings.NewReplacer("  push:\n", "  pull_request:\n", "concurrency:\n  group: a\n", "concurrency: b\n").Replace(marked), string(got))
 	})
 
 	for name, src := range map[string]string{
 		"区間の外に同じイベントが在る":        strings.Replace(bare, "on:\n", "on:\n  push:\n", 1),
+		"on: の子の字下げが4つ":         strings.Replace(bare, "  workflow_call:\n", "    workflow_call:\n", 1),
 		"区間の外に concurrency が在る": "concurrency: z\n" + bare,
 	} {
 		t.Run(name+"なら失敗する", func(t *testing.T) {
@@ -360,23 +416,26 @@ func TestReplace(t *testing.T) {
 	})
 }
 
-// FuzzExtract は、読めた本文を Replace で置き直しても変わらないことと、どの入力でも panic しないことを固定する。
+// FuzzExtract は、どの入力でも panic しないことと、読めた本文を Replace で置き直しても変わらないこと、Replace が書いた本文から
+// 置いた区間を読み戻せることを固定する。
 func FuzzExtract(f *testing.F) {
 	f.Add(bare)
 	f.Add(marked)
-	for _, s := range broken {
-		f.Add(s)
+	for _, m := range []map[string]string{broken, halves} {
+		for _, s := range m {
+			f.Add(s)
+		}
 	}
 	f.Fuzz(func(t *testing.T, src string) {
-		r, err := Extract([]byte(src))
-		if err != nil {
-			return
+		if r, err := Extract([]byte(src)); err == nil {
+			if got, err := Replace([]byte(src), r); err == nil {
+				assert.Equal(t, src, string(got))
+			}
 		}
-		got, err := Replace([]byte(src), r)
-		if err != nil {
-			require.ErrorIs(t, err, ErrPlace)
-			return
+		if got, err := Replace([]byte(src), body); err == nil {
+			r, err := Extract(got)
+			require.NoError(t, err)
+			assert.Equal(t, body, r)
 		}
-		assert.Equal(t, src, string(got))
 	})
 }
