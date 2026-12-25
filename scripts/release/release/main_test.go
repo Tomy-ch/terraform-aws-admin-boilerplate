@@ -1020,6 +1020,14 @@ func Test_resolveNext(t *testing.T) {
 	})
 }
 
+// assertNoneHint は、期待する誤り want が errDefaultNotRelease のときだけ、err が NEXT=none の打ち方を示すことを確かめます。
+func assertNoneHint(t *testing.T, err, want error) {
+	t.Helper()
+	if xerrors.Is(want, errDefaultNotRelease) {
+		assert.Contains(t, err.Error(), "NEXT=none")
+	}
+}
+
 //nolint:paralleltest // t.Chdir でプロセスの作業ディレクトリを変えるため並列化不可
 func Test_runTag(t *testing.T) {
 	// 作業ディレクトリを移さないので、t.Chdir を使う兄弟が終わった後で並列に走る。
@@ -1470,9 +1478,7 @@ func Test_runTag(t *testing.T) {
 
 				err := run(f)
 				require.ErrorIs(t, err, tc.want)
-				if xerrors.Is(tc.want, errDefaultNotRelease) {
-					assert.Contains(t, err.Error(), "NEXT=none")
-				}
+				assertNoneHint(t, err, tc.want)
 				assert.Contains(t, f.calls, recordCall)
 				assert.Empty(t, writes(f.calls))
 			})

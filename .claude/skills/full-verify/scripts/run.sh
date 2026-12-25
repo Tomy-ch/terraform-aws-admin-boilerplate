@@ -41,7 +41,7 @@ NO_INDEX=0              # 1 なら Pass3(集約 _index.md)を行わず各 mod_*.
 READONLY_TOOLS="Read Grep Glob"
 
 # ---- 引数パース -------------------------------------------------------------
-while [ $# -gt 0 ]; do
+while [[ $# -gt 0 ]]; do
   case "$1" in
     --effort)        EFFORT="${2:-}"; shift 2 ;;
     --module-depth)  MODULE_DEPTH="${2:-}"; shift 2 ;;
@@ -62,11 +62,25 @@ done
 
 case "$EFFORT" in high|xhigh) ;; *) echo "--effort は high|xhigh: $EFFORT" >&2; exit 2 ;; esac
 case "$GRANULARITY" in module|file) ;; *) echo "--granularity は module|file: $GRANULARITY" >&2; exit 2 ;; esac
+# --parallel を test の -gt と同じく十進の整数（前後の空白と符号を許し、64 bit の範囲を超えれば整数でない）として読み、
+# 2 以上なら並列で回す。整数でなければ逐次で回す。算術式は 08 を8進数として拒み、1+1 を 2 と読み、桁あふれを折り返すので、
+# 範囲を確かめた数字だけを 10# で渡す。xargs の子でも呼ぶので export -f の一覧に置く。
+parallel_on() {
+  [[ $PARALLEL =~ ^[[:space:]]*([+-]?)0*([0-9]+)[[:space:]]*$ ]] || return 1
+  local sign=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  [[ $sign != - ]] || return 1
+  # 64 bit の最大は 9223372036854775807（19 桁）。19 桁は先頭 18 桁と末尾 1 桁に分けて比べる。
+  (( ${#n} <= 19 )) || return 1
+  if (( ${#n} == 19 )); then
+    (( 10#${n:0:18} < 922337203685477580 || (10#${n:0:18} == 922337203685477580 && ${n:18} <= 7) )) || return 1
+  fi
+  (( 10#$n > 1 ))
+}
 
 # ---- パス確定 ---------------------------------------------------------------
 REPO_ROOT="$(pwd)"
-[ -n "$SRC" ] || SRC="$REPO_ROOT"
-if [ -n "$OUT_OVERRIDE" ]; then
+[[ -n "$SRC" ]] || SRC="$REPO_ROOT"
+if [[ -n "$OUT_OVERRIDE" ]]; then
   case "$OUT_OVERRIDE" in /*) OUT="$OUT_OVERRIDE" ;; *) OUT="$REPO_ROOT/$OUT_OVERRIDE" ;; esac
 else
   OUT="$REPO_ROOT/tmp/skills/reviews"
@@ -135,9 +149,9 @@ detect_lang_from_ext() {
 PRIMARY_EXT=""
 LANG="unknown"
 while read -r _cnt _ext; do
-  [ -n "$_ext" ] || continue
+  [[ -n "$_ext" ]] || continue
   _l="$(detect_lang_from_ext "$_ext")"
-  if [ "$_l" != "unknown" ]; then LANG="$_l"; PRIMARY_EXT="$_ext"; break; fi
+  if [[ "$_l" != "unknown" ]]; then LANG="$_l"; PRIMARY_EXT="$_ext"; break; fi
 done < "$STRUCT/ext_dist.txt"
 log "主要言語=$LANG (主要コード拡張子=.${PRIMARY_EXT:-?})"
 
@@ -149,7 +163,7 @@ for pat in 'INTENT.md' 'CLAUDE.md' 'AGENTS.md' 'README.md' 'README.*' \
   # shellcheck disable=SC2044
   # shellcheck disable=SC2086 # $pat は glob。展開させるのが目的なので引用しない
   for f in $(cd "$REPO_ROOT" && ls -1 $pat 2>/dev/null); do
-    [ -f "$REPO_ROOT/$f" ] && echo "$f" >> "$STRUCT/design_docs.txt"
+    [[ -f "$REPO_ROOT/$f" ]] && echo "$f" >> "$STRUCT/design_docs.txt"
   done
 done
 # docs 配下の md を補足（ja/portal 等は意図源でないが存在は記録）
@@ -160,10 +174,10 @@ sort -u "$STRUCT/design_docs.txt" -o "$STRUCT/design_docs.txt"
 # 意図の「正」となる優先文書（存在するものだけ）
 PRIMARY_BASIS_DOCS=""
 for cand in INTENT.md docs/architecture.md docs/rules.md CLAUDE.md AGENTS.md ARCHITECTURE.md DESIGN.md README.md; do
-  [ -f "$REPO_ROOT/$cand" ] && PRIMARY_BASIS_DOCS="${PRIMARY_BASIS_DOCS}${cand} "
+  [[ -f "$REPO_ROOT/$cand" ]] && PRIMARY_BASIS_DOCS="${PRIMARY_BASIS_DOCS}${cand} "
 done
 
-if [ -n "$PRIMARY_BASIS_DOCS" ]; then
+if [[ -n "$PRIMARY_BASIS_DOCS" ]]; then
   BASIS="設計文書あり（意図の正）: ${PRIMARY_BASIS_DOCS}"
 else
   BASIS="一般原則のみ（意図未文書化）。構造起因の指摘は全てこの基準前提で読むこと。検証不能な点は『検証不能（基準欠如）』と記す。"
@@ -176,7 +190,7 @@ log "基準: $BASIS"
 MODULES=()
 add_module() { # $1=dir(abs)
   local d="$1"
-  [ -d "$d" ] || return 0
+  [[ -d "$d" ]] || return 0
   MODULES+=("$d")
 }
 
@@ -186,13 +200,13 @@ enumerate_modules() {
       # 複数 go.mod（マルチモジュール）優先。無ければ go list のパッケージ dir。
       local gomods
       gomods="$(find "$SRC" -name go.mod -not -path '*/vendor/*' 2>/dev/null)"
-      if [ "$(echo "$gomods" | grep -c .)" -gt 1 ]; then
-        while IFS= read -r m; do [ -n "$m" ] && add_module "$(dirname "$m")"; done <<< "$gomods"
+      if [[ "$(echo "$gomods" | grep -c .)" -gt 1 ]]; then
+        while IFS= read -r m; do [[ -n "$m" ]] && add_module "$(dirname "$m")"; done <<< "$gomods"
         return
       fi
       if have go; then
         # internal/ 等の主要パッケージ親を depth で丸める
-        while IFS= read -r d; do [ -n "$d" ] && add_module "$d"; done < <(
+        while IFS= read -r d; do [[ -n "$d" ]] && add_module "$d"; done < <(
           (cd "$SRC" && go list -f '{{.Dir}}' ./... 2>/dev/null) \
             | awk -v root="$SRC" -v depth="$MODULE_DEPTH" '
                 { rel=$0; sub(root"/","",rel); n=split(rel,a,"/");
@@ -200,42 +214,43 @@ enumerate_modules() {
                   print root"/"p }' \
             | sort -u
         )
-        [ "${#MODULES[@]}" -gt 0 ] && return
+        [[ "${#MODULES[@]}" -gt 0 ]] && return
       fi
       ;;
     js)
       # workspaces / 複数 package.json
       local pkgs
       pkgs="$(find "$SRC" -name package.json -not -path '*/node_modules/*' 2>/dev/null)"
-      if [ "$(echo "$pkgs" | grep -c .)" -gt 1 ]; then
-        while IFS= read -r m; do [ -n "$m" ] && add_module "$(dirname "$m")"; done <<< "$pkgs"
+      if [[ "$(echo "$pkgs" | grep -c .)" -gt 1 ]]; then
+        while IFS= read -r m; do [[ -n "$m" ]] && add_module "$(dirname "$m")"; done <<< "$pkgs"
         return
       fi
       ;;
     rust)
       local cargos
       cargos="$(find "$SRC" -name Cargo.toml -not -path '*/target/*' 2>/dev/null)"
-      if [ "$(echo "$cargos" | grep -c .)" -gt 1 ]; then
-        while IFS= read -r m; do [ -n "$m" ] && add_module "$(dirname "$m")"; done <<< "$cargos"
+      if [[ "$(echo "$cargos" | grep -c .)" -gt 1 ]]; then
+        while IFS= read -r m; do [[ -n "$m" ]] && add_module "$(dirname "$m")"; done <<< "$cargos"
         return
       fi
       ;;
     java|kotlin)
       local poms
       poms="$(find "$SRC" \( -name pom.xml -o -name build.gradle -o -name build.gradle.kts \) 2>/dev/null)"
-      if [ "$(echo "$poms" | grep -c .)" -gt 1 ]; then
-        while IFS= read -r m; do [ -n "$m" ] && add_module "$(dirname "$m")"; done <<< "$poms"
+      if [[ "$(echo "$poms" | grep -c .)" -gt 1 ]]; then
+        while IFS= read -r m; do [[ -n "$m" ]] && add_module "$(dirname "$m")"; done <<< "$poms"
         return
       fi
       ;;
+    *) ;;
   esac
 
   # フォールバック: 解析起点直下のディレクトリを module-depth の深さで列挙。
   # src/ があればその下を、無ければ SRC 直下を見る。
   local base="$SRC"
-  [ -d "$SRC/src" ] && base="$SRC/src"
+  [[ -d "$SRC/src" ]] && base="$SRC/src"
   while IFS= read -r d; do
-    [ -n "$d" ] && add_module "$d"
+    [[ -n "$d" ]] && add_module "$d"
   done < <(
     find "$base" -mindepth "$MODULE_DEPTH" -maxdepth "$MODULE_DEPTH" -type d \
       -not -path '*/.git*' -not -path '*/node_modules*' -not -path '*/vendor*' \
@@ -264,7 +279,7 @@ code_exts() { # LANG → 対象拡張子（スペース区切り）
 # 並び順は「プロダクションコード → テストコード」。プロダクションに指摘が出るとテストは
 # 書き換わり得るため、実装を先に検証し終え、テストは最後に回す（手戻りを抑える）。
 is_test_file() { # $1=path
-  case "$1" in *_test.go|*.test.*|*.spec.*|*_test.py|*_spec.rb|*Test.java|*Tests.kt) return 0 ;; esac
+  case "$1" in *_test.go|*.test.*|*.spec.*|*_test.py|*_spec.rb|*Test.java|*Tests.kt) return 0 ;; *) ;; esac
   return 1
 }
 # 常に除外する生成物ディレクトリ（doc ポータル/各種ビルド出力）と無価値ファイル
@@ -276,7 +291,7 @@ is_generated_path() { # $1=path（REPO_ROOT 相対 or 絶対）
   local rel="${path#"$REPO_ROOT"/}" d
   # 件数ガードは必須。bash < 4.4（macOS 既定の 3.2 を含む）は set -u 下で空配列の
   # "${arr[@]}" を unbound variable として落とすため、GEN_DIRS が空だと即死する。
-  [ "${#GEN_DIRS[@]}" -gt 0 ] &&
+  [[ "${#GEN_DIRS[@]}" -gt 0 ]] &&
     for d in "${GEN_DIRS[@]}"; do case "$rel" in "$d"/*|"$d") return 0 ;; *) ;; esac; done
   case "$path" in *.gen.*|*.sql.go|*_mock.go) return 0 ;; *) ;; esac
   return 1
@@ -285,15 +300,17 @@ is_junk_file() { # レビュー価値の無いメタ/ロック/バイナリ
   case "$(basename "$1")" in
     LICENSE|go.sum|go.mod|*.lock|pnpm-lock.yaml|\
     .gitignore|.gitattributes|.gitkeep|.dockerignore|.editorconfig|.DS_Store) return 0 ;;
+    *) ;;
   esac
   case "$1" in
     *.png|*.jpg|*.jpeg|*.gif|*.svg|*.ico|*.webp|*.woff|*.woff2|*.ttf|*.eot|*.pdf|*.min.js|*.min.css) return 0 ;;
+    *) ;;
   esac
   return 1
 }
 # csv → 拡張子集合判定
 ext_of() { local b="${1##*/}"; case "$b" in *.*) echo "${b##*.}" ;; *) echo "" ;; esac; }
-in_csv() { case ",$1," in *,"$2",*) return 0 ;; esac; return 1; }
+in_csv() { local list="$1" item="$2"; case ",$list," in *,"$item",*) return 0 ;; *) ;; esac; return 1; }
 
 enumerate_files() {
   local prod=() tests=() f e
@@ -303,55 +320,55 @@ enumerate_files() {
       -not -path '*/reviews*' )
   # 拡張子フィルタ: EXCLUDE_EXT(除外モード)があればそれ、無ければ LANG 由来の対象拡張子。
   local mode="lang" allow=""
-  if [ -n "$EXCLUDE_EXT" ]; then
+  if [[ -n "$EXCLUDE_EXT" ]]; then
     mode="exclude"
   else
     allow="$(code_exts | tr ' ' ',')"
   fi
   # lang モードは find 側で拡張子を絞ると速い
-  if [ "$mode" != "exclude" ]; then
+  if [[ "$mode" != "exclude" ]]; then
     local nameargs=() x
     for x in ${allow//,/ }; do nameargs+=( -o -name "*.$x" ); done
     unset 'nameargs[0]'
-    [ "${#nameargs[@]}" -gt 0 ] && findcmd+=( \( "${nameargs[@]}" \) )
+    [[ "${#nameargs[@]}" -gt 0 ]] && findcmd+=( \( "${nameargs[@]}" \) )
   fi
 
   local rel xp
   while IFS= read -r f; do
-    [ -n "$f" ] || continue
+    [[ -n "$f" ]] || continue
     is_generated_path "$f" && continue
     is_junk_file "$f" && continue
     # パス除外（サンプル等）: rel 先頭が指定接頭辞に一致したら捨てる
-    if [ -n "$EXCLUDE_PATH" ]; then
+    if [[ -n "$EXCLUDE_PATH" ]]; then
       rel="${f#"$REPO_ROOT"/}"; rel="${rel#"$SRC"/}"
       local skip=0
-      for xp in ${EXCLUDE_PATH//,/ }; do case "$rel" in "$xp"/*|"$xp") skip=1; break ;; esac; done
-      [ "$skip" -eq 1 ] && continue
+      for xp in ${EXCLUDE_PATH//,/ }; do case "$rel" in "$xp"/*|"$xp") skip=1; break ;; *) ;; esac; done
+      [[ "$skip" -eq 1 ]] && continue
     fi
     e="$(ext_of "$f")"
-    if [ "$mode" = "exclude" ]; then
+    if [[ "$mode" = "exclude" ]]; then
       # 拡張子なしファイル(Dockerfile/makefile 等)は残す。除外 csv に該当する拡張子のみ捨てる
       [[ -n "$e" ]] && in_csv "$(echo "$EXCLUDE_EXT"|tr -d ' '|tr '[:upper:]' '[:lower:]')" "$(echo "$e"|tr '[:upper:]' '[:lower:]')" && continue
     fi
     if is_test_file "$f"; then
-      [ "$INCLUDE_TESTS" -eq 1 ] && tests+=("$f")
+      [[ "$INCLUDE_TESTS" -eq 1 ]] && tests+=("$f")
     else
       prod+=("$f")
     fi
   done < <( "${findcmd[@]}" 2>/dev/null | sort -u )
 
   # プロダクション先、テスト後。どちらも件数ガードが要る（bash < 4.4 の空配列展開）
-  [ "${#prod[@]}" -gt 0 ] && MODULES+=( "${prod[@]}" )
-  [ "${#tests[@]}" -gt 0 ] && MODULES+=( "${tests[@]}" )
+  [[ "${#prod[@]}" -gt 0 ]] && MODULES+=( "${prod[@]}" )
+  [[ "${#tests[@]}" -gt 0 ]] && MODULES+=( "${tests[@]}" )
 }
 
-if [ "$GRANULARITY" = "file" ]; then
+if [[ "$GRANULARITY" = "file" ]]; then
   enumerate_files
-  [ "${#MODULES[@]}" -gt 0 ] || { echo "対象ファイルが0件。--exclude-ext / --exclude-path の指定や対象言語の検出結果を確認のこと。" >&2; exit 2; }
+  [[ "${#MODULES[@]}" -gt 0 ]] || { echo "対象ファイルが0件。--exclude-ext / --exclude-path の指定や対象言語の検出結果を確認のこと。" >&2; exit 2; }
 else
   enumerate_modules
   # モジュールが空なら SRC 自体を 1 モジュールとして扱う
-  [ "${#MODULES[@]}" -gt 0 ] || MODULES=("$SRC")
+  [[ "${#MODULES[@]}" -gt 0 ]] || MODULES=("$SRC")
 fi
 
 # ユニット一覧を記録（id とパスの対応）。id はファイル/ディレクトリ共通の安全名。
@@ -428,9 +445,10 @@ gen_deps() {
       if have jdeps; then
         local jars; jars="$(find "$SRC" -name '*.jar' 2>/dev/null | head -50)"
         # shellcheck disable=SC2086 # $jars は複数の引数。分割させるのが目的
-        [ -n "$jars" ] && jdeps $jars 2>/dev/null && return
+        [[ -n "$jars" ]] && jdeps $jars 2>/dev/null && return
       fi
       ;;
+    *) ;;
   esac
   # フォールバック: import 文を抽出してファイル→依存先の素朴なリストにする
   echo "# 依存グラフ（フォールバック: import 抽出。ツール未導入のため素朴な一覧）"
@@ -471,12 +489,12 @@ write_progress() {
   local tmp="$PROGRESS_DOC.tmp" total=0 done=0 id path md status rows arch idx
   rows=""
   while IFS=$'\t' read -r id path; do
-    [ -n "$id" ] || continue
+    [[ -n "$id" ]] || continue
     total=$((total+1))
     md="$OUT/mod_${id}.md"
-    if [ -s "$md" ]; then
+    if [[ -s "$md" ]]; then
       done=$((done+1))
-      if grep -qx '問題なし' "$md" 2>/dev/null && [ "$(grep -cvE '^[[:space:]]*$' "$md")" -le 1 ]; then
+      if grep -qx '問題なし' "$md" 2>/dev/null && [[ "$(grep -cvE '^[[:space:]]*$' "$md")" -le 1 ]]; then
         status='✅ 問題なし'
       else
         status='⚠️ 指摘あり'
@@ -487,8 +505,8 @@ write_progress() {
     rows="${rows}| ${status} | ${path} | mod_${id}.md |"$'\n'
   done < "$STRUCT/modules.txt"
 
-  arch='⬜'; [ -s "$ARCH_DOC" ] && arch='✅'
-  idx='⬜';  [ -s "$INDEX_DOC" ] && idx='✅'
+  arch='⬜'; [[ -s "$ARCH_DOC" ]] && arch='✅'
+  idx='⬜';  [[ -s "$INDEX_DOC" ]] && idx='✅'
 
   {
     echo "# full-verify 進行状況"
@@ -510,7 +528,7 @@ write_progress() {
 write_progress
 log "進行状況: $PROGRESS_DOC"
 
-if [ "$DETECT_ONLY" -eq 1 ]; then
+if [[ "$DETECT_ONLY" -eq 1 ]]; then
   log "--detect-only: 検出と構造生成のみ完了。claude -p は呼ばず終了。成果物: $STRUCT"
   exit 0
 fi
@@ -523,10 +541,10 @@ CB_FILE="$OUT/.cb_fastfail"
 cb_reset() { : > "$CB_FILE" 2>/dev/null; }
 # cb_on_fail: rc=1 失敗1件を記録。即失敗が連続 CB_THRESHOLD 回で STOP_FLAG を立て 1 を返す。
 cb_on_fail() { # $1=duration(sec)
-  if [ "${1:-999}" -lt "$CB_FAST_SECS" ]; then
+  if [[ "${1:-999}" -lt "$CB_FAST_SECS" ]]; then
     echo x >> "$CB_FILE"
     local c; c=$(wc -l < "$CB_FILE" 2>/dev/null | tr -d ' '); c="${c:-0}"
-    if [ "$c" -ge "$CB_THRESHOLD" ]; then
+    if [[ "$c" -ge "$CB_THRESHOLD" ]]; then
       touch "$STOP_FLAG"
       log "サーキットブレーカ作動: 即失敗が連続 ${c} 回（<${CB_FAST_SECS}s）。上限の見逃し/系統的障害の可能性。停止（再投入で継続）。"
       return 1
@@ -563,7 +581,7 @@ run_one() { # $1=prompt(文字列) $2=out(最終パス)
   RUN_ONE_DUR=$((SECONDS - t0))
 
   # 成功判定を先に行う（成功レポート本文が "rate limit" 等を含んでも誤検知しないため）。
-  if [ $rc -eq 0 ] && [ -s "$tmp" ]; then
+  if [[ $rc -eq 0 ]] && [[ -s "$tmp" ]]; then
     mv -f "$tmp" "$out"
     rm -f "$err"
     cb_reset            # 成功したら即失敗カウントをリセット
@@ -588,8 +606,8 @@ run_one() { # $1=prompt(文字列) $2=out(最終パス)
 # attempt_module: 上限時のみ 5h 待機 → 1 回再送。なお上限なら 99 を返す（呼び出し側で break）。
 attempt_module() { # $1=prompt $2=out $3=label
   run_one "$1" "$2"; local rc=$?
-  [ $rc -eq 0 ] && return 0
-  if [ $rc -ne 99 ]; then
+  [[ $rc -eq 0 ]] && return 0
+  if [[ $rc -ne 99 ]]; then
     echo "FAILED $3" >> "$OUT/run.err"
     log "失敗(継続): $3 -> tmp/skills/reviews/run.err"
     # サーキットブレーカ: 即失敗が連続したら停止扱い(99)にして呼び出し側で break させる
@@ -618,19 +636,19 @@ render() { # $1=template_file ; 環境変数で渡した置換を適用
 # =============================================================================
 # Pass 1: 構造検証 → tmp/skills/reviews/architecture.md
 # =============================================================================
-if [ -s "$ARCH_DOC" ]; then
+if [[ -s "$ARCH_DOC" ]]; then
   log "Pass1 スキップ（architecture.md は既に中身あり）"
 else
   log "Pass1 構造検証を実行"
   ARCH_PROMPT="$(render "$PROMPTS/verify-arch.md")"
   run_one "$ARCH_PROMPT" "$ARCH_DOC"; rc=$?
-  if [ $rc -eq 99 ]; then
+  if [[ $rc -eq 99 ]]; then
     log "Pass1 で上限。5h 待機して 1 回再送"
     sleep "$LIMIT_WAIT"
     run_one "$ARCH_PROMPT" "$ARCH_DOC"; rc=$?
-    [ $rc -eq 99 ] && { log "Pass1 再送も上限。停止（後で再投入）。"; exit 0; }
+    [[ $rc -eq 99 ]] && { log "Pass1 再送も上限。停止（後で再投入）。"; exit 0; }
   fi
-  if [ $rc -ne 0 ]; then
+  if [[ $rc -ne 0 ]]; then
     # Pass1 失敗でも Pass2(実装検証) は続行する（前提文脈が欠けるだけ）。
     # 毎回再試行して大きな call を浪費しないよう、失敗を記録したスタブを置いて idempotent-skip にする。
     # 再試行したい場合は本ファイルを削除して再投入すること。
@@ -659,26 +677,26 @@ process_module() { # $1=dir
   md="$OUT/mod_${id}.md"
 
   # 再開: 中身のある mod は飛ばす
-  if [ -s "$md" ]; then
+  if [[ -s "$md" ]]; then
     log "skip(再開): mod_${id}"
     return 0
   fi
 
   # 並列時: 既に上限停止していれば新規投入しない
-  [ -f "$STOP_FLAG" ] && { log "stop-flag 検知, skip: mod_${id}"; return 99; }
+  [[ -f "$STOP_FLAG" ]] && { log "stop-flag 検知, skip: mod_${id}"; return 99; }
 
   R_MODULE_ID="$id" R_MODULE_PATH="$path"
   local prompt; prompt="$(R_MODULE_ID="$id" R_MODULE_PATH="$path" render "$PROMPTS/verify-impl.md")"
 
-  if [ "$PARALLEL" -gt 1 ]; then
+  if parallel_on; then
     # 並列は直列前提の 5h 待機と相性が悪い。上限検知で停止フラグを立て、即終了。
     run_one "$prompt" "$md"; local rc=$?
-    if [ $rc -eq 99 ]; then
+    if [[ $rc -eq 99 ]]; then
       touch "$STOP_FLAG"
       log "上限検知（並列）。新規投入を停止。後で再投入し残りを継続: mod_${id}"
       return 99
     fi
-    if [ $rc -ne 0 ]; then
+    if [[ $rc -ne 0 ]]; then
       echo "FAILED mod_${id}" >> "$OUT/run.err"
       # サーキットブレーカ: 即失敗が連続したら STOP_FLAG を立て、以降のワーカーを止める
       cb_on_fail "$RUN_ONE_DUR" || return 99
@@ -688,7 +706,7 @@ process_module() { # $1=dir
     return 0
   else
     attempt_module "$prompt" "$md" "mod_${id}"; local rc=$?
-    [ $rc -eq 0 ] && log "done: mod_${id}"
+    [[ $rc -eq 0 ]] && log "done: mod_${id}"
     return $rc   # 99 のとき呼び出し側で break
   fi
 }
@@ -696,19 +714,19 @@ process_module() { # $1=dir
 log "Pass2 実装検証を開始（${#MODULES[@]} ユニット, 粒度=${GRANULARITY}）"
 cb_reset   # 前回の即失敗カウントを掃除
 
-if [ "$PARALLEL" -gt 1 ]; then
+if parallel_on; then
   # --- キャッシュ温機（warm-up）---
   # 先頭の未完1件を単独実行してから fan out する。根拠は README.md「Notes on Parallel Execution」。
   warmup_dir=""
   for d in "${MODULES[@]}"; do
     id="$(mod_id "$d")"
-    [ -s "$OUT/mod_${id}.md" ] || { warmup_dir="$d"; break; }
+    [[ -s "$OUT/mod_${id}.md" ]] || { warmup_dir="$d"; break; }
   done
-  if [ -n "$warmup_dir" ]; then
+  if [[ -n "$warmup_dir" ]]; then
     log "warm-up: 先頭1件を単独実行してキャッシュを温める: ${warmup_dir#"$REPO_ROOT"/}"
     process_module "$warmup_dir"; rc=$?
     write_progress
-    if [ $rc -eq 99 ] || [ -f "$STOP_FLAG" ]; then
+    if [[ $rc -eq 99 ]] || [[ -f "$STOP_FLAG" ]]; then
       log "warm-up で停止（上限/CB）。tmp/skills/reviews/ から再開可能。"
       exit 0
     fi
@@ -717,14 +735,14 @@ if [ "$PARALLEL" -gt 1 ]; then
   # xargs -P で並列。各ワーカーは process_module を呼ぶ。
   # 上限検知/CB で STOP_FLAG が立つと以降のワーカーは即 skip するためキューが速やかに枯れる。
   # 進行状況は per-unit 更新だと競合するため、開始時(既出)と終了時のみ更新する。
-  export -f process_module run_one mod_id render log have cb_on_fail cb_reset
+  export -f process_module run_one mod_id render log have cb_on_fail cb_reset parallel_on
   export OUT STRUCT REPO_ROOT SRC PROMPTS EFFORT READONLY_TOOLS TIMEOUT_MIN MAX_TURNS \
           BASIS STOP_FLAG PARALLEL LIMIT_WAIT ARCH_DOC \
           LIMIT_RE CB_FILE CB_FAST_SECS CB_THRESHOLD
   printf '%s\n' "${MODULES[@]}" \
     | xargs -I{} -P "$PARALLEL" bash -c 'process_module "$@"' _ {}
   write_progress
-  if [ -f "$STOP_FLAG" ]; then
+  if [[ -f "$STOP_FLAG" ]]; then
     log "並列実行は上限/CB で停止。tmp/skills/reviews/ から再開可能（未完了ユニットのみ再投入で継続）。"
     exit 0
   fi
@@ -732,7 +750,7 @@ else
   for dir in "${MODULES[@]}"; do
     process_module "$dir"; rc=$?
     write_progress   # 1 ユニット毎に進行状況 md を更新（トークン枯渇で途中停止しても可視化）
-    if [ $rc -eq 99 ]; then
+    if [[ $rc -eq 99 ]]; then
       log "上限で停止。tmp/skills/reviews/ から再開可能（未完了ユニットのみ再投入で継続）。"
       exit 0
     fi
@@ -742,24 +760,24 @@ fi
 # =============================================================================
 # Pass 3: 集約 → tmp/skills/reviews/_index.md（全モジュール完了後のみ）
 # =============================================================================
-if [ "$NO_INDEX" -eq 1 ]; then
+if [[ "$NO_INDEX" -eq 1 ]]; then
   log "--no-index: Pass3(集約)はスキップ。各 mod_*.md のみで終了。"
   exit 0
 fi
 
 incomplete=0
 while IFS=$'\t' read -r id path; do
-  [ -s "$OUT/mod_${id}.md" ] || { incomplete=$((incomplete+1)); }
+  [[ -s "$OUT/mod_${id}.md" ]] || { incomplete=$((incomplete+1)); }
 done < "$STRUCT/modules.txt"
 
-if [ "$incomplete" -gt 0 ]; then
+if [[ "$incomplete" -gt 0 ]]; then
   log "未完了ユニット $incomplete 件。Pass3(集約)はスキップ。再投入で継続後に集約される。"
   exit 0
 fi
 
 # 鮮度判定: _index.md が存在し、かつそれより新しい mod_*.md が無ければスキップ。
 # （実装のみ先に集約 → 後でテストを追加実行した場合、新しい mod が出来るので再集約される）
-if [ -s "$INDEX_DOC" ] && [ -z "$(find "$OUT" -maxdepth 1 -name 'mod_*.md' -newer "$INDEX_DOC" -print -quit 2>/dev/null)" ]; then
+if [[ -s "$INDEX_DOC" ]] && [[ -z "$(find "$OUT" -maxdepth 1 -name 'mod_*.md' -newer "$INDEX_DOC" -print -quit 2>/dev/null)" ]]; then
   log "Pass3 スキップ（_index.md は最新。より新しい mod_*.md なし）"
   log "完了。成果物: tmp/skills/reviews/"
   exit 0
@@ -791,11 +809,11 @@ ${OUTREL}/_index.md の本文だけを出力せよ。
 EOF
 )"
 run_one "$AGG_PROMPT" "$INDEX_DOC"; rc=$?
-if [ $rc -eq 99 ]; then
+if [[ $rc -eq 99 ]]; then
   log "Pass3 で上限。5h 待機して 1 回再送"
   sleep "$LIMIT_WAIT"
   run_one "$AGG_PROMPT" "$INDEX_DOC" || log "Pass3 再送も失敗/上限。後で再投入すれば集約のみ再実行される。"
-elif [ $rc -ne 0 ]; then
+elif [[ $rc -ne 0 ]]; then
   log "Pass3 失敗（run.err 参照）。後で再投入すれば集約のみ再実行される。"
 fi
 

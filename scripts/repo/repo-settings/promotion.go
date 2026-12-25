@@ -141,40 +141,16 @@ func mergedReporters(root string, c githubClient, repo, number, head string, ops
 	if err != nil {
 		return err
 	}
-	if !*pr.Merged || pr.MergeCommitSHA == nil || !sourceSHAFormat.MatchString(*pr.MergeCommitSHA) {
-		return xerrors.Wrapf(errPromotionPR, "#%s は merge されていないか、merge commit を読めません", number)
-	}
-	merge, err := ghactions.CommitOf(a, *pr.MergeCommitSHA)
+	trusted, err := mergeFirstParent(a, pr, number, head)
 	if err != nil {
 		return err
 	}
-	if len(merge.Parents) != 2 || merge.Parents[1] != head {
-		return xerrors.Wrapf(errPromotionPR, "#%s の merge commit %s は、第2親を head %s に持つ merge ではありません（親 %v）", number, *pr.MergeCommitSHA, head, merge.Parents)
-	}
-	trusted := merge.Parents[0]
 	tdir, cleanup, err := trustedRoot(ops.run, root, trusted)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	b, err := readBranches(tdir)
-	if err != nil {
-		return err
-	}
-	checks, err := readChecks(tdir)
-	if err != nil {
-		return err
-	}
-	d, err := deployOf(b, pr, number)
-	if err != nil {
-		return err
-	}
-	base := d.Branch
-	contexts, err := deployContexts(d.Env, checks)
-	if err != nil {
-		return err
-	}
-	expected, err := expectedReporters(tdir, contexts)
+	base, contexts, expected, err := trustedExpectation(tdir, pr, number)
 	if err != nil {
 		return err
 	}
@@ -182,6 +158,67 @@ func mergedReporters(root string, c githubClient, repo, number, head string, ops
 	if err != nil {
 		return err
 	}
+	findings, counted, err := reporterFindings(a, runs, contexts, expected)
+	if err != nil {
+		return err
+	}
+	if len(findings) > 0 {
+		for _, f := range findings {
+			fmt.Fprintf(out, "❌ %s\n", f)
+		}
+		return xerrors.Wrapf(errReporter, "%s の #%s の head %s で %d 件", base, number, head[:7], len(findings))
+	}
+	fmt.Fprintf(out, "✅ %s: %s の #%s の head %s の required の名前の check %d 件は、どれも期待する workflow（merge の前の先頭 %s の木）が報告しています\n",
+		toolName, base, number, head[:7], counted, trusted[:7])
+	return nil
+}
+
+// mergeFirstParent は、merge した Pull Request number の merge commit が第2親を head に持つ merge であることを確かめ、
+// その第1親（merge の前の宛先の先頭）を返します。merge されていないか、そうした merge でなければ errPromotionPR。
+func mergeFirstParent(a ghactions.API, pr promotionPR, number, head string) (string, error) {
+	if !*pr.Merged || pr.MergeCommitSHA == nil || !sourceSHAFormat.MatchString(*pr.MergeCommitSHA) {
+		return "", xerrors.Wrapf(errPromotionPR, "#%s は merge されていないか、merge commit を読めません", number)
+	}
+	merge, err := ghactions.CommitOf(a, *pr.MergeCommitSHA)
+	if err != nil {
+		return "", err
+	}
+	if len(merge.Parents) != 2 || merge.Parents[1] != head {
+		return "", xerrors.Wrapf(errPromotionPR, "#%s の merge commit %s は、第2親を head %s に持つ merge ではありません（親 %v）", number, *pr.MergeCommitSHA, head, merge.Parents)
+	}
+	return merge.Parents[0], nil
+}
+
+// trustedExpectation は、信頼する木 tdir の宣言から、Pull Request の宛先のデプロイブランチ、その ruleset が required と
+// する context、各 context を報告する workflow のファイル（[expectedReporters]）を導きます。
+func trustedExpectation(tdir string, pr promotionPR, number string) (string, []string, map[string]string, error) {
+	b, err := readBranches(tdir)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	checks, err := readChecks(tdir)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	d, err := deployOf(b, pr, number)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	contexts, err := deployContexts(d.Env, checks)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	expected, err := expectedReporters(tdir, contexts)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return d.Branch, contexts, expected, nil
+}
+
+// reporterFindings は、check run のうち名前が expected にあるものについて、GitHub Actions の app が、その名前に期待する
+// workflow のファイルの run から報告したものでないものと、check run を1つも持たない contexts の所見を返します。照らした
+// check run の数も返す。check suite の workflow のファイルは suite ごとに1回だけ読む。
+func reporterFindings(a ghactions.API, runs []ghactions.CheckRun, contexts []string, expected map[string]string) ([]string, int, error) {
 	paths := map[int64]string{}
 	var findings []string
 	counted := 0
@@ -197,12 +234,9 @@ func mergedReporters(root string, c githubClient, repo, number, head string, ops
 			findings = append(findings, fmt.Sprintf("check run %d（%s）を app %d が報告しています", r.ID, r.Name, r.AppID))
 			continue
 		}
-		got, seen := paths[r.SuiteID]
-		if !seen {
-			if got, err = ghactions.SuiteWorkflowPath(a, r.SuiteID); err != nil {
-				return err
-			}
-			paths[r.SuiteID] = got
+		got, err := suitePath(a, paths, r.SuiteID)
+		if err != nil {
+			return nil, 0, err
 		}
 		if got != want {
 			findings = append(findings, fmt.Sprintf("check run %d（%s）を %s が報告しています（期待するのは %s）", r.ID, r.Name, got, want))
@@ -213,15 +247,21 @@ func mergedReporters(root string, c githubClient, repo, number, head string, ops
 			findings = append(findings, fmt.Sprintf("required の context %s の check run が head にありません", ctx))
 		}
 	}
-	if len(findings) > 0 {
-		for _, f := range findings {
-			fmt.Fprintf(out, "❌ %s\n", f)
-		}
-		return xerrors.Wrapf(errReporter, "%s の #%s の head %s で %d 件", base, number, head[:7], len(findings))
+	return findings, counted, nil
+}
+
+// suitePath は、check suite id の run の workflow のファイルを返します。読んだものは paths に覚え、同じ suite を二度
+// 問わない。
+func suitePath(a ghactions.API, paths map[int64]string, id int64) (string, error) {
+	if got, ok := paths[id]; ok {
+		return got, nil
 	}
-	fmt.Fprintf(out, "✅ %s: %s の #%s の head %s の required の名前の check %d 件は、どれも期待する workflow（merge の前の先頭 %s の木）が報告しています\n",
-		toolName, base, number, head[:7], counted, trusted[:7])
-	return nil
+	got, err := ghactions.SuiteWorkflowPath(a, id)
+	if err != nil {
+		return "", err
+	}
+	paths[id] = got
+	return got, nil
 }
 
 // trustedFiles は、trustedRoot が commit から書き出す宣言。
@@ -298,7 +338,7 @@ func writeNew(path string, body []byte) error {
 func expectedReporters(root string, contexts []string) (map[string]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, workflowsDir))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", workflowsDir)
+		return nil, xerrors.Wrapf(err, readFailedFormat, workflowsDir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -310,7 +350,7 @@ func expectedReporters(root string, contexts []string) (map[string]string, error
 	for _, file := range workflow.SelectFiles(names, workflowsDir) {
 		src, err := os.ReadFile(filepath.Clean(filepath.Join(root, file)))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, xerrors.Wrapf(err, readFailedFormat, file)
 		}
 		for _, j := range workflow.SplitJobs(string(src)).Jobs {
 			name := reportedName(j)

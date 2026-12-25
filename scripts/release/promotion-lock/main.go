@@ -131,11 +131,14 @@ func declarations(dir string) (string, string, error) {
 	return d.Branch, owner, nil
 }
 
+// pathErrFormat は、読めないか書けないパスと、その理由を添える形。
+const pathErrFormat = "%s: %v"
+
 // soleOwner は、CODEOWNERS の所有者の欄がすべて同じ1人の個人であるとき、その login を返します。
 func soleOwner(path string) (string, error) {
 	f, err := os.Open(filepath.Clean(path))
 	if err != nil {
-		return "", xerrors.Wrapf(errUsage, "%s: %v", path, err)
+		return "", xerrors.Wrapf(errUsage, pathErrFormat, path, err)
 	}
 	defer func() { _ = f.Close() }()
 	owners := map[string]bool{}
@@ -157,7 +160,7 @@ func soleOwner(path string) (string, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return "", xerrors.Wrapf(errUsage, "%s: %v", path, err)
+		return "", xerrors.Wrapf(errUsage, pathErrFormat, path, err)
 	}
 	if len(owners) != 1 {
 		return "", xerrors.Wrapf(errUsage, "%s の所有者が1人ではありません（%d 人）", path, len(owners))
@@ -197,10 +200,10 @@ func runGate(a api, args []string, getenv func(string) string, branch, owner str
 		return xerrors.Wrapf(errWrite, "受付の組: %v", err)
 	}
 	if err := os.MkdirAll(filepath.Dir(filepath.Clean(file)), 0o750); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", file, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, file, err)
 	}
 	if err := os.WriteFile(filepath.Clean(file), append(data, '\n'), 0o600); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", file, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, file, err)
 	}
 	lines := outputLines(v)
 	if err := appendFile(output, strings.Join(lines, "\n")+"\n"); err != nil {
@@ -276,11 +279,11 @@ func appendFile(path, text string) error {
 	}
 	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, path, err)
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := fmt.Fprint(f, text); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, path, err)
 	}
 	return nil
 }

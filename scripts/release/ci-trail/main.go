@@ -286,31 +286,36 @@ func partitionRegions(expr hclsyntax.Expression, partition string) ([]string, er
 			continue
 		}
 
-		call, ok := item.ValueExpr.(*hclsyntax.FunctionCallExpr)
-		if !ok || call.Name != "toset" || len(call.Args) != 1 {
-			return nil, xerrors.Wrap(errRegions, "toset([...]) ではありません")
-		}
-
-		tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
-		if !ok || len(tuple.Exprs) == 0 {
-			return nil, xerrors.Wrap(errRegions, "空か、一覧ではありません")
-		}
-
-		regions := make([]string, 0, len(tuple.Exprs))
-
-		for _, e := range tuple.Exprs {
-			v, diags := e.Value(nil)
-			if diags.HasErrors() || v.Type() != cty.String || !publicdiag.IsRegion(v.AsString()) {
-				return nil, xerrors.Wrap(errRegions, "リージョンの名前の文字列でない要素があります")
-			}
-
-			regions = append(regions, v.AsString())
-		}
-
-		return regions, nil
+		return tosetRegions(item.ValueExpr)
 	}
 
 	return nil, xerrors.Wrap(errRegions, partition+" の key がありません")
+}
+
+// tosetRegions は、`toset([...])` の式から、リージョンの名前を読みます。
+func tosetRegions(expr hclsyntax.Expression) ([]string, error) {
+	call, ok := expr.(*hclsyntax.FunctionCallExpr)
+	if !ok || call.Name != "toset" || len(call.Args) != 1 {
+		return nil, xerrors.Wrap(errRegions, "toset([...]) ではありません")
+	}
+
+	tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
+	if !ok || len(tuple.Exprs) == 0 {
+		return nil, xerrors.Wrap(errRegions, "空か、一覧ではありません")
+	}
+
+	regions := make([]string, 0, len(tuple.Exprs))
+
+	for _, e := range tuple.Exprs {
+		v, diags := e.Value(nil)
+		if diags.HasErrors() || v.Type() != cty.String || !publicdiag.IsRegion(v.AsString()) {
+			return nil, xerrors.Wrap(errRegions, "リージョンの名前の文字列でない要素があります")
+		}
+
+		regions = append(regions, v.AsString())
+	}
+
+	return regions, nil
 }
 
 // regionList は、root の region と us-east-1 と集合を、重ねずに並べます。
@@ -447,9 +452,7 @@ func keyEvents(d deps, profile string, regions, used []string, start string, key
 		for _, region := range regions {
 			events, unread, err := lookup(d, profile, region, "AccessKeyId", key, start)
 			if err != nil && !slices.Contains(used, region) && xerrors.Is(err, errAWS) {
-				if !slices.Contains(f.unreadRegions, region) {
-					f.unreadRegions = append(f.unreadRegions, region)
-				}
+				f.addUnreadRegion(region)
 
 				continue
 			}
@@ -460,23 +463,34 @@ func keyEvents(d deps, profile string, regions, used []string, start string, key
 
 			f.seen += len(events)
 			f.unread += unread
-
-			for _, ev := range events {
-				switch {
-				case ev.ErrorCode != "":
-					f.failed = append(f.failed, ev)
-				case ev.EventName == "AssumeRole":
-					if k := ev.accessKey(); k != "" && !slices.Contains(f.members, k) {
-						f.members = append(f.members, k)
-					}
-				}
-			}
+			f.addEvents(events)
 		}
 	}
 
 	sortEvents(f.failed)
 
 	return f, nil
+}
+
+// addUnreadRegion は、引けなかったリージョン region を、重ねずに unreadRegions へ足します。
+func (f *keyFindings) addUnreadRegion(region string) {
+	if !slices.Contains(f.unreadRegions, region) {
+		f.unreadRegions = append(f.unreadRegions, region)
+	}
+}
+
+// addEvents は、失敗した event を failed へ、成功した AssumeRole が返した key を重ねずに members へ足します。
+func (f *keyFindings) addEvents(events []trailEvent) {
+	for _, ev := range events {
+		switch {
+		case ev.ErrorCode != "":
+			f.failed = append(f.failed, ev)
+		case ev.EventName == "AssumeRole":
+			if k := ev.accessKey(); k != "" && !slices.Contains(f.members, k) {
+				f.members = append(f.members, k)
+			}
+		}
+	}
 }
 
 // sortEvents は、event を時刻の順に並べます。拒否の時刻を権限の更新の時刻と比べるのに使う。

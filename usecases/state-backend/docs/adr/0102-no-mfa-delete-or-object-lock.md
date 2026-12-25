@@ -1,4 +1,4 @@
-# ADR-0102: state Bucket に MFA delete と Object Lock を掛けない
+# ADR-0102: Do not apply MFA delete or Object Lock to the state Bucket
 
 - Status: Accepted
 - Date: 2026-10-25
@@ -7,59 +7,59 @@
 
 ## Context
 
-S3 は、版の削除と版管理の停止に MFA を要求する MFA delete と、object の上書きと削除を期間で禁じる Object Lock を持つ。Security Hub の S3.20 は MFA delete を推奨する。
+S3 has MFA delete, which requires MFA for deleting versions and suspending versioning, and Object Lock, which forbids overwriting and deleting objects for a period. Security Hub S3.20 recommends MFA delete.
 
-MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない。bootstrap は root を使わず（`docs/setup/bootstrap.md`）、state Bucket は lifecycle を持つ（state-backend/ADR-0103 (expire-noncurrent-state-versions)）。Object Lock は、S3 backend が lock file（`<key>.tflock`）を置いて消す動作と、Bucket の破棄に干渉する。
+Only the Bucket owner (root) can enable MFA delete, and it cannot be used together with a lifecycle configuration. Bootstrap does not use root (`docs/setup/bootstrap.md`), and the state Bucket has a lifecycle (state-backend/ADR-0103 (expire-noncurrent-state-versions)). Object Lock interferes with the S3 backend placing and removing the lock file (`<key>.tflock`), and with destroying the Bucket.
 
 ## Decision
 
-1. state Bucket に MFA delete を有効にしない。
-2. state Bucket に Object Lock を有効にしない。
-3. state の上書きと削除への耐性は、版管理（`Enabled`）と、上書きされた版を保持日数のあいだ残す lifecycle（state-backend/ADR-0103）と、bootstrap の段4 で入り、段5 の最初の変更で bootstrap の実行者の例外を外す拒否（state と lock file の書き込みを apply の role ごとに限る。repository-wide/ADR-0604 (state-split-by-apply-role) 決定9・10、state-backend/ADR-0104 (state-object-write-deny)）で担う。
-4. 決定1・2 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。決定1 について KICS の c5b31ab9（MFA delete）を `modules/s3/main.tf` に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。
+1. Do not enable MFA delete on the state Bucket.
+2. Do not enable Object Lock on the state Bucket.
+3. Resistance to overwriting and deleting state is carried by versioning (`Enabled`), the lifecycle that keeps overwritten versions for the retention period (state-backend/ADR-0103), and the deny that enters at bootstrap stage 4 and removes the bootstrap executor's exception at the first change of stage 5 (limiting writes of state and the lock file per apply role; repository-wide/ADR-0604 (state-split-by-apply-role) decisions 9 and 10, state-backend/ADR-0104 (state-object-write-deny)).
+4. Record decisions 1 and 2 as deviations from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11). For decision 1, suppress KICS c5b31ab9 (MFA delete) limited to `modules/s3/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: MFA delete を有効にする
+### Option A: Enable MFA delete
 
-root での操作が要り、bootstrap の実行者を一時 IAM user に限る方針と両立しない。lifecycle と併用できない。
+It needs an operation as root, and it is not compatible with the policy of limiting the bootstrap executor to a temporary IAM user. It cannot be used together with a lifecycle.
 
-### 案B: Object Lock（governance）を掛ける
+### Option B: Apply Object Lock (governance)
 
-lock file の削除が保持期間に当たる。保持期間の間、Bucket を destroy できなくなる。
+Deleting the lock file hits the retention period. During the retention period, the Bucket cannot be destroyed.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 高 | 高 | 中 |
-| Testability | 低（root が要る） | 低（破棄できない） | 高 |
-| Contract Clarity | 中 | 低 | 高 |
-| Maintainability | 低（lifecycle と排他） | 低 | 高 |
-| Scope Control | 低 | 低 | 高 |
+| Security | High | High | Medium |
+| Testability | Low (root is needed) | Low (cannot be destroyed) | High |
+| Contract Clarity | Medium | Low | High |
+| Maintainability | Low (mutually exclusive with lifecycle) | Low | High |
+| Scope Control | Low | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-state の版を、書き込みの権限を持つ主体からも守ること。
+Protecting state versions even from principals that have write permission.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: state Bucket の版管理が `Enabled` であり、上書きされた state の旧版が保持日数のあいだ残ること（state-backend/ADR-0103）
-- 保証しないこと: bootstrap の段5 より前に、書き込みを apply の role に限ること。書き込みの権限を持つ主体による版の削除を防ぐこと。保持日数を過ぎた旧版が残ること
+- Guaranteed: the versioning of the state Bucket is `Enabled`, and old versions of overwritten state remain for the retention period (state-backend/ADR-0103)
+- Not guaranteed: limiting writes to the apply roles before bootstrap stage 5. Preventing deletion of versions by principals that have write permission. Old versions remaining after the retention period
 
-## 検証方法
+## Verification
 
-- Unit Test: `modules/s3/tests/naming.tftest.hcl` の `bucket_attributes` が、版管理が `Enabled` であることを mock の plan で確かめる
-- Policy Test: `plan.state_backend_bucket`（`PLAN-SBB-*`）が、state Bucket（払い出した state Bucket を含む）ごとに、`object_lock_enabled` が plan で `false` に決まること、同じ plan にその Bucket を指すか指す先が plan で決まらない `aws_s3_bucket_object_lock_configuration` が無いこと、その Bucket の `aws_s3_bucket_versioning` が `mfa` を持たず、`mfa_delete` が `Enabled` に決まらず、`status` が `Enabled` であることを確かめる。reference の plan、env の identity root の mock の plan、CI の plan と apply の plan に掛かる
-- Security: `make kics` が c5b31ab9 を `modules/s3/main.tf` 以外の path で報告しないこと。抑止の宣言は同ファイル先頭の `kics-scan disable` が持つ
+- Unit Test: `bucket_attributes` in `modules/s3/tests/naming.tftest.hcl` confirms with a mock plan that versioning is `Enabled`
+- Policy Test: `plan.state_backend_bucket` (`PLAN-SBB-*`) confirms, for each state Bucket (including provisioned state Buckets), that `object_lock_enabled` is determined as `false` in the plan, that the same plan has no `aws_s3_bucket_object_lock_configuration` that points at that Bucket or whose target is not determined in the plan, and that the Bucket's `aws_s3_bucket_versioning` has no `mfa`, `mfa_delete` is not determined as `Enabled`, and `status` is `Enabled`. It applies to the reference plan, the mock plans of the envs' identity roots, and CI's plans and apply plans
+- Security: `make kics` does not report c5b31ab9 on paths other than `modules/s3/main.tf`. The `kics-scan disable` at the top of that file holds the suppression declaration
 
-## 影響
+## Consequences
 
-段4 の apply までの間、state Bucket への書き込みを拒否する宣言は無い。その間、管理アカウントで S3 の書き込み権限を持つ IAM 主体は、誰でも state を上書きできる。段4 から段5 の最初の変更までは、bootstrap の実行者も identity root の state に書ける。
+Until the stage 4 apply, there is no declaration that denies writes to the state Bucket. During that time, any IAM principal with S3 write permission in the management account can overwrite the state. From stage 4 until the first change of stage 5, the bootstrap executor can also write to the identity root's state.
 
-## 見直し条件
+## Conditions for revisiting
 
-- root を使わずに MFA delete を有効にする手段を AWS が提供したとき
-- S3 backend が Object Lock の掛かった Bucket での lock file を扱えるようになったとき
+- When AWS provides a means of enabling MFA delete without using root
+- When the S3 backend can handle the lock file in a Bucket with Object Lock
