@@ -173,7 +173,7 @@ func Test_run(t *testing.T) {
 		t.Helper()
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(rs...))
 		api, _ := fakeAPI(list)
-		return runWith(prArgs("poll", extra...), g.reader(), ciEnv, out, api, newFakeClock().clock())
+		return runWith(prArgs("poll", extra...), g.reader(), prEnv(t, "head"), out, api, newFakeClock().clock())
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -381,7 +381,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			list, n := listSeq(t, runsQuery{}, runs())
 			api, _ := fakeAPI(list)
-			err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+			err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 			require.ErrorIs(t, err, checksdecl.ErrDecl)
 			assert.Equal(t, 0, *n)
 		})

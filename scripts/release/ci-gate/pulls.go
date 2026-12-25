@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+
+	"scripts/lib/xerrors"
+)
+
+// pullsPerPage は、Pull Request の一覧の API の1頁の件数（上限）。
+const pullsPerPage = 100
+
+// ownPull は、gate を起動した Pull Request。headRepo は head のリポジトリの ID（消えていれば零）、headOwner はその所有者。
+type ownPull struct {
+	number    int
+	headSHA   string
+	headRef   string
+	headRepo  int64
+	headOwner string
+	base      string
+}
+
+// readOwnPull は、イベントの payload のファイル path（GITHUB_EVENT_PATH）から、gate を起動した Pull Request を読む。
+// head のブランチ名は fork の側が決める字面なので、シェルを通さずに payload から読む。payload の head が head と違うか、要る値が
+// 無ければ使い方の誤り。head のリポジトリだけは、fork が消えると無くなるので、無くても誤りにしない。
+func readOwnPull(path, head, baseRef string) (ownPull, error) {
+	if path == "" {
+		return ownPull{}, xerrors.Wrap(errUsage, "poll には GITHUB_EVENT_PATH が要ります")
+	}
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH: %v", err)
+	}
+	var e struct {
+		PullRequest struct {
+			Number int `json:"number"`
+			Head   struct {
+				SHA  string `json:"sha"`
+				Ref  string `json:"ref"`
+				Repo struct {
+					ID    int64 `json:"id"`
+					Owner struct {
+						Login string `json:"login"`
+					} `json:"owner"`
+				} `json:"repo"`
+			} `json:"head"`
+		} `json:"pull_request"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH: %v", err)
+	}
+	h := e.PullRequest.Head
+	if e.PullRequest.Number <= 0 || h.Ref == "" || h.SHA != head {
+		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH の Pull Request（番号 %d、head %q）が head %s のものではありません", e.PullRequest.Number, h.SHA, head)
+	}
+	return ownPull{number: e.PullRequest.Number, headSHA: h.SHA, headRef: h.Ref, headRepo: h.Repo.ID, headOwner: h.Repo.Owner.Login, base: baseRef}, nil
+}
+
+// listedPull は、Pull Request の一覧の1件のうち、gate が読む値。
+type listedPull struct {
+	Number int `json:"number"`
+	Head   struct {
+		SHA  string  `json:"sha"`
+		Repo repoRef `json:"repo"`
+	} `json:"head"`
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+// pullsLister は、owner のブランチ branch を head とする Pull Request を、閉じたものも含めて新しい順に1頁返す。
+type pullsLister func(ctx context.Context, owner, branch string) ([]listedPull, error)
+
+// ghPulls は、Pull Request の一覧の API の先頭の頁を読む。
+func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, branch string) ([]listedPull, error) {
+	v := url.Values{"state": {"all"}, "head": {owner + ":" + branch}, "per_page": {strconv.Itoa(pullsPerPage)}}
+	body, _, err := ghGet(ctx, client, repoURL+"/pulls?"+v.Encode(), token)
+	if err != nil {
+		return nil, err
+	}
+	var out []listedPull
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, xerrors.Wrapf(errRunsAPI, "Pull Request の一覧: %v", err)
+	}
+	return out, nil
+}
+
+// attributed は、list の返す run のうち Pull Request に結び付かないもの（fork の Pull Request の run は、いつもこの形）を、
+// pulls の一覧で own のものと決められれば own の base に結び付けて返す runsLister を返す。決められない run はそのまま返すので、
+// latestRuns が宛先の曖昧として扱う。
+//
+// Pull Request の一覧は、run の一覧の後に読む。先に読むと、その間に作られた Pull Request の run を own のものと取り違える。
+func attributed(list runsLister, pulls pullsLister, own ownPull) runsLister {
+	return func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
+		runs, rate, err := list(ctx, q)
+		if err != nil || own.headRepo == 0 || !slices.ContainsFunc(runs, wfRun.unattached) {
+			return runs, rate, err
+		}
+		ps, err := pulls(ctx, own.headOwner, own.headRef)
+		if err != nil {
+			return nil, rate, err
+		}
+		return attribute(runs, own, ownsHead(ps, own)), rate, nil
+	}
+}
+
+// unattached は、run がどの Pull Request にも結び付いていないかを返す。
+func (r wfRun) unattached() bool { return len(r.pulls()) == 0 }
+
+// ownsHead は、head のブランチを own と共にする Pull Request の一覧 ps から、own の head の commit の run を own のものと決められるかを
+// 返す。own がいまの head と base で一覧に在り、同じ commit を別の base へ出した Pull Request が、閉じたものも含めて1件も
+// 無いときだけ決められる。一覧が1頁に収まらなければ決めない。
+func ownsHead(ps []listedPull, own ownPull) bool {
+	if len(ps) >= pullsPerPage {
+		return false
+	}
+	found := false
+	for _, p := range ps {
+		switch {
+		case p.Head.SHA != own.headSHA:
+		case p.Number == own.number:
+			found = p.Base.Ref == own.base && p.Head.Repo.ID == own.headRepo
+		case p.Base.Ref != own.base:
+			return false
+		}
+	}
+	return found
+}
+
+// attribute は、runs のうち Pull Request に結び付かない run を、head のリポジトリとブランチで分ける。own と違うと分かる run は
+// 別の Pull Request のものなので落とし、同じ run は、owns なら own の base に結び付ける。
+func attribute(runs []wfRun, own ownPull, owns bool) []wfRun {
+	out := make([]wfRun, 0, len(runs))
+	for _, r := range runs {
+		if r.unattached() && r.HeadRepository.ID != 0 && r.HeadBranch != "" {
+			if r.HeadRepository.ID != own.headRepo || r.HeadBranch != own.headRef {
+				continue
+			}
+			if owns {
+				var p runPull
+				p.Base.Ref = own.base
+				r.PullRequests = &[]runPull{p}
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}

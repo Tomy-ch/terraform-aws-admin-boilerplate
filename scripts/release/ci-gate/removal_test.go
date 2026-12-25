@@ -163,7 +163,7 @@ func Test_run_changes_removal(t *testing.T) {
 			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, removal))
 			api, _ := fakeAPI(list)
 			var w bytes.Buffer
-			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), ciEnv, &w, api, newFakeClock().clock())
+			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), prEnv(t, head), &w, api, newFakeClock().clock())
 			require.ErrorIs(t, err, errFailed)
 			assert.Contains(t, w.String(), "| removed | はい | はい | skipped（試行 1） | ❌ |")
 			assert.Contains(t, w.String(), "取り除きに関わる: はい")

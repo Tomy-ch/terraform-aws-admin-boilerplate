@@ -39,6 +39,8 @@ type wfRun struct {
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
+	// HeadRepository は、head のブランチを持つリポジトリ。fork の Pull Request では fork の側。
+	HeadRepository repoRef `json:"head_repository"`
 	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
 	PullRequests *[]runPull `json:"pull_requests"`
 	// ambiguous は、宛先で照らした run が、別の宛先の Pull Request にも結び付くか、どの Pull Request にも結び付かないこと。
@@ -52,6 +54,11 @@ func (r wfRun) pulls() []runPull {
 		return nil
 	}
 	return *r.PullRequests
+}
+
+// repoRef は、API の応答のリポジトリのうち、gate が読む値。消えたリポジトリでは零。
+type repoRef struct {
+	ID int64 `json:"id"`
 }
 
 // runPull は、run に結び付いた Pull Request のうち、gate が読む値。
@@ -98,21 +105,26 @@ type runsLister func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error
 // runCreated は、ID の workflow run が作られた時刻を返す。
 type runCreated func(ctx context.Context, id int64) (time.Time, error)
 
-// runsAPI は、gate が使う workflow runs の API。
+// runsAPI は、gate が使う GitHub の API。
 type runsAPI struct {
 	list    runsLister
 	created runCreated
+	pulls   pullsLister
 }
 
-// ghAPI は、GitHub の REST API の workflow runs を読む runsAPI を返す。base は API の URL、repo は owner/name。
+// ghAPI は、GitHub の REST API を読む runsAPI を返す。base は API の URL、repo は owner/name。
 func ghAPI(client *http.Client, base, repo, token string) runsAPI {
-	root := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/actions/runs"
+	repoURL := strings.TrimSuffix(base, "/") + "/repos/" + repo
+	root := repoURL + "/actions/runs"
 	return runsAPI{
 		list: func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 			return ghRuns(ctx, client, root, token, q)
 		},
 		created: func(ctx context.Context, id int64) (time.Time, error) {
 			return ghRunCreated(ctx, client, root, token, id)
+		},
+		pulls: func(ctx context.Context, owner, branch string) ([]listedPull, error) {
+			return ghPulls(ctx, client, repoURL, token, owner, branch)
 		},
 	}
 }

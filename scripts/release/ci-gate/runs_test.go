@@ -59,7 +59,7 @@ func listOf(srv *httptest.Server) runsLister {
 func Test_ghAPI(t *testing.T) {
 	t.Parallel()
 
-	t.Run("list は actions/runs を、created は actions/runs/<ID> を読む", func(t *testing.T) {
+	t.Run("list・created は actions/runs の下を、pulls は pulls を読む", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -67,6 +67,8 @@ func Test_ghAPI(t *testing.T) {
 				writeJSON(t, w, map[string]any{"total_count": 1, "workflow_runs": []wfRun{done(1, wfA, "success")}})
 			case "/repos/o/r/actions/runs/42":
 				writeJSON(t, w, map[string]any{"created_at": t0})
+			case "/repos/o/r/pulls":
+				writeJSON(t, w, []listedPull{pullOf(7, "head", 100, prTarget)})
 			default:
 				t.Errorf("想定しない path %s", r.URL.Path)
 			}
@@ -78,6 +80,9 @@ func Test_ghAPI(t *testing.T) {
 		created, err := api.created(context.Background(), 42)
 		require.NoError(t, err)
 		assert.True(t, t0.Equal(created))
+		pulls, err := api.pulls(context.Background(), "own", "feature/x")
+		require.NoError(t, err)
+		assert.Len(t, pulls, 1)
 	})
 }
 

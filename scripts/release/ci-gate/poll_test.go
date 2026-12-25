@@ -752,7 +752,7 @@ func Test_realClock(t *testing.T) {
 	})
 }
 
-// fakeAPI は、list と、gate の run の作成を t0として返す runsAPI。created に渡された ID を覚える。
+// fakeAPI は、list と、gate の run の作成を t0として返す runsAPI。pulls は nil なので、呼べば落ちる。created に渡された ID を覚える。
 func fakeAPI(list runsLister) (runsAPI, *int64) {
 	var got int64
 	return runsAPI{list: list, created: func(_ context.Context, id int64) (time.Time, error) {
@@ -763,6 +763,12 @@ func fakeAPI(list runsLister) (runsAPI, *int64) {
 
 // ciEnv は、gate の run の ID を持つ環境変数。
 var ciEnv = envOf(map[string]string{"GITHUB_RUN_ID": "42"})
+
+// prEnv は、head が head の Pull Request 7（リポジトリ 100 のブランチ feature/x から）の gate の環境変数。
+func prEnv(t *testing.T, head string) func(string) string {
+	t.Helper()
+	return envOf(map[string]string{"GITHUB_RUN_ID": "42", "GITHUB_EVENT_PATH": eventFile(t, eventOf(7, head, "feature/x", 100, "own"))})
+}
 
 func Test_runPoll(t *testing.T) {
 	t.Parallel()
@@ -776,7 +782,7 @@ func Test_runPoll(t *testing.T) {
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, id := fakeAPI(list)
 		var out bytes.Buffer
-		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &out, api, newFakeClock().clock()))
+		require.NoError(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
 		assert.Equal(t, int64(42), *id)
 		assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
 		assert.Contains(t, out.String(), "| go | はい | いいえ | run なし | ✅ |")
@@ -791,7 +797,7 @@ func Test_runPoll(t *testing.T) {
 		api, _ := fakeAPI(list)
 		summary := filepath.Join(t.TempDir(), "summary")
 		var out bytes.Buffer
-		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), ciEnv, &out, api, newFakeClock().clock()))
+		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
 		got := out.String()
 		assert.Equal(t, 1, strings.Count(got, "⏳ 待っている検査（起動から 20s）: always\n"))
 		assert.Equal(t, 1, strings.Count(got, "## gate"))
@@ -819,7 +825,38 @@ func Test_runPoll(t *testing.T) {
 			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 			api, _ := fakeAPI(list)
 			fc := &fakeClock{t: t0.Add(10 * time.Minute)}
-			err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock())
+			err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock())
+			if c.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	// forkRun は、どの Pull Request にも結び付かない、fork のブランチの run。
+	forkRun := func() wfRun {
+		r := done(1, ".github/workflows/always.yaml", "success")
+		r.HeadSHA, r.PullRequests, r.HeadRepository.ID = "head", pullsTo(), 100
+		return r
+	}
+	for name, c := range map[string]struct {
+		pulls []listedPull
+		want  error
+	}{
+		"Pull Request に結び付かない run は、一覧で自分のものと決められれば数える":           {[]listedPull{pullOf(7, "head", 100, prTarget)}, nil},
+		"Pull Request に結び付かない run は、同じ head を別の base へ出していれば数えない": {[]listedPull{pullOf(7, "head", 100, prTarget), pullOf(8, "head", 100, "hotfix/x")}, errFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(forkRun()))
+			api, _ := fakeAPI(list)
+			api.pulls = func(_ context.Context, owner, branch string) ([]listedPull, error) {
+				assert.Equal(t, []string{"own", "feature/x"}, []string{owner, branch})
+				return c.pulls, nil
+			}
+			err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 			if c.want == nil {
 				require.NoError(t, err)
 				return
@@ -837,8 +874,17 @@ func Test_runPoll(t *testing.T) {
 		api, _ := fakeAPI(list)
 		start := t0.Add(10 * time.Minute)
 		fc := &fakeClock{t: start}
-		require.ErrorIs(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock()), errTimeout)
+		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()), errTimeout)
 		assert.Equal(t, start.Add(pollTimeout), fc.t)
+	})
+
+	t.Run("GITHUB_EVENT_PATH が無ければ問い合わせずに使い方の誤り", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		list, n := listSeq(t, runsQuery{}, runs())
+		api, _ := fakeAPI(list)
+		require.ErrorIs(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock()), errUsage)
+		assert.Equal(t, 0, *n)
 	})
 
 	t.Run("gate の run の作成の読み取りが rate limit で拒まれたら、待って読み直す", func(t *testing.T) {
@@ -856,7 +902,7 @@ func Test_runPoll(t *testing.T) {
 			return t0, nil
 		}}
 		fc := newFakeClock()
-		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock()))
+		require.NoError(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()))
 		assert.Equal(t, 2, n)
 		assert.Equal(t, 30*time.Second, fc.slept[0])
 	})
@@ -869,7 +915,7 @@ func Test_runPoll(t *testing.T) {
 		r.PullRequests = pullsTo(prTarget, "hotfix/x")
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, _ := fakeAPI(list)
-		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errFailed)
 	})
 
@@ -881,7 +927,7 @@ func Test_runPoll(t *testing.T) {
 		r.PullRequests = pullsTo("hotfix/x")
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, _ := fakeAPI(list)
-		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errNotStarted)
 	})
 
@@ -890,7 +936,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs())
 		api, _ := fakeAPI(list)
-		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errNotStarted)
 	})
 
@@ -899,7 +945,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		list, n := listSeq(t, runsQuery{}, runs())
 		api, _ := fakeAPI(list)
-		err := runWith([]string{"poll", "--decl-rev", "base", "--base", "base", "--head", "head"}, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith([]string{"poll", "--decl-rev", "base", "--base", "base", "--head", "head"}, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errUsage)
 		assert.Equal(t, 0, *n)
 	})
@@ -909,7 +955,8 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		list, n := listSeq(t, runsQuery{}, runs())
 		api, _ := fakeAPI(list)
-		err := runWith(prArgv, g.reader(), envOf(nil), &bytes.Buffer{}, api, newFakeClock().clock())
+		env := envOf(map[string]string{"GITHUB_EVENT_PATH": prEnv(t, "head")("GITHUB_EVENT_PATH")})
+		err := runWith(prArgv, g.reader(), env, &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errUsage)
 		assert.Equal(t, 0, *n)
 	})
@@ -919,7 +966,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		list, n := listSeq(t, runsQuery{}, runs())
 		api := runsAPI{list: list, created: func(context.Context, int64) (time.Time, error) { return time.Time{}, errRunsAPI }}
-		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errRunsAPI)
 		assert.Equal(t, 0, *n)
 	})
@@ -1183,6 +1230,7 @@ func Test_envRuns(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, a.list)
 		assert.NotNil(t, a.created)
+		assert.NotNil(t, a.pulls)
 	})
 
 	t.Run("どちらかが無ければ使い方の誤り", func(t *testing.T) {

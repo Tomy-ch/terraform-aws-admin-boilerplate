@@ -394,13 +394,18 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	if err != nil {
 		return err
 	}
+	own, err := readOwnPull(getenv("GITHUB_EVENT_PATH"), o.head, o.baseRef)
+	if err != nil {
+		return err
+	}
 	ctx := context.Background()
 	deadline := start.Add(pollTimeout)
 	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: start, deadline: deadline}, out)
+	list := attributed(api.list, api.pulls, own)
+	rows, verdict := pollRuns(ctx, list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: start, deadline: deadline}, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
 

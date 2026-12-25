@@ -117,7 +117,7 @@ func Test_run_merge(t *testing.T) {
 		always.HeadSHA, added.HeadSHA = head, head
 		list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, added))
 		api, _ := fakeAPI(list)
-		return runWith([]string{"poll", "--merge", merge, "--head", head, "--base-ref", prTarget}, hostGit(dir), ciEnv, w, api, newFakeClock().clock())
+		return runWith([]string{"poll", "--merge", merge, "--head", head, "--base-ref", prTarget}, hostGit(dir), prEnv(t, head), w, api, newFakeClock().clock())
 	}
 
 	// 分岐の時の base の宣言で判定すると、merge commit の workflow が呼ぶ検査 new を待たずに合格する。
@@ -144,7 +144,7 @@ func Test_run_merge(t *testing.T) {
 		dir, oldBase, merge, _ := mergeRepo(t)
 		list, n := listSeq(t, runsQuery{}, runs())
 		api, _ := fakeAPI(list)
-		err := runWith([]string{"poll", "--merge", merge, "--head", oldBase, "--base-ref", prTarget}, hostGit(dir), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		err := runWith([]string{"poll", "--merge", merge, "--head", oldBase, "--base-ref", prTarget}, hostGit(dir), prEnv(t, oldBase), &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errMerge)
 		assert.Equal(t, 0, *n)
 	})
