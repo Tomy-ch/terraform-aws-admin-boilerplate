@@ -278,31 +278,35 @@ func strictJSON(body []byte, v any) error {
 // 意図の送った時刻の窓で満たす。読み取りは1行に1回（番号 1）で、その結果の記録は読み取りの意図を持つ。意図・結果・
 // 解決・読み取りを持つ試行は、開始の記録が digest を名指す承認の記録を持つ。
 func validateHistory(hist []attemptLog, m manifest, digest, version, env, deployRef string) error {
+	prior := historyProgress{done: map[int]bool{}}
 	for i := range hist {
-		if err := validateAttempt(hist[:i], &hist[i], m, digest, version, env, deployRef); err != nil {
+		if err := validateAttempt(prior, &hist[i], m, digest, version, env, deployRef); err != nil {
 			return err
 		}
+		prior.attempts = hist[:i+1]
+		prior.add(&hist[i])
 	}
 
 	return nil
 }
 
-// priorProgress は、前の試行 prior で結果か解決を得た行の番号の集合と、prior が AWS のエラーか送らなかった結果を持つ
-// （manifest の行の処理を終えた）かを返します。
-func priorProgress(prior []attemptLog) (map[int]bool, bool) {
-	done, ended := map[int]bool{}, false
-	for i := range prior {
-		a := &prior[i]
-		for n, r := range a.Results {
-			ended = ended || r.ErrorCode != "" || r.NotSent != ""
-			done[n] = true
-		}
-		for n := range a.Resolutions {
-			done[n] = true
-		}
-	}
+// historyProgress は、ある試行より前の試行 attempts と、そこまでの manifest の行の進みです。done は結果か解決を得た行の番号の
+// 集合、ended は AWS のエラーか送らなかった結果を持つ（manifest の行の処理を終えた）かを表します。
+type historyProgress struct {
+	attempts []attemptLog
+	done     map[int]bool
+	ended    bool
+}
 
-	return done, ended
+// add は、試行 a の結果と解決を行の進みへ加えます。
+func (p *historyProgress) add(a *attemptLog) {
+	for n, r := range a.Results {
+		p.ended = p.ended || r.ErrorCode != "" || r.NotSent != ""
+		p.done[n] = true
+	}
+	for n := range a.Resolutions {
+		p.done[n] = true
+	}
 }
 
 func parseTime(s string) (time.Time, bool) {
@@ -330,9 +334,8 @@ func attemptWindow(a *attemptLog) (from, to time.Time, ok bool) {
 	return started, to, true
 }
 
-func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env, deployRef string) error {
+func validateAttempt(prior historyProgress, a *attemptLog, m manifest, digest, version, env, deployRef string) error {
 	k := a.Start.Attempt
-	done, ended := priorProgress(prior)
 	within, err := checkAttemptHead(a, digest, m.Local != nil)
 	if err != nil {
 		return err
@@ -346,7 +349,7 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 			return err
 		}
 	}
-	if active && ended {
+	if active && prior.ended {
 		return xerrors.Wrapf(errRecord, "試行 %d は、前の試行で終わった manifest の行を処理しています", k)
 	}
 
@@ -354,9 +357,9 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 	for n := 1; n <= len(m.Lines); n++ {
 		r := a.lineRecords(n)
 		switch {
-		case done[n] && r.active():
+		case prior.done[n] && r.active():
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d は、前の試行で済んだ行の記録を持ちます", k, n)
-		case done[n]:
+		case prior.done[n]:
 			continue
 		case !r.active():
 			stopped = true
@@ -365,7 +368,7 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 		case stopped:
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の記録が、済まなかった前の行の後にあります", k, n)
 		}
-		if err := checkLineRecords(prior, m.Lines[n-1], k, n, r, within); err != nil {
+		if err := checkLineRecords(prior.attempts, m.Lines[n-1], k, n, r, within); err != nil {
 			return err
 		}
 		if err := checkLineConfirm(a, m, digest, version, n, r, within); err != nil {

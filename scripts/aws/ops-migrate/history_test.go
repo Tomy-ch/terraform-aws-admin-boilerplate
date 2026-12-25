@@ -498,40 +498,50 @@ func Test_validResolution(t *testing.T) {
 	})
 }
 
-func Test_priorProgress(t *testing.T) {
+func Test_historyProgress_add(t *testing.T) {
 	t.Parallel()
 
-	t.Run("前の試行が無ければ、済んだ行は無く、終えてもいない", func(t *testing.T) {
+	added := func(attempts ...*attemptLog) historyProgress {
+		p := historyProgress{done: map[int]bool{}}
+		for _, a := range attempts {
+			p.add(a)
+		}
+
+		return p
+	}
+	ok := newAttemptLog()
+	ok.Results[1] = resultRecord{Requests: 1}
+
+	t.Run("記録の無い試行は、行の進みを変えない", func(t *testing.T) {
 		t.Parallel()
 
-		done, ended := priorProgress(nil)
-		assert.Empty(t, done)
-		assert.False(t, ended)
+		p := added(newAttemptLog())
+		assert.Empty(t, p.done)
+		assert.False(t, p.ended)
 	})
 
 	t.Run("結果か解決を得た行を済んだ行とし、成功の結果だけなら終えていない", func(t *testing.T) {
 		t.Parallel()
 
-		first, second := newAttemptLog(), newAttemptLog()
-		first.Results[1] = resultRecord{Requests: 1}
-		second.Resolutions[2] = resolutionRecord{IntentAttempt: 1}
-		done, ended := priorProgress([]attemptLog{*first, *second})
-		assert.Equal(t, map[int]bool{1: true, 2: true}, done)
-		assert.False(t, ended)
+		resolved := newAttemptLog()
+		resolved.Resolutions[2] = resolutionRecord{IntentAttempt: 1}
+		p := added(ok, resolved)
+		assert.Equal(t, map[int]bool{1: true, 2: true}, p.done)
+		assert.False(t, p.ended)
 	})
 
 	for name, res := range map[string]resultRecord{
 		"AWS のエラーの結果": {Requests: 1, ErrorCode: "AccessDeniedException"},
 		"送らなかった結果":    {NotSent: "expired"},
 	} {
-		t.Run(name+"があれば、その行を済んだ行とし、終えている", func(t *testing.T) {
+		t.Run(name+"があれば、その行を済んだ行とし、後に成功が続いても終えたまま", func(t *testing.T) {
 			t.Parallel()
 
-			a := newAttemptLog()
-			a.Results[3] = res
-			done, ended := priorProgress([]attemptLog{*a})
-			assert.Equal(t, map[int]bool{3: true}, done)
-			assert.True(t, ended)
+			stopped := newAttemptLog()
+			stopped.Results[3] = res
+			p := added(stopped, ok)
+			assert.Equal(t, map[int]bool{1: true, 3: true}, p.done)
+			assert.True(t, p.ended)
 		})
 	}
 }
@@ -545,7 +555,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", ""))
+		require.NoError(t, validateAttempt(historyProgress{}, a, manifest{}, "d", "v1", "stg", ""))
 	})
 }
 

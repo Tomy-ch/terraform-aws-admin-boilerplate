@@ -57,6 +57,8 @@ var (
 	errLocalInit  = xerrors.New("❌ terraform init が失敗しました")
 	errLocalPlan  = xerrors.New("❌ terraform plan が失敗しました")
 	errLocalLog   = xerrors.New("❌ plan の log を書けません")
+	// errStepTool は、段が、渡された道具のものでないことです。
+	errStepTool = xerrors.New("❌ 道具の段ではありません")
 )
 
 type toolFunc = toolrun.Func
@@ -117,7 +119,7 @@ func gitCommand(ctx context.Context, step string) *exec.Cmd {
 		// object の名前は stdin の1行（<commit>:<path>）。
 		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "cat-file", "--batch")
 	default:
-		return errorCommand(ctx, xerrors.Newf("git の段ではありません: %s", step))
+		return errorCommand(ctx, xerrors.Wrapf(errStepTool, "git: %s", step))
 	}
 }
 
@@ -154,7 +156,7 @@ func awsCommand(ctx context.Context, step string, operands []string) *exec.Cmd {
 	case stepKMSDescribeKey:
 		return exec.CommandContext(ctx, "aws", "kms", "describe-key", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	default:
-		return errorCommand(ctx, xerrors.Newf("aws の段ではありません: %s", step))
+		return errorCommand(ctx, xerrors.Wrapf(errStepTool, "aws: %s", step))
 	}
 }
 
