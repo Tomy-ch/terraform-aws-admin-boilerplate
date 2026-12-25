@@ -322,7 +322,7 @@ func checkLivePermissions(o liveOptions, out io.Writer, d deps) (err error) {
 	}
 
 	if skReason != "" {
-		sk = "arn:aws:kms:" + n.region + ":" + n.account + ":key/unknown"
+		sk = arnPrefixKMS + n.region + ":" + n.account + ":key/unknown"
 	}
 
 	if err := runCanary(q, n, stackInstanceRows(n, otherRegion(n))); err != nil {

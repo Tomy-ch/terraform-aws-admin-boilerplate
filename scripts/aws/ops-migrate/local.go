@@ -37,6 +37,8 @@ const (
 	maxBasisBytes     = 2000
 	// confirmHeadLen は、確認の打ち込みで求める digest の先頭の文字数です。
 	confirmHeadLen = 12
+	// confirmUnwritable は、確認の表示を端末へ書けないときの errOutput の詳細です。
+	confirmUnwritable = "確認を出せません"
 )
 
 var (
@@ -282,7 +284,7 @@ func newConsole(d deps) console {
 // ask は、prompt を出して1行を読み、前後の空白を落として返します。読めなければ errConfirm です。
 func (c console) ask(prompt string) (string, error) {
 	if _, err := io.WriteString(c.out, prompt); err != nil {
-		return "", xerrors.Wrap(errOutput, "確認を出せません")
+		return "", xerrors.Wrap(errOutput, confirmUnwritable)
 	}
 	line, err := c.in.ReadString('\n')
 	if err != nil && (!xerrors.Is(err, io.EOF) || line == "") {
@@ -317,7 +319,7 @@ func (c console) confirmApply(m manifest, digest, version, project string) error
 	}
 	if _, err := fmt.Fprintf(c.out, "手元の経路の apply（ADR-0606 決定19）\n契機: %s\n根拠: %s\nenv=%s region=%s execution_id=%s\nmanifest_digest=%s\nmanifest_version_id=%s\n行: %d 件\n",
 		m.Local.Trigger, m.Local.Basis, m.Env, m.Region, m.ExecutionID, digest, version, len(m.Lines)); err != nil {
-		return xerrors.Wrap(errOutput, "確認を出せません")
+		return xerrors.Wrap(errOutput, confirmUnwritable)
 	}
 	if err := printSummaries(c.out, m.Lines); err != nil {
 		return err
@@ -339,7 +341,7 @@ func (c console) printArgv(l manifestLine) error {
 		return err
 	}
 	if _, err := fmt.Fprintf(c.out, "行 %d（%s）: %s\n", l.N, l.Action, argv); err != nil {
-		return xerrors.Wrap(errOutput, "確認を出せません")
+		return xerrors.Wrap(errOutput, confirmUnwritable)
 	}
 
 	return nil
@@ -357,13 +359,13 @@ func (c console) confirmLine(l manifestLine, project string) (string, error) {
 		summary = "（伏せた要約）"
 	}
 	if _, err := fmt.Fprintf(c.out, "行 %d は approve の行です: %s\n", l.N, summary); err != nil {
-		return "", xerrors.Wrap(errOutput, "確認を出せません")
+		return "", xerrors.Wrap(errOutput, confirmUnwritable)
 	}
 	if err := c.printArgv(l); err != nil {
 		return "", err
 	}
 	if _, err := fmt.Fprintf(c.out, "line_digest=%s\n", ld); err != nil {
-		return "", xerrors.Wrap(errOutput, "確認を出せません")
+		return "", xerrors.Wrap(errOutput, confirmUnwritable)
 	}
 
 	return ld, c.confirm(ld, project)

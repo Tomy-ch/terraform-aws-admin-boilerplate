@@ -20,6 +20,8 @@ import (
 const (
 	envDir             = "env"
 	identityUseCaseDir = "usecases/deployment-identity"
+	// environmentLabel は、所見の文で environment の名前の前に置く語。
+	environmentLabel = "environment "
 )
 
 // identitySuffixes は、deployment-identity の role の信頼条件が名指す environment 名の接尾辞 `-<role>`。
@@ -97,7 +99,7 @@ func identityEnvs(root string) ([]string, error) {
 func moduleEnvs(path, target string) ([]string, int, error) {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, 0, xerrors.Wrapf(err, "%s の読み取り", path)
+		return nil, 0, xerrors.Wrapf(err, readFailedFormat, path)
 	}
 	mentioned := bytes.Count(src, []byte(identityUseCaseDir))
 	file, diags := hclsyntax.ParseConfig(src, path, hcl.InitialPos)
@@ -159,7 +161,7 @@ func checkIdentityEnvironments(envs []string, declared []environment) error {
 		known[env] = true
 		for _, role := range cientry.RolesFor(env) {
 			if !names[env+"-"+role] {
-				problems = append(problems, "environment "+env+"-"+role+" が宣言にありません")
+				problems = append(problems, environmentLabel+env+"-"+role+" が宣言にありません")
 			}
 		}
 	}
@@ -168,9 +170,9 @@ func checkIdentityEnvironments(envs []string, declared []environment) error {
 		switch {
 		case !ok:
 		case !known[base]:
-			problems = append(problems, "environment "+e.Name+" に当たる deployment-identity の env がありません")
+			problems = append(problems, environmentLabel+e.Name+" に当たる deployment-identity の env がありません")
 		case !slices.Contains(cientry.RolesFor(base), strings.TrimPrefix(suffix, "-")):
-			problems = append(problems, "environment "+e.Name+" の role を env "+base+" には作りません")
+			problems = append(problems, environmentLabel+e.Name+" の role を env "+base+" には作りません")
 		}
 	}
 	if len(problems) > 0 {

@@ -137,66 +137,87 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 	key := name + " " + strings.Join(args[:min(2, len(args))], " ")
 	switch {
 	case key == "git remote get-url":
-		remote := map[string]string{"origin": f.origin, "upstream": f.upstream}[args[2]]
-		if remote == "" {
-			return nil, errors.New("no such remote")
-		}
-		return []byte(remote + "\n"), nil
+		return f.remoteURL(args[2])
 	case key == "gh auth status":
 		if f.authFail {
 			return nil, errors.New("not logged in")
 		}
 		return nil, nil
 	case name == "gh" && args[0] == "api" && slices.Contains(args, "--paginate"):
-		if f.recentErr {
-			return nil, errors.New("api failed")
-		}
-		if f.recent != "" {
-			return []byte(f.recent), nil
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		var b strings.Builder
-		for _, i := range f.issues {
-			data, err := json.Marshal(i)
-			if err != nil {
-				return nil, err
-			}
-			b.Write(append(data, '\n'))
-		}
-		return []byte(b.String()), nil
+		return f.recentIssues()
 	case name == "gh" && args[0] == "api":
-		for _, l := range f.labels {
-			if strings.HasSuffix(args[3], "/labels/"+url.PathEscape(l)) {
-				return []byte(l + "\n"), nil
-			}
-		}
-		return nil, errors.New("HTTP 404")
+		return f.label(args[3])
 	case key == "gh issue list" && slices.Contains(args, "--label"):
 		if f.listFail {
 			return nil, errors.New("list failed")
 		}
 		return []byte(f.list), nil
 	case key == "gh issue create":
-		if f.entered != nil {
-			f.entered <- struct{}{}
-		}
-		if f.gate != nil {
-			<-f.gate
-		}
-		if f.createErr {
-			return nil, errors.New("create failed")
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.createdN++
-		n := 100 + f.createdN
-		f.bodies = append(f.bodies, string(stdin))
-		f.issues = append(f.issues, map[string]any{"number": n, "body": string(stdin)})
-		repo := strings.TrimPrefix(flagValue(args, "--repo"), "github.com/")
-		return []byte(fmt.Sprintf("https://github.com/%s/issues/%d\n", repo, n)), nil
+		return f.create(stdin, args)
 	}
 	return nil, xerrors.New("unexpected call " + strings.Join(args, " "))
+}
+
+// remoteURL は、git remote get-url の応答。
+func (f *fakeGH) remoteURL(name string) ([]byte, error) {
+	remote := map[string]string{"origin": f.origin, "upstream": f.upstream}[name]
+	if remote == "" {
+		return nil, errors.New("no such remote")
+	}
+	return []byte(remote + "\n"), nil
+}
+
+// recentIssues は、Issue を探す gh api --paginate の応答。recent を決めていればそれを、そうでなければ作った Issue を
+// 1行ずつの JSON で返す。
+func (f *fakeGH) recentIssues() ([]byte, error) {
+	if f.recentErr {
+		return nil, errors.New("api failed")
+	}
+	if f.recent != "" {
+		return []byte(f.recent), nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var b strings.Builder
+	for _, i := range f.issues {
+		data, err := json.Marshal(i)
+		if err != nil {
+			return nil, err
+		}
+		b.Write(append(data, '\n'))
+	}
+	return []byte(b.String()), nil
+}
+
+// label は、label を引く gh api の応答。送り先に在る label ならその名前を、無ければ 404 を返す。
+func (f *fakeGH) label(path string) ([]byte, error) {
+	for _, l := range f.labels {
+		if strings.HasSuffix(path, "/labels/"+url.PathEscape(l)) {
+			return []byte(l + "\n"), nil
+		}
+	}
+	return nil, errors.New("HTTP 404")
+}
+
+// create は、gh issue create の応答。gate があれば、作る前にそこで止まる。
+func (f *fakeGH) create(stdin []byte, args []string) ([]byte, error) {
+	if f.entered != nil {
+		f.entered <- struct{}{}
+	}
+	if f.gate != nil {
+		<-f.gate
+	}
+	if f.createErr {
+		return nil, errors.New("create failed")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.createdN++
+	n := 100 + f.createdN
+	f.bodies = append(f.bodies, string(stdin))
+	f.issues = append(f.issues, map[string]any{"number": n, "body": string(stdin)})
+	repo := strings.TrimPrefix(flagValue(args, "--repo"), "github.com/")
+	return []byte(fmt.Sprintf("https://github.com/%s/issues/%d\n", repo, n)), nil
 }
 
 // creates は、gh issue create の呼び出しの引数の一覧を返します。

@@ -193,13 +193,17 @@ func Test_lockETag(t *testing.T) {
 	})
 }
 
+// staleLockAt は、admin-workload の一覧の ETag が lockETagA の lock を、属性の ETag etag・LastModified modified・本文 body
+// で lockStale に掛けます。
+func staleLockAt(etag string, modified time.Time, body string) (string, error) {
+	return lockStale("admin-workload", lockETagA, []byte(lockMeta(etag, modified)), []byte(body), lockNow)
+}
+
 func Test_lockStale(t *testing.T) {
 	t.Parallel()
 
 	threshold := applyJobTimeout + staleLockMargin
-	stale := func(etag string, modified time.Time, body string) (string, error) {
-		return lockStale("admin-workload", lockETagA, []byte(lockMeta(etag, modified)), []byte(body), lockNow)
-	}
+	stale := staleLockAt
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -263,6 +267,17 @@ func Test_lockStale(t *testing.T) {
 		}
 	})
 
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		assertLockStaleRejects(t)
+	})
+}
+
+func Test_lockStale_foreignLock(t *testing.T) {
+	t.Parallel()
+
+	stale := staleLockAt
+
 	t.Run("CI のランナーが apply の job で取った lock でなければ、古くても消さない", func(t *testing.T) {
 		t.Parallel()
 
@@ -297,6 +312,10 @@ func Test_lockStale(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_lockStale_sourceDrift(t *testing.T) {
+	t.Parallel()
 
 	t.Run("写しと正本のずれ", func(t *testing.T) {
 		t.Parallel()
@@ -329,36 +348,6 @@ func Test_lockStale(t *testing.T) {
 			require.True(t, ok, "mise.toml に Terraform の宣言がありません")
 			assert.Equal(t, lockFormatTerraform, got, "Terraform を上げたら、lockInfo の形を新しい版の locker.go で確かめ直す")
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		old := lockNow.Add(-time.Hour)
-
-		for name, c := range map[string]struct {
-			meta, body string
-			want       error
-		}{
-			"一覧の後に置き換わった lock は消さない":  {lockMeta(`"ffffffffffffffffffffffffffffffff"`, old), lockBody(lockID, "runner@x"), errLockChanged},
-			"ETag の無い属性は読めないと扱う":      {lockMeta("", old), lockBody(lockID, "runner@x"), errLockMeta},
-			"版 ID の無い属性の lock は消さない":  {`{"ETag":` + strconv.Quote(lockETagA) + `,"LastModified":"2026-11-12T10:00:00+00:00"}`, lockBody(lockID, "runner@x"), errLockMeta},
-			"属性が JSON でない":            {"nope", lockBody(lockID, "runner@x"), errLockMeta},
-			"LastModified が無い":        {`{"ETag":` + strconv.Quote(lockETagA) + `}`, lockBody(lockID, "runner@x"), errLockMeta},
-			"LastModified の形が違う":      {`{"ETag":` + strconv.Quote(lockETagA) + `,"LastModified":"yesterday"}`, lockBody(lockID, "runner@x"), errLockMeta},
-			"空の lock file":            {lockMeta(lockETagA, old), "", errLockInfo},
-			"JSON でない lock file":      {lockMeta(lockETagA, old), "nope", errLockInfo},
-			"ID の無い lock file":        {lockMeta(lockETagA, old), `{"Who":"runner@x"}`, errLockInfo},
-			"ID が UUID でない lock file": {lockMeta(lockETagA, old), lockBody("not-a-uuid", "runner@x"), errLockInfo},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-
-				got, err := lockStale("admin-workload", lockETagA, []byte(c.meta), []byte(c.body), lockNow)
-				require.ErrorIs(t, err, c.want)
-				assert.Empty(t, got)
-			})
-		}
 	})
 }
 
@@ -942,4 +931,35 @@ func Test_ciOperationsFor(t *testing.T) {
 			require.ErrorIs(t, err, errLockForeign, root)
 		}
 	})
+}
+
+// assertLockStaleRejects は、置き換わった lock と、読めない属性・本文の lock を、lockStale が消さないことを確かめます。
+func assertLockStaleRejects(t *testing.T) {
+	t.Helper()
+
+	old := lockNow.Add(-time.Hour)
+
+	for name, c := range map[string]struct {
+		meta, body string
+		want       error
+	}{
+		"一覧の後に置き換わった lock は消さない":  {lockMeta(`"ffffffffffffffffffffffffffffffff"`, old), lockBody(lockID, "runner@x"), errLockChanged},
+		"ETag の無い属性は読めないと扱う":      {lockMeta("", old), lockBody(lockID, "runner@x"), errLockMeta},
+		"版 ID の無い属性の lock は消さない":  {`{"ETag":` + strconv.Quote(lockETagA) + `,"LastModified":"2026-11-12T10:00:00+00:00"}`, lockBody(lockID, "runner@x"), errLockMeta},
+		"属性が JSON でない":            {"nope", lockBody(lockID, "runner@x"), errLockMeta},
+		"LastModified が無い":        {`{"ETag":` + strconv.Quote(lockETagA) + `}`, lockBody(lockID, "runner@x"), errLockMeta},
+		"LastModified の形が違う":      {`{"ETag":` + strconv.Quote(lockETagA) + `,"LastModified":"yesterday"}`, lockBody(lockID, "runner@x"), errLockMeta},
+		"空の lock file":            {lockMeta(lockETagA, old), "", errLockInfo},
+		"JSON でない lock file":      {lockMeta(lockETagA, old), "nope", errLockInfo},
+		"ID の無い lock file":        {lockMeta(lockETagA, old), `{"Who":"runner@x"}`, errLockInfo},
+		"ID が UUID でない lock file": {lockMeta(lockETagA, old), lockBody("not-a-uuid", "runner@x"), errLockInfo},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := lockStale("admin-workload", lockETagA, []byte(c.meta), []byte(c.body), lockNow)
+			require.ErrorIs(t, err, c.want)
+			assert.Empty(t, got)
+		})
+	}
 }

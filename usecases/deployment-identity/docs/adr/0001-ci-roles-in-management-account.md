@@ -1,4 +1,4 @@
-# ADR-0001: 管理アカウントに、IAM を変更できる CI の role を置く
+# ADR-0001: Place CI roles that can change IAM in the management account
 
 - Status: Accepted
 - Date: 2026-10-25
@@ -7,56 +7,56 @@
 
 ## Context
 
-bootstrap は管理アカウントから始まり、OIDC provider と CI の role をそのアカウントに置く（repository-wide/ADR-0602 (bootstrap-and-ci-authentication) 決定1・4・13）。管理アカウントの identity root は apply-identity の role で apply する（repository-wide/ADR-0604 (state-split-by-apply-role) 決定3）。したがって apply-identity の role は、管理アカウントの中で IAM の role と policy を変更できる。
+Bootstrap starts from the management account and places the OIDC provider and the CI roles in that account (repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decisions 1, 4 and 13). The management account's identity root is applied with the apply-identity role (repository-wide/ADR-0604 (state-split-by-apply-role) decision 3). The apply-identity role therefore can change IAM roles and policies inside the management account.
 
-AWS Organizations のベストプラクティスは、管理アカウントを、管理アカウントでなければならない作業にだけ使い、resource を他のアカウントへ置くことを勧める。SCP は管理アカウントの主体に効かない。state Bucket の配置は state-backend/ADR-0001 (management-account-placement) が記録したが、CI の role は記録していない。本 ADR はこの推奨から外れる配置を記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
+The AWS Organizations best practices recommend using the management account only for tasks that require the management account, and placing resources in other accounts. SCPs do not affect principals in the management account. state-backend/ADR-0001 (management-account-placement) recorded the placement of the state Bucket, but nothing records the CI roles. This ADR records a placement that departs from this recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11).
 
 ## Decision
 
-1. 管理アカウントに、OIDC provider と CI の role を置く。CI の role は、CI の入口の種別が取る role である。その集合の正本は CI の入口の種別の登録簿（`scripts/lib/cientry`）で、このユースケースが作る role（`internal/github-oidc` の `local.roles`）と README の role の表の役割の列は、登録簿と過不足なく一致する（`lib/cientry` のテストが見る）。登録簿の種別が対象の env を限るとき、その種別の role は、その env でだけ作り、一致は env ごとに、その env を対象に含む種別の集合と見る。各 role の名前・GitHub の environment・使う場面は README の role の表が持つ。
-2. CI の role の権限は、管理アカウントの bootstrap の構成物と state に要る分に限る（deployment-identity/ADR-0201 (enumerated-permissions)）。管理アカウントの workload の usecase のための権限は、その usecase を足す変更が apply の role へ足す。ops-migrate の用途の3つの role（ops-plan・ops-apply・ops-verify。repository-wide/ADR-0606 決定12）は、どのアカウントでも、log-archive の記録の Bucket（`ops-ledger`）の自分の env の記録の書き込みと読み取り、型付きの操作の読み取り、照合の CloudTrail の読み取りだけを持ち、Terraform の宣言の資源を書く権限を持たない（deployment-identity/ADR-0201 決定24）。
+1. Place the OIDC provider and the CI roles in the management account. A CI role is a role that a CI entry kind takes. The canonical set is the register of CI entry kinds (`scripts/lib/cientry`). The roles this use case creates (`local.roles` of `internal/github-oidc`) and the role column of the role table in the README match the register exactly, with nothing missing or extra (the `lib/cientry` tests check this). When a kind in the register limits its target envs, the role of that kind is created only in those envs, and the match is checked per env against the set of kinds whose targets include that env. The README role table holds each role's name, GitHub environment and when it is used.
+2. CI role permissions are limited to what the management account's bootstrap artifacts and state need (deployment-identity/ADR-0201 (enumerated-permissions)). Permissions for the management account's workload use cases are added to the apply role by the change that adds that use case. The three roles for ops-migrate (ops-plan, ops-apply and ops-verify; repository-wide/ADR-0606 decision 12) hold, in every account, only the write and read of their own env's records in the log-archive record Bucket (`ops-ledger`), the read of typed operations, and the read of CloudTrail for reconciliation. They hold no permission to write the resources of Terraform declarations (deployment-identity/ADR-0201 decision 24).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 委任管理者アカウントに CI の role を置く
+### Option A: Place the CI roles in a delegated administrator account
 
-管理アカウントの変更を、別のアカウントの CI の role から cross-account で行う。管理アカウントへの書き込み経路が常設になり、repository-wide/ADR-0301 (least-privilege-policy) 決定18 の明示的なユースケースが1つ増える。フェーズ0 の時点では管理アカウントの他にアカウントが存在せず、成立しない。
+Changes to the management account are made cross-account from a CI role in another account. A write path into the management account becomes permanent, and it adds one explicit use case under repository-wide/ADR-0301 (least-privilege-policy) decision 18. In phase 0 no account exists other than the management account, so this option is not feasible.
 
-### 案B: 管理アカウントの変更をすべて人のローカルからの apply にする
+### Option B: Make every change to the management account a human's local apply
 
-CI の role を管理アカウントに置かない。repository-wide/ADR-0602 決定9 の例外が、初回と回復ではなく常時になり、repository-wide/ADR-0601 (change-delivery-path) の経路が管理アカウントで成立しない。
+Do not place CI roles in the management account. The exception of repository-wide/ADR-0602 decision 9 becomes permanent instead of covering only the first run and recovery, and the path of repository-wide/ADR-0601 (change-delivery-path) does not hold in the management account.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 中（cross-account の書き込み経路が常設） | 低（人の強い資格情報が常設） | 中（SCP が効かない） |
-| Testability | 低（アカウントが2つ要る） | 低（plan が CI で走らない） | 中 |
-| Contract Clarity | 中 | 低 | 高（role の境界とアカウントの境界が一致する） |
-| Maintainability | 低 | 低 | 高 |
-| Scope Control | 低（フェーズ0 で成立しない） | 中 | 高 |
+| Security | Medium (a permanent cross-account write path) | Low (a human's strong credentials are permanent) | Medium (SCPs do not apply) |
+| Testability | Low (needs two accounts) | Low (plan does not run in CI) | Medium |
+| Contract Clarity | Medium | Low | High (the role boundary matches the account boundary) |
+| Maintainability | Low | Low | High |
+| Scope Control | Low (not feasible in phase 0) | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+The axes are defined in repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-管理アカウントの CI の role を、SCP で外側から制限すること。
+Restricting the management account's CI roles from outside with SCPs.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 管理アカウントの CI の role が、当該リポジトリの宣言された environment の job からしか assume できない形の信頼条件を持つこと（deployment-identity/ADR-0101 (trust-by-immutable-environment-subject)。その検証の限界は同 ADR が持つ）
-- 保証しないこと: apply-identity の role が、自分と他の CI の role の権限を広げる変更を apply すること。それを止めるのは Pull Request のレビューと Policy Test（未配線）である
+- Guaranteed: the management account's CI roles have trust conditions shaped so that only jobs in this repository's declared environments can assume them (deployment-identity/ADR-0101 (trust-by-immutable-environment-subject); that ADR holds the limits of the verification)
+- Not guaranteed: that the apply-identity role does not apply a change that widens its own or other CI roles' permissions. What stops that is Pull Request review and Policy Tests (not wired)
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/github-oidc/tests/permissions.tftest.hcl` が、CI の role の policy の文書を完全一致で固定する
-- 置き場（決定1）は repository-wide/ADR-0604 決定3・5 の identity root の形に従う
+- Unit Test: `internal/github-oidc/tests/permissions.tftest.hcl` pins the CI roles' policy documents by exact match
+- The placement (decision 1) follows the identity root shape of repository-wide/ADR-0604 decisions 3 and 5
 
-## 影響
+## Consequences
 
-管理アカウントの apply-identity の role は、SCP の外で IAM を変更できる。その権限の範囲は Pull Request のレビューで見る。
+The management account's apply-identity role can change IAM outside SCPs. Pull Request review checks the scope of that permission.
 
-## 見直し条件
+## Conditions for revisiting
 
-- Organizations か Identity Center の管理を委任する先のアカウントを立てたとき
-- state-backend/ADR-0001 を見直すとき
+- When an account is set up to which Organizations or Identity Center administration is delegated
+- When state-backend/ADR-0001 is revisited
