@@ -111,18 +111,18 @@ type pullReader func(ctx context.Context, number int) (pullState, error)
 
 // pullQuery は、起動の契機の照合と最後の base の変更の判定に使う、新しい方から100件の base の変更を取る。
 const pullQuery = `query($owner: String!, $name: String!, $number: Int!) {
-  repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) {
-      headRefOid
-      baseRefName
-      timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
-        nodes {
-          ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
-          ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
-        }
-      }
-    }
-  }
+	repository(owner: $owner, name: $name) {
+		pullRequest(number: $number) {
+			headRefOid
+			baseRefName
+			timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
+				nodes {
+					... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
+					... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
+				}
+			}
+		}
+	}
 }`
 
 // ghPull は、GraphQL の RATE_LIMITED を rateLimitedError、ほかの GraphQL の誤りを一時的な失敗、要る値を欠く応答を errRunsAPI
@@ -209,14 +209,14 @@ func readPull(ctx context.Context, c clock, read pullReader, own ownPull, w wind
 	return readWithRetry(ctx, c, w.deadline, out, "Pull Request の状態", func(ctx context.Context) (pullState, error) { return read(ctx, own.number) })
 }
 
-// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成 created より後にも、run を選ぶのに使った最後の
-// base の変更 counted より後にも base が変わっていないことを確かめ、違えば errPullMoved を返す。base を変えて戻すと、名前だけ
-// では変わったことが分からない。created より前の変更も、履歴に遅れて出ることがある。
+// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成 created より後に base が変わっておらず、最後の
+// base の変更が run を選ぶのに使った counted のままであることを確かめ、違えば errPullMoved を返す。base を変えて戻すと、名前
+// だけでは変わったことが分からない。created より前の変更も、履歴に遅れて出ることがある。
 func (own ownPull) unchanged(s pullState, created, counted time.Time) error {
 	if s.headSHA != own.headSHA || s.base != own.base {
 		return xerrors.Wrapf(errPullMoved, "head %s → %s、base %s → %s", own.headSHA, s.headSHA, own.base, s.base)
 	}
-	if last := s.lastChange(); last.After(created) || last.After(counted) {
+	if last := s.lastChange(); last.After(created) || !last.Equal(counted) {
 		return xerrors.Wrapf(errPullMoved, "base の変更 %s", last.UTC().Format(time.RFC3339))
 	}
 	return nil

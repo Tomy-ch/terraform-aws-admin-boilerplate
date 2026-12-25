@@ -194,14 +194,19 @@ func Test_ghPull(t *testing.T) {
 		require.ErrorContains(t, err, "FORBIDDEN m")
 	})
 
-	t.Run("errors のどれかが RATE_LIMITED なら reset まで、無ければ1分待つ", func(t *testing.T) {
-		t.Parallel()
-		_, err := read(t, http.StatusOK, `{"errors": [{"type": "INTERNAL"}, {"type": "RATE_LIMITED"}]}`)
-		var limited rateLimitedError
-		require.ErrorAs(t, err, &limited)
-		assert.True(t, t0.Equal(limited.reset))
-		assert.Equal(t, time.Minute, limited.retryAfter)
-	})
+	for name, errs := range map[string]string{
+		"先頭": `[{"type": "RATE_LIMITED"}, {"type": "INTERNAL"}]`,
+		"末尾": `[{"type": "INTERNAL"}, {"type": "RATE_LIMITED"}]`,
+	} {
+		t.Run("errors の"+name+"が RATE_LIMITED なら reset まで、無ければ1分待つ", func(t *testing.T) {
+			t.Parallel()
+			_, err := read(t, http.StatusOK, `{"errors": `+errs+`}`)
+			var limited rateLimitedError
+			require.ErrorAs(t, err, &limited)
+			assert.True(t, t0.Equal(limited.reset))
+			assert.Equal(t, time.Minute, limited.retryAfter)
+		})
+	}
 
 	t.Run("複数の変更をすべて読む", func(t *testing.T) {
 		t.Parallel()
@@ -314,9 +319,9 @@ func Test_ownPull_unchanged(t *testing.T) {
 		state pullState
 		want  error
 	}{
-		"head も base も同じ": {pullState{headSHA: headSHA, base: prTarget}, nil},
-		"head が違う":        {pullState{headSHA: "x", base: prTarget}, errPullMoved},
-		"base が違う":        {pullState{headSHA: headSHA, base: "x"}, errPullMoved},
+		"head も base も最後の変更も同じ": {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Hour)}}}, nil},
+		"head が違う": {pullState{headSHA: "x", base: prTarget}, errPullMoved},
+		"base が違う": {pullState{headSHA: headSHA, base: "x"}, errPullMoved},
 		"base の変更が run を選ぶのに使った変更と同じ":          {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Hour)}}}, nil},
 		"base の変更が gate の作成より前でも、選ぶのに使った変更より後": {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Second)}}}, errPullMoved},
 		"base の変更が gate の作成より後（戻した）":           {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(time.Second)}}}, errPullMoved},
@@ -327,6 +332,10 @@ func Test_ownPull_unchanged(t *testing.T) {
 		})
 	}
 
+	t.Run("選ぶのに使った変更が履歴から消えていれば errPullMoved", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget}, t0, t0.Add(-time.Second)), errPullMoved)
+	})
 	t.Run("gate の作成と同じ時刻の変更は、選ぶのに使っていれば起動の契機とみなす", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0}}}, t0, t0))

@@ -902,6 +902,18 @@ func Test_runPoll(t *testing.T) {
 		assert.Zero(t, *n)
 	})
 
+	t.Run("gate の run の作成の後、プログラムの起動の前に base が変わって戻っていれば errPullMoved", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(headRun(1, "always", "success")))
+		api, _ := fakeAPI(list)
+		api.created = func(context.Context, int64) (time.Time, error) { return t0.Add(-time.Minute), nil }
+		api.pull = func(context.Context, int) (pullState, error) {
+			return pullState{headSHA: "head", base: prTarget, changes: []baseChange{{At: t0.Add(-time.Second), From: "x", To: prTarget}}}, nil
+		}
+		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errPullMoved)
+	})
+
 	t.Run("gate の run の作成を読めなければ、run を問い合わせずにその誤りを返す", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
