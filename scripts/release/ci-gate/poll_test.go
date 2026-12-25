@@ -381,7 +381,7 @@ func Test_pollRuns(t *testing.T) {
 
 	t.Run("待ちが取り消されたら誤りを返す", func(t *testing.T) {
 		t.Parallel()
-		c := clock{now: time.Now, sleep: func(context.Context, time.Duration) error { return context.Canceled }}
+		c := clock{now: func() time.Time { return t0 }, sleep: func(context.Context, time.Duration) error { return context.Canceled }}
 		list, n := listSeq(t, prQuery, runs())
 		_, err := pollRuns(context.Background(), list, c, exps, prQuery, t0, t0.Add(pollTimeout))
 		require.ErrorIs(t, err, context.Canceled)

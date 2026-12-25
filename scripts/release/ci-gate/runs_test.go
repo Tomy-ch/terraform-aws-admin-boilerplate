@@ -221,6 +221,26 @@ func Test_ghRunsPage(t *testing.T) {
 	}
 }
 
+func Test_ghRunsPage_headBranch(t *testing.T) {
+	t.Parallel()
+	noBranch := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z"}]}`
+
+	t.Run("Pull Request の問い合わせでは head_branch が無くても読む", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(noBranch)) })
+		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
+		require.NoError(t, err)
+		assert.Len(t, got, 1)
+	})
+
+	t.Run("ブランチで照らす問い合わせでは head_branch が無ければ errRunsAPI", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(noBranch)) })
+		_, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", runsQuery{headSHA: "h", event: "push", branch: "release/v0.2.0"}, 1)
+		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
 func Test_checkRun(t *testing.T) {
 	t.Parallel()
 
