@@ -33,6 +33,8 @@ type checkSteps struct {
 	uploads map[string]bool
 	// required は、required の検査の workflow の集合。
 	required map[string]bool
+	// checked は、宣言の検査の workflow の集合。
+	checked map[string]bool
 	// scanned は、SARIF を送る step の if: を [scanFindings] が照らす検査か。
 	scanned bool
 }
@@ -55,8 +57,9 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 	for _, c := range treeChecks(in.decl) {
 		tree[c.Name] = true
 	}
-	required := map[string]bool{}
+	required, checked := map[string]bool{}, map[string]bool{}
 	for _, c := range in.decl.Checks {
+		checked[c.Workflow] = true
 		required[c.Workflow] = required[c.Workflow] || c.IsRequired()
 	}
 	var findings []lintreport.Finding
@@ -65,7 +68,7 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 		if !ok || failed[c.Workflow] {
 			continue
 		}
-		s := checkSteps{parts: map[string]bool{}, uploads: in.uploadActions.uploads, required: required, scanned: tree[c.Name]}
+		s := checkSteps{parts: map[string]bool{}, uploads: in.uploadActions.uploads, required: required, checked: checked, scanned: tree[c.Name]}
 		for _, p := range c.Parts {
 			s.parts[checksdecl.PartSelection(c.Name, p.Name)] = true
 		}

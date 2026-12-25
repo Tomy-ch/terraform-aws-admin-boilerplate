@@ -198,6 +198,12 @@ func (s checkSteps) comments(d wfDoc) []lintreport.Finding {
 			findings = append(findings, s.commentConditions(d, j)...)
 			continue
 		}
+		_, perms := j.get("permissions")
+		if k, v := j.get("uses"); k != nil && perms != nil && grantsPullRequestsWrite(perms) {
+			if name, ok := localWorkflow(j); !ok || !s.checked[name] {
+				findings = append(findings, lintreport.Finding{File: d.file, Line: k.Line, Message: fmt.Sprintf("検査の workflow の job `%s` が、宣言の検査でない reusable workflow `%s` へ `%s: write` を渡します。渡した先の job は、だれも照らしません", j.id, scalarValue(v), pullRequestsScope)})
+			}
+		}
 		_, steps := j.get("steps")
 		if steps == nil || steps.Kind != yaml.SequenceNode {
 			continue
@@ -212,7 +218,7 @@ func (s checkSteps) comments(d wfDoc) []lintreport.Finding {
 }
 
 // writeGrantFindings は、検査の workflow d で、commentJob のほかに Pull Request へ書ける権限を持つ所が無いことを検査します。reusable
-// workflow を呼ぶ job は見ない。理由は .github/workflows/README.md の「検査の workflow」が持つ。
+// workflow を呼ぶ job は [checkSteps.comments] が見る。理由は .github/workflows/README.md の「検査の workflow」が持つ。
 func writeGrantFindings(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(k *yaml.Node, where string) {

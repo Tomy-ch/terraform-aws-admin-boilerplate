@@ -976,6 +976,7 @@ left a comment, things nobody asked about would pile up and bury the one comment
 The verdict is carried by the `status` of `upsert-pr-comment`. Only the string `success` suppresses comment creation;
 any other value — including the empty string a cut-off job leaves — creates a comment.
 In a check, the job `comment` posts it, not the job that ran the check ("Check workflows").
+Dependency Review is the exception: it comments on a pass too, because the comment carries the list of changed packages and their scores. <!-- github-code-security:line -->
 
 **Silence is not a report of a fix.** `success` suppresses *creation*, not updates. A check that failed on the previous push
 overwrites its own red comment in place with the green result. The reader learns that the failure was resolved

@@ -126,6 +126,23 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Contains(t, got[1].Message, "job `a` の step が Pull Request へ書きます")
 		})
 
+		t.Run("required でない検査でも、結果を書く job の形と step の if: を見る", func(t *testing.T) {
+			t.Parallel()
+			got := stepFindingsOf(t, "n.yaml", stepsSrc(stepsBody)+commentSrc("a")+"      - run: make x\n        if: github.actor == 'x'\n")
+			require.Len(t, got, 2, messages(got))
+			assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
+			assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+		})
+
+		t.Run("required の検査の、Pull Request へ書く step は、step の規則でも見る", func(t *testing.T) {
+			t.Parallel()
+			got := stepFindingsOf(t, "a.yaml", stepsSrc(stepsBody+"      - if: github.event_name == 'pull_request'\n        continue-on-error: true\n"+stepsComment))
+			require.Len(t, got, 3, messages(got))
+			assert.Contains(t, got[0].Message, "の step が Pull Request へ書きます")
+			assert.Contains(t, got[1].Message, "の step が continue-on-error を持っています")
+			assert.Contains(t, got[2].Message, "の項 `github.event_name == 'pull_request'`")
+		})
+
 		t.Run("別の検査の部分の選びの式は違反", func(t *testing.T) {
 			t.Parallel()
 			got := stepFindingsOf(t, "c.yaml", stepsSrc(stepsBody+"      - run: make x\n        if: "+checksdecl.PartSelection("a", "p")+"\n"))

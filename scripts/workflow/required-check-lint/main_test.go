@@ -319,6 +319,14 @@ func Test_run(t *testing.T) {
 			})
 		}
 
+		t.Run("差分で選ぶ検査の job が Pull Request へ書く権限を持てば、その行を名指して落ちる", func(t *testing.T) {
+			t.Parallel()
+			out, err := check(t, "wf/b.yaml", strings.Replace(literalChangeCheck, "      contents: read\n", "      contents: read\n      pull-requests: write\n", 1))
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out, "/wf/b.yaml\n    :")
+			assert.Contains(t, out, "検査の workflow の job `b` が `pull-requests: write` を持っています")
+		})
+
 		for name, c := range map[string]struct{ from, to, want string }{
 			"push を path で絞る":        {"  push:\n", "  push:\n    paths:\n      - 'x/**'\n", "line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含みません"},
 			"後の run が前の run を取り消さない": {"cancel-in-progress: true", "cancel-in-progress: false", "concurrency は `group: line-verify-${{ github.ref }}` と `cancel-in-progress: true` だけにします"},

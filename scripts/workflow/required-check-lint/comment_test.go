@@ -343,6 +343,32 @@ func Test_checkSteps_comments(t *testing.T) {
 		})
 	}
 
+	t.Run("書き込みの権限を渡してよい reusable workflow は、宣言の検査だけ", func(t *testing.T) {
+		t.Parallel()
+		s := checkSteps{checked: map[string]bool{"b.yaml": true}}
+		call := func(uses, perm string) wfDoc {
+			return parsed(t, "wf/a.yaml", "on: workflow_call\njobs:\n  a:\n    uses: "+uses+"\n    permissions:\n      pull-requests: "+perm+"\n")
+		}
+		assert.Empty(t, s.comments(call("./.github/workflows/b.yaml", "write")))
+		assert.Empty(t, s.comments(call("./.github/workflows/x.yaml", "read")))
+		for _, uses := range []string{"./.github/workflows/x.yaml", "o/r/.github/workflows/b.yaml@v1"} {
+			got := s.comments(call(uses, "write"))
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, 4, got[0].Line)
+			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `"+uses+"` へ `pull-requests: write` を渡します")
+		}
+	})
+
+	t.Run("結果を書く job の前と後ろの job を、どちらも見る", func(t *testing.T) {
+		t.Parallel()
+		const post = "      - uses: ./.github/actions/upsert-pr-comment\n"
+		got := find(t, stepsSrc(post)+strings.Replace(commentSrc("a"), "needs: [a]", "needs: [a, b]", 1)+"  b:\n    runs-on: x\n    steps:\n"+post)
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "job `a` の step が Pull Request へ書きます")
+		assert.Contains(t, got[1].Message, "job `b` の step が Pull Request へ書きます")
+		assert.Less(t, got[0].Line, got[1].Line)
+	})
+
 	t.Run("ほかの job の step が Pull Request へ書けば、その行に違反", func(t *testing.T) {
 		t.Parallel()
 		got := find(t, stepsSrc(stepsBody+"      - if: always()\n"+stepsComment))
