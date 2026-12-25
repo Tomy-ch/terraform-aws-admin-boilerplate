@@ -10,7 +10,8 @@
 //
 //	closed-loop weekly
 //	    origin の feedback の Issue を分類ごとに集計し、Markdown の表を標準出力に出す。週次の workflow が Job Summary へ
-//	    写す。Issue を読むだけで書き換えない。
+//	    写す。Issue を読むだけで書き換えない。期間は環境変数 CLOSED_LOOP_FROM と CLOSED_LOOP_TO（YYYY-MM-DD。JST の
+//	    完了した日で、両端を含む）で渡し、無ければ直近に完了した月曜から日曜。
 //
 //	closed-loop mark [<段の名前>]
 //	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が make closed-loop-mark で起動する。名前を引数で
@@ -68,7 +69,12 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 		return 1
 	}
 	if args[0] == "weekly" {
-		if err := weekly(r, cfg, st.Now(), out); err != nil {
+		p, err := resolvePeriod(getenv("CLOSED_LOOP_FROM"), getenv("CLOSED_LOOP_TO"), st.Now())
+		if err != nil {
+			fmt.Fprintf(out, "closed-loop: %v\n", err)
+			return 2
+		}
+		if err := weekly(r, cfg, p, out); err != nil {
 			fmt.Fprintf(out, "closed-loop: %v\n", err)
 			return 1
 		}
