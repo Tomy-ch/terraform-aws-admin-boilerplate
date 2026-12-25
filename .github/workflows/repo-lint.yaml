@@ -465,12 +465,6 @@ jobs:
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
         run: make adr-lint RUNNER_MODE=host
 
-      # v1.0.0 で削除: #141
-      - name: Run plan reference lint
-        id: plan-ref-lint
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
-        run: make plan-ref-lint RUNNER_MODE=host
-
       # 何を見るかと、なぜ要るかは scripts/README.md の skill-lint 行が持つ。
       - name: Run skill lint
         id: skill-lint
@@ -654,7 +648,6 @@ jobs:
             repo-settings-check ${{ steps.repo-settings-check.outcome == 'skipped' && 'skipped' || steps.repo-settings-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:repo-settings-check')) && 'selected' || 'unselected' }}
             md-lint ${{ steps.md-lint.outcome == 'skipped' && 'skipped' || steps.md-lint.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             adr-lint ${{ steps.adr-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
-            plan-ref-lint ${{ steps.plan-ref-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             skill-lint ${{ steps.skill-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             makefiles-readme-check ${{ steps.makefiles-readme-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             host-entry-lint ${{ steps.host-entry-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}

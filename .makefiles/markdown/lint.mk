@@ -31,8 +31,3 @@ doc-pair-lint:
 .PHONY: ref-record-lint ## ユースケースと一般 module の README が公式実装の参照記録を持つかを検査
 ref-record-lint:
 	@$(call RUN_SCRIPT,lint/ref-record-lint,)
-
-# v1.0.0 で削除: #141
-.PHONY: plan-ref-lint ## 計画文書の外の追跡ファイルが、v1.0.0 で消す計画文書を参照しないかを検査
-plan-ref-lint:
-	@$(call RUN_SCRIPT,lint/plan-ref-lint,)

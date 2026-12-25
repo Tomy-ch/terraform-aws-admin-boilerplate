@@ -68,8 +68,7 @@ whole of each file at the paths given.
   reject the shapes that contradict the claim**. If it names a check that merely exists and does not look at the scope
   of the claim, it is `検査手段の無い主張`. Open the check's code or tests to confirm.
 - **`開発の経緯/時点依存`** — migration history, "previously", "changed to", or sentences true only on the day they
-  were written, such as "currently" and "not yet" (decision 3). Provisional text carrying the marker
-  `<!-- v1.0.0 で削除: #141 -->` is not a finding, because the marker holds the deadline.
+  were written, such as "currently" and "not yet" (decision 3).
 - **`埋め草`** — a sentence that only restates a heading or a directory name and conveys nothing.
 - **`所有の重複`** — it restates a rule another document owns (decisions 1 and 2). Something that should be a link.
 
