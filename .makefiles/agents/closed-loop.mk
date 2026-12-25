@@ -11,14 +11,16 @@
 closed-loop-report:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,report)
 
-.PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log）
+.PHONY: closed-loop-send ## 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は git の共通ディレクトリの下の closed-loop/send.log）
 # host(agent/closed-loop): github — 利用者の gh の github.com の認証で Issue を作る
 closed-loop-send:
 	@$(call RUN_SCRIPT_HOST_ARGS,agent/closed-loop) send
 
 # 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
-.PHONY: closed-loop-mark ## いまの窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
-closed-loop-mark: export CLOSED_LOOP_MARK = $(NAME)
+# エージェントの sandbox の中から呼ばれ、そこでは OS の一時ディレクトリに書けないので、ビルドの作業場所をリポジトリの中に置く。
+.PHONY: closed-loop-mark ## 動かしている session の開いた窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
+closed-loop-mark: export CLOSED_LOOP_MARK = $(call literal_value,NAME)
+closed-loop-mark: export GOTMPDIR = $(CURDIR)/$(SCRIPT_BIN)
 # host(agent/closed-loop): agent-hook — git の post-commit の hook から commit のたびに起動する
 closed-loop-mark:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,mark)

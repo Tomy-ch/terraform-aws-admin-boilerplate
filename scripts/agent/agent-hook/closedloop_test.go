@@ -37,10 +37,20 @@ type loopStep struct {
 // windows は、木 root の打刻の置き場の窓を返します。
 func windows(t *testing.T, root string) []closedloop.Window {
 	t.Helper()
-	ws, err := closedloop.NewStore(root).Windows()
+	common, err := closedloop.CommonDir(t.Context(), root)
+	require.NoError(t, err)
+	ws, err := closedloop.NewStore(root, common).Windows()
 	require.NoError(t, err)
 
 	return ws
+}
+
+// initRepo は、dir を git のリポジトリにします。
+func initRepo(t *testing.T, dir string) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", "init", "-q", dir)
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
 }
 
 // openCount は、閉じていない窓の数を返します。
@@ -73,6 +83,7 @@ func Test_runClosedLoop(t *testing.T) {
 		}{
 			{name: "startup は窓を1つ開く", steps: []loopStep{start("startup")}, total: 1, open: 1, spawns: 1},
 			{name: "resume は同じ窓を続ける", steps: []loopStep{start("startup"), start("resume")}, total: 1, open: 1, spawns: 2},
+			{name: "SessionEnd の後の resume は新しい窓を開く", steps: []loopStep{start("startup"), end, start("resume")}, total: 2, open: 1, spawns: 2},
 			{name: "clear は前の窓を閉じ、新しい窓を開く", steps: []loopStep{start("startup"), start("clear")}, total: 2, open: 1, spawns: 2},
 			{name: "手動の圧縮は窓を切り替える", steps: []loopStep{start("startup"), compact("manual")}, total: 2, open: 1, spawns: 1},
 			{name: "自動の圧縮は窓を変えない", steps: []loopStep{start("startup"), compact("auto")}, total: 1, open: 1, spawns: 1},
@@ -161,6 +172,7 @@ func Test_storeEvent(t *testing.T) {
 		t.Run("期限の無い ctx なら、既定の待ちで打刻する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			initRepo(t, root)
 			require.NoError(t, storeEvent(context.Background(), root, start))
 			assert.Len(t, windows(t, root), 1)
 		})
@@ -168,6 +180,7 @@ func Test_storeEvent(t *testing.T) {
 		t.Run("期限に書き込みの分が残っていれば打刻する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			initRepo(t, root)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
 			require.NoError(t, storeEvent(ctx, root, start))
@@ -181,16 +194,18 @@ func Test_storeEvent(t *testing.T) {
 		t.Run("期限に書き込みの分が残っていなければ、打刻せずに DeadlineExceeded", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			initRepo(t, root)
 			ctx, cancel := context.WithTimeout(t.Context(), writeMargin/2)
 			defer cancel()
 			require.ErrorIs(t, storeEvent(ctx, root, start), context.DeadlineExceeded)
-			assert.NoDirExists(t, filepath.Join(root, closedloop.Dir))
+			assert.NoDirExists(t, filepath.Join(root, ".git", closedloop.Dir))
 		})
 
 		t.Run("ロックの持ち主がいれば、期限から書き込みの分を引いた残りだけ待ち、期限の前に ErrBusy", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			release, ok, err := closedloop.TryLock(filepath.Join(root, closedloop.Dir, "state.lock"))
+			initRepo(t, root)
+			release, ok, err := closedloop.TryLock(filepath.Join(root, ".git", closedloop.Dir, "state.lock"))
 			require.NoError(t, err)
 			require.True(t, ok)
 			defer release()
@@ -236,6 +251,7 @@ func Test_spawnSend(t *testing.T) {
 		t.Run("取り消し済みの ctx でも送出を起動する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			initRepo(t, root)
 			done := filepath.Join(root, "sent")
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte("closed-loop-send:\n\t@echo ok > "+done+"\n"), 0o600))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -250,6 +266,7 @@ func Test_spawnSend(t *testing.T) {
 		t.Run("木の make closed-loop-send を待たずに起動し、hook の ctx が終わっても止めない", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
+			initRepo(t, root)
 			done := filepath.Join(root, "sent")
 			mk := "closed-loop-send:\n\t@sleep 1; echo ok > " + done + "\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(mk), 0o600))

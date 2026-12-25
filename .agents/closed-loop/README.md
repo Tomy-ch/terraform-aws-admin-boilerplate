@@ -11,9 +11,9 @@ Fields of `config.json`:
 
 If the destination does not have a `rules` label, the issue is sent without that label. If the destination does not have the `feedback` label, nothing is sent (decision 16). Humans create labels.
 
-Stamps and the send queue are in the worktree's `tmp/closed-loop/` (decision 8). The body to be sent can be viewed with `make closed-loop-report`.
+Stamps and the send queue are in one location per clone, `closed-loop/` under `git rev-parse --git-common-dir` (decision 8). The body to be sent can be viewed with `make closed-loop-report`.
 
-A stage stamp goes into the worktree's current window (the last window opened). If two sessions run side by side in the same worktree, a skill or commit stamp from one can go into the other's window. To keep stamps correctly separated per window, use a separate worktree per session.
+A stage stamp goes into the open window of the session that runs it, from any checkout of the clone. The session is read from the environment variable the agent passes to commands (`CODEX_SESSION_ID`, `CODEX_THREAD_ID`, `CLAUDE_CODE_SESSION_ID`, the first that is set), so a commit made outside an agent stamps nothing. Inside a sandbox that cannot write to the clone's location, the stamp is held in the checkout's `tmp/closed-loop/staged/` until the next hook or send in the same checkout moves it.
 
 The weekly aggregation (`make closed-loop-weekly`) covers a period of completed days, cut in JST with both ends included. Without a period it takes the most recently completed Monday to Sunday, so any run in the 7 days from the day after that Sunday covers the same period, even if it starts late. To aggregate an older week, name its Sunday with `TO=`. `FROM=` and `TO=` (`YYYY-MM-DD`) set the period: `FROM=` alone runs to the day before the run, and `TO=` alone takes the 7 days ending that day. A last day that is not completed, or a reversed period, makes it fail. Every number is as of the end of the period: an Issue created later is left out, and one closed later counts as open. Labels and reopening are the exception: they are read as they are when the aggregation runs.
 

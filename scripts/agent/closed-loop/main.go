@@ -2,7 +2,7 @@
 //
 //	closed-loop send
 //	    閉じて未送出の窓を Feedback Issue として送る。SessionStart の hook が背景で起動する。標準出力に何も出さず、
-//	    結果を tmp/closed-loop/send.log に足す。送らずに終える理由（origin・gh・label が無い、別の送出が走っている）は
+//	    結果を置き場の send.log に足す。送らずに終える理由（origin・gh・label が無い、別の送出が走っている）は
 //	    失敗ではない。
 //
 //	closed-loop report
@@ -14,9 +14,10 @@
 //	    完了した日で、両端を含む）で渡し、無ければ直近に完了した月曜から日曜。
 //
 //	closed-loop mark [<段の名前>]
-//	    いまの窓に段の時刻を打刻する。スキルと git の post-commit が make closed-loop-mark で起動する。名前を引数で
-//	    渡さなければ環境変数 CLOSED_LOOP_MARK から読む（make が名前を shell の本文に埋めないため）。開いた窓が無ければ
-//	    何もせずに 0 で終える。
+//	    この道具を動かしている session の開いた窓に、段の時刻を打刻する。session は、エージェントが渡す環境変数から読む。
+//	    置き場に書けない sandbox の中では checkout に一時的に置き、次の hook か送出が窓へ移す。
+//	    スキルと git の post-commit が make closed-loop-mark で起動する。名前を引数で渡さなければ環境変数
+//	    CLOSED_LOOP_MARK から読む（make が名前を shell の本文に埋めないため）。開いた窓が無ければ何もせずに 0 で終える。
 //
 // 作業ディレクトリをリポジトリ直下として読む。終了コードは、成功と送らずに終えたときが 0、送れなかった窓があるか置き場が
 // 読めないときが 1、使い方の誤りが 2。hook はどの終了コードでも作業を止めない（決定24）。
@@ -43,7 +44,12 @@ const logFile = "send.log"
 var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark [<段の名前>]）")
 
 func main() {
-	os.Exit(run(os.Args[1:], closedloop.NewStore("."), execRun, os.Getenv, os.Stdout))
+	common, err := closedloop.CommonDir(context.Background(), ".")
+	if err != nil {
+		fmt.Fprintf(os.Stdout, "closed-loop: %v\n", err)
+		os.Exit(1)
+	}
+	os.Exit(run(os.Args[1:], closedloop.NewStore(".", common), execRun, os.Getenv, os.Stdout))
 }
 
 func run(args []string, st closedloop.Store, r runFunc, getenv func(string) string, out io.Writer) int {
@@ -52,7 +58,7 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 		if len(args) == 2 {
 			name = args[len(args)-1]
 		}
-		return mark(st, name, out)
+		return mark(st, sessionOf(getenv), name, out)
 	}
 	if len(args) != 1 || !slices.Contains([]string{"send", "report", "weekly"}, args[0]) {
 		fmt.Fprintf(out, "closed-loop: %v\n", errUsage)
@@ -102,9 +108,22 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 	}
 }
 
-// mark は、いまの窓に段 name を打刻します。窓が無いのは人の commit などで、誤りではない。
-func mark(st closedloop.Store, name string, out io.Writer) int {
-	err := st.Mark(name)
+// sessionEnv は、エージェントが起動するコマンドに session の識別子を渡す環境変数。先に在るものを使う。
+var sessionEnv = []string{"CODEX_SESSION_ID", "CODEX_THREAD_ID", "CLAUDE_CODE_SESSION_ID"}
+
+// sessionOf は、この道具を動かしている session の識別子を返します。エージェントの外なら空です。
+func sessionOf(getenv func(string) string) string {
+	for _, k := range sessionEnv {
+		if v := getenv(k); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// mark は、session の開いた窓に段 name を打刻します。窓が無いのは人の commit などで、誤りではない。
+func mark(st closedloop.Store, session, name string, out io.Writer) int {
+	err := st.Mark(session, name)
 	switch {
 	case err == nil, xerrors.Is(err, closedloop.ErrNoWindow):
 		return 0
