@@ -17,15 +17,14 @@ import (
 const (
 	// remeasureAfter は、Issue を閉じてから同じ分類の再発を測る間（決定1）。
 	remeasureAfter = 14 * 24 * time.Hour
-	// issueLimit は、1回に読む Issue の上限。上限まで返ったら、読み切れていないものとして誤りにする。
+	// issueLimit に達した一覧は、読み切れていないものとして誤りにする。
 	issueLimit = 1000
 	// uncategorized は分類の label を持たない Issue の行、unknownCategory は設定の規則に無い feedback/ の label を持つ
-	// Issue の行。設定に無い label の名前は人が付けたもので形が決まらないので、表に出さない。
+	// Issue を fold がまとめた行。
 	uncategorized   = "（分類なし）"
 	unknownCategory = "（設定に無い分類）"
 )
 
-// errWeekly は、feedback の Issue を読み切れないことを表します。
 var errWeekly = xerrors.New("feedback の Issue を読み切れません")
 
 type feedbackIssue struct {
@@ -39,7 +38,7 @@ type feedbackIssue struct {
 	} `json:"labels"`
 }
 
-// Issue を閉じた理由（gh の stateReason）。直して閉じたのは reasonCompleted だけです。
+// gh の stateReason のうち、集計が知っている閉じた理由。
 const (
 	reasonCompleted  = "COMPLETED"
 	reasonNotPlanned = "NOT_PLANNED"
@@ -85,8 +84,7 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 	return nil
 }
 
-// checkReasons は、閉じた Issue がどれも、知っている理由と閉じた時刻を持つことを確かめます。知らない理由を黙ってどちらかの列に
-// 数えない。
+// checkReasons は、閉じた Issue の理由を知らないか、閉じた時刻が無ければ誤りを返します。
 func checkReasons(issues []feedbackIssue) error {
 	for _, is := range issues {
 		if is.State == "OPEN" {
@@ -99,9 +97,8 @@ func checkReasons(issues []feedbackIssue) error {
 	return nil
 }
 
-// aggregate は、Issue を元の分類の label ごとに数えます。再発は close ごとに測り、閉じてから remeasureAfter の間に同じ
-// 分類の Issue が作られた close を再発とします。close は Issue ごとの最後の close だけを見る（開き直して閉じた前の close
-// は数えない）。
+// aggregate は、Issue を元の分類の label ごとに数えます。close は Issue ごとの最後の close だけを見る（開き直して閉じた前の
+// close は数えない）。
 func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	byCategory := map[string][]feedbackIssue{}
 	for _, is := range issues {
@@ -117,8 +114,7 @@ func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	return rows
 }
 
-// categoryRowFor は、分類 name の Issue の list を1行に数えます。測るのは完了で閉じた close だけ。再発の側は、閉じた理由に
-// よらず、作られた Issue をすべて見る。
+// categoryRowFor が測るのは、完了で閉じた close だけ。再発の側は、作られた時刻だけで決め、閉じた理由で絞らない。
 func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRow {
 	r := categoryRow{name: name, total: len(list)}
 	for _, is := range list {
@@ -196,7 +192,6 @@ func categories(is feedbackIssue) []string {
 	return cs
 }
 
-// renderWeekly は、集計を Markdown にします。
 func renderWeekly(rows []categoryRow) string {
 	var b strings.Builder
 	b.WriteString("## closed-loop の週次の集計\n\n")
