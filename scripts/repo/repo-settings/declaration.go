@@ -192,7 +192,7 @@ func readEnvironments(path string) ([]environment, error) {
 func rejectNullReviewers(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", path)
+		return xerrors.Wrapf(err, readFailedFormat, path)
 	}
 	var raw []map[string]json.RawMessage
 	if err := json.Unmarshal(src, &raw); err != nil {
@@ -220,26 +220,32 @@ func validateEnvironments(envs []environment) error {
 			return xerrors.Wrapf(errDeclaration, "environment %q が重複しています", e.Name)
 		}
 		seen[e.Name] = true
-		switch e.DeployFrom {
-		case deployFromProtected, deployFromProtectedPR, deployFromAny:
-		case deployFromDeployBranch:
-			if _, ok := envBase(e.Name); !ok {
-				return xerrors.Wrapf(errDeclaration, "environment %q は deployment-identity の env の名前ではないので deploy_from %q を使えません", e.Name, e.DeployFrom)
-			}
-		default:
-			return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from %q", e.Name, e.DeployFrom)
-		}
-		if e.CanAdminsBypass == nil || *e.CanAdminsBypass {
-			return xerrors.Wrapf(errDeclaration, "environment %q の can_admins_bypass は false でなければなりません", e.Name)
-		}
-		if want, ok := requiredDeployFrom(e.Name); ok && e.DeployFrom != want {
-			return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from は %q でなければなりません", e.Name, want)
-		}
-		if err := validateReviewers(e); err != nil {
+		if err := validateEnvironment(e); err != nil {
 			return err
 		}
 	}
 	return checkApprovePairs(envs)
+}
+
+// validateEnvironment は、名前の空と重複のほかの、environment 1件の deploy_from・can_admins_bypass・reviewers を
+// 検証します。
+func validateEnvironment(e environment) error {
+	switch e.DeployFrom {
+	case deployFromProtected, deployFromProtectedPR, deployFromAny:
+	case deployFromDeployBranch:
+		if _, ok := envBase(e.Name); !ok {
+			return xerrors.Wrapf(errDeclaration, "environment %q は deployment-identity の env の名前ではないので deploy_from %q を使えません", e.Name, e.DeployFrom)
+		}
+	default:
+		return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from %q", e.Name, e.DeployFrom)
+	}
+	if e.CanAdminsBypass == nil || *e.CanAdminsBypass {
+		return xerrors.Wrapf(errDeclaration, "environment %q の can_admins_bypass は false でなければなりません", e.Name)
+	}
+	if want, ok := requiredDeployFrom(e.Name); ok && e.DeployFrom != want {
+		return xerrors.Wrapf(errDeclaration, "environment %q の deploy_from は %q でなければなりません", e.Name, want)
+	}
+	return validateReviewers(e)
 }
 
 func requiredDeployFrom(name string) (string, bool) {

@@ -27,7 +27,7 @@ func listUsers(q *query) ([]iamUser, string, error) {
 
 	list, ok := items(get(v, "Users"))
 	if !ok {
-		return nil, "応答を読めない", nil
+		return nil, reasonUnreadable, nil
 	}
 
 	users := make([]iamUser, 0, len(list))
@@ -37,7 +37,7 @@ func listUsers(q *query) ([]iamUser, string, error) {
 		path, _ := at(e, "Path").(string)
 
 		if name == "" || path == "" {
-			return nil, "応答を読めない", nil
+			return nil, reasonUnreadable, nil
 		}
 
 		users = append(users, iamUser{name: name, path: path})
@@ -58,7 +58,7 @@ func callerCheck() check {
 
 		switch {
 		case arn == "":
-			return verdict{reason: "応答を読めない"}, nil
+			return verdict{reason: reasonUnreadable}, nil
 		case strings.Contains(arn, ":user/"):
 			return verdict{reason: "IAM user で呼んでいる"}, nil
 		case strings.HasSuffix(arn, ":root"):
@@ -81,44 +81,51 @@ func declaredUsersCheck() check {
 			return verdict{reason: reason}, err
 		}
 
-		var found []string
-
-		undeclared := 0
-
-		for _, u := range users {
-			if u.path == breakGlassPath && slices.Contains(breakGlassUsers, u.name) {
-				found = append(found, u.name)
-
-				continue
-			}
-
-			undeclared++
-		}
-
-		var reasons []string
-
-		missing := 0
-
-		for _, name := range breakGlassUsers {
-			if !slices.Contains(found, name) {
-				missing++
-			}
-		}
-
-		if missing > 0 {
-			reasons = append(reasons, "宣言の user のうち "+strconv.Itoa(missing)+" つが無い")
-		}
-
-		if undeclared > 0 {
-			reasons = append(reasons, "宣言の外の user が "+strconv.Itoa(undeclared)+" つ在る")
-		}
-
+		reasons := declaredUsersReasons(users)
 		if len(reasons) > 0 {
 			return verdict{reason: strings.Join(reasons, "、")}, nil
 		}
 
 		return verdict{ok: true}, nil
 	}}
+}
+
+// declaredUsersReasons は、users に欠けた宣言の user と宣言の外の user があれば、それぞれの数を述べた理由。どちらも
+// 無ければ空。
+func declaredUsersReasons(users []iamUser) []string {
+	var found []string
+
+	undeclared := 0
+
+	for _, u := range users {
+		if u.path == breakGlassPath && slices.Contains(breakGlassUsers, u.name) {
+			found = append(found, u.name)
+
+			continue
+		}
+
+		undeclared++
+	}
+
+	var reasons []string
+
+	missing := 0
+
+	for _, name := range breakGlassUsers {
+		if !slices.Contains(found, name) {
+			missing++
+		}
+	}
+
+	if missing > 0 {
+		reasons = append(reasons, "宣言の user のうち "+strconv.Itoa(missing)+" つが無い")
+	}
+
+	if undeclared > 0 {
+		reasons = append(reasons, "宣言の外の user が "+strconv.Itoa(undeclared)+" つ在る")
+	}
+
+	return reasons
 }
 
 // noAccessKeysCheck は、どの IAM user もアクセスキーを持たないこと。user が1つも無ければ、break-glass の user も
@@ -134,22 +141,9 @@ func noAccessKeysCheck() check {
 			return verdict{reason: "IAM user が1つも無い"}, nil
 		}
 
-		withKeys := 0
-
-		for _, u := range users {
-			v, reason, err := q.object("iam", "list-access-keys", "--user-name", u.name)
-			if err != nil || reason != "" {
-				return verdict{reason: reason}, err
-			}
-
-			keys, ok := items(get(v, "AccessKeyMetadata"))
-			if !ok {
-				return verdict{reason: "応答を読めない"}, nil
-			}
-
-			if len(keys) > 0 {
-				withKeys++
-			}
+		withKeys, reason, err := usersWithAccessKeys(q, users)
+		if err != nil || reason != "" {
+			return verdict{reason: reason}, err
 		}
 
 		if withKeys > 0 {
@@ -158,6 +152,29 @@ func noAccessKeysCheck() check {
 
 		return verdict{ok: true}, nil
 	}}
+}
+
+// usersWithAccessKeys は、users のうちアクセスキーを持つ user の数。読めなければ理由を返す。
+func usersWithAccessKeys(q *query, users []iamUser) (int, string, error) {
+	withKeys := 0
+
+	for _, u := range users {
+		v, reason, err := q.object("iam", "list-access-keys", flagUserName, u.name)
+		if err != nil || reason != "" {
+			return 0, reason, err
+		}
+
+		keys, ok := items(get(v, "AccessKeyMetadata"))
+		if !ok {
+			return 0, reasonUnreadable, nil
+		}
+
+		if len(keys) > 0 {
+			withKeys++
+		}
+	}
+
+	return withKeys, "", nil
 }
 
 // unassignedMFACheck は、どの主体にも割り当てられていない仮想 MFA デバイスが無いこと。シリアル番号は出さない。
@@ -172,7 +189,7 @@ func unassignedMFACheck() check {
 
 		switch {
 		case !ok:
-			return verdict{reason: "応答を読めない"}, nil
+			return verdict{reason: reasonUnreadable}, nil
 		case len(devices) > 0:
 			return verdict{reason: strconv.Itoa(len(devices)) + " つ在る"}, nil
 		}

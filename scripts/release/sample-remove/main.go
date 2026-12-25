@@ -64,6 +64,9 @@ type domain struct {
 	leftovers []leftover
 }
 
+// pathOfDomain は、パスか action と、それを持つ domain の名前を並べる書式です。
+const pathOfDomain = "%s（%s）"
+
 // translationSuffix は、正本の隣に置く日本語の訳の接尾辞です（ADR-0701 決定7）。
 const translationSuffix = ".ja.md"
 
@@ -400,7 +403,7 @@ func deletePaths(root string, ds []domain) ([]string, error) {
 		for _, path := range d.paths {
 			// リンク先をたどらない。先の無いリンクも消すパスである（present と同じ）。
 			if _, err := os.Lstat(filepath.Join(root, path)); err != nil {
-				return nil, xerrors.Wrapf(errMissingPath, "%s（%s）", path, d.name)
+				return nil, xerrors.Wrapf(errMissingPath, pathOfDomain, path, d.name)
 			}
 			out = append(out, path)
 			// 消す文書の訳（ADR-0701 決定7）も消す。訳だけが残ると、正本の無い訳になる。
@@ -513,12 +516,12 @@ func prunePins(root string, ds []domain, files []string, p *plan) error {
 // からその pin の行を外して返し、外した pin を p.droppedPins へ足します。参照されていれば lines をそのまま返す。
 func pruneAction(root string, d domain, action string, files, lines []string, p *plan) ([]string, error) {
 	if strings.Contains(action, "@") {
-		return nil, xerrors.Wrapf(errVersionedAction, "%s（%s）", action, d.name)
+		return nil, xerrors.Wrapf(errVersionedAction, pathOfDomain, action, d.name)
 	}
 	prefix := `"` + action + `@`
 	keys := pinKeys(lines, prefix)
 	if len(keys) == 0 {
-		return nil, xerrors.Wrapf(errMissingPin, "%s（%s）", action, d.name)
+		return nil, xerrors.Wrapf(errMissingPin, pathOfDomain, action, d.name)
 	}
 	referenced, err := pinReferenced(root, action, files, p)
 	if err != nil {

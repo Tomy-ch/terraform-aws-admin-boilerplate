@@ -226,7 +226,7 @@ func managedPolicyARN(c planChange, account string) string {
 		path = "/"
 	}
 
-	return "arn:aws:iam::" + account + ":policy" + path + name
+	return arnPrefixIAM + account + ":policy" + path + name
 }
 
 // rolePolicies は、plan から導いた1つの role の policy の文書と、付く managed policy の名前（並べ替えたもの）。
@@ -277,60 +277,7 @@ func roleDocuments(changes []planChange, n names, roleName string, structures st
 		return unresolved("plan に %s の %s が %d 個、%s が %d 個（1個ずつを期待）", roleName, typeRolePolicies, len(exclusive), typeRoleAttachments, len(attachments))
 	}
 
-	var docs []string
-
-	created := createdOrganizationResources(changes)
-	pending := 0
-
-	document := func(c planChange) (string, string) {
-		doc, reason := planDocument(c)
-
-		key, declared := structures.declaredStructure(c)
-		if !declared {
-			return doc, reason
-		}
-
-		// 構造を持つと宣言した policy は、本文が決まるかどうかによらず、構造の resource と key を要る。
-		s, found := findChange(changes, structures.structure)
-		if !found {
-			return "", c.address + " の構造（" + structures.structure + "）が plan に無い"
-		}
-
-		input, unknown, ok := structureInput(s, key)
-		if !ok {
-			return "", c.address + " の構造（" + s.address + "）の input の " + key + " を読めない"
-		}
-
-		if reason == "" {
-			if !sameDocument(doc, input) {
-				return "", c.address + " の本文と構造（" + s.address + "）が同じ値ではない"
-			}
-
-			return doc, ""
-		}
-
-		if c.after == nil || !c.unknownAt("policy") {
-			return "", reason
-		}
-
-		if !structures.allowDeferral {
-			return "", c.address + " の文書が plan で決まらない（この入口は延期を許さない）"
-		}
-
-		d, n, r := structuredDocument(input, unknown, created, c.address)
-		if r != "" {
-			return "", r
-		}
-
-		// 本文が決まらないのに構造がすべて決まるなら、本文が構造とは別の値から作られている。
-		if n == 0 {
-			return "", c.address + " の文書が plan で決まらないのに、構造（" + s.address + "）はすべて決まる（本文と構造が別の値から作られている）"
-		}
-
-		pending += n
-
-		return d, ""
-	}
+	resolver := &planDocResolver{changes: changes, structures: structures, created: createdOrganizationResources(changes)}
 
 	for _, c := range []planChange{exclusive[0], attachments[0]} {
 		if c.after == nil {
@@ -343,15 +290,9 @@ func roleDocuments(changes []planChange, n names, roleName string, structures st
 		return unresolved("%s の policy_names が plan で決まらない", exclusive[0].address)
 	}
 
-	for _, c := range inline {
-		doc, reason := document(c)
-		if reason != "" {
-			return unresolved("%s", reason)
-		}
-
-		if doc != "" {
-			docs = append(docs, doc)
-		}
+	docs, reason := resolver.documents(inline)
+	if reason != "" {
+		return unresolved("%s", reason)
 	}
 
 	if len(docs) != len(policyNames) {
@@ -363,35 +304,12 @@ func roleDocuments(changes []planChange, n names, roleName string, structures st
 		return unresolved("%s の policy_arns が plan で決まらない", attachments[0].address)
 	}
 
-	var managed []string
-
-	seen := map[string]bool{}
-
-	for _, arn := range arns {
-		if seen[arn] {
-			return unresolved("%s の policy_arns に同じ policy が2つある", attachments[0].address)
-		}
-
-		seen[arn] = true
-
-		found := slices.DeleteFunc(slices.Clone(changes), func(c planChange) bool {
-			return c.typ != typeManagedPolicy || managedPolicyARN(c, n.account) != arn
-		})
-		if len(found) != 1 {
-			continue
-		}
-
-		doc, reason := document(found[0])
-		if reason != "" {
-			return unresolved("%s", reason)
-		}
-
-		if doc != "" {
-			docs = append(docs, doc)
-		}
-
-		managed = append(managed, policyNameOf(arn))
+	managedDocs, managed, reason := resolver.managedDocuments(attachments[0].address, arns, n.account)
+	if reason != "" {
+		return unresolved("%s", reason)
 	}
+
+	docs = append(docs, managedDocs...)
 
 	if len(managed) != len(arns) {
 		return unresolved("managed policy の文書が %d 個で、%s の policy_arns の %d 個と合わない", len(managed), attachments[0].address, len(arns))
@@ -403,7 +321,122 @@ func roleDocuments(changes []planChange, n names, roleName string, structures st
 
 	slices.Sort(managed)
 
-	return rolePolicies{docs: docs, managed: managed, pending: pending}
+	return rolePolicies{docs: docs, managed: managed, pending: resolver.pending}
+}
+
+// planDocResolver は、plan の変更 changes から policy の文書を決める。created は plan で作る組織の資源の数、pending は
+// 構造から本文を組んだときに除いた、作る組織の資源の ARN の要素の数の合計。
+type planDocResolver struct {
+	changes    []planChange
+	structures structureDecl
+	created    int
+	pending    int
+}
+
+// document は、policy の変更 c の文書。決められなければ理由を返す。構造を持つと宣言した policy は、本文が構造と同じ値で
+// あることを求め、本文が plan で決まらなければ、延期を許す入口に限り構造から組む。
+func (d *planDocResolver) document(c planChange) (string, string) {
+	doc, reason := planDocument(c)
+
+	key, declared := d.structures.declaredStructure(c)
+	if !declared {
+		return doc, reason
+	}
+
+	// 構造を持つと宣言した policy は、本文が決まるかどうかによらず、構造の resource と key を要る。
+	s, found := findChange(d.changes, d.structures.structure)
+	if !found {
+		return "", c.address + " の構造（" + d.structures.structure + "）が plan に無い"
+	}
+
+	input, unknown, ok := structureInput(s, key)
+	if !ok {
+		return "", c.address + " の構造（" + s.address + "）の input の " + key + " を読めない"
+	}
+
+	if reason == "" {
+		if !sameDocument(doc, input) {
+			return "", c.address + " の本文と構造（" + s.address + "）が同じ値ではない"
+		}
+
+		return doc, ""
+	}
+
+	if c.after == nil || !c.unknownAt("policy") {
+		return "", reason
+	}
+
+	if !d.structures.allowDeferral {
+		return "", c.address + " の文書が plan で決まらない（この入口は延期を許さない）"
+	}
+
+	built, n, r := structuredDocument(input, unknown, d.created, c.address)
+	if r != "" {
+		return "", r
+	}
+
+	// 本文が決まらないのに構造がすべて決まるなら、本文が構造とは別の値から作られている。
+	if n == 0 {
+		return "", c.address + " の文書が plan で決まらないのに、構造（" + s.address + "）はすべて決まる（本文と構造が別の値から作られている）"
+	}
+
+	d.pending += n
+
+	return built, ""
+}
+
+// documents は、変更 changes の順の、空でない文書。どれかを決められなければ理由を返す。
+func (d *planDocResolver) documents(changes []planChange) ([]string, string) {
+	var docs []string
+
+	for _, c := range changes {
+		doc, reason := d.document(c)
+		if reason != "" {
+			return nil, reason
+		}
+
+		if doc != "" {
+			docs = append(docs, doc)
+		}
+	}
+
+	return docs, ""
+}
+
+// managedDocuments は、付与 attachment の policy_arns（arns）の順に、plan にちょうど1つ在る aws_iam_policy の空でない文書と、
+// その policy の名前。plan に無いか2つ以上在る ARN は飛ばす。同じ ARN が2つあるか、文書を決められなければ理由を返す。
+func (d *planDocResolver) managedDocuments(attachment string, arns []string, account string) ([]string, []string, string) {
+	var docs, managed []string
+
+	seen := map[string]bool{}
+
+	for _, arn := range arns {
+		if seen[arn] {
+			return nil, nil, attachment + " の policy_arns に同じ policy が2つある"
+		}
+
+		seen[arn] = true
+
+		found := slices.DeleteFunc(slices.Clone(d.changes), func(c planChange) bool {
+			return c.typ != typeManagedPolicy || managedPolicyARN(c, account) != arn
+		})
+		if len(found) != 1 {
+			continue
+		}
+
+		doc, reason := d.document(found[0])
+		if reason != "" {
+			return nil, nil, reason
+		}
+
+		if doc != "" {
+			docs = append(docs, doc)
+		}
+
+		managed = append(managed, policyNameOf(arn))
+	}
+
+	return docs, managed, ""
 }
 
 // identityCenterPlanned は、plan の後に IAM Identity Center の permission set か割当の resource（mode が managed）が
@@ -471,6 +504,8 @@ func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned b
 	sections := permissionSections(n, sk, skReason, ic, org)
 	groups := make([]planGroup, 0, len(sections))
 
+	rowItems := func(rows []simRow) []planItem { return planRowItems(rows, policies, n, sk, skReason) }
+
 	for _, s := range sections {
 		g := planGroup{heading: s.heading}
 
@@ -478,48 +513,60 @@ func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned b
 			g.items = append(g.items, planItem{check: l.check})
 		}
 
-		addRows := func(rows []simRow) {
-			for _, r := range rows {
-				p := policies[r.role]
-				r.docs = p.docs
-				if p.unresolved != "" {
-					r.unresolved = p.unresolved
-				}
-
-				if skReason != "" && r.resource == sk {
-					r.unresolved = "state の鍵の ARN を読めない"
-				}
-
-				g.items = append(g.items, planItem{check: simCheck(r, n), row: &r})
-			}
-		}
-
-		addRows(s.rows)
-
-		switch gr := gates[s.gate]; {
-		case s.gate == gateNone:
-		case gr.state == gateAttached:
-			addRows(s.gated)
-
-			if s.attachedNote != "" {
-				g.items = append(g.items, planItem{check: fixedCheck(strings.TrimSpace(s.attachedNote), verdict{ok: true})})
-			}
-		case gr.state == gateAbsent && len(s.absentRows) > 0:
-			addRows(s.absentRows)
-		case gr.state == gateAbsent && s.absentOK:
-			g.items = append(g.items, planItem{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy が plan で付いていない（付けない構成。条件つきの %d 行を確かめない）", len(s.gated)), verdict{ok: true})})
-		case gr.state == gateAbsent:
-			g.items = append(g.items, planItem{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy が plan で付いていない（条件つきの %d 行を確かめない）", len(s.gated)), verdict{})})
-		case gr.ng.eval != nil:
-			g.items = append(g.items, planItem{check: gr.ng})
-		default:
-			g.items = append(g.items, planItem{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy の付き方を決められない（上の区分の NG。条件つきの %d 行を確かめない）", len(s.gated)+len(s.absentRows)), verdict{})})
-		}
+		g.items = append(g.items, rowItems(s.rows)...)
+		g.items = append(g.items, planGatedItems(s, gates[s.gate], rowItems)...)
 
 		groups = append(groups, g)
 	}
 
 	return groups
+}
+
+// planRowItems は、rows の各行に role の plan の文書（policies）を与えた確認。文書を決められない role の行と、state の鍵の
+// ARN（sk）を読めないとき（skReason）にそれを resource とする行は、評価せずに NG にする。
+func planRowItems(rows []simRow, policies map[string]rolePolicies, n names, sk, skReason string) []planItem {
+	items := make([]planItem, 0, len(rows))
+
+	for _, r := range rows {
+		p := policies[r.role]
+		r.docs = p.docs
+		if p.unresolved != "" {
+			r.unresolved = p.unresolved
+		}
+
+		if skReason != "" && r.resource == sk {
+			r.unresolved = "state の鍵の ARN を読めない"
+		}
+
+		items = append(items, planItem{check: simCheck(r, n), row: &r})
+	}
+
+	return items
+}
+
+// planGatedItems は、区分 s の、gate の付き方 gr に依る部分の確認。行の確認は rowItems で作る。
+func planGatedItems(s section, gr gateResult, rowItems func([]simRow) []planItem) []planItem {
+	switch {
+	case s.gate == gateNone:
+		return nil
+	case gr.state == gateAttached:
+		items := rowItems(s.gated)
+		if s.attachedNote != "" {
+			items = append(items, planItem{check: fixedCheck(strings.TrimSpace(s.attachedNote), verdict{ok: true})})
+		}
+
+		return items
+	case gr.state == gateAbsent && len(s.absentRows) > 0:
+		return rowItems(s.absentRows)
+	case gr.state == gateAbsent && s.absentOK:
+		return []planItem{{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy が plan で付いていない（付けない構成。条件つきの %d 行を確かめない）", len(s.gated)), verdict{ok: true})}}
+	case gr.state == gateAbsent:
+		return []planItem{{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy が plan で付いていない（条件つきの %d 行を確かめない）", len(s.gated)), verdict{})}}
+	case gr.ng.eval != nil:
+		return []planItem{{check: gr.ng}}
+	default:
+		return []planItem{{check: fixedCheck(fmt.Sprintf("この区分の前提の managed policy の付き方を決められない（上の区分の NG。条件つきの %d 行を確かめない）", len(s.gated)+len(s.absentRows)), verdict{})}}
+	}
 }
 
 // planNGLine は、NG の1行。表の行は role・action の一覧・期待・理由だけを出し、resource と context を出さない。
@@ -590,7 +637,7 @@ func runPlanChecks(q *query, out io.Writer, groups []planGroup) error {
 // canaryRow は、rows（stackInstanceRows の行）のうち、type に provider の region だけの TargetRegion の一覧で allowed を
 // 期待する行。
 func canaryRow(n names, rows []simRow) (simRow, bool) {
-	_, _, _, ty := stackSetARNs(n, n.project+"-break-glass")
+	_, _, _, ty := stackSetARNs(n, n.project+suffixBreakGlass)
 	want := []string{ctxList(canaryTargetRegionKey, n.region)}
 
 	i := slices.IndexFunc(rows, func(r simRow) bool {
@@ -729,7 +776,7 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 	}
 
 	if skReason != "" {
-		sk = "arn:aws:kms:" + n.region + ":" + n.account + ":key/unknown"
+		sk = arnPrefixKMS + n.region + ":" + n.account + ":key/unknown"
 	}
 
 	fmt.Fprintf(out, "%s（profile: %s、region: %s）\n", planPermissionsHeadline, profile, o.region)
