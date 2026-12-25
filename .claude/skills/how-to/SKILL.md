@@ -23,10 +23,10 @@ than how to do it (`repo-truth`), or to compare undecided options (`research`).
 
 | | |
 | --- | --- |
-| **Owns** | 目標 → 正規手順（前提 / 成功判定 / 復旧 / 警告つき）、および所有スキルへの routing |
-| **Never** | コマンドの発明 / 所有スキルの手順の再記述 / 破壊的操作の無断実行 / ツールの独断インストール |
-| **Starts when** | 実行したい操作があり、正規経路が不明なとき |
-| **Stops when** | 索引を通読しても手順が無い（UNDEFINED）、候補が複数で決着しない（AMBIGUOUS）、権限超過（BLOCKED） |
+| **Owns** | Goal → sanctioned procedure (with prerequisites / success signal / recovery / warnings), and routing to the owning skill |
+| **Never** | Inventing a command / restating an owning skill's procedure / running a destructive operation without permission / installing a tool on its own judgment |
+| **Starts when** | There is an operation to perform and the sanctioned route is unknown |
+| **Stops when** | No procedure exists after reading the indexes in full (UNDEFINED), several candidates do not settle (AMBIGUOUS), or the request exceeds the authority (BLOCKED) |
 
 ## Why this exists, and why it is not `repo-ops`
 
@@ -38,18 +38,18 @@ someone. It cannot conclude "no procedure exists", and teaching it to would make
 indistinguishable from an answer.
 
 This skill is **goal-driven**: you know what you want to achieve and not how it is done here. That
-question has no index. スキル群、`.makefiles/` の各 `.mk`、`.lefthook.yaml`、`.github/workflows/`、
-`scripts/README.md` —— **そのどれも「X を行う正規の経路」を横断して並べてはいない**。`tool-map` は
-スキルを、`make help` は target を並べるが、どちらも目標には答えない。
+question has no index. The skills, each `.mk` under `.makefiles/`, `.lefthook.yaml`, `.github/workflows/`,
+`scripts/README.md` — **none of them lists "the sanctioned route to do X" across the others**. `tool-map`
+lists the skills and `make help` lists the targets, but neither answers a goal.
 
 The failure this skill is shaped around is specific: **a plausible command is indistinguishable from
-a documented one.** make terraform-test / make plan —— どちらも在って当然に見え、書き下せば
-権威に読め、訊いた人はそのまま叩く。**どちらも存在しない** —— test は `make tf-test` であり、
-plan は単一の target を持たない。plan / apply の経路のどこまでが配線済みかは `AGENTS.md`
-*現在の配線状態* が持ち、target の名前は `make help` で確かめる。
+a documented one.** make terraform-test / make plan — both look like they must exist, both read as
+authoritative once written down, and the person who asked runs them as is. **Neither exists** — test is
+`make tf-test`, and plan has no single target. How much of the plan / apply path is wired is owned by
+`AGENTS.md` *Current wiring state*; confirm target names with `make help`.
 
-正規のコマンドを出すか、何も出さないか。**その2つだけが許される結末である。**
-`make help` に無いものを書かない —— 存在しない target を書くことは、嘘をつくことと区別できない。
+Output the sanctioned command, or output nothing. **Those are the only two permitted outcomes.**
+Do not write anything that is not in `make help` — writing a target that does not exist is indistinguishable from lying.
 
 ## Arguments, and the door check
 
@@ -57,11 +57,11 @@ plan は単一の target を持たない。plan / apply の経路のどこまで
 | --- | --- |
 | `--mode=lookup` *(default)* | Produce the procedure. Run nothing |
 | `--mode=run` | Carry the operation out, confirming each destructive step individually |
-| `--dry-run` | Prefer the `DRY_RUN=1` form of every step that offers one |
+| `--dry-run` | Use the `DRY_RUN=1` form in every step that offers one |
 
 `--mode` exists for safety, not convenience. Without it, "did they want this run or explained?" is
 inferred from phrasing — and the phrasing that means *do it* and the phrasing that means *show me*
-differ by a particle. That inference is acceptable for a read; for `make apply-branch-protection`（GitHub の状態を書き換える）や `make branch-major`（タグとデフォルトブランチを動かす）it is not.
+differ by a particle. That inference is acceptable for a read; for `make setup-branch-protection-apply` (rewrites GitHub state) or `make branch-major` (moves tags and the default branch) it is not.
 Absent the flag, assume `lookup`: showing a command to someone who wanted it run costs one more turn,
 and the reverse costs a database.
 
@@ -80,13 +80,13 @@ already in a broken state produces steps whose prerequisites do not hold. Say so
 
 ## Step 1 — Route to the owning skill first
 
-Before assembling anything, check whether a skill already owns this procedure. Many do — commit は
-`commit`、PR は `submit-pr`、ピンの更新は `actions-pin` / `images-pin`、リポジトリの事実を問うのは
-`repo-truth`、未決の選択は `research`。**一覧を本文へ写さない** —— 実行時に `ls .claude/skills/` を
-読むこと。写した瞬間に、増減したスキルとずれ始める。
+Before assembling anything, check whether a skill already owns this procedure. Many do — commit is
+`commit`, a PR is `submit-pr`, a pin update is `actions-pin` / `images-pin`, a question about repository
+facts is `repo-truth`, an undecided choice is `research`. **Do not copy the list into the body** — read
+`ls .claude/skills/` at runtime. The moment it is copied, it starts drifting from the skills as they are added and removed.
 
 When one does, **say so and stop.** Do not re-derive its steps. A procedure that exists in two places
-diverges, and the copy is the one that rots —— 手順に当てはめた **README > Code > SKILL** である。
+diverges, and the copy is the one that rots — this is **README > Code > SKILL** applied to procedures.
 
 ```bash
 ls .claude/skills/                       # what exists
@@ -102,30 +102,30 @@ a target is named for what it does, not for how the goal was phrased.
 
 | Registry | What it holds | Index |
 | --- | --- | --- |
-| make targets | 正規の操作のほぼすべて | `make help` か `.makefiles/README.md` の領域ごとの節の表（どちらも**一覧の正本**である `.PHONY: <名前> ## <説明>` の宣言から生成する）。どの `.mk` が何を担うかは同じ README の散文 |
-| git hooks | commit / push 時に何が走るか | `.lefthook.yaml` |
-| CI | PR で何が走るか、どの環境で | `.github/workflows/` と同ディレクトリの `README.md` |
-| 運用機構 | 各ツールが何を解いているか | `scripts/README.md` |
-| 決定 | なぜその手順なのか | `docs/adr/README.md` |
-| 保護設定 | 誰が何を塞いでいるか | `.github/settings/README.md` |
+| make targets | Almost every sanctioned operation | `make help` or the tables under *Per-area sections* in `.makefiles/README.md` (both are generated from the `.PHONY: <name> ## <description>` declarations, which are **the canonical list**). Which `.mk` handles what is in the prose of the same README |
+| git hooks | What runs on commit / push | `.lefthook.yaml` |
+| CI | What runs on a PR, and in which environment | `.github/workflows/` and the `README.md` in the same directory |
+| Operational machinery | What each tool solves | `scripts/README.md` |
+| Decisions | Why the procedure is what it is | `docs/adr/README.md` |
+| Protection settings | Who blocks what | `.github/settings/README.md` |
 
-`.claude/skills/repo-ops/SKILL.md` の §0 が「答えたいこと → 読む先」の表を持つ。**実行時に読むこと**
-—— ここへ写さない。同スキルの各節は、目標の問いに対しても読む価値がある: 手順に付随する既知の
-落とし穴は Warnings に入る。
+§0 of `.claude/skills/repo-ops/SKILL.md` holds a "what you want to answer → where to read" table. **Read it
+at runtime** — do not copy it here. Each section of that skill is worth reading for a goal question
+too: the known pitfalls attached to a procedure go into Warnings.
 
 Keyword search comes last, as a net for what the indexes missed.
 
-**存在の確認は `make help` で行う。** `.mk` に target 名を見つけたことは、それが実行できる
-ことを意味しない —— 条件は `.makefiles/README.md` が持つ。`make help` と同じ README の表だけが、
-`include` を辿った宣言から生成した一覧を出す。
+**Confirm existence with `make help`.** Finding a target name in a `.mk` does not mean it can be
+run — the conditions are owned by `.makefiles/README.md`. Only `make help` and the tables in the same
+README output a list generated from the declarations with `include` followed.
 
 ## Step 3 — Establish the operational envelope
 
 A command alone is not a procedure. Each of these is a separate question, and each has a source:
 
-- **Prerequisites.** `RUNNER_MODE` はどちらが要るか（ホストの docker や git 認証を使う target は
-  `RUN_SCRIPT_HOST` で定義されている）。`gh` の認証、`GITHUB_TOKEN`、特定のブランチ、
-  先に走らせる `resolve` —— **target のレシピを読む。名前から推測しない。**
+- **Prerequisites.** Which `RUNNER_MODE` is needed (targets that use the host's docker or git
+  authentication are defined with `RUN_SCRIPT_HOST`). `gh` authentication, `GITHUB_TOKEN`, a specific
+  branch, a `resolve` to run first — **read the target's recipe. Do not guess from the name.**
 - **Expected result.** How does the caller know it worked — exit status, a file that changes, a
   check that turns green? A procedure whose success cannot be recognized will be declared successful.
 - **Recovery.** What undoes it, and is undoing it even possible? Say plainly when it is not.
@@ -133,13 +133,13 @@ A command alone is not a procedure. Each of these is a separate question, and ea
 
 Three properties of this repository make the envelope non-obvious and are worth checking every time:
 
-- **`check` と `apply` の対。** `egress` / `pin-actions` / `pin-images` / `versions` はいずれも
-  書き換えない `check` を持つ。**先に `check` を出す** —— 取り消しの効く手順を、効かない手順の
-  前に置ける。
-- **外へ出る操作。** `apply-branch-protection` は GitHub の状態を、`release` / `repo-setup` は
-  タグ・ブランチ・デフォルトブランチを書き換える。いずれもローカルでは取り消せない。
-- **トリップワイヤ。** 実環境への apply、履歴の書き換え、保護ブランチへの操作は、
-  `AGENTS.md` が手順ではなく**停止**を要求している。手順を組む前にそこへ当たっていないか見る。
+- **The `check` / `apply` pair.** `egress` / `pin-actions` / `pin-images` / `versions` each have a
+  `check` that rewrites nothing. **Offer the `check` first** — it puts a reversible step before an
+  irreversible one.
+- **Operations that reach outside.** `setup-branch-protection-apply` rewrites GitHub state, and `release` / `repo-setup`
+  rewrite tags, branches, and the default branch. None of them can be undone locally.
+- **Trip-wires.** For an apply to a real environment, a history rewrite, or an operation on a protected
+  branch, `AGENTS.md` requires a **stop**, not a procedure. Check that you do not hit one before assembling a procedure.
 
 ## Step 4 — Answer in this contract
 
@@ -195,11 +195,11 @@ The four states are not interchangeable:
 | `BLOCKED` | A procedure exists but the requested operation exceeds what was authorized here |
 
 `UNDEFINED` carries the same bar as `repo-truth`'s: it requires the owning registries read **in full**,
-and the frontier published with it. Short of that the state is `AMBIGUOUS` or the answer is 確認できず
+and the frontier published with it. Short of that the state is `AMBIGUOUS` or the answer is `確認できず`
 — naming which index was left unread. Downgrading costs nothing; a wrong `UNDEFINED` reads as a fact
 about the repository.
 
-Under `UNDEFINED` the `コマンド` field says **なし**, and says in one line why the obvious-looking
+Under `UNDEFINED` the `コマンド` field says **`なし`**, and says in one line why the obvious-looking
 command is not being offered. Leaving the field empty invites the next reader to supply the command
 themselves, which is the failure this skill exists to prevent, one step removed. What *does* belong is
 the near miss — under `近いもの`, named together with the respect in which its purpose differs. A
@@ -224,11 +224,11 @@ governs, and this repository usually already ships the capability behind a `make
 
 This skill hands over a procedure and stops. It names what to run next — `repo-ops` when the
 procedure fails on a known gotcha, `repo-truth` when the goal turned out to be a knowledge question
-— and the user decides. 手順が無いと分かったなら、それを issue にする価値があると述べるところまでで、
-起票は代わりにやらない。
+— and the user decides. When it turns out that no procedure exists, go only as far as saying it is
+worth an issue; do not file the issue on the user's behalf.
 
-It also does not absorb the skills it routes to. 所有スキルを名指しすれば、それが答えの全部である。
-そのスキルの手順をここへ書き写すと、**このスキルが防ぐために存在している二つ目の写し**ができる。
+It also does not absorb the skills it routes to. Naming the owning skill is the whole answer.
+Copying that skill's steps here creates **the second copy this skill exists to prevent**.
 
 ## Do / Do NOT
 
@@ -238,7 +238,7 @@ It also does not absorb the skills it routes to. 所有スキルを名指しす�
 - ✅ Establish prerequisites, success signal, recovery, and warnings as separate questions.
 - ✅ Cite the file and the target / section each step came from.
 - ✅ Check shared-infrastructure impact and `DRY_RUN=1` availability every time.
-- ✅ Report `UNDEFINED` with the frontier, or downgrade to `AMBIGUOUS` / 確認できず.
+- ✅ Report `UNDEFINED` with the frontier, or downgrade to `AMBIGUOUS` / `確認できず`.
 - ✅ Under `UNDEFINED`, write `なし` in `コマンド` with the reason, and name the near miss under
   `近いもの` — including the respect in which its purpose differs.
 - ✅ Record a sweep you deliberately did **not** run, with its reason.
@@ -262,6 +262,6 @@ It also does not absorb the skills it routes to. 所有スキルを名指しす�
 - [ ] Shared-infrastructure impact and `DRY_RUN=1` availability checked.
 - [ ] Contract emitted in full, in Japanese, with an explicit state.
 - [ ] `UNDEFINED` only on exhausted indexes, with the frontier published in `探索範囲`.
-- [ ] Under `UNDEFINED`: `コマンド` says なし with a reason, and `近いもの` names the near miss.
+- [ ] Under `UNDEFINED`: `コマンド` says `なし` with a reason, and `近いもの` names the near miss.
 - [ ] Nothing invented; every command traced to the file that defines it.
 - [ ] Destructive steps flagged and confirmed before running; nothing run that was only to be shown.

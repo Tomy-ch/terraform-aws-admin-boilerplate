@@ -1,116 +1,115 @@
-# Tools コンテナ
+# Tools container
 
-検査の道具を、利用者の環境に依らず同じ依存で走らせるための入れ物。
+A container for running the check tools with the same dependencies regardless of the user's environment.
 
-**これは配送物ではない。** このリポジトリが配送するのは Terraform の構成であって、コンテナではない。
-版の出所は [`mise.toml`](../../mise.toml) だけで、このディレクトリは版を1つも持たない
-（[ADR-0503](../../docs/adr/0503-tool-execution-form.md) 決定1・決定2）。
+**This is not a deliverable.** What this repository delivers is the Terraform configuration, not a container.
+The only source of versions is [`mise.toml`](../../mise.toml), and this directory holds no version
+([ADR-0503](../../docs/adr/0503-tool-execution-form.md) decisions 1 and 2).
 
-## ビルドターゲット
+## Build targets
 
-| ターゲット | ベースイメージ | 担当範囲 |
+| Target | Base image | Responsibility |
 | --- | --- | --- |
-| `go_tools_builder` | `golang:*-bookworm` | 版と照合値を固定した mise 本体を導入し、`mise.toml` が宣言する道具をビルドする段。mise 本体の版と照合値は `make pin-mise-resolve` が `mise.toml` の `min_version` から書く写しである |
-| `go_tools` | `golang:*-bookworm` | ビルド済みの道具だけを持つ提供段。mise 本体と install のキャッシュを残さない |
-| `node_tools_builder` | `node:*-alpine` | pnpm を照合して導入し、道具を lockfile どおりに入れる段 |
-| `node_tools` | `node:*-alpine` | 入れた道具だけを持つ提供段。pnpm と curl を残さない |
-| `uv_dist` | `ghcr.io/astral-sh/uv` | uv の単体バイナリを `python_tools_builder` へ渡すだけの段 |
-| `python_tools_builder` | `python:*-slim-bookworm` | 道具を lockfile どおりに、ハッシュ照合つきで venv へ入れる段 |
-| `python_tools` | `python:*-slim-bookworm` | 入れた venv だけを持つ提供段。uv を残さない |
+| `go_tools_builder` | `golang:*-bookworm` | The stage that installs mise itself with a pinned version and checksum, and builds the tools that `mise.toml` declares. The version and checksum of mise itself are a copy that `make pin-mise-resolve` writes from `min_version` in `mise.toml` |
+| `go_tools` | `golang:*-bookworm` | The serving stage that holds only the built tools. It leaves neither mise itself nor the install cache |
+| `node_tools_builder` | `node:*-alpine` | The stage that verifies and installs pnpm, and installs the tools exactly per the lockfile |
+| `node_tools` | `node:*-alpine` | The serving stage that holds only the installed tools. It leaves neither pnpm nor curl |
+| `uv_dist` | `ghcr.io/astral-sh/uv` | The stage that only passes uv's standalone binary to `python_tools_builder` |
+| `python_tools_builder` | `python:*-slim-bookworm` | The stage that installs the tools into a venv exactly per the lockfile, with hash verification |
+| `python_tools` | `python:*-slim-bookworm` | The serving stage that holds only the installed venv. It does not leave uv |
 
-段を分けるのは、提供段に version manager 本体と install のキャッシュを残さないためである
-（ADR-0503 決定11）。ベースイメージは digest で固定する（同 決定10）—— tag だけの参照は、
-付け替えられた時点で別のイメージを黙って引く。digest の SSOT は
-[`docker/images-pin.toml`](../images-pin.toml) で、`make pin-images-check` がずれを見る。
+The stages are split so that the serving stages leave neither the version manager itself nor the install cache
+(ADR-0503 decision 11). Base images are pinned by digest (decision 10 of the same) —— a tag-only reference
+silently pulls a different image the moment the tag is moved. The SSOT for digests is
+[`docker/images-pin.toml`](../images-pin.toml), and `make pin-images-check` checks for drift.
 
-**ベースイメージが提供するランタイムの版が `mise.toml` の宣言とずれていれば、ビルドがその場で落ちる**
-（同 決定3）。3つの実行経路（ホスト / CI / コンテナ）の版が黙って割れるのを、ビルドの時点で止める。
+**If the runtime version a base image provides drifts from the declaration in `mise.toml`, the build fails on the spot**
+(decision 3 of the same). It stops, at build time, the versions of the three execution paths (host / CI / container) from silently diverging.
 
-## 入っている道具
+## Tools included
 
-版はいずれも `mise.toml` が持つ。ここに書き写さない —— 第二の出所になる。
+All versions are held by `mise.toml`. Do not copy them here —— that would become a second source.
 
-| 段 | 道具 |
+| Stage | Tools |
 | --- | --- |
-| `go_tools` | `terraform` を除く mise 管理の道具 —— `tflint` / `trivy` / `gitleaks` / `trufflehog` / `typos` / `editorconfig-checker` / `zizmor` / `conftest` / `opa` / `actionlint` / `shellcheck` / `hadolint` / `golangci-lint` / `govulncheck` / `lefthook` |
+| `go_tools` | The mise-managed tools except `terraform` —— `tflint` / `trivy` / `gitleaks` / `trufflehog` / `typos` / `editorconfig-checker` / `zizmor` / `conftest` / `opa` / `actionlint` / `shellcheck` / `hadolint` / `golangci-lint` / `govulncheck` / `lefthook` |
 | `node_tools` | `markdownlint-cli2` / `@commitlint/cli` |
-| `python_tools` | `graphify`（`graphifyy`。必須の検査の経路には載せない） |
+| `python_tools` | `graphify` (`graphifyy`; not put on the path of required checks) |
 
-**`terraform` はここに居ない。** 人と CI が最も頻繁に叩く単一の静的バイナリであり、資格情報の
-受け渡しに境界を増やさないため、mise がホストへ入れたものを直接実行する（ADR-0503 決定5）。
+**`terraform` is not here.** It is the single static binary that humans and CI invoke most often, and to avoid adding a boundary to
+credential passing, the one mise installs on the host is run directly (ADR-0503 decision 5).
 
-**Checkov / KICS / Semgrep CE もここに居ない。** 上流がイメージとして配布する道具であり、そのイメージで
-実行する。版は `docker-compose.yaml` の `image:` の tag が、digest は `docker/images-pin.toml` が持つ
-（ADR-0503 決定4・10、ADR-0501 決定19）。
+**Checkov / KICS / Semgrep CE are not here either.** They are tools the upstream distributes as images, and they run in those images.
+Their versions are held by the `image:` tag in `docker-compose.yaml`, and their digests by `docker/images-pin.toml`
+(ADR-0503 decisions 4 and 10, ADR-0501 decision 19).
 
-`node_tools` は mise を持たず、install は pnpm が行う —— mise は宣言された node が mise 経由で
-入っていることを要求し、ベースイメージの node を認めないためである。**この段は `mise.toml` を
-読まない。** 宣言を読む実装は [`scripts/lib/misetoml`](../../scripts/README.md) だけに置き、
-この段が使う値はすべて写しとして置く。
+`node_tools` has no mise, and pnpm does the install —— because mise requires the declared node to have been installed
+through mise and does not accept the base image's node. **This stage does not read `mise.toml`.**
+The implementation that reads the declaration is placed only in [`scripts/lib/misetoml`](../../scripts/README.md), and
+every value this stage uses is placed as a copy.
 
-| 写し | 書く入口 | 守る入口 |
+| Copy | Entry that writes it | Entry that guards it |
 | --- | --- | --- |
-| [`node/package.json`](node/package.json) の道具の版 | `make versions-apply` | `make versions-check` |
-| [`node/pnpm-workspace.yaml`](node/pnpm-workspace.yaml) の供給網の窓と、窓から外す直接の依存の一覧 | `make versions-apply` | `make versions-check` |
-| [`node/pnpm-lock.yaml`](node/pnpm-lock.yaml)（推移的な依存の版と integrity） | `make node-tools-lock` | `make node-tools-lock-check`（宣言との整合）、`make node-tools-image-check`（integrity の照合） |
-| Dockerfile の pnpm の版と配布物の sha256 | `make pin-pnpm-resolve` | `make pin-pnpm-check`（版と形）、`make node-tools-image-check`（照合） |
+| Tool versions in [`node/package.json`](node/package.json) | `make versions-apply` | `make versions-check` |
+| The supply-chain window and the list of direct dependencies excluded from the window in [`node/pnpm-workspace.yaml`](node/pnpm-workspace.yaml) | `make versions-apply` | `make versions-check` |
+| [`node/pnpm-lock.yaml`](node/pnpm-lock.yaml) (versions and integrity of transitive dependencies) | `make node-tools-lock` | `make node-tools-lock-check` (consistency with the declaration), `make node-tools-image-check` (integrity verification) |
+| The pnpm version and the sha256 of the distribution in the Dockerfile | `make pin-pnpm-resolve` | `make pin-pnpm-check` (version and shape), `make node-tools-image-check` (verification) |
 
-pnpm は単体のバイナリを GitHub Release から取り、sha256 を照合してから置く。道具は lockfile を
-frozen で入れる（ADR-0503 決定17・18）。install 時の script の実行は
-[`node/pnpm-workspace.yaml`](node/pnpm-workspace.yaml) が宣言し、宣言は空である ——
-script を持つ依存が現れた時点で install が落ちる。
+pnpm is fetched as a standalone binary from GitHub Release and placed after its sha256 is verified. The tools are installed from the lockfile
+frozen (ADR-0503 decisions 17 and 18). Script execution at install time is declared by
+[`node/pnpm-workspace.yaml`](node/pnpm-workspace.yaml), and the declaration is empty ——
+the install fails the moment a dependency with a script appears.
 
-lockfile の生成と照合はホストの pnpm で行う。このイメージは lockfile から組まれるので、
-lockfile がずれた時点でイメージ自体が組めなくなるためである。pnpm は `make host-tools-install`
-が入れる。
+The lockfile is generated and verified with the host's pnpm. This image is built from the lockfile,
+so the moment the lockfile drifts, the image itself can no longer be built. pnpm is installed by `make setup-host-tools-install`.
 
-`python_tools` も mise を持たず、install は uv が行う。node と同じく、mise はベースイメージの Python を
-認めない。PyPI の道具の段は alpine ではなく glibc（bookworm）に置く —— musl では aarch64 の wheel が揃わず、
-wheel だけでは解けない（ADR-0503 決定16）。uv は上流が配布するイメージから取り、digest は
-[`docker/images-pin.toml`](../images-pin.toml) が持つ。uv に Python を取りに行かせず
-（`UV_PYTHON_DOWNLOADS=never`）、ベースイメージの Python を使う。
+`python_tools` has no mise either, and uv does the install. As with node, mise does not accept the base image's Python.
+The stage for PyPI tools is placed on glibc (bookworm), not alpine —— on musl, aarch64 wheels are not all available,
+and it cannot be resolved with wheels alone (ADR-0503 decision 16). uv is taken from the image the upstream distributes, and its digest is held by
+[`docker/images-pin.toml`](../images-pin.toml). uv is not allowed to fetch Python
+(`UV_PYTHON_DOWNLOADS=never`), and the base image's Python is used.
 
-| 写し | 書く入口 | 守る入口 |
+| Copy | Entry that writes it | Entry that guards it |
 | --- | --- | --- |
-| [`python/graphify.in`](../../python/graphify.in) の道具の版 | `make versions-apply` | `make versions-check` |
-| [`python/pylock.graphify.toml`](../../python/pylock.graphify.toml)（推移的な依存の版・配布物のファイル名・ハッシュ・公開時刻） | `make py-lock` | `make py-lock-check`（wheel だけか・ハッシュ・宣言との整合・推移的な依存の窓）、`make python-tools-image-check`（ハッシュの照合） |
-| Dockerfile の Python と uv のイメージの tag | `make versions-apply` | `make versions-check` |
+| Tool versions in [`python/graphify.in`](../../python/graphify.in) | `make versions-apply` | `make versions-check` |
+| [`python/pylock.graphify.toml`](../../python/pylock.graphify.toml) (versions of transitive dependencies, file names, hashes, and publication times of distributions) | `make py-lock` | `make py-lock-check` (wheels only, hashes, consistency with the declaration, the window for transitive dependencies), `make python-tools-image-check` (hash verification) |
+| The Python and uv image tags in the Dockerfile | `make versions-apply` | `make versions-check` |
 
-lockfile は PEP 751 の形で、配布物ごとにファイル名とハッシュと公開時刻を持つ（ADR-0503 決定15）。
-解決時は `--only-binary :all:` で wheel 以外を拒み、推移的な依存には供給網の窓を掛ける。直接の依存の窓は
-`mise.toml` に対して tool-cooldown が掛け、二重に掛けない（同 決定18）。同期は `--require-hashes` と
-`--no-build` で行う（同 決定16・17。uv は `--no-build` と `--only-binary` を併せて受けない）。lockfile の生成はホストの uv で行い、照合は PyPI を引かずに
-lockfile だけを読む。uv と Python は `make host-tools-install` が入れる。
+The lockfile is in the PEP 751 form, with a file name, hash, and publication time per distribution (ADR-0503 decision 15).
+At resolution, `--only-binary :all:` rejects anything other than wheels, and the supply-chain window is applied to transitive dependencies. The window for direct dependencies
+is applied by tool-cooldown against `mise.toml`, and is not applied twice (decision 18 of the same). Syncing is done with `--require-hashes` and
+`--no-build` (decisions 16 and 17 of the same; uv does not accept `--no-build` together with `--only-binary`). The lockfile is generated with the host's uv, and verification reads
+only the lockfile without querying PyPI. uv and Python are installed by `make setup-host-tools-install`.
 
-## docker-compose サービス
+## docker-compose services
 
-| サービス | 段 | 用途 |
+| Service | Stage | Purpose |
 | --- | --- | --- |
-| `go_tool_runner` | `go_tools` | `$(GO_TOOL)` が前置きとして呼ぶ |
-| `node_tool_runner` | `node_tools` | `$(NODE_TOOL)` が前置きとして呼ぶ |
-| `python_tool_runner` | `python_tools` | `$(PY_TOOL)` が前置きとして呼ぶ |
+| `go_tool_runner` | `go_tools` | Called by `$(GO_TOOL)` as a prefix |
+| `node_tool_runner` | `node_tools` | Called by `$(NODE_TOOL)` as a prefix |
+| `python_tool_runner` | `python_tools` | Called by `$(PY_TOOL)` as a prefix |
 
-`go_tool_runner` は、Go の module の cache（`/tmp/go-mod`）と build の cache（`/tmp/go-build`）を、名前付きの volume で `docker compose run --rm` の間に持ち越す。volume は compose の project（既定は checkout のディレクトリ名）ごとに分かれ、同じ名前のディレクトリの checkout どうしは共有する。別の利用者（UID）と共有すると cache に書けずに落ちうるので、分けるときは `COMPOSE_PROJECT_NAME` を変える。コンテナは起動のたびに、cache が在れば `go mod verify` で展開済みの中身を取得の時のハッシュと照らしてからコマンドを起動する。cache が空なら照らさないので、go を使わない道具は通信なしで起動できる。cache に無い依存があると（依存を足した checkout で前の volume を使うときなど）、`verify` がそれを取りに行くので通信が要り、通信できなければ go を使わない道具も起動の前に落ちる。そのときは通信できる状態で一度打つか、volume を消す。テストの成功は `GOFLAGS=-count=1` で再利用させない。volume を作り直すときは `docker compose down -v` で消す。置き場の権限はイメージが持ち、volume は最初に付けたイメージの置き場から作られる。make はコンテナを起動する前にイメージを組み直す（`docker compose build` が通ってから `docker compose run --rm -T`）ので、Dockerfile を変えた後も前のイメージの置き場から volume を作らない。前のイメージで作られた volume は、空なら、組み直したイメージで次に付けたときに置き場の権限を受け取る。ビルドのキャッシュが無いと、組み直しが道具を取り直すので通信が要る（go を使わない道具も、そのときは起動の前に落ちる）。
+`go_tool_runner` carries the Go module cache (`/tmp/go-mod`) and build cache (`/tmp/go-build`) across `docker compose run --rm` invocations in named volumes. The volumes are separated per compose project (by default the checkout's directory name), and checkouts in directories with the same name share them. Sharing with another user (UID) can fail because the cache cannot be written, so to separate them, change `COMPOSE_PROJECT_NAME`. On every start, if the cache exists, the container checks the extracted contents against the hashes from fetch time with `go mod verify` before starting the command. If the cache is empty, it does not check, so tools that do not use go can start without network access. If a dependency is missing from the cache (such as when a checkout that added a dependency uses the earlier volume), `verify` fetches it and network access is needed; without network access, even tools that do not use go fail before starting. In that case, run once with network access, or delete the volume. Test successes are not reused, by `GOFLAGS=-count=1`. To recreate the volumes, delete them with `docker compose down -v`. The image holds the permissions of the locations, and a volume is created from the location of the image it is first attached to. make rebuilds the image before starting the container (`docker compose run --rm -T` after `docker compose build` passes), so even after the Dockerfile changes, a volume is not created from the earlier image's location. A volume created with the earlier image, if empty, receives the location's permissions the next time it is attached with the rebuilt image. Without a build cache, the rebuild refetches the tools and needs network access (in that case, even tools that do not use go fail before starting).
 
-## 実行方法
+## How to run
 
-**直接は叩かない。** `make` のターゲットが `RUNNER_MODE` に応じて前置きを切り替える
-（ADR-0503 決定8・決定9）。
+**Do not invoke it directly.** The `make` targets switch the prefix according to `RUNNER_MODE`
+(ADR-0503 decisions 8 and 9).
 
 ```sh
 make md-lint                    # RUNNER_MODE=container（既定）—— コンテナで実行
 make md-lint RUNNER_MODE=host   # ホストで実行。npm の道具はこの lockfile から docker/tools/node へ入れる
 ```
 
-検査の定義は `.makefiles/` が1箇所で持ち、実行環境の差は前置きだけで表す。**同じ検査に対して
-実行環境ごとの定義を作らない。**
+The check definitions are held in one place by `.makefiles/`, and differences in execution environment are expressed only by the prefix. **Do not create
+per-environment definitions for the same check.**
 
-## 道具を追加する場合
+## Adding a tool
 
-1. `mise.toml` の `[tools]` へ版を宣言する（そこが唯一の出所である）。
-2. `Dockerfile` の当該段が、その道具を含む形になっているかを確かめる。
-3. 供給網のクールダウンが掛かる（`make tool-cooldown-gate`）。公開直後の版は窓に入る。
+1. Declare the version in `[tools]` of `mise.toml` (it is the only source).
+2. Confirm that the relevant stage of the `Dockerfile` is shaped to include that tool.
+3. The supply-chain cooldown applies (`make tool-cooldown-gate`). A just-published version falls in the window.
 
-この install 群は `MISE_LOCKED` で `mise.lock` の取得元と照合値からだけ入れ、版と取得元を GitHub API に
-問い合わせない（ADR-0503 決定2）。lock に無い道具と宣言と違う版は入れずに落ちる。トークンを渡すときは
-build 引数ではなく secret で渡す（ADR-0503 決定12）—— build 引数はイメージの履歴に残る。
+This set of installs installs only from the sources and checksums in `mise.lock` with `MISE_LOCKED`, and does not query the GitHub API for
+versions or sources (ADR-0503 decision 2). A tool not in the lock, or a version different from the declaration, fails without being installed. When passing a token,
+pass it as a secret, not a build argument (ADR-0503 decision 12) —— build arguments remain in the image history.

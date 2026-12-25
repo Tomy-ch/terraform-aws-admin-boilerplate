@@ -1,139 +1,139 @@
 # network-foundation
 
-各環境のアカウント（dev・stg・prd）に、VPC と subnet と Route Table と VPC Flow Logs を1組ずつ持つユースケース。VPC の中に資源を置く他のユースケースは、このユースケースの出力を入力で受ける（[network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)）。
+A use case that holds one set of VPC, subnets, Route Tables and VPC Flow Logs in each environment account (dev, stg, prd). Other use cases that place resources inside the VPC receive this use case's outputs as inputs ([network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)).
 
-## 解決する問題
+## Problem solved
 
-VPC の中に資源を置くユースケース（VPC Endpoint、ECS、RDS など）は、同じ VPC と subnet を前提にする。VPC の既定の Security Group の規則、main Route Table の経路、Flow Logs は VPC に1つずつで、持ち主が2つあると上書きし合い、持ち主が居ないと AWS の既定のまま残る。このユースケースが VPC とその既定の資源を1つの持ち主として持ち、他のユースケースへは識別子で渡す。
+Use cases that place resources inside a VPC (VPC Endpoint, ECS, RDS and so on) assume the same VPC and subnets. The rules of the VPC's default Security Group, the routes of the main Route Table, and Flow Logs exist once per VPC. With two owners they overwrite each other; with no owner they stay at the AWS defaults. This use case holds the VPC and its default resources as the single owner and hands them to other use cases by identifier.
 
-## 実行形態とネットワーク境界
+## Execution form and network boundary
 
-- AWS の上で動く処理は無い。資源は Terraform が作る
-- **外部 egress を持たない。** Internet Gateway・NAT Gateway・egress-only Internet Gateway・VPC peering を持たず、どの Route Table も local の外への経路を持たない（[network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)）。保証するのは経路の層だけで、Route 53 Resolver を経由した DNS による外部への到達は塞がない（「保証しないもの」）
-- subnet は公開 IP も IPv6 も自動で割り当てない
-- 既定の Security Group は規則を持たない。VPC の中の通信の許可は、守られる側の module の Security Group が持つ
+- No processing runs on AWS. Terraform creates the resources
+- **It has no external egress.** It holds no Internet Gateway, NAT Gateway, egress-only Internet Gateway or VPC peering, and no Route Table has a route outside local ([network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)). The guarantee covers only the routing layer. It does not block outbound reach through DNS via Route 53 Resolver ("What it does not guarantee")
+- Subnets assign neither public IPs nor IPv6 automatically
+- The default Security Group has no rules. Permission for traffic inside the VPC is held by the Security Group of the module on the protected side
 
-## 公開契約
+## Public contract
 
-| 入力 | 型 | 意味 |
+| Input | Type | Meaning |
 | --- | --- | --- |
-| `project` | `string` | 資源の名前の先頭。英小文字と数字で 42 文字以下 |
+| `project` | `string` | Prefix of resource names. Lowercase letters and digits, 42 characters or fewer. It does not contain a cloud-kind name (`cloud_words` of `modules/project-token`), not even as a substring ([ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)) |
 | `env` | `string` | `dev` / `stg` / `prd` |
-| `cidr` | `string` | VPC の IPv4 の CIDR。RFC 1918 の範囲の `/16` から `/24` で、ホスト部が 0、172.17.0.0/16 と重ならない |
-| `availability_zone_ids` | `list(string)` | subnet を置く AZ の ID（例: `apne1-az1`）。2 個から 4 個、重ねない。位置が subnet の CIDR を決めるので、足すときは末尾に足し、途中を消さない |
-| `flow_logs_retention_days` | `number` | Flow Logs を残す日数。365 以上の、CloudWatch Logs が受ける値。下限は `modules/log-group` と同じ（AWS Security Hub の CloudWatch.16 の既定の parameter） |
-| `flow_logs_deletion_protection` | `bool` | Flow Logs の Log Group の削除を拒むか。destroy する環境では `false` |
+| `cidr` | `string` | IPv4 CIDR of the VPC. A `/16` to `/24` within the RFC 1918 ranges, with a zero host part, not overlapping 172.17.0.0/16 |
+| `availability_zone_ids` | `list(string)` | IDs of the AZs that hold subnets (e.g. `apne1-az1`). 2 to 4, no duplicates. Position determines the subnet CIDR, so append new ones at the end and do not remove one from the middle |
+| `flow_logs_retention_days` | `number` | Days to retain Flow Logs. A value of 365 or more that CloudWatch Logs accepts. The lower bound is the same as `modules/log-group` (the default parameter of AWS Security Hub CloudWatch.16) |
+| `flow_logs_deletion_protection` | `bool` | Whether to refuse deletion of the Flow Logs Log Group. `false` in environments that are destroyed |
 
-どの入力も既定値を持たない。どれも環境の値か、利用者の要件である。
+No input has a default. Each is an environment value or a user requirement.
 
-| 出力 | 型 | 使う側 |
+| Output | Type | Consumer |
 | --- | --- | --- |
-| `vpc_id` | `string` | VPC に Security Group や VPC Endpoint を置くユースケース |
-| `private_subnet_ids` | `list(string)` | workload を置くユースケース（`private-aws-access` の interface 型の endpoint、ECS、内部の ALB）。`availability_zone_ids` の順 |
-| `isolated_subnet_ids` | `list(string)` | データの層のユースケース（RDS、Aurora、ElastiCache、OpenSearch の subnet group）。外部 egress を有効にした環境でも外への経路を持たない。同じ順 |
-| `private_route_table_ids` | `list(string)` | gateway 型の VPC Endpoint（S3・DynamoDB）の関連付けを置くユースケース（`private-aws-access`）。同じ順 |
-| `flow_logs_log_group_arn` | `string` | ログの所在。VPC Flow Logs の Log Group の ARN（末尾の `:*` を持たない） |
+| `vpc_id` | `string` | Use cases that place Security Groups or VPC Endpoints in the VPC |
+| `private_subnet_ids` | `list(string)` | Use cases that place workloads (interface endpoints of `private-aws-access`, ECS, internal ALB). In the order of `availability_zone_ids` |
+| `isolated_subnet_ids` | `list(string)` | Data-tier use cases (subnet groups of RDS, Aurora, ElastiCache, OpenSearch). No route outward even in environments with external egress enabled. Same order |
+| `private_route_table_ids` | `list(string)` | Use cases that place associations for gateway VPC Endpoints (S3, DynamoDB) (`private-aws-access`). Same order |
+| `flow_logs_log_group_arn` | `string` | Location of logs. ARN of the VPC Flow Logs Log Group (without the trailing `:*`) |
 
-基盤系アラームの通知先は受けない。通知に値する metric を出す resource を持たない（[network-foundation/ADR-0202](docs/adr/0202-no-alarm-topic.md)）。
+It does not receive a destination for infrastructure alarms. It holds no resource that emits a metric worth notifying ([network-foundation/ADR-0202](docs/adr/0202-no-alarm-topic.md)).
 
-## 持つもの
+## What it owns
 
-| 構成 | 中身 |
+| Component | Contents |
 | --- | --- |
-| `modules/kms` | Flow Logs の Log Group を暗号化する鍵（alias `<project>-<env>-network-flow-logs`） |
-| `modules/log-group` | Flow Logs の Log Group（`/<project>/<env>/network-foundation/vpc-flow-logs`） |
-| `modules/vpc` | VPC、既定の Security Group と main Route Table の封鎖、Flow Logs（`ALL`）とその配送 role（`<project>-<env>-vpc-flow-logs`） |
-| `internal/subnet-tiers` | `private` と `isolated` の tier ごと AZ ごとの subnet と Route Table（経路は空）、subnet ごとの明示の関連付け（[network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)） |
+| `modules/kms` | Key that encrypts the Flow Logs Log Group (alias `<project>-<env>-network-flow-logs`) |
+| `modules/log-group` | Flow Logs Log Group (`/<project>/<env>/network-foundation/vpc-flow-logs`) |
+| `modules/vpc` | VPC, lockdown of the default Security Group and main Route Table, Flow Logs (`ALL`) and its delivery role (`<project>-<env>-vpc-flow-logs`) |
+| `internal/subnet-tiers` | Subnets and Route Tables (with empty routes) per tier (`private` and `isolated`) per AZ, and an explicit association per subnet ([network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)) |
 
-subnet の CIDR は、VPC を 16 に分けた4つずつの slot から、tier と AZ の位置で切り出す。slot 0 が `private`、slot 1 が `isolated`、slot 2・3 は公開の入口と外部 egress の tier のために空けてある。
+Subnet CIDRs are carved, by tier and AZ position, from slots of four each out of the VPC divided into 16. Slot 0 is `private`, slot 1 is `isolated`, and slots 2 and 3 are reserved for the public ingress tier and the external egress tier.
 
-## まだ持たないもの
+## What it does not own yet
 
-責務外ではなく、消費者の着手で足すもの。
+These are not out of scope. They are added when a consumer starts.
 
-| まだ持たないもの | 足す変更 |
+| Not yet held | Change that adds it |
 | --- | --- |
-| 外部 egress の tier、Internet Gateway、外部 egress の経路 | `controlled-external-egress`（#27）。このユースケースが装置の識別子を入力で受け、自分の Route Table に経路を書く。NAT Gateway・EIP・Network Firewall は `controlled-external-egress` が持つ |
-| 公開の入口の tier | `public-api-alb` |
+| External egress tier, Internet Gateway, external egress routes | `controlled-external-egress` (#27). This use case receives the device identifiers as inputs and writes routes into its own Route Tables. NAT Gateway, EIP and Network Firewall are held by `controlled-external-egress` |
+| Public ingress tier | `public-api-alb` |
 
 ## supported / unsupported
 
-| 区分 | 項目 |
+| Category | Item |
 | --- | --- |
-| supported | 各環境のアカウントに VPC を1つ、AZ を 2 個から 4 個、IPv4 だけ |
-| unsupported | IPv6（`modules/vpc`） |
-| unsupported | Transit Gateway・Site-to-Site VPN・Direct Connect、組織の外のアカウントとの接続 |
-| unsupported | VPC peering（同じアカウントの中を含む）。環境ごとに VPC は1つで、つなぐ相手の VPC が無い（[network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)）。アカウントをまたぐ接続は既定で許さない（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定18） |
-| unsupported | IPAM からの CIDR の割り当てと、追加の IPv4 CIDR。入力が AWS の表現になる |
-| unsupported | AZ が1つの構成と5つ以上の構成 |
-| unsupported | tier の自由な追加と subnet の CIDR の指定、custom の Network ACL（[network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)） |
-| unsupported | このユースケースの Route Table へ他のユースケースが直接経路を書く構成（[network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)） |
+| supported | One VPC per environment account, 2 to 4 AZs, IPv4 only |
+| unsupported | IPv6 (`modules/vpc`) |
+| unsupported | Transit Gateway, Site-to-Site VPN, Direct Connect, and connections to accounts outside the organization |
+| unsupported | VPC peering (including within the same account). There is one VPC per environment, so there is no VPC to connect to ([network-foundation/ADR-0001](docs/adr/0001-one-vpc-per-environment-account.md)). Cross-account connections are not allowed by default ([ADR-0301](../../docs/adr/0301-least-privilege-policy.md) decision 18) |
+| unsupported | CIDR allocation from IPAM and additional IPv4 CIDRs. The input would become an AWS representation |
+| unsupported | Configurations with one AZ or with five or more AZs |
+| unsupported | Free addition of tiers, specifying subnet CIDRs, and custom Network ACLs ([network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)) |
+| unsupported | Configurations where another use case writes routes directly into this use case's Route Tables ([network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)) |
 
-## 所有者
+## Owners
 
-| 資源 | 持ち主 |
+| Resource | Owner |
 | --- | --- |
-| VPC、既定の Security Group、main Route Table、Flow Logs と配送 role、Flow Logs の Log Group と鍵 | このユースケース |
-| subnet、Route Table、経路、Route Table の関連付け、Internet Gateway | このユースケース |
-| NAT Gateway、EIP、Network Firewall、DNS Firewall | `controlled-external-egress`（#27） |
-| VPC Endpoint とその Security Group、gateway 型の endpoint の Route Table の関連付け | `private-aws-access`（#26） |
-| VPC の中の資源の Security Group と規則 | 守られる側のユースケースの module |
+| VPC, default Security Group, main Route Table, Flow Logs and delivery role, Flow Logs Log Group and key | This use case |
+| Subnets, Route Tables, routes, Route Table associations, Internet Gateway | This use case |
+| NAT Gateway, EIP, Network Firewall, DNS Firewall | `controlled-external-egress` (#27) |
+| VPC Endpoints and their Security Groups, Route Table associations of gateway endpoints | `private-aws-access` (#26) |
+| Security Groups and rules of resources inside the VPC | The module of the protected use case |
 
-## 依存するユースケースと判断 Issue
+## Dependent use cases and decision Issues
 
-- 依存するユースケース: 無い（各環境のアカウントと、そのアカウントの state backend と apply の経路だけ）
-- 判断: #94（共有基盤の持ち主）、#111（`modules/vpc`）
+- Dependent use cases: none (only each environment account, that account's state backend, and the apply path)
+- Decisions: #94 (owner of shared infrastructure), #111 (`modules/vpc`)
 
-## 検証方法
+## Verification
 
-| 層 | 道具 | 何を見るか |
+| Layer | Tool | What it checks |
 | --- | --- | --- |
-| Unit | `internal/subnet-tiers/tests/`、`tests/composition.tftest.hcl` | CIDR の割り付け、AZ を末尾に足しても既存の CIDR が動かないこと、subnet の属性、Route Table の経路の空、関連付け、名前 |
-| Contract | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` | 出力の配線と型、入力の許容値 |
-| Policy | `conftest/plan/network_foundation.rego`（入力は `reference/tests/policy-input.tftest.hcl` の plan） | 既定の Security Group の規則の空、Flow Logs の `ALL`、配送 role の trust、Route Table の経路と経路の伝播の空、ユースケースの下に宣言の外の型が無いこと、Flow Logs の Log Group がこのユースケースの鍵で暗号化されること |
-| Integration / E2E | 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)） | 下の「保証しないもの」の各項 |
+| Unit | `internal/subnet-tiers/tests/`, `tests/composition.tftest.hcl` | CIDR allocation, existing CIDRs not moving when an AZ is appended, subnet attributes, empty Route Table routes, associations, names |
+| Contract | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` | Output wiring and types, accepted input values |
+| Policy | `conftest/plan/network_foundation.rego` (input is the plan of `reference/tests/policy-input.tftest.hcl`) | Empty default Security Group rules, Flow Logs `ALL`, delivery role trust, empty Route Table routes and route propagation, no types outside the declaration under the use case, Flow Logs Log Group encrypted with this use case's key |
+| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | Each item of "What it does not guarantee" below |
 
-## 保証しないもの
+## What it does not guarantee
 
-- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd の workload root は在るが呼ばない。配線は #813）
-- `logs:CreateLogGroup` を持たない配送 role で Flow Logs が Log Group に届くこと（`modules/vpc` の逸脱）
-- 帯域外で足した経路と既定の Security Group の規則が、次の plan の差分に出ること
-- AZ の ID が実際の API で受け付けられること（Provider の `aws_subnet` の文書は、`availability_zone_id` が一部のリージョンで使えないとする）
-- destroy が止まらないこと。GuardDuty の Runtime Monitoring が作る VPC Endpoint と、消費者の ENI が VPC の destroy を止めうる
-- Route 53 Resolver を経由した DNS による外部への到達を塞ぐこと（#27）
-- `flow_logs_retention_days` と `flow_logs_deletion_protection` が Log Group に届くこと、Flow Logs の宛先がこのユースケースの Log Group であること。`terraform test` は子の module の resource を assert から参照できないので、このユースケースのテストは子の module の出力だけを見る。Log Group がこのユースケースの鍵で暗号化されることは Policy（PLAN-NET-05）が見る
-- Policy が掛かるのは reference の plan だけである。env の plan に掛けるかは env への配線（#813）で決める
-- `availability_zone_ids` の途中の削除と並べ替えで subnet が置換になること。止める検査は無い（#813）
+- Creation and destruction on real AWS. At the time of this change, no env root calls this use case (the dev, stg and prd workload roots exist but do not call it. Wiring is #813)
+- That Flow Logs reach the Log Group with a delivery role that lacks `logs:CreateLogGroup` (a deviation of `modules/vpc`)
+- That routes and default Security Group rules added out of band appear in the diff of the next plan
+- That AZ IDs are accepted by the real API (the Provider's `aws_subnet` documentation states that `availability_zone_id` is unavailable in some regions)
+- That destroy does not stall. VPC Endpoints created by GuardDuty Runtime Monitoring and consumers' ENIs can stall VPC destroy
+- Blocking outbound reach through DNS via Route 53 Resolver (#27)
+- That `flow_logs_retention_days` and `flow_logs_deletion_protection` reach the Log Group, and that the Flow Logs destination is this use case's Log Group. `terraform test` cannot reference a child module's resources from an assert, so this use case's tests look only at the child modules' outputs. Policy (PLAN-NET-05) checks that the Log Group is encrypted with this use case's key
+- Policy applies only to the reference plan. Whether to apply it to the env plan is decided when wiring into env (#813)
+- That removing or reordering an entry in the middle of `availability_zone_ids` replaces subnets. No check stops it (#813)
 
-## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
+## Official implementation reference ([ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) decision 7, 8)
 
-参照日: 2026-11-19
+Reference date: 2026-11-19
 
-- AWS が publisher の `aws-ia/vpc/aws` v4.9.0（Terraform Registry の latest）の `main.tf`
-- AWS Provider v6.73.0 の `aws_route_table`・`aws_route`・`aws_route_table_association`・`aws_subnet` の文書と `internal/service/ec2/vpc_route_table.go`
-- AWS Security Hub の EC2 のコントロール（EC2.2・EC2.6・EC2.10・EC2.15・EC2.16・EC2.21・EC2.172）
+- `main.tf` of `aws-ia/vpc/aws` v4.9.0 (latest on the Terraform Registry), published by AWS
+- The documentation of `aws_route_table`, `aws_route`, `aws_route_table_association` and `aws_subnet` in AWS Provider v6.73.0, and `internal/service/ec2/vpc_route_table.go`
+- AWS Security Hub EC2 controls (EC2.2, EC2.6, EC2.10, EC2.15, EC2.16, EC2.21, EC2.172)
 
-採用した知見:
+Adopted findings:
 
-- private の Route Table を AZ ごとに持つ（`aws-ia/vpc`）
-- subnet を Route Table へ明示的に関連付け、main Route Table を使わない（`aws-ia/vpc`、`modules/vpc`）
-- subnet に公開 IP を自動で割り当てない（EC2.15）
-- 既定の Security Group の規則を空にし（EC2.2）、全 VPC で Flow Logs を有効にする（EC2.6）
+- Hold a private Route Table per AZ (`aws-ia/vpc`)
+- Associate subnets with Route Tables explicitly and do not use the main Route Table (`aws-ia/vpc`, `modules/vpc`)
+- Do not assign public IPs to subnets automatically (EC2.15)
+- Empty the rules of the default Security Group (EC2.2) and enable Flow Logs in every VPC (EC2.6)
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- `aws-ia/vpc` の `aws_route` の個別の resource: 帯域外の経路が plan に出ない（[network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md)）
-- `aws-ia/vpc` の public subnet の公開 IP の自動の割り当て: EC2.15
-- `aws-ia/vpc` の `az_count` と、tier・NAT・TGW・IPv6 を入力で切り替える構成: [network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)
-- EC2.10（EC2 の interface 型の endpoint）: `private-aws-access` が持つ。VPC の中から EC2 の API を呼ぶ消費者が居ない間は endpoint を置かず、逸脱として記録している（[private-aws-access/ADR-0101](../private-aws-access/docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) 決定8）
-- EC2.172（VPC Block Public Access）: アカウント・リージョン単位の設定で、VPC を親に取らない。`account-baseline` が両向きを止める形（`block-bidirectional`）で持つ。このユースケースは Internet Gateway を持たないので、この設定と両立する
-- EC2.16・EC2.21（Network ACL）: custom の Network ACL を作らない。既定の Network ACL は EC2.21 の対象外
+- Individual `aws_route` resources of `aws-ia/vpc`: out-of-band routes do not appear in the plan ([network-foundation/ADR-0102](docs/adr/0102-routes-owned-by-network-foundation.md))
+- Automatic public IP assignment on public subnets of `aws-ia/vpc`: EC2.15
+- `az_count` of `aws-ia/vpc` and the configuration that toggles tiers, NAT, TGW and IPv6 by input: [network-foundation/ADR-0101](docs/adr/0101-two-tiers-and-fixed-cidr-slots.md)
+- EC2.10 (EC2 interface endpoint): held by `private-aws-access`. While no consumer calls the EC2 API from inside the VPC, the endpoint is not placed, and this is recorded as a deviation ([private-aws-access/ADR-0101](../private-aws-access/docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) decision 8)
+- EC2.172 (VPC Block Public Access): an account- and region-level setting that does not take a VPC as parent. `account-baseline` holds it in the form that blocks both directions (`block-bidirectional`). This use case holds no Internet Gateway, so it is compatible with this setting
+- EC2.16 and EC2.21 (Network ACL): no custom Network ACL is created. The default Network ACL is outside the scope of EC2.21
 
-## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
+## Deviations from official recommendations ([ADR-0207](../../docs/adr/0207-default-value-policy.md) decision 11)
 
-このユースケース自身の逸脱は無い。`modules/vpc` の逸脱（配送 role に `logs:CreateLogGroup` を持たせない）を引き継ぐ。記録は [`modules/vpc/README.md`](../../modules/vpc/README.md) の「公式推奨からの逸脱」が持つ。
+This use case has no deviation of its own. It inherits the deviation of `modules/vpc` (the delivery role is not given `logs:CreateLogGroup`). The record is held by "Deviations from official recommendations" in [`modules/vpc/README.md`](../../modules/vpc/README.md).
 
-## 版
+## Versions
 
-- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`
+- The AWS Provider lower bound is declared by each `versions.tf` as the version derived from the arguments and behavior that the body, internal and reference each use (ADR-0205 decision 7). The version used for tests and the reference lock are held by the canonical in `providers/`
+- Terraform is `>= 1.9.0, < 2.0.0`. The lower bound is required because a variable's validation reads another object (the output of `modules/project-token` that the validation of `project` reads) (from 1.9.0)

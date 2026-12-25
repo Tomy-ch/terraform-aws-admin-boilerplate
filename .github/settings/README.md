@@ -1,218 +1,254 @@
-# リポジトリ設定
+# Repository settings
 
-このディレクトリには、リポジトリ単位の GitHub 設定を JSON で格納しています（分岐のパターン、ブランチルールセット、Pull Request の gate が呼ぶ検査、usecase ごとの必須の検査、デプロイの environment、Private Vulnerability Reporting、ラベル定義）。このボイラープレートから派生したリポジトリを、Web UI をクリックして回るのではなく再現可能な形で構成するためのものです。
+This directory stores repository-level GitHub settings as JSON (branch patterns, branch rulesets, the checks the Pull Request gate calls, the required checks per usecase, deployment environments, Private Vulnerability Reporting, and label definitions). It exists so that a repository derived from this boilerplate is configured reproducibly instead of by clicking through the Web UI.
 
-## 宣言と実態の突合
+## Reconciling declaration and actual state
 
-保護設定 —— `rulesets/`、`environments.json`、`private-vulnerability-reporting.json` —— は、宣言から適用し、実態と突き合わせます（ADR-0603 決定4-6）。判定は `scripts/repo-settings` が持ちます。
+The protection settings —— `rulesets/`, `environments.json`, `private-vulnerability-reporting.json` —— are applied from the declaration and reconciled against the actual state (ADR-0603 decisions 4-6). `scripts/repo/repo-settings` owns the judgement.
 
-| 操作 | make | 書き換えるもの | 誰が |
+| Operation | make | What it rewrites | Who |
 | --- | --- | --- | --- |
-| 生成 | `repo-settings-apply` | ruleset の宣言の生成する区間（「rulesets/」）と、apply の workflow の `on.push.branches` と、印 `# branch-set: <集合>` の行 | 誰でも |
-| 宣言の整合 | `repo-settings-check` | 無し | CI（required）と pre-commit |
-| 突合 | `repo-settings-drift` | 無し（GET のみ） | 人が手元で（誰でも） |
-| 適用 | `apply-branch-protection` / `apply-environments` / `apply-vulnerability-reporting` | GitHub の ruleset / environment / Private Vulnerability Reporting | 管理者の資格情報を持つ人 |
-| デプロイブランチの作成 | `create-deploy-branch DEPLOY_ENV=<env>` | GitHub のブランチ（env のデプロイブランチを、デフォルトブランチの先頭から作る。在れば失敗する） | 管理者の資格情報を持つ人（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 で1回） |
-| デプロイブランチの確認 | `deploy-branch-exists DEPLOY_ENV=<env>` | 無し（GET のみ。env のデプロイブランチが無ければ失敗する） | 人が手元で（[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段4 の apply の前） |
+| Generate | `repo-settings-apply` | The generated region of the ruleset declarations ("rulesets/"), `on.push.branches` of the apply workflow, and the lines carrying the marker `# branch-set: <set>` | Anyone |
+| Declaration consistency | `repo-settings-check` | Nothing | CI (required) and pre-commit |
+| Reconcile | `repo-settings-drift` | Nothing (GET only) | A person, locally (anyone) |
+| Apply | `setup-branch-protection-apply` / `setup-environments-apply` / `setup-vulnerability-reporting-apply` | GitHub rulesets / environments / Private Vulnerability Reporting | A person holding administrator credentials |
+| Create a deploy branch | `setup-deploy-branch-create DEPLOY_ENV=<env>` | A GitHub branch (creates the env's deploy branch from the head of the default branch; fails if it exists) | A person holding administrator credentials (once, in step 4 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)) |
+| Confirm a deploy branch | `deploy-branch-exists DEPLOY_ENV=<env>` | Nothing (GET only; fails if the env's deploy branch does not exist) | A person, locally (before the apply in step 4 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)) |
 
-- 宣言を変える Pull Request は、merge の後に管理者が適用します。CI は保護設定を書き込みません（ADR-0603 決定30）。適用は `make setup-repo` も呼びます。
-- 突合は人が手元で実行します。保護設定は人が管理者の資格情報で守るもので、CI の定期実行で重ねて見ることはしません。適用の後と、管理画面で設定が変わったと疑うときに `make repo-settings-drift` を実行し、ずれがあれば失敗します。直すのは、宣言を実態へ寄せる Pull Request か、宣言の再適用です（ADR-0601 決定13）。
-- ruleset は名前で実態と対応させます。`make apply-branch-protection` は、宣言の ruleset ごとに、実在しなければ POST、ずれていれば PUT を組んで送ります。宣言に無い名前の ruleset は消さず、その名前を出すだけです。`make repo-settings-drift` はそれをずれとして報告し、人が消すか宣言へ足します。同じ名前の ruleset が実態に2件あれば、突合も適用も失敗します（適用は何も送りません）。
-- 宣言に無い ruleset は `make delete-undeclared-ruleset RULESET=<名前>` で消します。名前は `make repo-settings-drift` が出した宣言に無い ruleset の名前を使います。入口は、宣言に在る名前と、名前に当たる ruleset が0件か2件以上のときは何も消さずに失敗します。管理者の資格情報で実行し、消した後に `make repo-settings-drift` で、その名前が報告されないことを確かめます。
-- 適用は、宣言に無い environment を消しません。消すと secret ごと失われるためで、突合がそれを報告し、人が消すか宣言へ足します。
-- **読み取りの権限の突合は ruleset の `bypass_actors` を見ません。** GitHub はこの値を ruleset への write 権限を持つ呼び出しにしか返しません（ADR-0603 決定6）。その権限が無ければ、突合は「対象外」と出力し、比べたことにはしません。`bypass_actors` が空であることは、宣言の側を `repo-settings-check` が見て、実態の側は管理者が自分の資格情報で `make repo-settings-drift` を実行したときに見ます。
+- An administrator applies a Pull Request that changes the declaration after it is merged. CI does not write protection settings (ADR-0603 decision 30). `make setup-repo` also calls the apply.
+- A person runs the reconciliation locally. A person guards the protection settings with administrator credentials, and a scheduled CI run does not watch them a second time. Run `make repo-settings-drift` after an apply and whenever you suspect a setting changed in the admin UI; it fails on drift. The fix is a Pull Request that moves the declaration to the actual state, or re-applying the declaration (ADR-0601 decision 13).
+- Rulesets are matched to the actual state by name. For each declared ruleset, `make setup-branch-protection-apply` builds and sends a POST if it does not exist and a PUT if it drifted. It does not delete a ruleset whose name is not in the declaration; it only prints the name. `make repo-settings-drift` reports it as drift, and a person deletes it or adds it to the declaration. If two rulesets with the same name exist in the actual state, both reconciliation and apply fail (apply sends nothing).
+- Delete an undeclared ruleset with `make setup-ruleset-delete-undeclared RULESET=<name>`. Use the name of the undeclared ruleset that `make repo-settings-drift` printed. The entry point deletes nothing and fails for a name in the declaration, and when zero or two or more rulesets match the name. Run it with administrator credentials, and after the deletion confirm with `make repo-settings-drift` that the name is no longer reported.
+- The apply does not delete undeclared environments. Deleting one loses its secrets with it; the reconciliation reports it, and a person deletes it or adds it to the declaration.
+- **Reconciliation with read permission does not look at a ruleset's `bypass_actors`.** GitHub returns this value only to callers with write permission on the ruleset (ADR-0603 decision 6). Without that permission, the reconciliation prints "not applicable" and does not count it as compared. That `bypass_actors` is empty is checked on the declaration side by `repo-settings-check`, and on the actual side when an administrator runs `make repo-settings-drift` with their own credentials.
 
 ## branches.json
 
-分岐のパターンの単一宣言です（ADR-0603 決定1）。`deploy` はデプロイブランチ（固定名で保護するブランチ）の一覧、`lines` は接頭辞で表すブランチの線（`/` で終わる）を役割ごとに持ちます。保護対象は両者の和です。`revert` は apply の失敗を戻す revert のブランチの接頭辞（`/` で終わる）で、保護しません。無いか `lines` の接頭辞と重なれば `repo-settings-check` が落ちます（[`.github/workflows/README.md`](../workflows/README.md) の「apply の失敗の revert」）。
+The single declaration of branch patterns (ADR-0603 decision 1). `deploy` lists the deploy branches (branches protected by a fixed name), and `lines` holds, per role, the branch lines expressed by a prefix (ending in `/`). The protected set is the union of the two. `revert` is the prefix (ending in `/`) of the revert branches that undo a failed apply, and is not protected. If it is missing or overlaps a `lines` prefix, `repo-settings-check` fails ("Reverting a failed apply" in [`.github/workflows/README.md`](../workflows/README.md)).
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `lines.release` | リリース線の接頭辞。`make base-branch` が最新を選び、`make tag-*`（タグの後）と `make branch-*` が切る線です |
-| `lines.hotfix` | hotfix の線の接頭辞。`make hotfix-patch` が切る線です |
-| `line_version` | 線の名前のうち接頭辞に続く版の形。受け付けるのは `v<major>.<minor>.<patch>` だけで、タグの版も同じ形です |
+| `lines.release` | The release line prefix. The line that `make base-branch` picks the latest of, and that `make tag-*` (after the tag) and `make branch-*` cut |
+| `lines.hotfix` | The hotfix line prefix. The line that `make hotfix-patch` cuts |
+| `line_version` | The shape of the version that follows the prefix in a line name. Only `v<major>.<minor>.<patch>` is accepted, and tag versions have the same shape |
 
-役割は `release` と `hotfix` の2つで、どちらも欠かせず、同じ接頭辞を持てません。
+There are two roles, `release` and `hotfix`. Neither can be omitted, and they cannot share a prefix.
 
-**デプロイブランチ**は、env ごとに1つ置く固定名の保護ブランチで、そこへの merge がその env への apply を起動します（ADR-0601 決定4）。リリース線（`release/*`）と hotfix の線（`hotfix/*`）は変更を集める線で、デプロイブランチを持つ env へ apply しません。`deploy` の各要素は次の形です。
+A **deploy branch** is a fixed-name protected branch, one per env; a merge into it triggers the apply to that env (ADR-0601 decision 4). The release line (`release/*`) and the hotfix line (`hotfix/*`) are lines that collect changes, and do not apply to an env that has a deploy branch. Each element of `deploy` has this shape.
 
 ```json
 { "branch": "admin", "env": "admin", "from": ["release/"] }
 ```
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `branch` | デプロイブランチの名前。保護対象に入ります |
-| `env` | そのブランチの env。`deployment-identity` の env のどれかで、その env の environment の宣言を要します（`repo-settings-check` が見る）。そのブランチへの merge が apply するのは、その env の root（`env/<env>/`）と apply の job が在るときだけです |
-| `from` | そのデプロイブランチが変更を受け取る線の接頭辞の一覧。各要素は `lines` のどれかで、重複できません。`env` を持つ要素だけが持ち、持つときは1つ以上が必須です |
-| `release_base` | タグを打ち、新しい線を切る基点のブランチの印。宣言にちょうど1つ置きます。`env` を持つなら初期化はそれを作らず（初期のデフォルトブランチは最初のリリース線）、`make create-deploy-branch` で作るまで `make tag-*`・`make branch-*` は落ちます |
+| `branch` | The deploy branch name. It is included in the protected set |
+| `env` | The branch's env. One of the envs of `deployment-identity`, and it requires an environment declaration for that env (checked by `repo-settings-check`). A merge into the branch applies only when the env's root (`env/<env>/`) and an apply job exist |
+| `from` | The list of line prefixes the deploy branch receives changes from. Each element is one of `lines`, without duplicates. Only an element with `env` has it, and when it does, at least one entry is required |
+| `release_base` | The marker for the branch that is the base for tagging and cutting new lines. Place exactly one in the declaration. If it has `env`, initialization does not create it (the initial default branch is the first release line), and `make tag-*` and `make branch-*` fail until `make setup-deploy-branch-create` creates it |
 
-- デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check-<env>` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
-- `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。デプロイブランチの無い env は落ちます。
-- `branch` の重複、`env` の重複、`lines` に無いか重複する `from`、`env` を持つ要素の空の `from`、`env` を持たない要素の `from`、`lines` の役割の欠けと役割どうしの接頭辞の重複、`v<major>.<minor>.<patch>` でない `line_version`、`release_base` が0件か2件以上であることは、`repo-settings-check` が落とします。
+- A Pull Request into a deploy branch can be merged only when the default branch is one of the lines in its `from`, the head commit is reachable from the default branch, and the tree of the merge result equals the head tree (ADR-0603 decision 31). The required `deploy-source-check-<env>` checks this ("Apply job" in [`.github/workflows/README.md`](../workflows/README.md)).
+- The elements with `env` correspond exactly to the `env` values that the roots under `env/` pass to `deployment-identity`. `repo-settings-check` checks that each `env` has one deploy branch and that every element with `env` names an `env` of `deployment-identity`. An env without a deploy branch fails.
+- `repo-settings-check` fails on: a duplicate `branch`, a duplicate `env`, a `from` that is not in `lines` or is duplicated, an empty `from` on an element with `env`, a `from` on an element without `env`, a missing `lines` role or overlapping prefixes between roles, a `line_version` that is not `v<major>.<minor>.<patch>`, and zero or two or more `release_base`.
 
-読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
+The readers are as follows. All go through the same reader (`scripts/lib/branchdecl`).
 
-- ここから生成するもの: ruleset の宣言の include と `deploy-<branch>.json`（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
-- 実行時に読むもの: `scripts/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make create-deploy-branch`・`make deploy-branch-exists`）、`scripts/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/base-branch`（`lines.release` と `line_version`）、`scripts/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
+- Generated from here: the include of the ruleset declarations and `deploy-<branch>.json` ("rulesets/"), the environments' deployment branch policies, and the workflow triggers. The `on.push.branches` of an apply workflow (one whose job `environment:` is `<env>-<role>` for a role of a kind triggered by `push`; a job that leaves the lock that runs `make ci-hold-*` is triggered only by `workflow_dispatch` even with the same environment, so it is not counted) is the single deploy branch of that env, and the other workflows generate the lines carrying the marker `# branch-set: <set>` (the list of sets is in "Trigger policy" in [`.github/workflows/README.md`](../workflows/README.md)). `make repo-settings-apply` rewrites them, and `repo-settings-check` fails on drift
+- Read at run time: `scripts/release/ci-gate` (gate and line verification: whether the base is a line or a deploy branch, and the `from` of the deploy branch of the `plan_env` env; on a Pull Request it reads from the tree of the base commit), `source` (`deploy-source-check`) and `deploy-branch`, `create-deploy-branch`, `deploy-branch-exists` (`make setup-deploy-branch-create`, `make deploy-branch-exists`) of `scripts/repo/repo-settings`, `scripts/aws/apply-revert` (the `revert` prefix and the deploy branches' `from`), `scripts/release/base-branch` (`lines.release` and `line_version`), `scripts/release/release` (`release_base`, the line role prefixes and `line_version`), `scripts/repo/repo-setup` (the deploy branches without `env`, the `lines.release` prefix, the line prefixes)
 
 ## environments.json
 
-デプロイの environment の宣言です。宣言は実態の environment の全集合で、宣言に無い environment が実在すれば突合が報告します —— 存在しない environment を参照した workflow は、その名前の environment を保護なしで作るためです。
+The declaration of deployment environments. The declaration is the full set of actual environments, and the reconciliation reports an actual environment that is not declared —— a workflow that references a nonexistent environment makes GitHub create an environment of that name without protection.
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `name` | environment の名前。`<env>-<role>`（role は `scripts/lib/cientry` の登録簿の role）は `usecases/deployment-identity` の role の信頼条件が名指す名前の写し。`env/` の root が `deployment-identity` へ渡す `env` ごとに、その `env` を対象とする種別の role（種別が対象の env を限るなら、その env だけ）の名前が揃い、どの `env` にも当たらないか、その `env` に作らない role の `<env>-<role>` の名前が無いことを `repo-settings-check` が見る（ADR-0501 決定5 の但し書き、deployment-identity/ADR-0001 決定1）。登録簿の role と `deployment-identity` が作る role の過不足の無い一致は `lib/cientry` のテストが見る |
-| `deploy_from` | `protected`（保護対象のブランチだけ）、`protected-and-pull-requests`（同 + Pull Request の ref `refs/pull/*/merge`）、`deploy-branch`（名前の env のデプロイブランチ1つだけ。`deployment-identity` の `<env>-<role>` の名前にだけ使えます）、`any`（deployment branch policy を持たない） |
-| `can_admins_bypass` | 管理者による保護の迂回。`false` だけを受けます（ADR-0602 決定14） |
-| `reviewers` | 承認者（ADR-0603 決定49）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。承認者を持つ env の ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません。デプロイブランチの merge を承認とする env（`scripts/lib/cientry` の `OpsMergeApproved`。いまは dev）の `<env>-ops-apply` は持てず、その env の `<env>-ops-approve` は宣言できません（ADR-0606 決定12） |
+| `name` | The environment name. `<env>-<role>` (role is a role in the registry of `scripts/lib/cientry`) is a copy of the name that the trust condition of a `usecases/deployment-identity` role names. `repo-settings-check` checks that, for each `env` the roots under `env/` pass to `deployment-identity`, the names of the roles of the kinds targeting that `env` (only that env, if the kind restricts its target envs) are all present, and that no `<env>-<role>` name exists that matches no `env` or names a role not created for that `env` (the proviso of ADR-0501 decision 5, deployment-identity/ADR-0001 decision 1). The exact match between the registry roles and the roles `deployment-identity` creates is checked by the tests of `lib/cientry` |
+| `deploy_from` | `protected` (protected branches only), `protected-and-pull-requests` (the same plus the Pull Request ref `refs/pull/*/merge`), `deploy-branch` (only the single deploy branch of the named env; usable only for `deployment-identity`'s `<env>-<role>` names), `any` (no deployment branch policy) |
+| `can_admins_bypass` | Administrator bypass of protection. Only `false` is accepted (ADR-0602 decision 14) |
+| `reviewers` | Reviewers (ADR-0603 decision 49). Only the one-element list `["repository-owner"]` of the symbol `"repository-owner"` is accepted. Required on the ops-migrate apply environment `<env>-ops-apply` and the approval environment `<env>-ops-approve` of an env that has reviewers; other environments cannot have it, including as an empty list. For an env whose approval is the merge into the deploy branch (`OpsMergeApproved` of `scripts/lib/cientry`; dev today), `<env>-ops-apply` cannot have it, and that env's `<env>-ops-approve` cannot be declared (ADR-0606 decision 12) |
 
-- パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
-- 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
-- 新しい environment を参照する workflow は、その environment を `make apply-environments` で宣言から作り、必要な secret を置いてから merge します。先に merge すると、走った workflow が GitHub に保護なしの environment を作らせます。手順は [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段5 が持ちます。
-  - environment を信頼条件に持つ role を足す変更は、その environment を参照する workflow をまだ足さなくても、role が作られる前に同じ手順を行います。role の信頼条件は environment の名前で限り、ブランチの制限は environment が持つので（ADR-0602 決定14）、environment が無いまま role が在ると、その名前を workflow に書いたブランチが、保護なしの environment を GitHub に作らせて role を引き受けられます。
-- 承認の environment `<env>-ops-approve` は登録簿の role を持たず、対の `<env>-ops-apply` から決まります。`deploy_from` は対と同じものだけを受け、パターンは対の env から展開します。片方だけの宣言は `repo-settings-check` が落とします。ただし、デプロイブランチの merge を承認とする env の `<env>-ops-apply` は対を持ちません。ops-migrate の承認だけの run の job が使います（ADR-0606）。
-- 承認者は `reviewers` を宣言した environment だけが持ちます。
-  - 適用（`make apply-environments`）は、`GET /repos/{owner}/{repo}` の `owner` を読み、`type` が `User` でなければ何も送らずに失敗します。`User` なら、記号をその `id` に解き、`reviewers` を `[{"type": "User", "id": <id>}]`、`prevent_self_review` を `false` として送ります。承認者は所有者だけなので、自分の起動した run を承認できなければ誰も承認できません。
-  - 突合（`make repo-settings-drift`）は、`protection_rules` の `required_reviewers` の `reviewers[].type`・`reviewers[].reviewer.id` と `prevent_self_review` を読み、承認者がちょうど所有者（`User`）1件で `prevent_self_review` が `false` であることを要求します。所有者を読めなければ失敗します。
-  - ほかの environment は承認者を持たず、どの environment も待機時間を持たず、突合は実態にそれらが無いことを要求します。ADR-0601 決定7 が任意とする機構を、ops-migrate の承認のほかには使わない選択です。
-  - ほかの environment に承認者を置かないのは、単独メンテナで承認できる人が自分しかいないためです。 <!-- sample:line -->
-- `copilot` は Copilot coding agent が作る environment です。宣言に含め、管理者の迂回を無効にします。
-- `can_admins_bypass` は GitHub の REST の文書に載っていない値です。適用はこれを送り、突合は応答の値を見ます。適用の後も突合が「迂回が有効」と報告するなら、environment の設定画面で "Allow administrators to bypass configured protection rules" を外してください。
+- Patterns are not written in this file. They are expanded from `branches.json` each time according to the kind of `deploy_from`. The `*` in an environment pattern does not match `/`, so `lines` allows only one level (`release/*`). This is narrower than the set the rulesets protect, so the allow side falls toward the narrower one.
+- The role in the name suffix determines `deploy_from`. A name for a role of a kind triggered by `pull_request` in the registry accepts only `protected-and-pull-requests`, and names for other roles accept only `deploy-branch`; `repo-settings-check` checks this (ADR-0602 decision 14). An environment of a kind not triggered by `pull_request` cannot be used from a new branch that matches a protected pattern.
+- For a workflow that references a new environment, create that environment from the declaration with `make setup-environments-apply` and place the required secrets before merging. If you merge first, the workflow that runs makes GitHub create an unprotected environment. Step 5 of [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) owns the procedure.
+  - A change that adds a role whose trust condition is an environment follows the same procedure before the role is created, even if it does not yet add a workflow that references that environment. A role's trust condition is restricted by the environment name, and the branch restriction is held by the environment (ADR-0602 decision 14); if the role exists without the environment, a branch that writes that name into a workflow makes GitHub create an unprotected environment and can assume the role.
+- The approval environment `<env>-ops-approve` has no registry role and is determined by its paired `<env>-ops-apply`. Its `deploy_from` accepts only the same value as the pair, and its pattern is expanded from the pair's env. `repo-settings-check` fails on declaring only one of the two. However, `<env>-ops-apply` of an env whose approval is the merge into the deploy branch has no pair. The job of an ops-migrate approval-only run uses it (ADR-0606).
+- Only environments that declare `reviewers` have reviewers.
+  - The apply (`make setup-environments-apply`) reads `owner` of `GET /repos/{owner}/{repo}`, and fails without sending anything if its `type` is not `User`. If it is `User`, it resolves the symbol to its `id` and sends `reviewers` as `[{"type": "User", "id": <id>}]` and `prevent_self_review` as `false`. The owner is the only reviewer, so if the owner could not approve a run they started, nobody could approve it.
+  - The reconciliation (`make repo-settings-drift`) reads `reviewers[].type`, `reviewers[].reviewer.id` and `prevent_self_review` of `required_reviewers` in `protection_rules`, and requires that the reviewers are exactly the owner (`User`), one entry, and that `prevent_self_review` is `false`. It fails if it cannot read the owner.
+  - Other environments have no reviewers, no environment has a wait timer, and the reconciliation requires that neither exists in the actual state. This is a choice not to use the mechanism ADR-0601 decision 7 makes optional, except for ops-migrate approval.
+  - Other environments have no reviewers because a single maintainer is the only person who can approve. <!-- sample:line -->
+- `copilot` is the environment the Copilot coding agent creates. It is included in the declaration with administrator bypass disabled.
+- `can_admins_bypass` is a value not documented in GitHub's REST documentation. The apply sends it, and the reconciliation looks at the value in the response. If the reconciliation still reports "bypass enabled" after the apply, clear "Allow administrators to bypass configured protection rules" in the environment's settings screen.
 
 ## rulesets/
 
-ブランチの ruleset の宣言です。役割ごとに1ファイルを置き、すべての保護対象に重ねます（ADR-0603 決定35）。ファイル名から `.json` を除いたものが ruleset の `name` で、突合は ruleset をこの名前で実態と対応させます。
+The declarations of branch rulesets. Place one file per role, layered over the whole protected set (ADR-0603 decision 35). The file name without `.json` is the ruleset's `name`, and the reconciliation matches rulesets to the actual state by this name.
 
-| ファイル | 書き手 | 対象（include） | 持つルール |
+| File | Author | Target (include) | Rules it has |
 | --- | --- | --- | --- |
-| `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
-| `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順） |
+| `common.json` | A person. `make repo-settings-apply` generates only the include region | The full protected set | `deletion`, `non_fast_forward`, `pull_request`, `code_quality` |
+| `lines.json` | A person. Only the include region is generated | The deploy branches without `env`, and each line (ADR-0603 decision 36) | `required_status_checks` (`gate`) |
+| `deploy-<branch>.json` | The whole file is generated from `branches.json` and `checks.json` | One deploy branch | `required_status_checks` (in order: `deploy-source-check-<env>`, the `contexts` of the checks in `checks.json` that have that env as `plan_env`, `line-gate`) |
 
-生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
+Editing the generated regions or `deploy-<branch>.json` by hand makes `repo-settings-check` fail. Other values are written by hand. `repo-settings-check` also fails on the following.
 
-- `name` がファイル名と違う、役割が持つべきルール（`common` は `deletion`・`non_fast_forward`・`pull_request`、`lines` と `deploy-<branch>` は `required_status_checks`）が無い。`code_quality` は持つことを課さない —— ADR-0603 決定23 が緩めないとする規則に含まれず、裏側の機能を有効にしていなければ全 Pull Request の merge を止めるので（下の「`code_quality` は裏側の機能が先に報告している必要がある」）、宣言に置くかは人が決める
-- `common.json` の include が保護対象の全集合と一致しない、ほかの ruleset の include が `common.json` の include の外を含む
-- `rulesets/` に、宣言の ruleset のほかの `.json` が在る（適用も突合もされず、消えたはずの保護が宣言に在るように読める）
-- `checks.json` の `plan_env` が、`env` を持つデプロイブランチの無い env を名指す（その plan がどこでも required にならない）
-- 下の各ルールの宣言内容（承認者数、bypass の列挙、`enforcement`・`target`・`exclude`、`integration_id`）の欠け
+- `name` differs from the file name, or a rule the role must have is missing (`common`: `deletion`, `non_fast_forward`, `pull_request`; `lines` and `deploy-<branch>`: `required_status_checks`). Having `code_quality` is not required —— it is not among the rules ADR-0603 decision 23 says not to relax, and if the underlying feature is not enabled it blocks the merge of every Pull Request (see "`code_quality` needs the underlying feature to report first" below), so a person decides whether to put it in the declaration
+- The include of `common.json` does not equal the full protected set, or another ruleset's include contains anything outside the include of `common.json`
+- `rulesets/` contains a `.json` other than the declared rulesets (it is neither applied nor reconciled, and reads as if a protection that should be gone were still declared)
+- `plan_env` in `checks.json` names an env that has no deploy branch with `env` (that plan is required nowhere)
+- Missing declared content of the rules below (required approval count, bypass enumeration, `enforcement`, `target`, `exclude`, `integration_id`)
 
-各ルールの宣言内容は次のとおりです。
+The declared content of each rule is as follows.
 
-| ルール | 宣言している内容 |
+| Rule | Declared content |
 | --- | --- |
-| `deletion` | 対象ブランチを削除できない。 |
-| `non_fast_forward` | 対象ブランチへの force-push を拒否する。 |
-| `pull_request` | 対象ブランチへの変更は PR 経由に限る。承認 1 件、push 時に既存の承認を破棄、最終 push 後の再承認は要求しない、全レビュースレッドの解決、CODEOWNERS レビュー、帰属の無い変更への追加の承認、マージ方法は merge commit に限定（squash と rebase merge を除外。ADR-0603 決定24）。 |
-| `code_quality` | GitHub の code quality ルールを `errors` 深刻度でブロックする。 |
-| `required_status_checks` | 宣言したチェックがすべて成功してからマージする。各 context は `integration_id`（GitHub Actions）を持ち、Actions 以外が報告した同じ名前の status では満たせない（ADR-0603 決定34）。`repo-settings-check` が欠けを落とす。 |
+| `deletion` | The target branch cannot be deleted. |
+| `non_fast_forward` | Force-pushes to the target branch are rejected. |
+| `pull_request` | Changes to the target branch go through a PR only. One approval, dismiss existing approvals on push, no re-approval required after the last push, all review threads resolved, CODEOWNERS review, an additional approval for unattributed changes, merge method limited to merge commit (squash and rebase merge excluded; ADR-0603 decision 24). |
+| `code_quality` | Blocks on GitHub's code quality rule at `errors` severity. |
+| `required_status_checks` | Merge only after all declared checks succeed. Each context has `integration_id` (GitHub Actions), and a status of the same name reported by anything other than Actions cannot satisfy it (ADR-0603 decision 34). `repo-settings-check` fails on a missing one. |
 
-### 単独メンテナのリポジトリに `pull_request` を適用する場合
+### Applying `pull_request` to a single-maintainer repository
 
-GitHub では自分の PR を自分で承認できません。`required_approving_review_count: 1` かつ `bypass_actors` が空の場合、参加者がオーナー 1 人だけのリポジトリではこのルールを満たせる人間が存在せず、保護ブランチ向けの PR がすべて恒久的にマージ不能になります。それでも宣言の値は下げません（ADR-0603 決定21）。メンテナを `bypass_actors` に列挙して解決することもしません（同 決定22）。
+On GitHub you cannot approve your own PR. With `required_approving_review_count: 1` and an empty `bypass_actors`, a repository whose only participant is its owner has no human who can satisfy this rule, and every PR into a protected branch becomes permanently unmergeable. Even so, the declared value is not lowered (ADR-0603 decision 21). Nor is this solved by listing the maintainer in `bypass_actors` (decision 22 of the same).
 
-### 実態の承認者数だけを下げる
+### Lowering only the actual required approval count
 
-承認できる人がいないリポジトリでは、実態の承認者数だけを人が手で下げます。宣言より少ない承認者数は ADR-0603 決定7 の例外で、`make repo-settings-drift` はほかのずれと分けて報告します（`scripts/repo-settings` の `splitApprovalCount`）。宣言の値は1以上のまま変えず（決定21）、`bypass_actors` も使いません（決定22）。実態の 0 は、承認できる人が加わるまでの緩和です。加わったら手順1 を行わずに `make apply-branch-protection` で宣言の値へ戻し、`make repo-settings-drift` が例外を出さないことを確かめます。
+In a repository with nobody able to approve, a person lowers only the actual required approval count by hand. A required approval count lower than the declaration is the exception of ADR-0603 decision 7, and `make repo-settings-drift` reports it separately from other drift (`splitApprovalCount` of `scripts/repo/repo-settings`). The declared value stays at 1 or more (decision 21), and `bypass_actors` is not used (decision 22). The actual 0 is a relaxation until someone who can approve joins. When they join, skip step 1, restore the declared value with `make setup-branch-protection-apply`, and confirm that `make repo-settings-drift` reports no exception.
 
-`make apply-branch-protection` は、承認者数が宣言より少ない ruleset を宣言の値へ戻します。そのため、適用のたびに次を行います。
+`make setup-branch-protection-apply` restores a ruleset whose required approval count is lower than the declaration to the declared value. Therefore, do the following after every apply.
 
-1. GitHub の「Settings」→「Rules」→「Rulesets」で、`pull_request` のルールを持つ ruleset（`rulesets/` のうち `pull_request` を持つもの。新しく足した ruleset も含む）を開き、「Require a pull request before merging」の「Required approvals」を 0 にして保存する
-2. `make repo-settings-drift` を実行し、ずれがすべて「ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ」の下に在ることを確かめる。突合はこの例外もずれに数えて失敗で終わるので、終了コードではなく、例外の外のずれが0件であることで判断する
+1. In GitHub, under "Settings" → "Rules" → "Rulesets", open each ruleset that has the `pull_request` rule (the ones in `rulesets/` that have `pull_request`, including newly added rulesets), set "Required approvals" under "Require a pull request before merging" to 0, and save
+2. Run `make repo-settings-drift` and confirm that all drift sits under `ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ` (drift under the exception of ADR-0603 decision 7, the required approval count). The reconciliation counts this exception as drift too and ends in failure, so judge by zero drift outside the exception, not by the exit code
 
-### `code_quality` は裏側の機能が先に報告している必要がある
+### `code_quality` needs the underlying feature to report first
 
-GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に** Code Quality のワークフローが動作し PR へ結果を報告していることを確認せよ、というものです。確認しないまま宣言すると、このルールが全 PR のマージをブロックし得ます。機能の有効化はこのディレクトリの外にあるリポジトリ単位の操作なので、機能が無効なら無害だと仮定せず、適用前に確認してください。
+GitHub's guidance is to confirm, **before** declaring a Code Quality threshold in a ruleset, that the Code Quality workflow runs and reports results to PRs. Declaring it without that confirmation can make this rule block the merge of every PR. Enabling the feature is a repository-level operation outside this directory, so do not assume it is harmless when the feature is disabled; confirm before applying.
 
-### Required status check はその ruleset の対象の PR で報告経路を持つ必要がある
+### A required status check needs a reporting path on the PRs its ruleset targets
 
-required とする context は、その赤が変更そのものについての事実であるものに限ります
-（ADR-0603 決定9-11）。継承した状態を報告するチェックは入れません。固定した版の道具の
-取得（TFLint の ruleset と、`providers/` の正本が固定する provider を含む）は、取得先の障害で赤になっても
-再実行で消え、判定を変えません。例外は次の表の「例外」の行で、どれも required を置く ruleset をデプロイブランチの
-ものに限ります。
+A context made required is limited to one whose red is a fact about the change itself
+(ADR-0603 decisions 9-11). Checks that report inherited state are not included. Fetching a tool at a pinned version
+(including the TFLint ruleset and the providers pinned by the canonical in `providers/`) can go red on an outage at the source, but
+a rerun clears it and it does not change the verdict. The exceptions are the "Exception" rows of the next table, and all of them limit the ruleset carrying the required check to
+that of a deploy branch.
 
-| ruleset | required の context | 例外 |
+| ruleset | Required context | Exception |
 | --- | --- | --- |
-| `lines` | `gate`。gate が `checks.json` の検査を呼んで判定する（[`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」） | 無し |
-| `deploy-<branch>` | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`） | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。宛先を区別しない共通の `deploy-source-check` は required にしない（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
-| `deploy-<branch>` | その env の root ごとの plan の判定（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
-| `deploy-<branch>` | `line-gate` | ADR-0603 決定39。線への push ごとに、その commit の木で木だけで決まる検査をすべて走らせた結果で、変更の外の理由で赤になると昇格が止まる |
+| `lines` | `gate`. The gate calls the checks in `checks.json` and judges ("Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md)) | None |
+| `deploy-<branch>` | `deploy-source-check-<env>` (`<env>` is that deploy branch's `env`) | ADR-0603 decision 32. It depends on the default branch's name and reachability and on the current tree of the deploy branch, and can go red even when the change has no error. The check code and declaration used are those of the Pull Request's base commit. `deploy-source-check-<env>` is reported only on Pull Requests to that destination, so a result for another destination on the same head commit does not satisfy that destination's required check. The shared `deploy-source-check` that does not distinguish destinations is not made required ("Path to deploy branches" in [`.github/workflows/README.md`](../workflows/README.md)) |
+| `deploy-<branch>` | The plan verdicts per root of that env (`plan-<env>-identity`, `plan-<env>-workload`) | ADR-0603 decisions 12-14. They depend on AWS state and on obtaining credentials, and can go red even when the change has no error. On fork and Dependabot Pull Requests they fail at the refusal step, so those cannot be merged |
+| `deploy-<branch>` | `line-gate` | ADR-0603 decision 39. The result of running, on each push to a line, every check decided by the tree alone on that commit's tree; if it goes red for a reason outside the change, promotion stops |
 
-gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分けると次のとおりです。
+`checks.json` holds the list of checks the gate calls. Grouped, they are as follows.
 
-| 群 | 検査（`checks.json` の `name`） |
+| Group | Checks (`name` in `checks.json`) |
 | --- | --- |
-| 検査の設定と定義 | `actions-lint`、`commitlint`、`docker-lint`、`egress-check`、`md-lint`、`zizmor` |
-| 宣言と実体のずれ | `pin-actions-check`、`pin-images-check`、`pin-runners-check`、`repo-settings-check`、`tool-cooldown`、`go-cooldown`、`aws-cli-signature`、`versions-check`、`tidy-check` |
-| サンプルの除去 | `sample-remove-check` <!-- sample:line --> |
-| コードと構成 | `hygiene`、`secret-scan`、`go-lint`、`go-test`、`terraform-gates`、`checkov`、`kics`、`semgrep`、`trivy-config` |
-| plan（ADR-0603 決定12-14 の例外） | `terraform-plan-admin` |
-| 合否に数えない（`required` が `false`） | `govulncheck`、`trivy-fs`、`trivy-secret`、`trivy-release-gate` |
-| 合否に数えない（サンプル） | `dependency-review`、`sonarcloud` <!-- sample:line --> |
+| Check configuration and definitions | `repo-lint` (parts: `actions-lint`, `docker-lint`, `egress-check`, `pin-actions-check`, `pin-images-check`, `pin-runners-check`, `repo-settings-check`, `md-lint`, `hygiene`, `tidy-check`), `commitlint`, `zizmor` |
+| Drift between declaration and implementation | `tool-cooldown`, `go-cooldown`, `aws-cli-signature`, `versions-check` |
+| Sample removal | `sample-remove-check`, and `sample-remove-scan`, `sample-remove-tree`, `removed-tree-verify` (`select` is `removal`) <!-- remover:line --> |
+| Code and configuration | `secret-scan`, `go-lint`, `go-test`, `terraform-gates`, `checkov`, `kics`, `semgrep`, `trivy-config` |
+| plan (the exception of ADR-0603 decisions 12-14) | `terraform-plan-admin` |
+| Not counted toward the verdict (`required` is `false`) | `govulncheck`, `trivy-fs`, `trivy-secret`, `trivy-release-gate` |
+| Not counted toward the verdict (requires GitHub Code Security) | `dependency-review` <!-- github-code-security:line --> |
+| Not counted toward the verdict (requires SonarCloud) | `sonarcloud` <!-- sonarcloud:line --> |
 
-**ruleset に context を足したら、それを報告する job がその ruleset の対象の Pull Request で必ず報告することを確かめること。**
-GitHub は報告の無い check を「該当しない」とは読まず待ち続け、その pull request は恒久的に
-マージ可能にならない。`make required-check-lint` がその不変条件を見ます —— 詳細は
-[`.github/workflows/README.md`](../workflows/README.md) の「直接 required とする context は必ず報告される」。
-gate に検査を足すときは、ruleset ではなく `checks.json` に足します。
+**When you add a context to a ruleset, confirm that the job reporting it always reports on the Pull Requests that ruleset targets.**
+GitHub does not read a missing check as "not applicable"; it keeps waiting, and that pull request never
+becomes mergeable. `make required-check-lint` checks that invariant —— for details see
+"Reporting of directly required contexts" in [`.github/workflows/README.md`](../workflows/README.md).
+To add a check to the gate, add it to `checks.json`, not to a ruleset.
 
 ## checks.json
 
-Pull Request の gate と線の検証が呼ぶ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
-`scripts/lib/checksdecl` で、`scripts/ci-gate`（gate と線の検証の判定）、`scripts/repo-settings`（`deploy-<branch>.json`
-の生成）、`scripts/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/sample-remove` が
-それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
-宣言を読みます。
+<!-- remover:replace-begin -->
+The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is
+`scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating
+`deploy-<branch>.json`), `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows), and `scripts/release/sample-remove`
+read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit
+in line verification.
+<!-- remover:replace-with -->
+<!-- = The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is -->
+<!-- = `scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating -->
+<!-- = `deploy-<branch>.json`), and `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows) -->
+<!-- = read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit -->
+<!-- = in line verification. -->
+<!-- remover:replace-end -->
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。gate と線の検証の workflow は、それを job `call-<name>` で呼びます |
-| `workflow` | 呼ぶ workflow の `.github/workflows/` の下のファイル名（`.yaml`）。`workflow_call` で起動できなければなりません |
-| `paths` | 変更したファイル（base と head の merge-base から head まで。rename は削除と追加に分ける）のどれかが当たれば走る path の一覧。空の配列は常に走ります。`/` で区切った segment の列で、segment は `path.Match` の形か segment 全体の `**`（0個以上の segment）だけを受けます。否定・波括弧・先頭と末尾の `/` は受けません |
-| `scope` | `tree`（木だけで決まる検査）、`change`（変更の範囲で決まる検査）、`pr`（デプロイブランチの先頭のような変更の外の状態で結果が変わり、Pull Request でだけ走らせる検査。ADR-0603 決定50・51）のどれか。線の検証は `tree` で `required` が `true` の検査だけを呼びます |
-| `required` | `true` なら gate の合否に数えます。`false` の検査も走らせて判定の表に載せますが、合否に数えません。省略できません |
-| `plan_env` | plan の検査が plan する env。持つ検査は、base がその env のデプロイブランチの `from` の線である Pull Request でだけ走り、線の検証では走りません |
-| `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
-| `bases` | その検査が走る Pull Request の base の役割（`line`・`deploy`）。省略すると両方で走ります |
+| `name` | The check name. Lowercase letters, digits and hyphens, without duplicates. A workflow that calls the check (scheduled verification and the grouping workflows) does so as job `call-<name>` |
+| `workflow` | The file name (`.yaml`) under `.github/workflows/` of the check's workflow. If scheduled verification or a grouping workflow calls it, it must be triggerable by `workflow_call` |
+| `paths` | The list of paths that make it run if any changed file (from the merge-base of base and head to head; a rename is split into a deletion and an addition) matches. An empty array always runs. A sequence of `/`-separated segments; a segment accepts only the `path.Match` form or `**` as the whole segment (zero or more segments). Negation, braces, and a leading or trailing `/` are not accepted |
+| `scope` | One of `tree` (a check decided by the tree alone), `change` (a check decided by the range of the change), `pr` (a check whose result varies with state outside the change, such as the head of a deploy branch, run only on Pull Requests; ADR-0603 decisions 50 and 51). Line verification waits only for the checks with `tree` and `required` `true` |
+| `required` | If `true`, it counts toward the gate's verdict. A `false` check also runs and appears in the verdict table, but does not count toward the verdict. It cannot be omitted |
+| `plan_env` | The env a plan check plans. A check with it runs only on Pull Requests whose base is a line in the `from` of that env's deploy branch, and does not run in line verification |
+| `contexts` | Only a check with `plan_env` has it, with one or more entries. The contexts that the ruleset of that env's deploy branch (`deploy-<branch>.json`) makes directly required; the verdict job of the same name in `deploy-gate-<env>.yaml` reports them |
+| `bases` | The roles of the Pull Request base on which the check runs (`line`, `deploy`). If omitted, it runs on both |
+| `select` | Accepts only `removal`. A check that has it runs not by `paths` but by whether the change concerns the removal of the samples (ADR-0603 decision 17). It is limited to checks whose `paths` is empty, that have no `parts` or `plan_env`, and whose `scope` is `tree` and `required` is `true`. The input to the judgment is [`removal-scope.json`](#removal-scopejson) <!-- remover:line --> |
+| `parts` | The list of groups of steps (parts) within one job that run only when their own inputs change. Each part has `name` (not overlapping the check name or other parts' names) and `paths` (same meaning as the check's `paths`). The `paths` of a check that has parts is the union of the parts' `paths` (empty if any part is empty). A check with `plan_env` cannot have it. How they are selected is in "Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md) |
 
-- 未知のキー、欠けたキー、名前の重複、形の誤った値、解釈できない path は、どの読み手でも誤りです。読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮めます。検査が0件の宣言は、`ci-gate` と `required-check-lint` では合格と区別して終了コード 2 で落ちます。
-- `paths` が検査の実際の入力を覆っていることは、どの検査も見ません（ADR-0603 の保証しないこと）。覆っていなければ gate は Pull Request でその検査を省き、`scope` が `tree` なら線の検証が線への push で走らせます。
+- An unknown key, a missing key, a duplicate name, a malformed value, or an unparsable path is an error in every reader. Skipping it would make the check judged as "should not run", and the gate would silently narrow its range. A declaration with zero checks fails with exit code 2 in `ci-gate` and `required-check-lint`, distinguished from a pass.
+- No check verifies that `paths` covers the check's actual inputs (what ADR-0603 does not guarantee). The `scripts/lib` part of `terraform-gates`, however, is derived from the tools' imports and written by `make check-paths-apply`, and `make check-paths-lint` confirms they match. If it does not, the gate skips the check on the Pull Request, and if `scope` is `tree`, line verification runs it on the push to the line.
 
+<!-- remover:begin -->
+## removal-scope.json
+
+The scope the gate uses to select the checks whose `select` in `checks.json` is `removal` (the checks that inspect the tree after the samples are removed).
+`make sample-remove-paths-apply` writes it from the manifest of `scripts/release/sample-remove` and the imports of the removal tool,
+and `make sample-remove-check` confirms that the text matches. Do not edit it by hand. The reader is `scripts/lib/removaltouch`,
+and `scripts/release/ci-gate` reads the declaration of the base commit (the declaration in the pull request's tree only when the base `checks.json` has no `select` check).
+
+| Key | Meaning |
+| --- | --- |
+| `namespaces` | The namespaces of the removal markers |
+| `terms` | The names of what is removed (the domain names, the paths to delete, the names of the checks to drop) |
+| `paths` | The files whose change concerns the removal (the paths to delete, the removal tool and the `scripts/lib` packages it imports, the declarations the removal rewrites) |
+
+The gate treats a change as concerning the removal when a changed file meets any of the following (ADR-0603 decision 17).
+
+- A changed line is inside a region of a `namespaces` marker, or within 3 lines of a marker (checked against both the merge-base and the head versions)
+- A marker line is added or deleted
+- It matches `paths`
+- An added line contains one of the `terms`, ignoring case and the difference between hyphens and underscores
+
+A change to a file whose markers cannot be interpreted, or whose line diff cannot be taken, is treated as concerning the removal. When the diff cannot be read, the gate fails.
+The checks skipped for a change that does not concern the removal are run by the line verification on the push to the line.
+
+<!-- remover:end -->
 ## release-checks.json
 
-管理側の usecase ごとの必須の検査の宣言です。読み手は `scripts/lib/releasecheckdecl` で、`scripts/release-checks-lint`（木との突き合わせ）がそれを通して読みます。usecase・検査・Policy の package のそれぞれを、対象か、理由を付けた対象外のどちらかに振ります。
+The declaration of the required checks per management-side usecase. The reader is `scripts/lib/releasecheckdecl`, through which `scripts/workflow/release-checks-lint` (matching against the tree) reads it. It sorts each usecase, check and Policy package into either in scope, or out of scope with a reason.
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `common_checks` | すべての対象の usecase に当たる検査（`checks.json` の `name`）。結果はリポジトリ全体の1つの単位で、usecase ごとの結果ではありません。線の検証が走らせる検査（`scope` が `tree` で `required`、`plan_env` を持たない）だけを置けます。空にできません |
-| `other_checks` | 線の検証が走らせる検査のうち、usecase の Terraform を検査しないものと、その理由 |
-| `common_packages` | usecase を問わず、入力に在る resource の全体に掛かる Policy の package。結果は入力ごとの1つの単位で、特定の usecase の plan が検査された証跡としては読みません。どの入力（reference・env の mock・CI の plan）に掛かるかは、package ごとに [`conftest/plan/README.md`](../../conftest/plan/README.md) が持ちます |
-| `usecases` | 対象の usecase（`usecases/` の下のディレクトリの名前）ごとに、その usecase の構成物を宣言の address か型で見る Policy の package（`packages`、空にできない） |
-| `excluded_usecases` | 対象外の usecase と、その理由 |
-| `excluded_packages` | 対象外の package と、その理由 |
+| `common_checks` | The checks (`name` in `checks.json`) that apply to every in-scope usecase. The result is one unit for the whole repository, not a result per usecase. Only checks that line verification runs (`scope` is `tree`, `required`, and no `plan_env`) can be placed here. It cannot be empty |
+| `other_checks` | Among the checks line verification runs, those that do not inspect a usecase's Terraform, with their reasons |
+| `common_packages` | The Policy packages that apply to all resources in the input regardless of usecase. The result is one unit per input, and is not read as evidence that a particular usecase's plan was checked. Which inputs (reference, an env's mock, CI's plan) each package applies to is held per package by [`conftest/plan/README.md`](../../conftest/plan/README.md) |
+| `usecases` | For each in-scope usecase (a directory name under `usecases/`), the Policy packages that look at that usecase's components by declared address or by type (`packages`; cannot be empty) |
+| `excluded_usecases` | The out-of-scope usecases and their reasons |
+| `excluded_packages` | The out-of-scope packages and their reasons |
 
-- 未知のキー、欠けたキー（空なら `[]` か `{}` と書く）、同じ object の中の重なるキー、空の名前と理由、重複、1つの名前を2つの側に置くことは、読み手で誤りです。
-- `make release-checks-lint`（`make actions-lint` が呼ぶ）は、次を落とします。
-  - `usecases/` の下のディレクトリ、線の検証が走らせる検査、`conftest/plan` の規則を持つ package のうち、どちらの側にも無いもの
-  - 宣言に在るのに木に無いもの
-  - env の root から module の source に名指されない対象の usecase
-  - 走査が何も見なかったとき（`usecases/` の下にディレクトリが無い、env に usecase の呼び出しが無い）は、違反と区別して終了コード 2 で落ちます。
-- plan の検査（`plan_env` を持つ検査）は、線の検証で走らないので置けません。
+- An unknown key, a missing key (write `[]` or `{}` when empty), overlapping keys within the same object, an empty name or reason, a duplicate, or placing one name on both sides is an error in the reader.
+- `make release-checks-lint` (called by `make actions-lint`) fails on the following.
+  - A directory under `usecases/`, a check that line verification runs, or a package that has rules in `conftest/plan`, that is on neither side
+  - Something in the declaration that is not in the tree
+  - An in-scope usecase that no env root names as a module source
+  - When the scan saw nothing (no directory under `usecases/`, no usecase call in the envs), it fails with exit code 2, distinguished from a violation.
+- A plan check (a check with `plan_env`) cannot be placed, because it does not run in line verification.
 
 ## private-vulnerability-reporting.json
 
-Private Vulnerability Reporting を有効にするかの宣言です。[`SECURITY.md`](../../SECURITY.md) が脆弱性の報告の経路として案内する機能で、保護設定の1つとして宣言から適用し、突き合わせます。
+The declaration of whether to enable Private Vulnerability Reporting. It is the feature [`SECURITY.md`](../../SECURITY.md) presents as the route for reporting vulnerabilities, and as one of the protection settings it is applied from the declaration and reconciled.
 
-| キー | 意味 |
+| Key | Meaning |
 | --- | --- |
-| `enabled` | 有効にするなら `true`。`true` か `false` のどちらかで、省略と `null` は `repo-settings-check` が落とします |
+| `enabled` | `true` to enable. Either `true` or `false`; `repo-settings-check` fails on omission and on `null` |
 
-- GitHub はこの機能を公開のリポジトリにだけ提供します。公開でないリポジトリは `false` を宣言し、`SECURITY.md` の報告先を差し替えます。`true` のままなら、適用は何も送らずに失敗し、突合はずれとして報告します。
-- `false` を宣言した公開でないリポジトリでは、突合はこの機能の実態を読まず、「対象外」と出力します。
-- 突合がこの機能の実態を読めなかったときは、ruleset と environment の結果を出したうえで失敗します。読めなかったものを対象外に数えません。
+- GitHub offers this feature only to public repositories. A non-public repository declares `false` and replaces the reporting destination in `SECURITY.md`. If it stays `true`, the apply fails without sending anything, and the reconciliation reports drift.
+- In a non-public repository that declares `false`, the reconciliation does not read the actual state of this feature and prints "not applicable".
+- When the reconciliation cannot read the actual state of this feature, it outputs the ruleset and environment results and then fails. What it could not read is not counted as not applicable.
 
 ## labels.json
 
-`make create-default-labels` が作成するラベル定義（`name` / `description` / `color`）です。`make setup-repo` は先に `make delete-all-labels` を実行するため、このファイルは GitHub が既定で作るラベルへの追加分ではなく、意図するラベル集合そのものです。Dependabot が Pull Request に付けるラベルは `.github/dependabot.yml` の各 ecosystem の `labels:` で名指し、このファイルにも載せます。名指したラベルがこのファイルにあること（大文字小文字を区別しない）は `make repo-settings-check` が検査します。宣言の形（0件でない、`name` が空でない、`color` が `#` を付けない6桁の16進、名前が大文字小文字を区別せずに重複しない）は、`make repo-settings-check` と、`make delete-all-labels`・`make create-default-labels` が GitHub に書く前に、同じ検査で検めます。`description` を省いたラベルは、既存のラベルの説明も空に書き換えます。
+The label definitions (`name` / `description` / `color`) that `make setup-labels-create` creates. `make setup-repo` runs `make setup-labels-delete-all` first, so this file is not an addition to the labels GitHub creates by default but the intended label set itself. The labels Dependabot attaches to Pull Requests are named in `labels:` of each ecosystem in `.github/dependabot.yml`, and are also listed in this file. `make repo-settings-check` checks that the named labels are in this file (case-insensitive). The shape of the declaration (not zero entries, a non-empty `name`, `color` as six hex digits without `#`, names not duplicated case-insensitively) is checked with the same check by `make repo-settings-check`, and by `make setup-labels-delete-all` and `make setup-labels-create` before they write to GitHub. A label that omits `description` also rewrites the existing label's description to empty.

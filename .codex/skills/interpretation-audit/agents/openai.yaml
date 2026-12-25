@@ -1,0 +1,4 @@
+interface:
+  display_name: "公式実装の追従レビュー"
+  short_description: "公式資料を再確認し、追従レビューを記録する"
+  default_prompt: "$interpretation-audit で `Official implementation reference` の参照記録を照合し、結果を日本語で報告してください。"

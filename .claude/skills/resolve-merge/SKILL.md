@@ -6,52 +6,52 @@ description: >-
 
 # Resolve Merge
 
-merge を正しく着地させる。衝突したパスをクラスへ分け、クラスごとに既に決まっている機械的な解決を
-当てる。**機械的に解けないものが1つでも残ったら、マーカーを残したまま打ち切る。**
+Land a merge correctly. Sort the conflicted paths into classes, and apply the mechanical resolution each class
+already has. **If even one thing remains that cannot be resolved mechanically, stop with its markers left in place.**
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | 衝突パスのクラス分けと、クラスごとの機械的解決（再生成 / resolver 再実行 / 和集合 / 派生の再伝播） |
-| **Never** | 実装の意味的衝突を解く / 生成物の片側を選ぶ / rebase・squash・force-push / 宣言のどちらが正しいかを決める |
-| **Starts when** | merge を実行した直後（**衝突の有無を問わず**） |
-| **Stops when** | 機械的に解けないものが1つでも残ったとき —— その場でマーカーを残して打ち切り、commit しない |
+| **Owns** | Classifying the conflicted paths, and the mechanical resolution per class (regenerate / re-run the resolver / union / re-propagate derived files) |
+| **Never** | Resolve a semantic conflict in the implementation / pick one side of a generated file / rebase, squash or force-push / decide which side of a declaration is right |
+| **Starts when** | Right after running a merge (**whether or not it conflicted**) |
+| **Stops when** | Even one thing remains that cannot be resolved mechanically — stop there with the markers left in place, and do not commit |
 
 ## Why this exists
 
-**このリポジトリで衝突マーカーが落ちる先の多くは、誰も手で編集すべきでないファイルである。**
-`.github/workflows/*.yaml` の bullfrog step の `with:` と `runs-on:` の行、ピンの lockfile、
-`scripts/go.mod` の `go` 行、`docker/tools/Dockerfile` の `FROM` タグ —— どれにも生成器か resolver が
-在り、**どれにも「正しい側」が無い**。
+**In this repository, most of the files that conflict markers land in are files nobody should edit by hand.**
+The bullfrog step's `with:` and the `runs-on:` lines in `.github/workflows/*.yaml`, the pin lockfiles,
+the `go` line in `scripts/go.mod`, the `FROM` tag in `docker/tools/Dockerfile` — each of them has a generator or
+a resolver, and **none of them has a "right side"**.
 
-片側を選ぶと、最悪の結果になる —— マーカーの無いファイル、レビューを通るファイル、そして
-**正本から再生成できなくなったファイル**。`egress-check` / `pin-*-check` / `versions-check` が
-後で捕まえるが、それは別の人の Pull Request の上で、その人が触っていないコードの失敗として出る。
+Picking one side gives the worst outcome — a file with no markers, a file that passes review, and
+**a file that can no longer be regenerated from its canonical source**. `egress-check` / `pin-*-check` / `versions-check`
+catch it later, but they catch it on someone else's Pull Request, as a failure in code that person never touched.
 
-second reason is quieter. **衝突しなかったことは、終わっていることを意味しない。**
-bullfrog の `with:` は `.github/egress.toml` から生成される —— 2つのブランチが別々の job を足せば、
-テキストとしては1行も衝突しないまま、生成物だけが古くなる。**衝突の名前を持つスキルは、
-まさにその場合に起動されない。** だからこのスキルは merge の名前を持つ。
+The second reason is quieter. **Not conflicting does not mean done.**
+The bullfrog `with:` is generated from `.github/egress.toml` — if two branches each add a different job,
+not a single line conflicts as text, yet the generated file goes stale. **A skill named after conflicts is
+not invoked in exactly that case.** That is why this skill is named after the merge.
 
 ## Arguments
 
 | Argument | Effect |
 | --- | --- |
-| `--base=<ref>` | 解決せずこの base を使う。hotfix 線が絡むときは必須（Step 1） |
-| `--class=<csv>` | 指定クラスだけ扱う。残りは報告して触らない |
-| `--dry-run` | 分類と計画だけを出す。何も変えない |
+| `--base=<ref>` | Use this base instead of resolving one. Required when a hotfix line is involved (Step 1) |
+| `--class=<csv>` | Handle only the given classes. Report the rest and do not touch them |
+| `--dry-run` | Output only the classification and the plan. Change nothing |
 
-## Step 1 — base を解決し、merge する
+## Step 1 — Resolve the base and merge
 
-`AGENTS.md` *Git 規約* が支配する。ここで正しさを決めるのは2つ。
+`AGENTS.md` *Git conventions* governs this. Two things decide correctness here.
 
-- **Pull Request の `baseRefName` が勝つ。** それがそのブランチが既に merge しようとしている先で
-  ある。PR が無いときだけ `make base-branch` が `origin` の実状態から活きたリリース線を解決する。
-  **`refs/remotes/origin/HEAD` からも `gh repo view --json defaultBranchRef` からも取らない** ——
-  どちらも警告なしに1世代古い線を答える。
-- **merge であって rebase ではない。** `AGENTS.md` が禁じているうえ、rebase は追記専用のファイルを
-  積極的に壊す —— 同じ内容が両側で別のハッシュとして再着地し、独立した2つの追加として読める。
+- **The Pull Request's `baseRefName` wins.** It is where that branch is already trying to merge.
+  Only when there is no PR does `make base-branch` resolve the live release line from the actual state of `origin`.
+  **Never take it from `refs/remotes/origin/HEAD` or from `gh repo view --json defaultBranchRef`** —
+  both answer a line one generation old without warning.
+- **Merge, not rebase.** `AGENTS.md` forbids rebase, and rebase also actively breaks append-only files
+  — the same content re-lands on both sides under different hashes and reads as two independent additions.
 
 ```bash
 BASE=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || make -s base-branch)
@@ -60,11 +60,11 @@ git fetch origin "$BASE"
 git merge "origin/${BASE}"
 ```
 
-**hotfix 線が絡むときは、解決せず訊く。** `make base-branch` は `release/*` しか見ないので
-hotfix を名乗らない。ブランチ名から base を推測するのは、推測が最も高く付く場面での推測である。
-人から `--base=<ref>` を受け取ること。
+**When a hotfix line is involved, ask instead of resolving.** `make base-branch` looks only at `release/*`, so
+it never names a hotfix. Guessing the base from the branch name is a guess in the place where a guess costs the most.
+Take `--base=<ref>` from a human.
 
-## Step 2 — 衝突したパスを全部分類する
+## Step 2 — Classify every conflicted path
 
 ```bash
 git diff --name-only --diff-filter=U
@@ -72,90 +72,96 @@ git diff --name-only --diff-filter=U
 
 | Class | Paths | Resolution |
 | --- | --- | --- |
-| 生成されたインラインブロック | `.github/workflows/*.yaml` の bullfrog step の `with:` | 行を選ばない。正本は `.github/egress.toml`。そちらを先に解決し、`make egress-apply` |
-| ピンの lockfile | `.github/actions-pin.toml`、`docker/images-pin.toml` | 行を選ばない。`make pin-actions-resolve` + `apply` / `pin-images-resolve` + `apply` |
-| 生成された行 | `.github/workflows/*.yaml` の `runs-on:` | 行を選ばない。正本は `.github/runners-pin.toml`。そちらを先に解決し、`make pin-runners-apply`。**マーカを持たないので手書きと見分けが付かない** —— 衝突しなくても、片側が workflow を足していればずれる |
-| 版の写し | `scripts/go.mod` の `go` 行、`docker/tools/Dockerfile` の `FROM` タグ | 正本は `mise.toml`。そちらを先に解決し、`make versions-apply` |
-| 依存の lockfile | `scripts/go.sum` | 行を選ばない。`go -C scripts mod tidy` |
-| 保護設定 | `.github/settings/checks.json`、`.github/settings/rulesets/common.json`・`lines.json` | **和集合にしない。** 片方が required から外した検査を、機械的な和集合は黙って戻す。宣言の意図を人へ返す |
-| 生成した ruleset | `.github/settings/rulesets/deploy-*.json` と、`common.json`・`lines.json` の include の区間 | 行を選ばない。`branches.json`・`checks.json` を先に解決し、`make repo-settings-apply` |
-| 追記専用の索引 | `docs/adr/README.md` の表、`usecases/<use-case>/docs/adr/README.md` の表 | 両側のエントリの和集合 —— **ただし同じ scope の中で同じ番号が両側に現れたら Step 5 へ渡す** |
-| ADR の本文 | `docs/adr/*.md` | **両側が同じ決定を変えている。** v1.0.0 までは Accepted ADR の本文を直接書き換えるため（ADR-0001 決定2）、決定の変更どうしが衝突する。どちらを採るかは決定の変更であり停止点なので、人へ返す。v1.0.0 以後の衝突は immutable の違反を示す <!-- v1.0.0 で削除: #141 --> |
-| provider の版の宣言 | `providers/providers.toml` | **機械的でない。** どちらの版を採るかは provider の更新の決定なので、人へ返す |
-| Terraform の lockfile | `providers/.terraform.lock.hcl`、root の `.terraform.lock.hcl` | 行を選ばない。`providers/providers.toml` を先に解決し、`make tf-providers-lock`（正本を作り直して root へ写す）。宣言が衝突していなければ、root の lock は `make tf-lock-apply` |
-| 実装 | それ以外すべて | **機械的でない。** マーカーを残して手渡す |
+| Generated inline block | The bullfrog step's `with:` in `.github/workflows/*.yaml` | Do not pick lines. The canonical source is `.github/egress.toml`. Resolve it first, then `make ai-egress-apply` |
+| Pin lockfile | `.github/actions-pin.toml`, `docker/images-pin.toml` | Do not pick lines. `make pin-actions-resolve` + `apply` / `pin-images-resolve` + `apply` |
+| Generated line | `runs-on:` in `.github/workflows/*.yaml` | Do not pick lines. The canonical source is `.github/runners-pin.toml`. Resolve it first, then `make ai-pin-runners-apply`. **It has no marker, so it cannot be told apart from hand-written lines** — even without a conflict, it drifts if one side added a workflow |
+| Version copy | The `go` line in `scripts/go.mod`, the `FROM` tag in `docker/tools/Dockerfile` | The canonical source is `mise.toml`. Resolve it first, then `make ai-versions-apply` |
+| Dependency lockfile | `scripts/go.sum` | Do not pick lines. `go -C scripts mod tidy` |
+| Protection settings | `.github/settings/checks.json`, `.github/settings/rulesets/common.json` and `lines.json` | **Do not union.** A mechanical union silently restores a check one side removed from required. Hand the intent of the declaration back to a human |
+| Generated ruleset | `.github/settings/rulesets/deploy-*.json`, and the include regions of `common.json` and `lines.json` | Do not pick lines. Resolve `branches.json` and `checks.json` first, then `make ai-repo-settings-apply` |
+| Append-only index | The table in `docs/adr/README.md`, the table in `usecases/<use-case>/docs/adr/README.md` | The union of both sides' entries — **but if the same number appears on both sides within the same scope, pass it to Step 5** |
+| ADR body | `docs/adr/*.md` | **Both sides changed the same ADR.** Choosing one is a change to a decision and a stop point (ADR-0001 decisions 2 and 3), so hand it back to a human. Return a `Status` conflict (the `Superseded by` target, `Deprecated`) as a judgment on which successor to adopt. Return a body conflict checked against the shape of change decision 2 prescribes, stating whether it is a clash between two decision changes or a violation of immutability |
+| Provider version declaration | `providers/providers.toml` | **Not mechanical.** Which version to adopt is a provider-update decision, so hand it back to a human |
+| Terraform lockfile | `providers/.terraform.lock.hcl`, the root `.terraform.lock.hcl` | Do not pick lines. Resolve `providers/providers.toml` first, then `make ai-tf-providers-lock` (rebuilds the canonical lock and copies it to the roots). If the declaration did not conflict, the root lock takes `make ai-tf-lock-apply` |
+| Implementation | Everything else | **Not mechanical.** Hand it over with the markers left in place |
 
-分類を先に終える。**どの行にも当たらないパスは、既定で実装である** —— 安全な向きだからである。
-機械的なものを手渡す費用はメッセージ1つ、意味的なものを機械的に「解決」する費用は黙った誤 merge である。
+Finish the classification first. **A path that matches no row is implementation by default** — because that is the safe direction.
+Handing over something mechanical costs one message. Mechanically "resolving" something semantic costs a silent wrong merge.
 
-## Step 3 — クラスごとに当てる
+## Step 3 — Apply per class
 
-依存の順に解決する。**正本が先、生成物が後。**
+Resolve in dependency order. **Canonical sources first, generated files after.**
 
-生成のクラスでは、やることはどれも同じで、はっきり言う価値がある —— **ファイルを merge しない。
-衝突を消して、作り直す。** 正本（`.github/egress.toml`、`mise.toml`）を両側から取り、それが
-衝突していたならそこを解決し、そのうえで生成器を走らせる。
+In the generation classes the work is the same every time, and it is worth saying plainly — **do not merge the file.
+Delete the conflict and rebuild.** Take the canonical source (`.github/egress.toml`, `mise.toml`) from both sides, resolve it
+if it conflicted, and then run the generator.
 
-ピンの lockfile では、エントリを突き合わせずに resolver を走らせる。lockfile は tag → SHA の
-キャッシュであり、**手で merge すると、そのタグに一度も対応したことのない SHA を持つエントリが
-残りうる** —— 下流の検査はそれを権威として扱う。
+For the pin lockfiles, run the resolver without reconciling entries. A lockfile is a tag → SHA
+cache, and **a hand merge can leave an entry whose SHA never corresponded to that tag**
+— and downstream checks treat it as authoritative.
 
-**`pin-*-resolve` は網へ出て、クールダウンに当たる。** 窓に捕まったら、それは正しく働いている
-（`repo-ops` §6）。無理に通さない。
+**`pin-*-resolve` goes to the network and hits the cooldown.** If the window catches it, it is working correctly
+(`repo-ops` §5). Do not force it through.
 
-## Step 4 — 衝突しなかった派生物を作り直す
+## Step 4 — Rebuild the derived files that did not conflict
 
-**Step 2 が何も見つけなくても走らせる。そして走らせたと言う。**
+**Run this even if Step 2 found nothing. And say that you ran it.**
 
 ```bash
-make versions-check || make versions-apply
-make egress-check   || make egress-apply
-make pin-actions-check
-make pin-images-check
-make tf-lock-check   || make tf-lock-apply
+make ai-versions-check    # 落ちたら tmp/ai-logs/versions-check.txt を読み、ずれのときだけ make ai-versions-apply
+make ai-egress-check      # 同じく、ずれのときだけ make ai-egress-apply
+make ai-pin-actions-check
+make ai-pin-images-check
+make ai-tf-lock-check     # 同じく、ずれのときだけ make ai-tf-lock-apply
 ```
 
-`check` を先に出すのは、`resolve` が網へ出てクールダウンに当たるためである —— ずれていないのに
-毎回 resolver を回すと、窓に捕まっただけの失敗を merge のたびに作る。
+Do not chain `check` and `apply` with `||`. `make ai-<target>` also returns failure when the check could not start (for example,
+the same target is running in another window), so chaining runs the generator even when nothing drifted. When it fails, first look at the
+one line `make ai-<target>` printed. If it is `make <target> が exit N で失敗しました。ログ: …`, this check ran: read the log, and
+run `apply` only when it reports drift from the declaration. Otherwise (for example, it was already running and stopped before starting the child),
+the log belongs to an earlier run, so do not use it as evidence. Run it again, or hand it over as unverified.
 
-**派生物は、テキストとして衝突したからではなく、相手側の変更によって古くなる。**
-この段を飛ばすと、ローカルでは緑の merge と、次の無関係な Pull Request での赤ができる。
+`check` goes first because `resolve` goes to the network and hits the cooldown — running the resolver every time
+when nothing drifted produces, on every merge, a failure that only means the window caught it.
 
-## Step 5 — 終わり方は2つだけ
+**A derived file goes stale from the other side's changes, not because it conflicted as text.**
+Skip this step and you get a merge that is green locally and red on the next, unrelated Pull Request.
 
-**全部が機械的に解けた場合** —— 解決したクラスと、衝突していないのに作り直したものを報告する。
-`git add` はするが、**commit はしない** —— `/commit` がその持ち主である。
+## Step 5 — There are only two ways to finish
 
-**1つでも残った場合** —— **マーカーを残したまま打ち切る。** 残ったパスと、なぜ機械的でないかを
-述べる。部分的に解決したものは報告に含める。
+**If everything was resolved mechanically** — report the classes you resolved, and what you rebuilt even though it did not conflict.
+Run `git add`, but **do not commit** — `/commit` owns that.
 
-次のものは必ず人へ返す。
+**If even one thing remains** — **stop with the markers left in place.** State the remaining paths and why they are not
+mechanical. Include what you partly resolved in the report.
 
-- 実装の意味的な衝突
-- **同じ ADR 番号が両側に現れた** —— ADR-0001 決定7 の採番の詰め直しが両側で走った形。
-  番号は identity ではないので、どちらを詰め直すかは人が決める
-- **Accepted ADR の本文の衝突** —— 決定の変更どうしの衝突（v1.0.0 以後は immutable の違反） <!-- v1.0.0 で削除: #141 -->
-- **保護設定の宣言の衝突** —— 片方が検査を外している可能性がある
-- 宣言そのものの衝突（`mise.toml` の同じキー、`.github/egress.toml` の同じ job）
+Always hand the following back to a human.
+
+- A semantic conflict in the implementation
+- **The same ADR number appearing on both sides** — the renumbering of ADR-0001 decision 7 ran on both sides.
+  A number is not an identity, so a human decides which side to renumber
+- **A conflict in an Accepted ADR's body** — return a conflict between `Status` updates (the `Superseded by` target, `Deprecated`) as a judgment on which successor to adopt, and return a body conflict checked against the shape of change decision 2 prescribes, stating whether it is a clash between two decision changes or a violation of immutability (ADR-0001 decisions 2 and 3)
+- **A conflict in a protection-settings declaration** — one side may have removed a check
+- A conflict in a declaration itself (the same key in `mise.toml`, the same job in `.github/egress.toml`)
 
 ## Do / Do NOT
 
-- ✅ 衝突の有無にかかわらず Step 4 を走らせ、走らせたと言う
-- ✅ 生成物は作り直す。lockfile は resolver を走らせる
-- ✅ 分類に当たらないパスを実装として扱う
-- ✅ 残ったものはマーカーを残して手渡す
-- ❌ rebase / squash / force-push（`AGENTS.md` *トリップワイヤ* 7）
-- ❌ 生成物の片側を選ぶ
-- ❌ 保護設定の required context を機械的に和集合にする
-- ❌ Accepted ADR の本文を解決する
-- ❌ commit する
+- ✅ Run Step 4 whether or not anything conflicted, and say that you ran it
+- ✅ Rebuild generated files. Run the resolver for lockfiles
+- ✅ Treat a path that matches no class as implementation
+- ✅ Hand over what remains with its markers left in place
+- ❌ Rebase / squash / force-push (`AGENTS.md` *Trip-wires* 7)
+- ❌ Pick one side of a generated file
+- ❌ Mechanically union the required contexts of the protection settings
+- ❌ Resolve an Accepted ADR's body
+- ❌ Commit
 
 ## Checklist
 
-- [ ] base は PR の `baseRefName`、無ければ `make base-branch`。`origin/HEAD` から取っていない
-- [ ] merge であり、rebase していない
-- [ ] 衝突したパスを全部分類した（当たらないものは実装として扱った）
-- [ ] 正本を先に、生成物を後に解決した
-- [ ] **衝突しなかった派生物も作り直した**（`check` を先に出した）
-- [ ] 機械的に解けないものはマーカーを残して手渡した
-- [ ] commit していない
+- [ ] The base is the PR's `baseRefName`, or `make base-branch` when there is none. It was not taken from `origin/HEAD`
+- [ ] It is a merge, not a rebase
+- [ ] Every conflicted path was classified (those matching nothing were treated as implementation)
+- [ ] Canonical sources were resolved first, generated files after
+- [ ] **The derived files that did not conflict were rebuilt too** (`check` went first)
+- [ ] What could not be resolved mechanically was handed over with its markers left in place
+- [ ] Nothing was committed

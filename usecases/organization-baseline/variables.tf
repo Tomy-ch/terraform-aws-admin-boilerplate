@@ -14,6 +14,12 @@ variable "project" {
     condition     = length(var.project) <= 13
     error_message = "project は13文字以内にしてください。"
   }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
+  }
 }
 
 variable "bootstrapping" {
@@ -200,7 +206,7 @@ variable "state_key_arn" {
 }
 
 variable "output_key_arn" {
-  description = "管理アカウントの plan と apply の出力の鍵の ARN（`state-backend` の `output_key_arn`）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる。"
+  description = "管理アカウントの退役中の旧の出力の鍵の ARN（identity root が鍵 ID から組む）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる。"
   type        = string
 
   validation {

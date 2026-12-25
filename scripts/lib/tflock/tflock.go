@@ -19,7 +19,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const (
@@ -75,64 +75,100 @@ type Provider struct {
 // ParseDecl は providers.toml を、書かれた順で返します。節は名前1つと source・version の2つの key だけを持ちます。
 // 空の宣言もエラーです（ADR-0702 決定13）。
 func ParseDecl(content []byte) ([]Decl, error) {
-	var decls []Decl
-	seen := map[string]bool{}
-	var fields map[string]bool
+	p := declParser{seen: map[string]bool{}}
 	for i, raw := range strings.Split(string(content), "\n") {
 		line := strings.TrimSpace(raw)
 		where := strconv.Itoa(i+1) + "行目: " + line
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if m := declSectionRe.FindStringSubmatch(line); m != nil {
-			if seen[m[1]] {
-				return nil, xerrors.Wrap(ErrInvalidDecl, "節の重複 "+where)
-			}
-			seen[m[1]] = true
-			decls = append(decls, Decl{Name: m[1]})
-			fields = map[string]bool{}
-
-			continue
-		}
-		m := declFieldRe.FindStringSubmatch(line)
-		if m == nil || len(decls) == 0 {
-			return nil, xerrors.Wrap(ErrInvalidDecl, where)
-		}
-		if fields[m[1]] {
-			return nil, xerrors.Wrap(ErrInvalidDecl, m[1]+" の重複 "+where)
-		}
-		fields[m[1]] = true
-		cur := &decls[len(decls)-1]
-		switch m[1] {
-		case "source":
-			if !sourceRe.MatchString(m[2]) {
-				return nil, xerrors.Wrap(ErrInvalidDecl, "source は <namespace>/<type> で書く "+where)
-			}
-			cur.Source = m[2]
-		case "version":
-			if !versionRe.MatchString(m[2]) {
-				return nil, xerrors.Wrap(ErrInvalidDecl, "version は完全一致の版（X.Y.Z）で書く "+where)
-			}
-			cur.Version = m[2]
-		default:
-			return nil, xerrors.Wrap(ErrInvalidDecl, "知らない key "+where)
+		if err := p.line(line, where); err != nil {
+			return nil, err
 		}
 	}
-	if len(decls) == 0 {
+	if len(p.decls) == 0 {
 		return nil, xerrors.Wrap(ErrInvalidDecl, "provider が0件です")
 	}
+	if err := checkDecls(p.decls); err != nil {
+		return nil, err
+	}
+
+	return p.decls, nil
+}
+
+// declParser は、ParseDecl が行を順に読む間の状態です。seen は見た節の名前、fields は読んでいる節の中で見た key。
+type declParser struct {
+	decls  []Decl
+	seen   map[string]bool
+	fields map[string]bool
+}
+
+// line は、空でもコメントでもない1行を読みます。where は誤りに添える行の位置と中身です。節の見出しでも key の行でも
+// ない行と、最初の節より前の key の行は ErrInvalidDecl。
+func (p *declParser) line(line, where string) error {
+	if m := declSectionRe.FindStringSubmatch(line); m != nil {
+		return p.section(m[1], where)
+	}
+	m := declFieldRe.FindStringSubmatch(line)
+	if m == nil || len(p.decls) == 0 {
+		return xerrors.Wrap(ErrInvalidDecl, where)
+	}
+
+	return p.field(m[1], m[2], where)
+}
+
+// section は、名前 name の節を開きます。同じ名前の2つ目の節は ErrInvalidDecl。
+func (p *declParser) section(name, where string) error {
+	if p.seen[name] {
+		return xerrors.Wrap(ErrInvalidDecl, "節の重複 "+where)
+	}
+	p.seen[name] = true
+	p.decls = append(p.decls, Decl{Name: name})
+	p.fields = map[string]bool{}
+
+	return nil
+}
+
+// field は、読んでいる節の key に value を書きます。節の中の key の重複、知らない key、形の違う source と version は
+// ErrInvalidDecl。
+func (p *declParser) field(key, value, where string) error {
+	if p.fields[key] {
+		return xerrors.Wrap(ErrInvalidDecl, key+" の重複 "+where)
+	}
+	p.fields[key] = true
+	cur := &p.decls[len(p.decls)-1]
+	switch key {
+	case "source":
+		if !sourceRe.MatchString(value) {
+			return xerrors.Wrap(ErrInvalidDecl, "source は <namespace>/<type> で書く "+where)
+		}
+		cur.Source = value
+	case "version":
+		if !versionRe.MatchString(value) {
+			return xerrors.Wrap(ErrInvalidDecl, "version は完全一致の版（X.Y.Z）で書く "+where)
+		}
+		cur.Version = value
+	default:
+		return xerrors.Wrap(ErrInvalidDecl, "知らない key "+where)
+	}
+
+	return nil
+}
+
+// checkDecls は、どの宣言も source と version を持ち、source が重ならないかを返します。外れれば ErrInvalidDecl。
+func checkDecls(decls []Decl) error {
 	sources := map[string]bool{}
 	for _, d := range decls {
 		if d.Source == "" || d.Version == "" {
-			return nil, xerrors.Wrapf(ErrInvalidDecl, "[%s] に source か version がありません", d.Name)
+			return xerrors.Wrapf(ErrInvalidDecl, "[%s] に source か version がありません", d.Name)
 		}
 		if sources[d.Source] {
-			return nil, xerrors.Wrapf(ErrInvalidDecl, "source %s の重複", d.Source)
+			return xerrors.Wrapf(ErrInvalidDecl, "source %s の重複", d.Source)
 		}
 		sources[d.Source] = true
 	}
 
-	return decls, nil
+	return nil
 }
 
 // ParseDeclFile は path を読んで ParseDecl します。

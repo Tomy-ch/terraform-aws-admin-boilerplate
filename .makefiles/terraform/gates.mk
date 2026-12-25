@@ -1,7 +1,7 @@
 ## Terraform 側の検査（ADR-0501 決定4・28）
 ##
 ## 実行経路は .makefiles/README.md の表が持つ（ADR-0503 決定4・5）。
-## 対象のディレクトリの選び方、root の判定、ディレクトリごとの起動と失敗の集約、validate の判定は scripts/tf-gates が
+## 対象のディレクトリの選び方、root の判定、ディレクトリごとの起動と失敗の集約、validate の判定は scripts/terraform/tf-gates が
 ## 持つ。ここが持つのは段を起動する順だけである（ADR-0702 決定24・25）。terraform を起動する段はホストで走る
 ## （terraform は提供段のコンテナに無い）。tf-lint は TFLint のあるツールランナーで走る。
 ##
@@ -35,7 +35,8 @@ TF_GATES_ROOTS_FLAG ?=
 # 無ければ取得する）。tf-gates validate が本走査の前に同じ起動の中で走らせる（ADR-0702 決定25）。
 TF_VALIDATE_CANARY_DIR = tmp/tf-validate-canary
 TF_VALIDATE_CANARY_FLAGS = -canary-data "$(abspath $(TF_VALIDATE_CANARY_DIR))/data" -canary-work "$(TF_VALIDATE_CANARY_DIR)/work" -canary-reference usecases/state-backend/reference
-TF_GATES = $(call RUN_SCRIPT_HOST,tf-gates,$(1) -base "$(TF_BASE)" $(TF_GATES_ROOTS_FLAG) $(2) $(TF_ROOTS))
+# host(terraform/tf-gates): terraform — ホストの terraform を起動する（決定5）
+TF_GATES = $(call RUN_SCRIPT_HOST,terraform/tf-gates,$(1) -base "$(TF_BASE)" $(TF_GATES_ROOTS_FLAG) $(2) $(TF_ROOTS))
 # validate と test が同時に起動する terraform の数の上限。空なら tf-gates が CPU の数を使う。手元で絞るときに渡す
 # （例: make tf-validate tf-test TF_GATES_JOBS=2）。
 TF_GATES_JOBS ?=
@@ -72,15 +73,16 @@ tf-lock-apply:
 	@$(call TF_GATES,lock-apply,$(TF_LOCK_FLAGS))
 
 .PHONY: tf-providers-lock ## providers/providers.toml から正本の lock を作り直し、root の lock へ写す（Terraform Registry から取得する）
+# host(terraform/tf-gates): terraform — ホストの terraform を起動する（決定5）
 tf-providers-lock:
 	@mkdir -p "$$TF_PLUGIN_CACHE_DIR"
-	@$(call RUN_SCRIPT_HOST,tf-gates,lock-generate $(TF_LOCK_FLAGS) -work tmp/tf-providers-lock)
+	@$(call RUN_SCRIPT_HOST,terraform/tf-gates,lock-generate $(TF_LOCK_FLAGS) -work tmp/tf-providers-lock)
 	@$(call TF_GATES,lock-apply,$(TF_LOCK_FLAGS))
 
 .PHONY: tf-validate ## Terraform の構成を検査し、エラーと抑止されない警告で落とす（provider の取得を伴う）
 tf-validate: tf-init
 	@$(call TF_GATES,validate,-data "$(TF_GATES_DATA)" -out "$(TF_VALIDATE_OUT)" $(TF_GATES_JOBS_FLAG) $(TF_VALIDATE_CANARY_FLAGS))
-	@$(call RUN_SCRIPT,tf-gates,result -base $(TF_BASE) -manifest $(TF_VALIDATE_OUT)/manifest.tsv -ignore $(TF_VALIDATE_IGNORE) $(call TF_UNITS_FLAG,tf-validate))
+	@$(call RUN_SCRIPT,terraform/tf-gates,result -base $(TF_BASE) -manifest $(TF_VALIDATE_OUT)/manifest.tsv -ignore $(TF_VALIDATE_IGNORE) $(call TF_UNITS_FLAG,tf-validate))
 
 .PHONY: tf-test ## terraform test を実行（*.tftest.hcl を持つディレクトリ）
 tf-test: tf-init
@@ -88,7 +90,7 @@ tf-test: tf-init
 
 .PHONY: tf-lint ## TFLint で Terraform を検査
 tf-lint: tool-cooldown-check
-	@$(call RUN_SCRIPT,tf-gates,lint -base "$(TF_BASE)" $(call TF_UNITS_FLAG,tf-lint) -config .tflint.hcl -ruleset "$(TFLINT_RULESET_$(RUNNER_MODE))" -mise mise.toml $(TF_ROOTS))
+	@$(call RUN_SCRIPT,terraform/tf-gates,lint -base "$(TF_BASE)" $(call TF_UNITS_FLAG,tf-lint) -config .tflint.hcl -ruleset "$(TFLINT_RULESET_$(RUNNER_MODE))" -mise mise.toml $(TF_ROOTS))
 
 # .lefthook.yaml の skip 条件。対象が0件のときだけ成功する。
 .PHONY: tf-no-targets

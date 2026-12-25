@@ -6,3 +6,11 @@
 # password を持たない形に直してある。
 # 撤回: 当該 commit が履歴から無くなったとき（履歴の書き換えは人の判断。ADR-0302 決定13）。
 ^scripts/tool-cooldown/main_test\.go$
+
+# sonarcloud:replace-begin
+# sonarcloud:replace-with
+# = # .github/actions-pin.toml を持つ履歴の commit で、`sonarqube-scan-action` の名前と40桁の16進が SonarCloud 検出器の
+# = # トークンの形に当たる誤検知。値は公開の commit SHA だけである。
+# = # 撤回: 当該 commit が履歴から無くなったとき（履歴の書き換えは人の判断。ADR-0302 決定13）。
+# = ^\.github/actions-pin\.toml$
+# sonarcloud:replace-end

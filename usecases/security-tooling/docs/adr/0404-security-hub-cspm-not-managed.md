@@ -1,4 +1,4 @@
-# ADR-0404: Security Hub CSPM の標準と組織の構成を Terraform で持たず、委任管理者の指定だけを持つ
+# ADR-0404: Do not hold Security Hub CSPM standards and organization configuration in Terraform; hold only the delegated administrator designation
 
 - Status: Accepted
 - Date: 2026-12-19
@@ -7,120 +7,124 @@
 
 ## Context
 
-`organization-baseline` は、使うリージョンごとに security を Security Hub CSPM の委任管理者に指定する（security-tooling/ADR-0001 (security-account-delegated-admin)）。この指定は、security のアカウントの、そのリージョンで Security Hub CSPM を有効にする（Security Hub User Guide「Designating a delegated administrator」）。
+`organization-baseline` sets security as the Security Hub CSPM delegated administrator in each region in use (security-tooling/ADR-0001 (security-account-delegated-admin)). This designation enables Security Hub CSPM in the security account in that Region (Security Hub User Guide "Designating a delegated administrator").
 
-Security Hub User Guide は、組織の管理に Security Hub CSPM の declarative policy を推奨し、central configuration を legacy とする。2つは排他である（同「Central configuration」）。AWS SRA の Security Tooling のアカウントの節は、"You MUST use the Security Hub CSPM central configuration feature from the delegated administrator account" とし、central configuration を使わないなら、アカウントとリージョンごとに構成することを MUST とする。2つが食い違うときは、repository-wide/ADR-0207 (default-value-policy) 決定3 により、User Guide に従う。
+The Security Hub User Guide recommends the Security Hub CSPM declarative policy for organization management, and calls central configuration legacy. The two are mutually exclusive (same source, "Central configuration"). The Security Tooling account section of AWS SRA says "You MUST use the Security Hub CSPM central configuration feature from the delegated administrator account", and makes per-account, per-Region configuration a MUST when central configuration is not used. When the two disagree, the User Guide is followed under repository-wide/ADR-0207 (default-value-policy) decision 3.
 
-Security Hub CSPM は、security check の数、finding の取り込みの数、rule の評価の数で課金される。security check には AWS Config が要り、その構成項目は別に課金される。無料期間は30日で、有効にしたアカウントとリージョンの組ごとに付く。期間の中では、使い続けたときの月の費用の見積もりが出る（AWS Security Hub CSPM の料金の頁）。コンソールの Usage は、security check と finding の数と、無料期間の残りを、そのアカウントとリージョンの分だけ出す（Security Hub User Guide「Free trial」）。額は、資源の数と、有効にするアカウントとリージョンの数で決まり、このリポジトリを使う組織ごとに違う。
+Security Hub CSPM is charged by the number of security checks, finding ingestions and rule evaluations. Security checks require AWS Config, whose configuration items are charged separately. The free trial is 30 days, and is given per pair of enabled account and Region. During the trial, an estimate of the monthly cost of continued use is shown (the AWS Security Hub CSPM pricing page). The console's Usage shows the number of security checks and findings, and the remaining free trial, for that account and Region only (Security Hub User Guide "Free trial"). The amount depends on the number of resources and the number of accounts and Regions enabled, and differs for each organization that uses this repository.
 
-security-tooling/ADR-0301 (no-organization-config-rules) は、標準に在る規則（種類 A）を Config の組織のルールとして配らない。その評価は、Security Hub CSPM の標準が有効なところに限る（同 決定2）。
+security-tooling/ADR-0301 (no-organization-config-rules) does not distribute the rules in the standards (kind A) as Config organization rules. Their evaluation is limited to where a Security Hub CSPM standard is enabled (decision 2 of the same).
 
-SCP `deny-detection-stop` の文 `DenySecurityHubChange`（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）は、それが付いた OU のアカウントで、Security Hub CSPM の有効化（`EnableSecurityHub`）、標準を止めること（`BatchDisableStandards`）、control の変更、組織の設定と configuration policy の変更と解除を、security の CI の apply の role のほかに拒む。標準を有効にすること（`BatchEnableStandards`）、メンバーを足すこと（`CreateMembers`。Security Hub CSPM が無効な、管理アカウントのほかの組織のアカウントでは、Security Hub CSPM と既定の標準を有効にする）、product の finding の取り込みを有効にすること（`EnableImportFindingsForProduct`）も拒む。configuration policy を作って関連づけることは拒まない。SCP は管理アカウントに効かない（同 決定4）。
+The statement `DenySecurityHubChange` of the SCP `deny-detection-stop` (security-tooling/ADR-0201 (detection-stop-denied-by-scp)) denies, in the accounts of the OUs it is attached to, enabling Security Hub CSPM (`EnableSecurityHub`), stopping standards (`BatchDisableStandards`), changing controls, and changing and removing the organization configuration and configuration policies, except for the security CI apply role. It also denies enabling standards (`BatchEnableStandards`), adding members (`CreateMembers`; in organization accounts, other than the management account, in which Security Hub CSPM is disabled, this enables Security Hub CSPM and the default standards), and enabling finding ingestion for a product (`EnableImportFindingsForProduct`). It does not deny creating and associating configuration policies. SCPs do not apply to the management account (decision 4 of the same).
 
 ## Decision
 
-1. Security Hub CSPM の標準・control・組織の設定（新しいアカウントでの自動の有効化）・central configuration の configuration policy・Organizations の Security Hub CSPM の policy・リージョンの集約を、Terraform で持たない。
-2. 委任管理者の指定は、`organization-baseline` が持ったままにする。指定が security のアカウントで有効にした Security Hub CSPM の hub を、Terraform で取り込まない。
-3. 組織への構成を Terraform に足す変更は、この ADR を改める。
+1. Do not hold Security Hub CSPM standards, controls, the organization configuration (auto-enablement in new accounts), central configuration's configuration policies, the Organizations Security Hub CSPM policy, or Region aggregation in Terraform.
+2. Keep the delegated administrator designation held by `organization-baseline`. Do not import into Terraform the Security Hub CSPM hub that the designation enabled in the security account.
+3. A change that adds organization configuration to Terraform revises this ADR.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Security Hub CSPM の declarative policy を `organization-baseline` から配る
+### Option A: Distribute the Security Hub CSPM declarative policy from `organization-baseline`
 
-Security Hub User Guide の推奨の方式である。有効にする標準と範囲を、このリポジトリが利用者の費用の判断の前に固定する。
+This is the method the Security Hub User Guide recommends. This repository would fix the standards to enable and their scope before users make their cost decision.
 
-### 案B: central configuration で、組織のアカウントと使うリージョンに標準を構成する
+### Option B: Configure standards in the organization's accounts and the regions in use through central configuration
 
-AWS SRA の MUST に従う。案A と同じく、費用を固定する。User Guide が legacy とする方式に依り、2つは排他であり、案A へ移るには central configuration をやめる必要がある（User Guide）。
+This follows the AWS SRA MUST. Like Option A, it fixes the cost. It relies on a method the User Guide calls legacy; the two are mutually exclusive, and moving to Option A requires stopping central configuration (User Guide).
 
-### 案C: 委任管理者の指定も外す
+### Option C: Also remove the delegated administrator designation
 
-security の hub も有効にならない。利用者が有効にするときの組織の入口が無くなる。検知の委任管理者を security に集める決定（security-tooling/ADR-0001）からも外れる。
+The security hub would not be enabled either. Users would lose the organization entry point for enabling it. It also departs from the decision to gather detection delegated administrators in security (security-tooling/ADR-0001).
 
-### 評価
+### Evaluation
 
-| 観点 | 採用案 | 案A | 案B | 案C |
+| Aspect | Adopted option | Option A | Option B | Option C |
 | --- | --- | --- | --- | --- |
-| 公式推奨との一致 | 外れる | 一致（User Guide） | 一致（SRA） | 外れる |
-| 費用を利用者が決められる | できる | できない | できない | できる |
-| 有効にするときの入口 | 指定が在る | — | — | 無い |
+| Match with official recommendations | Departs | Matches (User Guide) | Matches (SRA) | Departs |
+| Users can decide the cost | Yes | No | No | Yes |
+| Entry point for enabling | Designation exists | — | — | None |
 
-## 公式推奨からの逸脱
+## Departures from official recommendations
 
-repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
+The record under repository-wide/ADR-0207 (default-value-policy) decision 11.
 
-- 外れる公式推奨: Security Hub User Guide の、Security Hub CSPM の declarative policy で組織を管理すること。AWS SRA の "You MUST use the Security Hub CSPM central configuration feature from the delegated administrator account" と、central configuration を使わないときにアカウントとリージョンごとに構成する MUST
-- 外れる理由: 標準を常時有効にする費用は、資源の数とアカウント・リージョンの数で決まり、利用者ごとに違う。このリポジトリが、利用者の代わりにその費用を負うと決めることはできない
-- ユースケース上の制約: 組織への構成をどの方式で持つかは、置き場（管理アカウントの `organization-baseline` か、委任管理者の security）と、その経路の CI の role と SCP の例外を一緒に決める（security-tooling/ADR-0201 決定2・4）。構成を持てば方式と範囲が固定され、利用者の費用の判断の前に決まる
-- 影響: 下の「影響」の節
-- 代替案: 「検討した代替案」の案A・案B
-- 見直し条件: 末尾の節
+- Official recommendations departed from: the Security Hub User Guide's management of the organization through the Security Hub CSPM declarative policy. AWS SRA's "You MUST use the Security Hub CSPM central configuration feature from the delegated administrator account", and the MUST to configure per account and Region when central configuration is not used
+- Reason for departing: The cost of keeping standards enabled at all times depends on the number of resources and of accounts and Regions, and differs for each user. This repository cannot decide to bear that cost on users' behalf
+- Use-case constraint: Which method holds organization configuration is decided together with its location (the management account's `organization-baseline`, or the delegated administrator security) and that path's CI role and SCP exception (security-tooling/ADR-0201 decisions 2 and 4). Holding the configuration fixes the method and scope, deciding them before users make their cost decision
+- Consequences: the "Consequences" section below
+- Alternatives: Options A and B in "Alternatives considered"
+- Conditions for revisiting: the section at the end
 
 <!-- sample:begin -->
-## このリポジトリの運用（公式推奨からの逸脱）
+## How this repository operates (departures from official recommendations)
 
-この節は、このリポジトリの開発に使う組織にだけ当たる。決定1 のうち標準について、この節が決定1 に優先する。
+This section applies only to the organization used to develop this repository. For the standards part of decision 1, this section takes precedence over decision 1.
 
-1. security のアカウントの、使うリージョン（repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定8）のそれぞれで、AWS Foundational Security Best Practices v1.0.0 と CIS AWS Foundations Benchmark v1.2.0 の購読を、このユースケースの内部の module が Terraform の resource として持つ。
-2. 購読を置くのは、月に1回の点検の間だけとする。それ以外は購読を置かない。置く変更と外す変更は、それぞれ1つの Pull Request で、security の workload root の CI の apply が適用する。
-3. 置くか外すかは、usecase の中の固定の値で持ち、このユースケースの入力にしない（repository-wide/ADR-0204 (no-generic-escape-hatch)）。
-4. 購読を外す destroy は `BatchDisableStandards` を呼ぶ。呼ぶのは security の CI の apply の role で、`DenySecurityHubChange` の例外である（security-tooling/ADR-0201 決定2）。SCP は変えない。
-5. CI の role の権限は deployment-identity/ADR-0201 (enumerated-permissions) 決定13 が、使うリージョンの外を拒む Deny は repository-wide/ADR-0209 決定4 が持つ。
-6. hub、control、組織の設定、メンバーのアカウントの標準は、決定1 のとおり持たない。点検で評価されるのは、security のアカウントの資源だけである。
+1. In each region in use (repository-wide/ADR-0209 (default-regions-for-regional-controls) decision 8) of the security account, an internal module of this use case holds the subscriptions to AWS Foundational Security Best Practices v1.0.0 and CIS AWS Foundations Benchmark v1.2.0 as Terraform resources.
+2. The subscriptions are placed only during the monthly inspection. At other times, no subscription is placed. The change that places them and the change that removes them are each one Pull Request, applied by the CI apply of the security workload root.
+3. Whether to place or remove is held as a fixed value inside the use case, and is not an input of this use case (repository-wide/ADR-0204 (no-generic-escape-hatch)).
+4. The destroy that removes the subscriptions calls `BatchDisableStandards`. The caller is the security CI apply role, which is the exception to `DenySecurityHubChange` (security-tooling/ADR-0201 decision 2). The SCP does not change.
+5. deployment-identity/ADR-0201 (enumerated-permissions) decision 13 owns the CI role's permissions, and repository-wide/ADR-0209 decision 4 owns the Deny on Regions outside those in use.
+6. The hub, controls, the organization configuration and member accounts' standards are not held, as decision 1 says. Only the security account's resources are evaluated at the inspection.
 
-repository-wide/ADR-0207 決定11 の記録。
+The record under repository-wide/ADR-0207 decision 11.
 
-- 外れる推奨: このユースケースの README が利用者に勧める、資源を置いた後に標準を継続して有効にすること
-- 外れる理由: この組織は開発と検証のための組織で、標準を常時有効にする費用を出さない。評価の結果は、月に1回の点検で読む
-- ユースケース上の制約: security のアカウントで標準を止められる主体は、`DenySecurityHubChange` の例外の security の CI の apply の role だけである。SCP を変えずに止める経路を持つには、標準の購読を Terraform の resource で持ち、destroy で外す
-- 影響
-  - security: 点検の間のほかは、security のアカウントの control の評価が無い。種類 A の評価（security-tooling/ADR-0301 決定2）も、点検の間のほかは行われない。repository-wide/ADR-0601 (change-delivery-path) 決定23 の、Security Hub の ECS のコントロールによる事後の検出は、この組織では成り立たない。標準を購読するのは security のアカウントだけで、点検の間に限るので、ECS の資源を置くアカウントの control は評価されない。事後の検出は `check` block だけが残る。決定20 の一覧を使うユースケースを足す変更は、この組織での事後の検出を、この前提で確かめる
-  - availability: 影響しない
-  - cost: security check の課金は、購読を置いた間に限られる。Terraform の外で有効にした標準は、この値では止まらない（state に無い）
-- 代替案
-  - 購読を常時置く: 費用を常時出すことになる
-  - SCP に人の経路の例外を足し、人がコンソールで標準を止めて戻す: 検知を止める操作の拒否に穴を開ける（security-tooling/ADR-0201 案D と同じ理由で採らない）
-  - Terraform の外で、点検のたびに例外の role の資格情報で止める: CI の apply の外で例外の role を使うことになる（repository-wide/ADR-0601）
-- 見直し条件
-  - 月に1回の点検をやめるとき
-  - 標準を常時有効にする費用を出すと決めたとき
-  - 組織への構成を Terraform に足すとき（決定3）
-  - 決定20 の一覧（repository-wide/ADR-0601）を使うユースケースを足すとき
+- Recommendation departed from: keeping standards enabled continuously after resources are placed, which this use case's README recommends to users
+- Reason for departing: This organization is for development and verification, and does not pay the cost of keeping standards enabled at all times. Evaluation results are read at the monthly inspection
+- Use-case constraint: The only principal that can stop standards in the security account is the security CI apply role, the exception to `DenySecurityHubChange`. To have a path to stop them without changing the SCP, the standards subscriptions are held as Terraform resources and removed by destroy
+- Consequences
+  - security: Outside the inspection, the security account's controls are not evaluated. Evaluation of kind A (security-tooling/ADR-0301 decision 2) also does not take place outside the inspection. The after-the-fact detection through Security Hub's ECS controls in repository-wide/ADR-0601 (change-delivery-path) decision 23 does not hold in this organization. Only the security account subscribes to standards, and only during the inspection, so controls in the accounts that place ECS resources are not evaluated. Only the `check` block remains for after-the-fact detection. A change that adds a use case using the list in decision 20 checks after-the-fact detection in this organization on this premise
+  - availability: No effect
+  - cost: Security check charges are limited to the period the subscriptions are placed. Standards enabled outside Terraform are not stopped by this value (they are not in state)
+- Alternatives
+  - Place the subscriptions at all times: the cost is paid at all times
+  - Add a human-path exception to the SCP, and have a human stop and restore standards in the console: this opens a hole in the denial of operations that stop detection (not taken, for the same reason as security-tooling/ADR-0201 Option D)
+  - Stop them outside Terraform with the exception role's credentials at each inspection: this uses the exception role outside the CI apply (repository-wide/ADR-0601)
+- Conditions for revisiting
+  - When the monthly inspection is discontinued
+  - When it is decided to pay the cost of keeping standards enabled at all times
+  - When organization configuration is added to Terraform (decision 3)
+  - When a use case using the list in decision 20 (repository-wide/ADR-0601) is added
 
-保証すること: 置く値で、内部の module が使うリージョンごとに2つの標準の購読を持ち、外す値で購読を1つも持たないこと（内部の module と、このユースケースの Unit Test。mock）。
+Guaranteed: with the place value, the internal module holds two standards subscriptions per region in use, and with the remove value it holds no subscription (the internal module's and this use case's Unit Test; mock).
 
-保証しないこと: 点検の後に購読を外す変更が入ること（運用であり、検査は無い）。外した後に、標準が実際に止まったこと（人が `get-enabled-standards` を読んで確かめる）。点検の間に、security の資源のすべてが評価を終えること。
+Not guaranteed: that the change removing the subscriptions lands after the inspection (it is an operation, and there is no check). That the standards actually stopped after removal (a human checks by reading `get-enabled-standards`). That all of security's resources finish evaluation during the inspection.
 <!-- sample:end -->
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 組織のアカウントが、利用者の決定の前から標準の control で評価されること
-- 標準と control の状態を plan で見ること
+- The organization's accounts being evaluated by standard controls before users decide
+- Seeing the state of standards and controls in the plan
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: Organizations の policy の種類に、Security Hub CSPM の policy が無いこと（下の検証方法）
-- 保証しないこと: Terraform の宣言に、委任管理者の指定のほかの Security Hub CSPM の resource が無いこと（下の検証方法のとおり、見る検査が無い）
-- 保証しないこと: どの標準と control が、組織のどのアカウントとリージョンで有効か、finding が人に知らされること、費用の額
+- Guaranteed: the Organizations policy types include no Security Hub CSPM policy (Verification below)
+- Not guaranteed: that the Terraform declaration has no Security Hub CSPM resource other than the delegated administrator designation (as Verification below says, no check looks at this)
+- Not guaranteed: which standards and controls are enabled in which accounts and Regions of the organization, that findings are made known to people, or the amount of the cost
 
-## 検証方法
+## Verification
 
-- Organizations の Security Hub CSPM の policy は、Policy Test の `PLAN-ORG-00`（policy の種類を SCP・RCP・EC2 の declarative policy・Inspector の policy・GuardDuty の policy に限る）と、organization-baseline の Unit Test の、組織で有効な policy の型の完全一致が拒む。型を足す変更は、この ADR の変更を伴う
-- Security Hub CSPM の resource を木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒む。分類の宣言は、Security Hub の型として `aws_securityhub_organization_admin_account` と `aws_securityhub_standards_subscription` を持つ。標準の購読を足す変更は `IC010` では拒まれない。購読が宣言に無いことを見る検査は無い
-- 実環境で有効な標準と control は、見ない
+- The Organizations Security Hub CSPM policy is rejected by Policy Test `PLAN-ORG-00` (which limits policy types to SCP, RCP, the EC2 declarative policy, the Inspector policy and the GuardDuty policy) and by organization-baseline's Unit Test, which exactly matches the policy types enabled in the organization. A change that adds a type comes with a change to this ADR
+<!-- sample:replace-begin -->
+- No check rejects Security Hub CSPM resources across the whole tree. The HCL rule `IC010` rejects types not in the classification declaration (`conftest/hcl/infra_code/decl.json`). The classification declaration holds `aws_securityhub_organization_admin_account` and `aws_securityhub_standards_subscription` as Security Hub types. A change that adds a standards subscription is not rejected by `IC010`. No check looks at whether a subscription is absent from the declaration
+<!-- sample:replace-with -->
+<!-- = - No check rejects Security Hub CSPM resources across the whole tree. The HCL rule `IC010` rejects types not in the classification declaration (`conftest/hcl/infra_code/decl.json`). The classification declaration holds only `aws_securityhub_organization_admin_account` as a Security Hub type, so a change that adds a standards subscription is rejected by `IC010` and comes with a change to the classification declaration -->
+<!-- sample:replace-end -->
+- The standards and controls enabled in the real environment are not checked
 
-## 影響
+## Consequences
 
-- security: 利用者が標準を有効にするまで、標準が有効でないアカウントとリージョンでは、種類 A の評価（security-tooling/ADR-0301 決定2）は行われない。repository-wide/ADR-0601 (change-delivery-path) 決定23 の、Security Hub の ECS のコントロールによる事後の検出も、標準が有効なところでだけ成り立つ。有効にした後も、標準と control の状態は plan に現れない
-- availability: 影響しない
-- cost: このリポジトリは、組織の標準を有効にしない。security のアカウントの Security Hub CSPM は、委任管理者の指定が有効にしたまま残る。そこで有効な標準は `get-enabled-standards` で、security check の数と無料期間の残りはコンソールの Usage で、アカウントとリージョンごとに読む
-- `DenySecurityHubChange`（security-tooling/ADR-0201）が付いた OU のアカウントでは、標準を止めること、control の変更、組織の設定と configuration policy の変更と解除が、security の CI の apply の role のほかに拒まれる。人がコンソールで標準を止める運用は、そこでは成り立たない。構成を Terraform に足す変更は、置き場に応じて、その経路の role と SCP の例外を確かめる
-- security-tooling/ADR-0301 の見直し条件「Security Hub CSPM を置かないと決めたとき」には当たらない。この ADR は、置くかを利用者に委ねる
-- security-tooling/ADR-0201 の影響の節は、Security Hub の方式に central configuration か declarative policy を前提にする。方式を決めないこの ADR は、ADR-0201 の見直し条件「Security Hub の設定の方式を決めたとき」には当たらない。方式を決める変更（決定3）が、ADR-0201 を見直す
-- repository-wide/ADR-0209 の Config.1 の扱い（Security Hub を使うリージョンに Config を置く）は変わらない
+- security: Until users enable standards, evaluation of kind A (security-tooling/ADR-0301 decision 2) does not take place in accounts and Regions where no standard is enabled. The after-the-fact detection through Security Hub's ECS controls in repository-wide/ADR-0601 (change-delivery-path) decision 23 also holds only where a standard is enabled. Even after enabling, the state of standards and controls does not appear in the plan
+- availability: No effect
+- cost: This repository does not enable the organization's standards. Security Hub CSPM in the security account remains as the delegated administrator designation enabled it. The standards enabled there are read with `get-enabled-standards`, and the number of security checks and the remaining free trial in the console's Usage, per account and Region
+- In the accounts of OUs with `DenySecurityHubChange` (security-tooling/ADR-0201) attached, stopping standards, changing controls, and changing and removing the organization configuration and configuration policies are denied except for the security CI apply role. An operation where a human stops standards in the console does not hold there. A change that adds configuration to Terraform checks that path's role and SCP exception according to its location
+- This does not meet the condition for revisiting in security-tooling/ADR-0301, "when it is decided not to place Security Hub CSPM". This ADR leaves whether to place it to users
+- The Consequences section of security-tooling/ADR-0201 presumes central configuration or a declarative policy as Security Hub's method. This ADR, which does not decide the method, does not meet ADR-0201's condition for revisiting, "when the method of configuring Security Hub is decided". The change that decides the method (decision 3) revisits ADR-0201
+- The handling of Config.1 in repository-wide/ADR-0209 (placing Config in the Regions where Security Hub is used) does not change
 
-## 見直し条件
+## Conditions for revisiting
 
-- 利用者が、組織で標準を有効にすると決めたとき（案A か案B を採る）
-- AWS SRA が declarative policy を記述したとき、または User Guide が central configuration を廃止したとき
-- security-tooling/ADR-0201 の Security Hub の文を、人の経路の例外を足す形に改めたとき
+- When users decide to enable standards in the organization (adopting Option A or Option B)
+- When AWS SRA describes the declarative policy, or the User Guide retires central configuration
+- When the Security Hub statement in security-tooling/ADR-0201 is revised to add a human-path exception

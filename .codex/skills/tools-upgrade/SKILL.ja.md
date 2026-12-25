@@ -1,0 +1,194 @@
+> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。スキル（役）としては読み込まれません。
+
+# Tool Version Upgrade
+
+`mise.toml` の `[tools]` が pin している道具の版を、上流の最新と突き合わせて上げる。
+
+**分類はここで作らない。** `make tool-cooldown-outdated` が既にやっている —— バックエンドを
+`mise registry` に尋ねて解決し、そのバックエンドに応じた窓（GitHub Release 経由は14日、
+パッケージレジストリ経由は7日）を当て、分類まで出す。**表をここへ写すと、mise が変わった次の瞬間に
+ずれる**（`scripts/README.md` の `tool-cooldown/` の行がその理由を述べている）。
+
+**Terraform の provider の版も同じ棚卸しに出る。** `providers/.terraform.lock.hcl` の provider を Terraform Registry の
+公開時刻でレジストリの窓に照らす。上げるときは `providers/providers.toml` の版を変え、`make ai-tf-providers-lock` で
+正本と root の lock を作り直す（`providers/README.md`）。
+
+## 窓がツールではなくバックエンドで決まる理由
+
+タグは別のコミットへ付け替えられるので、GitHub Release 経由のものは `pin-actions` / `pin-images` と
+同じ14日。パッケージレジストリ（go / npm / pypi）は公開された版が不変なので `go-cooldown` と同じ7日。
+
+**言語ランタイム（`core:go`・`core:node`・`core:python`）にもリリースの窓が掛かる。**
+棚卸しの結果には含め、今回の更新候補からは外す。ランタイムの更新時は宣言を書き換える前に
+`make tool-cooldown-candidate` で候補を照合する（`scripts/README.md` の `tool-cooldown/`）。
+
+## 使う場面
+
+- 定期の棚卸し（月次 / 四半期）
+- セキュリティ勧告のあと
+- 窓で止まっていた版が、明けたので採りに行くとき
+
+使わない場面:
+
+- **Go のランタイム** — `$go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
+- **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
+- GitHub Actions / Docker image の固定 — `$actions-pin` / `$images-pin`
+- 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
+
+## 引数
+
+| トークン | 意味 | 既定 |
+| --- | --- | --- |
+| `advisory` | 勧告を起点にした実行。窓待ちの全件を `$supply-chain-triage` へ回す | 棚卸し（triage は既定で走らせない） |
+
+## 変更してよい範囲
+
+このスキルの起動が、リポジトリ直下の設定ファイルの編集の指示に当たる（`AGENTS.md` *スキルの起動による指示*）。触れてよいのは次だけ。
+
+- `mise.toml` の `[tools]` —— **ユーザーが明示的に承認したエントリだけ**
+- `providers/providers.toml` —— 同じく承認した provider だけ。lock は `make tf-providers-lock` の出力としてのみ
+- `.github/tool-cooldown-bypass.toml` —— 理由と失効期限を書けるときだけ（ADR-0702 決定18）
+- `scripts/go.mod` / `docker/tools/Dockerfile` —— `make versions-apply` の出力としてのみ
+- `docker/tools/node/package.json` / `docker/tools/node/pnpm-workspace.yaml` / `docker/tools/node/pnpm-lock.yaml` —— `make versions-apply` と `make node-tools-lock` の出力としてのみ
+- `python/graphify.in` / `python/pylock.graphify.toml` —— それぞれ `make versions-apply` と `make py-lock` の出力としてのみ
+
+**解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
+
+## 手順
+
+### 1. 棚卸しを取る
+
+```sh
+make tool-cooldown-outdated
+```
+
+出力は3つの数を持つ —— **今すぐ上げられる / 窓待ち / 上流を確認できず**。
+
+**「上流を確認できず」を0件でないまま進めない。** それは「最新である」とは違う。確認できなかった
+ものを「変わっていない」と読むのが、このリポジトリが繰り返し塞いでいる故障の形である
+（ADR-0702 決定14）。1件でもあればコマンドは非0で終わるが、内訳は同じ出力の「上流を確認できなかった」
+節にある。再実行で消そうとせず、ノイズとして読み飛ばさず、その節を読む。
+
+### 2. 窓待ちを triage する（判断が変わるときだけ）
+
+窓待ちは、**公開からの日数という代理指標だけで止めている**状態である。代理が答えようとしている
+問い —— 発行元が変わっていないか、成果物が出所と一致するか、何が変わったか、新しい依存が現れたか
+—— は直接答えられる。
+
+`$supply-chain-triage` を回すのは、**答えが人の行動を変えるとき**だけにする。
+
+| 状況 | triage する？ |
+| --- | --- |
+| 定期の棚卸しで、待てばよい | ❌ 待つのが答えである |
+| 勧告があり、修正が新しい版にしか無い | ✅ 待つことが「脆弱なままでいる」を意味する |
+| ユーザーが「今採って大丈夫か」と訊いた | ✅ |
+
+triage は報告のみで、宣言も bypass も窓も触らない。
+
+### 3. 出す案を確認する
+
+日本語で、分類ごとに並べる。窓待ちは**いつ明けるか**を添える —— 「待つ」を選べる形にするため。
+そのうえで Codex の対話で候補を示し、複数を選べる形で、**上げる集合を確定させる**。
+
+```text
+ツール版の棚卸し（GitHub 14日 / レジストリ 7日）
+
+✅ 今すぐ上げられる
+  - <tool>: X.Y.Z → A.B.C（公開 N 日前）
+
+⏳ 窓待ち
+  - <tool>: X.Y.Z → A.B.C（公開 N 日前、明けるのは YYYY-MM-DD）
+
+❓ 上流を確認できず
+  - <tool>: 理由
+
+別途更新するランタイム（窓の検査対象）: go / node / python
+```
+
+### 4. 承認された宣言を更新する
+
+道具は `mise.toml` の承認されたエントリだけ書き換える。provider は承認された版を `providers/providers.toml` に書き、`make ai-tf-providers-lock` で lock を再生成する。**承認されていないものを「ついでに」上げない。**
+
+### 5. 写しへ反映する
+
+別途 `go` / `node` / `python` を上げたなら、次のコマンドで `docker/tools/Dockerfile` などの写しを更新する。
+`scripts/go.mod` に反映するのは Go の版だけである。
+
+```sh
+make ai-versions-apply
+```
+
+ただし**ランタイムの版上げはこのスキルの仕事ではない** —— `go` は `$go-upgrade` が、そこに付随する
+digest の貼り直しまで含めて持っている。
+
+`npm:` の道具（`npm:markdownlint-cli2` / `npm:@commitlint/cli`）を上げたなら、版を
+`docker/tools/node/package.json` へ写し、lockfile を作り直す。mise.toml の `npm:` のキーは版の宣言
+だけで、道具はその lockfile から入る（ADR-0503 決定1・17）。lockfile を作り直さないと、CI と
+`RUNNER_MODE=host` の起動が frozen の不一致で落ちる。
+
+```sh
+make ai-versions-apply
+make ai-node-tools-lock
+make ai-node-tools-lock-check
+```
+
+`pypi:` の道具（`pypi:graphifyy`）を上げたなら、次の順で `python/graphify.in` に版を写し、
+`python/pylock.graphify.toml` を作り直して照合する。どちらも手で編集しない。
+
+```sh
+make ai-versions-apply
+make ai-py-lock
+make ai-py-lock-check
+```
+
+`npm:` と同じく `mise.toml` のキーは版の宣言だけに使う。イメージのビルドと `RUNNER_MODE=host` の
+起動では lockfile からハッシュを照合して wheel を同期する（ADR-0503 決定1・14-16）。
+古い lockfile を残すと `make py-lock-check` が宣言とのずれを検出し、実行環境に新しい版が入らない。
+直接の依存には `tool-cooldown` が窓を掛ける。推移的な依存の窓で `make ai-py-lock` が落ちたら、
+そこで止まり、窓が明けるのを待つ。推移的な依存を窓から外す方法は無い。
+
+### 6. 検証
+
+```sh
+make tool-cooldown-audit     # 全件を並べる。窓では落とさない
+make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
+make ai-versions-check
+make ai-go-lint
+make ai-go-test
+```
+
+`gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
+書く前に §2 へ戻る。
+
+`audit` は `.github/tool-cooldown-bypass.toml` の**期限切れ・3ヶ月超・どれにも当たらないエントリ**で落ちる。
+`gate` がこの違反で落ちるのは、変更した宣言に掛かるエントリか、差分が追加・更新したエントリに限る。
+無効なエントリにバイパスの効力は無い。
+
+### 7. 報告
+
+上げた版、窓で見送った版とその明ける日付、triage を回したならその判定、各ゲートの出力。
+**commit も push もしない。**
+
+## 注記
+
+- **上流を確認できなかったものを「最新」と読まない。** 数が0でないまま報告を終えない。
+- **バイパスは最後の手段である。** 理由を書けないものは抑止せず、値そのものを直す（ADR-0501 決定13）。
+  バイパスには期限が要り、期限切れ・3ヶ月超・対象不存在はゲートを落とす（ADR-0702 決定18）。
+- 版を下げる方向の「更新」を採らない。解決結果が pin より小さいなら、それは解決の失敗である。
+- 道具はそのまま実行する。version manager のサブコマンドで包まない（ADR-0501 決定20）。
+- このスキルは push しない。
+
+## 確認の一覧
+
+- [ ] `make tool-cooldown-outdated` を走らせ、3つの数をそのまま報告した
+- [ ] 「上流を確認できず」が0件でないまま進めていない
+- [ ] 窓待ちを triage したのは、答えが人の行動を変えるときだけである
+- [ ] 窓待ちに**明ける日付**を添え、「待つ」を選べる形にした
+- [ ] 利用者の回答で上げる集合を確定させ、承認されたものだけ書き換えた
+- [ ] ランタイムを上げたなら `make ai-versions-apply` を走らせた（`go` は `$go-upgrade` へ回した）
+- [ ] `npm:` の道具を上げたなら `make ai-versions-apply` と `make ai-node-tools-lock` を走らせ、`make ai-node-tools-lock-check` が通った
+- [ ] `pypi:` の道具を上げたなら `make ai-versions-apply` と `make ai-py-lock` を走らせ、`make ai-py-lock-check` が通った
+- [ ] `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` を走らせ、出力を
+      そのまま報告した
+- [ ] バイパスを書いたなら、理由と失効期限を書いた
+- [ ] commit / push をしていない

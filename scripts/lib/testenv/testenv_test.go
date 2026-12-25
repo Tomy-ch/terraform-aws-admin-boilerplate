@@ -9,13 +9,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/shellcheck"
+	"scripts/lib/shellcheck"
 )
 
-// 環境変数の名前は workflow 側にリテラルで書かれています。テスト内のリテラルと突き合わせても
-// 「自分で書いた文字列と一致した」しか言えないので、workflow そのものを読みます。
-// 定数だけを改名すると、CI では skip が失敗へ変わらなくなります。
-func TestEnvNames_workflowと一致する(t *testing.T) {
+// TestEnvNamesMatchWorkflow は、RequireNonRootEnv と RequireShellcheckEnv の名前の環境変数を go-test.yaml が立てることを
+// 確かめます。定数だけを改名すると、CI では skip が失敗へ変わらなくなる。テスト内のリテラルと突き合わせても
+// 「自分で書いた文字列と一致した」しか言えないので、workflow そのものを読む。
+func TestEnvNamesMatchWorkflow(t *testing.T) {
 	t.Parallel()
 
 	body, err := os.ReadFile("../../../.github/workflows/go-test.yaml")

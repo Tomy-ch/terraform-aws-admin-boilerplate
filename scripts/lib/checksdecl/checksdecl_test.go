@@ -1,6 +1,8 @@
 package checksdecl
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,8 +50,13 @@ func TestParse(t *testing.T) {
 		t.Parallel()
 
 		for name, body := range map[string]string{
-			"JSON として読めない":            `{"checks": [`,
-			"未知のキー":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"JSON として読めない": `{"checks": [`,
+			"未知のキー":        `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"最上位のキーの重複":    `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}], "checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"検査のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "required": false}]}`,
+			"部分のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "scope": "tree", "required": true, "parts": [{"name": "p", "paths": ["y"], "paths": ["x"]}]}]}`,
+			"大文字だけが違うキー":   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "Paths": [], "scope": "tree", "required": true}]}`,
+			"正しい綴りを併記しない、大文字だけが違うキー":  `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "Required": true}]}`,
 			"name が規則に合わない":           `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"name の重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"workflow が yaml でない":     `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,
@@ -204,6 +211,30 @@ func TestCallerJob(t *testing.T) {
 	})
 }
 
+func TestDecl_TreeCheckDecls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		yes, no := true, false
+		t.Run("scope が tree で required の宣言だけを宣言の順に返し、plan_env を持つものは外す", func(t *testing.T) {
+			t.Parallel()
+			b := Check{Name: "b", Workflow: "b.yaml", Scope: ScopeTree, Required: &yes, Paths: []string{"x/**"}}
+			a := Check{Name: "a", Workflow: "a.yaml", Scope: ScopeTree, Required: &yes}
+			d := Decl{Checks: []Check{
+				b,
+				{Name: "c", Scope: ScopeChange, Required: &yes},
+				{Name: "info", Scope: ScopeTree, Required: &no},
+				{Name: "plan", Scope: ScopeTree, Required: &yes, PlanEnv: "admin"},
+				a,
+			}}
+			assert.Equal(t, []Check{b, a}, d.TreeCheckDecls())
+			assert.Empty(t, Decl{}.TreeCheckDecls())
+		})
+	})
+}
+
 func TestDecl_TreeChecks(t *testing.T) {
 	t.Parallel()
 
@@ -224,5 +255,35 @@ func TestDecl_TreeChecks(t *testing.T) {
 			assert.Equal(t, []string{"a", "b"}, d.TreeChecks())
 			assert.Empty(t, Decl{}.TreeChecks())
 		})
+	})
+}
+
+func TestFormat(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読んだ宣言を同じ字面で書き戻し、HTML の文字を逃がさない", func(t *testing.T) {
+		t.Parallel()
+		raw := "{\n  \"checks\": [\n    {\n      \"name\": \"a\",\n      \"workflow\": \"a.yaml\",\n      \"paths\": [\n        \"x/y&z/**\"\n      ],\n      \"scope\": \"tree\",\n      \"required\": true\n    }\n  ]\n}\n"
+		d, err := Parse([]byte(raw))
+		require.NoError(t, err)
+		got, err := Format(d)
+		require.NoError(t, err)
+		assert.Equal(t, raw, string(got))
+	})
+}
+
+func Test_declKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言の型の json の名前とちょうど一致する", func(t *testing.T) {
+		t.Parallel()
+		want := map[string]bool{}
+		for _, typ := range []reflect.Type{reflect.TypeFor[Decl](), reflect.TypeFor[Check](), reflect.TypeFor[Part]()} {
+			for i := range typ.NumField() {
+				name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+				want[name] = true
+			}
+		}
+		assert.Equal(t, want, declKeys)
 	})
 }

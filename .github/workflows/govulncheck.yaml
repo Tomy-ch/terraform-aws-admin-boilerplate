@@ -1,24 +1,26 @@
 name: Go Vulnerability Scan
 
 on:
-  push:
-    branches: # branch-set: ruleset
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
       - 'release/**'
       - 'hotfix/**'
     paths:
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
       - '.github/workflows/govulncheck.yaml'
+      - '.github/settings/checks.json'
       - '.makefiles/security/govulncheck.mk'
-      - 'mise.toml'
-      - 'mise.lock'
-      - 'scripts/**/*.go'
+      - '**/*.go'
       - 'scripts/go.mod'
       - 'scripts/go.sum'
+      - 'mise.toml'
+      - 'mise.lock'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
     outputs:
@@ -31,6 +33,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: govulncheck-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   govulncheck:

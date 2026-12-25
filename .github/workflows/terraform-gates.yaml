@@ -3,10 +3,159 @@ name: Terraform Gates
 # 同じ make を .lefthook.yaml の pre-commit も呼ぶ。検査の定義は .makefiles/terraform/ だけが持つ。
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/terraform-gates.yaml'
+      - '.github/workflows/terraform-apply*.yaml'
+      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - 'usecases'
+      - 'usecases/**'
+      - 'modules'
+      - 'modules/**'
+      - 'env'
+      - 'env/**'
+      - '**/.terraform.lock.hcl'
+      - 'providers'
+      - 'providers/**'
+      - '.tflint.hcl'
+      - '.tf-validate-ignore.yaml'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'Makefile'
+      - 'scripts/toolchain/tool-cooldown'
+      - 'scripts/toolchain/tool-cooldown/**'
+      - 'scripts/terraform/infra-code-gate'
+      - 'scripts/terraform/infra-code-gate/**'
+      - 'scripts/aws/tf-local'
+      - 'scripts/aws/tf-local/**'
+      - 'scripts/aws/bootstrap-check'
+      - 'scripts/aws/bootstrap-check/**'
+      - 'scripts/terraform/hcl-input'
+      - 'scripts/terraform/hcl-input/**'
+      - 'scripts/terraform/hcl-tally'
+      - 'scripts/terraform/hcl-tally/**'
+      - 'scripts/terraform/provider-schema'
+      - 'scripts/terraform/provider-schema/**'
+      - 'scripts/terraform/identity-wildcard-allows'
+      - 'scripts/terraform/identity-wildcard-allows/**'
+      - 'scripts/aws/ops-migrate'
+      - 'scripts/aws/ops-migrate/**'
+      - 'ops'
+      - 'ops/**'
+      - 'scripts/terraform/tf-policy'
+      - 'scripts/terraform/tf-policy/**'
+      - 'scripts/terraform/policy-rego'
+      - 'scripts/terraform/policy-rego/**'
+      - 'scripts/terraform/policy-rego-check'
+      - 'scripts/terraform/policy-rego-check/**'
+      - 'scripts/terraform/tf-gates'
+      - 'scripts/terraform/tf-gates/**'
+      - 'scripts/terraform/moved-check'
+      - 'scripts/terraform/moved-check/**'
+      - 'scripts/release/check-set'
+      - 'scripts/release/check-set/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - 'conftest/plan'
+      - 'conftest/plan/**'
+      - 'conftest/hcl'
+      - 'conftest/hcl/**'
+      - 'docs/adr/0601-change-delivery-path.md'
+      - 'docs/setup/scripts/check-plan*'
+      - 'scripts/lib/adrdoc'
+      - 'scripts/lib/adrdoc/**'
+      - 'scripts/lib/anomaly'
+      - 'scripts/lib/anomaly/**'
+      - 'scripts/lib/atomicwrite'
+      - 'scripts/lib/atomicwrite/**'
+      - 'scripts/lib/awsenv'
+      - 'scripts/lib/awsenv/**'
+      - 'scripts/lib/bootstrapclose'
+      - 'scripts/lib/bootstrapclose/**'
+      - 'scripts/lib/branchdecl'
+      - 'scripts/lib/branchdecl/**'
+      - 'scripts/lib/checksdecl'
+      - 'scripts/lib/checksdecl/**'
+      - 'scripts/lib/checkset'
+      - 'scripts/lib/checkset/**'
+      - 'scripts/lib/cientry'
+      - 'scripts/lib/cientry/**'
+      - 'scripts/lib/conftestrule'
+      - 'scripts/lib/conftestrule/**'
+      - 'scripts/lib/cooldown'
+      - 'scripts/lib/cooldown/**'
+      - 'scripts/lib/driftrecord'
+      - 'scripts/lib/driftrecord/**'
+      - 'scripts/lib/ghactions'
+      - 'scripts/lib/ghactions/**'
+      - 'scripts/lib/gitenv'
+      - 'scripts/lib/gitenv/**'
+      - 'scripts/lib/gittree'
+      - 'scripts/lib/gittree/**'
+      - 'scripts/lib/harden'
+      - 'scripts/lib/harden/**'
+      - 'scripts/lib/lintreport'
+      - 'scripts/lib/lintreport/**'
+      - 'scripts/lib/mdfence'
+      - 'scripts/lib/mdfence/**'
+      - 'scripts/lib/mdscan'
+      - 'scripts/lib/mdscan/**'
+      - 'scripts/lib/misetoml'
+      - 'scripts/lib/misetoml/**'
+      - 'scripts/lib/ownedattrs'
+      - 'scripts/lib/ownedattrs/**'
+      - 'scripts/lib/policyresult'
+      - 'scripts/lib/policyresult/**'
+      - 'scripts/lib/publicdiag'
+      - 'scripts/lib/publicdiag/**'
+      - 'scripts/lib/regotest'
+      - 'scripts/lib/regotest/**'
+      - 'scripts/lib/tfexec'
+      - 'scripts/lib/tfexec/**'
+      - 'scripts/lib/tflock'
+      - 'scripts/lib/tflock/**'
+      - 'scripts/lib/tfoutput'
+      - 'scripts/lib/tfoutput/**'
+      - 'scripts/lib/tfregion'
+      - 'scripts/lib/tfregion/**'
+      - 'scripts/lib/tooldir'
+      - 'scripts/lib/tooldir/**'
+      - 'scripts/lib/toolrun'
+      - 'scripts/lib/toolrun/**'
+      - 'scripts/lib/unitresult'
+      - 'scripts/lib/unitresult/**'
+      - 'scripts/lib/workdir'
+      - 'scripts/lib/workdir/**'
+      - 'scripts/lib/workflow'
+      - 'scripts/lib/workflow/**'
+      - 'scripts/lib/xerrors'
+      - 'scripts/lib/xerrors/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: terraform-gates-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   tf-fmt-check:
@@ -128,7 +277,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方と起動は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方と起動は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -416,7 +565,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/tf-gates が持つ。
+      # go: 対象のディレクトリの選び方・起動・validate の判定は scripts/terraform/tf-gates が持つ。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -569,13 +718,13 @@ jobs:
       # この job の形（鍵・action・run: の並び）は policy-rego-check が決める（terraform を走らせないことの根拠）。
       # policy-rego をビルドする前に走らせる。
       - name: Build the check of the Rego test jobs
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check
 
       - name: Check that the Rego test jobs start only opa and Conftest
         run: ./tmp/bin/policy-rego-check
 
       - name: Build the Rego test command
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego
 
       - name: Run the shard of the Rego tests
         env:
@@ -718,7 +867,7 @@ jobs:
           tools: aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # go: Policy Test の段（scripts/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
+      # go: Policy Test の段（scripts/terraform/tf-policy・provider-schema・tf-local）を scripts/ からビルドする。opa は Rego のテストを
       # 走らせる。opa・conftest と terraform: tf-policy plan が本走査の前に走らせる canary は、ホストの PATH のものを起動する。
       # この step に secret を渡さない: plan は資格情報なしに mock_provider で走る。
       # 速い runner と遅い runner で所要が2群に分かれる。比べる材料に、CPU の数と型を出す。
@@ -871,13 +1020,13 @@ jobs:
 
       # この job の形は policy-rego-check が決める。
       - name: Build the check of the Rego test jobs
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./policy-rego-check
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego-check ./terraform/policy-rego-check
 
       - name: Check that the Rego test jobs start only opa and Conftest
         run: ./tmp/bin/policy-rego-check
 
       - name: Build the Rego test command
-        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./policy-rego
+        run: GOWORK=off go -C scripts build -mod=readonly -o ../tmp/bin/policy-rego ./terraform/policy-rego
 
       # 本数は tf-policy-rego の matrix の値の数。報告の名前から読まずにここで渡し、全件を入れた1本の報告を通さない。
       - name: Verify the Rego tests across the shards
@@ -887,126 +1036,3 @@ jobs:
           REGO: ${{ needs.tf-policy-rego.result }}
           PLAN: ${{ needs.tf-policy-plan.result }}
         run: ./tmp/bin/policy-rego verify -reports "$REPORTS" -shards "$TF_POLICY_SHARDS" -rego-result "$REGO" -plan-result "$PLAN"
-
-  infra-code-gate:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # go: infra-code-gate と hcl-input と hcl-tally は scripts/ からビルドする。
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
-        with:
-          tools: aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Detect infrastructure code
-        run: make -k infra-code-gate RUNNER_MODE=host

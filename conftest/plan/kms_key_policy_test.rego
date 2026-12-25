@@ -1599,63 +1599,38 @@ reader := {
 	},
 }
 
-output_declared := "module.state_backend.module.output_kms.aws_kms_key_policy.this"
-
-output_policy(statements) := fixture.doc("aws_kms_key_policy", output_declared, "policy", {"Version": "2012-10-17", "Statement": statements})
-
-with_output(statements) := fixture.plan([key_policy([root, via_s3]), output_policy(statements)])
-
 reader_patched(ops) := json.patch(reader, ops)
 
-test_pass_output_key_reader if {
-	count(p.deny) == 0 with input as with_output([root, via_s3, reader])
-}
+# 負例と同じ fixture（読み手の Bucket の接頭辞の出どころ via_s3_read を含む）で、正しい読み手は通る。
+reader_on(r) := fixture.plan([bare_key_policy([root, via_s3, via_s3_read, r])])
 
-test_pass_output_key_reader_us_east_1 if {
+test_pass_state_key_reader_us_east_1 if {
 	r := reader_patched([{"op": "replace", "path": "/Condition/ArnLike/aws:PrincipalArn", "value": "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_tabp-terraform-plan_*"}])
-	count(p.deny) == 0 with input as with_output([root, via_s3, r])
-}
-
-test_violation_output_key_without_reader if {
-	fixture.has(sprintf("[PLAN-KMS-15] p.json: %s が permission set の読み手の文を 0 件持ちます", [output_declared]), p.deny) with input as with_output([root, via_s3])
-}
-
-test_violation_output_key_two_readers if {
-	second := reader_patched([{"op": "replace", "path": "/Sid", "value": "PermissionSetsViaS3Read1"}])
-	fixture.has(sprintf("[PLAN-KMS-15] p.json: %s が permission set の読み手の文を 2 件持ちます", [output_declared]), p.deny) with input as with_output([root, via_s3, reader, second])
+	count(p.deny) == 0 with input as reader_on(r)
 }
 
 # 宣言の名前の . は regex の任意の1文字でなく、その文字として比べる。
 dotted_reader(name) := reader_patched([{"op": "replace", "path": "/Condition/ArnLike/aws:PrincipalArn", "value": sprintf("arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_%s_*", [name])}])
 
 test_pass_reader_name_with_dot if {
-	r := dotted_reader("tabp.plan")
-	count(p.deny) == 0 with data.policy_plan.state_backend.output_reader_permission_set as "tabp.plan" with input as fixture.plan([bare_key_policy([root, via_s3, via_s3_read, r]), output_policy([root, via_s3, r])])
+	count(p.deny) == 0 with data.policy_plan.state_backend.output_reader_permission_set as "tabp.plan" with input as reader_on(dotted_reader("tabp.plan"))
 }
 
 test_violation_reader_name_dot_is_literal if {
-	msgs := p.deny with data.policy_plan.state_backend.output_reader_permission_set as "tabp.plan" with input as fixture.plan([bare_key_policy([root, via_s3, via_s3_read, dotted_reader("tabp.plan")]), output_policy([root, via_s3, dotted_reader("tabpXplan")])])
-	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が", [output_declared]), msgs)
-	not fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が", [declared]), msgs)
+	msgs := p.deny with data.policy_plan.state_backend.output_reader_permission_set as "tabp.plan" with input as reader_on(dotted_reader("tabpXplan"))
+	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が", [declared]), msgs)
 }
 
 test_violation_output_reader_undeclared if {
-	fixture.has("[PLAN-KMS-15] 宣言 state_backend.output_reader_permission_set", p.deny) with data.policy_plan.state_backend.output_reader_permission_set as "tabp-*" with input as with_output([root, via_s3, reader])
+	fixture.has("[PLAN-KMS-15] 宣言 state_backend.output_reader_permission_set", p.deny) with data.policy_plan.state_backend.output_reader_permission_set as "tabp-*" with input as reader_on(reader)
 }
 
-test_violation_output_key_policy_undeclared if {
-	fixture.has("[PLAN-KMS-15] 宣言 state_backend.output_key_policy", p.deny) with data.policy_plan.state_backend.output_key_policy as null with input as with_output([root, via_s3, reader])
-}
-
-# 宣言した出力の鍵の外の Key Policy の読み手の形の文は、01 の例外に入らない。
+# 読み手の形の文は、出力の2つの Bucket の外の object を持てば 01 の例外に入らない。
 state_bucket_objects := [
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/*",
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/identity/terraform.tfstate",
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate.tflock",
 ]
-
-# 負例と同じ fixture（読み手の Bucket の接頭辞の出どころ via_s3_read を含む）で、正しい読み手は通る。
-reader_on(r) := fixture.plan([bare_key_policy([root, via_s3, via_s3_read, r])])
 
 reader_objects(objects) := reader_patched([{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": objects}])
 
@@ -1688,11 +1663,6 @@ test_violation_state_key_reader_in_other_region if {
 	r := json.unmarshal(replace(json.marshal(reader), "ap-northeast-1", "us-west-2"))
 	msgs := p.deny with input as reader_on(r)
 	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [declared]), msgs)
-}
-
-test_violation_output_key_reader_on_state_bucket if {
-	r := reader_objects(["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*", state_bucket_objects[0]])
-	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [output_declared]), p.deny) with input as with_output([root, via_s3, r])
 }
 
 test_violation_state_key_without_reader if {
@@ -1735,43 +1705,15 @@ reader_variants := {
 
 test_violation_reader_variants if {
 	every _, ops in reader_variants {
-		fixture.has("[PLAN-KMS-01]", p.deny) with input as with_output([root, via_s3, reader_patched(ops)])
+		fixture.has("[PLAN-KMS-01]", p.deny) with input as reader_on(reader_patched(ops))
 	}
 }
 
-# 出力の鍵の Key Policy も CI の role を名指すので、同じ名前の role の作り直しで書き直しを求める。
-test_violation_named_role_replaced_output_key_policy_unchanged if {
-	updated := json.patch(key_policy([root, via_s3, logs]), [{"op": "replace", "path": "/change/actions", "value": ["update"]}])
-	msgs := p.deny with input as fixture.plan([updated, unchanged(output_policy([root, via_s3, reader])), role_change("tabp-admin-ci-plan", ["delete", "create"])])
-	msgs == {sprintf("[PLAN-KMS-10] p.json: role module.x.aws_iam_role.this[%q] を作るのに、それを名指す %s を書き直しません。KMS は作る前の role を名指し続けます", ["tabp-admin-ci-plan", output_declared])}
-}
-
-test_pass_named_role_replaced_both_key_policies_rewritten if {
-	updated := json.patch(key_policy([root, via_s3, logs]), [{"op": "replace", "path": "/change/actions", "value": ["update"]}])
-	output_updated := json.patch(output_policy([root, via_s3, reader]), [{"op": "replace", "path": "/change/actions", "value": ["update"]}])
-	count(p.deny) == 0 with input as fixture.plan([updated, output_updated, role_change("tabp-admin-ci-plan", ["delete", "create"])])
-}
-
-test_violation_created_role_name_unknown_output_key_policy if {
-	updated := json.patch(key_policy([root, via_s3, logs]), [{"op": "replace", "path": "/change/actions", "value": ["update"]}])
-	unknown := {"address": "module.x.aws_iam_role.this[\"x\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {}, "after_unknown": {"name": true}}}
-	fixture.has(sprintf("[PLAN-KMS-10] p.json: 作る role module.x.aws_iam_role.this[\"x\"] の名前が plan で決まらないので、%s が名指すかを確かめられません", [output_declared]), p.deny) with input as fixture.plan([updated, unchanged(output_policy([root, via_s3, reader])), unknown])
-}
-
-# メンバーの instance の出力の鍵の Key Policy も、読み手の文をちょうど1つ持つ。
-security_output_key_policy_address := "module.state_backend_security.module.output_kms.aws_kms_key_policy.this"
-
-security_output_key_policy(statements) := fixture.doc("aws_kms_key_policy", security_output_key_policy_address, "policy", {"Version": "2012-10-17", "Statement": member_of(statements, "111111111111", "security")})
-
-member_output_input(statements) := admin_identity([noop_key_policy, security_key_policy, log_archive_key_policy, output_policy([root, via_s3, reader]), security_output_key_policy(statements)])
-
-test_pass_member_output_key_reader if {
-	count(p.deny) == 0 with data.policy_plan.state_backend.instances as member_instances with input as member_output_input([root, via_s3, reader])
-}
-
-test_violation_member_output_key_without_reader if {
-	msgs := p.deny with data.policy_plan.state_backend.instances as member_instances with input as member_output_input([root, via_s3])
-	msgs == {sprintf("[PLAN-KMS-15] input/admin-identity.json: %s が permission set の読み手の文を 0 件持ちます（1件を期待）", [security_output_key_policy_address])}
+# メンバーの instance の state の鍵の Key Policy も、読み手の文をちょうど1つ持つ。
+test_violation_member_state_key_without_reader if {
+	no_reader := fixture.doc("aws_kms_key_policy", security_key_policy_address, "policy", {"Version": "2012-10-17", "Statement": member_of([root, via_s3, via_s3_read], "111111111111", "security")})
+	msgs := p.deny with data.policy_plan.state_backend.instances as member_instances with input as admin_identity([noop_key_policy, no_reader, log_archive_key_policy])
+	fixture.has(sprintf("[PLAN-KMS-15] input/admin-identity.json: %s が permission set の読み手の文を 0 件持ちます（1件を期待）", [security_key_policy_address]), msgs)
 }
 
 # modules/kms/tests/policy.tftest.hcl の permission_set_sqs_reader の期待値と同じ文。
@@ -1800,7 +1742,7 @@ dlq_declared := "module.security_tooling.module.notification_key.aws_kms_key_pol
 
 dlq_policy(address, statements) := fixture.doc("aws_kms_key_policy", address, "policy", {"Version": "2012-10-17", "Statement": statements})
 
-with_dlq(address, statements) := fixture.plan([key_policy([root, via_s3]), output_policy([root, via_s3, reader]), dlq_policy(address, statements)])
+with_dlq(address, statements) := fixture.plan([key_policy([root, via_s3]), dlq_policy(address, statements)])
 
 # fixture.plan の入力の root の名前は p。
 dlq_declaration := {"dlq_key_policy": dlq_declared, "dlq_key_root": "p", "dlq_reader_permission_set": "tabp-terraform-plan"}
@@ -1930,7 +1872,7 @@ test_violation_dlq_reader_without_declared_reader if {
 }
 
 test_violation_dlq_reader_with_empty_declared_root if {
-	msgs := p.deny with input as [{"path": ".json", "contents": {"plan_format_version": "1.2", "resource_changes": [key_policy([root, via_s3]), output_policy([root, via_s3, reader]), dlq_policy(dlq_declared, dlq_full)]}}]
+	msgs := p.deny with input as [{"path": ".json", "contents": {"plan_format_version": "1.2", "resource_changes": [key_policy([root, via_s3]), dlq_policy(dlq_declared, dlq_full)]}}]
 		with data.policy_plan as plan_declaring(object.union(dlq_declaration, {"dlq_key_root": ""}))
 	fixture.has(sprintf("[PLAN-KMS-01] .json: %s が Principal \"*\" に許可しています", [dlq_declared]), msgs)
 }
@@ -2131,11 +2073,9 @@ test_violation_reader_prefix_outside_declaration if {
 
 prov_state := "module.state_backend.module.service_backend.aws_kms_key.state"
 
-prov_output := "module.state_backend.module.service_backend.aws_kms_key.output"
+prov_owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [prov_state]}}}}
 
-prov_owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [prov_state, prov_output]}}}}
-
-prov_decl := {prov_state: "state", prov_output: "output"}
+prov_decl := {prov_state: "state"}
 
 prov_admin := {
 	"Sid": "ApplyIdentityKeyAdministration",
@@ -2211,14 +2151,13 @@ prov_svc_plan := prov_svc_read("plan", [sprintf("%s/service/terraform.tfstate", 
 
 prov_svc_unlock := prov_svc_read("unlock", [sprintf("%s/service/terraform.tfstate.tflock", [prov_state_bucket])])
 
-# 0 管理、1 読み取り、2 回復、3 サービスの apply、4 サービスの plan、5 サービスの unlock。
-good_prov := [prov_admin, prov_read, prov_recovery, prov_crypto, prov_svc_plan, prov_svc_unlock]
+prov_out_plan := json.patch(prov_svc("plan", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]), [{"op": "replace", "path": "/Sid", "value": "ServicePlanOutput"}])
 
-prov_out_plan := prov_svc("plan", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"])
+prov_out_apply := json.patch(prov_svc("backend", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"]), [{"op": "replace", "path": "/Sid", "value": "ServiceBackendOutput"}])
 
-prov_out_apply := prov_svc("backend", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"])
-
-good_out := [prov_admin, prov_read, prov_recovery, prov_out_plan, prov_out_apply, prov_reader]
+# 0 管理、1 読み取り、2 回復、3 サービスの apply、4 サービスの plan、5 サービスの unlock、6 サービスの plan の出力、
+# 7 サービスの apply の出力、8 人の読み手。
+good_prov := [prov_admin, prov_read, prov_recovery, prov_crypto, prov_svc_plan, prov_svc_unlock, prov_out_plan, prov_out_apply, prov_reader]
 
 prov_key(address, statements) := fixture.doc("aws_kms_key", address, "policy", {"Version": "2012-10-17", "Statement": statements})
 
@@ -2236,10 +2175,6 @@ prov_ids(statements) := {substring(m, 0, 13) | some m in prov_deny([prov_key(pro
 
 test_pass_provisioned_state_key if {
 	count(prov_deny([prov_key(prov_indexed(prov_state), good_prov)])) == 0
-}
-
-test_pass_provisioned_output_key if {
-	count(prov_deny([prov_key(prov_indexed(prov_output), good_out)])) == 0
 }
 
 # good_prov の i 番目を s に置き換えた並び。
@@ -2376,16 +2311,10 @@ test_violation_provisioned_no_delegation if {
 	"[PLAN-KMS-02]" in {substring(m, 0, 13) | some m in prov_msgs([prov_admin, prov_read, prov_crypto, prov_svc_plan, prov_svc_unlock])}
 }
 
-test_violation_provisioned_state_key_with_reader if {
-	ids := {substring(m, 0, 13) | some m in prov_msgs(array.concat(good_prov, [prov_reader]))}
-	"[PLAN-KMS-01]" in ids
-	"[PLAN-KMS-16]" in ids
-}
-
-test_violation_provisioned_output_key_without_reader if {
-	some m in prov_deny([prov_key(prov_indexed(prov_output), [x | some x in good_out; x != prov_reader])])
+test_violation_provisioned_state_key_without_reader if {
+	some m in prov_msgs([x | some x in good_prov; x != prov_reader])
 	startswith(m, "[PLAN-KMS-15]")
-	contains(m, "払い出す出力の鍵")
+	contains(m, "払い出す state の鍵")
 }
 
 # 例外は宣言した文書にだけ当てる。同じ本文を宣言の外の aws_kms_key_policy に置くと、その文書では管理と読み取りの文が 04 で落ちる。
@@ -2398,13 +2327,13 @@ test_violation_same_body_outside_declaration if {
 }
 
 test_violation_owned_key_not_provisioned if {
-	msgs := prov_deny_with([prov_key(prov_indexed(prov_state), good_prov)], prov_owned, {prov_output: "output"})
+	msgs := prov_deny_with([prov_key(prov_indexed(prov_state), good_prov)], prov_owned, {})
 	some m in msgs
 	startswith(m, "[PLAN-KMS-16]")
 	contains(m, "kms_key_policy.provisioned に宣言していません")
 }
 
-prov_owned_with(extra) := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": array.concat([prov_state, prov_output], extra)}}}}
+prov_owned_with(extra) := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": array.concat([prov_state], extra)}}}}
 
 decl_shape_error(owned, decl) if {
 	some m in prov_deny_with([], owned, decl)
@@ -2526,8 +2455,6 @@ test_violation_provisioned_service_variants if {
 		json.patch(prov_crypto, [{"op": "add", "path": "/Condition/Bool", "value": {"aws:SecureTransport": "true"}}]),
 		# 主体が2つ。
 		json.patch(prov_crypto, [{"op": "add", "path": "/Principal/AWS/-", "value": "arn:aws:iam::111111111111:role/tabp-dev-ci-service-plan"}]),
-		# state の鍵に出力の object。
-		json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"]}]),
 	] {
 		has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 	}
@@ -2548,25 +2475,41 @@ test_violation_provisioned_state_key_missing_unlock if {
 	contains(m, "サービス基盤の unlock の role の文が 0 件です")
 }
 
-has16_output(statements, text) if {
-	some m in prov_deny([prov_key(prov_indexed(prov_output), statements)])
-	startswith(m, "[PLAN-KMS-16]")
-	contains(m, text)
+# good_prov から文 x を除き、y を足した並び。
+prov_replaced(x, y) := array.concat([z | some z in good_prov; z != x], [y])
+
+# state Bucket と出力の Bucket の object が混ざる文は、どちらの組にも当たらない。
+test_violation_provisioned_mixed_state_and_output_objects if {
+	mixed := json.patch(prov_out_apply, [{"op": "add", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn/-", "value": sprintf("%s/service/terraform.tfstate", [prov_state_bucket])}])
+	has16(prov_replaced(prov_out_apply, mixed), "の文 ServiceBackendOutput が")
+	plan_mixed := json.patch(prov_crypto, [{"op": "add", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn/-", "value": "arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"}])
+	has16(prov_replaced(prov_crypto, plan_mixed), "の文 ServiceBackendViaS3 が")
 }
 
-test_violation_provisioned_output_key_with_state_object if {
-	has16_output(array.concat(good_out, [prov_crypto]), "の文 ServiceBackendViaS3 が")
-}
-
-test_violation_provisioned_output_key_with_unlock if {
+test_violation_provisioned_unlock_with_output_object if {
 	u := prov_svc("unlock", "kms:Decrypt", "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"])
-	has16_output(array.concat(good_out, [u]), "の文 Serviceunlock が")
+	has16(array.concat(good_prov, [u]), "の文 Serviceunlock が")
 }
 
 test_violation_provisioned_output_plan_writes_apply_prefix if {
 	pl := json.patch(prov_out_plan, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/apply/*"]}])
-	has16_output(array.concat([x | some x in good_out; x != prov_out_plan], [pl]), "の文 Serviceplan が")
+	has16(prov_replaced(prov_out_plan, pl), "の文 ServicePlanOutput が")
 }
+
+test_violation_provisioned_output_backend_writes_plan_prefix if {
+	ap := json.patch(prov_out_apply, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]}])
+	has16(prov_replaced(prov_out_apply, ap), "の文 ServiceBackendOutput が")
+}
+
+# 出力の書き手の文が欠けても、2件でも落ちる。plan の state の文と出力の文は別に数える。
+test_violation_provisioned_output_writer_count if {
+	has16([x | some x in good_prov; x != prov_out_plan], "サービス基盤の plan の role の出力の文が 0 件です")
+	has16([x | some x in good_prov; x != prov_out_apply], "サービス基盤の apply の backend の role の出力の文が 0 件です")
+	has16(array.concat(good_prov, [json.patch(prov_out_plan, [{"op": "replace", "path": "/Sid", "value": "Again"}])]), "サービス基盤の plan の role の出力の文が 2 件です")
+	not has16(good_prov, "の文が")
+}
+
+
 
 test_violation_provisioned_two_names if {
 	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-stg-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]}])
@@ -2584,7 +2527,7 @@ test_pass_provisioned_key_unchanged_role_in_other_file if {
 
 test_violation_provisioned_output_plan_missing_branch if {
 	pl := json.patch(prov_out_plan, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]}])
-	has16_output(array.concat([x | some x in good_out; x != prov_out_plan], [pl]), "のサービス基盤の plan の role の object")
+	has16(prov_replaced(prov_out_plan, pl), "のサービス基盤の plan の role の output の object")
 }
 
 test_violation_provisioned_output_plan_nested_bucket_like_prefix if {
@@ -2592,17 +2535,17 @@ test_violation_provisioned_output_plan_nested_bucket_like_prefix if {
 		"arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/archive-an/pr/*",
 		"arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*",
 	]}])
-	has16_output(array.concat([x | some x in good_out; x != prov_out_plan], [pl]), "の文 Serviceplan が")
+	has16(prov_replaced(prov_out_plan, pl), "の文 ServicePlanOutput が")
 }
 
 test_violation_provisioned_unlock_other_lock if {
 	u := prov_svc_read("unlock", [sprintf("%s/other/terraform.tfstate.tflock", [prov_state_bucket])])
-	has16(prov_with(5, u), "のサービス基盤の unlock の role の object")
+	has16(prov_with(5, u), "のサービス基盤の unlock の role の state の object")
 }
 
 test_violation_provisioned_apply_missing_lock if {
 	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": [sprintf("%s/service/terraform.tfstate", [prov_state_bucket])]}])
-	has16(prov_with(3, c), "のサービス基盤の backend の role の object")
+	has16(prov_with(3, c), "のサービス基盤の backend の role の state の object")
 }
 
 test_pass_provisioned_via_service_as_array if {
@@ -2642,18 +2585,59 @@ test_pass_attachment_to_other_key_known_id if {
 
 test_violation_provisioned_output_reader_extra_action if {
 	rd := json.patch(prov_reader, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:Encrypt"]}])
-	msgs := prov_deny([prov_key(prov_indexed(prov_output), array.concat([x | some x in good_out; x != prov_reader], [rd]))])
-	sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [prov_indexed(prov_output)]) in msgs
-	sprintf("[PLAN-KMS-15] p.json: 払い出す出力の鍵 %s が permission set の読み手の文を 0 件持ちます（1件を期待）", [prov_indexed(prov_output)]) in msgs
+	msgs := prov_msgs(prov_replaced(prov_reader, rd))
+	sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [prov_indexed(prov_state)]) in msgs
+	sprintf("[PLAN-KMS-15] p.json: 払い出す state の鍵 %s が permission set の読み手の文を 0 件持ちます（1件を期待）", [prov_indexed(prov_state)]) in msgs
 }
 
 test_violation_provisioned_output_two_readers if {
 	second := json.patch(prov_reader, [{"op": "replace", "path": "/Sid", "value": "PermissionSetsViaS3Read1"}])
-	msgs := prov_deny([prov_key(prov_indexed(prov_output), array.concat(good_out, [second]))])
-	sprintf("[PLAN-KMS-15] p.json: 払い出す出力の鍵 %s が permission set の読み手の文を 2 件持ちます（1件を期待）", [prov_indexed(prov_output)]) in msgs
+	msgs := prov_msgs(array.concat(good_prov, [second]))
+	sprintf("[PLAN-KMS-15] p.json: 払い出す state の鍵 %s が permission set の読み手の文を 2 件持ちます（1件を期待）", [prov_indexed(prov_state)]) in msgs
 }
 
 test_pass_provisioned_key_unchanged_unrelated_role if {
 	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
 	not fixture.has("[PLAN-KMS-10]", prov_deny([key, prov_role({"name": "tabp-dev-unrelated", "path": "/"}, {"arn": true})]))
+}
+
+# 管理から外す旧の出力の鍵（独立の Key Policy と、払い出しの inline の policy の鍵）の forget は、現役の state の鍵の Key Policy の
+# 読みを変えない。宣言を消し過ぎて現役の Key Policy まで無ければ落ちる。
+retired_forgets := [
+	{"address": "module.state_backend.module.output_kms.aws_kms_key_policy.this", "type": "aws_kms_key_policy", "change": {"actions": ["forget"], "before": {"policy": json.marshal({"Version": "2012-10-17", "Statement": [root, via_s3, reader]})}, "after": null, "after_unknown": {}}},
+	{"address": "module.state_backend.module.service_backend[0].aws_kms_key.output", "type": "aws_kms_key", "change": {"actions": ["forget"], "before": {"policy": json.marshal({"Version": "2012-10-17", "Statement": good_prov})}, "after": null, "after_unknown": {}}},
+]
+
+test_pass_retired_output_keys_forget if {
+	count(p.deny) == 0 with input as fixture.plan(array.concat([bare_key_policy([root, via_s3, via_s3_read, reader])], retired_forgets))
+}
+
+test_violation_retired_output_keys_forget_without_live_key_policy if {
+	fixture.has("[PLAN-KMS-00]", p.deny) with input as fixture.plan(retired_forgets)
+}
+
+# 実の宣言（kms_key_policy.provisioned と層の宣言 inline_owned_modules）のままで、払い出しの state の鍵が 16 の対象である。
+# 宣言から現役の鍵の address が消えると、fixture で宣言を差し替えるほかのケースは緑のまま、この2件が落ちる。
+test_pass_provisioned_state_key_with_real_declarations if {
+	count(p.deny) == 0 with input as fixture.plan([key_policy([root, via_s3]), prov_key(prov_indexed(prov_state), good_prov)])
+}
+
+test_violation_provisioned_state_key_with_real_declarations if {
+	extra := json.patch(prov_read, [{"op": "replace", "path": "/Sid", "value": "Extra"}, {"op": "replace", "path": "/Action", "value": ["kms:Decrypt"]}])
+	some m in p.deny with input as fixture.plan([key_policy([root, via_s3]), prov_key(prov_indexed(prov_state), array.concat(good_prov, [extra]))])
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, prov_indexed(prov_state))
+	contains(m, "の文 Extra が")
+}
+
+# 払い出しの鍵の種類は state だけで、output の宣言は形の誤りとして落とす。
+test_violation_provisioned_decl_output_kind if {
+	msgs := prov_deny_with([prov_key(prov_indexed(prov_state), good_prov)], prov_owned, {prov_state: "output"})
+	some m in msgs
+	startswith(m, "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が")
+}
+
+# backend の出力の文が2件でも落ちる。
+test_violation_provisioned_backend_output_writer_twice if {
+	has16(array.concat(good_prov, [json.patch(prov_out_apply, [{"op": "replace", "path": "/Sid", "value": "Again"}])]), "サービス基盤の apply の backend の role の出力の文が 2 件です")
 }

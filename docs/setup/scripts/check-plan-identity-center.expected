@@ -1,4 +1,4 @@
-# make check-plan-expected（scripts/bootstrap-check plan -mock）だけが check-plan.expected に足して読む期待値。IAM Identity Center
+# make check-plan-expected（scripts/aws/bootstrap-check plan -mock）だけが check-plan.expected に足して読む期待値。IAM Identity Center
 # の permission set と割当（usecases/organization-baseline の入力 identity_center）と、それに要る CI の権限の policy の、管理アカウントの
 # identity root の plan。Identity Center は段5 の後に有効にするので、段2-4 の実 plan には現れない。
 # 書式は check-plan.expected と同じ。割当の行は env/admin/identity の identity_center の割当と1行ずつ

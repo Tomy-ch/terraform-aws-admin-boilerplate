@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/yamlblock"
+	"scripts/lib/yamlblock"
 )
 
 func lines(rows ...string) string {

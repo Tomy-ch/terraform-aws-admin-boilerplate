@@ -11,7 +11,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -30,57 +30,71 @@ var (
 // （registry・git ほか）は usecase の呼び出しではない。tests と .terraform の下は読まない。呼び出しが1つも無ければ
 // ErrNoCalls、HCL を読めないか source が literal でなければ ErrModuleSource。
 func CallingRoots(fsys fs.FS) (map[string][]string, error) {
-	found := map[string]map[string]bool{}
-
-	err := fs.WalkDir(fsys, "env", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if d.IsDir() {
-			if d.Name() == ".terraform" || d.Name() == "tests" {
-				return fs.SkipDir
-			}
-
-			return nil
-		}
-
-		if path.Ext(p) != ".tf" {
-			return nil
-		}
-
-		sources, err := moduleSources(fsys, p)
-		if err != nil {
-			return err
-		}
-
-		dir := path.Dir(p)
-		for _, src := range sources {
-			if name, ok := usecaseOf(dir, src); ok {
-				if found[name] == nil {
-					found[name] = map[string]bool{}
-				}
-
-				found[name][dir] = true
-			}
-		}
-
-		return nil
-	})
-	if err != nil {
+	s := callScanner{fsys: fsys, found: map[string]map[string]bool{}}
+	if err := fs.WalkDir(fsys, "env", s.visit); err != nil {
 		return nil, xerrors.Wrapf(err, "env の走査")
 	}
 
-	if len(found) == 0 {
+	if len(s.found) == 0 {
 		return nil, ErrNoCalls
 	}
 
 	out := map[string][]string{}
-	for name, dirs := range found {
+	for name, dirs := range s.found {
 		out[name] = slices.Sorted(maps.Keys(dirs))
 	}
 
 	return out, nil
+}
+
+// callScanner は、CallingRoots が env の下を歩く間に、usecase の名前ごとに呼び出す root のディレクトリを集める。
+type callScanner struct {
+	fsys  fs.FS
+	found map[string]map[string]bool
+}
+
+// visit は、fs.WalkDir が渡す1つの項目を読む。tests と .terraform の下を飛ばし、`.tf` の module の source を数える。
+func (s *callScanner) visit(p string, d fs.DirEntry, err error) error {
+	if err != nil {
+		return err
+	}
+
+	if d.IsDir() {
+		if d.Name() == ".terraform" || d.Name() == "tests" {
+			return fs.SkipDir
+		}
+
+		return nil
+	}
+
+	if path.Ext(p) != ".tf" {
+		return nil
+	}
+
+	sources, err := moduleSources(s.fsys, p)
+	if err != nil {
+		return err
+	}
+
+	s.add(path.Dir(p), sources)
+
+	return nil
+}
+
+// add は、dir の `.tf` が名指す sources のうち usecase に当たるものを、その usecase を呼ぶ root として控える。
+func (s *callScanner) add(dir string, sources []string) {
+	for _, src := range sources {
+		name, ok := usecaseOf(dir, src)
+		if !ok {
+			continue
+		}
+
+		if s.found[name] == nil {
+			s.found[name] = map[string]bool{}
+		}
+
+		s.found[name][dir] = true
+	}
 }
 
 // moduleSources は、p の最上位の module ブロックの source を返す。

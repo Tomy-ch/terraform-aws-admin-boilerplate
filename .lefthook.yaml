@@ -57,6 +57,14 @@ pre-commit:
         - ".makefiles/**/*.mk"
       run: make skill-lint
 
+    # 何を見るかは scripts/README.md の host-entry-lint 行が持つ。
+    host-entry-lint:
+      glob:
+        - "Makefile"
+        - ".lefthook.yaml"
+        - ".makefiles/**/*.mk"
+        - "scripts/**/*.go"
+      run: make host-entry-lint
     docker-lint:
       glob: "docker/**/Dockerfile"
       run: make docker-lint
@@ -74,7 +82,7 @@ pre-commit:
         - ".github/workflows/*.{yml,yaml}"
         - ".github/actions/**/action.{yml,yaml}"
         - "env/**/*.tf"
-        - "scripts/repo-settings/*.go"
+        - "scripts/repo/repo-settings/*.go"
         - "scripts/lib/**"
       run: make repo-settings-check
 
@@ -84,7 +92,7 @@ pre-commit:
         - ".github/workflows/*.{yml,yaml}"
         - "{env,usecases,modules}/**/*.tf"
         - ".makefiles/terraform/operation/ci.mk"
-        - "scripts/egress/*.go"
+        - "scripts/toolchain/egress/*.go"
         - "scripts/lib/**"
       run: make egress-check
 
@@ -96,7 +104,7 @@ pre-commit:
         - ".github/actions/setup-mise/action.yaml"
         - "docker/**/Dockerfile"
         - "scripts/go.mod"
-        - "scripts/versions/*.go"
+        - "scripts/toolchain/versions/*.go"
         - "docker/tools/node/package.json"
         - ".makefiles/host-tools.mk"
       run: make versions-check
@@ -107,7 +115,7 @@ pre-commit:
         - "mise.toml"
         - "docker/tools/Dockerfile"
         - ".github/actions/setup-mise/action.yaml"
-        - "scripts/pin-mise/*.go"
+        - "scripts/toolchain/pin-mise/*.go"
         - "scripts/lib/misetoml/*.go"
         - ".makefiles/versions.mk"
       run: make pin-mise-check
@@ -117,12 +125,12 @@ pre-commit:
       glob:
         - "mise.toml"
         - "docker/tools/Dockerfile"
-        - "scripts/pin-pnpm/*.go"
+        - "scripts/toolchain/pin-pnpm/*.go"
       run: make pin-pnpm-check
     node-tools-lock-check:
       glob:
         - "docker/tools/node/*"
-        - "scripts/node-tools/*.go"
+        - "scripts/toolchain/node-tools/*.go"
       run: make node-tools-lock-check
 
     # uses: / image: が lockfile 通りか。orphan を落とすのは pin-actions-check だけである。
@@ -163,7 +171,7 @@ pre-commit:
         - "conftest/plan/decl.json"
         - "mise.toml"
         - ".github/workflows/*.{yml,yaml}"
-      run: make go-test
+      run: make gate-go-test
 
     # 何を見るかと、なぜ go-test と別に要るかは scripts/README.md の test-mapping 行が持つ。
     test-mapping:
@@ -178,7 +186,7 @@ pre-commit:
         - "usecases/**"
         - "modules/**"
         - "env/**"
-        - "scripts/tf-gates/**"
+        - "scripts/terraform/tf-gates/**"
         - "scripts/lib/**"
         - "scripts/go.mod"
         - "scripts/go.sum"
@@ -195,14 +203,14 @@ pre-commit:
         - "mise.lock"
         - "Makefile"
         - ".makefiles/**"
-        - "scripts/tool-cooldown/**"
-        - "scripts/tf-gates/**"
+        - "scripts/toolchain/tool-cooldown/**"
+        - "scripts/terraform/tf-gates/**"
         - "scripts/lib/**"
         - "scripts/go.mod"
         - "scripts/go.sum"
       skip:
         - run: make -s tf-no-targets
-      run: make tf-lint
+      run: make gate-tf-lint
     # validate と test と policy を1つの make で呼ぶ理由は .makefiles/terraform/gates.mk の冒頭が持つ。
     tf-validate-test:
       glob:
@@ -217,17 +225,17 @@ pre-commit:
         - "Makefile"
         - ".makefiles/**"
         - "docs/setup/scripts/check-plan.*"
-        - "scripts/tf-local/**"
-        - "scripts/bootstrap-check/**"
-        - "scripts/provider-schema/**"
-        - "scripts/tf-policy/**"
-        - "scripts/tf-gates/**"
+        - "scripts/aws/tf-local/**"
+        - "scripts/aws/bootstrap-check/**"
+        - "scripts/terraform/provider-schema/**"
+        - "scripts/terraform/tf-policy/**"
+        - "scripts/terraform/tf-gates/**"
         - "scripts/lib/**"
         - "scripts/go.mod"
         - "scripts/go.sum"
       skip:
         - run: make -s tf-no-targets
-      run: make -k tf-validate tf-test tf-policy check-plan-expected
+      run: make gate-tf-validate-test
     # skip を置かない。CI の job と同じく、Terraform の構成が無いツリーでは0件として落ちるのが正しい。
     infra-code-gate:
       glob:
@@ -236,9 +244,9 @@ pre-commit:
         - "env/**"
         - "conftest/**"
         - "docs/adr/**"
-        - "scripts/infra-code-gate/**"
-        - "scripts/hcl-input/**"
-        - "scripts/hcl-tally/**"
+        - "scripts/terraform/infra-code-gate/**"
+        - "scripts/terraform/hcl-input/**"
+        - "scripts/terraform/hcl-tally/**"
         - "scripts/lib/**"
         - ".github/CODEOWNERS"
         - ".github/settings/checks.json"
@@ -247,54 +255,54 @@ pre-commit:
         - "mise.toml"
         - "Makefile"
         - ".makefiles/**"
-      run: make -k infra-code-gate
+      run: make gate-infra-code-gate
     resource-order-check:
       glob:
         - "usecases/**"
         - "modules/**"
         - "env/**"
         - "conftest/hcl/**"
-        - "scripts/infra-code-gate/**"
-        - "scripts/tf-local/**"
-        - "scripts/hcl-input/**"
-        - "scripts/hcl-tally/**"
+        - "scripts/terraform/infra-code-gate/**"
+        - "scripts/aws/tf-local/**"
+        - "scripts/terraform/hcl-input/**"
+        - "scripts/terraform/hcl-tally/**"
         - "scripts/lib/**"
         - "mise.toml"
         - "Makefile"
         - ".makefiles/**"
-      run: make -k resource-order-check
+      run: make gate-resource-order-check
     layer-check:
       glob:
         - "usecases/**"
         - "modules/**"
         - "env/**"
         - "conftest/hcl/**"
-        - "scripts/infra-code-gate/**"
-        - "scripts/tf-local/**"
-        - "scripts/hcl-input/**"
-        - "scripts/hcl-tally/**"
-        - "scripts/provider-schema/**"
+        - "scripts/terraform/infra-code-gate/**"
+        - "scripts/aws/tf-local/**"
+        - "scripts/terraform/hcl-input/**"
+        - "scripts/terraform/hcl-tally/**"
+        - "scripts/terraform/provider-schema/**"
         - "**/.terraform.lock.hcl"
         - "providers/**"
         - "scripts/lib/**"
         - "mise.toml"
         - "Makefile"
         - ".makefiles/**"
-      run: make -k layer-check
+      run: make gate-layer-check
     root-check:
       glob:
         - "usecases/**"
         - "env/**"
         - "conftest/hcl/**"
-        - "scripts/infra-code-gate/**"
-        - "scripts/tf-local/**"
-        - "scripts/hcl-input/**"
-        - "scripts/hcl-tally/**"
+        - "scripts/terraform/infra-code-gate/**"
+        - "scripts/aws/tf-local/**"
+        - "scripts/terraform/hcl-input/**"
+        - "scripts/terraform/hcl-tally/**"
         - "scripts/lib/**"
         - "mise.toml"
         - "Makefile"
         - ".makefiles/**"
-      run: make -k root-check
+      run: make gate-root-check
 
 commit-msg:
   commands:
@@ -302,6 +310,12 @@ commit-msg:
     # commit があるので本体は CI の範囲検査である（.github/workflows/commitlint.yaml）。
     commitlint:
       run: cat {1} | make -s commitlint-msg
+
+# 窓に commit の時刻を打刻する（ADR-0703 決定7）。検査ではなく、どの失敗でも commit を止めない（同 決定24）。
+post-commit:
+  commands:
+    closed-loop-mark:
+      run: make -s closed-loop-mark NAME=commitAt >/dev/null 2>&1 || true
 
 pre-push:
   parallel: true

@@ -1,0 +1,18 @@
+# closed-loop
+
+Configuration for the observation loop of agent work ([ADR-0703](../../docs/adr/0703-closed-loop-feedback.md)). The decisions are owned by the ADR, and the sending itself by [`scripts/agent/closed-loop`](../../scripts/agent/closed-loop/main.go) and [`scripts/lib/closedloop`](../../scripts/lib/closedloop/window.go).
+
+Fields of `config.json`:
+
+| Field | Meaning |
+| --- | --- |
+| `marks` | Closed list of the stage names that skills and post-commit may stamp (decision 7). The order of stages in a Feedback Issue body also follows this order |
+| `rules` | Classification rules. A window whose count `signal` (`toolFailures`, `interrupts`) is `min` or more gets `label`. A label starts with `feedback/` |
+
+If the destination does not have a `rules` label, the issue is sent without that label. If the destination does not have the `feedback` label, nothing is sent (decision 16). Humans create labels.
+
+Stamps and the send queue are in the worktree's `tmp/closed-loop/` (decision 8). The body to be sent can be viewed with `make closed-loop-report`.
+
+A stage stamp goes into the worktree's current window (the last window opened). If two sessions run side by side in the same worktree, a skill or commit stamp from one can go into the other's window. To keep stamps correctly separated per window, use a separate worktree per session.
+
+The weekly aggregation (`make closed-loop-weekly`) counts, for each close as completed at least 14 days old, whether an Issue of the same classification was created within those 14 days. An Issue closed for another reason (not planned, duplicate) was not fixed, so its own close is not measured and is only counted in its own column. The recurrence side does not look at the reason: an Issue created within the 14 days counts as a recurrence however it was closed. A closed Issue whose reason is unknown makes the aggregation fail. Only the last close of each Issue is considered (an earlier close before a reopen and re-close is not counted). `feedback/` labels not in the configuration's `rules` are grouped as "classification not in the configuration", and label names are not output.

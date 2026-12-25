@@ -1,146 +1,146 @@
-# security-tooling 手順書
+# security-tooling runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-security のアカウントの GuardDuty の finding を、`ops-notification` の Slack の channel へ届ける経路を、人が確かめる（[`usecases/security-tooling/README.md`](../../usecases/security-tooling/README.md)、[security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md)）。rule・dead-letter queue・鍵・alarm は、security の workload root を CI が apply して作る。人が行うのは、apply の後の確かめと、毎月の到達の確かめと、通知が届かなかったときの読み取りである。
+A person confirms the path that delivers GuardDuty findings in the security account to the `ops-notification` Slack channel ([`usecases/security-tooling/README.md`](../../usecases/security-tooling/README.md), [security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md)). The rule, dead-letter queue, key, and alarms are created when CI applies the security workload root. What a person does is the confirmation after the apply, the monthly delivery confirmation, and the reading when a notification did not arrive.
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| security のアカウントを読める人（`read_only` の permission set） | 構成物の確認（3.1） |
-| break-glass を使える人 | sample finding による到達の確かめ（3.2） |
-| `terraform_plan` の permission set を持つ人 | dead-letter queue の message の読み取り（3.3） |
-| security のアカウントを読める人と、log-archive のアカウントを読める人 | finding の書き出し先の状態と、保管庫の object の確かめ（3.6） |
-| security の break-glass を使える人と、管理アカウントを読める人 | 既に在るメンバーアカウントを Macie のメンバーに足す（3.7） |
-| security のアカウントを読める人 | Macie の session・組織の設定・メンバーの状態・自動の機微データ検出の確かめ（3.8） |
-| break-glass を使える人 | 使用の alarm が Slack まで届くことの確かめ（3.9） |
-| security のアカウントを読める人 | IAM Access Analyzer の組織の外部アクセスの analyzer の確かめ（3.10） |
-| security のアカウントを読める人と、請求を読める人 | Security Hub CSPM の費用の確かめ（3.11） |
+| A person who can read the security account (the `read_only` permission set) | Confirming the artifacts (3.1) |
+| A person who can use break-glass | Confirming delivery with a sample finding (3.2) |
+| A person who holds the `terraform_plan` permission set | Reading the dead-letter queue messages (3.3) |
+| A person who can read the security account and a person who can read the log-archive account | Confirming the state of the finding export destination and the objects in the vault (3.6) |
+| A person who can use security break-glass and a person who can read the management account | Adding existing member accounts as Macie members (3.7) |
+| A person who can read the security account | Confirming the Macie session, organization configuration, member state, and automated sensitive data discovery (3.8) |
+| A person who can use break-glass | Confirming that the usage alarm reaches Slack (3.9) |
+| A person who can read the security account | Confirming the IAM Access Analyzer organization external access analyzer (3.10) |
+| A person who can read the security account and a person who can read billing | Confirming the Security Hub CSPM cost (3.11) |
 
-この手順書の make の入口は、region を security の workload root（`env/security`）の provider の region から読む。通知の経路は、その1リージョンにだけ在る。ほかのリージョンの finding は通知されない。
+The make entry points in this runbook read the region from the provider region of the security workload root (`env/security`). The notification path exists only in that one region. Findings in other regions are not notified.
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- security の provider の region に、rule `<project>-security-sec-guardduty` と、その dead-letter queue・鍵・配送の alarm 4つが在る
-- sample finding を作ると、security の Slack の channel に1通届く
-- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.2） <!-- sample:line -->
-- 配送の alarm は、どれも ALARM でない
-- 使うリージョンの finding の書き出し先が、GuardDuty の受けの Bucket へ書き出せている（`PUBLISHING`）
-- このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は、上の1行は当たらない（3.6） <!-- sample:line -->
-- 使うリージョンのそれぞれで、security の Macie の session が `ENABLED` で、委任管理者の組織の設定の `autoEnable` が `true` で、共有のアカウントの ID の一覧の security のほかのアカウントが Macie のメンバーとして `Enabled` で、自動の機微データ検出の `status` が `ENABLED`、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` である（3.7・3.8）
-- 使うリージョンのそれぞれに、IAM Access Analyzer の type が `ORGANIZATION` の analyzer が、宣言の名前 `<project>-organization-external` の1つだけ在り、状態が `ACTIVE` である（3.10）
+- In the security provider region, the rule `<project>-security-sec-guardduty` exists, along with its dead-letter queue, key, and four delivery alarms
+- Creating a sample finding delivers one message to the security Slack channel
+- In the organization used to develop this repository, the line above does not hold while the enablement policy stops GuardDuty (3.2) <!-- sample:line -->
+- None of the delivery alarms is in ALARM
+- The finding export destination in each used region can export to the GuardDuty receiving Bucket (`PUBLISHING`)
+- In the organization used to develop this repository, the line above does not hold while the enablement policy stops GuardDuty (3.6) <!-- sample:line -->
+- In each used region, the security Macie session is `ENABLED`, the delegated administrator's organization configuration `autoEnable` is `true`, the accounts other than security in the shared account ID list are `Enabled` as Macie members, the automated sensitive data discovery `status` is `ENABLED`, and automatic enablement for members (`autoEnableOrganizationMembers`) is `ALL` (3.7, 3.8)
+- In each used region, exactly one IAM Access Analyzer analyzer of type `ORGANIZATION` exists, with the declared name `<project>-organization-external`, and its status is `ACTIVE` (3.10)
 
-## 3. 手順
+## 3. Procedure
 
-### 3.1 構成物を確かめる
+### 3.1 Confirm the artifacts
 
-security の workload root の apply の後と、通知が届かないと疑うときに行う。読み取りだけである。
+Do this after the security workload root is applied, and when you suspect notifications are not arriving. It only reads.
 
 ```sh
 make setup-security-tooling-notification-check PROFILE=<security の profile>
 ```
 
-- dead-letter queue が在り、鍵 `alias/<project>-security-sec-guardduty-dlq` で暗号化され、その alias が有効な顧客管理の鍵を指すこと
-- rule が default の event bus に ENABLED で在り、event pattern が GuardDuty の finding のすべてで、target が、queue と同じアカウントとリージョンの `ops-notification` の Topic の1つで、role と event の加工を持たず、dead-letter queue がその queue であること
-- 配送の alarm 4つ（`-failed`・`-dlq-sent`・`-dlq-failed`・`-success-rate`）が在り、それぞれがこの rule の metric を見て（`-success-rate` は、式と、式の変数が指す metric も）、ALARM・OK・INSUFFICIENT_DATA の action がそれぞれその Topic の1件で、action が有効で、ALARM でないこと
+- The dead-letter queue exists, is encrypted with the key `alias/<project>-security-sec-guardduty-dlq`, and that alias points to an enabled customer managed key
+- The rule exists ENABLED on the default event bus, its event pattern is all GuardDuty findings, its target is one `ops-notification` Topic in the same account and region as the queue, with no role and no event transformation, and its dead-letter queue is that queue
+- The four delivery alarms (`-failed`, `-dlq-sent`, `-dlq-failed`, `-success-rate`) exist, each watches this rule's metric (for `-success-rate`, the expression and the metrics its variables point to as well), each ALARM, OK, and INSUFFICIENT_DATA action is exactly that one Topic, actions are enabled, and none is in ALARM
 
-見ないもの: 鍵の Key Policy と queue policy の中身（EventBridge が実際に書けるか）、alarm の閾値・周期・統計、Topic から先の配送。dead-letter queue が無いときは、target と alarm の宛先を名前だけで比べ、その行に、アカウントとリージョンを確かめていないと出す（queue が無いこと自体が `❌` になる）。
+Not checked: the contents of the key's Key Policy and the queue policy (whether EventBridge can actually write), alarm thresholds, periods, and statistics, and delivery beyond the Topic. When the dead-letter queue is absent, it compares the target and the alarm destinations by name only, and prints on that line that account and region were not confirmed (the absent queue itself is `❌`).
 
-どれかが違えば `❌` を出して NG で終わる。合否に数えないものを2つ出す。
+If anything differs, it prints `❌` and ends NG. It prints two things that do not count toward pass or fail.
 
-- dead-letter queue に入っている message の数。0 でなければ 3.3 で読む
-- CloudWatch に在る rule の metric の名前。alarm が見る名前（`FailedInvocations`・`InvocationsSentToDlq`・`InvocationsFailedToBeSentToDlq`・`SuccessfulInvocationAttempts`・`InvocationAttempts`）と綴りを比べる。metric は値が出るまで一覧に現れないので、`InvocationsSentToDlq` と `InvocationsFailedToBeSentToDlq` は、配送に失敗した event が出るまで現れない。alarm が見る名前が一覧に無く、綴りだけが違う名前（例: `…ToDLQ`）が現れたら、その alarm は実物の metric を見ていない見込みである。alarm の metric の名前を直す変更を Pull Request で入れる。その変更は、Terraform の metric の名前と、この入口が持つ名前（`scripts/setup/sectool.go` の `findingCountMetrics`）の両方を直す
+- The number of messages in the dead-letter queue. If it is not 0, read them in 3.3
+- The names of the rule's metrics present in CloudWatch. Compare their spelling with the names the alarms watch (`FailedInvocations`, `InvocationsSentToDlq`, `InvocationsFailedToBeSentToDlq`, `SuccessfulInvocationAttempts`, `InvocationAttempts`). A metric does not appear in the list until it has a value, so `InvocationsSentToDlq` and `InvocationsFailedToBeSentToDlq` do not appear until an event fails delivery. If a name an alarm watches is not in the list and a name that differs only in spelling appears (for example `…ToDLQ`), that alarm is likely not watching the real metric. Fix the alarm's metric name in a Pull Request. That change fixes both the metric name in Terraform and the name this entry point holds (`findingCountMetrics` in `scripts/aws/setup/sectool.go`)
 
-### 3.2 sample finding で到達を確かめる
+### 3.2 Confirm delivery with a sample finding
 
-経路を置いた直後に1回と、毎月の break-glass の試験（[`organization-baseline.md`](organization-baseline.md) の 3.6 の手順4）で行う。security のアカウントで sample finding を作れる人の主体は、break-glass の role だけである。使った日と目的を記録する。
+Do this once right after setting up the path, and in the monthly break-glass test ([`organization-baseline.md`](organization-baseline.md) 3.6, step 4). The only principal that can create a sample finding in the security account is the break-glass role. Record the date of use and the purpose.
 
-このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は行わない。有効に戻した後の最初の毎月の試験で行う（[security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md) 決定7）。 <!-- sample:line -->
+In the organization used to develop this repository, do not do this while the enablement policy stops GuardDuty. Do it in the first monthly test after enabling it again ([security-tooling/ADR-0103](../../usecases/security-tooling/docs/adr/0103-guardduty-finding-notification.md) decision 7). <!-- sample:line -->
 
 ```sh
 make setup-security-tooling-sample-findings PROFILE=<security の break-glass の role の profile>
 ```
 
-- profile は、break-glass の user の profile を `source_profile` に、security のアカウントの break-glass の role を `role_arn` に持つ（`organization-baseline.md` の 3.10 の手順4 と同じ形）
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、作らずに止まる。主体の名前とアカウント ID の末尾を出し、project の名前の入力を求めてから、provider の region の detector に、型を1つだけ名指して作る
-- コンソールの「Generate sample findings」は使わない。全部の型の sample finding を作り、そのすべてが通知される
-- security の Slack の channel に、finding の通知が1通届くことを見る。届かなければ 3.1 を行い、alarm と dead-letter queue の message の数を読む
-- 入口が確かめるのは、作成の要求が成功したことまでである。届いたことは、人が Slack で見る
-- 入口は、資格情報の role が break-glass の role であることは確かめない。出した主体の名前を、打ち込みの前に人が見る
+- The profile has the break-glass user's profile as `source_profile` and the security account's break-glass role as `role_arn` (the same shape as `organization-baseline.md` 3.10, step 4)
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without creating anything. It prints the principal name and the tail of the account ID, asks for the project name, and then creates a sample in the provider region's detector, naming exactly one type
+- Do not use "Generate sample findings" in the console. It creates sample findings of every type, and all of them are notified
+- Watch for one finding notification to arrive in the security Slack channel. If none arrives, do 3.1 and read the alarms and the number of dead-letter queue messages
+- The entry point confirms only that the create request succeeded. A person confirms arrival in Slack
+- The entry point does not confirm that the credentials' role is the break-glass role. A person looks at the printed principal name before typing the input
 
-### 3.3 dead-letter queue の message を読む
+### 3.3 Read the dead-letter queue messages
 
-alarm `<project>-security-sec-guardduty-dlq-sent` が鳴ったときと、3.1 が message の数を 0 でないと出したときに行う。message は、保持の 14 日が過ぎると消える。
+Do this when the alarm `<project>-security-sec-guardduty-dlq-sent` fires, and when 3.1 reports a non-zero message count. Messages disappear after the 14-day retention passes.
 
 ```sh
 make setup-security-tooling-dlq-read PROFILE=<security の terraform_plan の permission set の profile>
 ```
 
-- 読めるのは、`env/security` が `dlq_reader_permission_set_name` に渡した permission set（`<project>-terraform-plan`）の role だけである。鍵の Key Policy が、その role にだけ SQS を経た復号を許す。profile は、`organization-baseline.md` の 3.12 の一時の profile の手順で作り、読み終えたら消す
-- 入口は、message の数を出し、0 なら受け取らずに終わる。受け取れる message の数（`ApproximateNumberOfMessages`）を読めなければ、受け取らずに失敗で終わる。0 でなければ、project の名前の入力を求めてから、10 件まで受け取る
-- **消さない。** 受け取った message は、visibility timeout（30 秒）のあいだ、ほかの受け取りから隠れる。続けて打つと、隠れている message は出ない
-- 出すのは、queue に入った時刻、EventBridge が付けた失敗の理由（`ERROR_CODE`・`ERROR_MESSAGE` など）、finding の ID・型・event の時刻である。message から出す値は、表示できない文字を空白に替え、12 桁の数字を伏せ、300 文字で切って出す。finding の本文の全部は出さない。finding そのものは、GuardDuty に 90 日残る
-- 送り直しの経路は無い。経路を直した後に、message の時刻から取りこぼした期間を読み、その期間の finding を GuardDuty のコンソールで見る
+- Only the role of the permission set that `env/security` passed to `dlq_reader_permission_set_name` (`<project>-terraform-plan`) can read. The key's Key Policy allows decryption via SQS to that role only. Create the profile with the temporary profile procedure in `organization-baseline.md` 3.12, and delete it after reading
+- The entry point prints the message count, and if it is 0, ends without receiving. If it cannot read the number of receivable messages (`ApproximateNumberOfMessages`), it ends in failure without receiving. If it is not 0, it asks for the project name and then receives up to 10 messages
+- **Do not delete.** A received message is hidden from other receives for the visibility timeout (30 seconds). If you run it again right away, hidden messages are not printed
+- It prints the time the message entered the queue, the failure reason EventBridge attached (`ERROR_CODE`, `ERROR_MESSAGE`, and so on), and the finding ID, type, and event time. Values taken from a message have non-printable characters replaced with spaces, 12-digit numbers masked, and are cut at 300 characters. It does not print the whole finding body. The finding itself remains in GuardDuty for 90 days
+- There is no redrive path. After fixing the path, read the missed period from the message times, and look at the findings of that period in the GuardDuty console
 
-### 3.4 Config の aggregator を確かめる
+### 3.4 Confirm the Config aggregator
 
-security の workload root に aggregator を置いた apply の後と、集まっていないと疑うときに行う。読み取りだけである。
+Do this after the apply that places the aggregator in the security workload root, and when you suspect data is not being aggregated. It only reads.
 
 ```sh
 make setup-security-tooling-aggregator-check PROFILE=<security の profile>
 ```
 
-- 資格情報が ACTIVE の `<project>-security` のものでなければ、aggregator を読まずに止まる
-- provider の region に、aggregator `<project>-organization` がちょうど1つ在り、ほかの aggregator が無いこと
-- その source が組織の1つで、すべてのリージョンを集め、Config に渡している role が、このアカウントの `<project>-security-sec-config-org` であること（ARN の全体を比べる）
-- source の状態の行が1つ以上在り、どの行も `SUCCEEDED` であること。成功でない行は、リージョンと状態と error code を出す。英字と下線だけの1〜64文字の語と、リージョンの名前の形でない値は、出さずに印に替える
-- Config の記録を置く env（`account-baseline` の宣言）のアカウントごとに、resource が1件以上集まっていること。期待の env とリージョンは `account-baseline` の宣言から導き（リージョンは使うリージョンで、各 env の root の provider のリージョンと us-east-1。env によって違うか、root の provider のリージョンを読めなければ、aggregator を読まずに 2 で終わる）、env のアカウントの ID は、組織が共有する対応表から引く。記録を置く env が対応表に無いか、対応表が宣言に無い env を持つか、2つの env が同じアカウントに解ければ、aggregator を読まずに 2 で終わる
-- アカウントごとの数にも、データの在る宣言のアカウントが現れること
-- 宣言の外のアカウントのデータが無いこと
+- If the credentials are not for the ACTIVE `<project>-security`, it stops without reading the aggregator
+- In the provider region, exactly one aggregator `<project>-organization` exists, and no other aggregator exists
+- Its source is a single organization source, aggregates all regions, and the role passed to Config is this account's `<project>-security-sec-config-org` (the whole ARN is compared)
+- At least one source status row exists, and every row is `SUCCEEDED`. A row that is not successful prints its region, state, and error code. A value that is not a word of 1 to 64 letters and underscores, or not in the shape of a region name, is replaced with a marker instead of being printed
+- For each account of the envs that place Config recording (the `account-baseline` declaration), at least one resource is aggregated. The expected envs and regions are derived from the `account-baseline` declaration (the regions are the used regions: each env root's provider region and us-east-1; if they differ by env or a root's provider region cannot be read, it ends with 2 without reading the aggregator), and each env's account ID is looked up in the mapping table the organization shares. If an env that places recording is missing from the mapping table, the mapping table has an env not in the declaration, or two envs resolve to the same account, it ends with 2 without reading the aggregator
+- The declared accounts that have data also appear in the per-account counts
+- No data exists for accounts outside the declaration
 
-どれかが違えば `❌` を出して NG で終わる。合否に数えないものを3つ出す。
+If anything differs, it prints `❌` and ends NG. It prints three things that do not count toward pass or fail.
 
-- source の種類（`ORGANIZATION`・`ACCOUNT`）ごとの、状態の行の数。行の粒度は AWS が決める
-- アカウント × リージョンの組のうち、resource の数が正の組の数。欠けた組は合否に使わない（resource が0件のリージョンを AWS がどう返すかは、確かめていない）
-- 宣言の外のリージョンのデータが在るアカウント
+- The number of status rows per source type (`ORGANIZATION`, `ACCOUNT`). AWS decides the row granularity
+- The number of account x region pairs whose resource count is positive. Missing pairs are not used for pass or fail (how AWS returns a region with zero resources has not been confirmed)
+- Accounts that have data in regions outside the declaration
 
-見ないもの: role の信頼と inline policy の中身（Policy Test が plan で見る）、集まった構成の中身と鮮度、準拠の状態、リージョンごとの記録の状態（`account-baseline` の確かめが見る）。アカウントの ID は出さない。
+Not checked: the role's trust and the contents of its inline policy (the Policy Test checks them in plan), the contents and freshness of the aggregated configuration, compliance state, and per-region recording state (the `account-baseline` confirmation checks it). It does not print account IDs.
 
-aggregator を置いた直後は、まだ集まっていないことが在る。`❌` のときは、時間を置いて打ち直し、それでも `❌` なら、[`usecases/security-tooling/README.md`](../../usecases/security-tooling/README.md) の失敗の表を見る。role が7日を超えて無効だと、Config は組織のデータを消す。
+Right after placing the aggregator, data may not be aggregated yet. On `❌`, wait and run it again, and if it is still `❌`, see the failure table in [`usecases/security-tooling/README.md`](../../usecases/security-tooling/README.md). If the role stays invalid for more than 7 days, Config deletes the organization's data.
 
-### 3.5 使うリージョンの外の GuardDuty と Security Hub を止める
+### 3.5 Stop GuardDuty and Security Hub outside the used regions
 
-GuardDuty・Inspector・Security Hub の委任管理者の指定を使うリージョン（provider の region と us-east-1。repository-wide/ADR-0209 決定1・8）へ絞る変更（#1024）の昇格の apply の後に、1回だけ行う。指定を外したリージョンにも、security のアカウントの detector と hub は残るので、人が止める。次の2つの変更の昇格より前に行う。どちらも、Security の OU に付いた後は break-glass の role にも効く。
+Do this exactly once, after the promotion apply of the change (#1024) that narrows the GuardDuty, Inspector, and Security Hub delegated administrator designations to the used regions (the provider region and us-east-1; repository-wide/ADR-0209 decisions 1 and 8). The security account's detectors and hubs remain even in regions whose designation was removed, so a person stops them. Do this before the promotion of the following two changes. Once either is attached to the Security OU, it also applies to the break-glass role.
 
-- `deny-detection-stop` を Security の OU へ広げる変更（GuardDuty と Security Hub を止める操作を拒む。security-tooling/ADR-0201）
-- 使うリージョンの外への要求の拒否を Security の OU へ広げる変更（そのリージョンの読み取りから拒む。organization-baseline/ADR-0101 決定12）
+- The change that extends `deny-detection-stop` to the Security OU (it denies operations that stop GuardDuty and Security Hub; security-tooling/ADR-0201)
+- The change that extends the denial of requests outside the used regions to the Security OU (it denies even reads in those regions; organization-baseline/ADR-0101 decision 12)
 
-この2つが入った後に、この節の入口が止まるのは次のとおりである。
+After these two are in, the entry points in this section stop as follows.
 
-- 止める入口（`retired-regions-disable`）の detector の削除と Security Hub の無効化は、`deny-detection-stop` が拒む
-- 読み取り（`retired-regions-check` と、止める入口の読み直し）は、使うリージョンの外への要求の拒否が拒む
+- `deny-detection-stop` denies the detector deletion and the Security Hub disablement of the stopping entry point (`retired-regions-disable`)
+- The denial of requests outside the used regions denies the reads (`retired-regions-check` and the re-read in the stopping entry point)
 
-break-glass の role を使うので、使った日と目的を記録する。
+Because this uses the break-glass role, record the date of use and the purpose.
 
 ```sh
 make setup-security-tooling-retired-regions-disable PROFILE=<security の break-glass の role の profile>
 ```
 
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる。資格情報の role が break-glass の role であることは確かめない。出した主体の名前を、打ち込みの前に人が見る
-- 使うリージョンの外のリージョン（`modules/default-regions` の既定のリージョンから、provider の region と us-east-1 を除いたもの）ごとに、detector と、その finding の数と、Security Hub が有効かを読んで出す。1つでも読めなければ、何も書かずに止まる。どこにも detector も hub も無ければ、打ち込みも書き込みもせずに通る
-- project の名前の入力を求めてから、detector を消す直前にその finding の数を読み直し、0 件のときだけ消す（finding と設定は戻せない。GuardDuty User Guide）。有効な hub は無効にする。**消すのは、確認の前に finding が 0 件だった detector だけで、読み直して 1 件以上か、読み直せなければ消さずに `❌` を出す。** 確認の前に finding の在った detector は、後で 0 件と読めても消さない。 その finding を GuardDuty のコンソールで読んでから、消すかを決める。読み直してから消すまでの間に出た finding は防げない
-- 書き込みが拒まれたリージョンは `❌` を出して、ほかのリージョンへ進む。最後に、止めたリージョンを読み直し、残っていれば `❌` を出す。すべて `✅` になるまで打ち直してよい
-- **finding の在る detector が `❌` で残ったとき。** 入口はその detector を消さないので、3.5 は終わらない。所有者は、そのリージョンの GuardDuty のコンソールで finding を読む。使うリージョンの外では資源も活動も無いはずなので、finding は sample finding か、使うリージョンの外での活動の跡である。活動の跡なら、消す前にインシデントとして扱い、finding を書き出して残す（消すと戻らない）。残す要が無いと決めたら、そのリージョンのコンソールの Settings から GuardDuty を無効にする（入口は finding の在る detector を消さないので、ここだけは人がコンソールで行う）。その後、読み取りだけの入口で `✅` になったことを確かめる
-- 読み取りだけで状態を見るときは、次の入口を使う
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without reading anything. It does not confirm that the credentials' role is the break-glass role. A person looks at the printed principal name before typing the input
+- For each region outside the used regions (the default regions of `modules/default-regions` minus the provider region and us-east-1), it reads and prints the detector, its finding count, and whether Security Hub is enabled. If any of these cannot be read, it stops without writing anything. If no detector and no hub exist anywhere, it passes without any input or write
+- After asking for the project name, it re-reads a detector's finding count right before deleting it, and deletes it only when the count is 0 (findings and settings cannot be restored; GuardDuty User Guide). It disables enabled hubs. **It deletes only detectors that had 0 findings before the confirmation; if the re-read shows 1 or more, or the re-read fails, it does not delete and prints `❌`.** A detector that had findings before the confirmation is not deleted even if it later reads 0. Read those findings in the GuardDuty console, then decide whether to delete. Findings that appear between the re-read and the deletion cannot be prevented
+- A region where a write is denied prints `❌`, and it moves on to other regions. At the end, it re-reads the stopped regions and prints `❌` for anything that remains. You may run it again until everything is `✅`
+- **When a detector with findings remains as `❌`.** The entry point does not delete that detector, so 3.5 is not finished. The owner reads the findings in that region's GuardDuty console. Outside the used regions there should be no resources or activity, so the findings are either sample findings or traces of activity outside the used regions. If they are traces of activity, treat them as an incident before deleting, and export and keep the findings (deletion cannot be undone). Once you decide there is no need to keep them, disable GuardDuty from Settings in that region's console (the entry point does not delete a detector with findings, so only this step is done by a person in the console). Then confirm with the read-only entry point that it is `✅`
+- To look at the state by reading only, use the following entry point
 
 ```sh
 make setup-security-tooling-retired-regions-check PROFILE=<security の profile>
 ```
 
-### 3.6 GuardDuty の finding の書き出し先を確かめる
+### 3.6 Confirm the GuardDuty finding export destination
 
-security の workload root へ finding の書き出し先を当てる昇格の apply の後と、alarm や監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0104）。書き出し先を当てる前に、log-archive の workload root に GuardDuty の受けの Bucket と folder が在ることを、log-archive の read-only の profile で確かめておく（どちらも 404 でなく読めること）。受けの Bucket の Bucket Policy（`aws s3api get-bucket-policy`）に、GuardDuty の Allow の `AWSGuardDutyGetBucketLocation`・`AWSGuardDutyWrite` の2文が在り、`AWSGuardDutyGetBucketLocation` の Resource が受けの Bucket の ARN、`AWSGuardDutyWrite` の Resource がその ARN に `/*` を付けた値であることと、複製のルール（`aws s3api get-bucket-replication`）の filter の prefix が `AWSLogs/<security のアカウント>/GuardDuty/` であることも読む（audit-evidence/ADR-0102 決定2、ADR-0106 決定3）。書き出し先の作成を再試行した後は、成否にかかわらず、log-archive の read-only の profile で、受けの Bucket の key がちょうど `AWSLogs/` の object の版（`aws s3api list-object-versions`）の数と各版の大きさを記録する。版が無ければ0件と記録する（audit-evidence/ADR-0106 の検証方法）。
+Do this with the security account's credentials after the promotion apply that sets the finding export destination on the security workload root, and before alarms or audits (security-tooling/ADR-0104). Before setting the export destination, confirm with the log-archive read-only profile that the GuardDuty receiving Bucket and folders exist in the log-archive workload root (both are readable, not 404). Also read that the receiving Bucket's Bucket Policy (`aws s3api get-bucket-policy`) has the two GuardDuty Allow statements `AWSGuardDutyGetBucketLocation` and `AWSGuardDutyWrite`, that the Resource of `AWSGuardDutyGetBucketLocation` is the receiving Bucket's ARN and the Resource of `AWSGuardDutyWrite` is that ARN with `/*` appended, and that the filter prefix of the replication rule (`aws s3api get-bucket-replication`) is `AWSLogs/<security-account>/GuardDuty/` (audit-evidence/ADR-0102 decision 2, ADR-0106 decision 3). After retrying the creation of the export destination, whether or not it succeeded, record with the log-archive read-only profile the number of versions (`aws s3api list-object-versions`) of the object whose key is exactly `AWSLogs/` in the receiving Bucket, and the size of each version. If there are no versions, record 0 (the verification method of audit-evidence/ADR-0106).
 
-このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間は書き出し先を置かない。`export-check` は、使うリージョンのすべてで書き出し先が無いことを `✅` の条件にする。戻すときの順は [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md) の「このリポジトリの運用」が持つ。 <!-- sample:line -->
+In the organization used to develop this repository, do not place the export destination while the enablement policy stops GuardDuty. `export-check` makes the absence of an export destination in every used region its condition for `✅`. The order for restoring it is owned by "How this repository operates" in [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md). <!-- sample:line -->
 
 ```sh
 aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/<region>/
@@ -151,106 +151,106 @@ aws s3api head-object --profile <log-archive の read-only の profile> --bucket
 make setup-security-tooling-export-check PROFILE=<security の profile>
 ```
 
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる
-- 組織の読み取りと、管理アカウントが共有するアカウントの ID の一覧から log-archive のアカウントの ID を読み、GuardDuty の受けの Bucket の ARN（`<project>-log-archive-audit-gd-<log-archive のアカウント>-<provider の region>-an`）を組む。一覧に log-archive が無ければ、書き出し先を読まずに止まる
-- 使うリージョン（provider の region と us-east-1）ごとに、detector と書き出し先がちょうど1つずつ在り、書き出し先の状態が `PUBLISHING` で、宛先がその受けの Bucket の ARN と一致することを読む。外れたリージョンは `❌` で、宛先と状態と、書き出せなくなった時刻を出す
-- 状態が `PUBLISHING` でも、保管庫に object が届いたことにはならない。書き出し先を置いた（作り直した）時刻より後に生まれたか更新された finding が出た後に、log-archive のアカウントの資格情報で、GuardDuty の受けの Bucket のアクセスログ（Log Group `<project>-log-archive-audit-access-log`）で GuardDuty の主体の `REST.PUT.OBJECT` が 200 であることと、その要求の key と同じ key の、その要求の時刻より後に作られた replica が保管庫に在ること（`aws s3api head-object` の `ReplicationStatus` が `REPLICA` で、`LastModified` が要求の時刻より後）を人が読む。同じ key の版が複数在って今回の要求と版を対応づけられなければ、配送は未確認とする。それより前の object は、いまの書き出し先からの配送の証拠にならない。finding が無い間は object も無いので、配送は未確認と記録する（sample finding は作らない。保管庫の既定の保持の間、消せないため）
-- 状態が `UNABLE_TO_PUBLISH_FIX_DESTINATION_PROPERTY` のときは、GuardDuty の受けの Bucket のアクセスログで GuardDuty の主体の要求の status を読み、受けの Bucket の Bucket Policy と証跡の鍵の Key Policy に、そのリージョンの detector の ARN が在るか（log-archive の `writers.guardduty`）を確かめる。保管庫の Bucket Policy は変えない
-- 受けの Bucket に object が在って保管庫に replica が無ければ、受けの Bucket の object の複製の状態（`aws s3api head-object` の `ReplicationStatus`）を読む。`PENDING` なら複製を待つ（多くは15分以内）。`FAILED` なら複製の失敗で、`make setup-audit-evidence-guardduty-replication-retry` で運ぶ（[audit-evidence の手順書](audit-evidence.md) の 4）
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without reading anything
+- It reads the log-archive account ID from the organization read and the account ID list the management account shares, and builds the GuardDuty receiving Bucket's ARN (`<project>-log-archive-audit-gd-<log-archive-account>-<provider-region>-an`). If log-archive is not in the list, it stops without reading the export destination
+- For each used region (the provider region and us-east-1), it reads that exactly one detector and exactly one export destination exist, that the export destination's status is `PUBLISHING`, and that its destination matches the receiving Bucket's ARN. A region that does not match is `❌`, and it prints the destination, the status, and the time exporting stopped working
+- A status of `PUBLISHING` does not mean objects reached the vault. After a finding created or updated after the time the export destination was placed (or recreated) appears, a person reads, with the log-archive account's credentials, that the GuardDuty receiving Bucket's access log (Log Group `<project>-log-archive-audit-access-log`) shows the GuardDuty principal's `REST.PUT.OBJECT` with 200, and that a replica with the same key as that request, created after the time of that request, exists in the vault (`ReplicationStatus` of `aws s3api head-object` is `REPLICA`, and `LastModified` is after the request time). If multiple versions of the same key exist and you cannot match this request to a version, treat delivery as unconfirmed. Objects older than that are not evidence of delivery from the current export destination. While there are no findings there are no objects either, so record delivery as unconfirmed (do not create a sample finding, because it cannot be deleted during the vault's default retention)
+- When the status is `UNABLE_TO_PUBLISH_FIX_DESTINATION_PROPERTY`, read the status of the GuardDuty principal's requests in the GuardDuty receiving Bucket's access log, and confirm whether that region's detector ARN is in the receiving Bucket's Bucket Policy and the trail key's Key Policy (log-archive's `writers.guardduty`). Do not change the vault's Bucket Policy
+- If an object exists in the receiving Bucket but no replica exists in the vault, read the replication status of the receiving Bucket's object (`ReplicationStatus` of `aws s3api head-object`). If it is `PENDING`, wait for replication (usually within 15 minutes). If it is `FAILED`, replication failed; carry it with `make setup-audit-evidence-guardduty-replication-retry` ([audit-evidence runbook](audit-evidence.md) section 4)
 
-### 3.7 既に在るメンバーアカウントを Macie のメンバーに足す
+### 3.7 Add existing member accounts as Macie members
 
-security の workload root へ Macie を当てる昇格の apply の後に、1回行う（security-tooling/ADR-0403）。組織の設定の `autoEnable` は、組織に新しく加わるアカウントだけを有効にし、既に在るアカウントはメンバーにしない（Macie User Guide）。Terraform はメンバーを持たない（[security-tooling の README](../../usecases/security-tooling/README.md#macie-のメンバーを入口で足す理由)）。
+Do this once, after the promotion apply that sets Macie on the security workload root (security-tooling/ADR-0403). The organization configuration `autoEnable` enables only accounts that newly join the organization, and does not make existing accounts members (Macie User Guide). Terraform does not own the members ([security-tooling README](../../usecases/security-tooling/README.md#why-macie-members-are-added-through-an-entry-point)).
 
-前提:
+Prerequisites:
 
-- 管理アカウントの identity root で、使うリージョンのそれぞれに Macie の委任管理者を security に指定し、その昇格の apply が終わっている
-- security の workload root の、Macie の組織の設定と session の取り込みの昇格の apply が終わっている（入口は、使うリージョンのそれぞれで組織の設定の `autoEnable` が `true` であることを読み、そうでなければ書かずに止まる）
+- In the management account's identity root, security is designated as the Macie delegated administrator in each used region, and that promotion apply has finished
+- The promotion apply of the security workload root that imports the Macie organization configuration and session has finished (the entry point reads that the organization configuration `autoEnable` is `true` in each used region, and otherwise stops without writing)
 
 ```sh
 make setup-security-tooling-macie-members PROFILE=<security の break-glass の role の profile> ORG_PROFILE=<管理アカウントの profile>
 ```
 
-- 入口は、`PROFILE` の資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる。主体とアカウントを出す。資格情報のアカウントの ID が、共有のアカウントの ID の一覧の security の ID と違っても止まる
-- `ORG_PROFILE` の資格情報が組織の管理アカウントのもので、partition が `aws` でなければ止まる
-- 足す相手は、管理アカウントが共有するアカウントの ID の一覧の、security のほかのすべてのアカウントと、`usecases/security-tooling` の Macie の module の宣言から読む使うリージョンの組である。相手もリージョンも、打ち込みでは受けない
-- メールは、管理アカウントの資格情報で組織のアカウントの一覧から読む。相手が一覧に無いか、名前が `<project>-<env>` でないか、ACTIVE でないか、メールが無ければ止まる。メールは画面にも引数にも出さず、所有者だけが読める一時ファイルで aws へ渡し、起動の後に消す
-- リージョンごとに、Macie の委任管理者がちょうど ENABLED の security であること（管理アカウントの資格情報）と、security の Macie の session が `ENABLED` で、組織の設定の `autoEnable` が `true` であることを読む。崩れているか読めなければ書かずに止まる
-- メンバーの一覧（関係の無くなったものを含む）を読み、組ごとに `済み`（`Enabled`）と `足す`（一覧に無い）を出す。期待する相手がほかの状態（`Paused`・`Removed`・`Invited` など）か、宣言の外のアカウントが関係の終わった状態（`Removed`・`Resigned`・`EmailVerificationFailed`）のほかなら `❌` を出し、何も書かずに止まる。関係の終わった宣言の外のアカウントは `判定しない:` の行に出す。その状態を読んでから、どうするかを決める
-- すべて `Enabled` なら、何も書かずに `✅` で終わる。足すものが在れば、project の名前の打ち込みを受けてから、`足す` の組だけを `CreateMember` で足す（招待はしない）。書き込みの操作はこれだけである
-- 足し終えたら、すべての組を読み直し、`Enabled` でない組を `❌` で出す
-- 途中で失敗したら、そこで止め、足した組と `残り:` の組を出す。打ち直すと、読み取りからやり直し、足した組は `済み` になる
-- 足したメンバーを外す入口は無い。`DisassociateMember`・`DeleteMember` は `deny-detection-stop` が拒む（security-tooling/ADR-0201）
+- If the account of the `PROFILE` credentials is not the ACTIVE `<project>-security`, the entry point stops without reading anything. It prints the principal and the account. It also stops if the credentials' account ID differs from the security ID in the shared account ID list
+- It stops if the `ORG_PROFILE` credentials are not those of the organization's management account, or if the partition is not `aws`
+- The targets to add are the pairs of every account other than security in the account ID list the management account shares, and the used regions read from the declaration of the Macie module in `usecases/security-tooling`. Neither targets nor regions are accepted as input
+- Emails are read from the organization's account list with the management account's credentials. It stops if a target is not in the list, its name is not `<project>-<env>`, it is not ACTIVE, or it has no email. Emails are never shown on screen or in arguments; they are passed to aws through a temporary file only the owner can read, which is deleted after the invocation
+- For each region, it reads that the Macie delegated administrator is exactly the ENABLED security (with the management account's credentials), that the security Macie session is `ENABLED`, and that the organization configuration `autoEnable` is `true`. If anything is broken or cannot be read, it stops without writing
+- It reads the member list (including relationships that ended) and prints `済み` (`Enabled`) or `足す` (not in the list) for each pair. If an expected target is in any other state (`Paused`, `Removed`, `Invited`, and so on), or an account outside the declaration is in a state other than an ended relationship (`Removed`, `Resigned`, `EmailVerificationFailed`), it prints `❌` and stops without writing anything. Accounts outside the declaration whose relationship ended are printed on a `判定しない:` line. Read that state, then decide what to do
+- If everything is `Enabled`, it ends with `✅` without writing anything. If there is something to add, after accepting the typed project name, it adds only the `足す` pairs with `CreateMember` (it does not invite). This is the only write operation
+- After adding, it re-reads every pair and prints `❌` for any pair that is not `Enabled`
+- If it fails partway, it stops there and prints the pairs added and the `残り:` pairs. Running it again restarts from the reads, and the added pairs become `済み`
+- There is no entry point that removes added members. `deny-detection-stop` denies `DisassociateMember` and `DeleteMember` (security-tooling/ADR-0201)
 
-### 3.8 Macie を確かめる
+### 3.8 Confirm Macie
 
-3.7 の後と、監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0403）。読み取りだけである。
+Do this with the security account's credentials after 3.7 and before audits (security-tooling/ADR-0403). It only reads.
 
 ```sh
 make setup-security-tooling-macie-check PROFILE=<security の profile>
 ```
 
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる
-- 組織の読み取りと、管理アカウントが共有するアカウントの ID の一覧から、security のほかのアカウントを Macie のメンバーとして期待する。資格情報のアカウントの ID が一覧の security の ID と違えば、Macie を読まずに止まる。一覧に security のほかのアカウントが無ければ、Macie を読まずに止まる
-- 使うリージョン（provider の region と us-east-1）は、`usecases/security-tooling` の Macie の module の宣言から読む。宣言が読めなければ、Macie を読まずに止まる
-- 使うリージョンごとに、security の Macie の session が `ENABLED` で、組織の設定の `autoEnable` が `true` で、期待するメンバーのそれぞれの関係の状態が `Enabled` であることを読む。外れた項目と、読めなかった項目は `❌` で、ほかの項目とリージョンへ進む。メンバーの行の `❌` には、3.7 の入口を添える
-- 使うリージョンごとに、自動の機微データ検出の `status` が `ENABLED` で、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` であることも読む（security-tooling/ADR-0403 決定8）。`ALL` の間はメンバーごとの状態を変えられないので、メンバーまで有効であることをこの行で見る。外れた値と、読めなかった設定は `❌` になる
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without reading anything
+- From the organization read and the account ID list the management account shares, it expects the accounts other than security as Macie members. If the credentials' account ID differs from the security ID in the list, it stops without reading Macie. If the list has no account other than security, it stops without reading Macie
+- The used regions (the provider region and us-east-1) are read from the declaration of the Macie module in `usecases/security-tooling`. If the declaration cannot be read, it stops without reading Macie
+- For each used region, it reads that the security Macie session is `ENABLED`, that the organization configuration `autoEnable` is `true`, and that each expected member's relationship status is `Enabled`. Items that do not match and items that could not be read are `❌`, and it moves on to other items and regions. A member line's `❌` is accompanied by the 3.7 entry point
+- For each used region, it also reads that the automated sensitive data discovery `status` is `ENABLED` and that automatic enablement for members (`autoEnableOrganizationMembers`) is `ALL` (security-tooling/ADR-0403 decision 8). While it is `ALL`, the per-member state cannot be changed, so this line confirms that it is enabled down to the members. Values that do not match and settings that could not be read are `❌`
 
-### 3.9 使用の alarm が Slack まで届くことを確かめる
+### 3.9 Confirm that the usage alarm reaches Slack
 
-security の workload root を置いた後に1回、security のアカウントの break-glass の role の資格情報で行う（security-tooling/ADR-0102、ADR-0001 決定6 の昇格の条件）。使った日と目的を記録する。
+Do this once after placing the security workload root, with the credentials of the security account's break-glass role (security-tooling/ADR-0102, the promotion condition of ADR-0001 decision 6). Record the date of use and the purpose.
 
 ```sh
 make setup-security-tooling-alarm-notify PROFILE=<security の break-glass の role の profile>
 ```
 
-- profile は 3.2 と同じ形である。入口は、資格情報の role が break-glass の role であることは確かめない。出した主体の名前を、打ち込みの前に人が見る
-- alarm の名前は、`usecases/security-tooling` の Log Group の名前と、`internal/trail-log-group` の metric filter の種類（`locals` の `patterns` の key）から組む。名前の配線（module に渡す名前、metric filter と alarm の `for_each` と名前）が決めた形でなければ、CloudWatch の alarm を読まずに、状態も書き換えずに止まる。既定は宣言の先頭の種類（`root-usage`）で、`KIND=<種類>` で別の種類を選べる。5つの alarm は同じ Topic を宛先に持つので、1つで経路を確かめられる
-- break-glass の role を引き受けると、その事象で `break-glass-assume-role` などの alarm が鳴りうる。鳴っている alarm は選ばない
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、書かずに止まる。その alarm が無いか、provider の region に無いか、`OK` でないか、action が無効か、ALARM・OK・INSUFFICIENT_DATA の宛先のどれかが同じアカウントの security の `ops-notification` の Topic の1件でなければ、書かずに止まる。`ALARM` なら、実際の事象かもしれないので、先に CloudTrail で読む
-- 主体の名前とアカウント ID の末尾を出し、project の名前の入力を求める。打ち込みの後にもう一度同じ形を確かめ、alarm の ARN が打ち込みの前と同じであることを確かめてから、その alarm の状態を `ALARM` にする（`set-alarm-state`）。security の Slack の channel に、選んだ alarm の名前の ALARM の通知が1通届くことを見る。同じ channel には、ほかの使用の alarm の通知も届きうるので、名前で見分ける
-- 手で変えた状態は、次の評価で metric の値から決め直される。事象が無ければ `OK` に戻るが、事象が続けば `ALARM` のままになる。入口は、書いてから alarm の1回の評価の長さ（宣言の `period` × `evaluation_periods`）の5倍の期限まで、15秒ごとに状態を読み直す。書く直前より状態の時刻が新しい `OK` が期限までに読めれば `✅` を出す。そのとき、選んだ alarm の名前の OK の通知も1通届くことを見る。期限までに読めなければ、状態を出して NG で終わる
-- 入口が確かめるのは、書き換えの要求が成功したことと、`OK` に戻ったことまでである。届いたことは、人が Slack で見る。事象に filter が当たることは、毎月の break-glass の試験（[`organization-baseline.md`](organization-baseline.md) の 3.6）で確かめる
+- The profile has the same shape as in 3.2. The entry point does not confirm that the credentials' role is the break-glass role. A person looks at the printed principal name before typing the input
+- The alarm name is built from the Log Group name in `usecases/security-tooling` and the metric filter kinds in `internal/trail-log-group` (the keys of `patterns` in `locals`). If the name wiring (the name passed to the module, the `for_each` and names of the metric filters and alarms) is not in the decided shape, it stops without reading the CloudWatch alarm and without changing its state. The default is the first kind in the declaration (`root-usage`), and `KIND=<kind>` selects another kind. The five alarms share the same Topic as their destination, so one is enough to confirm the path
+- Assuming the break-glass role is itself an event that can fire alarms such as `break-glass-assume-role`. Do not choose an alarm that is firing
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without writing. If the alarm does not exist, is not in the provider region, is not `OK`, has actions disabled, or any of its ALARM, OK, and INSUFFICIENT_DATA destinations is not exactly one security `ops-notification` Topic in the same account, it stops without writing. If it is `ALARM`, it may be a real event, so read CloudTrail first
+- It prints the principal name and the tail of the account ID, and asks for the project name. After the input, it confirms the same shape again and confirms that the alarm's ARN is the same as before the input, then sets that alarm's state to `ALARM` (`set-alarm-state`). Watch for one ALARM notification with the chosen alarm's name to arrive in the security Slack channel. Notifications of other usage alarms can also arrive in the same channel, so tell them apart by name
+- A state changed by hand is re-decided from the metric value at the next evaluation. With no event, it returns to `OK`; if the event continues, it stays `ALARM`. After writing, the entry point re-reads the state every 15 seconds until a deadline of five times the length of one alarm evaluation (the declared `period` x `evaluation_periods`). If it reads `OK` with a state timestamp newer than right before the write by the deadline, it prints `✅`. At that point, watch for one OK notification with the chosen alarm's name to arrive as well. If it cannot read that by the deadline, it prints the state and ends NG
+- The entry point confirms only that the state-change request succeeded and that the state returned to `OK`. A person confirms arrival in Slack. That the filter matches the event is confirmed in the monthly break-glass test ([`organization-baseline.md`](organization-baseline.md) 3.6)
 
-### 3.10 IAM Access Analyzer の組織の analyzer を確かめる
+### 3.10 Confirm the IAM Access Analyzer organization analyzer
 
-security の workload root の apply の後と、監査の前に、security のアカウントの資格情報で行う（[security-tooling/ADR-0303](../../usecases/security-tooling/docs/adr/0303-organization-access-analyzer.md)）。読み取りだけである。
+Do this with the security account's credentials after the security workload root is applied and before audits ([security-tooling/ADR-0303](../../usecases/security-tooling/docs/adr/0303-organization-access-analyzer.md)). It only reads.
 
 ```sh
 make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
 ```
 
-- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる
-- analyzer の名前と使うリージョン（provider の region と us-east-1）は、`usecases/security-tooling` の analyzer の module の宣言から読む。宣言が読めないか、type が `ORGANIZATION` の literal でないか、リージョンの集合が使うリージョン（`used_by_partition`）でなければ、analyzer の一覧を読まずに止まる。使うリージョンの外は読まない
-- 使うリージョンごとに、type が `ORGANIZATION` の analyzer の一覧を読み、ちょうど1つで、名前が宣言の名前で、type が `ORGANIZATION` で、状態が `ACTIVE` であることを見る。0件・2件以上・名前の違い・type の違い・`ACTIVE` でない状態と、読めなかった一覧は `❌` で、ほかのリージョンへ進む。宣言の外の analyzer の名前は出さない。状態が `ACTIVE` でなければ、`statusReason` の code を添える
-- `DISABLED` は、委任管理者の指定か信頼アクセスが外れたときに現れる（IAM User Guide）。`make setup-organization-baseline-delegated-admin-check`・`-service-access-check` で、管理アカウントの側を確かめる。`FAILED` は、メンバーアカウントの service-linked role を作れなかったときに現れる（IAM Access Analyzer API Reference）
+- If the credentials' account is not the ACTIVE `<project>-security`, the entry point stops without reading anything
+- The analyzer name and the used regions (the provider region and us-east-1) are read from the declaration of the analyzer module in `usecases/security-tooling`. If the declaration cannot be read, the type is not the literal `ORGANIZATION`, or the region set is not the used regions (`used_by_partition`), it stops without reading the analyzer list. It does not read outside the used regions
+- For each used region, it reads the list of analyzers of type `ORGANIZATION` and checks that there is exactly one, its name is the declared name, its type is `ORGANIZATION`, and its status is `ACTIVE`. Zero, two or more, a different name, a different type, a status other than `ACTIVE`, and a list that could not be read are `❌`, and it moves on to other regions. It does not print the names of analyzers outside the declaration. If the status is not `ACTIVE`, it adds the `statusReason` code
+- `DISABLED` appears when the delegated administrator designation or trusted access has been removed (IAM User Guide). Confirm the management account side with `make setup-organization-baseline-delegated-admin-check` and `-service-access-check`. `FAILED` appears when a member account's service-linked role could not be created (IAM Access Analyzer API Reference)
 
-### 3.11 Security Hub CSPM の費用を確かめる
+### 3.11 Confirm the Security Hub CSPM cost
 
-Security Hub CSPM の標準を組織で有効にするかを決める前に行う（[README](../../usecases/security-tooling/README.md#security-hub-cspm-の標準を有効にするか)）。読み取りだけで行う。
+Do this before deciding whether to enable Security Hub CSPM standards across the organization ([README](../../usecases/security-tooling/README.md#whether-to-enable-security-hub-cspm-standards)). Do it by reading only.
 
-1. security のアカウントの使うリージョンごとに、有効な標準を `aws securityhub get-enabled-standards` で読む。
-2. 同じアカウントとリージョンごとに、Security Hub CSPM のコンソールの Usage を読む。security check と finding の数と、無料期間の残りが出る（Security Hub User Guide）。値はそのアカウントとリージョンの分だけである。
-3. 無料期間の中なら、同じアカウントとリージョンで使い続けたときの月の費用の見積もりを読む（AWS Security Hub CSPM の料金の頁）。期間が終わっていれば、請求で Security Hub CSPM と AWS Config の額を読む。
-4. メンバーのアカウントに広げたときの額は、security check の単価、finding の取り込みの単価と月の無料の枠、構成項目の単価（料金の頁）を使い、アカウントとリージョンの数と資源の数から見積もる。
-5. 額と、それを保守費として出せるかを、費用の持ち主と相談する。
+1. For each used region of the security account, read the enabled standards with `aws securityhub get-enabled-standards`.
+2. For the same account and each region, read Usage in the Security Hub CSPM console. It shows the number of security checks and findings and the remaining free trial period (Security Hub User Guide). The values cover only that account and region.
+3. If within the free trial, read the estimate of the monthly cost of continuing to use it in the same account and region (the AWS Security Hub CSPM pricing page). If the trial has ended, read the Security Hub CSPM and AWS Config amounts in billing.
+4. Estimate the amount when extended to member accounts from the number of accounts and regions and the number of resources, using the security check unit price, the finding ingestion unit price and its monthly free tier, and the configuration item unit price (the pricing page).
+5. Discuss the amount, and whether it can be covered as a maintenance cost, with the cost owner.
 
-## 4. 確かめていないこと
+## 4. What has not been confirmed
 
-- 組織の analyzer が、メンバーアカウントの資源の外部アクセスを実際に finding にすること。3.10 は analyzer の状態だけを見る
+- That the organization analyzer actually raises findings for external access to member account resources. 3.10 checks only the analyzer's state
 
-- aggregator の source の状態の行の粒度（組織に1つか、リージョンごとか）と、`SourceId` の中身。3.4 は、行の数を決め打ちにしない
-- aggregator を置いてから、データが集まるまでの時間
+- The granularity of the aggregator's source status rows (one per organization, or per region) and the contents of `SourceId`. 3.4 does not hard-code the number of rows
+- The time from placing the aggregator until data is aggregated
 
-- break-glass の role でない主体が sample finding を作ろうとしたときに、AWS が拒むこと（security に割り当てる permission set は、GuardDuty の書き込みを持たない見込みである）
-- break-glass の role でない主体が alarm の状態を書き換えようとしたときに、AWS が拒むこと（security に割り当てる permission set は、`cloudwatch:SetAlarmState` を持たない見込みである）
-- 3.9 の期限（1回の評価の長さの5倍）の中で、書き換えた状態が `OK` に戻ること。3.9 を実際に1回行うまで分からない
+- That AWS denies a principal other than the break-glass role trying to create a sample finding (the permission sets assigned to security are expected not to have GuardDuty write)
+- That AWS denies a principal other than the break-glass role trying to change an alarm's state (the permission sets assigned to security are expected not to have `cloudwatch:SetAlarmState`)
+- That the changed state returns to `OK` within the 3.9 deadline (five times the length of one evaluation). This is not known until 3.9 is actually done once
 
-- EventBridge が、顧客管理の鍵の dead-letter queue へ実際に書けること。書けなければ、配送に失敗した event は queue に残らず、alarm `-dlq-failed` に依る
-- 読み手の permission set の role が、実際に message を読めること（3.3 を、message が在るときに1回行うまで）
+- That EventBridge can actually write to the dead-letter queue with a customer managed key. If it cannot, events that failed delivery do not remain in the queue, and detection relies on the alarm `-dlq-failed`
+- That the reader permission set's role can actually read messages (until 3.3 is done once while messages exist)
 
-- 委任管理者の指定を外したリージョンで、security の detector と hub が残ること、Security Hub を指定の解除の後に無効にできること。Security Hub が有効でないリージョンの `describe-hub` が error code `InvalidAccessException` を返すこと（3.5 の入口はこの code とちょうど一致する失敗だけを「有効でない」と読む。違う code なら読み取りの失敗として止まる）
-- GuardDuty が、folder の在る GuardDuty の受けの Bucket へ finding を書けること。3.6 が状態と、最初の finding の後のアクセスログと replica を読むまで分からない
-- 書き出し先の作成のときに、GuardDuty が呼び手の資格情報で受けの Bucket を確かめるか。security の CI の role は受けの Bucket への `s3:GetBucketLocation`・`s3:PutObject` を持つが、受けの Bucket の Bucket Policy はその role を許さないので、確かめるならその要求は拒まれる（作成の結果への影響は未確認）
-- `get-findings-statistics` の `COUNT_BY_SEVERITY` が、archived の finding を数えるか（数えなければ、archived の finding だけを持つ detector を 0 件と読んで消す）
-- 委任管理者の指定が、security のアカウントで既定の標準も有効にするか（Security Hub User Guide の指定の頁は書いていない）。3.11 の手順1 は、指定の後の状態を読むだけである
+- That in regions whose delegated administrator designation was removed, the security detectors and hubs remain, and that Security Hub can be disabled after the designation is removed. That `describe-hub` in a region where Security Hub is not enabled returns the error code `InvalidAccessException` (the 3.5 entry point reads only a failure that exactly matches this code as "not enabled"; a different code stops it as a read failure)
+- That GuardDuty can write findings to the GuardDuty receiving Bucket that has folders. This is not known until 3.6 reads the status, and the access log and replica after the first finding
+- Whether GuardDuty checks the receiving Bucket with the caller's credentials when the export destination is created. The security CI role has `s3:GetBucketLocation` and `s3:PutObject` on the receiving Bucket, but the receiving Bucket's Bucket Policy does not allow that role, so if it does check, that request is denied (the effect on the creation result is unconfirmed)
+- Whether `COUNT_BY_SEVERITY` of `get-findings-statistics` counts archived findings (if it does not, a detector that holds only archived findings is read as 0 and deleted)
+- Whether the delegated administrator designation also enables the default standards in the security account (the designation page of the Security Hub User Guide does not say). Step 1 of 3.11 only reads the state after the designation

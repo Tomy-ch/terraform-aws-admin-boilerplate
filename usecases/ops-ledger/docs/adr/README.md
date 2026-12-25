@@ -1,27 +1,27 @@
 # Architecture Decision Records (ops-ledger)
 
-`ops-ledger` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `ops-ledger` use case. The repository-wide ADRs live in [`docs/adr/`](../../../../docs/adr/README.md), and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-log-archive-placement.md) | 記録の Bucket を log-archive のアカウントに1つ置く | Accepted |
+| [0001](0001-log-archive-placement.md) | Place one record Bucket per path in the log-archive account | Accepted |
 
-### 01 保管の保護
+### 01 Protection of storage
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-object-lock-retention.md) | 記録の各版を Object Lock の既定の保持でロックし、現在の版を失効させない | Accepted |
-| [0102](0102-ledger-bucket-policy.md) | Bucket Policy は、主体の例外を持たない Deny と、env ごとの書き手と読み手への Allow だけを持つ | Accepted |
-| [0103](0103-server-access-logs-to-cloudwatch.md) | 記録の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する | Accepted |
-| [0104](0104-deviations-replication-mfa-delete-notifications.md) | 記録の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない | Accepted |
-| [0105](0105-ledger-config-changed-only-by-ci-apply.md) | 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない | Proposed |
+| [0101](0101-object-lock-retention.md) | Lock each version of a record with the Object Lock default retention, and do not expire the current version | Accepted |
+| [0102](0102-ledger-bucket-policy.md) | The Bucket Policy holds only Deny statements with no principal exception and Allow statements for each env's writers and readers | Accepted |
+| [0103](0103-server-access-logs-to-cloudwatch.md) | Deliver the S3 server access logs of the record Bucket to CloudWatch Logs | Accepted |
+| [0104](0104-deviations-replication-mfa-delete-notifications.md) | Give the record Bucket no cross-region replication, MFA delete or event notification | Accepted |
+| [0105](0105-ledger-config-changed-only-by-ci-apply.md) | Do not let anyone outside the log-archive CI apply role change the record Bucket, keys or delivery | Accepted |
 
-### 02 鍵
+### 02 Key
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-ledger-key.md) | 記録の鍵をこのユースケースが持ち、plan の書き手にデータ鍵の生成だけを、apply の書き手に生成と復号を、読み手に復号だけを許す | Accepted |
+| [0201](0201-ledger-key.md) | This use case holds the record key, and allows the plan writer only data key generation, the apply writer generation and decryption, and the reader only decryption | Accepted |

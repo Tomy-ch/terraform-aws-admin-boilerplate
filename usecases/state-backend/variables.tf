@@ -7,6 +7,12 @@ variable "project" {
     condition     = can(regex("^[a-z0-9]+$", var.project))
     error_message = "project は英小文字と数字だけにしてください。"
   }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
+  }
 }
 
 variable "env" {
@@ -54,7 +60,7 @@ variable "bootstrap_executor_user_name" {
 }
 
 variable "output_reader_permission_set_name" {
-  description = "plan と apply の出力の読み手にする IAM Identity Center の permission set の名前。出力の鍵と state の鍵の Key Policy が、このアカウントのその permission set の role に、2つの出力の Bucket の object の S3 を経た復号だけを許す。IAM Identity Center の region は provider の region と同じとする。"
+  description = "plan と apply の出力の読み手にする IAM Identity Center の permission set の名前。state の鍵の Key Policy が、このアカウントのその permission set の role に、2つの出力の Bucket の object の S3 を経た復号だけを許す。IAM Identity Center の region は provider の region と同じとする。"
   type        = string
   nullable    = false
 

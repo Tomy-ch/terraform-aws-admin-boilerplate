@@ -3,7 +3,7 @@ name: tool-map
 description: >-
   Inventory every command / skill / agent registered under this project's `.claude/` directory and produce an inventory table plus a Mermaid dependency map. Use it when asking what skills exist, which ones call which, or for a periodic sweep of the agent surface. Read-only by default; writes only when `--output=file` is chosen.
 argument-hint: '[--lang=en|ja] [--output=inline|file] [--output-path=<path>] [--include=commands,skills,agents]'
-allowed-tools: Bash(ls:*), Bash(find:*), Bash(test:*), Bash(make md-fix:*), Bash(make md-lint:*), Read, Write, AskUserQuestion
+allowed-tools: Bash(ls:*), Bash(find:*), Bash(test:*), Bash(make ai-md-fix:*), Bash(make ai-md-lint:*), Read, Write, AskUserQuestion
 ---
 
 # Tool Map
@@ -20,7 +20,7 @@ Parse `$ARGUMENTS` for the following optional flags. For each flag missing or in
 | --- | --- | --- |
 | `--lang` | `en` / `ja` | `ja` |
 | `--output` | `inline` / `file` | `inline` |
-| `--output-path` | any relative path | `./TOOL_MAP.md` — only used if `--output=file`。**訳文ペアは作らない**（ADR-0701 決定7） |
+| `--output-path` | any relative path | `./TOOL_MAP.md` — only used if `--output=file`. **Do not create a translation pair** (it is a generated file; ADR-0701 decision 7 exempts generated files from translation) |
 | `--include` | comma-separated subset of `commands,skills,agents` | `commands,skills,agents` (all three) |
 
 `AskUserQuestion` fallback questions (only ask for unresolved flags):
@@ -37,7 +37,7 @@ Scan only project-level paths under the current working directory:
 
 | Type | Path glob | Entry file |
 | --- | --- | --- |
-| commands | .claude/commands/（未作成） | `<name>.md` |
+| commands | .claude/commands/ (not created) | `<name>.md` |
 | agents | `.claude/agents/` | `<name>.md` |
 
 Discovery commands (use `Bash` with `find` / `ls`, then `Read` per file):
@@ -67,7 +67,7 @@ For each entry found, read its frontmatter and body. Extract:
 | Model override | `model:` | — | `model:` |
 | Path | relative to working dir | relative to working dir | relative to working dir |
 
-Description should be truncated to the first sentence (or ~120 characters) for the inventory table.
+Truncate each description to the first sentence (or about 120 characters) for the inventory table.
 
 ## Step 4. Detect Dependencies
 
@@ -151,19 +151,19 @@ A short prose section calling out:
 When `--output=file`, after writing the report run:
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
 
-If `make md-lint` reports remaining errors:
+If `make ai-md-lint` reports remaining errors:
 
 1. Read the lint output.
 2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make md-fix` then `make md-lint` until clean.
+3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
 
-Do NOT report the command as complete until `make md-lint` exits cleanly.
+Do NOT report the command as complete until `make ai-md-lint` exits cleanly.
 
 `make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to the report. List any such files when reporting completion so the user can review the broader change set.
 
@@ -175,7 +175,7 @@ When `--output=inline`, skip this step (no file was written).
 - Scan scope is **project-level only**. Do NOT read or list anything under `~/.claude/`.
 - Plugin-provided entries are out of scope.
 - Do NOT modify any scanned entry. This command only inspects.
-- If .claude/commands/（未作成）, `.claude/skills/`, or `.claude/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
+- If .claude/commands/ (not created), `.claude/skills/`, or `.claude/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
 
 ## Checklist
 
@@ -188,5 +188,5 @@ Before reporting completion, confirm:
 - [ ] Dependencies detected per the documented rules (self-refs excluded; broken edges recorded)
 - [ ] Report contains Summary, Inventory Tables, Dependency Graph (Mermaid), Notes
 - [ ] Standalone entries appear as isolated nodes in the graph
-- [ ] If `--output=file`, the file was written and `make md-lint` exits cleanly
+- [ ] If `--output=file`, the file was written and `make ai-md-lint` exits cleanly
 - [ ] If `--output=file`, no other path outside the confirmed output (and `make md-fix` side effects) was modified

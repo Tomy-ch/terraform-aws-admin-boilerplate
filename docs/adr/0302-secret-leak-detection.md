@@ -1,4 +1,4 @@
-# ADR-0302: 履歴への秘密の混入を独立した検証レイヤーとして扱う
+# ADR-0302: Treat secrets leaking into history as an independent verification layer
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,143 +7,143 @@
 
 ## Context
 
-ADR-0501 決定4 が割り当てた道具は、いずれもTerraformコードの誤りを対象としている。リポジトリの履歴に秘密が入ることは、そのどれとも異なる故障モードであり、現在どの道具も担当していない。
+The tools ADR-0501 decision 4 assigned all target errors in Terraform code. A secret entering the repository's history is a failure mode different from all of them, and no tool currently covers it.
 
-Terraformリポジトリでこの経路が開くのは、設計の結果ではなく事故としてである。
+In a Terraform repository, this path opens by accident, not as a result of design.
 
-- `terraform.tfstate` の誤コミット。stateは sensitive な値を平文で保持するため、1度の混入で全量が漏れる
-- `*.tfvars` へ書いた接続情報や資格情報
-- backend設定・provider設定への資格情報の直書き
-- `terraform show` や plan の出力を貼り付けたファイル
+- Committing `terraform.tfstate` by mistake. State holds sensitive values in plain text, so a single leak exposes all of them
+- Connection details or credentials written into `*.tfvars`
+- Credentials hard-coded into backend or provider configuration
+- Files into which the output of `terraform show` or a plan was pasted
 
-ADR-0602 決定12 が長期のアクセスキーをCIから排除し、ADR-0203 決定4 が任意のJSON入力を禁じていることで、**設計に沿って書く限り**秘密がコードへ入る経路は狭い。しかし混入は設計の外で起きる。設計が狭めたのは意図的な経路であって、事故の経路ではない。
+ADR-0602 decision 12 removes long-term access keys from CI, and ADR-0203 decision 4 forbids arbitrary JSON input, so **as long as code is written along the design**, the paths by which secrets enter code are narrow. But leaks happen outside the design. What the design narrowed are the intentional paths, not the accidental ones.
 
-さらに、一度混入した秘密はファイルを削除しても履歴に残る。ADR-0501 決定4 のSecurityレイヤーの道具が走査するのは作業ツリーのファイルであり、削除済みの過去のcommitは対象外である。**検出できる期間が、混入から削除までに限られる道具しか持っていない。**
+Moreover, a secret that has leaked once stays in history even after the file is deleted. The tools of the Security layer in ADR-0501 decision 4 scan the files of the working tree, and deleted past commits are outside their target. **The only tools in place can detect a leak only in the window from the leak until the deletion.**
 
-本リポジトリはボイラープレートである。秘密を貼り付けるのはテンプレートを利用する側であり、この検出はテンプレートに含まれていなければ利用者へ届かない。
+This repository is a boilerplate. The ones who paste secrets are those who use the template, and this detection does not reach users unless it is included in the template.
 
 ## Decision
 
-### レイヤーの追加
+### Adding the layer
 
-1. 「リポジトリの履歴への秘密の混入」を独立した故障モード（Secret Scan レイヤー）とする。実AWSを要しない。本レイヤーは ADR-0401 決定4 のテストレイヤーに属さないため、道具の割当は ADR-0501 決定4 の表ではなく本 ADR の決定2 が持つ。
+1. Treat "secrets leaking into the repository's history" as an independent failure mode (the Secret Scan layer). It does not need real AWS. This layer does not belong to the test layers of ADR-0401 decision 4, so the tool assignment is held by decision 2 of this ADR, not by the table of ADR-0501 decision 4.
 
-2. 本レイヤーは、取りこぼし方の異なる検出器を併置し、**いずれか1つが検出すれば通さない**。合格は、すべての検出器が検出しなかったことを意味する。
+2. This layer places side by side detectors that miss things in different ways, and **does not pass if any one of them detects**. A pass means that none of the detectors detected anything.
 
-   | 道具 | 走査対象 |
+   | Tool | Scan target |
    | --- | --- |
-   | gitleaks | commit と履歴（決定6 の範囲） |
-   | trufflehog | commit と履歴（決定6 の範囲） |
-   | Trivy の secret scanning | 作業ツリー |
+   | gitleaks | Commits and history (the range of decision 6) |
+   | trufflehog | Commits and history (the range of decision 6) |
+   | Trivy secret scanning | Working tree |
 
-   gitleaksは正規表現とエントロピーの網で広く拾い、Trivyは誤検知の少ない整理されたルールを持ち、trufflehogは発行元ごとの検出器の集合を持つ。三者は異なる取りこぼしを持つ。
+   gitleaks catches widely with a net of regular expressions and entropy, Trivy has curated rules with few false positives, and trufflehog has a set of per-issuer detectors. The three miss different things.
 
-   本レイヤーは ADR-0501 決定4 の表の外にあり、同決定の「各レイヤーの権威を1つとする」は及ばない。権威を1つにする目的は、同じ所見への判定の食い違いと、抑止の分散を防ぐことにある。本レイヤーでは判定が食い違わない —— どの検出器の検出も不合格である。抑止の分散は受け入れ、決定9 のとおり検出器ごとに置く。秘密の取りこぼしは、他の検査と異なり後から取り返せない（決定12）。
+   This layer is outside the table of ADR-0501 decision 4, and that decision's "one authority per layer" does not reach it. The purpose of a single authority is to prevent conflicting verdicts on the same finding and scattered suppressions. In this layer verdicts do not conflict: a detection by any detector is a failure. Scattered suppressions are accepted, and they are placed per detector as decision 9 says. Unlike other checks, a missed secret cannot be recovered later (decision 12).
 
-   trufflehogは、候補を発行元のAPIへ送って有効性を確かめる検証を行わずに実行する。検証の宛先は検出器ごとに異なり列挙できず、runnerの外向き通信を一覧で絞る構成（ADR-0702 決定20-23）と両立しない。また、検証の成否で合否を分けない —— 無効と判定される候補も、混入の事実である（決定4）。
-3. 本レイヤーはTerraformコードの正しさを検証しない。したがって Terraform のコードの置き場に限らず、リポジトリ全体を対象とする。
+   trufflehog runs without verification, which sends candidates to the issuer's API to confirm validity. The verification destinations differ per detector and cannot be enumerated, and this is incompatible with the configuration that narrows the runner's outbound traffic to a list (ADR-0702 decisions 20-23). Nor is pass or fail split by the result of verification: a candidate judged invalid is still the fact of a leak (decision 4).
+3. This layer does not verify the correctness of Terraform code. Therefore it targets the whole repository, not only the places where Terraform code lives.
 
 ### fail-closed
 
-4. 検出時は通さない。報告のみを行い通過させる構成を採らない。
-5. 秘密の検出を、ADR-0501 決定14（検査を無条件にskipしない）の適用対象とする。開発やテストを容易にする目的での無効化を認めない。
+4. On detection, do not pass. Do not adopt a configuration that only reports and lets it through.
+5. Secret detection is subject to ADR-0501 decision 14 (checks are not skipped unconditionally). Disabling it to make development or testing easier is not allowed.
 
-### 実行の契機と範囲
+### Trigger and range of execution
 
-6. 実行契機ごとの走査範囲を次とする。
+6. The scan range per trigger is as follows.
 
-   | 契機 | 範囲 |
+   | Trigger | Range |
    | --- | --- |
-   | Pull Request | base から HEAD までのcommit範囲 |
-   | 線への push | push した commit から届く全履歴 |
-   | 定期実行 | 全履歴（取得したすべての ref から届く履歴） |
-   | ローカル（hookレイヤー導入後） | pushしようとしているcommit範囲 |
+   | Pull Request | The commit range from base to HEAD |
+   | Push to a line | The full history reachable from the pushed commit |
+   | Scheduled run | The full history (the history reachable from every fetched ref) |
+   | Local (after the hook layer is introduced) | The commit range about to be pushed |
 
-   各契機で、決定2 の道具のうち commit と履歴を走査するもの（gitleaks・trufflehog）が、この範囲を走査する。範囲の起点、または push した commit が解決できない場合は、0件の走査として通さず、検査の不全として落とす（決定4）。
+   On each trigger, the tools of decision 2 that scan commits and history (gitleaks, trufflehog) scan this range. When the start of the range or the pushed commit cannot be resolved, it does not pass as a scan of zero items; it fails as a failure of the check (decision 4).
 
-   線への push の範囲を、その commit から届く履歴に限るのは、線の合否を、線に入った commit だけで決めるためである。線の外の branch にだけある commit は、定期実行が走査する（決定8）。
+   The range for a push to a line is limited to the history reachable from that commit so that the line's pass or fail is decided only by the commits that entered the line. Commits that exist only on branches outside the line are scanned by the scheduled run (decision 8).
 
-7. ローカルのhookはfast feedbackであり、強制はCIが持つ（ADR-0501 決定26）。hookレイヤーの導入前は、CIのみで本レイヤーが成立する。
-8. 定期実行で全履歴を対象とするのは、検出ルールの更新によって、過去のcommitが後から検出対象になるためである。Pull Request契機の差分走査だけでは、ルール更新前に入った秘密を発見できない。
+7. The local hook is fast feedback, and CI holds the enforcement (ADR-0501 decision 26). Before the hook layer is introduced, this layer holds with CI alone.
+8. The scheduled run targets the full history because updates to detection rules make past commits detectable after the fact. A diff scan on Pull Requests alone cannot find secrets that entered before a rule update.
 
-### 抑止
+### Suppression
 
-9. 抑止はADR-0501 決定13 に従う。単位はfingerprint（path + rule + 行）またはpathとし、ルールやスキャナ単位の無効化を認めない。抑止は検出した道具自身の設定に置き、ある道具の抑止を他の道具の検出へ流用しない。fingerprintによる抑止を持たない道具はpathを単位とする。検出した行へ置く無視の印（gitleaks の `gitleaks:allow`、trufflehog の `trufflehog:ignore`）は無効にして走査する —— 印は理由を伴わず、抑止の一覧の外で増えるためである。
+9. Suppression follows ADR-0501 decision 13. The unit is a fingerprint (path + rule + line) or a path, and disabling per rule or per scanner is not allowed. A suppression is placed in the configuration of the tool that detected it, and one tool's suppression is not reused for another tool's detection. A tool without fingerprint suppression uses the path as the unit. Ignore markers placed on the detected line (gitleaks's `gitleaks:allow`, trufflehog's `trufflehog:ignore`) are disabled when scanning, because a marker carries no reason and grows outside the suppression list.
 
-   抑止は、それが要る契機にだけ適用する。履歴にだけ残る検出の抑止は全履歴の走査にだけ置き、commit範囲と作業ツリーの走査を狭めない。
-10. 各エントリに「なぜ秘密でないか」を記述する。理由を書けないものは抑止せず、値そのものを消す。
+   A suppression is applied only to the trigger that needs it. A suppression for a detection that remains only in history is placed only on the full-history scan, and does not narrow the commit-range and working-tree scans.
+10. Each entry states "why it is not a secret". What cannot be given a reason is not suppressed; the value itself is removed.
 
-### 検出後の扱い
+### Handling after detection
 
-11. 秘密の混入を検出した場合、**第一手を当該資格情報の失効（rotate）とする。** 履歴からの除去を第一手としない。
-12. 決定11 の理由は、履歴を書き換えても、当該commitがpush済みであれば漏洩の事実は取り消せないことにある。除去は露出の継続を止めるが、既に起きた露出を無効化しない。失効のみがそれを行う。
-13. 履歴の書き換えは、失効とは独立した判断とする。実行は人の決定による（AGENTS.md のトリップワイヤ）。エージェントが自らの判断で履歴を書き換えない。
-14. 防止と検出を混同しない。`.gitignore` によるstateの非追跡は防止であり、本レイヤーは防止が破れたことの検出である。防止があることを理由に検出を省かない。
+11. When a leaked secret is detected, **the first move is to revoke (rotate) the credential.** Removing it from history is not the first move.
+12. The reason for decision 11 is that, once the commit has been pushed, rewriting history cannot undo the fact of the leak. Removal stops continued exposure but does not invalidate exposure that has already happened. Only revocation does that.
+13. Rewriting history is a decision independent of revocation. Executing it rests on a human decision (the trip-wires of AGENTS.md). An agent does not rewrite history on its own judgment.
+14. Do not confuse prevention with detection. Not tracking state through `.gitignore` is prevention, and this layer is the detection that prevention has broken. Do not skip detection because prevention exists.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Trivyのsecret scanningで代替する
+### Option A: Substitute Trivy secret scanning
 
-道具が増えない。ただし走査対象が作業ツリーのファイルであるため、削除済みのcommitに残る秘密を検出できない。検出可能な期間が混入から削除までに限られ、最も危険な状態（削除されたが履歴に残る）が対象外になる。
+No tool is added. However, its scan target is the files of the working tree, so it cannot detect secrets that remain in deleted commits. The detectable window is limited to the time from the leak until the deletion, and the most dangerous state (deleted but remaining in history) falls outside the target.
 
-### 案B: 検出するが通過させ、報告のみとする
+### Option B: Detect but let it through, reporting only
 
-導入時の摩擦が小さい。ただし秘密の混入は、他の検査結果と異なり時間の経過で悪化する（pushされた時点で露出が始まる）。報告を後追いで処理する運用は、露出時間をそのまま延ばす。
+The friction at introduction is small. However, unlike other check results, a leaked secret gets worse with time (exposure starts the moment it is pushed). An operation that handles reports after the fact extends the exposure time by exactly that much.
 
-### 案C: GitHubのsecret scanning機能に委ねる
+### Option C: Leave it to GitHub's secret scanning
 
-追加の配線が不要で、既知のprovider形式に対する精度も高い。ただし検出はpush後であり、混入を止められない。また対象となるパターンはプラットフォーム側が決めるため、本リポジトリ固有の値（backend設定、tfvars の慣習的なキー名）を対象に含められない。併用は妨げないが、本レイヤーの代替としない。
+No additional wiring is needed, and its accuracy on known provider formats is high. However, detection happens after the push and cannot stop the leak. Also, the platform decides the target patterns, so values specific to this repository (backend configuration, the conventional key names in tfvars) cannot be included in the target. Using it alongside is not prevented, but it does not substitute for this layer.
 
-### 案D: gitleaksだけで commit と履歴を走査する
+### Option D: Scan commits and history with gitleaks alone
 
-抑止の置き場が1つになり、道具も少ない。ただし履歴を走査する検出器が1つになり、その検出器の集合が対象としない形式の秘密は、ルールが更新されるまで履歴からも作業ツリーからも見つからない。混入の取りこぼしは後から取り返せない（決定12）ため、置き場の分散より検出器の重なりを取る。
+There is one place for suppressions, and fewer tools. However, only one detector scans history, and secrets in formats its detector set does not target are found neither in history nor in the working tree until the rules are updated. A missed leak cannot be recovered later (decision 12), so overlapping detectors are preferred even though the places for suppressions are spread out.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: Trivyで代替 | 案B: 報告のみ | 案C: プラットフォームに委譲 | 案D: gitleaksのみ | 採用案: 複数の検出器でfail-closed |
+| Axis | Option A: substitute Trivy | Option B: report only | Option C: delegate to the platform | Option D: gitleaks only | Adopted: fail-closed with several detectors |
 | --- | --- | --- | --- | --- | --- |
-| Security | 低（履歴が対象外） | 低（露出時間が延びる） | 中（push後の検出） | 中（検出器の集合が1つ） | 高 |
-| Testability | 中 | 中 | 低（検出条件を制御できない） | 高 | 高 |
-| Contract Clarity | 中 | 中 | 中 | 高（抑止の置き場が1つ） | 中（抑止が道具ごとに分かれる） |
-| Scope Control | 高（道具が増えない） | 中 | 高 | 中（道具が1つ増える） | 低（道具が2つ増える） |
-| 導入時の摩擦 | 低 | 低 | 低 | 高（意図的） | 高（意図的） |
+| Security | Low (history out of target) | Low (exposure time extends) | Medium (detection after push) | Medium (one detector set) | High |
+| Testability | Medium | Medium | Low (detection conditions cannot be controlled) | High | High |
+| Contract Clarity | Medium | Medium | Medium | High (one place for suppressions) | Medium (suppressions split per tool) |
+| Scope Control | High (no tool added) | Medium | High | Medium (one tool added) | Low (two tools added) |
+| Friction at introduction | Low | Low | Low | High (deliberate) | High (deliberate) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 道具の総数を初期導入の範囲に留めること
-- 誤検知が出た際に、その場で通過させる手段
-- 検出を後追いで処理する運用
-- 抑止の置き場を1つにすること（検出器ごとに分かれる）
-- 検出した資格情報が有効かどうかの確認（trufflehog の検証）
+- Keeping the total number of tools within the initial adoption
+- A means to let a false positive through on the spot
+- An operation that handles detections after the fact
+- A single place for suppressions (they split per detector)
+- Confirming whether a detected credential is valid (trufflehog's verification)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 検出ルールが対象とする形式の秘密について、Pull Requestの範囲で混入を止めること。ルール更新後に過去のcommitを再評価すること
-- 保証しないこと: どの検出器のルールも対象としない形式の秘密の検出。検出した資格情報が有効かどうかの判定。既にpushされた秘密の露出が無かったことにできること
+- Guaranteed: for secrets in formats the detection rules target, a leak is stopped within the range of a Pull Request. Past commits are re-evaluated after a rule update
+- Not guaranteed: detection of secrets in formats no detector's rules target. Judging whether a detected credential is valid. Being able to make the exposure of an already pushed secret as if it never happened
 
-## 検証方法
+## Verification
 
-- Static Analysis: Secret Scanのジョブが存在し、失敗時にPull Requestを通さない設定であること（決定4）
-- Static Analysis: Trivyのsecret scanningが、本走査の前に実行時に作った偽の秘密を検出できること（決定2、`make trivy-secret` が本走査の前に走らせる canary）
-- Static Analysis: gitleaksが、本走査と同じ引数・設定・抑止で、実行時に作った偽の資格情報を commit した一時のリポジトリから、commit範囲・push した commit から届く履歴・全履歴のそれぞれで検出できること（決定2・6、`make secret-scan` が本走査の前に走らせる canary）。gitleaksは検出と異常終了を同じ終了コードで返すので、終了コードだけでは検出器が働いたことを確かめられない
-- Static Analysis: trufflehogが、本走査と同じ引数で、実行時に作った偽の資格情報を commit した一時のリポジトリから検証なしで検出できること（決定2、`make trufflehog-scan` が本走査の前に走らせる canary）
-- Unit Test（`scripts/secret-scan`）: commit範囲の走査が、範囲の起点が空のときと解決できないときに、検出器を起動せずに通さないこと（決定6）
-- Unit Test（`scripts/secret-scan`）: 線への push の走査が、push した commit を解決できないときに、検出器を起動せずに通さないこと（決定6）
-- Static Analysis: 抑止エントリがfingerprintまたはpath単位であり、理由を伴うこと（決定9・10、`make secret-suppression-lint`）。抑止を広げても走査は緑のまま残るので、単位と理由は走査とは別に検める。検めるのは理由の欄が撤回条件を含むことまでで、理由の正しさは検査しない
-- Static Analysis: 定期実行のジョブが全履歴を対象としていること（決定6・8）
+- Static Analysis: the Secret Scan job exists and is configured not to let a Pull Request through on failure (decision 4)
+- Static Analysis: Trivy secret scanning can detect a fake secret created at run time before the main scan (decision 2; `make trivy-secret` runs this canary before the main scan)
+- Static Analysis: gitleaks, with the same arguments, configuration and suppressions as the main scan, can detect a fake credential created at run time and committed to a temporary repository, in each of the commit range, the history reachable from the pushed commit, and the full history (decisions 2 and 6; `make secret-scan` runs this canary before the main scan). gitleaks returns detection and abnormal termination with the same exit code, so the exit code alone cannot confirm that the detector worked
+- Static Analysis: trufflehog, with the same arguments as the main scan, can detect without verification a fake credential created at run time and committed to a temporary repository (decision 2; `make trufflehog-scan` runs this canary before the main scan)
+- Unit Test (`scripts/lint/secret-scan`): the commit-range scan, when the start of the range is empty and when it cannot be resolved, does not pass without starting the detectors (decision 6)
+- Unit Test (`scripts/lint/secret-scan`): the push-to-a-line scan, when the pushed commit cannot be resolved, does not pass without starting the detectors (decision 6)
+- Static Analysis: suppression entries are per fingerprint or per path and carry a reason (decisions 9 and 10; `make secret-suppression-lint`). Widening a suppression leaves the scan green, so the unit and the reason are inspected separately from the scan. What is inspected is only that the reason field includes a withdrawal condition; the correctness of the reason is not checked
+- Static Analysis: the scheduled job targets the full history (decisions 6 and 8)
 
-## 影響
+## Consequences
 
-- pinする道具が2つ増える（gitleaks・trufflehog。ADR-0501 決定19）。
-- Trivyの実行にscannerの指定が必要になる。
-- 抑止が検出器ごとの設定ファイルに分かれる。同じ値が複数の検出器に当たれば、それぞれに理由を書く。
-- trufflehogのライセンスはAGPL-3.0である。本リポジトリは改変しないバイナリを取得して実行するだけで、配布しない（ツールランナーのイメージは配送物ではない）。この前提の下で利用している。
-- 秘密の混入が検出された場合、対応の起点は資格情報の失効になる。履歴の書き換えは、それとは別に判断される。
+- Two more tools are pinned (gitleaks, trufflehog; ADR-0501 decision 19).
+- Running Trivy requires specifying the scanner.
+- Suppressions split into per-detector configuration files. When the same value hits several detectors, a reason is written for each.
+- trufflehog's license is AGPL-3.0. This repository only fetches and runs an unmodified binary and does not distribute it (the tool runner's image is not a deliverable). It is used under this premise.
+- When a leaked secret is detected, the response starts with revoking the credential. Rewriting history is decided separately from that.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 混入の検出がゼロのまま推移し、定期実行の全履歴走査が費用に見合わなくなった場合
-- 決定2 の道具のいずれかが保守されなくなった場合
-- 2つの検出器の所見が恒常的に一致し、検出器を重ねても取りこぼしが減らないと分かった場合
-- trufflehogを改変する、またはそれを含むイメージを配布することになった場合（影響のライセンスの前提が崩れる）
-- Terraformが、stateおよびplanに sensitive な値を平文で含めない構成を標準とした場合
+- When detected leaks stay at zero and the scheduled full-history scan no longer justifies its cost
+- When any tool of decision 2 is no longer maintained
+- When the findings of the two detectors consistently match and overlapping detectors turns out not to reduce misses
+- When trufflehog is modified, or an image containing it is distributed (the license premise in Consequences breaks)
+- When Terraform makes a configuration that does not include sensitive values in plain text in state and plans the standard

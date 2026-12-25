@@ -1,102 +1,102 @@
-# ops-ledger 手順書
+# ops-ledger runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`usecases/ops-ledger/README.md`](../../usecases/ops-ledger/README.md)）を置き、各 env の ops-migrate の role が記録を読み書きできる状態にする（[ADR-0606](../adr/0606-out-of-band-aws-operations.md) 決定12・16）。記録の Bucket は log-archive の workload root（`env/log-archive`）が作る。各 env の ops-migrate の role は、その env の identity root（deployment-identity）が作る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定24）。
+Place the ops-migrate record Bucket and key ([`usecases/ops-ledger/README.md`](../../usecases/ops-ledger/README.md)) in the log-archive account, and bring each env's ops-migrate roles to a state where they can read and write records ([ADR-0606](../adr/0606-out-of-band-aws-operations.md) decisions 12 and 16). The log-archive workload root (`env/log-archive`) creates the record Bucket. Each env's identity root (deployment-identity) creates that env's ops-migrate roles ([deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) decision 24).
 
-鍵の Key Policy は ops-migrate の role を名指し、log-archive のほかの env の role の IAM policy は鍵の完全な ARN を名指す。そのため、apply を次の順に分ける。
+The key's Key Policy names the ops-migrate roles, and the IAM policies of the roles in the envs other than log-archive name the key's full ARN. The apply is therefore split into the following order.
 
-| 段 | 何を apply するか | 何が整うか |
+| Stage | What to apply | What becomes ready |
 | --- | --- | --- |
-| identity の段1 | 6つの env の identity root（`ops_ledger_key_lookup = false`） | ops-migrate の3つの role。鍵の文は無い |
-| 記録の Bucket | log-archive の workload root（CI の昇格の apply） | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
-| 手元の経路の記録の Bucket | log-archive の workload root（CI の昇格の apply） | 手元の経路（ADR-0606 決定19）の記録の Bucket（`<project>-log-archive-ops-local`）・鍵・alias・アクセスログの配送元。Key Policy と Bucket Policy は各 env の break-glass の role だけを名指す |
-| identity の段2 | admin・security・dev・stg・prd の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
-| 最初の plan | dev の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
+| identity stage 1 | The identity roots of the six envs (`ops_ledger_key_lookup = false`) | The three ops-migrate roles. No statement for the key |
+| Record Bucket | The log-archive workload root (CI promotion apply) | The record Bucket, key, alias, and access logs. The Key Policy names each env's roles |
+| Local-path record Bucket | The log-archive workload root (CI promotion apply) | The record Bucket for the local path (ADR-0606 decision 19) (`<project>-log-archive-ops-local`), key, alias, and access log delivery source. The Key Policy and Bucket Policy name only each env's break-glass role |
+| identity stage 2 | The identity roots of admin, security, dev, stg, and prd (`ops_ledger_key_lookup = true`) | Each role's IAM policy names the key's full ARN looked up from the alias. The CI entry registry starts confirming the denial of assume for the three ops kinds |
+| First plan | Dispatching ops-plan in dev | Plan writes pass with real requests (3.5) |
 
-リポジトリの宣言は段2 である（admin・security・dev・stg・prd の identity root の `ops_ledger_key_lookup` が `true`、CI の入口の登録簿の ops の3つの種別が `DeniedAlways`）。記録の Bucket がまだ無いアカウントの組に当てるときは、段1 の宣言（`false` と `DeniedAfterStage2`）に戻してから identity の段1 を apply し、3.3 で段2 に戻す。段2 の宣言のまま記録の鍵の無いアカウントで plan すると、3.3 の 2 と同じ data source のエラーで落ちる。
+The repository's declaration is stage 2 (`ops_ledger_key_lookup` in the identity roots of admin, security, dev, stg, and prd is `true`, and the three ops kinds in the CI entry registry are `DeniedAlways`). When applying to a set of accounts that does not have the record Bucket yet, revert to the stage 1 declaration (`false` and `DeniedAfterStage2`), apply identity stage 1, and return to stage 2 in 3.3. Planning with the stage 2 declaration in an account without the record key fails with the same data source error as 2 of 3.3.
 
-人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
+What a human does is the apply of each stage and one confirmation before switching to stage 2. An agent dispatches neither the apply of any stage nor the entry points of this runbook (trip-wire 8 of [AGENTS.md](../../AGENTS.md)).
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| 所有者 | 各段の apply（CI の昇格の apply） |
-| log-archive の読み取りの profile を持つ人 | 段2 へ切り替える前の確認 |
-| リポジトリの管理者 | 段2 へ切り替える Pull Request |
+| The owner | The apply of each stage (CI promotion apply) |
+| A person who holds a read profile for log-archive | The confirmation before switching to stage 2 |
+| The repository administrator | The Pull Request that switches to stage 2 |
 
-前提:
+Prerequisites:
 
-- 6つの env（admin・security・log-archive・dev・stg・prd）の identity root が、ops-migrate の role を持つ形で apply されていること（段1）。GitHub の environment（`<env>-ops-plan`・`-ops-apply`・`-ops-verify`）は、role より前に `make apply-environments` で作られている
-- 手元の端末に、IAM Identity Center の `<project>-read-only` の permission set の、log-archive のアカウントの profile が在ること（[`audit-evidence.md`](audit-evidence.md) の前提と同じ profile）
-- この手順書の make の入口は読み取りだけである。region を log-archive の workload root の provider の region から読む
+- The identity roots of the six envs (admin, security, log-archive, dev, stg, prd) must be applied in a form that has the ops-migrate roles (stage 1). The GitHub environments (`<env>-ops-plan`, `-ops-apply`, `-ops-verify`) are created by `make setup-environments-apply` before the roles
+- The local terminal must have a profile for the log-archive account with the IAM Identity Center `<project>-read-only` permission set (the same profile as the prerequisites of [`audit-evidence.md`](audit-evidence.md))
+- The make entry points of this runbook are read-only. They read the region from the provider region of the log-archive workload root
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- log-archive のアカウントに、記録の Bucket（`<project>-log-archive-ops-ledger-<アカウント ID>-<region>-an`）が在り、Object Lock の既定の保持が COMPLIANCE・`env/log-archive/main.tf` の `module "ops_ledger"` の `retention_days` の日数である
-- 記録の鍵の alias（`alias/<project>-log-archive-ops-ledger`）が Enabled の鍵を指し、その Key Policy が、記録の書き手と読み手の env（`env/log-archive/main.tf` の local `ops_envs`）のうち log-archive のほかの env のアカウントの root に、その alias を指した `kms:DescribeKey` だけを許す
-- admin・security・dev・stg・prd の identity root が `ops_ledger_key_lookup = true` で apply され、ops-migrate の role の IAM policy が記録の鍵の完全な ARN を名指す
-- `protect-log-vault` が、記録の Bucket・鍵・alias・配送の変更を、log-archive のアカウントの CI の apply の role の外に拒む（管理アカウントの identity root が当てる。段によらない）
-- log-archive のアカウントに、手元の経路の記録の Bucket（`<project>-log-archive-ops-local-<アカウント ID>-<region>-an`）と鍵（alias `alias/<project>-log-archive-ops-local`）が在り、`protect-log-vault` がその Bucket・鍵・alias・配送元の変更も拒む
+- The log-archive account has the record Bucket (`<project>-log-archive-ops-ledger-<account-id>-<region>-an`), and its Object Lock default retention is COMPLIANCE for the number of days in `retention_days` of `module "ops_ledger"` in `env/log-archive/main.tf`
+- The record key alias (`alias/<project>-log-archive-ops-ledger`) points to an Enabled key, and its Key Policy allows only `kms:DescribeKey` targeting that alias to the account roots of the envs other than log-archive among the record writer and reader envs (local `ops_envs` in `env/log-archive/main.tf`)
+- The identity roots of admin, security, dev, stg, and prd are applied with `ops_ledger_key_lookup = true`, and the ops-migrate roles' IAM policies name the record key's full ARN
+- `protect-log-vault` denies changes to the record Bucket, key, alias, and delivery outside the CI apply role of the log-archive account (the management account's identity root applies it; independent of the stage)
+- The log-archive account has the local-path record Bucket (`<project>-log-archive-ops-local-<account-id>-<region>-an`) and key (alias `alias/<project>-log-archive-ops-local`), and `protect-log-vault` also denies changes to that Bucket, key, alias, and delivery source
 
-## 3. 手順
+## 3. Procedure
 
-### 3.1 log-archive の workload root で記録の Bucket を作る
+### 3.1 Create the record Bucket in the log-archive workload root
 
-1. 段1 の identity root の apply が6つの env のすべてで済み、各アカウントに `<project>-<env>-ci-ops-plan`・`-ci-ops-apply`・`-ci-ops-verify` の role が在ることを確かめる。欠けていると、次の apply で Key Policy か Bucket Policy の書き込みが、名指す主体が無いために落ちる。そのときは、欠けた identity root を apply してから、次の apply を走らせ直す
-2. log-archive の workload root を、CI の昇格の apply で apply する。CI の apply の role は `protect-log-vault` の例外である
+1. Confirm that the stage 1 identity root apply has finished in all six envs, and that each account has the roles `<project>-<env>-ci-ops-plan`, `-ci-ops-apply`, and `-ci-ops-verify`. If any is missing, the next apply fails to write the Key Policy or Bucket Policy because a named principal does not exist. In that case, apply the missing identity root, then rerun the next apply
+2. Apply the log-archive workload root with the CI promotion apply. The CI apply role is an exception to `protect-log-vault`
 
-注意: 手元の apply（break-glass の role）では記録を作れない。既にある `protect-log-vault` の `DenyVaultLogResourcePolicyChange` が、アクセスログの Log Group の resource policy の書き込みを拒む。
+Note: a local apply (break-glass role) cannot create the records. The existing `DenyVaultLogResourcePolicyChange` of `protect-log-vault` denies writing the resource policy of the access log Log Group.
 
-### 3.2 段2 へ切り替える前に、記録の鍵と Bucket を確かめる
+### 3.2 Before switching to stage 2, confirm the record key and Bucket
 
-1. 次の入口が、すべての項目を `✅`・`❌` で出す。1つでも NG なら NG で終わる
+1. The following entry point prints every item as `✅` or `❌`. If even one is NG, it ends NG
 
    ```sh
    make setup-ops-ledger-stage2-check PROFILE=<log-archive の read-only の profile>
    ```
 
-   - 記録の鍵の alias が、このアカウントの Enabled の鍵を指すこと。alias が無ければ、Key Policy を読まずに NG を出す
-   - 鍵の Key Policy の `CrossAccountDescribeKey` の文が、`env/log-archive/main.tf` の local `ops_envs`（`module "ops_ledger"` の `writers`・`readers` をこれから組む）の log-archive のほかの env のアカウントの root のちょうどその集合に、alias を指した `kms:DescribeKey` だけを Allow で許すこと。アカウントは、管理アカウントと、管理アカウントが組織へ共有するアカウントの ID の一覧から引く。一覧に在って `ops_envs` に無い env（閉じる前のアカウントなど）は名指さない
-   - 記録の Bucket の Object Lock が有効で、既定の保持が COMPLIANCE・`module "ops_ledger"` の `retention_days` の日数であること
+   - The record key alias points to an Enabled key in this account. If the alias does not exist, it reports NG without reading the Key Policy
+   - The `CrossAccountDescribeKey` statement of the key's Key Policy Allows only `kms:DescribeKey` targeting the alias to exactly the set of account roots of the envs other than log-archive in local `ops_envs` of `env/log-archive/main.tf` (from which the `writers` and `readers` of `module "ops_ledger"` are built). Accounts are looked up from the management account and the list of account IDs the management account shares with the organization. An env in the list but not in `ops_envs` (such as an account before closing) is not named
+   - The record Bucket's Object Lock is enabled, and its default retention is COMPLIANCE for the number of days in `retention_days` of `module "ops_ledger"`
 
-   入口は、資格情報のアカウントが、共有のアカウントの ID の一覧の log-archive であることを先に確かめる。違えば項目を出さずに止まる。出力は項目と env のアカウントの数だけで、アカウントの ID を出さない。
+   The entry point first confirms that the credentials' account is log-archive in the shared list of account IDs. If not, it stops without printing items. The output is only the items and the number of env accounts; it does not print account IDs.
 
-2. 見出しの行（`# log-archive の ops-ledger（identity root の段2 の前の確認）`）と項目の行が出ず、入口が `❌` で始まる診断の1行だけを出して終わったときは、確かめられていない。`module "ops_ledger"` が無いか、`project`・`retention_days`・local `ops_envs` が字面でないか、`writers`・`readers` が local `ops_envs` から組まれていなければ、宣言の形の誤りで止まる。`ops_envs` の env が共有のアカウントの ID の一覧に無ければ、前提の誤りで止まる。aws の失敗なら、資格情報の期限と読み取りの権限（`kms:DescribeKey`・`kms:GetKeyPolicy`・`s3:GetBucketObjectLockConfiguration`・`ssm:GetParameter`・`organizations:DescribeOrganization`）を見てから、1 をやり直す
+2. If the heading line (`# log-archive の ops-ledger（identity root の段2 の前の確認）`) and the item lines do not appear, and the entry point ends after printing only one diagnostic line starting with `❌`, nothing has been confirmed. If `module "ops_ledger"` does not exist, if `project`, `retention_days`, or local `ops_envs` is not a literal, or if `writers` and `readers` are not built from local `ops_envs`, it stops with a declaration-shape error. If an env in `ops_envs` is not in the shared list of account IDs, it stops with a prerequisite error. If aws failed, check the credential expiry and the read permissions (`kms:DescribeKey`, `kms:GetKeyPolicy`, `s3:GetBucketObjectLockConfiguration`, `ssm:GetParameter`, `organizations:DescribeOrganization`), then redo 1
 
-3. NG なら段2 へ切り替えない。alias か保持の行が NG なら、3.1 の apply が済んでいない。Key Policy の行が NG なら、`env/log-archive/main.tf` の書き手と読み手の env と、共有のアカウントの ID の一覧が食い違っている。どちらが正しいかを確かめ、直した apply の後に 1 をやり直す
+3. If NG, do not switch to stage 2. If the alias or retention line is NG, the apply of 3.1 has not finished. If the Key Policy line is NG, the writer and reader envs in `env/log-archive/main.tf` disagree with the shared list of account IDs. Determine which is correct, and redo 1 after the corrected apply
 
-### 3.3 段2 に切り替える
+### 3.3 Switch to stage 2
 
-1. 段1 の宣言から始めたときは、1つの Pull Request で、次の2つを段2 に戻す（このリポジトリの宣言は既に段2 である）
-   - admin・security・dev・stg・prd の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
-   - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
-2. 段2 の宣言の merge の後、admin・security・dev・stg・prd の identity root を CI の昇格で apply する
-   - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
+1. When starting from the stage 1 declaration, return the following two to stage 2 in one Pull Request (this repository's declaration is already stage 2)
+   - Set `local.ops_ledger_key_lookup` to `true` in the identity roots of admin, security, dev, stg, and prd (`env/<env>/identity/main.tf`). The log-archive identity root does not have this local (the key's Key Policy names the log-archive roles)
+   - Change `AssumeDeniedFrom` of the three ops kinds (`opsplan`, `opsapply`, `opsverify`) in the CI entry registry (`scripts/lib/cientry/cientry.go`) from `DeniedAfterStage2` to `DeniedAlways`. `TestCheckOpsStage` checks that the roots' stage matches the registry, so a Pull Request that changes only one fails go test
+2. After the stage 2 declaration is merged, apply the identity roots of admin, security, dev, stg, and prd through CI promotion
+   - The plan fails with a data source error if the alias does not exist or `kms:DescribeKey` is denied. If the returned key is not an Enabled key in the log-archive account, it fails at a postcondition. In either case, redo 3.2
 
-### 3.4 守りの範囲
+### 3.4 Scope of protection
 
-`protect-log-vault` の記録を守る分（[ops-ledger/ADR-0105](../../usecases/ops-ledger/docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）は、次を拒まない。
+The part of `protect-log-vault` that protects the records ([ops-ledger/ADR-0105](../../usecases/ops-ledger/docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)) does not deny the following.
 
-- `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）
-- 管理アカウントの主体の操作（SCP は管理アカウントに効かない）
+- Removing the record Bucket's Bucket Policy and changing its settings by a root session of `sts:AssumeRoot`. The Bucket statement exempts root sessions, as for the vault (the recovery path; organization-baseline/ADR-0101 decision 8)
+- Operations by principals of the management account (SCPs do not apply to the management account)
 
-### 3.5 確かめないこと
+### 3.5 What is not confirmed
 
-plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有者が打てる入口で確かめられない2つの性質が残る。
+Writes by the plan role (`<project>-<env>-ci-ops-plan`) leave two properties that cannot be confirmed with an entry point the owner can run.
 
-- `:` を含む key（`<env>/<plan の role の ID>:<実行 ID>/manifest.json`）への `s3:PutObject` が通ること
-- 別のアカウントの plan の role の要求で、Bucket Policy の Resource の `${aws:userid}` が、その session の値に置き換わること
+- `s3:PutObject` to a key containing `:` (`<env>/<plan-role-id>:<run-id>/manifest.json`) passes
+- In a request from the plan role of another account, `${aws:userid}` in the Resource of the Bucket Policy is replaced with that session's value
 
-記録の Bucket の plan の書き手は、各 env の ci-ops-plan の role だけである。その role は GitHub の OIDC だけを信頼し、`<env>-ops-plan` の environment の job だけが引き受けられる。break-glass の role と read-only の profile は書き手でないので、Bucket Policy の `DenyObjectWriteByNonWriter` が書き込みを拒む。そのため、人が打つ1つの入口では、この2つを実際の要求で確かめられない。
+The only plan writers to the record Bucket are each env's ci-ops-plan role. That role trusts only GitHub OIDC, and only jobs in the `<env>-ops-plan` environment can assume it. The break-glass role and the read-only profile are not writers, so `DenyObjectWriteByNonWriter` in the Bucket Policy denies their writes. Therefore a single entry point run by a human cannot confirm these two with real requests.
 
-2つは、段2 の後の、dev での最初の ops-plan の起動（[`ops-migrate.md`](ops-migrate.md) の 3.4）で確かめる。それまで、dev のほかの env の ops-migrate の workflow を足さない（dev の workflow だけが在る）。
+The two are confirmed by the first ops-plan dispatch in dev after stage 2 (3.4 of [`ops-migrate.md`](ops-migrate.md)). Until then, do not add ops-migrate workflows for envs other than dev (only the dev workflow exists).
 
-## 4. トラブルシューティング
+## 4. Troubleshooting
 
-| 症状 | 対処 |
+| Symptom | Action |
 | --- | --- |
-| 3.1 の apply が、Key Policy か Bucket Policy の書き込みで、policy の主体の誤りとして落ちる | 名指す ops-migrate の role のどれかが無い。6つの env の identity root が段1 で apply されているかを確かめ、欠けた root を apply してから 3.1 をやり直す |
-| 3.1 を手元の apply で当てて AccessDenied で落ちる | `protect-log-vault` が break-glass の role を例外にしない。記録の Bucket は log-archive の CI の昇格の apply で作る |
-| 3.3 の plan が `kms:DescribeKey` の AccessDenied か NotFound で落ちる | 3.2 をやり直す。3.2 が通るなら、その env の identity root の plan の role と apply-identity の role の `DescribeOpsLedgerKey` の文が、段1 の apply で入っているかを確かめる |
-| 管理アカウントの identity root の段2 の plan が、`/<project>/organization-baseline/account-ids` の parameter の `ParameterNotFound` で落ちる | 段2 では、記録の鍵の alias の ARN を組む log-archive のアカウントの ID を、この root が作るアカウントの ID の一覧の parameter から読む。parameter が無いと、admin の workload root と、メンバーアカウントの identity root と workload root の plan も、同じ parameter の読みで落ちる。[organization-baseline の手順書](organization-baseline.md) の 3.19 で parameter を置き直し、昇格の apply で宣言にそろえる |
-| 管理アカウントの identity root の段2 の plan が、ops の role の inline policy の precondition（`ops_ledger_key_arn は、…`）で落ちる | アカウントの ID の一覧の parameter の log-archive と、organization-baseline の output の log-archive が違う。parameter は前回の apply の値なので、冒頭のとおりリポジトリの宣言を段1 に戻し（すべての identity root の `ops_ledger_key_lookup` と登録簿を1つの Pull Request で変える。admin だけを戻すと `TestCheckOpsStage` が落とす）、admin の identity root を apply して parameter を書き直してから、3.3 で段2 に戻す |
+| The apply of 3.1 fails writing the Key Policy or Bucket Policy with an invalid policy principal | One of the named ops-migrate roles does not exist. Confirm that the identity roots of the six envs are applied at stage 1, apply the missing root, then redo 3.1 |
+| Applying 3.1 with a local apply fails with AccessDenied | `protect-log-vault` does not exempt the break-glass role. Create the record Bucket with the log-archive CI promotion apply |
+| The plan of 3.3 fails with AccessDenied or NotFound for `kms:DescribeKey` | Redo 3.2. If 3.2 passes, confirm that the `DescribeOpsLedgerKey` statement of that env's identity root plan role and apply-identity role was put in by the stage 1 apply |
+| The stage 2 plan of the management account's identity root fails with `ParameterNotFound` for the `/<project>/organization-baseline/account-ids` parameter | At stage 2, this root reads the ID of the log-archive account, used to build the ARN of the record key alias, from the account ID list parameter that this root creates. Without the parameter, the plans of the admin workload root and of the member accounts' identity roots and workload roots also fail reading the same parameter. Re-place the parameter with 3.19 of the [organization-baseline runbook](organization-baseline.md), and align it with the declaration through the promotion apply |
+| The stage 2 plan of the management account's identity root fails at the precondition of the ops roles' inline policy (`ops_ledger_key_arn は、…`) | log-archive in the account ID list parameter differs from log-archive in the organization-baseline output. The parameter holds the value of the previous apply, so as described at the top, revert the repository's declaration to stage 1 (change `ops_ledger_key_lookup` of all identity roots and the registry in one Pull Request; reverting only admin makes `TestCheckOpsStage` fail), apply the admin identity root to rewrite the parameter, then return to stage 2 in 3.3 |

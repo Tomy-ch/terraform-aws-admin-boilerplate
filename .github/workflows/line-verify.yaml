@@ -1,7 +1,7 @@
 name: Line Verify
 
-# 線へ入った commit の木を、scope が tree の required の検査ですべて検査する（ADR-0603 決定37・38）。昇格は、その commit の
-# line-gate を待つ。path で絞らない。
+# 線へ入った commit について、その push で起動した required の木の検査（plan を除く）の run を待つ。まとめて起動する検査は、
+# まとめる workflow の run で判定する（ADR-0603 決定37・38）。昇格は、その commit の line-gate を待つ。
 
 on:
   push:
@@ -12,169 +12,18 @@ on:
 permissions:
   contents: read
 
+# 同じ線へ後の push が来たら、前の run を取り消す。取り消された commit は line-gate の成功を持たないので
+# デプロイブランチへ入らない（ADR-0603 決定37）。昇格する commit は line-gate の成功の後に固定する（docs/setup/release.md）。
+concurrency:
+  group: line-verify-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  call-actions-lint:
-    uses: ./.github/workflows/actions-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-docker-lint:
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    uses: ./.github/workflows/repo-settings.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  # sample:begin
-  call-sample-remove-check:
-    uses: ./.github/workflows/sample-remove-check.yaml
-    permissions:
-      contents: read
-  # sample:end
-
-  call-secret-scan:
-    uses: ./.github/workflows/secret-scan.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-versions-check:
-    uses: ./.github/workflows/versions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-zizmor:
-    uses: ./.github/workflows/zizmor.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-      security-events: write
-
-  call-go-lint:
-    uses: ./.github/workflows/go-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-go-test:
-    uses: ./.github/workflows/go-test.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-tidy-check:
-    uses: ./.github/workflows/tidy-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-terraform-gates:
-    uses: ./.github/workflows/terraform-gates.yaml
-    permissions:
-      contents: read
-
-  call-checkov:
-    uses: ./.github/workflows/checkov.yaml
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-      security-events: write
-
-  call-kics:
-    uses: ./.github/workflows/kics.yaml
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-      security-events: write
-
-  call-semgrep:
-    uses: ./.github/workflows/semgrep.yaml
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-      security-events: write
-
-  call-trivy-config:
-    uses: ./.github/workflows/trivy-config.yaml
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: write
-      security-events: write
-
   line-gate:
-    needs:
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-secret-scan
-      - call-versions-check
-      - call-zizmor
-      - call-go-lint
-      - call-go-test
-      - call-tidy-check
-      - call-terraform-gates
-      - call-checkov
-      - call-kics
-      - call-semgrep
-      - call-trivy-config
-    if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 70
     permissions:
+      actions: read
       contents: read
     steps:
       - name: Harden the runner
@@ -288,14 +137,15 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: scripts/go.mod
-          cache: false
+          cache: true
+          cache-dependency-path: scripts/go.sum
 
       - name: Fetch Go modules
         uses: ./.github/actions/go-modules
         with:
           cache: "false"
 
-      - name: Judge the checks
+      - name: Query the runs of the checks
         env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: make ci-line-gate RUNNER_MODE=host
+          GITHUB_TOKEN: ${{ github.token }}
+        run: make ci-line-poll RUNNER_MODE=host

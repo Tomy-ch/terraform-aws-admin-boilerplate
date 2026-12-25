@@ -1,81 +1,81 @@
 # log-group
 
-CloudWatch Logs の Log Group を、保持日数と鍵による暗号化を必ず持つ形で作る一般 module（ADR-0102 決定12・15）。呼び出し1回が Log Group を1つ作る。書き手が IAM の主体である Log Group（ECS の awslogs、CloudTrail、VPC Flow Logs など）に使う。AWS のサービスが CloudWatch Logs の V2 permissions の配送で書く Log Group は [`modules/vended-log-group`](../vended-log-group/README.md) を使う。
+A general module that creates a CloudWatch Logs Log Group in a form that always has a retention period and key encryption (ADR-0102 decision 12 and 15). One call creates one Log Group. Use it for a Log Group whose writer is an IAM principal (ECS awslogs, CloudTrail, VPC Flow Logs, and so on). For a Log Group that an AWS service writes through CloudWatch Logs V2 permissions delivery, use [`modules/vended-log-group`](../vended-log-group/README.md).
 
-## 持つもの
+## What it owns
 
-| resource | 値 |
+| resource | Value |
 | --- | --- |
-| `aws_cloudwatch_log_group` | class `STANDARD`、保持日数と鍵と削除の保護は入力から、`skip_destroy = false`。tag を持たない |
+| `aws_cloudwatch_log_group` | class `STANDARD`; retention period, key and deletion protection come from inputs; `skip_destroy = false`. It has no tags |
 
-| 入力 | 意味 |
+| Input | Meaning |
 | --- | --- |
-| `name` | Log Group の名前。英数字と `.` `-` `_` `/` `#` だけで 1-512 文字、`aws/` で始めない（CloudWatch Logs の `CreateLogGroup`）。鍵の Key Policy が名前で Log Group を名指すので、呼ぶ usecase は同じ値を `modules/kms` の `users.services.logs` へ渡す |
-| `retention_days` | ログを残す日数。365 以上の、CloudWatch Logs が受ける値（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653）に限る。`0`（無期限）を受けない |
-| `kms_key_arn` | ログの暗号化に使う鍵の ARN。Log Group と同じ partition・リージョン・アカウントの鍵だけを受ける（plan で落ちる）。alias の ARN と多リージョンの鍵は受けない |
-| `deletion_protection` | Log Group の削除を拒むか。既定値を持たない |
+| `name` | The Log Group name. Only alphanumerics and `.` `-` `_` `/` `#`, 1-512 characters, and it does not start with `aws/` (CloudWatch Logs `CreateLogGroup`). The key's Key Policy names the Log Group by name, so the calling usecase passes the same value to `users.services.logs` of `modules/kms` |
+| `retention_days` | The number of days to keep logs. Limited to values of 365 or more that CloudWatch Logs accepts (365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653). It does not accept `0` (never expire) |
+| `kms_key_arn` | The ARN of the key used to encrypt logs. It accepts only a key in the same partition, region and account as the Log Group (rejected at plan). It does not accept an alias ARN or a multi-Region key |
+| `deletion_protection` | Whether to refuse deletion of the Log Group. It has no default value |
 
-| 出力 | 使う側 |
+| Output | Consumer |
 | --- | --- |
-| `log_group_name` | ECS の `awslogs-group` など、名前で Log Group を指す設定 |
-| `log_group_arn` | usecase の出力契約「ログの所在」、書き手の IAM の Resource。API が付ける `:*` を除いた形で、log stream への Action には `<arn>:log-stream:*` を付ける |
+| `log_group_name` | Settings that point to a Log Group by name, such as ECS `awslogs-group` |
+| `log_group_arn` | The usecase output contract "log location", and the Resource of the writer's IAM. It is the form without the `:*` the API appends; for Actions on log streams, append `<arn>:log-stream:*` |
 
-保持日数を 365 以上に限るのは、AWS Security Hub の CloudWatch.16 の既定の parameter（`minRetentionTime` 365）と Checkov の CKV_AWS_338 に合わせるためである。CloudWatch.16 の値は利用者が変えられる parameter で、唯一の推奨値ではない。下限は保持日数を固定するのではなく許容の集合を狭めるもので、365 以上のどれを選ぶかは利用者の要件のまま残る（ADR-0207 決定8・13）。365 日より短い保持を要る usecase は、この module の責務外とする（「持たないもの」）。
+The retention period is limited to 365 or more to match the default parameter of AWS Security Hub CloudWatch.16 (`minRetentionTime` 365) and Checkov CKV_AWS_338. The CloudWatch.16 value is a parameter the user can change, and it is not the only recommended value. The lower bound does not fix the retention period; it narrows the allowed set, and which value of 365 or more to choose remains the user's requirement (ADR-0207 decision 8 and 13). A usecase that needs retention shorter than 365 days is outside this module's responsibility ("What it does not own").
 
-削除の保護を一度 `true` にした Log Group を `false` に戻すときは、入力を `false` にする。Provider は引数を消しても保護を外さない（Provider の `aws_cloudwatch_log_group` の文書）。この module は値を常に渡すので、入力の変更がそのまま届く。
+To turn a Log Group whose deletion protection was once set to `true` back to `false`, set the input to `false`. The Provider does not remove the protection when the argument is removed (the Provider's `aws_cloudwatch_log_group` documentation). This module always passes the value, so a change to the input reaches the resource as is.
 
-## 持たないもの
+## What it does not own
 
-| 持たないもの | 行き先 |
+| Not owned | Where it goes |
 | --- | --- |
-| 365 日より短い保持 | 責務外（ADR-0102 決定5・7）。要る usecase は、逸脱として Log Group ごと `internal/` に置き、ADR-0207 決定11 の記録を持つ |
-| `aws_cloudwatch_log_subscription_filter` | この一般 module は購読を持たない。購読が要る usecase は、Log Group と Subscription Filter をともに `internal/` に置く（ADR-0102 決定15・18） |
-| `aws_cloudwatch_log_metric_filter`・`aws_cloudwatch_log_index_policy`・`aws_cloudwatch_log_stream` | 要る usecase が Log Group ごと `internal/` に置く（ADR-0102 決定15・18） |
-| `aws_cloudwatch_log_data_protection_policy` | 何を機微とみなすかは usecase ごとに違い、一般 module が持つと入力の切り替えか、識別子を AWS の表現で受ける入力になる（ADR-0102 決定15、ADR-0204 決定2）。要る usecase が Log Group ごと `internal/` に置く |
-| `aws_cloudwatch_log_resource_policy` | AWS のサービスが書く Log Group は `modules/vended-log-group`。アカウント単位の policy（`policy_name`）は置かない（リージョンに10個までの共有の資源で、親を持たない） |
-| `STANDARD` 以外の class（`INFREQUENT_ACCESS`・`DELIVERY`・`ESSENTIALS`） | Subscription Filter などの機能の一部が使えない、または保持が1日か2日に固定される。class は作成後に変えられない |
-| 別のリージョンの Log Group | 呼んだ provider のリージョンに作る。`region` の入力を持たない（`make egress-check` は block の `region` が literal であることを求める）。Route 53 の公開 DNS のクエリログ（us-east-1）は `dns-zone` の `internal/query-log` が持つ |
-| サービスが Log Group を暗黙に作ること（ECS の `awslogs-create-group` など）の防止 | 書き手の module（ECS、IAM role）の不変条件 |
+| Retention shorter than 365 days | Out of scope (ADR-0102 decision 5 and 7). A usecase that needs it places the whole Log Group in `internal/` as a deviation and carries the ADR-0207 decision 11 record |
+| `aws_cloudwatch_log_subscription_filter` | This general module does not own subscriptions. A usecase that needs a subscription places both the Log Group and the Subscription Filter in `internal/` (ADR-0102 decision 15 and 18) |
+| `aws_cloudwatch_log_metric_filter`, `aws_cloudwatch_log_index_policy`, `aws_cloudwatch_log_stream` | A usecase that needs them places them in `internal/` together with the Log Group (ADR-0102 decision 15 and 18) |
+| `aws_cloudwatch_log_data_protection_policy` | What counts as sensitive differs per usecase; if a general module owned it, it would become an input switch or an input that takes identifiers in the AWS representation (ADR-0102 decision 15, ADR-0204 decision 2). A usecase that needs it places it in `internal/` together with the Log Group |
+| `aws_cloudwatch_log_resource_policy` | A Log Group that an AWS service writes uses `modules/vended-log-group`. An account-level policy (`policy_name`) is not placed (it is a shared resource limited to 10 per region and has no parent) |
+| Classes other than `STANDARD` (`INFREQUENT_ACCESS`, `DELIVERY`, `ESSENTIALS`) | Some features such as Subscription Filters are unavailable, or retention is fixed at 1 or 2 days. The class cannot be changed after creation |
+| A Log Group in another region | It is created in the region of the calling provider. It has no `region` input (`make egress-check` requires a block's `region` to be a literal). The Route 53 public DNS query log (us-east-1) is owned by `internal/query-log` of `dns-zone` |
+| Preventing a service from implicitly creating a Log Group (ECS `awslogs-create-group` and so on) | An invariant of the writer's module (ECS, IAM role) |
 
-## 保証しないもの
+## What it does not guarantee
 
-- 鍵の Key Policy が CloudWatch Logs のサービスに、暗号化コンテキストでこの Log Group を許すこと。この module では検査できない。`name` と `users.services.logs` の一致は、呼ぶ usecase のテストが見る
-- 鍵が対称鍵であること（ARN から判定できない）
-- `CreateLogGroup` を呼ぶ主体が鍵の `kms:DescribeKey` を要ること（CloudWatch Logs の暗号化の文書）。呼ぶ主体の IAM の関心事である
-- 鍵を無効にするか削除すると、その鍵で暗号化したログを CloudWatch Logs が読めなくなること
-- 保持日数を短くすると、古いログが消えること。これを止める検査は無い
-- 入力から導いた値（class、`skip_destroy`、保持日数、鍵、削除の保護、validation と precondition）は `tests/` が mock の plan と apply で見る。Unit Test に属する（ADR-0501 決定9）
-- 保持日数の `0`（無期限）を拒むのは、validation と `tests/` と、reference の root の plan に掛かる `conftest/plan` の `plan.log_group`（`PLAN-LOGS-01`）である。Security の道具は、KICS の ef0b316a を抑止したので `0` を見ない（Checkov の CKV_AWS_66・CKV_AWS_338 は `0` を通す）。CI の実 plan に掛けるかは `CI_POLICY_NAMESPACES` が決める
-- `null` を渡す run は `expect_failures` で受けられないので、`nullable = false` を外してもテストは落ちない
-- 実際の AWS での作成・読み戻し・破棄は、どのテストも確かめていない。最初の消費者の CI の apply と、その後の CI の plan が `No changes.` を示すことで確かめる
-- Security の4つの道具のうち KICS の3件（保持日数、IAM Access Analyzer、tag）は抑止している。理由と撤回条件は `main.tf` の先頭が持つ
+- That the key's Key Policy allows this Log Group to the CloudWatch Logs service with the encryption context. This module cannot check it. The match between `name` and `users.services.logs` is checked by the calling usecase's tests
+- That the key is a symmetric key (it cannot be determined from the ARN)
+- That the principal calling `CreateLogGroup` needs `kms:DescribeKey` on the key (CloudWatch Logs encryption documentation). It is a concern of the calling principal's IAM
+- That disabling or deleting the key makes CloudWatch Logs unable to read logs encrypted with that key
+- That shortening the retention period deletes old logs. No check stops this
+- Values derived from inputs (class, `skip_destroy`, retention period, key, deletion protection, validation and precondition) are checked by `tests/` with mock plan and apply. They belong to the Unit Test (ADR-0501 decision 9)
+- Rejecting a retention period of `0` (never expire) is done by validation, `tests/`, and `plan.log_group` (`PLAN-LOGS-01`) of `conftest/plan` applied to the plan of the reference root. The Security tools do not check `0`, because KICS ef0b316a is suppressed (Checkov CKV_AWS_66 and CKV_AWS_338 pass `0`). Whether it is applied to the real CI plan is decided by `CI_POLICY_NAMESPACES`
+- A run that passes `null` cannot be accepted by `expect_failures`, so removing `nullable = false` does not make tests fail
+- No test confirms creation, read-back and destruction in real AWS. They are confirmed by the first consumer's CI apply and the subsequent CI plan showing `No changes.`
+- Of the four Security tools, three KICS findings (retention period, IAM Access Analyzer, tags) are suppressed. The reasons and withdrawal conditions are held at the top of `main.tf`
 
-## 版
+## Versions
 
-- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。`aws_cloudwatch_log_group` の `deletion_protection_enabled` が入った版が下限を決める。テストに使う版は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
+- `versions.tf` declares the lower bound of the AWS Provider derived from the arguments and behavior this module uses (ADR-0205 decision 7). The version that introduced `deletion_protection_enabled` of `aws_cloudwatch_log_group` sets the lower bound. The version used for tests is held by the canonical source in `providers/`
+- Terraform is `>= 1.7.0, < 2.0.0`. The lower bound is the requirement of `mock_provider`, which the tests use
 
-## 公式実装の参照（ADR-0206 決定7・8）
+## Official implementation reference (ADR-0206 decisions 7 and 8)
 
-参照日: 2026-11-13
+Reference date: 2026-11-13
 
-- HashiCorp が publisher の Log Group の Registry module は見つからなかった（`https://registry.terraform.io/v1/modules/search?q=cloudwatch&provider=aws` などの結果に namespace `hashicorp` が無い）。AWS が publisher のものとして `aws-ia/cloudwatch-log-group` v1.0.1 を読んだ
-- 参照した一次資料: AWS Provider v6.70.0 の `aws_cloudwatch_log_group` の文書、Amazon CloudWatch Logs API Reference の [CreateLogGroup](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html)、Amazon CloudWatch Logs User Guide の [Encrypt log data using AWS KMS](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html)、AWS Security Hub の [CloudWatch.16](https://docs.aws.amazon.com/securityhub/latest/userguide/cloudwatch-controls.html)
+- No Log Group Registry module with HashiCorp as publisher was found (results such as `https://registry.terraform.io/v1/modules/search?q=cloudwatch&provider=aws` have no namespace `hashicorp`). As one with AWS as publisher, `aws-ia/cloudwatch-log-group` v1.0.1 was read
+- Primary sources consulted: the `aws_cloudwatch_log_group` documentation of AWS Provider v6.70.0, [CreateLogGroup](https://docs.aws.amazon.com/AmazonCloudWatchLogs/latest/APIReference/API_CreateLogGroup.html) in the Amazon CloudWatch Logs API Reference, [Encrypt log data using AWS KMS](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/encrypt-log-data-kms.html) in the Amazon CloudWatch Logs User Guide, and [CloudWatch.16](https://docs.aws.amazon.com/securityhub/latest/userguide/cloudwatch-controls.html) of AWS Security Hub
 
-採用した知見:
+Adopted findings:
 
-- 鍵を既定値の無い必須入力にする（`aws-ia/cloudwatch-log-group`）
-- 鍵は Log Group と同じリージョンに置く（CloudWatch Logs のサービス principal は鍵と同じリージョンで動く）
-- class を明示する。API の既定と同じでも、作成後に変えられないので値を宣言に残す（ADR-0207 決定5）
+- Make the key a required input with no default value (`aws-ia/cloudwatch-log-group`)
+- Place the key in the same region as the Log Group (the CloudWatch Logs service principal operates in the same region as the key)
+- State the class explicitly. Even when it equals the API default, it cannot be changed after creation, so the value stays in the declaration (ADR-0207 decision 5)
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- `aws-ia/cloudwatch-log-group` の保持日数の既定 `0`（無期限）: 保持日数を明示し無期限を選ばない規則（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定18）に反する
-- 同じ module の `name_prefix`: Provider が乱数を付け、Key Policy に渡す名前と一致させられない
-- 同じ module の IAM role と、`logs:CreateLogGroup` を含む Resource `"*"` の policy: 最小権限に反し、Log Group の暗黙の作成を許す（ADR-0301 決定8・9）
-- 同じ module の Service principal の文字列入力と `tags` の map 入力: AWS の表現をそのまま受ける入力になる（ADR-0204 決定2・5）
-- CloudWatch Logs の「Log Group ごとに別の鍵」: 鍵の単位は消費者が決める。この module は単位を決めない
+- The default retention `0` (never expire) of `aws-ia/cloudwatch-log-group`: it violates the rule to state the retention period explicitly and not choose never-expire ([ADR-0207](../../docs/adr/0207-default-value-policy.md) decision 18)
+- `name_prefix` of the same module: the Provider appends a random suffix, so it cannot match the name passed to the Key Policy
+- The IAM role of the same module and its policy with Resource `"*"` including `logs:CreateLogGroup`: it violates least privilege and allows implicit creation of the Log Group (ADR-0301 decision 8 and 9)
+- The string input for the Service principal and the `tags` map input of the same module: they become inputs that take the AWS representation as is (ADR-0204 decision 2 and 5)
+- CloudWatch Logs' "a separate key per Log Group": the consumer decides the unit of keys. This module does not decide the unit
 
-## 公式推奨からの逸脱（ADR-0207 決定11）
+## Deviations from official recommendations (ADR-0207 decision 11)
 
-無い。
+None.

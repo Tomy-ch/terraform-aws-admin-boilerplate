@@ -1,8 +1,9 @@
-// Package ghactions は、GitHub の REST から、デプロイブランチの先頭と、その先頭への push の apply の run の結果を、読み切れる
-// 応答だけで読みます。
+// Package ghactions は、GitHub の REST から、デプロイブランチの先頭と、その先頭への push の apply の run の結果と、commit の
+// check run とその報告元の workflow を、読み切れる応答だけで読みます。
 //
 // 読み手は promotion-lock（admin の昇格の受付、ADR-0603 決定40〜42）と promotion-order（prd の昇格の受付）と
-// promotion-egress（昇格の egress の許可の受付）と release（Release の記録、ADR-0601 決定25）である。
+// promotion-egress（昇格の egress の許可の受付）と release（Release の記録、ADR-0601 決定25）と repo-settings（出所の検査の
+// 線の検証の run と、昇格の merge の後の required の check の報告元、ADR-0603 決定31）である。
 // いずれも、読み切れない応答・欠けた行・問いと合わない記録を成功に数えない。同じ証拠を道具ごとに別の規則で読むと、ある道具が
 // 拒む応答を別の道具が受け付ける。
 package ghactions
@@ -17,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -25,6 +26,9 @@ var (
 	ErrAPI   = xerrors.New("GitHub の REST を読めません")
 	nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 )
+
+// urlErrFormat は、読めなかった URL と誤りを ErrAPI に添える書式。
+const urlErrFormat = "%s: %v"
 
 // Getter は、GitHub の REST の1頁を読む。next は次の頁の URL で、最後の頁なら空。
 type Getter interface {
@@ -47,14 +51,14 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Authorization", "Bearer "+h.Token)
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var r io.Reader = resp.Body
@@ -63,7 +67,7 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 	}
 	body, err := io.ReadAll(r)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	if h.MaxBody > 0 && int64(len(body)) > h.MaxBody {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: 本体が上限 %d を超えます", u, h.MaxBody)
@@ -129,7 +133,7 @@ func (a API) One(path string, out any) error {
 		return xerrors.Wrapf(ErrAPI, "%s: 応答が空か null です", u)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	return nil
 }
@@ -144,7 +148,7 @@ func (a API) Page(u string, out any) (string, error) {
 		return "", xerrors.Wrapf(ErrAPI, "%s: 応答が空か null です", u)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	return next, nil
 }

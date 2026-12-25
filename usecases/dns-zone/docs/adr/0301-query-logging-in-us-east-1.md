@@ -1,4 +1,4 @@
-# ADR-0301: 公開 DNS のクエリログを us-east-1 の、このユースケースの鍵で暗号化した Log Group へ送る
+# ADR-0301: Send public DNS query logs to a Log Group in us-east-1 encrypted with this use case's key
 
 - Status: Accepted
 - Date: 2026-11-20
@@ -7,53 +7,53 @@
 
 ## Context
 
-Security Hub の Route53.2 は、公開の zone に DNS のクエリログを求める。Route 53 は公開の zone のクエリログを us-east-1 の CloudWatch Logs の Log Group にしか送らず、送る権限をアカウント単位の resource policy で受ける（Route 53 Developer Guide「Public DNS query logging」）。アカウント単位の resource policy はリージョンに10個までの共有の資源で、親を持たない。AWS の例は Resource を `log-group:/aws/route53/*` とする。
+Security Hub's Route53.2 requires DNS query logging for public zones. Route 53 sends a public zone's query logs only to a CloudWatch Logs Log Group in us-east-1, and receives the permission to send through an account-level resource policy (Route 53 Developer Guide "Public DNS query logging"). An account-level resource policy is a shared resource, limited to 10 per region, with no parent. AWS's example sets Resource to `log-group:/aws/route53/*`.
 
 ## Decision
 
-1. 公開の zone のクエリログを有効にする（Route53.2）。
-2. Log Group は `/aws/route53/<zone の名前>`、us-east-1、保持 365 日以上、このユースケースの鍵で暗号化する。鍵と Log Group は `internal/query-log` が持つ（dns-zone/ADR-0303）。保持日数と削除の保護は入力で受ける。
-3. resource policy は us-east-1 のアカウント単位の policy（`<project>-<env>-dns-query-logs`）を1つ持つ。文は1つで、Principal は `route53.amazonaws.com`、Action は `logs:CreateLogStream` と `logs:PutLogEvents`、Resource はこのユースケースの Log Group の ARN と `:*` だけとし、`aws:SourceAccount` で要求元を限り、`aws:SourceArn` を置かない。zone の ARN を参照すると、zone を作る plan で文書が決まらず、Policy が文書を読めない（`PLAN-INPUT-04`）。`arn:aws:route53:::hostedzone/*` の pattern はアカウントを持たず、`aws:SourceAccount` より狭くならない（repository-wide/ADR-0301 (least-privilege-policy) 決定11）。同じアカウントの別の zone を区別しないことは「意図的に捨てるもの」に置く。
-4. query log の作成は resource policy の書き込みの後にする（`internal/query-log` の出力の `depends_on`）。
+1. Enable query logging for the public zone (Route53.2).
+2. The Log Group is `/aws/route53/<zone name>`, in us-east-1, with retention of 365 days or more, encrypted with this use case's key. `internal/query-log` holds the key and the Log Group (dns-zone/ADR-0303). Retention days and deletion protection are received as input.
+3. The resource policy is one account-level policy in us-east-1 (`<project>-<env>-dns-query-logs`). It has one statement. Principal is `route53.amazonaws.com`, Action is `logs:CreateLogStream` and `logs:PutLogEvents`, and Resource is only this use case's Log Group ARN followed by `:*`. It limits the requester with `aws:SourceAccount` and does not set `aws:SourceArn`. If the zone ARN is referenced, the document is not decided in the plan that creates the zone, and the Policy cannot read the document (`PLAN-INPUT-04`). The pattern `arn:aws:route53:::hostedzone/*` has no account and is not narrower than `aws:SourceAccount` (repository-wide/ADR-0301 (least-privilege-policy) decision 11). Not distinguishing other zones in the same account is placed under "What is deliberately given up".
+4. Create the query log after the resource policy is written (`depends_on` on the output of `internal/query-log`).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: クエリログを持たない
+### Option A: Hold no query logging
 
-Route53.2 からの逸脱になる。DNSSEC の運用（署名の前後の可用性の確認）にも使えない。
+It becomes a deviation from Route53.2. Query logs also become unavailable for DNSSEC operation (confirming availability before and after signing).
 
-### 案B: Log Group 単位の resource policy（`resource_arn`）
+### Option B: A Log Group-level resource policy (`resource_arn`)
 
-リージョンの10個の枠を使わない。Route 53 がこの形を受けるかを AWS の文書で確認できない。
+It does not use one of the region's 10 slots. Whether Route 53 accepts this form cannot be confirmed in the AWS documentation.
 
-### 案C: AWS の例のとおり Resource を `log-group:/aws/route53/*` にする
+### Option C: Set Resource to `log-group:/aws/route53/*` as in AWS's example
 
-同じアカウントの別の Log Group にも書き込みを許す（repository-wide/ADR-0301 (least-privilege-policy) 決定1）。
+It also allows writes to other Log Groups in the same account (repository-wide/ADR-0301 (least-privilege-policy) decision 1).
 
-### 案D: `modules/vended-log-group` を使う
+### Option D: Use `modules/vended-log-group`
 
-delivery destination を使わない経路で、resource policy の形も違う。
+Route 53 query logging is a path that does not use a delivery destination, and the shape of the resource policy also differs.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 同じアカウントの別の公開の zone からの書き込みを区別すること（Resource はこの Log Group だけに限る）。
-- us-east-1 の resource policy の枠の1つ。
-- resolver の cache が答えた問い合わせの記録。
+- Distinguishing writes from other public zones in the same account (Resource is limited to this Log Group only).
+- One of the resource policy slots in us-east-1.
+- Records of queries answered by the resolver's cache.
 
-## 保証範囲
+## Guarantee scope
 
-- Log Group の名前、resource policy の文書は `internal/query-log/tests/` が見る。region・鍵・保持日数の下限・resource policy の形は PLAN-DNS-02 が見る。
-- Route 53 が、鍵で暗号化した Log Group と、絞った resource policy と `aws:SourceAccount` の条件を受けることは確かめていない。env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
+- `internal/query-log/tests/` checks the Log Group name and the resource policy document. PLAN-DNS-02 checks the region, the key, the lower bound of retention days and the shape of the resource policy.
+- That Route 53 accepts a Log Group encrypted with a key, a narrowed resource policy and the `aws:SourceAccount` condition is not confirmed. It is confirmed when an env's workload root calls this use case, by the deployment branch apply of dev and stg, which are applied before prd (repository-wide/ADR-0401 (testing-policy) decision 5).
 
-## 検証方法
+## Verification
 
-- `internal/query-log/tests/attributes.tftest.hcl`、`conftest/plan/dns_zone.rego`（PLAN-DNS-02）
+- `internal/query-log/tests/attributes.tftest.hcl`, `conftest/plan/dns_zone.rego` (PLAN-DNS-02)
 
-## 影響
+## Consequences
 
-- CI の apply の role に us-east-1 の `logs:` と `kms:` の権限が要る（#814）。
+- The CI apply role needs `logs:` and `kms:` permissions in us-east-1 (#814).
 
-## 見直し条件
+## Conditions for revisiting
 
-- Route 53 が Log Group 単位の resource policy を受けることを確かめたとき（案B へ移す）。
-- us-east-1 の枠が足りなくなったとき。
+- When it is confirmed that Route 53 accepts a Log Group-level resource policy (move to Option B).
+- When the us-east-1 slots run out.

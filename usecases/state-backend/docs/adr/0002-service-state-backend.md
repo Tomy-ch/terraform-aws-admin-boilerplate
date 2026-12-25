@@ -1,4 +1,4 @@
-# ADR-0002: サービス基盤のリポジトリの state と出力の Bucket と鍵を、専用の internal module で払い出す
+# ADR-0002: Provision the service platform repository's state and output Buckets and key with a dedicated internal module
 
 - Status: Accepted
 - Date: 2026-12-12
@@ -7,67 +7,66 @@
 
 ## Context
 
-repository-wide/ADR-0604 (state-split-by-apply-role) 決定14-16 は、dev・stg・prd の各 identity root が、サービス基盤のリポジトリのために state Bucket・plan の出力の Bucket・apply の出力の Bucket と、state の鍵・出力の鍵を払い出すと決める。
+repository-wide/ADR-0604 (state-split-by-apply-role) decisions 14-16 decide that each identity root of dev, stg and prd provisions, for the service platform repository, a state Bucket, a plan output Bucket, an apply output Bucket and a state key.
 
-この usecase の今の構成は、本リポジトリの2つの root と5つの CI の role の ARN を入力で受け、3つの Bucket と2本の鍵を組み立てる。role 自体は `deployment-identity` が作る。bucket policy と Key Policy は、本リポジトリの固定の key（repository-wide/ADR-0604 (state-split-by-apply-role) 決定7）と、管理側の bootstrap の初回の例外（repository-wide/ADR-0602 (bootstrap-and-ci-authentication) 決定9）を前提にしている。
+The current composition of this use case serves this repository's two roots, takes as input the ARNs of five CI roles, and assembles three Buckets and one key. `deployment-identity` creates the roles themselves. The bucket policy and the Key Policy assume this repository's fixed object keys (repository-wide/ADR-0604 (state-split-by-apply-role) decision 7) and the exception for the first bootstrap run on the management side (repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 9).
 
 ## Decision
 
-1. dev・stg・prd の identity root の本 usecase が、サービス基盤のリポジトリの state Bucket・plan の出力の Bucket・apply の出力の Bucket を1つずつと、state の鍵と出力の鍵を1本ずつ払い出す。管理・security・log-archive の identity root には置かない。
-2. 払い出しは専用の internal module が持つ。本リポジトリの3つの Bucket と2本の鍵を組み立てる構成を、2回呼ぶ形をとらない。出力の Bucket には既存の `internal/plan-output` を使ってよい。
-3. 払い出す Bucket と鍵には、state の暗号化と版の保持について state-backend/ADR-0101 (sse-kms-with-state-key)・ADR-0102 (no-mfa-delete-or-object-lock)・ADR-0103 (expire-noncurrent-state-versions)・ADR-0104 (state-object-write-deny) を、サーバーアクセスログについて state-backend/ADR-0105 (no-server-access-logs) を、出力の暗号化・保持・読み手について state-backend/ADR-0201 (plan-output-bucket) の該当する決定を当てる。本リポジトリの bootstrap の初回の例外と固定の key は当てない。
-4. サービス基盤のリポジトリが使う state と lock の object の範囲を払い出しの契約に明示し、払い出した state Bucket の bucket policy で、書き手・対象・操作を組で限る。通常の apply で契約の state と lock の object を読み書きするのは、サービス基盤のリポジトリの CI の apply の backend の role（deployment-identity/ADR-0003 (service-ci-roles) 決定1）とする。lock の解除の role には、契約で特定した lock の object の一覧・読み取り・削除だけを許し、state の本体への書き込みと版の削除を許さない。払い出した plan の出力の書き手は plan の role、apply の出力の書き手は backend の role とし、それぞれの出力の object に限る。払い出した出力の Bucket の object の削除を拒む。サービス基盤の資源の role と本リポジトリの CI の role に、払い出した Bucket の object の読み書きを許さない。
-5. 名前で区別する対象は、Bucket の名前と鍵の alias とする。払い出す Bucket の名前と鍵の alias は、本リポジトリの Bucket の名前と鍵の alias と交わらない。
-6. 既存の環境では、払い出す state の鍵と出力の鍵を作る apply-identity の role の権限を、その鍵を作る時点までに有効にする。権限を足す変更と鍵を作る変更は、同じ昇格に入れてよい（deployment-identity/ADR-0201 決定3）。
-7. 決定1で払い出す state の鍵と出力の鍵は、決定2の専用 internal module が、`aws_kms_key.policy` に最終の Key Policy を指定して作る。最初の `CreateKey` からこの文書を持たせ、同じ鍵を指す `aws_kms_key_policy` を置かない。決定3が state-backend/ADR-0201 決定5から引き継ぐのは出力の暗号化の要件である。払い出す出力の鍵の作成方式は本決定が、alias の区別は決定5が定める。
+1. This use case in the identity roots of dev, stg and prd provisions, for the service platform repository, one each of a state Bucket, a plan output Bucket and an apply output Bucket, and one state key. It is not placed in the identity roots of management, security and log-archive.
+2. A dedicated internal module holds the provisioning. Do not call twice the composition that assembles this repository's three Buckets and one key. The output Buckets may use the existing `internal/plan-output`.
+3. To the provisioned Buckets and key, apply state-backend/ADR-0101 (sse-kms-with-state-key), ADR-0102 (no-mfa-delete-or-object-lock), ADR-0103 (expire-noncurrent-state-versions) and ADR-0104 (state-object-write-deny) for state encryption and version retention, state-backend/ADR-0105 (no-server-access-logs) for server access logs, and the relevant decisions of state-backend/ADR-0201 (plan-output-bucket) for output encryption, retention and readers. Do not apply this repository's exception for the first bootstrap run or its fixed object keys.
+4. State the range of the state and lock objects the service platform repository uses explicitly in the provisioning contract, and limit writer, target and operation as combinations in the bucket policy of the provisioned state Bucket. In a normal apply, the role that reads and writes the contract's state and lock objects is the service platform repository's CI apply backend role (deployment-identity/ADR-0003 (service-ci-roles) decision 1). The lock release role is allowed only listing, reading and deleting the lock objects the contract identifies, and is not allowed writes to the state body or deletion of versions. The writer of the provisioned plan output is the plan role, and the writer of the apply output is the backend role, each limited to its own output objects. Deny deletion of objects in the provisioned output Buckets. Do not allow the service platform's resource roles or this repository's CI roles to read or write objects in the provisioned Buckets.
+5. What is distinguished by name is the Bucket names and the key alias. The names of the provisioned Buckets and the key alias do not intersect with this repository's Bucket names and key aliases.
+6. In existing environments, make the permission of the apply-identity role that creates the provisioned state key effective by the time that key is created. The change that adds the permission and the change that creates the key may enter the same promotion (deployment-identity/ADR-0201 decision 3).
+7. The dedicated internal module of decision 2 creates the state key provisioned in decision 1 with the final Key Policy specified in `aws_kms_key.policy`. The key has this document from the first `CreateKey`, and no `aws_kms_key_policy` pointing at the same key is placed. What decision 3 inherits from state-backend/ADR-0201 decision 5 is the requirement for output encryption. Decision 5 defines the distinction of aliases.
 
-    2本とも AWS KMS の鍵素材を使う、有効な単一リージョンの対称暗号化鍵とする。鍵仕様は `SYMMETRIC_DEFAULT`、用途は `ENCRYPT_DECRYPT`、自動回転は有効、回転期間は365日、削除待機期間は30日とする。作成・policy 更新で lockout safety check を迂回しない。各鍵に専用の alias を1つ置く。state と出力の鍵を分け、出力の2つの Bucket は1本の出力の鍵を共有する。決定3が取り込む SSE-KMS、SSE-C の拒否、S3 Bucket Key を使わないこと、出力の保持と読み手の要件を引き継ぐ。
+    The key is an enabled, single-Region symmetric encryption key that uses AWS KMS key material. The key spec is `SYMMETRIC_DEFAULT`, the usage is `ENCRYPT_DECRYPT`, automatic rotation is enabled, the rotation period is 365 days, and the deletion waiting period is 30 days. Creation and policy updates do not bypass the lockout safety check. The key has one dedicated alias. The three provisioned Buckets share this key. It inherits the requirements decision 3 takes in: SSE-KMS, denying SSE-C, not using S3 Bucket Key, and output retention and readers.
 
-    Key Policy の Allow は次の組に限る。
+    The Allows of the Key Policy are limited to the following combinations.
 
-    - 本リポジトリの plan role と apply-identity role に、鍵を読む `kms:DescribeKey`、`kms:GetKeyPolicy`、`kms:GetKeyRotationStatus`、`kms:ListResourceTags` を許す。apply-identity role には、鍵の設定を管理する `kms:PutKeyPolicy`、`kms:EnableKeyRotation` と、alias 作成に必要な鍵側の `kms:CreateAlias` も許す。`kms:CreateKey` と alias 側の `kms:CreateAlias` は IAM 側で扱う。`kms:ListAliases` も既存の IAM の読み取りに従う。
-    - サービス基盤の plan role には、契約で読む state object の `kms:Decrypt` を許す。apply の backend role には、契約で読み書きする state と lock の object の `kms:Decrypt` と `kms:GenerateDataKey` を許す。lock の解除 role には、契約で特定する lock object の `kms:Decrypt` だけを許す。
-    - 出力の鍵では、サービス基盤の plan role と apply の backend role に、それぞれの出力 Bucket のうち、その role が書く object の `kms:GenerateDataKey` と `kms:Decrypt` を許す。人の読み手には、state-backend/ADR-0201 決定10の permission set の role に限り、両方の出力 Bucket の object の `kms:Decrypt` だけを許す。同決定の `kms:CallerAccount` と `aws:PrincipalArn` の条件を引き継ぐ。
-    - 以上の暗号操作は `kms:ViaService` で当該リージョンの S3 経由に限り、`kms:EncryptionContext:aws:s3:arn` で契約の object に限る。出力の書き手と object の範囲は Bucket Policy と同じ宣言から組む。
-    - 回復用には鍵のアカウントの root を Principal とする委任を1文だけ置く。`ArnEquals` の `aws:PrincipalArn` は同じアカウントの break-glass role の完全な ARN 1本とする。Key Policy の特定・読出し・修復に使う Action は `kms:DescribeKey`、`kms:GetKeyPolicy`、`kms:PutKeyPolicy` に限る。break-glass role の IAM 側にも対象の鍵でこの操作を許す。
+    - Allow this repository's plan role and apply-identity role `kms:DescribeKey`, `kms:GetKeyPolicy`, `kms:GetKeyRotationStatus` and `kms:ListResourceTags`, which read the key. Also allow the apply-identity role `kms:PutKeyPolicy` and `kms:EnableKeyRotation`, which manage the key's settings, and the key-side `kms:CreateAlias` needed to create the alias. `kms:CreateKey` and the alias-side `kms:CreateAlias` are handled on the IAM side. `kms:ListAliases` also follows the existing IAM read permissions.
+    - Allow the service platform's plan role, in separate statements, `kms:Decrypt` on the state objects it reads under the contract, and `kms:GenerateDataKey` and `kms:Decrypt` on the objects the plan role writes in the plan output Bucket. Allow the apply backend role, in separate statements, `kms:Decrypt` and `kms:GenerateDataKey` on the state and lock objects it reads and writes under the contract, and `kms:GenerateDataKey` and `kms:Decrypt` on the objects the backend role writes in the apply output Bucket. Allow the lock release role only `kms:Decrypt` on the lock objects the contract identifies. Allow human readers only `kms:Decrypt` on the objects of both output Buckets, limited to the permission set role of state-backend/ADR-0201 decision 10. Inherit the `kms:CallerAccount` and `aws:PrincipalArn` conditions of that decision.
+    - Limit the cryptographic operations above to via S3 in that Region with `kms:ViaService`, and to the contract's objects with `kms:EncryptionContext:aws:s3:arn`. Build the output writers and the object ranges from the same declaration as the Bucket Policy.
+    - For recovery, place exactly one statement that delegates with the key account's root as the Principal. The `aws:PrincipalArn` of `ArnEquals` is the single full ARN of the break-glass role in the same account. The Actions used to identify, read and repair the Key Policy are limited to `kms:DescribeKey`, `kms:GetKeyPolicy` and `kms:PutKeyPolicy`. The IAM side of the break-glass role also allows these operations on the target key.
 
-    条件のないアカウント委任は置かない。払い出した鍵について、サービス基盤の資源の role と本リポジトリの CI role に暗号操作を、いずれの CI role にも `kms:ScheduleKeyDeletion` を許さない。本リポジトリの workload の apply role と、その usecase の boundary が付く role に、払い出した鍵の管理を許さない。
-8. 決定7 を公式推奨からの逸脱として下に記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
-9. 本 usecase の呼び出し元は、サービス基盤のリポジトリへ backend 一式を払い出すかを、既定値を持たず null を許さない真偽値の入力 `provision_service` で明示する。`true` は `env` が dev・stg・prd のいずれかで、`service` が払い出し先を指定する場合に限る。`false` のとき `service` は null に限る。決定2の専用 internal module は `true` のときに1つだけ置く。その個数は `service` の属性および role の ARN に依存させない。払い出す名前に固有の制約は払い出す呼び出しに適用する。
-10. 決定1の3つの identity root は `provision_service` に `true` を、管理・security・log-archive の identity root は `false` を指定する。
+    Do not place an unconditional account delegation. For the provisioned key, do not allow cryptographic operations to the service platform's resource roles or this repository's CI roles, and do not allow `kms:ScheduleKeyDeletion` to any CI role. Do not allow this repository's workload apply role, or roles that carry that use case's boundary, to manage the provisioned key.
+8. Record decision 7 below as a deviation from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11).
+9. The caller of this use case states explicitly whether to provision a backend set for the service platform repository, with the boolean input `provision_service`, which has no default and does not allow null. `true` is limited to the case where `env` is one of dev, stg and prd and `service` specifies the provisioning target. When `false`, `service` is limited to null. Exactly one dedicated internal module of decision 2 is placed when `true`. Its count does not depend on the attributes of `service` or on the role ARNs. The constraints specific to the provisioned names apply to the provisioning call.
+10. The three identity roots of decision 1 specify `true` for `provision_service`, and the identity roots of management, security and log-archive specify `false`.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 本リポジトリの3つの Bucket と2本の鍵を組み立てる構成を、もう1回呼ぶ
+### Option A: Call once more the composition that assembles this repository's three Buckets and one key
 
-コードを足さずに済む。ただしその構成は本リポジトリの5つの role の ARN、固定の key、bootstrap の初回の例外を前提にしており、サービス基盤のリポジトリの role の組と key の範囲に合わない。前提を入力の切り替えで抱えると、repository-wide/ADR-0102 (use-case-centric-scope) 決定15 の切り替えに当たる。
+No code needs to be added. However, that composition assumes this repository's five role ARNs, fixed object keys and the exception for the first bootstrap run, and it does not fit the service platform repository's set of roles and range of object keys. Holding those assumptions by switching inputs falls under the switch of repository-wide/ADR-0102 (use-case-centric-scope) decision 15.
 
-### 案B: 本リポジトリの state Bucket の中の key として分ける
+### Option B: Separate as object keys within this repository's state Bucket
 
-Bucket と鍵が増えない。ただし本リポジトリの state の鍵の Key Policy と state Bucket の bucket policy に、サービス基盤のリポジトリの role を加えることになり、repository-wide/ADR-0604 (state-split-by-apply-role) 決定16 の境界が resource policy の key の条件だけに掛かる。
+Buckets and keys do not increase. However, the service platform repository's roles would be added to the Key Policy of this repository's state key and to the bucket policy of the state Bucket, and the boundary of repository-wide/ADR-0604 (state-split-by-apply-role) decision 16 would rest only on the object-key conditions of the resource policies.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: なし。決定1-5 の検査は未配線で、払い出しを置く変更が作る（検証方法）
-- 保証しないこと: サービス基盤のリポジトリの中の state の分け方と lock（repository-wide/ADR-0604 (state-split-by-apply-role) 決定14）
+- Guaranteed: the provisioning resources exist only in the identity roots of dev, stg and prd. The bucket policies of the provisioned state Bucket and the two output Buckets limit the combinations of writer, target and operation as decision 4 says. The Key Policy of the provisioned key holds only the combinations of decision 7 (Verification)
+- Not guaranteed: how state is split and locked inside the service platform repository (repository-wide/ADR-0604 (state-split-by-apply-role) decision 14)
 
-## 検証方法
+## Verification
 
-- Policy Test（未配線）: 払い出した state Bucket の bucket policy が、書き手・対象・操作の組を決定4 のとおりに限り、lock の解除の role の state の本体への書き込みと版の削除を拒むこと。払い出した出力の Bucket の object の削除を拒むこと。本リポジトリの CI の role に払い出した Bucket の object の読み書きが無く、払い出した state の鍵と出力の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと（決定4、repository-wide/ADR-0604 (state-split-by-apply-role) 決定16）。資源の role に、払い出した Bucket の object の読み書きと、払い出した鍵の暗号の操作が無いこと（決定4・7）
-- Unit Test（未配線）: 払い出しの資源を dev・stg・prd の identity root だけが持つこと、Bucket の名前と鍵の alias が本リポジトリのものと交わらないこと、暗号化・版の保持・保持日数（決定1・3・5）
-- Contract Test で決定9の入力の型・必須性と `env`・`provision_service`・`service` の許される組を検査する。Unit Test で決定10の3つの identity root に払い出しの3 Bucket・2鍵があり、ほかの3つの identity root には払い出しの資源がないことを検査する。
-- 払い出した鍵の作成、許可と拒否、role の再作成後の挙動および break-glass role による Key Policy の回復は、dev の払い出しを使う受け入れで確かめる。受け入れが済むまで、これらの実環境での成立は保証しない。
+- Policy Test (`PLAN-SVB-*` in `plan.service_backend`, `PLAN-KMS-16` in `plan.kms_key_policy`, `PLAN-APPLY-03` in `plan.deployment_identity_apply_role`, `PLAN-ROLE-07` in `plan.deployment_identity_plan_role`, `PLAN-AIO-07` in `plan.deployment_identity_apply_identity_output`, `PLAN-SCI-06` and `PLAN-SCI-08` in `plan.deployment_identity_service_ci`): the bucket policy of the provisioned state Bucket limits the combinations of writer, target and operation as decision 4 says, and denies the lock release role writes to the state body and deletion of versions. Deletion of objects in the provisioned output Buckets is denied. This repository's CI roles have no reads or writes of objects in the provisioned Buckets, and the grantees of cryptographic operations in the Key Policy of the provisioned state key do not include this repository's CI roles (decision 4, repository-wide/ADR-0604 (state-split-by-apply-role) decision 16). Resource roles have no reads or writes of objects in the provisioned Buckets and no cryptographic operations on the provisioned key (decisions 4 and 7)
+- Unit Test (`internal/service-backend/tests/service.tftest.hcl`; `service_provisioning_counts` and `no_service_provisioning` in each identity root's `tests/imports.tftest.hcl`; for version retention, `modules/s3/tests/lifecycle.tftest.hcl` and `internal/plan-output/tests/bucket.tftest.hcl`; for the overlap with this repository's names, `service_outputs` in `tests/contract.tftest.hcl`): only the identity roots of dev, stg and prd have the provisioning resources, the Bucket names and the key alias do not intersect with this repository's, and encryption, version retention and retention days (decisions 1, 3 and 5)
+- A Contract Test checks the type and requiredness of decision 9's input and the allowed combinations of `env`, `provision_service` and `service`. A Unit Test checks that the three identity roots of decision 10 have the three provisioned Buckets and one key, and that the other three identity roots have no provisioning resources.
+- The creation of the provisioned key, allows and denies, the behavior after a role is recreated, and the recovery of the Key Policy by the break-glass role are confirmed in the acceptance that uses the dev provisioning. Until the acceptance is done, it is not guaranteed that these hold in the live environment.
 
-## 公式推奨からの逸脱
+## Deviation from the official recommendation
 
-- **外れる対象。** KMS Developer Guide の “Default key policy” が示す、鍵のアカウントに `kms:*` を許し IAM に権限を委任する既定の文を、払い出す2本の鍵には置かない。管理の通常経路は role を直接指定し、アカウントへの委任は決定7の回復用の1文に限る。出典が示すのは既定の構成であり、条件付きの回復文を AWS が推奨するとの根拠には用いない。
-- **理由とユースケース上の制約。** repository-wide/ADR-0604 決定16は、払い出した鍵の設定を管理する CI を本リポジトリの apply-identity role に限る。一方、workload の apply role は鍵の性質を条件に `key/*` を管理できる。既定の委任で作成すると、最終文書を置く前にその IAM Allow が払い出す鍵にも届きうる。alias に基づく拒否では、alias を付ける前の期間を覆えない。
-- **Security への影響。** 作成時点で管理者・利用者・回復の委任先が決まる。通常の IAM Allow の追加だけでは、委任先の外に鍵の利用者を増やせない。`PutKeyPolicy` を持つ apply-identity role と break-glass role は将来の許可を書き換えられるため、両 role の信頼条件と管理権限がこの境界の一部となる。
-- **Availability への影響。** role の直接指定が再作成後に効かなくなる場合、該当する管理・読み書き・解除が止まる。回復用の委任と IAM 側の Allow の双方が成立する間に Key Policy の主体を更新する。受け入れで確認するまで、同名再作成で権限が残ることも、失われた権限を回復できることも保証しない。
-- **Cost への影響。** この作成方式による常設鍵の追加はなく、鍵は決定1の2本である。増えるのは専用 module の鍵設定、層・plan の検査、回復手順を保守する費用である。実料金は未確認。
-- **代替案。** 既定の委任を残して alias で拒否する案は、作成直後を覆えない。所有 tag で管理範囲を分ける案は、鍵作成時の条件に加え、tag を付与・変更できる主体まで境界として設計する必要がある。既存の workload の権限と tag 書き込み権限を広げずに決定16を満たす方式として、初回から最終文書を持つ方式を採る。
-- **見直し条件。** 作成の時点から払い出す鍵を識別でき、後から権限主体が書き換えられない IAM 条件が使えるようになったとき、または Provider の作成順・必要な API が変わったときに見直す。条件付き委任で正の回復試験が通らない、別 role が同じ操作に成功する、または再作成後の修復が成立しない場合は、この回復方式での昇格を止めて決定を見直す。
+- **What departs.** The default statement shown in "Default key policy" of the KMS Developer Guide, which allows `kms:*` to the key's account and delegates permissions to IAM, is not placed on the provisioned key. The normal management path specifies roles directly, and delegation to the account is limited to the one recovery statement of decision 7. The source shows the default configuration, and it is not used as grounds that AWS recommends a conditional recovery statement.
+- **Reason and use-case constraints.** repository-wide/ADR-0604 decision 16 limits the CI that manages the settings of the provisioned key to this repository's apply-identity role. On the other hand, the workload apply role can manage `key/*` on the condition of the key's properties. If the key is created with the default delegation, that IAM Allow can reach the provisioned key too before the final document is placed. A deny based on the alias cannot cover the period before the alias is attached.
+- **Impact on Security.** The administrators, users and recovery delegate are fixed at creation time. Adding a normal IAM Allow alone cannot add users of the key beyond the delegates. The apply-identity role, which has `PutKeyPolicy`, and the break-glass role can rewrite future permissions, so the trust conditions and management permissions of both roles become part of this boundary.
+- **Impact on Availability.** If the direct role specification stops working after recreation, the corresponding management, reads and writes, and release stop. Update the principals of the Key Policy while both the recovery delegation and the IAM-side Allow hold. Until confirmed in the acceptance, it is guaranteed neither that permissions remain after recreation with the same name nor that lost permissions can be recovered.
+- **Impact on Cost.** This creation method adds no permanent key; the key is the one of decision 1. What increases is the cost of maintaining the key settings of the dedicated module, the layer and plan checks, and the recovery procedure. The actual charges are not confirmed.
+- **Alternatives.** The option that keeps the default delegation and denies by alias cannot cover the time right after creation. The option that splits the management range by an ownership tag needs the boundary to be designed to include, beyond the conditions at key creation, the principals that can attach and change tags. As a method that satisfies decision 16 without widening the existing workload permissions and tag write permissions, adopt the method that has the final document from the first time.
+- **Conditions for revisiting.** Revisit when an IAM condition becomes available that can identify the provisioned key from the time of creation and that principals with permissions cannot rewrite later, or when the Provider's creation order or required APIs change. If a positive recovery test does not pass with the conditional delegation, another role succeeds in the same operation, or repair after recreation does not hold, stop promotion with this recovery method and revisit the decision.
 
-## 見直し条件
+## Conditions for revisiting
 
-- サービス基盤のリポジトリが、state の範囲を払い出しの契約の外に広げる必要を持った場合
+- When the service platform repository needs to widen the range of state beyond the provisioning contract

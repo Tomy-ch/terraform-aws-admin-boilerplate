@@ -1,4 +1,4 @@
-# ADR-0102: push の role の権限を、push とスキャン結果の読み取りの語彙に固定する
+# ADR-0102: Fix the push role's permissions to the vocabulary of push and reading scan results
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,41 +7,41 @@
 
 ## Context
 
-push の role は、本番で動くイメージを置ける資格情報である。push 以外の Action があれば、不変タグの効果を外せる（`ecr:BatchDeleteImage` でタグを消してから同じタグで push する）か、設定を緩められる（`ecr:PutImageTagMutability`・`ecr:SetRepositoryPolicy`）か、このユースケースの外で repository を作れる（`ecr:CreateRepository`）。repository-wide/ADR-0601 (change-delivery-path) 決定22 は、発火側の資格情報を決定20 の操作と、成果物の push と、デプロイの前のスキャン結果の読み取りに要るものに限る。
+The push role is a credential that can place the images that run in production. With Actions other than push, it could remove the effect of immutable tags (delete a tag with `ecr:BatchDeleteImage` and then push with the same tag), loosen settings (`ecr:PutImageTagMutability`, `ecr:SetRepositoryPolicy`), or create repositories outside this use case (`ecr:CreateRepository`). repository-wide/ADR-0601 (change-delivery-path) decision 22 limits the triggering side's credentials to what the operations of decision 20, the push of artifacts, and reading scan results before deployment require.
 
 ## Decision
 
-1. push の role の Allow を次の2文に固定する。利用者に選ばせない。
-   - repository の ARN に、`ecr:BatchCheckLayerAvailability`・`ecr:BatchGetImage`・`ecr:CompleteLayerUpload`・`ecr:InitiateLayerUpload`・`ecr:PutImage`・`ecr:UploadLayerPart`（Amazon ECR User Guide の単一 repository への push の例）と、`ecr:DescribeImages`・`ecr:DescribeImageScanFindings`（発火側がデプロイの前にスキャン結果を読む）
-   - Resource `"*"` に `ecr:GetAuthorizationToken`。この Action は resource-level の権限を持たない（Service Authorization Reference。repository-wide/ADR-0301 決定9）
-2. 上の集合と完全一致で検査する。拒否の一覧で見ない。AWS が足す Action を見逃すためである。
-3. role の inline policy をこの1つに、managed policy を空に、排他の resource で固定する。
+1. Fix the push role's Allow to the following two statements. Do not let the user choose.
+   - On the repository's ARN: `ecr:BatchCheckLayerAvailability`, `ecr:BatchGetImage`, `ecr:CompleteLayerUpload`, `ecr:InitiateLayerUpload`, `ecr:PutImage` and `ecr:UploadLayerPart` (the Amazon ECR User Guide example of push to a single repository), and `ecr:DescribeImages` and `ecr:DescribeImageScanFindings` (the triggering side reads scan results before deployment)
+   - On Resource `"*"`: `ecr:GetAuthorizationToken`. This Action has no resource-level permissions (Service Authorization Reference. repository-wide/ADR-0301 decision 9)
+2. Check by exact match against the set above. Do not check by a list of denied Actions, because that misses Actions AWS adds.
+3. Fix the role's inline policy to this one and its managed policies to empty, with exclusive resources.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 利用者が権限の語彙を選ぶ（`["push", "read-findings"]`）
+### Option A: The user chooses the permission vocabulary (`["push", "read-findings"]`)
 
-選択肢が実質1つで、つまみが増えるだけである。
+There is effectively one choice, and it only adds a knob.
 
-### 案B: AWS の全 repository への例（`repository/*`）
+### Option B: AWS's example for all repositories (`repository/*`)
 
-repository ごとに role を分ける意味が無くなる。
+Splitting roles per repository loses its point.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: push の role が、語彙の外の ECR の Action と、ほかの repository への Action を持たないこと
-- 保証しないこと: 語彙が docker・buildx・cosign の実 push に過不足なく足りること（実 push でしか見えない）
+- Guaranteed: the push role has no ECR Action outside the vocabulary and no Action on other repositories
+- Not guaranteed: that the vocabulary is exactly sufficient for a real push by docker, buildx and cosign (only visible in a real push)
 
-## 検証方法
+## Verification
 
-- Policy Test（`plan.image_registry_publisher`）: Allow の Action の集合の完全一致（`PLAN-PUB-01`）、push の Action の Resource が同じ instance の repository の ARN だけであること（`PLAN-PUB-02`）、Resource `"*"` の文が `ecr:GetAuthorizationToken` だけであること（`PLAN-PUB-03`）、排他の resource（`PLAN-PUB-04`）、push の role の permissions boundary が、鍵を持つ project の repository では `<name_prefix>-ci-boundary-image-registry-<論理名>`（論理名は同じ instance の repository の名前から取る）で、払い出しの project の repository では鍵を持つ project の `<name_prefix>-ci-boundary-image-registry` で、role の名前が repository の `<name_prefix>-ecr-` で始まること（`PLAN-PUB-05`。deployment-identity/ADR-0201 決定14・15）
-- Policy Test（`plan.iam_action_wildcard`）: `ecr:GetAuthorizationToken` は `conftest/plan/decl.json` の `resource_wildcard_actions` に宣言する（`PLAN-IAM-03`）
+- Policy Test (`plan.image_registry_publisher`): exact match of the set of Allow Actions (`PLAN-PUB-01`); that the Resource of the push Actions is only the ARN of the repository of the same instance (`PLAN-PUB-02`); that the statement on Resource `"*"` is only `ecr:GetAuthorizationToken` (`PLAN-PUB-03`); exclusive resources (`PLAN-PUB-04`); that the push role's permissions boundary is `<name_prefix>-ci-boundary-image-registry-<logical-name>` for a repository of the project that holds the key (the logical name is taken from the name of the repository of the same instance), and the key-holding project's `<name_prefix>-ci-boundary-image-registry` for a repository of a provisioned project, and that the role's name starts with the repository's `<name_prefix>-ecr-` (`PLAN-PUB-05`. deployment-identity/ADR-0201 decisions 14 and 15)
+- Policy Test (`plan.iam_action_wildcard`): `ecr:GetAuthorizationToken` is declared in `resource_wildcard_actions` of `conftest/plan/decl.json` (`PLAN-IAM-03`)
 
-## 影響
+## Consequences
 
-発火側は、スキャン結果を `DescribeImageScanFindings` で読める。ENHANCED の所見を読むのに Inspector の権限が要るかは確かめていない。
+The triggering side can read scan results with `DescribeImageScanFindings`. Whether reading ENHANCED findings requires Inspector permissions has not been confirmed.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 実 push で語彙の外の Action が要ると分かったとき
-- 発火側がスキャン結果を Security Hub か Inspector から読むと決めたとき
+- When a real push shows that an Action outside the vocabulary is required
+- When it is decided that the triggering side reads scan results from Security Hub or Inspector

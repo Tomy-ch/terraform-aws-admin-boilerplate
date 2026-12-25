@@ -1,19 +1,47 @@
 name: Tool Cooldown
 
 # Every CLI tool and Terraform provider version this repository pins is gated here. The files it reads as declarations are
-# owned by `declarationPaths` in `scripts/tool-cooldown`, and a version published inside the window
+# owned by `declarationPaths` in `scripts/toolchain/tool-cooldown`, and a version published inside the window
 # carries the same risk whichever tool it belongs to.
 #
 # Transitive dependencies are out of scope, for the same reason `go-cooldown` only gates direct
 # requirements.
 #
-# The window has two tiers (a GitHub release, a package registry; `windowFor` in `scripts/tool-cooldown`)
+# The window has two tiers (a GitHub release, a package registry; `windowFor` in `scripts/toolchain/tool-cooldown`)
 # and language runtimes are outside every window.
 #
 # Short names are resolved by asking `mise registry`, because mise decides which backend a name
 # resolves to and a table kept here would drift silently the next time mise changes.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/settings/checks.json'
+      - '.github/workflows/tool-cooldown.yaml'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '.tflint.hcl'
+      - 'providers/.terraform.lock.hcl'
+      - '.github/tool-cooldown-bypass.toml'
+      - 'scripts/toolchain/tool-cooldown'
+      - 'scripts/toolchain/tool-cooldown/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+  # check-triggers:end
   schedule:
     - cron: '45 4 * * 1'
   workflow_dispatch:
@@ -21,6 +49,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: tool-cooldown-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   tool-cooldown:

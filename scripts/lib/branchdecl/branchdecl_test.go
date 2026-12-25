@@ -161,6 +161,75 @@ func TestValidate(t *testing.T) {
 			require.ErrorIs(t, err, tc.wantErr)
 		})
 	}
+
+	t.Run("line_version と deploy の両方が不正なら line_version の診断で拒む", func(t *testing.T) {
+		t.Parallel()
+		in := valid(deploys("Main")...)
+		in.LineVersion = "v<major>.<minor>"
+		err := Validate(in)
+		require.ErrorIs(t, err, ErrDeclaration)
+		assert.ErrorContains(t, err, `line_version "v<major>.<minor>"（受け付けるのは "v<major>.<minor>.<patch>" だけです）`)
+		assert.NotContains(t, err.Error(), "deploy の branch")
+	})
+}
+
+func Test_validateLinePrefixes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各役割の接頭辞を持てば、その集合を返す", func(t *testing.T) {
+		t.Parallel()
+		seen, err := validateLinePrefixes(bothLines)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"release/": true, "hotfix/": true}, seen)
+	})
+
+	t.Run("`/` で終わらない接頭辞は拒む", func(t *testing.T) {
+		t.Parallel()
+		_, err := validateLinePrefixes(Lines{Release: "release", Hotfix: "hotfix/"})
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+
+	t.Run("2つの役割が同じ接頭辞なら拒む", func(t *testing.T) {
+		t.Parallel()
+		_, err := validateLinePrefixes(Lines{Release: "release/", Hotfix: "release/"})
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+}
+
+func Test_validateDeployBranches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("release_base がちょうど1つなら通り、見た名前を seen に足す", func(t *testing.T) {
+		t.Parallel()
+		seen := map[string]bool{"release/": true}
+		require.NoError(t, validateDeployBranches(valid(admin), seen))
+		assert.Equal(t, map[string]bool{"release/": true, "production": true, "admin": true}, seen)
+	})
+
+	t.Run("seen に既にある名前は重複として拒む", func(t *testing.T) {
+		t.Parallel()
+		err := validateDeployBranches(valid(), map[string]bool{"production": true})
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+
+	t.Run("形の誤った名前は拒む", func(t *testing.T) {
+		t.Parallel()
+		err := validateDeployBranches(valid(deploys("Main")...), map[string]bool{})
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+
+	t.Run("env と from の誤りは拒む", func(t *testing.T) {
+		t.Parallel()
+		err := validateDeployBranches(valid(DeployBranch{Branch: "admin", Env: "admin"}), map[string]bool{})
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+
+	t.Run("release_base が無ければ拒む", func(t *testing.T) {
+		t.Parallel()
+		err := validateDeployBranches(Branches{Deploy: deploys("develop"), Lines: bothLines}, map[string]bool{})
+		require.ErrorIs(t, err, ErrDeclaration)
+		assert.Contains(t, err.Error(), "0 件")
+	})
 }
 
 func Test_rejectNullAfter(t *testing.T) {
@@ -264,6 +333,21 @@ func TestDecodeStrict(t *testing.T) {
 	})
 }
 
+func TestCheckKeys(t *testing.T) {
+	t.Parallel()
+	keys := map[string]bool{"a": true, "b": true}
+
+	t.Run("別の object が同じキーを持つのは通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, CheckKeys([]byte(`{"a": [{"b": 1}, {"b": 2}], "b": 3}`), keys))
+	})
+
+	t.Run("1つの object の重複は拒む", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, CheckKeys([]byte(`{"a": {"b": 1, "b": 2}}`), keys), ErrDeclaration)
+	})
+}
+
 func Test_checkKeys(t *testing.T) {
 	t.Parallel()
 
@@ -351,6 +435,23 @@ func TestBranches_DeployForBranch(t *testing.T) {
 		t.Parallel()
 		_, ok := b.DeployForBranch("release/v1.0.0")
 		assert.False(t, ok)
+	})
+}
+
+func TestBranches_RequireEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("デプロイブランチがどれも env を持てば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, Branches{Deploy: []DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production", Env: "prd"}}}.RequireEnv())
+	})
+
+	t.Run("env を持たないデプロイブランチが1つでもあれば、その名前を挙げて ErrNoEnv で落とす", func(t *testing.T) {
+		t.Parallel()
+		err := Branches{Deploy: []DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "production"}}}.RequireEnv()
+		require.ErrorIs(t, err, ErrNoEnv)
+		require.ErrorIs(t, err, ErrDeclaration)
+		assert.Contains(t, err.Error(), "デプロイブランチ production が env を持ちません")
 	})
 }
 
@@ -472,6 +573,40 @@ func Test_validateAfter(t *testing.T) {
 		_, err := Read(writeFile(t, body))
 		require.ErrorIs(t, err, ErrDeclaration)
 	})
+}
+
+func Test_validateAfterOf(t *testing.T) {
+	t.Parallel()
+
+	rel := []string{"release/"}
+	byName := map[string]DeployBranch{
+		"develop": {Branch: "develop", Env: "dev", From: rel},
+		"qa":      {Branch: "qa"},
+	}
+	cases := map[string]struct {
+		d       DeployBranch
+		wantErr string
+	}{
+		"env を持ち同じ線を受け取る先行を名指せば通る":    {DeployBranch{Branch: "production", From: rel, ReleaseBase: true, After: []string{"develop"}}, ""},
+		"release_base でなければ拒む":        {DeployBranch{Branch: "staging", From: rel, After: []string{"develop"}}, "release_base でない"},
+		"空の after は拒む":                {DeployBranch{Branch: "production", From: rel, ReleaseBase: true, After: []string{}}, "after が空"},
+		"自分を名指す after は拒む":            {DeployBranch{Branch: "production", From: rel, ReleaseBase: true, After: []string{"production"}}, "自分を名指します"},
+		"重なる after は拒む":               {DeployBranch{Branch: "production", From: rel, ReleaseBase: true, After: []string{"develop", "develop"}}, "重複しています"},
+		"env の無いブランチを名指す after は拒む":   {DeployBranch{Branch: "production", From: rel, ReleaseBase: true, After: []string{"qa"}}, "env を持つデプロイブランチではありません"},
+		"自分の線を受け取らない先行を名指す after は拒む": {DeployBranch{Branch: "production", From: []string{"release/", "hotfix/"}, ReleaseBase: true, After: []string{"develop"}}, "線 \"hotfix/\" を受け取りません"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validateAfterOf(tc.d, byName)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrDeclaration)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
 }
 
 func TestRoles(t *testing.T) {

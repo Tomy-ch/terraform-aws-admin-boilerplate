@@ -11,12 +11,16 @@ import (
 	"context"
 	"os/exec"
 	"strings"
+	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrNames は、外す環境変数の一覧を git から得られないことを表します。
 var ErrNames = xerrors.New("git rev-parse --local-env-vars から、外す環境変数の一覧を得られません")
+
+// waitDelay は、ctx で git を止めた後に、出力のパイプが閉じるのを待つ上限。
+const waitDelay = 200 * time.Millisecond
 
 // queryFunc は、env で `git rev-parse --local-env-vars` を起動し、その出力を返します。
 type queryFunc func(env []string) ([]byte, error)
@@ -24,7 +28,12 @@ type queryFunc func(env []string) ([]byte, error)
 // Env は、environ から git がリポジトリの位置を決める環境変数を外した写しを返します。一覧を得られなければ
 // ErrNames を返し、写しを返しません。
 func Env(environ []string) ([]string, error) {
-	return isolate(environ, queryLocalEnvVars)
+	return EnvContext(context.Background(), environ)
+}
+
+// EnvContext は、一覧を問う git を ctx の期限や取り消しで打ち切れる Env です。打ち切られれば ErrNames を返します。
+func EnvContext(ctx context.Context, environ []string) ([]string, error) {
+	return isolate(environ, func(env []string) ([]byte, error) { return queryLocalEnvVars(ctx, env) })
 }
 
 func isolate(environ []string, query queryFunc) ([]string, error) {
@@ -40,9 +49,11 @@ func isolate(environ []string, query queryFunc) ([]string, error) {
 	return without(environ, names), nil
 }
 
-func queryLocalEnvVars(env []string) ([]byte, error) {
-	cmd := exec.CommandContext(context.Background(), "git", "rev-parse", "--local-env-vars")
+func queryLocalEnvVars(ctx context.Context, env []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "--local-env-vars")
 	cmd.Env = env
+	// ctx で git を止めても、出力を継いだ子孫がパイプを開いたままなら Output は待ち続ける。
+	cmd.WaitDelay = waitDelay
 
 	return cmd.Output()
 }

@@ -1,10 +1,10 @@
 ## Policy Test（ADR-0402、ADR-0501 決定4・8）
 ##
 ## 入力の作り方は conftest/plan/README.md の「入力」。terraform はホストで、opa と conftest はツールランナーで実行する。
-## Rego のテスト（形の検査、opa と Conftest の内蔵の OPA の版の突き合わせ、opa test の起動と判定）は scripts/policy-rego
+## Rego のテスト（形の検査、opa と Conftest の内蔵の OPA の版の突き合わせ、opa test の起動と判定）は scripts/terraform/policy-rego
 ## が、reference の root と宣言（env_mock_roots）の env の root ごとの plan の取得と取り出し、それぞれに掛ける package
-## の一覧、その一覧での Conftest の起動は scripts/tf-policy が、非推奨の書ける引数の取り出しは
-## scripts/provider-schema が、適用の結果の評価の数の突き合わせは tf-local policy-result が持つ。ここが持つのは段を
+## の一覧、その一覧での Conftest の起動は scripts/terraform/tf-policy が、非推奨の書ける引数の取り出しは
+## scripts/terraform/provider-schema が、適用の結果の評価の数の突き合わせは tf-local policy-result が持つ。ここが持つのは段を
 ## 起動する順だけである（ADR-0702 決定24・25）。Conftest の終了コードは捨て、合否は結果を読む段が決める。
 ## policy-result は、掛けた先ごとの package を、一覧とは独立に Policy の木と宣言から求めて突き合わせる。
 ## CI は Rego のテストを shard に分けて別の runner で走らせ、同じ policy-rego を直接呼ぶ（terraform-gates.yaml）。
@@ -42,46 +42,47 @@ endif
 
 .PHONY: tf-policy-rego
 tf-policy-rego:
-	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,policy-rego-check,)
-	@$(call RUN_SCRIPT,policy-rego,shard -shard 1/1)
+	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,terraform/policy-rego-check,)
+	@$(call RUN_SCRIPT,terraform/policy-rego,shard -shard 1/1)
 
-# 宣言 deployment_identity_wildcard_allows の組と、deployment-identity/ADR-0201 決定13 の組の表（scripts/identity-wildcard-allows）。
+# 宣言 deployment_identity_wildcard_allows の組と、deployment-identity/ADR-0201 決定13 の組の表（scripts/terraform/identity-wildcard-allows）。
 # check は plan を要さないので、tf-policy の評価の先頭で走らせる。propose は直前の tf-policy の取り出した入力を読み、宣言を書かない。
 .PHONY: identity-wildcard-allows-apply ## 宣言 deployment_identity_wildcard_allows から ADR-0201 の組の表の区間を書く
 .PHONY: identity-wildcard-allows-check ## ADR-0201 の根拠の表と宣言の組の対応と、組の表の区間が宣言からの生成と一致するかを検証（書き換えなし）
 .PHONY: identity-wildcard-allows-propose ## 直前の tf-policy の identity root の plan と宣言の差と、直す途中の行の組の案を出す（書き換えなし）
 
 identity-wildcard-allows-apply:
-	@$(call RUN_SCRIPT,identity-wildcard-allows,apply)
+	@$(call RUN_SCRIPT,terraform/identity-wildcard-allows,apply)
 
 identity-wildcard-allows-check:
-	@$(call RUN_SCRIPT,identity-wildcard-allows,check)
+	@$(call RUN_SCRIPT,terraform/identity-wildcard-allows,check)
 
 identity-wildcard-allows-propose:
-	@$(call RUN_SCRIPT,identity-wildcard-allows,propose -inputs "$(TF_POLICY_INPUT)/run/env/inputs")
+	@$(call RUN_SCRIPT,terraform/identity-wildcard-allows,propose -inputs "$(TF_POLICY_INPUT)/run/env/inputs")
 
-# Terraform の外の AWS の操作の制御ファイル（ADR-0606 決定9-11、scripts/ops-migrate）。canary は ops-migrate が本検査の前に走らせる。
+# Terraform の外の AWS の操作の制御ファイル（ADR-0606 決定9-11、scripts/aws/ops-migrate）。canary は ops-migrate が本検査の前に走らせる。
 OPS_CONTROL = ops/control.json
 
 .PHONY: ops-migrate-check ## Terraform の外の AWS の操作の制御ファイル（ops/control.json）の静的な検査
 ops-migrate-check:
-	@$(call RUN_SCRIPT,ops-migrate,check -control $(OPS_CONTROL))
+	@$(call RUN_SCRIPT,aws/ops-migrate,check -control $(OPS_CONTROL))
 
-# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
-# 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
-# を呼ぶ。
+# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる。CI は Rego の
+# テストを別の job で走らせ、tf-policy-eval を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
+# host(terraform/provider-schema): terraform — tf-policy が起動する道具をビルドする。ホストの terraform で schema を引く
+# host(terraform/tf-policy): terraform — ホストの terraform で plan を読む
 override define TF_POLICY_EVAL
-	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,identity-wildcard-allows,check)
-	@$(call BUILD_SCRIPT_HOST,provider-schema)
-	@PATH="$(CURDIR)/$(SCRIPT_BIN):$$PATH" $(call RUN_SCRIPT_HOST,tf-policy,plan -base "$(TF_BASE)" -data "$(TF_GATES_DATA)" -out "$(TF_POLICY_INPUT)/run" $(TF_POLICY_CANARY_FLAGS))
-	@$(call RUN_SCRIPT,tf-policy,extract -out "$(TF_POLICY_INPUT)/run" -decl $(POLICY_PLAN_DECL) -policy $(POLICY_PLAN_DIR))
-	@$(call RUN_SCRIPT,provider-schema,plan-deprecated -out "$(TF_POLICY_INPUT)/provider-schema.json" -list "$(TF_POLICY_INPUT)/run/plans.txt")
-	@$(call RUN_SCRIPT,tf-policy,conftest -run "$(TF_POLICY_INPUT)/run" -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) \
+	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,terraform/identity-wildcard-allows,check)
+	@$(call BUILD_SCRIPT_HOST,terraform/provider-schema)
+	@PATH="$(CURDIR)/$(SCRIPT_BIN):$$PATH" $(call RUN_SCRIPT_HOST,terraform/tf-policy,plan -base "$(TF_BASE)" -data "$(TF_GATES_DATA)" -out "$(TF_POLICY_INPUT)/run" $(TF_POLICY_CANARY_FLAGS))
+	@$(call RUN_SCRIPT,terraform/tf-policy,extract -out "$(TF_POLICY_INPUT)/run" -decl $(POLICY_PLAN_DECL) -policy $(POLICY_PLAN_DIR))
+	@$(call RUN_SCRIPT,terraform/provider-schema,plan-deprecated -out "$(TF_POLICY_INPUT)/provider-schema.json" -list "$(TF_POLICY_INPUT)/run/plans.txt")
+	@$(call RUN_SCRIPT,terraform/tf-policy,conftest -run "$(TF_POLICY_INPUT)/run" -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) \
 		-layer $(POLICY_LAYER_DECL) -schema "$(TF_POLICY_INPUT)/provider-schema.json" -work "$(TF_POLICY_INPUT)/apply" \
 		-result "$(TF_POLICY_INPUT)/result.json" -env-result "$(TF_POLICY_INPUT)/result-env.json")
-	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target reference $(call TF_UNITS_FLAG,tf-policy-reference) $(TF_POLICY_INPUT)/result.json)
-	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target env $(call TF_UNITS_FLAG,tf-policy-env) $(TF_POLICY_INPUT)/result-env.json)
+	@$(call RUN_SCRIPT,aws/tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target reference $(call TF_UNITS_FLAG,tf-policy-reference) $(TF_POLICY_INPUT)/result.json)
+	@$(call RUN_SCRIPT,aws/tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target env $(call TF_UNITS_FLAG,tf-policy-env) $(TF_POLICY_INPUT)/result-env.json)
 endef
 
 .PHONY: tf-policy-plan
@@ -91,3 +92,5 @@ tf-policy-plan: tf-policy-rego tf-init
 .PHONY: tf-policy-eval ## reference と env の root の plan に Policy を適用する（Rego のテストを除く。CI 用）
 tf-policy-eval: tf-init
 	$(TF_POLICY_EVAL)
+
+override AI_QUIET_EXCLUDE += identity-wildcard-allows-propose

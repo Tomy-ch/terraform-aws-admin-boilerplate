@@ -12,7 +12,6 @@ specs := [
 	{"type": "aws_s3_bucket_policy", "attr": "bucket", "target": ["deployment_identity", "apply_identity_role", "output_bucket"], "policy": ["deployment_identity", "apply_identity_role", "output_bucket_policy"], "refs": ["id", "bucket", "arn"], "statements": ["deployment_identity", "apply_identity_role", "output_bucket_policy_statements"]},
 	{"type": "aws_s3_bucket_policy", "attr": "bucket", "target": ["state_backend", "apply_output_bucket"], "policy": ["state_backend", "apply_output_bucket_policy"], "refs": ["id", "bucket", "arn"], "statements": ["state_backend", "apply_output_bucket_policy_statements"]},
 	{"type": "aws_kms_key_policy", "attr": "key_id", "target": ["state_backend", "state_key"], "policy": ["state_backend", "key_policy"], "refs": ["id", "key_id", "arn"]},
-	{"type": "aws_kms_key_policy", "attr": "key_id", "target": ["state_backend", "output_key"], "policy": ["state_backend", "output_key_policy"], "refs": ["id", "key_id", "arn"]},
 ]
 
 # 管理アカウントの identity root にだけ在る組（organization-baseline/ADR-0102 の account status report の Bucket と鍵）。
@@ -62,13 +61,11 @@ workload_instance(root) := {"name": "workload", "root": root, "deployment_identi
 # 払い出しの module（kms_key_policy.provisioned から導く。state-backend/ADR-0002 決定2）の3つの Bucket と Bucket Policy の組。
 # module を置く root のファイルの中でだけ、入力の Bucket の address（index key を含む）から組む。宣言した policy が別の払い出しの
 # Bucket を指すことは 02 が、宣言の外の policy が払い出しの Bucket を指すことは 01 が落とす。
-provisioned_bucket_modules := ["s3", "plan_output", "apply_output"]
-
 pairs contains {"type": "aws_s3_bucket_policy", "attr": "bucket", "target": c.rc.address, "policy": policy, "refs": ["id", "bucket", "arn"], "statements": [], "instance": {"name": "provisioned", "root": root, "deployment_identity_root": root}} if {
 	some c in lib.changes
 	c.rc.type == "aws_s3_bucket"
 	some prefix in lib.provisioned_module_prefixes
-	some m in provisioned_bucket_modules
+	some m in lib.provisioned_bucket_modules
 	lib.strip_index(c.rc.address) == concat("", [prefix, "module.", m, ".aws_s3_bucket.this"])
 	policy := concat("", [substring(c.rc.address, 0, count(c.rc.address) - count("aws_s3_bucket.this")), "aws_s3_bucket_policy.this"])
 	root := lib.root_name(c.path)
@@ -279,15 +276,7 @@ deny contains msg if {
 	some d in counted_documents(p)
 	not document_statements(d)
 	not created_together({"rc": {"address": d.address, "change": d.change}}, p)
-	not output_key_unknown(p, d)
 	msg := sprintf("[PLAN-RPE-03] %s: %s の文書が plan で決まらないか、JSON の object として読めないので、文の数を数えられません", [d.path, p.policy])
-}
-
-# 出力の鍵を作る plan が lib.output_key_creating の条件を満たすときだけ、plan で決まらない文書を数えない。
-# 決まっていても JSON の object として読めない文書は落とす。
-output_key_unknown(p, d) if {
-	lib.output_key_creating(p.instance)
-	lib.unknown(d)
 }
 
 deny contains msg if {

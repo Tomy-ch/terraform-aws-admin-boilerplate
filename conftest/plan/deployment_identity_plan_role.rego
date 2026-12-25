@@ -322,9 +322,35 @@ declared_plan_actions := {lower(x) |
 	some _, vs in plan_reads_policies
 	some v in vs
 	some x in v.actions
+# sample:replace-begin
 } | lib.sample_plan_read_action_set if well_formed_plan_reads
+# sample:replace-with
+# = } if well_formed_plan_reads
+# sample:replace-end
 
 else := set()
+
+# 本リポジトリの CI の role に、払い出した Bucket の object の読み書きを与えない（state-backend/ADR-0002 決定4、repository-wide/
+# ADR-0604 決定16）。判定は lib/service_buckets.rego による。
+deny contains msg if {
+	some a in allows
+	some arn in lib.service_bucket_arns
+	some action in lib.object_actions(a.statement)
+	some resource in lib.object_reaching_resources(a.statement, arn)
+	msg := sprintf("[PLAN-ROLE-07] %s: plan の role の Allow が、払い出した Bucket %s の object に当たりうる Resource %s に、s3 の object の操作 %s を許しています（state-backend/ADR-0002 決定4）", [a.path, arn, resource, action])
+}
+
+deny contains msg if {
+	some s in lib.unreadable_provisioned_buckets
+	msg := sprintf("[PLAN-ROLE-00] %s: 払い出しの module の Bucket %s が同じファイルに無いか、ARN を plan で読めません。PLAN-ROLE-07 がその Bucket を照らせません", [s.path, s.address])
+}
+
+# メンバーの形の instance は、払い出しを置かないもの（state-backend/ADR-0002 決定1）も評価するので、1件以上を求めるのは結合した入力だけである。
+deny contains msg if {
+	not lib.member_form
+	count(lib.provisioned_bucket_arns) == 0
+	msg := "[PLAN-ROLE-00] 入力に払い出した Bucket がありません。PLAN-ROLE-07 が照らす対象が0件です。払い出しの module の address が変わったなら data.policy_plan.kms_key_policy.provisioned を直してください"
+}
 
 deny contains msg if {
 	some a in allows

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/gitenv"
+	"scripts/lib/gitenv"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,6 +47,17 @@ func caseInsensitive(t *testing.T) bool {
 	return err == nil
 }
 
+// assertOutsideRejected は、root での works のどれもが、work の値と原因を添えた ErrInvalid になることを確かめます。
+func assertOutsideRejected(t *testing.T, root string, works ...string) {
+	t.Helper()
+	for _, work := range works {
+		_, err := Resolve(root, work)
+		require.ErrorIs(t, err, ErrInvalid, work)
+		assert.Contains(t, err.Error(), fmt.Sprintf("%q: ", work), "work の値を名指す")
+		assert.Contains(t, err.Error(), " の下にありません", "原因を添える")
+	}
+}
+
 func TestResolve(t *testing.T) {
 	t.Run("tmp が symlink で git を起動できなければ ErrInvalid", func(t *testing.T) {
 		root, err := filepath.EvalSymlinks(t.TempDir())
@@ -58,15 +69,11 @@ func TestResolve(t *testing.T) {
 		assert.Contains(t, err.Error(), gitenv.ErrNames.Error(), "env を切り離す段で落ちる")
 	})
 
-	for _, work := range []string{"tmp/x", "./tmp/x", "tmp/x/y", "tmp/x/"} {
+	for work, want := range map[string]string{"tmp/x": "/r/tmp/x", "./tmp/x": "/r/tmp/x", "tmp/x/y": "/r/tmp/x/y", "tmp/x/": "/r/tmp/x"} {
 		t.Run(work+" は root の下へ解決する", func(t *testing.T) {
 			t.Parallel()
 			got, err := Resolve("/r", work)
 			require.NoError(t, err)
-			want := "/r/tmp/x"
-			if strings.Contains(work, "x/y") {
-				want = "/r/tmp/x/y"
-			}
 			assert.Equal(t, want, got)
 		})
 	}
@@ -91,12 +98,7 @@ func TestResolve(t *testing.T) {
 		root, outside := realDir(t), realDir(t)
 		require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp"), 0o750))
 		require.NoError(t, os.Symlink(outside, filepath.Join(root, "tmp", "link")))
-		for _, work := range []string{"tmp/link/x", "tmp/link", "tmp/link/x/y"} {
-			_, err := Resolve(root, work)
-			require.ErrorIs(t, err, ErrInvalid, work)
-			assert.Contains(t, err.Error(), fmt.Sprintf("%q: ", work), "work の値を名指す")
-			assert.Contains(t, err.Error(), " の下にありません", "原因を添える")
-		}
+		assertOutsideRejected(t, root, "tmp/link/x", "tmp/link", "tmp/link/x/y")
 	})
 
 	t.Run("tmp/ の下の symlink が tmp/ の下を指せば通る", func(t *testing.T) {

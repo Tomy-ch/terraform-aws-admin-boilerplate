@@ -12,75 +12,42 @@ permissions:
   contents: read
 
 jobs:
-  call-actions-lint:
-    uses: ./.github/workflows/actions-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-docker-lint:
-    uses: ./.github/workflows/docker-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-egress-check:
-    uses: ./.github/workflows/egress-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-hygiene:
-    uses: ./.github/workflows/hygiene.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-md-lint:
-    uses: ./.github/workflows/md-lint.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-actions-check:
-    uses: ./.github/workflows/pin-actions-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-images-check:
-    uses: ./.github/workflows/pin-images-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-pin-runners-check:
-    uses: ./.github/workflows/pin-runners-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  call-repo-settings-check:
-    uses: ./.github/workflows/repo-settings.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
-  # sample:begin
-  call-sample-remove-check:
-    uses: ./.github/workflows/sample-remove-check.yaml
-    permissions:
-      contents: read
-  # sample:end
-
-  call-secret-scan:
-    uses: ./.github/workflows/secret-scan.yaml
+  # check-callers:begin jobs
+  call-repo-lint:
+    uses: ./.github/workflows/repo-lint.yaml
     permissions:
       contents: read
       pull-requests: write
 
   call-versions-check:
     uses: ./.github/workflows/versions-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-sample-remove-check:
+    uses: ./.github/workflows/sample-remove-check.yaml
+    permissions:
+      contents: read
+
+  call-sample-remove-scan:
+    uses: ./.github/workflows/sample-remove-scan.yaml
+    permissions:
+      contents: read
+
+  call-removed-tree-verify:
+    uses: ./.github/workflows/removed-tree-verify.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  call-sample-remove-tree:
+    uses: ./.github/workflows/sample-remove-tree.yaml
+    permissions:
+      contents: read
+
+  call-secret-scan:
+    uses: ./.github/workflows/secret-scan.yaml
     permissions:
       contents: read
       pull-requests: write
@@ -104,14 +71,13 @@ jobs:
       contents: read
       pull-requests: write
 
-  call-tidy-check:
-    uses: ./.github/workflows/tidy-check.yaml
-    permissions:
-      contents: read
-      pull-requests: write
-
   call-terraform-gates:
     uses: ./.github/workflows/terraform-gates.yaml
+    permissions:
+      contents: read
+
+  call-infra-code-gate:
+    uses: ./.github/workflows/infra-code-gate.yaml
     permissions:
       contents: read
 
@@ -146,32 +112,30 @@ jobs:
       actions: read
       pull-requests: write
       security-events: write
+  # check-callers:end
 
 
   # 理由は README.md の「通知の起動条件」。
   notify-failure:
     needs:
-      - call-actions-lint
-      - call-docker-lint
-      - call-egress-check
-      - call-hygiene
-      - call-md-lint
-      - call-pin-actions-check
-      - call-pin-images-check
-      - call-pin-runners-check
-      - call-repo-settings-check
-      - call-sample-remove-check # sample:line
-      - call-secret-scan
+      # check-callers:begin needs
+      - call-repo-lint
       - call-versions-check
+      - call-sample-remove-check
+      - call-sample-remove-scan
+      - call-removed-tree-verify
+      - call-sample-remove-tree
+      - call-secret-scan
       - call-zizmor
       - call-go-lint
       - call-go-test
-      - call-tidy-check
       - call-terraform-gates
+      - call-infra-code-gate
       - call-checkov
       - call-kics
       - call-semgrep
       - call-trivy-config
+      # check-callers:end
     if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/notify.yaml
     with:

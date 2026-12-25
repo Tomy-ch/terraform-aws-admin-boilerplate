@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/atomicwrite"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/atomicwrite"
+	"scripts/lib/xerrors"
 )
 
 // version は、結果の JSON の形の版。読み手は、版が違う結果を読まない。

@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // TerraformRolesFile は CI の role を作る Terraform のソースの、リポジトリの直下からのパスです。
@@ -60,16 +60,7 @@ func ParseTerraformRoles(src []byte) ([]TerraformRole, error) {
 		return nil, xerrors.Wrap(ErrTerraformParse, diags.Error())
 	}
 	// hclsyntax.ParseConfig の返す本体は常に *hclsyntax.Body。
-	body := file.Body.(*hclsyntax.Body)
-	var attrs []*hclsyntax.Attribute
-	for _, block := range body.Blocks {
-		if block.Type != "locals" {
-			continue
-		}
-		if a, ok := block.Body.Attributes["roles"]; ok {
-			attrs = append(attrs, a)
-		}
-	}
+	attrs := localsRoles(file.Body.(*hclsyntax.Body))
 	if len(attrs) != 1 {
 		return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("locals の roles が %d 個です（1個を期待）", len(attrs)))
 	}
@@ -87,10 +78,10 @@ func ParseTerraformRoles(src []byte) ([]TerraformRole, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, p := range rows {
-			if p.Key == row.Key || p.Name == row.Name || p.Environment == row.Environment {
-				return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s は %d 行目の %s とキー・name・environment のどれかが重複しています", row.Line, row.Key, p.Line, p.Key))
-			}
+		if at := slices.IndexFunc(rows, func(p TerraformRole) bool {
+			return p.Key == row.Key || p.Name == row.Name || p.Environment == row.Environment
+		}); at >= 0 {
+			return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s は %d 行目の %s とキー・name・environment のどれかが重複しています", row.Line, row.Key, rows[at].Line, rows[at].Key))
 		}
 		rows = append(rows, row)
 	}
@@ -98,6 +89,20 @@ func ParseTerraformRoles(src []byte) ([]TerraformRole, error) {
 		return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("字句の列の environment の属性 %d 個 / 読めた行 %d 行", count, len(rows)))
 	}
 	return rows, nil
+}
+
+// localsRoles は、body のすべての `locals` の block の `roles` の属性を、書かれた順で返します。
+func localsRoles(body *hclsyntax.Body) []*hclsyntax.Attribute {
+	var attrs []*hclsyntax.Attribute
+	for _, block := range body.Blocks {
+		if block.Type != "locals" {
+			continue
+		}
+		if a, ok := block.Body.Attributes["roles"]; ok {
+			attrs = append(attrs, a)
+		}
+	}
+	return attrs
 }
 
 func parseTerraformRow(src []byte, item hclsyntax.ObjectConsItem) (TerraformRole, error) {
@@ -110,16 +115,9 @@ func parseTerraformRow(src []byte, item hclsyntax.ObjectConsItem) (TerraformRole
 	if !ok {
 		return TerraformRole{}, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s の値が object のリテラルではありません", line, key))
 	}
-	fields := map[string]hclsyntax.Expression{}
-	for _, f := range value.Items {
-		name, ok := identKey(f.KeyExpr)
-		if !ok || (name != "name" && name != "environment" && name != "envs") {
-			return TerraformRole{}, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s の属性は name と environment と envs に限ります", line, key))
-		}
-		if _, dup := fields[name]; dup {
-			return TerraformRole{}, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s の %s が重複しています", line, key, name))
-		}
-		fields[name] = f.ValueExpr
+	fields, err := rowFields(line, key, value)
+	if err != nil {
+		return TerraformRole{}, err
 	}
 	if fields["name"] == nil || fields["environment"] == nil {
 		return TerraformRole{}, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s に name と environment の両方がありません", line, key))
@@ -147,6 +145,23 @@ func parseTerraformRow(src []byte, item hclsyntax.ObjectConsItem) (TerraformRole
 		Envs:        envs,
 		Line:        line,
 	}, nil
+}
+
+// rowFields は、line 行目の行 key の値 value の属性を、名前から式への対応で返します。name・environment・envs の外の属性か、
+// 重複した属性は [ErrTerraformParse]。
+func rowFields(line int, key string, value *hclsyntax.ObjectConsExpr) (map[string]hclsyntax.Expression, error) {
+	fields := map[string]hclsyntax.Expression{}
+	for _, f := range value.Items {
+		name, ok := identKey(f.KeyExpr)
+		if !ok || (name != "name" && name != "environment" && name != "envs") {
+			return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s の属性は name と environment と envs に限ります", line, key))
+		}
+		if _, dup := fields[name]; dup {
+			return nil, xerrors.Wrap(ErrTerraformParse, fmt.Sprintf("%d 行目: %s の %s が重複しています", line, key, name))
+		}
+		fields[name] = f.ValueExpr
+	}
+	return fields, nil
 }
 
 // envList は expr が、env の形の重複の無い引用符の文字列だけを並べた空でない tuple のリテラルなら、その値を返します。

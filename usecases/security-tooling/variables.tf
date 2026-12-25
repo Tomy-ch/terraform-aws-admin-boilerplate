@@ -9,6 +9,12 @@ variable "project" {
     condition     = can(regex("^[a-z][a-z0-9]{0,34}$", var.project))
     error_message = "project は英小文字で始まる、英小文字と数字だけの 1-35 文字にしてください。"
   }
+
+  # repository-wide/ADR-0210 決定5。
+  validation {
+    condition     = alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])
+    error_message = "project にクラウドの種類の名前（aws・gcp・azure など。一覧は modules/project-token の cloud_words）を含めないでください。"
+  }
 }
 
 variable "archive" {

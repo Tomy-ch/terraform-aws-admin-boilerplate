@@ -1,4 +1,4 @@
-# ADR-0206: 公式実装を参照実装（Knowledge Source）として利用する
+# ADR-0206: Use official implementations as reference implementations (Knowledge Source)
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,146 +7,146 @@
 
 ## Context
 
-外部moduleを実行時依存として採用しない（ADR-0205）ことは、外部moduleが蓄積した知見を捨てることを意味しない。
+Not adopting external modules as runtime dependencies (ADR-0205) does not mean discarding the knowledge external modules have accumulated.
 
-公式moduleおよび公式ドキュメントには、自前実装では容易に得られない情報が含まれる。
+Official modules and official documentation contain information an in-house implementation cannot easily obtain.
 
-- AWS API側の制約（作成順序、更新時の置換条件、同時指定できない属性）
-- Provider固有の制約とlifecycleの扱い
-- edge caseと、それに対する既知の回避策
-- security関連設定の既定と推奨
-- version差分への対応方法
+- Constraints on the AWS API side (creation order, replacement conditions on update, attributes that cannot be specified together)
+- Provider-specific constraints and the handling of lifecycle
+- Edge cases, and known workarounds for them
+- Defaults and recommendations for security-related settings
+- How to handle version differences
 
-これらを調査せずに実装すると、既知の問題を再発見する形になる。特にIAM、暗号化、ネットワーク境界に関する設定は、誤りがそのままsecurity invariantの破綻になる。
+Implementing without researching these ends up rediscovering known problems. In particular, for settings on IAM, encryption and network boundaries, an error directly becomes a breach of a security invariant.
 
-一方で、公式moduleをそのまま複製すると、ADR-0205で回避したはずの汎用性がコードとして流入する。公式moduleは多様な利用者を対象とするため、本リポジトリより高い自由度を持つ。
+On the other hand, copying an official module as it is lets the generality that ADR-0205 was meant to avoid flow in as code. Official modules target diverse users, so they have more freedom than this repository.
 
 ## Decision
 
-### 基本方針
+### Basic policy
 
-1. 外部の公式実装は、dependencyとしてではなくKnowledge Source / Reference Implementationとして利用する。
+1. Use external official implementations as a Knowledge Source / Reference Implementation, not as a dependency.
 
-   > Dependency としては利用しない。Knowledge Source / Reference Implementation として利用する。
+   > Do not use it as a Dependency. Use it as a Knowledge Source / Reference Implementation.
 
-2. AWS resourceの実装を開始する際は、原則として着手時点における最新の公式実装を確認する。
+2. When starting to implement an AWS resource, as a rule, check the latest official implementation as of the start.
 
-### 「公式」の定義
+### Definition of "official"
 
-3. 本ADRにおける「公式」を以下とする。
+3. "Official" in this ADR means the following.
 
-   1. AWS または HashiCorp が publisher である Terraform Registry module
-   2. AWS公式ドキュメント（サービスのUser Guide、API Reference、Security Guide、Best Practices）
-   3. AWS Well-Architected Framework、AWS Security Reference Architecture（AWS Prescriptive Guidance）を含む公式設計指針
-   4. Terraform AWS Provider の公式ドキュメントおよびソース
-   5. AWSまたはHashiCorpが公開するsecurity advisory / bulletin
-   6. AWS Security Hub が提供するセキュリティ標準（AWS Foundational Security Best Practices、CIS AWS Foundations Benchmark）と、そのコントロールの文書。CIS の Benchmark の本文は第三者の文書だが、Security Hub が標準として実装し AWS が文書にしているので、その経路で公式として扱う
+   1. Terraform Registry modules whose publisher is AWS or HashiCorp
+   2. AWS official documentation (a service's User Guide, API Reference, Security Guide, Best Practices)
+   3. Official design guidance, including the AWS Well-Architected Framework and the AWS Security Reference Architecture (AWS Prescriptive Guidance)
+   4. The official documentation and source of the Terraform AWS Provider
+   5. Security advisories / bulletins that AWS or HashiCorp publishes
+   6. The security standards AWS Security Hub provides (AWS Foundational Security Best Practices, CIS AWS Foundations Benchmark) and the documentation of their controls. The body of the CIS Benchmark is a third-party document, but Security Hub implements it as a standard and AWS documents it, so it is treated as official through that path
 
-4. 上記以外（community module、ブログ、第三者の解説）は参照してもよいが、決定の根拠として単独で採用しない。
+4. Anything else (community modules, blogs, third-party explanations) may be consulted, but is not adopted alone as the grounds for a decision.
 
-### 参照する内容
+### What to consult
 
-5. 参照時は、少なくとも以下を確認する。
+5. When consulting, check at least the following.
 
-   - resource構成と依存関係
-   - AWS Provider固有の制約
-   - default値と、その根拠
-   - lifecycle設定（`create_before_destroy`、`ignore_changes` 等）とその理由
-   - IAM構成
-   - validation
-   - edge case
-   - optional resourceの必要条件
-   - AWS API上の制約
-   - version差分への対応
-   - security関連設定
-   - AWS Well-Architected の Security Pillar と、Security Hub の標準（AWS Foundational Security Best Practices、CIS AWS Foundations Benchmark）のコントロールに照らしたときの所見
+   - Resource configuration and dependencies
+   - AWS Provider-specific constraints
+   - Default values, and their grounds
+   - Lifecycle settings (`create_before_destroy`, `ignore_changes`, and so on) and their reasons
+   - IAM configuration
+   - Validation
+   - Edge cases
+   - Conditions required for optional resources
+   - Constraints in the AWS API
+   - Handling of version differences
+   - Security-related settings
+   - Findings when checked against the AWS Well-Architected Security Pillar and the controls of the Security Hub standards (AWS Foundational Security Best Practices, CIS AWS Foundations Benchmark)
 
-### 取り込み手順
+### Intake procedure
 
-6. 以下の手順を基本とする。複製を目的としない。
+6. The following procedure is the baseline. Copying is not the goal.
 
-   1. 公式実装を読む
-   2. 必要な知見を抽出する
-   3. 対象ユースケースへ限定する（ADR-0102）
-   4. 不要な自由度を削る（ADR-0101、ADR-0203）
-   5. boilerplate独自の契約へ再構成する（ADR-0201）
+   1. Read the official implementation
+   2. Extract the needed knowledge
+   3. Limit it to the target use case (ADR-0102)
+   4. Cut unneeded freedom (ADR-0101, ADR-0203)
+   5. Restructure it into the boilerplate's own contract (ADR-0201)
 
-7. 採用した知見と、意図的に採用しなかった知見（およびその理由）を記録する。「参照した」だけの記録は不十分とする。
+7. Record the findings adopted and the findings deliberately not adopted (with the reasons). A record that only says "consulted" is insufficient.
 
-### 記録
+### Records
 
-8. 参照記録は、ユースケースでは `usecases/<use-case>/README.md` へ、一般 module（`modules/`）ではその module の README へ残す。記録項目は以下とする。
+8. The reference record is kept in `usecases/<use-case>/README.md` for a use case, and in the module's README for a general module (`modules/`). The record items are the following.
 
-   - 参照した公式ドキュメントまたはmoduleと、その version / 日付
-   - 参照時点の AWS Provider version
-   - 採用した設定とその根拠
-   - 採用しなかった設定と、その理由
-   - 照らした Security Hub のコントロールのうち、従わないものと、その理由（従わないことは ADR-0207 決定11 の逸脱として記録する）
+   - The official documentation or module consulted, and its version / date
+   - The AWS Provider version at the time of consultation
+   - The settings adopted and their grounds
+   - The settings not adopted, and their reasons
+   - Among the Security Hub controls checked against, those not followed, and their reasons (not following is recorded as a deviation under ADR-0207 decision 11)
 
-9. 参照元をコードコメントとして残すことを原則としない。コードコメントは、値が非自明である理由の説明に限って記述する。参照元の一覧はコードから分離し、陳腐化を局所化する。
-10. 参照した公式実装のversionを、利用者への公開契約として露出しない（ADR-0207 決定7と同様）。これはboilerplate内部の実装判断の根拠として扱う。
+9. Leaving the reference source as a code comment is not the rule. Code comments are written only to explain why a value is non-obvious. The list of reference sources is separated from the code, which localizes staleness.
+10. Do not expose the version of the official implementation consulted as a public contract to users (as with ADR-0207 decision 7). It is treated as the grounds for an implementation decision inside the boilerplate.
 
-### upstreamの追従
+### Following upstream
 
-11. 公式実装の更新を自動追従の対象としない（自動追従は実行時依存と同義になるため）。
-12. 追従は次の契機で行う。
+11. Updates to official implementations are not followed automatically (automatic following amounts to a runtime dependency).
+12. Following is done on the following triggers.
 
-    - security advisory が公開された場合（当該サービスを利用するユースケースを対象にレビューする）
-    - AWS Provider の major version 更新時
-    - 定期レビュー（対象ユースケースごとに、少なくとも年1回）
+    - When a security advisory is published (review the use cases that use the service concerned)
+    - On a major version update of the AWS Provider
+    - Periodic review (per target use case, at least once a year)
 
-13. 追従レビューの結果、設定を変更する場合はADR-0207（default値の決定）に従う。変更しない場合も、判断とその時点を記録する。
+13. When a follow-up review results in changing a setting, follow ADR-0207 (deciding default values). When nothing changes, still record the judgment and its time.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 公式実装を参照しない（完全独自実装）
+### Option A: Do not consult official implementations (fully in-house implementation)
 
-外部の影響を完全に排除できるが、AWS API制約やedge caseを実装者の経験にのみ依存して発見することになる。security関連設定の見落としリスクが高い。
+External influence is fully excluded, but AWS API constraints and edge cases are discovered only through the implementer's experience. The risk of overlooking security-related settings is high.
 
-### 案B: 公式実装をvendoringし、必要箇所のみ改変する
+### Option B: Vendor official implementations and modify only the needed parts
 
-知見を最大限取り込めるが、汎用性がコードとして流入し、upstream差分の追従義務も残る。ADR-0205 決定4に該当する。
+Knowledge is taken in to the fullest, but generality flows in as code, and the obligation to follow upstream differences remains. This falls under ADR-0205 decision 4.
 
-### 案C: 公式実装の更新を継続監視し、差分を自動的に取り込む
+### Option C: Continuously monitor updates to official implementations and take in differences automatically
 
-追従漏れは減るが、実質的に実行時依存と同じ追従コストを負う。かつ取り込み判断が機械的になり、ADR-0101の優先順位（自由度を削る）を適用する機会が失われる。
+Missed follow-ups decrease, but in effect it carries the same following cost as a runtime dependency. Also, intake decisions become mechanical, and the chance to apply ADR-0101's priority (cut freedom) is lost.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 参照しない | 案B: vendoring | 案C: 自動追従 | 採用案: 参照実装として利用 |
+| Axis | Option A: do not consult | Option B: vendoring | Option C: automatic following | Adopted: use as reference implementation |
 | --- | --- | --- | --- | --- |
-| Security | 低（見落としリスク） | 中 | 中 | 高 |
-| Scope Control | 高 | 低 | 低 | 高 |
-| Maintainability | 中 | 低 | 低 | 中 |
-| Contract Clarity | 中 | 低 | 低 | 高 |
-| Reproducibility | 中 | 中 | 低（外部変更で変動） | 高 |
-| 実装コスト | 高 | 低 | 中 | 中 |
+| Security | Low (risk of overlooking) | Medium | Medium | High |
+| Scope Control | High | Low | Low | High |
+| Maintainability | Medium | Low | Low | Medium |
+| Contract Clarity | Medium | Low | Low | High |
+| Reproducibility | Medium | Medium | Low (varies with external changes) | High |
+| Implementation cost | High | Low | Medium | Medium |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 公式実装の更新を自動的に取り込むこと
-- 公式moduleと同等の網羅性
-- 参照元とboilerplate実装の対応関係をコード上で追跡できること
+- Taking in updates to official implementations automatically
+- Coverage equivalent to official modules
+- Tracing the correspondence between reference sources and the boilerplate implementation in the code
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 実装着手時点で公式実装を確認したこと、および採否の根拠が記録されていること
-- 保証しないこと: 公式実装の最新状態との継続的な一致
+- Guaranteed: the official implementation was checked at the start of implementation, and the grounds for adoption and rejection are recorded
+- Not guaranteed: continuous agreement with the latest state of the official implementation
 
-## 検証方法
+## Verification
 
-- Static Analysis（`make ref-record-lint`）: 各ユースケースと各一般 module（`modules/`）の README が「公式実装の参照」の節をちょうど1つ持ち、その節が、日付として読める参照日、AWS Provider の version、1件以上の採用した知見、理由を伴う1件以上の採用しなかった知見を持つことを検査する。記録の中身と公式実装との一致は検査せず、下のレビューが持つ。
-- レビュー: ADR-0101 決定8の確認事項12・13（最新の公式実装を確認したか、何を採用し何を捨てたか）を、実装レビューの必須項目とする。
-- Policy Test: 参照から採用したsecurity関連設定を、invariantとして機械検証する（ADR-0301、ADR-0401）。
+- Static Analysis (`make ref-record-lint`): check that the README of each use case and each general module (`modules/`) has exactly one "Official implementation reference" section, and that the section has a reference date (`Reference date:`) readable as a date, the AWS Provider version, one or more adopted findings (`Adopted findings:`), and one or more findings not adopted with their reasons (`Findings not adopted and reasons:`). The AWS Provider version consulted at the start is checked excluding the follow-up review lines. If follow-up review lines (`Follow-up review:`, decisions 12 and 13) exist, check that each line is placed at the end of the section separated by a blank line, and has a date on or after the reference date, a trigger, a scope, the Provider version read, the number of items and the count per verdict, and that the total of the counts, including unjudged, matches the number of items. The content of the record and its agreement with the official implementation are not checked; the review below owns them.
+- Review: items 12 and 13 of ADR-0101 decision 8's checklist (was the latest official implementation checked; what was adopted and what was discarded) are mandatory items of implementation review.
+- Policy Test: the security-related settings adopted from the reference are verified by machine as invariants (ADR-0301, ADR-0401).
 
-## 影響
+## Consequences
 
-- 実装着手前に調査フェーズが発生する。
-- 参照記録の更新が、定期レビューの作業単位になる。
-- security advisory への対応はレビュー契機として明示される。
+- A research phase occurs before implementation starts.
+- Updating the reference record becomes the work unit of periodic review.
+- Responding to security advisories is made explicit as a review trigger.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 定期レビューの周期では追従できないほど、公式推奨の変化が速いサービスを扱う場合
-- security advisory の発生頻度が、契機ベースのレビューでは処理しきれなくなった場合
-- Security Hub が CIS AWS Foundations Benchmark の新しい版を標準として提供した場合、または標準を廃止した場合（照らす版を改める）
+- When handling services whose official recommendations change faster than the periodic review cycle can follow
+- When security advisories become so frequent that trigger-based review cannot process them
+- When Security Hub provides a new version of the CIS AWS Foundations Benchmark as a standard, or retires the standard (revise the version checked against)

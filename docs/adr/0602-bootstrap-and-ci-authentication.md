@@ -1,4 +1,4 @@
-# ADR-0602: bootstrapをCLIとimportで立ち上げ、CI認証をOIDCとする
+# ADR-0602: Bootstrap with the CLI and import, and authenticate CI with OIDC
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,379 +7,377 @@
 
 ## Context
 
-ADR-0601（変更経路をGitに限定し、applyをmerge後のCI/CDで行う）は変更経路を Git に限定し、apply を merge 後の CI/CD に置いた。しかしこの経路そのものが、次の2つを前提にしている。
+ADR-0601 (Limit the change path to Git, and apply through CI/CD after merge) limited the change path to Git and placed apply in CI/CD after merge. But this path itself assumes the following two things.
 
-- Terraform state を保存する backend が存在すること
-- CI が AWS を操作する権限を持つこと
+- A backend that stores Terraform state exists
+- CI has the permissions to operate AWS
 
-いずれも本リポジトリが作る対象であり、作る前には経路が成立しない。state backend については純粋な循環（backend が無ければ state を保存できず、state が無ければ backend を Terraform で作れない）が存在する。
+Both are things this repository creates, and before they are created the path does not hold. For the state backend there is a pure cycle: without a backend, state cannot be stored, and without state, the backend cannot be created with Terraform.
 
-CI の権限については循環の性質が異なる。backend さえあれば、人のローカル権限から Terraform で作成できる。つまり CLI で作らなければならない理由は無い。
+For the CI permissions, the cycle is of a different nature. Once a backend exists, they can be created with Terraform from a human's local permissions. So there is no reason they must be created with the CLI.
 
-一方で、CI の信頼条件は本構成で最も危険な単一のオブジェクトである。GitHub Actions の OIDC claim による限定を誤ると、当該リポジトリ以外からも role を assume できる。この形の誤りは、権限の広さではなく信頼の広さとして現れるため、権限の最小化では防げない。したがって、この構成が**実在する前に検査を通過している**ことが、他のどの構成よりも重要になる。
+On the other hand, the CI trust condition is the single most dangerous object in this configuration. If the limitation by GitHub Actions OIDC claims is wrong, the role can be assumed from outside this repository too. An error of this shape appears as breadth of trust, not breadth of permission, so minimizing permissions does not prevent it. Therefore it matters more than for any other configuration that this configuration **has passed its checks before it exists**.
 
-また、AWS CLI で作成した構成をそのまま Terraform 管理外に置くと、その構成に対して ADR-0601 決定1（Git が Desired State）が成立しない。state backend と CI の権限は、drift 検出の対象から外してよい構成ではない。
+Also, if a configuration created with the AWS CLI stays outside Terraform management as is, ADR-0601 decision 1 (Git is the Desired State) does not hold for that configuration. The state backend and the CI permissions are not configurations that may be excluded from drift detection.
 
-### 契機・回復・裏打ちの範囲
+### Triggers, recovery, and the reach of the backing
 
-信頼条件の形、例外の契機、権限による裏打ちの3点は、素朴な形では他の決定または前提と両立しない。
+Three points, the shape of the trust condition, the trigger of the exception, and the backing by permissions, are each incompatible in their naive form with another decision or premise.
 
-- **信頼条件を ref と event で限定する形（plan は pull_request、apply はデプロイブランチの ref）は、role ごとに信頼条件の形を分け、ブランチの名前を AWS 側の宣言へ写す。**
-  定期的な plan（drift 検出）は `pull_request` の契機を持たないため、plan の role には第3の形が要る。
-  デプロイブランチの名前は分岐のパターンの単一宣言（ADR-0603 決定1）が持ち、信頼条件へ写すと
-  宣言が2箇所になる（同 決定3）。
-- **例外を初回の1回限りとする形は、信頼条件の誤りから回復する経路を持たない。** CI role の変更は ADR-0601 の
-  経路で行う（決定9 の「以後」）。誤った信頼条件が merge されると、以後どの CI role も assume できず、
-  ADR-0601 の経路そのものが失われる。この状態からの回復は初回の契機に当たらない。
-- **権限による裏打ちは、すべての主体には及ばない。** bucket policy や key policy による拒否は
-  IAM principal に効くが、AWS Organizations の management account の root には SCP が効かず、
-  root は bucket policy を削除できる。裏打ちの範囲を決定として書かなければ、保証の外にある主体が見えない。
-- **plan の出力は、公開リポジトリでは誰でも読める場所に出る。** GitHub Actions の実行ログは公開され、
-  artifact はログインした誰でも取得できる。`terraform plan` の全文には、アカウント ID、ARN、resource の
-  構成、秘密の値が載りうる。全文を非公開の置き場に書くには、書く主体が要る。plan の job は Pull Request の
-  コードを実行するため、別の job へ全文を渡すと、その受け渡しが再び公開の経路を通る。
+- **The form that limits the trust condition by ref and event (plan by pull_request, apply by the deployment branch's ref) splits the shape of the trust condition per role and copies branch names into a declaration on the AWS side.**
+  A scheduled plan (drift detection) has no `pull_request` trigger, so the plan role needs a third form.
+  The single declaration of branch patterns (ADR-0603 decision 1) holds the deployment branch names, and copying them into the trust condition
+  puts the declaration in two places (decision 3 of the same).
+- **The form that limits the exception to a single first time has no path to recover from an error in the trust condition.** CI role changes go through
+  the ADR-0601 path (the "thereafter" of decision 9). Once a wrong trust condition is merged, no CI role can be assumed from then on,
+  and the ADR-0601 path itself is lost. Recovering from this state is not the first-time trigger.
+- **The backing by permissions does not reach every principal.** A denial by a bucket policy or a key policy
+  works on IAM principals, but SCPs do not apply to the root of the AWS Organizations management account,
+  and root can delete a bucket policy. Unless the reach of the backing is written as a decision, the principals outside the guarantee are not visible.
+- **In a public repository, plan output goes to a place anyone can read.** GitHub Actions run logs are public, and
+  any logged-in user can download artifacts. The full text of `terraform plan` can carry account IDs, ARNs, resource
+  configuration and secret values. Writing the full text to a private location needs a principal that writes it. The plan job runs the Pull Request's
+  code, so handing the full text to another job sends that handover through a public path again.
 
 ## Decision
 
-### 対象
+### Targets
 
-1. bootstrap を「CI が Terraform を実行できるようになるまでに必要な構成」と定義し、対象を次の3つに限る。
+1. Bootstrap is defined as "the configuration needed until CI can run Terraform", and its targets are limited to the following three.
 
-   - Terraform の state backend
-   - GitHub Actions から AWS を操作するための OIDC provider と IAM role
-   - plan と apply の出力の置き場（決定13）
+   - The Terraform state backend
+   - The OIDC provider and IAM roles for operating AWS from GitHub Actions
+   - The location for plan and apply output (decision 13)
 
-   bootstrap とは別に、**統制の構成物**を「CI と人の到達と権限を、組織として縛る仕組み」と定義し、対象を次に限る。統制の構成物は管理アカウントにだけ在る。
+   Separately from bootstrap, **governance components** are defined as "the mechanisms that bind CI's and humans' reach and permissions as an organization", and their targets are limited to the following. Governance components exist only in the management account.
 
-   - AWS Organizations の組織、OU、メンバーアカウントとその OU への配置
-   - AWS Organizations の policy（SCP、RCP、declarative policy、サービスの有効化の policy）とその付け先
-   - root の資格情報の中央管理
-   - break-glass の IAM user と role（ADR-0301 決定19）
-   - IAM Identity Center の permission set とその割当
-   - メンバーアカウントを立ち上げる間の、`OrganizationAccountAccessRole` と立ち上げ用の読み取りの role の引き受けの許可と拒否（ADR-0604 決定6）
-   - セキュリティのサービス（GuardDuty、CloudTrail、AWS Config、IAM Access Analyzer、Amazon Inspector、Security Hub、Amazon Macie）の委任管理者の指定と、その信頼アクセスの前提
+   - The AWS Organizations organization, OUs, member accounts and their placement into OUs
+   - AWS Organizations policies (SCPs, RCPs, declarative policies, service enablement policies) and their attachments
+   - Centralized management of root credentials
+   - The break-glass IAM users and roles (ADR-0301 decision 19)
+   - IAM Identity Center permission sets and their assignments
+   - While a member account is being brought up, the allows and denies of assuming `OrganizationAccountAccessRole` and the read role for bring-up (ADR-0604 decision 6)
+   - The delegated administrator designation of the security services (GuardDuty, CloudTrail, AWS Config, IAM Access Analyzer, Amazon Inspector, Security Hub, Amazon Macie), and the trusted access it assumes
 
-   統制の構成物は bootstrap の構成物ではない。CI が Terraform を実行できるようになるまでに要らないからである。ただし管理アカウントの identity root は、統制の構成物も持つ（ADR-0604 決定3）。そのため、管理アカウントで初めて CI 実行基盤を用意するときの段4 の apply（決定9 の1つ目の契機）に限り、その root が宣言する統制の構成物も作る。回復の契機（決定9 の2つ目）では、統制の構成物を変更しない。それ以外の統制の構成物の変更は、常に ADR-0601 の経路で行う。
+   Governance components are not bootstrap components, because they are not needed until CI can run Terraform. However, the management account's identity root also holds governance components (ADR-0604 decision 3). Therefore, only in the step 4 apply when the CI execution base is first prepared in the management account (the first trigger of decision 9), the governance components that root declares are also created. The recovery trigger (the second of decision 9) does not change governance components. Any other change to governance components always goes through the ADR-0601 path.
 
-   bootstrap と統制のほかに、**アカウントの前提の構成物**を「workload root の use-case が存在を前提にし、その use-case と同じ apply で作ると成り立たない、アカウントに1つの構成物」と定義し、対象を AWS が名前を決める service-linked role に限る。use-case が自分の resource の引数に ARN を渡すために同じ apply で作る service-linked role は、これに当たらない。どの service-linked role がこれに当たるかは、それを持つ use-case の ADR が列挙する。前提の構成物は bootstrap の構成物でも統制の構成物でもない。CI が Terraform を実行できるようになるまでに要らないからである。ただし identity root は前提の構成物も持つ（ADR-0604 決定3）。そのため、当該アカウントで初めて CI 実行基盤を用意するときの段4 の apply（決定9 の1つ目の契機）に限り、その root が宣言する前提の構成物も作る。段4 の対象から外すと、段4 の後の Pull Request の head に対する CI の plan が前提の構成物の追加を示し、決定10 の merge の条件が成り立たないからである。回復の契機（決定9 の2つ目）では、前提の構成物を変更しない。それ以外の前提の構成物の変更は、常に ADR-0601 の経路で行う。
+   Besides bootstrap and governance, **account prerequisite components** are defined as "a component, one per account, whose existence a workload root's use-case assumes, and which does not work if created in the same apply as that use-case", and their targets are limited to service-linked roles whose names AWS decides. A service-linked role that a use-case creates in the same apply to pass its ARN to the arguments of its own resources is not one. The ADR of the use-case that holds it lists which service-linked roles are. Prerequisite components are neither bootstrap components nor governance components, because they are not needed until CI can run Terraform. However, the identity root also holds prerequisite components (ADR-0604 decision 3). Therefore, only in the step 4 apply when the CI execution base is first prepared in that account (the first trigger of decision 9), the prerequisite components that root declares are also created. If they were excluded from step 4, CI's plan against the head of a Pull Request after step 4 would show the addition of prerequisite components, and the merge condition of decision 10 would not hold. The recovery trigger (the second of decision 9) does not change prerequisite components. Any other change to prerequisite components always goes through the ADR-0601 path.
 
-2. bootstrap の構成物も use-case として `usecases/` 配下へ置く（ADR-0102）。bootstrap であることを理由に、型付き契約（ADR-0203）・Generic Escape Hatch の禁止（ADR-0204）・最小権限（ADR-0301）・テスト（ADR-0401）のいずれも免除しない。
-3. bootstrap 層であることは、適用の契機が異なることのみを意味する。公開契約とテストの要件は他のユースケースと同一とする。
+2. Bootstrap components are also placed under `usecases/` as use-cases (ADR-0102). Being bootstrap does not exempt them from any of typed contracts (ADR-0203), the ban on Generic Escape Hatches (ADR-0204), least privilege (ADR-0301) or testing (ADR-0401).
+3. Being in the bootstrap layer means only that the trigger of application differs. The public contract and test requirements are the same as for other use cases.
 
-### 順序
+### Order
 
-4. 次の順序で立ち上げる。
+4. Bring up in the following order.
 
-   1. AWS CLI で state backend の実体を作成する
-   2. 同じ構成を表す Terraform を書き、`import` block で取り込む。`terraform plan` が取り込んだ resource に変更を示さなくなるまで Terraform 側を修正する
-   3. OIDC provider と IAM role の use-case を書く
-   4. 人のローカル権限で apply する（決定9・10 の例外）
-   5. 以後、CI が OIDC で role を assume して実行する
+   1. Create the state backend itself with the AWS CLI
+   2. Write Terraform that represents the same configuration, and take it in with an `import` block. Fix the Terraform side until `terraform plan` shows no changes to the imported resources
+   3. Write the use-case for the OIDC provider and IAM roles
+   4. Apply with a human's local permissions (the exception of decisions 9 and 10)
+   5. Thereafter, CI assumes the role with OIDC and runs
 
-5. 段1 が CLI であるのは、state backend が存在しない時点では Terraform が state を保存できないためである。**この理由が成立しない構成物を CLI で作成しない。** OIDC provider と IAM role は段2 の完了後に Terraform で作成できるため、CLI の対象としない。
-6. 段2 で `terraform import` コマンドを用いない。`import` block を用い、state を書く前に plan で突合する。config と実物の不一致を、state を書いたあとの plan で発見する経路を採らない。
-7. CLI の手順と `import` block を同一の変更で提供する。片方のみを変更しない。
-8. 段2 の完了条件を「`terraform plan` が、取り込んだ resource に変更も破棄も示さず、追加が段1 で CLI が作成しない構成物（決定5）に限られること」とする。この条件の充足をもって、CLI が作成した実体と Terraform の宣言が一致したとみなす。新しいリポジトリの段2-4 は、管理アカウントの identity root が立ち上げの中のメンバーアカウントを持たない木（ADR-0604 決定6 の、立ち上げの間でない木）で行う。立ち上げの間の木では、メンバーの provider の引き受け先が、段4 の apply が作るアカウントの ID に依るためである。
+5. Step 1 is the CLI because Terraform cannot store state while no state backend exists. **Do not create with the CLI any component for which this reason does not hold.** The OIDC provider and IAM roles can be created with Terraform after step 2 completes, so they are not targets of the CLI.
+6. Step 2 does not use the `terraform import` command. It uses an `import` block and reconciles with plan before writing state. It does not take the path of discovering a mismatch between config and the real thing in a plan after state is written.
+7. The CLI procedure and the `import` block are provided in the same change. Do not change only one of them.
+8. The completion condition of step 2 is "`terraform plan` shows neither changes nor destruction for the imported resources, and its additions are limited to components the CLI does not create in step 1 (decision 5)". Meeting this condition counts as the match between the entity the CLI created and the Terraform declaration. A new repository runs steps 2-4 on a tree in which the management account's identity root holds no member account being brought up (a tree not in bring-up, per ADR-0604 decision 6). In a tree in bring-up, the target a member provider assumes depends on the ID of the account the step 4 apply creates.
 
-### ADR-0601 決定2-6 の例外
+### Exception to ADR-0601 decisions 2-6
 
-9. 段4 のローカルからの apply と、回復の契機の人による書き込みを、ADR-0601 決定2-6 の例外とする。外れるのは、
-   Review と Merge の後に apply する順序（決定2）、Pull Request の時点で apply しないこと（決定3）、デプロイブランチへの
-   merge 後に CI/CD が apply すること（決定4）、人がローカル環境から本番環境へ直接 apply しないこと（決定5）、apply
-   対象が merge された commit と一致すること（決定6）である。例外の範囲を次に限る。
+9. The local apply of step 4 and the human write of the recovery trigger are exceptions to ADR-0601 decisions 2-6. What they depart from is
+   the order of applying after Review and Merge (decision 2), not applying at the time of the Pull Request (decision 3), CI/CD applying after merge into
+   the deployment branch (decision 4), humans not applying directly from a local environment to production (decision 5), and the apply
+   target matching the merged commit (decision 6). The scope of the exception is limited to the following.
 
-   - 対象: 本 ADR 決定1 が定める bootstrap の構成物。管理アカウントの1つ目の契機に限り、決定1 の但し書きが定める統制の構成物を含む。いずれのアカウントでも1つ目の契機に限り、決定1 が定めるアカウントの前提の構成物を含む
-   - 契機: 次のいずれか
-     - 当該 AWS アカウントで初めて CI 実行基盤を用意するとき、1回限り。**既に CI 実行基盤を持つ
-       別のアカウントの CI から当該アカウントの bootstrap の構成物を作れる場合は、この契機に当たらない。**
-       その経路は cross-account access であり、ADR-0301 決定18 に従って明示的なユースケースとして設計する
-     - 当該 AWS アカウントのいずれの CI role も、bootstrap の構成物を直す apply を完了できなくなった状態から回復するとき
-   - 方法: 1つ目の契機は、段4 のローカルからの apply で行う。2つ目の契機は apply しない。ADR-0301 決定19 の
-     break-glass の role で、CI の apply を妨げている bootstrap の構成物だけを、修正を含む commit の宣言の値へ
-     AWS の API で書き戻す。state と lock file には書かず、決定11 の拒否と state の鍵の Key Policy の利用者を広げない
-   - 以後: 同じ構成の変更は ADR-0601 の経路で行う
+   - Target: the bootstrap components that decision 1 of this ADR defines. Only for the first trigger in the management account, it includes the governance components that the proviso of decision 1 defines. In any account, only for the first trigger, it includes the account prerequisite components that decision 1 defines
+   - Trigger: one of the following
+     - When the CI execution base is first prepared in that AWS account, once only. **If the bootstrap components of that account can be created
+       from the CI of another account that already has a CI execution base, this trigger does not apply.**
+       That path is cross-account access, and it is designed as an explicit use case per ADR-0301 decision 18
+     - When recovering from a state in which no CI role of that AWS account can complete an apply that fixes the bootstrap components
+   - Method: the first trigger is done by the local apply of step 4. For the second trigger, do not run apply. With the ADR-0301 decision 19
+     break-glass role, write back through the AWS API only the bootstrap components that block CI's apply, to the values of the declaration in the commit that contains the fix.
+     Do not write to state or lock files, and do not widen the denial of decision 11 or the users in the state key's Key Policy
+   - Thereafter: changes to the same configuration go through the ADR-0601 path
 
-   回復が state に書かないのは、決定11 が state の書き込みと state の鍵の暗号操作を CI の role に限るからである。
-   break-glass の role はどちらにも当たらず、state を読めない。break-glass の role は、IAM を通じて CI role の
-   信頼条件と policy と bucket policy を、鍵の管理の委任を通じて Key Policy を書き換えられるので、壊れた構成物を
-   宣言の値へ戻せる。書き戻した構成と宣言の一致は、決定10 の merge の前の CI の plan が確かめる。回復の手順は
-   `docs/setup/` の手順書が持ち、入口は持たない。
+   Recovery does not write to state because decision 11 limits writes to state and cryptographic operations with the state key to the CI roles.
+   The break-glass role is neither of these, and cannot read state. The break-glass role can rewrite the CI roles'
+   trust conditions, policies and the bucket policy through IAM, and the Key Policy through the delegation of key management, so it can return broken components
+   to the declared values. CI's plan before merge under decision 10 confirms that the written-back configuration matches the declaration. The recovery procedure
+   is held by the procedure document in `docs/setup/`, and it has no entry point.
 
-10. 例外の apply と書き込みは、Pull Request のブランチ上の commit から行い、その Pull Request をその後に merge する。
-    いずれの契機でも、その前は CI の plan が required check を満たさないため（ADR-0603 決定12・14）、merge を先に行えない。
-    次を条件とする。
+10. The exceptional apply and write are done from a commit on the Pull Request's branch, and that Pull Request is merged afterwards.
+    For either trigger, before that, CI's plan does not satisfy the required check (ADR-0603 decisions 12 and 14), so the merge cannot come first.
+    The conditions are the following.
 
-    - 1つ目の契機では、apply の前に、その commit に対するローカルの plan の結果を Pull Request に記録する。
-      2つ目の契機では、書き込みの前に、書き戻す構成物の address と、値をその commit のどの宣言から導いたかを
-      記録する。どちらも、plan 以外の required check がその commit で成功しており、保護設定が承認者を要求して
-      いる場合はその承認を得ている
-    - 例外を実行した記録（実行者、日時、対象アカウント、適用した commit）を、その Pull Request の本文に残す。
-      記録を残さない実行を認めない
-    - merge の前に、Pull Request の head に対する CI の plan が変更なしを示すこと。apply か書き込みの後に commit を
-      足した場合も、この条件で判定する。当てた構成と merge される構成の一致を、この plan が担う
-11. bootstrap の完了後、state backend への書き込みを CI の role に限定する。bootstrap 実行者の書き込み権限を残さない。ADR-0601 決定5 を、手順ではなく権限として裏打ちする。
+    - For the first trigger, before the apply, record the result of a local plan against that commit in the Pull Request.
+      For the second trigger, before the write, record the addresses of the components to write back, and which declaration of that commit each value
+      was derived from. In both cases, the required checks other than plan have succeeded on that commit, and if the protection settings require an approver,
+      that approval has been obtained
+    - Leave the record of running the exception (who ran it, when, the target account, the commit applied) in the body of that Pull Request.
+      A run without a record is not allowed
+    - Before merge, CI's plan against the Pull Request's head shows no changes. Commits added after the apply or the write
+      are judged by this condition too. This plan carries the match between the configuration applied and the configuration merged
+11. After bootstrap completes, writes to the state backend are limited to the CI roles. The bootstrap runner's write permission is not left. ADR-0601 decision 5 is backed by permissions, not by procedure.
 
-    裏打ちの範囲を次に限る。
+    The reach of the backing is limited to the following.
 
-    - IAM principal に対しては、state Bucket の bucket policy で、CI の apply 系の role と lock の解除の role 以外による object の書き込みを拒否し、それらの role の書き込みを ADR-0604 決定9 の key と操作に限る。state の鍵の key policy は、state と lock file の object の鍵の生成と復号を CI の role にだけ許し（出力の object は決定13）、拒否の文を持たない。bucket policy は state の鍵以外での `s3:PutObject` を拒否する
-    - AWS Organizations の member account では、加えて SCP と root 資格情報の中央管理で、root を含めて拒否する。これらは統制の構成物（決定1）であり、apply の role では変更できない（決定13）
-    - **management account の root は本決定の保証の外とする。** SCP が効かず、resource-based policy を
-      削除できるためである。この判断を当該 use-case の unsupported 一覧へ記載する
+    - For IAM principals, the state Bucket's bucket policy denies object writes by anyone other than CI's apply-family roles and the unlock role, and limits those roles' writes to the keys and operations of ADR-0604 decision 9. The state key's key policy allows generating and decrypting the keys of the state and lock file objects only to the CI roles (output objects are decision 13), and has no deny statements. The bucket policy denies `s3:PutObject` with any key other than the state key
+    - In AWS Organizations member accounts, SCPs and centralized management of root credentials additionally deny, root included. These are governance components (decision 1), and the apply role cannot change them (decision 13)
+    - **The management account's root is outside the guarantee of this decision.** SCPs do not apply to it, and it can delete
+      resource-based policies. This judgment is recorded in the unsupported list of the use-case concerned
 
-### CI 認証
+### CI authentication
 
-12. CI から AWS への認証を、OIDC による role の assume とする。長期のアクセスキーを CI の secret として保持しない。
-13. plan を行う role と apply を行う role を分ける。plan の role に変更系の権限を与えない。ただし、plan の
-    出力を置く Bucket への `s3:PutObject` だけは与える。立ち上げの中のメンバーアカウントの、変更系の権限を
-    持たない読み取りの role への `sts:AssumeRole` も与える（ADR-0604 決定6）。この Bucket は state Bucket と分け、plan の role に
-    object の削除の権限を与えず、版管理を有効にする。plan の出力の全文は、公開されるログ・Pull Request の
-    コメント・artifact に出さない。全文と、CI が起動する道具の出力から導いた値を公開の面（run のログ・job summary・
-    job の outputs と、それを読む通知と Pull Request）へ出すときは、許可の文法に当たる値だけを出し、当たらない値は
-    伏せてその件数を出す。許可の文法は、AWS と Terraform が定める閉じた語彙か、属性の値・識別子・自由文を受けない
-    形だけから成り、resource の address の key にも掛ける。文法の正本は `scripts/lib/publicdiag` の宣言であり、
-    本決定は語を列挙しない。apply の出力の全文も同じ扱いとし、同じ Bucket の、plan の role が書けない
-    key へ apply-identity の role が書く。apply-identity の role に、その Bucket の object の削除の権限を
-    与えない。workload root の apply の出力の全文は、apply の role が、plan の出力の Bucket と分けた apply の
-    出力の Bucket へ書く。apply の role は plan の出力の Bucket に書けない。apply の出力の Bucket の object は、
-    どの主体も削除できない（management account の root の扱いは決定11 に従う）。plan の role は state の読み取りと
-    復号を持つ。plan に必要だからである。plan と apply の出力の2つの Bucket は、state Bucket と同じ state の鍵で
-    暗号化する。state の鍵の Key Policy は、書き手の role にそれぞれが書く object の鍵の生成と復号を、IAM Identity
-    Center の permission set `terraform_plan`（organization-baseline/ADR-0204）の role に2つの Bucket の object の
-    復号だけを許す（state-backend/ADR-0201 決定9・10）。切り替えの前に出力の鍵で暗号化した版を読むため、出力の鍵の Key Policy も、同じ主体に同じ object の同じ操作を許したまま残す（同 決定5）。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
-    したがって plan の role を assume できる主体は state を読める。state に置く秘密の扱いは、当該 use-case
-    の ADR が決定する。
+12. CI authenticates to AWS by assuming a role through OIDC. Long-term access keys are not held as CI secrets.
+13. The role that runs plan and the role that runs apply are separate. The plan role is not given mutating permissions. However, it is given only
+    `s3:PutObject` to the Bucket that holds plan output. It is also given `sts:AssumeRole` to the read role, without mutating permissions,
+    of a member account being brought up (ADR-0604 decision 6). This Bucket is separate from the state Bucket, the plan role is not given
+    permission to delete objects, and versioning is enabled. The full text of plan output is not put in public logs, Pull Request
+    comments or artifacts. When the full text, or values derived from the output of tools CI starts, are put on a public surface (run logs, job summaries,
+    job outputs, and the notifications and Pull Requests that read them), only values that match the allow grammar are put out, and values that do not match are
+    masked and their count is put out. The allow grammar consists only of the closed vocabularies AWS and Terraform define, or of forms that accept no attribute values,
+    identifiers or free text, and it also applies to the keys of resource addresses. The canonical of the grammar is the declaration in `scripts/lib/publicdiag`, and
+    this decision does not list the words. The full text of apply output is treated the same, and the apply-identity role writes it to a key in the same Bucket that the plan role
+    cannot write. The apply-identity role is not given permission to delete objects in that Bucket. The full text of a workload root's apply output
+    is written by the apply role to an apply output Bucket separate from the plan output Bucket. The apply role cannot write to the plan output Bucket. No principal can delete
+    objects in the apply output Bucket (the management account's root is treated per decision 11). The plan role has read and decryption
+    of state, because plan needs them. The two Buckets for plan and apply output are encrypted with the same state key as the state Bucket.
+    The state key's Key Policy allows the writer roles to generate and decrypt the keys of the objects each writes, and allows the role of the IAM Identity
+    Center permission set `terraform_plan` (organization-baseline/ADR-0204) only to decrypt objects in the two Buckets
+    (state-backend/ADR-0201 decisions 9 and 10). The statement for human readers is limited by the encryption context `aws:s3:arn` to objects in the two output Buckets, and cryptographic operations on state and lock file objects are allowed only to the CI roles.
+    Therefore a principal that can assume the plan role can read state. How secrets placed in state are handled is decided by the ADR of the use-case
+    concerned.
 
-    apply を行う role を、さらに2つに分ける。bootstrap の構成物と統制の構成物とアカウントの前提の構成物
-    （決定1）を変更する apply-identity の role と、それ以外を変更する apply の role である。apply の role に、
-    bootstrap の構成物と統制の構成物を変更する権限を与えない。アカウントの前提の構成物については、apply の
-    role に作成のほかの変更の権限を与えない。作成の権限を残すかは、その構成物を持つ use-case の ADR が、
-    理由と撤回の条件とともに決める。統制の構成物を apply-identity の role が持つのは、それが apply の
-    role を含む CI と人を縛る仕組みであり、縛られる側が外せないようにするためである。apply-identity の role は
-    CI の role をもともと作り変えられるので、統制の構成物の権限を足しても、到達できる範囲は増えない。
-    前提の構成物（service-linked role）の permissions policy は AWS が持ち、利用者は書き換えられないので、
-    apply-identity の role がそれを作っても、到達できる範囲は増えない。
-    apply-identity の role は、本 ADR が apply の role に課す条件（決定14-16）にすべて従い、
-    apply の role とは別の environment を持つ。
+    The role that runs apply is further split in two: the apply-identity role, which changes bootstrap components, governance components and account prerequisite components
+    (decision 1), and the apply role, which changes everything else. The apply role is not given
+    permission to change bootstrap components or governance components. For account prerequisite components, the apply
+    role is not given permission to change them other than creating them. Whether to keep the create permission is decided by the ADR of the use-case that holds the component,
+    together with the reason and the conditions for withdrawal. The apply-identity role holds governance components because they are mechanisms that bind CI and humans,
+    including the apply role, and the bound side must not be able to remove them. The apply-identity role
+    can already rebuild the CI roles, so adding permissions for governance components does not increase its reach.
+    AWS holds the permissions policy of a prerequisite component (a service-linked role), and users cannot rewrite it, so
+    the apply-identity role creating one does not increase its reach.
+    The apply-identity role follows every condition this ADR imposes on the apply role (decisions 14-16),
+    and has an environment separate from the apply role's.
 
-    apply が途中で止まって state に残った lock を外すために、lock の解除の role を apply 系の role とは
-    別に置く。lock の解除の role が持つのは、対応する root の lock file の一覧・読み取り・削除と、その
-    lock file の復号だけである。state の key、state backend と鍵の設定、bootstrap の構成物を変更する権限は
-    与えない。lock の解除の role は、本 ADR が apply の role に課す条件（決定14-16）に従い、apply 系の role
-    とは別の environment を持つ。
+    To remove a lock left in state when an apply stops midway, a unlock role is placed separately from the apply-family roles.
+    The unlock role holds only listing, reading and deleting the corresponding root's lock file, and decrypting that
+    lock file. It is not given permission to change the state key, the settings of the state backend and keys, or bootstrap components.
+    The unlock role follows the conditions this ADR imposes on the apply role (decisions 14-16), and has an environment
+    separate from the apply-family roles'.
 
-    apply 系の role を、apply のほかには、lock を残す job（ADR-0604 決定8）と、state の取り込み直しの job にだけ使う。
-    lock を残す job は apply せず、state と AWS の resource を変えない。lock の解除の role の権限を、lock が残る障害の
-    前に実物で評価するために置く。
+    The apply-family roles are used, besides apply, only for the job that leaves a lock (ADR-0604 decision 8) and the job that re-imports state.
+    The job that leaves a lock does not apply, and does not change state or AWS resources. It exists to evaluate the unlock role's permissions on the real thing
+    before a failure that leaves a lock.
 
-    state の取り込み直しの job は、AWS 側では宣言どおりに作られたのに provider が作成を失敗にして taint した resource
-    を、AWS の resource を変えずに、state の中で取り込み直す。taint の replace が、削除の側で宣言の外の設定まで外す型に
-    限って置く。どの型を対象にするかは、その型を持つ use-case が、原因と撤回の条件とともに README の故障モードの表に
-    書く。job は、その root の state の中で taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりで
-    あることを読み取りで確かめてから state を変える。確かめられなければ state を変えない。この job は apply せず、
-    AWS の resource を変えない。取り込み直した後の差分は、通常の apply の経路で当てる。
-    identity root では、CI の apply が作成の後に失敗して state に taint で残り、置換が保護に当たる resource のうち、
-    それを持つ use-case の README が原因と撤回の条件とともに回復の対象として宣言した address だけを、AWS の resource を
-    変えずに、state の中で taint を外してよい。job は、state に記録された同じ実体が AWS に在り、作成を終えた状態に
-    あることを読み取りで確かめてから taint を外し、確かめられなければ state を変えない。残る差分は通常の apply の経路で
-    当てる。
+    The job that re-imports state re-imports, within state and without changing AWS resources, a resource that was created on the AWS side as declared but that the provider
+    marked as a failed creation and tainted. It is placed only for types where the taint's replace, on the delete side, also removes settings outside the declaration.
+    Which types are targets is written by the use-case that holds the type in the failure-mode table of its README, together with the cause and the conditions for withdrawal.
+    The job handles only the tainted instances of target types in that root's state, and changes state only after confirming by reads that the AWS-side settings are
+    as declared. If it cannot confirm, it does not change state. This job does not apply and
+    does not change AWS resources. The diff remaining after the re-import is applied through the normal apply path.
+    In the identity root, among resources that CI's apply left tainted in state when it failed after creating them, and whose replacement hits a protection,
+    only the addresses that the README of the use-case holding them declared as recovery targets, together with the cause and the conditions for withdrawal, may have their taint
+    removed within state without changing AWS resources. The job removes the taint only after confirming by reads that the same entity recorded in state exists in AWS and
+    has finished creation, and if it cannot confirm, it does not change state. The remaining diff is applied through the normal apply path.
 
-    Terraform の外の AWS の書き込み（ADR-0606）のために、各 env に ops-migrate の3つの role（plan・apply・照合）を、
-    Terraform を実行する role とは別に置く。plan の role は読み取りと、記録の Bucket の自分の session の manifest の
-    書き込みだけを、apply の role は宣言した型付きの操作と記録の読み書きだけを、照合の role は読み取りと CloudTrail の
-    LookupEvents と記録の読み取りだけを持つ。どの role も、state Bucket と、plan と apply の出力の Bucket と、記録先・
-    その鍵・trail・role 自身の権限を変える権限を持たない。role は ops-migrate だけが、実行 ID を session の名前にして
-    引き受け、Terraform の CI の入口の資格情報の取得（`ci-aws-credentials`）はこの3つの role を拒む。3つの role は、
-    本 ADR が apply の role に課す条件（決定14-16）のうち起動条件を除くものに従い、互いと、ほかの role とは別の
-    environment を持つ。権限の列挙は deployment-identity/ADR-0201 決定24 が持つ（決定16）。
-14. 各 role の信頼条件を、GitHub Actions の OIDC claim のうち **environment** によって限定する。ref と
-    event による限定（`ref:` / `pull_request` 形式の `sub`）を用いない。ref の限定は environment の
-    deployment branch policy が、event の限定は workflow の起動条件が担う。
+    For AWS writes outside Terraform (ADR-0606), each env has the three ops-migrate roles (plan, apply, verify),
+    placed separately from the roles that run Terraform. The plan role holds only reads and writing its own session's manifest to the
+    record Bucket; the apply role holds only the declared typed operations and reading and writing records; the verify role holds only reads, CloudTrail
+    LookupEvents and reading records. No role has permission to change the state Bucket, the plan and apply output Buckets, the record destination,
+    its key, the trail, or the role's own permissions. Only ops-migrate assumes these roles, with the run ID as the session name,
+    and the credential retrieval at Terraform's CI entry point (`ci-aws-credentials`) refuses these three roles. The three roles follow
+    the conditions this ADR imposes on the apply role (decisions 14-16) except the trigger conditions, and each has an
+    environment separate from the others and from other roles. The listing of permissions is held by deployment-identity/ADR-0201 decision 24 (decision 16).
+14. Each role's trust condition is limited by the **environment** among the GitHub Actions OIDC claims. Limitation by ref and
+    event (a `sub` in the `ref:` / `pull_request` form) is not used. The ref limitation is carried by the environment's
+    deployment branch policy, and the event limitation by the workflow's trigger conditions.
 
-    - 信頼条件は `aud` と、`sub` が含むリポジトリと environment 名を、当該リポジトリの固定値との完全一致で
-      限定する。加えて、リポジトリと所有者の変更されない識別子（ID）を表す claim でも限定する。用いる
-      claim と AWS の条件キーは、実装の前に一次資料で確かめ、当該 use-case の ADR に記録する（ADR-0501 決定21）
-    - role ごとに environment を分ける。plan の role の environment は保護ブランチと Pull Request を許し、
-      apply の role と lock の解除の role の environment は、その env のデプロイブランチ（ADR-0601 決定4）
-      だけを許す。deployment branch policy が Pull Request の ref をどう扱うかは、実装の前に一次資料で
-      確かめ、当該 use-case の ADR に記録する。ops-migrate の3つの role の environment（`<env>-ops-plan`・
-      `<env>-ops-apply`・`<env>-ops-verify`）と、資格情報を持たない再確認の environment（`<env>-ops-approve`。承認者を持つ env だけ。ADR-0606 決定12）は、
-      その env のデプロイブランチだけを許す。
-    - fork からの Pull Request では、plan の job を role の assume の前に失敗させる。
-      skip にしない（ADR-0603 決定17 により skip は成功として数えられる）。この限定は deployment branch
-      policy に頼らず、job の条件で行う
-    - environment の宣言（名前、deployment branch policy、管理者による保護の迂回の可否）を、保護設定の
-      宣言（ADR-0603 決定4）の一部としてリポジトリへ置き、適用と突合の対象とする（同 決定4-7）
-    - deployment branch policy のパターンは、分岐のパターンの単一宣言（ADR-0603 決定1）から
-      生成する。environment の宣言にパターンを直接書かない（同 決定3）
-    - environment の管理者による保護の迂回を無効とする。これは ADR-0603 決定22 が禁じるブランチの保護規則の
-      bypass とは別の設定である
-    - apply の role を assume する job の起動条件を、デプロイブランチへの push と手動の起動に限る。lock の
-      解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）と state の取り込み直しの job（決定13）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
-      入力に取らず、起動したブランチの最新の commit だけを対象とする。environment は同じ ref から起動された
-      event を区別しないためである。ops-migrate の3つの role を assume する job の起動条件は、手動の起動だけとする。その手動の
-      起動は、manifest の key・digest・版 ID などを入力に取る。入力は ref や commit を選ばず、起動したブランチの最新の
-      commit の機構が、入力の値を記録の Bucket の manifest と承認に照らす（ADR-0606 決定12）。
+    - The trust condition limits `aud`, and the repository and environment name that `sub` contains, by exact match with this repository's fixed values.
+      It also limits by the claims that represent the immutable identifiers (IDs) of the repository and the owner. The
+      claims and AWS condition keys used are confirmed in primary sources before implementation and recorded in the ADR of the use-case concerned (ADR-0501 decision 21)
+    - Each role has its own environment. The plan role's environment allows protected branches and Pull Requests, and
+      the environments of the apply role and the unlock role allow only that env's deployment branch (ADR-0601 decision 4).
+      How the deployment branch policy treats Pull Request refs is confirmed in primary sources
+      before implementation and recorded in the ADR of the use-case concerned. The environments of the three ops-migrate roles (`<env>-ops-plan`,
+      `<env>-ops-apply`, `<env>-ops-verify`) and the re-confirmation environment that holds no credentials (`<env>-ops-approve`; only in envs that have approvers; ADR-0606 decision 12)
+      allow only that env's deployment branch.
+    - For Pull Requests from forks, the plan job fails before assuming the role.
+      It is not skipped (by ADR-0603 decision 17, a skip counts as success). This limitation does not rely on the deployment branch
+      policy; it is done by the job's condition
+    - The environment declaration (name, deployment branch policy, whether administrators may bypass protection) is placed in the repository as part of
+      the protection settings declaration (ADR-0603 decision 4), and is subject to application and reconciliation (decisions 4-7 of the same)
+    - The deployment branch policy patterns are generated from the single declaration of branch patterns (ADR-0603 decision 1).
+      Patterns are not written directly in the environment declaration (decision 3 of the same)
+    - Administrators' bypass of environment protection is disabled. This is a setting separate from the bypass of branch protection rules
+      that ADR-0603 decision 22 forbids
+    - The trigger conditions of a job that assumes the apply role are limited to a push to the deployment branch and a manual run. The trigger condition of a job that assumes the lock
+      release role is a manual run only. The trigger condition of the job that leaves a lock (ADR-0604 decision 8) and the job that re-imports state (decision 13) is a manual run only. No manual run takes a ref or commit
+      as input, and each targets only the latest commit of the branch it was started from, because an environment does not distinguish events started
+      from the same ref. The trigger condition of a job that assumes the three ops-migrate roles is a manual run only. That manual
+      run takes inputs such as the manifest key, digest and version ID. The inputs do not choose a ref or commit, and the mechanism of the latest
+      commit of the branch it was started from checks the input values against the manifest in the record Bucket and the approval (ADR-0606 decision 12).
 
-15. 信頼条件にワイルドカードを用いない。この禁止を、当該 use-case の Policy Test の invariant として実装する（ADR-0402 決定6）。
-16. apply の role が持つ権限の与え方（Action の列挙か permissions boundary か）は、当該 use-case の ADR が決定する。ADR-0301 決定8（Action wildcard の禁止）はこの role にも適用されるため、`*` による解決を採らない。
+15. Wildcards are not used in trust conditions. This ban is implemented as an invariant of the use-case's Policy Test (ADR-0402 decision 6).
+16. How the apply role's permissions are given (enumerating Actions or a permissions boundary) is decided by the ADR of the use-case concerned. ADR-0301 decision 8 (the ban on Action wildcards) also applies to this role, so a solution by `*` is not taken.
 
-### 本 ADR で決定しない事項
+### What this ADR does not decide
 
-17. state のロック方式は本 ADR の対象外とし、ADR-0604 が決める。ADR-0601 決定16 が要求するのは排他制御が成立することのみである。
-18. state の分割単位は本 ADR の対象外とし、ADR-0604 が決める。環境の表現方法は ADR-0102 決定11-12 が決める。
+17. The state locking method is out of scope for this ADR, and ADR-0604 decides it. ADR-0601 decision 16 requires only that mutual exclusion holds.
+18. The unit of state splitting is out of scope for this ADR, and ADR-0604 decides it. How environments are expressed is decided by ADR-0102 decisions 11-12.
 
-### 発火側の認証
+### Authentication of the triggering side
 
-19. 決定20-21 が定めるサービス基盤の CI の role を除き、本リポジトリの外のリポジトリの CI（発火側）が AWS を操作するための role にも、決定12 と決定15 を適用し、信頼条件を決定14 の第1項の形（`aud`、`sub` が含むリポジトリと environment 名、リポジトリと所有者の変わらない ID の完全一致）で限定する。限定に使うリポジトリ・所有者・ID・environment 名は、その role を持つ use-case が型付きの入力として受け、ワイルドカードを含む値を受けない。イメージ等を発行する発火側の role は bootstrap の構成物ではなく（決定1）、発行の対象の資源を所有する workload root の use-case が持つ。サービス基盤のリポジトリの root を plan・apply する CI の role は決定20 に従う。発火側の environment の宣言と保護は発火側のリポジトリが持ち、本リポジトリは宣言せず突合しない（決定14 の第2項以降を適用しない）。
+19. Except for the service platform's CI roles that decisions 20-21 define, decisions 12 and 15 also apply to roles with which the CI of a repository outside this repository (the triggering side) operates AWS, and their trust condition is limited in the form of the first item of decision 14 (exact match of `aud`, the repository and environment name that `sub` contains, and the immutable IDs of the repository and the owner). The repository, owner, IDs and environment name used for the limitation are received as typed inputs by the use-case that holds the role, and values containing wildcards are not accepted. A triggering role that publishes images and the like is not a bootstrap component (decision 1); it is held by the workload root use-case that owns the resources being published to. The CI roles that plan and apply the root of the service platform repository follow decision 20. The triggering side's environment declaration and protection are held by the triggering repository; this repository does not declare or reconcile them (the second and later items of decision 14 do not apply).
 
-### サービス基盤の CI の認証
+### Authentication of the service platform's CI
 
-20. サービス基盤のリポジトリ（ADR-0604 (state-split-by-apply-role) 決定14）の CI が、そのリポジトリの root を plan・apply し、lock を外すための role を、その env の identity root が払い出す。role は、plan の role、apply の2つの role（払い出した state と lock と apply の出力を扱う backend の role と、サービス資源を変更する資源の role）、lock の解除の role の4つとする。4つの role は既存の GitHub Actions の OIDC provider を使う。plan の role と lock の解除の role はそれぞれ別の environment に結び付け、apply の2つの role は同じ apply の environment に結び付ける。決定12・15・16 をこの role にも当てる。plan の role に変更系の権限を与えず、書き込みは払い出した plan の出力の Bucket への `s3:PutObject` に限る。backend の role にサービス資源の変更を与えず、資源の role に払い出した state・lock・出力の object の読み書きと、その暗号の操作を与えない。出力の暗号の操作と全文の公開の制限には決定13 を当てる。
-21. 4つの role の信頼条件は、`aud`、immutable 形式の `sub`、リポジトリと所有者の ID を `StringEquals` の完全一致で限る。リポジトリと所有者の名前と ID は、その role を持つ use-case が型付きの入力として受け、ワイルドカードを含む値を受けない。environment 名は役割（plan・apply・lock の解除）から固定して作り、入力にしない。apply の2つの role は同じ apply の environment を信頼し、権限の限定は資格情報ごとに置く。environment の宣言と保護、その突合はサービス基盤のリポジトリが持ち、本リポジトリは宣言せず突合しない（決定14 の第2項以降を本リポジトリの側で適用しない）。
-22. 4つの role に付ける boundary と、サービス基盤のリポジトリが作る role の用途ごとの boundary は、その env の identity root が持つ。サービス基盤の資源の role は、所定の用途の boundary を付けた IAM role だけを作成・変更でき、boundary の解除、別の用途の boundary への差し替え、boundary の policy そのものの変更はできない。ほかの3つの role には IAM role の作成・変更を与えない。4つの role の boundary は、本リポジトリの state と plan と apply の出力に、読み取りと復号を含めた拒否を置き、bootstrap の構成物・統制の構成物・アカウントの前提の構成物（決定1）と本リポジトリの CI の role に、変更の拒否を置く。払い出した backend への正規のデータの操作は決定20 に従う。
+20. The env's identity root hands over the roles with which the CI of the service platform repository (ADR-0604 (state-split-by-apply-role) decision 14) plans and applies that repository's root and removes locks. The roles are four: the plan role, two apply roles (the backend role, which handles the handed-over state, lock and apply output, and the resource role, which changes service resources), and the unlock role. The four roles use the existing GitHub Actions OIDC provider. The plan role and the unlock role are each bound to a separate environment, and the two apply roles are bound to the same apply environment. Decisions 12, 15 and 16 also apply to these roles. The plan role is not given mutating permissions, and its writes are limited to `s3:PutObject` to the handed-over plan output Bucket. The backend role is not given changes to service resources, and the resource role is not given reading and writing of the handed-over state, lock and output objects, or the cryptographic operations on them. Decision 13 applies to the cryptographic operations on output and the restriction on publishing the full text.
+21. The trust condition of the four roles limits `aud`, the immutable-form `sub`, and the repository and owner IDs by exact match with `StringEquals`. The repository and owner names and IDs are received as typed inputs by the use-case that holds the roles, and values containing wildcards are not accepted. Environment names are built fixed from the role (plan, apply, lock release) and are not inputs. The two apply roles trust the same apply environment, and the limitation of permissions is placed per credential. The environment declaration and protection, and their reconciliation, are held by the service platform repository; this repository does not declare or reconcile them (the second and later items of decision 14 are not applied on this repository's side).
+22. The boundaries attached to the four roles, and the per-purpose boundaries for roles the service platform repository creates, are held by the env's identity root. The service platform's resource role can create and change only IAM roles that have the designated purpose's boundary attached, and cannot remove the boundary, swap it for another purpose's boundary, or change the boundary policy itself. The other three roles are not given creating or changing IAM roles. The boundaries of the four roles place a denial, including reads and decryption, on this repository's state and plan and apply output, and place a denial of changes on bootstrap components, governance components, account prerequisite components (decision 1) and this repository's CI roles. Legitimate data operations on the handed-over backend follow decision 20.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: bootstrap の構成物を Terraform 管理外に置く
+### Option A: Keep bootstrap components outside Terraform management
 
-手順は最も単純で、循環も発生しない。ただし state backend と CI の権限に対して ADR-0601 決定1 が成立せず、drift 検出の対象外になる。最も権限の強い構成が、唯一検査されない構成になる。
+The procedure is the simplest, and no cycle arises. But ADR-0601 decision 1 does not hold for the state backend and the CI permissions, and they fall outside drift detection. The most powerful configuration becomes the only unchecked configuration.
 
-### 案B: OIDC provider と IAM role も CLI で作成し、import する
+### Option B: Create the OIDC provider and IAM roles with the CLI too, and import them
 
-bootstrap の手段が CLI に統一される。ただし信頼条件の JSON が、実在する前に一度も検査を通らない。CLI が流し込む JSON を Conftest で検査することは可能だが、その JSON の構造は plan の出力とは異なるため、同一の invariant に対して Policy を2本持つことになる。ADR-0402 決定3 が Security の道具との間で避けている検査の重複を、Policy の内側に作ることになる。
+The bootstrap means is unified on the CLI. But the trust condition JSON never passes a check before it exists. Checking the JSON the CLI feeds in with Conftest is possible, but that JSON's structure differs from plan output, so one invariant would have two Policies. This creates inside Policy the duplication of checks that ADR-0402 decision 3 avoids with the Security tools.
 
-### 案C: 長期のアクセスキーを CI の secret として保持する
+### Option C: Hold long-term access keys as CI secrets
 
-配線が単純で、OIDC provider の作成が不要になる。ただし失効期限を持たない資格情報がリポジトリの設定に存在し続ける。漏洩時の影響範囲が、契機や ref によらず全操作に及ぶ。
+The wiring is simple, and no OIDC provider has to be created. But a credential without an expiry stays in the repository settings. On leak, the impact reaches every operation regardless of trigger or ref.
 
-### 案D: 信頼条件を ref と event で限定する
+### Option D: Limit the trust condition by ref and event
 
-GitHub 側に environment の宣言を持たずに済む。ただしデプロイブランチの名前を信頼条件へ写すので、
-分岐のパターンの宣言が AWS 側にも置かれ、片方だけが変わりうる（ADR-0603 決定3）。定期的な plan は
-`pull_request` の契機を持たず、plan の role を assume するには第3の形の信頼条件が要る。
-event を区別できないことは採用案と同じであり、どちらも workflow の起動条件で補う（決定14）。
+There is no need for an environment declaration on the GitHub side. But the deployment branch names are copied into the trust condition, so
+the branch pattern declaration is also placed on the AWS side, and one side can change without the other (ADR-0603 decision 3). A scheduled plan has no
+`pull_request` trigger, so assuming the plan role needs a third form of trust condition.
+Being unable to distinguish events is the same as in the adopted option, and both make up for it with the workflow's trigger conditions (decision 14).
 
-### 案E: 回復を例外に含めない
+### Option E: Do not include recovery in the exception
 
-例外が1回限りに保たれる。ただし誤った信頼条件が merge された時点で、ADR-0601 の経路に戻る手段が
-例外の範囲内に存在しなくなる。回復は記録の義務（決定10）を負わない操作として、範囲の外で行われる。
+The exception stays a single time. But once a wrong trust condition is merged, no means of returning to the ADR-0601 path
+exists within the scope of the exception. Recovery is done outside the scope, as an operation without the recording duty (decision 10).
 
-### 案F: plan の出力を、Pull Request のコードを実行しない別の job が書く
+### Option F: Have a separate job that does not run the Pull Request's code write the plan output
 
-plan の role は変更系の権限を一切持たずに済む。ただし plan の全文を job の間で受け渡す必要があり、
-公開リポジトリでは artifact をログインした誰でも取得できる。全文を公開しないという目的が、受け渡しの
-経路で崩れる。
+The plan role needs no mutating permissions at all. But the full plan text has to be handed between jobs, and
+in a public repository any logged-in user can download artifacts. The aim of not publishing the full text breaks down in the handover
+path.
 
-### 案G: bootstrap の定義を広げ、統制の構成物を含める（決定1・13 に対して）
+### Option G: Widen the definition of bootstrap to include governance components (against decisions 1 and 13)
 
-区分が1つで済む。ただし統制の構成物が bootstrap の構成物と同じ扱いになり、回復の契機を含むすべてのローカルからの apply の例外へ広がる。統制の構成物は CI が動き出す前に要らないので、初回に root がまとめて作る分を除けば、例外で手当てする理由が無い。
+One area is enough. But governance components get the same treatment as bootstrap components, and spread into the exception for every local apply, the recovery trigger included. Governance components are not needed before CI starts running, so apart from what root creates together the first time, there is no reason to cover them with the exception.
 
-### 案H: 定義を変えず、apply の role の有効な権限から統制の構成物の変更を外すだけにする（決定13 に対して）
+### Option H: Keep the definition, and only remove changes to governance components from the apply role's effective permissions (against decision 13)
 
-定義の変更が要らない。ただし統制の構成物を当てる role がどこにも無くなり、結局どこかの role に権限を持たせる判断が残る。
+No change to the definition is needed. But no role is left to apply governance components, and the judgment of giving the permission to some role remains after all.
 
-### 案I: 管理アカウントの統制を保証の外とし、そのまま記録する（決定11・13 に対して）
+### Option I: Treat the management account's governance as outside the guarantee, and record it as is (against decisions 11 and 13)
 
-変更が要らない。ただし member account の state の書き込みの拒否（決定11）が、管理アカウントの workload root のコードと apply の role の判断に左右される。apply の role が、自分を含む CI を縛る仕組みを外せる。
+No change is needed. But the denial of state writes in member accounts (decision 11) depends on the code of the management account's workload root and the judgment of the apply role. The apply role could remove the mechanisms that bind CI, itself included.
 
-### 案J: アカウントの前提の構成物を段4 の対象から外し、CI の apply-identity だけが作る（決定1・9 に対して）
+### Option J: Exclude account prerequisite components from step 4, and have only CI's apply-identity create them (against decisions 1 and 9)
 
-決定9 の例外の対象が bootstrap と統制の構成物のままで済む。ただし identity root の一部だけを段4 で apply するには、`-target` か、アカウントごとに段4 の後に切り替える入力（判断を保留した暫定の設定口。ADR-0204 決定4）か、3つ目の root（ADR-0604 決定2 が許さない）が要る。どれを採っても、段4 の後の Pull Request の head に対する CI の plan が前提の構成物の追加を示し、決定10 の merge の条件が成り立たない。
+The targets of the decision 9 exception stay bootstrap and governance components. But applying only part of the identity root in step 4 needs `-target`, or a per-account input switched after step 4 (a provisional configuration point that defers a judgment; ADR-0204 decision 4), or a third root (which ADR-0604 decision 2 does not allow). Whichever is taken, CI's plan against the head of a Pull Request after step 4 shows the addition of prerequisite components, and the merge condition of decision 10 does not hold.
 
-### 案K: 回復を段4 と同じローカルからの apply で行う
+### Option K: Do recovery with the same local apply as step 4
 
-初回と回復が同じ手順になる。ただし決定11 の下では、人の主体は state に書けず、state の鍵で暗号化された state を
-読めない。apply するには、break-glass の role を state の書き手と鍵の利用者に宣言で常に置く（決定11 が CI の role に
-限る書き込みを、恒久に人へ広げる）か、回復のたびに bucket policy と Key Policy を手で開ける必要がある。手で開けても、
-identity root の apply がその2つを宣言の形へ戻した後に、残りの state の書き込みが拒まれ、state を失いうる。
+The first time and recovery follow the same procedure. But under decision 11, human principals cannot write to state, and cannot read state encrypted
+with the state key. Applying would require either always placing the break-glass role in the declaration as a state writer and key user (permanently widening to humans the writes decision 11
+limits to the CI roles), or opening the bucket policy and Key Policy by hand at each recovery. Even if opened by hand,
+after the identity root's apply returns those two to their declared form, the remaining state writes are denied, and state can be lost.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 管理外 | 案B: 全て CLI + import | 案C: 長期キー | 案D: ref で限定 | 案E: 回復を例外にしない | 案F: 別の job が書く | 案K: 回復もローカル apply | 採用案 |
+| Axis | Option A: outside management | Option B: all CLI + import | Option C: long-term keys | Option D: limit by ref | Option E: recovery not in the exception | Option F: separate job writes | Option K: recovery by local apply too | Adopted |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 低（最強の構成が未検査） | 中（信頼条件が未検査で実在する） | 低（無期限の資格情報） | 中（ブランチの名前を AWS 側にも写し、片方だけが変わりうる） | 低（ADR-0601 の経路を失う） | 低（受け渡しで全文が公開される） | 低（人を state の書き手にするか、手で拒否を解く） | 高 |
-| Testability | 低 | 中（Policy が二重になる） | 中 | 中（期待値が信頼条件の形ごとに要る） | 中 | 中 | 中 | 高 |
-| Contract Clarity | 低 | 中 | 中 | 中（宣言が2箇所になる） | 中 | 中 | 中 | 高 |
-| Scope Control | 中 | 中 | 高 | 中 | 高 | 中 | 中 | 中（GitHub 側の宣言が増える） |
-| Reproducibility | 低（手順のみ） | 中 | 中 | 中 | 低（範囲外の操作） | 中 | 低（apply の途中で state の書き込みが拒まれうる） | 高（plan による突合） |
-| 手順の単純さ | 高 | 中 | 高 | 中 | 高 | 中 | 中 | 低（意図的） |
+| Security | Low (the strongest configuration is unchecked) | Medium (the trust condition exists unchecked) | Low (credentials without expiry) | Medium (branch names are also copied to the AWS side, and one side can change without the other) | Low (the ADR-0601 path is lost) | Low (the full text is published in the handover) | Low (humans become state writers, or the denial is lifted by hand) | High |
+| Testability | Low | Medium (Policies are duplicated) | Medium | Medium (expected values are needed per trust condition form) | Medium | Medium | Medium | High |
+| Contract Clarity | Low | Medium | Medium | Medium (the declaration is in two places) | Medium | Medium | Medium | High |
+| Scope Control | Medium | Medium | High | Medium | High | Medium | Medium | Medium (more declarations on the GitHub side) |
+| Reproducibility | Low (procedure only) | Medium | Medium | Medium | Low (operations outside the scope) | Medium | Low (state writes can be denied midway through apply) | High (reconciliation by plan) |
+| Simplicity of the procedure | High | Medium | High | Medium | High | Medium | Medium | Low (deliberate) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- bootstrap を単一の手段で完結させること
-- 人のローカルからの実行を一度も行わないこと
-- CI の資格情報を設定画面のみで完結させること
-- ローカル apply の例外が、アカウントごとに1回で終わること
-- 回復を Terraform の apply で行うこと。回復は宣言の値を AWS の API で書き戻し、宣言との一致は CI の plan で確かめる
-- 統制の構成物を一度もローカルから作らないこと。管理アカウントの初回の段4 は、identity root が宣言する組織・SCP・break-glass を一時 IAM user で作る（決定1）
-- 信頼条件を AWS 側の宣言だけで読めること。契機の限定は GitHub の environment の宣言と合わせて読む
-- plan の role が書き込みを一切持たないこと。plan の出力の置き場への `s3:PutObject` だけを持つ
-- plan と apply の全文を Pull Request の画面や run のログで読めること。全文は、出力の鍵と state の鍵の Key Policy が出力の object の復号を許す主体（CI の書き手の role と、`terraform_plan` の permission set の role）だけが AWS の認証を経て読む（決定13）
-- 全文から導いた値を、公開の面へ一切出さないこと。許可の文法に当たる値は出す（決定13）。公開の側へ寄せる、安全側を弱める判断であり、出さないものは属性の値・識別子・自由文である
-- plan と apply の全文を1つの Bucket にまとめること。plan の出力の Bucket は bootstrap の構成物であり（決定1）、apply の role はそこへ書けないので、workload root の apply の全文は apply の出力の Bucket に分けて置く（決定13）
-- サービス基盤のリポジトリの environment の保護を、本リポジトリの宣言と突合で見ること（決定21）
+- Completing bootstrap with a single means
+- Never running anything locally by a human
+- Completing CI credentials in the settings screen alone
+- The local apply exception ending once per account
+- Doing recovery with a Terraform apply. Recovery writes back the declared values through the AWS API, and CI's plan confirms the match with the declaration
+- Never creating governance components locally. The management account's first step 4 creates the organization, SCPs and break-glass that the identity root declares with a temporary IAM user (decision 1)
+- Being able to read the trust condition from the AWS-side declaration alone. The limitation of triggers is read together with the GitHub environment declaration
+- The plan role having no writes at all. It holds only `s3:PutObject` to the plan output location
+- Being able to read the full plan and apply text on the Pull Request screen or in run logs. Only the principals whose decryption of output objects the state key's Key Policy allows (CI's writer roles and the role of the `terraform_plan` permission set) read the full text, after AWS authentication (decision 13)
+- Never putting values derived from the full text on a public surface. Values that match the allow grammar are put out (decision 13). This is a judgment that leans toward the public side and weakens the safe side; what is not put out is attribute values, identifiers and free text
+- Keeping the full plan and apply text in one Bucket. The plan output Bucket is a bootstrap component (decision 1), and the apply role cannot write to it, so the full text of a workload root's apply is kept separately in the apply output Bucket (decision 13)
+- Watching the environment protection of the service platform repository through this repository's declaration and reconciliation (decision 21)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: bootstrap の構成物が Terraform の管理下にあり、以後の変更が ADR-0601 の経路に乗ること。CI が長期の資格情報を保持しないこと。apply の role のセッションが、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN を対象とする要求で読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の ARN を対象とする要求でその Key Policy がアカウントへ委任する Action を、許されないこと。これは、明示の Deny がほかのどの policy の Allow にも勝つという AWS の評価の規則と、apply の role の権限の与え方を持つ use-case（決定16）の Policy Test が見る拒否から導く。Policy Test が見るのは use-case の reference の plan であって、env の root が作る role ではない。CI role を assume できるのが当該リポジトリの、宣言された environment の job に限られること。その environment の deployment branch policy が宣言と一致すること（突合の検査が通っている限り）。lock の解除の role の権限が、対応する root の lock file の一覧・読み取り・削除と、その lock file の復号に限られること
-- 保証すること: apply の role のセッションが、統制の構成物（決定1）を変更する Action を許されないこと。apply の role の権限の与え方を持つ use-case の Policy Test が、reference の plan で見る
-- 保証しないこと: 段1 の CLI 実行そのものの再現性。これは段2 の plan による突合で事後的に確認される。同一リポジトリへ Pull Request を開ける主体が、workflow を書き換えて plan の role を assume すること（その role は plan の出力の置き場への書き込みのほかに変更系を持たないが、state を読める。決定13）。その主体が plan の出力の置き場へ偽の出力を書くこと（版管理により上書き前の版は残り、削除はできない。決定13）。management account の root による state backend への書き込みと resource-based policy の削除（決定11）と、そのほかの bootstrap の構成物の変更。member account での SCP と root 資格情報の中央管理による拒否が、それを持つ use-case の外で機能すること（決定11）。回復の契機に用いる人の資格情報の発行と管理（決定9）。回復で書き戻した値が、merge の前の CI の plan までの間、宣言と一致していること（決定10）。発火側の environment が保護されていること。発火側のリポジトリで environment の deployment branch policy と承認を誰が設定するかは、本リポジトリの外にある（決定19）。apply の role が作るか渡す別の主体（作った role、サービスへ渡す role、S3 Batch Operations の job 等）による bootstrap の構成物の変更。bootstrap の構成物の ARN を通らない要求（S3 の access point 等）による変更。Resource "*" でしか与えられない Action（アカウントの Public Access Block の設定等）による変更。apply の role の policy が帯域外で外されるか足されている間の権限。AWS が読み取りの動詞の名前で変更系の Action を足すこと。env の root が reference と違う値を渡すこと。Policy Test の宣言（bootstrap の構成物を持つ use-case の一覧と、その resource の型の分類）が正しいこと（宣言の変更のレビューに依る。alias の作成・削除・付け替えが鍵の ARN への権限を要することを含む）。apply の job が打ち切られたときに、apply の全文を置き終えること（決定13）。apply-identity の role が、plan の出力の Bucket の設定（lifecycle・版管理・Bucket Policy）か自分の権限を変えて、apply の全文を消すこと（決定13。その変更は Pull Request のレビューを経る）。許可の文法に当たる値が、受け取り手にとって機微な語を含まないこと（文法は値の形を限るのであって、意味を限らない。決定13）。AWS・Terraform・provider・aws CLI の出力の文の形が、文法の正本が前提にする形のままであること（形が変われば、その値は伏せた件数に数えられる）。人やエージェントが手元で読んだ値を公開の面へ写すとき、許可の文法の粒度に留めること（手順書が規則を持ち、検査は無い）
+- Guaranteed: bootstrap components are under Terraform management, and later changes ride the ADR-0601 path. CI holds no long-term credentials. The apply role's session is not allowed: Actions other than reads in requests that target the ARNs of the bootstrap components (decision 1) excluding the state key, the output key and their aliases; deletion of the versions of all objects in the state Bucket; and the Actions the Key Policy delegates to the account in requests that target the ARNs of the state key and the output key. This is derived from AWS's evaluation rule that an explicit Deny beats an Allow in any other policy, and from the denials seen by the Policy Test of the use-case that holds how the apply role's permissions are given (decision 16). What the Policy Test sees is the use-case's reference plan, not the role the env's root creates. Only jobs of this repository in a declared environment can assume a CI role. That environment's deployment branch policy matches the declaration (as long as the reconciliation check passes). The unlock role's permissions are limited to listing, reading and deleting the corresponding root's lock file, and decrypting that lock file
+- Guaranteed: the apply role's session is not allowed Actions that change governance components (decision 1). The Policy Test of the use-case that holds how the apply role's permissions are given sees this on the reference plan
+- Not guaranteed: the reproducibility of the step 1 CLI run itself. This is confirmed after the fact by reconciliation with the step 2 plan. A principal that can open a Pull Request against the same repository rewriting the workflow and assuming the plan role (that role has no mutating permissions besides writing to the plan output location, but it can read state; decision 13). That principal writing fake output to the plan output location (versioning keeps the version before the overwrite, and deletion is not possible; decision 13). Writes to the state backend and deletion of resource-based policies by the management account's root (decision 11), and changes to the other bootstrap components. The denials by SCPs and centralized management of root credentials in member accounts working outside the use-case that holds them (decision 11). Issuing and managing the human credentials used for the recovery trigger (decision 9). The values written back by recovery matching the declaration until CI's plan before merge (decision 10). The triggering side's environment being protected. Who sets the environment's deployment branch policy and approvals in the triggering repository is outside this repository (decision 19). Changes to bootstrap components by another principal that the apply role creates or passes (a role it creates, a role passed to a service, an S3 Batch Operations job, and so on). Changes by requests that do not go through the ARNs of bootstrap components (S3 access points and so on). Changes by Actions that can be given only with Resource "*" (the account's Public Access Block settings and so on). Permissions while the apply role's policy is removed or added out of band. AWS adding mutating Actions under the names of read verbs. The env's root passing values that differ from the reference. The Policy Test's declarations (the list of use-cases that hold bootstrap components, and the classification of their resource types) being correct (this relies on review of changes to the declarations; it includes that creating, deleting and re-pointing an alias requires permissions on the key's ARN). Finishing placing the full apply text when the apply job is cut off (decision 13). The apply-identity role erasing the full apply text by changing the plan output Bucket's settings (lifecycle, versioning, Bucket Policy) or its own permissions (decision 13; such changes go through Pull Request review). Values that match the allow grammar containing no words that are sensitive to the recipient (the grammar limits the shape of values, not their meaning; decision 13). The shape of the output text of AWS, Terraform, the provider and the aws CLI staying the shape the canonical of the grammar assumes (if the shape changes, that value is counted in the masked count). Humans or agents staying at the granularity of the allow grammar when they copy values they read locally to a public surface (the procedure document holds the rule, and there is no check)
 
-- 保証しないこと: 決定20-22 の信頼条件・boundary・払い出し。その検査は未配線で、払い出しを置く変更が作る（検証方法）。サービス基盤のリポジトリの environment の保護と deployment branch policy（決定21。サービス基盤のリポジトリが持つ）
+- Not guaranteed: the trust conditions, boundaries and handover of decisions 20-22. Their checks are not wired, and the change that places the handover writes them (Verification). The environment protection and deployment branch policy of the service platform repository (decision 21; the service platform repository holds them)
 
-## 検証方法
+## Verification
 
-- Static Analysis: CI の workflow が長期のアクセスキーを参照していないこと（決定12）
-- Static Analysis: plan を行う job と apply を行う job が、異なる role を assume すること（決定13）
-- Static Analysis: plan を行う job が artifact を上げず、Pull Request へ plan の全文をコメントしないこと（決定13）
-- Unit Test（`scripts/lib/publicdiag` と `scripts/tf-local`）: 公開の面へ出す各行が、合成の入力と、固定の種から乱数で組んだ敵対的な入力のどちらに対しても、行頭から行末まで許可の文法に当たり、12桁の数字と `@` を含まないこと。全文の error の行の数が、出した診断の行と、JSON として読めなかった error の行の和に一致し、合わなければそのことを公開の面に出すこと（決定13）
-- Policy Test: plan の role の変更系の Action が、plan の出力の置き場への `s3:PutObject` に限られること（決定13）
-- Static Analysis: role を assume する job が `environment` を宣言していること（決定14）
-- Static Analysis: plan を行う job と apply を行う job が、異なる `environment` を宣言すること（決定14）
-- Static Analysis: apply-identity の role を assume する job が、apply の role を assume する job と異なる role と `environment` を宣言すること（決定13-14）
-- Static Analysis（`make oidc-job-lint`）: lock の解除の role を assume する job が、apply 系の job と異なる role と `environment` を宣言し、起動が入力の無い手動の起動だけであること（決定13-14）
-- Policy Test: lock の解除の role の Allow が、対応する root の lock file の一覧・読み取り・削除に限られ、その復号を Key Policy が同じ lock file の object に限って許すこと（決定13）
-- Policy Test（apply-identity の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: apply-identity の role の、plan の出力の置き場の object に届く Allow が、plan の role が書けない key への `s3:PutObject` だけであること（決定13）
-- Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
-- Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job と state の取り込み直しの job の起動が、入力の無い手動の起動だけであること（決定13-14）
-- Unit Test（`scripts/tf-local`）: state の取り込み直しの入口が、taint された対象の型の instance だけを扱い、AWS 側の設定が宣言どおりでなければ state を変えず、apply しないこと（決定13）
-- Unit Test（`scripts/tf-local`）: identity root の taint を外す入口が、回復の対象として宣言された address の外を拒み、state に記録された同じ実体が AWS に在り作成を終えた状態にあることを確かめられなければ state を変えず、apply しないこと（決定13）
-- Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）
-- Policy Test: 信頼条件にワイルドカードが存在しないこと（決定15、ADR-0402）
-- Policy Test: 信頼条件の `sub` が environment 形式であり、ref 形式と event 形式を含まないこと（決定14）
-- Policy Test: 信頼条件が `aud`、リポジトリ、environment 名、リポジトリと所有者の ID を完全一致で限定していること（決定14）
-- 運用機構（`make repo-settings-check`、ADR-0501 決定5）: environment 名が environment の宣言に存在すること（決定14）
-- Policy Test（`plan.state_backend_write_deny`）: state Bucket の bucket policy が、CI の apply 系の role と lock の解除の role 以外の主体による object の書き込みを、role の ARN の完全一致を例外として拒否し、state の鍵以外での `s3:PutObject` を拒否すること。state の鍵の key policy が、鍵の生成と復号を CI の role にだけ許し、拒否の文を持たないこと（決定11）。出力の鍵の key policy の Principal `*` の文が、`terraform_plan` の permission set の role の名前の pattern に限った復号だけの1文であること（`plan.kms_key_policy` の `PLAN-KMS-01`・`PLAN-KMS-15`。決定13）（bootstrap の実行者の例外の除去は `docs/setup/bootstrap.md` 段5 の成功条件が見る。Policy Test は env の root を入力にしない）
-- 突合: environment の宣言と GitHub 上の実態が一致すること、deployment branch policy のパターンが分岐のパターンの単一宣言から生成されたものと一致すること、apply 系と lock の解除の environment が、その env のデプロイブランチだけを許すこと（決定14、ADR-0603 決定4-7）
-- Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test）: reference の plan で、apply の role が、統制の構成物の変更（Organizations の組織・OU・アカウント・policy とその付け先、root の資格情報の中央管理、break-glass の IAM user と role、Identity Center の permission set と割当）を、条件なしで拒まれること（決定13）
-- Contract Test: bootstrap の use-case の公開 variable / output の schema
-- Policy Test（発火側の role を持つ use-case の Policy Test）: 発火側の role の信頼条件が、決定14 の第1項の形を完全一致で持ち、ワイルドカードを含まないこと（決定19）
-- Policy Test（`deployment-identity` の Policy Test。未配線）: 決定20 の4つの role の信頼条件が決定21 の完全一致でワイルドカードを含まないこと、backend の role と資源の role だけが同じ apply の environment を信頼し、ほかの role がそれぞれ別の environment を信頼すること、4つの role それぞれへの役割の boundary の付与、boundary の Allow と Deny、用途ごとの boundary の ARN を条件に IAM role を作成・変更できるのが資源の role だけであること（決定20-22）
-- 運用機構（`make check-plan-expected`）: 段2-4 の期待値（`docs/setup/scripts/check-plan.expected`）と、条件ごとの期待値（`docs/setup/scripts/check-plan-*.expected` の在るもの。立ち上げの中のメンバーアカウントの分と、IAM Identity Center の分）を合わせたものが、管理アカウントの identity root の mock の plan と、import と追加の address の集合で一致すること（決定1・8）。実 plan との突合は段2 の手順が持ち、`check-plan.expected` だけを読む
-- 運用機構（`make bootstrap-check-account`）: 管理アカウントの identity root の木が、立ち上げの中のメンバーアカウントを持たないこと（`organization-baseline` の `bootstrapping` が空で、どの provider も module の出力を参照しないこと）（決定8）
-- 手順: 段2 の完了条件（決定8）は、それ自体が検証である。plan が決定8 の条件を満たさない限り段3 へ進まない
+- Static Analysis: CI workflows do not reference long-term access keys (decision 12)
+- Static Analysis: the job that runs plan and the job that runs apply assume different roles (decision 13)
+- Static Analysis: the job that runs plan does not upload artifacts and does not comment the full plan text on the Pull Request (decision 13)
+- Unit Test (`scripts/lib/publicdiag` and `scripts/aws/tf-local`): each line put on a public surface matches the allow grammar from line start to line end, for both synthetic inputs and adversarial inputs built randomly from a fixed seed, and contains no 12-digit number and no `@`. The number of error lines in the full text equals the sum of the diagnostic lines put out and the error lines that could not be read as JSON, and if they do not match, that fact is put on the public surface (decision 13)
+- Policy Test: the plan role's non-read Actions are limited to `s3:PutObject` to the plan output location and `sts:AssumeRole` to the read-only role of a member account being bootstrapped (decision 13)
+- Static Analysis: a job that assumes a role declares `environment` (decision 14)
+- Static Analysis: the job that runs plan and the job that runs apply declare different `environment`s (decision 14)
+- Static Analysis: a job that assumes the apply-identity role declares a role and `environment` different from a job that assumes the apply role (decisions 13-14)
+- Static Analysis (`make oidc-job-lint`): a job that assumes the unlock role declares a role and `environment` different from the apply-family jobs, and its only trigger is a manual run without inputs (decisions 13-14)
+- Policy Test: the unlock role's Allow is limited to listing, reading and deleting the corresponding root's lock file, and the Key Policy allows its decryption only for the same lock file object (decision 13)
+- Policy Test (the Policy Test of the use-case that holds how the apply-identity role's permissions are given; that use-case's ADR holds the shape of the check): the apply-identity role's Allow that reaches objects in the plan output location is only `s3:PutObject` to keys the plan role cannot write (decision 13)
+- Policy Test (the Policy Test of the use-case that holds how the apply role's permissions are given; that use-case's ADR holds the shape of the check): on the reference plan, the apply role is denied without conditions Actions other than reads per resource ARN of the bootstrap components (decision 1) excluding the state key, the output key and their aliases, deletion of the versions of all objects in the state Bucket, and the Actions the Key Policies of the state key and the output key delegate to the account. All resources under the use-cases that hold bootstrap components are classified in the declaration (decision 13)
+- Static Analysis: the trigger conditions of a job that assumes the apply role are limited to a push to the deployment branch and a manual run, and the manual run takes no ref or commit as input. The only trigger of the job that leaves a lock and the job that re-imports state is a manual run without inputs (decisions 13-14)
+- Unit Test (`scripts/aws/tf-local`): the state re-import entry point handles only the tainted instances of target types, does not change state if the AWS-side settings are not as declared, and does not apply (decision 13)
+- Unit Test (`scripts/aws/tf-local`): the identity root's taint removal entry point refuses addresses outside those declared as recovery targets, does not change state unless it can confirm that the same entity recorded in state exists in AWS and has finished creation, and does not apply (decision 13)
+- Static Analysis: a job that assumes the plan role has a condition that fails before the assume for Pull Requests from forks (decision 14)
+- Policy Test: no wildcard exists in trust conditions (decision 15, ADR-0402)
+- Policy Test: the trust condition's `sub` is in environment form, and contains neither the ref form nor the event form (decision 14)
+- Policy Test: the trust condition limits `aud`, the repository, the environment name, and the repository and owner IDs by exact match (decision 14)
+- operations substrate (`make repo-settings-check`, ADR-0501 decision 5): the environment name exists in the environment declaration (decision 14)
+- Policy Test (`plan.state_backend_write_deny`): the state Bucket's bucket policy denies object writes by principals other than CI's apply-family roles and the unlock role, with exact match of the role ARNs as the exception, and denies `s3:PutObject` with any key other than the state key. The state key's key policy allows key generation only to the CI roles, and has no deny statements (decision 11). The statement with Principal `*` in that key policy is a single statement that only decrypts, limited to the name pattern of the role of the `terraform_plan` permission set (`PLAN-KMS-01` and `PLAN-KMS-15` of `plan.kms_key_policy`; decision 13) (the removal of the bootstrap runner's exception is seen by the success condition of step 5 of `docs/setup/bootstrap.md`; the Policy Test does not take the env's root as input)
+- Reconciliation: the environment declaration matches the actual state on GitHub, the deployment branch policy patterns match those generated from the single declaration of branch patterns, and the apply-family and lock release environments allow only that env's deployment branch (decision 14, ADR-0603 decisions 4-7)
+- Policy Test (the Policy Test of the use-case that holds how the apply role's permissions are given): on the reference plan, the apply role is denied without conditions changes to governance components (the Organizations organization, OUs, accounts, policies and their attachments, centralized management of root credentials, the break-glass IAM users and roles, Identity Center permission sets and assignments) (decision 13)
+- Contract Test: the schema of the bootstrap use-cases' public variables / outputs
+- Policy Test (the Policy Test of the use-case that holds the triggering role): the triggering role's trust condition has the form of the first item of decision 14 with exact match, and contains no wildcard (decision 19)
+- Policy Test (the Policy Test of `deployment-identity`; not wired): the trust conditions of the four roles of decision 20 use the exact match of decision 21 and contain no wildcard; only the backend role and the resource role trust the same apply environment, and the other roles each trust a separate environment; each of the four roles has its role boundary attached; the Allow and Deny of the boundaries; and only the resource role can create and change IAM roles under the condition of the per-purpose boundary ARN (decisions 20-22)
+- operations substrate (`make check-plan-expected`): the expected values of steps 2-4 (`docs/setup/scripts/check-plan.expected`) combined with the per-condition expected values (those `docs/setup/scripts/check-plan-*.expected` that exist: the one for member accounts being brought up and the one for IAM Identity Center) match the management account's identity root's mock plan in the set of import and addition addresses (decisions 1 and 8). Reconciliation with the real plan is held by the step 2 procedure, which reads only `check-plan.expected`
+- operations substrate (`make setup-bootstrap-check-account`): the tree of the management account's identity root holds no member account being brought up (`bootstrapping` of `organization-baseline` is empty, and no provider references a module output) (decision 8)
+- Procedure: the completion condition of step 2 (decision 8) is itself the verification. Do not proceed to step 3 unless the plan meets the condition of decision 8
 
-決定9 の契機の判定と、回復の契機の書き込みが bootstrap の構成物に限られ、統制の構成物とアカウントの前提の構成物に触れないこと（決定1）と、決定10 の apply 前の条件と記録の存在は、機械判定できない。例外の commit を含む Pull Request のレビューで扱う。決定10 の merge 前の条件は、required check の plan が担う（ADR-0603 決定12）。決定11 のうち member account の SCP と root 資格情報の中央管理の中身は、`organization-baseline` の Policy Test が見る。本 ADR が見るのは、apply の role がそれらを変更できないことである。
+The judgment of the decision 9 trigger, the limitation of the recovery trigger's writes to bootstrap components without touching governance components or account prerequisite components (decision 1), and the existence of the pre-apply conditions and the record of decision 10 cannot be judged by machine. They are handled in review of the Pull Request that contains the exception's commit. The pre-merge condition of decision 10 is carried by the plan of the required check (ADR-0603 decision 12). Of decision 11, the content of the SCPs and centralized management of root credentials in member accounts is seen by the Policy Test of `organization-baseline`. What this ADR sees is that the apply role cannot change them.
 
-## 影響
+## Consequences
 
-- bootstrap は2つの use-case として実装され、他のユースケースと同じテスト要件を負う。
-- ADR-0601 決定2-6 に、範囲と契機が限定された例外が1つ存在することになる。その契機は初回と回復の2つで、初回はローカルからの apply、回復は break-glass の role による宣言の値の書き戻しで行う。
-- 別アカウントの CI から bootstrap の構成物を作れるアカウントでは、初回の例外を使わない。そのための cross-account の経路は、明示的なユースケースとして設計される（ADR-0301 決定18）。
-- 保護設定の宣言に environment が加わり、ADR-0603 の適用と突合の対象が広がる。
-- 管理アカウントの identity root が、組織全体（OU、アカウント、SCP、Identity Center）を持つ。その plan と apply は、bootstrap の構成物に加えて組織の統制を対象にする。
-- 管理アカウントの初回の段4 の apply は、統制の構成物（組織・SCP・break-glass）も一時 IAM user で作る。段4 の後、アカウントには break-glass の IAM user が2つ残る。
-- apply-identity の role に、統制の構成物の変更の権限が加わる。その与え方は `deployment-identity` の ADR が持つ。
-- apply の role の権限設計（決定16）が、当該 use-case の最大の設計課題になる。ADR-0301 決定8 のもとでは wildcard による解決が採れない。
-- workload root の use-case が、本リポジトリの外のリポジトリを信頼する role を持つ。その role は apply の role が作る（決定19）。
-- dev・stg・prd の identity root が、サービス基盤のリポジトリを信頼する4つの role と、それぞれの boundary と、用途ごとの boundary を持つ（決定20-22）。
+- Bootstrap is implemented as two use-cases, and bears the same test requirements as other use cases.
+- ADR-0601 decisions 2-6 have one exception with a limited scope and triggers. Its triggers are two, the first time and recovery: the first time is done by a local apply, and recovery by writing back the declared values with the break-glass role.
+- In an account where bootstrap components can be created from another account's CI, the first-time exception is not used. The cross-account path for that is designed as an explicit use case (ADR-0301 decision 18).
+- Environments are added to the protection settings declaration, and the scope of ADR-0603's application and reconciliation widens.
+- The management account's identity root holds the whole organization (OUs, accounts, SCPs, Identity Center). Its plan and apply target the organization's governance in addition to bootstrap components.
+- The management account's first step 4 apply also creates governance components (the organization, SCPs, break-glass) with a temporary IAM user. After step 4, two break-glass IAM users remain in the account.
+- Permissions to change governance components are added to the apply-identity role. How they are given is held by the `deployment-identity` ADR.
+- The design of the apply role's permissions (decision 16) becomes the biggest design problem of the use-case concerned. Under ADR-0301 decision 8, a solution by wildcard cannot be taken.
+- Workload root use-cases hold roles that trust repositories outside this repository. The apply role creates those roles (decision 19).
+- The dev, stg and prd identity roots hold four roles that trust the service platform repository, the boundary of each, and the per-purpose boundaries (decisions 20-22).
 
-## 見直し条件
+## Conditions for revisiting
 
-- AWS アカウントを新規に用意する頻度が上がり、段1-4 の手順が運用上の障害になった場合
-- Terraform が state backend 自体の作成を扱える機構を提供した場合
-- GitHub Actions 以外の CI を採用する場合（決定14 の claim の形が変わる）
-- GitHub が environment 形式の `sub` を廃止または変更した場合
-- 回復の契機（決定9）による例外の実行が観測された場合。信頼条件の誤りを merge 前に止める検査の不足を示す
-- アカウントの前提の構成物に、service-linked role でない種類が要るようになった場合（決定1 の対象の限定）
-- IAM Identity Center が permission set の role の path か名前の形（`/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<名前>_<接尾辞>`）を変えたとき。出力の鍵の読み手の名指し方（決定13）を見直す
+- When new AWS accounts are prepared more often, and the procedure of steps 1-4 becomes an operational obstacle
+- When Terraform provides a mechanism that can handle creating the state backend itself
+- When a CI other than GitHub Actions is adopted (the shape of the claims in decision 14 changes)
+- When GitHub abolishes or changes the environment-form `sub`
+- When a run of the exception by the recovery trigger (decision 9) is observed. It indicates a lack of checks that stop errors in the trust condition before merge
+- When account prerequisite components need a kind that is not a service-linked role (the limitation of the targets of decision 1)
+- When IAM Identity Center changes the path or name shape of permission set roles (`/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<name>_<suffix>`). Revisit how readers of output are named (decision 13)

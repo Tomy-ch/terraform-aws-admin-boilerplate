@@ -13,8 +13,10 @@ COOLDOWN_REPORT = $(if $(GITHUB_ACTIONS),--github,) $(if $(SUMMARY_OUT),--summar
 # .github/workflows/README.md の「Go のクールダウン」節。CI はワークフローが base ref から解決して渡す。
 go-cooldown-gate:
 	@test -n "$(BASE)" || { echo "❌ BASE が要ります: make go-cooldown-gate BASE=origin/<make -s base-branch の出力>"; exit 1; }
-	@$(call RUN_SCRIPT,go-cooldown,gate --base=$(BASE) $(COOLDOWN_REPORT))
+	@$(call RUN_SCRIPT,toolchain/go-cooldown,gate --base=$(BASE) $(COOLDOWN_REPORT))
 
 # 棚卸しのみ。バイパスの期限切れだけ失敗させる（期限は go.mod が変わらなくても訪れる）。
 go-cooldown-audit:
-	@$(call RUN_SCRIPT,go-cooldown,audit $(COOLDOWN_REPORT))
+	@$(call RUN_SCRIPT,toolchain/go-cooldown,audit $(COOLDOWN_REPORT))
+
+override AI_QUIET_EXCLUDE += go-cooldown-audit

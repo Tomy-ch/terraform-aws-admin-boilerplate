@@ -1,212 +1,214 @@
-# 層の規則
+# Layer rules
 
-[ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定14・16・17・18 の層の規則と、
-[ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) 決定21 の attachment の参照と、[ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) 決定8・
-[ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) 決定2 の Terraform 本体の下限と、
-[ADR-0601](../../../docs/adr/0601-change-delivery-path.md) 決定20 の `lifecycle.ignore_changes` に置ける組を、HCL のソースで検査する
-（各 ADR の検証方法。[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として
-Conftest に割り当てる）。何を禁じるかは ADR が持ち、ここには再掲しない。検査(3)でどの参照を辿り、何を違反とするかは
-ここが持つ（同 検証方法）。
+Checks, in the HCL source, the layer rules of [ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) decisions 14, 16, 17 and 18,
+the attachment reference of [ADR-0301](../../../docs/adr/0301-least-privilege-policy.md) decision 21, the Terraform core lower bound of [ADR-0205](../../../docs/adr/0205-module-dependency-policy.md) decision 8 and
+[ADR-0502](../../../docs/adr/0502-execution-engine-selection.md) decision 2,
+the pairs allowed in `lifecycle.ignore_changes` by [ADR-0601](../../../docs/adr/0601-change-delivery-path.md) decision 20, and
+the shape of the project token `validation` of [ADR-0210](../../../docs/adr/0210-project-token-names-role-not-cloud.md) decision 5
+(the verification method of each ADR; [ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) decision 5 assigns it to
+Conftest as a convention on source structure). The ADRs own what is forbidden, and it is not restated here. Which references check (3) follows and what counts as a violation
+is owned here (verification method of the same).
 
-起動は `make layer-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の `tf-lint`）が
-TFLint の後に走らせ、apply する木では `terraform-apply.yaml` の `apply-layer-check` が走らせる。apply の job はその成功を
-待つ（[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、
-Rego のテスト（`layer-verify`）と、`scripts/hcl-input`・`scripts/hcl-tally`・`scripts/provider-schema` などの Go のテストである。
+It is started by `make layer-check`. In CI, the layer job of the Pull Request Static Analysis (`tf-lint` of `terraform-gates.yaml`) runs it
+after TFLint, and on a tree being applied, `apply-layer-check` of `terraform-apply.yaml` runs it. The apply job waits for its success
+("Apply job" in [`.github/workflows/README.md`](../../../.github/workflows/README.md)). The checks of the check itself are
+the Rego tests (`layer-verify`) and the Go tests of `scripts/terraform/hcl-input`, `scripts/terraform/hcl-tally`, `scripts/terraform/provider-schema` and others.
 
-| 段 | make | 判定するもの |
+| Stage | make | What it judges |
 | --- | --- | --- |
-| Rego のテスト | `layer-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 独立の数え | `layer-inputs` | [`scripts/hcl-tally`](../../../scripts/README.md) が、走査の root の下の通常のファイルの一覧、構成ファイル（`.tf`・`.tf.json`）の一覧、構文として読むファイルごとのトップレベルの block の行頭の数を、hcl-input とは別の経路で書く（ADR-0702 決定15）。root が1つでも無いか `.tf` が0件なら落ちる |
-| ADR-0601 決定20 の一覧 | `layer-owned` | `scripts/tf-local` の `owned-attrs` が、ADR-0601 の表を `scripts/lib/ownedattrs` で読み、`data.owned_attributes`（`type` と `attribute` の組の配列）の JSON に書く。表が読めない・ちょうど1つでない・行が0件・形が違えば、JSON を書かずに止まる。この検査は一覧の写しを持たない（ADR-0702 決定12）。ADR-0601 だけを変える Pull Request でも走るよう、`terraform-gates` の起動の path（`.github/settings/checks.json`）に ADR-0601 を置く |
-| Provider の schema | `layer-schema` | [`scripts/provider-schema`](../../../scripts/README.md) が、git が追跡している `.terraform.lock.hcl` を `hcl-tally` の一覧の lock と突き合わせ、`hashicorp/aws` の版ごとに、その版だけを持つ一時の構成を作る。`provider-schema fetch` がそれぞれを `init -lockfile=readonly` して `terraform providers schema -json` を取り、`provider-schema merge` が型ごとの書ける引数（`arguments`）・非推奨の書ける引数（`deprecated`。`make tf-policy` と同じ関数で取り出す）・block の名前（`blocks`）の和を JSON（`data.layer_schema`）に書く。lock が0件、Provider の block があるのに版が読めない、版の形が違う、init か schema の取得が失敗した、ある版の schema が読めないか型が0件のときは JSON を書かずに落ち、Conftest を起動しない。版ごとの schema は lock の内容が変わるまで `tmp/layer-check/schema/` に残し、取り直さない |
-| HCL の入力 | `layer-detect` | [`scripts/hcl-input`](../../../scripts/README.md) が走査の root（`usecases` `modules` `env`）の下のファイルを読み、block・入れ子の block・属性を、式の構文の木と参照の列とともに JSON に書く（ADR-0501 決定5）。読んだファイルの集合を `hcl-tally` の一覧と突き合わせる。構文の誤り・知らない式・symlink・`.tf` が0件のときは JSON を書かずに落ち、Conftest を起動しない |
-| 検査 | `layer-detect` | その JSON を1つの入力として掛ける。入力の形と、構文として読んだファイルの集合・トップレベルの block の数を独立の数え（`hcl-tally` のファイルの一覧・行頭の数え）と突き合わせ（`lib.hcl_input.input_errors`。ADR-0702 決定15）、入力の `.tf` と `.tf.json` の集合を構成ファイルの `hcl-tally` の一覧と突き合わせ、評価した規則の数を `layer.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| Rego tests | `layer-verify` | Every deny ID has both a violating and a non-violating test, and all tests ran and passed (`infra-code-gate rego-tests`) |
+| Independent count | `layer-inputs` | [`scripts/terraform/hcl-tally`](../../../scripts/README.md) writes, by a path separate from hcl-input, the list of regular files under the scan roots, the list of configuration files (`.tf`, `.tf.json`), and, per file read as syntax, the count of top-level block heads at line start (ADR-0702 decision 15). It fails if any root is missing or there are zero `.tf` files |
+| The list of ADR-0601 decision 20 | `layer-owned` | `owned-attrs` of `scripts/aws/tf-local` reads the ADR-0601 table with `scripts/lib/ownedattrs` and writes it to JSON as `data.owned_attributes` (an array of `type` and `attribute` pairs). If the table cannot be read, is not exactly one, has zero rows, or is malformed, it stops without writing the JSON. This check holds no copy of the list (ADR-0702 decision 12). ADR-0601 is placed in the trigger paths of `terraform-gates` (`.github/settings/checks.json`) so that it runs even on a Pull Request that changes only ADR-0601 |
+| Provider schema | `layer-schema` | [`scripts/terraform/provider-schema`](../../../scripts/README.md) matches the `.terraform.lock.hcl` files tracked by git against the locks in the `hcl-tally` list, and for each version of `hashicorp/aws` creates a temporary configuration that holds only that version. `provider-schema fetch` runs `init -lockfile=readonly` on each and takes `terraform providers schema -json`, and `provider-schema merge` writes to JSON (`data.layer_schema`) the union, per type, of writable arguments (`arguments`), deprecated writable arguments (`deprecated`; extracted with the same function as `make tf-policy`), and block names (`blocks`). It fails without writing the JSON, and does not start Conftest, when there are zero locks, a Provider block exists but its version cannot be read, a version is malformed, init or schema retrieval fails, or a version's schema cannot be read or has zero types. The schema per version stays in `tmp/layer-check/schema/` until the lock content changes, and is not refetched |
+| HCL input | `layer-detect` | [`scripts/terraform/hcl-input`](../../../scripts/README.md) reads the files under the scan roots (`usecases` `modules` `env`) and writes blocks, nested blocks and attributes to JSON together with the expression syntax tree and the list of references (ADR-0501 decision 5). It matches the set of files read against the `hcl-tally` list. On a syntax error, an unknown expression, a symlink, or zero `.tf` files, it fails without writing the JSON and does not start Conftest |
+| Check | `layer-detect` | Applies that JSON as a single input. It matches the input's shape, the set of files read as syntax and the count of top-level blocks against the independent count (the `hcl-tally` file list and line-start count) (`lib.hcl_input.input_errors`; ADR-0702 decision 15), matches the input's set of `.tf` and `.tf.json` against the `hcl-tally` list of configuration files, and matches the number of rules evaluated against the number of `deny contains` in `layer.rego` (`tf-local policy-result`) |
 
-`tf-local policy-result` は `layer.rego` の行頭の `deny contains` を数える。規則は字下げせずにこのファイルへ置く。
+`tf-local policy-result` counts the `deny contains` at line start in `layer.rego`. Place rules in this file without indentation.
 
-上の「落ちたら Conftest を起動しない」順序は、make が段ごとに止まることが持つ（`.makefiles/terraform/layer.mk`）。各段が
-落ちる条件は、それぞれの道具の Go のテストが固定する。Conftest の終了コードは捨て、`tf-local policy-result` が結果を読めないか
-規則の数と合わないことで落とす。
+The ordering above, "if it fails, Conftest is not started", is held by make stopping at each stage (`.makefiles/terraform/layer.mk`). The
+conditions under which each stage fails are pinned by the Go tests of each tool. Conftest's exit code is discarded, and `tf-local policy-result` fails when it cannot read the result or
+the result does not match the number of rules.
 
-## 失敗の読み方
+## Reading failures
 
-`❌ hcl-input:` で始まる行は、Conftest より前の段の失敗である。その行が名指すファイルと位置を直す（`.tf.json` は HCL で、
-symlink は実体のファイルで書く）。
+A line starting with `❌ hcl-input:` is a failure at a stage before Conftest. Fix the file and position that line names (write `.tf.json` in HCL, and
+a symlink as the real file).
 
-| ID | 意味 | 直し方 |
+| ID | Meaning | How to fix |
 | --- | --- | --- |
-| `LY001` | 宣言（`decl.json`）の形が違う。`attachments` が空でないオブジェクトでない、項目が `parents`・`optional`・`parent_arguments`・`whole_document` だけを持たない、`parent_arguments` の親の型がその項目の `parents` に無い、`whole_document` が `true` なのに親の引数が1つでない、`not_attachments` の理由が空、同じ型が両方の区分に在る、`singletons` が空でないオブジェクトでないか、型の値が持ち主の usecase の名前の重複の無い空でない配列でないか、型が `not_attachments` に無いか Provider の schema（`data.layer_schema`。読めないときは `LY306`）に無い、`unrelated_deprecated_arguments`・`inline_owned` の形が違うか親の型でない型を持つ、同じ引数が `parent_arguments` と `unrelated_deprecated_arguments` の両方に在る、`inline_owned` の引数がどの `parent_arguments` にも無い、`inline_owned_modules` の形が違う（`addresses` の型が親の型でないか index key を持つ場合を含む）か引数がどの `parent_arguments` にも無いか同じ引数が `inline_owned` にも在る、同じ引数の書かないときの値が項目の間で食い違う | 宣言を直す |
-| `LY002` | 走査の root に `.tf` も `.tf.json` も無い。または入力（hcl-input）が読んだ `.tf` と `.tf.json` の集合と、構成ファイルの `hcl-tally` の一覧が違う | 一覧の差のファイルを実体のファイルにするか、走査の root から外す |
-| `LY003` | 走査の root に JSON の構成（`.tf.json`）が在る。検査はそれを解釈しない（ADR-0501 決定5、ADR-0103 決定11） | HCL（`.tf`）で書く |
-| `LY004` | 入力の形が違う（`lib.hcl_input` の読む形。block・属性・式・参照・段の形、添字の段の式の種類、`within` が添字の段を指すこと、`filter` が真偽値であること）か、構文として読んだファイルの集合が `hcl-tally` の一覧と、ファイルごとのトップレベルの block の数が行頭の数えと違うか、その独立の数えが渡されていない。このときは、入力を読むほかの規則を評価しない（入力を読まない宣言と一覧の形の規則、`LY001`・`LY311` などは、それぞれの誤りがあれば並んで出る） | `make layer-check` から起動する。`scripts/hcl-input` の出力の形と `conftest/hcl/lib/hcl_input.rego` の読む形を揃える |
-| `LY101` | `usecases/<use-case>/` 直下の `.tf` に `resource` が在る（決定14） | module に置き、usecase は module を合成する |
-| `LY102` | `usecases/<use-case>/` 直下の `.tf` に `provider` が在る（決定14） | env の root に置く |
-| `LY103` | `usecases/<use-case>/` 直下の `.tf` に root module にしか置けない block（`import`、`terraform` の `backend` と `cloud`）が在る（決定14） | env の root に置く |
-| `LY201` | module の `source` が `./` か `../` で始まるリテラルでない（決定17、ADR-0205 決定3） | リポジトリ内の相対パスにする |
-| `LY202` | `source` を正規化すると走査の root の外を指す | リポジトリ内の層の置き場を指す |
-| `LY203` | 呼び出し元の層が許さない先を `source` が指す（決定17） | 層の許す先を呼ぶ |
-| `LY204` | `source` が指すディレクトリに `.tf` が無い | 先を直す |
-| `LY205` | module を呼ぶディレクトリが、どの層の置き場（決定12）でもない | 層の置き場へ移す |
-| `LY206` | module の呼び出しが循環する | 循環を断つ |
-| `LY301` | attachment 型の resource の親を指す引数が、同じ module の、宣言した親の型の resource だけを参照していない（決定18） | 親の resource と同じ module に置き、親を参照する |
-| `LY302` | `optional` でない attachment 型の resource が、宣言したどの親の引数も持たない | Provider が引数の名前を変えたなら宣言を直す |
-| `LY304` | 親の型の resource が、attachment 型と同じ設定を書くと宣言した引数（`parent_arguments`）を書いている。値を問わない（`null`・`[]`・空の block・`dynamic` も書いたと数える）（決定18） | attachment 型の resource で書く |
-| `LY305` | 文書全体を置き換える型（`whole_document`）の、同じ型の別々の resource が、同じ親を指す。親の選び方（下の「親の選び方」）がどちらも添字なしか、同じリテラルの添字か、一方が添字なし | 1つの resource にまとめる |
-| `LY306` | Provider の schema との突き合わせ。`data.layer_schema` が無いか空か形が違う、親の型が schema に無いか書ける引数を1つも持たない、親の型の非推奨の書ける引数がどの `parent_arguments` にも `unrelated_deprecated_arguments` にも無い、宣言の引数が schema の書ける引数に無い、`unrelated_deprecated_arguments` の引数が非推奨でない、書かないときの値が schema の種類（block は `[]`、属性は `null`）と合わない | Provider の版を上げたなら、足された非推奨の引数を分類する。宣言の引数名を直す |
-| `LY307` | 排他に持つと宣言した親の引数（`inline_owned`、または宣言した module の中の `inline_owned_modules`）を `parent_arguments` に持つ attachment 型の resource が、その親を指す（決定18 のただし書き） | 親の引数で書く |
-| `LY308` | 文書全体を置き換える型の、同じ型の別々の resource が同じ親の葉を指し、同じ instance かを参照から判定できない。どちらかが `count` か `for_each` を持つか、親の選び方が判定できない | 1つの resource にまとめるか、別々の instance をリテラルの添字で指す |
-| `LY309` | `aws_iam_role_policy_attachment` の `policy_arn` の値になりうるものに、同じ module の `aws_iam_policy` の参照でも AWS managed policy の ARN でもないもの（参照・リテラル・中を読めない式）が在るか、値になりうるものが無いか、`policy_arn` を書いていない（ADR-0301 決定21。下の「policy の参照」） | 同じ module に `aws_iam_policy` を置いて参照する。AWS managed policy は、ARN をリテラルか、partition だけ `data.aws_partition` から組むテンプレートで書く |
-| `LY310` | `inline_owned_modules` が名指す module のディレクトリに、宣言した引数を書く宣言した型の resource が無いか、`addresses` の resource（型と名前）がその module の中で引数を書く親でない | 宣言を消すか、ディレクトリか address を直す |
-| `LY311` | 一覧（`data.owned_attributes`）が、`type` と `attribute`（空でない文字列。`attribute` は `all` でない）だけを持つ項目の空でない配列でない。`ignore_changes` が木に無くても落とす | `make layer-check` から起動し、`tf-local owned-attrs` が ADR-0601 の表を読めることを確かめる |
-| `LY312` | 最上位の `resource` の直下の `lifecycle` の `ignore_changes` が、`all`、一覧に無い属性、引用符の文字列、属性の一部の指定（添字や `.` の続き）、式のどれかを持つ。許すのは、その resource の型と組で一覧に在る属性名を並べた list だけ。空の list `[]` も落とす —— 入力の JSON は定数の式を値に畳むので、`[]` と、`[]` に畳まれる式（`true ? [] : []`）を区別できない。外す属性が0件なら `ignore_changes` を書かない。`data` と `module` は見ない。一覧の形が崩れていれば評価しない（LY311 だけで落とす） | 一覧に足すなら ADR-0601 決定20 を改める |
-| `LY303` | 使われている resource の型が、宣言の `attachments` にも `not_attachments` にも無い。親の型に現れるだけでは分類に数えない | 下の基準で分類し、宣言に足す |
-| `LY401` | アカウントかリージョンに1つしか置けないと宣言した型（`singletons`）の resource が、宣言した持ち主の usecase の下（`usecases/<持ち主>/`）の外に在る。env の root、一般 module、ほかの usecase の宣言を落とす（決定16）。data source は見ない | 持ち主の usecase に置き、ほかの usecase は識別子を受け取る |
-| `LY501` | `.tf` の module の呼び出しで、呼び手の `required_version` の下限が、呼ぶ module の下限を下回る。Terraform は呼ぶ module の `required_version` も満たすことを求めるので、呼び手は宣言した下限で初期化できない（ADR-0205 決定8）。テストの `run` の `module` は見ない（テストに固有の要求は呼び手に伝わらない） | 呼び手の下限を、呼ぶ module の下限以上にする |
-| `LY502` | `required_version` を `>= x.y.z` か `>= x.y.z, < a.b.c` の文字列（版は SemVer として正しいもの）として読めない（下限の項を2つ持つ形も読まない）、1つのディレクトリに2つ以上ある、または module の呼び出しの呼び手か呼び先が宣言していない | `>= x.y.z, < 2.0.0` の形で1つだけ書く |
-| `LY503` | `required_version` の下限が、`mise.toml` の Terraform の pin（宣言の `terraform_pin`）と同じ（ADR-0502 決定2） | 下限を使う機能から導く |
-| `LY504` | 宣言の `terraform_pin` が `x.y.z` の文字列でない（pre-release と build の印も受けない） | `decl.json` の最上位に `terraform_pin` のキーが在ることを確かめ（無ければ足し）、`make versions-apply` で `mise.toml` の版を写す |
+| `LY001` | The declaration (`decl.json`) is malformed. `attachments` is not a non-empty object; an item does not hold exactly the keys `parents`, `optional`, `parent_arguments`, `whole_document`; a parent type of `parent_arguments` is not in that item's `parents`; `whole_document` is `true` but the parent arguments are not exactly one; a reason in `not_attachments` is empty; the same type is in both categories; `singletons` is not a non-empty object, or a type's value is not a non-empty array of owning usecase names without duplicates, or a type is not in `not_attachments` or not in the Provider schema (`data.layer_schema`; `LY306` when it cannot be read); `unrelated_deprecated_arguments` or `inline_owned` is malformed or has a type that is not a parent type; the same argument is in both `parent_arguments` and `unrelated_deprecated_arguments`; an argument of `inline_owned` is in no `parent_arguments`; `inline_owned_modules` is malformed (including when a type in `addresses` is not a parent type or has an index key), or an argument is in no `parent_arguments`, or the same argument is also in `inline_owned`; the unwritten value of the same argument disagrees between items | Fix the declaration |
+| `LY002` | A scan root has neither `.tf` nor `.tf.json`. Or the set of `.tf` and `.tf.json` the input (hcl-input) read differs from the `hcl-tally` list of configuration files | Make the files in the difference real files, or move them out of the scan roots |
+| `LY003` | A scan root has a JSON configuration (`.tf.json`). The check does not interpret it (ADR-0501 decision 5, ADR-0103 decision 11) | Write it in HCL (`.tf`) |
+| `LY004` | The input is malformed (the shape `lib.hcl_input` reads: the shape of blocks, attributes, expressions, references and steps, the expression kind of index steps, `within` pointing at an index step, `filter` being a boolean), or the set of files read as syntax differs from the `hcl-tally` list, or the count of top-level blocks per file differs from the line-start count, or that independent count was not passed. In this case, the other rules that read the input are not evaluated (the rules on the shape of the declaration and the list that do not read the input, such as `LY001` and `LY311`, appear alongside if they have errors) | Start it from `make layer-check`. Align the output shape of `scripts/terraform/hcl-input` with the shape `conftest/hcl/lib/hcl_input.rego` reads |
+| `LY101` | A `.tf` directly under `usecases/<use-case>/` has a `resource` (decision 14) | Place it in a module; the usecase composes modules |
+| `LY102` | A `.tf` directly under `usecases/<use-case>/` has a `provider` (decision 14) | Place it in the env root |
+| `LY103` | A `.tf` directly under `usecases/<use-case>/` has a block that only a root module can have (`import`, `backend` and `cloud` of `terraform`) (decision 14) | Place it in the env root |
+| `LY201` | A module `source` is not a literal starting with `./` or `../` (decision 17, ADR-0205 decision 3) | Make it a relative path within the repository |
+| `LY202` | The normalized `source` points outside the scan roots | Point at a layer location within the repository |
+| `LY203` | `source` points at a target the caller's layer does not allow (decision 17) | Call a target the layer allows |
+| `LY204` | The directory `source` points at has no `.tf` | Fix the target |
+| `LY205` | The directory calling a module is not any layer location (decision 12) | Move it to a layer location |
+| `LY206` | Module calls form a cycle | Break the cycle |
+| `LY301` | An argument of an attachment-type resource that points at its parent does not reference only resources of the declared parent types in the same module (decision 18) | Place it in the same module as the parent resource, and reference the parent |
+| `LY302` | A non-`optional` attachment-type resource has none of the declared parent arguments | If the Provider renamed the argument, fix the declaration |
+| `LY304` | A resource of a parent type writes an argument declared as writing the same setting as the attachment type (`parent_arguments`). Regardless of value (`null`, `[]`, an empty block and `dynamic` also count as written) (decision 18) | Write it in the attachment-type resource |
+| `LY305` | Separate resources of the same type that replace the whole document (`whole_document`) point at the same parent. Their parent selections ("Parent selection" below) are both unindexed, the same literal index, or one is unindexed | Merge them into one resource |
+| `LY306` | Matching against the Provider schema. `data.layer_schema` is missing, empty or malformed; a parent type is not in the schema or has no writable argument; a deprecated writable argument of a parent type is in neither `parent_arguments` nor `unrelated_deprecated_arguments`; a declared argument is not a writable argument in the schema; an argument of `unrelated_deprecated_arguments` is not deprecated; an unwritten value does not match the schema kind (`[]` for a block, `null` for an attribute) | If you upgraded the Provider version, classify the added deprecated arguments. Fix the declared argument names |
+| `LY307` | An attachment-type resource whose `parent_arguments` include a parent argument declared as exclusively owned (`inline_owned`, or `inline_owned_modules` within a declared module) points at that parent (the proviso of decision 18) | Write it with the parent argument |
+| `LY308` | Separate resources of the same type that replace the whole document point at the same parent leaf, and whether they are the same instance cannot be judged from the references. Either has `count` or `for_each`, or the parent selection cannot be judged | Merge them into one resource, or point at separate instances with literal indexes |
+| `LY309` | Among the possible values of `policy_arn` of `aws_iam_role_policy_attachment`, there is something (a reference, a literal, or an expression whose content cannot be read) that is neither a reference to an `aws_iam_policy` in the same module nor an AWS managed policy ARN; or there is no possible value; or `policy_arn` is not written (ADR-0301 decision 21; "Policy references" below) | Place an `aws_iam_policy` in the same module and reference it. Write an AWS managed policy ARN as a literal, or as a template that builds only the partition from `data.aws_partition` |
+| `LY310` | The module directory named by `inline_owned_modules` has no resource of the declared type writing the declared argument, or a resource (type and name) in `addresses` is not a parent writing the argument in that module | Remove the declaration, or fix the directory or address |
+| `LY311` | The list (`data.owned_attributes`) is not a non-empty array of items holding only `type` and `attribute` (non-empty strings; `attribute` is not `all`). It fails even when the tree has no `ignore_changes` | Start it from `make layer-check`, and confirm that `tf-local owned-attrs` can read the ADR-0601 table |
+| `LY312` | `ignore_changes` of a `lifecycle` directly under a top-level `resource` has any of: `all`, an attribute not in the list, a quoted string, a partial attribute (an index or a `.` continuation), an expression. Only a list of attribute names that are in the list paired with that resource's type is allowed. An empty list `[]` also fails —— the input JSON folds constant expressions into values, so `[]` cannot be distinguished from an expression that folds to `[]` (`true ? [] : []`). If zero attributes are ignored, do not write `ignore_changes`. `data` and `module` are not looked at. If the list is malformed, it is not evaluated (only LY311 fails) | To add to the list, revise ADR-0601 decision 20 |
+| `LY303` | A resource type in use is in neither `attachments` nor `not_attachments` of the declaration. Appearing only as a parent type does not count as classified | Classify it by the criteria below and add it to the declaration |
+| `LY401` | A resource of a type declared as one-per-account-or-region (`singletons`) is outside the declared owning usecase (`usecases/<owner>/`). Declarations in env roots, general modules and other usecases fail (decision 16). Data sources are not looked at | Place it in the owning usecase; other usecases receive the identifier |
+| `LY501` | In a module call in a `.tf`, the lower bound of the caller's `required_version` is below the called module's lower bound. Terraform requires the called module's `required_version` to be satisfied as well, so the caller cannot be initialized at its declared lower bound (ADR-0205 decision 8). The `module` of a test `run` is not looked at (requirements specific to tests do not propagate to the caller) | Make the caller's lower bound at least the called module's lower bound |
+| `LY502` | `required_version` cannot be read as a string `>= x.y.z` or `>= x.y.z, < a.b.c` (with versions valid as SemVer) (a form with two lower-bound terms is not read either), there are two or more in one directory, or the caller or callee of a module call does not declare it | Write exactly one, in the form `>= x.y.z, < 2.0.0` |
+| `LY503` | The lower bound of `required_version` equals the Terraform pin in `mise.toml` (the declaration's `terraform_pin`) (ADR-0502 decision 2) | Derive the lower bound from the features used |
+| `LY504` | The declaration's `terraform_pin` is not an `x.y.z` string (pre-release and build markers are not accepted either) | Confirm that the key `terraform_pin` is at the top level of `decl.json` (add it if missing), and copy the `mise.toml` version with `make versions-apply` |
+| `LY601` | `variable "project"` in a `.tf` directly under `usecases/<use-case>/` does not have, as the `condition` of its `validation`, the shape in which one `for` is the argument of `alltrue`, the iteration target is the output `cloud_words` of the `modules/project-token` module (the resolved `source`) called from the same directory, and the value is `contains([false], strcontains(var.project, <iterated-word>))` (ADR-0210 decision 5). Writing the negation as a unary expression (`!`) also fails, because its content does not appear in the input and whether it tests the iterated word cannot be seen. `variable "project"` under `internal/` is not looked at | Call `modules/project-token` in the same directory and use `condition = alltrue([for w in module.<name>.cloud_words : contains([false], strcontains(var.project, w))])` |
 
-## 層の決め方
+## Determining the layer
 
-層はディレクトリの位置で決める（決定12）。`env/` の下のディレクトリは env、`usecases/<use-case>` は usecase、
-`usecases/<use-case>/internal/<module>` は usecase の module、`usecases/<use-case>/reference` は reference、
-`modules/<module>` は一般 module である。それ以外のディレクトリ（`usecases/<use-case>/tests/` の下を含む）は層の置き場でなく、
-module を呼べば `LY205`、指されれば `LY203` で落ちる。`source` はディレクトリと結んで `.` と `..` を字面で解いた後のパスで判定し、
-先の実在は読んだ `.tf` のディレクトリの集合で判定する。
+The layer is determined by the directory position (decision 12). A directory under `env/` is env, `usecases/<use-case>` is usecase,
+`usecases/<use-case>/internal/<module>` is a usecase module, `usecases/<use-case>/reference` is reference, and
+`modules/<module>` is a general module. Any other directory (including under `usecases/<use-case>/tests/`) is not a layer location;
+calling a module from it fails with `LY205`, and pointing at it fails with `LY203`. `source` is judged by the path after joining it with the directory and resolving `.` and `..` textually,
+and the existence of the target is judged by the set of directories of the `.tf` files read.
 
-## 親を指す引数の辿り方
+## Following arguments that point at the parent
 
-親を指す引数の式の参照は、入力の属性の `refs` から読む。`scripts/hcl-input` が式を構文の木として歩き、参照
-（根と、属性・添字・splat の段）を取り出す。リテラルの文字列、`$${` のエスケープ、コメント、`for` 式の反復変数（入れ子で
-同名のものを含む）、括弧の無い1語のオブジェクトのキーは参照にならない。テンプレートの補間と指示子、条件式、関数の引数、
-括弧つきのオブジェクトのキーの中の参照は、どれも参照になる。取り出した参照の集合は、`hclsyntax` の `Variables()` と
-突き合わせてから書く。Rego は参照を、根と最初の段の名前（`aws_s3_bucket.this`、`local.x`）のトークンにして、次のように辿る。
+The references in the expression of an argument pointing at the parent are read from the attribute's `refs` in the input. `scripts/terraform/hcl-input` walks the expression as a syntax tree and extracts the references
+(the root and the attribute, index and splat steps). Literal strings, the `$${` escape, comments, iteration variables of `for` expressions (including
+same-named ones when nested), and one-word object keys without parentheses are not references. References inside template interpolations and directives, conditional expressions, function arguments,
+and parenthesized object keys are all references. The set of extracted references is matched against `Variables()` of `hclsyntax`
+before writing. Rego turns each reference into a token of the root and the first step's name (`aws_s3_bucket.this`, `local.x`), and follows it as follows.
 
-- `local.<名前>` は、同じディレクトリの `locals` の、その名前の属性の参照の全体へ辿る。定義の無い `local` は辿れない参照として違反にする
-- `each.key` と `each.value` は、その resource の `for_each` の参照の全体へ辿る
-- 参照の根と最初の名前の直後の添字（`aws_s3_bucket.this[...]`、`local.all[...]`）の中は、親を選ぶだけなので辿らない。
-  その添字の中のさらに入れ子の添字も辿らない。属性の後の添字、2つ目以降の添字、関数の呼び出し・括弧・タプルの後の
-  添字、splat の後の式の中の添字は辿る。`count.index` は参照に数えない
-- `for` 式の条件（`if` の後）の中は、要素を絞るだけで親を指す値を作らないので辿らない。その条件の中の `for` 式の
-  collection と値も辿らない。条件を持つ `for` 式の collection・キー・値は辿る
-- 最初の段が名前でない参照（根だけのものを含む）は、根だけのトークンになり、親として通らない
+- `local.<name>` is followed to all references of the attribute of that name in the `locals` of the same directory. A `local` without a definition is a reference that cannot be followed and is a violation
+- `each.key` and `each.value` are followed to all references of that resource's `for_each`
+- The content of an index directly after the root and first name of a reference (`aws_s3_bucket.this[...]`, `local.all[...]`) only selects the parent, so it is not followed.
+  Further nested indexes inside that index are not followed either. Indexes after an attribute, the second and later indexes, indexes after a function call, parentheses or tuple,
+  and indexes inside expressions after a splat are followed. `count.index` is not counted as a reference
+- The content of a `for` expression's condition (after `if`) only filters elements and does not produce a value pointing at the parent, so it is not followed. The collection and value of a `for` expression
+  inside that condition are not followed either. The collection, key and value of a `for` expression that has a condition are followed
+- A reference whose first step is not a name (including root-only ones) becomes a root-only token and does not pass as a parent
 
-辿った先の参照が無いか、1つでも、同じディレクトリに宣言された、宣言した親の型の resource でなければ違反とする。
-`*` を親の型に持つ引数（親の型が多態のもの）は、同じディレクトリのどの型の resource でもよい。
+If there is no followed reference, or even one is not a resource of a declared parent type declared in the same directory, it is a violation.
+An argument with `*` as its parent type (a polymorphic parent type) may point to a resource of any type in the same directory.
 
-### 親の選び方（LY305・LY308）
+### Parent selection (LY305, LY308)
 
-文書全体を置き換える型の resource ごとに、親を指す引数から辿った親の葉と、その葉の選び方を決める。選び方は、葉の参照の
-最初の名前の直後の段で読む。段が無いか属性なら「添字なし」、添字で、入力の式の種類が `literal` なら「リテラル」
-（数の形の文字列は数に直し、`this[0]` と `this["0"]` を同じに読む）、ほかは「判定できない」とする。`local` を経た葉は、
-その `local` の定義の参照の選び方を引き継ぐ。`local` を添字で選んだ先（`local.all[each.key]`）と、`each` を経て
-`for_each` の式へ辿った先の葉は「判定できない」とする。比べるのは、同じ型で同じディレクトリの別々の resource の組だけ
-である。1つの resource の `count` と `for_each` の instance どうしは比べない。
+For each resource of a type that replaces the whole document, determine the parent leaf followed from the argument pointing at the parent, and how that leaf is selected. The selection is read from the step directly after
+the first name of the leaf reference. If there is no step or it is an attribute, it is "unindexed"; if it is an index and the input expression kind is `literal`, it is "literal"
+(a numeric-looking string is converted to a number, and `this[0]` and `this["0"]` read the same); otherwise it is "cannot be judged". A leaf reached via a `local`
+inherits the selection of the references in that `local`'s definition. A leaf reached by indexing a `local` (`local.all[each.key]`), and a leaf reached via `each` by following
+to the `for_each` expression, are "cannot be judged". Only pairs of separate resources of the same type in the same directory are compared.
+Instances of `count` and `for_each` of one resource are not compared with each other.
 
-### policy の参照（LY309）
+### Policy references (LY309)
 
-`aws_iam_role_policy_attachment` の `policy_arn` は、値になりうるものがすべて次のどれかであり、少なくとも1つ在れば通す。
-`policy_arn` を書かない resource は落とす。
+`policy_arn` of `aws_iam_role_policy_attachment` passes when every possible value is one of the following and at least one exists.
+A resource that does not write `policy_arn` fails.
 
-- 参照: 上の辿り方で辿った先が、同じディレクトリに宣言された `aws_iam_policy` である
-- リテラル: `arn:<partition>:iam::aws:policy/<path><name>` の形の文字列（partition は `aws` か `aws-` で始まる名前）
-- テンプレート: `arn:` と `${<partition>}` と `:iam::aws:policy/<path><name>` の3つの部分だけを持ち、`<partition>` が
-  `data.aws_partition.<名前>.partition` か、`local.<名前>` だけの別名を辿った先がそれである。属性の式の全体か、`local` の
-  値の全体のときだけこの形として読み、その `local` から先は辿らない
+- Reference: what it follows to by the method above is an `aws_iam_policy` declared in the same directory
+- Literal: a string of the form `arn:<partition>:iam::aws:policy/<path><name>` (partition is a name that is `aws` or starts with `aws-`)
+- Template: has only the three parts `arn:`, `${<partition>}` and `:iam::aws:policy/<path><name>`, and `<partition>` is
+  `data.aws_partition.<name>.partition`, or what an alias consisting only of `local.<name>` follows to is that. It is read as this form only when it is the whole attribute expression or the whole value of a `local`,
+  and nothing beyond that `local` is followed
 
-値になりうるものは、属性の式と、参照の辿り方で辿った `local` の式と、`each` を辿ったときの `for_each` の式の中から集める。
-リテラルの値の中の文字列（オブジェクトの値と配列の要素）、テンプレートのリテラルの部分、タプルの要素、オブジェクトの値を
-数える。オブジェクトのキーは、`policy_arn` が `each.key` を参照するときだけ数える。参照の段の中の添字は数えない。関数の
-呼び出しと、`for` 式と、中を構文として読めない式（条件・splat・演算子・式の添字）は、どの値が流れるかを決められないので、
-それ自体を違反とする（`for` 式の中は辿らない）。ただし、属性の式の全体が `aws_iam_policy.<名前>[each.key].arn` で、その resource の `for_each` が
-ちょうど `aws_iam_policy.<名前>`（同じ名前）で、同じ module の `aws_iam_policy.<名前>` がそれ自身の `for_each` を持つ
-（式は問わない）ときは、添字が同じ policy の instance のキーにしかならないので、式の添字として落とさず参照として読む。
-添字が `each.key` そのものでないもの、`for_each` が別の policy か `aws_iam_policy.<名前>` を加工した式か `local` を
-介したもの、参照する policy が `for_each` を持たない（`each.key` がその instance のキーにならない）もの、`arn` 以外の属性を読むもの、括弧・オブジェクト・関数の呼び出しを挟むもの
-（`({ a = aws_iam_policy.p[each.key].arn, b = "..." }).b` など）は、式の添字として落とす。この形は、`scripts/hcl-input` が
-参照を参照で添字した結果に段が直に続く式だけを `indexed_traversal` と書き分けることで読む。`local` は式の
-全体を読むので、オブジェクトの一部の属性だけを `policy_arn` に渡す `local` でも、ほかの属性のリテラルを数える。
+The possible values are collected from the attribute expression, the `local` expressions followed by the reference-following method, and the `for_each` expression when following `each`.
+Strings inside literal values (object values and array elements), the literal parts of templates, tuple elements, and object values are
+counted. Object keys are counted only when `policy_arn` references `each.key`. Indexes inside reference steps are not counted. Function
+calls, `for` expressions, and expressions whose content cannot be read as syntax (conditionals, splats, operators, expression indexes) cannot determine which value flows, so
+they are violations in themselves (the content of a `for` expression is not followed). However, when the whole attribute expression is `aws_iam_policy.<name>[each.key].arn`, that resource's `for_each` is
+exactly `aws_iam_policy.<name>` (the same name), and `aws_iam_policy.<name>` in the same module has its own `for_each`
+(any expression), the index can only be a key of an instance of the same policy, so it is read as a reference rather than failing as an expression index.
+An index that is not `each.key` itself, a `for_each` that is another policy or an expression transforming `aws_iam_policy.<name>` or goes through a `local`,
+a referenced policy without `for_each` (`each.key` is not a key of its instances), reading an attribute other than `arn`, and interposing parentheses, an object or a function call
+(such as `({ a = aws_iam_policy.p[each.key].arn, b = "..." }).b`) fail as expression indexes. This shape is read because `scripts/terraform/hcl-input`
+writes, as `indexed_traversal`, only an expression where steps follow directly the result of indexing a reference with a reference. A `local` is read as a whole
+expression, so even for a `local` that passes only some attribute of an object to `policy_arn`, the literals of the other attributes are counted.
 
-`policy_arn` を `one()`・`try()`・`element()`・`toset()` などの関数の呼び出しや条件式で書くと、値を決められない式として
-落とす。policy は `aws_iam_policy.x[0].arn` のように添字で参照するか、`for_each = aws_iam_policy.x` の下で
-`aws_iam_policy.x[each.key].arn` と書く。この形で書いて、参照する `aws_iam_policy.x` が `for_each` も `count` も持たない
-ときのメッセージは、policy が1つなら attachment の `for_each` を外して `aws_iam_policy.x.arn` を直に参照し、キーごとに
-付与するなら policy 自身に `for_each` を置くよう案内する。`count` だけを持つときは、attachment の `for_each` を外して
-`aws_iam_policy.x[0].arn` を参照し、キーごとに付与するなら policy の `count` を `for_each` に変えるよう案内する。
-partition の別名の `local` が循環するか、定義の無い `local` を指すときも、テンプレートとは読めず落とす。
+Writing `policy_arn` with a function call such as `one()`, `try()`, `element()` or `toset()`, or with a conditional, fails as an expression whose value cannot be determined.
+Reference a policy by index, as in `aws_iam_policy.x[0].arn`, or write `aws_iam_policy.x[each.key].arn` under
+`for_each = aws_iam_policy.x`. When written in this form and the referenced `aws_iam_policy.x` has neither `for_each` nor `count`,
+the message advises: if there is one policy, remove the attachment's `for_each` and reference `aws_iam_policy.x.arn` directly; to grant
+per key, put `for_each` on the policy itself. When it has only `count`, it advises removing the attachment's `for_each` and
+referencing `aws_iam_policy.x[0].arn`, and, to grant per key, changing the policy's `count` to `for_each`.
+When a partition alias `local` is cyclic or points at a `local` without a definition, it is not read as a template either, and fails.
 
-決定21 は role への付与だけを定めるので、user と group の attachment 型は見ない。
+Decision 21 covers only grants to roles, so the attachment types for users and groups are not looked at.
 
-## 宣言
+## Declaration
 
-[`decl.json`](decl.json) が持つ。
+[`decl.json`](decl.json) holds it.
 
-- `terraform_pin`: `mise.toml` の Terraform の版の写し。`make versions-apply` が書き、`make versions-check` がずれを落とす。`LY503` が読む
+- `terraform_pin`: A copy of the Terraform version in `mise.toml`. `make versions-apply` writes it and `make versions-check` fails on drift. `LY503` reads it
 
-- `attachments`: attachment 型の resource の型ごとに、`parents`（親を指す引数から、親として認める型の配列へ）と
-  `optional`（宣言したどの親の引数も書かなくてよいか）を持つ。引数は `protected_resource.s3_bucket.bucket_name` の
-  ように block をまたいだ dotted な並びで書き、`dynamic` で書いた block も同じ引数として読む。`dynamic.<名前>.content` を
-  `<名前>` に畳む規則は `scripts/hcl-input` が持ち、何段の入れ子でも畳む
-- `not_attachments`: attachment 型でない型と、その理由。親になる型も、それ自身が attachment 型でないことをここに置く
-- `attachments` の各項目の `parent_arguments`: 親の型から、その attachment 型と同じ設定を書く親の引数と、書かないときの値
-  （属性は `null`、block は `[]`）へ。無ければ空のオブジェクトを明示する。`whole_document`: 親の設定の文書全体を
-  置き換える型か（真偽値）。省略を「無い」と読まないため、全項目で明示する
-- `unrelated_deprecated_arguments`: attachment 型の親の型の、非推奨だが attachment 型と同じ設定を書かない引数と、
-  理由（`reason`）と書かないときの値（`unwritten`）。非推奨の引数は、`parent_arguments` かここのどちらかに必ず置く（`LY306`）
-- `inline_owned`: 親の設定の集合全体を親の引数で排他に持つと宣言した引数と、理由。その引数は `LY304` の対象から外し、
-  同じ設定を書く attachment 型をその親に置くことを `LY307` で落とす
-- `inline_owned_modules`: `inline_owned` と同じ扱いを、名指した module のディレクトリの中の親にだけ当てる宣言。親の型から、
-  引数と、module のディレクトリ（リポジトリの根からの相対。`/` で終わらない）から `reason`（理由）と `addresses`（plan の上の
-  その親の address。index key を除いた形）へ。宣言の外の module の同じ型は `LY304` の対象のまま。名指す module に引数を書く
-  resource が無いか、address の resource（型と名前）がその module の中で引数を書く親でなければ `LY310` で落とす。address の
-  module の path は HCL から見えないので確かめない。plan の検査は排他所有の address をここから導く（`conftest/plan/README.md`）。
-  無ければ空と読む
-- `singletons`: アカウントかリージョン（組織の設定は管理アカウント）に1つしか置けない型から、それを持つ usecase の名前の
-  配列へ（`LY401`）。型は `not_attachments` に在るものに限る。Policy Test の `PLAN-ACB-06` は password policy の持ち主を
-  ここから導き、`PLAN-ACB-00` は account-baseline の宣言の型がここに持ち主 `account-baseline` として在ることを見る
-  （`conftest/plan/README.md`）。型を足すときは、Provider の docs か AWS の API の docs が、アカウントか
-  リージョンに1つしか置けない、または2つ目の宣言が1つ目を上書きすると明言することを確かめる。
-  `aws_config_configuration_recorder_status` は attachment 型で、親の recorder を同じ module に置くことを `LY301` が
-  求め、recorder の持ち主に縛られるので、`singletons` に載せない
-- Policy Test は、保護の対象の型について `parent_arguments` と `unrelated_deprecated_arguments` から ADR-0402 決定17 の
-  宣言を導く（`conftest/plan/README.md` の「宣言」）
+- `attachments`: For each attachment resource type, `parents` (from an argument pointing at the parent to the array of types accepted as parents) and
+  `optional` (whether it may write none of the declared parent arguments). Arguments are written as a dotted sequence spanning blocks, like
+  `protected_resource.s3_bucket.bucket_name`, and a block written with `dynamic` is read as the same argument. The rule that folds `dynamic.<name>.content` into
+  `<name>` is held by `scripts/terraform/hcl-input`, and it folds any depth of nesting
+- `not_attachments`: Types that are not attachment types, and the reason. A type that becomes a parent is also placed here to state that it is not itself an attachment type
+- `parent_arguments` of each item in `attachments`: From a parent type to the parent arguments that write the same setting as that attachment type, and their unwritten values
+  (`null` for an attribute, `[]` for a block). If there are none, state an empty object explicitly. `whole_document`: whether it is a type that replaces the whole document of the parent's
+  setting (boolean). So that omission is not read as "none", it is stated explicitly on every item
+- `unrelated_deprecated_arguments`: Arguments of an attachment type's parent type that are deprecated but do not write the same setting as the attachment type, with
+  a reason (`reason`) and the unwritten value (`unwritten`). A deprecated argument is always placed in either `parent_arguments` or here (`LY306`)
+- `inline_owned`: Arguments declared as exclusively owning the parent's whole set of settings through the parent argument, and the reason. Those arguments are excluded from `LY304`, and
+  placing an attachment type that writes the same setting on that parent fails with `LY307`
+- `inline_owned_modules`: A declaration applying the same treatment as `inline_owned` only to parents inside the named module directories. From a parent type, to
+  the argument, and from the module directory (relative to the repository root; not ending in `/`) to `reason` (the reason) and `addresses` (the addresses of
+  that parent in the plan, without index keys). The same type in modules outside the declaration stays subject to `LY304`. If the named module has no resource writing the argument,
+  or a resource (type and name) of an address is not a parent writing the argument in that module, it fails with `LY310`. The address's
+  module path is not visible from HCL, so it is not checked. The plan check derives the exclusively owned addresses from here (`conftest/plan/README.md`).
+  If absent, it is read as empty
+- `singletons`: From a type that can exist only once per account or region (the management account for organization settings) to the array of names of the
+  usecases that hold it (`LY401`). Types are limited to those in `not_attachments`. The Policy Test `PLAN-ACB-06` derives the owner of the password policy from
+  here, and `PLAN-ACB-00` checks that the types of account-baseline's declaration are here with owner `account-baseline`
+  (`conftest/plan/README.md`). When adding a type, confirm that the Provider docs or the AWS API docs state explicitly that only one can exist per account or
+  region, or that a second declaration overwrites the first.
+  `aws_config_configuration_recorder_status` is an attachment type; `LY301` requires the parent recorder to be in the same module,
+  and it is bound to the recorder's owner, so it is not listed in `singletons`
+- The Policy Test derives the declaration of ADR-0402 decision 17 for protected types from `parent_arguments` and `unrelated_deprecated_arguments`
+  ("Declaration" in `conftest/plan/README.md`)
 
-### 分類の基準
+### Classification criteria
 
-attachment 型とは、親の resource をちょうど1つ名指し、その親の属性（policy、設定、規則の集合、関連付け）を書き換える
-resource である。親と引数の組で同一性が決まり、自前の名前や ARN を持っても親の存在を前提にする。
+An attachment type is a resource that names exactly one parent resource and rewrites that parent's attributes (policy, setting, set of rules, association).
+Its identity is determined by the pair of parent and arguments, and even if it has its own name or ARN, it presupposes the parent's existence.
 
-- 2つの resource を結ぶ関連付け（`aws_iam_role_policy_attachment` など）は attachment 型に含め、親は守られる側
-  （不変条件を持つ側）とする。もう一方の引数は宣言しない
-- 自前の identity と lifecycle を持つ子 resource（`aws_lb_listener` など）と、アカウントかリージョンの単位で設定する
-  resource は `not_attachments` に置く。親を Terraform が作らない型も、親を同じ module に置けないので `not_attachments` に置く
-- 親を指す引数と親の型は、Provider の schema で確かめる（ADR-0501 決定21）。`optional` は、宣言した親の引数が
-  schema でどれも `required` でないときに `true` とする
-- `parent_arguments` に載せるのは、Provider の schema が非推奨とし、その attachment 型を使うよう告げる引数と、
-  非推奨でなくても resource の NOTE が attachment 型との併用で上書きか衝突になると告げる引数である（ADR-0102 決定18）。
-  NOTE が `lifecycle` の `ignore_changes` との併用を認める引数や、tag のように key の単位の衝突しか告げない引数は載せない
-- `whole_document` は、Provider の docs か AWS の API の docs が、親の設定の全体を置き換える、または1つの親に1つしか
-  置けないと明言する型だけを `true` とする。確かめられない型は `false` とする
+- An association joining two resources (such as `aws_iam_role_policy_attachment`) is included as an attachment type, and its parent is the protected side
+  (the side holding the invariant). The other argument is not declared
+- Child resources with their own identity and lifecycle (such as `aws_lb_listener`) and resources configured per account or region
+  are placed in `not_attachments`. A type whose parent Terraform does not create is also placed in `not_attachments`, because its parent cannot be in the same module
+- Confirm the arguments pointing at the parent and the parent types in the Provider schema (ADR-0501 decision 21). `optional` is `true` when none of the declared parent arguments
+  is `required` in the schema
+- `parent_arguments` lists the arguments that the Provider schema deprecates and that it tells you to replace with that attachment type, and arguments that, even if
+  not deprecated, the resource's NOTE says overwrite or conflict when combined with the attachment type (ADR-0102 decision 18).
+  Arguments whose NOTE allows combination with `ignore_changes` of `lifecycle`, and arguments like tags whose NOTE tells only of per-key conflicts, are not listed
+- `whole_document` is `true` only for types whose Provider docs or AWS API docs state explicitly that it replaces the whole of the parent's setting, or that only one can
+  exist per parent. A type that cannot be confirmed is `false`
 
-## 保証しないこと
+## What is not guaranteed
 
-- 宣言の正しさ。分類、親の引数、親の型、`optional` を誤った型は、その誤りの分だけ検査から外れる。`optional` を
-  誤って `true` にした型は `LY302` が働かない
-- 文書全体を置き換える型の1つの resource の、`count` と `for_each` の instance どうしが同じ親を指す重複のうち、親を
-  `each.key`・`count.index`（`for_each` が親の resource そのものなら `each.value` も）で直接選ばない形のもの
-  （ADR-0102 保証範囲）。別々の resource の間で判定できない組は、`LY308` で落ちる側に倒す
-- 決定18 の宣言の正しさ。同じ設定を書く親の引数（`parent_arguments`）は resource の NOTE が告げるものを選び、
-  文書全体を置き換えるか（`whole_document`）は Provider の docs と AWS の API の docs で判定する。どちらも機械判定
-  できないので、宣言を変える Pull Request のレビュー観点とする（ADR-0102 検証方法）
-- 参照の直後の添字の中の参照で選ぶ親。`aws_s3_bucket.this[module.x.key]` は `aws_s3_bucket.this` を親として通す
-- `dynamic` の `content` の中の反復変数（`protected_resource.value`）を `for_each` へ辿ること。反復変数は辿れない参照として違反になる
-- 入れ子の block と属性の数。独立の数えと突き合わせるのはファイルの集合とトップレベルの block の数だけで、入れ子の
-  block と属性は独立に数えない。`hcl-input` が入れ子の block（属性を持たないもの・`dynamic` を含む）と属性を落とさず出すことは、
-  `hcl-input` の Go のテストが固定する
-- module の呼び出しが無い、層の置き場でないディレクトリの resource は `LY101` に当たらない。attachment 型であれば
-  `LY301` が見る
-- `singletons` に無い単一の型。型を使い始める Pull Request が宣言に足すことは、レビューで見る
-- `singletons` は型の単位で持ち主を決める。設定の key ごとに1つの型（代替の連絡先の種類、SSM のサービス設定の ID）も、
-  key を分けて別の usecase に持たせることはできない
-- `.tftest.hcl` の `run` の `module` の `source`
-- 走査の root の外の `.tf`。root の外に構成ファイルを置くことは `make infra-code-gate` が落とす
+- The correctness of the declaration. A type with a wrong classification, parent argument, parent type or `optional` falls out of the check to the extent of that error. For a type with `optional`
+  wrongly set to `true`, `LY302` does not work
+- Among duplicates where instances of `count` and `for_each` of one resource of a type that replaces the whole document point at the same parent, those that do not select the parent
+  directly by `each.key` or `count.index` (also `each.value` if `for_each` is the parent resource itself)
+  (guarantee scope of ADR-0102). Pairs between separate resources that cannot be judged fall to the failing side with `LY308`
+- The correctness of the declaration of decision 18. The parent arguments that write the same setting (`parent_arguments`) are chosen from what the resource's NOTE tells, and
+  whether it replaces the whole document (`whole_document`) is judged from the Provider docs and the AWS API docs. Neither can be judged by machine,
+  so they are review points for a Pull Request that changes the declaration (verification method of ADR-0102)
+- A parent selected by a reference inside the index directly after a reference. `aws_s3_bucket.this[module.x.key]` passes `aws_s3_bucket.this` as the parent
+- Following an iteration variable inside the `content` of a `dynamic` (`protected_resource.value`) to `for_each`. The iteration variable is a reference that cannot be followed and is a violation
+- The count of nested blocks and attributes. Only the set of files and the count of top-level blocks are matched against the independent count; nested
+  blocks and attributes are not counted independently. That `hcl-input` outputs nested blocks (including ones without attributes and `dynamic`) and attributes without dropping them is
+  pinned by the Go tests of `hcl-input`
+- A resource in a directory that has no module call and is not a layer location does not hit `LY101`. If it is an attachment type,
+  `LY301` looks at it
+- A single-instance type not in `singletons`. That the Pull Request starting to use the type adds it to the declaration is a review matter
+- `singletons` determines the owner per type. Even a type with one instance per setting key (the kind of alternate contact, the SSM service setting ID)
+  cannot be split by key and held by separate usecases
+- The `source` of `module` in a `run` of `.tftest.hcl`
+- `.tf` outside the scan roots. Placing configuration files outside the roots fails in `make infra-code-gate`

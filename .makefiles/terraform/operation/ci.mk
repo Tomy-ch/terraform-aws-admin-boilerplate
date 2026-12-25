@@ -5,7 +5,7 @@
 ## terraform-reimport-<env>.yaml）と、管理アカウントの identity root で回復の対象として宣言された taint を外す入口
 ## （terraform-reimport-admin-identity.yaml）。<env> はメンバーアカウントの identity root と workload root の env。
 ##
-## ここは scripts/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
+## ここは scripts/aws/tf-local の段を起動する順序だけを持つ。段は1回の起動で1つの目的の道具だけを固定の引数で起動し、
 ## 値の算出と判定を持ち、段の間の値は CI_STATE のファイルで運ぶ（ADR-0702 決定3・24）。資格情報は ci-credentials が
 ## OIDC の token で role を1回だけ assume し、使い捨てのランナーの ~/.aws の profile に置く。後の段は AWS_* を外した
 ## 環境で、その profile だけを使う。plan と apply には、入口の CI_POLICY_NAMESPACES の Policy を掛ける。
@@ -60,18 +60,20 @@ endef
 
 # $(1)=env $(2)=root。先頭の空行で Policy の段の行と分ける。段の契約は .makefiles/README.md の terraform/operation/ 節。
 # Pull Request の木の bootstrap-check は、導入前の版の plan に CI の policy と付与の変更が無いことを確かめるために build する。
+# host(aws/bootstrap-check): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define CI_LIVE_PERMISSIONS
 
--@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call BUILD_SCRIPT_HOST,aws/bootstrap-check)
 -@$(call TF_LOCAL,ci-live-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-live)
 endef
 
 # $(1)=env $(2)=root。CI の role の権限を評価する段（tf-local の ci-permissions）。段が要るかは prepare が入口の値から
 # 決めて state に残し、finish がそれで落とす。bootstrap-check を build できなければ、ci-permissions の段が失敗として残る。
 # 先頭の空行は、Policy の段の行の後に改行を置くためのもの。
+# host(aws/bootstrap-check): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define CI_PERMISSIONS
 
--@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call BUILD_SCRIPT_HOST,aws/bootstrap-check)
 -@$(call TF_LOCAL,ci-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
@@ -95,9 +97,10 @@ endef
 
 # $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
 # ci-applied-permissions。.makefiles/README.md）。
+# host(aws/bootstrap-check): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define CI_APPLIED_PERMISSIONS
 
--@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call BUILD_SCRIPT_HOST,aws/bootstrap-check)
 -@$(call TF_LOCAL,ci-applied-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
@@ -185,21 +188,24 @@ CI_OPS_COMMON = -env $(1) -role-arn "$(call CI_OPS_ROLE_ARN,$(1),$(2))" -executi
 
 # $(1)=env。読み取りだけを行い、manifest を記録の Bucket に置く。CI_OPS_REGIONS は照合で CloudTrail を引くリージョンで、
 # ops の role の region の Deny と同じ集合（modules/default-regions）の中に限る。CI_OPS_MIGRATION は移行のファイルの path。
+# host(aws/ops-migrate): aws — 実環境の資格情報で AWS の API を呼ぶ（ADR-0702 決定26）
 define CI_OPSPLAN
-@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@$(call BUILD_SCRIPT_HOST,aws/ops-migrate)
 @./$(SCRIPT_BIN)/ops-migrate plan $(call CI_OPS_COMMON,$(1),ops-plan) -regions "$$CI_OPS_REGIONS" -allowed-regions-file "$(TF_BASE)/modules/default-regions/outputs.tf" -migration "$$CI_OPS_MIGRATION" -apply-role-arn "$(call CI_OPS_ROLE_ARN,$(1),ops-apply)" -repository "$$GITHUB_REPOSITORY" -commit "$$GITHUB_SHA"
 endef
 
 # $(1)=env。承認した digest と版 ID の manifest だけを実行する。CI_OPS_MANIFEST_KEY・CI_OPS_DIGEST・CI_OPS_VERSION_ID は
 # plan の出力、CI_OPS_APPROVE_RUN_ID は approve の行の再確認を受けた run の ID（無ければ空）。
+# host(aws/ops-migrate): aws — 実環境の資格情報で AWS の API を呼ぶ（ADR-0702 決定26）
 define CI_OPSAPPLY
-@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@$(call BUILD_SCRIPT_HOST,aws/ops-migrate)
 @./$(SCRIPT_BIN)/ops-migrate apply $(call CI_OPS_COMMON,$(1),ops-apply) -manifest-key "$$CI_OPS_MANIFEST_KEY" -digest "$$CI_OPS_DIGEST" -version-id "$$CI_OPS_VERSION_ID" -repository "$$GITHUB_REPOSITORY" -run-id "$$GITHUB_RUN_ID" $${CI_OPS_APPROVE_RUN_ID:+-approve-run-id "$$CI_OPS_APPROVE_RUN_ID"}
 endef
 
 # $(1)=env。CloudTrail の管理 event を記録と照らす。CI_OPS_MANIFEST_KEY は plan の出力、CI_OPS_LEDGER_KEY_ARN は記録の鍵の ARN。
+# host(aws/ops-migrate): aws — 実環境の資格情報で AWS の API を呼ぶ（ADR-0702 決定26）
 define CI_OPSVERIFY
-@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@$(call BUILD_SCRIPT_HOST,aws/ops-migrate)
 @./$(SCRIPT_BIN)/ops-migrate verify $(call CI_OPS_COMMON,$(1),ops-verify) -manifest-key "$$CI_OPS_MANIFEST_KEY" -ledger-key-arn "$$CI_OPS_LEDGER_KEY_ARN"
 endef
 

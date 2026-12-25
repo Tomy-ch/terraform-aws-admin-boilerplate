@@ -33,7 +33,7 @@ module "deployment_identity" {
   }
   state_bucket_arn        = module.state_backend.bucket_arn
   state_key_arn           = module.state_backend.state_key_arn
-  output_key_arn          = module.state_backend.output_key_arn
+  output_key_arn          = local.retiring_output_key_arn
   plan_output_bucket_arn  = module.state_backend.plan_output_bucket_arn
   apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
   break_glass_arns        = module.organization_baseline.break_glass_arns
@@ -77,7 +77,7 @@ module "organization_baseline" {
   plan_output_bucket_arn  = module.state_backend.plan_output_bucket_arn
   apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
   state_key_arn           = module.state_backend.state_key_arn
-  output_key_arn          = module.state_backend.output_key_arn
+  output_key_arn          = local.retiring_output_key_arn
 
   identity_center                 = local.identity_center_enabled ? local.identity_center : null
   identity_center_manage_role_arn = module.deployment_identity.identity_center_manage_role_arn
@@ -121,4 +121,10 @@ locals {
       [{ account = "security", permission_set = "audit_reader", group = "auditors" }],
     )
   }
+}
+
+# 退役中の旧の出力の鍵（deployment-identity/ADR-0201 決定4）。alias から引くと、削除の予約の後に鍵を引けず plan が落ちるので、ID で持つ。
+locals {
+  retiring_output_key_id  = "d716ef1e-23b1-4e55-8472-4cd63e061eba"
+  retiring_output_key_arn = "${split("key/", module.state_backend.state_key_arn)[0]}key/${local.retiring_output_key_id}"
 }

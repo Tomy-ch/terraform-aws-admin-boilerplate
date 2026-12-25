@@ -245,40 +245,40 @@ regions = ["ap-northeast-1", "us-east-1"]
 
 # CI が Terraform を実行する root と、その root に触れるジョブ（scripts/README.md の egress/ の行）。
 [root."env/admin/identity"]
-jobs = ["deploy-gate-admin.yaml:run-plan-admin-identity", "terraform-plan.yaml:admin-identity", "terraform-apply.yaml:apply-admin-identity", "terraform-unlock.yaml:unlock-admin-identity", "terraform-lock-hold.yaml:hold-admin-identity", "terraform-reimport-admin-identity.yaml:reimport-admin-identity", "terraform-drift.yaml:drift-admin-identity"]
+jobs = ["deploy-gate-admin.yaml:run-plan-admin-identity", "terraform-plan.yaml:plan-admin", "terraform-apply.yaml:apply-admin-identity", "terraform-unlock.yaml:unlock-admin-identity", "terraform-lock-hold.yaml:hold-admin-identity", "terraform-reimport-admin-identity.yaml:reimport-admin-identity", "terraform-drift.yaml:drift-admin-identity"]
 
 [root."env/admin"]
-jobs = ["deploy-gate-admin.yaml:run-plan-admin-workload", "terraform-plan.yaml:admin-workload", "terraform-apply.yaml:apply-admin-workload", "terraform-unlock.yaml:unlock-admin-workload", "terraform-lock-hold.yaml:hold-admin-workload", "terraform-reimport.yaml:reimport-admin-workload", "terraform-drift.yaml:drift-admin-workload"]
+jobs = ["deploy-gate-admin.yaml:run-plan-admin-workload", "terraform-plan.yaml:plan-admin", "terraform-apply.yaml:apply-admin-workload", "terraform-unlock.yaml:unlock-admin-workload", "terraform-lock-hold.yaml:hold-admin-workload", "terraform-reimport.yaml:reimport-admin-workload", "terraform-drift.yaml:drift-admin-workload"]
 
 [root."env/security/identity"]
-jobs = ["deploy-gate-security.yaml:run-plan-security-identity", "terraform-plan-security.yaml:security-identity", "terraform-apply-security.yaml:apply-security-identity", "terraform-unlock-security.yaml:unlock-security-identity", "terraform-lock-hold-security.yaml:hold-security-identity", "terraform-drift.yaml:drift-security-identity"]
+jobs = ["deploy-gate-security.yaml:run-plan-security-identity", "terraform-plan-security.yaml:plan-security", "terraform-apply-security.yaml:apply-security-identity", "terraform-unlock-security.yaml:unlock-security-identity", "terraform-lock-hold-security.yaml:hold-security-identity", "terraform-drift.yaml:drift-security-identity"]
 
 [root."env/security"]
-jobs = ["deploy-gate-security.yaml:run-plan-security-workload", "terraform-plan-security.yaml:security-workload", "terraform-apply-security.yaml:apply-security-workload", "terraform-unlock-security.yaml:unlock-security-workload", "terraform-lock-hold-security.yaml:hold-security-workload", "terraform-reimport-security.yaml:reimport-security-workload", "terraform-drift.yaml:drift-security-workload"]
+jobs = ["deploy-gate-security.yaml:run-plan-security-workload", "terraform-plan-security.yaml:plan-security", "terraform-apply-security.yaml:apply-security-workload", "terraform-unlock-security.yaml:unlock-security-workload", "terraform-lock-hold-security.yaml:hold-security-workload", "terraform-reimport-security.yaml:reimport-security-workload", "terraform-drift.yaml:drift-security-workload"]
 
 [root."env/log-archive/identity"]
-jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-identity", "terraform-plan-log-archive.yaml:log-archive-identity", "terraform-apply-log-archive.yaml:apply-log-archive-identity", "terraform-unlock-log-archive.yaml:unlock-log-archive-identity", "terraform-lock-hold-log-archive.yaml:hold-log-archive-identity", "terraform-drift.yaml:drift-log-archive-identity"]
+jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-identity", "terraform-plan-log-archive.yaml:plan-log-archive", "terraform-apply-log-archive.yaml:apply-log-archive-identity", "terraform-unlock-log-archive.yaml:unlock-log-archive-identity", "terraform-lock-hold-log-archive.yaml:hold-log-archive-identity", "terraform-drift.yaml:drift-log-archive-identity"]
 
 [root."env/log-archive"]
-jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-workload", "terraform-plan-log-archive.yaml:log-archive-workload", "terraform-apply-log-archive.yaml:apply-log-archive-workload", "terraform-unlock-log-archive.yaml:unlock-log-archive-workload", "terraform-lock-hold-log-archive.yaml:hold-log-archive-workload", "terraform-reimport-log-archive.yaml:reimport-log-archive-workload", "terraform-drift.yaml:drift-log-archive-workload"]
+jobs = ["deploy-gate-log-archive.yaml:run-plan-log-archive-workload", "terraform-plan-log-archive.yaml:plan-log-archive", "terraform-apply-log-archive.yaml:apply-log-archive-workload", "terraform-unlock-log-archive.yaml:unlock-log-archive-workload", "terraform-lock-hold-log-archive.yaml:hold-log-archive-workload", "terraform-reimport-log-archive.yaml:reimport-log-archive-workload", "terraform-drift.yaml:drift-log-archive-workload"]
 
 [root."env/dev/identity"]
-jobs = ["deploy-gate-dev.yaml:run-plan-dev-identity", "terraform-plan-dev.yaml:dev-identity", "terraform-apply-dev.yaml:apply-dev-identity", "terraform-unlock-dev.yaml:unlock-dev-identity", "terraform-lock-hold-dev.yaml:hold-dev-identity", "terraform-drift.yaml:drift-dev-identity"]
+jobs = ["deploy-gate-dev.yaml:run-plan-dev-identity", "terraform-plan-dev.yaml:plan-dev", "terraform-apply-dev.yaml:apply-dev-identity", "terraform-unlock-dev.yaml:unlock-dev-identity", "terraform-lock-hold-dev.yaml:hold-dev-identity", "terraform-drift.yaml:drift-dev-identity"]
 
 [root."env/dev"]
-jobs = ["deploy-gate-dev.yaml:run-plan-dev-workload", "terraform-plan-dev.yaml:dev-workload", "terraform-apply-dev.yaml:apply-dev-workload", "terraform-unlock-dev.yaml:unlock-dev-workload", "terraform-lock-hold-dev.yaml:hold-dev-workload", "terraform-reimport-dev.yaml:reimport-dev-workload", "terraform-drift.yaml:drift-dev-workload"]
+jobs = ["deploy-gate-dev.yaml:run-plan-dev-workload", "terraform-plan-dev.yaml:plan-dev", "terraform-apply-dev.yaml:apply-dev-workload", "terraform-unlock-dev.yaml:unlock-dev-workload", "terraform-lock-hold-dev.yaml:hold-dev-workload", "terraform-reimport-dev.yaml:reimport-dev-workload", "terraform-drift.yaml:drift-dev-workload"]
 
 [root."env/stg/identity"]
-jobs = ["deploy-gate-stg.yaml:run-plan-stg-identity", "terraform-plan-stg.yaml:stg-identity", "terraform-apply-stg.yaml:apply-stg-identity", "terraform-unlock-stg.yaml:unlock-stg-identity", "terraform-lock-hold-stg.yaml:hold-stg-identity", "terraform-drift.yaml:drift-stg-identity"]
+jobs = ["deploy-gate-stg.yaml:run-plan-stg-identity", "terraform-plan-stg.yaml:plan-stg", "terraform-apply-stg.yaml:apply-stg-identity", "terraform-unlock-stg.yaml:unlock-stg-identity", "terraform-lock-hold-stg.yaml:hold-stg-identity", "terraform-drift.yaml:drift-stg-identity"]
 
 [root."env/stg"]
-jobs = ["deploy-gate-stg.yaml:run-plan-stg-workload", "terraform-plan-stg.yaml:stg-workload", "terraform-apply-stg.yaml:apply-stg-workload", "terraform-unlock-stg.yaml:unlock-stg-workload", "terraform-lock-hold-stg.yaml:hold-stg-workload", "terraform-reimport-stg.yaml:reimport-stg-workload", "terraform-drift.yaml:drift-stg-workload"]
+jobs = ["deploy-gate-stg.yaml:run-plan-stg-workload", "terraform-plan-stg.yaml:plan-stg", "terraform-apply-stg.yaml:apply-stg-workload", "terraform-unlock-stg.yaml:unlock-stg-workload", "terraform-lock-hold-stg.yaml:hold-stg-workload", "terraform-reimport-stg.yaml:reimport-stg-workload", "terraform-drift.yaml:drift-stg-workload"]
 
 [root."env/prd/identity"]
-jobs = ["deploy-gate-prd.yaml:run-plan-prd-identity", "terraform-plan-prd.yaml:prd-identity", "terraform-apply-prd.yaml:apply-prd-identity", "terraform-unlock-prd.yaml:unlock-prd-identity", "terraform-lock-hold-prd.yaml:hold-prd-identity", "terraform-drift.yaml:drift-prd-identity"]
+jobs = ["deploy-gate-prd.yaml:run-plan-prd-identity", "terraform-plan-prd.yaml:plan-prd", "terraform-apply-prd.yaml:apply-prd-identity", "terraform-unlock-prd.yaml:unlock-prd-identity", "terraform-lock-hold-prd.yaml:hold-prd-identity", "terraform-drift.yaml:drift-prd-identity"]
 
 [root."env/prd"]
-jobs = ["deploy-gate-prd.yaml:run-plan-prd-workload", "terraform-plan-prd.yaml:prd-workload", "terraform-apply-prd.yaml:apply-prd-workload", "terraform-unlock-prd.yaml:unlock-prd-workload", "terraform-lock-hold-prd.yaml:hold-prd-workload", "terraform-reimport-prd.yaml:reimport-prd-workload", "terraform-drift.yaml:drift-prd-workload"]
+jobs = ["deploy-gate-prd.yaml:run-plan-prd-workload", "terraform-plan-prd.yaml:plan-prd", "terraform-apply-prd.yaml:apply-prd-workload", "terraform-unlock-prd.yaml:unlock-prd-workload", "terraform-lock-hold-prd.yaml:hold-prd-workload", "terraform-reimport-prd.yaml:reimport-prd-workload", "terraform-drift.yaml:drift-prd-workload"]
 
 # resource / data source の型が呼ぶ宛先。名前の形と当たり方は scripts/README.md の egress/ の行（make egress-check が拒む）。
 # API を呼ばない型は、型名そのもので hosts を空にする。
@@ -412,13 +412,13 @@ classes = []
 [job."api-budget.yaml:api-budget"]
 classes = []
 
-[job."actions-lint.yaml:actions-lint"]
-classes = ["mise"]
-
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
-# sample:begin
+[job."commitlint.yaml:comment"]
+classes = []
+
+# github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
 # OpenSSF Scorecard の要約（show-openssf-scorecard は既定で有効）が引くデータ源。
@@ -428,21 +428,9 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
-# sample:end
-
-[job."docker-lint.yaml:docker-lint"]
-classes = ["mise"]
-
-[job."egress-check.yaml:egress-check"]
-classes = ["mise"]
+# github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
-classes = ["mise"]
-
-[job."pin-runners-check.yaml:pin-runners-check"]
-classes = ["mise"]
-
-[job."repo-settings.yaml:repo-settings-check"]
 classes = ["mise"]
 
 [job."aws-cli-signature.yaml:aws-cli-signature"]
@@ -459,23 +447,21 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+[job."go-test.yaml:comment"]
+classes = []
+
+# 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."go-fuzz-schedule.yaml:go-fuzz"]
+classes = ["mise"]
+
 [job."go-lint.yaml:go-lint"]
 classes = ["mise"]
 
 [job."go-lint.yaml:go-fmt-check"]
 classes = ["mise"]
 
-[job."md-lint.yaml:md-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:adr-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:skill-lint"]
-classes = ["mise"]
-
-[job."md-lint.yaml:ref-record-lint"]
-classes = ["mise"]
+[job."go-lint.yaml:comment"]
+classes = []
 
 [job."notify.yaml:notify"]
 classes = []
@@ -487,29 +473,35 @@ extra = [
 [job."partitions-drift-report.yaml:report"]
 classes = ["mise"]
 
-[job."pin-actions-check.yaml:pin-actions-check"]
+# Feedback Issue を gh で読むだけ（api.github.com は base）。Go の道具をビルドする。
+[job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
-[job."pin-images-check.yaml:pin-images-check"]
+[job."repo-lint.yaml:repo-lint"]
 classes = ["mise"]
 
 [job."versions-check.yaml:versions-check"]
 classes = ["mise", "docker-hub"]
 # node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
-# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
-extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
+# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元と、
+# git を入れる apt の取得元（deb.debian.org）。
+extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org", "deb.debian.org"]
+
+[job."versions-check.yaml:comment"]
+classes = []
+
+[job."graphify.yaml:graphify-publish"]
+classes = ["mise"]
+# lockfile（python/pylock.graphify.toml）の wheel の配布元。wheel の直の URL から取るので、PyPI の索引は引かない。
+extra = ["files.pythonhosted.org"]
 
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
 
+[job."secret-scan.yaml:comment"]
+classes = []
+
 [job."trivy-secret.yaml:trivy-secret"]
-classes = ["mise"]
-
-# --no-verification と --no-update で、走査そのものは外へ出ない。
-[job."secret-scan.yaml:trufflehog"]
-classes = ["mise"]
-
-[job."tidy-check.yaml:mod-tidy-check"]
 classes = ["mise"]
 
 [job."tool-cooldown.yaml:tool-cooldown"]
@@ -524,7 +516,7 @@ classes = ["mise"]
 # 公開時刻と一覧を、PyPI と python.org の API から引く。
 extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
-# sample:begin
+# sonarcloud:begin
 # 走査器の本体は binaries.sonarsource.com から、JRE と解析エンジンは scanner.sonarcloud.io から、
 # 解析の送り先は api.sonarcloud.io と sonarcloud.io。署名の検証鍵は keyserver.ubuntu.com から取り、
 # gpg がその SRV レコードを引くので配下も要る。keys.openpgp.org は scan-action の鍵の取得の代替先
@@ -543,28 +535,59 @@ extra = [
   "keys.openpgp.org",
 ]
 
+# 取得した所見の判定は scripts/repo/sonar-findings を build する（go の取得）。SonarCloud には出ない。
+[job."sonarcloud.yaml:findings"]
+classes = ["go"]
+
 [job."sonarcloud.yaml:report"]
 classes = []
 
+# 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
+[job."sonarcloud-branch.yaml:scan"]
+classes = []
+extra = [
+  "sonarcloud.io",
+  "api.sonarcloud.io",
+  "scanner.sonarcloud.io",
+  "binaries.sonarsource.com",
+  "keyserver.ubuntu.com",
+  "*.keyserver.ubuntu.com",
+  "keys.openpgp.org",
+]
+# sonarcloud:end
+
+# remover:begin
 # 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
 
-# 以下の4つは、取り除いた後の木で terraform-gates.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
-[job."sample-remove-check.yaml:removed-tf-validate-test"]
+# 一方の区分だけを取り除き、残った木で宣言と生成物の検査を走らせる。go・node・pnpm を mise で入れる。
+[job."sample-remove-scan.yaml:partial-removal"]
+classes = ["mise"]
+
+# 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
+[job."removed-tree-verify.yaml:prepare-removal"]
+classes = ["mise"]
+
+# 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
+[job."sample-remove-scan.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
-[job."sample-remove-check.yaml:removed-tf-lint"]
+[job."sample-remove-tree.yaml:removed-tf-validate-test"]
 classes = ["terraform"]
 
-[job."sample-remove-check.yaml:removed-tf-policy"]
+[job."sample-remove-tree.yaml:removed-tf-policy"]
 classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
-[job."sample-remove-check.yaml:removed-iac-scan"]
+[job."sample-remove-scan.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
-# sample:end
+
+# 宣言と差分を git から読み、取り除きに関わるかで選ぶ検査を呼ぶかを決める。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."removal-gate.yaml:select"]
+classes = ["mise"]
+# remover:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
 [job."terraform-gates.yaml:tf-fmt-check"]
@@ -589,15 +612,27 @@ classes = ["terraform"]
 classes = ["mise"]
 
 # conftest は GitHub Release から入る。Rego と宣言はリポジトリ内に在り、実行時に取りに行かない。
-[job."terraform-gates.yaml:infra-code-gate"]
+[job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
-# 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:changes"]
-classes = ["mise"]
-
+# 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
+# scripts/release/ci-gate は setup-go の Go で建てる。
 [job."pr-gate.yaml:gate"]
 classes = ["mise"]
+
+# 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."plan-gate.yaml:select"]
+classes = ["mise"]
+
+# plan の workflow を呼ぶ前のインフラ内コードの検出（ADR-0601 決定9）。conftest と opa と go を mise で入れる。
+[job."plan-gate.yaml:detect-infra-code"]
+classes = ["mise"]
+
+[job."repo-lint.yaml:select"]
+classes = ["mise"]
+
+[job."repo-lint.yaml:comment"]
+classes = []
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
@@ -710,59 +745,23 @@ classes = ["terraform", "aws-bootstrap-close"]
 [job."deploy-gate-log-archive.yaml:run-plan-log-archive-workload"]
 classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan.yaml:detect-infra-code"]
-classes = ["mise"]
+[job."terraform-plan.yaml:plan-admin"]
+classes = ["terraform", "aws-governance", "aws-notify", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan.yaml:admin-identity"]
-classes = ["terraform", "aws-governance"]
+[job."terraform-plan-security.yaml:plan-security"]
+classes = ["terraform", "aws-bootstrap-close", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan.yaml:admin-workload"]
-classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
+[job."terraform-plan-dev.yaml:plan-dev"]
+classes = ["terraform", "aws-bootstrap-close", "aws-notify", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan-security.yaml:detect-infra-code"]
-classes = ["mise"]
+[job."terraform-plan-stg.yaml:plan-stg"]
+classes = ["terraform", "aws-bootstrap-close", "aws-notify", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan-dev.yaml:detect-infra-code"]
-classes = ["mise"]
+[job."terraform-plan-prd.yaml:plan-prd"]
+classes = ["terraform", "aws-bootstrap-close", "aws-notify", "aws-cost", "aws-baseline"]
 
-[job."terraform-plan-stg.yaml:detect-infra-code"]
-classes = ["mise"]
-
-[job."terraform-plan-prd.yaml:detect-infra-code"]
-classes = ["mise"]
-
-[job."terraform-plan-security.yaml:security-identity"]
-classes = ["terraform", "aws-bootstrap-close"]
-
-[job."terraform-plan-dev.yaml:dev-identity"]
-classes = ["terraform", "aws-bootstrap-close"]
-
-[job."terraform-plan-dev.yaml:dev-workload"]
-classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
-
-[job."terraform-plan-stg.yaml:stg-identity"]
-classes = ["terraform", "aws-bootstrap-close"]
-
-[job."terraform-plan-stg.yaml:stg-workload"]
-classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
-
-[job."terraform-plan-prd.yaml:prd-identity"]
-classes = ["terraform", "aws-bootstrap-close"]
-
-[job."terraform-plan-prd.yaml:prd-workload"]
-classes = ["terraform", "aws-notify", "aws-cost", "aws-baseline"]
-
-[job."terraform-plan-security.yaml:security-workload"]
-classes = ["terraform", "aws-notify", "aws-trail", "aws-cost", "aws-baseline"]
-
-[job."terraform-plan-log-archive.yaml:detect-infra-code"]
-classes = ["mise"]
-
-[job."terraform-plan-log-archive.yaml:log-archive-identity"]
-classes = ["terraform", "aws-bootstrap-close"]
-
-[job."terraform-plan-log-archive.yaml:log-archive-workload"]
-classes = ["terraform", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
+[job."terraform-plan-log-archive.yaml:plan-log-archive"]
+classes = ["terraform", "aws-bootstrap-close", "aws-notify", "aws-audit", "aws-cost", "aws-baseline"]
 
 [job."terraform-apply.yaml:apply-infra-code-gate"]
 classes = ["mise"]
@@ -1244,24 +1243,44 @@ classes = ["mise", "aws-state"]
 [job."trivy-config.yaml:trivy-config"]
 classes = ["trivy"]
 
+[job."trivy-config.yaml:comment"]
+classes = []
+
 [job."checkov.yaml:checkov"]
 classes = ["go", "docker-hub"]
 
+[job."checkov.yaml:comment"]
+classes = []
+
 [job."kics.yaml:kics"]
 classes = ["go", "docker-hub"]
+
+[job."kics.yaml:comment"]
+classes = []
 
 # rule は codeload.github.com（base）から commit を固定して取る。走査そのものは network を持たない。
 [job."semgrep.yaml:semgrep"]
 classes = ["go", "docker-hub"]
 
-[job."trivy-fs.yaml:trivy-fs"]
-classes = ["trivy"]
+[job."semgrep.yaml:comment"]
+classes = []
 
-[job."trivy-fs.yaml:trivy-license"]
+[job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
 
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
+
+# ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools と python_tools の段の apt
+# （deb.debian.org）と mise の道具、node_tools の段の apk、python_tools の段の lockfile の wheel の配布元。
+[job."image-scan.yaml:scan"]
+classes = ["trivy", "docker-hub"]
+extra = ["deb.debian.org", "cdn.alpinelinux.org", "files.pythonhosted.org"]
+
+# github-code-security:begin
+[job."image-scan.yaml:upload"]
+classes = []
+# github-code-security:end
 
 [job."govulncheck.yaml:govulncheck"]
 classes = ["mise"]
@@ -1272,10 +1291,24 @@ extra = [
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
 
-[job."hygiene.yaml:typos"]
+[job."zizmor.yaml:comment"]
+classes = []
+
+# github-code-security:begin
+# CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で
+# Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
+[job."codeql.yaml:analyze-go"]
 classes = ["mise"]
 
-[job."hygiene.yaml:editorconfig-check"]
+[job."codeql.yaml:analyze-actions"]
+classes = []
+
+[job."codeql.yaml:upload"]
+classes = []
+# github-code-security:end
+
+# エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
+[job."agent-config-scan.yaml:scan"]
 classes = ["mise"]
 
 # Scorecard のデータ源（Vulnerabilities・CII-Best-Practices・Fuzzing・パッケージの情報）。publish しないので

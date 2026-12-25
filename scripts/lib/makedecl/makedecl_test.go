@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/makedecl"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -204,4 +204,95 @@ func TestDecls(t *testing.T) {
 			assert.Contains(t, err.Error(), "a.mk:2")
 		})
 	}
+}
+
+func TestRecipes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("target を1つだけ持つ規則の recipe の行を、継続をつないで返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"Makefile": "include .makefiles/a.mk\n.PHONY: a ## 説明\na:\n\t@echo a \\\n\t  b\n\n# 注記\n\t@echo c\n",
+				".makefiles/a.mk": "x: TF := y\nx: dep\n\t$(call RUN,x)\nV := 1\n\t@echo 閉じた後\n" +
+					"a b: c\n\t@echo 2つの target\ndefine BODY\nz:\n\t@echo 本文\nendef\nz2:\n\t@true\n",
+			})
+
+			got, err := makedecl.Recipes(root)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{
+				"a":  {"@echo a b", "@echo c"},
+				"x":  {"$(call RUN,x)"},
+				"z2": {"@true"},
+			}, got)
+		})
+
+		t.Run("規則の見出しの `;` の後ろも recipe の1行目にし、先頭の ./ を外した名前で返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{
+				"Makefile": ".PHONY: a ## 説明\na: dep ; @inline\n\t@tab\n.//b: ; @b\nc: $(call F,x;y)\n\t@c\nd:;@d\n",
+			})
+
+			got, err := makedecl.Recipes(root)
+			require.NoError(t, err)
+			assert.Equal(t, map[string][]string{
+				"a": {"@inline", "@tab"},
+				"b": {"@b"},
+				"c": {"@c"},
+				"d": {"@d"},
+			}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めない include は ErrRead", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeTree(t, root, map[string]string{"Makefile": "include .makefiles/missing.mk\n"})
+
+			_, err := makedecl.Recipes(root)
+			require.ErrorIs(t, err, makedecl.ErrRead)
+		})
+	})
+}
+func TestFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("include を辿った順に、recipe と define の本文を含む中身をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{
+			"Makefile":        "include .makefiles/a.mk\nhelp:\n\t@true\n",
+			".makefiles/a.mk": "define X\nx: y\nendef\n",
+		})
+
+		got, err := makedecl.Files(root)
+		require.NoError(t, err)
+		assert.Equal(t, []makedecl.File{
+			{Name: "Makefile", Content: "include .makefiles/a.mk\nhelp:\n\t@true\n"},
+			{Name: ".makefiles/a.mk", Content: "define X\nx: y\nendef\n"},
+		}, got)
+	})
+
+	t.Run("include されていない .mk があれば ErrUnincluded", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{"Makefile": "", ".makefiles/a.mk": ""})
+
+		_, err := makedecl.Files(root)
+		require.ErrorIs(t, err, makedecl.ErrUnincluded)
+	})
+}
+
+func TestLines(t *testing.T) {
+	t.Parallel()
+
+	got := makedecl.Lines("a \\\n  b\n\tc\nd \\\\\ne")
+	assert.Equal(t, []makedecl.Line{{No: 1, Text: "a b"}, {No: 3, Text: "\tc"}, {No: 4, Text: `d \\`}, {No: 5, Text: "e"}}, got)
 }

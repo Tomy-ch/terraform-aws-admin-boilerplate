@@ -13,36 +13,36 @@ description: >-
 
 # Sync AI
 
-スキルと役を、**片方向の意味の移植**として揃える。ディレクトリの写しではない。移す元はその回に
-限って正であり、受け取る側はそれぞれの環境の流儀のまま保つ。**どちらの側も相手のディレクトリを
-書かない** —— 受け取る側を迂回した移植は、正しい場所に間違った流儀のファイルを置く。それを防ぐのが
-このスキルの仕事である。
+Align skills and roles as a **one-way semantic port**, not a copy of directories. The source is authoritative
+for that run only, and each receiving side keeps its own environment's idioms. **Neither side
+writes the other's directory** — a port that bypasses the receiving side puts a file in the right place in the wrong idiom. This
+skill's job is to prevent that.
 
-なぜ写しにしないか、何を検査するかは [`.codex/README.md`](../../../.codex/README.md) が持つ。
+[`.codex/README.md`](../../../.codex/README.md) owns why this is not a copy and what is checked.
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | 移す単位と方向の確定、移植の契約の作成、受け取る側への受け渡し、結果の突き合わせ |
-| **Never** | 相手の環境のディレクトリを自分で書く / 双方向の自動の統合 / `codex` の install |
-| **Starts when** | Claude 専用でないスキル・役を足したか、中身を変えたとき |
-| **Stops when** | 両側が同時に変わっていて、どちらを正にするかを人が決める必要があるとき |
+| **Owns** | Fixing the units and direction to port, writing the transfer contract, handing off to the receiving side, reconciling the result |
+| **Never** | Writing the other environment's directory itself / automatic two-way merges / installing `codex` |
+| **Starts when** | A skill or role that is not Claude-only has been added, or its contents have changed |
+| **Stops when** | Both sides have changed at the same time, and a human must decide which one is authoritative |
 
-## このスキルが届かないところ
+## What this skill does not reach
 
-当てはまるものは毎回の報告に書く。
+Write whichever of these apply in every report.
 
-- **Codex からは起動できない。** 受け渡しは Claude → Codex（`make sync-ai-handoff`）だけである。
-  Codex → Claude は、Claude のセッションが Codex 側を移す元として読むことで行う。
-- **`codex` は、このリポジトリの何も install しない。** PATH に無ければ受け渡しは exit 4 で止まり、
-  それを所見として報告する（AGENTS.md *道具の導入*）。
-- **本文の対応は検査されない。** `make skill-lint` が見るのは両側の存在と参照の実在までである。
+- **It cannot be started from Codex.** Handoff runs only Claude → Codex (`make sync-ai-handoff`).
+  Codex → Claude happens by a Claude session reading the Codex side as the source.
+- **Nothing in this repository installs `codex`.** If it is not on PATH, the handoff stops with exit 4,
+  and you report that as a finding (*Introducing tools* in AGENTS.md).
+- **The correspondence of the bodies is not checked.** `make skill-lint` checks only that both sides exist and that references exist.
 
-## Step 0. 単位と方向を確定する
+## Step 0. Fix the units and direction
 
-単位（スキルか役、1つ以上）と方向を `AskUserQuestion` で確かめる。引数に値があれば、黙って採らずに
-推奨の選択肢として先頭に置く。
+Confirm the units (skills or roles, one or more) and the direction with `AskUserQuestion`. If the arguments carry a value, do not adopt it silently;
+put it first as the recommended option.
 
 ```text
 移す元: .claude/skills/<name>/ → 受け取る側: .codex/skills/<name>/
@@ -50,82 +50,86 @@ description: >-
 移す元: .codex/skills/<name>/ → 受け取る側: .claude/skills/<name>/
 ```
 
-方向をファイルの更新時刻から推さない。前回揃えた後に両側が変わっていたら、止めてどちらを正にするか訊く。
+Do not infer the direction from file modification times. If both sides have changed since the last alignment, stop and ask which one is authoritative.
 
-移す元の単位を丸ごと読む —— `SKILL.md`、`agents/openai.yaml`、`references/`・`prompts/`・`scripts/`。
-受け取る側が在れば、それも読む。
+Read the whole source unit — `SKILL.md`, `agents/openai.yaml`, `references/`, `prompts/`, `scripts/`.
+If the receiving side exists, read it too. Do not read the Japanese translations (`SKILL.ja.md` and other `*.ja.md`; ADR-0701 decision 7) —
+what is ported is the canonical, and the receiving side produces its translation from its own canonical.
 
-**束ねてよい。** Codex への受け渡しは1回ごとに費用が掛かる。同じ方向の単位は1つの契約にまとめ、
-単位ごとの節に分ける。
+**You may bundle units.** Each handoff to Codex costs money. Put units with the same direction in one contract,
+with a section per unit.
 
-## Step 1. 移植の契約を書く
+## Step 1. Write the transfer contract
 
-各単位について、目的・起動する場合としない場合・入力・承認・副作用・検証・同梱の資源を抜き出し、
-それぞれを **移す / 読み替える / 落とす** に分ける。仕組みは写さずに読み替える —— Claude の
-`AskUserQuestion`・`Agent`（subagent の型とモデルの指定）・`Skill` は、そのまま Codex へ届けない。
-Codex の仕組みを Claude の書き方にもしない。
+For each unit, extract the purpose, when it starts and when it does not, inputs, approvals, side effects, verification, and bundled resources,
+and sort each into **port / re-express / drop**. Re-express mechanisms instead of copying them — Claude's
+`AskUserQuestion`, `Agent` (subagent types and model selection) and `Skill` do not go to Codex as they are.
+Do not write Codex mechanisms in Claude's style either.
 
-- 同梱の資源のうち、どちらの環境でも同じに使えるもの（観点の定義、参照の表）は、写さずに
-  `.claude/skills/<name>/` の側をパスで指させる。写せば2つ目の定義になる。
-- 受け取る側が守る規約（言語、frontmatter のキー、ファイルの配置）を契約に書く。Codex のスキルは
-  `SKILL.md`（`name` と `description` の frontmatter）と `agents/openai.yaml` の対である。
-- 役（`.codex/agents/<name>.toml`）は `name`・`description`・`developer_instructions` を持つ。
-- 移す元が差分で済む回（既に揃っていた単位の更新）は、その差分と移す元の全文の両方を渡す ——
-  受け取る側が既に古くずれていれば、差分だけでは直らない。
+- Among the bundled resources, those both environments use the same way (viewpoint definitions, reference tables) are not copied;
+  have the receiving side point by path to the `.claude/skills/<name>/` side. A copy would be a second definition.
+- Write the conventions the receiving side follows (language, frontmatter keys, file layout) into the contract. A Codex skill is
+  a pair of `SKILL.md` (with `name` and `description` frontmatter) and `agents/openai.yaml`.
+- Include the translation in the unit being ported. The receiving side produces the Japanese translation `SKILL.ja.md` (and for the Markdown in `references/` and
+  `prompts/` too) from the canonical (English) it wrote, in the same run, and passes `make doc-pair-lint`. `.claude/skills/canonicalize-doc/SKILL.md` owns the form of a translation (the leading note, no
+  frontmatter). Write that path in the contract; do not copy the rules.
+- A role (`.codex/agents/<name>.toml`) has `name`, `description` and `developer_instructions`.
+- When the source needs only a diff (an update to a unit that was already aligned), pass both the diff and the full text of the source —
+  if the receiving side has already drifted, the diff alone does not fix it.
 
-契約は `tmp/skills/sync-ai/<名前>-contract.md` に書く。このスキルが書くのはこのファイルだけである。
+Write the contract to `tmp/skills/sync-ai/<name>-contract.md`. This file is the only file this skill writes.
 
-Codex への契約は、**何も訊けない**受け取り手に渡る。受け取り手が出しそうな問いは、契約の中で決めるか、
-その判断を受け取り手に任せると明記する。曖昧さはここでユーザーと解く。
+A contract for Codex goes to a recipient that **cannot ask anything**. Settle in the contract every question the recipient is likely to ask, or
+state explicitly that the recipient decides it. Resolve ambiguity here with the user.
 
-## Step 2. 受け取る側へ渡す
+## Step 2. Hand off to the receiving side
 
-**Claude が受け取る側**（`.claude/skills/<name>/`）なら、契約を添えて `/manage-skill` を起動する。
+**When Claude is the receiving side** (`.claude/skills/<name>/`), start `/manage-skill` with the contract attached.
 
-**Codex が受け取る側**なら、起動の前に `AskUserQuestion` で確かめる —— 作業ツリーへ書く、費用の掛かる
-別のエージェントを走らせるからである。そのうえで:
+**When Codex is the receiving side**, confirm with `AskUserQuestion` before starting — it writes to the working tree and runs another
+agent that costs money. Then:
 
 ```sh
-make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<名前>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
+make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<name>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
 ```
 
-起動の形（sandbox、書いてよいパス、前置き、lease）は `scripts/sync-ai/` が1箇所で持つ。フラグを
-変える前にそこを読む。**再帰を止めるのは前置きではなく lease である** —— 受け取り手がもう一度
-受け渡そうとしても、lease が掛かっているので断られる。
+`scripts/agent/sync-ai/` owns the shape of the launch (sandbox, writable paths, preamble, lease) in one place. Read it before
+changing flags. **The lease, not the preamble, stops recursion** — even if the recipient tries to hand off
+again, the lease is held, so it is refused.
 
-| exit | 意味 | すること |
+| exit | Meaning | What to do |
 | --- | --- | --- |
-| 0 | Codex が終わり、対象のどれかが変わった | Step 3 へ |
-| 2 | 契約が無い・読めない、引数の誤り | パスを直す |
-| 3 | lease が掛かっている | 再帰の試み（守りが働いた）か、前の回が殺されたか。出力が名指す方を確かめる |
-| 4 | `codex` が PATH に無い | 止めて所見として報告する。install しない |
-| 5 | Codex は成功したが、どの対象も変わっていない | 出力をそのまま報告する |
-| 6 | 対象の外が変わった（`.gitignore` が無視しないファイルのどれか）。変更は戻されず作業ツリーに残る | 出力が名指すファイルをそのまま報告し、Step 3 で戻す |
-| 7 | `-timeout` を過ぎて Codex を止めた | 出力をそのまま報告する |
-| 8 | Codex 自身が失敗した（Codex の終了コードは stderr にある） | 出力をそのまま報告する |
-| 1 | それ以外の失敗（シグナルを受けて Codex を止めたことを含む） | 出力をそのまま報告する |
+| 0 | Codex finished, and one of the targets changed | Go to Step 3 |
+| 2 | The contract is missing or unreadable, or an argument is wrong | Fix the path |
+| 3 | The lease is held | Either a recursion attempt (the guard worked) or a previous run was killed. Check the one the output names |
+| 4 | `codex` is not on PATH | Stop and report it as a finding. Do not install it |
+| 5 | Codex succeeded, but none of the targets changed | Report the output as is |
+| 6 | Something outside the targets changed (a file `.gitignore` does not ignore). The changes are not reverted and remain in the working tree | Report the files the output names as is, and revert them in Step 3 |
+| 7 | Codex was stopped after `-timeout` passed | Report the output as is |
+| 8 | Codex itself failed (Codex's exit code is in stderr) | Report the output as is |
+| 1 | Any other failure (including Codex stopped on receiving a signal) | Report the output as is |
 
-移す元を消さない。commit しない。他のスキルを変えない。
+Do not delete the source. Do not commit. Do not change other skills.
 
-## Step 3. 確かめて報告する
+## Step 3. Verify and report
 
-受け取り手の要約は主張であって証拠ではない。対象のディレクトリの `git status` と `git diff` を読んで
-判断する。**成功と言いながら何も書いていない受け渡し**を最初に疑う。
+The recipient's summary is a claim, not evidence. Judge by reading `git status` and `git diff` of the target directories.
+Suspect first **a handoff that says it succeeded but wrote nothing**.
 
-exit 6 のとき、`scripts/sync-ai/` は対象の外の変更を戻さない。変更は作業ツリーに残っている。作業ツリー全体の
-`git status` と `git diff` で出力が名指すファイルを確かめ、人が戻す。戻すまで、その作業ツリーで次の受け渡しも
-commit もしない。
+On exit 6, `scripts/agent/sync-ai/` does not revert the changes outside the targets. The changes remain in the working tree. Check the files the output names with
+`git status` and `git diff` of the whole working tree, and a human reverts them. Until they are reverted, do not run the next handoff or
+commit in that working tree.
 
-- 移す元の振る舞いが保たれ、受け取る側が自分の環境に在る仕組みだけを使っているか。
-- `make skill-lint` が通るか。
-- 受け取り手が逆方向の同期を求めても、**この回では始めない。** ユーザーに確かめる —— 自分から
-  始めた往復は、内側からはループの最初の1回と見分けがつかない。
+- Is the source's behavior preserved, and does the receiving side use only mechanisms its own environment has?
+- Does `make ai-skill-lint` pass?
+- Even if the recipient asks for a sync in the opposite direction, **do not start it in this run.** Confirm with the user — a round trip
+  you started yourself is, from the inside, indistinguishable from the first iteration of a loop.
 
-日本語で報告する: 方向、移す元の commit か差分の基準、移す / 読み替える / 落とすの判断、変わった
-ファイル、受け取る側で表せなかった意図、当てはまった「届かないところ」。
+Report in Japanese: the direction, the source commit or diff base, the port / re-express / drop decisions, the changed
+files, intents the receiving side could not express, and the "does not reach" items that applied.
 
-## 変更してよい範囲
+## What you may change
 
-このスキル自身が書くのは `tmp/skills/sync-ai/` だけである。受け取る側のディレクトリを書くのは受け取り手
-（`/manage-skill` か、`scripts/sync-ai/` が起動した Codex）である。`AGENTS.md`・Accepted ADR の本文・
-`LICENSE` は、どの段でも保護されたままである。
+This skill itself writes only `tmp/skills/sync-ai/`. The recipient (`/manage-skill`, or the Codex started by `scripts/agent/sync-ai/`)
+writes the receiving side's directory. `AGENTS.md`, the bodies of Accepted ADRs and
+`LICENSE` stay protected at every stage.

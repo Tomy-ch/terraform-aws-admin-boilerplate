@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/conftestrule"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/conftestrule"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -21,6 +21,9 @@ var (
 	// planID は、違反の ID（[PLAN-<区分>-<番号>]）です。
 	planID = regexp.MustCompile(`\[PLAN-[A-Z0-9]*-[0-9]*\]`)
 )
+
+// pathErrFormat は、誤りに対象の位置と下の誤りを添える書式です。
+const pathErrFormat = "%s: %v"
 
 // File は、Policy の木の .rego の1つです。Rel は木の root からの `/` 区切りの相対パスです。
 type File struct {
@@ -33,7 +36,7 @@ type File struct {
 func ReadPolicy(dir string) ([]File, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
 	}
 	defer func() { _ = root.Close() }()
 	var files []File
@@ -53,7 +56,7 @@ func ReadPolicy(dir string) ([]File, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
 	}
 	slices.SortFunc(files, func(a, b File) int { return strings.Compare(a.Rel, b.Rel) })
 
@@ -72,50 +75,69 @@ func CheckRego(files []File) []string {
 			testSrc.WriteString(f.Src)
 		}
 	}
-	var problems, otherForm, noTest, noID []string
-	ids := map[string]bool{}
+	r := regoFindings{ids: map[string]bool{}}
 	for _, f := range files {
-		if f.Test {
-			continue
-		}
-		hasDeny := false
-		lines := strings.Split(f.Src, "\n")
-		for i, line := range lines {
-			switch {
-			case strings.HasPrefix(line, "deny contains "):
-				hasDeny = true
-				if !blockHasID(lines, i) {
-					noID = append(noID, fmt.Sprintf("%s:%d", f.Rel, i+1))
-				}
-			case ruleLine.MatchString(line):
-				otherForm = append(otherForm, f.Rel)
-			}
-		}
-		for _, id := range planID.FindAllString(f.Src, -1) {
-			ids[id] = true
-		}
-		if hasDeny {
-			t, ok := byRel[strings.TrimSuffix(f.Rel, ".rego")+"_test.rego"]
-			if !ok || !hasLinePrefix(t.Src, "test_violation_") || !hasLinePrefix(t.Src, "test_pass_") {
-				noTest = append(noTest, f.Rel)
-			}
+		if !f.Test {
+			r.scan(f, byRel)
 		}
 	}
+
+	return r.problems(testSrc.String())
+}
+
+// regoFindings は、CheckRego が Policy を読んで集めた違反と違反の ID です。otherForm は deny contains 以外の形の規則を
+// 持つファイル、noTest は両方のテストを持たない Policy、noID は ID を持たない deny の `ファイル:行`、ids は Policy が
+// 書いた ID の集合。
+type regoFindings struct {
+	otherForm, noTest, noID []string
+	ids                     map[string]bool
+}
+
+// scan は、テストでない Policy の f を読み、違反と ID を足します。byRel はテストの rego を相対パスで引く辞書です。
+func (r *regoFindings) scan(f File, byRel map[string]File) {
+	hasDeny := false
+	lines := strings.Split(f.Src, "\n")
+	for i, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "deny contains "):
+			hasDeny = true
+			if !blockHasID(lines, i) {
+				r.noID = append(r.noID, fmt.Sprintf("%s:%d", f.Rel, i+1))
+			}
+		case ruleLine.MatchString(line):
+			r.otherForm = append(r.otherForm, f.Rel)
+		}
+	}
+	for _, id := range planID.FindAllString(f.Src, -1) {
+		r.ids[id] = true
+	}
+	if !hasDeny {
+		return
+	}
+	t, ok := byRel[strings.TrimSuffix(f.Rel, ".rego")+"_test.rego"]
+	if !ok || !hasLinePrefix(t.Src, "test_violation_") || !hasLinePrefix(t.Src, "test_pass_") {
+		r.noTest = append(r.noTest, f.Rel)
+	}
+}
+
+// problems は、集めた違反と、テストの本文（testSrc）が一度も名指ししない ID を、違反の文にして返します。
+func (r *regoFindings) problems(testSrc string) []string {
 	var untested []string
-	for id := range ids {
-		if !strings.Contains(testSrc.String(), `"`+id) {
+	for id := range r.ids {
+		if !strings.Contains(testSrc, `"`+id) {
 			untested = append(untested, id)
 		}
 	}
 	slices.Sort(untested)
-	if len(otherForm) > 0 {
-		problems = append(problems, "deny contains 以外の形で書かれた規則があります（warn は失敗にならず、下の検査も届かない）: "+strings.Join(slices.Compact(otherForm), " "))
+	var problems []string
+	if len(r.otherForm) > 0 {
+		problems = append(problems, "deny contains 以外の形で書かれた規則があります（warn は失敗にならず、下の検査も届かない）: "+strings.Join(slices.Compact(r.otherForm), " "))
 	}
-	if len(noTest) > 0 {
-		problems = append(problems, "違反する入力と違反しない入力の両方のテストを持たない Policy（ADR-0402 決定8・9）: "+strings.Join(noTest, " "))
+	if len(r.noTest) > 0 {
+		problems = append(problems, "違反する入力と違反しない入力の両方のテストを持たない Policy（ADR-0402 決定8・9）: "+strings.Join(r.noTest, " "))
 	}
-	if len(noID) > 0 {
-		problems = append(problems, "違反の ID（[PLAN-<区分>-<番号>]）を持たない deny 規則があります（ID ごとのテストの要求が届かない）: "+strings.Join(noID, " "))
+	if len(r.noID) > 0 {
+		problems = append(problems, "違反の ID（[PLAN-<区分>-<番号>]）を持たない deny 規則があります（ID ごとのテストの要求が届かない）: "+strings.Join(r.noID, " "))
 	}
 	if len(untested) > 0 {
 		problems = append(problems, "テストが一度も名指ししない違反の ID（ADR-0402 決定8・9）: "+strings.Join(untested, " "))
@@ -142,7 +164,7 @@ func CheckTestRules(files []File, parse func(src string) ([]byte, error)) ([]str
 		}
 		rows, err := conftestrule.Rows(out)
 		if err != nil {
-			return nil, xerrors.Wrapf(ErrRead, "%s: %v", f.Rel, err)
+			return nil, xerrors.Wrapf(ErrRead, pathErrFormat, f.Rel, err)
 		}
 		for _, row := range rows {
 			found = append(found, fmt.Sprintf("%s:%d", f.Rel, row))
@@ -195,7 +217,7 @@ const DeclName = "decl.json"
 func StrayData(dir string) ([]string, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
 	}
 	defer func() { _ = root.Close() }()
 	var stray []string
@@ -211,7 +233,7 @@ func StrayData(dir string) ([]string, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
 	}
 	slices.Sort(stray)
 

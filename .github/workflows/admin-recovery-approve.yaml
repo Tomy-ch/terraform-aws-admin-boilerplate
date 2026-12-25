@@ -1,7 +1,7 @@
 name: Admin Recovery Approval
 
 # admin の apply の失敗から回復する昇格を、所有者が1回だけ承認する（ADR-0601 決定19、ADR-0603 決定40〜42）。
-# 受付（scripts/promotion-lock）は、この run の run-name と triggering_actor を照らす。起動は所有者が行い、エージェントは
+# 受付（scripts/release/promotion-lock）は、この run の run-name と triggering_actor を照らす。起動は所有者が行い、エージェントは
 # 起動しない。
 run-name: admin-recovery base=${{ inputs.base }} run=${{ inputs.run }} attempt=${{ inputs.attempt }} pr=${{ inputs.pr }} head=${{ inputs.head }}
 

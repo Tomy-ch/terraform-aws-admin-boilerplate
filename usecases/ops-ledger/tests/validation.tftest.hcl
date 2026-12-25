@@ -90,6 +90,14 @@ run "rejects_writer_env_with_upper_case" {
   expect_failures = [var.writers]
 }
 
+run "rejects_reader_env_with_upper_case" {
+  command = plan
+  variables {
+    readers = { Dev = ["arn:aws:iam::222222222222:role/tabp-dev-ops-reader"] }
+  }
+  expect_failures = [var.readers]
+}
+
 run "rejects_reader_env_with_no_role" {
   command = plan
   variables {
@@ -110,6 +118,14 @@ run "rejects_project_with_hyphen" {
   command = plan
   variables {
     project = "ta-bp"
+  }
+  expect_failures = [var.project]
+}
+
+run "rejects_project_with_cloud_word" {
+  command = plan
+  variables {
+    project = "tabpaws"
   }
   expect_failures = [var.project]
 }

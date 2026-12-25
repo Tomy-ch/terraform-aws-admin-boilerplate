@@ -1,16 +1,46 @@
 package gitenv
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/fakeexec"
 )
+
+// stuckGit は、出力を継いだ子孫を残して止まる偽の git を PATH の先頭に置き、子孫が起動した印のパスを返します。
+// t.Setenv を使うので、呼ぶテストは並行にしない。
+func stuckGit(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	started := filepath.Join(bin, "started")
+	fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 30 &\nsleep 30 &\n: > '"+started+"'\nwait\n", 0o700)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	return started
+}
+
+// cancelWhenStarted は、印のファイルが現れたら cancel します。
+func cancelWhenStarted(t *testing.T, started string, cancel context.CancelFunc) {
+	t.Helper()
+	go func() {
+		defer cancel()
+		for range 500 {
+			if _, err := os.Stat(started); err == nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+}
 
 func TestEnv(t *testing.T) {
 	t.Parallel()
@@ -59,6 +89,55 @@ func TestEnv(t *testing.T) {
 	})
 }
 
+// TestEnvContext は、t.Setenv を使うケースを持つので並行にしない。
+func TestEnvContext(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限の中なら Env と同じ写しを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "HOME=/h"})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"HOME=/h"}, got)
+		})
+
+		t.Run("一覧に無い GIT_ の変数は残す", func(t *testing.T) {
+			t.Parallel()
+			got, err := EnvContext(t.Context(), []string{"GIT_DIR=/x", "GIT_CEILING_DIRECTORIES=/c", "PATH=" + os.Getenv("PATH")})
+			require.NoError(t, err)
+			assert.NotContains(t, got, "GIT_DIR=/x")
+			assert.Contains(t, got, "GIT_CEILING_DIRECTORIES=/c")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を過ぎていれば ErrNames", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			_, err := EnvContext(ctx, []string{"HOME=/h"})
+			require.ErrorIs(t, err, ErrNames)
+		})
+	})
+
+	t.Run("起動後の取り消し", func(t *testing.T) {
+		t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
+			started := stuckGit(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelWhenStarted(t, started, cancel)
+
+			begin := time.Now()
+			_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
+			require.ErrorIs(t, err, ErrNames)
+			assert.FileExists(t, started)
+			assert.Less(t, time.Since(begin), 10*time.Second)
+		})
+	})
+}
+
 func Test_isolate(t *testing.T) {
 	t.Parallel()
 
@@ -95,7 +174,7 @@ func Test_queryLocalEnvVars(t *testing.T) {
 
 	t.Run("壊れた GIT_DIR が立っていても、実物の git が一覧を返す", func(t *testing.T) {
 		t.Parallel()
-		out, err := queryLocalEnvVars(append(withoutGitPrefix(os.Environ()), "GIT_DIR=/dev/null/broken", "GIT_INDEX_FILE=/dev/null/broken"))
+		out, err := queryLocalEnvVars(t.Context(), append(withoutGitPrefix(os.Environ()), "GIT_DIR=/dev/null/broken", "GIT_INDEX_FILE=/dev/null/broken"))
 		require.NoError(t, err)
 		assert.Contains(t, strings.Fields(string(out)), "GIT_INDEX_FILE")
 	})
@@ -104,13 +183,13 @@ func Test_queryLocalEnvVars(t *testing.T) {
 		t.Parallel()
 		home := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[broken\n"), 0o600))
-		_, err := queryLocalEnvVars([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + home})
+		_, err := queryLocalEnvVars(t.Context(), []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "XDG_CONFIG_HOME=" + home})
 		require.Error(t, err)
 	})
 
 	t.Run("実物の git が GIT_DIR を含む一覧を返す", func(t *testing.T) {
 		t.Parallel()
-		out, err := queryLocalEnvVars(withoutGitPrefix(os.Environ()))
+		out, err := queryLocalEnvVars(t.Context(), withoutGitPrefix(os.Environ()))
 		require.NoError(t, err)
 		assert.Contains(t, strings.Fields(string(out)), "GIT_DIR")
 	})

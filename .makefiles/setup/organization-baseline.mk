@@ -18,8 +18,9 @@ setup-organization-baseline-%: export SETUP_ENVIRONMENTS = $(call literal_value,
 setup-organization-baseline-%: export SETUP_REPO = $(call literal_value,REPO)
 
 # $(1)=入口 $(2)=入口に足す引数
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_RUN
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
+@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef
 
 .PHONY: setup-organization-baseline-member-emails ## 3.8 手順3: メンバーアカウントのメールを env ごとに入力して parameter に置く（PROFILE=<管理アカウントの profile>）
@@ -160,8 +161,9 @@ setup-organization-baseline-ec2-defaults-check:
 
 # 3.12 の手順9 は MEMBER_ENV のアカウントで行うので、region はそのアカウントの identity root の provider の region にする。
 # $(1)=入口 $(2)=入口に足す引数
+# host(aws/setup): aws — 実環境の資格情報で aws を起動する（ADR-0702 決定26）
 define SETUP_MEMBER_IDENTITY_RUN
-@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_MEMBER_ENV/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
+@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$SETUP_MEMBER_ENV/identity")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,aws/setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" $(2)
 endef
 
 .PHONY: setup-organization-baseline-output-read-check ## 3.12 手順9: MEMBER_ENV のアカウントで、plan と apply の出力の全文を terraform-plan の role が取り出せ、DENY_PROFILES の role が AccessDenied で読めず、terraform-plan の role が identity root の state を読めない（PROFILE=<terraform-plan の一時の profile>、DENY_PROFILES=<そのアカウントの read-only の profile>[,<管理アカウントでは organization_admin の一時の profile>]、MEMBER_ENV=<env>）

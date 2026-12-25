@@ -8,12 +8,12 @@ description: >-
 
 This skill defines the work procedure for generating a Japanese release note that summarizes the changes between a specified `origin` git tag and the current `HEAD`, and writes it to `.github/release/<NEW_VERSION>.md`.
 
-**このファイルは説明書ではなく契約である。** `scripts/release` がタグを打つとき
-`git tag -a <v> -F .github/release/<v>.md` で本文として読み、`gh release create --notes-file` で
-GitHub Release の本文にもする（`scripts/release/main.go` の `notePath` / `tagSteps`）。
-**無ければタグが打てない。**
+**This file is a contract, not a description.** When `scripts/release/release` creates a tag, it reads the file as
+the tag body with `git tag -a <v> -F .github/release/<v>.md`, and also makes it the GitHub Release body with
+`gh release create --notes-file` (`notePath` / `tagSteps` in `scripts/release/release/main.go`).
+**Without it, the tag cannot be created.**
 
-形と文体の見本は `.github/release/` の既存のノートである。1件も無ければ、この回のノートが以後の見本になる。
+The existing notes in `.github/release/` are the model for shape and style. If there are none, this run's note becomes the model from then on.
 
 ## First Step: Confirm the FROM Tag and the New Version
 
@@ -33,24 +33,24 @@ This skill **MUST call `AskUserQuestion` immediately after invocation** to confi
     - Provide the top 3 most recent tags as options, plus an "Other" fallback for older tags.
 4. Validate that the answer matches `^v[0-9]+\.[0-9]+\.[0-9]+$` and that `git rev-parse <FROM>^{commit}` succeeds. Use it as `<FROM_TAG>`.
 
-**タグが1つも無いとき（初回のリリース）**は、上の 3-4 の代わりに `origin/production` を比較元の
-候補として出す。タグは `production` の先頭に打つので（`scripts/release` の `tagSteps`）、まだ
-一度もリリースしていない `production` の先頭が「前回のリリース」に当たる。選ばれた ref を
-`<FROM_TAG>` として以下を読み替え、概要に「初回のリリースで、比較元は `production` の
-`<短い SHA>`」と書く。`<NEW_VERSION>` は既存のタグからの加算ができないので、ブランチ由来の候補を
-推奨にする。初回のタグの打ち方は、`scripts/README.md` の release の行が持つ。
+**When there is no tag at all (the first release)**, offer `origin/production` as the comparison-base candidate
+instead of steps 3-4 above. Tags are created at the tip of `production` (`tagSteps` in `scripts/release/release`), so
+the tip of a `production` that has never been released stands for "the previous release". Read the chosen ref as
+`<FROM_TAG>` in what follows, and write 「初回のリリースで、比較元は `production` の `<短い SHA>`」 in the
+`概要` section. `<NEW_VERSION>` cannot be computed by incrementing an existing tag, so recommend the candidate derived
+from the branch. How to create the first tag is owned by the release row of `scripts/README.md`.
 
 ### 2. New version (NEW_VERSION)
 
-1. `<FROM_TAG>` から patch / minor / major の候補を出す（単純な加算でよい。版の計算だけを行う
-   CLI はこのリポジトリに無い —— `scripts/release` は計算と**タグ打ちまで**を一体で持っており、
-   ここで呼ぶと取り消しの効かない手順へ入る）。
-2. 現在のブランチからも候補を拾う（`git rev-parse --abbrev-ref HEAD`）。
-   `release/vX.Y.Z` に一致するなら、**その版がこのノートの宛先である蓋然性が高い** ——
-   リリース線の名前と、そこで打つタグは同じ版を指すため。
+1. Offer patch / minor / major candidates derived from `<FROM_TAG>` (a simple increment is enough. This repository
+   has no CLI that only computes the version. `scripts/release/release` holds the computation **through tag creation**
+   as one unit, and calling it here enters a procedure that cannot be undone).
+2. Also take a candidate from the current branch (`git rev-parse --abbrev-ref HEAD`).
+   If it matches `release/vX.Y.Z`, **that version is very likely the target of this note**, because
+   the name of a release line and the tag created on it point at the same version.
 3. Invoke `AskUserQuestion`:
     - Question: "新しいリリースのバージョン (NEW_VERSION) を指定してください。"
-    - Options: patch / minor / major の候補と、ブランチ由来の候補。
+    - Options: the patch / minor / major candidates and the branch-derived candidate.
 4. Validate the answer matches `^v[0-9]+\.[0-9]+\.[0-9]+$`. Use it as `<NEW_VERSION>`.
 
 Do NOT read git history, run diffs, or write any file until both values are confirmed.
@@ -59,11 +59,11 @@ Do NOT read git history, run diffs, or write any file until both values are conf
 
 - `<FROM_TAG>` exists on `origin` and is reachable from `HEAD`.
 - The working tree may be dirty, but only changes that are committed (i.e., between `<FROM_TAG>` and `HEAD`) will appear in the release notes. If `git status --porcelain` is non-empty, mention this to the user once before writing.
-- Do NOT work directly on a protected branch when committing the generated file (see Git rules in AGENTS.md). The protected set is `conditions.ref_name.include` in `.github/settings/rulesets/common.json`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
+- Do NOT work directly on a protected branch when committing the generated file (see *Git conventions* in AGENTS.md). The protected set is `conditions.ref_name.include` in `.github/settings/rulesets/common.json`, generated from `.github/settings/branches.json`. Use the current branch as-is for *reading* git state, but instruct the user to commit on an appropriate feature branch if they are currently on a protected branch.
 
-## 変更してよい範囲
+## What you may change
 
-`AGENTS.md` *v1.0.0 までの暫定* が `.github/` の編集を解除している。**作成してよいのは次だけ**である。 <!-- v1.0.0 で削除: #141 -->
+Invoking this skill counts as an instruction to edit `.github/` (`AGENTS.md` *Instruction by invoking a skill*). **Only the following may be created.**
 
 - `.github/release/<NEW_VERSION>.md` (new file only)
 
@@ -71,8 +71,8 @@ The following remain protected even during skill execution:
 
 - `AGENTS.md` / `CLAUDE.md`
 - Existing release notes under `.github/release/` (this skill never modifies or overwrites an existing file — if `.github/release/<NEW_VERSION>.md` already exists, stop and ask the user)
-- 生成物 —— terraform-docs の生成区間、`.terraform.lock.hcl`、`make *-apply` が書くインラインブロック
-- `.github/release/` の外のすべて
+- Generated content — terraform-docs generated regions, `.terraform.lock.hcl`, and the inline blocks that `make *-apply` writes
+- Everything outside `.github/release/`
 
 ## Execution Steps
 
@@ -111,9 +111,9 @@ Optionally, for richer context on individual commits:
 git log --no-merges --pretty=format:'%h%n%s%n%b%n---' <FROM_TAG>..HEAD
 ```
 
-完了として閉じた issue を集める（「対応した issue」の節に使う）。範囲は `<FROM_TAG>` の commit の
-日時より後に閉じたもので、初回のリリースなら閉じたものすべてである。`not planned` で閉じたものは
-入れない。
+Collect the issues closed as completed (used for the `対応した issue` section). The range is the issues closed after
+the date of the `<FROM_TAG>` commit; for the first release, it is every closed issue. Do not include issues closed as
+`not planned`.
 
 ```sh
 export SINCE=$(git log -1 --format=%ct <FROM_TAG>)
@@ -122,8 +122,8 @@ gh issue list --state closed --limit 500 --json number,title,stateReason,closedA
         | "\(.number)\t\([.labels[].name]|join(","))\t\(.title)"'
 ```
 
-CI などが定期に起票する報告の issue（例: Tool Version Report）は、対応した作業ではないので除き、
-除いたことを節の冒頭に書く。
+Exclude report issues that CI or similar files on a schedule (for example, Tool Version Report), because they are not
+work that was done, and state the exclusion at the start of the section.
 
 ### 3. Categorize Commits
 
@@ -139,14 +139,14 @@ Inspect each non-merge commit subject and bucket it. Match both English and Japa
 
 When the bucket is ambiguous, inspect the changed file paths from step 2 to infer scope:
 
-| 触れた場所 | 読者にとっての意味 |
+| Place touched | What it means to the reader |
 | --- | --- |
-| `usecases/` / `modules/` / `env/` | 公開契約の変更。**利用者に最も影響する** |
-| `docs/adr/` | 決定の追加・変更（v1.0.0 までは本文の書き換え、以後は supersede）。**規範が変わった** <!-- v1.0.0 で削除: #141 --> |
-| `scripts/` / `.makefiles/` | 運用機構。検査の増減はここに出る |
-| `.github/workflows/` / `.github/settings/` | CI と保護設定。必須検査が増減したなら明記する |
-| `docker/` / `mise.toml` | 実行環境と道具の版 |
-| `.claude/` | エージェントの設定。利用者の運用には影響しない |
+| `usecases/` / `modules/` / `env/` | A public contract change. **It affects users the most** |
+| `docs/adr/` | A decision added or changed (the form is ADR-0001 decision 2). **The norms changed** |
+| `scripts/` / `.makefiles/` | Operations mechanisms. Checks added or removed show up here |
+| `.github/workflows/` / `.github/settings/` | CI and protection settings. State it explicitly if required checks were added or removed |
+| `docker/` / `mise.toml` | The execution environment and tool versions |
+| `.claude/` | Agent configuration. It does not affect users' operations |
 
 ### 4. Compose the Release Note
 
@@ -208,21 +208,22 @@ Rules for the content:
 
 - **Do not paste raw commit subjects.** Summarize them in human-readable Japanese sentences.
 - **Group by theme**, not by chronology.
-- **Reference concrete file paths or component names** when they help readers locate the change（例: `scripts/versions/`、`.github/settings/checks.json`）。
+- **Reference concrete file paths or component names** when they help readers locate the change (for example, `scripts/toolchain/versions/`, `.github/settings/checks.json`).
 - **Be honest about scope.** If a section has no content (e.g., no bug fixes), write `- 該当なし` rather than fabricating items.
-- **既存のノートがあれば、その文体に合わせる。** 無いなら、この回が見本になる。
-- **本文は 100 行程度に収める。「対応した issue」の節はこの行数に数えない。** 読者がリリースの
-  全体像を一度に読める長さに保つためで、issue の一覧は件数に比例して伸びる参照の置き場である。
-  超えるなら、節を増やすより主題をまとめて粒度を上げる。数え方:
+- **If existing notes exist, match their style.** If none exist, this run becomes the model.
+- **Keep the body to about 100 lines. The `対応した issue` section does not count toward this.** This keeps the
+  length at which a reader can take in the whole release at once; the issue list is a reference store that grows in
+  proportion to the number of issues. If it goes over, raise the granularity by merging themes rather than adding
+  sections. How to count:
 
   ```sh
   awk '/^## 対応した issue/{skip=1;next} /^## /{skip=0} !skip' .github/release/<NEW_VERSION>.md | wc -l
   ```
 
-- **「対応した issue」の一覧は issue ごとに1行**にし、説明を足さない。説明は本文の各節が持つ。
-  主題ごとに見出しで分け、本文の節の分け方と揃える。
-- **「不具合修正」はリリース済みの版に対する修正を書く。** リリースする前の開発中に見つけて直した
-  不具合は「対応した issue」に載せ、「不具合修正」からはそこを指す。
+- **Write the `対応した issue` list as one line per issue**, and add no explanation. The body's sections carry the
+  explanation. Split it by headings per theme, aligned with how the body's sections are split.
+- **`不具合修正` covers fixes to an already released version.** Bugs found and fixed during development before the
+  release go in `対応した issue`, and `不具合修正` points there.
 
 ### 5. Show a Preview Before Writing
 
@@ -238,19 +239,19 @@ Only proceed with `Write` after the user confirms.
 After writing, run:
 
 ```sh
-make md-fix
-make md-lint
+make ai-md-fix
+make ai-md-lint
 ```
 
 `make md-fix` runs `markdownlint-cli2 --fix` on the entire repository to auto-fix common issues (blank-line placement around headings / lists / code blocks, trailing whitespace, file-final newline, etc.). `make md-lint` then verifies that the result is clean against `.markdownlint-cli2.yaml`.
 
-If `make md-lint` reports remaining errors:
+If `make ai-md-lint` reports remaining errors:
 
 1. Read the lint output.
 2. Fix the violations manually (rules that auto-fix cannot resolve, e.g., heading hierarchy, duplicate headings, bare URLs).
-3. Re-run `make md-fix` then `make md-lint` until clean.
+3. Re-run `make ai-md-fix` then `make ai-md-lint` until clean.
 
-Do NOT report the skill as complete until `make md-lint` exits cleanly.
+Do NOT report the skill as complete until `make ai-md-lint` exits cleanly.
 
 `make md-fix` operates on the entire repository, so it may modify Markdown files unrelated to this release note. List any such files when reporting completion so the user can review the broader change set.
 
@@ -271,11 +272,11 @@ Confirm the following before reporting completion:
 - [ ] Diff metadata (commit count / file count / +/- lines) collected from `git`
 - [ ] Commits categorized into the sections above
 - [ ] Release note drafted in Japanese, matching the canonical format
-- [ ] 「対応した issue」を除いた本文が 100 行程度（上の `awk` で数えた行数を報告する）
-- [ ] 完了として閉じた issue を集め、除いたもの（定期の報告など）を節の冒頭に書いた
+- [ ] The body excluding `対応した issue` is about 100 lines (report the line count from the `awk` above)
+- [ ] Issues closed as completed collected, and the excluded ones (scheduled reports and the like) stated at the start of the section
 - [ ] Preview confirmed by the user
 - [ ] `.github/release/<NEW_VERSION>.md` written
-- [ ] `make md-lint` exits cleanly
+- [ ] `make ai-md-lint` exits cleanly
 - [ ] User informed that no git operations were performed
 
 ## Notes

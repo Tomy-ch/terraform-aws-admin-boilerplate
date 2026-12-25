@@ -982,7 +982,7 @@ each_key_policy_node(c, at, x) if {
 # その policy の instance のキーにしかならないので、式の添字を読まずに、同じ policy の instance の参照として読む。
 # policy が for_each を持たなければ each.key はその instance のキーではないので、例外に当たらない。
 # indexed_traversal の式の値は、参照の段（refs の先頭が添字を持つ参照、添字の形が each_key ならその中は
-# each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
+# each.key だけ）で決まる（scripts/terraform/hcl-input の syntaxName）。
 each_key_policy(c, at) if {
 	some pc in each_key_policy_targets(c, at)
 	count(resource_attrs(pc, "for_each")) > 0
@@ -1146,7 +1146,7 @@ deny contains msg if {
 	schema_ok
 	some t in declared_parent_types
 	count(schema[t].arguments) == 0
-	msg := sprintf("LY306 [schema の引数が空] 親の型 %s の書ける引数が schema から1つも取れていません → scripts/provider-schema の抜き出しと、terraform providers schema -json の出力を確かめる", [t])
+	msg := sprintf("LY306 [schema の引数が空] 親の型 %s の書ける引数が schema から1つも取れていません → scripts/terraform/provider-schema の抜き出しと、terraform providers schema -json の出力を確かめる", [t])
 }
 
 deny contains msg if {
@@ -1426,6 +1426,60 @@ all_keyword(e) if {
 	e.kind == "traversal"
 	e.root == "all"
 	count(e.steps) == 0
+}
+
+# --- project の token の語（repository-wide/ADR-0210 決定5。LY601） ---
+
+project_token_source := "modules/project-token"
+
+project_token_modules(d) := {c.name | some c in calls; c.dir == d; target(c) == project_token_source}
+
+ref_address(r) := concat(".", array.concat([r.root], [s.name | some s in r.steps]))
+
+# 否定は単項の式で書かない。単項の式は子を持たない other として入力に現れ、中身（反復の語を照らすか）を見られない。
+cloud_word_test(v) := {
+	"kind": "call", "name": "contains", "expand": false,
+	"args": [
+		{"kind": "literal", "value": [false]},
+		{
+			"kind": "call", "name": "strcontains", "expand": false,
+			"args": [
+				{"kind": "traversal", "root": "var", "steps": [{"kind": "attr", "name": "project"}]},
+				{"kind": "traversal", "root": v, "steps": []},
+			],
+		},
+	],
+}
+
+cloud_word_validation(b) if {
+	some a in b.attributes
+	a.path == "validation.condition"
+	e := a.expr
+	e.kind == "call"
+	e.name == "alltrue"
+	e.expand == false
+	count(e.args) == 1
+	f := e.args[0]
+	f.kind == "for"
+	f.key == null
+	f.cond == null
+	f.group == false
+	f.value == cloud_word_test(f.value_var)
+	f.collection.kind == "traversal"
+	f.collection.root == "module"
+	[m, w] := [st.name | some st in f.collection.steps]
+	w == "cloud_words"
+	every st in f.collection.steps { st.kind == "attr" }
+	m in project_token_modules(hcl.dir(b.file))
+	{ref_address(r) | some r in a.refs} == {sprintf("module.%s.cloud_words", [m]), "var.project"}
+}
+
+deny contains msg if {
+	some b in hcl.tf_blocks(hcl.doc, "variable")
+	b.labels == ["project"]
+	layer(hcl.dir(b.file)) == "usecase"
+	not cloud_word_validation(b)
+	msg := sprintf("LY601 [project の token の語] %s の variable \"project\" が、同じディレクトリから呼ぶ %s の cloud_words の各語を含まないことを alltrue で確かめる validation を持ちません（ADR-0210 決定5）→ module を呼び、condition を alltrue([for w in module.<名前>.cloud_words : contains([false], strcontains(var.project, w))]) にする", [b.file, project_token_source])
 }
 
 # --- HCL の入力（hcl-input の出力。ADR-0501 決定5） ---

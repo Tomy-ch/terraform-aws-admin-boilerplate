@@ -4,7 +4,7 @@
 // 読み手は repo-settings（ruleset・environment・workflow の起動条件の生成と、デプロイブランチへ入る
 // Pull Request の検査）、apply-revert（revert のブランチの名前と、revert を置く commit の判定）、base-branch
 // （最新のリリースライン）、release（タグの基点と線の名前）、repo-setup（初期化で作るブランチと消す線）、
-// required-check-lint（宛先ごとの印の集合の展開）である。
+// required-check-lint（宛先ごとの印の集合の展開）、graphify-share（知識グラフの公開ブランチ）である。
 // 同じ宣言を各々が別の規則で読むと、一方の検査を通る宣言がもう一方で壊れる（ADR-0702 決定11）。
 package branchdecl
 
@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // File は、宣言のリポジトリ直下からの位置である。
@@ -111,7 +111,6 @@ type Version struct {
 var versionRe = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 
 // ParseVersion は、[VersionForm] の形の s を読みます。形が違うか、桁が int に収まらなければ ok は false。
-// プレリリースとビルドメタデータは受け付けない。
 func ParseVersion(s string) (Version, bool) {
 	m := versionRe.FindStringSubmatch(s)
 	if m == nil {
@@ -209,6 +208,20 @@ func (b Branches) DeployForBranch(branch string) (DeployBranch, bool) {
 	return DeployBranch{}, false
 }
 
+// ErrNoEnv は、env を持たないデプロイブランチが宣言にあることを表す。[ErrDeclaration] の一種である。
+var ErrNoEnv = xerrors.Wrap(ErrDeclaration, "env を持たないデプロイブランチがあります")
+
+// RequireEnv は、env を持たないデプロイブランチがあれば [ErrNoEnv] を返します（ADR-0603 決定36）。
+// [Validate] とは別に、デプロイブランチを作るか保護設定を生成する道具が書き込みの前に呼びます。
+func (b Branches) RequireEnv() error {
+	for _, d := range b.Deploy {
+		if d.Env == "" {
+			return xerrors.Wrapf(ErrNoEnv, "デプロイブランチ %s が env を持ちません。デプロイブランチはどれも env を持ちます（ADR-0603 決定36）", d.Branch)
+		}
+	}
+	return nil
+}
+
 // FromLine は、line（ブランチ名）が d.From のどれかの線に当たるかを返します。
 func (d DeployBranch) FromLine(line string) bool {
 	for _, prefix := range d.From {
@@ -253,8 +266,7 @@ func Read(path string) (Branches, error) {
 	return b, nil
 }
 
-// rejectNullAfter は、path の宣言の deploy の要素の after の値が null なら ErrDeclaration を返します。
-// encoding/json は null を省略と同じ nil にするので、書いたつもりの宣言が、宣言なしとして通る。
+// encoding/json は after の null と省略を同じ nil にするため、明示的な null は別に検出します。
 func rejectNullAfter(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -285,20 +297,41 @@ func Validate(b Branches) error {
 	if len(b.Deploy) == 0 && b.Lines == (Lines{}) {
 		return ErrEmpty
 	}
-	seen := map[string]bool{}
-	for _, role := range Roles() {
-		prefix, _ := b.Lines.Prefix(role)
-		if !prefixRe.MatchString(prefix) {
-			return xerrors.Wrapf(ErrDeclaration, "lines の %s の接頭辞 %q（`/` で終わる名前）", role, prefix)
-		}
-		if seen[prefix] {
-			return xerrors.Wrapf(ErrDeclaration, "lines の接頭辞 %q が重複しています", prefix)
-		}
-		seen[prefix] = true
+	seen, err := validateLinePrefixes(b.Lines)
+	if err != nil {
+		return err
 	}
 	if b.LineVersion != VersionForm {
 		return xerrors.Wrapf(ErrDeclaration, "line_version %q（受け付けるのは %q だけです）", b.LineVersion, VersionForm)
 	}
+	if err := validateDeployBranches(b, seen); err != nil {
+		return err
+	}
+	if err := validateAfter(b); err != nil {
+		return err
+	}
+	return validateRevert(b)
+}
+
+// validateLinePrefixes は、各役割の線の接頭辞が `/` で終わる名前で重ならないことを確かめ、見た接頭辞の集合を返します。
+func validateLinePrefixes(l Lines) (map[string]bool, error) {
+	seen := map[string]bool{}
+	for _, role := range Roles() {
+		prefix, _ := l.Prefix(role)
+		if !prefixRe.MatchString(prefix) {
+			return nil, xerrors.Wrapf(ErrDeclaration, "lines の %s の接頭辞 %q（`/` で終わる名前）", role, prefix)
+		}
+		if seen[prefix] {
+			return nil, xerrors.Wrapf(ErrDeclaration, "lines の接頭辞 %q が重複しています", prefix)
+		}
+		seen[prefix] = true
+	}
+	return seen, nil
+}
+
+// validateDeployBranches は、デプロイブランチの名前の形と、seen（線の接頭辞を含む）との重複、env と from、
+// release_base の印がちょうど1つであることを確かめます。seen には見た名前を足します。
+func validateDeployBranches(b Branches, seen map[string]bool) error {
 	envs := map[string]bool{}
 	bases := 0
 	for _, d := range b.Deploy {
@@ -319,10 +352,7 @@ func Validate(b Branches) error {
 	if bases != 1 {
 		return xerrors.Wrapf(ErrDeclaration, "release_base の印を持つ deploy の entry が %d 件あります（ちょうど1件）", bases)
 	}
-	if err := validateAfter(b); err != nil {
-		return err
-	}
-	return validateRevert(b)
+	return nil
 }
 
 // validateAfter は、after を持つのが release_base の entry だけで、その after が空でなく、名指す各々が自分でない・
@@ -337,28 +367,35 @@ func validateAfter(b Branches) error {
 		if d.After == nil {
 			continue
 		}
-		if !d.ReleaseBase {
-			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)
+		if err := validateAfterOf(d, byName); err != nil {
+			return err
 		}
-		if len(d.After) == 0 {
-			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が空です。先行を持たないなら after を書かないでください", d.Branch)
+	}
+	return nil
+}
+
+func validateAfterOf(d DeployBranch, byName map[string]DeployBranch) error {
+	if !d.ReleaseBase {
+		return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)
+	}
+	if len(d.After) == 0 {
+		return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が空です。先行を持たないなら after を書かないでください", d.Branch)
+	}
+	seen := map[string]bool{}
+	for _, name := range d.After {
+		p, ok := byName[name]
+		switch {
+		case name == d.Branch:
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が自分を名指します", d.Branch)
+		case seen[name]:
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q が重複しています", d.Branch, name)
+		case !ok || p.Env == "":
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は env を持つデプロイブランチではありません", d.Branch, name)
 		}
-		seen := map[string]bool{}
-		for _, name := range d.After {
-			p, ok := byName[name]
-			switch {
-			case name == d.Branch:
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が自分を名指します", d.Branch)
-			case seen[name]:
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q が重複しています", d.Branch, name)
-			case !ok || p.Env == "":
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は env を持つデプロイブランチではありません", d.Branch, name)
-			}
-			seen[name] = true
-			for _, line := range d.From {
-				if !slices.Contains(p.From, line) {
-					return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は線 %q を受け取りません", d.Branch, name, line)
-				}
+		seen[name] = true
+		for _, line := range d.From {
+			if !slices.Contains(p.From, line) {
+				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は線 %q を受け取りません", d.Branch, name, line)
 			}
 		}
 	}
@@ -419,7 +456,7 @@ func DecodeStrict(path string, out any, keys map[string]bool) error {
 	if err != nil {
 		return xerrors.Wrapf(err, "%s の読み取り", path)
 	}
-	if err := checkKeys(json.NewDecoder(bytes.NewReader(src)), keys); err != nil {
+	if err := CheckKeys(src, keys); err != nil {
 		return xerrors.Wrapf(err, "%s", path)
 	}
 	dec := json.NewDecoder(bytes.NewReader(src))
@@ -431,6 +468,12 @@ func DecodeStrict(path string, out any, keys map[string]bool) error {
 		return xerrors.Wrapf(ErrDeclaration, "%s: 値の後に余分な内容があります", path)
 	}
 	return nil
+}
+
+// CheckKeys は、JSON の値 src のどの深さの object も、keys に在るキーだけを、字面どおりに、重複なく持つことを確かめます。
+// 満たさなければ ErrDeclaration。
+func CheckKeys(src []byte, keys map[string]bool) error {
+	return checkKeys(json.NewDecoder(bytes.NewReader(src)), keys)
 }
 
 func checkKeys(dec *json.Decoder, keys map[string]bool) error {
