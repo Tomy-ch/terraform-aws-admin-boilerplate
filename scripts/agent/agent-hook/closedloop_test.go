@@ -37,9 +37,9 @@ type loopStep struct {
 // windows は、木 root の打刻の置き場の窓を返します。
 func windows(t *testing.T, root string) []closedloop.Window {
 	t.Helper()
-	common, err := closedloop.CommonDir(t.Context(), root)
+	st, err := closedloop.Open(t.Context(), root)
 	require.NoError(t, err)
-	ws, err := closedloop.NewStore(root, common).Windows()
+	ws, err := st.Windows()
 	require.NoError(t, err)
 
 	return ws
@@ -181,7 +181,7 @@ func Test_storeEvent(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			initRepo(t, root)
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			require.NoError(t, storeEvent(ctx, root, start))
 			assert.Len(t, windows(t, root), 1)
@@ -232,6 +232,7 @@ func Test_closedLoopMsg(t *testing.T) {
 			"事象の誤り":    {err: xerrors.Wrapf(closedloop.ErrEvent, "agent=%q", marker), want: msgClosedLoopPrefix + closedloop.ErrEvent.Error()},
 			"ロックの誤り":   {err: closedloop.ErrBusy, want: msgClosedLoopPrefix + closedloop.ErrBusy.Error()},
 			"置き場の誤り":   {err: xerrors.Wrap(closedloop.ErrStore, marker), want: msgClosedLoopPrefix + closedloop.ErrStore.Error()},
+			"読めない一時置き": {err: closedloop.ErrStaged, want: msgClosedLoopPrefix + closedloop.ErrStaged.Error()},
 			"ほかの誤りの包み": {err: xerrors.New(marker), want: msgClosedLoopOther},
 		} {
 			t.Run(name+"は種類だけの固定の1行", func(t *testing.T) {

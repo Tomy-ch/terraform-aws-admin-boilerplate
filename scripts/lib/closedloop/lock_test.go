@@ -74,25 +74,6 @@ func TestTryLock(t *testing.T) {
 	})
 }
 
-func Test_lockFile(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "l")
-	open := func() *os.File {
-		f, err := os.OpenFile(filepath.Clean(path), os.O_CREATE|os.O_RDWR, 0o600)
-		require.NoError(t, err)
-		return f
-	}
-	release, ok, err := lockFile(open())
-	require.NoError(t, err)
-	require.True(t, ok)
-	second := open()
-	_, ok, err = lockFile(second)
-	require.NoError(t, err)
-	assert.False(t, ok)
-	require.ErrorIs(t, second.Close(), os.ErrClosed, "取れなければ閉じる")
-	release()
-}
-
 func Test_unwritable(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {

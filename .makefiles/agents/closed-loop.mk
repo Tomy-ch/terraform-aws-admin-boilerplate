@@ -17,13 +17,14 @@ closed-loop-send:
 	@$(call RUN_SCRIPT_HOST_ARGS,agent/closed-loop) send
 
 # 名前は shell の本文に埋めず、環境変数で渡す。closed-loop が閉じた一覧と照らす。
-# エージェントの sandbox の中から呼ばれ、そこでは OS の一時ディレクトリに書けないので、ビルドの作業場所をリポジトリの中に置く。
+# エージェントの sandbox の中では OS の一時ディレクトリと Go のビルドキャッシュに書けず、ビルドが落ちるので、作業場所は常に、
+# キャッシュは書けないときだけ、リポジトリの中に置く。
 .PHONY: closed-loop-mark ## 動かしている session の開いた窓に段の時刻を打刻する（NAME=<.agents/closed-loop/config.json の段の名前>。開いた窓が無ければ何もしない）
 closed-loop-mark: export CLOSED_LOOP_MARK = $(call literal_value,NAME)
 closed-loop-mark: export GOTMPDIR = $(CURDIR)/$(SCRIPT_BIN)
 # host(agent/closed-loop): agent-hook — git の post-commit の hook から commit のたびに起動する
 closed-loop-mark:
-	@$(call RUN_SCRIPT_HOST,agent/closed-loop,mark)
+	@test -w "$$(go env GOCACHE)" || export GOCACHE="$(CURDIR)/tmp/go-build"; $(call RUN_SCRIPT_HOST,agent/closed-loop,mark)
 
 .PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）。期間は FROM=・TO=（YYYY-MM-DD。JST の完了した日で両端を含む。既定は直近に完了した月曜から日曜）
 # make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、FROM と TO を unexport する。

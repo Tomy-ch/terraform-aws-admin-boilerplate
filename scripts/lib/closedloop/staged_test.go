@@ -3,6 +3,9 @@ package closedloop
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -12,13 +15,40 @@ import (
 	"scripts/lib/testenv"
 )
 
-// stagedFile は、st の checkout の、session の一時置きのパス。
-func stagedFile(st Store, session string) string { return filepath.Join(st.Repo, stagedDir, session) }
+// minute は、t0 から m 分のミリ秒。
+func minute(m int) int64 { return t0.Add(time.Duration(m) * time.Minute).UnixMilli() }
 
-func putStaged(t *testing.T, st Store, session, body string) {
+func sessionDir(st Store, session string) string {
+	return filepath.Join(st.Repo, "tmp/closed-loop/staged", "session.claude."+session)
+}
+
+// putStaged は、checkout from が置いた打刻を st の一時置きに書き、そのパスを返します。
+func putStaged(t *testing.T, st Store, from, session, name string, ms int64) string {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Join(st.Repo, stagedDir), 0o700))
-	require.NoError(t, os.WriteFile(stagedFile(st, session), []byte(body), 0o600))
+	return putRaw(t, st, session, strconv.FormatInt(ms, 10)+"."+name+".0a", "-\t-\n\n"+from+"\n")
+}
+
+func putRaw(t *testing.T, st Store, session, file, body string) string {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(sessionDir(st, session), 0o700))
+	path := filepath.Join(sessionDir(st, session), file)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+	return path
+}
+
+func here(t *testing.T, st Store) string {
+	t.Helper()
+	from, err := st.checkout()
+	require.NoError(t, err)
+	return from
+}
+
+// opened は、session s1 の窓を t0 に開いた置き場を返します。
+func opened(t *testing.T) Store {
+	t.Helper()
+	st := newTestStore(t)
+	require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
+	return st
 }
 
 // readOnly は、置き場へ書けない間だけ f を動かします。
@@ -35,8 +65,16 @@ func readOnly(t *testing.T, st Store, f func()) {
 	f()
 }
 
-// minute は、t0 から m 分のミリ秒。
-func minute(m int) int64 { return t0.Add(time.Duration(m) * time.Minute).UnixMilli() }
+func TestStore_checkout(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	link := filepath.Join(t.TempDir(), "link")
+	require.NoError(t, os.Symlink(st.Repo, link))
+	other := NewStore(link, "/common")
+	assert.Equal(t, here(t, st), here(t, other), "別の名前で開いても同じ字面になる")
+	_, err := NewStore(filepath.Join(st.Repo, "none"), "/common").checkout()
+	require.ErrorIs(t, err, ErrStore)
+}
 
 func TestStore_stage(t *testing.T) {
 	t.Parallel()
@@ -44,25 +82,36 @@ func TestStore_stage(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionStart, "s2", "startup", ""), false))
+		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s2", "", ""), false))
 		readOnly(t, st, func() {
 			require.NoError(t, st.Mark("s1", "commitAt"))
 			require.NoError(t, st.Mark("s1", "commitAt"))
 			require.ErrorIs(t, st.Mark("s2", "commitAt"), ErrNoWindow)
+			require.ErrorIs(t, st.Mark("s3", "commitAt"), ErrNoWindow)
 		})
 		assert.Empty(t, windows(t, st)[0].Marks)
-		assert.FileExists(t, stagedFile(st, "s1"))
-		assert.NoFileExists(t, stagedFile(st, "s2"), "窓の無い session の打刻は置かない")
+		files, err := os.ReadDir(sessionDir(st, "s1"))
+		require.NoError(t, err)
+		require.Len(t, files, 2)
+		assert.Regexp(t, `^[0-9]+\.commitAt\.[0-9a-f]{8}$`, files[0].Name())
+		data, err := os.ReadFile(filepath.Join(sessionDir(st, "s1"), files[0].Name()))
+		require.NoError(t, err)
+		assert.Equal(t, "-\t-\n\n"+here(t, st)+"\n", string(data))
+		for _, s := range []string{"s2", "s3"} {
+			assert.NoDirExists(t, sessionDir(st, s), "開いた窓の無い session の打刻は置かない")
+		}
 		require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
 		w := windows(t, st)[0]
 		assert.Len(t, w.Marks["commitAt"], 2)
 		assert.NotZero(t, w.Closed)
-		assert.NoFileExists(t, stagedFile(st, "s1"))
+		assert.NoDirExists(t, sessionDir(st, "s1"))
 	})
 	t.Run("一時置きの場所を作れなければ ErrStore", func(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		require.NoError(t, os.WriteFile(filepath.Join(st.Repo, "tmp"), nil, 0o600))
-		require.ErrorIs(t, st.stage("s1", "commitAt", t0), ErrStore)
+		require.ErrorIs(t, st.stage(Window{Agent: "claude", SessionID: "s1"}, "commitAt", t0), ErrStore)
 	})
 }
 
@@ -75,8 +124,10 @@ func TestStore_Collect(t *testing.T) {
 		require.NoError(t, st.open(ev(EventSessionStart, "s2", "startup", ""), t0))
 		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0.Add(10*time.Minute)))
 		require.NoError(t, st.switchWindow(ev(EventSessionStart, "s1", "clear", ""), t0.Add(20*time.Minute)))
-		putStaged(t, st, "s1", markLine("commitAt", minute(9))+markLine("commitAt", minute(10))+markLine("planApprovedAt", minute(15))+
-			markLine("commitAt", minute(20))+markLine("commitAt", minute(99)))
+		putStaged(t, st, here(t, st), "s1", "planApprovedAt", minute(15))
+		for _, m := range []int{9, 10, 20, 99} {
+			putStaged(t, st, here(t, st), "s1", "commitAt", minute(m))
+		}
 		require.NoError(t, st.Collect())
 		got := map[string]map[string][]int64{}
 		for _, w := range windows(t, st) {
@@ -87,110 +138,216 @@ func TestStore_Collect(t *testing.T) {
 			"s1 10": {"commitAt": {minute(10)}, "planApprovedAt": {minute(15)}},
 			"s1 20": {"commitAt": {minute(20), minute(99)}},
 		}, got)
-		assert.NoFileExists(t, stagedFile(st, "s1"))
+		assert.NoDirExists(t, sessionDir(st, "s1"))
 		require.NoError(t, st.Collect(), "移した後にもう1度移しても増えない")
 	})
 	t.Run("一時置きが無ければ何もしない", func(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
 		require.NoError(t, st.Collect())
-		assert.NoDirExists(t, filepath.Join(st.Repo, stagedDir))
+		assert.NoDirExists(t, filepath.Join(st.Repo, "tmp"))
+	})
+	t.Run("置き場の持ち主がいる間は移さない", func(t *testing.T) {
+		t.Parallel()
+		st := opened(t)
+		path := putStaged(t, st, here(t, st), "s1", "commitAt", minute(1))
+		release, err := st.lock()
+		require.NoError(t, err)
+		defer release()
+		st.LockWait = time.Minute / 2
+		require.ErrorIs(t, st.Collect(), ErrBusy)
+		assert.FileExists(t, path)
 	})
 }
 
 func TestStore_collect(t *testing.T) {
 	t.Parallel()
+	t.Run("tmp が同じ場所を指す別の checkout の打刻は、移さず、消さず、知らせない", func(t *testing.T) {
+		t.Parallel()
+		shared := t.TempDir()
+		st, other := opened(t), opened(t)
+		for _, s := range []Store{st, other} {
+			require.NoError(t, os.Symlink(shared, filepath.Join(s.Repo, "tmp")))
+		}
+		mine := putStaged(t, st, here(t, st), "s1", "commitAt", minute(1))
+		theirs := putStaged(t, other, here(t, other), "s1", "commitAt", minute(2))
+		// 段の名前が違うリポジトリの打刻も、こちらの一覧とは照らさない。
+		named := putStaged(t, other, here(t, other), "s1", "otherAt", minute(3))
+		require.NoError(t, st.Collect())
+		assert.Equal(t, map[string][]int64{"commitAt": {minute(1)}}, windows(t, st)[0].Marks)
+		assert.NoFileExists(t, mine)
+		assert.FileExists(t, theirs)
+		assert.FileExists(t, named)
+		require.NoError(t, os.Remove(named))
+		require.NoError(t, other.Collect())
+		assert.Equal(t, map[string][]int64{"commitAt": {minute(2)}}, windows(t, other)[0].Marks)
+	})
 	t.Run("一時置きが壊れていても、事象は窓に反映する", func(t *testing.T) {
 		t.Parallel()
 		st := newTestStore(t)
-		putStaged(t, st, "s0", "broken\n")
-		require.ErrorIs(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false), ErrStore)
+		putRaw(t, st, "s0", "x", "broken")
+		require.ErrorIs(t, st.OnEvent(ev(EventSessionStart, "s1", "startup", ""), false), ErrStaged)
 		assert.Len(t, windows(t, st), 1)
 	})
-	t.Run("置いている最中の一時置きは、次へ回す", func(t *testing.T) {
+	t.Run("session の名前でないディレクトリは読まない", func(t *testing.T) {
 		t.Parallel()
-		st := newTestStore(t)
-		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
-		putStaged(t, st, "s1", markLine("commitAt", minute(1)))
-		root, err := st.openStaged()
-		require.NoError(t, err)
-		defer func() { _ = root.Close() }()
-		release, ok, err := tryStaged(root)
-		require.NoError(t, err)
-		require.True(t, ok)
-		require.NoError(t, st.Collect())
-		assert.FileExists(t, stagedFile(st, "s1"))
-		release()
-		require.NoError(t, st.Collect())
-		assert.Len(t, windows(t, st)[0].Marks["commitAt"], 1)
+		st := opened(t)
+		path := putStaged(t, st, here(t, st), "s1", "commitAt", minute(1))
+		staged := filepath.Dir(filepath.Dir(path))
+		for _, name := range []string{"session.worktree.s1", "claude.s1", "session.claude", "session.claude.a b"} {
+			require.NoError(t, os.Rename(filepath.Dir(path), filepath.Join(staged, name)))
+			require.NoError(t, st.Collect(), name)
+			assert.FileExists(t, filepath.Join(staged, name, filepath.Base(path)))
+			require.NoError(t, os.Rename(filepath.Join(staged, name), filepath.Dir(path)))
+		}
 	})
-	t.Run("symlink の一時置きは、読まず、消さない", func(t *testing.T) {
+	t.Run("symlink の session は、たどらず、ErrStore で知らせる", func(t *testing.T) {
 		t.Parallel()
-		st := newTestStore(t)
-		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
-		file := filepath.Join(t.TempDir(), "s1")
-		require.NoError(t, os.WriteFile(file, []byte(markLine("commitAt", minute(1))), 0o600))
-		require.NoError(t, os.MkdirAll(filepath.Join(st.Repo, stagedDir), 0o700))
-		require.NoError(t, os.Symlink(file, stagedFile(st, "s1")))
-		require.NoError(t, st.Collect())
-		assert.FileExists(t, file)
-		assert.Empty(t, windows(t, st)[0].Marks)
+		st := opened(t)
+		path := putStaged(t, st, here(t, st), "s1", "commitAt", minute(1))
+		elsewhere := filepath.Join(st.Repo, "tmp", "elsewhere")
+		require.NoError(t, os.Rename(filepath.Dir(path), elsewhere))
+		require.NoError(t, os.Symlink("../../elsewhere", filepath.Dir(path)))
+		require.ErrorIs(t, st.Collect(), ErrStore)
+		assert.FileExists(t, filepath.Join(elsewhere, filepath.Base(path)))
 	})
 }
 
-func TestStore_collectSession(t *testing.T) {
+func TestStore_newCollector(t *testing.T) {
 	t.Parallel()
-	t.Run("解釈できない一時置きは、中身を出さずに1度だけ誤りにし、ほかの session の打刻は移す", func(t *testing.T) {
-		t.Parallel()
-		st := newTestStore(t)
-		require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
-		putStaged(t, st, "s0", "secret value\n")
-		putStaged(t, st, "s1", markLine("commitAt", minute(1)))
-		err := st.Collect()
-		require.ErrorIs(t, err, ErrStore)
-		assert.NotContains(t, err.Error(), "secret")
-		assert.Len(t, windows(t, st)[0].Marks["commitAt"], 1)
-		require.NoError(t, st.Collect())
-	})
+	st := opened(t)
+	c, err := st.newCollector()
+	require.NoError(t, err)
+	assert.Equal(t, here(t, st), c.from)
+	assert.Equal(t, []string{"planApprovedAt", "commitAt"}, c.marks)
+	assert.Len(t, c.windows, 1)
+	require.NoError(t, os.Remove(filepath.Join(st.Repo, ConfigFile)))
+	_, err = st.newCollector()
+	require.ErrorIs(t, err, ErrConfig)
 }
 
-func TestStore_moveMarks(t *testing.T) {
+func Test_collector_session(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
-	require.NoError(t, st.open(ev(EventSessionStart, "s1", "startup", ""), t0))
+	st := opened(t)
+	from := here(t, st)
+	good := "-\t-\n\n" + from + "\n"
+	at := strconv.FormatInt(minute(1), 10)
+	putStaged(t, st, from, "s1", "commitAt", minute(1))
+	kept := []string{
+		putRaw(t, st, "s1", at+".commitAt.1a", ""),
+		putRaw(t, st, "s1", at+".commitAt.2a", "-\t-\n\n"),
+		putRaw(t, st, "s1", at+".commitAt.3a", "-\t-\n\nsecret\n"),
+		putRaw(t, st, "s1", at+".commitAt.4a", good+"x\n"),
+		putRaw(t, st, "s1", at+".commitAt.9a", good+"x"),
+		putRaw(t, st, "s1", at+".commitAt.5a", "-\t-\n"+strings.Repeat("x", maxStagedSize)+"\n"+from+"\n"),
+		putRaw(t, st, "s1", at+".mergedAt.6a", good),
+		putRaw(t, st, "s1", "x.commitAt.7a", good),
+		putRaw(t, st, "s1", at+"commitAt", good),
+	}
+	writing := putRaw(t, st, "s1", "."+at+".commitAt.8a", "-")
+	err := st.Collect()
+	require.ErrorIs(t, err, ErrStaged)
+	assert.NotContains(t, err.Error(), "secret")
+	assert.Equal(t, map[string][]int64{"commitAt": {minute(1)}}, windows(t, st)[0].Marks, "読める打刻は移す")
+	for _, path := range append(kept, writing) {
+		assert.FileExists(t, path, "読めない打刻と書きかけは残す")
+	}
+	require.ErrorIs(t, st.Collect(), ErrStaged, "残っている間は知らせる")
+}
+
+func Test_collector_move(t *testing.T) {
+	t.Parallel()
+	st := opened(t)
 	require.NoError(t, st.closeSession("s1", t0.Add(time.Minute)))
-	require.NoError(t, st.moveMarks("s1", map[string][]int64{"commitAt": {minute(0) - 1, minute(0), minute(1) - 1, minute(1)}}))
+	c, err := st.newCollector()
+	require.NoError(t, err)
+	for _, ms := range []int64{minute(0) - 1, minute(0), minute(1) - 1, minute(1)} {
+		require.NoError(t, c.move("s1", "commitAt", ms))
+		require.NoError(t, c.move("s2", "commitAt", ms))
+	}
 	assert.Equal(t, []int64{minute(0), minute(1) - 1}, windows(t, st)[0].Marks["commitAt"], "窓は始まりを含み、終わりを含まない")
+}
+
+func Test_stagedFrom(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir()
+	dir, err := os.OpenRoot(path)
+	require.NoError(t, err)
+	defer func() { _ = dir.Close() }()
+	require.NoError(t, os.WriteFile(filepath.Join(path, "ok"), []byte("main\tabc\n/t.jsonl\n/repo\n"), 0o600))
+	from, err := stagedFrom(dir, "ok")
+	require.NoError(t, err)
+	assert.Equal(t, "/repo", from)
+	require.NoError(t, os.WriteFile(filepath.Join(path, "relative"), []byte("-\t-\n\nrepo\n"), 0o600))
+	require.NoError(t, os.Symlink("ok", filepath.Join(path, "link")))
+	fifo := filepath.Join(path, "fifo")
+	require.NoError(t, syscall.Mkfifo(fifo, 0o600))
+	// 書き手が開いたまま黙っていても、待たない。
+	writer, err := os.OpenFile(filepath.Clean(fifo), os.O_RDWR|syscall.O_NONBLOCK, 0)
+	require.NoError(t, err)
+	time.AfterFunc(10*time.Second, func() { _ = writer.Close() })
+	_, err = writer.WriteString("-\t-\n\n/repo\n")
+	require.NoError(t, err)
+	for _, name := range []string{"relative", "link", "fifo", "none"} {
+		_, err := stagedFrom(dir, name)
+		require.ErrorIs(t, err, ErrStaged, name)
+	}
 }
 
 func TestStore_openStaged(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
-	outside := t.TempDir()
-	file := filepath.Join(outside, "s1")
-	require.NoError(t, os.WriteFile(file, []byte(markLine("commitAt", minute(1))), 0o600))
-	require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(st.Repo, stagedDir)), 0o700))
-	require.NoError(t, os.Symlink(outside, filepath.Join(st.Repo, stagedDir)))
 	_, err := st.openStaged()
-	require.ErrorIs(t, err, ErrStore, "checkout の外を指す場所は開かない")
+	require.ErrorIs(t, err, os.ErrNotExist)
+	require.NoError(t, os.MkdirAll(sessionDir(st, "s1"), 0o700))
+	dir, err := st.openStaged("session.claude.s1")
+	require.NoError(t, err)
+	require.NoError(t, dir.Close())
+	loop := filepath.Join(st.Repo, "tmp", "closed-loop")
+	require.NoError(t, os.Rename(loop, filepath.Join(st.Repo, "tmp", "moved")))
+	require.NoError(t, os.Symlink("moved", loop))
+	_, err = st.openStaged()
+	require.ErrorIs(t, err, ErrStore, "tmp より下の symlink はたどらない")
 	require.ErrorIs(t, st.Collect(), ErrStore)
-	assert.FileExists(t, file)
 }
 
-func Test_tryStaged(t *testing.T) {
+func Test_openDir(t *testing.T) {
 	t.Parallel()
-	st := newTestStore(t)
-	putStaged(t, st, "s1", "")
-	root, err := st.openStaged()
+	path := t.TempDir()
+	parent, err := os.OpenRoot(path)
 	require.NoError(t, err)
-	release, ok, err := tryStaged(root)
+	defer func() { _ = parent.Close() }()
+	require.NoError(t, os.Mkdir(filepath.Join(path, "d"), 0o700))
+	require.NoError(t, os.Symlink("d", filepath.Join(path, "link")))
+	require.NoError(t, os.WriteFile(filepath.Join(path, "f"), nil, 0o600))
+	dir, err := openDir(parent, "d")
 	require.NoError(t, err)
-	require.True(t, ok)
-	_, ok, err = tryStaged(root)
+	require.NoError(t, dir.Close())
+	for _, name := range []string{"link", "f", "none"} {
+		_, err := openDir(parent, name)
+		require.Error(t, err, name)
+	}
+}
+
+func Test_list(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir()
+	dir, err := os.OpenRoot(path)
 	require.NoError(t, err)
-	assert.False(t, ok)
-	release()
-	require.NoError(t, root.Close())
-	_, _, err = tryStaged(root)
-	require.ErrorIs(t, err, ErrStore)
+	defer func() { _ = dir.Close() }()
+	names, err := list(dir)
+	require.NoError(t, err)
+	assert.Empty(t, names)
+	for _, name := range []string{"b", ".writing", "a"} {
+		require.NoError(t, os.WriteFile(filepath.Join(path, name), nil, 0o600))
+	}
+	names, err = list(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"a", "b"}, names)
+	for i := range maxStaged {
+		require.NoError(t, os.WriteFile(filepath.Join(path, "x"+strconv.Itoa(i)), nil, 0o600))
+	}
+	names, err = list(dir)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(names), maxStaged)
 }

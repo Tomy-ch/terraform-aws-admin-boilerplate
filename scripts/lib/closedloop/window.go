@@ -110,7 +110,8 @@ func (s Store) OnEvent(ev Event, child bool) error {
 	}
 	defer release()
 	now := s.Now().UTC()
-	return xerrors.Join(s.collect(), s.apply(ev, now))
+	// 移す打刻は時刻で窓に当たるので、窓を先に変えてよい。一時置きが遅くても、窓の開閉は済む。
+	return xerrors.Join(s.apply(ev, now), s.collect())
 }
 
 func (s Store) apply(ev Event, now time.Time) error {
@@ -173,14 +174,14 @@ func (s Store) Mark(session, name string) error {
 	if !sessionID.MatchString(session) {
 		return ErrNoWindow
 	}
-	at := s.Now()
 	release, err := s.lock()
 	if xerrors.Is(err, errUnwritable) {
 		// 書けなくても読めるので、窓の無い session の打刻は置かない。
-		if _, err := s.openWindow(session); err != nil {
+		w, err := s.openWindow(session)
+		if err != nil {
 			return err
 		}
-		return s.stage(session, name, at)
+		return s.stage(w, name, s.Now())
 	}
 	if err != nil {
 		return err
@@ -190,7 +191,7 @@ func (s Store) Mark(session, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.appendMarks(w.ID, markLine(name, at.UnixMilli()))
+	return s.appendMarks(w.ID, markLine(name, s.Now().UnixMilli()))
 }
 
 // openWindow は、session の開いた窓を返します。無ければ ErrNoWindow です。
@@ -406,17 +407,13 @@ func WriteFile(path string, data []byte) error {
 
 // lock は、置き場の状態を変える間のロックを、短い時間だけ待って取ります。
 func (s Store) lock() (func(), error) {
-	return s.waitLock(func() (func(), bool, error) { return TryLock(filepath.Join(s.Root, "state.lock")) })
-}
-
-func (s Store) waitLock(try func() (func(), bool, error)) (func(), error) {
 	wait := stateWait
 	if s.LockWait > 0 && s.LockWait < stateWait {
 		wait = s.LockWait
 	}
 	deadline := s.Now().Add(wait)
 	for {
-		release, ok, err := try()
+		release, ok, err := TryLock(filepath.Join(s.Root, "state.lock"))
 		if err != nil || ok {
 			return release, err
 		}

@@ -1,20 +1,38 @@
 package closedloop
 
 import (
+	"encoding/hex"
+	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"scripts/lib/xerrors"
 )
 
+// 置き場に書けない環境（エージェントの sandbox）が打刻を一時的に置く形（決定8）。打刻1つが
+// tmp/closed-loop/staged/session.<エージェント>.<session>/<ミリ秒>.<段の名前>.<乱数> の1つのファイルで、中身は3行、
+// 枝と commit（使わないので - ）、transcript（使わないので空）、置いた checkout の絶対パス。
 const (
-	// stagedDir は、置き場に書けない環境（エージェントの sandbox）が打刻を一時的に置く、checkout 直下から見た場所（決定8）。
-	// session ごとに1つのファイルを持つ。
-	stagedDir  = "tmp/closed-loop/staged"
-	stagedLock = ".lock"
+	stagedSession = "session."
+	stagedLines   = 3
+	// maxStagedSize と maxStaged は、sandbox の中から書ける場所を読む量の上限。
+	maxStagedSize = 8 << 10
+	maxStaged     = 1000
 )
+
+// stagedPath は、checkout の tmp から見た一時置きの場所。
+var stagedPath = []string{"closed-loop", "staged"}
+
+var stagedName = regexp.MustCompile(`^([0-9]{1,15})\.([A-Za-z][A-Za-z0-9]*)\.[0-9a-f]+$`)
+
+// ErrStaged は、移せない一時置きが残っていることを表します。
+var ErrStaged = xerrors.New("読めない打刻が一時置きに残っています")
 
 // Collect は、この checkout に一時的に置いた打刻を、窓へ移します。
 func (s Store) Collect() error {
@@ -26,131 +44,227 @@ func (s Store) Collect() error {
 	return s.collect()
 }
 
-// stage は、session の打刻を checkout に一時的に置きます。
-func (s Store) stage(session, name string, at time.Time) error {
-	if err := os.MkdirAll(filepath.Join(s.Repo, stagedDir), 0o700); err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きの場所を作れません")
+// checkout は、一時置きに書く checkout の絶対パスを返します。別の名前で開いても同じ字面になるよう、symlink を解きます。
+func (s Store) checkout() (string, error) {
+	abs, err := filepath.Abs(s.Repo)
+	if err == nil {
+		abs, err = filepath.EvalSymlinks(abs)
 	}
-	root, err := s.openStaged()
-	if err != nil {
-		return err
+	if err != nil || strings.Contains(abs, "\n") {
+		return "", xerrors.Wrap(ErrStore, "checkout の場所を得られません")
 	}
-	defer func() { _ = root.Close() }()
-	release, err := s.waitLock(func() (func(), bool, error) { return tryStaged(root) })
-	if err != nil {
-		return err
-	}
-	defer release()
-	f, err := root.OpenFile(session, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きのファイルを開けません")
-	}
-	defer func() { _ = f.Close() }()
-	if _, err := f.WriteString(markLine(name, at.UnixMilli())); err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きに書けません")
-	}
-	return nil
+	return abs, nil
 }
 
-// collect は、置き場のロックを持って呼びます。打刻は、その時刻を含む同じ session の窓へ入れ、当たる窓が無い打刻は捨てます。
-// 解釈できないファイルは、残すと毎回失敗するので、消してから誤りを返します。
-func (s Store) collect() error {
-	if _, err := os.Lstat(filepath.Join(s.Repo, stagedDir)); os.IsNotExist(err) {
-		return nil
-	}
-	root, err := s.openStaged()
+// stage は、窓 w への打刻を checkout に一時的に置きます。
+func (s Store) stage(w Window, name string, at time.Time) error {
+	from, err := s.checkout()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = root.Close() }()
-	release, ok, err := tryStaged(root)
-	if err != nil || !ok {
-		// 打刻を置いている最中なら、次の hook か送出が移す。
-		return err
+	b := make([]byte, 4)
+	if _, err := io.ReadFull(s.Rand, b); err != nil {
+		return xerrors.Wrap(ErrStore, "乱数を読めません")
 	}
-	defer release()
-	dir, err := root.Open(".")
+	session := stagedSession + w.Agent + "." + w.SessionID
+	if err := os.MkdirAll(filepath.Join(s.Repo, "tmp", filepath.Join(stagedPath...), session), 0o700); err != nil {
+		return xerrors.Wrap(ErrStore, "一時置きの場所を作れません")
+	}
+	dir, err := s.openStaged(session)
 	if err != nil {
 		return xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
 	}
 	defer func() { _ = dir.Close() }()
-	entries, err := dir.ReadDir(-1)
+	file := strconv.FormatInt(at.UnixMilli(), 10) + "." + name + "." + hex.EncodeToString(b)
+	// 書きかけを読ませないよう、読む側が読み飛ばす名前で書いてから置く。
+	if err := dir.WriteFile("."+file, []byte("-\t-\n\n"+from+"\n"), 0o600); err != nil {
+		return xerrors.Wrap(ErrStore, "一時置きに書けません")
+	}
+	if err := dir.Rename("."+file, file); err != nil {
+		return xerrors.Wrap(ErrStore, "一時置きに置けません")
+	}
+	return nil
+}
+
+// collect は、置き場のロックを持って呼びます。移すのは、この checkout が置いた打刻だけです。tmp が別のリポジトリと同じ
+// 場所を指すことがあるので、別の checkout の打刻は触らずに残します。置いた checkout か打刻を読めないファイルも残し、
+// ErrStaged で知らせます。
+func (s Store) collect() error {
+	root, err := s.openStaged()
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きの一覧を読めません")
+		return xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
+	}
+	defer func() { _ = root.Close() }()
+	sessions, err := list(root)
+	if err != nil || len(sessions) == 0 {
+		return err
+	}
+	c, err := s.newCollector()
+	if err != nil {
+		return err
 	}
 	var errs []error
-	for _, e := range entries {
-		if e.Type().IsRegular() && sessionID.MatchString(e.Name()) {
-			errs = append(errs, s.collectSession(root, e.Name()))
+	for _, name := range sessions {
+		agent, session, ok := strings.Cut(strings.TrimPrefix(name, stagedSession), ".")
+		if !strings.HasPrefix(name, stagedSession) || !ok || !slices.Contains(Agents, agent) || !sessionID.MatchString(session) {
+			continue
 		}
+		dir, err := openDir(root, name)
+		if err != nil {
+			errs = append(errs, xerrors.Wrap(ErrStore, "一時置きの session を開けません"))
+			continue
+		}
+		errs = append(errs, c.session(dir, session))
+		_ = dir.Close()
+		// 空になったときだけ消える。
+		_ = root.Remove(name)
 	}
 	return xerrors.Join(errs...)
 }
 
-func (s Store) collectSession(root *os.Root, session string) error {
-	f, err := root.Open(session)
-	if err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きのファイルを開けません")
-	}
-	marks, parseErr := parseMarks(f)
-	_ = f.Close()
-	if parseErr == nil {
-		if err := s.moveMarks(session, marks); err != nil {
-			return err
-		}
-	}
-	if err := root.Remove(session); err != nil {
-		return xerrors.Wrap(ErrStore, "移した一時置きを消せません")
-	}
-	return parseErr
+// collector は、1回の回収の間に変わらないものを持ちます。
+type collector struct {
+	st      Store
+	from    string
+	marks   []string
+	windows []Window
 }
 
-func (s Store) moveMarks(session string, marks map[string][]int64) error {
+func (s Store) newCollector() (collector, error) {
+	from, err := s.checkout()
+	if err != nil {
+		return collector{}, err
+	}
+	cfg, err := LoadConfig(s.Repo)
+	if err != nil {
+		return collector{}, err
+	}
 	ws, err := s.Windows()
+	return collector{st: s, from: from, marks: cfg.Marks, windows: ws}, err
+}
+
+// session は、session の一時置き dir の打刻を移します。
+func (c collector) session(dir *os.Root, session string) error {
+	files, err := list(dir)
 	if err != nil {
 		return err
 	}
-	for _, w := range ws {
-		if w.SessionID != session {
+	bad := false
+	for _, file := range files {
+		from, err := stagedFrom(dir, file)
+		if err == nil && from != c.from {
 			continue
 		}
-		var lines strings.Builder
-		for name, at := range marks {
-			for _, ms := range at {
-				if ms >= w.Opened && (w.Closed == 0 || ms < w.Closed) {
-					lines.WriteString(markLine(name, ms))
-				}
-			}
-		}
-		if lines.Len() == 0 {
+		m := stagedName.FindStringSubmatch(file)
+		if err != nil || m == nil || !slices.Contains(c.marks, m[2]) {
+			bad = true
 			continue
 		}
-		if err := s.appendMarks(w.ID, lines.String()); err != nil {
+		ms, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			bad = true
+			continue
+		}
+		if err := c.move(session, m[2], ms); err != nil {
 			return err
+		}
+		if err := dir.Remove(file); err != nil {
+			return xerrors.Wrap(ErrStore, "移した一時置きを消せません")
+		}
+	}
+	if bad {
+		return ErrStaged
+	}
+	return nil
+}
+
+// move は、打刻を、その時刻を含む session の窓へ入れます。当たる窓が無い打刻は捨てます。
+func (c collector) move(session, name string, ms int64) error {
+	for _, w := range c.windows {
+		if w.SessionID == session && ms >= w.Opened && (w.Closed == 0 || ms < w.Closed) {
+			return c.st.appendMarks(w.ID, markLine(name, ms))
 		}
 	}
 	return nil
 }
 
-// openStaged は、一時置きの場所を開きます。sandbox の中から書ける場所を、外で動く hook が読んで消すので、symlink で
-// checkout の外へ出る道を os.Root で閉じる。
-func (s Store) openStaged() (*os.Root, error) {
-	repo, err := os.OpenRoot(s.Repo)
+// stagedFrom は、一時置きのファイルに書かれた、置いた checkout の絶対パスを返します。
+func stagedFrom(dir *os.Root, file string) (string, error) {
+	before, err := dir.Lstat(file)
 	if err != nil {
-		return nil, xerrors.Wrap(ErrStore, "checkout を開けません")
+		return "", ErrStaged
 	}
-	defer func() { _ = repo.Close() }()
-	root, err := repo.OpenRoot(stagedDir)
+	// FIFO でも書き手を待たない。
+	f, err := dir.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return "", ErrStaged
+	}
+	defer func() { _ = f.Close() }()
+	// symlink をたどって開いたものは、調べたものと同じにならない。
+	after, err := f.Stat()
+	if err != nil || !os.SameFile(before, after) {
+		return "", ErrStaged
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxStagedSize))
+	if err != nil {
+		return "", ErrStaged
+	}
+	lines := strings.Split(string(data), "\n")
+	if len(lines) != stagedLines+1 || lines[stagedLines] != "" || !filepath.IsAbs(lines[stagedLines-1]) {
+		return "", ErrStaged
+	}
+	return lines[stagedLines-1], nil
+}
+
+// openStaged は、checkout の一時置きの下の場所 rest を開きます。sandbox の中から書ける場所を、外で動く hook が読んで
+// 消すので、tmp より下の symlink はたどりません。tmp 自身は、利用者が別の場所へ向けることがあるのでたどります。
+func (s Store) openStaged(rest ...string) (*os.Root, error) {
+	dir, err := os.OpenRoot(filepath.Join(s.Repo, "tmp"))
+	for _, name := range append(slices.Clone(stagedPath), rest...) {
+		if err != nil {
+			return nil, err
+		}
+		parent := dir
+		dir, err = openDir(parent, name)
+		_ = parent.Close()
+	}
+	return dir, err
+}
+
+// openDir は、parent の直下のディレクトリ name を、symlink をたどらずに開きます。
+func openDir(parent *os.Root, name string) (*os.Root, error) {
+	before, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	// os.Root は parent の中を指す symlink をたどるので、開いたものが調べたものと同じかを確かめる。
+	after, err := dir.Stat(".")
+	if err != nil || !os.SameFile(before, after) {
+		_ = dir.Close()
+		return nil, xerrors.Wrap(ErrStore, "ディレクトリではありません")
+	}
+	return dir, nil
+}
+
+// list は、dir の直下の、書きかけでない名前を、上限の数まで順に返します。
+func list(dir *os.Root) ([]string, error) {
+	f, err := dir.Open(".")
 	if err != nil {
 		return nil, xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
 	}
-	return root, nil
-}
-
-func tryStaged(root *os.Root) (func(), bool, error) {
-	f, err := root.OpenFile(stagedLock, os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, false, xerrors.Wrap(ErrStore, "一時置きのロックを開けません")
+	defer func() { _ = f.Close() }()
+	names, err := f.Readdirnames(maxStaged)
+	if err != nil && !xerrors.Is(err, io.EOF) {
+		return nil, xerrors.Wrap(ErrStore, "一時置きの一覧を読めません")
 	}
-	return lockFile(f)
+	names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, ".") })
+	slices.Sort(names)
+	return names, nil
 }

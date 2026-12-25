@@ -44,12 +44,12 @@ const logFile = "send.log"
 var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark [<段の名前>]）")
 
 func main() {
-	common, err := closedloop.CommonDir(context.Background(), ".")
+	st, err := closedloop.Open(context.Background(), ".")
 	if err != nil {
 		fmt.Fprintf(os.Stdout, "closed-loop: %v\n", err)
 		os.Exit(1)
 	}
-	os.Exit(run(os.Args[1:], closedloop.NewStore(".", common), execRun, os.Getenv, os.Stdout))
+	os.Exit(run(os.Args[1:], st, execRun, os.Getenv, os.Stdout))
 }
 
 func run(args []string, st closedloop.Store, r runFunc, getenv func(string) string, out io.Writer) int {

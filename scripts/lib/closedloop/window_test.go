@@ -1,6 +1,7 @@
 package closedloop
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/rand"
 	"maps"
@@ -134,6 +135,12 @@ func TestStore_OnEvent(t *testing.T) {
 			require.Len(t, ws, 2, source)
 			assert.Equal(t, closed, ws[0], source)
 			assert.Zero(t, ws[1].Closed, source)
+			require.NoError(t, st.Mark("s1", "commitAt"), source)
+			require.NoError(t, st.OnEvent(ev(EventSessionEnd, "s1", "", ""), false))
+			ws = windows(t, st)
+			assert.Equal(t, closed, ws[0], source)
+			assert.Len(t, ws[1].Marks["commitAt"], 1, source)
+			assert.NotZero(t, ws[1].Closed, source)
 		}
 	})
 	t.Run("SessionEnd を経ずに終わった session の resume は、開いたままの窓を続ける", func(t *testing.T) {
@@ -219,7 +226,7 @@ func TestStore_Mark(t *testing.T) {
 		ws := windows(t, st)
 		require.Len(t, ws, 1)
 		assert.Len(t, ws[0].Marks["commitAt"], 2)
-		assert.NoDirExists(t, filepath.Join(st.Repo, stagedDir), "書けるなら一時置きを使わない")
+		assert.NoDirExists(t, filepath.Join(st.Repo, "tmp"), "書けるなら一時置きを使わない")
 	})
 	t.Run("同じ clone で動く2つの session の打刻は、互いの窓に入らない", func(t *testing.T) {
 		t.Parallel()
@@ -458,6 +465,8 @@ func Test_parseMarks(t *testing.T) {
 	m, err := parseMarks(strings.NewReader("commitAt 30\nplanApprovedAt 5\ncommitAt 10\n"))
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]int64{"commitAt": {10, 30}, "planApprovedAt": {5}}, m)
+	_, err = parseMarks(strings.NewReader("commitAt 1\n" + strings.Repeat("x", bufio.MaxScanTokenSize+1)))
+	require.ErrorIs(t, err, ErrStore, "読み切れない打刻を、読めた所までで返さない")
 }
 
 func Test_readMarks(t *testing.T) {
@@ -564,10 +573,6 @@ func TestStore_lock(t *testing.T) {
 		_, err = st.lock()
 		require.ErrorIs(t, err, ErrBusy)
 	})
-}
-
-func TestStore_waitLock(t *testing.T) {
-	t.Parallel()
 	// 時計を呼ぶたびに1秒進めると、待ちの上限が w 秒なら、時計を w+1 回呼んだところで ErrBusy になる。
 	for name, tc := range map[string]struct {
 		wait  time.Duration

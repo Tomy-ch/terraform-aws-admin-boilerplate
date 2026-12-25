@@ -113,6 +113,15 @@ func Test_report(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(st.Root, indexFile))
 }
 
+// putStaged は、閉じた窓の間（t0 の33分後）の段 name の打刻を、中身 body で一時的に置きます。
+func putStaged(t *testing.T, st closedloop.Store, name, body string) {
+	t.Helper()
+	dir := filepath.Join(st.Repo, "tmp/closed-loop/staged/session.claude.s1")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	file := fmt.Sprintf("%d.%s.0a", t0.Add(33*time.Minute).UnixMilli(), name)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600))
+}
+
 func Test_send(t *testing.T) {
 	t.Parallel()
 	t.Run("閉じた窓を origin のリポジトリにだけ、本文を標準入力で送り、索引に記録する", func(t *testing.T) {
@@ -314,31 +323,32 @@ func Test_send(t *testing.T) {
 		defer release()
 		require.ErrorIs(t, send(st, loadConfig(t, st), newFake().run, &bytes.Buffer{}), errLocked)
 	})
-	t.Run("一時的に置いた打刻を、窓へ移してから送る", func(t *testing.T) {
+	t.Run("一時的に置いた打刻を、窓へ移してから送り、置いた場所のパスは本文にも記録にも出さない", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
-		staged := filepath.Join(st.Repo, "tmp/closed-loop/staged")
-		require.NoError(t, os.MkdirAll(staged, 0o700))
-		at := t0.Add(33 * time.Minute).UnixMilli()
-		require.NoError(t, os.WriteFile(filepath.Join(staged, "s1"), fmt.Appendf(nil, "planApprovedAt %d\n", at), 0o600))
+		repo, err := filepath.EvalSymlinks(st.Repo)
+		require.NoError(t, err)
+		putStaged(t, st, "planApprovedAt", "-\t-\n\n"+repo+"\n")
 		f := newFake()
-		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		var log bytes.Buffer
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
 		require.Len(t, f.bodies, 1)
 		assert.Contains(t, f.bodies[0], "- planApprovedAt: 33")
+		assertNoLeak(t, f.bodies[0], f.calls, []string{repo, st.Repo})
+		assert.NotContains(t, log.String(), repo)
 	})
 	t.Run("移せない一時置きは記録に残し、窓は送る", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
-		staged := filepath.Join(st.Repo, "tmp/closed-loop/staged")
-		require.NoError(t, os.MkdirAll(staged, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(staged, "s1"), []byte("broken\n"), 0o600))
+		putStaged(t, st, "planApprovedAt", "/secret/path")
 		f := newFake()
 		var log bytes.Buffer
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
 		assert.Len(t, f.creates(), 1)
-		assert.Contains(t, log.String(), closedloop.ErrStore.Error())
+		assert.Contains(t, log.String(), closedloop.ErrStaged.Error())
+		assert.NotContains(t, log.String(), "secret")
 	})
 	t.Run("スラッシュコマンドとその出力だけの窓は送らずに empty と記録する", func(t *testing.T) {
 		t.Parallel()

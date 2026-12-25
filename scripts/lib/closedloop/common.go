@@ -12,6 +12,15 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// Open は、checkout の直下 repo が属する clone の置き場を返します。
+func Open(ctx context.Context, repo string) (Store, error) {
+	common, err := CommonDir(ctx, repo)
+	if err != nil {
+		return Store{}, err
+	}
+	return NewStore(repo, common), nil
+}
+
 // CommonDir は、checkout の直下 repo の、git の共通ディレクトリ（本体とすべての worktree で同じ）を絶対パスで返します。
 // post-commit の hook から呼ばれても外側の GIT_DIR などに左右されないよう、git の位置を決める環境変数を外して問います。
 func CommonDir(ctx context.Context, repo string) (string, error) {

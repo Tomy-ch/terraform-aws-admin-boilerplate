@@ -25,20 +25,6 @@ func TryLock(path string) (func(), bool, error) {
 	if err != nil {
 		return nil, false, unwritable(err, "ロックのファイルを開けません")
 	}
-	return lockFile(f)
-}
-
-// unwritable は、書く権限が無い誤り（sandbox の拒否と、読み取り専用のファイルシステム）を errUnwritable に、ほかを
-// ErrStore にします。
-func unwritable(err error, msg string) error {
-	if os.IsPermission(err) || xerrors.Is(err, syscall.EROFS) {
-		return xerrors.Wrap(errUnwritable, msg)
-	}
-	return xerrors.Wrap(ErrStore, msg)
-}
-
-// lockFile は、開いたファイル f に TryLock のロックを取ります。取れなければ f を閉じます。
-func lockFile(f *os.File) (func(), bool, error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if xerrors.Is(err, syscall.EWOULDBLOCK) {
@@ -50,4 +36,13 @@ func lockFile(f *os.File) (func(), bool, error) {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}, true, nil
+}
+
+// unwritable は、書く権限が無い誤り（sandbox の拒否と、読み取り専用のファイルシステム）を errUnwritable に、ほかを
+// ErrStore にします。
+func unwritable(err error, msg string) error {
+	if os.IsPermission(err) || xerrors.Is(err, syscall.EROFS) {
+		return xerrors.Wrap(errUnwritable, msg)
+	}
+	return xerrors.Wrap(ErrStore, msg)
 }
