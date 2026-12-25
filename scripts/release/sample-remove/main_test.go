@@ -216,6 +216,23 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, errScopeDrift)
 		})
 
+		t.Run("paths-apply は範囲の宣言を導けなければ、検査の宣言も範囲の宣言も書かない", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, withTree(treeFixture(), removedtree.Check, func([]string) []string { return []string{} }))
+			writeTree(t, root, map[string]string{"scripts/tool/main.go": "package main\n\nimport _ \"scripts/lib/none\"\n"})
+			list = append(list, "scripts/tool/main.go")
+			ds := append(slices.Clone(fixtureDomains), domain{name: "tool", class: classRemover, paths: []string{"scripts/tool"}})
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			err = run([]string{"paths-apply"}, root, ds, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errImports)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(after))
+			assert.NoFileExists(t, filepath.Join(root, removaltouch.File))
+		})
+
 		t.Run("paths-apply は宣言に検査が無ければ宣言を書き換えずに errMissingCheck を返す", func(t *testing.T) {
 			t.Parallel()
 			root, list := fixtureTree(t)

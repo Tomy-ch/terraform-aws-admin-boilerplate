@@ -809,3 +809,28 @@ func Test_yesNo(t *testing.T) {
 		})
 	})
 }
+
+func Test_patchArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("パスを引用符で囲まず、rename を分け、文脈と外部の差分と変換を使わない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
+	})
+}
+
+// remover:replace-begin
+// remover:replace-with
+// = // 取り除いた後の木には取り除きの判定が無い。select の検査を省くと、取り除いた木を起点に足した select の検査が PR で走らない。
+// = func Test_run_selectWithoutJudgment(t *testing.T) {
+// = 	t.Parallel()
+// = 	decl := `{"checks": [{"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}]}`
+// = 	out := filepath.Join(t.TempDir(), "out")
+// = 	var w bytes.Buffer
+// = 	args := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", out}
+// = 	require.NoError(t, run(args, repoOf(decl, map[string]string{"docs/a.md": "x\n"}).reader(), envOf(nil), &w))
+// = 	got, err := os.ReadFile(out) //nolint:gosec // t.TempDir の下
+// = 	require.NoError(t, err)
+// = 	assert.Equal(t, "run=[\"removed\"]\n", string(got))
+// = }
+// remover:replace-end

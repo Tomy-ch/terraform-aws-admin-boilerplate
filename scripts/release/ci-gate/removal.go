@@ -81,13 +81,16 @@ func readScope(g gitReader, rev string) (removaltouch.Scope, error) {
 type section struct {
 	path string
 	// body は、ファイルの中身の差分（--- と +++ の行）があったこと。中身の差分があるのに hunk が無ければ読めていない。
-	body      bool
-	hunks     int
-	added     bool
-	deleted   bool
-	binary    bool
-	baseLines []removaltouch.Range
-	headLines []removaltouch.Range
+	body bool
+	// emptyIndex は、index の行が空の中身どうし（足すか消すのが空のファイル）を指すこと。ほかの index の行は中身の差分を伴う。
+	index      bool
+	emptyIndex bool
+	hunks      int
+	added      bool
+	deleted    bool
+	binary     bool
+	baseLines  []removaltouch.Range
+	headLines  []removaltouch.Range
 }
 
 // parsePatch は、[patchArgs] の差分をファイルごとに分ける。rename を分けた差分では、ヘッダの a/ と b/ のパスは同じで、
@@ -131,6 +134,9 @@ func parsePatch(raw string) ([]section, error) {
 			out[len(out)-1].deleted = true
 		case strings.HasPrefix(line, "--- "):
 			out[len(out)-1].body = true
+		case strings.HasPrefix(line, "index "):
+			out[len(out)-1].index = true
+			out[len(out)-1].emptyIndex = emptyIndex(strings.TrimPrefix(line, "index "))
 		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
 			out[len(out)-1].binary = true
 		case strings.HasPrefix(line, "@@"):
@@ -153,7 +159,7 @@ func parsePatch(raw string) ([]section, error) {
 		return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文が途中で終わっています", out[len(out)-1].path)
 	}
 	for _, s := range out {
-		if s.body && !s.binary && len(s.baseLines) == 0 && len(s.headLines) == 0 {
+		if (s.body || (s.index && !s.emptyIndex)) && !s.binary && s.hunks == 0 {
 			return nil, xerrors.Wrapf(errPatch, "%s: 中身の差分に hunk がありません", s.path)
 		}
 	}
@@ -161,6 +167,17 @@ func parsePatch(raw string) ([]section, error) {
 }
 
 func hasHunk(s section) bool { return s.hunks > 0 }
+
+// emptyBlob は、空の中身の blob の名前の頭。
+const emptyBlob = "e69de29"
+
+// emptyIndex は、index の行の値（"<旧>..<新>[ <mode>]"）が、無い中身と空の中身だけを指すかを返す。
+func emptyIndex(v string) bool {
+	ids, _, _ := strings.Cut(v, " ")
+	a, b, ok := strings.Cut(ids, "..")
+	empty := func(id string) bool { return strings.Trim(id, "0") == "" || strings.HasPrefix(id, emptyBlob) }
+	return ok && empty(a) && empty(b)
+}
 
 func headerPath(rest string) (string, error) {
 	n := len(rest)
@@ -241,7 +258,7 @@ func readSide(g gitReader, rev, path string, ranges []removaltouch.Range) (strin
 		n++
 	}
 	for _, r := range ranges {
-		if r.Start < 1 || r.Start+r.Count-1 > n {
+		if r.Start < 1 || r.Start > n || r.Count > n-r.Start+1 {
 			return "", xerrors.Wrapf(errPatch, "%s: hunk の範囲 %d+%d が %s の %d 行を超えます", path, r.Start, r.Count, rev, n)
 		}
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,7 +195,7 @@ func Test_run_changes_removal(t *testing.T) {
 	})
 }
 
-func Test_removalTouched_gitFailure(t *testing.T) {
+func Test_removalTouched(t *testing.T) {
 	t.Parallel()
 	errBoom := xerrors.New("boom")
 	scope := func(_, _ string) ([]byte, error) { return []byte(scopeDecl), nil }
@@ -267,16 +268,18 @@ func Test_parsePatch(t *testing.T) {
 			"diff --git a/d b/d\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-z\n" +
 			"diff --git a/p.png b/p.png\nBinary files a/p.png and b/p.png differ\n" +
 			"diff --git a/m b/m\nold mode 100644\nnew mode 100755\n" +
-			"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n"
+			"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n" +
+			"diff --git a/f b/f\ndeleted file mode 100644\nindex e69de29..0000000\n"
 		got, err := parsePatch(raw)
 		require.NoError(t, err)
 		assert.Equal(t, []section{
-			{path: "x", body: true, hunks: 2, baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
+			{path: "x", body: true, index: true, hunks: 2, baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
 			{path: "n", added: true, hunks: 1, headLines: []removaltouch.Range{{Start: 1, Count: 1}}},
 			{path: "d", deleted: true, hunks: 1, baseLines: []removaltouch.Range{{Start: 1, Count: 1}}},
 			{path: "p.png", binary: true},
 			{path: "m"},
-			{path: "e", added: true},
+			{path: "e", added: true, index: true, emptyIndex: true},
+			{path: "f", deleted: true, index: true, emptyIndex: true},
 		}, got)
 	})
 
@@ -290,15 +293,16 @@ func Test_parsePatch(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		for name, raw := range map[string]string{
-			"引用符で囲まれたパス":      "diff --git \"a/x\\ty\" \"b/x\\ty\"\n",
-			"a と b のパスが違う":    "diff --git a/x b/y\n",
-			"読めない hunk の見出し":  "diff --git a/x b/x\n@@ bogus @@\n",
-			"見出しの前の行":         "garbage\n",
-			"短すぎる見出し":         "diff --git a\n",
-			"中身の差分に hunk が無い": "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n",
-			"本文の行が見出しより少ない":   "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n+b\ndiff --git a/y b/y\n",
-			"本文の行が見出しより多い":    "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c\n",
-			"本文が途中で終わる":       "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b",
+			"引用符で囲まれたパス":           "diff --git \"a/x\\ty\" \"b/x\\ty\"\n",
+			"a と b のパスが違う":         "diff --git a/x b/y\n",
+			"読めない hunk の見出し":       "diff --git a/x b/x\n@@ bogus @@\n",
+			"見出しの前の行":              "garbage\n",
+			"短すぎる見出し":              "diff --git a\n",
+			"中身の差分に hunk が無い":      "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n",
+			"本文の行が見出しより少ない":        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n+b\ndiff --git a/y b/y\n",
+			"本文の行が見出しより多い":         "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c\n",
+			"中身の index があるのに本文が無い": "diff --git a/x b/x\nindex 1111111..2222222 100644\n",
+			"本文が途中で終わる":            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b",
 		} {
 			t.Run(name+"なら errPatch", func(t *testing.T) {
 				t.Parallel()
@@ -335,15 +339,6 @@ func Test_hasSelect(t *testing.T) {
 	t.Run("select の検査が1つでもあれば真", func(t *testing.T) {
 		t.Parallel()
 		assert.True(t, hasSelect(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}, {Name: "b", Select: checksdecl.SelectRemoval}}}))
-	})
-}
-
-func Test_patchArgs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("パスを引用符で囲まず、rename を分け、文脈と外部の差分と変換を使わない", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
 	})
 }
 
@@ -453,12 +448,13 @@ func Test_fileChange(t *testing.T) {
 		assert.Equal(t, "a\nb\n", fc.Head)
 	})
 
-	t.Run("モードだけの変更は先の版を読む", func(t *testing.T) {
+	t.Run("モードだけの変更は先の版を読み、判定へ渡す", func(t *testing.T) {
 		t.Parallel()
 		var seen []string
-		_, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x"})
+		fc, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x"})
 		require.NoError(t, err)
 		assert.Equal(t, []string{"head:x"}, seen)
+		assert.Equal(t, "a\nb\n", fc.Head)
 	})
 
 	t.Run("hunk の範囲が中身の行の数を超えれば errPatch", func(t *testing.T) {
@@ -466,5 +462,69 @@ func Test_fileChange(t *testing.T) {
 		var seen []string
 		_, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x", headLines: []removaltouch.Range{{Start: 2, Count: 2}}})
 		require.ErrorIs(t, err, errPatch)
+	})
+}
+
+func Test_hasHunk(t *testing.T) {
+	t.Parallel()
+
+	t.Run("hunk を読んだファイルは真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, hasHunk(section{hunks: 1}))
+	})
+
+	t.Run("hunk を読んでいないファイルは偽", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasHunk(section{}))
+	})
+}
+
+func Test_emptyIndex(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		v    string
+		want bool
+	}{
+		"空のファイルを足す":     {"0000000..e69de29", true},
+		"空のファイルを消す":     {"e69de29..0000000 100644", true},
+		"中身のあるファイルを変える": {"1111111..2222222 100644", false},
+		"中身のあるファイルを足す":  {"0000000..2222222", false},
+		"区切りが無い":        {"1111111", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, emptyIndex(c.v))
+		})
+	}
+}
+
+func Test_readSide(t *testing.T) {
+	t.Parallel()
+	g := gitReader{show: func(_, _ string) ([]byte, error) { return []byte("a\nb"), nil }}
+
+	t.Run("範囲が行の数に収まれば中身を返す（末尾の改行が無くても最後の行を数える）", func(t *testing.T) {
+		t.Parallel()
+		got, err := readSide(g, "head", "x", []removaltouch.Range{{Start: 2, Count: 1}})
+		require.NoError(t, err)
+		assert.Equal(t, "a\nb", got)
+	})
+
+	for name, r := range map[string]removaltouch.Range{
+		"範囲の終わりが行の数を超える": {Start: 2, Count: 2},
+		"開始が0":         {Start: 0, Count: 1},
+		"開始が int の最大値": {Start: math.MaxInt, Count: 2},
+	} {
+		t.Run(name+"なら errPatch", func(t *testing.T) {
+			t.Parallel()
+			_, err := readSide(g, "head", "x", []removaltouch.Range{r})
+			require.ErrorIs(t, err, errPatch)
+		})
+	}
+
+	t.Run("読めなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := readSide(gitReader{show: func(_, _ string) ([]byte, error) { return nil, errGit }}, "head", "x", nil)
+		require.ErrorIs(t, err, errGit)
 	})
 }

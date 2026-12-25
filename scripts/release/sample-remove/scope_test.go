@@ -269,6 +269,15 @@ func Test_checkSelectChecks(t *testing.T) {
 		assert.Contains(t, err.Error(), "repo-lint")
 	})
 
+	// 件数だけを比べると、select を別の検査へ移しても通り、その検査が関わらない変更で省かれる。
+	t.Run("同じ3件でも検査の名前が違えば errSelectChecks", func(t *testing.T) {
+		t.Parallel()
+		sel := maps.Clone(all)
+		delete(sel, "sample-remove-tree")
+		sel["repo-lint"] = checksdecl.SelectRemoval
+		require.ErrorIs(t, checkSelectChecks(declOf(sel)), errSelectChecks)
+	})
+
 	t.Run("取り除いた後の木を検査する検査が select を持たなければ errSelectChecks", func(t *testing.T) {
 		t.Parallel()
 		sel := maps.Clone(all)
