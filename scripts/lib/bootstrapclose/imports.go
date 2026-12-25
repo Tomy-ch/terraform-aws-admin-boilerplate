@@ -12,8 +12,8 @@ import (
 	"github.com/hashicorp/hcl/v2"
 	"github.com/hashicorp/hcl/v2/hclsyntax"
 
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/cientry"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -157,7 +157,7 @@ func ReadImports(fsys fs.FS, env string) ([]string, error) {
 	dir := cientry.RootIdentity.Dir(env)
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrInput, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrInput, inputErrFormat, dir, err)
 	}
 	var out []string
 	for _, e := range entries {
@@ -183,7 +183,7 @@ func ReadImports(fsys fs.FS, env string) ([]string, error) {
 func readImportFile(fsys fs.FS, file string) ([]string, error) {
 	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrInput, "%s: %v", file, err)
+		return nil, xerrors.Wrapf(ErrInput, inputErrFormat, file, err)
 	}
 	f, diags := hclsyntax.ParseConfig(raw, file, hcl.InitialPos)
 	if diags.HasErrors() {

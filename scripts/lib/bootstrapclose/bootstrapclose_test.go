@@ -1,6 +1,7 @@
 package bootstrapclose
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -11,9 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
+	"scripts/lib/cientry"
 )
 
 var decl = Decl{ManagementEnv: "admin", Usecases: []string{"deployment-identity", "state-backend"}}
@@ -400,6 +401,38 @@ func TestCheckMember(t *testing.T) {
 			require.ErrorIs(t, err, ErrInput)
 		})
 	}
+}
+
+func Test_tallyPlan(t *testing.T) {
+	t.Parallel()
+
+	mine := []Target{{From: "module.state_backend_log_archive", Env: "log-archive", Usecase: "state-backend"}}
+
+	t.Run("managed の変わる resource を数え、変更の無い resource をメンバーの module ごとに数える", func(t *testing.T) {
+		t.Parallel()
+		var p planJSON
+		require.NoError(t, json.Unmarshal([]byte(`{"resource_changes": [
+			{"address": "module.state_backend.module.s3.aws_s3_bucket.this", "mode": "managed", "change": {"actions": ["no-op"]}},
+			{"address": "module.state_backend.aws_s3_bucket_policy.this", "mode": "managed", "change": {"actions": ["no-op"]}},
+			{"address": "module.state_backend.aws_kms_key.this", "mode": "managed", "change": {"actions": ["update"]}},
+			{"address": "module.other.aws_iam_role.this", "mode": "managed", "change": {"actions": ["no-op"]}},
+			{"address": "data.aws_caller_identity.current", "mode": "data", "change": {"actions": ["read"]}}
+		]}`), &p))
+		changes, held := tallyPlan(p, mine)
+		assert.Equal(t, 1, changes)
+		assert.Equal(t, map[string]int{"module.state_backend": 2}, held)
+	})
+
+	t.Run("名前が module の address で始まるだけの別の module は数えない", func(t *testing.T) {
+		t.Parallel()
+		var p planJSON
+		require.NoError(t, json.Unmarshal([]byte(`{"resource_changes": [
+			{"address": "module.state_backend_x.aws_s3_bucket.this", "mode": "managed", "change": {"actions": ["no-op"]}}
+		]}`), &p))
+		changes, held := tallyPlan(p, mine)
+		assert.Zero(t, changes)
+		assert.Empty(t, held)
+	})
 }
 
 func TestCheckManagement(t *testing.T) {

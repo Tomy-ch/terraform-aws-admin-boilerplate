@@ -4,6 +4,28 @@ name: Go Cooldown
 # detector for a bypassed one — README.md の「Go のクールダウン」.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/settings/checks.json'
+      - '.github/workflows/go-cooldown.yaml'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/go-cooldown-bypass.toml'
+      - 'scripts/toolchain/go-cooldown'
+      - 'scripts/toolchain/go-cooldown/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+  # check-triggers:end
   schedule:
     - cron: '15 2 * * 1'
   workflow_dispatch:
@@ -11,6 +33,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: go-cooldown-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   go-cooldown:

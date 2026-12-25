@@ -1,43 +1,43 @@
-# Terraform の語彙
+# Terraform vocabulary
 
-`make graphify` が作るグラフ（`tmp/graphify/graphify-out/graph.json`）の、ノードの名前と辺の種類の読み方。
-抽出は tree-sitter の HCL の AST で行い、LLM を使わない。
+How to read node names and edge kinds in the graph `make graphify` builds (`tmp/graphify/graphify-out/graph.json`).
+Extraction uses tree-sitter's HCL AST and uses no LLM.
 
-## ノード
+## Nodes
 
-ノードの `label` が、Terraform のアドレスに近い形で種類を表す。
+A node's `label` shows its kind in a form close to a Terraform address.
 
-| `label` の形 | 表すもの |
+| `label` form | What it represents |
 | --- | --- |
-| `<type>.<name>`（例 `aws_s3_bucket.this`） | `resource` ブロック |
-| `data.<type>.<name>` | `data` ブロック |
-| `var.<name>` | `variable` ブロック |
-| `local.<name>` | `locals` の1項目 |
-| `output.<name>` | `output` ブロック |
-| `module.<name>` | `module` の呼び出し |
-| `Terraform module: <dir>` | 呼び出された module のディレクトリ（`module_source` の行き先） |
+| `<type>.<name>` (e.g. `aws_s3_bucket.this`) | A `resource` block |
+| `data.<type>.<name>` | A `data` block |
+| `var.<name>` | A `variable` block |
+| `local.<name>` | One entry of `locals` |
+| `output.<name>` | An `output` block |
+| `module.<name>` | A `module` call |
+| `Terraform module: <dir>` | The directory of a called module (the target of `module_source`) |
 
-どのノードも次を持つ。
+Every node has the following.
 
-- `source_file` —— 定義している `.tf` のパス（抽出の起点からの相対）
-- `source_location` —— 定義の先頭の行（`L<行>`）
-- `attributes` —— ブロックの引数のうち、AST から字面で読めたもの（式は文字列のまま）
+- `source_file` — the path of the defining `.tf` (relative to the extraction root)
+- `source_location` — the first line of the definition (`L<line>`)
+- `attributes` — the block's arguments that could be read literally from the AST (expressions stay as strings)
 
-`*.tftest.hcl` は読むが、シンボルを持たないので、ほとんどノードにならない。
+`*.tftest.hcl` is read, but it holds no symbols, so it rarely becomes a node.
 
-## 辺
+## Edges
 
-| `relation` | 向き | 表すもの |
+| `relation` | Direction | What it represents |
 | --- | --- | --- |
-| `references` | 参照する側 → 参照される側 | 式の中の参照（`aws_s3_bucket.this.id`、`var.x`、`local.y`、`module.m.out`） |
-| `contains` | ファイルやまとまり → ブロック | そのブロックがどこに書かれているか |
-| `depends_on` | 書いた側 → 名指された側 | `depends_on` 引数で明示した順序 |
-| `module_source` | `module.<name>` → `Terraform module: <dir>` | module の呼び出しと、その `source` のディレクトリ |
+| `references` | referrer → referenced | A reference inside an expression (`aws_s3_bucket.this.id`, `var.x`, `local.y`, `module.m.out`) |
+| `contains` | file or grouping → block | Where the block is written |
+| `depends_on` | declaring side → named side | An ordering stated explicitly with the `depends_on` argument |
+| `module_source` | `module.<name>` → `Terraform module: <dir>` | A module call and the directory of its `source` |
 
-## 読むときの限界
+## Limits when reading
 
-- 辺になるのは、字面に現れた参照だけである。`for_each`・`count` の展開、`dynamic` ブロックの中身、
-  文字列から組み立てた名前、外から渡る値は辺にならないか、展開前の1本になる。
-- 辺が無いことは、依存が無いことを意味しない。使われていない・安全だ、の根拠にしない。
-- 抽出の起点はリポジトリ全体なので、同じ名前のブロック（各 module の `aws_s3_bucket.this` など）が
-  別々のノードとして並ぶ。どれかは `source_file` で見分ける。
+- Only references that appear literally become edges. `for_each` and `count` expansion, the contents of `dynamic` blocks,
+  names assembled from strings, and values passed in from outside do not become edges, or become a single pre-expansion edge.
+- A missing edge does not mean a missing dependency. Never use it as grounds for "unused" or "safe".
+- The extraction root is the whole repository, so blocks with the same name (such as `aws_s3_bucket.this` in each module)
+  appear as separate nodes. Tell which one is which by `source_file`.

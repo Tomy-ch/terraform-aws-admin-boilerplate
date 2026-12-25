@@ -1,8 +1,8 @@
 package agentrules
 
 import (
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/branchdecl"
+	"scripts/lib/makedecl"
 )
 
 // MakeTargetsFile は、make の禁止を書く Codex の rules の生成物の path。
@@ -36,6 +36,9 @@ func Generate(stmts []makedecl.Statement, recipes map[string][]string, branches 
 	}
 	verdicts, err := MakeVerdicts(info, recipes, makeRules, unmaskVars)
 	if err != nil {
+		return Output{}, err
+	}
+	if err := checkRecovery(info); err != nil {
 		return Output{}, err
 	}
 	files, err := RenderCodexFiles(ops)

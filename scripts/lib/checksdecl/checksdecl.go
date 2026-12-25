@@ -1,4 +1,4 @@
-// Package checksdecl は、gate が呼ぶ検査と path の対応の宣言（`.github/settings/checks.json`）を読む
+// Package checksdecl は、検査と path の対応の宣言（`.github/settings/checks.json`）を読む
 // （ADR-0603 決定17・19・20）。複数の道具がこの宣言を読む。各々が読むと、
 // 一方だけが読める宣言が生まれ、もう一方は黙って検査の対象を失う。
 package checksdecl
@@ -9,14 +9,14 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // File は、宣言のリポジトリ直下からの位置。
 const File = ".github/settings/checks.json"
 
 // 検査の scope（tree: 木だけで決まる検査、change: 変更の範囲で決まる検査、pr: 変更の外の状態で結果が変わり、Pull Request
-// でだけ走らせる検査）と、走る base の役割。線の検証は pr の検査を呼ばない（ADR-0603 決定51）。
+// でだけ走らせる検査）と、走る base の役割。線の検証は pr の検査を待たない（ADR-0603 決定51）。
 const (
 	ScopeTree   = "tree"
 	ScopeChange = "change"
@@ -24,6 +24,10 @@ const (
 
 	BaseLine   = "line"
 	BaseDeploy = "deploy"
+
+	// SelectRemoval は、サンプルを取り除いた後の木を検査する検査を、path ではなく変更が取り除きに関わるかで選ぶ印
+	// （ADR-0603 決定17）。
+	SelectRemoval = "removal"
 )
 
 var (
@@ -37,7 +41,7 @@ var (
 	envRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 )
 
-// Check は、gate が呼ぶ検査1つの宣言。Name は gate の workflow の caller の job id で、needs の key になる。
+// Check は、検査1つの宣言。検査を呼ぶ workflow では、呼び出しの job の id が [CallerJob] の Name になる。
 type Check struct {
 	Name     string   `json:"name"`
 	Workflow string   `json:"workflow"`
@@ -49,9 +53,11 @@ type Check struct {
 	Bases []string `json:"bases,omitempty"`
 	// Contexts は、plan_env を持つ検査が、その env のデプロイブランチの ruleset で直接 required とする context。
 	Contexts []string `json:"contexts,omitempty"`
-	// Parts は、1つの job の中で step ごとに入力で選ぶ部分。持つ検査の Paths は、部分の Paths の和（[UnionPaths]）に
-	// 一致させる。
+	// Parts は、検査の workflow が [SelectJob] で選び、step ごとに走らせる部分。持つ検査の Paths は、部分の Paths の和
+	// （[UnionPaths]）に一致させる。
 	Parts []Part `json:"parts,omitempty"`
+	// Select は、paths に代わる選び方。値は [SelectRemoval] だけで、持つ検査は [Change.RemovalTouched] で走る。
+	Select string `json:"select,omitempty"`
 }
 
 // Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
@@ -111,6 +117,9 @@ func Parse(raw []byte) (Decl, error) {
 		case c.Bases != nil && !validBases(c.Bases):
 			return Decl{}, at("bases は %q と %q の重複の無い空でない配列にします", BaseLine, BaseDeploy)
 		}
+		if err := validSelect(c, at); err != nil {
+			return Decl{}, err
+		}
 		for _, p := range c.Paths {
 			if err := ValidateGlob(p); err != nil {
 				return Decl{}, at("%v", err)
@@ -125,6 +134,24 @@ func Parse(raw []byte) (Decl, error) {
 		return Decl{}, err
 	}
 	return d, nil
+}
+
+// validSelect は、select を持つ検査 c の形を検めます。select の検査は、線の検証が絞らずに走らせる検査（scope が tree で
+// required）に限る —— 線の検証に無い検査を規則で省くと、省いた変更で誰も走らせない。
+func validSelect(c Check, at func(string, ...any) error) error {
+	switch {
+	case c.Select == "":
+		return nil
+	case c.Select != SelectRemoval:
+		return at("select は %q だけです", SelectRemoval)
+	case len(c.Paths) > 0:
+		return at("select を持つ検査の paths は空の配列にします")
+	case c.Parts != nil || c.PlanEnv != "":
+		return at("select を持つ検査は parts と plan_env を持てません")
+	case c.Scope != ScopeTree || !c.IsRequired():
+		return at("select を持つ検査は scope を %q、required を true にします", ScopeTree)
+	}
+	return nil
 }
 
 // uniquePartNames は、宣言 d の部分の名前が、検査の名前 seen とも他の部分の名前とも重ならないことを確かめます。seen へ
@@ -142,7 +169,7 @@ func uniquePartNames(d Decl, seen map[string]bool) error {
 }
 
 // validParts は、検査 c の部分の形を検めます。部分は plan_env を持たない検査にだけ1つ以上置き、どの部分も名前と paths を持つ。
-// 検査の paths は部分の paths の和に一致させる —— 2か所に書いた片方だけを直すと、gate が束の job を呼ばない変更で部分の
+// 検査の paths は部分の paths の和に一致させる —— 2か所に書いた片方だけを直すと、束の workflow が起動しない変更で部分の
 // 入力が変わる。
 func validParts(c Check, at func(string, ...any) error) error {
 	if c.Parts == nil {
@@ -171,7 +198,7 @@ func validParts(c Check, at func(string, ...any) error) error {
 }
 
 // UnionPaths は、部分の paths の和を、初めて現れた順に重複を除いて返します。どれかの部分の paths が空なら空 —— その部分は
-// 常に走るので、束の job も常に起動する。
+// 常に走るので、束の workflow も常に起動する。
 func UnionPaths(parts []Part) []string {
 	out := []string{}
 	seen := map[string]bool{}
@@ -209,14 +236,23 @@ func sameSet(a, b []string) bool {
 	return true
 }
 
-// PartRef は、検査 check の部分 part を、gate の changes の job の出力（run）と、束の workflow の step の選びで名指す字面。
+// PartRef は、検査 check の部分 part を、[SelectJob] の出力 run と、束の workflow の step の選びで名指す字面。
 func PartRef(check, part string) string { return check + ":" + part }
 
-// PartSelection は、束の workflow で部分 part の step の if: の末尾に && で置く選びの式。入力 selected が空（gate でない
-// 呼び手か、changes の job が落ちた gate）なら真で、全部の部分を走らせる。
-func PartSelection(check, part string) string {
-	return "(inputs.selected == '' || contains(fromJSON(inputs.selected), '" + PartRef(check, part) + "'))"
+// SelectJob は、変更から走らせる検査か部分を選ぶ job の id。選んだものの JSON の配列を、出力 run に書く。
+const SelectJob = "select"
+
+// SelectedRun は、[SelectJob] を needs に持つ job が、選びを読む式。Pull Request でない起動と、取り除いた後の木での起動では
+// 空になる。
+const SelectedRun = "needs." + SelectJob + ".outputs.run"
+
+// Selection は、検査か部分の名前 name が選ばれたかの式。選びが空なら真で、全部を走らせる。
+func Selection(name string) string {
+	return SelectedRun + " == '' || contains(fromJSON(" + SelectedRun + "), '" + name + "')"
 }
+
+// PartSelection は、束の workflow で部分 part の step の if: の末尾に && で置く選びの式。
+func PartSelection(check, part string) string { return "(" + Selection(PartRef(check, part)) + ")" }
 
 // Unit は、宣言の検査か部分の名前 name の、paths と、それを走らせる workflow を返します。無ければ ok が false。
 func (d Decl) Unit(name string) (paths []string, workflow string, ok bool) {
@@ -242,8 +278,8 @@ func (d Decl) Names() []string {
 	return out
 }
 
-// CallerPrefix は、gate と線の検証の workflow で検査を呼ぶ caller の job の id の接頭辞。skip された caller の
-// job はその id を名前とする check を作るので、検査の job と名前を分け、skipped（成功と数える）の check が同じ
+// CallerPrefix は、検査を呼ぶ caller の job の id の接頭辞。skip された caller の job はその id を名前とする check を
+// 作るので、検査の job と名前を分け、skipped（成功と数える）の check が同じ
 // 名前の required の context に重ならないようにする（ADR-0603 決定38）。
 const CallerPrefix = "call-"
 
@@ -312,4 +348,17 @@ func (c Check) RunsOn(role string) bool {
 		}
 	}
 	return false
+}
+
+// Format は、宣言 d を、宣言のファイルの字面（2つの空白の字下げ、HTML の文字を逃がさない、末尾の改行）で返します。宣言の
+// ファイルはこの字面で書く —— 道具が宣言を書き直しても、触らない項の字面が変わらない。
+func Format(d Decl) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(d); err != nil {
+		return nil, xerrors.Wrapf(ErrDecl, "%v", err)
+	}
+	return b.Bytes(), nil
 }

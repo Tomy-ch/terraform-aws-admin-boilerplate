@@ -1,4 +1,4 @@
-# ADR-0101: subnet を private と isolated の2つの tier に分け、CIDR を固定の slot で割り付ける
+# ADR-0101: Split subnets into two tiers, private and isolated, and allocate CIDRs in fixed slots
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,56 +7,56 @@
 
 ## Context
 
-subnet の CIDR を変えると subnet は置換になり、その中の ENI を持つ資源も作り直しになる（repository-wide/ADR-0202 (internal-topology-as-implementation-detail) 決定8）。tier や AZ を後から足したときに既存の CIDR が動かない割り付けを、最初に決める必要がある。外部 egress を有効にした環境でも、データの層は VPC の外への経路を持たないことが求められる（repository-wide/ADR-0301 (least-privilege-policy) 決定16）。
+Changing a subnet's CIDR replaces the subnet, and the resources that hold ENIs inside it are also recreated (repository-wide/ADR-0202 (internal-topology-as-implementation-detail) decision 8). An allocation in which existing CIDRs do not move when tiers or AZs are added later must be decided first. Even in an environment with external egress enabled, the data tier is required to have no route out of the VPC (repository-wide/ADR-0301 (least-privilege-policy) decision 16).
 
 ## Decision
 
-1. tier は `private`（workload）と `isolated`（データの層）の2つとする。どちらも VPC の外への経路を持たない。外部 egress を有効にした環境でも、`isolated` は経路を持たない。
-2. VPC の CIDR を 16 に分け（`cidrsubnet(cidr, 4, n)`）、4つずつを slot とする。slot 0 を `private`、slot 1 を `isolated` に充て、slot 2（公開の入口）と slot 3（外部 egress）を後続の tier のために空ける。各 slot の中の位置は `availability_zone_ids` の位置で決まる。
-3. AZ は AZ の名前ではなく AZ の ID で受ける。AZ の名前と物理的なゾーンの対応はアカウントごとに異なり、ID はアカウントをまたいで同じゾーンを指す。2 個から 4 個とする。
-4. `availability_zone_ids` の途中の要素を消すか並べ替えると、それより後ろの subnet が置換になる。AZ を足すときは末尾に足す。
-5. VPC の CIDR は `/16` から `/24` とする。`/24` のとき subnet は `/28`（AWS の最小）になる。
-6. Route Table は tier と AZ の組ごとに1つ置く。外部 egress の経路は AZ ごとの装置を指すので、後から分けると関連付けの付け替えになる。
-7. tier の集合と割り付けは独自判断（repository-wide/ADR-0207 (default-value-policy) 決定3 の優先順位6）であり、理由の記録は本 ADR とする（同 決定4）。
+1. There are two tiers, `private` (workload) and `isolated` (the data tier). Neither has a route out of the VPC. Even in an environment with external egress enabled, `isolated` has no route out of the VPC.
+2. Split the VPC's CIDR into 16 (`cidrsubnet(cidr, 4, n)`), and make each group of four a slot. Assign slot 0 to `private` and slot 1 to `isolated`, and leave slot 2 (public entry) and slot 3 (external egress) free for later tiers. The position inside each slot is determined by the position in `availability_zone_ids`.
+3. AZs are received by AZ ID, not by AZ name. The mapping between AZ names and physical zones differs per account, and an ID points to the same zone across accounts. There are 2 to 4 of them.
+4. Removing or reordering an element in the middle of `availability_zone_ids` replaces the subnets after it. When adding an AZ, add it at the end.
+5. The VPC's CIDR is `/16` to `/24`. At `/24`, the subnets become `/28` (the AWS minimum).
+6. Place one Route Table per pair of tier and AZ. External egress routes point to per-AZ devices, so splitting later means reassigning associations.
+7. The set of tiers and the allocation are an independent judgment (priority 6 of repository-wide/ADR-0207 (default-value-policy) decision 3), and the record of the reason is this ADR (decision 4 of the same).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: AZ の数を受けて、使える AZ を先頭から選ぶ（`aws-ia/vpc` の `az_count`）
+### Option A: Receive the number of AZs, and pick usable AZs from the front (`az_count` of `aws-ia/vpc`)
 
-AWS が AZ を足すと選ばれる AZ がずれ、subnet が置換になる。
+When AWS adds an AZ, the selected AZs shift, and the subnets are replaced.
 
-### 案B: tier と subnet の CIDR を入力で受ける（`aws-ia/vpc` の `subnets`）
+### Option B: Receive the tiers and the subnet CIDRs as inputs (`subnets` of `aws-ia/vpc`)
 
-subnet の構成が Provider の表現の素通しになる（repository-wide/ADR-0101 (architecture-principles) 決定9、repository-wide/ADR-0204 (no-generic-escape-hatch) 決定2）。
+The subnet configuration becomes a pass-through of the Provider's representation (repository-wide/ADR-0101 (architecture-principles) decision 9, repository-wide/ADR-0204 (no-generic-escape-hatch) decision 2).
 
-### 案C: tier を1つにする
+### Option C: Use a single tier
 
-外部 egress を有効にしたとき、データの層を経路のある subnet から付け替える（置換）ことになる。
+When external egress is enabled, the data tier would have to be moved off the subnet that has a route (a replacement).
 
-### 案D: isolated の tier に custom の Network ACL を置く
+### Option D: Place a custom Network ACL on the isolated tier
 
-経路の無い tier では遮断を足さない。Network ACL は stateless で、gateway 型の VPC Endpoint への通信を消費者が足すたびに規則の変更が要る。
+A tier with no route does not get added blocking. A Network ACL is stateless, and every time a consumer adds traffic to a gateway-type VPC Endpoint, a rule change is needed.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- VPC の半分（slot 2・3）は、公開の入口と外部 egress を持たない環境では使われない。
-- AZ が1つの構成と5つ以上の構成、tier と CIDR の自由な指定、custom の Network ACL（README の unsupported）。
+- Half of the VPC (slots 2 and 3) is unused in an environment with no public entry and no external egress.
+- Configurations with one AZ or with five or more AZs, free specification of tiers and CIDRs, and custom Network ACLs (unsupported in the README).
 
-## 保証範囲
+## Guarantee scope
 
-- CIDR の割り付け、AZ を末尾に足しても既存の CIDR が動かないこと、Route Table が tier と AZ の組ごとに1つで経路が空であることは、`internal/subnet-tiers/tests/` が mock の plan で見る。
-- AZ の途中の削除と並べ替えを止める検査は無い。
+- The CIDR allocation, that existing CIDRs do not move when an AZ is added at the end, and that there is one Route Table per pair of tier and AZ with empty routes, are seen by `internal/subnet-tiers/tests/` on a mock plan.
+- There is no check that stops removal or reordering of AZs in the middle.
 
-## 検証方法
+## Verification
 
-- `internal/subnet-tiers/tests/layout.tftest.hcl`・`routing.tftest.hcl`
-- `tests/validation.tftest.hcl` が `cidr` と `availability_zone_ids` の許容値を固定する。
+- `internal/subnet-tiers/tests/layout.tftest.hcl` and `routing.tftest.hcl`
+- `tests/validation.tftest.hcl` fixes the allowed values of `cidr` and `availability_zone_ids`.
 
-## 影響
+## Consequences
 
-- 後続の tier（公開の入口、外部 egress）は slot 2・3 から切り出すので、既存の subnet を動かさずに足せる。
+- Later tiers (public entry, external egress) are cut out of slots 2 and 3, so they can be added without moving existing subnets.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 外部 egress の tier が AZ あたり2つ以上の subnet を要し、slot 3 に収まらないとき（#27）。
-- AZ の途中の削除を止める検査（Policy による置換の検出）を足すとき（#813）。
+- When the external egress tier needs two or more subnets per AZ and does not fit in slot 3 (#27).
+- When a check that stops removal of AZs in the middle (detection of replacement by Policy) is added (#813).

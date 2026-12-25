@@ -123,6 +123,39 @@ func Test_gitEnvVars(t *testing.T) { //nolint:paralleltest // パッケージ変
 		_, err := gitEnvVars()
 		require.ErrorIs(t, err, errGitEnvVars)
 	})
+
+	// hook が渡す GIT_DIR と GIT_INDEX_FILE を継いだまま一時リポジトリへ git -C を打つと、外側の
+	// リポジトリが書き換わる。gitEnvVars の一覧を外すと、外側は変わらない。
+	t.Run("外側のリポジトリ_事故の再現と防御", func(t *testing.T) {
+		t.Parallel()
+
+		names, err := gitEnvVars()
+		require.NoError(t, err)
+		clean := withoutVars(os.Environ(), names)
+
+		t.Run("外さなければ外側が変わる", func(t *testing.T) {
+			t.Parallel()
+
+			outer := initRepo(t, clean)
+			before := snapshot(t, outer)
+			commitIn(t, t.TempDir(), leakInto(clean, outer))
+
+			assert.NotEqual(t, before, snapshot(t, outer))
+		})
+
+		t.Run("外せば外側は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			outer := initRepo(t, clean)
+			before := snapshot(t, outer)
+			env := withoutVars(leakInto(clean, outer), names)
+			inner := t.TempDir()
+			git(t, inner, env, "init", "-q")
+			commitIn(t, inner, env)
+
+			assert.Equal(t, before, snapshot(t, outer))
+		})
+	})
 }
 
 func Test_withoutGitEnv(t *testing.T) {
@@ -137,39 +170,6 @@ func Test_withoutGitEnv(t *testing.T) {
 	t.Run("空なら空", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, withoutGitEnv(nil))
-	})
-}
-
-// hook が渡す GIT_DIR と GIT_INDEX_FILE を継いだまま一時リポジトリへ git -C を打つと、外側の
-// リポジトリが書き換わる。gitEnvVars の一覧を外すと、外側は変わらない。
-func Test_外側のリポジトリ_事故の再現と防御(t *testing.T) {
-	t.Parallel()
-
-	names, err := gitEnvVars()
-	require.NoError(t, err)
-	clean := withoutVars(os.Environ(), names)
-
-	t.Run("外さなければ外側が変わる", func(t *testing.T) {
-		t.Parallel()
-
-		outer := initRepo(t, clean)
-		before := snapshot(t, outer)
-		commitIn(t, t.TempDir(), leakInto(clean, outer))
-
-		assert.NotEqual(t, before, snapshot(t, outer))
-	})
-
-	t.Run("外せば外側は変わらない", func(t *testing.T) {
-		t.Parallel()
-
-		outer := initRepo(t, clean)
-		before := snapshot(t, outer)
-		env := withoutVars(leakInto(clean, outer), names)
-		inner := t.TempDir()
-		git(t, inner, env, "init", "-q")
-		commitIn(t, inner, env)
-
-		assert.Equal(t, before, snapshot(t, outer))
 	})
 }
 

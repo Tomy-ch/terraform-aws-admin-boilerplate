@@ -1,17 +1,50 @@
 name: Go Lint
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/workflows/go-lint.yaml'
+      - '.github/settings/checks.json'
+      - 'scripts/**/*.go'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.golangci.yaml'
+      - '.makefiles/go'
+      - '.makefiles/go/**'
+      - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
-    # sample:begin
+    # remover:begin
     inputs:
       remove_samples:
         description: サンプルを取り除いた後の木で走らせるか（removed-tree-verify が true で渡す）
         type: boolean
         default: false
-    # sample:end
+    # remover:end
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: go-lint-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.remove_samples && '-remove_samples' || '' }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   go-lint:
@@ -127,11 +160,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -162,11 +195,11 @@ jobs:
           exit 0
 
       - name: Comment Go lint result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -305,11 +338,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise

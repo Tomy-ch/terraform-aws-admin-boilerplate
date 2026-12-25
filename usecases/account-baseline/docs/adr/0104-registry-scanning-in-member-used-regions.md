@@ -1,4 +1,4 @@
-# ADR-0104: ECR の registry のスキャンの設定を、管理アカウントの外の使うリージョンに、ENHANCED・継続スキャン・全 repository で置く
+# ADR-0104: Place the ECR registry scanning configuration in the regions in use outside the management account, with ENHANCED, continuous scanning and all repositories
 
 - Status: Accepted
 - Date: 2026-12-10
@@ -7,98 +7,98 @@
 
 ## Context
 
-ECR の registry のスキャンの設定は、アカウント×リージョンに1つである。持ち主は account-baseline である（image-registry/ADR-0301 決定1）。
+The ECR registry scanning configuration exists once per account x region. Its owner is account-baseline (image-registry/ADR-0301 decision 1).
 
-Inspector の ECR のスキャンは、Organizations の Inspector の policy で、管理アカウントの外のメンバーのアカウントの使うリージョンで有効にする（security-tooling/ADR-0401）。Amazon Inspector User Guide は、有効化が「you change the scanning configuration setting for your private registry from basic scanning to enhanced scanning」と書き、頻度と filter については「the configuration settings for basic scanning versus continuous scanning can only be modified in Amazon ECR」と書く。有効化がどの規則を書くかは、公式の文書に無い。ECR User Guide は、規則を渡さない ENHANCED の設定を「continuous scanning for all repositories」とする。filter に当たらない repository はスキャンされない。
+Inspector's ECR scanning is enabled by the Inspector policy of Organizations in the regions in use of the member accounts outside the management account (security-tooling/ADR-0401). The Amazon Inspector User Guide writes that enabling means "you change the scanning configuration setting for your private registry from basic scanning to enhanced scanning". About frequency and filter it writes "the configuration settings for basic scanning versus continuous scanning can only be modified in Amazon ECR". Which rules enabling writes is not in the official documentation. The ECR User Guide describes an ENHANCED configuration given no rules as "continuous scanning for all repositories". A repository that matches no filter is not scanned.
 
-メンバーのアカウントの2つのリージョンでは、有効化の後に ENHANCED・継続スキャン・filter `*` の規則1つが在った（2026-12-10 の読み取り）。
+In two regions of a member account, after enabling, there was one rule of ENHANCED, continuous scanning and filter `*` (a read on 2026-12-10).
 
-Provider の `aws_ecr_registry_scanning_configuration` は、作成と更新で設定を PUT し、削除で BASIC・規則なしを PUT する。
+The Provider's `aws_ecr_registry_scanning_configuration` PUTs the configuration on create and update, and PUTs BASIC with no rules on delete.
 
 ## Decision
 
-1. ECR の registry のスキャンの設定を `scan_type = "ENHANCED"` とし、規則を1つ置く。`scan_frequency = "CONTINUOUS_SCAN"`、filter は `*`（WILDCARD）とする。
-   このリポジトリの開発に使う組織では、Inspector を止める間は `scan_type` を `BASIC` にする（「このリポジトリの運用」）。規則は変えない。 <!-- sample:line -->
-2. 置くのは、管理アカウントの外の5つのアカウントの、使うリージョン（`modules/default-regions` の `used_by_partition`）とする。Inspector が有効な範囲と同じである。
-3. 既に在る設定を import しない。最初の apply は、宣言の値を PUT する。PUT の前の値は plan に出ないので、昇格の直前に、所有者が5つのアカウントの今の値を読む（`make setup-organization-baseline-inspector-member-status`）。宣言と違うアカウントが在れば、昇格を止める。違う値を宣言の値に揃えることは、取り込みではなく変更として、別に承認を得る。
-4. Inspector の有効化は持たない（account-baseline/ADR-0001 決定3）。新しいメンバーのアカウントでは、Inspector の ECR のスキャンが有効になった後に workload root を apply する。
-5. この設定の変更は、CI の apply の role に限る（account-baseline/ADR-0201 の `deny-baseline-stop`）。
+1. The ECR registry scanning configuration is `scan_type = "ENHANCED"` with one rule. It is `scan_frequency = "CONTINUOUS_SCAN"`, and the filter is `*` (WILDCARD).
+   In the organization used to develop this repository, `scan_type` is `BASIC` while Inspector is stopped ("This repository's operation"). The rule does not change. <!-- sample:line -->
+2. It is placed in the regions in use (`used_by_partition` of `modules/default-regions`) of the five accounts outside the management account. This is the same as the scope in which Inspector is enabled.
+3. The existing configuration is not imported. The first apply PUTs the declared values. The values before the PUT do not appear in the plan, so right before promotion the owner reads the current values of the five accounts (`make setup-organization-baseline-inspector-member-status`). If an account differs from the declaration, promotion stops. Aligning a differing value to the declared value is a change, not an import, and gets separate approval.
+4. It does not hold the enabling of Inspector (account-baseline/ADR-0001 decision 3). In a new member account, the workload root is applied after Inspector's ECR scanning has been enabled.
+5. Changes to this configuration are limited to the CI apply role (`deny-baseline-stop` of account-baseline/ADR-0201).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: env の root の `import` block で、既に在る設定を引き取る
+### Option A: Take over the existing configuration with an `import` block in the env root
 
-前の値が plan に出る。ただし env の root の `import` は bootstrap の段2 とアカウント間の所有の移転に限られ（repository-wide/ADR-0202 決定7）、その改定が要る。リージョンを伴う import の ID の形は確かめていない。import だけで変更が無いことを機械で判定する道具も要る。完成した後の木は本決定と同じ宣言になる。
+The previous values appear in the plan. However, `import` in an env root is limited to stage 2 of bootstrap and to transfers of ownership between accounts (repository-wide/ADR-0202 decision 7), and that would need revising. The form of an import ID with a region has not been confirmed. A tool that mechanically judges that there is only an import and no change is also needed. The finished tree would be the same declaration as this decision.
 
-### 案B: 6つのアカウントの、既定で有効な17のリージョンに置く
+### Option B: Place in the 17 regions enabled by default of the six accounts
 
-管理アカウントと、使うリージョンの外では Inspector が有効でない。そこへ ENHANCED を PUT したときの振る舞いは、公式の文書に無い。費用の掛かる検知を使うリージョンに置く決定（repository-wide/ADR-0209 決定1・8）と、管理アカウントを Inspector の範囲から外す決定（security-tooling/ADR-0401 決定6）に合わない。
+Inspector is not enabled in the management account or outside the regions in use. The behavior when ENHANCED is PUT there is not in the official documentation. It does not fit the decision to place costly detection in the regions in use (repository-wide/ADR-0209 decisions 1 and 8) or the decision to exclude the management account from Inspector's scope (security-tooling/ADR-0401 decision 6).
 
-### 案C: 設定を持たず、Inspector の有効化と ECR の既定に任せる
+### Option C: Hold no configuration, and leave it to the enabling of Inspector and the ECR default
 
-頻度と filter を宣言しない。filter を狭める変更も、BASIC に戻る変更も、plan に出ない。
+Frequency and filter are not declared. Neither a change that narrows the filter nor a change back to BASIC appears in the plan.
 
-### 案D: 設定を持たず、SCP で `ecr:PutRegistryScanningConfiguration` を例外なしに拒む
+### Option D: Hold no configuration, and deny `ecr:PutRegistryScanningConfiguration` by SCP without exception
 
-値を宣言しないまま凍る。ずれた値を CI でも直せない。Inspector の有効化の書き手が SCP の対象なら、有効化も止まる（確かめていない）。
+It freezes without declaring the values. Drifted values cannot be fixed even by CI. If the writer of Inspector's enabling is subject to the SCP, enabling also stops (not confirmed).
 
-### 値の代替案
+### Alternatives for the values
 
-- filter を `<project>-<env>/*` にする: 持ち主はアカウントの単位で、ECR の既定と同じ `*` が Inspector の書く値と衝突しない
-- `SCAN_ON_PUSH` の規則を併せて置く: 同じ repository に当たれば継続スキャンが勝つ（ECR User Guide）ので、要らない
+- Make the filter `<project>-<env>/*`: the owner is at the account level, and `*`, the same as the ECR default, does not collide with the value Inspector writes
+- Also place a `SCAN_ON_PUSH` rule: if it matches the same repository, continuous scanning wins (ECR User Guide), so it is not needed
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 高 | 中（範囲の外の振る舞いが不明） | 低 | 中 | 高 |
-| Testability | 中（import の判定の道具が要る） | 中 | 低 | 低 | 高 |
-| Contract Clarity | 中 | 低 | 低 | 低 | 高 |
-| Maintainability | 低（import の残り） | 中 | 高 | 中 | 高 |
-| Scope Control | 低（repository-wide の ADR を広げる） | 低 | 高 | 中 | 高 |
+| Security | High | Medium (behavior outside the scope is unknown) | Low | Medium | High |
+| Testability | Medium (needs a tool to judge the import) | Medium | Low | Low | High |
+| Contract Clarity | Medium | Low | Low | Low | High |
+| Maintainability | Low (import leftovers) | Medium | High | Medium | High |
+| Scope Control | Low (widens a repository-wide ADR) | Low | High | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 最初の apply の前の値を plan で見ること（所有者の読み取りで代える）
-- 管理アカウントと、使うリージョンの外の registry のスキャンの設定
+- Seeing the values before the first apply in the plan (replaced by the owner's read)
+- The registry scanning configuration of the management account and outside the regions in use
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: reference と5つのアカウントの workload root の plan で、この設定が使うリージョンのそれぞれにちょうど1つ在り、値が決定1 のとおりであること。BASIC への変更、規則の欠け、頻度と filter を変える変更、削除と置換を、plan の Policy が止めること。宣言と実際の値のずれが plan に出ること
-  - このリポジトリの開発に使う組織では、Inspector を止める間は、`ENHANCED` の代わりに `BASIC` であること（「このリポジトリの運用」） <!-- sample:line -->
-- 保証しないこと: repository が実際に継続スキャンされること。CI の apply の role が、値を変える PUT を通せること（最初の apply で分かるのは、同じ値の PUT が通ることまで）。所有者の読み取りから PUT までの間に変わった値（最初の apply が黙って宣言の値に揃える）。Inspector を無効にしてから有効にし直した後の値。組織の policy の下で、メンバーの主体が filter を狭められるか。Inspector の有効化の書き手が SCP の対象でないこと
+- Guaranteed: in the plans of the reference and of the workload roots of the five accounts, exactly one of this configuration exists in each region in use, and the values are as in decision 1. The plan's Policy stops a change to BASIC, a missing rule, a change of frequency or filter, and deletion and replacement. Drift between the declaration and the actual values appears in the plan
+  - In the organization used to develop this repository, while Inspector is stopped, it is `BASIC` instead of `ENHANCED` ("This repository's operation") <!-- sample:line -->
+- Not guaranteed: that repositories are actually scanned continuously. That the CI apply role can pass a PUT that changes the values (what the first apply shows is only that a PUT of the same values passes). Values that changed between the owner's read and the PUT (the first apply silently aligns them to the declared values). The values after Inspector is disabled and re-enabled. Whether a member principal can narrow the filter under the organization's policy. That the writer of Inspector's enabling is not subject to the SCP
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/registry-scanning/tests/` が、リージョンごとに1つ、値、空の集合の拒否を、`tests/contract.tftest.hcl` が、env ごとの件数（admin は0、ほかは使うリージョンの数）と、既定でない home のリージョンで集合が追うことを確かめる
-- Policy Test（`make tf-policy`）: `PLAN-RSC-*` が、reference と5つのアカウントの workload root の plan で、使うリージョンのそれぞれにちょうど1つ在ること（0件、欠け、余りで落ちる）と、値を見る。見る属性が無いか unknown なら落ちる。`PLAN-STATE-*` が削除と置換を止める。`PLAN-ORG-09` が `deny-baseline-stop` の拒む Action に `ecr:PutRegistryScanningConfiguration` が在ることを見る
-- drift 0: 各アカウントの最初の apply の後に走った plan に、この設定の差分が無いこと。定期の plan（`terraform-drift.yaml`）で見る
+- Unit Test: `internal/registry-scanning/tests/` confirms one per region, the values, and the rejection of an empty set. `tests/contract.tftest.hcl` confirms the count per env (0 for admin, the number of regions in use for the others) and that the set follows a non-default home region
+- Policy Test (`make tf-policy`): `PLAN-RSC-*` checks, in the plans of the reference and of the workload roots of the five accounts, that exactly one exists in each region in use (it fails on zero, missing or extra), and checks the values. It fails if an attribute it checks is absent or unknown. `PLAN-STATE-*` stops deletion and replacement. `PLAN-ORG-09` checks that `ecr:PutRegistryScanningConfiguration` is among the Actions that `deny-baseline-stop` denies
+- drift 0: the plan run after the first apply of each account has no diff for this configuration. The periodic plan (`terraform-drift.yaml`) checks it
 
-## 影響
+## Consequences
 
-- 5つのアカウントの workload root の apply の role に、この設定の読み書きが要る（deployment-identity/ADR-0201 決定13）
-- CI の egress の class `aws-baseline` に、使うリージョンの ECR の API の宛先が加わる。宛先は class の単位なので、管理アカウントの workload の job にも開く
-- 設定の削除は、同じ `ecr:PutRegistryScanningConfiguration` で BASIC に戻す。apply の role の権限では、作成と削除を分けられない
+- The apply roles of the workload roots of the five accounts need read and write of this configuration (deployment-identity/ADR-0201 decision 13)
+- The ECR API destinations of the regions in use are added to the CI egress class `aws-baseline`. Destinations are per class, so they also open to the management account's workload job
+- Deleting the configuration returns it to BASIC with the same `ecr:PutRegistryScanningConfiguration`. With the apply role's permissions, creation and deletion cannot be separated
 
 <!-- sample:begin -->
-## このリポジトリの運用
+## This repository's operation
 
-この節は、このリポジトリの開発に使う組織にだけ当たる。security-tooling/ADR-0401 の「このリポジトリの運用（公式推奨からの逸脱）」が Inspector を止める間、Inspector は ECR の registry のスキャンの設定を `BASIC` に変え、規則（`CONTINUOUS_SCAN`・`*`・`WILDCARD`）は残す（2026-12-20 の読み取り。5つのアカウントの使うリージョンのすべて）。決定1 の宣言のままでは、各アカウントの plan に `BASIC` から `ENHANCED` への変更が出る。
+This section applies only to the organization used to develop this repository. While "This repository's operation (deviation from the official recommendation)" of security-tooling/ADR-0401 stops Inspector, Inspector changes the ECR registry scanning configuration to `BASIC` and keeps the rule (`CONTINUOUS_SCAN`, `*`, `WILDCARD`) (a read on 2026-12-20, in every region in use of the five accounts). With the declaration of decision 1 as is, a change from `BASIC` to `ENHANCED` appears in the plan of each account.
 
-1. `internal/registry-scanning/main.tf` の `inspector_on`（bool の literal）が `false` の間は、`scan_type = "BASIC"` を宣言する。規則は決定1 のまま。値は organization-baseline の `inspector_on` と同じにする。
-2. 止めるときは、管理アカウントの identity root（Inspector の policy）を先に、5つのアカウントの workload root を後に当てる。後の apply は、Inspector が書いた値と宣言が一致するので PUT しない。
-3. 戻すときも、管理アカウントの identity root を先に、5つのアカウントの workload root を後に当てる。Inspector が `ENHANCED` に戻さなかったアカウントでは、後の apply が `ENHANCED` を PUT する。
-4. 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（security-tooling/ADR-0401 の同じ節）。
+1. While `inspector_on` (a bool literal) in `internal/registry-scanning/main.tf` is `false`, `scan_type = "BASIC"` is declared. The rule stays as in decision 1. The value is the same as `inspector_on` of organization-baseline.
+2. When stopping, apply the management account's identity root (the Inspector policy) first and the workload roots of the five accounts after. The later apply does not PUT, because the value Inspector wrote matches the declaration.
+3. When restoring, also apply the management account's identity root first and the workload roots of the five accounts after. In an account where Inspector did not restore `ENHANCED`, the later apply PUTs `ENHANCED`.
+4. The first apply of the workload root of a new member account is done during an inspection (the same section of security-tooling/ADR-0401).
 
-保証すること: `scan_type` が `inspector_on` の値と一致し、account-baseline と organization-baseline の `inspector_on` が同じ値であること（`internal/registry-scanning/tests/`）。`PLAN-RSC-02` が、使うリージョンのすべてで同じ `scan_type`（`ENHANCED` か `BASIC`）と決定1 の規則を受けること。
+Guaranteed: `scan_type` matches the value of `inspector_on`, and `inspector_on` of account-baseline and of organization-baseline have the same value (`internal/registry-scanning/tests/`). `PLAN-RSC-02` accepts the same `scan_type` (`ENHANCED` or `BASIC`) in every region in use, together with the rule of decision 1.
 
-保証しないこと: `BASIC` と `CONTINUOUS_SCAN` の組を ECR の API が PUT で受けること（ECR API Reference の RegistryScanningRule は、`BASIC` の頻度を `SCAN_ON_PUSH` とする。今の値は Inspector が書いたもので、宣言と一致する間は PUT しない）。止める順と戻す順を逆にした apply が通ること。戻した後に Inspector が `ENHANCED` に戻すこと。
+Not guaranteed: that the ECR API accepts the pair of `BASIC` and `CONTINUOUS_SCAN` in a PUT (RegistryScanningRule in the ECR API Reference gives `SCAN_ON_PUSH` as the frequency for `BASIC`. The current value was written by Inspector, and no PUT happens while it matches the declaration). That an apply passes when the order prescribed for stopping or for restoring is reversed. That Inspector restores `ENHANCED` after restoring.
 <!-- sample:end -->
 
-## 見直し条件
+## Conditions for revisiting
 
-- Inspector の有効化が書く規則の値が、公式の文書に載ったとき（決定3 の読み取りが要らなくなるか、値が変わる）
-- Inspector の範囲（アカウントかリージョン）が変わったとき
-- ECR が repository 単位のスキャンの設定を廃止したとき（image-registry/ADR-0301 の見直しと合わせる）
+- When the rule values that Inspector's enabling writes appear in the official documentation (the read of decision 3 becomes unnecessary, or the values change)
+- When Inspector's scope (accounts or regions) changes
+- When ECR abolishes per-repository scanning configuration (together with the revisiting of image-registry/ADR-0301)

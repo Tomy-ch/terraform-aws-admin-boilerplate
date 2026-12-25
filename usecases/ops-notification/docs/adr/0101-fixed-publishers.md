@@ -1,4 +1,4 @@
-# ADR-0101: Topic の送り手を budgets・cloudwatch・costalerts・events（us-east-1 の Topic は cloudwatch）に固定し、入力にしない
+# ADR-0101: Fix the Topic's publishers to budgets, cloudwatch, costalerts and events (cloudwatch for the us-east-1 Topic), and do not make them an input
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,51 +7,51 @@
 
 ## Context
 
-`modules/sns` の `publishers` と `modules/kms` の `users.services.sns` は、Topic と鍵へ publish する AWS のサービスを受ける。暗号化した Topic へ publish するには、Topic Policy と Key Policy の両方が送り手を許す必要があり、片方を欠くと通知は黙って拒まれる。
+`publishers` of `modules/sns` and `users.services.sns` of `modules/kms` receive the AWS services that publish to the Topic and the key. To publish to an encrypted Topic, both the Topic Policy and the Key Policy must allow the publisher. If one of them is missing, the notification is silently rejected.
 
-alarm は metric を出す resource の module が持つ（repository-wide/ADR-0102 (use-case-centric-scope) 決定23）。CloudWatch からの publish を Topic と鍵が受けることは、このユースケースが持つ。alarm を持つ module はどの usecase にも現れ、Topic の側は送り手が増えたことを知らない。`aws:SourceAccount` の条件は plan の後でなければ評価されないので、alarm を持つ側が「Topic が自分を受けるか」を plan で確かめる手段も無い。
+An alarm is held by the module of the resource that emits the metric (repository-wide/ADR-0102 (use-case-centric-scope) decision 23). That the Topic and the key accept publish from CloudWatch is held by this use case. Modules that hold alarms appear in any use case, and the Topic side does not know that a publisher has been added. The `aws:SourceAccount` condition is not evaluated until after plan, so the side holding the alarm also has no means to confirm at plan "whether the Topic accepts me".
 
-使う送り手は、CloudWatch（alarm）、EventBridge（GuardDuty の検知などの rule）、Budgets と Cost Anomaly Detection（`finops`）である。Cost Anomaly Detection は `costalerts.amazonaws.com` が SNS の購読として送る（AWS Cost Management User Guide「Creating an Amazon SNS topic for anomaly notifications」）。
+The publishers in use are CloudWatch (alarms), EventBridge (rules such as GuardDuty detections), and Budgets and Cost Anomaly Detection (`finops`). Cost Anomaly Detection sends as `costalerts.amazonaws.com` through an SNS subscription (AWS Cost Management User Guide "Creating an Amazon SNS topic for anomaly notifications").
 
 ## Decision
 
-1. 送り手を `budgets`・`cloudwatch`・`costalerts`・`events` の4つに固定し、公開契約の入力にしない。us-east-1 の Topic（ops-notification/ADR-0001 決定1）の送り手は `cloudwatch` だけに固定する。この Topic を置く理由が us-east-1 にしか出ない metric の alarm だからである。Budgets と Cost Anomaly Detection は provider の region の Topic へ送れ、us-east-1 の EventBridge の rule から送る送り手は無い。
-2. `modules/sns` の `publishers` と `modules/kms` の `users.services.sns[*].publishers` に、同じ固定の集合を渡す（us-east-1 の Topic と鍵には `cloudwatch` の集合を、`internal/` の同じ形の文書に渡す）。
-3. 送り手の居ないアカウントでも、provider の region の Topic は同じ4つを許す。us-east-1 の Topic は、置くアカウント（ops-notification/ADR-0001 決定1）で `cloudwatch` を許す。広がるのは、同じアカウントの4つのサービスが Topic へ送れることだけである（`aws:SourceAccount` の固定値。EventBridge は暗号化コンテキストで Topic を名指す）。
-4. Topic Policy と Key Policy の送り手の一致は Policy Test（`PLAN-NOTIFY-01`・`02`）が見る。
+1. Fix the publishers to the four `budgets`, `cloudwatch`, `costalerts` and `events`, and do not make them an input of the public contract. Fix the publishers of the us-east-1 Topic (ops-notification/ADR-0001 decision 1) to `cloudwatch` only. This is because the reason to place this Topic is alarms on metrics emitted only in us-east-1. Budgets and Cost Anomaly Detection can send to the Topic in the provider's region, and no publisher sends from an EventBridge rule in us-east-1.
+2. Pass the same fixed set to `publishers` of `modules/sns` and to `users.services.sns[*].publishers` of `modules/kms` (for the us-east-1 Topic and key, pass the `cloudwatch` set to the documents of the same form in `internal/`).
+3. Even in an account with no publisher, the Topic in the provider's region allows the same four. The us-east-1 Topic allows `cloudwatch` in the accounts that place it (ops-notification/ADR-0001 decision 1). The only widening is that four services in the same account can send to the Topic (a fixed value of `aws:SourceAccount`; EventBridge names the Topic in the encryption context).
+4. The match of the publishers between the Topic Policy and the Key Policy is seen by the Policy Test (`PLAN-NOTIFY-01` and `02`).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `publishers` を入力にし、env が送り手を足す
+### Option A: Make `publishers` an input, and let the env add publishers
 
-alarm を持つ module を足す変更が env の `publishers` の更新を忘れると、alarm は鳴っても通知が Topic Policy と Key Policy で黙って拒まれる。このユースケースの最悪の故障と同じ形であり、それを plan で検出する手段が無い。
+If a change that adds a module holding an alarm forgets to update the env's `publishers`, the alarm fires but the notification is silently rejected by the Topic Policy and the Key Policy. This has the same shape as the worst failure of this use case, and there is no means to detect it at plan.
 
-### 案B: `cloudwatch` を、alarm を持つ module が現れたアカウントだけで足す
+### Option B: Add `cloudwatch` only in accounts where a module holding an alarm appears
 
-案A と同じ理由で、足すのを忘れた変更を検出できない。
+For the same reason as Option A, a change that forgets to add it cannot be detected.
 
-### 案C: us-east-1 の Topic にも4つを許す
+### Option C: Allow the four on the us-east-1 Topic as well
 
-provider の region の Topic と揃うが、送る者の居ない許可が3つ増える。
+It aligns with the Topic in the provider's region, but adds three permissions with no one to send.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 送り手の居ないアカウントで、使われない許可を持たないこと
+- Not holding unused permissions in accounts with no publisher
 
-## 保証範囲
+## Guarantee scope
 
-固定の集合は `tests/composition.tftest.hcl` が、Topic Policy と Key Policy の送り手が宣言の集合と一致することは Policy Test が見る。実際に4つの経路が拒まれずに届くことは保証しない。apply の後の着信で人が確かめる（README の「検証方法」、repository-wide/ADR-0401 (testing-policy) 決定12）。
+The fixed set is seen by `tests/composition.tftest.hcl`, and that the publishers of the Topic Policy and the Key Policy match the declared set is seen by the Policy Test. That the four paths actually deliver without being rejected is not guaranteed. A human confirms it by the arrival after apply (the "Verification" of the README, repository-wide/ADR-0401 (testing-policy) decision 12).
 
-## 検証方法
+## Verification
 
-`tests/composition.tftest.hcl`、`plan.ops_notification`（`PLAN-NOTIFY-01`・`02`）。
+`tests/composition.tftest.hcl`, `plan.ops_notification` (`PLAN-NOTIFY-01` and `02`).
 
-## 影響
+## Consequences
 
-送り手を足すには、このユースケースと `modules/sns`・`modules/kms` の語彙の変更が要る。
+Adding a publisher requires a change to this use case and to the vocabulary of `modules/sns` and `modules/kms`.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 4つのほかに、同じアカウントのサービスから Topic へ送る送り手が要るとき
-- EventBridge の送信が暗号化コンテキストの条件で拒まれると分かったとき（送り手の usecase が role を持つ形へ移る）
-- us-east-1 の EventBridge の rule から送る送り手が要るとき（us-east-1 の Topic に `events` を足す）
+- When a publisher other than the four is needed that sends to the Topic from a service in the same account
+- When EventBridge sending turns out to be rejected by the encryption context condition (move to a form in which the publisher's use case holds a role)
+- When a publisher that sends from an EventBridge rule in us-east-1 is needed (add `events` to the us-east-1 Topic)

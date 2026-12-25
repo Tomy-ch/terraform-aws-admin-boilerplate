@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/testenv"
 )
 
 // t0 は、窓を開く時刻として直に渡す固定の時刻。

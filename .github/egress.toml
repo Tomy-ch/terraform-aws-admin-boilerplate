@@ -415,7 +415,7 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
-# sample:begin
+# github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
 # OpenSSF Scorecard の要約（show-openssf-scorecard は既定で有効）が引くデータ源。
@@ -425,7 +425,7 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
-# sample:end
+# github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
 classes = ["mise"]
@@ -474,8 +474,9 @@ classes = ["mise"]
 [job."versions-check.yaml:versions-check"]
 classes = ["mise", "docker-hub"]
 # node_tools のイメージを組むとき、alpine の apk が取るパッケージの配布元。
-# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元。
-extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org"]
+# python_tools のイメージを組むとき、uv のイメージの取得元（ghcr.io と、その層の配布元）と、lockfile の wheel の配布元と、
+# git を入れる apt の取得元（deb.debian.org）。
+extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org", "deb.debian.org"]
 
 [job."graphify.yaml:graphify-publish"]
 classes = ["mise"]
@@ -500,7 +501,7 @@ classes = ["mise"]
 # 公開時刻と一覧を、PyPI と python.org の API から引く。
 extra = ["registry.terraform.io", "pypi.org", "www.python.org"]
 
-# sample:begin
+# sonarcloud:begin
 # 走査器の本体は binaries.sonarsource.com から、JRE と解析エンジンは scanner.sonarcloud.io から、
 # 解析の送り先は api.sonarcloud.io と sonarcloud.io。署名の検証鍵は keyserver.ubuntu.com から取り、
 # gpg がその SRV レコードを引くので配下も要る。keys.openpgp.org は scan-action の鍵の取得の代替先
@@ -519,23 +520,42 @@ extra = [
   "keys.openpgp.org",
 ]
 
-# 取得した所見の判定は scripts/sonar-findings を build する（go の取得）。SonarCloud には出ない。
+# 取得した所見の判定は scripts/repo/sonar-findings を build する（go の取得）。SonarCloud には出ない。
 [job."sonarcloud.yaml:findings"]
 classes = ["go"]
 
 [job."sonarcloud.yaml:report"]
 classes = []
 
+# 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
+[job."sonarcloud-branch.yaml:scan"]
+classes = []
+extra = [
+  "sonarcloud.io",
+  "api.sonarcloud.io",
+  "scanner.sonarcloud.io",
+  "binaries.sonarsource.com",
+  "keyserver.ubuntu.com",
+  "*.keyserver.ubuntu.com",
+  "keys.openpgp.org",
+]
+# sonarcloud:end
+
+# remover:begin
 # 取り除いた後の木で terraform fmt を走らせる（terraform 本体の取得）。
 [job."sample-remove-check.yaml:sample-remove-check"]
 classes = ["terraform"]
+
+# 一方の区分だけを取り除き、残った木で宣言と生成物の検査を走らせる。go・node・pnpm を mise で入れる。
+[job."sample-remove-scan.yaml:partial-removal"]
+classes = ["mise"]
 
 # 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
 [job."removed-tree-verify.yaml:prepare-removal"]
 classes = ["mise"]
 
 # 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
-[job."sample-remove-check.yaml:removed-tf-lint"]
+[job."sample-remove-scan.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
 [job."sample-remove-tree.yaml:removed-tf-validate-test"]
@@ -546,9 +566,13 @@ classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
-[job."sample-remove-check.yaml:removed-iac-scan"]
+[job."sample-remove-scan.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
-# sample:end
+
+# 宣言と差分を git から読み、取り除きに関わるかで選ぶ検査を呼ぶかを決める。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."removal-gate.yaml:select"]
+classes = ["mise"]
+# remover:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
 [job."terraform-gates.yaml:tf-fmt-check"]
@@ -576,22 +600,24 @@ classes = ["mise"]
 [job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
-# 宣言（checks.json と branches.json）と差分を git から読む。scripts/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:changes"]
+# 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
+# scripts/release/ci-gate は setup-go の Go で建てる。
+[job."pr-gate.yaml:gate"]
+classes = ["mise"]
+
+# 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."plan-gate.yaml:select"]
 classes = ["mise"]
 
 # plan の workflow を呼ぶ前のインフラ内コードの検出（ADR-0601 決定9）。conftest と opa と go を mise で入れる。
-[job."pr-gate.yaml:detect-infra-code"]
+[job."plan-gate.yaml:detect-infra-code"]
 classes = ["mise"]
 
-[job."pr-gate.yaml:gate"]
+[job."repo-lint.yaml:select"]
 classes = ["mise"]
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
-
-[job."line-verify.yaml:settle"]
-classes = []
 
 [job."deploy-gate-admin.yaml:deploy-source-check-admin"]
 classes = ["mise"]
@@ -1215,14 +1241,16 @@ classes = ["trivy"]
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
 
-# ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools の段の apt
+# ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools と python_tools の段の apt
 # （deb.debian.org）と mise の道具、node_tools の段の apk、python_tools の段の lockfile の wheel の配布元。
 [job."image-scan.yaml:scan"]
 classes = ["trivy", "docker-hub"]
 extra = ["deb.debian.org", "cdn.alpinelinux.org", "files.pythonhosted.org"]
 
+# github-code-security:begin
 [job."image-scan.yaml:upload"]
 classes = []
+# github-code-security:end
 
 [job."govulncheck.yaml:govulncheck"]
 classes = ["mise"]
@@ -1233,6 +1261,7 @@ extra = [
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
 
+# github-code-security:begin
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で
 # Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
 [job."codeql.yaml:analyze-go"]
@@ -1243,6 +1272,7 @@ classes = []
 
 [job."codeql.yaml:upload"]
 classes = []
+# github-code-security:end
 
 # エージェントの設定の走査。道具は mise が GitHub の Release から取り、規則の集合は base の github.com から git で取る。
 [job."agent-config-scan.yaml:scan"]

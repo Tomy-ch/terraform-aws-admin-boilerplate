@@ -1,4 +1,4 @@
-# Evidence collection — npm（pnpm）
+# Evidence collection — npm (pnpm)
 
 Read this together with the axis definitions in `SKILL.md`. The npm side of this repository is the
 `node_tools` image: [`docker/tools/node/`](../../../../docker/tools/node/) holds a `package.json`
@@ -9,7 +9,7 @@ decides what the triage is for:
 | Caught by | What it covers | What a triage feeds |
 | --- | --- | --- |
 | `make tool-cooldown-gate` | the direct dependencies, declared as `npm:` keys in `mise.toml` | the `reason` of a dated `.github/tool-cooldown-bypass.toml` entry |
-| pnpm's `minimumReleaseAge`（`make node-tools-lock` が失敗する） | the transitive dependencies resolved into the lockfile | nothing to override —— see the wall below |
+| pnpm's `minimumReleaseAge` (`make node-tools-lock` fails) | the transitive dependencies resolved into the lockfile | nothing to override — see the wall below |
 
 **The transitive window has no per-version exemption in this repository.**
 `minimumReleaseAgeExclude` is written by `make versions-apply` from the direct dependencies and
@@ -89,7 +89,7 @@ done
 diff "$BASE.surface.json" "$CAND.surface.json"
 ```
 
-- `scripts` の残り（lint や test など）は install 時に走らないので、ここでは見ない。
+- The rest of `scripts` (lint, test and so on) does not run at install time, so it is not examined here.
 - **A new `preinstall` / `install` / `postinstall`** fails the install by design here
   (`strictDepBuilds` with an empty allowlist), so it cannot run silently — but it is still a `3`
   on this axis: a package that starts needing install-time code is the shape of the attack.
@@ -99,7 +99,7 @@ diff "$BASE.surface.json" "$CAND.surface.json"
 ## Reporting notes
 
 - **Exposure**: the tools run inside the `node_tools` container with the repository mounted, and
-  `RUNNER_MODE=container` passes the caller's `GITHUB_TOKEN` into it（`.makefiles/runner.mk`）.
+  `RUNNER_MODE=container` passes the caller's `GITHUB_TOKEN` into it (`.makefiles/runner.mk`).
   Report it as build / dev-time with a token in reach, not as build-time only.
 - When `make node-tools-lock` was refused, say which package and version pnpm named, and that the
   answer is to wait for the window or to pin the direct dependency to a version whose tree is aged.

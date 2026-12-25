@@ -9,9 +9,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/driftrecord"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/unitresult"
 )
 
 var (
@@ -581,5 +581,38 @@ func TestRecord_Marshal(t *testing.T) {
 		require.NoError(t, json.Unmarshal(b, &back))
 		assert.Equal(t, r, back)
 		assert.True(t, strings.HasSuffix(string(b), "}\n"))
+	})
+}
+
+func Test_unitIndex_add(t *testing.T) {
+	t.Parallel()
+
+	newIndex := func() unitIndex {
+		return unitIndex{stages: map[string]map[string]unitresult.Status{}, from: map[string]string{}}
+	}
+
+	t.Run("記録が読む段の単位の結果と、段を持つファイルを控える", func(t *testing.T) {
+		t.Parallel()
+		ix := newIndex()
+		ix.add(UnitFile{Source: "a.json", Units: append(units(StageFmt, "usecases"), units("tf-other", "x")...)})
+		assert.Equal(t, map[string]map[string]unitresult.Status{StageFmt: {"usecases": unitresult.Success}}, ix.stages)
+		assert.Equal(t, map[string]string{StageFmt: "a.json"}, ix.from)
+		assert.Empty(t, ix.problems)
+	})
+
+	t.Run("読めないファイルは問題に足す", func(t *testing.T) {
+		t.Parallel()
+		ix := newIndex()
+		ix.add(UnitFile{Source: "a.json", Err: "壊れている"})
+		assert.Equal(t, []string{"単位の結果 a.json を読めません: 壊れている"}, ix.problems)
+	})
+
+	t.Run("別のファイルに現れた段は、同じファイルの中で1度だけ問題に足し、数えない", func(t *testing.T) {
+		t.Parallel()
+		ix := newIndex()
+		ix.add(UnitFile{Source: "a.json", Units: units(StageFmt, "usecases")})
+		ix.add(UnitFile{Source: "b.json", Units: []unitresult.Unit{{Stage: StageFmt, Unit: "usecases", Status: unitresult.Failure}, {Stage: StageFmt, Unit: "env", Status: unitresult.Success}}})
+		assert.Equal(t, map[string]unitresult.Status{"usecases": unitresult.Success}, ix.stages[StageFmt])
+		assert.Equal(t, []string{"段 tf-fmt-check の結果が a.json と b.json の両方にあります"}, ix.problems)
 	})
 }

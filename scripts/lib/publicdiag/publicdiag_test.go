@@ -179,29 +179,45 @@ func TestFormat(t *testing.T) {
 		produced := 0
 
 		for range 5000 {
-			fields := make([]Field, r.IntN(6)+1)
-			for i := range fields {
-				name := names[r.IntN(len(names))]
-				// 半分は文法に当たる見本の値のまま、残りは見本に敵対的な断片を前後へ足す。
-				value := samples[name]
-				if r.IntN(2) == 0 || value == "" {
-					value += adversarial(r)
-				}
-				fields[i] = Field{name, value}
-			}
-
-			line, masked := Format(fields...)
-			if line != "" {
+			if assertAdversarialFormat(t, adversarialFields(r, names)) {
 				produced++
-				require.True(t, Valid(line), line)
-				noSecret(t, line)
 			}
-
-			assert.LessOrEqual(t, masked, len(fields))
 		}
 
 		assert.Greater(t, produced, 1000, "検査した行が少なすぎる")
 	})
+}
+
+// adversarialFields は、names から選んだ1〜6個の欄を返す。半分は文法に当たる見本の値のまま、残りは見本に敵対的な
+// 断片を前後へ足す。
+func adversarialFields(r *rand.Rand, names []string) []Field {
+	fields := make([]Field, r.IntN(6)+1)
+	for i := range fields {
+		name := names[r.IntN(len(names))]
+		value := samples[name]
+		if r.IntN(2) == 0 || value == "" {
+			value += adversarial(r)
+		}
+		fields[i] = Field{name, value}
+	}
+
+	return fields
+}
+
+// assertAdversarialFormat は、fields を Format した行が、出たなら文法に当たり識別子を含まず、伏せた数が欄の数を超えない
+// ことを確かめ、行が出たかを返す。
+func assertAdversarialFormat(t *testing.T, fields []Field) bool {
+	t.Helper()
+
+	line, masked := Format(fields...)
+	assert.LessOrEqual(t, masked, len(fields))
+	if line == "" {
+		return false
+	}
+	require.True(t, Valid(line), line)
+	noSecret(t, line)
+
+	return true
 }
 
 func TestValid(t *testing.T) {

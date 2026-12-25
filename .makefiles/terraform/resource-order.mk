@@ -32,4 +32,4 @@ resource-order-detect:
 	@$(call HCL_INPUT,$(RO_BASE),$(RO_OUT),$(RO_ROOTS))
 	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(RO_POLICY),-p $(p)) --data $(RO_DECL) --data $(RO_OUT)/files.json --data $(RO_OUT)/hcl-counts.json \
 		--namespace $(RO_NS) --no-color -o json $(RO_OUT)/hcl-input.json > $(RO_OUT)/result.json
-	@$(call RUN_SCRIPT,tf-local,policy-result -namespace $(RO_NS) -rego $(RO_REGO) $(RO_OUT)/result.json)
+	@$(call RUN_SCRIPT,aws/tf-local,policy-result -namespace $(RO_NS) -rego $(RO_REGO) $(RO_OUT)/result.json)

@@ -1,46 +1,46 @@
-# dns-zone 手順書
+# dns-zone runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-環境ごとの公開の Hosted Zone を、登録したドメインの下に置く（[`usecases/dns-zone/README.md`](../../usecases/dns-zone/README.md)）。zone・クエリログ・DNSSEC の鍵と署名・prd の委任の record は、各アカウントの workload root を CI が apply して作る。人が行うのは、Terraform が持たないドメインの登録と registrar の設定、アカウントをまたぐ値（子の zone の name server と DS）の写し、KSK の rotation である。
+This runbook places a public Hosted Zone per environment under the registered domain ([`usecases/dns-zone/README.md`](../../usecases/dns-zone/README.md)). CI creates the zones, the query logs, the DNSSEC keys and signing, and the prd delegation records by applying each account's workload root. People perform what Terraform does not own: registering the domain and configuring the registrar, copying values across accounts (the child zones' name servers and DS), and the KSK rotation.
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| ドメインの registrar の契約者 | ドメインの登録、registrar への NS と DS の登録 |
-| リポジトリの管理者 | env の値を書く Pull Request と、apply の後の確認 |
+| The domain registrar's account holder | Registering the domain; registering the NS and DS at the registrar |
+| Repository administrator | The Pull Requests that write env values, and the checks after apply |
 
-前提:
+Prerequisites:
 
-- 各環境のアカウントの workload root が `dns-zone` を呼べること（dev・stg・prd の workload root は在るが、`dns-zone` を呼ばない。dev・stg・prd の配線は #814）
-- 同じアカウントの us-east-1 に、DNSSEC の alarm の通知先の Topic があること（#421）
-- この手順書の make の入口は、zone を置くアカウントの profile（`PROFILE`）、その env の名前（`ENV`）、zone の名前（`ZONE`。prd は `<apex_domain>`、ほかは `<env>.<apex_domain>`）を受け、region を `ENV` の workload root（`env/<ENV>`）の provider の region から読む
+- The workload root of each environment's account can call `dns-zone` (the dev, stg and prd workload roots exist but do not call `dns-zone`; the wiring for dev, stg and prd is #814)
+- The same account has, in us-east-1, the Topic that receives the DNSSEC alarm notifications (#421)
+- The make entry points in this runbook take the profile of the account that holds the zone (`PROFILE`), the env's name (`ENV`), and the zone's name (`ZONE`; `<apex_domain>` for prd, `<env>.<apex_domain>` otherwise), and read the region from the provider region of the workload root of `ENV` (`env/<ENV>`)
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- prd のアカウントに apex の zone（`<apex_domain>`）があり、registrar の NS と DS がその zone を指す
-- dev と stg のアカウントに `<env>.<apex_domain>` の zone があり、prd の zone がその NS と DS を委任の record として持つ
-- どの zone も DNSSEC で署名され、クエリログを us-east-1 の Log Group へ送る
+- The prd account has the apex zone (`<apex_domain>`), and the registrar's NS and DS point to that zone
+- The dev and stg accounts each have a `<env>.<apex_domain>` zone, and the prd zone holds their NS and DS as delegation records
+- Every zone is signed with DNSSEC and sends query logs to a Log Group in us-east-1
 
-## 3. 手順
+## 3. Procedure
 
-順序を守る。子の zone を作る前に親へ NS を書かない。DS は、その zone の署名が有効になった後に足す。
+Keep the order. Do not write NS into the parent before creating the child zone. Add DS only after that zone's signing has become active.
 
-### 3.1 ドメインを登録する
+### 3.1 Register the domain
 
-registrar で `apex_domain` を登録する。登録は Terraform の外で、利用者が registrar を選ぶ。
+Register `apex_domain` at a registrar. Registration happens outside Terraform, and the user chooses the registrar.
 
-### 3.2 dev と stg の zone を作る
+### 3.2 Create the dev and stg zones
 
-dev と stg の env の値に `apex_domain` を書き、`delegations` を空の map にして apply する。apply の後に、それぞれのアカウントで次の入口を実行し、出力を控える。入口は zone の NS と、署名が `SIGNING` でただ1つの `ACTIVE` な KSK の DS を読み、prd の `delegations` に書く形で出す。NS と DS の形は `delegations` の validation と同じものを確かめる。署名がまだ `SIGNING` でなければ `ds_record` を省き、その理由を出す。DS に12桁続く数字が在れば、アカウント ID を伏せる処理が値を壊すので何も出さずに止まり、そのときは `IDS=1` を付けて出し直す（この出力は、aws のエラーの文も含めて12桁の数字を伏せない）
+Write `apex_domain` in the dev and stg env values, set `delegations` to an empty map, and apply. After the apply, run the following entry point in each account and note the output. The entry point reads the zone's NS and the DS of the single `ACTIVE` KSK with signing in `SIGNING`, and prints them in the form to write into prd's `delegations`. It checks the NS and DS against the same shape as the `delegations` validation. If signing is not yet `SIGNING`, it omits `ds_record` and prints the reason. If the DS contains 12 consecutive digits, the account-ID masking would corrupt the value, so it stops without printing anything; in that case, print again with `IDS=1` (this output does not mask 12-digit numbers, including in aws error messages)
 
 ```sh
 make setup-dns-zone-delegation-values PROFILE=<dev のアカウントの profile> ENV=dev ZONE=dev.<apex_domain>
 make setup-dns-zone-delegation-values PROFILE=<stg のアカウントの profile> ENV=stg ZONE=stg.<apex_domain>
 ```
 
-### 3.3 prd の zone を作り、dev と stg を委任する
+### 3.3 Create the prd zone and delegate dev and stg
 
-prd の env の値に `apex_domain` と、3.2 で入口が出した値を `delegations` として書き、apply する。
+Write `apex_domain` and, as `delegations`, the values the entry point printed in 3.2 into the prd env values, and apply.
 
 ```hcl
 delegations = {
@@ -55,34 +55,34 @@ delegations = {
 }
 ```
 
-DS は、NS だけで委任が引けることを確かめた後に足してよい。3.2 の入口が `ds_record` を省いたときは、署名が戻ってから入口を実行し直して足す。
+You may add the DS after confirming that the delegation resolves with NS alone. When the entry point of 3.2 omitted `ds_record`, rerun the entry point after signing recovers and add it.
 
-dev か stg の zone を作り直したとき（Policy の許可の宣言を通した置換）は、新しい zone の apply より先に、prd の `delegations` からその子の NS と DS を外して apply する。古い NS を親に残したままにしない。
+When you recreate the dev or stg zone (a replacement through the Policy allow declaration), remove that child's NS and DS from prd's `delegations` and apply before applying the new zone. Do not leave the old NS in the parent.
 
-### 3.4 registrar に prd の NS と DS を登録する
+### 3.4 Register the prd NS and DS at the registrar
 
-prd の zone の NS を registrar の name server に、KSK の DS を registrar の DS に登録する。★ 順序を守る。順を誤ると名前が引けなくなる（Route 53 の DNSSEC の文書が警告する）。
+Register the prd zone's NS as the registrar's name servers, and the KSK's DS as the registrar's DS. ★ Keep the order. A wrong order makes the name unresolvable (the Route 53 DNSSEC documentation warns about this).
 
-- DS は、name server の切り替えが行き渡った後（親の zone の NS の TTL を過ぎた後）に足す。行き渡る前は、古い name server が新しい KSK で署名していない応答を返し、DS と合わない
-- registrar に別の鍵の DS が残ったまま name server を替えない。新しい zone の KSK がその DS と合わない
+- Add the DS only after the name server switch has propagated (after the TTL of the NS in the parent zone has passed). Before it propagates, the old name servers return responses not signed with the new KSK, which do not match the DS
+- Do not change the name servers while a DS for another key remains at the registrar. The new zone's KSK does not match that DS
 
-ドメインをこのアカウントの Route 53 Domains に登録したときは、prd のアカウントの profile で次の入口を順に実行する。
+If the domain is registered in Route 53 Domains of this account, run the following entry points in order with the prd account's profile.
 
-1. registrar の name server を zone の NS に替える。registrar に zone の KSK のものでない DS が在れば、替えずに止まる（先に 4 の手順1 で DS を外す）。一致していれば書かない
+1. Change the registrar's name servers to the zone's NS. If the registrar has a DS that does not belong to the zone's KSK, the entry point stops without changing anything (remove the DS first with step 1 of 4). If they already match, it writes nothing
 
    ```sh
    make setup-dns-zone-registrar-ns PROFILE=<prd のアカウントの profile> ENV=prd ZONE=<apex_domain>
    ```
 
-2. 切り替えが行き渡るのを待ってから、registrar に KSK の DS を足す。入口は、registrar の name server が zone の NS と一致し、zone の署名が `SIGNING` で KSK がただ1つ `ACTIVE` のときだけ書く。同じ公開鍵の DS が在れば書かない。行き渡ったかは入口が確かめられないので、3.5 の `dig +short NS <apex_domain>` が zone の NS を返すことを確かめてから実行する
+2. Wait for the switch to propagate, then add the KSK's DS to the registrar. The entry point writes only when the registrar's name servers match the zone's NS, the zone's signing is `SIGNING`, and exactly one KSK is `ACTIVE`. If a DS for the same public key exists, it writes nothing. The entry point cannot confirm propagation, so run it only after confirming that `dig +short NS <apex_domain>` in 3.5 returns the zone's NS
 
    ```sh
    make setup-dns-zone-registrar-ds PROFILE=<prd のアカウントの profile> ENV=prd ZONE=<apex_domain>
    ```
 
-ほかの registrar では、prd の apply の出力の `name_servers` を registrar の name server に登録し、行き渡った後に `ds_record` を registrar の DS に登録する。どちらも registrar の画面で行い、入口は無い。
+For other registrars, register `name_servers` from the prd apply output as the registrar's name servers, and after propagation register `ds_record` as the registrar's DS. Do both in the registrar's console; there is no entry point.
 
-### 3.5 確かめる
+### 3.5 Verify
 
 ```sh
 dig +short NS <apex_domain>
@@ -90,28 +90,28 @@ dig +short NS dev.<apex_domain>
 dig +dnssec +short SOA dev.<apex_domain>
 ```
 
-NS が apply の出力と一致し、`+dnssec` の問い合わせに RRSIG が付くことを確かめる。zone の側の署名は、zone ごとに次の入口で確かめる。署名が `SIGNING` で、KSK がただ1つ `ACTIVE` で、その KMS の鍵が us-east-1・`Enabled`・`ECC_NIST_P256`・`SIGN_VERIFY` であれば通る
+Confirm that the NS match the apply output and that the `+dnssec` queries carry RRSIG. Check the zone-side signing per zone with the following entry point. It passes when signing is `SIGNING`, exactly one KSK is `ACTIVE`, and its KMS key is in us-east-1, `Enabled`, `ECC_NIST_P256` and `SIGN_VERIFY`
 
 ```sh
 make setup-dns-zone-signing-check PROFILE=<そのアカウントの profile> ENV=<env> ZONE=<zone の名前>
 ```
 
-## 4. DS の不整合から戻す
+## 4. Recovering from a DS mismatch
 
-DNSSEC の alarm が鳴ったときや、DS の不整合で名前が引けなくなったときは、次の順で行う（Route 53 Developer Guide「Disabling DNSSEC signing」「Troubleshooting DNSSEC signing」）。
+When the DNSSEC alarm fires, or when a DS mismatch makes the name unresolvable, proceed in the following order (Route 53 Developer Guide "Disabling DNSSEC signing" and "Troubleshooting DNSSEC signing").
 
-1. 親の DS を外す（apex は registrar、dev と stg は prd の `delegations` の `ds_record` を消して apply）
-2. DS の TTL（300 秒。registrar の DS は registrar の TTL）を待つ
-3. KSK の状態が `ACTION_NEEDED` なら、鍵が有効で Key Policy が変わっていないことを確かめ、次の入口で KSK を有効に戻す。入口は、KSK がただ1つで `ACTION_NEEDED` で、KMS の鍵が 3.5 の要件に合うときだけ、project の名前の入力を受けて書く。Key Policy は入口が確かめないので、plan で差分が無いことを先に確かめる
+1. Remove the parent's DS (for the apex, at the registrar; for dev and stg, delete `ds_record` in prd's `delegations` and apply)
+2. Wait for the DS TTL (300 seconds; for the registrar's DS, the registrar's TTL)
+3. If the KSK status is `ACTION_NEEDED`, confirm that the key is enabled and the Key Policy has not changed, and re-activate the KSK with the following entry point. The entry point writes, after taking the project name as input, only when there is exactly one KSK, it is `ACTION_NEEDED`, and the KMS key meets the requirements of 3.5. The entry point does not check the Key Policy, so first confirm with plan that there is no difference
 
    ```sh
    make setup-dns-zone-ksk-activate PROFILE=<そのアカウントの profile> ENV=<env> ZONE=<zone の名前>
    ```
 
-4. 署名が戻ったことを 3.5 で確かめてから、DS を写し直す
+4. After confirming with 3.5 that signing has recovered, copy the DS again
 
-このユースケースは DNSSEC を外した zone を持たない。署名そのものを外すことは契約の変更である。
+This use case has no zone with DNSSEC removed. Removing signing itself is a change to the contract.
 
-## 5. KSK を入れ替える
+## 5. Rotating the KSK
 
-KSK の rotation は Route 53 が自動では行わない。新しい KSK を足し、親の DS を新しい KSK の値へ写し、古い DS の TTL を待ってから古い KSK を外す。KSK の追加はこのユースケースの契約の変更を要する。
+Route 53 does not rotate the KSK automatically. Add a new KSK, copy the parent's DS to the new KSK's value, wait for the old DS's TTL, and then remove the old KSK. Adding a KSK requires a change to this use case's contract.

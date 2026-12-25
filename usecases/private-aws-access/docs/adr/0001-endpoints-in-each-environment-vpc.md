@@ -1,4 +1,4 @@
-# ADR-0001: 各環境の VPC に AWS の service への VPC Endpoint を持ち、experimental で始める
+# ADR-0001: Hold VPC Endpoints to AWS services in each environment's VPC, and start as experimental
 
 - Status: Accepted
 - Date: 2026-12-08
@@ -7,67 +7,67 @@
 
 ## Context
 
-各環境のアカウントの VPC は `network-foundation` が持ち、どの Route Table も VPC の外への経路を持たない。VPC の中の workload が AWS の service の API（ECR、CloudWatch Logs、Secrets Manager など）を呼ぶには、VPC Endpoint が要る。VPC Endpoint は VPC に属し、同じ service の private DNS つきの interface 型の endpoint は、1つの VPC に持ち主が1つでなければならない。
+`network-foundation` holds the VPC of each environment's account, and no Route Table has a route out of the VPC. For a workload in the VPC to call an AWS service API (ECR, CloudWatch Logs, Secrets Manager and so on), it needs a VPC Endpoint. A VPC Endpoint belongs to a VPC, and an interface endpoint with private DNS for a given service must have exactly one owner in a VPC.
 
-このユースケースの出力を使う消費者（ECS を置くユースケースなど）は、まだ無い。入力 `ingress_from` と2つの出力の形は、実際の消費者の module とつないで確かめられていない。VPC の中から endpoint を通る通信も、まだ一度も通していない。
+No consumer (such as a use case that places ECS) uses this use case's outputs yet. The shapes of the input `ingress_from` and the two outputs have not been confirmed by connecting them to a real consumer's module. Traffic from inside the VPC through an endpoint has not been passed even once yet.
 
 ## Decision
 
-1. VPC を持つ各環境のアカウント（dev・stg・prd）で、AWS の service への interface 型と gateway 型の VPC Endpoint、その Security Group と ingress の規則、endpoint policy、endpoint の alarm を、このユースケースだけが持つ。
-2. VPC・subnet・Route Table を持たない。`network-foundation` の出力（`vpc_id`・`private_subnet_ids`・`private_route_table_ids`）を、env から入力で受ける（repository-wide/ADR-0102 (use-case-centric-scope) 決定16）。data source で VPC を引かない。
-3. endpoint を使う消費者は endpoint を作らない。消費者は自分の Security Group の ID と、使う機能を `ingress_from` に渡し、このユースケースの出力（機能ごとの Security Group の ID、S3 の prefix list の ID）を自分の Security Group の egress の規則の宛先に使う。
-4. 消費者の Security Group とその egress の規則は、消費者の module が持つ。このユースケースは持たない。
-5. tag を付けない。共通の tag の入力が配線されるまで、module ごとの tag の入力を作らない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定5）。
-6. experimental で始める（repository-wide/ADR-0102 決定19）。stable へ昇格する条件は、次のすべてを満たすことである。
+1. In each environment's account that has a VPC (dev, stg, prd), only this use case holds the interface and gateway VPC Endpoints to AWS services, their Security Groups and ingress rules, the endpoint policies, and the endpoint alarms.
+2. Do not hold the VPC, subnets or Route Tables. Receive the outputs of `network-foundation` (`vpc_id`, `private_subnet_ids`, `private_route_table_ids`) as input from env (repository-wide/ADR-0102 (use-case-centric-scope) decision 16). Do not look up the VPC with a data source.
+3. A consumer that uses an endpoint does not create the endpoint. The consumer passes its own Security Group ID and the capabilities it uses to `ingress_from`, and uses this use case's outputs (the Security Group ID per capability, and the S3 prefix list ID) as the destinations of its own Security Group's egress rules.
+4. The consumer's module holds the consumer's Security Group and its egress rules. This use case does not hold them.
+5. Do not attach tags. Do not create a per-module tag input until a common tag input is wired (repository-wide/ADR-0204 (no-generic-escape-hatch) decision 5).
+6. Start as experimental (repository-wide/ADR-0102 decision 19). The condition for promotion to stable is meeting all of the following.
 
-    - このユースケースを呼ぶ env のデプロイブランチの apply で作成が通り、その後の drift の検出が差を出さない
-    - このユースケースを呼ぶ env の plan で、ingress の規則が、宣言した消費者の Security Group の参照からの 443/tcp だけで、守られる Security Group と送信元の組が宣言した消費者の集合とちょうど一致することを、Policy Test（`PLAN-PAA-06`）が見る
-    - 最初の消費者の module が、`ingress_from` と2つの出力を、形を変えずに使える
+    - Creation succeeds in the deployment branch apply of an env that calls this use case, and drift detection after that shows no difference
+    - In the plan of an env that calls this use case, a Policy Test (`PLAN-PAA-06`) checks that the ingress rules are only 443/tcp from references to the declared consumers' Security Groups, and that the pairs of protected Security Group and source exactly match the declared set of consumers
+    - The first consumer's module can use `ingress_from` and the two outputs without changing their shapes
 
-7. 最初の消費者のユースケースを足す変更の時点と、v1.0.0 の版を切る時点の、早いほうで、決定6 の条件を判定する。満たせないときは、公開契約を直すか、このユースケースを削除する。直して続けるなら、次に判定する時点をこの決定に書き足す。時点を持たないまま experimental を続けない。昇格と削除は、どちらも人の判断を経る。
+7. Judge the conditions of decision 6 at the earlier of two points: the change that adds the first consumer use case, and the cut of the v1.0.0 release. If they cannot be met, fix the public contract or delete this use case. If it continues after a fix, append the next judgment point to this decision. Do not continue as experimental without a judgment point. Both promotion and deletion pass human judgment.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 消費者のユースケースが自分の endpoint を持つ
+### Option A: A consumer use case holds its own endpoints
 
-同じ service の endpoint を2つの消費者が要るとき、持ち主が決まらない。private DNS つきの endpoint は VPC に1つしか置けないので、後から来た消費者の apply が落ちる。
+When two consumers need an endpoint for the same service, the owner is not decided. Only one endpoint with private DNS can be placed in a VPC, so the apply of the consumer that comes later fails.
 
-### 案B: `network-foundation` が endpoint も持つ
+### Option B: `network-foundation` also holds the endpoints
 
-どの service へ私設で届かせるかは、VPC に載る workload で決まる。VPC の持ち主が endpoint の集合と endpoint policy を持つと、workload を足すたびに VPC のユースケースを変えることになる。
+Which services are reached privately is decided by the workloads on the VPC. If the VPC owner holds the endpoint set and the endpoint policies, the VPC use case changes each time a workload is added.
 
-### 案C: 一般 module `modules/vpc-endpoint` を置く
+### Option C: Place a general module `modules/vpc-endpoint`
 
-endpoint の集合、機能ごとの Security Group の分け方、endpoint policy の形は、このユースケースの設計であり、どのユースケースでも同じ形で成立する機構ではない（repository-wide/ADR-0102 決定15）。
+The endpoint set, the split of Security Groups per capability, and the shape of the endpoint policies are this use case's design, not a mechanism that holds in the same shape in every use case (repository-wide/ADR-0102 decision 15).
 
-### 案D: stable で始める
+### Option D: Start as stable
 
-消費者の無い契約を、後方互換の保証の対象にすることになる。
+A contract with no consumer would become subject to the backward-compatibility guarantee.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 契約の後方互換の保証（experimental の間）
-- 環境をまたいで endpoint を共有する構成（共有基盤用のアカウントを置かない）
+- The backward-compatibility guarantee of the contract (while experimental)
+- A configuration that shares endpoints across environments (no account for shared infrastructure is placed)
 
-## 保証範囲
+## Guarantee scope
 
-- usecase の直下が resource と provider を持たないことは、層の検査が見る。
-- このユースケースの下に、宣言の外の型の resource が無いことは、Policy（`PLAN-PAA-04`）が reference の plan で見る。
-- experimental が外すのは公開契約の後方互換の保証だけである。型付きの入力、最小権限、Static Analysis・Contract Test・Policy Test・Unit Test は外さない（repository-wide/ADR-0102 決定20・21）。
-- 保証しないこと：許可した Security Group から機能の操作が endpoint を通って実際に成功すること、許可していない Security Group から実際に届かないこと（実環境の到達。repository-wide/ADR-0401 (testing-policy) 決定5・12）。規則の形と組は `PLAN-PAA-06` が見るが、AWS の側で規則が意図どおりに効くことは、plan・昇格の apply・drift のどれも見ない
+- The layer check confirms that the use case's top level holds no resource and no provider.
+- A Policy (`PLAN-PAA-04`) checks in the reference plan that no resource of a type outside the declaration exists under this use case.
+- Experimental removes only the backward-compatibility guarantee of the public contract. It does not remove typed inputs, least privilege, Static Analysis, Contract Test, Policy Test or Unit Test (repository-wide/ADR-0102 decisions 20 and 21).
+- Not guaranteed: that a capability's operations from an allowed Security Group actually succeed through the endpoint, and that a Security Group that is not allowed actually cannot reach it (reachability in the live environment; repository-wide/ADR-0401 (testing-policy) decisions 5 and 12). `PLAN-PAA-06` checks the shape and pairs of the rules, but none of the plan, the promotion apply or drift checks that the rules work as intended on the AWS side
 
-## 検証方法
+## Verification
 
-- `tests/contract.tftest.hcl`・`tests/validation.tftest.hcl`・`tests/composition.tftest.hcl` と、`internal/` の2つの module のテスト。
-- 決定6 の1つ目の条件は、このユースケースを env から呼ぶ変更の後に、デプロイブランチの apply と drift の検出（repository-wide/ADR-0601 (change-delivery-path) 決定12）が見る。2つ目の条件は、このユースケースを呼ぶ env の plan に当てる Policy Test（`PLAN-PAA-06`）が見る。いま `PLAN-PAA-06` が掛かるのは reference の plan だけで、env の plan には掛かっていない（`scripts/tf-policy` は `plan.env_` の名前空間だけを env の mock の plan に当てる）。このユースケースを最初に呼ぶ env を足す変更で、その env の mock の plan と消費者の宣言に同じ検査を配線する。3つ目の条件は、まだどの検査も見ない。VPC に workload を置く最初の消費者のユースケースを足す変更で確かめる。
+- `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl`, `tests/composition.tftest.hcl`, and the tests of the two modules in `internal/`.
+- The first condition of decision 6 is checked by the deployment branch apply and drift detection (repository-wide/ADR-0601 (change-delivery-path) decision 12) after the change that calls this use case from env. The second condition is checked by a Policy Test (`PLAN-PAA-06`) applied to the plan of an env that calls this use case. At present `PLAN-PAA-06` applies only to the reference plan and not to env plans (`scripts/terraform/tf-policy` applies only the `plan.env_` namespace to an env's mock plan). The change that adds the first env calling this use case wires the same check onto that env's mock plan and the consumer declarations. No check covers the third condition yet. It is confirmed by the change that adds the first consumer use case that places a workload in the VPC.
 
-## 影響
+## Consequences
 
-- VPC の中に workload を置くユースケースは、このユースケースの語彙に自分の機能が無ければ、語彙を足す変更をこのユースケースに入れる。
-- env は、`network-foundation` の出力と、消費者の Security Group の ID と、`ops-notification` の Topic の ARN を、このユースケースへ渡す。
+- If this use case's vocabulary lacks a capability that a use case placing a workload in the VPC needs, that use case puts a change adding it to the vocabulary into this use case.
+- env passes the outputs of `network-foundation`, the consumers' Security Group IDs, and the ARN of the `ops-notification` Topic to this use case.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定6 の条件を満たしたとき（stable へ昇格する）。
-- 決定7 の時点で条件を満たせないとき。
-- 共通の tag の入力が配線されたとき（決定5）。
+- When the conditions of decision 6 are met (promote to stable).
+- When the conditions cannot be met at the point of decision 7.
+- When a common tag input is wired (decision 5).

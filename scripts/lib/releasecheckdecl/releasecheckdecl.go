@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // File は、宣言のリポジトリ直下からの位置。
@@ -103,6 +103,23 @@ func (d Decl) check() error {
 		return err
 	}
 
+	if err := d.checkUsecases(); err != nil {
+		return err
+	}
+
+	if err := d.checkReasons(); err != nil {
+		return err
+	}
+
+	if err := d.checkNameOverlaps(); err != nil {
+		return err
+	}
+
+	return d.checkPackageOverlaps()
+}
+
+// checkUsecases は、対象の usecase のどれもが空でない名前と、空でなく重ならない packages を持つかを返す。
+func (d Decl) checkUsecases() error {
 	for _, name := range d.TargetNames() {
 		if strings.TrimSpace(name) == "" {
 			return xerrors.Wrap(ErrShape, "usecases に空の名前があります")
@@ -118,6 +135,11 @@ func (d Decl) check() error {
 		}
 	}
 
+	return nil
+}
+
+// checkReasons は、other_checks・excluded_usecases・excluded_packages のどれもが空の名前と空の理由を持たないかを返す。
+func (d Decl) checkReasons() error {
 	for key, m := range map[string]map[string]string{
 		"other_checks": d.OtherChecks, "excluded_usecases": d.ExcludedUsecases, "excluded_packages": d.ExcludedPackages,
 	} {
@@ -128,6 +150,12 @@ func (d Decl) check() error {
 		}
 	}
 
+	return nil
+}
+
+// checkNameOverlaps は、検査が common_checks と other_checks の両方に、usecase が usecases と excluded_usecases の両方に
+// 無いかを返す。
+func (d Decl) checkNameOverlaps() error {
 	for _, c := range d.CommonChecks {
 		if _, ok := d.OtherChecks[c]; ok {
 			return xerrors.Wrapf(ErrShape, "検査 %s が common_checks と other_checks の両方にあります", c)
@@ -140,6 +168,11 @@ func (d Decl) check() error {
 		}
 	}
 
+	return nil
+}
+
+// checkPackageOverlaps は、package が common_packages・usecases・excluded_packages のうち2つ以上に振られていないかを返す。
+func (d Decl) checkPackageOverlaps() error {
 	owners := d.PackageOwners()
 	for _, p := range d.CommonPackages {
 		if _, ok := owners[p]; ok {

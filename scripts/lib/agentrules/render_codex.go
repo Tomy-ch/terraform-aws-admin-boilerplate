@@ -5,11 +5,11 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const justification = "実 AWS のアカウントか GitHub の状態に触れる、CI の job だけが走らせる、" +
-	"または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/agent-rules）。"
+	"または所有者だけが走らせる make target である。走らせず、必要なら人に頼む（scripts/agent/agent-rules）。"
 
 // flagForms は、target の前に置いても prefix の一致を外さないように並べる単独の option。
 // リポジトリの手順と道具が実際に使う形だけを持つ。

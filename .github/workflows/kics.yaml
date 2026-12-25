@@ -2,14 +2,58 @@ name: KICS
 
 # KICS over the Terraform tree, one of the Security layer's gates (ADR-0501 decision 6).
 # Any finding fails regardless of severity; accepted exceptions are file-level
-# `kics-scan disable` comments. How the tool is run: ADR-0503 決定7, scripts/iac-scan.
+# `kics-scan disable` comments. How the tool is run: ADR-0503 決定7, scripts/terraform/iac-scan.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/kics.yaml'
+      - '.github/settings/checks.json'
+      - '.makefiles/security/kics.mk'
+      - '.makefiles/runner.mk'
+      - '.makefiles/terraform/gates.mk'
+      - 'Makefile'
+      - 'docker-compose.yaml'
+      - 'docker/images-pin.toml'
+      - 'scripts/terraform/iac-scan'
+      - 'scripts/terraform/iac-scan/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'usecases'
+      - 'usecases/**'
+      - 'modules'
+      - 'modules/**'
+      - 'env'
+      - 'env/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: kics-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   kics:
@@ -17,7 +61,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -181,6 +225,7 @@ jobs:
           body-file: kics-summary.md
           details-summary: '📄 Summary'
 
+      # github-code-security:begin
       - name: Upload KICS SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/kics/out/results.sarif') != ''
         continue-on-error: true
@@ -188,9 +233,10 @@ jobs:
         with:
           sarif_file: tmp/kics/out/results.sarif
           category: kics
+      # github-code-security:end
 
       # The verdict is make's exit code: .makefiles/security/kics.mk passes the threshold and
-      # scripts/iac-scan validates it. The count only reports.
+      # scripts/terraform/iac-scan validates it. The count only reports.
       - name: Fail if the gate failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash

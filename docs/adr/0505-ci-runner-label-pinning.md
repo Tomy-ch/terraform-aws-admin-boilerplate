@@ -1,4 +1,4 @@
-# ADR-0505: CIランナーの label を単一の宣言へ固定する
+# ADR-0505: Pin CI runner labels to a single declaration
 
 - Status: Accepted
 - Date: 2026-09-26
@@ -7,96 +7,69 @@
 
 ## Context
 
-GitHub Actions の `runs-on:` が受け取る `ubuntu-latest` のような label は、GitHub の都合で指す先が
-入れ替わる。入れ替えは GitHub 側で告知されるが、**このリポジトリの履歴には現れない**。ある日から
-別の OS の上で検査していたことに、何かが壊れるまで気づけない。
+A label such as `ubuntu-latest` that GitHub Actions' `runs-on:` accepts changes what it points to at GitHub's convenience. GitHub announces the switch, but **it does not appear in this repository's history**. Nobody notices that checks have been running on a different OS since some day until something breaks.
 
-このリポジトリは既に2種類の版を単一の宣言へ固定している —— 道具の版は `mise.toml`
-（[ADR-0501](0501-development-tooling-composition.md)（検証と運用の道具を既存ツールの組み合わせで構成する）決定19）、ベースイメージは digest
-（[ADR-0503](0503-tool-execution-form.md)（道具の宣言を1つに保ち、実行環境を3経路に分ける）決定10）。CIランナーだけが浮動のまま残っており、しかも
-それは**その2つを実行する土台**である。土台が動けば、固定した上の層の意味も動く。
+This repository already pins two kinds of versions to a single declaration —— tool versions in `mise.toml` ([ADR-0501](0501-development-tooling-composition.md) (Compose verification and operations tools from existing tools) decision 19), and base images by digest ([ADR-0503](0503-tool-execution-form.md) (Keep one declaration of tools, and split execution into three paths) decision 10). Only the CI runner is left floating, and it is **the foundation that runs those two**. If the foundation moves, the meaning of the pinned layers above it moves too.
 
-故障モードは、版が動くこと自体ではない。**動いたことが diff に出ないこと**である。移行の日に
-何かが壊れたとき、原因の候補としてはリポジトリの変更しか挙がらない。
+The failure mode is not that the version moves. It is that **the move does not show up in a diff**. When something breaks on the day of a migration, the only candidate causes that come up are changes in the repository.
 
-GitHub の公式文書（`actions/runner-images`）は「不要な移行を避けたければ yaml で版を明示せよ」と
-述べており、版付き label の採用は公式推奨からの逸脱ではない。[ADR-0207](0207-default-value-policy.md)（既定値の方針）決定11
-の記録を要しない。
+GitHub's official documentation (`actions/runner-images`) says "if you want to avoid unnecessary migrations, specify the version explicitly in the yaml", so adopting versioned labels is not a deviation from official recommendation. It does not need the record of [ADR-0207](0207-default-value-policy.md) (Decide setting values on the grounds of official best practices, and do not expose them to users) decision 11.
 
-**ただし版付き label も不変ではない。** 同じ文書は「ランナーイメージのソフトウェアは概ね週次で
-更新する」と述べており、`ubuntu-24.04` の下で中身は動き続ける。**本決定が止めるのは OS の版が
-入れ替わることだけである** —— digest による固定（ADR-0503 決定10）と同じ強さの保証ではない。
+**But versioned labels are not immutable either.** The same documentation says "runner image software is updated roughly weekly", and the contents keep moving under `ubuntu-24.04`. **What this decision stops is only the switch of the OS version** —— it is not a guarantee as strong as pinning by digest (ADR-0503 decision 10).
 
 ## Decision
 
-1. `runs-on:` が名指しする runner の label を、単一の宣言 `.github/runners-pin.toml` で固定する。
-   宣言は `"<浮動の label>" = "<固定先の label>"` の対を持つ。
-2. **workflow へ label を直接書かない。** 写しは `make pin-runners-apply` が書き込み、
-   `make pin-runners-check` が宣言とのずれで落とす。
-3. 宣言のどちらの側にも無い label は**エラーとする**。列・`group:`・`${{ }}` の形も同様に扱う。
-   読めない形を取りこぼしとして通さない（[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定14）。
-4. 宣言が0件、または走査した `runs-on:` が0件のとき、成功で返さない
-   （[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定13）。
-5. 版を上げるのは、宣言を書き換えて `apply` を実行することによる。**その回の diff が移行そのもので
-   ある。**
+1. The labels of the runners that `runs-on:` names are pinned by the single declaration `.github/runners-pin.toml`. The declaration holds pairs of `"<floating label>" = "<pinned label>"`.
+2. **Do not write labels directly into workflows.** `make pin-runners-apply` writes the copies, and `make pin-runners-check` fails on drift from the declaration.
+3. A label on neither side of the declaration **is an error**. Sequences, `group:` and `${{ }}` forms are treated the same way. An unreadable form is not let through as something missed ([ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go) decision 14).
+4. When the declaration has zero entries, or zero `runs-on:` were scanned, it does not return success ([ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go) decision 13).
+5. A version is raised by rewriting the declaration and running `apply`. **That diff is the migration itself.**
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `-latest` のまま使う
+### Option A: Keep using `-latest`
 
-労力が要らず、新しいイメージへ自動で乗る。採らないのは、乗り換えがこちらの履歴に現れないため
-である。壊れたときに参照できる変更が無く、切り分けが「GitHub 側で何か変わったのだろう」で止まる。
+It takes no effort and moves onto new images automatically. It is not adopted because the switch does not appear in our history. When something breaks there is no change to refer to, and isolation stops at "something probably changed on GitHub's side".
 
-### 案B: 各 workflow へ版付き label を直接書く
+### Option B: Write versioned labels directly into each workflow
 
-宣言も道具も要らない。採らないのは、同じ版が20ファイル28箇所へ散り、それを突き合わせる手段が
-無くなるためである。このリポジトリが `mise.toml` と lockfile で解いている問題を、ランナーについて
-だけ解かないことになる。上げ忘れた1箇所は、落ちるのではなく別の OS で走り続ける。
+No declaration and no tool are needed. It is not adopted because the same version scatters over 28 places in 20 files, and there is no longer a means to match them against each other. The problem this repository solves with `mise.toml` and lockfiles would be left unsolved for runners alone. The one place forgotten in an upgrade does not fail; it keeps running on a different OS.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 入れ替わりが無告知で入る | 固定されるが、散った写しがずれる | 固定され、ずれが落ちる |
-| Testability | 検査対象が無い | 写し同士を突き合わせる手段が無い | 宣言と写しの一致を機械で判定する |
-| Contract Clarity | どの OS で検査しているかが宣言に無い | 28箇所のどれが正本か決まらない | 正本が1つ |
-| Maintainability | 手間ゼロ | 版上げが28箇所の編集 | 版上げが宣言1行の編集 |
-| Scope Control | 責務は増えないが、どの OS で検査しているかを誰も所有しない | 版が28箇所へ散り、正本が決まらない | 対象は `.github/workflows` の `runs-on:` に限り、正本は1つ |
+| Security | Switches come in unannounced | Pinned, but the scattered copies drift | Pinned, and drift fails |
+| Testability | Nothing to check | No means to match the copies against each other | The match between declaration and copies is judged by machine |
+| Contract Clarity | Which OS the checks run on is not in any declaration | Which of the 28 places is canonical is undecided | One canonical |
+| Maintainability | Zero effort | An upgrade is an edit in 28 places | An upgrade is an edit of one line of the declaration |
+| Scope Control | No added responsibility, but nobody owns which OS the checks run on | The version scatters over 28 places, and no canonical is decided | The target is limited to `runs-on:` in `.github/workflows`, with one canonical |
 
-評価軸の定義は [ADR-0101](0101-architecture-principles.md)（アーキテクチャの原則）を参照する。
+For the definitions of the evaluation axes, see [ADR-0101](0101-architecture-principles.md) (Prefer guaranteeability over freedom).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- **新しい OS の版へ、何もせず乗ること。** 移行は明示の操作になる。イメージの週次更新には
-  引き続き何もせず乗る —— それを止める手段を GitHub-hosted runner は提供していない。
-- **`-latest` が持つ「GitHub が安定と判断した版に自動で追随する」性質。** 追随するかどうかを
-  こちらが決める代わりに、決めなければ古いままになる。
+- **Moving onto a new OS version without doing anything.** Migration becomes an explicit operation. The weekly image updates are still taken without doing anything —— GitHub-hosted runners provide no means to stop them.
+- **The property of `-latest` that "automatically follows the version GitHub judged stable".** In exchange for us deciding whether to follow, if we do not decide, it stays old.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: すべての `runs-on:` が宣言と一致していること。宣言のどちらの側にも無い label と、
-  読めない形の `runs-on:` が黙って通らないこと。走査対象を失った実行が成功で返らないこと。
-- 保証しないこと: 固定先の label が GitHub に実在すること。固定先が EOL に達したことの検出。
-  **同一 label の下でランナーイメージの中身が更新されないこと** —— GitHub は概ね週次で更新し、
-  それを固定する手段を提供していない。なお self-hosted runner と、`runs-on` が label の集合を
-  取る形は、本決定の下では導入できない（決定3 がエラーにする）。導入するなら *見直し条件* に当たる。
+- Guaranteed: every `runs-on:` matches the declaration. Labels on neither side of the declaration and unreadable forms of `runs-on:` do not pass silently. A run that lost its scan targets does not return success.
+- Not guaranteed: that the pinned label exists on GitHub. Detection of the pinned target reaching EOL. **That the contents of the runner image are not updated under the same label** —— GitHub updates it roughly weekly and provides no means to pin it. Note that self-hosted runners and the form in which `runs-on` takes a set of labels cannot be introduced under this decision (decision 3 makes them an error). Introducing them falls under *Conditions for revisiting*.
 
-## 検証方法
+## Verification
 
-`make pin-runners-check`（`scripts/pin-runners`）が、宣言と各 workflow の `runs-on:` を突き合わせる。
-pre-commit フックと CI の `pin-runners-check` job が実行する。判定は `apply` と同じ経路を書き換え
-なしで走らせたものであり、別実装を持たない（[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定10-12）。
+`make pin-runners-check` (`scripts/toolchain/pin-runners`) matches the declaration against each workflow's `runs-on:`. The pre-commit hook and the CI `pin-runners-check` job run it. The judgment is the same path as `apply`, run without rewriting, and has no separate implementation ([ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go) decisions 10-12).
 
-## 影響
+## Consequences
 
-- `.github/workflows/**` の `runs-on:` は生成された写しになる。手で編集するとフックが落ちる。
-- 版を上げる変更は、宣言1行と、そこから生成された写しの差分として現れる。
-- 新しい workflow を足すときは `make pin-runners-apply` を実行する。実行しなければフックが落ちる。
+- `runs-on:` in `.github/workflows/**` becomes a generated copy. Editing it by hand fails the hook.
+- A change that raises a version appears as one line of the declaration and the diff of the copies generated from it.
+- When adding a new workflow, run `make pin-runners-apply`. If it is not run, the hook fails.
 
-## 見直し条件
+## Conditions for revisiting
 
-- GitHub が版付き label の提供をやめたとき。
-- self-hosted runner、または `runs-on` が label の集合を取る形を導入したとき。
-- 固定先が EOL に達したこと、または同一 label の下でのイメージ更新を検出する必要が出たとき
-  —— `pin-actions` / `pin-images` が持つような鮮度の仕組みが要る。本決定はそれを持たない。
-- GitHub がランナーイメージを digest で固定する手段を提供したとき。
+- When GitHub stops providing versioned labels.
+- When self-hosted runners, or the form in which `runs-on` takes a set of labels, are introduced.
+- When it becomes necessary to detect the pinned target reaching EOL, or image updates under the same label —— a freshness mechanism like the ones `pin-actions` / `pin-images` have is needed. This decision does not have one.
+- When GitHub provides a means to pin runner images by digest.

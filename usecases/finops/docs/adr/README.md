@@ -1,17 +1,17 @@
 # Architecture Decision Records (finops)
 
-`finops` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `finops` use case. [`docs/adr/`](../../../../docs/adr/README.md) holds the repository-wide ADRs, and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-monitor-dimension-by-account.md) | 予算と異常の検知を全アカウントに置き、monitor の次元を管理アカウントとメンバーアカウントで分ける | Accepted |
+| [0001](0001-monitor-dimension-by-account.md) | Place budget and anomaly detection in every account, and split the monitor dimension between the management account and member accounts | Accepted |
 
-### 01 通知
+### 01 Notification
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-notify-through-ops-notification.md) | 予算と異常の通知を同じアカウントの Topic 1つへだけ送り、予算を停止機構に使わない | Accepted |
+| [0101](0101-notify-through-ops-notification.md) | Send budget and anomaly notifications only to one Topic in the same account, and do not use budgets as a stopping mechanism | Accepted |
