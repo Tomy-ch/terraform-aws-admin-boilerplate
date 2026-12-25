@@ -98,7 +98,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 
 On each push to a line, the workflow of every check in `checks.json` whose `scope` is `tree`, whose `required` is `true`, and that has no
 `plan_env` starts itself against that commit's tree without path filtering (checks a grouping workflow starts run from
-that grouping workflow). `line-verify.yaml` (marker `# branch-set: lines`) queries the runs that push started, and its only job
+that grouping workflow). `line-verify.yaml` (marker `# branch-set: lines`) queries the `push` runs for that commit and that line created from 1 minute before its own run onward (the newest run per workflow file), and its only job
 `line-gate` (`make ci-line-poll`) reports in one context (ADR-0603 decisions 37 and 38). The declaration is read from the tree of the pushed
 commit.
 

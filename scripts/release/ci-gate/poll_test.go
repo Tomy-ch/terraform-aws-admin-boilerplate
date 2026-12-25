@@ -862,7 +862,8 @@ func Test_runLinePoll(t *testing.T) {
 
 	withRemoval := repoOf(`{"checks": [
 	{"name": "go", "workflow": "go.yaml", "paths": ["**/*.go"], "scope": "tree", "required": true},
-	{"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}
+	{"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"},
+	{"name": "scan", "workflow": "scan.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}
 ]}`, nil)
 	linePush := func(id int64, path, conclusion string) wfRun {
 		r := done(id, path, conclusion)
@@ -879,6 +880,7 @@ func Test_runLinePoll(t *testing.T) {
 		var out bytes.Buffer
 		require.NoError(t, runWith(lineArgs, withRemoval.reader(), ciEnv, &out, api, newFakeClock().clock()))
 		assert.Contains(t, out.String(), "| removed | はい | はい | success（試行 1） | ✅ |")
+		assert.Contains(t, out.String(), "| scan | はい | はい | success（試行 1） | ✅ |")
 	})
 
 	for _, conclusion := range []string{"cancelled", "skipped", "failure"} {
@@ -886,8 +888,13 @@ func Test_runLinePoll(t *testing.T) {
 			t.Parallel()
 			list, _ := listSeq(t, lineQuery, runs(linePush(1, ".github/workflows/go.yaml", "success"), linePush(2, removalWf, conclusion)))
 			api, _ := fakeAPI(list)
-			err := runWith(lineArgs, withRemoval.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+			var out bytes.Buffer
+			err := runWith(lineArgs, withRemoval.reader(), ciEnv, &out, api, newFakeClock().clock())
 			require.ErrorIs(t, err, errFailed)
+			assert.ErrorContains(t, err, "removed")
+			assert.ErrorContains(t, err, "scan")
+			assert.Contains(t, out.String(), "| removed | はい | はい | "+conclusion+"（試行 1） | ❌ |")
+			assert.Contains(t, out.String(), "| scan | はい | はい | "+conclusion+"（試行 1） | ❌ |")
 		})
 	}
 

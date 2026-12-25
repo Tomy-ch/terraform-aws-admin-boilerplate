@@ -71,7 +71,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("線の検証の workflow は、印を持っていても書き換えの対象にしない", func(t *testing.T) {
 		t.Parallel()
-		lineVerify := "jobs:\n  # check-callers:begin jobs\n  # check-callers:end\n\n  line-gate:\n    needs:\n      # check-callers:begin needs\n      # check-callers:end\n"
+		lineVerify := "jobs:\n  # check-callers:begin jobs\n  call-old:\n    uses: ./.github/workflows/old.yaml\n  # check-callers:end\n\n  line-gate:\n    needs:\n      # check-callers:begin needs\n      - call-old\n      # check-callers:end\n"
 		root := tree(t, map[string]string{".github/workflows/line-verify.yaml": lineVerify})
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"apply"}, root, &out))
