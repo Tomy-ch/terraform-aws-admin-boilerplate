@@ -102,7 +102,7 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
   act on a relayed answer has to be typed by the owner there. Tell the owner what the two sentences grant: following the
   answers the lead relays (the standing answers of §2 included), and starting on a plan the lead approved.
 - **To let the consent cover edits of `AGENTS.md`, `CLAUDE.md` or the settings files, the `委任` text names them.** The line above
-  does not. When such an edit comes up, the owner decides whether to add it at the next restart or /compact.
+  does not, so neither a relayed answer nor the lead's approval of a plan is enough for them. When such an edit comes up, the owner decides whether to add it at the next restart or /compact.
 - **Keep the single quotes, and put no single quote inside them.** Inside double quotes shells expand `$`, and
   some also backticks and `!`.
 - **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,

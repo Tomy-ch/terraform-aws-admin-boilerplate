@@ -41,8 +41,9 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - A worker's PR is a draft until the merge. Read `isDraft` to tell. A draft reports BLOCKED while its checks run, and
-    can report CLEAN once they are green; that BLOCKED does not mean an approval is missing. Do not return a PR only
+  - A worker's PR is a draft until the merge. Read `isDraft` to tell. A draft can report BLOCKED while its checks run, and
+    CLEAN once they are green. BLOCKED alone does not say why: look at the checks, a cancelled run's rows and a missing
+    approval one by one. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
   - A PR that `local.md` *Names* says waits for an approval does not become CLEAN without it. Ask the approver named there

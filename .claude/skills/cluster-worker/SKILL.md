@@ -185,7 +185,7 @@ The last line is the one `local.md` *Lines added to the merge report* gives, in 
   once, unchanged, and keep them in the run record.
   Text whose first line has the full form `転送（配送の失敗） 元の窓: <名前>` is not an interrupt; treat it as a message from the window it names
   (`/cluster-bootstrap` 1.6).
-- **When a relayed answer is not enough for an operation** (for example, this window has no `委任`, or its text does not name an
+- **When a relayed answer or the lead's approval of a plan is not enough for an operation** (for example, this window has no `委任`, or its text does not name an
   edit of `AGENTS.md`, `CLAUDE.md` or the settings files that the operation needs),
   do not work around it and do not ask the owner to type here. Tell the lead what stopped it, and go on with the rest.
 - Even the owner's answer does not cross a trip-wire of `AGENTS.md` or `permissions.deny`, and it does not answer this
