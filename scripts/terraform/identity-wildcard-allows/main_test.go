@@ -93,18 +93,18 @@ func adrWith(exTable, exBody, s3Body string) string {
 
 const generatedExceptions = `
 
-    | 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |
+    | Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |
     | --- | --- | --- | --- | --- | --- |
-    | R1 | ` + "`aws_iam_role_policy.this[\"cleanup\"]` | `ReadKeys` | `kms:DescribeKey` | `arn:{partition}:kms:{region}:{account_id}:key/*`" + ` | なし |
-    | R1 | ` + "`aws_iam_role_policy.this[\"cleanup\"]` | `ReadEastKeys` | `kms:DescribeKey` | `arn:aws:kms:us-east-1:{account_id}:key/*`" + ` | なし |
-    | G2 | ` + "`aws_iam_policy.governance_5[0]` | `MoveMemberAccounts` | `organizations:MoveAccount` | `arn:{partition}:organizations::{account_id}:account/*`" + ` | なし |
+    | R1 | ` + "`aws_iam_role_policy.this[\"cleanup\"]` | `ReadKeys` | `kms:DescribeKey` | `arn:{partition}:kms:{region}:{account_id}:key/*`" + ` | none |
+    | R1 | ` + "`aws_iam_role_policy.this[\"cleanup\"]` | `ReadEastKeys` | `kms:DescribeKey` | `arn:aws:kms:us-east-1:{account_id}:key/*`" + ` | none |
+    | G2 | ` + "`aws_iam_policy.governance_5[0]` | `MoveMemberAccounts` | `organizations:MoveAccount` | `arn:{partition}:organizations::{account_id}:account/*`" + ` | none |
 `
 
 const generatedS3 = `
 
-    | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |
+    | Policy (address from github-oidc) | Sid | Action | Resource | Condition |
     | --- | --- | --- | --- | --- |
-    | ` + "`aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*`" + ` | なし |
+    | ` + "`aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*`" + ` | none |
 `
 
 var soundADR = adrWith(exceptionTable, generatedExceptions, generatedS3)

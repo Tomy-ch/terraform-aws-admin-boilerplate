@@ -49,20 +49,34 @@ func (f *fakeMake) run(path string, args []string, _, _ io.Writer) (int, error) 
 	return f.code, nil
 }
 
+// allPassed は、組 set の検査をどれも通す偽の make の表を返します。
+func allPassed(t *testing.T, set string) map[string]bool {
+	t.Helper()
+	targets, err := checkset.Targets(set)
+	require.NoError(t, err)
+	m := map[string]bool{}
+	for _, x := range targets {
+		m[x] = true
+	}
+
+	return m
+}
+
+// passedArgsAndLines は、置き場 dir で検査 targets を走らせる子の make の引数と、どれも通ったときの出力を返します。
+func passedArgsAndLines(dir string, targets []string) ([]string, string) {
+	want := []string{"--no-print-directory", "-k", "CHECK_SET_DIR=" + dir}
+	var lines strings.Builder
+	for _, x := range targets {
+		want = append(want, "check-set-passed/"+x)
+		lines.WriteString("✅ " + x + "\n")
+	}
+
+	return want, lines.String()
+}
+
 func Test_run(t *testing.T) {
 	t.Parallel()
 
-	all := func(t *testing.T, set string) map[string]bool {
-		t.Helper()
-		targets, err := checkset.Targets(set)
-		require.NoError(t, err)
-		m := map[string]bool{}
-		for _, x := range targets {
-			m[x] = true
-		}
-
-		return m
-	}
 	args := func(set string, extra ...string) []string {
 		return append([]string{"run", "-set", set, "-make", "make"}, extra...)
 	}
@@ -76,27 +90,22 @@ func Test_run(t *testing.T) {
 				targets, err := checkset.Targets(set)
 				require.NoError(t, err)
 				parent := t.TempDir()
-				mk := &fakeMake{pass: all(t, set)}
+				mk := &fakeMake{pass: allPassed(t, set)}
 				var w bytes.Buffer
 				require.NoError(t, run([]string{"run", "-set", set, "-make", "/usr/bin/make"}, &w, parent, "", checkset.Targets, mk.run))
 				assert.Equal(t, 1, mk.calls)
 				assert.Equal(t, "/usr/bin/make", mk.path)
 				assert.True(t, strings.HasPrefix(mk.dir, filepath.Join(parent, "check-set-"+set+"-")), mk.dir)
-				want := []string{"--no-print-directory", "-k", "CHECK_SET_DIR=" + mk.dir}
-				var lines strings.Builder
-				for _, x := range targets {
-					want = append(want, "check-set-passed/"+x)
-					lines.WriteString("✅ " + x + "\n")
-				}
+				want, lines := passedArgsAndLines(mk.dir, targets)
 				assert.Equal(t, want, mk.args)
-				assert.Equal(t, lines.String(), w.String())
+				assert.Equal(t, lines, w.String())
 				assert.NoDirExists(t, mk.dir, "起動の後に自分の置き場を片付ける")
 			})
 		}
 
 		t.Run("引数を取る flag と変数だけの MAKEFLAGS なら走らせる", func(t *testing.T) {
 			t.Parallel()
-			mk := &fakeMake{pass: all(t, "iac-scan")}
+			mk := &fakeMake{pass: allPassed(t, "iac-scan")}
 			require.NoError(t, run(args("iac-scan"), &bytes.Buffer{}, t.TempDir(), "k -j4 -I/usr/include/intq --jobserver-auth=3,4 -- RUNNER_MODE=host X=intq", checkset.Targets, mk.run))
 			assert.Equal(t, 1, mk.calls)
 		})
@@ -108,7 +117,7 @@ func Test_run(t *testing.T) {
 			stale := filepath.Join(parent, "check-set-tf-validate-test-1")
 			require.NoError(t, os.MkdirAll(stale, 0o750))
 			require.NoError(t, os.WriteFile(filepath.Join(stale, "tf-test"), nil, 0o600))
-			pass := all(t, "tf-validate-test")
+			pass := allPassed(t, "tf-validate-test")
 			delete(pass, "tf-test")
 			mk := &fakeMake{pass: pass}
 			var w bytes.Buffer
@@ -124,7 +133,7 @@ func Test_run(t *testing.T) {
 			inner := &fakeMake{pass: map[string]bool{"tf-validate": true}}
 			var innerOut bytes.Buffer
 			var innerErr error
-			outer := &fakeMake{pass: all(t, "tf-validate-test")}
+			outer := &fakeMake{pass: allPassed(t, "tf-validate-test")}
 			nested := func(path string, a []string, so, se io.Writer) (int, error) {
 				code, err := outer.run(path, a, so, se)
 				// 1回目の印が置き場に在る間に、2回目を起動する。
@@ -157,7 +166,7 @@ func Test_run(t *testing.T) {
 		} {
 			t.Run(name+"なら、make を起動せずに使い方の誤りで落ちる", func(t *testing.T) {
 				t.Parallel()
-				mk := &fakeMake{pass: all(t, "iac-scan")}
+				mk := &fakeMake{pass: allPassed(t, "iac-scan")}
 				err := run(a, &bytes.Buffer{}, t.TempDir(), "", checkset.Targets, mk.run)
 				require.ErrorIs(t, err, errUsage)
 				assert.Zero(t, mk.calls)
@@ -167,7 +176,7 @@ func Test_run(t *testing.T) {
 		for _, flags := range []string{"i", "ki", "-i", "-n", "-ki", "-sq", "--dry-run", "--just-print", "--recon", "--touch", "--question", "--ignore-errors", "t", "q"} {
 			t.Run("MAKEFLAGS が "+flags+" なら、make を起動せずに落ちる", func(t *testing.T) {
 				t.Parallel()
-				mk := &fakeMake{pass: all(t, "iac-scan")}
+				mk := &fakeMake{pass: allPassed(t, "iac-scan")}
 				err := run(args("iac-scan"), &bytes.Buffer{}, t.TempDir(), flags, checkset.Targets, mk.run)
 				require.ErrorIs(t, err, errMakeFlags)
 				assert.Zero(t, mk.calls)
@@ -214,7 +223,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("どの検査にも印があっても、子の make が 0 以外で終われば、各行は ✅ のまま組として落ちる", func(t *testing.T) {
 			t.Parallel()
-			mk := &fakeMake{pass: all(t, "iac-scan"), code: 2}
+			mk := &fakeMake{pass: allPassed(t, "iac-scan"), code: 2}
 			var w bytes.Buffer
 			err := run(args("iac-scan"), &w, t.TempDir(), "", checkset.Targets, mk.run)
 			require.ErrorIs(t, err, errFailed)
@@ -225,7 +234,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("印の無い検査が2つあれば、両方を ❌ で名指し、エラーに両方と終了コードを残して置き場を片付ける", func(t *testing.T) {
 			t.Parallel()
-			pass := all(t, "iac-scan")
+			pass := allPassed(t, "iac-scan")
 			delete(pass, "checkov")
 			delete(pass, "trivy-config")
 			mk := &fakeMake{pass: pass, code: 2}
@@ -272,6 +281,48 @@ func Test_checkMakeFlags(t *testing.T) {
 				require.ErrorIs(t, checkMakeFlags(flags), errMakeFlags)
 			})
 		}
+	})
+}
+
+func Test_ignoringFlag(t *testing.T) {
+	t.Parallel()
+
+	t.Run("長い flag は、名前か名前= で始まる語を真とする", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, ignoringFlag(1, "--dry-run"))
+		assert.True(t, ignoringFlag(1, "--touch=x"))
+		assert.False(t, ignoringFlag(1, "--dry-runner"))
+		assert.False(t, ignoringFlag(0, "--no-print-directory"))
+	})
+
+	t.Run("短い flag は、引数ではない文字に当たれば真とする", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, ignoringFlag(0, "ki"))
+		assert.True(t, ignoringFlag(2, "-sn"))
+		assert.False(t, ignoringFlag(1, "-kI/x/intq"))
+		assert.False(t, ignoringFlag(1, "intq"))
+	})
+}
+
+func Test_shortFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("- 付きの語は、引数を取る flag の手前までを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "ks", shortFlags(3, "-ks"))
+		assert.Equal(t, "k", shortFlags(3, "-kI/x"))
+		assert.Empty(t, shortFlags(3, "-j4"))
+	})
+
+	t.Run("- の無い1語目はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "ki", shortFlags(0, "ki"))
+	})
+
+	t.Run("- の無い2語目以降と、- だけの語は空を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, shortFlags(1, "ki"))
+		assert.Empty(t, shortFlags(1, "-"))
 	})
 }
 

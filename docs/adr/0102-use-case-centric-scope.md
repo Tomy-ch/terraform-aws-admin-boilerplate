@@ -1,4 +1,4 @@
-# ADR-0102: ユースケース単位でスコープを定義する
+# ADR-0102: Define scope per use case
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,30 +7,30 @@
 
 ## Context
 
-再利用資産の責務境界を「AWSサービス単位」で切ると、1つのmoduleが複数アーキテクチャを表現しようとする。ECSを例にすると、web service・worker・scheduled taskは同じ `aws_ecs_service` 系resourceを使うが、ネットワーク境界・スケーリング・可用性要件・observabilityの要求が異なる。これらを1moduleへ統合すると `enable_*` と optional variable が増加し、実際に成立する構成の組合せをテストできなくなる。
+When the responsibility boundary of reusable assets is cut "per AWS service", one module tries to express several architectures. Taking ECS as an example, a web service, a worker and a scheduled task use the same `aws_ecs_service` family of resources, but differ in network boundary, scaling, availability requirements and observability requirements. Merging them into one module increases `enable_*` and optional variables, and the combinations of configurations that actually hold can no longer be tested.
 
-一方で「利用者から要求が出たら設定項目を追加する」運用を採ると、boilerplateの責務境界は要求の総和として際限なく拡大する。個別要求は個別には正当でも、総和としては保証不能な構成空間を生む。
+On the other hand, running on "add a setting when a user asks for one" makes the boilerplate's responsibility boundary grow without limit as the sum of requests. Each request may be justified on its own, but the sum produces a configuration space that cannot be guaranteed.
 
-スコープの単位をユースケースに決めても、それを実装する層が決まっていなければ、同じ問題は一段下で起きる。ユースケースが resource を直接宣言すれば、ユースケースごとの差異と不変条件の強制が同じ場所に混ざる。複数のユースケースが共有する部品に用途ごとの差異を持ち込めば、その部品はサービス単位のmoduleと同じ形になる。共有をやめれば、同じ不変条件をユースケースの数だけ書くことになる。環境ごとの差異をどこに置くかも決まらない。
+Even when the unit of scope is set to the use case, the same problem occurs one level down unless the layers that implement it are decided. If a use case declares resources directly, per-use-case differences and the enforcement of invariants mix in the same place. If per-purpose differences are brought into a part shared by several use cases, that part takes the same shape as a per-service module. If sharing stops, the same invariant is written once per use case. Where to put per-environment differences is not decided either.
 
-したがって、スコープの単位と、スコープ拡大の判断基準、およびそれを実装する層の構成を明示的に決める必要がある。
+Therefore, the unit of scope, the criteria for expanding scope, and the composition of the layers that implement it must be decided explicitly.
 
 ## Decision
 
-### 単位
+### Unit
 
-1. 責務の単位をAWSサービスではなくユースケースとする。ユースケースは「システム上の役割」で定義する。
-2. ユースケースの定義には、最低限以下を含める。
+1. The unit of responsibility is the use case, not the AWS service. A use case is defined by its "role in the system".
+2. The definition of a use case includes at least the following.
 
-   - そのユースケースが解決する問題
-   - 前提とする実行形態とネットワーク境界
-   - 公開する意味論的interface（ADR-0201）
-   - サポートする範囲（supported）
-   - 明示的にサポートしない範囲（unsupported）
-   - 品質保証の方法（ADR-0401）
+   - The problem the use case solves
+   - The execution form and network boundary it presumes
+   - The semantic interface it exposes (ADR-0201)
+   - The range it supports (supported)
+   - The range it explicitly does not support (unsupported)
+   - The method of quality assurance (ADR-0401)
 
-3. 1つのユースケースは1つのアーキテクチャを表現する。1つのユースケースで複数アーキテクチャを表現しない。
-4. 本ADRはサポート対象ユースケースの一覧を固定しない。個々のユースケースの採否は、そのユースケース自身の追加時に判断する。想定する粒度の例は次のとおりとする（例示であり、実装を約束するものではない）。
+3. One use case expresses one architecture. One use case does not express several architectures.
+4. This ADR does not fix the list of supported use cases. Whether to adopt an individual use case is decided when that use case itself is added. Examples of the intended granularity are as follows (these are examples and do not promise an implementation).
 
    - ECS Web Service
    - ECS Worker
@@ -40,168 +40,168 @@
    - Bastion
    - Event-driven Lambda
 
-### スコープ判断
+### Scope decisions
 
-5. 利用者から新しい設定要求が発生した場合、次の順で判断する。
+5. When a user raises a new configuration request, decide in the following order.
 
-   1. 既存のサポート対象ユースケースの契約として一般化できるか。可能なら正式な契約へ追加する。
-   2. 一般化できないが、独立したアーキテクチャとして成立するか。可能なら新規ユースケースとして分離する。
-   3. いずれでもない場合、boilerplateの責務外とする。
+   1. Can it be generalized as part of the contract of an existing supported use case? If so, add it to the formal contract.
+   2. If it cannot be generalized, does it hold as an independent architecture? If so, separate it as a new use case.
+   3. If neither, it is outside the boilerplate's responsibility.
 
-6. 「特定の利用者が必要としている」ことのみを理由に設定項目を追加しない。
-7. 責務外と判断した場合、その判断はユースケースのunsupported一覧へ記録する。判断を記録しないまま放置しない。
+6. A setting is not added only because "a specific user needs it".
+7. When something is judged outside the responsibility, that judgment is recorded in the use case's unsupported list. The judgment is not left unrecorded.
 
-### 合成（composability）
+### Composability
 
-8. ユースケースは、他のユースケースまたは外部システムとの接続点を、意味論的なinputとoutputでのみ持つ（ADR-0201）。
-9. module（一般 module と、ユースケースの `internal/` の module。決定12）はリポジトリ内部の実装詳細とし、公開契約としない。外部から直接参照されることを前提としない。
-10. 複数ユースケースの組み合わせ方そのもの（どのユースケースをどう並べるか）は、boilerplateの保証対象としない。
+8. A use case has its points of connection to other use cases or external systems only through semantic inputs and outputs (ADR-0201).
+9. Modules (general modules and the modules in a use case's `internal/`; decision 12) are implementation details internal to the repository and are not a public contract. They do not presume being referenced directly from outside.
+10. How several use cases are combined (which use cases are arranged and how) is not something the boilerplate guarantees.
 
-### 構成の層
+### Layers of composition
 
-11. 構成を env → usecase → module の三層とする。env は usecase だけを呼び、module を直接呼ばない。
-12. 各層の置き場を次とする。
+11. The composition has three layers: env → usecase → module. env calls only usecases and does not call modules directly.
+12. The location of each layer is as follows.
 
-    | 層 | 置き場 | 持つもの |
+    | Layer | Location | What it holds |
     | --- | --- | --- |
-    | env | `env/<env>/` | 環境ごとの値と、usecase の組み合わせ。apply の起点 |
-    | usecase | `usecases/<use-case>/` | 公開契約（決定2）と、module の合成 |
-    | 一般 module | `modules/<module>/` | どのユースケースでも同じ形で成立する機構の resource と、その不変条件。resource を持たず、repository-wide の ADR が定める不変の値だけを出力する module を含む（例: ADR-0209 の `modules/default-regions`） |
-    | usecase の module | `usecases/<use-case>/internal/<module>/` | 一般 module で表せない、そのユースケースに固有の機構 |
+    | env | `env/<env>/` | Per-environment values and the combination of usecases. The starting point of apply |
+    | usecase | `usecases/<use-case>/` | The public contract (decision 2) and the composition of modules |
+    | general module | `modules/<module>/` | The resources of a mechanism that holds in the same shape in every use case, and its invariants. Includes modules that hold no resources and output only invariant values that a repository-wide ADR defines (example: `modules/default-regions` of ADR-0209) |
+    | usecase module | `usecases/<use-case>/internal/<module>/` | A mechanism specific to that use case that a general module cannot express |
 
-    `internal/` は必要なときにだけ置く。ユースケースの推奨構成は `usecases/<use-case>/reference/` に置く（ADR-0401 決定9-11）。リポジトリ直下に置かない。
+    `internal/` is placed only when needed. A use case's recommended configuration is placed in `usecases/<use-case>/reference/` (ADR-0401 decisions 9-11). It is not placed at the repository root.
 
-13. 公開契約と semver の保証の対象は usecase だけとする。env は利用者が値を持つ層であり、module は決定9 のとおり内部実装である。
-14. `usecases/<use-case>/` 直下の `*.tf` に、`resource` block と `provider` block を置かない。対象は直下に限り、`internal/` と `reference/` は含まない。ユースケースごとの差異は module の合成と入出力で表し、不変条件の強制は module が持つ。usecase は env から呼ばれる子 module なので、root module にしか置けない block（`import`、`terraform` の `backend` と `cloud`）もここには置かない。
-15. 1つの module は1つの機構をまとめる。一般 module は、どのユースケースでも同じ形で成立する機構（決定12 の不変の値を含む）だけを持ち、ユースケースごとの差異を入力の切り替え（用途の種別、`enable_*` 等）で抱えない。値が変わるだけで構造が変わらない入力（grantee の集合、保持日数等）は切り替えに当たらない。入力によって resource の有無や種類が変わるなら切り替えに当たる。一般 module で表せない機構は、それを必要とするユースケースの `internal/` に置く。attachment 型の resource は親と同じ module に置くので（決定18）、一般 module の resource に固有の attachment が要るなら、親の resource ごと `internal/` に置く。
-16. ユースケースの間で共有するのは、module のコードと resource の実体の2つであり、扱いを分ける。
+13. Only usecases are the subject of the public contract and the semver guarantee. env is the layer where users hold values, and modules are internal implementation as decision 9 says.
+14. The `*.tf` files directly under `usecases/<use-case>/` do not contain `resource` blocks or `provider` blocks. This applies only to files directly under it, and does not include `internal/` and `reference/`. Per-use-case differences are expressed by the composition of modules and their inputs and outputs, and modules hold the enforcement of invariants. A usecase is a child module called from env, so blocks that can be placed only in a root module (`import`, and `backend` and `cloud` of `terraform`) are not placed here either.
+15. One module groups one mechanism. A general module holds only a mechanism that holds in the same shape in every use case (including the invariant values of decision 12), and does not carry per-use-case differences through switching inputs (a kind of purpose, `enable_*`, and so on). An input that only changes a value without changing the structure (a set of grantees, a retention period, and so on) is not a switch. If an input changes whether a resource exists or which kind it is, it is a switch. A mechanism that a general module cannot express is placed in the `internal/` of the use case that needs it. Attachment-type resources are placed in the same module as their parent (decision 18), so if a resource of a general module needs a specific attachment, the parent resource is placed in `internal/` together with it.
+16. What use cases share between them is of two kinds, module code and resource instances, and they are handled separately.
 
-    - module のコード: 一般 module として `modules/` に置き、各ユースケースが呼ぶ。共有のための別の置き場を設けない
-    - resource の実体: 持ち主のユースケースが1つだけ作り、他のユースケースへは ARN、ID、Endpoint、DNS 名などの識別子で渡す。受け側のユースケースは識別子を `variable` で受け、自分が呼ぶ module へ渡す。env が送り側の output をそこへ渡す。root をまたぐ受け渡しは remote state または SSM Parameter で行う。remote state は送り側の state 全体の読み取りを要するので、どちらを使うかと、受け側に許す権限は ADR-0301 に従う。ただし、送り側の公開契約が名前の規則を固定し、受け側がその識別子で得る権限が IAM の条件で同じ値に限られている識別子は、env が名前の規則とアカウント・partition から組んで渡してよい。受け渡しの経路を持たない代わりに、env の Unit Test が送り側の module を同じテストで走らせ、組んだ値と送り側の output が一致することを確かめる。一致しなければ、IAM の条件が受け側の apply を拒む。送り側の公開契約が名前の規則（AWS が名前を決める構成物では、その名前を決める入力。OIDC provider の issuer の URL など）を固定し、受け側がその識別子を resource-based policy か信頼条件の主体としてだけ使う識別子も、env が名前の規則とアカウント・partition から組んで渡してよい。この識別子は IAM の条件では同じ値に限られないので、受け側の root の実 plan に掛かる Policy Test が、その主体の ARN の全体を、plan が独立に読むアカウントと partition と固定の名前から組んだ値と照らし、違うか読めなければ apply の前に落とす。env の Unit Test での送り側の output との照合は、同じく要る。同じ root の中で、送り側の変更を待たずに plan で読む必要がある識別子は、送り側が書いた SSM Parameter を data source で読んでよい（前回の apply の値になる）。そのときは送り側の output と照らし、不一致のときに止まる時点は ADR-0605 決定10 に従う。この経路は ADR-0605 決定10 の管理アカウントの記録鍵の読みに限る
+    - Module code: placed in `modules/` as a general module, and each use case calls it. No other location for sharing is set up
+    - Resource instances: the owning use case creates exactly one instance, and it is passed to other use cases by an identifier such as an ARN, ID, Endpoint or DNS name. The receiving use case takes the identifier in a `variable` and passes it to the modules it calls. env passes the sender's output there. Passing across roots is done through remote state or an SSM Parameter. Remote state requires reading the sender's whole state, so which one to use, and what permissions to allow the receiver, follow ADR-0301. However, for an identifier whose naming rule the sender's public contract fixes, and for which the permissions the receiver gets with that identifier are limited to the same value by an IAM condition, env may build it from the naming rule and the account and partition, and pass it. In place of having a passing path, env's Unit Test runs the sender's module in the same test and confirms that the built value matches the sender's output. If they do not match, the IAM condition denies the receiver's apply. For an identifier whose naming rule the sender's public contract fixes (for a construct whose name AWS decides, the input that decides that name, such as the issuer URL of an OIDC provider), and which the receiver uses only as the principal of a resource-based policy or a trust condition, env may also build it from the naming rule and the account and partition, and pass it. This identifier is not limited to the same value by an IAM condition, so a Policy Test on the real plan of the receiver's root compares the whole ARN of that principal with the value built from the account and partition the plan reads independently and the fixed name, and fails before apply if they differ or cannot be read. The match against the sender's output in env's Unit Test is required as well. Within the same root, an identifier that must be read in plan without waiting for the sender's change may be read with a data source from the SSM Parameter the sender wrote (it is the value from the previous apply). In that case it is compared with the sender's output, and the point at which it stops on a mismatch follows ADR-0605 decision 10. This path is limited to the read of the management account's record key in ADR-0605 decision 10
 
-      ただし、AWS が名前を決めるアカウントに1つの構成物（ADR-0602 決定1 のアカウントの前提の構成物）は、受け側がその名前で data source から読んでよい。受け渡しの経路も、env が組む値も持たない。存在と実体は受け側の plan が確かめ、無ければ plan で失敗する（ADR-0604 決定3）
-    - 他のユースケースの内部 resource の address へ依存しない
+      However, a construct of which there is one per account and whose name AWS decides (a construct of the account preconditions in ADR-0602 decision 1) may be read by the receiver from a data source by that name. It has neither a passing path nor a value env builds. The receiver's plan confirms its existence and instance, and fails in plan if it is absent (ADR-0604 decision 3)
+    - Do not depend on the address of another use case's internal resources
 
-17. module block の `source` が指してよい先を、層ごとに次へ限る。
+17. The targets the `source` of a module block may point to are limited per layer as follows.
 
-    - env は `usecases/<use-case>/` だけを指す
-    - usecase は `modules/` と、自分の `internal/` だけを指す
-    - `internal/` の module は、`modules/` と、同じユースケースの `internal/` だけを指す
-    - 一般 module は `modules/` だけを指す。一般 module の間の参照は循環させない
-    - `reference/` は、それを持つユースケースだけを指す
+    - env points only to `usecases/<use-case>/`
+    - A usecase points only to `modules/` and its own `internal/`
+    - A module in `internal/` points only to `modules/` and the `internal/` of the same use case
+    - A general module points only to `modules/`. References between general modules are not circular
+    - `reference/` points only to the use case that holds it
 
-    `source` はリポジトリ内の相対パスに限り（ADR-0205 決定3）、正規化した後のパスで判定する。
+    `source` is limited to relative paths within the repository (ADR-0205 decision 3) and is judged on the path after normalization.
 
-18. ユースケース内の配線（Security Group のルール、IAM Policy、DNS レコード、resource-level policy 等）は、独立した resource として置かない。受け側の module の意味論的な入力として表す。attachment 型の resource（bucket policy、queue policy、Security Group のルール、role policy 等）は、親の resource と同じ module に置く。
+18. Wiring within a use case (Security Group rules, IAM Policies, DNS records, resource-level policies, and so on) is not placed as independent resources. It is expressed as semantic inputs of the receiving module. Attachment-type resources (bucket policies, queue policies, Security Group rules, role policies, and so on) are placed in the same module as their parent resource.
 
-    attachment 型の resource が書く設定を、親の resource の引数で書かない。その引数は値を問わず書かない（空の list も、その設定を空にすることを書く）。親の設定の文書全体を置き換える attachment 型の resource は、1つの親に1つだけ置く。同じ設定を2つの resource が書くと、apply のたびに互いを上書きするか恒久的な差分が残り、検査が読む resource と実際に効く設定が食い違うためである。ただし、親の設定の集合全体を親の引数で排他に持つと宣言した引数は、親の引数で書いてよい。その場合、同じ設定を書く attachment 型の resource をその親に置かない。
+    A setting that an attachment-type resource writes is not written with an argument of the parent resource. That argument is not written whatever its value (an empty list also writes that the setting is empty). An attachment-type resource that replaces the whole document of the parent's setting is placed only once per parent. This is because when two resources write the same setting, they overwrite each other on every apply or leave a permanent diff, and the resource a check reads disagrees with the setting actually in effect. However, an argument declared as holding the whole set of the parent's setting exclusively in the parent's argument may be written with the parent's argument. In that case, no attachment-type resource that writes the same setting is placed on that parent.
 
-    どの引数が attachment 型の resource と同じ設定を書くかと、どの attachment 型が文書全体を置き換えるかは、宣言で決める。attachment 型の親として宣言した型については、Provider の schema が非推奨とする書ける引数（属性と block）を、attachment 型と同じ設定を書くかどうかにかかわらず、すべて宣言で分類する。網羅を機械で確かめるためである。非推奨でない引数は、resource の NOTE が attachment 型との併用で互いに上書きすると告げるものを宣言に載せる。attachment 型の親として宣言していない型の引数は、この規則の対象にしない。
+    Which arguments write the same setting as an attachment-type resource, and which attachment types replace the whole document, are decided by declaration. For a type declared as a parent of an attachment type, all writable arguments (attributes and blocks) that the Provider's schema deprecates are classified in the declaration, whether or not they write the same setting as the attachment type. This is so that completeness can be confirmed by machine. Among non-deprecated arguments, those that the resource's NOTE says overwrite each other when used together with the attachment type are listed in the declaration. Arguments of types not declared as a parent of an attachment type are not subject to this rule.
 
 ### experimental
 
-19. 契約が安定していないユースケースは、experimentalとして明示したうえで追加してよい。
-20. experimentalであっても、以下の原則は免除しない。
+19. A use case whose contract is not stable may be added after it is explicitly marked as experimental.
+20. Even an experimental use case is not exempt from the following principles.
 
-    - 型付き有限な公開interface（ADR-0203）
-    - Generic Escape Hatchの禁止（ADR-0204）
-    - 最小権限とSecure by Default（ADR-0301）
-    - Static Analysis / Contract Test / Policy Test / Unit Test の実施（ADR-0401）
+    - A typed, finite public interface (ADR-0203)
+    - The prohibition of Generic Escape Hatches (ADR-0204)
+    - Least privilege and Secure by Default (ADR-0301)
+    - Running Static Analysis / Contract Test / Policy Test / Unit Test (ADR-0401)
 
-21. experimentalが免除されるのは「公開契約の後方互換性」のみとする。
-22. experimentalなユースケースは、stableへの昇格条件と、満たせない場合の削除を、そのユースケースのADRへ記録する。無期限のexperimentalを許容しない。
+21. The only exemption experimental grants is "backward compatibility of the public contract".
+22. An experimental use case records, in that use case's ADR, its conditions for promotion to stable and its deletion if they cannot be met. Indefinite experimental status is not allowed.
 
-### 基盤系の通知とログ
+### Infrastructure notifications and logs
 
-23. 通知のための CloudWatch の metric alarm は、その metric を出す resource を持つ module（一般 module か、ユースケースの `internal/` の module）に置く。alarm だけを集めた module を設けない。alarm が鳴るかは metric を出す側の仕様（報告される条件、inactive での送信の停止、前提の機能の有効化）で決まるので、その知識を resource と同じ module に置く。CloudWatch Logs の metric filter が出す metric の alarm は、filter と Log Group と同じ module に置く。Topic のほかへ action を送る alarm（scaling など）は、決定23 の対象外とする。
-24. alarm を持つ module は、同じアカウントの基盤系の通知の Topic の ARN を入力で受け、`alarm_actions`・`ok_actions`・`insufficient_data_actions` のすべてにその Topic だけを入れ、`actions_enabled` と `treat_missing_data` を明示する。`treat_missing_data` の値は metric ごとにその module が決める。決定24 は、すべての metric alarm に掛かる。Topic のほかへ action を送る alarm を置く変更は、決定24 の対象の分け方と、その検査を同じ変更で決める。
-25. 通知に値する metric を出す resource を持つユースケースは、決定24 の Topic の ARN を入力に持つ。その Topic より先に立つユースケースと、通知に値する metric を出す resource を持たないユースケースは受けず、受けないことと理由を、そのユースケースの `README.md` の入力の節に書く。
-26. ログを出す resource を持つユースケースは、そのログの Log Group（S3 にしか出せない種別は Bucket）を自分で持つ。所在を出力に含めるかは ADR-0201 決定8・9 に従う。S3 のサーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する。
+23. A CloudWatch metric alarm for notification is placed in the module that holds the resource that emits the metric (a general module or a module in a use case's `internal/`). No module that only gathers alarms is set up. Whether an alarm fires is decided by the specification of the side that emits the metric (the conditions under which it is reported, stopping emission while inactive, enabling a prerequisite feature), so that knowledge is placed in the same module as the resource. An alarm on a metric that a CloudWatch Logs metric filter emits is placed in the same module as the filter and the Log Group. Alarms that send actions to something other than the Topic (scaling and so on) are outside decision 23.
+24. A module that holds an alarm takes the ARN of the same account's infrastructure notification Topic as an input, puts only that Topic in all of `alarm_actions`, `ok_actions` and `insufficient_data_actions`, and sets `actions_enabled` and `treat_missing_data` explicitly. The module decides the value of `treat_missing_data` per metric. Decision 24 applies to every metric alarm. A change that places an alarm sending actions to something other than the Topic decides, in the same change, how decision 24's targets are divided and the check for it.
+25. A use case that holds a resource emitting a metric worth notifying has the ARN of decision 24's Topic as an input. A use case that stands before that Topic, and a use case that holds no resource emitting a metric worth notifying, do not take it, and write that they do not take it and why in the inputs section of that use case's `README.md`.
+26. A use case that holds a resource that emits logs holds that log's Log Group itself (a Bucket for kinds that can only be delivered to S3). Whether to include the location in the outputs follows ADR-0201 decisions 8 and 9. S3 server access logs are delivered to CloudWatch Logs, not S3.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: AWSサービス単位でmoduleを切る
+### Option A: Cut modules per AWS service
 
-`ecs` / `rds` / `s3` のような単位を公開面とする。resourceの再利用性は高いが、1moduleが複数アーキテクチャを抱え、optional variableと `enable_*` が増える。ADR-0101の警戒兆候に直接該当する。公開面をユースケースにしても、その下の一般 module がユースケースごとの差異を入力の切り替えで抱えれば、同じ問題がmoduleの層で起きる —— 決定15 が、一般 module に持たせる範囲を限る理由である。
+Units like `ecs` / `rds` / `s3` are the public surface. Resource reusability is high, but one module carries several architectures, and optional variables and `enable_*` increase. This falls directly into ADR-0101's warning signs. Even when the public surface is the use case, if the general modules beneath it carry per-use-case differences through switching inputs, the same problem occurs in the module layer —— that is why decision 15 limits what general modules hold.
 
-### 案B: 単一の巨大moduleで全体構成を受け取る
+### Option B: Take the whole configuration in a single huge module
 
-利用者の入力箇所は1つになるが、入力型が巨大化し、変更影響範囲がリポジトリ全体になる。部分的なテストと部分的な変更ができない。
+Users have a single place to enter input, but the input type grows huge and the impact of a change spans the whole repository. Partial tests and partial changes become impossible.
 
-### 案C: primitive moduleを公開し、利用者に合成させる
+### Option C: Expose primitive modules and let users compose them
 
-表現力は高いが、合成の正しさ（ネットワーク境界、IAM、observabilityの整合）が利用者責務となり、boilerplateが保証する対象が実質的に消える。
+Expressiveness is high, but the correctness of the composition (consistency of network boundaries, IAM and observability) becomes the user's responsibility, and what the boilerplate guarantees effectively disappears.
 
-### 案D: Capability 単位の module を公開し、Composition Preset で組み合わせを提供する
+### Option D: Expose Capability-level modules and provide combinations as Composition Presets
 
-公開面が Capability と Preset の2種類になる。Preset に無い組み合わせは、利用者が Capability を合成することになり、案C と同じく合成の正しさが利用者責務へ移る。
+The public surface has two kinds: Capability and Preset. For a combination not in a Preset, users compose Capabilities, and as with Option C, the correctness of the composition moves to the user's responsibility.
 
-### 案E: 一般 module とは別に、共有のための置き場を設ける
+### Option E: Set up a location for sharing separate from general modules
 
-`_shared/` のように、複数のユースケースが使う部品の置き場を一般 module の外に設ける。一般 module の層がすでに共有の層であるため、置き場が2つになり、どちらに置くかの判断が残る。どちらにも属さない部品の受け皿になりやすい。
+Set up a location outside general modules, such as `_shared/`, for parts used by several use cases. The general module layer is already the shared layer, so there are two locations and the decision of which to use remains. It tends to become a catch-all for parts that belong to neither.
 
-### 案F: module をすべてユースケースの私有物とし、一般 module を設けない
+### Option F: Make every module private to a use case and have no general modules
 
-用途ごとの差異が module に流れ込む経路は消える。ただし、どのユースケースでも同じ形の機構（Public Access Block、暗号化、TLS の強制を伴う bucket 等）を、ユースケースの数だけ書くことになる。不変条件の修正が全ユースケースへ追従する必要があり、ADR-0205 決定12 が認める invariant の共有の場所が無くなる。
+The path by which per-purpose differences flow into modules disappears. But mechanisms with the same shape in every use case (Public Access Block, encryption, buckets with enforced TLS, and so on) are written once per use case. A fix to an invariant must be followed in every use case, and the place for sharing invariants that ADR-0205 decision 12 allows disappears.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: service単位 | 案B: 単一巨大module | 案C: primitive公開 | 案D: Capability＋Preset | 案E: 別の共有置き場 | 案F: module は全て私有 | 採用案: use case単位、一般 module ＋ internal |
+| Axis | Option A: per service | Option B: single huge module | Option C: expose primitives | Option D: Capability + Preset | Option E: separate shared location | Option F: all modules private | Adopted: per use case, general module + internal |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 中 | 中 | 低（合成が利用者責務） | 低（Preset外は利用者責務） | 中 | 中（不変条件の修正が分散） | 高 |
-| Testability | 低（組合せ発散） | 低（部分検証不可） | 低 | 中 | 中 | 高 | 高（有限な構成） |
-| Contract Clarity | 低 | 低 | 中 | 中 | 中（置き場が2つ） | 高 | 高（置き場は2つだが、判定は決定15 の基準で決まる） |
-| Scope Control | 低 | 低 | 低 | 中 | 低（受け皿になる） | 高 | 中（判断フローを規定するが、決定15 は機械判定できない） |
-| Cognitive Load | 中 | 高 | 高 | 高 | 中 | 中 | 中（一般 module か `internal/` かの判断が残る） |
-| Upgradeability | 中 | 低 | 低 | 中 | 中 | 低（同じ修正を各所へ） | 高 |
-| 実装の重複 | 少 | 少 | 少 | 少 | 少 | 多 | 中（固有の attachment を持つ親は `internal/` で複製される） |
+| Security | Medium | Medium | Low (composition is the user's responsibility) | Low (outside Presets is the user's responsibility) | Medium | Medium (fixes to invariants are scattered) | High |
+| Testability | Low (combinations diverge) | Low (partial verification impossible) | Low | Medium | Medium | High | High (finite configurations) |
+| Contract Clarity | Low | Low | Medium | Medium | Medium (two locations) | High | High (two locations, but the choice is decided by decision 15's criteria) |
+| Scope Control | Low | Low | Low | Medium | Low (becomes a catch-all) | High | Medium (prescribes the decision flow, but decision 15 cannot be judged by machine) |
+| Cognitive Load | Medium | High | High | High | Medium | Medium | Medium (the choice between a general module and `internal/` remains) |
+| Upgradeability | Medium | Low | Low | Medium | Medium | Low (the same fix in each place) | High |
+| Implementation duplication | Little | Little | Little | Little | Little | Much | Medium (parents with specific attachments are duplicated in `internal/`) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- AWSサービス単位での公開と、それによる再利用性
-- primitive moduleの外部公開による合成の自由度
-- サポート対象外ユースケースへの部分的な対応
-- 一般 module への、ユースケース固有の機能の追加（固有のものは `internal/` に置く）
+- Exposure per AWS service, and the reusability it brings
+- The freedom of composition that comes from exposing primitive modules externally
+- Partial support for unsupported use cases
+- Adding use-case-specific features to general modules (specific ones are placed in `internal/`)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: supportedと宣言されたユースケースの完成度（安全なdefault、テスト、契約の明確さ）。決定14・17・18 の層の規則が、宣言した型と引数について守られていること。attachment 型の親として宣言した型の、Provider の schema が非推奨とする書ける引数が、宣言で分類されていること
-- 保証しないこと: unsupportedと宣言された構成、ユースケース同士の任意の組み合わせ。決定18 の宣言の正しさ（resource の NOTE だけが告げる引数を宣言に載せたこと、attachment 型が文書全体を置き換えるかの判定、排他に持つと宣言した引数の選定）。文書全体を置き換える attachment 型の1つの resource の、`count` と `for_each` の instance どうしが同じ親を指す重複のうち、親の resource を `each.key`・`count.index`（`for_each` が親の resource そのものなら `each.value` も）で直接選ばない形のもの
+- Guaranteed: the completeness of use cases declared supported (safe defaults, tests, clarity of contracts). The layer rules of decisions 14, 17 and 18 are kept for the declared types and arguments. For types declared as a parent of an attachment type, the writable arguments that the Provider's schema deprecates are classified in the declaration
+- Not guaranteed: configurations declared unsupported, and arbitrary combinations of use cases. The correctness of decision 18's declaration (having listed arguments that only the resource's NOTE reveals, the judgment of whether an attachment type replaces the whole document, the choice of arguments declared as held exclusively). Among duplicates where `count` and `for_each` instances of one attachment-type resource that replaces the whole document point to the same parent, those whose form does not select the parent resource directly by `each.key` or `count.index` (also `each.value` when `for_each` is the parent resource itself)
 
-## 検証方法
+## Verification
 
-- 各ユースケースは supported / unsupported を記述したドキュメントを持つこと（Static Analysisで存在を検査）
-- 各ユースケースは最低1つの reference を持ち、Contract TestおよびPolicy Testの対象とすること（ADR-0401）
-- experimentalなユースケースは、その旨と昇格・削除条件がADRとして存在すること
-- Policy Test（`plan.metric_alarm_actions`、`PLAN-ALARM-01`）: すべての metric alarm の3つの action が、同じ SNS の Topic 1つだけを指すこと（決定24）。`actions_enabled` は Checkov の CKV_AWS_319 が見る
-- 決定23・25・26 は機械判定できない。alarm と metric を出す resource が別の module に在る、ユースケースが Topic を受けない理由を README に書かない、は崩れ始めた徴候であり、レビューで見る
-- 次を、Static Analysis 層で HCL のソースから作った JSON を Conftest が読んで検査する（ADR-0501 決定5）
-  - `usecases/<use-case>/` 直下の `*.tf` に `resource` block と `provider` block と、決定14 の root module にしか置けない block が無いこと（決定14）
-  - module block の `source` が、層ごとに許された先だけを指すこと（決定17）
-  - attachment 型の resource の親を指す引数が、同じ module の、親の型の resource だけを参照すること（決定18）。どの参照を辿り、何を違反とするかは `conftest/hcl/layer/` が持つ
-  - 親の resource が、attachment 型と同じ設定を書くと宣言した引数を書かないこと。文書全体を置き換えると宣言した attachment 型の resource とその `count`・`for_each` の instance が、同じ親を2つ以上から参照しないこと（決定18）。同じ親かどうかは、前項により親を同じ module の参照で指すので、plan の値ではなく、参照と、親を選ぶ添字の形で突き合わせる。別々の resource の間で突き合わせられない組は違反として扱い、1つの resource の instance どうしは、親を直接選ぶ形だけを判定する
-  - 排他に持つと宣言した親の引数について、同じ設定を書く attachment 型の resource が、その親を参照しないこと（決定18）
-  - アカウントかリージョンに1つしか置けないと宣言した型の resource が、宣言した持ち主のユースケースの下（`usecases/<持ち主>/`）にだけ在ること。env と一般 module とほかのユースケースが、その型を直接宣言しないこと（決定16）。型と持ち主の宣言は `conftest/hcl/layer/` が持ち、Policy Test はそこから導く
-  - attachment 型の親として宣言した型の、Provider の schema が非推奨とする書ける引数が、すべて宣言で分類されていること（決定18）
-- 決定18 の宣言は `conftest/hcl/layer/` が持つ。同じ引数を ADR-0402 決定17 の宣言にも載せる場合は、片方を正とし、他方をそこから導く
-- レビュー: 決定18 の、resource の NOTE に依る引数の選定と、attachment 型が文書全体を置き換えるかの判定。いずれも機械判定できないため、宣言を変える Pull Request のレビュー観点とする。判定の根拠は Provider の docs と AWS の API の docs に置く（ADR-0206 決定3、ADR-0501 決定21）
+- Each use case has a document describing supported / unsupported (its existence is checked by Static Analysis)
+- Each use case has at least one reference and is the subject of Contract Tests and Policy Tests (ADR-0401)
+- For an experimental use case, an ADR exists that says so and states its promotion and deletion conditions
+- Policy Test (`plan.metric_alarm_actions`, `PLAN-ALARM-01`): the three actions of every metric alarm point only to the same single SNS Topic (decision 24). Checkov's CKV_AWS_319 looks at `actions_enabled`
+- Decisions 23, 25 and 26 cannot be judged by machine. An alarm and the resource emitting its metric being in different modules, or a use case not writing in its README why it does not take the Topic, are signs of starting to break and are looked at in review
+- The following are checked by Conftest reading JSON built from the HCL source in the Static Analysis layer (ADR-0501 decision 5)
+  - The `*.tf` files directly under `usecases/<use-case>/` contain no `resource` blocks, no `provider` blocks, and none of the blocks of decision 14 that can be placed only in a root module (decision 14)
+  - The `source` of a module block points only to the targets allowed per layer (decision 17)
+  - The argument of an attachment-type resource that points to its parent references only a resource of the parent's type in the same module (decision 18). Which references are followed and what counts as a violation is held by `conftest/hcl/layer/`
+  - A parent resource does not write an argument declared as writing the same setting as an attachment type. An attachment-type resource declared as replacing the whole document, and its `count` and `for_each` instances, do not reference the same parent from two or more places (decision 18). Whether the parent is the same is matched, since by the previous item the parent is pointed to by a reference in the same module, by the reference and the form of the index that selects the parent, not by plan values. A pair between separate resources that cannot be matched is treated as a violation, and among the instances of one resource, only the form that selects the parent directly is judged
+  - For a parent argument declared as held exclusively, no attachment-type resource that writes the same setting references that parent (decision 18)
+  - A resource of a type declared as placeable only once per account or Region exists only under the declared owning use case (`usecases/<owner>/`). env, general modules and other use cases do not declare that type directly (decision 16). The declaration of types and owners is held by `conftest/hcl/layer/`, and the Policy Test derives from it
+  - For types declared as a parent of an attachment type, all writable arguments that the Provider's schema deprecates are classified in the declaration (decision 18)
+- The declaration of decision 18 is held by `conftest/hcl/layer/`. When the same arguments are also listed in the declaration of ADR-0402 decision 17, one side is canonical and the other is derived from it
+- Review: the choice of arguments in decision 18 that rests on the resource's NOTE, and the judgment of whether an attachment type replaces the whole document. Neither can be judged by machine, so they are review points for Pull Requests that change the declaration. The grounds for the judgment are placed in the Provider docs and the AWS API docs (ADR-0206 decision 3, ADR-0501 decision 21)
 
-- 名前の規則から組む識別子（決定16 のただし書き）: env の Unit Test が送り側の module を同じテストで走らせ、組んだ値と output の一致を確かめる。ただし、送り側に渡す入力（project と env）はテストが写して持つので、その写しと本物の入力のズレは、このテストには映らない
+- Identifiers built from a naming rule (the proviso of decision 16): env's Unit Test runs the sender's module in the same test and confirms that the built value matches the output. However, the test holds a copy of the inputs passed to the sender (project and env), so drift between that copy and the real inputs does not show in this test
 
-決定15（一般 module がユースケースごとの差異を抱えないこと）は機械判定できない。一般 module の入力に用途の種別や `enable_*` が現れる、特定のユースケースだけが使う引数が増える、は崩れ始めた徴候であり、レビューで見る。徴候が出た機構は `internal/` へ移す。
+Decision 15 (general modules do not carry per-use-case differences) cannot be judged by machine. A kind of purpose or `enable_*` appearing in a general module's inputs, or arguments used only by a specific use case increasing, are signs of starting to break and are looked at in review. A mechanism that shows the signs is moved to `internal/`.
 
-## 影響
+## Consequences
 
-- 利用者要求の一部は明示的に「対象外」と回答される。
-- ユースケース追加の判断は、設定項目追加の判断より重い手続きになる。
-- 親の inline の引数で書ける設定も、排他に持つと宣言した引数を除き、attachment 型で書く。Provider が親の型に非推奨の引数を足すと、分類するまで層の検査が落ちる。
-- 一般 module で表せない機構は、ユースケースごとの `internal/` に作られる。その間の重複は、重複のみを理由に統合しない（ADR-0205 決定11）。
-- 一般 module の resource に固有の attachment が要る場合、親の resource ごと `internal/` に置くので（決定15・18）、その親が持つ不変条件はユースケースごとに複製され、修正の追従もユースケースごとになる。案F を退けた理由と同じ形の費用を、この範囲に限って受け入れる。
-- 一般 module の変更は、それを呼ぶすべてのユースケースに及ぶ。一般 module の入出力の変更は、呼ぶ側のユースケースの Contract Test で検出する（ADR-0401）。
-- 環境ごとの差異は env に集まり、usecase は環境を知らない。
+- Some user requests are explicitly answered "out of scope".
+- Deciding to add a use case becomes a heavier procedure than deciding to add a setting.
+- Even a setting that can be written with the parent's inline argument is written with an attachment type, except for arguments declared as held exclusively. When the Provider adds a deprecated argument to a parent's type, the layer check fails until it is classified.
+- A mechanism that a general module cannot express is built in each use case's `internal/`. Duplication among them is not merged only because it is duplication (ADR-0205 decision 11).
+- When a resource of a general module needs a specific attachment, the parent resource is placed in `internal/` together with it (decisions 15 and 18), so the invariants that parent holds are duplicated per use case, and following fixes is also per use case. The same shape of cost as the reason Option F was rejected is accepted, limited to this range.
+- A change to a general module reaches every use case that calls it. A change to a general module's inputs and outputs is detected by the Contract Tests of the calling use cases (ADR-0401).
+- Per-environment differences gather in env, and usecases do not know about environments.
 
-## 見直し条件
+## Conditions for revisiting
 
-- unsupportedへ分類した要求が、複数ユースケースで反復して発生した場合
-- 一般 module の入力が、特定のユースケースのための切り替えで増え続ける場合
-- ユースケースごとの `internal/` の重複が、セキュリティ修正の追従を阻害するレベルに達した場合
+- When requests classified as unsupported recur across several use cases
+- When a general module's inputs keep growing with switches for specific use cases
+- When duplication across use cases' `internal/` reaches a level that hinders following security fixes

@@ -1395,7 +1395,10 @@ func Test_attachedNames(t *testing.T) {
 func Test_liveRoleDocuments(t *testing.T) {
 	t.Parallel()
 
-	const managedARN = "arn:aws:iam::123456789012:policy/m"
+	const (
+		managedARN = "arn:aws:iam::123456789012:policy/m"
+		secondARN  = "arn:aws:iam::123456789012:policy/n"
+	)
 
 	var (
 		listInline  = jsonKey("iam", "list-role-policies", "--role-name", "r")
@@ -1403,24 +1406,49 @@ func Test_liveRoleDocuments(t *testing.T) {
 		listManaged = jsonKey("iam", "list-attached-role-policies", "--role-name", "r")
 		getPolicy   = jsonKey("iam", "get-policy", "--policy-arn", managedARN)
 		getVersion  = jsonKey("iam", "get-policy-version", "--policy-arn", managedARN, "--version-id", "v2")
+		getPolicyN  = jsonKey("iam", "get-policy", "--policy-arn", secondARN)
+		getVersionN = jsonKey("iam", "get-policy-version", "--policy-arn", secondARN, "--version-id", "v1")
 	)
 
 	good := map[string]awsResult{
-		listInline:  okResult(`{"PolicyNames":["i"]}`),
-		getInline:   okResult(`{"RoleName":"r","PolicyName":"i","PolicyDocument":{"Statement":[{"Sid":"i"}]}}`),
-		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"}]}`),
+		listInline: okResult(`{"PolicyNames":["i"]}`),
+		getInline:  okResult(`{"RoleName":"r","PolicyName":"i","PolicyDocument":{"Statement":[{"Sid":"i"}]}}`),
+		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"n","PolicyArn":"` + secondARN + `"},` +
+			`{"PolicyName":"m","PolicyArn":"` + managedARN + `"}]}`),
 		getPolicy:   okResult(`{"Policy":{"PolicyName":"m","DefaultVersionId":"v2"}}`),
 		getVersion:  okResult(`{"PolicyVersion":{"VersionId":"v2","Document":{"Statement":[{"Sid":"m"}]}}}`),
+		getPolicyN:  okResult(`{"Policy":{"PolicyName":"n","DefaultVersionId":"v1"}}`),
+		getVersionN: okResult(`{"PolicyVersion":{"VersionId":"v1","Document":{"Statement":[{"Sid":"n"}]}}}`),
 	}
+	allCalls := []string{listInline, getInline, listManaged, getPolicyN, getVersionN, getPolicy, getVersion}
 
 	t.Run("inline policy と managed policy の既定の版の文書を、この順に返す", func(t *testing.T) {
 		t.Parallel()
 
-		docs, reason, err := liveRoleDocuments(newQuery(verifyFake(t, good, nil).fn, testRegion), "r")
+		f := verifyFake(t, good, nil)
+
+		docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
 
 		require.NoError(t, err)
 		assert.Empty(t, reason)
-		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`}, docs)
+		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"n"}]}`, `{"Statement":[{"Sid":"m"}]}`}, docs)
+		assert.Equal(t, allCalls, f.calls, "inline policy を managed policy より先に、managed policy を付いた順に読む")
+	})
+
+	t.Run("managed policy が名前の順に付いていても、付いた順に読む", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, good, map[string]awsResult{
+			listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + managedARN + `"},` +
+				`{"PolicyName":"n","PolicyArn":"` + secondARN + `"}]}`),
+		})
+
+		docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
+
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{`{"Statement":[{"Sid":"i"}]}`, `{"Statement":[{"Sid":"m"}]}`, `{"Statement":[{"Sid":"n"}]}`}, docs)
+		assert.Equal(t, []string{listInline, getInline, listManaged, getPolicy, getVersion, getPolicyN, getVersionN}, f.calls)
 	})
 
 	t.Run("policy が1つも無ければ、nil ではない空の一覧", func(t *testing.T) {
@@ -1454,20 +1482,23 @@ func Test_liveRoleDocuments(t *testing.T) {
 		"AttachedPolicies が無い":            {listManaged, okResult(`{}`), "list-attached-role-policies の応答を読めない"},
 		"AttachedPolicies が配列でない":         {listManaged, okResult(`{"AttachedPolicies":{"PolicyArn":"` + managedARN + `"}}`), "list-attached-role-policies の応答を読めない"},
 		"PolicyArn が無い":                   {listManaged, okResult(`{"AttachedPolicies":[{"PolicyName":"m"}]}`), "list-attached-role-policies の応答を読めない"},
-		"get-policy の失敗":                  {getPolicy, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
-		"DefaultVersionId が無い":            {getPolicy, okResult(`{"Policy":{"PolicyName":"m"}}`), "get-policy の応答を読めない"},
-		"get-policy-version の失敗":          {getVersion, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
-		"Document が無い":                    {getVersion, okResult(`{"PolicyVersion":{"VersionId":"v2"}}`), "get-policy-version の応答を読めない"},
-		"Document が object でない":           {getVersion, okResult(`{"PolicyVersion":{"Document":"%7B%7D"}}`), "get-policy-version の応答を読めない"},
+		"get-policy の失敗":                  {getPolicyN, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
+		"DefaultVersionId が無い":            {getPolicyN, okResult(`{"Policy":{"PolicyName":"n"}}`), "get-policy の応答を読めない"},
+		"get-policy-version の失敗":          {getVersionN, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
+		"Document が無い":                    {getVersionN, okResult(`{"PolicyVersion":{"VersionId":"v1"}}`), "get-policy-version の応答を読めない"},
+		"Document が object でない":           {getVersionN, okResult(`{"PolicyVersion":{"Document":"%7B%7D"}}`), "get-policy-version の応答を読めない"},
 	} {
-		t.Run(name+"なら、文書を返さずに理由を返す", func(t *testing.T) {
+		t.Run(name+"なら、文書を返さずに理由を返し、その後の呼び出しをしない", func(t *testing.T) {
 			t.Parallel()
 
-			docs, reason, err := liveRoleDocuments(newQuery(verifyFake(t, good, map[string]awsResult{tc.key: tc.r}).fn, testRegion), "r")
+			f := verifyFake(t, good, map[string]awsResult{tc.key: tc.r})
+
+			docs, reason, err := liveRoleDocuments(newQuery(f.fn, testRegion), "r")
 
 			require.NoError(t, err)
 			assert.Nil(t, docs)
 			assert.Equal(t, tc.reason, reason)
+			assert.Equal(t, allCalls[:slices.Index(allCalls, tc.key)+1], f.calls, "失敗した呼び出しで履歴が終わる")
 		})
 	}
 
@@ -1724,19 +1755,8 @@ func Test_permissionSections(t *testing.T) {
 		t.Parallel()
 
 		enum := []string{"string", "stringList", "numeric", "numericList", "boolean", "booleanList", "ip", "ipList", "binary", "binaryList", "date", "dateList"}
-		seen := 0
 
-		for _, r := range allRows(n, testKeyARN) {
-			for _, c := range r.context {
-				i := strings.LastIndex(c, ",ContextKeyType=")
-				require.GreaterOrEqual(t, i, 0, c)
-				assert.Contains(t, enum, c[i+len(",ContextKeyType="):], r.desc())
-
-				seen++
-			}
-		}
-
-		require.Positive(t, seen)
+		require.Positive(t, assertContextTypes(t, allRows(n, testKeyARN), enum))
 	})
 
 	t.Run("どの行も action を1つ以上持ち、判定・role・resource が決まっている", func(t *testing.T) {
@@ -1745,25 +1765,13 @@ func Test_permissionSections(t *testing.T) {
 		rows := allRows(n, testKeyARN)
 
 		require.Len(t, rows, permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+keyPropertyGated)
-
-		for _, r := range rows {
-			assert.NotEmpty(t, r.actions, r.desc())
-			assert.Contains(t, []string{allowed, implicitDeny, explicitDeny}, r.want, r.desc())
-			assert.Contains(t, n.ciRoles(), r.role, r.desc())
-			assert.NotEmpty(t, r.resource, r.desc())
-		}
+		assertRowsComplete(t, n, rows)
 	})
 
 	t.Run("ダミーの鍵の ARN は、アカウント ID の伏せ字の後も2種類を区別できる", func(t *testing.T) {
 		t.Parallel()
 
-		var masked []string
-
-		for _, r := range allRows(n, testKeyARN) {
-			if strings.Contains(r.resource, ":key/00000000-") {
-				masked = append(masked, maskAllAccounts(r.resource))
-			}
-		}
+		masked := maskedDummyKeys(allRows(n, testKeyARN))
 
 		a0 := "arn:aws:kms:ap-northeast-1:<account>:key/00000000-0000-0000-0000-0000000000a0"
 		a1 := "arn:aws:kms:ap-northeast-1:<account>:key/00000000-0000-0000-0000-0000000000a1"
@@ -1775,79 +1783,32 @@ func Test_permissionSections(t *testing.T) {
 	t.Run("各行の role・resource・context・判定・action の数が、表と独立に書いた desc の一覧と一致する", func(t *testing.T) {
 		t.Parallel()
 
-		var descs []string
-		for _, l := range [][]string{
+		descs := expandAll(
 			permS3Descs, permKeyDescs, permGovernanceDescs, permGovernanceGatedDescs, permDelegatedDescs, permDelegatedGatedDescs,
 			permIdentityCenterDescs, permIdentityCenterGatedDescs, permSLRDescs, permWorkloadDescs, permWorkloadGatedDescs,
 			permBudgetsDescs, permBudgetsGatedDescs, permUnlockIdentityDescs, permUnlockDescs, permKeyPropertyGatedDescs, permKeyPropertyDescs,
-		} {
-			descs = append(descs, expand(l, "")...)
-		}
+		)
 
-		rows := allRows(n, testKeyARN)
-
-		require.Len(t, descs, len(rows))
-
-		for i, r := range rows {
-			assert.Equal(t, descs[i], r.desc(), "%d 行目", i)
-		}
+		assertRowDescs(t, descs, allRows(n, testKeyARN))
 	})
 
 	t.Run("区分の中で desc が重ならず、NG の行がどの行かを区別できる", func(t *testing.T) {
 		t.Parallel()
 
 		require.NotEmpty(t, sections)
-
-		for _, s := range sections {
-			var descs []string
-			for _, r := range append(append(slices.Clone(s.rows), s.gated...), s.absentRows...) {
-				descs = append(descs, r.desc())
-			}
-
-			require.NotEmpty(t, descs, s.heading)
-
-			sorted := slices.Sorted(slices.Values(descs))
-			assert.Len(t, slices.Compact(sorted), len(descs), s.heading)
-		}
+		assertSectionDescsUnique(t, sections)
 	})
 
 	t.Run("各行の action の並びと context が、表と独立に書いた一覧と一致する", func(t *testing.T) {
 		t.Parallel()
 
-		rows := allRows(n, testKeyARN)
-
-		require.Len(t, permRowActions, len(rows))
-
-		for i, r := range rows {
-			actions, context := parseRowActions(t, permRowActions[i])
-
-			assert.Equal(t, actions, r.actions, "%d 行目 %s", i, r.desc())
-			assert.Equal(t, context, r.context, "%d 行目 %s", i, r.desc())
-		}
+		assertRowActions(t, permRowActions, allRows(n, testKeyARN))
 	})
 
 	t.Run("条件つきの区分は、行と注記を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		for _, s := range sections {
-			if s.gate == gateNone {
-				assert.Empty(t, s.gated, s.heading)
-
-				continue
-			}
-
-			// 付いていないときの行を持つ区分は、付いているときの注記を持つ。
-			if len(s.absentRows) > 0 {
-				assert.NotEmpty(t, s.attachedNote, s.heading)
-				assert.True(t, s.reportGate || s.unknownNote != "", s.heading)
-
-				continue
-			}
-
-			assert.NotEmpty(t, s.gated, s.heading)
-			assert.NotEmpty(t, s.absentNote, s.heading)
-			assert.True(t, s.reportGate || s.unknownNote != "", s.heading)
-		}
+		assertGatedSections(t, sections)
 	})
 
 	t.Run("state の鍵を読めなければ、鍵の区分の先頭にその NG を置く", func(t *testing.T) {
@@ -1859,25 +1820,21 @@ func Test_permissionSections(t *testing.T) {
 		assert.Equal(t, "state の鍵の ARN（alias/tabp-admin-tfstate）を読めない", got[1].lead[0].check.desc)
 		assert.Empty(t, sections[1].lead)
 	})
+}
+
+func Test_permissionSections_regions(t *testing.T) {
+	t.Parallel()
 
 	t.Run("region が us-west-2 なら", func(t *testing.T) {
 		t.Parallel()
 
 		w := newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount)
 		got := permissionSections(w, testKeyARN, "", testInstance, testOrg)
-		byHeading := func(t *testing.T, prefix string) section {
-			t.Helper()
-
-			i := slices.IndexFunc(got, func(s section) bool { return strings.HasPrefix(s.heading, prefix) })
-			require.GreaterOrEqual(t, i, 0, prefix)
-
-			return got[i]
-		}
 
 		t.Run("及ばない region の SNS の行に eu-west-1 を使う", func(t *testing.T) {
 			t.Parallel()
 
-			workload := byHeading(t, "# workload の権限の policy と permissions boundary")
+			workload := sectionByHeading(t, got, "# workload の権限の policy と permissions boundary")
 
 			assert.True(t, slices.ContainsFunc(workload.rows, func(r simRow) bool {
 				return r.want == implicitDeny && r.resource == "arn:aws:sns:eu-west-1:123456789012:tabp-admin-ops-notification"
@@ -1886,8 +1843,6 @@ func Test_permissionSections(t *testing.T) {
 
 		t.Run("stack instance の行は、TargetRegion の一覧を us-west-2 と eu-west-1 で組み、stackset の ARN に us-west-2 を持つ", func(t *testing.T) {
 			t.Parallel()
-
-			type row struct{ want, resource, regions string }
 
 			ss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0"
 			st := "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd"
@@ -1902,32 +1857,14 @@ func Test_permissionSections(t *testing.T) {
 			zss := "arn:aws:cloudformation:us-west-2:" + testAccount + ":stackset/tabp-bootstrap-read-x:00000000-0000-0000-0000-0000000000b0"
 			zst := "arn:aws:cloudformation::" + testAccount + ":stackset-target/tabp-bootstrap-read-x:00000000-0000-0000-0000-0000000000b0/r-abcd"
 
-			var rows []row
-
-			for _, r := range byHeading(t, "# 統制の構成物と ").gated {
-				if !slices.Contains(r.actions, "cloudformation:CreateStackInstances") {
-					continue
-				}
-
-				regions := ""
-
-				for _, c := range r.context {
-					if v, ok := strings.CutPrefix(c, "ContextKeyName=cloudformation:TargetRegion,ContextKeyValues="); ok {
-						regions = strings.TrimSuffix(v, ",ContextKeyType=stringList")
-					}
-				}
-
-				rows = append(rows, row{r.want, r.resource, regions})
-			}
-
-			assert.Equal(t, []row{
+			assert.Equal(t, []targetRegionRow{
 				{allowed, ss, ""}, {allowed, st, ""},
 				{allowed, ity, "us-west-2"}, {allowed, ity, "us-west-2,us-west-2"},
 				{implicitDeny, ity, "us-west-2,eu-west-1"}, {implicitDeny, ity, "eu-west-1"}, {implicitDeny, ity, ""},
 				{implicitDeny, oty, "us-west-2"},
 				{implicitDeny, xss, ""}, {implicitDeny, xst, ""}, {implicitDeny, yss, ""}, {implicitDeny, yst, ""},
 				{allowed, rss, ""}, {allowed, rst, ""}, {implicitDeny, zss, ""}, {implicitDeny, zst, ""},
-			}, rows)
+			}, stackInstanceRegionRows(sectionByHeading(t, got, "# 統制の構成物と ").gated))
 		})
 	})
 
@@ -1936,22 +1873,191 @@ func Test_permissionSections(t *testing.T) {
 
 		e := newNames(verifyOptions{project: testProject, region: "us-east-1"}, testAccount)
 
-		var got []string
-
-		for _, s := range permissionSections(e, testKeyARN, "", testInstance, testOrg) {
-			for _, r := range append(slices.Clone(s.rows), s.gated...) {
-				if strings.Contains(r.resource, ":role/aws-reserved/") && !slices.Contains(got, r.resource) {
-					got = append(got, r.resource)
-				}
-			}
-		}
-
-		slices.Sort(got)
 		assert.Equal(t, []string{
 			"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_other-read-only_0123456789abcdef",
 			"arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_tabp-read-only_0123456789abcdef",
-		}, got)
+		}, reservedRoleResources(permissionSections(e, testKeyARN, "", testInstance, testOrg)))
 	})
+}
+
+// assertContextTypes は、rows の各行の context の ContextKeyType が enum の値であることを確かめ、見た context の数を返す。
+func assertContextTypes(t *testing.T, rows []simRow, enum []string) int {
+	t.Helper()
+
+	seen := 0
+
+	for _, r := range rows {
+		for _, c := range r.context {
+			i := strings.LastIndex(c, ",ContextKeyType=")
+			require.GreaterOrEqual(t, i, 0, c)
+			assert.Contains(t, enum, c[i+len(",ContextKeyType="):], r.desc())
+
+			seen++
+		}
+	}
+
+	return seen
+}
+
+// assertRowsComplete は、rows のどの行も action を1つ以上持ち、判定・role・resource が決まっていることを確かめる。
+func assertRowsComplete(t *testing.T, n names, rows []simRow) {
+	t.Helper()
+
+	for _, r := range rows {
+		assert.NotEmpty(t, r.actions, r.desc())
+		assert.Contains(t, []string{allowed, implicitDeny, explicitDeny}, r.want, r.desc())
+		assert.Contains(t, n.ciRoles(), r.role, r.desc())
+		assert.NotEmpty(t, r.resource, r.desc())
+	}
+}
+
+// maskedDummyKeys は、rows のうちダミーの鍵を resource にする行の resource を、アカウント ID を伏せて並べたもの。
+func maskedDummyKeys(rows []simRow) []string {
+	var masked []string
+
+	for _, r := range rows {
+		if strings.Contains(r.resource, ":key/00000000-") {
+			masked = append(masked, maskAllAccounts(r.resource))
+		}
+	}
+
+	return masked
+}
+
+// expandAll は、lists のそれぞれを expand して順につないだ desc の一覧。
+func expandAll(lists ...[]string) []string {
+	var descs []string
+	for _, l := range lists {
+		descs = append(descs, expand(l, "")...)
+	}
+
+	return descs
+}
+
+// assertRowDescs は、rows の各行の desc が descs の同じ位置の値であることを確かめる。
+func assertRowDescs(t *testing.T, descs []string, rows []simRow) {
+	t.Helper()
+
+	require.Len(t, descs, len(rows))
+
+	for i, r := range rows {
+		assert.Equal(t, descs[i], r.desc(), "%d 行目", i)
+	}
+}
+
+// assertSectionDescsUnique は、どの区分も行を持ち、区分の中で行の desc が重ならないことを確かめる。
+func assertSectionDescsUnique(t *testing.T, sections []section) {
+	t.Helper()
+
+	for _, s := range sections {
+		var descs []string
+		for _, r := range append(append(slices.Clone(s.rows), s.gated...), s.absentRows...) {
+			descs = append(descs, r.desc())
+		}
+
+		require.NotEmpty(t, descs, s.heading)
+
+		sorted := slices.Sorted(slices.Values(descs))
+		assert.Len(t, slices.Compact(sorted), len(descs), s.heading)
+	}
+}
+
+// assertRowActions は、rows の各行の action の並びと context が、want の同じ位置の一覧と一致することを確かめる。
+func assertRowActions(t *testing.T, want []string, rows []simRow) {
+	t.Helper()
+
+	require.Len(t, want, len(rows))
+
+	for i, r := range rows {
+		actions, context := parseRowActions(t, want[i])
+
+		assert.Equal(t, actions, r.actions, "%d 行目 %s", i, r.desc())
+		assert.Equal(t, context, r.context, "%d 行目 %s", i, r.desc())
+	}
+}
+
+// assertGatedSections は、条件つきの区分が行と注記を持ち、条件の無い区分が条件つきの行を持たないことを確かめる。
+func assertGatedSections(t *testing.T, sections []section) {
+	t.Helper()
+
+	for _, s := range sections {
+		if s.gate == gateNone {
+			assert.Empty(t, s.gated, s.heading)
+
+			continue
+		}
+
+		// 付いていないときの行を持つ区分は、付いているときの注記を持つ。
+		if len(s.absentRows) > 0 {
+			assert.NotEmpty(t, s.attachedNote, s.heading)
+			assert.True(t, s.reportGate || s.unknownNote != "", s.heading)
+
+			continue
+		}
+
+		assert.NotEmpty(t, s.gated, s.heading)
+		assert.NotEmpty(t, s.absentNote, s.heading)
+		assert.True(t, s.reportGate || s.unknownNote != "", s.heading)
+	}
+}
+
+// sectionByHeading は、sections のうち見出しが prefix で始まる最初の区分。
+func sectionByHeading(t *testing.T, sections []section, prefix string) section {
+	t.Helper()
+
+	i := slices.IndexFunc(sections, func(s section) bool { return strings.HasPrefix(s.heading, prefix) })
+	require.GreaterOrEqual(t, i, 0, prefix)
+
+	return sections[i]
+}
+
+// targetRegionRow は、stack instance の行の判定・resource と、cloudformation:TargetRegion の値の一覧。
+type targetRegionRow struct{ want, resource, regions string }
+
+// stackInstanceRegionRows は、rows のうち cloudformation:CreateStackInstances を持つ行の targetRegionRow。
+func stackInstanceRegionRows(rows []simRow) []targetRegionRow {
+	var out []targetRegionRow
+
+	for _, r := range rows {
+		if !slices.Contains(r.actions, "cloudformation:CreateStackInstances") {
+			continue
+		}
+
+		out = append(out, targetRegionRow{r.want, r.resource, targetRegionsOf(r.context)})
+	}
+
+	return out
+}
+
+// targetRegionsOf は、context の cloudformation:TargetRegion の値の一覧（`,` で区切ったもの）。無ければ空。
+func targetRegionsOf(context []string) string {
+	regions := ""
+
+	for _, c := range context {
+		if v, ok := strings.CutPrefix(c, "ContextKeyName=cloudformation:TargetRegion,ContextKeyValues="); ok {
+			regions = strings.TrimSuffix(v, ",ContextKeyType=stringList")
+		}
+	}
+
+	return regions
+}
+
+// reservedRoleResources は、sections の rows と gated のうち、Identity Center の role を resource にする行の resource（重複を
+// 除いて並べ替えたもの）。
+func reservedRoleResources(sections []section) []string {
+	var got []string
+
+	for _, s := range sections {
+		for _, r := range append(slices.Clone(s.rows), s.gated...) {
+			if strings.Contains(r.resource, ":role/aws-reserved/") && !slices.Contains(got, r.resource) {
+				got = append(got, r.resource)
+			}
+		}
+	}
+
+	slices.Sort(got)
+
+	return got
 }
 
 func Test_otherRegion(t *testing.T) {
@@ -2093,16 +2199,7 @@ func Test_stackInstanceRows(t *testing.T) {
 func Test_permissionsSteps(t *testing.T) {
 	t.Parallel()
 
-	run := func(t *testing.T, f *fakeAWS) ([]string, error) {
-		t.Helper()
-
-		q := newQuery(f.fn, testRegion)
-
-		steps, err := permissionsSteps(q, testNames(""))
-		require.NoError(t, err)
-
-		return runStepLines(t, f, steps)
-	}
+	run := runPermissionsSteps
 
 	for name, tc := range map[string]struct {
 		identity, apply                                        string
@@ -2159,13 +2256,7 @@ func Test_permissionsSteps(t *testing.T) {
 			require.NotEqual(t, tc.decision, wrong.want)
 
 			f := permFake(t, okResult(governance4Attached), okResult(workloadAttached))
-			f.handler = orElse(func(args []string) (awsResult, bool) {
-				if strings.Join(args[:len(args)-4], " ") != strings.Join(wrong.args(n), " ") {
-					return awsResult{}, false
-				}
-
-				return simResult(simActions(args), tc.decision), true
-			}, f.handler)
+			f.handler = orElse(rowDecision(n, wrong, tc.decision), f.handler)
 
 			lines, err := run(t, f)
 
@@ -2204,10 +2295,7 @@ func Test_permissionsSteps(t *testing.T) {
 		// インスタンスを読めない NG 1 と、インスタンスに当たる行（permission set の plan の4行と apply-identity の12行、
 		// インスタンスの1行）。
 		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 23 件", lines[len(lines)-1])
-
-		for _, c := range f.calls {
-			assert.NotContains(t, c, "ssoins-0000000000000000")
-		}
+		assertNoCallContains(t, f.calls, "ssoins-0000000000000000")
 	})
 
 	t.Run("Identity Center のインスタンスの読み取りが拒まれれば、理由を添えて NG を数え、インスタンスに当たる行も NG", func(t *testing.T) {
@@ -2309,12 +2397,14 @@ func Test_permissionsSteps(t *testing.T) {
 		assert.Equal(t, "NG  apply-identity arn:aws:kms:ap-northeast-1:123456789012:key/unknown: 6 件が allowed（state の鍵の ARN を読めない）", lines[i+2])
 		// 鍵を読めない NG 1 と、鍵を使う行（鍵の区分 6、unlock-identity と unlock の各 1）。
 		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 9 件", lines[len(lines)-1])
-
-		for _, c := range f.calls {
-			assert.NotContains(t, c, "key/unknown")
-		}
+		assertNoCallContains(t, f.calls, "key/unknown")
 	})
+}
 
+func Test_permissionsSteps_contextDocs(t *testing.T) {
+	t.Parallel()
+
+	run := runPermissionsSteps
 	n := testNames("")
 	planInline := jsonKey("iam", "list-role-policies", "--role-name", "tabp-admin-ci-plan")
 
@@ -2330,44 +2420,11 @@ func Test_permissionsSteps(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.Equal(t, docsUnreadable("plan", "呼び出しが失敗: denied"), lines[0])
 
-		var ctxRows, planCtxRows int
-
-		// governance-4 の付いていない構成なので、鍵の性質の条件の区分の条件つきの行は評価しない。
-		notRun := map[string]bool{}
-		for _, r := range keyPropertyGatedRows(n) {
-			notRun[r.desc()] = true
-		}
-
-		for _, r := range allRows(n, testKeyARN) {
-			if len(r.context) == 0 || notRun[r.desc()] {
-				continue
-			}
-
-			ctxRows++
-
-			if r.role != "plan" {
-				assert.Contains(t, lines, "ok  "+r.desc(), "文書を読めた role の行は、文に当たらないキーを数えない")
-
-				continue
-			}
-
-			planCtxRows++
-
-			assert.Contains(t, lines, "NG  "+r.desc()+"（評価に足りない context: "+strings.TrimSpace(strings.Repeat("aws:unrelated ", len(r.actions)))+"）")
-		}
+		ctxRows, planCtxRows := assertUnreadRoleContextRows(t, n, lines, "plan", "aws:unrelated")
 
 		require.Positive(t, planCtxRows)
 		require.Greater(t, ctxRows, planCtxRows)
-
-		ng := 0
-
-		for _, l := range lines {
-			if strings.HasPrefix(l, "NG  ") {
-				ng++
-			}
-		}
-
-		assert.Equal(t, 1+planCtxRows, ng)
+		assert.Len(t, ngLinesOf(strings.Join(lines, "\n")), 1+planCtxRows)
 		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG "+strconv.Itoa(1+planCtxRows)+" 件", lines[len(lines)-1])
 	})
 
@@ -2420,17 +2477,7 @@ func Test_permissionsSteps(t *testing.T) {
 	t.Run("表のどの行も、want と違う判定が返れば NG", func(t *testing.T) {
 		t.Parallel()
 
-		n := testNames("")
-
-		for _, r := range allRows(n, testKeyARN) {
-			f := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) { return simResult(simActions(args), "x"), true }}
-
-			v, err := simCheck(r, n).eval(newQuery(f.fn, testRegion))
-
-			require.NoError(t, err)
-			assert.False(t, v.ok, r.desc())
-			assert.Contains(t, v.reason, "違う判定: "+r.actions[0]+"=x", r.desc())
-		}
+		assertRowsRejectDecision(t, testNames(""), "x")
 	})
 
 	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
@@ -2439,19 +2486,106 @@ func Test_permissionsSteps(t *testing.T) {
 		for _, failing := range []string{"describe-key", "--role-name tabp-admin-ci-apply-identity ", "--role-name tabp-admin-ci-apply ",
 			"list-role-policies --role-name tabp-admin-ci-plan ", "get-policy-version"} {
 			f := permFake(t, okResult(governanceAttached), okResult(workloadAttached))
-			q := newQuery(func(args ...string) awsResult {
-				if strings.Contains(strings.Join(args, " "), failing) {
-					return awsResult{err: os.ErrNotExist}
-				}
-
-				return f.fn(args...)
-			}, testRegion)
+			q := newQuery(startFailingOn(f.fn, failing), testRegion)
 
 			_, err := permissionsSteps(q, testNames(""))
 
 			require.ErrorIs(t, err, errAWSStart, failing)
 		}
 	})
+}
+
+// runPermissionsSteps は、f の応答で permissionsSteps の表を作って走らせた出力の行。
+func runPermissionsSteps(t *testing.T, f *fakeAWS) ([]string, error) {
+	t.Helper()
+
+	q := newQuery(f.fn, testRegion)
+
+	steps, err := permissionsSteps(q, testNames(""))
+	require.NoError(t, err)
+
+	return runStepLines(t, f, steps)
+}
+
+// rowDecision は、行 row の simulate だけに、すべての action を decision とする結果を返す handler。
+func rowDecision(n names, row simRow, decision string) func(args []string) (awsResult, bool) {
+	return func(args []string) (awsResult, bool) {
+		if strings.Join(args[:len(args)-4], " ") != strings.Join(row.args(n), " ") {
+			return awsResult{}, false
+		}
+
+		return simResult(simActions(args), decision), true
+	}
+}
+
+// assertNoCallContains は、calls のどれも sub を含まないことを確かめる。
+func assertNoCallContains(t *testing.T, calls []string, sub string) {
+	t.Helper()
+
+	for _, c := range calls {
+		assert.NotContains(t, c, sub)
+	}
+}
+
+// assertUnreadRoleContextRows は、context を与える行（governance-4 の付いていない構成で評価しない、鍵の性質の条件の区分の
+// 条件つきの行を除く）のうち、文書を読めない role の行が key の足りない context で NG になり、ほかの role の行が ok である
+// ことを確かめ、context を与える行の数と、そのうち role の行の数を返す。
+func assertUnreadRoleContextRows(t *testing.T, n names, lines []string, role, key string) (int, int) {
+	t.Helper()
+
+	notRun := map[string]bool{}
+	for _, r := range keyPropertyGatedRows(n) {
+		notRun[r.desc()] = true
+	}
+
+	var ctxRows, roleCtxRows int
+
+	for _, r := range allRows(n, testKeyARN) {
+		if len(r.context) == 0 || notRun[r.desc()] {
+			continue
+		}
+
+		ctxRows++
+
+		if r.role != role {
+			assert.Contains(t, lines, "ok  "+r.desc(), "文書を読めた role の行は、文に当たらないキーを数えない")
+
+			continue
+		}
+
+		roleCtxRows++
+
+		assert.Contains(t, lines, "NG  "+r.desc()+"（評価に足りない context: "+strings.TrimSpace(strings.Repeat(key+" ", len(r.actions)))+"）")
+	}
+
+	return ctxRows, roleCtxRows
+}
+
+// assertRowsRejectDecision は、表のどの行も、すべての action に decision が返れば、want と違う判定として NG になることを
+// 確かめる。
+func assertRowsRejectDecision(t *testing.T, n names, decision string) {
+	t.Helper()
+
+	for _, r := range allRows(n, testKeyARN) {
+		f := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) { return simResult(simActions(args), decision), true }}
+
+		v, err := simCheck(r, n).eval(newQuery(f.fn, testRegion))
+
+		require.NoError(t, err)
+		assert.False(t, v.ok, r.desc())
+		assert.Contains(t, v.reason, "違う判定: "+r.actions[0]+"="+decision, r.desc())
+	}
+}
+
+// startFailingOn は、引数をつないだ文字列が failing を含む呼び出しだけを起動の失敗にし、ほかを fn に委ねる awsFunc。
+func startFailingOn(fn awsFunc, failing string) awsFunc {
+	return func(args ...string) awsResult {
+		if strings.Contains(strings.Join(args, " "), failing) {
+			return awsResult{err: os.ErrNotExist}
+		}
+
+		return fn(args...)
+	}
 }
 
 // testReferenceDir は、make tf-policy の -out。plans.txt と inputs/ を持つ。
@@ -2705,6 +2839,61 @@ func Test_outputDocument(t *testing.T) {
 	}
 }
 
+// outputPolicyHandler は、出力の Bucket の表の行（Bucket Policy に docs の plan と apply の文書を含めたもの）の simulate に、
+// 行の want を返す handler。
+func outputPolicyHandler(n names, docs map[string]string) func(args []string) (awsResult, bool) {
+	wants := map[string]string{}
+	planRows, applyRows := outputPolicyRows(n)
+
+	for doc, rows := range map[string][]simRow{docs["plan"]: planRows, docs["apply"]: applyRows} {
+		for _, r := range rows {
+			r.bucketPolicy, r.doc = true, doc
+			wants[strings.Join(r.args(n), " ")] = r.want
+		}
+	}
+
+	return func(args []string) (awsResult, bool) {
+		want, ok := wants[strings.Join(args[:len(args)-4], " ")]
+		if !ok {
+			return awsResult{}, false
+		}
+
+		return simResult(simActions(args), want), true
+	}
+}
+
+// withSuffix は、lines の各行の後ろに suffix を足したもの。
+func withSuffix(lines []string, suffix string) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		out = append(out, l+suffix)
+	}
+
+	return out
+}
+
+// withoutFile は、missing だけを読めないことにし、ほかを readFile に委ねる。
+func withoutFile(readFile func(string) ([]byte, error), missing string) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		if p == missing {
+			return nil, os.ErrNotExist
+		}
+
+		return readFile(p)
+	}
+}
+
+// startFailingOnArg は、引数に arg を持つ呼び出しだけを起動の失敗にし、ほかを fn に委ねる awsFunc。
+func startFailingOnArg(fn awsFunc, arg string) awsFunc {
+	return func(args ...string) awsResult {
+		if slices.Contains(args, arg) {
+			return awsResult{err: os.ErrNotExist}
+		}
+
+		return fn(args...)
+	}
+}
+
 func Test_outputPolicySteps(t *testing.T) {
 	t.Parallel()
 
@@ -2712,27 +2901,9 @@ func Test_outputPolicySteps(t *testing.T) {
 	pdoc := `{"Statement":[{"Sid":"plan"}]}`
 	adoc := `{"Statement":[{"Sid":"apply"}]}`
 
-	handlerFor := func(nn names, docs map[string]string) func(args []string) (awsResult, bool) {
-		wants := map[string]string{}
-		planRows, applyRows := outputPolicyRows(nn)
-
-		for doc, rows := range map[string][]simRow{docs["plan"]: planRows, docs["apply"]: applyRows} {
-			for _, r := range rows {
-				r.bucketPolicy, r.doc = true, doc
-				wants[strings.Join(r.args(nn), " ")] = r.want
-			}
-		}
-
-		return func(args []string) (awsResult, bool) {
-			want, ok := wants[strings.Join(args[:len(args)-4], " ")]
-			if !ok {
-				return awsResult{}, false
-			}
-
-			return simResult(simActions(args), want), true
-		}
+	handler := func(docs map[string]string) func(args []string) (awsResult, bool) {
+		return outputPolicyHandler(n, docs)
 	}
-	handler := func(docs map[string]string) func(args []string) (awsResult, bool) { return handlerFor(n, docs) }
 	expected := func(source string, readable []string) []string {
 		out := append([]string{"# 文書の出所: " + source}, readable...)
 		out = append(append(out, "# plan の出力の Bucket"), expand(outputPolicyPlanDescs, "ok  ")...)
@@ -2794,10 +2965,7 @@ func Test_outputPolicySteps(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.Contains(t, lines, "NG  plan の出力の Bucket の Bucket Policy の文書を読めた（呼び出しが失敗: An error occurred (NoSuchBucketPolicy) when calling the X operation: detail）")
 
-		for _, d := range expand(outputPolicyPlanDescs, "NG  ") {
-			assert.Contains(t, lines, d+"（Bucket Policy の文書を読めない）")
-		}
-
+		assert.Subset(t, lines, withSuffix(expand(outputPolicyPlanDescs, "NG  "), "（Bucket Policy の文書を読めない）"))
 		assert.Equal(t, "# 結果: 14 件のうち NG 9 件", lines[len(lines)-1])
 	})
 
@@ -2805,7 +2973,7 @@ func Test_outputPolicySteps(t *testing.T) {
 		t.Parallel()
 
 		other := newNames(verifyOptions{project: testProject, region: testRegion}, "210987654321")
-		f := &fakeAWS{t: t, handler: handlerFor(other, map[string]string{
+		f := &fakeAWS{t: t, handler: outputPolicyHandler(other, map[string]string{
 			"plan":  `{"Statement":[{"Effect":"Deny","Principal":"arn:aws:iam::210987654321:root"}]}`,
 			"apply": `{"Statement":[{"Sid":"apply"}]}`,
 		})}
@@ -2817,10 +2985,7 @@ func Test_outputPolicySteps(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "# 結果: 14 件のうち NG 0 件", lines[len(lines)-1])
 		assert.Len(t, f.calls, 12)
-
-		for _, c := range f.calls {
-			assert.NotContains(t, c, testAccount)
-		}
+		assertNoCallContains(t, f.calls, testAccount)
 	})
 
 	t.Run("apply の文書だけ読めなければ、apply の側だけ NG", func(t *testing.T) {
@@ -2862,15 +3027,7 @@ func Test_outputPolicySteps(t *testing.T) {
 			return func(string) ([]byte, error) { return nil, os.ErrNotExist }
 		}, "# 結果: 14 件のうち NG 14 件"},
 		"plans.txt はあるが inputs の plan が無い": {func(t *testing.T) func(string) ([]byte, error) {
-			files := referenceFiles(referencePlanJSON(t))
-
-			return func(p string) ([]byte, error) {
-				if p == testReferencePlan {
-					return nil, os.ErrNotExist
-				}
-
-				return files(p)
-			}
+			return withoutFile(referenceFiles(referencePlanJSON(t)), testReferencePlan)
 		}, "# 結果: 14 件のうち NG 14 件"},
 		"reference の plan に apply_output だけ無い": {func(t *testing.T) func(string) ([]byte, error) {
 			return referenceFiles(strings.Replace(referencePlanJSON(t), "module.state_backend.module.apply_output", "module.x", 1))
@@ -2935,13 +3092,7 @@ func Test_outputPolicySteps(t *testing.T) {
 				s3Key("get-bucket-policy", testPlanBucket):  policyResult(t, pdoc),
 				s3Key("get-bucket-policy", testApplyBucket): policyResult(t, adoc),
 			}}
-			q := newQuery(func(args ...string) awsResult {
-				if slices.Contains(args, bucket) {
-					return awsResult{err: os.ErrNotExist}
-				}
-
-				return f.fn(args...)
-			}, testRegion)
+			q := newQuery(startFailingOnArg(f.fn, bucket), testRegion)
 
 			_, err := outputPolicySteps(verifyEnv{q: q, n: n, source: sourceLive})
 
@@ -3217,5 +3368,536 @@ func Test_organizationRef(t *testing.T) {
 
 		// 委任管理者の指定の6行と、組織のアカウントと OU の読み取りの2行。
 		assert.Equal(t, 8, marked)
+	})
+}
+
+func Test_simEval(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	row := sim(allowed, "plan", "arn:x", "s3:A")
+	key := jsonKey(row.args(n)...)
+
+	for name, tc := range map[string]struct {
+		r    awsResult
+		want verdict
+	}{
+		"すべて want なら ok":   {simResult([]string{"s3:A"}, allowed), verdict{ok: true}},
+		"違う判定なら NG":        {simResult([]string{"s3:A"}, implicitDeny), verdict{reason: "違う判定: s3:A=implicitDeny"}},
+		"結果の配列が無ければ読めない":   {okResult(`{}`), verdict{reason: "応答を読めない"}},
+		"結果の要素を読めなければ読めない": {okResult(`{"EvaluationResults":["x"]}`), verdict{reason: "応答を読めない"}},
+		"呼び出しの失敗は理由にする":    {failed("NoSuchEntity"), verdict{reason: "呼び出しが失敗: NoSuchEntity"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := verifyFake(t, map[string]awsResult{key: tc.r}, nil)
+
+			v, err := simEval(newQuery(f.fn, testRegion), row, n)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, v)
+		})
+	}
+
+	t.Run("unresolved なら aws を呼ばずに、それを理由とする NG", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, nil, nil)
+		r := row
+		r.unresolved = "読めない"
+
+		v, err := simEval(newQuery(f.fn, testRegion), r, n)
+
+		require.NoError(t, err)
+		assert.Equal(t, verdict{reason: "読めない"}, v)
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("Bucket Policy と docs を併せ持つ行は、aws を呼ばずに NG", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, nil, nil)
+		r := row
+		r.bucketPolicy, r.docs = true, []string{"{}"}
+
+		v, err := simEval(newQuery(f.fn, testRegion), r, n)
+
+		require.NoError(t, err)
+		assert.Equal(t, verdict{reason: "Bucket Policy を含む行は、plan の文書では評価しない"}, v)
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, map[string]awsResult{key: {err: os.ErrNotExist}}, nil)
+
+		_, err := simEval(newQuery(f.fn, testRegion), row, n)
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
+}
+
+func Test_collectSimResults(t *testing.T) {
+	t.Parallel()
+
+	results := func(t *testing.T, body string) []any {
+		t.Helper()
+
+		var list []any
+		require.NoError(t, json.Unmarshal([]byte(body), &list))
+
+		return list
+	}
+
+	t.Run("返った action・want と違う判定・足りない context を、結果の順に集める", func(t *testing.T) {
+		t.Parallel()
+
+		row := sim(allowed, "plan", "arn:x", "s3:A", "s3:B")
+		row.omitted = []string{"AWS:Omitted"}
+
+		got, ok := collectSimResults(row, results(t, `[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":["aws:x","aws:omitted"]},`+
+			`{"EvalActionName":"s3:B","EvalDecision":"implicitDeny","MissingContextValues":null}]`))
+
+		require.True(t, ok)
+		assert.Equal(t, simOutcome{got: []string{"s3:A", "s3:B"}, bad: []string{"s3:B=implicitDeny"}, missing: []string{"aws:x"}}, got)
+	})
+
+	t.Run("docs を持つ行は、行に関わる文の条件キーだけを足りない context に数える", func(t *testing.T) {
+		t.Parallel()
+
+		row := sim(allowed, "plan", "arn:x", "s3:A")
+		row.docs = []string{`{"Statement":[{"Effect":"Allow","Action":"s3:B","Resource":"*","Condition":{"Bool":{"aws:x":"true"}}}]}`}
+
+		got, ok := collectSimResults(row, results(t, `[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":["aws:x"]}]`))
+
+		require.True(t, ok)
+		assert.Empty(t, got.missing)
+	})
+
+	for name, body := range map[string]string{
+		"要素が object でない":     `["x"]`,
+		"action が無い":         `[{"EvalDecision":"allowed"}]`,
+		"判定が文字列でない":          `[{"EvalActionName":"s3:A","EvalDecision":1}]`,
+		"足りない context が文字列":  `[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":"aws:x"}]`,
+		"足りない context の要素が数": `[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":[1]}]`,
+	} {
+		t.Run(name+"なら読めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := collectSimResults(sim(allowed, "plan", "arn:x", "s3:A"), results(t, body))
+
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_simVerdict(t *testing.T) {
+	t.Parallel()
+
+	plain := sim(allowed, "plan", "arn:x", "s3:A", "s3:B")
+	withContext := simCtx(allowed, "plan", "arn:x", []string{ctxEntry("aws:x", "1", "string")}, "s3:A", "s3:B")
+
+	for name, tc := range map[string]struct {
+		row  simRow
+		out  simOutcome
+		want verdict
+	}{
+		"action が一致し、すべて want なら ok":            {plain, simOutcome{got: []string{"s3:B", "s3:A"}}, verdict{ok: true}},
+		"context を与えない行は、足りない context を判定に使わない": {plain, simOutcome{got: []string{"s3:A", "s3:B"}, missing: []string{"aws:y"}}, verdict{ok: true}},
+		"context を与える行は、足りない context で NG": {withContext, simOutcome{got: []string{"s3:A", "s3:B"}, bad: []string{"s3:A=implicitDeny"}, missing: []string{"aws:y"}},
+			verdict{reason: "評価に足りない context: aws:y"}},
+		"action が一致しなければ、返った件数と action を出す": {plain, simOutcome{got: []string{"s3:A"}}, verdict{reason: "返った action が要求と一致しない（返った件数 1 / 2: s3:A）"}},
+		"0件なら、返った action を「なし」とする":          {plain, simOutcome{}, verdict{reason: "返った action が要求と一致しない（返った件数 0 / 2: なし）"}},
+		"違う判定は、context を与えない行の足りない context を添える": {plain, simOutcome{got: []string{"s3:A", "s3:B"}, bad: []string{"s3:A=implicitDeny"}, missing: []string{"aws:y"}},
+			verdict{reason: "違う判定: s3:A=implicitDeny、足りない context: aws:y"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, simVerdict(tc.row, tc.out))
+		})
+	}
+}
+
+func Test_accountIDsNamed(t *testing.T) {
+	t.Parallel()
+
+	list := []any{
+		map[string]any{"Name": "tabp-security", "Id": "111111111111"},
+		map[string]any{"Name": "tabp-log-archive", "Id": "222222222222"},
+		map[string]any{"Name": "tabp-security", "Id": "x"},
+		map[string]any{"Name": "tabp-security"},
+		"x",
+		map[string]any{"Name": "tabp-security", "Id": "333333333333"},
+	}
+
+	assert.Equal(t, []string{"111111111111", "333333333333"}, accountIDsNamed(list, "tabp-security"), "名前が一致し、ID が12桁のものだけ")
+	assert.Empty(t, accountIDsNamed(list, "tabp-other"))
+}
+
+func Test_inlineRoleDocuments(t *testing.T) {
+	t.Parallel()
+
+	listInline := jsonKey("iam", "list-role-policies", "--role-name", "r")
+	getInline := func(name string) string {
+		return jsonKey("iam", "get-role-policy", "--role-name", "r", "--policy-name", name)
+	}
+
+	t.Run("inline policy の文書を、一覧の順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, map[string]awsResult{
+			listInline:     okResult(`{"PolicyNames":["b","a"]}`),
+			getInline("b"): okResult(`{"PolicyDocument":{"Sid":"b"}}`),
+			getInline("a"): okResult(`{"PolicyDocument":{"Sid":"a"}}`),
+		}, nil)
+
+		docs, reason, err := inlineRoleDocuments(newQuery(f.fn, testRegion), "r")
+
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{`{"Sid":"b"}`, `{"Sid":"a"}`}, docs)
+	})
+
+	for name, tc := range map[string]struct {
+		responses map[string]awsResult
+		reason    string
+	}{
+		"一覧の呼び出しの失敗": {map[string]awsResult{listInline: failed("denied")}, "呼び出しが失敗: denied"},
+		"一覧が読めない":    {map[string]awsResult{listInline: okResult(`{"PolicyNames":[1]}`)}, "list-role-policies の応答を読めない"},
+		"文書の呼び出しの失敗": {map[string]awsResult{listInline: okResult(`{"PolicyNames":["a"]}`), getInline("a"): failed("NoSuchEntity")}, "呼び出しが失敗: NoSuchEntity"},
+		"文書が読めない":    {map[string]awsResult{listInline: okResult(`{"PolicyNames":["a"]}`), getInline("a"): okResult(`{}`)}, "get-role-policy の応答を読めない"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			docs, reason, err := inlineRoleDocuments(newQuery(verifyFake(t, tc.responses, nil).fn, testRegion), "r")
+
+			require.NoError(t, err)
+			assert.Nil(t, docs)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+}
+
+func Test_managedRoleDocuments(t *testing.T) {
+	t.Parallel()
+
+	const arn = "arn:aws:iam::123456789012:policy/m"
+
+	listManaged := jsonKey("iam", "list-attached-role-policies", "--role-name", "r")
+	good := map[string]awsResult{
+		listManaged: okResult(`{"AttachedPolicies":[{"PolicyName":"m","PolicyArn":"` + arn + `"}]}`),
+		jsonKey("iam", "get-policy", "--policy-arn", arn):                               okResult(`{"Policy":{"DefaultVersionId":"v2"}}`),
+		jsonKey("iam", "get-policy-version", "--policy-arn", arn, "--version-id", "v2"): okResult(`{"PolicyVersion":{"Document":{"Sid":"m"}}}`),
+	}
+
+	t.Run("managed policy の既定の版の文書を返す", func(t *testing.T) {
+		t.Parallel()
+
+		docs, reason, err := managedRoleDocuments(newQuery(verifyFake(t, good, nil).fn, testRegion), "r")
+
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{`{"Sid":"m"}`}, docs)
+	})
+
+	for name, tc := range map[string]struct {
+		r      awsResult
+		reason string
+	}{
+		"一覧の呼び出しの失敗": {failed("denied"), "呼び出しが失敗: denied"},
+		"一覧が無い":      {okResult(`{}`), "list-attached-role-policies の応答を読めない"},
+		"ARN が無い":    {okResult(`{"AttachedPolicies":[{"PolicyName":"m"}]}`), "list-attached-role-policies の応答を読めない"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := verifyFake(t, good, map[string]awsResult{listManaged: tc.r})
+
+			docs, reason, err := managedRoleDocuments(newQuery(f.fn, testRegion), "r")
+
+			require.NoError(t, err)
+			assert.Nil(t, docs)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+
+	t.Run("既定の版を読めなければ、その理由を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, good, map[string]awsResult{jsonKey("iam", "get-policy", "--policy-arn", arn): failed("denied")})
+
+		docs, reason, err := managedRoleDocuments(newQuery(f.fn, testRegion), "r")
+
+		require.NoError(t, err)
+		assert.Nil(t, docs)
+		assert.Equal(t, "呼び出しが失敗: denied", reason)
+	})
+}
+
+func Test_defaultVersionDocument(t *testing.T) {
+	t.Parallel()
+
+	const arn = "arn:aws:iam::123456789012:policy/m"
+
+	getPolicy := jsonKey("iam", "get-policy", "--policy-arn", arn)
+	getVersion := jsonKey("iam", "get-policy-version", "--policy-arn", arn, "--version-id", "v2")
+	good := map[string]awsResult{
+		getPolicy:  okResult(`{"Policy":{"DefaultVersionId":"v2"}}`),
+		getVersion: okResult(`{"PolicyVersion":{"Document":{"Sid":"m"}}}`),
+	}
+
+	t.Run("既定の版の文書を返す", func(t *testing.T) {
+		t.Parallel()
+
+		doc, reason, err := defaultVersionDocument(newQuery(verifyFake(t, good, nil).fn, testRegion), arn)
+
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.JSONEq(t, `{"Sid":"m"}`, doc)
+	})
+
+	for name, tc := range map[string]struct {
+		key    string
+		r      awsResult
+		reason string
+	}{
+		"get-policy の失敗":         {getPolicy, failed("denied"), "呼び出しが失敗: denied"},
+		"既定の版が無い":                {getPolicy, okResult(`{"Policy":{}}`), "get-policy の応答を読めない"},
+		"get-policy-version の失敗": {getVersion, failed("NoSuchEntity"), "呼び出しが失敗: NoSuchEntity"},
+		"文書が object でない":         {getVersion, okResult(`{"PolicyVersion":{"Document":"x"}}`), "get-policy-version の応答を読めない"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			doc, reason, err := defaultVersionDocument(newQuery(verifyFake(t, good, map[string]awsResult{tc.key: tc.r}).fn, testRegion), arn)
+
+			require.NoError(t, err)
+			assert.Empty(t, doc)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+}
+
+func Test_roleContextDocs(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	empty := map[string][]string{}
+
+	t.Run("どの role の文書も読めれば、確認を置かずに role ごとの文書を返す", func(t *testing.T) {
+		t.Parallel()
+
+		inline := map[string][]string{}
+		want := map[string][]string{n.unlock: {}}
+
+		for _, role := range n.ciRoles() {
+			if role == n.unlock {
+				continue
+			}
+
+			doc := `{"Statement":[{"Sid":"` + role + `"}]}`
+			inline[role] = []string{doc}
+			want[role] = []string{doc}
+		}
+
+		f := &fakeAWS{t: t, handler: liveHandler(n, inline, empty)}
+
+		steps, docs, err := roleContextDocs(newQuery(f.fn, testRegion), n)
+
+		require.NoError(t, err)
+		assert.Empty(t, steps)
+		assert.Equal(t, want, docs)
+		assert.NotNil(t, docs[n.unlock], "policy の無い role の文書は nil ではない空の一覧")
+	})
+
+	t.Run("文書を読めない role は一覧に入れず、読めないことを NG とする確認を置く", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, responses: map[string]awsResult{
+			jsonKey("iam", "list-role-policies", "--role-name", n.roleName(n.plan)): failed("denied"),
+		}, handler: liveHandler(n, empty, empty)}
+
+		steps, docs, err := roleContextDocs(newQuery(f.fn, testRegion), n)
+
+		require.NoError(t, err)
+		require.Len(t, steps, 1)
+		assert.Equal(t, n.plan+": policy の文書を読めないので、足りない context を行に関わる文に絞れない", steps[0].check.desc)
+
+		v, err := steps[0].check.eval(nil)
+		require.NoError(t, err)
+		assert.Equal(t, verdict{reason: "呼び出しが失敗: denied"}, v)
+		assert.NotContains(t, docs, n.plan)
+		assert.Len(t, docs, len(n.ciRoles())-1)
+	})
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, responses: map[string]awsResult{
+			jsonKey("iam", "list-role-policies", "--role-name", n.roleName(n.plan)): {err: os.ErrNotExist},
+		}, handler: liveHandler(n, empty, empty)}
+
+		_, _, err := roleContextDocs(newQuery(f.fn, testRegion), n)
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
+}
+
+func Test_permissionRowSteps(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	keyRow := sim(allowed, "plan", testKeyARN, "kms:Decrypt")
+	ctxRow := simCtx(allowed, "apply", "arn:x", []string{ctxEntry("aws:x", "1", "string")}, "s3:A")
+	missing := okResult(`{"EvaluationResults":[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":["aws:x"]}]}`)
+
+	t.Run("行ごとに1つの確認を、行の順に置く", func(t *testing.T) {
+		t.Parallel()
+
+		steps := permissionRowSteps([]simRow{keyRow, ctxRow}, n, testKeyARN, "", nil)
+
+		require.Len(t, steps, 2)
+		assert.Equal(t, keyRow.desc(), steps[0].check.desc)
+		assert.Equal(t, ctxRow.desc(), steps[1].check.desc)
+	})
+
+	t.Run("state の鍵の ARN を読めなければ、それを resource とする行は aws を呼ばずに NG", func(t *testing.T) {
+		t.Parallel()
+
+		steps := permissionRowSteps([]simRow{keyRow}, n, testKeyARN, "読めない", nil)
+		f := verifyFake(t, nil, nil)
+
+		v, err := steps[0].check.eval(newQuery(f.fn, testRegion))
+
+		require.NoError(t, err)
+		assert.Equal(t, verdict{reason: "state の鍵の ARN を読めない"}, v)
+		assert.Empty(t, steps[0].check.calls)
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("role の文書を持つ行は、行に関わらない足りない context を数えない", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, map[string]awsResult{jsonKey(ctxRow.args(n)...): missing}, nil)
+		docs := map[string][]string{"apply": {`{"Statement":[{"Effect":"Allow","Action":"s3:B","Resource":"*"}]}`}}
+
+		v, err := permissionRowSteps([]simRow{ctxRow}, n, testKeyARN, "", docs)[0].check.eval(newQuery(f.fn, testRegion))
+
+		require.NoError(t, err)
+		assert.Equal(t, verdict{ok: true}, v)
+	})
+
+	t.Run("role の文書を持たない行は、足りない context を絞らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, map[string]awsResult{jsonKey(ctxRow.args(n)...): missing}, nil)
+
+		v, err := permissionRowSteps([]simRow{ctxRow}, n, testKeyARN, "", nil)[0].check.eval(newQuery(f.fn, testRegion))
+
+		require.NoError(t, err)
+		assert.Equal(t, verdict{reason: "評価に足りない context: aws:x"}, v)
+	})
+}
+
+func Test_gatedSectionSteps(t *testing.T) {
+	t.Parallel()
+
+	ng := fixedCheck("gate の NG", verdict{reason: "x"})
+	s := section{
+		gate: gateGovernance, gated: []simRow{sim(allowed, "plan", "arn:g", "s3:A")}, absentNote: "付いていない", unknownNote: "決められない",
+	}
+	withAbsentRows := s
+	withAbsentRows.absentRows = []simRow{sim(implicitDeny, "plan", "arn:a", "s3:A")}
+	withAbsentRows.attachedNote = "付いている"
+	reporting := s
+	reporting.reportGate = true
+
+	for name, tc := range map[string]struct {
+		s    section
+		g    gateResult
+		want []string
+	}{
+		"gate の無い区分は何も置かない":           {section{gate: gateNone, gated: s.gated}, gateResult{state: gateAttached}, nil},
+		"付いていれば、条件つきの行を置く":            {s, gateResult{state: gateAttached}, []string{"note row arn:g"}},
+		"付いていて注記があれば、行の後に注記を置く":       {withAbsentRows, gateResult{state: gateAttached}, []string{"note row arn:g", "note 付いている"}},
+		"付いていなければ、付いていないときの行を置く":      {withAbsentRows, gateResult{state: gateAbsent}, []string{"note row arn:a"}},
+		"付いていず、付いていないときの行が無ければ注記で飛ばす": {s, gateResult{state: gateAbsent}, []string{"skip 付いていない"}},
+		"決められず、gate の NG を出す区分なら NG":  {reporting, gateResult{state: gateUnknown, ng: ng}, []string{"check gate の NG"}},
+		"決められなければ注記で飛ばす":              {s, gateResult{state: gateUnknown, ng: ng}, []string{"skip 決められない"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, stepSummaries(gatedSectionSteps(tc.s, tc.g, rowNoteSteps)))
+		})
+	}
+}
+
+// rowNoteSteps は、行ごとに `row <resource>` の注記を置く、gatedSectionSteps の rowSteps の代わり。
+func rowNoteSteps(rows []simRow) []step {
+	steps := make([]step, 0, len(rows))
+	for _, r := range rows {
+		steps = append(steps, noteStep("row "+r.resource))
+	}
+
+	return steps
+}
+
+// stepSummaries は、steps を種類（note・skip・check）と、注記か確認の説明で縮めたもの。
+func stepSummaries(steps []step) []string {
+	var out []string
+
+	for _, s := range steps {
+		switch {
+		case s.skipped:
+			out = append(out, "skip "+s.note)
+		case s.check.eval != nil:
+			out = append(out, "check "+s.check.desc)
+		default:
+			out = append(out, "note "+s.note)
+		}
+	}
+
+	return out
+}
+
+func Test_markUnreadOrgRows(t *testing.T) {
+	t.Parallel()
+
+	org := orgRef{account: "arn:account", ou: "arn:ou"}
+
+	sectionsOf := func() []section {
+		return []section{
+			{rows: []simRow{{resource: "arn:account"}, {resource: "arn:other"}}, gated: []simRow{{resource: "arn:ou"}}},
+			{absentRows: []simRow{{resource: "arn:account"}}},
+		}
+	}
+
+	t.Run("組織の ARN を読めれば、どの行も変えない", func(t *testing.T) {
+		t.Parallel()
+
+		sections := sectionsOf()
+		markUnreadOrgRows(sections, org)
+
+		assert.Equal(t, sectionsOf(), sections)
+	})
+
+	t.Run("組織の ARN を読めなければ、rows と gated のうちそれを Resource にする行に理由を置く", func(t *testing.T) {
+		t.Parallel()
+
+		unread := org
+		unread.reason = "x"
+		sections := sectionsOf()
+
+		markUnreadOrgRows(sections, unread)
+
+		assert.Equal(t, "組織の ARN を読めない: x", sections[0].rows[0].unresolved)
+		assert.Empty(t, sections[0].rows[1].unresolved)
+		assert.Equal(t, "組織の ARN を読めない: x", sections[0].gated[0].unresolved)
+		assert.Empty(t, sections[1].absentRows[0].unresolved, "absentRows は変えない")
 	})
 }

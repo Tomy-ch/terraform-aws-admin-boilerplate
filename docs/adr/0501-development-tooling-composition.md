@@ -1,4 +1,4 @@
-# ADR-0501: 検証と運用の道具を既存ツールの組み合わせで構成する
+# ADR-0501: Compose verification and operations tools from existing tools
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,120 +7,102 @@
 
 ## Context
 
-ADR-0401 はテストレイヤーと検出すべき故障モードを定義したが、決定14 で実装形式を意図的に固定していない。実装形式が決まらない限り、各レイヤーは「誰が検査するのか」を持たず、決定として不完全な状態が残る（ADR-0401 決定3）。
+ADR-0401 defined the test layers and the failure modes they must detect, but in decision 14 it deliberately does not fix the form of implementation. Until the form is decided, no layer has an answer to "who checks this", and the decision stays incomplete (ADR-0401 decision 3).
 
-Terraform 本体が提供するのは `fmt` / `validate` / `test` / `plan` / `show` であり、次はいずれも持たない。
+Terraform itself provides `fmt` / `validate` / `test` / `plan` / `show`, and has none of the following.
 
-- Provider 固有の誤設定検出
-- security misconfiguration の検出
-- リポジトリ固有の architecture policy の強制
-- コスト影響の可視化
-- resource の rename / move に伴う state 移行候補の生成
-- 依存 version の継続的な更新
-- 実システムの振る舞いの検証
+- Detection of Provider-specific misconfiguration
+- Detection of security misconfiguration
+- Enforcement of repository-specific architecture policy
+- Visibility of cost impact
+- Generation of state migration candidates for resource renames / moves
+- Continuous updates of dependency versions
+- Verification of the behavior of the real system
 
-これらを自前実装で埋めると、ADR-0101 が優先する対象（安全性・再現性・テスト可能性）とは無関係な実装資産を継続保守することになる。一方、道具を無方針に並べると同一の故障モードを複数の道具が報告し、どの道具がそのレイヤーの権威なのかが決まらない。ADR-0401 決定2 は、裏返せば「1つの故障モードに1つの権威」を要求する。
+Filling these with in-house implementations means maintaining, indefinitely, implementation assets unrelated to what ADR-0101 prioritizes (safety, reproducibility, testability). On the other hand, lining up tools without a policy makes several tools report the same failure mode, and nobody decides which tool is the authority for that layer. Read in reverse, ADR-0401 decision 2 demands "one authority per failure mode".
 
-Security は事情が違う。誤設定の規則は道具ごとに独立に書かれており、ある道具に無い規則は他の道具にしか無い（例: S3 の ACL の無効化（BucketOwnerEnforced）は Trivy に無く、Checkov には在る）。1つの道具を権威にすると、その道具の規則集合の欠けが、そのまま保証範囲の欠けになる。
+Security is different. Misconfiguration rules are written independently per tool, and a rule one tool lacks exists only in other tools (for example, disabling S3 ACLs (BucketOwnerEnforced) is absent from Trivy and present in Checkov). If one tool is made the authority, the gaps in that tool's rule set become gaps in the guarantee scope as they are.
 
-さらに、AWS Provider の schema は version によって変化する。argument を記憶から推測すると、実行するまで検出されない誤りになる。
+In addition, the AWS Provider schema changes with the version. Guessing an argument from memory produces an error that is not detected until it runs.
 
 ## Decision
 
-### 原則
+### Principles
 
-1. Terraform 本体だけで品質保証・保守・セキュリティ・テスト・リファクタリング・依存管理を実現しようとしない。成熟した既存ツールを組み合わせる。
-2. Terraform CLI が提供する機能を外部ツールで再実装しない。
-3. 独自ツールの実装は、次の3つをすべて満たす場合に限り検討する。
+1. Do not try to achieve quality assurance, maintenance, security, testing, refactoring and dependency management with Terraform alone. Combine mature existing tools.
+2. Do not reimplement functions that the Terraform CLI provides with external tools.
+3. Consider implementing an in-house tool only when all three of the following hold.
 
-   - 既存ツールで実現できない
-   - 本リポジトリ固有の価値がある
-   - 継続的に利用される
+   - Existing tools cannot achieve it
+   - It has value specific to this repository
+   - It is used continuously
 
-### レイヤーと道具の割当
+### Assignment of tools to layers
 
-4. ADR-0401 決定4 のレイヤーへ、次のとおり道具を割り当てる。各レイヤーの権威を1つとする。ただし Static Analysis は決定5 のとおり範囲で2つに分け、Security は決定6 のとおり複数の道具をそれぞれゲートとして併用する。
+4. Tools are assigned to the layers of ADR-0401 decision 4 as follows. Each layer has one authority. However, Static Analysis is split in two by scope as decision 5 says, and Security uses several tools together, each as a gate, as decision 6 says.
 
-   | レイヤー | 道具 | 実 AWS |
+   | Layer | Tool | Real AWS |
    | --- | --- | --- |
-   | Syntax | `terraform fmt` / `terraform validate` | 不要 |
-   | Static Analysis | TFLint（AWS Provider 利用時は tflint-ruleset-aws を併用）。本リポジトリのソースの構造の規約は Conftest / OPA（入力は HCL のソースから作る JSON。決定5） | 不要 |
-   | Security | Trivy / Checkov / KICS / Semgrep CE（決定6） | 不要 |
-   | Unit | `terraform test`（mock provider。`command = plan` を基本とし、plan で値が決まらない値の検査に限って `command = apply` を用いる） | 不要 |
-   | Contract | `terraform test` | 不要 |
-   | Policy | Conftest / OPA（入力は plan の JSON 表現の `resource_changes`。決定8。Policy のテストは OPA の CLI（`opa test`）が、適用は Conftest が持ち、OPA の版は Conftest の内蔵に揃える） | 不要 |
-   | Integration | なし。実環境で走らせない（ADR-0401 決定5）。担う故障の種類は、CI の `terraform plan`、デプロイブランチへの merge の後の `terraform apply`、下の Drift の行が見る（決定10） | - |
-   | E2E | なし。実環境で走らせない（ADR-0401 決定5、決定10） | - |
-   | Cost | Infracost | 不要 |
-   | Drift | `terraform plan -detailed-exitcode`（判定は plan の JSON の `resource_changes` と `resource_drift`。ADR-0601 決定12） | 必要 |
+   | Syntax | `terraform fmt` / `terraform validate` | Not needed |
+   | Static Analysis | TFLint (with tflint-ruleset-aws when the AWS Provider is used). The conventions on the structure of this repository's source are Conftest / OPA (input is JSON built from the HCL source. Decision 5) | Not needed |
+   | Security | Trivy / Checkov / KICS / Semgrep CE (decision 6) | Not needed |
+   | Unit | `terraform test` (mock provider. `command = plan` is the default, and `command = apply` is used only to check values that plan does not determine) | Not needed |
+   | Contract | `terraform test` | Not needed |
+   | Policy | Conftest / OPA (input is `resource_changes` of the plan's JSON representation. Decision 8. The OPA CLI (`opa test`) owns the tests of the Policy, Conftest owns its application, and the OPA version is aligned with the one built into Conftest) | Not needed |
+   | Integration | None. It does not run in a real environment (ADR-0401 decision 5). The kinds of failure it would carry are watched by `terraform plan` in CI, `terraform apply` after merge to a deploy branch, and the Drift row below (decision 10) | - |
+   | E2E | None. It does not run in a real environment (ADR-0401 decision 5, decision 10) | - |
+   | Cost | Infracost | Not needed |
+   | Drift | `terraform plan -detailed-exitcode` (judged from `resource_changes` and `resource_drift` in the plan's JSON. ADR-0601 decision 12) | Needed |
 
-5. TFLint は `terraform validate` の代替ではなく補完として置く。
+5. TFLint is placed as a complement to `terraform validate`, not a replacement.
 
-   Static Analysis の権威を範囲で分ける。TFLint は一般的な誤設定と書式外の規約を持つ。Conftest は、本リポジトリの
-   ソースの構造の規約を持つ —— ADR-0102 決定14・17・18 の層の規則、ADR-0604 決定2-4 の root が呼ぶ usecase の構成、backend 設定の不変条件（ADR-0604 決定7・8 の key と lock file を含む）、resource の作成の順序（`depends_on`。当該ユースケースの ADR が決めるもの）、ADR-0103 決定9-11 のコード実行の検出。root の配置（ADR-0604 決定5 の、`env/` の下で `*.tf` を持つディレクトリの位置）は、root ごとの CI の job の網羅とあわせてリポジトリ運用機構（ADR-0702 決定1）が持つ。同じ規約を両方に
-   書かない。この用途の Conftest の入力は、HCL のソースから作る JSON とし、Policy 層の入力（決定8、ADR-0402
-   決定11）とは分ける。これらの規約は `terraform show -json` の出力に現れないか（backend 設定、resource の作成の順序）、plan した root から
-   届く module に検査が限られるためである。コード実行の検出をこの入力に置くのは、plan の中で実行される構成要素が
-   あり、`terraform show -json` を入力とすると判定より先に実行を許すためである（ADR-0103 決定11）。
+   The authority of Static Analysis is split by scope. TFLint owns general misconfiguration and conventions beyond formatting. Conftest owns the conventions on the structure of this repository's source — the layer rules of ADR-0102 decisions 14, 17 and 18, the composition of the usecases a root calls in ADR-0604 decisions 2-4, the invariants of the backend configuration (including the key and lock file of ADR-0604 decisions 7 and 8), the order of resource creation (`depends_on`, which the use case's ADR decides), and the detection of code execution in ADR-0103 decisions 9-11. The placement of roots (the location, under `env/`, of the directories that hold `*.tf` in ADR-0604 decision 5) is owned by the repository operations substrate (ADR-0702 decision 1), together with the coverage of the per-root CI jobs. The same convention is not written in both. The input of Conftest for this purpose is JSON built from the HCL source, kept separate from the input of the Policy layer (decision 8, ADR-0402 decision 11). The reason is that these conventions either do not appear in the output of `terraform show -json` (the backend configuration, the order of resource creation), or the check would be limited to the modules reached from the planned root. Detection of code execution is placed on this input because some components run during plan, and taking `terraform show -json` as input would allow the execution before the judgment (ADR-0103 decision 11).
 
-   その JSON は、運用機構（ADR-0702 決定1）が HCL のソースを構文の木として読んで作る。block の構造に加え、属性の式
-   ごとに、リテラルの値か、参照の列か、関数の呼び出しかを持つ。運用機構は規則の知識（宣言、層、親の型）を持たず、
-   規則の判定は Rego が持つ。Conftest の HCL のパーサは式を文字列として返し、その文字列からは、参照と、引用符の中の
-   文字・コメント・テンプレートの指示子とを区別できない形が残るためである。運用機構は、読んだファイルの集合を
-   独立の走査と突き合わせ、入力が0件のとき、構文として解析できないファイルがあるときにエラーとする（ADR-0702
-   決定13-15）。JSON の構成（`.tf.json` 等）は、ADR-0103 決定11 のとおり未対応の入力として落とす。この運用機構は
-   決定3 の3条件を満たす —— 既存の道具（Conftest の HCL のパーサ）は式を構文の木として渡さない、規則が本リポジトリ
-   固有である、Static Analysis の毎回の検査で使う。Conftest と HCL の構文の木を読むライブラリは既に用いており、
-   道具は増えない。
+   That JSON is built by the operations substrate (ADR-0702 decision 1), which reads the HCL source as a syntax tree. In addition to the block structure, it records for each attribute expression whether it is a literal value, a sequence of references, or a function call. The operations substrate holds no knowledge of the rules (declarations, layers, parent types), and Rego owns the judgment of the rules. The reason is that Conftest's HCL parser returns expressions as strings, and those strings leave forms in which a reference cannot be told apart from characters inside quotes, comments, and template directives. The operations substrate compares the set of files it read with an independent scan, and raises an error when the input has 0 items or when a file cannot be parsed as syntax (ADR-0702 decisions 13-15). JSON configuration (`.tf.json` and the like) fails as unsupported input, as ADR-0103 decision 11 says. This operations substrate meets the three conditions of decision 3 — the existing tool (Conftest's HCL parser) does not pass expressions as a syntax tree, the rules are specific to this repository, and it is used in every Static Analysis check. Conftest and the library that reads the HCL syntax tree are already in use, so the tools do not increase.
 
-   ただし、保護設定の宣言（ADR-0603 決定4）が Terraform のソースの**値**と一致することを見る検査は、リポジトリ
-   運用機構（ADR-0702 決定1）が持つ。対象は、environment の宣言と、`deployment-identity` の role の信頼条件が名指す
-   environment とが過不足なく一致することである。この検査がソースから読むのは、`deployment-identity` を呼ぶ module を
-   見分けるための `source` と、environment 名を決める属性のリテラル値だけとし、ソースの構造の規約は持たない。値が
-   リテラルでなく読めないとき、読めない形式の構成ファイルがあるとき、見分けた module の件数がソースの字面から独立に
-   数えた件数と食い違うときは、エラーとする（ADR-0702 決定14・15）。
-6. Security は、**規則の出どころが異なる道具を併用し、そのすべてをゲートとする。** 対象が同じでも、規則を書いた主体が違えば別の道具として入れる。
+   However, the check that the declaration of protection settings (ADR-0603 decision 4) matches the **values** in the Terraform source is owned by the repository operations substrate (ADR-0702 decision 1). Its subject is that the declaration of environments and the environments named by the trust conditions of the `deployment-identity` roles match exactly, with nothing missing and nothing extra. From the source, this check reads only `source`, to identify the modules that call `deployment-identity`, and the literal values of the attributes that decide the environment names. It holds no conventions on the structure of the source. It raises an error when a value is not a literal and cannot be read, when a configuration file in an unreadable format exists, or when the number of identified modules disagrees with a count taken independently from the text of the source (ADR-0702 decisions 14 and 15).
+6. Security **uses tools whose rules come from different origins, and makes all of them gates.** Even if the subject is the same, a tool whose rules are written by a different party is brought in as a separate tool.
 
-   | 道具 | 規則の出どころ |
+   | Tool | Origin of the rules |
    | --- | --- |
-   | Trivy | Aqua Security（trivy-checks） |
-   | Checkov | Prisma Cloud（Bridgecrew） |
+   | Trivy | Aqua Security (trivy-checks) |
+   | Checkov | Prisma Cloud (Bridgecrew) |
    | KICS | Checkmarx |
-   | Semgrep CE | semgrep-rules（リポジトリに置かず、実行時に取得する） |
+   | Semgrep CE | semgrep-rules (not placed in the repository; fetched at run time) |
 
-   各道具のゲートの閾値は検査の定義（`.makefiles/`）が持つ（決定14）。同じ誤設定を複数の道具が報告した場合、どれか1つを権威として他を黙らせない。値を直すか、報告した道具それぞれに決定13 の抑止を置く。
+   The gate threshold of each tool is owned by the check definitions (`.makefiles/`) (decision 14). When several tools report the same misconfiguration, do not make one of them the authority and silence the others. Fix the value, or place the suppression of decision 13 in each tool that reported it.
 
-   道具を足すかどうかの基準は、規則の出どころが既存のどれとも違うことである。出どころが同じ道具（同じ規則集合を取り込んだもの）は足さない。
+   The criterion for adding a tool is that the origin of its rules differs from every existing one. A tool with the same origin (one that imports the same rule set) is not added.
 
    <!-- sonarcloud:begin -->
-   SonarCloud は、決定4 の表のどの層も持たない保守性の観点（重複・複雑度）を報告するために、権威を持たない補助として併用する。必須検査にしない（PR Gate の gate では merge を止めない）。PR の解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば検査を失敗させる。quality gate の結果だけでは失敗させない。所見が Security の道具（決定6）・TFLint と重なる場合、判定は決定4 の表の道具に従う。SonarCloud は外部の資格情報を要し、private のリポジトリでは解析する規模によって費用が掛かるので、派生リポジトリが外せる手段を運用機構として持つ。
+   SonarCloud is used alongside as a non-authoritative aid, to report maintainability viewpoints (duplication, complexity) that no layer in the table of decision 4 holds. It is not a required check (the gate of PR Gate does not stop a merge). The check fails if a finding newly reported by the PR analysis has an impact severity of BLOCKER or HIGH. The quality gate result alone does not fail it. When a finding overlaps with the Security tools (decision 6) or TFLint, the judgment follows the tools in the table of decision 4. SonarCloud needs external credentials and, for a private repository, costs money depending on the size analyzed, so the operations substrate holds a means for a derived repository to remove it.
    <!-- sonarcloud:end -->
 
    <!-- github-code-security:replace-begin -->
-   OpenSSF Scorecard は、リポジトリの供給網の衛生（参照の固定、token の権限、危険な workflow など）を定期的に報告するために、権威を持たない補助として併用する。必須検査にせず、スコアで Pull Request を止めない。結果は code scanning へ SARIF で送り、OpenSSF の公開 API へ送らない —— 公開は job の step を特定の action に限る API の条件を要し、runner の封じ込め（ADR-0702 決定20-23）を先頭に置く本リポジトリの job はそれを満たさない。上流の action は docker で動き、runner の封じ込めの下では daemon によるホストのパスの mount が拒まれるので、CLI を直接実行する（ADR-0503 決定7）。所見が zizmor・Trivy・参照の固定の検査と重なる場合、判定はそれらに従う。
+   OpenSSF Scorecard is used alongside as a non-authoritative aid, to report the supply-chain hygiene of the repository (pinning of references, token permissions, dangerous workflows and so on) periodically. It is not a required check, and its score does not stop a Pull Request. The results are sent to code scanning as SARIF and are not sent to OpenSSF's public API — publishing requires the API's condition that limits the job's steps to specific actions, and this repository's jobs, which begin with the runner containment steps (ADR-0702 decisions 20-23), do not meet it. The upstream action runs in docker, and under the runner containment the daemon's mount of host paths is refused, so the CLI is run directly (ADR-0503 decision 7). When a finding overlaps with zizmor, Trivy, or the check on pinning of references, the judgment follows those.
    <!-- github-code-security:replace-with -->
-   <!-- = OpenSSF Scorecard は、リポジトリの供給網の衛生（参照の固定、token の権限、危険な workflow など）を定期的に報告するために、権威を持たない補助として併用する。必須検査にせず、スコアで Pull Request を止めない。結果は artifact に置き、OpenSSF の公開 API へ送らない —— 公開は job の step を特定の action に限る API の条件を要し、runner の封じ込め（ADR-0702 決定20-23）を先頭に置く本リポジトリの job はそれを満たさない。上流の action は docker で動き、runner の封じ込めの下では daemon によるホストのパスの mount が拒まれるので、CLI を直接実行する（ADR-0503 決定7）。所見が zizmor・Trivy・参照の固定の検査と重なる場合、判定はそれらに従う。 -->
+   <!-- = OpenSSF Scorecard is used alongside as a non-authoritative aid, to report the supply-chain hygiene of the repository (pinning of references, token permissions, dangerous workflows and so on) periodically. It is not a required check, and its score does not stop a Pull Request. The results are placed in an artifact and are not sent to OpenSSF's public API — publishing requires the API's condition that limits the job's steps to specific actions, and this repository's jobs, which begin with the runner containment steps (ADR-0702 decisions 20-23), do not meet it. The upstream action runs in docker, and under the runner containment the daemon's mount of host paths is refused, so the CLI is run directly (ADR-0503 decision 7). When a finding overlaps with zizmor, Trivy, or the check on pinning of references, the judgment follows those. -->
    <!-- github-code-security:replace-end -->
 
    <!-- github-code-security:begin -->
-   CodeQL は、`scripts/` の運用機構と workflow を、信用できない入力から実行・パス・資格情報へのデータの流れで見るために、権威を持たない補助として併用する。Security の道具（決定6 の表）と zizmor は字面の規則で見るので、データの流れを追うものが無い。必須検査にせず、所見で Pull Request を止めない。週次で走らせ、結果は code scanning へ SARIF で送る。所見が Semgrep CE・zizmor・golangci-lint と重なる場合、判定はそれらに従う。 CodeQL と、code scanning への SARIF の送信は、private のリポジトリでは GitHub Code Security を要するので、派生リポジトリが外せる手段を運用機構として持つ。外した後も、SARIF を作る走査そのものは残す。
+   CodeQL is used alongside as a non-authoritative aid, to look at the operations substrate in `scripts/` and the workflows in terms of data flow from untrusted input to execution, paths, and credentials. The Security tools (the table of decision 6) and zizmor look at textual rules, so nothing follows the data flow. It is not a required check, and its findings do not stop a Pull Request. It runs weekly, and the results are sent to code scanning as SARIF. When a finding overlaps with Semgrep CE, zizmor, or golangci-lint, the judgment follows those. CodeQL and sending SARIF to code scanning require GitHub Code Security for a private repository, so the operations substrate holds a means for a derived repository to remove them. After removal, the scans that produce SARIF themselves remain.
    <!-- github-code-security:end -->
 
    <!-- github-code-security:replace-begin -->
-   ツールランナーのイメージ（ADR-0503 決定4）の走査は、組んだイメージの OS のパッケージと、イメージに入れた道具の既知の脆弱性を報告するために、Trivy を権威を持たない補助として併用する。Trivy の依存の走査は lockfile だけを、誤設定の走査は Dockerfile の字面だけを見るので、組んだ中身を見るものが無い。必須検査にせず、所見で何も止めない。週次で走らせ、結果は code scanning へ SARIF で送る。
+   For scanning the tool runner image (ADR-0503 decision 4), Trivy is used alongside as a non-authoritative aid, to report known vulnerabilities in the OS packages of the built image and in the tools put into the image. Trivy's dependency scan looks only at lockfiles, and its misconfiguration scan looks only at the text of the Dockerfile, so nothing looks at the built contents. It is not a required check, and its findings stop nothing. It runs weekly, and the results are sent to code scanning as SARIF.
    <!-- github-code-security:replace-with -->
-   <!-- = ツールランナーのイメージ（ADR-0503 決定4）の走査は、組んだイメージの OS のパッケージと、イメージに入れた道具の既知の脆弱性を報告するために、Trivy を権威を持たない補助として併用する。Trivy の依存の走査は lockfile だけを、誤設定の走査は Dockerfile の字面だけを見るので、組んだ中身を見るものが無い。必須検査にせず、所見で何も止めない。週次で走らせ、結果は artifact と job の要約に置く。 -->
+   <!-- = For scanning the tool runner image (ADR-0503 decision 4), Trivy is used alongside as a non-authoritative aid, to report known vulnerabilities in the OS packages of the built image and in the tools put into the image. Trivy's dependency scan looks only at lockfiles, and its misconfiguration scan looks only at the text of the Dockerfile, so nothing looks at the built contents. It is not a required check, and its findings stop nothing. It runs weekly, and the results are placed in an artifact and the job summary. -->
    <!-- github-code-security:replace-end -->
 
-   エージェントの設定の走査（Trustabl）は、`.claude/`・`.codex/` のエージェントとスキルの定義と MCP の宣言の危ない形を報告するために、権威を持たない補助として併用する。必須検査にせず、所見で何も止めない。週次で走らせる。規則の集合は実行時に取得し、その版を検査の定義で固定する。道具には code scanning と Pull Request へ書く権限を渡さず、所見は job の要約と artifact にだけ出す。規則を取れず走査が成り立たないときは、所見なしと言わずに job を落とす。
-7. Static Analysis / Security / Unit / Contract / Policy は AWS credentials なしで完了すること（ADR-0401 決定6）。Unit Test では `mock_provider` / `mock_resource` / `mock_data` を用い、実 AWS API へ依存しない。
-8. Policy Test の入力を、plan の JSON 表現の `resource_changes` とする（例外は ADR-0402 決定11）。資格情報なしでは mock provider の下の `terraform test -json -verbose` の `test_plan`、実 plan では `terraform show -json` の出力から得る。前者は版付きで文書化された形式ではないので、Policy が `plan_format_version` を検査する。これにより ADR-0401 決定14 の要件を満たす。
-9. Unit Test と Policy Test を混同しない。入力から構成を導出するロジックの検証（既定値、条件分岐、`for_each`、ARN 組み立て）は Unit、アーキテクチャ invariant の強制（public access 禁止、wildcard 禁止、暗号化必須）は Policy とする。同一の性質を両方へ書かない。
-10. 実環境で resource を作って調べる道具（apply と destroy の間に外の検証を挟む driver、Terratest、実 provider の `terraform test`）を置かない。Integration と E2E の故障の種類は、ADR-0401 決定5 の表の場所（CI の plan、デプロイブランチの apply、drift の検出）で見る。そこで見ないものは、それを持つユースケースの ADR が保証しないこととして記す（ADR-0401 決定12）。
+   The scan of agent configuration (Trustabl) is used alongside as a non-authoritative aid, to report dangerous shapes in the agent and skill definitions and MCP declarations under `.claude/` and `.codex/`. It is not a required check, and its findings stop nothing. It runs weekly. The rule set is fetched at run time, and its version is fixed in the check definition. The tool is not given permission to write to code scanning or Pull Requests, and findings appear only in the job summary and an artifact. When the rules cannot be fetched and the scan cannot stand, the job fails instead of saying there are no findings.
+7. Static Analysis / Security / Unit / Contract / Policy complete without AWS credentials (ADR-0401 decision 6). Unit Tests use `mock_provider` / `mock_resource` / `mock_data` and do not depend on the real AWS API.
+8. The input of Policy Tests is `resource_changes` of the plan's JSON representation (the exception is ADR-0402 decision 11). Without credentials it is taken from `test_plan` of `terraform test -json -verbose` under the mock provider, and for a real plan from the output of `terraform show -json`. The former is not a versioned, documented format, so the Policy checks `plan_format_version`. This meets the requirement of ADR-0401 decision 14.
+9. Do not confuse Unit Tests with Policy Tests. Verification of the logic that derives configuration from input (defaults, conditional branches, `for_each`, ARN assembly) is Unit, and enforcement of architecture invariants (no public access, no wildcards, encryption required) is Policy. The same property is not written in both.
+10. Do not place tools that create resources in a real environment to examine them (drivers that put external verification between apply and destroy, Terratest, `terraform test` with a real provider). The kinds of failure of Integration and E2E are watched at the places in the table of ADR-0401 decision 5 (plan in CI, apply on the deploy branch, drift detection). What is not watched there is recorded as not guaranteed by the ADR of the use case that holds it (ADR-0401 decision 12).
 
-### テストの配置
+### Placement of tests
 
-11. テストは対象の配下の `tests/` へ置く。usecase、一般 module、`internal/` の module のいずれも同じとする（ADR-0102 決定12）。公開契約を持つのは usecase だけなので（ADR-0102 決定13）、Contract Test は usecase の `tests/` に置く。
+11. Tests are placed in `tests/` under their subject. This is the same for usecases, general modules, and modules in `internal/` (ADR-0102 decision 12). Only usecases have a public contract (ADR-0102 decision 13), so Contract Tests are placed in the usecase's `tests/`.
 
     ```text
     usecases/<use-case>/
@@ -138,155 +120,155 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
     └── tests/
     ```
 
-12. 実 AWS に resource を作成するテストを、作成しないテストと同一ファイルへ混在させない。
+12. Do not mix tests that create resources in real AWS with tests that do not in the same file.
 
-### 抑止
+### Suppression
 
-13. 検査結果の抑止（TFLint / Trivy / Checkov / KICS / Semgrep / Conftest / zizmor / Terraform の warning）は、次をすべて満たす場合に限る。
+13. Suppressing check results (TFLint / Trivy / Checkov / KICS / Semgrep / Conftest / zizmor / Terraform warnings) is allowed only when all of the following hold.
 
-    - 抑止の単位を、ルールやスキャナ単位ではなく、検出 ID と対象パスの組とする。ただし、規則そのものが本リポジトリの方針または他の検査と根本的に衝突し、どの対象についても値を直して満たせない場合に限り、その規則を単位として抑止してよい。このときも、何と衝突するかと撤回条件を抑止の箇所に書く
-    - 各エントリに「なぜ許容できるか」を記述する。理由を書けないものは抑止せず、値そのものを直す
-    - 条件が変われば削除する。恒久 allowlist にしない
-    - 道具が検出 ID と対象パスの組を外部の設定ファイルで表せない場合は、対象のファイルか resource に付ける inline の抑止を用いる。inline の抑止も検出 ID を名指し、理由と撤回条件を同じ箇所に書く。ID を取らない形（パスだけ、ブロックだけを外すもの）と、ID も対象も読めない形（結果のハッシュ）は用いない
-    - 道具が検出 ID も inline の抑止も持たない場合（Terraform の warning）は、その検出を判定するゲートが読む宣言に抑止を置く。診断の見出し（`summary`）を検出 ID とし、対象をファイルのパスと、それを囲むブロックと、診断の本文で名指す。行番号は対象にしない。宣言ごとに、当たる件数と、理由と撤回条件を書き、当たった件数が合わない宣言（0件を含む）はゲートを落とす
-    - 同じ誤設定を複数の道具が報告し、値を直さずに許容する場合は、報告した道具それぞれに抑止を置き、理由は同じものとする。理由の正本を1箇所（use-case ADR か module の `README.md`）に置き、各抑止はそこを指す
+    - The unit of suppression is the pair of finding ID and target path, not a rule or a scanner. However, only when the rule itself fundamentally conflicts with this repository's policy or with another check, and no target can satisfy it by fixing the value, may the rule be suppressed as the unit. Even then, write what it conflicts with and the condition for withdrawal at the place of suppression
+    - Each entry states "why it is acceptable". What cannot be given a reason is not suppressed; fix the value itself
+    - Delete it when the conditions change. Do not make it a permanent allowlist
+    - When a tool cannot express the pair of finding ID and target path in an external configuration file, use an inline suppression attached to the target file or resource. An inline suppression also names the finding ID, and writes the reason and the condition for withdrawal at the same place. Forms that take no ID (those that exclude only a path or only a block) and forms in which neither the ID nor the target can be read (result hashes) are not used
+    - When a tool has neither a finding ID nor inline suppression (Terraform warnings), the suppression is placed in the declaration that the gate judging that finding reads. The diagnostic heading (`summary`) is the finding ID, and the target is named by the file path, the enclosing block, and the diagnostic body. Line numbers are not part of the target. Each declaration states the number of hits, the reason, and the condition for withdrawal, and a declaration whose hit count does not match (including 0) fails the gate
+    - When several tools report the same misconfiguration and it is accepted without fixing the value, a suppression is placed in each tool that reported it, with the same reason. The canonical reason is placed in one location (a use-case ADR or the module's `README.md`), and each suppression points there
 
-14. 検査を無条件に skip しない。テストや開発を容易にする目的で、安全側の設定（public access の遮断、暗号化、IAM の限定、security group の限定、`validation`）を弱めない。必要な場合は設計変更として扱う（ADR-0102 決定5）。
+14. Do not skip checks unconditionally. Do not weaken safe-side settings (blocking public access, encryption, limiting IAM, limiting security groups, `validation`) to make testing or development easier. When needed, treat it as a design change (ADR-0102 decision 5).
 
-    CI と道具構成の単純さ —— 道具の数、job の数、実行時間、設定の短さ —— を理由に、検査を減らしたり、ゲートの閾値を緩めたりしない。閾値の値は検査の定義（`.makefiles/`）が持ち、本 ADR は持たない。閾値を緩める変更は本決定の変更として扱う。必須検査に何を入れるかの基準は ADR-0603 決定9-11 が持つ。権威を1つにするための重複の排除（決定4・5）は本項の対象外である。Security の道具（決定6）を減らすことは、本項の対象に含む。
+    Do not reduce checks or loosen gate thresholds on the grounds of the simplicity of CI and the tool composition — the number of tools, the number of jobs, run time, short configuration. The threshold values are owned by the check definitions (`.makefiles/`), not by this ADR. A change that loosens a threshold is treated as a change to this decision. The criteria for what goes into the required checks are owned by ADR-0603 decisions 9-11. Removing duplication to keep one authority (decisions 4 and 5) is outside the scope of this item. Reducing the Security tools (decision 6) is within the scope of this item.
 
-### リファクタリング
+### Refactoring
 
-15. resource / module の rename・移動に伴う `moved` block の候補生成に tfautomv を利用してよい。候補の採否は人が判断する。ADR-0202 決定6 が要求する移行手段の提供責任は、道具へ移らない。
+15. tfautomv may be used to generate candidate `moved` blocks for renames and moves of resources / modules. A human judges whether to adopt each candidate. The responsibility to provide the migration means that ADR-0202 decision 6 requires does not move to the tool.
 
-### 依存の更新
+### Dependency updates
 
-16. GitHub Actions・Docker image（Dockerfile と compose）・Go module の更新を Dependabot で継続的に提案する。Terraform 本体と、manifest（決定19）が pin するそのほかの道具は Dependabot の対象に無いので、`make tool-cooldown-outdated` が上流の新版を報告し、人が取り込む。provider の版（ADR-0205 決定9 の正本）も Dependabot に載せず、`make tool-cooldown-outdated` が報告する。正本から root の lock を作り直す段を、Dependabot は走らせないためである。
-17. 更新の提案に cooldown を置く。その日数を、その ecosystem の更新を取り込むときに掛かる窓（digest / SHA を解決し直す窓と、Go module の取り込みの gate の窓）より短くしない。短いと、取り込めない提案が先に開く。
-18. 更新 PR を自動 merge しない。ADR-0601 決定2 の検証を通すことを条件とする。
+16. Dependabot continuously proposes updates to GitHub Actions, Docker images (Dockerfile and compose), and Go modules. Terraform itself and the other tools that the manifest (decision 19) pins are not covered by Dependabot, so `make tool-cooldown-outdated` reports new upstream versions and a human takes them in. Provider versions (the canonical of ADR-0205 decision 9) are not put on Dependabot either, and `make tool-cooldown-outdated` reports them. The reason is that Dependabot does not run the step that regenerates the root locks from the canonical.
+17. Update proposals have a cooldown. Its number of days is not shorter than the window applied when taking in updates of that ecosystem (the window for re-resolving digests / SHAs, and the window of the gate for taking in Go modules). If it is shorter, proposals that cannot be taken in open first.
+18. Do not auto-merge update PRs. Passing the verification of ADR-0601 decision 2 is the condition.
 
-### version の固定と実行
+### Version pinning and execution
 
-19. 本 ADR が挙げる道具の version を、リポジトリ直下の単一 manifest で pin する。pin されていない道具を CI の必須検査に用いない。
+19. The versions of the tools this ADR names are pinned in a single manifest at the repository root. Tools that are not pinned are not used in CI's required checks.
 
-    ただし、上流がコンテナイメージとして配布し、ADR-0503 決定4 によりそのイメージで実行する道具は manifest に載せない。その版と digest の置き場は ADR-0503 決定10 が持つ。Semgrep CE のルール集合は、semgrep-rules の commit をその検査の定義（`.makefiles/security/semgrep.mk`）で固定し、リポジトリへ置かずに実行時に取得する。[Semgrep Rules License v1.0](https://semgrep.dev/legal/rules-license)がルールの配布を許さないためである。
-20. 道具はそのまま（bare）実行する。version manager のサブコマンドで包む形（`<manager> exec -- <command>`）を、手元・hook・CI recipe のいずれでも用いない。包みが必要に見える場合の対処は `PATH` の修正であり、wrapper の追加ではない。
+    However, tools that upstream distributes as container images and that run in that image per ADR-0503 decision 4 are not put in the manifest. Where their versions and digests live is owned by ADR-0503 decision 10. The Semgrep CE rule set is fixed to a semgrep-rules commit in its check definition (`.makefiles/security/semgrep.mk`), and is fetched at run time without being placed in the repository. The reason is that the [Semgrep Rules License v1.0](https://semgrep.dev/legal/rules-license) does not allow redistribution of the rules.
+20. Tools are run as they are (bare). The form that wraps them in a version manager subcommand (`<manager> exec -- <command>`) is not used locally, in hooks, or in CI recipes. When wrapping seems necessary, the remedy is fixing `PATH`, not adding a wrapper.
 
-### Provider 仕様の参照
+### Referring to the Provider specification
 
-21. AWS Provider の resource / data source の argument を記憶から推測しない。不明な点は次の順で現在の仕様を確認する。
+21. Do not guess the arguments of AWS Provider resources / data sources from memory. When something is unclear, confirm the current specification in the following order.
 
     1. Terraform MCP Server
     2. Terraform Registry
     3. Provider Documentation
 
-22. 本決定は参照手段を定めるものであり、ADR-0206 決定7・8 が課す記録義務を置き換えない。
+22. This decision sets the means of reference, and does not replace the recording obligations that ADR-0206 decisions 7 and 8 impose.
 
-### CI ゲートにしない道具
+### Tools that are not CI gates
 
-23. 次は開発補助とし、CI の必須検査に含めない。
+23. The following are development aids and are not included in CI's required checks.
 
-    - terraform-ls（エディタ連携）
-    - `terraform console`（expression の評価）
-    - Rover / Inframap / `terraform graph`（可視化）
-    - terraform-docs（ドキュメント生成）
+    - terraform-ls (editor integration)
+    - `terraform console` (expression evaluation)
+    - Rover / Inframap / `terraform graph` (visualization)
+    - terraform-docs (documentation generation)
 
-24. Infracost はコスト差分の可視化に用い、deployment 拒否の絶対条件としない。意図しない高コスト resource の検出とレビュー支援として扱う。
-25. terraform-docs が生成するドキュメントは、本リポジトリの品質保証機構ではない。生成可能なドキュメントを手作業で重複管理しない。
-26. ローカルの git hook は fast feedback のために置き、CI の代替としない。強制は CI が持つ（ADR-0601）。
-27. 複雑な expression を推測だけで実装しない。`terraform console` で評価する。
+24. Infracost is used to visualize cost differences, and is not an absolute condition for refusing deployment. It is treated as detection of unintended high-cost resources and as review support.
+25. The documentation terraform-docs generates is not a quality assurance mechanism of this repository. Do not maintain generatable documentation by hand as a duplicate.
+26. Local git hooks are placed for fast feedback and are not a substitute for CI. CI owns enforcement (ADR-0601).
+27. Do not implement complex expressions by guessing alone. Evaluate them with `terraform console`.
 
-### 変更時の必須実行
+### Required runs on change
 
-28. Terraform コードを変更したあと、最低限次を実行する。
+28. After changing Terraform code, run at least the following.
 
     - `terraform fmt`
     - `terraform validate`
     - TFLint
     - `terraform test`
 
-    security / policy の道具が配線されている場合、それらも実行する。
+    When security / policy tools are wired, run them too.
 
-29. 既存 resource を変更する場合、変更の種類に対応するテスト層（Unit / Contract / Policy）を先に追加または更新する。
-30. Unit Test で確認できる内容について、実 AWS へ resource を作成しない。優先順位を mock → plan → 実 provider → 実 AWS とする。
+29. When changing an existing resource, first add or update the test layer (Unit / Contract / Policy) that corresponds to the kind of change.
+30. Do not create resources in real AWS for what a Unit Test can confirm. The order of priority is mock → plan → real provider → real AWS.
 
-### 導入順序
+### Order of introduction
 
-31. 初期導入を Terraform CLI / TFLint / `terraform test` / Trivy / Checkov / KICS / Semgrep CE / Dependabot / Terraform MCP Server とする。
-32. 次段階を Conftest（OPA）/ Infracost / tfautomv / ローカル hook とする。
-33. terraform-docs / Rover / Inframap は必要が生じた時点で導入する。未使用の道具を pin だけ置かない。ただし、エージェントが作業の中で直接呼ぶ道具は、`.makefiles/`・`.github/workflows/`・`docker/tools/Dockerfile` のどれからも呼ばれなくても pin する —— pin しなければ、版と取得元が cooldown を通らないまま、エージェントの手元ごとに割れる。その道具を build・test・CI と必須の検査の経路へ入れない（AGENTS.md 制約3）。
+31. The initial introduction is Terraform CLI / TFLint / `terraform test` / Trivy / Checkov / KICS / Semgrep CE / Dependabot / Terraform MCP Server.
+32. The next stage is Conftest (OPA) / Infracost / tfautomv / local hooks.
+33. terraform-docs / Rover / Inframap are introduced when the need arises. Do not place only a pin for an unused tool. However, a tool that agents call directly during their work is pinned even if none of `.makefiles/`, `.github/workflows/`, or `docker/tools/Dockerfile` calls it — without a pin, its version and source split per agent's local machine without passing the cooldown. Such a tool is not put into build, test, CI, or the path of the required checks (constraint 3 of AGENTS.md).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Terraform 本体のみを用い、不足する検査を自前実装する
+### Option A: Use only Terraform itself, and implement the missing checks in-house
 
-依存する外部ツールが無くなり、検査の内容を完全に所有できる。ただし Static Analysis / Security / Policy / Cost / Drift の各層に独自実装を持つことになり、ADR-0101 が優先する対象と無関係な保守負債が発生する。security ルールの網羅性は、専門ツールのルールセットに追随できない。
+No external tools are depended on, and the content of the checks is fully owned. However, each of the Static Analysis / Security / Policy / Cost / Drift layers would have an in-house implementation, creating maintenance debt unrelated to what ADR-0101 prioritizes. The coverage of security rules cannot keep up with the rule sets of specialized tools.
 
-### 案B: すべてのレイヤーで重複を許容して道具を並べる
+### Option B: Line up tools in every layer, allowing duplication
 
-取りこぼしは減るが、Static Analysis・Unit・Policy のように本リポジトリが規則を書く層では、同じ規則を2つの記法で保守することになり、どちらが正かが決まらない。ADR-0401 決定2 の「故障モードごとに検出手段を割り当てる」構造が崩れる。**Security だけはこの欠点を持たない** —— 規則を書くのは外部であり、本リポジトリが保守するのは抑止だけである。採用案は Security に限って重複を許容する。
+Fewer misses, but in the layers where this repository writes the rules, such as Static Analysis, Unit and Policy, the same rule would be maintained in two notations, and which one is right is not decided. The structure of ADR-0401 decision 2, "assign a means of detection per failure mode", breaks. **Only Security does not have this drawback** — outside parties write the rules, and this repository maintains only the suppressions. The adopted option allows duplication only for Security.
 
-### 案C: マネージドプラットフォームへ検証と実行を寄せる
+### Option C: Move verification and execution to a managed platform
 
-Terraform Cloud / Spacelift 等が提供する検証と実行に統合する。配線コストは最小になるが、検証の構成がプラットフォームの機能セットに従属し、ADR-0401 のレイヤー定義を維持できるかがベンダー側の都合で決まる。ローカルと CI で同一の検査を再現する手段も、プラットフォームの提供範囲に依存する。
+Integrate with the verification and execution that Terraform Cloud / Spacelift and the like provide. The wiring cost is minimal, but the verification composition becomes subordinate to the platform's feature set, and whether the layer definitions of ADR-0401 can be kept is decided by the vendor's circumstances. The means to reproduce the same check locally and in CI also depends on what the platform provides.
 
-### 案D: Security も1つの道具を権威とする
+### Option D: Make one tool the authority for Security too
 
-抑止が1箇所に集まり、所見の数も最小になる。ただし保証範囲がその道具の規則集合の欠けをそのまま引き継ぐ。Trivy は S3 の ACL の無効化を検査しない。規則を足すにはカスタムルールを自前で保守することになり、決定1・3 に反する。
+Suppressions gather in one place, and the number of findings is also minimal. However, the guarantee scope inherits the gaps in that tool's rule set as they are. Trivy does not check disabling S3 ACLs. Adding rules would mean maintaining custom rules in-house, which goes against decisions 1 and 3.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 自前実装 | 案B: 全層で重複許容 | 案C: プラットフォーム | 案D: Security も1権威 | 採用案: 1層1権威、Security は併用 |
+| Axis | Option A: in-house | Option B: duplication in every layer | Option C: platform | Option D: one authority for Security too | Adopted: one authority per layer, Security uses several |
 | --- | --- | --- | --- | --- | --- |
-| Security | 低（網羅性を追随できない） | 中（抑止が分散する） | 中（提供範囲に従属） | 中（1つの規則集合の欠けを引き継ぐ） | 高 |
-| Testability | 中 | 中 | 中 | 高 | 高（canary で各ゲートが落ちうることを示す） |
-| Contract Clarity | 中 | 低（権威が不定） | 中 | 高 | 中（Security は道具ごとに判定し、抑止も道具ごと） |
-| Scope Control | 低（実装資産が増える） | 低（道具が増え続ける） | 中 | 高 | 中（Security の道具は出どころの基準でだけ増える） |
-| Maintainability | 低 | 低 | 中（外部都合で変動） | 中 | 中（同じ理由の抑止が道具の数だけ要る） |
-| Reproducibility | 中 | 中 | 低（手元で再現しにくい） | 高 | 高（pin + digest + bare 実行） |
-| 実装コスト | 高 | 低 | 低 | 低 | 中 |
+| Security | Low (coverage cannot keep up) | Medium (suppressions scatter) | Medium (subordinate to what is provided) | Medium (inherits the gaps of one rule set) | High |
+| Testability | Medium | Medium | Medium | High | High (canaries show that each gate can fail) |
+| Contract Clarity | Medium | Low (authority undefined) | Medium | High | Medium (Security judges per tool, and suppressions are per tool too) |
+| Scope Control | Low (implementation assets grow) | Low (tools keep growing) | Medium | High | Medium (Security tools grow only by the origin criterion) |
+| Maintainability | Low | Low | Medium (varies with outside circumstances) | Medium | Medium (suppressions with the same reason are needed for every tool) |
+| Reproducibility | Medium | Medium | Low (hard to reproduce locally) | High | High (pin + digest + bare execution) |
+| Implementation cost | High | Low | Low | Low | Medium |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 道具の総数を最小にすること
-- CI と道具構成の単純さ（決定14）
-- Security 以外のレイヤーで、検査の重複による「取りこぼしの保険」
-- Security の所見について、どの道具が正かを1つに決めること
-- 同じ誤設定の抑止が1箇所で済むこと
-- 単一ベンダーに統合された実行体験
-- 検査内容を完全に所有すること
+- Keeping the total number of tools minimal
+- The simplicity of CI and the tool composition (decision 14)
+- The "insurance against misses" from duplicated checks in layers other than Security
+- Deciding on one tool as right for Security findings
+- Needing only one place for the suppression of the same misconfiguration
+- An execution experience integrated by a single vendor
+- Fully owning the content of the checks
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: ADR-0401 の各レイヤーのうち Integration・E2E を除くもの（ADR-0401 決定5）に、実行可能な道具が割り当てられ、各範囲の権威が1つであること（Static Analysis は決定5 の範囲で2つ、Security は決定6 の道具がそれぞれゲートであること）。抑止が理由とともに記録されていること
-- 保証しないこと: 各道具が検出する範囲の網羅性と、Security の道具の和集合の網羅性。道具が報告しない誤りが存在しないこと。Integration と E2E の故障の種類のうち、ADR-0401 決定5 の表が plan・apply・drift に割り当てないもの
+- Guaranteed: each layer of ADR-0401 except Integration and E2E (ADR-0401 decision 5) is assigned an executable tool, and each scope has one authority (Static Analysis has two by the scopes of decision 5, and each tool of decision 6 is a gate for Security). Suppressions are recorded with their reasons
+- Not guaranteed: the coverage of what each tool detects, and the coverage of the union of the Security tools. That no error the tools do not report exists. The kinds of failure of Integration and E2E that the table of ADR-0401 decision 5 does not assign to plan, apply, or drift
 
-## 検証方法
+## Verification
 
-- Static Analysis: 決定4 の、道具を持つ各レイヤーに対応する CI ジョブが存在すること
-- Static Analysis: 決定5 の構造の規約の Rego が、違反する入力と違反しない入力の両方のテストを持つこと（ADR-0402 決定8 と同じ規律）
-- Static Analysis: 決定5 の入力を作る運用機構のテストが、入力が0件のとき、構文として解析できないファイルがあるとき、
-  読んだファイルの集合が独立の走査と食い違うときに、エラーとなることを固定すること（ADR-0702 決定13-15）
-- Static Analysis: 抑止エントリが、検出 ID と対象の組かつ理由付きであること（決定13）
-- Static Analysis: CI の必須検査で用いる道具が、すべて manifest に pin されているか、イメージの digest が lockfile に固定されていること（決定19）
-- Static Analysis: 決定6 の各道具に、本走査と同じ条件で落ちることを示す canary があること
-- Static Analysis: 決定6 の各道具のジョブが required context として宣言されていること
-- Static Analysis: `<manager> exec` を含む recipe / hook 定義が存在しないこと（決定20）
-- Static Analysis: `.github/dependabot.yml` の各 ecosystem の cooldown が、その ecosystem を取り込むときの解決の窓を下回らないこと（決定17）
-- レビュー: 決定28 の実行結果を Pull Request に記録すること
-- レビュー: 検査の削除または閾値の緩和を含む Pull Request が、本 ADR の変更を伴うこと（決定14）
+- Static Analysis: a CI job exists for each layer in decision 4 that has a tool
+- Static Analysis: the Rego of the structure conventions of decision 5 has tests for both violating and non-violating input (the same discipline as ADR-0402 decision 8)
+- Static Analysis: the tests of the operations substrate that builds the input of decision 5 pin that it raises an error when the input has 0 items,
+  when a file cannot be parsed as syntax, and when the set of files read disagrees with an independent scan (ADR-0702 decisions 13-15)
+- Static Analysis: suppression entries are pairs of finding ID and target, with reasons (decision 13)
+- Static Analysis: every tool used in CI's required checks is pinned in the manifest, or its image digest is fixed in a lockfile (decision 19)
+- Static Analysis: each tool of decision 6 has a canary that shows it fails under the same conditions as the real scan
+- Static Analysis: the job of each tool of decision 6 is declared as a required context
+- Static Analysis: no recipe / hook definition contains `<manager> exec` (decision 20)
+- Static Analysis: the cooldown of each ecosystem in `.github/dependabot.yml` is not below the resolution window applied when taking in that ecosystem (decision 17)
+- Review: the results of the runs of decision 28 are recorded in the Pull Request
+- Review: a Pull Request that removes a check or loosens a threshold comes with a change to this ADR (decision 14)
 
-## 影響
+## Consequences
 
-- 決定4 の表が、ADR-0401 のレイヤーについて、どの検査を誰が持つかの唯一の記述になる。同表のレイヤーに属さない検査の割当は、それを定める ADR が持つ（Secret Scan は ADR-0302 決定2）。
-- 検出結果の抑止が、道具ごとの設定ファイルか、決定13 の inline の形か、ゲートが読む宣言で、理由付きで残る。Security の同じ誤設定の抑止は、道具の数だけ置かれる。
-- 実 AWS を必要とする Integration / E2E を走らせないので、テストは credentials なしで完結する。
+- The table of decision 4 becomes the only description of which check is owned by whom for the layers of ADR-0401. The assignment of checks that do not belong to the layers of that table is owned by the ADR that sets them (Secret Scan is ADR-0302 decision 2).
+- Suppressions of findings remain, with reasons, in per-tool configuration files, in the inline form of decision 13, or in declarations that gates read. Suppressions of the same Security misconfiguration are placed once per tool.
+- Integration / E2E, which need real AWS, are not run, so the tests complete without credentials.
 
-## 見直し条件
+## Conditions for revisiting
 
-- `terraform test` が Policy Test 相当の表明を、外部 policy engine なしで表現できるようになった場合
-- 実環境で resource を作って調べる検証を、専用のアカウントと掃除の機構を持たずに走らせる手段が得られた場合（決定10）
-- 割り当てた道具のいずれかが保守されなくなった場合
-- Security 以外の同一レイヤーに2つ目の道具が必要という判断が反復して発生した場合
-- Security の道具のいずれかが、他の道具と同じ規則集合を取り込むようになった場合（出どころの基準を満たさなくなる）
-- Security の道具のいずれかがライセンスを変え、本リポジトリでの利用条件を満たさなくなった場合
+- When `terraform test` can express assertions equivalent to Policy Tests without an external policy engine
+- When a means is obtained to run verification that creates resources in a real environment to examine them, without a dedicated account and a cleanup mechanism (decision 10)
+- When any of the assigned tools is no longer maintained
+- When the judgment that a second tool is needed in the same layer, other than Security, arises repeatedly
+- When any of the Security tools comes to import the same rule set as another tool (it no longer meets the origin criterion)
+- When any of the Security tools changes its license and no longer meets the conditions of use in this repository

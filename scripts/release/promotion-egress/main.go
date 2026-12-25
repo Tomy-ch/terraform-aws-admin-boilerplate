@@ -245,6 +245,9 @@ func outputs(o outcome) string {
 	return sb.String()
 }
 
+// pathErrFormat は、書けなかったパスと、その理由を添える形。
+const pathErrFormat = "%s: %v"
+
 // appendFile は、path（空なら何もしない）へ text を足します。
 func appendFile(path, text string) error {
 	if path == "" {
@@ -252,14 +255,14 @@ func appendFile(path, text string) error {
 	}
 	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, path, err)
 	}
 	if _, err := f.WriteString(text); err != nil {
 		_ = f.Close()
-		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, path, err)
 	}
 	if err := f.Close(); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, path, err)
 	}
 	return nil
 }

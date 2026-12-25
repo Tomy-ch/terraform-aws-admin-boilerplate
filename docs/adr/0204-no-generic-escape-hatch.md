@@ -1,4 +1,4 @@
-# ADR-0204: Generic Escape Hatchを提供しない
+# ADR-0204: Provide no Generic Escape Hatch
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,7 +7,7 @@
 
 ## Context
 
-サポート範囲外の要求が発生したとき、次のような「何でもできる設定口」を追加すると短期的には解決する。
+When a request outside the supported scope arises, adding an "anything goes" setting like the following solves it in the short term.
 
 ```hcl
 extra_iam_policy_json
@@ -17,94 +17,94 @@ extra_tags_by_resource
 custom_resource_arguments
 ```
 
-しかしEscape Hatchは、boilerplateの契約外へ実装を流出させる。結果として次の状態になる。
+But an Escape Hatch leaks the implementation outside the boilerplate's contract. The result is the following state.
 
-- 同一ユースケースであっても、利用者ごとに実構成が異なる
-- 実際に稼働している構成がboilerplateのテスト範囲外になる
-- security invariantを維持できない（権限や通信経路を外部から追加できるため）
-- upgrade時の影響範囲を判断できない
-- 利用者がProvider resourceのschemaへ依存する（ADR-0201が成立しない）
+- Even within the same use case, the real configuration differs per user
+- The configuration actually running falls outside the boilerplate's test scope
+- Security invariants cannot be maintained (permissions and communication paths can be added from outside)
+- The impact of an upgrade cannot be judged
+- Users depend on the schema of Provider resources (ADR-0201 does not hold)
 
-さらに、Escape Hatchは「ユースケースの定義が不足している」という設計上の信号を隠す。要求は記録されず、正式な契約へ昇格する機会も失われる。
+Further, an Escape Hatch hides a design signal: "the definition of the use case is insufficient". The request is not recorded, and the chance to promote it into a formal contract is lost.
 
 ## Decision
 
-1. 汎用的な設定注入口を提供しない。具体的には、以下の形式のvariableを公開しない。
+1. Do not provide generic setting injection points. Specifically, do not expose variables of the following forms.
 
-   - 任意のIAM policy documentまたはpolicy statementを受け取るもの（例: `extra_iam_policy_json`、`additional_iam_statements`）
-   - 任意のsecurity group ruleを受け取るもの（例: `additional_security_group_rules`）
-   - 内部resourceの引数を上書きするもの（例: `resource_overrides`、`custom_resource_arguments`）
-   - 内部resource単位で設定を差し込むもの（例: `extra_tags_by_resource`）
-   - 任意のresourceを追加で生成させるもの
+   - Ones that receive an arbitrary IAM policy document or policy statement (for example `extra_iam_policy_json`, `additional_iam_statements`)
+   - Ones that receive arbitrary security group rules (for example `additional_security_group_rules`)
+   - Ones that override the arguments of internal resources (for example `resource_overrides`, `custom_resource_arguments`)
+   - Ones that inject settings per internal resource (for example `extra_tags_by_resource`)
+   - Ones that make additional arbitrary resources be created
 
-2. 「汎用的」とは、受け取る値の意味がユースケースの意味論ではなく、AWS ProviderまたはAWS APIの表現に依存している状態を指す。名前が `extra_*` でなくとも、この条件を満たすものはEscape Hatchとして扱う。
-3. 新しい要求に対しては、以下の3択のいずれかを選ぶ。
+2. "Generic" means that the meaning of the value received depends on the representation of the AWS Provider or the AWS API, not on the semantics of the use case. Even if its name is not `extra_*`, anything that meets this condition is treated as an Escape Hatch.
+3. For a new request, choose one of the following three options.
 
-   1. boilerplateの正式な機能として、意味論的な契約を追加する（ADR-0201）
-   2. 新しいユースケースとして分離する（ADR-0102）
-   3. boilerplateの責務外と判断する（ADR-0102 決定7に従い記録する）
+   1. Add a semantic contract as a formal feature of the boilerplate (ADR-0201)
+   2. Separate it as a new use case (ADR-0102)
+   3. Judge it outside the boilerplate's responsibility (record it per ADR-0102 decision 7)
 
-4. 判断を保留したまま、暫定的なEscape Hatchを導入しない。
-5. tagを付ける経路は次の2つに限る。
+4. Do not introduce a provisional Escape Hatch while the judgment is deferred.
+5. Tags are attached through the following two paths only.
 
-   1. 共通のtag: リポジトリ共通の単一入力により、boilerplateが生成する全resourceへ一律に付与する。
-   2. 所有のtag: 権限の条件として払い出される所有のtagの対を、その条件が守る資源にだけ付ける。ユースケースは、その資源を作るときにだけ使うproviderの別名を公開契約に置き、呼び手はそのproviderの既定のtagに所有のtagの対を足す。その別名で作る資源は、別名を置くユースケースのADRが列挙する。
+   1. Common tags: a single repository-wide input attaches them uniformly to every resource the boilerplate creates.
+   2. Ownership tags: the pair of ownership tags issued as a permission condition is attached only to the resources that condition protects. The use case places in its public contract a provider alias used only when creating those resources, and the caller adds the pair of ownership tags to that provider's default tags. The ADR of the use case that places the alias lists the resources created with that alias.
 
-   resource単位・種別単位でtagを指定する入力（tagのmapを受けるvariableを含む）は提供しない。
-6. IAMについて、権限の追加が必要な場合は意味論的な権限指定（ADR-0301）の語彙を拡張する。policy documentを受け取る形で解決しない。
-7. ネットワークについて、通信経路の追加が必要な場合は、接続先を意味論的に指定する契約（接続対象のユースケースまたは論理的な役割）として定義する。CIDRやruleの直接指定で解決しない。
-8. 本ADRに例外条項を設けない。例外が必要と判断した場合、本ADRをsupersedeする新規ADRとして、適用範囲と限界を再定義する。
+   Do not provide inputs that specify tags per resource or per resource type (including variables that receive a map of tags).
+6. For IAM, when permissions must be added, extend the vocabulary of semantic permission specification (ADR-0301). Do not solve it by receiving a policy document.
+7. For networking, when communication paths must be added, define them as a contract that specifies the destination semantically (the target use case or a logical role). Do not solve it by specifying CIDRs or rules directly.
+8. This ADR has no exception clause. If an exception is judged necessary, redefine the scope and limits in a new ADR that supersedes this ADR.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Escape Hatchを提供し、利用は自己責任とする
+### Option A: Provide an Escape Hatch, and leave its use at the user's own risk
 
-未対応要求へ即座に対応でき、機能追加の圧力が下がる。ただしboilerplateが保証できる範囲が利用者ごとに異なり、「サポート対象ユースケースの完成度を保証する」という前提（ADR-0101）が成立しなくなる。
+Unsupported requests can be met immediately, and the pressure to add features goes down. But the scope the boilerplate can guarantee differs per user, and the premise "guarantee the completeness of the supported use cases" (ADR-0101) no longer holds.
 
-### 案B: Escape Hatchを提供し、利用時に警告・検査を行う
+### Option B: Provide an Escape Hatch, and warn and check on use
 
-Policy Testで危険な注入を検出する運用。検出できるのは既知のパターンのみで、未知の構成には無力。また検査に通った構成が「サポートされている」と誤解される。
+An operation that detects dangerous injection with Policy Tests. Only known patterns can be detected, and it is powerless against unknown configurations. Also, a configuration that passes the check is mistaken for "supported".
 
-### 案C: 限定的なEscape Hatch（特定resourceのみ上書き可）
+### Option C: A limited Escape Hatch (only specific resources can be overridden)
 
-範囲を絞れば影響を限定できるように見えるが、対象resourceが公開契約へ固定され、ADR-0202が成立しなくなる。
+Narrowing the scope seems to limit the impact, but the target resources become fixed in the public contract, and ADR-0202 no longer holds.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 自己責任 | 案B: 検査付き | 案C: 限定的上書き | 採用案: 提供しない |
+| Axis | Option A: own risk | Option B: with checks | Option C: limited override | Adopted: provide none |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 中（既知パターンのみ） | 中 | 高 |
-| Testability | 低（実構成が不明） | 低 | 中 | 高 |
-| Contract Clarity | 低 | 低 | 中 | 高 |
-| Upgradeability | 低 | 低 | 低 | 高 |
-| Scope Control | 低 | 低 | 中 | 高 |
-| 要求への即応性 | 高 | 高 | 中 | 低（意図的） |
+| Security | Low | Medium (known patterns only) | Medium | High |
+| Testability | Low (the real configuration is unknown) | Low | Medium | High |
+| Contract Clarity | Low | Low | Medium | High |
+| Upgradeability | Low | Low | Low | High |
+| Scope Control | Low | Low | Medium | High |
+| Responsiveness to requests | High | High | Medium | Low (deliberate) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 未対応要求への即時対応手段
-- 利用者側でのworkaroundによる解決
-- boilerplateを変更せずに構成を拡張できること
+- A means of meeting unsupported requests immediately
+- Solving through workarounds on the user's side
+- Extending the configuration without changing the boilerplate
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: あるユースケースを利用している限り、実構成がboilerplateのテスト範囲内にあること
-- 保証しないこと: boilerplateが提供していない構成の実現手段
+- Guaranteed: as long as a use case is used, the real configuration is within the boilerplate's test scope
+- Not guaranteed: a means of realizing configurations the boilerplate does not provide
 
-## 検証方法
+## Verification
 
-- Static Analysis: 公開variable名に対する禁止パターン検査（`extra_`、`additional_`、`override`、`custom_`、`_json` 等の接頭・接尾辞）。
-- Static Analysis: 公開variableの型に `string` を用いてJSONを受け取っている疑いのある定義（description または名称にpolicy/json/documentを含むもの）の検出。
-- Contract Test: 公開variable schemaのsnapshotにより、Escape Hatch相当の入力追加をレビュー可能にする。
-- Policy Test: 生成されるIAM policyおよびsecurity group ruleが、boilerplate内部で導出された集合と一致すること（外部由来の要素が存在しないこと）を検証する。
+- Static Analysis: a forbidden-pattern check on public variable names (prefixes and suffixes such as `extra_`, `additional_`, `override`, `custom_`, `_json`).
+- Static Analysis: detection of definitions suspected of receiving JSON through a public variable of type `string` (those whose description or name contains policy/json/document).
+- Contract Test: a snapshot of the public variable schema makes the addition of Escape Hatch-like inputs reviewable.
+- Policy Test: verify that the generated IAM policies and security group rules match the set derived inside the boilerplate (that no element of external origin exists).
 
-## 影響
+## Consequences
 
-- 未対応要求は、機能追加・新規ユースケース・対象外のいずれかに分類されるまで解決しない。
-- 要求がEscape Hatchへ吸収されず、設計上の判断として可視化される。
-- 短期的な対応速度は低下する。
+- An unsupported request is not solved until it is classified as a feature addition, a new use case, or out of scope.
+- Requests are not absorbed into an Escape Hatch, and become visible as design decisions.
+- Short-term responsiveness goes down.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 3択（決定3）のいずれにも分類できない要求が反復して発生した場合
-- ユースケースの定義粒度そのものを見直す必要が生じた場合
+- When requests that cannot be classified into any of the three options (decision 3) arise repeatedly
+- When the granularity of use case definitions itself needs revisiting
