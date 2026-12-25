@@ -408,12 +408,13 @@ func envRuns(getenv func(string) string) (runsAPI, error) {
 }
 
 // gateCreated は、環境変数 GITHUB_RUN_ID の run（gate 自身）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
-func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string) (time.Time, error) {
+// rate limit で拒まれたら c で待って読み直す。
+func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock) (time.Time, error) {
 	id, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
 	if err != nil || id <= 0 {
 		return time.Time{}, xerrors.Wrapf(errUsage, "GITHUB_RUN_ID=%q が gate の run の ID ではありません", getenv("GITHUB_RUN_ID"))
 	}
-	return api.created(ctx, id)
+	return createdWithRetry(ctx, c, func(ctx context.Context) (time.Time, error) { return api.created(ctx, id) })
 }
 
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
@@ -424,7 +425,7 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 		return err
 	}
 	ctx := context.Background()
-	ref, err := gateCreated(ctx, api, getenv)
+	ref, err := gateCreated(ctx, api, getenv, c)
 	if err != nil {
 		return err
 	}
@@ -443,7 +444,7 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
 	}
 	ctx := context.Background()
-	ref, err := gateCreated(ctx, api, getenv)
+	ref, err := gateCreated(ctx, api, getenv, c)
 	if err != nil {
 		return err
 	}

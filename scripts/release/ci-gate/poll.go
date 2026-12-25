@@ -46,17 +46,28 @@ func expectations(d checksdecl.Decl, should []string) []expectation {
 	return out
 }
 
-// latestRuns は、runs のうち q に当たり、since 以後に作られた run を、workflow のファイルごとに最も新しい（ID の大きい）1つに
-// して返す。API が返す run は、その run の最新の試行の値を持つ。
-func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
-	out := map[string]wfRun{}
+// pathRuns は、workflow のファイル1つの数える run のうち、最も新しい（ID の大きい）run と、最も早い作成時刻。
+type pathRuns struct {
+	latest       wfRun
+	firstCreated time.Time
+}
+
+// latestRuns は、runs のうち q に当たり、since 以後に作られた run を、workflow のファイルごとにまとめて返す。API が返す run は、
+// その run の最新の試行の値を持つ。
+func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]pathRuns {
+	out := map[string]pathRuns{}
 	for _, r := range runs {
 		if r.Event != q.event || r.HeadSHA != q.headSHA || (q.branch != "" && r.HeadBranch != q.branch) || r.CreatedAt.Before(since) {
 			continue
 		}
-		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
-			out[r.Path] = r
+		p, ok := out[r.Path]
+		if !ok || r.ID > p.latest.ID {
+			p.latest = r
 		}
+		if !ok || r.CreatedAt.Before(p.firstCreated) {
+			p.firstCreated = r.CreatedAt
+		}
+		out[r.Path] = p
 	}
 	return out
 }
@@ -80,12 +91,15 @@ const (
 	stateFailed
 )
 
-// judgeRun は、検査 e の run r（ok は在るか）の状態と表の結果の欄を、gate の run の作成 ref と今 now で決める。
+// judgeRun は、検査 e の run p（ok は在るか）の状態と表の結果の欄を、gate の run の作成 ref と今 now で決める。判定は最も新しい
+// run で行い、起動したかは最も早い run の作成で見る。
 //
-//   - 走るべき検査: run が無いか、ref から notStarted より後に作られたなら、now が ref から notStarted 以上で起動していない。
+//   - 走るべき検査: run が無ければ、now が ref から notStarted 以上で起動していない。最も早い run が ref から notStarted より後に
+//     作られたなら起動が遅れた。
 //     完了していなければ待つ。完了して結論が success でなければ失敗
 //   - 走るべきでない検査: run が無ければ合格。完了していなければ待つ。完了した結論が failure なら失敗
-func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, string) {
+func judgeRun(e expectation, p pathRuns, ok bool, ref, now time.Time) (runState, string) {
+	r := p.latest
 	res := runResult(r, ok)
 	switch {
 	case !e.should && !ok:
@@ -97,7 +111,7 @@ func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, st
 			return stateFailed, res
 		}
 		return stateOK, res
-	case ok && r.CreatedAt.After(ref.Add(notStarted)):
+	case ok && p.firstCreated.After(ref.Add(notStarted)):
 		return stateNotMade, "起動が遅れた（" + res + "）"
 	case !ok && now.Sub(ref) >= notStarted:
 		return stateNotMade, "起動していない"
@@ -115,7 +129,7 @@ func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, st
 // 判定を返す。合否に数える検査の状態で、起動していないもの・失敗が1つでもあれば pollFail（起動していないを先に返す）、
 // 待つものがあれば pollPending、ほかは pollPass。合否に数える検査が無ければ checksdecl.ErrNoChecks の pollFail。
 // 合否に数えない検査は待たず、いまの状態を表に載せる。
-func evaluate(exps []expectation, latest map[string]wfRun, ref, now time.Time) ([]row, pollVerdict, error) {
+func evaluate(exps []expectation, latest map[string]pathRuns, ref, now time.Time) ([]row, pollVerdict, error) {
 	var (
 		rows                     []row
 		failed, pending, notMade []string
@@ -204,11 +218,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		var limited rateLimitedError
 		switch {
 		case xerrors.As(err, &limited):
-			until := limited.reset
-			if until.IsZero() {
-				until = c.now().Add(limited.retryAfter)
-			}
-			if err := waitUntil(ctx, c, until, deadline); err != nil {
+			if err := waitLimited(ctx, c, limited, deadline); err != nil {
 				return last, err
 			}
 			continue
@@ -216,6 +226,9 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 			continue
 		case err != nil:
 			return last, err
+		}
+		if !c.now().Before(deadline) {
+			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
 		}
 		rows, verdict, err := evaluate(exps, latestRuns(runs, q, ref.Add(-staleMargin)), ref, c.now())
 		last = rows
@@ -229,6 +242,34 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 			if err := waitUntil(ctx, c, rate.reset, deadline); err != nil {
 				return last, err
 			}
+		}
+	}
+}
+
+// waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。
+func waitLimited(ctx context.Context, c clock, limited rateLimitedError, deadline time.Time) error {
+	until := limited.reset
+	if until.IsZero() {
+		until = c.now().Add(limited.retryAfter)
+	}
+	return waitUntil(ctx, c, until, deadline)
+}
+
+// createdWithRetry は、gate の run の作成を読む。rate limit で待つべき応答なら待って読み直し、起動から pollTimeout を越えたら
+// errTimeout にする。
+func createdWithRetry(ctx context.Context, c clock, read func(context.Context) (time.Time, error)) (time.Time, error) {
+	deadline := c.now().Add(pollTimeout)
+	for {
+		t, err := read(ctx)
+		var limited rateLimitedError
+		if !xerrors.As(err, &limited) {
+			return t, err
+		}
+		if err := waitLimited(ctx, c, limited, deadline); err != nil {
+			return time.Time{}, err
+		}
+		if !c.now().Before(deadline) {
+			return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を読めません")
 		}
 	}
 }

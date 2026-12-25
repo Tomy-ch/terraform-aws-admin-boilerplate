@@ -235,6 +235,7 @@ func Test_checkRun(t *testing.T) {
 		"path":        func(r *wfRun) { r.Path = "" },
 		"event":       func(r *wfRun) { r.Event = "" },
 		"head_sha":    func(r *wfRun) { r.HeadSHA = "" },
+		"head_branch": func(r *wfRun) { r.HeadBranch = "" },
 		"run_attempt": func(r *wfRun) { r.RunAttempt = 0 },
 		"status":      func(r *wfRun) { r.Status = "" },
 		"created_at":  func(r *wfRun) { r.CreatedAt = time.Time{} },

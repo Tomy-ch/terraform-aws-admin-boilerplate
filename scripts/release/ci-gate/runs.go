@@ -169,6 +169,7 @@ func checkRun(r wfRun) error {
 		{"path", r.Path != ""},
 		{"event", r.Event != ""},
 		{"head_sha", r.HeadSHA != ""},
+		{"head_branch", r.HeadBranch != ""},
 		{"run_attempt", r.RunAttempt >= 1},
 		{"status", r.Status != ""},
 		{"created_at", !r.CreatedAt.IsZero()},
