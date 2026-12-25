@@ -62,18 +62,28 @@ func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
 			continue
 		}
 		if q.base != "" {
-			ps := r.pulls()
-			// 宛先の分かる Pull Request がすべて別の宛先なら、別の Pull Request の run。base.ref の空は宛先の分からないものとして残す。
-			if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == q.base || p.Base.Ref == "" }) {
+			candidate, ambiguous := baseMatch(r, q.base)
+			if !candidate {
 				continue
 			}
-			r.ambiguous = len(ps) == 0 || slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref != q.base })
+			r.ambiguous = ambiguous
 		}
 		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
 			out[r.Path] = r
 		}
 	}
 	return out
+}
+
+// baseMatch は、run r が宛先 base の Pull Request の run の候補か（candidate）と、候補なら宛先が曖昧か（ambiguous）を返す。
+// 宛先の分かる Pull Request がすべて別の宛先なら、別の Pull Request の run で候補でない。base.ref の空は宛先の分からない
+// ものとして候補に残す。Pull Request に結び付かないか、base でない宛先を1つでも含めば曖昧。
+func baseMatch(r wfRun, base string) (candidate, ambiguous bool) {
+	ps := r.pulls()
+	if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == base || p.Base.Ref == "" }) {
+		return false, false
+	}
+	return true, len(ps) == 0 || slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref != base })
 }
 
 // pollVerdict は、問い合わせ1回の判定。

@@ -248,6 +248,35 @@ func Test_latestRuns(t *testing.T) {
 	})
 }
 
+func Test_baseMatch(t *testing.T) {
+	t.Parallel()
+
+	withPulls := func(ps *[]runPull) wfRun {
+		r := done(1, wfA, "success")
+		r.PullRequests = ps
+		return r
+	}
+	for name, c := range map[string]struct {
+		r                    wfRun
+		candidate, ambiguous bool
+	}{
+		"宛先がすべて base なら候補で、曖昧でない":      {withPulls(pullsTo(prTarget)), true, false},
+		"宛先がすべて別なら候補でない":               {withPulls(pullsTo("hotfix/x")), false, false},
+		"base と別の宛先が混ざれば候補で、曖昧":        {withPulls(pullsTo(prTarget, "hotfix/x")), true, true},
+		"Pull Request に結び付かなければ候補で、曖昧": {withPulls(pullsTo()), true, true},
+		"pull_requests が無ければ候補で、曖昧":    {withPulls(nil), true, true},
+		"base.ref が空なら候補で、曖昧":          {withPulls(pullsTo("")), true, true},
+		"別の宛先と base.ref の空だけなら候補で、曖昧":  {withPulls(pullsTo("hotfix/x", "")), true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			candidate, ambiguous := baseMatch(c.r, prTarget)
+			assert.Equal(t, c.candidate, candidate)
+			assert.Equal(t, c.ambiguous, ambiguous)
+		})
+	}
+}
+
 func Test_judgeRun(t *testing.T) {
 	t.Parallel()
 
