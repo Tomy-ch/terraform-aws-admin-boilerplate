@@ -17,6 +17,10 @@ reason = "リリースノートの周り（ノートと、その書き方の REA
 path = ".github/pull_request_template.md"
 reason = "GitHub が雛形として読むのは pull_request_template.md の1本だけで、対にすると日本語で書く PR 本文（ADR-0701 決定9）の雛形が英語になる"
 
+[[exempt]]
+path = "docs/v1.0-plan/**"
+reason = "v1.0.0 のタグの直後に #2376 で消す計画文書で、訳を作らない。plan-ref-lint はこの宣言にだけ計画文書を名指すことを許す（所有者の承認、2026-12-25）"
+
 # 未訳の猶予は、段1 の区分ごとに1つの表を持つ。区分を訳し終えた PR は、自分の表の path だけを外す（ほかの区分の進みに
 # 左右されない）。
 # 期限はどの表も同じ日である。
@@ -31,16 +35,6 @@ paths = [
 ]
 expires = "2027-01-31"
 reason = "移行中の未訳（区分 C: ほかのユースケースの ADR。v1.0.0 のタグの前に訳す）"
-
-[[pending]]
-paths = [
-  "README.md",
-  "CODEX.md",
-  "SECURITY.md",
-  "docs/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 E: 文書と直下。v1.0.0 のタグの前に訳す）"
 
 [[pending]]
 paths = [
