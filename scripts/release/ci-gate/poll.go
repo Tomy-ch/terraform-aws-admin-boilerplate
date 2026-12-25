@@ -29,7 +29,7 @@ const (
 )
 
 var (
-	// errNotStarted は、走るべき検査の run が、gate の run の作成から notStarted のうちに作られないことを表す。
+	// errNotStarted は、走るべき検査の run が、gate の起動から notStarted のうちに作られないことを表す。
 	errNotStarted = xerrors.New("走るべき検査の workflow が起動していません")
 	// errTimeout は、待つ検査の run が、起動から pollTimeout たってもすべて完了しないことを表す。
 	errTimeout = xerrors.New("走るべき検査が時間内に完了しません")
@@ -111,14 +111,14 @@ const (
 	stateFailed
 )
 
-// judgeRun は、検査 e の最も新しい run r（ok は在るか）の状態と表の結果の欄を、gate の run の作成 ref と今 now で決める。
+// judgeRun は、検査 e の最も新しい run r（ok は在るか）の状態と表の結果の欄を、gate の起動 start と今 now で決める。
 // 同じ head の後のイベントで作られた run は、そのイベントで起動し直した gate が判定する。
 //
-//   - 走るべき検査: run が無ければ、now が ref から notStarted 以上で起動していない。run が ref から notStarted より後に
+//   - 走るべき検査: run が無ければ、now が start から notStarted 以上で起動していない。run が start から notStarted より後に
 //     作られたなら起動が遅れた。
 //     完了していなければ待つ。完了して結論が success でなければ失敗
 //   - 走るべきでない検査: run が無ければ合格。完了していなければ待つ。完了した結論が failure なら失敗
-func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, string) {
+func judgeRun(e expectation, r wfRun, ok bool, start, now time.Time) (runState, string) {
 	res := runResult(r, ok)
 	switch {
 	case ok && r.ambiguous:
@@ -132,9 +132,9 @@ func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, st
 			return stateFailed, res
 		}
 		return stateOK, res
-	case ok && r.CreatedAt.After(ref.Add(notStarted)):
+	case ok && r.CreatedAt.After(start.Add(notStarted)):
 		return stateNotMade, "起動が遅れた（" + res + "）"
-	case !ok && now.Sub(ref) >= notStarted:
+	case !ok && now.Sub(start) >= notStarted:
 		return stateNotMade, "起動していない"
 	case !ok:
 		return statePending, "未着"
@@ -146,11 +146,11 @@ func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, st
 	return stateFailed, res
 }
 
-// evaluate は、待つ検査 exps を、workflow のファイルごとの run latest と、gate の run の作成 ref と今 now で判定し、表の行と
+// evaluate は、待つ検査 exps を、workflow のファイルごとの run latest と、gate の起動 start と今 now で判定し、表の行と
 // 判定を返す。合否に数える検査の状態で、起動していないもの・失敗が1つでもあれば pollFail（起動していないを先に返す）、
 // 待つものがあれば pollPending、ほかは pollPass。合否に数える検査が無ければ checksdecl.ErrNoChecks の pollFail。
 // 合否に数えない検査は待たず、いまの状態を表に載せる。
-func evaluate(exps []expectation, latest map[string]wfRun, ref, now time.Time) ([]row, pollVerdict, error) {
+func evaluate(exps []expectation, latest map[string]wfRun, start, now time.Time) ([]row, pollVerdict, error) {
 	var (
 		rows                     []row
 		failed, pending, notMade []string
@@ -158,7 +158,7 @@ func evaluate(exps []expectation, latest map[string]wfRun, ref, now time.Time) (
 	)
 	for _, e := range exps {
 		r, ok := latest[e.path]
-		st, res := judgeRun(e, r, ok, ref, now)
+		st, res := judgeRun(e, r, ok, start, now)
 		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, OK: st == stateOK})
 		if !e.required {
 			continue
@@ -177,7 +177,7 @@ func evaluate(exps []expectation, latest map[string]wfRun, ref, now time.Time) (
 	case counted == 0:
 		return rows, pollFail, checksdecl.ErrNoChecks
 	case len(notMade) > 0:
-		return rows, pollFail, xerrors.Wrapf(errNotStarted, "%s（gate の run の作成から %s）", checksdecl.JoinNames(notMade), notStarted)
+		return rows, pollFail, xerrors.Wrapf(errNotStarted, "%s（gate の起動から %s）", checksdecl.JoinNames(notMade), notStarted)
 	case len(failed) > 0:
 		return rows, pollFail, xerrors.Wrapf(errFailed, "%s", checksdecl.JoinNames(failed))
 	case len(pending) > 0:
@@ -221,7 +221,7 @@ func realClock() clock {
 	}
 }
 
-// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。w.ref より staleMargin 前
+// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。w.created より staleMargin 前
 // より前に作られた run は数えない。w.deadline までに決まらなければ、待っている検査を名指して errTimeout にする。rate limit で
 // 待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す。API の一時的な失敗は、maxTransient 回続くまで問い合わせ直す
 // （どれも時間切れを数える）。問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。
@@ -243,7 +243,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		var limited rateLimitedError
 		switch {
 		case xerrors.As(err, &limited):
-			p.report(c.now(), w.ref, waiting(exps, last))
+			p.report(c.now(), w.start, waiting(exps, last))
 			if err := waitLimited(ctx, c, limited, deadline); err != nil {
 				return last, err
 			}
@@ -258,7 +258,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		if !c.now().Before(deadline) {
 			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
 		}
-		rows, verdict, err := evaluate(exps, latestRuns(runs, q, w.ref.Add(-staleMargin)), w.ref, c.now())
+		rows, verdict, err := evaluate(exps, latestRuns(runs, q, w.created.Add(-staleMargin)), w.start, c.now())
 		last = rows
 		switch verdict {
 		case pollPass:
@@ -266,7 +266,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		case pollFail:
 			return rows, err
 		}
-		p.report(c.now(), w.ref, waiting(exps, rows))
+		p.report(c.now(), w.start, waiting(exps, rows))
 		if rate.remaining >= 0 && rate.remaining < rateFloor && !rate.reset.IsZero() {
 			if err := waitUntil(ctx, c, rate.reset, deadline); err != nil {
 				return last, err
@@ -283,14 +283,14 @@ type progress struct {
 	at   time.Time
 }
 
-// report は、gate の run の作成 ref から now までの経過と、待っている検査 names を1行で書く。
-func (p *progress) report(now, ref time.Time, names []string) {
+// report は、gate の起動 start から now までの経過と、待っている検査 names を1行で書く。
+func (p *progress) report(now, start time.Time, names []string) {
 	line := strings.Join(names, ", ")
 	if line == p.last && now.Sub(p.at) < progressEvery {
 		return
 	}
 	// 書けなかった行は、次の問い合わせで書き直す。書き込みの誤りは判定に伝えない。
-	if _, err := fmt.Fprintf(p.w, "⏳ 待っている検査（起動から %s）: %s\n", now.Sub(ref).Round(time.Second), line); err != nil {
+	if _, err := fmt.Fprintf(p.w, "⏳ 待っている検査（起動から %s）: %s\n", now.Sub(start).Round(time.Second), line); err != nil {
 		return
 	}
 	p.last, p.at = line, now
@@ -319,9 +319,10 @@ func (r *retries) again(err error) bool {
 	return true
 }
 
-// window は、問い合わせの時間の枠。ref は gate の run の作成、deadline は時間切れの時刻。
+// window は、問い合わせの時間の枠。created は gate の run の作成で、再実行しても最初の試行の時刻のまま。start は gate の job の
+// 起動で、再実行のたびに新しくなる。古い run は created で外し、未起動と時間切れは start から数える（ADR-0603 決定17・18）。
 type window struct {
-	ref, deadline time.Time
+	created, start, deadline time.Time
 }
 
 // waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。

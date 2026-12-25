@@ -389,17 +389,18 @@ func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
 // pull_request の run を問い合わせて判定する。
 func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
+	start := c.now()
 	p, err := planPR(o, g, d, b)
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
-	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline, out)
+	deadline := start.Add(pollTimeout)
+	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{ref: ref, deadline: deadline}, out)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: start, deadline: deadline}, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
 
@@ -414,12 +415,13 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
 	}
 	ctx := context.Background()
-	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline, out)
+	start := c.now()
+	deadline := start.Add(pollTimeout)
+	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
 	tree := checksdecl.Decl{Checks: d.TreeCheckDecls()}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{ref: ref, deadline: deadline}, out)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{created: created, start: start, deadline: deadline}, out)
 	return report(o.summary, "line-gate", rows, verdict, out)
 }

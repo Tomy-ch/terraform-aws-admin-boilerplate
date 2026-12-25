@@ -39,8 +39,8 @@ func (f *fakeClock) clock() clock {
 // t0 は、試しの gate の run が作られた時刻で、試しの時計の始まり。
 var t0 = time.Unix(1_000_000, 0)
 
-// fromT0 は、run の作成が t0 の gate の時間の枠。
-var fromT0 = window{ref: t0, deadline: t0.Add(pollTimeout)}
+// fromT0 は、run の作成と起動がどちらも t0 の gate の時間の枠。
+var fromT0 = window{created: t0, start: t0, deadline: t0.Add(pollTimeout)}
 
 func newFakeClock() *fakeClock { return &fakeClock{t: t0} }
 
@@ -336,19 +336,19 @@ func Test_judgeRun(t *testing.T) {
 		want runState
 		res  string
 	}{
-		"走るべき検査が success なら合格":                   {should, done(1, wfA, "success"), true, time.Minute, stateOK, "success（試行 1）"},
-		"走るべき検査が完了していなければ待つ":                     {should, running(1, wfA), true, time.Hour, statePending, "in_progress（試行 1）"},
-		"走るべき検査の結論が skipped なら失敗":                {should, done(1, wfA, "skipped"), true, time.Minute, stateFailed, "skipped（試行 1）"},
-		"run が無くても4分59秒なら未着":                     {should, wfRun{}, false, notStarted - time.Second, statePending, "未着"},
-		"run が5分作られなければ起動していない":                  {should, wfRun{}, false, notStarted, stateNotMade, "起動していない"},
-		"gate の run の作成からちょうど5分で作られた run は数える":   {should, createdAt(done(1, wfA, "success"), notStarted), true, time.Hour, stateOK, "success（試行 1）"},
-		"gate の run の作成から5分より後に作られた run は起動が遅れた": {should, createdAt(done(1, wfA, "success"), notStarted+time.Second), true, time.Hour, stateNotMade, "起動が遅れた（success（試行 1））"},
-		"走るべきでない検査の run が無ければ合格":                 {shouldNot, wfRun{}, false, time.Hour, stateOK, "run なし"},
-		"走るべきでない検査が完了していなければ待つ":                  {shouldNot, running(1, wfA), true, time.Minute, statePending, "in_progress（試行 1）"},
-		"走るべきでない検査の failure は失敗":                 {shouldNot, done(1, wfA, "failure"), true, time.Minute, stateFailed, "failure（試行 1）"},
-		"走るべきでない検査の cancelled は合格":               {shouldNot, done(1, wfA, "cancelled"), true, time.Minute, stateOK, "cancelled（試行 1）"},
-		"走るべき検査の run の宛先が曖昧なら、success でも失敗":      {should, ambiguousOf(done(1, wfA, "success")), true, time.Minute, stateFailed, "宛先を決められない（success（試行 1））"},
-		"走るべきでない検査の run の宛先が曖昧なら失敗":              {shouldNot, ambiguousOf(running(1, wfA)), true, time.Minute, stateFailed, "宛先を決められない（in_progress（試行 1））"},
+		"走るべき検査が success なら合格":              {should, done(1, wfA, "success"), true, time.Minute, stateOK, "success（試行 1）"},
+		"走るべき検査が完了していなければ待つ":                {should, running(1, wfA), true, time.Hour, statePending, "in_progress（試行 1）"},
+		"走るべき検査の結論が skipped なら失敗":           {should, done(1, wfA, "skipped"), true, time.Minute, stateFailed, "skipped（試行 1）"},
+		"run が無くても4分59秒なら未着":                {should, wfRun{}, false, notStarted - time.Second, statePending, "未着"},
+		"run が5分作られなければ起動していない":             {should, wfRun{}, false, notStarted, stateNotMade, "起動していない"},
+		"gate の起動からちょうど5分で作られた run は数える":    {should, createdAt(done(1, wfA, "success"), notStarted), true, time.Hour, stateOK, "success（試行 1）"},
+		"gate の起動から5分より後に作られた run は起動が遅れた":  {should, createdAt(done(1, wfA, "success"), notStarted+time.Second), true, time.Hour, stateNotMade, "起動が遅れた（success（試行 1））"},
+		"走るべきでない検査の run が無ければ合格":            {shouldNot, wfRun{}, false, time.Hour, stateOK, "run なし"},
+		"走るべきでない検査が完了していなければ待つ":             {shouldNot, running(1, wfA), true, time.Minute, statePending, "in_progress（試行 1）"},
+		"走るべきでない検査の failure は失敗":            {shouldNot, done(1, wfA, "failure"), true, time.Minute, stateFailed, "failure（試行 1）"},
+		"走るべきでない検査の cancelled は合格":          {shouldNot, done(1, wfA, "cancelled"), true, time.Minute, stateOK, "cancelled（試行 1）"},
+		"走るべき検査の run の宛先が曖昧なら、success でも失敗": {should, ambiguousOf(done(1, wfA, "success")), true, time.Minute, stateFailed, "宛先を決められない（success（試行 1））"},
+		"走るべきでない検査の run の宛先が曖昧なら失敗":         {shouldNot, ambiguousOf(running(1, wfA)), true, time.Minute, stateFailed, "宛先を決められない（in_progress（試行 1））"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -668,7 +668,7 @@ func Test_pollRuns(t *testing.T) {
 	t.Run("API の一時的な失敗の間に締切が来たら errTimeout", func(t *testing.T) {
 		t.Parallel()
 		list, n := listSeq(t, prQuery, flaky)
-		w := window{ref: t0, deadline: t0.Add(2 * pollInterval)}
+		w := window{created: t0, start: t0, deadline: t0.Add(2 * pollInterval)}
 		_, err := pollRuns(context.Background(), list, newFakeClock().clock(), exps, prQuery, w, io.Discard)
 		require.ErrorIs(t, err, errTimeout)
 		assert.Equal(t, 1, *n)
@@ -801,16 +801,32 @@ func Test_runPoll(t *testing.T) {
 		assert.NotContains(t, string(sum), "⏳")
 	})
 
-	t.Run("gate の run の作成から時間がたって始めても、その作成を基準に数える", func(t *testing.T) {
-		t.Parallel()
-		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-		r := createdAt(done(1, ".github/workflows/always.yaml", "success"), 2*time.Minute)
-		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
-		api, _ := fakeAPI(list)
-		fc := &fakeClock{t: t0.Add(10 * time.Minute)}
-		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock()))
-	})
+	// gate を走り直すと、run の作成は最初の試行の時刻のままで、起動だけが新しくなる。
+	for name, c := range map[string]struct {
+		made time.Duration
+		want error
+	}{
+		"gate の起動から5分で作られた run は、gate の run の作成から5分を過ぎていても数える": {10*time.Minute + notStarted, nil},
+		"gate の起動から5分より後に作られた run は errNotStarted":             {10*time.Minute + notStarted + time.Second, errNotStarted},
+		"gate の run の作成から1分前までに作られた run は、起動より前でも数える":          {-staleMargin, nil},
+		"gate の run の作成から1分より前に作られた run は errNotStarted":       {-staleMargin - time.Second, errNotStarted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			r := createdAt(done(1, ".github/workflows/always.yaml", "success"), c.made)
+			r.HeadSHA = "head"
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+			api, _ := fakeAPI(list)
+			fc := &fakeClock{t: t0.Add(10 * time.Minute)}
+			err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock())
+			if c.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, c.want)
+		})
+	}
 
 	t.Run("検査が終わらなければ、gate の起動から60分で errTimeout", func(t *testing.T) {
 		t.Parallel()
@@ -1047,6 +1063,19 @@ func Test_runLinePoll(t *testing.T) {
 		require.ErrorIs(t, err, errFailed)
 		assert.Contains(t, out.String(), "⏳ 待っている検査（起動から 20s）: go\n")
 		assert.Equal(t, 1, strings.Count(out.String(), "## line-gate"))
+	})
+
+	t.Run("run の作成から遅れて起動しても、未起動の5分と締切の60分を起動から数える", func(t *testing.T) {
+		t.Parallel()
+		start := t0.Add(10 * time.Minute)
+		r := createdAt(done(1, ".github/workflows/go.yaml", ""), 10*time.Minute+notStarted)
+		r.Status, r.Event, r.HeadSHA, r.HeadBranch = "in_progress", "push", "head", "release/v0.2.0"
+		list, _ := listSeq(t, lineQuery, runs(r))
+		api, _ := fakeAPI(list)
+		fc := &fakeClock{t: start}
+		err := runWith([]string{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock())
+		require.ErrorIs(t, err, errTimeout)
+		assert.Equal(t, start.Add(pollTimeout), fc.t)
 	})
 
 	t.Run("別の線への push の run だけなら、その線では起動していない", func(t *testing.T) {
