@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/checksdecl"
+	"scripts/lib/lintreport"
 )
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
@@ -149,6 +150,19 @@ func Test_workflowPartsFindings(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "wf/b.yaml", got[0].File)
 	assert.Contains(t, got[0].Message, "検査 `b` の部分の選び: if: が、宣言に無い部分 `b:two` を選びます（宣言の部分: b:one）")
+
+	step := func(part string) string {
+		return "      - if: \"x && " + checksdecl.PartSelection("b", part) + "\"\n        id: s\n        run: y\n"
+	}
+	d = parsed(t, "wf/b.yaml", "on: push\njobs:\n  a:\n    runs-on: x\n    steps:\n"+step("two")+step("three")+step("one"))
+	finding := func(line int, msg string) lintreport.Finding {
+		return lintreport.Finding{File: "wf/b.yaml", Line: line, Message: "検査 `b` の部分の選び: " + msg}
+	}
+	assert.Equal(t, []lintreport.Finding{
+		finding(6, "if: が、宣言に無い部分 `b:two` を選びます（宣言の部分: b:one）"),
+		finding(9, "if: が、宣言に無い部分 `b:three` を選びます（宣言の部分: b:one）"),
+		finding(3, "job `a` が選びを読みますが、needs: に `select` がありません。選びがいつも空になり、全部を走らせます"),
+	}, workflowPartsFindings(bundleCheck("one"), d), "step の違反を書いた順に、needs: の不足をその後に出す")
 }
 
 func Test_runStep(t *testing.T) {
@@ -214,9 +228,10 @@ func Test_jobPartRefs(t *testing.T) {
 		assert.Contains(t, problems[0].msg, "宣言に無い部分 `b:two`")
 	})
 
-	t.Run("選びを読まない job と steps の無い job は、何も返さない", func(t *testing.T) {
+	t.Run("選びを読まない job と、steps が無いか空か sequence でない job は、何も返さない", func(t *testing.T) {
 		t.Parallel()
-		for _, body := range []string{"    steps:\n      - run: y\n", ""} {
+		mapping := "    steps:\n      s:\n        if: \"x && " + checksdecl.PartSelection("b", "one") + "\"\n" + run
+		for _, body := range []string{"    steps:\n      - run: y\n", "", "    steps: []\n", mapping} {
 			refs, problems := jobPartRefs(job(t, body), want)
 			assert.Empty(t, refs, body)
 			assert.Empty(t, problems, body)

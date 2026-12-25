@@ -609,17 +609,29 @@ func Test_workflowJobs(t *testing.T) {
 		jobs, findings, err := workflowJobs(write(t, "on: push\njobs:\n  a:\n    runs-on: x\n"), "a.yaml")
 		require.NoError(t, err)
 		assert.Empty(t, jobs)
-		require.Len(t, findings, 1)
-		assert.Equal(t, ".github/workflows/a.yaml", findings[0].File)
+		assert.Equal(t, []lintreport.Finding{{
+			File: ".github/workflows/a.yaml", Line: 1,
+			Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、その job は必須の検査になりません",
+		}}, findings)
+	})
+
+	t.Run("起動する workflow の jobs: が空の mapping なら、何も返さない", func(t *testing.T) {
+		t.Parallel()
+		jobs, findings, err := workflowJobs(write(t, "on: pull_request\njobs: {}\n"), "a.yaml")
+		require.NoError(t, err)
+		assert.Empty(t, jobs)
+		assert.Empty(t, findings)
 	})
 
 	t.Run("無い・解釈できない・jobs: が mapping でないならエラー", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := workflowJobs(t.TempDir(), "a.yaml")
 		require.ErrorIs(t, err, errWorkflow)
-		for _, body := range []string{"on: [\n", "on: pull_request\njobs: x\n", "on: pull_request\n"} {
-			_, _, err := workflowJobs(write(t, body), "a.yaml")
+		for _, body := range []string{"on: [\n", "on: pull_request\njobs: x\n", "on: pull_request\n", "on: push\njobs: x\n"} {
+			jobs, findings, err := workflowJobs(write(t, body), "a.yaml")
 			require.ErrorIs(t, err, errWorkflow, body)
+			assert.Nil(t, jobs, body)
+			assert.Nil(t, findings, body)
 		}
 	})
 }
