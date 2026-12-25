@@ -12,7 +12,7 @@ import (
 	"scripts/lib/lintreport"
 )
 
-// stepsSrc は、検査の workflow の job `a` の steps を並べた本文。最初の step は 7 行目。
+// stepsSrc の最初の step は 7 行目。
 func stepsSrc(steps string) string {
 	return "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    steps:\n" + steps
 }
@@ -23,7 +23,6 @@ const (
 	stepsSarif   = "        uses: github/codeql-action/upload-sarif@v4\n"
 )
 
-// stepsDecl は、部分 p を持つ required の検査 a、木の検査でない required の c、required でない n の宣言。
 func stepsDecl() checksdecl.Decl {
 	a := declCheck("a", "a.yaml", checksdecl.ScopeTree, true)
 	a.Parts = []checksdecl.Part{{Name: "p"}}
@@ -102,7 +101,6 @@ func Test_checkStepFindings(t *testing.T) {
 	})
 }
 
-// stepsTriple は、egress が生成する三つ組の step。
 func stepsTriple() string {
 	return strings.Join(harden.Render("        uses: "+harden.Action+"@x", nil), "\n") + "\n"
 }
@@ -211,7 +209,8 @@ func Test_checkSteps_step(t *testing.T) {
 			"always() を持つ":    {"run: make x\nif: always()\n", true, true},
 			"!cancelled() だけ": {"run: make x\nif: '!cancelled()'\n", true, false},
 			"起動で飛ぶ":           {"uses: ./.github/actions/upsert-pr-comment\nif: always() && github.event_name == 'pull_request'\n", false, true},
-			"失敗を隠してよい step は数えない": {"uses: ./.github/actions/upsert-pr-comment\ncontinue-on-error: true\n", false, false},
+			"失敗を隠してよい step は数えない":             {"uses: ./.github/actions/upsert-pr-comment\ncontinue-on-error: true\n", false, false},
+			"失敗を隠してよい step は、if: を持っていても数えない": {"uses: ./.github/actions/upsert-pr-comment\nif: always()\ncontinue-on-error: true\n", false, true},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()

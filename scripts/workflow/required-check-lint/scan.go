@@ -24,8 +24,7 @@ const (
 	// localActionPrefix は、リポジトリの中の composite action を名指す uses: の接頭辞。
 	localActionPrefix = "./.github/actions/"
 	scanPrefix        = "code scanning の既定ブランチの更新: "
-	// uploadTolerance は、SARIF を送る step に置ける continue-on-error の値。送信の失敗を許すのは Pull Request だけで、ほかの
-	// 起動では run を落とす —— 許すと、線の code scanning の所見が古いまま run が成功する。
+	// uploadTolerance は、SARIF を送る step に置ける continue-on-error の値。
 	uploadTolerance = "${{ " + prEvent + " }}"
 )
 
@@ -57,11 +56,10 @@ type uploadSite struct {
 // たびに更新されることを検査します。actions は composite action の定義（[readUploadActions]）。
 //
 // 送る workflow は、自身の push が線を path で絞らずに含み（[pushCoversLines]）、送る step が送信の失敗を隠してはならない
-// （[hidesUploadFailure]）。ほかの workflow から呼ばれて
-// 線で走ることは数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送信へ至る step と job の if: の形
-// （[uploadIfAllowed]）と、job の実効の送信の権限を求める —— どちらかを
-// 欠くと、線への push の run は送らないまま成功する。送る step をリポジトリの中の reusable workflow へ移すことも拒む。
-// 呼ばれる側には、この追加の規則が当たらない。
+// （[hidesUploadFailure]）。ほかの workflow から呼ばれて線で走ることは数えない。線の検証が結果を受け取る検査（[treeChecks]）
+// では、さらに送信へ至る step と job の if: の形（[uploadIfAllowed]）と、job の実効の送信の権限を求める —— どちらかを欠くと、
+// 線への push の run は送らないまま成功する。送る step をリポジトリの中の reusable workflow へ移すことも拒む。呼ばれる側には、
+// この追加の規則が当たらない。
 //
 // 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。既定ブランチの code scanning を
 // 週に1度更新する形だからである。
@@ -140,7 +138,6 @@ func (r *scanRun) coverage(d wfDoc) {
 // toleranceFormat は、[hidesUploadFailure] の違反の文。引数は許す値。
 const toleranceFormat = "continue-on-error が `%s` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
 
-// toleranceRules は、workflow d の SARIF を送る step s ごとに、continue-on-error が送信の失敗を隠さないことを検査します。
 func (r *scanRun) toleranceRules(d wfDoc, s []uploadSite) {
 	for _, site := range s {
 		if line, bad := hidesUploadFailure(site.step); bad {
@@ -270,8 +267,8 @@ func grantsSecurityEvents(jobPerms, topPerms *yaml.Node) bool {
 }
 
 // uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()）だけの `&&` の積かを
-// 返します。許した項は、イベントと ref を条件にしない。SARIF のファイルが在ることも条件にさせない —— 無ければ送信が落ちる。それ以外の形（イベント・ref・定数の false
-// など）は、送らないまま成功しうるものを数え上げきれないので拒む。
+// 返します。許した項は、イベントと ref を条件にしない。それ以外の形（イベント・ref・定数の false・SARIF のファイルの有無など）は、
+// 送らないまま成功しうるものを数え上げきれないので拒む。
 func uploadIfAllowed(v *yaml.Node) bool {
 	if v == nil || v.Kind != yaml.ScalarNode {
 		return false

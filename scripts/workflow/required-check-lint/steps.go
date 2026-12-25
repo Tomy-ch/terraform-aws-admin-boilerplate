@@ -14,28 +14,23 @@ import (
 )
 
 const (
-	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。
 	prCommentAction = localActionPrefix + "upsert-pr-comment"
-	// prEvent は、Pull Request の起動だけで真になる項。
-	prEvent = "github.event_name == 'pull_request'"
+	prEvent         = "github.event_name == 'pull_request'"
 	// alwaysTerm は、前の step の落ちと取り消しでも step を走らせる項。
-	alwaysTerm = "always()"
-	// failOnlyRun は、落とすだけの step の run:。
+	alwaysTerm  = "always()"
 	failOnlyRun = "exit 1"
 )
 
 var (
-	// outcomeTerm は、前の step の成功を求める項。1つ目の部分一致がその step の id。
+	// outcomeTerm の1つ目の部分一致は、参照先の step の id。
 	outcomeTerm = regexp.MustCompile(`^steps\.([A-Za-z0-9_-]+)\.outcome == 'success'$`)
-	// failTerm は、前の step の出力が success でないことを求める項。出力が空でも真になる。1つ目の部分一致がその step の id。
+	// failTerm の項は、参照先の出力が空でも真になる。1つ目の部分一致は、参照先の step の id。
 	failTerm = regexp.MustCompile(`^steps\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_-]+ != 'success'$`)
 )
 
-// checkSteps は、required の検査1つの workflow の step を照らすのに要る値。
 type checkSteps struct {
 	// parts は、検査の部分の選びの式（[checksdecl.PartSelection]）の集合。
-	parts map[string]bool
-	// uploads は、SARIF を送る composite action の集合。
+	parts   map[string]bool
 	uploads map[string]bool
 	// scanned は、SARIF を送る step の if: を [scanFindings] が照らす検査か。
 	scanned bool
@@ -75,8 +70,8 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 	return findings
 }
 
-// job は、job j の step を文書の順に検査します。検査の本体になりうる step は、run: を持ち、if: が無いか、always() を持たない
-// [termRuns] の項だけの step。always() の step は、前の step が落ちた後の集計と報告に使うので数えない。
+// job は、job j の step を文書の順に検査します。検査の本体になりうる step は、run: を持ち、continue-on-error を持たず、if: が
+// 無いか、always() を持たない [termRuns] の項だけの step。always() の step は、前の step が落ちた後の集計と報告に使うので数えない。
 func (s checkSteps) job(d wfDoc, j wfJob) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -109,8 +104,8 @@ func (s checkSteps) job(d wfDoc, j wfJob) []lintreport.Finding {
 	return findings
 }
 
-// step は、step st の continue-on-error と if: を検査し、job が落ちていなければ必ず走る step か（runs）と、前の step が落ちても
-// 走る step か（always）を返します。ran は、st より前の、必ず走る step の id。
+// step は、step st の continue-on-error と if: を検査し、continue-on-error を持たず、if: が無いか [termRuns] の項だけの step か
+// （runs）と、if: が always() を項に持つか（always）を返します。ran は、st より前の、runs が真の step の id。
 func (s checkSteps) step(st *yaml.Node, ran map[string]bool, add func(line int, format string, args ...any)) (runs, always bool) {
 	uses := stepUses(st)
 	upload := uploadsVia(uses, s.uploads)
@@ -149,11 +144,9 @@ func (s checkSteps) step(st *yaml.Node, ran map[string]bool, add func(line int, 
 	return runs, always
 }
 
-// termKind は、step の if: の項の種類。
 type termKind int
 
 const (
-	// termUnknown は、その step に許していない項。
 	termUnknown termKind = iota
 	// termRuns は、偽になるのが、job が既に落ちたか取り消されたか、部分が選ばれなかったときだけの項。
 	termRuns
@@ -161,7 +154,7 @@ const (
 	termSkips
 )
 
-// term は、step st の if: の項 t の種類を返します。ran は、st より前の、必ず走る step の id。飛びうる step の outcome を条件に
+// term は、step st の if: の項 t の種類を返します。ran は、st より前の、runs が真の step の id。飛びうる step の outcome を条件に
 // すると、その step と一緒に黙って飛ぶので、ran に無い id は許さない。
 func (s checkSteps) term(t string, st *yaml.Node, ran map[string]bool) termKind {
 	switch t {
@@ -197,7 +190,7 @@ func (s checkSteps) term(t string, st *yaml.Node, ran map[string]bool) termKind 
 	return termUnknown
 }
 
-// failsOnly は、step が job を落とすだけのものかを返します。
+// failsOnly は、step の run: が、前後の空白を除いて `exit 1` だけかを返します。
 func failsOnly(st *yaml.Node) bool {
 	_, run := lookup(st, "run")
 	return run != nil && run.Kind == yaml.ScalarNode && strings.TrimSpace(run.Value) == failOnlyRun
