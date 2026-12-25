@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -123,8 +124,11 @@ func Test_run_merge(t *testing.T) {
 		t.Parallel()
 		dir, _, merge, head := mergeRepo(t)
 		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "skipped"}}`
-		err := run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &bytes.Buffer{})
+		var w bytes.Buffer
+		err := run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w)
 		require.ErrorIs(t, err, errFailed)
+		assert.Contains(t, w.String(), "| new | はい | はい | skipped | ❌ |")
+		assert.Contains(t, w.String(), "| changes | はい | はい | success | ✅ |")
 	})
 
 	t.Run("judge は第2の親が head と違えば errMerge", func(t *testing.T) {
@@ -145,6 +149,38 @@ func Test_run_merge(t *testing.T) {
 			t.Parallel()
 			err := run(args, gitReader{}, envOf(map[string]string{"NEEDS": `{"a": {"result": "success"}}`}), &bytes.Buffer{})
 			require.ErrorIs(t, err, errUsage)
+		})
+	}
+}
+
+func Test_run_mergeBaseDecl(t *testing.T) {
+	t.Parallel()
+	prArgs := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", "out"}
+	errBoom := xerrors.New("boom")
+
+	// merge-base の宣言を読めないまま空の宣言で判定すると、base の検査がすべて「分岐の後に足した」になり、外した検査を求める。
+	for name, c := range map[string]struct {
+		mb    map[string]string
+		mbErr error
+		want  error
+	}{
+		"merge-base を取れない":     {nil, errBoom, errBoom},
+		"merge-base に宣言が無い":    {map[string]string{}, nil, errGit},
+		"merge-base の宣言が壊れている": {map[string]string{checksdecl.File: "{"}, nil, checksdecl.ErrDecl},
+		"merge-base の宣言に検査が無い": {map[string]string{checksdecl.File: `{"checks": []}`}, nil, checksdecl.ErrNoChecks},
+	} {
+		t.Run(name+"なら誤りにする", func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"a.md": "x\n"})
+			g.mb, g.mbErr = "mb", c.mbErr
+			if c.mb != nil {
+				g.trees["mb"] = c.mb
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			args := append(slices.Clone(prArgs[:len(prArgs)-1]), out)
+			err := run(args, g.reader(), envOf(nil), &bytes.Buffer{})
+			require.ErrorIs(t, err, c.want)
+			assert.NoFileExists(t, out)
 		})
 	}
 }

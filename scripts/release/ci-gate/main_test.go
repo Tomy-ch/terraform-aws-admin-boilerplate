@@ -60,12 +60,19 @@ type fakeGit struct {
 	rng     string
 	files   []string
 	numstat []string
+	// mb と mbErr は、merge-base の答え。どちらも無ければ base をそのまま返す。
+	mb    string
+	mbErr error
 }
 
 func (f fakeGit) reader() gitReader {
 	return gitReader{
-		// 偽の git では、base がそのまま merge-base である（base から head を切った形）。
-		mergeBase: func(a, _ string) (string, error) { return a, nil },
+		mergeBase: func(a, _ string) (string, error) {
+			if f.mbErr != nil || f.mb != "" {
+				return f.mb, f.mbErr
+			}
+			return a, nil
+		},
 		show: func(rev, path string) ([]byte, error) {
 			body, ok := f.trees[rev][path]
 			if !ok {
