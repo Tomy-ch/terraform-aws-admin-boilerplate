@@ -12,6 +12,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const noUserName = " の UserName がありません"
+
 const (
 	noSuchEntity = "NoSuchEntity"
 	// unusedDays は、使われていない資格情報を所見にする日数。Security Hub の IAM.22（CIS 1.12）は45日以上を所見にする。
@@ -33,13 +35,13 @@ func userExists(c *client, name string) (bool, error) {
 		} `json:"User"`
 	}
 
-	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-user", "--user-name", name)
+	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-user", flagUserName, name)
 	if err != nil {
 		return false, err
 	}
 
 	if found && resp.User.UserName != name {
-		return false, xerrors.Wrap(errAWSResponse, "iam get-user: "+name+" の UserName がありません")
+		return false, xerrors.Wrap(errAWSResponse, "iam get-user: "+name+noUserName)
 	}
 
 	return found, nil
@@ -68,13 +70,13 @@ func hasLoginProfile(c *client, user string) (bool, error) {
 		} `json:"LoginProfile"`
 	}
 
-	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-login-profile", "--user-name", user)
+	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-login-profile", flagUserName, user)
 	if err != nil {
 		return false, err
 	}
 
 	if found && resp.LoginProfile.UserName != user {
-		return false, xerrors.Wrap(errAWSResponse, "iam get-login-profile: "+user+" の UserName がありません")
+		return false, xerrors.Wrap(errAWSResponse, "iam get-login-profile: "+user+noUserName)
 	}
 
 	return found, nil
@@ -87,7 +89,7 @@ func mfaSerials(c *client, user string) ([]string, error) {
 		} `json:"MFADevices"`
 	}
 
-	if err := c.read(&resp, "iam", "list-mfa-devices", "--user-name", user); err != nil {
+	if err := c.read(&resp, "iam", "list-mfa-devices", flagUserName, user); err != nil {
 		return nil, err
 	}
 
@@ -296,7 +298,7 @@ func checkBreakGlassUser(c *client, r *report, u string) error {
 		} `json:"AccessKeyMetadata"`
 	}
 
-	if err := c.read(&keys, "iam", "list-access-keys", "--user-name", u); err != nil {
+	if err := c.read(&keys, "iam", "list-access-keys", flagUserName, u); err != nil {
 		return err
 	}
 
@@ -356,7 +358,7 @@ func checkBreakGlassUsage(o options, c *client, w io.Writer) error {
 			} `json:"User"`
 		}
 
-		found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-user", "--user-name", u)
+		found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-user", flagUserName, u)
 		if err != nil {
 			return err
 		}
@@ -368,7 +370,7 @@ func checkBreakGlassUsage(o options, c *client, w io.Writer) error {
 		}
 
 		if resp.User.UserName != u {
-			return xerrors.Wrap(errAWSResponse, "iam get-user: "+u+" の UserName がありません")
+			return xerrors.Wrap(errAWSResponse, "iam get-user: "+u+noUserName)
 		}
 
 		r.check(recent(now, resp.User.PasswordLastUsed), u+" の最後のサインイン: "+lastUsed(now, resp.User.PasswordLastUsed))
@@ -383,7 +385,7 @@ func checkBreakGlassUsage(o options, c *client, w io.Writer) error {
 		} `json:"Role"`
 	}
 
-	found, err := c.readOptional(noSuchEntity, &role, "iam", "get-role", "--role-name", bg.role)
+	found, err := c.readOptional(noSuchEntity, &role, "iam", "get-role", flagRoleName, bg.role)
 	if err != nil {
 		return err
 	}

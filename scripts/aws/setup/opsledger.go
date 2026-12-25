@@ -41,8 +41,8 @@ func opsLedgerNamesOf(project, region string, la auditCaller) opsLedgerNames {
 
 	return opsLedgerNames{
 		bucket:       base + "-" + la.account + "-" + region + "-an",
-		alias:        "alias/" + base,
-		aliasARN:     kms + "alias/" + base,
+		alias:        kmsAliasPrefix + base,
+		aliasARN:     kms + kmsAliasPrefix + base,
 		keyARNPrefix: kms + "key/",
 	}
 }
@@ -74,7 +74,7 @@ func readOpsLedgerDays(o options) (int, error) {
 	}
 
 	if project != o.project {
-		return 0, xerrors.Wrap(errDeclShape, "module "+opsLedgerModule+" の project が -project と違います")
+		return 0, xerrors.Wrap(errDeclShape, moduleSubject+opsLedgerModule+" の project が -project と違います")
 	}
 
 	days, err := literal(attrs["retention_days"])
@@ -212,7 +212,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptional(kmsNotFoundCode, &resp, "kms", "describe-key", "--key-id", n.aliasARN)
+	found, err := c.readOptional(kmsNotFoundCode, &resp, "kms", "describe-key", flagKeyID, n.aliasARN)
 	if err != nil {
 		return quietAWS("kms describe-key", err)
 	}
@@ -241,7 +241,7 @@ func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNa
 		Policy string `json:"Policy"`
 	}
 
-	if err := c.read(&resp, "kms", "get-key-policy", "--key-id", keyARN, "--policy-name", "default"); err != nil {
+	if err := c.read(&resp, "kms", "get-key-policy", flagKeyID, keyARN, "--policy-name", "default"); err != nil {
 		return quietAWS("kms get-key-policy", err)
 	}
 
@@ -278,7 +278,7 @@ func describerRoots(ids map[string]string, la auditCaller, envs []string) ([]str
 			continue
 		}
 
-		out = append(out, "arn:"+la.partition+":iam::"+id+":root")
+		out = append(out, "arn:"+la.partition+iamARNInfix+id+":root")
 	}
 
 	sort.Strings(out)

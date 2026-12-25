@@ -13,6 +13,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const roleARNsSubject = "role_arns の "
+
 // サービス基盤のリポジトリへの引き渡し（repository-wide/ADR-0605 決定7、deployment-identity/ADR-0003）。送り側の値を、
 // 受け側の役割ごとの environment（`<env>-service-<役割>`）に secret として置き、置いたことを更新の時刻で確かめる。値は
 // 読み戻せないので、値の一致は確かめない。
@@ -117,11 +119,11 @@ func parseHandoff(b []byte, env string) (serviceHandoff, error) {
 
 		switch {
 		case m == nil:
-			return h, xerrors.Wrap(errHandoff, "role_arns の "+r+" が IAM role の ARN ではありません")
+			return h, xerrors.Wrap(errHandoff, roleARNsSubject+r+" が IAM role の ARN ではありません")
 		case m[2] != h.AccountID:
-			return h, xerrors.Wrap(errHandoff, "role_arns の "+r+" のアカウントが account_id と違います")
+			return h, xerrors.Wrap(errHandoff, roleARNsSubject+r+" のアカウントが account_id と違います")
 		case !strings.HasSuffix(m[3], "-"+env+"-ci-service-"+r):
-			return h, xerrors.Wrap(errHandoff, "role_arns の "+r+" の名前が、"+env+" の "+r+" の role ではありません")
+			return h, xerrors.Wrap(errHandoff, roleARNsSubject+r+" の名前が、"+env+" の "+r+" の role ではありません")
 		case partition != "" && m[1] != partition:
 			return h, xerrors.Wrap(errHandoff, "role_arns の partition がそろっていません")
 		}

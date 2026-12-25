@@ -12,6 +12,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const listParentsPrefix = "organizations list-parents: "
+
 // policyTypeStatus は、root での policyType の状態。型が一覧に無ければ「無い」。PolicyTypes の欠けた（null の）Root、Status の
 // 欠けた型と、同じ型の重複は errAWSResponse（欠けを「無い」と読まない）。
 func policyTypeStatus(root orgRoot, policyType string) (string, error) {
@@ -46,7 +48,7 @@ func hasServiceRole(c *client, name string) (bool, error) {
 		} `json:"Role"`
 	}
 
-	err := c.read(&role, "iam", "get-role", "--role-name", name)
+	err := c.read(&role, "iam", "get-role", flagRoleName, name)
 	if err == nil {
 		if role.Role.RoleName != name {
 			return false, xerrors.Wrap(errAWSResponse, "iam get-role: "+name+" の RoleName がありません")
@@ -176,7 +178,7 @@ func readParent(orgc *client, child, label string) (orgParent, error) {
 	}
 
 	if len(resp.Parents) != 1 {
-		return orgParent{}, xerrors.Wrap(errAWSResponse, "organizations list-parents: "+label+" の親が1つではありません")
+		return orgParent{}, xerrors.Wrap(errAWSResponse, listParentsPrefix+label+" の親が1つではありません")
 	}
 
 	p := resp.Parents[0]
@@ -184,7 +186,7 @@ func readParent(orgc *client, child, label string) (orgParent, error) {
 	rootOK := p.Type == "ROOT" && rootIDPattern.MatchString(p.ID)
 
 	if !ouOK && !rootOK {
-		return orgParent{}, xerrors.Wrap(errAWSResponse, "organizations list-parents: "+label+" の親の種類か ID の形が、OU か Root のものではありません")
+		return orgParent{}, xerrors.Wrap(errAWSResponse, listParentsPrefix+label+" の親の種類か ID の形が、OU か Root のものではありません")
 	}
 
 	return p, nil
@@ -292,7 +294,7 @@ func scopeGot(orgc *client, m orgMembers, targetIDs []string) ([]string, error) 
 			}
 
 			if slices.Contains(seen, parent.ID) || len(seen) > 8 {
-				return nil, xerrors.Wrap(errAWSResponse, "organizations list-parents: "+m.names[a.ID]+" の祖先を Root までたどれません")
+				return nil, xerrors.Wrap(errAWSResponse, listParentsPrefix+m.names[a.ID]+" の祖先を Root までたどれません")
 			}
 
 			if slices.Contains(targetIDs, parent.ID) {

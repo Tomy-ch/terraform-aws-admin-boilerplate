@@ -398,7 +398,7 @@ func primaryEmail(c *client, accountID string) (string, error) {
 		PrimaryEmail string `json:"PrimaryEmail"`
 	}
 
-	if err := c.read(&resp, "account", "get-primary-email", "--account-id", accountID); err != nil {
+	if err := c.read(&resp, "account", "get-primary-email", flagAccountID, accountID); err != nil {
 		return "", err
 	}
 
@@ -412,7 +412,7 @@ func primaryEmail(c *client, accountID string) (string, error) {
 // changePrimaryEmail は、主のメールの変更を始め、確認コードを受けて確定し、読み直して確かめる。
 // 確認コードは引数に載せず、一時ファイルで渡す（ADR-0702 決定27）。
 func changePrimaryEmail(c *client, t *terminal, accountID, next string) error {
-	if err := c.write("account", "start-primary-email-update", "--account-id", accountID, "--primary-email", next); err != nil {
+	if err := c.write("account", "start-primary-email-update", flagAccountID, accountID, "--primary-email", next); err != nil {
 		return err
 	}
 
@@ -425,7 +425,7 @@ func changePrimaryEmail(c *client, t *terminal, accountID, next string) error {
 		return errOTPShape
 	}
 
-	if err := c.writeSecret(map[string]any{"Otp": otp}, "account", "accept-primary-email-update", "--account-id", accountID, "--primary-email", next); err != nil {
+	if err := c.writeSecret(map[string]any{"Otp": otp}, "account", "accept-primary-email-update", flagAccountID, accountID, "--primary-email", next); err != nil {
 		return err
 	}
 

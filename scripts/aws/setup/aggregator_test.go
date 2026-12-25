@@ -269,7 +269,60 @@ func Test_expectedAggregation(t *testing.T) {
 		assert.Equal(t, slices.Compact(want), regions)
 	})
 
-	// -region（security の root のリージョン）ではなく、各 env の root のリージョンから組む。
+	runExpectedAggregationRegionCases(t)
+	runExpectedAggregationIDTableCases(t)
+
+	t.Run("partition のリージョンの集合が無ければ errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := expectedAggregation(aggOptions(), aggIDs(), "aws-cn")
+		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("対応表に、account-baseline の宣言に無い env が在れば errAWSResponse で、key も値も出さない", func(t *testing.T) {
+		t.Parallel()
+
+		ids := aggIDs()
+		ids["o-abcdefghij"] = aggStranger()
+		_, _, err := expectedAggregation(aggOptions(), ids, "aws")
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, err.Error(), "o-abcdefghij")
+		assert.NotContains(t, err.Error(), aggStranger())
+
+		// env と ID の対応がずれた対応表（prd が別のアカウントを指し、本来の ID が宣言に無い key に在る）も、ここで止まる。
+		swapped := aggIDs()
+		swapped["other"], swapped["prd"] = swapped["prd"], aggStranger()
+		_, _, err = expectedAggregation(aggOptions(), swapped, "aws")
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	t.Run("Config の記録を置く env が宣言に1つも無ければ errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		o := aggOptions()
+		files := aggFiles()
+		ab := path.Join(testUsecase, accountBaselineFromSectool)
+		files[path.Join(ab, abVariablesFile)] = strings.Replace(abVariablesTF, `contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)`, `contains(["stg"], var.env)`, 1)
+		files[path.Join(ab, abMainFile)] = abMainSkipping("stg")
+		o.readFile = readFiles(files)
+		_, _, err := expectedAggregation(o, map[string]string{"stg": aggAccount("8")}, "aws")
+		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("account-baseline の宣言を読めなければ errHCL", func(t *testing.T) {
+		t.Parallel()
+
+		o := aggOptions()
+		o.readFile = readFiles(map[string]string{path.Join(testUsecase, sectoolAggregatorFile): aggregatorTF})
+		_, _, err := expectedAggregation(o, aggIDs(), "aws")
+		require.ErrorIs(t, err, errHCL)
+	})
+}
+
+// runExpectedAggregationRegionCases は、expectedAggregation の、env の root の provider のリージョンから組む場合を確かめる。
+func runExpectedAggregationRegionCases(t *testing.T) {
+	t.Helper()
+
 	t.Run("リージョンは、-region ではなく各 env の root の provider のリージョンから組む", func(t *testing.T) {
 		t.Parallel()
 
@@ -341,6 +394,11 @@ func Test_expectedAggregation(t *testing.T) {
 			require.ErrorIs(t, err, errDeclShape, name)
 		}
 	})
+}
+
+// runExpectedAggregationIDTableCases は、expectedAggregation の、アカウントの ID の対応表の欠けと重なりの場合を確かめる。
+func runExpectedAggregationIDTableCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("recorder を置く env が対応表から欠けていれば errAWSResponse（欠けた env を、期待から黙って外さない）", func(t *testing.T) {
 		t.Parallel()
@@ -395,52 +453,6 @@ func Test_expectedAggregation(t *testing.T) {
 			assert.NotContains(t, strings.TrimPrefix(err.Error(), errAWSResponse.Error()), mark)
 		}
 	})
-
-	t.Run("partition のリージョンの集合が無ければ errDeclShape", func(t *testing.T) {
-		t.Parallel()
-
-		_, _, err := expectedAggregation(aggOptions(), aggIDs(), "aws-cn")
-		require.ErrorIs(t, err, errDeclShape)
-	})
-
-	t.Run("対応表に、account-baseline の宣言に無い env が在れば errAWSResponse で、key も値も出さない", func(t *testing.T) {
-		t.Parallel()
-
-		ids := aggIDs()
-		ids["o-abcdefghij"] = aggStranger()
-		_, _, err := expectedAggregation(aggOptions(), ids, "aws")
-		require.ErrorIs(t, err, errAWSResponse)
-		assert.NotContains(t, err.Error(), "o-abcdefghij")
-		assert.NotContains(t, err.Error(), aggStranger())
-
-		// env と ID の対応がずれた対応表（prd が別のアカウントを指し、本来の ID が宣言に無い key に在る）も、ここで止まる。
-		swapped := aggIDs()
-		swapped["other"], swapped["prd"] = swapped["prd"], aggStranger()
-		_, _, err = expectedAggregation(aggOptions(), swapped, "aws")
-		require.ErrorIs(t, err, errAWSResponse)
-	})
-
-	t.Run("Config の記録を置く env が宣言に1つも無ければ errDeclShape", func(t *testing.T) {
-		t.Parallel()
-
-		o := aggOptions()
-		files := aggFiles()
-		ab := path.Join(testUsecase, accountBaselineFromSectool)
-		files[path.Join(ab, abVariablesFile)] = strings.Replace(abVariablesTF, `contains(["admin", "security", "log-archive", "dev", "stg", "prd"], var.env)`, `contains(["stg"], var.env)`, 1)
-		files[path.Join(ab, abMainFile)] = abMainSkipping("stg")
-		o.readFile = readFiles(files)
-		_, _, err := expectedAggregation(o, map[string]string{"stg": aggAccount("8")}, "aws")
-		require.ErrorIs(t, err, errDeclShape)
-	})
-
-	t.Run("account-baseline の宣言を読めなければ errHCL", func(t *testing.T) {
-		t.Parallel()
-
-		o := aggOptions()
-		o.readFile = readFiles(map[string]string{path.Join(testUsecase, sectoolAggregatorFile): aggregatorTF})
-		_, _, err := expectedAggregation(o, aggIDs(), "aws")
-		require.ErrorIs(t, err, errHCL)
-	})
 }
 
 func Test_checkAggregator(t *testing.T) {
@@ -484,6 +496,18 @@ func Test_checkAggregator(t *testing.T) {
 			assert.Len(t, f.calls, 2)
 		}
 	})
+
+	runCheckAggregatorShapeCases(t)
+	runCheckAggregatorStatusCases(t)
+	runCheckAggregatorSkippedEnvCases(t)
+	runCheckAggregatorAccountCountCases(t)
+	runCheckAggregatorFailureCases(t)
+	runCheckAggregatorPagingCases(t)
+}
+
+// runCheckAggregatorShapeCases は、checkAggregator の、aggregator の数と source の形の場合を確かめる。
+func runCheckAggregatorShapeCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("aggregator が0件か2件なら ❌ で、状態と範囲を読まない", func(t *testing.T) {
 		t.Parallel()
@@ -541,6 +565,11 @@ func Test_checkAggregator(t *testing.T) {
 			assert.Contains(t, out, tc.line, name)
 		}
 	})
+}
+
+// runCheckAggregatorStatusCases は、checkAggregator の、source の状態と集まったデータの範囲の場合を確かめる。
+func runCheckAggregatorStatusCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("source の状態の行が0件なら ❌", func(t *testing.T) {
 		t.Parallel()
@@ -613,6 +642,11 @@ func Test_checkAggregator(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "✅ 宣言の外のアカウントのデータが無い（0 アカウント）")
 	})
+}
+
+// runCheckAggregatorSkippedEnvCases は、checkAggregator の、recorder を置かない env の場合を確かめる。
+func runCheckAggregatorSkippedEnvCases(t *testing.T) {
+	t.Helper()
 
 	// stg に recorder を置かない宣言で、stg は対応表に在るが期待のアカウントではない。
 	runSkippingStg := func(t *testing.T, responses map[string]awsResult) (string, *fakeAWS, error) {
@@ -668,6 +702,11 @@ func Test_checkAggregator(t *testing.T) {
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.NotContains(t, f.joined(), describeAggregators)
 	})
+}
+
+// runCheckAggregatorAccountCountCases は、checkAggregator の、アカウントごとの数の欠けの場合を確かめる。
+func runCheckAggregatorAccountCountCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("アカウントごとの数に、データの在る宣言のアカウントが現れなければ ❌", func(t *testing.T) {
 		t.Parallel()
@@ -692,6 +731,11 @@ func Test_checkAggregator(t *testing.T) {
 			assert.Contains(t, out, "❌ アカウントごとの数にも、データの在る宣言のアカウントが現れる（"+tc.line+"）", name)
 		}
 	})
+}
+
+// runCheckAggregatorFailureCases は、checkAggregator の、読めない応答と aws の失敗の場合を確かめる。
+func runCheckAggregatorFailureCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("一覧の続きの token が残る応答は errAWSResponse", func(t *testing.T) {
 		t.Parallel()
@@ -756,6 +800,11 @@ func Test_checkAggregator(t *testing.T) {
 			}
 		}
 	})
+}
+
+// runCheckAggregatorPagingCases は、checkAggregator の、頁のたどりと、書き込みを起動しないことを確かめる。
+func runCheckAggregatorPagingCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("NextToken をたどって、頁をまたぐ数を足す", func(t *testing.T) {
 		t.Parallel()
@@ -1100,18 +1149,6 @@ func Test_checkAggregator_exitCode(t *testing.T) {
 		return code, out
 	}
 
-	without := func(keep func(string) bool) map[string]awsResult {
-		m := okAggregatorResponses()
-
-		for k := range m {
-			if !keep(k) {
-				delete(m, k)
-			}
-		}
-
-		return m
-	}
-
 	t.Run("通れば 0", func(t *testing.T) {
 		t.Parallel()
 
@@ -1123,7 +1160,7 @@ func Test_checkAggregator_exitCode(t *testing.T) {
 	t.Run("aggregator が0件なら、その行の ❌ と 1", func(t *testing.T) {
 		t.Parallel()
 
-		responses := without(func(k string) bool { return k != describeAggStatus && !strings.HasPrefix(k, aggCountsHead) })
+		responses := aggResponsesWithout(func(k string) bool { return k != describeAggStatus && !strings.HasPrefix(k, aggCountsHead) })
 		responses[describeAggregators] = aggregators()
 
 		code, out := run(t, responses)
@@ -1134,7 +1171,7 @@ func Test_checkAggregator_exitCode(t *testing.T) {
 	t.Run("aggregator の一覧の欄が無ければ 2", func(t *testing.T) {
 		t.Parallel()
 
-		responses := without(func(k string) bool { return k != describeAggStatus && !strings.HasPrefix(k, aggCountsHead) })
+		responses := aggResponsesWithout(func(k string) bool { return k != describeAggStatus && !strings.HasPrefix(k, aggCountsHead) })
 		responses[describeAggregators] = ok(`{}`)
 
 		code, out := run(t, responses)
@@ -1144,17 +1181,7 @@ func Test_checkAggregator_exitCode(t *testing.T) {
 	t.Run("対応表の2つの env が同じアカウントなら、重複の診断を出して 2", func(t *testing.T) {
 		t.Parallel()
 
-		items := []string{}
-
-		for env, id := range aggIDs() {
-			switch env {
-			case "admin":
-			case "stg":
-				items = append(items, `"stg":"`+aggDev()+`"`)
-			default:
-				items = append(items, `"`+env+`":"`+id+`"`)
-			}
-		}
+		items := aggIDItemsStgAsDev()
 
 		responses := map[string]awsResult{
 			callerIdentity: callerOf(aggSecurity()), getAccountInfo: ok(okSecurityInfo), describeOrg: orgOf(auditOrgID),
@@ -1180,23 +1207,7 @@ func Test_checkAggregator_exitCode(t *testing.T) {
 		code, out, f := runIn(t, other, responses)
 		assert.Equal(t, 0, code, out)
 
-		lists := 0
-
-		for _, call := range f.calls {
-			if len(call) < 2 || call[0] != "configservice" {
-				continue
-			}
-
-			assert.Equal(t, []string{"--region", other}, call[len(call)-2:], call)
-
-			if call[1] == "describe-configuration-aggregators" {
-				lists++
-
-				assert.NotContains(t, call, "--configuration-aggregator-names")
-			}
-		}
-
-		assert.Equal(t, 1, lists)
+		assert.Equal(t, 1, assertConfigCallsIn(t, f.calls, other))
 	})
 }
 
@@ -1242,5 +1253,221 @@ func Test_envProviderRegion(t *testing.T) {
 			require.ErrorIs(t, err, want, content)
 			assert.Contains(t, err.Error(), key, content)
 		}
+	})
+}
+
+func Test_distinctAccountIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ID がすべて違えば nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, distinctAccountIDs(map[string]string{"dev": "111111111111", "prd": "222222222222"}))
+	})
+
+	t.Run("2つの env が同じ ID に解ければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		err := distinctAccountIDs(map[string]string{"dev": "111111111111", "prd": "111111111111"})
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, err.Error(), "111111111111")
+	})
+}
+
+func Test_idsWithinEnvs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("対応表の key がすべて envs に在れば nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, idsWithinEnvs(map[string]string{"dev": "111111111111"}, []string{"dev", "prd"}))
+	})
+
+	t.Run("envs に無い key があれば、key を出さずに errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		err := idsWithinEnvs(map[string]string{"stray": "111111111111"}, []string{"dev"})
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, err.Error(), "stray")
+	})
+}
+
+func Test_addResourceCounts(t *testing.T) {
+	t.Parallel()
+
+	n := func(v int64) *int64 { return &v }
+
+	t.Run("行の数を名前ごとに足す", func(t *testing.T) {
+		t.Parallel()
+
+		out := map[string]int64{"a": 1}
+		require.NoError(t, addResourceCounts(out, []resourceCount{{Group: "b", Count: n(2)}, {Group: "c", Count: n(0)}}, "op"))
+		assert.Equal(t, map[string]int64{"a": 1, "b": 2, "c": 0}, out)
+	})
+
+	for name, groups := range map[string][]resourceCount{
+		"名前の欠けた行があれば":  {{Count: n(1)}},
+		"数の欠けた行があれば":   {{Group: "b"}},
+		"負の数の行があれば":    {{Group: "b", Count: n(-1)}},
+		"既に在る名前の行があれば": {{Group: "a", Count: n(1)}},
+	} {
+		t.Run(name+"、operation を名指す errAWSResponse を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := addResourceCounts(map[string]int64{"a": 1}, groups, "op")
+			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), "op: ")
+		})
+	}
+}
+
+func Test_splitRegionCounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正の数だけを、宣言のリージョンの内と外に分けて数える", func(t *testing.T) {
+		t.Parallel()
+
+		resources, got, outside := splitRegionCounts(map[string]int64{"ap-northeast-1": 3, "us-east-1": 0, "eu-west-1": 2}, []string{"ap-northeast-1", "us-east-1"})
+		assert.Equal(t, int64(5), resources)
+		assert.Equal(t, 1, got)
+		assert.Equal(t, 1, outside)
+	})
+
+	t.Run("数が無ければ、どれも0を返す", func(t *testing.T) {
+		t.Parallel()
+
+		resources, got, outside := splitRegionCounts(nil, []string{"ap-northeast-1"})
+		assert.Zero(t, resources)
+		assert.Zero(t, got)
+		assert.Zero(t, outside)
+	})
+}
+
+func Test_accountCoverageGaps(t *testing.T) {
+	t.Parallel()
+
+	sources := []aggregatorSource{{env: "dev", id: "111111111111"}, {env: "prd", id: "222222222222"}}
+
+	t.Run("期待の外のデータの在るアカウントと、現れないデータの在ったアカウントを数える", func(t *testing.T) {
+		t.Parallel()
+
+		accounts := map[string]int64{"111111111111": 4, "333333333333": 1, "444444444444": 0}
+		seen := map[string]bool{"111111111111": true, "222222222222": true}
+
+		unknown, missing := accountCoverageGaps(accounts, sources, seen)
+		assert.Equal(t, 1, unknown)
+		assert.Equal(t, 1, missing)
+	})
+
+	t.Run("期待どおりなら、どちらも0を返す", func(t *testing.T) {
+		t.Parallel()
+
+		accounts := map[string]int64{"111111111111": 4}
+		seen := map[string]bool{"111111111111": true}
+
+		unknown, missing := accountCoverageGaps(accounts, sources, seen)
+		assert.Zero(t, unknown)
+		assert.Zero(t, missing)
+	})
+}
+
+// aggResponsesWithout は、okAggregatorResponses から、keep が偽を返す key を除いた応答。
+func aggResponsesWithout(keep func(string) bool) map[string]awsResult {
+	m := okAggregatorResponses()
+
+	for k := range m {
+		if !keep(k) {
+			delete(m, k)
+		}
+	}
+
+	return m
+}
+
+// aggIDItemsStgAsDev は、aggIDs から admin を除き、stg を dev と同じアカウントにした対応表の JSON の項目。
+func aggIDItemsStgAsDev() []string {
+	items := []string{}
+
+	for env, id := range aggIDs() {
+		switch env {
+		case "admin":
+		case "stg":
+			items = append(items, `"stg":"`+aggDev()+`"`)
+		default:
+			items = append(items, `"`+env+`":"`+id+`"`)
+		}
+	}
+
+	return items
+}
+
+// assertConfigCallsIn は、calls の configservice の呼び出しがどれも region で起動し、aggregator の一覧を名前で絞らないことを
+// 確かめ、aggregator の一覧を読んだ回数を返す。
+func assertConfigCallsIn(t *testing.T, calls [][]string, region string) int {
+	t.Helper()
+
+	lists := 0
+
+	for _, call := range calls {
+		if len(call) < 2 || call[0] != "configservice" {
+			continue
+		}
+
+		assert.Equal(t, []string{"--region", region}, call[len(call)-2:], call)
+
+		if call[1] == "describe-configuration-aggregators" {
+			lists++
+
+			assert.NotContains(t, call, "--configuration-aggregator-names")
+		}
+	}
+
+	return lists
+}
+
+func Test_placedEnvRegions(t *testing.T) {
+	t.Parallel()
+
+	baseline := func() options {
+		o := aggOptions()
+		o.usecase = path.Join(o.usecase, accountBaselineFromSectool)
+
+		return o
+	}
+
+	t.Run("記録を置く env なら、その root の provider のリージョンから組んだ集合を返す", func(t *testing.T) {
+		t.Parallel()
+
+		ab := baseline()
+		got, placed, err := placedEnvRegions(aggOptions(), &ab, "dev", "aws")
+		require.NoError(t, err)
+		assert.True(t, placed)
+		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, got)
+		assert.Equal(t, "dev", ab.env)
+	})
+
+	t.Run("記録を置かない env なら、root の providers.tf を読まずに偽を返す", func(t *testing.T) {
+		t.Parallel()
+
+		files := aggFiles()
+		files[path.Join(testUsecase, accountBaselineFromSectool, abMainFile)] = abMainSkipping("stg")
+		delete(files, path.Join(testUsecase, envRootsFromSectool, "stg", "providers.tf"))
+
+		o := aggOptions()
+		o.readFile = readFiles(files)
+		ab := o
+		ab.usecase = path.Join(o.usecase, accountBaselineFromSectool)
+
+		_, placed, err := placedEnvRegions(o, &ab, "stg", "aws")
+		require.NoError(t, err)
+		assert.False(t, placed)
+	})
+
+	t.Run("partition の集合が無ければ errDeclShape を返す", func(t *testing.T) {
+		t.Parallel()
+
+		ab := baseline()
+		_, _, err := placedEnvRegions(aggOptions(), &ab, "dev", "aws-cn")
+		require.ErrorIs(t, err, errDeclShape)
 	})
 }
