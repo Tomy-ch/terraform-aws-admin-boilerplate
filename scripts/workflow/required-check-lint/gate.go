@@ -1096,7 +1096,7 @@ func typesFindings(d wfDoc, types []string) []lintreport.Finding {
 // stepFindings は、job j の steps に make の入口 s.run をちょうど1つ起動する step が在り、job と step が判定の
 // 失敗を成功へ変えず、make の振る舞いを替えない形であることを検査します。job は continue-on-error・env・defaults・
 // container を持たず、判定の step は s.keys の key だけを持ち、env は s.env の key だけを持つ。判定の step より前の
-// step は、egress が生成した bullfrog の三つ組（harden.GeneratedLines）のほかに run: を持たない —— run: は
+// step は、egress が生成した bullfrog の三つ組（harden.GeneratedLines）と、s.inline に一致する取得の step のほかに run: を持たない —— run: は
 // $GITHUB_ENV へ書いて判定の step の環境を替えられる。run: は字面で一致させるので、`||` や `;` の後続は一致しない。
 func stepFindings(id string, d wfDoc, j wfJob, s stepSpec) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -1303,7 +1303,7 @@ func lineVerifyTriggerFindings(d wfDoc, prefixes []string) []lintreport.Finding 
 }
 
 // calledFindings は、検査の宣言が名指す各 workflow を、宣言の順に1度ずつ検査します。解釈できなかった workflow は
-// [gateFindings] が違反として返しているので、ここでは飛ばす。want は、起動条件と concurrency を生成する workflow。作れなかった
+// [gateFindings] が違反として返しているので、ここでは飛ばす。want は、起動条件・題・concurrency を生成する workflow。作れなかった
 // （nil）ときは、どの workflow の concurrency も見ない。
 func calledFindings(in gateInput, want map[string]checktriggers.Regions, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -1333,7 +1333,8 @@ func calledFindings(in gateInput, want map[string]checktriggers.Regions, byName 
 // calledWorkflowFindings は、検査の workflow 1つを検査します（決定17・19）。走らせるかどうかは宣言だけが決めるので、job は
 // if: で skip しない。job の if: は、前の job の失敗でも走らせる always() だけを許す。gate は run の結論だけを読むので、job が
 // 1つも無いことと、失敗を成功に変える continue-on-error も違反にする。取り消しの単位は、生成した workflow の concurrency
-// （[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。step は [checkStepFindings] が見る。called が真
+// （[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。結果を Pull Request へ書くだけの job
+// （[isCommentJob]）は、if: と continue-on-error の規則から外す。step は [checkStepFindings] が見る。called が真
 // （ほかの workflow が呼ぶ）なら、workflow_call を持つことも課す。
 func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -1348,6 +1349,9 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 		add(1, "に job が1つもありません。何も検査しないまま終わります")
 	}
 	for _, j := range d.jobs {
+		if isCommentJob(d, j) {
+			continue
+		}
 		if k, _ := j.get(continueOnErrorKey); k != nil {
 			add(k.Line, "の job `%s` が %s を持っています。job が落ちても run が成功し、gate が緑になります", j.id, continueOnErrorKey)
 		}

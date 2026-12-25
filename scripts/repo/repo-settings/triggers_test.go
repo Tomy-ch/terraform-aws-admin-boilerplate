@@ -115,7 +115,7 @@ func Test_renderBranchSets(t *testing.T) {
 		writeFile(t, root, checksdecl.File, triggerChecks)
 		want, err := checkTriggers(root, setDecl)
 		require.NoError(t, err)
-		good, err := checktriggers.Replace([]byte("on:\n  workflow_call:\njobs:\n"), want["a.yaml"])
+		good, err := checktriggers.Replace([]byte("name: X\non:\n  workflow_call:\njobs:\n"), want["a.yaml"])
 		require.NoError(t, err)
 		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), string(good))
 		_, marks, err := renderBranchSets(root, setDecl, nil)
@@ -172,14 +172,15 @@ func Test_checkTriggers(t *testing.T) {
 func Test_sameTriggers(t *testing.T) {
 	t.Parallel()
 
-	r := checktriggers.Regions{On: "  push:\n", Concurrency: "concurrency: a\n"}
-	src, err := checktriggers.Replace([]byte("on:\njobs:\n"), r)
+	r := checktriggers.Regions{On: "  push:\n", Title: "run-name: a\n", Concurrency: "concurrency: a\n"}
+	src, err := checktriggers.Replace([]byte("name: X\non:\njobs:\n"), r)
 	require.NoError(t, err)
 	require.NoError(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": r}))
-	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {On: r.On}}), errBranchSet, "concurrency の違い")
-	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {Concurrency: r.Concurrency}}), errBranchSet, "on の違い")
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {On: r.On, Title: r.Title}}), errBranchSet, "concurrency の違い")
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {On: r.On, Concurrency: r.Concurrency}}), errBranchSet, "題の違い")
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {Title: r.Title, Concurrency: r.Concurrency}}), errBranchSet, "on の違い")
 	require.ErrorIs(t, sameTriggers(src, "b.yaml", map[string]checktriggers.Regions{"a.yaml": r}), errBranchSet, "起動しない workflow")
-	empty, err := checktriggers.Replace([]byte("on:\njobs:\n"), checktriggers.Regions{})
+	empty, err := checktriggers.Replace([]byte("name: X\non:\njobs:\n"), checktriggers.Regions{})
 	require.NoError(t, err)
 	require.ErrorIs(t, sameTriggers(empty, "b.yaml", nil), errBranchSet, "起動しない workflow の空の区間")
 	require.ErrorIs(t, sameTriggers([]byte(checktriggers.EndMarker), "a.yaml", nil), checktriggers.ErrMarkers)

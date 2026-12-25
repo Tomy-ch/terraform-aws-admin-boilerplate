@@ -122,15 +122,16 @@ than in an ordinary repository.
 16. Do not place `paths:` on the Pull Request trigger of a workflow that reports a context a ruleset requires directly.
     `branches:` may be placed only as a list generated from the declaration of decision 1 that is the same set as the targets of the rulesets that
     require that context (decision 3). The workflows of the checks the gate (decision 17) waits for, other than the plan checks, start themselves on `pull_request`, with `branches:`,
-    `paths:` and `types:` and a `concurrency` generated from the declaration of the mapping between checks and paths.
+    `paths:` and `types:` and a `concurrency` generated from the declaration of the mapping between checks and paths. The title of those workflows' runs (`run-name`) is generated as well, and carries the number
+    and the base of the Pull Request.
 17. Whether the checks of a Pull Request pass is decided by one gate. The gate reads a single declaration of the mapping between checks and paths from the commit of the Pull Request's
-    base, and decides once, when it starts, the set of checks that must run on that Pull Request.
+    base and from the tree of the merge result, and decides once, when it starts, the set of checks that must run on that Pull Request. A check that must run by either declaration is a check that must run,
+    and a check that either declaration counts in pass or fail is counted in pass or fail. A check absent from the declaration of the merge result's tree is not waited for when it has the mark of decision 18.
     **Only the declaration holds the condition for whether a check runs.** The trigger conditions of each check's workflow are generated from the declaration, and a check
-    does not skip a job by its own trigger condition. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
-    for that check's workflow file against the commit of the Pull Request's head (the latest attempt of the newest run). A run created earlier than one minute before the gate's run
-    was created is not counted, and is treated as not yet created. It does not read commit statuses or check runs.
-    The gate succeeds only when all the checks that must run succeed. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
-    A check absent from the base's declaration and present only in the declaration of the Pull Request's tree runs with the values of the declaration of the Pull Request's tree, and is counted in pass or fail.
+    does not skip a job by its own trigger condition. The one exception is a job that inspects nothing and only writes the check's result to the Pull Request; it runs only on the Pull Request event, and its result does not change the run's conclusion. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
+    for that check's workflow file against the commit of the Pull Request's head (the latest attempt of the newest run). Only a run whose title shows a Pull Request number and a base that match the number
+    of the Pull Request being judged and its current base is counted; any other run is treated as not yet created. It does not read commit statuses or check runs.
+    The gate succeeds only when all the checks that must run succeed and the head and the base of the Pull Request have not changed since the gate started. Until 2 minutes after the gate starts, it does not decide pass or fail from the conclusions of runs. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
 
     A check that inspects the tree after the samples are removed is marked in the declaration, and is selected not by path but by
     whether the change concerns the removal. A change that meets any of the following concerns the removal.
@@ -151,7 +152,8 @@ than in an ordinary repository.
 
     - the run of a check that must run is not created within 5 minutes of the gate starting (the check is named)
     - the conclusion of the run of a check that must run is not success (including skipped, cancelled and failure)
-    - failure of the run of a declared check that must not run
+    - a run of a declared check that must not run exists, and its conclusion is not success
+    - a check present in the base's declaration is absent from the declaration of the merge result's tree, and the base's declaration does not hold, for that check, the mark that it may be removed and the reason. When the mark exists, the removed check is named in a warning
     - failing to determine the set of checks that must run
     - the runs of the checks that must run are not all completed within 60 minutes of starting (the checks not created and not completed are named)
 
@@ -166,11 +168,11 @@ than in an ordinary repository.
     - For each context required directly, exactly one job that reports it exists, and it is not a job inside a reusable
       workflow
     - The Pull Request trigger of that workflow follows decision 16
-    - The trigger conditions of each declared check's workflow match those generated from the declaration, and no workflow file is held by two checks.
+    - The trigger conditions and the run title of each declared check's workflow match those generated from the declaration, and no workflow file is held by two checks.
       No workflow absent from the declaration starts on a Pull Request into the gate's target branches
     - The jobs of the gate and the line verification hold only the steps that query the runs
     - The set of checks the line verification (decision 37) receives matches the declaration in both directions
-    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions
+    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions (except the job that only writes the result to the Pull Request, decision 17)
     - The name of the line verification's context is not present in workflows that start on other events (decision 38)
 
 20. The checks of decision 19, the gate and the line verification take the declarations themselves as input. None of them holds its own list
@@ -508,11 +510,10 @@ statuses.
   if it does not, the gate skips them, and the line verification runs them on the line's push). That the declaration's classification of "checks determined by the tree alone" is
   correct. That a Pull Request in the same repository reports a context of the same name as the gate or the line verification in its own job
   (decision 34). The required judgment when the same commit has several gate checks of the same name (cancellation and re-run). That the gate's judgment code
-  (scripts/release/ci-gate) is also from the Pull Request side. That a Pull Request removing a check from the check declaration is not
-  judged by the removed check (the removal appears in the declaration's diff, and the code owner's review catches it).
+  (scripts/release/ci-gate) is also from the Pull Request side. That a Pull Request rewrites the title of the runs of a check's workflow
+  (as in decision 31, the definition is from the Pull Request side).
   That GitHub's `paths:` judgment matches the declaration's paths judgment (if they differ, the check is failed after 5 minutes as not started).
   That a check matching only files beyond the first 3,000 of the diff starts, since GitHub's `paths` evaluation looks at only the first 3,000 files of the diff (the gate fails it as not started, which falls on the side where merge is impossible).
-  That the gate does not count a run that ran against the base before a retarget, when the base of the Pull Request is retargeted within one minute of the runs of the checks for its head being created.
   That a change to the branch declaration that narrows the targets so that a line no longer carries any plan passes the gate (the gate fails it because the workflow that calls the plans together, which the base's declaration has it wait for, does not start).
   That the queries fit within the API rate limit (beyond it, the gate waits, and fails on the timeout)
 - Not guaranteed (the admin admission): even for admin, the check of decision 40 does not check the tip of the default branch or the tree of the completed
@@ -541,9 +542,10 @@ statuses.
   confirm a change that concerns the removal and one that does not. Confirm the distance from a marker with the boundary pair of 3 and 4 lines.
   Confirm that a change whose regions cannot be interpreted concerns the removal, and that the gate fails when the diff cannot be taken.
 - Unit Test (the queries of scripts/release/ci-gate): confirm an expected set of zero checks, a run not created within 5 minutes, a conclusion that is not success, the 60-minute timeout,
-  failure of a check that must not run, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
+  a conclusion that is not success on a check that must not run, a run whose title shows a different Pull Request number or base and a run whose title cannot be read (neither is counted), the presence and absence of the mark that a check may be removed,
+  the 2-minute boundary, a change of the head or the base right before passing, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
   The runs API and the clock are replaced
-- Static Analysis (make check-triggers-check): the trigger conditions of each check's workflow match those generated from the declaration
+- Static Analysis (make check-triggers-check): the trigger conditions and the run title of each check's workflow match those generated from the declaration
 - Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. The target of the common ruleset
   is the whole set of protected targets. For each deployment branch that has an env there is exactly one ruleset, and its required is
   the generated list

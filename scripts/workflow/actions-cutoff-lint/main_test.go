@@ -83,6 +83,14 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "判定の step を持つ job 1 件")
 	})
 
+	t.Run("正常な workflow があっても、別の workflow を読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		dir := writeWorkflows(t, map[string]string{"a.yaml": sound, "j.yaml": judged})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "z.yaml")))
+		var out bytes.Buffer
+		require.ErrorContains(t, run([]string{"-workflows", dir}, &out), "z.yaml")
+	})
+
 	t.Run("timeout-minutes が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		src := "jobs:\n  lint:\n    runs-on: x\n"
@@ -503,4 +511,63 @@ func Test_checkCommentStep(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_checkCommentJob(t *testing.T) {
+	t.Parallel()
+
+	src := func(head string) string {
+		return strings.Replace(sound, "    timeout-minutes: 10\n", "    timeout-minutes: 10\n"+head, 1)
+	}
+	for name, head := range map[string]string{
+		"待つ job が無ければ、job の if: を問わない": "    if: github.event_name == 'pull_request'\n",
+		"always() なら通る":       "    needs: [scan]\n    if: always() && github.event_name == 'pull_request'\n",
+		"cancelled() なら通る":    "    needs: scan\n    if: success() || cancelled()\n",
+		"折り畳んだ always() なら通る": "    needs: [scan]\n    if: >-\n      always()\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, scanWorkflow("a.yaml", src(head)).findings)
+		})
+	}
+
+	for name, c := range map[string]struct {
+		head string
+		line int
+	}{
+		"if: が無ければ、job の行に違反":       {"    needs: [scan]\n", 2},
+		"イベントだけの if: は、その行に違反":      {"    needs: [scan]\n    if: github.event_name == 'pull_request'\n", 5},
+		"failure() は打ち切りに到達しないので違反": {"    needs: [scan]\n    if: failure()\n", 5},
+		"引用符付きの needs も待つ job":      {"    \"needs\" : [scan]\n    if: failure()\n", 5},
+		"行末のコメントの always() は数えない":   {"    needs: [scan]\n    if: failure() # always()\n", 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := scanWorkflow("a.yaml", src(c.head)).findings
+			require.Len(t, got, 1)
+			assert.Equal(t, c.line, got[0].Line)
+			assert.Contains(t, got[0].Message, "job の if: が打ち切りに到達しません")
+		})
+	}
+
+	t.Run("コメントしない job の if: は見ない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, scanWorkflow("a.yaml", "jobs:\n  a:\n    timeout-minutes: 1\n    needs: [b]\n    steps:\n      - run: x\n").findings)
+	})
+}
+
+func Test_jobNodes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("jobs: の mapping を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotNil(t, mapValue(jobNodes("jobs:\n  a: {}\n"), "a"))
+	})
+
+	for name, src := range map[string]string{"読めない": "jobs: [\n", "空": "", "jobs: が無い": "on: push\n"} {
+		t.Run(name+"なら nil", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, jobNodes(src))
+		})
+	}
 }

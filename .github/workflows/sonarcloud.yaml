@@ -1,4 +1,7 @@
 name: SonarCloud
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 保守性（重複・複雑度）の報告。必須検査にせず、quality gate の結果では落とさない。Pull Request の
 # 解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば findings の job を落とす（ADR-0501 決定6）。
@@ -8,7 +11,7 @@ name: SonarCloud
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

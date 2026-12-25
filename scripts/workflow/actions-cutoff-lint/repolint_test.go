@@ -182,12 +182,10 @@ func Test_repoLintCallers(t *testing.T) {
 	assert.Contains(t, got, "scheduled-verify.yaml:call-repo-lint")
 }
 
-// stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
-// step の id を返します。選びの式を持たない step は選ぶ。
-func stepSelectionIDs(t *testing.T, input string) []string {
+// stepSelectionIDs は、workflow raw の job repo-lint の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
+// step の id を返します。選びの式を持たない step は選ぶ。判定の step より後ろの step は、判定の対象ではないので含めない。
+func stepSelectionIDs(t *testing.T, raw []byte, input string) []string {
 	t.Helper()
-	raw, err := os.ReadFile(repoLintFile)
-	require.NoError(t, err)
 	var doc yaml.Node
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
 	steps := mapValue(mapValue(mapValue(doc.Content[0], "jobs"), "repo-lint"), "steps")
@@ -199,7 +197,10 @@ func stepSelectionIDs(t *testing.T, input string) []string {
 			started = true
 			continue
 		}
-		if !started || id == "" || scalar(st, "name") == judgeStep {
+		if scalar(st, "name") == judgeStep {
+			break
+		}
+		if !started || id == "" {
 			continue
 		}
 		cond := scalar(st, "if")
@@ -222,7 +223,9 @@ func Test_repoLintJudge_selection(t *testing.T) {
 
 	t.Run("選びが空なら、検査の step の if: の選びがどれも真で、その集合が RESULTS の行と一致する", func(t *testing.T) {
 		t.Parallel()
-		ids := stepSelectionIDs(t, "")
+		raw, err := os.ReadFile(repoLintFile)
+		require.NoError(t, err)
+		ids := stepSelectionIDs(t, raw, "")
 		var refs []string
 		for _, r := range rows {
 			ref, _, ok := resultRef(r.value)
@@ -230,9 +233,19 @@ func Test_repoLintJudge_selection(t *testing.T) {
 			refs = append(refs, ref)
 		}
 		assert.ElementsMatch(t, refs, ids)
-		assert.Equal(t, []string{"clean-tree"}, stepSelectionIDs(t, `["repo-lint"]`), "部分を1つも名指さない入力では、選びを持たない step だけが残る")
+		assert.Equal(t, []string{"clean-tree"}, stepSelectionIDs(t, raw, `["repo-lint"]`), "部分を1つも名指さない入力では、選びを持たない step だけが残る")
 	})
 
+}
+
+func Test_stepSelectionIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("準備の step より前と、判定の step より後ろの、id を持つ step は数えない", func(t *testing.T) {
+		t.Parallel()
+		src := "jobs:\n  repo-lint:\n    steps:\n      - id: before\n      - id: " + setupID + "\n      - id: one\n      - run: x\n      - name: " + judgeStep + "\n      - id: after\n"
+		assert.Equal(t, []string{"one"}, stepSelectionIDs(t, []byte(src), ""))
+	})
 }
 
 func Test_repoLintJudge_raw(t *testing.T) {

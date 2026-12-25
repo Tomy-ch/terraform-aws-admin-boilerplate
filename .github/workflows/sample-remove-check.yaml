@@ -1,4 +1,7 @@
 name: Sample Remove Check
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 取り除く区分（サンプルと費用の掛かる道具）の印と manifest が壊れていないことと、実際に取り除いた後の木に印が残らず、
 # Terraform の書式が保たれることを確かめる。印は取り除くときに初めて解釈されるので、壊れた印は派生リポジトリで初めて表に出る。
@@ -7,7 +10,7 @@ name: Sample Remove Check
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

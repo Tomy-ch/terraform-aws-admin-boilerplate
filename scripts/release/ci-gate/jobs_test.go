@@ -60,7 +60,7 @@ func Test_addFailedJobs(t *testing.T) {
 			{Required: true, State: stateOK, RunID: 2},
 			{State: stateFailed, RunID: 3},
 			{Required: true, State: stateFailed},
-			{Required: true, State: stateAmbiguous, RunID: 4},
+			{Required: true, State: stateNotMade, RunID: 4},
 		}
 		addFailedJobs(context.Background(), list, rows, &bytes.Buffer{})
 		assert.Equal(t, [][2]int64{{1, 3}}, ids)

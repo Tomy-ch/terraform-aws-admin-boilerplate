@@ -60,7 +60,8 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 "checks.json" of [`.github/settings/README.md`](../settings/README.md)). The judgment is owned by `scripts/release/ci-gate` (`poll`).
 
 - **Only the declaration holds the conditions for running.** Each check's workflow, other than those a grouping workflow starts (next item), starts itself on `pull_request`. Its `types`, `branches`, and `paths`
-  (between `# check-triggers:begin` and `# check-triggers:end`) and its top-level `concurrency` (between `# check-triggers-concurrency:begin` and
+  (between `# check-triggers:begin` and `# check-triggers:end`), the title of its runs (`run-name`, between `# check-triggers-title:begin` and
+  `# check-triggers-title:end`), and its top-level `concurrency` (between `# check-triggers-concurrency:begin` and
   `# check-triggers-concurrency:end`) are written from `checks.json` and `branches.json` by `make check-triggers-apply`, and `make check-triggers-check`
   fails on drift (the `check-triggers/` and `lib/checktriggers/` rows of [`scripts/README.md`](../../scripts/README.md)). A check does not skip a job on its own condition
 - **Checks that GitHub's triggers cannot select are started by a grouping workflow.** The checks whose `select` is `removal` are started together by
@@ -68,27 +69,28 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   Job `select` (`make ci-changes`) judges with the same rules as the gate, and the per-check job `call-<name>` calls only the selected ones via `workflow_call`.
   `plan-gate.yaml` calls plan only after `detect-infra-code` succeeds ("Dependency on infra-code detection"). The gate receives those checks
   through the run of the grouping workflow. If `select` does not succeed, the calls are skipped and that run does not end in success
-- **The declaration is read from the base commit.** The gate and job `select` read `checks.json` and `branches.json` from the tree of the Pull Request's
-  base commit (the first parent of the merge commit `github.sha`, whose tree the workflow definition comes from), and judge checks present in both with the base values. Judging with the Pull Request's tree would let that Pull Request
-  skip its own check by changing one line of the declaration
-- **Only additions and removals of checks are read from the declaration in the Pull Request's tree.** A check present only in the Pull Request tree's `checks.json` (an added
-  check) runs and is judged with that value. A check present only in base is, if the merge-base of base and head also has it (a check the Pull Request removed), not judged in that Pull Request;
-  if the merge-base does not have it (a check base added after the branch point), it is judged with the base values.
-  The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
+- **The declaration is read from the base commit and from the merge result.** The gate and job `select` read `checks.json` and `branches.json` from the tree of the Pull Request's
+  base commit (the first parent of the merge commit `github.sha`) and from the tree of that merge commit, which the workflow definitions come from. A check that must run by either declaration
+  must run, and a check that either counts toward pass/fail is counted. Changing one line of the declaration does not let a Pull Request skip its own check
+- **Removing a check needs a mark that is already in base.** A check present in base and absent from the merge result fails the gate unless the base declaration has
+  `removable` (the reason it may be removed) for that check. With the mark, the gate does not wait for the check and names it in a warning. To remove a check
+  without the mark, first land a Pull Request that adds `removable`
+- **Reverting the gate to a version that does not know `removable` takes two Pull Requests.** The gate runs the code of the merge result and reads base's `checks.json`, and it rejects unknown
+  keys, so a single revert fails while base still has the key. First land a Pull Request that removes every `removable`, then revert the rest
 - **The gate decides the checks that must run once and queries their runs.** Job `gate` (`make ci-gate-poll`) decides, once at start, the checks that must run with the same
-  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied to a Pull Request into the same base or to none; when the newest run of a workflow file cannot be attributed to this base alone, that check fails instead of falling back to an older run. It judges by the conclusion
-  of the newest run (its latest attempt) per workflow file. Runs created more than 1 minute before the gate's own run are not counted, so after base is changed on the
-  same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read`, `contents: read`,
+  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA. It judges by the conclusion
+  of the newest run (its latest attempt) per workflow file. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read`, `contents: read`,
   and `pull-requests: read`
-- **The gate confirms by the list of Pull Requests that the runs are its own.** The Pull Requests GitHub shows on a run are the ones open from that head branch at the time of reading, not
-  the one that started it, and for a Pull Request from a fork there are none. Before passing, and whenever a run new enough to count is tied to no Pull Request, the gate reads the list of Pull Requests with that head
-  branch, closed ones included, and counts the runs only when it shows its own Pull Request and none with the same commit into another base, apart from those closed more than 1 minute before the
-  gate's own run was created. Otherwise the check fails, and closing the other Pull Request and pushing a new commit separates them
+- **The gate tells its own runs by their title.** The generated `run-name` titles a run on a Pull Request `pr=<number> base=<branch> action=<action>`. The gate counts only the
+  runs whose title shows the number and the current base of its own Pull Request, and treats any other run as not yet created. Runs of a Pull Request with the same head into another base,
+  and runs from before a retarget, are therefore not read
+- **The gate does not decide in its first 2 minutes, and checks again right before passing.** Until 2 minutes after its start it does not decide from the conclusions of runs, so that a run
+  listed late is seen. Right before passing it reads the Pull Request, and fails when the head or the base has changed since it started
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
-  pass when they have no run, and otherwise must be completed and not `failure`. A run's state and conclusion are judged by value only once it is attributed to this base alone (tied to at least one Pull Request, all into this base); the presence of required fields is checked for every run read, before narrowing. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
+  pass when they have no run, and otherwise must be `success`. The presence of the required fields is checked for every run read, before narrowing. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
   60 minutes (the job's `timeout-minutes` is longer than that; both are counted from the start of the judgment program, a little after the job starts), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary,
-  with links to the runs, and, for counted checks only, the failed jobs and steps and the next step when a check failed, was not created, or could not be attributed
+  with links to the runs, and, for counted checks only, the failed jobs and steps and the next step when a check failed or was not created
 - **Rerun the gate after rerunning a failed check.** A rerun of a check does not start the gate. Once the check has succeeded, rerun the gate. Its 5 and 60 minutes are counted anew
 - **A check with parts selects steps within its job.** A check whose `checks.json` entry has `parts` (`repo-lint`)
   has one or more steps per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
@@ -99,7 +101,9 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   reads only the conclusion of that run. The shape is checked by `make required-check-lint` and `make actions-cutoff-lint`
 - **A new head cancels the gate of the earlier head.** The `concurrency` of `pr-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
   reports. If the gate's run cannot start, `gate` is not reported and the merge stops (ADR-0603 decision 18)
-- **It also triggers on `edited`.** The judgment depends on base, so it reruns when base is changed. Skipping title-only edits with a job `if:` would make `gate` skipped (counted as success) and could overwrite a failed `gate`, so it does not skip. Multiple `gate` checks on the same SHA are accepted (ADR-0603's non-guarantees)
+- **After changing the base, push or reopen the Pull Request.** The checks do not trigger on `edited`, so a changed base does not start them, and the gate, which counts only runs for the
+  current base, fails unless the same head already has them. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
+- **Only the gate triggers on `edited`.** The judgment depends on base, so it reruns when base is changed. Skipping title-only edits with a job `if:` would make `gate` skipped (counted as success) and could overwrite a failed `gate`, so it does not skip. Multiple `gate` checks on the same SHA are accepted (ADR-0603's non-guarantees)
 
 ### Line verification
 
@@ -188,7 +192,7 @@ are in the `required-check-lint/` row of [`scripts/README.md`](../../scripts/REA
   `deploy-env:<that env>` if only one `deploy-<branch>` does). The workflow of a context required by a `deploy-<branch>` ruleset has, in `pull_request` `types`,
   `opened`, `synchronize`, `reopened`, `edited`
 - The line ruleset's required checks are exactly the one `gate`
-- Between the check-triggers markers of the workflows of checks that start themselves and of `removal-gate.yaml` and `plan-gate.yaml` (the triggers and the workflow's
+- Between the check-triggers markers of the workflows of checks that start themselves and of `removal-gate.yaml` and `plan-gate.yaml` (the triggers, the run title, and the workflow's
   `concurrency`), the text is the same as what `make check-triggers-apply` writes from the declaration. No other workflow has the markers, no two checks share one workflow,
   no check uses the name of a grouping workflow, and no workflow absent from the declaration starts on a Pull Request to a line
 - `pr-gate.yaml` triggers only on `pull_request`, its `concurrency` is only the fixed group and `cancel-in-progress: true`, and it has only job `gate`.
@@ -231,12 +235,18 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
 - **Their `pull_request` trigger, and their `push` trigger if line verification waits for them, are only the generated ones.** The workflow of a check that starts itself places these only between the check-triggers markers ("Pull Request gate").
   The checks a grouping workflow starts trigger on neither.
   A `schedule` trigger, and the `push` trigger of a check line verification does not wait for (code scanning after a merge to a protected branch, etc.), may be held by the workflow itself
-- **A job `if:` may be placed only when its value is exactly `always()`.** If a check's workflow skips a job on its own condition,
+- **A job `if:` may be placed only when its value is exactly `always()`,** except in the job `comment` below. If a check's workflow skips a job on its own condition,
   the run ends in success without checking. `always()` is a condition on the side that runs the job and creates no skip
   - `report` of `sonarcloud.yaml` has this. It writes scan failures to the Pull Request too, and the event is looked at in the `if:` of the step that writes to the Pull Request <!-- sonarcloud:line -->
 - **A step of a required check does not skip the check by its own condition.** A skipped step does not fail the job, so the run ends in success without checking.
-  A condition on the event is placed only on a step that writes to the Pull Request, and `continue-on-error` only there and on a step that sends SARIF. The permitted terms, and what is not
+  `continue-on-error` is placed only on a step that sends SARIF. The permitted terms, and what is not
   inspected (such as conditions inside the shell of `run:`), are owned by the `required-check-lint/` row of [scripts/README.md](../../scripts/README.md)
+- **In a required check, only the job `comment` writes to the Pull Request.** The jobs that run the check execute code fetched from outside, so their token has no `pull-requests: write`. The check job hands over
+  the status and the title as job outputs and the body as an artifact, and `comment` waits for every other job, downloads the body, and calls `upsert-pr-comment`. It inspects nothing, so it is the one job that skips
+  on its own condition (it runs only on a Pull Request) and the one job with `continue-on-error` (ADR-0603 decision 17). `make required-check-lint` holds it to that shape; a job of that name with any other step is an ordinary check job.
+  A workflow that calls the check still grants `pull-requests: write`, because GitHub does not let a called job exceed its caller; the check jobs do not receive it.
+  If the download itself fails, the comment reads as cut off although the check finished; the verdict of the check is unchanged.
+  On a Pull Request from a fork the token is read-only, so no comment appears and the verdict is unchanged
 - **Only the generated top-level `concurrency` is placed.** The `concurrency` of a workflow that starts itself is generated with its triggers, so that a later start cancels the previous run.
   The group is separated by ref for Pull Requests and pushes and by run for other events, and, for the checks the same run calls again on the removed tree, also by input `remove_samples`.
   The group of a called workflow is evaluated with the caller's `github`. Jobs have no `concurrency`, and a workflow that triggers only on `workflow_call` has no top-level `concurrency` either;
@@ -969,6 +979,7 @@ left a comment, things nobody asked about would pile up and bury the one comment
 
 The verdict is carried by the `status` of `upsert-pr-comment`. Only the string `success` suppresses comment creation;
 any other value — including the empty string a cut-off job leaves — creates a comment.
+In a required check, the job `comment` posts it, not the job that ran the check ("Check workflows").
 
 **Silence is not a report of a fix.** `success` suppresses *creation*, not updates. A check that failed on the previous push
 overwrites its own red comment in place with the green result. The reader learns that the failure was resolved
@@ -977,7 +988,7 @@ in the place where it was reported — not by noticing an absence.
 **The verdict is derived from the positive side.** If a preceding step emits a `status`, pass it; if the clean state is expressed by a count or
 flag, test that value itself (`steps.<id>.outputs.count == '0' && 'success' || 'findings'`).
 Do not test the findings side. The difference shows **when the producing step did not run** —
-the output becomes empty, which is not the clean value, so the check reports instead of falling silent. Written the other way round, every run that ended midway
+the output becomes empty, which is not the clean value (the same holds for a job output handed to `comment`), so the check reports instead of falling silent. Written the other way round, every run that ended midway
 looks like a pass.
 
 ## Job cutoff
@@ -991,7 +1002,8 @@ Actions prepends an implicit `success() &&` to an `if:` that contains no status 
 skips the comment step and leaves no trace on the Pull Request — while `Fail if …` usually has
 `always()`, so the check turns red. **A red with no readable reason is worse than either half.**
 The condition needs `always()` or `cancelled()`. `failure()` does not qualify — it is
-false in a cancelled job.
+false in a cancelled job. The same holds for the `if:` of a job that comments and waits for other jobs with `needs`:
+without it, the failure of the awaited job skips the comment too.
 
 **Absence of the body file is reported as a cutoff, not as a step failure.** A job cut off early does not reach the step that writes the file,
 so absence is the normal shape of exactly the case in which the comment must survive.
@@ -1001,7 +1013,8 @@ stating that the job did not run.
 **Absence is only half of the check, so the caller also passes a cutoff heading.** Many check steps
 stream output to the body file with `tee` and set `title` later from the exit code. A job cut off midway through the check
 leaves **a half-written file**, which the action cannot distinguish from a finished one. The caller
-carries the other half with `${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}`.
+carries the other half with `${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}`
+(`needs.<job>.outputs.<name>` when another job comments).
 Beware a GitHub expression trap — `cond && '' || X` always becomes `X`. The empty string is falsy, so put the heading on the
 truthy side.
 
@@ -1023,6 +1036,7 @@ yet gets 15 minutes.
 | `go-lint.yaml:go-lint`, `go-lint.yaml:go-fmt-check` | 15 | Same as above (new) |
 | `deploy-gate-<env>.yaml:detect-infra-code`, `plan-gate.yaml:detect-infra-code`, `terraform-apply.yaml:apply-infra-code-gate`, `terraform-apply.yaml:apply-resource-order-check`, `terraform-apply.yaml:apply-layer-check`, `terraform-apply.yaml:apply-root-check` | 15 | Same as above (new) |
 | `removal-gate.yaml:select`, `plan-gate.yaml:select`, `repo-lint.yaml:select` | 10 | No measurable completed run (new). Runs only the change judgment (`make ci-changes`) |
+| The job `comment` of each required check | 10 | No measurable completed run (new). Only downloads the body and posts it. A job of the same work in another workflow took at most 87 seconds in its six most recent runs |
 | `pr-gate.yaml:gate` | 70 | Longer than the 60-minute polling limit of `make ci-gate-poll`, so that the gate reaches its own verdict before the job is cut off |
 | The 3 jobs of `terraform-unlock.yaml` | 15 | Same as above (new). Unlike the apply job, does not call terraform |
 | `terraform-apply.yaml:revert-plan`, `terraform-apply.yaml:revert-push` | 15 | Same as above (new). Does not call terraform |
@@ -1437,7 +1451,8 @@ the fence is added** — a body cut there loses its closing fence.
 - **Do not pass secrets to jobs that comment on PRs.** Secret masking covers only the path by which the runner takes job output
   into the log. Bytes a step writes to a file with `tee` do not go through it, and
   `upsert-pr-comment` reads the body from exactly that file. A value that looked masked in the log lands raw in the published
-  comment. `make pr-comment-secret-lint` fails when anything other than `GITHUB_TOKEN` is passed to a job that uses this action.
+  comment. `make pr-comment-secret-lint` fails when anything other than `GITHUB_TOKEN` is passed to a job that uses this action,
+  or to a job whose artifact such a job downloads by `artifact-ids`.
   The check reads only direct `secrets` references, so it can be bypassed via
   `needs.<job>.outputs` — **what holds is the rule, not the linter.**
 - **`upsert-pr-comment` matches its own comments by the bot author and the leading marker.** In a public repository

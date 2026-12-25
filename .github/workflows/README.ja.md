@@ -62,7 +62,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 [`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
 
 - **走らせる条件は宣言だけが持つ。** 各検査の workflow は、束ねる workflow が起動するもの（次の項）を除き、`pull_request` で自身を起動する。その `types`・`branches`・`paths`
-  （`# check-triggers:begin` と `# check-triggers:end` の間）と最上位の `concurrency`（`# check-triggers-concurrency:begin` と
+  （`# check-triggers:begin` と `# check-triggers:end` の間）、run の題（`run-name`。`# check-triggers-title:begin` と
+  `# check-triggers-title:end` の間）、最上位の `concurrency`（`# check-triggers-concurrency:begin` と
   `# check-triggers-concurrency:end` の間）は、`make check-triggers-apply` が `checks.json` と `branches.json` から書き、`make check-triggers-check`
   がずれで落とす（[`scripts/README.md`](../../scripts/README.md) の `check-triggers/`・`lib/checktriggers/` の行）。検査は自身の条件で job を飛ばさない
 - **GitHub の起動の条件で選べない検査は、束ねる workflow が起動する。** `select` が `removal` の検査は
@@ -70,27 +71,28 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   job `select`（`make ci-changes`）が gate と同じ規則で判定し、検査ごとの job `call-<name>` が選ばれたものだけを `workflow_call` で呼ぶ。
   `plan-gate.yaml` は `detect-infra-code` の成功の後にだけ plan を呼ぶ（「インフラ内コードの検出への依存」）。gate はそれらの検査を、
   束ねる workflow の run で受け取る。`select` が成功しなければ、呼び出しは飛ばされ、その run は成功で終わらない
-- **宣言は base の commit から読む。** gate と job `select` は、`checks.json` と `branches.json` を Pull Request の
-  base の commit（workflow の定義の木である merge commit `github.sha` の第1の親）の木から読み、両方に在る検査を base の値で判定する。Pull Request の木で判定すると、その Pull Request
-  が宣言を1行変えるだけで自分の検査を省ける
-- **検査の増減だけは Pull Request の木の宣言から読む。** Pull Request の木の `checks.json` にだけ在る検査（足した
-  検査）は、その値で走らせて判定する。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
-  では判定しない。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
-  外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
+- **宣言は base の commit と merge の結果から読む。** gate と job `select` は、`checks.json` と `branches.json` を、Pull Request の
+  base の commit（merge commit `github.sha` の第1の親）の木と、workflow の定義の木であるその merge commit の木から読む。どちらかの宣言で走るべき検査は
+  走るべきとし、どちらかが合否に数える検査は数える。宣言を1行変えるだけで、Pull Request が自分の検査を省くことはできない
+- **検査を外すには、base に既に在る印が要る。** base に在り merge の結果に無い検査は、base の宣言がその検査に
+  `removable`（外してよい理由）を持たなければ gate を失敗にする。印が在れば、gate はその検査を待たず、警告で名指す。印の無い検査を
+  外すには、先に `removable` を足す Pull Request を入れる
+- **gate を `removable` を知らない版へ戻すには、Pull Request が2つ要る。** gate は merge の結果のコードで動いて base の `checks.json` を読み、知らない
+  key を拒むので、base に key が残る間は1つの取り消しでは失敗する。先に `removable` をすべて外す Pull Request を入れ、その後に残りを戻す
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
-  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
-  ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
-  base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
+  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run を問い合わせる。workflow の
+  ファイルごとに最新の run（その最後の attempt）の結論で判定する。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
   `pull-requests: read` だけである
-- **gate は、run が自分のものであることを Pull Request の一覧で確かめる。** GitHub が run に示す Pull Request は、run を起動したものではなく、その head のブランチから、読んだ時に
-  開いているものであり、fork からの Pull Request では1つも無い。合格にする前と、数える新しさの run にどの Pull Request にも結び付かないものが在るときに、gate はその head のブランチの Pull Request の
-  一覧（閉じたものも含む）を読み、自分の Pull Request が在り、同じ commit を別の base へ出したものが、gate 自身の run の作成の1分前より前に閉じたものを除いて無いときだけ、run を数える。
-  そうでなければその検査を失敗にする。もう一方の Pull Request を閉じて新しい commit を push すると分かれる
+- **gate は、自分の run を題で見分ける。** 生成した `run-name` は、Pull Request の run の題を `pr=<number> base=<branch> action=<action>` にする。gate は、題が
+  自分の Pull Request の番号といまの base を示す run だけを数え、ほかはまだ作られていないものとして扱う。同じ head を別の base へ出した Pull Request の run と、
+  base を付け替える前の run は、これで読まない
+- **gate は、最初の2分は決めず、合格の直前に確かめ直す。** 起動から2分までは run の結論で決めない。遅れて一覧に出た run も見るためである。
+  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
-  run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
+  run が無ければ合格、在れば `success` であることを求める。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
   検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出し、
-  run へのリンクと、合否に数える検査に限り、失敗した job と step と、失敗した・作られなかった・持ち主を決められなかったときの次の一手を添える
+  run へのリンクと、合否に数える検査に限り、失敗した job と step と、失敗した・作られなかったときの次の一手を添える
 - **失敗した検査を走り直したら、gate も走り直す。** 検査の走り直しでは gate は起動しない。検査が成功した後に gate を走り直す。5分と60分は数え直す
 - **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
   1つの job の中に部分ごとに1つ以上の step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
@@ -101,7 +103,9 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
 - **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
-- **`edited` でも起動する。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
+- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、いまの base の run だけを数える
+  gate は、同じ head にその base の run が既に在るのでなければ失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
+- **`edited` でも起動するのは gate だけである。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
 
@@ -190,7 +194,7 @@ ruleset が直接 required とする context は、merge の前に**報告され
   するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `gate` の1つだけであること
-- 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件と workflow の
+- 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件・run の題・workflow の
   `concurrency`）が、`make check-triggers-apply` が宣言から書くものと同じであること。ほかの workflow が印を持たず、2つの検査が1つの workflow を共有せず、
   検査が束ねる workflow の名前を使わず、宣言に無い workflow が線への Pull Request で起動しないこと
 - `pr-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `gate` だけを持つこと。
@@ -233,12 +237,18 @@ workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）�
 - **`pull_request` の起動と、線の検証が待つ検査の `push` の起動は、生成したものだけである。** 自身で起動する検査の workflow は、これらを check-triggers の印の間にだけ置く（「Pull Request の gate」）。
   束ねる workflow が起動する検査は、どちらでも起動しない。
   `schedule` の起動と、線の検証が待たない検査の `push`（保護ブランチへの merge の後の code scanning など）の起動は、その workflow 自身が持ってよい
-- **job の `if:` は値がちょうど `always()` のものだけを置ける。** 検査の workflow が job を自身の条件で skip
+- **job の `if:` は値がちょうど `always()` のものだけを置ける**（下の job `comment` を除く）。検査の workflow が job を自身の条件で skip
   すると、検査しないまま run が成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
   - `sonarcloud.yaml` の `report` がこれを持つ。走査の失敗も Pull Request へ書くためで、イベントは Pull Request へ書く step の `if:` で見る <!-- sonarcloud:line -->
 - **required の検査の step は、自身の条件で検査を飛ばさない。** 飛んだ step は job を落とさないので、検査しないまま run が成功で終わる。
-  イベントの条件は Pull Request へ書く step だけに、`continue-on-error` はその step と SARIF を送る step だけに置く。許す項と、
+  `continue-on-error` は SARIF を送る step だけに置く。許す項と、
   見ないもの（`run:` の shell の中の条件など）は、[scripts/README.md](../../scripts/README.md) の `required-check-lint/` の行が持つ
+- **required の検査で Pull Request へ書くのは job `comment` だけである。** 検査を走らせる job は外から取った code を動かすので、その token に `pull-requests: write` を持たせない。検査の job は、
+  status と title を job の出力で、本文を artifact で渡す。`comment` はほかの job をすべて待ち、本文を取って `upsert-pr-comment` を呼ぶ。何も検査しないので、自身の条件で skip する（Pull Request でだけ走る）
+  ただ1つの job で、`continue-on-error` を持つただ1つの job でもある（ADR-0603 決定17）。`make required-check-lint` がその形に限る。ほかの step を持つなら、同じ名前でもふつうの検査の job として見る。
+  検査を呼ぶ workflow は `pull-requests: write` を渡したままである。GitHub が、呼ばれる job の権限を呼び手以下に限るためで、検査の job には付かない。
+  取得そのものが落ちると、検査は終わっているのにコメントは打ち切りと書く。検査の判定は変わらない。
+  fork の Pull Request では token が読み取りだけなので、コメントは出ず、判定は変わらない
 - **生成した最上位の `concurrency` だけを置く。** 自身で起動する workflow の `concurrency` は、後の起動が前の run を取り消すよう、起動の条件と一緒に生成する。
   group は、Pull Request と push では ref で、ほかのイベントでは run で分け、同じ run が取り除いた後の木でもう一度呼ぶ検査では入力 `remove_samples` でも分ける。
   呼ばれた workflow の group は呼び手の `github` で評価される。job は `concurrency` を持たず、`workflow_call` だけで起動する workflow は最上位の `concurrency` も持たない。
@@ -974,6 +984,7 @@ Pull Request のコメントは、**検査が報告すべきことを持って�
 
 判定は `upsert-pr-comment` の `status` が運ぶ。コメントの作成を抑えるのは文字列 `success` だけで、
 それ以外の値 —— 打ち切られた job が残す空文字を含めて —— はコメントを作る。
+required の検査では、検査を走らせた job ではなく job `comment` が投稿する（「検査の workflow」）。
 
 **沈黙は修正の報告にならない。** `success` が抑えるのは*作成*であって更新ではない。前の push で
 落ちた検査は、自分の赤いコメントを緑の結果でその場に上書きする。読み手は、失敗が報告された場所で
@@ -982,7 +993,7 @@ Pull Request のコメントは、**検査が報告すべきことを持って�
 **判定は肯定側から導く。** 手前のステップが `status` を出すならそれを渡し、綺麗な状態が件数や
 フラグで表されるなら、その値そのものを検査する（`steps.<id>.outputs.count == '0' && 'success' || 'findings'`）。
 所見の側を検査してはならない。差が出るのは**生成側のステップが走らなかったとき**である ——
-出力は空になり、それは綺麗な値ではないので、検査は黙らずに報告する。逆に書くと、途中で終わった
+出力は空になり、それは綺麗な値ではない（`comment` へ渡す job の出力でも同じ）ので、検査は黙らずに報告する。逆に書くと、途中で終わった
 run がすべて合格に見える。
 
 ## ジョブの打ち切り
@@ -996,7 +1007,8 @@ Actions は、状態検査関数を含まない `if:` へ暗黙の `success() &&
 コメントステップを skip し、Pull Request には何の痕跡も残らない —— 一方 `Fail if …` は通常
 `always()` を持つので check は赤くなる。**理由の読めない赤は、どちらの半分よりも悪い。**
 条件には `always()` か `cancelled()` が要る。`failure()` は資格を持たない —— cancel された job で
-false になる。
+false になる。コメントする job が `needs` でほかの job を待つなら、その job の `if:` も同じである。
+無ければ、待つ job の失敗がコメントごと skip させる。
 
 **body ファイルの不在は、ステップの失敗ではなく打ち切りとして報告する。** 早くに打ち切られた job は
 ファイルを書くステップまで到達しないので、不在はまさにコメントが生き延びるべき場合の通常の形である。
@@ -1006,7 +1018,8 @@ false になる。
 **不在は検査の半分でしかないので、呼び出し側は打ち切り用の見出しも渡す。** 多くの検査ステップは
 出力を `tee` で body ファイルへ流し、`title` を終了コードから後で設定する。検査の途中で打ち切られた
 job は**書きかけのファイル**を残し、action はそれを完成したものと区別できない。呼び出し側が
-`${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}` でもう半分を運ぶ。
+`${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}` でもう半分を運ぶ
+（別の job がコメントするなら `needs.<job>.outputs.<名前>`）。
 GitHub の式の罠に注意 —— `cond && '' || X` は常に `X` になる。空文字が falsy なので、見出しは
 truthy 側へ置く。
 
@@ -1028,6 +1041,7 @@ truthy 側へ置く。
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
 | `deploy-gate-<env>.yaml:detect-infra-code`、`plan-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `removal-gate.yaml:select`、`plan-gate.yaml:select`、`repo-lint.yaml:select` | 10 | 実測できる完了 run が無い（新設）。変更の判定（`make ci-changes`）だけを走らせる |
+| required の各検査の job `comment` | 10 | 実測できる完了した run がまだ無い（新規）。本文を取って投稿するだけである。別の workflow の同じ仕事の job は、直近6回の run で最大87秒だった |
 | `pr-gate.yaml:gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
@@ -1445,8 +1459,8 @@ module は `go.sum` で突き合わせる（[Go のモジュールの取得](#go
 - **PR へコメントする job に secret を渡さない。** secret のマスクが覆うのは、ランナーが job の出力を
   ログへ取り込む経路だけである。ステップが `tee` でファイルへ書いたバイトはそこを通らず、
   `upsert-pr-comment` は本文をまさにそのファイルから読む。ログでマスクされて見えた値が、公開された
-  コメントへ生のまま着地する。`make pr-comment-secret-lint` が、この action を使う job へ
-  `GITHUB_TOKEN` 以外が渡されたときに落ちる。検査は直接の `secrets` 参照だけを読むので、
+  コメントへ生のまま着地する。`make pr-comment-secret-lint` が、この action を使う job か、
+  その job が `artifact-ids` で取る artifact を上げた job へ `GITHUB_TOKEN` 以外が渡されたときに落ちる。検査は直接の `secrets` 参照だけを読むので、
   `needs.<job>.outputs` 経由なら迂回できる —— **保つのは linter ではなく規則である。**
 - **`upsert-pr-comment` は自分のコメントを、bot の作者と先頭のマーカーで突き合わせる。** 公開リポジトリ
   では誰でもマーカーを持つコメントを投稿でき、ここの workflow はすべて同じ bot でコメントするので、

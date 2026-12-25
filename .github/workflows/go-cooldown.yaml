@@ -1,4 +1,7 @@
 name: Go Cooldown
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # Go has no resolver-side cooldown, so this workflow is the guard itself rather than a
 # detector for a bypassed one — README.md の「Go のクールダウン」.
@@ -6,7 +9,7 @@ name: Go Cooldown
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

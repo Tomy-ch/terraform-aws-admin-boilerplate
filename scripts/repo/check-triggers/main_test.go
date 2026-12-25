@@ -23,7 +23,7 @@ func TestMain(m *testing.M) { os.Exit(testenv.RunGitIsolated(m)) }
 const (
 	checks   = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x/**", ".github/workflows/a.yaml"], "scope": "tree", "required": true}, {"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`
 	branches = `{"deploy": [{"branch": "production", "env": "prd", "from": ["release/"], "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
-	workflow = "on:\n  workflow_call:\n\njobs:\n  a: {}\n"
+	workflow = "name: X\n\non:\n  workflow_call:\n\njobs:\n  a: {}\n"
 	wfA      = ".github/workflows/a.yaml"
 	wfB      = ".github/workflows/b.yaml"
 )
@@ -127,8 +127,8 @@ func Test_apply(t *testing.T) {
 		want error
 	}{
 		"後の workflow が無い":         {"", fs.ErrNotExist},
-		"後の workflow に置けない":       {"on:\n  pull_request:\njobs:\n", checktriggers.ErrPlace},
-		"後の workflow の on: が読めない": {"on: push\njobs:\n", checktriggers.ErrMarkers},
+		"後の workflow に置けない":       {"name: X\non:\n  pull_request:\njobs:\n", checktriggers.ErrPlace},
+		"後の workflow の on: が読めない": {"name: X\non: push\njobs:\n", checktriggers.ErrMarkers},
 	} {
 		t.Run(name+"なら、先の workflow も書き換えずに失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -178,6 +178,18 @@ func Test_check(t *testing.T) {
 		assert.Contains(t, out.String(), wfA+": check-triggers の印がありません\n")
 		assert.Contains(t, out.String(), wfB+": 印の間が生成したものと違います\n")
 		assert.Contains(t, out.String(), "old.yml: 宣言から起動しない workflow に印が残っています\n")
+	})
+
+	t.Run("題だけのずれも、その workflow だけを挙げて失敗し、apply で戻る", func(t *testing.T) {
+		t.Parallel()
+		root := applied(t)
+		want := read(t, root, wfB)
+		write(t, root, wfB, strings.Replace(want, "pr={0} base={1}", "pr={0}", 1))
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"check"}, root, list("f"), &out), errDrift)
+		assert.Equal(t, wfB+": 印の間が生成したものと違います\n", out.String())
+		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
+		assert.Equal(t, want, read(t, root, wfB))
 	})
 
 	t.Run("on だけのずれも、その workflow だけを挙げて失敗し、apply で戻る", func(t *testing.T) {
