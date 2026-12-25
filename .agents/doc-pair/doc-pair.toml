@@ -65,16 +65,6 @@ reason = "移行中の未訳（区分 D の2本目: レビューと PR の流れ
 
 [[pending]]
 paths = [
-  ".claude/skills/back-prop/**",
-  ".claude/skills/interpretation-audit/**",
-  ".codex/skills/back-prop/**",
-  ".codex/skills/interpretation-audit/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 D の3本目: ほかのスキル。v1.0.0 のタグの前に訳す）"
-
-[[pending]]
-paths = [
   "README.md",
   "CODEX.md",
   "SECURITY.md",
