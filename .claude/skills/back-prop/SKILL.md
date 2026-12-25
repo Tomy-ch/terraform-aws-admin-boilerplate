@@ -76,8 +76,8 @@ drift. That is indistinguishable from a clean run.
 
 | Layer | Range |
 | --- | --- |
-| `usecases/<名前>` | Each directory directly under `usecases/` |
-| `modules/<名前>` | Each directory directly under `modules/` |
+| `usecases/<name>` | Each directory directly under `usecases/` |
+| `modules/<name>` | Each directory directly under `modules/` |
 | `env/<env>` | Each directory directly under `env/` (including `identity/`). If it has no README, there is no write target and its findings are report-only |
 | `scripts` | All of `scripts/`. A nested README (`scripts/**/README.md`) is treated as the declaration for the files under it |
 
@@ -99,7 +99,7 @@ launches.** Passed per layer, the same copy in the same skill becomes a finding 
 changed files plus that layer's README and the canonical sources the comparison needs (the `.tf`, tests and ADRs the README
 names). For the (C) `docs` launch, include **both sides of the comparison**.
 If a README or ADR changed, add the `SKILL.md` of every skill that could restate it — the skills that name it by path, plus the
-skills that `rg` hits on the ADR number (`ADR-<番号>`) or on words of the rule's subject. If a skill changed, add the READMEs
+skills that `rg` hits on the ADR number (`ADR-<number>`) or on words of the rule's subject. If a skill changed, add the READMEs
 and ADRs that skill could restate (the ones its body names, and the ones hit by words of the same subject).
 
 **Only when there is nothing at all to scan for the chosen categories**, say so and finish cleanly. Do not judge by file

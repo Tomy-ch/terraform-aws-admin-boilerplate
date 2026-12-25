@@ -59,7 +59,7 @@ The periodic review of ADR-0206 decision 12 is **per target use case**. Extract 
 
 ### The advisory trigger
 
-Find the usages of the service the advisory names by `.tf` resource type (count `resource "aws_<サービス>` with `rg`,
+Find the usages of the service the advisory names by `.tf` resource type (count `resource "aws_<service>` with `rg`,
 and state the range you looked at). If an API or a data source is named, also search for the matching `data "aws_<...>"` and for usages of the Action in policies.
 
 - From each matching general module and use case `internal/`, walk back the `source` references. Walk through

@@ -57,7 +57,7 @@ The periodic review of ADR-0206 decision 12 is **per target use case**. Extract 
 ### The advisory trigger
 
 Find the use cases and modules that use resources of the service the advisory names, by `.tf` resource type (count
-`resource "aws_<サービス>` with `rg`, and state the range you looked at). Do not fix the scope from README wording with similar names alone.
+`resource "aws_<service>` with `rg`, and state the range you looked at). Do not fix the scope from README wording with similar names alone.
 
 - For each module hit (general modules and a use case's `internal/`), walk back through the modules, use cases and envs
   that call it via `source`, including intermediate modules, and put the call paths in the report. A use case uses the

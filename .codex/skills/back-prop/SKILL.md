@@ -76,8 +76,8 @@ drift. That is indistinguishable from a clean run.
 
 | Layer | Range |
 | --- | --- |
-| `usecases/<名前>` | Each directory directly under `usecases/` |
-| `modules/<名前>` | Each directory directly under `modules/` |
+| `usecases/<name>` | Each directory directly under `usecases/` |
+| `modules/<name>` | Each directory directly under `modules/` |
 | `env/<env>` | Each directory directly under `env/` (including `identity/`). If it has no README, there is no write target and its findings are report-only |
 | `scripts` | All of `scripts/`. A nested README (`scripts/**/README.md`) is treated as the declaration for the files under it |
 
@@ -98,7 +98,7 @@ the whole repository, always add it. **Pass (C) only to the `docs` launch and re
 launches.** Passed per layer, the same copy in the same skill becomes a finding once per layer.
 
 For a diff-scoped (C), put **both sides** into the `docs` launch's `files`: the changed files and what they are compared against.
-If a README or ADR changed, `rg` for its path, its ADR number (`ADR-<番号>`) and words of the rule's subject, and add the
+If a README or ADR changed, `rg` for its path, its ADR number (`ADR-<number>`) and words of the rule's subject, and add the
 `SKILL.md` of every skill that could restate it. If a skill changed, add the READMEs and ADRs its body names and the ones hit by
 words of the same subject.
 
