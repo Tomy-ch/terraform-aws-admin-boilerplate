@@ -8,8 +8,9 @@
 // **正本は make target の宣言である。** `Makefile` から `include` を辿った各ファイルの
 // `.PHONY: <name> ## <説明>` の行で、読み方は scripts/lib/makedecl が持つ（ADR-0701 決定2）。
 //
-// 区間は README の「領域ごとの節」の `###` の節ごとに1つ置き、印にディレクトリを持たせる。宣言は、
-// 宣言したファイルの `.makefiles/` からのディレクトリ（`Makefile` と `.makefiles/` 直下は `.`）の区間に入る。
+// 区間は README の「Per-area sections」（訳では「領域ごとの節」）の `###` の節ごとに1つ置き、印にディレクトリを
+// 持たせる。宣言は、宣言したファイルの `.makefiles/` からのディレクトリ（`Makefile` と `.makefiles/` 直下は `.`）
+// の区間に入る。
 // 区間の印と節は人が置き、apply は区間の中だけを書く。help は README を読まない。
 package main
 
@@ -36,10 +37,8 @@ const (
 	readmeFile = ".makefiles/README.md"
 	// readmeTranslation は readmeFile の日本語の訳です。在れば同じ生成区間を書く。
 	readmeTranslation = ".makefiles/README.ja.md"
-	areaHeading       = "領域ごとの節"
 	rootKey           = "."
-	rootHeading       = "直下"
-	tableHeader       = "| ターゲット | 説明 |"
+	tableHeader       = "| Target | Description |"
 	tableSep          = "| --- | --- |"
 	filePerm          = 0o644
 )
@@ -65,6 +64,23 @@ var (
 	nameCellRe  = regexp.MustCompile("^ `[a-zA-Z0-9_-]+` $")
 	cellEscaper = strings.NewReplacer(`\`, "&#92;", "|", `\|`, "<", "&lt;", ">", "&gt;")
 )
+
+// headings は、README の言語ごとの見出しの組です。area は生成区間を置く `##` の節、root は rootKey の区間を置く
+// `###` の節の見出しの文字列。
+type headings struct {
+	area, root string
+}
+
+var (
+	readmeHeadings      = headings{area: "Per-area sections", root: "Repository root"}
+	translationHeadings = headings{area: "領域ごとの節", root: "直下"}
+)
+
+// readmeDoc は、生成区間を持つ README のパスと、その見出しの組です。
+type readmeDoc struct {
+	path string
+	h    headings
+}
 
 // region は、1つの生成区間の印の行の位置（0 始まり）。
 type region struct {
@@ -109,13 +125,14 @@ func run(args []string, root string, out io.Writer) error {
 		return err
 	}
 	writes := map[string]string{}
-	for _, f := range files {
+	for _, doc := range files {
+		f := doc.path
 		p := filepath.Join(root, f)
 		data, err := os.ReadFile(filepath.Clean(p))
 		if err != nil {
 			return xerrors.Wrap(err, f)
 		}
-		want, changed, err := renderReadme(string(data), groups)
+		want, changed, err := renderReadme(string(data), groups, doc.h)
 		if err != nil {
 			return xerrors.Wrap(err, f)
 		}
@@ -142,13 +159,14 @@ func run(args []string, root string, out io.Writer) error {
 }
 
 // readmeFiles は、生成区間を持つ README を返します。正本の隣に訳（ADR-0701 決定7）が在れば、同じ区間を訳にも
-// 書く。訳の生成区間は正本と同じバイトでなければならない（doc-pair-lint が照らす）。
-func readmeFiles(root string) ([]string, error) {
-	files := []string{readmeFile}
+// 書く。訳の生成区間は正本と同じバイトでなければならない（doc-pair-lint が照らす）。見出しは、正本は英語の、
+// 訳は日本語の組で読む。
+func readmeFiles(root string) ([]readmeDoc, error) {
+	files := []readmeDoc{{path: readmeFile, h: readmeHeadings}}
 	_, err := os.Stat(filepath.Join(root, readmeTranslation))
 	switch {
 	case err == nil:
-		files = append(files, readmeTranslation)
+		files = append(files, readmeDoc{path: readmeTranslation, h: translationHeadings})
 	case !errors.Is(err, fs.ErrNotExist):
 		return nil, xerrors.Wrap(err, readmeTranslation)
 	}
@@ -200,9 +218,9 @@ func groupByKey(decls []makedecl.Decl) (map[string][]makedecl.Decl, error) {
 }
 
 // headingKey は、`###` の見出しの文字列が対応する区間の印のディレクトリを返します。バッククォートで囲んだ
-// `docker/` の見出しは `docker/`、見出し `直下` は rootKey で、どれでもなければ空です。
-func headingKey(text string) string {
-	if text == rootHeading {
+// `docker/` の見出しは `docker/`、見出し root は rootKey で、どれでもなければ空です。
+func headingKey(text, root string) string {
+	if text == root {
 		return rootKey
 	}
 	if m := dirKeyRe.FindStringSubmatch(text); m != nil {
@@ -215,12 +233,12 @@ func headingKey(text string) string {
 // findRegions は、README の全体の印を検め、生成区間を現れた順に返します。
 //
 // 印の候補は見出しの行も含むすべての行で探し、markerRe に当たらないか、コードフェンスの中にあれば errMarker。
-// 見出しはコードフェンスの外の行だけを数える。次は errRegion で拒む —— 「領域ごとの節」の外の印、
+// 見出しはコードフェンスの外の行だけを数え、h の組で読む。次は errRegion で拒む —— h.area の節の外の印、
 // 印のディレクトリと囲む `###` の見出しが対応しない区間（区間の入れ替え）、`###` の見出しをまたぐ対、
 // 入れ子、対の欠け、同じディレクトリの2つ目の区間、中身が空でも生成の形の表1つでもない区間（END が
 // 人の散文を巻き込んだもの）。区間が1つも無ければ errNoRegions。
-func findRegions(lines []string) ([]region, error) {
-	s := regionScan{lines: lines, done: map[string]bool{}}
+func findRegions(lines []string, h headings) ([]region, error) {
+	s := regionScan{lines: lines, h: h, done: map[string]bool{}}
 	var blocks mdscan.Blocks
 
 	for i, l := range lines {
@@ -241,6 +259,7 @@ func findRegions(lines []string) ([]region, error) {
 // regionScan は、findRegions が README を上から読む間の状態です。
 type regionScan struct {
 	lines      []string
+	h          headings
 	regions    []region
 	done       map[string]bool
 	inArea     bool
@@ -275,9 +294,9 @@ func (s *regionScan) heading(i int, l, hashes, text string, candidate bool) erro
 	}
 	switch len(hashes) {
 	case 3:
-		s.sectionKey = headingKey(text)
+		s.sectionKey = headingKey(text, s.h.root)
 	default:
-		s.inArea = len(hashes) == 2 && text == areaHeading
+		s.inArea = len(hashes) == 2 && text == s.h.area
 		s.sectionKey = ""
 	}
 
@@ -293,7 +312,7 @@ func (s *regionScan) marker(i int, l string) error {
 	kind, key := m[1], m[2]
 	switch {
 	case !s.inArea || s.sectionKey == "":
-		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が「%s」の `###` の節の外にあります", i+1, key, areaHeading)
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が「%s」の `###` の節の外にあります", i+1, key, s.h.area)
 	case key != s.sectionKey:
 		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が、見出しの対応する節 %s の中にあります", i+1, key, s.sectionKey)
 	case kind == "BEGIN" && s.open != nil:
@@ -388,11 +407,11 @@ func escapeCell(s string) string {
 // renderReadme は、README の各区間の中身を、そのディレクトリの宣言の表に置き換えた全文と、中身の変わった
 // 区間のディレクトリを現れた順で返します。区間の外は変えない。
 //
-// 区間の検査は findRegions が持つ。宣言を持つディレクトリに区間が無ければ errMissingRegion、区間の
+// 区間の検査は findRegions が h の組で持つ。宣言を持つディレクトリに区間が無ければ errMissingRegion、区間の
 // ディレクトリに宣言が無ければ errOrphanRegion を返す。
-func renderReadme(content string, groups map[string][]makedecl.Decl) (string, []string, error) {
+func renderReadme(content string, groups map[string][]makedecl.Decl, h headings) (string, []string, error) {
 	lines := strings.Split(content, "\n")
-	regions, err := findRegions(lines)
+	regions, err := findRegions(lines, h)
 	if err != nil {
 		return "", nil, err
 	}
