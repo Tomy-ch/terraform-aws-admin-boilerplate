@@ -324,7 +324,7 @@ func Test_coreBody(t *testing.T) {
 	}
 }
 
-func Test_run_クラスタの共通の本文(t *testing.T) {
+func Test_run_core(t *testing.T) {
 	t.Parallel()
 
 	t.Run("一致すれば、照らした数を添えて成功する", func(t *testing.T) {

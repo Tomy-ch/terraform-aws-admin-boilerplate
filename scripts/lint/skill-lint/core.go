@@ -78,7 +78,7 @@ func checkCore(root string) ([]lintreport.Finding, int, error) {
 
 // readCoreDecl は、宣言を、文書のパスからハッシュへの対応として読みます。
 func readCoreDecl(root string) (map[string]string, error) {
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(coreDecl)))
+	content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(coreDecl))))
 	if err != nil {
 		return nil, xerrors.Join(errCoreDecl, xerrors.Wrapf(err, readFailure, coreDecl))
 	}
@@ -133,7 +133,7 @@ func coreHashes(root string) (map[string]string, error) {
 			if strings.HasSuffix(doc, translationExt) || isLocalDoc(path.Base(doc)) {
 				continue
 			}
-			content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(doc)))
+			content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(doc))))
 			if err != nil {
 				return nil, xerrors.Wrapf(err, readFailure, doc)
 			}
