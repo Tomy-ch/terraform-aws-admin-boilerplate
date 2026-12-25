@@ -32,18 +32,17 @@
 | --- | --- |
 | どの文書が正本か分からない | §0 |
 | `make` が `go: command not found` / `docker: not found` で落ちる | §1 |
-| `git push` が `fatal: bad revision '<branch>'` で止まる | §2 |
-| 素の `git push` が保護ブランチへ向きそう / 向いた | §3 |
-| PR が required check を待ったまま進まない | §4 |
-| `trivy-*` が「所見なし」と言うが、本当に見たのか疑わしい | §5 |
-| `egress-check` が落ちる | §5 |
-| cooldown ゲートが、いま宣言した版を拒む | §6 |
-| ピンの検査が drift 以外の理由で落ちる | §7 |
-| `versions-check` が落ちる | §8 |
-| pre-push `secret-scan` が自分の足していない秘密を報告する | §9 |
-| hook の summary の記号が読めない / 何が走ったのか分からない | §10 |
-| `adr-lint` が落ちる | §11 |
-| ローカルでは通るのに CI で落ちる（またはその逆） | §12 |
+| 素の `git push` が保護ブランチへ向きそう / 向いた | §2 |
+| PR が required check を待ったまま進まない | §3 |
+| `trivy-*` が「所見なし」と言うが、本当に見たのか疑わしい | §4 |
+| `egress-check` が落ちる | §4 |
+| cooldown ゲートが、いま宣言した版を拒む | §5 |
+| ピンの検査が drift 以外の理由で落ちる | §6 |
+| `versions-check` が落ちる | §7 |
+| pre-push `secret-scan` が自分の足していない秘密を報告する | §8 |
+| hook の summary の記号が読めない / 何が走ったのか分からない | §9 |
+| `adr-lint` が落ちる | §10 |
+| ローカルでは通るのに CI で落ちる（またはその逆） | §11 |
 
 ## 0. 正本の在処
 
@@ -60,7 +59,7 @@
 | 運用機構のテスト観点 | `scripts/README.md` の *Test Strategy* 節 | — |
 | workflow の規則・必須検査の考え方 | `.github/workflows/README.md` | — |
 | ゲートや hook が実際に何を見るか | `.github/workflows/*.yaml`、`.lefthook.yaml` | スキルの本文。スキルは README に従う、逆ではない |
-| 道具とランタイムの版 | `mise.toml`（他はすべて写し —— §8） | `scripts/go.mod`、Dockerfile —— どちらも写し |
+| 道具とランタイムの版 | `mise.toml`（他はすべて写し —— §7） | `scripts/go.mod`、Dockerfile —— どちらも写し |
 | 保護設定 | `.github/settings/rulesets/`・`.github/settings/checks.json` と `.github/settings/README.md` | GitHub の管理画面。宣言が正本（ADR-0603 決定4-7） |
 | 変更してよい範囲・保護された文書 | `AGENTS.md` | — |
 
@@ -101,21 +100,7 @@ make ai-go-test RUNNER_MODE=host
 `RUN_SCRIPT_HOST` で定義されており、git の認証情報やホストの docker を要する。これらに
 `RUNNER_MODE=container` を強いない。
 
-## 2. `git push` が `fatal: bad revision '<branch>'` で止まる
-
-pre-push の lefthook が、`origin/HEAD` の指す名前を**裸の rev として** diff しようとして失敗している。
-`git clone` は既定ブランチのローカル参照を作るが、**clone 後にデフォルトブランチが変わった
-checkout にはそれが無い**。
-
-```sh
-git symbolic-ref --short refs/remotes/origin/HEAD   # 例: origin/release/v0.1.0
-git branch release/v0.1.0 origin/release/v0.1.0     # checkout はしない
-```
-
-`git branch` は参照を作るだけで、保護ブランチの checkout には当たらない（*トリップワイヤ* 7 は
-checkout を禁じている）。**`--no-verify` で迂回しない** —— それは `secret-scan` を丸ごと飛ばす。
-
-## 3. 素の `git push` が保護ブランチへ向く
+## 2. 素の `git push` が保護ブランチへ向く
 
 `git switch -c <new> origin/release/vX.Y.Z` は、**新しいブランチの上流を保護ブランチに設定する**。
 この状態で `git push` を引数無しで打つと、保護ブランチへ向かう。
@@ -127,7 +112,7 @@ git push -u origin <new-branch>                                     # 明示 ref
 
 初回の push は**必ず明示 refspec で行う**。張り替えた後は素の `git push` が安全になる。
 
-## 4. PR が required check を待ったまま進まない
+## 3. PR が required check を待ったまま進まない
 
 必須 context を報告する job が存在しないか、報告に到達していない。
 
@@ -142,7 +127,7 @@ gh pr checks <PR> | awk -F'\t' '$2=="pass"{print $1}' | sort
 （ADR-0603 決定16-18）—— 除外された PR では run が起きず、報告の無い check を GitHub は待ち続ける。
 起動条件は job の `if:` に置く。skip された job は skipped を報告し、それは成功として数えられる。
 
-## 5. 検査が「所見なし」と言うが、見ていない
+## 4. 検査が「所見なし」と言うが、見ていない
 
 **この形がこのリポジトリで最も高く付く故障である。** 実例: `trivy-fs` が脆弱性 DB を取得できずに
 FATAL で落ち、ログの下の方だけを読むと「所見なし」に見えていた。egress の許可リストを直したら、
@@ -166,7 +151,7 @@ Terraform 側でも落ちる —— 宣言の root が使い始めた resource /
 同じホストを複数の job が要るなら、`extra` を繰り返さず**クラスを作る** —— `.github/egress.toml`
 の README がその規則を持つ。
 
-## 6. cooldown ゲートが、いま宣言した版を拒む
+## 5. cooldown ゲートが、いま宣言した版を拒む
 
 `tool-cooldown` / `go-cooldown` は、公開されたばかりの版を採らない。**これは誤検知ではない。**
 
@@ -183,7 +168,7 @@ Terraform 側でも落ちる —— 宣言の root が使い始めた resource /
 3ヶ月超・どれにも当たらないエントリのいずれでもゲートを落とすので、失効したバイパスが
 通し続けることはない（ADR-0702 決定18）。
 
-## 7. ピンの検査が drift 以外で落ちる
+## 6. ピンの検査が drift 以外で落ちる
 
 `pin-actions-check` / `pin-images-check` / `pin-runners-check` はいずれも fail-closed で、
 drift より広い条件で落ちる。**いずれもリポジトリ側の状態の問題**で、上流の問題ではない。
@@ -207,11 +192,11 @@ drift より広い条件で落ちる。**いずれもリポジトリ側の状態
 | 固定先が別の宣言のキー | 自己写像・連鎖・値の誤記。固定先の集合へ浮動 label が入る | 宣言を直す。固定先は終端でなければならない |
 | どの `runs-on:` にも当たらない宣言 | 対象を失った宣言。固定しているように読めて何も固定していない | 当該の対を消す |
 
-`resolve` が `既存ピンを維持` と言うのは cooldown が働いた印で、失敗ではない（§6）。
+`resolve` が `既存ピンを維持` と言うのは cooldown が働いた印で、失敗ではない（§5）。
 
 **exact なタグの SHA が動いていたら、それは refresh ではなく事象である。** 止めて、`apply` しない。
 
-## 8. `versions-check` が落ちる
+## 7. `versions-check` が落ちる
 
 `mise.toml` の `[tools]`（正本）と、それを書き写している箇所がずれている。
 
@@ -246,7 +231,7 @@ go の照合値 (docker/tools/Dockerfile): 一致が 0 件、期待は 1 件
 だからこの検査が要る —— 無いと「ずれている」と「揃っている」が緑で区別できない。
 一致件数を**厳密**に見るのも同じ理由で、写しが増えたときも減ったときも落ちる。
 
-## 9. pre-push `secret-scan` が自分の足していない秘密を報告する
+## 8. pre-push `secret-scan` が自分の足していない秘密を報告する
 
 走査対象は push 予定の commit 範囲で、作業ツリーではない。他人の commit を取り込んでいれば、
 それも範囲に入る。
@@ -257,7 +242,7 @@ go の照合値 (docker/tools/Dockerfile): 一致が 0 件、期待は 1 件
 誤検知なら、検出した道具の抑止へ置く —— gitleaks は `.gitleaksignore` / `.gitleaks.toml`、trufflehog は
 `.trufflehog-exclude-paths*.txt`（ADR-0302 決定9）。**理由を書けないものは足さない。**
 
-## 10. hook の summary が読めない
+## 9. hook の summary が読めない
 
 `lefthook run pre-commit --force` の summary は、各コマンドを `✔️` か `🥊` で並べる。
 **`🥊` は失敗である** —— バナーにも同じ絵文字が出るので、そちらと取り違えない。
@@ -275,7 +260,7 @@ lefthook run pre-commit --force; echo "EXIT=$?"
 hook は `--no-verify` で迂回される前提で設計されている（ADR-0501 決定26）。**権威は CI である。**
 hook でのみ成立する検査を作らない。
 
-## 11. `adr-lint` が落ちる
+## 10. `adr-lint` が落ちる
 
 ADR-0001 が自らの検証方法として挙げた項目を、そのまま実行している。よくある原因は**採番の詰め直しを
 途中で止めたこと** —— 決定7 は、ファイル名・見出し・索引・相互参照・ADR 以外からの参照を
@@ -284,16 +269,16 @@ ADR-0001 が自らの検証方法として挙げた項目を、そのまま実�
 `\b` を使って `ADR-\d{4}` を探すと**日本語の直後で一致しない**（`て` も `A` も `\w` なので境界が
 立たない）。`ADR-(\d{4})(?!\d)` を使う。
 
-## 12. ローカルでは通るのに CI で落ちる（またはその逆）
+## 11. ローカルでは通るのに CI で落ちる（またはその逆）
 
 **検査の定義は1箇所にしか無い**（ADR-0503 決定8）。食い違う原因は定義ではなく、次のどれかである。
 
 | 原因 | 見分け方 |
 | --- | --- |
-| 実行環境（`RUNNER_MODE`） | ローカルは container 既定、CI は host。道具の版はどちらも `mise.toml` が決めるので、**版のずれは §8 の症状** |
+| 実行環境（`RUNNER_MODE`） | ローカルは container 既定、CI は host。道具の版はどちらも `mise.toml` が決めるので、**版のずれは §7 の症状** |
 | hook の glob | `.lefthook.yaml` の `glob` に当たらない変更は、ローカルでは発火しない。CI は当たる |
 | base の解決 | `make base-branch` は `origin` の実状態を読む。ローカルの `origin/*` が古ければ `git fetch` する |
-| 触っていない範囲の指摘 | cooldown / pin / egress は継承した状態でも落ちる（§6・§7）。**変更が持ち込んでいない指摘で PR を人質にしない**（ADR-0603 決定11）ので、required に入っていない検査で落ちているなら、それは merge を塞いでいない |
+| 触っていない範囲の指摘 | cooldown / pin / egress は継承した状態でも落ちる（§5・§6）。**変更が持ち込んでいない指摘で PR を人質にしない**（ADR-0603 決定11）ので、required に入っていない検査で落ちているなら、それは merge を塞いでいない |
 
 **CI の結果は、失敗したステップのログから読む。** 実行全体のログを引くと、失敗と無関係な出力が
 大量に混じる。

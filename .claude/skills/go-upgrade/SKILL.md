@@ -34,7 +34,7 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 ```
 
 `git switch -c … origin/release/*` **sets the new branch's upstream to the protected branch**. Always make the first
-push explicit with `git push -u origin <branch>` (`repo-ops` §3).
+push explicit with `git push -u origin <branch>` (`repo-ops` §2).
 
 ## What you may change
 
@@ -144,7 +144,7 @@ a failure**. Ask with `AskUserQuestion`.
 Do not raise major versions automatically (`go get -u` does not cross them by design).
 
 After refreshing, **`make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)` judges it** — a just-published
-version stops at the 7-day window. If it stops, read `repo-ops` §6. **Bypass only when you can write a reason and an expiry**
+version stops at the 7-day window. If it stops, read `repo-ops` §5. **Bypass only when you can write a reason and an expiry**
 (ADR-0702 decision 18).
 
 ### 8. Verify
@@ -171,7 +171,7 @@ their owners.
 - **Do not edit `scripts/go.mod` / the Dockerfile by hand.** `make versions-apply` is their owner.
   Edit `mise.toml` and re-run it.
 - **The `go` directive is a lower bound on the language version.** A lower value still builds, so a drift goes unnoticed by
-  everyone — that is why `versions-check` exists (`repo-ops` §8).
+  everyone — that is why `versions-check` exists (`repo-ops` §7).
 - A Go upgrade does not affect the Terraform in `modules/`. The version of the execution engine is held by a separate entry in `mise.toml`.
 - This skill does not push.
 

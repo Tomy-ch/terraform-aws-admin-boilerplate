@@ -279,14 +279,11 @@ git switch -c feature/<n>-<slug> "origin/$BASE"
 古い symref を報告する。**3つとも警告なしに答える**ので、1世代古い base から切ったブランチは、
 皆が在ると思っているファイルが無いと分かるまで正しく見える。
 
-ここで2つの落とし穴がある（`$repo-ops` §2・§3）。
+ここに落とし穴が1つある（`$repo-ops` §2）。
 
 - **`git switch -c … origin/release/*` は、新しいブランチの上流を保護ブランチに設定する。**
   この状態で引数無しの `git push` を打つと保護ブランチへ向かう。初回の push は必ず
   `git push -u origin <branch>` で明示する。
-- **pre-push の lefthook が `fatal: bad revision '<base>'` で止まることがある。**
-  `origin/HEAD` の指す名前のローカル参照が無いときで、`git branch <base> origin/<base>`
-  で参照だけ作れば解ける（checkout はしない）。
 
 ユーザーの指示が、解決された線とは別のリリース版を名指ししていたなら、**切る前に訊く** ——
 意図的な backport の宛先は、解決器が知りようのない唯一の場合である。
@@ -455,7 +452,7 @@ make ai-pin-images-apply  # docker/images-pin.toml   → FROM の @sha256
 
 ## 手順 6 —— 手元のゲート
 
-Go の変更は `make ai-go-fmt` で整形する。pre-commit の全検査は `lefthook run pre-commit --force` が所有する。CODEX.md に従い、手元では変更に対応する検査を実行し、残りは CI の結果を確認する。hook と CI の検査は `.lefthook.yaml` と workflow で確かめ、合否はフィルタ無しの出力と終了コードで読む（`$repo-ops` §10）。
+Go の変更は `make ai-go-fmt` で整形する。pre-commit の全検査は `lefthook run pre-commit --force` が所有する。CODEX.md に従い、手元では変更に対応する検査を実行し、残りは CI の結果を確認する。hook と CI の検査は `.lefthook.yaml` と workflow で確かめ、合否はフィルタ無しの出力と終了コードで読む（`$repo-ops` §9）。
 
 ローカルで走らせなかったものがあるなら、**PR にそう書く**。沈黙は「検証済み」と読まれる。
 
@@ -514,7 +511,7 @@ gh pr checks <n>
 ```
 
 必須 context の宣言と、実際に報告された context を突き合わせる —— 差が出たら、その workflow が
-存在しないか `on:` のフィルタで起動していない（`$repo-ops` §4）。
+存在しないか `on:` のフィルタで起動していない（`$repo-ops` §3）。
 
 ```bash
 gh api "repos/<owner>/<repo>/rules/branches/$(gh pr view <pr> --json baseRefName -q .baseRefName | sed 's|/|%2F|g')" \
@@ -522,7 +519,7 @@ gh api "repos/<owner>/<repo>/rules/branches/$(gh pr view <pr> --json baseRefName
 ```
 
 **緑であることと、見たことは別である。** 検査が「所見なし」と言ったとき、走査件数か終了コードを
-確かめる（`$repo-ops` §5）。件数を報告しない検査は、それ自体が所見である。
+確かめる（`$repo-ops` §4）。件数を報告しない検査は、それ自体が所見である。
 
 **merge の可否は、実環境への適用の可否と同義である**（ADR-0601 決定10）。検証が失敗している
 Pull Request を merge しない。
