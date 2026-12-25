@@ -91,6 +91,7 @@ Steps 1 and 2 cannot be skipped. **Rules you did not read still bind the change.
 - **The three are peers, and none calls another.** One subject maps to one skill, and that subject is audited only there. `/impl-review` carries neither a test lens nor a comment lens, and hands nothing over. The other two are requested as themselves, whether or not it ran.
 - **`/settle-comments` is a review subject and also the last step of implementation.** It is not something whose return is estimated; it runs unconditionally (*Working procedure* 6). The judgment only holds while you are in the context of detection; running it while generating code writes prose for free, and you cannot assess yourself whether it paid off.
 - **The same holds inside a pipeline.** A skill that drives from an issue to a merged Pull Request asks these three questions at its review stage, rather than choosing for the user.
+- **In an agent cluster, the user may answer these questions in advance.** An advance answer that runs both `/impl-review` and `/test-review` on every change counts as the per-change answer, and no estimate is asked for. The cluster skills carry this answer as the default; the user may give a different answer for a cluster. On a small change, either one may be skipped without asking: record the skipped skill, the reason and the estimated return in the Pull Request body. To skip one on any other change, ask the user.
 
 ### A response to review is itself unreviewed
 
