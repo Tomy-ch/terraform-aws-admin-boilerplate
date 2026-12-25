@@ -279,16 +279,9 @@ func Test_listObjects(t *testing.T) {
 		require.ErrorIs(t, err, errShallow)
 	})
 
-	t.Run("浅いかを読めなければ errShallow", func(t *testing.T) {
-		t.Parallel()
-		f := fakeRange(t)
-		f.Set(stepShallow, "out", "--is-shallow-repository\n")
-		_, _, err := listObjects(f.Tool(), nil, t.TempDir(), shaB, shaA)
-		require.ErrorIs(t, err, errShallow)
-	})
-
 	for name, c := range map[string]struct{ step, suffix, body string }{
 		"浅いかの git が rc≠0":               {stepShallow, "rc", "128"},
+		"浅いかを読めない":                      {stepShallow, "out", "--is-shallow-repository\n"},
 		"数え直しの git が rc≠0":              {stepCount, "rc", "128"},
 		"一覧の git が rc≠0":                {stepObjects, "rc", "128"},
 		"数え直した数が多い":                     {stepCount, "out", "2\n"},

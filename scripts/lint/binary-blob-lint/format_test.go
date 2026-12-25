@@ -43,20 +43,21 @@ func Test_machO(t *testing.T) {
 		head string
 		want bool
 	}{
-		"32 bit の big endian":                  {"\xfe\xed\xfa\xce", true},
-		"64 bit の big endian":                  {"\xfe\xed\xfa\xcf", true},
-		"32 bit の little endian":               {"\xce\xfa\xed\xfe", true},
-		"64 bit の little endian":               {"\xcf\xfa\xed\xfe", true},
-		"universal binary":                     {"\xca\xfe\xba\xbe\x00\x00\x00\x02", true},
-		"64 bit の universal binary":            {"\xca\xfe\xba\xbf\x00\x00\x00\x02", true},
-		"universal binary の数の上限":               {"\xca\xfe\xba\xbe\x00\x00\x00\x2c", true},
-		"Java の class（最も小さい版の 45）":             {"\xca\xfe\xba\xbe\x00\x00\x00\x2d", false},
-		"architecture が1個の universal binary":   {"\xca\xfe\xba\xbe\x00\x00\x00\x01", true},
-		"64 bit の universal binary は数の上限を持たない": {"\xca\xfe\xba\xbf\x00\x00\x00\x2d", true},
-		"architecture が0個":                     {"\xca\xfe\xba\xbe\x00\x00\x00\x00", false},
-		"universal binary の数の途中まで":             {"\xca\xfe\xba\xbe\x00\x00\x00", false},
-		"識別子の途中まで":                             {"\xcf\xfa\xed", false},
-		"別の値":                                  {"\xcf\xfa\xed\xff", false},
+		"32 bit の big endian":                          {"\xfe\xed\xfa\xce", true},
+		"64 bit の big endian":                          {"\xfe\xed\xfa\xcf", true},
+		"32 bit の little endian":                       {"\xce\xfa\xed\xfe", true},
+		"64 bit の little endian":                       {"\xcf\xfa\xed\xfe", true},
+		"universal binary":                             {"\xca\xfe\xba\xbe\x00\x00\x00\x02", true},
+		"64 bit の universal binary":                    {"\xca\xfe\xba\xbf\x00\x00\x00\x02", true},
+		"universal binary の数の上限":                       {"\xca\xfe\xba\xbe\x00\x00\x00\x2c", true},
+		"Java の class（最も小さい版の 45）":                     {"\xca\xfe\xba\xbe\x00\x00\x00\x2d", false},
+		"architecture が1個の universal binary":           {"\xca\xfe\xba\xbe\x00\x00\x00\x01", true},
+		"64 bit の universal binary は数の上限を持たない":         {"\xca\xfe\xba\xbf\x00\x00\x00\x2d", true},
+		"architecture が0個":                             {"\xca\xfe\xba\xbe\x00\x00\x00\x00", false},
+		"64 bit の universal binary で architecture が0個": {"\xca\xfe\xba\xbf\x00\x00\x00\x00", false},
+		"universal binary の数の途中まで":                     {"\xca\xfe\xba\xbe\x00\x00\x00", false},
+		"識別子の途中まで":                                     {"\xcf\xfa\xed", false},
+		"別の値":                                          {"\xcf\xfa\xed\xff", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

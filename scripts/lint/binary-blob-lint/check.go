@@ -96,15 +96,19 @@ func resolve(tool toolFunc, env []string, root, rev string) (string, error) {
 	return sha, nil
 }
 
-// listObjects は、from から届かず to から届く commit の数と、その commit が足した tree と blob を返します。リポジトリが浅いか
-// 判定できなければ errShallow、一覧の commit の数が数え直した数と違えば errGit です。
+// listObjects は、from から届かず to から届く commit の数と、その commit が足した tree と blob を返します。リポジトリが浅ければ
+// errShallow、浅いかを読めないか、一覧の commit の数が数え直した数と違えば errGit です。
 func listObjects(tool toolFunc, env []string, root, from, to string) (int, []object, error) {
 	shallow, err := gitOutput(tool, env, root, stepShallow, "")
 	if err != nil {
 		return 0, nil, err
 	}
-	if strings.TrimSpace(shallow) != "false" {
+	switch answer := strings.TrimSpace(shallow); answer {
+	case "false":
+	case "true":
 		return 0, nil, errShallow
+	default:
+		return 0, nil, xerrors.Wrapf(errGit, "rev-parse --is-shallow-repository の出力 %q を読めません", answer)
 	}
 	stdin := "^" + from + "\n" + to + "\n"
 	count, err := gitOutput(tool, env, root, stepCount, stdin)
