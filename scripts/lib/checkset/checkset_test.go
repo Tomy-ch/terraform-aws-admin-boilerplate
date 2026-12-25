@@ -28,11 +28,7 @@ func TestTargets(t *testing.T) {
 
 		t.Run("どの組も、組の入口（自分とほかの組の名前）を検査に含まない", func(t *testing.T) {
 			t.Parallel()
-			for name, targets := range sets {
-				for entry := range sets {
-					assert.NotContains(t, targets, entry, name)
-				}
-			}
+			assertNoSetEntry(t)
 		})
 
 		t.Run("返した一覧を書き換えても宣言は変わらない", func(t *testing.T) {
@@ -48,13 +44,7 @@ func TestTargets(t *testing.T) {
 		t.Run("宣言のどの組も空でなく、検査の名前に重なりが無い", func(t *testing.T) {
 			t.Parallel()
 			for name, targets := range sets {
-				assert.NotEmpty(t, targets, name)
-				seen := map[string]bool{}
-				for _, x := range targets {
-					assert.NotEmpty(t, x, name)
-					assert.False(t, seen[x], "%s: %s が2回", name, x)
-					seen[x] = true
-				}
+				assertNonEmptyUnique(t, name, targets)
 			}
 		})
 	})
@@ -77,4 +67,26 @@ func TestChildArgs(t *testing.T) {
 	assert.Equal(t, []string{"--no-print-directory", "-k", "CHECK_SET_DIR=/d", "check-set-passed/a", "check-set-passed/b"},
 		ChildArgs("/d", []string{"a", "b"}), "組の検査を1回の子の make のゴールに並べる")
 	assert.Equal(t, []string{"--no-print-directory", "-k", "CHECK_SET_DIR=/d"}, ChildArgs("/d", nil))
+}
+
+// assertNoSetEntry は、どの組も組の入口（自分とほかの組の名前）を検査に含まないことを確かめます。
+func assertNoSetEntry(t *testing.T) {
+	t.Helper()
+	for name, targets := range sets {
+		for entry := range sets {
+			assert.NotContains(t, targets, entry, name)
+		}
+	}
+}
+
+// assertNonEmptyUnique は、組 name の検査の一覧が空でなく、空の名前も重なりも持たないことを確かめます。
+func assertNonEmptyUnique(t *testing.T, name string, targets []string) {
+	t.Helper()
+	assert.NotEmpty(t, targets, name)
+	seen := map[string]bool{}
+	for _, x := range targets {
+		assert.NotEmpty(t, x, name)
+		assert.False(t, seen[x], "%s: %s が2回", name, x)
+		seen[x] = true
+	}
 }

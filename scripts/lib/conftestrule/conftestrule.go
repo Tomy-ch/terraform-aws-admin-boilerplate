@@ -50,16 +50,7 @@ func Rows(parsed []byte) ([]int, error) {
 		return nil, xerrors.Wrapf(ErrParse, "%v", err)
 	}
 	if len(m.Errors) > 0 {
-		var msgs []string
-		for _, e := range m.Errors {
-			row := 0
-			if e.Location != nil {
-				row = e.Location.Row
-			}
-			msgs = append(msgs, fmt.Sprintf("%d 行: %s", row, e.Message))
-		}
-
-		return nil, xerrors.Wrap(ErrParse, strings.Join(msgs, "; "))
+		return nil, xerrors.Wrap(ErrParse, errorMessages(m))
 	}
 	if m.Package == nil {
 		return nil, xerrors.Wrap(ErrParse, "package がありません")
@@ -67,6 +58,25 @@ func Rows(parsed []byte) ([]int, error) {
 	if len(m.Rules) == 0 {
 		return nil, xerrors.Wrap(ErrParse, "規則が1つもありません")
 	}
+	return matchingRows(m)
+}
+
+// errorMessages は、m の構文の誤りを「<行> 行: <文>」の形で `; ` でつないで返します。位置の無い誤りの行は 0 です。
+func errorMessages(m module) string {
+	msgs := make([]string, 0, len(m.Errors))
+	for _, e := range m.Errors {
+		row := 0
+		if e.Location != nil {
+			row = e.Location.Row
+		}
+		msgs = append(msgs, fmt.Sprintf("%d 行: %s", row, e.Message))
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// matchingRows は、m の規則のうち名前が Conftest の判定の規則の名前に当たるものの行を返します。名前か位置を欠く規則は
+// ErrParse です。
+func matchingRows(m module) ([]int, error) {
 	var rows []int
 	for i, r := range m.Rules {
 		if len(r.Head.Ref) == 0 || r.Head.Location == nil || r.Head.Location.Row < 1 {

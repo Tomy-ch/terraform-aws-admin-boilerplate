@@ -1,64 +1,64 @@
-# セキュリティポリシー
+# Security policy
 
-## 脆弱性の報告
+## Reporting a vulnerability
 
-**公開の issue で報告しないでください。** issue は誰でも読めるため、報告そのものが未修正の
-脆弱性の公表になります。
+**Do not report through a public issue.** Anyone can read an issue, so the report itself
+discloses an unfixed vulnerability.
 
-報告は GitHub の **Private Vulnerability Reporting** を使ってください。リポジトリの
-**Security** タブ → **Report a vulnerability** から、メンテナだけが読める形で送れます。
+Report through GitHub **Private Vulnerability Reporting**. From the repository's
+**Security** tab → **Report a vulnerability**, you can send a report only maintainers can read.
 
-テンプレートから作ったリポジトリでこの機能が無効な場合は、リポジトリのオーナーへ直接連絡してください。
-<!-- = 連絡先: <security@example.com>（作った側で差し替えてください） -->
+If this feature is disabled in a repository created from the template, contact the repository owner directly.
+<!-- = Contact: <security@example.com> (replace it in the repository you created) -->
 
-報告に含めてほしいもの:
+Include in the report:
 
-- 影響を受けるバージョン、または commit
-- 再現手順（最小の再現コードがあれば添えてください）
-- 想定される影響（何が読めるか / 何が書けるか / 何が止まるか）
+- The affected version or commit
+- Steps to reproduce (attach minimal reproduction code if you have it)
+- The expected impact (what can be read / what can be written / what stops)
 
-## 対応の流れ
+## Response process
 
-| 段階 | 目安 |
+| Stage | Target |
 | --- | --- |
-| 受領の連絡 | 3 営業日以内 |
-| 一次評価（影響範囲と severity の判断） | 7 営業日以内 |
-| 修正版の公開 | 評価の結果に応じて調整し、報告者へ都度連絡します |
+| Acknowledgement | Within 3 business days |
+| Initial assessment (impact and severity) | Within 7 business days |
+| Release of a fixed version | Adjusted to the assessment; the reporter is kept informed |
 
-`high` 以上は 48 時間以内に対応へ着手します。
+Work on `high` and above starts within 48 hours.
 
-## サポート対象
+## Supported versions
 
-| バージョン | サポート |
+| Version | Supported |
 | --- | --- |
-| 最新のリリース | ✅ |
-| それ以前 | ❌ |
+| The latest release | ✅ |
+| Earlier | ❌ |
 
-これは**テンプレートリポジトリ**であり、配信される成果物を持ちません。作った側が自分の運用に
-合わせて上の表を書き替えてください。
+This is a **template repository** and ships no distributed artifacts. The repository you create
+rewrites the table above to fit its own operation.
 
-## このリポジトリが自分に掛けている検査
+## Checks this repository applies to itself
 
-検出手段の割当は [ADR-0501](docs/adr/0501-development-tooling-composition.md) 決定4 が、秘密の混入を独立した層として扱う判断とその検出手段の割当は [ADR-0302](docs/adr/0302-secret-leak-detection.md) 決定2 が持ちます。
+[ADR-0501](docs/adr/0501-development-tooling-composition.md) decision 4 owns the assignment of detection means, and [ADR-0302](docs/adr/0302-secret-leak-detection.md) decision 2 owns the decision to treat secret leakage as an independent layer and the assignment of its detection means.
 
-| 層 | 手段 | どこで走るか |
+| Layer | Means | Where it runs |
 | --- | --- | --- |
-| 秘密の混入 | gitleaks / trufflehog / Trivy secret（どれか1つの検出で落とす） | pre-push hook と CI（gitleaks・trufflehog は Pull Request が積んだ commit 範囲と週次の履歴全体、Trivy は作業ツリー） |
-| 依存の脆弱性 | Trivy fs | CI。Pull Request では報告のみで、ブロックは昇格時に判定する |
-| ツールランナーのイメージの脆弱性 | Trivy image（報告のみ） | 週次と手動 |
-| **この Pull Request が増やした依存** | Dependency Review | CI（Pull Request の差分だけを見る） <!-- github-code-security:line --> |
-| 構成の誤設定 | Trivy config / Checkov / KICS / Semgrep CE（規則の出どころが異なる4つ。ADR-0501 決定6） | CI でブロック。閾値は `.makefiles/security/` の各定義が持つ |
-| ワークフロー定義 | zizmor（high でブロック）/ actionlint / shellcheck | pre-commit hook と CI |
-| ランナーの外向き通信 | bullfrog（`egress-policy: block`、`enable-sudo: false`） | 全 job。許可リストの SSOT は `.github/egress.toml` |
-| 供給網の新しすぎる版 | go-cooldown / tool-cooldown | Pull Request と週次 |
-| 参照の固定 | pin-actions / pin-images | CI（action は commit、イメージは digest へ固定） |
-| 綴りと `.editorconfig` | typos / editorconfig-checker | pre-commit hook と CI |
-| 供給網の衛生 | OpenSSF Scorecard（報告のみ） | 週次と既定ブランチへの push |
-| 運用機構と workflow のデータの流れ | CodeQL（go・actions。報告のみ。code scanning へ） | 週次と手動 <!-- github-code-security:line --> |
-| エージェントの設定 | Trustabl（報告のみ。job の要約と artifact へ） | 週次と手動 |
-| 依存の更新 | Dependabot + cooldown | 週次 |
+| Secret leakage | gitleaks / trufflehog / Trivy secret (a detection by any one fails) | pre-push hook and CI (gitleaks and trufflehog: the commit range a Pull Request adds and the whole history weekly; Trivy: the working tree) |
+| Dependency vulnerabilities | Trivy fs | CI. Report only on a Pull Request; blocking is decided at promotion |
+| Tool runner image vulnerabilities | Trivy image (report only) | Weekly and manual |
+| **Dependencies this Pull Request adds** | Dependency Review | CI (looks only at the Pull Request's diff) <!-- github-code-security:line --> |
+| Configuration misconfigurations | Trivy config / Checkov / KICS / Semgrep CE (four tools with different rule sources; ADR-0501 decision 6) | Blocks in CI. Thresholds are owned by each definition under `.makefiles/security/` |
+| Workflow definitions | zizmor (blocks at high) / actionlint / shellcheck | pre-commit hook and CI |
+| Runner egress | bullfrog (`egress-policy: block`, `enable-sudo: false`) | Every job. The allowlist's single source of truth is `.github/egress.toml` |
+| Versions too new in the supply chain | go-cooldown / tool-cooldown | Pull Requests and weekly |
+| Reference pinning | pin-actions / pin-images | CI (actions pinned to commits, images to digests) |
+| Spelling and `.editorconfig` | typos / editorconfig-checker | pre-commit hook and CI |
+| Supply chain hygiene | OpenSSF Scorecard (report only) | Weekly and on push to the default branch |
+| Data flow of the operations tooling and workflows | CodeQL (go and actions; report only; to code scanning) | Weekly and manual <!-- github-code-security:line --> |
+| Agent configuration | Trustabl (report only; to the job summary and an artifact) | Weekly and manual |
+| Dependency updates | Dependabot + cooldown | Weekly |
 
-それ以外は所見を見せるだけにしています。赤が常態になると、赤を見て手を止める習慣のほうが先に壊れるためです。
+Everything else only shows its findings. When red becomes the normal state, the habit of stopping at red breaks first.
 
-**検出を許容する場合は、抑止ファイルに理由と撤回条件を書きます。** 一括無効化はしません
-（[ADR-0501](docs/adr/0501-development-tooling-composition.md) 決定13）。
+**To tolerate a detection, write the reason and the withdrawal condition in the suppression file.** Do not disable in bulk
+([ADR-0501](docs/adr/0501-development-tooling-composition.md) decision 13).

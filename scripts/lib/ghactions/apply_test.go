@@ -338,3 +338,57 @@ func Test_attemptJobs(t *testing.T) {
 	_, err = attemptJobs(API{G: &fixed{body: body}, Base: testBase}, 500, 1, []string{"x"}, true)
 	require.ErrorIs(t, err, ErrAPI)
 }
+
+func Test_jobRecorded(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		j    jobRow
+		want bool
+	}{
+		"completed で conclusion を持てば真":      {jobRow{Name: "x", Status: "completed", Conclusion: "success", RunAttempt: 1}, true},
+		"completed でなければ conclusion が無くても真": {jobRow{Name: "x", Status: "in_progress", RunAttempt: 1}, true},
+		"名前が無ければ偽":                          {jobRow{Status: "in_progress", RunAttempt: 1}, false},
+		"attempt が 0 なら偽":                   {jobRow{Name: "x", Status: "in_progress"}, false},
+		"status が無ければ偽":                     {jobRow{Name: "x", RunAttempt: 1}, false},
+		"completed で conclusion が無ければ偽":     {jobRow{Name: "x", Status: "completed", RunAttempt: 1}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, jobRecorded(c.j))
+		})
+	}
+}
+
+func Test_jobState(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		j      jobRow
+		strict bool
+		want   string
+	}{
+		"completed の success は成功":         {jobRow{Name: "x", Status: "completed", Conclusion: "success", RunAttempt: 1}, true, JobSuccess},
+		"completed の failure は不成功":        {jobRow{Name: "x", Status: "completed", Conclusion: "failure", RunAttempt: 1}, true, JobNotSuccess},
+		"strict でなければ completed でなくても不成功": {jobRow{Name: "x", Status: "in_progress", RunAttempt: 1}, false, JobNotSuccess},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := jobState("/p", c.j, 1, c.strict)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, c := range map[string]jobRow{
+		"attempt が問いと違う":          {Name: "x", Status: "completed", Conclusion: "success", RunAttempt: 2},
+		"strict で completed でない":  {Name: "x", Status: "in_progress", RunAttempt: 1},
+		"strict で知らない conclusion": {Name: "x", Status: "completed", Conclusion: "neutral", RunAttempt: 1},
+	} {
+		t.Run(name+"なら読めない", func(t *testing.T) {
+			t.Parallel()
+			_, err := jobState("/p", c, 1, true)
+			require.ErrorIs(t, err, ErrAPI)
+		})
+	}
+}
