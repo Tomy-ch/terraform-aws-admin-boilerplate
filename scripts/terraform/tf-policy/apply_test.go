@@ -590,10 +590,15 @@ func Test_applyTargets(t *testing.T) {
 		src, targets := setup(t)
 		var got []string
 		tool := conftestTool(t, &got, nil, map[string]string{"reference": "R", "env": "E"})
-		require.NoError(t, applyTargets(t.TempDir(), applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, tool))
+		work := t.TempDir()
+		require.NoError(t, applyTargets(work, applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, tool))
 		assert.Equal(t, []string{"reference " + stepConftest, "env " + stepConftest}, got)
 		assert.Equal(t, "R", readText(t, filepath.Join(src, "res", "ref.json")))
 		assert.Equal(t, "E", readText(t, filepath.Join(src, "res", "env.json")))
+		for _, name := range []string{"reference", "env"} {
+			assert.Equal(t, "D", readText(t, filepath.Join(work, name, layoutDeclFile)), name)
+			assert.Equal(t, "L", readText(t, filepath.Join(work, name, layoutLayerFile)), name)
+		}
 	})
 
 	t.Run("後の target が落ちれば、どの結果も書かずに名指す", func(t *testing.T) {
@@ -615,5 +620,7 @@ func Test_applyTargets(t *testing.T) {
 		err := applyTargets(t.TempDir(), applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, targets, lists, &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
 		require.ErrorIs(t, err, os.ErrNotExist)
 		assert.Contains(t, err.Error(), "の書き込み")
+		assert.Equal(t, []string{"reference " + stepConftest, "env " + stepConftest}, got)
+		assert.NoFileExists(t, filepath.Join(src, "res", "env.json"))
 	})
 }
