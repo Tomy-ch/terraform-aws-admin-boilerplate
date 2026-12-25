@@ -56,7 +56,7 @@
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
 
 - ここから生成するもの: ruleset の宣言の include と `deploy-<branch>.json`（「rulesets/」）、environment の deployment branch policy、workflow の起動条件。apply の workflow（job の `environment:` が、`push` で起動する種別の role の `<env>-<role>` のもの。`make ci-hold-*` を走らせる lock を残す job は、同じ environment でも `workflow_dispatch` だけで起動するので数えない）の `on.push.branches` はその env のデプロイブランチ1つで、ほかの workflow は印 `# branch-set: <集合>` を持つ行を生成します（集合の一覧は [`.github/workflows/README.md`](../workflows/README.md) の「起動の方針」）。`make repo-settings-apply` が書き換え、`repo-settings-check` がずれを落とします
-- 実行時に読むもの: `scripts/release/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit の木から読む）、`scripts/repo/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/aws/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/release/base-branch`（`lines.release` と `line_version`）、`scripts/release/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
+- 実行時に読むもの: `scripts/release/ci-gate`（gate と線の検証。base が線かデプロイブランチか、`plan_env` の env のデプロイブランチの `from`。Pull Request では base の commit と merge の結果の木から読む）、`scripts/repo/repo-settings` の `source`（`deploy-source-check`）と `deploy-branch`・`create-deploy-branch`・`deploy-branch-exists`（`make setup-deploy-branch-create`・`make deploy-branch-exists`）、`scripts/aws/apply-revert`（`revert` の接頭辞と、デプロイブランチの `from`）、`scripts/release/base-branch`（`lines.release` と `line_version`）、`scripts/release/release`（`release_base`、線の役割の接頭辞と `line_version`）、`scripts/repo/repo-setup`（`env` を持たないデプロイブランチ、`lines.release` の接頭辞、線の接頭辞）
 
 ## environments.json
 
@@ -167,13 +167,13 @@ gate に検査を足すときは、ruleset ではなく `checks.json` に足し�
 Pull Request の gate と線の検証が待つ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は
 `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json`
 の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）、`scripts/release/sample-remove` が
-それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の
+それを通して読みます。gate と線の検証は、Pull Request では base の commit と merge の結果の、線の検証では push した commit の木の
 宣言を読みます。
 <!-- remover:replace-with -->
 <!-- = Pull Request の gate と線の検証が待つ検査と、その path の対応の単一の宣言です（ADR-0603 決定17・19・20）。読み手は -->
 <!-- = `scripts/lib/checksdecl` で、`scripts/release/ci-gate`（gate と線の検証の判定）、`scripts/repo/repo-settings`（`deploy-<branch>.json` -->
 <!-- = の生成）、`scripts/workflow/required-check-lint`（gate と線の検証の workflow との突き合わせ）が -->
-<!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit の、線の検証では push した commit の木の -->
+<!-- = それを通して読みます。gate と線の検証は、Pull Request では base の commit と merge の結果の、線の検証では push した commit の木の -->
 <!-- = 宣言を読みます。 -->
 <!-- remover:replace-end -->
 
@@ -188,6 +188,7 @@ Pull Request の gate と線の検証が待つ検査と、その path の対応�
 | `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
 | `bases` | その検査が走る Pull Request の base の役割（`line`・`deploy`）。省略すると両方で走ります |
 | `select` | `removal` だけを受けます。持つ検査は、`paths` ではなく、変更がサンプルの取り除きに関わるかで走ります（ADR-0603 決定17）。`paths` を空にし、`parts` と `plan_env` を持たず、`scope` が `tree` で `required` が `true` の検査に限ります。判定の入力は [`removal-scope.json`](#removal-scopejson) です <!-- remover:line --> |
+| `removable` | その検査を宣言から外してよい理由。空でない1行。省略すると、その検査を外す Pull Request は gate が失敗にします。gate は base の commit の宣言の印を読むので、印を足すことと検査を外すことは別の Pull Request になります（ADR-0603 決定18） |
 | `parts` | 1つの job の中で、自分の入力が変わったときだけ走る step の組（部分）の一覧。各部分は `name`（検査の名前とも他の部分の名前とも重ならない）と `paths`（意味は検査の `paths` と同じ）を持ちます。持つ検査の `paths` は部分の `paths` の和にします（どれかの部分が空なら空）。`plan_env` を持つ検査は持てません。選び方は [`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」 |
 
 - 未知のキー、欠けたキー、名前の重複、形の誤った値、解釈できない path は、どの読み手でも誤りです。読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮めます。検査が0件の宣言は、`ci-gate` と `required-check-lint` では合格と区別して終了コード 2 で落ちます。

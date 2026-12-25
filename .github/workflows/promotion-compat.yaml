@@ -1,4 +1,7 @@
 name: Promotion Compat
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 線へ入る Pull Request の merge の木を、env を持つ各デプロイブランチの先頭のコードの昇格の受付が読めるかを確かめる
 # （ADR-0603 決定50〜52）。受付の読み取りと受付が探す名前の一覧は、先頭の commit の scripts から build した道具が出す。
@@ -6,7 +9,7 @@ name: Promotion Compat
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

@@ -12,7 +12,8 @@ import (
 	"scripts/lib/checktriggers"
 )
 
-// withTriggers は、workflow のファイル file の本文 src に、宣言 d と b から生成した起動条件と concurrency を置きます。
+// withTriggers は、workflow のファイル file の本文 src に、宣言 d と b から生成した区間を置きます。name: の無い本文では、行の位置を
+// 変えないように末尾に足す。
 func withTriggers(d checksdecl.Decl, b branchdecl.Branches, file, src string) string {
 	want, err := checktriggers.Render(d, b, checktriggers.Events())
 	if err != nil {
@@ -21,6 +22,9 @@ func withTriggers(d checksdecl.Decl, b branchdecl.Branches, file, src string) st
 	r, ok := want[file]
 	if !ok {
 		panic(file + " の起動条件が生成されない")
+	}
+	if !strings.HasPrefix(src, "name:") && !strings.Contains(src, "\nname:") {
+		src = strings.TrimSuffix(src, "\n") + "\nname: X\n"
 	}
 	out, err := checktriggers.Replace([]byte(src), r)
 	if err != nil {
@@ -134,7 +138,9 @@ func Test_generatedFindings(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
 		"印が無い":                      {good, triggerBody, "生成した起動条件を読めません"},
 		"end の印が無い":                 {checktriggers.EndMarker + "\n", "", "生成した起動条件を読めません"},
-		"on の区間が違う":                 {", edited]", "]", "生成したものと違います"},
+		"on の区間が違う":                 {", reopened]", "]", "生成したものと違います"},
+		"題の区間が違う":                   {"pr={0} base={1}", "pr={0}", "生成したものと違います"},
+		"題の印が無い":                    {checktriggers.TitleBeginMarker + "\n", "", "生成した起動条件を読めません"},
 		"concurrency が違う":           {"cancel-in-progress: true", "cancel-in-progress: false", "生成したものと違います"},
 		"印の外の pull_request_target":  {"  workflow_call:\n", "  workflow_call:\n  pull_request_target:\n", "pull_request_target が check-triggers の印の間"},
 		"印より前の pull_request_target": {"on:\n", "on:\n  pull_request_target:\n", "の外にあります"},
