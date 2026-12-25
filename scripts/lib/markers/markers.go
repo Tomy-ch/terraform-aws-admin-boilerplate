@@ -33,6 +33,16 @@ var (
 	ErrBadReplacement = xerrors.New("replace-with の後ろの行が `= ` の形ではありません")
 )
 
+// 印の語。
+const (
+	kindBegin        = "begin"
+	kindEnd          = "end"
+	kindLine         = "line"
+	kindReplaceBegin = "replace-begin"
+	kindReplaceWith  = "replace-with"
+	kindReplaceEnd   = "replace-end"
+)
+
 // stashed は、replace-with の後ろの1行。字下げ、コメント、`= ` の順に並ぶ。
 var stashed = regexp.MustCompile(`^([ \t]*)(?:(?://|#)[ \t]*=[ \t]?(.*)|<!--[ \t]*=[ \t]?(.*?)[ \t]*-->)$`)
 
@@ -105,14 +115,14 @@ func (m Markers) Strip(content string) (string, error) {
 		}
 		if replace != 0 {
 			switch {
-			case ok && kind == "replace-begin":
+			case ok && kind == kindReplaceBegin:
 				return "", xerrors.Wrapf(ErrNestedReplace, "%d 行目", no)
-			case ok && kind == "replace-with":
+			case ok && kind == kindReplaceWith:
 				if replace == 2 {
 					return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace-with が2回あります", no)
 				}
 				replace = 2
-			case ok && kind == "replace-end":
+			case ok && kind == kindReplaceEnd:
 				replace = 0
 			case ok:
 				return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: replace の区間の中に %s があります", no, kind)
@@ -130,20 +140,20 @@ func (m Markers) Strip(content string) (string, error) {
 			continue
 		}
 		switch {
-		case ok && kind == "begin":
+		case ok && kind == kindBegin:
 			seam = true
 			if depth == 0 {
 				blockStart = no
 			}
 			depth++
-		case ok && kind == "end":
+		case ok && kind == kindEnd:
 			if depth == 0 {
 				return "", xerrors.Wrapf(ErrUnbalanced, "%d 行目: begin の無い end です", no)
 			}
 			depth--
-		case ok && kind == "line":
+		case ok && kind == kindLine:
 			seam = true
-		case ok && kind == "replace-begin":
+		case ok && kind == kindReplaceBegin:
 			seam = true
 			replace = 1
 			replaceStart = no
@@ -180,7 +190,7 @@ func (m Markers) kind(line string) (kind string, ok bool, err error) {
 		return "", false, xerrors.Wrapf(ErrUnknownMarker, "1行に印が %d 個あります", len(matches))
 	}
 	switch k := matches[0][1]; k {
-	case "begin", "end", "line", "replace-begin", "replace-with", "replace-end":
+	case kindBegin, kindEnd, kindLine, kindReplaceBegin, kindReplaceWith, kindReplaceEnd:
 		return k, true, nil
 	default:
 		return "", false, xerrors.Wrapf(ErrUnknownMarker, "%s:%s", m.ns, k)
@@ -197,4 +207,43 @@ func restore(line string) (string, error) {
 		return g[1] + g[3], nil
 	}
 	return g[1] + g[2], nil
+}
+
+// Layout は、1つのファイルの、名前空間1つの印の在りか。行番号は1から数える。
+type Layout struct {
+	// InRegion は、行番号ごとに、その行が印の区間に含まれるか（印の行を含む）。添字0は使わない。
+	InRegion []bool
+	// Marks は、印の行の行番号を昇順に並べたもの。
+	Marks []int
+}
+
+// Layout は、content の印の区間と印の行を返します。印の解釈に失敗するときは、[Markers.Strip] と同じエラーを返します。
+func (m Markers) Layout(content string) (Layout, error) {
+	if _, err := m.Strip(content); err != nil {
+		return Layout{}, err
+	}
+	lines := strings.Split(content, "\n")
+	l := Layout{InRegion: make([]bool, len(lines)+1)}
+	depth, replace := 0, false
+	for i, line := range lines {
+		no := i + 1
+		kind, ok, _ := m.kind(strings.TrimSuffix(line, "\r"))
+		if ok {
+			l.Marks = append(l.Marks, no)
+			l.InRegion[no] = true
+			switch kind {
+			case kindBegin:
+				depth++
+			case kindEnd:
+				depth--
+			case kindReplaceBegin:
+				replace = true
+			case kindReplaceEnd:
+				replace = false
+			}
+			continue
+		}
+		l.InRegion[no] = depth > 0 || replace
+	}
+	return l, nil
 }

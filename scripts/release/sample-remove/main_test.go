@@ -17,6 +17,7 @@ import (
 	"scripts/lib/checksdecl"
 	"scripts/lib/markers"
 	"scripts/lib/releasecheckdecl"
+	"scripts/lib/removaltouch"
 	"scripts/lib/removedtree"
 	"scripts/lib/testenv"
 	"scripts/lib/xerrors"
@@ -128,6 +129,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			root, list, p := fixturePlan(t)
 			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			deriveAndWrite(t, root, fixtureDomains, p)
 			var w bytes.Buffer
 			require.NoError(t, run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
 			assert.Equal(t, "✅ sample-remove check: 印 4 個（2 ファイル）、manifest のパス 3 件、pin の action 2 件を確認しました\n", w.String())
@@ -140,8 +142,9 @@ func Test_run(t *testing.T) {
 			writeChecks(t, root, withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, func([]string) []string { return []string{} }))
 			var w bytes.Buffer
 			require.NoError(t, run([]string{"paths-apply"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &w))
-			assert.Equal(t, "✅ sample-remove paths-apply: "+checksdecl.File+" の "+removedtree.Check+" の paths を書きました\n", w.String())
+			assert.Equal(t, "✅ sample-remove paths-apply: "+checksdecl.File+" の "+removedtree.Check+" の paths と、"+removaltouch.File+" を書きました\n", w.String())
 			require.NoError(t, checkDerivedPaths(root, p))
+			require.NoError(t, checkScope(root, fixtureDomains, p))
 		})
 
 		t.Run("apply --dry-run は計画を書き、何も書き換えない", func(t *testing.T) {
@@ -201,6 +204,33 @@ func Test_run(t *testing.T) {
 			writeChecks(t, root, withTree(withDerived(t, root, p, treeFixture()), removedtree.Check, without("README.md")))
 			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
 			require.ErrorIs(t, err, errDerivedPaths)
+		})
+
+		t.Run("check は取り除きの範囲の宣言が導いたものと違えば落とす", func(t *testing.T) {
+			t.Parallel()
+			root, list, p := fixturePlan(t)
+			writeChecks(t, root, withDerived(t, root, p, treeFixture()))
+			deriveAndWrite(t, root, fixtureDomains, p)
+			writeTree(t, root, map[string]string{removaltouch.File: "{\"namespaces\": [\"x\"], \"terms\": [\"y\"], \"paths\": [\"z\"]}\n"})
+			err := run([]string{"check"}, root, fixtureDomains, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errScopeDrift)
+		})
+
+		t.Run("paths-apply は範囲の宣言を導けなければ、検査の宣言も範囲の宣言も書かない", func(t *testing.T) {
+			t.Parallel()
+			root, list := fixtureTree(t)
+			writeChecks(t, root, withTree(treeFixture(), removedtree.Check, func([]string) []string { return []string{} }))
+			writeTree(t, root, map[string]string{"scripts/tool/main.go": "package main\n\nimport _ \"scripts/lib/none\"\n"})
+			list = append(list, "scripts/tool/main.go")
+			ds := append(slices.Clone(fixtureDomains), domain{name: "tool", class: classRemover, paths: []string{"scripts/tool"}})
+			before, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			err = run([]string{"paths-apply"}, root, ds, func(string) ([]string, error) { return list, nil }, &bytes.Buffer{})
+			require.ErrorIs(t, err, errImports)
+			after, err := os.ReadFile(filepath.Join(root, checksdecl.File))
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(after))
+			assert.NoFileExists(t, filepath.Join(root, removaltouch.File))
 		})
 
 		t.Run("paths-apply は宣言に検査が無ければ宣言を書き換えずに errMissingCheck を返す", func(t *testing.T) {
