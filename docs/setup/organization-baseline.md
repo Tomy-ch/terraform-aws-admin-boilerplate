@@ -146,7 +146,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 1. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、project の StackSet のすべての stack instance が `CURRENT` であることを確かめる
 2. 3.6 の試験で、メンバーアカウントの break-glass の role へも切り替えられることを確かめ、結果を Pull Request に書く
 
-StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#段4-の-apply-が失敗した) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の失敗時の扱い）。
+StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#段4-の-apply-が失敗した) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の「Failure handling」）。
 
 段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。段5 の後に StackSet か stack instance が tainted で残っていれば、走らせ直さず、CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由と、run を Pull Request に記録して、所有者に返す。置換を許す宣言は足さない（StackSet と stack instance は `prevent_destroy` を持つ）。
 

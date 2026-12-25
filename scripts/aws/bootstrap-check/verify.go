@@ -148,11 +148,11 @@ func (n names) ciRoles() []string {
 func (n names) roleName(role string) string { return n.prefix + "-ci-" + role }
 
 func (n names) roleARN(role string) string {
-	return "arn:aws:iam::" + n.account + ":role/" + n.roleName(role)
+	return arnPrefixIAM + n.account + ":role/" + n.roleName(role)
 }
 
 func (n names) policyARN(name string) string {
-	return "arn:aws:iam::" + n.account + ":policy/" + n.roleName(name)
+	return arnPrefixIAM + n.account + ":policy/" + n.roleName(name)
 }
 
 // s3 は、bucket の所有者を確かめる s3api の呼び出しの引数。
@@ -283,7 +283,7 @@ func (q *query) document(args ...string) (map[string]any, string, error) {
 
 	doc, ok := decodeObject([]byte(s))
 	if !ok {
-		return nil, "応答を読めない", nil
+		return nil, reasonUnreadable, nil
 	}
 
 	return doc, "", nil

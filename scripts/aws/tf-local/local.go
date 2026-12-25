@@ -33,6 +33,24 @@ const (
 	stepLocalPlan      = "terraform-plan"
 )
 
+// 道具の起動の引数の部品。aws の可変の値は作業ディレクトリの inputFile で渡す（command）。
+const (
+	inputFile       = "input.json"
+	awsInputFileURL = "file://" + inputFile
+	awsCLIInputJSON = "--cli-input-json"
+	awsOutput       = "--output"
+	tfNoInput       = "-input=false"
+	tfNoColor       = "-no-color"
+	// gitNoHooks は、git の hook を走らせない `-c` の値です。
+	gitNoHooks = "core.hooksPath=/dev/null"
+	// projectFlag と regionFlag は、bootstrap-check の project と region の option の、値の前に置く部分です。
+	projectFlag = "-project="
+	regionFlag  = "-region="
+)
+
+// workDirDetail は、作業ディレクトリを用意できないときの誤りの詳細です。
+const workDirDetail = "作業ディレクトリ"
+
 var (
 	errLocalState = xerrors.New("❌ init の値の state を読めません")
 	errLocalAWS   = xerrors.New("❌ aws の呼び出しが失敗しました")
@@ -52,23 +70,23 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		// bootstrap-check の置き場はリポジトリ直下を知る commandAt が決める。
 		cmd = errorCommand(ctx, xerrors.New("bootstrap-check の置き場を決められません（commandAt を使ってください）"))
 	case stepCallerIdentity:
-		cmd = exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", "--output", "text")
+		cmd = exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", awsOutput, "text")
 	case stepListAliases:
-		cmd = exec.CommandContext(ctx, "aws", "kms", "list-aliases", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "kms", "list-aliases", awsOutput, "json")
 	case stepBucketEncrypt:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "get-bucket-encryption", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "s3api", "get-bucket-encryption", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	case stepAssumeRole:
-		cmd = exec.CommandContext(ctx, "aws", "sts", "assume-role-with-web-identity", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "sts", "assume-role-with-web-identity", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	case stepCIInit:
-		cmd = exec.CommandContext(ctx, "terraform", "init", "-input=false", "-no-color", "-json", "-lockfile=readonly")
+		cmd = exec.CommandContext(ctx, "terraform", "init", tfNoInput, tfNoColor, "-json", "-lockfile=readonly")
 	case stepCIPlanNoLock:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", "-input=false", "-no-color", "-json", "-detailed-exitcode")
+		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
 	case stepCIPlanLock:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-input=false", "-no-color", "-json", "-detailed-exitcode")
+		cmd = exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
 	case stepCIShow:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
 	case stepCIStateJSON:
-		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", "-no-color")
+		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
 	case stepCIShowText:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
 	case stepCIApply:
@@ -77,24 +95,24 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "conftest", "test", "--combine", "--all-namespaces", "--no-color", "-o", "json",
 			"--policy", "rego", "--data", "decl.json", "--data", "layer.json", policyInputDir)
 	case stepCIPutObject:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "put-object", "--cli-input-json", "file://input.json", "--body", "body.txt", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "s3api", "put-object", awsCLIInputJSON, awsInputFileURL, "--body", "body.txt", awsOutput, "json")
 	case stepS3List:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "list-objects-v2", "--cli-input-json", "file://input.json", "--no-paginate", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "s3api", "list-objects-v2", awsCLIInputJSON, awsInputFileURL, "--no-paginate", awsOutput, "json")
 	case stepS3GetObject:
 		cmd = getObjectCommand(ctx, operands)
 	case stepSSOLogin:
 		cmd = ssoLoginCommand(ctx, operands)
 	case stepS3Delete:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "delete-object", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "s3api", "delete-object", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	case stepCIPlanHold:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-input=false", "-no-color", "-parallelism=1")
+		cmd = exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-parallelism=1")
 	case stepLocalInit:
-		cmd = exec.CommandContext(ctx, "terraform", "init", "-input=false", "-lockfile=readonly")
+		cmd = exec.CommandContext(ctx, "terraform", "init", tfNoInput, "-lockfile=readonly")
 	case stepGitFetch:
 		// refspec は stdin の1行（refs/heads/<デプロイブランチ>）。hook を走らせない。
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
 	case stepGitArchive:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "archive", "--format=tar", "FETCH_HEAD")
 	case stepLiveGoBuild:
 		// 版の木の scripts で起動し、作業ディレクトリ（木の親）の bootstrap-check へ書く（ciRunLive）。
 		switch {
@@ -106,21 +124,21 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 			cmd = errorCommand(ctx, xerrors.Newf("%s の operand が置き場の候補でない: %q", step, operands))
 		}
 	case stepGitRevParse:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
 	case stepRetryHead:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
 	case stepRetryRemote:
 		// checkout が残した origin（資格情報を持たない）の、ブランチの先頭の一覧。
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "ls-remote", "--heads", "origin")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "ls-remote", "--heads", "origin")
 	case stepGitCatFile:
 		// object の名前は stdin の1行（<commit>:<path>）。
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "cat-file", "--batch")
 	// VPC BPA を取り込み直す段（cireimport.go）。region は AWS_REGION で、address と import の ID は TF_CLI_ARGS_state_rm と
 	// TF_CLI_ARGS_import で渡す（bpaCLIArgs）。
 	case stepCICloseVPC:
-		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text")
+		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", awsOutput, "text")
 	case stepBPADescribe:
-		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", awsOutput, "json")
 	case stepBPAStateList:
 		cmd = exec.CommandContext(ctx, "terraform", "state", "list")
 	case stepBPAStateRm:
@@ -129,18 +147,18 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		// terraform は TF_CLI_ARGS_import をサブコマンドの直後へ差し込むので、option も値の側に置く。
 		cmd = exec.CommandContext(ctx, "terraform", "import")
 	case stepBPAShow:
-		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", "-no-color")
+		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
 	// 管理アカウントの identity root で taint を外す段（identity_recovery.go）。address は TF_CLI_ARGS_untaint で渡す。
 	case stepIdentityUntaint:
 		cmd = exec.CommandContext(ctx, "terraform", "untaint")
 	case stepPermissionSet:
-		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "describe-permission-set", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "describe-permission-set", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	case stepPermissionSetTag:
-		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "list-tags-for-resource", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "list-tags-for-resource", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	case stepKMSDescribeKey:
-		cmd = exec.CommandContext(ctx, "aws", "kms", "describe-key", "--cli-input-json", "file://input.json", "--output", "json")
+		cmd = exec.CommandContext(ctx, "aws", "kms", "describe-key", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
 	default:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", "-input=false", "-no-color")
+		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor)
 	}
 	cmd.Dir = dir
 	cmd.Env = env
@@ -182,7 +200,7 @@ func getObjectCommand(ctx context.Context, operands []string) *exec.Cmd {
 		return cmd
 	}
 
-	return exec.CommandContext(ctx, "aws", "s3api", "get-object", "--bucket="+operands[0], "--key="+operands[1], "--if-match="+operands[2], "--expected-bucket-owner="+operands[3], "--output", "json", "lock.json") //nolint:gosec // G204: 道具は aws、option はリテラルで、値は option の値にだけ置く
+	return exec.CommandContext(ctx, "aws", "s3api", "get-object", "--bucket="+operands[0], "--key="+operands[1], "--if-match="+operands[2], "--expected-bucket-owner="+operands[3], awsOutput, "json", "lock.json") //nolint:gosec // G204: 道具は aws、option はリテラルで、値は option の値にだけ置く
 }
 
 // permissionsCommand は、bootstrap-check の plan-permissions を起動するコマンドです。bootstrap-check は make が build した
@@ -197,7 +215,7 @@ func permissionsCommand(ctx context.Context, root string, operands []string) *ex
 		return errorCommand(ctx, err)
 	}
 
-	args := []string{"plan-permissions", "-plan", "plan.json", "-decl", "decl.json", "-detail", permissionsDetail, "-project=" + operands[0], "-region=" + operands[1]}
+	args := []string{"plan-permissions", "-plan", "plan.json", "-decl", "decl.json", "-detail", permissionsDetail, projectFlag + operands[0], regionFlag + operands[1]}
 	if len(operands) == 3 {
 		args = append(args, "-allow-deferral")
 	}
@@ -285,7 +303,7 @@ func localPrepare(args []string, d deps, stderr io.Writer) (string, error) {
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-prepare-")
 	if err != nil {
-		return "", xerrors.Wrap(err, "作業ディレクトリ")
+		return "", xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	awsEnv := localEnv(d.environ, *profile, "AWS_REGION="+region)
@@ -309,10 +327,10 @@ func localPrepare(args []string, d deps, stderr io.Writer) (string, error) {
 	}
 	input, err := json.Marshal(map[string]string{"Bucket": bucket, "ExpectedBucketOwner": account})
 	if err != nil {
-		return "", xerrors.Wrap(err, "input.json")
+		return "", xerrors.Wrap(err, inputFile)
 	}
-	if err := os.WriteFile(filepath.Join(work, "input.json"), input, 0o600); err != nil {
-		return "", xerrors.Wrap(err, "input.json")
+	if err := os.WriteFile(filepath.Join(work, inputFile), input, 0o600); err != nil {
+		return "", xerrors.Wrap(err, inputFile)
 	}
 	encryption, err := runTool(d.tool, work, awsEnv, stepBucketEncrypt, stderr)
 	if err != nil {
