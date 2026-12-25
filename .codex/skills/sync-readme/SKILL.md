@@ -14,7 +14,7 @@ and do not expand its contents.
 supported / unsupported, and the public contract are owned by `usecases/<use-case>/README.md` itself
 ([ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) decision 2,
 [ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) decision 2).
-A stale listing and a wrong guarantee are separate defects, and this skill does not add or revise guarantee statements.
+A stale listing and a wrong guarantee are separate defects, and this skill does not add guarantee statements.
 
 ## When to Use
 
