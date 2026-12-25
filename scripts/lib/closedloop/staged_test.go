@@ -255,12 +255,12 @@ func TestStore_newCollector(t *testing.T) {
 	require.ErrorIs(t, err, ErrConfig)
 }
 
-func Test_collector_open(t *testing.T) {
+func Test_collector_closed(t *testing.T) {
 	t.Parallel()
 	c := collector{windows: []Window{{SessionID: "s1", Closed: 1}, {SessionID: "s1"}, {SessionID: "s2", Closed: 1}}}
-	assert.True(t, c.open("s1"))
-	assert.False(t, c.open("s2"))
-	assert.False(t, c.open("s3"))
+	assert.False(t, c.closed("s1"), "開いた窓が残っている")
+	assert.True(t, c.closed("s2"))
+	assert.False(t, c.closed("s3"), "知らない session")
 }
 
 func Test_collector_session(t *testing.T) {

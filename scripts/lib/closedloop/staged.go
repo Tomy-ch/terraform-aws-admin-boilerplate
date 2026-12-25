@@ -129,8 +129,9 @@ func (s Store) collect() error {
 		}
 		errs = append(errs, c.session(dir, session))
 		_ = dir.Close()
-		// 空になったときだけ消える。開いた窓の session は、いま打刻を置いている最中かもしれないので残す。
-		if !c.open(session) {
+		// 空になったときだけ消える。開いた窓の session と、この clone が知らない session は、いま打刻を置いている最中かも
+		// しれないので残す。
+		if c.closed(session) {
 			_ = root.Remove(name)
 		}
 	}
@@ -158,9 +159,18 @@ func (s Store) newCollector() (collector, error) {
 	return collector{st: s, from: from, marks: cfg.Marks, windows: ws}, err
 }
 
-// open は、session に開いた窓があるかを返します。
-func (c collector) open(session string) bool {
-	return slices.ContainsFunc(c.windows, func(w Window) bool { return w.SessionID == session && w.Closed == 0 })
+// closed は、session の窓があり、そのすべてが閉じているかを返します。
+func (c collector) closed(session string) bool {
+	known := false
+	for _, w := range c.windows {
+		if w.SessionID == session {
+			if w.Closed == 0 {
+				return false
+			}
+			known = true
+		}
+	}
+	return known
 }
 
 // session は、session の一時置き dir の打刻を移します。
