@@ -51,6 +51,8 @@ const (
 	lockFile  = "send.lock"
 	// ghHost は、送り先のホスト。gh の --repo と --hostname にいつも明示し、GH_HOST などの環境で宛先が変わらないようにする。
 	ghHost = "github.com"
+	// ghHostFlag は、gh に問い合わせる host を名指す flag。
+	ghHostFlag = "--hostname"
 	// retryWindow は、打刻が無く transcript を読めない Claude の窓を、次の回まで待つ間。過ぎたら送らずに empty とする。
 	retryWindow = 7 * 24 * time.Hour
 )
@@ -186,7 +188,7 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	if err != nil {
 		return err
 	}
-	if _, err := run(nil, "gh", "auth", "status", "--hostname", ghHost); err != nil {
+	if _, err := run(nil, "gh", "auth", "status", ghHostFlag, ghHost); err != nil {
 		return errNoGh
 	}
 	labels := existingLabels(run, repo, cfg)
@@ -293,7 +295,7 @@ func existingLabels(run runFunc, repo string, cfg closedloop.Config) []string {
 	var out []string
 	for _, n := range names {
 		path := "repos/" + repo + "/labels/" + url.PathEscape(n)
-		if _, err := run(nil, "gh", "api", "--hostname", ghHost, path, "--jq", ".name"); err == nil {
+		if _, err := run(nil, "gh", "api", ghHostFlag, ghHost, path, "--jq", ".name"); err == nil {
 			out = append(out, n)
 		}
 	}
@@ -308,7 +310,7 @@ func marker(id string) string { return "<!-- closed-loop window=" + id + " -->" 
 // 外せる）。読み切れないか、番号の無い項目があれば、作ったかを確かめられないので errUnknown です。
 func findIssue(run runFunc, repo, id string) (int, error) {
 	path := "repos/" + repo + "/issues?state=all&per_page=100"
-	out, err := run(nil, "gh", "api", "--hostname", ghHost, "--paginate", path,
+	out, err := run(nil, "gh", "api", ghHostFlag, ghHost, "--paginate", path,
 		"--jq", ".[] | select(.pull_request == null) | {number, body}")
 	if err != nil {
 		return 0, xerrors.Wrapf(errUnknown, "%s: 送り先の Issue を読めません", id)
