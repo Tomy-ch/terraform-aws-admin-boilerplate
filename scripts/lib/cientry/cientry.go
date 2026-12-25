@@ -731,7 +731,7 @@ func knownTarget(index map[string]int, target string) bool {
 
 // countPhony は、n 行目（0始まり）の `.PHONY:` に続く rest の ci- で始まるターゲットを phony に数えます。入口でも入口でないと
 // 名指したターゲットでもなければ [ErrParse]。
-func countPhony(n int, rest string, index map[string]int, phony map[string]int) error {
+func countPhony(n int, rest string, index, phony map[string]int) error {
 	body, _, _ := strings.Cut(rest, " ##")
 	for _, f := range strings.Fields(body) {
 		if !strings.HasPrefix(f, "ci-") {
