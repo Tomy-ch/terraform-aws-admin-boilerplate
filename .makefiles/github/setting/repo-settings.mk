@@ -20,6 +20,8 @@
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
+.PHONY: ci-gate-poll ## [CI] Pull Request の gate の判定を、走るべき検査の workflow の run の問い合わせで行う（ADR-0603 決定17・18）
+.PHONY: ci-line-poll ## [CI] 線への push の検証の判定を、木の検査の workflow の push の run の問い合わせで行う（ADR-0603 決定37・38）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
 .PHONY: setup-deploy-branch-create ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
 .PHONY: setup-ruleset-delete-undeclared ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
@@ -103,6 +105,15 @@ ci-gate:
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-line-gate:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+
+# GITHUB_REPOSITORY・GITHUB_TOKEN・GITHUB_API_URL は ci-gate が環境変数から読む。
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+ci-gate-poll:
+	@$(call RUN_SCRIPT_HOST,release/ci-gate,poll --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+
+# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
+ci-line-poll:
+	@$(call RUN_SCRIPT_HOST,release/ci-gate,line-poll --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # NEEDS は ci-gate が環境変数から読む。
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
