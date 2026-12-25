@@ -206,8 +206,11 @@ Write the admission item on the last line when you touched a file that the promo
   permissions, check verdicts, or a new group of tests is not small. If you skip, put a "省略と見積もり" section in the PR
   body and write the skipped skill, the reason, and the expected return. The lead accepts only a record in this form as a
   skip.
-- **To skip one on any other change, raise it to the lead before skipping.** The lead asks the owner. Record the owner's
-  answer in the same section.
+- **To skip one on any other change, you need the owner's answer.** If line 4 of the first instruction has an answer that
+  covers it, follow that. Otherwise raise it to the lead before skipping; the lead asks the owner. Record the answer in the
+  same section.
+- **Before a fourth re-review of responses, send the lead three lines**: the findings that remain, why to go on, and a plan
+  that changes the design. Go on or stop on the lead's answer.
 - Commits added after the last review are unreviewed (`AGENTS.md` *A response to review is itself unreviewed*).
   The scope to re-review and where to stop are in `.claude/skills/cluster-worker/references/review.md` §3 and §6.
 - Always add the one-line "難易度とモデル" to the report and the PR body.

@@ -102,7 +102,8 @@ PR body.
   ADR, the lead may approve it.
 - **Relay the owner's answers and your own judgment under separate headings** (`/cluster-worker` §4). A judgment of yours
   under the owner's heading would pass a human gate.
-- **A question with no standing answer** (a row of the `/cluster-bootstrap` §2 table the owner did not answer in 1.4)
+- **A question with no standing answer** (a "standing answer" row of the `/cluster-bootstrap` §2 table that the owner did
+  not answer in 1.4)
   is raised to the owner every time it comes up.
 - **ADR wording** is put forward by the worker before commit (the paragraph after `/cluster-worker` §2). The lead raises
   it to the owner and waits for approval.
@@ -119,7 +120,7 @@ cluster whose ledger has no such answer, ask the owner before merging. **Only th
 in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
 
 1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
-   required checks reported on that PR, the records of both reviews (or `対象なし` for test, or `省略と見積もり`; `/cluster-worker` §5), commits after
+   required checks reported on that PR, a record for each of impl and test that meets `/cluster-worker` §5, commits after
    the last review, a scan of the public wording.
 2. **Confirm no promotion is running.** If one is, only receive and line up the PRs, and wait for the promotion to end.
 3. **Stack the queued PRs locally on top of the live release line**, and run the generated-output checks and the
