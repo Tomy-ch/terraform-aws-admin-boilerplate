@@ -28,8 +28,9 @@ Conventions (no check enforces them; review of the Pull Request that adds a `.mk
 - Declare a target that appears in the list with the single line `.PHONY: <name> ## <description>`. A line not in this form appears neither in `make help`
   nor in the per-area section tables ("Notes" below).
 - **When you add a target, run `make makefiles-readme-apply` and `make agent-rules-apply` in the same change.**
-  When you add a new directory under `.makefiles/`, place a `###` section and the generated-region markers for it in the per-area sections. apply
-  writes only inside regions; it does not add sections or markers.
+  When you add a new directory under `.makefiles/`, place a `###` section and the generated-region markers for it in the per-area sections of both this file
+  and the translation `README.ja.md`. apply writes only inside regions; it does not add sections or markers, and it writes neither file while
+  either one lacks the region.
 - Pair a target that writes a declaration into various places with the target that fails on their drift, as `-apply` and `-check`
   (0702 decisions 10 and 11).
 - **Do not give a target a name starting with `ai-`.** It is reserved for the `make ai-<target>` entry point ("Notes" below).

@@ -63,6 +63,15 @@ var (
 	appliedReadmeJa = toTranslation.Replace(appliedReadme)
 )
 
+// areaOnlyJa と rootOnlyJa は、正本の見出しの組のうち片方だけを訳の見出しに置き換えます。
+func areaOnlyJa(s string) string {
+	return strings.Replace(s, "## "+readmeHeadings.area+"\n", "## "+translationHeadings.area+"\n", 1)
+}
+
+func rootOnlyJa(s string) string {
+	return strings.Replace(s, "### "+readmeHeadings.root+"\n", "### "+translationHeadings.root+"\n", 1)
+}
+
 // soundTree は、soundMakefiles の木に readme を README として置いた root を返します。
 func soundTree(t *testing.T, readme string) string {
 	t.Helper()
@@ -163,18 +172,44 @@ func Test_run(t *testing.T) {
 	for _, tc := range []struct {
 		name, readme, translation, named string
 	}{
-		{name: "正本が訳の見出しのままなら、errRegion で正本を名指す", readme: emptyReadmeJa, translation: emptyReadmeJa, named: readmeFile},
-		{name: "訳が正本の見出しのままなら、errRegion で訳を名指す", readme: emptyReadme, translation: emptyReadme, named: readmeTranslation},
+		{name: "正本が訳の見出しのままなら、errRegion で正本を名指す", readme: appliedReadmeJa, translation: appliedReadmeJa, named: readmeFile},
+		{name: "訳が正本の見出しのままなら、errRegion で訳を名指す", readme: appliedReadme, translation: appliedReadme, named: readmeTranslation},
+		{name: "正本の area だけが訳の見出しなら、errRegion で正本を名指す", readme: areaOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
+		{name: "正本の root だけが訳の見出しなら、errRegion で正本を名指す", readme: rootOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
+		{name: "訳の area だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: rootOnlyJa(appliedReadme), named: readmeTranslation},
+		{name: "訳の root だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: areaOnlyJa(appliedReadme), named: readmeTranslation},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := soundTree(t, tc.readme)
-			writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
+		for _, mode := range []string{"apply", "check"} {
+			t.Run(mode+": "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				root := soundTree(t, tc.readme)
+				writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
 
-			err := run([]string{"apply"}, root, &bytes.Buffer{})
-			require.ErrorIs(t, err, errRegion)
-			assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
-			assert.Equal(t, tc.readme, readReadme(t, root))
+				err := run([]string{mode}, root, &bytes.Buffer{})
+				require.ErrorIs(t, err, errRegion)
+				assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
+				assert.Equal(t, tc.readme, readReadme(t, root))
+				ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+				require.NoError(t, err)
+				assert.Equal(t, tc.translation, string(ja))
+			})
+		}
+	}
+
+	for _, mode := range []string{"apply", "check"} {
+		t.Run(mode+" は訳だけが在っても正本の不在を飛ばさず、正本を名指して誤りを返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			files := soundMakefiles()
+			files[readmeTranslation] = appliedReadmeJa
+			writeTree(t, root, files)
+
+			err := run([]string{mode}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.True(t, strings.HasPrefix(err.Error(), readmeFile+": "), err.Error())
+			ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+			require.NoError(t, err)
+			assert.Equal(t, appliedReadmeJa, string(ja))
 		})
 	}
 
@@ -557,19 +592,20 @@ func Test_headingKey(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
+		name string
 		text string
 		want string
 	}{
-		{text: "Repository root", want: "."},
-		{text: "直下", want: ""},
-		{text: "`docker/`", want: "docker/"},
-		{text: "`github/operation/`", want: "github/operation/"},
-		{text: "docker/", want: ""},
-		{text: "`docker`", want: ""},
-		{text: "一覧に出る条件", want: ""},
+		{name: "渡した root の見出しは rootKey を返す", text: "Repository root", want: "."},
+		{name: "渡した root でない別の言語の root の見出しは空を返す", text: "直下", want: ""},
+		{name: "バッククォートで囲んだディレクトリはそのディレクトリを返す", text: "`docker/`", want: "docker/"},
+		{name: "入れ子のディレクトリもそのまま返す", text: "`github/operation/`", want: "github/operation/"},
+		{name: "バッククォートの無いディレクトリは空を返す", text: "docker/", want: ""},
+		{name: "末尾の / の無いディレクトリは空を返す", text: "`docker`", want: ""},
+		{name: "ほかの見出しは空を返す", text: "一覧に出る条件", want: ""},
 	}
 	for _, tc := range cases {
-		t.Run(tc.text, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tc.want, headingKey(tc.text, readmeHeadings.root))
@@ -865,6 +901,17 @@ func Test_renderReadme(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, appliedReadme, got)
 		assert.Equal(t, []string{"go/", "."}, changed)
+	})
+
+	t.Run("渡した見出しの組で区間を読み、組の root の節に `.` の表を書く", func(t *testing.T) {
+		t.Parallel()
+		h := headings{area: "Area", root: "Root"}
+		custom := strings.NewReplacer("## "+readmeHeadings.area+"\n", "## Area\n", "### "+readmeHeadings.root+"\n", "### Root\n")
+
+		got, changed, err := renderReadme(custom.Replace(emptyReadme), groups(), h)
+		require.NoError(t, err)
+		assert.Equal(t, custom.Replace(appliedReadme), got)
+		assert.Equal(t, []string{"docker/", "go/", "."}, changed)
 	})
 
 	t.Run("生成済みなら同じ全文を返し、変わった区間は無い", func(t *testing.T) {
