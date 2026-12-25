@@ -37,6 +37,9 @@ var (
 	errWrite = xerrors.New("出力先に書けません")
 )
 
+// pathErrFormat は、書けなかった出力先のパスと、その理由を添える形。
+const pathErrFormat = "%s: %v"
+
 func main() {
 	log.SetFlags(0)
 	if err := run(os.Args[1:], hostGit("."), os.Getenv, os.Stdout); err != nil {
@@ -79,15 +82,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
 	if sub == "needs" {
-		if o.declRev != "" || o.base != "" || o.head != "" || o.baseRef != "" || o.event != "" || o.ref != "" || o.output != "" {
-			return xerrors.Wrap(errUsage, "needs が受け取るのは --summary だけです")
-		}
-		needs, err := parseNeeds(getenv("NEEDS"))
-		if err != nil {
-			return err
-		}
-		rows, verdict := judgeNeeds(needs)
-		return report(o.summary, "needs", rows, verdict, out)
+		return runNeeds(o, getenv, out)
 	}
 	if o.declRev == "" {
 		return xerrors.Wrap(errUsage, "--decl-rev が要ります")
@@ -99,55 +94,79 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 
 	switch sub {
 	case "changes", "judge":
-		if o.base == "" || o.head == "" || o.baseRef == "" {
-			return xerrors.Wrap(errUsage, "--base・--head・--base-ref が要ります")
-		}
-		if sub == "changes" && o.output == "" {
-			return xerrors.Wrap(errUsage, "changes には --output が要ります")
-		}
-		head, err := readChecks(g, o.head)
-		if err != nil {
-			return xerrors.Wrap(err, "Pull Request の木の検査の宣言")
-		}
-		judged, removed := mergeDecls(d, head)
-		files, err := changedFiles(g, o.base, o.head)
-		if err != nil {
-			return err
-		}
-		should, err := selectChecks(judged, d, files, o.baseRef, b, func() (branchdecl.Branches, error) {
-			_, hb, err := readDecls(g, o.head)
-			return hb, err
-		})
-		if err != nil {
-			return err
-		}
-		run := runList(judged, files, should)
-		if sub == "changes" {
-			return writeChanges(o.output, run, len(files), out)
-		}
-		needs, err := parseNeeds(getenv("NEEDS"))
-		if err != nil {
-			return err
-		}
-		rows, verdict := judgePR(judged, removed, should, run, needs)
-		return report(o.summary, "gate", rows, verdict, out)
+		return runPR(sub, o, g, d, b, getenv, out)
 	case "line":
-		if o.event != "push" {
-			return xerrors.Wrapf(errEvent, "event=%q", o.event)
-		}
-		branch, ok := strings.CutPrefix(o.ref, "refs/heads/")
-		if !ok || !b.IsLine(branch) {
-			return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
-		}
-		needs, err := parseNeeds(getenv("NEEDS"))
-		if err != nil {
-			return err
-		}
-		rows, verdict := judgeLine(d, needs)
-		return report(o.summary, "line-gate", rows, verdict, out)
+		return runLine(o, d, b, getenv, out)
 	default:
 		return xerrors.Wrapf(errUsage, "未知のサブコマンド %q", sub)
 	}
+}
+
+// runNeeds は、needs のサブコマンドの判定を行う。宣言を読まず、受け取る flag は --summary だけである。
+func runNeeds(o options, getenv func(string) string, out io.Writer) error {
+	if o.declRev != "" || o.base != "" || o.head != "" || o.baseRef != "" || o.event != "" || o.ref != "" || o.output != "" {
+		return xerrors.Wrap(errUsage, "needs が受け取るのは --summary だけです")
+	}
+	needs, err := parseNeeds(getenv("NEEDS"))
+	if err != nil {
+		return err
+	}
+	rows, verdict := judgeNeeds(needs)
+	return report(o.summary, "needs", rows, verdict, out)
+}
+
+// runPR は、changes と judge のサブコマンドを、base の宣言 d・b で行う。changes は走るべき検査を o.output へ書き、judge は
+// needs の結果と照らして判定する。
+func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, getenv func(string) string, out io.Writer) error {
+	if o.base == "" || o.head == "" || o.baseRef == "" {
+		return xerrors.Wrap(errUsage, "--base・--head・--base-ref が要ります")
+	}
+	if sub == "changes" && o.output == "" {
+		return xerrors.Wrap(errUsage, "changes には --output が要ります")
+	}
+	head, err := readChecks(g, o.head)
+	if err != nil {
+		return xerrors.Wrap(err, "Pull Request の木の検査の宣言")
+	}
+	judged, removed := mergeDecls(d, head)
+	files, err := changedFiles(g, o.base, o.head)
+	if err != nil {
+		return err
+	}
+	should, err := selectChecks(judged, d, files, o.baseRef, b, func() (branchdecl.Branches, error) {
+		_, hb, err := readDecls(g, o.head)
+		return hb, err
+	})
+	if err != nil {
+		return err
+	}
+	run := runList(judged, files, should)
+	if sub == "changes" {
+		return writeChanges(o.output, run, len(files), out)
+	}
+	needs, err := parseNeeds(getenv("NEEDS"))
+	if err != nil {
+		return err
+	}
+	rows, verdict := judgePR(judged, removed, should, run, needs)
+	return report(o.summary, "gate", rows, verdict, out)
+}
+
+// runLine は、line のサブコマンドの判定を行う。線への push でだけ、宣言 d の木の検査がすべて success であることを見る。
+func runLine(o options, d checksdecl.Decl, b branchdecl.Branches, getenv func(string) string, out io.Writer) error {
+	if o.event != "push" {
+		return xerrors.Wrapf(errEvent, "event=%q", o.event)
+	}
+	branch, ok := strings.CutPrefix(o.ref, "refs/heads/")
+	if !ok || !b.IsLine(branch) {
+		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
+	}
+	needs, err := parseNeeds(getenv("NEEDS"))
+	if err != nil {
+		return err
+	}
+	rows, verdict := judgeLine(d, needs)
+	return report(o.summary, "line-gate", rows, verdict, out)
 }
 
 func readChecks(g gitReader, rev string) (checksdecl.Decl, error) {
@@ -227,11 +246,11 @@ func writeChanges(output string, should []string, nFiles int, out io.Writer) err
 	}
 	f, err := os.OpenFile(filepath.Clean(output), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", output, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, output, err)
 	}
 	defer func() { _ = f.Close() }()
 	if _, err := fmt.Fprintf(f, "run=%s\n", enc); err != nil {
-		return xerrors.Wrapf(errWrite, "%s: %v", output, err)
+		return xerrors.Wrapf(errWrite, pathErrFormat, output, err)
 	}
 	return nil
 }
@@ -256,11 +275,11 @@ func report(summary, title string, rows []row, verdict error, out io.Writer) err
 	if summary != "" {
 		f, err := os.OpenFile(filepath.Clean(summary), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 		if err != nil {
-			return xerrors.Wrapf(errWrite, "%s: %v", summary, err)
+			return xerrors.Wrapf(errWrite, pathErrFormat, summary, err)
 		}
 		defer func() { _ = f.Close() }()
 		if _, err := fmt.Fprint(f, b.String()); err != nil {
-			return xerrors.Wrapf(errWrite, "%s: %v", summary, err)
+			return xerrors.Wrapf(errWrite, pathErrFormat, summary, err)
 		}
 	}
 	return verdict

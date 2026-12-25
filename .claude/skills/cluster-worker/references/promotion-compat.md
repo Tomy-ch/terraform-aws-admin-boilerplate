@@ -1,69 +1,77 @@
-# 昇格の受付に触れる変更（worker）
+# Changes that touch the promotion admission (worker)
 
-昇格の受付（ADR-0603 決定40-52）と、受付の互換の検査（決定50）と2段の順（決定52）の規則は ADR-0603 が持つ。
-ここに書くのは、PR を出す worker が事前に見ておくことである。
+The rules for the promotion admission (ADR-0603 decisions 40-52), the admission compatibility check (decision 50), and
+the two-stage order (decision 52) are owned by ADR-0603. What is written here is what a worker opening a PR checks in
+advance.
 
-## 1. なぜ注意が要るか
+## 1. Why care is needed
 
-- 昇格の受付（`promotion-egress-gate`・`promotion-order-gate`・`promotion-lock-gate` と、それが使う
-  `scripts/lib/cientry`・`scripts/lib/egressdecl`）は、**デプロイブランチ側（base）の古いコードで走る。** PR の側の
-  コードで受付を書き換えられないための設計である。そのため、PR の CI（head のコード）が緑でも、昇格で初めて落ちる
-  ことがある。
-- 線へ入る PR には `promotion-compat` が required で掛かる（決定50）。env を持つ各デプロイブランチの行が ok で
-  あることを、PR の run で確かめる。
+- The promotion admission (`promotion-egress-gate`, `promotion-order-gate`, `promotion-lock-gate`, and the
+  `scripts/lib/cientry` and `scripts/lib/egressdecl` they use) **runs with the old code on the deployment branch side
+  (base).** This is by design, so that the admission cannot be rewritten by code on the PR side. Therefore, even when the
+  PR's CI (the head code) is green, it can fail for the first time at promotion.
+- `promotion-compat` is required on PRs entering a line (decision 50). Confirm in the PR's run that the row for each
+  deployment branch that has an env is ok.
 
-## 2. PR を出す前に照らす
+## 2. Check before opening the PR
 
-- 受付が読むファイル（`.github/egress.toml`・workflows・ci.mk・env の identity root・CODEOWNERS・
-  promotion-lock の宣言ほか）を差分が触っていないかを見る。
-- 触っているなら、**受付が読む形に新しい種別を足していないか**を、差分が触る宣言の値が base にすでに在るかで確かめる
-  （例: egress の新しい job の classes が base の class 名と空の list だけ、workflow が呼ぶ make の入口がすべて既存、
-  受付が新しい environment 名をすでに扱う）。その根拠を merge 可の報告に並べる。
-- `ops/` だけの変更は、受付の道具が読まないので2段に分けなくてよい。報告に「受付が読むファイルを触っていない」と書く。
-- egress の宛先を足すだけの変更（class の追加）は受付を止めない。受付が見るのは「要る宛先を通すか」と「宛先を
-  減らさないか」である。
+- See whether the diff touches files the admission reads (`.github/egress.toml`, workflows, ci.mk, the env identity
+  roots, CODEOWNERS, the promotion-lock declaration, and others).
+- If it does, confirm **whether it adds a new kind to the shapes the admission reads** by whether the declaration values
+  the diff touches already exist on the base (for example: the classes of a new egress job are only base class names and
+  an empty list; the make entry points a workflow calls all already exist; the admission already handles a new
+  environment name). List those grounds in the `merge 可` report.
+- A change to `ops/` only does not need to be split into two stages, because the admission tools do not read it. Write
+  "受付が読むファイルを触っていない" in the report.
+- A change that only adds egress destinations (adding a class) does not stop the admission. What the admission checks is
+  "does it let the needed destinations through" and "does it not reduce destinations".
 
-## 3. 2段に分ける（決定52）
+## 3. Splitting into two stages (decision 52)
 
-受付が読む形を足す変更は、次の順で入れる。
+Put in a change that adds a shape the admission reads in the following order.
 
-1. 受付のコード（登録簿）だけを足す PR を先に出し、全 env へ昇格させる。
-2. その後に、宣言の形を足す本体の PR を出す。
+1. First open a PR that adds only the admission code (the registry), and promote it to all envs.
+2. After that, open the main PR that adds the declaration shape.
 
-当たる形の例: ci.mk の新しい入口の種別、ci.mk の入口でないターゲット、受付が探す workflow・job・artifact・run-name・
-出力の鍵の名前。
+Examples of shapes this covers: a new kind of entry point in ci.mk, a target in ci.mk that is not an entry point, and
+names of workflows, jobs, artifacts, run-names and output keys that the admission looks for.
 
-- 2段の間は、登録簿に在って入口が無い状態をテストが拒む。テストの中で名指しで外し、除外した種別が実物に入ったら
-  落ちる見張りを付ける。除外は本体の PR で消す。
-- 統括の束に、この種の PR を普通の PR と混ぜない（統括へ報告に書く）。
+- Between the two stages, a test rejects the state where something is in the registry but has no entry point. Exclude
+  it by name in the test, and attach a watch that fails when the excluded kind appears in the real file. The main PR
+  removes the exclusion.
+- Do not mix this kind of PR with ordinary PRs in the lead's batch (write that in the report to the lead).
 
-## 4. 受付のコードを変えるとき
+## 4. When changing the admission code
 
-- 受付の job に permissions を足すときは、`scripts/lib/egressgate` の permissions の表、required-check-lint と
-  promotion-egress の fixture、各デプロイブランチの gate の workflow を同じ PR で直す。表は lint と受付の配線の判定が
-  共に読む。
-- 受付の出力に数を足すときは、「読み切った」の印を別に持つ。0 の既定値では「0件」と「読む前に拒んだ・読めなかった」を
-  区別できない。
-- 受付の条件を締める変更は、PR 本文に「昇格の注意」の節を置き、昇格の前に何を確かめるかを書く（例: 同じ宛先に PR が
-  2件以上 open な間はどの受付も通らない —— 決定46）。
-- デプロイブランチの保護に strict（Require branches to be up to date）と merge queue は使えない。strict は昇格の
-  到達性を壊し、merge queue は Organization の所有のリポジトリに限られる。再提案しない。
+- When you add permissions to an admission job, fix in the same PR the permissions table of `scripts/lib/egressgate`,
+  the fixtures of required-check-lint and promotion-egress, and each deployment branch's gate workflow. Both the lint
+  and the admission's wiring verdict read the table.
+- When you add a count to the admission's output, keep a separate "read to the end" marker. A default of 0 cannot tell
+  "zero items" from "rejected before reading, or could not read".
+- For a change that tightens the admission's conditions, put a "昇格の注意" section in the PR body and write what to
+  confirm before the promotion (for example: while two or more PRs to the same target are open, no admission passes —
+  decision 46).
+- Deployment branch protection cannot use strict (Require branches to be up to date) or the merge queue. strict breaks
+  the reachability of promotion, and the merge queue is limited to repositories owned by an Organization. Do not propose
+  them again.
 
-## 5. 管理から外す変更
+## 5. Changes that remove things from management
 
-- removed（`destroy = false`）や forget で管理から外す PR を出すときは、`conftest/plan/decl.json` の
-  `stateful_protection.allow` の許可だけを外す小さい PR を先に用意し、昇格の直後に統括が merge できるようにする。
-  apply 後は address が state から消え、無関係の PR も含めて identity の plan が落ちる（取り込み直しでは直らない）。
-  removed のブロック自体は state に無ければ何も出さないので残してよい。
-- その状態に当たったら、落ちた規則の件数を残った宣言と突き合わせて報告し、宣言を外す PR は外した変更の担当へ回す。
-  自分の PR では直さない。
-- 機能や宣言を外す PR に新しい線を取り込むときは、取り込んだ新しい入口・テストが外したもの（decl.json の欄・
-  fixture・address）を読んでいないかを `rg` で探す。CI は型の誤りや validate の警告でしか教えない。
+- When you open a PR that removes something from management with removed (`destroy = false`) or forget, first prepare a
+  small PR that removes only the permission in `stateful_protection.allow` of `conftest/plan/decl.json`, so that the
+  lead can merge it right after the promotion. After the apply, the address disappears from state, and the identity plan
+  fails, including for unrelated PRs (merging in again does not fix it). The removed block itself emits nothing when it
+  is not in state, so it may stay.
+- If you hit that state, report the count of failed rules matched against the remaining declarations, and route the PR
+  that removes the declaration to whoever owns the removing change. Do not fix it in your own PR.
+- When merging a new line into a PR that removes a feature or declaration, search with `rg` whether the new entry points
+  and tests you merged in read what you removed (decl.json fields, fixtures, addresses). CI tells you only through type
+  errors and validate warnings.
 
-## 6. 昇格の結果を記録するとき
+## 6. When recording promotion results
 
-- 「この env の差分は X だけ」を確かめるよう求められたら、identity・workload の各 job のログで変わる resource を数え、
-  env ごとの件数を merge 可の連絡に添える。checks の SUCCESS だけでは意図しない差分を見落とす。
-- merge の後の CI の apply を記録するときは、merge commit ごとに apply の run を引き、各 env の identity・workload の
-  apply の job と precheck・notify が success、failure と revert の job が skipped であることを見てから成功と書く。
-  公開の面には run ID（11桁）だけを書き、job ID（12桁）は書かない。
+- When asked to confirm "the diff of this env is only X", count the changing resources in the logs of each identity and
+  workload job, and add the per-env counts to the `merge 可` message. checks' SUCCESS alone misses unintended diffs.
+- When recording CI applies after a merge, pull the apply run for each merge commit, and write success only after seeing
+  that each env's identity and workload apply jobs and the precheck and notify jobs are success, and the failure and
+  revert jobs are skipped. On public surfaces, write only run IDs (11 digits), never job IDs (12 digits).

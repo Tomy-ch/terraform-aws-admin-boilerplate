@@ -120,63 +120,83 @@ func (w *world) route(path string, q url.Values) (any, string, error) {
 	case strings.HasPrefix(path, "/git/ref/heads/") && w.otherTips[strings.TrimPrefix(path, "/git/ref/heads/")] != "":
 		return map[string]any{"object": map[string]any{"sha": w.otherTips[strings.TrimPrefix(path, "/git/ref/heads/")], "type": "commit"}}, "", nil
 	case strings.HasPrefix(path, "/actions/workflows/") && strings.HasSuffix(path, "/runs"):
-		wf := strings.TrimSuffix(strings.TrimPrefix(path, "/actions/workflows/"), "/runs")
-		if q.Get("event") != "push" || q.Get("per_page") != "100" || len(q) != 4 {
-			return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s", q.Encode())
-		}
-		rows := []any{}
-		for _, r := range w.runs {
-			if w.workflowOf(r) != wf || w.branchOf(r) != q.Get("branch") || (r.sha != q.Get("head_sha") && !r.forced) {
-				continue
-			}
-			rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": r.sha, "head_branch": w.branchOf(r), "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
-		}
-		w.runReads++
-		if w.onRuns != nil {
-			defer w.onRuns(w, w.runReads)
-		}
-		return map[string]any{"total_count": len(rows), "workflow_runs": rows}, "", nil
+		return w.runsRoute(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/workflows/"), "/runs"), q)
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
-		parts := strings.Split(path, "/") // ["", actions, runs, <id>, attempts, <n>, jobs]
-		if len(parts) != 7 || parts[4] != "attempts" {
-			return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)
-		}
-		id, _ := strconv.ParseInt(parts[3], 10, 64)
-		attempt, _ := strconv.Atoi(parts[5])
-		i := slices.IndexFunc(w.runs, func(r runRow) bool { return r.id == id && r.attempt == attempt })
-		if i < 0 {
-			return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "run %d・attempt %d が無い", id, attempt)
-		}
-		w.jobReads++
-		if w.onJobs != nil {
-			defer w.onJobs(w, w.jobReads)
-		}
-		if w.jobsBody != "" {
-			return nil, w.jobsBody, nil
-		}
-		jobs := w.runs[i].jobs
-		if jobs == nil {
-			jobs = w.jobs
-		}
-		js := []any{}
-		for name, c := range jobs {
-			j := map[string]any{"name": name, "status": "completed", "conclusion": c, "run_attempt": w.runs[i].attempt}
-			if c == "in_progress" {
-				j = map[string]any{"name": name, "status": "in_progress", "run_attempt": w.runs[i].attempt}
-			}
-			js = append(js, j)
-		}
-		return map[string]any{"total_count": len(js), "jobs": js}, "", nil
+		return w.jobsRoute(path)
 	case path == "/pulls":
-		if q.Get("state") != "open" || q.Get("base") != w.branch || q.Get("per_page") != "100" || len(q) != 3 {
-			return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s", q.Encode())
-		}
-		if w.pulls != nil {
-			return w.pulls, "", nil
-		}
-		return []map[string]any{openPull(testPR, w.prHead, w.branch, false)}, "", nil
+		return w.pullsRoute(q)
 	}
 	return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)
+}
+
+// runsRoute は、workflow wf の run の一覧の問い q に答えます。
+func (w *world) runsRoute(wf string, q url.Values) (any, string, error) {
+	if q.Get("event") != "push" || q.Get("per_page") != "100" || len(q) != 4 {
+		return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s", q.Encode())
+	}
+	rows := []any{}
+	for _, r := range w.runs {
+		if w.workflowOf(r) != wf || w.branchOf(r) != q.Get("branch") || (r.sha != q.Get("head_sha") && !r.forced) {
+			continue
+		}
+		rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": r.sha, "head_branch": w.branchOf(r), "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
+	}
+	w.runReads++
+	if w.onRuns != nil {
+		defer w.onRuns(w, w.runReads)
+	}
+	return map[string]any{"total_count": len(rows), "workflow_runs": rows}, "", nil
+}
+
+// jobsRoute は、run の attempt の job の一覧の path に答えます。
+func (w *world) jobsRoute(path string) (any, string, error) {
+	parts := strings.Split(path, "/") // ["", actions, runs, <id>, attempts, <n>, jobs]
+	if len(parts) != 7 || parts[4] != "attempts" {
+		return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)
+	}
+	id, _ := strconv.ParseInt(parts[3], 10, 64)
+	attempt, _ := strconv.Atoi(parts[5])
+	i := slices.IndexFunc(w.runs, func(r runRow) bool { return r.id == id && r.attempt == attempt })
+	if i < 0 {
+		return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "run %d・attempt %d が無い", id, attempt)
+	}
+	w.jobReads++
+	if w.onJobs != nil {
+		defer w.onJobs(w, w.jobReads)
+	}
+	if w.jobsBody != "" {
+		return nil, w.jobsBody, nil
+	}
+	jobs := w.runs[i].jobs
+	if jobs == nil {
+		jobs = w.jobs
+	}
+	js := jobRows(w.runs[i].attempt, jobs)
+	return map[string]any{"total_count": len(js), "jobs": js}, "", nil
+}
+
+// jobRows は、job の名前 → conclusion の jobs を、attempt の job の一覧の行にします。
+func jobRows(attempt int, jobs map[string]string) []any {
+	js := []any{}
+	for name, c := range jobs {
+		j := map[string]any{"name": name, "status": "completed", "conclusion": c, "run_attempt": attempt}
+		if c == "in_progress" {
+			j = map[string]any{"name": name, "status": "in_progress", "run_attempt": attempt}
+		}
+		js = append(js, j)
+	}
+	return js
+}
+
+// pullsRoute は、宛先の open な Pull Request の一覧の問い q に答えます。
+func (w *world) pullsRoute(q url.Values) (any, string, error) {
+	if q.Get("state") != "open" || q.Get("base") != w.branch || q.Get("per_page") != "100" || len(q) != 3 {
+		return nil, "", xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s", q.Encode())
+	}
+	if w.pulls != nil {
+		return w.pulls, "", nil
+	}
+	return []map[string]any{openPull(testPR, w.prHead, w.branch, false)}, "", nil
 }
 
 // jobsCalls は、読んだ URL のうち job の一覧の数。
