@@ -613,11 +613,8 @@ func report(
 	log.Printf("ℹ️ go-cooldown %s: 対象 %d 件 / 窓 %d 日", sub, len(targets), window)
 
 	blockingCount := len(policyViolations)
-	for _, v := range policyViolations {
-		log.Printf("❌ %s", v)
-		if github {
-			log.Printf("::error file=%s::%s", bypassFile, v)
-		}
+	for _, l := range policyViolationLines(policyViolations, github) {
+		log.Print(l)
 	}
 
 	bypassed, blocked, reported := classify(sub, findings, bypasses, invalid)
@@ -629,41 +626,18 @@ func report(
 	}
 
 	blockingCount += len(blocked)
-	for _, f := range blocked {
-		msg := fmt.Sprintf("%s は公開 %d 日で cooldown %d 日を満たしていません。窓明けを待つか、"+
-			"待てない根拠を %s へ期限付きで記録してください", f.req.key(), f.ageDays, window, bypassFile)
-		log.Printf("❌ %s", msg)
-		if github {
-			log.Printf("::error file=go.mod::%s", msg)
-		}
+	for _, l := range blockedLines(blocked, window, github) {
+		log.Print(l)
 	}
 
-	for _, f := range reported {
-		kind := "direct"
-		if f.req.indirect {
-			kind = "indirect"
-		}
-		log.Printf("⚠️ %s（%s）は公開 %d 日で cooldown %d 日を満たしていません", f.req.key(), kind, f.ageDays, window)
-		if github {
-			log.Printf("::warning file=go.mod::%s（%s）は公開 %d 日で cooldown %d 日を満たしていません",
-				f.req.key(), kind, f.ageDays, window)
-		}
+	for _, l := range reportedLines(reported, window, github) {
+		log.Print(l)
 	}
 
-	for _, r := range unresolved {
-		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
-		// gate では direct のみ落とす。indirect を落としても打つ手が無いのは窓内の場合と同じ。
-		msg := fmt.Sprintf("%s の公開時刻を module proxy から取得できませんでした（private module か、"+
-			"proxy に載らない経路の可能性があります）", r.key())
-		if sub == "gate" && !r.indirect {
-			blockingCount++
-			log.Printf("❌ %s", msg)
-			if github {
-				log.Printf("::error file=go.mod::%s", msg)
-			}
-			continue
-		}
-		log.Printf("⚠️ %s", msg)
+	lines, unresolvedBlocking := unresolvedLines(sub, unresolved, github)
+	blockingCount += unresolvedBlocking
+	for _, l := range lines {
+		log.Print(l)
 	}
 
 	if blockingCount == 0 {
@@ -671,6 +645,70 @@ func report(
 		log.Printf("✅ go-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}
 	return blockingCount
+}
+
+// policyViolationLines は、バイパス設定の違反ごとに、ログへ書く行を順に返す。github なら注釈の行を続ける。
+func policyViolationLines(violations []string, github bool) []string {
+	var lines []string
+	for _, v := range violations {
+		lines = append(lines, "❌ "+v)
+		if github {
+			lines = append(lines, fmt.Sprintf("::error file=%s::%s", bypassFile, v))
+		}
+	}
+	return lines
+}
+
+// blockedLines は、窓内で落とす finding ごとに、ログへ書く行を順に返す。github なら注釈の行を続ける。
+func blockedLines(blocked []finding, window int, github bool) []string {
+	var lines []string
+	for _, f := range blocked {
+		msg := fmt.Sprintf("%s は公開 %d 日で cooldown %d 日を満たしていません。窓明けを待つか、"+
+			"待てない根拠を %s へ期限付きで記録してください", f.req.key(), f.ageDays, window, bypassFile)
+		lines = append(lines, "❌ "+msg)
+		if github {
+			lines = append(lines, "::error file=go.mod::"+msg)
+		}
+	}
+	return lines
+}
+
+// reportedLines は、窓内でも落とさない finding ごとに、ログへ書く警告の行を順に返す。github なら注釈の行を続ける。
+func reportedLines(reported []finding, window int, github bool) []string {
+	var lines []string
+	for _, f := range reported {
+		kind := "direct"
+		if f.req.indirect {
+			kind = "indirect"
+		}
+		msg := fmt.Sprintf("%s（%s）は公開 %d 日で cooldown %d 日を満たしていません", f.req.key(), kind, f.ageDays, window)
+		lines = append(lines, "⚠️ "+msg)
+		if github {
+			lines = append(lines, "::warning file=go.mod::"+msg)
+		}
+	}
+	return lines
+}
+
+// unresolvedLines は、公開時刻を取得できなかった requirement ごとに、ログへ書く行を順に返し、そのうち終了コードを
+// 非ゼロにすべき件数を返す。
+func unresolvedLines(sub string, unresolved []requirement, github bool) (lines []string, blocking int) {
+	for _, r := range unresolved {
+		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
+		// gate では direct のみ落とす。indirect を落としても打つ手が無いのは窓内の場合と同じ。
+		msg := fmt.Sprintf("%s の公開時刻を module proxy から取得できませんでした（private module か、"+
+			"proxy に載らない経路の可能性があります）", r.key())
+		if sub != "gate" || r.indirect {
+			lines = append(lines, "⚠️ "+msg)
+			continue
+		}
+		blocking++
+		lines = append(lines, "❌ "+msg)
+		if github {
+			lines = append(lines, "::error file=go.mod::"+msg)
+		}
+	}
+	return lines, blocking
 }
 
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。

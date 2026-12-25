@@ -240,3 +240,109 @@ func Test_onlyStderrToDevNull(t *testing.T) {
 	assert.False(t, onlyStderrToDevNull(redirs(`x 2>"$f"`)), "宛先が字面で決まらない")
 	assert.False(t, onlyStderrToDevNull(redirs("x 2>>/dev/null")), "追記")
 }
+
+func Test_unwrapCommand(t *testing.T) {
+	t.Parallel()
+
+	for src, want := range map[string][]string{
+		"command typos -q":    {"typos", "-q"},
+		"command -p -- typos": {"typos"},
+	} {
+		t.Run(src+" は後ろのコマンドを返す", func(t *testing.T) {
+			t.Parallel()
+			next, ok, err := unwrapCommand(call0(t, src))
+			require.NoError(t, err)
+			assert.True(t, ok)
+			assert.Equal(t, want, next.Words)
+		})
+	}
+
+	for _, src := range []string{"command -v typos", "command -p -V typos", "command -p --"} {
+		t.Run(src+" は外さない", func(t *testing.T) {
+			t.Parallel()
+			next, ok, err := unwrapCommand(call0(t, src))
+			require.NoError(t, err)
+			assert.False(t, ok)
+			assert.Equal(t, call0(t, src).Words, next.Words)
+		})
+	}
+
+	t.Run("読めない option は誤り", func(t *testing.T) {
+		t.Parallel()
+		_, ok, err := unwrapCommand(call0(t, "command -x typos"))
+		require.ErrorIs(t, err, shcall.ErrShell)
+		assert.False(t, ok)
+	})
+}
+
+func Test_unwrapEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("代入を前置きに足して後ろのコマンドを返す", func(t *testing.T) {
+		t.Parallel()
+		next, rest, cleared, err := unwrapEnv(call0(t, `A=0 env B=1 C="$x/y" go test`))
+		require.NoError(t, err)
+		assert.True(t, rest)
+		assert.False(t, cleared)
+		assert.Equal(t, []string{"go", "test"}, next.Words)
+		assert.Equal(t, "0", next.Assigns["A"], "env の前の代入を引き継ぐ")
+		assert.Equal(t, "1", next.Assigns["B"])
+		assert.Equal(t, shcall.DynamicValue, next.Assigns["C"], "字面で決まらない値")
+		assert.Empty(t, next.AssignPrefix["C"], "値の先頭が字面で決まらない")
+	})
+
+	t.Run("-i と -u の並びに展開する置換は、写せない形として返す", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"env -i go", `env $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') go`} {
+			next, rest, cleared, err := unwrapEnv(call0(t, src))
+			require.NoError(t, err)
+			assert.True(t, rest)
+			assert.True(t, cleared, src)
+			assert.Equal(t, []string{"go"}, next.Words)
+		}
+	})
+
+	t.Run("後ろにコマンドが無ければ空の起動を返す", func(t *testing.T) {
+		t.Parallel()
+		next, rest, cleared, err := unwrapEnv(call0(t, "env -i A=1"))
+		require.NoError(t, err)
+		assert.False(t, rest)
+		assert.True(t, cleared, "後ろが無くても -i は写せない形")
+		assert.Empty(t, next.Words)
+	})
+
+	t.Run("読めない語は誤りで、起動をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		c := call0(t, "env -i -u A x")
+		next, rest, cleared, err := unwrapEnv(c)
+		require.ErrorIs(t, err, shcall.ErrShell)
+		assert.False(t, rest)
+		assert.True(t, cleared, "誤りより前の -i を返す")
+		assert.Equal(t, c.Words, next.Words)
+	})
+}
+
+func Test_envWord(t *testing.T) {
+	t.Parallel()
+	c := call0(t, `env A=1 B="$x" -i $(env | sed -n 's/^\(AWS_[A-Za-z0-9_]*\)=.*/-u \1/p') "$y" -u go`)
+	assigns, prefixes := map[string]string{}, map[string]string{}
+	cases := []struct {
+		i             int
+		stop, cleared bool
+		err           bool
+	}{
+		{i: 1}, {i: 2}, {i: 3, cleared: true}, {i: 4, cleared: true}, {i: 5, err: true}, {i: 6, err: true}, {i: 7, stop: true},
+	}
+	for _, tc := range cases {
+		stop, cleared, err := envWord(c, tc.i, assigns, prefixes)
+		if tc.err {
+			require.ErrorIs(t, err, shcall.ErrShell, c.Words[tc.i])
+		} else {
+			require.NoError(t, err, c.Words[tc.i])
+		}
+		assert.Equal(t, tc.stop, stop, c.Words[tc.i])
+		assert.Equal(t, tc.cleared, cleared, c.Words[tc.i])
+	}
+	assert.Equal(t, map[string]string{"A": "1", "B": shcall.DynamicValue}, assigns, "代入だけを足す")
+	assert.Equal(t, map[string]string{"A": "1", "B": ""}, prefixes)
+}

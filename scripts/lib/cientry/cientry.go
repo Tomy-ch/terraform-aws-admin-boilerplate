@@ -295,99 +295,151 @@ func newRegistry(kinds ...Kind) (registry, error) {
 	}
 	var roles []string
 	for i, k := range kinds {
-		if !kindNameRe.MatchString(k.Name) {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %q: 名前は1語（[a-z]+）に限ります", k.Name)
-		}
-		if slices.ContainsFunc(kinds[:i], func(p Kind) bool { return p.Name == k.Name }) {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s が重複しています", k.Name)
-		}
-		if k.Lock < LockSkip || k.Lock > LockRemove {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: lock の扱い %d を知りません", k.Name, k.Lock)
-		}
-		if len(k.Events) == 0 {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベントがありません", k.Name)
-		}
-		for j, e := range k.Events {
-			if !slices.Contains(events, e) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベント %q を知りません", k.Name, e)
-			}
-			if slices.Contains(k.Events[:j], e) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベント %s が重複しています", k.Name, e)
-			}
-		}
-		if k.Daily && !slices.Contains(k.Events, EventSchedule) {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 1日1回の schedule を要求するのに、起動のイベントに schedule がありません", k.Name)
-		}
-		for _, n := range nonEntries {
-			if strings.HasPrefix(n, "ci-"+k.Name+"-") {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 入口でないターゲット %s が入口の接頭辞で始まります", k.Name, n)
-			}
-		}
-		for j, env := range k.Envs {
-			if !ValidEnv(env) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %q を読めません", k.Name, env)
-			}
-			if slices.Contains(k.Envs[:j], env) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %s が重複しています", k.Name, env)
-			}
-		}
-		modes := 0
-		for _, has := range []bool{k.IdentityRole != "" || k.WorkloadRole != "", k.EnvOnly()} {
-			if has {
-				modes++
-			}
-		}
-		if modes != 1 {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: root の種類の role と env の role のどちらか一方だけを持ちます", k.Name)
-		}
-		if !k.EnvOnly() && (k.IdentityRole == "" || k.WorkloadRole == "") {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: identity root と workload root の role の両方が要ります", k.Name)
-		}
-		if k.AssumeDeniedFrom < DeniedAlways || k.AssumeDeniedFrom > DeniedAfterStage2 {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 拒否を確かめ始める時点 %d を知りません", k.Name, k.AssumeDeniedFrom)
-		}
-		if k.AssumeDeniedFrom != DeniedAlways && slices.Contains(k.Events, EventPullRequest) {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: pull_request で起動する種別の role は拒否を確かめないので、確かめ始める時点を持てません", k.Name)
-		}
-		if k.AssumeDeniedFrom == DeniedAfterStage2 && !slices.Contains(opsKinds, k.Name) {
-			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 段2 から拒否を確かめられるのは ops-migrate の種別だけです", k.Name)
+		if err := validateKind(kinds[:i], k); err != nil {
+			return nil, err
 		}
 		for _, role := range k.Roles() {
-			if !roleRe.MatchString(role) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: role %q を読めません", k.Name, role)
-			}
 			if !slices.Contains(roles, role) {
 				roles = append(roles, role)
 			}
 		}
 	}
-	// ops-migrate の role を汎用の資格情報の入口が拒む（[OpsRoles]）ので、ほかの種別と共有させない。
-	reg := registry(kinds)
-	for _, k := range kinds {
-		if slices.Contains(opsKinds, k.Name) {
-			continue
-		}
-		for _, role := range k.Roles() {
-			if slices.Contains(reg.opsRoles(), role) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: role %s は ops-migrate の種別の role です", k.Name, role)
-			}
-		}
+	if err := checkOpsRoleSharing(kinds); err != nil {
+		return nil, err
 	}
-	// environment の名前 <env>-<role> は長い role から切る（[SplitEnvironment]）。予約した末尾の env を対象にすると、
-	// 長い role の environment と読み分けられない。
-	words := reservedEnvWords(roles)
-	for _, k := range kinds {
-		for _, env := range k.Envs {
-			if slices.ContainsFunc(words, func(w string) bool { return env == w || strings.HasSuffix(env, "-"+w) }) {
-				return nil, xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %s は予約した末尾で終わります", k.Name, env)
-			}
-		}
+	if err := checkReservedEnvs(kinds, roles); err != nil {
+		return nil, err
 	}
 	out := make(registry, len(kinds))
 	for i, k := range kinds {
 		out[i] = k.clone()
 	}
 	return out, nil
+}
+
+// validateKind は、種別 k が登録簿に置ける形で、先に置いた種別 prev と名前が重ならないことを確かめます。誤りは errRegistry。
+func validateKind(prev []Kind, k Kind) error {
+	if !kindNameRe.MatchString(k.Name) {
+		return xerrors.Wrapf(errRegistry, "種別 %q: 名前は1語（[a-z]+）に限ります", k.Name)
+	}
+	if slices.ContainsFunc(prev, func(p Kind) bool { return p.Name == k.Name }) {
+		return xerrors.Wrapf(errRegistry, "種別 %s が重複しています", k.Name)
+	}
+	if k.Lock < LockSkip || k.Lock > LockRemove {
+		return xerrors.Wrapf(errRegistry, "種別 %s: lock の扱い %d を知りません", k.Name, k.Lock)
+	}
+	if err := validateKindEvents(k); err != nil {
+		return err
+	}
+	if at := slices.IndexFunc(nonEntries, func(n string) bool { return strings.HasPrefix(n, "ci-"+k.Name+"-") }); at >= 0 {
+		return xerrors.Wrapf(errRegistry, "種別 %s: 入口でないターゲット %s が入口の接頭辞で始まります", k.Name, nonEntries[at])
+	}
+	if err := validateKindEnvs(k); err != nil {
+		return err
+	}
+	if err := validateKindModes(k); err != nil {
+		return err
+	}
+	if err := validateKindDenied(k); err != nil {
+		return err
+	}
+	for _, role := range k.Roles() {
+		if !roleRe.MatchString(role) {
+			return xerrors.Wrapf(errRegistry, "種別 %s: role %q を読めません", k.Name, role)
+		}
+	}
+	return nil
+}
+
+// validateKindEvents は、k の起動のイベントが1つ以上の、知っている重ならないイベントで、1日1回の schedule を要求するなら
+// schedule を含むことを確かめます。
+func validateKindEvents(k Kind) error {
+	if len(k.Events) == 0 {
+		return xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベントがありません", k.Name)
+	}
+	for j, e := range k.Events {
+		if !slices.Contains(events, e) {
+			return xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベント %q を知りません", k.Name, e)
+		}
+		if slices.Contains(k.Events[:j], e) {
+			return xerrors.Wrapf(errRegistry, "種別 %s: 起動のイベント %s が重複しています", k.Name, e)
+		}
+	}
+	if k.Daily && !slices.Contains(k.Events, EventSchedule) {
+		return xerrors.Wrapf(errRegistry, "種別 %s: 1日1回の schedule を要求するのに、起動のイベントに schedule がありません", k.Name)
+	}
+	return nil
+}
+
+// validateKindEnvs は、k の対象の env が env の形で重ならないことを確かめます。
+func validateKindEnvs(k Kind) error {
+	for j, env := range k.Envs {
+		if !ValidEnv(env) {
+			return xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %q を読めません", k.Name, env)
+		}
+		if slices.Contains(k.Envs[:j], env) {
+			return xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %s が重複しています", k.Name, env)
+		}
+	}
+	return nil
+}
+
+// validateKindModes は、k が root の種類の role と env の role のどちらか一方だけを持ち、root の種類の role なら identity root
+// と workload root の両方を持つことを確かめます。
+func validateKindModes(k Kind) error {
+	if (k.IdentityRole != "" || k.WorkloadRole != "") == k.EnvOnly() {
+		return xerrors.Wrapf(errRegistry, "種別 %s: root の種類の role と env の role のどちらか一方だけを持ちます", k.Name)
+	}
+	if !k.EnvOnly() && (k.IdentityRole == "" || k.WorkloadRole == "") {
+		return xerrors.Wrapf(errRegistry, "種別 %s: identity root と workload root の role の両方が要ります", k.Name)
+	}
+	return nil
+}
+
+// validateKindDenied は、k の拒否を確かめ始める時点が知っている値で、pull_request で起動する種別では DeniedAlways、
+// DeniedAfterStage2 は ops-migrate の種別だけであることを確かめます。
+func validateKindDenied(k Kind) error {
+	if k.AssumeDeniedFrom < DeniedAlways || k.AssumeDeniedFrom > DeniedAfterStage2 {
+		return xerrors.Wrapf(errRegistry, "種別 %s: 拒否を確かめ始める時点 %d を知りません", k.Name, k.AssumeDeniedFrom)
+	}
+	if k.AssumeDeniedFrom != DeniedAlways && slices.Contains(k.Events, EventPullRequest) {
+		return xerrors.Wrapf(errRegistry, "種別 %s: pull_request で起動する種別の role は拒否を確かめないので、確かめ始める時点を持てません", k.Name)
+	}
+	if k.AssumeDeniedFrom == DeniedAfterStage2 && !slices.Contains(opsKinds, k.Name) {
+		return xerrors.Wrapf(errRegistry, "種別 %s: 段2 から拒否を確かめられるのは ops-migrate の種別だけです", k.Name)
+	}
+	return nil
+}
+
+// checkOpsRoleSharing は、ops-migrate でない種別が ops-migrate の種別の role を持たないことを確かめます。ops-migrate の role
+// を汎用の資格情報の入口が拒む（[OpsRoles]）ので、ほかの種別と共有させない。
+func checkOpsRoleSharing(kinds []Kind) error {
+	ops := registry(kinds).opsRoles()
+	for _, k := range kinds {
+		if slices.Contains(opsKinds, k.Name) {
+			continue
+		}
+		roles := k.Roles()
+		if at := slices.IndexFunc(roles, func(role string) bool { return slices.Contains(ops, role) }); at >= 0 {
+			return xerrors.Wrapf(errRegistry, "種別 %s: role %s は ops-migrate の種別の role です", k.Name, roles[at])
+		}
+	}
+	return nil
+}
+
+// checkReservedEnvs は、どの種別の対象の env も、roles から導く予約した末尾で終わらないことを確かめます。environment の
+// 名前 <env>-<role> は長い role から切る（[SplitEnvironment]）ので、予約した末尾の env は長い role の environment と
+// 読み分けられない。
+func checkReservedEnvs(kinds []Kind, roles []string) error {
+	words := reservedEnvWords(roles)
+	for _, k := range kinds {
+		for _, env := range k.Envs {
+			if slices.ContainsFunc(words, func(w string) bool { return env == w || strings.HasSuffix(env, "-"+w) }) {
+				return xerrors.Wrapf(errRegistry, "種別 %s: 対象の env %s は予約した末尾で終わります", k.Name, env)
+			}
+		}
+	}
+	return nil
 }
 
 // Kinds は登録簿の種別を、登録簿の順で返します。返り値を書き換えても登録簿は変わりません。
@@ -579,51 +631,67 @@ func (r registry) parseRules(lines []string) ([]Entry, error) {
 		if slices.ContainsFunc(entries, func(e Entry) bool { return e.Target == target }) {
 			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s が重複しています", i+1, target))
 		}
-		var next string
-		if i+1 < len(lines) {
-			next = lines[i+1]
+		e, err := r.parseEntry(lines, i, target)
+		if err != nil {
+			return nil, err
 		}
-		c := callRe.FindStringSubmatch(next)
-		if c == nil {
-			reason := ""
-			if callWordsRe.MatchString(next) {
-				reason = "。種別は1語（[a-z]+）に限ります"
-			}
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の次の行が $(call CI_<種別>,<env>[,<identity|workload>]) ではありません%s", i+1, target, reason))
-		}
-		name, env, last := strings.ToLower(c[1]), c[2], c[3]
-		want := "ci-" + name + "-" + env
-		if last != "" {
-			want += "-" + last
-		}
-		if target != want {
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の呼び出しは %s の入口です", i+1, target, want))
-		}
-		at := slices.IndexFunc(r, func(k Kind) bool { return k.Name == name })
-		if at < 0 {
-			return nil, xerrors.Wrap(ErrKindUnknown, fmt.Sprintf("%d 行目: %s（種別 %s）", i+1, target, name))
-		}
-		k := r[at].clone()
-		if r.reservedEnv(env) {
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の env %s は予約した末尾で終わります", i+1, target, env))
-		}
-		if k.EnvOnly() != (last == "") {
-			want := "2つの引数（<env>）です"
-			if !k.EnvOnly() {
-				want = "3つの引数です"
-			}
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出しは %s", i+1, target, name, want))
-		}
-		if !k.EnvOnly() && last != string(RootIdentity) && last != string(RootWorkload) {
-			return nil, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出しの3つ目の引数は identity か workload です", i+1, target, name))
-		}
-		if !k.Targets(env) {
-			return nil, xerrors.Wrap(ErrEnv, fmt.Sprintf("%d 行目: %s（種別 %s が対象とする env は %s）", i+1, target, name, strings.Join(k.Envs, ", ")))
-		}
-		e := Entry{Target: target, Kind: k, Env: env, Root: Root(last), Line: i + 1}
 		entries = append(entries, e)
 	}
 	return entries, nil
+}
+
+// parseEntry は、lines の i 行目（0始まり）のルール行の入口 target を、次の行の呼び出しから読みます。誤りの種類は [Parse] と
+// 同じです。
+func (r registry) parseEntry(lines []string, i int, target string) (Entry, error) {
+	var next string
+	if i+1 < len(lines) {
+		next = lines[i+1]
+	}
+	c := callRe.FindStringSubmatch(next)
+	if c == nil {
+		reason := ""
+		if callWordsRe.MatchString(next) {
+			reason = "。種別は1語（[a-z]+）に限ります"
+		}
+		return Entry{}, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の次の行が $(call CI_<種別>,<env>[,<identity|workload>]) ではありません%s", i+1, target, reason))
+	}
+	name, env, last := strings.ToLower(c[1]), c[2], c[3]
+	want := "ci-" + name + "-" + env
+	if last != "" {
+		want += "-" + last
+	}
+	if target != want {
+		return Entry{}, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の呼び出しは %s の入口です", i+1, target, want))
+	}
+	at := slices.IndexFunc(r, func(k Kind) bool { return k.Name == name })
+	if at < 0 {
+		return Entry{}, xerrors.Wrap(ErrKindUnknown, fmt.Sprintf("%d 行目: %s（種別 %s）", i+1, target, name))
+	}
+	k := r[at].clone()
+	if r.reservedEnv(env) {
+		return Entry{}, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の env %s は予約した末尾で終わります", i+1, target, env))
+	}
+	if p := callArgsProblem(k, last); p != "" {
+		return Entry{}, xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の種別 %s の呼び出し%s", i+1, target, name, p))
+	}
+	if !k.Targets(env) {
+		return Entry{}, xerrors.Wrap(ErrEnv, fmt.Sprintf("%d 行目: %s（種別 %s が対象とする env は %s）", i+1, target, name, strings.Join(k.Envs, ", ")))
+	}
+	return Entry{Target: target, Kind: k, Env: env, Root: Root(last), Line: i + 1}, nil
+}
+
+// callArgsProblem は、種別 k の呼び出しの3つ目の引数 last（無ければ空）が引数の数か値として誤っていれば、誤りの文の
+// 「の呼び出し」に続く部分を返します。誤りが無ければ空。
+func callArgsProblem(k Kind, last string) string {
+	switch {
+	case k.EnvOnly() && last != "":
+		return "は 2つの引数（<env>）です"
+	case !k.EnvOnly() && last == "":
+		return "は 3つの引数です"
+	case !k.EnvOnly() && last != string(RootIdentity) && last != string(RootWorkload):
+		return "の3つ目の引数は identity か workload です"
+	}
+	return ""
 }
 
 // checkTargets は ci- で始まるターゲットの行と `.PHONY` の行を入口と突き合わせ、入口ごとの role を埋めます。
@@ -632,59 +700,88 @@ func checkTargets(lines []string, entries []Entry) error {
 	for i, e := range entries {
 		index[e.Target] = i
 	}
-	known := func(target string) bool {
-		_, ok := index[target]
-		return ok || slices.Contains(nonEntries, target)
-	}
 	phony := map[string]int{}
 	profiles := map[string]int{}
 	for n, l := range lines {
 		if rest, ok := strings.CutPrefix(l, ".PHONY:"); ok {
-			body, _, _ := strings.Cut(rest, " ##")
-			for _, f := range strings.Fields(body) {
-				if !strings.HasPrefix(f, "ci-") {
-					continue
-				}
-				if !known(f) {
-					return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: .PHONY の %s は入口でも、入口でないと名指したターゲットでもありません", n+1, f))
-				}
-				phony[f]++
+			if err := countPhony(n, rest, index, phony); err != nil {
+				return err
 			}
 			continue
 		}
 		if !strings.HasPrefix(l, "ci-") {
 			continue
 		}
-		head, rest, ok := strings.Cut(l, ":")
-		if !ok {
-			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: ci- で始まる行を読めません", n+1))
+		target, err := checkTargetLine(n, l, index, entries)
+		if err != nil {
+			return err
 		}
-		target := strings.TrimSpace(head)
-		if !known(target) {
-			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s は入口でも、入口でないと名指したターゲットでもありません", n+1, target))
+		if target != "" {
+			profiles[target]++
 		}
-		if !strings.HasPrefix(strings.TrimSpace(rest), "TF_LOCAL_PROFILE") {
+	}
+	return checkEntryLines(entries, phony, profiles)
+}
+
+// knownTarget は、target が入口（index に在る）か、入口でないと名指したターゲットかを返します。
+func knownTarget(index map[string]int, target string) bool {
+	_, ok := index[target]
+	return ok || slices.Contains(nonEntries, target)
+}
+
+// countPhony は、n 行目（0始まり）の `.PHONY:` に続く rest の ci- で始まるターゲットを phony に数えます。入口でも入口でないと
+// 名指したターゲットでもなければ [ErrParse]。
+func countPhony(n int, rest string, index, phony map[string]int) error {
+	body, _, _ := strings.Cut(rest, " ##")
+	for _, f := range strings.Fields(body) {
+		if !strings.HasPrefix(f, "ci-") {
 			continue
 		}
-		i, entry := index[target]
-		m := profileRe.FindStringSubmatch(l)
-		if !entry || m == nil {
-			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の TF_LOCAL_PROFILE は <入口>: TF_LOCAL_PROFILE := $(call CI_PROFILE,<env>,<role>) ではありません", n+1, target))
+		if !knownTarget(index, f) {
+			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: .PHONY の %s は入口でも、入口でないと名指したターゲットでもありません", n+1, f))
 		}
-		e := &entries[i]
-		if m[2] != e.Env {
-			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の TF_LOCAL_PROFILE の env %s が入口の env %s と違います", n+1, target, m[2], e.Env))
-		}
-		want := e.Kind.Role(e.Root)
-		if e.Kind.EnvOnly() {
-			want = e.Kind.EnvRole
-		}
-		if m[3] != want {
-			return xerrors.Wrap(ErrRole, fmt.Sprintf("%d 行目: %s の role %s（登録簿は %s）", n+1, target, m[3], want))
-		}
-		e.Role = m[3]
-		profiles[target]++
+		phony[f]++
 	}
+	return nil
+}
+
+// checkTargetLine は、n 行目（0始まり）の ci- で始まる行 l を読みます。TF_LOCAL_PROFILE の行なら、入口の env と role を
+// 突き合わせて entries の role を埋め、その入口を返します。ほかの行なら空を返します。
+func checkTargetLine(n int, l string, index map[string]int, entries []Entry) (string, error) {
+	head, rest, ok := strings.Cut(l, ":")
+	if !ok {
+		return "", xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: ci- で始まる行を読めません", n+1))
+	}
+	target := strings.TrimSpace(head)
+	if !knownTarget(index, target) {
+		return "", xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s は入口でも、入口でないと名指したターゲットでもありません", n+1, target))
+	}
+	if !strings.HasPrefix(strings.TrimSpace(rest), "TF_LOCAL_PROFILE") {
+		return "", nil
+	}
+	i, entry := index[target]
+	m := profileRe.FindStringSubmatch(l)
+	if !entry || m == nil {
+		return "", xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の TF_LOCAL_PROFILE は <入口>: TF_LOCAL_PROFILE := $(call CI_PROFILE,<env>,<role>) ではありません", n+1, target))
+	}
+	e := &entries[i]
+	if m[2] != e.Env {
+		return "", xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の TF_LOCAL_PROFILE の env %s が入口の env %s と違います", n+1, target, m[2], e.Env))
+	}
+	want := e.Kind.Role(e.Root)
+	if e.Kind.EnvOnly() {
+		want = e.Kind.EnvRole
+	}
+	if m[3] != want {
+		return "", xerrors.Wrap(ErrRole, fmt.Sprintf("%d 行目: %s の role %s（登録簿は %s）", n+1, target, m[3], want))
+	}
+	e.Role = m[3]
+	return target, nil
+}
+
+// checkEntryLines は、どの入口も `.PHONY` の行（phony）と TF_LOCAL_PROFILE の行（profiles）をちょうど1行ずつ持つことを
+// 確かめます。
+func checkEntryLines(entries []Entry, phony, profiles map[string]int) error {
 	for _, e := range entries {
 		if phony[e.Target] != 1 {
 			return xerrors.Wrap(ErrParse, fmt.Sprintf("%d 行目: %s の .PHONY の行が %d 行です（1行を期待）", e.Line, e.Target, phony[e.Target]))

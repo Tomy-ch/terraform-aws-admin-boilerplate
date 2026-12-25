@@ -24,6 +24,10 @@ const (
 
 	BaseLine   = "line"
 	BaseDeploy = "deploy"
+
+	// SelectRemoval は、サンプルを取り除いた後の木を検査する検査を、path ではなく変更が取り除きに関わるかで選ぶ印
+	// （ADR-0603 決定17）。
+	SelectRemoval = "removal"
 )
 
 var (
@@ -52,6 +56,8 @@ type Check struct {
 	// Parts は、1つの job の中で step ごとに入力で選ぶ部分。持つ検査の Paths は、部分の Paths の和（[UnionPaths]）に
 	// 一致させる。
 	Parts []Part `json:"parts,omitempty"`
+	// Select は、paths に代わる選び方。値は [SelectRemoval] だけで、持つ検査は [Change.RemovalTouched] で走る。
+	Select string `json:"select,omitempty"`
 }
 
 // Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
@@ -111,6 +117,9 @@ func Parse(raw []byte) (Decl, error) {
 		case c.Bases != nil && !validBases(c.Bases):
 			return Decl{}, at("bases は %q と %q の重複の無い空でない配列にします", BaseLine, BaseDeploy)
 		}
+		if err := validSelect(c, at); err != nil {
+			return Decl{}, err
+		}
 		for _, p := range c.Paths {
 			if err := ValidateGlob(p); err != nil {
 				return Decl{}, at("%v", err)
@@ -125,6 +134,24 @@ func Parse(raw []byte) (Decl, error) {
 		return Decl{}, err
 	}
 	return d, nil
+}
+
+// validSelect は、select を持つ検査 c の形を検めます。select の検査は、線の検証が絞らずに走らせる検査（scope が tree で
+// required）に限る —— 線の検証に無い検査を規則で省くと、省いた変更で誰も走らせない。
+func validSelect(c Check, at func(string, ...any) error) error {
+	switch {
+	case c.Select == "":
+		return nil
+	case c.Select != SelectRemoval:
+		return at("select は %q だけです", SelectRemoval)
+	case len(c.Paths) > 0:
+		return at("select を持つ検査の paths は空の配列にします")
+	case c.Parts != nil || c.PlanEnv != "":
+		return at("select を持つ検査は parts と plan_env を持てません")
+	case c.Scope != ScopeTree || !c.IsRequired():
+		return at("select を持つ検査は scope を %q、required を true にします", ScopeTree)
+	}
+	return nil
 }
 
 // uniquePartNames は、宣言 d の部分の名前が、検査の名前 seen とも他の部分の名前とも重ならないことを確かめます。seen へ

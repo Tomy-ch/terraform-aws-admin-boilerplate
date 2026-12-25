@@ -35,6 +35,8 @@ import (
 const (
 	usecasesDir = "usecases"
 	policyDir   = "conftest/plan"
+	// readErrFormat は、読み取れなかった宣言かディレクトリの名前を添える誤りの書式です。
+	readErrFormat = "%s の読み取り"
 )
 
 var (
@@ -69,7 +71,7 @@ func run(args []string, out io.Writer, root string) error {
 
 	raw, err := fs.ReadFile(fsys, releasecheckdecl.File)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", releasecheckdecl.File)
+		return xerrors.Wrapf(err, readErrFormat, releasecheckdecl.File)
 	}
 	d, err := releasecheckdecl.Parse(raw)
 	if err != nil {
@@ -78,7 +80,7 @@ func run(args []string, out io.Writer, root string) error {
 
 	rawChecks, err := fs.ReadFile(fsys, checksdecl.File)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", checksdecl.File)
+		return xerrors.Wrapf(err, readErrFormat, checksdecl.File)
 	}
 	checks, err := checksdecl.Parse(rawChecks)
 	if err != nil {
@@ -121,7 +123,7 @@ func run(args []string, out io.Writer, root string) error {
 func usecaseDirs(fsys fs.FS) ([]string, error) {
 	entries, err := fs.ReadDir(fsys, usecasesDir)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", usecasesDir)
+		return nil, xerrors.Wrapf(err, readErrFormat, usecasesDir)
 	}
 
 	var out []string
@@ -143,7 +145,7 @@ func usecaseDirs(fsys fs.FS) ([]string, error) {
 func rulePackages(dir string) ([]string, error) {
 	rules, err := policyresult.Rules(dir, os.ReadFile)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", policyDir)
+		return nil, xerrors.Wrapf(err, readErrFormat, policyDir)
 	}
 
 	var out []string

@@ -196,12 +196,12 @@ IAM Identity Center の文書の手順である。外部 IdP を前提とし、I
   - `0.0.0.0/0` と `::/0` からのingressが、インターネット公開点として宣言されたresource以外に存在しないこと
   - 意味論的権限指定から生成されたActionの集合が、期待集合と完全一致すること
   - 決定11 の例外表または但し書きへの適合を検証するときは、対象の role・policy・boundary と、その Allow が許す Action・Resource・Condition の組を特定する。生成された policy document の組を、該当する行が認める組と照合する。ある行の検査結果から、検査対象に含まれない文またはほかの行の適合を結論しない。
-  - KMS Key Policy のアカウントへの委任に暗号操作と `kms:CreateGrant` が無いこと。identity-based policy（role・user・group の inline policy と customer managed policy）の Allow に KMS の暗号操作と `kms:CreateGrant` が無いこと
+  - KMS Key Policy のアカウントへの委任に暗号操作と `kms:CreateGrant` が無いこと。identity-based policy（role・user・group の inline policy と customer managed policy）の Allow に KMS の暗号操作と `kms:CreateGrant` が無いこと。ただし、決定12 の但し書きにより `PLAN-IAM-04` の除外として宣言した文を除く
   - break-glass の IAM user がちょうど2つで、Terraform がアクセスキーと login profile を持たないこと。IAM user の Allow が break-glass の role の `sts:AssumeRole` と自身の MFA・パスワードの管理に限られ、長期の資格情報の作成（`iam:CreateAccessKey`・`iam:CreateServiceSpecificCredential`・`iam:UploadSSHPublicKey`・`iam:UploadSigningCertificate`）を、条件なしで全 Resource について Deny していること
     - 決定19 の `aws login` のために、IAM user の Allow に、加えて `oauth2/public-client/localhost` の Resource だけに限った `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` が在ってよく、`signin:CreateOAuth2Token` の Allow が grant を authorization code と refresh token に限ること。ほかの Resource とほかの `signin:` の Action を許さないこと
   - break-glass の role の信頼条件が、break-glass の IAM user の ARN と `aws:MultiFactorAuthPresent` を要求すること
   - 決定8・10 の例外（`AdministratorAccess`）が break-glass の role にだけ付いていること
-  - SCP の除外が、回復を妨げる拒否についての break-glass の role の ARN に限られること
+  - SCP の除外が、回復を妨げる拒否（state の書き込みの拒否）についての break-glass の role の ARN と、立ち上げの中のアカウントでの使うリージョンの外への要求の拒否についての、そのアカウントの ID で限った break-glass の role の ARN に限られること
   - 管理アカウントで `sts:AssumeRoot` を許す主体が break-glass の role に限られ、`AdministratorAccess` の permission set が `sts:AssumeRoot` を条件なしで Deny すること
   - permission set に付く AWS managed policy が、設計記録の一覧（permission set ごとの許可リスト）に一致すること。一覧に無い policy の attachment が無いこと、一覧に使われていない項目が残っていないこと
   - `AdministratorAccess` を付ける permission set の割当が、管理アカウントだけ、かつ `principal_type = "USER"` だけであること。メンバーアカウントへの割当に、`AdministratorAccess` を付けた permission set が無いこと

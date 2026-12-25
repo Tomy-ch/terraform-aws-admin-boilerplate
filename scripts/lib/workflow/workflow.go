@@ -5,7 +5,9 @@
 package workflow
 
 import (
+	"cmp"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -82,13 +84,7 @@ func SelectFiles(names []string, dir string) []string {
 func SplitJobs(source string) Split {
 	lines := strings.Split(source, "\n")
 
-	jobsIndex := -1
-	for i, ln := range lines {
-		if jobsKey.MatchString(ln) {
-			jobsIndex = i
-			break
-		}
-	}
+	jobsIndex := slices.IndexFunc(lines, jobsKey.MatchString)
 	if jobsIndex == -1 {
 		return Split{Found: false, Preamble: toLines(lines, 0)}
 	}
@@ -106,14 +102,7 @@ func SplitJobs(source string) Split {
 		}
 
 		if m := jobHeader.FindStringSubmatch(text); m != nil {
-			id := m[1]
-			if id == "" {
-				id = m[2]
-			}
-			if id == "" {
-				id = m[3]
-			}
-			jobs = append(jobs, Job{ID: id, Number: i + 1})
+			jobs = append(jobs, Job{ID: jobID(m), Number: i + 1})
 			current = len(jobs) - 1
 			continue
 		}
@@ -125,6 +114,11 @@ func SplitJobs(source string) Split {
 
 	preamble := append(toLines(lines[:jobsIndex], 0), toLines(lines[end:], end)...)
 	return Split{Found: true, Jobs: jobs, Preamble: preamble}
+}
+
+// jobID は、jobHeader に当たった見出しの部分一致（m）から、二重引用・一重引用・裸のどれかで書いた job の id を返します。
+func jobID(m []string) string {
+	return cmp.Or(m[1], m[2], m[3])
 }
 
 // StepsSpan は、ジョブ本文のうち steps: の列が占める範囲 [from, to) を job.Lines の添字で返します。

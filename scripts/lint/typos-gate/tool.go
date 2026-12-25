@@ -19,6 +19,8 @@ const (
 
 const fixtureConfig = ".typos.toml"
 
+const gitLsFiles = "ls-files"
+
 // command は toolFunc の実物です。引数は段ごとに固定です。
 func command(ctx context.Context, dir string, env []string, step string, _ ...string) *exec.Cmd {
 	var cmd *exec.Cmd
@@ -30,9 +32,9 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 	case stepFiles:
 		cmd = exec.CommandContext(ctx, "typos", "--files")
 	case stepLsDeleted:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.quotepath=false", "ls-files", "-z", "--deleted")
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.quotepath=false", gitLsFiles, "-z", "--deleted")
 	default:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.quotepath=false", "ls-files", "-z")
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.quotepath=false", gitLsFiles, "-z")
 	}
 	cmd.Dir = dir
 	cmd.Env = env

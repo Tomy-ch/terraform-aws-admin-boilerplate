@@ -18,6 +18,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// workErrFormat は、誤りに作業ディレクトリの値と下の誤りを添える書式です。
+const workErrFormat = "%q: %v"
+
 // ErrInvalid は、作業ディレクトリがリポジトリ直下の tmp/ の下の相対パスではないことです。
 var ErrInvalid = xerrors.New("リポジトリ直下の tmp/ の下の相対パスではありません")
 
@@ -57,7 +60,7 @@ func recreate(root, work string, lsFiles lsFilesFunc) (string, error) {
 	}
 	tmpReal, rel, err := realRel(tmp, target)
 	if err != nil {
-		return "", xerrors.Wrapf(ErrInvalid, "%q: %v", work, err)
+		return "", xerrors.Wrapf(ErrInvalid, workErrFormat, work, err)
 	}
 	if err := rebuild(tmpReal, rel); err != nil {
 		return "", xerrors.Wrapf(err, "%q", work)
@@ -112,7 +115,7 @@ func remove(root, work string, lsFiles lsFilesFunc) error {
 	}
 	tmpReal, rel, err := realRel(tmp, target)
 	if err != nil {
-		return xerrors.Wrapf(ErrInvalid, "%q: %v", work, err)
+		return xerrors.Wrapf(ErrInvalid, workErrFormat, work, err)
 	}
 	r, err := os.OpenRoot(tmpReal)
 	if err != nil {
@@ -177,11 +180,11 @@ func resolve(root, work string, lsFiles lsFilesFunc) (string, error) {
 		return "", xerrors.Wrapf(ErrInvalid, "%q", work)
 	}
 	if err := untrackedIfSymlink(root, lsFiles); err != nil {
-		return "", xerrors.Wrapf(ErrInvalid, "%q: %v", work, err)
+		return "", xerrors.Wrapf(ErrInvalid, workErrFormat, work, err)
 	}
 	target := filepath.Join(root, filepath.FromSlash(clean))
 	if err := staysUnder(filepath.Join(root, "tmp"), target); err != nil {
-		return "", xerrors.Wrapf(ErrInvalid, "%q: %v", work, err)
+		return "", xerrors.Wrapf(ErrInvalid, workErrFormat, work, err)
 	}
 
 	return target, nil

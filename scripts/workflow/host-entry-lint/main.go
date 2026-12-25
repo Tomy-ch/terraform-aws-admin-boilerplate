@@ -133,69 +133,106 @@ func scanAll(root string) ([]call, []*marker, error) {
 // check は、呼び出しごとに印を探し、その呼び出しについて印の区分ごとに証拠を確かめ、使われない印と表の組を落とします。
 // agent-hook と証拠を問わない表は、呼び出しの入口の target で見る（印の別の持ち主の target を借りない）。
 func check(calls []call, markers []*marker, tools map[string]facts, hooks []string, exempts map[[2]string]exemption) []error {
-	var errs []error
-	seen := map[string]bool{}
-	usedExempt := map[[3]string]bool{}
+	ck := &checker{tools: tools, hooks: hooks, exempts: exempts, seen: map[string]bool{}, usedExempt: map[[3]string]bool{}}
 	for _, c := range calls {
-		var found []*marker
-		for _, m := range markers {
-			if m.File == c.File && m.Tool == c.Tool && slices.Contains(m.owners, c.owner) {
-				found = append(found, m)
-			}
-		}
-		if len(found) == 0 {
-			errs = append(errs, xerrors.Wrapf(errUnmarked, "%s:%d: %s", c.File, c.Line, c.Tool))
-			continue
-		}
-		github := false
-		target := targetOf(c.owner)
-		for _, m := range found {
-			m.used = true
-			github = github || slices.Contains(m.Categories, "github")
-			for _, cat := range m.Categories {
-				if len(c.targets) == 1 {
-					if ex, ok := exempts[[2]string{c.Tool, target}]; ok && slices.Contains(ex.Categories, cat) {
-						usedExempt[[3]string{c.Tool, target, cat}] = true
-						continue
-					}
-				}
-				ok := tools[c.Tool].has(categories[cat])
-				switch {
-				case categories[cat].hook:
-					// 規則のどの target から起動しても毎回の hook の起動であることを要する。
-					ok = len(c.targets) > 0 && !slices.ContainsFunc(c.targets, func(t string) bool { return !slices.Contains(hooks, t) })
-				case categories[cat].ci:
-					ok = usesCI(c.text, tools[c.Tool])
-				}
-				id := fmt.Sprintf("%s:%d:%s:%s", m.File, m.Line, cat, target)
-				if !ok && !seen[id] {
-					seen[id] = true
-					errs = append(errs, xerrors.Wrapf(errEvidence, "%s:%d: %s の %s（%s:%d の呼び出し）", m.File, m.Line, m.Tool, cat, c.File, c.Line))
-				}
-			}
-		}
-		if strings.Contains(c.Prefix, "GITHUB") && !github {
-			errs = append(errs, xerrors.Wrapf(errGitHub, "%s:%d: %s", c.File, c.Line, c.Tool))
-		}
+		ck.call(c, markers)
 	}
 	for _, m := range markers {
 		if !m.used {
-			errs = append(errs, xerrors.Wrapf(errStale, "%s:%d: %s", m.File, m.Line, m.Tool))
+			ck.errs = append(ck.errs, xerrors.Wrapf(errStale, posToolFormat, m.File, m.Line, m.Tool))
 		}
 	}
 	for k, ex := range exempts {
 		for _, cat := range ex.Categories {
-			if !usedExempt[[3]string{k[0], k[1], cat}] {
-				errs = append(errs, xerrors.Wrapf(errExempt, "%s の %s の %s", k[0], k[1], cat))
+			if !ck.usedExempt[[3]string{k[0], k[1], cat}] {
+				ck.errs = append(ck.errs, xerrors.Wrapf(errExempt, "%s の %s の %s", k[0], k[1], cat))
 			}
 		}
 	}
-	return errs
+	return ck.errs
+}
+
+// posToolFormat は、誤りに添える、ファイル・行・道具の書式。
+const posToolFormat = "%s:%d: %s"
+
+// checker は、check の検査の状態。seen は報告した証拠の欠け（印・区分・target の組）、usedExempt は使われた表の組を持つ。
+type checker struct {
+	tools      map[string]facts
+	hooks      []string
+	exempts    map[[2]string]exemption
+	seen       map[string]bool
+	usedExempt map[[3]string]bool
+	errs       []error
+}
+
+// call は、呼び出し c の印を探して使われたことにし、印の区分ごとに証拠を確かめ、欠けを errs に足します。
+func (ck *checker) call(c call, markers []*marker) {
+	found := markersFor(c, markers)
+	if len(found) == 0 {
+		ck.errs = append(ck.errs, xerrors.Wrapf(errUnmarked, posToolFormat, c.File, c.Line, c.Tool))
+		return
+	}
+	github := false
+	for _, m := range found {
+		m.used = true
+		github = github || slices.Contains(m.Categories, "github")
+		for _, cat := range m.Categories {
+			ck.category(c, m, cat)
+		}
+	}
+	if strings.Contains(c.Prefix, "GITHUB") && !github {
+		ck.errs = append(ck.errs, xerrors.Wrapf(errGitHub, posToolFormat, c.File, c.Line, c.Tool))
+	}
+}
+
+// category は、呼び出し c について印 m の区分 cat を確かめます。証拠を問わない表の組に当たれば使われたことにし、証拠が
+// 無ければ、同じ印・区分・target の組につき1度だけ errEvidence を errs に足す。
+func (ck *checker) category(c call, m *marker, cat string) {
+	target := targetOf(c.owner)
+	if len(c.targets) == 1 {
+		if ex, ok := ck.exempts[[2]string{c.Tool, target}]; ok && slices.Contains(ex.Categories, cat) {
+			ck.usedExempt[[3]string{c.Tool, target, cat}] = true
+			return
+		}
+	}
+	if callHasEvidence(c, ck.tools[c.Tool], ck.hooks, cat) {
+		return
+	}
+	id := fmt.Sprintf("%s:%d:%s:%s", m.File, m.Line, cat, target)
+	if ck.seen[id] {
+		return
+	}
+	ck.seen[id] = true
+	ck.errs = append(ck.errs, xerrors.Wrapf(errEvidence, "%s:%d: %s の %s（%s:%d の呼び出し）", m.File, m.Line, m.Tool, cat, c.File, c.Line))
+}
+
+// markersFor は、markers のうち、c と同じファイル・道具で、c の持ち主を持ち主に含む印を返します。
+func markersFor(c call, markers []*marker) []*marker {
+	var found []*marker
+	for _, m := range markers {
+		if m.File == c.File && m.Tool == c.Tool && slices.Contains(m.owners, c.owner) {
+			found = append(found, m)
+		}
+	}
+	return found
+}
+
+// callHasEvidence は、呼び出し c が区分 cat の証拠を持つかを返します。agent-hook は規則のどの target も hooks に在ること、
+// ci-runner は呼び出しの字面と道具の事実 fa、ほかの区分は fa で見る。
+func callHasEvidence(c call, fa facts, hooks []string, cat string) bool {
+	cg := categories[cat]
+	switch {
+	case cg.hook:
+		return len(c.targets) > 0 && !slices.ContainsFunc(c.targets, func(t string) bool { return !slices.Contains(hooks, t) })
+	case cg.ci:
+		return usesCI(c.text, fa)
+	}
+	return fa.has(cg)
 }
 
 // targetOf は、持ち主が規則の target ならその名前を、そうでなければ空を返します。
 func targetOf(owner string) string {
-	t, _ := strings.CutPrefix(owner, "target:")
+	t, _ := strings.CutPrefix(owner, targetOwnerPrefix)
 	if t == owner {
 		return ""
 	}

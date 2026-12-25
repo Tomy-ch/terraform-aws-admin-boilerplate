@@ -307,7 +307,7 @@ func Test_selectChecks(t *testing.T) {
 			base := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev")}}
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev"), plan("plan-qa", "qa")}}
 			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
-			got, err := selectChecks(judged, base, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
+			got, err := selectChecks(judged, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always", "plan-dev", "plan-qa"}, got)
 		})
@@ -317,7 +317,7 @@ func Test_selectChecks(t *testing.T) {
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev"), plan("plan-qa", "qa"), plan("plan-extra", "extra")}}
 			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }, { "branch": "extra", "env": "extra", "from": ["release/"] }`)
 			calls := 0
-			got, err := selectChecks(judged, checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev")}}, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { calls++; return head, nil })
+			got, err := selectChecks(judged, checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev")}}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { calls++; return head, nil })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"plan-dev", "plan-qa", "plan-extra"}, got)
 			assert.Equal(t, 1, calls)
@@ -326,7 +326,7 @@ func Test_selectChecks(t *testing.T) {
 		t.Run("足した検査が無ければ Pull Request の木の分岐の宣言を読まない", func(t *testing.T) {
 			t.Parallel()
 			base := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev")}}
-			got, err := selectChecks(base, base, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
+			got, err := selectChecks(base, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"always", "plan-dev"}, got)
 		})
@@ -336,7 +336,7 @@ func Test_selectChecks(t *testing.T) {
 			base := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev")}}
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev"), plain}}
 			head := branchesDev(t, "hotfix/", "")
-			got, err := selectChecks(judged, base, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
+			got, err := selectChecks(judged, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
 			require.NoError(t, err)
 			assert.Equal(t, []string{"plan-dev", "always"}, got)
 		})
@@ -345,7 +345,7 @@ func Test_selectChecks(t *testing.T) {
 			t.Parallel()
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
 			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["hotfix/"] }`)
-			got, err := selectChecks(judged, checksdecl.Decl{}, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
+			got, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
@@ -357,7 +357,7 @@ func Test_selectChecks(t *testing.T) {
 		t.Run("Pull Request の木の分岐の宣言を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
-			_, err := selectChecks(judged, checksdecl.Decl{}, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
+			_, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
 			require.ErrorIs(t, err, errLoad)
 		})
 
@@ -365,7 +365,7 @@ func Test_selectChecks(t *testing.T) {
 			t.Parallel()
 			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
 			head := branchesWith(t, "")
-			_, err := selectChecks(judged, checksdecl.Decl{}, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
+			_, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
 			require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
 		})
 
@@ -373,7 +373,7 @@ func Test_selectChecks(t *testing.T) {
 			t.Parallel()
 			base := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
 			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
-			_, err := selectChecks(base, base, files, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
+			_, err := selectChecks(base, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
 			require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
 		})
 	})

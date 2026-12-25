@@ -1,4 +1,4 @@
-# ADR-0201: endpoint policy で、機能の Action だけを、このアカウントの主体と資源に限って通す
+# ADR-0201: Let the endpoint policy pass only the capabilities' Actions, limited to this account's principals and resources
 
 - Status: Accepted
 - Date: 2026-12-08
@@ -7,78 +7,78 @@
 
 ## Context
 
-VPC Endpoint の endpoint policy は、権限を与えない。その endpoint を通る要求のうち、どれを通すかの上限を定める。endpoint policy を付けない endpoint と、endpoint policy を持てない service の endpoint は、すべての主体にすべての操作を通す。VPC の中で資格情報を得た主体は、その endpoint を通して、別のアカウントの資源へデータを書き出せる。
+A VPC Endpoint's endpoint policy grants no permissions. It sets the upper bound of which requests passing through that endpoint are let through. An endpoint with no endpoint policy, and an endpoint of a service that cannot have an endpoint policy, pass every operation for every principal. A principal that obtains credentials inside the VPC can export data through that endpoint to another account's resources.
 
-gateway 型の endpoint の policy は、`Principal` に `"*"` しか受けない。`{"AWS": "<アカウントの ID>"}` は、そのアカウントの root user だけを指す。主体を限るには条件キーを使う。
+A gateway endpoint's policy accepts only `"*"` as `Principal`. `{"AWS": "<account ID>"}` refers only to that account's root user. Condition keys are used to limit principals.
 
-ECR は image の layer を、AWS のアカウントに在る S3 の Bucket（`prod-<region>-starport-layer-bucket`）から渡す。この Bucket は、このアカウントの資源ではない。
+ECR delivers image layers from an S3 Bucket in an AWS-owned account (`prod-<region>-starport-layer-bucket`). This Bucket is not a resource of this account.
 
-`aws_vpc_endpoint_policy` は、破棄と空の policy で、endpoint policy を既定の全許可へ戻す。
+`aws_vpc_endpoint_policy` reverts the endpoint policy to the default allow-all on destroy and with an empty policy.
 
 ## Decision
 
-1. どの endpoint にも endpoint policy を付ける。policy の文と条件を入力で受けない。
-2. interface 型の endpoint の policy は、その service が属する機能（private-aws-access/ADR-0101 決定2）の Action だけを列挙して通す。Action の wildcard を使わない（repository-wide/ADR-0301 (least-privilege-policy) 決定8 を、endpoint policy にも当てる）。
+1. Attach an endpoint policy to every endpoint. Do not receive policy statements or conditions as input.
+2. An interface endpoint's policy enumerates and passes only the Actions of the capabilities (private-aws-access/ADR-0101 decision 2) the service belongs to. Do not use Action wildcards (repository-wide/ADR-0301 (least-privilege-policy) decision 8 is applied to endpoint policies too).
 
-    | 機能 | service | 通す Action |
+    | Capability | Service | Actions passed |
     | --- | --- | --- |
-    | `image_pull` | `ecr.api`・`ecr.dkr` | `ecr:GetAuthorizationToken`・`ecr:BatchCheckLayerAvailability`・`ecr:GetDownloadUrlForLayer`・`ecr:BatchGetImage` |
-    | `log_write` | `logs` | `logs:CreateLogStream`・`logs:PutLogEvents` |
+    | `image_pull` | `ecr.api`, `ecr.dkr` | `ecr:GetAuthorizationToken`, `ecr:BatchCheckLayerAvailability`, `ecr:GetDownloadUrlForLayer`, `ecr:BatchGetImage` |
+    | `log_write` | `logs` | `logs:CreateLogStream`, `logs:PutLogEvents` |
     | `secret_read` | `secretsmanager` | `secretsmanager:GetSecretValue` |
 
-    ECR の2つの endpoint には同じ policy を付ける。
+    Attach the same policy to the two ECR endpoints.
 
-3. どの文も `Principal` を `"*"` とし、主体と資源を条件キーで限る。Allow の文は、`StringEquals` で `aws:PrincipalAccount` と `aws:ResourceAccount` の両方を、このアカウントの ID に限る。片方だけの条件、`...IfExists`、`StringLike`、`NotAction`・`NotResource`・`NotPrincipal` を使わない。
-4. S3 の gateway 型の endpoint の policy は、ECR の layer の Bucket の object への `s3:GetObject` だけを、条件を付けずに通す。Bucket が AWS のアカウントに在るので、決定3 の条件を付けない。ほかの Bucket への要求は通さない。
-5. endpoint policy は `aws_vpc_endpoint` の `policy` で書き、`aws_vpc_endpoint_policy` を置かない。endpoint の作成と同じ要求で付き、policy の resource の破棄で全許可へ戻らない。
-6. 境界の単位はアカウントである。組織の ID を入力で受けない。組織の中の別のアカウントの資源へは、endpoint を通して届かない（repository-wide/ADR-0301 決定18）。
-7. 資源の側の条件（`aws:ResourceAccount`）を外した文は、外すことを実環境で確かめた Action に限り、その Action を Policy の宣言（`principal_only_actions`）に足して書く。要求が拒まれたことだけを理由に足さない。宣言した Action を使う文が無くなったら、宣言から外す。
+3. Every statement sets `Principal` to `"*"`, and limits principals and resources with condition keys. An Allow statement limits both `aws:PrincipalAccount` and `aws:ResourceAccount` to this account's ID with `StringEquals`. Do not use a condition on only one of them, `...IfExists`, `StringLike`, `NotAction`, `NotResource` or `NotPrincipal`.
+4. The S3 gateway endpoint's policy passes only `s3:GetObject` on objects in the ECR layer Bucket, without conditions. The Bucket is in an AWS-owned account, so the conditions of decision 3 are not attached. Requests to other Buckets are not passed.
+5. Write the endpoint policy in the `policy` of `aws_vpc_endpoint`, and do not place `aws_vpc_endpoint_policy`. The policy is attached in the same request that creates the endpoint, and destroying a policy resource does not revert it to allow-all.
+6. The unit of the boundary is the account. Do not receive the organization ID as input. Resources of other accounts in the organization cannot be reached through the endpoint (repository-wide/ADR-0301 decision 18).
+7. A statement without the resource-side condition (`aws:ResourceAccount`) is written only for Actions for which dropping it has been confirmed in the live environment, and only after adding that Action to the Policy's declaration (`principal_only_actions`). Do not add an Action merely because a request was denied. When no statement uses a declared Action any more, remove it from the declaration.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `Action` を `"*"` とし、主体と資源の条件だけで限る
+### Option A: Set `Action` to `"*"`, and limit only with the principal and resource conditions
 
-AWS の data perimeter の例の形である。Action の集合を保守しなくてよい。代わりに、VPC の中の主体は、このアカウントの中で、その service のどの操作でも endpoint を通せる。endpoint が通す操作を、機能が要るものに限れない。
+This is the shape of AWS's data perimeter examples. The Action set does not need maintenance. In exchange, a principal inside the VPC can pass any operation of that service through the endpoint within this account. The operations the endpoint passes cannot be limited to what the capabilities need.
 
-### 案B: 境界を組織の単位にする
+### Option B: Make the boundary the organization
 
-組織の中の別のアカウントの資源への読み書きが、既定で通る。
+Reads and writes to resources of other accounts in the organization pass by default.
 
-### 案C: `Principal` に role の ARN を書く
+### Option C: Write role ARNs in `Principal`
 
-gateway 型では書けない。interface 型でも、消費者の role を足すたびに endpoint policy を変えることになり、消費者の role の名前がこのユースケースの入力になる。
+This cannot be written for the gateway type. For the interface type too, the endpoint policy would change each time a consumer role is added, and consumer role names would become this use case's input.
 
-### 案D: S3 の gateway 型の endpoint を全許可にする
+### Option D: Make the S3 gateway endpoint allow-all
 
-ECR の文書が、設定の手順として示す形である。VPC の中の主体が、どのアカウントの Bucket へも書き出せる。
+This is the shape the ECR documentation shows as a setup procedure. A principal inside the VPC can export to a Bucket in any account.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- VPC の中から、このアカウントの自分の Bucket を使うこと。使う消費者が現れたら、語彙に機能を足す
-- 組織の中の別のアカウントの ECR・Secrets Manager・Log Group への、endpoint を通した到達
-- 語彙に無い Action を、endpoint を通して呼ぶこと（`logs:CreateLogGroup`、`secretsmanager:DescribeSecret` など）
+- Using this account's own Buckets from inside the VPC. When a consumer that uses them appears, add a capability to the vocabulary
+- Reach through the endpoint to ECR, Secrets Manager and Log Groups of other accounts in the organization
+- Calling Actions not in the vocabulary through the endpoint (`logs:CreateLogGroup`, `secretsmanager:DescribeSecret` and so on)
 
-## 保証範囲
+## Guarantee scope
 
-- endpoint ごとの文の集合は、Unit Test が完全一致で固定する。
-- reference の構成で、どの Allow の文も決定3 か決定4 の形であること、`Principal` が `"*"` であること、endpoint が通す Action の集合が宣言と一致することは、Policy（`PLAN-PAA-01`・`02`・`03`・`07`）が見る。条件の値は、宣言したアカウントの ID と照らす。Action の wildcard は `PLAN-IAM-01` が見る。`principal_only_actions` に、どの文も使わない Action が残っていないことは `PLAN-PAA-00` が見る。
-- 作成された endpoint に格納された policy が、決定2〜4 の文ちょうど1つであることは保証しない。Unit Test と Policy が見るのは Terraform が渡す文であり、AWS が格納した文は確かめない（repository-wide/ADR-0401 (testing-policy) 決定12）。
-- **決定3 の条件の下で、機能の操作が実際に通ることは保証しない。** とくに、資源を持たない `ecr:GetAuthorizationToken` の要求が `aws:ResourceAccount` の条件を満たすかは、AWS の文書から確かめられていない。AWS の側でこの条件が意図どおりに効くことは、plan・昇格の apply・drift のどれも見ない（repository-wide/ADR-0401 (testing-policy) 決定5・12）。
-- 暗号化した secret の読み取りが、KMS の endpoint なしで通ることは保証しない。plan・昇格の apply・drift のどれも見ない（repository-wide/ADR-0401 決定5・12）。
+- Unit Tests pin the set of statements per endpoint by exact match.
+- Policies (`PLAN-PAA-01`, `02`, `03`, `07`) check that, in the reference configuration, every Allow statement has the shape of decision 3 or decision 4, that `Principal` is `"*"`, and that the set of Actions the endpoint passes matches the declaration. Condition values are compared with the declared account ID. `PLAN-IAM-01` checks Action wildcards. `PLAN-PAA-00` checks that no Action that no statement uses remains in `principal_only_actions`.
+- It is not guaranteed that the policy stored on a created endpoint is exactly one statement that follows decisions 2-4. What the Unit Tests and the Policies check is the statements Terraform passes, and the statements AWS stored are not confirmed (repository-wide/ADR-0401 (testing-policy) decision 12).
+- **It is not guaranteed that a capability's operations actually pass under the conditions of decision 3.** In particular, whether a request for `ecr:GetAuthorizationToken`, which has no resource, satisfies the `aws:ResourceAccount` condition has not been confirmed from the AWS documentation. None of the plan, the promotion apply or drift checks that this condition works as intended on the AWS side (repository-wide/ADR-0401 (testing-policy) decisions 5 and 12).
+- It is not guaranteed that reading an encrypted secret succeeds without a KMS endpoint. None of the plan, the promotion apply or drift checks it (repository-wide/ADR-0401 decisions 5 and 12).
 
-## 検証方法
+## Verification
 
-- `internal/interface-endpoints/tests/policy.tftest.hcl`、`internal/gateway-endpoint/tests/policy.tftest.hcl`。
-- `conftest/plan/private_aws_access.rego` と `conftest/plan/iam_action_wildcard.rego`。
-- VPC の中のクライアントからの、許可した操作の成功と、語彙の外の操作の拒否は、確かめない（保証範囲の4つ目と5つ目の項）。
+- `internal/interface-endpoints/tests/policy.tftest.hcl`, `internal/gateway-endpoint/tests/policy.tftest.hcl`.
+- `conftest/plan/private_aws_access.rego` and `conftest/plan/iam_action_wildcard.rego`.
+- The success of allowed operations and the denial of operations outside the vocabulary, from a client inside the VPC, are not confirmed (the fourth and fifth items of the guarantee scope).
 
-## 影響
+## Consequences
 
-- 消費者の role が identity-based policy で持つ Action が語彙の外なら、endpoint を通した要求は拒まれる。語彙を足す変更が要る。
-- endpoint policy の変更は、反映に数分かかる。
+- If an Action a consumer role holds in its identity-based policy is outside the vocabulary, requests through the endpoint are denied. A change adding it to the vocabulary is needed.
+- A change to an endpoint policy takes a few minutes to take effect.
 
-## 見直し条件
+## Conditions for revisiting
 
-- VPC の中のクライアントからの確かめで、決定3 の条件が機能の操作を拒んだとき（決定7 に従って宣言と文を直す）。
-- 組織の中の別のアカウントの資源へ、VPC の中から届く要件が現れたとき（決定6）。
-- AWS が、endpoint policy を持てない service を語彙の service に変えたとき。
+- When a confirmation from a client inside the VPC shows that the conditions of decision 3 deny a capability's operations (fix the declaration and the statements following decision 7).
+- When a requirement appears to reach resources of other accounts in the organization from inside the VPC (decision 6).
+- When AWS changes a service that cannot have an endpoint policy into a service of the vocabulary.

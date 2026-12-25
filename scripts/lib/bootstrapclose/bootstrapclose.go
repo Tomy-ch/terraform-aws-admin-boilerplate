@@ -37,6 +37,9 @@ const DeclFile = "conftest/hcl/root/decl.json"
 const (
 	bootstrapRole = "bootstrap"
 	controlRole   = "control"
+
+	// inputErrFormat は、読めなかった入力の位置と誤りを ErrInput に添える書式。
+	inputErrFormat = "%s: %v"
 )
 
 var (
@@ -66,7 +69,7 @@ func ParseDecl(raw []byte) (Decl, error) {
 		} `json:"root_decl"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
-		return Decl{}, xerrors.Wrapf(ErrInput, "%s: %v", DeclFile, err)
+		return Decl{}, xerrors.Wrapf(ErrInput, inputErrFormat, DeclFile, err)
 	}
 	d := Decl{ManagementEnv: v.RootDecl.ManagementEnv}
 	for u, role := range v.RootDecl.Usecases {
@@ -116,7 +119,7 @@ func Read(fsys fs.FS, d Decl) ([]Target, int, error) {
 	dir := cientry.RootIdentity.Dir(d.ManagementEnv)
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		return nil, 0, xerrors.Wrapf(ErrInput, "%s: %v", dir, err)
+		return nil, 0, xerrors.Wrapf(ErrInput, inputErrFormat, dir, err)
 	}
 	var targets []Target
 	files := 0
@@ -164,7 +167,7 @@ func memberEnvs(fsys fs.FS, management string) ([]string, error) {
 func readFile(fsys fs.FS, file string, d Decl, envs []string) ([]Target, error) {
 	raw, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrInput, "%s: %v", file, err)
+		return nil, xerrors.Wrapf(ErrInput, inputErrFormat, file, err)
 	}
 	f, diags := hclsyntax.ParseConfig(raw, file, hcl.InitialPos)
 	if diags.HasErrors() {
@@ -287,6 +290,27 @@ func CheckMember(plan []byte, changed bool, env string, targets []Target) ([]str
 	if err := json.Unmarshal(plan, &p); err != nil || p.ResourceChanges == nil {
 		return nil, xerrors.Wrapf(ErrInput, "plan の JSON の resource_changes を読めません")
 	}
+	changes, held := tallyPlan(p, mine)
+	var lines, missing []string
+	for _, t := range mine {
+		lines = append(lines, t.From+" → "+env+" の "+t.MemberModule()+"（変更の無い resource "+strconv.Itoa(held[t.MemberModule()])+" 件）")
+		if held[t.MemberModule()] == 0 {
+			missing = append(missing, t.MemberModule())
+		}
+	}
+	switch {
+	case changed || changes > 0:
+		return lines, xerrors.Wrapf(ErrOrder, "管理アカウントの identity root が %s の bootstrap の構成物を手放しますが、%s の identity root の plan が変更なしではありません（変わる resource %d 件）。取り込みの apply を先に当ててください", env, env, changes)
+	case len(missing) > 0:
+		return lines, xerrors.Wrapf(ErrOrder, "管理アカウントの identity root が %s の bootstrap の構成物を手放しますが、%s の identity root の plan が %s の resource を持ちません。取り込みの apply を先に当ててください", env, env, strings.Join(missing, "・"))
+	}
+
+	return lines, nil
+}
+
+// tallyPlan は、plan の managed の resource のうち変わるものの件数と、mine のメンバーの module ごとの変更の無い
+// resource の件数を返す。
+func tallyPlan(p planJSON, mine []Target) (int, map[string]int) {
 	changes := 0
 	held := map[string]int{}
 	for _, rc := range p.ResourceChanges {
@@ -304,21 +328,8 @@ func CheckMember(plan []byte, changed bool, env string, targets []Target) ([]str
 			}
 		}
 	}
-	var lines, missing []string
-	for _, t := range mine {
-		lines = append(lines, t.From+" → "+env+" の "+t.MemberModule()+"（変更の無い resource "+strconv.Itoa(held[t.MemberModule()])+" 件）")
-		if held[t.MemberModule()] == 0 {
-			missing = append(missing, t.MemberModule())
-		}
-	}
-	switch {
-	case changed || changes > 0:
-		return lines, xerrors.Wrapf(ErrOrder, "管理アカウントの identity root が %s の bootstrap の構成物を手放しますが、%s の identity root の plan が変更なしではありません（変わる resource %d 件）。取り込みの apply を先に当ててください", env, env, changes)
-	case len(missing) > 0:
-		return lines, xerrors.Wrapf(ErrOrder, "管理アカウントの identity root が %s の bootstrap の構成物を手放しますが、%s の identity root の plan が %s の resource を持ちません。取り込みの apply を先に当ててください", env, env, strings.Join(missing, "・"))
-	}
 
-	return lines, nil
+	return changes, held
 }
 
 // CheckManagement は、Target が名指す env ごとに、その env のメンバーの plan が gate に数えられることを確かめる。
@@ -365,7 +376,7 @@ func counted(checks checksdecl.Decl, t Target, line string, b branchdecl.Branche
 		if !c.IsRequired() || c.PlanEnv != t.Env {
 			continue
 		}
-		ok, err := c.Selected([]string{t.File}, line, b)
+		ok, err := c.Selected(checksdecl.Change{Files: []string{t.File}}, line, b)
 		if err != nil {
 			return "", false, err
 		}

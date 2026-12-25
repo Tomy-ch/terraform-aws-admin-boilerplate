@@ -1,4 +1,4 @@
-# ADR-0001: 記録の Bucket を log-archive のアカウントに経路ごとに1つずつ置く
+# ADR-0001: Place one record Bucket per path in the log-archive account
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -7,58 +7,58 @@
 
 ## Context
 
-repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16 は、ops-migrate の記録を、log-archive のアカウントの専用の証跡の Bucket に置き、その Bucket をこのユースケースが持つと定めた。記録は、記録される操作を行う主体（各 env の CI の role と break-glass）から消せない場所に要る。log-archive のアカウントは、組織の証跡の保管庫（audit-evidence）を持ち、ほかのアカウントの主体が設定を変えられない場所として扱われている。
+repository-wide/ADR-0606 (out-of-band-aws-operations) decision 16 decided that the ops-migrate records go in a dedicated evidence Bucket in the log-archive account, and that this use case holds that Bucket. The records must be in a place where the principals that perform the recorded operations (each env's CI roles and break-glass) cannot delete them. The log-archive account holds the organization's evidence vault (audit-evidence), and is treated as a place where principals of other accounts cannot change the settings.
 
 ## Decision
 
-1. 記録の Bucket は、log-archive のアカウントの provider の region に、経路ごとに1つずつ置く（CI の経路と手元の経路。repository-wide/ADR-0606 決定16）。どちらも、env ごとの記録を key の接頭辞 `<env>/` で分ける。
-2. 入力 `env` は `log-archive` だけを受ける。
-3. Bucket の名前は `<project>-<env>-ops-ledger-<account>-<region>-an` とし、account regional namespace で作る。手元の経路の記録の Bucket の名前は `<project>-<env>-ops-local-<account>-<region>-an` とする。
-4. このユースケースを env/log-archive から呼ぶのは、書き手の role が在った後とする（ADR-0201 (ledger-key) 決定4）。
+1. Place one record Bucket per path in the provider region of the log-archive account (the CI path and the local path; repository-wide/ADR-0606 decision 16). Both separate each env's records by the key prefix `<env>/`.
+2. The input `env` accepts only `log-archive`.
+3. The Bucket name is `<project>-<env>-ops-ledger-<account>-<region>-an`, created in the account regional namespace. The name of the local-path record Bucket is `<project>-<env>-ops-local-<account>-<region>-an`.
+4. env/log-archive calls this use case only after the writer roles exist (ADR-0201 (ledger-key) decision 4).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: env ごと（アカウントごと）に Bucket を置く
+### Option A: Place a Bucket per env (per account)
 
-記録される主体と同じアカウントに記録を置くと、そのアカウントの break-glass の role（`AdministratorAccess`）が、Bucket Policy と鍵を書き換えて、その後の記録を止められる。COMPLIANCE は既に書いた版を守るが、書かれる前の記録は守らない。採らない。
+If the records are in the same account as the recorded principals, that account's break-glass role (`AdministratorAccess`) can rewrite the Bucket Policy and the key and stop later records. COMPLIANCE protects versions already written, but does not protect records not yet written. Not adopted.
 
-### 案B: audit-evidence の保管庫に置く
+### Option B: Place the records in the audit-evidence vault
 
-保管庫の書き手は AWS のサービスだけで、人と CI の主体は object を書かない（audit-evidence/ADR-0102 (archive-bucket-policy)）。その不変を崩す。採らない。
+The vault's only writers are AWS services, and human and CI principals do not write objects (audit-evidence/ADR-0102 (archive-bucket-policy)). This option breaks that invariant. Not adopted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 低（記録される主体が記録先を変えられる） | 中（保管庫の書き手の不変が崩れる） | 高 |
-| Testability | 中 | 中 | 高 |
-| Contract Clarity | 中 | 低 | 高 |
-| Maintainability | 低（Bucket が env の数だけ） | 中 | 高 |
-| Scope Control | 中 | 低 | 高 |
+| Security | Low (the recorded principals can change the record destination) | Medium (the vault's writer invariant breaks) | High |
+| Testability | Medium | Medium | High |
+| Contract Clarity | Medium | Low | High |
+| Maintainability | Low (as many Buckets as envs) | Medium | High |
+| Scope Control | Medium | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- アカウントごとに独立した記録先
-- log-archive のアカウントが使えないときの記録（repository-wide/ADR-0606 (out-of-band-aws-operations) の手元の経路の記録も、log-archive の手元の経路の記録の Bucket に書く）
+- An independent record destination per account
+- Recording while the log-archive account is unavailable (the local-path records of repository-wide/ADR-0606 (out-of-band-aws-operations) also go to the local-path record Bucket in log-archive)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 入力 `env` が log-archive であり、Bucket の名前が決定3 の2つの形であること
-- 保証しないこと: 実際に置くアカウント（呼ぶ root と、その資格情報が決める）。このユースケースが env/log-archive から呼ばれていること（決定4 の後）
+- Guaranteed: the input `env` is log-archive, and the Bucket names have the two forms of decision 3
+- Not guaranteed: the account the Buckets are actually placed in (the calling root and its credentials decide it). That env/log-archive calls this use case (after the writer roles of decision 4 exist)
 
-## 検証方法
+## Verification
 
-- Contract Test（`tests/validation.tftest.hcl`）: `env` が log-archive の外なら拒む
-- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前
-- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: Bucket の namespace
+- Contract Test (`tests/validation.tftest.hcl`): rejects an `env` other than log-archive
+- Unit Test (`tests/ledger.tftest.hcl`): the Bucket names
+- Unit Test (`internal/ledger-bucket/tests/bucket.tftest.hcl`): the Bucket namespace
 
-## 影響
+## Consequences
 
-- log-archive のアカウントに、Bucket 2つと鍵3つと Log Group が増える（env から呼ぶ変更の後）。
+- The log-archive account gains 2 Buckets, 3 keys and a Log Group (after the change that calls this use case from the env).
 
-## 見直し条件
+## Conditions for revisiting
 
-- 記録を複数のリージョンに置く要件が出たとき
-- log-archive のアカウントの役割が変わったとき
+- When a requirement arises to place the records in several regions
+- When the role of the log-archive account changes

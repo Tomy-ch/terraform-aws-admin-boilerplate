@@ -229,54 +229,100 @@ func sortedKeys[V any](m map[string]V) []string {
 // checkRegions は RootHosts の返す宛先を組み立てる。region 引数を持たないブロックは dirs の aws の provider の
 // ただ 1 つの region に置かれる。provider は、その region が要る type があるときだけ読む。
 func checkRegions(repo string, dirs []string, uses map[string]typeUse) (map[string][]string, error) {
-	provider := ""
+	provider := &soleProvider{repo: repo, dirs: dirs}
 	called := map[string][]string{}
 	for _, name := range sortedKeys(uses) {
 		u := uses[name]
-		hosts := map[string]string{}
-		for _, h := range u.hosts {
-			if r := hostRegion(h); r != "" && !globalEndpoints[h] {
-				hosts[h] = r
-			}
-		}
+		hosts := regionalHosts(u.hosts)
 		if len(hosts) == 0 {
 			called[name] = slices.Clone(u.hosts)
 			continue
 		}
-		placed := map[string]bool{}
-		for r := range u.regions {
-			if r == "" {
-				if provider == "" {
-					regions, err := providerRegions(repo, dirs)
-					if err != nil {
-						return nil, err
-					}
-					if len(regions) != 1 {
-						return nil, xerrors.Wrap(ErrRegionNotOne, strings.Join(regions, ", "))
-					}
-					provider = regions[0]
-				}
-				r = provider
-			}
-			placed[r] = true
+		placed, err := placedRegions(u.regions, provider)
+		if err != nil {
+			return nil, err
 		}
-		declared := map[string]bool{}
-		for _, h := range u.hosts {
-			r, regional := hosts[h]
-			if !regional || placed[r] {
-				called[name] = append(called[name], h)
-			}
-			if regional {
-				declared[r] = true
-			}
+		c, err := hostsInRegions(name, u.hosts, hosts, placed)
+		if err != nil {
+			return nil, err
 		}
-		for _, r := range sortedKeys(placed) {
-			if !declared[r] {
-				return nil, xerrors.Wrap(ErrRegionMismatch, fmt.Sprintf("%s: %s の宛先がありません（宛先の region: %s）", name, r, strings.Join(sortedKeys(declared), ", ")))
-			}
+		if c != nil {
+			called[name] = c
 		}
 	}
 	return called, nil
+}
+
+// soleProvider は、dirs の aws の provider のただ 1 つの region を、初めて要るときに読んで覚える。
+type soleProvider struct {
+	repo   string
+	dirs   []string
+	region string
+}
+
+// get は、dirs の aws の provider のただ 1 つの region を返します。region が 1 つでなければ ErrRegionNotOne。
+func (p *soleProvider) get() (string, error) {
+	if p.region != "" {
+		return p.region, nil
+	}
+	regions, err := providerRegions(p.repo, p.dirs)
+	if err != nil {
+		return "", err
+	}
+	if len(regions) != 1 {
+		return "", xerrors.Wrap(ErrRegionNotOne, strings.Join(regions, ", "))
+	}
+	p.region = regions[0]
+	return p.region, nil
+}
+
+// regionalHosts は、hosts のうち region を持ち global でない宛先から、その region への対応を返します。
+func regionalHosts(hosts []string) map[string]string {
+	out := map[string]string{}
+	for _, h := range hosts {
+		if r := hostRegion(h); r != "" && !globalEndpoints[h] {
+			out[h] = r
+		}
+	}
+	return out
+}
+
+// placedRegions は、type を置く region の集合 regions を返します。region 引数を持たないブロック（空の region）は provider
+// のただ 1 つの region に置く。
+func placedRegions(regions map[string]bool, provider *soleProvider) (map[string]bool, error) {
+	placed := map[string]bool{}
+	for r := range regions {
+		if r == "" {
+			var err error
+			if r, err = provider.get(); err != nil {
+				return nil, err
+			}
+		}
+		placed[r] = true
+	}
+	return placed, nil
+}
+
+// hostsInRegions は、type name の宛先 hosts のうち、region を持たないか global の宛先と、置く region（placed）の宛先を、
+// hosts の順で返します。regional は region を持つ宛先の region。置く region の宛先が無ければ ErrRegionMismatch。
+func hostsInRegions(name string, hosts []string, regional map[string]string, placed map[string]bool) ([]string, error) {
+	var out []string
+	declared := map[string]bool{}
+	for _, h := range hosts {
+		r, ok := regional[h]
+		if !ok || placed[r] {
+			out = append(out, h)
+		}
+		if ok {
+			declared[r] = true
+		}
+	}
+	for _, r := range sortedKeys(placed) {
+		if !declared[r] {
+			return nil, xerrors.Wrap(ErrRegionMismatch, fmt.Sprintf("%s: %s の宛先がありません（宛先の region: %s）", name, r, strings.Join(sortedKeys(declared), ", ")))
+		}
+	}
+	return out, nil
 }
 
 func hostRegion(h string) string {

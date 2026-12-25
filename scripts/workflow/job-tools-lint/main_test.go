@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/lintreport"
 )
 
 const e2eMakefile = `include .makefiles/x.mk
@@ -203,6 +205,40 @@ func Test_runMain(t *testing.T) {
 	t.Skip("作業ディレクトリ・自分自身のパス・PATH の make から run の引数を組むだけで、判断を持たない")
 }
 
+func Test_report(t *testing.T) {
+	t.Parallel()
+
+	t.Run("何も無ければ確認の行を書いて成功する", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.NoError(t, report(&out, "S", nil, nil, nil))
+		assert.Equal(t, "✅ job-tools-lint: S を確認しました\n", out.String())
+	})
+
+	t.Run("違反があれば、ファイルと行の順に並べて書き errViolations を返す", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		findings := []lintreport.Finding{{File: "b.yaml", Line: 1, Message: "m2"}, {File: "a.yaml", Line: 3, Message: "m1"}}
+		err := report(&out, "S", findings, []string{"dyn"}, []string{"old"})
+		require.ErrorIs(t, err, errViolations)
+		assert.Equal(t, "❌ job-tools-lint: S\n\n  a.yaml\n    :3  m1\n\n  b.yaml\n    :1  m2\n❌ dyn\n❌ old\n", out.String())
+	})
+
+	t.Run("違反が無く dynamic に無い起動があれば errDynMissing", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.ErrorIs(t, report(&out, "S", nil, []string{"dyn"}, []string{"old"}), errDynMissing)
+		assert.Equal(t, "❌ job-tools-lint: S\n\n❌ dyn\n❌ old\n", out.String())
+	})
+
+	t.Run("使われない宣言だけなら errStale", func(t *testing.T) {
+		t.Parallel()
+		var out bytes.Buffer
+		require.ErrorIs(t, report(&out, "S", nil, nil, []string{"old"}), errStale)
+		assert.Equal(t, "❌ job-tools-lint: S\n\n❌ old\n", out.String())
+	})
+}
+
 func Test_collectMakes(t *testing.T) {
 	t.Parallel()
 	f, err := readWorkflow("w.yaml", []byte(lines(
@@ -250,4 +286,26 @@ func Test_sortedKeys(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{"a", "b"}, sortedKeys(map[string]int{"b": 1, "a": 2}))
 	assert.Empty(t, sortedKeys(map[string]bool{}))
+}
+
+func Test_goTools(t *testing.T) {
+	t.Parallel()
+	inv := func(goal string) []stepMake {
+		return []stepMake{{Point: runPoint{Job: &wfJob{File: "w.yaml", ID: "j"}}, Line: 4, Inv: makeInvocation{Args: []string{goal}}}}
+	}
+
+	t.Run("make の起動の Go の道具と dynamic の tool: の名前を並べて返す", func(t *testing.T) {
+		t.Parallel()
+		d := &decl{Dynamic: []dynamicDecl{{Runs: "tool:b"}, {Runs: "tool:"}, {Runs: "make"}, {Runs: "name:a"}}}
+		got, err := goTools(context.Background(), fixtureAnalyzer(t), inv("iac-scan"), d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"b", "check-set"}, got)
+	})
+
+	t.Run("展開の誤りは make の起動の位置つきで返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := goTools(context.Background(), fixtureAnalyzer(t), inv("query"), &decl{})
+		require.ErrorIs(t, err, errCollect)
+		assert.Contains(t, err.Error(), "w.yaml:4")
+	})
 }
