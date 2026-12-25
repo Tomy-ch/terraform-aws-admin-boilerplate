@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -814,10 +815,10 @@ func Test_runPoll(t *testing.T) {
 		made time.Duration
 		want error
 	}{
-		"gate の起動から5分で作られた run は、gate の run の作成から5分を過ぎていても数える": {10*time.Minute + notStarted, nil},
-		"gate の起動から5分より後に作られた run は errNotStarted":             {10*time.Minute + notStarted + time.Second, errNotStarted},
-		"gate の run の作成から1分前までに作られた run は、起動より前でも数える":          {-staleMargin, nil},
-		"gate の run の作成から1分より前に作られた run は errNotStarted":       {-staleMargin - time.Second, errNotStarted},
+		"gate の起動から5分で作られた run は、gate の run の作成から5分を過ぎていても数える": {15 * time.Minute, nil},
+		"gate の起動から5分より後に作られた run は errNotStarted":             {15*time.Minute + time.Second, errNotStarted},
+		"gate の run の作成から1分前までに作られた run は、起動より前でも数える":          {-time.Minute, nil},
+		"gate の run の作成から1分より前に作られた run は errNotStarted":       {-time.Minute - time.Second, errNotStarted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -883,7 +884,7 @@ func Test_runPoll(t *testing.T) {
 		})
 	}
 
-	t.Run("失敗したら、失敗した job と step を表の後に書く", func(t *testing.T) {
+	t.Run("失敗したら、run へのリンク・失敗した job と step・次の一手を summary に書く", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		r := done(5, ".github/workflows/always.yaml", "failure")
@@ -894,11 +895,13 @@ func Test_runPoll(t *testing.T) {
 			assert.Equal(t, int64(5), id)
 			return []runJob{{Name: "lint", Conclusion: "failure", Steps: []jobStep{{Name: "Run", Conclusion: "failure"}}}}, 1, nil
 		}
-		var out bytes.Buffer
-		err := runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock())
-		require.ErrorIs(t, err, errFailed)
-		assert.Contains(t, out.String(), "| always | はい | はい | [failure（試行 1）](https://example.com/runs/5) | ❌ |")
-		assert.Contains(t, out.String(), "\n- always\n  - lint（failure）: Run（failure）\n")
+		summary := filepath.Join(t.TempDir(), "summary")
+		require.ErrorIs(t, runWith(append(slices.Clone(prArgv), "--summary", summary), g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
+		got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
+		require.NoError(t, err)
+		assert.Contains(t, string(got), "| always | はい | はい | [failure（試行 1）](https://example.com/runs/5) | ❌ |")
+		assert.Contains(t, string(got), "\n- always\n  - lint（failure）: Run（failure）\n")
+		assert.Contains(t, string(got), "この gate も走り直してください")
 	})
 
 	t.Run("検査が終わらなければ、gate の起動から60分で errTimeout", func(t *testing.T) {
@@ -1077,6 +1080,19 @@ func Test_createdWithRetry(t *testing.T) {
 		})
 	}
 
+	t.Run("一時的な失敗は、間に rate limit の応答を挟めば数え直す", func(t *testing.T) {
+		t.Parallel()
+		flaky := transient(errRunsAPI)
+		errs := []error{flaky, flaky, rateLimitedError{retryAfter: time.Second}, flaky, flaky, nil}
+		n := 0
+		_, err := createdWithRetry(context.Background(), newFakeClock().clock(), t0.Add(pollTimeout), io.Discard, func(context.Context) (time.Time, error) {
+			n++
+			return t0, errs[n-1]
+		})
+		require.NoError(t, err)
+		assert.Equal(t, len(errs), n)
+	})
+
 	t.Run("ほかの誤りはそのまま返す", func(t *testing.T) {
 		t.Parallel()
 		_, err := createdWithRetry(context.Background(), newFakeClock().clock(), t0.Add(pollTimeout), io.Discard, func(context.Context) (time.Time, error) { return time.Time{}, errRunsAPI })
@@ -1231,6 +1247,24 @@ func Test_runLinePoll(t *testing.T) {
 		api, _ := fakeAPI(list)
 		err := runWith(lineArgs, withRemoval.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errNotStarted)
+	})
+
+	t.Run("失敗したら、run へのリンク・失敗した job と step・次の一手を summary に書く", func(t *testing.T) {
+		t.Parallel()
+		r := linePush(5, ".github/workflows/go.yaml", "failure")
+		r.HTMLURL = "https://example.com/runs/5"
+		list, _ := listSeq(t, lineQuery, runs(r, linePush(2, removalWf, "success")))
+		api, _ := fakeAPI(list)
+		api.jobs = func(context.Context, int64, int) ([]runJob, int, error) {
+			return []runJob{{Name: "lint", Conclusion: "failure", Steps: []jobStep{{Name: "Run", Conclusion: "failure"}}}}, 1, nil
+		}
+		summary := filepath.Join(t.TempDir(), "summary")
+		require.ErrorIs(t, runWith(append(slices.Clone(lineArgs), "--summary", summary), withRemoval.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
+		got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
+		require.NoError(t, err)
+		assert.Contains(t, string(got), "| go | はい | はい | [failure（試行 1）](https://example.com/runs/5) | ❌ |")
+		assert.Contains(t, string(got), "\n- go\n  - lint（failure）: Run（failure）\n")
+		assert.Contains(t, string(got), "この gate も走り直してください")
 	})
 
 	t.Run("宣言に木の検査が1つも無ければ ErrNoChecks", func(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"time"
 
 	"scripts/lib/xerrors"
 )
@@ -101,12 +102,17 @@ func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, br
 // pulls の一覧で own のものと決められれば own の base に結び付けて返す runsLister を返す。決められない run はそのまま返すので、
 // latestRuns が宛先の曖昧として扱う。
 //
+// since より前に作られた run は latestRuns が数えないので、その帰属のためには一覧を読まない。
+//
 // Pull Request の一覧は、run の一覧の後に読む。先に読むと、その間に作られた Pull Request の run を own のものと取り違える。
-func attributed(list runsLister, pulls pullsLister, own ownPull) runsLister {
+func attributed(list runsLister, pulls pullsLister, own ownPull, since time.Time) runsLister {
 	return func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 		runs, rate, err := list(ctx, q)
-		if err != nil || own.headRepo == 0 || !slices.ContainsFunc(runs, wfRun.unattached) {
+		if err != nil || own.headRepo == 0 {
 			return runs, rate, err
+		}
+		if !slices.ContainsFunc(runs, func(r wfRun) bool { return r.unattached() && !r.CreatedAt.Before(since) }) {
+			return attribute(runs, own, false), rate, nil
 		}
 		ps, err := pulls(ctx, own.headOwner, own.headRef)
 		if err != nil {
@@ -116,7 +122,8 @@ func attributed(list runsLister, pulls pullsLister, own ownPull) runsLister {
 	}
 }
 
-func (r wfRun) unattached() bool { return len(r.pulls()) == 0 }
+// unattached は、pull_requests が空の並びかを返す。欄が無い run は、空と言えないので含めない。
+func (r wfRun) unattached() bool { return r.PullRequests != nil && len(*r.PullRequests) == 0 }
 
 // ownsHead は、head のブランチを own と共にする Pull Request の一覧 ps から、own の head の commit の run を own のものと決められるかを
 // 返す。own がいまの head と base で一覧に在り、同じ commit を別の base へ出した Pull Request が、閉じたものも含めて1件も

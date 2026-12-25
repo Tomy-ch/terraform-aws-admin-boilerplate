@@ -36,13 +36,16 @@ func ghJobs(ctx context.Context, client *http.Client, root, token string, id int
 		return nil, 0, err
 	}
 	var parsed struct {
-		TotalCount int      `json:"total_count"`
-		Jobs       []runJob `json:"jobs"`
+		TotalCount *int      `json:"total_count"`
+		Jobs       *[]runJob `json:"jobs"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, 0, xerrors.Wrapf(errRunsAPI, "job の一覧: %v", err)
 	}
-	return parsed.Jobs, parsed.TotalCount, nil
+	if parsed.TotalCount == nil || parsed.Jobs == nil || *parsed.TotalCount < len(*parsed.Jobs) {
+		return nil, 0, xerrors.Wrap(errRunsAPI, "job の一覧に total_count か jobs が無いか、総数が件数より少ない")
+	}
+	return *parsed.Jobs, *parsed.TotalCount, nil
 }
 
 // addFailedJobs は、合否に数える検査のうち run が失敗したものの行へ、失敗した job と step の一覧を足す。要約のためだけの

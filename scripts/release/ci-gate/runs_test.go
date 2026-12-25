@@ -220,6 +220,20 @@ func Test_ghRunsPage(t *testing.T) {
 		assert.Equal(t, want, got[0])
 	})
 
+	t.Run("応答の字面から、head のリポジトリ・URL・Pull Request の base を読む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "head_branch": "feature/x", "run_attempt": 1,
+			"status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "html_url": "https://example.com/runs/1",
+			"head_repository": {"id": 100}, "pull_requests": [{"base": {"ref": "release/v0.2.0"}}]}]}`
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, int64(100), got[0].HeadRepository.ID)
+		assert.Equal(t, "https://example.com/runs/1", got[0].HTMLURL)
+		assert.Equal(t, pullsTo(prTarget), got[0].PullRequests)
+	})
+
 	for name, body := range map[string]string{
 		"本文が JSON でなければ errRunsAPI":      `{`,
 		"workflow_runs が無ければ errRunsAPI": `{"total_count": 0}`,

@@ -50,12 +50,13 @@ func TestParse(t *testing.T) {
 		t.Parallel()
 
 		for name, body := range map[string]string{
-			"JSON として読めない":            `{"checks": [`,
-			"未知のキー":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
-			"最上位のキーの重複":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}], "checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
-			"検査のキーの重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "required": false}]}`,
-			"部分のキーの重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "scope": "tree", "required": true, "parts": [{"name": "p", "paths": ["y"], "paths": ["x"]}]}]}`,
-			"大文字だけが違うキー":              `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "Paths": [], "scope": "tree", "required": true}]}`,
+			"JSON として読めない": `{"checks": [`,
+			"未知のキー":        `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"最上位のキーの重複":    `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}], "checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"検査のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "required": false}]}`,
+			"部分のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "scope": "tree", "required": true, "parts": [{"name": "p", "paths": ["y"], "paths": ["x"]}]}]}`,
+			"大文字だけが違うキー":   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "Paths": [], "scope": "tree", "required": true}]}`,
+			"正しい綴りを併記しない、大文字だけが違うキー":  `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "Required": true}]}`,
 			"name が規則に合わない":           `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"name の重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"workflow が yaml でない":     `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,

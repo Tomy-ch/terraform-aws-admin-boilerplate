@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,16 @@ func Test_readOwnPull(t *testing.T) {
 			require.ErrorIs(t, err, errUsage)
 		})
 	}
+
+	t.Run("正しい object の後に余分な字があれば使い方の誤り", func(t *testing.T) {
+		t.Parallel()
+		path := eventFile(t, eventOf(7, headSHA, "feature/x", 100, "own"))
+		raw, err := os.ReadFile(path) //nolint:gosec // t.TempDir の下
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(path, append(raw, '{'), 0o600))
+		_, err = readOwnPull(path, headSHA, prTarget)
+		require.ErrorIs(t, err, errUsage)
+	})
 
 	t.Run("パスが空か、ファイルが無ければ使い方の誤り", func(t *testing.T) {
 		t.Parallel()
@@ -195,9 +206,9 @@ func Test_attribute(t *testing.T) {
 func Test_wfRun_unattached(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Pull Request の並びが無いか空なら true", func(t *testing.T) {
+	t.Run("Pull Request の並びが空のときだけ true", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, wfRun{}.unattached())
+		assert.False(t, wfRun{}.unattached())
 		assert.True(t, wfRun{PullRequests: pullsTo()}.unattached())
 		assert.False(t, wfRun{PullRequests: pullsTo(prTarget)}.unattached())
 	})
@@ -217,7 +228,7 @@ func Test_attributed(t *testing.T) {
 			calls = append(calls, "pulls "+owner+":"+branch)
 			return []listedPull{pullOf(7, headSHA, 100, prTarget)}, nil
 		}
-		got, rate, err := attributed(list, pulls, self)(context.Background(), prQuery)
+		got, rate, err := attributed(list, pulls, self, t0)(context.Background(), prQuery)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"runs", "pulls own:feature/x"}, calls)
 		assert.Equal(t, rateInfo{remaining: 5}, rate)
@@ -225,28 +236,40 @@ func Test_attributed(t *testing.T) {
 		assert.Equal(t, pullsTo(prTarget), got[0].PullRequests)
 	})
 
+	unknown := done(1, wfA, "success")
+	unknown.PullRequests, unknown.HeadRepository.ID = nil, 100
 	gone := self
 	gone.headRepo = 0
 	for name, c := range map[string]struct {
 		run wfRun
 		own ownPull
 	}{
+		"結び付かない run が since より前のものだけ":    {createdAt(loose(1, 100, "feature/x"), -time.Second), self},
+		"pull_requests の欄が無い":            {unknown, self},
 		"どの run も Pull Request に結び付いている": {done(1, wfA, "success"), self},
 		"自分の head のリポジトリが分からない":          {loose(1, 0, "feature/x"), gone},
 	} {
 		t.Run(name+"なら Pull Request の一覧を読まない", func(t *testing.T) {
 			t.Parallel()
 			list, _ := listSeq(t, prQuery, runs(c.run))
-			got, _, err := attributed(list, nil, c.own)(context.Background(), prQuery)
+			got, _, err := attributed(list, nil, c.own, t0)(context.Background(), prQuery)
 			require.NoError(t, err)
 			assert.Equal(t, []wfRun{c.run}, got)
 		})
 	}
 
+	t.Run("Pull Request の一覧を読まないときも、別の head の run は落とす", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, prQuery, runs(createdAt(loose(1, 200, "feature/x"), -time.Second)))
+		got, _, err := attributed(list, nil, self, t0)(context.Background(), prQuery)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
 	t.Run("run の一覧を読めなければ、その誤りを返して Pull Request の一覧を読まない", func(t *testing.T) {
 		t.Parallel()
 		list, _ := listSeq(t, prQuery, fails(errRunsChanged))
-		_, _, err := attributed(list, nil, self)(context.Background(), prQuery)
+		_, _, err := attributed(list, nil, self, t0)(context.Background(), prQuery)
 		require.ErrorIs(t, err, errRunsChanged)
 	})
 
@@ -254,7 +277,7 @@ func Test_attributed(t *testing.T) {
 		t.Parallel()
 		list, _ := listSeq(t, prQuery, runs(loose(1, 100, "feature/x")))
 		pulls := func(context.Context, string, string) ([]listedPull, error) { return nil, transient(errRunsAPI) }
-		_, _, err := attributed(list, pulls, self)(context.Background(), prQuery)
+		_, _, err := attributed(list, pulls, self, t0)(context.Background(), prQuery)
 		require.ErrorIs(t, err, errTransient)
 	})
 }

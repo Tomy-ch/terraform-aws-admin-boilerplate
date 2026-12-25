@@ -27,7 +27,12 @@ func Test_ghJobs(t *testing.T) {
 	})
 
 	for name, h := range map[string]http.HandlerFunc{
-		"404":          func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
+		"404":             func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) },
+		"total_count が無い": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"jobs": []}`)) },
+		"jobs が無い":        func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"total_count": 0}`)) },
+		"総数が件数より少ない": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"total_count": 0, "jobs": [{"name": "j"}]}`))
+		},
 		"本文が JSON でない": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{`)) },
 	} {
 		t.Run(name+"なら errRunsAPI", func(t *testing.T) {

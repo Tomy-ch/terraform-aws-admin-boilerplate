@@ -338,12 +338,13 @@ func createdWithRetry(ctx context.Context, c clock, deadline time.Time, out io.W
 	tries := retries{w: out}
 	for {
 		t, err := read(ctx)
+		retry := tries.again(err)
 		var limited rateLimitedError
 		var wait error
 		switch {
 		case xerrors.As(err, &limited):
 			wait = waitLimited(ctx, c, limited, deadline)
-		case tries.again(err):
+		case retry:
 			wait = waitUntil(ctx, c, c.now().Add(pollInterval), deadline)
 		case err == nil && !c.now().Before(deadline):
 			return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を時間内に読めません")
