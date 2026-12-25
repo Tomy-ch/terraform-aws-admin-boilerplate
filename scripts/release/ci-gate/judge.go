@@ -88,19 +88,27 @@ func changesRow(ch need, run []string) row {
 	return row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true}
 }
 
-// mergeDecls は、base の commit の宣言 base と Pull Request の木の宣言 head から、その Pull Request で判定する検査と、
-// 宣言から外した検査の名前を返す。
+// mergeDecls は、base の commit の宣言 base、base と Pull Request の head の merge-base の宣言 mb、Pull Request の木の宣言
+// head から、その Pull Request で判定する検査と、宣言から外した検査の名前を返す。外したかは、Pull Request が実際に変えた
+// もの（mb から head への差）で決める —— base と head だけを比べると、分岐の後に base が足した検査を Pull Request が外したと
+// 読み、判定から落とす。
 //
-//   - 両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
-//   - head にだけ在る検査（足した検査）は、head の値で判定する。base の宣言はその検査を知らない。
-//   - base にだけ在る検査（外した検査）は判定しない。外したことは宣言の差分に現れる。
+//   - base と head の両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
+//   - base に在り head に無い検査は、mb に在れば Pull Request が外した検査として判定しない（外したことは宣言の差分に現れる）。
+//     mb に無ければ分岐の後に base が足した検査で、base の値で判定する。
+//   - head に在り base に無い検査は、head の値で判定する（ADR-0603 決定17）。分岐の後に base が外した検査なら、gate の
+//     workflow はその job を呼ばないので、needs の照合で落ち、base の取り込みを求める。
 //   - 部分の扱いは [mergeParts] が決める。
 //
-// 判定する検査の順は、base の宣言の順のあとに head にだけ在る検査を head の順で並べる。
-func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
+// 判定する検査の順は、base の宣言の順のあとに、head にだけ在る検査を head の順で並べる。
+func mergeDecls(base, mb, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	inHead := map[string]checksdecl.Check{}
 	for _, c := range head.Checks {
 		inHead[c.Name] = c
+	}
+	inMB := map[string]bool{}
+	for _, c := range mb.Checks {
+		inMB[c.Name] = true
 	}
 	units := map[string][]string{}
 	for _, u := range base.Units() {
@@ -109,14 +117,18 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 	inBase := map[string]bool{}
 	var (
 		judged  checksdecl.Decl
-		removed []string
+		skipped []string
 	)
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
-		if h, ok := inHead[c.Name]; ok {
+		h, ok := inHead[c.Name]
+		switch {
+		case ok:
 			judged.Checks = append(judged.Checks, mergeParts(&c, h, units))
-		} else {
-			removed = append(removed, c.Name)
+		case inMB[c.Name]:
+			skipped = append(skipped, c.Name)
+		default:
+			judged.Checks = append(judged.Checks, c)
 		}
 	}
 	for _, c := range head.Checks {
@@ -124,7 +136,7 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 			judged.Checks = append(judged.Checks, mergeParts(nil, c, units))
 		}
 	}
-	return judged, removed
+	return judged, skipped
 }
 
 // mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う

@@ -53,6 +53,7 @@ func main() {
 
 type options struct {
 	declRev string
+	merge   string
 	base    string
 	head    string
 	baseRef string
@@ -72,6 +73,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 	var o options
 	fs.StringVar(&o.declRev, "decl-rev", "", "宣言を読む rev（Pull Request では base の commit）")
 	fs.StringVar(&o.base, "base", "", "差分の基点の commit")
+	fs.StringVar(&o.merge, "merge", "", "changes・judge: Pull Request の merge commit。base と宣言をその第1の親から読む（--decl-rev・--base の代わり）")
 	fs.StringVar(&o.head, "head", "", "差分の先の commit（changes・judge は検査の増減をこの木の宣言から読む）")
 	fs.StringVar(&o.baseRef, "base-ref", "", "Pull Request の base のブランチ名")
 	fs.StringVar(&o.event, "event", "", "line: 起動したイベント")
@@ -83,6 +85,16 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 	}
 	if sub == "needs" {
 		return runNeeds(o, getenv, out)
+	}
+	if o.merge != "" {
+		if (sub != "changes" && sub != "judge") || o.declRev != "" || o.base != "" {
+			return xerrors.Wrap(errUsage, "--merge は changes と judge で、--decl-rev と --base の代わりに渡します")
+		}
+		base, err := prBase(g, o.merge, o.head)
+		if err != nil {
+			return err
+		}
+		o.declRev, o.base = base, base
 	}
 	if o.declRev == "" {
 		return xerrors.Wrap(errUsage, "--decl-rev が要ります")
@@ -102,9 +114,31 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 	}
 }
 
+// errMerge は、--merge の commit が、Pull Request の head を第2の親に持つ merge commit でないことを表す。
+var errMerge = xerrors.New("Pull Request の merge commit ではありません")
+
+// prBase は、Pull Request の merge commit merge の第1の親を、宣言と差分の基点として返す。merge commit でないか、
+// 第2の親が head でなければ errMerge（第1の親を使う理由は scripts/README.md の ci-gate/）。
+func prBase(g gitReader, merge, head string) (string, error) {
+	if head == "" {
+		return "", xerrors.Wrap(errUsage, "--merge には --head が要ります")
+	}
+	ps, err := g.parents(merge)
+	if err != nil {
+		return "", err
+	}
+	if len(ps) != 2 {
+		return "", xerrors.Wrapf(errMerge, "%s の親が %d 個です", merge, len(ps))
+	}
+	if ps[1] != head {
+		return "", xerrors.Wrapf(errMerge, "%s の第2の親 %s が head %s と違います", merge, ps[1], head)
+	}
+	return ps[0], nil
+}
+
 // runNeeds は、needs のサブコマンドの判定を行う。宣言を読まず、受け取る flag は --summary だけである。
 func runNeeds(o options, getenv func(string) string, out io.Writer) error {
-	if o.declRev != "" || o.base != "" || o.head != "" || o.baseRef != "" || o.event != "" || o.ref != "" || o.output != "" {
+	if o.declRev != "" || o.merge != "" || o.base != "" || o.head != "" || o.baseRef != "" || o.event != "" || o.ref != "" || o.output != "" {
 		return xerrors.Wrap(errUsage, "needs が受け取るのは --summary だけです")
 	}
 	needs, err := parseNeeds(getenv("NEEDS"))
@@ -128,7 +162,15 @@ func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.B
 	if err != nil {
 		return xerrors.Wrap(err, "Pull Request の木の検査の宣言")
 	}
-	judged, removed := mergeDecls(d, head)
+	mb, err := g.mergeBase(o.base, o.head)
+	if err != nil {
+		return err
+	}
+	mbChecks, err := readChecks(g, mb)
+	if err != nil {
+		return xerrors.Wrap(err, "base と Pull Request の merge-base の検査の宣言")
+	}
+	judged, removed := mergeDecls(d, mbChecks, head)
 	files, err := changedFiles(g, o.base, o.head)
 	if err != nil {
 		return err
