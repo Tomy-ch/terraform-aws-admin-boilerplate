@@ -9,6 +9,7 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 )
 
 func Test_sharedWorkflowFindings(t *testing.T) {
@@ -37,8 +38,21 @@ func Test_prStarters(t *testing.T) {
 	t.Run("gate の workflow と、宣言の検査の workflow だけを許す", func(t *testing.T) {
 		t.Parallel()
 		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Workflow: "a.yaml"}}}
-		assert.Equal(t, map[string]bool{prGateFile: true, "a.yaml": true}, prStarters(d))
+		assert.Equal(t, map[string]bool{prGateFile: true, "a.yaml": true}, prStarters(d, nil))
 	})
+
+	t.Run("起動条件を生成した workflow が在れば、それと gate だけを許す", func(t *testing.T) {
+		t.Parallel()
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Workflow: "a.yaml"}}}
+		want := map[string]checktriggers.Regions{"removal-gate.yaml": {}}
+		assert.Equal(t, map[string]bool{prGateFile: true, "removal-gate.yaml": true}, prStarters(d, want))
+	})
+}
+
+func Test_prEventOf(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "pull_request_target", prEventOf(wfDoc{file: "wf/pr-gate.yaml"}))
+	assert.Equal(t, "pull_request", prEventOf(wfDoc{file: "wf/deploy-gate-dev.yaml"}))
 }
 
 func Test_undeclaredStartFindings(t *testing.T) {

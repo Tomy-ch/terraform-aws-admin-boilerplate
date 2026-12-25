@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,8 @@ import (
 type pollSpec struct {
 	// job は、判定の job の id。workflow はこの job だけを持つ。
 	job string
+	// event は、workflow を起動するただ1つのイベント。
+	event string
 	// run と env は、判定の step の run: と env の全体。
 	run string
 	env map[string]string
@@ -31,8 +34,9 @@ type pollSpec struct {
 // gatePoll は、gate の workflow の形。pull_request_target の github.sha と github.ref は default branch のものなので、
 // base の commit と Pull Request の番号は event から取る。
 var gatePoll = pollSpec{
-	job: gateJob,
-	run: "make ci-gate-poll RUNNER_MODE=host",
+	job:   gateJob,
+	event: "pull_request_target",
+	run:   "make ci-gate-poll RUNNER_MODE=host",
 	env: envOfLines([]string{
 		"BASE_SHA: " + sourceBaseRef,
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
@@ -55,6 +59,21 @@ const (
 	fetchModulesAction = localActionPrefix + "go-modules"
 )
 
+// pollGateFindings は、gate の workflow が在り、[gatePoll] の形で、base の付け替えでも走り直す（[baseTypes]）ことを検査します。
+func pollGateFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
+	d, ok := byName[prGateFile]
+	switch {
+	case failed[prGateFile]:
+		return nil
+	case !ok:
+		return []lintreport.Finding{{
+			File: filepath.Join(in.workflowsDir, prGateFile), Line: 1,
+			Message: fmt.Sprintf("%s がありません（%s の検査の結果を判定する workflow です）", prGateFile, in.checksPath),
+		}}
+	}
+	return append(typesFindings(d, baseTypes), pollWorkflowFindings(d, gatePoll, in.download)...)
+}
+
 // pollWorkflowFindings は、workflow d が s の形であることを検査します。job は判定の1つだけで、job の key と step は決めた
 // ものだけを置ける。step を閉じた並びにすることで、Pull Request の木を checkout する step も、判定の step の環境を替える
 // step も置けない。
@@ -67,6 +86,11 @@ func pollWorkflowFindings(d wfDoc, s pollSpec, download gomodules.Download) []li
 	for _, key := range []string{"env", "defaults"} {
 		if k, _ := lookup(d.root, key); k != nil {
 			add(k.Line, "最上位に %s: を置けません。判定の step の環境・shell・場所を替えます", key)
+		}
+	}
+	for _, e := range d.events {
+		if e.name != s.event {
+			add(e.line, "%s で起動できません。この workflow は %s だけで起動します", e.name, s.event)
 		}
 	}
 	pollConcurrencyFindings(d, s, add)

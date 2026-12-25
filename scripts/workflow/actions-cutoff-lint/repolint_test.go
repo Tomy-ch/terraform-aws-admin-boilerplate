@@ -175,15 +175,11 @@ func Test_repoLintCallers(t *testing.T) {
 	for key := range got {
 		files[strings.SplitN(key, ":", 2)[0]] = true
 	}
-	require.GreaterOrEqual(t, len(files), 3, "repo-lint を呼ぶ workflow を見つけられません")
+	require.GreaterOrEqual(t, len(files), 2, "repo-lint を呼ぶ workflow を見つけられません")
 	for key, v := range got {
-		if strings.HasPrefix(key, "pr-gate.yaml:") {
-			assert.Equal(t, "${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}", v, "gate は changes が落ちたら空を渡す")
-			continue
-		}
 		assert.Empty(t, v, "%s は selected を渡さず、全部の部分を走らせる", key)
 	}
-	assert.Contains(t, got, "pr-gate.yaml:call-repo-lint")
+	assert.Contains(t, got, "line-verify.yaml:call-repo-lint")
 }
 
 // stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
@@ -267,7 +263,6 @@ func Test_repoLintJudge_allSelected(t *testing.T) {
 
 	t.Run("全部を走らせる呼び手（入力が空）では、どの step も選ばれる", func(t *testing.T) {
 		t.Parallel()
-		// gate でない呼び手は selected を渡さず、pr-gate は changes が落ちると空を渡す。
 		for _, r := range rows {
 			assert.Equal(t, "selected", evalSelection(t, r.sel, ""), r.name)
 		}

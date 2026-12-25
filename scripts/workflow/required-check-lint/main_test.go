@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -41,6 +42,18 @@ var errListFixture = xerrors.New("一覧を得られません")
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
+// treeDecl は、validTree の checks.json のうち、起動条件を決める部分。
+var treeDecl = checksdecl.Decl{Checks: []checksdecl.Check{
+	{Name: "a", Workflow: "a.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true)},
+	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
+}}
+
+// treeBranches は、validTree の branches.json のうち、起動条件を決める部分。
+var treeBranches = branchdecl.Branches{
+	Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin", From: []string{"release/"}}},
+	Lines:  branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
+}
+
 // validTree は、すべての不変条件を満たす最小の木。ケースは、ここから1か所だけを差し替える。
 func validTree() map[string]string {
 	return map[string]string{
@@ -53,45 +66,7 @@ func validTree() map[string]string {
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true}
 ]}`,
-		"wf/pr-gate.yaml": `on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    branches: # branch-set: gate
-      - 'main'
-jobs:
-  changes:
-    runs-on: x
-    steps:
-      - run: make ci-changes RUNNER_MODE=host
-  # check-callers:begin jobs
-  call-a:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}
-    uses: ./.github/workflows/a.yaml
-    permissions:
-      contents: read
-
-  call-b:
-    needs: changes
-    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'b')) }}
-    uses: ./.github/workflows/b.yaml
-    permissions:
-      contents: read
-  # check-callers:end
-  gate:
-    needs:
-      - changes
-      # check-callers:begin needs
-      - call-a
-      - call-b
-      # check-callers:end
-    if: ${{ always() }}
-    runs-on: x
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: make ci-gate RUNNER_MODE=host
-`,
+		"wf/pr-gate.yaml": strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": `on:
   push:
     branches: # branch-set: lines
@@ -190,8 +165,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: make promotion-egress-gate RUNNER_MODE=host
 `,
-		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n",
-		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    permissions:\n      contents: read\n",
+		"wf/a.yaml": withTriggers(treeDecl, treeBranches, "a.yaml", "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n"),
+		"wf/b.yaml": withTriggers(treeDecl, treeBranches, "b.yaml", "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    permissions:\n      contents: read\n"),
 	}
 }
 
@@ -252,7 +227,10 @@ func planJudgeTree() map[string]string {
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true},
   {"name": "terraform-plan-admin", "workflow": "terraform-plan-admin.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["plan-admin-identity"]}
 ]}`
-	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n    permissions:\n      contents: read\n"
+	d := checksdecl.Decl{Checks: append(slices.Clone(treeDecl.Checks), checksdecl.Check{
+		Name: "terraform-plan-admin", Workflow: "terraform-plan-admin.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true), PlanEnv: "admin", Contexts: []string{"plan-admin-identity"},
+	})}
+	tree["wf/terraform-plan-admin.yaml"] = withTriggers(d, treeBranches, "terraform-plan-admin.yaml", "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n    permissions:\n      contents: read\n")
 	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
     needs: deploy-source-check-admin
     runs-on: x
@@ -321,16 +299,16 @@ func Test_run(t *testing.T) {
 			},
 			"送る job から security-events: write を外す": {
 				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "security-events: write", "contents: read", 1)},
-				"/wf/a.yaml\n    :4  " + scanPrefix + "SARIF を送る step を持つ job `a` の実効の permissions",
+				"/wf/a.yaml\n    :17  " + scanPrefix + "SARIF を送る step を持つ job `a` の実効の permissions",
 			},
 			"送る step の if: を許した形の外にする": {
 				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()", "if: ${{ false }}", 1)},
-				"/wf/a.yaml\n    :9  " + scanPrefix + "job `a` の SARIF を送る step の if: が、許した形",
+				"/wf/a.yaml\n    :22  " + scanPrefix + "job `a` の SARIF を送る step の if: が、許した形",
 			},
 			"線の検証から呼ばれない workflow が送る composite action を使う": {
 				map[string]string{
 					"actions/up/action.yaml": "runs:\n  using: composite\n  steps:\n    - uses: github/codeql-action/upload-sarif@v4\n",
-					"wf/b.yaml":              "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/up\n",
+					"wf/b.yaml":              withTriggers(treeDecl, treeBranches, "b.yaml", "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/up\n"),
 				},
 				"/wf/b.yaml\n    :1  " + scanPrefix + "b.yaml は SARIF を送る step を持ちますが",
 			},
@@ -343,7 +321,7 @@ func Test_run(t *testing.T) {
 			},
 			"送る step の hashFiles を with.sarif_file と違うパスにする": {
 				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "if: always() && hashFiles('x.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n        with:\n          sarif_file: y.sarif\n", 1)},
-				"/wf/a.yaml\n    :9  " + scanPrefix + "job `a` の SARIF を送る step の if: の hashFiles('x.sarif') が、送るファイル（with.sarif_file: y.sarif）と違います",
+				"/wf/a.yaml\n    :22  " + scanPrefix + "job `a` の SARIF を送る step の if: の hashFiles('x.sarif') が、送るファイル（with.sarif_file: y.sarif）と違います",
 			},
 			"schedule と workflow_dispatch に repository_dispatch を足した SARIF を送る workflow が、線の検証から呼ばれない": {
 				map[string]string{"wf/w.yaml": strings.Replace("on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "  workflow_dispatch:\n", "  workflow_dispatch:\n  repository_dispatch:\n", 1)},
@@ -355,10 +333,10 @@ func Test_run(t *testing.T) {
 			},
 			"線の検証が呼ぶ workflow が、送る reusable workflow を入れ子で呼ぶ": {
 				map[string]string{
-					"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    uses: ./.github/workflows/c.yaml\n",
-					"wf/c.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "  workflow_call:\n", "  push:\n  workflow_call:\n", 1),
+					"wf/a.yaml": withTriggers(treeDecl, treeBranches, "a.yaml", "on:\n  workflow_call:\njobs:\n  a:\n    uses: ./.github/workflows/c.yaml\n"),
+					"wf/c.yaml": strings.Replace(scanBody, "  workflow_call:\n", "  push:\n  workflow_call:\n", 1),
 				},
-				"/wf/a.yaml\n    :4  " + scanPrefix + "line-verify.yaml から呼ばれる a.yaml の job `a` が、SARIF を送る reusable workflow を入れ子で呼びます",
+				"/wf/a.yaml\n    :17  " + scanPrefix + "line-verify.yaml から呼ばれる a.yaml の job `a` が、SARIF を送る reusable workflow を入れ子で呼びます",
 			},
 		} {
 			t.Run(name+"と、ファイルと行を名指して落ちる", func(t *testing.T) {
@@ -451,21 +429,21 @@ func Test_run(t *testing.T) {
 			files map[string]string
 			want  string
 		}{
-			"呼ばれる workflow が pull_request で起動する": {
+			"検査の workflow が、印の外で pull_request で起動する": {
 				map[string]string{"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n"},
-				"pull_request で起動します",
+				"生成した起動条件を読めません",
 			},
 			"呼ばれる workflow の job が if: x を持つ": {
 				map[string]string{"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    if: x\n    runs-on: x\n"},
 				"job `a` の if: が always() ではありません",
 			},
-			"古い単一の ruleset の宣言が木に在っても、呼ばれる workflow が pull_request で起動する": {
+			"古い単一の ruleset の宣言が木に在っても、検査の workflow が、印の外で pull_request で起動する": {
 				map[string]string{
 					"branch-protection.json":                  legacy,
 					".github/settings/branch-protection.json": legacy,
 					"wf/a.yaml": "on:\n  pull_request:\n  workflow_call:\njobs:\n  a:\n    if: github.event_name == 'pull_request'\n    runs-on: x\n",
 				},
-				"pull_request で起動します",
+				"生成した起動条件を読めません",
 			},
 			"デプロイブランチの ruleset の context の workflow の types が edited を欠く": {
 				map[string]string{"wf/deploy-gate-admin.yaml": "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n    branches: # branch-set: deploy-env:admin\n      - 'admin'\njobs:\n  deploy-source-check-admin:\n    runs-on: x\n"},

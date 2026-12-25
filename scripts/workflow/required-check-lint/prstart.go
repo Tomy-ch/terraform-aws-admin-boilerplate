@@ -8,6 +8,7 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/lintreport"
 )
 
@@ -32,14 +33,28 @@ func sharedWorkflowFindings(decl checksdecl.Decl, checksPath string) []lintrepor
 	return findings
 }
 
-// prStarters は、線への Pull Request で起動してよい workflow のファイル名の集合を返します: 宣言の検査の workflow と、gate の
-// workflow。
-func prStarters(decl checksdecl.Decl) map[string]bool {
+// prStarters は、線への Pull Request で起動してよい workflow のファイル名の集合を返します: 起動条件を宣言から生成する
+// workflow（want）と、gate の workflow。want を作れなかったときは、宣言の検査の workflow で代える。
+func prStarters(decl checksdecl.Decl, want map[string]checktriggers.Regions) map[string]bool {
 	out := map[string]bool{prGateFile: true}
-	for _, c := range decl.Checks {
-		out[c.Workflow] = true
+	for file := range want {
+		out[file] = true
+	}
+	if want == nil {
+		for _, c := range decl.Checks {
+			out[c.Workflow] = true
+		}
 	}
 	return out
+}
+
+// prEventOf は、workflow d が Pull Request の判定のために起動するイベントの名前を返します。gate の workflow は
+// [gatePoll] の event、ほかは pull_request。
+func prEventOf(d wfDoc) string {
+	if filepath.Base(d.file) == prGateFile {
+		return gatePoll.event
+	}
+	return "pull_request"
 }
 
 // undeclaredStartFindings は、allowed（ファイル名の集合）に無い workflow が、gate の対象のブランチ（線）への Pull Request で

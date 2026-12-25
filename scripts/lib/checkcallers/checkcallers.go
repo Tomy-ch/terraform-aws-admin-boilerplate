@@ -36,17 +36,11 @@ const (
 	NeedsKind = "needs"
 	endWord   = "end"
 
-	changesJob = "changes"
-	detectJob  = "detect-infra-code"
-
 	workflowPrefix = "./.github/workflows/"
 
 	// SelectedInput は、部分を持つ検査の workflow が workflow_call で受け取る、走らせる部分の JSON の配列の入力の名前。
 	// 空なら全部の部分を走らせる。
 	SelectedInput = "selected"
-	// SelectedValue は、gate の workflow が部分を持つ検査へ SelectedInput に渡す値。changes の job が落ちたときは空を
-	// 渡して全部を走らせる（caller の job の if: と同じ、開く向き）。gate でない呼び手は渡さないので、全部を走らせる。
-	SelectedValue = "${{ needs." + changesJob + ".result == 'success' && needs." + changesJob + ".outputs.run || '' }}"
 )
 
 var (
@@ -62,11 +56,9 @@ var (
 type Target struct {
 	// File は、.github/workflows の下のファイル名。
 	File string
-	// Gated は、gate の workflow（needs と if で、変更の判定に従って検査を走らせる）か。
-	Gated bool
 	// Collector は、call-<name> の job をすべて needs に持つ job の id。空なら needs の区間を持たない。
 	Collector string
-	// Needs は、Gated でない workflow で、call-<name> の job がそれぞれ待つ job の id。
+	// Needs は、call-<name> の job がそれぞれ待つ job の id。
 	Needs []string
 	// Inputs は、call-<name> の job が呼ばれる側へ with: で渡す入力。
 	Inputs []Input
@@ -98,7 +90,6 @@ func (t Target) kinds() []string {
 // Targets は、呼び出しの job を作る workflow の一覧。
 func Targets() []Target {
 	return []Target{
-		{File: "pr-gate.yaml", Gated: true, Collector: "gate", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks, nil }},
 		{File: "line-verify.yaml", Collector: "line-gate", Needs: []string{SettleJob}, checks: treeChecks},
 		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
 		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // remover:line
@@ -282,29 +273,16 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	}
 }
 
-// writeHead は、検査 c を呼ぶ job の id・needs・if・uses・with を b へ書きます。gate の workflow は、部分を持つ検査へ
-// 走らせる部分（SelectedInput）を渡す。
+// writeHead は、検査 c を呼ぶ job の id・needs・uses・with を b へ書きます。
 func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
-	if t.Gated {
-		needs := CallerNeeds(c)
-		if len(needs) == 1 {
-			fmt.Fprintf(b, "    needs: %s\n", needs[0])
-		} else {
-			fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(needs, ", "))
-		}
-		fmt.Fprintf(b, "    if: ${{ %s }}\n", CallerIf(c))
-	} else if len(t.Needs) > 0 {
+	if len(t.Needs) > 0 {
 		fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(t.Needs, ", "))
 	}
 	fmt.Fprintf(b, "    uses: %s%s\n", workflowPrefix, c.Workflow)
-	inputs := t.Inputs
-	if t.Gated && len(c.Parts) > 0 {
-		inputs = append(slices.Clone(inputs), Input{SelectedInput, SelectedValue})
-	}
-	if len(inputs) > 0 {
+	if len(t.Inputs) > 0 {
 		b.WriteString("    with:\n")
-		for _, in := range inputs {
+		for _, in := range t.Inputs {
 			fmt.Fprintf(b, "      %s: %s\n", in.Name, in.Value)
 		}
 	}
@@ -330,23 +308,6 @@ func writePerms(b *strings.Builder, perms map[string]string) {
 	for _, n := range names {
 		fmt.Fprintf(b, "      %s: %s\n", n, perms[n])
 	}
-}
-
-// CallerIf は、gate の workflow の call-<name> の job の if: の式（`${{ }}` の中身）。
-func CallerIf(c checksdecl.Check) string {
-	fail := "(needs." + changesJob + ".result != 'success' || contains(fromJSON(needs." + changesJob + ".outputs.run), '" + c.Name + "'))"
-	if c.PlanEnv != "" {
-		return "!cancelled() && needs." + detectJob + ".result == 'success' && " + fail
-	}
-	return "!cancelled() && " + fail
-}
-
-// CallerNeeds は、gate の workflow の call-<name> の job の needs: の並び。
-func CallerNeeds(c checksdecl.Check) []string {
-	if c.PlanEnv != "" {
-		return []string{changesJob, detectJob}
-	}
-	return []string{changesJob}
 }
 
 // span は、印の対1つ。begin と end は印の行の位置（0 起点）。

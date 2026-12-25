@@ -8,10 +8,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/gomodules"
+	"scripts/lib/lintreport"
 )
 
 const pollGateSrc = `on:
   pull_request_target:
+    types: [opened, synchronize, reopened, edited]
 concurrency:
   group: pr-gate-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -58,6 +60,48 @@ func replaced(t *testing.T, from, to string) string {
 	t.Helper()
 	require.Contains(t, pollGateSrc, from)
 	return strings.Replace(pollGateSrc, from, to, 1)
+}
+
+func Test_pollGateFindings(t *testing.T) {
+	t.Parallel()
+
+	in := gateInput{checksPath: "checks.json", workflowsDir: "wf"}
+	find := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return pollGateFindings(in, map[string]wfDoc{prGateFile: parsed(t, "wf/pr-gate.yaml", src)}, nil)
+	}
+
+	t.Run("決めた形なら違反は無い", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, find(t, pollGateSrc))
+	})
+
+	t.Run("workflow が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := pollGateFindings(in, map[string]wfDoc{}, nil)
+		require.Len(t, got, 1)
+		assert.Equal(t, "wf/pr-gate.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "pr-gate.yaml がありません")
+	})
+
+	t.Run("解釈できなかった workflow は、無いとは報告しない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, pollGateFindings(in, map[string]wfDoc{}, map[string]bool{prGateFile: true}))
+	})
+
+	t.Run("types が edited を欠けば違反", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, messages(find(t, replaced(t, ", edited]", "]"))), "（無いもの: edited）")
+	})
+
+	for _, event := range []string{"pull_request", "push", "workflow_dispatch"} {
+		t.Run("ほかのイベント "+event+" でも起動すれば違反", func(t *testing.T) {
+			t.Parallel()
+			got := find(t, replaced(t, "on:\n", "on:\n  "+event+":\n"))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, event+" で起動できません")
+		})
+	}
 }
 
 func Test_pollWorkflowFindings(t *testing.T) {
@@ -141,8 +185,9 @@ func Test_pollStepsFindings(t *testing.T) {
 
 	t.Run("steps が一覧でなければ違反", func(t *testing.T) {
 		t.Parallel()
-		src := pollGateSrc[:strings.Index(pollGateSrc, "    steps:\n")] + "    steps: x\n"
-		assert.Contains(t, pollMessages(t, src), "job `gate` に steps の一覧がありません")
+		before, _, ok := strings.Cut(pollGateSrc, "    steps:\n")
+		require.True(t, ok)
+		assert.Contains(t, pollMessages(t, before+"    steps: x\n"), "job `gate` に steps の一覧がありません")
 	})
 }
 

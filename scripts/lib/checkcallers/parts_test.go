@@ -21,63 +21,32 @@ const selectedInput = "on:\n  workflow_call:\n    inputs:\n      selected:\n    
 
 func Test_writeHead_parts(t *testing.T) {
 	t.Parallel()
-	line := "      " + SelectedInput + ": " + SelectedValue + "\n"
-
 	for _, tg := range Targets() {
 		t.Run(tg.File, func(t *testing.T) {
 			t.Parallel()
 			var b strings.Builder
 			writeHead(&b, tg, partsCheck())
-			if tg.Gated {
-				assert.Contains(t, b.String(), "    with:\n", "gate は部分を持つ検査へ選んだ部分を渡す")
-				assert.Contains(t, b.String(), line)
-				return
-			}
-			assert.NotContains(t, b.String(), SelectedInput+":", "gate でない呼び手は選びを渡さず、全部の部分を走らせる")
+			assert.NotContains(t, b.String(), SelectedInput+":", "呼び手は選びを渡さず、全部の部分を走らせる")
 		})
 	}
-
-	t.Run("gate でも部分を持たない検査には渡さない", func(t *testing.T) {
-		t.Parallel()
-		var b strings.Builder
-		writeHead(&b, target(t, "pr-gate.yaml"), decl().Checks[0])
-		assert.NotContains(t, b.String(), "with:")
-	})
-
-	t.Run("gate の入力に選びを足しても Target の入力を書き換えない", func(t *testing.T) {
-		t.Parallel()
-		tg := Target{Gated: true, Inputs: make([]Input, 1, 4)}
-		tg.Inputs[0] = Input{"x", "1"}
-		var b strings.Builder
-		writeHead(&b, tg, partsCheck())
-		assert.Equal(t, []Input{{"x", "1"}}, tg.Inputs)
-		assert.Equal(t, "x", tg.Inputs[:2][0].Name)
-		assert.Empty(t, tg.Inputs[:2][1].Name, "後ろの容量へ書き込まない")
-	})
-}
-
-func TestSelectedValue(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "${{ needs.changes.result == 'success' && needs.changes.outputs.run || '' }}", SelectedValue,
-		"changes の job が落ちたら空を渡し、全部の部分を走らせる")
 }
 
 func TestRender_parts(t *testing.T) {
 	t.Parallel()
 	d := checksdecl.Decl{Checks: []checksdecl.Check{partsCheck()}}
 
-	t.Run("gate は入力を宣言した workflow へ選びを渡す", func(t *testing.T) {
+	t.Run("入力を宣言した workflow は、選びを渡さずに呼べる", func(t *testing.T) {
 		t.Parallel()
-		r, err := Render(target(t, "pr-gate.yaml"), d, func(string) ([]byte, error) { return []byte(selectedInput), nil })
+		r, err := Render(target(t, "line-verify.yaml"), d, func(string) ([]byte, error) { return []byte(selectedInput), nil })
 		require.NoError(t, err)
-		assert.Contains(t, r.Jobs, SelectedInput+": "+SelectedValue)
+		assert.NotContains(t, r.Jobs, SelectedInput+":")
 	})
 
 	t.Run("部分を持つ検査の workflow が入力を宣言しなければ ErrCalled", func(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(selectedInput, "    inputs:\n      selected:\n        type: string\n        default: ''\n", "", 1)
 		_, err := Render(target(t, "line-verify.yaml"), d, func(string) ([]byte, error) { return []byte(src), nil })
-		require.ErrorIs(t, err, ErrCalled, "gate でない呼び手でも、入力の無い workflow は gate から選べない")
+		require.ErrorIs(t, err, ErrCalled)
 	})
 }
 
