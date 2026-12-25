@@ -157,8 +157,7 @@ func treeWith(files map[string]string) map[string]string {
 }
 
 // withCallers は、tree の checks.json と呼ばれる workflow から、check-callers の区間を make check-callers-apply と同じに
-// 作り直した tree を返す。印の無い workflow は触らず、作れない
-// 木は fixture の誤りなので panic にする。
+// 作り直した tree を返す。作れない木は fixture の誤りなので panic にする。
 func withCallers(tree map[string]string) map[string]string {
 	d, err := checksdecl.Parse([]byte(tree["checks.json"]))
 	if err != nil {
@@ -172,7 +171,7 @@ func withCallers(tree map[string]string) map[string]string {
 		return []byte(s), nil
 	}
 	for _, tg := range checkcallers.Targets() {
-		if !tg.Applies(d) || !strings.Contains(tree["wf/"+tg.File], "# check-callers:begin ") {
+		if !tg.Applies(d) {
 			continue
 		}
 		r, err := checkcallers.Render(tg, d, read)

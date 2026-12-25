@@ -10,27 +10,13 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// changesJob は、gate の workflow で走るべき検査を決める job の id。
-const changesJob = "changes"
-
-func callerJob(name string) string { return checksdecl.CallerJob(name) }
-
-func callerJobs(names []string) []string {
-	out := make([]string, 0, len(names))
-	for _, n := range names {
-		out = append(out, callerJob(n))
-	}
-	return out
-}
-
 var (
-	errNeeds  = xerrors.New("gate が受け取った job の集合が宣言と合いません")
+	errNeeds  = xerrors.New("needs を読めません")
 	errFailed = xerrors.New("gate の判定が合格ではありません")
 )
 
 type need struct {
-	Result  string            `json:"result"`
-	Outputs map[string]string `json:"outputs"`
+	Result string `json:"result"`
 }
 
 // row は、判定の表の1行。job summary に全件を出す。
@@ -56,52 +42,19 @@ func parseNeeds(raw string) (map[string]need, error) {
 	return n, nil
 }
 
-// sameSet は、want と got の key の集合が一致するかを両方向で見る。optional は got に在っても無くてもよい key。
-func sameSet(want, optional []string, got map[string]need) error {
-	var missing, extra []string
-	for _, w := range want {
-		if _, ok := got[w]; !ok {
-			missing = append(missing, w)
-		}
-	}
-	for g := range got {
-		if !slices.Contains(want, g) && !slices.Contains(optional, g) {
-			extra = append(extra, g)
-		}
-	}
-	if len(missing) > 0 || len(extra) > 0 {
-		sort.Strings(extra)
-		return xerrors.Wrapf(errNeeds, "宣言にあり needs に無い: [%s] / needs にあり宣言に無い: [%s]", checksdecl.JoinNames(missing), checksdecl.JoinNames(extra))
-	}
-	return nil
-}
-
-// changesRow は、changes の job の結果 ch の判定の行を返します。success で、出力の run が run と一致するときだけ合格。
-func changesRow(ch need, run []string) row {
-	if ch.Result != "success" {
-		return row{Name: changesJob, Required: true, Should: true, Result: ch.Result}
-	}
-	var got []string
-	if err := json.Unmarshal([]byte(ch.Outputs["run"]), &got); err != nil || !slices.Equal(got, run) {
-		return row{Name: changesJob + "（出力の照合）", Required: true, Should: true, Result: "mismatch"}
-	}
-	return row{Name: changesJob, Required: true, Should: true, Result: ch.Result, OK: true}
-}
-
 // mergeDecls は、base の commit の宣言 base、base と Pull Request の head の merge-base の宣言 mb、Pull Request の木の宣言
-// head から、その Pull Request で判定する検査と、宣言から外した検査の名前を返す。外したかは、Pull Request が実際に変えた
+// head から、その Pull Request で判定する検査を返す。外したかは、Pull Request が実際に変えた
 // もの（mb から head への差）で決める —— base と head だけを比べると、分岐の後に base が足した検査を Pull Request が外したと
 // 読み、判定から落とす。
 //
 //   - base と head の両方に在る検査は、base の値で判定する。Pull Request の側で paths や required を緩めても効かない。
 //   - base に在り head に無い検査は、mb に在れば Pull Request が外した検査として判定しない（外したことは宣言の差分に現れる）。
 //     mb に無ければ分岐の後に base が足した検査で、base の値で判定する。
-//   - head に在り base に無い検査は、head の値で判定する（ADR-0603 決定17）。分岐の後に base が外した検査なら、gate の
-//     workflow はその job を呼ばないので、needs の照合で落ち、base の取り込みを求める。
+//   - head に在り base に無い検査は、head の値で判定する（ADR-0603 決定17）。
 //   - 部分の扱いは [mergeParts] が決める。
 //
 // 判定する検査の順は、base の宣言の順のあとに、head にだけ在る検査を head の順で並べる。
-func mergeDecls(base, mb, head checksdecl.Decl) (checksdecl.Decl, []string) {
+func mergeDecls(base, mb, head checksdecl.Decl) checksdecl.Decl {
 	inHead := map[string]checksdecl.Check{}
 	for _, c := range head.Checks {
 		inHead[c.Name] = c
@@ -115,19 +68,14 @@ func mergeDecls(base, mb, head checksdecl.Decl) (checksdecl.Decl, []string) {
 		units[u.Name] = u.Paths
 	}
 	inBase := map[string]bool{}
-	var (
-		judged  checksdecl.Decl
-		skipped []string
-	)
+	var judged checksdecl.Decl
 	for _, c := range base.Checks {
 		inBase[c.Name] = true
 		h, ok := inHead[c.Name]
 		switch {
 		case ok:
 			judged.Checks = append(judged.Checks, mergeParts(&c, h, units))
-		case inMB[c.Name]:
-			skipped = append(skipped, c.Name)
-		default:
+		case !inMB[c.Name]:
 			judged.Checks = append(judged.Checks, c)
 		}
 	}
@@ -136,7 +84,7 @@ func mergeDecls(base, mb, head checksdecl.Decl) (checksdecl.Decl, []string) {
 			judged.Checks = append(judged.Checks, mergeParts(nil, c, units))
 		}
 	}
-	return judged, skipped
+	return judged
 }
 
 // mergeParts は、Pull Request の木の宣言の検査 head と、base の宣言の同じ名前の検査 base（無ければ nil）から、判定に使う
@@ -234,89 +182,6 @@ func selectChecks(judged, base checksdecl.Decl, ch checksdecl.Change, baseRef st
 		}
 	}
 	return out, nil
-}
-
-// judgePR は、Pull Request の gate の判定。d は [mergeDecls] が決めた判定する検査、removed は宣言から外した検査。
-// should は gate が自分で決め直した走るべき検査、run はそれに走る部分を足した並び（[runList]）で、changes の job の出力
-// （run）は run と一致しなければならない。changes の出力を信じて判定すると、それが過小なときに検査や部分を省いたまま合格する。
-//
-// 合格の条件:
-//   - needs の job の集合が、判定する検査と changes の job に一致する。外した検査の job は在っても無くてもよい。
-//   - changes の job が success で、出力が run と一致する。
-//   - required の検査のうち、走るべきものは success、走るべきでないものは skipped か success。
-//
-// required でない検査と外した検査は表に載せるが、合否に数えない。合否に数える検査が無ければ ErrNoChecks にする。
-func judgePR(d checksdecl.Decl, removed, should, run []string, needs map[string]need) ([]row, error) {
-	if err := sameSet(append([]string{changesJob}, callerJobs(d.Names())...), callerJobs(removed), needs); err != nil {
-		return nil, err
-	}
-	rows := []row{changesRow(needs[changesJob], run)}
-	failed := 0
-	if !rows[0].OK {
-		failed++
-	}
-	counted := 0
-	for _, c := range d.Checks {
-		r := row{Name: c.Name, Required: c.IsRequired(), Should: slices.Contains(should, c.Name), Result: needs[callerJob(c.Name)].Result}
-		switch {
-		case r.Should:
-			r.OK = r.Result == "success"
-		default:
-			r.OK = r.Result == "skipped" || r.Result == "success"
-		}
-		if !r.Required {
-			rows = append(rows, r)
-			continue
-		}
-		counted++
-		if !r.OK {
-			failed++
-		}
-		rows = append(rows, r)
-	}
-	for _, name := range removed {
-		result := removedResult
-		if n, ok := needs[callerJob(name)]; ok {
-			result += "（" + n.Result + "）"
-		}
-		rows = append(rows, row{Name: name, Result: result, OK: true})
-	}
-	if counted == 0 {
-		return rows, xerrors.Wrap(checksdecl.ErrNoChecks, "合否に数える検査がありません")
-	}
-	if failed > 0 {
-		return rows, xerrors.Wrapf(errFailed, "%d 件", failed)
-	}
-	return rows, nil
-}
-
-const removedResult = "宣言から外した"
-
-func treeChecks(d checksdecl.Decl) []string { return d.TreeChecks() }
-
-// judgeLine は、線の検証の判定。needs の集合が treeChecks と一致し、すべて success のときだけ合格する。
-func judgeLine(d checksdecl.Decl, needs map[string]need) ([]row, error) {
-	want := treeChecks(d)
-	if len(want) == 0 {
-		return nil, xerrors.Wrap(checksdecl.ErrNoChecks, "scope が tree の required の検査がありません")
-	}
-	if err := sameSet(callerJobs(want), nil, needs); err != nil {
-		return nil, err
-	}
-	var rows []row
-	failed := 0
-	for _, name := range want {
-		r := row{Name: name, Required: true, Should: true, Result: needs[callerJob(name)].Result}
-		r.OK = r.Result == "success"
-		if !r.OK {
-			failed++
-		}
-		rows = append(rows, r)
-	}
-	if failed > 0 {
-		return rows, xerrors.Wrapf(errFailed, "%d 件", failed)
-	}
-	return rows, nil
 }
 
 // judgeNeeds は、needs のすべての job の判定。どの job も success のときだけ合格する。行は job の名前の順に並べる。

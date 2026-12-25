@@ -1508,6 +1508,7 @@ func Test_callerTarget(t *testing.T) {
 	assert.Equal(t, scheduledVerifyFile, got.File)
 	assert.Nil(t, callerTarget("other.yaml"))
 	assert.Nil(t, callerTarget(prGateFile), "gate は検査を呼ばない")
+	assert.Nil(t, callerTarget(lineVerifyFile), "線の検証は検査を呼ばず、run を問い合わせる")
 }
 
 func Test_typesFindings(t *testing.T) {

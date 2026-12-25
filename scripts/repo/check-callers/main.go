@@ -1,4 +1,4 @@
-// Package main は、検査の宣言（.github/settings/checks.json）から、線の検証・定期の検証などの、検査を呼ぶ workflow の呼び出しの
+// Package main は、検査の宣言（.github/settings/checks.json）から、定期の検証などの、検査を呼ぶ workflow の呼び出しの
 // job と集める job の needs を書き換えるツール。生成の規則と印は scripts/lib/checkcallers が持ち、照合は
 // required-check-lint が同じ規則で行う。
 //

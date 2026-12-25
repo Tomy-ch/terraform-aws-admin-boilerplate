@@ -68,7 +68,6 @@ func TestTargets(t *testing.T) {
 		}
 		// サンプルの行は字下げの揃えに加わらないよう、literal の外で足す。
 		want := map[string]string{
-			"line-verify.yaml":      "line-gate|settle|[]|false",
 			"scheduled-verify.yaml": "notify-failure||[]|false",
 		}
 		want["removed-tree-verify.yaml"] = "|prepare-removal|[{remove_samples true}]|true" // remover:line
@@ -81,7 +80,7 @@ func TestTarget_Applies(t *testing.T) {
 
 	t.Run("when の無い workflow は、どの宣言でも対象にする", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, target(t, "line-verify.yaml").Applies(checksdecl.Decl{}))
+		assert.True(t, target(t, "scheduled-verify.yaml").Applies(checksdecl.Decl{}))
 		assert.True(t, Target{}.Applies(decl()))
 	})
 	t.Run("when を持つ workflow は、その判定に従う", func(t *testing.T) {
@@ -132,9 +131,8 @@ func TestTarget_Checks(t *testing.T) {
 		}
 		return out
 	}
-	t.Run("線の検証と定期の検証は、required で plan_env を持たない tree の検査だけを呼ぶ", func(t *testing.T) {
+	t.Run("定期の検証は、required で plan_env を持たない tree の検査だけを呼ぶ", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"a"}, names(t, target(t, "line-verify.yaml")))
 		assert.Equal(t, []string{"a"}, names(t, target(t, "scheduled-verify.yaml")))
 	})
 }
@@ -210,24 +208,24 @@ func TestRender(t *testing.T) {
 		assert.Equal(t, "      - call-p\n      - call-c\n", r.Needs)
 	})
 
-	t.Run("線の検証は待ちの job を needs に持ち、if を持たない", func(t *testing.T) {
+	t.Run("定期の検証は needs も if も持たない job を作り、集める job の needs に並べる", func(t *testing.T) {
 		t.Parallel()
-		r, err := Render(target(t, "line-verify.yaml"), decl(), read)
+		r, err := Render(target(t, "scheduled-verify.yaml"), decl(), read)
 		require.NoError(t, err)
-		assert.Equal(t, "  call-a:\n    needs: [settle]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
+		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
 		assert.Equal(t, "      - call-a\n", r.Needs)
 	})
 
 	t.Run("呼ぶ検査が0件なら誤り", func(t *testing.T) {
 		t.Parallel()
-		_, err := Render(target(t, "line-verify.yaml"), checksdecl.Decl{Checks: decl().Checks[1:]}, read)
+		_, err := Render(target(t, "scheduled-verify.yaml"), checksdecl.Decl{Checks: decl().Checks[1:]}, read)
 		require.ErrorIs(t, err, ErrEmpty)
 	})
 
 	t.Run("呼ばれる側の workflow を読めなければ誤り", func(t *testing.T) {
 		t.Parallel()
 		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "missing.yaml", Scope: "tree", Required: &yes}}}
-		_, err := Render(target(t, "line-verify.yaml"), d, read)
+		_, err := Render(target(t, "scheduled-verify.yaml"), d, read)
 		require.ErrorIs(t, err, errNotFound)
 	})
 
@@ -237,7 +235,7 @@ func TestRender(t *testing.T) {
 		bad := func(string) ([]byte, error) {
 			return []byte("on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n"), nil
 		}
-		_, err := Render(target(t, "line-verify.yaml"), d, bad)
+		_, err := Render(target(t, "scheduled-verify.yaml"), d, bad)
 		require.ErrorIs(t, err, ErrCalled)
 	})
 }
