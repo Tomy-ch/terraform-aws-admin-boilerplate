@@ -354,7 +354,7 @@ type span struct{ begin, end int }
 
 // spans は、src の行 lines から、種類ごとの印の対を読みます。begin の印の後ろの語が kinds に無い語、begin の無い end、
 // 入れ子、同じ種類の2つめの対、kinds のどれかの欠け（end の無い begin はその種類の欠けになる）は誤り。
-func spans(lines []string, kinds []string) (map[string]span, error) {
+func spans(lines, kinds []string) (map[string]span, error) {
 	out := map[string]span{}
 	open := ""
 	at := 0
