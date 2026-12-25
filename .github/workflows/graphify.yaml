@@ -14,9 +14,10 @@ on:
 permissions:
   contents: read
 
+# 走っている公開を取り消さず、ブランチごとに1つずつ公開する。待っている公開は、後の push の公開に置き換わる。
 concurrency:
   group: graphify-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   graphify-publish:
