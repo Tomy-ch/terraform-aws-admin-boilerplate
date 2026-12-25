@@ -384,7 +384,9 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Intents[1] = h[0].Intents[1]
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
+		err := validateHistory(append(h, next), m, digest, version, "stg", "")
+		require.ErrorIs(t, err, errRecord)
+		require.ErrorContains(t, err, "試行 2 の行 1 は、前の試行で済んだ行の記録を持ちます")
 	})
 
 	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
@@ -404,7 +406,9 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
+		err := validateHistory(append(h, next), m, digest, version, "stg", "")
+		require.ErrorIs(t, err, errRecord)
+		require.ErrorContains(t, err, "試行 2 は、前の試行で終わった manifest の行を処理しています")
 	})
 }
 

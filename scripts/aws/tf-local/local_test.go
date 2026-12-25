@@ -142,7 +142,9 @@ func Test_gitCommand(t *testing.T) {
 
 	t.Run("git でない段は、起動できないコマンドにする", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, gitCommand(context.Background(), stepCallerIdentity).Err, errStepTool)
+		err := gitCommand(context.Background(), stepCallerIdentity).Err
+		require.ErrorIs(t, err, errStepTool)
+		require.ErrorContains(t, err, "git: "+stepCallerIdentity)
 	})
 }
 
@@ -157,7 +159,9 @@ func Test_awsCommand(t *testing.T) {
 
 	t.Run("aws でない段は、起動できないコマンドにする", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, awsCommand(context.Background(), stepGitCatFile, nil).Err, errStepTool)
+		err := awsCommand(context.Background(), stepGitCatFile, nil).Err
+		require.ErrorIs(t, err, errStepTool)
+		require.ErrorContains(t, err, "aws: "+stepGitCatFile)
 	})
 }
 
