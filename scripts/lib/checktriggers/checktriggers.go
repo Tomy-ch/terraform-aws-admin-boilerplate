@@ -76,7 +76,7 @@ var (
 )
 
 // Events は、生成するイベントの一覧を返します。
-func Events() []Event { return []Event{PullRequest} }
+func Events() []Event { return []Event{PullRequest, Push} }
 
 // paths が空なら path で絞らない。
 type trigger struct {

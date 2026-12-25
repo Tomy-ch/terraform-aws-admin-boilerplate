@@ -619,9 +619,6 @@ classes = ["mise"]
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
 
-[job."line-verify.yaml:settle"]
-classes = []
-
 [job."deploy-gate-admin.yaml:deploy-source-check-admin"]
 classes = ["mise"]
 

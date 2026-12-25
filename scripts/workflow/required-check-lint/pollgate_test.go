@@ -46,6 +46,35 @@ const pollGateSrc = "on:\n" +
 	"          GITHUB_TOKEN: ${{ github.token }}\n" +
 	"        run: make ci-gate-poll RUNNER_MODE=host\n"
 
+const lineVerifySrc = "on:\n" +
+	"  push:\n" +
+	"concurrency:\n" +
+	"  group: line-verify-${{ github.ref }}\n" +
+	"  cancel-in-progress: true\n" +
+	"jobs:\n" +
+	"  line-gate:\n" +
+	"    runs-on: x\n" +
+	"    timeout-minutes: 70\n" +
+	"    permissions:\n" +
+	"      actions: read\n" +
+	"      contents: read\n" +
+	"    steps:\n" +
+	"      - uses: actions/checkout@x\n" +
+	"        with:\n" +
+	"          persist-credentials: false\n" +
+	"      - uses: actions/setup-go@x\n" +
+	"        with:\n" +
+	"          go-version-file: scripts/go.mod\n" +
+	"          cache: true\n" +
+	"          cache-dependency-path: scripts/go.sum\n" +
+	"      - uses: ./.github/actions/go-modules\n" +
+	"        with:\n" +
+	"          cache: \"false\"\n" +
+	"      - name: Query\n" +
+	"        env:\n" +
+	"          GITHUB_TOKEN: ${{ github.token }}\n" +
+	"        run: make ci-line-poll RUNNER_MODE=host\n"
+
 func pollMessages(t *testing.T, src string) string {
 	t.Helper()
 	return messages(pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", src), gatePoll, gomodules.Download{}))
@@ -96,6 +125,62 @@ func Test_pollGateFindings(t *testing.T) {
 			got := find(t, replaced(t, "on:\n", "on:\n  "+event+":\n"))
 			require.Len(t, got, 1, messages(got))
 			assert.Contains(t, got[0].Message, event+" で起動できません")
+		})
+	}
+}
+
+func Test_linePollFindings(t *testing.T) {
+	t.Parallel()
+
+	in := gateInput{checksPath: "checks.json", workflowsDir: "wf", branches: scanBranches}
+	find := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return linePollFindings(in, map[string]wfDoc{lineVerifyFile: parsed(t, "wf/line-verify.yaml", src)}, nil)
+	}
+
+	t.Run("決めた形なら違反は無い", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, find(t, lineVerifySrc))
+	})
+
+	t.Run("正本と同じ download の step なら違反は無い", func(t *testing.T) {
+		t.Parallel()
+		inline := in
+		inline.download = download()
+		const local = "      - uses: ./.github/actions/go-modules\n        with:\n          cache: \"false\"\n"
+		require.Contains(t, lineVerifySrc, local)
+		src := strings.Replace(lineVerifySrc, local, downloadStep, 1)
+		assert.Empty(t, linePollFindings(inline, map[string]wfDoc{lineVerifyFile: parsed(t, "wf/line-verify.yaml", src)}, nil))
+	})
+
+	t.Run("workflow が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []lintreport.Finding{{File: "wf/line-verify.yaml", Line: 1,
+			Message: "line-verify.yaml がありません（checks.json の tree の検査の結果を判定する workflow です）"}}, linePollFindings(in, map[string]wfDoc{}, nil))
+	})
+
+	t.Run("解釈できなかった workflow は、無いとは報告しない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, linePollFindings(in, map[string]wfDoc{}, map[string]bool{lineVerifyFile: true}))
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"push を path で絞る":          {"  push:\n", "  push:\n    paths:\n      - x\n", "の push が線（release/**・hotfix/**）を path で絞らずに含みません"},
+		"ほかのイベントでも起動する":            {"  push:\n", "  push:\n  workflow_dispatch:\n", "workflow_dispatch で起動できません。この workflow は push だけで起動します"},
+		"検査を呼ぶ job を持つ":            {"jobs:\n", "jobs:\n  call-a:\n    uses: ./.github/workflows/a.yaml\n", "job `call-a` を置けません。この workflow は判定の job `line-gate` だけを持ちます"},
+		"group が線を分けない":            {"line-verify-${{ github.ref }}", "line-verify", "concurrency は `group: line-verify-${{ github.ref }}` と `cancel-in-progress: true` だけにします"},
+		"actions を読めない":            {"      actions: read\n", "", "job `line-gate` の permissions は `actions: read`、`contents: read` だけにします"},
+		"問い合わせの時間切れより先に打ち切られる":     {"timeout-minutes: 70", "timeout-minutes: 60", "job `line-gate` の timeout-minutes は 60 より大きい整数にします"},
+		"ほかの commit を checkout する": {"          persist-credentials: false\n", "          persist-credentials: false\n          ref: main\n", "job `line-gate` の 1 番目の step は with が `persist-credentials: false` だけの actions/checkout にします"},
+		"needs の判定の入口を使う":          {"make ci-line-poll", "make ci-needs-judge", "job `line-gate` の 4 番目の step は env が `GITHUB_TOKEN: ${{ github.token }}` だけの `make ci-line-poll RUNNER_MODE=host` にします"},
+		"env に余分な変数を渡す":            {"          GITHUB_TOKEN: ${{ github.token }}\n", "          GITHUB_TOKEN: ${{ github.token }}\n          MAKEFLAGS: -n\n", "job `line-gate` の 4 番目の step は"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			require.Contains(t, lineVerifySrc, c.from)
+			got := find(t, strings.Replace(lineVerifySrc, c.from, c.to, 1))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, c.want)
 		})
 	}
 }
@@ -164,6 +249,11 @@ func Test_pollJobKeyFindings(t *testing.T) {
 
 func Test_pollStepsFindings(t *testing.T) {
 	t.Parallel()
+
+	t.Run("履歴を取らない gate の checkout は違反", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, pollMessages(t, replaced(t, "          fetch-depth: 0\n", "")), "job `gate` の 1 番目の step は with が `fetch-depth: 0`、`persist-credentials: false` だけの")
+	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
 		"Pull Request の head を checkout する": {"          fetch-depth: 0\n", "          ref: ${{ github.event.pull_request.head.sha }}\n          fetch-depth: 0\n", "の 1 番目の step は with が"},

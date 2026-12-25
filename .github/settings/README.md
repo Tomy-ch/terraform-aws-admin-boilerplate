@@ -162,13 +162,13 @@ To add a check to the gate, add it to `checks.json`, not to a ruleset.
 ## checks.json
 
 <!-- remover:replace-begin -->
-The single declaration of the checks the Pull Request gate and line verification call, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is
+The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is
 `scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating
 `deploy-<branch>.json`), `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows), and `scripts/release/sample-remove`
 read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit
 in line verification.
 <!-- remover:replace-with -->
-<!-- = The single declaration of the checks the Pull Request gate and line verification call, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is -->
+<!-- = The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is -->
 <!-- = `scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating -->
 <!-- = `deploy-<branch>.json`), and `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows) -->
 <!-- = read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit -->
@@ -177,10 +177,10 @@ in line verification.
 
 | Key | Meaning |
 | --- | --- |
-| `name` | The check name. Lowercase letters, digits and hyphens, without duplicates. The gate and line verification workflows call it as job `call-<name>` |
-| `workflow` | The file name (`.yaml`) under `.github/workflows/` of the workflow to call. It must be triggerable by `workflow_call` |
+| `name` | The check name. Lowercase letters, digits and hyphens, without duplicates. A workflow that calls the check (scheduled verification and the grouping workflows) does so as job `call-<name>` |
+| `workflow` | The file name (`.yaml`) under `.github/workflows/` of the check's workflow. If scheduled verification or a grouping workflow calls it, it must be triggerable by `workflow_call` |
 | `paths` | The list of paths that make it run if any changed file (from the merge-base of base and head to head; a rename is split into a deletion and an addition) matches. An empty array always runs. A sequence of `/`-separated segments; a segment accepts only the `path.Match` form or `**` as the whole segment (zero or more segments). Negation, braces, and a leading or trailing `/` are not accepted |
-| `scope` | One of `tree` (a check decided by the tree alone), `change` (a check decided by the range of the change), `pr` (a check whose result varies with state outside the change, such as the head of a deploy branch, run only on Pull Requests; ADR-0603 decisions 50 and 51). Line verification calls only the checks with `tree` and `required` `true` |
+| `scope` | One of `tree` (a check decided by the tree alone), `change` (a check decided by the range of the change), `pr` (a check whose result varies with state outside the change, such as the head of a deploy branch, run only on Pull Requests; ADR-0603 decisions 50 and 51). Line verification waits only for the checks with `tree` and `required` `true` |
 | `required` | If `true`, it counts toward the gate's verdict. A `false` check also runs and appears in the verdict table, but does not count toward the verdict. It cannot be omitted |
 | `plan_env` | The env a plan check plans. A check with it runs only on Pull Requests whose base is a line in the `from` of that env's deploy branch, and does not run in line verification |
 | `contexts` | Only a check with `plan_env` has it, with one or more entries. The contexts that the ruleset of that env's deploy branch (`deploy-<branch>.json`) makes directly required; the verdict job of the same name in `deploy-gate-<env>.yaml` reports them |

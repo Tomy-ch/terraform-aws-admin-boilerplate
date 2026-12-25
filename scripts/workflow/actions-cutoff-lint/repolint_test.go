@@ -179,7 +179,7 @@ func Test_repoLintCallers(t *testing.T) {
 	for key, v := range got {
 		assert.Empty(t, v, "%s は selected を渡さず、全部の部分を走らせる", key)
 	}
-	assert.Contains(t, got, "line-verify.yaml:call-repo-lint")
+	assert.Contains(t, got, "scheduled-verify.yaml:call-repo-lint")
 }
 
 // stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる

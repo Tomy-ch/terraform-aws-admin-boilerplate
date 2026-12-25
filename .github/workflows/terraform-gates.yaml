@@ -141,6 +141,10 @@ on:
       - 'scripts/lib/workflow/**'
       - 'scripts/lib/xerrors'
       - 'scripts/lib/xerrors/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
   # check-triggers:end
   workflow_call:
 

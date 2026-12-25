@@ -40,6 +40,10 @@ on:
       - 'ops/**'
       - 'mise.toml'
       - 'mise.lock'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
   # check-triggers:end
   workflow_call:
     # remover:begin

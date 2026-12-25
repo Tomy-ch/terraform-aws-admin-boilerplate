@@ -14,12 +14,13 @@ import (
 	"scripts/lib/lintreport"
 )
 
-// pollSpec は、make の入口1つを決まった並びの step で走らせる job の形。gate の判定（[gatePoll]）と、変更からの選び
-// （[selectSpec]）が使う。event と group は、job だけを照らす [selectSpec] では空。
+// pollSpec は、make の入口1つを決まった並びの step で走らせる job の形。gate と線の検証の判定（[gatePoll]・[linePoll]）と、
+// 変更からの選び（[selectSpec]）が使う。event と group は、job だけを照らす [selectSpec] では空。
 type pollSpec struct {
 	job string
 	// event は、workflow を起動するただ1つのイベント。
-	event string
+	event    string
+	checkout map[string]string
 	// run と env は、判定の step の run: と env の全体。
 	run string
 	env map[string]string
@@ -32,11 +33,26 @@ type pollSpec struct {
 	perms map[string]string
 }
 
+// fullCheckout は、変更の範囲を読む job の checkout の with。base の commit まで取る。
+var fullCheckout = map[string]string{"fetch-depth": "0", "persist-credentials": "false"}
+
+// linePoll は、線の検証の workflow の形。push の commit の木だけを読むので、履歴は取らない。
+var linePoll = pollSpec{
+	job:      lineGateJob,
+	event:    "push",
+	checkout: map[string]string{"persist-credentials": "false"},
+	run:      "make ci-line-poll RUNNER_MODE=host",
+	env:      envOfLines([]string{"GITHUB_TOKEN: ${{ github.token }}"}),
+	group:    "line-verify-${{ github.ref }}",
+	perms:    map[string]string{"actions": "read", "contents": "read"},
+}
+
 // gatePoll は、gate の workflow の形。
 var gatePoll = pollSpec{
-	job:   gateJob,
-	event: "pull_request",
-	run:   "make ci-gate-poll RUNNER_MODE=host",
+	job:      gateJob,
+	event:    "pull_request",
+	checkout: fullCheckout,
+	run:      "make ci-gate-poll RUNNER_MODE=host",
 	env: envOfLines([]string{
 		"MERGE_SHA: ${{ github.sha }}",
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
@@ -71,6 +87,21 @@ func pollGateFindings(in gateInput, byName map[string]wfDoc, failed map[string]b
 		}}
 	}
 	return append(typesFindings(d, baseTypes), pollWorkflowFindings(d, gatePoll, in.download)...)
+}
+
+// linePollFindings は、線の検証の workflow が在り、[linePoll] の形で、線への push を path で絞らずに起動することを検査します。
+func linePollFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
+	d, ok := byName[lineVerifyFile]
+	switch {
+	case failed[lineVerifyFile]:
+		return nil
+	case !ok:
+		return []lintreport.Finding{{
+			File: filepath.Join(in.workflowsDir, lineVerifyFile), Line: 1,
+			Message: fmt.Sprintf("%s がありません（%s の tree の検査の結果を判定する workflow です）", lineVerifyFile, in.checksPath),
+		}}
+	}
+	return append(lineVerifyTriggerFindings(d, in.branches.Lines.Prefixes()), pollWorkflowFindings(d, linePoll, in.download)...)
 }
 
 // pollWorkflowFindings は、workflow d が s の形であることを検査します。job は判定の1つだけで、job の key と step は決めた
@@ -152,7 +183,6 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		add(j.line, "に steps の一覧がありません")
 		return
 	}
-	checkout := map[string]string{"fetch-depth": "0", "persist-credentials": "false"}
 	judge := "env が " + joinPairs(s.env) + " だけの `" + s.run + "`"
 	if s.id != "" {
 		judge = "id が " + s.id + "、if: が `" + s.cond + "`、" + judge
@@ -161,8 +191,8 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		what string
 		ok   func(*yaml.Node) bool
 	}{
-		{"with が " + joinPairs(checkout) + " だけの " + checkoutAction, func(st *yaml.Node) bool {
-			return usesStep(st, checkoutAction, checkout)
+		{"with が " + joinPairs(s.checkout) + " だけの " + checkoutAction, func(st *yaml.Node) bool {
+			return usesStep(st, checkoutAction, s.checkout)
 		}},
 		{setupGoAction, func(st *yaml.Node) bool {
 			return usesStep(st, setupGoAction, map[string]string{"go-version-file": "scripts/go.mod", "cache": "true", "cache-dependency-path": "scripts/go.sum"})

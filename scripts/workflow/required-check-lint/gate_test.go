@@ -71,70 +71,32 @@ func declCheck(name, workflow, scope string, req bool) checksdecl.Check {
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// callersSrc は、検査2件を呼ぶ線の検証の workflow。
 const callersSrc = `on:
-  push:
+  schedule:
+    - cron: '7 3 * * *'
+  workflow_dispatch:
 jobs:
-  settle:
-    runs-on: x
-    permissions:
-      contents: none
-    steps:
-      - run: sleep 60
   # check-callers:begin jobs
   call-a:
-    needs: [settle]
     uses: ./.github/workflows/a.yaml
     permissions:
       contents: read
 
   call-b:
-    needs: [settle]
     uses: ./.github/workflows/b.yaml
     permissions:
       contents: read
   # check-callers:end
-  line-gate:
+  notify-failure:
     needs:
       # check-callers:begin needs
       - call-a
       - call-b
       # check-callers:end
-    if: always()
-    runs-on: x
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: make ci-line-gate RUNNER_MODE=host
-`
-
-const lineVerifySrc = `on:
-  push:
-jobs:
-  settle:
-    runs-on: x
-    permissions:
-      contents: none
-    steps:
-      - run: sleep 60
-  # check-callers:begin jobs
-  call-a:
-    needs: [settle]
-    uses: ./.github/workflows/a.yaml
-    permissions:
-      contents: read
-  # check-callers:end
-  line-gate:
-    needs:
-      # check-callers:begin needs
-      - call-a
-      # check-callers:end
-    if: always()
-    runs-on: x
-    steps:
-      - env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: make ci-line-gate RUNNER_MODE=host
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: scheduled-verify
 `
 
 const scheduledVerifySrc = `on:
@@ -204,7 +166,7 @@ func withoutJob(src, id string) string { return strings.Replace(src, jobOf(src, 
 
 func gateSpecAB() gateSpec {
 	return gateSpec{
-		file: lineVerifyFile, job: lineGateJob, step: lineStep, wait: checkcallers.SettleJob,
+		file: scheduledVerifyFile, scheduled: true,
 		checks: []checksdecl.Check{declCheck("a", "a.yaml", checksdecl.ScopeTree, true), declCheck("b", "b.yaml", checksdecl.ScopeTree, true)},
 	}
 }
@@ -348,7 +310,7 @@ func Test_gateFindings(t *testing.T) {
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 2, messages(got))
 		assert.Equal(t, "wf/line-verify.yaml", got[0].File)
-		assert.Contains(t, got[0].Message, "push のほかのイベント（pull_request）")
+		assert.Contains(t, got[0].Message, "pull_request で起動できません。この workflow は push だけで起動します")
 		assert.Contains(t, got[1].Message, "検査の宣言に無い workflow が、線への Pull Request で起動しえます")
 	})
 
@@ -367,6 +329,24 @@ func Test_gateFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "scheduled-verify.yaml がありません")
 	})
 
+	t.Run("解釈できない線の検証の workflow は、無いとは報告しない", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		i := slices.IndexFunc(srcs, func(s Source) bool { return s.File == "wf/"+lineVerifyFile })
+		require.GreaterOrEqual(t, i, 0)
+		srcs[i].Source = "on: [\n"
+		got := gateFindings(in, srcs)
+		assert.Contains(t, messages(got), "workflow を解釈できません")
+		assert.NotContains(t, messages(got), "line-verify.yaml がありません")
+	})
+
+	t.Run("解釈できない定期の検証の workflow は、無いとは報告しない", func(t *testing.T) {
+		t.Parallel()
+		got := sched("on: [\n")
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "workflow を解釈できません")
+	})
+
 	t.Run("定期の検証の workflow が schedule を持たなければ違反", func(t *testing.T) {
 		t.Parallel()
 		got := sched(strings.Replace(scheduledVerifySrc, "  schedule:\n    - cron: '7 3 * * *'\n", "", 1))
@@ -381,60 +361,26 @@ func Test_gateFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "schedule と workflow_dispatch のほかのイベント（push）")
 	})
 
-	t.Run("線の検証に待ちの job が無ければ違反", func(t *testing.T) {
+	t.Run("線の検証の判定の job が検査の呼び出しを待つ形なら違反", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
-		srcs[1].Source = withoutJob(lineVerifySrc, "settle")
-		got := gateFindings(in, srcs)
-		require.Len(t, got, 1, messages(got))
-		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 0）"}, got[0])
-	})
-
-	t.Run("線の検証に待ちの job が2つあれば違反", func(t *testing.T) {
-		t.Parallel()
-		srcs := valid()
-		srcs[1].Source = strings.Replace(lineVerifySrc, "  settle:\n", "  settle:\n    runs-on: x\n  settle:\n", 1)
-		got := gateFindings(in, srcs)
-		require.Len(t, got, 1, messages(got))
-		assert.Equal(t, lintreport.Finding{File: "wf/line-verify.yaml", Line: 1, Message: "job `settle` は 1 件必要です（実際: 2）"}, got[0])
-	})
-
-	t.Run("線の検証の call-* に if: always() を足せば、区間の違いとして違反", func(t *testing.T) {
-		t.Parallel()
-		srcs := valid()
-		srcs[1].Source = strings.Replace(lineVerifySrc, "    needs: [settle]\n", "    needs: [settle]\n    if: always()\n", 1)
+		srcs[1].Source = strings.Replace(lineVerifySrc, "    runs-on: x\n", "    runs-on: x\n    needs: [call-a]\n", 1)
 		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 1, messages(got))
-		assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います")
+		assert.Equal(t, "wf/line-verify.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "job `line-gate` に needs: を置けません")
 	})
 
-	t.Run("線の検証の待ちの job が待つだけの形でなければ違反", func(t *testing.T) {
+	t.Run("木の検査の workflow の生成した区間から線への push を外せば違反", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
-		srcs[1].Source = strings.Replace(lineVerifySrc, "  settle:\n    runs-on: x\n", "  settle:\n    runs-on: x\n    if: false\n", 1)
-		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
+		srcs[2].Source = strings.Replace(srcs[2].Source, "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n", "", 1)
+		require.NotEqual(t, valid()[2].Source, srcs[2].Source)
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 1, messages(got))
-		assert.Contains(t, got[0].Message, "job `settle` に if: を置けません")
-	})
-
-	t.Run("線の検証の call-* が待ちの job を待たなければ、区間の違いとして違反", func(t *testing.T) {
-		t.Parallel()
-		srcs := valid()
-		srcs[1].Source = strings.Replace(lineVerifySrc, "    needs: [settle]\n", "", 1)
-		got := gateFindings(in, srcs)
-		require.Len(t, got, 1, messages(got))
-		assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います")
-	})
-
-	t.Run("線の検証の判定の job が待ちの job を needs に持てば違反", func(t *testing.T) {
-		t.Parallel()
-		srcs := valid()
-		srcs[1].Source = strings.Replace(lineVerifySrc, "      # check-callers:end\n    if: always()", "      # check-callers:end\n      - settle\n    if: always()", 1)
-		require.NotEqual(t, lineVerifySrc, srcs[1].Source)
-		msgs := messages(gateFindings(in, srcs))
-		assert.Contains(t, msgs, "job `line-gate` の needs")
+		assert.Equal(t, "wf/a.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "検査の宣言から生成したものと違います")
 	})
 
 	t.Run("定期の検証の call-* に if: を足せば、区間の違いとして違反", func(t *testing.T) {
@@ -465,7 +411,6 @@ func Test_gateFindings(t *testing.T) {
 		empty := in
 		empty.decl = checksdecl.Decl{Checks: []checksdecl.Check{declCheck("b", "b.yaml", checksdecl.ScopeChange, true)}}
 		srcs := valid()
-		srcs[1].Source = strings.Replace(withoutJob(lineVerifySrc, "call-a"), "      - call-a\n", "", 1)
 		srcs[len(srcs)-1].Source = strings.Replace(withoutJob(scheduledVerifySrc, "call-a"), "      - call-a\n", "", 1)
 		var mine []lintreport.Finding
 		for _, f := range gateFindings(empty, srcs) {
@@ -573,6 +518,9 @@ func Test_parseWorkflow(t *testing.T) {
 		"pull_request の値が別名":         {"x-pr: &pr\n  paths: [x]\non:\n  pull_request: *pr\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n", 4, "別名（*）は使えません"},
 		"pull_request のマージキー":        {"x-pr: &pr\n  paths: [x]\non:\n  pull_request:\n    <<: *pr\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n", 5, "マージキー（<<）は使えません"},
 		"step の値が別名":                 {"x: &x echo\non: push\njobs:\n  a:\n    steps:\n      - run: *x\n", 6, "別名（*）は使えません"},
+		"2つ目の push が path で絞る":       {"on:\n  push:\n  push:\n    paths: [x]\njobs:\n  a:\n    runs-on: x\n", 3, "同じキー（push）の2つ目は使えません"},
+		"同じ id の job が2つ":            {"on: push\njobs:\n  a:\n    runs-on: x\n  a:\n    runs-on: x\n", 5, "同じキー（a）の2つ目は使えません"},
+		"最上位の on: が2つ":               {"on: push\non:\n  schedule:\njobs:\n  a:\n    runs-on: x\n", 2, "同じキー（on）の2つ目は使えません"},
 		"スカラーでないキー":                  {"on: push\njobs:\n  a:\n    ? [b]\n    : x\n", 4, "スカラーでないキーは使えません"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -677,12 +625,14 @@ func Test_opaqueNode(t *testing.T) {
 		line int
 		what string
 	}{
-		"マージキーも別名も無ければ0":         {"a: &x [b]\nc:\n  - d: e\n", 0, ""},
-		"深い mapping のマージキーの行を返す": {"a:\n  b:\n    - c: 1\n      <<: {d: 2}\n", 4, "マージキー（<<）"},
-		"配列の要素の別名の行を返す":          {"a: &x 1\nb:\n  - *x\n", 3, "別名（*）"},
-		"スカラーでないキーの行を返す":         {"? [a]\n: x\n", 1, "スカラーでないキー"},
-		"文書の順で最初のものを返す":          {"a: &x 1\nb: *x\n<<: {c: 1}\n", 2, "別名（*）"},
-		"引用符付きの << はマージキーではない":   {"'<<': x\n", 0, ""},
+		"マージキーも別名も無ければ0":            {"a: &x [b]\nc:\n  - d: e\n", 0, ""},
+		"深い mapping のマージキーの行を返す":    {"a:\n  b:\n    - c: 1\n      <<: {d: 2}\n", 4, "マージキー（<<）"},
+		"配列の要素の別名の行を返す":             {"a: &x 1\nb:\n  - *x\n", 3, "別名（*）"},
+		"スカラーでないキーの行を返す":            {"? [a]\n: x\n", 1, "スカラーでないキー"},
+		"文書の順で最初のものを返す":             {"a: &x 1\nb: *x\n<<: {c: 1}\n", 2, "別名（*）"},
+		"引用符付きの << はマージキーではない":      {"'<<': x\n", 0, ""},
+		"深い mapping の2つ目の同じキーの行を返す": {"a:\n  - b: 1\n    c: 2\n    b: 3\n", 4, "同じキー（b）の2つ目"},
+		"別の mapping の同じキーは2つ目ではない":  {"a:\n  b: 1\nc:\n  b: 2\n", 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1172,9 +1122,9 @@ func Test_directJobFindings(t *testing.T) {
 func Test_gateWorkflowFindings(t *testing.T) {
 	t.Parallel()
 
-	t.Run("call-* と判定の job が宣言と一致すれば違反0件", func(t *testing.T) {
+	t.Run("call-* と通知の job が宣言と一致すれば違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, gateWorkflowFindings(gateSpecAB(), parsed(t, "line-verify.yaml", callersSrc), "checks.json", nil))
+		assert.Empty(t, gateWorkflowFindings(gateSpecAB(), parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", nil))
 	})
 
 	for name, c := range map[string]struct {
@@ -1186,7 +1136,7 @@ func Test_gateWorkflowFindings(t *testing.T) {
 			[]string{"検査 `a` を呼ぶ job `call-a` がありません", "検査 `b` を呼ぶ job `call-b` がありません", "call-* の job は 0 件、checks.json の検査は 2 件です"},
 		},
 		"宣言に無い検査を呼ぶ": {
-			strings.Replace(callersSrc, "  line-gate:\n", "  call-z:\n    uses: ./.github/workflows/z.yaml\n  line-gate:\n", 1),
+			strings.Replace(callersSrc, "  notify-failure:\n", "  call-z:\n    uses: ./.github/workflows/z.yaml\n  notify-failure:\n", 1),
 			[]string{"job `call-z` は checks.json に無い検査を呼んでいます", "call-* の job は 3 件、checks.json の検査は 2 件です"},
 		},
 		"uses が別の workflow": {
@@ -1197,26 +1147,22 @@ func Test_gateWorkflowFindings(t *testing.T) {
 			strings.Replace(callersSrc, "    uses: ./.github/workflows/b.yaml\n", "    runs-on: x\n", 1),
 			[]string{"job `call-b` の uses: は `./.github/workflows/b.yaml` にします"},
 		},
-		"判定の job が無い": {
-			withoutJob(callersSrc, "line-gate"),
-			[]string{"job `line-gate` は 1 件必要です（実際: 0）"},
-		},
-		"判定の job が2件": {
-			callersSrc + jobOf(callersSrc, "line-gate"),
-			[]string{"job `line-gate` は 1 件必要です（実際: 2）"},
+		"通知の job が無い": {
+			withoutJob(callersSrc, "notify-failure"),
+			[]string{"job `notify-failure` は 1 件必要です（実際: 0）"},
 		},
 		"最上位に env: がある": {
 			strings.Replace(callersSrc, "jobs:\n", "env:\n  MAKEFLAGS: -n\njobs:\n", 1),
-			[]string{"line-verify.yaml の最上位に env: を置けません"},
+			[]string{"scheduled-verify.yaml の最上位に env: を置けません"},
 		},
 		"最上位に defaults: がある": {
 			strings.Replace(callersSrc, "jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n", 1),
-			[]string{"line-verify.yaml の最上位に defaults: を置けません"},
+			[]string{"scheduled-verify.yaml の最上位に defaults: を置けません"},
 		},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			got := gateWorkflowFindings(gateSpecAB(), parsed(t, "line-verify.yaml", c.src), "checks.json", nil)
+			got := gateWorkflowFindings(gateSpecAB(), parsed(t, "scheduled-verify.yaml", c.src), "checks.json", nil)
 			require.Len(t, got, len(c.want))
 			for i, w := range c.want {
 				assert.Contains(t, got[i].Message, w)
@@ -1226,18 +1172,18 @@ func Test_gateWorkflowFindings(t *testing.T) {
 
 	t.Run("同じ id の call-* が2つあれば件数の差として現れる", func(t *testing.T) {
 		t.Parallel()
-		src := strings.Replace(callersSrc, "  line-gate:\n", jobOf(callersSrc, "call-a")+"  line-gate:\n", 1)
-		got := gateWorkflowFindings(gateSpecAB(), parsed(t, "line-verify.yaml", src), "checks.json", nil)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
+		d.jobs = append(d.jobs, d.jobs[0])
+		got := gateWorkflowFindings(gateSpecAB(), d, "checks.json", nil)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "call-* の job は 3 件、checks.json の検査は 2 件です")
 	})
 
 }
 
-// regionSpec は、gateSpecAB に check-callers の対象（line-verify.yaml）と宣言を持たせたもの。
 func regionSpec() gateSpec {
 	s := gateSpecAB()
-	s.callers, s.decl = callerTarget(lineVerifyFile), checksdecl.Decl{Checks: s.checks}
+	s.callers, s.decl = callerTarget(scheduledVerifyFile), checksdecl.Decl{Checks: s.checks}
 	return s
 }
 
@@ -1253,29 +1199,29 @@ func regionCalled(t *testing.T) map[string]wfDoc {
 func Test_regionFindings(t *testing.T) {
 	t.Parallel()
 
-	const jobsMismatch = "line-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します"
-	const needsMismatch = "line-verify.yaml の check-callers の needs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します"
+	const jobsMismatch = "scheduled-verify.yaml の check-callers の jobs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します"
+	const needsMismatch = "scheduled-verify.yaml の check-callers の needs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("区間が宣言から作ったものと同じなら違反なし", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, regionFindings(regionSpec(), parsed(t, "line-verify.yaml", callersSrc), "checks.json", regionCalled(t)))
+			assert.Empty(t, regionFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", regionCalled(t)))
 		})
 
 		t.Run("呼ばれる workflow が無ければ、ほかの検査に任せて区間の違反にしない", func(t *testing.T) {
 			t.Parallel()
 			called := regionCalled(t)
 			delete(called, "b.yaml")
-			assert.Empty(t, regionFindings(regionSpec(), parsed(t, "line-verify.yaml", callersSrc), "checks.json", called))
+			assert.Empty(t, regionFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", called))
 		})
 
 		t.Run("検査が0件なら区間を作らない", func(t *testing.T) {
 			t.Parallel()
 			s := regionSpec()
 			s.checks, s.decl = nil, checksdecl.Decl{}
-			assert.Empty(t, regionFindings(s, parsed(t, "line-verify.yaml", callersSrc), "checks.json", regionCalled(t)))
+			assert.Empty(t, regionFindings(s, parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", regionCalled(t)))
 		})
 	})
 
@@ -1288,44 +1234,44 @@ func Test_regionFindings(t *testing.T) {
 		}{
 			"呼ぶ workflow を替える": {
 				"uses: ./.github/workflows/a.yaml\n", "uses: ./.github/workflows/b.yaml\n",
-				[]lintreport.Finding{{File: "line-verify.yaml", Line: 10, Message: jobsMismatch}},
+				[]lintreport.Finding{{File: "scheduled-verify.yaml", Line: 6, Message: jobsMismatch}},
 			},
 			"with: を足す": {
 				"uses: ./.github/workflows/a.yaml\n", "uses: ./.github/workflows/a.yaml\n    with:\n      x: y\n",
-				[]lintreport.Finding{{File: "line-verify.yaml", Line: 10, Message: jobsMismatch}},
+				[]lintreport.Finding{{File: "scheduled-verify.yaml", Line: 6, Message: jobsMismatch}},
 			},
 			"権限を変える": {
 				"      contents: read\n\n", "      contents: write\n\n",
-				[]lintreport.Finding{{File: "line-verify.yaml", Line: 10, Message: jobsMismatch}},
+				[]lintreport.Finding{{File: "scheduled-verify.yaml", Line: 6, Message: jobsMismatch}},
 			},
 			"集める job の needs から呼び出しを外す": {
 				"      - call-b\n", "",
-				[]lintreport.Finding{{File: "line-verify.yaml", Line: 25, Message: needsMismatch}},
+				[]lintreport.Finding{{File: "scheduled-verify.yaml", Line: 19, Message: needsMismatch}},
 			},
 		} {
 			t.Run(name+"と、印の行を名指して落とす", func(t *testing.T) {
 				t.Parallel()
 				src := strings.Replace(callersSrc, c.old, c.new, 1)
 				require.NotEqual(t, callersSrc, src)
-				assert.Equal(t, c.want, regionFindings(regionSpec(), parsed(t, "line-verify.yaml", src), "checks.json", regionCalled(t)))
+				assert.Equal(t, c.want, regionFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", src), "checks.json", regionCalled(t)))
 			})
 		}
 
 		t.Run("印を読めなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			src := strings.Replace(callersSrc, "      # check-callers:begin needs\n", "", 1)
-			got := regionFindings(regionSpec(), parsed(t, "line-verify.yaml", src), "checks.json", regionCalled(t))
+			got := regionFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", src), "checks.json", regionCalled(t))
 			require.Len(t, got, 1)
-			assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の印を読めません")
+			assert.Contains(t, got[0].Message, "scheduled-verify.yaml の check-callers の印を読めません")
 		})
 
 		t.Run("呼ばれる workflow から区間を作れなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			called := regionCalled(t)
 			called["b.yaml"] = parsed(t, "b.yaml", "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n")
-			got := regionFindings(regionSpec(), parsed(t, "line-verify.yaml", callersSrc), "checks.json", called)
+			got := regionFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", called)
 			require.Len(t, got, 1)
-			assert.Contains(t, got[0].Message, "line-verify.yaml の check-callers の区間を checks.json から作れません")
+			assert.Contains(t, got[0].Message, "scheduled-verify.yaml の check-callers の区間を checks.json から作れません")
 		})
 	})
 }
@@ -1335,11 +1281,11 @@ func Test_callerSetFindings_check_callers(t *testing.T) {
 
 	t.Run("区間の外の call-* の job は件数の差として落とす", func(t *testing.T) {
 		t.Parallel()
-		src := strings.Replace(callersSrc, "  line-gate:\n", "  call-x:\n    uses: ./.github/workflows/a.yaml\n  line-gate:\n", 1)
-		got, _ := callerSetFindings(regionSpec(), parsed(t, "line-verify.yaml", src), "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), parsed(t, "line-verify.yaml", src)).callers)
+		src := strings.Replace(callersSrc, "  notify-failure:\n", "  call-x:\n    uses: ./.github/workflows/a.yaml\n  notify-failure:\n", 1)
+		got, _ := callerSetFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", src), "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), parsed(t, "scheduled-verify.yaml", src)).callers)
 		assert.Equal(t, []lintreport.Finding{
-			{File: "line-verify.yaml", Line: 23, Message: "job `call-x` が check-callers の jobs の区間（10-22 行目）の外にあります"},
-			{File: "line-verify.yaml", Line: 1, Message: "call-* の job は 3 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"},
+			{File: "scheduled-verify.yaml", Line: 17, Message: "job `call-x` が check-callers の jobs の区間（6-16 行目）の外にあります"},
+			{File: "scheduled-verify.yaml", Line: 1, Message: "call-* の job は 3 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"},
 		}, got)
 	})
 
@@ -1353,19 +1299,19 @@ func Test_callerSetFindings_check_callers(t *testing.T) {
 		src := strings.Replace(callersSrc, jobsRegion, strings.Replace(body, "a.yaml", "b.yaml", 1), 1)
 		src = strings.Replace(src, needsRegion, "      - call-a\n      - call-b\n", 1)
 		src = strings.Replace(src, "jobs:\n", "x: |\n"+jobsRegion+needsRegion+"jobs:\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		got, _ := callerSetFindings(regionSpec(), d, "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), d).callers)
 		msgs := messages(got)
 		require.Len(t, got, 4, msgs)
-		assert.Contains(t, msgs, "job `call-a` が check-callers の jobs の区間（4-16 行目）の外にあります")
-		assert.Contains(t, msgs, "job `call-b` が check-callers の jobs の区間（4-16 行目）の外にあります")
-		assert.Contains(t, msgs, "job `line-gate` の needs の `call-a` が check-callers の needs の区間（17-20 行目）の外にあります")
-		assert.Contains(t, msgs, "job `line-gate` の needs の `call-b` が check-callers の needs の区間（17-20 行目）の外にあります")
+		assert.Contains(t, msgs, "job `call-a` が check-callers の jobs の区間（6-16 行目）の外にあります")
+		assert.Contains(t, msgs, "job `call-b` が check-callers の jobs の区間（6-16 行目）の外にあります")
+		assert.Contains(t, msgs, "job `notify-failure` の needs の `call-a` が check-callers の needs の区間（17-20 行目）の外にあります")
+		assert.Contains(t, msgs, "job `notify-failure` の needs の `call-b` が check-callers の needs の区間（17-20 行目）の外にあります")
 	})
 
 	t.Run("区間が宣言どおりなら、呼び出しの job ごとの形を見ない", func(t *testing.T) {
 		t.Parallel()
-		got, ids := callerSetFindings(regionSpec(), parsed(t, "line-verify.yaml", callersSrc), "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), parsed(t, "line-verify.yaml", callersSrc)).callers)
+		got, ids := callerSetFindings(regionSpec(), parsed(t, "scheduled-verify.yaml", callersSrc), "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), parsed(t, "scheduled-verify.yaml", callersSrc)).callers)
 		assert.Empty(t, got)
 		assert.Equal(t, []string{"call-a", "call-b"}, ids)
 	})
@@ -1376,16 +1322,16 @@ func Test_placementFindings(t *testing.T) {
 
 	t.Run("区間の中の job と needs は違反なし", func(t *testing.T) {
 		t.Parallel()
-		d := parsed(t, "line-verify.yaml", callersSrc)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
 		assert.Empty(t, placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
 	})
 
 	t.Run("集める job の needs の call-* が区間の外の行に在れば落とす", func(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(callersSrc, "    needs:\n", "    needs:\n      - call-a\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
-		assert.Equal(t, []lintreport.Finding{{File: "line-verify.yaml", Line: 25,
-			Message: "job `line-gate` の needs の `call-a` が check-callers の needs の区間（26-29 行目）の外にあります"}},
+		d := parsed(t, "scheduled-verify.yaml", src)
+		assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 19,
+			Message: "job `notify-failure` の needs の `call-a` が check-callers の needs の区間（20-23 行目）の外にあります"}},
 			placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
 	})
 
@@ -1393,12 +1339,12 @@ func Test_placementFindings(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(callersSrc, "    needs:\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
 			"    needs: [call-a, call-b]\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		got := placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers)
 		require.Len(t, got, 2, messages(got))
 		assert.Equal(t, []string{
-			"job `line-gate` の needs の `call-a` が check-callers の needs の区間（26-27 行目）の外にあります",
-			"job `line-gate` の needs の `call-b` が check-callers の needs の区間（26-27 行目）の外にあります",
+			"job `notify-failure` の needs の `call-a` が check-callers の needs の区間（20-21 行目）の外にあります",
+			"job `notify-failure` の needs の `call-b` が check-callers の needs の区間（20-21 行目）の外にあります",
 		}, []string{got[0].Message, got[1].Message})
 	})
 
@@ -1406,102 +1352,30 @@ func Test_placementFindings(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(callersSrc, "    needs:\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
 			"    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		assert.Empty(t, placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers))
 		msgs := messages(gateWorkflowFindings(regionSpec(), d, "checks.json", regionCalled(t)))
-		assert.Contains(t, msgs, "line-verify.yaml の check-callers の needs の区間が、checks.json から作ったものと違います")
+		assert.Contains(t, msgs, "scheduled-verify.yaml の check-callers の needs の区間が、checks.json から作ったものと違います")
 		assert.Contains(t, msgs, "needs: に `call-a` がありません")
 	})
 
 	t.Run("集める job の needs が並びでなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(callersSrc, "    needs:\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
-			"    needs: settle\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
+			"    needs: other\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		got := placementFindings(regionSpec(), d, classifyGateJobs(regionSpec(), d).callers)
 		require.Len(t, got, 1, messages(got))
-		assert.Contains(t, got[0].Message, "job `line-gate` の needs: が並びでなく")
+		assert.Contains(t, got[0].Message, "job `notify-failure` の needs: が並びでなく")
 	})
 
 	t.Run("集める job を持たない workflow は needs を見ない", func(t *testing.T) {
 		t.Parallel()
 		s := regionSpec()
-		s.callers = &checkcallers.Target{File: "line-verify.yaml"}
+		s.callers = &checkcallers.Target{File: "scheduled-verify.yaml"}
 		src := strings.Replace(callersSrc, "    needs:\n", "    needs:\n      - call-a\n", 1)
-		d := parsed(t, "line-verify.yaml", src)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		assert.Empty(t, placementFindings(s, d, classifyGateJobs(s, d).callers))
-	})
-}
-
-func Test_waitFindings(t *testing.T) {
-	t.Parallel()
-
-	const good = "  settle:\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      contents: none\n    steps:\n      - name: Wait\n        run: sleep 60\n"
-	wait := func(t *testing.T, job string) (wfDoc, wfJob) {
-		t.Helper()
-		d := parsed(t, "line-verify.yaml", "on:\n  push:\njobs:\n"+job)
-		return d, d.jobs[0]
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("権限の無い sleep の step だけの job は違反なし", func(t *testing.T) {
-			t.Parallel()
-			d, j := wait(t, good)
-			assert.Empty(t, waitFindings(d, j))
-		})
-
-		t.Run("egress が生成した三つ組の後ろの sleep の step だけの job は違反なし", func(t *testing.T) {
-			t.Parallel()
-			triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
-			d, j := wait(t, strings.Replace(good, "    steps:\n", "    steps:\n"+triple, 1))
-			assert.Empty(t, waitFindings(d, j))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, c := range map[string]struct{ old, new, want string }{
-			"needs を置く":              {"    runs-on: x\n", "    runs-on: x\n    needs: other\n", "job `settle` に needs: を置けません"},
-			"if を置く":                 {"    runs-on: x\n", "    runs-on: x\n    if: false\n", "job `settle` に if: を置けません"},
-			"continue-on-error を置く":  {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "job `settle` に continue-on-error: を置けません"},
-			"権限を持つ":                  {"      contents: none\n", "      contents: read\n", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
-			"権限を空の mapping にする":      {"    permissions:\n      contents: none\n", "    permissions: {}\n", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
-			"permissions を欠く":        {"    permissions:\n      contents: none\n", "", "job `settle` の permissions は、権限を1行ずつ `none` で書きます"},
-			"sleep でない step を足す":     {"        run: sleep 60\n", "        run: sleep 60\n      - run: echo x >> \"$GITHUB_OUTPUT\"\n", "の step は、egress の生成した三つ組のほかに `name` と `run: sleep <秒>` だけを持つものにします"},
-			"sleep の step に env を足す": {"        run: sleep 60\n", "        run: sleep 60\n        env:\n          X: y\n", "の step は、egress の生成した三つ組のほかに"},
-			"sleep の後ろにコマンドを続ける":     {"        run: sleep 60\n", "        run: sleep 60 && true\n", "の step は、egress の生成した三つ組のほかに"},
-			"sleep の step が2つ":       {"        run: sleep 60\n", "        run: sleep 60\n      - run: sleep 1\n", "job `settle` に `sleep <秒>` の step は 1 件必要です（実際: 2）"},
-			"steps が無い":              {"    steps:\n      - name: Wait\n        run: sleep 60\n", "", "job `settle` に steps の一覧がありません"},
-		} {
-			t.Run(name+"と落とす", func(t *testing.T) {
-				t.Parallel()
-				src := strings.Replace(good, c.old, c.new, 1)
-				require.NotEqual(t, good, src)
-				d, j := wait(t, src)
-				assert.Contains(t, messages(waitFindings(d, j)), c.want)
-			})
-		}
-
-		t.Run("行で分けると見えない書き方の step を三つ組の前に置けば、三つ組を飛ばさずに落とす", func(t *testing.T) {
-			t.Parallel()
-			triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
-			hidden := "      -\n        run: echo x\n"
-			d, j := wait(t, strings.Replace(good, "    steps:\n", "    steps:\n"+hidden+triple, 1))
-			got := waitFindings(d, j)
-			require.NotEmpty(t, got)
-			assert.Equal(t, 11, got[0].Line, messages(got))
-			assert.Contains(t, got[0].Message, "の step は、egress の生成した三つ組のほかに")
-		})
-
-		t.Run("sleep の step が無ければ落とす", func(t *testing.T) {
-			t.Parallel()
-			d, j := wait(t, strings.Replace(good, "      - name: Wait\n        run: sleep 60\n", "      - name: Wait\n        run: echo\n", 1))
-			msgs := messages(waitFindings(d, j))
-			assert.Contains(t, msgs, "job `settle` に `sleep <秒>` の step は 1 件必要です（実際: 0）")
-		})
 	})
 }
 
@@ -1511,7 +1385,7 @@ func Test_generatedTriple(t *testing.T) {
 	triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
 	job := func(t *testing.T, steps string) (wfDoc, wfJob, *yaml.Node) {
 		t.Helper()
-		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  settle:\n    runs-on: x\n    steps:\n"+steps)
+		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: x\n    steps:\n"+steps)
 		_, s := d.jobs[0].get("steps")
 		return d, d.jobs[0], s
 	}
@@ -1522,15 +1396,6 @@ func Test_generatedTriple(t *testing.T) {
 	d, j, s = job(t, "      -\n        run: echo x\n"+triple)
 	require.NotEmpty(t, hardenLines(d, j.id), "行で分けた先頭は三つ組として検出される")
 	assert.Equal(t, 0, generatedTriple(d, j, s), "行で分けると見えない step が前に在れば飛ばさない")
-}
-
-func Test_allNone(t *testing.T) {
-	t.Parallel()
-	assert.True(t, allNone(yamlNode(t, "contents: none\nactions: none\n")))
-	assert.False(t, allNone(yamlNode(t, "contents: none\nactions: read\n")))
-	assert.False(t, allNone(yamlNode(t, "{}\n")), "空の mapping")
-	assert.False(t, allNone(yamlNode(t, "read-all\n")), "mapping でない")
-	assert.False(t, allNone(nil))
 }
 
 func Test_onlyKeys(t *testing.T) {
@@ -1549,7 +1414,7 @@ func Test_regionCallerFindings(t *testing.T) {
 		s.calledShape = func(d wfDoc) []lintreport.Finding {
 			return []lintreport.Finding{{File: d.file, Line: 1, Message: "形が違います"}}
 		}
-		d := parsed(t, "line-verify.yaml", callersSrc)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
 		assert.Equal(t, []lintreport.Finding{
 			{File: "a.yaml", Line: 1, Message: "形が違います"},
 			{File: "b.yaml", Line: 1, Message: "形が違います"},
@@ -1563,48 +1428,48 @@ func Test_regionCallerFindings(t *testing.T) {
 		s.calledShape = func(d wfDoc) []lintreport.Finding { seen = append(seen, d.file); return nil }
 		called := regionCalled(t)
 		delete(called, "b.yaml")
-		d := parsed(t, "line-verify.yaml", callersSrc)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
 		assert.Empty(t, regionCallerFindings(s, d, "checks.json", called, classifyGateJobs(s, d).callers))
 		assert.Equal(t, []string{"a.yaml"}, seen)
 	})
 
 	t.Run("件数が合わなければ落とす", func(t *testing.T) {
 		t.Parallel()
-		d := parsed(t, "line-verify.yaml", callersSrc)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
 		got := regionCallerFindings(regionSpec(), d, "checks.json", regionCalled(t), classifyGateJobs(regionSpec(), d).callers[:1])
-		assert.Equal(t, []lintreport.Finding{{File: "line-verify.yaml", Line: 1,
+		assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 1,
 			Message: "call-* の job は 1 件、checks.json の検査は 2 件です。call-* の job は check-callers の区間の外に置けません"}}, got)
 	})
 }
 
 func Test_jobPlacement(t *testing.T) {
 	t.Parallel()
-	d := parsed(t, "line-verify.yaml", callersSrc)
+	d := parsed(t, "scheduled-verify.yaml", callersSrc)
 	callers := classifyGateJobs(regionSpec(), d).callers
 	assert.Empty(t, jobPlacement(d, callers))
-	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 23})
-	assert.Equal(t, []lintreport.Finding{{File: "line-verify.yaml", Line: 23, Message: "job `call-x` が check-callers の jobs の区間（10-22 行目）の外にあります"}}, jobPlacement(d, outside))
-	assert.Empty(t, jobPlacement(parsed(t, "line-verify.yaml", "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}), "区間が無ければ見ない（印の欠けは区間の照合が落とす）")
+	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 17})
+	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 17, Message: "job `call-x` が check-callers の jobs の区間（6-16 行目）の外にあります"}}, jobPlacement(d, outside))
+	assert.Empty(t, jobPlacement(parsed(t, "scheduled-verify.yaml", "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}), "区間が無ければ見ない（印の欠けは区間の照合が落とす）")
 }
 
 func Test_needsPlacement(t *testing.T) {
 	t.Parallel()
 	gate := func(t *testing.T, src string) (wfDoc, wfJob) {
 		t.Helper()
-		d := parsed(t, "line-verify.yaml", src)
+		d := parsed(t, "scheduled-verify.yaml", src)
 		for _, j := range d.jobs {
-			if j.id == "line-gate" {
+			if j.id == "notify-failure" {
 				return d, j
 			}
 		}
-		t.Fatal("line-gate が無い")
+		t.Fatal("notify-failure が無い")
 		return wfDoc{}, wfJob{}
 	}
 	d, j := gate(t, callersSrc)
 	assert.Empty(t, needsPlacement(d, j))
 	d, j = gate(t, strings.Replace(callersSrc, "    needs:\n", "    needs:\n      - call-a\n", 1))
-	assert.Equal(t, []lintreport.Finding{{File: "line-verify.yaml", Line: 25,
-		Message: "job `line-gate` の needs の `call-a` が check-callers の needs の区間（26-29 行目）の外にあります"}}, needsPlacement(d, j))
+	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 19,
+		Message: "job `notify-failure` の needs の `call-a` が check-callers の needs の区間（20-23 行目）の外にあります"}}, needsPlacement(d, j))
 	d, j = gate(t, strings.Replace(callersSrc, "    needs:\n      # check-callers:begin needs\n      - call-a\n      - call-b\n      # check-callers:end\n",
 		"    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", 1))
 	assert.Empty(t, needsPlacement(d, j), "null の needs は並びとみなす")
@@ -1612,7 +1477,7 @@ func Test_needsPlacement(t *testing.T) {
 		"    needs: !!null [call-a]\n    x:\n      # check-callers:begin needs\n      # check-callers:end\n", 1))
 	got := needsPlacement(d, j)
 	require.Len(t, got, 1, messages(got))
-	assert.Contains(t, got[0].Message, "job `line-gate` の needs の `call-a` が check-callers の needs の区間", "null の tag を付けた並びも項ごとに照らす")
+	assert.Contains(t, got[0].Message, "job `notify-failure` の needs の `call-a` が check-callers の needs の区間", "null の tag を付けた並びも項ごとに照らす")
 }
 
 func Test_regionSpan(t *testing.T) {
@@ -1638,11 +1503,9 @@ func Test_markerLine(t *testing.T) {
 
 func Test_callerTarget(t *testing.T) {
 	t.Parallel()
-	for _, f := range []string{lineVerifyFile, scheduledVerifyFile} {
-		got := callerTarget(f)
-		require.NotNil(t, got, f)
-		assert.Equal(t, f, got.File)
-	}
+	got := callerTarget(scheduledVerifyFile)
+	require.NotNil(t, got)
+	assert.Equal(t, scheduledVerifyFile, got.File)
 	assert.Nil(t, callerTarget("other.yaml"))
 	assert.Nil(t, callerTarget(prGateFile), "gate は検査を呼ばない")
 }
@@ -1695,7 +1558,7 @@ func Test_hardenLines(t *testing.T) {
 	t.Parallel()
 
 	triple := strings.Join(harden.Render("        uses: "+harden.Action+"@x", nil), "\n") + "\n"
-	src := "on: push\njobs:\n  other:\n    runs-on: x\n  gate:\n    runs-on: x\n    steps:\n" + triple + "      - run: make ci-line-gate RUNNER_MODE=host\n"
+	src := "on: push\njobs:\n  other:\n    runs-on: x\n  gate:\n    runs-on: x\n    steps:\n" + triple + "      - run: make x RUNNER_MODE=host\n"
 	d := parsed(t, "g.yaml", src)
 
 	t.Run("job の先頭の生成した三つ組の行を返す", func(t *testing.T) {
@@ -1789,7 +1652,7 @@ func Test_unwrapExpr(t *testing.T) {
 func Test_stepFindings(t *testing.T) {
 	t.Parallel()
 
-	judgeStep := "      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-line-gate RUNNER_MODE=host\n"
+	judgeBody := "      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-needs-judge RUNNER_MODE=host\n"
 	triple := strings.Join(harden.Render("        uses: "+harden.Action+"@x", nil), "\n") + "\n"
 	find := func(t *testing.T, body string, s stepSpec) []lintreport.Finding {
 		t.Helper()
@@ -1800,20 +1663,20 @@ func Test_stepFindings(t *testing.T) {
 
 	t.Run("inline の無い stepSpec は、正本と同じ download の step も run: として拒む", func(t *testing.T) {
 		t.Parallel()
-		f := find(t, steps(downloadStep, judgeStep), lineStep)
+		f := find(t, steps(downloadStep, judgeBody), judgeStep)
 		assert.Contains(t, messages(f), "判定の step より前の step に run: を置けません")
 	})
 
 	t.Run("inline を持つ stepSpec は、正本と同じ download の step を認める", func(t *testing.T) {
 		t.Parallel()
-		spec := lineStep
+		spec := judgeStep
 		spec.inline = download()
-		assert.Empty(t, messages(find(t, steps(downloadStep, judgeStep), spec)))
+		assert.Empty(t, messages(find(t, steps(downloadStep, judgeBody), spec)))
 	})
 
 	t.Run("違反は違反の key の行と、step の行に付く", func(t *testing.T) {
 		t.Parallel()
-		got := find(t, "    env:\n      A: b\n"+steps("      - shell: sh\n        env:\n          NEEDS: x\n        run: make ci-line-gate RUNNER_MODE=host\n"), lineStep)
+		got := find(t, "    env:\n      A: b\n"+steps("      - shell: sh\n        env:\n          NEEDS: x\n        run: make ci-needs-judge RUNNER_MODE=host\n"), judgeStep)
 		lines := make([]int, 0, len(got))
 		for _, f := range got {
 			lines = append(lines, f.Line)
@@ -1823,10 +1686,10 @@ func Test_stepFindings(t *testing.T) {
 
 	t.Run("run: が違えば run: の行、判定の step が無ければ job の行に付く", func(t *testing.T) {
 		t.Parallel()
-		got := find(t, steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-line-gate RUNNER_MODE=host || true\n"), lineStep)
+		got := find(t, steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-needs-judge RUNNER_MODE=host || true\n"), judgeStep)
 		require.Len(t, got, 1)
 		assert.Equal(t, 8, got[0].Line)
-		got = find(t, steps("      - uses: actions/checkout@x\n"), lineStep)
+		got = find(t, steps("      - uses: actions/checkout@x\n"), judgeStep)
 		require.Len(t, got, 1)
 		assert.Equal(t, 3, got[0].Line)
 	})
@@ -1835,10 +1698,10 @@ func Test_stepFindings(t *testing.T) {
 		body string
 		spec stepSpec
 	}{
-		"判定の step が1つ":                   {steps("      - uses: actions/checkout@x\n", judgeStep), lineStep},
-		"判定の step の後ろの step は run: を持てる": {steps(judgeStep, "      - continue-on-error: true\n        run: sleep 1\n"), lineStep},
-		"run: の前後の空白は字面の差にしない":           {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: |\n          make ci-line-gate RUNNER_MODE=host\n"), lineStep},
-		"前に生成した bullfrog の三つ組がある":        {steps(triple, "      - uses: actions/checkout@x\n", judgeStep), lineStep},
+		"判定の step が1つ":                   {steps("      - uses: actions/checkout@x\n", judgeBody), judgeStep},
+		"判定の step の後ろの step は run: を持てる": {steps(judgeBody, "      - continue-on-error: true\n        run: sleep 1\n"), judgeStep},
+		"run: の前後の空白は字面の差にしない":           {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: |\n          make ci-needs-judge RUNNER_MODE=host\n"), judgeStep},
+		"前に生成した bullfrog の三つ組がある":        {steps(triple, "      - uses: actions/checkout@x\n", judgeBody), judgeStep},
 	} {
 		t.Run(name+"なら違反0件", func(t *testing.T) {
 			t.Parallel()
@@ -1851,31 +1714,31 @@ func Test_stepFindings(t *testing.T) {
 		spec stepSpec
 		want []string
 	}{
-		"steps が無い":                     {"", lineStep, []string{"steps の一覧がありません"}},
-		"steps が一覧でない":                  {"    steps: x\n", lineStep, []string{"steps の一覧がありません"}},
-		"判定の step が無い":                  {steps("      - uses: actions/checkout@x\n"), lineStep, []string{"（実際: 0）"}},
-		"判定の step が2つ":                  {steps(judgeStep, judgeStep), lineStep, []string{"（実際: 2）"}},
-		"別の入口を起動する step が並ぶ":            {steps(judgeStep, "      - run: make ci-needs-judge RUNNER_MODE=host\n"), lineStep, []string{"（実際: 2）"}},
-		"|| で失敗を打ち消す":                   {steps(strings.Replace(judgeStep, "RUNNER_MODE=host", "RUNNER_MODE=host || true", 1)), lineStep, []string{"run: は `make ci-line-gate RUNNER_MODE=host` にします"}},
-		"; で後続を足す":                      {steps(strings.Replace(judgeStep, "RUNNER_MODE=host", "RUNNER_MODE=host; exit 0", 1)), lineStep, []string{"run: は `make ci-line-gate RUNNER_MODE=host` にします"}},
-		"別の入口を判定に使う":                    {steps(strings.Replace(judgeStep, "ci-line-gate", "ci-needs-judge", 1)), lineStep, []string{"run: は `make ci-line-gate RUNNER_MODE=host` にします"}},
-		"判定の step が continue-on-error":  {steps("      - continue-on-error: true\n        " + strings.TrimPrefix(judgeStep, "      - ")), lineStep, []string{"continue-on-error: を置けません"}},
-		"判定の step が if:":                {steps("      - if: false\n        " + strings.TrimPrefix(judgeStep, "      - ")), lineStep, []string{"if: を置けません"}},
-		"判定の step が shell:":             {steps("      - shell: bash -c 'exit 0' {0}\n        " + strings.TrimPrefix(judgeStep, "      - ")), lineStep, []string{"判定の step に shell: を置けません"}},
-		"判定の step が working-directory:": {steps("      - working-directory: x\n        " + strings.TrimPrefix(judgeStep, "      - ")), lineStep, []string{"判定の step に working-directory: を置けません"}},
-		"判定の step が id:":                {steps("      - id: judge\n        " + strings.TrimPrefix(judgeStep, "      - ")), lineStep, []string{"判定の step に id: を置けません"}},
-		"判定の step の env に MAKEFLAGS":    {steps(strings.Replace(judgeStep, "        run:", "          MAKEFLAGS: -n\n        run:", 1)), lineStep, []string{"env に `MAKEFLAGS` を置けません"}},
-		"判定の step の env に BASE_SHA":     {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n          BASE_SHA: a\n        run: make ci-line-gate RUNNER_MODE=host\n"), lineStep, []string{"env に `BASE_SHA` を置けません"}},
-		"判定の step の env が mapping でない":  {steps("      - env: x\n        run: make ci-line-gate RUNNER_MODE=host\n"), lineStep, []string{"env: を読めません", "NEEDS は `${{ toJSON(needs) }}` にします"}},
-		"job が continue-on-error":       {"    continue-on-error: true\n" + steps(judgeStep), lineStep, []string{"job `gate` に continue-on-error を置けません"}},
-		"job が env:":                    {"    env:\n      MAKEFLAGS: -n\n" + steps(judgeStep), lineStep, []string{"job `gate` に env: を置けません"}},
-		"job が defaults:":               {"    defaults:\n      run:\n        shell: sh\n" + steps(judgeStep), lineStep, []string{"job `gate` に defaults: を置けません"}},
-		"job が container:":              {"    container: alpine\n" + steps(judgeStep), lineStep, []string{"job `gate` に container: を置けません"}},
-		"判定の step より前の run:":            {steps("      - run: echo MAKEFLAGS=-n >> \"$GITHUB_ENV\"\n", judgeStep), lineStep, []string{"判定の step より前の step に run: を置けません"}},
-		"三つ組より前の run:":                  {steps("      - run: echo x\n", triple, judgeStep), lineStep, []string{"判定の step より前の step に run: を置けません", "判定の step より前の step に run: を置けません"}},
-		"生成と違う回復の step の run:":          {steps(strings.Replace(triple, harden.RecoveryScript()[1], harden.RecoveryScript()[1]+" && echo MAKEFLAGS=-n >> \"$GITHUB_ENV\"", 1), judgeStep), lineStep, []string{"判定の step より前の step に run: を置けません"}},
-		"NEEDS が無い":                     {steps("      - run: make ci-line-gate RUNNER_MODE=host\n"), lineStep, []string{"NEEDS は `${{ toJSON(needs) }}` にします"}},
-		"NEEDS が別の値":                    {steps(strings.Replace(judgeStep, "toJSON(needs)", "'{}'", 1)), lineStep, []string{"NEEDS は `${{ toJSON(needs) }}` にします"}},
+		"steps が無い":                     {"", judgeStep, []string{"steps の一覧がありません"}},
+		"steps が一覧でない":                  {"    steps: x\n", judgeStep, []string{"steps の一覧がありません"}},
+		"判定の step が無い":                  {steps("      - uses: actions/checkout@x\n"), judgeStep, []string{"（実際: 0）"}},
+		"判定の step が2つ":                  {steps(judgeBody, judgeBody), judgeStep, []string{"（実際: 2）"}},
+		"同じ入口を起動する step が並ぶ":            {steps(judgeBody, "      - run: make ci-needs-judge RUNNER_MODE=host\n"), judgeStep, []string{"（実際: 2）"}},
+		"|| で失敗を打ち消す":                   {steps(strings.Replace(judgeBody, "RUNNER_MODE=host", "RUNNER_MODE=host || true", 1)), judgeStep, []string{"run: は `make ci-needs-judge RUNNER_MODE=host` にします"}},
+		"; で後続を足す":                      {steps(strings.Replace(judgeBody, "RUNNER_MODE=host", "RUNNER_MODE=host; exit 0", 1)), judgeStep, []string{"run: は `make ci-needs-judge RUNNER_MODE=host` にします"}},
+		"別の入口を判定に使う":                    {steps(strings.Replace(judgeBody, "ci-needs-judge", "ci-gate-poll", 1)), judgeStep, []string{"（実際: 0）"}},
+		"判定の step が continue-on-error":  {steps("      - continue-on-error: true\n        " + strings.TrimPrefix(judgeBody, "      - ")), judgeStep, []string{"continue-on-error: を置けません"}},
+		"判定の step が if:":                {steps("      - if: false\n        " + strings.TrimPrefix(judgeBody, "      - ")), judgeStep, []string{"if: を置けません"}},
+		"判定の step が shell:":             {steps("      - shell: bash -c 'exit 0' {0}\n        " + strings.TrimPrefix(judgeBody, "      - ")), judgeStep, []string{"判定の step に shell: を置けません"}},
+		"判定の step が working-directory:": {steps("      - working-directory: x\n        " + strings.TrimPrefix(judgeBody, "      - ")), judgeStep, []string{"判定の step に working-directory: を置けません"}},
+		"判定の step が id:":                {steps("      - id: judge\n        " + strings.TrimPrefix(judgeBody, "      - ")), judgeStep, []string{"判定の step に id: を置けません"}},
+		"判定の step の env に MAKEFLAGS":    {steps(strings.Replace(judgeBody, "        run:", "          MAKEFLAGS: -n\n        run:", 1)), judgeStep, []string{"env に `MAKEFLAGS` を置けません"}},
+		"判定の step の env に BASE_SHA":     {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n          BASE_SHA: a\n        run: make ci-needs-judge RUNNER_MODE=host\n"), judgeStep, []string{"env に `BASE_SHA` を置けません"}},
+		"判定の step の env が mapping でない":  {steps("      - env: x\n        run: make ci-needs-judge RUNNER_MODE=host\n"), judgeStep, []string{"env: を読めません", "NEEDS は `${{ toJSON(needs) }}` にします"}},
+		"job が continue-on-error":       {"    continue-on-error: true\n" + steps(judgeBody), judgeStep, []string{"job `gate` に continue-on-error を置けません"}},
+		"job が env:":                    {"    env:\n      MAKEFLAGS: -n\n" + steps(judgeBody), judgeStep, []string{"job `gate` に env: を置けません"}},
+		"job が defaults:":               {"    defaults:\n      run:\n        shell: sh\n" + steps(judgeBody), judgeStep, []string{"job `gate` に defaults: を置けません"}},
+		"job が container:":              {"    container: alpine\n" + steps(judgeBody), judgeStep, []string{"job `gate` に container: を置けません"}},
+		"判定の step より前の run:":            {steps("      - run: echo MAKEFLAGS=-n >> \"$GITHUB_ENV\"\n", judgeBody), judgeStep, []string{"判定の step より前の step に run: を置けません"}},
+		"三つ組より前の run:":                  {steps("      - run: echo x\n", triple, judgeBody), judgeStep, []string{"判定の step より前の step に run: を置けません", "判定の step より前の step に run: を置けません"}},
+		"生成と違う回復の step の run:":          {steps(strings.Replace(triple, harden.RecoveryScript()[1], harden.RecoveryScript()[1]+" && echo MAKEFLAGS=-n >> \"$GITHUB_ENV\"", 1), judgeBody), judgeStep, []string{"判定の step より前の step に run: を置けません"}},
+		"NEEDS が無い":                     {steps("      - run: make ci-needs-judge RUNNER_MODE=host\n"), judgeStep, []string{"NEEDS は `${{ toJSON(needs) }}` にします"}},
+		"NEEDS が別の値":                    {steps(strings.Replace(judgeBody, "toJSON(needs)", "'{}'", 1)), judgeStep, []string{"NEEDS は `${{ toJSON(needs) }}` にします"}},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -1999,14 +1862,15 @@ func Test_lineVerifyTriggerFindings(t *testing.T) {
 
 	find := func(t *testing.T, on string) []lintreport.Finding {
 		t.Helper()
-		return lineVerifyTriggerFindings(parsed(t, lineVerifyFile, on+"jobs:\n  line-gate:\n    runs-on: x\n"))
+		return lineVerifyTriggerFindings(parsed(t, lineVerifyFile, on+"jobs:\n  line-gate:\n    runs-on: x\n"), scanBranches.Lines.Prefixes())
 	}
+	const both = "      - 'release/**'\n      - 'hotfix/**'\n"
 
 	for name, on := range map[string]string{
-		"push だけ":        "on:\n  push:\n",
-		"印の付いた branches": "on:\n  push:\n    branches: # branch-set: lines\n      - 'main'\n",
-		"単一値の push":      "on: push\n",
-		"push の値が null":  "on:\n  push: ~\n",
+		"push だけ":       "on:\n  push:\n",
+		"線をすべて名指す":      "on:\n  push:\n    branches: # branch-set: lines\n" + both,
+		"単一値の push":     "on: push\n",
+		"push の値が null": "on:\n  push: ~\n",
 	} {
 		t.Run(name+"なら違反0件", func(t *testing.T) {
 			t.Parallel()
@@ -2014,25 +1878,30 @@ func Test_lineVerifyTriggerFindings(t *testing.T) {
 		})
 	}
 
-	for name, c := range map[string]struct {
-		on   string
-		want []string
-	}{
-		"pull_request でも起動する":     {"on:\n  push:\n  pull_request:\n", []string{"push のほかのイベント（pull_request）"}},
-		"push が無い":                {"on:\n  workflow_dispatch:\n", []string{"push のほかのイベント（workflow_dispatch）", "push トリガーがありません"}},
-		"push を paths で絞る":        {"on:\n  push:\n    paths:\n      - x\n", []string{"`paths` があります"}},
-		"push を paths-ignore で絞る": {"on:\n  push:\n    paths-ignore:\n      - x\n", []string{"`paths-ignore` があります"}},
-		"push の値が空でないスカラー":        {"on:\n  push: x\n", []string{"push の値を読めません"}},
+	for name, on := range map[string]string{
+		"片方の線しか名指さない":             "on:\n  push:\n    branches:\n      - 'release/**'\n",
+		"push を paths で絞る":        "on:\n  push:\n    branches:\n" + both + "    paths:\n      - x\n",
+		"push を paths-ignore で絞る": "on:\n  push:\n    paths-ignore:\n      - x\n",
+		"push の値が空でないスカラー":        "on:\n  push: x\n",
 	} {
-		t.Run(name+"なら違反", func(t *testing.T) {
+		t.Run(name+"なら push の行に違反", func(t *testing.T) {
 			t.Parallel()
-			got := find(t, c.on)
-			require.Len(t, got, len(c.want))
-			for i, w := range c.want {
-				assert.Contains(t, got[i].Message, w)
-			}
+			assert.Equal(t, []lintreport.Finding{{File: lineVerifyFile, Line: 2,
+				Message: "line-verify.yaml の push が線（release/**・hotfix/**）を path で絞らずに含みません。検査を待たない commit が残ります"}}, find(t, on))
 		})
 	}
+
+	t.Run("線が宣言に1件も無ければ、push が在っても宣言の1行目に違反", func(t *testing.T) {
+		t.Parallel()
+		got := lineVerifyTriggerFindings(parsed(t, lineVerifyFile, "on:\n  push:\njobs:\n  line-gate:\n    runs-on: x\n"), nil)
+		assert.Equal(t, []lintreport.Finding{{File: branchdecl.File, Line: 1,
+			Message: "線が宣言に1件もありません。line-verify.yaml が線への push で走るかを検査しないまま通しません"}}, got)
+	})
+
+	t.Run("push が無ければ1行目に違反", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []lintreport.Finding{{File: lineVerifyFile, Line: 1, Message: "line-verify.yaml に push トリガーがありません"}}, find(t, "on:\n  workflow_dispatch:\n"))
+	})
 }
 
 func Test_calledFindings(t *testing.T) {
@@ -2065,7 +1934,7 @@ func Test_calledFindings(t *testing.T) {
 		assert.Empty(t, calledFindings(in, nil, map[string]wfDoc{}, map[string]bool{"a.yaml": true}))
 	})
 
-	t.Run("線の検証が呼ぶ検査に workflow_call が無ければ違反", func(t *testing.T) {
+	t.Run("定期の検証が呼ぶ検査に workflow_call が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n")
 		got := calledFindings(in, nil, map[string]wfDoc{"a.yaml": d}, nil)
@@ -2143,7 +2012,7 @@ func Test_calledWorkflowFindings(t *testing.T) {
 		})
 	}
 
-	t.Run("線の検証が呼ばない検査は、workflow_call を持たなくてよい", func(t *testing.T) {
+	t.Run("ほかの workflow が呼ばない検査は、workflow_call を持たなくてよい", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", "on:\n  pull_request:\n"+job), false))
 	})
@@ -2227,7 +2096,7 @@ func Test_collisionFindings(t *testing.T) {
 
 	t.Run("gate と line-gate がそれぞれの workflow に在り、call-* が context と重ならなければ違反0件", func(t *testing.T) {
 		t.Parallel()
-		docs := []wfDoc{jobs(t, "wf/"+prGateFile, "gate", "call-a"), jobs(t, "wf/"+lineVerifyFile, "line-gate", "call-a")}
+		docs := []wfDoc{jobs(t, "wf/"+prGateFile, "gate"), jobs(t, "wf/"+lineVerifyFile, "line-gate"), jobs(t, "wf/"+scheduledVerifyFile, "call-a")}
 		assert.Empty(t, collisionFindings(docs, contexts))
 	})
 
@@ -2395,7 +2264,7 @@ func Test_planJudgeFindings(t *testing.T) {
 		"needs に別の root の本体を置く":       {"    needs: [run-plan-dev-identity]\n", "    needs: [run-plan-dev-workload]\n", "の needs: に `run-plan-dev-identity` がありません"},
 		"if: が always() でない":          {"    needs: [run-plan-dev-identity]\n    if: ${{ always() }}\n", "    needs: [run-plan-dev-identity]\n    if: ${{ !cancelled() }}\n", "の if: は always() にします"},
 		"判定の job に if: が無い":           {"    needs: [run-plan-dev-identity]\n    if: ${{ always() }}\n", "    needs: [run-plan-dev-identity]\n", "に if: がありません"},
-		"判定の step が別の入口を起動する":         {"        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "        run: make ci-line-gate RUNNER_MODE=host\n  run-plan-dev-workload", "の判定の step の run: は `make ci-needs-judge RUNNER_MODE=host` にします"},
+		"判定の step の run: が字面で違う":      {"        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "        run: make ci-needs-judge\n  run-plan-dev-workload", "の判定の step の run: は `make ci-needs-judge RUNNER_MODE=host` にします"},
 		"判定の step が NEEDS を渡さない":      {"          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "          NEEDS: x\n        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "の env の NEEDS は"},
 		"判定の step に if: を置く":          {"      - name: Judge the identity plan\n", "      - name: Judge the identity plan\n        if: false\n", "の判定の step に if: を置けません"},
 		"判定の step より前に run: を足す":      {"      - name: Judge the identity plan\n", "      - run: echo x >> \"$GITHUB_ENV\"\n      - name: Judge the identity plan\n", "判定の step より前の step に run: を置けません"},
@@ -2983,7 +2852,7 @@ func Test_envOfLines(t *testing.T) {
 func Test_classifyGateJobs(t *testing.T) {
 	t.Parallel()
 
-	src := "on:\n  workflow_call:\njobs:\n  settle:\n    runs-on: x\n  gate:\n    runs-on: x\n  notify-failure:\n    runs-on: x\n  setup:\n    runs-on: x\n  call-a:\n    uses: ./a.yaml\n  other:\n    runs-on: x\n"
+	src := "on:\n  workflow_call:\njobs:\n  notify-failure:\n    runs-on: x\n  setup:\n    runs-on: x\n  call-a:\n    uses: ./a.yaml\n  other:\n    runs-on: x\n"
 	ids := func(js []wfJob) []string {
 		out := []string{}
 		for _, j := range js {
@@ -2995,28 +2864,19 @@ func Test_classifyGateJobs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("判定の job を持つ形では待ち・判定・call-* に分け、ほかの job は数えない", func(t *testing.T) {
+		t.Run("定期の形では通知と call-* に分け、ほかの job は数えない", func(t *testing.T) {
 			t.Parallel()
-			g := classifyGateJobs(gateSpec{job: "gate", wait: "settle"}, parsed(t, "w.yaml", src))
-			assert.Equal(t, []string{"settle"}, ids(g.waits))
-			assert.Equal(t, []string{"gate"}, ids(g.judges))
-			assert.Equal(t, []string{"call-a"}, ids(g.callers))
-			assert.Empty(t, ids(g.notifies))
-			assert.Empty(t, ids(g.setups))
-		})
-
-		t.Run("定期の形では通知を分け、判定の job を数えない", func(t *testing.T) {
-			t.Parallel()
-			g := classifyGateJobs(gateSpec{job: "gate", scheduled: true}, parsed(t, "w.yaml", src))
+			g := classifyGateJobs(gateSpec{scheduled: true}, parsed(t, "w.yaml", src))
 			assert.Equal(t, []string{"notify-failure"}, ids(g.notifies))
-			assert.Empty(t, ids(g.judges))
-			assert.Empty(t, ids(g.waits))
+			assert.Equal(t, []string{"call-a"}, ids(g.callers))
+			assert.Empty(t, ids(g.setups))
 		})
 
 		t.Run("取り除きの job を持つ形では、その job を分ける", func(t *testing.T) {
 			t.Parallel()
 			g := classifyGateJobs(gateSpec{setup: "setup"}, parsed(t, "w.yaml", src))
 			assert.Equal(t, []string{"setup"}, ids(g.setups))
+			assert.Empty(t, ids(g.notifies))
 			assert.Equal(t, []string{"call-a"}, ids(g.callers))
 		})
 	})
@@ -3073,10 +2933,10 @@ func Test_fixedJobFindings(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取り除きの job がちょうど1つなら、判定の job を求めない", func(t *testing.T) {
+		t.Run("取り除きの job がちょうど1つなら、通知の job を求めない", func(t *testing.T) {
 			t.Parallel()
 			g := gateJobs{setups: []wfJob{{id: "setup"}}}
-			assert.Empty(t, fixedJobFindings(gateSpec{setup: "setup", job: "gate"}, d, g, nil))
+			assert.Empty(t, fixedJobFindings(gateSpec{setup: "setup"}, d, g, nil))
 		})
 	})
 
@@ -3090,9 +2950,8 @@ func Test_fixedJobFindings(t *testing.T) {
 			want string
 		}{
 			{"取り除きの job が無ければ落とす", gateSpec{setup: "setup"}, gateJobs{}, "job `setup` は 1 件必要です（実際: 0）"},
+			{"取り除きの job が2つなら落とす", gateSpec{setup: "setup"}, gateJobs{setups: []wfJob{{id: "setup"}, {id: "setup"}}}, "job `setup` は 1 件必要です（実際: 2）"},
 			{"通知の job が2つなら落とす", gateSpec{scheduled: true}, gateJobs{notifies: []wfJob{{id: "n"}, {id: "n"}}}, "job `notify-failure` は 1 件必要です（実際: 2）"},
-			{"判定の job が無ければ落とす", gateSpec{job: "gate"}, gateJobs{}, "job `gate` は 1 件必要です（実際: 0）"},
-			{"待ちの job が無ければ落とす", gateSpec{job: "gate", wait: "settle"}, gateJobs{}, "job `settle` は 1 件必要です（実際: 0）"},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
@@ -3399,7 +3258,7 @@ func Test_judgeStepIndex(t *testing.T) {
 
 	t.Run("make の入口を起動する step の数と、最後の位置を返す", func(t *testing.T) {
 		t.Parallel()
-		at, n := judgeStepIndex(stepsOf(t, "- run: make ci-line-gate RUNNER_MODE=host\n- run: echo\n- run: make ci-needs-judge RUNNER_MODE=host\n- run: [make ci-line-gate]\n"))
+		at, n := judgeStepIndex(stepsOf(t, "- run: make ci-needs-judge\n- run: echo\n- run: make ci-needs-judge RUNNER_MODE=host\n- run: [make ci-needs-judge]\n"))
 		assert.Equal(t, 2, at)
 		assert.Equal(t, 2, n)
 	})
