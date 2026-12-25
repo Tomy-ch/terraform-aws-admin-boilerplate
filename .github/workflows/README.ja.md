@@ -20,7 +20,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | 走査 | Pull Request（gate が判定する）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
 | イメージの走査 | 週次と手動 | `image-scan.yaml` がツールランナーのイメージ（go_tools・node_tools・python_tools）を組み、OS のパッケージと道具の既知の脆弱性を Trivy で見て、所見を job の要約と artifact に置く。何も止めない |
 | イメージの走査の送信 | 同上 | `image-scan.yaml` の `upload` の job が所見を code scanning へ送る。走査の job は書き込みの権限を持たず、この job だけが `security-events: write` を持つ <!-- github-code-security:line --> |
-| リポジトリの衛生 | Pull Request（gate が判定する） | 綴りと `.editorconfig` の宣言とのずれで merge を止める |
+| リポジトリの衛生 | Pull Request（gate が判定する） | 綴り、`.editorconfig` の宣言とのずれ、Pull Request のどれかの commit が足した実行形式の blob（後の commit で外したものを含む。`commitlint.yaml`）で merge を止める |
 | 供給網の衛生の報告 | 週次と既定ブランチ（線のどれか）への push | OpenSSF Scorecard の所見を artifact に置く。何も止めない |
 | 供給網の衛生の報告の送信 | 同上 | OpenSSF Scorecard の所見を code scanning へ送る <!-- github-code-security:line --> |
 | データの流れの報告 | 週次と手動 | `codeql.yaml` が `scripts/`（go）と workflow（actions）を CodeQL で解析し、所見を code scanning へ送る。解析の job は書き込みの権限を持たず、SARIF を上げる job だけが `security-events: write` を持つ。何も止めない <!-- github-code-security:line --> |

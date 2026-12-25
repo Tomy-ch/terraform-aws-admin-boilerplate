@@ -212,7 +212,7 @@ func Test_count(t *testing.T) {
 
 	t.Run("from..to の commit を数える", func(t *testing.T) {
 		t.Parallel()
-		n, err := count(command, os.Environ(), r.dir, base, head)
+		n, err := count(command, stepCount, r.dir, commitRange{fromSHA: base, toSHA: head, env: os.Environ()})
 		require.NoError(t, err)
 		assert.Equal(t, 1, n)
 	})
@@ -221,7 +221,7 @@ func Test_count(t *testing.T) {
 		t.Parallel()
 		f := tooltest.New(t, tooltest.WithPrelude(`cat > "$ctl/stdin.txt"`))
 		f.Set(stepCount, "out", "3\n")
-		n, err := count(f.Tool(), nil, r.dir, base, head)
+		n, err := count(f.Tool(), stepCount, r.dir, commitRange{fromSHA: base, toSHA: head})
 		require.NoError(t, err)
 		assert.Equal(t, 3, n)
 		assert.Equal(t, "^"+base+"\n"+head+"\n", f.Read("stdin.txt"))
@@ -238,7 +238,7 @@ func Test_count(t *testing.T) {
 			t.Parallel()
 			f := tooltest.New(t)
 			f.Set(stepCount, "out", out)
-			_, err := count(f.Tool(), nil, r.dir, base, head)
+			_, err := count(f.Tool(), stepCount, r.dir, commitRange{fromSHA: base, toSHA: head})
 			require.ErrorIs(t, err, errGit)
 		})
 	}
@@ -247,7 +247,7 @@ func Test_count(t *testing.T) {
 		t.Parallel()
 		f := tooltest.New(t)
 		f.Set(stepCount, "out", " 3 \n")
-		n, err := count(f.Tool(), nil, r.dir, base, head)
+		n, err := count(f.Tool(), stepCount, r.dir, commitRange{fromSHA: base, toSHA: head})
 		require.NoError(t, err)
 		assert.Equal(t, 3, n)
 	})
@@ -257,7 +257,7 @@ func Test_count(t *testing.T) {
 		f := tooltest.New(t)
 		f.Set(stepCount, "out", "0\n")
 		f.Set(stepCount, "rc", "128")
-		_, err := count(f.Tool(), nil, r.dir, base, head)
+		_, err := count(f.Tool(), stepCount, r.dir, commitRange{fromSHA: base, toSHA: head})
 		require.ErrorIs(t, err, errGit)
 	})
 }
@@ -278,17 +278,60 @@ func Test_gitOutput(t *testing.T) {
 	t.Run("rc≠0 なら段と rc と出力を添えて errGit", func(t *testing.T) {
 		t.Parallel()
 		f := tooltest.New(t)
+		f.Set(stepCount, "out", "OUT\n")
 		f.Set(stepCount, "err", "fatal: bad revision\n")
 		f.Set(stepCount, "rc", "128")
 		_, err := gitOutput(f.Tool(), nil, t.TempDir(), stepCount, "")
 		require.ErrorIs(t, err, errGit)
 		assert.Contains(t, err.Error(), "git（count）が rc=128")
 		assert.Contains(t, err.Error(), "fatal: bad revision")
+		assert.NotContains(t, err.Error(), "OUT", "公開のログへ、途中までの一覧を載せない")
 	})
 
 	t.Run("起動できなければ errTool", func(t *testing.T) {
 		t.Parallel()
 		_, err := gitOutput(tooltest.Missing, nil, t.TempDir(), stepCount, "")
 		require.ErrorIs(t, err, toolrun.ErrTool)
+	})
+}
+
+func Test_parseRange(t *testing.T) {
+	t.Parallel()
+
+	r := newRepo(t)
+	head := r.git("rev-parse", "HEAD")
+
+	t.Run("渡した rev と、解決した sha と、切り離した env を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseRange("x", []string{"-from", "main", "-to", "HEAD"}, new(bytes.Buffer), command, environ, r.dir)
+		require.NoError(t, err)
+		assert.Equal(t, commitRange{from: "main", to: "HEAD", fromSHA: head, toSHA: head, env: os.Environ()}, got)
+	})
+
+	t.Run("使い方の誤りは、呼ばれたサブコマンドの名前で書く", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRange("x", nil, new(bytes.Buffer), command, environ, r.dir)
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "commit-range x -from")
+	})
+}
+
+func Test_commitRange_stdin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("起点を否定し、終点を続ける", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "^"+shaA+"\n"+shaB+"\n", commitRange{fromSHA: shaA, toSHA: shaB}.stdin())
+	})
+}
+
+func Test_commitRange_noCommits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("errNoCommits に、渡された rev を添える", func(t *testing.T) {
+		t.Parallel()
+		err := commitRange{from: "main", to: "topic"}.noCommits()
+		require.ErrorIs(t, err, errNoCommits)
+		assert.Contains(t, err.Error(), "base=main head=topic")
 	})
 }
