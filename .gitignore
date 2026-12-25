@@ -54,11 +54,17 @@ tmp/
 # mise が道具を自動で入れるときに作る lock の置き場。追跡しない（正本は mise.lock）。
 .mise/
 
-# scripts/<tool>/ で go build を直接打つと、拡張子の無い道具の名前のバイナリができる。
-# scripts/<tool>/ の直下の拡張子の無いファイルはすべて無視されるので、そこへは置けない。
+# go build を直接打つと、打った場所に拡張子の無い道具の名前のバイナリができる。scripts/ の直下、
+# scripts/<区分>/、scripts/<区分>/<道具>/ の拡張子の無いファイルはすべて無視されるので、そこへは置けない。
+/scripts/*
+!/scripts/*.*
+!/scripts/*/
 /scripts/*/*
 !/scripts/*/*.*
 !/scripts/*/*/
+/scripts/*/*/*
+!/scripts/*/*/*.*
+!/scripts/*/*/*/
 
 # カバレッジプロファイル。make go-test-cover が書き、make cover-gate が読む中間物。
 coverage.out
