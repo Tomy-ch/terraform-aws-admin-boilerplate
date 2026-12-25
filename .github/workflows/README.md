@@ -78,11 +78,17 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 - **The gate decides the checks that must run once and queries their runs.** Job `gate` (`make ci-gate-poll`) decides, once at start, the checks that must run with the same
   rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied to a Pull Request into the same base or to none; when the newest run of a workflow file cannot be attributed to this base alone, that check fails instead of falling back to an older run. It judges by the conclusion
   of the newest run (its latest attempt) per workflow file. Runs created more than 1 minute before the gate's own run are not counted, so after base is changed on the
-  same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read` and `contents: read`
+  same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read`, `contents: read`,
+  and `pull-requests: read`
+- **The run of a Pull Request from a fork is attributed by the list of Pull Requests.** GitHub ties no Pull Request to such a run. The gate counts it only when the list of Pull Requests
+  with that head branch, closed ones included, shows its own Pull Request and none with the same commit into another base. Otherwise the check fails, and
+  closing the other Pull Request and pushing a new commit separates them
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
   pass when they have no run, and otherwise must be completed and not `failure`. A run's state and conclusion are judged by value only once it is attributed to this base alone (tied to at least one Pull Request, all into this base); the presence of required fields is checked for every run read, before narrowing. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
-  60 minutes (the job's `timeout-minutes` is longer than that), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
-  appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary
+  60 minutes (the job's `timeout-minutes` is longer than that; both are counted from the start of the judgment program, a little after the job starts), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
+  appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary,
+  with links to the runs, the failed jobs and steps, and the next step to take
+- **Rerun the gate after rerunning a failed check.** A rerun of a check does not start the gate. Once the check has succeeded, rerun the gate. Its 5 and 60 minutes are counted anew
 - **A check with parts selects steps within its job.** A check whose `checks.json` entry has `parts` (`repo-lint`)
   has one or more steps per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
   Each part step's `if:` ends with
@@ -185,10 +191,10 @@ are in the `required-check-lint/` row of [`scripts/README.md`](../../scripts/REA
   `concurrency`), the text is the same as what `make check-triggers-apply` writes from the declaration. No other workflow has the markers, no two checks share one workflow,
   no check uses the name of a grouping workflow, and no workflow absent from the declaration starts on a Pull Request to a line
 - `pr-gate.yaml` triggers only on `pull_request`, its `concurrency` is only the fixed group and `cancel-in-progress: true`, and it has only job `gate`.
-  That job has only `runs-on`, `timeout-minutes` (longer than the 60-minute polling limit), `permissions` (only `actions: read` and `contents: read`), and `steps`,
+  That job has only `runs-on`, `timeout-minutes` (longer than the 60-minute polling limit), `permissions` (only `actions: read`, `contents: read`, and `pull-requests: read`), and `steps`,
   and its steps, besides the egress-generated triple, are exactly a checkout without `ref`, setup-go, fetching the Go modules, and `make ci-gate-poll`
 - `line-verify.yaml` triggers only on `push`, that push includes every line without path filtering, and it has only job `line-gate`. The job has the same shape as `gate`,
-  with its own fixed group, a checkout that does not fetch the history, and `make ci-line-poll`
+  with its own fixed group, `permissions` of only `actions: read` and `contents: read`, a checkout that does not fetch the history, and `make ci-line-poll`
 - `removal-gate.yaml` and `plan-gate.yaml` call each of their checks exactly once as `call-<name>`, with fixed `needs`, `if:`, and `uses:` and with the
   `permissions` and `secrets` built from the called workflow's declaration, and their only other job is `select` (`plan-gate.yaml` also has `detect-infra-code`).
   The gate reads only the conclusion of the grouped run, so a call skipped on a condition that differs from the declaration would turn green without the check running.

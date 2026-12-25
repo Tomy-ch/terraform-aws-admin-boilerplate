@@ -80,11 +80,17 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
   `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
-  base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read` と `contents: read` だけである
+  base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
+  `pull-requests: read` だけである
+- **fork からの Pull Request の run は、Pull Request の一覧で自分のものと決める。** GitHub は、このような run にどの Pull Request も結び付けない。gate は、その head の
+  ブランチの Pull Request の一覧（閉じたものも含む）に自分の Pull Request が在り、同じ commit を別の base へ出したものが無いときだけ数える。そうでなければその検査を失敗にする。
+  もう一方の Pull Request を閉じて新しい commit を push すると分かれる
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
   run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
-  `timeout-minutes` はそれより長い）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
-  検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出す
+  `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
+  検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出し、
+  run へのリンク、失敗した job と step、次の一手を添える
+- **失敗した検査を走り直したら、gate も走り直す。** 検査の走り直しでは gate は起動しない。検査が成功した後に gate を走り直す。5分と60分は数え直す
 - **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
   1つの job の中に部分ごとに1つ以上の step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
   部分の step の `if:` は末尾に
@@ -187,10 +193,10 @@ ruleset が直接 required とする context は、merge の前に**報告され
   `concurrency`）が、`make check-triggers-apply` が宣言から書くものと同じであること。ほかの workflow が印を持たず、2つの検査が1つの workflow を共有せず、
   検査が束ねる workflow の名前を使わず、宣言に無い workflow が線への Pull Request で起動しないこと
 - `pr-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `gate` だけを持つこと。
-  その job が `runs-on`・`timeout-minutes`（問い合わせの上限の60分より長い）・`permissions`（`actions: read` と `contents: read` だけ）・`steps` だけを持ち、
+  その job が `runs-on`・`timeout-minutes`（問い合わせの上限の60分より長い）・`permissions`（`actions: read`・`contents: read`・`pull-requests: read` だけ）・`steps` だけを持ち、
   その steps が、egress が生成した三つ組のほかに、`ref` の無い checkout・setup-go・Go の module の取得・`make ci-gate-poll` の並びちょうどであること
 - `line-verify.yaml` が `push` だけで起動し、その push がすべての線を path で絞らずに含み、job `line-gate` だけを持つこと。その job が、自分の決まった group・
-  履歴を取らない checkout・`make ci-line-poll` で、`gate` と同じ形であること
+  `actions: read` と `contents: read` だけの `permissions`・履歴を取らない checkout・`make ci-line-poll` で、`gate` と同じ形であること
 - `removal-gate.yaml`・`plan-gate.yaml` が、各検査を `call-<name>` でちょうど1度ずつ、決まった `needs`・`if:`・`uses:` と、呼ばれる
   workflow の宣言から組んだ `permissions`・`secrets` で呼び、ほかの job が `select` だけ（`plan-gate.yaml` は `detect-infra-code` も）であること。
   gate は束ねた run の結論だけを読むので、宣言と違う条件で飛ばされた呼び出しは、検査が走らないまま緑になる。
