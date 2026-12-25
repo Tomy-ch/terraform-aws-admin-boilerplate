@@ -74,6 +74,7 @@ func diffStructure(a, b structure) []string {
 		diffSeq("見出しの階層の並び", a.headings, b.headings),
 		diffFences(a.fences, b.fences),
 		diffSeq("リンクの指し先の並び", a.links, b.links),
+		diffFragments(a, b),
 		diffSeq("印の HTML コメントの並び", pluck(a.markers, func(m marker) string { return m.text }), pluck(b.markers, func(m marker) string { return m.text })),
 	} {
 		if s != "" {
@@ -82,6 +83,27 @@ func diffStructure(a, b structure) []string {
 	}
 
 	return append(out, diffRegions(a.regions, b.regions)...)
+}
+
+// diffFragments は、ほかのファイルを指すリンクの `#` の後ろの並びの食い違いを返します。訳のリンクは正本と同じ指し先を
+// 持つ（ADR-0701 決定7）ので、アンカーも正本と同じ字面にする。同じ文書の中のアンカーだけのリンク（`#...`）は、その文書の
+// 見出しの言語で変わるので比べない（解決は checkLinks が見る）。指し先の並びが食い違うときは、その食い違いだけを挙げる。
+func diffFragments(a, b structure) string {
+	if diffSeq("", a.links, b.links) != "" {
+		return ""
+	}
+
+	return diffSeq("ほかのファイルを指すリンクのアンカーの並び", pluck(a.refs, crossFragment), pluck(b.refs, crossFragment))
+}
+
+// crossFragment は、ほかのファイルを指すリンク r の `#` の後ろを返します。`#` が無いか、同じ文書の中のアンカーだけのリンクなら空。
+func crossFragment(r ref) string {
+	target, frag, ok := strings.Cut(r.raw, "#")
+	if !ok || target == "" {
+		return ""
+	}
+
+	return frag
 }
 
 // diffFences は、コードフェンスの info string の並びの食い違いを返します。並びが一致すれば、中身の最初の食い違いを返す。

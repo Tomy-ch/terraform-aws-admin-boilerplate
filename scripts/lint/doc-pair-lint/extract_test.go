@@ -653,7 +653,8 @@ func Test_extractor_block(t *testing.T) {
 		var x extractor
 		assert.True(t, x.block("[A]: <c.ja.md#x>", 0))
 		assert.Equal(t, []string{"c.md"}, x.s.links)
-		assert.Equal(t, map[string]string{"a": "c.md"}, x.defs)
+		assert.Equal(t, []ref{{raw: "c.ja.md#x"}}, x.s.refs)
+		assert.Equal(t, map[string]string{"a": "c.ja.md#x"}, x.defs, "定義は正規化する前の指し先を持ち、使用の側で正規化する")
 	})
 
 	t.Run("段落の行は読まずに偽", func(t *testing.T) {

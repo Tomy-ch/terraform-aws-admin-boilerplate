@@ -94,13 +94,23 @@ type region struct {
 	body string
 }
 
+// ref は、リンク1つの、正規化する前の指し先と、それが在る行の番号（1始まり）です。
+type ref struct {
+	raw  string
+	line int
+}
+
 // structure は、1つの文書から取り出した、対で照らす構造です。
 type structure struct {
 	headings []string
-	fences   []fence
-	links    []string
-	markers  []marker
-	regions  []region
+	// headingTexts は、headings と同じ並びの見出しの文字（ATX の `#` と閉じの `#` を除いたもの、setext は上の行）です。
+	headingTexts []string
+	fences       []fence
+	links        []string
+	// refs は、links と同じ並びのリンクの、正規化する前の指し先と行です。
+	refs    []ref
+	markers []marker
+	regions []region
 	// unsettled は、参照の定義が読み直しで定まらなかったことです。リンクの並びを信じられない。
 	unsettled bool
 }
@@ -118,6 +128,8 @@ type extractor struct {
 	commentAt  int
 	commentBuf strings.Builder
 	prevPara   bool
+	prevLine   string
+	lineNo     int
 	// defs は、この読みで出会った参照の定義（正規化したラベルから指し先へ。同じラベルは最初の定義）。known は、
 	// 先の読みで集めた文書全体の定義で、参照の使用はこれに在るラベルだけをリンクとして読む。
 	defs       map[string]string
@@ -165,6 +177,7 @@ func read(content string, skip int, known map[string]string) extractor {
 	off := 0
 	for i, line := range strings.Split(content, "\n") {
 		if i >= skip {
+			x.lineNo = i + 1
 			x.line(strings.TrimSuffix(line, "\r"), off)
 		}
 		off += len(line) + 1
@@ -194,6 +207,7 @@ func (x *extractor) line(l string, off int) {
 	}
 	x.scan(l, off, true)
 	x.prevPara = strings.TrimSpace(l) != "" && !startedInComment && !x.inComment && !notParaRe.MatchString(l)
+	x.prevLine = l
 }
 
 // fenceLine は、コードフェンスの中の1行 l を読みます。l がフェンスを閉じればフェンスを並べ、閉じなければ中身に足す。
@@ -219,6 +233,7 @@ func (x *extractor) block(l string, off int) bool {
 	}
 	if m := atxRe.FindStringSubmatch(l); m != nil {
 		x.s.headings = append(x.s.headings, m[1])
+		x.s.headingTexts = append(x.s.headingTexts, atxText(l[len(m[0]):]))
 		x.scan(l, off, true)
 		x.prevPara = false
 
@@ -230,12 +245,13 @@ func (x *extractor) block(l string, off int) bool {
 			level = "##"
 		}
 		x.s.headings = append(x.s.headings, level)
+		x.s.headingTexts = append(x.s.headingTexts, strings.TrimSpace(x.prevLine))
 		x.prevPara = false
 
 		return true
 	}
 	if m := refDefRe.FindStringSubmatch(l); m != nil {
-		x.define(m[1], normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")))
+		x.define(m[1], strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">"))
 		x.prevPara = false
 
 		return true
@@ -244,9 +260,26 @@ func (x *extractor) block(l string, off int) bool {
 	return false
 }
 
-// define は、参照の定義 label の指し先 dest をリンクとして並べ、この読みの定義に加えます。同じラベルは最初の定義が勝つ。
+// addLink は、正規化する前の指し先 raw のリンクを、いまの行のものとして並べます。
+func (x *extractor) addLink(raw string) {
+	x.s.links = append(x.s.links, normalizeDest(raw))
+	x.s.refs = append(x.s.refs, ref{raw: raw, line: x.lineNo})
+}
+
+// atxText は、ATX 見出しの `#` の後ろの s から、閉じの `#` の並び（前に空白のあるもの）と前後の空白を除いた文字を返します。
+func atxText(s string) string {
+	t := strings.TrimSpace(s)
+	if u := strings.TrimRight(t, "#"); u != t && (u == "" || strings.HasSuffix(u, " ") || strings.HasSuffix(u, "\t")) {
+		t = strings.TrimSpace(u)
+	}
+
+	return t
+}
+
+// define は、参照の定義 label の指し先 dest（正規化する前）をリンクとして並べ、この読みの定義に加えます。同じラベルは最初の
+// 定義が勝つ。
 func (x *extractor) define(label, dest string) {
-	x.s.links = append(x.s.links, dest)
+	x.addLink(dest)
 	if x.defs == nil {
 		x.defs = map[string]string{}
 	}
@@ -322,7 +355,7 @@ func (x *extractor) commentEnd(s string, i, off int) int {
 // autolink は、s[i] の `<` が autolink を開くなら指し先をリンクとして並べてその後ろの位置を、開かなければ i+1 を返します。
 func (x *extractor) autolink(s string, i int) int {
 	if m := autolinkRe.FindStringSubmatch(s[i:]); m != nil {
-		x.s.links = append(x.s.links, normalizeDest(m[1]))
+		x.addLink(m[1])
 
 		return i + len(m[0])
 	}
@@ -341,7 +374,7 @@ func (x *extractor) link(s string, i, off int) int {
 	if !ok {
 		return x.refUse(s, start, off)
 	}
-	x.s.links = append(x.s.links, normalizeDest(dest))
+	x.addLink(dest)
 	x.scan(s[start+1:textEnd], off+start+1, false)
 
 	return end
@@ -360,7 +393,7 @@ func (x *extractor) refUse(s string, start, off int) int {
 		return start + 1
 	}
 	if defined {
-		x.s.links = append(x.s.links, dest)
+		x.addLink(dest)
 	}
 	x.scan(s[start+1:textEnd], off+start+1, false)
 
