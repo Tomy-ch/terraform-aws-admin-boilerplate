@@ -66,7 +66,7 @@ Codex の仕組みを Claude の書き方にもしない。
 - 移す元が差分で済む回（既に揃っていた単位の更新）は、その差分と移す元の全文の両方を渡す ——
   受け取る側が既に古くずれていれば、差分だけでは直らない。
 
-契約は `tmp/skills/sync-ai/<名前>-contract.md` に書く。このスキルが書くのはこのファイルだけである。
+契約は `tmp/skills/sync-ai/<name>-contract.md` に書く。このスキルが書くのはこのファイルだけである。
 
 Codex への契約は、**何も訊けない**受け取り手に渡る。受け取り手が出しそうな問いは、契約の中で決めるか、
 その判断を受け取り手に任せると明記する。曖昧さはここでユーザーと解く。
@@ -79,7 +79,7 @@ Codex への契約は、**何も訊けない**受け取り手に渡る。受け�
 別のエージェントを走らせるからである。そのうえで:
 
 ```sh
-make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<名前>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
+make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<name>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
 ```
 
 起動の形（sandbox、書いてよいパス、前置き、lease）は `scripts/agent/sync-ai/` が1箇所で持つ。フラグを

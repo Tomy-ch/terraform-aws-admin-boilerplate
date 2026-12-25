@@ -90,7 +90,7 @@ state explicitly that the recipient decides it. Resolve ambiguity here with the 
 agent that costs money. Then:
 
 ```sh
-make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<名前>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
+make sync-ai-handoff CONTRACT=tmp/skills/sync-ai/<name>-contract.md TARGETS=".codex/skills/<name> .codex/agents/<name>.toml"
 ```
 
 `scripts/agent/sync-ai/` owns the shape of the launch (sandbox, writable paths, preamble, lease) in one place. Read it before
