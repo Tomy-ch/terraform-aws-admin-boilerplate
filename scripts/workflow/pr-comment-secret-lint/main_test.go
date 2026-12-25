@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -247,6 +248,48 @@ func Test_scanWorkflow(t *testing.T) {
 	})
 }
 
+func Test_scanWorkflow_bodyProducer(t *testing.T) {
+	t.Parallel()
+
+	const src = "jobs:\n  scan:\n    steps:\n      - run: make x\n        env:\n          T: ${{ secrets.OTHER }}\n" +
+		"  comment:\n    steps:\n      - uses: actions/download-artifact@v8\n        with:\n          artifact-ids: ${{ needs.scan.outputs.body }}\n" +
+		"      - uses: ./.github/actions/upsert-pr-comment\n"
+
+	t.Run("本文の artifact を渡す job の secret は違反", func(t *testing.T) {
+		t.Parallel()
+		got := scanWorkflow("a.yaml", src)
+		assert.Equal(t, 1, got.commentingJobs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 6, Message: "job `scan` は " + commentAction + " を使う job へ artifact を渡すため `secrets.OTHER` を渡せません" + maskNote},
+		}, got.findings)
+	})
+
+	t.Run("コメントしない job が取る artifact の出どころは見ない", func(t *testing.T) {
+		t.Parallel()
+		other := strings.Replace(src, "      - uses: ./.github/actions/upsert-pr-comment\n", "", 1)
+		require.NotEqual(t, src, other)
+		assert.Empty(t, scanWorkflow("a.yaml", other).findings)
+	})
+}
+
+func Test_bodyProducers(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		line string
+		want map[string]bool
+	}{
+		"artifact-ids が名指す job": {"          artifact-ids: ${{ needs.repo-lint.outputs.body }}", map[string]bool{"repo-lint": true}},
+		"出力だけを読む job は含めない":     {"          status: ${{ needs.scan.outputs.status }}", map[string]bool{}},
+		"自分の step の出力は含めない":     {"          artifact-ids: ${{ steps.up.outputs.artifact-id }}", map[string]bool{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, bodyProducers([]workflow.Job{{ID: "comment", Lines: []workflow.Line{{Number: 1, Text: c.line}}}}))
+		})
+	}
+}
+
 func Test_usesCommentAction(t *testing.T) {
 	t.Parallel()
 
@@ -304,7 +347,7 @@ func Test_jobFindings(t *testing.T) {
 			{Number: 4, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"},
 			{Number: 5, Text: "  token: ${{ secrets.B }}"},
 		}}
-		got := jobFindings("a.yaml", job)
+		got := jobFindings("a.yaml", job, "は "+commentAction+" を使う")
 		require.Len(t, got, 2)
 		assert.Equal(t, []int{3, 5}, []int{got[0].Line, got[1].Line})
 		assert.Equal(t, "a.yaml", got[0].File)
@@ -318,13 +361,13 @@ func Test_jobFindings(t *testing.T) {
 		assert.Equal(t, []lintreport.Finding{
 			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.B` を渡せません" + maskNote},
 			{File: "a.yaml", Line: 6, Message: "job `lint` は " + commentAction + " を使うため `secrets.A` を渡せません" + maskNote},
-		}, jobFindings("a.yaml", job))
+		}, jobFindings("a.yaml", job, "は "+commentAction+" を使う"))
 	})
 
 	t.Run("許可されない参照が無ければ空を返す", func(t *testing.T) {
 		t.Parallel()
 		job := workflow.Job{ID: "lint", Lines: []workflow.Line{{Number: 1, Text: "  ok: ${{ secrets.GITHUB_TOKEN }}"}}}
-		assert.Empty(t, jobFindings("a.yaml", job))
+		assert.Empty(t, jobFindings("a.yaml", job, "は "+commentAction+" を使う"))
 	})
 }
 

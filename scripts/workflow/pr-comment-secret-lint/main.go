@@ -7,7 +7,9 @@
 // 書いたバイトはその経路を通らないため、**log ではマスクされて見える値が、public な Pull Request の
 // コメントに生で載ります。**
 //
-// 追えるのはコンテキストの直接参照だけです。別 job の outputs 経由で渡す間接参照は静的に追えません。
+// 本文を別の job が書き、artifact で渡すなら、その job も同じ規則で見ます。
+//
+// 追えるのはコンテキストの直接参照だけです。別 job の outputs の値そのものに載せて渡す間接参照は静的に追えません。
 package main
 
 import (
@@ -41,6 +43,8 @@ var (
 	expression       = regexp.MustCompile(`\$\{\{([\s\S]*?)\}\}`)
 	// secrets コンテキストへの参照。名前の有無はこの後ろを見て決めます。
 	secretContext = regexp.MustCompile(`\bsecrets\b`)
+	// 最初の捕獲グループは、needs で参照する job の ID です。
+	bodyArtifact = regexp.MustCompile(`^\s*artifact-ids:.*\bneeds\.([A-Za-z0-9_-]+)\.outputs\.`)
 	// secrets の直後に続く、参照する名前の書き方。GitHub は属性形と添字形の2通りを受け付けます。
 	//
 	// 名前を後ろから別に読むのは、1本の正規表現へ詰めるとどの枝が当たったかを捕獲組の番号で
@@ -194,9 +198,15 @@ func scanWorkflow(file, source string) secretScan {
 		}
 	}
 
+	producers := bodyProducers(commenting)
 	var findings []lintreport.Finding
-	for _, job := range commenting {
-		findings = append(findings, jobFindings(file, job)...)
+	for _, job := range split.Jobs {
+		switch {
+		case usesCommentAction(job):
+			findings = append(findings, jobFindings(file, job, fmt.Sprintf("は %s を使う", commentAction))...)
+		case producers[job.ID]:
+			findings = append(findings, jobFindings(file, job, fmt.Sprintf("は %s を使う job へ artifact を渡す", commentAction))...)
+		}
 	}
 
 	if len(commenting) > 0 {
@@ -206,17 +216,30 @@ func scanWorkflow(file, source string) secretScan {
 	return secretScan{found: true, findings: findings, commentingJobs: len(commenting)}
 }
 
-// jobFindings は、コメント投稿 job の本文にある secret 参照を、行の順の違反として返します。
-func jobFindings(file string, job workflow.Job) []lintreport.Finding {
+// bodyProducers は、コメント投稿 job jobs が artifact-ids でneeds の出力として名指す job の ID の集合を返します。
+func bodyProducers(jobs []workflow.Job) map[string]bool {
+	out := map[string]bool{}
+	for _, job := range jobs {
+		for _, line := range job.Lines {
+			if m := bodyArtifact.FindStringSubmatch(line.Text); m != nil {
+				out[m[1]] = true
+			}
+		}
+	}
+	return out
+}
+
+// jobFindings は、job の本文にある、GITHUB_TOKEN 以外の secret 参照を、行の順の違反として返します。why は、違反の文の job の ID と「ため」の間に入る句。
+func jobFindings(file string, job workflow.Job, why string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, line := range job.Lines {
 		for _, ref := range secretReferences(line) {
 			findings = append(findings, lintreport.Finding{
 				File: file, Line: ref.number,
 				Message: fmt.Sprintf(
-					"job `%s` は %s を使うため %s を渡せません"+
+					"job `%s` %sため %s を渡せません"+
 						"（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）",
-					job.ID, commentAction, describeSecret(ref.name)),
+					job.ID, why, describeSecret(ref.name)),
 			})
 		}
 	}

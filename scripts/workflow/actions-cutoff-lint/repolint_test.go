@@ -183,7 +183,7 @@ func Test_repoLintCallers(t *testing.T) {
 }
 
 // stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
-// step の id を返します。選びの式を持たない step は選ぶ。
+// step の id を返します。選びの式を持たない step は選ぶ。判定の step より後ろの step は、判定の対象ではないので含めない。
 func stepSelectionIDs(t *testing.T, input string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(repoLintFile)
@@ -199,7 +199,10 @@ func stepSelectionIDs(t *testing.T, input string) []string {
 			started = true
 			continue
 		}
-		if !started || id == "" || scalar(st, "name") == judgeStep {
+		if scalar(st, "name") == judgeStep {
+			break
+		}
+		if !started || id == "" {
 			continue
 		}
 		cond := scalar(st, "if")

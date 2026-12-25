@@ -103,6 +103,20 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Contains(t, got[0].Message, "required の検査でない reusable workflow `./.github/workflows/n.yaml`")
 		})
 
+		t.Run("結果を書く job は形で見て、検査の step の規則では見ない。ほかの job の権限も見る", func(t *testing.T) {
+			t.Parallel()
+			src := stepsSrc(stepsBody) + commentSrc("a")
+			got := stepFindingsOf(t, "a.yaml", src)
+			assert.Empty(t, got, messages(got))
+			got = stepFindingsOf(t, "a.yaml", strings.Replace(src, "    runs-on: x\n", "    runs-on: x\n    permissions:\n      pull-requests: write\n", 1))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "job `a` が `pull-requests: write` を持っています")
+			got = stepFindingsOf(t, "a.yaml", src+"      - run: make x\n        if: github.actor == 'x'\n")
+			require.Len(t, got, 2, messages(got))
+			assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
+			assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+		})
+
 		t.Run("別の検査の部分の選びの式は違反", func(t *testing.T) {
 			t.Parallel()
 			got := stepFindingsOf(t, "c.yaml", stepsSrc(stepsBody+"      - run: make x\n        if: "+checksdecl.PartSelection("a", "p")+"\n"))
@@ -136,10 +150,8 @@ func Test_checkSteps_job(t *testing.T) {
 			"部分の本体":                        stepsSrc("      - run: make scan\n        if: ${{ !cancelled() && " + checksdecl.PartSelection("a", "p") + " }}\n"),
 			"前の step の成功を求める step":         stepsSrc(stepsBody + "      - run: make x\n        if: steps.scan.outcome == 'success'\n"),
 			"前の step の出力で落とすだけの step":      stepsSrc(stepsBody + "      - run: exit 1\n        if: always() && steps.scan.outputs.status != 'success'\n"),
-			"Pull Request へ書く step":        stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request'\n        continue-on-error: true\n" + stepsComment),
 			"線の検証の検査の SARIF を送る step は見ない": stepsSrc(stepsBody + "      - if: hashFiles('a') != ''\n        continue-on-error: true\n" + stepsSarif),
 			// remover:begin
-			"!inputs.remove_samples で書かない":  stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request' && !inputs.remove_samples\n" + stepsComment),
 			"inputs.remove_samples で差分を当てる": stepsSrc("      - if: inputs.remove_samples\n        uses: ./.github/actions/apply-sample-removal\n" + stepsBody),
 			// remover:end
 		} {
@@ -168,7 +180,7 @@ func Test_checkSteps_job(t *testing.T) {
 			"落とすだけの step しか無い":                            {stepsSrc("      - id: s\n        uses: x/y@v1\n      - run: exit 1\n        if: steps.s.outputs.status != 'success'\n"), 4, noBody},
 			"id の無い step を参照する":                           {stepsSrc(stepsBody + "      - run: make x\n        if: steps.scam.outcome == 'success'\n"), 10, "`steps.scam.outcome == 'success'`"},
 			"後ろの step を参照する":                              {stepsSrc("      - run: make x\n        if: steps.scan.outcome == 'success'\n" + stepsBody), 8, "`steps.scan.outcome == 'success'`"},
-			"起動で飛ぶ step の成功を求める":                          {stepsSrc(stepsBody + "      - id: pr\n        if: github.event_name == 'pull_request'\n" + stepsComment + "      - run: make x\n        if: steps.pr.outcome == 'success'\n"), 13, "`steps.pr.outcome == 'success'`"},
+			"Pull Request へ書く step を置く":                   {stepsSrc(stepsBody + "      - if: always()\n" + stepsComment), 9, "の step が Pull Request へ書きます。書く step は job `comment` だけに置きます"},
 			"三つ組の本体だけの成功を求める":                             {stepsSrc(stepsTriple() + stepsBody + "      - run: make x\n        if: steps.harden-runner.outcome == 'success'\n"), 0, "`steps.harden-runner.outcome == 'success'`"},
 			"required でない reusable workflow を呼ぶ":          {"on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/n.yaml\n", 4, "reusable workflow `./.github/workflows/n.yaml` を呼びます"},
 			"リポジトリの外の reusable workflow を呼ぶ":              {"on: workflow_call\njobs:\n  a:\n    uses: o/r/.github/workflows/b.yaml@v1\n", 4, "reusable workflow `o/r/.github/workflows/b.yaml@v1` を呼びます"},
@@ -194,6 +206,14 @@ func Test_checkSteps_job(t *testing.T) {
 			got := find(t, stepsSrc("      - run: make x\n        continue-on-error: true\n"))
 			require.Len(t, got, 2, messages(got))
 			assert.Contains(t, got[1].Message, noBody)
+		})
+
+		t.Run("Pull Request へ書く step の continue-on-error と起動の条件も、それぞれ違反", func(t *testing.T) {
+			t.Parallel()
+			got := find(t, stepsSrc(stepsBody+"      - if: github.event_name == 'pull_request'\n        continue-on-error: true\n"+stepsComment))
+			require.Len(t, got, 3, messages(got))
+			assert.Contains(t, got[0].Message, "の step が continue-on-error を持っています")
+			assert.Contains(t, got[2].Message, "の項 `github.event_name == 'pull_request'`")
 		})
 
 		t.Run("失敗を隠す step は、後ろの step が成功を求める先に数えない", func(t *testing.T) {
@@ -237,9 +257,8 @@ func Test_checkSteps_step(t *testing.T) {
 			"!cancelled() だけ": {"run: make x\nif: '!cancelled()'\n", true, true},
 			"部分の選び":           {"run: make x\nif: " + part + "\n", false, true},
 			"run: を持たない":      {"uses: x/y@v1\n", true, false},
-			"起動で飛ぶ":           {"uses: ./.github/actions/upsert-pr-comment\nif: always() && github.event_name == 'pull_request'\n", false, false},
-			"失敗を隠してよい step は数えない":             {"uses: ./.github/actions/upsert-pr-comment\ncontinue-on-error: true\n", false, false},
-			"失敗を隠してよい step は、if: を持っていても数えない": {"uses: ./.github/actions/upsert-pr-comment\nif: always()\ncontinue-on-error: true\n", false, false},
+			"失敗を隠してよい step は数えない":             {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: true\n", false, false},
+			"失敗を隠してよい step は、if: を持っていても数えない": {"uses: github/codeql-action/upload-sarif@v4\nif: always()\ncontinue-on-error: true\n", false, false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -311,18 +330,17 @@ func Test_checkSteps_term(t *testing.T) {
 		"宣言に無い部分の選び":                {checksdecl.PartSelection("a", "q"), plain, termUnknown},
 		"必ず走る step の成功":             {"steps.scan.outcome == 'success'", plain, termRuns},
 		"必ず走るとは限らない step の成功":       {"steps.other.outcome == 'success'", plain, termUnknown},
-		"Pull Request へ書く step の起動": {prEvent, comment, termSkips},
-		"ほかの step の起動":              {prEvent, plain, termUnknown},
+		"起動のイベント":                   {prEvent, plain, termUnknown},
+		"Pull Request へ書く step の起動": {prEvent, comment, termUnknown},
 		"落とすだけの step の出力":           {"steps.scan.outputs.status != 'success'", fail, termSkips},
 		"落とすだけでない step の出力":         {"steps.scan.outputs.status != 'success'", plain, termUnknown},
 		"落とすだけの step が、無い step の出力": {"steps.other.outputs.status != 'success'", fail, termUnknown},
 		"落とすだけの step の、別の値との比較":     {"steps.scan.outputs.status != 'failure'", fail, termUnknown},
 		"落とすだけの step の起動":           {prEvent, fail, termUnknown},
 		// remover:begin
-		"Pull Request へ書く step の入力": {"!inputs.remove_samples", comment, termSkips},
-		"ほかの step の入力の否定":           {"!inputs.remove_samples", plain, termUnknown},
-		"差分を当てる step の入力":           {"inputs.remove_samples", "uses: ./.github/actions/apply-sample-removal\n", termSkips},
-		"ほかの step の入力":              {"inputs.remove_samples", plain, termUnknown},
+		"入力の否定":           {"!inputs.remove_samples", plain, termUnknown},
+		"差分を当てる step の入力": {"inputs.remove_samples", "uses: ./.github/actions/apply-sample-removal\n", termSkips},
+		"ほかの step の入力":    {"inputs.remove_samples", plain, termUnknown},
 		// remover:end
 	} {
 		t.Run(name, func(t *testing.T) {

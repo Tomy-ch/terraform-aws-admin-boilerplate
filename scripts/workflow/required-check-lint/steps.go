@@ -14,8 +14,7 @@ import (
 )
 
 const (
-	prCommentAction = localActionPrefix + "upsert-pr-comment"
-	prEvent         = "github.event_name == 'pull_request'"
+	prEvent = "github.event_name == 'pull_request'"
 	// alwaysTerm は、前の step の落ちと取り消しでも step を走らせる項。
 	alwaysTerm  = "always()"
 	failOnlyRun = "exit 1"
@@ -42,10 +41,13 @@ type checkSteps struct {
 // します。gate と線の検証は run の結論だけを読むので、飛んだ検査も、失敗を成功に変えた検査も合格に数える。
 //
 //   - if: は、許した項（[checkSteps.term]）だけの `&&` の積にする。知らない項と、括弧の外の `||` は落とす
-//   - continue-on-error は、Pull Request へ書く step と、upload-sarif を直接使う step（[scanFindings] が値を照らす）だけに置ける。
-//     composite action に置くと、その中のほかの step の失敗も隠す
+//   - continue-on-error は、upload-sarif を直接使う step（[scanFindings] が値を照らす）だけに置ける。composite action に
+//     置くと、その中のほかの step の失敗も隠す
 //   - steps を持つ job は、検査の本体になりうる step（[checkSteps.step]）を1つ以上持つ
 //   - reusable workflow を呼ぶ job は、required の検査の workflow だけを呼ぶ。ほかの workflow の step は、だれも照らさない
+//
+// ID が commentJob の job は、この規則の代わりに [commentJobFindings] と [checkSteps.commentConditions] が見る。
+// ほかの job が Pull Request へ書けないことは [writeGrantFindings] が見る。
 //
 // egress が生成した三つ組と、[selectJobFindings] が形を決める選びの job は見ない。run: の中の shell の条件と、composite action
 // の中の step も見ない。
@@ -68,8 +70,14 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 		for _, p := range c.Parts {
 			s.parts[checksdecl.PartSelection(c.Name, p.Name)] = true
 		}
+		findings = append(findings, writeGrantFindings(d)...)
 		for _, j := range d.jobs {
 			if len(c.Parts) > 0 && j.id == checksdecl.SelectJob {
+				continue
+			}
+			if j.id == commentJob {
+				findings = append(findings, commentJobFindings(d, j)...)
+				findings = append(findings, s.commentConditions(d, j)...)
 				continue
 			}
 			findings = append(findings, s.job(d, j)...)
@@ -124,9 +132,12 @@ func (s checkSteps) step(st *yaml.Node, ran map[string]bool, add func(line int, 
 	tolerated := false
 	if k, _ := lookup(st, continueOnErrorKey); k != nil {
 		tolerated = true
-		if uses != prCommentAction && !uploadsVia(uses, nil) {
-			add(k.Line, "の step が %s を持っています。step が落ちても run が成功し、gate が緑になります。置けるのは、Pull Request へ書く step（%s）と upload-sarif を直接使う step だけです", continueOnErrorKey, prCommentAction)
+		if !uploadsVia(uses, nil) {
+			add(k.Line, "の step が %s を持っています。step が落ちても run が成功し、gate が緑になります。置けるのは、upload-sarif を直接使う step だけです", continueOnErrorKey)
 		}
+	}
+	if uses == prCommentAction {
+		add(st.Line, "の step が Pull Request へ書きます。書く step は job `%s` だけに置きます", commentJob)
 	}
 	_, run := lookup(st, "run")
 	runs, body = !tolerated, !tolerated && run != nil
@@ -171,17 +182,7 @@ func (s checkSteps) term(t string, st *yaml.Node, ran map[string]bool) termKind 
 	switch t {
 	case harden.Guard, alwaysTerm, "!cancelled()":
 		return termRuns
-	case prEvent:
-		if stepUses(st) == prCommentAction {
-			return termSkips
-		}
-		return termUnknown
 	// remover:begin
-	case "!inputs." + removedtree.Input:
-		if stepUses(st) == prCommentAction {
-			return termSkips
-		}
-		return termUnknown
 	case "inputs." + removedtree.Input:
 		if stepUses(st) == applyRemovalAction {
 			return termSkips

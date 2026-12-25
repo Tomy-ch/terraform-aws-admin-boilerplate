@@ -8,7 +8,7 @@
 //  2. コメント投稿ステップの if: が打ち切りに到達すること
 //     **Actions は status 関数を含まない if: に暗黙の success() を前置します。** そのため打ち切られた
 //     job はコメントステップを skip する一方、Fail ステップは赤くします。理由の読めない赤は、
-//     どちらの半分より悪い状態です。
+//     どちらの半分より悪い状態です。ほかの job を待つ job がコメントするなら、その job の if: も同じです。
 //
 //  3. コメント投稿ステップの title: が打ち切り時の見出しを持つこと
 //     tee で書きかけのファイルが残ると、コメント投稿は本文の有無では打ち切りを判別できません。
@@ -40,6 +40,8 @@ const (
 var (
 	jobLevelUses    = regexp.MustCompile(`^ {4}uses:\s*\S`)
 	jobLevelTimeout = regexp.MustCompile(`^ {4}timeout-minutes:\s*\S`)
+	jobLevelNeeds   = regexp.MustCompile(`^ {4}needs:`)
+	jobLevelIf      = regexp.MustCompile(`^ {4}if:[ \t]*(.*)$`)
 	// ステップのキーは列8に並びます。先頭キーだけは "      - " に続けて同じ列から始まります。
 	stepKeyIf     = regexp.MustCompile(`^(?: {6}- | {8})if:[ \t]*(.*)$`)
 	stepKeyTitle  = regexp.MustCompile(`^ {10}title:[ \t]*(.*)$`)
@@ -221,16 +223,40 @@ func scanWorkflow(file, source string) cutOffScan {
 			}
 		}
 
+		comments := false
 		for _, step := range workflow.SplitSteps(job) {
 			if !callsCommentAction(step) {
 				continue
 			}
 			steps++
 			findings = append(findings, checkCommentStep(file, job.ID, step)...)
+			comments = true
+		}
+		if comments {
+			findings = append(findings, checkCommentJob(file, job)...)
 		}
 	}
 
 	return cutOffScan{found: true, findings: findings, checkedJobs: jobs, checkedSteps: steps}
+}
+
+// checkCommentJob は、コメント投稿ステップを持つ job がほかの job を待つなら、待つ job が落ちたか打ち切られた後にも走ることを
+// 検査します。if: の値は1行に書いたものだけを読み、折り畳んだ値は到達しない形として返します。
+func checkCommentJob(file string, job workflow.Job) []lintreport.Finding {
+	needs, cond := false, locatedValue{line: job.Number}
+	for _, ln := range job.Lines {
+		needs = needs || jobLevelNeeds.MatchString(ln.Text)
+		if m := jobLevelIf.FindStringSubmatch(ln.Text); m != nil {
+			cond = locatedValue{line: ln.Number, value: m[1]}
+		}
+	}
+	if !needs || reachesCancelled.MatchString(cond.value) {
+		return nil
+	}
+	return []lintreport.Finding{{
+		File: file, Line: cond.line,
+		Message: fmt.Sprintf("job `%s` は %s を使い、ほかの job を待つのに、job の if: が打ち切りに到達しません（always() / cancelled() が要ります。待つ job が落ちると、コメントごと skip されます）", job.ID, commentAction),
+	}}
 }
 
 func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Finding {
