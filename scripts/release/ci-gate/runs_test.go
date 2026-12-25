@@ -203,7 +203,11 @@ func Test_ghRunsPage(t *testing.T) {
 		got, total, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL+"/repos/o/r/actions/runs", "tok", prQuery, 1)
 		require.NoError(t, err)
 		assert.Equal(t, 1, total)
-		assert.Equal(t, []wfRun{done(1, wfA, "success")}, got)
+		require.Len(t, got, 1)
+		want := done(1, wfA, "success")
+		assert.True(t, want.CreatedAt.Equal(got[0].CreatedAt))
+		want.CreatedAt, got[0].CreatedAt = time.Time{}, time.Time{}
+		assert.Equal(t, want, got[0])
 	})
 
 	for name, body := range map[string]string{
@@ -397,4 +401,29 @@ func Test_retryWait(t *testing.T) {
 			assert.Equal(t, c.want, got)
 		})
 	}
+}
+
+func Test_appendUnseen(t *testing.T) {
+	t.Parallel()
+
+	t.Run("初めての run を足して seen に記す", func(t *testing.T) {
+		t.Parallel()
+		seen := map[int64]bool{1: true}
+		got, err := appendUnseen([]wfRun{{ID: 1}}, seen, []wfRun{{ID: 2}, {ID: 3}})
+		require.NoError(t, err)
+		assert.Equal(t, []wfRun{{ID: 1}, {ID: 2}, {ID: 3}}, got)
+		assert.Equal(t, map[int64]bool{1: true, 2: true, 3: true}, seen)
+	})
+
+	t.Run("seen に在る run が現れたら errRunsChanged", func(t *testing.T) {
+		t.Parallel()
+		_, err := appendUnseen(nil, map[int64]bool{2: true}, []wfRun{{ID: 3}, {ID: 2}})
+		require.ErrorIs(t, err, errRunsChanged)
+	})
+
+	t.Run("同じ頁の中で2度現れても errRunsChanged", func(t *testing.T) {
+		t.Parallel()
+		_, err := appendUnseen(nil, map[int64]bool{}, []wfRun{{ID: 4}, {ID: 4}})
+		require.ErrorIs(t, err, errRunsChanged)
+	})
 }

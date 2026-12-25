@@ -111,12 +111,8 @@ func ghRuns(ctx context.Context, client *http.Client, root, token string, q runs
 			return nil, rate, xerrors.Wrapf(errRunsChanged, "総数 %d → %d", total, n)
 		}
 		total = n
-		for _, run := range runs {
-			if seen[run.ID] {
-				return nil, rate, xerrors.Wrapf(errRunsChanged, "run %d が2度現れました", run.ID)
-			}
-			seen[run.ID] = true
-			all = append(all, run)
+		if all, err = appendUnseen(all, seen, runs); err != nil {
+			return nil, rate, err
 		}
 		if len(runs) < runsPerPage || len(all) >= total {
 			if len(all) != total {
@@ -128,6 +124,18 @@ func ghRuns(ctx context.Context, client *http.Client, root, token string, q runs
 			return nil, rate, rateLimitedError{reset: rate.reset}
 		}
 	}
+}
+
+// appendUnseen は、頁の runs を all へ足す。seen に在る run が現れたら errRunsChanged にする。
+func appendUnseen(all []wfRun, seen map[int64]bool, runs []wfRun) ([]wfRun, error) {
+	for _, run := range runs {
+		if seen[run.ID] {
+			return nil, xerrors.Wrapf(errRunsChanged, "run %d が2度現れました", run.ID)
+		}
+		seen[run.ID] = true
+		all = append(all, run)
+	}
+	return all, nil
 }
 
 // ghRunsPage は、workflow runs の API の頁 page を読む。run が判定に要る値を欠いていれば errRunsAPI にする。
