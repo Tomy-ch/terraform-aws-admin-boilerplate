@@ -802,11 +802,11 @@ func Test_runPoll(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		r := done(1, ".github/workflows/always.yaml", "success")
-		r.HeadSHA = "head"
+		r.HeadSHA, r.CreatedAt = "head", t0.Add(-staleMargin)
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, _ := fakeAPI(list)
 		api.pulls = func(context.Context, string, string) ([]listedPull, error) {
-			return []listedPull{pullOf(7, "head", 100, prTarget), closedAt(pullOf(8, "head", 100, "hotfix/x"), t0)}, nil
+			return []listedPull{pullOf(7, "head", 100, prTarget), closedAt(pullOf(8, "head", 100, "hotfix/x"), t0.Add(-staleMargin))}, nil
 		}
 		var out bytes.Buffer
 		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()), errFailed)

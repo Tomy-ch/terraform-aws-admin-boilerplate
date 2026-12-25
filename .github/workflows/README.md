@@ -81,7 +81,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read`, `contents: read`,
   and `pull-requests: read`
 - **The gate confirms by the list of Pull Requests that the runs are its own.** The Pull Requests GitHub shows on a run are the ones open from that head branch at the time of reading, not
-  the one that started it, and for a Pull Request from a fork there are none. Before passing, and whenever a run is tied to no Pull Request, the gate reads the list of Pull Requests with that head
+  the one that started it, and for a Pull Request from a fork there are none. Before passing, and whenever a run new enough to count is tied to no Pull Request, the gate reads the list of Pull Requests with that head
   branch, closed ones included, and counts the runs only when it shows its own Pull Request and none with the same commit into another base, apart from those closed more than 1 minute before the
   gate's own run was created. Otherwise the check fails, and closing the other Pull Request and pushing a new commit separates them
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
