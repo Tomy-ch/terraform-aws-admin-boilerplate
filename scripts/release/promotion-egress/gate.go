@@ -22,17 +22,17 @@ type outcome struct {
 
 // gate は、branch（env の宛先のデプロイブランチ）への Pull Request pr の head の昇格を判定します。受け付けるときは、同じ
 // 宛先の open な Pull Request が pr だけであることを確かめ（soleOpen）、その後に証拠と先頭を読み直す（confirm）。
-func gate(a ghactions.API, git gitFunc, dir, tmp, branch, env string, pr int, head string) (outcome, error) {
+func gate(a ghactions.API, c checkout, branch, env string, pr int, head string) (outcome, error) {
 	var o outcome
 	tip, err := ghactions.Tip(a, branch)
 	if err != nil {
 		return o, err
 	}
 	o.tip = tip
-	if err := checkMerge(git, dir, tip, head); err != nil {
+	if err := checkMerge(c.git, c.dir, tip, head); err != nil {
 		return o, err
 	}
-	base, cand, err := extractAndRead(git, dir, tmp, env, tip, head)
+	base, cand, err := extractAndRead(c, env, tip, head)
 	if err != nil {
 		return o, err
 	}
@@ -58,17 +58,17 @@ func gate(a ghactions.API, git gitFunc, dir, tmp, branch, env string, pr int, he
 
 // extractAndRead は、tip（基準）と head（候補）の木を git archive で取り出し、readTree で読みます。gate と read が同じ
 // 取り出しと読み取りを通るよう、この1か所に置く。
-func extractAndRead(git gitFunc, dir, tmp, env, tip, head string) (treeFacts, treeFacts, error) {
-	work, cleanup, err := workdir.Temp(tmp, "promotion-egress-")
+func extractAndRead(c checkout, env, tip, head string) (treeFacts, treeFacts, error) {
+	work, cleanup, err := workdir.Temp(c.tmp, "promotion-egress-")
 	if err != nil {
 		return treeFacts{}, treeFacts{}, xerrors.Wrap(errTree, err.Error())
 	}
 	defer cleanup()
 	baseDir, candDir := filepath.Join(work, "base"), filepath.Join(work, "head")
-	if err := extract(git, dir, tip, baseDir); err != nil {
+	if err := extract(c.git, c.dir, tip, baseDir); err != nil {
 		return treeFacts{}, treeFacts{}, err
 	}
-	if err := extract(git, dir, head, candDir); err != nil {
+	if err := extract(c.git, c.dir, head, candDir); err != nil {
 		return treeFacts{}, treeFacts{}, err
 	}
 	base, err := readTree(baseDir, env, true)
@@ -89,8 +89,8 @@ type readSide struct {
 }
 
 // readTrees は、extractAndRead を走らせ、読めた木の記録を返します。どちらかを読めなければ、記録は空で誤りを返す。
-func readTrees(git gitFunc, dir, tmp, env, tip, head string) ([]readSide, error) {
-	base, cand, err := extractAndRead(git, dir, tmp, env, tip, head)
+func readTrees(c checkout, env, tip, head string) ([]readSide, error) {
+	base, cand, err := extractAndRead(c, env, tip, head)
 	if err != nil {
 		return nil, err
 	}
