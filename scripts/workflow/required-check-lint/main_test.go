@@ -321,10 +321,12 @@ func Test_run(t *testing.T) {
 
 		t.Run("差分で選ぶ検査の job が Pull Request へ書く権限を持てば、その行を名指して落ちる", func(t *testing.T) {
 			t.Parallel()
+			before, _, found := strings.Cut(literalChangeCheck, "    permissions:\n")
+			require.True(t, found)
+			line := strings.Count(before, "\n") + 1
 			out, err := check(t, "wf/b.yaml", strings.Replace(literalChangeCheck, "      contents: read\n", "      contents: read\n      pull-requests: write\n", 1))
 			require.ErrorIs(t, err, errViolations)
-			assert.Contains(t, out, "/wf/b.yaml\n    :")
-			assert.Contains(t, out, "検査の workflow の job `b` が `pull-requests: write` を持っています")
+			assert.Contains(t, out, fmt.Sprintf("/wf/b.yaml\n    :%d  検査の workflow の job `b` が `pull-requests: write` を持っています", line))
 		})
 
 		for name, c := range map[string]struct{ from, to, want string }{

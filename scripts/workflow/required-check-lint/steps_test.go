@@ -143,6 +143,22 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Contains(t, got[2].Message, "の項 `github.event_name == 'pull_request'`")
 		})
 
+		t.Run("書き込みの権限を渡してよい先は、木に在る workflow でなく、宣言の検査の workflow", func(t *testing.T) {
+			t.Parallel()
+			find := func(callee string) []lintreport.Finding {
+				return checkStepFindings(gateInput{decl: stepsDecl()}, map[string]wfDoc{
+					"n.yaml": parsed(t, "wf/n.yaml", "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/"+callee+"\n    permissions:\n      pull-requests: write\n"),
+					callee:   parsed(t, "wf/"+callee, stepsSrc(stepsBody)),
+				}, nil)
+			}
+			got := find("c.yaml")
+			assert.Empty(t, got, messages(got))
+			got = find("x.yaml")
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, "wf/n.yaml", got[0].File)
+			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `./.github/workflows/x.yaml`")
+		})
+
 		t.Run("別の検査の部分の選びの式は違反", func(t *testing.T) {
 			t.Parallel()
 			got := stepFindingsOf(t, "c.yaml", stepsSrc(stepsBody+"      - run: make x\n        if: "+checksdecl.PartSelection("a", "p")+"\n"))
