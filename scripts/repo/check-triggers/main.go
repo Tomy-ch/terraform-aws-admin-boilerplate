@@ -91,7 +91,11 @@ func run(args []string, root string, list listFunc, out io.Writer) error {
 		return err
 	}
 	if args[0] == "check" {
-		return check(fsys, root, d, want, checktriggers.GitHubPaths, list, out)
+		started, err := startedChecks(d, b)
+		if err != nil {
+			return err
+		}
+		return check(fsys, root, started, want, checktriggers.GitHubPaths, list, out)
 	}
 	return apply(fsys, root, want, out)
 }
@@ -176,6 +180,21 @@ func staleRegions(fsys fs.FS, want map[string]checktriggers.Regions) ([]string, 
 		}
 		if checktriggers.HasMarker(src) {
 			out = append(out, file)
+		}
+	}
+	return out, nil
+}
+
+// startedChecks は、宣言 d の検査を、線宛の Pull Request で起動するものだけに絞ります。
+func startedChecks(d checksdecl.Decl, b branchdecl.Branches) (checksdecl.Decl, error) {
+	var out checksdecl.Decl
+	for _, c := range d.Checks {
+		ok, err := checktriggers.StartsOnPullRequest(c, b)
+		if err != nil {
+			return checksdecl.Decl{}, xerrors.Wrapf(err, "%s", c.Name)
+		}
+		if ok {
+			out.Checks = append(out.Checks, c)
 		}
 	}
 	return out, nil

@@ -81,6 +81,14 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, read(t, root, wfA), "    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/a.yaml'\n")
 	})
 
+	t.Run("起動しない検査の、GitHub へ写せない paths では、apply も check も失敗しない", func(t *testing.T) {
+		t.Parallel()
+		deploy := `{"name": "d", "workflow": "d.yaml", "paths": ["env/?.tf"], "bases": ["deploy"], "scope": "tree", "required": true}, `
+		root := tree(t, map[string]string{checksdecl.File: strings.Replace(checks, `{"name": "a"`, deploy+`{"name": "a"`, 1)})
+		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
+		require.NoError(t, run([]string{"check"}, root, list("f"), &bytes.Buffer{}))
+	})
+
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  error
@@ -228,6 +236,18 @@ func Test_staleRegions(t *testing.T) {
 	got, err := staleRegions(os.DirFS(root), map[string]checktriggers.Regions{"a.yaml": {}})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"c.yml"}, got)
+}
+
+func Test_startedChecks(t *testing.T) {
+	t.Parallel()
+	b, err := branchdecl.Read(filepath.Join(tree(t, nil), branchdecl.File))
+	require.NoError(t, err)
+	line, deploy := checksdecl.Check{Name: "a"}, checksdecl.Check{Name: "b", Bases: []string{checksdecl.BaseDeploy}}
+	got, err := startedChecks(checksdecl.Decl{Checks: []checksdecl.Check{line, deploy}}, b)
+	require.NoError(t, err)
+	assert.Equal(t, []checksdecl.Check{line}, got.Checks)
+	_, err = startedChecks(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "p", PlanEnv: "none"}}}, b)
+	require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
 }
 
 func Test_checkPaths(t *testing.T) {

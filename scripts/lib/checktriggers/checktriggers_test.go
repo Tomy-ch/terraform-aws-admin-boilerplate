@@ -184,14 +184,16 @@ func Test_put(t *testing.T) {
 		assert.Equal(t, map[string]trigger{PlanWorkflow: {branches: []string{"a"}, paths: []string{own, "x", "y", "z"}}}, out)
 	})
 
-	for name, order := range map[string][][]string{"先": {nil, {"x"}}, "後": {{"x"}, nil}} {
+	for name, order := range map[string][2]trigger{
+		"先": {{branches: []string{"a"}}, {branches: []string{"b"}, paths: []string{"x"}}},
+		"後": {{branches: []string{"a"}, paths: []string{"x"}}, {branches: []string{"b"}}},
+	} {
 		t.Run("path で絞らない検査が"+name+"に在れば、まとめる workflow も絞らない", func(t *testing.T) {
 			t.Parallel()
 			out := map[string]trigger{}
-			for _, p := range order {
-				put(out, plan, trigger{branches: []string{"a"}, paths: p})
-			}
-			assert.Empty(t, out[PlanWorkflow].paths)
+			put(out, plan, order[0])
+			put(out, plan, order[1])
+			assert.Equal(t, map[string]trigger{PlanWorkflow: {branches: []string{"a", "b"}}}, out)
 		})
 	}
 }
@@ -209,6 +211,17 @@ func Test_union(t *testing.T) {
 	a[0] = "a"
 	assert.Equal(t, []string{"a", "c", "b"}, union(a, []string{"c", "a", "b", "c"}))
 	assert.Equal(t, []string{"a", "", "", ""}, a[:4], "渡した配列へ書かない")
+}
+
+func TestStartsOnPullRequest(t *testing.T) {
+	t.Parallel()
+	for base, want := range map[string]bool{checksdecl.BaseLine: true, checksdecl.BaseDeploy: false} {
+		got, err := StartsOnPullRequest(check("a", func(c *checksdecl.Check) { c.Bases = []string{base} }), branches())
+		require.NoError(t, err)
+		assert.Equal(t, want, got, base)
+	}
+	_, err := StartsOnPullRequest(check("a", func(c *checksdecl.Check) { c.PlanEnv = "none" }), branches())
+	require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
 }
 
 func Test_lineBranches(t *testing.T) {

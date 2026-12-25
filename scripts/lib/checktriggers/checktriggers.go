@@ -247,6 +247,12 @@ func union(a, b []string) []string {
 	return out
 }
 
+// StartsOnPullRequest は、検査 c を線宛の Pull Request で起動するかを返します。起動しない検査の paths は、GitHub の paths へ写さない。
+func StartsOnPullRequest(c checksdecl.Check, b branchdecl.Branches) (bool, error) {
+	branches, err := lineBranches(c, b)
+	return len(branches) > 0, err
+}
+
 // lineBranches は、検査 c が走る Pull Request の宛先の線の glob を、線の役割の順に返します。デプロイブランチ宛は deploy-gate が
 // 受け持つので含めない。判定は gate と同じ [checksdecl.Check.Selected] に、その線のブランチを1つ渡して行う。
 func lineBranches(c checksdecl.Check, b branchdecl.Branches) ([]string, error) {
