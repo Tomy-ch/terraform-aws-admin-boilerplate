@@ -65,14 +65,17 @@ type fakeGit struct {
 	mbErr error
 }
 
+// mergeBase は、merge-base の答え。mb と mbErr のどちらも無ければ base をそのまま返す。
+func (f fakeGit) mergeBase(base, _ string) (string, error) {
+	if f.mbErr != nil || f.mb != "" {
+		return f.mb, f.mbErr
+	}
+	return base, nil
+}
+
 func (f fakeGit) reader() gitReader {
 	return gitReader{
-		mergeBase: func(a, _ string) (string, error) {
-			if f.mbErr != nil || f.mb != "" {
-				return f.mb, f.mbErr
-			}
-			return a, nil
-		},
+		mergeBase: f.mergeBase,
 		show: func(rev, path string) ([]byte, error) {
 			body, ok := f.trees[rev][path]
 			if !ok {
