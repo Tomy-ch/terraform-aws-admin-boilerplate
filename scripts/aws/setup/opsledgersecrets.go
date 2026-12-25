@@ -53,7 +53,7 @@ func readOpsLedgerKey(c *client, n opsLedgerNames) (string, error) {
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptional(kmsNotFoundCode, &resp, "kms", "describe-key", "--key-id", n.aliasARN)
+	found, err := c.readOptional(kmsNotFoundCode, &resp, "kms", "describe-key", flagKeyID, n.aliasARN)
 	if err != nil {
 		return "", quietAWS("kms describe-key", err)
 	}

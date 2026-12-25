@@ -1,14 +1,12 @@
 # ops
 
-Terraform の宣言の外の AWS の操作（[ADR-0606](../docs/adr/0606-out-of-band-aws-operations.md)）の宣言を置く場所です。
-機構そのもの（運用機構 `ops-migrate`）は [`scripts/aws/ops-migrate`](../scripts/aws/ops-migrate/) に在ります。
+The place for declarations of AWS operations outside Terraform's declarations ([ADR-0606](../docs/adr/0606-out-of-band-aws-operations.md)).
+The mechanism itself (the operations mechanism `ops-migrate`) is in [`scripts/aws/ops-migrate`](../scripts/aws/ops-migrate/).
 
-| path | 中身 |
+| path | Contents |
 | --- | --- |
-| `control.json` | 制御ファイル。機構が生成した argv を照らすルールの並び |
+| `control.json` | The control file. The sequence of rules matched against the argv the mechanism generates |
 
-**ルールの意味と形はここに書きません。** 照合の順・アクション・項目・`match` の要素は ADR-0606 決定9・10 が、
-制御ファイルで上書きできない組み込みの拒否は同 決定11 が持ちます。
+**The meaning and shape of the rules are not written here.** The match order, actions, items, and `match` elements are owned by ADR-0606 decisions 9 and 10, and the built-in denials that the control file cannot override by decision 11 of the same.
 
-制御ファイルの検査は `make ops-migrate-check` です。何を落とすかは
-[`scripts/README.md`](../scripts/README.md) の `ops-migrate` の行と、ADR-0606 の「検証方法」の決定9・10 の行が持ちます。
+The check for the control file is `make ops-migrate-check`. What it fails is owned by the `ops-migrate` row of [`scripts/README.md`](../scripts/README.md) and by the rows for decisions 9 and 10 in the "Verification" section of ADR-0606.

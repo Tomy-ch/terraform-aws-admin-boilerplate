@@ -29,6 +29,26 @@ func reasonsOf(vs []rootVerdict) string {
 	return sb.String()
 }
 
+// assertNoReasons は、どの root の判定も理由を持たないことを確かめます。
+func assertNoReasons(t *testing.T, vs []rootVerdict) {
+	t.Helper()
+	for _, v := range vs {
+		assert.Empty(t, v.reasons, v.dir)
+	}
+}
+
+// assertReasonsOnlyIn は、ディレクトリ dir の root の判定だけが理由を持つことを確かめます。
+func assertReasonsOnlyIn(t *testing.T, vs []rootVerdict, dir string) {
+	t.Helper()
+	for _, v := range vs {
+		if v.dir == dir {
+			assert.NotEmpty(t, v.reasons, v.dir)
+		} else {
+			assert.Empty(t, v.reasons, v.dir)
+		}
+	}
+}
+
 func dropC(tr tree) tree { return tr.workloadJobs(env, "classes = [\"wl\"]") }
 
 // regionTree は、workload root が module scan に2 region の集合を渡し、子が for_each = var.regions・region = each.key で
@@ -292,22 +312,14 @@ func Test_judge(t *testing.T) {
 			vs, err := judged(t, c.base(), c.cand(), c.ev)
 			if c.want == nil {
 				require.NoError(t, err, reasonsOf(vs))
-				for _, v := range vs {
-					assert.Empty(t, v.reasons)
-				}
+				assertNoReasons(t, vs)
 				return
 			}
 			require.ErrorIs(t, err, c.want)
 			assert.True(t, isReject(err) || xerrors.Is(err, errJobAbsent))
 			assert.Contains(t, reasonsOf(vs), c.reason)
 			if c.onlyIn != "" {
-				for _, v := range vs {
-					if v.dir == c.onlyIn {
-						assert.NotEmpty(t, v.reasons, v.dir)
-					} else {
-						assert.Empty(t, v.reasons, v.dir)
-					}
-				}
+				assertReasonsOnlyIn(t, vs, c.onlyIn)
 			}
 		})
 	}

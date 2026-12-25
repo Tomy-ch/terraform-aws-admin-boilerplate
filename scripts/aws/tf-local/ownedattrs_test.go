@@ -24,7 +24,7 @@ func ownedDeps(src string, readErr error) deps {
 	}, root: "."}
 }
 
-const ownedHeader = "    | resource type | 属性 | 発火側が行う操作 |\n    | --- | --- | --- |\n"
+const ownedHeader = "    | resource type | Attribute | Operation the triggering side performs |\n    | --- | --- | --- |\n"
 
 func ownedDoc(rows ...string) string {
 	return "## Decision\n\n20. 次の一覧に限る。\n\n" + ownedHeader + strings.Join(rows, "") + "\n    後の段落。\n"

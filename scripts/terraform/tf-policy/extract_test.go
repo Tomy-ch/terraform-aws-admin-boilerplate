@@ -459,3 +459,68 @@ func Test_regularFile(t *testing.T) {
 		assert.False(t, regularFile(filepath.Join(base, "none")))
 	})
 }
+
+func Test_listedEnvProblems(t *testing.T) {
+	t.Parallel()
+
+	decl := map[string]envMockRoot{"env-a": {Dir: "env/a"}, "env-b": {Dir: "env/b"}}
+
+	t.Run("宣言の root がこの起動の出力でちょうど1行ずつなら何も名指さない", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"runs/env-a.jsonl": "", "runs/env-b.jsonl": ""})
+		listed := []string{filepath.Join(dir, "runs", "env-a.jsonl"), filepath.Join(dir, "runs", "env-b.jsonl")}
+		assert.Empty(t, listedEnvProblems(dir, listed, decl))
+	})
+
+	t.Run("宣言に無い行・別の置き場の行と、1行ずつでない root を、その順に名指す", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"runs/env-a.jsonl": "", "runs/env-u.jsonl": "", "other/env-b.jsonl": ""})
+		a := filepath.Join(dir, "runs", "env-a.jsonl")
+		u := filepath.Join(dir, "runs", "env-u.jsonl")
+		other := filepath.Join(dir, "other", "env-b.jsonl")
+		got := listedEnvProblems(dir, []string{a, a, u, other}, decl)
+		assert.Equal(t, []string{
+			u + "（宣言の root の、この起動の出力ではない）",
+			other + "（宣言の root の、この起動の出力ではない）",
+			"env-a（一覧に 2 件）",
+			"env-b（一覧に 0 件）",
+		}, got)
+	})
+
+	t.Run("通常のファイルでない行を名指す", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"runs/x": "", "runs/env-b.jsonl": ""})
+		a := filepath.Join(dir, "runs", "env-a.jsonl")
+		require.NoError(t, os.Symlink(filepath.Join(dir, "runs", "x"), a))
+		got := listedEnvProblems(dir, []string{a, filepath.Join(dir, "runs", "env-b.jsonl")}, decl)
+		assert.Equal(t, []string{a + "（宣言の root の、この起動の出力ではない）", "env-a（一覧に 0 件）"}, got)
+	})
+}
+
+func Test_strayEnvInputs(t *testing.T) {
+	t.Parallel()
+
+	decl := map[string]envMockRoot{"env-a": {Dir: "env/a"}}
+
+	t.Run("宣言に無い root の .json だけを名指す", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"inputs/env-a.json": "", "inputs/env-u.json": "", "inputs/note.txt": ""})
+		got, err := strayEnvInputs(dir, decl)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"env-u.json（入力の置き場に残った、宣言に無い入力）"}, got)
+	})
+
+	t.Run("置き場が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		got, err := strayEnvInputs(t.TempDir(), decl)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("置き場を読めなければ errRead", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"inputs": ""})
+		_, err := strayEnvInputs(dir, decl)
+		require.ErrorIs(t, err, errRead)
+	})
+}

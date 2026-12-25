@@ -187,6 +187,51 @@ func Test_listFiles(t *testing.T) {
 	})
 }
 
+func Test_classifyFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("拡張子で3つの一覧へ分け、元の順を保つ", func(t *testing.T) {
+		t.Parallel()
+		configs, parsed, tf := classifyFiles([]string{"b.tf", "a.tf.json", "c.tftest.hcl", "d.md", "a.tf"})
+		assert.Equal(t, []string{"b.tf", "a.tf.json", "a.tf"}, configs)
+		assert.Equal(t, []string{"b.tf", "c.tftest.hcl", "a.tf"}, parsed)
+		assert.Equal(t, []string{"b.tf", "a.tf"}, tf)
+	})
+
+	t.Run("どれにも当たらなければ3つとも空", func(t *testing.T) {
+		t.Parallel()
+		configs, parsed, tf := classifyFiles([]string{"x.md"})
+		assert.Empty(t, configs)
+		assert.Empty(t, parsed)
+		assert.Empty(t, tf)
+	})
+}
+
+func Test_countEach(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各パスの当たる行の数を返す", func(t *testing.T) {
+		t.Parallel()
+		base := writeTree(t, map[string]string{"a/x.tf": "module \"m\" {}\nmodule n {}\n", "b.tf": "x = 1\n"})
+		got, err := countEach(base, []string{"a/x.tf", "b.tf"}, moduleLine)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{"a/x.tf": 2, "b.tf": 0}, got)
+	})
+
+	t.Run("パスが無ければ空の map", func(t *testing.T) {
+		t.Parallel()
+		got, err := countEach(t.TempDir(), nil, moduleLine)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{}, got)
+	})
+
+	t.Run("読めないパスは errWalk", func(t *testing.T) {
+		t.Parallel()
+		_, err := countEach(t.TempDir(), []string{"missing.tf"}, moduleLine)
+		require.ErrorIs(t, err, errWalk)
+	})
+}
+
 func Test_countLines(t *testing.T) {
 	t.Parallel()
 
@@ -243,5 +288,79 @@ func Test_marshal(t *testing.T) {
 		t.Parallel()
 		_, err := marshal(func() {})
 		require.Error(t, err)
+	})
+}
+
+func Test_checkInputsArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("揃った引数は通す", func(t *testing.T) {
+		t.Parallel()
+		tests := map[string]struct{ filesKey, moduleKey string }{
+			"キーなし":        {},
+			"files のキーだけ": {filesKey: "files"},
+			"両方のキーが別の名前":  {filesKey: "files", moduleKey: "modules"},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				require.NoError(t, checkInputsArgs("b", "o", []string{"r"}, tt.filesKey, tt.moduleKey))
+			})
+		}
+	})
+
+	t.Run("組み合わせの誤りは errUsage で、誤りに応じた案内を返す", func(t *testing.T) {
+		t.Parallel()
+		const (
+			usage    = "hcl-tally inputs -base <dir> -out <dir> <root>..."
+			keyShape = "トップキーは英小文字・数字・_ にする"
+		)
+		tests := map[string]struct {
+			base, outDir        string
+			roots               []string
+			filesKey, moduleKey string
+			msg                 string
+		}{
+			"base が無い":                {outDir: "o", roots: []string{"r"}, msg: usage},
+			"out が無い":                 {base: "b", roots: []string{"r"}, msg: usage},
+			"root が無い":                {base: "b", outDir: "o", msg: usage},
+			"module のキーだけ":            {base: "b", outDir: "o", roots: []string{"r"}, moduleKey: "modules", msg: "-module-counts-key は -files-key と一緒に渡す"},
+			"files のキーの形が誤り":          {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "Files", msg: keyShape},
+			"module のキーの形が誤り":         {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "files", moduleKey: "1m", msg: keyShape},
+			"files と module のキーが同じ名前": {base: "b", outDir: "o", roots: []string{"r"}, filesKey: "k", moduleKey: "k", msg: "-files-key と -module-counts-key に同じ名前を渡している"},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				err := checkInputsArgs(tt.base, tt.outDir, tt.roots, tt.filesKey, tt.moduleKey)
+				require.ErrorIs(t, err, errUsage)
+				assert.ErrorContains(t, err, tt.msg)
+			})
+		}
+	})
+}
+
+func Test_filesJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("module のキーが空なら、構成ファイルの一覧だけを置く", func(t *testing.T) {
+		t.Parallel()
+		got, err := filesJSON(t.TempDir(), []string{"a.tf", "b.tf.json"}, []string{"a.tf"}, "files", "")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"files":["a.tf","b.tf.json"]}`, got)
+	})
+
+	t.Run("module のキーがあれば、.tf ごとの module block の数も置く", func(t *testing.T) {
+		t.Parallel()
+		base := writeTree(t, map[string]string{"a.tf": "module \"m\" {}\nmodule n {}\n"})
+		got, err := filesJSON(base, []string{"a.tf"}, []string{"a.tf"}, "files", "modules")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"files":["a.tf"],"modules":{"a.tf":2}}`, got)
+	})
+
+	t.Run("数えられない .tf は errWalk", func(t *testing.T) {
+		t.Parallel()
+		_, err := filesJSON(t.TempDir(), []string{"missing.tf"}, []string{"missing.tf"}, "files", "modules")
+		require.ErrorIs(t, err, errWalk)
 	})
 }

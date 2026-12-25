@@ -181,3 +181,35 @@ func Test_ignoreEntry_matches(t *testing.T) {
 		})
 	}
 }
+
+func Test_checkIgnoreEntry(t *testing.T) {
+	t.Parallel()
+	valid := ignoreEntry{
+		Summary: "s", Path: "modules/a/main.tf", Block: "b", Detail: "d", Occurrences: 1, Reason: "r", Withdrawal: "w",
+	}
+
+	t.Run("欄が揃い、path が正規化した相対パスなら通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkIgnoreEntry("ignore.yaml", 0, valid))
+	})
+
+	cases := map[string]struct {
+		edit func(*ignoreEntry)
+		want string
+	}{
+		"空白だけの reason":    {func(e *ignoreEntry) { e.Reason = " " }, "ignore.yaml: warnings[2] の reason が空です"},
+		"occurrences が0":  {func(e *ignoreEntry) { e.Occurrences = 0 }, "ignore.yaml: warnings[2] の occurrences は1以上です"},
+		"path が基点の外":      {func(e *ignoreEntry) { e.Path = "../x.tf" }, `ignore.yaml: warnings[2] の path "../x.tf" は`},
+		"path が正規化されていない": {func(e *ignoreEntry) { e.Path = "a/./b.tf" }, `ignore.yaml: warnings[2] の path "a/./b.tf" は`},
+	}
+	for name, c := range cases {
+		t.Run(name+"なら errIgnore", func(t *testing.T) {
+			t.Parallel()
+			e := valid
+			c.edit(&e)
+			err := checkIgnoreEntry("ignore.yaml", 2, e)
+			require.ErrorIs(t, err, errIgnore)
+			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+}

@@ -21,15 +21,15 @@ var (
 
 var (
 	// readmeHeadRe は role の表の見出しの行。先頭の2つの列で見分ける。
-	readmeHeadRe = regexp.MustCompile(`^\|\s*役割\s*\|\s*role 名\s*\|`)
+	readmeHeadRe = regexp.MustCompile(`^\|\s*Role\s*\|\s*Role name\s*\|`)
 	readmeSepRe  = regexp.MustCompile(`^\|(?:\s*:?-+:?\s*\|)+$`)
 )
 
-// parseReadmeRoles は Markdown のソース src の、先頭の2つの列が `役割` と `role 名` の表から、役割の列の role を
+// parseReadmeRoles は Markdown のソース src の、先頭の2つの列が `Role` と `Role name` の表から、Role の列の role を
 // 書かれた順で返します。
 //
 // コードフェンスの中の行は見ません。見出しの行はちょうど1つで、その次の行は見出しと同じ列の数の区切りの行に限ります。表の行は区切りの行に続く `|` で始まる行で、
-// `|` で終わり、列の数が見出しと同じものに限ります。役割の列は role の形で、重複してはいけません。これ以外の形と
+// `|` で終わり、列の数が見出しと同じものに限ります。Role の列は role の形で、重複してはいけません。これ以外の形と
 // 0行は [ErrReadmeParse] です。読めた行数は、区切りの行から最初の空行までの行の数と突き合わせます（ADR-0702
 // 決定15）。
 func parseReadmeRoles(src []byte) ([]string, error) {

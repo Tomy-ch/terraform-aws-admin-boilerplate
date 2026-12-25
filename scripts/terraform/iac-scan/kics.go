@@ -30,6 +30,9 @@ func kicsTool(failOn string) imageTool {
 	}
 }
 
+// kicsResultsJSON は、KICS が出力のディレクトリへ書く json の報告の名前です。
+const kicsResultsJSON = "results.json"
+
 const (
 	kicsCanaryID = "d0cc8694-fcad-43ff-ac86-32331d7e867f"
 	kicsCanary   = `resource "aws_s3_bucket" "canary" {
@@ -90,7 +93,7 @@ func runKics(args []string, log io.Writer, r runner) error {
 	}
 	err = runCanary("kics の canary", s.base, "tmp/kics-canary", kicsCanary, image, t, r, log,
 		func(rc int, out string) error {
-			return judgeKicsCanary(rc, filepath.Join(out, "results.json"), kicsCanaryID, 0)
+			return judgeKicsCanary(rc, filepath.Join(out, kicsResultsJSON), kicsCanaryID, 0)
 		}, nil)
 	if err != nil {
 		return err
@@ -98,7 +101,7 @@ func runKics(args []string, log io.Writer, r runner) error {
 	fmt.Fprintln(log, "✅ kics の canary: Public Access Block を外した構成を検出しました")
 	err = runCanary("kics の閾値の canary", s.base, "tmp/kics-canary-threshold", kicsThresholdCanary, image, t, r, log,
 		func(rc int, out string) error {
-			return judgeKicsCanary(rc, filepath.Join(out, "results.json"), kicsThresholdID, kicsThresholdRC)
+			return judgeKicsCanary(rc, filepath.Join(out, kicsResultsJSON), kicsThresholdID, kicsThresholdRC)
 		}, nil)
 	if err != nil {
 		return err
@@ -112,7 +115,7 @@ func runKics(args []string, log io.Writer, r runner) error {
 	if err := normalizeSARIF(filepath.Join(dir, "out", "results.sarif")); err != nil {
 		return err
 	}
-	n, err := judgeKics(filepath.Join(dir, "out", "results.json"), want)
+	n, err := judgeKics(filepath.Join(dir, "out", kicsResultsJSON), want)
 	if err != nil {
 		return err
 	}

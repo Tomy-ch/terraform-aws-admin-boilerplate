@@ -40,6 +40,14 @@ const (
 // POLICY_TEST_TIMEOUT）との一致は要りません。値がずれても canary の判定は変わりません。
 const canaryTestTimeout = "60s"
 
+const (
+	// layoutDeclFile と layoutLayerFile は、Conftest の配置の中の Policy の宣言と層の宣言のファイルの名前です。
+	layoutDeclFile  = "data.json"
+	layoutLayerFile = "layer.json"
+	// conftestDataFlag は、Conftest に data の文書を渡す引数です。
+	conftestDataFlag = "--data"
+)
+
 // policyInput は、reference の root と宣言の env の root が Policy の入力を出す terraform test のファイルです。
 const policyInput = "tests/policy-input.tftest.hcl"
 
@@ -62,7 +70,7 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 		cmd = exec.CommandContext(ctx, "opa", "test", "rego", "layer-decl.json", "-f", "json", "--timeout", "1ns")
 	default:
 		cmd = exec.CommandContext(ctx, "conftest", "test", "--combine", "--all-namespaces", "--no-color", "-o", "json",
-			"--policy", "rego", "--data", "data.json", "--data", "layer.json", "--data", "out/provider-schema.json", "out/inputs")
+			"--policy", "rego", conftestDataFlag, layoutDeclFile, conftestDataFlag, layoutLayerFile, conftestDataFlag, "out/provider-schema.json", "out/inputs")
 	}
 	cmd.Dir = dir
 	cmd.Env = env
@@ -233,9 +241,9 @@ func planRoots(roots []root, data, out string, w io.Writer, tool toolFunc) error
 
 			return xerrors.Wrapf(err, "%s の plan で打ち切りました", r.path)
 		}
-		jsonl := filepath.Join(runs, r.name+".jsonl")
+		jsonl := filepath.Join(runs, r.name+jsonlExt)
 		if err := os.WriteFile(jsonl, stdout.Bytes(), 0o600); err != nil {
-			return xerrors.Wrapf(err, "%s の書き込み", jsonl)
+			return xerrors.Wrapf(err, writingFormat, jsonl)
 		}
 		if code != 0 {
 			for _, m := range errorMessages(stdout.Bytes()) {
@@ -248,7 +256,7 @@ func planRoots(roots []root, data, out string, w io.Writer, tool toolFunc) error
 		plans = append(plans, jsonl)
 	}
 	if err := os.WriteFile(filepath.Join(out, "plans.txt"), []byte(joinLines(plans)), 0o600); err != nil {
-		return xerrors.Wrapf(err, "%s の書き込み", filepath.Join(out, "plans.txt"))
+		return xerrors.Wrapf(err, writingFormat, filepath.Join(out, "plans.txt"))
 	}
 	if len(failed) > 0 {
 		fmt.Fprintf(w, "❌ tf-policy が落ちたディレクトリ: %s\n", strings.Join(failed, " "))
@@ -299,7 +307,7 @@ func runPlan(args []string, w io.Writer, tool toolFunc, canary canaryFunc, root 
 	}
 	decl, err := os.ReadFile(filepath.Clean(*planDecl))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", *planDecl, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, *planDecl, err)
 	}
 	envDecl, err := readEnvMockRoots(decl)
 	if err != nil {
@@ -335,7 +343,7 @@ func joinLines(lines []string) string {
 func readLines(p string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", p, err)
+		return nil, xerrors.Wrapf(errRead, subjectCauseFormat, p, err)
 	}
 
 	return slices.DeleteFunc(strings.Split(string(raw), "\n"), func(s string) bool { return s == "" }), nil

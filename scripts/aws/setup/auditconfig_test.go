@@ -1664,3 +1664,129 @@ func Test_auditAccountIDs(t *testing.T) {
 		require.ErrorIs(t, err, errAWSFailed)
 	})
 }
+
+func Test_deliveryStatement_sourceAccounts(t *testing.T) {
+	t.Parallel()
+
+	statement := func(t *testing.T, condition map[string]any) deliveryStatement {
+		t.Helper()
+
+		var s deliveryStatement
+		require.NoError(t, json.Unmarshal([]byte(auditJSON(t, map[string]any{"Condition": condition})), &s))
+
+		return s
+	}
+
+	t.Run("StringEquals の aws:SourceAccount を key の大小文字を問わずに集める", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := statement(t, map[string]any{
+			"StringEquals": map[string]any{"AWS:SourceAccount": auditAdmin, "aws:SourceArn": "x"},
+		}).sourceAccounts()
+		require.True(t, ok)
+		assert.Equal(t, []string{auditAdmin}, got)
+	})
+
+	t.Run("Condition が無ければ、空で受ける", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := deliveryStatement{}.sourceAccounts()
+		require.True(t, ok)
+		assert.Empty(t, got)
+	})
+
+	for name, condition := range map[string]map[string]any{
+		"StringEquals の外に在れば": {"StringLike": map[string]any{"aws:SourceAccount": auditAdmin}},
+		"値が1つの文字列でなければ":       {"StringEquals": map[string]any{"aws:SourceAccount": []string{auditAdmin, auditLA}}},
+	} {
+		t.Run(name+"、受けない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := statement(t, condition).sourceAccounts()
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_countDeliveries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("配信の文を、アカウントごとと、形の違う文に分けて数える", func(t *testing.T) {
+		t.Parallel()
+
+		var doc struct {
+			Statement []deliveryStatement `json:"Statement"`
+		}
+
+		bad := changed(deliveryOf(auditLA), "Effect", "Deny")
+		other := map[string]any{"Sid": "Other", "Effect": "Allow", "Action": "s3:GetObject", "Resource": "*", "Principal": "*"}
+		require.NoError(t, json.Unmarshal([]byte(auditJSON(t, map[string]any{"Statement": []any{deliveryOf(auditAdmin), deliveryOf(auditAdmin), bad, other}})), &doc))
+
+		delivered, count, malformed := countDeliveries(doc.Statement, landingARN)
+		assert.Equal(t, map[string]int{auditAdmin: 2}, delivered)
+		assert.Equal(t, 3, count)
+		assert.Equal(t, 1, malformed)
+	})
+}
+
+func Test_deliveryGaps(t *testing.T) {
+	t.Parallel()
+
+	sources := []configSource{{env: "admin", id: auditAdmin}, {env: "log-archive", id: auditLA}}
+
+	t.Run("文の無い配信元の env と、宣言に無いアカウントの数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		missing, undeclared := deliveryGaps(sources, map[string]int{auditAdmin: 1, "333333333333": 2})
+		assert.Equal(t, []string{"log-archive"}, missing)
+		assert.Equal(t, 1, undeclared)
+	})
+
+	t.Run("一致すれば、どちらも無い", func(t *testing.T) {
+		t.Parallel()
+
+		missing, undeclared := deliveryGaps(sources, map[string]int{auditAdmin: 1, auditLA: 1})
+		assert.Empty(t, missing)
+		assert.Zero(t, undeclared)
+	})
+}
+
+func Test_landingPage_check(t *testing.T) {
+	t.Parallel()
+
+	const prefix = "AWSLogs/x/"
+
+	page := func(t *testing.T, raw string) landingPage {
+		t.Helper()
+
+		var p landingPage
+		require.NoError(t, json.Unmarshal([]byte(raw), &p))
+
+		return p
+	}
+
+	t.Run("形の合う頁を受ける", func(t *testing.T) {
+		t.Parallel()
+
+		p := page(t, `{"KeyCount":2,"IsTruncated":true,"NextContinuationToken":"t1","Contents":[{"Key":"AWSLogs/x/a"}],"CommonPrefixes":[{"Prefix":"AWSLogs/x/b/"}]}`)
+		require.NoError(t, p.check(prefix, map[string]bool{}))
+	})
+
+	for name, raw := range map[string]string{
+		"KeyCount が無ければ":      `{"IsTruncated":false}`,
+		"KeyCount が数と合わなければ":  `{"KeyCount":1,"IsTruncated":false}`,
+		"IsTruncated が無ければ":   `{"KeyCount":0}`,
+		"接頭辞の外の key が在れば":     `{"KeyCount":1,"IsTruncated":false,"Contents":[{"Key":"other/a"}]}`,
+		"段が接頭辞そのものなら":         `{"KeyCount":1,"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/x/"}]}`,
+		"段が / で終わらなければ":       `{"KeyCount":1,"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/x/b"}]}`,
+		"続きが在るのに token が無ければ": `{"KeyCount":0,"IsTruncated":true}`,
+		"token が繰り返されれば":      `{"KeyCount":0,"IsTruncated":true,"NextContinuationToken":"seen"}`,
+	} {
+		t.Run(name+"、errAWSResponse を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := page(t, raw).check(prefix, map[string]bool{"seen": true})
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+}

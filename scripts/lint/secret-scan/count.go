@@ -85,21 +85,7 @@ func scanned(out string) (int, error) {
 // expected は `git log --numstat -z` の出力から、gitleaks が必ず数える commit の数と、数えるかを
 // 決められない commit の数を返します。
 func expected(raw []byte) (must, maybe int, err error) {
-	var (
-		seen    bool
-		hasText bool
-		hasOpen bool
-	)
-	flush := func() {
-		switch {
-		case hasText:
-			must++
-		case hasOpen:
-			maybe++
-		}
-		hasText, hasOpen = false, false
-	}
-
+	var tally commitTally
 	tokens := bytes.Split(raw, []byte{0})
 	for i := 0; i < len(tokens); i++ {
 		tok := strings.TrimPrefix(string(tokens[i]), "\n")
@@ -110,47 +96,116 @@ func expected(raw []byte) (must, maybe int, err error) {
 			if !gitrev.IsHash(hash) {
 				return 0, 0, xerrors.Wrapf(errNumstat, "commit の行 %q", tok)
 			}
-			if seen {
-				flush()
-			}
-			seen = true
+			tally.begin()
 			continue
 		}
-		if !seen {
+		if !tally.seen {
 			return 0, 0, xerrors.Wrapf(errNumstat, "commit の行より前の %q", tok)
 		}
 
-		cols := strings.SplitN(tok, "\t", 3)
-		if len(cols) != 3 {
-			return 0, 0, xerrors.Wrapf(errNumstat, "numstat の行 %q", tok)
-		}
-		changed, binary, err := lineCounts(cols[0], cols[1])
+		kind, skip, err := numstatEntry(tok, tokens[i+1:])
 		if err != nil {
 			return 0, 0, err
 		}
-		rename := cols[2] == ""
-		if rename {
-			// rename と copy は、元と先の path が続く2つの区切りに入る。
-			if i+2 >= len(tokens) || len(tokens[i+1]) == 0 || len(tokens[i+2]) == 0 {
-				return 0, 0, xerrors.Wrapf(errNumstat, "rename の path が欠けています: %q", tok)
-			}
-			i += 2
-		}
+		i += skip
+		tally.mark(kind)
+	}
 
-		switch {
-		case binary:
-			hasOpen = true
-		case changed:
-			hasText = true
-		case rename:
-			hasOpen = true
-		}
-	}
-	if !seen {
-		return 0, 0, nil
-	}
-	flush()
+	must, maybe = tally.result()
 	return must, maybe, nil
+}
+
+// fileKind は、numstat の1行のファイルが commit を gitleaks に数えさせるかの区別です。
+type fileKind int
+
+const (
+	// fileNone は、数えさせない（行の変更が無い）ファイルです。
+	fileNone fileKind = iota
+	// fileText は、テキストの行の変更があり、commit を必ず数えさせるファイルです。
+	fileText
+	// fileOpen は、バイナリか行の変更の無い rename・copy で、数えさせるかを決められないファイルです。
+	fileOpen
+)
+
+// numstatEntry は、numstat の1行 tok を読み、そのファイルの区別と、rename・copy の path として読み飛ばす
+// 後続の区切りの数を返します。rest は tok の後ろに続く区切りです。
+func numstatEntry(tok string, rest [][]byte) (fileKind, int, error) {
+	cols := strings.SplitN(tok, "\t", 3)
+	if len(cols) != 3 {
+		return fileNone, 0, xerrors.Wrapf(errNumstat, "numstat の行 %q", tok)
+	}
+	changed, binary, err := lineCounts(cols[0], cols[1])
+	if err != nil {
+		return fileNone, 0, err
+	}
+	rename := cols[2] == ""
+	skip := 0
+	if rename {
+		// rename と copy は、元と先の path が続く2つの区切りに入る。
+		if len(rest) < 2 || len(rest[0]) == 0 || len(rest[1]) == 0 {
+			return fileNone, 0, xerrors.Wrapf(errNumstat, "rename の path が欠けています: %q", tok)
+		}
+		skip = 2
+	}
+
+	switch {
+	case binary:
+		return fileOpen, skip, nil
+	case changed:
+		return fileText, skip, nil
+	case rename:
+		return fileOpen, skip, nil
+	}
+	return fileNone, skip, nil
+}
+
+// commitTally は、commit ごとのファイルの区別を畳み、必ず数える commit と決められない commit を数えます。
+type commitTally struct {
+	seen    bool
+	hasText bool
+	hasOpen bool
+	must    int
+	maybe   int
+}
+
+// begin は、新しい commit の行を受け、前の commit があればそれを数えます。
+func (c *commitTally) begin() {
+	if c.seen {
+		c.flush()
+	}
+	c.seen = true
+}
+
+// mark は、いまの commit にファイルの区別 k を足します。
+func (c *commitTally) mark(k fileKind) {
+	switch k {
+	case fileText:
+		c.hasText = true
+	case fileOpen:
+		c.hasOpen = true
+	case fileNone:
+	}
+}
+
+// flush は、いまの commit を、テキストの変更があれば must へ、決められないファイルだけがあれば maybe へ数え、
+// 区別を空に戻します。
+func (c *commitTally) flush() {
+	switch {
+	case c.hasText:
+		c.must++
+	case c.hasOpen:
+		c.maybe++
+	}
+	c.hasText, c.hasOpen = false, false
+}
+
+// result は、最後の commit を数えたうえで must と maybe を返します。commit が1つも無ければ 0, 0 です。
+func (c *commitTally) result() (must, maybe int) {
+	if !c.seen {
+		return 0, 0
+	}
+	c.flush()
+	return c.must, c.maybe
 }
 
 // lineCounts は numstat の追加と削除の列を読みます。バイナリは両方が "-" です。

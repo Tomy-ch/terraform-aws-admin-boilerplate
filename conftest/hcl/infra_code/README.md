@@ -1,112 +1,112 @@
-# インフラ内コードの検出
+# Infra-code detection (code embedded in the infrastructure)
 
-起動は `make infra-code-gate` で、CI の required context も同じ名前である。中身は3つの段に分かれる。
+It is started with `make infra-code-gate`, and the CI required context has the same name. Its content is split into three stages.
 
-| 段 | make | 判定するもの |
+| Stage | make | What it judges |
 | --- | --- | --- |
-| Rego のテスト | `infra-code-verify` | 各 deny が違反する入力と違反しない入力の両方で検証されていること（ADR-0402 決定7-9 の規律） |
-| 宣言の突き合わせ | `infra-code-decl-check` | ソースの所在の実体、参照する ADR、言語の required context、code owner の宣言、required の宣言 |
-| 検出 | `infra-code-detect` | 入力の形と独立の数（`scripts/terraform/hcl-tally` のファイルの一覧・行頭の block の数）、型の分類、コードを実行させる構成要素と許可リストの照合、path、規則が評価されたこと |
+| Rego tests | `infra-code-verify` | Each deny is verified with both an input that violates it and an input that does not (the discipline of ADR-0402 decisions 7-9) |
+| Declaration cross-check | `infra-code-decl-check` | The existence of source locations, referenced ADRs, the language's required contexts, code owner declarations, required declarations |
+| Detection | `infra-code-detect` | The shape of the input and the independent counts (the file list and line-start block counts of `scripts/terraform/hcl-tally`), type classification, matching of the constructs that execute code against the allowlist, paths, and that the rules were evaluated |
 
-HCL のソースから判定できるものはこの木の Rego が持ち、ファイルシステムと Markdown と他の宣言を
-読むものは [`scripts/terraform/infra-code-gate`](../../../scripts/README.md) が持つ。Rego はファイルシステムを見られず、
-Conftest は Markdown を読まないためである（ADR-0103 決定11）。
+What can be judged from the HCL source is owned by the Rego in this tree, and what reads the file system, Markdown, and other
+declarations is owned by [`scripts/terraform/infra-code-gate`](../../../scripts/README.md). This is because Rego cannot see the
+file system and Conftest does not read Markdown (ADR-0103 decision 11).
 
-入力は [`scripts/terraform/hcl-input`](../../../scripts/README.md) が走査の root の下の通常のファイルすべてから作る JSON 1つで
-（ADR-0501 決定5）、名前空間 `infra_code` がそれを1度に評価する。許可リストの項目がどの構成要素にも当たらない
-ことは、全ファイルを見ないと決まらない。hcl-input が失敗すれば make はそこで止まり、Conftest を起動しない
-（`❌ hcl-input:` で始まる行が名指すファイルを直す）。Conftest の違反は `infra-code-gate count` が報告する。
+The input is a single JSON that [`scripts/terraform/hcl-input`](../../../scripts/README.md) builds from every regular file under
+the scan roots (ADR-0501 decision 5), and the namespace `infra_code` evaluates it in one pass. Whether an allowlist entry matches
+no construct cannot be decided without seeing every file. If hcl-input fails, make stops there and does not start Conftest
+(fix the file named by the line starting with `❌ hcl-input:`). Conftest's violations are reported by `infra-code-gate count`.
 
-## 失敗の読み方
+## Reading failures
 
-deny のメッセージは固定の ID で始まり、何を直すかを含む。
+A deny message starts with a fixed ID and includes what to fix.
 
-| ID | 意味 | 直し方 |
+| ID | Meaning | How to fix |
 | --- | --- | --- |
-| `IC001` | 構成ファイルでも未対応の入力でもなく、除外の宣言（[`input.rego`](input.rego) の `.md`・`.tftpl` と `.terraform.lock.hcl`）にも当たらないファイルが走査の root に在る | 走査の root から外す。外せないなら `input.rego` の除外に足す |
-| `IC002` | JSON の構成（`.tf.json` 等）か `.tfquery.hcl` | HCL で書く。検出はこれらを解釈しない |
-| `IC003` | 解釈できないトップレベルのブロック | 検出がそのブロックを読めるようにしてから使う |
-| `IC004` | 宣言に未知のキーがある。型の行の `executes_code` が `true` / `false` でない。許可リストの項目に `id` か `owner` が無い。項目の `reasons` が、理由の符号の重複の無い空でない配列でない。provider の `command_blocks` が、`command_block:<block>` の符号に書ける位置の重複の無い配列でない。宣言そのものが無い | キーの綴りを直す / 足りないキーを書く |
-| `IC005` | 入力（hcl-input の JSON）の形が違う。または読んだファイルの集合が `hcl-tally` の一覧と、ファイルごとのトップレベルの block の数が行頭の数えと違う。崩れた入力の上では、それを読む規則を評価しない | `make infra-code-gate` から起動する。行頭の数えとの差は、ヒアドキュメントやブロックコメントの行頭に block の頭の形が在る |
-| `IC010` | 型の分類に無い型 | [`decl.json`](decl.json) の `types` に1行足す |
-| `IC011` | 許可リストに無いインフラ内コード。または、許可リストに在る構成要素の検出のうち、項目の `reasons` が挙げない理由のもの | `allowlist` に項目を足す。本リポジトリ所有なら ADR-0103 決定13 の ADR を書く。項目は在るなら、意図したコードのときだけ `reasons` に理由を足す |
-| `IC012` | 決定9 が決定5 の側に置く型を、そうでない側に分類している | `executes_code` を `true` にする |
-| `IC013` / `IC014` | provider の分類に無い provider / source がリテラルでない。`required_providers` の source は、provider ブロックが無くても対象になる | `providers` に1行足す / source をリテラルにする |
-| `IC020` | 許可リストの項目がどのインフラ内コードにも当たらない。または項目の `reasons` の理由が、その構成要素のどの検出にも当たらない | 項目を消す / その理由を `reasons` から外す |
-| `IC030`-`IC033` | 許可リストの項目の path の違反（決定15） | メッセージのとおり |
-| `IC034` | 許可リストの項目が、コードをリストで渡す引数（`external` の `program` 等）を持つ | 許可リストには載せられない。どの要素がコードかを決められず、path を検査できないため |
+| `IC001` | A file in the scan roots is neither a configuration file nor an unsupported input, and matches no exclusion declaration (`.md` and `.tftpl` in [`input.rego`](input.rego), and `.terraform.lock.hcl`) | Remove it from the scan roots. If that is not possible, add it to the exclusions in `input.rego` |
+| `IC002` | A JSON configuration (`.tf.json`, etc.) or `.tfquery.hcl` | Write it in HCL. Detection does not interpret these |
+| `IC003` | A top-level block that cannot be interpreted | Make detection able to read that block before using it |
+| `IC004` | The declaration has an unknown key. A type row's `executes_code` is not `true` / `false`. An allowlist entry lacks `id` or `owner`. An entry's `reasons` is not a non-empty array of reason codes without duplicates. A provider's `command_blocks` is not an array without duplicates of positions that can be written in a `command_block:<block>` code. The declaration itself is missing | Fix the key's spelling / write the missing key |
+| `IC005` | The shape of the input (the hcl-input JSON) is wrong. Or the set of files read differs from the `hcl-tally` list, or the per-file count of top-level blocks differs from the line-start count. On a broken input, the rules that read it are not evaluated | Start it from `make infra-code-gate`. A difference from the line-start count means a block-head shape is at the start of a line in a heredoc or block comment |
+| `IC010` | A type not in the type classification | Add a row to `types` in [`decl.json`](decl.json) |
+| `IC011` | Infrastructure code not in the allowlist. Or, among detections of a construct that is in the allowlist, one for a reason the entry's `reasons` does not list | Add an entry to `allowlist`. If this repository owns the code, write the ADR of ADR-0103 decision 13. If the entry exists, add the reason to `reasons` only when the code is intended |
+| `IC012` | A type that decision 9 places on the decision 5 side is classified on the other side | Set `executes_code` to `true` |
+| `IC013` / `IC014` | A provider not in the provider classification / a source that is not a literal. The source in `required_providers` is in scope even without a provider block | Add a row to `providers` / make the source a literal |
+| `IC020` | An allowlist entry matches no infrastructure code. Or a reason in the entry's `reasons` matches no detection of that construct | Delete the entry / remove that reason from `reasons` |
+| `IC030`-`IC033` | Path violations of an allowlist entry (decision 15) | As the message says |
+| `IC034` | An allowlist entry has an argument that passes code as a list (`program` of `external`, etc.) | It cannot be put on the allowlist, because which element is code cannot be decided and the path cannot be checked |
 
-`IC010` と `IC011` の直し方は宣言を足すことだが、宣言の各行は code owner の review の対象である
-（ADR-0103 決定14）。
+The fix for `IC010` and `IC011` is to add a declaration, but each row of the declaration is subject to code owner review
+(ADR-0103 decision 14).
 
-## 宣言
+## Declaration
 
-[`decl.json`](decl.json) が1箇所に持つ（ADR-0103 決定12）。そのパスは `.makefiles/terraform/infra-code.mk` の
-`IC_DECL` だけが持ち、Conftest の `--data` と `infra-code-gate decl` の `-decl` へ同じファイルを渡す。
-`--data` にディレクトリを渡すと、そこに在る他のファイルも深くマージされて検出の入力に混ざる。
+[`decl.json`](decl.json) holds it in one place (ADR-0103 decision 12). Its path is held only by `IC_DECL` in
+`.makefiles/terraform/infra-code.mk`, and the same file is passed to Conftest's `--data` and to `-decl` of `infra-code-gate decl`.
+Passing a directory to `--data` deep-merges the other files in it into the detection input as well.
 
-## 宣言の書き方
+## Writing the declaration
 
-`types` のキーは `<種別>.<型>` で、種別は `resource` / `data` / `ephemeral` / `action` である。
-`executes_code` が `true` の型は、引数の有無に依らず、現れた構成要素をすべて検出する。
-`path_args` は本リポジトリ内のファイルを指す引数、`body_args` はコードの本文を持つ引数で、
-どちらも許可リストの項目の path の判定（決定15）に使う。
+A key of `types` is `<kind>.<type>`, where the kind is `resource` / `data` / `ephemeral` / `action`.
+For a type whose `executes_code` is `true`, every construct that appears is detected regardless of its arguments.
+`path_args` are arguments that point to a file in this repository, and `body_args` are arguments that hold a code body;
+both are used to judge the path of an allowlist entry (decision 15).
 
-`providers` のキーは source address（`registry.terraform.io/<namespace>/<name>`）である。`command_blocks` には
-コマンドを実行させるブロックの位置を `.` 区切りで書く。任意の深さの `exec` ブロックは、ここに書かなくても
-検出する。属性の値のオブジェクトのキーの `exec` も、`for` 式の結果の式（値と、オブジェクトの `for` のキー）に書いたものを含めて
-同じである（結果の式がリテラルの定数でも、そのキーは実在する設定のキーなので数える）。`for` 式の反復対象と条件の中のキーは、
-結果のキーにならないので数えない。リテラルの値の中のマップは、式の節と同じキー（`kind` など）を持っても式として読み直さない。provider の設定の中の、`for` 式と、中を構文として読めない式
-（条件・splat・演算子・式の添字）と、キーがリテラルでないオブジェクトは、その中に `exec` を隠せるので、理由「解けない式」の
-インフラ内コードとして検出する（`IC011`。使うなら許可リストに項目を足す）。`command_blocks` が空でない provider では、
-参照・関数の呼び出し・補間（`kubernetes = local.k`、`merge(var.v, {...})`、`"${var.h}"`）の値も、参照した先に
-`exec` を隠せるので「解けない式」として検出する。`command_blocks` が空の provider（`hashicorp/aws`）の参照は検出しない。
+A key of `providers` is a source address (`registry.terraform.io/<namespace>/<name>`). `command_blocks` lists, `.`-separated,
+the positions of blocks that execute commands. An `exec` block at any depth is detected without being listed here.
+The same applies to an `exec` key of an object in an attribute value, including one written in the result expression of a `for` expression (the value, and the key of an object `for`)
+(even if the result expression is a literal constant, that key is a real configuration key, so it is counted). Keys in the iteration target and condition of a `for` expression
+do not become result keys, so they are not counted. A map in a literal value is not re-read as an expression even if it has the same keys (`kind`, etc.) as an expression node. In a provider's configuration, a `for` expression, an expression whose inside cannot be read as syntax
+(conditional, splat, operator, expression index), and an object whose keys are not literals can hide `exec` inside, so they are detected as infrastructure code
+with the reason "unresolvable expression" (`IC011`; to use one, add an entry to the allowlist). For a provider whose `command_blocks` is not empty,
+the values of references, function calls, and interpolations (`kubernetes = local.k`, `merge(var.v, {...})`, `"${var.h}"`) can also hide
+`exec` in what they refer to, so they are detected as "unresolvable expression". References in a provider whose `command_blocks` is empty (`hashicorp/aws`) are not detected.
 
-許可リストの項目の `id` は `<宣言した module のディレクトリ>#<種別>.<型>.<名前>` である。provider は
-`<module のディレクトリ>#provider.<名前>[.<alias>]`、`.tftest.hcl` の provider は `<ファイル>#provider.<名前>`、
-provisioner を持つ `removed` ブロックは `<module のディレクトリ>#removed.<from のアドレス>` と書く。
-module が何度呼ばれても、項目は1つで済む。
+An allowlist entry's `id` is `<declaring-module-directory>#<kind>.<type>.<name>`. A provider is written
+`<module-directory>#provider.<name>[.<alias>]`, a provider in `.tftest.hcl` `<file>#provider.<name>`,
+and a `removed` block with a provisioner `<module-directory>#removed.<from-address>`.
+However many times a module is called, one entry is enough.
 
-項目の `reasons` は、その構成要素について受け入れる検出の理由の符号の配列である（ADR-0103 決定12）。項目は、挙げた理由の
-検出だけを通す。挙げない理由の検出は `IC011`、その構成要素の検出に当たらない理由は `IC020` で落ちる。
+An entry's `reasons` is an array of the reason codes of the detections accepted for that construct (ADR-0103 decision 12). An entry passes only
+detections for the reasons it lists. A detection for a reason it does not list fails with `IC011`, and a reason that matches no detection of that construct fails with `IC020`.
 
-| 符号 | 検出の理由 |
+| Code | Detection reason |
 | --- | --- |
-| `type` | `executes_code` が `true` の型（決定9） |
-| `provisioner` | provisioner（`removed` ブロックのものを含む） |
-| `provider_exec` | provider の設定の `exec` |
-| `unresolved` | 中を読めない provider の設定（上の「解けない式」） |
-| `command_block:<block>` | `command_blocks` に宣言した provider の block（`<block>` は宣言の位置） |
+| `type` | A type whose `executes_code` is `true` (decision 9) |
+| `provisioner` | A provisioner (including those of `removed` blocks) |
+| `provider_exec` | `exec` in a provider's configuration |
+| `unresolved` | A provider configuration whose inside cannot be read (the "unresolvable expression" above) |
+| `command_block:<block>` | A provider block declared in `command_blocks` (`<block>` is the declared position) |
 
-| `owner` | 持つキー |
+| `owner` | Keys it has |
 | --- | --- |
-| `repository` | `source`（ソースの所在）、`language`、`adr`（`<scope>/<slug>`）、`reasons` |
-| `external` | `repository`（`<host>/<owner>/<repo>`）、`reasons` |
+| `repository` | `source` (the source location), `language`, `adr` (`<scope>/<slug>`), `reasons` |
+| `external` | `repository` (`<host>/<owner>/<repo>`), `reasons` |
 
-本リポジトリ所有の項目を足すときは、`source` の行を [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) にも足す。
-`language` は `languages` に在り、その `contexts` は required の宣言に在る必要がある（ADR-0103 決定18）。
+When adding an entry owned by this repository, also add the `source` line to [`.github/CODEOWNERS`](../../../.github/CODEOWNERS).
+The `language` must be in `languages`, and its `contexts` must be in the required declaration (ADR-0103 decision 18).
 
-インラインのコード（CloudFront Functions の `code` 等）を持つ項目は、`source` に宣言したファイルそのものを書く。
+For an entry with inline code (`code` of CloudFront Functions, etc.), write the declared file itself in `source`.
 
-## 値の読み方
+## Reading values
 
-`path_args` と `body_args` の値は、hcl-input が式の種類（`conftest/hcl/lib/hcl_input.rego`）で渡し、[`allowlist.rego`](allowlist.rego)
-の `category` が4つに分ける。文字列のリテラル（インラインのコードか path）、式（テンプレート・関数の呼び出し・
-参照・`for` 式・その他。`file()` 系の呼び出しなら path）、リスト（`IC034`）、それ以外（`IC030`）である。式の文字列は読まない。
+hcl-input passes the values of `path_args` and `body_args` with their expression kind (`conftest/hcl/lib/hcl_input.rego`), and `category` in [`allowlist.rego`](allowlist.rego)
+splits them into four: a string literal (inline code or a path), an expression (template, function call,
+reference, `for` expression, other; a path if it is a `file()`-family call), a list (`IC034`), and anything else (`IC030`). The string of an expression is not read.
 
-## 保証しないこと
+## What is not guaranteed
 
-- 参照を辿らない。`command_blocks` が空の provider の属性の値が参照か関数の呼び出しなら、参照した先の値の中の
-  `exec` は見ない
-- alias がリテラルでない provider は、同じ module の中で同じ `id`（`<解けない alias>`）になり、1つの項目で当たる
-- override のファイルによる合成を再現しない。ブロックごとに検出するので、override のファイルが足した
-  provisioner も検出する。合成した後の引数の値は見ない
-- `path_args` と `body_args` の網羅。引数の追加を伴う provider の更新で、型の行を見直すのは review である
-  （ADR-0103「保証しないこと」）
-- 本リポジトリ所有のコードのソース、依存ライブラリ、ビルド手順がリポジトリ内に在ること（決定17）
-- `user_data` の内容が起動処理に限られること（決定19）
-- module の `source` が指す先。検出はリポジトリ内の HCL を読むので、リポジトリの外から取り込む module の中身は
-  見ない。`source` をリポジトリ内の相対パスに限るのは層検査（ADR-0102 決定17）である
-- 静的に確定する path として扱うのは、文字列のリテラルと、先頭だけが `path.module` の参照で残りが文字列の
-  テンプレートと、それを第1引数に取る `file()` 系の関数（後の引数は問わない）だけである。それ以外
-  （`data.archive_file` の出力を含む）は落とす
+- References are not followed. If an attribute value of a provider whose `command_blocks` is empty is a reference or a function call,
+  `exec` inside the referred value is not seen
+- Providers whose alias is not a literal get the same `id` (`<解けない alias>`) within the same module and match one entry
+- Composition by override files is not reproduced. Detection is per block, so provisioners added by override files
+  are detected too. Argument values after composition are not seen
+- Completeness of `path_args` and `body_args`. Reviewing the type rows on a provider update that adds arguments is the job of review
+  (ADR-0103 "What is not guaranteed")
+- That the source, dependency libraries, and build procedure of code owned by this repository are in the repository (decision 17)
+- That the contents of `user_data` are limited to boot processing (decision 19)
+- Where a module's `source` points. Detection reads the HCL in the repository, so it does not see the contents of modules pulled
+  from outside the repository. Restricting `source` to relative paths within the repository is the layer check (ADR-0102 decision 17)
+- Only string literals, templates whose head alone is a `path.module` reference and whose rest is string, and
+  `file()`-family functions taking one of these as the first argument (later arguments do not matter) are treated as statically determined paths. Everything else
+  (including outputs of `data.archive_file`) fails

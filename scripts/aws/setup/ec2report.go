@@ -17,6 +17,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const reportSubject = "report "
+
 // organization-baseline の手順書 3.15（EC2 の declarative policy を付ける前に account status report を見る）の入口。
 const (
 	// ec2Principal は、account status report が要る Organizations の信頼アクセスのサービスの主体（3.9）。
@@ -186,7 +188,7 @@ func readEc2Policy(readFile func(string) ([]byte, error), dir string) (map[strin
 // flattenEc2Policy は、{ ec2_attributes = { <属性> = { <項目> = { "@@assign" = <文字列> } } } } の形の値を、
 // "<属性>.<項目>" から値への対応にする。形が違うか、項目が1つも無ければ errDeclShape。
 func flattenEc2Policy(v cty.Value) (map[string]string, error) {
-	shape := xerrors.Wrap(errDeclShape, "locals の "+ec2PolicyLocal+" が { ec2_attributes = { <属性> = { <項目> = { \"@@assign\" = <文字列> } } } } の形ではありません")
+	shape := xerrors.Wrap(errDeclShape, localsSubject+ec2PolicyLocal+" が { ec2_attributes = { <属性> = { <項目> = { \"@@assign\" = <文字列> } } } } の形ではありません")
 
 	if !v.Type().IsObjectType() || len(v.AsValueMap()) != 1 {
 		return nil, shape
@@ -200,21 +202,8 @@ func flattenEc2Policy(v cty.Value) (map[string]string, error) {
 	out := map[string]string{}
 
 	for name, items := range attrs.AsValueMap() {
-		if items.IsNull() || !items.Type().IsObjectType() || len(items.AsValueMap()) == 0 {
+		if !addEc2PolicyItems(out, name, items) {
 			return nil, shape
-		}
-
-		for item, op := range items.AsValueMap() {
-			if op.IsNull() || !op.Type().IsObjectType() || len(op.AsValueMap()) != 1 {
-				return nil, shape
-			}
-
-			val, ok := op.AsValueMap()["@@assign"]
-			if !ok || val.IsNull() || val.Type() != cty.String || val.AsString() == "" {
-				return nil, shape
-			}
-
-			out[name+"."+item] = val.AsString()
 		}
 	}
 
@@ -223,6 +212,29 @@ func flattenEc2Policy(v cty.Value) (map[string]string, error) {
 	}
 
 	return out, nil
+}
+
+// addEc2PolicyItems は、属性 name の { <項目> = { "@@assign" = <文字列> } } の値 items を、"<name>.<項目>" から値への対応として
+// out へ足す。items が空でない object でないか、項目がその形でなければ false。
+func addEc2PolicyItems(out map[string]string, name string, items cty.Value) bool {
+	if items.IsNull() || !items.Type().IsObjectType() || len(items.AsValueMap()) == 0 {
+		return false
+	}
+
+	for item, op := range items.AsValueMap() {
+		if op.IsNull() || !op.Type().IsObjectType() || len(op.AsValueMap()) != 1 {
+			return false
+		}
+
+		val, ok := op.AsValueMap()["@@assign"]
+		if !ok || val.IsNull() || val.Type() != cty.String || val.AsString() == "" {
+			return false
+		}
+
+		out[name+"."+item] = val.AsString()
+	}
+
+	return true
 }
 
 // keysOf は、m の key を整列して返す。
@@ -509,7 +521,7 @@ func startEc2Report(o options, c *client, t *terminal, org organization) error {
 		return err
 	}
 
-	r.check(len(got) == 1 && got[0].ReportID == started.ReportID && got[0].S3Bucket == bucket && got[0].TargetID == target.id, "report "+started.ReportID+" が在り、出力先と対象が示したとおりである")
+	r.check(len(got) == 1 && got[0].ReportID == started.ReportID && got[0].S3Bucket == bucket && got[0].TargetID == target.id, reportSubject+started.ReportID+" が在り、出力先と対象が示したとおりである")
 
 	return r.result()
 }
@@ -598,7 +610,7 @@ func waitEc2Report(o options, c *client, w io.Writer, r *report, bucket string, 
 		}
 
 		if len(reports) != 1 || reports[0].ReportID != o.reportID {
-			r.ng("report " + o.reportID + " が見つからない。make setup-organization-baseline-ec2-report が出した ReportId を渡してください")
+			r.ng(reportSubject + o.reportID + " が見つからない。make setup-organization-baseline-ec2-report が出した ReportId を渡してください")
 
 			return nil, nil
 		}
@@ -685,32 +697,7 @@ func judgeEc2Summary(r *report, w io.Writer, s ec2Summary, want map[string]ec2Ex
 	for _, p := range keysOf(want) {
 		e := want[p]
 		known[e.attribute] = true
-		got := byName[e.attribute]
-
-		switch {
-		case len(got) == 0:
-			r.ng(p + "（" + e.attribute + "）が要約に見つからない")
-
-			continue
-		case len(got) > 1:
-			r.ng(p + "（" + e.attribute + "）が要約に2つ以上在る")
-
-			continue
-		}
-
-		a := got[0]
-		regionsOK := len(a.RegionalSummaries) > 0 && !slices.ContainsFunc(a.RegionalSummaries, func(g ec2RegionSummary) bool {
-			return g.RegionName == "" || !zeroCount(g.NumberOfUnmatchedAccounts) || g.NumberOfMatchedAccounts == nil || *g.NumberOfMatchedAccounts != accounts
-		})
-		matchedAll := a.NumberOfMatchedAccounts != nil && *a.NumberOfMatchedAccounts == accounts
-
-		if e.unreported && ec2KeyAbsent(e, a.MostFrequentValue) {
-			fmt.Fprintf(w, "  判定しない（report の要約が %s の %s を返さない。付けた後の値は ec2-defaults-check が直に読む）: %s\n", e.attribute, e.key, p)
-		} else {
-			r.check(judgeEc2Value(p, e, a.MostFrequentValue))
-		}
-
-		r.check(zeroCount(a.NumberOfUnmatchedAccounts) && matchedAll && regionsOK, p+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
+		judgeEc2SummaryItem(r, w, p, e, byName[e.attribute], accounts)
 	}
 
 	for _, a := range s.AttributeSummaries {
@@ -718,6 +705,35 @@ func judgeEc2Summary(r *report, w io.Writer, s ec2Summary, want map[string]ec2Ex
 			fmt.Fprintf(w, "  判定しない（ec2-defaults が値を課さない属性）: %s = %s\n", a.AttributeName, a.MostFrequentValue)
 		}
 	}
+}
+
+// judgeEc2SummaryItem は、項目 p の期待値 e を、その属性の要約 got（ただ1つであるはず）と突き合わせて行にする。値の揃いは、
+// どのアカウントとリージョンでも accounts 件が最も多い値であることを求める。
+func judgeEc2SummaryItem(r *report, w io.Writer, p string, e ec2Expectation, got []ec2AttributeSummary, accounts int) {
+	switch {
+	case len(got) == 0:
+		r.ng(p + "（" + e.attribute + "）が要約に見つからない")
+
+		return
+	case len(got) > 1:
+		r.ng(p + "（" + e.attribute + "）が要約に2つ以上在る")
+
+		return
+	}
+
+	a := got[0]
+	regionsOK := len(a.RegionalSummaries) > 0 && !slices.ContainsFunc(a.RegionalSummaries, func(g ec2RegionSummary) bool {
+		return g.RegionName == "" || !zeroCount(g.NumberOfUnmatchedAccounts) || g.NumberOfMatchedAccounts == nil || *g.NumberOfMatchedAccounts != accounts
+	})
+	matchedAll := a.NumberOfMatchedAccounts != nil && *a.NumberOfMatchedAccounts == accounts
+
+	if e.unreported && ec2KeyAbsent(e, a.MostFrequentValue) {
+		fmt.Fprintf(w, "  判定しない（report の要約が %s の %s を返さない。付けた後の値は ec2-defaults-check が直に読む）: %s\n", e.attribute, e.key, p)
+	} else {
+		r.check(judgeEc2Value(p, e, a.MostFrequentValue))
+	}
+
+	r.check(zeroCount(a.NumberOfUnmatchedAccounts) && matchedAll && regionsOK, p+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
 }
 
 // ec2KeyAbsent は、要約の属性の最も多い値 raw が JSON の object として読め、e.key を持たないか。object として読めなければ false
@@ -790,7 +806,7 @@ type s3Object struct {
 // 文書が定めないので、Bucket のすべての key の最後の段で見る。空の Bucket では CLI が何も出さないことがあるので、空の応答は
 // object が無いと読む。一覧が続き（IsTruncated）を残せば、見ていない key があるので errAWSResponse。
 func ec2ReportObjectExists(c *client, bucket, target, reportID string) (bool, error) {
-	res, err := c.call("", "s3api", "list-objects-v2", "--bucket", bucket)
+	res, err := c.call("", "s3api", "list-objects-v2", flagBucket, bucket)
 	if err != nil {
 		return false, quietAWS("s3api list-objects-v2", err)
 	}
@@ -870,7 +886,7 @@ func cancelEc2Report(o options, c *client, t *terminal) error {
 
 	for _, id := range ids {
 		i := slices.IndexFunc(after, func(rep ec2Report) bool { return rep.ReportID == id })
-		r.check(i >= 0 && after[i].Status != ec2Running, "report "+id+" が running でない")
+		r.check(i >= 0 && after[i].Status != ec2Running, reportSubject+id+" が running でない")
 	}
 
 	return r.result()

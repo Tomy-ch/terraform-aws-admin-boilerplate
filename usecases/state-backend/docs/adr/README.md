@@ -1,29 +1,29 @@
 # Architecture Decision Records (state-backend)
 
-`state-backend` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `state-backend` use case. [`docs/adr/`](../../../../docs/adr/README.md) holds the repository-wide ADRs, and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-management-account-placement.md) | 管理アカウント自身の state Bucket を管理アカウントに置く | Accepted |
-| [0002](0002-service-state-backend.md) | サービス基盤のリポジトリの state と出力の Bucket と鍵を、専用の internal module で払い出す | Accepted |
+| [0001](0001-management-account-placement.md) | Place the management account's own state Bucket in the management account | Accepted |
+| [0002](0002-service-state-backend.md) | Provision the service platform repository's state and output Buckets and key with a dedicated internal module | Accepted |
 
-### 01 state の保護
+### 01 State protection
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-sse-kms-with-state-key.md) | state Bucket を state の鍵による SSE-KMS で暗号化し、backend が鍵の ARN を名指す | Accepted |
-| [0102](0102-no-mfa-delete-or-object-lock.md) | state Bucket に MFA delete と Object Lock を掛けない | Accepted |
-| [0103](0103-expire-noncurrent-state-versions.md) | state Bucket の上書きされた版を、保持日数で消す | Accepted |
-| [0104](0104-state-object-write-deny.md) | state Bucket の object の書き込みを、Bucket Policy で CI の role と key と操作の組に限る | Accepted |
-| [0105](0105-no-server-access-logs.md) | state Bucket と2つの出力の Bucket に、S3 サーバーアクセスログを持たせない | Accepted |
-| [0106](0106-no-aws-backup.md) | state Bucket と2つの出力の Bucket に、AWS Backup の backup を持たせない | Accepted |
+| [0101](0101-sse-kms-with-state-key.md) | Encrypt the state Bucket with SSE-KMS under the state key, and have the backend name the key's ARN | Accepted |
+| [0102](0102-no-mfa-delete-or-object-lock.md) | Do not apply MFA delete or Object Lock to the state Bucket | Accepted |
+| [0103](0103-expire-noncurrent-state-versions.md) | Expire overwritten versions in the state Bucket after the retention period | Accepted |
+| [0104](0104-state-object-write-deny.md) | Limit object writes to the state Bucket, with the Bucket Policy, to combinations of CI role, object key and operation | Accepted |
+| [0105](0105-no-server-access-logs.md) | Give the state Bucket and the two output Buckets no S3 server access logs | Accepted |
+| [0106](0106-no-aws-backup.md) | Give the state Bucket and the two output Buckets no AWS Backup backups | Accepted |
 
-### 02 plan の出力
+### 02 Plan output
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-plan-output-bucket.md) | CI の plan と apply の出力を、保持日数で消える専用の Bucket に置く | Accepted |
+| [0201](0201-plan-output-bucket.md) | Place CI's plan and apply output in dedicated Buckets where it expires after the retention period | Accepted |

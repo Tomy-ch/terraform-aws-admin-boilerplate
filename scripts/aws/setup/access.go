@@ -18,6 +18,8 @@ const (
 	accountsQuotaName     = "Maximum number of accounts"
 	// orgRootEnv は、organization-baseline を呼ぶ root（env/admin/identity）。
 	orgRootEnv = "admin/identity"
+	// diffHeading は、書き込む差分を出す前の見出し。
+	diffHeading = "# 書き込む差分"
 )
 
 var (
@@ -50,7 +52,7 @@ func stackSetsAccess(c *client) (string, error) {
 func orgAdminRoleExists(c *client) (bool, error) {
 	var resp struct{}
 
-	return c.readOptional("NoSuchEntity", &resp, "iam", "get-role", "--role-name", stackSetsOrgAdminRole)
+	return c.readOptional("NoSuchEntity", &resp, "iam", "get-role", flagRoleName, stackSetsOrgAdminRole)
 }
 
 // checkStackSetsAccess は、3.5 の確認。StackSets の信頼アクセスが有効で、管理アカウントにその service-linked role が在る。
@@ -91,7 +93,7 @@ func enableStackSetsAccess(o options, c *client, t *terminal) error {
 		return xerrors.Wrap(errPrecondition, "StackSets の信頼アクセスの状態が "+status+" です")
 	}
 
-	fmt.Fprintln(t.out, "# 書き込む差分")
+	fmt.Fprintln(t.out, diffHeading)
 	fmt.Fprintln(t.out, "  ~ StackSets の信頼アクセス: DISABLED → ENABLED（管理アカウントに "+stackSetsOrgAdminRole+" が作られます）")
 
 	if err := t.confirm(o.project); err != nil {
@@ -176,7 +178,7 @@ func enableServiceAccess(o options, c *client, t *terminal) error {
 		return nil
 	}
 
-	fmt.Fprintln(t.out, "# 書き込む差分")
+	fmt.Fprintln(t.out, diffHeading)
 
 	for _, p := range missing {
 		fmt.Fprintf(t.out, "  + %s の信頼アクセスを有効にする\n", p)
@@ -208,7 +210,7 @@ func checkRAMSharing(c *client, w io.Writer) error {
 
 	var resp struct{}
 
-	exists, err := c.readOptional("NoSuchEntity", &resp, "iam", "get-role", "--role-name", ramRole)
+	exists, err := c.readOptional("NoSuchEntity", &resp, "iam", "get-role", flagRoleName, ramRole)
 	if err != nil {
 		return err
 	}
@@ -231,7 +233,7 @@ func enableRAMSharing(o options, c *client, t *terminal) error {
 		return nil
 	}
 
-	fmt.Fprintln(t.out, "# 書き込む差分")
+	fmt.Fprintln(t.out, diffHeading)
 	fmt.Fprintln(t.out, "  + RAM の組織との共有を有効にする（"+ramPrincipal+" の信頼アクセスと、管理アカウントの "+ramRole+" が作られます）")
 
 	if err := t.confirm(o.project); err != nil {
@@ -515,7 +517,7 @@ func checkStackSetInstances(c *client, r *report, name, project string, accounts
 		Summaries *[]stackInstance `json:"Summaries"`
 	}
 
-	if err := c.read(&instances, "cloudformation", "list-stack-instances", "--stack-set-name", name, "--call-as", "SELF"); err != nil {
+	if err := c.read(&instances, "cloudformation", "list-stack-instances", flagStackSetName, name, "--call-as", "SELF"); err != nil {
 		return err
 	}
 

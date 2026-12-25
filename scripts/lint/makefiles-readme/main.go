@@ -220,75 +220,101 @@ func headingKey(text string) string {
 // 入れ子、対の欠け、同じディレクトリの2つ目の区間、中身が空でも生成の形の表1つでもない区間（END が
 // 人の散文を巻き込んだもの）。区間が1つも無ければ errNoRegions。
 func findRegions(lines []string) ([]region, error) {
-	var regions []region
-	done := map[string]bool{}
-	inArea := false
-	sectionKey := ""
-	var open *region
+	s := regionScan{lines: lines, done: map[string]bool{}}
 	var blocks mdscan.Blocks
 
 	for i, l := range lines {
-		fenced := blocks.Next(l)
-		candidate := candidateRe.MatchString(l)
-		if candidate && fenced {
-			return nil, xerrors.Wrapf(errMarker, "%d 行目: 印の候補がコードフェンスの中にあります: %q", i+1, l)
-		}
-		if m := headingRe.FindStringSubmatch(l); m != nil && !fenced && len(m[1]) <= 3 {
-			if candidate {
-				return nil, xerrors.Wrapf(errMarker, "%d 行目: 印の候補が見出しの行にあります: %q", i+1, l)
-			}
-			if open != nil {
-				return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が見出しをまたいでいます", i+1, open.key)
-			}
-			switch len(m[1]) {
-			case 3:
-				sectionKey = headingKey(m[2])
-			default:
-				inArea = len(m[1]) == 2 && m[2] == areaHeading
-				sectionKey = ""
-			}
-
-			continue
-		}
-		if !candidate {
-			continue
-		}
-		m := markerRe.FindStringSubmatch(l)
-		if m == nil {
-			return nil, xerrors.Wrapf(errMarker, "%d 行目: %q", i+1, l)
-		}
-		kind, key := m[1], m[2]
-		switch {
-		case !inArea || sectionKey == "":
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が「%s」の `###` の節の外にあります", i+1, key, areaHeading)
-		case key != sectionKey:
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が、見出しの対応する節 %s の中にあります", i+1, key, sectionKey)
-		case kind == "BEGIN" && open != nil:
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子です", i+1, key)
-		case kind == "BEGIN" && done[key]:
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が2つ目です", i+1, key)
-		case kind == "BEGIN":
-			open = &region{key: key, begin: i}
-		case open == nil:
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, key)
-		default:
-			open.end = i
-			if err := generatedShape(key, lines[open.begin+1:i]); err != nil {
-				return nil, err
-			}
-			regions = append(regions, *open)
-			done[key] = true
-			open = nil
+		if err := s.line(i, l, blocks.Next(l)); err != nil {
+			return nil, err
 		}
 	}
-	if open != nil {
-		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", open.key)
+	if s.open != nil {
+		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", s.open.key)
 	}
-	if len(regions) == 0 {
+	if len(s.regions) == 0 {
 		return nil, errNoRegions
 	}
 
-	return regions, nil
+	return s.regions, nil
+}
+
+// regionScan は、findRegions が README を上から読む間の状態です。
+type regionScan struct {
+	lines      []string
+	regions    []region
+	done       map[string]bool
+	inArea     bool
+	sectionKey string
+	open       *region
+}
+
+// line は、i 行目 l を検め、見出しなら節を、印なら区間を進めます。fenced は、その行がコードフェンスの中かです。
+func (s *regionScan) line(i int, l string, fenced bool) error {
+	candidate := candidateRe.MatchString(l)
+	if candidate && fenced {
+		return xerrors.Wrapf(errMarker, "%d 行目: 印の候補がコードフェンスの中にあります: %q", i+1, l)
+	}
+	if m := headingRe.FindStringSubmatch(l); m != nil && !fenced && len(m[1]) <= 3 {
+		return s.heading(i, l, m[1], m[2], candidate)
+	}
+	if !candidate {
+		return nil
+	}
+
+	return s.marker(i, l)
+}
+
+// heading は、i 行目 l の `#` の数が len(hashes)、文字列が text の見出しで、節の状態を進めます。
+// candidate は、その行に印の候補があるかです。
+func (s *regionScan) heading(i int, l, hashes, text string, candidate bool) error {
+	if candidate {
+		return xerrors.Wrapf(errMarker, "%d 行目: 印の候補が見出しの行にあります: %q", i+1, l)
+	}
+	if s.open != nil {
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が見出しをまたいでいます", i+1, s.open.key)
+	}
+	switch len(hashes) {
+	case 3:
+		s.sectionKey = headingKey(text)
+	default:
+		s.inArea = len(hashes) == 2 && text == areaHeading
+		s.sectionKey = ""
+	}
+
+	return nil
+}
+
+// marker は、印の候補のある i 行目 l を印として読み、区間を開くか閉じます。
+func (s *regionScan) marker(i int, l string) error {
+	m := markerRe.FindStringSubmatch(l)
+	if m == nil {
+		return xerrors.Wrapf(errMarker, "%d 行目: %q", i+1, l)
+	}
+	kind, key := m[1], m[2]
+	switch {
+	case !s.inArea || s.sectionKey == "":
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が「%s」の `###` の節の外にあります", i+1, key, areaHeading)
+	case key != s.sectionKey:
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が、見出しの対応する節 %s の中にあります", i+1, key, s.sectionKey)
+	case kind == "BEGIN" && s.open != nil:
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子です", i+1, key)
+	case kind == "BEGIN" && s.done[key]:
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が2つ目です", i+1, key)
+	case kind == "BEGIN":
+		s.open = &region{key: key, begin: i}
+	case s.open == nil:
+		return xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, key)
+	default:
+		s.open.end = i
+		if err := generatedShape(key, s.lines[s.open.begin+1:i]); err != nil {
+			return err
+		}
+		s.regions = append(s.regions, *s.open)
+		s.done[key] = true
+		s.open = nil
+	}
+
+	return nil
 }
 
 // generatedShape は、区間の中身が空か、前後の空行を除いて生成の形の表1つ（見出し行・区切り行・行）だけかを検めます。

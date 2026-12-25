@@ -43,7 +43,7 @@ func loadIgnore(name string) ([]ignoreEntry, error) {
 		if errors.Is(err, io.EOF) {
 			return nil, xerrors.Wrapf(errIgnore, "%s が空です", name)
 		}
-		return nil, xerrors.Wrapf(errIgnore, "%s: %v", name, err)
+		return nil, xerrors.Wrapf(errIgnore, subjectCause, name, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -56,19 +56,8 @@ func loadIgnore(name string) ([]ignoreEntry, error) {
 	type key struct{ summary, path, block, detail string }
 	seen := map[key]bool{}
 	for i, e := range *f.Warnings {
-		for _, f := range []struct{ name, value string }{
-			{"summary", e.Summary}, {"path", e.Path}, {"block", e.Block}, {"detail", e.Detail},
-			{"reason", e.Reason}, {"withdrawal", e.Withdrawal},
-		} {
-			if strings.TrimSpace(f.value) == "" {
-				return nil, xerrors.Wrapf(errIgnore, "%s: warnings[%d] の %s が空です", name, i, f.name)
-			}
-		}
-		if e.Occurrences < 1 {
-			return nil, xerrors.Wrapf(errIgnore, "%s: warnings[%d] の occurrences は1以上です", name, i)
-		}
-		if path.IsAbs(e.Path) || path.Clean(e.Path) != e.Path || e.Path == ".." || strings.HasPrefix(e.Path, "../") {
-			return nil, xerrors.Wrapf(errIgnore, "%s: warnings[%d] の path %q は走査の基点からの正規化したパスではありません", name, i, e.Path)
+		if err := checkIgnoreEntry(name, i, e); err != nil {
+			return nil, err
 		}
 		k := key{e.Summary, e.Path, e.Block, e.Detail}
 		if seen[k] {
@@ -77,6 +66,26 @@ func loadIgnore(name string) ([]ignoreEntry, error) {
 		seen[k] = true
 	}
 	return *f.Warnings, nil
+}
+
+// checkIgnoreEntry は、宣言 name の warnings[i] の e が、空の欄を持たず、occurrences が1以上で、path が
+// 走査の基点からの正規化したパスであることを確かめます。崩れていれば [errIgnore] です。
+func checkIgnoreEntry(name string, i int, e ignoreEntry) error {
+	for _, f := range []struct{ name, value string }{
+		{"summary", e.Summary}, {"path", e.Path}, {"block", e.Block}, {"detail", e.Detail},
+		{"reason", e.Reason}, {"withdrawal", e.Withdrawal},
+	} {
+		if strings.TrimSpace(f.value) == "" {
+			return xerrors.Wrapf(errIgnore, "%s: warnings[%d] の %s が空です", name, i, f.name)
+		}
+	}
+	if e.Occurrences < 1 {
+		return xerrors.Wrapf(errIgnore, "%s: warnings[%d] の occurrences は1以上です", name, i)
+	}
+	if path.IsAbs(e.Path) || path.Clean(e.Path) != e.Path || e.Path == ".." || strings.HasPrefix(e.Path, "../") {
+		return xerrors.Wrapf(errIgnore, "%s: warnings[%d] の path %q は走査の基点からの正規化したパスではありません", name, i, e.Path)
+	}
+	return nil
 }
 
 // ignoreMismatch は、当たった警告の件数が occurrences と合わない宣言です。0件も含みます。

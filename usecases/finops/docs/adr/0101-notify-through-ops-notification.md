@@ -1,4 +1,4 @@
-# ADR-0101: 予算と異常の通知を同じアカウントの Topic 1つへだけ送り、予算を停止機構に使わない
+# ADR-0101: Send budget and anomaly notifications only to one Topic in the same account, and do not use budgets as a stopping mechanism
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,73 +7,73 @@
 
 ## Context
 
-通知の Topic は各アカウントの `ops-notification` が持ち、通知の経路の死活は Topic への毎日の心拍で見る。Budgets の通知の宛先は email か SNS の Topic、Cost Anomaly Detection の subscription の宛先は email か SNS の Topic で、SNS で受けられるのは即時の通知（`IMMEDIATE`）だけである。subscription が持てる Topic は1つである。
+Each account's `ops-notification` holds the notification Topic, and the liveness of the notification path is watched by a daily heartbeat to the Topic. The destination of a Budgets notification is email or an SNS Topic, and the destination of a Cost Anomaly Detection subscription is email or an SNS Topic; over SNS, only immediate notifications (`IMMEDIATE`) can be received. A subscription can hold one Topic.
 
-Budgets の課金データの反映には数時間から1日の遅れがある。予算の action は、予算の超過で IAM や SCP の policy を付け、EC2 や RDS を止める。
+Budgets has a delay of a few hours to a day in reflecting billing data. A budget action attaches IAM or SCP policies and stops EC2 or RDS when the budget is exceeded.
 
-予算の通知の閾値と、Cost Anomaly Detection の通知の閾値には、AWS の文書が示す推奨値が無い。コンソールの予算のテンプレートは「超過したとき、または超過が予測されるとき」に通知すると書くが、値を示さない。
+The AWS documentation shows no recommended values for the budget notification thresholds or for the Cost Anomaly Detection notification threshold. The console's budget template says it notifies "when exceeded, or when forecasted to exceed", but shows no values.
 
 ## Decision
 
-1. 予算と異常の通知は、同じアカウントの `ops-notification` の Topic 1つへだけ送る。email の宛先を持たない。
-2. Cost Anomaly Detection の subscription の頻度は `IMMEDIATE` にする。
-3. 予算の action を持たない。予算は消し残しの検知に使い、止める仕組みにしない。
-4. 予算の通知は、実績が予算の85%と100%を超えたときと、予測が100%を超えたときの3つに固定する。
-5. 異常の通知は、影響額が入力の額以上で、かつ期待値に対して40%以上のときに送る。40% は固定する。
-6. 決定4・5 の値は、明確な公式推奨が無いので独自判断とする（repository-wide/ADR-0207 (default-value-policy) 決定3 の6・決定4）。値の選び方は次のとおり。
-   - 実績の85%: 超過の前に1度知らせ、月の残りの日数で手を打てる段を置く
-   - 実績の100%: 超過そのもの
-   - 予測の100%: 月末を待たずに、超過の見込みを知らせる。予測には約5週間の利用データが要るので、新しいアカウントでは実績の2つだけが働く
-   - 異常の40%: 金額の閾値だけでは、費用の大きいアカウントで期待値に比べて小さな揺れも通知になる。期待値の40%に満たない上振れを日々の揺れとして落とすために、割合を AND で重ねる
+1. Send budget and anomaly notifications only to the one Topic of `ops-notification` in the same account. Have no email destination.
+2. Set the frequency of the Cost Anomaly Detection subscription to `IMMEDIATE`.
+3. Have no budget actions. Budgets are used to detect leftover resources, and are not made a mechanism that stops things.
+4. Fix the budget notifications to three: when actual spend exceeds 85% of the budget, when actual spend exceeds 100%, and when the forecast exceeds 100%.
+5. Send an anomaly notification when the impact amount is at least the input amount and also at least 40% of the expected value. The 40% is fixed.
+6. The values of decisions 4 and 5 are independent judgments, because there is no clear official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 3 item 6 and decision 4). The values are chosen as follows.
+   - Actual 85%: notifies once before the overrun, and places a step at which action can be taken in the remaining days of the month
+   - Actual 100%: the overrun itself
+   - Forecast 100%: notifies of an expected overrun without waiting for the end of the month. The forecast needs about five weeks of usage data, so in a new account only the two actual-spend notifications work
+   - Anomaly 40%: with an amount threshold alone, small fluctuations relative to the expected value also become notifications in accounts with large costs. To drop overshoots below 40% of the expected value as daily fluctuation, the percentage is layered with AND
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: email の宛先を入力で受ける
+### Option A: Receive the email destination as input
 
-宛先が通知の経路の死活の監視の外に出て、個人の宛先が state に入る。Cost Anomaly Detection の日次・週次の要約は email でしか受けられない。
+The destination goes outside the monitoring of the notification path's liveness, and a personal address enters state. The daily and weekly summaries of Cost Anomaly Detection can be received only by email.
 
-### 案B: 通知の閾値と式を入力で受ける
+### Option B: Receive the notification thresholds and expression as input
 
-予算の通知の並びと、異常の閾値の式（`threshold_expression`）は、Provider と API の表現である（repository-wide/ADR-0204 (no-generic-escape-hatch)）。利用者に設定の方法を選ばせることになる（repository-wide/ADR-0207 (default-value-policy) 決定7・9）。
+The list of budget notifications and the anomaly threshold expression (`threshold_expression`) are Provider and API representations (repository-wide/ADR-0204 (no-generic-escape-hatch)). It would make users choose how to configure them (repository-wide/ADR-0207 (default-value-policy) decisions 7 and 9).
 
-### 案C: 予算の action で止める
+### Option C: Stop with budget actions
 
-止める権限を持つ role が要り、反映の遅れのため止まる時点が予算の超過から1日ずれる。
+A role with permission to stop is needed, and because of the reflection delay, the point at which things stop lags the budget overrun by a day.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 低（宛先が state に入る） | 中 | 低（止める権限） | 高 |
-| Testability | 中 | 低 | 低 | 高 |
-| Contract Clarity | 中 | 低 | 中 | 高 |
-| Maintainability | 中 | 低 | 低 | 高 |
-| Scope Control | 低（死活の外の経路） | 低 | 低 | 高 |
+| Security | Low (the destination enters state) | Medium | Low (permission to stop) | High |
+| Testability | Medium | Low | Low | High |
+| Contract Clarity | Medium | Low | Medium | High |
+| Maintainability | Medium | Low | Low | High |
+| Scope Control | Low (a path outside liveness monitoring) | Low | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 日次・週次の異常の要約
-- 閾値と通知の並びを利用者が選ぶこと
-- 予算の超過で自動的に止めること
+- Daily and weekly summaries of anomalies
+- Users choosing the thresholds and the list of notifications
+- Stopping automatically on a budget overrun
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 予算の通知と異常の subscription の宛先が、同じ Topic 1つで、email を持たないこと。subscription の頻度が `IMMEDIATE` であること。入力の plan に予算の action の作成と更新が無いこと。決定4・5 の値。Topic が予算と同じ partition・アカウントにあること（resource の precondition が plan で落とす）
-- 保証しないこと: 越境の防止を Policy Test で見ること。Policy の入力は呼び出し元のアカウントを持たないので、precondition と Unit Test だけが見る。通知が Topic に届くこと（Topic の policy と鍵の policy は `ops-notification` が持つ。Budgets が暗号化した Topic へ送るための鍵の policy の文例を AWS は示していない）。予算の超過から通知までの時間
+- Guaranteed: the destination of the budget notifications and the anomaly subscription is the same single Topic, with no email. The subscription frequency is `IMMEDIATE`. The input plan has no creation or update of budget actions. The values of decisions 4 and 5. The Topic is in the same partition and account as the budget (the resource precondition fails it in the plan)
+- Not guaranteed: watching the prevention of cross-account sending with the Policy Test. The Policy input does not have the caller's account, so only the precondition and the Unit Test watch it. Notifications reaching the Topic (`ops-notification` holds the Topic policy and the key policy; AWS shows no example key policy statement for Budgets to send to an encrypted Topic). The time from a budget overrun to the notification
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/budget/tests/budget.tftest.hcl` が予算の通知の3つの閾値と宛先の導出を、`internal/cost-anomaly/tests/anomaly.tftest.hcl` が subscription の宛先と閾値の導出を mock の plan で完全一致で確かめる。両方の `tests/` が、別の partition・アカウントの Topic を precondition が落とすことを確かめる
-- Policy Test（`make tf-policy`）: `PLAN-FINOPS-01` が予算の action の作成と更新を、`PLAN-FINOPS-02` が通知を持たない予算と、通知の email の宛先と Topic の数を、`PLAN-FINOPS-03` が subscription の宛先と頻度を、`PLAN-FINOPS-05` が予算と subscription の Topic の食い違いと、usecase の instance ごとに予算と subscription が1つずつ揃わない入力を落とす。02・03 は plan で決まらない値も落とす。`PLAN-FINOPS-00` は予算と subscription が入力に無ければ落ちる
+- Unit Test: `internal/budget/tests/budget.tftest.hcl` confirms the derivation of the three budget notification thresholds and the destination, and `internal/cost-anomaly/tests/anomaly.tftest.hcl` confirms the derivation of the subscription's destination and threshold, by exact match on mock plans. Both `tests/` confirm that the precondition fails a Topic in another partition or account
+- Policy Test (`make tf-policy`): `PLAN-FINOPS-01` fails creation and update of budget actions, `PLAN-FINOPS-02` fails budgets without notifications and the number of email destinations and Topics in notifications, `PLAN-FINOPS-03` fails the subscription's destination and frequency, and `PLAN-FINOPS-05` fails a mismatch between the Topics of the budget and the subscription, and input in which a budget and a subscription do not come one each per use case instance. 02 and 03 also fail values not determined in the plan. `PLAN-FINOPS-00` fails if budgets and subscriptions are absent from the input
 
-## 影響
+## Consequences
 
-`ops-notification` の Topic の policy と鍵の policy は、`budgets.amazonaws.com` と `costalerts.amazonaws.com` の送信を許す必要がある。
+The Topic policy and key policy of `ops-notification` need to allow sending by `budgets.amazonaws.com` and `costalerts.amazonaws.com`.
 
-## 見直し条件
+## Conditions for revisiting
 
-- AWS が予算の通知の閾値か、異常の通知の閾値の推奨値を示したとき
-- Cost Anomaly Detection が SNS で要約を送れるようになったとき
-- 予算の超過で止める必要が、ユースケースの要件として現れたとき
+- When AWS shows recommended values for the budget notification thresholds or the anomaly notification threshold
+- When Cost Anomaly Detection can send summaries over SNS
+- When the need to stop on a budget overrun appears as a use case requirement

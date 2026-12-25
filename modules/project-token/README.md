@@ -1,46 +1,46 @@
 # project-token
 
-project の token が含んではならない、クラウドの種類を表す語の一覧を出力する一般 module（ADR-0102 決定12、[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)）。resource と provider を持たない。project の token を受ける usecase の root が呼び、公開 variable の `validation` でこの一覧を読む。
+A general module that outputs the list of words naming a kind of cloud, which a project token must not contain (ADR-0102 decision 12, [ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)). It has no resource and no provider. A usecase root that receives a project token calls it, and reads this list in the `validation` of a public variable.
 
-## 持つもの
+## What it owns
 
-| 出力 | 値 | 使う側 |
+| Output | Value | Consumer |
 | --- | --- | --- |
-| `cloud_words` | クラウドの種類を表す13語の list。`aws`・`amazon`・`gcp`・`google`・`azure`・`microsoft`・`oracle`・`alibaba`・`aliyun`・`alicloud`・`ibm`・`tencent`・`huawei` | `variable "project"` を持つ usecase の root と、別のリポジトリの token を受ける入力（`deployment-identity` の `service.registry_project`、`image-registry` の `project_repositories` のキー） |
+| `cloud_words` | A list of the 13 words naming a kind of cloud. `aws`, `amazon`, `gcp`, `google`, `azure`, `microsoft`, `oracle`, `alibaba`, `aliyun`, `alicloud`, `ibm`, `tencent`, `huawei` | A usecase root that has `variable "project"`, and inputs that receive another repository's token (`service.registry_project` of `deployment-identity`, and the keys of `project_repositories` of `image-registry`) |
 
-語は、Terraform Registry に事業者自身が publisher の provider を持つパブリッククラウドについて、その略称・事業者名・provider の名前である（ADR-0210 決定2）。Registry の tier（official・partner・community）は問わない。`azurerm`・`tencentcloud`・`huaweicloud` の provider の名前は、それぞれ `azure`・`tencent`・`huawei` を含むので、語として別に置かない。
+The words are the abbreviation, the vendor name, and the provider name of each public cloud whose vendor publishes its own provider on the Terraform Registry (ADR-0210 decision 2). The Registry tier (official, partner, community) does not matter. The provider names `azurerm`, `tencentcloud`, and `huaweicloud` contain `azure`, `tencent`, and `huawei` respectively, so they are not placed as separate words.
 
-照合は部分一致である（ADR-0210 決定3）。token は区切りの文字を持たないので、語の境目で照らせない。拒む語を部分に含む普通の語の token（`laws`・`paws`・`draws` など）も拒む。
+Matching is by substring (ADR-0210 decision 3). A token has no separator character, so matching cannot be done at word boundaries. A token that is an ordinary word containing a rejected word as a part (`laws`, `paws`, `draws`, and so on) is also rejected.
 
-## 持たないもの
+## What it does not own
 
-- `oci`。`social`・`associate`・`society` など、普通の英単語に広く現れる。Oracle Cloud は `oracle` で拒む（ADR-0210 決定2）
-- 利用者の入力。一覧を入力にしない（ADR-0204 決定2）
-- 照合の式。usecase の root の `validation` が `alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])` の形で持ち、その形は層の検査の `LY601` が見る（ADR-0210 決定5）。否定を `!` で書かないのは、単項の式の中身が層の検査の入力に現れないためである
+- `oci`. It appears widely in ordinary English words such as `social`, `associate`, and `society`. Oracle Cloud is rejected by `oracle` (ADR-0210 decision 2)
+- User input. The list is not an input (ADR-0204 decision 2)
+- The matching expression. The `validation` of the usecase root holds it in the form `alltrue([for w in module.project_token.cloud_words : contains([false], strcontains(var.project, w))])`, and the layer check `LY601` inspects that form (ADR-0210 decision 5). Negation is not written with `!` because the operand of a unary expression does not appear in the input of the layer check
 
-## 保証しないもの
+## What it does not guarantee
 
-- 一覧が、すべてのクラウドの名前を含むこと
-- 頭文字などの略した文字でクラウドを表す token を拒むこと
+- That the list contains the names of all clouds
+- That it rejects a token that names a cloud by an abbreviation such as initials
 
-## 版
+## Versions
 
-- Terraform は `>= 1.6.0, < 2.0.0`。provider を持たない。下限は `terraform test` の要求である（1.6.0 から）。読む側の usecase は、`validation` がこの module の出力を読むので 1.9.0 以上を要る
+- Terraform is `>= 1.6.0, < 2.0.0`. It has no provider. The lower bound is the requirement of `terraform test` (from 1.6.0). A consuming usecase requires 1.9.0 or later, because its `validation` reads this module's output
 
-## 公式実装の参照（ADR-0206 決定7・8）
+## Official implementation reference (ADR-0206 decisions 7 and 8)
 
-参照日: 2026-12-23
+Reference date: 2026-12-23
 
-- 参照した一次資料: Terraform の CHANGELOG の v1.9.0（input variable の validation がほかの object を参照できる）と v1.5.0（`strcontains` 関数）、Terraform の文書の `strcontains` 関数、Terraform Registry の provider の API（`/v1/providers/<namespace>/<name>`）の `hashicorp/aws`・`hashicorp/google`・`hashicorp/azurerm`・`oracle/oci`・`aliyun/alicloud`・`IBM-Cloud/ibm`・`tencentcloudstack/tencentcloud`・`huaweicloud/huaweicloud`
-- 命名の規則を持つ Registry module は使わない。一覧は ADR の決定の写しで、外部の module を採らない（ADR-0205 決定2）
-- AWS Provider v6.73.0: この module は provider を持たず、Provider の文書から取った知見は無い
+- Primary sources consulted: the Terraform CHANGELOG for v1.9.0 (input variable validation can refer to other objects) and v1.5.0 (the `strcontains` function), the Terraform documentation of the `strcontains` function, and the Terraform Registry provider API (`/v1/providers/<namespace>/<name>`) for `hashicorp/aws`, `hashicorp/google`, `hashicorp/azurerm`, `oracle/oci`, `aliyun/alicloud`, `IBM-Cloud/ibm`, `tencentcloudstack/tencentcloud`, and `huaweicloud/huaweicloud`
+- No Registry module that holds naming rules is used. The list is a copy of the ADR's decision, and no external module is adopted (ADR-0205 decision 2)
+- AWS Provider v6.73.0: this module has no provider, and no finding was taken from the Provider documentation
 
-採用した知見:
+Adopted findings:
 
-- 事業者自身が publisher の Registry の provider の名前を、語を選ぶ根拠にする
-- usecase の `validation` から module の出力を読む（Terraform 1.9.0 から）
-- 照合に `strcontains` を使う（Terraform 1.5.0 から）
+- Use the names of Registry providers whose vendor is the publisher as the basis for choosing the words
+- Read the module's output from the usecase's `validation` (from Terraform 1.9.0)
+- Use `strcontains` for matching (from Terraform 1.5.0)
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- `oracle/oci` の provider の名前の `oci` を語に置くこと: 普通の英単語に広く現れ、役割の名前を広く拒む（ADR-0210 決定2）
+- Placing `oci`, the provider name of `oracle/oci`, as a word: it appears widely in ordinary English words and would broadly reject role names (ADR-0210 decision 2)

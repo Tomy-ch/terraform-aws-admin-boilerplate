@@ -51,31 +51,14 @@ func pagedItems(c *client, l pagedList) ([]json.RawMessage, error) {
 			return nil, quietAWS(name, err)
 		}
 
-		rawNext, hasNext := resp[l.nextField]
-
-		var page []json.RawMessage
-
-		raw, ok := resp[l.field]
-
-		switch {
-		case ok && l.nullable && isJSONNull(raw):
-		case !ok || json.Unmarshal(raw, &page) != nil || page == nil:
-			return nil, xerrors.Wrapf(errAWSResponse, "%s: %s の一覧がありません", name, l.field)
+		page, next, err := l.page(resp, name)
+		if err != nil {
+			return nil, err
 		}
 
 		items = append(items, page...)
 
-		var next *string
-
-		if hasNext && l.nullable && isJSONNull(rawNext) {
-			hasNext = false
-		}
-
-		if hasNext && (json.Unmarshal(rawNext, &next) != nil || next == nil) {
-			return nil, xerrors.Wrapf(errAWSResponse, "%s: %s を読めません", name, l.nextField)
-		}
-
-		if !hasNext || *next == "" {
+		if next == nil || *next == "" {
 			return items, nil
 		}
 
@@ -86,6 +69,33 @@ func pagedItems(c *client, l pagedList) ([]json.RawMessage, error) {
 		seen[*next] = true
 		token = *next
 	}
+}
+
+// page は、1頁の応答 resp の一覧と続きの token を返す。続きの token が無ければ nil（nullable の一覧は、null も無いとして読む）。
+// 一覧か続きの token が読めなければ、name を頭にした errAWSResponse。
+func (l pagedList) page(resp map[string]json.RawMessage, name string) ([]json.RawMessage, *string, error) {
+	var page []json.RawMessage
+
+	raw, ok := resp[l.field]
+
+	switch {
+	case ok && l.nullable && isJSONNull(raw):
+	case !ok || json.Unmarshal(raw, &page) != nil || page == nil:
+		return nil, nil, xerrors.Wrapf(errAWSResponse, "%s: %s の一覧がありません", name, l.field)
+	}
+
+	rawNext, hasNext := resp[l.nextField]
+	if !hasNext || l.nullable && isJSONNull(rawNext) {
+		return page, nil, nil
+	}
+
+	var next *string
+
+	if json.Unmarshal(rawNext, &next) != nil || next == nil {
+		return nil, nil, xerrors.Wrapf(errAWSResponse, "%s: %s を読めません", name, l.nextField)
+	}
+
+	return page, next, nil
 }
 
 // anomalyItems は、Cost Explorer の anomaly の一覧（operation の応答の field）を返す。
@@ -108,7 +118,7 @@ const budgetsQuery = "{Budgets: Budgets, NextToken: NextToken}"
 // budgetCount は、account の予算の数を返す。aws CLI の続き読みは止め、続きの頁は token で読む。
 func budgetCount(c *client, account string) (int, error) {
 	items, err := pagedItems(c, pagedList{
-		args:  []string{"budgets", "describe-budgets", "--account-id", account, "--no-paginate", "--query", budgetsQuery},
+		args:  []string{"budgets", "describe-budgets", flagAccountID, account, flagNoPaginate, "--query", budgetsQuery},
 		field: "Budgets", nextFlag: "--next-token", nextField: "NextToken", nullable: true,
 	})
 	if err != nil {

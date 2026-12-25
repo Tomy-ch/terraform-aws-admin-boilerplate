@@ -45,7 +45,20 @@ func parseEndpoints(src []byte) (partitionSet, error) {
 	if err != nil {
 		return nil, err
 	}
+	set, err := partitionsOf(lit, consts)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkConsts(set, partitionIDs, regionIDs); err != nil {
+		return nil, err
+	}
 
+	return set, nil
+}
+
+// partitionsOf は、`partitions` の合成リテラル lit の各要素を partition の ID と region の ID の集合へ読みます。
+// 要素の形が違うか、同じ partition が2度あれば errEndpointsShape、1件も無ければ errNoPartitions です。
+func partitionsOf(lit *ast.CompositeLit, consts map[string]string) (partitionSet, error) {
 	set := partitionSet{}
 	for _, elt := range lit.Elts {
 		kv, ok := elt.(*ast.KeyValueExpr)
@@ -69,8 +82,14 @@ func parseEndpoints(src []byte) (partitionSet, error) {
 		return nil, errNoPartitions
 	}
 
+	return set, nil
+}
+
+// checkConsts は、set の partition の ID と region の ID が、それぞれ const の partitionIDs と regionIDs（どちらも昇順）と
+// 一致するかを検めます。外れれば errConstMismatch です。
+func checkConsts(set partitionSet, partitionIDs, regionIDs []string) error {
 	if got := slices.Sorted(maps.Keys(set)); !slices.Equal(got, partitionIDs) {
-		return nil, xerrors.Wrapf(errConstMismatch, "partitions の map %v / const %v", got, partitionIDs)
+		return xerrors.Wrapf(errConstMismatch, "partitions の map %v / const %v", got, partitionIDs)
 	}
 	var allRegions []string
 	for _, rs := range set {
@@ -78,20 +97,29 @@ func parseEndpoints(src []byte) (partitionSet, error) {
 	}
 	slices.Sort(allRegions)
 	if !slices.Equal(allRegions, regionIDs) {
-		return nil, xerrors.Wrapf(errConstMismatch, "regions の map %d 件 / const %d 件", len(allRegions), len(regionIDs))
+		return xerrors.Wrapf(errConstMismatch, "regions の map %d 件 / const %d 件", len(allRegions), len(regionIDs))
 	}
 
-	return set, nil
+	return nil
 }
 
-// idConsts は、`*PartitionID` と `*RegionID` の const を名前から値へ引ける形で返します。値は文字列の
-// リテラルに限ります。
-func idConsts(f *ast.File) (map[string]string, []string, []string, error) {
-	consts := map[string]string{}
-	var partitionIDs, regionIDs []string
+// specName は、値の宣言 spec の index 番目の名前です。
+type specName struct {
+	spec  *ast.ValueSpec
+	index int
+}
+
+// name は、宣言された名前を返します。
+func (n specName) name() string {
+	return n.spec.Names[n.index].Name
+}
+
+// specNames は、f のトップレベルの tok（const か var）の宣言の名前を、ソースの順に返します。
+func specNames(f *ast.File, tok token.Token) []specName {
+	var names []specName
 	for _, decl := range f.Decls {
 		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.CONST {
+		if !ok || gd.Tok != tok {
 			continue
 		}
 		for _, spec := range gd.Specs {
@@ -99,25 +127,35 @@ func idConsts(f *ast.File) (map[string]string, []string, []string, error) {
 			if !ok {
 				continue
 			}
-			for i, name := range vs.Names {
-				isPartition := strings.HasSuffix(name.Name, partitionIDSuffix)
-				if !isPartition && !strings.HasSuffix(name.Name, regionIDSuffix) {
-					continue
-				}
-				if len(vs.Values) != len(vs.Names) {
-					return nil, nil, nil, xerrors.Wrapf(errEndpointsShape, "const %s に値がありません", name.Name)
-				}
-				value, err := stringLiteral(vs.Values[i])
-				if err != nil {
-					return nil, nil, nil, xerrors.Wrapf(err, "const %s", name.Name)
-				}
-				consts[name.Name] = value
-				if isPartition {
-					partitionIDs = append(partitionIDs, value)
-				} else {
-					regionIDs = append(regionIDs, value)
-				}
+			for i := range vs.Names {
+				names = append(names, specName{spec: vs, index: i})
 			}
+		}
+	}
+
+	return names
+}
+
+// idConsts は、`*PartitionID` と `*RegionID` の const を名前から値へ引ける形で返します。値は文字列の
+// リテラルに限ります。
+func idConsts(f *ast.File) (map[string]string, []string, []string, error) {
+	consts := map[string]string{}
+	var partitionIDs, regionIDs []string
+	for _, n := range specNames(f, token.CONST) {
+		name := n.name()
+		isPartition := strings.HasSuffix(name, partitionIDSuffix)
+		if !isPartition && !strings.HasSuffix(name, regionIDSuffix) {
+			continue
+		}
+		value, err := constValue(n)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		consts[name] = value
+		if isPartition {
+			partitionIDs = append(partitionIDs, value)
+		} else {
+			regionIDs = append(regionIDs, value)
 		}
 	}
 	slices.Sort(partitionIDs)
@@ -126,32 +164,34 @@ func idConsts(f *ast.File) (map[string]string, []string, []string, error) {
 	return consts, partitionIDs, regionIDs, nil
 }
 
+// constValue は、const の名前 n の値の文字列のリテラルを返します。宣言の値が名前と揃っていないか、値が文字列の
+// リテラルでなければ errEndpointsShape です。
+func constValue(n specName) (string, error) {
+	if len(n.spec.Values) != len(n.spec.Names) {
+		return "", xerrors.Wrapf(errEndpointsShape, "const %s に値がありません", n.name())
+	}
+	value, err := stringLiteral(n.spec.Values[n.index])
+	if err != nil {
+		return "", xerrors.Wrapf(err, "const %s", n.name())
+	}
+
+	return value, nil
+}
+
 func partitionsLiteral(f *ast.File) (*ast.CompositeLit, error) {
 	var found *ast.CompositeLit
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.VAR {
+	for _, n := range specNames(f, token.VAR) {
+		if n.name() != partitionsVar {
 			continue
 		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for i, name := range vs.Names {
-				if name.Name != partitionsVar {
-					continue
-				}
-				if found != nil || i >= len(vs.Values) {
-					return nil, xerrors.Wrapf(errEndpointsShape, "var %s が1つの合成リテラルではありません", partitionsVar)
-				}
-				lit, ok := vs.Values[i].(*ast.CompositeLit)
-				if !ok {
-					return nil, xerrors.Wrapf(errEndpointsShape, "var %s が合成リテラルではありません", partitionsVar)
-				}
-				found = lit
-			}
+		if found != nil || n.index >= len(n.spec.Values) {
+			return nil, xerrors.Wrapf(errEndpointsShape, "var %s が1つの合成リテラルではありません", partitionsVar)
 		}
+		lit, ok := n.spec.Values[n.index].(*ast.CompositeLit)
+		if !ok {
+			return nil, xerrors.Wrapf(errEndpointsShape, "var %s が合成リテラルではありません", partitionsVar)
+		}
+		found = lit
 	}
 	if found == nil {
 		return nil, xerrors.Wrapf(errEndpointsShape, "var %s がありません", partitionsVar)
@@ -162,27 +202,9 @@ func partitionsLiteral(f *ast.File) (*ast.CompositeLit, error) {
 
 // regionKeys は、partition の値の `regions` の map のキーを返します。
 func regionKeys(value ast.Expr, consts map[string]string) ([]string, error) {
-	lit, ok := value.(*ast.CompositeLit)
-	if !ok {
-		return nil, xerrors.Wrapf(errEndpointsShape, "partition の値が合成リテラルではありません")
-	}
-	var regionsLit *ast.CompositeLit
-	for _, elt := range lit.Elts {
-		kv, ok := elt.(*ast.KeyValueExpr)
-		if !ok {
-			continue
-		}
-		if key, ok := kv.Key.(*ast.Ident); ok && key.Name == regionsField {
-			if regionsLit != nil {
-				return nil, xerrors.Wrapf(errEndpointsShape, "%s が2度あります", regionsField)
-			}
-			if regionsLit, ok = kv.Value.(*ast.CompositeLit); !ok {
-				return nil, xerrors.Wrapf(errEndpointsShape, "%s が合成リテラルではありません", regionsField)
-			}
-		}
-	}
-	if regionsLit == nil {
-		return nil, xerrors.Wrapf(errEndpointsShape, "%s がありません", regionsField)
+	regionsLit, err := regionsLiteral(value)
+	if err != nil {
+		return nil, err
 	}
 
 	regions := make([]string, 0, len(regionsLit.Elts))
@@ -203,6 +225,36 @@ func regionKeys(value ast.Expr, consts map[string]string) ([]string, error) {
 	slices.Sort(regions)
 
 	return regions, nil
+}
+
+// regionsLiteral は、partition の値 value の `regions` の欄の合成リテラルを返します。value か欄が合成リテラルでないか、
+// 欄が無いか2度あれば errEndpointsShape です。
+func regionsLiteral(value ast.Expr) (*ast.CompositeLit, error) {
+	lit, ok := value.(*ast.CompositeLit)
+	if !ok {
+		return nil, xerrors.Wrapf(errEndpointsShape, "partition の値が合成リテラルではありません")
+	}
+	var regionsLit *ast.CompositeLit
+	for _, elt := range lit.Elts {
+		kv, ok := elt.(*ast.KeyValueExpr)
+		if !ok {
+			continue
+		}
+		if key, ok := kv.Key.(*ast.Ident); !ok || key.Name != regionsField {
+			continue
+		}
+		if regionsLit != nil {
+			return nil, xerrors.Wrapf(errEndpointsShape, "%s が2度あります", regionsField)
+		}
+		if regionsLit, ok = kv.Value.(*ast.CompositeLit); !ok {
+			return nil, xerrors.Wrapf(errEndpointsShape, "%s が合成リテラルではありません", regionsField)
+		}
+	}
+	if regionsLit == nil {
+		return nil, xerrors.Wrapf(errEndpointsShape, "%s がありません", regionsField)
+	}
+
+	return regionsLit, nil
 }
 
 func resolveID(expr ast.Expr, consts map[string]string) (string, error) {
