@@ -77,6 +77,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - **検査を外すには、base に既に在る印が要る。** base に在り merge の結果に無い検査は、base の宣言がその検査に
   `removable`（外してよい理由）を持たなければ gate を失敗にする。印が在れば、gate はその検査を待たず、警告で名指す。印の無い検査を
   外すには、先に `removable` を足す Pull Request を入れる
+- **gate を `removable` を知らない版へ戻すには、Pull Request が2つ要る。** gate は merge の結果のコードで動いて base の `checks.json` を読み、知らない
+  key を拒むので、base に key が残る間は1つの取り消しでは失敗する。先に `removable` をすべて外す Pull Request を入れ、その後に残りを戻す
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
   `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run を問い合わせる。workflow の
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
