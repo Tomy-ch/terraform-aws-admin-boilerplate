@@ -292,8 +292,8 @@ jobs:
           path: ${{ runner.temp }}/sonarcloud-issues/
           if-no-files-found: error
 
-  # Judges the fetched issues without SONAR_TOKEN.
-  # Without a token or a pull request the steps after the tool setup are skipped.
+  # Judges the fetched issues and builds the comment body without SONAR_TOKEN.
+  # Without a token or a pull request there is nothing to judge, and only the body is built.
   findings:
     needs: sonarcloud
     if: always()
@@ -302,8 +302,9 @@ jobs:
     permissions:
       contents: read
     outputs:
-      verdict: ${{ steps.judge.outputs.verdict }}
-      summary: ${{ steps.summary.outputs.artifact-id }}
+      comment-status: ${{ steps.comment.outputs.status }}
+      comment-title: ${{ steps.comment.outputs.title }}
+      comment-artifact: ${{ steps.comment-body.outputs.artifact-id }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -425,17 +426,63 @@ jobs:
           fi
         shell: bash
 
-      # The report job adds the summary to the pull request comment, fetching it by this upload's ID
-      # so a re-run never shows the summary of an earlier attempt.
-      - name: Upload the findings summary
-        id: summary
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && (steps.judge.outputs.verdict == 'pass' || steps.judge.outputs.verdict == 'high')
-        continue-on-error: true
+      - name: Build PR comment body
+        id: comment
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        env:
+          CONFIGURED: ${{ needs.sonarcloud.outputs.configured }}
+          SCAN_RESULT: ${{ needs.sonarcloud.result }}
+          GATE: ${{ needs.sonarcloud.outputs.gate }}
+          DASHBOARD: ${{ needs.sonarcloud.outputs.dashboard }}
+          FETCHED: ${{ needs.sonarcloud.outputs.fetched }}
+          VERDICT: ${{ steps.judge.outputs.verdict }}
+          SUMMARY: ${{ steps.judge.outputs.dir }}/summary.md
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/sonarcloud-comment.md"
+          if [ "${CONFIGURED-}" != "true" ]; then
+            echo "status=not-run" >> "$GITHUB_OUTPUT"
+            echo "title=## ⚠️ SonarCloud: NOT RUN (SONAR_TOKEN is not set)" >> "$GITHUB_OUTPUT"
+            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-licensed ONLY=sonarcloud." > "$out"
+            exit 0
+          fi
+          if [ "${SCAN_RESULT-}" != "success" ]; then
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ SonarCloud: FAILED (${SCAN_RESULT:-no result})" >> "$GITHUB_OUTPUT"
+            echo "The scan did not produce a result; see the run log." > "$out"
+            exit 0
+          fi
+          if [ "${FETCHED-}" = "true" ] && [ "${VERDICT-}" != "pass" ]; then
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            if [ "${VERDICT-}" = "high" ]; then
+              echo "title=## ❌ SonarCloud: BLOCKER or HIGH finding in the new code (quality gate ${GATE:-NONE})" >> "$GITHUB_OUTPUT"
+            else
+              echo "title=## ❌ SonarCloud: the findings could not be judged (${VERDICT:-no verdict})" >> "$GITHUB_OUTPUT"
+            fi
+          elif [ "${GATE-}" = "OK" ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ SonarCloud: quality gate OK" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=findings" >> "$GITHUB_OUTPUT"
+            echo "title=## ⚠️ SonarCloud: quality gate ${GATE:-NONE} (reported, not enforced)" >> "$GITHUB_OUTPUT"
+          fi
+          case "${DASHBOARD-}" in
+            https://sonarcloud.io/*) echo "$DASHBOARD" > "$out" ;;
+            *) echo "No dashboard URL on sonarcloud.io was reported." > "$out" ;;
+          esac
+          if [ -f "$SUMMARY" ]; then
+            { echo; cat "$SUMMARY"; } >> "$out"
+          fi
+        shell: bash
+
+      - name: Upload the comment body
+        id: comment-body
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: sonarcloud-findings
-          path: ${{ steps.judge.outputs.dir }}/summary.md
-          if-no-files-found: error
+          name: sonarcloud-comment
+          path: ${{ runner.temp }}/sonarcloud-comment.md
+          if-no-files-found: ignore
 
       # A pull request that should have been fetched but was not (the scan, the gate or a page failed,
       # or the job stopped before reading the token) fails here too, so this job never reports green
@@ -457,12 +504,12 @@ jobs:
           esac
         shell: bash
 
-  # Separate from the scan so the job that posts to the PR never holds SONAR_TOKEN.
-  report:
+  comment:
     needs: [sonarcloud, findings]
-    if: always()
+    if: always() && github.event_name == 'pull_request' && needs.findings.result != 'skipped'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
+    continue-on-error: true
     permissions:
       contents: read
       pull-requests: write
@@ -540,75 +587,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download the findings summary
-        id: summary
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.findings.outputs.summary != ''
+      - name: Download the comment body
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && needs.findings.outputs.comment-artifact != ''
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.findings.outputs.summary }}
-          path: ${{ runner.temp }}/sonarcloud-findings
+          artifact-ids: ${{ needs.findings.outputs.comment-artifact }}
+          path: ${{ runner.temp }}/comment
           merge-multiple: true
 
-      - name: Build PR comment body
-        id: comment
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
-        env:
-          CONFIGURED: ${{ needs.sonarcloud.outputs.configured }}
-          SCAN_RESULT: ${{ needs.sonarcloud.result }}
-          GATE: ${{ needs.sonarcloud.outputs.gate }}
-          DASHBOARD: ${{ needs.sonarcloud.outputs.dashboard }}
-          FETCHED: ${{ needs.sonarcloud.outputs.fetched }}
-          VERDICT: ${{ needs.findings.outputs.verdict }}
-          SUMMARY: ${{ steps.summary.outcome }}
-        run: |
-          set -euo pipefail
-          out=sonarcloud-comment.md
-          if [ "${CONFIGURED-}" != "true" ]; then
-            echo "status=not-run" >> "$GITHUB_OUTPUT"
-            echo "title=## ⚠️ SonarCloud: NOT RUN (SONAR_TOKEN is not set)" >> "$GITHUB_OUTPUT"
-            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-licensed ONLY=sonarcloud." > "$out"
-            exit 0
-          fi
-          if [ "${SCAN_RESULT-}" != "success" ]; then
-            echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ SonarCloud: FAILED (${SCAN_RESULT:-no result})" >> "$GITHUB_OUTPUT"
-            echo "The scan did not produce a result; see the run log." > "$out"
-            exit 0
-          fi
-          if [ "${FETCHED-}" = "true" ] && [ "${VERDICT-}" != "pass" ]; then
-            echo "status=failure" >> "$GITHUB_OUTPUT"
-            if [ "${VERDICT-}" = "high" ]; then
-              echo "title=## ❌ SonarCloud: BLOCKER or HIGH finding in the new code (quality gate ${GATE:-NONE})" >> "$GITHUB_OUTPUT"
-            else
-              echo "title=## ❌ SonarCloud: the findings could not be judged (${VERDICT:-no verdict})" >> "$GITHUB_OUTPUT"
-            fi
-          elif [ "${GATE-}" = "OK" ]; then
-            echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "title=## ✅ SonarCloud: quality gate OK" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=findings" >> "$GITHUB_OUTPUT"
-            echo "title=## ⚠️ SonarCloud: quality gate ${GATE:-NONE} (reported, not enforced)" >> "$GITHUB_OUTPUT"
-          fi
-          case "${DASHBOARD-}" in
-            https://sonarcloud.io/*) echo "$DASHBOARD" > "$out" ;;
-            *) echo "No dashboard URL on sonarcloud.io was reported." > "$out" ;;
-          esac
-          findings="${RUNNER_TEMP}/sonarcloud-findings/summary.md"
-          if [ "${SUMMARY-}" = "success" ] && [ -f "$findings" ]; then
-            { echo; cat "$findings"; } >> "$out"
-          elif [ "${VERDICT-}" = "pass" ] || [ "${VERDICT-}" = "high" ]; then
-            { echo; echo "The findings summary could not be retrieved; see the findings job's summary."; } >> "$out"
-          fi
-        shell: bash
-
       - name: Comment SonarCloud result on PR
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           marker: '<!-- sonarcloud-result -->'
-          status: ${{ steps.comment.outputs.status }}
-          title: "${{ steps.comment.outputs.title || '## ⚠️ SonarCloud: CUT OFF (no result produced)' }}"
-          body-file: sonarcloud-comment.md
+          status: ${{ needs.findings.outputs.comment-status }}
+          title: "${{ needs.findings.outputs.comment-title || '## ⚠️ SonarCloud: CUT OFF (no result produced)' }}"
+          body-file: ${{ runner.temp }}/comment/sonarcloud-comment.md

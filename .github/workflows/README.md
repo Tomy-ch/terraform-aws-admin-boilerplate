@@ -236,11 +236,11 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
   A `schedule` trigger, and the `push` trigger of a check line verification does not wait for (code scanning after a merge to a protected branch, etc.), may be held by the workflow itself
 - **A job `if:` may be placed only when its value is exactly `always()`,** except in the job `comment` below. If a check's workflow skips a job on its own condition,
   the run ends in success without checking. `always()` is a condition on the side that runs the job and creates no skip
-  - `report` of `sonarcloud.yaml` has this. It writes scan failures to the Pull Request too, and the event is looked at in the `if:` of the step that writes to the Pull Request <!-- sonarcloud:line -->
+  - `findings` of `sonarcloud.yaml` has this. It builds the comment body even when the scan fails <!-- sonarcloud:line -->
 - **A step of a required check does not skip the check by its own condition.** A skipped step does not fail the job, so the run ends in success without checking.
   `continue-on-error` is placed only on a step that sends SARIF. The permitted terms, and what is not
   inspected (such as conditions inside the shell of `run:`), are owned by the `required-check-lint/` row of [scripts/README.md](../../scripts/README.md)
-- **In a required check, only the job `comment` writes to the Pull Request.** The jobs that run the check execute code fetched from outside, so their token has no `pull-requests: write`. The check job hands over
+- **In a check, only the job `comment` writes to the Pull Request.** The jobs that run the check execute code fetched from outside, so their token has no `pull-requests: write`. The check job hands over
   the status and the title as job outputs and the body as an artifact, and `comment` waits for every other job, downloads the body, and calls `upsert-pr-comment`. It inspects nothing, so it is the one job that skips
   on its own condition (it runs only on a Pull Request) and the one job with `continue-on-error` (ADR-0603 decision 17). `make required-check-lint` holds it to that shape; a job of that name with any other step is an ordinary check job.
   A workflow that calls the check still grants `pull-requests: write`, because GitHub does not let a called job exceed its caller; the check jobs do not receive it.
@@ -978,7 +978,8 @@ left a comment, things nobody asked about would pile up and bury the one comment
 
 The verdict is carried by the `status` of `upsert-pr-comment`. Only the string `success` suppresses comment creation;
 any other value — including the empty string a cut-off job leaves — creates a comment.
-In a required check, the job `comment` posts it, not the job that ran the check ("Check workflows").
+In a check, the job `comment` posts it, not the job that ran the check ("Check workflows").
+Dependency Review is the exception: it comments on a pass too, because the comment carries the list of changed packages and their scores. <!-- github-code-security:line -->
 
 **Silence is not a report of a fix.** `success` suppresses *creation*, not updates. A check that failed on the previous push
 overwrites its own red comment in place with the green result. The reader learns that the failure was resolved
@@ -1035,7 +1036,7 @@ yet gets 15 minutes.
 | `go-lint.yaml:go-lint`, `go-lint.yaml:go-fmt-check` | 15 | Same as above (new) |
 | `deploy-gate-<env>.yaml:detect-infra-code`, `plan-gate.yaml:detect-infra-code`, `terraform-apply.yaml:apply-infra-code-gate`, `terraform-apply.yaml:apply-resource-order-check`, `terraform-apply.yaml:apply-layer-check`, `terraform-apply.yaml:apply-root-check` | 15 | Same as above (new) |
 | `removal-gate.yaml:select`, `plan-gate.yaml:select`, `repo-lint.yaml:select` | 10 | No measurable completed run (new). Runs only the change judgment (`make ci-changes`) |
-| The job `comment` of each required check | 10 | No measurable completed run (new). Only downloads the body and posts it. A job of the same work in another workflow took at most 87 seconds in its six most recent runs |
+| The job `comment` of each check | 10 | Measured at most 94 seconds. Only downloads the body and posts it |
 | `pr-gate.yaml:gate` | 70 | Longer than the 60-minute polling limit of `make ci-gate-poll`, so that the gate reaches its own verdict before the job is cut off |
 | The 3 jobs of `terraform-unlock.yaml` | 15 | Same as above (new). Unlike the apply job, does not call terraform |
 | `terraform-apply.yaml:revert-plan`, `terraform-apply.yaml:revert-push` | 15 | Same as above (new). Does not call terraform |
@@ -1044,7 +1045,7 @@ yet gets 15 minutes.
 | Member-account env jobs of `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml`, `deploy-gate-<env>.yaml`, `terraform-drift.yaml` | Same as the admin job with the same role | Same as above |
 | The judgment jobs of `deploy-gate-<env>.yaml` (`plan-<env>-identity`, `plan-<env>-workload`) | 15 | No measurable completed run (new). Runs only the judgment |
 | `terraform-drift.yaml:drift-target-admin`, `terraform-drift.yaml:drift-infra-code-gate-admin`, `terraform-drift.yaml:report`, `terraform-drift.yaml:mark-report` | 15 | No measurable completed run (new) |
-| The 3 jobs of `sonarcloud.yaml` | 15 | Same as above (new) <!-- sonarcloud:line --> |
+| `sonarcloud.yaml:sonarcloud`, `sonarcloud.yaml:findings` | 15 | Same as above (new) <!-- sonarcloud:line --> |
 | `sonarcloud-branch.yaml:scan` | 15 | Same as the scan and analysis wait of `sonarcloud.yaml:sonarcloud` (new) <!-- sonarcloud:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | Measured about 2 minutes <!-- remover:line --> |
 | `sample-remove-scan.yaml:partial-removal` | 25 | No measurement of a completed run (new). Runs in sequence five removals and the declaration and generated-artifact checks on two trees with only one area removed <!-- remover:line --> |
