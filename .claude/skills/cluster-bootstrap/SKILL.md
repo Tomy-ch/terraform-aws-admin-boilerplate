@@ -240,7 +240,8 @@ change — only who answers, and when, changes.
 - Pass a flag (`--apply`, `--codex-model`) only to a skill that takes it. Where `AGENTS.md` asks for a confirmation before
   writing, the flag does not replace it; put that question to the lead.
 - **During a hotfix, the base of a new branch or a new PR stays with the owner**, whatever the rows above say. The lead gives the
-  answer as the 分岐元 of the assignment, and the worker uses that base for the branch, the PR and what it takes in.
+  answer as the 分岐元 of the assignment, and the worker uses that base for the branch, the PR and what it takes in,
+  in place of the base that the called skills resolve by themselves (`/resolve-merge` takes it as `--base`).
 - **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.
 - **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
@@ -279,7 +280,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
    says whether the branch is deleted too. Whatever it says, the only things that may be lost are untracked tool workspaces (such
    as those in `local.md` *Steps added to the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was
    reported as `保存対象なし`). If anything else remains, do not remove the worktree; return it to the worker. When that section gives no command, keep the
-   worktree and its row in the ledger, and ask the owner.
+   worktree and ask the owner; step 5 waits until the worktree is gone.
 5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes
    the window.
 

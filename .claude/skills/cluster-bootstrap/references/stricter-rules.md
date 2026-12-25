@@ -25,7 +25,7 @@ This covers every push, opening or editing a PR, and posting review findings or 
 threads on it. The worker still commits, reviews, scans
 and reads CI.
 
-1. The worker does everything that comes before the push, writes the title and the body to files under `tmp/`, and sends the
+1. The worker runs `/submit-pr` up to its push and stops there. It writes the title and the body to files under `tmp/`, and sends the
    request below. After sending it, the worker does not move the branch until the lead answers.
 
    ```text
@@ -47,9 +47,10 @@ and reads CI.
    ```
 
    `.claude/skills/cluster-worker/references/git-pr.md` §3 applies to this push. If the branch no longer points to that head, ask
-   again. If the push went through and the step on the PR failed, repeat only that step. Tell the worker the PR number.
+   again. If the push went through and the step on the PR failed, repeat only that step. Tell the worker the PR number and what was done; the worker
+   then goes on with the steps of `/submit-pr` after that point.
 4. A fix after a CI failure, taking in the base, an edit of the body and an answer to a review thread are each a new publication.
-   Combine them into one request.
+   Combine them into one request. For a review thread, the worker writes the answer, and the lead posts it and resolves the thread.
 5. Run the review skills with the option that keeps them from posting (`--no-comment` where the skill takes it), and give the
    findings to the lead with the report.
 
@@ -79,7 +80,7 @@ and reads CI.
 - **Other words**: when the row gives the text for the `委任` field, the lead puts that text on the startup line
   (`/cluster-bootstrap` 1.3) instead of the one written there. It can grant less than that text, not more.
 - **One assignment at a time**: when the row says so, the delegation ends when the assignment does (`merge 済`, the end of
-  an assignment that opens no PR, or the lead taking it back). The worker writes the end in its run record, puts
-  `委任: 無し（担当の終わりで終了）` in the /compact block instead of the old text, and carries out no relayed answer after it. Before the next
+  an assignment that opens no PR, or the lead taking it back). The worker writes the end in its run record, and carries out no relayed answer after it. Before the next
   assignment, the owner types the one line `統括: <統括の窓の名前> / 委任: <文>` in that window. The lead tells the owner when it
-  is due. It is part of starting a window, so asking the owner to type it there is allowed.
+  is due. The /compact blocks from opening the PR on are pasted
+  after the end, so they say `委任: 無し（担当の終わりで終了）` instead of the old text. Typing it is part of starting a window, so asking the owner to type it there is allowed.

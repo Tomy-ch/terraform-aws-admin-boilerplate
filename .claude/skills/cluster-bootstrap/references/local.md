@@ -179,8 +179,8 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 | Forbidden | Pattern to search with | Where it applies | Exempt | Why |
 | --- | --- | --- | --- | --- |
-| The role word for the lead | `統括` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; the word in another sense (a worker of a program) | Operational vocabulary is not baked into the repository |
-| The role word for a worker | `worker` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; the word in another sense (a worker of a program) | The same |
+| The role word for the lead | `統括` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; in added lines, also the word in another sense (a worker of a program) | Operational vocabulary is not baked into the repository |
+| The role word for a worker | `worker` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; in added lines, also the word in another sense (a worker of a program) | The same |
 | Any 12-digit number | `(?<![0-9])[0-9]{12}(?![0-9])` | The text of PRs, issues and commits; added lines; input to Codex | None | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
 
 ## Local files

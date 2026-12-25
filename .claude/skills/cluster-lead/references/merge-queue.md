@@ -22,7 +22,8 @@ gh pr checks <PR> --json name,state,link
 - **The base is the live release line** (`local.md` *Names* has the command that returns it). If it is not, do not queue the
   PR. A PR left on the old line right after the next line was cut is retargeted as `local.md` *Promotion* says. Raise it to the
   owner when that section leaves retargeting to the owner or does not say, and raise any other base to the owner. Queue
-  such a PR only on an answer that names its base, and check it on a tree stacked on that base. This item does not apply to promotion PRs.
+  such a PR only on an answer that names its base, and in a queue of its own: §2.2 and §2.3 then run with that base in place of
+  the live release line, in the checks' inputs too. This item does not apply to promotion PRs.
 - **Read CI from a freshly fetched list.** How to count green (including handling cancelled sibling runs) is owned by
   `/cluster-worker` §3.
 - **The declared required checks reported on that PR.** If the PR's base is old, checks added since then have not run.

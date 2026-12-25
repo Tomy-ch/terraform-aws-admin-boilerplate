@@ -56,9 +56,9 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 ## 3. Push
 
 - Push with `git push -u origin <branch>`, with the setting for hooks in `local.md` *Checks and load*.
-- **That section also decides whether the push hooks run locally or are left to CI.** When they are left to CI, run the secret
-  scans it names by hand before every push, read their exit codes, and write each command and its result in the report. When it
-  names none, do not push; tell the lead. No setting lets a push go out without them.
+- **That section also decides whether the push hooks run locally or are left to CI.** When they are left to CI, run by
+  hand, before every push, every secret scan that the push hooks hold, read their exit codes, and write each command and its result in the report. That
+  section names them; when it names none, or fewer than the hooks hold, do not push; tell the lead. No setting lets a push go out without them.
 - **Merge in the release line before the push, and confirm `mergeable` once the PR exists** (after `/submit-pr` opens it, and
   after each later push). A PR that conflicts with its base does
   not start `pull_request` workflows, so its check list stays at zero — that is not "still waiting". Read it with
@@ -122,8 +122,8 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 
 ## 6. Merging in the release line
 
-- The line to merge in is the base of that PR (`gh pr view <PR> --json baseRefName`); before the PR exists, it is the line the
-  branch was cut from.
+- The line to merge in is the base of that PR (`gh pr view <PR> --json baseRefName`); before the PR exists, it is the base the
+  PR will have: the live release line, or the base the owner gave.
 - Merge it in (do not rebase). Resolve conflicts with `/resolve-merge`. Do not fix generated files by hand; regenerate
   them.
 - When a PR conflicts with an earlier PR in the batch and becomes DIRTY, the lead asks you to merge in.
