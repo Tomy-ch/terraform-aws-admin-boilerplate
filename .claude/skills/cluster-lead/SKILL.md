@@ -98,6 +98,8 @@ PR body.
 - If a worker's recommendation is within implementation scope (it changes no ADR wording, public contract, safe-side
   setting or cost-bearing setting), the lead decides. If README or runbook wording is only a restatement of an approved
   ADR, the lead may approve it.
+- **Relay the owner's answers and your own judgment under separate headings** (`/cluster-worker` §4). A judgment of yours
+  under the owner's heading would pass a human gate.
 - **A question with no standing answer** (a row of the `/cluster-bootstrap` §2 table the owner did not answer in 1.4)
   is raised to the owner every time it comes up.
 - **ADR wording** is put forward by the worker before commit (the paragraph after `/cluster-worker` §2). The lead raises
@@ -114,7 +116,7 @@ The owner has answered `/impl-issue`'s "the merge itself" question once for the 
 cluster whose ledger has no such answer, ask the owner before merging. **Only the lead merges.** The full procedure is
 in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
 
-1. On receiving `merge 可`, check before queueing — the head SHA, a freshly fetched CI list, whether the declared
+1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
    required checks reported on that PR, the impl and test review records (or "skipped, with estimate"), commits after
    the last review, a scan of the public wording.
 2. **Confirm no promotion is running.** If one is, only receive and line up the PRs, and wait for the promotion to end.
@@ -122,7 +124,8 @@ in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. 
    promotion-intake compatibility on the stacked tree. Skip a PR that conflicts and return it to the worker. A PR that
    is BLOCKED only by rows of a cancelled sibling run is not returned to the worker; the lead reruns it
    (`/cluster-worker` §3).
-4. Merge one after another without re-taking-in (update-branch). Verifying the combination is the job of the line's
+4. Merge one after another without re-taking-in (update-branch), re-reading each PR's head and base right before its
+   merge. Verifying the combination is the job of the line's
    verification after merge.
 5. After the merge: see whether the issues that should close have closed, check the signal ledger, and tell the worker
    who handed it over the result.

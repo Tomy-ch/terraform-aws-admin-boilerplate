@@ -18,11 +18,13 @@
 worker の報告を信じて列に入れない。読み直す。
 
 ```sh
-gh pr view <PR> --json headRefOid,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
 gh pr checks <PR> --json name,state,link
 ```
 
 - **head の SHA が報告と一致する。** 違えば worker が後から push している。新しい head で報告し直させる。
+- **base が活きたリリース線である**（`make base-branch`）。違えば列に入れない。次の線を切った直後に古い線へ残った PR は
+  §4 で付け替え、それ以外の base は所有者に上げる。昇格の PR は §3 に従い、この項に当てない。
 - **CI は取り直した一覧で読む。** 緑の数え方（取り消した sibling の run の扱いを含む）は `/cluster-worker` §3 が持つ。
 - **宣言の必須がその PR で報告されている。** PR の base が古いと、その後に足された検査が走っていない。いまの線の
   `.github/settings/checks.json` の検査の名前と、PR の check の名前を突き合わせる。path で選ばれずに skip されたものと、
@@ -67,7 +69,9 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 
 1. 活きたリリース線の先頭から、使い捨ての木（統括の worktree の下の detached の worktree か、`git archive` の写し）を作る。
    この木から push しない。
-2. 列の PR の head を順に merge する。衝突した PR は列から外し、worker に取り込みを頼む。
+2. 列の PR の head を順に merge する。衝突した PR は列から外し、worker に取り込みを頼む。**理由が何でも、列から PR を
+   抜いたら、その後に merge すると本文に書いた PR も抜き、残りだけで重ねた木を作り直す** —— 依存する PR が単独でも
+   検査を通ることがあり、検査では順の誤りが見つからない。
 3. 重ねた木で、生成物と宣言の検査を掛ける。
 
    ```sh
@@ -95,12 +99,25 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 - 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か、
   `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。ただし、取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
-- merge は照らした head に固定する。ruleset が許す merge の方式は merge だけである（`.github/settings/rulesets/common.json`）。
+- **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、
+  照らした後の base の付け替えは止めない。ruleset が許す merge の方式は merge だけである
+  （`.github/settings/rulesets/common.json`）。
+
+  ```sh
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  ```
+
+  3つの値を §1 で読んだものと比べる。すべて一致したときだけ、merge を別のコマンドとして打つ。
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
   ```
 
+  - base か head のブランチ名が照らしたときと違えば、新しい base が別の `release/*` でも §1 に戻す。重ねた木は、前の base で
+    作ったものである。
+  - `headRefOid` が動いていれば、新しい head で worker に報告し直させる。
+- **同じ宣言の隣り合う行を消す PR どうしは、必ず衝突する。** 同じ束に入れない。1本を merge し、次の PR の worker に線を
+  取り込ませてから、その PR を merge する。
 - 先に merge した PR と衝突して DIRTY になった PR は、worker に取り込みを頼み、次の束に入れる。
 - GitHub の GraphQL の一時的な失敗で飛んだ PR は、次の束に入れ直す。
 - 別の PR の merge を前提にする PR は、本文の順に従って後ろに置く。新しい決定で順の縛りの理由が消えたら、順を見直す。

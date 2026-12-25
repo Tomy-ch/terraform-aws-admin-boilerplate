@@ -17,12 +17,15 @@ worktree, for example). Even when relying on a script, do not drop the checks be
 Do not queue on the strength of the worker's report. Re-read.
 
 ```sh
-gh pr view <PR> --json headRefOid,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
 gh pr checks <PR> --json name,state,link
 ```
 
 - **The head SHA matches the report.** If it differs, the worker pushed afterwards. Have it report again with the new
   head.
+- **The base is the live release line** (`make base-branch`). If it is not, do not queue the PR. A PR left on the old line
+  right after the next line was cut is retargeted by §4; raise any other base to the owner. Promotion PRs follow §3, not
+  this item.
 - **Read CI from a freshly fetched list.** How to count green (including handling cancelled sibling runs) is owned by
   `/cluster-worker` §3.
 - **The declared required checks reported on that PR.** If the PR's base is old, checks added since then have not run.
@@ -74,7 +77,9 @@ locally and find what breaks in combination before merging.
 1. From the head of the live release line, make a throwaway tree (a detached worktree under the lead's worktree, or a
    copy from `git archive`). Never push from this tree.
 2. Merge the heads of the queued PRs in order. Take a PR that conflicts out of the queue and ask its worker to take in
-   the line.
+   the line. **Whenever a PR leaves the queue, for whatever reason, take out the PRs whose body
+   says they come after it, and rebuild the stacked tree from the rest** — the checks can pass on a dependent PR alone, so
+   they do not catch a wrong order.
 3. On the stacked tree, run the generated-output and declaration checks.
 
    ```sh
@@ -106,13 +111,25 @@ locally and find what breaks in combination before merging.
   finished; skip PRs that fail or whose `mergeStateStatus` is not CLEAN or UNSTABLE, and return them to the worker.
   However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
-- Pin the merge to the checked head. The only merge method the ruleset allows is merge
+- **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the
+  head; it does not stop a base that was switched after the check. The only merge method the ruleset allows is merge
   (`.github/settings/rulesets/common.json`).
+
+  ```sh
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  ```
+
+  Compare the three values with those from §1. Only when all three match, run the merge as a separate command.
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
   ```
 
+  - If the base or the head branch name differs from what you checked, go back to §1, even when the new base is another
+    `release/*`. The stacked tree was built on the old base.
+  - If `headRefOid` moved, have the worker report again with the new head.
+- **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one
+  batch. Merge one, have the worker of the next one take in the line, then merge that one.
 - For a PR that went DIRTY by conflicting with a PR merged before it, ask the worker to take in the line, and put it in
   the next batch.
 - Put a PR skipped by a transient GitHub GraphQL failure back into the next batch.

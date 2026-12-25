@@ -36,18 +36,28 @@
   `Refs #N` にする。閉じるのは PR 本文の `Closes` だけ。
 - リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-verify --no-edit`）。`Merge: …` の
   ような自作の件名は commitlint が型として落とす。merge の中の追加の直しは、本文に書くか型つきの別の commit に。
+- **`git mv` は移しを index に積み、素の `git commit` は index の全部を取る。** 移しを積んだまま別のパスを `git add` して
+  commit すると、移しもその commit に入る。パスで区切るときは `git commit -- <paths>` を使い、移しはその commit の
+  直前に積む。
 - commit の本文に誤りを書いても amend しない。正しい事実を PR 本文に書く。
 - 未 push の branch に入れてはいけない値（秘密の形の値、抑止を要る形）が入ったら、同じ base から新しい branch を
   切り、`git checkout <古い> -- <paths>` か `git cherry-pick -n` で役割ごとに積み直す。古い方を消す前に、
   `git diff <古い> <新しい>` が空なことと、古い branch が origin に無いことを確かめる。全履歴の秘密の走査は
   ローカルの全 ref を読むので、古い branch が残る限り0件にならない。
+- **ビルドの成果物を commit しない。** `-o` の無い `go build` は、いまのディレクトリに binary を残す。出力は `tmp/` の下に
+  書く。commit ごとに `git show --stat` を見る。binary が紛れたら、後の commit で消しても履歴に残り、amend は禁止である。
+  前の項のとおり、binary を一度も含まない新しい branch で積み直す（このとき `git diff <古い> <新しい>` に binary だけが
+  出るのはよい）。古い branch を push 済みなら、新しい branch から PR を開き、古い PR を閉じる。
 
 ## 3. push
 
 - push は `RUNNER_MODE=host git push -u origin <branch>`。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、
   綴りを違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になって
   いない。
-- pre-push が「bad revision」で落ちたら、ローカルに base の branch が無い。`git branch <base> origin/<base>`。
+- **push の前にリリース線を取り込み、PR ができたら `mergeable` を確かめる**（`/submit-pr` が開いた後と、その後の push の
+  たび）。base と衝突している PR では `pull_request` の
+  workflow が起動せず、check の一覧は0件のままになる —— 「まだ待っている」のではない。
+  `gh pr view <PR> --json mergeable,mergeStateStatus` で読む。CONFLICTING なら取り込んで（§6）push し直す。
 - **pre-push が落ちたら、打ち直す前にログを残す。** `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1` を
   打ち、どの段が落ちたかを読んでから打ち直す。理由が分からないまま通すと、検査を飛ばしたのと見分けがつかない。
   報告に `--no-verify` も `LEFTHOOK=0` も付けていないことと、ログのパスを書く。

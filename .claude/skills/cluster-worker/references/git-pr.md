@@ -37,19 +37,30 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - Keep the default subject for a merge commit that merges in the release line
   (`git commit --no-verify --no-edit`). commitlint rejects a home-made subject such as `Merge: …` as a type. Put extra
   fixes made inside the merge in the body, or in a separate typed commit.
+- **`git mv` puts the move in the index, and a plain `git commit` takes the whole index.** If you `git add` another path and
+  commit while a move is staged, the move goes into that commit too. When you split commits by path, use
+  `git commit -- <paths>`, and stage a move right before its own commit.
 - Do not amend even when a commit body contains a mistake. Write the correct fact in the PR body.
 - If a value that must not go in (a secret-shaped value, a shape that would need a suppression) gets into an unpushed
   branch, cut a new branch from the same base and restack by role with `git checkout <old> -- <paths>` or
   `git cherry-pick -n`. Before deleting the old one, confirm that `git diff <old> <new>` is empty and that the old
   branch is not on origin. The full-history secret scan reads all local refs, so it never reaches zero while the old
   branch remains.
+- **Do not commit build output.** `go build` without `-o` leaves its binary in the current directory; write it under `tmp/`.
+  Look at `git show --stat` after each commit. If a binary got in, a later commit that deletes it leaves it in the history,
+  and amend is forbidden. Restack as in the previous item on a new branch that never contains the binary
+  (`git diff <old> <new>` may then show only the binary). If the old branch is already pushed, open the PR from the new
+  branch and close the old PR.
 
 ## 3. Push
 
 - Push with `RUNNER_MODE=host git push -u origin <branch>`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`);
   if you misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are
   not on host.
-- If pre-push fails with "bad revision", the base branch is missing locally. Run `git branch <base> origin/<base>`.
+- **Merge in the release line before the push, and confirm `mergeable` once the PR exists** (after `/submit-pr` opens it, and
+  after each later push). A PR that conflicts with its base does
+  not start `pull_request` workflows, so its check list stays at zero — that is not "still waiting". Read it with
+  `gh pr view <PR> --json mergeable,mergeStateStatus`. If it is CONFLICTING, merge in (§6) and push again.
 - **When pre-push fails, keep the log before retrying.** Run
   `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1`, read which stage failed, then retry. Getting it through
   without knowing why is indistinguishable from skipping the check. In the report, state that you used neither
