@@ -11,6 +11,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 	"scripts/lib/xerrors"
 )
@@ -69,7 +70,8 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 }
 
 // renderSetLines は、1つの workflow の印を持つ行を生成し直した本文と、印の数を返します。isApply は apply の
-// workflow であることで、そのとき on.push.branches は印を持たずに [renderApplyTriggers] が生成する。
+// workflow であることで、そのとき on.push.branches は印を持たずに [renderApplyTriggers] が生成する。check-triggers の印の
+// 間（検査の workflow の起動条件）は scripts/lib/checktriggers が生成するので、読まずにそのまま残す。
 func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
 	r := &setLineRenderer{lines: strings.Split(src, "\n"), b: b, isApply: isApply}
 	if isApply {
@@ -79,8 +81,17 @@ func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
 		}
 		r.applyStart = start - 1
 	}
+	begin, end, generated, err := checktriggers.OnRegion([]byte(src))
+	if err != nil {
+		return "", 0, xerrors.Wrapf(errBranchSet, "%v", err)
+	}
 	loose := 0
 	for i := 0; i < len(r.lines); {
+		if generated && i == begin-1 {
+			r.out = append(r.out, r.lines[i:end]...)
+			i = end
+			continue
+		}
 		code, comment := workflow.StripComment(r.lines[i])
 		if branchesLoose.MatchString(code) {
 			loose++
