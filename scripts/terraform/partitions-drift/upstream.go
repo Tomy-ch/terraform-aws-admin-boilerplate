@@ -18,6 +18,9 @@ const (
 	maxBody       = 16 << 20
 )
 
+// causeFormat は、誤りの対象と原因を並べる書式です。
+const causeFormat = "%s: %v"
+
 var (
 	errHTTP  = xerrors.New("上流から取得できません")
 	errGoMod = xerrors.New("provider の go.mod から aws-sdk-go-base の版を導けません")
@@ -32,11 +35,11 @@ type upstream struct {
 func (u upstream) get(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, xerrors.Wrapf(errHTTP, "%s: %v", url, err)
+		return nil, xerrors.Wrapf(errHTTP, causeFormat, url, err)
 	}
 	resp, err := u.client.Do(req)
 	if err != nil {
-		return nil, xerrors.Wrapf(errHTTP, "%s: %v", url, err)
+		return nil, xerrors.Wrapf(errHTTP, causeFormat, url, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -44,7 +47,7 @@ func (u upstream) get(ctx context.Context, url string) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return nil, xerrors.Wrapf(errHTTP, "%s: %v", url, err)
+		return nil, xerrors.Wrapf(errHTTP, causeFormat, url, err)
 	}
 	if len(body) > maxBody {
 		return nil, xerrors.Wrapf(errHTTP, "%s: 本文が %d バイトの上限を超えています", url, maxBody)

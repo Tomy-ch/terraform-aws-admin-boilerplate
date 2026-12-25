@@ -1,4 +1,4 @@
-# ADR-0204: IAM Identity Center の permission set を閉じた一覧で持ち、管理アカウントへは USER、メンバーへは GROUP で割り当てる
+# ADR-0204: Hold IAM Identity Center permission sets as a closed list, and assign them by USER to the management account and by GROUP to members
 
 - Status: Accepted
 - Date: 2026-11-27
@@ -7,122 +7,122 @@
 
 ## Context
 
-人の通常の到達経路は IAM Identity Center である（repository-wide/ADR-0301 (least-privilege-policy) 決定19）。organization-baseline/ADR-0001 は、Identity Center の管理を委任せず、permission set と割当の変更を Pull Request と管理アカウントの CI でだけ行い、インスタンスの有効化と identity source の選択を人の手順にすると決めた。
+The normal human access path is IAM Identity Center (repository-wide/ADR-0301 (least-privilege-policy) decision 19). organization-baseline/ADR-0001 decided not to delegate the administration of Identity Center, to change permission sets and assignments only through Pull Requests and the management account's CI, and to make enabling the instance and choosing the identity source a human procedure.
 
-repository-wide/ADR-0301 決定10 は、permission set に AWS managed policy を付けることを、設計記録の閉じた一覧に載るものに限って許す。同 決定19 は、管理アカウントで `sts:AssumeRoot` を許す主体を、break-glass の role と、`sts:AssumeRoot` を条件なしの Deny で拒む `AdministratorAccess` の permission set に限ることを求める。管理アカウントには SCP が効かないので、この限定は IAM の側で掛ける。
+repository-wide/ADR-0301 decision 10 allows attaching AWS managed policies to permission sets only for those on the closed list of a design record. Decision 19 of the same requires that the principals allowed `sts:AssumeRoot` in the management account be limited to the break-glass role and the `AdministratorAccess` permission set that refuses `sts:AssumeRoot` with an unconditional Deny. SCPs do not take effect in the management account, so this limit is applied on the IAM side.
 
-この ADR は、どの permission set をどの名前で持ち、誰へどう割り当て、Identity Center が有効になる前の段（bootstrap の段1-5）をどう通すかを決める。次の故障モードを持つ。
+This ADR decides which permission sets are held under which names, to whom and how they are assigned, and how the stages before Identity Center is enabled (bootstrap stages 1-5) pass. It has the following failure modes.
 
-- permission set の名前は Provider で ForceNew であり、作り直すと全割当の IAM role が作り直され、role の ARN の接尾辞が変わる（IAM Identity Center User Guide「Referencing permission sets in resource policies」）
-- `organization_admin`（`AdministratorAccess`）を持つ人の誤操作は、CI の role・state の Bucket Policy・state の鍵の Key Policy を書き換えうる
-- 割当の主体の ID を repository に書くと、公開の repository と CI のログに載る
-- Identity Center のインスタンスを読む data source は、インスタンスが無い間の plan を落とす
+- A permission set's name is ForceNew in the Provider. Re-creating it re-creates the IAM roles of all assignments, and the suffix of the role ARNs changes (IAM Identity Center User Guide, "Referencing permission sets in resource policies")
+- A mistake by a person holding `organization_admin` (`AdministratorAccess`) can rewrite the CI roles, the state Bucket Policy and the Key Policy of the state key
+- Writing the IDs of assignment principals in the repository puts them in the public repository and in the CI logs
+- A data source that reads the Identity Center instance fails the plan while no instance exists
 
 ## Decision
 
-1. permission set は次の閉じた一覧の6つとする。各 permission set に付ける AWS managed policy は表の1つだけで、`aws_ssoadmin_managed_policy_attachments_exclusive` だけで付ける。customer managed policy・permissions boundary・policy ごとの付与の resource は使わない。inline policy は、`organization_admin` の Deny（決定3）と、`audit_reader` の `sts:AssumeRole`（決定12）だけに置く。この表が repository-wide/ADR-0301 決定10 の閉じた一覧である。
+1. The permission sets are the six in the following closed list. Each permission set has only the one AWS managed policy in the table, attached only with `aws_ssoadmin_managed_policy_attachments_exclusive`. Customer managed policies, permissions boundaries and per-policy attachment resources are not used. Inline policies are placed only for the Deny of `organization_admin` (decision 3) and the `sts:AssumeRole` of `audit_reader` (decision 12). This table is the closed list of repository-wide/ADR-0301 decision 10.
 
-   | キー | AWS managed policy | 割り当てる先 | セッション |
+   | Key | AWS managed policy | Assigned to | Session |
    | --- | --- | --- | --- |
-   | `read_only` | `ReadOnlyAccess` | すべてのアカウント | 8時間 |
-   | `terraform_plan` | `ReadOnlyAccess` | Terraform の root を持つアカウント | 1時間 |
-   | `billing` | `job-function/Billing` | すべてのアカウント | 1時間 |
-   | `support` | `AWSSupportAccess` | すべてのアカウント | 1時間 |
-   | `organization_admin` | `AdministratorAccess` | 管理アカウントだけ | 1時間 |
-   | `audit_reader` | `ReadOnlyAccess` | security のアカウントだけ | 1時間 |
+   | `read_only` | `ReadOnlyAccess` | All accounts | 8 hours |
+   | `terraform_plan` | `ReadOnlyAccess` | Accounts that hold a Terraform root | 1 hour |
+   | `billing` | `job-function/Billing` | All accounts | 1 hour |
+   | `support` | `AWSSupportAccess` | All accounts | 1 hour |
+   | `organization_admin` | `AdministratorAccess` | The management account only | 1 hour |
+   | `audit_reader` | `ReadOnlyAccess` | The security account only | 1 hour |
 
-   relay state・description は書かない。tag は、共通の単一入力と、deployment-identity/ADR-0201 決定3 の所有の tag（key `<project>:permission-set-owner`、値 `organization-baseline`）だけを付ける（repository-wide/ADR-0204 決定5）。所有の tag は、この usecase が公開契約に置く provider の別名 `aws.permission_set_owner` で、permission set にだけ付ける。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。
-2. permission set の名前は `<project>-<キーの _ を - にしたもの>` とする。Identity Center の上限の32文字に最も長い `<project>-organization-admin` を収めるため、`project` を13文字までに限る。この制限は、`identity_center` が null の間も掛ける。`project` はすべての resource の名前に在り、後から Identity Center を有効にするときに変えられないからである。
-3. `organization_admin` の permission set に、Deny だけの inline policy を付ける。拒むのは、`sts:AssumeRoot`（Resource `"*"`、条件なし）と、bootstrap の構成物の書き込みである。bootstrap の構成物は、管理アカウントの CI の role と policy（`<project>-admin-ci-*`）、GitHub の OIDC provider、state・plan の出力・apply の出力の3つの Bucket とその object、state の鍵と出力の鍵とする。構成物への Deny は、対象ごとに `NotAction` に読みの動詞（`Get*`・`List*`・`Describe*`）だけを置く形にし、読みを通して、新しい書き込みの Action も既定で拒む。break-glass の user・group・role は拒まない。break-glass の資格情報の設定（docs/setup/organization-baseline.md 3.4）を `organization_admin` で行うからである。使うリージョン（repository-wide/ADR-0209）の外への要求も拒む。管理アカウントには SCP が効かないので、メンバーの SCP（organization-baseline/ADR-0101 決定12）と同じ `NotAction` とリージョンの条件（`StringNotEquals aws:RequestedRegion`）の文1つ（Sid `DenyUnusedRegions`）で書き、SCP の例外の条件（`ArnNotLike`・`Null`）は持たない。条件と、読みの動詞のほかの `NotAction` を持つ Deny は、この文だけとする。Deny を足すのは `organization_admin` だけで、資源を作らない `read_only`・`terraform_plan`・`billing`・`support`・`audit_reader` には足さない（`billing` と `support` の書き込みは、例の `NotAction` の global のサービスである）。この Deny は誤操作を止めるもので、境界ではない（保証範囲）。
+   Do not write relay state or description. Attach only the common single tag input and the ownership tag of deployment-identity/ADR-0201 decision 3 (key `<project>:permission-set-owner`, value `organization-baseline`) (repository-wide/ADR-0204 decision 5). The ownership tag is attached only to permission sets, with the provider alias `aws.permission_set_owner` that this use case puts in its public contract. The management account's CI can manage only permission sets that carry this tag.
+2. A permission set's name is `<project>-<the key with _ replaced by ->`. To fit the longest, `<project>-organization-admin`, within Identity Center's limit of 32 characters, `project` is limited to 13 characters. This limit applies even while `identity_center` is null. The reason is that `project` is in the names of all resources and cannot be changed later when Identity Center is enabled.
+3. Attach a Deny-only inline policy to the `organization_admin` permission set. It refuses `sts:AssumeRoot` (Resource `"*"`, no condition) and writes to the bootstrap components. The bootstrap components are the management account's CI roles and policies (`<project>-admin-ci-*`), the GitHub OIDC provider, the three Buckets for state, plan outputs and apply outputs and their objects, and the state key and the output key. Each Deny on the components puts only the read verbs (`Get*`, `List*`, `Describe*`) in `NotAction` per target. This lets reads through and also refuses new write Actions by default. The break-glass users, group and role are not refused. The reason is that the break-glass credentials are set up (docs/setup/organization-baseline.md 3.4) with `organization_admin`. Requests outside the regions in use (repository-wide/ADR-0209) are also refused. SCPs do not take effect in the management account, so this is written as one statement (Sid `DenyUnusedRegions`) with the same `NotAction` and region condition (`StringNotEquals aws:RequestedRegion`) as the members' SCP (organization-baseline/ADR-0101 decision 12), and it holds no SCP exception conditions (`ArnNotLike`, `Null`). This statement is the only Deny that holds a condition, and the only Deny whose `NotAction` goes beyond the read verbs. Denies are added only to `organization_admin`, and not to `read_only`, `terraform_plan`, `billing`, `support` and `audit_reader`, which create no resources (writes by `billing` and `support` are to global services in that `NotAction`). This Deny stops mistakes, and is not a boundary (Guarantee scope).
 
-   CI の role と policy の Deny は、ARN を列挙せずに `<project>-admin-ci-*` の pattern で書く（repository-wide/ADR-0301 決定11 の但し書き）。その記録は次のとおりである。
-   - 覆うべき ARN が pattern に入ることの検査: `plan.organization_baseline_access`（`PLAN-IDC-03`）が、deployment-identity の reference の plan の、宣言 `deployment_identity.module` の下の IAM の role・customer managed policy・OIDC provider のそれぞれの `<種類>/<path><名前>` が、Deny が名指す ARN のどれかに当たることを検査する
-   - pattern が覆うべき ARN の外に当てる範囲: 管理アカウントで `<project>-admin-ci-` で始まる名前の、path が `/` の IAM の role と customer managed policy のすべて。deployment-identity が作らない主体でもこの名前を持てば、`organization_admin` から書き込めない
-   - 列挙しない理由: CI の role と policy は deployment-identity が持ち、足すたびにこの ADR の Deny を同じ変更で直すことになる。列挙の漏れは Deny の外れになり、pattern の過剰は書き込みを余分に拒むだけである
-4. 管理アカウントへは USER で、メンバーアカウントへは GROUP で割り当てる。`organization_admin` は管理アカウントの USER にだけ割り当てる。管理アカウントについては IAM Identity Center User Guide の「Assign users only (not groups) to permission sets in the management account」を採り、Well-Architected FND02-BP03 の「Assign permission sets to groups rather than individual users」をメンバーにだけ採る。管理アカウントへ入る人を、group の membership の変更（Terraform の外）で増やせないようにするためである。
-5. 入力 `identity_center` は、Identity Center を有効にする前（bootstrap の段1-5）は null とし、null のとき permission set・付与・割当とインスタンスの data source を作らない。組織のインスタンスは組織の後でしか有効にできず、data source の件数の検査が段4 の plan を落とすからである。null でないときは、provider の region にインスタンスがちょうど1つ在ることを data source の postcondition で確かめる。
-6. permission set に `prevent_destroy` を付け、`conftest/plan/decl.json` の `stateful_protection.protected_types` に載せる。管理アカウントの CI の role に permission set の削除の権限を与えない（deployment-identity/ADR-0201）。割当は保護の型にせず、`identity_center.management_assignments` に `organization_admin` の割当が1つ以上在ることを入力の検査で強制する。人の入れ替えのたびに保護の許可の宣言を要さず、最後の管理者の割当を消す plan は plan の前に落とすためである。
-7. 人の手元の日常の入口には `read_only` の permission set を使う。`organization_admin` は日常の入口にせず、`terraform_plan` は plan と apply の出力の読み手（state-backend/ADR-0201 決定10）なので、日常の端末に持たせない。全文を読むときだけ一時の profile を作り、読み終えたら消す。手順は docs/setup/organization-baseline.md の 3.12 が持つ。`terraform_plan` の名前を変える変更は、identity root が `state-backend` の入力 `output_reader_permission_set_name` に渡す名前と、security の workload root が `security-tooling` の入力 `dlq_reader_permission_set_name` に渡す名前を、同じ変更で直す。直さなければ読み手が誰にも当たらない。
-8. 割当の主体は、人が付けた label（英小文字で始まる短い識別子。人の名前とメールを使わない）で入力と resource の address に書き、Identity Store の user ID と group ID は、管理アカウントの SSM の String の parameter `/<project>/organization-baseline/identity-center-principals`（JSON の object。`users` と `groups` のそれぞれに label から ID へ）から読む。メンバーアカウントのメールの parameter と同じ経路である。parameter の形、`users` と `groups` のそれぞれの ID の形（Provider が `principal_id` に課す形）、同じ label が `users` と `groups` の両方に無いこと、割当が名指す label が在ることを、data source の postcondition で確かめる。同じ label を両方に許すと、片方の ID の誤りがもう片方に隠れる。user と group は Terraform で持たない（`aws_identitystore_*` を使わない）。
-9. 割当は、inline policy と managed policy の排他の付与の後に作る（`depends_on`）。`organization_admin` の割当が作る IAM role に、`sts:AssumeRoot` の Deny が無い瞬間を作らないためである。
-10. IAM Identity Center User Guide の「Dedicated permission sets for the management account」から外れる（repository-wide/ADR-0207 (default-value-policy) 決定11 の記録）。
-    - 外れる推奨: 管理アカウント専用の permission set を作り、メンバーアカウントの permission set と分ける
-    - 理由: User Guide の理由は、委任管理者が管理アカウントの permission set を変えられないことである。この構成は Identity Center の管理を委任しないので（organization-baseline/ADR-0001 決定2）、管理アカウントの permission set を変えられるのは管理アカウントの CI だけで、その理由が当たらない
-    - 影響: permission set の変更が、それを割り当てたすべてのアカウントへ同時に及ぶ
-    - 代替案: 管理アカウント用の4つ（`read_only` など）を足して9つにする
-    - 見直し条件: Identity Center の管理を委任するとき（organization-baseline/ADR-0001 の見直し条件と同じ）
-11. permission set の作成は、入力 `identity_center_manage_role_arn`（deployment-identity の出力 `identity_center_manage_role_arn`）を参照し、その値が決まった後に行う。その出力は、管理アカウントの CI の apply-identity の role に IAM Identity Center の書き込みと読み取りを持つ policy（deployment-identity/ADR-0201 決定7 の `-governance-3`）を付けた後に決まる。`identity_center` を null から変える変更は、その付与と permission set の作成を1回の apply に入れるので、この順序が無いと作成が付与より先に走って拒まれる。所有の tag を持たない既存の permission set は、CI が管理できないので、CI の権限を所有の tag で限る変更を管理アカウントへ適用する前に、人がその permission set に所有の tag を付ける。手順は docs/setup/organization-baseline.md が持つ。`identity_center` が null でないときは、この入力を null にできない。
+   The Deny on the CI roles and policies is written with the pattern `<project>-admin-ci-*` instead of enumerating ARNs (the proviso of repository-wide/ADR-0301 decision 11). Its record is as follows.
+   - Check that the ARNs to cover fall within the pattern: `plan.organization_baseline_access` (`PLAN-IDC-03`) checks that each `<kind>/<path><name>` of the IAM roles, customer managed policies and OIDC provider under the declaration `deployment_identity.module` in the deployment-identity reference plan matches one of the ARNs the Deny names
+   - What the pattern matches beyond the ARNs to cover: all IAM roles and customer managed policies in the management account whose names start with `<project>-admin-ci-` and whose path is `/`. Even a principal that deployment-identity does not create cannot be written from `organization_admin` if it has such a name
+   - Reason for not enumerating: deployment-identity holds the CI roles and policies, and each addition would require fixing this ADR's Deny in the same change. A gap in the enumeration becomes a hole in the Deny, while an excess of the pattern only refuses extra writes
+4. Assign by USER to the management account and by GROUP to member accounts. Assign `organization_admin` only to USERs in the management account. For the management account, adopt "Assign users only (not groups) to permission sets in the management account" of the IAM Identity Center User Guide, and adopt "Assign permission sets to groups rather than individual users" of Well-Architected FND02-BP03 only for members. The reason is to prevent the people who enter the management account from being increased by a change of group membership (outside Terraform).
+5. The input `identity_center` is null before Identity Center is enabled (bootstrap stages 1-5), and while it is null, permission sets, attachments, assignments and the instance data source are not created. The reason is that the organization's instance can be enabled only after the organization exists, and the data source's count check would fail the stage 4 plan. When it is not null, a postcondition of the data source confirms that exactly one instance exists in the provider's region.
+6. Put `prevent_destroy` on the permission sets, and list them in `stateful_protection.protected_types` of `conftest/plan/decl.json`. Do not give the management account's CI role permission to delete permission sets (deployment-identity/ADR-0201). Assignments are not made a protected type. Instead, an input check enforces that `identity_center.management_assignments` holds one or more `organization_admin` assignments. The reason is that a declaration of a protection permit is then not needed each time people change, and a plan that removes the last administrator's assignment fails before the plan.
+7. Use the `read_only` permission set as the daily entry point on a person's own machine. `organization_admin` is not made the daily entry point. `terraform_plan` is the reader of plan and apply outputs (state-backend/ADR-0201 decision 10), so it is not kept on the daily terminal. Create a temporary profile only when reading the full text, and remove it after reading. docs/setup/organization-baseline.md 3.12 holds the procedure. A change that renames `terraform_plan` fixes, in the same change, the name the identity root passes to the `state-backend` input `output_reader_permission_set_name` and the name the security workload root passes to the `security-tooling` input `dlq_reader_permission_set_name`. If they are not fixed, the reader matches no one.
+8. Assignment principals are written in inputs and resource addresses by a label a human assigns (a short identifier starting with a lowercase letter; a person's name and email are not used). Identity Store user IDs and group IDs are read from the management account's SSM String parameter `/<project>/organization-baseline/identity-center-principals` (a JSON object; for each of `users` and `groups`, from label to ID). This is the same path as the parameter of member account emails. Postconditions of the data source confirm the parameter's shape, the shape of each ID in `users` and `groups` (the shape the Provider imposes on `principal_id`), that no label is in both `users` and `groups`, and that the labels assignments name exist. If the same label were allowed in both, an error in one ID would be hidden by the other. Users and groups are not held in Terraform (`aws_identitystore_*` is not used).
+9. Create assignments after the inline policy and the exclusive attachment of the managed policy (`depends_on`). The reason is to never have a moment where the IAM role that an `organization_admin` assignment creates lacks the `sts:AssumeRoot` Deny.
+10. Deviate from "Dedicated permission sets for the management account" of the IAM Identity Center User Guide (the record of repository-wide/ADR-0207 (default-value-policy) decision 11).
+    - Recommendation departed from: create permission sets dedicated to the management account, separate from the member accounts' permission sets
+    - Reason: the User Guide's reason is that a delegated administrator cannot change the management account's permission sets. This configuration does not delegate the administration of Identity Center (organization-baseline/ADR-0001 decision 2), so only the management account's CI can change the management account's permission sets, and that reason does not apply
+    - Impact: a change to a permission set reaches all accounts it is assigned to at once
+    - Alternative: add four for the management account (`read_only` and so on), making nine
+    - Conditions for revisiting: when the administration of Identity Center is delegated (the same as the conditions for revisiting of organization-baseline/ADR-0001)
+11. The creation of permission sets references the input `identity_center_manage_role_arn` (the deployment-identity output `identity_center_manage_role_arn`), and happens after its value is determined. That output is determined after the policy holding IAM Identity Center writes and reads (`-governance-3` of deployment-identity/ADR-0201 decision 7) is attached to the management account's CI apply-identity role. A change that moves `identity_center` from null puts that attachment and the creation of permission sets in one apply, so without this ordering the creation runs before the attachment and is refused. Existing permission sets without the ownership tag cannot be managed by CI. So before the change that limits CI's permissions by the ownership tag is applied to the management account, a human attaches the ownership tag to those permission sets. docs/setup/organization-baseline.md holds the procedure. When `identity_center` is not null, this input cannot be null.
 
-12. `audit_reader` の permission set に、security のアカウントの調査用の role（`<project>-security-sec-audit-reader`。security-tooling/ADR-0501）への `sts:AssumeRole` だけを、Resource をその role の ARN の完全一致にし、条件を付けずに許す inline policy を付ける。`ReadOnlyAccess` は `sts:AssumeRole` を持たない。role の ARN は、メンバーアカウントの対応表の `security` の ID と、security-tooling の公開契約の role の名前から組む。この role は保管庫の証跡を読める唯一の主体で、引き受けられる人を、この permission set の割当で決める。`audit_reader` は security のアカウントへ GROUP でだけ割り当て、入力の検査で強制する。permission set の名前を変える変更は、security の workload root が `security-tooling` の入力 `audit_reader_permission_set_name` に渡す名前を、同じ変更で直す。直さなければ role の trust が誰にも当たらない。
+12. Attach to the `audit_reader` permission set an inline policy that allows only `sts:AssumeRole` on the security account's investigation role (`<project>-security-sec-audit-reader`; security-tooling/ADR-0501), with the Resource an exact match of that role's ARN and no condition. `ReadOnlyAccess` does not include `sts:AssumeRole`. The role's ARN is built from the `security` ID in the member account mapping and the role name in security-tooling's public contract. This role is the only principal that can read the vault's evidence, and the assignments of this permission set decide who can assume it. `audit_reader` is assigned only by GROUP to the security account, and an input check enforces it. A change that renames the permission set fixes, in the same change, the name the security workload root passes to the `security-tooling` input `audit_reader_permission_set_name`. If it is not fixed, the role's trust matches no one.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: user と group を Terraform で持つ
+### Option A: Hold users and groups in Terraform
 
-`aws_identitystore_user`・`aws_identitystore_group` で持つ。user 名とメールが repository に載り、CI の role に identitystore の書き込みが要る。外部 IdP へ移ると、SCIM と Terraform が同じ directory を書き合う。
+They are held with `aws_identitystore_user` and `aws_identitystore_group`. User names and emails appear in the repository, and the CI role needs identitystore writes. When moving to an external IdP, SCIM and Terraform write over each other in the same directory.
 
-### 案B: 管理アカウント専用の permission set を持つ
+### Option B: Hold permission sets dedicated to the management account
 
-決定10 の代替案。委任しない構成では得るものが無く、permission set と割当の型が増える。
+The alternative of decision 10. In a configuration that does not delegate, nothing is gained, and the types of permission sets and assignments increase.
 
-### 案C: `organization_admin` の Deny を `sts:AssumeRoot` だけにする
+### Option C: Limit the Deny of `organization_admin` to `sts:AssumeRoot` only
 
-bootstrap の構成物の誤った書き換えを止めない。CI の role の信頼条件や state の Key Policy を誤って変えると、CI の経路そのものが止まる。
+It does not stop mistaken rewrites of the bootstrap components. A mistaken change to the CI role's trust condition or the state Key Policy stops the CI path itself.
 
-### 案D: 割当を保護の型にする
+### Option D: Make assignments a protected type
 
-人の入れ替えのたびに保護の許可の宣言が要る。割当の作り直しは role を作り直すが、permission set の名前が変わらない限り role の名前と ARN の形は保たれる。
+A declaration of a protection permit is needed each time people change. Re-creating an assignment re-creates the role, but as long as the permission set's name does not change, the role's name and ARN shape are kept.
 
-### 案E: managed policy を付与ごとの resource で付ける
+### Option E: Attach managed policies with per-attachment resources
 
-`aws_ssoadmin_managed_policy_attachment` は帯域外の付与を消さない。permission set は `prevent_destroy` で消えないので、付与を破棄の順序で守る必要も無い。
+`aws_ssoadmin_managed_policy_attachment` does not remove out-of-band attachments. Permission sets do not disappear because of `prevent_destroy`, so there is no need to protect the attachments by destroy ordering either.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 案E | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Option E | Adopted |
 | --- | --- | --- | --- | --- | --- | --- |
-| Security | 中（ID と名前が載る） | 中 | 低（構成物を誤って変えうる） | 中 | 低（帯域外の付与が残る） | 中（Deny は誤操作の防止で境界ではない） |
-| Testability | 中 | 中 | 高 | 中 | 中 | 高（Unit Test と `PLAN-IDC-*`） |
-| Contract Clarity | 低 | 中 | 中 | 中 | 中 | 高（閉じた一覧と label） |
-| Maintainability | 低（IdP と書き合う） | 低 | 高 | 低（入れ替えごとの宣言） | 中 | 高 |
-| Scope Control | 低 | 低 | 高 | 中 | 中 | 高 |
+| Security | Medium (IDs and names appear) | Medium | Low (components can be changed by mistake) | Medium | Low (out-of-band attachments remain) | Medium (the Deny prevents mistakes and is not a boundary) |
+| Testability | Medium | Medium | High | Medium | Medium | High (Unit Test and `PLAN-IDC-*`) |
+| Contract Clarity | Low | Medium | Medium | Medium | Medium | High (a closed list and labels) |
+| Maintainability | Low (writes over the IdP) | Low | High | Low (a declaration per change of people) | Medium | High |
+| Scope Control | Low | Low | High | Medium | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- permission set の一覧と中身を利用者が入力で変えること
-- 管理アカウントへ group で入ること
-- 管理アカウント専用の permission set（決定10）
-- `organization_admin` で bootstrap の構成物を直すこと。直すのは CI の経路か break-glass の role である（repository-wide/ADR-0602 決定9）
+- Users changing the list and content of permission sets through inputs
+- Entering the management account by group
+- Permission sets dedicated to the management account (decision 10)
+- Fixing the bootstrap components with `organization_admin`. They are fixed by the CI path or the break-glass role (repository-wide/ADR-0602 decision 9)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: permission set が決定1 の6つで、名前とセッションが決定1・2 のとおりで、各 permission set に決定1 の AWS managed policy だけが排他で付き、ほかの付与の resource が無いこと。inline policy は `AdministratorAccess` を付ける permission set と `audit_reader` にだけ在り、`AdministratorAccess` を付ける permission set の inline policy は Deny だけで、Resource `"*"`・条件なしの `sts:AssumeRoot` の Deny と、決定3 の構成物の書き込みの Deny と、使うリージョンの外への要求の Deny（Sid `DenyUnusedRegions`）をちょうど1つ持ち、その文を除く Deny が条件を持たず `NotAction` が読みの動詞だけであること。使うリージョンの外への要求の Deny は、key が Sid・Effect・NotAction・Resource・Condition だけの Resource `"*"` の Deny で、`NotAction` が宣言（organization-baseline/ADR-0101 決定12 の一覧。メンバーの SCP と同じ宣言）と件数まで一致し、条件が `aws:RequestedRegion` が宣言の使うリージョンの外のときだけであること。構成物の書き込みの Deny が、条件も `Action` も持たない形であり、構成物を名指すほかの形の Deny が無いこと。管理アカウントの CI の role・policy・OIDC provider が Deny の ARN に入ること（決定3 の pattern の検査）。`AdministratorAccess` を付ける permission set の割当が管理アカウントの USER だけで、それが1つ以上在り、管理アカウントへの割当が USER だけで、メンバーアカウントへの割当が GROUP だけであること。`audit_reader` の inline policy が、Resource が `arn:<partition>:iam::<その permission set の割当の先のアカウント>:role/<project>-security-sec-audit-reader` の1つで、条件を持たない `sts:AssumeRole` の Allow 1文だけであり、その permission set の割当がメンバーアカウント1つへの GROUP だけであること。判定は permission set のキーでなく、付く policy で行う（Unit Test と `plan.organization_baseline_access` の `PLAN-IDC-*`）
-- 保証しないこと: `organization_admin` の inline の Deny が、`AdministratorAccess` を持つ人を止めること。その人は新しい IAM の主体を作って許可を与えれば越えられ、管理アカウントには SCP が効かない。管理アカウントで `sts:AssumeRoot` を呼べる主体が break-glass の role だけであり続けることも、同じ理由で保証しない（organization-baseline/ADR-0001 の保証範囲）
-- 保証しないこと: 管理アカウントの break-glass・root・CI の role が使うリージョンの外で動くこと（permission set の外）。`organization_admin` の Deny が、ADR-0101 決定12 の `NotAction` の Action（global のサービスと `config:*`・`kms:*`・`chatbot:*` ほか）を使うリージョンの外で拒むこと。使うリージョンの写し（`decl.json`）が実環境の provider のリージョンと一致すること（Policy Test は reference の plan とだけ照らす）
-- 保証しないこと: `PLAN-IDC-*` が env の実 plan に掛かること。掛かるのは reference の mock の plan の文書の形までである。実 plan では、`plan.stateful_protection` が permission set の削除・置換・管理からの除外を落とす
-- 保証しないこと: `organization_admin` を持つ人が、Identity Center の directory の user・group・membership と、identity source・MFA・セッションの既定の設定を変えること（Terraform の外。drift を plan で見ない）。MFA が「サインインごと」であること（Provider に resource が無い。人の手順）
-- 保証しないこと: 割当の相手。label から ID への対応は parameter `/<project>/organization-baseline/identity-center-principals` が持つので、それを書ける主体が、`organization_admin` を誰に割り当てるかを決める。管理アカウントの CI の role は、この parameter の書き込みの Allow を持たず、apply の role と permissions boundary がその書き込みを Deny で拒む（deployment-identity/ADR-0201）。残る書き手は、管理アカウントの管理者（`organization_admin` と break-glass の role）である。管理アカウントの apply-identity の role も、自分に付く policy の版を書き換えれば書ける（deployment-identity/ADR-0201 決定6）。その変更は、リリース線と昇格の Pull Request のレビューでしか止まらない。parameter の形と label の在ることは postcondition が確かめるが、ID が正しい人を指すことは確かめない
-- 保証しないこと: 主体の ID を plan と state から隠すこと。ID は plan の JSON と state に平文で入る。どちらも暗号化した Bucket にだけ置く。repository・resource の address・公開のログには label だけが載る
+- Guaranteed: the permission sets are the six of decision 1, with names and sessions as in decisions 1 and 2, and each permission set has only the AWS managed policy of decision 1 attached exclusively, with no other attachment resources. Inline policies exist only on the permission set that attaches `AdministratorAccess` and on `audit_reader`. The inline policy of the permission set that attaches `AdministratorAccess` is Deny only, and holds the `sts:AssumeRoot` Deny with Resource `"*"` and no condition, the Deny on writes to the components of decision 3, and exactly one Deny on requests outside the regions in use (Sid `DenyUnusedRegions`). The Denies other than that statement hold no condition, and their `NotAction` is only the read verbs. The Deny on requests outside the regions in use is a Deny with Resource `"*"` whose keys are only Sid, Effect, NotAction, Resource and Condition. Its `NotAction` matches the declaration (the list of organization-baseline/ADR-0101 decision 12; the same declaration as the members' SCP) down to the count, and its condition is only that `aws:RequestedRegion` is outside the declared regions in use. The Deny on writes to the components has a shape with neither a condition nor `Action`, and there is no Deny of any other shape that names the components. The management account's CI roles, policies and OIDC provider fall within the Deny's ARNs (the pattern check of decision 3). The assignments of the permission set that attaches `AdministratorAccess` are only USERs in the management account, and there is at least one. The assignments to the management account are only USERs, and the assignments to member accounts are only GROUPs. The inline policy of `audit_reader` is exactly one Allow statement for `sts:AssumeRole` without conditions, whose Resource is the single `arn:<partition>:iam::<account-of-that-permission-set-assignment>:role/<project>-security-sec-audit-reader`, and that permission set's assignments are only GROUPs to one member account. The judgment is made by the attached policy, not by the permission set's key (Unit Test and `PLAN-IDC-*` of `plan.organization_baseline_access`)
+- Not guaranteed: that the inline Deny of `organization_admin` stops a person holding `AdministratorAccess`. That person can get past it by creating a new IAM principal and granting it permissions, and SCPs do not take effect in the management account. For the same reason, it is also not guaranteed that the break-glass role remains the only principal that can call `sts:AssumeRoot` in the management account (the guarantee scope of organization-baseline/ADR-0001)
+- Not guaranteed: stopping the management account's break-glass, root and CI roles from operating outside the regions in use (outside the permission sets). That the Deny of `organization_admin` refuses, outside the regions in use, the Actions in the `NotAction` of ADR-0101 decision 12 (global services, `config:*`, `kms:*`, `chatbot:*` and others). That the copy of the regions in use (`decl.json`) matches the regions of the live environment's providers (Policy Test compares it only with the reference plan)
+- Not guaranteed: that `PLAN-IDC-*` applies to the env's real plan. It applies only up to the shape of the documents in the reference mock plan. In the real plan, `plan.stateful_protection` fails the deletion, replacement and removal from management of permission sets
+- Not guaranteed: stopping a person holding `organization_admin` from changing the users, groups and membership of the Identity Center directory, and the default settings of identity source, MFA and sessions (outside Terraform; drift is not seen in the plan). That MFA is "every sign-in" (the Provider has no resource for it; a human procedure)
+- Not guaranteed: the counterparts of assignments. The parameter `/<project>/organization-baseline/identity-center-principals` holds the mapping from labels to IDs, so a principal that can write it decides to whom `organization_admin` is assigned. The management account's CI role has no Allow for writing this parameter, and the apply role and the permissions boundary refuse writing it with a Deny (deployment-identity/ADR-0201). The remaining writers are the management account's administrators (`organization_admin` and the break-glass role). The management account's apply-identity role can also write it if it rewrites the versions of the policies attached to itself (deployment-identity/ADR-0201 decision 6). That change is stopped only by the review of the release line and promotion Pull Requests. Postconditions confirm the parameter's shape and that the labels exist, but do not confirm that an ID points to the right person
+- Not guaranteed: hiding principal IDs from the plan and the state. The IDs enter the plan JSON and the state in plain text. Both are placed only in encrypted Buckets. Only labels appear in the repository, resource addresses and public logs
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/access/tests/access.tftest.hcl` が、permission set の一覧と名前とセッション、排他の付与、inline policy の文の完全一致と入力の境界での長さ、割当の種類と対象、インスタンスが1つでないとき・parameter の形が違うとき・`users` と `groups` に同じ label があるとき・label が無いとき・対応表に無いアカウントのとき・管理アカウントへの割当が空のときに plan が落ちることと、`audit_reader` の inline policy の文の完全一致と、security の外への割当で plan が落ちることを固定する。`tests/validation.tftest.hcl` が入力の検査（決定1・2・4・6・8）を、`tests/contract.tftest.hcl` が出力 `identity_center_instance_arn` を固定する
-- Policy Test: `conftest/plan/organization_baseline_access.rego`（`PLAN-IDC-*`）。使うリージョンの外への要求の Deny の形は `PLAN-IDC-05` が、`audit_reader` の inline policy の形と割当の先は `PLAN-IDC-06` が見る。決定6 の保護は `plan.stateful_protection`
-- 決定9: `conftest/hcl/resource_order/decl.json` が、割当の `depends_on` を HCL のソースで検査する（`make resource-order-check`）
-- 決定7: 機械の検査は無い。手順書（docs/setup/organization-baseline.md の 3.12）の記述が保つ
-- 実環境: 昇格の後に人が、AWS access portal から入れること、`organization_admin` の `sts:AssumeRoot` が拒まれること、次の CI の plan が変更を示さないことを確かめる。手順は docs/setup/organization-baseline.md が持つ
+- Unit Test: `internal/access/tests/access.tftest.hcl` pins the list, names and sessions of permission sets, the exclusive attachments, the exact match of the inline policy statements and their length at the input boundary, and the kinds and targets of assignments. It also pins that the plan fails when the number of instances is not one, when the parameter's shape differs, when `users` and `groups` have the same label, when a label is missing, for an account not in the mapping, and when the assignments to the management account are empty. It also pins the exact match of the `audit_reader` inline policy statement, and that the plan fails for an assignment outside security. `tests/validation.tftest.hcl` pins the input checks (decisions 1, 2, 4, 6 and 8), and `tests/contract.tftest.hcl` pins the output `identity_center_instance_arn`
+- Policy Test: `conftest/plan/organization_baseline_access.rego` (`PLAN-IDC-*`). `PLAN-IDC-05` checks the shape of the Deny on requests outside the regions in use, and `PLAN-IDC-06` checks the shape of the `audit_reader` inline policy and its assignment targets. The protection of decision 6 is `plan.stateful_protection`
+- Decision 9: `conftest/hcl/resource_order/decl.json` checks the `depends_on` of assignments in the HCL source (`make resource-order-check`)
+- Decision 7: there is no mechanical check. The text of the runbook (docs/setup/organization-baseline.md 3.12) keeps it
+- Live environment: after promotion, a human confirms that they can enter from the AWS access portal, that `sts:AssumeRoot` from `organization_admin` is refused, and that the next CI plan shows no changes. docs/setup/organization-baseline.md holds the procedure
 
-## 影響
+## Consequences
 
-管理アカウントの CI の apply-identity の role は、permission set・付与・inline policy・割当の作成と更新の権限と、管理アカウントへの割当で Identity Center が呼び手の資格情報で作る IAM role への書き込みの権限を要し、plan の role はその読み取りと parameter の読み取りを要する。それらは `deployment-identity` の権限であり、deployment-identity/ADR-0201 が決める。
+The management account's CI apply-identity role needs the permission to create and update permission sets, attachments, inline policies and assignments, and the permission to write to the IAM roles that Identity Center creates with the caller's credentials for assignments to the management account. The plan role needs the permission to read them and to read the parameter. Those are permissions of `deployment-identity`, and deployment-identity/ADR-0201 decides them.
 
-人は Identity Center を有効にした後、user と group を directory に作り、label と ID の組を parameter に置いてから、`identity_center` を入れる Pull Request を出す。
+After enabling Identity Center, a human creates users and groups in the directory, places the label-ID pairs in the parameter, and then opens the Pull Request that sets `identity_center`.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定10 の見直し条件
-- 管理アカウントへ入る人が2人以上になり、group で割り当てる必要が出たとき
-- permission set の一覧を増やす要求が出たとき（一覧の変更はこの ADR の変更である）
-- Identity Center の構成（MFA など）を持つ resource を Provider が持ったとき
+- The conditions for revisiting of decision 10
+- When two or more people enter the management account and assigning by group becomes necessary
+- When there is a request to add to the list of permission sets (a change to the list is a change to this ADR)
+- When the Provider gains a resource that holds Identity Center configuration (such as MFA)

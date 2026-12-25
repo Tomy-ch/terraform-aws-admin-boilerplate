@@ -197,40 +197,16 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 		return nil, xerrors.Wrap(errUsage, "置く environment がありません")
 	}
 
-	bases := map[string]string{}
-
-	for _, e := range envs {
-		base, ok := envOf(e)
-
-		switch {
-		case !ok:
-			return nil, xerrors.Wrap(errNoAccountEnv, e)
-		case base != managementEnv && !member:
-			return nil, xerrors.Wrap(errEntryEnv, e)
-		}
-
-		bases[e] = base
+	bases, err := environmentBases(envs, member)
+	if err != nil {
+		return nil, err
 	}
 
 	ids := map[string]string{}
 
 	if slices.Contains(slices.Collect(maps.Values(bases)), managementEnv) {
-		var caller struct {
-			Account string `json:"Account"`
-		}
-
-		if err := c.read(&caller, "sts", "get-caller-identity"); err != nil {
+		if err := addManagementIDs(c, envs, bases, ids); err != nil {
 			return nil, err
-		}
-
-		if !accountID.MatchString(caller.Account) {
-			return nil, xerrors.Wrap(errAWSResponse, "資格情報のアカウント ID を読めません")
-		}
-
-		for _, e := range envs {
-			if bases[e] == managementEnv {
-				ids[e] = caller.Account
-			}
 		}
 	}
 
@@ -248,25 +224,79 @@ func accountIDs(o options, c *client, envs []string, member bool) (map[string]st
 			continue
 		}
 
-		name := accountName(o.project, bases[e])
-
-		a, found, err := accountNamed(accounts, name)
-
-		switch {
-		case err != nil:
+		id, err := memberAccountID(accounts, accountName(o.project, bases[e]))
+		if err != nil {
 			return nil, err
-		case !found:
-			return nil, xerrors.Wrap(errNoMember, name)
-		case isClosed(a):
-			return nil, xerrors.Wrap(errPrecondition, "アカウント "+name+" は閉鎖済みか閉鎖の途中です")
-		case !accountID.MatchString(a.ID):
-			return nil, xerrors.Wrap(errAWSResponse, "アカウント "+name+" の ID を読めません")
 		}
 
-		ids[e] = a.ID
+		ids[e] = id
 	}
 
 	return ids, nil
+}
+
+// environmentBases は、environment ごとのアカウントの env を返す。アカウントの env を持たない environment は errNoAccountEnv、
+// member が偽で admin でない environment は errEntryEnv。
+func environmentBases(envs []string, member bool) (map[string]string, error) {
+	bases := map[string]string{}
+
+	for _, e := range envs {
+		base, ok := envOf(e)
+
+		switch {
+		case !ok:
+			return nil, xerrors.Wrap(errNoAccountEnv, e)
+		case base != managementEnv && !member:
+			return nil, xerrors.Wrap(errEntryEnv, e)
+		}
+
+		bases[e] = base
+	}
+
+	return bases, nil
+}
+
+// addManagementIDs は、アカウントの env が admin の environment に、資格情報のアカウントの ID を ids へ置く。ID が読めなければ
+// errAWSResponse。
+func addManagementIDs(c *client, envs []string, bases, ids map[string]string) error {
+	var caller struct {
+		Account string `json:"Account"`
+	}
+
+	if err := c.read(&caller, "sts", "get-caller-identity"); err != nil {
+		return err
+	}
+
+	if !accountID.MatchString(caller.Account) {
+		return xerrors.Wrap(errAWSResponse, "資格情報のアカウント ID を読めません")
+	}
+
+	for _, e := range envs {
+		if bases[e] == managementEnv {
+			ids[e] = caller.Account
+		}
+	}
+
+	return nil
+}
+
+// memberAccountID は、組織のアカウントの一覧から名前 name のアカウントの ID を返す。無ければ errNoMember、閉鎖済みか閉鎖の
+// 途中なら errPrecondition、ID が読めなければ errAWSResponse。
+func memberAccountID(accounts []orgAccount, name string) (string, error) {
+	a, found, err := accountNamed(accounts, name)
+
+	switch {
+	case err != nil:
+		return "", err
+	case !found:
+		return "", xerrors.Wrap(errNoMember, name)
+	case isClosed(a):
+		return "", xerrors.Wrap(errPrecondition, "アカウント "+name+" は閉鎖済みか閉鎖の途中です")
+	case !accountID.MatchString(a.ID):
+		return "", xerrors.Wrap(errAWSResponse, "アカウント "+name+" の ID を読めません")
+	}
+
+	return a.ID, nil
 }
 
 // setEnvSecrets は、environment に secret AWS_ACCOUNT_ID（その environment の env のアカウントの ID。member による違いは

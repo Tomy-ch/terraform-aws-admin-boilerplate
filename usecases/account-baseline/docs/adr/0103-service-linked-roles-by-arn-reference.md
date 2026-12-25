@@ -1,4 +1,4 @@
-# ADR-0103: このユースケースは、AWS Config の記録に要る service-linked role だけを持つ
+# ADR-0103: This use case holds only the service-linked role that AWS Config recording needs
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -7,62 +7,62 @@
 
 ## Context
 
-account-baseline が置く設定のうち、AWS Config の recorder は、使う role の ARN を `role_arn` に要る。Config.1 は、その role が service-linked role（`AWSServiceRoleForConfig`）であることを検査する。ほかの設定（Access Analyzer の analyzer、EBS・S3・VPC・SSM・EMR のアカウントの設定）は、role の ARN を引数に取らない。
+Among the settings that account-baseline places, the AWS Config recorder needs the ARN of the role it uses in `role_arn`. Config.1 checks that the role is the service-linked role (`AWSServiceRoleForConfig`). The other settings (the Access Analyzer analyzer, and the account settings of EBS, S3, VPC, SSM and EMR) do not take a role ARN as an argument.
 
-service-linked role はアカウントに1つで、ほかのユースケースの初回の apply が前提にするものもある（AWS Chatbot の SLR）。#472 は、Chatbot の SLR の持ち主を identity root（`deployment-identity`）と決めた。
+A service-linked role exists once per account, and the first apply of other use cases presupposes some of them (the AWS Chatbot SLR). #472 decided that the owner of the Chatbot SLR is the identity root (`deployment-identity`).
 
 ## Decision
 
-1. account-baseline が作る SLR は、その ARN を account-baseline の resource の引数に渡すものだけとする。Config の SLR（`config.amazonaws.com`）がこれに当たる。
-2. ARN を引数に渡さない SLR は、Terraform で作らない。
-3. ほかのユースケースが前提にする SLR は、account-baseline が持たない。Chatbot の SLR は `deployment-identity` が持つ。
-4. 持つ SLR の型（`aws_iam_service_linked_role`）は、削除と置換を Policy Test で止める型に含める（`conftest/plan/decl.json` の `stateful_protection.protected_types`）。
+1. The only SLRs that account-baseline creates are those whose ARN it passes to an argument of an account-baseline resource. The Config SLR (`config.amazonaws.com`) is one.
+2. SLRs whose ARN is not passed to an argument are not created by Terraform.
+3. account-baseline does not hold SLRs that other use cases presuppose. `deployment-identity` holds the Chatbot SLR.
+4. The type of the SLRs it holds (`aws_iam_service_linked_role`) is included in the types whose deletion and replacement the Policy Test stops (`stateful_protection.protected_types` in `conftest/plan/decl.json`).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: account-baseline が使うすべてのサービスの SLR を持つ
+### Option A: account-baseline holds the SLRs of every service it uses
 
-ARN を参照しない SLR を宣言しても、どの resource もそれを使わない。サービスが作った SLR と宣言がぶつかりうる。
+Even if an SLR whose ARN is not referenced is declared, no resource uses it. An SLR that the service created can collide with the declaration.
 
-### 案B: Config の recorder に自前の IAM role を渡す
+### Option B: Pass a custom IAM role to the Config recorder
 
-Config.1 の SLR の検査で外れる。role を作ると permissions boundary が要り、Config の権限を AWS managed policy で渡すなら repository-wide/ADR-0301 (least-privilege-policy) 決定10 の例外の記録が、渡さないなら customer managed policy の保守が要る。
+It fails the SLR check of Config.1. Creating a role needs a permissions boundary. Passing the Config permissions with an AWS managed policy needs the exception record of repository-wide/ADR-0301 (least-privilege-policy) decision 10, and not passing them needs maintenance of a customer managed policy.
 
-### 案C: Chatbot の SLR も account-baseline が持つ
+### Option C: account-baseline also holds the Chatbot SLR
 
-issue #472 で退けた。Chatbot の SLR を前提にする `ops-notification` の初回の apply より前に、identity root で作る。
+Rejected in issue #472. It is created in the identity root before the first apply of `ops-notification`, which presupposes the Chatbot SLR.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中 | 中 | 中 | 中 |
-| Testability | 中 | 中 | 中 | 高 |
-| Contract Clarity | 中 | 低 | 中 | 高 |
-| Maintainability | 低（使わない宣言） | 低（role を持つ） | 中 | 高 |
-| Scope Control | 低 | 中 | 低（他の usecase の前提を持つ） | 高 |
+| Security | Medium | Medium | Medium | Medium |
+| Testability | Medium | Medium | Medium | High |
+| Contract Clarity | Medium | Low | Medium | High |
+| Maintainability | Low (unused declarations) | Low (holds a role) | Medium | High |
+| Scope Control | Low | Medium | Low (holds another use case's premise) | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-サービスが作る SLR を Terraform の state で追うこと。
+Tracking SLRs that services create in the Terraform state.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: Config の SLR の service 名が `config.amazonaws.com` であること。reference の plan で、recorder の `role_arn` が Config の SLR の ARN の形であること。`aws_iam_service_linked_role` が `stateful_protection.protected_types` に在ること
-- 保証しないこと: Config の SLR が既に在るアカウントで、SLR の作成が通ること。ARN を引数に渡さない SLR を、サービスが作ること。SLR の削除と置換を止めること。SLR の削除と置換は、account-baseline を呼ぶ env の root の CI の plan と apply と、所有者の手元の plan（`plan.stateful_protection`）だけが見る。reference の plan は作成しか持たないので見ない。mock の SLR の ARN は手書きで、実 provider の値の形と一致することを、どの層も見ない
+- Guaranteed: the service name of the Config SLR is `config.amazonaws.com`. In the reference plan, the recorder's `role_arn` has the form of the Config SLR's ARN. `aws_iam_service_linked_role` is in `stateful_protection.protected_types`
+- Not guaranteed: that creating the SLR succeeds in an account where the Config SLR already exists. That services create the SLRs whose ARN is not passed to an argument. Stopping the deletion and replacement of the SLR. The deletion and replacement of the SLR are seen only by the CI plan and apply of the `env` roots that call account-baseline and by the owner's local plan (`plan.stateful_protection`). The reference plan holds only creation, so it does not see them. The mock SLR ARN is handwritten, and no layer checks that it matches the form of the real provider's value
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/config-recorder/tests/` の `recorder_per_region` が SLR の service 名を確かめる
-- Policy Test（`make tf-policy`）: `PLAN-ACB-02` が reference の plan で recorder の `role_arn` の形を見る。`conftest/plan/stateful_protection_test.rego` が、宣言の `protected_types` から SLR の型が外れることを落とす。`PLAN-STATE-*` は CI の実 plan（`plan.stateful_protection`）で SLR の削除と置換を見る
+- Unit Test: `recorder_per_region` in `internal/config-recorder/tests/` confirms the SLR's service name
+- Policy Test (`make tf-policy`): `PLAN-ACB-02` checks the form of the recorder's `role_arn` in the reference plan. `conftest/plan/stateful_protection_test.rego` fails when the SLR type is removed from the declared `protected_types`. `PLAN-STATE-*` checks the deletion and replacement of the SLR in the CI's real plan (`plan.stateful_protection`)
 
-## 影響
+## Consequences
 
-Config の SLR が既に在るアカウント（管理アカウントで手で Config を有効にした場合など）では、apply の前に在るかを確かめる。
+In an account where the Config SLR already exists (for example, when Config was enabled by hand in the management account), confirm whether it exists before the apply.
 
-## 見直し条件
+## Conditions for revisiting
 
-- account-baseline の resource が、ほかの SLR の ARN を引数に要るようになったとき
-- Config.1 が SLR の検査をやめたとき
+- When an account-baseline resource comes to need the ARN of another SLR as an argument
+- When Config.1 stops checking the SLR

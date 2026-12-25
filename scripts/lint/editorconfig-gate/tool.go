@@ -21,6 +21,13 @@ const (
 	stepLsDeleted = "ls-deleted"
 )
 
+const (
+	checkerBin = "editorconfig-checker"
+	// gitNoHooks は、git の hook を起動させない -c の値です。
+	gitNoHooks = "core.hooksPath=/dev/null"
+	gitLsFiles = "ls-files"
+)
+
 // command は toolFunc の実物です。引数は段ごとに固定です。git は hook を起動しません。
 //
 // editorconfig-checker は GITHUB_ACTIONS=true で出力を github-actions の形（`::error file=...`）へ替えます。出力を
@@ -30,19 +37,19 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 	var cmd *exec.Cmd
 	switch step {
 	case stepGitInit:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "init", "-q")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "init", "-q")
 	case stepGitAdd:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "add", "-A")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "add", "-A")
 	case stepCheck:
-		cmd = exec.CommandContext(ctx, "editorconfig-checker", "-format", "default")
+		cmd = exec.CommandContext(ctx, checkerBin, "-format", "default")
 	case stepDryRun:
-		cmd = exec.CommandContext(ctx, "editorconfig-checker", "-format", "default", "-dry-run")
+		cmd = exec.CommandContext(ctx, checkerBin, "-format", "default", "-dry-run")
 	case stepLsFiles:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--stage")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, gitLsFiles, "-z", "--stage")
 	case stepLsDeleted:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "ls-files", "-z", "--deleted")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, gitLsFiles, "-z", "--deleted")
 	default:
-		cmd = exec.CommandContext(ctx, "editorconfig-checker")
+		cmd = exec.CommandContext(ctx, checkerBin)
 	}
 	cmd.Dir = dir
 	cmd.Env = env

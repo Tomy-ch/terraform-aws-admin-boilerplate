@@ -406,6 +406,47 @@ func accountRefEnv(attr *hclsyntax.Attribute) (string, error) {
 
 // evalDelegatedPrincipals は、output delegated_admin の値の service_principals を評価する。
 func evalDelegatedPrincipals(body *hclsyntax.Body, resourceName string, keys []string) ([]string, error) {
+	expr, err := delegatedPrincipalsExpr(body)
+	if err != nil {
+		return nil, err
+	}
+
+	instances := map[string]cty.Value{}
+	for _, k := range keys {
+		instances[k] = cty.EmptyObjectVal
+	}
+
+	ctx := &hcl.EvalContext{
+		Variables: map[string]cty.Value{
+			delegatedResource: cty.ObjectVal(map[string]cty.Value{resourceName: cty.ObjectVal(instances)}),
+		},
+		Functions: map[string]function.Function{"sort": stdlib.SortFunc, "concat": stdlib.ConcatFunc, "keys": stdlib.KeysFunc},
+	}
+
+	v, diags := expr.Value(ctx)
+	if diags.HasErrors() || !v.IsWhollyKnown() || v.IsNull() || (!v.Type().IsListType() && !v.Type().IsTupleType()) || v.LengthInt() == 0 {
+		return nil, xerrors.Wrap(errDeclShape, "service_principals を、委任管理者の resource の key だけから評価できません")
+	}
+
+	var out []string
+
+	for it := v.ElementIterator(); it.Next(); {
+		_, e := it.Element()
+		if e.Type() != cty.String || e.AsString() == "" || slices.Contains(out, e.AsString()) {
+			return nil, xerrors.Wrap(errDeclShape, "service_principals が、重複の無い空でない文字列のリストではありません")
+		}
+
+		out = append(out, e.AsString())
+	}
+
+	slices.Sort(out)
+
+	return out, nil
+}
+
+// delegatedPrincipalsExpr は、ただ1つの output delegated_admin の value（object の構文）の service_principals の式を返す。
+// 見つからなければ errDeclShape。
+func delegatedPrincipalsExpr(body *hclsyntax.Body) (hclsyntax.Expression, error) {
 	var found []*hclsyntax.Block
 
 	for _, b := range body.Blocks {
@@ -440,35 +481,5 @@ func evalDelegatedPrincipals(body *hclsyntax.Body, resourceName string, keys []s
 		return nil, xerrors.Wrap(errDeclShape, "output delegated_admin に service_principals がありません")
 	}
 
-	instances := map[string]cty.Value{}
-	for _, k := range keys {
-		instances[k] = cty.EmptyObjectVal
-	}
-
-	ctx := &hcl.EvalContext{
-		Variables: map[string]cty.Value{
-			delegatedResource: cty.ObjectVal(map[string]cty.Value{resourceName: cty.ObjectVal(instances)}),
-		},
-		Functions: map[string]function.Function{"sort": stdlib.SortFunc, "concat": stdlib.ConcatFunc, "keys": stdlib.KeysFunc},
-	}
-
-	v, diags := expr.Value(ctx)
-	if diags.HasErrors() || !v.IsWhollyKnown() || v.IsNull() || (!v.Type().IsListType() && !v.Type().IsTupleType()) || v.LengthInt() == 0 {
-		return nil, xerrors.Wrap(errDeclShape, "service_principals を、委任管理者の resource の key だけから評価できません")
-	}
-
-	var out []string
-
-	for it := v.ElementIterator(); it.Next(); {
-		_, e := it.Element()
-		if e.Type() != cty.String || e.AsString() == "" || slices.Contains(out, e.AsString()) {
-			return nil, xerrors.Wrap(errDeclShape, "service_principals が、重複の無い空でない文字列のリストではありません")
-		}
-
-		out = append(out, e.AsString())
-	}
-
-	slices.Sort(out)
-
-	return out, nil
+	return expr, nil
 }

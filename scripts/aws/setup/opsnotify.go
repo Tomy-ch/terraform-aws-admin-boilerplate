@@ -151,7 +151,7 @@ func checkChatbotRole(o options, c *client, w io.Writer) error {
 		} `json:"Role"`
 	}
 
-	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-role", "--role-name", chatbotRole)
+	found, err := c.readOptional(noSuchEntity, &resp, "iam", "get-role", flagRoleName, chatbotRole)
 	if err != nil {
 		return err
 	}

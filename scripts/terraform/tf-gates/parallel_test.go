@@ -72,6 +72,15 @@ func Test_defaultJobs(t *testing.T) {
 	})
 }
 
+// storeMax は、peak を c との大きい方に更新する。並行に呼んでよい。
+func storeMax(peak *atomic.Int32, c int32) {
+	for p := peak.Load(); c > p; p = peak.Load() {
+		if peak.CompareAndSwap(p, c) {
+			return
+		}
+	}
+}
+
 func Test_forEachBounded(t *testing.T) {
 	t.Parallel()
 
@@ -84,12 +93,7 @@ func Test_forEachBounded(t *testing.T) {
 		gate := make(chan struct{})
 		var arrived atomic.Int32
 		n := forEachBounded(9, 3, func(i int, _ func()) {
-			c := cur.Add(1)
-			for p := peak.Load(); c > p; p = peak.Load() {
-				if peak.CompareAndSwap(p, c) {
-					break
-				}
-			}
+			storeMax(&peak, cur.Add(1))
 			if arrived.Add(1) == 3 {
 				close(gate)
 			}
@@ -110,9 +114,7 @@ func Test_forEachBounded(t *testing.T) {
 		var got []int
 		var cur, peak atomic.Int32
 		assert.Equal(t, 4, forEachBounded(4, 1, func(i int, _ func()) {
-			if c := cur.Add(1); c > peak.Load() {
-				peak.Store(c)
-			}
+			storeMax(&peak, cur.Add(1))
 			got = append(got, i)
 			cur.Add(-1)
 		}))

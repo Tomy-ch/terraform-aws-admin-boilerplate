@@ -298,63 +298,85 @@ func okrWorld(t *testing.T, s okrSpec) *fakeAWS {
 		m["iam get-policy-version --policy-arn "+arn+" --version-id v3"+ro] = ok(`{"PolicyVersion":{"Document":{"Version":"2012-10-17","Statement":[{"Sid":"ManageStateKey"}]}}}`)
 
 		keys := okrKeysOf(env)
-		aliases := map[string]string{}
-
-		for _, k := range keys {
-			aliases["alias/"+retireNamePrefix(testProject, env, k.service)+"-tfstate"] = okrStateID(env, k.service)
-			if !s.noAlias[k.id] {
-				aliases[okrOutputAlias(env, k.service)] = k.id
-			}
-		}
+		aliases := okrAliases(s, env, keys)
 
 		m["kms list-aliases"+ro] = okrAliasesJSON(t, aliases)
 		remaining := maps.Clone(aliases)
 
 		for _, k := range keys {
-			state := keyStateEnabled
-			if st, ok := s.state[k.id]; ok {
-				state = st
-			}
-
-			describe := "kms describe-key --key-id " + k.id + bg
-			m[describe] = okrKeyJSON(k.id, state)
-			m[okrSchedule(k.id, env)] = ok(`{}`)
-			f.onWrite(okrSchedule(k.id, env), map[string]awsResult{describe: okrKeyJSON(k.id, keyStatePending)})
-
-			delete(remaining, okrOutputAlias(env, k.service))
-			m[okrDelAlias(env, k.service)] = ok("")
-			f.onWrite(okrDelAlias(env, k.service), map[string]awsResult{"kms list-aliases" + ro: okrAliasesJSON(t, maps.Clone(remaining))})
-
-			if k.service {
-				added := okrAdded(t, env)
-				m[okrGetPolicy(k.id, env)] = okrPolicyJSON(t, okrServicePolicy(env))
-				m[okrPutPolicy(k.id, env, added)] = ok("")
-				f.onWrite(okrPutPolicy(k.id, env, added), map[string]awsResult{okrGetPolicy(k.id, env): okrPolicyJSON(t, added)})
-			}
-
-			for _, kind := range []string{tfoutput.BucketPlan, tfoutput.BucketApply} {
-				b := okrBucket(env, k.service, kind)
-
-				if k.service {
-					def := okrStateID(env, true)
-					if s.premerge {
-						def = k.id
-					}
-
-					m["s3api get-bucket-encryption --bucket "+b+ro] = okrEncryption(def)
-					m["s3api list-object-versions --bucket "+b+" --no-paginate"+ro] = ok(`{"IsTruncated":false}`)
-
-					continue
-				}
-
-				m["s3api get-bucket-encryption --bucket "+b+ro] = okrEncryption(okrStateID(env, false))
-				m["s3api list-object-versions --bucket "+b+" --no-paginate"+ro] = ok(`{"IsTruncated":false,"Versions":[{"Key":"pr/1","VersionId":"v1","LastModified":"2026-12-01T00:00:00.000Z","IsLatest":true}]}`)
-				m["s3api head-object --bucket "+b+" --key pr/1 --version-id v1"+ro] = ok(`{"SSEKMSKeyId":"arn:aws:kms:` + testRegion + `:x:key/` + okrStateID(env, false) + `"}`)
-			}
+			okrAddKey(t, f, m, s, k, remaining)
 		}
 	}
 
 	return f
+}
+
+// okrAliases は、env の鍵 keys の state の鍵の alias と、s.noAlias に無い出力の鍵の alias から、鍵の ID への対応。
+func okrAliases(s okrSpec, env string, keys []retiringKey) map[string]string {
+	aliases := map[string]string{}
+
+	for _, k := range keys {
+		aliases["alias/"+retireNamePrefix(testProject, env, k.service)+"-tfstate"] = okrStateID(env, k.service)
+		if !s.noAlias[k.id] {
+			aliases[okrOutputAlias(env, k.service)] = k.id
+		}
+	}
+
+	return aliases
+}
+
+// okrAddKey は、鍵 k の状態・削除の予約・alias の削除・鍵の policy・出力の Bucket の応答を m と f へ足す。remaining は、alias を
+// 消した後に残る alias で、k の alias を除く。
+func okrAddKey(t *testing.T, f *fakeAWS, m map[string]awsResult, s okrSpec, k retiringKey, remaining map[string]string) {
+	t.Helper()
+
+	env := k.env
+	ro, bg := okrRead(env), okrWrite(env)
+
+	state := keyStateEnabled
+	if st, ok := s.state[k.id]; ok {
+		state = st
+	}
+
+	describe := "kms describe-key --key-id " + k.id + bg
+	m[describe] = okrKeyJSON(k.id, state)
+	m[okrSchedule(k.id, env)] = ok(`{}`)
+	f.onWrite(okrSchedule(k.id, env), map[string]awsResult{describe: okrKeyJSON(k.id, keyStatePending)})
+
+	delete(remaining, okrOutputAlias(env, k.service))
+	m[okrDelAlias(env, k.service)] = ok("")
+	f.onWrite(okrDelAlias(env, k.service), map[string]awsResult{"kms list-aliases" + ro: okrAliasesJSON(t, maps.Clone(remaining))})
+
+	if k.service {
+		added := okrAdded(t, env)
+		m[okrGetPolicy(k.id, env)] = okrPolicyJSON(t, okrServicePolicy(env))
+		m[okrPutPolicy(k.id, env, added)] = ok("")
+		f.onWrite(okrPutPolicy(k.id, env, added), map[string]awsResult{okrGetPolicy(k.id, env): okrPolicyJSON(t, added)})
+	}
+
+	for _, kind := range []string{tfoutput.BucketPlan, tfoutput.BucketApply} {
+		okrAddBucket(m, s, k, okrBucket(env, k.service, kind), ro)
+	}
+}
+
+// okrAddBucket は、鍵 k の出力の Bucket b の暗号化と版の応答を m へ足す。払い出しの Bucket は空で、本リポジトリの Bucket には
+// state の鍵の版が1つ在る。
+func okrAddBucket(m map[string]awsResult, s okrSpec, k retiringKey, b, ro string) {
+	if k.service {
+		def := okrStateID(k.env, true)
+		if s.premerge {
+			def = k.id
+		}
+
+		m["s3api get-bucket-encryption --bucket "+b+ro] = okrEncryption(def)
+		m["s3api list-object-versions --bucket "+b+" --no-paginate"+ro] = ok(`{"IsTruncated":false}`)
+
+		return
+	}
+
+	m["s3api get-bucket-encryption --bucket "+b+ro] = okrEncryption(okrStateID(k.env, false))
+	m["s3api list-object-versions --bucket "+b+" --no-paginate"+ro] = ok(`{"IsTruncated":false,"Versions":[{"Key":"pr/1","VersionId":"v1","LastModified":"2026-12-01T00:00:00.000Z","IsLatest":true}]}`)
+	m["s3api head-object --bucket "+b+" --key pr/1 --version-id v1"+ro] = ok(`{"SSEKMSKeyId":"arn:aws:kms:` + testRegion + `:x:key/` + okrStateID(k.env, false) + `"}`)
 }
 
 // memBackup は、控えの置き場の偽物。既に在る名前には書かない。
@@ -2291,6 +2313,40 @@ func Test_policyStatements(t *testing.T) {
 			t.Parallel()
 
 			_, err := policyStatements(json.RawMessage(doc))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+}
+
+func Test_objectVersionPage_entries(t *testing.T) {
+	t.Parallel()
+
+	page := func(t *testing.T, raw string) objectVersionPage {
+		t.Helper()
+
+		var p objectVersionPage
+		require.NoError(t, json.Unmarshal([]byte(raw), &p))
+
+		return p
+	}
+
+	t.Run("版と削除の印の数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		versions, markers, err := page(t, `{"Versions":[{"Key":"k","VersionId":"v","LastModified":"t","IsLatest":true}],"DeleteMarkers":[{"Key":"k","VersionId":"m"}]}`).entries()
+		require.NoError(t, err)
+		assert.Equal(t, []objectVersion{{key: "k", versionID: "v", lastModified: "t", latest: true}}, versions)
+		assert.Equal(t, 1, markers)
+	})
+
+	for name, raw := range map[string]string{
+		"版の LastModified が欠ければ": `{"Versions":[{"Key":"k","VersionId":"v"}]}`,
+		"削除の印の VersionId が欠ければ": `{"DeleteMarkers":[{"Key":"k"}]}`,
+	} {
+		t.Run(name+"、errAWSResponse を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := page(t, raw).entries()
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
