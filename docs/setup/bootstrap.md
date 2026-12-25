@@ -1,129 +1,129 @@
-# bootstrap 手順書
+# bootstrap runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-管理アカウントに、Terraform の state の置き場（`state-backend`）と、CI が AWS に入るための role（`deployment-identity`）を作る。これらは CI 自身では作れないので、最初の一度だけ人が作る。同じ apply で、管理アカウントの identity root が持つ統制の構成物（`organization-baseline` の組織・OU・SCP などと break-glass）も作る（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定1）。Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）も、同じ apply（段4）で identity root が作る（[deployment-identity/ADR-0002](../../usecases/deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md) 決定1）。その後の設定は [organization-baseline 手順書](organization-baseline.md) が持つ。
+Create, in the management account, the place for the Terraform state (`state-backend`) and the role CI uses to enter AWS (`deployment-identity`). CI cannot create these itself, so a human creates them once, at the very start. The same apply also creates the governance components the management account's identity root owns (the organization, OUs, SCPs, and so on of `organization-baseline`, plus break-glass) ([ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 1). The identity root also creates the Chatbot service-linked role (`AWSServiceRoleForAWSChatbot`) in the same apply (stage 4) ([deployment-identity/ADR-0002](../../usecases/deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md) decision 1). The [organization-baseline runbook](organization-baseline.md) owns the setup that follows.
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| root の持ち主 | アカウントの準備の一部と、最後の一時 IAM user の削除 |
-| 一時 IAM user | それ以外の AWS 側の作業（bootstrap の間だけ使い、最後に削除する） |
-| リポジトリの管理者 | GitHub の environment と secret |
+| Root owner | Part of the account preparation, and the final deletion of the temporary IAM user |
+| Temporary IAM user | All other AWS-side work (used only during bootstrap, deleted at the end) |
+| Repository administrator | GitHub environments and secrets |
 
-管理アカウントを作った直後に行う。段の順序と例外は [ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) が定める。
+Do this right after creating the management account. [ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) defines the order of the stages and the exceptions.
 
-> **注意**: 段5 の後は、一時 IAM user は state を読めない。この手順を障害からの回復には使えない。CI の role で bootstrap の構成物を直す apply を完了できなくなったときの回復は、[organization-baseline の手順書](organization-baseline.md) の 3.14 が持つ（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9）。
+> **Caution**: After stage 5, the temporary IAM user cannot read the state. Do not use this procedure for recovery from a failure. When an apply that fixes the bootstrap components can no longer be completed with the CI role, 3.14 of the [organization-baseline runbook](organization-baseline.md) owns the recovery ([ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 9).
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- identity root への変更は、リリース線へ merge し、デプロイブランチ `admin` へ昇格したときに CI が apply する。人は apply しない
-- state は state Bucket（`tabp-admin-tfstate-<アカウントID>-ap-northeast-1-an`）に暗号化して保存され、書き込めるのは CI だけである
-- CI はアクセスキーを持たず、GitHub の OIDC で AWS に入る
-- 残った lock は GitHub Actions の `Terraform Unlock` で外す
-- アカウントは Paid plan で、連絡先・Cost Explorer・Cost Anomaly Detection が設定済みである
-- Cost Anomaly Detection の既存の AWS services monitor とその email の subscription が、tag `tabp:bootstrap` を持つ（`make setup-bootstrap-check-account` が確かめる）。CI の apply の role の inline policy は、この tag を持つ monitor と subscription の変更・削除を拒む Deny を置く（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）
-- root は MFA を2台以上持ち、アクセスキーを持たない。IAM user は break-glass の2つだけである
+- CI applies changes to the identity root when they are merged into the release line and promoted to the deploy branch `admin`. Humans do not apply
+- The state is stored encrypted in the state Bucket (`tabp-admin-tfstate-<account-id>-ap-northeast-1-an`), and only CI can write to it
+- CI holds no access keys and enters AWS through GitHub OIDC
+- A leftover lock is released with the GitHub Actions `Terraform Unlock`
+- The account is on the Paid plan, and contacts, Cost Explorer, and Cost Anomaly Detection are set up
+- The existing Cost Anomaly Detection AWS services monitor and its email subscription carry the tag `tabp:bootstrap` (`make setup-bootstrap-check-account` checks this). The inline policy of the CI apply role places a Deny that refuses changing or deleting the monitor and subscription carrying this tag ([deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) decision 13)
+- Root has two or more MFA devices and no access keys. The only IAM users are the two break-glass users
 
-## 3. やること
+## 3. What to do
 
-完了条件は、その作業で実現した状態である。確認のコマンド（`make bootstrap-check-*` と `make setup-bootstrap-verify`）は、どれも読むだけで何も変えない。
+The completion condition is the state the work achieves. The check commands (`make bootstrap-check-*` and `make setup-bootstrap-verify`) all only read and change nothing.
 
-| 作業 | 内容 | 実施者 | 完了条件 |
+| Work | Content | Performer | Completion condition |
 | --- | --- | --- | --- |
-| [事前準備](#事前準備) | MFA デバイスなどを揃える | 人 | 5点が揃っている |
-| [アカウントの準備](#アカウントの準備)（1-0 〜 2-4） | アカウントの初期設定、一時 IAM user、`aws login`、連絡先、Cost Explorer、既存の異常検知への tag | root、一時 IAM user | `make setup-bootstrap-check-account` が `NG 0 件`、かつ[目で見る3点](#2-3-アカウントの準備を確かめる)を満たす |
-| [段1](#段1-state-bucket-を作る) | state Bucket を CLI で作る | 一時 IAM user | `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage1` が `NG 0 件` |
-| [段2](#段2-plan-で突合する) | Terraform に取り込み、plan を期待値と照合する | 一時 IAM user | `make bootstrap-check-plan` が `不足 0 件、余剰 0 件`、`make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` が `NG 0 件` |
-| [段3](#段3-入力の値を用意する) | 自分のリポジトリの値を入れ、Pull Request を開く | 一時 IAM user | `sub` が immutable 形式、Pull Request の commit で `make bootstrap-check-plan` が一致 |
-| [段4](#段4-ローカルから-apply-する) | Pull Request の commit を手元から apply し、merge する | 一時 IAM user、管理者 | plan が `No changes.`、`make setup-bootstrap-verify` の `stage4` と `permissions` が `NG 0 件`、CI の plan が変更なし、記録が Pull Request に在る |
-| [段5](#段5-ci-の-apply-に移る) | 以後の変更を CI に apply させる | 管理者、CI | [段5 の成功条件](#段5-の成功条件)をすべて満たす |
-| [削除](#一時-iam-user-の削除) | 一時 IAM user を消す | root | Credential report の IAM user が break-glass の2つだけ、root はアクセスキー無しで MFA が有効。削除の記録を issue に書いた |
+| [Preparation](#preparation) | Gather MFA devices and so on | Human | All 5 items are in hand |
+| [Account preparation](#account-preparation) (1-0 to 2-4) | Initial account settings, temporary IAM user, `aws login`, contacts, Cost Explorer, tag on the existing anomaly detection | root, temporary IAM user | `make setup-bootstrap-check-account` reports `NG 0 件`, and the [3 visual checks](#2-3-check-the-account-preparation) hold |
+| [Stage 1](#stage-1-create-the-state-bucket) | Create the state Bucket with the CLI | Temporary IAM user | `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage1` reports `NG 0 件` |
+| [Stage 2](#stage-2-reconcile-with-a-plan) | Import into Terraform and compare the plan with the expected values | Temporary IAM user | `make bootstrap-check-plan` reports `不足 0 件、余剰 0 件`, and `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` reports `NG 0 件` |
+| [Stage 3](#stage-3-prepare-the-input-values) | Enter your repository's values and open a Pull Request | Temporary IAM user | `sub` is in the immutable form, and `make bootstrap-check-plan` matches on the Pull Request's commit |
+| [Stage 4](#stage-4-apply-from-local) | Apply the Pull Request's commit from local, then merge | Temporary IAM user, administrator | The plan shows `No changes.`, `stage4` and `permissions` of `make setup-bootstrap-verify` report `NG 0 件`, the CI plan shows no changes, and the record is in the Pull Request |
+| [Stage 5](#stage-5-move-to-ci-apply) | Have CI apply all later changes | Administrator, CI | All of the [stage 5 success conditions](#stage-5-success-conditions) hold |
+| [Deletion](#delete-the-temporary-iam-user) | Delete the temporary IAM user | root | The Credential report's IAM users are only the two break-glass users, and root has no access keys and MFA enabled. The deletion record is written in the issue |
 
-- 上から順に行う。前の作業の完了条件を満たすまで次へ進まない
-- 2-2 の結果と 2-4 は翌日以降に揃う。待つ間に段1 へ進んでよい。2-4 は、管理アカウントの workload root に finops を置く apply より前に済ませる
-- 一時 IAM user は段5 の成功まで削除しない
-- 段5 の後、[organization-baseline 手順書](organization-baseline.md) の 3.2 以降を行う
-- メンバーアカウントの `state-backend`・`deployment-identity` は、[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md) が置く
+- Work from top to bottom. Do not move to the next work until the previous work's completion condition holds
+- The result of 2-2, and 2-4, become available on the next day or later. You may proceed to stage 1 while waiting. Finish 2-4 before the apply that places finops in the management account's workload root
+- Do not delete the temporary IAM user until stage 5 succeeds
+- After stage 5, do 3.2 onward of the [organization-baseline runbook](organization-baseline.md)
+- The [member account bootstrap runbook](member-bootstrap.md) places `state-backend` and `deployment-identity` for member accounts
 
-## 4. 手順
+## 4. Procedure
 
-コンソールの表記は英語 UI 基準である。
+Console labels follow the English UI.
 
-### 事前準備
+### Preparation
 
-- [ ] MFA デバイス2台（例: セキュリティキー2本、またはセキュリティキー1本＋認証アプリ）。root と一時 IAM user で別の MFA を使うなら、その分も
-- [ ] root のメールアドレスとパスワード（パスワードマネージャー）
-- [ ] 一時 IAM user 用に生成した強いパスワード
-- [ ] AWS CLI 2.32.0 以上（`aws --version`）。リポジトリの `make setup-host-tools-install` で、AWS CLI と Terraform が入っていない状態から入れる —— そのとき `mise.lock` の照合値で確かめる（既に入っている版は確かめ直さない。Intel の Mac は `mise.lock` に entry が無いので入らない。[README](../../README.md)「使い方」）
-- [ ] 今後も受信できる電話番号（primary contact に登録する）
+- [ ] Two MFA devices (for example, two security keys, or one security key plus an authenticator app). If root and the temporary IAM user use different MFA, add those as well
+- [ ] Root's email address and password (password manager)
+- [ ] A strong generated password for the temporary IAM user
+- [ ] AWS CLI 2.32.0 or later (`aws --version`). The repository's `make setup-host-tools-install` installs AWS CLI and Terraform when they are absent, verifying them against the checksums in `mise.lock` (it does not re-verify an already installed version. On an Intel Mac nothing is installed, because `mise.lock` has no entry for it. [README](../../README.md) "Usage")
+- [ ] A phone number you can keep receiving on (registered as the primary contact)
 
-### アカウントの準備
+### Account preparation
 
-1-0 から 1-5 を root で続けて行い、2-0a 以降を一時 IAM user で行う。設定が正しいかは、最後の 2-3 でまとめて確かめる。1-0 から 1-5 はコンソールで行う。root はアクセスキーを持たない（1-4 で消す）ので、CLI から root の資格情報を使えない。
+Do 1-0 through 1-5 in a row as root, and 2-0a onward as the temporary IAM user. The final step 2-3 checks all the settings at once. Do 1-0 through 1-5 in the console. Root has no access keys (removed in 1-4), so root's credentials cannot be used from the CLI.
 
-#### 1-0. Paid Plan に移行する（root）
+#### 1-0. Move to the Paid Plan (root)
 
-作成時に Paid plan を選んでいれば不要。
+Not needed if you chose the Paid plan at creation.
 
-1. [AWS コンソール](https://console.aws.amazon.com/) で「Root user」を選び、root でサインインする
-2. [Upgrade plan](https://console.aws.amazon.com/billing/home?#/freetier/upgrade) を開き、「Upgrade account」を押す
+1. In the [AWS console](https://console.aws.amazon.com/), choose "Root user" and sign in as root
+2. Open [Upgrade plan](https://console.aws.amazon.com/billing/home?#/freetier/upgrade) and press "Upgrade account"
 
-#### 1-1. root の MFA を2台以上登録する（root）
+#### 1-1. Register two or more MFA devices for root (root)
 
-1. 右上のアカウント名 →「Security credentials」→「Assign MFA device」で1台目を登録する
-2. 同じ手順で2台目を登録する（再認証を求められたら1台目で認証する）
+1. Account name at the top right → "Security credentials" → "Assign MFA device", and register the first device
+2. Register the second device the same way (if asked to re-authenticate, authenticate with the first device)
 
-#### 1-2. Billing への IAM アクセスを有効にする（root）
+#### 1-2. Enable IAM access to Billing (root)
 
-1. 右上のアカウント名 →「Account」を開く（[Billing の Account ページ](https://console.aws.amazon.com/billing/home#/account)）
-2. 「IAM user and role access to Billing information」の「Edit」→「Activate IAM Access」にチェック →「Update」
+1. Account name at the top right → open "Account" ([Billing Account page](https://console.aws.amazon.com/billing/home#/account))
+2. "IAM user and role access to Billing information" → "Edit" → check "Activate IAM Access" → "Update"
 
-#### 1-3. 一時 IAM user を作る（root）
+#### 1-3. Create the temporary IAM user (root)
 
-| 項目 | 設定 |
+| Item | Setting |
 | --- | --- |
-| ユーザー名 | 一時用と分かる名前（段3 で使うので控える） |
-| path | 指定しない |
-| ポリシー（直接アタッチ） | AdministratorAccess と SignInLocalDevelopmentAccess の2つだけ |
-| コンソールアクセス | 有効（Custom password） |
-| MFA | 登録する |
-| アクセスキー | 作らない |
+| User name | A name that shows it is temporary (note it down; stage 3 uses it) |
+| path | Do not specify |
+| Policies (attached directly) | Only the two: AdministratorAccess and SignInLocalDevelopmentAccess |
+| Console access | Enabled (Custom password) |
+| MFA | Register |
+| Access keys | Do not create |
 
-この user に AWS managed policy を付けることは [ADR-0301](../adr/0301-least-privilege-policy.md) 決定8・10 の対象外とし、bootstrap の後に削除する。
+Attaching AWS managed policies to this user is outside the scope of [ADR-0301](../adr/0301-least-privilege-policy.md) decisions 8 and 10, and the user is deleted after bootstrap.
 
-1. IAM コンソール →「Users」→「Create user」
-2. ユーザー名を入力し、「Provide user access to the AWS Management Console」→「I want to create an IAM user」→「Custom password」を選んでパスワードを入力する
-3. 「Attach policies directly」で上表の2つにチェックし、「Create user」を押す
-4. 表示されたサインイン URL を控える
-5. ユーザーの「Security credentials」タブで MFA を登録する（2-0a で本人が登録してもよい）
+1. IAM console → "Users" → "Create user"
+2. Enter the user name, choose "Provide user access to the AWS Management Console" → "I want to create an IAM user" → "Custom password", and enter the password
+3. Under "Attach policies directly", check the two from the table above and press "Create user"
+4. Note down the displayed sign-in URL
+5. Register MFA on the user's "Security credentials" tab (the user may also register it themselves in 2-0a)
 
-#### 1-4. root のアクセスキーを消す（root）
+#### 1-4. Delete root's access keys (root)
 
-右上のアカウント名 →「Security credentials」の「Access keys」にキーがあれば、「Actions」→「Deactivate」→「Delete」で削除する。
+Account name at the top right → if "Access keys" under "Security credentials" has a key, delete it with "Actions" → "Deactivate" → "Delete".
 
-#### 1-5. root からサインアウトする（root）
+#### 1-5. Sign out of root (root)
 
-右上のアカウント名 →「Sign out」。root のパスワードと MFA デバイスは別々の場所に保管する。
+Account name at the top right → "Sign out". Store root's password and MFA devices in separate places.
 
-#### 2-0a. 初回サインイン
+#### 2-0a. First sign-in
 
-1-3 で控えた URL から一時 IAM user でサインインする。MFA が未登録なら「Security credentials」→「Assign MFA device」で登録し、MFA 付きで入り直す。
+Sign in as the temporary IAM user from the URL noted in 1-3. If MFA is not registered, register it with "Security credentials" → "Assign MFA device", and sign in again with MFA.
 
-#### 2-0b. aws login 用のプロファイルを作る
+#### 2-0b. Create the profile for aws login
 
-| 対象 | 必要バージョン |
+| Target | Required version |
 | --- | --- |
-| AWS CLI | 2.32.0 以上 |
-| Terraform | 1.15.0 以上 |
+| AWS CLI | 2.32.0 or later |
+| Terraform | 1.15.0 or later |
 
-Terraform の 1.15.0 は、S3 backend が `aws login` の資格情報を読める版である。env の identity root と workload root の `required_version` の下限 `>= 1.15.0` は、この条件を root の実行の前提として持つ（[ADR-0205](../adr/0205-module-dependency-policy.md) 決定8）。
+Terraform 1.15.0 is the version whose S3 backend can read `aws login` credentials. The lower bound `>= 1.15.0` of `required_version` in the env identity roots and workload roots carries this condition as a precondition for running the roots ([ADR-0205](../adr/0205-module-dependency-policy.md) decision 8).
 
-1. `aws --version` と `terraform version` で上表を満たすことを確かめる
-2. `env | grep AWS_` で `AWS_ACCESS_KEY_ID` と `AWS_SECRET_ACCESS_KEY` が設定されていないことを確かめる（設定されていると `AWS_PROFILE` より優先される）
-3. `make setup-aws-login` を実行し、リージョンに `ap-northeast-1` を入力する
-4. ブラウザで一時 IAM user のセッションを選ぶ。**root のセッションは選ばない**
+1. Confirm with `aws --version` and `terraform version` that the table above is satisfied
+2. Confirm with `env | grep AWS_` that `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are not set (if set, they take precedence over `AWS_PROFILE`)
+3. Run `make setup-aws-login` and enter `ap-northeast-1` as the region
+4. In the browser, choose the temporary IAM user's session. **Do not choose the root session**
 
-`~/.aws/config` に次のブロックが作られていれば完了。認証情報が失効したら（最長12時間）、`make setup-aws-login` を再実行する。
+It is done when the following block exists in `~/.aws/config`. When the credentials expire (at most 12 hours), run `make setup-aws-login` again.
 
 ```ini
 [profile tabp-bootstrap]
@@ -131,65 +131,65 @@ login_session = arn:aws:iam::<アカウントID>:user/<一時IAMユーザー名>
 region = ap-northeast-1
 ```
 
-Terraform は `make` のターゲットか、本書のコマンドどおりに実行する。どちらも、資格情報や terraform の振る舞いを変える環境変数を外し（一覧の正本は `scripts/aws/tf-local` の `env-unset`）、`TF_CLI_CONFIG_FILE=/dev/null` で CLI の設定を読ませない（`dev_overrides` が lock の hash の検証なしに provider を差し替えるのを防ぐ）。AWS CLI を直接打つときは `AWS_PROFILE=tabp-bootstrap` を付ける。
+Run Terraform through a `make` target or exactly as the commands in this document. Both remove the environment variables that change the credentials or terraform's behavior (the canonical list is `env-unset` in `scripts/aws/tf-local`), and keep the CLI configuration unread with `TF_CLI_CONFIG_FILE=/dev/null` (this prevents `dev_overrides` from swapping providers without verifying the lock's hashes). When typing AWS CLI directly, add `AWS_PROFILE=tabp-bootstrap`.
 
-#### 2-0c. 1日の作業の終わりに
+#### 2-0c. At the end of each day's work
 
 ```bash
 aws logout --profile tabp-bootstrap
 ```
 
-#### 2-1. 連絡先を登録する
+#### 2-1. Register the contacts
 
-`make setup-bootstrap-contacts` で、次を入力して置く。今の連絡先と違うものだけを書き、project の名前の入力を受けてから書き、読み直して確かめる。入力した値は引数に載せず、所有者だけが読める一時ファイルで aws へ渡す。
+Use `make setup-bootstrap-contacts` to enter and place the following. It writes only what differs from the current contacts, writes only after receiving the project name as input, and reads back to confirm. The entered values are not put on arguments; they are passed to aws through a temporary file only the owner can read.
 
-- 主の連絡先: 氏名・住所・電話番号（root の MFA を失ったときの本人確認に使われるので、電話番号は正確に。`+` と国番号から、空白を含めない）
-- 代替連絡先: Billing / Operations / Security の3種。2つ目からは、氏名を空にすると1つ前と同じになる
+- Primary contact: name, address, phone number (used for identity verification when root's MFA is lost, so get the phone number right. Start with `+` and the country code, with no spaces)
+- Alternate contacts: the three kinds Billing / Operations / Security. From the second one on, leaving the name empty makes it the same as the previous one
 
-#### 2-2. Cost Explorer を有効にする
+#### 2-2. Enable Cost Explorer
 
-Billing and Cost Management コンソール →「Cost Explorer」→「Launch Cost Explorer」を押す。Cost Explorer は API で有効にできない（AWS の文書）ので、コンソールで行う。
+Billing and Cost Management console → "Cost Explorer" → press "Launch Cost Explorer". Cost Explorer cannot be enabled through the API (AWS documentation), so do it in the console.
 
-#### 2-3. アカウントの準備を確かめる
+#### 2-3. Check the account preparation
 
-1. 次を実行する
-
-   ```bash
-   make setup-bootstrap-check-account
-   ```
-
-   `呼び出しが失敗` と添えられた NG は、添えられたエラーを見て資格情報（`make setup-aws-login`）を確かめる。それ以外の NG は、対応する作業（行頭の番号）をやり直す。2-2 の行が NG なら、翌日に再実行する。2-4 の行は、2-4 を行うまで NG になる。2-4 の行のほかが ok なら 2-4 へ進む。
-
-2. コマンドで見られない次の3点を、コンソールで確かめる
-   - root の「Security credentials」の MFA の一覧に2台以上ある（1-1）
-   - 一時 IAM user で Billing and Cost Management の画面が開ける（1-2）
-   - 翌日以降、Cost Explorer に当月のデータが表示され、Cost Anomaly Detection の通知先メールが意図したアドレスである（2-2）
-
-#### 2-4. 既存の異常検知に tag を付ける
-
-2-2 で AWS が作った AWS services monitor とその email の subscription に tag `tabp:bootstrap` を付ける。CI の apply の role の inline policy は、この tag を持つ monitor と subscription の変更・削除を拒む Deny を置く（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）。2-3 の `make setup-bootstrap-check-account` で 2-2 の行が ok になってから行う。
-
-1. `make setup-bootstrap-anomaly-tag` で tag を付ける。monitor と subscription がそれぞれちょうど1つでなければ、書かずに止まる。tag の key は project の値から組む
-
-2. 確かめる
+1. Run the following
 
    ```bash
    make setup-bootstrap-check-account
    ```
 
-   最後の行が `NG 0 件` なら完了
+   For an NG annotated with `呼び出しが失敗`, look at the attached error and check the credentials (`make setup-aws-login`). For any other NG, redo the corresponding work (the number at the start of the line). If the 2-2 line is NG, run it again the next day. The 2-4 line stays NG until you do 2-4. If every line other than 2-4 is ok, proceed to 2-4.
 
-#### 2-5. メンバーアカウントのメールを置く
+2. Check in the console the following 3 points the command cannot see
+   - Root's "Security credentials" MFA list has two or more devices (1-1)
+   - The temporary IAM user can open the Billing and Cost Management screens (1-2)
+   - From the next day on, Cost Explorer shows the current month's data, and the Cost Anomaly Detection notification email is the intended address (2-2)
 
-段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make setup-bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
+#### 2-4. Tag the existing anomaly detection
 
-### 段1. state Bucket を作る
+Add the tag `tabp:bootstrap` to the AWS services monitor AWS created in 2-2 and to its email subscription. The inline policy of the CI apply role places a Deny that refuses changing or deleting the monitor and subscription carrying this tag ([deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) decision 13). Do this after the 2-2 line of `make setup-bootstrap-check-account` in 2-3 becomes ok.
 
-以下は bash で実行する（fish などを使っているなら、先に `bash` を起動する）。
+1. Add the tag with `make setup-bootstrap-anomaly-tag`. Unless there is exactly one monitor and exactly one subscription, it stops without writing. The tag key is built from the project value
 
-> **重要**: タグを付けない。暗号化・Bucket Policy・lifecycle も CLI で設定しない（段4 で Terraform が作る）。
+2. Check
 
-1. 変数を用意する。このブロックは段2 から段5 でも使う。シェルを開き直したら再実行する
+   ```bash
+   make setup-bootstrap-check-account
+   ```
+
+   It is done when the last line is `NG 0 件`
+
+#### 2-5. Place the member account emails
+
+The stage 4 apply also creates the member accounts (security, log-archive, dev, stg, prd). While `env/admin/identity` calls the module of a member account under bootstrap ([member account bootstrap runbook](member-bootstrap.md)), stages 2-4 of a new account cannot be done. This is because it reads the ID of an account that has no provider yet ([ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 8). The last check line of `make setup-bootstrap-check-account` (`段2-4 の前提 …`) confirms the tree is not in that period. The stage 2 plan reads those emails from a management account parameter, so it fails if the parameter is absent. Do steps 1-3 of the [organization-baseline runbook](organization-baseline.md#38-create-member-accounts).
+
+### Stage 1. Create the state Bucket
+
+Run the following in bash (if you use fish or another shell, start `bash` first).
+
+> **Important**: Do not add tags. Do not set encryption, Bucket Policy, or lifecycle with the CLI either (Terraform creates them in stage 4).
+
+1. Prepare the variables. Stages 2 through 5 also use this block. Run it again whenever you reopen the shell
 
    ```bash
    export AWS_PROFILE=tabp-bootstrap
@@ -199,9 +199,9 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
    unset_env=$(env | grep -oE '^((AWS_|TF_CLI_ARGS|TF_VAR_|TF_LOG)[A-Za-z0-9_]*|TF_WORKSPACE|TF_DATA_DIR|TF_CLI_CONFIG_FILE|TF_REATTACH_PROVIDERS|ACTIONS_ID_TOKEN_REQUEST_URL|ACTIONS_ID_TOKEN_REQUEST_TOKEN)=' | sed 's/=$//; s/^/-u /')
    ```
 
-   Bucket 名が表示されれば次へ。エラーが出たら `make setup-aws-login` をやり直し、このブロックを再実行する。
+   Move on when the Bucket name is displayed. If an error appears, redo `make setup-aws-login` and run this block again.
 
-2. Bucket を作り、Public Access Block と版管理を設定する
+2. Create the Bucket, and set the Public Access Block and versioning
 
    ```bash
    aws s3api create-bucket --bucket "$BUCKET" --region "$REGION" \
@@ -214,27 +214,27 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
      --versioning-configuration Status=Enabled
    ```
 
-3. 確かめる
+3. Check
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage1
    ```
 
-   最後の行が `NG 0 件` なら完了。NG があれば[トラブルシューティング](#段1-で-ng-が出た)へ。
+   It is done when the last line is `NG 0 件`. If there is an NG, go to [Troubleshooting](#ng-in-stage-1).
 
-### 段2. plan で突合する
+### Stage 2. Reconcile with a plan
 
-> **重要**: 段2 では apply しない。
+> **Important**: Do not apply in stage 2.
 
-最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（log-archive のほかの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
+Before the first plan, set `identity_center_enabled` in the `locals` of `env/admin/identity/main.tf` to `false` (the `identity_center` of `module "organization_baseline"` becomes `null`) and commit it. At the same time, return the ops-migrate role to the stage 1 declaration (set `ops_ledger_key_lookup` of the identity roots other than log-archive to `false`, and set the three ops kinds in the CI entry registry to `DeniedAfterStage2`. The log-archive ledger key does not exist yet, so with the stage 2 declaration it fails on reading the ledger key. Return to stage 2 with 3.3 of the [ops-ledger runbook](ops-ledger.md)). Do not change any other line. While `identity_center` is null, the values passed are also null. Include this commit in the stage 3 Pull Request. IAM Identity Center can only be enabled after the organization exists, and with `identity_center` present the plan of stages 2-4 fails because it cannot read the Identity Center instance. Enable Identity Center after stage 5 with 3.3 of the [organization-baseline runbook](organization-baseline.md#33-enable-identity-center), and revert in its step 7.
 
-1. init する。段2 から段4 の `make` には `TF_LOCAL_MISSING_STATE_KEY=sse-s3` を付ける
+1. Run init. Add `TF_LOCAL_MISSING_STATE_KEY=sse-s3` to the `make` of stages 2 through 4
 
    ```bash
    TF_LOCAL_MISSING_STATE_KEY=sse-s3 make setup-bootstrap-admin-identity-init
    ```
 
-2. plan を保存し、期待値と照合して、plan のファイルを消す。[段1 の手順1](#段1-state-bucket-を作る) のブロックを実行したシェルで行う
+2. Save the plan, compare it with the expected values, and delete the plan file. Do this in the shell where you ran the block of [stage 1, step 1](#stage-1-create-the-state-bucket)
 
    ```bash
    : "${unset_env:?段1 の手順1 のブロックを先に実行する}" &&
@@ -245,95 +245,95 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
    rm -f tmp/plan/admin-identity.tfplan
    ```
 
-   最後の行が `# 結果: 不足 0 件、余剰 0 件` で、`# commit:` の行に `未コミットの変更あり` が無ければ次へ。期待値は [`check-plan.expected`](scripts/check-plan.expected) に在る。NG の行があれば[トラブルシューティング](#段2-の-plan-が一致しない)へ。
+   Move on when the last line is `# 結果: 不足 0 件、余剰 0 件` and the `# commit:` line does not contain `未コミットの変更あり`. The expected values are in [`check-plan.expected`](scripts/check-plan.expected). If there is an NG line, go to [Troubleshooting](#stage-2-plan-does-not-match).
 
-   > **重要**: `make bootstrap-check-plan` を実際の plan で初めて使うときは、plan の出力（`terraform plan` が表示したもの）の取り込みと追加の一覧を、`check-plan.expected` とも目で照合する。両者の判定が食い違ったら、止まって Pull Request に記録する。
+   > **Important**: The first time you use `make bootstrap-check-plan` on a real plan, also compare by eye the lists of imports and additions in the plan output (what `terraform plan` displayed) against `check-plan.expected`. If the two verdicts disagree, stop and record it in the Pull Request.
 
-3. 段4 で作るものがまだ無いことを確かめる
+3. Confirm that what stage 4 creates does not exist yet
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply
    ```
 
-   最後の行が `NG 0 件` で、終了コードが 0 なら完了。NG があれば、**誰がなぜ置いたかを確かめるまで段3 へ進まない**。
+   It is done when the last line is `NG 0 件` and the exit code is 0. If there is an NG, **do not proceed to stage 3 until you confirm who placed it and why**.
 
-4. `make bootstrap-check-plan` の出力を Pull Request に載せる（アカウント ID は伏せてある。ただし `terraform show` 自身のエラーの行は伏せられていないので、貼る前に確かめる）
+4. Put the output of `make bootstrap-check-plan` in the Pull Request (account IDs are masked. However, lines of `terraform show`'s own errors are not masked, so check before pasting)
 
-### 段3. 入力の値を用意する
+### Stage 3. Prepare the input values
 
-`env/<env>/identity/main.tf` を編集する。
+Edit `env/<env>/identity/main.tf`.
 
-1. `github` の4つの値を、自分のリポジトリのものにする。ID は次で得る
+1. Set the four `github` values to your repository's. Get the IDs with the following
 
    ```bash
    gh api repos/<owner>/<repo> --jq '.owner.id, .id'
    ```
 
-2. OIDC の `sub` の形式を確かめる
+2. Check the form of the OIDC `sub`
 
    ```bash
    gh api repos/<owner>/<repo>/actions/oidc/customization/sub
    ```
 
-   `use_immutable_subject` が `true` で、`sub_claim_prefix` が `repo:<owner>@<owner_id>/<repo>@<repo_id>` であること。`false` なら**先へ進まない**（[`usecases/deployment-identity/README.md`](../../usecases/deployment-identity/README.md) の unsupported）。
+   `use_immutable_subject` must be `true`, and `sub_claim_prefix` must be `repo:<owner>@<owner_id>/<repo>@<repo_id>`. If it is `false`, **do not proceed** (unsupported in [`usecases/deployment-identity/README.md`](../../usecases/deployment-identity/README.md)).
 
-3. `env/admin/identity/main.tf` の `locals` の `bootstrap_executor_user_name` を `"<一時 IAM user の名前>"` にする。同じ値が `module "state_backend"` と `module "organization_baseline"` に渡る。段5 の最初の変更で `null` に戻す（[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定7、[organization-baseline/ADR-0102](../../usecases/organization-baseline/docs/adr/0102-ec2-account-status-report.md) 決定3）
+3. Set `bootstrap_executor_user_name` in the `locals` of `env/admin/identity/main.tf` to `"<temporary-iam-user-name>"`. The same value is passed to `module "state_backend"` and `module "organization_baseline"`. Return it to `null` in the first stage 5 change ([state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) decision 7, [organization-baseline/ADR-0102](../../usecases/organization-baseline/docs/adr/0102-ec2-account-status-report.md) decision 3)
 
-4. 条件つきの期待値のファイルのうち、条件が成り立たないものを消す。`make check-plan-expected` は、在るものすべてを [`scripts/check-plan.expected`](scripts/check-plan.expected) に足して読む
-   - `module "organization_baseline"` の入力 `identity_center` が `null` なら、[`scripts/check-plan-identity-center.expected`](scripts/check-plan-identity-center.expected)
+4. Of the conditional expected-value files, delete those whose condition does not hold. `make check-plan-expected` reads every one present, added to [`scripts/check-plan.expected`](scripts/check-plan.expected)
+   - If the input `identity_center` of `module "organization_baseline"` is `null`, [`scripts/check-plan-identity-center.expected`](scripts/check-plan-identity-center.expected)
 
-5. この変更を commit して Pull Request を開き、その commit で段2 の手順1・2 をやり直す。`make bootstrap-check-plan` が一致し、`# commit:` の行がその commit を示せば完了
+5. Commit this change, open a Pull Request, and redo steps 1 and 2 of stage 2 on that commit. It is done when `make bootstrap-check-plan` matches and the `# commit:` line shows that commit
 
-### 段4. ローカルから apply する
+### Stage 4. Apply from local
 
-段4 は ADR-0602 決定9・10 の例外である。apply は段3 の Pull Request の commit から行い、記録を Pull Request に残す。以下は段1 と同じ bash で実行する。
+Stage 4 is the exception of ADR-0602 decisions 9 and 10. Apply from the commit of the stage 3 Pull Request, and leave the record in the Pull Request. Run the following in the same bash as stage 1.
 
-#### 適用前の準備
+#### Pre-apply preparation
 
-**事前に管理者が行うこと**: デフォルトブランチを checkout した手元で、次を順に行う。
+**What the administrator does beforehand**: On a local checkout of the default branch, do the following in order.
 
-- デフォルトブランチがリリース線（`release/` で始まる）であることを確かめる。`make setup-repo` が最初のリリース線を作ってデフォルトにしている。`admin` はデフォルトブランチの先頭から作られ、デフォルトブランチがリリース線でない間は `admin` へ昇格できない
+- Confirm that the default branch is a release line (starting with `release/`). `make setup-repo` has created the first release line and made it the default. `admin` is created from the head of the default branch, and while the default branch is not a release line, promotion to `admin` is impossible
 
   ```bash
   gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
   ```
 
-- environment を宣言から適用する。apply 系と lock の解除の environment は、デプロイブランチ `admin` だけを許す。次の `admin` の作成より前に行う
+- Apply the environments from the declaration. The apply and lock-release environments allow only the deploy branch `admin`. Do this before creating `admin` next
 
   ```bash
   make setup-environments-apply
   ```
 
-- デプロイブランチ `admin` を、デフォルトブランチの先頭から作る。既に在れば失敗する。`admin` が無い間は、その名前のブランチを作った主体が apply 系の environment に届くので、段4 の apply より前に作る
+- Create the deploy branch `admin` from the head of the default branch. It fails if it already exists. While `admin` does not exist, whoever creates a branch of that name reaches the apply environments, so create it before the stage 4 apply
 
   ```bash
   make setup-deploy-branch-create DEPLOY_ENV=admin
   ```
 
-  作成の push は `terraform-apply.yaml` を起動する。その run は、`apply-admin-identity` の `Refuse stale commits` の step で secret の不在により落ちる（apply 系の secret は段5 で置き、CI の role は段4 の apply まで無い）。この赤は想定どおりである。**この run を再実行しない**。再実行は作成の時点の commit を apply しようとする。`admin` の最初の apply は、段5 でリリース線から `admin` への最初の Pull Request を merge した run が行う
+  The creating push starts `terraform-apply.yaml`. That run fails at the `Refuse stale commits` step of `apply-admin-identity` because the secret is absent (the apply secrets are placed in stage 5, and the CI role does not exist until the stage 4 apply). This red is expected. **Do not re-run this run**. A re-run tries to apply the commit at creation time. The first apply of `admin` is done by the run of merging the first Pull Request from the release line to `admin` in stage 5
 
-- `admin-plan` に secret `AWS_ACCOUNT_ID`（値は管理アカウントの ID）を置く。一時 IAM user の資格情報（`make setup-aws-login`）で、管理アカウントの ID を読んで gh の標準入力へ渡す。値は画面にも引数にも出ない。`REPO` は secret を置くこのリポジトリ（`<owner>/<リポジトリ>`）で、確認の前に宛先として出る。既に在る secret は書かず、置き直すときだけ `REPLACE=1` を付ける
+- Place the secret `AWS_ACCOUNT_ID` (value: the management account ID) in `admin-plan`. With the temporary IAM user's credentials (`make setup-aws-login`), it reads the management account ID and passes it to gh's standard input. The value appears neither on screen nor in arguments. `REPO` is this repository where the secret goes (`<owner>/<repo>`), and it is shown as the destination before confirmation. It does not write a secret that already exists; add `REPLACE=1` only to re-place it
 
   ```bash
   make setup-bootstrap-env-secrets ENVIRONMENTS=admin-plan REPO=<owner>/<リポジトリ>
   ```
 
-1. Pull Request の head を checkout する。`git status` が空であることを確かめ、`git rev-parse HEAD` を控える
+1. Check out the Pull Request's head. Confirm `git status` is empty, and note down `git rev-parse HEAD`
 
-2. [段1 の手順1](#段1-state-bucket-を作る) のブロックを実行する
+2. Run the block of [stage 1, step 1](#stage-1-create-the-state-bucket)
 
-3. 作るものがまだ無く、デプロイブランチ `admin` が在ることを確かめる
+3. Confirm that what will be created does not exist yet and that the deploy branch `admin` exists
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply
    make deploy-branch-exists DEPLOY_ENV=admin
    ```
 
-   `setup-bootstrap-verify` が `NG 0 件` で終了コード 0、`deploy-branch-exists` が終了コード 0 なら次へ。`setup-bootstrap-verify` に NG があれば**止まり**、誰がなぜ作ったかを確かめる。`import` で取り込まない。ただし、[トラブルシューティング](#トラブルシューティング)の Chatbot と GuardDuty の service-linked role の行のとおり、取得に成功して期待の ARN と path を確かめた role を取り込む commit を積んだ後は、その行の NG で、今回の理由が `エラーが返らなかった` のものだけが残ってよい。ほかの理由（`NoSuchEntity ではないエラー` など）なら止まる。GuardDuty の role は、加えて段2 の plan で取り込みだけで更新が 0 件であることを確かめてから進む。`deploy-branch-exists` が失敗すれば apply せず、[適用前の準備](#適用前の準備)の `admin` の作成に戻る。
+   Move on when `setup-bootstrap-verify` reports `NG 0 件` with exit code 0 and `deploy-branch-exists` exits 0. If `setup-bootstrap-verify` has an NG, **stop** and confirm who created it and why. Do not take it in with `import`. However, as in the Chatbot and GuardDuty service-linked role rows of [Troubleshooting](#troubleshooting), after stacking the commit that imports a role whose retrieval succeeded and whose expected ARN and path you confirmed, only the NG of that row whose current reason is `エラーが返らなかった` may remain. For any other reason (`NoSuchEntity ではないエラー` and so on), stop. For the GuardDuty role, additionally confirm in the stage 2 plan that it is an import only with 0 updates before proceeding. If `deploy-branch-exists` fails, do not apply; return to creating `admin` in [Pre-apply preparation](#pre-apply-preparation).
 
-#### plan と承認
+#### Plan and approval
 
-4. init し、plan を保存して期待値と照合する
+4. Run init, save the plan, and compare it with the expected values
 
    ```bash
    : "${unset_env:?段1 の手順1 のブロックを先に実行する}" &&
@@ -345,23 +345,23 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
      make bootstrap-check-plan PLAN=tmp/plan/admin-identity.tfplan
    ```
 
-   `不足 0 件、余剰 0 件` で、`# commit:` の行が手順1 で控えた commit を示し `未コミットの変更あり` が無ければ、その出力を Pull Request に載せて次へ（ADR-0602 決定10）。どれかが違えば apply せず、`rm -f tmp/plan/admin-identity.tfplan` で plan のファイルを消して原因を直す。
+   If it reports `不足 0 件、余剰 0 件`, the `# commit:` line shows the commit noted in step 1, and there is no `未コミットの変更あり`, put that output in the Pull Request and move on (ADR-0602 decision 10). If any of these differs, do not apply; delete the plan file with `rm -f tmp/plan/admin-identity.tfplan` and fix the cause.
 
-5. 次をすべて満たすことを確かめる。満たさなければ **apply せず**、`rm -f tmp/plan/admin-identity.tfplan` で plan のファイルを消す
-   - 手順1 の commit で、plan 以外の required check が成功している
-   - 保護設定が承認者を要求しているなら、承認を得ている
+5. Confirm that all of the following hold. If not, **do not apply**, and delete the plan file with `rm -f tmp/plan/admin-identity.tfplan`
+   - On the commit of step 1, the required checks other than plan have succeeded
+   - If the protection settings require approvers, approval has been obtained
 
-#### apply と検証
+#### Apply and verification
 
-6. apply の直前に、もう一度確かめる
+6. Right before the apply, check once more
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply
    ```
 
-   `NG 0 件` で終了コード 0 なら次へ。NG があれば止まる（やり直しの途中なら[トラブルシューティング](#段4-の-apply-が失敗した)へ）。取り込みの commit を積んだ Chatbot と GuardDuty の service-linked role の行の NG で、今回の理由が `エラーが返らなかった` のものだけは残ってよい。ほかの理由なら止まる。そのときは、その role ごとに、その address が state に在るかで分けて確かめてから次へ（段4 の apply が取り込みの前に落ちたか後に落ちたかは問わない）。state に在るかは、手順4 と同じ環境の設定（`env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1`）で `terraform -chdir=env/admin/identity state show '<address>'` を打って確かめる。state に無ければ、この段の plan で、その role が `import` だけで、GuardDuty の role に更新が 0 件であること。state に在れば、`state show` の `arn` と `path` が期待の ARN と path で、この段の plan にその role の変更が無いこと。
+   Move on on `NG 0 件` with exit code 0. If there is an NG, stop (if in the middle of a retry, go to [Troubleshooting](#stage-4-apply-failed)). Only the NGs of the Chatbot and GuardDuty service-linked role rows with a stacked import commit, whose current reason is `エラーが返らなかった`, may remain. For any other reason, stop. In that case, for each such role, check separately by whether its address is in the state before moving on (regardless of whether the stage 4 apply failed before or after the import). Check whether it is in the state by typing `terraform -chdir=env/admin/identity state show '<address>'` with the same environment settings as step 4 (`env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1`). If it is not in the state, the role must be `import` only in this stage's plan, with 0 updates for the GuardDuty role. If it is in the state, the `arn` and `path` of `state show` must be the expected ARN and path, and this stage's plan must have no change to the role.
 
-7. apply し、plan のファイルを消す。apply には `-lock=false` を付けない（lock を取る。ADR-0604 決定8）
+7. Apply, and delete the plan file. Do not add `-lock=false` to the apply (it takes the lock. ADR-0604 decision 8)
 
    ```bash
    env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1 \
@@ -369,11 +369,11 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
    rm -f "$PWD/tmp/plan/admin-identity.tfplan"
    ```
 
-   失敗したら[トラブルシューティング](#段4-の-apply-が失敗した)へ。
+   If it fails, go to [Troubleshooting](#stage-4-apply-failed).
 
-   この apply は、StackSet（`aws_cloudformation_stack_set`）の作成と、アカウントの ID の一覧の組織への共有（`aws_ram_principal_association`）で止まる。組織への信頼アクセスと RAM の組織との共有は組織ができた後でないと有効にできず、それが無いと StackSet を作れず、組織を共有の宛先にできないためである。組織と他の resource は作られ、StackSet と共有の宛先は state に残らない。同じ理由で、CloudTrail・AWS Config・IAM Access Analyzer の委任管理者の登録も、信頼アクセスが無いことで落ちる。止まったら [organization-baseline 手順書](organization-baseline.md) の 3.5 と 3.9 で信頼アクセスを、3.11 で RAM の組織との共有を有効にし、[トラブルシューティング](#段4-の-apply-が失敗した)に従って手順4 からやり直す。
+   This apply stops at creating the StackSet (`aws_cloudformation_stack_set`) and at sharing the list of account IDs with the organization (`aws_ram_principal_association`). Trusted access for the organization and RAM sharing with the organization cannot be enabled until the organization exists, and without them the StackSet cannot be created and the organization cannot be a sharing destination. The organization and the other resources are created, and the StackSet and the sharing destination are not left in the state. For the same reason, the delegated administrator registrations of CloudTrail, AWS Config, and IAM Access Analyzer also fail for lack of trusted access. When it stops, enable trusted access with 3.5 and 3.9 and RAM sharing with the organization with 3.11 of the [organization-baseline runbook](organization-baseline.md), and redo from step 4 following [Troubleshooting](#stage-4-apply-failed).
 
-8. 作られたものを確かめる。1行目は backend の設定の控えだけを消す（state は消えない）。`TF_LOCAL_MISSING_STATE_KEY` は付けない
+8. Check what was created. The first line deletes only the saved copy of the backend configuration (the state is not deleted). Do not add `TF_LOCAL_MISSING_STATE_KEY`
 
    ```bash
    rm -f env/admin/identity/.terraform/terraform.tfstate
@@ -381,348 +381,348 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage4 BOOTSTRAP_EXECUTOR=<一時 IAM user の名前>
    ```
 
-   段3 で `bootstrap_executor_user_name` を `null` のままにしたなら、3行目は `BOOTSTRAP_EXECUTOR=` を付けずに実行する。
+   If you left `bootstrap_executor_user_name` as `null` in stage 3, run the third line without `BOOTSTRAP_EXECUTOR=`.
 
-   plan が `No changes.` を示し、`make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage4` が `NG 0 件` で終了コード 0 なら次へ。どちらかが違えば、出力を Pull Request に記録して**止まる**。
+   Move on when the plan shows `No changes.` and `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage4` reports `NG 0 件` with exit code 0. If either differs, record the output in the Pull Request and **stop**.
 
-9. role の権限を確かめる
+9. Check the role's permissions
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=permissions
    ```
 
-   `NG 0 件` で終了コード 0 なら次へ。結果の行に `（確かめていない区分 k）` が付くときは、出力の注記が名指す policy を作って付ける apply の後に、もう一度実行する。NG があれば、出力を Pull Request に記録して**止まる**。確かめる権限は [deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md)、この確認で検出できないものは [`usecases/deployment-identity/README.md`](../../usecases/deployment-identity/README.md) にある。
+   Move on on `NG 0 件` with exit code 0. When a result line carries `（確かめていない区分 k）`, run it again after the apply that creates and attaches the policy the output's note names. If there is an NG, record the output in the Pull Request and **stop**. The permissions checked are in [deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md), and what this check cannot detect is in [`usecases/deployment-identity/README.md`](../../usecases/deployment-identity/README.md).
 
-#### 記録と merge
+#### Record and merge
 
-10. 実行の記録を Pull Request の本文に書く: 実行者（一時 IAM user）、日時、対象アカウント、適用した commit、手順8・9 の出力。アカウント ID は伏せる
+10. Write the execution record in the Pull Request body: executor (the temporary IAM user), date and time, target account, applied commit, and the output of steps 8 and 9. Mask the account ID
 
-11. Pull Request の CI の plan（リリース線宛では、gate が `call-terraform-plan-admin` で呼ぶ `terraform-plan.yaml` の `admin-identity`）が変更なしを示してから merge する。変更なしでなければ merge しない
+11. Merge after the Pull Request's CI plan (for a Pull Request to the release line, `admin-identity` of `terraform-plan.yaml`, which the gate calls through `call-terraform-plan-admin`) shows no changes. If it does not show no changes, do not merge
 
-### 段5. CI の apply に移る
+### Stage 5. Move to CI apply
 
-段4 の後の変更は、リリース線へ merge し、リリース線からデプロイブランチ `admin` への Pull Request（昇格）を merge すると、CI（`terraform-apply.yaml` の `apply-admin-identity`）が apply する。リリース線への merge だけでは apply しない。**人は apply しない。** job の規則は [`.github/workflows/README.md`](../../.github/workflows/README.md) の「apply の job」にある。一時 IAM user のコマンドは、[段1 の手順1](#段1-state-bucket-を作る) のブロックを実行してから使う。
+Changes after stage 4 are applied by CI (`apply-admin-identity` of `terraform-apply.yaml`) when merged into the release line and when the Pull Request from the release line to the deploy branch `admin` (promotion) is merged. Merging into the release line alone does not apply. **Humans do not apply.** The job rules are in "Apply job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#apply-job). Use the temporary IAM user's commands after running the block of [stage 1, step 1](#stage-1-create-the-state-bucket).
 
-段5 は3つの工程から成る。
+Stage 5 consists of three phases.
 
-| 工程 | 手順 | 完了条件 |
+| Phase | Steps | Completion condition |
 | --- | --- | --- |
-| [CI の apply を有効にする](#ci-の-apply-を有効にする) | 1・2 | リリース線から `admin` への最初の Pull Request の merge の run が緑で、`apply-admin-identity` が `No changes.` |
-| [段5 の変更を適用する](#段5-の変更を適用する) | 3・4 | 各変更の後の再実行が `No changes.` |
-| [lock の解除を用意して試す](#lock-の解除を用意して試す) | 5・6 | `Terraform Lock Hold` が残した lock を `Terraform Unlock` が外し、その後の apply の run が緑で `No changes.` |
+| [Enable CI apply](#enable-ci-apply) | 1, 2 | The run of merging the first Pull Request from the release line to `admin` is green, and `apply-admin-identity` reports `No changes.` |
+| [Apply the stage 5 changes](#apply-the-stage-5-changes) | 3, 4 | The re-run after each change reports `No changes.` |
+| [Prepare and try lock release](#prepare-and-try-lock-release) | 5, 6 | `Terraform Unlock` releases the lock `Terraform Lock Hold` left, and the following apply run is green with `No changes.` |
 
-> **重要**: 一時 IAM user の書き込みを拒否する変更（段3 の `bootstrap_executor_user_name` を `null` に戻す変更。state Bucket の書き込みの例外と、EC2 の account status report の鍵の管理者の名指しが外れる。入れていないアカウントでは、書き込みの拒否を入れる変更）は、手順5・6 を済ませてから `admin` へ昇格する。
+> **Important**: Promote to `admin` the change that denies the temporary IAM user's writes (the change that returns the stage 3 `bootstrap_executor_user_name` to `null`, which removes the state Bucket write exception and the naming of the administrator of the EC2 account status report key. In an account that did not set it, the change that adds the write denial) only after finishing steps 5 and 6.
 
-#### CI の apply を有効にする
+#### Enable CI apply
 
-1. 管理者が、デフォルトブランチを checkout した手元で、次を順に行う
-   1. environment を宣言から適用し直す。段4 の[適用前の準備](#適用前の準備)で適用済みで、その後に宣言が変わっていれば実態を宣言へ揃える
+1. The administrator, on a local checkout of the default branch, does the following in order
+   1. Re-apply the environments from the declaration. If they were applied in [Pre-apply preparation](#pre-apply-preparation) of stage 4 and the declaration has changed since, this aligns the actual state to the declaration
 
       ```bash
       make setup-environments-apply
       ```
 
-   2. secret を置く（値は管理アカウントの ID）。`admin-apply` と `admin-unlock` は workload root の apply と lock の解除の job が読む
+   2. Place the secrets (value: the management account ID). `admin-apply` and `admin-unlock` are read by the workload root's apply and lock-release jobs
 
       ```bash
       make setup-bootstrap-env-secrets ENVIRONMENTS=admin-apply-identity,admin-apply,admin-unlock REPO=<owner>/<リポジトリ>
       ```
 
-   3. 管理アカウントで Slack の workspace を認可し、team ID と channel ID を `env/admin/main.tf` に書いた変更をリリース線へ merge しておく。最初の run が workload root を apply するからである。手順は [`ops-notification.md`](ops-notification.md)
+   3. Authorize the Slack workspace in the management account, and have the change that writes the team ID and channel ID into `env/admin/main.tf` merged into the release line beforehand. This is because the first run applies the workload root. The procedure is in [`ops-notification.md`](ops-notification.md)
 
-2. リリース線から `admin` への最初の Pull Request を開き、`deploy-source-check-admin`・plan・`line-gate` を含む必須検査が緑になってから merge する（[段5 の変更を適用する](#段5-の変更を適用する)の手順3 の 2 と同じ操作）。その merge の run を `admin` の最初の run とし、次をすべて確かめる。段4 の準備で `admin` を作った push の run（secret の不在で落ちたもの）はこれに当たらない。run の URL を issue に残す（アカウント ID を載せない）
-   - `apply-infra-code-gate`・`apply-resource-order-check`・`apply-layer-check`・`apply-root-check`・`apply-admin-identity`・`apply-admin-workload` が緑
-   - `apply-admin-identity` のログの plan の要約が `No changes.`。`apply-admin-workload` は workload root の resource を作る
-   - Policy の違反が無い
-   - `OIDC の sub` の行が、`apply-admin-identity` では `:environment:admin-apply-identity`、`apply-admin-workload` では `:environment:admin-apply` で終わる
+2. Open the first Pull Request from the release line to `admin`, and merge it after the required checks, including `deploy-source-check-admin`, plan, and `line-gate`, turn green (the same operation as item 2 of step 3 in [Apply the stage 5 changes](#apply-the-stage-5-changes)). Treat the run of that merge as the first run of `admin`, and confirm all of the following. The run of the push that created `admin` in the stage 4 preparation (the one that failed for lack of the secret) does not count. Leave the run URL in the issue (do not include the account ID)
+   - `apply-infra-code-gate`, `apply-resource-order-check`, `apply-layer-check`, `apply-root-check`, `apply-admin-identity`, and `apply-admin-workload` are green
+   - The plan summary in the log of `apply-admin-identity` is `No changes.`. `apply-admin-workload` creates the workload root's resources
+   - There are no Policy violations
+   - The `OIDC の sub` line ends with `:environment:admin-apply-identity` for `apply-admin-identity` and with `:environment:admin-apply` for `apply-admin-workload`
 
-#### 段5 の変更を適用する
+#### Apply the stage 5 changes
 
-対象は [`usecases/state-backend/README.md`](../../usecases/state-backend/README.md) の段5 の行の変更である。
+The targets are the changes in the stage 5 row of [`usecases/state-backend/README.md`](../../usecases/state-backend/README.md).
 
-3. 変更を1つずつ当てる。1つごとに次を行う
-   1. 変更の Pull Request をリリース線へ merge する
-   2. リリース線から `admin` への Pull Request を開く。`deploy-source-check-admin`・plan・`line-gate` を含む必須検査が緑になってから merge し、`admin` の CI の apply が緑になるのを待つ
+3. Apply the changes one at a time. For each one, do the following
+   1. Merge the change's Pull Request into the release line
+   2. Open a Pull Request from the release line to `admin`. Merge it after the required checks, including `deploy-source-check-admin`, plan, and `line-gate`, turn green, and wait for the CI apply of `admin` to turn green
 
       ```bash
       gh pr create --base admin --head release/vX.Y.Z --fill
       ```
 
-   3. 次の昇格の前に、その `admin` の apply の run を Actions の画面で「Re-run all jobs」する
-   4. 再実行のログの plan の要約が `No changes.` であることを確かめ、run の URL を Pull Request に記録する
+   3. Before the next promotion, "Re-run all jobs" on that `admin` apply run in the Actions screen
+   4. Confirm that the plan summary in the re-run's log is `No changes.`, and record the run URL in the Pull Request
 
-   `No changes.` でなければ、要約と run の URL を Pull Request に記録して**止まる**。
+   If it is not `No changes.`, record the summary and the run URL in the Pull Request and **stop**.
 
-   > **重要**: 手順4 で `No changes.` を確かめる前に、次の変更を昇格しない。
+   > **Important**: Do not promote the next change before confirming `No changes.` in item 4.
 
-4. 権限を足す変更では、足した Action と期待の判定を、同じ変更で `scripts/aws/bootstrap-check` の `permissionSections` に足す。Condition を持つ Action は、条件キーを `simCtx` の context で与える。一覧を受ける条件キー（Service Authorization Reference の型が `ArrayOfString`）は、`ctxList` で `stringList` として与える。CI の `plan-admin-identity` は同じ表で Pull Request の plan の文書を評価し、ここでは付いた policy を評価する。apply の後に実行する
+4. In a change that adds permissions, add the added Actions and their expected verdicts to `permissionSections` of `scripts/aws/bootstrap-check` in the same change. For an Action with a Condition, give the condition keys in the `simCtx` context. Give condition keys that take a list (type `ArrayOfString` in the Service Authorization Reference) as `stringList` with `ctxList`. CI's `plan-admin-identity` evaluates the Pull Request's plan documents with the same table, while here the attached policies are evaluated. Run it after the apply
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=permissions
    ```
 
-   `NG 0 件` で終了コード 0 であることを確かめ、出力を Pull Request に記録する。
+   Confirm `NG 0 件` with exit code 0, and record the output in the Pull Request.
 
-   出力の2つの Bucket の Bucket Policy（[state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) 決定8）を変える変更では、`admin` への Pull Request を merge する**前に**、その commit で `make tf-policy` を実行してから、reference の plan の文書を実アカウントの role で評価する。誤った文書を apply すると、plan の job が全文を置けず、それを直す昇格も merge できない。apply の後は `POLICY_SOURCE` を渡さずに実行し、Bucket に付いた文書を評価する
+   In a change that alters the Bucket Policy of the two output Buckets ([state-backend/ADR-0201](../../usecases/state-backend/docs/adr/0201-plan-output-bucket.md) decision 8), **before** merging the Pull Request to `admin`, run `make tf-policy` on that commit, then evaluate the reference plan documents with the real account's role. If a wrong document is applied, the plan job cannot place the full text, and the promotion that fixes it cannot be merged either. After the apply, run it without passing `POLICY_SOURCE` to evaluate the document attached to the Bucket
 
    ```bash
    make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=output-policy POLICY_SOURCE=reference
    ```
 
-   reference の plan は、`make tf-policy` の出力の置き場から読む。そこの `plans.txt` に state-backend の plan が無ければ（`make tf-policy` を走らせていないか、state-backend の plan が落ちた）、評価せずに NG にする。
+   The reference plan is read from where `make tf-policy` places its output. If its `plans.txt` has no state-backend plan (`make tf-policy` was not run, or the state-backend plan failed), it reports NG without evaluating.
 
-   `NG 0 件` で終了コード 0 であることを確かめ、出力を Pull Request に記録する。違えば merge しない。
+   Confirm `NG 0 件` with exit code 0, and record the output in the Pull Request. If not, do not merge.
 
-#### 昇格の Pull Request の plan を読む
+#### Read the plan of a promotion Pull Request
 
-昇格の Pull Request の plan の件数と変わる resource は、次の入口で読む。`<PR>` は Pull Request の番号、`<check>` は plan の本体の job の名前（`run-plan-admin-identity`・`run-plan-<env>-workload` など）である。required の `plan-<env>-<root>` は本体の成否を判定するだけで、plan の行を持たない（`.github/workflows/README.md` の「plan の job」）。本体の job のログから、`変わる resource（<件数> 件）:` の行と、address と操作（`create`・`update`・`replace` など）の行と、`Plan: <n> to import, <n> to add, <n> to change, <n> to destroy.` の行を出す。変更が無ければ `変わる resource はありません` と `No changes.` の2行である。行が見つからなければ失敗で終わる。
+Read the plan counts and the changing resources of a promotion Pull Request through the following entry point. `<PR>` is the Pull Request number, and `<check>` is the name of the job that runs the plan itself (`run-plan-admin-identity`, `run-plan-<env>-workload`, and so on). The required `plan-<env>-<root>` only judges the success of the main job and does not carry the plan lines ("plan の job" of `.github/workflows/README.md`). From the main job's log, it prints the `変わる resource（<件数> 件）:` line, the lines of addresses and operations (`create`, `update`, `replace`, and so on), and the `Plan: <n> to import, <n> to add, <n> to change, <n> to destroy.` line. With no changes, it prints the two lines `変わる resource はありません` and `No changes.`. If the lines are not found, it ends in failure.
 
 ```bash
 make pr-plan PR=<PR> CHECK=<check>
 ```
 
-#### lock の解除を用意して試す
+#### Prepare and try lock release
 
-5. lock の解除の workflow（`terraform-unlock.yaml`）を足す Pull Request を **merge する前に**、管理者がそのブランチを checkout した手元で実行する
+5. **Before merging** the Pull Request that adds the lock-release workflow (`terraform-unlock.yaml`), the administrator runs the following on a local checkout of that branch
 
    ```bash
    make setup-environments-apply
    make setup-bootstrap-env-secrets ENVIRONMENTS=admin-unlock-identity REPO=<owner>/<リポジトリ>
    ```
 
-   `make repo-settings-drift` で、宣言と実態が一致することを確かめてもよい。
+   You may confirm with `make repo-settings-drift` that the declaration and the actual state match.
 
-6. `Terraform Lock Hold` で identity root と workload root に lock を1つずつ残し、`Terraform Unlock` で外す。Actions の画面で apply の run を取り消しても lock は残らない（terraform は取り消しの信号で lock を外してから止まる）
-   1. `admin` で走っている `Terraform Apply` の run と、待っている run が無いことを確かめる。待っている apply の run は、次の起動に置き換えられて走らず、通知も出ない
+6. Leave one lock each on the identity root and the workload root with `Terraform Lock Hold`, and release them with `Terraform Unlock`. Cancelling an apply run in the Actions screen leaves no lock (terraform releases the lock on the cancellation signal before stopping)
+   1. Confirm that no `Terraform Apply` run is running or waiting on `admin`. A waiting apply run is replaced by the next start, does not run, and sends no notification
 
       ```bash
       gh run list --workflow terraform-apply.yaml --branch admin --limit 5
       ```
 
-   2. `Terraform Lock Hold` を `admin` から起動し、次をすべて確かめる
+   2. Start `Terraform Lock Hold` from `admin`, and confirm all of the following
 
       ```bash
       gh workflow run terraform-lock-hold.yaml --ref admin
       ```
 
-      - run が緑
-      - `hold-admin-identity` と `hold-admin-workload` のログに、lock の ID・`Operation=OperationTypePlan`・版 ID と、`Terraform Unlock が消せるのは <時刻> より後` の行が出る
-      - `OIDC の sub` の行が、`hold-admin-identity` では `:environment:admin-apply-identity`、`hold-admin-workload` では `:environment:admin-apply` で終わる
-   3. 一時 IAM user で lock file が在ることを確かめる
+      - The run is green
+      - The logs of `hold-admin-identity` and `hold-admin-workload` show the lock ID, `Operation=OperationTypePlan`, the version ID, and the line `Terraform Unlock が消せるのは <時刻> より後`
+      - The `OIDC の sub` line ends with `:environment:admin-apply-identity` for `hold-admin-identity` and with `:environment:admin-apply` for `hold-admin-workload`
+   3. Confirm with the temporary IAM user that the lock files exist
 
       ```bash
       aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix identity/terraform.tfstate.tflock
       aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix workload/terraform.tfstate.tflock
       ```
 
-   4. 2 のログの遅い方の時刻を過ぎるまで待つ。その間に `admin` の apply が起動すると、lock の取得で落ちて通知が届く
-   5. `Terraform Unlock` を `admin` から起動し、次をすべて確かめる
+   4. Wait until the later of the times in the logs of item 2 has passed. If an `admin` apply starts in the meantime, it fails on acquiring the lock and a notification arrives
+   5. Start `Terraform Unlock` from `admin`, and confirm all of the following
 
       ```bash
       gh workflow run terraform-unlock.yaml --ref admin
       ```
 
-      - run が緑
-      - `unlock-admin-identity` と `unlock-admin-workload` のログに、2 と同じ lock の ID・経過分・消した lock の版 ID・delete marker の版 ID が出る
-      - `OIDC の sub` の行が、`unlock-admin-identity` では `:environment:admin-unlock-identity`、`unlock-admin-workload` では `:environment:admin-unlock` で終わる
-      - 3 のコマンドが lock file を返さない
-   6. `admin` の最新の apply の run を「Re-run all jobs」で再実行し、緑で plan の要約が `No changes.` であることを確かめる。4 の間に lock で落ちた run があれば、それも再実行する。`admin` の先頭の commit の apply が緑であることを確かめる
-   7. 結果と run の URL を Pull Request に記録する（アカウント ID を載せない）
+      - The run is green
+      - The logs of `unlock-admin-identity` and `unlock-admin-workload` show the same lock ID as item 2, the elapsed minutes, the version ID of the deleted lock, and the version ID of the delete marker
+      - The `OIDC の sub` line ends with `:environment:admin-unlock-identity` for `unlock-admin-identity` and with `:environment:admin-unlock` for `unlock-admin-workload`
+      - The command of item 3 returns no lock file
+   6. Re-run the latest `admin` apply run with "Re-run all jobs", and confirm it is green with the plan summary `No changes.`. If a run failed on the lock during item 4, re-run it as well. Confirm that the apply of the head commit of `admin` is green
+   7. Record the results and the run URLs in the Pull Request (do not include the account ID)
 
-   2 が `lock が残りませんでした` か `lock を取った後の行を出さずに終わりました` で落ちたら、3 で lock が無いことを確かめてから 2 を起動し直す。2 が lock を取った後の段で落ちたら、3 で lock の有無を確かめ、在れば 4 へ進む。5 が失敗したら、[一時 IAM user で lock file を消し](#一時-iam-user-で-lock-file-を消す)、Pull Request に記録して**止まる**。
+   If item 2 fails with `lock が残りませんでした` or `lock を取った後の行を出さずに終わりました`, confirm with item 3 that there is no lock, then start item 2 again. If item 2 fails at a step after taking the lock, check with item 3 whether a lock exists, and if it does, proceed to item 4. If item 5 fails, [delete the lock file with the temporary IAM user](#delete-the-lock-file-with-the-temporary-iam-user), record it in the Pull Request, and **stop**.
 
-#### 段5 の成功条件
+#### Stage 5 success conditions
 
-次をすべて満たせば段5 は成功である。満たさないものがあれば、出力を Pull Request に記録して**止まる**。
+Stage 5 succeeds when all of the following hold. If any does not hold, record the output in the Pull Request and **stop**.
 
-| # | 実現している状態 | 確かめ方 |
+| # | State achieved | How to check |
 | --- | --- | --- |
-| 1 | 段5 の変更がすべて適用され、それぞれの後の plan が変更なし | 手順3 |
-| 2 | 書き込みを拒否する前に、`Terraform Unlock` が lock を外せた | 手順6 |
-| 3 | 3つの Bucket と state が state の鍵で暗号化され、Bucket Policy の例外に IAM user が無い | 段5 の変更の apply の後に `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage5` が `NG 0 件` で終了コード 0 |
-| 4 | 一時 IAM user の書き込みが Bucket Policy で拒まれる | 下のコマンド |
-| 5 | 書き込みの拒否の下で、`Terraform Unlock` が lock の無い状態を読める | 下の確認 |
+| 1 | All stage 5 changes are applied, and the plan after each shows no changes | Step 3 |
+| 2 | Before the writes were denied, `Terraform Unlock` could release a lock | Step 6 |
+| 3 | The three Buckets and the state are encrypted with the state key, and no IAM user is in the Bucket Policy exceptions | After the apply of the stage 5 changes, `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage5` reports `NG 0 件` with exit code 0 |
+| 4 | The temporary IAM user's writes are refused by the Bucket Policy | The command below |
+| 5 | Under the write denial, `Terraform Unlock` can read the state with no lock | The check below |
 
-条件4: 書き込みの拒否の後、一時 IAM user で次を実行する（存在しない key なので何も消えない）。`AccessDenied` が返り、メッセージが `with an explicit deny in a resource-based policy` で終わること。`put-object` で代えない。
+Condition 4: After the write denial, run the following as the temporary IAM user (the key does not exist, so nothing is deleted). `AccessDenied` must be returned, with a message ending in `with an explicit deny in a resource-based policy`. Do not substitute `put-object`.
 
 ```sh
 aws s3api delete-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key "verify/$(date -u +%Y%m%dT%H%M%SZ)"
 ```
 
-条件5: 書き込みの拒否の後、`Terraform Unlock` を `admin` から起動する（`gh workflow run terraform-unlock.yaml --ref admin`）。緑で、ログが `✅ lock はありません` を示し、`OIDC の sub` の行が `:environment:admin-unlock-identity` で終わること。run の URL を Pull Request に記録する（アカウント ID を載せない）。
+Condition 5: After the write denial, start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`). It must be green, the log must show `✅ lock はありません`, and the `OIDC の sub` line must end with `:environment:admin-unlock-identity`. Record the run URL in the Pull Request (do not include the account ID).
 
-### 一時 IAM user の削除
+### Delete the temporary IAM user
 
-> **注意**: 段5 が成功するまで削除しない。削除するまでは、一時 IAM user が Bucket Policy の書き込みの拒否を外せる。この削除で、bootstrap の実行者に書き込みの権限が残らない状態になる（ADR-0602 決定11）。
+> **Caution**: Do not delete it until stage 5 succeeds. Until it is deleted, the temporary IAM user can remove the Bucket Policy's write denial. This deletion brings about the state in which the bootstrap executor retains no write permission (ADR-0602 decision 11).
 
-一時 IAM user に自分自身を削除させない。途中で止まったとき、続きを行える主体が残らない。
+Do not have the temporary IAM user delete itself. If it stops midway, no principal remains that can continue.
 
-1. 手元で `aws logout --all` を実行する
-2. `~/.aws/config` から `[profile tabp-bootstrap]` のブロックを削除する
-3. **root で**サインインし、IAM コンソール →「Users」で一時 IAM user を「Delete」する
-4. IAM コンソール →「Credential report」を取得する
-5. root からサインアウトする
+1. Run `aws logout --all` locally
+2. Delete the `[profile tabp-bootstrap]` block from `~/.aws/config`
+3. Sign in **as root**, and "Delete" the temporary IAM user in IAM console → "Users"
+4. Get the IAM console → "Credential report"
+5. Sign out of root
 
-Credential report の IAM user が break-glass の2つ（`break-glass-1`・`break-glass-2`）だけで、root の行でアクセスキーが無く MFA が有効で、`~/.aws/credentials` にこのアカウントのアクセスキーが無ければ完了。この後、管理アカウントの root を日常の手元の入口に使わない。日常の入口は [organization-baseline 手順書](organization-baseline.md) の 3.12 が持つ。
+It is done when the Credential report's IAM users are only the two break-glass users (`break-glass-1` and `break-glass-2`), the root row has no access keys and MFA enabled, and `~/.aws/credentials` has no access key for this account. From now on, do not use the management account's root as the everyday local entry point. 3.12 of the [organization-baseline runbook](organization-baseline.md) owns the everyday entry point.
 
-IAM Identity Center を有効にした後（[organization-baseline.md](organization-baseline.md) 3.12）に、同じ状態を `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` でも確かめる。呼び出し元が IAM user でも root でもなく、IAM user が break-glass の2つだけで、root とどの user にもアクセスキーが無く、割り当ての無い仮想 MFA が無ければ `NG 0 件` になる。削除はこの確認を待たない。
+After enabling IAM Identity Center ([organization-baseline.md](organization-baseline.md) 3.12), also confirm the same state with `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users`. It reports `NG 0 件` when the caller is neither an IAM user nor root, the only IAM users are the two break-glass users, neither root nor any user has access keys, and there is no unassigned virtual MFA. The deletion does not wait for this check.
 
-削除の実行を、bootstrap を追う issue に記録する。削除は Pull Request を伴わないので、記録の置き場は issue である。削除の日時と実行者は管理アカウントの CloudTrail の Event history に残るが、Event history は90日で読めなくなる。そのため、削除の後すぐに書き、`make setup-bootstrap-verify` の出力は確かめた後に足す。
+Record the deletion in the issue tracking the bootstrap. The deletion has no Pull Request, so the record goes in the issue. The date, time, and executor of the deletion remain in the management account's CloudTrail Event history, but Event history becomes unreadable after 90 days. Therefore, write it right after the deletion, and add the output of `make setup-bootstrap-verify` after checking.
 
-- 実行者（root）
-- 日時
-- 対象アカウント（「管理アカウント」と書く。アカウント ID・ARN・メールアドレスは書かない）
-- Credential report の要約（break-glass の2つの user が在ること、ほかの IAM user の件数、root のアクセスキーの有無と MFA の有効）。user の名前はメールアドレスを含みうるので、宣言の2つのほかは件数だけを書く
-- `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` の出力
+- Executor (root)
+- Date and time
+- Target account (write "management account". Do not write the account ID, ARN, or email address)
+- Summary of the Credential report (that the two break-glass users exist, the count of other IAM users, whether root has access keys, and that MFA is enabled). User names may contain email addresses, so for users other than the two declared ones write only the count
+- Output of `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users`
 
-## トラブルシューティング
+## Troubleshooting
 
-| 症状 | 対処 |
+| Symptom | Action |
 | --- | --- |
-| `ACCOUNT_ID が12桁ではありません`、`アカウント ID が12桁ではありません`、`一時 IAM user の資格情報ではありません`、`AWS_PROFILE が空です` | `make setup-aws-login` をやり直し、`make` のターゲットから実行する。`make setup-bootstrap-verify`・`make ci-trail`・`make setup-sso-login` には `PROFILE=` を付ける（既定の profile を持たない） |
-| `環境に profile を迂回する資格情報の指定が在ります` | 名指された環境変数を外すか、`make setup-bootstrap-check-account`・`make setup-bootstrap-verify` から実行する（make が外す） |
-| `make setup-bootstrap-verify` の NG に `（呼び出しが失敗: …）`・`（応答を読めない）`・`（state の鍵の ARN を読めない）` などの理由が添えられている | 確認の前提を読めていない。理由のエラーを見て資格情報と段の順序を確かめ、やり直す。理由の無い NG は、期待と実環境が違う |
-| `make setup-bootstrap-check-account` に NG がある | `段2-4 の前提` の行で、理由が `bootstrapping に立ち上げの中のアカウントが` か `provider … が module の出力` なら、リポジトリを切った木が、メンバーアカウントの立ち上げの間の木である。立ち上げを閉じた後の木から切り直す（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`bootstrapping が、リストの直書きではない` なら、その式の値を読む。空の集合なら `[]` と直書きにする。要素の在る集合なら立ち上げの間の木なので、上と同じく切り直す。集合でない値なら、式の誤りなので直す。`module が1つではない（0 個` なら、`organization-baseline` の呼び出しが無いか、その `source` が `../../../usecases/organization-baseline` を指していない。2個以上なら、理由が列挙する module のうち1つだけを残す。ほかの理由（読めない、HCL として読めない、読まない形のファイル、同じ名前の local、木の外を経る source）なら、理由が名指すファイルを直す。`呼び出しが失敗` と添えられていれば、そのエラーを見て資格情報を確かめる。それ以外は行頭の番号の作業をやり直す。2-2 だけなら翌日に再実行する。2-4 だけなら 2-4 を行う |
-| 2-4 で ARN が1つずつ表示されない、`make setup-bootstrap-check-account` の 2-4 の行が `1つではない` を添える | AWS services monitor が無いか、ほかの SERVICE の monitor か、同じ monitor の subscription がほかに在る。どの monitor と subscription に tag を付けるかを決めずに止まり、コンソールの Cost Anomaly Detection の「Cost monitors」と「Alert subscriptions」の一覧を Pull Request に記録する |
-| 段1 の `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage1` に NG がある、Bucket の名前や namespace を誤った | [段1 で NG が出た](#段1-で-ng-が出た) |
-| Terraform が `aws login` の認証情報を読めない | [aws login の認証情報を読めない](#aws-login-の認証情報を読めない) |
-| `make bootstrap-check-plan` に NG がある | [段2 の plan が一致しない](#段2-の-plan-が一致しない) |
-| `make bootstrap-check-plan` が `検証できません` で終わる | 示された理由を見る。init が済んでいなければ段2 の手順1 から、plan が失敗していれば原因を直して段2 の手順2 をやり直す |
-| `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` の `Chatbot の service-linked role がまだ無い` が NG | 段4 より前に Chatbot を使い、AWS が role を作っている。そのままでは段4 の apply が名前の重複で落ちる。role を消さず、`env/admin/identity/imports.tf` に `import` block（`to` は `module.deployment_identity.module.service_linked_roles.aws_iam_service_linked_role.chatbot[0]`、`id` は `arn:aws:iam::<アカウントID>:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot`）を足し、[`scripts/check-plan.expected`](scripts/check-plan.expected) の同じ address の行を `add` から `import` に替える commit を Pull Request に積んで、段2 からやり直す。この行の NG だけは残ってよい。段4 の apply の後、`import` block と期待値の行を戻す変更を別の Pull Request で merge する（[deployment-identity/ADR-0002](../../usecases/deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md) 決定4） |
-| `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` の `GuardDuty の service-linked role が無い` が NG で、理由が `NoSuchEntity ではないエラー` | role が在るかを読めていない。在ると読まず、取り込まない。理由のエラーコードが `AccessDenied` なら、段4 の実行者の profile の `iam:GetRole` の権限を確かめて直す。ほかのコード（`Throttling` など）なら、表示された原因に応じて直す。理由が `NoSuchEntity ではないエラー` だけでコードが出ないとき（標準エラーは表示されない）は、段4 と同じ profile で `aws iam get-role --role-name AWSServiceRoleForAmazonGuardDuty --profile tabp-bootstrap` を打ち直して標準エラーを確かめ、その原因を直す。そのうえで `STAGE=before-apply` を打ち直す |
-| `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` の `GuardDuty の service-linked role が無い` が NG で、理由が `エラーが返らなかった` | 段4 より前に管理アカウントで GuardDuty を有効にし、AWS が role を作っている。そのままでは段4 の apply が名前の重複で落ちる。role を消さない。先に `aws iam get-role --role-name AWSServiceRoleForAmazonGuardDuty --profile tabp-bootstrap` が成功し、`Role.Path` が `/aws-service-role/guardduty.amazonaws.com/` で、`Role.Arn` が管理アカウントの `role/aws-service-role/guardduty.amazonaws.com/AWSServiceRoleForAmazonGuardDuty` であることを確かめる。違えば取り込まず、誰がなぜ作ったかを確かめる。確かめたら、`env/admin/identity` に `data "aws_partition" "current" {}` と `data "aws_caller_identity" "current" {}` を置き（`env/dev/identity/providers.tf` と同じ形）、`env/admin/identity/imports.tf` に `import` block（`to` は `module.organization_baseline.module.organization.aws_iam_service_linked_role.guardduty`、`id` は `"arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/guardduty.amazonaws.com/AWSServiceRoleForAmazonGuardDuty"`。アカウントの ID を書かない）を足し、`env/admin/identity/tests/imports.tftest.hcl` に取り込み先の override を足し、[`scripts/check-plan.expected`](scripts/check-plan.expected) の同じ address の行を `add` から `import` に替える commit を Pull Request に積んで、段2 からやり直す。段2 の plan で、その role が取り込みだけで、更新が 0 件であることを確かめる。更新が出たら、下の行へ進み、段4 へ進まない。段2・段4 の `STAGE=before-apply` は、この行の NG だけが残ってよい。段4 の apply の後、data source・`import` block・override・期待値の行を戻す変更を別の Pull Request で merge する（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定14） |
-| 上の行の取り込みの plan で、GuardDuty の service-linked role に更新（description か tag）が出る | Read は既に在る role の description と tag を state に読み、宣言はどちらも書かない。CI の role はその role の更新・tag を持たない。宣言に description や tag を足して合わせない（`internal/organization` の Unit Test が tag を持たないことを固定している）。apply せずに止まり、差分の属性と値を記録して、既に在る role の値を宣言の形へ戻すか、宣言を変える変更（ADR を伴う）にするかを所有者が決める。戻したら段2 の plan を取り直し、取り込みだけで更新が 0 件になってから段4 へ進む |
-| 段2・段4 で `unset_env` について「段1 の手順1 のブロックを先に実行する」と出る | 段1 の手順1 のブロックを実行し、同じシェルでやり直す |
-| 段4 の apply が失敗した、lock が残った | [段4 の apply が失敗した](#段4-の-apply-が失敗した) |
-| 段5 の CI の apply が失敗した | [段5 の CI の apply が失敗した](#段5-の-ci-の-apply-が失敗した) |
-| 段5 で lock が残った | [段5 で lock が残った](#段5-で-lock-が残った) |
-| 段5 の手順3 で再実行が `No changes.` にならない | 要約と run の URL を Pull Request に記録して止まる。再実行は差分を既に適用している |
-| 段5 の手順3 の再実行が古い commit を理由に落ちた | 次の昇格の Pull Request の CI の plan が、その変更だけを示すことで代える |
-| `admin` への昇格の Pull Request で `deploy-source-check-admin` が落ちた | [段5 の CI の apply が失敗した](#段5-の-ci-の-apply-が失敗した) |
-| `deploy-source-check-<env>` が `No rule to make target 'deploy-source-check'` で落ちた | この job は base の commit のコードで判定するので、base がまだこの検査を持たない。検査を足す変更を取り込む Pull Request でだけ起きる。ruleset の required にこの context が無ければ merge は止まらず、merge してよい。required にこの context が在るか、base に `make deploy-source-check` が在るのに出たなら止まる |
+| `ACCOUNT_ID が12桁ではありません`, `アカウント ID が12桁ではありません`, `一時 IAM user の資格情報ではありません`, `AWS_PROFILE が空です` | Redo `make setup-aws-login` and run from a `make` target. Add `PROFILE=` to `make setup-bootstrap-verify`, `make ci-trail`, and `make setup-sso-login` (they have no default profile) |
+| `環境に profile を迂回する資格情報の指定が在ります` | Remove the named environment variable, or run from `make setup-bootstrap-check-account` or `make setup-bootstrap-verify` (make removes it) |
+| An NG of `make setup-bootstrap-verify` carries a reason such as `（呼び出しが失敗: …）`, `（応答を読めない）`, or `（state の鍵の ARN を読めない）` | The check could not read its precondition. Look at the reason's error, check the credentials and the order of the stages, and redo. An NG with no reason means the expectation and the real environment differ |
+| `make setup-bootstrap-check-account` has an NG | On the `段2-4 の前提` line, if the reason is `bootstrapping に立ち上げの中のアカウントが` or `provider … が module の出力`, the tree the repository was cut from is a tree in the middle of a member account bootstrap. Cut again from a tree after the bootstrap was closed ([ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 8). If it is `bootstrapping が、リストの直書きではない`, read the value of that expression. If it is an empty set, write `[]` literally. If it is a set with elements, it is a tree in the middle of a bootstrap, so cut again as above. If it is not a set, the expression is wrong, so fix it. If it is `module が1つではない（0 個`, the `organization-baseline` call is missing, or its `source` does not point to `../../../usecases/organization-baseline`. If there are two or more, keep only one of the modules the reason lists. For any other reason (unreadable, unreadable as HCL, a file of a form not read, a local of the same name, a source that passes outside the tree), fix the file the reason names. If `呼び出しが失敗` is attached, look at that error and check the credentials. Otherwise, redo the work with the number at the start of the line. If only 2-2, run it again the next day. If only 2-4, do 2-4 |
+| In 2-4, the ARNs are not displayed one each, or the 2-4 line of `make setup-bootstrap-check-account` carries `1つではない` | There is no AWS services monitor, there is a monitor of another SERVICE, or the same monitor has another subscription. Stop without deciding which monitor and subscription to tag, and record the lists of "Cost monitors" and "Alert subscriptions" in the console's Cost Anomaly Detection in the Pull Request |
+| `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=stage1` of stage 1 has an NG, or the Bucket name or namespace was wrong | [NG in stage 1](#ng-in-stage-1) |
+| Terraform cannot read the `aws login` credentials | [Cannot read aws login credentials](#cannot-read-aws-login-credentials) |
+| `make bootstrap-check-plan` has an NG | [Stage 2 plan does not match](#stage-2-plan-does-not-match) |
+| `make bootstrap-check-plan` ends with `検証できません` | Look at the reason shown. If init has not been done, redo from step 1 of stage 2; if the plan failed, fix the cause and redo step 2 of stage 2 |
+| `Chatbot の service-linked role がまだ無い` of `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` is NG | Chatbot was used before stage 4, and AWS has created the role. As is, the stage 4 apply fails on the duplicate name. Do not delete the role; stack on the Pull Request a commit that adds an `import` block to `env/admin/identity/imports.tf` (`to` is `module.deployment_identity.module.service_linked_roles.aws_iam_service_linked_role.chatbot[0]`, `id` is `arn:aws:iam::<account-id>:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot`) and changes the line of the same address in [`scripts/check-plan.expected`](scripts/check-plan.expected) from `add` to `import`, then redo from stage 2. Only the NG of this row may remain. After the stage 4 apply, merge in a separate Pull Request the change that reverts the `import` block and the expected-value line ([deployment-identity/ADR-0002](../../usecases/deployment-identity/docs/adr/0002-account-prerequisite-service-linked-roles.md) decision 4) |
+| `GuardDuty の service-linked role が無い` of `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` is NG, with the reason `NoSuchEntity ではないエラー` | Whether the role exists could not be read. Do not read it as existing, and do not import it. If the reason's error code is `AccessDenied`, check and fix the `iam:GetRole` permission of the stage 4 executor's profile. For another code (`Throttling` and so on), fix according to the displayed cause. When the reason is only `NoSuchEntity ではないエラー` with no code (standard error is not displayed), type `aws iam get-role --role-name AWSServiceRoleForAmazonGuardDuty --profile tabp-bootstrap` again with the same profile as stage 4, check its standard error, and fix that cause. Then type `STAGE=before-apply` again |
+| `GuardDuty の service-linked role が無い` of `make setup-bootstrap-verify PROFILE=tabp-bootstrap STAGE=before-apply` is NG, with the reason `エラーが返らなかった` | GuardDuty was enabled in the management account before stage 4, and AWS has created the role. As is, the stage 4 apply fails on the duplicate name. Do not delete the role. First confirm that `aws iam get-role --role-name AWSServiceRoleForAmazonGuardDuty --profile tabp-bootstrap` succeeds, that `Role.Path` is `/aws-service-role/guardduty.amazonaws.com/`, and that `Role.Arn` is the management account's `role/aws-service-role/guardduty.amazonaws.com/AWSServiceRoleForAmazonGuardDuty`. If not, do not import it, and confirm who created it and why. Once confirmed, place `data "aws_partition" "current" {}` and `data "aws_caller_identity" "current" {}` in `env/admin/identity` (the same form as `env/dev/identity/providers.tf`), add an `import` block to `env/admin/identity/imports.tf` (`to` is `module.organization_baseline.module.organization.aws_iam_service_linked_role.guardduty`, `id` is `"arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/guardduty.amazonaws.com/AWSServiceRoleForAmazonGuardDuty"`. Do not write the account ID), add an override for the import target to `env/admin/identity/tests/imports.tftest.hcl`, and stack on the Pull Request a commit that changes the line of the same address in [`scripts/check-plan.expected`](scripts/check-plan.expected) from `add` to `import`, then redo from stage 2. Confirm in the stage 2 plan that the role is an import only with 0 updates. If an update appears, go to the row below and do not proceed to stage 4. For `STAGE=before-apply` in stages 2 and 4, only the NG of this row may remain. After the stage 4 apply, merge in a separate Pull Request the change that reverts the data sources, the `import` block, the override, and the expected-value line ([organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) decision 14) |
+| In the import plan of the row above, an update (description or tag) appears for the GuardDuty service-linked role | Read loads the existing role's description and tags into the state, and the declaration writes neither. The CI role has no update or tag permission on that role. Do not add a description or tags to the declaration to match (the Unit Test of `internal/organization` pins that it has no tags). Stop without applying, record the differing attributes and values, and the owner decides whether to return the existing role's values to the declaration's form or to make a change that alters the declaration (with an ADR). After returning them, take the stage 2 plan again, and proceed to stage 4 only once it is an import only with 0 updates |
+| In stage 2 or 4, "段1 の手順1 のブロックを先に実行する" appears about `unset_env` | Run the block of stage 1, step 1, and redo in the same shell |
+| The stage 4 apply failed, or a lock remained | [Stage 4 apply failed](#stage-4-apply-failed) |
+| The stage 5 CI apply failed | [Stage 5 CI apply failed](#stage-5-ci-apply-failed) |
+| A lock remained in stage 5 | [Lock left in stage 5](#lock-left-in-stage-5) |
+| In step 3 of stage 5, the re-run does not report `No changes.` | Record the summary and the run URL in the Pull Request and stop. The re-run has already applied the difference |
+| The re-run of step 3 of stage 5 failed because of an old commit | Substitute it by having the CI plan of the next promotion Pull Request show only that change |
+| `deploy-source-check-admin` failed on a promotion Pull Request to `admin` | [Stage 5 CI apply failed](#stage-5-ci-apply-failed) |
+| `deploy-source-check-<env>` failed with `No rule to make target 'deploy-source-check'` | This job judges with the code of the base commit, so the base does not have this check yet. It happens only on the Pull Request that brings in the change adding the check. If the ruleset's required checks do not include this context, the merge is not blocked, and you may merge. If the required checks include this context, or it appeared even though the base has `make deploy-source-check`, stop |
 
-### 段1 で NG が出た
+### NG in stage 1
 
-- Public Access Block・所有権・版管理の NG: 段1 の手順2 の `put-public-access-block` と `put-bucket-versioning` をやり直す。すべて `ok` になるまで段2 へ進まない
-- 暗号化の行（`AES256` と `SSE-C` の拒否）の NG: **段2 へ進まず、出力を Pull Request に記録して止まる**（[state-backend/ADR-0101](../../usecases/state-backend/docs/adr/0101-sse-kms-with-state-key.md) の見直し条件）
-- 名前や namespace の誤り: 空のうちに `aws s3api delete-bucket --bucket "$BUCKET"` で消し、段1 をやり直す
+- NG for Public Access Block, ownership, or versioning: redo `put-public-access-block` and `put-bucket-versioning` of stage 1, step 2. Do not proceed to stage 2 until everything is `ok`
+- NG on the encryption lines (`AES256` and the refusal of `SSE-C`): **do not proceed to stage 2; record the output in the Pull Request and stop** (the review conditions of [state-backend/ADR-0101](../../usecases/state-backend/docs/adr/0101-sse-kms-with-state-key.md))
+- Wrong name or namespace: while it is empty, delete it with `aws s3api delete-bucket --bucket "$BUCKET"`, and redo stage 1
 
-### aws login の認証情報を読めない
+### Cannot read aws login credentials
 
-次を持つ別のプロファイルを作り、`AWS_PROFILE` にそちらを指定する。`make` には `TF_LOCAL_PROFILE=<別のプロファイル>` を付ける（段2 の手順1 の `make setup-bootstrap-admin-identity-init` など。`make` の変数はコマンドラインで上書きできる）。本書のブロックに `AWS_PROFILE=tabp-bootstrap` と書いてあるものは、`tabp-bootstrap` を別のプロファイルの名前に替えて実行する。
+Create another profile with the following, and point `AWS_PROFILE` to it. Add `TF_LOCAL_PROFILE=<other-profile>` to `make` (such as `make setup-bootstrap-admin-identity-init` in step 1 of stage 2. `make` variables can be overridden on the command line). For blocks in this document that say `AWS_PROFILE=tabp-bootstrap`, replace `tabp-bootstrap` with the other profile's name when running them.
 
 ```ini
 credential_process = aws configure export-credentials --profile tabp-bootstrap --format process
 ```
 
-### 段2 の plan が一致しない
+### Stage 2 plan does not match
 
-`make bootstrap-check-plan` は、期待値に在って plan に無いものを `不足`、plan に在って期待値に無いもの（取り込んだ resource の `change`、`destroy` を含む）を `余剰` として示す。
+`make bootstrap-check-plan` shows what is in the expected values but not in the plan as `不足`, and what is in the plan but not in the expected values (including `change` and `destroy` of imported resources) as `余剰`.
 
-- Terraform の宣言と段1 の Bucket のどちらが誤っているかを見る
-- 宣言を直すときも、**安全側の値を弱めて差分を消さない**（ADR-0501 決定14）
-- 段1 の誤りなら、Bucket を消して段1 からやり直す
-- 期待値が identity root の import と追加の address と一致することは、CI の `make check-plan-expected` が mock の plan で見ている。その commit でこの検査が通っているのに一致しなければ、原因は実 AWS の側（段1 の Bucket）か、mock と実 provider の違いである。止まって Pull Request に記録する
+- See which is wrong: the Terraform declaration or the stage 1 Bucket
+- Even when fixing the declaration, **do not weaken safe-side values to remove the difference** (ADR-0501 decision 14)
+- If stage 1 is wrong, delete the Bucket and redo from stage 1
+- CI's `make check-plan-expected` checks with a mock plan that the expected values match the identity root's import and addition addresses. If this check passes on that commit and it still does not match, the cause is on the real AWS side (the stage 1 Bucket) or a difference between the mock and the real provider. Stop and record it in the Pull Request
 
-### 段4 の apply が失敗した
+### Stage 4 apply failed
 
-| 症状 | 対処 |
+| Symptom | Action |
 | --- | --- |
-| lock が残った | 他に apply が走っていないことを確かめ、`terraform force-unlock <ID>` で外す |
-| `MalformedPolicyDocumentException` | commit を変えずに手順4 からやり直す |
-| `EntityAlreadyExists` | 手順3 に戻る |
-| StackSet の作成が、組織への信頼アクセスが無いことで失敗した | [organization-baseline 手順書](organization-baseline.md) の 3.5 を行い、commit を変えずに手順4 からやり直す |
-| 委任管理者の登録が `SERVICE_ACCESS_NOT_ENABLED` で失敗した | [organization-baseline 手順書](organization-baseline.md) の 3.9 を行い、commit を変えずに手順4 からやり直す |
-| 共有の宛先（`aws_ram_principal_association`）の作成が、RAM の組織との共有が無効なことで失敗した | [organization-baseline 手順書](organization-baseline.md) の 3.11 を行い、commit を変えずに手順4 からやり直す |
-| 組織の作成の中で、policy の種類（`INSPECTOR_POLICY`・`GUARDDUTY_POLICY`）の有効化が失敗した | やり直さずに止まり、エラーの全文と `terraform state list` の組織の行を Pull Request に記録して所有者に返す。組織の resource は、型を有効にする前に Inspector と GuardDuty の信頼アクセスと委任管理者の指定が無いまま作られる。AWS がその順の有効化を拒むかは確かめていない（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) の保証範囲）。同じ commit でやり直しても同じ所で落ち、再開の手順はまだ無い |
-| その他のエラー | 原因を直した commit を同じ Pull Request に足し、手順4 からやり直す。記録も取り直す |
-| やり直しの手順6 で `before-apply` が NG を返す（Bucket Policy・lifecycle・state の鍵の alias・組織・break-glass の user・group・role など） | `terraform state list` で、前の apply が作ったものとして state に在るかを見る。在れば手順4 の plan の差分で確かめたことにする。無ければ、誰がなぜ置いたかを確かめるまで止まる |
-| やり直しの手順4 の `make bootstrap-check-plan` が、StackSet か stack instance（`module.organization_baseline.module.break_glass.` か `module.organization_baseline.module.bootstrap_access.` の下の `aws_cloudformation_stack_set.this`・`aws_cloudformation_stack_instances.this`）の `destroy` を余剰として示す（前の apply が StackSet の操作の失敗で止まり、resource が state に taint されて残った） | CloudFormation の「StackSets」で、その StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由を見て、原因を直す。手順4 と同じ環境の設定で `terraform -chdir=env/admin/identity show "$PWD/tmp/plan/admin-identity.tfplan"` を打ち、置換の理由が taint（`is tainted, so must be replaced`）であることを確かめる。理由が違えば untaint せずに止まる。確かめたら `rm -f tmp/plan/admin-identity.tfplan` で plan のファイルを消し、手順4 と同じ環境の設定で `env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1 terraform -chdir=env/admin/identity untaint '<その address>'` を打つ。段4 の実行者は state に書ける（[state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) 決定7）。次に、CloudFormation のコンソールの「StackSet の詳細を編集」で、テンプレートとパラメータを変えずにその StackSet の更新を送り、失敗したアカウントへ配り直す（配備の対象は組織の Root で、更新はすべての stack instance へ届く）。更新のオペレーションが成功し、`make setup-organization-baseline-stack-instances-check PROFILE=tabp-bootstrap` がすべての stack instance を `CURRENT` と示してから、手順4 からやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の「Failure handling」）。オペレーションが失敗し続けるか、余剰にその resource の `change` が出たら、進まずに止まって所有者に返す。実環境で失敗を起こして確かめてはいない |
+| A lock remained | Confirm no other apply is running, and release it with `terraform force-unlock <ID>` |
+| `MalformedPolicyDocumentException` | Redo from step 4 without changing the commit |
+| `EntityAlreadyExists` | Return to step 3 |
+| Creating the StackSet failed for lack of trusted access for the organization | Do 3.5 of the [organization-baseline runbook](organization-baseline.md), and redo from step 4 without changing the commit |
+| A delegated administrator registration failed with `SERVICE_ACCESS_NOT_ENABLED` | Do 3.9 of the [organization-baseline runbook](organization-baseline.md), and redo from step 4 without changing the commit |
+| Creating the sharing destination (`aws_ram_principal_association`) failed because RAM sharing with the organization is disabled | Do 3.11 of the [organization-baseline runbook](organization-baseline.md), and redo from step 4 without changing the commit |
+| Within creating the organization, enabling a policy type (`INSPECTOR_POLICY`, `GUARDDUTY_POLICY`) failed | Stop without redoing, record the full error text and the organization lines of `terraform state list` in the Pull Request, and hand it back to the owner. The organization resource is created without trusted access and delegated administrator designation for Inspector and GuardDuty before enabling the types. Whether AWS refuses enabling in that order is not confirmed (the guarantee scope of [organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md)). Redoing on the same commit fails at the same place, and there is no resume procedure yet |
+| Any other error | Add a commit that fixes the cause to the same Pull Request, and redo from step 4. Take the record again too |
+| In step 6 of a retry, `before-apply` returns NG (Bucket Policy, lifecycle, state key alias, organization, break-glass user, group, role, and so on) | Check with `terraform state list` whether it is in the state as something the previous apply created. If it is, treat it as confirmed by the plan difference in step 4. If not, stop until you confirm who placed it and why |
+| In step 4 of a retry, `make bootstrap-check-plan` shows as surplus a `destroy` of a StackSet or stack instance (`aws_cloudformation_stack_set.this` or `aws_cloudformation_stack_instances.this` under `module.organization_baseline.module.break_glass.` or `module.organization_baseline.module.bootstrap_access.`) (the previous apply stopped on a failed StackSet operation, and the resource remained tainted in the state) | In CloudFormation "StackSets", look at the failure reason left in the "Operations" of that StackSet (`<project>-break-glass` or `<project>-bootstrap-read`), and fix the cause. With the same environment settings as step 4, type `terraform -chdir=env/admin/identity show "$PWD/tmp/plan/admin-identity.tfplan"`, and confirm that the reason for replacement is taint (`is tainted, so must be replaced`). If the reason differs, stop without untainting. Once confirmed, delete the plan file with `rm -f tmp/plan/admin-identity.tfplan`, and with the same environment settings as step 4 type `env $unset_env AWS_PROFILE=tabp-bootstrap TF_CLI_CONFIG_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true CHECKPOINT_DISABLE=1 terraform -chdir=env/admin/identity untaint '<address>'`. The stage 4 executor can write to the state ([state-backend/ADR-0104](../../usecases/state-backend/docs/adr/0104-state-object-write-deny.md) decision 7). Next, in the CloudFormation console's "Edit StackSet details", send an update of that StackSet without changing the template or parameters, and redeploy to the failed accounts (the deployment target is the organization Root, and the update reaches every stack instance). After the update operation succeeds and `make setup-organization-baseline-stack-instances-check PROFILE=tabp-bootstrap` shows every stack instance as `CURRENT`, redo from step 4 ("Failure handling" of [organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md)). If the operation keeps failing, or a `change` of that resource appears in the surplus, stop without proceeding and hand it back to the owner. This has not been confirmed by causing a failure in a real environment |
 
-やり直しの手順4 では、前の apply が作ったものが state に入っているので、`make bootstrap-check-plan` は不足を示す。手順4 のブロックの `make bootstrap-check-plan PLAN=tmp/plan/admin-identity.tfplan` に `PARTIAL=-partial` を足して実行する。apply 済みのものは `済み` として示され、最後の行が `余剰 0 件` なら次へ進んでよい。余剰があれば止まる。
+In step 4 of a retry, what the previous apply created is in the state, so `make bootstrap-check-plan` shows shortages. Run it with `PARTIAL=-partial` added to `make bootstrap-check-plan PLAN=tmp/plan/admin-identity.tfplan` in the step 4 block. What has been applied is shown as `済み`, and you may move on when the last line is `余剰 0 件`. If there is surplus, stop.
 
-### 段5 の CI の apply が失敗した
+### Stage 5 CI apply failed
 
-失敗は critical の deploy の通知（`notify.yaml`）で届く。原因は、run の失敗した step のログと job summary の診断の行（AWS の service・operation・error code・拒否された Action、条件の失敗のファイルと行）から読む（人は state を読めない。plan と apply の出力の全文は、`<project>-terraform-plan` の permission set で読める。[organization-baseline.md](organization-baseline.md) 3.12 の「plan と apply の全文を読む」）。
+A failure arrives as a critical deploy notification (`notify.yaml`). Read the cause from the log of the failed step of the run and from the diagnostic lines of the job summary (AWS service, operation, error code, denied Action, and the file and line of a failed condition) (humans cannot read the state. The full text of plan and apply output can be read with the `<project>-terraform-plan` permission set. "Read the full plan and apply" of [organization-baseline.md](organization-baseline.md) 3.12).
 
-| 症状 | 対処 |
+| Symptom | Action |
 | --- | --- |
-| 拒否の step が secret の不在で落ちた | secret を置き、「Re-run failed jobs」で再実行する。段4 の[適用前の準備](#適用前の準備)で `admin` を作った push の run は再実行しない |
-| `admin` の最初の apply が落ちた | 成功した apply が無いので、revert のブランチは用意されない。原因を直す変更をリリース線へ merge して昇格する。戻すなら、リリース線の先頭の上で `git revert -m 1 <失敗した admin の merge>` を行う Pull Request を merge してから昇格する |
-| 昇格の Pull Request で `deploy-source-check-<env>` が落ちた | ログの理由を見る。デフォルトブランチがリリース線でない（hotfix の間、最初のリリース線を切る前）なら、デフォルトブランチがリリース線に戻ってから昇格する。到達できない・木が一致しないなら、[`.github/workflows/README.md`](../../.github/workflows/README.md) の「apply の job」に従う |
-| `AccessDenied` で落ち、同じ apply が apply-identity の権限を変えている | `make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>`（下の「CloudTrail で拒否を引く」）で、拒否の時刻が、同じ apply の権限の更新（`PutRolePolicy`・`CreatePolicyVersion`・`AttachRolePolicy`）の成功の直後であれば、IAM の反映の遅れである。「Re-run failed jobs」で走らせ直し、緑になったら、用意された revert のブランチを消す。走らせ直しも同じ `AccessDenied` で落ちるなら、権限の不足である。直す変更を昇格する |
-| 書き込みの拒否を入れる変更か、段3 の値を外す変更の apply が落ちた | 下の診断を行う |
+| The denial step failed for lack of a secret | Place the secret, and re-run with "Re-run failed jobs". Do not re-run the run of the push that created `admin` in [Pre-apply preparation](#pre-apply-preparation) of stage 4 |
+| The first apply of `admin` failed | There is no successful apply, so no revert branch is prepared. Merge a change that fixes the cause into the release line and promote it. To revert, merge a Pull Request that does `git revert -m 1 <failed-admin-merge>` on top of the head of the release line, then promote |
+| `deploy-source-check-<env>` failed on a promotion Pull Request | Look at the reason in the log. If the default branch is not a release line (during a hotfix, or before cutting the first release line), promote after the default branch returns to a release line. If it is unreachable or the trees do not match, follow "Apply job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#apply-job) |
+| It failed with `AccessDenied`, and the same apply changes the apply-identity permissions | If, with `make ci-trail PROFILE=<read-only-principal-profile> RUN=<run ID> ATTEMPT=<n>` ("Look up denials in CloudTrail" below), the time of the denial is right after a successful permission update (`PutRolePolicy`, `CreatePolicyVersion`, `AttachRolePolicy`) of the same apply, it is IAM propagation delay. Run it again with "Re-run failed jobs", and when it turns green, delete the prepared revert branch. If the re-run also fails with the same `AccessDenied`, permissions are missing. Promote a change that fixes them |
+| The apply of the change that adds the write denial, or of the change that removes the stage 3 value, failed | Do the diagnosis below |
 
-診断: 一時 IAM user で次を読む。
+Diagnosis: read the following as the temporary IAM user.
 
 ```bash
 aws s3api get-bucket-policy --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID"
 aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --prefix identity/terraform.tfstate.tflock
 ```
 
-- 1つ目を宣言（`modules/s3/policy.tf` と `usecases/state-backend/main.tf`）と比べ、2つ目で lock の残存を見る
-- Bucket Policy の例外が CI の role か state の鍵の ARN と食い違っていたら、Pull Request に記録して**止まる**。回復は [organization-baseline 手順書](organization-baseline.md) の 3.14 で行う（ADR-0602 決定9）
+- Compare the first with the declaration (`modules/s3/policy.tf` and `usecases/state-backend/main.tf`), and see from the second whether a lock remains
+- If the Bucket Policy exceptions disagree with the CI role or the state key's ARN, record it in the Pull Request and **stop**. Recover with 3.14 of the [organization-baseline runbook](organization-baseline.md) (ADR-0602 decision 9)
 
-#### CloudTrail で拒否を引く
+#### Look up denials in CloudTrail
 
-ログと job summary の診断の行で足りないときは、`make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` を実行する。run ID と attempt は、失敗した run の URL（`/actions/runs/<run ID>/attempts/<n>`）から取る。その run の CI の role の session が AWS で拒まれた・失敗した呼び出しを、root の region と us-east-1 と ADR-0209 のリージョンの集合で引き、1件ずつ出す（`scripts/release/ci-trail`）。CI がメンバーへ引き受けた role の呼び出しは、`MEMBER_PROFILE=<メンバーの profile>` で、使うリージョン（root の region と us-east-1）だけで引く。メンバーでは、使うリージョンの外の人の要求を SCP（`deny-enable-region`）が拒む。そのため、入口は、メンバーの key を引かなかったリージョンと、session の key を引けなかった使うリージョンの外のリージョン（`PROFILE` がメンバーの profile のとき）を名指して出す。例外の CI の role の、そのリージョンでの失敗は、この手順では読めない。既定では24時間前からの event を探す。それより前の run は、`SINCE=<期間>`（Go の期間の形。例 `72h`）で探す期間を延ばす。CloudTrail の event history は90日を過ぎた event を引けない。
+When the log and the job summary's diagnostic lines are not enough, run `make ci-trail PROFILE=<read-only-principal-profile> RUN=<run ID> ATTEMPT=<n>`. Take the run ID and attempt from the failed run's URL (`/actions/runs/<run ID>/attempts/<n>`). It looks up the calls of that run's CI role session that AWS denied or that failed, across the root's region, us-east-1, and the region set of ADR-0209, and prints them one by one (`scripts/release/ci-trail`). Calls of a role CI assumed into a member are looked up with `MEMBER_PROFILE=<member-profile>`, only in the regions used (the root's region and us-east-1). In a member, an SCP (`deny-enable-region`) refuses human requests outside the regions used. Therefore the entry point names the regions where it did not look up the member key, and the regions outside the used regions where it could not look up the session key (when `PROFILE` is a member's profile). Failures of the exception CI role in such a region cannot be read with this procedure. By default it searches events from 24 hours ago. For an earlier run, extend the search period with `SINCE=<duration>` (Go duration form. Example: `72h`). CloudTrail event history cannot look up events older than 90 days.
 
-| 失敗の類型 | 手段 |
+| Failure type | Means |
 | --- | --- |
-| IAM の拒否（`AccessDenied`） | 診断の行（拒否された Action と理由の種類）。足りなければ `make ci-trail` |
-| IAM の拒否を伴わない API の error（`BadRequestException`・`InvalidRequest` など） | 診断の行は error code までで、原因は AWS の message にある。全文を読む（[organization-baseline.md](organization-baseline.md) の「plan と apply の全文を読む」）。`make ci-trail` の `RAW=1` の errorMessage は空のことがある |
-| identity root の plan の、CI の role の文書の評価（`ci-permissions` の段）の aws の失敗 | 診断の欄（読めた error code・operation と、伏せた欄の数）。aws の error の文は、stderr が空でなく全文へ足せたとき全文の末尾にある |
-| 権限の反映の遅れ | `make ci-trail` の拒否の時刻を、同じ apply の権限の更新の成功の時刻と比べる |
-| 構成の条件の失敗、Terraform の error | 診断の行のファイルと行 |
-| 待ちの打ち切り、StackSets の中の失敗 | 診断の行の分類。StackSets はコンソールの「StackSets」のオペレーション |
-| init と prepare の失敗、打ち切り、全文の置き場への書き込みの失敗 | ログの診断の行。全文は残らない |
+| IAM denial (`AccessDenied`) | The diagnostic line (denied Action and kind of reason). If not enough, `make ci-trail` |
+| API errors without an IAM denial (`BadRequestException`, `InvalidRequest`, and so on) | The diagnostic line goes only as far as the error code, and the cause is in AWS's message. Read the full text ("Read the full plan and apply" of [organization-baseline.md](organization-baseline.md)). The errorMessage of `RAW=1` of `make ci-trail` can be empty |
+| aws failure in the identity root plan's evaluation of the CI role documents (the `ci-permissions` step) | The diagnostic field (the error code and operation that could be read, and the number of masked fields). The aws error text is at the end of the full text when stderr was not empty and could be added to the full text |
+| Permission propagation delay | Compare the denial time of `make ci-trail` with the time of the successful permission update of the same apply |
+| Failure of a configuration condition, Terraform error | The file and line of the diagnostic line |
+| Wait timeout, failure inside StackSets | The classification of the diagnostic line. For StackSets, the operations in the console's "StackSets" |
+| init and prepare failure, timeout, failure writing to the full-text location | The diagnostic line of the log. No full text remains |
 
-引く主体は、CloudTrail を読むだけの主体である。`make ci-trail` は root の資格情報を拒み、主体の profile を `PROFILE=` で受ける。IAM Identity Center の permission set が配線された後は、`<project>-read-only` の permission set の profile（[organization-baseline.md](organization-baseline.md) 3.12）を渡す。配線されるまでは、管理アカウントに IAM user を1つ作り、`cloudtrail:LookupEvents`（Resource `"*"`）だけを許す inline policy を付け、アクセスキーを `aws configure --profile <その profile>` で手元に置く。permission set が配線され、`<project>-read-only` の profile で `make ci-trail` が引けることを確かめたら、その IAM user を次の順で消す。消す呼び出しには、`<project>-organization-admin` の一時の profile（[organization-baseline.md](organization-baseline.md#organization_admin-の一時の-profile)）を `--profile <一時の profile>` で渡す。user は、アクセスキーか inline policy が残っていると消せない（`DeleteConflict`）。
+The principal that looks them up is a principal that only reads CloudTrail. `make ci-trail` refuses root credentials and takes the principal's profile through `PROFILE=`. After the IAM Identity Center permission sets are wired, pass the profile of the `<project>-read-only` permission set ([organization-baseline.md](organization-baseline.md) 3.12). Until they are wired, create one IAM user in the management account, attach an inline policy allowing only `cloudtrail:LookupEvents` (Resource `"*"`), and place its access key locally with `aws configure --profile <profile>`. After the permission sets are wired and you confirm that `make ci-trail` can look up with the `<project>-read-only` profile, delete that IAM user in the following order. For the deleting calls, pass the temporary profile of `<project>-organization-admin` ([organization-baseline.md](organization-baseline.md#temporary-organization_admin-profile)) with `--profile <temporary-profile>`. The user cannot be deleted while an access key or inline policy remains (`DeleteConflict`).
 
-1. `aws iam list-access-keys --profile <一時の profile> --user-name <その user>` が返すキーを、1つずつ `aws iam delete-access-key --profile <一時の profile> --user-name <その user> --access-key-id <キーの ID>` で消す
-2. `aws iam list-user-policies --profile <一時の profile> --user-name <その user>` が返す inline policy を、1つずつ `aws iam delete-user-policy --profile <一時の profile> --user-name <その user> --policy-name <policy の名前>` で消す
-3. `aws iam delete-user --profile <一時の profile> --user-name <その user>` で user を消す。`DeleteConflict` で拒まれたら、エラーが名指す残りを消してからやり直す
-4. 手元の `~/.aws/credentials` から、消した user の profile の節（`[<その profile>]`）と一時の profile の節を消す。`~/.aws/config` に `[profile <その profile>]` の節が在れば、それも消す。同じ名前で SSO の profile を作るなら、その前に消す。同じ名前の profile が2つのファイルに別の資格情報を持つと、どちらが使われるかは確かめていない。`aws configure list-profiles` に2つの名前が残っていないことを確かめる
-5. `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` が `NG 0 件` を出すことを確かめる
+1. Delete the keys returned by `aws iam list-access-keys --profile <temporary-profile> --user-name <user>` one by one with `aws iam delete-access-key --profile <temporary-profile> --user-name <user> --access-key-id <key-id>`
+2. Delete the inline policies returned by `aws iam list-user-policies --profile <temporary-profile> --user-name <user>` one by one with `aws iam delete-user-policy --profile <temporary-profile> --user-name <user> --policy-name <policy-name>`
+3. Delete the user with `aws iam delete-user --profile <temporary-profile> --user-name <user>`. If refused with `DeleteConflict`, delete what remains as the error names it, and redo
+4. From the local `~/.aws/credentials`, delete the section of the deleted user's profile (`[<profile>]`) and the section of the temporary profile. If `~/.aws/config` has a `[profile <profile>]` section, delete it too. If you create an SSO profile with the same name, delete them before that. Which is used when profiles of the same name hold different credentials in the two files is not confirmed. Confirm that `aws configure list-profiles` does not list the name twice
+5. Confirm that `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` reports `NG 0 件`
 
-写してよいのは既定の出力（許可の文法に当たる欄だけの行。[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）に限る。`RAW=1` は errorMessage をそのまま出すので、人の端末だけで読み、エージェントは使わず、会話・issue・Pull Request へ写さない。保証しないこと: event history への反映は遅れることがあり、90日を過ぎた event は引けない。メンバーの経路は、メンバーを引ける主体が IAM Identity Center で配線されるまで、実 API で確かめていない。メンバーの role からさらに引き受けた role の呼び出しは追わない。
+Only the default output (lines of only the fields that fit the allowed grammar. [ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 13) may be copied. `RAW=1` prints errorMessage as is, so read it only on a human's terminal; agents do not use it, and it is not copied into conversations, issues, or Pull Requests. Not guaranteed: reflection into event history can be delayed, and events older than 90 days cannot be looked up. The member path has not been confirmed with the real API until a principal that can look up members is wired through IAM Identity Center. Calls of roles assumed further from a member's role are not followed.
 
-### 段5 で lock が残った
+### Lock left in stage 5
 
-| lock を残したもの | 対処 |
+| What left the lock | Action |
 | --- | --- |
-| CI の apply | `Terraform Unlock` を `admin` から起動し（`gh workflow run terraform-unlock.yaml --ref admin`）、落ちた apply の run を「Re-run failed jobs」で再実行する。新しすぎる lock では失敗するので、時間を置いて起動し直す（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「lock の解除の job」） |
-| `Terraform Lock Hold` | run のログの `Terraform Unlock が消せるのは <時刻> より後` の時刻を過ぎてから、`Terraform Unlock` を `admin` から起動する（`gh workflow run terraform-unlock.yaml --ref admin`） |
-| 人の手元の apply | 実行した人が `terraform force-unlock <ID>` で外す |
-| `Terraform Unlock` で外れない | 一時 IAM user の書き込みの拒否の前なら、[一時 IAM user で lock file を消す](#一時-iam-user-で-lock-file-を消す)。拒否の後は、人は消せない |
+| CI apply | Start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`), and re-run the failed apply run with "Re-run failed jobs". It fails on a lock that is too new, so wait and start it again ("Unlock job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#unlock-job)) |
+| `Terraform Lock Hold` | After the time in the run log's `Terraform Unlock が消せるのは <時刻> より後` has passed, start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`) |
+| A human's local apply | The person who ran it releases it with `terraform force-unlock <ID>` |
+| `Terraform Unlock` does not release it | Before the temporary IAM user's writes are denied, [delete the lock file with the temporary IAM user](#delete-the-lock-file-with-the-temporary-iam-user). After the denial, humans cannot delete it |
 
-### 一時 IAM user で lock file を消す
+### Delete the lock file with the temporary IAM user
 
-一時 IAM user の書き込みが拒否される前に限る。
+Only before the temporary IAM user's writes are denied.
 
-> **重要**: apply の run が走っていないことを Actions の画面で確かめてから消す。
+> **Important**: Confirm in the Actions screen that no apply run is running before deleting.
 
 ```bash
 aws s3api delete-object --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --key identity/terraform.tfstate.tflock
 ```
 
-## この文書の保守
+## Maintaining this document
 
-- アカウントの準備（1-0 から 2-4）の作業や番号を変える変更は、`scripts/aws/bootstrap-check` の `accountChecks` を同じ変更で更新する。ずれると、確認は古い手順を確かめて通るか、行頭の番号が手順と食い違う
-- identity root の resource を足すか消す変更は、[`scripts/check-plan.expected`](scripts/check-plan.expected) を同じ変更で更新する。段2-4 の実 plan に現れない、条件つきの resource は、mock の突き合わせだけが読む条件ごとのファイルに書く（立ち上げの中のメンバーアカウントの module は `scripts/check-plan-bootstrapping.expected`。立ち上げの中のアカウントが無い間はファイルも無い。IAM Identity Center の permission set と割当と、それに要る CI の policy は [`scripts/check-plan-identity-center.expected`](scripts/check-plan-identity-center.expected)）。条件を足すときは `check-plan-<条件>.expected` を足し、段3 の手順4 に消す条件を書く。ずれは CI の `make check-plan-expected` が落とし、足りない行と余る行を `NG` で示す
-- identity root が作る IAM の user・group・role・policy の名前を変えるか足す変更は、`scripts/aws/bootstrap-check` の `beforeApplySteps` を同じ変更で更新する。名前がずれると、その確認は無いものを確かめて通る
-- apply-identity の権限を足す変更は、`scripts/aws/bootstrap-check` の `permissionSections` を同じ変更で更新する（段5 の手順4）。表は CI の `plan-admin-identity` の、plan の文書の評価にも使われる
-- state の鍵の Key Policy の `users` を変える変更は、`scripts/aws/bootstrap-check` の `keyPolicy` と、その文の数を同じ変更で更新する
-- 出力の2つの Bucket の Bucket Policy を変える変更は、`scripts/aws/bootstrap-check` の `outputPolicyRows` の期待を同じ変更で更新する
+- A change that alters the work or numbers of the account preparation (1-0 to 2-4) updates `accountChecks` of `scripts/aws/bootstrap-check` in the same change. If they drift, the check passes by checking the old procedure, or the number at the start of a line disagrees with the procedure
+- A change that adds or removes an identity root resource updates [`scripts/check-plan.expected`](scripts/check-plan.expected) in the same change. Conditional resources that do not appear in the real plan of stages 2-4 go in per-condition files that only the mock comparison reads (the module of a member account under bootstrap goes in `scripts/check-plan-bootstrapping.expected`. While no account is under bootstrap, the file does not exist either. The IAM Identity Center permission sets and assignments, and the CI policies they need, go in [`scripts/check-plan-identity-center.expected`](scripts/check-plan-identity-center.expected)). When adding a condition, add `check-plan-<condition>.expected`, and write the condition for deleting it in step 4 of stage 3. CI's `make check-plan-expected` fails on drift and shows the missing and surplus lines as `NG`
+- A change that renames or adds the names of IAM users, groups, roles, or policies the identity root creates updates `beforeApplySteps` of `scripts/aws/bootstrap-check` in the same change. If the names drift, that check passes by checking something that does not exist
+- A change that adds apply-identity permissions updates `permissionSections` of `scripts/aws/bootstrap-check` in the same change (step 4 of stage 5). The table is also used by CI's `plan-admin-identity` to evaluate the plan documents
+- A change that alters `users` of the state key's Key Policy updates `keyPolicy` of `scripts/aws/bootstrap-check` and its statement count in the same change
+- A change that alters the Bucket Policy of the two output Buckets updates the expectations of `outputPolicyRows` of `scripts/aws/bootstrap-check` in the same change
 
-## 参考資料
+## References
 
-- [Tasks that require root user credentials（IAM User Guide）](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html#root-user-tasks)
-- [Multi-factor authentication for AWS account root user（IAM User Guide）](https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html)
-- [AWS Multi-factor authentication in IAM（IAM User Guide）](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa.html)
-- [Choosing a plan（AWS Billing）](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)
-- [Overview of managing access permissions（AWS Billing）](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/control-access-billing.html)
+- [Tasks that require root user credentials (IAM User Guide)](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_root-user.html#root-user-tasks)
+- [Multi-factor authentication for AWS account root user (IAM User Guide)](https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html)
+- [AWS Multi-factor authentication in IAM (IAM User Guide)](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_mfa.html)
+- [Choosing a plan (AWS Billing)](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html)
+- [Overview of managing access permissions (AWS Billing)](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/control-access-billing.html)
 - [Getting set up with Billing](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/billing-getting-started.html)
-- [SignInLocalDevelopmentAccess（AWS managed policy）](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/SignInLocalDevelopmentAccess.html)
-- [Login for AWS local development using console credentials（AWS CLI）](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
+- [SignInLocalDevelopmentAccess (AWS managed policy)](https://docs.aws.amazon.com/aws-managed-policy/latest/reference/SignInLocalDevelopmentAccess.html)
+- [Login for AWS local development using console credentials (AWS CLI)](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
 - [Enabling Cost Explorer](https://docs.aws.amazon.com/cost-management/latest/userguide/ce-enable.html)

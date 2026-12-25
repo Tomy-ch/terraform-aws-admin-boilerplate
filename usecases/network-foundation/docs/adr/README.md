@@ -1,25 +1,25 @@
 # Architecture Decision Records (network-foundation)
 
-`network-foundation` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `network-foundation` use case. The repository-wide ADRs are held by [`docs/adr/`](../../../../docs/adr/README.md), and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-one-vpc-per-environment-account.md) | 各環境のアカウントに VPC を1つ置く | Accepted |
+| [0001](0001-one-vpc-per-environment-account.md) | Place one VPC in each environment account | Accepted |
 
-### 01 トポロジ
+### 01 Topology
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-two-tiers-and-fixed-cidr-slots.md) | subnet を private と isolated の2つの tier に分け、CIDR を固定の slot で割り付ける | Accepted |
-| [0102](0102-routes-owned-by-network-foundation.md) | Route Table の経路をこのユースケースだけが inline で排他に持つ | Accepted |
+| [0101](0101-two-tiers-and-fixed-cidr-slots.md) | Split subnets into two tiers, private and isolated, and allocate CIDRs in fixed slots | Accepted |
+| [0102](0102-routes-owned-by-network-foundation.md) | Only this use case holds the Route Table routes, inline and exclusively | Accepted |
 
-### 02 観測
+### 02 Observability
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-flow-logs-encrypted-with-own-key.md) | Flow Logs をこのユースケースの鍵で暗号化し、配送 role の DescribeLogGroups だけを Resource "*" にする | Accepted |
-| [0202](0202-no-alarm-topic.md) | 基盤系アラームの通知先を受けない | Accepted |
+| [0201](0201-flow-logs-encrypted-with-own-key.md) | Encrypt Flow Logs with this use case's key, and make only the delivery role's DescribeLogGroups Resource "*" | Accepted |
+| [0202](0202-no-alarm-topic.md) | Do not accept the notification destination of infrastructure alarms | Accepted |

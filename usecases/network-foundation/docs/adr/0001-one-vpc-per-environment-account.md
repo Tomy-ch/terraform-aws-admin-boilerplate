@@ -1,4 +1,4 @@
-# ADR-0001: 各環境のアカウントに VPC を1つ置く
+# ADR-0001: Place one VPC in each environment account
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,39 +7,39 @@
 
 ## Context
 
-VPC は、ECS・RDS・VPC Endpoint など、VPC の中に資源を置くすべてのユースケースの前提である。共有の基盤を持つユースケースを資源ごとに分け、各環境のアカウントに置き、共有基盤用のアカウントを設けないことは決まっている（#94）。
+The VPC is the prerequisite of every use case that places resources inside a VPC, such as ECS, RDS and VPC Endpoints. It is already decided that the use cases holding the shared foundation are split per resource, placed in each environment account, and that no account is set up for the shared foundation (#94).
 
 ## Decision
 
-1. dev・stg・prd のアカウントに、このユースケースが VPC を1つずつ置く。管理・security・log-archive のアカウントには置かない（入力の `env` がこの3つだけを受ける）。
-2. 他のユースケースは、このユースケースの出力（VPC と subnet の ID、Route Table の ID、ログの所在）を入力で受ける。他のユースケースの内部の address に依存しない（repository-wide/ADR-0102 (use-case-centric-scope) 決定16）。
+1. This use case places one VPC in each of the dev, stg and prd accounts. It does not place one in the management, security or log-archive accounts (the input `env` accepts only `dev`, `stg` and `prd`).
+2. Other use cases receive this use case's outputs (the IDs of the VPC and subnets, the IDs of the Route Tables, the location of the logs) as inputs. They do not depend on the internal addresses of other use cases (repository-wide/ADR-0102 (use-case-centric-scope) decision 16).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 共有基盤用のアカウントに VPC を置き、各環境へ共有する
+### Option A: Place the VPC in an account for the shared foundation, and share it with each environment
 
-共有基盤の持ち主の判断（#94）で採らなかった。環境が3つで越境を設計しない方針（repository-wide/ADR-0301 (least-privilege-policy) 決定18）では、共有の利点が小さく、RAM の共有と越境の権限が増える。
+It was not adopted by the judgment of the owner of the shared foundation (#94). Under a policy of three environments and no cross-account design (repository-wide/ADR-0301 (least-privilege-policy) decision 18), the benefit of sharing is small, and RAM sharing and cross-account permissions increase.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 1つのアカウントに VPC を2つ以上置く構成
-- VPC peering と、アカウントをまたぐ VPC の接続（README の unsupported）
+- A configuration that places two or more VPCs in one account
+- VPC peering, and connecting VPCs across accounts (unsupported in the README)
 
-## 保証範囲
+## Guarantee scope
 
-- `env` が dev・stg・prd のどれかであることは validation が見る。
-- どのアカウントに apply するかは env の root と apply の経路が決める。このユースケースは見ない。
-- 保証しないこと: destroy が実際の AWS で通ること。destroy の後に、Flow Logs の Log Group を暗号化する鍵（削除の猶予の 30 日のあいだ残る）のほかに resource が残らないこと（repository-wide/ADR-0401 (testing-policy) 決定12）。
+- That `env` is one of dev, stg and prd is seen by validation.
+- Which account is applied to is decided by the env root and the apply path. This use case does not see it.
+- Not guaranteed: that destroy succeeds on real AWS. That after destroy no resource remains other than the key that encrypts the Flow Logs Log Group (which remains for the 30-day deletion grace) (repository-wide/ADR-0401 (testing-policy) decision 12).
 
-## 検証方法
+## Verification
 
-- `tests/validation.tftest.hcl` が `env` の許容値を固定する。
+- `tests/validation.tftest.hcl` fixes the allowed values of `env`.
 
-## 影響
+## Consequences
 
-- 環境ごとに Flow Logs の鍵が1本ずつ増える。
+- Each environment gains one Flow Logs key.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 共有基盤用のアカウントを設けると決めたとき。
-- 1つのアカウントに複数の VPC が要るユースケースが現れたとき。
+- When it is decided to set up an account for the shared foundation.
+- When a use case appears that needs multiple VPCs in one account.
