@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -26,7 +27,7 @@ const testConfig = `{"marks":["planApprovedAt","commitAt","prOpenedAt"],"rules":
 
 var t0 = time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 
-// twelveDigits は、アカウントの識別子と同じ桁数の数字の連なり。字面に書かないのは、秘密の走査が fixture を拾うためです。
+// twelveDigits を字面に書かないのは、秘密の走査が fixture を拾うためです。
 var twelveDigits = strings.Repeat("7", 12)
 
 // newRepo は、設定を置いた一時のリポジトリ直下と、その置き場を返します。時計は呼ぶたびに10分進みます。
@@ -55,23 +56,31 @@ func loadConfig(t *testing.T, st closedloop.Store) closedloop.Config {
 	return cfg
 }
 
-// tline は、Claude の transcript の1行の fixture。at は t0 からの分。
+// tline の at は t0 からの分。
 type tline struct {
 	at      int
 	typ     string
 	content any
 	side    bool
+	extra   map[string]any // 同じ名前の欄は置き換える
+	drop    string         // 行から外す欄
 }
+
+// testSession は、writeTranscript の記録の session。窓の session がこれと違うと、件数は欠測になる。
+const testSession = "s1"
 
 func writeTranscript(t *testing.T, lines []tline) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	path := filepath.Join(t.TempDir(), testSession+".jsonl")
 	var b strings.Builder
 	for _, l := range lines {
-		data, err := json.Marshal(map[string]any{
-			"type": l.typ, "timestamp": t0.Add(time.Duration(l.at) * time.Minute).Format(time.RFC3339),
+		line := map[string]any{
+			"type": l.typ, "sessionId": testSession, "timestamp": t0.Add(time.Duration(l.at) * time.Minute).Format(time.RFC3339),
 			"isSidechain": l.side, "message": map[string]any{"content": l.content},
-		})
+		}
+		maps.Copy(line, l.extra)
+		delete(line, l.drop)
+		data, err := json.Marshal(line)
 		require.NoError(t, err)
 		b.Write(append(data, '\n'))
 	}
@@ -79,7 +88,6 @@ func writeTranscript(t *testing.T, lines []tline) string {
 	return path
 }
 
-// workTranscript は、発話2件・ツールの呼び出し2件・失敗1件・中断1件を持つ transcript。
 func workTranscript(t *testing.T) string {
 	t.Helper()
 	return writeTranscript(t, []tline{
@@ -91,7 +99,6 @@ func workTranscript(t *testing.T) string {
 	})
 }
 
-// closedWindow は、t0 に開き、20分に commitAt を打刻し、60分に閉じた窓を置き場に作ります。
 func closedWindow(t *testing.T, st closedloop.Store, session, transcript string) {
 	t.Helper()
 	at := func(m int) closedloop.Store {
@@ -113,7 +120,7 @@ type fakeGH struct {
 	origin    string
 	authFail  bool
 	labels    []string
-	issues    []map[string]any // findIssue が読む、窓が閉じた後に更新された Issue（number と body）
+	issues    []map[string]any // findIssue が読む Issue（number と body）
 	recentErr bool
 	createErr bool
 	createdN  int
@@ -122,7 +129,7 @@ type fakeGH struct {
 	gate      chan struct{} // nil でなければ、gh issue create はこれが閉じるまで待つ
 	upstream  string        // git remote get-url upstream の応答（origin と取り違えないことを確かめる）
 	recent    string        // 空でなければ、findIssue が読む Issue の応答をこの字面にする
-	list      string        // weekly が読む gh issue list の応答
+	list      string
 	listFail  bool
 }
 
@@ -158,7 +165,6 @@ func (f *fakeGH) run(stdin []byte, name string, args ...string) ([]byte, error) 
 	return nil, xerrors.New("unexpected call " + strings.Join(args, " "))
 }
 
-// remoteURL は、git remote get-url の応答。
 func (f *fakeGH) remoteURL(name string) ([]byte, error) {
 	remote := map[string]string{"origin": f.origin, "upstream": f.upstream}[name]
 	if remote == "" {
@@ -189,7 +195,6 @@ func (f *fakeGH) recentIssues() ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-// label は、label を引く gh api の応答。送り先に在る label ならその名前を、無ければ 404 を返す。
 func (f *fakeGH) label(path string) ([]byte, error) {
 	for _, l := range f.labels {
 		if strings.HasSuffix(path, "/labels/"+url.PathEscape(l)) {
@@ -220,7 +225,6 @@ func (f *fakeGH) create(stdin []byte, args []string) ([]byte, error) {
 	return []byte(fmt.Sprintf("https://github.com/%s/issues/%d\n", repo, n)), nil
 }
 
-// creates は、gh issue create の呼び出しの引数の一覧を返します。
 func (f *fakeGH) creates() [][]string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
