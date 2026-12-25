@@ -815,7 +815,7 @@ func Test_patchArgs(t *testing.T) {
 
 	t.Run("パスを引用符で囲まず、rename を分け、文脈と外部の差分と変換を使わない", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
+		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
 	})
 }
 
@@ -832,5 +832,14 @@ func Test_patchArgs(t *testing.T) {
 // = 	got, err := os.ReadFile(out) //nolint:gosec // t.TempDir の下
 // = 	require.NoError(t, err)
 // = 	assert.Equal(t, "run=[\"removed\"]\n", string(got))
+// = 	// head にだけ在る select の検査も省かない。
+// = 	head := `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}, {"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}]}`
+// = 	base := `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`
+// = 	out2 := filepath.Join(t.TempDir(), "out")
+// = 	args2 := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", out2}
+// = 	require.NoError(t, run(args2, repoOf(base, map[string]string{checksdecl.File: head}).reader(), envOf(nil), &w))
+// = 	got2, err := os.ReadFile(out2) //nolint:gosec // t.TempDir の下
+// = 	require.NoError(t, err)
+// = 	assert.Equal(t, "run=[\"always\",\"removed\"]\n", string(got2))
 // = }
 // remover:replace-end

@@ -144,6 +144,9 @@ func parsePatch(raw string) ([]section, error) {
 			if err != nil {
 				return nil, err
 			}
+			if b.Count == 0 && h.Count == 0 {
+				return nil, xerrors.Wrapf(errPatch, "%s: 行を変えない hunk です: %q", out[len(out)-1].path, line)
+			}
 			cur := &out[len(out)-1]
 			cur.hunks++
 			if b.Count > 0 {
@@ -168,14 +171,16 @@ func parsePatch(raw string) ([]section, error) {
 
 func hasHunk(s section) bool { return s.hunks > 0 }
 
-// emptyBlob は、空の中身の blob の名前の頭。
+// emptyBlob は、空の中身の blob の名前（[patchArgs] は --full-index で省かずに出させる）の頭。
 const emptyBlob = "e69de29"
 
 // emptyIndex は、index の行の値（"<旧>..<新>[ <mode>]"）が、無い中身と空の中身だけを指すかを返す。
 func emptyIndex(v string) bool {
 	ids, _, _ := strings.Cut(v, " ")
 	a, b, ok := strings.Cut(ids, "..")
-	empty := func(id string) bool { return strings.Trim(id, "0") == "" || strings.HasPrefix(id, emptyBlob) }
+	empty := func(id string) bool {
+		return id != "" && (strings.Trim(id, "0") == "" || strings.HasPrefix(id, emptyBlob))
+	}
 	return ok && empty(a) && empty(b)
 }
 

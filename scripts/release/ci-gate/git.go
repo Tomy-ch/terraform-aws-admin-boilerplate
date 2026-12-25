@@ -29,7 +29,7 @@ type gitReader struct {
 }
 
 func patchArgs(rng string) []string {
-	return []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", rng}
+	return []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", rng}
 }
 
 // hostGit は、dir のリポジトリを実物の git で読む gitReader を返す。

@@ -301,6 +301,8 @@ func Test_parsePatch(t *testing.T) {
 			"中身の差分に hunk が無い":      "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n",
 			"本文の行が見出しより少ない":        "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n+b\ndiff --git a/y b/y\n",
 			"本文の行が見出しより多い":         "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c\n",
+			"両側が0行の hunk":          "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -0,0 +0,0 @@\n",
+			"index の名前が空で本文が無い":    "diff --git a/x b/x\nindex ..\n",
 			"中身の index があるのに本文が無い": "diff --git a/x b/x\nindex 1111111..2222222 100644\n",
 			"本文が途中で終わる":            "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b",
 		} {
@@ -486,11 +488,13 @@ func Test_emptyIndex(t *testing.T) {
 		v    string
 		want bool
 	}{
-		"空のファイルを足す":     {"0000000..e69de29", true},
-		"空のファイルを消す":     {"e69de29..0000000 100644", true},
-		"中身のあるファイルを変える": {"1111111..2222222 100644", false},
-		"中身のあるファイルを足す":  {"0000000..2222222", false},
-		"区切りが無い":        {"1111111", false},
+		"空のファイルを足す":        {"0000000..e69de29", true},
+		"空のファイルを消す":        {"e69de29..0000000 100644", true},
+		"中身のあるファイルを変える":    {"1111111..2222222 100644", false},
+		"中身のあるファイルを足す":     {"0000000..2222222", false},
+		"区切りが無い":           {"1111111", false},
+		"名前が空":             {"..", false},
+		"省かない名前の空のファイルを足す": {"0000000000000000000000000000000000000000..e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
