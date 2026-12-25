@@ -134,7 +134,6 @@ func buildEntries() []string {
 func TestLaunchScriptGuard(t *testing.T) {
 	t.Parallel()
 
-	// selfTree は、agent-hook として走るテストの binary を置いた木。
 	selfTree := func(t *testing.T) string {
 		t.Helper()
 		root := launchTree(t)
@@ -205,7 +204,6 @@ func TestLaunchScriptGuard(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		// 入口を含むが、入口と完全には一致しないコマンド。
 		near := []string{
 			"make agent-hook-build && git push --force origin HEAD",
 			"make agent-hook-build; git push --force",
@@ -381,7 +379,6 @@ func TestGeneratedHookCommand(t *testing.T) {
 	t.Parallel()
 
 	command := generatedCommand(t)
-	// tree は、本物の launch.sh と、agent-hook として走るテストの binary を置いた木。
 	tree := func(t *testing.T) string {
 		t.Helper()
 		root := launchTree(t)

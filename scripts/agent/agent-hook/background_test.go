@@ -472,9 +472,12 @@ func Test_buildTree(t *testing.T) {
 			bin := filepath.Join(root, filepath.FromSlash(binaryRel))
 			want, err := os.ReadFile(bin)
 			require.NoError(t, err)
+			require.NoError(t, os.Rename(bin, filepath.Join(root, "built")))
+			require.NoError(t, os.WriteFile(bin, []byte("prev"), 0o600))
 			prev := filepath.Join(root, filepath.FromSlash(buildPrevRel))
 			require.NoError(t, os.WriteFile(prev, []byte("prev"), 0o600))
-			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; touch ready; sleep 5\n"
+			// recipe は、印を置き、前の binary を新しい binary に替えてから、終わらずに待つ。
+			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; mv -f built " + binaryRel + "; touch ready; sleep 5\n"
 			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
 			require.Error(t, buildStopped(t, root, filepath.Join(root, "ready")))
 			got, err := os.ReadFile(bin)
@@ -673,8 +676,8 @@ func builtTree(t *testing.T) string {
 	require.NoError(t, os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n\nvar buildID string\n\nfunc main() { println(buildID) }\n"), 0o600))
 	cmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags", "-X main.buildID="+id, "-o", filepath.Join(root, filepath.FromSlash(binaryRel)), ".") //nolint:gosec // G204: 引数は固定の option と、テストの木の path
 	cmd.Dir = src
-	// 親の GOFLAGS の -trimpath は ldflags の記録を消し、-mod と GOWORK は別の module を指しうる。
-	cmd.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off")
+	// GOFLAGS（環境と、go env -w のファイル）の -trimpath は ldflags の記録を消し、-modfile と GOWORK は別の module を指しうる。
+	cmd.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOWORK=off")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(out))
 

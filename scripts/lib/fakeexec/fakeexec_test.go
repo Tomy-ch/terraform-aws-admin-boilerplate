@@ -278,7 +278,11 @@ func Test_write(t *testing.T) {
 	err := write(path, []byte(body), 0o700, func() {
 		called = true
 
-		assert.False(t, syscall.ForkLock.TryLock(), "閉じる前に ForkLock の読みロックが外れている")
+		locked := syscall.ForkLock.TryLock()
+		if locked {
+			syscall.ForkLock.Unlock()
+		}
+		assert.False(t, locked, "閉じる前に ForkLock の読みロックが外れている")
 
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)
