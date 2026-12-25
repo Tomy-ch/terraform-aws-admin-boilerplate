@@ -64,64 +64,93 @@ func parseTOML(content []byte) (map[string]tomlValue, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if m := tomlArrayTable.FindStringSubmatch(line); m != nil {
-			name := normalizeKey(m[1])
-			if err := keys.defineArray(name); err != nil {
-				return nil, fail(i, err)
-			}
-			arrays[name]++
-			table = name + "#" + strings.Repeat("+", arrays[name])
-			continue
-		}
-		if m := tomlTable.FindStringSubmatch(line); m != nil {
-			table = normalizeKey(m[1])
-			if err := keys.defineTable(table); err != nil {
-				return nil, fail(i, err)
-			}
-			continue
-		}
-		m := tomlKeyValue.FindStringSubmatch(line)
-		if m == nil {
-			return nil, fail(i, invalid("表の見出しでもキーと値の組でもありません"))
-		}
-		parts := keyParts(m[1])
-		path, err := keys.defineValue(table, parts)
+		name, isHeader, err := tableHeader(line, keys, arrays)
 		if err != nil {
 			return nil, fail(i, err)
 		}
-		isTop := table == "" && len(parts) == 1
-
-		value := m[2]
-		if strings.HasPrefix(value, `"""`) || strings.HasPrefix(value, `'''`) {
-			str, consumed, err := multilineString(value, lines[i+1:])
-			if err != nil {
-				return nil, fail(i, err)
-			}
-			if isTop {
-				top[path] = tomlValue{str: str, isString: true}
-			}
-			i += consumed
+		if isHeader {
+			table = name
 			continue
 		}
-		var v tomlValue
-		var rest string
-		if strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'") {
-			v.isString = true
-			v.str, rest, err = parseString(value)
-		} else {
-			rest, err = parseValue(value)
-		}
+		consumed, err := keyValue(line, lines[i+1:], table, keys, top)
 		if err != nil {
 			return nil, fail(i, err)
 		}
-		if rest = strings.TrimSpace(rest); rest != "" && !strings.HasPrefix(rest, "#") {
-			return nil, fail(i, invalid("値の後ろに余分な文字があります"))
-		}
-		if isTop {
-			top[path] = v
-		}
+		i += consumed
 	}
 	return top, nil
+}
+
+// tableHeader は、line が表か表の配列の見出しなら、以後のキーが属する表の名前と真を返します。表の配列は、
+// 要素ごとに別の名前にします。見出しでなければ偽を返します。
+func tableHeader(line string, keys keySpace, arrays map[string]int) (string, bool, error) {
+	if m := tomlArrayTable.FindStringSubmatch(line); m != nil {
+		name := normalizeKey(m[1])
+		if err := keys.defineArray(name); err != nil {
+			return "", false, err
+		}
+		arrays[name]++
+		return name + "#" + strings.Repeat("+", arrays[name]), true, nil
+	}
+	if m := tomlTable.FindStringSubmatch(line); m != nil {
+		name := normalizeKey(m[1])
+		if err := keys.defineTable(name); err != nil {
+			return "", false, err
+		}
+		return name, true, nil
+	}
+	return "", false, nil
+}
+
+// keyValue は、表 table の中のキーと値の組 line を読み、line の後に読んだ行（more のうち複数行の文字列が使った
+// 行）の数を返します。最上位のキーの値は top へ入れます。
+func keyValue(line string, more []string, table string, keys keySpace, top map[string]tomlValue) (int, error) {
+	m := tomlKeyValue.FindStringSubmatch(line)
+	if m == nil {
+		return 0, invalid("表の見出しでもキーと値の組でもありません")
+	}
+	parts := keyParts(m[1])
+	path, err := keys.defineValue(table, parts)
+	if err != nil {
+		return 0, err
+	}
+
+	value := m[2]
+	var v tomlValue
+	consumed := 0
+	if strings.HasPrefix(value, `"""`) || strings.HasPrefix(value, `'''`) {
+		v.isString = true
+		v.str, consumed, err = multilineString(value, more)
+	} else {
+		v, err = inlineValue(value)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if table == "" && len(parts) == 1 {
+		top[path] = v
+	}
+	return consumed, nil
+}
+
+// inlineValue は、1行に収まる値 value を読みます。値の後ろに注釈でない文字が残れば誤りを返します。
+func inlineValue(value string) (tomlValue, error) {
+	var v tomlValue
+	var rest string
+	var err error
+	if strings.HasPrefix(value, `"`) || strings.HasPrefix(value, "'") {
+		v.isString = true
+		v.str, rest, err = parseString(value)
+	} else {
+		rest, err = parseValue(value)
+	}
+	if err != nil {
+		return tomlValue{}, err
+	}
+	if rest = strings.TrimSpace(rest); rest != "" && !strings.HasPrefix(rest, "#") {
+		return tomlValue{}, invalid("値の後ろに余分な文字があります")
+	}
+	return v, nil
 }
 
 // keySpace は、1つの文書か、インラインの表1つの中で定義したキーです。キーは normalizeKey で揃えた、
@@ -271,21 +300,9 @@ func multilineString(first string, more []string) (string, int, error) {
 	body := first[3:]
 	for consumed := 0; ; consumed++ {
 		if end := strings.Index(body, delim); end >= 0 {
-			// 閉じの直後の引用符は、2つまで中身に含まれる（`""""` は中身の `"` と閉じ）。
-			after := body[end+3:]
-			k := 0
-			for ; k < 2 && strings.HasPrefix(after, delim[:1]); k++ {
-				after = after[1:]
-			}
-			str := strings.TrimPrefix(body[:end], "\n") + strings.Repeat(delim[:1], k)
-			if delim == `"""` {
-				var err error
-				if str, err = unescape(str, true); err != nil {
-					return "", 0, err
-				}
-			}
-			if rest := strings.TrimSpace(after); rest != "" && !strings.HasPrefix(rest, "#") {
-				return "", 0, invalid("値の後ろに余分な文字があります")
+			str, err := closeMultiline(body, end, delim)
+			if err != nil {
+				return "", 0, err
 			}
 			return str, consumed, nil
 		}
@@ -294,6 +311,28 @@ func multilineString(first string, more []string) (string, int, error) {
 		}
 		body += "\n" + strings.TrimSuffix(more[consumed], "\r")
 	}
+}
+
+// closeMultiline は、開きの後ろ body の end の位置に閉じ delim が在る複数行の文字列の中身を返します。閉じの後ろに
+// 注釈でない文字が残れば誤りを返します。
+func closeMultiline(body string, end int, delim string) (string, error) {
+	// 閉じの直後の引用符は、2つまで中身に含まれる（`""""` は中身の `"` と閉じ）。
+	after := body[end+3:]
+	k := 0
+	for ; k < 2 && strings.HasPrefix(after, delim[:1]); k++ {
+		after = after[1:]
+	}
+	str := strings.TrimPrefix(body[:end], "\n") + strings.Repeat(delim[:1], k)
+	if delim == `"""` {
+		var err error
+		if str, err = unescape(str, true); err != nil {
+			return "", err
+		}
+	}
+	if rest := strings.TrimSpace(after); rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", invalid("値の後ろに余分な文字があります")
+	}
+	return str, nil
 }
 
 // parseString は、1行に収まる基本文字列かリテラル文字列を1つ読み、中身と、その後ろの文字を返します。
@@ -401,34 +440,56 @@ func unescape(body string, multiline bool) (string, error) {
 			b.WriteByte(simpleEscapes[c])
 			i++
 		case c == 'u' || c == 'U':
-			n := 4
-			if c == 'U' {
-				n = 8
-			}
-			if i+2+n > len(body) || !isHex(body[i+2:i+2+n]) {
-				return "", invalid("\\" + string(c) + " の後ろの16進数が足りません")
-			}
-			v, err := strconv.ParseUint(body[i+2:i+2+n], 16, 32)
-			if err != nil || v > utf8.MaxRune {
-				return "", invalid("\\" + string(c) + " が Unicode のスカラー値ではありません")
-			}
-			r := rune(v)
-			if !utf8.ValidRune(r) {
-				return "", invalid("\\" + string(c) + " が Unicode のスカラー値ではありません")
+			r, n, err := unicodeEscape(body[i+2:], c)
+			if err != nil {
+				return "", err
 			}
 			b.WriteRune(r)
 			i += 1 + n
-		case multiline && strings.TrimLeft(body[i+1:], " \t") != "" && strings.TrimLeft(body[i+1:], " \t")[0] == '\n':
-			// 行末のバックスラッシュは、後ろの空白と改行を、次の空白でない文字の手前まで落とす。
-			i++
-			for i+1 < len(body) && strings.IndexByte(" \t\n", body[i+1]) >= 0 {
-				i++
-			}
+		case multiline && startsLineEnd(body[i+1:]):
+			i = skipLineContinuation(body, i)
 		default:
 			return "", invalid("知らないエスケープ \\" + string(c) + " があります")
 		}
 	}
 	return b.String(), nil
+}
+
+// unicodeEscape は、`\u`（c が 'u'）か `\U`（c が 'U'）の後ろ s の16進数が表す文字と、その桁数を返します。
+// 桁が足りないか、Unicode のスカラー値でなければ誤りを返します。
+func unicodeEscape(s string, c byte) (rune, int, error) {
+	n := 4
+	if c == 'U' {
+		n = 8
+	}
+	if n > len(s) || !isHex(s[:n]) {
+		return 0, 0, invalid("\\" + string(c) + " の後ろの16進数が足りません")
+	}
+	v, err := strconv.ParseUint(s[:n], 16, 32)
+	if err != nil || v > utf8.MaxRune {
+		return 0, 0, invalid("\\" + string(c) + " が Unicode のスカラー値ではありません")
+	}
+	r := rune(v)
+	if !utf8.ValidRune(r) {
+		return 0, 0, invalid("\\" + string(c) + " が Unicode のスカラー値ではありません")
+	}
+	return r, n, nil
+}
+
+// startsLineEnd は、s が空白を挟んで改行で始まるか（行末のバックスラッシュの後ろか）を返します。
+func startsLineEnd(s string) bool {
+	t := strings.TrimLeft(s, " \t")
+	return t != "" && t[0] == '\n'
+}
+
+// skipLineContinuation は、body の i の位置の行末のバックスラッシュから、後ろの空白と改行を、次の空白でない文字の
+// 手前まで落とした位置を返します。
+func skipLineContinuation(body string, i int) int {
+	i++
+	for i+1 < len(body) && strings.IndexByte(" \t\n", body[i+1]) >= 0 {
+		i++
+	}
+	return i
 }
 
 // simpleEscapes は、1文字のエスケープの文字と、それが表す文字です。

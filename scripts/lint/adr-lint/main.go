@@ -76,6 +76,8 @@ const (
 	useCasesDir       = adrdoc.UseCasesDir
 	useCaseADR        = adrdoc.UseCaseDir
 	scopeChars        = `[A-Za-z0-9_-]+`
+	// readContext は、ファイルやディレクトリを読めなかったときの誤りの文脈です。
+	readContext = "%s の読み取り"
 )
 
 var (
@@ -224,43 +226,69 @@ func discoverScopes(repo, root string) ([]scope, []string, error) {
 		return scopes, nil, nil
 	}
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(err, "%s の読み取り", base)
+		return nil, nil, xerrors.Wrapf(err, readContext, base)
 	}
 
 	var skipped []string
 	for _, e := range entries {
-		// DirEntry.IsDir はシンボリックリンクに false を返す。飛ばせば、そのユースケースが黙って外れる。
-		if e.Type()&os.ModeSymlink != 0 {
-			return nil, nil, xerrors.Wrapf(errSymlink, "%s", filepath.Join(base, e.Name()))
+		ok, err := isUseCaseEntry(base, e)
+		if err != nil {
+			return nil, nil, err
 		}
-		if !e.IsDir() {
+		if !ok {
 			continue
 		}
-		// 同じ名前だと、checkScope と checkPathReferences がこの scope を root として扱う。
-		if e.Name() == rootScope {
-			return nil, nil, xerrors.Wrapf(errReservedScope, "%s", filepath.Join(base, e.Name()))
+		dir, found, err := useCaseADRLocation(base, e.Name())
+		if err != nil {
+			return nil, nil, err
 		}
-		if !scopeName.MatchString(e.Name()) {
-			return nil, nil, xerrors.Wrapf(errScopeName, "%s", filepath.Join(base, e.Name()))
-		}
-		dir := filepath.Join(base, e.Name(), filepath.FromSlash(useCaseADR))
-		info, err := os.Lstat(dir)
-		if xerrors.Is(err, os.ErrNotExist) {
+		if !found {
 			skipped = append(skipped, e.Name())
 			continue
-		}
-		if err != nil {
-			return nil, nil, xerrors.Wrapf(err, "%s の確認", dir)
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, nil, xerrors.Wrapf(errSymlink, "%s", dir)
-		}
-		if !info.IsDir() {
-			return nil, nil, xerrors.Wrapf(errNotDirectory, "%s", dir)
 		}
 		scopes = append(scopes, scope{name: e.Name(), dir: dir})
 	}
 	return scopes, skipped, nil
+}
+
+// isUseCaseEntry は、usecases/ 直下の項目 e がユースケースのディレクトリなら true を返します。
+// ディレクトリでない項目は false、置き場所として解釈できない項目は誤りを返します。
+func isUseCaseEntry(base string, e os.DirEntry) (bool, error) {
+	// DirEntry.IsDir はシンボリックリンクに false を返す。飛ばせば、そのユースケースが黙って外れる。
+	if e.Type()&os.ModeSymlink != 0 {
+		return false, xerrors.Wrapf(errSymlink, "%s", filepath.Join(base, e.Name()))
+	}
+	if !e.IsDir() {
+		return false, nil
+	}
+	// 同じ名前だと、checkScope と checkPathReferences がこの scope を root として扱う。
+	if e.Name() == rootScope {
+		return false, xerrors.Wrapf(errReservedScope, "%s", filepath.Join(base, e.Name()))
+	}
+	if !scopeName.MatchString(e.Name()) {
+		return false, xerrors.Wrapf(errScopeName, "%s", filepath.Join(base, e.Name()))
+	}
+	return true, nil
+}
+
+// useCaseADRLocation は、ユースケース name の docs/adr/ の場所と、それが在るかを返します。
+// 在るのにディレクトリとして読めない場所は誤りを返します。
+func useCaseADRLocation(base, name string) (string, bool, error) {
+	dir := filepath.Join(base, name, filepath.FromSlash(useCaseADR))
+	info, err := os.Lstat(dir)
+	if xerrors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, xerrors.Wrapf(err, "%s の確認", dir)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", false, xerrors.Wrapf(errSymlink, "%s", dir)
+	}
+	if !info.IsDir() {
+		return "", false, xerrors.Wrapf(errNotDirectory, "%s", dir)
+	}
+	return dir, true, nil
 }
 
 // checkScope は、1つの scope の ADR を読み出し、scope の内側で完結する検査を掛けます。
@@ -328,7 +356,7 @@ func canonicalDocs(docs []doc) []doc {
 func collect(root string) ([]doc, []lintreport.Finding, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(err, "%s の読み取り", root)
+		return nil, nil, xerrors.Wrapf(err, readContext, root)
 	}
 
 	var docs []doc
@@ -356,7 +384,7 @@ func collect(root string) ([]doc, []lintreport.Finding, error) {
 
 		raw, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, nil, xerrors.Wrapf(err, "%s の読み取り", path)
+			return nil, nil, xerrors.Wrapf(err, readContext, path)
 		}
 		num, _ := strconv.Atoi(m[1])
 		docs = append(docs, doc{path: path, name: name, number: num, slug: m[2], source: string(raw), translation: canon != name})
@@ -533,32 +561,36 @@ func checkSupersede(scopes []scopeDocs) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, s := range scopes {
 		for _, d := range canonicalDocs(s.docs) {
-			status, ok := statusOf(d)
-			if !ok || !strings.HasPrefix(status, "Superseded by") {
-				continue
-			}
-			at := func(msg string) {
+			if msg, ok := supersedeProblem(d, s.scope.name, slugs); ok {
 				findings = append(findings, lintreport.Finding{File: d.path, Line: 1, Message: msg})
-			}
-
-			sm := supersededBy.FindStringSubmatch(status)
-			if sm == nil {
-				at(fmt.Sprintf("Status の形式が `Superseded by <scope>/<slug>` ではありません（%s）", status))
-				continue
-			}
-			target, slug := sm[1], sm[2]
-			set, ok := slugs[target]
-			switch {
-			case !ok:
-				at(fmt.Sprintf("Superseded by の宛先の scope %s が見つかりません", target))
-			case target == s.scope.name && slug == d.slug:
-				at("Superseded by が自分自身を指しています")
-			case !set[slug]:
-				at(fmt.Sprintf("Superseded by の参照先 %s/%s が存在しません", target, slug))
 			}
 		}
 	}
 	return findings
+}
+
+// supersedeProblem は、scope の ADR d の Status が `Superseded by` で、その宛先が slugs（scope ごとの
+// slug の集合）に照らして不正なとき、違反の文言と true を返します。
+func supersedeProblem(d doc, scope string, slugs map[string]map[string]bool) (string, bool) {
+	status, ok := statusOf(d)
+	if !ok || !strings.HasPrefix(status, "Superseded by") {
+		return "", false
+	}
+	sm := supersededBy.FindStringSubmatch(status)
+	if sm == nil {
+		return fmt.Sprintf("Status の形式が `Superseded by <scope>/<slug>` ではありません（%s）", status), true
+	}
+	target, slug := sm[1], sm[2]
+	set, ok := slugs[target]
+	switch {
+	case !ok:
+		return fmt.Sprintf("Superseded by の宛先の scope %s が見つかりません", target), true
+	case target == scope && slug == d.slug:
+		return "Superseded by が自分自身を指しています", true
+	case !set[slug]:
+		return fmt.Sprintf("Superseded by の参照先 %s/%s が存在しません", target, slug), true
+	}
+	return "", false
 }
 
 // checkUseCaseDependency は、root ADR 本文が特定ユースケースの実装詳細へ依存していないかを検査します。
@@ -644,32 +676,46 @@ func checkScopedReferences(scopes []scopeDocs) ([]lintreport.Finding, int, error
 	refs := 0
 	for _, s := range scopes {
 		for _, d := range s.docs {
-			status := metadataLine(d.source)
-			for i, line := range strings.Split(d.source, "\n") {
-				if i == status {
-					continue
-				}
-				matches := scopedRef.FindAllStringSubmatch(line, -1)
-				if len(matches) != scopedMentions(line) {
-					return nil, 0, xerrors.Wrapf(errNoScopedRef, "%s:%d", d.path, i+1)
-				}
-				for _, m := range matches {
-					refs++
-					target, numStr := m[1], m[2]
-					set, ok := numbers[target]
-					num, _ := strconv.Atoi(numStr)
-					var msg string
-					switch {
-					case !ok:
-						msg = fmt.Sprintf("参照先 %s/ADR-%s の scope %s が見つかりません", target, numStr, target)
-					case !set[num]:
-						msg = fmt.Sprintf("参照先の %s/ADR-%s が存在しません", target, numStr)
-					default:
-						continue
-					}
-					findings = append(findings, lintreport.Finding{File: d.path, Line: i + 1, Message: msg})
-				}
+			docFindings, docRefs, err := docScopedReferences(d, numbers)
+			if err != nil {
+				return nil, 0, err
 			}
+			findings = append(findings, docFindings...)
+			refs += docRefs
+		}
+	}
+	return findings, refs, nil
+}
+
+// docScopedReferences は、ADR d の本文の `<scope>/ADR-NNNN` を numbers（scope ごとの番号の集合）に照らし、
+// 違反と参照の件数を返します。抽出の件数が scopedMentions と食い違う行があれば errNoScopedRef を返します。
+func docScopedReferences(d doc, numbers map[string]map[int]bool) ([]lintreport.Finding, int, error) {
+	var findings []lintreport.Finding
+	refs := 0
+	status := metadataLine(d.source)
+	for i, line := range strings.Split(d.source, "\n") {
+		if i == status {
+			continue
+		}
+		matches := scopedRef.FindAllStringSubmatch(line, -1)
+		if len(matches) != scopedMentions(line) {
+			return nil, 0, xerrors.Wrapf(errNoScopedRef, "%s:%d", d.path, i+1)
+		}
+		for _, m := range matches {
+			refs++
+			target, numStr := m[1], m[2]
+			set, ok := numbers[target]
+			num, _ := strconv.Atoi(numStr)
+			var msg string
+			switch {
+			case !ok:
+				msg = fmt.Sprintf("参照先 %s/ADR-%s の scope %s が見つかりません", target, numStr, target)
+			case !set[num]:
+				msg = fmt.Sprintf("参照先の %s/ADR-%s が存在しません", target, numStr)
+			default:
+				continue
+			}
+			findings = append(findings, lintreport.Finding{File: d.path, Line: i + 1, Message: msg})
 		}
 	}
 	return findings, refs, nil
@@ -724,20 +770,43 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 	path := filepath.Join(root, indexFile)
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", path)
+		return nil, xerrors.Wrapf(err, readContext, path)
 	}
 
-	type entry struct {
-		file     string
-		status   string
-		statusOK bool
-		line     int
+	listed, findings := parseIndex(path, string(raw))
+	findings = append(findings, compareIndex(path, docs, listed)...)
+
+	numbers := make([]int, 0, len(listed))
+	for n := range listed {
+		numbers = append(numbers, n)
 	}
+	sort.Ints(numbers)
+	for _, n := range numbers {
+		findings = append(findings, lintreport.Finding{
+			File: path, Line: listed[n].line,
+			Message: fmt.Sprintf("索引の ADR-%04d（%s）に対応する実ファイルがありません", n, listed[n].file),
+		})
+	}
+
+	return findings, nil
+}
+
+// indexEntry は、索引の1行が指す ADR のファイル名と Status 列と、その行番号です。
+type indexEntry struct {
+	file     string
+	status   string
+	statusOK bool
+	line     int
+}
+
+// parseIndex は、path の索引の内容 content から ADR の行を番号ごとに読み出し、群の見出しとの食い違いと
+// 番号の重複を違反として返します。重複した行は最初の行だけを残します。
+func parseIndex(path, content string) (map[int]indexEntry, []lintreport.Finding) {
 	var findings []lintreport.Finding
-	listed := make(map[int]entry)
+	listed := make(map[int]indexEntry)
 	group := -1 // いまの行が属する群の見出しの番号。見出しの下でなければ -1
 	var scan mdscan.Scanner
-	for i, text := range strings.Split(string(raw), "\n") {
+	for i, text := range strings.Split(content, "\n") {
 		// フェンスの中は例示であり、HTML コメントの中は読み手に見えない。どちらの見出しも行も索引ではない。
 		r := scan.Next(mdscan.Line{Number: i + 1, Text: strings.TrimRight(text, "\r")})
 		if r.Fence {
@@ -757,17 +826,8 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 			continue
 		}
 		num, _ := strconv.Atoi(m[1])
-		switch {
-		case group < 0:
-			findings = append(findings, lintreport.Finding{
-				File: path, Line: i + 1,
-				Message: fmt.Sprintf("索引の ADR-%04d の行が群の見出し（`### NN <題>`）の下にありません", num),
-			})
-		case num/100 != group:
-			findings = append(findings, lintreport.Finding{
-				File: path, Line: i + 1,
-				Message: fmt.Sprintf("索引の ADR-%04d が群 %02d の見出しの下にあります。番号の前二桁が群と一致しません（スロット 99 を越えてずらしていないか。ADR-0001 決定2・10）", num, group),
-			})
+		if f, ok := indexGroupFinding(path, i+1, num, group); ok {
+			findings = append(findings, f)
 		}
 		if first, dup := listed[num]; dup {
 			findings = append(findings, lintreport.Finding{
@@ -776,13 +836,43 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 			})
 			continue
 		}
-		e := entry{file: m[2], line: i + 1}
-		if sm := indexStatus.FindStringSubmatch(line); sm != nil && sm[1] != "" {
-			e.status, e.statusOK = sm[1], true
-		}
-		listed[num] = e
+		listed[num] = parseIndexEntry(m[2], i+1, line)
 	}
+	return listed, findings
+}
 
+// indexGroupFinding は、索引の line 行目の ADR-num が群 group（見出しの下でなければ -1）に属さないとき、
+// その違反と true を返します。
+func indexGroupFinding(path string, line, num, group int) (lintreport.Finding, bool) {
+	switch {
+	case group < 0:
+		return lintreport.Finding{
+			File: path, Line: line,
+			Message: fmt.Sprintf("索引の ADR-%04d の行が群の見出し（`### NN <題>`）の下にありません", num),
+		}, true
+	case num/100 != group:
+		return lintreport.Finding{
+			File: path, Line: line,
+			Message: fmt.Sprintf("索引の ADR-%04d が群 %02d の見出しの下にあります。番号の前二桁が群と一致しません（スロット 99 を越えてずらしていないか。ADR-0001 決定2・10）", num, group),
+		}, true
+	}
+	return lintreport.Finding{}, false
+}
+
+// parseIndexEntry は、索引の line 行目 text が指すファイル file と、行の最後のセルの Status を返します。
+// Status 列を持たない行や空の Status は statusOK が false になります。
+func parseIndexEntry(file string, line int, text string) indexEntry {
+	e := indexEntry{file: file, line: line}
+	if sm := indexStatus.FindStringSubmatch(text); sm != nil && sm[1] != "" {
+		e.status, e.statusOK = sm[1], true
+	}
+	return e
+}
+
+// compareIndex は、実ファイルの docs を索引の行 listed と突き合わせ、違反を返します。突き合わせた行は
+// listed から取り除くので、残った行は実ファイルを持たない行です。
+func compareIndex(path string, docs []doc, listed map[int]indexEntry) []lintreport.Finding {
+	var findings []lintreport.Finding
 	for _, d := range docs {
 		e, ok := listed[d.number]
 		if !ok {
@@ -808,20 +898,7 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 			at(fmt.Sprintf("索引の ADR-%04d の Status は %q ですが、本文は %q です", d.number, e.status, status))
 		}
 	}
-
-	numbers := make([]int, 0, len(listed))
-	for n := range listed {
-		numbers = append(numbers, n)
-	}
-	sort.Ints(numbers)
-	for _, n := range numbers {
-		findings = append(findings, lintreport.Finding{
-			File: path, Line: listed[n].line,
-			Message: fmt.Sprintf("索引の ADR-%04d（%s）に対応する実ファイルがありません", n, listed[n].file),
-		})
-	}
-
-	return findings, nil
+	return findings
 }
 
 // checkPathReferences は、root の docs/adr/ の**外**から ADR を指すリンクを検査し、違反と参照の件数を返します。
@@ -834,27 +911,9 @@ func checkIndex(root string, docs []doc) ([]lintreport.Finding, error) {
 // 件数を返すのは、**0件のまま緑を返す経路を呼び出し側が塞げるようにする**ためです。走査の範囲が
 // 壊れたとき、この検査は違反0件の合格として現れます。
 func checkPathReferences(repo string, scopes []scopeDocs) ([]lintreport.Finding, int, error) {
-	// scope の置き場所は「ファイルシステム上の位置」として渡ってくるが、リンクの指し先と突き合わせるには
-	// repo からの相対で要る。両方を1つで兼ねると、repo とは別の場所を -root に渡したとき、
-	// 突合が一度も成立しないまま緑になる。
-	indexes := make(map[string]map[int]string, len(scopes))
-	dirs := make(map[string]bool, len(scopes))
-	rootDir := ""
-	for _, s := range scopes {
-		dir, err := filepath.Rel(repo, s.scope.dir)
-		if err != nil {
-			return nil, 0, xerrors.Wrapf(err, "%s から見た %s の位置", repo, s.scope.dir)
-		}
-		dir = filepath.ToSlash(dir)
-		index := make(map[int]string, len(s.docs))
-		for _, d := range canonicalDocs(s.docs) {
-			index[d.number] = d.name
-		}
-		indexes[dir] = index
-		dirs[dir] = true
-		if s.scope.name == rootScope {
-			rootDir = dir
-		}
+	indexes, dirs, rootDir, err := scopeIndexes(repo, scopes)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	files, err := collectMarkdown(repo, rootDir)
@@ -869,43 +928,109 @@ func checkPathReferences(repo string, scopes []scopeDocs) ([]lintreport.Finding,
 	refs := make(map[string]int, len(dirs))
 	mentions := make(map[string]int, len(dirs))
 	for _, file := range files {
-		raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(file))))
+		fileFindings, err := referencesInFile(repo, file, indexes, dirs, refs, mentions)
 		if err != nil {
-			return nil, 0, xerrors.Wrapf(err, "%s の読み取り", file)
+			return nil, 0, err
 		}
-		from := path.Dir(file)
-		for _, line := range mdscan.Lines(raw) {
-			for dir := range mentionedDirs(line.Text, from, indexes) {
-				mentions[dir]++
-			}
-			for _, m := range markdownLink.FindAllStringSubmatch(line.Text, -1) {
-				if unknown, ok := unknownScopeDir(m[2], from, dirs); ok {
-					findings = append(findings, lintreport.Finding{
-						File: file, Line: line.Number,
-						Message: "どの scope にも当たらない ADR の置き場所を指しています: " + unknown,
-					})
-					continue
-				}
-				dir, name, ok := adrTarget(m[2], from, dirs)
-				// 同じ置き場所の中のリンクは「外から」ではない。索引の行は checkIndex が、本文の番号は
-				// checkCrossReferences が既に見ており、ここで数えると同じずれを二重に報告する。
-				if !ok || dir == from {
-					continue
-				}
-				refs[dir]++
-				findings = append(findings, matchReference(file, line.Number, m[1], name, indexes[dir])...)
-			}
-		}
+		findings = append(findings, fileFindings...)
 	}
 
-	// **抽出の件数を、独立した経路で得た件数と突き合わせる**（ADR-0702 決定15）。実在する ADR の
-	// ファイル名を含む行は在るのに、リンクを1件も取り出せないなら、壊れているのは解析の側である。
-	// 突き合わせが無ければ、文書が解析の効かない書式（reference-style link など）へ寄った日に、
-	// この検査は「外からの参照 0 件」で緑を返し続ける。
-	//
-	// 数えるのを「実在する ADR のファイル名」にしているのは、解析が**正しく退けた**もの
-	// （外部 URL、索引、雛形）で食い違わせないためである。突き合わせを scope ごとに行うのは、
-	// 合算すると、ある scope へのリンクが1件取れただけで別の scope の取りこぼしが隠れるためである。
+	if err := requireReferences(mentions, refs); err != nil {
+		return nil, 0, err
+	}
+	total := 0
+	for _, n := range refs {
+		total += n
+	}
+	return findings, total, nil
+}
+
+// scopeIndexes は、scope ごとの置き場所を repo からの相対（`/` 区切り）で鍵にして、番号からファイル名への
+// 索引と置き場所の集合と、root scope の置き場所を返します。
+func scopeIndexes(repo string, scopes []scopeDocs) (map[string]map[int]string, map[string]bool, string, error) {
+	// scope の置き場所は「ファイルシステム上の位置」として渡ってくるが、リンクの指し先と突き合わせるには
+	// repo からの相対で要る。両方を1つで兼ねると、repo とは別の場所を -root に渡したとき、
+	// 突合が一度も成立しないまま緑になる。
+	indexes := make(map[string]map[int]string, len(scopes))
+	dirs := make(map[string]bool, len(scopes))
+	rootDir := ""
+	for _, s := range scopes {
+		dir, err := filepath.Rel(repo, s.scope.dir)
+		if err != nil {
+			return nil, nil, "", xerrors.Wrapf(err, "%s から見た %s の位置", repo, s.scope.dir)
+		}
+		dir = filepath.ToSlash(dir)
+		index := make(map[int]string, len(s.docs))
+		for _, d := range canonicalDocs(s.docs) {
+			index[d.number] = d.name
+		}
+		indexes[dir] = index
+		dirs[dir] = true
+		if s.scope.name == rootScope {
+			rootDir = dir
+		}
+	}
+	return indexes, dirs, rootDir, nil
+}
+
+// referencesInFile は、repo からの相対の file を読み、外から ADR を指すリンクの違反を返します。
+// 置き場所ごとに、取り出したリンクの件数を refs へ、ADR への道筋を含む行の件数を mentions へ足します。
+func referencesInFile(
+	repo, file string, indexes map[string]map[int]string, dirs map[string]bool, refs, mentions map[string]int,
+) ([]lintreport.Finding, error) {
+	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(file))))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, readContext, file)
+	}
+	var findings []lintreport.Finding
+	from := path.Dir(file)
+	for _, line := range mdscan.Lines(raw) {
+		for dir := range mentionedDirs(line.Text, from, indexes) {
+			mentions[dir]++
+		}
+		findings = append(findings, linkFindings(file, from, line, indexes, dirs, refs)...)
+	}
+	return findings, nil
+}
+
+// linkFindings は、file（置き場所 from）の行 line に在る Markdown のリンクのうち、ADR を指すものを
+// 突き合わせて違反を返し、外から指したリンクの件数を置き場所ごとに refs へ足します。
+func linkFindings(
+	file, from string, line mdscan.Line, indexes map[string]map[int]string, dirs map[string]bool, refs map[string]int,
+) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, m := range markdownLink.FindAllStringSubmatch(line.Text, -1) {
+		if unknown, ok := unknownScopeDir(m[2], from, dirs); ok {
+			findings = append(findings, lintreport.Finding{
+				File: file, Line: line.Number,
+				Message: "どの scope にも当たらない ADR の置き場所を指しています: " + unknown,
+			})
+			continue
+		}
+		dir, name, ok := adrTarget(m[2], from, dirs)
+		// 同じ置き場所の中のリンクは「外から」ではない。索引の行は checkIndex が、本文の番号は
+		// checkCrossReferences が既に見ており、ここで数えると同じずれを二重に報告する。
+		if !ok || dir == from {
+			continue
+		}
+		refs[dir]++
+		findings = append(findings, matchReference(file, line.Number, m[1], name, indexes[dir])...)
+	}
+	return findings
+}
+
+// requireReferences は、ADR への道筋を含む行が在るのにリンクを1件も取り出せなかった置き場所があれば、
+// 名前順で最初のものを errNoReference で返します。
+//
+// **抽出の件数を、独立した経路で得た件数と突き合わせる**（ADR-0702 決定15）。実在する ADR の
+// ファイル名を含む行は在るのに、リンクを1件も取り出せないなら、壊れているのは解析の側である。
+// 突き合わせが無ければ、文書が解析の効かない書式（reference-style link など）へ寄った日に、
+// この検査は「外からの参照 0 件」で緑を返し続ける。
+//
+// 数えるのを「実在する ADR のファイル名」にしているのは、解析が**正しく退けた**もの
+// （外部 URL、索引、雛形）で食い違わせないためである。突き合わせを scope ごとに行うのは、
+// 合算すると、ある scope へのリンクが1件取れただけで別の scope の取りこぼしが隠れるためである。
+func requireReferences(mentions, refs map[string]int) error {
 	mentioned := make([]string, 0, len(mentions))
 	for dir := range mentions {
 		mentioned = append(mentioned, dir)
@@ -913,14 +1038,10 @@ func checkPathReferences(repo string, scopes []scopeDocs) ([]lintreport.Finding,
 	sort.Strings(mentioned)
 	for _, dir := range mentioned {
 		if refs[dir] == 0 {
-			return nil, 0, xerrors.Wrapf(errNoReference, "%s", dir)
+			return xerrors.Wrapf(errNoReference, "%s", dir)
 		}
 	}
-	total := 0
-	for _, n := range refs {
-		total += n
-	}
-	return findings, total, nil
+	return nil
 }
 
 // mentionedDirs は、行が実在する ADR への道筋を含む置き場所を返します。from 自身は外します。
