@@ -108,8 +108,8 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
     ```
 
   - Look at each step's conclusion first with `gh api repos/<owner>/<repo>/actions/jobs/<id>`, then pull the log.
-- Two runs of the same workflow can start on the same SHA, and one is cancelled and leaves the gate red. Do not re-run by hand; judge
-  by the success of the latest run for the head SHA (`/cluster-worker` §3).
+- When a cancelled run on the same SHA leaves the gate red, do not re-run by hand; judge by the rule for a cancelled sibling run
+  (`/cluster-worker` §3).
 - For transient failures (runner preparation failure, "error sending request" when fetching a tool, Go test flakiness),
   first see whether `gh run rerun <run> --failed` passes, then investigate the cause.
 - A skip is a check not selected by path. Confirm by name that the checks the diff touches passed, and report that.
@@ -158,6 +158,6 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 - `env.X` in `gh ... --jq` reads only exported variables.
 - The stderr of `gh release view <missing-tag>` is exactly "release not found". `gh api --include` prints the status line on
   the first line of stdout even for 4xx.
-- When a Dependabot PR fails a check that `local.md` *Files to regenerate* names, follow that section.
+- When a Dependabot PR fails in the way `local.md` *Files to regenerate* describes for Dependabot, follow it.
 - If a push dismisses approvals (`local.md` *Names*), pushing to a Dependabot PR removes the owner's approval, so mention that
   in the `merge 可` report.

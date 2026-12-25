@@ -106,7 +106,7 @@
 3. 列の PR を**活きたリリース線の上に手元で重ね**、`local.md` *重ねた木で走らせる検査* の検査を、重ねた木で掛ける。衝突した PR は
    飛ばして worker に返す。取り消された sibling の run の行だけで BLOCKED の PR は、worker に返さず統括が走らせ直す
    （`/cluster-worker` §3）。
-4. 取り込み直し（update-branch）なしで続けて merge する（条件は同じファイルの §2.3）。各 PR の head と base を merge の直前に読み直し、draft を ready にしてから merge する。組み合わせの検証は merge の後の線の検証が負う。
+4. 取り込み直し（update-branch）なしで続けて merge する。ruleset が最新の base を求めない間に限る（`.claude/skills/cluster-lead/references/merge-queue.md` §2.3）。各 PR の head と base を merge の直前に読み直し、draft を ready にしてから merge する。組み合わせの検証は merge の後の線の検証が負う。
 5. merge の後: 閉じるはずの issue が閉じたかを見る、合図の台帳を照らす、渡した worker に `merge 済` を返す。
 
 - **どの「merge 可」にも、PR の番号を添えて `/cluster-worker` §3 の3語（`受領`・`差し戻し（<理由>）`・`merge 済`）のどれかで返す。** worker は

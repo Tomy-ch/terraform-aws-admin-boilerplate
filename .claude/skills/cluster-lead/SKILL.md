@@ -129,7 +129,7 @@ in `.claude/skills/cluster-lead/references/merge-queue.md` §1 and §2. The skel
    the stacked tree* on it. Skip a PR that conflicts and return it to the worker. A PR that
    is BLOCKED only by rows of a cancelled sibling run is not returned to the worker; the lead reruns it
    (`/cluster-worker` §3).
-4. Merge one after another without re-taking-in (update-branch; the condition is in §2.3 of the same file), re-reading each PR's head and base right before its
+4. Merge one after another without re-taking-in (update-branch), as long as the ruleset does not require an up-to-date branch (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3), re-reading each PR's head and base right before its
    merge, then turning the draft ready. Verifying the combination is the job of the line's
    verification after merge.
 5. After the merge: see whether the issues that should close have closed, check the signal ledger, and answer the worker
