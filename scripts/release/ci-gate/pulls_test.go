@@ -222,6 +222,13 @@ func Test_attribute(t *testing.T) {
 		assert.Equal(t, in, attribute(in, self, true))
 	})
 
+	t.Run("同じ base の Pull Request に結び付いていても、別のブランチの run は落とす", func(t *testing.T) {
+		t.Parallel()
+		sibling := done(3, wfA, "success")
+		sibling.HeadRepository.ID, sibling.HeadBranch = 100, "feature/y"
+		assert.Empty(t, attribute([]wfRun{sibling}, self, false))
+	})
+
 	t.Run("既に Pull Request に結び付いている run は変えない", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []wfRun{other}, attribute([]wfRun{other}, self, true))

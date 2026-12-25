@@ -159,12 +159,12 @@ func ownsHead(ps []listedPull, own ownPull) bool {
 	return found
 }
 
-// attribute は、runs のうち Pull Request に結び付かない run を、head のリポジトリとブランチで分ける。own と違うと分かる run は
-// 別の Pull Request のものなので落とし、同じ run は、owns なら own の base に結び付ける。
+// attribute は、runs から、head のリポジトリかブランチが own と違うと分かる run を、別の Pull Request のものとして落とす。残りのうち
+// Pull Request に結び付かない run は、head のどちらも分かっていて owns なら、own の base に結び付ける。
 func attribute(runs []wfRun, own ownPull, owns bool) []wfRun {
 	out := make([]wfRun, 0, len(runs))
 	for _, r := range runs {
-		if r.unattached() && own.foreign(r) {
+		if own.foreign(r) {
 			continue
 		}
 		if owns && r.unattached() && r.HeadRepository.ID != 0 && r.HeadBranch != "" {
