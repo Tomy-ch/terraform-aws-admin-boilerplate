@@ -559,6 +559,33 @@ func Test_lastSuccess(t *testing.T) {
 	}
 }
 
+func Test_allJobsSucceeded(t *testing.T) {
+	t.Parallel()
+
+	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
+	type job = struct {
+		Name       string `json:"name"`
+		Conclusion string `json:"conclusion"`
+		HeadSHA    string `json:"head_sha"`
+	}
+	cases := map[string]struct {
+		jobs []job
+		want bool
+	}{
+		"名指したすべての job が head で成功していれば真":     {[]job{{testJob, "success", a}, {"apply-admin", "success", a}}, true},
+		"名指した job の片方が失敗していれば偽":             {[]job{{testJob, "success", a}, {"apply-admin", "failure", a}}, false},
+		"同じ名前の job の2つの成功を、別の job の成功と数えない": {[]job{{testJob, "success", a}, {testJob, "success", a}}, false},
+		"head と違う commit の成功を数えない":          {[]job{{testJob, "success", a}, {"apply-admin", "success", b}}, false},
+		"名指していない job の成功を数えない":              {[]job{{testJob, "success", a}, {"notify-success", "success", a}}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, allJobsSucceeded(runJobs{Jobs: c.jobs}, []string{testJob, "apply-admin"}, a))
+		})
+	}
+}
+
 func Test_revertRange(t *testing.T) {
 	t.Parallel()
 

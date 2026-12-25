@@ -52,10 +52,10 @@ var errHoldStarted = xerrors.New("❌ plan を起動した後に失敗しまし�
 func s3Call(d deps, work string, env []string, step string, input map[string]string) ([]byte, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return nil, xerrors.Wrap(err, "input.json")
+		return nil, xerrors.Wrap(err, inputFile)
 	}
-	if err := writeInRoot(filepath.Join(work, "input.json"), raw); err != nil {
-		return nil, xerrors.Wrap(err, "input.json")
+	if err := writeInRoot(filepath.Join(work, inputFile), raw); err != nil {
+		return nil, xerrors.Wrap(err, inputFile)
 	}
 
 	return ciRunTool(d.tool, work, env, step, d.stderr)
@@ -136,7 +136,7 @@ func ciUnlockStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-unlock-")
 	if err != nil {
-		return "", xerrors.Wrap(err, "作業ディレクトリ")
+		return "", xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	l, err := ciLockTarget(d, work, *project, *env, *root, *profile, *base)
@@ -253,7 +253,7 @@ func ciHoldAbsent(d deps, s ciState) error {
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-hold-")
 	if err != nil {
-		return xerrors.Wrap(err, "作業ディレクトリ")
+		return xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	etag, err := l.etag(d, work)
@@ -360,7 +360,7 @@ func ciHoldVerify(d deps, s ciState) (string, error) {
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-hold-")
 	if err != nil {
-		return "", xerrors.Wrap(err, "作業ディレクトリ")
+		return "", xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	etag, err := l.etag(d, work)
