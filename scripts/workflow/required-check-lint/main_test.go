@@ -69,8 +69,6 @@ func validTree() map[string]string {
 		"wf/pr-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": strings.Replace(lineVerifySrc, "  push:\n", "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", 1),
 		"wf/scheduled-verify.yaml": `on:
-  schedule:
-    - cron: '7 3 * * *'
   workflow_dispatch:
 jobs:
   # check-callers:begin jobs
@@ -79,15 +77,6 @@ jobs:
     permissions:
       contents: read
   # check-callers:end
-  notify-failure:
-    needs:
-      # check-callers:begin needs
-      - call-a
-      # check-callers:end
-    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    uses: ./.github/workflows/notify.yaml
-    with:
-      failed-job: scheduled-verify
 `,
 		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
@@ -178,7 +167,7 @@ func withCallers(tree map[string]string) map[string]string {
 		if err != nil {
 			panic(err)
 		}
-		out, err := tg.Replace([]byte(tree["wf/"+tg.File]), r)
+		out, err := checkcallers.Replace([]byte(tree["wf/"+tg.File]), r)
 		if err != nil {
 			panic(err)
 		}

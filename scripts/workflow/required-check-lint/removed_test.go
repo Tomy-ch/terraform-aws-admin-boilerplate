@@ -148,7 +148,7 @@ func Test_removedFindings(t *testing.T) {
 			files := map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": removedCalledSrc, "b.yaml": removedCalledSrc}
 			in, byName := removedInput(t, removedDecl(declCheck("b", "b.yaml", checksdecl.ScopeTree, true)), files)
 			msgs := messages(removedFindings(in, byName, map[string]bool{}))
-			assert.Contains(t, msgs, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います")
+			assert.Contains(t, msgs, removedtree.Workflow+" の check-callers の区間が、checks.json から作ったものと違います")
 			assert.Contains(t, msgs, "call-* の job は 1 件、checks.json の検査は 2 件です")
 		})
 
@@ -165,7 +165,7 @@ func Test_removedFindings(t *testing.T) {
 				in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: src, "a.yaml": removedCalledSrc})
 				got := removedFindings(in, byName, map[string]bool{})
 				require.Len(t, got, 1, messages(got))
-				assert.Equal(t, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します", got[0].Message)
+				assert.Equal(t, removedtree.Workflow+" の check-callers の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します", got[0].Message)
 			})
 		}
 
