@@ -119,7 +119,7 @@ cluster whose ledger has no such answer, ask the owner before merging. **Only th
 in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
 
 1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
-   required checks reported on that PR, the impl and test review records (or "skipped, with estimate"), commits after
+   required checks reported on that PR, the records of both reviews (or `対象なし` for test, or `省略と見積もり`; `/cluster-worker` §5), commits after
    the last review, a scan of the public wording.
 2. **Confirm no promotion is running.** If one is, only receive and line up the PRs, and wait for the promotion to end.
 3. **Stack the queued PRs locally on top of the live release line**, and run the generated-output checks and the

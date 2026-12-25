@@ -97,8 +97,8 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
    opened, do not stamp: the merge would be filed under other work.
 
 Answer the questions that `/commit`, `/submit-pr`, `/impl-review`, `/test-review` and `/settle-comments` ask the user
-as `/cluster-bootstrap` §2 handles them — proceed with the standing answer listed in line 4 of the first instruction,
-and raise any question not listed there to the lead. A single window that does not belong to a cluster asks as each
+as `/cluster-bootstrap` §2 handles them — proceed with the cluster default, or with the standing answer listed in line 4 of the
+first instruction, and raise any other question to the lead. A single window that does not belong to a cluster asks as each
 skill's procedure says. A push after an amend remains a stop point of `AGENTS.md`.
 
 **Changes to an ADR body, and wording that hits a stop point** (`AGENTS.md` *Stop points*), go to the lead before the
@@ -142,7 +142,7 @@ gh pr checks <PR> --json name,state,link
 #<PR>（worker<N>）: merge 可 head <SHA>
 CI: SUCCESS=<n> SKIPPED=<n> FAILURE・PENDING 0 / CANCELLED <0 か「取り消された sibling の run の行だけ（run ID 2つ）」> / 所見コメント: なし
 issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
-レビュー: impl <範囲・モデル>・指摘 <n> 件・直した <n> 件 / test <同じ形か「対象なし」> / 省いたもの <無し か、スキルと理由> / 難易度とモデル: <低|通常|高>・<モデル>
+レビュー: impl <範囲・モデル・指摘 <n> 件・直した <n> 件 | 省略> / test <同じ形 | 省略 | 対象なし（テストの変更が無い）> / 省いた理由: <無ければ「無し」> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
 順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
 ```
@@ -189,7 +189,7 @@ Write the admission item on the last line when you touched a file that the promo
 - **When the owner types an instruction in this window, it is an interrupt.** The normal route is through the lead
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §1). Follow the owner's words, send them to the lead at
   once, unchanged, and keep them in the run record.
-  Text that starts with `転送（配送の失敗）` is not an interrupt; treat it as a message from the window it names
+  Text whose first line has the full form `転送（配送の失敗） 元の窓: <名前>` is not an interrupt; treat it as a message from the window it names
   (`/cluster-bootstrap` 1.6).
 - **When a relayed answer is not enough for an operation** (for example, this window's rules stop a change to `AGENTS.md`),
   do not work around it and do not ask the owner to type here. Tell the lead what stopped it, and go on with the rest.
@@ -198,10 +198,11 @@ Write the admission item on the last line when you touched a file that the promo
 
 ## 5. Reviews
 
-- **Every PR goes through both `/impl-review` and `/test-review`** (a standing answer of `/cluster-bootstrap` §2).
-  If there are no test changes, write "test は対象なし".
+- **Run both `/impl-review` and `/test-review` on every PR, without asking.** This is the cluster default. Only when there are
+  no test changes, write "test は対象なし" instead of running `/test-review`.
 - **On a small change, you may skip either one without asking.** Small means spelling-only or name-only fixes, or a few
-  lines of docs. Being docs-only is not a reason to skip; only being small is. Anything that touches control flow,
+  lines of docs. Being docs-only is not a reason to skip; only a small change can be
+  skipped without asking. Anything that touches control flow,
   permissions, check verdicts, or a new group of tests is not small. If you skip, put a "省略と見積もり" section in the PR
   body and write the skipped skill, the reason, and the expected return. The lead accepts only a record in this form as a
   skip.

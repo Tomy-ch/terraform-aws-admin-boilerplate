@@ -8,8 +8,8 @@ What is written here is how reviews are run in a cluster, and what was learned o
 
 ## 1. What to run
 
-- `AGENTS.md` *Review arrangement* requires asking which skills to run. The answer in a cluster (both; when skipping,
-  "省略と見積もり") is owned by `/cluster-worker` §5 and `/cluster-bootstrap` §2. A single window asks as `AGENTS.md`
+- `AGENTS.md` *Review arrangement* requires asking which skills to run. The cluster default and the rule for skipping
+  are owned by `/cluster-worker` §5. A single window asks as `AGENTS.md`
   says.
 - `/settle-comments` is not subject to the estimate; run it unconditionally at the end of implementing (before commit
   and review). Apply only deletions and shortenings, and
@@ -89,6 +89,9 @@ lead checks it before approving.
   edge differences that do not change the meaning of the feature, and list the forms you did not adopt in the body.
 - If the side that checks a deliberately broken form is code on the PR side, it could be passed by rewriting the check.
   You may write it under "保証しないこと" and stop the rounds.
+- **Before a fourth re-review of responses, send the lead three lines**: the findings that remain, why to go on, and a plan
+  that changes the design. Go on or stop on the lead's answer. Write the findings left after stopping in the PR body, with
+  the reason for each.
 - When findings keep hitting the same spot, changing the design takes fewer rounds.
 - Behavior-preserving fixes in response to findings from Sonar and the like (splitting a function, replacing with a
   constant) get one review at low reasoning effort. Do not re-review comment-only fixes.

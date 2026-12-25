@@ -121,7 +121,7 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 ### 1.4 Asking for the standing answers
 
 Before sending the first brief, the lead asks the owner once for each row of the §2 table whose handling is
-"standing answer" (do not ask about the "the lead answers" or "stays with the owner" rows. Never make a stop-point or
+"standing answer" (do not ask about the "cluster default", "the lead answers" or "stays with the owner" rows. Never make a stop-point or
 trip-wire row a standing answer) (you may batch them into AskUserQuestion). Copy the owner's answer text as is into
 the standing-answers section of the ledger. A row with no answer does not become a standing answer — every time that
 question comes up, raise it to the owner through the lead (`/cluster-lead` §3).
@@ -189,6 +189,8 @@ change — only who answers, and when, changes.
 
 - **Standing answer**: the owner answered once for the cluster. The worker does not ask the question and proceeds on
   the answer (by flag, where a flag can carry it).
+- **Cluster default**: these skills set it. The lead does not ask the owner for it, and the worker follows it without a row
+  in line 4. If the owner gave this cluster a different answer, that answer wins; the lead puts it in line 4 and the ledger.
 - **The lead answers**: the worker puts the question to the lead and proceeds on the lead's answer.
 - **Stays with the owner**: raise it to the owner through the lead.
 
@@ -197,7 +199,7 @@ change — only who answers, and when, changes.
 | `/impl-issue` stop 1 (Step 0) | The four modes and the Codex model | The lead answers (line 3 of the first brief) |
 | `/impl-issue` stop 2 (Step 3) | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
 | `/impl-issue` stop 3 (Step 4) | A trip-wire that stops the work | Stays with the owner |
-| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Standing answer: both `/impl-review` and `/test-review`. The form for skipping one is in `/cluster-worker` §5 |
+| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
 | `/impl-issue` *Seams* (the PR seam) | Whether to compact once the PR is open | Standing answer: do not ask. Write the run record and continue (`/cluster-worker` §8) |
 | `/impl-issue` stop 5 (Step 8) | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
 | `/impl-issue` stop 5 (Step 8) | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
@@ -218,9 +220,10 @@ change — only who answers, and when, changes.
 | `/settle-comments` Step 0 | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
-- **A standing answer is effective only inside the cluster where the owner gave it.** Any row not listed in line 4 of
+- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.
-- **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers
+- **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
+  cluster defaults
   into a single window.
 - When the owner revises an answer, the lead relays it to every worker in the original words and corrects the ledger.
 

@@ -37,7 +37,8 @@ gh pr checks <PR> --json name,state,link
   from the checkout line in the job log (`Merge <head> into <current-line-head>`). Use reopening only to start CI on a
   head that has no run.
 - **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
-  Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
+  For test, `対象なし` is enough only when the diff has no test changes. A skip on a change that is not small needs the owner's
+  answer in the section. Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
   after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.

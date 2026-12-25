@@ -93,9 +93,10 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   gh pr edit <PR> --body-file <scratchpad>/body.md
   ```
 
-- Editing the body re-runs PR Gate, and the run in progress is cancelled. Editing the body right after a push starts two
-  runs for the new head and one is cancelled. **Edit the body before the push**, or edit it once, all together, after
-  reading the CI results. After editing, send `merge 可` only once the new run is green.
+- **Do not edit the title or body right after a push.** An edit starts PR Gate too, so the new head gets two runs and one is
+  cancelled; the gate can read the cancelled one and turn red (ADR-0603 decision 17). Edit before the push, or once, all
+  together, after the checks finish. If it turned red, follow the rule for a cancelled sibling run
+  (`/cluster-worker` §3). After editing, send `merge 可` only once the new run is green.
 - Neither `gh pr view` nor `gh issue view` can use `--comments` and `--json` together. Read comments with
   `--json comments`.
 
