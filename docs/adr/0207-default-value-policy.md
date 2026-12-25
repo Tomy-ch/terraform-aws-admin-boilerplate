@@ -1,4 +1,4 @@
-# ADR-0207: 設定値は公式ベストプラクティスを根拠に決定し、利用者へ公開しない
+# ADR-0207: Decide setting values on the grounds of official best practices, and do not expose them to users
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,182 +7,182 @@
 
 ## Context
 
-設定値の決定には2つの方向がある。
+There are two directions for deciding setting values.
 
-1. 利用者へ選択肢として公開し、判断を委ねる
-2. boilerplate側で決定し、公開しない
+1. Expose them to users as choices and leave the judgment to them
+2. Decide them on the boilerplate's side and do not expose them
 
-(1) を既定にすると、公開variableは増え続ける。しかし多くの設定値には、AWSまたはTerraform側に明確な推奨が存在し、利用者が判断する余地は実際には存在しない。TLS policy、暗号化の有効化、public access blockなどがこれに当たる。これらを公開することは、「利用者に判断させている」のではなく「誤設定の経路を提供している」に近い。
+If (1) is the default, public variables keep growing. But many setting values have a clear recommendation on the AWS or Terraform side, and there is in fact no room for the user to judge. TLS policy, enabling encryption and public access block are examples. Exposing these is closer to "providing a path to misconfiguration" than to "letting the user judge".
 
-一方で、Terraform Providerのdefault値をそのまま使うことは、公式ベストプラクティスに従うことと同義ではない。Provider defaultは以下の理由で決まっていることがある。
+On the other hand, using the Terraform Provider's default values as they are is not the same as following official best practices. Provider defaults are sometimes decided for the following reasons.
 
-- 後方互換性の維持
-- AWS API側のdefaultの反映
-- historicalな挙動の維持
-- optional fieldの省略
+- Maintaining backward compatibility
+- Reflecting the AWS API's default
+- Maintaining historical behavior
+- Omitting optional fields
 
-したがって「明示的に設定しない」という選択は、「推奨値を採用した」ことを意味しない。
+So the choice "do not set it explicitly" does not mean "the recommended value was adopted".
 
-また、公式推奨は不変ではない。AWSサービス、Provider、公式実装の更新により推奨構成は変化する。この変化をboilerplate内部で吸収できる設計にしておく必要がある。
+Also, official recommendations are not fixed. Recommended configurations change with updates to AWS services, the Provider and official implementations. The design must let the boilerplate absorb this change internally.
 
 ## Decision
 
-### 基本方針
+### Basic policy
 
-1. 設定値は、原則として公式ドキュメントおよび公式実装で推奨されるベストプラクティスに従う。
+1. As a rule, setting values follow the best practices recommended in official documentation and official implementations.
 
    > Prefer official best-practice defaults over user configurability.
 
-2. 「公式」の定義はADR-0206 決定3に従う。
+2. The definition of "official" follows ADR-0206 decision 3.
 
-### 決定優先順位
+### Order of priority for decisions
 
-3. 設定値は以下の順で決定する。
+3. Setting values are decided in the following order.
 
-   1. AWS公式の明示的な推奨値・ベストプラクティス
-   2. AWS Well-Architected Framework、AWS Security Reference Architecture 等の公式設計指針と、AWS Security Hub のセキュリティ標準（AWS Foundational Security Best Practices、CIS AWS Foundations Benchmark）。1 と食い違う場合は 1 に従う
-   3. AWS公式Terraform moduleの最新実装
-   4. HashiCorp / Terraform AWS Provider の公式ドキュメント
-   5. AWSサービス固有の公式セキュリティガイド
-   6. 明確な公式推奨が存在しない場合のみ、独自判断
+   1. AWS's explicit official recommended values and best practices
+   2. Official design guidance such as the AWS Well-Architected Framework and the AWS Security Reference Architecture, and the security standards of AWS Security Hub (AWS Foundational Security Best Practices, CIS AWS Foundations Benchmark). Where they disagree with 1, follow 1
+   3. The latest implementation of AWS's official Terraform modules
+   4. The official documentation of HashiCorp / the Terraform AWS Provider
+   5. Official security guides specific to an AWS service
+   6. Own judgment, only when no clear official recommendation exists
 
-4. 独自判断（優先順位6）を採用した場合、その理由を当該ユースケースの設計記録またはADRへ残す。
+4. When own judgment (priority 6) is adopted, record the reason in the design record or ADR of the use case concerned.
 
-### Provider defaultの扱い
+### Handling Provider defaults
 
-5. Provider defaultへ無条件に依存しない。boilerplateとして保証したい値は、Provider defaultと一致する場合であっても明示的に設定する。
-6. 明示設定の対象は、少なくとも以下とする。
+5. Do not depend unconditionally on Provider defaults. Values the boilerplate wants to guarantee are set explicitly, even when they match the Provider default.
+6. The targets of explicit setting are at least the following.
 
-   - security invariantに関わる設定
-   - reliability invariantに関わる設定
-   - Provider majorversion更新で変化し得る設定
+   - Settings involved in security invariants
+   - Settings involved in reliability invariants
+   - Settings that may change with a Provider major version update
 
-### 公開の基準
+### Criteria for exposure
 
-7. 公式推奨で一意に決まる値は、利用者へ公開しない。boilerplate内部で固定する。対象の例は以下。
+7. Values uniquely determined by official recommendations are not exposed to users. They are fixed inside the boilerplate. Examples of targets are the following.
 
    - TLS policy
-   - 暗号化の有効・無効
+   - Encryption enabled / disabled
    - public access block
-   - log の暗号化
-   - secure transport の要求
+   - Log encryption
+   - Requiring secure transport
 
-8. 利用者へ公開するのは、原則として利用者固有の要件に属する入力に限る。
+8. As a rule, only inputs that belong to the user's own requirements are exposed to users.
 
    - workload size
    - business requirement
    - availability requirement
    - retention requirement
    - scaling requirement
-   - domain固有の設定（ドメイン名、識別子など）
+   - Domain-specific settings (domain names, identifiers, and so on)
 
-9. すなわち、利用者に入力させるのは「インフラの正しい設定方法」ではなく「利用者固有の要件」とする。
-10. 新しいvariableまたは設定値を追加する前に、以下を確認する。
+9. That is, what users are made to input is "the user's own requirements", not "the correct way to configure infrastructure".
+10. Before adding a new variable or setting value, confirm the following.
 
-    1. AWS公式の推奨値は存在するか。
-    2. 公式推奨値で固定できない理由は何か。
-    3. この値は本当に利用者固有の要件か。
-    4. Provider resourceのparameterをそのまま露出しようとしていないか。
-    5. enum等の有限な型へ閉じられないか。
-    6. 安全なdefaultをboilerplate側で決められないか。
-    7. 利用者が誤設定した際に security / reliability invariant を壊さないか。
-    8. この設定を Contract Test または Policy Test で検証できるか。
-    9. 公式推奨が将来変わった場合に、boilerplate内部で追従できるか。
+    1. Does an AWS official recommended value exist?
+    2. What is the reason it cannot be fixed to the official recommended value?
+    3. Is this value really the user's own requirement?
+    4. Is it not trying to expose a Provider resource's parameter as it is?
+    5. Can it not be closed into a finite type such as an enum?
+    6. Can the boilerplate side not decide a safe default?
+    7. Does a user's misconfiguration not break a security / reliability invariant?
+    8. Can this setting be verified by a Contract Test or Policy Test?
+    9. If the official recommendation changes in the future, can the boilerplate follow it internally?
 
-### 推奨から外れる場合
+### Deviating from the recommendation
 
-11. 公式推奨から外れる構成を採用する場合、暗黙に行わない。以下を当該ユースケースのADRへ記録する。
+11. A configuration that deviates from an official recommendation is not adopted implicitly. Record the following in the ADR of the use case concerned.
 
-    - どの公式推奨から外れるのか
-    - なぜ外れる必要があるのか
-    - どのユースケース上の制約によるものか
-    - security / availability / cost への影響
-    - 代替案
-    - 見直し条件
+    - Which official recommendation it deviates from
+    - Why it needs to deviate
+    - Which use case constraint it comes from
+    - The impact on security / availability / cost
+    - Alternatives
+    - Conditions for revisiting
 
-    一般 module（ADR-0102 決定15）が公式推奨から外れる構成を持つ場合は、その module を使うすべてのユースケースが逸脱を引き継ぐので、同じ項目を当該 module の `README.md` へ記録する。その逸脱がユースケース上の制約に由来するなら、そのユースケースの ADR にも記録し、module の記録はそこを参照する。
+    When a general module (ADR-0102 decision 15) has a configuration that deviates from an official recommendation, every use case that uses that module inherits the deviation, so record the same items in that module's `README.md`. If the deviation comes from a use case constraint, also record it in that use case's ADR, and the module's record refers there.
 
-### コストとの関係
+### Relation to cost
 
-12. 公式ベストプラクティスが常に最小コストであるとは限らない。以下を分離して扱う。
+12. Official best practices are not always the lowest cost. Treat the following separately.
 
-    | 分類 | 扱い |
+    | Category | Handling |
     | --- | --- |
-    | Security / Reliability invariant | 原則として維持する |
-    | Performance recommendation | ユースケース依存で判断する |
-    | Cost optimization | ユースケースのSLOと規模に応じて判断する |
+    | Security / Reliability invariant | Maintain as a rule |
+    | Performance recommendation | Judge per use case |
+    | Cost optimization | Judge according to the use case's SLO and scale |
 
-13. Multi-AZ、NAT Gateway、backup retention、cross-region replication、enhanced monitoring、log retention 等については、公式推奨を理解したうえで対象ユースケースの要件に合わせて採否を決定する。
-14. コストを理由に推奨構成を外す場合、「高コストだから削る」ではなく「どの保証を削ることになるか」を明示して判断する。
+13. For Multi-AZ, NAT Gateway, backup retention, cross-region replication, enhanced monitoring, log retention and the like, decide adoption according to the target use case's requirements after understanding the official recommendation.
+14. When dropping a recommended configuration for cost reasons, decide by stating explicitly "which guarantee is being dropped", not "drop it because it is expensive".
 
-### versioning
+### Versioning
 
-15. 設定値の決定時には、以下をboilerplate内部の記録として残す（ADR-0206 決定8と同一の記録へまとめてよい）。
+15. When deciding a setting value, keep the following as a record inside the boilerplate (it may be combined into the same record as ADR-0206 decision 8).
 
-    - 参照した公式ドキュメント
-    - 参照した公式実装のversion
-    - AWS Provider version
-    - 判断時点
-    - 採用した推奨設定
+    - The official documentation consulted
+    - The version of the official implementation consulted
+    - The AWS Provider version
+    - The time of the judgment
+    - The recommended settings adopted
 
-16. 参照したversionそのものを利用者への公開契約として露出しない。
-17. 公式推奨の変化に伴うdefault値の変更は、公開契約を変えない限り破壊的変更としない（ADR-0202 決定5）。ただし、適用時にresource置換を伴う場合はADR-0202 決定8に従う。
+16. Do not expose the consulted version itself as a public contract to users.
+17. A change of default value that follows a change in official recommendations is not a breaking change as long as it does not change the public contract (ADR-0202 decision 5). However, if applying it involves resource replacement, follow ADR-0202 decision 8.
 
-### ログの保持
+### Log retention
 
-18. CloudWatch Logs の Log Group は、保持の日数を明示し、無期限を選ばない。日数はユースケースの要件で決める（決定13）。plan では保持を書かない Log Group と無期限を明示した Log Group が同じ値（`0`）に見え、区別できないためである。
+18. A CloudWatch Logs Log Group states its retention in days explicitly and does not choose unlimited. The number of days is decided by the use case's requirements (decision 13). This is because in a plan, a Log Group that does not write retention and a Log Group that states unlimited explicitly look like the same value (`0`) and cannot be told apart.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 設定値を可能な限り利用者へ公開する
+### Option A: Expose setting values to users as much as possible
 
-利用者の制御範囲は最大になるが、公開variableが増加し、誤設定経路が増える。ADR-0101・ADR-0201と整合しない。
+The user's scope of control is maximized, but public variables increase and paths to misconfiguration increase. It is not consistent with ADR-0101 and ADR-0201.
 
-### 案B: Provider defaultへ委ねる（明示設定しない）
+### Option B: Leave it to Provider defaults (do not set explicitly)
 
-コード量は最小。ただしProviderの都合で挙動が変化し得るため、再現性とsecurity invariantを保証できない。「設定していない」と「推奨値を選んだ」が区別できなくなる。
+The least code. But behavior may change for the Provider's reasons, so reproducibility and security invariants cannot be guaranteed. "Not set" and "chose the recommended value" can no longer be told apart.
 
-### 案C: 安全なdefaultを設定しつつ、全項目を上書き可能にする
+### Option C: Set safe defaults while making every item overridable
 
-移行しやすいが、上書き経路が既定の利用形態になった時点で保証が失われる（ADR-0101 案B、ADR-0204と同じ帰結）。
+Easy to migrate, but the guarantee is lost once the override path becomes the default form of use (the same outcome as ADR-0101 Option B and ADR-0204).
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 全公開 | 案B: Provider default | 案C: default + 上書き可 | 採用案: 内部固定 |
+| Axis | Option A: expose all | Option B: Provider default | Option C: default + overridable | Adopted: fixed internally |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 中（不定） | 低 | 高 |
-| Reproducibility | 中 | 低 | 中 | 高 |
-| Contract Clarity | 低 | 低 | 中 | 高 |
-| Cognitive Load | 高 | 低 | 高 | 低 |
-| Upgradeability | 低 | 低 | 低 | 高（内部で吸収） |
-| Testability | 低 | 中 | 低 | 高 |
+| Security | Low | Medium (indeterminate) | Low | High |
+| Reproducibility | Medium | Low | Medium | High |
+| Contract Clarity | Low | Low | Medium | High |
+| Cognitive Load | High | Low | High | Low |
+| Upgradeability | Low | Low | Low | High (absorbed internally) |
+| Testability | Low | Medium | Low | High |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 利用者が推奨値を上書きできること
-- 設定値の判断を利用者へ委ねる選択肢
-- Provider defaultに任せることによる実装量の削減
+- Users being able to override recommended values
+- The option of leaving the judgment of setting values to users
+- The reduction in implementation volume from leaving things to Provider defaults
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 公開していない設定値が、記録された根拠に基づいて決定されていること
-- 保証しないこと: 利用者ごとの個別最適化された設定値
+- Guaranteed: setting values that are not exposed are decided on recorded grounds
+- Not guaranteed: setting values individually optimized per user
 
-## 検証方法
+## Verification
 
-- Policy Test: security / reliability invariant に関わる設定が、明示的に期待値で設定されていることを検証する（Provider defaultへの暗黙依存を検出する）。
-- Contract Test: 公開variableの数と内容をsnapshotとして固定し、「推奨で一意に決まる値」の公開を検出可能にする。
-- Unit Test: default値から導出される構成をplanレベルで検証する。
-- Static Analysis: 各ユースケースに設定値の根拠記録が存在することを検査する。
-- Policy Test（`plan.log_group`、`PLAN-LOGS-01`）: すべての Log Group の保持の日数が 1 以上の数であること（決定18）
+- Policy Test: verify that settings involved in security / reliability invariants are set explicitly to the expected values (detect implicit dependence on Provider defaults).
+- Contract Test: fix the number and content of public variables as a snapshot, so that the exposure of "values uniquely determined by the recommendation" can be detected.
+- Unit Test: verify the configuration derived from default values at the plan level.
+- Static Analysis: check that each use case has a record of the grounds for its setting values.
+- Policy Test (`plan.log_group`, `PLAN-LOGS-01`): the retention in days of every Log Group is a number of 1 or more (decision 18)
 
-## 影響
+## Consequences
 
-- 公開variableの追加には、決定10の確認を通過する必要がある。
-- 公式推奨の更新は、boilerplate内部のdefault変更として反映される。
-- 利用者側の入力は、要件の宣言に近い形になる。
+- Adding a public variable requires passing the confirmation of decision 10.
+- Updates to official recommendations are reflected as default changes inside the boilerplate.
+- Users' inputs take a form close to a declaration of requirements.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 公式推奨で一意に決まると判断した値について、ユースケース間で要求が分岐した場合
-- 公式推奨の変化により、default変更がresource置換を頻繁に伴うようになった場合
+- When, for a value judged to be uniquely determined by official recommendations, the requirements diverge between use cases
+- When changes in official recommendations make default changes frequently involve resource replacement

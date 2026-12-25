@@ -158,6 +158,15 @@ func TestDecl_check(t *testing.T) {
 		d := Decl{CommonChecks: []string{"a"}, Usecases: map[string]Usecase{" ": {Packages: []string{"p"}}}}
 		require.ErrorIs(t, d.check(), ErrShape)
 	})
+
+	t.Run("理由の空と名前の重なりが両方あれば、理由の空を先に報告する", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{CommonChecks: []string{"a"}, OtherChecks: map[string]string{"a": ""}, Usecases: map[string]Usecase{"u": {Packages: []string{"p"}}}}
+		err := d.check()
+		require.ErrorIs(t, err, ErrShape)
+		assert.Contains(t, err.Error(), `other_checks に空の名前か理由があります（"a"）`)
+		assert.NotContains(t, err.Error(), "common_checks と other_checks の両方にあります")
+	})
 }
 
 func Test_uniqueNames(t *testing.T) {
@@ -193,6 +202,91 @@ func Test_noDuplicateKeys(t *testing.T) {
 		t.Run(name+"なら ErrShape を返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, noDuplicateKeys([]byte(raw)), ErrShape)
+		})
+	}
+}
+
+func TestDecl_checkUsecases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前と packages の揃った usecase は誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{Usecases: map[string]Usecase{"a": {Packages: []string{"plan.a"}}}}
+		require.NoError(t, d.checkUsecases())
+	})
+
+	for name, u := range map[string]map[string]Usecase{
+		"空の名前":         {" ": {Packages: []string{"plan.a"}}},
+		"空の packages":  {"a": {}},
+		"重なる packages": {"a": {Packages: []string{"plan.a", "plan.a"}}},
+	} {
+		t.Run(name+"は ErrShape", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, Decl{Usecases: u}.checkUsecases(), ErrShape)
+		})
+	}
+}
+
+func TestDecl_checkReasons(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前と理由が揃えば誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{OtherChecks: map[string]string{"go-lint": "理由"}, ExcludedUsecases: map[string]string{}, ExcludedPackages: map[string]string{"plan.x": "理由"}}
+		require.NoError(t, d.checkReasons())
+	})
+
+	for name, d := range map[string]Decl{
+		"other_checks の空の理由":      {OtherChecks: map[string]string{"go-lint": " "}},
+		"excluded_usecases の空の名前": {ExcludedUsecases: map[string]string{"": "理由"}},
+		"excluded_packages の空の理由": {ExcludedPackages: map[string]string{"plan.x": ""}},
+	} {
+		t.Run(name+"は ErrShape", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, d.checkReasons(), ErrShape)
+		})
+	}
+}
+
+func TestDecl_checkNameOverlaps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("重なりが無ければ誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{CommonChecks: []string{"a"}, OtherChecks: map[string]string{"b": "理由"}, Usecases: map[string]Usecase{"u": {}}, ExcludedUsecases: map[string]string{"v": "理由"}}
+		require.NoError(t, d.checkNameOverlaps())
+	})
+
+	t.Run("common_checks と other_checks の両方の検査は ErrShape", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{CommonChecks: []string{"a"}, OtherChecks: map[string]string{"a": "理由"}}
+		require.ErrorIs(t, d.checkNameOverlaps(), ErrShape)
+	})
+
+	t.Run("usecases と excluded_usecases の両方の usecase は ErrShape", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{Usecases: map[string]Usecase{"u": {}}, ExcludedUsecases: map[string]string{"u": "理由"}}
+		require.ErrorIs(t, d.checkNameOverlaps(), ErrShape)
+	})
+}
+
+func TestDecl_checkPackageOverlaps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("重なりが無ければ誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		d := Decl{CommonPackages: []string{"plan.c"}, Usecases: map[string]Usecase{"u": {Packages: []string{"plan.u"}}}, ExcludedPackages: map[string]string{"plan.x": "理由"}}
+		require.NoError(t, d.checkPackageOverlaps())
+	})
+
+	for name, d := range map[string]Decl{
+		"common_packages と usecases":          {CommonPackages: []string{"plan.u"}, Usecases: map[string]Usecase{"u": {Packages: []string{"plan.u"}}}},
+		"common_packages と excluded_packages": {CommonPackages: []string{"plan.x"}, ExcludedPackages: map[string]string{"plan.x": "理由"}},
+		"usecases と excluded_packages":        {Usecases: map[string]Usecase{"u": {Packages: []string{"plan.u"}}}, ExcludedPackages: map[string]string{"plan.u": "理由"}},
+	} {
+		t.Run(name+"の両方の package は ErrShape", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, d.checkPackageOverlaps(), ErrShape)
 		})
 	}
 }

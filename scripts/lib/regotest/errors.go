@@ -1,6 +1,6 @@
 package regotest
 
-import "terraform-aws-boilerplate/scripts/lib/xerrors"
+import "scripts/lib/xerrors"
 
 // 呼び出し側の終了コードは、ErrFailed を 1（検査が落ちた）、ほかを 2 にする。
 var (

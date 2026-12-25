@@ -1,4 +1,4 @@
-# ADR-0205: 外部Terraform moduleへ依存しない
+# ADR-0205: Do not depend on external Terraform modules
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,107 +7,107 @@
 
 ## Context
 
-Terraformには、AWS公式・HashiCorp公式・community製の再利用moduleが多数存在する。これらを実行時依存として採用すると、実装コストは下がる一方で、次の追従義務が発生する。
+Terraform has many reusable modules, official from AWS, official from HashiCorp, and community-made. Adopting them as runtime dependencies lowers the implementation cost, but creates the following obligations to follow.
 
-- 外部moduleのinterface変更
-- 外部moduleの内部resource構成変更
-- 外部moduleのdefault値変更
-- 外部moduleのupgrade対応（Provider互換、Terraform version互換）
-- 外部moduleがサポートしないユースケースの発生
+- Interface changes of the external module
+- Changes to the external module's internal resource configuration
+- Changes to the external module's default values
+- Upgrades of the external module (Provider compatibility, Terraform version compatibility)
+- Use cases the external module does not support
 
-これらはいずれも、本リポジトリの設計判断とは無関係な理由で発生する。
+All of these arise for reasons unrelated to this repository's design decisions.
 
-さらに本質的な問題として、外部moduleが持つ汎用性がそのまま流入する。汎用moduleは多様な利用者を対象とするため、自由度・default値・resource構成の選択が「誰に対しても妥当」な方向へ設計される。本リポジトリは自由度を制限することで保証範囲を確保する戦略（ADR-0101）を採るため、この性質は直接的に対立する。
+A more fundamental problem is that the generality of the external module flows in as it is. A generic module targets diverse users, so its freedom, default values and choice of resource configuration are designed toward "reasonable for anyone". This repository takes the strategy of securing its guarantee scope by restricting freedom (ADR-0101), so this property is in direct conflict.
 
-また、外部moduleは内部resource構成を自身の契約として持つ。これを取り込むと、内部構成を実装詳細として扱う決定（ADR-0202）が、外部moduleの層で成立しなくなる。
+Also, an external module holds its internal resource configuration as its own contract. Taking it in means that the decision to treat internal configuration as an implementation detail (ADR-0202) does not hold at the external module's layer.
 
 ## Decision
 
-### module依存
+### Module dependencies
 
-1. 実行時依存としてのTerraform moduleを採用しない。対象は publisherを問わない（AWS公式、HashiCorp公式、community製、社内外を問わない）。
-2. utility系module（命名、tag生成、CIDR計算など、resourceを生成しないものを含む）も同様に採用しない。
-3. `module` blockの `source` は、リポジトリ内の相対パスに限る。Terraform Registry、Git URL、HTTP、S3等の外部sourceを使用しない。
-4. 外部moduleのforkおよびvendoringも、「外部moduleへの依存」として扱い採用しない。必要な知見はADR-0206に従い、参照実装として取り込む。
-5. 本ADRに例外条項を設けない。例外が必要と判断した場合、本ADRをsupersedeする新規ADRとして、許容する依存の範囲・選定基準・upgrade責務・security対応の手順を定義する。
+1. Do not adopt Terraform modules as runtime dependencies. This applies regardless of publisher (AWS official, HashiCorp official, community-made, internal or external).
+2. Do not adopt utility modules either (including ones that create no resources, such as naming, tag generation and CIDR calculation).
+3. The `source` of a `module` block is limited to a relative path within the repository. Do not use external sources such as the Terraform Registry, Git URLs, HTTP or S3.
+4. Forking and vendoring an external module are also treated as "depending on an external module" and are not adopted. Take in the needed knowledge as a reference implementation per ADR-0206.
+5. This ADR has no exception clause. If an exception is judged necessary, define the scope of allowed dependencies, the selection criteria, the upgrade responsibility and the security response procedure in a new ADR that supersedes this ADR.
 
-### provider依存
+### Provider dependencies
 
-6. providerはdependencyとして採用する。moduleとproviderを同一視しない。両者の差は次のとおりとする。
+6. Adopt providers as dependencies. Do not treat modules and providers as the same. The differences between them are as follows.
 
-   | 観点 | 外部module | provider |
+   | Aspect | External module | Provider |
    | --- | --- | --- |
-   | 提供するもの | resource構成と抽象化の選択 | AWS APIへのアクセス手段 |
-   | 代替可能性 | 自前実装で代替可能 | 代替不可 |
-   | 契約への影響 | 内部構成が外部契約に従属する | resource schemaのみに従属する |
-   | 設計判断の所有 | 外部 | 本リポジトリ |
+   | What it provides | A choice of resource configuration and abstraction | A means of access to the AWS API |
+   | Replaceability | Replaceable by an in-house implementation | Not replaceable |
+   | Effect on the contract | The internal configuration is subordinate to an external contract | Subordinate only to the resource schema |
+   | Ownership of design decisions | External | This repository |
 
-7. 各moduleは、使用するProviderについて `required_providers` にversion制約を宣言する。下限は、moduleが実際に使う引数と振る舞いから導いた版とし、互換性を破壊し得るmajor更新を除外する形とする。上限を過度に固定しない。テストに使うProviderの版は決定9 に従う。
-8. `required_version`（Terraform本体）も同様に、module本体・そのテスト・呼び出すmoduleが実際に使う機能から導いた下限を宣言する。rootでは、そのrootの実行に要る前提を含む。テストに使うTerraformの版は manifest の pin（ADR-0502 決定2）とする。
-9. lock fileは、envとreferenceのroot（apply の起点、またはテストのfixtureとして `terraform init` を行う単位）で管理する。referenceはテストのfixtureを兼ねる（ADR-0401 決定10）。root でない module のディレクトリではlock fileを管理しない。provider の版の正本は `providers/.terraform.lock.hcl` の1つとし、各 provider の版を `providers/providers.toml` が1つに固定する。root の lock は正本と同じ内容とする。テストのために root でない module で行う init は、正本をそのディレクトリへ写し、`-lockfile=readonly` で行う。正本が固定する版は、公開からの待機期間に照らす（ADR-0702）。
-10. providerのversion更新は、ADR-0401の各テストレイヤーを通過することを条件とする。
+7. Each module declares version constraints in `required_providers` for the Providers it uses. The lower bound is the version derived from the arguments and behavior the module actually uses, in a form that excludes major updates that may break compatibility. Do not pin the upper bound excessively. The Provider version used for tests follows decision 9.
+8. Likewise, `required_version` (Terraform itself) declares a lower bound derived from the features that the module body, its tests and the modules it calls actually use. In a root, this includes the prerequisites needed to run that root. The Terraform version used for tests is the manifest pin (ADR-0502 decision 2).
+9. Lock files are managed in env and reference roots (the units that are the starting point of apply, or that run `terraform init` as test fixtures). A reference doubles as a test fixture (ADR-0401 decision 10). Lock files are not managed in the directories of modules that are not roots. The canonical of provider versions is the single `providers/.terraform.lock.hcl`, and `providers/providers.toml` pins each provider to one version. A root's lock has the same content as the canonical. An init done in a non-root module for tests copies the canonical into that directory and runs with `-lockfile=readonly`. The versions the canonical pins are checked against the waiting period since publication (ADR-0702).
+10. A provider version update is conditional on passing each test layer of ADR-0401.
 
-### 重複の扱い
+### Handling duplication
 
-11. 外部moduleを使わないことにより、リポジトリ内で類似実装が生じることを許容する。実装の重複のみを理由に共通化しない。
-12. 共通化はarchitecture invariantの共有を根拠に行い、共通化の単位は一般module（`modules/<module>/`）とする。一般moduleもリポジトリ内部の実装詳細である（ADR-0102 決定9・12・15）。
+11. Accept that not using external modules produces similar implementations within the repository. Do not consolidate code only because the implementation is duplicated.
+12. Consolidation is grounded in sharing an architecture invariant, and the unit of consolidation is a general module (`modules/<module>/`). A general module is also an internal implementation detail of the repository (ADR-0102 decisions 9, 12 and 15).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 公式moduleを実行時依存として採用する
+### Option A: Adopt official modules as runtime dependencies
 
-実装コストと初期の網羅性で優位。ただし公開契約・default値・内部構成の決定権が外部へ移り、ADR-0201 / 0005 / 0006 / 0010 / 0011 のいずれも、外部module層では保証できない。security fixの適用タイミングも外部のrelease cycleに従属する。
+Superior in implementation cost and initial coverage. But the authority over the public contract, default values and internal configuration moves outside, and none of ADR-0201 / 0202 / 0203 / 0207 / 0301 can be guaranteed at the external module layer. The timing of applying security fixes also becomes subordinate to the external release cycle.
 
-### 案B: 公式moduleをforkして利用する
+### Option B: Fork official modules and use them
 
-変更の自由度は得られるが、upstream追従のコストを継続的に負う。fork時点の汎用性は残り、ADR-0101の方向性と一致しない。実質的に「自前実装 + 追従義務」となり、利点が相殺される。
+Freedom to change is gained, but the cost of following upstream is carried continuously. The generality at the time of the fork remains, which does not match the direction of ADR-0101. In effect it becomes "in-house implementation + an obligation to follow", and the benefits cancel out.
 
-### 案C: utility系moduleのみ許容する
+### Option C: Allow utility modules only
 
-resourceを生成しないため影響は小さいように見えるが、依存管理・supply chain・version追従の仕組みを結局導入する必要がある。導入した仕組みは、resource生成moduleへの拡大圧力を持つ。
+Since they create no resources, the impact seems small, but mechanisms for dependency management, supply chain and version following must be introduced after all. Once introduced, those mechanisms carry pressure to expand to resource-creating modules.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 公式module依存 | 案B: fork | 案C: utilityのみ | 採用案: 依存しない |
+| Axis | Option A: depend on official modules | Option B: fork | Option C: utility only | Adopted: no dependency |
 | --- | --- | --- | --- | --- |
-| Security | 中（外部release依存） | 中 | 中 | 高（構成を所有） |
-| Contract Clarity | 低 | 中 | 中 | 高 |
-| Maintainability | 中（初期は高、追従で低下） | 低 | 中 | 中 |
-| Upgradeability | 低 | 低 | 中 | 高 |
-| Scope Control | 低（汎用性が流入） | 低 | 中 | 高 |
-| Reproducibility | 中 | 中 | 中 | 高 |
-| 実装コスト | 低 | 中 | 低 | 高（意図的に受容） |
+| Security | Medium (depends on external releases) | Medium | Medium | High (owns the configuration) |
+| Contract Clarity | Low | Medium | Medium | High |
+| Maintainability | Medium (high at first, falls with following) | Low | Medium | Medium |
+| Upgradeability | Low | Low | Medium | High |
+| Scope Control | Low (generality flows in) | Low | Medium | High |
+| Reproducibility | Medium | Medium | Medium | High |
+| Implementation cost | Low | Medium | Low | High (deliberately accepted) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 外部moduleによる実装コストの削減
-- 外部moduleが既に対応済みのedge caseへの無償の追従
-- 外部moduleのcommunityによる継続的な改善の自動的な取り込み
+- The reduction in implementation cost from external modules
+- Free following of the edge cases external modules already handle
+- Automatic intake of the continuous improvements by the external module's community
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: boilerplateが生成する全構成の決定権を本リポジトリが所有すること
-- 保証しないこと: 外部moduleが提供する機能との同等性。下限の版での動作。下限は使う機能から導いた版であり、その版でのテストの成功は求めない
+- Guaranteed: this repository owns the authority over every configuration the boilerplate creates
+- Not guaranteed: equivalence with the features external modules provide. Behavior at the lower-bound version. The lower bound is the version derived from the features used, and test success at that version is not required
 
-## 検証方法
+## Verification
 
-- Static Analysis: `module` blockの `source` がリポジトリ内相対パスのみであることを検査する。
-- Static Analysis: 各 module が `required_version` を宣言し、Provider を使う module が使う Provider の `required_providers` を宣言していることを検査する。
-- Static Analysis: module の `required_version` の下限が、その module が呼ぶリポジトリ内の module の下限を下回らないことを検査する（`make layer-check`）。
-- レビュー: `required_providers` と `required_version` の下限が、使う機能から導かれていること（決定7・8）。機械では判定できないため、下限を変える Pull Request のレビューの観点とする
-- CI: pin と正本（決定9）に従って初期化し、対象のテストが成功すること。Provider の版の更新の合格の条件は決定10 の各テストレイヤーとする
-- Contract Test: provider version更新時に、公開契約のsnapshotが変化しないことを検証する。
-- Static Analysis: root の lock が正本と同じ内容であること、走査の root の下で git が追跡する lock が root のものに限られ、正本とどの root の lock も追跡されていること、正本の provider と版が `providers/providers.toml` の固定と一致することを検査する（`make tf-lock-check`。`make tf-init` が先に走らせる）。
-- 供給網の待機期間: 正本が固定する provider の版の公開時刻を Terraform Registry から取り、待機期間に照らす（`make tool-cooldown-gate`）。
+- Static Analysis: check that the `source` of `module` blocks is only a relative path within the repository.
+- Static Analysis: check that each module declares `required_version`, and that a module that uses Providers declares `required_providers` for the Providers it uses.
+- Static Analysis: check that the lower bound of a module's `required_version` is not below the lower bound of the in-repository modules it calls (`make layer-check`).
+- Review: that the lower bounds of `required_providers` and `required_version` are derived from the features used (decisions 7 and 8). This cannot be judged by machine, so it is a review point for Pull Requests that change a lower bound
+- CI: initialize per the pin and the canonical (decision 9), and the target tests succeed. The pass condition for a Provider version update is each test layer of decision 10
+- Contract Test: verify that the snapshot of the public contract does not change on a provider version update.
+- Static Analysis: check that a root's lock has the same content as the canonical; that the locks git tracks under the scanned roots are limited to those of roots, and that the canonical and every root's lock are tracked; and that the canonical's providers and versions match the pins in `providers/providers.toml` (`make tf-lock-check`; `make tf-init` runs it first).
+- Supply-chain waiting period: take the publication time of the provider versions the canonical pins from the Terraform Registry, and check it against the waiting period (`make tool-cooldown-gate`).
 
-## 影響
+## Consequences
 
-- 実装コストは外部module採用時より高い。これはADR-0101の優先順位に基づく受容済みのコストである。
-- 外部moduleの知見は、参照実装として取り込む（ADR-0206）。
-- 依存管理の対象はprovider とTerraform本体に限定される。
-- provider の版の更新は、`providers/providers.toml` の固定を変え、正本と root の lock を作り直す変更として行う。root でない module のテストも、その変更が入るまで新しい版を使わない。
+- Implementation cost is higher than when adopting external modules. This is a cost already accepted on the grounds of ADR-0101's priorities.
+- Knowledge from external modules is taken in as reference implementations (ADR-0206).
+- The targets of dependency management are limited to providers and Terraform itself.
+- A provider version update is done as a change that changes the pins in `providers/providers.toml` and regenerates the canonical and the roots' locks. Tests of non-root modules also do not use the new version until that change lands.
 
-## 見直し条件
+## Conditions for revisiting
 
-- AWS APIの複雑性が、自前実装では安全な構成を維持できないレベルに達した場合
-- 外部moduleに、本リポジトリと同等の制約（限定ユースケース、型付き契約、最小権限default）を持つものが現れ、かつその契約の安定性が実証された場合
+- When the complexity of the AWS API reaches a level where an in-house implementation cannot maintain a safe configuration
+- When an external module appears with constraints equivalent to this repository's (limited use cases, typed contracts, least-privilege defaults), and the stability of its contract has been demonstrated

@@ -9,8 +9,8 @@ package removedtree
 import (
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/checksdecl"
+	"scripts/lib/xerrors"
 )
 
 const (
@@ -23,15 +23,16 @@ const (
 )
 
 // byRemovedIaCScan は、取り除いた後の木で IaC の走査の4つを既に持つ job を名指す理由。
-const byRemovedIaCScan = "sample-remove-check の removed-iac-scan が取り除いた後の木で持つ"
+const byRemovedIaCScan = "sample-remove-scan の removed-iac-scan が取り除いた後の木で持つ"
 
 // Excluded は、取り除いた後の木で呼ばない線の検証の検査と、その理由。
 var Excluded = map[string]string{
-	"sample-remove-check": "取り除く道具の検査で、取り除いた後の木には無い。取り除いた後の木の lint と IaC の走査（removed-tf-lint・removed-iac-scan）はこの検査の job が持つ",
+	"sample-remove-check": "取り除く道具の検査で、取り除いた後の木には無い",
+	"sample-remove-scan":  "取り除いた後の木の lint と IaC の走査（removed-tf-lint・removed-iac-scan）を走らせる検査そのもの",
 	"sample-remove-tree":  "取り除いた後の木で terraform validate・terraform test・Policy を走らせる検査そのもの",
 	Check:                 "この検査そのもの",
-	"terraform-gates":     "取り除いた後の木の fmt と静的検査は sample-remove-check の removed-tf-lint が、validate・test・Policy は sample-remove-tree が持つ。moved-detect は、取り除きが moved を伴わずに宣言を消すので、取り除いた後の木では落ちるのが正しい",
-	"infra-code-gate":     "sample-remove-check の removed-tf-lint が取り除いた後の木で持つ",
+	"terraform-gates":     "取り除いた後の木の fmt は sample-remove-check が、静的検査は sample-remove-scan の removed-tf-lint が、validate・test・Policy は sample-remove-tree が持つ。moved-detect は、取り除きが moved を伴わずに宣言を消すので、取り除いた後の木では落ちるのが正しい",
+	"infra-code-gate":     "sample-remove-scan の removed-tf-lint が取り除いた後の木で持つ",
 	"checkov":             byRemovedIaCScan,
 	"kics":                byRemovedIaCScan,
 	"semgrep":             byRemovedIaCScan,

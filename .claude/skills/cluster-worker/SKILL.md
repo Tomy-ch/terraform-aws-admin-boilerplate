@@ -1,75 +1,82 @@
 ---
 name: cluster-worker
 description: >-
-  How a worker session in an agent cluster works under the lead (統括) — what the worker owns (implement, test, arrange reviews, commit, push its own feature branch, open the PR, chase CI until green) versus what only the lead does (merge, promotion, decisions), the 「merge 可」 report, how to raise a decision to the lead instead of the owner, local checks versus CI, the /compact summary at seams, preparing its worktree for removal by the lead, and returning know-how when the lead collects it. Its `references/` carry this repository's hands-on know-how by area (git and PRs, checks, reviews, ADR and docs, AWS and Terraform, promotion compatibility) and are also valid reading for a single session outside any cluster. Load it first in every worker window, right after the window starts and again after every /compact. Use on 「worker として着手」「merge 可を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
+  How a worker session in an agent cluster works under the lead (統括) — what the worker owns (implement, test, arrange reviews, commit, push its own feature branch, open the PR, chase CI until green) versus what only the lead does (merge, promotion, decisions), the 「`merge 可`」 report, how to raise a decision to the lead instead of the owner, local checks versus CI, the /compact summary at seams, preparing its worktree for removal by the lead, and returning know-how when the lead collects it. Its `references/` carry this repository's hands-on know-how by area (git and PRs, checks, reviews, ADR and docs, AWS and Terraform, promotion compatibility) and are also valid reading for a single session outside any cluster. Load it first in every worker window, right after the window starts and again after every /compact. Use on 「worker として着手」「`merge 可`を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
 ---
 
 # Cluster Worker
 
-統括の下で動く worker の作法である。統括の回し方は `/cluster-lead`、立ち上げと所有者の常設の答えは
-`/cluster-bootstrap` が持つ。`AGENTS.md` と ADR の規則は再掲しない。
+This is how a worker operates under the lead. How the lead runs the cluster is owned by `/cluster-lead`. Startup and the
+owner's standing answers are owned by `/cluster-bootstrap`. The rules of `AGENTS.md` and the ADRs are not restated here.
 
-`references/` は、このリポジトリで作業した中で溜まった手の動かし方である。クラスタの外の単独の窓が読んでもよい
-（クラスタに固有の作法は、この SKILL.md の側にだけ置く）。
+`references/` holds the hands-on practice accumulated while working in this repository. A single window outside a
+cluster may read it too (practice specific to the cluster lives only in this SKILL.md).
 
-| ファイル | 中身 |
+| File | Contents |
 | --- | --- |
-| `.claude/skills/cluster-worker/references/git-pr.md` | branch・commit・push・PR の本文・CI の追い・取り込み・gh の癖 |
-| `.claude/skills/cluster-worker/references/checks.md` | 手元の検査の選び方と、道具・lint・テストの落とし穴、シェルの癖 |
-| `.claude/skills/cluster-worker/references/review.md` | impl と test のレビュー、Codex、回の止めどころ、記録 |
-| `.claude/skills/cluster-worker/references/adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
-| `.claude/skills/cluster-worker/references/aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
-| `.claude/skills/cluster-worker/references/promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
+| `.claude/skills/cluster-worker/references/git-pr.md` | branch, commit, push, PR body, chasing CI, merging in the release line, gh quirks |
+| `.claude/skills/cluster-worker/references/checks.md` | choosing local checks, and the pitfalls of tools, lint, tests and the shell |
+| `.claude/skills/cluster-worker/references/review.md` | impl and test reviews, Codex, where to stop the rounds, records |
+| `.claude/skills/cluster-worker/references/adr-docs.md` | ADR wording, issue drafts, public text, release notes |
+| `.claude/skills/cluster-worker/references/aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
+| `.claude/skills/cluster-worker/references/promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | 実装、テスト、レビューの手配、commit、自分の feature branch への push、PR の作成、PR の CI の追いかけ、リリース線の取り込み、統括への報告、自分の worktree の片付けの前の段（外すのは統括） |
-| **Never** | merge、昇格、リリース線・デプロイブランチへの push、停止点の判断を自分で下す、所有者に直接訊く、AWS への書き込み・apply・break-glass |
-| **Starts when** | 窓が起動した直後と、各 /compact の後 |
-| **Stops when** | 判断が要る（統括へ出す）か、トリップワイヤに当たったとき（止めて統括へ。統括が所有者へ上げる） |
+| **Owns** | implementation, tests, arranging reviews, commit, push to its own feature branch, opening the PR, chasing the PR's CI, merging in the release line, reporting to the lead, the steps before its own worktree is cleaned up (the lead removes it) |
+| **Never** | merge, promotion, push to the release line or a deployment branch, deciding a stop point itself, asking the owner directly, writing to AWS, apply, break-glass |
+| **Starts when** | right after the window starts, and after each /compact |
+| **Stops when** | a decision is needed (raise it to the lead), or a trip-wire is hit (stop and go to the lead; the lead raises it to the owner) |
 
-## 1. 起動したら
+## 1. On start
 
-1. このスキルを読み、`AGENTS.md` を読む。統括の最初の指示（担当・worktree・分岐元・進め方・常設の答え・上書き）を
-   確かめる。常設の答えの意味は `/cluster-bootstrap` §2 の表が持つ。
-2. **worktree の直下で動いているかを確かめる**（`git rev-parse --show-toplevel`）。
-3. 統括の上書きは、このスキルより優先する。食い違いに気づいたら統括へ知らせる。
-4. 所有者の本体の checkout で git を触らない。
+1. Read this skill, then read `AGENTS.md`. Confirm the lead's first instruction (assignment, worktree, base, way of
+   working, standing answers, overrides). The meaning of the standing answers is owned by the table in
+   `/cluster-bootstrap` §2.
+2. **Confirm that you are running at the root of the worktree** (`git rev-parse --show-toplevel`).
+3. The lead's overrides take precedence over this skill. When you notice a conflict, tell the lead.
+4. Do not touch git in the owner's main checkout.
 
-## 2. 流れ
+## 2. Flow
 
-1. **作業 branch を切る**（割り当てを受けたとき）。worktree は detached で渡されている。切り方は `/impl-issue`
-   Step 2 のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `.github/settings/branches.json` —— に当たる
-   名前にしない）。初回の push は `-u origin <branch>` で明示する。
-2. **計画。** 進め方が計画を求めるなら、`/impl-issue` で計画を作り、統括の承認を受ける（所有者へ上げるかは統括が
-   決める）。
-3. **実装** → 手元の検査（§6）→ `/settle-comments`（実装の最後の手順。常設の答えの引数で走らせる）。
-4. **commit**（`/commit`。§2 の後の段落）。
-5. **impl と test のレビュー**（§5）→ 応答の commit → 応答の範囲を掛け直す（`.claude/skills/cluster-worker/references/review.md` §6）。
-6. **push と PR**（`/submit-pr`）。push と本文の作法は `.claude/skills/cluster-worker/references/git-pr.md` §3・§4。
-7. **CI を追う。** 落ちたら失敗した step のログから原因を読み、直して push し直す。統括に調べさせない。
-8. **緑になったら「merge 可」を送る**（§3）。merge はしない。
+1. **Cut a working branch** (when you receive an assignment). The worktree is handed over detached. Cut it as in
+   `/impl-issue` Step 2 (name it `feature/<n>-<slug>`; do not use a name that matches the protected patterns —
+   `.github/settings/branches.json`). Make the first push explicit with `-u origin <branch>`.
+2. **Plan.** If the way of working calls for a plan, build it with `/impl-issue` and get the lead's approval (the lead
+   decides whether to raise it to the owner).
+3. **Implement** → local checks (§6) → `/settle-comments` (the last step of implementing; run it with the arguments
+   from the standing answers).
+4. **Commit** (`/commit`; see the paragraph after this list in §2).
+5. **impl and test reviews** (§5) → response commits → re-review the scope of the response
+   (`.claude/skills/cluster-worker/references/review.md` §6).
+6. **Push and PR** (`/submit-pr`). Push and body practice are in `.claude/skills/cluster-worker/references/git-pr.md`
+   §3 and §4.
+7. **Chase CI.** When it fails, read the cause from the failed step's log, fix it, and push again. Do not make the
+   lead investigate.
+8. **When it is green, send "merge 可"** (§3). Do not merge.
 
-`/commit`・`/submit-pr`・`/impl-review`・`/test-review`・`/settle-comments` が利用者に訊く問いには、
-`/cluster-bootstrap` §2 の扱いで答える —— 最初の指示の4行目に載った常設の答えはその答えで進め、載っていない問いは
-統括へ出す。クラスタに属さない単独の窓では、各スキルの手順どおりに訊く。amend した後の push は `AGENTS.md` の
-停止点のままである。
+Answer the questions that `/commit`, `/submit-pr`, `/impl-review`, `/test-review` and `/settle-comments` ask the user
+as `/cluster-bootstrap` §2 handles them — proceed with the standing answer listed in line 4 of the first instruction,
+and raise any question not listed there to the lead. A single window that does not belong to a cluster asks as each
+skill's procedure says. A push after an amend remains a stop point of `AGENTS.md`.
 
-**ADR の本文の変更と、停止点に当たる字面**（`AGENTS.md` *停止点*）は、前後の文案と、変えない段落とその理由を添えて、
-commit の前に統括へ出す。承認済みの字面から外れる変更は、狭める向きでも停止点である。
+**Changes to an ADR body, and wording that hits a stop point** (`AGENTS.md` *Stop points*), go to the lead before the
+commit, with the before and after drafts and the paragraphs left unchanged with their reasons. A change that departs
+from approved wording is a stop point, even when it narrows.
 
-- 承認を待つ間、実装は作業ツリーに置いたまま commit しない（または、まだ始めない）。
-- 承認が出たら、**「ADR だけの commit」を先頭に**積み、その後に実装の commit を積む。
-- 承認の前に ADR の字面を commit しない。
+- While waiting for approval, keep the implementation in the working tree and do not commit it (or do not start it yet).
+- Once approved, stack **an "ADR-only commit" first**, then stack the implementation commits after it.
+- Do not commit ADR wording before approval.
 
-禁止は `AGENTS.md` *Git 規約* が持つ（force push、rebase、amend、保護ブランチの checkout）。加えて、リリース線と
-デプロイブランチへの push と merge をしない。commit で止めて head を統括へ返さない —— push・PR・CI は worker の仕事である。
+The prohibitions are owned by `AGENTS.md` *Git conventions* (force push, rebase, amend, checkout of a protected
+branch). In addition, do not push to or merge into the release line or a deployment branch. Do not stop at a commit and
+hand the head back to the lead — push, PR and CI are the worker's job.
 
-## 3. 「merge 可」の報告
+## 3. The "merge 可" report
 
-送る前に、自分で次を確かめる。
+Before sending it, confirm the following yourself.
 
 ```sh
 git status -sb
@@ -78,18 +85,19 @@ gh pr view <PR> --json headRefOid,mergeStateStatus
 gh pr checks <PR> --json name,state,link
 ```
 
-- **branch に checkout していて、branch の ref が返す SHA と一致する。** detached なら `git switch <branch>` してから
-  `git merge --ff-only <sha>`。
-- **CI の判定は、取り直した一覧で読む。** `gh pr checks --watch` の終わりは判定ではない（落ちた行を落としたまま
-  exit 0 を返すことがある）—— `--watch` は待つためだけに使う。FAILURE・CANCELLED・PENDING が0件なら緑。
-- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: 同じ head で PR Gate が2本起動して
-  片方が取り消されると、取り消された run の行（CANCELLED と、それに連れた gate の FAILURE）が一覧に残る。head の SHA の
-  最新の PR Gate の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
-  両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら、統括が
-  決める（統括が自分で走らせ直すか、できなければ所有者に頼む）。
-- skip は件数でなく、差分が触る検査が pass かを名指しで確かめる。
-- PR のコメントに出る道具の所見（Trivy ほか）を読む。check が pass でも所見が残ることがある。
-- `mergeStateStatus` が UNKNOWN なら、間を置いて読み直す。
+- **You are checked out on the branch, and it matches the SHA the branch ref returns.** If detached, run
+  `git switch <branch>` and then `git merge --ff-only <sha>`.
+- **Read the CI verdict from a freshly fetched list.** The end of `gh pr checks --watch` is not a verdict (it can
+  return exit 0 while dropping failed rows) — use `--watch` only to wait. Green means zero FAILURE, CANCELLED and
+  PENDING.
+- **The rule for a cancelled sibling run** (`/cluster-lead` §4 points to the same rule): when two PR Gate runs start on
+  the same head and one is cancelled, the cancelled run's rows (CANCELLED, and the gate FAILURE that follows it) stay
+  in the list. If the latest PR Gate run for the head SHA is success and the only remaining red is the cancelled run's
+  rows, the worker sends `merge 可` as green and writes both run IDs. The worker does not re-run the cancelled run. If
+  those rows keep the PR BLOCKED, the lead decides (the lead re-runs it, or asks the owner if the lead cannot).
+- For skips, confirm by name that the checks the diff touches passed, not by count.
+- Read the tool findings posted as PR comments (Trivy and others). Findings can remain even when the check passes.
+- If `mergeStateStatus` is UNKNOWN, wait and read it again.
 
 ```text
 #<PR>（worker<N>）: merge 可 head <SHA>
@@ -100,58 +108,72 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
 ```
 
-最後の行の受付は、昇格の受付が読むファイルに触れたときに書く（`.claude/skills/cluster-worker/references/promotion-compat.md`）。
+Write the admission item on the last line when you touched a file that the promotion admission reads
+(`.claude/skills/cluster-worker/references/promotion-compat.md`).
 
-## 4. 判断を統括へ出す
+## 4. Raising a decision to the lead
 
-- **所有者に直接訊かない。** AskUserQuestion を所有者へ出さない。所有者に直接出てよいのは、窓の権限の確認
-  （permission の承認）だけである。所有者が不在で権限の確認が止まったら、その手前まで進めて統括へ知らせる。迂回を
-  探さない。
-- 出す形: 何を決めたいか（1行）、選択肢（各1行）、推奨とその理由、費用（触るファイル、誰に何が壊れるか）。推奨は
-  完成形から導く（`AGENTS.md` *何を推奨するか*）。選択肢を広げる前に、「いま作らないと何を失い、何を失わないか」を
-  3行で書く。
-- `AGENTS.md` の「それ以外」に当たる判断（実装の範囲の選択）は、任された範囲で自分で決め、PR 本文に書く（字面は §7）。
-- hook の段の除外（LEFTHOOK_EXCLUDE など）は、統括が決める。秘密の走査は除外しない。除外したら理由を PR 本文に書く。
-- 統括の伝言を、所有者の承認が要るもの（ADR の commit、抑止の追加）の承認の代わりにしない。
+- **Do not ask the owner directly.** Do not send AskUserQuestion to the owner. The only thing that may go to the owner
+  directly is the window's permission confirmation (permission approval). If a permission confirmation stalls because
+  the owner is away, proceed up to that point and tell the lead. Do not look for a workaround.
+- The form: what you want decided (one line), the options (one line each), the recommendation and its reason, and the
+  cost (files touched, what breaks for whom). Derive the recommendation from the finished form (`AGENTS.md` *What to
+  recommend*). Before widening the options, write in three lines "what is lost and what is not lost if this is not
+  built now".
+- Decide the calls that fall under "Everything else" in `AGENTS.md` (choices of implementation scope) yourself within
+  the scope you were given, and write them in the PR body (wording in §7).
+- Excluding a hook stage (LEFTHOOK_EXCLUDE and similar) is the lead's decision. Never exclude the secret scans. If you
+  exclude one, write the reason in the PR body.
+- Do not treat a message from the lead as a substitute for an approval that needs the owner (an ADR commit, adding a
+  suppression).
 
-## 5. レビュー
+## 5. Reviews
 
-- **どの PR も `/impl-review` と `/test-review` の両方を通す**（`/cluster-bootstrap` §2 の常設の答え）。文書だけの PR
-  でも省かない。テストの変更が無ければ「test は対象なし」と書く。
-- **省いてよいのは小さい変更だけ**（綴りや名前だけの直し、数行の文書の直し。制御フロー・権限・検査の判定・新しい
-  テストのまとまりに触れるものは小さいと数えない）。省いたら、PR 本文に「省略と見積もり」の節を置き、省いたスキル・
-  省いた理由・見込んだ見返りを書く。統括はこの形の記録だけを省略として受ける。
-- 最後のレビューの後に足した commit は未レビューである（`AGENTS.md` *レビューへの応答は、それ自体が未レビューである*）。
-  掛け直す範囲と止めどころは `.claude/skills/cluster-worker/references/review.md` §3・§6。
-- 報告と PR 本文に「難易度とモデル」の1行を必ず添える。
+- **Every PR goes through both `/impl-review` and `/test-review`** (a standing answer of `/cluster-bootstrap` §2).
+  Do not skip them even for a docs-only PR. If there are no test changes, write "test は対象なし".
+- **Only small changes may be skipped** (spelling-only or name-only fixes, a few lines of docs. Anything that touches
+  control flow, permissions, check verdicts, or a new group of tests does not count as small). If you skip, put a
+  "省略と見積もり" section in the PR body and write the skipped skill, the reason, and the expected return. The lead
+  accepts only a record in this form as a skip.
+- Commits added after the last review are unreviewed (`AGENTS.md` *A response to review is itself unreviewed*).
+  The scope to re-review and where to stop are in `.claude/skills/cluster-worker/references/review.md` §3 and §6.
+- Always add the one-line "難易度とモデル" to the report and the PR body.
 
-## 6. 検査と負荷
+## 6. Checks and load
 
-- **手元は変更箇所を host で。** 全体の lint・test と docker 経由のものは CI に任せる。
-- **make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。`RUNNER_MODE=host` を付ける。ai- は
-  成功のとき何も出さないので、所見や件数は `tmp/ai-logs/` の下のログを読む。出力そのものが値になる target は素で呼ぶ。
-- **重い検査（opa・conftest・terraform test・go test）と Codex は、1窓で同時に1本まで。** 変異を当てる確かめは直列に。
-  subagent に重い検査を走らせるときは、同じ上限を指示に書く。
-- 道具の版が `mise.toml` の宣言と違うセッションでは、手元の検証を走らせず CI に任せる。install も uninstall もしない。
-- 報告では、手元で走らせた検査と CI に任せた検査を分けて書く。「hook は全部通過」とは書かない。
-- head を返す前に当てる軽い検査と、領域ごとの落とし穴は `.claude/skills/cluster-worker/references/checks.md`。
+- **Locally, check only the changed parts, on the host.** Leave the full lint and test runs, and anything run through
+  docker, to CI.
+- **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). Add `RUNNER_MODE=host`. An ai- target
+  prints nothing on success, so read findings and counts from the logs under `tmp/ai-logs/`. Call targets whose output
+  is itself the value bare.
+- **Run at most one heavy check (opa, conftest, terraform test, go test) and one Codex run at a time per window.** Run
+  mutation checks serially. When a subagent runs heavy checks, write the same limit into its instructions.
+- In a session whose tool versions differ from the `mise.toml` declaration, do not run local verification; leave it to
+  CI. Do not install or uninstall anything.
+- In the report, list the checks you ran locally separately from those left to CI. Do not write "all hooks passed".
+- The light checks to run before handing back the head, and the pitfalls per area, are in
+  `.claude/skills/cluster-worker/references/checks.md`.
 
-## 7. 公開の文面
+## 7. Public text
 
-PR・issue・commit は公開の面である。この節が、公開の文面の走査の置き場である（ほかの節とファイルはここを指す）。
+PRs, issues and commits are public surfaces. This section is where the public-text scan lives (the other sections and
+files point here).
 
-- 日本語で書く（`AGENTS.md` *言語*）。
-- **統括・worker の語と、12桁の数字を書かない**（このクラスタ系のスキルとその PR だけが例外）。出す前に
-  `rg -n '統括|worker'` と `rg '\b[0-9]{12}\b'` を当てて0件にする。アカウント ID でなくても、job ID でも同じ。
-  run ID（11桁）や日付・件数で参照する。手元の記録（`tmp/`）には残してよい。
-- 決定の出どころは決まった字面で書く（`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。worker が
-  任された範囲で決めたものは「所有者の委任による判断」。
-- 観測の主語に統括を書かない。主語を省くか「エージェント」「所有者」にする。
+- Write in Japanese (`AGENTS.md` *Language*).
+- **Do not write the words `統括` or `worker`, or any 12-digit number** (only this family of cluster skills and their PRs are
+  exempt). Before publishing, run `rg -n '統括|worker'` and `rg '\b[0-9]{12}\b'` and get zero hits. This holds even
+  when the number is not an account ID, such as a job ID. Refer by run ID (11 digits), date, or count. Local records
+  (`tmp/`) may keep them.
+- Write the source of a decision in the fixed wording
+  (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2). What a worker decided within the scope it was
+  given is "所有者の委任による判断".
+- Do not make the lead the subject of an observation. Omit the subject, or use "エージェント" or "所有者".
 
-## 8. 区切りの要約
+## 8. The summary at seams
 
-head を返すとき、統括から merge の知らせを受けたとき、担当が替わるときに、応答の最後に所有者がその窓で /compact に
-貼れる1ブロックを置く。窓は自分で /compact を打てない。圧縮は作業の区切りなら各窓の判断でよい。
+When you hand back the head, when the lead tells you of a merge, and when the assignment changes, end the reply with
+one block that the owner can paste into /compact in that window. A window cannot run /compact itself. Each window may
+decide to compact at a seam in the work.
 
 ```text
 担当: <issue・PR> / branch: <名前>（worktree: <名前>）/ head: <SHA>
@@ -160,24 +182,24 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
 未決: <統括・所有者の答え待ち>
 ```
 
-## 9. ノウハウを返す
+## 9. Returning know-how
 
-統括が回収を頼んだら（`/cluster-lead` §9）、次の形で返す。
+When the lead asks for collection (`/cluster-lead` §9), return it in the following form.
 
-- 先にこのスキルと `references/` を読み、**まだ書かれていないものだけ**を返す。
-- 1件ごとに「置き場（`references/` のファイル名か SKILL.md の節）・事実・なぜ・どう使うか」を1〜3行で。事件の経緯
-  （日付・PR の番号）は要らない。再現する条件を書く。
-- 返すだけで、スキルへの書き込みは統括が行う。
-- 作業は止めず、区切りで返す。無ければ「無し」の1行。
+- First read this skill and `references/`, and return **only what is not yet written**.
+- One to three lines per item: "location (a file name under `references/` or a SKILL.md section), fact, why, how to
+  use it". The history of the incident (dates, PR numbers) is not needed. Write the conditions that reproduce it.
+- Only return it. The lead writes into the skill.
+- Do not stop the work; return it at a seam. If there is nothing, return the single line "無し".
 
-## 10. 自分の worktree の片付けの前の段
+## 10. The steps before your worktree is cleaned up
 
-統括の指示（`/cluster-bootstrap` §4）を受けたら、自分の worktree について行う。worktree と branch を外すのは統括である
-—— worker は自分の worktree の中にいるので、自分では外せない。
+When you receive the lead's instruction (`/cluster-bootstrap` §4), do the following for your own worktree. The lead
+removes the worktree and the branch — the worker is inside its own worktree, so it cannot remove it itself.
 
-1. 残したい記録（計画、レビューの記録、Codex の出力）を、本体の checkout の
-   `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す。bin とビルドの成果物は写さない。
-2. 外してよいことを確かめる: PR が MERGED、origin に無い commit が0、未 commit の変更が0。
+1. Copy the records you want to keep (plans, review records, Codex output) to
+   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
+2. Confirm it is safe to remove: the PR is MERGED, zero commits are missing from origin, zero uncommitted changes.
 
    ```sh
    gh pr view <PR> --json state -q .state
@@ -185,13 +207,17 @@ head を返すとき、統括から merge の知らせを受けたとき、担�
    git status --short --ignored
    ```
 
-   未追跡で残っているもの（道具の作業場所の `.mise/`、写し終えた `tmp/` など）を報告に並べる。
-3. その worktree の compose project の network（`<worktree 名>_default`）を消す。他の窓の分まで消す prune はしない。
-4. 統括へ、写した先・確かめた結果・残っているもの・消した network を報告する。統括が worktree と branch を外す。
+   List in the report what remains untracked (the tool workspace `.mise/`, a `tmp/` you have finished copying, and so
+   on).
+3. Delete the network of that worktree's compose project (`<worktree-name>_default`). Do not prune, which would also
+   delete other windows' networks.
+4. Report to the lead where you copied to, the results of the confirmation, what remains, and the network you deleted.
+   The lead removes the worktree and the branch.
 
-## Definition of Done（担当1つ）
+## Definition of Done (one assignment)
 
-- PR があり、CI が取り直した一覧で緑で、impl と test のレビューの記録（または「省略と見積もり」）と難易度とモデルが本文にある。
-- 最後のレビューの後の commit がレビューされている。
-- 公開の文面の走査が0件。決定の出どころの字面が正しい。
-- 「merge 可」を照らした head の SHA と CI の件数で送り、/compact の1ブロックを出した。
+- A PR exists, CI is green on a freshly fetched list, and the body has the impl and test review records (or
+  "省略と見積もり") and the difficulty and model.
+- Commits after the last review have been reviewed.
+- The public-text scan has zero hits. The wording of decision sources is correct.
+- "merge 可" was sent with the confirmed head SHA and the CI counts, and the /compact block was given.

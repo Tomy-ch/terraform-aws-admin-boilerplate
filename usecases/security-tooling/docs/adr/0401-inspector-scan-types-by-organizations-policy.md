@@ -1,4 +1,4 @@
-# ADR-0401: Inspector の scan type の有効・無効を Organizations の policy で配り、scan の設定と finding を委任管理者に残す
+# ADR-0401: Distribute Inspector scan type enablement through an Organizations policy, and leave scan settings and findings to the delegated administrator
 
 - Status: Accepted
 - Date: 2026-12-09
@@ -7,147 +7,147 @@
 
 ## Context
 
-Amazon Inspector を組織で有効にする方式は2つ在る。AWS Organizations の Amazon Inspector policy（scan type の有効・無効を、Root・OU・アカウントに付けた policy で配る）と、委任管理者のアカウントの組織の設定（メンバーの関連づけと、新しいアカウントの自動の有効化）である。Amazon Inspector User Guide「Managing multiple accounts in Amazon Inspector with AWS Organizations」は "These approaches can be used together." と書き、分担を "When organization policies are in place, they control resource type enablement (which scan types are enabled), while delegated administrators retain control over scan configuration settings such as scan modes and deep inspection paths." と書く。
+There are two ways to enable Amazon Inspector across an organization. One is the AWS Organizations Amazon Inspector policy (it distributes the enablement of each scan type through policies attached to the Root, OUs and accounts). The other is the organization configuration in the delegated administrator account (associating members, and auto-enabling new accounts). The Amazon Inspector User Guide "Managing multiple accounts in Amazon Inspector with AWS Organizations" says "These approaches can be used together." and describes the split as "When organization policies are in place, they control resource type enablement (which scan types are enabled), while delegated administrators retain control over scan configuration settings such as scan modes and deep inspection paths."
 
-policy を付けた範囲では、"the policy automatically enables Amazon Inspector for all member accounts within that scope" であり、"Accounts that join the organization—or move into an OU with an attached Amazon Inspector policy—automatically inherit the policy and have Amazon Inspector enabled and linked to the Amazon Inspector delegated administrator."（AWS Organizations User Guide「Amazon Inspector policies」）。policy が持つ scan type は、委任管理者もメンバーも変えられない: "API requests to enable or disable policy-managed scan types will fail"（Amazon Inspector User Guide「Understanding the delegated administrator account and member account in Amazon Inspector」）。
+Within the scope a policy is attached to, "the policy automatically enables Amazon Inspector for all member accounts within that scope", and "Accounts that join the organization—or move into an OU with an attached Amazon Inspector policy—automatically inherit the policy and have Amazon Inspector enabled and linked to the Amazon Inspector delegated administrator." (AWS Organizations User Guide "Amazon Inspector policies"). Neither the delegated administrator nor a member can change a scan type the policy holds: "API requests to enable or disable policy-managed scan types will fail" (Amazon Inspector User Guide "Understanding the delegated administrator account and member account in Amazon Inspector").
 
-前提は "You must enable trusted access for AWS Organizations, have a delegated administrator for Amazon Inspector registered, and have service-linked roles available in all accounts."（AWS Organizations User Guide「Amazon Inspector policies」）である。Inspector の委任管理者は、使うリージョン（provider のリージョンと us-east-1）で security のアカウントに指定している（security-tooling/ADR-0001 (security-account-delegated-admin)、repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定1・8）。
+The prerequisite is "You must enable trusted access for AWS Organizations, have a delegated administrator for Amazon Inspector registered, and have service-linked roles available in all accounts." (AWS Organizations User Guide "Amazon Inspector policies"). The Inspector delegated administrator is set to the security account in the regions in use (the provider's Region and us-east-1) (security-tooling/ADR-0001 (security-account-delegated-admin), repository-wide/ADR-0209 (default-regions-for-regional-controls) decisions 1 and 8).
 
-Lambda code scanning は、Inspector が提供するリージョンが限られる。Amazon Inspector User Guide「Regions and endpoints」の「Lambda code scanning Regions」の表は 10 リージョンを挙げ、repository-wide/ADR-0209 の 17 リージョンのうち 7 つが無い（確かめた日: 2026-12-09）。使うリージョンは provider のリージョンで変わるので、provider のリージョンがこの 7 つのどれかのとき、そのリージョンでは Lambda code scanning を置けない。
+Inspector offers Lambda code scanning only in a limited set of Regions. The "Lambda code scanning Regions" table in the Amazon Inspector User Guide "Regions and endpoints" lists 10 Regions, and 7 of the 17 Regions in repository-wide/ADR-0209 are missing from it (checked on: 2026-12-09). The regions in use change with the provider's Region, so when the provider's Region is one of these 7, Lambda code scanning cannot be placed in that Region.
 
-`image-registry` は、registry のスキャンを Inspector の ECR のスキャンに依る（image-registry/ADR-0301 (registry-scanning-owned-by-account-baseline)）。
+`image-registry` relies on Inspector's ECR scanning for registry scanning (image-registry/ADR-0301 (registry-scanning-owned-by-account-baseline)).
 
 ## Decision
 
-1. Inspector の scan type の有効・無効は、AWS Organizations の Amazon Inspector policy で配る。policy の型の有効化・文書の形・付け先は `organization-baseline` が持ち（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定13）、有効にする scan type とリージョンは、この ADR が決める。
-2. 有効にする scan type とリージョンを次とする。scan type とリージョンの列挙を持つのは、この決定だけである（repository-wide/ADR-0701 (documentation-ownership-and-language) 決定1）。
+1. Distribute the enablement and disablement of Inspector scan types through the AWS Organizations Amazon Inspector policy. `organization-baseline` owns enabling the policy type, the document's shape and the attachment targets (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 13). This ADR decides which scan types and Regions are enabled.
+2. Enable the following scan types and Regions. This decision is the only place that enumerates the scan types and Regions (repository-wide/ADR-0701 (documentation-ownership-and-language) decision 1).
 
-   | scan type（policy の key） | 有効にするリージョン |
+   | Scan type (policy key) | Regions to enable |
    | --- | --- |
-   | EC2（`ec2_scanning`） | repository-wide/ADR-0209 決定8 の使うリージョンのすべて |
-   | ECR（`ecr_scanning`） | 同上 |
-   | Lambda standard（`lambda_standard_scanning`） | 同上 |
-   | Lambda code（`lambda_standard_scanning.lambda_code_scanning`） | 使うリージョンのうち、Lambda code scanning を提供するもの（提供するリージョン: ap-northeast-1・ap-southeast-1・ap-southeast-2・eu-central-1・eu-north-1・eu-west-1・eu-west-2・us-east-1・us-east-2・us-west-2） |
+   | EC2 (`ec2_scanning`) | All regions in use under repository-wide/ADR-0209 decision 8 |
+   | ECR (`ecr_scanning`) | Same as above |
+   | Lambda standard (`lambda_standard_scanning`) | Same as above |
+   | Lambda code (`lambda_standard_scanning.lambda_code_scanning`) | The regions in use where Lambda code scanning is offered (Regions where it is offered: ap-northeast-1, ap-southeast-1, ap-southeast-2, eu-central-1, eu-north-1, eu-west-1, eu-west-2, us-east-1, us-east-2, us-west-2) |
 
-   Code Security（`code_repository_scanning`）と AMI（`ami_scanning`）は、policy に書かない。有効にも無効にも固定しない。無効にするリージョンは、どの scan type にも書かない。
-   このリポジトリの開発に使う組織では、月に1回の点検の間のほかは、上の表の scan type をすべて止める。表の「有効にするリージョン」を無効にするリージョンに書き、有効にするリージョンを空にする（「このリポジトリの運用（公式推奨からの逸脱）」）。 <!-- sample:line -->
-3. scan の設定（scan mode、deep inspection の path、ECR の再スキャンの期間）と抑止の filter は、既定のままとする。このユースケースは、Inspector の resource を置かない。委任管理者の組織の設定（新しいアカウントの自動の有効化）、メンバーの関連づけ、アカウントごとの有効化も置かない。
-4. finding は、委任管理者である security のアカウントの Inspector に集まる。finding の通知は置かない。
-5. scan を止める操作と、finding を隠す操作の拒否は、security-tooling/ADR-0201 (detection-stop-denied-by-scp) が持つ。
-6. 管理アカウントは、範囲に入れない。
+   Code Security (`code_repository_scanning`) and AMI (`ami_scanning`) are not written in the policy. They are fixed neither as enabled nor as disabled. No Regions to disable are written for any scan type.
+   In the organization used to develop this repository, all scan types in the table above are stopped except during the monthly inspection. The table's "Regions to enable" are written as Regions to disable, and the Regions to enable are left empty ("How this repository operates (departures from official recommendations)"). <!-- sample:line -->
+3. Leave the scan settings (scan mode, deep inspection paths, the ECR rescan duration) and suppression filters at their defaults. This use case places no Inspector resources. It also does not place the delegated administrator's organization configuration (auto-enabling new accounts), member associations, or per-account enablement.
+4. Findings gather in the Inspector of the security account, which is the delegated administrator. No finding notification is placed.
+5. security-tooling/ADR-0201 (detection-stop-denied-by-scp) owns the denial of operations that stop scanning and operations that hide findings.
+6. The management account is out of scope.
 
-## 公式推奨からの逸脱
+## Departures from official recommendations
 
-repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。照らした先は、AWS Security Reference Architecture の checklist の Amazon Inspector の行である（確かめた日: 2026-12-09）。
+The record under repository-wide/ADR-0207 (default-value-policy) decision 11. The reference is the Amazon Inspector row of the AWS Security Reference Architecture checklist (checked on: 2026-12-09).
 
-- 外れる公式推奨
-  - "Amazon Inspector code security scanning SHOULD be enabled." policy に書かない（決定2）
-  - "Amazon Inspector Lambda code scanning SHOULD be enabled." のうち、使うリージョンが Inspector の提供しない 7 リージョン（us-west-1・ca-central-1・sa-east-1・eu-west-3・ap-northeast-2・ap-northeast-3・ap-south-1）のどれかを含むときの、そのリージョンの分。使うリージョンのすべてに置く方針（repository-wide/ADR-0209 決定1・7）からの例外としての記録は、organization-baseline/ADR-0101 決定13 の下が持つ
-- 外れる理由
-  - Code Security は、何を走査の対象にし、何に課金されるかを、このリポジトリが確かめていない。対象になるコードのリポジトリとの接続を、このリポジトリは持たない
-  - Lambda code scanning は、7 リージョンで提供が無い
-- ユースケース上の制約: `organization-baseline` は policy のリージョンを repository-wide/ADR-0209 決定8 の使うリージョンに固定し、利用者が scan type やリージョンを足し引きする口を持たない（organization-baseline/ADR-0101 決定2）
-- 影響
-  - security: コードのリポジトリの走査（SAST・IaC・SCA）が無い。使うリージョンのうち提供の無いリージョンでは、Lambda の関数のコードを Inspector が走査しない（依存パッケージは Lambda standard が使うリージョンのすべてで見る）
-  - availability: 影響なし
-  - cost: Code Security と、提供の無いリージョンの Lambda code scanning の課金が生じない
-- 代替案: 「検討した代替案」の案C・案D
-- 見直し条件: 末尾の「見直し条件」の節
+- Official recommendations departed from
+  - "Amazon Inspector code security scanning SHOULD be enabled." Not written in the policy (decision 2)
+  - Of "Amazon Inspector Lambda code scanning SHOULD be enabled.", the part for a region in use that is one of the 7 Regions Inspector does not offer it in (us-west-1, ca-central-1, sa-east-1, eu-west-3, ap-northeast-2, ap-northeast-3, ap-south-1). The record as an exception to the policy of placing controls in all regions in use (repository-wide/ADR-0209 decisions 1 and 7) is held under organization-baseline/ADR-0101 decision 13
+- Reasons for departing
+  - For Code Security, this repository has not confirmed what is scanned and what is charged. This repository has no connection to the code repositories that would be scanned
+  - Lambda code scanning is not offered in 7 Regions
+- Use-case constraint: `organization-baseline` fixes the policy's Regions to the regions in use under repository-wide/ADR-0209 decision 8, and gives users no way to add or remove scan types or Regions (organization-baseline/ADR-0101 decision 2)
+- Consequences
+  - security: There is no scanning of code repositories (SAST, IaC, SCA). In regions in use where it is not offered, Inspector does not scan Lambda function code (Lambda standard checks dependency packages in all regions in use)
+  - availability: No effect
+  - cost: No charges arise for Code Security or for Lambda code scanning in Regions where it is not offered
+- Alternatives: Options C and D in "Alternatives considered"
+- Conditions for revisiting: the "Conditions for revisiting" section at the end
 
-同じ行のうち、外れないもの: "Amazon Inspector MUST be enabled for all member accounts."（付け先はメンバーのすべてを覆う）、"Amazon Inspector MUST be automatically enabled for any new member account."（OU への付けで満たす。新しく加わったアカウントへの効き目は観測していない。organization-baseline/ADR-0101 の保証範囲）、"The Amazon Inspector delegated administrator MUST be set to the Security Tooling account."、"Amazon Inspector EC2 vulnerability scanning SHOULD be enabled."、"Amazon Inspector ECR image vulnerability scanning SHOULD be enabled."、"Amazon Inspector Lambda function and layers vulnerability scanning SHOULD be enabled."（3つとも、使うリージョンのすべてで有効にする。決定2。使うリージョンの外で有効にしないことは repository-wide/ADR-0209 の逸脱が持つ）。この行は member accounts を言い、管理アカウントを範囲に入れないこと（決定6）は外れない。
+Items in the same row that are not departed from: "Amazon Inspector MUST be enabled for all member accounts." (the attachment targets cover all members), "Amazon Inspector MUST be automatically enabled for any new member account." (met by attaching to OUs; the effect on newly joined accounts is not observed; this is within the guarantee scope of organization-baseline/ADR-0101), "The Amazon Inspector delegated administrator MUST be set to the Security Tooling account.", "Amazon Inspector EC2 vulnerability scanning SHOULD be enabled.", "Amazon Inspector ECR image vulnerability scanning SHOULD be enabled.", "Amazon Inspector Lambda function and layers vulnerability scanning SHOULD be enabled." (all three are enabled in all regions in use, decision 2; the departure in repository-wide/ADR-0209 owns not enabling them outside the regions in use). This row speaks of member accounts, so leaving the management account out of scope (decision 6) is not a departure.
 
 <!-- sample:begin -->
-## このリポジトリの運用（公式推奨からの逸脱）
+## How this repository operates (departures from official recommendations)
 
-この節は、このリポジトリの開発に使う組織にだけ当たる。決定2 の有効と無効の向きについて、この節が決定2 に優先する。
+This section applies only to the organization used to develop this repository. On the direction of enablement and disablement in decision 2, this section takes precedence over decision 2.
 
-1. 月に1回の点検の間は、決定2 のとおり有効にする。
-2. 点検の間のほかは、決定2 の表の scan type のそれぞれについて、表の「有効にするリージョン」を無効にするリージョン（`disable_in_regions`）に書き、有効にするリージョン（`enable_in_regions`）を空にする。Lambda code は、提供の無いリージョンを書かない。
-3. 切り替えは、policy の中身だけで行う。付け先と policy の数は変えない（organization-baseline/ADR-0101 決定13）。Inspector の API で個々のアカウントを止める経路は、policy が持つ scan type には無い（Context）。
-4. 置く変更と戻す変更は、それぞれ1つの Pull Request で、organization-baseline と account-baseline の切り替えを一緒に変える。管理アカウントの identity root の CI の apply を先に、5つのアカウントの workload root の apply を後に当てる（account-baseline/ADR-0104 の「このリポジトリの運用」）。
+1. During the monthly inspection, enable as decision 2 says.
+2. Outside the inspection, for each scan type in the table of decision 2, write the table's "Regions to enable" as Regions to disable (`disable_in_regions`), and leave the Regions to enable (`enable_in_regions`) empty. For Lambda code, do not write Regions where it is not offered.
+3. Switch only by changing the policy's content. Do not change the attachment targets or the number of policies (organization-baseline/ADR-0101 decision 13). For scan types the policy holds, there is no path to stop individual accounts through the Inspector API (Context).
+4. The change that stops and the change that restores are each one Pull Request that changes the organization-baseline and account-baseline switches together. Apply the CI apply of the management account's identity root first, and the applies of the workload roots of the five accounts after it (account-baseline/ADR-0104 "How this repository operates").
 
-repository-wide/ADR-0207 決定11 の記録。
+The record under repository-wide/ADR-0207 decision 11.
 
-- 外れる公式推奨: 上の「外れないもの」の "Amazon Inspector MUST be enabled for all member accounts."、"Amazon Inspector MUST be automatically enabled for any new member account."、EC2・ECR・Lambda function and layers の vulnerability scanning の SHOULD と、Lambda code scanning の SHOULD（提供の在るリージョン）。点検の間のほかは、どれも満たさない
-- 外れる理由: この組織は開発と検証のための組織で、Inspector を常時有効にする費用を出さない。走査の結果は、月に1回の点検で読む
-- ユースケース上の制約: policy が持つ scan type は、委任管理者もメンバーも Inspector の API で止められない（Context）。止める経路は policy の中身だけである
-- 影響
-  - security: 点検の間のほかは、EC2・ECR・Lambda の脆弱性の走査が無い。`image-registry` の registry の走査（image-registry/ADR-0301）も止まる
-  - availability: 影響しない
-  - cost: policy が持つ scan type の、付け先の下のアカウントの、使うリージョンの課金は、点検の間に限られる。Code Security・AMI と、管理アカウント（決定6）と、使うリージョンの外の課金は、この切り替えで止まらない
-  - 止める間、Inspector は ECR の registry のスキャンの設定を `BASIC` に変える。account-baseline は止める間 `BASIC` を宣言する（account-baseline/ADR-0104 の「このリポジトリの運用」）。戻した後に Inspector が `ENHANCED` に戻すかは保証しない
-  - 新しいメンバーのアカウントの workload root の最初の apply は、点検の間に行う（account-baseline/ADR-0104 決定4 の前提が、止める間は成り立たない）
-- 代替案
-  - 常時有効にする: 費用を常時出すことになる
-  - policy を外す: 外しても Inspector は止まらない（有効化の policy は状態を配るだけで、外しても状態は残る）。付け先を変える変更は、付けた後の読み取りの確かめを伴う（organization-baseline/ADR-0101 決定4）
-- 見直し条件
-  - 月に1回の点検をやめるとき
-  - Inspector を常時有効にする費用を出すと決めたとき
+- Official recommendations departed from: of the "not departed from" items above, "Amazon Inspector MUST be enabled for all member accounts.", "Amazon Inspector MUST be automatically enabled for any new member account.", the SHOULD statements for EC2, ECR and Lambda function and layers vulnerability scanning, and the SHOULD for Lambda code scanning (in Regions where it is offered). Outside the inspection, none of them are met
+- Reasons for departing: This organization is for development and verification, and does not pay the cost of keeping Inspector enabled at all times. Scan results are read at the monthly inspection
+- Use-case constraint: Neither the delegated administrator nor members can stop a scan type the policy holds through the Inspector API (Context). The only path to stop it is the policy's content
+- Consequences
+  - security: Outside the inspection, there is no vulnerability scanning of EC2, ECR or Lambda. Registry scanning for `image-registry` (image-registry/ADR-0301) also stops
+  - availability: No effect
+  - cost: Charges for the scan types the policy holds, for accounts under the attachment targets, in the regions in use, are limited to the inspection. This switch does not stop charges for Code Security, AMI, the management account (decision 6) or outside the regions in use
+  - While stopped, Inspector changes the ECR registry scanning configuration to `BASIC`. account-baseline declares `BASIC` while stopped (account-baseline/ADR-0104 "How this repository operates"). Whether Inspector returns it to `ENHANCED` after restoring is not guaranteed
+  - The first apply of a new member account's workload root is done during the inspection (the premise of account-baseline/ADR-0104 decision 4 does not hold while stopped)
+- Alternatives
+  - Keep it enabled at all times: the cost is paid at all times
+  - Detach the policy: detaching does not stop Inspector (an enablement policy only distributes a state, and the state remains after detaching). A change to the attachment targets comes with a read-back check after attaching (organization-baseline/ADR-0101 decision 4)
+- Conditions for revisiting
+  - When the monthly inspection is discontinued
+  - When it is decided to pay the cost of keeping Inspector enabled at all times
 
-保証すること: policy の文書が、点検の間の形（決定2 のとおり）と止める間の形のどちらかちょうどに一致し、scan type とリージョンの混在が無いこと（organization-baseline の Unit Test と Policy Test `PLAN-ORG-13`）。
+Guaranteed: the policy document exactly matches either the inspection shape (as in decision 2) or the stopped shape, with no mixing of scan types and Regions (organization-baseline's Unit Test and Policy Test `PLAN-ORG-13`).
 
-保証しないこと: 止める形の policy が、付けた範囲のアカウントで実際に走査を止めること。戻した後に走査が再開すること。点検の間に走査が終わること。
+Not guaranteed: that the stopped-shape policy actually stops scanning in the accounts within the attached scope. That scanning resumes after restoring. That scanning finishes within the inspection.
 <!-- sample:end -->
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 委任管理者の組織の設定だけで有効にする
+### Option A: Enable through the delegated administrator's organization configuration alone
 
-security のアカウントの CI が、組織の設定（自動の有効化）とメンバーの関連づけを置く。security の CI の apply の role に Inspector を有効にする権限が要り、その権限は security-tooling/ADR-0201 の SCP が拒む操作と重なる。メンバーと委任管理者は、後から scan type を止められる。
+The security account's CI places the organization configuration (auto-enablement) and member associations. The security CI apply role needs permission to enable Inspector, and that permission overlaps with the operations the SCP in security-tooling/ADR-0201 denies. Members and the delegated administrator can stop scan types later.
 
-### 案B: policy と、委任管理者の組織の設定の両方を置く
+### Option B: Place both the policy and the delegated administrator's organization configuration
 
-policy が持つ scan type は、委任管理者の側から変えられない（Context）。同じ scan type を2か所に書くことになり、片方が効かない。
+Scan types the policy holds cannot be changed from the delegated administrator's side (Context). The same scan type would be written in two places, and one of them would have no effect.
 
-### 案C: Code Security と AMI も policy で有効にする
+### Option C: Also enable Code Security and AMI through the policy
 
-対象と課金を確かめないまま、メンバーのすべてで有効にすることになる。
+This enables them in all members without confirming what is scanned and what is charged.
 
-### 案D: Lambda code scanning を、どのリージョンにも置かない
+### Option D: Place Lambda code scanning in no Region
 
-集合の一部だけに置く scan type は無くなるが、使うリージョンのうち提供の在るリージョンでの検出を捨てる。
+This removes the only scan type placed in just part of the set, but gives up detection in the regions in use where it is offered.
 
-### 評価
+### Evaluation
 
-- 有効・無効を、メンバーと委任管理者が変えられない形で固定できるのは、policy だけである
-- scan の設定を既定から変えないので、委任管理者の側に置くものが無い。案A・案B は、置く resource と権限を増やす
-- 案C は、確かめていない費用を全アカウントに広げる。案D は、提供の在るリージョンの検出を捨てる
+- Only the policy can fix enablement in a form that members and the delegated administrator cannot change
+- The scan settings stay at their defaults, so nothing needs to be placed on the delegated administrator's side. Options A and B add resources and permissions to place
+- Option C spreads an unconfirmed cost to every account. Option D gives up detection in the Regions where it is offered
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- scan の設定と抑止の filter を、既定から変える口
-- Code Security と AMI の scan
-- 管理アカウントの Inspector
-- Inspector の finding の通知
+- A way to change the scan settings and suppression filters from their defaults
+- Code Security and AMI scans
+- Inspector in the management account
+- Notification of Inspector findings
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: policy の文書の scan type とリージョンが、決定2 と一致すること（`organization-baseline` の Unit Test と Policy Test。organization-baseline/ADR-0101 の検証方法）
-  - このリポジトリの開発に使う組織では、点検の間のほかは、決定2 と一致する代わりに「このリポジトリの運用（公式推奨からの逸脱）」の止める形と一致すること <!-- sample:line -->
-- 保証しないこと: policy が、付けた範囲のアカウントとリージョンで、実際に Inspector を有効にすること。有効になるまでの時間。付けた後の確認は人が行う
-- 保証しないこと: finding が security のアカウントに集まること（AWS のサービスの仕様に依る。確認の入口は finding の集約を読まない）
-- 保証しないこと: 提供の無いリージョンの Lambda code scanning。管理アカウントの Inspector
-- 保証しないこと: このユースケースが Inspector の resource を持たないこと（決定3 を見る検査は無い）
-- 保証しないこと: Code Security と AMI の scan が無効であること。policy はこの2つを持たず、アカウントのいまの状態が残る
+- Guaranteed: the scan types and Regions in the policy document match decision 2 (`organization-baseline`'s Unit Test and Policy Test; the verification of organization-baseline/ADR-0101)
+  - In the organization used to develop this repository, outside the inspection, the document matches the stopped shape in "How this repository operates (departures from official recommendations)" instead of decision 2 <!-- sample:line -->
+- Not guaranteed: that the policy actually enables Inspector in the accounts and Regions within the attached scope. The time until it is enabled. A human performs the check after attaching
+- Not guaranteed: that findings gather in the security account (this depends on the AWS service's behavior; the check entry point does not read the aggregation of findings)
+- Not guaranteed: Lambda code scanning in Regions where it is not offered. Inspector in the management account
+- Not guaranteed: that this use case holds no Inspector resources (no check looks at decision 3)
+- Not guaranteed: that Code Security and AMI scans are disabled. The policy does not hold these two, and each account's current state remains
 
-## 検証方法
+## Verification
 
-- 文書の形: `organization-baseline` の Unit Test（policy の文書の完全一致）と Policy Test（`plan.organization_baseline_scp`）
-- 実環境: 付けた後に、人が `make setup-organization-baseline-inspector-check` で、範囲のアカウントの実効の policy と、Inspector の API で読んだ scan type ごとの状態を見る（organization-baseline/ADR-0101 の検証方法）
-  - このリポジトリの開発に使う組織では、入口は、宣言の形（点検の間か、止める間か）に合わせて実効の policy と状態を見る <!-- sample:line -->
+- Document shape: `organization-baseline`'s Unit Test (an exact match of the policy document) and Policy Test (`plan.organization_baseline_scp`)
+- Real environment: after attaching, a human runs `make setup-organization-baseline-inspector-check` to see the effective policy of the accounts in scope and the state of each scan type read through the Inspector API (the verification of organization-baseline/ADR-0101)
+  - In the organization used to develop this repository, the entry point checks the effective policy and state against the declared shape (inspection or stopped) <!-- sample:line -->
 
-## 影響
+## Consequences
 
-- security の CI の role に、Inspector の権限を足さない。security の root に差分は無い
-- 範囲のアカウントで、Inspector の課金が、走査した資源の数に応じて生じる
-- Inspector の ECR のスキャンを有効にする操作は、registry のスキャンの設定を ENHANCED に書き換える（image-registry/ADR-0301 の Context）。その設定の持ち主（`account-baseline`）が配線するときは、Inspector が先に置いた設定を取り込む
-- メンバーと委任管理者は、policy が持つ scan type を、Inspector の API で止められない（Context）
+- No Inspector permissions are added to the security CI role. The security root has no diff
+- In the accounts in scope, Inspector charges arise according to the number of resources scanned
+- Enabling Inspector's ECR scanning rewrites the registry scanning configuration to ENHANCED (the Context of image-registry/ADR-0301). When the owner of that configuration (`account-baseline`) wires it, it takes in the configuration Inspector placed first
+- Members and the delegated administrator cannot stop scan types the policy holds through the Inspector API (Context)
 
-## 見直し条件
+## Conditions for revisiting
 
-- scan の設定を既定から変えると決めたとき（このユースケースに resource と権限を置く）
-- Inspector が、Lambda code scanning を、提供の無い 7 リージョンで提供したとき
-- コードのリポジトリを Inspector に接続すると決めたとき（Code Security）
-- 組織の Security Hub を置くとき（Inspector のコントロールの、リージョンごとの扱い）
-- 管理アカウントに workload を置くとき
-- Inspector の policy が、scan の設定も持つようになったとき
+- When it is decided to change the scan settings from their defaults (resources and permissions are placed in this use case)
+- When Inspector offers Lambda code scanning in the 7 Regions where it is not offered
+- When it is decided to connect code repositories to Inspector (Code Security)
+- When an organization Security Hub is placed (the per-Region handling of Inspector controls)
+- When workloads are placed in the management account
+- When the Inspector policy comes to hold scan settings too

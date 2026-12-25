@@ -275,7 +275,7 @@ jobs:
             fi
 
             # `make go-test-fails` owns the filter semantics — which lines are dropped, and why
-            # dropping them is safe — see `scripts/go-test-fails`. What matters here is that it
+            # dropping them is safe — see `scripts/lint/go-test-fails`. What matters here is that it
             # writes its nothing-left notice to stderr, so this file stays empty and the
             # emptiness check below is what decides.
             local filtered=/tmp/go-test-section.log

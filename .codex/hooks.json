@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
+            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
             "timeout": 10
           }
         ]
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"PreToolUse\"}}'; exit 0; fi; sh \"$d/scripts/agent-hook/launch.sh\" doc-router -agent codex || printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"PreToolUse\"}}'; exit 0",
+            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"PreToolUse\"}}'; exit 0; fi; sh \"$d/scripts/agent/agent-hook/launch.sh\" doc-router -agent codex || printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"PreToolUse\"}}'; exit 0",
             "timeout": 10
           }
         ]
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
+            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
             "timeout": 3
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"SessionStart\"}}'; exit 0; fi; sh \"$d/scripts/agent-hook/launch.sh\" session-start -agent codex || printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"SessionStart\"}}'; exit 0",
+            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"SessionStart\"}}'; exit 0; fi; sh \"$d/scripts/agent/agent-hook/launch.sh\" session-start -agent codex || printf '%s\\n' '{\"hookSpecificOutput\":{\"additionalContext\":\"agent-hook: 起動部か binary を起動できないか、設定と binary が合いません（make agent-rules-apply と make agent-hook-build を走らせてください）\",\"hookEventName\":\"SessionStart\"}}'; exit 0",
             "timeout": 10
           }
         ]
@@ -59,7 +59,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
+            "command": "d=$(git rev-parse --show-toplevel 2>/dev/null) || d=''; if [ -z \"$d\" ] || [ ! -f \"$d/scripts/agent/agent-hook/launch.sh\" ] || [ ! -r \"$d/scripts/agent/agent-hook/launch.sh\" ]; then echo 'agent-hook: 起動部（scripts/agent/agent-hook/launch.sh）が見つかりません' >&2; exit 0; fi; sh \"$d/scripts/agent/agent-hook/launch.sh\" closed-loop -agent codex; exit 0",
             "timeout": 10
           }
         ]

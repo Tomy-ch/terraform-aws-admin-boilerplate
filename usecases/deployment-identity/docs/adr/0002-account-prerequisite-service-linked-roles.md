@@ -1,4 +1,4 @@
-# ADR-0002: workload root の usecase が前提にする service-linked role を、identity root で先に作る
+# ADR-0002: Create the service-linked roles that workload root use cases presuppose in the identity root first
 
 - Status: Accepted
 - Date: 2026-11-25
@@ -7,48 +7,48 @@
 
 ## Context
 
-Chatbot の service-linked role `AWSServiceRoleForAWSChatbot`（信頼先 `management.chatbot.amazonaws.com`）は、Chatbot の最初の構成の作成で AWS が作る（Chatbot Administrator Guide「Service-linked role for performing operations on Amazon SNS topics and CloudWatch Logs」）。管理アカウントでは、apply の role がこの role の作成と Chatbot の構成の作成を1秒差で行い、構成の作成は成功で返ったが、provider の region の Topic への購読が作られなかった（#472）。
+AWS creates Chatbot's service-linked role `AWSServiceRoleForAWSChatbot` (trusted entity `management.chatbot.amazonaws.com`) when the first Chatbot configuration is created (Chatbot Administrator Guide, "Service-linked role for performing operations on Amazon SNS topics and CloudWatch Logs"). In the management account, the apply role created this role and the Chatbot configuration one second apart. The configuration creation returned success, but the subscription to the Topic in the provider's region was not created (#472).
 
-repository-wide/ADR-0602 決定1 は、この種の構成物をアカウントの前提の構成物と定義し、identity root が bootstrap の構成物を持つ usecase に置く（repository-wide/ADR-0604 決定3）。この usecase は各アカウントの identity root が呼ぶ。use-case が自分の resource に ARN を渡すために同じ apply で作る service-linked role（account-baseline/ADR-0103 の Config の SLR）は、これに当たらない。
+repository-wide/ADR-0602 decision 1 defines this kind of artifact as an account prerequisite artifact, and places it in the use case whose bootstrap artifacts the identity root holds (repository-wide/ADR-0604 decision 3). Each account's identity root calls this use case. A service-linked role that a use case creates in the same apply to pass its ARN to its own resource (the Config SLR of account-baseline/ADR-0103) is not such an artifact.
 
 ## Decision
 
-1. Chatbot の service-linked role を、この usecase の `internal/service-linked-roles` が `aws_iam_service_linked_role` で持つ。identity root の apply で apply-identity の role が作り、新しいアカウントでは段4 の apply が作る（repository-wide/ADR-0602 決定1・9）。作るのは partition が `aws` のときだけとする。Chatbot の service-linked role は AWS GovCloud (US) で使えない（同 Administrator Guide の頁の表）。
-2. サービスの集合を入力で受けない。この usecase が固定で持つ（repository-wide/ADR-0204）。workload root の usecase が新しく service-linked role を前提にするときは、この決定に足し、`conftest/plan/decl.json` の `deployment_identity.apply_role.bootstrap.prerequisite_services` に足す。apply の role に作成を残すサービスは、別に `deployment_identity.workload.service_linked_roles` にも足す（deployment-identity/ADR-0201 決定14）。
-3. `description` は、AWS が作成のときに付ける値と同じ literal にする。tag を付けない。`prevent_destroy` を付け、型は `plan.stateful_protection` の保護の対象である。削除の権限はどの role にも与えない（deployment-identity/ADR-0201 決定3）。description の更新の権限は apply-identity の role にだけ与え、人がコンソールで変えた description を次の apply が宣言の値へ戻す。usecase から外すときは `removed` block（`destroy = false`）と、その root の `plan.stateful_protection` の許可の宣言で手放す。
-4. identity root の apply より前にアカウントに在る service-linked role は、そのアカウントの identity root の `import` block で取り込み、state を書く前に plan で突合する（repository-wide/ADR-0602 決定6）。取り込みの apply の後に、その `import` block を外す。新しく立ち上がるアカウントには取り込む実体が無く、残すと段2 の plan が落ちるからである。
-5. apply の role に残す `iam:CreateServiceLinkedRole` の理由と撤回の条件は、deployment-identity/ADR-0201 決定14 が持つ。
-6. 宣言したサービスの service-linked role は、この usecase（identity root が呼ぶ `deployment-identity`）の下にだけ置き、workload root の usecase の下に置かない。Policy Test（`plan.deployment_identity_apply_role`）が、すべての reference の plan で見る。apply の role の Create が残る間、作成の権限だけでは workload root の usecase が作ることを止められないからである。
+1. This use case's `internal/service-linked-roles` holds Chatbot's service-linked role with `aws_iam_service_linked_role`. The apply-identity role creates it in the identity root apply, and in a new account the stage 4 apply creates it (repository-wide/ADR-0602 decisions 1 and 9). It is created only when the partition is `aws`. Chatbot's service-linked role is not available in AWS GovCloud (US) (the table on the same Administrator Guide page).
+2. Do not take the set of services as input. This use case holds it as a fixed set (repository-wide/ADR-0204). When a workload root use case newly presupposes a service-linked role, add it to this decision and to `deployment_identity.apply_role.bootstrap.prerequisite_services` in `conftest/plan/decl.json`. A service whose creation stays with the apply role is also added separately to `deployment_identity.workload.service_linked_roles` (deployment-identity/ADR-0201 decision 14).
+3. `description` is the same literal as the value AWS sets at creation. Do not attach tags. It carries `prevent_destroy`, and its type is a protection target of `plan.stateful_protection`. No role is granted the permission to delete it (deployment-identity/ADR-0201 decision 3). Only the apply-identity role is granted the permission to update the description, and the next apply returns a description a human changed in the console to the declared value. When it is removed from the use case, it is released with a `removed` block (`destroy = false`) and an allow declaration of `plan.stateful_protection` in that root.
+4. A service-linked role that exists in an account before the identity root apply is brought in with an `import` block in that account's identity root, and is reconciled in plan before state is written (repository-wide/ADR-0602 decision 6). After the import apply, remove that `import` block. A newly set-up account has no entity to import, and if the block stays, the stage 2 plan fails.
+5. deployment-identity/ADR-0201 decision 14 holds the reason for keeping `iam:CreateServiceLinkedRole` on the apply role and the condition for withdrawing it.
+6. The service-linked roles of the declared services are placed only under this use case (`deployment-identity`, called by the identity root), and not under workload root use cases. A Policy Test (`plan.deployment_identity_apply_role`) checks this in every reference plan. While the apply role keeps Create, the creation permission alone cannot stop a workload root use case from creating them.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 新しい usecase（例 `account-prerequisites`）を identity root から呼ぶ
+### Option A: Call a new use case (for example `account-prerequisites`) from the identity root
 
-resource が1つの usecase になる。usecase の追加（repository-wide/ADR-0102 決定5・7）と、root-check の usecase の区分の追加が要る。前提の service-linked role が増えたときは、こちらが自然になる（見直し条件）。
+A use case with one resource results. It requires adding a use case (repository-wide/ADR-0102 decisions 5 and 7) and adding a use case category to root-check. When the prerequisite service-linked roles increase, this option becomes the natural one (conditions for revisiting).
 
-### 案B: account-baseline に置く
+### Option B: Place it in account-baseline
 
-workload root の usecase なので、新しいアカウントでは ops-notification と同じ apply になり、#472 の競合が残る。account-baseline/ADR-0103 決定3 も持たないとする。
+It is a workload root use case, so in a new account it runs in the same apply as ops-notification, and the race of #472 remains. account-baseline/ADR-0103 decision 3 also says it does not hold it.
 
-### 案C: ops-notification 自身が作る
+### Option C: ops-notification creates it itself
 
-\#472 の競合そのものである。
+This is the race of #472 itself.
 
-### 案D: 人が CLI で作る
+### Option D: A human creates it with the CLI
 
-Terraform で作れる構成物を CLI で作らない（repository-wide/ADR-0602 決定5）。
+Artifacts that Terraform can create are not created with the CLI (repository-wide/ADR-0602 decision 5).
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: aws の partition の identity root の plan が、この role を1つ持ち、aws でない partition では持たないこと（Unit Test）。この role の削除・置換・管理からの除外が、許可の宣言なしに apply へ進まないこと（`plan.stateful_protection`）。宣言したサービスの service-linked role が workload root の usecase の reference の plan に無いこと（Policy Test）
-- 保証しないこと: identity root の apply より前に人が作った role の検出（apply が名前の重複で落ちる）。workload root の usecase の apply が identity root の apply の後に走ること（workload root の usecase の data source が plan で落とす）。env の root の plan（`make tf-policy` は reference の plan だけを読む）
+- Guaranteed: the identity root plan in the aws partition has exactly one of this role, and in a partition other than aws it has none (Unit Test). Deleting, replacing or removing this role from management does not proceed to apply without an allow declaration (`plan.stateful_protection`). The service-linked roles of the declared services are absent from the reference plans of workload root use cases (Policy Test)
+- Not guaranteed: detection of a role a human created before the identity root apply (the apply fails on the duplicate name). That a workload root use case's apply runs after the identity root apply (the workload root use case's data source fails it in plan). The plans of env roots (`make tf-policy` reads only reference plans)
 
-## 検証方法
+## Verification
 
 - Unit Test: `internal/service-linked-roles/tests/`
-- Policy Test（`make tf-policy`）: `plan.stateful_protection`（型の保護）、`plan.deployment_identity_apply_role`（`PLAN-APPLY-02` の分類 `service_linked`、決定6 の置き場）
+- Policy Test (`make tf-policy`): `plan.stateful_protection` (protection of the type), `plan.deployment_identity_apply_role` (the `service_linked` category of `PLAN-APPLY-02`, and the placement of decision 6)
 
-## 見直し条件
+## Conditions for revisiting
 
-- workload root の usecase が前提にする service-linked role が2つ以上になったとき（案A）
-- AWS が、Chatbot の構成の作成と同時の service-linked role の作成で購読が欠けないことを示したとき
+- When workload root use cases presuppose two or more service-linked roles (Option A)
+- When AWS shows that creating the service-linked role at the same time as creating the Chatbot configuration does not lose the subscription

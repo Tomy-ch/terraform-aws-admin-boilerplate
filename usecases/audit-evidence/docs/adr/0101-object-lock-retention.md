@@ -1,4 +1,4 @@
-# ADR-0101: 証跡の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる
+# ADR-0101: Lock every version of the evidence with the Object Lock default retention, and expire it after the same number of days
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,62 +7,62 @@
 
 ## Context
 
-S3 Object Lock は、保持の期間のあいだ object の版の上書きと削除を禁じる。COMPLIANCE は root を含めて誰も期間を短縮できず、GOVERNANCE は `s3:BypassGovernanceRetention` を持つ主体が解除できる（Amazon S3 User Guide「Locking objects with Object Lock」）。CloudTrail は配信する object に保持を指定せず、Config の履歴は複製で保持を持たないまま届く（audit-evidence/ADR-0106）ので、Bucket の既定の保持が無いと、配信された証跡はすぐに消せる。Object Lock は Bucket の作成時にしか有効にできず、有効にした後は止められない。
+S3 Object Lock forbids overwriting and deleting an object version during the retention period. Under COMPLIANCE, no one, root included, can shorten the period. Under GOVERNANCE, a principal with `s3:BypassGovernanceRetention` can lift it (Amazon S3 User Guide "Locking objects with Object Lock"). CloudTrail does not specify retention on the objects it delivers, and Config history arrives through replication without retention (audit-evidence/ADR-0106). So without a Bucket default retention, delivered evidence can be deleted right away. Object Lock can be enabled only when the Bucket is created, and cannot be turned off after it is enabled.
 
 ## Decision
 
-1. Bucket は Object Lock を有効にして作り、版管理を `Enabled` にする。
-2. Bucket の既定の保持を必ず置く。mode は `COMPLIANCE` とする。mode を入力にしない。保管の Bucket Policy は既定の保持の設定の後に置き、Bucket の名前の出力は Bucket Policy の値から取る。同じ apply でその値を受ける書き手（受けの Bucket の複製のルールを含む）が、既定の保持の前に保管庫へ書き始めないためである。
-3. 保持の日数は入力 `retention_days` で受け、365 以上 3653 以下の整数に限る。下限は監査の証跡を短く保持する誤りを、上限は打ち間違いで取り消せない長期の保持を掛ける誤りを防ぐ。
-4. lifecycle は、現行版を保持と同じ日数で失効させ、上書きされた版を1日で、版の無い delete marker と中断した multipart upload を消す。保持中の版は lifecycle でも消えないので、失効は保持の切れた版にだけ効く。
+1. Create the Bucket with Object Lock enabled, and set versioning to `Enabled`.
+2. Always set the Bucket default retention. The mode is `COMPLIANCE`. Do not make the mode an input. Place the archive Bucket Policy after the default retention configuration, and take the Bucket name output from the value of the Bucket Policy. This keeps the writers that receive that value in the same apply (including the replication rules of the landing Buckets) from starting to write to the vault before the default retention exists.
+3. Receive the number of retention days through the input `retention_days`, limited to an integer from 365 to 3653. The lower bound prevents the mistake of keeping audit evidence for a short time. The upper bound prevents the mistake of applying an irreversible long retention through a typo.
+4. The lifecycle expires the current version after the same number of days as the retention, removes overwritten versions after 1 day, and removes delete markers without versions and incomplete multipart uploads. A version under retention does not disappear through the lifecycle either, so expiration takes effect only on versions whose retention has ended.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: mode を入力にする
+### Option A: Make the mode an input
 
-SRA と Security Hub の S3.15 が COMPLIANCE を求める本番の保管で、GOVERNANCE を選べる口が残る。GOVERNANCE では bypass の権限を持つ主体が実質の改変可能者になる。
+In production storage, where SRA and Security Hub S3.15 require COMPLIANCE, an opening to choose GOVERNANCE remains. Under GOVERNANCE, a principal with the bypass permission becomes the de facto party able to alter the evidence.
 
-### 案B: 保持と失効を別の入力にする
+### Option B: Make retention and expiration separate inputs
 
-「保持は短く、保管は長く」の要求が無い。失効を保持より短くすると、現行版が保持中に delete marker で隠れる。
+There is no requirement of "short retention, long storage". If expiration is shorter than retention, the current version is hidden by a delete marker while still under retention.
 
-### 案C: 失効を持たない
+### Option C: Have no expiration
 
-保管の費用が際限なく残り、Security Hub の S3.10・S3.13 から外れる。
+Storage costs remain without limit, and the configuration falls outside Security Hub S3.10 and S3.13.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中 | 高 | 高 | 高 |
-| Testability | 高 | 中 | 高 | 高 |
-| Contract Clarity | 低（取り違えうる口） | 低 | 高 | 高 |
-| Maintainability | 中 | 低 | 低（費用が残る） | 高 |
-| Scope Control | 中 | 低 | 中 | 高 |
+| Security | Medium | High | High | High |
+| Testability | High | Medium | High | High |
+| Contract Clarity | Low (an opening that can be confused) | Low | High | High |
+| Maintainability | Medium | Low | Low (costs remain) | High |
+| Scope Control | Medium | Low | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-保持より長く保管すること、保管の途中で安い storage class へ移すこと。
+Storing longer than the retention, and moving to a cheaper storage class partway through storage.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 既定の保持が COMPLIANCE と `retention_days` になること。Bucket が `force_destroy` を持たないこと。現行版の失効の日数が保持の日数と一致すること。`retention_days` の範囲の外が plan で落ちること
-- 保証しないこと: 配信された object に実際に既定の保持が付くこと。Bucket の作成の後に `object_lock_enabled` を変えたときに置換になるか
+- Guaranteed: the default retention is COMPLIANCE mode for `retention_days` days. The Bucket does not have `force_destroy`. The number of days for expiring the current version matches the number of retention days. A value outside the range of `retention_days` fails at plan
+- Not guaranteed: that delivered objects actually carry the default retention. Whether changing `object_lock_enabled` after the Bucket is created causes a replacement
 
-## 検証方法
+## Verification
 
-- Unit Test: `tests/derivation.tftest.hcl` が mode・日数・`force_destroy` の値を、`internal/archive-bucket/tests/bucket.tftest.hcl` と `lifecycle.tftest.hcl` が既定の保持と lifecycle の値を、`tests/validation.tftest.hcl` が日数の範囲を確かめる
-- Policy Test: `PLAN-AUDIT-01`（既定の保持があり、失効の日数と一致する）、`PLAN-AUDIT-04`（Object Lock が有効）。保持の日数の短縮は、同じ日数を持つ lifecycle の短縮として `PLAN-STATE` が CI の plan で拒む
-- Static Analysis（`make resource-order-check`）: 保管の Bucket Policy の resource が、既定の保持の設定の resource を `depends_on` に持つこと（決定2。宣言は `conftest/hcl/resource_order/decl.json`）。Bucket の名前の出力が Bucket Policy の値を経ることと、実際の AWS での作成の順は見ない
-- 配信された object の保持は実環境で `GetObjectRetention` を引いて確かめる。どのテストも見ない
+- Unit Test: `tests/derivation.tftest.hcl` confirms the values of the mode, the days and `force_destroy`. `internal/archive-bucket/tests/bucket.tftest.hcl` and `lifecycle.tftest.hcl` confirm the values of the default retention and the lifecycle. `tests/validation.tftest.hcl` confirms the range of the days
+- Policy Test: `PLAN-AUDIT-01` (a default retention exists and matches the expiration days), `PLAN-AUDIT-04` (Object Lock is enabled). `PLAN-STATE` rejects a shortening of the retention days in the CI plan, as a shortening of the lifecycle that holds the same number of days
+- Static Analysis (`make resource-order-check`): the archive Bucket Policy resource has the default retention configuration resource in `depends_on` (decision 2; the declaration is `conftest/hcl/resource_order/decl.json`). It does not check that the Bucket name output passes through the value of the Bucket Policy, nor the actual creation order in AWS
+- The retention of delivered objects is confirmed in the live environment by calling `GetObjectRetention`. No test checks it
 
-## 影響
+## Consequences
 
-`retention_days` を短くしても、既に書かれた object の保持は短くならない。log-archive の Bucket は保持中の object が残る限り destroy できない。
+Shortening `retention_days` does not shorten the retention of objects already written. The log-archive Bucket cannot be destroyed while objects under retention remain.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 保持と保管を分ける要求が出たとき
-- Security Hub の S3.15 の `mode` parameter を組織で使うとき
+- When a requirement arises to separate retention and storage
+- When the organization uses the `mode` parameter of Security Hub S3.15

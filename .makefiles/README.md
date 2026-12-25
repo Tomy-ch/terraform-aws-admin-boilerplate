@@ -33,15 +33,15 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 - 宣言を各所へ書き込むターゲットと、そのずれを落とすターゲットは `-apply` と `-check` の対にする
   （0702 決定10・11）。
 - **`ai-` で始まる名前はターゲットに付けない。** `make ai-<target>` の入口に予約している（下の「補足」）。
-  `scripts/agent-rules` が、その名前の宣言と規則を誤りとする
+  `scripts/agent/agent-rules` が、その名前の宣言と規則を誤りとする
 
 ## 補足
 
 ### 一覧に出る条件
 
 `make help` と領域ごとの節の表は、`Makefile` から `include` を辿ったファイルの、`.PHONY: <名前> ## <説明>`
-という形の行だけを集める。読み方は `scripts/lib/makedecl` が持ち、`scripts/makefiles-readme`（表と `help`）と
-`scripts/agent-rules` が同じ読み方を使う。
+という形の行だけを集める。読み方は `scripts/lib/makedecl` が持ち、`scripts/lint/makefiles-readme`（表と `help`）と
+`scripts/agent/agent-rules` が同じ読み方を使う。
 
 - `## <説明>` を持たない `.PHONY` はターゲットとして機能するが、一覧には出ない（`help` 自身がそう）
 - `.PHONY` の**直下に続く** `##` のブロックは読まない。あれは読み手のための散文である
@@ -60,10 +60,10 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 | 形 | 何を起動するか | 使う場面 |
 | --- | --- | --- |
 | `$(GO_TOOL)` | Go 側のツールランナー | `mise.toml` が pin した Go 製の既製品（golangci-lint、trivy、hadolint ほか） |
-| `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/node-tools` の `exec`） | markdownlint-cli2、commitlint |
-| `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/python-tools` の `exec`） | graphify |
+| `$(NODE_TOOL)` | npm 側のツールランナー。host では `docker/tools/node` の lockfile を frozen で入れてから、入れた先の道具を起動する（`scripts/toolchain/node-tools` の `exec`） | markdownlint-cli2、commitlint |
+| `$(PY_TOOL)` | PyPI 側のツールランナー。host では `python/pylock.graphify.toml` を宣言と lockfile の組を照合し、ハッシュ照合つきで venv へ同期してから、venv の道具を起動する（`scripts/toolchain/python-tools` の `exec`） | graphify |
 | `$(call RUN_SCRIPT,<名前>,<引数>)` | `scripts/<名前>` をビルドして起動 | このリポジトリが書いた検査 |
-| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの区分は、入口の宣言の直上の印 `# host(<道具>): <区分> — <理由>` が持つ（語彙と照らし方は `scripts/host-entry-lint`、`make host-entry-lint`）。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
+| `$(call RUN_SCRIPT_HOST,<名前>,<引数>)` | 同上、ただしコンテナを経由しない | ADR-0503 決定4 のホストの行（実環境の資格情報で `aws` を起動するもの、ツールランナーの提供段に無い前提を要するもの、lockfile の生成と照合）に当たるもの。入口ごとの区分は、入口の宣言の直上の印 `# host(<区分>/<道具>): <区分> — <理由>` が持つ（語彙と照らし方は `scripts/workflow/host-entry-lint`、`make host-entry-lint`）。例: イメージの mise 本体の写しを書き直す（コンテナの経路は起動の前にイメージを組み、写しの mise が mise.toml の下限に満たないとそこで落ちる）、`docker` を呼ぶ（上流がイメージとして配布する道具 —— Checkov / KICS / Semgrep CE —— は `scripts/terraform/iac-scan` が mount せずに起動する。ADR-0503 決定4・7）、イメージの build の入力（写し）を直す・照らす（そのイメージを組めることを前提にしない）、子の make を起動する（子の make が検査ごとに前置きを選び、ホストの terraform や docker を起動する。`scripts/release/check-set`）、GitHub の API を引く（`RUN_SCRIPT_HOST_GITHUB` で、token を build に渡さず起動した道具にだけ渡す）、一覧を読むだけの入口（`make help`。`Makefile` の既定の goal なので、引数の無い `make` も同じ） |
 | 前置きなし（`terraform` を直接） | ホストの terraform | Terraform 側の検査（ADR-0503 決定4・5）。TFLint だけは `$(GO_TOOL)` を経由する |
 
 最後の1つが要る理由は呼び出し側ごとに違い、いずれも「ツールランナーが提供できない前提」に帰着する
@@ -80,7 +80,7 @@ make が持つのは、運用機構（`scripts/`）と道具を呼び出す**順
 ### エージェントの静かな入口
 
 `make ai-<target>` は `<target>` を子の make で走らせ、標準出力と標準エラーをまとめて `tmp/ai-logs/<target>.txt` へ
-上書きで書く（入口は `agents/quiet.mk`、判定とログと終了コードの扱いは `scripts/ai-quiet`）。成功のときは何も
+上書きで書く（入口は `agents/quiet.mk`、判定とログと終了コードの扱いは `scripts/agent/ai-quiet`）。成功のときは何も
 出さずに 0 で終わる。失敗のときは、ログの場所と子の make の終了コードを1行出し、同じ終了コードで終わる。外側の
 make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 
@@ -88,11 +88,11 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
 - **成功のときもログを残す。** 何も出ないことは所見が無いことの証拠ではないので、検査の所見や件数を報告する
   ときはログの全文を読む
 - **接頭辞にしたのは、接尾辞の `%-ai` だと既存のパターン規則と一致先が割れ、負けた側が黙って別のことをするため**。
-  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/agent-rules` と `scripts/skill-lint` も
+  接頭辞は `agents/quiet.mk` の `override AI_QUIET_PREFIX` の1か所に置き、`scripts/agent/agent-rules` と `scripts/lint/skill-lint` も
   そこから読む（override なのは、コマンドラインで置き換えると入口の綴りが Codex の rules から外れるため）
 - **出力そのものを読むターゲットは包まない** —— 出力が値か成果物であるものと、報告だけで 0 を返すもの。その
   ターゲットの `.mk` から `override AI_QUIET_EXCLUDE += <make の filter のパターン>` で足し（override なのは
-  コマンドラインの代入で一覧が消えないため。ほかの書き方は `scripts/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
+  コマンドラインの代入で一覧が消えないため。ほかの書き方は `scripts/lint/skill-lint` が落とす）、`ai-` を付けて呼ぶと素の呼び方を示して失敗する。いまの一覧は
   `rg -n AI_QUIET_EXCLUDE Makefile .makefiles` で引く
 - 静かに走らせられない名前（`/`・`=`・空白を含む、`ai-` を重ねるなど）は、子を起動せずに失敗する
 - **同じ worktree で同じターゲットを同時に走らせると、後から来た方が「実行中」で落ちる**（ターゲットごとの
@@ -103,7 +103,7 @@ make が出す `make: *** [ai-<target>] Error N` はそのまま残る。
   失敗の1行を出す
 - 子の標準入力は空なので、入力を求めるターゲットはプロンプトを出したまま止まらずに落ちる
 - CI と `.lefthook.yaml` は素のターゲットを呼ぶ。そうでなくなったことを見つける検査は無い
-- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/agent-rules`）
+- Codex の rules は、禁止するターゲットの `ai-` の綴りも禁止する（`scripts/agent/agent-rules`）
 
 ### ローカルのフックとの関係
 
@@ -163,7 +163,7 @@ Dockerfile と compose の検査、image digest の固定。
 
 ### `github/`
 
-workflow と action の検査、commit message、egress の SSOT、action と runner の固定、ベースブランチの解決。commit message の範囲の判定は `scripts/commit-range` が持つ。
+workflow と action の検査、commit message、egress の SSOT、action と runner の固定、ベースブランチの解決。commit message の範囲の判定は `scripts/release/commit-range` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS github/ -->
 
@@ -208,7 +208,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `github/operation/`
 
-リリースブランチ・リリースタグ・リポジトリ初期化と、apply の失敗を戻す revert のブランチの操作と、Pull Request の plan の件数の読み出し（`pr-plan`。判定は `scripts/pr-plan` が持つ）。
+リリースブランチ・リリースタグ・リポジトリ初期化と、apply の失敗を戻す revert のブランチの操作と、Pull Request の plan の件数の読み出し（`pr-plan`。判定は `scripts/release/pr-plan` が持つ）。
 取り消しの効かない操作をホストの資格情報で行うので、`RELEASE_TOOL` / `REPO_SETUP` は `RUN_SCRIPT_HOST` で
 起動し、`RUNNER_MODE` を経由しない。理由は各 `.mk` のコメントが持つ。
 
@@ -243,7 +243,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ブランチ保護・ラベル・リポジトリ設定の適用と、Pull Request の gate と線の検証の判定の入口（`ci-changes`・`ci-gate`・
 `ci-line-gate`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）。
-保護設定の判定と GitHub への書き込みは `scripts/repo-settings` が、gate と線の検証と needs の判定は `scripts/ci-gate` が持つ。
+保護設定の判定と GitHub への書き込みは `scripts/repo/repo-settings` が、gate と線の検証と needs の判定は `scripts/release/ci-gate` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS github/setting/ -->
 
@@ -279,7 +279,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `go/`
 
-運用機構（`scripts/`）の Go の整形・Lint・テスト。整形の検査の判定と canary は `scripts/gofmt-gate` が持つ。
+運用機構（`scripts/`）の Go の整形・Lint・テスト。整形の検査の判定と canary は `scripts/lint/gofmt-gate` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS go/ -->
 
@@ -300,7 +300,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `hygiene/`
 
-綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形。判定と canary は `scripts/typos-gate`・`scripts/editorconfig-gate`・`scripts/editorconfig-directive-lint` が持つ。
+綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形。判定と canary は `scripts/lint/typos-gate`・`scripts/lint/editorconfig-gate`・`scripts/lint/editorconfig-directive-lint` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS hygiene/ -->
 
@@ -323,13 +323,14 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `markdown/`
 
-Markdown の体裁、ADR の構造、スキルの参照の実在、この文書の生成区間（判定は `scripts/makefiles-readme` が持つ）。
+Markdown の体裁、ADR の構造、スキルの参照の実在、この文書の生成区間（判定は `scripts/lint/makefiles-readme` が持つ）。
 
 <!-- BEGIN_MAKE_TARGETS markdown/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
 | `adr-lint` | ADR の構造と、外から ADR を指すリンクを検査 |
+| `doc-pair-lint` | Markdown の文書が英語の正本と日本語の訳（X.ja.md）の対として揃い、構造が一致するかを検査 |
 | `doc-router-lint` | 編集先を統べる文書を引く表（.agents/doc-router/routes.conf）の行が壊れていないかを検査 |
 | `makefiles-readme-apply` | .makefiles/README.md のターゲットの表を make target の宣言から生成 |
 | `makefiles-readme-check` | .makefiles/README.md のターゲットの表が make target の宣言どおりか検証（書き換えなし） |
@@ -464,14 +465,14 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 Terraform を動かす入口。`local.mk` は人の手元（AWS へのログイン、env の root の init と plan）、`ci.mk` は
 CI（OIDC で role を assume しての plan と apply）。`ops-local.mk` は ops-migrate の手元の経路（ADR-0606 決定19）で、
 所有者が break-glass の IAM user の profile で AWS CLI の `sts assume-role` を打って資格情報のファイルを作り、
-`scripts/ops-migrate` がそのファイルだけを読む。
+`scripts/aws/ops-migrate` がそのファイルだけを読む。
 
 検査の起動の表の外にあり、ホストの terraform と AWS CLI を人か CI の role の資格情報で起動する。
-`TF_ENV`（資格情報を外す）を経由しない。`local.mk` の init と plan は、`scripts/tf-local` の段
+`TF_ENV`（資格情報を外す）を経由しない。`local.mk` の init と plan は、`scripts/aws/tf-local` の段
 （`local-prepare` が aws で init の値を算出し、`local-init` と `local-plan` が terraform を起動する）を順に起動する。
-`ci.mk` の資格情報・plan・apply・lock の解除・lock を残す入口も、`scripts/tf-local` の段（`ci-*`）を順に
+`ci.mk` の資格情報・plan・apply・lock の解除・lock を残す入口も、`scripts/aws/tf-local` の段（`ci-*`）を順に
 起動する。aws・terraform・conftest は段が起動し、make は段の順序だけを持つ。`ci-plan-admin-identity` だけは、Policy の段の後に
-`scripts/bootstrap-check` を build し、段 `ci-permissions` がそれを起動して、plan の CI の role の policy の文書を
+`scripts/aws/bootstrap-check` を build し、段 `ci-permissions` がそれを起動して、plan の CI の role の policy の文書を
 `bootstrap-check plan-permissions` で評価する。段が要るかは make ではなく `tf-local ci-prepare` が入口の値
 （plan・admin・identity）から決め、段が走らなければ `ci-finish` が落とす。管理アカウントへの昇格の plan では、
 その前に段 `ci-live-permissions` が、直列化の promotion-lock が名指した先行する apply の版の木を取り出し、その木の
@@ -492,19 +493,19 @@ apply した構造と `bootstrap-check applied-permissions` で照らす。段�
 identity）から決め、段が走らなければ `ci-finish` が落とす。apply は済んでいるので、失敗の種類は `applied` と書く（revert しない）。
 apply の後に足す段は、入口の target が `CI_AFTER_APPLY` に macro の名前の並びで与える。
 
-`bootstrap-check-plan` は、保存した plan を `terraform show -json` で読み、`scripts/bootstrap-check` へ標準入力で
+`bootstrap-check-plan` は、保存した plan を `terraform show -json` で読み、`scripts/aws/bootstrap-check` へ標準入力で
 渡して段2-4 の期待値と突き合わせる。plan のパスと標準入力がホストのものなので `RUN_SCRIPT_HOST` で起動し、
 `terraform show` は `env -i` で起動して資格情報を渡さない。`PARTIAL` は make の引数でだけ渡せる。
 `setup-bootstrap-check-account` は、`setup-aws-login` と同じく `tf-local env-unset` の変数を外し、bootstrap の profile と
-identity root の region で `scripts/bootstrap-check account` を起動し、木の根の `TF_BASE` を `-tf-base` で渡す。bootstrap の profile は
+identity root の region で `scripts/aws/bootstrap-check account` を起動し、木の根の `TF_BASE` を `-tf-base` で渡す。bootstrap の profile は
 `TF_BOOTSTRAP_PROFILE` で、段1-4 にだけ意味を持つ入口（`setup-aws-login`・`setup-bootstrap-admin-identity-init`・`setup-bootstrap-admin-identity-plan`・
 `setup-bootstrap-check-account`・`setup/bootstrap.mk`）が使う。Terraform を起動する入口の profile（`TF_LOCAL_PROFILE`）に共通の既定は無い。
 `setup-bootstrap-admin-identity-init`・`setup-bootstrap-admin-identity-plan` は `TF_BOOTSTRAP_PROFILE` を既定に使い、CI の各入口は対応する role と同じ名前の profile を
 置く（その1行は `scripts/lib/cientry` が検査する）。この2つの入口で `TF_LOCAL_PROFILE` を空にして起動すると、`tf-local` が `-profile` の空で拒む。段をまたぐ入口（`setup-bootstrap-verify`・`ci-trail`・`setup-sso-login`）は
 既定の profile を持たず、`PROFILE` を字面のまま渡す。空なら運用機構が aws を起動せずに失敗する（ADR-0702 決定26）。
-`setup-bootstrap-verify` は `scripts/bootstrap-check verify` を起動し、`STAGE` と、空でなければ `BOOTSTRAP_EXECUTOR`・`POLICY_SOURCE` を渡す。`POLICY_SOURCE=reference` のときは、`make tf-policy` の出力の置き場（`-out`）も `-reference-dir` で渡す。
+`setup-bootstrap-verify` は `scripts/aws/bootstrap-check verify` を起動し、`STAGE` と、空でなければ `BOOTSTRAP_EXECUTOR`・`POLICY_SOURCE` を渡す。`POLICY_SOURCE=reference` のときは、`make tf-policy` の出力の置き場（`-out`）も `-reference-dir` で渡す。
 aws の起動は bootstrap-check が持つ。
-`check-plan-expected` は、`env/admin/identity` の run `check_plan` の mock の plan を、`check-plan.expected` に在るだけの `check-plan-*.expected`（条件つきの期待値）を足したものと `scripts/bootstrap-check plan -mock` で突き合わせる。
+`check-plan-expected` は、`env/admin/identity` の run `check_plan` の mock の plan を、`check-plan.expected` に在るだけの `check-plan-*.expected`（条件つきの期待値）を足したものと `scripts/aws/bootstrap-check plan -mock` で突き合わせる。
 
 <!-- BEGIN_MAKE_TARGETS terraform/operation/ -->
 
@@ -620,7 +621,7 @@ aws の起動は bootstrap-check が持つ。
 手順書の、人が実行する確認と手順の実行の入口。手順書ごとに `.mk` を1つ置き、入口の名前は
 `setup-<手順書>-<手順>` と、読み取りだけの `-check` とする。`local.mk` の `setup-bootstrap-check-account` と同じく
 `tf-local env-unset` の変数を外し、`PROFILE`（`bootstrap.mk` は bootstrap の profile）と identity root の region で
-`scripts/setup` を起動する。`ops-notification.mk`・`dns-zone.mk`・`account-baseline.mk`・`finops.mk` は各アカウントで行う手順で、region は `ENV` の
+`scripts/aws/setup` を起動する。`ops-notification.mk`・`dns-zone.mk`・`account-baseline.mk`・`finops.mk` は各アカウントで行う手順で、region は `ENV` の
 workload root（`env/<ENV>`）の provider の region とし（`account-baseline.mk` の既定の VPC の2つの入口だけは、立ち上げの間に在る identity root（`env/<ENV>/identity`））、`ENV` を `-env` にも渡す。`finops.mk` は `-usecase` に、アカウントの確かめに使う Topic の名前を持つ `usecases/ops-notification` を渡す。`audit-evidence.mk` は log-archive の保管庫と Config の受けの Bucket の読み取りだけの確認と、複製に失敗した版を運ぶ job の作成で、
 region と確認の `-usecase` を log-archive の workload root（`env/log-archive`）とし、`PROFILE` を入口ごとに log-archive か管理アカウントの profile にする。
 `ops-ledger.mk` は log-archive の記録の鍵と Bucket の読み取りだけの確認と、その値を ops の environment の secret に置く手順（`env-secrets`）で、region と `-usecase` を `audit-evidence.mk` と同じ `env/log-archive` とし、log-archive の profile を `PROFILE` で、`env-secrets` は加えて `ENVIRONMENTS`・`REPO` と省ける `REPLACE` を受ける。
@@ -628,13 +629,13 @@ region と確認の `-usecase` を log-archive の workload root（`env/log-arch
 ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone の `PROFILE`・`ENV`・`ZONE`、audit-evidence の `PROFILE`・`SINCE`、ops-ledger の `PROFILE`・`ENVIRONMENTS`・`REPO`）はレシピの本文に埋めず、
 `literal_value` で字面のまま環境変数にして渡す。
 `security-tooling.mk` は security のアカウントで行う手順で、region と `-usecase` を security の workload root（`env/security`）と `usecases/security-tooling` に固定し、`PROFILE` を受ける（`notification-check` は security を読める profile、`sample-findings` と `alarm-notify` は security の break-glass の role の profile、`dlq-read` は読み手の permission set の profile）。`macie-members` は加えて管理アカウントの `ORG_PROFILE` を、`alarm-notify` は省ける `KIND` を受ける。
-`service-handoff.mk` はサービス基盤のリポジトリへの引き渡しで、払い出しを持つ env のアカウントの profile を `PROFILE` で、`ENV` と受け側の `REPO` を受け、region を `ENV` の identity root（`env/<ENV>/identity`）の provider の region とする。`-check` は加えて `SINCE`（set が出した基準の時刻）を受け、空でも字面のまま渡す（空と書式の判定は `scripts/setup` が持つ）。`PROFILE`・`ENV`・`REPO`・`SINCE` は `literal_value` で渡す。
+`service-handoff.mk` はサービス基盤のリポジトリへの引き渡しで、払い出しを持つ env のアカウントの profile を `PROFILE` で、`ENV` と受け側の `REPO` を受け、region を `ENV` の identity root（`env/<ENV>/identity`）の provider の region とする。`-check` は加えて `SINCE`（set が出した基準の時刻）を受け、空でも字面のまま渡す（空と書式の判定は `scripts/aws/setup` が持つ）。`PROFILE`・`ENV`・`REPO`・`SINCE` は `literal_value` で渡す。
 3.15 の `ec2-report`・`-check`・`-cancel` は、管理アカウントの account status report の role（`<project>-ec2-report`）の profile を受ける。
 `ec2-report` と `-check` は `MEMBER_ENV` か `OU` のちょうど1つを、`-check` は加えて `ec2-report` が出した ReportId を `REPORT_ID` で受ける。
 3.15 の手順3 の `ec2-impact` は、`MEMBER_ENV` のメンバーアカウントの read-only の permission set の profile を `PROFILE` で、資格情報のアカウントの ID を組織から引く管理アカウントの read-only の permission set の profile を `ORG_PROFILE` で、`MEMBER_ENV` と受ける。
 3.15 の手順5 の `ec2-defaults-check` は、`ec2-impact` と同じ `PROFILE`・`ORG_PROFILE`・`MEMBER_ENV` を受け、`IDS` を受けない。
 3.12 の手順9 の `output-read-check` は、`MEMBER_ENV` のアカウントの `terraform-plan` の permission set の一時の profile を `PROFILE` で、全文を読めないことを確かめる相手の profile をコンマ区切りの `DENY_PROFILES` で受け、region を `MEMBER_ENV` の identity root（`env/<MEMBER_ENV>/identity`）の provider の region にする。
-`IDS` と `REPLACE` は `1` のときだけ効く。書き込みの前の確かめ・差分・確認の入力と aws・gh の起動は `scripts/setup` が持つ
+`IDS` と `REPLACE` は `1` のときだけ効く。書き込みの前の確かめ・差分・確認の入力と aws・gh の起動は `scripts/aws/setup` が持つ
 （0702 決定26・27）。端末からの入力を読むので、ホストで起動する。
 
 <!-- BEGIN_MAKE_TARGETS setup/ -->

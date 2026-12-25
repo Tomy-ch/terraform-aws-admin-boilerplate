@@ -3,7 +3,7 @@
 .PHONY: egress-check ## bullfrog の step の三つ組が SSOT と生成の形どおりで、status の関数を持つ step の if: が bullfrog の成功で始まるか検証（書き換えなし・CI/hook用）
 
 egress-apply:
-	@$(call RUN_SCRIPT,egress,apply)
+	@$(call RUN_SCRIPT,toolchain/egress,apply)
 
 egress-check:
-	@$(call RUN_SCRIPT,egress,check)
+	@$(call RUN_SCRIPT,toolchain/egress,check)

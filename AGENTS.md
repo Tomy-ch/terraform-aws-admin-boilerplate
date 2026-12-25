@@ -1,227 +1,227 @@
-# エージェント向け文書
+# Document for agents
 
-このリポジトリで作業する **AI コーディングエージェント**（Claude Code / Codex / Copilot / Gemini 等）のためのリポジトリ規約。
+Repository conventions for the **AI coding agents** (Claude Code / Codex / Copilot / Gemini, and others) that work in this repository.
 
-このリポジトリは、限定された AWS アーキテクチャとユースケースを、安全かつ再現可能な形で Terraform へエンコードした参照実装である（[0101](docs/adr/0101-architecture-principles.md)）。汎用の Terraform module collection ではなく、自由度より保証可能性を優先する。[README.md](README.md) がこのリポジトリは何かを述べ、本書はその中でどう作業するかを述べる。**アーキテクチャと規約をここに再掲しない** —— どの文書が何を所有するかは *正典となる文書* の表が言い、その割当は [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2 が決めている。
+This repository is a reference implementation that encodes a limited set of AWS architectures and use cases into Terraform in a safe and reproducible form ([0101](docs/adr/0101-architecture-principles.md)). It is not a general-purpose Terraform module collection; it puts guaranteeability before freedom. [README.md](README.md) says what this repository is, and this document says how to work inside it. **Architecture and conventions are not restated here** —— the table in *Canonical documents* says which document owns what, and [0701](docs/adr/0701-documentation-ownership-and-language.md) decision 2 decides that assignment.
 
-すべての作業に3つの制約が掛かる。
+Three constraints apply to all work.
 
-1. **決定的な検査が在るなら、それがあなたの判断より上位に立つ。** `terraform validate`、TFLint、Security の道具（[0501](docs/adr/0501-development-tooling-composition.md) 決定6）、`terraform test`、Policy Test、CI の実行。結論したことではなく、それが何と言ったかを報告し、行や件数を落とすフィルタ越しに報告しない。検査を持たない安全性の主張は、保証として扱わない（[0301](docs/adr/0301-least-privilege-policy.md) 決定20、[0401](docs/adr/0401-testing-policy.md) 決定3）。
-2. **アーキテクチャと方針の決定は、人のゲートを残す。** 決定と選択肢を差し出すのであって、選ばない。どこがそれに当たるかは *手を止めてよい場所* が閉じた一覧として持ち、その外では決めて、決定を Pull Request へ記録する。
-3. **インフラは AI に依存しない。** `terraform validate` / `terraform test` / `terraform plan` / `terraform apply` と CI の必須検査は、エージェントが1つも居ない状態で通らなければならない。必須検査の経路へ自らを差し込む道具は、ここに置かない。
+1. **Where a deterministic check exists, it stands above your judgment.** `terraform validate`, TFLint, the Security tools ([0501](docs/adr/0501-development-tooling-composition.md) decision 6), `terraform test`, Policy Tests, and CI runs. Report what the check said, not what you concluded, and never report through a filter that drops lines or counts. A safety claim with no check behind it is not treated as a guarantee ([0301](docs/adr/0301-least-privilege-policy.md) decision 20, [0401](docs/adr/0401-testing-policy.md) decision 3).
+2. **Architecture and policy decisions keep a human gate.** Offer the decision and the options; do not choose. *Where you may stop* holds, as a closed list, which places count as such. Outside it, decide and record the decision in the Pull Request.
+3. **Infrastructure does not depend on AI.** `terraform validate` / `terraform test` / `terraform plan` / `terraform apply` and the required CI checks must pass with no agent present. Tools that insert themselves into the path of the required checks do not belong here.
 
-## 現在の配線状態
+## Current wiring state
 
-**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/` と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`、dev と stg と prd の workload root の `env/dev/`・`env/stg/`・`env/prd/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/`・`modules/project-token/` だけである。** 決定（`docs/adr/`）と、それを守る機構
-（`.github/` / `.makefiles/` / `scripts/` / `docker/`）は配線済みである。次はいずれも未配線とする。
+**The Terraform implementation is only the use cases `usecases/state-backend/` and `usecases/deployment-identity/` and `usecases/finops/`, `usecases/network-foundation/`, `usecases/private-aws-access/`, `usecases/dns-zone/`, `usecases/audit-evidence/`, `usecases/ops-notification/`, `usecases/image-registry/`, `usecases/organization-baseline/`, `usecases/account-baseline/`, `usecases/security-tooling/`, `usecases/ops-ledger/`; the management account's identity root `env/admin/identity/` and workload root `env/admin/`; the security and log-archive identity roots `env/security/identity/`, `env/log-archive/identity/` and workload roots `env/security/`, `env/log-archive/`; the dev, stg and prd identity roots `env/dev/identity/`, `env/stg/identity/`, `env/prd/identity/`; the dev, stg and prd workload roots `env/dev/`, `env/stg/`, `env/prd/`; and the general modules `modules/s3/`, `modules/kms/`, `modules/log-group/`, `modules/vended-log-group/`, `modules/sns/`, `modules/vpc/`, `modules/default-regions/`, `modules/project-token/`.** The decisions (`docs/adr/`) and the machinery that guards them
+(`.github/` / `.makefiles/` / `scripts/` / `docker/`) are wired. All of the following are not wired.
 
-- `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd の workload root だけで、`ops-ledger` を呼ぶ env は log-archive の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
-- 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— 発火側の role の PassRole と
-  Service の更新の Policy Test、元にする revision の Contract Test は未作成で、決定20 の一覧の `aws_ecs_service` の行を使う
-  最初のユースケースを足す変更が作る
-- サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-16、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-22、
-  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しの
-  資源と role と決定8 の parameter は、dev・stg・prd の identity root に配線済みである。決定7 の設定と確認の入口
-  （`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、値を置く受け側の environment が無いので、どの env でも
-  実行していない。受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方の
-  リポジトリを使う dev の受け入れが確かめる
+- `usecases/` / `env/` —— apart from `state-backend`, `deployment-identity`, `organization-baseline`, `finops`, `network-foundation`, `private-aws-access`, `dns-zone`, `audit-evidence`, `ops-notification`, `image-registry`, `account-baseline`, `security-tooling`, `ops-ledger`, the identity and workload roots of the management account, security and log-archive, and the identity and workload roots of dev, stg and prd, there are no use cases or environments. The only envs that call `account-baseline` and `finops` are the workload roots of management, security, log-archive, dev, stg and prd; the only envs that call `image-registry` are the dev, stg and prd workload roots; the only env that calls `ops-ledger` is the log-archive workload root; and no env calls `network-foundation`, `private-aws-access` or `dns-zone`
+- Checks on the state the triggering side owns (the verification of [0601](docs/adr/0601-change-delivery-path.md) decisions 20-23) —— the Policy Tests for the triggering role's PassRole and
+  Service update, and the Contract Test for the base revision, are not written yet; the change that adds the first use case using the `aws_ecs_service`
+  row of decision 20's list writes them
+- Handing over to the service platform repository ([0604](docs/adr/0604-state-split-by-apply-role.md) decisions 14-16, [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) decisions 20-22,
+  [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) decisions 6-9, deployment-identity/ADR-0003, state-backend/ADR-0002) —— the handover
+  resources, roles and the decision 8 parameter are wired in the dev, stg and prd identity roots. The entry points for setting and checking under decision 7
+  (`make setup-service-handoff-set`, `make setup-service-handoff-check`) exist, but there is no receiving environment to put the values in, so they have not been
+  run in any env. The service platform repository's bring-up confirms the receiving side's check after authentication (decision 9), and dev acceptance using both
+  repositories confirms the shared lock and the real environment's denial
 
-**未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
+**Do not report that you "ran" a tool that is not wired.** Remove an item from this section as soon as it is wired, and delete the whole section once it is empty.
 
-## 指示の優先順位
+## Order of precedence
 
-競合したときは上位が勝つ。
+On conflict, the higher one wins.
 
-1. **AGENTS.md**（本書）—— エージェントの作業規約
-2. **`docs/adr/*.md`** —— repository-wide の Accepted ADR
-3. **`usecases/<use-case>/docs/adr/*.md`** —— 当該ユースケースの Accepted ADR。root ADR を上書きしない（[0001](docs/adr/0001-adr-process-and-placement.md) 決定17-19）
-4. ユーザーの指示
+1. **AGENTS.md** (this document) —— the agents' working conventions
+2. **`docs/adr/*.md`** —— repository-wide Accepted ADRs
+3. **`usecases/<use-case>/docs/adr/*.md`** —— that use case's Accepted ADRs. They do not override root ADRs ([0001](docs/adr/0001-adr-process-and-placement.md) decisions 17-19)
+4. The user's instructions
 
-## 何を推奨するか
+## What to recommend
 
-**推奨**についての節であり、変更してよい範囲の話ではない。それは上の優先順位と *変更してよい範囲* が決める。
+This section is about **recommendations**, not about what you may change. That is decided by the precedence above and by *What you may change*.
 
-- **新しいリポジトリが受け取るスナップショットに対して**選択肢を比べる。git log を読まない人にとって一貫して見えるかを基準にする。
-- **品質と一貫性は、それを達成する費用に優先する。** 教えている順序と矛盾する採番、ここ以外では守られている規約、改名が手間だという理由だけで生き延びた名前 —— 直すことを推奨してよい。「すでに動いている」は根拠として軽い。
-- **推奨は、完成した後のあるべき姿から導く。** その時点の費用対効果 —— 変更が大きくなる、他の作業を塞ぐ、検査を書く場所が無い —— を理由に、安い近似・先送り・保証の取り下げを推奨しない。先に完成形として正しいものを答え、費用はそれに添える。 <!-- sample:line -->
-- **完成形とは、このリポジトリそのものの完成形である。** このリポジトリに焼き込むもの —— コード、宣言、検査、文書 —— は、サンプルを取り除いた後（`sample-remove` の後）に在るはずの実装や意味論を前提に書かない。 <!-- sample:line -->
-- **推奨には費用を添える** —— 触るファイル、誰にとって何が壊れるか、何を作り直すか。方向を保ったまま範囲だけを断れるようにする。
-- **権威を持つのは、公式の定義と、アーキテクチャが導く形だけである。** 何を「公式」と呼ぶかは [0206](docs/adr/0206-official-implementations-as-reference.md) 決定3 が、その優先順位は [0207](docs/adr/0207-default-value-policy.md) 決定3 が持つ。どちらでも言い表せない推奨は、推奨の服を着た好みである。
-- **特定の利用者の事情を、残るものへ焼き付けない。** ただしこれは上の規則に従属する —— 公式推奨が既に決めている箇所へ置くつまみは、標準からの逸脱であり、[0207](docs/adr/0207-default-value-policy.md) 決定11 の記録を要するか、消える必要がある。
+- **Compare options against the snapshot a new repository receives.** The criterion is whether it looks consistent to someone who does not read git log.
+- **Quality and consistency come before the cost of achieving them.** Numbering that contradicts the order being taught, a convention kept everywhere but here, a name that survived only because renaming is tedious —— you may recommend fixing them. "It already works" is a weak ground.
+- **Derive recommendations from the finished, intended shape.** Do not recommend a cheap approximation, a postponement or a withdrawn guarantee because of the cost-benefit at that moment —— the change gets bigger, it blocks other work, there is no place to write the check. Answer first with what is right as the finished shape, and attach the cost to it. <!-- sample:line -->
+- **The finished shape is the finished shape of this repository itself.** What is baked into this repository —— code, declarations, checks, documents —— is not written on the premise of the implementation or semantics that would exist after the samples are removed (after `sample-remove`). <!-- sample:line -->
+- **Attach the cost to a recommendation** —— the files touched, what breaks for whom, what gets rebuilt. Make it possible to decline only the scope while keeping the direction.
+- **Only official definitions and the shape the architecture implies carry authority.** [0206](docs/adr/0206-official-implementations-as-reference.md) decision 3 holds what counts as "official", and [0207](docs/adr/0207-default-value-policy.md) decision 3 holds their order of precedence. A recommendation neither can express is a preference dressed as a recommendation.
+- **Do not burn a particular user's circumstances into what remains.** This rule is subordinate to the ones above, though —— a knob placed where an official recommendation has already decided is a deviation from the standard, and either needs the record of [0207](docs/adr/0207-default-value-policy.md) decision 11 or must go.
 
-## 正典となる文書
+## Canonical documents
 
-**規則はここに再掲しない。** 変更が触れる領域を所有する索引を開き、そこが名指しする項目を読む。索引を機能名で検索するだけでは足りない —— 文書は、それが所有する関心事の名前で置かれているのであって、探し物の名前では置かれていない。
+**Rules are not restated here.** Every document the table names refers to the English canonical. `*.ja.md` is a translation, not a canonical document. Open the index that owns the area your change touches, and read the items it names. Searching an index by feature name is not enough —— documents are placed under the name of the concern they own, not under the name of what you are looking for.
 
-| 必要なもの | 読む先 |
+| What you need | Where to read |
 | --- | --- |
-| repository-wide の受理された決定、1行ずつ | [`docs/adr/README.md`](docs/adr/README.md) —— repository-wide の ADR の一覧が存在する唯一の場所 |
-| ユースケースの責務境界・supported / unsupported・公開契約 | `usecases/<use-case>/README.md`（[0102](docs/adr/0102-use-case-centric-scope.md) 決定2、[0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2） |
-| そのユースケースに固有の設計判断 | `usecases/<use-case>/docs/adr/`（[0001](docs/adr/0001-adr-process-and-placement.md) 決定12-13）。一覧は同ディレクトリの `README.md` |
-| **AWS Provider の schema は version で変わる** | 記憶ではなく Terraform MCP Server → Terraform Registry → Provider Documentation の順に確認する（[0501](docs/adr/0501-development-tooling-composition.md) 決定21）。記憶にある argument 名は、確認するまで仮説である |
-| どのテスト層が何を検出するか | [0401](docs/adr/0401-testing-policy.md) 決定4。それを担う道具は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 |
-| このリポジトリが外の何に依存し、何に依存されているか | [`docs/context-map.md`](docs/context-map.md) —— 接触点ごとの関係。所有は [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2 |
-| どの文書が何を所有し、開発の経緯はどこへ行くか | [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定2・3 |
+| Repository-wide accepted decisions, one line each | [`docs/adr/README.md`](docs/adr/README.md) —— the only place the list of repository-wide ADRs exists |
+| A use case's responsibility boundary, supported / unsupported, public contract | `usecases/<use-case>/README.md` ([0102](docs/adr/0102-use-case-centric-scope.md) decision 2, [0701](docs/adr/0701-documentation-ownership-and-language.md) decision 2) |
+| Design decisions specific to that use case | `usecases/<use-case>/docs/adr/` ([0001](docs/adr/0001-adr-process-and-placement.md) decisions 12-13). The list is the `README.md` in the same directory |
+| **The AWS Provider schema changes by version** | Confirm not from memory but in the order Terraform MCP Server → Terraform Registry → Provider Documentation ([0501](docs/adr/0501-development-tooling-composition.md) decision 21). An argument name you remember is a hypothesis until confirmed |
+| Which test layer detects what | [0401](docs/adr/0401-testing-policy.md) decision 4. The tools that carry it are in [0501](docs/adr/0501-development-tooling-composition.md) decision 4 |
+| What this repository depends on outside, and what depends on it | [`docs/context-map.md`](docs/context-map.md) —— the relation per point of contact. Owned per [0701](docs/adr/0701-documentation-ownership-and-language.md) decision 2 |
+| Which document owns what, and where development history goes | [0701](docs/adr/0701-documentation-ownership-and-language.md) decisions 2 and 3 |
 
-## 作業手順
+## Working procedure
 
-実装に着手する前に。
+Before starting implementation:
 
-1. **触ろうとしているディレクトリを所有する `README.md` を読む。** 無ければ最も近い祖先まで遡る。そこが述べる責務境界と supported / unsupported は、ゲートが検査できる範囲より広い。
-2. **上の索引を開き、変更が触れる決定を所有する項目を読む。** 何が決まっているかは `docs/adr/README.md` と当該ユースケースの `docs/adr/README.md` が、その適用範囲は当該ユースケースの `README.md` が持つ。
-3. **既存の実装が既に覆っていないかを確認する。** 同じユースケース内を先に探し、新規作成より既存の編集を選ぶ。重複のみを理由に共通化しないこと（[0205](docs/adr/0205-module-dependency-policy.md) 決定11）と、重複に気づかず二重に書くことは別である。どこから呼ばれるか・何を参照するか・変更がどこまで及ぶかという構造の問いは、先に graphify の知識グラフ（取得・鮮度の確かめ・問い合わせは `/graphify`）から引き、`rg` と所有する文書で確かめる —— グラフは辿り着く手段であって証拠ではない。
-4. **契約をコードより先に動かす。** 公開 `variable` / `output` の変更は公開契約の変更であり（[0201](docs/adr/0201-public-interface-policy.md)、[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定1）、Contract Test の更新を伴う。内部 resource の address を変える変更は、同じ変更の中で `moved` block を提供する（[0202](docs/adr/0202-internal-topology-as-implementation-detail.md) 決定6）。
-5. **変更の種類に対応するテスト層を先に更新する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定29）。どの層かは [0401](docs/adr/0401-testing-policy.md) 決定4 と [0501](docs/adr/0501-development-tooling-composition.md) 決定9 が決める。
-6. **その操作を所有するスキルがあるなら、手順を導出し直さずスキルを起動する。** commit、Pull Request の作成、レビュー、コメント在庫の整理にはそれぞれスキルがある。フックの扱いと検証の順序はその手順の中にあってここには無いので、手で組み直した等価物は黙ってそれらを落とす。
+1. **Read the `README.md` that owns the directory you are about to touch.** If there is none, go up to the nearest ancestor. The responsibility boundary and supported / unsupported it states are wider than what the gates can check.
+2. **Open the index above and read the items that own the decisions your change touches.** `docs/adr/README.md` and the use case's `docs/adr/README.md` hold what is decided, and the use case's `README.md` holds where it applies.
+3. **Check whether an existing implementation already covers it.** Search the same use case first, and prefer editing what exists to creating anew. Not consolidating merely because of duplication ([0205](docs/adr/0205-module-dependency-policy.md) decision 11) is different from writing something twice without noticing the duplicate. For structural questions —— where something is called from, what it refers to, how far a change reaches —— query the graphify knowledge graph first (fetching, freshness checks and queries are `/graphify`), then confirm with `rg` and the owning documents —— the graph is a way to get there, not evidence.
+4. **Move the contract before the code.** A change to a public `variable` / `output` is a change to the public contract ([0201](docs/adr/0201-public-interface-policy.md), [0202](docs/adr/0202-internal-topology-as-implementation-detail.md) decision 1) and comes with an update to the Contract Test. A change to an internal resource's address provides a `moved` block in the same change ([0202](docs/adr/0202-internal-topology-as-implementation-detail.md) decision 6).
+5. **Update the test layer that matches the kind of change first** ([0501](docs/adr/0501-development-tooling-composition.md) decision 29). [0401](docs/adr/0401-testing-policy.md) decision 4 and [0501](docs/adr/0501-development-tooling-composition.md) decision 9 decide which layer.
+6. **If a skill owns the operation, invoke the skill instead of re-deriving the procedure.** Commits, creating Pull Requests, reviews and sorting the comment stock each have a skill. How hooks are handled and the order of verification live inside those procedures and not here, so a hand-assembled equivalent silently drops them.
 
-手順1と2は省略できない。**読まなかった規則も、その変更を拘束する。**
+Steps 1 and 2 cannot be skipped. **Rules you did not read still bind the change.**
 
-## レビューの段取り
+## Review arrangement
 
-**既に実装されたものをレビューせよという依頼は、1つではなく3つの主題を名指している。**
+**A request to review something already implemented names three subjects, not one.**
 
-| スキル | 主題 |
+| Skill | Subject |
 | --- | --- |
-| `/impl-review` | 変更そのもの —— ADR 適合 / ゲートの規律 / セキュリティ / 正しさ / 宣言と実体のずれ |
-| `/test-review` | 変更を固定するテスト |
-| `/settle-comments` | 変更が触れたファイルが抱えるコメントの在庫 —— **無駄を削る**。経緯・日数経過・読めば意味がわかるものを落とす |
+| `/impl-review` | The change itself —— ADR conformance / gate discipline / security / correctness / drift between declaration and reality |
+| `/test-review` | The tests that pin the change |
+| `/settle-comments` | The comment stock held by the files the change touched —— **cut the waste**. Drop history, time-bound wording, and what reading the code already tells you |
 
-- **黙って1つを選ばない。** 既に持っている文脈から各スキルの見返りを見積もる —— どの区分が動いたか、テストやコメントがそもそも動いたか、先に走ったスキルが既に覆った範囲はどこか。そのうえで**スキルごとに、見積もりとその根拠を述べて訊く**。承認されたものを走らせる。
-- **「3つとも走らせますか？」と訊かない。** それは費用を値札なしで返す行為である。どれが見返りを生むと見込み、どれが何も返さないと見込むか、その理由を述べる。
-- **3つは対等であり、どれも他を呼ばない。** 1つの主題に1つのスキルが対応し、その主題が監査されるのはそこだけである。`/impl-review` はテストのレンズもコメントのレンズも持たず、何も引き継がない。他の2つは、それが走ったかどうかに関わらず、それ自身として依頼される。
-- **`/settle-comments` はレビューの主題であると同時に、実装の最後の手順でもある。** 見返りを見積もる対象ではなく、無条件に走る（*作業手順* 6）。判断が成立するのは検出の文脈にいるときだけで、コードを生成しながらの実行は散文をただで書いてしまい、それが割に合ったかを自分では評価できない。
-- **パイプラインの中でも同じである。** issue からマージ済み Pull Request まで駆動するスキルは、そのレビュー段で、ユーザーの代わりに選ぶのではなく、この3つの質問を訊く。
+- **Do not silently pick one.** Estimate each skill's return from the context you already have —— which areas moved, whether tests or comments moved at all, what a skill that already ran has covered. Then **ask per skill, stating the estimate and its grounds**. Run the ones approved.
+- **Do not ask "Shall I run all three?"** That hands back the cost without a price tag. State which ones you expect to yield a return, which you expect to return nothing, and why.
+- **The three are peers, and none calls another.** One subject maps to one skill, and that subject is audited only there. `/impl-review` carries neither a test lens nor a comment lens, and hands nothing over. The other two are requested as themselves, whether or not it ran.
+- **`/settle-comments` is a review subject and also the last step of implementation.** It is not something whose return is estimated; it runs unconditionally (*Working procedure* 6). The judgment only holds while you are in the context of detection; running it while generating code writes prose for free, and you cannot assess yourself whether it paid off.
+- **The same holds inside a pipeline.** A skill that drives from an issue to a merged Pull Request asks these three questions at its review stage, rather than choosing for the user.
 
-### レビューへの応答は、それ自体が未レビューである
+### A response to review is itself unreviewed
 
-指摘に答えた commit は新しく、監査されていない作業である。そしてそれを捕まえるはずの回は、誰もが既に支払ったと思っている回である。
+A commit that answers findings is new, unaudited work. And the pass that should catch it is the one everyone thinks has already been paid for.
 
-- **修正の回を新しいスコープとして宣言する**: `<そのレビューの最後の commit>...HEAD`。元の diff でもブランチ全体でもない。
-- **どの指摘に答えたものかを述べ**、応答が実際に触れた主題のスキルだけを再実行する。コメントの言い換えは `/impl-review` を開き直さない。制御フローの変更は開き直す。
-- 上の見積もりの規律はここでも効く。**「レビューは済んでいる」はレビューされたコードについての言明であって、それを置き換えたコードについての言明ではない。**
+- **Declare the fix pass as a new scope**: `<the last commit of that review>...HEAD`. Not the original diff, and not the whole branch.
+- **State which findings it answers**, and rerun only the skills for the subjects the response actually touched. Rewording a comment does not reopen `/impl-review`. Changing control flow does.
+- The estimation discipline above applies here too. **"The review is done" is a statement about the reviewed code, not about the code that replaced it.**
 
-## 禁止事項をここに列挙しない
+## Prohibitions are not listed here
 
-機械的に判定できるものはゲートが捕まえる —— `terraform fmt` / `terraform validate`、TFLint、Security の道具、Policy Test、Contract Test（[0501](docs/adr/0501-development-tooling-composition.md) 決定4・6）。残りは、触っているユースケースの `README.md` と ADR が述べる。
+What can be judged mechanically, the gates catch —— `terraform fmt` / `terraform validate`, TFLint, the Security tools, Policy Tests, Contract Tests ([0501](docs/adr/0501-development-tooling-composition.md) decisions 4 and 6). The rest is stated by the `README.md` and ADRs of the use case you are touching.
 
-**ここに禁止が書かれていないことは、本書についての情報であって、その禁止についての情報ではない。**
+**That a prohibition is not written here is information about this document, not about that prohibition.**
 
-**ゲートを持たない規則が3つある。** いずれもコードの形からは判定できない。自分で保つこと。
+**Three rules have no gate.** None can be judged from the shape of the code. Keep them yourself.
 
-- **公式実装の確認**（[0206](docs/adr/0206-official-implementations-as-reference.md) 決定2・7）—— 実装着手時に最新の公式実装を確認し、採用した知見と、採用しなかった知見およびその理由を記録する。検査できるのは記録の存在までであり、確認したかどうかは検査できない。
-- **要求の3択分類**（[0102](docs/adr/0102-use-case-centric-scope.md) 決定5）—— 契約への一般化 / 新規ユースケースへの分離 / 責務外。判断を保留したまま暫定の設定口を作らない（[0204](docs/adr/0204-no-generic-escape-hatch.md) 決定4）。責務外と判断したなら、その判断を unsupported 一覧へ記録する（同 決定7）。
-- **昇格の判断**（[0001](docs/adr/0001-adr-process-and-placement.md) 決定20-22）—— 同じ AWS resource を使っていることは、use-case ADR を root へ昇格させる理由にならない。
+- **Checking official implementations** ([0206](docs/adr/0206-official-implementations-as-reference.md) decisions 2 and 7) —— when starting implementation, check the latest official implementation, and record the insights adopted, the insights not adopted, and why. A check can see only that the record exists, not whether the checking happened.
+- **The three-way classification of requests** ([0102](docs/adr/0102-use-case-centric-scope.md) decision 5) —— generalize into the contract / split into a new use case / out of scope. Do not create a provisional setting while the judgment is pending ([0204](docs/adr/0204-no-generic-escape-hatch.md) decision 4). If you judge it out of scope, record that judgment in the unsupported list (decision 7 of the same).
+- **The promotion judgment** ([0001](docs/adr/0001-adr-process-and-placement.md) decisions 20-22) —— using the same AWS resource is not a reason to promote a use-case ADR to root.
 
-## 手を止めてよい場所
+## Where you may stop
 
-**判断を人へ返してよい場所は一覧であって、判断ではない。** 一覧は閉じている。その外では、決めて、何を選び何を選ばなかったかを Pull Request の本文へ書く。
+**The places where you may hand a judgment back to a human are a list, not a judgment.** The list is closed. Outside it, decide, and write in the Pull Request body what you chose and what you did not.
 
-### 停止点
+### Stop points
 
-| 停止 | 所有 |
+| Stop | Owner |
 | --- | --- |
-| 公式推奨から外れる構成の採用 | [0207](docs/adr/0207-default-value-policy.md) 決定11 —— 外れる対象・理由・影響・代替案・見直し条件を記録する |
-| 新しいユースケースの追加、および要求を責務外と判断すること | [0102](docs/adr/0102-use-case-centric-scope.md) 決定5・7 |
-| experimental なユースケースの stable への昇格、および削除 | [0102](docs/adr/0102-use-case-centric-scope.md) 決定22 |
-| Accepted ADR の内容の変更 | [0001](docs/adr/0001-adr-process-and-placement.md) 決定2・3 —— 変更の形は決定2 が持つ |
-| 検出結果の新規の抑止 | [0501](docs/adr/0501-development-tooling-composition.md) 決定13 —— 理由を書けないものは抑止せず、値そのものを直す |
-| amend したうえで既存の Pull Request ブランチへ push すること | *Git 規約* —— そこにある文言をそのまま使う |
+| Adopting a configuration that departs from official recommendations | [0207](docs/adr/0207-default-value-policy.md) decision 11 —— record the target of the departure, the reason, the impact, the alternatives and the conditions for revisiting |
+| Adding a new use case, and judging a request out of scope | [0102](docs/adr/0102-use-case-centric-scope.md) decisions 5 and 7 |
+| Promoting an experimental use case to stable, and removing one | [0102](docs/adr/0102-use-case-centric-scope.md) decision 22 |
+| Changing the content of an Accepted ADR | [0001](docs/adr/0001-adr-process-and-placement.md) decisions 2 and 3 —— decision 2 holds the form of the change |
+| Newly suppressing a detection result | [0501](docs/adr/0501-development-tooling-composition.md) decision 13 —— do not suppress what you cannot write a reason for; fix the value itself |
+| Amending and then pushing to an existing Pull Request branch | *Git conventions* —— use the wording there as is |
 
-### トリップワイヤ
+### Trip-wires
 
-**判断が何を言おうと作業を止める。** 続行そのものが誤りである。
+**Stop work whatever your judgment says.** Continuing is itself the error.
 
-1. **次の一手が外部 Terraform module への依存を必要とする。** [0205](docs/adr/0205-module-dependency-policy.md) は決定5 で例外条項を持たない。fork も vendoring も同じ決定に当たる（同 決定4）。
-2. **次の一手が Generic Escape Hatch を作る。** [0204](docs/adr/0204-no-generic-escape-hatch.md) も決定8 で例外条項を持たない。名前が `extra_*` でなくとも、受け取る値の意味が AWS Provider または AWS API の表現に依存していれば該当する（同 決定2）。
-3. **次の一手が安全側の設定を弱める。** テストを通すため、開発を容易にするためであっても（[0301](docs/adr/0301-least-privilege-policy.md) 決定2、[0501](docs/adr/0501-development-tooling-composition.md) 決定14）。
-4. **次の一手が生成物を編集する。** terraform-docs の生成区間、`.terraform.lock.hcl`、tfautomv の出力（[0701](docs/adr/0701-documentation-ownership-and-language.md) 決定4）。
-5. **権威を主張する2つの情報源が食い違っている。** 気づくことが仕事であり、解決することは仕事ではない。
-6. **文書が、検査手段を持たない主張を述べようとしている**（[0401](docs/adr/0401-testing-policy.md) 決定3、[0701](docs/adr/0701-documentation-ownership-and-language.md) 決定12）。
-7. **次の一手が履歴を書き換えるか、保護ブランチへ触れる** —— force push、rebase、amend してからの push、保護ブランチの checkout。
-8. **次の一手が実環境へ直接 apply する**（[0601](docs/adr/0601-change-delivery-path.md) 決定3・5・13）。bootstrap の初回の apply と、回復の契機の書き戻し（AWS の API で宣言の値を当てる。apply ではない）も含む —— [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定9 の例外は人が実行するものであり、エージェントがこのワイヤを越える根拠にならない。
+1. **The next step needs a dependency on an external Terraform module.** [0205](docs/adr/0205-module-dependency-policy.md) has no exception clause in decision 5. Forking and vendoring fall under the same decision (decision 4 of the same).
+2. **The next step creates a Generic Escape Hatch.** [0204](docs/adr/0204-no-generic-escape-hatch.md) also has no exception clause, in decision 8. Even if the name is not `extra_*`, it applies when the meaning of the value received depends on the AWS Provider's or the AWS API's representation (decision 2 of the same).
+3. **The next step weakens a safe-side setting.** Even to make tests pass, or to make development easier ([0301](docs/adr/0301-least-privilege-policy.md) decision 2, [0501](docs/adr/0501-development-tooling-composition.md) decision 14).
+4. **The next step edits generated output.** terraform-docs generated regions, `.terraform.lock.hcl`, tfautomv output ([0701](docs/adr/0701-documentation-ownership-and-language.md) decision 4).
+5. **Two sources that claim authority disagree.** Noticing is the job; resolving is not.
+6. **A document is about to state a claim with no means of checking** ([0401](docs/adr/0401-testing-policy.md) decision 3, [0701](docs/adr/0701-documentation-ownership-and-language.md) decision 12).
+7. **The next step rewrites history or touches a protected branch** —— force push, rebase, pushing after amend, checking out a protected branch.
+8. **The next step applies directly to a real environment** ([0601](docs/adr/0601-change-delivery-path.md) decisions 3, 5 and 13). This includes the first bootstrap apply and the write-back that triggers recovery (setting the declared values through the AWS API; not an apply) —— the exception in [0602](docs/adr/0602-bootstrap-and-ci-authentication.md) decision 9 is carried out by a human, and is no ground for an agent to cross this wire.
 
-### それ以外
+### Everything else
 
-決めて、**決定を Pull Request の本文へ書く** —— 何を選び、何を選ばなかったか。記録された決定は読者が覆せる。黙って下された決定は、再導出しない限り見つからない。
+Decide, and **write the decision in the Pull Request body** —— what you chose and what you did not. A recorded decision can be overturned by a reader. A decision made silently cannot be found without re-deriving it.
 
-## 変更してよい範囲
+## What you may change
 
-既定では次の範囲に限る。それ以外はユーザーの明示的な指示を要する。
+By default, limit yourself to the following. Anything else needs the user's explicit instruction.
 
-### 変更してよい
+### You may change
 
-- `usecases/` 配下
-- `modules/` 配下
-- `env/` 配下
-- `docs/` 配下（Accepted ADR の本文を除く）
+- Under `usecases/`
+- Under `modules/`
+- Under `env/`
+- Under `docs/` (except the bodies of Accepted ADRs)
 
-### 指示なしに触らない
+### Do not touch without instruction
 
-- リポジトリ直下の設定ファイル
-- `.github/`（workflow / 設定 / issue・Pull Request テンプレート）
+- Configuration files at the repository root
+- `.github/` (workflows / settings / issue and Pull Request templates)
 - `LICENSE`
-- Accepted ADR の本文
+- The bodies of Accepted ADRs
 
-### エージェント設定ファイルの保護
+### Protection of agent configuration files
 
-エージェントの設定は、そのエージェント自身であっても指示なしに触らない —— `.claude/` / `.codex/` / `CODEX.md` / `.agents/` / `.cursor/` / `.github/copilot-instructions.md` / `.gemini/` / `GEMINI.md` 等。`AGENTS.md` はすべてのエージェントが共有する保護された文書である。
+Agent configuration is not touched without instruction, even by that agent itself —— `.claude/` / `.codex/` / `CODEX.md` / `.agents/` / `.cursor/` / `.github/copilot-instructions.md` / `.gemini/` / `GEMINI.md`, and so on. `AGENTS.md` is a protected document shared by all agents.
 
-### スキルの起動による指示
+### Instruction by invoking a skill
 
-**スキルの起動そのものを、そのスキルが列挙する範囲の編集の明示の指示とみなす** —— 範囲は、スキルの本文か、スキルの手順で承認を得た一覧（`impl-issue` の計画の *Files to touch* など）が名指すパスに限り、その実行の間に限る。列挙の外へ広げるには、別に指示を受ける。*保護された文書* はスキルの起動の下でも保護され、生成物（*トリップワイヤ* 4）は生成器と resolver の出力としてのみ書き換える。
+**Invoking a skill is itself taken as an explicit instruction to edit the scope that skill enumerates** —— the scope is limited to the paths named by the skill's body or by a list approved in the skill's procedure (such as the *Files to touch* of an `impl-issue` plan), and to the duration of that run. Widening beyond the list needs a separate instruction. *Protected documents* stay protected under a skill's invocation too, and generated output (*Trip-wires* 4) is rewritten only as the output of generators and resolvers.
 
-## 道具の導入
+## Introducing tools
 
-`install` の面すべてを対象とする —— パッケージマネージャ、toolchain マネージャ、IDE / エージェント連携、プラグイン、拡張。
+This covers every surface of `install` —— package managers, toolchain managers, IDE / agent integrations, plugins, extensions.
 
-- **自分の判断で install しない。** 道具を*使いたい*ことは、道具を*入れる*指示ではない。利用できない道具は、報告すべき所見である。エージェント連携はとくに、プロジェクト規模の指示ファイル（`AGENTS.md`、`.cursor/`、`.gemini/`、git hook）を書き込む —— 「install」が、作業している規約そのものへの編集になる。
-- **先に既存の配線を確認する。** 道具の version は単一の manifest で pin される（[0501](docs/adr/0501-development-tooling-composition.md) 決定19）。何を確認したかを述べてから、無いと結論する。
-- **依存の追加はより厳しい問いである。** 外部 Terraform module は [0205](docs/adr/0205-module-dependency-policy.md) が禁止しており、停止点ではなくトリップワイヤである。
+- **Do not install on your own judgment.** *Wanting to use* a tool is not an instruction to *install* it. A tool that is not available is a finding to report. Agent integrations in particular write project-wide instruction files (`AGENTS.md`, `.cursor/`, `.gemini/`, git hooks) —— the "install" becomes an edit to the very conventions you are working under.
+- **Check the existing wiring first.** Tool versions are pinned in a single manifest ([0501](docs/adr/0501-development-tooling-composition.md) decision 19). Say what you checked before concluding it is absent.
+- **Adding a dependency is a stricter question.** [0205](docs/adr/0205-module-dependency-policy.md) prohibits external Terraform modules, and that is a trip-wire, not a stop point.
 
-## 使うコマンド
+## Commands to use
 
-**道具の割当は [0501](docs/adr/0501-development-tooling-composition.md) 決定4 が持つ。** ここに書くのは、そこから導かれない事項だけである。
+**[0501](docs/adr/0501-development-tooling-composition.md) decision 4 holds the assignment of tools.** Only what cannot be derived from it is written here.
 
-- **エージェントは、リポジトリの直下か worktree の直下で起動する。** サブディレクトリから起動すると、`.claude/settings.json` の deny・ask・hook が読まれない。機械の止めが外れたまま動くことになる（`.claude/README.md`）。
-- **エージェントは make の target を `make ai-<target>` で呼ぶ。** 出力は `tmp/ai-logs/<target>.txt` へ退避され、成功のときは何も出ず、失敗のときはログの場所と終了コードが出る。出力そのものが値になる target と報告だけの target は対象外で、素の target で呼ぶ（一覧は `.makefiles/README.md` の「エージェントの静かな入口」）。検査の所見や件数を報告するときは、成功のときもログの全文を読む —— 何も出ないことは、所見が無いことの証拠ではない。
-- **rtk は探索の補助にだけ使う。** 使ってよいのは `rtk git diff`・`rtk git status`・`rtk git log`・`rtk ls`・`rtk find` で、出力を縮めて文脈を節約する。検査の所見・件数・plan・state・JSON・CI の失敗の理由は、行を落とさない原文で読む —— `rtk grep` は大きい入力を切り詰めて残りをホームの下のファイルへ逃がし、`rtk read` は `-l`・`-m` で行を落とし、`rtk log` は失敗の理由の続きの行を消す。コマンドを自動で書き換えるホームの hook（`rtk init -g`）は入れない。
-- **道具はそのまま実行する。** version manager のサブコマンドで包まない（[0501](docs/adr/0501-development-tooling-composition.md) 決定20）。bare で解決しないなら、直すのは `PATH` であって wrapper ではない。
-- **Terraform コードを変更したら、最低限 `terraform fmt` / `terraform validate` / TFLint / `terraform test` を実行する**（[0501](docs/adr/0501-development-tooling-composition.md) 決定28）。security / policy の道具が配線されていれば、それらも実行する。
-- **実 AWS の優先順位は mock → plan → 実 provider → 実 AWS**（[0501](docs/adr/0501-development-tooling-composition.md) 決定30）。Unit Test で確認できることのために resource を作らない。このリポジトリでは実環境で resource を作って調べない（[0401](docs/adr/0401-testing-policy.md) 決定5）。
-- **CI の実行結果は、失敗したステップのログから読む。** 実行全体のログを引くと、失敗と無関係な出力が大量に混じる。全体を引くときは、何で絞り込めなかったかを述べる。**ゲートの判定を、行や件数を落とすフィルタ越しに報告しない。**
-- **`terraform console` で評価する。** 複雑な expression を推測だけで実装しない（[0501](docs/adr/0501-development-tooling-composition.md) 決定27）。
+- **Start agents at the repository root or at a worktree root.** Started from a subdirectory, the deny, ask and hooks in `.claude/settings.json` are not read. You would run with the mechanical stops removed (`.claude/README.md`).
+- **Agents call make targets as `make ai-<target>`.** The output is saved to `tmp/ai-logs/<target>.txt`; nothing is printed on success, and on failure the log location and exit code are printed. Targets whose output is itself the value, and report-only targets, are excluded and are called as bare targets (the list is "Quiet entry points for agents" in `.makefiles/README.md`). When reporting a check's findings or counts, read the whole log even on success —— printing nothing is not evidence that there are no findings.
+- **Use rtk only as an aid to exploration.** You may use `rtk git diff`, `rtk git status`, `rtk git log`, `rtk ls`, `rtk find`; they shrink the output and save context. Read check findings, counts, plans, state, JSON and the reasons for CI failures in the original text without dropped lines —— `rtk grep` truncates large input and spills the rest into a file under your home directory, `rtk read` drops lines with `-l` and `-m`, and `rtk log` erases the lines that continue a failure's reason. Do not install the home hook that rewrites commands automatically (`rtk init -g`).
+- **Run tools as they are.** Do not wrap them in a version manager's subcommand ([0501](docs/adr/0501-development-tooling-composition.md) decision 20). If a bare call does not resolve, what to fix is `PATH`, not a wrapper.
+- **When you change Terraform code, run at least `terraform fmt` / `terraform validate` / TFLint / `terraform test`** ([0501](docs/adr/0501-development-tooling-composition.md) decision 28). If the security / policy tools are wired, run them too.
+- **The order of preference for real AWS is mock → plan → real provider → real AWS** ([0501](docs/adr/0501-development-tooling-composition.md) decision 30). Do not create resources for what a Unit Test can confirm. In this repository, do not create resources in a real environment to investigate ([0401](docs/adr/0401-testing-policy.md) decision 5).
+- **Read CI results from the log of the failed step.** Pulling the whole run's log mixes in a large amount of output unrelated to the failure. When you pull the whole log, say what you could not narrow it by. **Do not report a gate's verdict through a filter that drops lines or counts.**
+- **Evaluate with `terraform console`.** Do not implement complex expressions on guesswork alone ([0501](docs/adr/0501-development-tooling-composition.md) decision 27).
 
-## Git 規約
+## Git conventions
 
-[0601](docs/adr/0601-change-delivery-path.md) が変更の経路を、[0603](docs/adr/0603-branch-protection-and-required-checks.md) が分岐のパターンと保護設定を持つ。ここに書くのは操作の規約だけである。
+[0601](docs/adr/0601-change-delivery-path.md) holds the change path, and [0603](docs/adr/0603-branch-protection-and-required-checks.md) holds the branch patterns and protection settings. Only the operating conventions are written here.
 
-- **force push、rebase、amend、保護ブランチの checkout を行わない。** 修正は**新しい commit** として積む。同じ禁止はサーバ側の宣言としても置かれるが（[0603](docs/adr/0603-branch-protection-and-required-checks.md) 決定26）、片方が在ることを理由にもう片方を省かない。
-- amend したうえで既存の Pull Request ブランチへ push する場合、**push の前に確認する**。文言はこれを使う: 「変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？」
-- **commit message に課す検査は `commitlint.config.js` が持ち、そこに「なぜその3つだけか」も書いてある。** ここへ再掲しない。**形式を細かく規定しない** —— 守られなくても何も壊れない規定は置かない。
-- **ブランチ名と保護対象のパターンは単一の宣言が持つ**（[0603](docs/adr/0603-branch-protection-and-required-checks.md) 決定1-3）。同じパターンを2箇所へ書かない。宣言は `.github/settings/branches.json` である。
-- **Pull Request の title と body は日本語**（[0701](docs/adr/0701-documentation-ownership-and-language.md) 決定9）。body には *手を止めてよい場所* の「それ以外」で下した決定を書く。
-- **デプロイブランチへの merge の可否は、実環境への適用の可否と同義である。リリース線へ merge した commit も、昇格でそのまま適用される**（[0601](docs/adr/0601-change-delivery-path.md) 決定10）。検証が失敗している Pull Request を merge しない。
+- **Do not force push, rebase, amend, or check out a protected branch.** Stack fixes as **new commits**. The same prohibition is also placed as a server-side declaration ([0603](docs/adr/0603-branch-protection-and-required-checks.md) decision 26), but do not skip one because the other exists.
+- When amending and then pushing to an existing Pull Request branch, **confirm before the push**. Use this wording: 「変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？」
+- **`commitlint.config.js` holds the checks on commit messages, and it also says "why only those three".** It is not restated here. **Do not specify the format in detail** —— do not place rules whose breach breaks nothing.
+- **A single declaration holds branch names and protected patterns** ([0603](docs/adr/0603-branch-protection-and-required-checks.md) decisions 1-3). Do not write the same pattern in two places. The declaration is `.github/settings/branches.json`.
+- **Pull Request titles and bodies are in Japanese** ([0701](docs/adr/0701-documentation-ownership-and-language.md) decision 9). The body records the decisions made under "Everything else" in *Where you may stop*.
+- **Whether to merge into a deployment branch is the same as whether to apply to a real environment. A commit merged into a release line is also applied as is on promotion** ([0601](docs/adr/0601-change-delivery-path.md) decision 10). Do not merge a Pull Request whose verification is failing.
 
-## 言語
+## Language
 
-**割当は [0701](docs/adr/0701-documentation-ownership-and-language.md) 決定6-11 が持つ。** 内部の処理 —— コードの解析、設計の検討、道具の呼び出し、途中の思考 —— は英語でよい。**書き戻すものは日本語である** —— ユーザーへの応答、コードコメント、`variable` / `output` の `description`、commit message、Pull Request、ドキュメント。ユーザーが明示的に別の言語を指示した場合は、その指示が立っている限りそちらに従う。
+**[0701](docs/adr/0701-documentation-ownership-and-language.md) decisions 6-11 hold the assignment.** The canonical of a document (Markdown) is in English, with a Japanese translation beside it as `<name>.ja.md`. **Do not read `*.ja.md`** —— read only canonicals; the one exception is that `/canonicalize-doc` reads the single pair it was pointed at, for the duration of that run. When fixing a document, fix the canonical first and sync the translation with `/canonicalize-doc` in the same change. Internal processing may be in English. **What you write back outside documents is in Japanese** —— responses to the user, code comments, the `description` of `variable` / `output`, commit messages, Pull Requests. If the user explicitly asks for another language, follow that for as long as the instruction stands.
 
-## 応答の規律
+## Response discipline
 
-**書き戻すものについての規律であり、してよいことを緩めない。** 簡潔さは、本書が要求する確認を省く理由にならない。
+**This is discipline for what you write back, and it does not relax what you may do.** Brevity is no reason to skip the confirmations this document requires.
 
-- **答えを先に。** 結果を述べ、自明でないところにだけ理由を添える。前置き、要求の言い換え、末尾の要約を置かない。
-- **読んでいない事実を断定しない。** argument 名、flag、version、path、resource type、commit の SHA —— 先にコードか文書を開く。「確認していない」は答えになるが、もっともらしい捏造は答えにならない。
-- **求められた範囲と、それを塞いでいるものを報告する。** 隣接して気づいたことは1行か issue にし、頼まれていない節にしない。
-- **決定的な検査は、それ自身が報告したとおりに報告する。**
-- **生成物に装飾的な Unicode を置かない。** コード、設定、commit message はハイフンと直線引用符を使う。人が読む散文は通常の約物でよい。
+- **Answer first.** State the result, and add reasons only where they are not obvious. No preamble, no restating the request, no closing summary.
+- **Do not assert facts you have not read.** Argument names, flags, versions, paths, resource types, commit SHAs —— open the code or the document first. "Not confirmed" is an answer; a plausible fabrication is not.
+- **Report the scope requested and what blocks it.** Note adjacent findings in one line or an issue; do not write sections nobody asked for.
+- **Report a deterministic check exactly as it reported itself.**
+- **Do not put decorative Unicode in generated output.** Code, configuration and commit messages use hyphens and straight quotes. Prose for humans may use ordinary punctuation.
 
-## 保護された文書
+## Protected documents
 
-次は人の判断を経てから変更する。提案を差し出し、承認を得てから編集する。
+The following are changed only after human judgment. Offer a proposal, and edit after approval.
 
-- `AGENTS.md`（本書）
-- Accepted ADR の本文（`docs/adr/0001-*.md` 以降で Status が Accepted のもの）
+- `AGENTS.md` (this document) and its translation `AGENTS.ja.md`
+- The bodies of Accepted ADRs (`docs/adr/0001-*.md` onward whose Status is Accepted)
 - `LICENSE`
 
-Accepted ADR の内容をどの形で変えるかは [0001](docs/adr/0001-adr-process-and-placement.md) 決定2 が持ち、どの形でも承認を要する。
+[0001](docs/adr/0001-adr-process-and-placement.md) decision 2 holds the form in which an Accepted ADR's content changes, and every form requires approval.

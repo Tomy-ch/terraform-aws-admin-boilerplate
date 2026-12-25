@@ -4,60 +4,60 @@ description: >-
   Audit drift across repository layers after changes spanning several layers, before a release or during a periodic sweep (「README とコードのずれを洗って」「宣言が古くなっていないか」). Check declarations such as README prose against the implementation, look for recurring patterns missing from READMEs, and detect skill instructions that duplicate canonical documents. Use sync-readme for README listings, impl-review for a single diff, settle-comments for comment cleanup and interpretation-audit for rechecking official implementation reference records.
 ---
 
-# 宣言と実装のずれの点検
+# Checking drift between declarations and implementation
 
-層をまたいだ drift の検出の統合役である。**読み取り専用の役に層ごとに検出を委任し**、集約したうえで、
-項目ごとの承認と書き込みのループを**自分で**回す。
+This skill is the integrator for drift detection across layers. **It delegates detection per layer to a read-only role**,
+aggregates the results, and then runs the per-item approval and write loop **itself**.
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | 宣言（README・Contract の表・`AGENTS.md` *現在の配線状態*・スキルの本文）と木のずれの検出、項目ごとの承認、層の README の本文への書き込み |
-| **Never** | 実装コードの書き換え / ADR の本文・`AGENTS.md` の書き換え / supported・unsupported の変更 / 承認なしの書き込み / detector に書かせること |
-| **Starts when** | 複数の層を触った後、リリースの前、または定期の掃き取り |
-| **Stops when** | すべての所見の承認か棄却が終わったとき。ユーザーはいつでも打ち切れる |
+| **Owns** | Detecting drift between declarations (READMEs, Contract tables, `AGENTS.md` *Current wiring state*, skill bodies) and the tree; per-item approval; writing to the body of layer READMEs |
+| **Never** | Rewriting implementation code / rewriting ADR bodies or `AGENTS.md` / changing supported or unsupported / writing without approval / letting a detector write |
+| **Starts when** | After touching several layers, before a release, or as a periodic sweep |
+| **Stops when** | Every finding has been approved or rejected. The user can stop at any time |
 
-## このスキルを使わない場面
+## When not to use this skill
 
-- **README の一覧とディスクの構造のずれ** —— `sync-readme`。あちらは「README の一覧が、ディスクに在るものと
-  合っているか」を問い、こちらは「README の**記述**が、いま木がしていることを説明できているか」を問う。
-  どちらも他方の部分集合ではなく、交わるのは一覧の節だけである。
-- **1つの変更のレビュー** —— `$impl-review`。`doc-accuracy` と `declaration-drift` の finder は、その変更が触れた範囲の
-  ずれを見る。こちらは変更に依らず層ごとに掃く。
-- **コメントの在庫** —— `settle-comments`。
-- **`公式実装の参照` の節と公式のいまの言い分の一致** —— `interpretation-audit`。
-- **実装コードの修正。** 所見は示す。直すのはユーザーである。
+- **Drift between a README's listing and the structure on disk** — `sync-readme`. That skill asks "does the README's listing
+  match what exists on disk". This skill asks "does the README's **prose** explain what the tree does now".
+  Neither is a subset of the other. They overlap only in the listing sections.
+- **Review of one change** — `$impl-review`. Its `doc-accuracy` and `declaration-drift` finders look at drift within the
+  range that change touched. This skill sweeps layer by layer, independent of any change.
+- **Comment stock** — `settle-comments`.
+- **Whether the `Official implementation reference` section matches what the official sources say now** — `interpretation-audit`.
+- **Fixing implementation code.** Findings are presented. The user fixes them.
 
-## 形: 並行の detector と、統合役の承認
+## Shape: parallel detectors, approval by the integrator
 
-検出は読み取り専用の [drift-detector](../../agents/drift-detector.toml) へ、範囲内の層ごとに1回ずつ委任する。
-並行に委任できるときはまとめて起動する。
+Detection is delegated to the read-only [drift-detector](../../agents/drift-detector.toml), once per in-scope layer.
+When delegation can run in parallel, launch them together.
 
-detector は所見を理由と選べる手とともに示すだけで、ユーザーに訊かず、書き込まない。承認と書き込みのループは
-**ここ**で、集約の後に単一の流れで回る。
+A detector only presents findings with reasons and options. It does not ask the user and does not write. The approval and
+write loop runs **here**, in a single thread, after aggregation.
 
-**検出の基準は [`.claude/skills/back-prop/prompts/detect-drift.md`](../../../.claude/skills/back-prop/prompts/detect-drift.md) が単独で持つ。** このスキルも役の定義も
-基準を書き直さず、どちらもそのファイルを読む。以下にあるのは組み立ての手順だけである。
+**The detection criteria are owned solely by [`.claude/skills/back-prop/prompts/detect-drift.md`](../../../.claude/skills/back-prop/prompts/detect-drift.md).** Neither this skill nor the role definition
+restates the criteria. Both read that file. What follows is only the assembly procedure.
 
-## Step 0 —— 範囲と種別を確かめる
+## Step 0 — Confirm scope and categories
 
-差分から既定を判定したうえで、2問をまとめて訊き、回答を待つ。
+Determine the default from the diff, then ask two questions together and wait for the answers.
 
-1. 「back-prop の範囲を選んでください」
-   - 「変更ファイルのみ（ベースとの diff。触れた層だけ起動）」
-   - 「リポジトリ全体（すべての層を起動）」
-   - 「特定の層のみ（続けて指定）」
-   - 「キャンセル」
-2. 「検出する drift の種別を選んでください（複数選択。既定はすべて）」
-   - 「(A) 宣言 → 木」 / 「(B) 木 → README の未記載の形」 / 「(C) スキル ↔ 正本の重複」
+1. `back-prop の範囲を選んでください`
+   - `変更ファイルのみ（ベースとの diff。触れた層だけ起動）`
+   - `リポジトリ全体（すべての層を起動）`
+   - `特定の層のみ（続けて指定）`
+   - `キャンセル`
+2. `検出する drift の種別を選んでください（複数選択。既定はすべて）`
+   - `(A) 宣言 → 木` / `(B) 木 → README の未記載の形` / `(C) スキル ↔ 正本の重複`
 
-**(C) は `.tf` に依らない**ので、差分が散文だけでも選ぶ値打ちがある —— 散文だけの変更こそが、スキルの持つ規則の
-写しをずらす。
+**(C) does not depend on `.tf`**, so it is worth choosing even when the diff is prose only. A prose-only change is exactly what
+shifts the copies of rules that skills carry.
 
-## Step 1 —— 層とファイル一覧を解く
+## Step 1 — Resolve layers and file lists
 
-「変更ファイルのみ」のとき:
+For "changed files only":
 
 ```sh
 BASE=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || make -s base-branch)
@@ -65,62 +65,66 @@ test -n "$BASE" || { echo "ベースブランチを解決できませんでし�
 git diff --name-only "origin/${BASE}...HEAD"
 ```
 
-既存の pull request の `baseRefName` が優先する —— 報告する drift は、PR が見せている差分の中に在るべきである。
-PR が無ければ `make base-branch` が `origin` の実状態から活きたリリース線を解く。`gh repo view --json defaultBranchRef`
-は代わりにならない —— GitHub の既定のブランチは1つ前のリリース線を答え続ける。
+The existing pull request's `baseRefName` takes precedence. The drift reported belongs inside the diff the PR shows.
+Without a PR, `make base-branch` resolves the live release line from the actual state of `origin`. `gh repo view --json defaultBranchRef`
+is not a substitute. GitHub's default branch keeps answering the previous release line.
 
-**ベースが解けなければ、続けずに止める。** 空のファイル一覧は detector を0個起動し、drift を0件と報告する —— それは
-綺麗な実行と見分けが付かない。
+**If the base cannot be resolved, stop instead of continuing.** An empty file list launches zero detectors and reports zero
+drift. That is indistinguishable from a clean run.
 
-**層の一覧は実行のたびにディレクトリを列挙して得る。ここに一覧を持たない。** 層は次の形をとる。
+**Get the list of layers by enumerating directories on every run. Do not keep a list here.** Layers take these shapes.
 
-| 層 | 範囲 |
+| Layer | Range |
 | --- | --- |
-| `usecases/<名前>` | `usecases/` の直下のディレクトリ1つずつ |
-| `modules/<名前>` | `modules/` の直下のディレクトリ1つずつ |
-| `env/<env>` | `env/` の直下のディレクトリ1つずつ（`identity/` を含む）。README を持たなければ書き先が無く、所見は報告だけになる |
-| `scripts` | `scripts/` 全体。入れ子の README（`scripts/**/README.md`）は、その下のファイルの宣言として扱う |
+| `usecases/<name>` | Each directory directly under `usecases/` |
+| `modules/<name>` | Each directory directly under `modules/` |
+| `env/<env>` | Each directory directly under `env/` (including `identity/`). If it has no README, there is no write target and its findings are report-only |
+| `scripts` | All of `scripts/`. A nested README (`scripts/**/README.md`) is treated as the declaration for the files under it |
 
-**調べるコードの範囲と、所見の書き先は別である。** 層はコードの範囲を決めるだけで、書き先は所見が指す正本の README
-（無ければ書き先なし）である。
+**The range of code examined and the write target of a finding are separate.** A layer only decides the code range. The
+write target is the canonical README the finding points at (or none, if there is none).
 
-変更ファイルをパスでこれらの層に割り当て、起動する層を決める。各層の `files` には、変わったファイルに加えて、
-その層を所有する README と照合に要る正本（README が名指す実装・テスト・ADR など）を入れる。
+Assign the changed files to these layers by path, and decide which layers to launch. Into each layer's `files`, put the
+changed files plus the README that owns that layer and the canonical sources the comparison needs (the implementation, tests,
+ADRs and so on that the README names).
 
-`AGENTS.md` *現在の配線状態* は、どの層の宣言でもある。「リポジトリ全体」か、`AGENTS.md`・`env/**`・`usecases/**` の
-いずれかが範囲に入るときは、(A) の対象として `docs` の起動に含める。
+`AGENTS.md` *Current wiring state* is a declaration of every layer. For "whole repository", or when any of `AGENTS.md`,
+`env/**` or `usecases/**` is in scope, include it in the `docs` launch as a target of (A).
 
-(C) を選んだときは散文のまとまりも解く —— 層の `README.md`、`docs/adr/*.md`、`usecases/*/docs/adr/*.md`、
-`.codex/skills/*/SKILL.md` の本文。
-「変更ファイルのみ」なら差分と交わらせる。交わりが空でなければ `docs` の detector の起動を1つ足す。リポジトリ全体なら
-常に足す。**(C) は `docs` の起動にだけ渡し、層の起動の `categories` から外す** —— 層ごとに渡すと、同じスキルの同じ
-写しが層の数だけ所見になる。
+When (C) is chosen, also resolve the prose corpus — the bodies of layer `README.md` files, `docs/adr/*.md`, `usecases/*/docs/adr/*.md`
+and `.codex/skills/*/SKILL.md`.
+For "changed files only", intersect it with the diff. If the intersection is not empty, add one `docs` detector launch. For
+the whole repository, always add it. **Pass (C) only to the `docs` launch and remove it from the `categories` of layer
+launches.** Passed per layer, the same copy in the same skill becomes a finding once per layer.
 
-差分を対象とする (C) の `docs` の `files` には、変わったファイルと照合する相手の**両側**を入れる。
-README・ADR が変わったら、そのパス、ADR 番号（`ADR-<番号>`）、規則の主題の語で `rg` し、言い直しうるスキルの
-`SKILL.md` を足す。スキルが変わったら、本文が名指す README・ADR と、同じ主題の語で当たる README・ADR を足す。
+For a diff-scoped (C), put **both sides** into the `docs` launch's `files`: the changed files and what they are compared against.
+If a README or ADR changed, `rg` for its path, its ADR number (`ADR-<number>`) and words of the rule's subject, and add the
+`SKILL.md` of every skill that could restate it. If a skill changed, add the READMEs and ADRs its body names and the ones hit by
+words of the same subject.
 
-**選んだ種別の走査対象が1つも無いときだけ**、その旨を報告して終了する。たとえば `scripts/` の Go だけの変更も、
-`scripts/README.md` の記述と照合する対象になる。
+**Only when there is nothing at all to scan for the chosen categories**, report that and finish. For example, even a Go-only
+change under `scripts/` is a target for comparison against the prose of `scripts/README.md`.
 
-## Step 2 —— detector を並行で起動する
+## Step 2 — Launch the detectors in parallel
 
-範囲内の層ごとと、必要に応じて `docs` について、`.codex/agents/drift-detector.toml` の役に委任する。
-並行に委任できるときはまとめて起動し、それぞれに次を渡す。
+For each in-scope layer, and for `docs` when needed, delegate to the role in `.codex/agents/drift-detector.toml`.
+When delegation can run in parallel, launch them together, and pass each one the following.
 
-- `layer` —— 層の名前。散文だけの起動なら `docs`
-- `files` —— Step 1 で解いたファイル一覧
-- `categories` —— 選ばれた種別の部分集合
-- `baseRef` —— ベースブランチ
+- `layer` — the layer name. `docs` for a prose-only launch
+- `files` — the file list resolved in Step 1
+- `categories` — the subset of chosen categories
+- `baseRef` — the base branch
 
-各 detector の最後のメッセージが、その所見そのものである。層の名前と一緒に集める。
+Each detector's last message is its findings. Collect them together with the layer name.
 
-委任できないときは、このセッションで役の指示と共有の基準を読み、同じ手順を層ごとに行う。委任できた場合に比べて
-検出の独立性が落ちたことを報告する。承認と書き込みは統合役が単一の流れで行う。
+When delegation is not possible, read the role's instructions and the shared criteria in this session and perform the same
+procedure layer by layer. Report that detection is less independent than with delegation. The integrator performs approval
+and writing in a single thread.
 
-## Step 3 —— 集約する（読み取り専用の中間の確かめ）
+## Step 3 — Aggregate (read-only intermediate check)
 
-所見を層と種別でまとめた1つの日本語の要約にする。**どの判断よりも先に、ユーザーが全体の面を見られるようにする。**
+Combine the findings into one Japanese summary, grouped by layer and category. **Let the user see the whole surface before
+any decision.**
 
 ```text
 back-prop drift の検出結果（範囲: <X>、種別: <選んだ種別>）
@@ -131,50 +135,51 @@ back-prop drift の検出結果（範囲: <X>、種別: <選んだ種別>）
 所見の合計: <sum>。これから1件ずつ承認か棄却かを確かめます。
 ```
 
-すべての detector が何も返さなかったときは、**どの層を見たかを述べる。** 範囲を名指さない綺麗な報告は、何も起動
-しなかった実行と見分けが付かない。
+When every detector returned nothing, **state which layers were examined.** A clean report that does not name its scope is
+indistinguishable from a run that launched nothing.
 
-## Step 4 —— 項目ごとの承認と書き込み（単一の流れ）
+## Step 4 — Per-item approval and writing (single thread)
 
-所見ごとに、**統合役**が判断を回す。
+For each finding, the **integrator** drives the decision.
 
-1. 所見の「書き込みの可否」に従って進める。
-   - **統合役が書ける** — 書き込みの範囲に入る README の本文。選択肢を1件ずつユーザーに示し、更新を選んだら 2 へ進む。
-   - **引き継ぐ** — スキルの本文（種別 C）。選択肢を1件ずつユーザーに示し、引き継ぎに同意を得たら 3 へ進む。
-   - **報告だけ** — 誰の判断かを添えて報告に残す。
-2. **README の本文**の変更が承認されたら: 理由を述べ、変更の前と後の下書きを見せ、最後の確かめの後に書く。
-3. **スキル**の引き継ぎに同意を得たら、編集対象のパスと変更案（前と後）を示し、編集そのものの承認を取る。
-   引き継ぎへの同意だけの段階では、編集案を引き渡さない。承認された案と所見をユーザーに返し、Claude 側の
-   /manage-skill でその編集を行うよう案内する。Codex 側への反映は Claude 側から /sync-ai で行う。
-4. **コードの修正**なら: ユーザーの作業として示す。このスキルは実装コードを一切書かない。
-5. README の一覧とディスクのずれに当たったら、`$sync-readme` へ渡す。ここで一覧を直さない。
-6. すべての所見を回す。ユーザーはいつでも打ち切れる。
+1. Proceed according to the finding's `書き込みの可否` (writability).
+   - **`統合役が書ける`** (the integrator can write) — README prose within the write scope. Present the options to the user one finding at a time, and go to 2 if they choose to update.
+   - **`引き継ぐ`** (hand off) — a skill body (category C). Present the options to the user one finding at a time, and go to 3 once they consent to the hand-off.
+   - **`報告だけ`** (report only) — leave it in the report with whose decision it is.
+2. When a change to **README prose** is approved: state the reason, show a before-and-after draft, and write after a final confirmation.
+3. Once consent to hand off a **skill** change is given, show the path to edit and the proposed change (before and after), and get approval for the edit itself.
+   At the stage where only the hand-off has been consented to, do not hand over the proposed edit. Return the approved proposal and
+   the finding to the user, and direct them to make that edit with /manage-skill on the Claude side. The Codex side is updated from
+   the Claude side with /sync-ai.
+4. For a **code fix**: present it as the user's work. This skill never writes implementation code.
+5. When a finding is drift between a README's listing and disk, pass it to `$sync-readme`. Do not fix the listing here.
+6. Go through every finding. The user can stop at any time.
 
-### 書き込みの範囲
+### Write scope
 
-書くのは、承認を得た項目について、**いまの木の振る舞いを述べる層の `README.md` の本文**に限る。
-規則・保証・慣習として追記する案で、それを落とす検査を名指せないものは報告に残す
-（[ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) 決定12、`AGENTS.md` *トリップワイヤ* 6）。
+What is written is limited to **the body of a layer's `README.md` that describes what the tree does now**, for approved items.
+A proposal to add text as a rule, guarantee or convention, for which no check that would fail it can be named, stays in the report
+([ADR-0701](../../../docs/adr/0701-documentation-ownership-and-language.md) decision 12, `AGENTS.md` *Trip-wires* 6).
 
-次は書かず、報告だけにする。
+The following are not written. They are report-only.
 
-| 書かないもの | 理由 |
+| Not written | Reason |
 | --- | --- |
-| Contract の表と木の食い違い | 下の段落 |
-| supported / unsupported の変更 | 要求を責務外と判断することは停止点である（[ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定5・7、`AGENTS.md` *手を止めてよい場所*） |
-| `公式実装の参照` の節 | `interpretation-audit` が持つ（[ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) 決定8・12・13） |
-| terraform-docs の生成区間 | 生成物である（`AGENTS.md` *トリップワイヤ* 4） |
-| `AGENTS.md`、ADR の本文 | 保護された文書である（`AGENTS.md` *保護された文書*） |
-| 実装コード | このスキルの範囲の外 |
+| A mismatch between a Contract table and the tree | The paragraph below |
+| A change to supported / unsupported | Judging a requirement out of scope is a stop point ([ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) decisions 5 and 7, `AGENTS.md` *Where you may stop*) |
+| The `Official implementation reference` section | Owned by `interpretation-audit` ([ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) decisions 8, 12 and 13) |
+| terraform-docs generated regions | Generated artifacts (`AGENTS.md` *Trip-wires* 4) |
+| `AGENTS.md`, ADR bodies | Protected documents (`AGENTS.md` *Protected documents*) |
+| Implementation code | Outside this skill's scope |
 
-Contract の表は README の本文だが、公開契約を述べる（[ADR-0201](../../../docs/adr/0201-public-interface-policy.md)）。
-表と木が食い違うのは、権威を主張する2つの情報源の食い違いであり（`AGENTS.md` *トリップワイヤ* 5）、ここで README を
-木に合わせない。両方の位置を示して報告だけにし、どちらを動かすかをユーザーへ返す。木の側の `variable` / `output` を
-変えることは公開契約の変更である。
+A Contract table is README prose, but it states the public contract ([ADR-0201](../../../docs/adr/0201-public-interface-policy.md)).
+A mismatch between the table and the tree is a disagreement between two sources that claim authority (`AGENTS.md` *Trip-wires* 5).
+Do not align the README to the tree here. Show both locations, keep it report-only, and return the choice of which to move
+to the user. Changing a `variable` / `output` on the tree side is a change to the public contract.
 
-書いた後は、`make ai-md-lint` の `MD_GLOBS` にこの回で書いたファイルのパスだけを渡す。ほかのゲートは CI に任せる。
+After writing, pass only the paths of the files this run wrote to `MD_GLOBS` of `make ai-md-lint`. Leave the other gates to CI.
 
-## Step 5 —— 完了の報告（日本語）
+## Step 5 — Completion report (Japanese)
 
 ```text
 back-prop 完了（範囲: <X>、種別: <選んだ種別>）
@@ -184,27 +189,27 @@ back-prop 完了（範囲: <X>、種別: <選んだ種別>）
 所見の合計: <sum>、README への書き込み: <sum>、報告だけ: <sum>
 ```
 
-**覆わなかったものを平明に述べる** —— 範囲から外した層、選ばなかった種別、走らせられなかった detector。述べない省略は
-「そこは綺麗だった」と読まれる。
+**State plainly what was not covered** — layers left out of scope, categories not chosen, detectors that could not run. An
+omission left unstated is read as "that part was clean".
 
-## AI の変更範囲
+## What the AI may change
 
-下書きの承認を求める前に、パスを `AGENTS.md` の *変更してよい範囲* と照合する。既定で書ける層の README は
-`usecases/`・`modules/`・`env/` の配下に限る。
-`scripts/` の README は、そのパスの編集が明示されている場合に限って書き込み候補とし、ほかは報告だけにする。
-detector は一切書き込まない。
+Before asking for approval of a draft, check the path against `AGENTS.md` *What you may change*. Layer READMEs writable by
+default are limited to those under `usecases/`, `modules/` and `env/`.
+A README under `scripts/` becomes a write candidate only when edits to that path have been explicitly requested. Otherwise it is report-only.
+Detectors never write.
 
-## やる / やらない
+## Do / Do NOT
 
-- 何かを読む前に、範囲と種別を1回で確かめる
-- ベースは `commit` / `submit-pr` と同じ解き方で解く。解けなければ止める
-- 層の一覧は実行のたびにディレクトリを列挙して得る
-- 解いたファイル一覧を渡し、層ごとに委任する。並行にできるときはまとめて起動する
-- どの判断よりも先に集約を見せる。綺麗な実行でこそ、見た層を名指す
-- 書く前に、理由と変更の前と後の下書きを見せる
-- スキルの編集対象と変更案を示して編集の承認を取り、承認済みの案を Claude 側の /manage-skill で行うようユーザーに返す
-- detector に書かせたり、ユーザーに訊かせたりしない
-- 実装コード・ADR の本文・`AGENTS.md`・supported / unsupported・`公式実装の参照` の節・生成区間を書かない
-- 該当が3か所未満の (B) を所見にしない
-- 検出には共有の基準を参照する
-- commit / push しない
+- Confirm scope and categories once, before reading anything
+- Resolve the base the same way as `commit` / `submit-pr`. Stop if it cannot be resolved
+- Get the list of layers by enumerating directories on every run
+- Pass the resolved file lists and delegate per layer. Launch them together when parallel delegation is possible
+- Show the aggregate before any decision. Name the layers examined, especially on a clean run
+- Before writing, show the reason and a before-and-after draft
+- Show the skill edit target and proposed change, get approval for the edit, and return the approved proposal to the user to carry out with /manage-skill on the Claude side
+- Do not let detectors write or ask the user
+- Do not write implementation code, ADR bodies, `AGENTS.md`, supported / unsupported, the `Official implementation reference` section, or generated regions
+- Do not make a finding of a (B) with fewer than three sites
+- Refer to the shared criteria for detection
+- Do not commit or push

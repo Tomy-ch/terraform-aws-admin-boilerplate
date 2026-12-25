@@ -1,6 +1,6 @@
 ## インフラ内コードの検出（ADR-0103 決定8-18）
 ##
-## 判定は conftest/hcl/infra_code/ の Rego と scripts/infra-code-gate が持つ（分担は conftest/hcl/infra_code/README.md）。
+## 判定は conftest/hcl/infra_code/ の Rego と scripts/terraform/infra-code-gate が持つ（分担は conftest/hcl/infra_code/README.md）。
 ## ここが持つのは、道具を起動する順だけである。前の段が落ちれば、make はそこで止まり Conftest を起動しない。
 ##
 ## Conftest の違反、規則が評価されたか、root の外に置いた構成ファイルは infra-code-gate count が見る。
@@ -27,7 +27,7 @@ infra-code-verify:
 
 .PHONY: infra-code-decl-check ## 許可リストの宣言を ADR・ソースの所在・code owner の宣言・検査の宣言（checks.json）と突き合わせる
 infra-code-decl-check:
-	@$(call RUN_SCRIPT,infra-code-gate,decl -decl $(IC_DECL))
+	@$(call RUN_SCRIPT,terraform/infra-code-gate,decl -decl $(IC_DECL))
 
 .PHONY: infra-code-detect ## Terraform の構成からインフラ内コードを検出し、読んだファイルと block を独立の経路と突き合わせる
 infra-code-detect:
@@ -36,4 +36,4 @@ infra-code-detect:
 	@$(call HCL_INPUT,$(IC_BASE),$(IC_OUT),$(IC_ROOTS))
 	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(IC_POLICY),-p $(p)) --data $(IC_DECL) --data $(IC_OUT)/hcl-counts.json \
 		--namespace $(IC_NS) --no-color --output json $(IC_OUT)/hcl-input.json > $(IC_OUT)/combined.json
-	@$(call RUN_SCRIPT,infra-code-gate,count -repo "$(IC_BASE)" -combined $(IC_OUT)/combined.json $(IC_ROOTS))
+	@$(call RUN_SCRIPT,terraform/infra-code-gate,count -repo "$(IC_BASE)" -combined $(IC_OUT)/combined.json $(IC_ROOTS))

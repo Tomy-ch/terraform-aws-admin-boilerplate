@@ -1,60 +1,72 @@
-# ADR と文書（worker）
+# ADRs and documents (worker)
 
-どの文書が何を所有するかは ADR-0701 決定2・3、Accepted ADR の変更の扱いは `AGENTS.md` *停止点* と ADR-0001 決定2
-が持つ。ここに書くのは、クラスタで字面を出すときの作法と、文書を書くときに踏んだ落とし穴である。
+Which document owns what is owned by ADR-0701 decisions 2 and 3. How changes to an Accepted ADR are handled is owned by
+`AGENTS.md` *Stop points* and ADR-0001 decision 2. What is written here is the practice for presenting wording in a
+cluster, and the pitfalls hit while writing documents.
 
-## 1. ADR の字面
+## 1. ADR wording
 
-- ADR の本文の変更は、字面の前後を並べて commit の前に統括へ出す。承認の後に「ADR だけの commit」を PR の先頭に
-  置く。統括が所有者へ上げる。
-- 字面の案には、変えないもの（触らない段落）とその理由も添える。範囲の判断がしやすい。
-- 承認済みの字面と検査が見る範囲を、実装の後にもう一度照らす。文が検査より広い、別の ADR の決定と食い違う、が
-  レビューで繰り返し見つかる。見つけたら狭める案を出す。
-- root の ADR に、特定のユースケースの一覧を書かない。root は規則だけを持ち、当てはまらない理由は各 README が持つ
-  （ADR-0001 決定17-19）。
-- ADR の検証方法の文は、どのテストの層が見るかに合わせて書く。Policy Test は plan に無い入力（払い出しの契約など）と
-  照らせない。
+- Present a change to an ADR body to the lead before the commit, with the before and after wording side by side. After
+  approval, put an "ADR-only commit" at the top of the PR. The lead raises it to the owner.
+- With the wording proposal, also give what does not change (the paragraphs left untouched) and why. It makes the scope
+  easier to judge.
+- After implementing, check the approved wording against the scope the check sees once more. Review repeatedly finds a
+  sentence broader than the check, or one that conflicts with another ADR's decision. When you find one, propose
+  narrowing it.
+- Do not write a list of specific use cases in a root ADR. The root holds only the rule, and the reason it does not apply
+  is held by each README (ADR-0001 decisions 17-19).
+- Write an ADR's verification statement to match which test layer sees it. A Policy Test cannot check against inputs
+  that are not in the plan (such as a handoff contract).
 
-## 2. issue
+## 2. Issues
 
-- issue の文案は `/new-issue` の手順で、前提を1つずつ確かめて書く。確かめていないことは unverified と書く。起票は
-  統括が行う。
-- 題の接頭辞の決まり: v1.0.0 の後にやるものは「【v1.0.0リリース後対応】」。下流のリポジトリの側で確かめてから
-  閉じる issue は、題でそうと分かるようにする。題を自動で書き直す issue には付けない。
-- 別のリポジトリへのリンクは redirect の形で書き、相互参照やコメントを作らない。
-- 削除の計画（v1.0.0 で外す行など）は、issue の本文の数や一覧を信じず、base で数え直す。issue を書いた後の PR が、
-  消す予定のコードを別の用途で使い始めていることがある。行頭の印は `git grep -c` で全件数え、消す候補ごとに今の呼び手を
-  確かめる。
-- v1.0.0 で消える文を足したら、行末に `<!-- v1.0.0 で削除: #141 -->` を置き、#141 に項目を足す。
+- Write issue drafts following the `/new-issue` procedure, verifying the premises one by one. Write unverified for what
+  you have not verified. The lead files the issue.
+- Title prefix rules: work to do after v1.0.0 gets "【v1.0.0リリース後対応】". An issue to be closed after verification on
+  the downstream repository's side makes that clear in its title. Do not add it to issues whose titles are rewritten
+  automatically.
+- Write links to another repository in the redirect form, and do not create cross-references or comments.
+- For a removal plan (lines to remove at v1.0.0 and the like), do not trust the counts and lists in the issue body;
+  recount on the base. PRs after the issue was written may have started using the code slated for removal for another
+  purpose. Count every line-head marker with `git grep -c`, and confirm the current callers for each removal candidate.
+- When you add a sentence that disappears at v1.0.0, put `<!-- v1.0.0 で削除: #141 -->` at the end of the line, and add
+  an item to #141.
 
-## 3. 公開の文面
+## 3. Public text
 
-- 12桁の数字と運用の語の走査は `/cluster-worker` §7 が持つ。
-- 計画文書を、残る文書やコードから参照しない。内容の持ち主（ADR・README）を指す。
-- 手順書の節を差し替えるときは、節番号を参照する文を全体で探し、差し替えた後の中身と食い違わないかを1つずつ照らす。
-- 文書の「N文」「N件」の期待値を照らすときは、`git log -S` で検査コードの数が変わった履歴を追い、どの commit から N
-  なのかを添える。
-- 抑止の理由の中の参照先だけを替えるのは、新しい抑止ではない（ADR-0501 決定13 の停止点に当たらない）。ID・範囲・
-  撤回の条件を変えていないことを確かめ、本文に「所有者の委任による判断」として書く。
-- provider の tier（official・partner・community）は Terraform Registry の API の `tier` で引く。「公式 provider」と
-  書く前に確かめ、参照の記録に載せる。
-- 下流のリポジトリ（このリポジトリを写す先）向けの実装や形の直しを先回りしない。してよいのは先方に issue を切って内容を
-  まとめることだけ。
+- The scan for 12-digit numbers and operational words is owned by `/cluster-worker` §7.
+- Do not reference planning documents from documents or code that remain. Point to the owner of the content (an ADR, a
+  README).
+- When replacing a section of a runbook, search the whole tree for sentences that reference section numbers, and check
+  each one against the content after the replacement for conflicts.
+- When checking an expected value such as "N sentences" or "N items" in a document, follow the history of changes to the
+  count in the check code with `git log -S`, and state from which commit it has been N.
+- Changing only the reference inside a suppression's reason is not a new suppression (it does not hit the stop point of
+  ADR-0501 decision 13). Confirm that the ID, scope and withdrawal condition are unchanged, and write it in the body as
+  "所有者の委任による判断".
+- Look up a provider's tier (official, partner, community) from `tier` in the Terraform Registry API. Confirm it before
+  writing "official provider", and put it in the reference record.
+- Do not get ahead with implementations or shape fixes for the downstream repository (the destination that copies this
+  repository). All you may do is open an issue on that side and summarize the content.
 
-## 4. 人が打つ手順
+## 4. Procedures people run
 
-- 人が手元で行う確認や手順は、コマンド一発で実行できる形にする。手順書に長いコマンド列と期待値を並べて写させない。
-  まず既存の make の入口に揃えられないかを見る。置き場と実装言語は ADR-0702（運用機構は Go、`scripts/`）と
-  ADR-0701 に従って提案する。
-- 所有者に渡す1行の形（fish の端末を含む）は `.claude/skills/cluster-lead/references/decisions-and-owner.md` §3。
+- Make confirmations and procedures that people run locally executable as a single command. Do not line up long command
+  sequences and expected values in a runbook for people to copy. First see whether it can be aligned with an existing
+  make entry point. Propose its location and implementation language following ADR-0702 (operations tooling in Go, in
+  `scripts/`) and ADR-0701.
+- The one-line form handed to the owner (including the fish terminal) is
+  `.claude/skills/cluster-lead/references/decisions-and-owner.md` §3.
 
-## 5. リリースノート
+## 5. Release notes
 
-- 比較元のタグから merge の直前の木までで数える。後から入った PR と閉じた issue は数え直す。数えは `/release-notes`
-  の jq で取り直し、名指された番号だけで済ませない。
-- 新しい線は production から切るので、first-parent の merge は昇格だけになる。PR は全 merge から拾い、タグに入って
-  いるかは `git merge-base --is-ancestor <merge> <tag>` で決める。
-- 「不具合修正」には、前の版のノートに載った問題の再発や残りの直しも入れる。前の版に無かったファイルの直しは規模に
-  だけ入れる。not planned で閉じた issue は、閉じたとも完了とも書かない。
-- 文書だけの PR にも impl のレビュー（事実の照合）を掛ける。
-- SCP の宣言が付け先を持たないときは、「拒む」と書かず「宣言に拒否の文を足した」と書く。
+- Count from the comparison tag up to the tree right before the merge. Recount PRs that came in later and issues that
+  closed later. Re-take the counts with the jq of `/release-notes`; do not settle for only the numbers named.
+- A new line is cut from production, so the first-parent merges are only promotions. Collect PRs from all merges, and
+  decide whether each is in the tag with `git merge-base --is-ancestor <merge> <tag>`.
+- Under "不具合修正", also include recurrences of problems listed in the previous version's notes and remaining fixes.
+  Count fixes to files that did not exist in the previous version only toward the scale. Do not write an issue closed as
+  not planned as closed or as completed.
+- Put docs-only PRs through impl review (fact-checking) too.
+- When an SCP declaration has no attachment target, do not write "denies"; write "added a deny statement to the
+  declaration".

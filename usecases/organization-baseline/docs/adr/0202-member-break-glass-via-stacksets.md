@@ -1,4 +1,4 @@
-# ADR-0202: メンバーアカウントの break-glass の role を、service-managed の StackSet で配る
+# ADR-0202: Distribute the member accounts' break-glass role with a service-managed StackSet
 
 - Status: Accepted
 - Date: 2026-11-20
@@ -7,91 +7,91 @@
 
 ## Context
 
-repository-wide/ADR-0301 (least-privilege-policy) 決定19 は、すべてのアカウントに break-glass の role を置き、その信頼条件を管理アカウントの break-glass の user と MFA に限ると決めている。organization-baseline/ADR-0201 は管理アカウントの側を決め、メンバーアカウントの role の置き方は、それを配る変更が決めるとした。
+repository-wide/ADR-0301 (least-privilege-policy) decision 19 decides to place a break-glass role in every account and to limit its trust condition to the management account's break-glass users and MFA. organization-baseline/ADR-0201 decided the management account side, and left how the role is placed in member accounts to the change that distributes it.
 
-メンバーアカウントは、この usecase が組織を作った後に作られる。管理アカウントの identity root がメンバーアカウントへ届く provider を持つのは、そのアカウントの立ち上げの間だけである（repository-wide/ADR-0604 決定6）。break-glass の role は、立ち上げの外でもすべてのメンバーアカウントに要る。
+Member accounts are created after this use case creates the organization. The management account's identity root holds a provider that reaches a member account only during that account's bootstrap (repository-wide/ADR-0604 decision 6). The break-glass role is needed in every member account outside the bootstrap too.
 
-Well-Architected（2026-11-16 の版）の FND05-BP02 は、メンバーアカウントの break-glass の role を CloudFormation StackSets で配り、その role の変更を SCP で拒むことを勧める。Security Hub の FSBP の CloudFormation.4 は、stack に service role が付いていることを求め、service-managed の StackSet が作る stack を必ず FAILED にする（コントロールの文書の原文）。
+Well-Architected (the 2026-11-16 edition) FND05-BP02 recommends distributing the member accounts' break-glass role with CloudFormation StackSets and refusing changes to that role with an SCP. Security Hub FSBP CloudFormation.4 requires that a stack has a service role attached, and always marks stacks created by a service-managed StackSet as FAILED (the original text of the control's documentation).
 
-service-managed の StackSet は、組織への信頼アクセスを CloudFormation の側で有効にした後でないと作れない。メンバーアカウントでは、service-linked role（`AWSServiceRoleForCloudFormationStackSetsOrgMember`）と、テンプレートを実行する service role（`stacksets-exec-*`）が作られる。service-linked role は SCP の対象にならず、`stacksets-exec-*` は SCP の対象になる（CloudFormation の User Guide「Activate trusted access with AWS Organizations」）。
+A service-managed StackSet can be created only after trusted access to the organization is activated on the CloudFormation side. In member accounts, a service-linked role (`AWSServiceRoleForCloudFormationStackSetsOrgMember`) and a service role that runs the template (`stacksets-exec-*`) are created. The service-linked role is not subject to SCPs, and `stacksets-exec-*` is subject to SCPs (the CloudFormation User Guide, "Activate trusted access with AWS Organizations").
 
 ## Decision
 
-1. メンバーアカウントの break-glass の role を、管理アカウントの CloudFormation StackSet（permission model は `SERVICE_MANAGED`）で配る。自動展開を有効にし、新しく作るアカウントにも置く。アカウントが組織を離れたときは stack を残さない。managed execution を有効にし、自動展開と更新の操作が重なったときは、後の操作を失敗させずに待たせる。
-2. stack instance の対象は組織の Root とし、region は provider の region だけとする。StackSets は管理アカウントへ stack を置かない。管理アカウントの role は organization-baseline/ADR-0201 決定4 が持つ。
-3. StackSet の名前は break-glass の role の名前と同じにする。`deployment-identity` は、`break_glass_arns` の role の ARN からこの名前を組み、apply-identity の role の権限の Resource を限る（deployment-identity/ADR-0201 決定3・4）。
-4. テンプレートは `AWS::IAM::Role` を1つだけ持つ。名前・path・セッションの長さ・信頼条件・managed policy（`AdministratorAccess` だけ）は、管理アカウントの break-glass の role と同じにする。信頼条件は、管理アカウントの break-glass の user の ARN（path と名前から組んだもの）と `aws:MultiFactorAuthPresent` に限る。inline policy と tag を持たない。
-5. `protect-governance-roles` の SCP は、`stacksets-exec-*` の role を `aws:PrincipalArn` の例外にする。例外が無いと、StackSet がメンバーで role を作れない。例外にするのは StackSets の実行の role だけとし、break-glass の role の変更は、ほかのすべての主体に拒む。例外は role の名前で当たるので、同じ SCP で、`stacksets-exec-*` の role の作成と変更をすべての主体に拒む。この role を作るのは service-linked role で、SCP の対象にならない。
-6. StackSet と stack instance に `prevent_destroy` を付け、`stateful_protection.protected_types` に載せる。CI の apply-identity の role に、その削除の権限を与えない（deployment-identity/ADR-0201）。
-7. 組織への信頼アクセスの有効化（`ActivateOrganizationsAccess`）は、人がコンソールで行う。Organizations の API で有効にせず、CloudFormation の側で有効にする（organization-baseline/ADR-0001 決定5）。手順は `docs/setup/organization-baseline.md` が持つ。組織の作成と StackSet の作成が同じ apply に入る新しい管理アカウントでは、その apply は StackSet の作成で止まる。人が信頼アクセスを有効にした後、apply をやり直す。
-8. FSBP の CloudFormation.4 から外れる（repository-wide/ADR-0207 決定11 の記録）。
-   - 外れる推奨: FSBP の CloudFormation.4（stack に service role が付いていること）
-   - 理由: service-managed の StackSet が作る stack は、service role を持てない。コントロールの文書は、この stack を必ず FAILED にすると述べる
-   - ユースケース上の制約: 管理アカウントの identity root がメンバーアカウントへ届く provider を持つのは、そのアカウントの立ち上げの間だけである（repository-wide/ADR-0604 決定6）。break-glass の role は立ち上げの外でもすべてのメンバーアカウントに要るので、管理アカウントの StackSet で置く
-   - 影響: security は、すべてのメンバーアカウントで break-glass の stack が CloudFormation.4 の FAILED になる（Security Hub での抑止はこの usecase で行わない。検出結果の抑止は、それを持つ変更が決める）。stack の権限は CloudFormation の service role ではなく StackSets の実行の role が持つ。availability と cost への影響は無い
-   - 代替案: 管理アカウントの外の provider（メンバーごとの alias）で role を作る。採らない理由は「検討した代替案」に在る
-   - 見直し条件: StackSets の service-managed の stack が service role を持てるようになったとき。メンバーアカウントへ届く provider を、立ち上げの外でもこの root が持つと決めたとき
+1. Distribute the member accounts' break-glass role with a CloudFormation StackSet in the management account (permission model `SERVICE_MANAGED`). Enable automatic deployment so the role is placed in newly created accounts too. When an account leaves the organization, do not retain the stack. Enable managed execution, so that when automatic deployment and an update operation overlap, the later operation waits instead of failing.
+2. The target of the stack instances is the organization's Root, and the region is only the provider's region. StackSets does not place a stack in the management account. organization-baseline/ADR-0201 decision 4 holds the management account's role.
+3. The StackSet's name is the same as the break-glass role's name. `deployment-identity` builds this name from the role ARN in `break_glass_arns` and limits the Resource of the apply-identity role's permissions with it (deployment-identity/ADR-0201 decisions 3 and 4).
+4. The template holds exactly one `AWS::IAM::Role`. Its name, path, session length, trust condition and managed policy (`AdministratorAccess` only) are the same as those of the management account's break-glass role. The trust condition is limited to the ARNs of the management account's break-glass users (built from path and name) and `aws:MultiFactorAuthPresent`. It holds no inline policy and no tags.
+5. The `protect-governance-roles` SCP makes the `stacksets-exec-*` role an exception by `aws:PrincipalArn`. Without the exception, the StackSet cannot create the role in members. Only the StackSets execution role is excepted, and changes to the break-glass role are refused to every other principal. The exception matches by role name, so the same SCP refuses the creation and modification of `stacksets-exec-*` roles to every principal. The role is created by the service-linked role, which is not subject to SCPs.
+6. Put `prevent_destroy` on the StackSet and the stack instances, and list them in `stateful_protection.protected_types`. Do not give the CI apply-identity role permission to delete them (deployment-identity/ADR-0201).
+7. A human activates trusted access to the organization (`ActivateOrganizationsAccess`) in the console. It is not activated with the Organizations API; it is activated on the CloudFormation side (organization-baseline/ADR-0001 decision 5). `docs/setup/organization-baseline.md` holds the procedure. In a new management account where the creation of the organization and the creation of the StackSet are in the same apply, that apply stops at the creation of the StackSet. After the human activates trusted access, the apply is rerun.
+8. Deviate from FSBP CloudFormation.4 (the record of repository-wide/ADR-0207 decision 11).
+   - Recommendation departed from: FSBP CloudFormation.4 (a stack has a service role attached)
+   - Reason: stacks created by a service-managed StackSet cannot hold a service role. The control's documentation states that such stacks are always FAILED
+   - Use case constraint: the management account's identity root holds a provider that reaches a member account only during that account's bootstrap (repository-wide/ADR-0604 decision 6). The break-glass role is needed in every member account outside the bootstrap too, so it is placed by a StackSet in the management account
+   - Impact: for security, the break-glass stack becomes CloudFormation.4 FAILED in every member account (this use case does not suppress it in Security Hub. The change that owns the suppression of findings decides it). The stack's permissions are held by the StackSets execution role, not by a CloudFormation service role. There is no impact on availability or cost
+   - Alternative: create the role with providers outside the management account (an alias per member). The reason it is not taken is in "Alternatives considered"
+   - Conditions for revisiting: when service-managed StackSets stacks become able to hold a service role. When it is decided that this root holds providers reaching member accounts outside the bootstrap too
 
-## ネイティブ統合で解けない理由
+## Why native integration cannot solve it
 
-ネイティブ統合で解けており、コードは持たない。メンバーへ role を配るのは AWS の StackSets で、テンプレートは `AWS::IAM::Role` を1つ宣言するだけの論理リソースの宣言である（repository-wide/ADR-0103 決定4）。`aws_cloudformation_stack_set` は、テンプレートに Lambda のコードを埋め込める型なので、型の分類でインフラ内コードに当たり（同 決定9）、許可リストに載る。テンプレートがコードを持たないことは `PLAN-BG-05` が見る。
+It is solved by a native integration, and holds no code. AWS StackSets distributes the role to members, and the template is a declaration of logical resources that only declares one `AWS::IAM::Role` (repository-wide/ADR-0103 decision 4). `aws_cloudformation_stack_set` is a type that can embed Lambda code in its template, so by type classification it counts as in-infrastructure code (decision 9 of the same) and is on the allow list. `PLAN-BG-05` checks that the template holds no code.
 
-## 入出力
+## Inputs and outputs
 
-- 入力: break-glass の role の名前と path、管理アカウントの break-glass の user の ARN（path と名前から組んだもの）、partition
-- 出力: 各メンバーアカウントの IAM role 1つ
+- Inputs: the break-glass role's name and path, the ARNs of the management account's break-glass users (built from path and name), the partition
+- Outputs: one IAM role in each member account
 
-## 失敗時の扱い
+## Failure handling
 
-stack instance の作成や更新が失敗すると、Terraform の apply は StackSet の操作の失敗で止まる（AWS Provider の `aws_cloudformation_stack_instances` は操作の完了を待つ）。作成の API が拒まれたときは、resource は state に入らない。API が通って操作が失敗したときは、resource は state に tainted で残り、次の plan は作り直しを求めて `prevent_destroy` で止まる。StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で、後から足したアカウントへの配備は自動配備が行う。したがって、tainted で残るのはその apply である。段4 の実行者は、段5 の最初の変更まで state に書ける（state-backend/ADR-0104 決定7）。原因を直してから tainted を外し、失敗したアカウントへは同じテンプレートで StackSet の更新を送って配り直し、段4 をやり直す。段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。tainted が残っていれば、人は走らせ直さず、失敗の理由を記録して所有者に返す。IAM の反映の遅れで拒まれたときは、失敗した job を走らせ直す。権限の不足で拒まれたときは、権限を直す変更を昇格し、同じ apply で resource を作る。手順は `docs/setup/organization-baseline.md` が持つ。
+When the creation or update of a stack instance fails, the Terraform apply stops on the failure of the StackSet operation (the AWS Provider's `aws_cloudformation_stack_instances` waits for the operation to complete). When the creation API is refused, the resource does not enter the state. When the API succeeds and the operation fails, the resource stays in the state as tainted, and the next plan demands re-creation and stops on `prevent_destroy`. The StackSet and the stack instances are created by the stage 4 apply of a new management account. A management account that already has an organization is unsupported, and automatic deployment handles deployment to accounts added later. Therefore, the apply that can leave a tainted resource is that apply. The stage 4 operator can write to the state until the first change of stage 5 (state-backend/ADR-0104 decision 7). After fixing the cause, remove the taint, redistribute to the failed accounts by sending a StackSet update with the same template, and redo stage 4. CI applies after stage 5 do not create these, so a creation failure does not leave a tainted resource. If a tainted resource remains, the human does not rerun; they record the reason for the failure and return it to the owner. When the request is refused because of IAM propagation delay, rerun the failed job. When it is refused for lack of permissions, promote the change that fixes the permissions, and create the resource in the same apply. `docs/setup/organization-baseline.md` holds the procedure.
 
-## 業務要件の変更で修正が必要にならない理由
+## Why business requirement changes do not require modification
 
-中身は、Identity Center が使えないときの緊急の到達経路（repository-wide/ADR-0301 決定19）だけであり、業務データも業務の判断も持たない。
+The content is only the emergency access path for when Identity Center cannot be used (repository-wide/ADR-0301 decision 19), and holds neither business data nor business decisions.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: メンバーごとの provider の alias で role を作る
+### Option A: Create the role with a provider alias per member
 
-管理アカウントの identity root が、メンバーごとに `OrganizationAccountAccessRole` を引き受ける provider を持つ。アカウントを足すたびに provider と module の呼び出しを足す。`deny-bootstrap-role` の SCP は立ち上げの後に `OrganizationAccountAccessRole` を拒むので、立ち上げの後の変更が通らない。CloudFormation.4 からは外れない形になる。
+The management account's identity root holds, per member, a provider that assumes `OrganizationAccountAccessRole`. Each time an account is added, a provider and a module call are added. The `deny-bootstrap-role` SCP refuses `OrganizationAccountAccessRole` after the bootstrap, so changes after the bootstrap do not go through. This shape does not deviate from CloudFormation.4.
 
-### 案B: アカウントの立ち上げの手順で人が作る
+### Option B: A human creates the role in the account bootstrap procedure
 
-人の手順が増え、role の中身が宣言から外れる。中身のずれを Policy で見られない。
+Human procedures increase, and the role's content leaves the declaration. Drift of the content cannot be checked with Policy.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 中（管理アカウントの CI がメンバーの bootstrap の role を使い続ける） | 低（宣言の外） | 中（StackSet の更新はすべてのメンバーへ届く。deployment-identity/ADR-0201 の保証しないこと） |
-| Testability | 中 | 低 | 高（テンプレートを Unit Test と Policy Test で見る） |
-| Contract Clarity | 中 | 低 | 高 |
-| Maintainability | 低（アカウントごとに provider） | 低 | 高（新しいアカウントへ自動で置く） |
-| Scope Control | 中 | 低 | 高 |
+| Security | Medium (the management account's CI keeps using the members' bootstrap role) | Low (outside the declaration) | Medium (a StackSet update reaches every member. The not-guaranteed item of deployment-identity/ADR-0201) |
+| Testability | Medium | Low | High (the template is checked by Unit Test and Policy Test) |
+| Contract Clarity | Medium | Low | High |
+| Maintainability | Low (a provider per account) | Low | High (placed automatically in new accounts) |
+| Scope Control | Medium | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- メンバーアカウントの break-glass の role の drift を Terraform の plan で見ること。StackSets の drift 検出の範囲であり、変更そのものは `protect-governance-roles` が拒む
-- FSBP の CloudFormation.4 に適合すること（決定8）
+- Seeing drift of the member accounts' break-glass role in the Terraform plan. It is within the range of StackSets drift detection, and `protect-governance-roles` refuses the change itself
+- Conforming to FSBP CloudFormation.4 (decision 8)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: StackSet が service-managed で自動展開し、テンプレートが管理アカウントの break-glass の role と同じ1つの role だけを持つこと（Unit Test と `plan.organization_baseline_break_glass` の `PLAN-BG-05`）。`protect-governance-roles` が外すのは `stacksets-exec-*` だけで、その名前の role の作成と変更をすべての主体に拒むこと（`PLAN-ORG-06`）
-- 保証しないこと: すべてのメンバーアカウントで stack instance が実際に `CURRENT` になること（人の確認。手順書が持つ）。メンバーで role が作られた後に変えられていないこと（`protect-governance-roles` と StackSets の drift 検出に依る）。StackSets が `stacksets-exec-*` の role を作り、変える経路が、SCP の対象にならない service-linked role であること（AWS の文書に依る。メンバーアカウントを作った後に、stack instance が `CURRENT` になることで人が確かめる）
+- Guaranteed: the StackSet is service-managed with automatic deployment, and the template holds only one role, identical to the management account's break-glass role (Unit Test and `PLAN-BG-05` of `plan.organization_baseline_break_glass`). `protect-governance-roles` excepts only `stacksets-exec-*`, and refuses the creation and modification of roles with that name to every principal (`PLAN-ORG-06`)
+- Not guaranteed: that the stack instance actually becomes `CURRENT` in every member account (a human check; the runbook holds it). That the role has not been changed after it was created in a member (this relies on `protect-governance-roles` and StackSets drift detection). That the path by which StackSets creates and changes the `stacksets-exec-*` role is the service-linked role, which is not subject to SCPs (this relies on the AWS documentation. After a member account is created, a human confirms it by the stack instance becoming `CURRENT`)
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/break-glass/tests/break-glass.tftest.hcl` が、StackSet の設定とテンプレート、stack instance の対象、メンバーの role と管理アカウントの role が同じであることを固定する。`internal/organization/tests/organization.tftest.hcl` が `protect-governance-roles` の例外を固定する
-- Policy Test: `conftest/plan/organization_baseline_break_glass.rego`（`PLAN-BG-05`）、`conftest/plan/organization_baseline_scp.rego`（`PLAN-ORG-06`）
-- 実環境: メンバーアカウントを作った後、人が stack instance の状態と、メンバーの break-glass の role を引き受けられることを確かめる。手順は `docs/setup/organization-baseline.md` が持つ
+- Unit Test: `internal/break-glass/tests/break-glass.tftest.hcl` pins the StackSet's settings and template, the target of the stack instances, and that the member role is the same as the management account's role. `internal/organization/tests/organization.tftest.hcl` pins the exception of `protect-governance-roles`
+- Policy Test: `conftest/plan/organization_baseline_break_glass.rego` (`PLAN-BG-05`), `conftest/plan/organization_baseline_scp.rego` (`PLAN-ORG-06`)
+- Live environment: after a member account is created, a human confirms the state of the stack instance and that the member's break-glass role can be assumed. `docs/setup/organization-baseline.md` holds the procedure
 
-## 影響
+## Consequences
 
-管理アカウントに StackSet が1つ増え、メンバーアカウントごとに stack が1つ置かれる。管理アカウントの CI の apply-identity の role は、この StackSet の作成と更新の権限を持つ（deployment-identity/ADR-0201）。
+One StackSet is added to the management account, and one stack is placed per member account. The management account's CI apply-identity role holds the permission to create and update this StackSet (deployment-identity/ADR-0201).
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定8 の見直し条件のいずれか
-- 非常用の専用アカウントを作ると決めたとき（organization-baseline/ADR-0201 の見直し条件と同じ）
+- Any of the conditions for revisiting of decision 8
+- When it is decided to create a dedicated emergency account (the same as the conditions for revisiting of organization-baseline/ADR-0201)

@@ -188,7 +188,7 @@ var awsSecretOps = []awsDenyOp{
 	{svc: "rds", op: "generate-db-auth-token", word: true},             // IAM 認証で DB へ接続する署名付きの token
 	{svc: "s3", op: "presign", word: true},                             // 受け取った誰もが GET できる署名付き URL
 	{svc: "s3api", op: "create-session", word: true},                   // Credentials（SecretAccessKey・SessionToken）
-	{svc: "sts", op: "assume-role", word: true},                        // Credentials（scripts/setup/stackinstanceprobe.go の assume も取り出す）
+	{svc: "sts", op: "assume-role", word: true},                        // Credentials（scripts/aws/setup/stackinstanceprobe.go の assume も取り出す）
 	{svc: "sts", op: "assume-role-with-saml", word: true},              // Credentials
 	{svc: "sts", op: "assume-role-with-web-identity", word: true},      // Credentials
 	{svc: "sts", op: "assume-root", word: true},                        // Credentials（メンバーアカウントの root の権限の一時的な資格情報）

@@ -1,191 +1,221 @@
-# 手元の検査（worker）
+# Local checks (worker)
 
-`/cluster-worker` §6 の詳細である。どの層が何を検出するかは ADR-0401 決定4、道具の割当は ADR-0501 決定4 が持つ。
-Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使うコマンド* が持つ。ここに書くのは、クラスタで手元の
-負荷を抑えつつ CI での往復を減らすための選び方と、このリポジトリで踏んだ落とし穴である。
+This is the detail of `/cluster-worker` §6. Which layer detects what is owned by ADR-0401 decision 4, and the tool
+assignment by ADR-0501 decision 4. What to run at minimum after changing Terraform is owned by `AGENTS.md` *Commands to
+use*. What is written here is how to choose checks in a cluster so that local load stays low while round trips through
+CI drop, and the pitfalls hit in this repository.
 
-**make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。下で target を名前で挙げるときも、手元で
-走らせるのは ai- の形である。ai- は成功のとき何も出さないので、所見と件数は `tmp/ai-logs/<target>.txt` を読む。出力
-そのものが値になる target（`make base-branch`、`make tool-cooldown-outdated` など）は素で呼ぶ。
+**Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). Even where a target is named below, the
+local run uses the ai- form. An ai- target prints nothing on success, so read findings and counts from
+`tmp/ai-logs/<target>.txt`. Call targets whose output is itself the value (`make base-branch`,
+`make tool-cooldown-outdated`, and so on) bare.
 
-## 1. 選び方
+## 1. Choosing
 
-- **手元は変えた所だけを host で。** 全体の lint・test（`make tf-test`・`make tf-policy`・`make go-test` の全体、
-  `make tf-validate-test`・`make layer-check` の全体）、Security の道具の全体の走査（`make checkov`・`make kics`・
-  `make semgrep` ほか）、docker 経由のものは CI に任せる。load average が高いときは全体のテストを手元で走らせない。
-- 往復を減らしたいなら、Terraform・IAM・Policy を触った PR は触った root の `make tf-policy-eval`・
-  `make check-plan-expected`・`make layer-check` を、Go は golangci-lint を変えた package に（§4）先に当ててよい。
-- 不確かさが大きいところ（新しく書いた判定、壊れやすい変更）は絞って手元で走らせ、動くことがほぼ確かなもの
-  （触っていない区分、形だけの変更）は push して CI で判定する。
-- 手元の go test は、変えた関数のテストに `-run` で絞る。重い package の全体と import する側を並べて走らせない。
-- `go test ... | tail` は終了コードを隠す。`&&` で commit に繋がない。
+- **Locally, check only what you changed, on the host.** Leave to CI the full lint and test runs (the whole of
+  `make tf-test`, `make tf-policy` and `make go-test`, the whole of `make tf-validate-test` and `make layer-check`), full
+  scans by the Security tools (`make checkov`, `make kics`, `make semgrep`, and others), and anything run through docker.
+  Do not run full tests locally when the load average is high.
+- To cut round trips, a PR that touches Terraform, IAM or Policy may first run `make tf-policy-eval`,
+  `make check-plan-expected` and `make layer-check` on the roots it touched, and Go may first run golangci-lint on the
+  changed packages (§4).
+- Run narrowly and locally where uncertainty is high (a newly written verdict, a fragile change). Push and let CI judge
+  what is almost certain to work (areas you did not touch, shape-only changes).
+- Narrow local go test with `-run` to the tests of the changed functions. Do not run a heavy package in full alongside
+  the packages that import it.
+- `go test ... | tail` hides the exit code. Do not chain it into a commit with `&&`.
 
-## 2. head を返す前に必ず当てる（軽い）
+## 2. Always run before handing back the head (light)
 
-| 検査 | いつ |
+| Check | When |
 | --- | --- |
-| `make ai-md-lint RUNNER_MODE=host` | .md を足すか変えたとき。数秒で全体を見る。同じ構造の節を繰り返す文書は見出しに区別の語を入れる（MD024） |
-| `typos --config .typos.toml`（リポジトリ全体） | 毎回。対象を絞らない。fixture の ID は英単語の綴りを途中で切った形を避けて数字にする（typos が誤字と読む） |
-| `make ai-editorconfig-check RUNNER_MODE=host` | commit の直前に毎回。Go のテストの raw string の中の HCL・JSON の字下げは tab に（gofmt も golangci も見ない） |
-| `make ai-secret-scan RUNNER_MODE=host`・`make ai-trufflehog-scan RUNNER_MODE=host` | push の前（pre-push でも走る） |
-| 公開の文面の走査（`/cluster-worker` §7） | PR の本文・commit message・文書を出す前 |
+| `make ai-md-lint RUNNER_MODE=host` | When you add or change a .md. It checks everything in seconds. A document that repeats sections of the same structure puts a distinguishing word in each heading (MD024) |
+| `typos --config .typos.toml` (whole repository) | Every time. Do not narrow the target. For fixture IDs, avoid English words cut off mid-spelling and use digits (typos reads them as typos) |
+| `make ai-editorconfig-check RUNNER_MODE=host` | Every time, right before commit. Indent HCL and JSON inside raw strings in Go tests with tabs (neither gofmt nor golangci checks them) |
+| `make ai-secret-scan RUNNER_MODE=host`, `make ai-trufflehog-scan RUNNER_MODE=host` | Before push (they also run in pre-push) |
+| The public-text scan (`/cluster-worker` §7) | Before publishing a PR body, a commit message, or a document |
 
-- editorconfig-check に差分のファイルを渡すときは、消したファイルを外す（`git diff --name-only --diff-filter=d`）。
-- markdownlint-cli2 を直に打つと mise のエラーで落ちることがある。make の入口で走らせる。
+- When you pass the diff's files to editorconfig-check, exclude deleted files (`git diff --name-only --diff-filter=d`).
+- Running markdownlint-cli2 directly can fail with a mise error. Run it through the make entry point.
 
-## 3. 生成物と宣言
+## 3. Generated files and declarations
 
-- **make の入口を足したり外したりしたら**、`make agent-rules-apply`（Codex の rules と `.claude/settings.json`）と
-  `make makefiles-readme-apply`（`.makefiles/README.md` の生成区間）を走らせ、生成物を同じ PR に積む。忘れると
-  `agent-rules-check`・`makefiles-readme-check`・`skill-lint` が落ち、gate も連れて落ちる。
-- make にパターン規則の入口（`<接頭辞>%`）を足したら、読む側の2つを確かめる。`skill-lint` は `%` を任意の文字列と
-  読むので `make <接頭辞><何でも>` が実在の参照として通り、Codex の rules は接頭辞つきの綴りを禁止しないので禁止を
-  迂回できる。接頭辞は .mk の変数1か所に置き、両方の道具がそこから読む形にする。
-- Go の関数を足したら、対応する Test を足す。`test-mapping` が落とし、それを呼ぶほかの検査と gate も連れて落ちる。
-  `t.Skip` の理由に別のテストの名前を書かない（test-mapping が落とす）。理由は「なぜこの環境で確かめられないか」。
-- workflow を足すときは、`.github/egress.toml` の job、bullfrog の三つ組（`make egress-apply` と `make egress-check`）、
-  `.github/notify-channels.toml` の系統を同じ commit で揃え、`make actions-lint RUNNER_MODE=host` を走らせる。
-- workflow の起動条件に新しいブランチの集合が要るときは、`scripts/repo-settings` の集合に足して
-  `make repo-settings-apply` で生成し、workflows の README の集合の表にも行を足す。
-- CI から host で python の道具を呼ぶ job を足すと、job-tools-lint が名指す宣言（uv と python の commands、
-  python-tools の dynamic）が要る。lint が名指すとおりに足す。
-- lefthook に新しい種類の hook を足しても、各自の .git/hooks には `lefthook install` を打ち直すまで入らない。
-  PR 本文の「所有者が打つ段」に書く。
-- `make ref-record-lint` は git の追跡済みのファイルだけを見る。未追跡の新しい directory は先に `git add -N`。
-- 成果物を公開する workflow で `actions/setup-go` の `cache: true` を使うと zizmor が cache-poisoning を出す。公開・
-  配布の job は `cache: false` にする（抑止しない）。
+- **When you add or remove a make entry point**, run `make agent-rules-apply` (the Codex rules and
+  `.claude/settings.json`) and `make makefiles-readme-apply` (the generated region of `.makefiles/README.md`), and stack
+  the generated files in the same PR. If you forget, `agent-rules-check`, `makefiles-readme-check` and `skill-lint` fail,
+  and the gate fails with them.
+- When you add a pattern-rule entry point (`<prefix>%`) to make, check the two readers. `skill-lint` reads `%` as any
+  string, so `make <prefix><anything>` passes as a real reference, and the Codex rules do not forbid prefixed spellings, so
+  a prohibition can be bypassed. Put the prefix in one .mk variable and make both tools read it from there.
+- When you add a Go function, add the matching Test. `test-mapping` fails otherwise, and the other checks and the gate
+  that call it fail with it. Do not write another test's name as the reason in `t.Skip` (test-mapping fails it). The
+  reason is "why this cannot be confirmed in this environment".
+- When you add a workflow, align in the same commit the job in `.github/egress.toml`, the bullfrog triple
+  (`make egress-apply` and `make egress-check`), and the channel in `.github/notify-channels.toml`, then run
+  `make actions-lint RUNNER_MODE=host`.
+- When a workflow trigger needs a new set of branches, add it to the sets in `scripts/repo/repo-settings`, generate with
+  `make repo-settings-apply`, and add a row to the set table in the workflows README too.
+- Adding a job that calls a python tool on the host from CI needs the declarations job-tools-lint names (the uv and
+  python commands, the python-tools dynamic). Add them exactly as the lint names them.
+- Adding a new kind of hook to lefthook does not reach each person's .git/hooks until `lefthook install` is run again.
+  Write it under "所有者が打つ段" in the PR body.
+- `make ref-record-lint` sees only files tracked by git. Run `git add -N` on a new untracked directory first.
+- Using `cache: true` of `actions/setup-go` in a workflow that publishes artifacts makes zizmor report cache-poisoning.
+  Set `cache: false` on publishing and distribution jobs (do not suppress it).
 
 ## 4. Go
 
-- golangci-lint は、`make go-lint` と同じ形で設定を明示して走らせる。`scripts/` から素で打つとリポジトリ直下の
-  `.golangci.yaml` を読まず、既定の linter で「0 issues」と出る。
+- Run golangci-lint with the configuration given explicitly, the same way as `make go-lint`. Run bare from `scripts/`, it
+  does not read `.golangci.yaml` at the repository root and reports "0 issues" with the default linters.
 
   ```sh
   cd scripts && GOWORK=off golangci-lint run --config ../.golangci.yaml <packages>
   ```
 
-- `scripts/lib/` の package に関数を足したら、それを import するすべての package に golangci-lint と go vet を
-  当てる（contextcheck などが既存の呼び手を新たに落とす）。import する側は
-  `go -C scripts list -f '{{.ImportPath}} {{.Imports}}' ./...` で数える。
-- Sonar の規則は golangci の外にある。push の前に当てる。誤検知も、まずコードで解く。
-  - 分岐とループの入れ子で認知的複雑さが15を越えそうなら、関数を分ける。
-  - 同じ字面のリテラルが3回以上ある所を0にする。既存の字面に足して3回目になっても新しい所見になる。
+- When you add a function to a package under `scripts/lib/`, run golangci-lint and go vet on every package that imports
+  it (contextcheck and others newly fail existing callers). Count the importers with
+  `go -C scripts list -f '{{.ImportPath}} {{.Imports}}' ./...`.
+- Sonar's rules are outside golangci. Apply them before push. Solve false positives in code first, too.
+  - If nested branches and loops look set to push cognitive complexity past 15, split the function.
+  - Bring places where the same literal appears three or more times to zero. Adding to an existing literal so it appears
+    a third time is also a new finding.
 
     ```sh
     rg -o '"([^"\\]|\\.){5,}"' <file> | sort | uniq -c | awk '$1>=3'
     ```
 
-- 検査のテストは、実物のファイルを読まず一時ディレクトリの fixture で組む（ADR-0702 決定17）。実物の木への当ては、手元で
-  その検査の make の入口を走らせて確かめる。
-- 対象が0件のときに落ちる番兵を足したら、既存の fixture に正しい対象を1つ足す口を作り、0件のケースは素の fixture で別に
-  固定する。
-- 抑止せずに直す形: 書き込みと読み取りのパスは `os.Root`（`os.OpenRoot(dir)` の `ReadFile`）、テストの削除は
-  `scripts/lib/testenv` の `RemoveUnder`（`os.RemoveAll` は forbidigo が落とす）、`exec.Command` は
-  `exec.CommandContext`（noctx）、zip の取り出しは新しいディレクトリへ O_EXCL で。実行先が可変な G204 のように
-  値で直せないものだけ、停止点として統括へ出す。
-- Go のテストが module の外のファイル（`ops/control.json` など、`../../` で読む実物）を読むとき、go test はその
-  変更を cache の鍵に入れず `(cached)` を返すことがある。実物を変えて確かめるときは `-count=1`。
-- Terraform だけを変えても、`scripts/` の Go のテストが Terraform のソースを直に読んで形を検査していることがある
-  （`scripts/tf-local` など）。変えた領域を名指す `*_test.go` を `rg -l` で探し、その package を走らせる。
-- 並列のサブテストが1つの git リポジトリで worktree を作ると、CI の新しい git でだけ管理名が重なって落ちることが
-  ある。サブテストごとにリポジトリを分ける。
-- 閉じた httptest のポートで「つながらない」を作ると、並列の別の server がそのポートを拾うことがある。宛先は
-  `http://127.0.0.1:0/` にし、dial の `*net.OpError` であることを確かめる。
-- flock を Close だけで外すと、fork から exec までの子が fd の写しを持つ間は排他が残る。`LOCK_UN` を呼んでから閉じ、
-  テストは写しを持つ子を生かしたまま取り直す決定的な形にする。
-- CI の Linux でだけ出る揺らぎは、golang の alpine イメージで `go test -count=N` を回して再現させる（`-race` には
-  gcc・musl-dev と `CGO_ENABLED=1`）。
-- 診断の文を CI の公開の面（run のログ・PR のコメント）へ出すときは、git・gh の stderr も ADR-0602 決定13 の対象
-  として扱う。生の文は出さず、`scripts/lib/publicdiag` の形にする。生の文は手元の実行の経路だけに置く。
-- Go の版上げは `/go-upgrade`、道具の版は `/tools-upgrade`、image の digest は `/images-pin` が持つ。その手順の中で
-  踏んだ落とし穴:
-  - 版を上げた直後の窓は PATH と GOROOT が古い版に固定され、`make versions-check` が版の不一致で落ちる。新しい版が
-    入っていなければ install せず CI に任せる。
-  - `make go-tidy-check` は未 commit の go.mod で必ず落ちる。commit の後に走らせる。
-  - `make go-cooldown-gate` は go.mod の直接の require だけを見て、`go` 行は見ない。
-  - 出来立ての image は退行先が無く `make pin-images-resolve` が落ちる（設計どおり）。急ぐ理由が無ければ据え置き、
-    digest が窓に届く日を PR 本文に書く。
-  - `make mise-lock` を素で打つと lock に `checksum_source` が書かれ `make versions-check` が落ちる。
-    `MISE_USE_VERSIONS_HOST=0 make mise-lock` で回す。
-  - `make tool-cooldown-outdated` は素では件数しか出ない。一覧が要るなら `OUT=<ファイル>` を付ける。
-  - opa だけを上げると Conftest の内蔵の OPA との一致を求める検査が落ちる。Conftest が追いつくまで据え置く。
-  - bypass の key は `mise.toml` のキーそのもの。期限の前なら、窓が明ける前に行を外してよい（audit は窓に届かない版を
-    警告に留め、PR の gate は時間の経過だけの期限切れを数えない）。期限が切れた行は `make tool-cooldown-audit` を落とす。
-    audit が走るのは週次の schedule（数時間遅れることがある）と手動の起動だけなので、期限の前に外す PR を出しておく。
+- Build tests of checks with fixtures in a temporary directory, not by reading real files (ADR-0702 decision 17).
+  Confirm the effect on the real tree by running that check's make entry point locally.
+- When you add a sentinel that fails when there are zero targets, create a way to add one correct target to the
+  existing fixture, and pin the zero case separately with a bare fixture.
+- Forms that fix rather than suppress: for write and read paths, `os.Root` (`ReadFile` of `os.OpenRoot(dir)`); for
+  deletion in tests, `RemoveUnder` of `scripts/lib/testenv` (forbidigo fails `os.RemoveAll`); `exec.Command` →
+  `exec.CommandContext` (noctx); zip extraction into a new directory with O_EXCL. Only what cannot be fixed by value,
+  such as G204 with a variable execution target, goes to the lead as a stop point.
+- When a Go test reads a file outside the module (a real file read via `../../`, such as `ops/control.json`), go test
+  can leave that change out of the cache key and return `(cached)`. Use `-count=1` when you change the real file to
+  confirm.
+- Even when you change only Terraform, Go tests in `scripts/` may read the Terraform source directly and check its shape
+  (`scripts/aws/tf-local` and others). Find the `*_test.go` naming the changed area with `rg -l` and run that package.
+- Parallel subtests that create worktrees in one git repository can fail only with CI's newer git because the
+  administrative names collide. Give each subtest its own repository.
+- If you make "cannot connect" with a closed httptest port, another parallel server can pick up that port. Use
+  `http://127.0.0.1:0/` as the target, and confirm it is a dial `*net.OpError`.
+- Releasing a flock with Close alone leaves the lock held while a child between fork and exec holds a copy of the fd.
+  Call `LOCK_UN` before closing, and make the test deterministic by re-acquiring while keeping the child that holds the
+  copy alive.
+- Reproduce flakiness that appears only on CI's Linux by looping `go test -count=N` in the golang alpine image (`-race`
+  needs gcc, musl-dev and `CGO_ENABLED=1`).
+- When you put diagnostic text on CI's public surfaces (run logs, PR comments), treat git and gh stderr as subject to
+  ADR-0602 decision 13 too. Do not output raw text; use the form of `scripts/lib/publicdiag`. Keep raw text only on the
+  local execution path.
+- Go version upgrades are owned by `/go-upgrade`, tool versions by `/tools-upgrade`, and image digests by
+  `/images-pin`. Pitfalls hit inside those procedures:
+  - In the window right after an upgrade, PATH and GOROOT stay pinned to the old version, and `make versions-check`
+    fails on the version mismatch. If the new version is not installed, do not install it; leave it to CI.
+  - `make go-tidy-check` always fails on an uncommitted go.mod. Run it after the commit.
+  - `make go-cooldown-gate` looks only at go.mod's direct requires, not at the `go` line.
+  - A freshly built image has nothing to step back to, so `make pin-images-resolve` fails (by design). Unless there is
+    a reason to hurry, hold it, and write in the PR body the date the digest reaches the window.
+  - Running `make mise-lock` bare writes `checksum_source` into the lock and `make versions-check` fails. Run it as
+    `MISE_USE_VERSIONS_HOST=0 make mise-lock`.
+  - `make tool-cooldown-outdated` run bare prints only counts. Add `OUT=<file>` if you need the list.
+  - Upgrading only opa fails the check that requires a match with Conftest's built-in OPA. Hold it until Conftest
+    catches up.
+  - A bypass key is the `mise.toml` key itself. Before the expiry, you may remove the row before the window opens (the
+    audit only warns about versions that have not reached the window, and the PR gate does not count an expiry that is
+    only the passage of time). A row past its expiry fails `make tool-cooldown-audit`. The audit runs only on the weekly
+    schedule (which can be hours late) and on manual dispatch, so open the PR that removes it before the expiry.
 
-## 5. Policy（Rego）と HCL
+## 5. Policy (Rego) and HCL
 
-- **Rego に整形の道具（`opa fmt -w`）を自動で掛けない。** 括弧を外して意味を変えることがある。手元の
-  `opa fmt -l` は版の違いで触っていないファイルも挙げる。合否は自分が触ったファイルで見る。
-- `opa test` は `GOMAXPROCS=4`、`--timeout 120s` 以上。負荷で時間切れの ERROR は FAIL と分けて数える。落ちたテスト
-  だけを `-r` で絞って打ち直し、報告に負荷と打ち直しを書く。
-- plan の Policy Test はディレクトリごと、layer の宣言も渡す。対象の .rego を列挙して渡すと偽の FAIL が出る。
+- **Do not apply a formatter (`opa fmt -w`) to Rego automatically.** It can remove parentheses and change the meaning.
+  Local `opa fmt -l` also lists untouched files because of version differences. Judge pass or fail by the files you
+  touched.
+- Run `opa test` with `GOMAXPROCS=4` and `--timeout 120s` or more. Count timeout errors (`ERROR`) caused by load separately from
+  FAILs. Re-run only the failed tests narrowed with `-r`, and write the load and the re-run in the report.
+- Run the plan Policy Test per directory, and pass the layer declaration too. Listing the target .rego files and passing
+  them produces false FAILs.
 
   ```sh
   GOMAXPROCS=4 opa test conftest/plan conftest/hcl/layer/decl.json --timeout 120s -r 'data.plan.<package>'
   ```
 
-  タイムアウトの既定は `.makefiles/terraform/policy-timeout.mk`。
-- ディレクトリの一部だけに `opa test` を当てると、無関係の偽の FAIL が大量に出ることがある。変更を外した状態でも
-  同じかを見て、同じなら呼び方の問題として CI に任せる。
-- **テストの rego のトップレベルの規則名に deny・violation・warn（とその `_…` の続き）を使わない。** Conftest が
-  判定の規則として評価し、`scripts/lib/regotest` の検査が落とす。`opa parse --format json <file>` の規則名で照らす。
-- `with` は規則の頭に書けない（本体で `result if { ... with ... }`）。同じ package の別ファイルと規則名がぶつかると
-  落ちるので、固有の接頭辞を付ける。HCL の層の検査に fixture を足したら、fixture の一覧にも登録する。
-- `scripts/hcl-input` は定数の式を literal に畳み、単項の式（`!x`）を子の無い形で出す。退化した形（空の list・
-  畳まれた式）を fixture に置いて落ちることを見る。否定の形を固定させたいなら、Rego で式の木の全体を等しさで照らす。
-- 層の検査を docker なしで実の木に当てる順は `scripts/hcl-tally` → `scripts/hcl-input`（`-listed` が要る）→
-  `opa eval`。decl.json はディレクトリで入るので `-d` で重ねない。
-- 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/aws-terraform.md` §3。
+  The default timeout is in `.makefiles/terraform/policy-timeout.mk`.
+- Running `opa test` on only part of a directory can produce a large number of unrelated false FAILs. Check whether the
+  same happens with your change removed; if so, it is a problem of invocation, so leave it to CI.
+- **Do not use deny, violation or warn (or their `_…` continuations) as top-level rule names in test rego.** Conftest
+  evaluates them as verdict rules, and the check in `scripts/lib/regotest` fails them. Check with the rule names from
+  `opa parse --format json <file>`.
+- `with` cannot be written in a rule head (write `result if { ... with ... }` in the body). A rule name colliding with
+  another file in the same package fails, so add a unique prefix. When you add a fixture to the HCL layer check, register
+  it in the fixture list too.
+- `scripts/terraform/hcl-input` folds constant expressions into literals and emits unary expressions (`!x`) in a form
+  with no children. Put degenerate forms (an empty list, a folded expression) in fixtures and confirm they fail. If you
+  want to pin the negated form, check the whole expression tree for equality in Rego.
+- The order to run the layer check on the real tree without docker is `scripts/terraform/hcl-tally` →
+  `scripts/terraform/hcl-input` (needs `-listed`) → `opa eval`. decl.json comes in with the directory, so do not add it
+  again with `-d`.
+- How to write the rules themselves (writing the allowed form, the read-back form) is
+  `.claude/skills/cluster-worker/references/aws-terraform.md` §3.
 
-## 6. Terraform のテストと Security の道具
+## 6. Terraform tests and the Security tools
 
-- 必須の入力を足したら、**呼び手のテストまで**走らせる。env の tests が usecase を `module { source = … }` で直接
-  呼ぶ形があり、root の validate では捕まらない。`rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'` で洗う。
-- usecase の内部の module に入力を足したら、その module 自身の `tests/` も走らせる。祖先の `tests/` を
-  `fd -t d '^tests$' usecases/<usecase>` で洗い、走らせた directory を報告で名指す。
-- Terraform のファイルを足したら、触った directory だけに Security の道具を4つとも当てる（ADR-0501 決定6 の
-  Checkov・KICS・Trivy・semgrep）。semgrep の規則は `.makefiles/security/semgrep.mk` が固定した commit から取る。
-- checkov は `*.tftest.hcl` も解釈し、`error_message` の補間の中の複数行の式・入れ子の補間・`format` の `%` で
-  「Parsing errors」（所見0件）で落ちる。error_message は決まった文か、1行の単純な補間にする。tftest を変えたら、
-  その directory に checkov を1本当てる。
-- resource_order の宣言は `make resource-order-check` と、値を崩す変異で確かめる。
+- When you add a required input, run **the callers' tests too**. Some env tests call a usecase directly with
+  `module { source = … }`, which root validate does not catch. Sweep them with
+  `rg -l 'usecases/<usecase>"' -g '*.tftest.hcl'`.
+- When you add an input to a module inside a usecase, also run that module's own `tests/`. Sweep the ancestors' `tests/`
+  with `fd -t d '^tests$' usecases/<usecase>`, and name the directories you ran in the report.
+- When you add a Terraform file, run all four Security tools on only the directories you touched (Checkov, KICS, Trivy
+  and semgrep of ADR-0501 decision 6). semgrep's rules come from the commit pinned by `.makefiles/security/semgrep.mk`.
+- checkov also parses `*.tftest.hcl`, and fails with "Parsing errors" (zero findings) on multi-line expressions,
+  nested interpolations, and `%` of `format` inside interpolations in `error_message`. Make error_message a fixed
+  sentence or a simple one-line interpolation. When you change a tftest, run checkov once on that directory.
+- Confirm resource_order declarations with `make resource-order-check` and with a mutation that breaks the value.
 
-## 7. 変異（検査が落ちることを見る一時の書き換え）
+## 7. Mutation (a temporary rewrite to see a check fail)
 
-- commit の後に `git archive HEAD | tar -x -C <置き場>` の写しへ当て、直列に回す。作業ツリーに当てて戻さない。
-- **変異が当たったことを `git diff` で確かめてから判定を読む。** 置換の道具が黙って何もしないことがある。
-- 条件を1つずつ外して、対応するテストが落ちるかを見る。生き残ったら、同じ sentinel を返す別の経路と区別できる
-  表明を足す。
-- JSON の宣言は python の json で読み書きして変え、元を退避して戻し、戻した後の `git diff` が空であることを見る。
+- After the commit, apply it to a copy made with `git archive HEAD | tar -x -C <destination>`, and run serially. Do not apply
+  it to the working tree and revert.
+- **Confirm with `git diff` that the mutation landed before reading the verdict.** A replacement tool can silently do
+  nothing.
+- Remove conditions one at a time and see whether the matching test fails. If one survives, add an assertion that can
+  tell it apart from another path returning the same sentinel.
+- Change a JSON declaration by reading and writing it with python's json, save the original and restore it, and confirm
+  that `git diff` is empty after restoring.
 
-## 8. シェルと道具の癖
+## 8. Shell and tool quirks
 
-- Bash ツールのシェルは zsh。未クォートの変数を語に分けない（`set -- $x`）。`"$R:c"` の `:c` は修飾子として読まれる
-  ので `"${R}:path"` と書く。語の分割に頼るなら `bash -c '…'`。
-- 全角の文字の直前のシェルの変数は `${var}`。macOS の bash だけが全角を変数名の続きと読み、`set -u` で落ちる。
-  `make shell-brace-lint` が Makefile・.mk・.sh・workflow の run を見る。
-- `rg` は隠しディレクトリ（`.makefiles`・`.github`・`.claude`）を飛ばす。全体を数えるなら `--hidden` か
-  `git grep -c '<pat>' <ref> -- ':!tmp'`。**切った出力（`| head`）から「無い」と言わない。** 件数を数えるか切らずに
-  読み、どこまで数えたかを添える。
-- `sd` は検索語が `-` で始まると flag と読む（`sd -F -- '<旧>' '<新>' <file>`）。`sd -F` の検索語に改行を入れると
-  黙って0件で exit 0。行の単位なら `(?m)^…$` の正規表現で当て、当てた後に件数を数える。
-- 日本語を含む長い Python を `-c` や heredoc で流すと UTF-8 で落ちることがある。scratchpad に .py を置き、
-  `python3 -I -X utf8 <path>` で走らせる。置換は「旧い文字列がちょうど1回在る」を assert してから。`re.subn` の
-  置換文字列は `\n` を改行に変えるので、関数で渡す。新しい python を宣言した worktree で素の `python3` を打つと
-  shim が導入まで走らせる。補助のスクリプトは `/usr/bin/python3 -I` で。
-- 手元の Python に PyYAML は無い。install せず、使い捨ての Go のテストで読む。
-- Bash ツールの安全検査は、`$$(` や `rm` を含む heredoc・`bash -c` を止めることがある。.mk の `$$(...)` の書き換えは
-  Edit ツールで、長い文案はファイルに置いてから使う。rm は字面のパスで単発で打つ。
-- 隔離の下で、パスに `.github` を含む複合のコマンドや gitleaks を名指すコマンドが止められたら、scratchpad に小さな
-  .sh を置いて `bash <絶対パス> <対象>` で走らせる。
-- `grep -c` は0件で exit 1 を返し、`&&` の鎖を止める。macOS の grep は `-P` を持たない。`rg` を使う。
-- make 3.81 の癖: target 固有の `override export` を受けない。パターン固有の変数では `$*` が空になる。コマンド
-  ラインの値は target ごとの代入より勝つので、同じ名前で `X: export X = …` と書くと未指定のとき再帰で落ちる。
-  レシピから子の make を起動する道具を呼ぶ行には `MAKE='$(MAKE)'` を置く。
-- make のレシピをテストの対象にしない。判定・計算・分岐は Go（`scripts/`）へ置き、テストも Go が持つ（ADR-0702）。
-  .mk のテストに手を入れる必要が出たら、着手の前に統括へ知らせる。
-- 整形（gofmt・opa fmt）の後の Edit が「一致しない」で落ちたら、読み直して実際の字面に当て直す。
-- スクリプトで関数を書き換えた後は `git diff --stat` を見て、関係のない関数が消えていないかを確かめる。
-- push の後の hook や CI の出力を、fail・error の行だけを拾うフィルタ越しに見ない。何が走ったかの一覧が残らない。
-- 手元の確かめのコマンドを統括に渡す前に、走らせる木の検査コードがリリース線と同じかを diff で確かめる。
+- The Bash tool's shell is zsh. It does not split unquoted variables into words (`set -- $x`). `:c` in `"$R:c"` is read
+  as a modifier, so write `"${R}:path"`. If you rely on word splitting, use `bash -c '…'`.
+- Write a shell variable right before a full-width character as `${var}`. Only macOS bash reads the full-width
+  character as a continuation of the variable name and fails under `set -u`. `make shell-brace-lint` checks Makefile,
+  .mk, .sh and workflow run steps.
+- `rg` skips hidden directories (`.makefiles`, `.github`, `.claude`). To count over everything, use `--hidden` or
+  `git grep -c '<pat>' <ref> -- ':!tmp'`. **Do not say "none" from truncated output (`| head`).** Count, or read
+  without truncating, and state how far you counted.
+- `sd` reads a search term starting with `-` as a flag (`sd -F -- '<old>' '<new>' <file>`). A newline in the search term of
+  `sd -F` silently matches zero times and exits 0. For line units, match with a `(?m)^…$` regular expression, and count
+  the matches afterwards.
+- Long Python containing Japanese can fail with UTF-8 errors when passed via `-c` or a heredoc. Put a .py in the
+  scratchpad and run it with `python3 -I -X utf8 <path>`. Before replacing, assert that "the old string appears exactly
+  once". The replacement string of `re.subn` turns `\n` into a newline, so pass a function. Running bare `python3` in a
+  worktree that declares a new python makes the shim run all the way to installation. Run helper scripts with
+  `/usr/bin/python3 -I`.
+- PyYAML is not available in local Python. Do not install it; read with a throwaway Go test.
+- The Bash tool's safety check can block heredocs and `bash -c` containing `$$(` or `rm`. Rewrite `$$(...)` in .mk with
+  the Edit tool, and put long drafts in a file before using them. Run rm alone with a literal path.
+- Under isolation, if compound commands containing `.github` in a path, or commands naming gitleaks, are blocked, put a
+  small .sh in the scratchpad and run it as `bash <absolute-path> <target>`.
+- `grep -c` returns exit 1 on zero matches and stops a `&&` chain. macOS grep has no `-P`. Use `rg`.
+- make 3.81 quirks: it does not accept target-specific `override export`. `$*` is empty in pattern-specific variables.
+  Command-line values beat per-target assignments, so writing `X: export X = …` with the same name fails recursively
+  when unspecified. Put `MAKE='$(MAKE)'` on recipe lines that call a tool which starts a child make.
+- Do not make make recipes the subject of tests. Put verdicts, calculations and branches in Go (`scripts/`), and Go owns
+  the tests too (ADR-0702). If you need to touch a .mk test, tell the lead before starting.
+- If an Edit after formatting (gofmt, opa fmt) fails with "does not match", read again and reapply to the actual text.
+- After rewriting functions with a script, look at `git diff --stat` and confirm that no unrelated function disappeared.
+- Do not look at post-push hook or CI output through a filter that picks only fail or error lines. No list of what ran
+  remains.
+- Before handing the lead commands for local confirmation, confirm with diff that the check code of the tree they will
+  run on matches the release line.

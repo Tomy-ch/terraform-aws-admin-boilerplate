@@ -26,19 +26,9 @@ func (r Record) Table() string {
 	var reasons []string
 	for _, u := range r.Usecases {
 		for _, g := range groups(u.Rows) {
-			met := 0
-			for _, row := range g.rows {
-				if row.Status == Met {
-					met++
-				} else {
-					reasons = append(reasons, fmt.Sprintf("- %s・%s・%s: %s", u.Name, row.Check, row.Unit, row.Reason))
-				}
-			}
-			result := "達成"
-			if met != len(g.rows) {
-				result = "未達"
-			}
-			fmt.Fprintf(&b, "| %s | %s | %d/%d | %s |\n", u.Name, g.check, met, len(g.rows), result)
+			line, unmet := groupResult(u.Name, g)
+			b.WriteString(line)
+			reasons = append(reasons, unmet...)
 		}
 	}
 
@@ -53,6 +43,25 @@ func (r Record) Table() string {
 	}
 
 	return b.String()
+}
+
+// groupResult は、usecase（name）の検査1つの行（g）から、表の1行と、未達の単位ごとの理由の行を返す。
+func groupResult(name string, g group) (string, []string) {
+	var reasons []string
+	met := 0
+	for _, row := range g.rows {
+		if row.Status == Met {
+			met++
+		} else {
+			reasons = append(reasons, fmt.Sprintf("- %s・%s・%s: %s", name, row.Check, row.Unit, row.Reason))
+		}
+	}
+	result := "達成"
+	if met != len(g.rows) {
+		result = "未達"
+	}
+
+	return fmt.Sprintf("| %s | %s | %d/%d | %s |\n", name, g.check, met, len(g.rows), result), reasons
 }
 
 type group struct {

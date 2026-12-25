@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/branchdecl"
+	"scripts/lib/testenv"
 )
 
 // testBranches は、デプロイブランチ2本と線2つの宣言。
@@ -211,9 +211,9 @@ func Test_hookCommand(t *testing.T) {
 		t.Run("木の直下の起動部へ下位コマンドとエージェントと契約の版を渡し、起動部が無ければ固定の1行で exit 2", func(t *testing.T) {
 			t.Parallel()
 			got := hookCommand(HookRow{Agent: AgentClaude, Sub: "command-guard"}, "0123abcd")
-			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" command-guard -agent claude -contract 0123abcd`), got)
+			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent/agent-hook/launch.sh" command-guard -agent claude -contract 0123abcd`), got)
 			assert.True(t, strings.HasPrefix(got, `d="${CLAUDE_PROJECT_DIR:-}"; `), got)
-			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent-hook/launch.sh" ]`)
+			assert.Contains(t, got, `[ ! -f "$d/scripts/agent/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent/agent-hook/launch.sh" ]`)
 			assert.Contains(t, got, "' >&2; exit 2; fi; exec sh ")
 		})
 
@@ -280,7 +280,7 @@ func writeLauncher(body string) func(t *testing.T, p string) {
 // ことを確かめます。
 func assertRowCommand(t *testing.T, command string, h HookRow, contract string) {
 	t.Helper()
-	run := `sh "$d/scripts/agent-hook/launch.sh" ` + h.Sub + ` -agent ` + h.Agent
+	run := `sh "$d/scripts/agent/agent-hook/launch.sh" ` + h.Sub + ` -agent ` + h.Agent
 	if h.Sub == "command-guard" {
 		assert.True(t, strings.HasSuffix(command, "exec "+run+" -contract "+contract), command)
 

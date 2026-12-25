@@ -1,5 +1,5 @@
 ## リリースタグの設定とリリースノートの設定コマンド
-# 手順の実体は scripts/release。取り消しの効かない操作を含み、分岐を実地で確かめるには
+# 手順の実体は scripts/release/release。取り消しの効かない操作を含み、分岐を実地で確かめるには
 # 本当にリリースするしかないため、手順と中止条件をシェルに置かない。
 # git / gh はホストの認証情報を使うのでツールランナーは経由しない。
 # タグの前に、基点の先頭の commit を固定し、scheduled-verify を基点で、drift を既定のブランチで起動して待ち（約20〜30分）、
@@ -14,8 +14,8 @@
 .PHONY: tag-resume ## 打ったタグの Release と記録の asset の欠けを足す (VERSION=vX.Y.Z。タグは打ち直さない)
 .PHONY: tag-line-resume ## 公開したタグの次の線の欠けた段を足す (VERSION=vX.Y.Z NEXT=patch|minor|major。タグは打ち直さない)
 
-# host(release): git,github — ホストの認証で tag を push し、gh で release を作る
-RELEASE_TOOL = $(call RUN_SCRIPT_HOST,release,$(1))
+# host(release/release): git,github — ホストの認証で tag を push し、gh で release を作る
+RELEASE_TOOL = $(call RUN_SCRIPT_HOST,release/release,$(1))
 
 # 環境に残った VERSION・NEXT で取り消しの効かないタグを打ったり線を切ったりしないため、コマンドラインの値だけを、make で
 # 展開せずにそのまま渡す。RELEASE_NEXT・RELEASE_TAG_VERSION をコマンドラインで与えても、override がそれを退ける。

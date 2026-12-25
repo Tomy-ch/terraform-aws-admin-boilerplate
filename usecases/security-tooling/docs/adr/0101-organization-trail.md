@@ -1,4 +1,4 @@
-# ADR-0101: 組織の trail を、管理イベントの読み書きを全リージョンで記録し、audit-evidence と CloudWatch Logs へ送る形で置く
+# ADR-0101: Place the organization trail to record management event reads and writes in all regions and send them to audit-evidence and CloudWatch Logs
 
 - Status: Accepted
 - Date: 2026-11-27
@@ -7,65 +7,65 @@
 
 ## Context
 
-組織の trail は、管理アカウントとすべてのメンバーアカウントの事象を、同じ S3 Bucket・CloudWatch Logs・Amazon EventBridge へ届ける（AWS CloudTrail User Guide「An organization trail is a configuration that enables delivery of CloudTrail events in the management account and all member accounts ... to the same Amazon S3 bucket, CloudWatch Logs, and Amazon EventBridge」）。multi-region の trail は、すべてのリージョンの事象を1つの配信先に集める。
+An organization trail delivers the events of the management account and every member account to the same S3 Bucket, CloudWatch Logs and Amazon EventBridge (AWS CloudTrail User Guide "An organization trail is a configuration that enables delivery of CloudTrail events in the management account and all member accounts ... to the same Amazon S3 bucket, CloudWatch Logs, and Amazon EventBridge"). A multi-region trail gathers the events of every region into one destination.
 
-`audit-evidence` は、log-archive のアカウントに、組織の trail の配信を受ける Object Lock の Bucket と鍵を持つ。Bucket Policy と Key Policy は、trail の名前・所有する管理アカウントの ID・組織の ID・リージョンから、trail が在る前に組める（audit-evidence/ADR-0102・0201）。
+`audit-evidence` holds, in the log-archive account, the Object Lock Bucket and key that receive the organization trail's delivery. The Bucket Policy and Key Policy can be built from the trail's name, the ID of the owning management account, the organization ID and the region before the trail exists (audit-evidence/ADR-0102 and 0201).
 
-Security Hub の CloudTrail.1（管理イベントの読み書きを記録する multi-region の trail）、CloudTrail.2（保管時の暗号化）、CloudTrail.4（log file validation）、CloudTrail.5（CloudWatch Logs との統合）が、この trail に当たる。
+Security Hub CloudTrail.1 (a multi-region trail that records management event reads and writes), CloudTrail.2 (encryption at rest), CloudTrail.4 (log file validation) and CloudTrail.5 (integration with CloudWatch Logs) apply to this trail.
 
 ## Decision
 
-1. 組織の trail を1つ、multi-region で置く。home のリージョンは provider のリージョンとする。
-2. 記録するのは管理イベントの読みと書きだけとする。data events は、要るものを決めた変更が selector を足す。
-3. log file validation を有効にする。
-4. 配信先は、log-archive のアカウントの `audit-evidence` の Bucket とする。`kms_key_id` に `audit-evidence` の鍵を必ず設定する。trail の名前は、`audit-evidence` の `writers.cloudtrail_organization_trail.trail_name` に渡す値と同じ固定の名前とする。
-5. CloudWatch Logs へ送る。Log Group は security のアカウントに置き、保持を365日以上とし、このユースケースの customer managed key で暗号化する。CloudTrail が引き受ける role の IAM の権限は、その Log Group への `logs:CreateLogStream` と `logs:PutLogEvents` だけとする。その Log Group の鍵の暗号操作は、鍵の Key Policy が role を名指し、条件 `kms:ViaService` を `logs.<region>.amazonaws.com` に、`kms:EncryptionContext:aws:logs:arn` をその Log Group に限って許す。Action は CloudWatch Logs User Guide の「Permissions for reading and writing encrypted log data」の例の組を列挙する。CloudWatch Logs は、customer managed key で暗号化した Log Group へ `PutLogEvents` する主体にこの権限を求める。CloudTrail User Guide の role の例はこれに触れない。
+1. Place one organization trail, multi-region. Its home region is the provider's region.
+2. Record only management event reads and writes. For data events, the change that decides which ones are needed adds the selector.
+3. Enable log file validation.
+4. The destination is the `audit-evidence` Bucket in the log-archive account. Always set `kms_key_id` to the `audit-evidence` key. The trail's name is a fixed name equal to the value passed to `writers.cloudtrail_organization_trail.trail_name` of `audit-evidence`.
+5. Send to CloudWatch Logs. The Log Group is placed in the security account, retained for 365 days or more, and encrypted with this use case's customer managed key. The IAM permissions of the role CloudTrail assumes are only `logs:CreateLogStream` and `logs:PutLogEvents` on that Log Group. Cryptographic operations on that Log Group's key are allowed by the key's Key Policy, which names the role and limits the condition `kms:ViaService` to `logs.<region>.amazonaws.com` and `kms:EncryptionContext:aws:logs:arn` to that Log Group. The Actions enumerate the set in the example of "Permissions for reading and writing encrypted log data" in the CloudWatch Logs User Guide. CloudWatch Logs requires this permission of a principal that calls `PutLogEvents` on a Log Group encrypted with a customer managed key. The role example in the CloudTrail User Guide does not mention it.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 管理アカウントだけの trail を先に置く
+### Option A: Place a management-account-only trail first
 
-security と log-archive の配線を待たずに置ける。管理アカウントの trail は後で組織の trail へ変えられる（AWS CloudTrail User Guide）。ただし Log Group と role は呼ぶアカウントに在るものに限られるので、security のアカウントへ移すときに作り直しが要る。保管の Bucket を管理アカウントに置くなら、Object Lock を持たず、記録される側の主体が消せる。
+It can be placed without waiting for the security and log-archive wiring. A management account trail can later be changed into an organization trail (AWS CloudTrail User Guide). However, the Log Group and role are limited to those in the calling account, so moving to the security account requires recreation. If the storage Bucket is placed in the management account, it has no Object Lock, and the recorded principal can delete it.
 
-### 案B: data events も最初から記録する
+### Option B: Record data events from the start
 
-記録の量と料金は、trail を置くまで分からない。足すことは後から selector を足すだけで、作り直しを伴わない。
+The volume and cost of the records are unknown until the trail is placed. Adding them later only adds a selector and involves no recreation.
 
-### 案C: CloudWatch Logs へ送らない
+### Option C: Do not send to CloudWatch Logs
 
-CloudTrail.5 から外れ、security-tooling/ADR-0102 の通知の経路が無くなる。取り込みの料金は掛からない。
+It departs from CloudTrail.5, and the notification path of security-tooling/ADR-0102 disappears. No ingestion cost is incurred.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Criterion | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 低（記録される側が消せる） | 高 | 中（通知の経路が無い） | 高 |
-| Testability | 中 | 中 | 中 | 中（実配信は配線の後） |
-| Contract Clarity | 低（後で置き場が変わる） | 高 | 高 | 高 |
-| Maintainability | 低（作り直しが要る） | 中（料金が読めない） | 高 | 高 |
-| Scope Control | 中 | 低 | 高 | 高 |
+| Security | Low (the recorded side can delete it) | High | Medium (no notification path) | High |
+| Testability | Medium | Medium | Medium | Medium (real delivery comes after the wiring) |
+| Contract Clarity | Low (the location changes later) | High | High | High |
+| Maintainability | Low (recreation required) | Medium (cost is unpredictable) | High | High |
+| Scope Control | Medium | Low | High | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+The criteria are defined in repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-data events の記録。S3 の object の読み書きと Lambda の起動は、selector を足すまで記録しない。
+Recording data events. S3 object reads and writes and Lambda invocations are not recorded until a selector is added.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 組織の trail の引数（決定1-4）と、Log Group の保持と暗号化と削除の保護と、CloudTrail が引き受ける role の IAM の権限（決定5）が、plan で決まった値であること（Unit Test と Policy Test `plan.security_tooling`）
-- 保証しないこと: CloudWatch Logs の取り込みの料金。量は trail を置いてから、Log Group の `IncomingBytes` で確かめる。trail が配信先へ実際に届くこと（実環境の観測。security-tooling/ADR-0001 決定6）
+- Guaranteed: the organization trail's arguments (decisions 1-4), the Log Group's retention, encryption and deletion protection, and the IAM permissions of the role CloudTrail assumes (decision 5) are values fixed at plan (Unit Test and Policy Test `plan.security_tooling`)
+- Not guaranteed: the CloudWatch Logs ingestion cost. The volume is confirmed with the Log Group's `IncomingBytes` after the trail is placed. That the trail actually reaches its destinations (observation in the real environment. security-tooling/ADR-0001 decision 6)
 
-## 検証方法
+## Verification
 
-- 決定1-5 を、Unit Test（`usecases/security-tooling/tests/`）と Policy Test（`plan.security_tooling`、`plan.workload_role_boundary`、`plan.kms_key_policy`）が固定する
-- 配信は、security-tooling/ADR-0001 決定6 の昇格の条件として、実環境で確かめる
+- Decisions 1-5 are pinned by the Unit Test (`usecases/security-tooling/tests/`) and Policy Test (`plan.security_tooling`, `plan.workload_role_boundary`, `plan.kms_key_policy`)
+- Delivery is confirmed in the real environment as a promotion condition of security-tooling/ADR-0001 decision 6
 
-## 影響
+## Consequences
 
-`audit-evidence` は、この trail の名前・管理アカウントの ID・組織の ID・リージョンを `writers` で受ける。trail を置く前に、log-archive のアカウントで `audit-evidence` を apply しておく。
+`audit-evidence` receives this trail's name, the management account ID, the organization ID and the region through `writers`. Before placing the trail, apply `audit-evidence` in the log-archive account.
 
-## 見直し条件
+## Conditions for revisiting
 
-- data events を記録する対象が決まったとき（決定2）
-- Log Group の取り込みの料金が、検知の効果に見合わないと分かったとき（決定5）
+- When the targets for recording data events are decided (decision 2)
+- When it turns out that the Log Group's ingestion cost does not match the value of detection (decision 5)

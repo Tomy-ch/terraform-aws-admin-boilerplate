@@ -18,7 +18,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -26,6 +26,9 @@ var (
 	ErrAPI   = xerrors.New("GitHub の REST を読めません")
 	nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 )
+
+// urlErrFormat は、読めなかった URL と誤りを ErrAPI に添える書式。
+const urlErrFormat = "%s: %v"
 
 // Getter は、GitHub の REST の1頁を読む。next は次の頁の URL で、最後の頁なら空。
 type Getter interface {
@@ -48,14 +51,14 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("Authorization", "Bearer "+h.Token)
 	resp, err := h.Client.Do(req)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var r io.Reader = resp.Body
@@ -64,7 +67,7 @@ func (h HTTPGetter) Get(u string) ([]byte, string, error) {
 	}
 	body, err := io.ReadAll(r)
 	if err != nil {
-		return nil, "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return nil, "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	if h.MaxBody > 0 && int64(len(body)) > h.MaxBody {
 		return nil, "", xerrors.Wrapf(ErrAPI, "%s: 本体が上限 %d を超えます", u, h.MaxBody)
@@ -130,7 +133,7 @@ func (a API) One(path string, out any) error {
 		return xerrors.Wrapf(ErrAPI, "%s: 応答が空か null です", u)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	return nil
 }
@@ -145,7 +148,7 @@ func (a API) Page(u string, out any) (string, error) {
 		return "", xerrors.Wrapf(ErrAPI, "%s: 応答が空か null です", u)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return "", xerrors.Wrapf(ErrAPI, "%s: %v", u, err)
+		return "", xerrors.Wrapf(ErrAPI, urlErrFormat, u, err)
 	}
 	return next, nil
 }

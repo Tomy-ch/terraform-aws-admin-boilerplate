@@ -496,6 +496,12 @@ jobs:
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
         run: make doc-router-lint RUNNER_MODE=host
 
+      # 何を見るかは scripts/README.md の doc-pair-lint 行が持つ。
+      - name: Run doc pair lint
+        id: doc-pair-lint
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && !cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint'))
+        run: make doc-pair-lint RUNNER_MODE=host
+
       # 何を見るかと、なぜ要るかは scripts/README.md の ref-record-lint 行が持つ。
       - name: Run reference record lint
         id: ref-record-lint
@@ -647,6 +653,7 @@ jobs:
             host-entry-lint ${{ steps.host-entry-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             agent-rules-check ${{ steps.agent-rules-check.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             doc-router-lint ${{ steps.doc-router-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
+            doc-pair-lint ${{ steps.doc-pair-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             ref-record-lint ${{ steps.ref-record-lint.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:md-lint')) && 'selected' || 'unselected' }}
             typos ${{ steps.typos.outcome == 'skipped' && 'skipped' || steps.typos.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}
             editorconfig-check ${{ steps.editorconfig-check.outcome == 'skipped' && 'skipped' || steps.editorconfig-check.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'repo-lint:hygiene')) && 'selected' || 'unselected' }}

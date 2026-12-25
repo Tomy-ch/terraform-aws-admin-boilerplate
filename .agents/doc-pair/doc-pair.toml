@@ -1,0 +1,41 @@
+# Markdown の文書の対（英語の正本 X.md と日本語の訳 X.ja.md）の、免除と未訳の猶予の宣言。
+# 読むのは scripts/lint/doc-pair-lint で、書式と glob の当て方はその decl.go が持つ。
+#
+# [[exempt]] は訳を持たない文書で、当たる文書が訳を持てば問題になる。
+# [[pending]] はまだ訳していない文書で、当たる文書は訳を欠いてよい。訳が在れば対として照らす。
+# 当たる文書が無い表（未訳の猶予は、訳の無い文書が無い path）は古いものとして問題になる。
+
+[[exempt]]
+path = "CLAUDE.md"
+reason = "中身は @AGENTS.md の1行だけで、訳す文が無い"
+
+[[exempt]]
+path = ".github/release/*.md"
+reason = "リリースノートの周り（ノートと、その書き方の README）。ノートはタグと Release の本文の契約で、日本語の1本"
+
+[[exempt]]
+path = ".github/pull_request_template.md"
+reason = "GitHub が雛形として読むのは pull_request_template.md の1本だけで、対にすると日本語で書く PR 本文（ADR-0701 決定9）の雛形が英語になる"
+
+# 未訳の猶予は、段1 の区分ごとに1つの表を持つ。区分を訳し終えた PR は、自分の表の path だけを外す（ほかの区分の進みに
+# 左右されない）。
+# 期限はどの表も同じ日である。
+[[pending]]
+paths = [
+  "usecases/dns-zone/docs/adr/**",
+  "usecases/image-registry/docs/adr/**",
+  "usecases/network-foundation/docs/adr/**",
+  "usecases/ops-ledger/docs/adr/**",
+  "usecases/ops-notification/docs/adr/**",
+  "usecases/private-aws-access/docs/adr/**",
+]
+expires = "2027-01-31"
+reason = "移行中の未訳（区分 C: ほかのユースケースの ADR。v1.0.0 のタグの前に訳す）"
+
+[[pending]]
+paths = [
+  "scripts/**",
+  ".makefiles/**",
+]
+expires = "2027-01-31"
+reason = "移行中の未訳（区分 F: 運用機構。v1.0.0 のタグの前に訳す）"

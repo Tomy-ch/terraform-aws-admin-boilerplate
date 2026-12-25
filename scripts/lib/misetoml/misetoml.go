@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // LocalConfigFiles と LocalConfDirs は、mise がリポジトリの直下から探す設定ファイルと、その下のファイルをすべて読む
@@ -36,6 +36,9 @@ var (
 // **数字始まりも正しい**。`.` は dotted key の区切りであって裸キーの文字ではなく、`:` や `/` を
 // 含むキー（`aqua:owner/repo` など）は引用符を要します。
 const BareKeyPattern = `[A-Za-z0-9_-]+`
+
+// scanContext は、mise.toml を行ごとに読めなかった誤りに添える文脈です。
+const scanContext = "mise.toml の走査"
 
 var (
 	// ErrInvalidLine は `[tools]` に解釈できない行があった場合のエラー。
@@ -113,7 +116,7 @@ func Parse(content []byte) ([]Entry, error) {
 		entries = append(entries, Entry{Key: key, Version: version})
 	}
 	if err := sc.Err(); err != nil {
-		return nil, xerrors.Wrap(err, "mise.toml の走査")
+		return nil, xerrors.Wrap(err, scanContext)
 	}
 
 	return entries, nil
@@ -197,7 +200,7 @@ func MinVersion(content []byte) (string, bool, error) {
 		value, found = m[1], true
 	}
 	if err := sc.Err(); err != nil {
-		return "", false, xerrors.Wrap(err, "mise.toml の走査")
+		return "", false, xerrors.Wrap(err, scanContext)
 	}
 
 	return value, found, nil
@@ -261,7 +264,7 @@ func settingList(content []byte, key string, invalid error) ([]string, bool, err
 		items, found = got, true
 	}
 	if err := sc.Err(); err != nil {
-		return nil, false, xerrors.Wrap(err, "mise.toml の走査")
+		return nil, false, xerrors.Wrap(err, scanContext)
 	}
 
 	return items, found, nil
