@@ -182,7 +182,7 @@ func Test_run(t *testing.T) {
 		for _, mode := range []string{"apply", "check"} {
 			t.Run(mode+": "+tc.name, func(t *testing.T) {
 				t.Parallel()
-				// apply では正本の go/ の区間を空にし、正本に書く必要がある状態で訳の誤りに当てる。
+				// apply では正本の go/ の区間を空にし、正本に書く必要がある状態で当てる（訳の誤りのケースでも正本が書かれないことを確かめる）。
 				readme := tc.readme
 				if mode == "apply" {
 					readme = strings.Replace(readme, goTable, "", 1)
