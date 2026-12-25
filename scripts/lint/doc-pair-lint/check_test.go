@@ -15,7 +15,7 @@ const (
 		"## Use\n\n```sh\nmake a\n```\n\n<!-- sample\x3aline -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.md\n"
 	pairJa = "> このファイルは `SKILL.md`（正本・英語）の日本語の訳です。\n> 食い違ったら正本が勝ちます。\n\n# 題\n\n" +
 		"[b](../b/README.md#usage) と <https://e.example/a> を見る。\n\n## 使い方\n\n```sh\nmake a\n```\n\n" +
-		"<!-- sample\x3aline -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.ja.md\n"
+		"<!-- sample\x3aline -->\n<!-- BEGIN_GEN -->\n| a |\n<!-- END_GEN -->\n\n[r]: c.md\n"
 )
 
 var skillPair = pair{doc: "s/SKILL.md", ja: "s/SKILL.ja.md"}
@@ -28,17 +28,28 @@ func Test_comparePair(t *testing.T) {
 		assert.Empty(t, comparePair(skillPair, pairDoc, pairJa))
 	})
 
-	t.Run("同じ文書の中のアンカーだけのリンクは、見出しの言語で変わるので比べない", func(t *testing.T) {
+	t.Run("同じ文書の中のアンカーだけのリンクは、字面が違っても同じ見出しを指せば通る", func(t *testing.T) {
 		t.Parallel()
 		doc := strings.Replace(pairDoc, "## Use\n", "## Use\n\nSee [use](#use).\n", 1)
 		ja := strings.Replace(pairJa, "## 使い方\n", "## 使い方\n\n[使い方](#使い方) を見る。\n", 1)
 		assert.Empty(t, comparePair(skillPair, doc, ja))
 	})
 
-	t.Run("訳の指し先が *.ja.md でも、アンカーが正本と同じなら通る", func(t *testing.T) {
+	t.Run("同じ文書の中のアンカーだけのリンクが、正本と違う見出しを指せば挙げる", func(t *testing.T) {
+		t.Parallel()
+		doc := strings.Replace(pairDoc, "## Use\n", "## Use\n\nSee [use](#use).\n", 1)
+		ja := strings.Replace(pairJa, "## 使い方\n", "## 使い方\n\n[題](#題) を見る。\n", 1)
+		got := comparePair(skillPair, doc, ja)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "リンクのアンカーの並びが食い違います（正本 4 件・訳 4 件、3 番目: 正本 \"同じ文書の h1\" / 訳 \"同じ文書の h0\"）")
+	})
+
+	t.Run("訳が正本の X.md でなく X.ja.md を指せば、指し先の食い違いとして挙げる", func(t *testing.T) {
 		t.Parallel()
 		ja := strings.Replace(pairJa, "(../b/README.md#usage)", "(../b/README.ja.md#usage)", 1)
-		assert.Empty(t, comparePair(skillPair, pairDoc, ja))
+		got := comparePair(skillPair, pairDoc, ja)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "リンクの指し先の並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"../b/README.md\" / 訳 \"../b/README.ja.md\"）")
 	})
 
 	t.Run("注記の中のリンクと見出しの形は照らさない", func(t *testing.T) {
@@ -57,9 +68,9 @@ func Test_comparePair(t *testing.T) {
 		"フェンスの中身":         {from: "make a\n```", to: "make b\n```", want: "1 番目のコードフェンスの中身が食い違います（1 行目: 正本 \"make a\" / 訳 \"make b\"）"},
 		"フェンスの欠け":         {from: "```sh\nmake a\n```\n", to: "", want: "コードフェンスの info string の並びが食い違います（正本 1 件・訳 0 件"},
 		"リンクの指し先":         {from: "(../b/README.md#usage)", to: "(../c/README.md#usage)", want: "リンクの指し先の並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"../b/README.md\" / 訳 \"../c/README.md\"）"},
-		"ほかのファイルのアンカー":    {from: "(../b/README.md#usage)", to: "(../b/README.md#使い方)", want: "ほかのファイルを指すリンクのアンカーの並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"usage\" / 訳 \"使い方\"）"},
-		"ほかのファイルのアンカーの欠け": {from: "(../b/README.md#usage)", to: "(../b/README.md)", want: "ほかのファイルを指すリンクのアンカーの並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"usage\" / 訳 \"\"）"},
-		"参照の定義の欠け":        {from: "[r]: c.ja.md\n", to: "", want: "リンクの指し先の並びが食い違います（正本 3 件・訳 2 件、3 番目"},
+		"ほかのファイルのアンカー":    {from: "(../b/README.md#usage)", to: "(../b/README.md#使い方)", want: "リンクのアンカーの並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"#usage\" / 訳 \"#使い方\"）"},
+		"ほかのファイルのアンカーの欠け": {from: "(../b/README.md#usage)", to: "(../b/README.md)", want: "リンクのアンカーの並びが食い違います（正本 3 件・訳 3 件、1 番目: 正本 \"#usage\" / 訳 \"\"）"},
+		"参照の定義の欠け":        {from: "[r]: c.md\n", to: "", want: "リンクの指し先の並びが食い違います（正本 3 件・訳 2 件、3 番目"},
 		"autolink の欠け":    {from: "<https://e.example/a>", to: "https://e.example/a", want: "リンクの指し先の並びが食い違います"},
 		"印の字面":            {from: "<!-- sample\x3aline -->", to: "<!-- sample\x3alines -->", want: "印の HTML コメントの並びが食い違います"},
 		"生成区間の中身":         {from: "| a |", to: "| あ |", want: "生成区間 GEN の中身が食い違います（2 行目: 正本 \"| a |\" / 訳 \"| あ |\"）"},
@@ -449,4 +460,42 @@ func Test_diffRegions(t *testing.T) {
 		t.Parallel()
 		assert.Nil(t, diffRegions([]region{{name: "A", body: "a"}}, []region{{name: "A", body: "a"}}))
 	})
+}
+
+func Test_diffFragments(t *testing.T) {
+	t.Parallel()
+
+	doc := extract("# T\n\n## Use\n\n[a](x.md#use) [b](#use)\n", 0)
+	t.Run("ほかのファイルのアンカーが同じで、同じ文書のアンカーが同じ見出しを指せば空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, diffFragments(doc, extract("# 題\n\n## 使い方\n\n[a](x.md#use) [b](#使い方)\n", 0)))
+	})
+	t.Run("ほかのファイルのアンカーの字面が違えば挙げる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "リンクのアンカーの並びが食い違います（正本 2 件・訳 2 件、1 番目: 正本 \"#use\" / 訳 \"#使い方\"）",
+			diffFragments(doc, extract("# 題\n\n## 使い方\n\n[a](x.md#使い方) [b](#使い方)\n", 0)))
+	})
+	t.Run("指し先の並びが食い違えば、アンカーは挙げない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, diffFragments(doc, extract("# 題\n\n[a](y.md#zzz)\n", 0)))
+	})
+}
+
+func Test_fragmentKey(t *testing.T) {
+	t.Parallel()
+
+	anchors := anchorSet{"use": "h1", "pin": "id:pin"}
+	for name, tc := range map[string]struct{ raw, want string }{
+		"# が無ければ空":              {raw: "x.md", want: ""},
+		"ほかのファイルは字面":            {raw: "x.md#Use", want: "#Use"},
+		"同じ文書の見出しは位置":           {raw: "#use", want: "同じ文書の h1"},
+		"同じ文書の明示のアンカー":          {raw: "#pin", want: "同じ文書の id:pin"},
+		"同じ文書の当たらないアンカーは ? と字面": {raw: "#nope", want: "同じ文書の ?nope"},
+		"同じ文書の %xx は戻して引く":      {raw: "#%75se", want: "同じ文書の h1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, fragmentKey(ref{raw: tc.raw}, anchors))
+		})
+	}
 }

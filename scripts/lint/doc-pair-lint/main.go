@@ -39,11 +39,12 @@ const (
 )
 
 var (
-	errUsage    = xerrors.New("使い方: doc-pair-lint [-root <リポジトリ直下>]")
-	errNoDocs   = xerrors.New("git の追跡する Markdown の文書が0件です")
-	errNoLinks  = xerrors.New("リポジトリの中を指すリンクが0件です（リンクの抽出が何も拾っていません）")
-	errRead     = xerrors.New("読めないファイルがあります")
-	errFindings = xerrors.New("文書の対か宣言に問題があります")
+	errUsage     = xerrors.New("使い方: doc-pair-lint [-root <リポジトリ直下>]")
+	errNoDocs    = xerrors.New("git の追跡する Markdown の文書が0件です")
+	errNoLinks   = xerrors.New("パスを持つリポジトリの中へのリンクが0件です（リンクの抽出が何も拾っていません）")
+	errLinkCount = xerrors.New("リンクの抽出の件数が、素朴な数えと食い違います（ADR-0702 決定15）")
+	errRead      = xerrors.New("読めないファイルがあります")
+	errFindings  = xerrors.New("文書の対か宣言に問題があります")
 )
 
 // lister は、root の下で git が追跡するファイルを、root からの相対パスで返します。
@@ -116,21 +117,34 @@ func run(args []string, out io.Writer, ls lister, parse parser, now func() time.
 		}
 		r.findings = append(r.findings, fs...)
 	}
-	lf, internal, err := checkLinks(*root, slices.Concat(docs, trans), tracked)
+	lr, err := checkLinks(*root, slices.Concat(docs, trans), tracked)
 	if err != nil {
 		return err
 	}
-	if internal == 0 {
-		return errNoLinks
+	r.findings = append(r.findings, lr.findings...)
+	// 抽出が信じられないとき（件数の食い違い・0件）は終了コード 2 にし、それまでに見つけた問題も一緒に出す。
+	if len(lr.miscounts) > 0 {
+		return xerrors.Wrapf(errLinkCount, "%s%s", strings.Join(lr.miscounts, "\n  "), withFindings(r.findings))
 	}
-	r.findings = append(r.findings, lf...)
+	if lr.pathLinks == 0 {
+		return xerrors.Wrapf(errNoLinks, "照らしたリンク %d 本%s", lr.internal, withFindings(r.findings))
+	}
 	if len(r.findings) > 0 {
 		return xerrors.Wrapf(errFindings, "%d 件\n  %s", len(r.findings), strings.Join(r.findings, "\n  "))
 	}
 	fmt.Fprintf(out, "✅ doc-pair-lint: 文書 %d 件のうち、対 %d 組を照らし、免除 %d 件・未訳の猶予 %d 件に問題はありません。リポジトリの中を指すリンク %d 本が解決します\n",
-		len(docs), len(r.pairs), r.exempt, r.pending, internal)
+		len(docs), len(r.pairs), r.exempt, r.pending, lr.internal)
 
 	return nil
+}
+
+// withFindings は、問題の一覧を、エラーの文に添える形で返します。無ければ空。
+func withFindings(findings []string) string {
+	if len(findings) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("\nほかに見つけた問題 %d 件:\n  %s", len(findings), strings.Join(findings, "\n  "))
 }
 
 // split は、追跡されたファイルから文書（*.md のうち *.ja.md でないもの）と訳（*.ja.md）を、それぞれ並べて返します。

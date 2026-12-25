@@ -164,15 +164,15 @@ func Test_run(t *testing.T) {
 		},
 		"ほかのファイルの無いアンカーへのリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../b/README.md#nope)\n" },
-			want: "todo/x.md:3: リンク \"../b/README.md#nope\" のアンカー #nope が、b/README.md の見出しにも明示のアンカーにもありません",
+			want: "todo/x.md:3: リンク \"../b/README.md#nope\" のアンカー \"#nope\" が、b/README.md の見出しにも明示のアンカーにもありません",
 		},
 		"同じ文書の無いアンカーへのリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](#nope)\n" },
-			want: "todo/x.md:3: リンク \"#nope\" のアンカー #nope が、todo/x.md の見出しにも明示のアンカーにもありません",
+			want: "todo/x.md:3: リンク \"#nope\" のアンカー \"#nope\" が、todo/x.md の見出しにも明示のアンカーにもありません",
 		},
 		"パスの無いリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](gone.md#x)\n" },
-			want: "todo/x.md:3: リンク \"gone.md#x\" の指し先 todo/gone.md が、追跡されたファイルにもディレクトリにもありません",
+			want: "todo/x.md:3: リンク \"gone.md#x\" の指し先 \"todo/gone.md\" が、追跡されたファイルにもディレクトリにもありません",
 		},
 		"リポジトリの外へ出るリンク": {
 			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../../x.md)\n" },
@@ -194,7 +194,7 @@ func Test_run(t *testing.T) {
 			edit: func(f map[string]string) {
 				f["a/SKILL.ja.md"] = strings.Replace(pairJa, "(../b/README.md#usage)", "(../b/README.md#使い方)", 1)
 			},
-			want: "a/SKILL.ja.md: ほかのファイルを指すリンクのアンカーの並びが食い違います",
+			want: "a/SKILL.ja.md: リンクのアンカーの並びが食い違います",
 		},
 		"見出しの食い違う対": {
 			edit: func(f map[string]string) {
@@ -258,7 +258,7 @@ func Test_run(t *testing.T) {
 		write(t, root, "tmp/out.md", "# 生成物\n")
 		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
 		require.ErrorIs(t, err, errFindings)
-		assert.Contains(t, err.Error(), "todo/x.md:3: リンク \"../tmp/out.md\" の指し先 tmp/out.md が、追跡されたファイルにもディレクトリにもありません")
+		assert.Contains(t, err.Error(), "todo/x.md:3: リンク \"../tmp/out.md\" の指し先 \"tmp/out.md\" が、追跡されたファイルにもディレクトリにもありません")
 	})
 
 	t.Run("リポジトリの中を指すリンクが0件なら errNoLinks（終了コード 2）", func(t *testing.T) {
@@ -713,4 +713,11 @@ func Test_staleDecls(t *testing.T) {
 		h := hits{exempt: []int{1, 1, 0}, pending: [][]int{{1, 1, 0}}}
 		assert.Nil(t, staleDecls(d, nil, h))
 	})
+}
+
+func Test_withFindings(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, withFindings(nil))
+	assert.Equal(t, "\nほかに見つけた問題 2 件:\n  a\n  b", withFindings([]string{"a", "b"}))
 }
