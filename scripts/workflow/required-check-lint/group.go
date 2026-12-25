@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	// planGateFile は、plan の検査（宣言が plan_env を持つもの）をまとめて起動する workflow。
-	planGateFile = "plan-gate.yaml"
 	// detectInfraJob は、資格情報を取る job の前に、インフラのコードの検出を走らせる job の id（ADR-0601 決定9）。中身は
 	// oidc-job-lint が見る。
 	detectInfraJob = "detect-infra-code"
@@ -48,7 +46,7 @@ type checkGroup struct {
 // checkGroups は、宣言 d の検査をまとめる workflow を返します。検査が0件のものは含まない。
 func checkGroups(d checksdecl.Decl) []checkGroup {
 	removal := checkGroup{file: checktriggers.RemovalWorkflow}
-	plan := checkGroup{file: planGateFile, detect: true}
+	plan := checkGroup{file: checktriggers.PlanWorkflow, detect: true}
 	for _, c := range d.Checks {
 		switch {
 		case c.Select == checksdecl.SelectRemoval:

@@ -21,8 +21,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// gate と線の検証の workflow の形（ADR-0603 決定17・19・37・38）。job の id は scripts/release/ci-gate が needs の key として
-// 読む名前で、caller の接頭辞は checksdecl.CallerPrefix が持つ。
+// gate・線の検証・定期の検証の workflow の形（ADR-0603 決定17・19・37・38）。
 const (
 	prGateFile          = "pr-gate.yaml"
 	lineVerifyFile      = "line-verify.yaml"
@@ -114,7 +113,7 @@ type wfJob struct {
 	node *yaml.Node
 }
 
-// gateSpec は、宣言の検査を call-<name> の job で呼び、1つの job で判定する workflow の形。
+// gateSpec は、宣言の検査を call-<name> の job で呼ぶ workflow（線の検証・定期の検証・取り除いた後の木の検証）の形。
 type gateSpec struct {
 	file      string
 	job       string
@@ -556,7 +555,7 @@ func deploySet(set string) bool {
 }
 
 // linesRulesetFindings は、線の ruleset の required の context がちょうど gate の1つであることを検査します
-// （決定35）。gate のほかの context は、gate が呼ぶ検査と二重に required になるか、gate の workflow の外で報告される。
+// （決定35）。gate のほかの context は、gate が結果を待つ検査と二重に required になるか、gate の判定の外で報告される。
 func linesRulesetFindings(in gateInput) []lintreport.Finding {
 	var got []string
 	for _, c := range in.contexts {
@@ -679,9 +678,8 @@ func branchMarkerFindings(set string, d wfDoc, k *yaml.Node, canon func(string) 
 	}
 }
 
-// gateWorkflowFindings は、gate の workflow の call-* の job の集合が宣言の検査と両方向で一致し、判定の job が
-// それらをすべて受け取り、取り消されても走る形であることを検査します（決定17-19・37）。byName は、call-* が呼ぶ
-// workflow を secrets: の検査のために引く。
+// gateWorkflowFindings は、s の形の workflow d の call-* の job の集合が宣言の検査と両方向で一致し、決まった役割の job が
+// [fixedJobFindings] の形であることを検査します（決定19・37）。byName は、call-* が呼ぶ workflow を名前で引く。
 func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -703,7 +701,7 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 	return append(findings, fixedJobFindings(s, d, jobs, wantIDs)...)
 }
 
-// gateJobs は、gate の形の workflow の job を役割ごとに分けたもの。
+// gateJobs は、[gateSpec] の形の workflow の job を役割ごとに分けたもの。
 type gateJobs struct {
 	judges, notifies, setups, waits, callers []wfJob
 }
@@ -1521,13 +1519,10 @@ func jobName(j wfJob) string {
 	return strings.TrimSpace(v.Value)
 }
 
-// planJudgeFindings は、plan の context（checks.json の plan_env を持つ検査の contexts）を報告する job が、判定の job で
-// あることを検査します（ADR-0603 決定18・35）。context は `plan-<plan_env>-<root>` の形に限る。その判定の job は、
-// 同じ workflow の `make ci-plan-<env>-<root> RUNNER_MODE=host` を走らせる job（本体）だけを needs に持ち、if: を
-// always() にし、make ci-needs-judge だけで判定する。本体を required の context にすると、検出の job の失敗で skip
-// された本体が成功として数えられる。同じ workflow に本体がちょうど1つ無ければ違反にする。逆向きに、pull_request で
-// 起動する workflow の本体が、宣言の context を持たないことも落とす —— 宣言から落ちた root の plan は、赤でも
-// merge を止めない。報告する job が無いことは [directFindings] が見る。
+// planJudgeFindings は、plan の context（[planContexts]）を報告する job が判定の job であること（[planJudgeJobFindings]）と、
+// pull_request で起動する workflow の plan の本体が判定されること（[unjudgedPlanFindings]）を検査します（ADR-0603
+// 決定18・35）。本体を required の context にすると、検出の job の失敗で skip された本体が成功として数えられる。宣言から
+// 落ちた root の plan は、赤でも merge を止めない。報告する job が無いことは [directFindings] が見る。
 func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, download gomodules.Download) []lintreport.Finding {
 	contexts, findings := planContexts(decl, checksPath)
 	for _, d := range docs {

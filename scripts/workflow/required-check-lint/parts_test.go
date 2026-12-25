@@ -168,7 +168,7 @@ func Test_stepPartRef(t *testing.T) {
 	assert.Empty(t, msg)
 	ref, _, msg = stepPartRef(yamlNode(t, "if: always()\nrun: y\n"), want)
 	assert.Empty(t, ref)
-	assert.Empty(t, msg, "selected を読まない step は見ない")
+	assert.Empty(t, msg, "選びを読まない step は見ない")
 	_, line, msg := stepPartRef(yamlNode(t, "id: z\nif: \"x && "+checksdecl.PartSelection("b", "two")+"\"\n"), want)
 	assert.Equal(t, 2, line)
 	assert.Contains(t, msg, "宣言に無い部分 `b:two`")

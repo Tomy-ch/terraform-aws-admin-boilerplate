@@ -14,9 +14,9 @@ import (
 	"scripts/lib/lintreport"
 )
 
-// pollSpec は、検査の run を問い合わせて判定する workflow の形（ADR-0603 決定17-19）。
+// pollSpec は、make の入口1つを決まった並びの step で走らせる job の形。gate の判定（[gatePoll]）と、変更からの選び
+// （[selectSpec]）が使う。event と group は、job だけを照らす [selectSpec] では空。
 type pollSpec struct {
-	// job は、判定の job の id。workflow はこの job だけを持つ。
 	job string
 	// event は、workflow を起動するただ1つのイベント。
 	event string
@@ -143,7 +143,7 @@ func pollJobKeyFindings(j wfJob, s pollSpec, add func(int, string, ...any)) {
 	}
 }
 
-// pollStepsFindings は、判定の job j の steps が、egress の生成した三つ組・checkout・setup-go・go のモジュールの取得・判定の
+// pollStepsFindings は、job j の steps が、egress の生成した三つ組・checkout・setup-go・go のモジュールの取得・s の run の step の
 // 順のちょうどその並びであることを検査します。
 func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download, add func(int, string, ...any)) {
 	_, steps := j.get("steps")

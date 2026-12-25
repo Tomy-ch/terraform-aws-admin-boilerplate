@@ -159,7 +159,6 @@ func check(fsys fs.FS, root string, d checksdecl.Decl, want map[string]checktrig
 	return nil
 }
 
-// staleRegions は、want に無いのに印を持つ workflow のファイル名を返します。
 func staleRegions(fsys fs.FS, want map[string]checktriggers.Regions) ([]string, error) {
 	paths, err := fs.Glob(fsys, path.Join(workflowsDir, "*.y*ml"))
 	if err != nil {

@@ -60,8 +60,7 @@ type Target struct {
 	Inputs []Input
 	// NoSecrets は、呼ばれる側へ secret を渡さないこと。呼ばれる側が workflow_call.secrets を宣言すれば誤りにする。
 	NoSecrets bool
-	// checks は、宣言からこの workflow が呼ぶ検査を宣言の順に選ぶ。
-	checks func(checksdecl.Decl) ([]checksdecl.Check, error)
+	checks    func(checksdecl.Decl) ([]checksdecl.Check, error)
 	// when は、空でなければ、宣言がこの workflow を対象にするかを決める。
 	when func(checksdecl.Decl) bool
 }
@@ -92,7 +91,6 @@ func Targets() []Target {
 	}
 }
 
-// hasRemovedCheck は、宣言が取り除いた後の木の検査を持つかを返します。 // remover:line
 func hasRemovedCheck(d checksdecl.Decl) bool { return slices.Contains(d.Names(), removedtree.Check) } // remover:line
 
 // treeChecks は、[checksdecl.Decl.TreeChecks] の名前の検査を宣言の順に返します。
@@ -237,7 +235,6 @@ func readSecrets(root *yaml.Node) ([]string, error) {
 	}
 }
 
-// writeJob は、検査 c を呼ぶ job を b へ書きます。
 func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	writeHead(b, t, c)
 	writePerms(b, cd.perms)

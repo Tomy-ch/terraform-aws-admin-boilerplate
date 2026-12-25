@@ -27,8 +27,8 @@ func generatedTriggers(in gateInput) (map[string]checktriggers.Regions, []lintre
 	}}
 }
 
-// triggerFindings は、want の各 workflow の印の間が生成したものと字面で一致し、Pull Request で起動するイベントが印の間にだけ
-// 在ることと、want に無い workflow に印が残っていないことを検査します（ADR-0603 決定19）。
+// triggerFindings は、want の各 workflow が在って [generatedFindings] の形であることと、want に無い workflow に印が残って
+// いないことを検査します（ADR-0603 決定19）。
 func triggerFindings(in gateInput, want map[string]checktriggers.Regions, docs []wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	seen := map[string]bool{}
@@ -54,7 +54,8 @@ func triggerFindings(in gateInput, want map[string]checktriggers.Regions, docs [
 	return findings
 }
 
-// generatedFindings は、workflow d の印の間が want と一致し、Pull Request で起動するイベントが印の間にだけ在ることを検査します。
+// generatedFindings は、workflow d の印の間が want と字面で一致し、Pull Request で起動するイベントが印の間にだけ在ることを
+// 検査します。
 func generatedFindings(d wfDoc, want checktriggers.Regions) []lintreport.Finding {
 	one := func(line int, format string, args ...any) lintreport.Finding {
 		return lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)}
@@ -80,7 +81,6 @@ func generatedFindings(d wfDoc, want checktriggers.Regions) []lintreport.Finding
 	return findings
 }
 
-// docSource は、workflow d の本文を返します。
 func docSource(d wfDoc) []byte { return []byte(strings.Join(d.lines, "\n")) }
 
 // callable は、線の検証と定期の検証か、検査をまとめる workflow（[checkGroups]）が呼ぶ検査の workflow のファイル名の集合を返します。

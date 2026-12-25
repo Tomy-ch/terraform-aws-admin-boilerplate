@@ -33,7 +33,6 @@ const (
 	// ConcurrencyEndMarker は、concurrency の区間の終わりの行。
 	ConcurrencyEndMarker = "# check-triggers-concurrency:end"
 
-	// markerWord は、4つの印に共通の字面。
 	markerWord   = "# check-triggers"
 	onLine       = "on:"
 	workflowsDir = ".github/workflows"
@@ -42,6 +41,9 @@ const (
 	// RemovalWorkflow は、取り除きに関わるかで選ぶ検査（[checksdecl.SelectRemoval]）をまとめて起動する workflow。GitHub の
 	// paths では表せない選び方なので、線への Pull Request で常に起動し、その中で判定する。
 	RemovalWorkflow = "removal-gate.yaml"
+	// PlanWorkflow は、plan の検査をまとめて起動する workflow。資格情報を取る job は、インフラ内コードの検出の後にだけ呼ぶので
+	// （ADR-0601 決定9）、plan の workflow は自身では起動しない。どの plan を呼ぶかは、その中で判定する。
+	PlanWorkflow = "plan-gate.yaml"
 )
 
 // Event は、検査の workflow を起動するイベント。
@@ -67,9 +69,7 @@ var (
 	ErrEmpty = xerrors.New("起動する検査が0件です")
 	// ErrShared は、1つの workflow のファイルを2つの検査が持つことを表す。run はファイルでしか検査に当てられない。
 	ErrShared = xerrors.New("1つの workflow を2つの検査が持ちます")
-	// ErrOwnPath は、paths を持つ検査が、自分の workflow のファイルを paths に含まないことを表す。gate は base の宣言で走るべき検査を
-	// 決め、GitHub は Pull Request の木の workflow の paths で起動する。宣言を狭める Pull Request は workflow の区間も変えるので、
-	// 自分のファイルを含めば、どちらの宣言でも起動する。
+	// ErrOwnPath は、paths を持つ検査が、自分の workflow のファイルを paths に含まないことを表す。
 	ErrOwnPath = xerrors.New("検査の paths が自分の workflow のファイルを含みません")
 	// ErrPlace は、生成した区間を置いた workflow を読めないか、区間の外に同じイベントか concurrency が在ることを表す。
 	ErrPlace = xerrors.New("workflow に区間を置けません")
@@ -78,7 +78,7 @@ var (
 // Events は、生成するイベントの一覧を返します。
 func Events() []Event { return []Event{PullRequest} }
 
-// trigger は、1つのイベントの起動条件。paths が空なら path で絞らない。
+// paths が空なら path で絞らない。
 type trigger struct {
 	event    Event
 	branches []string
@@ -126,13 +126,9 @@ func Render(d checksdecl.Decl, b branchdecl.Branches, events []Event) (map[strin
 	return out, nil
 }
 
-// concurrency は、workflow のファイル file の concurrency を作ります。group は次で分ける。
-//
-//   - ファイル名: ほかの検査
-//   - github.workflow: 呼び手（呼ばれたときは呼び手の workflow の名前になる）
-//   - Pull Request と push では github.ref: 新しい head の run だけが、同じ Pull Request か線の前の run を取り消す
-//   - ほかのイベントでは github.run_id: 定期と手動の run は、互いも push の run も取り消さない
-//   - 真偽の入力 variant（空でなければ）: 同じ run が、値を変えて2度呼ぶ呼び出し
+// 検査と呼び手ごとに group を分ける。呼ばれたときの github.workflow は呼び手の workflow の名前になる。
+// Pull Request と push では、同じ Pull Request か線の前の run を取り消す。定期と手動の run は実行ごとに分ける。
+// variant は、同じ run が真偽の入力を変えて2度呼ぶときに、互いの取り消しを防ぐ。
 func concurrency(file, variant string) string {
 	group := strings.TrimSuffix(file, ".yaml") + "-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}"
 	if variant != "" {
@@ -158,9 +154,8 @@ func variantInputs(d checksdecl.Decl) (map[string]string, error) {
 	return out, nil
 }
 
-// uniqueWorkflows は、検査と workflow のファイルが1対1で、[RemovalWorkflow] をどの検査も持たないことを確かめます。
 func uniqueWorkflows(d checksdecl.Decl) error {
-	owner := map[string]string{RemovalWorkflow: "取り除きに関わるかで選ぶ検査"}
+	owner := map[string]string{RemovalWorkflow: "取り除きに関わるかで選ぶ検査", PlanWorkflow: "plan の検査"}
 	for _, c := range d.Checks {
 		if prev, ok := owner[c.Workflow]; ok {
 			return xerrors.Wrapf(ErrShared, "%s: %s と %s", c.Workflow, prev, c.Name)
@@ -180,6 +175,9 @@ func triggers(d checksdecl.Decl, b branchdecl.Branches, e Event) (map[string]tri
 			branches, err := lineBranches(c, b)
 			if err != nil {
 				return nil, err
+			}
+			if len(branches) == 0 {
+				continue
 			}
 			own := path.Join(workflowsDir, c.Workflow)
 			if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(p string) bool { return checksdecl.MatchGlob(p, own) }) {
@@ -201,22 +199,52 @@ func triggers(d checksdecl.Decl, b branchdecl.Branches, e Event) (map[string]tri
 	return out, nil
 }
 
-// put は、検査 c の起動条件 t を、起動する workflow の下へ足します。起動するブランチが無ければ足さない。取り除きに関わるかで
-// 選ぶ検査は [RemovalWorkflow] の1つにまとめ、ブランチの和を取る。
+// put は、検査 c の起動条件 t を、起動する workflow の下へ足します。起動するブランチが無ければ足さない。
 func put(out map[string]trigger, c checksdecl.Check, t trigger) {
 	if len(t.branches) == 0 {
 		return
 	}
-	file := c.Workflow
-	if c.Select == checksdecl.SelectRemoval {
-		file = RemovalWorkflow
-		for _, p := range out[file].branches {
-			if !slices.Contains(t.branches, p) {
-				t.branches = append(t.branches, p)
-			}
+	file := groupWorkflow(c)
+	if file == "" {
+		out[c.Workflow] = t
+		return
+	}
+	// まとめる workflow の区間は検査の宣言が変わると変わるので、自分のファイルでも起動し、base の宣言から選ばれた検査を落とさない。
+	if len(t.paths) > 0 {
+		t.paths = union([]string{path.Join(workflowsDir, file)}, t.paths)
+	}
+	if prev, ok := out[file]; ok {
+		t.branches = union(prev.branches, t.branches)
+		if len(prev.paths) == 0 || len(t.paths) == 0 {
+			t.paths = nil
+		} else {
+			t.paths = union(prev.paths, t.paths)
 		}
 	}
 	out[file] = t
+}
+
+// groupWorkflow は、検査 c をほかの検査とまとめて起動する workflow のファイル名を返します。自身で起動する検査では空。
+func groupWorkflow(c checksdecl.Check) string {
+	switch {
+	case c.Select == checksdecl.SelectRemoval:
+		return RemovalWorkflow
+	case c.PlanEnv != "":
+		return PlanWorkflow
+	default:
+		return ""
+	}
+}
+
+// union は、a の後ろに b のうち a に無いものを、順を保って足します。
+func union(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, x := range b {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // lineBranches は、検査 c が走る Pull Request の宛先の線の glob を、線の役割の順に返します。デプロイブランチ宛は deploy-gate が
@@ -265,10 +293,10 @@ func (t trigger) render() string {
 	return b.String()
 }
 
-// span は、印の対1つ。begin と end は印の行の位置（0 起点）で、印が無ければどちらも -1。
+// begin と end は印の行の位置（0 起点）で、印が無ければどちらも -1。
 type span struct{ begin, end int }
 
-// layout は、workflow の行の中の位置（0 起点）。onAt は `on:` の行、jobsAt は `jobs:` の行。
+// layout が持つ行の位置は 0 起点。
 type layout struct {
 	onAt, jobsAt    int
 	on, concurrency span
@@ -305,6 +333,9 @@ func locate(lines []string) (layout, error) {
 	if r.on.open() || r.concurrency.open() {
 		return layout{}, xerrors.Wrap(ErrMarkers, "begin に対する end がありません")
 	}
+	if !r.on.absent() && !r.concurrency.absent() && r.on.begin < r.concurrency.end && r.concurrency.begin < r.on.end {
+		return layout{}, xerrors.Wrap(ErrMarkers, "2つの区間が重なっています")
+	}
 	if err := r.on.enclosed(lines, 2, string(PullRequest), string(Push)); err != nil {
 		return layout{}, err
 	}
@@ -320,30 +351,32 @@ func (s span) enclosed(lines []string, indent int, keys ...string) error {
 	if s.absent() {
 		return nil
 	}
+	inKey := false
 	for i := s.begin + 1; i < len(lines); i++ {
 		l := strings.TrimRight(lines[i], "\n")
 		body := strings.TrimLeft(l, " ")
+		if body == "" || body[0] == '#' {
+			continue
+		}
 		depth := len(l) - len(body)
 		if i > s.end {
-			if body == "" || body[0] == '#' {
-				continue
-			}
 			if depth > indent {
 				return xerrors.Wrapf(ErrMarkers, "%d 行目: 区間の値が印の外へ続いています", i+1)
 			}
 			return nil
 		}
-		if i == s.end || depth > indent {
+		if depth > indent && inKey {
 			continue
 		}
-		if key, _, ok := strings.Cut(body, ":"); depth < indent || !ok || !slices.Contains(keys, key) {
+		key, _, ok := strings.Cut(body, ":")
+		if depth != indent || !ok || !slices.Contains(keys, key) {
 			return xerrors.Wrapf(ErrMarkers, "%d 行目: 印の間に置けるのは %s だけです", i+1, strings.Join(keys, "・"))
 		}
+		inKey = true
 	}
 	return nil
 }
 
-// mark は、行 l が、対の次に来るべき印（begin か end）なら位置 i を記録して true を返します。
 func (s *span) mark(l string, i int, begin, end string, allowed bool) bool {
 	switch {
 	case allowed && l == begin && s.begin < 0:

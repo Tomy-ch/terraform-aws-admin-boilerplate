@@ -46,13 +46,20 @@ func TestRender(t *testing.T) {
 		check("always", nil),
 		check("paths", func(c *checksdecl.Check) { c.Paths = []string{"a/**", ".github/**"} }),
 		check("optional", func(c *checksdecl.Check) { no := false; c.Paths = []string{".github/**"}; c.Required = &no }),
-		check("plan", func(c *checksdecl.Check) {
+		check("change", func(c *checksdecl.Check) { c.Scope = checksdecl.ScopeChange }),
+		check("plan-a", func(c *checksdecl.Check) {
 			c.PlanEnv = "dev"
-			c.Contexts = []string{"plan"}
-			c.Paths = []string{".github/workflows/plan.yaml"}
+			c.Contexts = []string{"plan-a"}
+			c.Workflow = "terraform-plan.yaml"
+			c.Paths = []string{".github/workflows/terraform-plan.yaml", "env/a.tf"}
+		}),
+		check("plan-b", func(c *checksdecl.Check) {
+			c.PlanEnv = "dev"
+			c.Contexts = []string{"plan-b"}
+			c.Paths = []string{".github/workflows/plan-b.yaml", "env/a.tf"}
 		}),
 		check("line", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseLine}; c.Scope = checksdecl.ScopePR }),
-		check("deploy", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseDeploy} }),
+		check("deploy", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseDeploy}; c.Paths = []string{"env/**"} }),
 		check("sel-a", func(c *checksdecl.Check) { c.Select = checksdecl.SelectRemoval }),
 		check("sel-b", func(c *checksdecl.Check) { c.Select = checksdecl.SelectRemoval }),
 	)
@@ -64,7 +71,7 @@ func TestRender(t *testing.T) {
 		return out
 	}
 
-	t.Run("pull_request は線宛だけで、plan はその env へ運ぶ線、select の検査は1つの workflow にまとめ、デプロイブランチだけの検査は出ない", func(t *testing.T) {
+	t.Run("pull_request は線宛だけで、plan と select の検査はそれぞれ1つの workflow にまとめ、plan はその env へ運ぶ線だけ、デプロイブランチだけの検査は出ない", func(t *testing.T) {
 		t.Parallel()
 		got, err := Render(all, branches(), []Event{PullRequest})
 		require.NoError(t, err)
@@ -72,7 +79,9 @@ func TestRender(t *testing.T) {
 			"always.yaml":   prHead + bothLines,
 			"paths.yaml":    prHead + bothLines + "    paths:\n      - 'a'\n      - 'a/**'\n      - '.github'\n      - '.github/**'\n",
 			"optional.yaml": prHead + bothLines + "    paths:\n      - '.github'\n      - '.github/**'\n",
-			"plan.yaml":     prHead + "    branches:\n      - 'hotfix/**'\n    paths:\n      - '.github/workflows/plan.yaml'\n",
+			"change.yaml":   prHead + bothLines,
+			PlanWorkflow: prHead + "    branches:\n      - 'hotfix/**'\n    paths:\n      - '.github/workflows/plan-gate.yaml'\n" +
+				"      - '.github/workflows/terraform-plan.yaml'\n      - 'env/a.tf'\n      - '.github/workflows/plan-b.yaml'\n",
 			"line.yaml":     prHead + bothLines,
 			RemovalWorkflow: prHead + bothLines,
 		}, on(got))
@@ -116,6 +125,7 @@ func TestRender(t *testing.T) {
 		"知らないイベント":                 {decl(check("a", nil)), []Event{"schedule"}, ErrPlace},
 		"写せない path":                {decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"a?", ".github/**"} })), Events(), ErrPath},
 		"自分の workflow を含まない paths": {decl(check("a", func(c *checksdecl.Check) { c.Paths = []string{"x/**", ".github/workflows/b.yaml"} })), Events(), ErrOwnPath},
+		"検査の名前のファイルしか含まない paths":   {decl(check("a", func(c *checksdecl.Check) { c.Workflow = "b.yaml"; c.Paths = []string{".github/workflows/a.yaml"} })), Events(), ErrOwnPath},
 		"env の無い plan":             {decl(check("a", func(c *checksdecl.Check) { c.PlanEnv = "none" })), Events(), checksdecl.ErrPlanEnv},
 		"2つの検査が同じ workflow":        {decl(check("a", nil), check("b", func(c *checksdecl.Check) { c.Workflow = "a.yaml" })), Events(), ErrShared},
 	} {
@@ -138,8 +148,10 @@ func TestRender(t *testing.T) {
 func Test_uniqueWorkflows(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, uniqueWorkflows(decl(check("a", nil), check("b", nil))))
-	err := uniqueWorkflows(decl(check("a", func(c *checksdecl.Check) { c.Workflow = RemovalWorkflow })))
-	require.ErrorIs(t, err, ErrShared)
+	for _, file := range []string{RemovalWorkflow, PlanWorkflow} {
+		err := uniqueWorkflows(decl(check("a", func(c *checksdecl.Check) { c.Workflow = file })))
+		require.ErrorIs(t, err, ErrShared, file)
+	}
 }
 
 func Test_triggers(t *testing.T) {
@@ -152,12 +164,51 @@ func Test_triggers(t *testing.T) {
 func Test_put(t *testing.T) {
 	t.Parallel()
 	sel := check("s", func(c *checksdecl.Check) { c.Select = checksdecl.SelectRemoval })
-	out := map[string]trigger{}
-	put(out, sel, trigger{event: Push, branches: []string{"a"}})
-	put(out, sel, trigger{event: Push, branches: []string{"b", "a"}})
-	put(out, sel, trigger{event: Push, branches: []string{"c"}})
-	put(out, check("none", nil), trigger{event: Push})
-	assert.Equal(t, map[string]trigger{RemovalWorkflow: {event: Push, branches: []string{"c", "b", "a"}}}, out)
+	plan := check("p", func(c *checksdecl.Check) { c.PlanEnv = "dev" })
+	own := ".github/workflows/" + PlanWorkflow
+
+	t.Run("起動するブランチが無ければ足さず、ブランチは和を取る", func(t *testing.T) {
+		t.Parallel()
+		out := map[string]trigger{}
+		put(out, sel, trigger{event: Push, branches: []string{"a"}})
+		put(out, sel, trigger{event: Push, branches: []string{"b", "a"}})
+		put(out, check("none", nil), trigger{event: Push})
+		assert.Equal(t, map[string]trigger{RemovalWorkflow: {event: Push, branches: []string{"a", "b"}}}, out)
+	})
+
+	t.Run("まとめる workflow の paths は、自分のファイルと和を取る", func(t *testing.T) {
+		t.Parallel()
+		out := map[string]trigger{}
+		put(out, plan, trigger{branches: []string{"a"}, paths: []string{"x", "y"}})
+		put(out, plan, trigger{branches: []string{"a"}, paths: []string{"z", "x"}})
+		assert.Equal(t, map[string]trigger{PlanWorkflow: {branches: []string{"a"}, paths: []string{own, "x", "y", "z"}}}, out)
+	})
+
+	for name, order := range map[string][][]string{"先": {nil, {"x"}}, "後": {{"x"}, nil}} {
+		t.Run("path で絞らない検査が"+name+"に在れば、まとめる workflow も絞らない", func(t *testing.T) {
+			t.Parallel()
+			out := map[string]trigger{}
+			for _, p := range order {
+				put(out, plan, trigger{branches: []string{"a"}, paths: p})
+			}
+			assert.Empty(t, out[PlanWorkflow].paths)
+		})
+	}
+}
+
+func Test_groupWorkflow(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, groupWorkflow(check("a", nil)))
+	assert.Equal(t, RemovalWorkflow, groupWorkflow(checksdecl.Check{Select: checksdecl.SelectRemoval}))
+	assert.Equal(t, PlanWorkflow, groupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
+}
+
+func Test_union(t *testing.T) {
+	t.Parallel()
+	a := make([]string, 1, 4)
+	a[0] = "a"
+	assert.Equal(t, []string{"a", "c", "b"}, union(a, []string{"c", "a", "b", "c"}))
+	assert.Equal(t, []string{"a", "", "", ""}, a[:4], "渡した配列へ書かない")
 }
 
 func Test_lineBranches(t *testing.T) {
@@ -223,27 +274,30 @@ const (
 
 var body = Regions{On: "  push:\n", Concurrency: "concurrency:\n  group: a\n"}
 
-// broken は、印の対か位置が誤った本文。
 var broken = map[string]string{
-	"end の無い on の begin":          strings.Replace(marked, EndMarker+"\n", "", 1),
-	"begin の無い on の end":          strings.Replace(marked, BeginMarker+"\n", "", 1),
-	"end の無い concurrency の begin": strings.Replace(marked, ConcurrencyEndMarker+"\n", "", 1),
-	"2組目の on":                     strings.Replace(marked, EndMarker+"\n", EndMarker+"\n"+BeginMarker+"\n"+EndMarker+"\n", 1),
-	"on: の外の on の印":               strings.Replace(bare, "  contents: read\n", "  contents: read\n"+BeginMarker+"\n"+EndMarker+"\n", 1),
-	"字下げの違う印":                     strings.Replace(marked, BeginMarker, "  "+BeginMarker, 1),
-	"後ろに字面の続く印":                   strings.Replace(marked, BeginMarker, BeginMarker+" x", 1),
-	"on: が無い":                     strings.Replace(marked, "on:\n", "", 1),
-	"jobs: が無い":                   strings.Replace(marked, "jobs:\n", "", 1),
-	"CRLF の印":                     strings.Replace(marked, BeginMarker+"\n", BeginMarker+"\r\n", 1),
-	"交差した印":                       strings.NewReplacer(EndMarker+"\n", ConcurrencyBeginMarker+"\n"+EndMarker+"\n", ConcurrencyBeginMarker+"\n", "").Replace(marked),
-	"jobs: を囲む concurrency の印":    strings.Replace(marked, ConcurrencyEndMarker+"\n\n# jobs の説明\njobs:\n  a: {}\n", "jobs:\n  a: {}\n"+ConcurrencyEndMarker+"\n", 1),
-	"ほかのイベントを囲む on の印":            strings.Replace(marked, EndMarker+"\n  workflow_call:\n", "  workflow_call:\n"+EndMarker+"\n", 1),
-	"on の区間の値の続きが印の外に在る":          strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
-	"concurrency の値の続きが印の外に在る":    strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
-	"on: が2つ":                     marked + "on:\n",
+	"end の無い on の begin":             strings.Replace(marked, EndMarker+"\n", "", 1),
+	"begin の無い on の end":             strings.Replace(marked, BeginMarker+"\n", "", 1),
+	"end の無い concurrency の begin":    strings.Replace(marked, ConcurrencyEndMarker+"\n", "", 1),
+	"2組目の on":                        strings.Replace(marked, EndMarker+"\n", EndMarker+"\n"+BeginMarker+"\n"+EndMarker+"\n", 1),
+	"on: の外の on の印":                  strings.Replace(bare, "  contents: read\n", "  contents: read\n"+BeginMarker+"\n"+EndMarker+"\n", 1),
+	"字下げの違う印":                        strings.Replace(marked, BeginMarker, "  "+BeginMarker, 1),
+	"後ろに字面の続く印":                      strings.Replace(marked, BeginMarker, BeginMarker+" x", 1),
+	"on: が無い":                        strings.Replace(marked, "on:\n", "", 1),
+	"jobs: が無い":                      strings.Replace(marked, "jobs:\n", "", 1),
+	"CRLF の印":                        strings.Replace(marked, BeginMarker+"\n", BeginMarker+"\r\n", 1),
+	"交差した印":                          strings.NewReplacer(EndMarker+"\n", ConcurrencyBeginMarker+"\n"+EndMarker+"\n", ConcurrencyBeginMarker+"\n", "").Replace(marked),
+	"jobs: を囲む concurrency の印":       strings.Replace(marked, ConcurrencyEndMarker+"\n\n# jobs の説明\njobs:\n  a: {}\n", "jobs:\n  a: {}\n"+ConcurrencyEndMarker+"\n", 1),
+	"ほかのイベントを囲む on の印":               strings.Replace(marked, EndMarker+"\n  workflow_call:\n", "  workflow_call:\n"+EndMarker+"\n", 1),
+	"値を挟まずに交差した印":                    "on:\n" + BeginMarker + "\n  push:\n" + ConcurrencyBeginMarker + "\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"concurrency の区間が on の区間を囲む":     ConcurrencyBeginMarker + "\non:\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"concurrency の区間が on の区間の中から始まる": "on:\n" + ConcurrencyBeginMarker + "\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"on の区間が concurrency の区間を囲む":     "on:\n" + BeginMarker + "\n" + ConcurrencyBeginMarker + "\n" + ConcurrencyEndMarker + "\n  push:\n" + EndMarker + "\njobs:\n",
+	"ほかのイベントの子から始まる on の区間":          "on:\n  workflow_call:\n" + BeginMarker + "\n    inputs: {}\n  push:\n" + EndMarker + "\njobs:\n",
+	"on の区間の値の続きが印の外に在る":             strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
+	"concurrency の値の続きが印の外に在る":       strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
+	"on: が2つ":                        marked + "on:\n",
 }
 
-// halves は、片方の区間だけを持つ本文。
 var halves = map[string]string{
 	"on":          strings.Replace(marked, ConcurrencyBeginMarker+"\nconcurrency:\n  group: a\n"+ConcurrencyEndMarker+"\n\n", "", 1),
 	"concurrency": strings.Replace(marked, BeginMarker+"\n  push:\n"+EndMarker+"\n", "", 1),
@@ -294,12 +348,13 @@ func Test_span_absent(t *testing.T) {
 
 func Test_span_enclosed(t *testing.T) {
 	t.Parallel()
-	lines := strings.SplitAfter("b\n  push:\n    x: 1\ne\n\n# c\n  y:\n", "\n")
+	lines := strings.SplitAfter("b\n  push:\n    x: 1\n# e\n\n# c\n  y:\n", "\n")
 	require.NoError(t, span{0, 3}.enclosed(lines, 2, "push"))
 	require.NoError(t, span{-1, -1}.enclosed(lines, 2))
+	require.NoError(t, span{0, 4}.enclosed(strings.SplitAfter("b\n\n# c\n  push:\n# e\n", "\n"), 2, "push"), "区間の中の空行とコメント")
 	require.ErrorIs(t, span{0, 3}.enclosed(lines, 2, "pull_request"), ErrMarkers, "知らない key")
 	require.ErrorIs(t, span{0, 3}.enclosed(lines, 4, "push", "x"), ErrMarkers, "浅い key")
-	require.ErrorIs(t, span{0, 3}.enclosed(strings.SplitAfter("b\n  push:\ne\ne\n   z: 1\n", "\n"), 2, "push"), ErrMarkers, "印の外の続き")
+	require.ErrorIs(t, span{0, 2}.enclosed(strings.SplitAfter("b\n  push:\n# e\n   z: 1\n", "\n"), 2, "push"), ErrMarkers, "印の外の続き")
 }
 
 func TestHasMarker(t *testing.T) {
@@ -387,6 +442,14 @@ func TestReplace(t *testing.T) {
 			got, err := Replace([]byte(src), body)
 			require.NoError(t, err)
 			assert.Equal(t, marked, string(got))
+		})
+	}
+
+	for name, src := range broken {
+		t.Run(name+"なら書き換えない", func(t *testing.T) {
+			t.Parallel()
+			_, err := Replace([]byte(src), body)
+			require.ErrorIs(t, err, ErrMarkers)
 		})
 	}
 

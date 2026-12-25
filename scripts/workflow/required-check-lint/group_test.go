@@ -93,7 +93,7 @@ func Test_checkGroups(t *testing.T) {
 	assert.Equal(t, checktriggers.RemovalWorkflow, got[0].file)
 	assert.Equal(t, []string{"r1", "r2"}, []string{got[0].checks[0].Name, got[0].checks[1].Name})
 	assert.False(t, got[0].detect)
-	assert.Equal(t, planGateFile, got[1].file)
+	assert.Equal(t, checktriggers.PlanWorkflow, got[1].file)
 	require.Len(t, got[1].checks, 1)
 	assert.True(t, got[1].detect, "資格情報を取る plan だけが、検出の成功を待つ")
 
@@ -110,7 +110,7 @@ func Test_groupFindings(t *testing.T) {
 			out[checktriggers.RemovalWorkflow] = parsed(t, "wf/removal-gate.yaml", removal)
 		}
 		if plan != "" {
-			out[planGateFile] = parsed(t, "wf/plan-gate.yaml", plan)
+			out[checktriggers.PlanWorkflow] = parsed(t, "wf/plan-gate.yaml", plan)
 		}
 		return out
 	}
@@ -130,7 +130,7 @@ func Test_groupFindings(t *testing.T) {
 
 	t.Run("読めなかった workflow は、読めないことの違反に任せる", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, groupFindings(in, nil, docs(t, removalSrc, ""), map[string]bool{planGateFile: true}))
+		assert.Empty(t, groupFindings(in, nil, docs(t, removalSrc, ""), map[string]bool{checktriggers.PlanWorkflow: true}))
 	})
 
 	t.Run("呼び出しと選びの job の両方を見る", func(t *testing.T) {
