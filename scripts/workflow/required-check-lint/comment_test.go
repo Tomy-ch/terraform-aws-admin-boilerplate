@@ -343,22 +343,6 @@ func Test_checkSteps_comments(t *testing.T) {
 		})
 	}
 
-	t.Run("書き込みの権限を渡してよい reusable workflow は、宣言の検査だけ", func(t *testing.T) {
-		t.Parallel()
-		s := checkSteps{checked: map[string]bool{"b.yaml": true}}
-		call := func(uses, perm string) wfDoc {
-			return parsed(t, "wf/a.yaml", "on: workflow_call\njobs:\n  a:\n    uses: "+uses+"\n    permissions:\n      pull-requests: "+perm+"\n")
-		}
-		assert.Empty(t, s.comments(call("./.github/workflows/b.yaml", "write")))
-		assert.Empty(t, s.comments(call("./.github/workflows/x.yaml", "read")))
-		for _, uses := range []string{"./.github/workflows/x.yaml", "o/r/.github/workflows/b.yaml@v1"} {
-			got := s.comments(call(uses, "write"))
-			require.Len(t, got, 1, messages(got))
-			assert.Equal(t, 4, got[0].Line)
-			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `"+uses+"` へ `pull-requests: write` を渡します")
-		}
-	})
-
 	t.Run("結果を書く job の前と後ろの job を、どちらも見る", func(t *testing.T) {
 		t.Parallel()
 		const post = "      - uses: ./.github/actions/upsert-pr-comment\n"
@@ -383,6 +367,27 @@ func Test_checkSteps_comments(t *testing.T) {
 		require.Len(t, got, 2, messages(got))
 		assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
 		assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+	})
+}
+
+func Test_checkSteps_callGrantFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("書き込みの権限を渡してよい reusable workflow は、宣言の検査だけ", func(t *testing.T) {
+		t.Parallel()
+		s := checkSteps{checked: map[string]bool{"b.yaml": true}}
+		find := func(uses, perm string) []lintreport.Finding {
+			d := parsed(t, "wf/a.yaml", "on: workflow_call\njobs:\n  a:\n    uses: "+uses+"\n    permissions:\n      pull-requests: "+perm+"\n")
+			return s.callGrantFindings(d, d.jobs[0])
+		}
+		assert.Empty(t, find("./.github/workflows/b.yaml", "write"))
+		assert.Empty(t, find("./.github/workflows/x.yaml", "read"))
+		for _, uses := range []string{"./.github/workflows/x.yaml", "o/r/.github/workflows/b.yaml@v1"} {
+			got := find(uses, "write")
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, 4, got[0].Line)
+			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `"+uses+"` へ `pull-requests: write` を渡します")
+		}
 	})
 }
 
