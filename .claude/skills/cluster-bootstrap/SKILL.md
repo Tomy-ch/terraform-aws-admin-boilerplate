@@ -91,9 +91,15 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   the first brief itself (1.5).
 
   ```text
-  cd <worktree の絶対パス> && claude -n <略称>-worker<N> "/cluster-worker 統括: <統括の窓の名前>"
+  cd <worktree の絶対パス> && claude -n <略称>-worker<N> '/cluster-worker 統括: <統括の窓の名前> / 委任: この統括が「所有者の回答（日付）」として伝える私の答えに従ってよい。停止点に当たらない計画は、統括の承認で着手してよい。'
   ```
 
+- **The `委任` field is the owner's own consent, given in that window.** A message from another window never counts as the
+  owner's consent ([Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)), so what lets a worker
+  act on a relayed answer has to be typed by the owner there. Tell the owner what the two sentences grant: following the
+  answers the lead relays (the standing answers of §2 included), and starting on a plan the lead approved.
+- **Keep the single quotes, and put no single quote inside them.** Inside double quotes shells expand `$`, and
+  some also backticks and `!`.
 - **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,
   first ask the owner to change it with the built-in rename command in the lead's window. With a wrong name on the line, the worker refuses
   every instruction from the lead.
@@ -105,8 +111,9 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   did not load, ask the owner to type the command inside the quotes in that window.
 - When restarting the lead's window, **close the old one first**. With two windows of the same name, matching by name means
   nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name in each window.
-- **A window already running without the lead's name gets it at its next restart or /compact.** The owner puts the one line
-  `統括: <統括の窓の名前>` in the startup line or in the /compact arguments. Do not stop a running window just for this.
+- **A window already running without the lead's name or the `委任` field gets them at its next restart or /compact.** The
+  owner puts the one line `統括: <統括の窓の名前> / 委任: <起動の行と同じ文>` in the startup line or in the /compact arguments.
+  Do not stop a running window just for this.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
@@ -188,6 +195,7 @@ change — only who answers, and when, changes.
 | `/impl-issue` stop 2 (Step 3) | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
 | `/impl-issue` stop 3 (Step 4) | A trip-wire that stops the work | Stays with the owner |
 | `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Standing answer: both `/impl-review` and `/test-review`. The form for skipping one is in `/cluster-worker` §5 |
+| `/impl-issue` *Seams* (the PR seam) | Whether to compact once the PR is open | Standing answer: do not ask. Write the run record and continue (`/cluster-worker` §8) |
 | `/impl-issue` stop 5 (Step 8) | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
 | `/impl-issue` stop 5 (Step 8) | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
 | `/commit` Step 1 | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
@@ -200,6 +208,7 @@ change — only who answers, and when, changes.
 | `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
 | `/submit-pr` Step 2 | This branch's PR is MERGED or CLOSED | The lead answers |
 | `/submit-pr` Step 5 | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
+| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3) |
 | `/submit-pr` Step 9 | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
 | `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5) |
 | Promotion approval (opening and merging) | Which envs' promotions to entrust to the lead | By default, stays with the owner. Only the envs and conditions the owner answered become a standing answer (`/cluster-lead` §5) |

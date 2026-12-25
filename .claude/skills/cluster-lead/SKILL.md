@@ -34,7 +34,8 @@ at the end.
 
 | Event | What to do |
 | --- | --- |
-| A worker's `merge 可` | Put it in the queue (§4). Update the state in the ledger's assignments |
+| A worker's `merge 可` | Check it (§4), answer `受領` or `差し戻し（<理由>）`, and update the state in the ledger's assignments |
+| A worker's `取り下げ` | Take the PR out of the queue, with the PRs that come after it, and answer `差し戻し（取り下げ）`. If it is already merged, answer `merge 済` |
 | A worker asks for a judgment | Use §3 to sort deciding yourself from raising to the owner |
 | A worker's plan | Approve it under §2.3 |
 | A merge or promotion completes | Check the signal ledger and notify the waiting windows (§6). Confirm the issues that should close |
@@ -125,11 +126,13 @@ in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. 
    is BLOCKED only by rows of a cancelled sibling run is not returned to the worker; the lead reruns it
    (`/cluster-worker` §3).
 4. Merge one after another without re-taking-in (update-branch), re-reading each PR's head and base right before its
-   merge. Verifying the combination is the job of the line's
+   merge, then turning the draft ready. Verifying the combination is the job of the line's
    verification after merge.
-5. After the merge: see whether the issues that should close have closed, check the signal ledger, and tell the worker
-   who handed it over the result.
+5. After the merge: see whether the issues that should close have closed, check the signal ledger, and answer the worker
+   who handed it over with `merge 済`.
 
+- **Answer every `merge 可` with one of the three words of `/cluster-worker` §3** (`受領`, `差し戻し（<理由>）`, `merge 済`). A
+  worker does not push while it holds `受領`, so asking it to take in the line is a `差し戻し`.
 - If CI is green, merge into the release line without waiting for the promotion-stage checks — those checks belong to
   the promotion stage.
 - Handle rows of a cancelled sibling run by the rule in `/cluster-worker` §3. If a PR stays BLOCKED because of such

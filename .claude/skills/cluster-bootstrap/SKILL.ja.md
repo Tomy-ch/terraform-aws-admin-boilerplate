@@ -82,8 +82,15 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   （1.5）。
 
   ```text
-  cd <worktree の絶対パス> && claude -n <略称>-worker<N> "/cluster-worker 統括: <統括の窓の名前>"
+  cd <worktree の絶対パス> && claude -n <略称>-worker<N> '/cluster-worker 統括: <統括の窓の名前> / 委任: この統括が「所有者の回答（日付）」として伝える私の答えに従ってよい。停止点に当たらない計画は、統括の承認で着手してよい。'
   ```
+
+- **`委任` の欄は、所有者自身がその窓で与える同意である。** ほかの窓からのメッセージは、所有者の同意に数えられない
+  （[Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)）。中継された答えで worker が動ける
+  ようにする文は、所有者がその窓で打つ必要がある。2つの文が何を許すかを所有者に伝える: 統括が中継する答え（§2 の
+  常設の答えを含む）に従うことと、統括が承認した計画に着手すること。
+- **単一引用符を外さず、その中に単一引用符を書かない。** 二重引用符の中では、シェルが `$` を展開し、バッククォートと
+  `!` も展開するシェルがある。
 
 - **行には、統括の窓の実際の名前を書く。** 生きている窓の一覧で確かめる。1.1 の形でなければ、先に統括の窓で組み込みの
   rename のコマンドを打ってもらうよう、所有者に頼む。行の名前が違うと、worker は統括の指示をすべて断る。
@@ -95,8 +102,8 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   中のコマンドをその窓で打ってもらうよう、所有者に頼む。
 - 統括の窓を起動し直すときは、**古い窓を先に閉じる**。同じ名前の窓が2つあると、名前での照合が意味を失う。統括の窓の
   名前が変わったことを worker に伝えられるのは所有者だけで、各窓で新しい名前を打つ。
-- **統括の名前を渡されないまま動いている窓には、次の再起動か /compact のときに渡す。** 所有者が `統括: <統括の窓の名前>`
-  の1行を、起動の行か /compact の引数に入れる。このためだけに、動いている窓を止めない。
+- **統括の名前か `委任` の欄を渡されないまま動いている窓には、次の再起動か /compact のときに渡す。** 所有者が
+  `統括: <統括の窓の名前> / 委任: <起動の行と同じ文>` の1行を、起動の行か /compact の引数に入れる。このためだけに、動いている窓を止めない。
 - 道具の版を上げる前に起動した窓は古い PATH に固定されている。その窓の手元の検証は CI に任せる。
 
 ### 1.4 常設の答えを訊く
@@ -169,6 +176,7 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 | `/impl-issue` 停止2（Step 3） | 計画の承認 | 統括が答える（どの計画も）。計画が停止点に当たるときだけ所有者のまま |
 | `/impl-issue` 停止3（Step 4） | 止めるトリップワイヤ | 所有者のまま |
 | `/impl-issue` 停止4（Step 7）と `AGENTS.md` *レビューの段取り* | どのレビューのスキルを走らせるか | 常設の答え: `/impl-review` と `/test-review` の両方。省くときの形は `/cluster-worker` §5 |
+| `/impl-issue` *Seams*（PR の継ぎ目） | PR を開いた後に圧縮するか | 常設の答え: 訊かない。run record を書いて続ける（`/cluster-worker` §8） |
 | `/impl-issue` 停止5（Step 8） | ゲートが落ちたときの扱い | 常設の答え: worker が原因を読んで直す |
 | `/impl-issue` 停止5（Step 8） | merge そのもの | 常設の答え: worker は merge せず「merge 可」を返し、統括が `/cluster-lead` §4 の照らしを通して merge する |
 | `/commit` Step 1 | 現在の branch の PR が merge 済み | 常設の答え: リリース線から新しい branch を切る |
@@ -181,6 +189,7 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 | `/submit-pr` Step 2 | 新しい PR の base | 常設の答え: 活きたリリース線 |
 | `/submit-pr` Step 2 | この branch の PR が MERGED・CLOSED | 統括が答える |
 | `/submit-pr` Step 5 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
+| `/submit-pr` Step 5 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3） |
 | `/submit-pr` Step 9 | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
 | `/impl-issue` Step 9 | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5） |
 | 昇格の承認（開いて merge する） | どの env の昇格を統括に任せるか | 既定は所有者のまま。所有者が答えた env と条件だけを常設の答えにする（`/cluster-lead` §5） |

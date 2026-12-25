@@ -18,7 +18,7 @@
 worker の報告を信じて列に入れない。読み直す。
 
 ```sh
-gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -41,7 +41,8 @@ gh pr checks <PR> --json name,state,link
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
-  - draft を ready にした直後の BLOCKED は、ready で走り直す必須の検査の実行中であることが多い。終わるのを待つ。code
+  - worker の PR は merge まで draft である。draft でも CLEAN と出ることがあるので、draft かどうかは `isDraft` で読む。
+  - admin への昇格の PR で draft を ready にした直後の BLOCKED は、ready で走り直す必須の検査の実行中であることが多い。終わるのを待つ。code
     owner の承認を頼まない。
   - Dependabot の PR は code owner の承認が無いと CLEAN にならない。検査を通してから所有者に承認を頼む。統括が代わりに
     承認しない。Dependabot の PR へ worker が push すると、所有者の承認は外れる。
@@ -104,10 +105,15 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
   （`.github/settings/rulesets/common.json`）。
 
   ```sh
-  gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
   ```
 
-  3つの値を §1 で読んだものと比べる。すべて一致したときだけ、merge を別のコマンドとして打つ。
+  head、head のブランチ名、base を §1 で読んだものと比べる。3つとも一致したときだけ、draft を ready にし、merge を別の
+  コマンドとして打つ。
+
+  ```sh
+  gh pr ready <PR>
+  ```
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -116,6 +122,10 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
   - base か head のブランチ名が照らしたときと違えば、新しい base が別の `release/*` でも §1 に戻す。重ねた木は、前の base で
     作ったものである。
   - `headRefOid` が動いていれば、新しい head で worker に報告し直させる。
+  - ready にした後で merge できなければ、draft に戻して（`gh pr ready <PR> --undo`）から worker に返す。
+- **リリース線宛ての PR の検査の起動の条件に `ready_for_review` を足さない。** merge の直前に draft を ready にするたびに、
+  すべての検査が走り直し、終わるまで merge が止まる。draft かどうかを読むのは、admin への昇格の受付
+  （`.github/workflows/deploy-gate-admin.yaml`）だけである。
 - **同じ宣言の隣り合う行を消す PR どうしは、必ず衝突する。** 同じ束に入れない。1本を merge し、次の PR の worker に線を
   取り込ませてから、その PR を merge する。
 - 先に merge した PR と衝突して DIRTY になった PR は、worker に取り込みを頼み、次の束に入れる。
@@ -204,7 +214,8 @@ env ごとに次を行う。
   completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
-- 合図の台帳を照らし、渡した worker に merge・昇格の結果を知らせる。
+- 合図の台帳を照らし、merge したらすぐ、渡した worker に `merge 済` を返す。worker はその返事で merge の時刻を打刻する。
+  昇格の結果は別に知らせる。
 - 新しく起票された issue を棚卸しして振り分ける（`/cluster-lead` §2.2）。
 
 ## 6. 待ちの仕掛け

@@ -17,7 +17,7 @@ worktree, for example). Even when relying on a script, do not drop the checks be
 Do not queue on the strength of the worker's report. Re-read.
 
 ```sh
-gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -46,8 +46,9 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - BLOCKED right after turning a draft ready usually means the required checks that rerun on ready are running. Wait
-    for them to finish. Do not ask for code owner approval.
+  - A worker's PR is a draft until the merge. A draft can still report CLEAN; read `isDraft` to tell.
+  - On a promotion PR to admin, BLOCKED right after turning a draft ready usually means the required checks that rerun on
+    ready are running. Wait for them to finish. Do not ask for code owner approval.
   - A Dependabot PR does not become CLEAN without code owner approval. Ask the owner to approve after the checks pass.
     The lead does not approve in the owner's place. When a worker pushes to a Dependabot PR, the owner's approval is
     dismissed.
@@ -116,10 +117,15 @@ locally and find what breaks in combination before merging.
   (`.github/settings/rulesets/common.json`).
 
   ```sh
-  gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
   ```
 
-  Compare the three values with those from §1. Only when all three match, run the merge as a separate command.
+  Compare the head, the head branch name and the base with those from §1. Only when all three match, turn the draft ready,
+  then run the merge as a separate command.
+
+  ```sh
+  gh pr ready <PR>
+  ```
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -128,6 +134,11 @@ locally and find what breaks in combination before merging.
   - If the base or the head branch name differs from what you checked, go back to §1, even when the new base is another
     `release/*`. The stacked tree was built on the old base.
   - If `headRefOid` moved, have the worker report again with the new head.
+  - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
+    returning it to the worker.
+- **Do not add `ready_for_review` to the triggers of the checks for PRs to the release line.** Turning a draft ready right
+  before the merge would start every check again and hold the merge until they finish. Only the admin promotion gate
+  (`.github/workflows/deploy-gate-admin.yaml`) reads the draft state.
 - **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one
   batch. Merge one, have the worker of the next one take in the line, then merge that one.
 - For a PR that went DIRTY by conflicting with a PR merged before it, ask the worker to take in the line, and put it in
@@ -231,7 +242,8 @@ is no reason for them to wait on each other). For each env, do the following.
   or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.
 - If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
   commit body, reopen it and comment.
-- Check the signal ledger, and tell the worker who handed the PR over the result of the merge or promotion.
+- Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
+  stamps the merge time on that answer. Tell it the result of a promotion separately.
 - Take stock of newly filed issues and sort them (`/cluster-lead` §2.2).
 
 ## 6. Waiting mechanisms
