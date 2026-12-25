@@ -12,7 +12,6 @@ var errPeriod = xerrors.New("期間の指定が誤っています")
 // jst は、日を切るタイムゾーン。実行環境の TZ に従うと、同じ指定が環境によって別の期間を指す。
 var jst = time.FixedZone("JST", 9*60*60)
 
-// week は、既定の期間の日数。
 const week = 7
 
 // period は、集計の期間です。from は初日の 0:00:00、to は最終日の 23:59:59 で、両端を含みます（GitHub の時刻は秒単位）。

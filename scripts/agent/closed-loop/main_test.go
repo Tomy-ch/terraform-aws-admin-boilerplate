@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -72,29 +73,41 @@ func Test_run(t *testing.T) {
 		f.createErr = true
 		assert.Equal(t, 1, run([]string{"send"}, st, f.run, noEnv, &bytes.Buffer{}))
 	})
-	t.Run("weekly は表を出して 0、読めなければ 1", func(t *testing.T) {
+	t.Run("weekly は、指定が無ければ置き場の時計で既定の週を決めて 0", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.list = "[]"
+		st := newRepo(t)
+		st.Now = func() time.Time { return time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC) }
 		var out bytes.Buffer
-		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &out))
-		assert.Contains(t, out.String(), "週次の集計")
-		out.Reset()
+		assert.Equal(t, 0, run([]string{"weekly"}, st, f.run, noEnv, &out))
+		assert.Contains(t, out.String(), "期間: 2026-12-14 から 2026-12-20 まで（JST）")
+	})
+	t.Run("weekly は環境変数の期間を集計して 0", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.list = "[]"
 		env := func(k string) string {
 			return map[string]string{"CLOSED_LOOP_FROM": "2026-12-01", "CLOSED_LOOP_TO": "2026-12-10"}[k]
 		}
+		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
 		assert.Contains(t, out.String(), "期間: 2026-12-01 から 2026-12-10 まで（JST）")
+	})
+	t.Run("weekly は Issue を読めなければ 1", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
 		f.listFail = true
 		assert.Equal(t, 1, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &bytes.Buffer{}))
 	})
 	t.Run("weekly は期間の指定が誤っていれば、gh を起動せずに 2", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
-		env := func(k string) string { return map[string]string{"CLOSED_LOOP_TO": "x"}[k] }
+		env := func(k string) string { return map[string]string{"CLOSED_LOOP_TO": "/home/user"}[k] }
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
 		assert.Contains(t, out.String(), errPeriod.Error())
+		assert.NotContains(t, out.String(), "/home/user", "指定の値を出さない")
 		assert.Empty(t, f.calls)
 	})
 	t.Run("report は本文を出し、gh を起動しない", func(t *testing.T) {

@@ -24,6 +24,8 @@ closed-loop-mark:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,mark)
 
 .PHONY: closed-loop-weekly ## origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）。期間は FROM=・TO=（YYYY-MM-DD。JST の完了した日で両端を含む。既定は直近に完了した月曜から日曜）
+# make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、FROM と TO を unexport する。
+unexport FROM TO
 closed-loop-weekly: export CLOSED_LOOP_FROM = $(call literal_value,FROM)
 closed-loop-weekly: export CLOSED_LOOP_TO = $(call literal_value,TO)
 # host(agent/closed-loop): github — workflow が渡す token で gh を起動し、Issue を読む

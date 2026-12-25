@@ -33,6 +33,9 @@ func issueJSON(n, created, closed int, labels ...string) map[string]any {
 	return m
 }
 
+// fortnight は、再発を測る間（決定1）。対象の定数を使うと、それが変わっても気づけない。
+const fortnight = 14 * 24 * time.Hour
+
 // until は、at に終わる期間です。初日を t0 の100日前に置くので、どの Issue も期間に作られたものになる。
 func until(at time.Time) period { return period{from: t0.AddDate(0, 0, -100), to: at} }
 
@@ -118,9 +121,25 @@ func Test_weekly(t *testing.T) {
 			f := newFake()
 			f.list = listOf(t, issueJSON(1, 0, -1, "feedback"), issueJSON(2, 0, 1, "feedback"), closedAs(reason, issueJSON(3, 0, 1, "feedback")))
 			var out bytes.Buffer
-			require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &out), errWeekly, reason)
+			require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0.AddDate(0, 0, 5)), &out), errWeekly, reason)
 			assert.Empty(t, out.String(), reason)
 		}
+	})
+	t.Run("期間より後に閉じたか作られた Issue の理由が分からなくても、集計する", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.list = listOf(t, closedAs("", issueJSON(1, 0, 9, "feedback")), closedAs("", issueJSON(2, 8, 9, "feedback")))
+		var out bytes.Buffer
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0.AddDate(0, 0, 7)), &out))
+		assert.Contains(t, out.String(), "| "+uncategorized+" | 1 | 1 | 1 |")
+	})
+	t.Run("閉じた時刻の無い Issue は errWeekly", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		broken := issueJSON(1, 0, 1, "feedback")
+		broken["closedAt"] = nil
+		f.list = listOf(t, broken)
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &bytes.Buffer{}), errWeekly)
 	})
 	t.Run("上限の1つ手前は集計し、上限に達したら何も出さずに errWeekly", func(t *testing.T) {
 		t.Parallel()
@@ -151,15 +170,13 @@ func Test_weekly(t *testing.T) {
 func Test_asOf(t *testing.T) {
 	t.Parallel()
 	at := t0.AddDate(0, 0, 5)
-	got := asOf(parseIssues(t,
-		issueJSON(1, 0, 5, "feedback"),
-		issueJSON(2, 0, 6, "feedback"),
-		issueJSON(3, 5, -1, "feedback"),
-		issueJSON(4, 6, -1, "feedback"),
-	), at)
-	require.Len(t, got, 3, "後に作られた #4 を外す")
+	late := at.Add(time.Second).Format(time.RFC3339)
+	closedLate, createdLate := issueJSON(2, 0, 5, "feedback"), issueJSON(4, 5, -1, "feedback")
+	closedLate["closedAt"], createdLate["createdAt"] = late, late
+	got := asOf(parseIssues(t, issueJSON(1, 0, 5, "feedback"), closedLate, issueJSON(3, 5, -1, "feedback"), createdLate), at)
+	require.Len(t, got, 3, "1秒後に作られた #4 を外す")
 	assert.Equal(t, "CLOSED", got[0].State, "ちょうどの時刻の close は残す")
-	assert.Equal(t, feedbackIssue{Number: 2, State: "OPEN", CreatedAt: got[1].CreatedAt, Labels: got[1].Labels}, got[1], "後の close は開いているものとする")
+	assert.Equal(t, feedbackIssue{Number: 2, State: "OPEN", CreatedAt: got[1].CreatedAt, Labels: got[1].Labels}, got[1], "1秒後の close は開いているものとする")
 	assert.Equal(t, 3, got[2].Number)
 }
 
@@ -200,8 +217,8 @@ func Test_aggregate(t *testing.T) {
 	}{
 		"閉じたのと同じ時刻に作られた Issue は再発でない":  {t0, 0, 0},
 		"閉じた1秒後に作られた Issue は14日以内の再発":  {t0.Add(time.Second), 1, 0},
-		"14日ちょうどに作られた Issue は14日以内の再発": {t0.Add(remeasureAfter), 1, 0},
-		"14日の1秒後に作られた Issue は後の再発":     {t0.Add(remeasureAfter + time.Second), 0, 1},
+		"14日ちょうどに作られた Issue は14日以内の再発": {t0.Add(fortnight), 1, 0},
+		"14日の1秒後に作られた Issue は後の再発":     {t0.Add(fortnight + time.Second), 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -211,6 +228,15 @@ func Test_aggregate(t *testing.T) {
 			assert.Equal(t, []categoryRow{{name: "feedback/ci", created: 2, open: 1, total: 2, measured: 1, recurred: c.recurred, later: c.later}}, rows)
 		})
 	}
+	t.Run("後の再発は、同じ分類の Issue がいくつ作られても、close ごとに1回だけ数える", func(t *testing.T) {
+		t.Parallel()
+		rows := aggregate(parseIssues(t,
+			issueJSON(1, -1, 0, "feedback", "feedback/ci"),
+			issueJSON(2, 15, -1, "feedback", "feedback/ci"),
+			issueJSON(3, 16, -1, "feedback", "feedback/ci"),
+		), until(t0.AddDate(0, 0, 20)))
+		assert.Equal(t, 1, rows[0].later)
+	})
 	t.Run("期間に作成の列は、期間の両端を含み、前に作られた Issue を数えない", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, -1, "feedback"), issueJSON(2, 0, -1, "feedback"), issueJSON(3, 7, -1, "feedback"))
@@ -220,9 +246,9 @@ func Test_aggregate(t *testing.T) {
 	t.Run("閉じてから14日の手前の close は測り直し待ちで、14日ちょうどから測る", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/tooling"))
-		before := aggregate(issues, until(t0.Add(remeasureAfter-time.Second)))
+		before := aggregate(issues, until(t0.Add(fortnight-time.Second)))
 		assert.Equal(t, categoryRow{name: "feedback/tooling", created: 1, total: 1, waiting: 1}, before[0])
-		at := aggregate(issues, until(t0.Add(remeasureAfter)))
+		at := aggregate(issues, until(t0.Add(fortnight)))
 		assert.Equal(t, categoryRow{name: "feedback/tooling", created: 1, total: 1, measured: 1}, at[0])
 	})
 	t.Run("未解決の多い順に並べる", func(t *testing.T) {
@@ -251,11 +277,11 @@ func Test_fold(t *testing.T) {
 		rows := fold([]categoryRow{
 			{name: "feedback/tooling", open: 1, total: 1, dropped: 4},
 			{name: "feedback/x /home/user | a", created: 1, total: 2, measured: 1, later: 1, dropped: 1},
-			{name: "feedback/other", created: 1, open: 1, total: 1, waiting: 1, dropped: 2},
+			{name: "feedback/other", created: 1, open: 1, total: 1, later: 2, waiting: 1, dropped: 2},
 			{name: uncategorized, total: 1},
 		}, weeklyConfig)
 		assert.Equal(t, []categoryRow{
-			{name: unknownCategory, created: 2, open: 1, total: 3, measured: 1, later: 1, waiting: 1, dropped: 3},
+			{name: unknownCategory, created: 2, open: 1, total: 3, measured: 1, later: 3, waiting: 1, dropped: 3},
 			{name: "feedback/tooling", open: 1, total: 1, dropped: 4},
 			{name: uncategorized, total: 1},
 		}, rows)

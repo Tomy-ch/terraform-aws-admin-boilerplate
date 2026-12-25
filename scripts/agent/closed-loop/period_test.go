@@ -8,9 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// jstTime は、JST の時刻 v を返します。対象の jst を使うと、それがずれても気づけない。
 func jstTime(t *testing.T, v string) time.Time {
 	t.Helper()
-	at, err := time.ParseInLocation(time.DateTime, v, jst)
+	at, err := time.Parse(time.DateTime+"Z07:00", v+"+09:00")
 	require.NoError(t, err)
 	return at
 }
@@ -79,5 +80,8 @@ func Test_parseDay(t *testing.T) {
 	_, err = parseDay("FROM", "/home/user")
 	require.ErrorIs(t, err, errPeriod)
 	assert.Contains(t, err.Error(), "FROM")
+	assert.NotContains(t, err.Error(), "/home/user", "指定の値を出さない")
+	_, err = parseDay("TO", "/home/user")
+	require.ErrorIs(t, err, errPeriod)
 	assert.NotContains(t, err.Error(), "/home/user", "指定の値を出さない")
 }

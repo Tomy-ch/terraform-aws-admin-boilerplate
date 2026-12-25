@@ -80,10 +80,11 @@ func weekly(run runFunc, cfg closedloop.Config, p period, out io.Writer) error {
 	if len(issues) >= issueLimit {
 		return xerrors.Wrapf(errWeekly, "上限の %d 件に達しました", issueLimit)
 	}
+	issues = asOf(issues, p.to)
 	if err := checkReasons(issues); err != nil {
 		return err
 	}
-	fmt.Fprint(out, renderWeekly(p, fold(aggregate(asOf(issues, p.to), p), cfg)))
+	fmt.Fprint(out, renderWeekly(p, fold(aggregate(issues, p), cfg)))
 	return nil
 }
 
@@ -101,14 +102,14 @@ func checkReasons(issues []feedbackIssue) error {
 }
 
 // asOf は、issues を時刻 at の時点の姿にします。at より後に作られた Issue を外し、at より後に閉じた Issue は開いている
-// ものとします。同じ期間を後から集計し直しても、同じ数にするためです（開き直した Issue の前の close は残らない）。
+// ものとします。label と、開き直される前の close は、一覧からは分からないので、集計したときの姿のままです。
 func asOf(issues []feedbackIssue, at time.Time) []feedbackIssue {
 	var out []feedbackIssue
 	for _, is := range issues {
 		if is.CreatedAt.After(at) {
 			continue
 		}
-		if is.State != "OPEN" && is.ClosedAt.After(at) {
+		if is.State != "OPEN" && is.ClosedAt != nil && is.ClosedAt.After(at) {
 			is.State, is.StateReason, is.ClosedAt = "OPEN", "", nil
 		}
 		out = append(out, is)
