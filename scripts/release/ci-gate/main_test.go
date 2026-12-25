@@ -61,12 +61,12 @@ type fakeGit struct {
 	rng     string
 	files   []string
 	numstat []string
-	// mb と mbErr は、merge-base の答え。どちらも無ければ base をそのまま返す。
+	// mb と mbErr の既定動作は fakeGit.mergeBase を参照。
 	mb    string
 	mbErr error
 }
 
-// mergeBase は、merge-base の答え。mb と mbErr のどちらも無ければ base をそのまま返す。
+// mergeBase は、mb か mbErr が在ればその組を返し、どちらも無ければ base を返す。
 func (f fakeGit) mergeBase(base, _ string) (string, error) {
 	if f.mbErr != nil || f.mb != "" {
 		return f.mb, f.mbErr
@@ -115,7 +115,6 @@ func repoOf(declBody string, files map[string]string) fakeGit {
 	return fakeGit{trees: map[string]map[string]string{"base": base, "head": head}, rng: "base...head", files: slices.Sorted(maps.Keys(files))}
 }
 
-// removedGoHead は、base（repoDecl）の検査 go を外し、go の paths に当たるファイルを変えた Pull Request の木。
 var removedGoHead = map[string]string{
 	"a/b.go":        "package b\n",
 	checksdecl.File: `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`,
@@ -168,12 +167,11 @@ func Test_run(t *testing.T) {
 		return append([]string{sub, "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0"}, extra...)
 	}
 
-	// pollPR は、head の pull_request の run として rs を返す API で、prArgs の poll に extra を足して行う。
 	pollPR := func(t *testing.T, g fakeGit, extra []string, out *bytes.Buffer, rs ...wfRun) error {
 		t.Helper()
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(rs...))
 		api, _ := fakeAPI(list)
-		return runWith(prArgs("poll", extra...), g.reader(), ciEnv, out, api, newFakeClock().clock())
+		return runWith(prArgs("poll", extra...), g.reader(), prEnv(t, "head"), out, api, newFakeClock().clock())
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -381,7 +379,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			list, n := listSeq(t, runsQuery{}, runs())
 			api, _ := fakeAPI(list)
-			err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+			err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock())
 			require.ErrorIs(t, err, checksdecl.ErrDecl)
 			assert.Equal(t, 0, *n)
 		})
@@ -739,10 +737,10 @@ func Test_report(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			verdict := errFailed
-			err := report("", "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", OK: true, Result: "skipped"}}, verdict, &out)
+			err := report("", "gate", []row{{Name: "a", Required: true, Should: true, Result: "failure"}, {Name: "b", State: stateOK, Result: "skipped"}}, verdict, &out)
 			require.ErrorIs(t, err, errFailed)
 			assert.Contains(t, out.String(), "| a | はい | はい | failure | ❌ |")
-			assert.Contains(t, out.String(), "| b | いいえ | いいえ | skipped | ✅ |")
+			assert.Contains(t, out.String(), "| b | いいえ | いいえ | skipped | - |")
 		})
 
 		t.Run("失敗の判定は summary にも表と ❌ の行を書き verdict を返す", func(t *testing.T) {
@@ -763,7 +761,7 @@ func Test_report(t *testing.T) {
 		t.Run("添える行を表の前に書く", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, report("", "gate", []row{{Name: "a", OK: true, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
+			require.NoError(t, report("", "gate", []row{{Name: "a", State: stateOK, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
 			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
 			assert.Equal(t, 1, strings.Count(out.String(), "取り除きに関わる: いいえ"))
 		})
@@ -785,7 +783,7 @@ func Test_report(t *testing.T) {
 				t.Parallel()
 				summary := filepath.Join(t.TempDir(), "summary.md")
 				var out bytes.Buffer
-				err := report(summary, title, []row{{Name: "a", Required: true, Should: true, OK: true, Result: "success"}}, nil, &out)
+				err := report(summary, title, []row{{Name: "a", Required: true, Should: true, State: stateOK, Result: "success"}}, nil, &out)
 				require.NoError(t, err)
 				raw, err := os.ReadFile(summary)
 				require.NoError(t, err)
@@ -808,6 +806,72 @@ func Test_report(t *testing.T) {
 			assert.NotErrorIs(t, err, errFailed)
 		})
 	})
+}
+
+func Test_mark(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		r    row
+		want string
+	}{
+		"合格":              {row{Required: true, State: stateOK}, "✅"},
+		"待っている":           {row{Required: true, State: statePending}, "⏳"},
+		"失敗":              {row{Required: true, State: stateFailed}, "❌"},
+		"起動していない":         {row{Required: true, State: stateNotMade}, "❌"},
+		"宛先が曖昧":           {row{Required: true, State: stateAmbiguous}, "❌"},
+		"状態を入れ忘れた行":       {row{Required: true}, "❌"},
+		"合否に数えない検査の失敗":    {row{State: stateFailed}, "-"},
+		"合否に数えない検査の合格":    {row{State: stateOK}, "-"},
+		"合否に数えない検査が待っている": {row{State: statePending}, "-"},
+	} {
+		t.Run(name+"は "+c.want, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, mark(c.r))
+		})
+	}
+}
+
+func Test_resultCell(t *testing.T) {
+	t.Parallel()
+
+	t.Run("URL があれば run へのリンクにし、無ければ結果だけを書く", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "[failure（試行 1）](https://example.com/1)", resultCell(row{Result: "failure（試行 1）", URL: "https://example.com/1"}))
+		assert.Equal(t, "未着", resultCell(row{Result: "未着"}))
+	})
+}
+
+func Test_advice(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		r    row
+		want string
+	}{
+		"run が失敗した":    {row{Required: true, State: stateFailed, RunID: 1}, "この gate も走り直してください"},
+		"run が起動していない": {row{Required: true, State: stateNotMade}, "この gate を走り直すと合格します"},
+		"宛先が曖昧":        {row{Required: true, State: stateAmbiguous, RunID: 1}, "閉じてから新しい commit を push"},
+	} {
+		t.Run(name+"なら、その一手だけを案内する", func(t *testing.T) {
+			t.Parallel()
+			got := advice([]row{c.r, c.r})
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], c.want)
+		})
+	}
+
+	for name, r := range map[string]row{
+		"合格した検査":            {Required: true, State: stateOK, RunID: 1},
+		"待っている検査":           {Required: true, State: statePending, RunID: 1},
+		"合否に数えない検査の失敗":      {State: stateFailed, RunID: 1},
+		"run を問い合わせない判定の失敗": {Required: true, State: stateFailed},
+	} {
+		t.Run(name+"には案内しない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, advice([]row{r}))
+		})
+	}
 }
 
 func Test_yesNo(t *testing.T) {

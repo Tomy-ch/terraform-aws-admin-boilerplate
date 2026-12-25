@@ -333,6 +333,21 @@ func TestDecodeStrict(t *testing.T) {
 	})
 }
 
+func TestCheckKeys(t *testing.T) {
+	t.Parallel()
+	keys := map[string]bool{"a": true, "b": true}
+
+	t.Run("別の object が同じキーを持つのは通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, CheckKeys([]byte(`{"a": [{"b": 1}, {"b": 2}], "b": 3}`), keys))
+	})
+
+	t.Run("1つの object の重複は拒む", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, CheckKeys([]byte(`{"a": {"b": 1, "b": 2}}`), keys), ErrDeclaration)
+	})
+}
+
 func Test_checkKeys(t *testing.T) {
 	t.Parallel()
 

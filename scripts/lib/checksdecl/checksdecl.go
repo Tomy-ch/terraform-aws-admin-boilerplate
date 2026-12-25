@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"scripts/lib/branchdecl"
 	"scripts/lib/xerrors"
 )
 
@@ -33,12 +34,17 @@ const (
 var (
 	// ErrDecl は、宣言を読めないか、形が誤っていることを表す。
 	ErrDecl = xerrors.New("検査の宣言を解釈できません")
-	// ErrNoChecks は、宣言に検査が1つも無いことを表す。gate が何も見ずに成功する形なので、合格と区別する。
+	// ErrNoChecks は、宣言に検査が1つも無いことを表す（ADR-0702 決定13）。
 	ErrNoChecks = xerrors.New("検査の宣言に検査がありません")
 
 	nameRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	workflowRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.yaml$`)
 	envRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+	declKeys = map[string]bool{
+		"checks": true, "name": true, "workflow": true, "paths": true, "scope": true, "required": true, "plan_env": true,
+		"bases": true, "contexts": true, "parts": true, "select": true,
+	}
 )
 
 // Check は、検査1つの宣言。検査を呼ぶ workflow では、呼び出しの job の id が [CallerJob] の Name になる。
@@ -75,9 +81,12 @@ type Decl struct {
 // IsRequired は、gate の合否に数える検査かを返す。
 func (c Check) IsRequired() bool { return c.Required != nil && *c.Required }
 
-// Parse は宣言を読み、形を検める。未知のキー、欠けたキー、重複した名前、解釈できない path はどれも誤りとする。
+// Parse は宣言を読み、形を検める。未知のキー、欠けたキー、重複したキー、重複した名前、解釈できない path はどれも誤りとする。
 // 読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮める。
 func Parse(raw []byte) (Decl, error) {
+	if err := branchdecl.CheckKeys(raw, declKeys); err != nil {
+		return Decl{}, xerrors.Wrapf(ErrDecl, "%v", err)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	var d Decl

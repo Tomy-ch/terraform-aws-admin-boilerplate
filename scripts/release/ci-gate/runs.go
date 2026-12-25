@@ -24,6 +24,8 @@ var (
 	errRateLimited = xerrors.New("workflow runs の API の rate limit で待ちます")
 	// errRunsChanged は、頁を読む間に一覧が変わり、総数と読んだ run が合わないことを表す。問い合わせ直す。
 	errRunsChanged = xerrors.New("workflow runs の一覧が読む間に変わりました")
+	// errTransient は、届かない・途中で切れた・サーバの側の誤りで、問い合わせ直せば直りうることを表す。
+	errTransient = xerrors.New("GitHub の API の一時的な失敗です")
 )
 
 // wfRun は、workflow の run 1つのうち、gate が読む値。ID は、同じ workflow のファイルの run のうち最も新しいものを選ぶのにだけ使う。
@@ -37,6 +39,9 @@ type wfRun struct {
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
+	HTMLURL    string    `json:"html_url"`
+	// HeadRepository は、head のブランチを持つリポジトリ。fork の Pull Request では fork の側。
+	HeadRepository repoRef `json:"head_repository"`
 	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
 	PullRequests *[]runPull `json:"pull_requests"`
 	// ambiguous は、宛先で照らした run が、別の宛先の Pull Request にも結び付くか、どの Pull Request にも結び付かないこと。
@@ -50,6 +55,11 @@ func (r wfRun) pulls() []runPull {
 		return nil
 	}
 	return *r.PullRequests
+}
+
+// repoRef は、API の応答のリポジトリのうち、gate が読む値。消えたリポジトリでは零。
+type repoRef struct {
+	ID int64 `json:"id"`
 }
 
 // runPull は、run に結び付いた Pull Request のうち、gate が読む値。
@@ -96,21 +106,30 @@ type runsLister func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error
 // runCreated は、ID の workflow run が作られた時刻を返す。
 type runCreated func(ctx context.Context, id int64) (time.Time, error)
 
-// runsAPI は、gate が使う workflow runs の API。
+// runsAPI は、gate が使う GitHub の API。
 type runsAPI struct {
 	list    runsLister
 	created runCreated
+	pulls   pullsLister
+	jobs    jobsLister
 }
 
-// ghAPI は、GitHub の REST API の workflow runs を読む runsAPI を返す。base は API の URL、repo は owner/name。
+// ghAPI は、GitHub の REST API を読む runsAPI を返す。base は API の URL、repo は owner/name。
 func ghAPI(client *http.Client, base, repo, token string) runsAPI {
-	root := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/actions/runs"
+	repoURL := strings.TrimSuffix(base, "/") + "/repos/" + repo
+	root := repoURL + "/actions/runs"
 	return runsAPI{
 		list: func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 			return ghRuns(ctx, client, root, token, q)
 		},
 		created: func(ctx context.Context, id int64) (time.Time, error) {
 			return ghRunCreated(ctx, client, root, token, id)
+		},
+		pulls: func(ctx context.Context, owner, branch string) ([]listedPull, error) {
+			return ghPulls(ctx, client, repoURL, token, owner, branch)
+		},
+		jobs: func(ctx context.Context, id int64, attempt int) ([]runJob, int, error) {
+			return ghJobs(ctx, client, root, token, id, attempt)
 		},
 	}
 }
@@ -236,7 +255,7 @@ func ghRunCreated(ctx context.Context, client *http.Client, root, token string, 
 }
 
 // ghGet は、u を GET して本文と rate limit の残りを返す。403・429 で Retry-After か残り0を持つ応答は rateLimitedError、
-// ほかの 2xx でない応答は errRunsAPI にする。
+// ほかの 2xx でない応答は errRunsAPI にする。届かない・本文が切れた・5xx・待ち時間の分からない 429 は [transient] を付ける。
 func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, rateInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -247,13 +266,13 @@ func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, r
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, rateInfo{remaining: -1}, xerrors.Wrapf(errRunsAPI, "%v", err)
+		return nil, rateInfo{remaining: -1}, transient(xerrors.Wrapf(errRunsAPI, "%v", err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 	rate := readRate(resp.Header)
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
-		return nil, rate, xerrors.Wrapf(errRunsAPI, "%v", err)
+		return nil, rate, transient(xerrors.Wrapf(errRunsAPI, "%v", err))
 	}
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
 		if wait, ok := retryWait(resp.Header, rate); ok {
@@ -261,10 +280,23 @@ func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, r
 		}
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, rate, xerrors.Wrapf(errRunsAPI, "HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		err := xerrors.Wrapf(errRunsAPI, "HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+			err = transient(err)
+		}
+		return nil, rate, err
 	}
 	return body, rate, nil
 }
+
+// transientError は、一時的な失敗 err。err としても errTransient としても読める。
+type transientError struct{ err error }
+
+func transient(err error) error { return transientError{err: err} }
+
+func (e transientError) Error() string { return e.err.Error() }
+
+func (e transientError) Unwrap() []error { return []error{errTransient, e.err} }
 
 // readRate は、応答の x-ratelimit-remaining と x-ratelimit-reset を読む。無いか読めなければ remaining は -1。
 func readRate(h http.Header) rateInfo {

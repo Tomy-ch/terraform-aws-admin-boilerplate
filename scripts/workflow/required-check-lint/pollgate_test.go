@@ -24,6 +24,7 @@ const pollGateSrc = "on:\n" +
 	"    permissions:\n" +
 	"      actions: read\n" +
 	"      contents: read\n" +
+	"      pull-requests: read\n" +
 	"    steps:\n" +
 	"      - name: Checkout\n" +
 	"        uses: actions/checkout@x\n" +
@@ -169,6 +170,7 @@ func Test_linePollFindings(t *testing.T) {
 		"ほかのイベントでも起動する":            {"  push:\n", "  push:\n  workflow_dispatch:\n", "workflow_dispatch で起動できません。この workflow は push だけで起動します"},
 		"検査を呼ぶ job を持つ":            {"jobs:\n", "jobs:\n  call-a:\n    uses: ./.github/workflows/a.yaml\n", "job `call-a` を置けません。この workflow は判定の job `line-gate` だけを持ちます"},
 		"group が線を分けない":            {"line-verify-${{ github.ref }}", "line-verify", "concurrency は `group: line-verify-${{ github.ref }}` と `cancel-in-progress: true` だけにします"},
+		"Pull Request の一覧まで読める":    {"      contents: read\n", "      contents: read\n      pull-requests: read\n", "job `line-gate` の permissions は `actions: read`、`contents: read` だけにします"},
 		"actions を読めない":            {"      actions: read\n", "", "job `line-gate` の permissions は `actions: read`、`contents: read` だけにします"},
 		"問い合わせの時間切れより先に打ち切られる":     {"timeout-minutes: 70", "timeout-minutes: 60", "job `line-gate` の timeout-minutes は 60 より大きい整数にします"},
 		"ほかの commit を checkout する": {"          persist-credentials: false\n", "          persist-credentials: false\n          ref: main\n", "job `line-gate` の 1 番目の step は with が `persist-credentials: false` だけの actions/checkout にします"},
@@ -230,8 +232,10 @@ func Test_pollJobKeyFindings(t *testing.T) {
 		"if を持てない":              {"    runs-on: x\n", "    runs-on: x\n    if: always()\n", "に if: を置けません"},
 		"job の env を持てない":       {"    runs-on: x\n", "    runs-on: x\n    env:\n      A: b\n", "に env: を置けません"},
 		"失敗を無視できない":             {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "に continue-on-error: を置けません"},
-		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read` だけにします"},
-		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n", "", "の permissions は"},
+		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
+		"Pull Request の一覧を読めない": {"      pull-requests: read\n", "", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
+		"Pull Request へ書ける":     {"      pull-requests: read\n", "      pull-requests: write\n", "の permissions は"},
+		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n      pull-requests: read\n", "", "の permissions は"},
 		"問い合わせの時間切れと同じ時間は短い":    {"timeout-minutes: 70", "timeout-minutes: 60", "の timeout-minutes は 60 より大きい整数にします"},
 		"timeout-minutes を書かない": {"    timeout-minutes: 70\n", "", "の timeout-minutes は 60 より大きい整数にします"},
 	} {

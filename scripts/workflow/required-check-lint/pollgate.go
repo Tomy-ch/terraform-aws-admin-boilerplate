@@ -60,7 +60,7 @@ var gatePoll = pollSpec{
 		"GITHUB_TOKEN: ${{ github.token }}",
 	}),
 	group: "pr-gate-${{ github.ref }}",
-	perms: map[string]string{"actions": "read", "contents": "read"},
+	perms: map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"},
 }
 
 // pollMinutes は、問い合わせの時間切れ（ADR-0603 決定18）。判定の job の timeout-minutes はこれより長くする —— 先に job が

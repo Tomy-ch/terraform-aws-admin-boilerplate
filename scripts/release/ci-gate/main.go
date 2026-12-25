@@ -65,6 +65,7 @@ type options struct {
 	ref     string
 	output  string
 	summary string
+	start   time.Time // このプログラムの起動
 }
 
 func run(args []string, g gitReader, getenv func(string) string, out io.Writer) error {
@@ -79,7 +80,7 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 	sub := args[0]
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
 	fs.SetOutput(out)
-	var o options
+	o := options{start: c.now()}
 	fs.StringVar(&o.declRev, "decl-rev", "", "宣言を読む rev（Pull Request では base の commit）")
 	fs.StringVar(&o.base, "base", "", "差分の基点の commit")
 	fs.StringVar(&o.merge, "merge", "", "changes・poll: Pull Request の merge commit。base と宣言をその第1の親から読む（--decl-rev・--base の代わり）")
@@ -321,7 +322,8 @@ func writeChanges(output string, should []string, nFiles int, notes []string, ou
 	return nil
 }
 
-// report は判定の表を out と summary へ全件書き、verdict を返す。notes は表の前に1行ずつ書く。
+// report は判定の表を out と summary へ全件書き、verdict を返す。notes は表の前に1行ずつ書く。不合格なら、失敗した job と step、
+// 次の一手の案内（[advice]）を表の後に書く。
 func report(summary, title string, rows []row, verdict error, out io.Writer, notes ...string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## %s\n\n", title)
@@ -330,14 +332,14 @@ func report(summary, title string, rows []row, verdict error, out io.Writer, not
 	}
 	fmt.Fprint(&b, "| 検査 | 合否に数える | 走るべき | 結果 | 判定 |\n| --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
-		mark := "✅"
-		if !r.OK {
-			mark = "❌"
-		}
-		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.Name, yesNo(r.Required), yesNo(r.Should), r.Result, mark)
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s |\n", r.Name, yesNo(r.Required), yesNo(r.Should), resultCell(r), mark(r))
 	}
 	if verdict != nil {
 		fmt.Fprintf(&b, "\n❌ %v\n", verdict)
+		writeFailedJobs(&b, rows)
+		for _, line := range advice(rows) {
+			fmt.Fprintf(&b, "\n💡 %s\n", line)
+		}
 	} else {
 		fmt.Fprintf(&b, "\n✅ %d 件を確かめました\n", len(rows))
 	}
@@ -353,6 +355,48 @@ func report(summary, title string, rows []row, verdict error, out io.Writer, not
 		}
 	}
 	return verdict
+}
+
+// mark は、表の判定の欄。合否に数えない検査は、結果によらず - にする。
+func mark(r row) string {
+	switch {
+	case !r.Required:
+		return "-"
+	case r.State == stateOK:
+		return "✅"
+	case r.State == statePending:
+		return "⏳"
+	}
+	return "❌"
+}
+
+// resultCell は、表の結果の欄。run の URL が分かれば、run へのリンクにする。
+func resultCell(r row) string {
+	if r.URL == "" {
+		return r.Result
+	}
+	return "[" + r.Result + "](" + r.URL + ")"
+}
+
+// advice は、合格しなかった、合否に数える検査の状態ごとの、次の一手の案内。
+func advice(rows []row) []string {
+	seen := map[runState]bool{}
+	for _, r := range rows {
+		if r.Required && (r.RunID != 0 || r.State == stateNotMade) {
+			seen[r.State] = true
+		}
+	}
+	var out []string
+	if seen[stateFailed] {
+		out = append(out, "失敗した検査だけを走り直したときは、その検査が成功した後で、この gate も走り直してください。この gate は、検査の走り直しでは起動しません。")
+	}
+	if seen[stateNotMade] {
+		out = append(out, "run の作成が遅れただけなら、この gate を走り直すと合格します。")
+	}
+	if seen[stateAmbiguous] {
+		out = append(out, "同じ head の commit を別の base へ出した Pull Request が在ると、どちらの run か決められません。その Pull Request を閉じてから新しい commit を push すると分かれます。")
+	}
+	return out
 }
 
 func yesNo(v bool) string {
@@ -377,13 +421,13 @@ func envRuns(getenv func(string) string) (runsAPI, error) {
 }
 
 // gateCreated は、環境変数 GITHUB_RUN_ID の run（gate 自身）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
-// rate limit で拒まれたら c で deadline まで待って読み直す。
-func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock, deadline time.Time) (time.Time, error) {
+// rate limit で拒まれたとき・一時的に失敗したときの読み直しは [createdWithRetry]。
+func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock, deadline time.Time, out io.Writer) (time.Time, error) {
 	id, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
 	if err != nil || id <= 0 {
 		return time.Time{}, xerrors.Wrapf(errUsage, "GITHUB_RUN_ID=%q が gate の run の ID ではありません", getenv("GITHUB_RUN_ID"))
 	}
-	return createdWithRetry(ctx, c, deadline, func(ctx context.Context) (time.Time, error) { return api.created(ctx, id) })
+	return createdWithRetry(ctx, c, deadline, out, func(ctx context.Context) (time.Time, error) { return api.created(ctx, id) })
 }
 
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
@@ -393,13 +437,25 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline)
+	own, err := readOwnPull(getenv("GITHUB_EVENT_PATH"), o.head, o.baseRef)
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{ref: ref, deadline: deadline}, out)
+	ctx := context.Background()
+	deadline := o.start.Add(pollTimeout)
+	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
+	if err != nil {
+		return err
+	}
+	exps := expectations(p.judged, p.should)
+	q := runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}
+	since := created.Add(-staleMargin)
+	list := attributed(api.list, api.pulls, own, since, func(runs []wfRun) bool {
+		_, v, _ := evaluate(exps, latestRuns(runs, q, since), o.start, c.now())
+		return v == pollPass
+	})
+	rows, verdict := pollRuns(ctx, list, c, exps, q, window{created: created, start: o.start, deadline: deadline}, out)
+	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
 
@@ -414,12 +470,13 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
 	}
 	ctx := context.Background()
-	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline)
+	deadline := o.start.Add(pollTimeout)
+	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
 	tree := checksdecl.Decl{Checks: d.TreeCheckDecls()}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{ref: ref, deadline: deadline}, out)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{created: created, start: o.start, deadline: deadline}, out)
+	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, "line-gate", rows, verdict, out)
 }

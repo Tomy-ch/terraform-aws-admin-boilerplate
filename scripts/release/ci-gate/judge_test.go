@@ -213,8 +213,8 @@ func Test_judgeNeeds(t *testing.T) {
 		rows, err := judgeNeeds(map[string]need{"b": {Result: "success"}, "a": {Result: "success"}})
 		require.NoError(t, err)
 		assert.Equal(t, []row{
-			{Name: "a", Required: true, Should: true, Result: "success", OK: true},
-			{Name: "b", Required: true, Should: true, Result: "success", OK: true},
+			{Name: "a", Required: true, Should: true, Result: "success", State: stateOK},
+			{Name: "b", Required: true, Should: true, Result: "success", State: stateOK},
 		}, rows)
 	})
 
@@ -231,7 +231,7 @@ func Test_judgeNeeds(t *testing.T) {
 			require.ErrorIs(t, err, errFailed)
 			require.Len(t, rows, 2)
 			assert.Equal(t, row{Name: "b", Required: true, Should: true, Result: b.Result}, rows[1])
-			assert.True(t, rows[0].OK)
+			assert.Equal(t, stateOK, rows[0].State)
 		})
 	}
 
