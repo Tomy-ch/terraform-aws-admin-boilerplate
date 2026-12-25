@@ -5,7 +5,7 @@
 # 履歴の commit に残っており、URI 検出器に当たる。実在しないホストの値で、作業ツリーでは
 # password を持たない形に直してある。
 # 撤回: 当該 commit が履歴から無くなったとき（履歴の書き換えは人の判断。ADR-0302 決定13）。
-^scripts/toolchain/tool-cooldown/main_test\.go$
+^scripts/tool-cooldown/main_test\.go$
 
 # sonarcloud:replace-begin
 # sonarcloud:replace-with
