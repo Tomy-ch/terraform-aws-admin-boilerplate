@@ -35,9 +35,9 @@ var (
 	// 出力の status を書く step か。検査の失敗を status=failure に書いて exit 0 する step は、outcome では落ちを読めない。
 	writesStatus = regexp.MustCompile(`(?m)echo "status=`)
 	// 選びの欄の形。step の if: の末尾の選びの式をそのまま写し、選ばれたかを selected・unselected で返す。
-	selection = regexp.MustCompile(`^\$\{\{ (\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
+	selection = regexp.MustCompile(`^\$\{\{ (\(needs\.select\.outputs\.run == '' \|\| contains\(fromJSON\(needs\.select\.outputs\.run\), '[a-z0-9-]+:[a-z0-9-]+'\)\)) && 'selected' \|\| 'unselected' \}\}$`)
 	// step の if: の中の選びの式。
-	stepSelection = regexp.MustCompile(`\(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
+	stepSelection = regexp.MustCompile(`\(needs\.select\.outputs\.run == '' \|\| contains\(fromJSON\(needs\.select\.outputs\.run\), '[a-z0-9-]+:[a-z0-9-]+'\)\)`)
 )
 
 // guard は、runner の封じ込めが成ったことの条件。
@@ -193,7 +193,7 @@ func partIfMessages(st judgeStepNode) []string {
 	if sel == "" || strings.TrimPrefix(c, guard+" && ") == partPrefix+sel {
 		return nil
 	}
-	return []string{fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、入力が空でも走らないことがあります", st.id, guard, partPrefix, guard)}
+	return []string{fmt.Sprintf("部分の step `%s` の if: は `%s && %s<選びの式>`（`%s && ` は省いてよい）にします。ほかの条件を足すと、選びが空でも走らないことがあります", st.id, guard, partPrefix, guard)}
 }
 
 // rowMessages は、RESULTS の行 rows と、判定の対象の step judged（並び order）の食い違いを文で返します。

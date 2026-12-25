@@ -13,17 +13,16 @@ import (
 	"scripts/lib/lintreport"
 )
 
-// partRefInIf は、step の if: の中で入力 selected の中身を名指す字面。部分の名前を1つ目の部分一致で取る。
-var partRefInIf = regexp.MustCompile(`contains\(fromJSON\(inputs\.selected\), '([^']*)'\)`)
+// partRefInIf は、step の if: の中で選び（[checksdecl.SelectedRun]）の中身を名指す字面。部分の名前を1つ目の部分一致で取る。
+var partRefInIf = regexp.MustCompile(`contains\(fromJSON\(` + regexp.QuoteMeta(checksdecl.SelectedRun) + `\), '([^']*)'\)`)
 
 // partsFindings は、部分を持つ検査ごとに、その workflow の step の選びが宣言の部分と一致することを確かめます。
 //
 //   - 宣言の部分のそれぞれに、if: の末尾にその部分の選びの式（[checksdecl.PartSelection]）を持ち、id と run を持つ step が
 //     1つ以上ある。その結果を判定が読むことは actions-cutoff-lint が見る
-//   - 入力 selected を読む if: は、宣言の部分のどれかの選びの式をそのまま持つ。入力が空のとき全部を走らせる形を崩した式、
-//     宣言に無い部分、他の検査の部分を名指す式は、gate でない呼び手（全部を走らせる）でもその step を飛ばしうる
-//
-// 呼び手が渡す selected の値と、呼ばれる側が入力を宣言することは、check-callers の区間（[checkcallers.Render]）が持つ。
+//   - 選びを読む if: は、宣言の部分のどれかの選びの式をそのまま持つ。選びが空のとき全部を走らせる形を崩した式、宣言に
+//     無い部分、他の検査の部分を名指す式は、全部を走らせる起動でもその step を飛ばしうる
+//   - 選びを書く job が、決めた形である（[selectJobFindings]）
 func partsFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, c := range in.decl.Checks {
@@ -39,6 +38,7 @@ func partsFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool
 			continue
 		}
 		findings = append(findings, workflowPartsFindings(c, d)...)
+		findings = append(findings, selectJobFindings(d, in.download)...)
 	}
 	return findings
 }
@@ -52,6 +52,12 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 	want := map[string]string{}
 	for _, p := range c.Parts {
 		want[checksdecl.PartRef(c.Name, p.Name)] = checksdecl.PartSelection(c.Name, p.Name)
+	}
+	_, on := lookup(d.root, "on")
+	_, call := lookup(on, "workflow_call")
+	_, inputs := lookup(call, "inputs")
+	if k, _ := lookup(inputs, "selected"); k != nil {
+		add(k.Line, "入力 selected を持てません。部分は job `%s` が選び、呼び手は選びを渡しません", checksdecl.SelectJob)
 	}
 	seen := map[string]bool{}
 	for _, j := range d.jobs {
@@ -76,17 +82,17 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 	return findings
 }
 
-// stepPartRef は、step st の if: が入力 selected を読むなら、それが選ぶ部分の字面を返します。if: が宣言の部分（want: 字面 →
-// 選びの式）の選びの式を末尾にちょうど1つ持つ形でなければ、その行と理由の文を返す。selected を読まない step は空を返す。
+// stepPartRef は、step st の if: が選びを読むなら、それが選ぶ部分の字面を返します。if: が宣言の部分（want: 字面 →
+// 選びの式）の選びの式を末尾にちょうど1つ持つ形でなければ、その行と理由の文を返す。選びを読まない step は空を返す。
 func stepPartRef(st *yaml.Node, want map[string]string) (ref string, line int, msg string) {
 	_, v := lookup(st, "if")
-	if v == nil || v.Kind != yaml.ScalarNode || !strings.Contains(v.Value, "inputs.selected") {
+	if v == nil || v.Kind != yaml.ScalarNode || !strings.Contains(v.Value, checksdecl.SelectedRun) {
 		return "", 0, ""
 	}
 	cond := strings.TrimSpace(unwrapExpr(v.Value))
 	refs := partRefInIf.FindAllStringSubmatch(cond, -1)
 	if len(refs) != 1 {
-		return "", v.Line, fmt.Sprintf("入力 selected を読む if: は、部分の選びの式をちょうど1つ持ちます（%d 個）", len(refs))
+		return "", v.Line, fmt.Sprintf("選びを読む if: は、部分の選びの式をちょうど1つ持ちます（%d 個）", len(refs))
 	}
 	ref = refs[0][1]
 	sel, ok := want[ref]
@@ -94,7 +100,7 @@ func stepPartRef(st *yaml.Node, want map[string]string) (ref string, line int, m
 	case !ok:
 		return "", v.Line, fmt.Sprintf("if: が、宣言に無い部分 `%s` を選びます（宣言の部分: %s）", ref, strings.Join(sortedKeys(want), ", "))
 	case !strings.HasSuffix(cond, "&& "+sel):
-		return "", v.Line, fmt.Sprintf("部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（入力が空なら全部を走らせる形）", ref, sel)
+		return "", v.Line, fmt.Sprintf("部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（選びが空なら全部を走らせる形）", ref, sel)
 	}
 	return ref, v.Line, ""
 }

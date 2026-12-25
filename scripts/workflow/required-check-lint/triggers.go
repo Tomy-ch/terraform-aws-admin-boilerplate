@@ -83,11 +83,16 @@ func generatedFindings(d wfDoc, want checktriggers.Regions) []lintreport.Finding
 // docSource は、workflow d の本文を返します。
 func docSource(d wfDoc) []byte { return []byte(strings.Join(d.lines, "\n")) }
 
-// callable は、線の検証と定期の検証が呼ぶ検査の workflow のファイル名の集合を返します。
+// callable は、線の検証と定期の検証か、検査をまとめる workflow（[checkGroups]）が呼ぶ検査の workflow のファイル名の集合を返します。
 func callable(d checksdecl.Decl) map[string]bool {
 	out := map[string]bool{}
 	for _, c := range treeChecks(d) {
 		out[c.Workflow] = true
+	}
+	for _, g := range checkGroups(d) {
+		for _, c := range g.checks {
+			out[c.Workflow] = true
+		}
 	}
 	return out
 }

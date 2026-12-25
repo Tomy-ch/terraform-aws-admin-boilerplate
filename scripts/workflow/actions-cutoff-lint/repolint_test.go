@@ -19,7 +19,7 @@ import (
 const repoLintFile = "../../../.github/workflows/repo-lint.yaml"
 
 // selectionRef は、選びの欄の式から部分の字面を取る。
-var selectionRef = regexp.MustCompile(`^\$\{\{ \(inputs\.selected == '' \|\| contains\(fromJSON\(inputs\.selected\), '([^']+)'\)\) && 'selected' \|\| 'unselected' \}\}$`)
+var selectionRef = regexp.MustCompile(`^\$\{\{ \(needs\.select\.outputs\.run == '' \|\| contains\(fromJSON\(needs\.select\.outputs\.run\), '([^']+)'\)\) && 'selected' \|\| 'unselected' \}\}$`)
 
 // judgeRow は、実物の RESULTS の1行。value は結果の欄の、sel は選びの欄の字面。
 type judgeRow struct{ name, value, sel string }
@@ -58,7 +58,7 @@ func repoLintJudge(t *testing.T) (string, []judgeRow) {
 	return "", nil
 }
 
-// evalSelection は、選びの欄 sel を、入力 selected の値 input で GitHub Actions の式として評価した結果を返します。
+// evalSelection は、選びの欄 sel を、選びの値 input で GitHub Actions の式として評価した結果を返します。
 func evalSelection(t *testing.T, sel, input string) string {
 	t.Helper()
 	if sel == "selected" {
@@ -220,7 +220,7 @@ func Test_repoLintJudge_selection(t *testing.T) {
 	_, rows := repoLintJudge(t)
 	require.NotEmpty(t, rows)
 
-	t.Run("入力が空なら、検査の step の if: の選びがどれも真で、その集合が RESULTS の行と一致する", func(t *testing.T) {
+	t.Run("選びが空なら、検査の step の if: の選びがどれも真で、その集合が RESULTS の行と一致する", func(t *testing.T) {
 		t.Parallel()
 		ids := stepSelectionIDs(t, "")
 		var refs []string
@@ -261,7 +261,7 @@ func Test_repoLintJudge_allSelected(t *testing.T) {
 	script, rows := repoLintJudge(t)
 	require.NotEmpty(t, rows)
 
-	t.Run("全部を走らせる呼び手（入力が空）では、どの step も選ばれる", func(t *testing.T) {
+	t.Run("全部を走らせる呼び手（選びが空）では、どの step も選ばれる", func(t *testing.T) {
 		t.Parallel()
 		for _, r := range rows {
 			assert.Equal(t, "selected", evalSelection(t, r.sel, ""), r.name)
@@ -270,7 +270,7 @@ func Test_repoLintJudge_allSelected(t *testing.T) {
 		assert.True(t, ok, out)
 	})
 
-	t.Run("入力が空で、1つの step でも走らなければ落とす", func(t *testing.T) {
+	t.Run("選びが空で、1つの step でも走らなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		for _, skip := range rows {
 			ok, out := runJudge(t, script, rows, "", func(r judgeRow, sel string) stepRun {
@@ -303,7 +303,7 @@ func Test_repoLintJudge_partial(t *testing.T) {
 		assert.Contains(t, out, "選ばれた部分の step が1つもありません")
 	})
 
-	t.Run("入力が空で1つの step が飛べば、その step の名前で落とす", func(t *testing.T) {
+	t.Run("選びが空で1つの step が飛べば、その step の名前で落とす", func(t *testing.T) {
 		t.Parallel()
 		ok, out := runJudge(t, script, rows, "", func(r judgeRow, sel string) stepRun {
 			if r.name == "tidy-check" {

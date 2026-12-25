@@ -236,14 +236,22 @@ func sameSet(a, b []string) bool {
 	return true
 }
 
-// PartRef は、検査 check の部分 part を、gate の changes の job の出力（run）と、束の workflow の step の選びで名指す字面。
+// PartRef は、検査 check の部分 part を、[SelectJob] の出力 run と、束の workflow の step の選びで名指す字面。
 func PartRef(check, part string) string { return check + ":" + part }
 
-// PartSelection は、束の workflow で部分 part の step の if: の末尾に && で置く選びの式。入力 selected が空（gate でない
-// 呼び手か、changes の job が落ちた gate）なら真で、全部の部分を走らせる。
-func PartSelection(check, part string) string {
-	return "(inputs.selected == '' || contains(fromJSON(inputs.selected), '" + PartRef(check, part) + "'))"
+// SelectJob は、変更から走らせる検査か部分を選ぶ job の id。選んだものの JSON の配列を、出力 run に書く。
+const SelectJob = "select"
+
+// SelectedRun は、[SelectJob] を needs に持つ job が、選びを読む式。Pull Request でない起動では空になる。
+const SelectedRun = "needs." + SelectJob + ".outputs.run"
+
+// Selection は、検査か部分の名前 name が選ばれたかの式。選びが空なら真で、全部を走らせる。
+func Selection(name string) string {
+	return SelectedRun + " == '' || contains(fromJSON(" + SelectedRun + "), '" + name + "')"
 }
+
+// PartSelection は、束の workflow で部分 part の step の if: の末尾に && で置く選びの式。
+func PartSelection(check, part string) string { return "(" + Selection(PartRef(check, part)) + ")" }
 
 // Unit は、宣言の検査か部分の名前 name の、paths と、それを走らせる workflow を返します。無ければ ok が false。
 func (d Decl) Unit(name string) (paths []string, workflow string, ok bool) {

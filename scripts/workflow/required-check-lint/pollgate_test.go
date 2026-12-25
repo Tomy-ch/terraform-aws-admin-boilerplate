@@ -170,9 +170,9 @@ func Test_pollStepsFindings(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"Pull Request の head を checkout する": {"          ref: ${{ github.event.pull_request.base.sha }}\n", "          ref: ${{ github.event.pull_request.head.sha }}\n", "の 1 番目の step は ref が"},
-		"checkout に ref が無い":                {"          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の 1 番目の step は ref が"},
-		"checkout が別のリポジトリを取る":              {"          fetch-depth: 0\n", "          fetch-depth: 0\n          repository: a/b\n", "の 1 番目の step は ref が"},
+		"Pull Request の head を checkout する": {"          ref: ${{ github.event.pull_request.base.sha }}\n", "          ref: ${{ github.event.pull_request.head.sha }}\n", "の 1 番目の step は with が"},
+		"checkout に ref が無い":                {"          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の 1 番目の step は with が"},
+		"checkout が別のリポジトリを取る":              {"          fetch-depth: 0\n", "          fetch-depth: 0\n          repository: a/b\n", "の 1 番目の step は with が"},
 		"checkout の後に木を替える step":            {"      - uses: actions/setup-go@x\n", "      - run: git checkout FETCH_HEAD\n      - uses: actions/setup-go@x\n", "の 2 番目の step は actions/setup-go にします"},
 		"判定の後の step":                        {"        run: make ci-gate-poll RUNNER_MODE=host\n", "        run: make ci-gate-poll RUNNER_MODE=host\n      - run: echo done\n", "に余分な step があります"},
 		"判定の step が無い":                      {"      - name: Judge\n        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASE_REF: ${{ github.base_ref }}\n          GITHUB_TOKEN: ${{ github.token }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n        run: make ci-gate-poll RUNNER_MODE=host\n", "", "に 4 番目の step（"},

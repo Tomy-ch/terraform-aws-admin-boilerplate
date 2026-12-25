@@ -195,6 +195,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	}
 	findings = append(findings, removedFindings(in, byName, failed)...) // remover:line
 	findings = append(findings, partsFindings(in, byName, failed)...)
+	findings = append(findings, groupFindings(in, want, byName, failed)...)
 	if d, ok := byName[lineVerifyFile]; ok {
 		findings = append(findings, lineVerifyTriggerFindings(d)...)
 	}
@@ -205,7 +206,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, calledFindings(in, byName, failed)...)
 	findings = append(findings, sharedWorkflowFindings(in.decl, in.checksPath)...)
 	findings = append(findings, undeclaredStartFindings(docs, prStarters(in.decl, want), in.branches)...)
-	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download, prStarters(in.decl, want))...)
+	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
 	findings = append(findings, sourceJobFindings(in.contexts, docs)...)
 	findings = append(findings, lockFindings(docs)...)
 	findings = append(findings, orderFindings(in.branches, in.workflowsDir, byName, failed)...)
@@ -1443,7 +1444,7 @@ func calledFindings(in gateInput, byName map[string]wfDoc, failed map[string]boo
 
 // calledWorkflowFindings は、検査の workflow 1つを検査します（決定17・19）。走らせるかどうかは宣言だけが決めるので、job は
 // if: で skip しない。job の if: は、前の job の失敗でも走らせる always() だけを許す。取り消しの単位は、生成した workflow の
-// concurrency（[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。called が真（線の検証と定期の検証が
+// concurrency（[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。called が真（ほかの workflow が
 // 呼ぶ）なら、workflow_call を持つことも課す。
 func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -1452,7 +1453,7 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	}
 
 	if _, ok := d.event("workflow_call"); called && !ok {
-		add(1, "に workflow_call トリガーがありません。線の検証と定期の検証が呼びます")
+		add(1, "に workflow_call トリガーがありません。線の検証か、検査をまとめる workflow が呼びます")
 	}
 	for _, j := range d.jobs {
 		if k, v := j.get("if"); k != nil && !isAlways(v) {
@@ -1526,9 +1527,8 @@ func jobName(j wfJob) string {
 // always() にし、make ci-needs-judge だけで判定する。本体を required の context にすると、検出の job の失敗で skip
 // された本体が成功として数えられる。同じ workflow に本体がちょうど1つ無ければ違反にする。逆向きに、pull_request で
 // 起動する workflow の本体が、宣言の context を持たないことも落とす —— 宣言から落ちた root の plan は、赤でも
-// merge を止めない。gated（gate が run ごと待つ workflow のファイル名）の本体は、判定の job が無くても落ちれば gate が落ちるので、
-// 逆向きの検査から除く。報告する job が無いことは [directFindings] が見る。
-func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, download gomodules.Download, gated map[string]bool) []lintreport.Finding {
+// merge を止めない。報告する job が無いことは [directFindings] が見る。
+func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, download gomodules.Download) []lintreport.Finding {
 	contexts, findings := planContexts(decl, checksPath)
 	for _, d := range docs {
 		_, pr := d.event("pull_request")
@@ -1537,7 +1537,7 @@ func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, do
 				findings = append(findings, planJudgeJobFindings(d, j, download)...)
 				continue
 			}
-			if pr && !gated[filepath.Base(d.file)] {
+			if pr {
 				findings = append(findings, unjudgedPlanFindings(d, j, contexts, checksPath)...)
 			}
 		}

@@ -13,19 +13,17 @@ import (
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
 // bundleSrc は、部分 one と two を1つずつの step で選ぶ workflow。
-const bundleSrc = `on:
-  workflow_call:
-jobs:
-  b:
+const bundleSrc = "on:\n  workflow_call:\njobs:\n" + selectJobSrc + `  b:
+    needs: select
     runs-on: x
     steps:
       - id: setup
         run: "true"
       - id: one
-        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+        if: "!cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:one'))"
         run: make one
       - id: two
-        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))"
+        if: "!cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))"
         run: make two
 `
 
@@ -85,6 +83,16 @@ func Test_partsFindings(t *testing.T) {
 			src:   strings.Replace(strings.Replace(bundleSrc, "      - id: two\n", "      - uses: ./.github/actions/upsert-pr-comment\n", 1), "        run: make two\n", "", 1),
 			want:  "部分 `b:two` を選び、id と run を持つ検査の step がありません",
 		},
+		"使わない入力 selected を持てば落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "  workflow_call:\n", "  workflow_call:\n    inputs:\n      selected:\n        type: string\n", 1),
+			want:  "入力 selected を持てません",
+		},
+		"選びの job の形を崩せば落とす": {
+			check: bundleCheck("one", "two"),
+			src:   strings.Replace(bundleSrc, "      run: ${{ steps.changes.outputs.run }}\n", "      run: '[]'\n", 1),
+			want:  "job `select` の outputs は",
+		},
 		"宣言に無い部分を選ぶ step を落とす": {
 			check: bundleCheck("one"),
 			src:   bundleSrc,
@@ -95,10 +103,10 @@ func Test_partsFindings(t *testing.T) {
 			src:   strings.Replace(bundleSrc, "'b:two'", "'a:two'", 1),
 			want:  "宣言に無い部分 `a:two` を選びます",
 		},
-		"入力が空でも走る形を崩した式を落とす": {
+		"選びが空でも走る形を崩した式を落とす": {
 			check: bundleCheck("one", "two"),
-			src:   strings.Replace(bundleSrc, "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))", "contains(fromJSON(inputs.selected), 'b:two')", 1),
-			want:  "末尾に、`&& (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))` をそのまま置いてください",
+			src:   strings.Replace(bundleSrc, "(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))", "contains(fromJSON(needs.select.outputs.run), 'b:two')", 1),
+			want:  "末尾に、`&& (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))` をそのまま置いてください",
 		},
 		"選びの式の後ろに条件を足せば落とす": {
 			check: bundleCheck("one", "two"),
@@ -107,12 +115,12 @@ func Test_partsFindings(t *testing.T) {
 		},
 		"選びの式を2つ持つ if: を落とす": {
 			check: bundleCheck("one", "two"),
-			src:   strings.Replace(bundleSrc, "'b:two'))\"", "'b:two')) && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", 1),
+			src:   strings.Replace(bundleSrc, "'b:two'))\"", "'b:two')) && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))\"", 1),
 			want:  "ちょうど1つ持ちます（2 個）",
 		},
-		"selected を読むのに部分を名指さない式を落とす": {
+		"選びを読むのに部分を名指さない式を落とす": {
 			check: bundleCheck("one", "two"),
-			src:   strings.Replace(bundleSrc, "if: \"!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))\"", "if: inputs.selected != ''", 1),
+			src:   strings.Replace(bundleSrc, "if: \"!cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))\"", "if: needs.select.outputs.run != ''", 1),
 			want:  "ちょうど1つ持ちます（0 個）",
 		},
 	} {

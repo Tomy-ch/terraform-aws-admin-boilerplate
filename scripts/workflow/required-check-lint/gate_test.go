@@ -2258,13 +2258,13 @@ func Test_planJudgeFindings(t *testing.T) {
 
 	t.Run("判定の job が本体だけを待ち、make ci-needs-judge だけで判定すれば違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{}, nil)))
+		assert.Empty(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{})))
 	})
 
 	t.Run("plan_env を持たない検査の contexts は判定の対象にせず、Pull Request の本体を宣言の外として落とす", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "x.yaml", Contexts: []string{"plan-dev-identity"}}}}
-		got := messages(planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "run: echo\n  run-plan-dev-workload")}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "run: echo\n  run-plan-dev-workload")}, gomodules.Download{}))
 		assert.Contains(t, got, "job `run-plan-dev-identity` は Pull Request で make ci-plan-dev-identity を走らせますが、checks.json の plan_env を持つ検査の contexts に `plan-dev-identity` がありません")
 		assert.NotContains(t, got, "判定の step")
 	})
@@ -2273,7 +2273,7 @@ func Test_planJudgeFindings(t *testing.T) {
 	t.Run("宣言から root の context が落ちれば、その本体を違反にする", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity"}}}}
-		got := planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{}, nil)
+		got := planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{})
 		require.Len(t, got, 1, messages(got))
 		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが")
 	})
@@ -2282,7 +2282,7 @@ func Test_planJudgeFindings(t *testing.T) {
 	t.Run("宣言の context の本体が、判定の job の無い別の workflow にもあれば違反", func(t *testing.T) {
 		t.Parallel()
 		other := parsed(t, "wf/extra.yaml", "on:\n  pull_request:\njobs:\n  extra-plan:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-workload RUNNER_MODE=host\n")
-		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", ""), other}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", ""), other}, gomodules.Download{}))
 		assert.Contains(t, got, "job `extra-plan` は Pull Request で make ci-plan-dev-workload を走らせますが、同じ workflow に判定の job `plan-dev-workload` がありません")
 	})
 
@@ -2290,7 +2290,7 @@ func Test_planJudgeFindings(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity"}}}}
 		d := doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make RUNNER_MODE=host ci-plan-dev-workload\n")
-		got := planJudgeFindings(decl, "checks.json", []wfDoc{d}, gomodules.Download{}, nil)
+		got := planJudgeFindings(decl, "checks.json", []wfDoc{d}, gomodules.Download{})
 		require.Len(t, got, 1, messages(got))
 		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが、checks.json の plan_env を持つ検査の contexts に `plan-dev-workload` がありません")
 	})
@@ -2299,14 +2299,14 @@ func Test_planJudgeFindings(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev"}}}
 		called := parsed(t, "wf/terraform-plan-dev.yaml", "on:\n  workflow_call:\njobs:\n  dev-identity:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")
-		assert.Empty(t, planJudgeFindings(decl, "checks.json", []wfDoc{called}, gomodules.Download{}, nil))
+		assert.Empty(t, planJudgeFindings(decl, "checks.json", []wfDoc{called}, gomodules.Download{}))
 	})
 
 	t.Run("context が plan-<plan_env>-<root> の形でなければ違反", func(t *testing.T) {
 		t.Parallel()
 		for _, ctx := range []string{"plan-stg-identity", "dev-identity", "plan-dev-"} {
 			decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{ctx}}}}
-			got := messages(planJudgeFindings(decl, "checks.json", nil, gomodules.Download{}, nil))
+			got := messages(planJudgeFindings(decl, "checks.json", nil, gomodules.Download{}))
 			assert.Contains(t, got, "検査 `terraform-plan-dev` の context `"+ctx+"` は `plan-dev-<root>` の形にします", ctx)
 		}
 	})
@@ -2315,7 +2315,7 @@ func Test_planJudgeFindings(t *testing.T) {
 	t.Run("入口の名前を引数や表示に持つだけの job は本体に数えない", func(t *testing.T) {
 		t.Parallel()
 		for _, run := range []string{"echo make ci-plan-dev-identity RUNNER_MODE=host", "make ci-plan-dev-identity RUNNER_MODE=host || true", "make -n ci-plan-dev-identity RUNNER_MODE=host"} {
-			got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: "+run+"\n")}, gomodules.Download{}, nil))
+			got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: "+run+"\n")}, gomodules.Download{}))
 			assert.Contains(t, got, "make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 0）", run)
 		}
 	})
@@ -2336,20 +2336,20 @@ func Test_planJudgeFindings(t *testing.T) {
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, c.from, c.to)}, gomodules.Download{}, nil)), c.want)
+			assert.Contains(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, c.from, c.to)}, gomodules.Download{})), c.want)
 		})
 	}
 
 	// 本体が無い判定の job は、何も見ずに合格を報告する。
 	t.Run("同じ workflow に本体が無ければ違反", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: echo\n")}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: echo\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "job `plan-dev-identity` の workflow に、make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 0）")
 	})
 
 	t.Run("本体が2つ在れば違反", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 2）")
 	})
 
@@ -2357,22 +2357,14 @@ func Test_planJudgeFindings(t *testing.T) {
 	t.Run("判定の job が自分で plan を走らせれば、本体に数えずに違反", func(t *testing.T) {
 		t.Parallel()
 		self := doc(t, "        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "        run: make ci-plan-dev-identity RUNNER_MODE=host\n  run-plan-dev-workload")
-		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{self}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{self}, gomodules.Download{}))
 		assert.Contains(t, got, "job `plan-dev-identity` の steps に make の入口を起動する step は 1 件必要です（実際: 0）")
 		assert.NotContains(t, got, "（本体）が 1 件必要です")
 	})
 
-	t.Run("gate が run ごと待つ workflow の本体は、判定の job が無くても違反にしない", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "wf/terraform-plan-dev.yaml", "on:\n  pull_request:\njobs:\n  run:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-other RUNNER_MODE=host\n")
-		without := planJudgeFindings(checksdecl.Decl{}, "checks.json", []wfDoc{d}, gomodules.Download{}, nil)
-		require.Len(t, without, 1, "待たない workflow なら違反")
-		assert.Empty(t, planJudgeFindings(checksdecl.Decl{}, "checks.json", []wfDoc{d}, gomodules.Download{}, map[string]bool{"terraform-plan-dev.yaml": true}))
-	})
-
 	t.Run("入口の名前の前方だけ一致する job は本体に数えない", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity-x RUNNER_MODE=host\n")}, gomodules.Download{}, nil))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity-x RUNNER_MODE=host\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "（実際: 0）")
 	})
 }

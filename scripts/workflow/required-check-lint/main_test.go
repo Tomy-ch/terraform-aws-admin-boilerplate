@@ -231,6 +231,7 @@ func planJudgeTree() map[string]string {
 		Name: "terraform-plan-admin", Workflow: "terraform-plan-admin.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true), PlanEnv: "admin", Contexts: []string{"plan-admin-identity"},
 	})}
 	tree["wf/terraform-plan-admin.yaml"] = withTriggers(d, treeBranches, "terraform-plan-admin.yaml", "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n    permissions:\n      contents: read\n")
+	tree["wf/plan-gate.yaml"] = strings.NewReplacer("on:\n  pull_request:\n", "on:\n  workflow_dispatch:\n", "p1", "terraform-plan-admin").Replace(planSrc)
 	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
     needs: deploy-source-check-admin
     runs-on: x
@@ -381,7 +382,7 @@ func Test_run(t *testing.T) {
 			tree["actions/go-modules/action.yaml"] = goModulesAction
 			var out bytes.Buffer
 			require.NoError(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "検査 3 件と workflow 7 件")
+			assert.Contains(t, out.String(), "検査 3 件と workflow 8 件")
 		})
 	})
 

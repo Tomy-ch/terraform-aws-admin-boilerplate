@@ -23,7 +23,11 @@ type pollSpec struct {
 	// run と env は、判定の step の run: と env の全体。
 	run string
 	env map[string]string
-	// ref は、checkout する commit。Pull Request の木を checkout すると、判定のコードを Pull Request が替えられる。
+	// id と conds は、判定の step の id と、if: に置ける字面。id が空なら、どちらも置けない。
+	id    string
+	conds []string
+	// ref は、checkout する commit。gate は base を取る —— Pull Request の木を checkout すると、判定のコードを Pull Request が
+	// 替えられる。空なら ref を置けない。
 	ref string
 	// group は、workflow の concurrency の group。
 	group string
@@ -153,12 +157,20 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		add(j.line, "に steps の一覧がありません")
 		return
 	}
+	checkout := map[string]string{"fetch-depth": "0", "persist-credentials": "false"}
+	if s.ref != "" {
+		checkout["ref"] = s.ref
+	}
+	judge := "env が " + joinPairs(s.env) + " だけの `" + s.run + "`"
+	if s.id != "" {
+		judge = "id が " + s.id + "、if: が `" + strings.Join(s.conds, "` か `") + "`、" + judge
+	}
 	shapes := []struct {
 		what string
 		ok   func(*yaml.Node) bool
 	}{
-		{"ref が `" + s.ref + "`、fetch-depth が 0、persist-credentials が false の " + checkoutAction, func(st *yaml.Node) bool {
-			return usesStep(st, checkoutAction, map[string]string{"ref": s.ref, "fetch-depth": "0", "persist-credentials": "false"})
+		{"with が " + joinPairs(checkout) + " だけの " + checkoutAction, func(st *yaml.Node) bool {
+			return usesStep(st, checkoutAction, checkout)
 		}},
 		{setupGoAction, func(st *yaml.Node) bool {
 			return usesStep(st, setupGoAction, map[string]string{"go-version-file": "scripts/go.mod", "cache": "true", "cache-dependency-path": "scripts/go.sum"})
@@ -166,7 +178,7 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		{fetchModulesAction + "（か、それと同じ download）", func(st *yaml.Node) bool {
 			return download.MatchNode(st) || usesStep(st, fetchModulesAction, map[string]string{"cache": "false"})
 		}},
-		{"env が " + joinPairs(s.env) + " だけの `" + s.run + "`", func(st *yaml.Node) bool { return pollStep(st, s) }},
+		{judge, func(st *yaml.Node) bool { return pollStep(st, s) }},
 	}
 	rest := steps.Content[generatedTriple(d, j, steps):]
 	for i, want := range shapes {
@@ -179,7 +191,7 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		}
 	}
 	for _, st := range rest[min(len(rest), len(shapes)):] {
-		add(st.Line, "に余分な step があります。Pull Request の木を持ち込むか、判定の結果を変えられます")
+		add(st.Line, "に余分な step があります。判定の結果を変えられます")
 	}
 }
 
@@ -194,9 +206,18 @@ func usesStep(st *yaml.Node, action string, with map[string]string) bool {
 	return name == action && scalarMap(w, with)
 }
 
-// pollStep は、step st が s の判定の step（run: と env の全体が一致し、ほかの key は name だけ）かを返します。
+// pollStep は、step st が s の判定の step（run: と env の全体、id と if: が一致し、ほかの key は name だけ）かを返します。
 func pollStep(st *yaml.Node, s pollSpec) bool {
-	if st.Kind != yaml.MappingNode || !onlyKeys(st, "name", "env", "run") {
+	keys := []string{"name", "env", "run"}
+	if s.id != "" {
+		keys = append(keys, "id", "if")
+	}
+	if st.Kind != yaml.MappingNode || !onlyKeys(st, keys...) {
+		return false
+	}
+	_, id := lookup(st, "id")
+	_, cond := lookup(st, "if")
+	if s.id != "" && (scalarValue(id) != s.id || !slices.Contains(s.conds, strings.TrimSpace(unwrapExpr(scalarValue(cond))))) {
 		return false
 	}
 	_, r := lookup(st, "run")

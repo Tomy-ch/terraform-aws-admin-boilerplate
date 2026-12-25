@@ -443,15 +443,15 @@ func Test_workflowRuns(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"make t", "echo b"}, got, "job の名前の順に run だけを返し、name の字面は返さない")
 
-	src := "jobs:\n  j:\n    steps:\n      - if: \"x && contains(fromJSON(inputs.selected), 'c:a')\"\n        run: make a\n" +
-		"      - if: \"x && contains(fromJSON(inputs.selected), 'c:b')\"\n        run: make b\n      - run: make all\n"
+	src := "jobs:\n  j:\n    steps:\n      - if: \"x && contains(fromJSON(needs.select.outputs.run), 'c:a')\"\n        run: make a\n" +
+		"      - if: \"x && contains(fromJSON(needs.select.outputs.run), 'c:b')\"\n        run: make b\n      - run: make all\n"
 	got, err = workflowRuns("w", src, "c:a")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"make a"}, got, "部分 c:a を選ぶ step の run だけを返し、他の部分と選びの無い step を返さない")
 	got, err = workflowRuns("w", src, "c:z")
 	require.NoError(t, err)
 	assert.Empty(t, got)
-	_, err = workflowRuns("w", "jobs:\n  j:\n    steps:\n      - if: \"contains(fromJSON(inputs.selected), 'c:a')\"\n        run: [x]\n", "c:a")
+	_, err = workflowRuns("w", "jobs:\n  j:\n    steps:\n      - if: \"contains(fromJSON(needs.select.outputs.run), 'c:a')\"\n        run: [x]\n", "c:a")
 	require.ErrorIs(t, err, errUnreadable)
 
 	_, err = workflowRuns("w", "jobs: [\n", "")
