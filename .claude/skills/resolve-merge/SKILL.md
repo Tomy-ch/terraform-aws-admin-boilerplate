@@ -101,7 +101,7 @@ cache, and **a hand merge can leave an entry whose SHA never corresponded to tha
 — and downstream checks treat it as authoritative.
 
 **`pin-*-resolve` goes to the network and hits the cooldown.** If the window catches it, it is working correctly
-(`repo-ops` §6). Do not force it through.
+(`repo-ops` §5). Do not force it through.
 
 ## Step 4 — Rebuild the derived files that did not conflict
 

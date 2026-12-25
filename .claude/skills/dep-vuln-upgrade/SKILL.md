@@ -24,7 +24,7 @@ the target of this skill.
 
 **When `trivy-fs` says "no findings", confirm the evidence that it looked.** If it fails with FATAL because it
 could not fetch the vulnerability DB, reading only the bottom of the log still looks like "no findings" — this
-has happened (`repo-ops` §5).
+has happened (`repo-ops` §4).
 
 ## When to Use
 

@@ -19,7 +19,7 @@ Terraform の provider の版は別の面だが、それは `.terraform.lock.hcl
 | 手書きの一覧 | 「package current → fixed (CVE)」の行 |
 
 **`trivy-fs` が「所見なし」と言ったとき、見たことの証拠を確かめる。** 脆弱性 DB を取得できずに
-FATAL で落ちても、ログの下だけ読むと「所見なし」に見える —— 実例がある（`repo-ops` §5）。
+FATAL で落ちても、ログの下だけ読むと「所見なし」に見える —— 実例がある（`repo-ops` §4）。
 
 ## 使う場面
 

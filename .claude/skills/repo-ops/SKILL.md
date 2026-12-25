@@ -1,7 +1,7 @@
 ---
 name: repo-ops
 description: >-
-  Operational runbook for this repository's recurring, easy-to-trip-on gotchas — the container / host split of the tool runner, the supply-chain cooldown and pin gates, the lefthook hooks and their relationship to CI, and the branch / base resolution that several commands depend on. Read-only knowledge skill: it names the exact command, it does not silently mutate state. Use it for a symptom — 「make が go: command not found で落ちる」「push が bad revision で止まる」「触っていないのに pin / cooldown / egress のゲートが落ちる」「PR が required check を待ったまま進まない」「trivy が所見なしと言うが本当に見たのか」「hook の summary の記号の意味が分からない」. Do NOT use it for a goal with no symptom behind it (`how-to`), or to explain how something works rather than how to recover (`repo-truth`).
+  Operational runbook for this repository's recurring, easy-to-trip-on gotchas — the container / host split of the tool runner, the supply-chain cooldown and pin gates, the lefthook hooks and their relationship to CI, and the branch / base resolution that several commands depend on. Read-only knowledge skill: it names the exact command, it does not silently mutate state. Use it for a symptom — 「make が go: command not found で落ちる」「触っていないのに pin / cooldown / egress のゲートが落ちる」「PR が required check を待ったまま進まない」「trivy が所見なしと言うが本当に見たのか」「hook の summary の記号の意味が分からない」. Do NOT use it for a goal with no symptom behind it (`how-to`), or to explain how something works rather than how to recover (`repo-truth`).
 ---
 
 # Repo Ops Runbook
@@ -36,18 +36,17 @@ Most symptoms in this repository come from the following three facts.
 | --- | --- |
 | You do not know which document is canonical | §0 |
 | `make` fails with `go: command not found` / `docker: not found` | §1 |
-| `git push` stops with `fatal: bad revision '<branch>'` | §2 |
-| A bare `git push` is about to target / has targeted a protected branch | §3 |
-| A PR does not progress, waiting on a required check | §4 |
-| `trivy-*` says "no findings", but you doubt it actually looked | §5 |
-| `egress-check` fails | §5 |
-| A cooldown gate rejects the version you just declared | §6 |
-| A pin check fails for a reason other than drift | §7 |
-| `versions-check` fails | §8 |
-| pre-push `secret-scan` reports a secret you did not add | §9 |
-| You cannot read the symbols in the hook summary / cannot tell what ran | §10 |
-| `adr-lint` fails | §11 |
-| It passes locally but fails in CI (or the reverse) | §12 |
+| A bare `git push` is about to target / has targeted a protected branch | §2 |
+| A PR does not progress, waiting on a required check | §3 |
+| `trivy-*` says "no findings", but you doubt it actually looked | §4 |
+| `egress-check` fails | §4 |
+| A cooldown gate rejects the version you just declared | §5 |
+| A pin check fails for a reason other than drift | §6 |
+| `versions-check` fails | §7 |
+| pre-push `secret-scan` reports a secret you did not add | §8 |
+| You cannot read the symbols in the hook summary / cannot tell what ran | §9 |
+| `adr-lint` fails | §10 |
+| It passes locally but fails in CI (or the reverse) | §11 |
 
 ## 0. Where the canonical lives
 
@@ -64,7 +63,7 @@ of the concern it owns, not under the name of the thing you are looking for.
 | Test viewpoints for the operations tooling | The *Test Strategy* section of `scripts/README.md` | — |
 | Workflow rules and the thinking behind required checks | `.github/workflows/README.md` | — |
 | What a gate or hook actually inspects | `.github/workflows/*.yaml`, `.lefthook.yaml` | A skill's body. A skill follows the README, not the reverse |
-| Tool and runtime versions | `mise.toml` (everything else is a copy — §8) | `scripts/go.mod`, Dockerfiles — both are copies |
+| Tool and runtime versions | `mise.toml` (everything else is a copy — §7) | `scripts/go.mod`, Dockerfiles — both are copies |
 | Protection settings | `.github/settings/rulesets/`, `.github/settings/checks.json` and `.github/settings/README.md` | The GitHub admin screens. The declaration is canonical (ADR-0603 decisions 4-7) |
 | What you may change and the protected documents | `AGENTS.md` | — |
 
@@ -105,21 +104,7 @@ make ai-go-test RUNNER_MODE=host
 defined with `RUN_SCRIPT_HOST` and need git credentials or the host's docker. Do not force
 `RUNNER_MODE=container` on them.
 
-## 2. `git push` stops with `fatal: bad revision '<branch>'`
-
-The pre-push lefthook tries to diff against the name `origin/HEAD` points to, **as a bare rev**, and fails.
-`git clone` creates a local ref for the default branch, but **a checkout whose default branch changed after the clone
-does not have it**.
-
-```sh
-git symbolic-ref --short refs/remotes/origin/HEAD   # 例: origin/release/v0.1.0
-git branch release/v0.1.0 origin/release/v0.1.0     # checkout はしない
-```
-
-`git branch` only creates a ref. It is not a checkout of a protected branch (*Trip-wires* 7
-forbids the checkout). **Do not bypass it with `--no-verify`** — that skips `secret-scan` entirely.
-
-## 3. A bare `git push` targets a protected branch
+## 2. A bare `git push` targets a protected branch
 
 `git switch -c <new> origin/release/vX.Y.Z` **sets the new branch's upstream to the protected branch**.
 In this state, `git push` with no arguments goes to the protected branch.
@@ -131,7 +116,7 @@ git push -u origin <new-branch>                                     # 明示 ref
 
 **Always do the first push with an explicit refspec.** After the upstream is replaced, a bare `git push` is safe.
 
-## 4. A PR does not progress, waiting on a required check
+## 3. A PR does not progress, waiting on a required check
 
 The job that reports the required context does not exist, or has not reached the report.
 
@@ -146,7 +131,7 @@ filter did not start it. **Do not put `branches:` / `paths:` filters on a `pull_
 (ADR-0603 decisions 16-18) — an excluded PR gets no run, and GitHub keeps waiting for a check that never reports.
 Put the start condition in the job's `if:`. A skipped job reports skipped, and that counts as success.
 
-## 5. A check says "no findings", but it did not look
+## 4. A check says "no findings", but it did not look
 
 **This shape is the most expensive failure in this repository.** A real case: `trivy-fs` could not fetch the
 vulnerability DB and died with FATAL. Reading only the bottom of the log made it look like "no findings". When the egress
@@ -170,7 +155,7 @@ the job's allowlist does not hold the destination of a `type`, or no root names 
 When several jobs need the same host, do not repeat `extra`. **Create a class** — the README of `.github/egress.toml`
 owns that rule.
 
-## 6. A cooldown gate rejects the version you just declared
+## 5. A cooldown gate rejects the version you just declared
 
 `tool-cooldown` / `go-cooldown` do not adopt a freshly published version. **This is not a false positive.**
 
@@ -187,7 +172,7 @@ registries. Language runtimes (the `core:` backend) are excluded as an accepted 
 when it is expired, longer than three months, or matches nothing, so an expired bypass never
 keeps letting things through (ADR-0702 decision 18).
 
-## 7. A pin check fails for a reason other than drift
+## 6. A pin check fails for a reason other than drift
 
 `pin-actions-check` / `pin-images-check` / `pin-runners-check` are all fail-closed and
 fail on conditions broader than drift. **All of them are problems in the repository's state**, not upstream problems.
@@ -211,11 +196,11 @@ line is only "delete the line". Its failures are also its own: it inspects both 
 | The pin target is another declaration's key | Self-mapping, chaining, or a typo in the value. A floating label enters the set of pin targets | Fix the declaration. A pin target must be terminal |
 | A declaration that matches no `runs-on:` | A declaration that lost its target. It reads as pinning something and pins nothing | Delete that pair |
 
-When `resolve` says `既存ピンを維持`, it is a marker that the cooldown worked, not a failure (§6).
+When `resolve` says `既存ピンを維持`, it is a marker that the cooldown worked, not a failure (§5).
 
 **If the SHA of an exact tag has moved, that is an incident, not a refresh.** Stop, and do not `apply`.
 
-## 8. `versions-check` fails
+## 7. `versions-check` fails
 
 `[tools]` in `mise.toml` (the canonical) and the places that copy it have drifted apart.
 
@@ -250,7 +235,7 @@ and `rules()` needs updating.
 That is why this check is needed — without it, green cannot tell "drifted" from "aligned".
 The match count is checked **strictly** for the same reason: it fails both when a copy is added and when one is removed.
 
-## 9. pre-push `secret-scan` reports a secret you did not add
+## 8. pre-push `secret-scan` reports a secret you did not add
 
 The scan target is the commit range about to be pushed, not the working tree. If you have pulled in someone else's commits,
 they are in the range too.
@@ -261,7 +246,7 @@ they are in the range too.
 If it is a false positive, put it in the detecting tool's suppression — `.gitleaksignore` / `.gitleaks.toml` for gitleaks,
 `.trufflehog-exclude-paths*.txt` for trufflehog (ADR-0302 decision 9). **Do not add what you cannot write a reason for.**
 
-## 10. You cannot read the hook summary
+## 9. You cannot read the hook summary
 
 The summary of `lefthook run pre-commit --force` lists each command with `✔️` or `🥊`.
 **`🥊` is a failure** — the same emoji also appears in the banner, so do not confuse the two.
@@ -279,7 +264,7 @@ skips every command with "no target files".
 Hooks are designed on the premise that they get bypassed with `--no-verify` (ADR-0501 decision 26). **CI is the authority.**
 Do not create a check that holds only in a hook.
 
-## 11. `adr-lint` fails
+## 10. `adr-lint` fails
 
 It runs exactly the items ADR-0001 lists as its own verification method. A common cause is **stopping a renumbering
 halfway** — decision 7 requires updating file names, headings, indexes, cross-references, and references from outside ADRs
@@ -288,16 +273,16 @@ halfway** — decision 7 requires updating file names, headings, indexes, cross-
 Searching for `ADR-\d{4}` with `\b` **does not match right after Japanese text** (`て` and `A` are both `\w`, so no boundary
 forms). Use `ADR-(\d{4})(?!\d)`.
 
-## 12. It passes locally but fails in CI (or the reverse)
+## 11. It passes locally but fails in CI (or the reverse)
 
 **A check is defined in one place only** (ADR-0503 decision 8). The cause of a mismatch is not the definition. It is one of the following.
 
 | Cause | How to tell |
 | --- | --- |
-| Execution environment (`RUNNER_MODE`) | Local defaults to container, CI uses host. `mise.toml` decides tool versions in both, so **a version drift is the §8 symptom** |
+| Execution environment (`RUNNER_MODE`) | Local defaults to container, CI uses host. `mise.toml` decides tool versions in both, so **a version drift is the §7 symptom** |
 | Hook glob | A change that does not match `glob` in `.lefthook.yaml` does not fire locally. CI does match it |
 | Base resolution | `make base-branch` reads the actual state of `origin`. If your local `origin/*` is stale, run `git fetch` |
-| Findings outside what you touched | cooldown / pin / egress fail even on inherited state (§6, §7). **Do not hold a PR hostage to findings the change did not bring in** (ADR-0603 decision 11), so if the failing check is not required, it is not blocking the merge |
+| Findings outside what you touched | cooldown / pin / egress fail even on inherited state (§5, §6). **Do not hold a PR hostage to findings the change did not bring in** (ADR-0603 decision 11), so if the failing check is not required, it is not blocking the merge |
 
 **Read CI results from the log of the failed step.** Pulling the whole run's log mixes in a large amount of output
 unrelated to the failure.
