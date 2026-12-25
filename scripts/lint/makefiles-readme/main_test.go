@@ -169,54 +169,8 @@ func Test_run(t *testing.T) {
 		})
 	}
 
-	for _, tc := range []struct {
-		name, readme, translation, named string
-	}{
-		{name: "正本が訳の見出しのままなら、errRegion で正本を名指す", readme: appliedReadmeJa, translation: appliedReadmeJa, named: readmeFile},
-		{name: "訳が正本の見出しのままなら、errRegion で訳を名指す", readme: appliedReadme, translation: appliedReadme, named: readmeTranslation},
-		{name: "正本の area だけが訳の見出しなら、errRegion で正本を名指す", readme: areaOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
-		{name: "正本の root だけが訳の見出しなら、errRegion で正本を名指す", readme: rootOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
-		{name: "訳の area だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: rootOnlyJa(appliedReadme), named: readmeTranslation},
-		{name: "訳の root だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: areaOnlyJa(appliedReadme), named: readmeTranslation},
-	} {
-		for _, mode := range []string{"apply", "check"} {
-			t.Run(mode+": "+tc.name, func(t *testing.T) {
-				t.Parallel()
-				// apply では正本の go/ の区間を空にし、正本に書く必要がある状態で当てる（訳の誤りのケースでも正本が書かれないことを確かめる）。
-				readme := tc.readme
-				if mode == "apply" {
-					readme = strings.Replace(readme, goTable, "", 1)
-				}
-				root := soundTree(t, readme)
-				writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
-
-				err := run([]string{mode}, root, &bytes.Buffer{})
-				require.ErrorIs(t, err, errRegion)
-				assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
-				assert.Equal(t, readme, readReadme(t, root))
-				ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
-				require.NoError(t, err)
-				assert.Equal(t, tc.translation, string(ja))
-			})
-		}
-	}
-
-	for _, mode := range []string{"apply", "check"} {
-		t.Run(mode+" は訳だけが在っても正本の不在を飛ばさず、正本を名指して誤りを返す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			files := soundMakefiles()
-			files[readmeTranslation] = appliedReadmeJa
-			writeTree(t, root, files)
-
-			err := run([]string{mode}, root, &bytes.Buffer{})
-			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.True(t, strings.HasPrefix(err.Error(), readmeFile+": "), err.Error())
-			ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
-			require.NoError(t, err)
-			assert.Equal(t, appliedReadmeJa, string(ja))
-		})
-	}
+	runHeadingMismatch(t)
+	runTranslationOnly(t)
 
 	t.Run("apply を2度走らせても内容は変わらない", func(t *testing.T) {
 		t.Parallel()
@@ -492,6 +446,66 @@ func Test_run(t *testing.T) {
 				assert.Equal(t, tc.readme, readReadme(t, root))
 			})
 		}
+	}
+}
+
+// runHeadingMismatch は、正本か訳の見出しの組が別の言語のとき、run が errRegion でそのファイルを名指し、どちらも
+// 書かないことを、apply と check の両方で確かめる Test_run の部分です。
+func runHeadingMismatch(t *testing.T) {
+	t.Helper()
+
+	for _, tc := range []struct {
+		name, readme, translation, named string
+	}{
+		{name: "正本が訳の見出しのままなら、errRegion で正本を名指す", readme: appliedReadmeJa, translation: appliedReadmeJa, named: readmeFile},
+		{name: "訳が正本の見出しのままなら、errRegion で訳を名指す", readme: appliedReadme, translation: appliedReadme, named: readmeTranslation},
+		{name: "正本の area だけが訳の見出しなら、errRegion で正本を名指す", readme: areaOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
+		{name: "正本の root だけが訳の見出しなら、errRegion で正本を名指す", readme: rootOnlyJa(appliedReadme), translation: appliedReadmeJa, named: readmeFile},
+		{name: "訳の area だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: rootOnlyJa(appliedReadme), named: readmeTranslation},
+		{name: "訳の root だけが正本の見出しなら、errRegion で訳を名指す", readme: appliedReadme, translation: areaOnlyJa(appliedReadme), named: readmeTranslation},
+	} {
+		for _, mode := range []string{"apply", "check"} {
+			t.Run(mode+": "+tc.name, func(t *testing.T) {
+				t.Parallel()
+				// apply では正本の go/ の区間を空にし、正本に書く必要がある状態で当てる（訳の誤りのケースでも正本が書かれないことを確かめる）。
+				readme := tc.readme
+				if mode == "apply" {
+					readme = strings.Replace(readme, goTable, "", 1)
+				}
+				root := soundTree(t, readme)
+				writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
+
+				err := run([]string{mode}, root, &bytes.Buffer{})
+				require.ErrorIs(t, err, errRegion)
+				assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
+				assert.Equal(t, readme, readReadme(t, root))
+				ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+				require.NoError(t, err)
+				assert.Equal(t, tc.translation, string(ja))
+			})
+		}
+	}
+}
+
+// runTranslationOnly は、訳だけが在る木で、run が正本の不在を飛ばさないことを確かめる Test_run の部分です。
+func runTranslationOnly(t *testing.T) {
+	t.Helper()
+
+	for _, mode := range []string{"apply", "check"} {
+		t.Run(mode+" は訳だけが在っても正本の不在を飛ばさず、正本を名指して誤りを返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			files := soundMakefiles()
+			files[readmeTranslation] = appliedReadmeJa
+			writeTree(t, root, files)
+
+			err := run([]string{mode}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.True(t, strings.HasPrefix(err.Error(), readmeFile+": "), err.Error())
+			ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
+			require.NoError(t, err)
+			assert.Equal(t, appliedReadmeJa, string(ja))
+		})
 	}
 }
 
