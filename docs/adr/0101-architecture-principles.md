@@ -1,4 +1,4 @@
-# ADR-0101: 保証可能性を自由度より優先する
+# ADR-0101: Prefer guaranteeability over freedom
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,172 +7,172 @@
 
 ## Context
 
-Terraformの再利用資産には、大きく2つの設計方向がある。
+There are two broad design directions for reusable Terraform assets.
 
-1. AWS Providerの各resourceを薄くラップし、利用者がresourceと同等の自由度を得られるようにする汎用module collection
-2. 限定されたアーキテクチャを、安全かつ再現可能な形でエンコードした参照実装
+1. A general-purpose module collection that thinly wraps each AWS Provider resource, so that users get the same freedom as with the resource
+2. A reference implementation that encodes a limited set of architectures in a safe and reproducible form
 
-(1) は任意構成を表現できるが、構成の正しさ・安全性・再現性は利用者側の責務として残る。moduleが保証できるのは「Terraformとして妥当なresourceを作ること」までであり、「そのアーキテクチャが安全であること」は保証できない。自由度が高いほど、moduleが取り得る構成空間は組合せ的に増大し、テスト可能な範囲は相対的に縮小する。
+(1) can express any configuration, but the correctness, safety and reproducibility of the configuration remain the user's responsibility. What the module can guarantee stops at "creating resources that are valid as Terraform"; it cannot guarantee "that the architecture is safe". The more freedom there is, the more combinatorially the configuration space the module can take grows, and the relatively smaller the testable range becomes.
 
-本リポジトリは (2) を採る。したがって、設計上の判断基準を「利用者が何をできるか」ではなく「boilerplateが何を保証できるか」に置く必要がある。この基準を各ADRで繰り返し再定義しないため、リポジトリ全体の評価軸としてここで固定する。
+This repository takes (2). The criterion for design decisions must therefore be "what the boilerplate can guarantee", not "what users can do". So that each ADR does not redefine this criterion again and again, it is fixed here as the repository-wide evaluation axis.
 
 ## Decision
 
-### 位置づけ
+### Positioning
 
-1. 本リポジトリが提供するものは次の一点とする。
+1. What this repository provides is the following one thing.
 
-   > 限定されたAWSアーキテクチャおよびユースケースを、安全かつ再現可能な形でTerraformへエンコードした参照実装。
+   > A reference implementation that encodes a limited set of AWS architectures and use cases into Terraform in a safe and reproducible form.
 
-2. 以下を目的としない。
+2. The following are not goals.
 
-   - 汎用的なTerraform module collection
-   - AWS Provider resourceの薄いラップ
-   - 任意のAWS構成を表現可能にすること
+   - A general-purpose Terraform module collection
+   - Thin wrappers of AWS Provider resources
+   - Making any AWS configuration expressible
 
-### 優先順位
+### Priorities
 
-3. 設計判断が競合した場合、以下を優先する。
+3. When design decisions conflict, the following take priority.
 
-   - 安全性
-   - 再現性
-   - テスト可能性
-   - 契約の明確さ
-   - 認知負荷の低減
-   - 最小権限
-   - ユースケース単位での完成度
+   - Safety
+   - Reproducibility
+   - Testability
+   - Clarity of contracts
+   - Reduction of cognitive load
+   - Least privilege
+   - Completeness per use case
 
-4. 以下は主要な評価軸としない。
+4. The following are not primary evaluation axes.
 
-   - 利用者の自由度
-   - 汎用性
-   - 任意構成への対応
+   - User freedom
+   - Generality
+   - Support for arbitrary configurations
 
-5. 自由度を増やす提案は、その自由度によって失われる保証との比較を必須とする。比較なしに自由度を追加しない。
+5. A proposal that adds freedom must compare it with the guarantees that freedom loses. Freedom is not added without that comparison.
 
-### 評価軸
+### Evaluation axes
 
-6. すべてのADRは、代替案を最低限以下の評価軸で比較する。各ADRは関連する軸を選択してよいが、Security・Testability・Contract Clarity・Scope Control は常に評価する。
+6. Every ADR compares its alternatives on at least the following evaluation axes. Each ADR may select the relevant axes, but Security, Testability, Contract Clarity and Scope Control are always evaluated.
 
-   | 評価軸 | 意味 |
+   | Axis | Meaning |
    | --- | --- |
-   | Security | 最小権限および安全なdefaultを維持できるか |
-   | Testability | 自動テストで振る舞いを保証できるか |
-   | Contract Clarity | moduleの契約が明確か |
-   | Type Safety | 非型付きデータを排除できるか |
-   | Maintainability | Provider / AWSの変更へ追従可能か |
-   | Cognitive Load | 利用者がAWS内部構造を意識せず利用できるか |
-   | Reproducibility | 同じ入力から同等構成を再現できるか |
-   | Upgradeability | 内部実装変更を利用者へ波及させずに済むか |
-   | Observability | 構築・運用状態を観測可能か |
-   | Scope Control | boilerplateの責務が際限なく拡大しないか |
+   | Security | Can least privilege and safe defaults be kept? |
+   | Testability | Can the behavior be guaranteed by automated tests? |
+   | Contract Clarity | Is the module's contract clear? |
+   | Type Safety | Can untyped data be eliminated? |
+   | Maintainability | Can it follow changes in the Provider / AWS? |
+   | Cognitive Load | Can users use it without being aware of AWS internal structure? |
+   | Reproducibility | Can an equivalent configuration be reproduced from the same input? |
+   | Upgradeability | Can internal implementation changes be kept from spreading to users? |
+   | Observability | Can the build and operational state be observed? |
+   | Scope Control | Does the boilerplate's responsibility not expand without limit? |
 
-### 設計原則
+### Design principles
 
-7. リポジトリ全体の基本原則を以下とする。各原則の詳細および例外条件は、対応するADRで定義する。
+7. The basic principles of the whole repository are as follows. The details and exception conditions of each principle are defined in the corresponding ADR.
 
-   1. Test everything that can reasonably be tested.（ADR-0401）
-   2. Do not expose raw AWS resources as the public interface.（ADR-0201）
-   3. Do not depend on external Terraform modules, including official modules.（ADR-0205）
-   4. Use the latest official implementations as reference implementations before building our own.（ADR-0206）
-   5. Optimize for supported use cases, not configurability.（ADR-0102）
-   6. Least privilege must be the default.（ADR-0301）
-   7. Configuration must be semantic, typed, and finite.（ADR-0203）
-   8. Raw JSON and untyped configuration are prohibited by default.（ADR-0203）
-   9. Generic escape hatches are prohibited by default.（ADR-0204）
-   10. Expose intent, not provider schema.（ADR-0201）
-   11. Treat the concrete AWS resource topology as an implementation detail whenever possible.（ADR-0202）
+   1. Test everything that can reasonably be tested. (ADR-0401)
+   2. Do not expose raw AWS resources as the public interface. (ADR-0201)
+   3. Do not depend on external Terraform modules, including official modules. (ADR-0205)
+   4. Use the latest official implementations as reference implementations before building our own. (ADR-0206)
+   5. Optimize for supported use cases, not configurability. (ADR-0102)
+   6. Least privilege must be the default. (ADR-0301)
+   7. Configuration must be semantic, typed, and finite. (ADR-0203)
+   8. Raw JSON and untyped configuration are prohibited by default. (ADR-0203)
+   9. Generic escape hatches are prohibited by default. (ADR-0204)
+   10. Expose intent, not provider schema. (ADR-0201)
+   11. Treat the concrete AWS resource topology as an implementation detail whenever possible. (ADR-0202)
 
-### 設計レビュー時の確認事項
+### Checks in design review
 
-8. 新しい設計判断をADR化する際、および公開interfaceを追加・変更する際は、最低限以下を確認する。
+8. When making a new design decision into an ADR, and when adding or changing a public interface, check at least the following.
 
-   1. これはどのユースケースを解決するのか。
-   2. そのユースケースはboilerplateがサポートすべきものか。
-   3. AWS resourceのschemaをそのまま利用者へ露出していないか。
-   4. より意味論的なinterfaceへ変換できないか。
-   5. Raw JSONや `map(any)` へ逃げていないか。
-   6. Generic Escape Hatchを作ろうとしていないか。
-   7. Least Privilegeを維持できるか。
-   8. 安全な設定がdefaultになっているか。
-   9. どのようにテストするのか。
-   10. Contract Testを書けるinterfaceになっているか。
-   11. Static Analysis可能な構造になっているか。
-   12. 最新の公式実装を確認したか。
-   13. 公式実装のどの知見を採用し、何を捨てたか。
-   14. Providerの都合をboilerplateの公開契約へ漏らしていないか。
-   15. 内部resource構成を将来変更できるか。
-   16. この設定項目を一度公開した場合、将来維持できるか。
-   17. 「念のため」という理由だけで設定項目を追加していないか。
-   18. この機能を削った場合、本当にユースケースが成立しないか。
+   1. Which use case does this solve?
+   2. Is that use case one the boilerplate should support?
+   3. Does it expose an AWS resource's schema to users as is?
+   4. Can it be turned into a more semantic interface?
+   5. Does it escape into Raw JSON or `map(any)`?
+   6. Is it trying to create a Generic Escape Hatch?
+   7. Can Least Privilege be kept?
+   8. Is the safe setting the default?
+   9. How will it be tested?
+   10. Is it an interface for which a Contract Test can be written?
+   11. Is it a structure that allows Static Analysis?
+   12. Were the latest official implementations checked?
+   13. Which findings of the official implementations were adopted, and what was discarded?
+   14. Does it leak the Provider's circumstances into the boilerplate's public contract?
+   15. Can the internal resource composition be changed in the future?
+   16. Once this setting is made public, can it be maintained in the future?
+   17. Is a setting being added only "just in case"?
+   18. If this feature were removed, would the use case really fail to hold?
 
-### 設計上の警戒兆候
+### Design warning signs
 
-9. 以下が観測された場合、実装を進める前に設計を再検討する。これらは違反そのものではなく、契約境界が壊れ始めている可能性を示す指標として扱う。
+9. When any of the following is observed, reconsider the design before proceeding with the implementation. These are not violations in themselves; they are treated as indicators that the contract boundary may be starting to break.
 
-   | 兆候 | 示唆 |
+   | Sign | Suggests |
    | --- | --- |
-   | Provider resourceの引数とvariableが1:1対応している | 薄いwrapperになっている |
-   | optional variableが大量に存在する | 複数ユースケースを1moduleへ詰め込んでいる |
-   | `map(any)` が必要になる | 公開interfaceの意味論が定義できていない |
-   | Raw JSON入力が必要になる | resource実装詳細を利用者へ漏らしている |
-   | `extra_*` が増える | moduleの責務境界が壊れ始めている |
-   | `enable_*` が大量に増える | 1moduleで複数アーキテクチャを表現しようとしている |
-   | 利用者がAWS Providerのdocumentationを読まないとvariableを設定できない | 抽象化が不足している |
-   | テスト方法を説明できない設定が存在する | boilerplateがその設定を保証できない |
+   | Variables correspond 1:1 to the arguments of a Provider resource | It has become a thin wrapper |
+   | There are a large number of optional variables | Several use cases are packed into one module |
+   | `map(any)` becomes necessary | The semantics of the public interface have not been defined |
+   | Raw JSON input becomes necessary | Resource implementation details leak to users |
+   | `extra_*` grows | The module's responsibility boundary is starting to break |
+   | `enable_*` grows in large numbers | One module is trying to express several architectures |
+   | Users cannot set a variable without reading the AWS Provider documentation | The abstraction is insufficient |
+   | A setting exists whose testing method cannot be explained | The boilerplate cannot guarantee that setting |
 
-### 到達目標
+### Target state
 
-10. 利用者が考えるべき事項を「どのAWS resourceをどう設定するか」ではなく「どのサポート済みアーキテクチャを利用し、システムとして何を実現するか」とする。
-11. AWS Providerの複雑性、resource間の接続、標準的なセキュリティ設定、IAM、observability、Terraform固有の実装詳細は、可能な限りboilerplate側で吸収する。
+10. What users have to think about is "which supported architecture to use and what to achieve as a system", not "which AWS resource to configure and how".
+11. The complexity of the AWS Provider, the connections between resources, standard security settings, IAM, observability, and Terraform-specific implementation details are absorbed on the boilerplate side as far as possible.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 汎用Terraform module collectionとする
+### Option A: Make it a general-purpose Terraform module collection
 
-AWS Provider resourceを薄くラップし、利用者が任意構成を組めるようにする。表現力は最大だが、構成空間が組合せ的に増大し、安全性・再現性を保証できない。テストは「resourceが作成できること」に限定される。
+Thinly wrap AWS Provider resources so that users can assemble any configuration. Expressiveness is maximal, but the configuration space grows combinatorially, and safety and reproducibility cannot be guaranteed. Tests are limited to "the resource can be created".
 
-### 案B: 自由度と保証を両立させる（安全なdefault + 全項目の上書き可能）
+### Option B: Have both freedom and guarantees (safe defaults + every setting overridable)
 
-安全なdefaultを提供しつつ、すべての設定を上書き可能にする。実運用では上書き経路が既定の利用形態になり、boilerplateの保証は「初期値の提案」に縮退する。テスト対象は上書きされていない構成に限られ、実際に稼働する構成を検証できない。
+Provide safe defaults while making every setting overridable. In real operation the override path becomes the default way of use, and the boilerplate's guarantee degrades to "a suggestion of initial values". Test targets are limited to configurations that are not overridden, and the configurations actually running cannot be verified.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 汎用collection | 案B: default + 全上書き可 | 採用案: 保証優先 |
+| Axis | Option A: general-purpose collection | Option B: defaults + everything overridable | Adopted: guarantees first |
 | --- | --- | --- | --- |
-| Security | 低（利用者責務） | 低（上書きで無効化可能） | 高（invariantとして維持） |
-| Testability | 低（構成空間が発散） | 低（実構成を検証できない） | 高（有限な構成空間） |
-| Contract Clarity | 低（schema再公開） | 中（二重契約） | 高 |
-| Reproducibility | 低 | 中 | 高 |
-| Scope Control | 低 | 低 | 高 |
-| Cognitive Load | 高 | 高 | 低 |
-| 表現力 | 高 | 高 | 低（意図的） |
+| Security | Low (user's responsibility) | Low (can be disabled by override) | High (kept as an invariant) |
+| Testability | Low (the configuration space diverges) | Low (real configurations cannot be verified) | High (finite configuration space) |
+| Contract Clarity | Low (re-exposes the schema) | Medium (double contract) | High |
+| Reproducibility | Low | Medium | High |
+| Scope Control | Low | Low | High |
+| Cognitive Load | High | High | Low |
+| Expressiveness | High | High | Low (deliberate) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 任意のAWS構成を表現できること
-- 単一のmoduleで広範な利用者要求を吸収できること
-- サポート対象外の構成に対する「とりあえず動く」経路
+- Being able to express any AWS configuration
+- Being able to absorb a wide range of user requests in a single module
+- A "works for now" path for unsupported configurations
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: サポート対象として定義されたユースケースについて、安全なdefault・再現性・テストによる裏付け
-- 保証しないこと: サポート対象外の構成、および本リポジトリの外で行われるresource操作の結果
+- Guaranteed: for the use cases defined as supported, safe defaults, reproducibility, and backing by tests
+- Not guaranteed: unsupported configurations, and the results of resource operations done outside this repository
 
-## 検証方法
+## Verification
 
-本ADRは上位原則であり、単体で機械検証しない。実効性は各下位ADRの検証手段（ADR-0201 / 0006 / 0007 / 0008 / 0011 / 0012）によって担保する。警戒兆候のうち以下は静的検査の対象とする。
+This ADR is a higher-level principle and is not verified by machine on its own. Its effectiveness is secured by the verification means of each lower-level ADR (ADR-0201 / 0006 / 0007 / 0008 / 0011 / 0012). Of the warning signs, the following are subject to static checks.
 
-- 公開variableにおける `any` 型の出現
-- `extra_` / `additional_` / `override` を含むvariable名の出現
-- moduleあたりのoptional variable数の閾値超過（警告として扱う）
+- The appearance of the `any` type in public variables
+- The appearance of variable names that contain `extra_` / `additional_` / `override`
+- The number of optional variables per module exceeding a threshold (treated as a warning)
 
-## 影響
+## Consequences
 
-- 利用者の個別要求は、正式なユースケース化・新規ユースケース化・対象外のいずれかへ分類される（ADR-0102）。
-- 「できない」ことが設計上の正しい結果になり得る。
+- A user's individual request is classified as formal use case adoption, a new use case, or out of scope (ADR-0102).
+- "Cannot do it" can be the correct design outcome.
 
-## 見直し条件
+## Conditions for revisiting
 
-- サポート対象ユースケースの大半で、契約外構成が必要という実証が積み上がった場合
-- 優先順位（決定3）のいずれかが、実際の運用で維持不能と判明した場合
+- When evidence builds up that most supported use cases need configurations outside the contract
+- When any of the priorities (decision 3) proves impossible to keep in actual operation
