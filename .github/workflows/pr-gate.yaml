@@ -153,7 +153,8 @@ jobs:
       - name: Select the checks to run
         id: changes
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # base は merge commit の第1の親から取る（event の base.sha は、merge commit を作った時の base と違うことがある）。
+          MERGE_SHA: ${{ github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: make ci-changes RUNNER_MODE=host
@@ -735,7 +736,8 @@ jobs:
       - name: Judge the checks
         env:
           NEEDS: ${{ toJSON(needs) }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # base は merge commit の第1の親から取る（event の base.sha は、merge commit を作った時の base と違うことがある）。
+          MERGE_SHA: ${{ github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
         run: make ci-gate RUNNER_MODE=host

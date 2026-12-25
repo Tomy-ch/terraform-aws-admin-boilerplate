@@ -75,7 +75,7 @@ var (
 
 	// 判定と changes の step の形。env は、make の入口が読む変数だけを置ける。ほかの変数（MAKEFLAGS など）は make の
 	// 振る舞いを替える。changes の step の id は、job の outputs が steps.changes を読むために要る。
-	baseEnv     = []string{"BASE_SHA", "HEAD_SHA", "BASE_REF"}
+	baseEnv     = []string{"MERGE_SHA", "HEAD_SHA", "BASE_REF"}
 	changesStep = stepSpec{run: changesRun, keys: []string{"name", "id", "env", "run"}, env: baseEnv}
 	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true}
 	lineStep    = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}

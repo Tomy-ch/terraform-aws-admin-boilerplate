@@ -1814,8 +1814,8 @@ func Test_stepFindings(t *testing.T) {
 		"判定の step が1つ":                         {steps("      - uses: actions/checkout@x\n", judgeStep), gateStep},
 		"判定の step の後ろの step は run: を持てる":       {steps(judgeStep, "      - continue-on-error: true\n        run: sleep 1\n"), gateStep},
 		"run: の前後の空白は字面の差にしない":                 {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: |\n          make ci-gate RUNNER_MODE=host\n"), gateStep},
-		"判定の step が name と base の env を持つ":     {steps("      - name: Judge\n        env:\n          NEEDS: ${{ toJSON(needs) }}\n          BASE_SHA: a\n          HEAD_SHA: b\n          BASE_REF: c\n        run: make ci-gate RUNNER_MODE=host\n"), gateStep},
-		"needs を課さない changes の step は id を持てる": {steps("      - id: changes\n        env:\n          BASE_SHA: a\n        run: make ci-changes RUNNER_MODE=host\n"), changesStep},
+		"判定の step が name と base の env を持つ":     {steps("      - name: Judge\n        env:\n          NEEDS: ${{ toJSON(needs) }}\n          MERGE_SHA: a\n          HEAD_SHA: b\n          BASE_REF: c\n        run: make ci-gate RUNNER_MODE=host\n"), gateStep},
+		"needs を課さない changes の step は id を持てる": {steps("      - id: changes\n        env:\n          MERGE_SHA: a\n        run: make ci-changes RUNNER_MODE=host\n"), changesStep},
 		"前に生成した bullfrog の三つ組がある":              {steps(triple, "      - uses: actions/checkout@x\n", judgeStep), gateStep},
 		"線の検証の判定の step":                        {steps("      - env:\n          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-line-gate RUNNER_MODE=host\n"), lineStep},
 	} {
