@@ -15,7 +15,7 @@ import (
 )
 
 // mergeRepo は、base の commit から topic を切り、base 側で検査 new を足して進めた後に、GitHub の merge commit と同じく
-// base の先頭へ topic を merge した実物のリポジトリを返す。dir、分岐の時の base、merge commit、topic の先頭の SHA を返す。
+// base の先頭へ topic を merge した実物のリポジトリを返す。
 func mergeRepo(t *testing.T) (dir, oldBase, merge, head string) {
 	t.Helper()
 	dir, oldBase = commitRepo(t, map[string]string{checksdecl.File: repoDecl, branchdecl.File: branchesFixture, "README.md": "x\n"})
@@ -58,6 +58,27 @@ func Test_prBase(t *testing.T) {
 		require.ErrorIs(t, err, errMerge)
 	})
 
+	t.Run("親が3つの merge commit は errMerge", func(t *testing.T) {
+		t.Parallel()
+		dir, _, merge, head := mergeRepo(t)
+		gitIn(t, dir, "checkout", "-q", "-b", "third", merge+"^1")
+		writeFile(t, dir, "c.md", "c\n")
+		gitIn(t, dir, "add", "-A")
+		gitIn(t, dir, "commit", "-q", "-m", "third")
+		third := gitIn(t, dir, "rev-parse", "HEAD")
+		gitIn(t, dir, "checkout", "-q", merge+"^1")
+		gitIn(t, dir, "merge", "-q", "--no-ff", "-m", "octopus", head, third)
+		_, err := prBase(hostGit(dir), gitIn(t, dir, "rev-parse", "HEAD"), head)
+		require.ErrorIs(t, err, errMerge)
+	})
+
+	t.Run("merge commit を読めなければ errGit", func(t *testing.T) {
+		t.Parallel()
+		dir, _, _, head := mergeRepo(t)
+		_, err := prBase(hostGit(dir), "0000000000000000000000000000000000000001", head)
+		require.ErrorIs(t, err, errGit)
+	})
+
 	t.Run("head が無ければ使い方の誤り", func(t *testing.T) {
 		t.Parallel()
 		_, err := prBase(gitReader{}, "m", "")
@@ -75,7 +96,7 @@ func Test_prBase(t *testing.T) {
 func Test_run_merge(t *testing.T) {
 	t.Parallel()
 
-	t.Run("changes は merge commit の第1の親の宣言で選ぶ（head に無い検査 new は外した検査として呼ばない）", func(t *testing.T) {
+	t.Run("changes は merge commit の第1の親の宣言で選び、分岐の後に base が足した検査を呼ぶ", func(t *testing.T) {
 		t.Parallel()
 		dir, _, merge, head := mergeRepo(t)
 		out := filepath.Join(t.TempDir(), "out")
@@ -83,19 +104,27 @@ func Test_run_merge(t *testing.T) {
 		require.NoError(t, run([]string{"changes", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0", "--output", out}, hostGit(dir), envOf(nil), &w))
 		got, err := os.ReadFile(out) //nolint:gosec // t.TempDir の下
 		require.NoError(t, err)
-		assert.Equal(t, "run=[\"always\"]\n", string(got))
+		assert.Equal(t, "run=[\"always\",\"new\"]\n", string(got))
 	})
 
 	// 分岐の時の base の宣言で判定すると、merge commit の workflow が呼ぶ検査 new を知らずに needs の余分として落ちる。
-	t.Run("judge は merge commit の workflow が呼ぶ、base で足した検査の job を needs に受け入れる", func(t *testing.T) {
+	t.Run("judge は分岐の後に base が足した検査の job を求め、success なら合格する", func(t *testing.T) {
 		t.Parallel()
 		dir, oldBase, merge, head := mergeRepo(t)
-		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "skipped"}}`
+		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "success"}}`
 		var w bytes.Buffer
 		require.NoError(t, run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w))
-		// 同じ needs を分岐の時の base で判定すると落ちる（直す前の形）。
 		err := run([]string{"judge", "--decl-rev", oldBase, "--base", oldBase, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &bytes.Buffer{})
 		require.ErrorIs(t, err, errNeeds)
+	})
+
+	// base が足した検査を Pull Request が外したと読むと、その検査が skipped のまま合格する。
+	t.Run("judge は分岐の後に base が足した検査が skipped なら不合格にする", func(t *testing.T) {
+		t.Parallel()
+		dir, _, merge, head := mergeRepo(t)
+		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "skipped"}}`
+		err := run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &bytes.Buffer{})
+		require.ErrorIs(t, err, errFailed)
 	})
 
 	t.Run("judge は第2の親が head と違えば errMerge", func(t *testing.T) {

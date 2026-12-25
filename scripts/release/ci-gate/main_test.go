@@ -64,6 +64,8 @@ type fakeGit struct {
 
 func (f fakeGit) reader() gitReader {
 	return gitReader{
+		// 偽の git では、base がそのまま merge-base である（base から head を切った形）。
+		mergeBase: func(a, _ string) (string, error) { return a, nil },
 		show: func(rev, path string) ([]byte, error) {
 			body, ok := f.trees[rev][path]
 			if !ok {

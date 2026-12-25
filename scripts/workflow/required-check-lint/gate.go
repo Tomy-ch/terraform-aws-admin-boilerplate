@@ -41,6 +41,8 @@ const (
 	// needsJudgeRun は、needs のすべての成功を判定する step の run:（宛先ごとの plan の判定の job）。
 	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
 	needsEnv      = "${{ toJSON(needs) }}"
+	// mergeEnv は、gate が base を取る merge commit。ほかの値を渡すと、別の commit の第1の親の宣言で判定する。
+	mergeEnv = "${{ github.sha }}"
 	// sourcePrefix・sourceRun・sourceBaseRef は、宛先ごとの出所の検査の context の接頭辞、その job の判定の step の
 	// run:、checkout する commit（ADR-0603 決定31・35）。
 	sourcePrefix  = "deploy-source-check-"
@@ -76,8 +78,9 @@ var (
 	// 判定と changes の step の形。env は、make の入口が読む変数だけを置ける。ほかの変数（MAKEFLAGS など）は make の
 	// 振る舞いを替える。changes の step の id は、job の outputs が steps.changes を読むために要る。
 	baseEnv     = []string{"MERGE_SHA", "HEAD_SHA", "BASE_REF"}
-	changesStep = stepSpec{run: changesRun, keys: []string{"name", "id", "env", "run"}, env: baseEnv}
-	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true}
+	baseValues  = map[string]string{"MERGE_SHA": mergeEnv}
+	changesStep = stepSpec{run: changesRun, keys: []string{"name", "id", "env", "run"}, env: baseEnv, values: baseValues}
+	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true, values: baseValues}
 	lineStep    = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
 	judgeStep   = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
@@ -153,6 +156,8 @@ type stepSpec struct {
 	keys  []string
 	env   []string
 	needs bool
+	// values は、env に置くなら決めた値にする key とその値。置かないときは make の入口が空の値で落ちる。
+	values map[string]string
 	// inline は、判定の step より前に、run: を持つ step のうち正本の download と同じ step だけを置けるようにする。base の
 	// commit を checkout する判定の job は、その木に go-modules の action が在るとは限らないので、同じ step を inline で
 	// 持つ（go-modules-lint）。
@@ -1284,8 +1289,8 @@ func judgeStepFindings(st *yaml.Node, s stepSpec, add func(int, string, ...any))
 	judgeEnvFindings(st, s, add)
 }
 
-// judgeEnvFindings は、判定の step st の env が s.env の key だけを持ち、s.needs が真なら NEEDS に needs を渡すことを
-// 検査します。
+// judgeEnvFindings は、判定の step st の env が s.env の key だけを持ち、s.values の key を持つなら決めた値で持ち、s.needs が真なら
+// NEEDS に needs を渡すことを検査します。
 func judgeEnvFindings(st *yaml.Node, s stepSpec, add func(int, string, ...any)) {
 	envKey, env := lookup(st, "env")
 	switch {
@@ -1297,6 +1302,11 @@ func judgeEnvFindings(st *yaml.Node, s stepSpec, add func(int, string, ...any)) 
 			if k := env.Content[i]; !slices.Contains(s.env, k.Value) {
 				add(k.Line, "の判定の step の env に `%s` を置けません。置ける key は %s です", k.Value, strings.Join(s.env, ", "))
 			}
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(s.values)) {
+		if _, v := lookup(env, k); v != nil && (v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != s.values[k]) {
+			add(st.Line, "の判定の step の env の %s は `%s` にします", k, s.values[k])
 		}
 	}
 	if !s.needs {

@@ -117,9 +117,8 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 // errMerge は、--merge の commit が、Pull Request の head を第2の親に持つ merge commit でないことを表す。
 var errMerge = xerrors.New("Pull Request の merge commit ではありません")
 
-// prBase は、Pull Request の merge commit merge の第1の親を返す。gate の workflow の定義は merge commit の木のもので、
-// event の base.sha は merge commit を作った時の base と違うことがある（base が動いた直後の起動）。宣言と差分の基点を第1の
-// 親から取り、workflow の定義と同じ世代の宣言で判定する。merge commit でないか、第2の親が head でなければ errMerge。
+// prBase は、Pull Request の merge commit merge の第1の親を、宣言と差分の基点として返す。merge commit でないか、
+// 第2の親が head でなければ errMerge（第1の親を使う理由は scripts/README.md の ci-gate/）。
 func prBase(g gitReader, merge, head string) (string, error) {
 	if head == "" {
 		return "", xerrors.Wrap(errUsage, "--merge には --head が要ります")
@@ -163,7 +162,15 @@ func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.B
 	if err != nil {
 		return xerrors.Wrap(err, "Pull Request の木の検査の宣言")
 	}
-	judged, removed := mergeDecls(d, head)
+	mb, err := g.mergeBase(o.base, o.head)
+	if err != nil {
+		return err
+	}
+	mbChecks, err := readChecks(g, mb)
+	if err != nil {
+		return xerrors.Wrap(err, "base と Pull Request の merge-base の検査の宣言")
+	}
+	judged, removed := mergeDecls(d, mbChecks, head)
 	files, err := changedFiles(g, o.base, o.head)
 	if err != nil {
 		return err
