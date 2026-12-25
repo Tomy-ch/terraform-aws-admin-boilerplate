@@ -20,7 +20,7 @@
 
 | | |
 | --- | --- |
-| **持つもの** | 変更そのもの（adr-conformance / gate-discipline / security / correctness / declaration-drift / doc-accuracy） |
+| **持つもの** | 変更そのもの（adr-conformance / adr-placement / gate-discipline / security / correctness / declaration-drift / doc-accuracy） |
 | **しないこと** | テスト観点（`test-review`）/ コメント観点（`settle-comments`）/ 他スキルの呼び出し |
 | **始まるとき** | レビュー可能な差分とその意図が存在するとき |
 | **止まるとき** | tier 1 の finding が人間の設計判断を要するとき |

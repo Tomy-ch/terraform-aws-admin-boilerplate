@@ -146,7 +146,7 @@ that of a deploy branch.
 | --- | --- |
 | Check configuration and definitions | `repo-lint` (parts: `actions-lint`, `docker-lint`, `egress-check`, `pin-actions-check`, `pin-images-check`, `pin-runners-check`, `repo-settings-check`, `md-lint`, `hygiene`, `tidy-check`), `commitlint`, `zizmor` |
 | Drift between declaration and implementation | `tool-cooldown`, `go-cooldown`, `aws-cli-signature`, `versions-check` |
-| Sample removal | `sample-remove-check` <!-- remover:line --> |
+| Sample removal | `sample-remove-check`, and `sample-remove-scan`, `sample-remove-tree`, `removed-tree-verify` (`select` is `removal`) <!-- remover:line --> |
 | Code and configuration | `secret-scan`, `go-lint`, `go-test`, `terraform-gates`, `checkov`, `kics`, `semgrep`, `trivy-config` |
 | plan (the exception of ADR-0603 decisions 12-14) | `terraform-plan-admin` |
 | Not counted toward the verdict (`required` is `false`) | `govulncheck`, `trivy-fs`, `trivy-secret`, `trivy-release-gate` |
@@ -185,11 +185,37 @@ in line verification.
 | `plan_env` | The env a plan check plans. A check with it runs only on Pull Requests whose base is a line in the `from` of that env's deploy branch, and does not run in line verification |
 | `contexts` | Only a check with `plan_env` has it, with one or more entries. The contexts that the ruleset of that env's deploy branch (`deploy-<branch>.json`) makes directly required; the verdict job of the same name in `deploy-gate-<env>.yaml` reports them |
 | `bases` | The roles of the Pull Request base on which the check runs (`line`, `deploy`). If omitted, it runs on both |
+| `select` | Accepts only `removal`. A check that has it runs not by `paths` but by whether the change concerns the removal of the samples (ADR-0603 decision 17). It is limited to checks whose `paths` is empty, that have no `parts` or `plan_env`, and whose `scope` is `tree` and `required` is `true`. The input to the judgment is [`removal-scope.json`](#removal-scopejson) <!-- remover:line --> |
 | `parts` | The list of groups of steps (parts) within one job that run only when their own inputs change. Each part has `name` (not overlapping the check name or other parts' names) and `paths` (same meaning as the check's `paths`). The `paths` of a check that has parts is the union of the parts' `paths` (empty if any part is empty). A check with `plan_env` cannot have it. How they are selected is in "Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md) |
 
 - An unknown key, a missing key, a duplicate name, a malformed value, or an unparsable path is an error in every reader. Skipping it would make the check judged as "should not run", and the gate would silently narrow its range. A declaration with zero checks fails with exit code 2 in `ci-gate` and `required-check-lint`, distinguished from a pass.
 - No check verifies that `paths` covers the check's actual inputs (what ADR-0603 does not guarantee). If it does not, the gate skips the check on the Pull Request, and if `scope` is `tree`, line verification runs it on the push to the line.
 
+<!-- remover:begin -->
+## removal-scope.json
+
+The scope the gate uses to select the checks whose `select` in `checks.json` is `removal` (the checks that inspect the tree after the samples are removed).
+`make sample-remove-paths-apply` writes it from the manifest of `scripts/release/sample-remove` and the imports of the removal tool,
+and `make sample-remove-check` confirms that the text matches. Do not edit it by hand. The reader is `scripts/lib/removaltouch`,
+and `scripts/release/ci-gate` reads the declaration of the base commit (the declaration in the pull request's tree only when the base `checks.json` has no `select` check).
+
+| Key | Meaning |
+| --- | --- |
+| `namespaces` | The namespaces of the removal markers |
+| `terms` | The names of what is removed (the domain names, the paths to delete, the names of the checks to drop) |
+| `paths` | The files whose change concerns the removal (the paths to delete, the removal tool and the `scripts/lib` packages it imports, the declarations the removal rewrites) |
+
+The gate treats a change as concerning the removal when a changed file meets any of the following (ADR-0603 decision 17).
+
+- A changed line is inside a region of a `namespaces` marker, or within 3 lines of a marker (checked against both the merge-base and the head versions)
+- A marker line is added or deleted
+- It matches `paths`
+- An added line contains one of the `terms`, ignoring case and the difference between hyphens and underscores
+
+A change to a file whose markers cannot be interpreted, or whose line diff cannot be taken, is treated as concerning the removal. When the diff cannot be read, the gate fails.
+The checks skipped for a change that does not concern the removal are run by the line verification on the push to the line.
+
+<!-- remover:end -->
 ## release-checks.json
 
 The declaration of the required checks per management-side usecase. The reader is `scripts/lib/releasecheckdecl`, through which `scripts/workflow/release-checks-lint` (matching against the tree) reads it. It sorts each usecase, check and Policy package into either in scope, or out of scope with a reason.

@@ -63,14 +63,7 @@ func Test_scanFindings(t *testing.T) {
 	actions := actionSet{uploads: map[string]bool{".github/actions/up": true}}
 	find := func(t *testing.T, files map[string]string) []scanHit {
 		t.Helper()
-		docs, byName := scanDocs(t, files)
-		got := scanFindings(scanBranches, "wf", docs, byName, nil, actions)
-		out := make([]scanHit, 0, len(got))
-		for _, f := range got {
-			assert.True(t, strings.HasPrefix(f.Message, scanPrefix), f.Message)
-			out = append(out, scanHit{file: f.File, line: f.Line, message: f.Message})
-		}
-		return out
+		return scanHitsOf(t, files, actions)
 	}
 	one := func(t *testing.T, files map[string]string) scanHit {
 		t.Helper()
@@ -329,13 +322,7 @@ func Test_scanFindings(t *testing.T) {
 			lineVerifyFile: scanLineVerify(scanCaller("wrapper.yaml", scanCallerPerms)),
 		}
 		docs, _ := scanDocs(t, files)
-		for _, d := range docs {
-			if d.file == "wf/tool.yaml" {
-				_, ok := d.event("workflow_call")
-				require.True(t, ok)
-				require.True(t, pushCoversLines(d, scanBranches.Lines.Prefixes()))
-			}
-		}
+		requireCallableOnLines(t, docs, "wf/tool.yaml")
 		got := one(t, files)
 		assert.Equal(t, scanHit{file: "wf/wrapper.yaml", line: 4, message: scanPrefix + "line-verify.yaml から呼ばれる wrapper.yaml の job `inner` が、SARIF を送る reusable workflow を入れ子で呼びます。入れ子の送信は扱えません。line-verify.yaml から直接呼んでください"}, got)
 	})
@@ -426,6 +413,30 @@ func scanTree(files map[string]string) map[string]string {
 		tree[k] = v
 	}
 	return tree
+}
+
+// scanHitsOf は、files の workflow を actions で走査した違反を、どれも [scanPrefix] で始まることを確かめて scanHit で返します。
+func scanHitsOf(t *testing.T, files map[string]string, actions actionSet) []scanHit {
+	t.Helper()
+	got := scanFindingsOf(t, files, actions)
+	out := make([]scanHit, 0, len(got))
+	for _, f := range got {
+		assert.True(t, strings.HasPrefix(f.Message, scanPrefix), f.Message)
+		out = append(out, scanHit{file: f.File, line: f.Line, message: f.Message})
+	}
+	return out
+}
+
+// requireCallableOnLines は、docs のうちファイルが file の workflow が workflow_call を持ち、自身の push が線を含むことを確かめます。
+func requireCallableOnLines(t *testing.T, docs []wfDoc, file string) {
+	t.Helper()
+	for _, d := range docs {
+		if d.file == file {
+			_, ok := d.event("workflow_call")
+			require.True(t, ok)
+			require.True(t, pushCoversLines(d, scanBranches.Lines.Prefixes()))
+		}
+	}
 }
 
 func scanFindingsOf(t *testing.T, files map[string]string, actions actionSet) []lintreport.Finding {

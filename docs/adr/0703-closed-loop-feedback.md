@@ -1,4 +1,4 @@
-# ADR-0703: エージェントの作業の観測を、そのリポジトリの issue tracker で閉じる循環にする
+# ADR-0703: Close the loop of observing agent work in the repository's own issue tracker
 
 - Status: Accepted
 - Date: 2026-12-23
@@ -7,142 +7,142 @@
 
 ## Context
 
-このリポジトリはエージェントが実装・レビュー・Pull Request の作成を担う前提で、スキル・規則・道具（`.claude/`・`.codex/`・`AGENTS.md`・`.makefiles/`）を持つ。それらを直す変更は頻繁に入る。一方で、作業の中で起きた失敗と人の介入は、各自が手で溜める覚え書きにしか残らない。同じ失敗が繰り返されたか、直した後に止んだかを測る手段が無い。直すことはできても、直ったと言える根拠が無い。
+This repository assumes that agents carry out implementation, review and the creation of Pull Requests, and holds skills, rules and tools (`.claude/`, `.codex/`, `AGENTS.md`, `.makefiles/`) for that. Changes that fix them come in often. On the other hand, the failures and human interventions that occur during the work remain only in notes each person keeps by hand. There is no means to measure whether the same failure repeated, or whether it stopped after the fix. A fix can be made, but there is no ground for saying it is fixed.
 
-先行する実装（このリポジトリの外）で次の故障が観測されている。
+A prior implementation (outside this repository) observed the following failures.
 
-- session を単位に数えると、1つの session が複数のブランチをまたぎ、1つの作業を複数に、複数の作業を1つに数える。自動の圧縮や、モデルに読ませるための子の session を境界にしても同じことが起きる。
-- 送出を並べて走らせると、2つの作業から21件の issue ができた。
-- 終了の hook で送ると、終了がネットワークを待つ。
-- 要約が失敗したときに会話の逐語の抜粋を issue に載せる経路が、資格情報を公開の面へ出した（利用者の発話の約4千件中2件）。
+- Counting by session, one session spans several branches, and one piece of work is counted as several, and several as one. The same happens when automatic compaction or a child session for having a model read the conversation is used as the boundary.
+- Running dispatches in parallel produced 21 issues from two pieces of work.
+- Sending from the exit hook makes exit wait on the network.
+- The path that put a verbatim excerpt of the conversation into the issue when summarization failed exposed credentials on a public surface (2 out of about 4,000 user utterances).
 
-このリポジトリは公開されており、issue tracker も公開の面である。Terraform の state と plan、アカウントの識別子、手元のパスは、会話と道具の出力に現れうる（ADR-0602 決定13）。
+This repository is public, and its issue tracker is also a public surface. Terraform state and plans, account identifiers and local paths can appear in the conversation and in tool output (ADR-0602 decision 13).
 
-また、このリポジトリは利用者に写されて使われる。写した先（下流）の作業の所見は、その下流のスキルと規則を直すためのものであり、このリポジトリ（上流）の改善の材料として集めるものではない。
+Also, this repository is copied and used by its users. The findings of work at the copy (downstream) are for fixing that downstream's skills and rules, and are not collected as material for improving this repository (upstream).
 
 ## Decision
 
-### 循環
+### The loop
 
-1. エージェントの作業を、次の循環として観測する。手元で作業の区間を打刻する。区間が閉じた後に、決まった事実を数え、そのリポジトリの issue tracker へ Feedback Issue として送る。週次で分類ごとに集計する。人が直すものを決め、直して Issue を閉じる。閉じてから14日の後に、同じ分類の再発を測る。
-2. 何を直すか、Issue をいつ閉じるかは人が決める。循環のどの段も、スキル・規則・設定・Issue を自動で書き換えない。
+1. Agent work is observed as the following loop. The span of a piece of work is stamped locally. After the span closes, fixed facts are counted and sent to that repository's issue tracker as a Feedback Issue. They are aggregated weekly per category. A human decides what to fix, fixes it, and closes the Issue. 14 days after closing, recurrence in the same category is measured.
+2. A human decides what to fix and when to close an Issue. No stage of the loop automatically rewrites skills, rules, settings or Issues.
 
-### 窓
+### Windows
 
-3. 観測の単位を「窓」とする。窓は1つの作業に当たり、session と一致させない。
-4. 窓は SessionStart で開き、再開（resume）では同じ窓を続ける。窓を切り替えるのは、手動の圧縮と clear だけとする。自動の圧縮は同じ窓を続ける。SessionEnd で窓を閉じる。ただし、送出を始めた窓（決定13）は再開で続けず、新しい窓を開く。送った Issue と窓の中身を食い違わせないためである。
-5. subagent と、エージェントが起動した子の session（別のエージェントの CLI を含む）は、窓を開かず、切り替えず、閉じない。
-6. 窓の識別子は、12桁以上の数字の連なりを含まない形とする。
-7. 作業の段の時刻（計画の承認、実装の開始、commit、レビューの開始、Pull Request の作成、merge）を、スキルと git の post-commit の hook が窓へ打刻する。打刻の名前は閉じた一覧とする。
+3. The unit of observation is the "window". A window corresponds to one piece of work and is not made to coincide with a session.
+4. A window opens at SessionStart, and a resume continues the same window. Only manual compaction and clear switch the window. Automatic compaction continues the same window. SessionEnd closes the window. However, a window whose dispatch has started (decision 13) is not continued on resume, and a new window is opened. This keeps the sent Issue and the window's content from disagreeing.
+5. Subagents and child sessions an agent starts (including another agent's CLI) do not open, switch or close a window.
+6. A window identifier has a form that contains no run of 12 or more digits.
+7. Skills and the git post-commit hook stamp the times of work stages (plan approval, start of implementation, commit, start of review, creation of the Pull Request, merge) into the window. The stamp names are a closed list.
 
-### 置き場
+### Locations
 
-8. 打刻と送出の待ち（バッファ）、送出索引、ロックは、その worktree の `tmp/closed-loop/` に置く。git で追跡しない。worktree を消すと、その worktree の未送出の窓は失われる。失われるのは計測値だけとする。
-9. 分類の規則と打刻の名前の一覧（設定）は `.agents/closed-loop/` に置き、git で追跡する。
-10. 所見そのもの（データ）は issue tracker に置く。リポジトリの中に溜めない。
-11. 集計と送出の本体は Go で `scripts/agent/closed-loop/` に書く。ADR-0702 の区分には入れない（リポジトリの構造の検査でも適用でもない）が、同 決定6（Go）と決定13-17（検査の規律とテスト）に従う。hook と post-commit から呼ぶ shell は、本体を起動するだけの薄い形にする。
+8. Stamps, the dispatch queue (buffer), the dispatch index and the lock are placed in that worktree's `tmp/closed-loop/`. They are not tracked by git. Deleting the worktree loses that worktree's unsent windows. What is lost is only measurements.
+9. The classification rules and the list of stamp names (settings) are placed in `.agents/closed-loop/` and tracked by git.
+10. The findings themselves (data) are placed in the issue tracker. They are not accumulated inside the repository.
+11. The core of aggregation and dispatch is written in Go in `scripts/agent/closed-loop/`. It is not put in ADR-0702's areas (it is neither a check nor an apply of the repository's structure), but it follows decision 6 of the same (Go) and decisions 13-17 (check discipline and tests). The shell called from hooks and post-commit is thin and only starts the core.
 
-### 送出
+### Dispatch
 
-12. 送出は、窓が閉じた後の次の SessionStart で、背景で行う。SessionEnd では送らない。
-13. 送出はロックと窓ごとの送出索引を持つ。同時に起動しても1つの窓から Issue は1件しかできない。送出済みの窓は送らない。送出に失敗した窓は未送出のまま残し、次の回に持ち越す。
-14. 送り先は、その checkout の `origin` だけから決める。送り先のリポジトリ名・URL を、コードにも設定にも書かない。`origin` が無いか、GitHub のリポジトリとして解けなければ送らない。
-15. 下流の所見は下流の issue tracker で閉じ、上流へ集めない。上流へ送る経路を持たない。
-16. 送り先に `feedback` の label が無ければ送らず、未送出のまま残す。label を作るのは人とする。
-17. `gh` が無いか認証されていなければ、送らずに未送出のまま残す。どちらも失敗として扱わない。
+12. Dispatch is done in the background at the next SessionStart after the window closes. It does not send at SessionEnd.
+13. Dispatch has a lock and a per-window dispatch index. Even when started concurrently, only one Issue is created from one window. A window already dispatched is not sent. A window whose dispatch failed remains unsent and is carried over to the next run.
+14. The destination is determined only from that checkout's `origin`. The destination repository name or URL is written neither in code nor in settings. If there is no `origin`, or it does not resolve as a GitHub repository, nothing is sent.
+15. Downstream findings are closed in the downstream issue tracker and are not collected upstream. There is no path that sends upstream.
+16. If the destination has no `feedback` label, nothing is sent and the window remains unsent. A human creates the label.
+17. If `gh` is absent or not authenticated, nothing is sent and the window remains unsent. Neither is treated as a failure.
 
-### 公開の制約
+### Public-surface constraints
 
-18. Feedback Issue の本文と label に出すのは、集計した件数、分類、参照（窓の識別子、commit の SHA、Issue と Pull Request の番号、スキルの名前、打刻の名前）だけとする。
-19. 次を出さない: メモリ・会話・道具の出力の本文とその引用、ファイルのパス、アカウントの情報（識別子、ARN、profile の名前、利用者の名前）、12桁以上の数字の連なり。
-20. 送出の道具は、本文を決まった形の行だけから組み、送る前に本文のすべての行がその形に当たることを確かめる。当たらない行が1つでもあれば送らない。禁じたものを探して落とす形にしない（許す形で書く）。
-21. 会話をモデルに読ませる経路（手元の読解、CI の要約）と、逐語の抜粋を代わりに載せる経路は持たない。
+18. The body and labels of a Feedback Issue carry only aggregated counts, categories, and references (window identifiers, commit SHAs, Issue and Pull Request numbers, skill names, stamp names).
+19. The following are not carried: the text of memory, conversation and tool output and quotations from them, file paths, account information (identifiers, ARNs, profile names, user names), and runs of 12 or more digits.
+20. The dispatch tool builds the body only from lines of fixed forms, and before sending confirms that every line of the body matches those forms. If even one line does not match, it does not send. It is not written as searching for and dropping forbidden things (it is written in the allowing form).
+21. There is no path that has a model read the conversation (local reading, summarization in CI), and no path that substitutes a verbatim excerpt.
 
-### 週次
+### Weekly
 
-22. 週次の集計は、`origin` の feedback の Issue を読むだけとし、結果を workflow の Job Summary に出す。Issue と label を書き換えない。集計にモデルを使わない。
-23. 週次の集計は必須の検査に含めない。集計のコードの正しさは、`scripts/` の Go のテスト（必須の検査）が守る。
+22. The weekly aggregation only reads the feedback Issues of `origin`, and outputs the result to the workflow's Job Summary. It does not rewrite Issues or labels. It does not use a model for aggregation.
+23. The weekly aggregation is not included in the required checks. The correctness of the aggregation code is guarded by the Go tests in `scripts/` (a required check).
 
-### 境界
+### Boundaries
 
-24. 循環のどの段の失敗も、terraform の実行、commit、エージェントの作業を止めない。hook と post-commit は常に exit 0 とする。post-commit の打刻は検査ではないので、ADR-0702 決定19（hook でのみ成立する検査を作らない）に当たらない。
-25. 循環の機構は、写した先にも残す。写した先では、決定14・15 によりその写した先の issue tracker で閉じる。
+24. A failure at any stage of the loop does not stop terraform runs, commits or agent work. Hooks and post-commit always exit 0. The post-commit stamp is not a check, so it does not fall under ADR-0702 decision 19 (do not create checks that hold only in hooks).
+25. The loop's machinery is kept in copies as well. In a copy, by decisions 14 and 15, it closes in that copy's issue tracker.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: session を単位にする
+### Option A: Use the session as the unit
 
-hook が受ける識別子をそのまま使えて、実装が小さい。ただし session は作業と一致しない（Context の1つ目）。1つの作業を複数に数えると、再発の測り直しが作業の数ではなく session の切れ方を測ることになる。
+The identifier the hook receives can be used as it is, and the implementation is small. But a session does not coincide with a piece of work (the first item of Context). When one piece of work is counted as several, re-measuring recurrence measures how sessions are cut, not the number of pieces of work.
 
-### 案B: SessionEnd で送る
+### Option B: Send at SessionEnd
 
-閉じた直後に送れて、待ちが短い。ただし終了がネットワークを待ち、`gh` の失敗が終了の失敗に見える。次の SessionStart で背景に送れば、どちらも起きない。
+It can send right after closing, and the wait is short. But exit waits on the network, and a `gh` failure looks like an exit failure. Sending in the background at the next SessionStart avoids both.
 
-### 案C: 会話をモデルに要約させ、分類も任せる
+### Option C: Have a model summarize the conversation and also classify it
 
-分類の精度は上がりうる。ただし要約を公開の面へ出す前に逐語が混ざらないことを機械で保証できず、要約の失敗の代わりの経路が資格情報を出した（Context の4つ目）。CI で要約するなら資格情報と token を CI に置くことになり、インフラの必須の経路と別の AI の依存が増える。件数と分類と参照だけなら、本文を決まった形の行だけで組める。
+Classification accuracy may improve. But it cannot be guaranteed by machine that no verbatim text mixes into the summary before it goes to a public surface, and the fallback path for a failed summary exposed credentials (the fourth item of Context). Summarizing in CI means placing credentials and a token in CI, adding an AI dependency separate from the infrastructure's required path. With only counts, categories and references, the body can be built from lines of fixed forms only.
 
-### 案D: 所見を上流に集める
+### Option D: Collect findings upstream
 
-上流が多くの利用者の所見から改善を選べる。ただし下流の作業の内容を上流（第三者）の公開の面へ出すことになり、利用者の同意と制御の外に情報が出る。下流のスキルと規則は下流が直すものであり、上流の改善の材料ではない。
+The upstream can choose improvements from the findings of many users. But the content of downstream work goes out to the public surface of the upstream (a third party), and information leaves the users' consent and control. Downstream skills and rules are for the downstream to fix, not material for upstream improvement.
 
-### 案E: 先行する実装と同じく TypeScript で書く
+### Option E: Write it in TypeScript, as the prior implementation does
 
-写せる量が多い。ただし ADR-0702 案A と同じく、このリポジトリの運用機構の言語ランタイムが純増し、集計のテストが Go のテストと別の経路になる。
+More can be copied. But as with ADR-0702 Option A, the language runtimes of this repository's operations substrate increase, and the aggregation tests take a path separate from the Go tests.
 
-### 案F: ADR-0702 決定1 の対象に加える
+### Option F: Add it to the targets of ADR-0702 decision 1
 
-決定を1つの ADR に寄せられる。ただし ADR-0702 の区分は、リポジトリ自身の構造・CI・固定・保護の検査と適用であり、作業の観測はそのどれでもない。対象を広げると、同 決定5 の「必須の検査に含めてよい」が観測にも読めてしまう。
+The decisions can be gathered in one ADR. But ADR-0702's areas are the checks and applies of the repository's own structure, CI, pinning and protection, and observing work is none of these. Widening the targets would let "may be included in the required checks" of decision 5 of the same be read as applying to observation too.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: session | 案B: SessionEnd | 案C: モデルの要約 | 案D: 上流に集める | 採用案 |
+| Axis | Option A: session | Option B: SessionEnd | Option C: model summary | Option D: collect upstream | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 中 | 中 | 低（逐語と資格情報が出うる） | 低（下流の情報が第三者へ出る） | 高（決まった形の行だけ） |
-| Testability | 低（数え方が切れ方に依る） | 中 | 低（出力が決まらない） | 中 | 高 |
-| Contract Clarity | 低 | 中 | 低 | 低 | 高 |
-| Scope Control | 中 | 中 | 低（CI に AI の依存） | 低 | 高 |
-| Maintainability | 中 | 中 | 低 | 中 | 中（Go で書き直す） |
+| Security | Medium | Medium | Low (verbatim text and credentials can leak) | Low (downstream information goes to a third party) | High (fixed-form lines only) |
+| Testability | Low (counting depends on how sessions are cut) | Medium | Low (output is not deterministic) | Medium | High |
+| Contract Clarity | Low | Medium | Low | Low | High |
+| Scope Control | Medium | Medium | Low (AI dependency in CI) | Low | High |
+| Maintainability | Medium | Medium | Low | Medium | Medium (rewritten in Go) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 会話の内容から失敗の原因を読み解くこと。所見は件数と分類と参照だけで、原因の読み解きは Issue を読んだ人が手元の会話で行う
-- 自動の分類の精度。分類は決まった規則で付け、人が付け直す
-- 多くの利用者の所見を上流に集めて改善を選ぶこと
-- worktree を消した後の未送出の窓
-- session の識別子をそのまま窓に使う手軽さ
+- Reading the causes of failures from the content of the conversation. Findings are only counts, categories and references, and the person who reads the Issue reads the causes from the local conversation
+- Accuracy of automatic classification. Categories are assigned by fixed rules, and a human reassigns them
+- Collecting the findings of many users upstream to choose improvements
+- Unsent windows after a worktree is deleted
+- The convenience of using the session identifier as the window as it is
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: Feedback Issue の本文が決まった形の行だけからなり、引用・パス・アカウントの情報・12桁以上の数字を含まないこと（決定18-20）。1つの窓から Issue が高々1件であること（決定13）。送り先が `origin` だけであること（決定14・15）。循環の失敗が terraform の実行と commit を止めないこと（決定24）
-- 保証しないこと: 分類が正しいこと。人が triage で付け直す
-- 保証しないこと: 打刻の漏れが無いこと。スキルの手順を飛ばせば段の時刻は欠ける。欠けた値は欠けたまま送り、補わない
-- 保証しないこと: 参照の番号やスキルの名前から、作業の内容が推し量れないこと。公開してよい参照だけを名指しで許す
-- 保証しないこと: 週次の集計が毎週走ること。必須の検査ではない
+- Guaranteed: the body of a Feedback Issue consists only of lines of fixed forms, and contains no quotations, paths, account information or numbers of 12 or more digits (decisions 18-20). At most one Issue is created from one window (decision 13). The destination is only `origin` (decisions 14 and 15). A failure of the loop does not stop terraform runs or commits (decision 24)
+- Not guaranteed: that classification is correct. A human reassigns it in triage
+- Not guaranteed: that no stamp is missed. If a skill's procedure is skipped, stage times are missing. Missing values are sent as missing and are not filled in
+- Not guaranteed: that the content of the work cannot be inferred from reference numbers or skill names. Only references that may be public are allowed by name
+- Not guaranteed: that the weekly aggregation runs every week. It is not a required check
 
-## 検証方法
+## Verification
 
-- `scripts/agent/closed-loop` のテスト: 本文の組み立てが、引用・パス・アカウントの情報・12桁の数字を含む入力から、それらを含む行を作らないこと。決まった形に当たらない行を1つでも含む本文を送らないこと（決定18-20）
-- 同: 2つの送出を同時に起動しても、1つの窓から Issue が1件しかできないこと。送出済みの窓を送らないこと。失敗した窓を未送出のまま残し、次の回に送ること（決定13）
-- 同: 送り先を `origin` から決め、`origin` が別のリポジトリならそのリポジトリにしか送らないこと。`origin` が無いか解けなければ送らないこと。上流のリポジトリ名を持たないこと（決定14・15）
-- 同: 送り先に `feedback` の label が無ければ送らず、未送出のまま残すこと。`gh` が無いか認証されていなければ送らず、失敗で終えないこと（決定16・17）
-- 同: 手動の圧縮と clear だけが窓を切り替え、自動の圧縮と resume は同じ窓を続けること。subagent と子の session の SessionStart が窓を開かず、切り替えないこと（決定4・5）
-- 同: 窓の識別子が12桁以上の数字の連なりを含まないこと（決定6）。打刻の名前が閉じた一覧の外なら打刻しないこと（決定7）
-- 同: 週次の集計が、分類ごとの件数と、閉じてから14日の後の同じ分類の再発を出すこと。Issue を書き換える呼び出しを組まないこと（決定22）
-- 同: 打刻の入口と送出の入口が、本体の失敗でも exit 0 で終えること（決定24）
-- Static Analysis: `scripts/agent/closed-loop` がテストを持つこと（ADR-0702 決定16。`make test-mapping`）
-- レビュー: 決定2（自動で書き換えない）と決定21（モデルに読ませない）は、循環の機構を変える Pull Request のレビュー観点とする
+- Tests of `scripts/agent/closed-loop`: building the body does not produce, from inputs containing quotations, paths, account information or 12-digit numbers, lines containing them. A body containing even one line that does not match the fixed forms is not sent (decisions 18-20)
+- Same: even when two dispatches are started concurrently, only one Issue is created from one window. A window already dispatched is not sent. A failed window remains unsent and is sent on the next run (decision 13)
+- Same: the destination is determined from `origin`, and if `origin` is another repository, it sends only to that repository. If there is no `origin` or it does not resolve, nothing is sent. It holds no upstream repository name (decisions 14 and 15)
+- Same: if the destination has no `feedback` label, nothing is sent and the window remains unsent. If `gh` is absent or not authenticated, nothing is sent and it does not end in failure (decisions 16 and 17)
+- Same: only manual compaction and clear switch the window, and automatic compaction and resume continue the same window. SessionStart of subagents and child sessions does not open or switch a window (decisions 4 and 5)
+- Same: a window identifier contains no run of 12 or more digits (decision 6). A stamp name outside the closed list is not stamped (decision 7)
+- Same: the weekly aggregation outputs counts per category and recurrence in the same category 14 days after closing. It builds no call that rewrites Issues (decision 22)
+- Same: the stamp entry point and the dispatch entry point exit 0 even when the core fails (decision 24)
+- Static Analysis: `scripts/agent/closed-loop` has tests (ADR-0702 decision 16. `make test-mapping`)
+- Review: decision 2 (no automatic rewriting) and decision 21 (no model reads the conversation) are review points for Pull Requests that change the loop's machinery
 
-## 影響
+## Consequences
 
-- `.claude/settings.json` と `.codex/hooks.json` に SessionStart・PreCompact・SessionEnd の hook が、`.lefthook.yaml` に post-commit が加わる。
-- 打刻を持つスキル（impl-issue・impl-review・submit-pr）の手順に、打刻の1行が加わる。
-- 送り先に `feedback` と分類の label を作るのは人の手順になる。作らなければ何も送られない。
-- 週次の workflow が加わり、egress の宣言に GitHub の API の宛先が要る。
+- `.claude/settings.json` and `.codex/hooks.json` gain SessionStart, PreCompact and SessionEnd hooks, and `.lefthook.yaml` gains post-commit.
+- The procedures of the skills that stamp (impl-issue, impl-review, submit-pr) gain one stamp line.
+- Creating the `feedback` label and the category labels at the destination becomes a human step. If they are not created, nothing is sent.
+- A weekly workflow is added, and the egress declaration needs the GitHub API destination.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決まった形の行だけでは、直すものを決められない Issue が続いた場合（本文を扱う形と、公開の前の人の確認を合わせて検討する）
-- 窓の境界が作業と食い違う事例が続いた場合（自動の圧縮、子の session の判定）
-- issue tracker を公開しない運用へ移った場合
-- 週次の集計が再発を示しても、直す変更が続かない場合（循環が閉じていない）
+- When Issues keep coming whose fixed-form lines alone are not enough to decide what to fix (consider a form that handles body text together with a human check before publication)
+- When cases keep coming where the window boundary disagrees with the work (automatic compaction, detection of child sessions)
+- When the operation moves to not making the issue tracker public
+- When the weekly aggregation shows recurrence but no fixing changes follow (the loop is not closed)

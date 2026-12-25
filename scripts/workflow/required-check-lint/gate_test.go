@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -42,6 +43,26 @@ func messages(findings []lintreport.Finding) string {
 }
 
 func boolPtr(v bool) *bool { return &v }
+
+// recordAdd は、検査の add の形の関数と、それが受けた文言を書式どおりに溜める一覧を返します。
+func recordAdd() (func(int, string, ...any), *[]string) {
+	got := []string{}
+	return func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }, &got
+}
+
+// jobNode は、本体が src の job `j`（1 行目）。
+func jobNode(t *testing.T, src string) wfJob {
+	t.Helper()
+	return wfJob{id: "j", line: 1, node: yamlNode(t, src)}
+}
+
+// stepsOf は、steps の一覧の本体 src の各 step。
+func stepsOf(t *testing.T, src string) []*yaml.Node {
+	t.Helper()
+	_, steps := lookup(yamlNode(t, "steps:\n"+src), "steps")
+	require.NotNil(t, steps)
+	return steps.Content
+}
 
 func declCheck(name, workflow, scope string, req bool) checksdecl.Check {
 	return checksdecl.Check{Name: name, Workflow: workflow, Paths: []string{}, Scope: scope, Required: boolPtr(req)}
@@ -3009,4 +3030,601 @@ func Test_fixedJobFindings(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_groupContexts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前を最初に現れた順に返し、最初の context と宣言のファイルの一覧を添える", func(t *testing.T) {
+		t.Parallel()
+		order, first, files := groupContexts([]requiredchecks.Context{{Name: "a", File: "f1"}, {Name: "b", File: "f1"}, {Name: "a", File: "f2"}})
+		assert.Equal(t, []string{"a", "b"}, order)
+		assert.Equal(t, requiredchecks.Context{Name: "a", File: "f1"}, first["a"])
+		assert.Equal(t, []string{"f1", "f2"}, files["a"])
+		assert.Equal(t, []string{"f1"}, files["b"])
+	})
+
+	t.Run("context が無ければ名前も無い", func(t *testing.T) {
+		t.Parallel()
+		order, first, files := groupContexts(nil)
+		assert.Empty(t, order)
+		assert.Empty(t, first)
+		assert.Empty(t, files)
+	})
+}
+
+func Test_directReporterFindings(t *testing.T) {
+	t.Parallel()
+
+	src := "on:\n  pull_request:\njobs:\n  x:\n    runs-on: u\n"
+	docs := func(t *testing.T) []wfDoc {
+		t.Helper()
+		return []wfDoc{parsed(t, "wf/a.yaml", src), parsed(t, "wf/b.yaml", src), parsed(t, "wf/line-verify.yaml", src)}
+	}
+
+	t.Run("名前の job を数え、deploy-env の集合なら workflow ごとに1度 types を課す（線の検証を除く）", func(t *testing.T) {
+		t.Parallel()
+		typed := map[string]bool{}
+		got, n := directReporterFindings("x", setDeployEnv, false, docs(t), branchdecl.Branches{}, typed)
+		assert.Equal(t, 3, n)
+		require.Len(t, got, 2, messages(got))
+		assert.Equal(t, "wf/a.yaml", got[0].File)
+		assert.Equal(t, "wf/b.yaml", got[1].File)
+		assert.Contains(t, got[0].Message, "の pull_request の types は")
+		assert.Equal(t, map[string]bool{"wf/a.yaml": true, "wf/b.yaml": true}, typed)
+
+		again, _ := directReporterFindings("x", setDeployEnv, false, docs(t), branchdecl.Branches{}, typed)
+		assert.Empty(t, again)
+	})
+
+	t.Run("deploy-env の集合でなければ types を課さない", func(t *testing.T) {
+		t.Parallel()
+		got, n := directReporterFindings("x", setGate, false, docs(t), branchdecl.Branches{}, map[string]bool{})
+		assert.Equal(t, 3, n)
+		assert.Empty(t, got)
+	})
+
+	t.Run("名前の job が無ければ0件", func(t *testing.T) {
+		t.Parallel()
+		got, n := directReporterFindings("y", setDeployEnv, false, docs(t), branchdecl.Branches{}, map[string]bool{})
+		assert.Equal(t, 0, n)
+		assert.Empty(t, got)
+	})
+}
+
+func Test_directShapeFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("uses・workflow_call・name を、この順に報せる", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  workflow_call:\njobs:\n  x:\n    name: X\n    uses: ./a.yaml\n")
+		add, got := recordAdd()
+		directShapeFindings(d, d.jobs[0], add)
+		require.Len(t, *got, 3)
+		assert.Contains(t, (*got)[0], "reusable workflow を呼んでいます")
+		assert.Contains(t, (*got)[1], "workflow_call を持っています")
+		assert.Contains(t, (*got)[2], "name: を置かないでください")
+	})
+
+	t.Run("どれも無ければ違反なし", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\njobs:\n  x:\n    runs-on: u\n")
+		add, got := recordAdd()
+		directShapeFindings(d, d.jobs[0], add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_prOnlyFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pull_request でないイベントをそれぞれ報せる", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\n  push:\n  workflow_dispatch:\njobs:\n  x:\n    runs-on: u\n")
+		add, got := recordAdd()
+		prOnlyFindings(d, add)
+		require.Len(t, *got, 2)
+		assert.Contains(t, (*got)[0], "push でも起動します")
+		assert.Contains(t, (*got)[1], "workflow_dispatch でも起動します")
+	})
+
+	t.Run("pull_request だけなら違反なし", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\njobs:\n  x:\n    runs-on: u\n")
+		add, got := recordAdd()
+		prOnlyFindings(d, add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_directPRFindings(t *testing.T) {
+	t.Parallel()
+
+	identity := func(s string) string { return s }
+	check := func(t *testing.T, pr, set string, single bool) []string {
+		t.Helper()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:"+pr+"jobs:\n  x:\n    runs-on: u\n")
+		e, ok := d.event("pull_request")
+		require.True(t, ok)
+		add, got := recordAdd()
+		directPRFindings(set, single, d, e, identity, add)
+		return *got
+	}
+
+	t.Run("値が空なら、宛先1つのときだけ branches の欠けを報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, "\n", setGate, true)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "branches がありません。印 `# branch-set: gate`")
+		assert.Empty(t, check(t, "\n", setGate, false))
+	})
+
+	t.Run("値がマッピングでなければ読めないと報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, " [a]\n", setGate, false)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "pull_request の値を読めません")
+	})
+
+	t.Run("paths 系と branches-ignore をそれぞれ報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, "\n    paths: [a]\n    paths-ignore: [b]\n    branches-ignore: [c]\n", setGate, false)
+		require.Len(t, got, 3)
+		for i, key := range []string{"paths", "paths-ignore", "branches-ignore"} {
+			assert.Contains(t, got[i], "`"+key+"` が残っています")
+		}
+	})
+
+	t.Run("branches の無いマッピングは、宛先1つのときだけ違反", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, "\n    types: [opened]\n", setGate, true)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "branches がありません")
+		assert.Empty(t, check(t, "\n    types: [opened]\n", setGate, false))
+	})
+
+	t.Run("branches の印を検査し、印が合えば違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, check(t, "\n    branches: # branch-set: gate\n      - main\n", setGate, true))
+		got := check(t, "\n    branches:\n      - main\n", setGate, true)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "生成した一覧ではありません")
+	})
+}
+
+func Test_branchMarkerFindings(t *testing.T) {
+	t.Parallel()
+
+	branchesKey := func(t *testing.T, line string) (wfDoc, *yaml.Node) {
+		t.Helper()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\n    branches:"+line+"\n      - main\njobs:\n  x:\n    runs-on: u\n")
+		e, ok := d.event("pull_request")
+		require.True(t, ok)
+		k, _ := lookup(e.value, "branches")
+		require.NotNil(t, k)
+		return d, k
+	}
+	run := func(t *testing.T, line, set string, canon func(string) string) []string {
+		t.Helper()
+		d, k := branchesKey(t, line)
+		add, got := recordAdd()
+		branchMarkerFindings(set, d, k, canon, add)
+		return *got
+	}
+	identity := func(s string) string { return s }
+
+	for name, c := range map[string]struct{ line, set, want string }{
+		"印が無い":           {line: "", set: setGate, want: "生成した一覧ではありません"},
+		"branches を置けない": {line: " # branch-set: gate", set: setNone, want: "印の集合で表せません"},
+		"印の集合が違う":        {line: " # branch-set: other", set: setGate, want: "印は `# branch-set: gate` にします（実際: other）"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			got := run(t, c.line, c.set, identity)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], c.want)
+		})
+	}
+
+	t.Run("集合を問わないか、正規の名前が合えば違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, run(t, " # branch-set: other", setAny, identity))
+		assert.Empty(t, run(t, " # branch-set: alias", setGate, func(string) string { return setGate }))
+	})
+
+	t.Run("キーの行が本文の外なら印が無いとみなす", func(t *testing.T) {
+		t.Parallel()
+		d, _ := branchesKey(t, " # branch-set: gate")
+		add, got := recordAdd()
+		branchMarkerFindings(setGate, d, &yaml.Node{Line: len(d.lines) + 1}, identity, add)
+		require.Len(t, *got, 1)
+		assert.Contains(t, (*got)[0], "生成した一覧ではありません")
+	})
+}
+
+func Test_notifyNeedsFindings(t *testing.T) {
+	t.Parallel()
+
+	want := []string{"call-a", "call-b"}
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"needs が無い":   {src: "uses: x\n", want: []string{"needs: がありません"}},
+		"needs を読めない": {src: "needs: {a: b}\n", want: []string{"needs: を読めません"}},
+		"needs が欠ける":  {src: "needs: [call-a]\n", want: []string{"`call-b` がありません", "ちょうど 2 件にします（実際: 1 件）"}},
+		"needs が重なる":  {src: "needs: [call-a, call-b, call-a]\n", want: []string{"ちょうど 2 件にします（実際: 3 件）"}},
+	} {
+		t.Run(name+"と違反", func(t *testing.T) {
+			t.Parallel()
+			add, got := recordAdd()
+			notifyNeedsFindings(jobNode(t, c.src), want, add)
+			require.Len(t, *got, len(c.want), *got)
+			for i, w := range c.want {
+				assert.Contains(t, (*got)[i], w)
+			}
+		})
+	}
+
+	t.Run("すべての call-* をちょうど待てば違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		notifyNeedsFindings(jobNode(t, "needs: [call-b, call-a]\n"), want, add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_notifyWithFindings(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ src, want string }{
+		"with が無い":           {src: "uses: x\n", want: "with: がありません"},
+		"failed-job が式":      {src: "with:\n  failed-job: ${{ x }}\n", want: "空でない文字列のリテラルで渡します"},
+		"failed-job が文字列でない": {src: "with:\n  failed-job: 1\n", want: "空でない文字列のリテラルで渡します"},
+		"failed-job が無い":     {src: "with:\n  other: x\n", want: "空でない文字列のリテラルで渡します"},
+		"成功のモードの入力を渡す":       {src: "with:\n  failed-job: x\n  succeeded-job: y\n", want: "`succeeded-job` を渡せません"},
+		"検出のモードの入力を渡す":       {src: "with:\n  failed-job: x\n  detected: y\n", want: "`detected` を渡せません"},
+	} {
+		t.Run(name+"と違反", func(t *testing.T) {
+			t.Parallel()
+			add, got := recordAdd()
+			notifyWithFindings(jobNode(t, c.src), add)
+			require.Len(t, *got, 1, *got)
+			assert.Contains(t, (*got)[0], c.want)
+		})
+	}
+
+	t.Run("failed-job だけを文字列で渡せば違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		notifyWithFindings(jobNode(t, "with:\n  failed-job: x\n"), add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_judgeJobKeyFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("continue-on-error・env・defaults・container をそれぞれ報せる", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		judgeJobKeyFindings(jobNode(t, "continue-on-error: true\nenv: {}\ndefaults: {}\ncontainer: x\n"), add)
+		require.Len(t, *got, 4)
+		assert.Contains(t, (*got)[0], "continue-on-error を置けません")
+		for i, key := range []string{"env", "defaults", "container"} {
+			assert.Contains(t, (*got)[i+1], "に "+key+": を置けません")
+		}
+	})
+
+	t.Run("どれも無ければ違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		judgeJobKeyFindings(jobNode(t, "runs-on: x\n"), add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_judgeStepIndex(t *testing.T) {
+	t.Parallel()
+
+	t.Run("make の入口を起動する step の数と、最後の位置を返す", func(t *testing.T) {
+		t.Parallel()
+		at, n := judgeStepIndex(stepsOf(t, "- run: make ci-gate RUNNER_MODE=host\n- run: echo\n- run: make ci-changes RUNNER_MODE=host\n- run: [make ci-gate]\n"))
+		assert.Equal(t, 2, at)
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("無ければ位置は -1", func(t *testing.T) {
+		t.Parallel()
+		at, n := judgeStepIndex(stepsOf(t, "- run: echo\n- uses: x\n"))
+		assert.Equal(t, -1, at)
+		assert.Equal(t, 0, n)
+	})
+}
+
+func Test_preJudgeRunFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("run: を持つ step を報せる", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		preJudgeRunFindings(nil, stepsOf(t, "- uses: x\n- run: echo\n"), gomodules.Download{}, add)
+		require.Len(t, *got, 1)
+		assert.Contains(t, (*got)[0], "判定の step より前の step に run: を置けません")
+	})
+
+	t.Run("egress が生成した行の run: と、正本の download と同じ step は見逃す", func(t *testing.T) {
+		t.Parallel()
+		steps := stepsOf(t, "      - run: echo\n"+downloadStep)
+		add, got := recordAdd()
+		preJudgeRunFindings(map[int]bool{2: true}, steps, download(), add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_judgeStepFindings(t *testing.T) {
+	t.Parallel()
+
+	const ok = "name: J\nenv:\n  NEEDS: ${{ toJSON(needs) }}\nrun: make ci-needs-judge RUNNER_MODE=host\n"
+	for name, c := range map[string]struct{ from, to, want string }{
+		"run に後続のコマンドがある":  {from: "RUNNER_MODE=host\n", to: "RUNNER_MODE=host || true\n", want: "run: は `make ci-needs-judge RUNNER_MODE=host` にします"},
+		"置けない key がある":     {from: "name: J\n", to: "name: J\nif: x\n", want: "if: を置けません。置ける key は name, env, run です"},
+		"env に余分な key がある": {from: "env:\n", to: "env:\n  X: y\n", want: "env に `X` を置けません"},
+	} {
+		t.Run(name+"と違反", func(t *testing.T) {
+			t.Parallel()
+			add, got := recordAdd()
+			judgeStepFindings(yamlNode(t, strings.Replace(ok, c.from, c.to, 1)), judgeStep, add)
+			require.Len(t, *got, 1, *got)
+			assert.Contains(t, (*got)[0], c.want)
+		})
+	}
+
+	t.Run("決まった形なら違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		judgeStepFindings(yamlNode(t, ok), judgeStep, add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_judgeEnvFindings(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+	}{
+		"env が無い":             {src: "run: x\n", want: []string{"env の NEEDS は"}},
+		"env がマッピングでない":       {src: "env: x\n", want: []string{"env: を読めません", "env の NEEDS は"}},
+		"env に余分な key がある":    {src: "env:\n  NEEDS: ${{ toJSON(needs) }}\n  X: y\n", want: []string{"env に `X` を置けません"}},
+		"NEEDS が needs を渡さない": {src: "env:\n  NEEDS: x\n", want: []string{"env の NEEDS は"}},
+	} {
+		t.Run("needs を課す step の"+name+"と違反", func(t *testing.T) {
+			t.Parallel()
+			add, got := recordAdd()
+			judgeEnvFindings(yamlNode(t, c.src), judgeStep, add)
+			require.Len(t, *got, len(c.want), *got)
+			for i, w := range c.want {
+				assert.Contains(t, (*got)[i], w)
+			}
+		})
+	}
+
+	t.Run("needs を課さない step は env が無くても違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		judgeEnvFindings(yamlNode(t, "run: x\n"), changesStep, add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_planContexts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan_env を持つ検査の plan-<env>-<root> の context を集め、形の違うものを報せる", func(t *testing.T) {
+		t.Parallel()
+		decl := checksdecl.Decl{Checks: []checksdecl.Check{
+			{Name: "p", PlanEnv: "dev", Contexts: []string{"plan-dev-a", "plan-stg-b", "plan-dev-"}},
+			{Name: "q", Contexts: []string{"plan-dev-z"}},
+		}}
+		got, findings := planContexts(decl, "checks.json")
+		assert.Equal(t, map[string]bool{"plan-dev-a": true}, got)
+		require.Len(t, findings, 2)
+		assert.Equal(t, "checks.json", findings[0].File)
+		assert.Contains(t, findings[0].Message, "context `plan-stg-b` は `plan-dev-<root>` の形にします")
+		assert.Contains(t, findings[1].Message, "context `plan-dev-` は")
+	})
+
+	t.Run("検査が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		got, findings := planContexts(checksdecl.Decl{}, "checks.json")
+		assert.Empty(t, got)
+		assert.Empty(t, findings)
+	})
+}
+
+func Test_unjudgedPlanFindings(t *testing.T) {
+	t.Parallel()
+
+	ctxs := map[string]bool{"plan-dev-identity": true, "plan-dev-workload": true}
+	body := func(t *testing.T, src string) (wfDoc, wfJob) {
+		t.Helper()
+		d := parsed(t, "wf/deploy-gate-dev.yaml", src)
+		j := lastJob(d, "run-plan-dev-identity")
+		require.NotNil(t, j)
+		return d, *j
+	}
+
+	t.Run("plan の context が宣言に無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		d, j := body(t, planWorkflow)
+		got := unjudgedPlanFindings(d, j, map[string]bool{}, "checks.json")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "checks.json の plan_env を持つ検査の contexts に `plan-dev-identity` がありません")
+	})
+
+	t.Run("同じ workflow に判定の job が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		d, j := body(t, withoutJob(planWorkflow, "plan-dev-identity"))
+		got := unjudgedPlanFindings(d, j, ctxs, "checks.json")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "同じ workflow に判定の job `plan-dev-identity` がありません")
+	})
+
+	t.Run("宣言にあり判定の job もあれば違反なし", func(t *testing.T) {
+		t.Parallel()
+		d, j := body(t, planWorkflow)
+		assert.Empty(t, unjudgedPlanFindings(d, j, ctxs, "checks.json"))
+	})
+}
+
+func Test_planJudgeJobFindings(t *testing.T) {
+	t.Parallel()
+
+	judge := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		d := parsed(t, "wf/deploy-gate-dev.yaml", src)
+		j := lastJob(d, "plan-dev-identity")
+		require.NotNil(t, j)
+		return planJudgeJobFindings(d, *j, gomodules.Download{})
+	}
+
+	t.Run("本体だけを待つ判定の job なら違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, messages(judge(t, planWorkflow)))
+	})
+
+	t.Run("本体が無ければ、その数だけを報せる", func(t *testing.T) {
+		t.Parallel()
+		got := judge(t, withoutJob(planWorkflow, "run-plan-dev-identity"))
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "本体）が 1 件必要です（実際: 0）")
+	})
+
+	t.Run("判定の job の if: と判定の step も検査する", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(planWorkflow, "    if: ${{ always() }}\n", "    if: ${{ success() }}\n", 1)
+		src = strings.Replace(src, "        run: make ci-needs-judge RUNNER_MODE=host\n", "        run: make ci-needs-judge RUNNER_MODE=host || true\n", 1)
+		got := messages(judge(t, src))
+		assert.Contains(t, got, "の if: は always() にします")
+		assert.Contains(t, got, "の判定の step の run: は")
+	})
+}
+
+func Test_sourceJobShapeFindings(t *testing.T) {
+	t.Parallel()
+
+	shape := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		d := parsed(t, "wf/deploy-gate-dev.yaml", src)
+		return sourceJobShapeFindings(d, d.jobs[0])
+	}
+
+	t.Run("base の commit で判定の step を1つ走らせれば違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, messages(shape(t, sourceWorkflow)))
+	})
+
+	t.Run("steps が無ければ、それだけを報せる", func(t *testing.T) {
+		t.Parallel()
+		got := shape(t, "on:\n  pull_request:\njobs:\n  deploy-source-check-dev:\n    runs-on: x\n")
+		require.Len(t, got, 1)
+		assert.Equal(t, "出所の検査の job `deploy-source-check-dev` に steps がありません", got[0].Message)
+	})
+
+	t.Run("判定の step より後の base の checkout は数えても base とみなさない", func(t *testing.T) {
+		t.Parallel()
+		checkout := "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n"
+		src := strings.Replace(sourceWorkflow, checkout, "", 1) + checkout
+		got := shape(t, src)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "（実際の checkout: 1）")
+	})
+
+	t.Run("判定の step の条件と env を、その step ごとに報せる", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(sourceWorkflow, "        run: make deploy-source-check", "        if: false\n        run: make deploy-source-check", 1)
+		src = strings.Replace(src, "BASE_REF: ${{ github.base_ref }}", "BASE_REF: main", 1)
+		got := messages(shape(t, src))
+		assert.Contains(t, got, "の `make deploy-source-check RUNNER_MODE=host` の step に if: を置けません")
+		assert.Contains(t, got, "の step の env は、")
+	})
+}
+
+func Test_sourceJobKeyFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("job の条件と環境の key と、workflow の最上位の env・defaults を報せる", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\nenv: {}\ndefaults: {}\ncontainer: x\njobs:\n  j:\n    needs: a\n    if: x\n    continue-on-error: true\n    env: {}\n    defaults: {}\n    container: x\n")
+		add, got := recordAdd()
+		sourceJobKeyFindings(d, d.jobs[0], add)
+		assert.Equal(t, []string{
+			"に needs: を置けません。skip されたか失敗を無視した job が、出所を調べないまま required を満たします",
+			"に if: を置けません。skip されたか失敗を無視した job が、出所を調べないまま required を満たします",
+			"に continue-on-error: を置けません。skip されたか失敗を無視した job が、出所を調べないまま required を満たします",
+			"に env: を置けません。判定の step の make の振る舞いを替えます",
+			"の workflow の最上位に env: を置けません。判定の step の make の振る舞いを替えます",
+			"に defaults: を置けません。判定の step の make の振る舞いを替えます",
+			"の workflow の最上位に defaults: を置けません。判定の step の make の振る舞いを替えます",
+			"に container: を置けません。判定の step の make の振る舞いを替えます",
+		}, *got)
+	})
+
+	t.Run("どれも無ければ違反なし", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", sourceWorkflow)
+		add, got := recordAdd()
+		sourceJobKeyFindings(d, d.jobs[0], add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_sourceRunStepFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("if: と continue-on-error: をそれぞれ報せる", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		sourceRunStepFindings(yamlNode(t, "if: x\ncontinue-on-error: true\nrun: make deploy-source-check RUNNER_MODE=host\n"), add)
+		assert.Equal(t, []string{
+			"の `make deploy-source-check RUNNER_MODE=host` の step に if: を置けません",
+			"の `make deploy-source-check RUNNER_MODE=host` の step に continue-on-error: を置けません",
+		}, *got)
+	})
+
+	t.Run("どちらも無ければ違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		sourceRunStepFindings(yamlNode(t, "run: make deploy-source-check RUNNER_MODE=host\n"), add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_sourceCheckout(t *testing.T) {
+	t.Parallel()
+
+	const base = "uses: actions/checkout@x\nwith:\n  ref: ${{ github.event.pull_request.base.sha }}\n"
+	for name, c := range map[string]struct {
+		src            string
+		beforeCheck    bool
+		checkout, base bool
+	}{
+		"判定の前の base の checkout":          {src: base, beforeCheck: true, checkout: true, base: true},
+		"判定の後の base の checkout":          {src: base, beforeCheck: false, checkout: true},
+		"head の checkout":                {src: strings.Replace(base, "base.sha", "head.sha", 1), beforeCheck: true, checkout: true},
+		"ref の無い checkout":               {src: "uses: actions/checkout@x\n", beforeCheck: true, checkout: true},
+		"if: を持つ base の checkout":        {src: base + "if: x\n", beforeCheck: true, checkout: true},
+		"continue-on-error を持つ checkout": {src: base + "continue-on-error: true\n", beforeCheck: true, checkout: true},
+		"checkout でない step":              {src: "uses: actions/cache@x\nwith:\n  ref: ${{ github.event.pull_request.base.sha }}\n", beforeCheck: true},
+		"uses の無い step":                  {src: "run: echo\n", beforeCheck: true},
+	} {
+		t.Run(name+"を見分ける", func(t *testing.T) {
+			t.Parallel()
+			checkout, isBase := sourceCheckout(yamlNode(t, c.src), c.beforeCheck)
+			assert.Equal(t, c.checkout, checkout)
+			assert.Equal(t, c.base, isBase)
+		})
+	}
 }

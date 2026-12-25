@@ -671,10 +671,10 @@ the merge question to the user. Never proceed to the merge without checking the 
 
 ### The merge gate — what counts as evidence that it works
 
-**This repository has no API to start and call.** Since `usecases/` and `env/` do not exist and the
-modules in `modules/` are not applied to a real environment (`AGENTS.md` *Trip-wires* 8), there is no
-behavior the agent can check at runtime. So what this stage looks at is **what the gates actually said**,
-and nothing else.
+**This repository has no API to start and call.** The agent does not apply to a real environment
+(`AGENTS.md` *Trip-wires* 8); a human carries the apply. So what this stage looks at is **what the gates
+actually said** — which checks ran for the change, what they covered and what they reported — and nothing
+else.
 
 ```bash
 gh pr checks <n>
@@ -789,9 +789,9 @@ decision points this skill exists to create.
 - ✅ Once the PR exists, write the result of `submit-pr`'s `closingIssuesReferences` matching into the run
       record, and re-read whatever remains before the merge.
 - ✅ Say explicitly which gates ran and which did not.
-- ✅ Read the traces, not just the status code.
+- ✅ Read gate output and check its coverage.
 - ✅ Verify a finding at runtime before filing an issue for it.
-- ❌ Merge a change to implementation code that has never been exercised over HTTP.
+- ❌ Merge when required verification failed or is missing.
 - ❌ Present green CI as runtime verification.
 - ❌ Auto-apply a fix that changes the design, in any mode.
 - ❌ Ask for approval at a phase boundary, or treat a subagent's completion as one.
@@ -832,8 +832,7 @@ decision points this skill exists to create.
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.
 - [ ] Decision points presented together.
-- [ ] PR opened, then runtime verification (curl + traces) completed — or its absence stated together
-      with which of the two options was taken — before merging.
+- [ ] PR opened, then applicable gate results, coverage and omissions reported — before merging.
 - [ ] The origin issue's judgment and the `closingIssuesReferences` matching written in the run record,
       and `保留` items and manual work re-read before the merge.
 - [ ] Issue state read after the merge, closed by hand only when the judgment was `完了` and it stayed open, with a handover comment; unrelated findings routed per issue mode, each

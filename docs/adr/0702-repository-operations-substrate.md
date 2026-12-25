@@ -1,4 +1,4 @@
-# ADR-0702: リポジトリ運用機構を独立した区分とし、Goで実装する
+# ADR-0702: Make the repository operations substrate an independent area, implemented in Go
 
 - Status: Accepted
 - Date: 2026-09-16
@@ -7,178 +7,178 @@
 
 ## Context
 
-ADR-0501 決定4 は、Terraformコードの故障モードごとに道具を割り当てた。しかしその表が扱わない検査対象が存在し、いずれも現在は所有者を持たない。
+ADR-0501 decision 4 assigned tools per failure mode of Terraform code. But there are check targets that table does not cover, and none of them currently has an owner.
 
-- ADRの構造（ADR-0001 検証方法が要求するファイル名規約、メタデータの存在、`Superseded by` の参照先の実在）
-- CI定義そのもの（workflow、composite action、それらが起動する条件）
-- 依存の固定（`uses:` の参照先、container image、ツールのversion）
-- ブランチ運用（起点の解決、リリース線の表現）
-- 保護設定の宣言と実態の突合（ADR-0603）
-- CI からの outbound 通信の制限
+- The structure of ADRs (the file naming convention required by ADR-0001's verification, the presence of metadata, the existence of the target of `Superseded by`)
+- The CI definitions themselves (workflows, composite actions, and the conditions that trigger them)
+- Dependency pinning (the targets of `uses:`, container images, tool versions)
+- Branch operations (resolving the base, representing release lines)
+- Reconciling the declaration and the actual state of protection settings (ADR-0603)
+- Restricting outbound traffic from CI
 
-これらはTerraformコードの正しさではなく、**リポジトリ自身の構造と運用**についての検査である。ADR-0501 決定4 の表へ足すのは筋が悪い。同表は「Terraformコードのどの故障モードを誰が検出するか」を述べており、対象が違う。
+These are checks not of the correctness of Terraform code but of **the repository's own structure and operations**. Adding them to the table of ADR-0501 decision 4 is a poor fit. That table states "who detects which failure mode of Terraform code", and the target is different.
 
-一方、これらを放置すると、ADR-0001 が自ら定めた検証方法が実行されないまま残る。ADR-0401 決定3 は検証できない決定を不完全とみなすが、**決定の側ではなく検査器の側が不在**という形で同じ状態が生じている。
+On the other hand, if these are left alone, the verification ADR-0001 itself defined stays unexecuted. ADR-0401 decision 3 regards a decision that cannot be verified as incomplete, but the same state arises in the form where **not the decision but the checker is missing**.
 
-既製品で覆える範囲もある（workflowの構文検査、template injection の検出、秘密の検出）。しかし本リポジトリ固有の宣言を入力とする検査（ruleset の宣言と実態の突合、固定の drift 検出、ADRの構造）には、既製品が存在しない。ADR-0501 決定3 の3条件のうち第1条件（既存ツールで実現できない）を満たす領域がここに限って存在する。
+Some of this can be covered by off-the-shelf tools (workflow syntax checks, template injection detection, secret detection). But no off-the-shelf tool exists for checks whose input is this repository's own declarations (reconciling the ruleset declaration with the actual state, detecting pin drift, the structure of ADRs). Only here is there an area that meets the first of the three conditions of ADR-0501 decision 3 (cannot be achieved with existing tools).
 
-したがって、自前実装を置くための区分と、その実装言語、そして検査器自身が守るべき規律を決める必要がある。**検査器の故障は、エラーではなく「緑」として現れる**ため、規律を後回しにすると、動いていない検査が動いているように見える状態が残る。
+So an area for in-house implementation, its implementation language, and the discipline the checkers themselves must keep need to be decided. **A checker's failure shows up not as an error but as "green"**, so if the discipline is postponed, a state remains where checks that do not work look as if they work.
 
 ## Decision
 
-### 区分
+### Area
 
-1. 「リポジトリ運用機構」を、ADR-0501 決定4 のレイヤーとは独立した区分として定義する。対象は、Terraformコードの正しさではなく、リポジトリ自身の構造・CI定義・依存の固定・ブランチ運用・保護設定・outbound 制限を検査または適用するものとする。人が手元から terraform を動かす入口が terraform に渡す値を算出し、検証するものも対象とする。人が手順書の完了条件として実行し、実環境の状態を読んで期待と突き合わせる確認も対象とする。CI の plan の job が、plan の role の資格情報で、その plan の IAM の policy の文書を、その確認と同じ期待の表で評価するものも対象とする。人が手順書の手順として実行し、実環境へ書き込む操作（以下、手順の実行）も対象とする。Terraform の宣言の外の AWS の書き込みを、承認した manifest だけで行い記録して照合するもの（`ops-migrate`。ADR-0606）も対象とする。
-2. 本区分はADR-0501 決定4 の表を変更しない。Terraformコードの検証の権威は同表が持ち続ける。運用機構が同表のレイヤーを代替または補完しない。
+1. Define the "repository operations substrate" as an area independent of the layers of ADR-0501 decision 4. Its targets are not the correctness of Terraform code but things that check or apply the repository's own structure, CI definitions, dependency pinning, branch operations, protection settings and outbound restriction. It also covers computing and validating the values that an entry point through which a human runs terraform locally passes to terraform. It also covers verifications that a human runs as the completion condition of a runbook, which read the state of the real environment and compare it with expectations. It also covers a CI plan job evaluating, with the plan role's credentials, the IAM policy documents of that plan against the same expectation table as that verification. It also covers operations that a human runs as steps of a runbook and that write to the real environment (hereafter, procedure execution). It also covers performing AWS writes outside Terraform declarations only through an approved manifest, recording them and reconciling them (`ops-migrate`; ADR-0606).
+2. This area does not change the table of ADR-0501 decision 4. That table keeps the authority over verifying Terraform code. The operations substrate does not replace or supplement that table's layers.
 
-### 境界
+### Boundary
 
-3. 運用機構の有無で、`terraform` を実行できるかどうかを変えない。`terraform fmt` / `validate` / `test` / `plan` / `apply` は、運用機構が1つも動作しない状態でも、人が同じ引数と値を与えれば成功しなければならない。検査と CI の入口では、運用機構が terraform を起動してよい。そのとき起動の引数は段ごとに固定し、運用機構が持つのは、terraform に渡す値の算出と、起動の順序と、出力の判定だけとする。
-4. 決定3 の理由は、運用機構の故障がインフラの操作不能を意味しない状態を保つことにある。障害対応で必要になるのは apply であって lint ではない。
-5. 運用機構をCIの必須検査に含めてよい。決定3 が求めるのは運用機構なしで terraform を実行できることであって、ゲートとしての採用を妨げるものではない。両者を混同しない。
+3. Whether `terraform` can be run does not depend on whether the operations substrate exists. `terraform fmt` / `validate` / `test` / `plan` / `apply` must succeed, given the same arguments and values by a human, even when no part of the operations substrate works. In the entry points of checks and CI, the operations substrate may start terraform. In that case the invocation arguments are fixed per stage, and the operations substrate holds only computing the values passed to terraform, the order of invocation, and judging the output.
+4. The reason for decision 3 is to keep a state where a failure of the operations substrate does not mean the infrastructure cannot be operated. What incident response needs is apply, not lint.
+5. The operations substrate may be included in CI's required checks. What decision 3 requires is that terraform can be run without the operations substrate; it does not prevent adoption as a gate. Do not confuse the two.
 
-### 実装言語
+### Implementation language
 
-6. 実装言語をGoとする。
-7. 理由は、Terraform の宣言の外の AWS の書き込みの機構（`ops-migrate`。ADR-0606）も、AWS を Go の SDK で操作するため、**検査と実環境への書き込みが1つの言語ランタイムを共有するため**である。運用機構をGoで書けば言語ランタイムは増えない。他の言語を採ると純増になる。ADR-0205 決定6 が依存管理の対象をproviderとTerraform本体に寄せている方針と整合する。
-8. 既製の単一バイナリで足りるものを自前実装しない。ADR-0501 決定3 の3条件を本区分にも適用する。
-9. 少なくとも次は既製品を用いる。自前実装の対象としない。
+6. The implementation language is Go.
+7. The reason is that the mechanism for AWS writes outside Terraform declarations (`ops-migrate`; ADR-0606) also operates AWS with the Go SDK, so **checks and writes to the real environment share one language runtime**. Writing the operations substrate in Go adds no language runtime. Choosing another language is a net addition. This is consistent with ADR-0205 decision 6 narrowing the targets of dependency management to providers and Terraform itself.
+8. Do not implement in-house what an off-the-shelf single binary covers. The three conditions of ADR-0501 decision 3 apply to this area too.
+9. At least the following use off-the-shelf tools. They are not targets of in-house implementation.
 
-   - workflow の構文および `run:` のシェル検査
-   - template injection の検出
-   - 秘密の検出（ADR-0302 決定1・2）
+   - Workflow syntax and shell checks of `run:`
+   - Template injection detection
+   - Secret detection (ADR-0302 decisions 1 and 2)
 
-### 形
+### Shape
 
-10. 宣言を1箇所に置き、適用がそれを各所へ書き込み、検査が drift で落ちる形を採る。同じ値を複数箇所へ直接記述しない。
-11. **検査は適用と同じ判定を、書き換えなしで実行する。** 検査と適用を別実装にしない。別実装は、検査を通るが適用で壊れる状態、およびその逆を生む。
-12. 可能な場合、宣言そのものを検査の入力とする。宣言と検査が同じ記述を読む構造を優先する。
+10. Adopt the shape where a declaration is placed in one place, apply writes it to each location, and the check fails on drift. Do not write the same value directly in several places.
+11. **The check runs the same judgment as apply, without rewriting.** Do not implement check and apply separately. Separate implementations produce states that pass the check but break on apply, and the reverse.
+12. Where possible, make the declaration itself the input of the check. Prefer structures where the declaration and the check read the same description.
 
-### 検査の規律
+### Check discipline
 
-13. **検査対象が0件の場合、成功として終了しない。** 非ゼロで終了する。「ゲートが外れた」と「合格した」を区別できない状態を作らない。
-14. **解釈できない入力は、取りこぼしではなくエラーとして扱う。** 検査が黙って対象範囲を縮めることを許さない。
-15. 抽出を伴う検査は、抽出した件数を独立した経路で得た件数と突き合わせる。片方の経路が壊れたときに件数差として現れる形にする。
-16. **検査ロジックを entry point から分離し、テストを持つ。** 検査器が検査をやめたとき、報告されるのはエラーではなく緑であるため、検査器自身の検証を省略できない。ADR-0402 決定7-9 がPolicyに対して要求していることを、本区分の全機構へ適用する。
-17. テストのフィクスチャは一時ディレクトリへ構築する。リポジトリの実物を入力にしない。実物を読むテストは、リポジトリの今日の内容によって通ったり落ちたりするようになり、機構についてのテストであることをやめる。ただし、写しと正本のずれを検出する検査は、その正本である実物を読んでよい。
-18. 検査を迂回する宣言（バイパス）を設ける場合、次をすべて満たす。
+13. **When the check has zero targets, it does not exit as success.** It exits non-zero. Do not create a state where "the gate came off" and "passed" cannot be distinguished.
+14. **Input that cannot be interpreted is treated as an error, not as something skipped.** A check is not allowed to silently narrow its scope.
+15. A check that involves extraction reconciles the number extracted with a number obtained through an independent path. When one path breaks, it shows up as a difference in counts.
+16. **Separate the check logic from the entry point, and give it tests.** When a checker stops checking, what is reported is not an error but green, so verifying the checker itself cannot be skipped. What ADR-0402 decisions 7-9 require of Policies applies to every mechanism in this area.
+17. Test fixtures are built in a temporary directory. Tests do not take the repository's real files as input. A test that reads the real files passes or fails depending on the repository's content of the day, and stops being a test of the mechanism. However, a check that detects drift between a copy and its canonical may read the real file that is the canonical.
+18. When a declaration that bypasses a check (a bypass) is provided, it meets all of the following.
 
-    - 期限を必須とする。期限の無いバイパスを認めない
-    - 期限の上限を、宣言した時点から3ヶ月とする。遠い将来の期限は恒久的な許可と区別できない
-    - 期限切れ、上限超過、および**対象が存在しないエントリ**は、ゲートを落とす
-    - **期限は宣言が変わらなくても訪れるため、この検査を定期実行にも載せる。** Pull Request契機のみでは期限切れを誰も踏まない
+    - An expiry is required. A bypass without an expiry is not allowed
+    - The upper limit of the expiry is three months from the time of declaration. A far-future expiry cannot be distinguished from a permanent permission
+    - Entries that have expired, exceed the limit, or **whose target does not exist** fail the gate
+    - **An expiry arrives even if the declaration does not change, so this check also runs on a schedule.** With only Pull Request triggers, nobody hits an expiry
 
-19. 本区分の検査もADR-0501 決定26 に従い、権威をCIに置く。ローカルのhookは迂回される前提で設計し、**hookでのみ成立する検査を作らない**。
+19. The checks of this area also follow ADR-0501 decision 26 and place authority in CI. Local hooks are designed on the premise that they are bypassed, and **no check that holds only in a hook is created**.
 
-### outbound 制限
+### Outbound restriction
 
-20. CI のすべての job は、最初の step で runner の外向き通信を許可リストへ固定する。最初の step が落ちたときに限り、2番目の step で apt の索引を更新し、apt の取得元の一覧へ、その一覧に無い別のクラウドの公式のミラーを最優先で加え、agent の配布元が応答するかを間を広げて確かめてから、同じ設定の3番目の step で1度だけやり直す。2番目の step は生成した固定の字面で、時間の上限を持ち、その失敗は job を落とさない。3番目の step が落ちれば job は落ちる。間を置かないやり直しは、数秒以上続く取得の失敗と、runner の apt の索引に無いパッケージを吸わない。runner の一覧が名指すミラーだけへのやり直しは、それらが同時に .deb を返さない障害を吸わない。最初の3つの step の後で status の関数（`always()`・`failure()`・`cancelled()`）を持つ step の `if:` は、最初か3番目の step が成功したことを先頭の条件に持つ。status の関数は暗黙の成功の条件を外すので、無ければ最初と3番目の step が2つとも落ちた job で、通信の制限の無いまま走る。`oidc-job-lint`・`contents-write-lint`・`required-check-lint` は、生成した三つ組の行（最初の step の `continue-on-error:`、2番目の step の `name:` の後ろのすべての行、3番目の step の `if:`）を見逃す。見逃すのは、`make egress-check` が生成の形と一字一句同じであることを求める行に限る。許可リストは決定10 の形で持つ —— 宣言は `.github/egress.toml`、適用は `make egress-apply`、検査は `make egress-check` である。Terraform を実行する job の許可リストは、その root が使う resource / data source の型が呼ぶ宛先を含む。`make egress-check` は、usecase の `reference/` の root でも、ブロックの `region` を解けることを確かめる。reference の root が無いか、reference の root を持たない usecase（ADR-0401 決定9）があれば落ちる。CI の root がその usecase を呼ぶ前に、解けない形をその usecase の変更で落とすためである。
-21. 名前解決も、許可したドメインに限る。遮断を始めた後の step に sudo を残さない。sudo が残る job では、step の中から通信制限そのものを外せる。決定20 の2番目の step は例外とし、生成した固定の字面で、sudo を、sudo が使えるかの確認（使えなければ何もせずに終える）と、apt の索引の更新と、apt の取得元の一覧への追記（末尾の改行の補いと、生成した字面が選ぶミラーの1行）だけに使う。
-22. 手段は `bullfrogsec/bullfrog` とする。契約なしで遮断し、`api-token` を渡さなければ接続の記録を外へ送らない。
-23. 手段の挙動についての本 ADR の記述は、`.github/actions-pin.toml` が固定した版のソースから読んだものとする。版を上げる Pull Request は、その記述を確かめ直す。
+20. Every CI job fixes the runner's outbound traffic to an allowlist in its first step. Only when the first step fails, the second step updates the apt index, adds to the apt source list, with top priority, the official mirror of another cloud not in that list, and checks with widening intervals whether the agent's distribution source responds; then the third step, with the same settings, retries once. The second step is fixed generated text, has a time limit, and its failure does not fail the job. If the third step fails, the job fails. A retry without an interval does not absorb fetch failures that last several seconds or more, or packages missing from the runner's apt index. A retry only against the mirrors the runner's list names does not absorb failures where they all fail to return a .deb at the same time. After the first three steps, the `if:` of a step with a status function (`always()`, `failure()`, `cancelled()`) has as its leading condition that the first or third step succeeded. A status function removes the implicit success condition, so without that leading condition, in a job where both the first and third steps failed, the step runs without the traffic restriction. `oidc-job-lint`, `contents-write-lint` and `required-check-lint` overlook the lines of the generated triple (the first step's `continue-on-error:`, every line after the second step's `name:`, and the third step's `if:`). What they overlook is limited to the lines that `make egress-check` requires to be identical, character for character, to the generated shape. The allowlist is held in the shape of decision 10: the declaration is `.github/egress.toml`, apply is `make egress-apply`, and the check is `make egress-check`. The allowlist of a job that runs Terraform includes the destinations called by the resource / data source types that root uses. `make egress-check` confirms that a block's `region` can be resolved in a use case's `reference/` root too. It fails if a reference root is missing or if a use case has no reference root (ADR-0401 decision 9). The reason is to fail an unresolvable shape in that use case's change before a CI root calls that use case.
+21. Name resolution is also limited to the allowed domains. No sudo remains in steps after blocking starts. In a job where sudo remains, the traffic restriction itself can be removed from within a step. The second step of decision 20 is an exception: it is fixed generated text, and uses sudo only to check whether sudo is available (and finish without doing anything if it is not), update the apt index, and append to the apt source list (supplying the trailing newline and one line for the mirror the generated text selects).
+22. The means is `bullfrogsec/bullfrog`. It blocks without a contract, and does not send connection records outside unless `api-token` is passed.
+23. What this ADR states about the behavior of the means is read from the source of the version pinned by `.github/actions-pin.toml`. A Pull Request that bumps the version re-confirms those statements.
 
-### 起動の分担
+### Division of invocation
 
-24. 運用機構の1回の起動は1つの目的を持ち、その目的の道具だけを起動する。目的の違う道具（例: plan を作る `terraform`、全文を置く `aws`、Policy を掛ける `conftest`）を1回の起動の中で続けて呼ばない。目的の間の順序と値の受け渡しは make が持ち、値の算出と判定は運用機構が持つ。ただし、CI の job が呼ぶ検査の組の入口（`check-set`）は例外とする。組の一覧は運用機構が宣言として持ち、make 以外の道具を起動せず、子の make を1回だけ、組の検査をゴールに並べて `-k` で起動する。検査の間の順序と前提の共有は、その子の make が持つ。運用機構は、検査ごとの合否を、子の make が検査の通過ごとに残す印と子の make の終了コードから判定する。一覧を make に写すと、一覧を読む検査（`oidc-job-lint`）が make の字面を解くことになり、解き違えを検出できない。複数の目的を1回の起動に抱えると、各目的の失敗の扱いが1つのコマンドに埋もれ、目的ごとに差し替えることもテストすることもできなくなる。前の目的の結果によって後の目的を省くかどうかも判定であり、運用機構が持つ。後の目的の入口が、前の目的の結果を読んで何もせずに終える形にする。`ops-migrate`（ADR-0606）は外部の道具を起動せず、AWS を Go の SDK で、GitHub を REST で、機構が組んだ設定だけで呼ぶ（ADR-0606 決定7）。plan・apply・照合は1回の起動に1つで、その間の順序と値の受け渡しは、所有者が workflow の起動の入力で持つ。
-25. make のレシピは、運用機構と道具を決まった順に呼び出すことと、軽い条件分岐だけを持つ。判定・計算・繰り返しと、特定の処理を行うスクリプトはレシピに置かない。レシピが処理のスクリプトを持った時点で、その機構を丸ごと運用機構の Go へ置き換える。テストは運用機構の Go のテストが持ち、`.mk` にテストを書かない。検査が落ちるべき入力で落ちることを確かめる canary は、その検査を走らせる運用機構の Go が、本走査の前に同じ起動の中で走らせる。canary が落ちれば本走査を行わずに失敗する。canary を make のターゲットとして別に置かない。ADR-0601（change-delivery-path）決定18 の書き込みの job が呼ぶレシピは、その job が道具を導入しないので、運用機構へ置き換えず、runner に在るコマンド（`git`・`gh`）を決まった順に呼び出す形にする。
-26. 決定1 の確認と手順の実行は、その目的の道具として `aws` を起動してよい。手順の実行に限り、GitHub の environment に secret を置くために `gh secret set` を、置いたことを確かめるために `gh secret list` を起動してよく、値は標準入力で渡す。確認が起動する操作は読み取り（get・list・describe・head と、権限の評価の simulate と、運用機構が入口ごとに閉じた一覧で名指しした、動詞がこの形でない読み取り）に限る。名指しは操作の名前の完全一致で行い、接頭辞や wildcard で許さない。名指しする操作は、Service Authorization Reference の access level が Read か List のものに限る。資格情報を変える環境変数を外すことと、使う profile と region を渡すことは make が持ち、外す変数の一覧は人が terraform を動かす入口と同じものを使う。運用機構は profile が渡されなければ、確認と手順の実行をせずに失敗として終える。実環境の資格情報を使うので、ホストで実行する（ADR-0504 決定1・3 と同じ理由）。ただし、CI の plan の job が plan の文書を評価する確認は、その job の runner で、plan の role の profile で実行する。この確認が起動する操作は、渡した文書の評価（simulate-custom-policy）と、評価に使う ARN と呼び出し元の読み取りに限る。公開されるログには、区分ごとの件数と、期待と違う行の要約（role・Action・期待・理由）だけを出し、resource の ARN と context の値を出さない（ADR-0602 決定13）。`ops-migrate` は `aws` を起動しない（決定24）。CI の ops の job の runner で、ops の用途の role の資格情報を、GitHub Actions の OIDC の token から自分で得る（ADR-0606 決定12）。手順の実行は、ops の environment に記録の Bucket の名前と鍵の ARN を secret として置くために、確認と同じ読み取りで値を読み、`gh secret set` に標準入力で渡してよい。
-27. 手順の実行は、1回の起動の中で、前提と現状を読み取りで確かめ、書き込む差分を示し、人の確認の入力を受け、書き込み、読み取りで結果を確かめる。起動する書き込みの操作は、入口ごとに運用機構が閉じた一覧として持ち、一覧の外の操作を組まない。現状が既に望む状態であれば何も書かずに成功で終え、前提が崩れていれば書かずに非ゼロで終える。取り消せない操作と、apply との順序の縛りがある操作は、確認の入力に project の名前の打ち込みを求める。拒まれることを確かめる手順の実行は、拒まれなければ何も変えない要求（存在しない名前への削除と停止など）だけを打ち、結果を要求の応答の拒否で確かめ、書き込みの後に読み直さない。何も変えない要求には読み直す差分が無く、望む状態（拒まれること）は現状の読み取りでは決まらないからである。打つ前に、要求が何も変えない前提（その名前が無いことなど）を読み取りで確かめ、崩れていれば打たない。書き込みの操作の閉じた一覧を持ち、要求は取り消せない操作ではないが、拒まれるべき要求を打つ前の確認には project の名前の打ち込みを求める。標準入力が端末でなければ書かない。秘密になる値は、引数と shell の履歴に残さず端末から読み、aws へは権限を所有者に限った一時ファイルで渡す。手順書は make の入口を名指し、コマンドを写さない。値を手で組み、コマンドを写す手順は、組み違いと手順の飛ばしを何も検出しないためである。実環境への書き込みは人が実行し、エージェントは手順の実行を起動しない（AGENTS.md のトリップワイヤ8 と同じ理由）。Terraform の宣言の外の AWS の書き込みのうち、手順の実行の入口を持たないものは、`ops-migrate` が、CI の経路で、承認した manifest の行だけとして書く（ADR-0606）。この経路は、人の確認の入力の代わりに、environment の承認か、env によってはデプロイブランチへの merge（ADR-0606 決定12）を承認として受け、書き込みの前の読み取りと後の記録を行で持つ。手順の実行の入口をこの経路へ移すときは、ADR-0606 決定2 のとおり入口ごとに改める。
+24. One invocation of the operations substrate has one purpose and starts only the tools for that purpose. Tools for different purposes (for example, `terraform` to make a plan, `aws` to place the full text, `conftest` to apply Policies) are not called in sequence within one invocation. make holds the order between purposes and the passing of values, and the operations substrate holds computing values and judging. However, the entry point for the set of checks a CI job calls (`check-set`) is an exception. The operations substrate holds the list of the set as a declaration, starts no tool other than make, and starts a child make exactly once, with the set's checks as goals, with `-k`. The child make holds the order between checks and the sharing of prerequisites. The operations substrate judges each check's pass or fail from the markers the child make leaves each time a check passes and from the child make's exit code. If the list were copied into make, the check that reads the list (`oidc-job-lint`) would have to parse make's text, and a misparse could not be detected. When one invocation carries several purposes, the handling of each purpose's failure is buried in one command, and each purpose can no longer be replaced or tested separately. Whether to skip a later purpose based on the result of an earlier one is also a judgment, and the operations substrate holds it. The later purpose's entry point takes the shape of reading the earlier purpose's result and finishing without doing anything. `ops-migrate` (ADR-0606) starts no external tool, and calls AWS with the Go SDK and GitHub over REST, using only settings the mechanism builds (ADR-0606 decision 7). plan, apply and reconciliation are one per invocation, and the owner holds the order between them and the passing of values through the workflow's dispatch inputs.
+25. A make recipe holds only calling the operations substrate and tools in a fixed order, and light conditional branching. Judgment, computation, loops, and scripts that perform specific processing are not placed in recipes. As soon as a recipe holds a processing script, that mechanism is replaced as a whole with the operations substrate's Go. Tests are held by the operations substrate's Go tests, and no tests are written in `.mk`. A canary that confirms a check fails on input it should fail on is run by the operations substrate's Go that runs that check, before the main scan, within the same invocation. If the canary fails, it fails without running the main scan. A canary is not placed separately as a make target. The recipes called by the write job of ADR-0601 (change-delivery-path) decision 18 are not replaced with the operations substrate, because that job installs no tools; they take the shape of calling commands present on the runner (`git`, `gh`) in a fixed order.
+26. The verifications and procedure execution of decision 1 may start `aws` as the tool for that purpose. For procedure execution only, `gh secret set` may be started to place secrets in a GitHub environment, and `gh secret list` to confirm they were placed, with values passed on standard input. The operations a verification starts are limited to reads (get, list, describe, head, simulate for permission evaluation, and reads whose verb is not of this form that the operations substrate names in a closed list per entry point). Naming is by exact match of the operation name, not allowed by prefix or wildcard. Named operations are limited to those whose access level in the Service Authorization Reference is Read or List. make holds unsetting the environment variables that change credentials and passing the profile and region to use, and the list of variables to unset is the same one used by the entry point through which a human runs terraform. If no profile is passed, the operations substrate finishes as a failure without performing verification or procedure execution. Because it uses real-environment credentials, it runs on the host (the same reason as ADR-0504 decisions 1 and 3). However, the verification in which a CI plan job evaluates the plan's documents runs on that job's runner, with the plan role's profile. The operations this verification starts are limited to evaluating the documents passed (simulate-custom-policy) and reading the ARNs used for evaluation and the caller. The published log shows only counts per category and a summary of rows that differ from expectations (role, Action, expectation, reason), and does not show resource ARNs or context values (ADR-0602 decision 13). `ops-migrate` does not start `aws` (decision 24). On the runner of the CI ops job, it obtains the credentials of the role for ops use itself from the GitHub Actions OIDC token (ADR-0606 decision 12). Procedure execution may read, with the same reads as verification, the record Bucket's name and key ARN to place them as secrets in the ops environment, and pass them to `gh secret set` on standard input.
+27. Within one invocation, procedure execution confirms the prerequisites and current state with reads, shows the diff to write, receives a human confirmation input, writes, and confirms the result with reads. The write operations it starts are held by the operations substrate as a closed list per entry point, and no operation outside the list is built. If the current state is already the desired state, it finishes as success without writing anything; if a prerequisite is broken, it finishes non-zero without writing. Irreversible operations and operations bound by ordering with apply require typing the project name as the confirmation input. Procedure execution that confirms a rejection sends only requests that change nothing if not rejected (such as deleting or stopping a nonexistent name), confirms the result by the rejection in the request's response, and does not re-read after the write. The reason is that a request that changes nothing has no diff to re-read, and the desired state (being rejected) is not determined by reading the current state. Before sending, it confirms with reads the premise that the request changes nothing (such as the name not existing), and if that is broken, it does not send. It holds a closed list of write operations, and although the request is not an irreversible operation, the confirmation before sending a request that should be rejected requires typing the project name. If standard input is not a terminal, it does not write. Values that are secrets are read from the terminal without leaving them in arguments or shell history, and passed to aws through a temporary file whose permissions are limited to the owner. A runbook names the make entry point and does not copy commands. The reason is that a step where a human assembles values and copies commands detects neither mis-assembly nor skipped steps. Writes to the real environment are run by a human, and agents do not start procedure execution (the same reason as AGENTS.md trip-wire 8). Among AWS writes outside Terraform declarations, those with no procedure execution entry point are written by `ops-migrate` through the CI path, only as rows of an approved manifest (ADR-0606). In place of a human confirmation input, this path accepts as approval the environment's approval or, depending on the env, a merge to the deployment branch (ADR-0606 decision 12), and holds the reads before writing and the records after it per row. When a procedure execution entry point is moved to this path, it is revised per entry point as ADR-0606 decision 2 states.
 
-   認可の条件が実際の要求のどの resource に効くかを実測する手順の実行は、次の形に限る。書き込みの操作の閉じた一覧は、固定の接頭辞の名前の使い捨ての role とその inline policy の作成、その role の引き受け、要求の対象として要る資源の作成、拒まれなければ何も変えない要求、作ったものの削除とする。候補の文と要求は運用機構が入口ごとに固定し、引数から受けない。作る前に同じ接頭辞の資源が無いことを読み取りで確かめ、終わりと中断のどちらでも作ったものを消し、消えたことを読み直して確かめる。要求が何も変えない前提は、要求の権限を持たない role が拒まれることで確かめ、崩れていれば判定せずに片付ける。確認の入力には project の名前の打ち込みを求める。この手順の実行は ADR-0401 決定4 のテストの層ではなく、CI で走らせず、結果は候補の文を記録する ADR に、実測した日と要求の形とともに事実として書く。
+   Procedure execution that measures which resources of an actual request an authorization condition takes effect on is limited to the following shape. The closed list of write operations is: creating a disposable role with a fixed-prefix name and its inline policy, assuming that role, creating the resources needed as targets of the request, requests that change nothing if not rejected, and deleting what was created. The operations substrate fixes the candidate statements and requests per entry point and does not take them from arguments. Before creating, it confirms with reads that no resource with the same prefix exists; on both completion and interruption it deletes what it created, and confirms the deletion by re-reading. The premise that a request changes nothing is confirmed by a role without the request's permission being rejected; if it is broken, it cleans up without judging. The confirmation input requires typing the project name. This procedure execution is not a test layer of ADR-0401 decision 4, is not run in CI, and its result is written as fact, together with the measurement date and the shape of the request, in the ADR that records the candidate statements.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: TypeScriptで実装する
+### Option A: Implement in TypeScript
 
-YAML・TOML・JSONの取り扱いに不足はなく、記述量も小さい。ただし本リポジトリはNode.jsのランタイムを持たず、これを採ると言語ランタイムが純増1になる。Terraform の宣言の外の AWS の書き込みの機構（ADR-0606）は Go の SDK で AWS を操作するため、最終的に2つを抱えることになる。検査の内容にTypeScript固有の要求は無く、純増を正当化する根拠が見当たらない。
+Handling YAML, TOML and JSON is adequate, and the code is small. But this repository has no Node.js runtime, and adopting it adds one language runtime. The mechanism for AWS writes outside Terraform declarations (ADR-0606) operates AWS with the Go SDK, so in the end there would be two. The content of the checks has no TypeScript-specific requirement, and no ground justifies the net addition.
 
-### 案B: シェルスクリプトで実装する
+### Option B: Implement in shell scripts
 
-追加のランタイムが不要で、CI上の起動も速い。ただし本区分の検査はYAML・TOML・JSONの構造を読む処理が中心であり、シェルでは外部コマンドの連鎖になる。決定16（検査ロジックの分離とテスト）を満たす形にしにくく、決定14（解釈できない入力をエラーとする）の実装も脆くなる。
+No extra runtime is needed, and startup in CI is fast. But the checks in this area center on reading the structure of YAML, TOML and JSON, which in shell becomes chains of external commands. It is hard to meet decision 16 (separating check logic and testing it), and implementing decision 14 (treating uninterpretable input as an error) also becomes fragile.
 
-### 案C: 運用機構を持たず、既製品で覆える範囲に限る
+### Option C: Have no operations substrate, and limit to what off-the-shelf tools cover
 
-実装資産が増えない。ただしADR-0001 が自ら定めた検証方法、ruleset の宣言と実態の突合、固定の drift 検出は、いずれも本リポジトリ固有の宣言を入力とするため既製品が存在しない。結果としてADR-0401 決定3 の状態（検査器が不在のまま規範だけが残る）が継続する。
+No implementation assets are added. But the verification ADR-0001 itself defined, reconciling the ruleset declaration with the actual state, and pin drift detection all take this repository's own declarations as input, so no off-the-shelf tool exists for them. As a result, the state of ADR-0401 decision 3 (only the norms remain while the checker is missing) continues.
 
-### 案D: outbound 制限の手段を `step-security/harden-runner` とする
+### Option D: Use `step-security/harden-runner` as the means of outbound restriction
 
-無料版は public リポジトリでしか遮断せず、private では step が緑のまま遮断しない。遮断の開始直後に許可済みの宛先への接続が失敗し、全 step の終了後に job が完了を報告しないまま残る失敗がある。
+The free version blocks only in public repositories; in private ones the step stays green without blocking. There are failures where connections to allowed destinations fail right after blocking starts, and where the job remains without reporting completion after all steps finish.
 
-### 案E: outbound 制限の手段を GitHub 純正の egress firewall とする
+### Option E: Use GitHub's native egress firewall as the means of outbound restriction
 
-hosted runner 向けは technical preview であり、設定の形式が変わると予告されている。
+The version for hosted runners is a technical preview, and changes to the configuration format have been announced.
 
-### 案F: outbound 制限の手段を自前で実装する
+### Option F: Implement the means of outbound restriction in-house
 
-runner の DNS 構成の変更（egress proxy による `/etc/resolv.conf` の書き換え）に追随し続ける費用を負う。決定8 の既製品で足りる範囲に当たる。
+It carries the ongoing cost of following changes to the runner's DNS configuration (rewriting `/etc/resolv.conf` through an egress proxy). It falls within the range that off-the-shelf tools cover under decision 8.
 
-### 案G: make のレシピを対象とするテストを、運用機構の Go のテストとして書く
+### Option G: Write tests targeting make recipes as Go tests of the operations substrate
 
-レシピを `make -n` で展開して引数を数える、偽の道具を置いてレシピを実走させる、といった形で、レシピの振る舞いを Go のテストで固定する。テストの書き方は決定16 の規律に乗る。ただし、テストが要るのはレシピが判定・分岐・繰り返しを持つからであり、テストを Go に置いてもその判定はレシピに残る。判定の在処が make と Go の2か所に割れ、Go のテストは make の展開と実行の細部に結び付く。レシピを起動の列だけにすれば、レシピに確かめる振る舞いは残らず、このテストは要らなくなる。
+Fix the behavior of recipes with Go tests, in forms such as expanding a recipe with `make -n` and counting arguments, or placing fake tools and actually running the recipe. The way the tests are written follows the discipline of decision 16. But tests are needed because the recipe has judgments, branches and loops, and putting the tests in Go leaves those judgments in the recipe. Where the judgment lives splits between make and Go, and the Go tests become tied to the details of make's expansion and execution. If recipes are only sequences of invocations, no behavior to confirm remains in them, and these tests become unnecessary.
 
-### 案H: 既存の `.mk` のテストを、期限つきの例外として残しながら移す
+### Option H: Move existing `.mk` tests while keeping them as a time-limited exception
 
-`.mk` のテストを一覧に載せ、期限の間は検査から外し、ロジックを移すたびに一覧から消す。移す前に検査を必須にできる。ただし、一覧はテストを置く形そのものを期限まで正当化し、新しい規則の下でも同じ形の追加を許す前例になる。ロジックを移す変更の中でテストを同時に消し、移し終えた範囲から検査を掛ければ、例外を置かずに済む。
+List the `.mk` tests, exclude them from the check during the time limit, and remove them from the list each time logic is moved. The check can be made required before the move. But the list justifies the very shape of placing tests there until the time limit, and becomes a precedent that allows additions of the same shape even under the new rule. If the tests are removed in the same change that moves the logic, and the check is applied to the range already moved, no exception is needed.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: TypeScript | 案B: シェル | 案C: 持たない | 採用案: Go |
+| Axis | Option A: TypeScript | Option B: Shell | Option C: None | Adopted: Go |
 | --- | --- | --- | --- | --- |
-| Security | 中 | 中 | 低（宣言と実態がずれ続ける） | 高 |
-| Testability | 中 | 低（分離しにくい） | 低（検査器が不在） | 高 |
-| Contract Clarity | 中 | 中 | 低 | 高 |
-| Scope Control | 低（ランタイムが純増） | 高 | 高 | 中（既に来る言語に寄せる） |
-| Maintainability | 中 | 低 | 高 | 中 |
+| Security | Medium | Medium | Low (declaration and actual state keep drifting) | High |
+| Testability | Medium | Low (hard to separate) | Low (checker missing) | High |
+| Contract Clarity | Medium | Medium | Low | High |
+| Scope Control | Low (net runtime addition) | High | High | Medium (aligns with a language that comes anyway) |
+| Maintainability | Medium | Low | High | Medium |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 運用機構を持たないことによる実装資産の少なさ
-- 検査の記述量を最小にすること
-- ローカルのhookだけで完結する運用
-- 処理のスクリプトを `.mk` の中に書いて済ませる手軽さ
-- レシピの振る舞いをテストで固定する手段。レシピは起動の列だけにし、確かめる振る舞いを持たせない
+- The small implementation footprint of having no operations substrate
+- Minimizing the amount of check code
+- Operations completed by local hooks alone
+- The convenience of writing processing scripts inside `.mk`
+- A means of fixing recipe behavior with tests. Recipes are only sequences of invocations and are given no behavior to confirm
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 運用機構が動作しない状態でも `terraform` の各コマンドが成功すること。配線された運用機構がテストを持つこと。検査が対象を持たないまま成功を報告しないこと
-- 保証しないこと: 運用機構が検出しない構造上の誤りが存在しないこと
-- 保証しないこと（決定25）: `.mk` が処理のスクリプトとテストを持たないこと。レビューが持つ
-- 保証しないこと（決定26）: 確認の表が手順書の完了条件を漏れなく覆うこと。対応はレビューが持つ
-- 保証しないこと（決定26）: 名指しした操作の access level が Read か List であること。名指しを足す変更のレビューが、Service Authorization Reference と照らす
-- 保証しないこと（決定27）: 手順書の書き込みの手順を漏れなく入口が覆うこと。対応はレビューが持つ
-- 保証しないこと（決定20-22）: port による絞り込み。bullfrog は宛先の IP で判定するため、許可したドメインの IP へは任意の port で繋がり、同じ IP を共有する別のホストへも繋がる。`*.example.com` は添字の回る宛先をまとめて許す。agent が既定で許す宛先（runner の結果と cache の置き場）は宣言に現れない
-- 保証しないこと（決定20）: 3番目の step が、同じ runner で続く agent の取得の失敗を跨ぐこと。配布元がその runner にだけ 403 を返すか、その runner から接続できない間は、2番目の step が確認を走らせる場合はその確認も、3番目の step も落ち、job は落ちる。同じ時刻に同じ run のほかの runner は取れていた（2026-12-01 から 12-20 の、3番目の step まで落ちた15件のすべて）。この失敗は、別の runner で job を走らせ直して吸い、自動の走らせ直しは持たない。14日で3番目の step まで落ちた run が10を超えたら、自動の走らせ直しを見直す
-- 受け入れた限界（決定22）: 上流の保守の継続を本リポジトリは保証しない。agent に SLSA provenance が無く、action の SHA が固定する sha256 だけで検証される。遮断の前に `nftables` を版の固定なしに `apt-get` で取る。最初の step が落ちたときは、その前に apt の索引を更新し、apt の取得元の一覧へ別のクラウドの公式のミラー（一覧に `azure.archive.ubuntu.com` が在れば `us-east-1.ec2.archive.ubuntu.com`、無ければ `azure.archive.ubuntu.com`）を最優先で加える（決定20）。加えたミラーから取る .deb は apt が索引の hash と照合し、合わなければ導入を落とす。他のミラーへは移らない（apt 2.8.4 で確かめた。runner の apt の版では確かめていない）。加えたミラーも同時に .deb を返さない障害と、runner の側の経路の障害は吸わない。2番目の step が確かめる agent の配布元は、bullfrog の版の取得の script が名指す版の写しである。確認は3番目の step の取得とは別の要求なので、要求ごとに独立に起きる取得の失敗は吸わない。2番目の step は最大2分を使う。これは、最初の step が失敗に使った時間（apt のミラーが応答しないときは 2026-12-01 の観測で最大約4分）に足され、job の `timeout-minutes` の中で使う。最初の step が agent を起動した後で落ちた場合、2番目の step は sudo が無いことを見て何もせずに終わり、3番目の step は sudo を外された後の導入で落ちうる。安全側に落ちるが、遅れて起動した agent の準備の印で成功する経路は失う。GitHub-hosted の Ubuntu runner 専用である
+- Guaranteed: each `terraform` command succeeds even when the operations substrate does not work. Wired parts of the operations substrate have tests. A check does not report success while having no targets
+- Not guaranteed: the absence of structural errors the operations substrate does not detect
+- Not guaranteed (decision 25): that `.mk` has no processing scripts or tests. Review holds this
+- Not guaranteed (decision 26): that the verification table covers every completion condition of the runbook. Review holds the correspondence
+- Not guaranteed (decision 26): that the access level of named operations is Read or List. Review of a change that adds a name checks it against the Service Authorization Reference
+- Not guaranteed (decision 27): that the entry points cover every write step of the runbook. Review holds the correspondence
+- Not guaranteed (decisions 20-22): narrowing by port. bullfrog judges by destination IP, so any port on an allowed domain's IP can be reached, and so can other hosts sharing the same IP. `*.example.com` allows together destinations whose numbered part varies. Destinations the agent allows by default (the runner's result and cache stores) do not appear in the declaration
+- Not guaranteed (decision 20): that the third step spans agent fetch failures that persist on the same runner. While the distribution source returns 403 only to that runner, or that runner cannot connect, the verification (if the second step runs it) and the third step both fail, and the job fails. Other runners in the same run at the same time could fetch (all 15 cases from 2026-12-01 to 12-20 that failed through the third step). This failure is absorbed by re-running the job on another runner, and there is no automatic re-run. If more than 10 runs fail through the third step in 14 days, revisit automatic re-runs
+- Accepted limitation (decision 22): this repository does not guarantee continued upstream maintenance. The agent has no SLSA provenance and is verified only by the sha256 that the action's SHA pins. Before blocking, `nftables` is fetched with `apt-get` without version pinning. When the first step fails, the second step updates the apt index and adds the official mirror of another cloud (`us-east-1.ec2.archive.ubuntu.com` if `azure.archive.ubuntu.com` is in the list, otherwise `azure.archive.ubuntu.com`) to the apt source list with top priority, before the third step retries (decision 20). apt checks a .deb fetched from the added mirror against the index hash, and fails the install if it does not match. It does not move to other mirrors (confirmed with apt 2.8.4; not confirmed with the runner's apt version). Failures where the added mirror too fails to return a .deb at the same time, and failures in the runner-side path, are not absorbed. The agent distribution source the second step checks is a copy of the version named by the fetch script of bullfrog's version. The check is a separate request from the third step's fetch, so fetch failures that occur independently per request are not absorbed. The second step uses up to 2 minutes. This is added to the time the first step spent failing (up to about 4 minutes when the apt mirror does not respond, as observed on 2026-12-01), and is used within the job's `timeout-minutes`. If the first step fails after starting the agent, the second step sees there is no sudo and finishes without doing anything, and the third step may fail on installing after sudo has been removed. It fails safe, but loses the path where success comes from the readiness marker of a late-starting agent. It is dedicated to GitHub-hosted Ubuntu runners
 
-## 検証方法
+## Verification
 
-- Static Analysis: 運用機構が起動する terraform の引数が段ごとに固定されていること（決定3。各道具のテストが引数の列を固定する）
-- Static Analysis: 各運用機構にテストが存在すること（決定16）
-- 各機構のテスト: 対象0件の入力に対して非ゼロで終了すること（決定13）
-- 各機構のテスト: 解釈できない入力に対してエラーを返すこと（決定14）
-- 各機構のテスト: check-set が組の検査を1回の子の make に渡し、印の無い検査・子の make の失敗・空の組で落ちること（決定24）
-- 各機構のテスト: 確認が組む aws の操作が、読み取りの動詞か、その入口が名指しした読み取りに限ること。名指しが完全一致で、同じ接頭辞の別の操作と、名指ししていない入口では起動しないこと。profile が渡されなければ確認と手順の実行をせずに失敗として終えること（決定26）
-- 各機構のテスト: 手順の実行が組む書き込みの操作が、その入口の一覧に限ること。確認の入力が無いとき、前提が崩れているとき、標準入力が端末でないときに書き込みを組まないこと。既に望む状態のときに書き込みを組まないこと（決定27）
-- `egress-check`: steps を持つ job に bullfrog の step が無いこと、それが最初の step でないこと、2番目の step が、最初の step が落ちたときだけ apt の索引を更新し、apt の取得元を加え、agent の配布元を確かめる生成済みの形でないこと、3番目の step が、最初の step が落ちたときだけ同じ設定で走り、自身の失敗で job を落とす形でないこと、3番目の step の後ろで status の関数を持つ step の `if:` が、最初か3番目の step の成功を `&&` で先頭に持たないか、その後ろの括弧の外に `||` を持つこと、status の関数を名指す行が読めた `if:` の式の外にあること、`enable-sudo: false` を含む生成済みの `with:` からずれていることで落ちる（決定20・21）。宣言の root が module を辿って使う resource / data source の型が宣言の type に当たらないこと、root が呼ぶ type の宛先を root を実行する job の許可リストが持たないこと、type の宛先を許す job がどの root にも名指されていないこと、job が CI の plan / apply の入口を通して実行する root と宣言の root がその job を名指す先が食い違うこと、root が type の resource / data source を置く region（ブロックの `region` 引数のリテラル。持たないブロックは root の aws の provider のただ 1 つの region）に、その region を含む type の宛先が無いこと、region を含む type の宛先の region に、どの root もその type を置かないこと、ブロックの `region` 引数が region の形のリテラルでないことでも落ちる。ただし、AWS が region を固定した global のサービスの宛先（organizations.us-east-1.amazonaws.com、ce.us-east-1.amazonaws.com）は、運用機構が閉じた一覧として持ち、この突き合わせから外す（決定20）
-- `lib/harden` のテスト: 2番目の step の `run:` を、sudo・timeout・apt-get・tee・curl・sleep と apt の取得元の一覧の置き場を置き換えて実行し、sudo が無ければ何もせずに終えること、索引の更新が落ちても続けること、apt の取得元の一覧へ、一覧が名指すクラウドに応じたミラーの1行だけを、末尾の改行を補ってから加えること、agent の配布元の確認が通った時点で終えること、すべて通らなければ非ゼロで終えることを確かめる。本文の字面から数え直した最悪の時間が、2番目の step の時間の上限に収まることも確かめる（決定20・21）
-- 定期実行: バイパス宣言の期限検査が、Pull Request契機とは独立に実行されること（決定18）
-- レビュー: 決定8・9（既製品で足りるものを自前実装しない）は機械判定できない。運用機構を追加するPull Requestのレビュー観点とする
-- レビュー: 決定22・23（手段の挙動）は機械判定できない。`bullfrogsec/bullfrog` の版を上げるPull Requestのレビュー観点とする。決定20 の2番目の step が確かめる agent の配布元の URL が、その版の `action/scripts/download_agent.sh` の取得の URL（版を含む）と一致することを含む
-- レビュー: 決定24 のうち、1回の起動の目的が1つであることは機械判定できない。決定25 のうち、`.mk` が処理のスクリプトとテストを持たないことも機械判定できない。make のレシピか運用機構を足すPull Requestのレビュー観点とする
+- Static Analysis: the terraform arguments the operations substrate starts are fixed per stage (decision 3; each tool's tests fix the argument sequence)
+- Static Analysis: each part of the operations substrate has tests (decision 16)
+- Tests of each mechanism: exit non-zero on input with zero targets (decision 13)
+- Tests of each mechanism: return an error on uninterpretable input (decision 14)
+- Tests of each mechanism: check-set passes the set's checks to one child make, and fails on a check without a marker, a child make failure, and an empty set (decision 24)
+- Tests of each mechanism: the aws operations a verification builds are limited to read verbs or reads named by that entry point. Naming is by exact match, and it does not start another operation with the same prefix or start in an entry point that did not name it. If no profile is passed, it finishes as a failure without performing verification or procedure execution (decision 26)
+- Tests of each mechanism: the write operations procedure execution builds are limited to that entry point's list. It does not build writes when there is no confirmation input, when a prerequisite is broken, or when standard input is not a terminal. It does not build writes when already in the desired state (decision 27)
+- `egress-check`: fails when a job with steps has no bullfrog step; when it is not the first step; when the second step is not the generated shape that, only when the first step fails, updates the apt index, adds an apt source and checks the agent distribution source; when the third step is not the shape that runs with the same settings only when the first step fails and fails the job on its own failure; when the `if:` of a step after the third step with a status function does not lead with the success of the first or third step via `&&`, or has `||` outside the parentheses after it; when a line naming a status function is outside a readable `if:` expression; or when it deviates from the generated `with:` containing `enable-sudo: false` (decisions 20 and 21). It also fails when a resource / data source type that a declared root uses by following modules does not match a declared type; when the allowlist of the job that runs a root lacks the destinations of a type the root calls; when a job that allows a type's destinations is not named by any root; when the job-root pairs that the CI plan / apply entry points run disagree with the job-root pairs the declaration names; when the region where a root places a type's resource / data source (the literal of the block's `region` argument; for a block without one, the single region of the root's aws provider) has no destination of that type containing that region; when no root places that type in the region of a type's region-containing destination; or when a block's `region` argument is not a literal in the form of a region. However, destinations of global services whose region AWS fixes (organizations.us-east-1.amazonaws.com, ce.us-east-1.amazonaws.com) are held by the operations substrate as a closed list and excluded from this reconciliation (decision 20)
+- Tests of `lib/harden`: run the second step's `run:` with sudo, timeout, apt-get, tee, curl, sleep and the location of the apt source list replaced, and confirm that it finishes without doing anything if there is no sudo, continues even if the index update fails, adds to the apt source list only the one line of the mirror matching the cloud the list names, after supplying the trailing newline, finishes as soon as the check of the agent distribution source passes, and finishes non-zero if none pass. Also confirm that the worst-case time recounted from the text fits within the second step's time limit (decisions 20 and 21)
+- Scheduled run: the expiry check of bypass declarations runs independently of Pull Request triggers (decision 18)
+- Review: decisions 8 and 9 (do not implement in-house what off-the-shelf tools cover) cannot be judged by machine. They are review points for Pull Requests that add to the operations substrate
+- Review: decisions 22 and 23 (the behavior of the means) cannot be judged by machine. They are review points for Pull Requests that bump the version of `bullfrogsec/bullfrog`. This includes that the URL of the agent distribution source the second step of decision 20 checks matches the fetch URL (including the version) of that version's `action/scripts/download_agent.sh`
+- Review: in decision 24, that one invocation has one purpose cannot be judged by machine. In decision 25, that `.mk` has no processing scripts or tests cannot be judged by machine either. They are review points for Pull Requests that add make recipes or parts of the operations substrate
 
-## 影響
+## Consequences
 
-- 本リポジトリはGoのツールチェーンを持つことになる。versionはADR-0501 決定19 に従い pin する。
-- ADR-0001 の検証方法に、初めて実行者が与えられる。
-- 運用機構を追加するたびに、その機構自身のテストが必要になる。
+- This repository comes to hold the Go toolchain. Its version is pinned per ADR-0501 decision 19.
+- ADR-0001's verification is given an executor for the first time.
+- Each addition to the operations substrate needs tests of that mechanism itself.
 
-## 見直し条件
+## Conditions for revisiting
 
-- Terraform の宣言の外の AWS の書き込みの機構（ADR-0606）を Go 以外で書くことになり、Go を採る理由が検査の運用機構だけになった場合
-- 本区分の検査を覆う既製品が現れた場合
-- 運用機構の規模が、単一の言語とディレクトリでは管理できなくなった場合
-- GitHub 純正の hosted runner 向け egress firewall が public preview 以上になり、本リポジトリで使えるようになった場合（決定22）
-- bullfrog の更新が止まるか、sudo や DNS の迂回についての advisory が修正されないまま残った場合（決定22）
-- bullfrog が agent の取得とパッケージの導入を、待ちと別の取得元を伴って再試行するようになった場合（決定20 の2番目と3番目の step と、status の関数を持つ step の先頭の条件を外す。`oidc-job-lint`・`contents-write-lint`・`required-check-lint` が生成した三つ組の行を見逃す例外も、同じときに外す）
-- GitHub-hosted runner の apt が `/etc/apt/apt-mirrors.txt` を取得元の一覧として読まなくなった場合（決定20 の2番目の step が加える1行は効かなくなる。2番目の step は run のログに警告を残すが、検査は落ちない）
-- 認可の実測の入口が3本を超え、候補の文・要求・判定に共通の部分が見えたとき、宣言を読む汎用の入口へ寄せるかを見直す。
+- When the mechanism for AWS writes outside Terraform declarations (ADR-0606) comes to be written in something other than Go, and the only reason for Go becomes the check operations substrate
+- When an off-the-shelf tool that covers this area's checks appears
+- When the size of the operations substrate can no longer be managed in a single language and directory
+- When GitHub's native egress firewall for hosted runners reaches public preview or later and becomes usable in this repository (decision 22)
+- When bullfrog stops being updated, or advisories about sudo or DNS bypass remain unfixed (decision 22)
+- When bullfrog comes to retry agent fetching and package installation with waits and alternative sources (remove the second and third steps of decision 20 and the leading condition of steps with status functions; at the same time, remove the exception by which `oidc-job-lint`, `contents-write-lint` and `required-check-lint` overlook the lines of the generated triple)
+- When the apt of GitHub-hosted runners stops reading `/etc/apt/apt-mirrors.txt` as a source list (the one line the second step of decision 20 adds stops taking effect; the second step leaves a warning in the run log, but the check does not fail)
+- When the entry points for measuring authorization exceed three and common parts of candidate statements, requests and judgment become visible, revisit whether to consolidate them into a general entry point that reads a declaration.

@@ -58,3 +58,53 @@ func Test_noDuplicateKeys(t *testing.T) {
 	require.ErrorIs(t, noDuplicateKeys([]byte(`{"a": [{"x": 1, "x": 2}]}`)), errDecl, "列の中の object の重複")
 	require.ErrorIs(t, noDuplicateKeys([]byte(`{"a": `)), errDecl)
 }
+
+func Test_checkCommands(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, checkCommands(map[string]commandDecl{"sh": {From: fromRunner}, "go": {From: fromGo}, "p": {From: fromBuilt}, "opa": {From: "mise:aqua:x/opa"}}))
+	require.ErrorIs(t, checkCommands(nil), errDecl, "空")
+	require.ErrorIs(t, checkCommands(map[string]commandDecl{"a b": {From: fromRunner}}), errDecl, "読めない名前")
+	require.ErrorIs(t, checkCommands(map[string]commandDecl{"sh": {From: "apt"}}), errDecl, "知らない from")
+}
+
+func Test_checkDynamic(t *testing.T) {
+	t.Parallel()
+	require.NoError(t, checkDynamic(nil))
+	require.NoError(t, checkDynamic([]dynamicDecl{
+		{At: "a", Runs: "self", Reason: "r"}, {At: "b", Runs: "make", Reason: "r"}, {At: "c", Runs: "npm", Reason: "r"},
+		{At: "d", Runs: "tool:x", Reason: "r"}, {At: "e", Runs: "name:aws", Reason: "r"},
+	}))
+	for name, x := range map[string][]dynamicDecl{
+		"at が無い":       {{Runs: "self", Reason: "r"}},
+		"reason が空白":   {{At: "a", Runs: "self", Reason: " "}},
+		"at が重複する":     {{At: "a", Runs: "self", Reason: "r"}, {At: "a", Runs: "make", Reason: "r"}},
+		"name: に名前が無い": {{At: "a", Runs: "name:", Reason: "r"}},
+		"runs を知らない":   {{At: "a", Runs: "apt", Reason: "r"}},
+	} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkDynamic(x), errDecl)
+		})
+	}
+}
+
+func Test_checkExclusions(t *testing.T) {
+	t.Parallel()
+	ok := exclusionDecl{Tool: "t", Sub: "s", Name: "n", At: "f", Reason: "r"}
+	other := ok
+	other.Sub = "u"
+	require.NoError(t, checkExclusions(nil))
+	require.NoError(t, checkExclusions([]exclusionDecl{ok, other}), "サブコマンドが違えば別の項目")
+	for name, x := range map[string][]exclusionDecl{
+		"tool が無い":   {{Name: "n", At: "f", Reason: "r"}},
+		"name が無い":   {{Tool: "t", At: "f", Reason: "r"}},
+		"at が無い":     {{Tool: "t", Name: "n", Reason: "r"}},
+		"reason が空白": {{Tool: "t", Name: "n", At: "f", Reason: "\t"}},
+		"同じ項目が重複する":  {ok, ok},
+	} {
+		t.Run(name+"なら誤り", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkExclusions(x), errDecl)
+		})
+	}
+}
