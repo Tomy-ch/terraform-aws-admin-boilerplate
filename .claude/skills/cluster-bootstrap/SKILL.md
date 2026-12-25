@@ -104,8 +104,9 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 - **Send the first brief only after the window appears in the list and has answered that it loaded `/cluster-worker`.** If it
   did not load, ask the owner to type the command inside the quotes in that window.
 - When restarting the lead's window, **close the old one first**. With two windows of the same name, matching by name means
-  nothing. A restarted lead has a new address even under the same name, and workers stop taking its instructions
-  (`/cluster-worker` §1). Only the owner can tell them that the lead's window changed, by typing it in each window.
+  nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name in each window.
+- **A window already running without the lead's name gets it at its next restart or /compact.** The owner puts the one line
+  `統括: <統括の窓の名前>` in the startup line or in the /compact arguments. Do not stop a running window just for this.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
