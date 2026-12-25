@@ -28,7 +28,7 @@ func gateOf(w *world, dir, tmp, branch, env, head string) (outcome, error) {
 	if w.prHead == "" {
 		w.prHead = head
 	}
-	return gate(w.api(), realGit, dir, tmp, branch, env, testPR, head)
+	return gate(w.api(), checkout{git: realGit, dir: dir, tmp: tmp}, branch, env, testPR, head)
 }
 
 // assertCallsLack は、読んだ URL の calls のどれも subs のどれをも含まないことを確かめます。

@@ -166,9 +166,20 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		require.ErrorIs(t, run([]string{"-root", filepath.Join(t.TempDir(), "missing"), "-repo", t.TempDir()}, &out), os.ErrNotExist)
 	})
+
+	t.Run("ユースケースのADR", runUseCaseADRs)
+	t.Run("ファイル名の規約", runFileNames)
+	t.Run("ファイル名違反だけのときも違反として報告する", runOnlyBadFileNames)
+	t.Run("番号の重複", runDuplicateNumbers)
+	t.Run("先頭メタデータ", runMetadata)
+	t.Run("supersedeの参照先", runSupersedeTargets)
+	t.Run("ユースケースへの依存", runUseCaseDependency)
+	t.Run("索引との突合", runIndex)
+	t.Run("相互参照の実在", runCrossReferences)
+	t.Run("相互参照_scopeを伴う参照", runScopedReferences)
 }
 
-func Test_run_ユースケースのADR(t *testing.T) {
+func runUseCaseADRs(t *testing.T) {
 	t.Parallel()
 
 	rootOnly := func(t *testing.T) string {
@@ -624,7 +635,7 @@ func Test_checkScope(t *testing.T) {
 	})
 }
 
-func Test_ファイル名の規約(t *testing.T) {
+func runFileNames(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -661,7 +672,7 @@ func Test_ファイル名の規約(t *testing.T) {
 	}
 }
 
-func Test_ファイル名違反だけのときも違反として報告する(t *testing.T) {
+func runOnlyBadFileNames(t *testing.T) {
 	t.Parallel()
 
 	root := writeADRs(t, map[string]string{
@@ -675,7 +686,7 @@ func Test_ファイル名違反だけのときも違反として報告する(t *
 	assert.Contains(t, out.String(), "ファイル名が")
 }
 
-func Test_番号の重複(t *testing.T) {
+func runDuplicateNumbers(t *testing.T) {
 	t.Parallel()
 
 	// 同じ scope の中で番号は重複しない。同じ番号が2つ在ると、
@@ -690,7 +701,7 @@ func Test_番号の重複(t *testing.T) {
 	assert.Contains(t, out.String(), "番号 0001 が重複しています")
 }
 
-func Test_先頭メタデータ(t *testing.T) {
+func runMetadata(t *testing.T) {
 	t.Parallel()
 
 	tests := map[string]struct {
@@ -717,7 +728,7 @@ func Test_先頭メタデータ(t *testing.T) {
 	}
 }
 
-func Test_supersedeの参照先(t *testing.T) {
+func runSupersedeTargets(t *testing.T) {
 	t.Parallel()
 
 	superseded := func(status string) map[string]string {
@@ -777,7 +788,7 @@ func Test_supersedeの参照先(t *testing.T) {
 	}
 }
 
-func Test_ユースケースへの依存(t *testing.T) {
+func runUseCaseDependency(t *testing.T) {
 	t.Parallel()
 
 	body := func(text string) string {
@@ -817,7 +828,7 @@ func Test_ユースケースへの依存(t *testing.T) {
 	})
 }
 
-func Test_索引との突合(t *testing.T) {
+func runIndex(t *testing.T) {
 	t.Parallel()
 
 	t.Run("索引に載っていなければ落ちる", func(t *testing.T) {
@@ -872,7 +883,7 @@ func Test_索引との突合(t *testing.T) {
 	})
 }
 
-func Test_相互参照の実在(t *testing.T) {
+func runCrossReferences(t *testing.T) {
 	t.Parallel()
 
 	t.Run("実在する ADR への参照は通る", func(t *testing.T) {
@@ -919,7 +930,7 @@ func Test_相互参照の実在(t *testing.T) {
 	})
 }
 
-func Test_相互参照_scopeを伴う参照(t *testing.T) {
+func runScopedReferences(t *testing.T) {
 	t.Parallel()
 
 	t.Run("宛先の scope に実在すれば通る", func(t *testing.T) {

@@ -333,14 +333,11 @@ branch stays on the previous release line, and the harness's "Main branch" line 
 stale symref. **All three answer without a warning**, so a branch cut from a base one generation old
 looks correct until a file everyone assumes exists turns out to be missing.
 
-There are two pitfalls here (`repo-ops` §2 and §3).
+There is one pitfall here (`repo-ops` §2).
 
 - **`git switch -c … origin/release/*` sets the new branch's upstream to a protected branch.**
   A bare `git push` with no arguments in that state goes to the protected branch. Always make the
   first push explicit with `git push -u origin <branch>`.
-- **The pre-push lefthook can stop with `fatal: bad revision '<base>'`.**
-  This happens when there is no local ref with the name `origin/HEAD` points to. Creating just the ref
-  with `git branch <base> origin/<base>` resolves it (do not check it out).
 
 If the user's instruction names a release version other than the resolved line, **ask before cutting**
 — an intentional backport target is the one case the resolver cannot know.
@@ -608,7 +605,7 @@ checks from this path.
 
 A `🥊` in the summary is a failure (it is easy to mistake, being the same emoji as the banner's). Piping the
 output loses the exit code, so read the verdict from the summary's marks or from the exit code without a
-pipe (`repo-ops` §10).
+pipe (`repo-ops` §9).
 
 If anything was not run locally, **say so in the PR**. Silence reads as "verified".
 
@@ -681,7 +678,7 @@ gh pr checks <n>
 ```
 
 Compare the declared required contexts with the contexts actually reported — a difference means that
-workflow does not exist, or its `on:` filter did not start it (`repo-ops` §4).
+workflow does not exist, or its `on:` filter did not start it (`repo-ops` §3).
 
 ```bash
 gh api "repos/<owner>/<repo>/rules/branches/$(make -s base-branch | sed 's|/|%2F|g')" \
@@ -689,7 +686,7 @@ gh api "repos/<owner>/<repo>/rules/branches/$(make -s base-branch | sed 's|/|%2F
 ```
 
 **Being green and having looked are different things.** When a check says "no findings", confirm its
-scanned count or exit code (`repo-ops` §5). A check that reports no count is itself a finding.
+scanned count or exit code (`repo-ops` §4). A check that reports no count is itself a finding.
 
 **Whether to merge is the same as whether to apply to a real environment** (ADR-0601 decision 10). Never
 merge a Pull Request whose verification failed.

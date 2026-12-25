@@ -561,8 +561,9 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return nil
 	}
 
-	if err := cutLine(r, decl, out.Repo, base.Branch, out.SHA, line); err != nil {
-		return settleLine(r, decl, out.Repo, base.Branch, out.SHA, line, next.String(), a.next, err)
+	t := lineTarget{repo: out.Repo, base: base.Branch, sha: out.SHA, line: line}
+	if err := cutLine(r, decl, t); err != nil {
+		return settleLine(r, decl, t, next.String(), a.next, err)
 	}
 
 	return nil
@@ -849,26 +850,32 @@ func createLine(r runner, repo, line, sha string) error {
 	return nil
 }
 
+// lineTarget は、公開したタグの次に切る線の組。repo は origin のリポジトリ、base は基点のブランチ、sha はタグの commit、
+// line は線の名前。
+type lineTarget struct {
+	repo, base, sha, line string
+}
+
 // cutLine は、公開したタグの commit sha から線 line を切り、デフォルトブランチにして、読み直して確かめる。ref を作る
 // 直前に、基点と古い線と line の不在を確かめ直す。
-func cutLine(r runner, decl branchdecl.Branches, repo, base, sha, line string) error {
-	if err := checkBase(r, base, sha); err != nil {
+func cutLine(r runner, decl branchdecl.Branches, t lineTarget) error {
+	if err := checkBase(r, t.base, t.sha); err != nil {
 		return err
 	}
 
-	if err := checkLine(r, decl, repo, sha, line); err != nil {
+	if err := checkLine(r, decl, t.repo, t.sha, t.line); err != nil {
 		return err
 	}
 
-	if err := createLine(r, repo, line, sha); err != nil {
+	if err := createLine(r, t.repo, t.line, t.sha); err != nil {
 		return err
 	}
 
-	if err := r.run(defaultStep(repo, line)); err != nil {
+	if err := r.run(defaultStep(t.repo, t.line)); err != nil {
 		return err
 	}
 
-	return verifyLine(r, repo, line, sha)
+	return verifyLine(r, t.repo, t.line, t.sha)
 }
 
 // verifyLine は、デフォルトブランチが line で、origin の line の先頭が sha であることを読み直して確かめる。違えば
@@ -942,24 +949,24 @@ func isStale(err error) bool {
 // settleLine は、公開した後の線の段の失敗 err を、予定の線 line の有無で決め直してから案内を添える。make branch-<kind> を
 // 示す前に line を照会し、無ければそのまま示す。別の commit に在れば期待と観測を添えて人の判断を求め、タグの commit
 // sha に在ればデフォルトブランチの状態から残りの段を行う（advanceLine）。照会できなければ tag-line-resume を示す。
-func settleLine(r runner, decl branchdecl.Branches, repo, base, sha, line, tag, kind string, err error) error {
+func settleLine(r runner, decl branchdecl.Branches, t lineTarget, tag, kind string, err error) error {
 	if needsDecision(err) || !isStale(err) {
 		return afterTagError(err, tag, kind)
 	}
 
-	head, found, qerr := r.remoteRef(headsPrefix + line)
+	head, found, qerr := r.remoteRef(headsPrefix + t.line)
 	switch {
 	case qerr != nil:
 		return incompleteError(xerrors.Join(err, qerr), tag, kind)
 	case !found:
 		return afterTagError(err, tag, kind)
-	case head != sha:
-		return afterTagError(xerrors.Join(err, xerrors.Wrapf(errLineHead, lineHeadFormat, line, sha, head)), tag, kind)
+	case head != t.sha:
+		return afterTagError(xerrors.Join(err, xerrors.Wrapf(errLineHead, lineHeadFormat, t.line, t.sha, head)), tag, kind)
 	}
 
-	log.Printf("ℹ️ 線 %s はタグの commit %s に在ります。デフォルトブランチの状態から残りの段を決めます", line, sha)
+	log.Printf("ℹ️ 線 %s はタグの commit %s に在ります。デフォルトブランチの状態から残りの段を決めます", t.line, t.sha)
 
-	if aerr := advanceLine(r, decl, repo, base, sha, line, false); aerr != nil {
+	if aerr := advanceLine(r, decl, t, false); aerr != nil {
 		return afterTagError(aerr, tag, kind)
 	}
 
@@ -1000,8 +1007,9 @@ func resumeLine(r runner, decl branchdecl.Branches, base, tag, kind string) erro
 
 	log.Printf("🔖 タグ %s（%s）の次の線 %s の欠けを足します", tag, sha, line)
 
-	if err := advanceLine(r, decl, repo, base, sha, line, true); err != nil {
-		return settleLine(r, decl, repo, base, sha, line, tag, kind, err)
+	t := lineTarget{repo: repo, base: base, sha: sha, line: line}
+	if err := advanceLine(r, decl, t, true); err != nil {
+		return settleLine(r, decl, t, tag, kind, err)
 	}
 
 	return nil
@@ -1142,67 +1150,67 @@ func checkRelease(r runner, repo, tag string) error {
 // のままで古い線に届かない commit が無いことを確かめて作成・切り替え・確かめ。線が sha に在りデフォルトブランチが古い
 // 線なら、切り替え・確かめ（古い線に届かない commit があれば、運ぶべきものとして出して続ける）。両方済みなら確かめだけ。
 // 書き込む前に、push と管理者の権限を確かめる。allowCreate が偽なら線を作らず、線が無ければ errLineVanished で止まる。
-func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line string, allowCreate bool) error {
-	head, found, err := r.remoteRef(headsPrefix + line)
+func advanceLine(r runner, decl branchdecl.Branches, t lineTarget, allowCreate bool) error {
+	head, found, err := r.remoteRef(headsPrefix + t.line)
 	if err != nil {
 		return err
 	}
 
 	if !found && !allowCreate {
-		return xerrors.Wrapf(errLineVanished, "%s。線を作らずに止めました", line)
+		return xerrors.Wrapf(errLineVanished, "%s。線を作らずに止めました", t.line)
 	}
 
-	def, err := readDefault(r, repo)
+	def, err := readDefault(r, t.repo)
 	if err != nil {
 		return err
 	}
 
 	switch {
-	case found && head != sha:
-		return xerrors.Wrapf(errLineHead, lineHeadFormat, line, sha, head)
-	case found && def == line:
-		return verifyLine(r, repo, line, sha)
+	case found && head != t.sha:
+		return xerrors.Wrapf(errLineHead, lineHeadFormat, t.line, t.sha, head)
+	case found && def == t.line:
+		return verifyLine(r, t.repo, t.line, t.sha)
 	case found:
-		if err := checkOldLineName(decl, def, line); err != nil {
-			return xerrors.Wrapf(errLineBlocked, "予定の線 %s は既にタグの commit %s に在ります。デフォルトブランチ %s から切り替えられません（%v）", line, sha, def, err)
+		if err := checkOldLineName(decl, def, t.line); err != nil {
+			return xerrors.Wrapf(errLineBlocked, "予定の線 %s は既にタグの commit %s に在ります。デフォルトブランチ %s から切り替えられません（%v）", t.line, t.sha, def, err)
 		}
 
-		commits, err := unpromoted(r, def, sha)
+		commits, err := unpromoted(r, def, t.sha)
 		if err != nil {
 			return err
 		}
 
 		if len(commits) > 0 {
 			log.Printf("⚠️ %s に、タグの commit から届かない commit が %d 件あります。Pull Request で %s へ運んでください:\n  %s",
-				def, len(commits), line, strings.Join(commits, "\n  "))
+				def, len(commits), t.line, strings.Join(commits, "\n  "))
 		}
 
-		if err := checkWritePermission(r, repo); err != nil {
+		if err := checkWritePermission(r, t.repo); err != nil {
 			return err
 		}
 	default:
-		if err := checkBase(r, base, sha); err != nil {
+		if err := checkBase(r, t.base, t.sha); err != nil {
 			return err
 		}
 
-		if err := checkOldLine(r, decl, def, sha, line); err != nil {
+		if err := checkOldLine(r, decl, def, t.sha, t.line); err != nil {
 			return err
 		}
 
-		if err := checkWritePermission(r, repo); err != nil {
+		if err := checkWritePermission(r, t.repo); err != nil {
 			return err
 		}
 
-		if err := createLine(r, repo, line, sha); err != nil {
+		if err := createLine(r, t.repo, t.line, t.sha); err != nil {
 			return err
 		}
 	}
 
-	if err := r.run(defaultStep(repo, line)); err != nil {
+	if err := r.run(defaultStep(t.repo, t.line)); err != nil {
 		return err
 	}
 
-	return verifyLine(r, repo, line, sha)
+	return verifyLine(r, t.repo, t.line, t.sha)
 }
 
 // verifyAsset は、Release に添えた記録を読み戻し、判定した記録 want と同じであることを確かめる。

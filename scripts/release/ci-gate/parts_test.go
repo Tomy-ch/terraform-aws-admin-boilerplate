@@ -74,7 +74,7 @@ func Test_mergeParts(t *testing.T) {
 		return checksdecl.Check{Name: name, Paths: paths, Parts: parts}
 	}
 	// merge は、base の宣言を検査 base だけ（とほかの検査 others）とみなして mergeParts を呼ぶ。
-	merge := func(base checksdecl.Check, head checksdecl.Check, others ...checksdecl.Check) checksdecl.Check {
+	merge := func(base, head checksdecl.Check, others ...checksdecl.Check) checksdecl.Check {
 		units := map[string][]string{}
 		for _, u := range (checksdecl.Decl{Checks: append([]checksdecl.Check{base}, others...)}).Units() {
 			units[u.Name] = u.Paths

@@ -240,7 +240,7 @@ func Test_run(t *testing.T) {
 	t.Run("宣言を読めなければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		err := run([]string{"-repo", t.TempDir()}, &out, ls("a"), []external{extCheck})
+		err := run([]string{"-repo", t.TempDir()}, &out, ls("a"), []external{extCheck}, nil, nil)
 		require.ErrorIs(t, err, errUnreadable)
 	})
 
@@ -248,7 +248,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
 		repo := fixture(t, covering)
-		err := run([]string{"-repo", repo}, &out, func(string) ([]string, error) { return nil, xerrors.Wrap(errUnreadable, "x") }, []external{extCheck})
+		err := run([]string{"-repo", repo}, &out, func(string) ([]string, error) { return nil, xerrors.Wrap(errUnreadable, "x") }, []external{extCheck}, nil, nil)
 		require.ErrorIs(t, err, errUnreadable)
 	})
 
@@ -257,7 +257,7 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		repo := fixture(t, `[]`)
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "Makefile"), []byte("docker-lint:\n\t@scan other\n"), 0o600))
-		err := run([]string{"-repo", repo}, &out, ls("dir/a"), []external{extCheck})
+		err := run([]string{"-repo", repo}, &out, ls("dir/a"), []external{extCheck}, nil, nil)
 		require.ErrorIs(t, err, errFindings)
 		assert.Contains(t, out.String(), "❌ check-paths-lint: 2 件\n")
 		assert.Contains(t, out.String(), "検査 ext の paths が空です")
@@ -268,14 +268,14 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
 		repo := fixture(t, covering)
-		require.NoError(t, run([]string{"-repo", repo}, &out, ls("dir/a", ".ext.yaml"), []external{extCheck}))
+		require.NoError(t, run([]string{"-repo", repo}, &out, ls("dir/a", ".ext.yaml"), []external{extCheck}, nil, nil))
 		assert.Contains(t, out.String(), "✅ check-paths-lint")
 	})
 
 	t.Run("余分な flag は誤り", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.Error(t, run([]string{"-none"}, &out, ls("a"), []external{extCheck}))
+		require.Error(t, run([]string{"-none"}, &out, ls("a"), []external{extCheck}, nil, nil))
 	})
 }
 

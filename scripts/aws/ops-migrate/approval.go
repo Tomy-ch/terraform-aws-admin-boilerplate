@@ -115,37 +115,37 @@ func titleMatches(title, kind, env, executionID, digest, version string, lines [
 	return slices.Equal(slices.Compact(slices.Clone(got)), got) && slices.Equal(got, want)
 }
 
-// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は、env の ops-migrate の workflow の最初の
-// attempt の workflow_dispatch の run（fromOpsWorkflow）で、apply を起動している実行中（in_progress）の run で、題が
-// `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たることを要する。
+// buildApproval は、照らし終えた apply の文脈 a と起動の値 f から、承認の記録を組みます（ADR-0606 決定12・15）。apply の
+// run（f.RunID）は、env の ops-migrate の workflow の最初の attempt の workflow_dispatch の run（fromOpsWorkflow）で、apply を
+// 起動している実行中（in_progress）の run で、題が `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たることを要する。
 //
-// デプロイブランチの merge を承認とする env（cientry.OpsMergeApproved）では、environment の承認を読まず、claims（STS に
-// 渡した token の claim）から deployBranchRecord が basisDeployBranch の記録を組む。deployRef は、宣言から引いたその env の
+// デプロイブランチの merge を承認とする env（cientry.OpsMergeApproved）では、environment の承認を読まず、a.s.Claims（STS に
+// 渡した token の claim）から deployBranchRecord が basisDeployBranch の記録を組む。a.deployRef は、宣言から引いたその env の
 // デプロイブランチの完全な ref です。
 //
-// ほかの env では、applyRun が `<env>-ops-apply` の承認を受けていることを要し、manifest が approve の行を持てば、
-// approveRun を reconfirmRun で確かめる。
-func buildApproval(api ghactions.API, m manifest, digest, version, env, repository, applyRun, approveRun string, claims oidcClaims, deployRef string) (approvalRecord, error) {
-	run, err := readRun(api, applyRun, repository)
+// ほかの env では、apply の run が `<env>-ops-apply` の承認を受けていることを要し、manifest が approve の行を持てば、
+// 再確認の run（f.ApproveRunID）を reconfirmRun で確かめる。
+func buildApproval(a applyContext, f applyFlags) (approvalRecord, error) {
+	run, err := readRun(a.api, f.RunID, f.Repository)
 	if err != nil {
 		return approvalRecord{}, err
 	}
-	if run.Status != "in_progress" || !fromOpsWorkflow(run, env) || !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s が、env の ops-migrate の workflow の最初の attempt の、実行中の、この manifest の apply の題の run ではありません", applyRun)
+	if run.Status != "in_progress" || !fromOpsWorkflow(run, f.Env) || !titleMatches(run.DisplayTitle, "ops-apply", f.Env, a.m.ExecutionID, f.Digest, f.VersionID, nil) {
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s が、env の ops-migrate の workflow の最初の attempt の、実行中の、この manifest の apply の題の run ではありません", f.RunID)
 	}
-	environment := env + "-ops-apply"
-	if cientry.OpsMergeApproved(env) {
-		return deployBranchRecord(m, digest, version, environment, applyRun, approveRun, claims, deployRef)
+	environment := f.Env + "-ops-apply"
+	if cientry.OpsMergeApproved(f.Env) {
+		return deployBranchRecord(a, f, environment)
 	}
-	approver, err := runApprover(api, applyRun, environment)
+	approver, err := runApprover(a.api, f.RunID, environment)
 	if err != nil {
 		return approvalRecord{}, err
 	}
-	rec := approvalRecord{ManifestDigest: digest, VersionID: version, Environment: environment, Basis: basisEnvironment, RunID: applyRun, Approver: approver, Reconfirmations: []reconfirmation{}}
+	rec := approvalRecord{ManifestDigest: f.Digest, VersionID: f.VersionID, Environment: environment, Basis: basisEnvironment, RunID: f.RunID, Approver: approver, Reconfirmations: []reconfirmation{}}
 
 	var approveLines []manifestLine
 	var digests []string
-	for _, l := range m.Lines {
+	for _, l := range a.m.Lines {
 		if l.Action != actionApprove {
 			continue
 		}
@@ -158,30 +158,32 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	if len(approveLines) == 0 {
 		return rec, nil
 	}
-	reApprover, err := reconfirmRun(api, m, digest, version, env, repository, applyRun, approveRun, digests)
+	reApprover, err := reconfirmRun(a, f, digests)
 	if err != nil {
 		return approvalRecord{}, err
 	}
 	for i, l := range approveLines {
-		rec.Reconfirmations = append(rec.Reconfirmations, reconfirmation{Line: l.N, LineDigest: digests[i], RunID: approveRun, Approver: reApprover})
+		rec.Reconfirmations = append(rec.Reconfirmations, reconfirmation{Line: l.N, LineDigest: digests[i], RunID: f.ApproveRunID, Approver: reApprover})
 	}
 
 	return rec, nil
 }
 
-// deployBranchRecord は、デプロイブランチの merge を承認とする env の承認の記録を、STS に渡した token の claim c から
-// 組みます。run_id の claim が applyRun、environment の claim が environment（`<env>-ops-apply`）、ref の claim が
-// deployRef、sha の claim が40桁の小文字の16進で、actor の claim があることを要する。approve の行と再確認の run は受けない（ADR-0606 決定12・15）。
-func deployBranchRecord(m manifest, digest, version, environment, applyRun, approveRun string, c oidcClaims, deployRef string) (approvalRecord, error) {
+// deployBranchRecord は、デプロイブランチの merge を承認とする env の承認の記録を、STS に渡した token の claim（a.s.Claims）
+// から組みます。run_id の claim が apply の run（f.RunID）、environment の claim が environment（`<env>-ops-apply`）、ref の
+// claim が a.deployRef、sha の claim が40桁の小文字の16進で、actor の claim があることを要する。approve の行と再確認の run は
+// 受けない（ADR-0606 決定12・15）。
+func deployBranchRecord(a applyContext, f applyFlags, environment string) (approvalRecord, error) {
+	c := a.s.Claims
 	switch {
-	case approveRun != "":
+	case f.ApproveRunID != "":
 		return approvalRecord{}, xerrors.Wrap(errNotApproved, "デプロイブランチの merge を承認とする env は、再確認の run を受けません")
-	case slices.ContainsFunc(m.Lines, func(l manifestLine) bool { return l.Action == actionApprove }):
+	case slices.ContainsFunc(a.m.Lines, func(l manifestLine) bool { return l.Action == actionApprove }):
 		return approvalRecord{}, xerrors.Wrap(errMergeApprove, "manifest に approve の行があります")
-	case c.RunID != applyRun || c.Environment != environment:
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "token の claim が、run %s の %s のものではありません", applyRun, environment)
-	case deployRef == "" || c.Ref != deployRef:
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "token の ref の claim が、デプロイブランチ %s ではありません", deployRef)
+	case c.RunID != f.RunID || c.Environment != environment:
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "token の claim が、run %s の %s のものではありません", f.RunID, environment)
+	case a.deployRef == "" || c.Ref != a.deployRef:
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "token の ref の claim が、デプロイブランチ %s ではありません", a.deployRef)
 	case !commitPattern.MatchString(c.SHA):
 		return approvalRecord{}, xerrors.Wrap(errNotApproved, "token の sha の claim が40桁の16進ではありません")
 	case c.Actor == "":
@@ -189,32 +191,32 @@ func deployBranchRecord(m manifest, digest, version, environment, applyRun, appr
 	}
 
 	return approvalRecord{
-		ManifestDigest: digest, VersionID: version, Environment: environment, Basis: basisDeployBranch, RunID: applyRun,
+		ManifestDigest: f.Digest, VersionID: f.VersionID, Environment: environment, Basis: basisDeployBranch, RunID: f.RunID,
 		Ref: c.Ref, SHA: c.SHA, Actor: c.Actor,
 	}, nil
 }
 
-// reconfirmRun は、approve の行の再確認の run が、applyRun と別の、同じ repository の、env の ops-migrate の workflow の
-// 最初の attempt の workflow_dispatch の run（fromOpsWorkflow）で、success で終わり、題が `ops-approve <env> <実行 ID>
-// <digest> <版 ID> <approve の行の digest>...`（digests とちょうど同じ集合）に当たり、`<env>-ops-approve` の承認を
-// 受けたことを確かめて、承認者を返します。
-func reconfirmRun(api ghactions.API, m manifest, digest, version, env, repository, applyRun, approveRun string, digests []string) (string, error) {
-	switch approveRun {
+// reconfirmRun は、approve の行の再確認の run（f.ApproveRunID）が、apply の run と別の、同じ repository の、env の
+// ops-migrate の workflow の最初の attempt の workflow_dispatch の run（fromOpsWorkflow）で、success で終わり、題が
+// `ops-approve <env> <実行 ID> <digest> <版 ID> <approve の行の digest>...`（digests とちょうど同じ集合）に当たり、
+// `<env>-ops-approve` の承認を受けたことを確かめて、承認者を返します。
+func reconfirmRun(a applyContext, f applyFlags, digests []string) (string, error) {
+	switch f.ApproveRunID {
 	case "":
 		return "", xerrors.Wrap(errNotApproved, "approve の行があり、-approve-run-id がありません")
-	case applyRun:
+	case f.RunID:
 		return "", xerrors.Wrap(errNotApproved, "再確認の run が apply の run と同じです")
 	}
-	re, err := readRun(api, approveRun, repository)
+	re, err := readRun(a.api, f.ApproveRunID, f.Repository)
 	if err != nil {
 		return "", err
 	}
-	if re.Status != "completed" || re.Conclusion != "success" || !fromOpsWorkflow(re, env) ||
-		!titleMatches(re.DisplayTitle, "ops-approve", env, m.ExecutionID, digest, version, digests) {
-		return "", xerrors.Wrapf(errNotApproved, "run %s は、env の ops-migrate の workflow の最初の attempt の、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
+	if re.Status != "completed" || re.Conclusion != "success" || !fromOpsWorkflow(re, f.Env) ||
+		!titleMatches(re.DisplayTitle, "ops-approve", f.Env, a.m.ExecutionID, f.Digest, f.VersionID, digests) {
+		return "", xerrors.Wrapf(errNotApproved, "run %s は、env の ops-migrate の workflow の最初の attempt の、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", f.ApproveRunID)
 	}
 
-	return runApprover(api, approveRun, env+"-ops-approve")
+	return runApprover(a.api, f.ApproveRunID, f.Env+"-ops-approve")
 }
 
 func approvalBasis(env string) string {

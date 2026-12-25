@@ -49,6 +49,12 @@ var (
 // gitFunc は、dir で git を起動し、標準出力を返します。失敗は終了コードを保ったまま返す。テストが差し替える継ぎ目である。
 type gitFunc func(dir string, args ...string) ([]byte, error)
 
+// checkout は、木を取り出す元のリポジトリ dir と、そこで git を起動する git と、取り出し先を作る一時ディレクトリ tmp の組。
+type checkout struct {
+	git      gitFunc
+	dir, tmp string
+}
+
 type exitCoder interface {
 	ExitCode() int
 }

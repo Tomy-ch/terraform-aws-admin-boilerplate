@@ -74,6 +74,7 @@ func diffStructure(a, b structure) []string {
 		diffSeq("見出しの階層の並び", a.headings, b.headings),
 		diffFences(a.fences, b.fences),
 		diffSeq("リンクの指し先の並び", a.links, b.links),
+		diffFragments(a, b),
 		diffSeq("印の HTML コメントの並び", pluck(a.markers, func(m marker) string { return m.text }), pluck(b.markers, func(m marker) string { return m.text })),
 	} {
 		if s != "" {
@@ -82,6 +83,45 @@ func diffStructure(a, b structure) []string {
 	}
 
 	return append(out, diffRegions(a.regions, b.regions)...)
+}
+
+// diffFragments は、リンクの `#` の後ろの並びの食い違いを返します。訳のリンクは正本と同じ指し先を持つ（ADR-0701 決定7）。
+// ほかのファイルを指すリンクは `#` の後ろの字面を比べる。同じ文書の中のアンカーだけのリンクは、字面が見出しの言語で
+// 変わるので、それぞれの文書の中で当たる場所（何番目の見出しか、どの明示のアンカーか）を比べる（fragmentKey）。
+// 指し先の並びが食い違うときは、その食い違いだけを挙げる。
+func diffFragments(a, b structure) string {
+	if diffSeq("", a.links, b.links) != "" {
+		return ""
+	}
+	key := func(s structure) []string {
+		anchors := structureAnchors(s)
+
+		return pluck(s.refs, func(r ref) string { return fragmentKey(r, anchors) })
+	}
+
+	return diffSeq("リンクのアンカーの並び", key(a), key(b))
+}
+
+// fragmentKey は、リンク r の `#` の後ろを比べる形です。ほかのファイルを指せば字面、同じ文書の中のアンカーだけなら、
+// その文書のアンカー anchors で当たる場所（当たらなければ "?" と字面。解決は checkLinks が挙げる）。`#` が無ければ空。
+func fragmentKey(r ref, anchors anchorSet) string {
+	target, frag, ok := strings.Cut(r.raw, "#")
+	target, _, _ = strings.Cut(target, "?") // `?` の後ろは指し先を変えない（checkLinks と同じ）
+	switch {
+	case !ok:
+		return ""
+	case target != "":
+		return "#" + frag
+	}
+	f, ok := unescape(frag)
+	if !ok {
+		return "同じ文書の ?" + frag
+	}
+	if at, found := anchors.find(f); found {
+		return "同じ文書の " + at
+	}
+
+	return "同じ文書の ?" + frag
 }
 
 // diffFences は、コードフェンスの info string の並びの食い違いを返します。並びが一致すれば、中身の最初の食い違いを返す。

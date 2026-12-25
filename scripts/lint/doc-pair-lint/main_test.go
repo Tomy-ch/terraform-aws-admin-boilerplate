@@ -50,14 +50,19 @@ func write(t *testing.T, root, rel, body string) {
 	require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 }
 
-// goodFiles は goodDecl の下で問題の無い木: 対が1組、免除が1件、猶予が1件。
+// goodFiles は goodDecl の下で問題の無い木: 対が3組（a/SKILL.md と、そのリンクの指し先の b/README.md・a/c.md）、免除が1件、
+// 猶予が1件。
 func goodFiles() map[string]string {
 	return map[string]string{
-		"CLAUDE.md":     "@AGENTS.md\n",
-		"a/SKILL.md":    pairDoc,
-		"a/SKILL.ja.md": pairJa,
-		"todo/x.md":     "# x\n",
-		"other.txt":     "x\n",
+		"CLAUDE.md":      "@AGENTS.md\n",
+		"a/SKILL.md":     pairDoc,
+		"a/SKILL.ja.md":  pairJa,
+		"a/c.md":         "# C\n",
+		"a/c.ja.md":      "> このファイルは `c.md`（正本・英語）の日本語の訳です。\n\n# シー\n",
+		"b/README.md":    "# B\n\n## Usage\n",
+		"b/README.ja.md": "> このファイルは `README.md`（正本・英語）の日本語の訳です。\n\n# ビー\n\n## 使い方\n",
+		"todo/x.md":      "# x\n",
+		"other.txt":      "x\n",
 	}
 }
 
@@ -87,7 +92,7 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-root", root}, &out, gitLsFiles, parseDecl, today)
 		require.NoError(t, err)
 		assert.Equal(t, 0, exitCode(err))
-		assert.Equal(t, "✅ doc-pair-lint: 文書 3 件のうち、対 1 組を照らし、免除 1 件・未訳の猶予 1 件に問題はありません\n", out.String())
+		assert.Equal(t, "✅ doc-pair-lint: 文書 5 件のうち、対 3 組を照らし、免除 1 件・未訳の猶予 1 件に問題はありません。リポジトリの中を指すリンク 4 本が解決します\n", out.String())
 	})
 
 	t.Run("追跡されているのに作業ツリーに無い猶予の文書は、読めないものとして 2", func(t *testing.T) {
@@ -118,8 +123,8 @@ func Test_run(t *testing.T) {
 		clock func() time.Time
 	}{
 		"訳の無い文書": {
-			edit: func(f map[string]string) { f["b/README.md"] = "# b\n" },
-			want: "b/README.md: 訳 b/README.ja.md がありません（免除にも未訳の猶予にも当たりません）",
+			edit: func(f map[string]string) { f["d/README.md"] = "# d\n" },
+			want: "d/README.md: 訳 d/README.ja.md がありません（免除にも未訳の猶予にも当たりません）",
 		},
 		"正本の無い訳": {
 			edit: func(f map[string]string) { f["c/README.ja.md"] = "> README.md の訳\n" },
@@ -157,6 +162,40 @@ func Test_run(t *testing.T) {
 			edit: func(f map[string]string) { f["a/SKILL.ja.md"] = strings.SplitN(pairJa, "\n\n", 2)[1] },
 			want: "a/SKILL.ja.md: 訳の最初の空でない行が、正本 SKILL.md を名指す引用",
 		},
+		"ほかのファイルの無いアンカーへのリンク": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../b/README.md#nope)\n" },
+			want: "todo/x.md:3: リンク \"../b/README.md#nope\" のアンカー \"#nope\" が、\"b/README.md\" の見出しにも明示のアンカーにもありません",
+		},
+		"同じ文書の無いアンカーへのリンク": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](#nope)\n" },
+			want: "todo/x.md:3: リンク \"#nope\" のアンカー \"#nope\" が、\"todo/x.md\" の見出しにも明示のアンカーにもありません",
+		},
+		"パスの無いリンク": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](gone.md#x)\n" },
+			want: "todo/x.md:3: リンク \"gone.md#x\" の指し先 \"todo/gone.md\" が、追跡されたファイルにもディレクトリにもありません",
+		},
+		"リポジトリの外へ出るリンク": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../../x.md)\n" },
+			want: "todo/x.md:3: リンク \"../../x.md\" の指し先がリポジトリの外へ出ます",
+		},
+		"%xx を戻せない指し先": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](%zz.md)\n" },
+			want: "todo/x.md:3: リンク \"%zz.md\" の指し先の %xx を戻せません",
+		},
+		"%xx を戻せないアンカー": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "# x\n\n[a](../b/README.md#%zz)\n" },
+			want: "todo/x.md:3: リンク \"../b/README.md#%zz\" のアンカーの %xx を戻せません",
+		},
+		"参照の定義の定まらない文書": {
+			edit: func(f map[string]string) { f["todo/x.md"] = "[x][<!-- a]\n[y][<!-- a]\n~~~\n-->\n[<!-- a]: a.md\n" },
+			want: "todo/x.md: 参照の定義が定まらないので、リンクを照らせません",
+		},
+		"訳の残した日本語のアンカー": {
+			edit: func(f map[string]string) {
+				f["a/SKILL.ja.md"] = strings.Replace(pairJa, "(../b/README.md#usage)", "(../b/README.md#使い方)", 1)
+			},
+			want: "a/SKILL.ja.md: リンクのアンカーの並びが食い違います",
+		},
 		"見出しの食い違う対": {
 			edit: func(f map[string]string) {
 				f["a/SKILL.ja.md"] = strings.Replace(pairJa, "## 使い方", "### 使い方", 1)
@@ -189,13 +228,83 @@ func Test_run(t *testing.T) {
 	t.Run("問題をすべて挙げ、件数を添える", func(t *testing.T) {
 		t.Parallel()
 		files := goodFiles()
-		files["b/README.md"] = "# b\n"
+		files["d/README.md"] = "# d\n"
 		files["c/README.ja.md"] = "> README.md\n"
 		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
 		require.ErrorIs(t, err, errFindings)
 		assert.Contains(t, err.Error(), "2 件")
-		assert.Contains(t, err.Error(), "b/README.md: 訳")
+		assert.Contains(t, err.Error(), "d/README.md: 訳")
 		assert.Contains(t, err.Error(), "c/README.ja.md: 正本")
+	})
+
+	t.Run("解決するリンクの形は、問題にしない", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["todo/x.md"] = "# x\n\n## Dup\n\n## Dup\n\n<a id=\"pin\"></a>\n\n" +
+			"[a](#dup-1) [b](#pin) [c](../b/README.md#USAGE) [d](../b) [e](/todo/x.md#x) [f](https://e.example/#z) " +
+			"[g](../other.txt#L1) [h](%2E%2E/b/README.md) [i](//e.example/a) [j](../b/README.md?plain=1#usage)\n\n" +
+			"`[k](gone.md)` <!-- [l](gone.md) -->\n\n```md\n[m](gone.md)\n```\n"
+		var out bytes.Buffer
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &out, fixed(keys(files)...), parseDecl, today)
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "リポジトリの中を指すリンク 12 本が解決します")
+	})
+
+	t.Run("作業ツリーに在っても追跡されていない指し先は、解決しない", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["todo/x.md"] = "# x\n\n[a](../tmp/out.md)\n"
+		root := repo(t, goodDecl, files)
+		write(t, root, "tmp/out.md", "# 生成物\n")
+		err := run([]string{"-root", root}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errFindings)
+		assert.Contains(t, err.Error(), "todo/x.md:3: リンク \"../tmp/out.md\" の指し先 \"tmp/out.md\" が、追跡されたファイルにもディレクトリにもありません")
+	})
+
+	t.Run("リンクの抽出の件数が素朴な数えと食い違えば、ほかの問題と一緒に errLinkCount（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["todo/x.md"] = "# x\n\n[長い\n文字](gone.md)\n"
+		files["d/README.md"] = "# d\n"
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errLinkCount)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "todo/x.md: 抽出したリンクの数 0 が、素朴な数え（`](` と参照の定義の形の行と href・src）1 と食い違います")
+		assert.Contains(t, err.Error(), "ほかに見つけた問題 1 件:\n  d/README.md: 訳")
+	})
+
+	t.Run("パスを持つ使用が無く、同じ文書のアンカーと参照の定義だけなら errNoLinks（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{"CLAUDE.md": "@AGENTS.md\n", "todo/x.md": "# x\n\n[a](#x)\n\n[r]: x.md\n"}
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errNoLinks)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "照らしたリンク 2 本")
+	})
+
+	t.Run("パスを持つ使用が1本あれば、errNoLinks にしない", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{"CLAUDE.md": "@AGENTS.md\n", "todo/x.md": "# x\n\n[a](#x) [b](x.md)\n\n[r]: x.md\n"}
+		var out bytes.Buffer
+		require.NoError(t, run([]string{"-root", repo(t, goodDecl, files)}, &out, fixed(keys(files)...), parseDecl, today))
+		assert.Contains(t, out.String(), "リポジトリの中を指すリンク 3 本が解決します")
+	})
+
+	t.Run("免除の文書のリンクも照らす", func(t *testing.T) {
+		t.Parallel()
+		files := goodFiles()
+		files["CLAUDE.md"] = "@AGENTS.md\n\n[参照](gone.md)\n"
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errFindings)
+		assert.Contains(t, err.Error(), `CLAUDE.md:3: リンク "gone.md" の指し先 "gone.md" が`)
+	})
+
+	t.Run("リポジトリの中を指すリンクが0件なら errNoLinks（終了コード 2）", func(t *testing.T) {
+		t.Parallel()
+		files := map[string]string{"CLAUDE.md": "@AGENTS.md\n", "todo/x.md": "# x\n\n<https://e.example/a>\n"}
+		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
+		require.ErrorIs(t, err, errNoLinks)
+		assert.Equal(t, 2, exitCode(err))
 	})
 
 	t.Run("文書が0件なら errNoDocs（終了コード 2）", func(t *testing.T) {
@@ -288,6 +397,8 @@ func Test_run(t *testing.T) {
 		files := goodFiles()
 		files["b/SKILL.md"] = pairDoc
 		files["b/SKILL.ja.md"] = strings.Replace(pairJa, "## 使い方", "### 使い方", 1)
+		files["b/c.md"] = files["a/c.md"]
+		files["b/c.ja.md"] = files["a/c.ja.md"]
 		err := run([]string{"-root", repo(t, goodDecl, files)}, &bytes.Buffer{}, fixed(keys(files)...), parseDecl, today)
 		require.ErrorIs(t, err, errFindings)
 		assert.True(t, strings.HasPrefix(err.Error(), "1 件\n"), err.Error())
@@ -420,38 +531,36 @@ func cleanEnv() []string {
 	return env
 }
 
-// Test_gitLsFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
-func Test_gitLsFiles_外側のgit環境(t *testing.T) {
-	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
-		root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
-		gitInit(t, root, "a.md")
-		outer := repo(t, goodDecl, map[string]string{"outer.md": "x\n"})
-		gitInit(t, outer, "outer.md")
-		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
-		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
-		got, err := gitLsFiles(root)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"a.md"}, got)
-	})
-
-	t.Run("外す変数の一覧を git から得られなければ、継いだ env へ戻らず gitenv.ErrNames", func(t *testing.T) {
-		root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
-		gitInit(t, root, "a.md")
-		t.Setenv("PATH", t.TempDir())
-		_, err := gitLsFiles(root)
-		require.ErrorIs(t, err, gitenv.ErrNames)
-	})
-}
-
+// Test_gitLsFiles は、t.Setenv を使うケースを持つので並行にしない。
 func Test_gitLsFiles(t *testing.T) {
-	t.Parallel()
-
 	t.Run("git のリポジトリでなければ、git の終了のエラーを包んで返す", func(t *testing.T) {
 		t.Parallel()
 		_, err := gitLsFiles(t.TempDir())
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr)
 		assert.Contains(t, err.Error(), "git ls-files")
+	})
+
+	t.Run("外側のgit環境", func(t *testing.T) {
+		t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
+			root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
+			gitInit(t, root, "a.md")
+			outer := repo(t, goodDecl, map[string]string{"outer.md": "x\n"})
+			gitInit(t, outer, "outer.md")
+			t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+			t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+			got, err := gitLsFiles(root)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a.md"}, got)
+		})
+
+		t.Run("外す変数の一覧を git から得られなければ、継いだ env へ戻らず gitenv.ErrNames", func(t *testing.T) {
+			root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
+			gitInit(t, root, "a.md")
+			t.Setenv("PATH", t.TempDir())
+			_, err := gitLsFiles(root)
+			require.ErrorIs(t, err, gitenv.ErrNames)
+		})
 	})
 }
 
@@ -639,5 +748,18 @@ func Test_staleDecls(t *testing.T) {
 		t.Parallel()
 		h := hits{exempt: []int{1, 1, 0}, pending: [][]int{{1, 1, 0}}}
 		assert.Nil(t, staleDecls(d, nil, h))
+	})
+}
+
+func Test_withFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("問題が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, withFindings(nil))
+	})
+	t.Run("問題を件数と一緒に並べる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "\nほかに見つけた問題 2 件:\n  a\n  b", withFindings([]string{"a", "b"}))
 	})
 }

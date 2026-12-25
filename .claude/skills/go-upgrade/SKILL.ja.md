@@ -30,7 +30,7 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 ```
 
 `git switch -c … origin/release/*` は**新しいブランチの上流を保護ブランチに設定する**。初回の push は
-必ず `git push -u origin <branch>` で明示する（`repo-ops` §3）。
+必ず `git push -u origin <branch>` で明示する（`repo-ops` §2）。
 
 ## 変更してよい範囲
 
@@ -141,7 +141,7 @@ Go の版上げは依存を見直す自然な機会だが、**同じ変更に混
 major は自動で上げない（`go get -u` は設計上またがない）。
 
 更新したら **`make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)` が判定する** —— 公開されたばかりの
-版は7日の窓で止まる。止まったら `repo-ops` §6 を読む。**バイパスは理由と失効期限を書けるときだけ**
+版は7日の窓で止まる。止まったら `repo-ops` §5 を読む。**バイパスは理由と失効期限を書けるときだけ**
 （ADR-0702 決定18）。
 
 ### 8. 検証
@@ -168,7 +168,7 @@ make ai-pin-images-check
 - **`scripts/go.mod` / Dockerfile を手で編集しない。** `make versions-apply` が持ち主である。
   `mise.toml` を直して再実行する。
 - **`go` ディレクティブは言語版の下限である。** 低い値を書いてもビルドは通るので、ずれても誰も
-  気づかない —— だから `versions-check` が在る（`repo-ops` §8）。
+  気づかない —— だから `versions-check` が在る（`repo-ops` §7）。
 - Go の版上げは `modules/` の Terraform には影響しない。実行エンジンの版は `mise.toml` の別項目が持つ。
 - このスキルは push しない。
 

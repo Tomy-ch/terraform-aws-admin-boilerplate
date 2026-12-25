@@ -384,7 +384,9 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Intents[1] = h[0].Intents[1]
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
+		err := validateHistory(append(h, next), m, digest, version, "stg", "")
+		require.ErrorIs(t, err, errRecord)
+		require.ErrorContains(t, err, "試行 2 の行 1 は、前の試行で済んだ行の記録を持ちます")
 	})
 
 	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
@@ -404,7 +406,9 @@ func Test_validateHistory(t *testing.T) {
 		next.Start.Attempt = 2
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
-		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "stg", ""), errRecord)
+		err := validateHistory(append(h, next), m, digest, version, "stg", "")
+		require.ErrorIs(t, err, errRecord)
+		require.ErrorContains(t, err, "試行 2 は、前の試行で終わった manifest の行を処理しています")
 	})
 }
 
@@ -437,9 +441,8 @@ func Test_validResolution(t *testing.T) {
 		_, last, _ := attemptWindow(a)
 		started, _, _ := attemptWindow(a)
 		within := func(s string) bool { t, ok := parseTime(s); return ok && !t.Before(started) && !t.After(last) }
-		rr, hasRR := a.ReadResults[1]
 
-		return validResolution(h[:1], a.Resolutions[1], m.Lines[0], 1, a.Reads[1], rr, hasRR, within)
+		return validResolution(h[:1], a.lineRecords(1), m.Lines[0], 1, within)
 	}
 
 	t.Run("事後の読み取りの応答と達成の条件を満たす解決は通り、履歴の検査も通る", func(t *testing.T) {
@@ -499,6 +502,54 @@ func Test_validResolution(t *testing.T) {
 	})
 }
 
+func Test_historyProgress_add(t *testing.T) {
+	t.Parallel()
+
+	added := func(attempts ...*attemptLog) historyProgress {
+		p := historyProgress{done: map[int]bool{}}
+		for _, a := range attempts {
+			p.add(a)
+		}
+
+		return p
+	}
+	ok := newAttemptLog()
+	ok.Results[1] = resultRecord{Requests: 1}
+
+	t.Run("記録の無い試行は、行の進みを変えない", func(t *testing.T) {
+		t.Parallel()
+
+		p := added(newAttemptLog())
+		assert.Empty(t, p.done)
+		assert.False(t, p.ended)
+	})
+
+	t.Run("結果か解決を得た行を済んだ行とし、成功の結果だけなら終えていない", func(t *testing.T) {
+		t.Parallel()
+
+		resolved := newAttemptLog()
+		resolved.Resolutions[2] = resolutionRecord{IntentAttempt: 1}
+		p := added(ok, resolved)
+		assert.Equal(t, map[int]bool{1: true, 2: true}, p.done)
+		assert.False(t, p.ended)
+	})
+
+	for name, res := range map[string]resultRecord{
+		"AWS のエラーの結果": {Requests: 1, ErrorCode: "AccessDeniedException"},
+		"送らなかった結果":    {NotSent: "expired"},
+	} {
+		t.Run(name+"があれば、その行を済んだ行とし、後に成功が続いても終えたまま", func(t *testing.T) {
+			t.Parallel()
+
+			stopped := newAttemptLog()
+			stopped.Results[3] = res
+			p := added(stopped, ok)
+			assert.Equal(t, map[int]bool{1: true, 3: true}, p.done)
+			assert.True(t, p.ended)
+		})
+	}
+}
+
 func Test_validateAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -508,7 +559,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", "", map[int]bool{}, false))
+		require.NoError(t, validateAttempt(historyProgress{}, a, manifest{}, "d", "v1", "stg", ""))
 	})
 }
 

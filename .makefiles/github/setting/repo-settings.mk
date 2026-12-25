@@ -94,11 +94,11 @@ promotion-compat-check:
 # 判定は scripts/release/ci-gate が持つ。
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-changes:
-	@$(call RUN_SCRIPT_HOST,release/ci-gate,changes --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
+	@$(call RUN_SCRIPT_HOST,release/ci-gate,changes --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
 
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-gate:
-	@$(call RUN_SCRIPT_HOST,release/ci-gate,judge --decl-rev "$${BASE_SHA:-}" --base "$${BASE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
+	@$(call RUN_SCRIPT_HOST,release/ci-gate,judge --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-line-gate:

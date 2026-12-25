@@ -63,11 +63,11 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   head to head), and the per-check job `call-<name>` calls only the matching ones as
   reusable workflows. The called workflow triggers on `workflow_call` and does not decide on its own whether to run
 - **The declaration is read from the base commit.** `changes` and `gate` read `checks.json` and `branches.json` from the tree of the Pull Request's
-  base commit, and judge checks present in both with the base values. Judging with the Pull Request's tree would let that Pull Request
+  base commit (the first parent of the merge commit `github.sha`, whose tree the workflow definition comes from), and judge checks present in both with the base values. Judging with the Pull Request's tree would let that Pull Request
   skip its own check by changing one line of the declaration
 - **Only additions and removals of checks are read from the declaration in the Pull Request's tree.** A check present only in the Pull Request tree's `checks.json` (an added
-  check) runs and is judged with that value, and must be in `needs`. A check present only in base (a removed check) is not judged in that Pull Request,
-  need not be in `needs`, and is listed in the table as "removed from the declaration". A `call-<name>` in `needs` that is in neither declaration
+  check) runs and is judged with that value, and must be in `needs`. A check present only in base is, if the merge-base of base and head also has it (a check the Pull Request removed), not judged in that Pull Request,
+  need not be in `needs`, and is listed in the table as "removed from the declaration"; if the merge-base does not have it (a check base added after the branch point), it is judged with the base values and must be in `needs`. A `call-<name>` in `needs` that is in neither declaration
   fails. The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate re-derives the checks that must run.** Job `gate` (`make ci-gate`) re-derives the checks that must run with the same rules as `changes`, and
   compares against the output of `changes`. It passes only `success` for checks that must run, and `skipped` or `success` for checks not selected to run;

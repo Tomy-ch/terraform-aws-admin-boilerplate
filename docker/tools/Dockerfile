@@ -14,7 +14,9 @@ FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb4
 # （Debian の `sh` は dash で、pipefail を持たない）。
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates curl git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash ca-certificates curl git \
+    && rm -rf /var/lib/apt/lists/*
 
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
@@ -103,7 +105,9 @@ FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb4
 
 # git: 運用機構とそのテストが git を実際に起動する（ADR-0503 決定6）。
 # make: レシピをコンテナ側で実行する経路のため。
-RUN apt-get update && apt-get install -y --no-install-recommends bash ca-certificates git make && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash ca-certificates git make \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY --from=go_tools_builder /out/ /usr/local/bin/
 
@@ -219,7 +223,8 @@ ENV UV_PYTHON_DOWNLOADS=never \
 WORKDIR /opt/python-tools
 COPY python/pylock.graphify.toml ./
 RUN uv venv --no-config --python /usr/local/bin/python3 /opt/python-tools/venv \
-    && uv pip sync --no-config --require-hashes --no-build --python /opt/python-tools/venv/bin/python pylock.graphify.toml
+    && uv pip sync --no-config --require-hashes --no-build \
+        --python /opt/python-tools/venv/bin/python pylock.graphify.toml
 
 # ==============================================================================
 # python_tools: PyPI エコシステムの道具

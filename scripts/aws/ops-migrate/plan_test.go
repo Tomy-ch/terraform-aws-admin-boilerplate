@@ -186,7 +186,7 @@ func assertStgAcceptance(t *testing.T) {
 	require.Equal(t, deleteRule, readRule, "受け入れの削除と読み直しのルールは、揃って在るか揃って無い")
 	fake := &fakeSNS{topics: map[string]bool{topic: true}}
 
-	got, err := planLines(context.Background(), services{sns: fake}, ctl.rules, m, "stg", testAccount, clock)
+	got, err := planner{svc: services{sns: fake}, rules: ctl.rules, env: "stg", account: testAccount, clock: clock}.lines(context.Background(), m)
 	if deleteRule {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
@@ -209,7 +209,7 @@ func assertStgAcceptance(t *testing.T) {
 	assert.Empty(t, fake.sends, "plan は書き込みを送らない")
 
 	for _, env := range []string{"dev", "prd"} {
-		_, err = planLines(context.Background(), services{sns: fake}, ctl.rules, m, env, testAccount, clock)
+		_, err = planner{svc: services{sns: fake}, rules: ctl.rules, env: env, account: testAccount, clock: clock}.lines(context.Background(), m)
 		require.ErrorIs(t, err, errDenied, env)
 		// 前提の読み取りの拒否と区別するため、削除の行そのものが apply で拒まれることも見る。
 		assert.Equal(t, actionDeny, decide(ctl.rules, del, phaseApply, env, at).Action, env)
@@ -217,7 +217,7 @@ func assertStgAcceptance(t *testing.T) {
 	}
 }
 
-func Test_planLines(t *testing.T) {
+func Test_planner_lines(t *testing.T) {
 	t.Parallel()
 
 	rules := func(t *testing.T, w *world) []compiledRule {
@@ -274,11 +274,11 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}), "dev", testAccount, fixedClock)
+		_, err := planner{svc: svc(w), rules: rules(t, w), env: "dev", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}))
 		require.ErrorIs(t, err, errMergeApprove)
 		assert.Equal(t, 1, w.kms.reads, "前の行だけを読む")
 		assert.Zero(t, w.sns.reads, "approve の行の前提の topic を読まない")
-		_, err = planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}), "stg", testAccount, fixedClock)
+		_, err = planner{svc: svc(w), rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey, []string{"sns", "delete-topic", "--topic-arn", testTopic}))
 		require.NoError(t, err, "承認者を持つ env では approve の行になる")
 	})
 
@@ -286,7 +286,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "stg", testAccount, fixedClock)
+		got, err := planner{svc: svc(w), rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}))
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, 1, got[0].N)
@@ -319,7 +319,7 @@ func Test_planLines(t *testing.T) {
 			if c.states != nil {
 				w.kms.states = c.states
 			}
-			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "stg", testAccount, fixedClock)
+			_, err := planner{svc: svc(w), rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(c.line))
 			require.ErrorIs(t, err, c.want)
 			assert.Empty(t, w.kms.sends)
 		})
@@ -330,7 +330,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "stg", testAccount, fixedClock)
+		_, err := planner{svc: svc(w), rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey))
 		require.ErrorIs(t, err, errDenied)
 		assert.Zero(t, w.kms.reads)
 	})
@@ -340,7 +340,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "stg", testAccount, fixedClock)
+		_, err := planner{svc: svc(w), rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey))
 		require.ErrorIs(t, err, errDenied)
 	})
 
@@ -360,7 +360,7 @@ func Test_planLines(t *testing.T) {
 		}
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "stg", testAccount, clock)
+		_, err = planner{svc: svc(w), rules: ctl.rules, env: "stg", account: testAccount, clock: clock}.lines(context.Background(), mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}))
 		require.ErrorIs(t, err, errDenied)
 		assert.Equal(t, 1, w.kms.reads, "1行目だけを読む")
 	})
@@ -369,7 +369,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "stg", testAccount, fixedClock)
+		_, err := planner{svc: services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules: rules(t, w), env: "stg", account: testAccount, clock: fixedClock}.lines(context.Background(), mig(delKey))
 		require.ErrorIs(t, err, errAWS)
 	})
 }
@@ -1067,7 +1067,7 @@ type secretErr struct{ apiErr }
 
 func (secretErr) Error() string { return "api error SECRET-IDENT" }
 
-func Test_planLine(t *testing.T) {
+func Test_planner_line(t *testing.T) {
 	t.Parallel()
 
 	t.Run("前提を観測で埋めた行を組む", func(t *testing.T) {
@@ -1076,7 +1076,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "stg", testAccount, fixedClock)
+		got, err := planner{svc: services{kms: w.kms}, rules: ctl.rules, env: "stg", account: testAccount, clock: fixedClock}.line(context.Background(), []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3)
 		require.NoError(t, err)
 		assert.Equal(t, 3, got.N)
 		assert.Equal(t, "key-id=k2;key-state=Enabled", got.Preconditions[0].Expect)
@@ -1089,7 +1089,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "stg", testAccount, fixedClock)
+		_, err = planner{svc: services{kms: w.kms}, rules: ctl.rules, env: "stg", account: testAccount, clock: fixedClock}.line(context.Background(), []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1)
 		require.ErrorIs(t, err, errPrecondition)
 	})
 
@@ -1100,7 +1100,7 @@ func Test_planLine(t *testing.T) {
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
 		sns := &fakeSNS{topics: map[string]bool{testTopic: true}}
-		_, err = planLine(context.Background(), services{sns: sns}, ctl.rules, []string{"sns", "delete-topic", "--topic-arn", testTopic}, 1, "dev", testAccount, fixedClock)
+		_, err = planner{svc: services{sns: sns}, rules: ctl.rules, env: "dev", account: testAccount, clock: fixedClock}.line(context.Background(), []string{"sns", "delete-topic", "--topic-arn", testTopic}, 1)
 		require.ErrorIs(t, err, errMergeApprove)
 		assert.Zero(t, sns.reads, "前提の topic を読まない")
 		assert.Empty(t, sns.sends)
@@ -1307,7 +1307,7 @@ func planDrift(t *testing.T, rules []compiledRule, m migration, topic string, de
 	clock := func() time.Time { return at }
 	var drift []string
 	fake := &fakeSNS{topics: map[string]bool{topic: true}}
-	lines, err := planLines(context.Background(), services{sns: fake}, rules, m, "dev", testAccount, clock)
+	lines, err := planner{svc: services{sns: fake}, rules: rules, env: "dev", account: testAccount, clock: clock}.lines(context.Background(), m)
 	switch {
 	case err == nil && slices.ContainsFunc(lines, func(l manifestLine) bool { return l.Action != actionAllow }):
 		drift = append(drift, "dev の plan が allow でない行を作りました")
@@ -1317,7 +1317,7 @@ func planDrift(t *testing.T, rules []compiledRule, m migration, topic string, de
 		drift = append(drift, "受け入れの Topic を消すルールが無いのに、dev の plan が拒みません")
 	}
 	stgAllowed := stgPermits(t, rules, m, at)
-	if _, err := planLines(context.Background(), services{sns: fake}, rules, m, "stg", testAccount, clock); !stgAllowed && !xerrors.Is(err, errDenied) {
+	if _, err := (planner{svc: services{sns: fake}, rules: rules, env: "stg", account: testAccount, clock: clock}).lines(context.Background(), m); !stgAllowed && !xerrors.Is(err, errDenied) {
 		drift = append(drift, "stg で許すルールが無いのに、stg の plan が拒みません")
 	}
 	if len(fake.sends) > 0 {

@@ -101,6 +101,26 @@ func Test_findInterpolatedSpans(t *testing.T) {
 			assert.Len(t, findInterpolatedSpans([]string{tt.line}), tt.want)
 		})
 	}
+
+	t.Run("spanの境界", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("改行を跨いだ2つのバッククォートを1つの span と見なさない", func(t *testing.T) {
+			t.Parallel()
+			// 跨いで見ると、別々の行に在る無関係なバッククォートが span に化ける。
+			assert.Empty(t, findInterpolatedSpans([]string{"echo '`'", "echo '${x}`'"}))
+		})
+
+		t.Run("補間を含まない span を違反にしない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, findInterpolatedSpans([]string{"echo '`literal`'"}))
+		})
+
+		t.Run("規約そのものを説明するコメント行に反応しない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, findInterpolatedSpans([]string{"# `${x}` のような補間は禁止"}))
+		})
+	})
 }
 
 func Test_isFenced(t *testing.T) {
@@ -116,6 +136,29 @@ func Test_isFenced(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("      - uses: ./.github/actions/upsert-pr-comment\n      - uses: other\n        with:\n          details-summary: 'log'\n", "\n")
 		assert.False(t, isFenced(lines, 0))
+	})
+
+	t.Run("ステップの境界", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空行を挟んでも同じステップの details-summary を見つける", func(t *testing.T) {
+			t.Parallel()
+			lines := strings.Split("      - uses: ./.github/actions/upsert-pr-comment\n\n        with:\n          details-summary: 'log'\n", "\n")
+			assert.True(t, isFenced(lines, 0))
+		})
+
+		t.Run("- uses: から書き始めたステップでも次のステップで区切る", func(t *testing.T) {
+			t.Parallel()
+			lines := strings.Split("      - uses: ./.github/actions/upsert-pr-comment\n      - uses: other\n        with:\n          details-summary: 'log'\n", "\n")
+			assert.False(t, isFenced(lines, 0))
+		})
+
+		t.Run("ステップを開く - が上に無い呼び出しでも、後続の details-summary を自分のものにしない", func(t *testing.T) {
+			t.Parallel()
+			// 桁が0へ倒れる仕組みは Test_stepIndentOf を参照。
+			lines := strings.Split("        uses: ./.github/actions/upsert-pr-comment\n      - uses: other\n        with:\n          details-summary: 'log'\n", "\n")
+			assert.False(t, isFenced(lines, 0))
+		})
 	})
 }
 
@@ -142,6 +185,22 @@ func Test_findFixedFences(t *testing.T) {
 			assert.Len(t, findFixedFences([]string{tt.line}), tt.want)
 		})
 	}
+
+	t.Run("フェンスを出さない行と行番号", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("フェンスを出さない echo 行を違反にしない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, findFixedFences([]string{"echo 'ふつうの文字列'"}))
+		})
+
+		t.Run("行番号は1始まりで返す", func(t *testing.T) {
+			t.Parallel()
+			got := findFixedFences([]string{"echo ok", "echo '```'"})
+			require.Len(t, got, 1)
+			assert.Equal(t, 2, got[0].Line)
+		})
+	})
 }
 
 func Test_hasPassThroughCall(t *testing.T) {
@@ -213,65 +272,6 @@ func Test_stepIndentOf(t *testing.T) {
 	// 別のステップの details-summary を自分のものと見なす。
 	_, ok = stepIndentOf([]string{"    steps:"}, 0)
 	assert.False(t, ok)
-}
-
-func Test_findInterpolatedSpans_spanの境界(t *testing.T) {
-	t.Parallel()
-
-	t.Run("改行を跨いだ2つのバッククォートを1つの span と見なさない", func(t *testing.T) {
-		t.Parallel()
-		// 跨いで見ると、別々の行に在る無関係なバッククォートが span に化ける。
-		assert.Empty(t, findInterpolatedSpans([]string{"echo '`'", "echo '${x}`'"}))
-	})
-
-	t.Run("補間を含まない span を違反にしない", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, findInterpolatedSpans([]string{"echo '`literal`'"}))
-	})
-
-	t.Run("規約そのものを説明するコメント行に反応しない", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, findInterpolatedSpans([]string{"# `${x}` のような補間は禁止"}))
-	})
-}
-
-func Test_isFenced_ステップの境界(t *testing.T) {
-	t.Parallel()
-
-	t.Run("空行を挟んでも同じステップの details-summary を見つける", func(t *testing.T) {
-		t.Parallel()
-		lines := strings.Split("      - uses: ./.github/actions/upsert-pr-comment\n\n        with:\n          details-summary: 'log'\n", "\n")
-		assert.True(t, isFenced(lines, 0))
-	})
-
-	t.Run("- uses: から書き始めたステップでも次のステップで区切る", func(t *testing.T) {
-		t.Parallel()
-		lines := strings.Split("      - uses: ./.github/actions/upsert-pr-comment\n      - uses: other\n        with:\n          details-summary: 'log'\n", "\n")
-		assert.False(t, isFenced(lines, 0))
-	})
-
-	t.Run("ステップを開く - が上に無い呼び出しでも、後続の details-summary を自分のものにしない", func(t *testing.T) {
-		t.Parallel()
-		// 桁が0へ倒れる仕組みは Test_stepIndentOf を参照。
-		lines := strings.Split("        uses: ./.github/actions/upsert-pr-comment\n      - uses: other\n        with:\n          details-summary: 'log'\n", "\n")
-		assert.False(t, isFenced(lines, 0))
-	})
-}
-
-func Test_findFixedFences_フェンスを出さない行と行番号(t *testing.T) {
-	t.Parallel()
-
-	t.Run("フェンスを出さない echo 行を違反にしない", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, findFixedFences([]string{"echo 'ふつうの文字列'"}))
-	})
-
-	t.Run("行番号は1始まりで返す", func(t *testing.T) {
-		t.Parallel()
-		got := findFixedFences([]string{"echo ok", "echo '```'"})
-		require.Len(t, got, 1)
-		assert.Equal(t, 2, got[0].Line)
-	})
 }
 
 func Test_indentOf(t *testing.T) {

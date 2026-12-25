@@ -172,7 +172,7 @@ lefthook run pre-commit --force; echo "EXIT=$?"
 gh pr checks <n>             # 主張が CI についてなら、実際の報告を見る
 ```
 
-**Do not treat "no findings" as evidence.** Check the count or the exit code (`repo-ops` §5).
+**Do not treat "no findings" as evidence.** Check the count or the exit code (`repo-ops` §4).
 A pipe swallows the exit code, so do not claim pass or fail from output that went through `| tail`.
 
 Building a degenerate input yourself and checking against it is the strongest evidence — a directory with zero targets,

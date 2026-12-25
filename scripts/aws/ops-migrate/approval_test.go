@@ -195,7 +195,7 @@ func Test_buildApproval(t *testing.T) {
 	build := func(t *testing.T, w *world, m manifest, d, v, approve string) (approvalRecord, error) {
 		t.Helper()
 
-		return buildApproval(testAPI(t, w), m, d, v, "stg", testRepo, applyRun, approve, oidcClaims{}, "")
+		return buildApproval(applyContext{api: testAPI(t, w), m: m}, applyFlags{commonFlags: commonFlags{Env: "stg"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun, ApproveRunID: approve})
 	}
 
 	t.Run("apply の承認と、approve の行の再確認を、manifest と行の digest に結び付けて組む", func(t *testing.T) {
@@ -222,7 +222,7 @@ func Test_buildApproval(t *testing.T) {
 			d, v := w.plan(t)
 			m := w.manifest(t)
 			m.Lines = m.Lines[:1]
-			got, err := buildApproval(testAPI(t, w), m, d, v, env, testRepo, applyRun, "", claims, "refs/heads/"+branch)
+			got, err := buildApproval(applyContext{api: testAPI(t, w), m: m, s: session{Claims: claims}, deployRef: "refs/heads/" + branch}, applyFlags{commonFlags: commonFlags{Env: env}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun})
 			require.NoError(t, err)
 			assert.Equal(t, approvalRecord{
 				ManifestDigest: d, VersionID: v, Environment: env + "-ops-apply", Basis: basisEnvironment, RunID: applyRun, Approver: "owner",
@@ -239,7 +239,7 @@ func Test_buildApproval(t *testing.T) {
 			m := w.manifest(t)
 			m.Lines = m.Lines[:1]
 			w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
-			_, err := buildApproval(testAPI(t, w), m, d, v, env, testRepo, applyRun, "", claims, "refs/heads/"+branch)
+			_, err := buildApproval(applyContext{api: testAPI(t, w), m: m, s: session{Claims: claims}, deployRef: "refs/heads/" + branch}, applyFlags{commonFlags: commonFlags{Env: env}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun})
 			require.ErrorIs(t, err, errNotApproved)
 			assert.Contains(t, w.githubPaths(), "/repos/o/r/actions/runs/"+applyRun+"/approvals")
 		})
@@ -367,7 +367,7 @@ func Test_buildApproval(t *testing.T) {
 		t.Parallel()
 
 		w, m, d, v := devSetup(t)
-		got, err := buildApproval(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, "", devClaims(), testDeployRef)
+		got, err := buildApproval(applyContext{api: testAPI(t, w), m: m, s: session{Claims: devClaims()}, deployRef: testDeployRef}, applyFlags{commonFlags: commonFlags{Env: "dev"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun})
 		require.NoError(t, err)
 		assert.Equal(t, approvalRecord{
 			ManifestDigest: d, VersionID: v, Environment: "dev-ops-apply", Basis: basisDeployBranch, RunID: applyRun,
@@ -392,7 +392,7 @@ func Test_buildApproval(t *testing.T) {
 
 			w, m, d, v := devSetup(t)
 			mutate(t, w)
-			_, err := buildApproval(testAPI(t, w), m, d, v, "dev", testRepo, applyRun, "", devClaims(), testDeployRef)
+			_, err := buildApproval(applyContext{api: testAPI(t, w), m: m, s: session{Claims: devClaims()}, deployRef: testDeployRef}, applyFlags{commonFlags: commonFlags{Env: "dev"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun})
 			require.ErrorIs(t, err, errNotApproved)
 		})
 	}
@@ -412,7 +412,7 @@ func Test_deployBranchRecord(t *testing.T) {
 	t.Run("token の claim の ref・sha・actor と run の ID を、デプロイブランチの形の記録にする", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := deployBranchRecord(m, d, v, "dev-ops-apply", applyRun, "", devClaims(), testDeployRef)
+		got, err := deployBranchRecord(applyContext{m: m, s: session{Claims: devClaims()}, deployRef: testDeployRef}, applyFlags{Digest: d, VersionID: v, RunID: applyRun}, "dev-ops-apply")
 		require.NoError(t, err)
 		assert.Equal(t, approvalRecord{
 			ManifestDigest: d, VersionID: v, Environment: "dev-ops-apply", Basis: basisDeployBranch, RunID: applyRun,
@@ -443,7 +443,7 @@ func Test_deployBranchRecord(t *testing.T) {
 
 			claims := devClaims()
 			c.mutate(&claims)
-			_, err := deployBranchRecord(m, d, v, "dev-ops-apply", applyRun, c.approveRun, claims, c.deployRef)
+			_, err := deployBranchRecord(applyContext{m: m, s: session{Claims: claims}, deployRef: c.deployRef}, applyFlags{Digest: d, VersionID: v, RunID: applyRun, ApproveRunID: c.approveRun}, "dev-ops-apply")
 			require.ErrorIs(t, err, errNotApproved)
 		})
 	}
@@ -453,7 +453,7 @@ func Test_deployBranchRecord(t *testing.T) {
 
 		claims := devClaims()
 		claims.Ref = ""
-		_, err := deployBranchRecord(m, d, v, "dev-ops-apply", applyRun, "", claims, "")
+		_, err := deployBranchRecord(applyContext{m: m, s: session{Claims: claims}}, applyFlags{Digest: d, VersionID: v, RunID: applyRun}, "dev-ops-apply")
 		require.ErrorIs(t, err, errNotApproved)
 	})
 
@@ -461,7 +461,7 @@ func Test_deployBranchRecord(t *testing.T) {
 		t.Parallel()
 
 		withApprove := manifest{Lines: []manifestLine{{N: 1, Action: actionAllow}, {N: 2, Action: actionApprove}}}
-		_, err := deployBranchRecord(withApprove, d, v, "dev-ops-apply", applyRun, "", devClaims(), testDeployRef)
+		_, err := deployBranchRecord(applyContext{m: withApprove, s: session{Claims: devClaims()}, deployRef: testDeployRef}, applyFlags{Digest: d, VersionID: v, RunID: applyRun}, "dev-ops-apply")
 		require.ErrorIs(t, err, errMergeApprove)
 	})
 }
@@ -846,7 +846,7 @@ func Test_reconfirmRun(t *testing.T) {
 		t.Parallel()
 
 		w, m, d, v, digests := setup(t)
-		got, err := reconfirmRun(testAPI(t, w), m, d, v, "stg", testRepo, applyRun, approveRun, digests)
+		got, err := reconfirmRun(applyContext{api: testAPI(t, w), m: m}, applyFlags{commonFlags: commonFlags{Env: "stg"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}, digests)
 		require.NoError(t, err)
 		assert.Equal(t, "owner", got)
 	})
@@ -856,7 +856,7 @@ func Test_reconfirmRun(t *testing.T) {
 			t.Parallel()
 
 			w, m, d, v, digests := setup(t)
-			_, err := reconfirmRun(testAPI(t, w), m, d, v, "stg", testRepo, applyRun, run, digests)
+			_, err := reconfirmRun(applyContext{api: testAPI(t, w), m: m}, applyFlags{commonFlags: commonFlags{Env: "stg"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun, ApproveRunID: run}, digests)
 			require.ErrorIs(t, err, errNotApproved)
 		})
 	}
@@ -865,7 +865,7 @@ func Test_reconfirmRun(t *testing.T) {
 		t.Parallel()
 
 		w, m, d, v, _ := setup(t)
-		_, err := reconfirmRun(testAPI(t, w), m, d, v, "stg", testRepo, applyRun, approveRun, []string{strings.Repeat("0", 64)})
+		_, err := reconfirmRun(applyContext{api: testAPI(t, w), m: m}, applyFlags{commonFlags: commonFlags{Env: "stg"}, Digest: d, VersionID: v, Repository: testRepo, RunID: applyRun, ApproveRunID: approveRun}, []string{strings.Repeat("0", 64)})
 		require.ErrorIs(t, err, errNotApproved)
 	})
 }

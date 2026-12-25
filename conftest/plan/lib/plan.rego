@@ -86,6 +86,16 @@ iam_match(pattern, value) if {
 	regex.match(sprintf("^%s$", [iam_regex(pattern)]), value)
 }
 
+# pattern が、アカウントの ID だけが決まらない ARN に当たりうるか。target のアカウントの欄には任意の12桁を書く。
+# policy 変数は任意の文字列と読む（ADR-0402 決定21）。両辺の数字を 0 に、英字を小文字に揃えて比べるので、名前が数字か
+# 大文字小文字だけ違う role にも当たりうると読むが、当たる pattern を落とさない。
+iam_may_match_any_account(pattern, target) if {
+	is_string(pattern)
+	iam_match(any_digit(policy_variable_as_wildcard(pattern)), any_digit(target))
+}
+
+any_digit(v) := regex.replace(lower(v), `[0-9]`, "0")
+
 iam_wildcard(p) if contains(p, "*")
 
 iam_wildcard(p) if contains(p, "?")

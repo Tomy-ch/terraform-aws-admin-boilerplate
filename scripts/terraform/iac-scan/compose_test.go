@@ -456,6 +456,9 @@ func Test_prepareWork(t *testing.T) {
 func Test_runCanary(t *testing.T) {
 	t.Parallel()
 
+	spec := func(work string, judge func(int, string) error, prepare func(string) error) canarySpec {
+		return canarySpec{name: "x の canary", work: work, fixture: "fixture", judge: judge, prepare: prepare}
+	}
 	judgeRC := func(want int) func(int, string) error {
 		return func(rc int, _ string) error {
 			if rc != want {
@@ -473,11 +476,12 @@ func Test_runCanary(t *testing.T) {
 		dir := filepath.Join(base, "tmp", "x-canary")
 		var prepared bool
 		var log bytes.Buffer
-		err := runCanary("x の canary", base, "tmp/x-canary", "fixture", testImage, testTool, tool, &log, judgeRC(1), func(got string) error {
+		err := runCanary(spec("tmp/x-canary", judgeRC(1), func(got string) error {
 			prepared = true
 			assert.Equal(t, dir, got)
+			assert.FileExists(t, filepath.Join(got, "work", "src", "main.tf"), "prepare は fixture を置いた後に呼ぶ")
 			return writeText(filepath.Join(got, "work", "cfg", "r.yaml"), "")
-		})
+		}), base, testImage, testTool, tool, &log)
 		require.NoError(t, err)
 		assert.True(t, prepared)
 		assert.Equal(t, cycle("x-canary"), f.calls())
@@ -491,11 +495,11 @@ func Test_runCanary(t *testing.T) {
 		base := t.TempDir()
 		dir := filepath.Join(base, "tmp", "x-canary")
 		var seen string
-		err := runCanary("x の canary", base, "tmp/x-canary", "fixture", testImage, testTool, tool, &bytes.Buffer{}, func(int, string) error {
+		err := runCanary(spec("tmp/x-canary", func(int, string) error {
 			raw, err := os.ReadFile(filepath.Join(dir, "work", "src", "main.tf"))
 			seen = string(raw)
 			return err
-		}, nil)
+		}, nil), base, testImage, testTool, tool, &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, "fixture", seen)
 	})
@@ -507,7 +511,7 @@ func Test_runCanary(t *testing.T) {
 		base := t.TempDir()
 		dir := filepath.Join(base, "tmp", "x-canary")
 		var log bytes.Buffer
-		err := runCanary("x の canary", base, "tmp/x-canary", "fixture", testImage, testTool, tool, &log, judgeRC(1), nil)
+		err := runCanary(spec("tmp/x-canary", judgeRC(1), nil), base, testImage, testTool, tool, &log)
 		require.ErrorIs(t, err, errCanary)
 		assert.Contains(t, log.String(), "--- x の canary の出力:")
 		assert.Contains(t, log.String(), "up-stdout x-canary")
@@ -520,10 +524,10 @@ func Test_runCanary(t *testing.T) {
 		f.fail(stepCreate)
 		base := t.TempDir()
 		judged := false
-		err := runCanary("x の canary", base, "tmp/x-canary", "fixture", testImage, testTool, tool, &bytes.Buffer{}, func(int, string) error {
+		err := runCanary(spec("tmp/x-canary", func(int, string) error {
 			judged = true
 			return nil
-		}, nil)
+		}, nil), base, testImage, testTool, tool, &bytes.Buffer{})
 		require.ErrorIs(t, err, errDocker)
 		assert.False(t, judged)
 	})
@@ -532,7 +536,7 @@ func Test_runCanary(t *testing.T) {
 		t.Parallel()
 		f, tool := newFake(t)
 		base := t.TempDir()
-		err := runCanary("x の canary", base, "tmp/x-canary", "fixture", testImage, testTool, tool, &bytes.Buffer{}, judgeRC(0), func(string) error { return errInput })
+		err := runCanary(spec("tmp/x-canary", judgeRC(0), func(string) error { return errInput }), base, testImage, testTool, tool, &bytes.Buffer{})
 		require.ErrorIs(t, err, errInput)
 		assert.Empty(t, f.calls())
 	})
@@ -541,7 +545,7 @@ func Test_runCanary(t *testing.T) {
 		t.Parallel()
 		f, tool := newFake(t)
 		base, outside := escapingParent(t)
-		err := runCanary("x の canary", base, "tmp/a/x", "fixture", testImage, testTool, tool, &bytes.Buffer{}, judgeRC(0), nil)
+		err := runCanary(spec("tmp/a/x", judgeRC(0), nil), base, testImage, testTool, tool, &bytes.Buffer{})
 		require.ErrorIs(t, err, errUsage)
 		assert.FileExists(t, filepath.Join(outside, "x", "keep"))
 		assert.Empty(t, f.calls())

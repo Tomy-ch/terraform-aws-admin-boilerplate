@@ -951,6 +951,8 @@ func Test_driftItems(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("バケットの写し", driftItemsBucketCopy)
 }
 
 func Test_changedAttrs(t *testing.T) {

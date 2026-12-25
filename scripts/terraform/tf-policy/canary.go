@@ -490,8 +490,9 @@ func policyChain(dir, data, verifyStep string, tool toolFunc, verified map[strin
 		return out.String(), err
 	}
 	namespaces := referenceNamespaces(rules)
-	result, err := applyPolicy(filepath.Join(dir, "apply"), filepath.Join(dir, "rego"), namespaces, filepath.Join(outDir, "inputs"),
-		filepath.Join(dir, layoutDeclFile), filepath.Join(dir, layoutLayerFile), filepath.Join(outDir, "provider-schema.json"), &out, tool)
+	shared := applyShared{policy: filepath.Join(dir, "rego"), decl: filepath.Join(dir, layoutDeclFile), layer: filepath.Join(dir, layoutLayerFile)}
+	result, err := applyPolicy(filepath.Join(dir, "apply"), shared, namespaces, filepath.Join(outDir, "inputs"),
+		filepath.Join(outDir, "provider-schema.json"), &out, tool)
 	if err != nil {
 		return out.String(), xerrors.Wrap(err, "conftest test")
 	}

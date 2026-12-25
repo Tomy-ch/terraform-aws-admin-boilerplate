@@ -195,15 +195,25 @@ func auditControl(workdir, path string) (loadedControl, error) {
 	return loadedControl{rules: rules, digest: hex.EncodeToString(sum[:])}, nil
 }
 
-// planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。置き換えの後の argv を、
+// planner は、1回の plan で、移行のファイルの行から manifest の行を組む文脈です。svc は env の account（account）を読む
+// 口、rules は制御ファイルのルール、clock はルールの期限を照らす時刻です。
+type planner struct {
+	svc     services
+	rules   []compiledRule
+	env     string
+	account string
+	clock   func() time.Time
+}
+
+// lines は、移行のファイルの行から manifest の行を組みます。置き換えの後の argv を、
 // 組み込みの拒否・制御ファイルの照合・manifest に使う（ADR-0606 決定1・4・11）。各行の書き込みは phase: apply の
 // ルールに allow か approve で当たり、前提の読み取りは phase: plan と phase: apply の両方で allow に当たらなければ
 // errDenied です（plan が読み、apply が書き込みの直前に読み直す）。前提の期待は観測で埋める。ルールの期限は、各読み取り
 // の直前に clock の時刻で照らす。
-func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env, account string, clock func() time.Time) ([]manifestLine, error) {
+func (p planner) lines(ctx context.Context, mig migration) ([]manifestLine, error) {
 	lines := make([]manifestLine, 0, len(mig.Lines))
 	for i, argv := range mig.Lines {
-		l, err := planLine(ctx, svc, rules, argv, i+1, env, account, clock)
+		l, err := p.line(ctx, argv, i+1)
 		if err != nil {
 			return nil, atLine(i+1, err)
 		}
@@ -213,9 +223,9 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 	return lines, nil
 }
 
-// planLine は、移行のファイルの n 行目 argv から manifest の行を組みます（planLines の1行）。
-func planLine(ctx context.Context, svc services, rules []compiledRule, raw []string, n int, env, account string, clock func() time.Time) (manifestLine, error) {
-	argv, err := substituteAccount(raw, account)
+// line は、移行のファイルの n 行目 raw から manifest の行を組みます（lines の1行）。
+func (p planner) line(ctx context.Context, raw []string, n int) (manifestLine, error) {
+	argv, err := substituteAccount(raw, p.account)
 	if err != nil {
 		return manifestLine{}, err
 	}
@@ -223,11 +233,11 @@ func planLine(ctx context.Context, svc services, rules []compiledRule, raw []str
 	if err != nil {
 		return manifestLine{}, err
 	}
-	d := decide(rules, argv, phaseApply, env, clock())
+	d := decide(p.rules, argv, phaseApply, p.env, p.clock())
 	if d.Action != actionAllow && d.Action != actionApprove {
 		return manifestLine{}, xerrors.Wrapf(errDenied, "apply の段で許されません（%s）", d.Cause)
 	}
-	if d.Action == actionApprove && cientry.OpsMergeApproved(env) {
+	if d.Action == actionApprove && cientry.OpsMergeApproved(p.env) {
 		return manifestLine{}, xerrors.Wrapf(errMergeApprove, "approve のルール %q に当たります", d.Rule)
 	}
 	g, ok := guards[[2]string{op.Service, op.Operation}]
@@ -240,11 +250,11 @@ func planLine(ctx context.Context, svc services, rules []compiledRule, raw []str
 		return manifestLine{}, err
 	}
 	for _, phase := range []string{phaseApply, phasePlan} {
-		if rd := decide(rules, readArgv, phase, env, clock()); rd.Action != actionAllow {
+		if rd := decide(p.rules, readArgv, phase, p.env, p.clock()); rd.Action != actionAllow {
 			return manifestLine{}, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause)
 		}
 	}
-	observed, _, err := observe(ctx, svc, read)
+	observed, _, err := observe(ctx, p.svc, read)
 	if err != nil {
 		return manifestLine{}, err
 	}
@@ -315,7 +325,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		return err
 	}
 	svc := d.services(f.Region, s)
-	lines, err := planLines(ctx, svc, ctl.rules, mig, f.Env, s.Account, d.now)
+	lines, err := planner{svc: svc, rules: ctl.rules, env: f.Env, account: s.Account, clock: d.now}.lines(ctx, mig)
 	if err != nil {
 		return err
 	}

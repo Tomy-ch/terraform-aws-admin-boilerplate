@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -830,5 +831,89 @@ func Test_exitCode(t *testing.T) {
 	t.Run("成功は 0", func(t *testing.T) {
 		t.Parallel()
 		assert.Zero(t, exitCode(nil))
+	})
+}
+
+// assertDispatched は、dispatch が name をその名前の段へ渡すことを確かめる。知らない flag を渡すと、段は何も起動せずに
+// 自分の名前の usage を stderr へ書く。
+func assertDispatched(t *testing.T, dispatch func([]string, deps, io.Writer) (string, error), name string) {
+	t.Helper()
+
+	var stderr bytes.Buffer
+
+	d := testDeps(nil)
+	d.stderr = &stderr
+	_, err := dispatch([]string{name, "-no-such-flag"}, d, io.Discard)
+	require.ErrorIs(t, err, errUsage)
+	assert.Contains(t, stderr.String(), "Usage of "+name+":")
+}
+
+func Test_runCI(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{
+		"ci-credentials",
+		"ci-assume-denied",
+		"ci-prepare",
+		"ci-init",
+		"ci-plan",
+		"ci-policy",
+		"ci-permissions",
+		"ci-live-permissions",
+		"ci-applied-permissions",
+		"ci-bootstrap-close",
+		"ci-bootstrap-close-vpc",
+		"ci-apply",
+		"ci-retry-arm",
+		"ci-retry-head",
+		"ci-upload",
+		"ci-finish",
+		"ci-unlock",
+		"ci-drift", // runCIOps が受ける名前
+	} {
+		t.Run(name+" は同じ名前の段へ渡す", func(t *testing.T) {
+			t.Parallel()
+			assertDispatched(t, runCI, name)
+		})
+	}
+
+	t.Run("知らない名前は errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runCI([]string{"ci-nope"}, testDeps(nil), io.Discard)
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "ci-nope")
+	})
+}
+
+func Test_runCIOps(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{
+		"ci-hold-absent",
+		"ci-hold-plan",
+		"ci-hold-verify",
+		"ci-reimport-targets",
+		"ci-reimport-check",
+		"ci-reimport-import",
+		"ci-reimport-show",
+		"ci-drift-target",
+		"ci-drift-lock",
+		"ci-drift",
+		"ci-drift-report",
+		"ci-drift-records",
+	} {
+		t.Run(name+" は同じ名前の段へ渡す", func(t *testing.T) {
+			t.Parallel()
+			assertDispatched(t, runCIOps, name)
+		})
+	}
+
+	t.Run("runCI の名前は受けず errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runCIOps([]string{"ci-apply"}, testDeps(nil), io.Discard)
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "ci-apply")
 	})
 }

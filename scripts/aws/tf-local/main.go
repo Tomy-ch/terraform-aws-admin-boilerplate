@@ -168,66 +168,8 @@ func run(args []string, out io.Writer, d deps) error {
 		value, err = localInit(args[1:], d, out, d.stderr)
 	case "local-plan":
 		value, err = localPlan(args[1:], d, out, d.stderr)
-	case "ci-credentials":
-		value, err = ciCredentials(args[1:], d, out)
-	case "ci-assume-denied":
-		value, err = ciAssumeDenied(args[1:], d, out)
-	case "ci-prepare":
-		value, err = ciPrepareStep(args[1:], d, out)
-	case "ci-init":
-		value, err = ciInitStep(args[1:], d)
-	case "ci-plan":
-		value, err = ciPlanStep(args[1:], d, out)
-	case "ci-policy":
-		value, err = ciPolicyStep(args[1:], d, out)
-	case "ci-permissions":
-		value, err = ciPermissionsStep(args[1:], d, out)
-	case "ci-live-permissions":
-		value, err = ciLivePermissionsStep(args[1:], d, out)
-	case "ci-applied-permissions":
-		value, err = ciAppliedPermissionsStep(args[1:], d, out)
-	case "ci-bootstrap-close":
-		value, err = ciBootstrapCloseStep(args[1:], d, out)
-	case "ci-bootstrap-close-vpc":
-		value, err = ciBootstrapCloseVPCStep(args[1:], d, out)
-	case "ci-apply":
-		value, err = ciApplyStep(args[1:], d, out)
-	case "ci-retry-arm":
-		value, err = ciRetryArmStep(args[1:], d, out)
-	case "ci-retry-head":
-		value, err = ciRetryHeadStep(args[1:], d)
-	case "ci-upload":
-		value, err = ciUploadStep(args[1:], d, out)
-	case "ci-finish":
-		value, err = ciFinishStep(args[1:], d)
-	case "ci-unlock":
-		value, err = ciUnlockStep(args[1:], d, out)
-	case "ci-hold-absent":
-		value, err = ciHoldAbsentStep(args[1:], d)
-	case "ci-hold-plan":
-		value, err = ciHoldPlanStep(args[1:], d)
-	case "ci-hold-verify":
-		value, err = ciHoldVerifyStep(args[1:], d, out)
-	case "ci-reimport-targets":
-		value, err = ciReimportTargetsStep(args[1:], d, out)
-	case "ci-reimport-check":
-		value, err = ciReimportCheckStep(args[1:], d, out)
-	case "ci-reimport-import":
-		value, err = ciReimportImportStep(args[1:], d, out)
-	case "ci-reimport-show":
-		value, err = ciReimportShowStep(args[1:], d, out)
-	case "ci-drift-target":
-		value, err = ciDriftTargetStep(args[1:], d, out)
-	case "ci-drift-lock":
-		value, err = ciDriftLockStep(args[1:], d, out)
-	case "ci-drift":
-		value, err = ciDriftStep(args[1:], d, out)
-	case "ci-drift-report":
-		value, err = ciDriftReportStep(args[1:], d)
-	case "ci-drift-records":
-		value, err = ciDriftRecordsStep(args[1:], d)
 	default:
-		return xerrors.Wrap(errUsage, args[0])
+		value, err = runCI(args, d, out)
 	}
 
 	if err != nil {
@@ -237,6 +179,82 @@ func run(args []string, out io.Writer, d deps) error {
 	_, err = fmt.Fprintln(out, value)
 
 	return err
+}
+
+// runCI は、CI の plan と apply の job の段（ci-credentials から ci-unlock まで）を起動し、出す1行を返します。ほかの名前は
+// runCIOps へ渡します。job-tools-lint は args[0] の値を switch で辿るので、関数の表で引かない。
+func runCI(args []string, d deps, out io.Writer) (string, error) {
+	switch args[0] {
+	case "ci-credentials":
+		return ciCredentials(args[1:], d, out)
+	case "ci-assume-denied":
+		return ciAssumeDenied(args[1:], d, out)
+	case "ci-prepare":
+		return ciPrepareStep(args[1:], d, out)
+	case "ci-init":
+		return ciInitStep(args[1:], d)
+	case "ci-plan":
+		return ciPlanStep(args[1:], d, out)
+	case "ci-policy":
+		return ciPolicyStep(args[1:], d, out)
+	case "ci-permissions":
+		return ciPermissionsStep(args[1:], d, out)
+	case "ci-live-permissions":
+		return ciLivePermissionsStep(args[1:], d, out)
+	case "ci-applied-permissions":
+		return ciAppliedPermissionsStep(args[1:], d, out)
+	case "ci-bootstrap-close":
+		return ciBootstrapCloseStep(args[1:], d, out)
+	case "ci-bootstrap-close-vpc":
+		return ciBootstrapCloseVPCStep(args[1:], d, out)
+	case "ci-apply":
+		return ciApplyStep(args[1:], d, out)
+	case "ci-retry-arm":
+		return ciRetryArmStep(args[1:], d, out)
+	case "ci-retry-head":
+		return ciRetryHeadStep(args[1:], d)
+	case "ci-upload":
+		return ciUploadStep(args[1:], d, out)
+	case "ci-finish":
+		return ciFinishStep(args[1:], d)
+	case "ci-unlock":
+		return ciUnlockStep(args[1:], d, out)
+	default:
+		return runCIOps(args, d, out)
+	}
+}
+
+// runCIOps は、apply を止める・取り込み直す・drift を見る job の段（ci-hold-・ci-reimport-・ci-drift）を起動し、出す1行を
+// 返します。知らない名前は errUsage です。
+func runCIOps(args []string, d deps, out io.Writer) (string, error) {
+	switch args[0] {
+	case "ci-hold-absent":
+		return ciHoldAbsentStep(args[1:], d)
+	case "ci-hold-plan":
+		return ciHoldPlanStep(args[1:], d)
+	case "ci-hold-verify":
+		return ciHoldVerifyStep(args[1:], d, out)
+	case "ci-reimport-targets":
+		return ciReimportTargetsStep(args[1:], d, out)
+	case "ci-reimport-check":
+		return ciReimportCheckStep(args[1:], d, out)
+	case "ci-reimport-import":
+		return ciReimportImportStep(args[1:], d, out)
+	case "ci-reimport-show":
+		return ciReimportShowStep(args[1:], d, out)
+	case "ci-drift-target":
+		return ciDriftTargetStep(args[1:], d, out)
+	case "ci-drift-lock":
+		return ciDriftLockStep(args[1:], d, out)
+	case "ci-drift":
+		return ciDriftStep(args[1:], d, out)
+	case "ci-drift-report":
+		return ciDriftReportStep(args[1:], d)
+	case "ci-drift-records":
+		return ciDriftRecordsStep(args[1:], d)
+	default:
+		return "", xerrors.Wrap(errUsage, args[0])
+	}
 }
 
 // accountOf は、callerAccount の失敗の文から入力の値を落とします。文は CI の公開されるログに出る。

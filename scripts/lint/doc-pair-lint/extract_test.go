@@ -16,6 +16,11 @@ func Test_extract(t *testing.T) {
 	t.Run("リンク", extractLinks)
 	t.Run("印", extractMarkers)
 	t.Run("生成区間", extractRegions)
+	t.Run("参照の定義", extractDefinitions)
+	t.Run("定義の読み直し", extractRereads)
+	t.Run("定義の読み直しの連鎖", extractRereadChain)
+	t.Run("定義の振動", extractOscillation)
+	t.Run("参照の定義は段落を切る", extractDefinitionEndsParagraph)
 }
 
 // extractHeadings は Test_extract の部分。
@@ -115,7 +120,7 @@ func extractLinks(t *testing.T) {
 		"HTML のタグは autolink でない":           {in: "<br> <div class=x>\n", want: nil},
 		"空白を含む autolink は autolink でない":    {in: "<https://e.example/a b>\n", want: nil},
 		"ページの中のアンカーは # として残す":              {in: "[a](#sec)\n", want: []string{"#"}},
-		"*.ja.md は *.md と読み、# を除く":         {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.md", "d.md?q=1"}},
+		"*.ja.md は読み替えず、# を除く":             {in: "[a](../b/README.ja.md#x) [c](d.ja.md?q=1)\n", want: []string{"../b/README.ja.md", "d.ja.md?q=1"}},
 		"フェンスの中は読まない":                      {in: "```\n[a](x.md)\n<https://e.example>\n```\n", want: nil},
 		"HTML コメントの中は読まない":                 {in: "<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)\n", want: []string{"z.md"}},
 		"閉じない丸括弧はリンクでない":                   {in: "[a](x.md\n", want: nil},
@@ -194,12 +199,12 @@ func Test_normalizeDest(t *testing.T) {
 
 	for in, want := range map[string]string{
 		"a.md":                 "a.md",
-		"a.ja.md":              "a.md",
-		"a.ja.md#h":            "a.md",
+		"a.ja.md":              "a.ja.md",
+		"a.ja.md#h":            "a.ja.md",
 		"#h":                   "#",
 		"":                     "#",
 		"https://e.example/#x": "https://e.example/",
-		"x.ja.md?y=1#z":        "x.md?y=1",
+		"x.ja.md?y=1#z":        "x.ja.md?y=1",
 		"a.ja.mdx":             "a.ja.mdx",
 	} {
 		t.Run(in, func(t *testing.T) {
@@ -483,7 +488,7 @@ func Test_read(t *testing.T) {
 	})
 }
 
-func Test_extract_参照の定義(t *testing.T) {
+func extractDefinitions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("リンクの文字に <!-- を含む参照の使用の後ろのリンクも読む", func(t *testing.T) {
@@ -496,7 +501,7 @@ func Test_extract_参照の定義(t *testing.T) {
 	})
 }
 
-func Test_extract_定義の読み直し(t *testing.T) {
+func extractRereads(t *testing.T) {
 	t.Parallel()
 
 	t.Run("参照でないラベルが開いたコメントの中の定義は、最初の定義にしない", func(t *testing.T) {
@@ -506,7 +511,7 @@ func Test_extract_定義の読み直し(t *testing.T) {
 	})
 }
 
-func Test_extract_定義の読み直しの連鎖(t *testing.T) {
+func extractRereadChain(t *testing.T) {
 	t.Parallel()
 
 	// 読み直すたびに、先頭から1つずつ定義がコメントの中に隠れる。最後の参照の定義も隠れるので、リンクは無い。
@@ -520,7 +525,7 @@ func Test_extract_定義の読み直しの連鎖(t *testing.T) {
 	assert.False(t, got.unsettled, "何度も読み直して定まった文書は unsettled でない")
 }
 
-func Test_extract_定義の振動(t *testing.T) {
+func extractOscillation(t *testing.T) {
 	t.Parallel()
 
 	t.Run("定義が振動して定まらなければ unsettled を立てる", func(t *testing.T) {
@@ -651,9 +656,10 @@ func Test_extractor_block(t *testing.T) {
 	t.Run("参照の定義は < > を外して指し先を並べる", func(t *testing.T) {
 		t.Parallel()
 		var x extractor
-		assert.True(t, x.block("[A]: <c.ja.md#x>", 0))
+		assert.True(t, x.block("[A]: <c.md#x>", 0))
 		assert.Equal(t, []string{"c.md"}, x.s.links)
-		assert.Equal(t, map[string]string{"a": "c.md"}, x.defs)
+		assert.Equal(t, []ref{{raw: "c.md#x", kind: kindDef}}, x.s.refs)
+		assert.Equal(t, map[string]string{"a": "c.md#x"}, x.defs, "定義は正規化する前の指し先を持ち、使用の側で正規化する")
 	})
 
 	t.Run("段落の行は読まずに偽", func(t *testing.T) {
@@ -853,10 +859,10 @@ func Test_skipTitle(t *testing.T) {
 	}
 }
 
-func Test_extract_参照の定義は段落を切る(t *testing.T) {
+func extractDefinitionEndsParagraph(t *testing.T) {
 	t.Parallel()
 
-	got := extract("para\n[A]: <c.ja.md#x>\n---\n", 0)
+	got := extract("para\n[A]: <c.md#x>\n---\n", 0)
 	assert.Equal(t, []string{"c.md"}, got.links)
 	assert.Empty(t, got.headings, "参照の定義の次の --- は setext の下線でない")
 }
@@ -864,29 +870,32 @@ func Test_extract_参照の定義は段落を切る(t *testing.T) {
 func Test_markerText(t *testing.T) {
 	t.Parallel()
 
-	content := "<!-- = Contact: replace -->|<!-- =  -->|<!-- sample\x3aline -->"
-	parts := strings.Split(content, "|")
-	at := func(i int) (int, int) {
-		start := 0
-		for _, p := range parts[:i] {
-			start += len(p) + 1
+	t.Run("戻る行と、戻る行でない印", func(t *testing.T) {
+		t.Parallel()
+		content := "<!-- = Contact: replace -->|<!-- =  -->|<!-- sample\x3aline -->"
+		parts := strings.Split(content, "|")
+		at := func(i int) (int, int) {
+			start := 0
+			for _, p := range parts[:i] {
+				start += len(p) + 1
+			}
+
+			return start, start + len(parts[i])
 		}
+		s0, e0 := at(0)
+		s1, e1 := at(1)
+		s2, e2 := at(2)
+		assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}, nil))
+		assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}, nil), "本文の無い戻る行は空行")
+		assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}, nil), "戻る行でない印は字面のまま")
+	})
 
-		return start, start + len(parts[i])
-	}
-	s0, e0 := at(0)
-	s1, e1 := at(1)
-	s2, e2 := at(2)
-	assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}, nil))
-	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}, nil), "本文の無い戻る行は空行")
-	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}, nil), "戻る行でない印は字面のまま")
-}
+	t.Run("印を含む戻る行", func(t *testing.T) {
+		t.Parallel()
 
-func Test_markerText_印を含む戻る行(t *testing.T) {
-	t.Parallel()
-
-	content := "<!-- = # sample\x3aline -->"
-	assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}, map[string]bool{"sample": true}), "本文が印の形を含む戻る行は字面のまま")
+		content := "<!-- = # sample\x3aline -->"
+		assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}, map[string]bool{"sample": true}), "本文が印の形を含む戻る行は字面のまま")
+	})
 }
 
 func Test_markerNamespaces(t *testing.T) {
@@ -916,5 +925,97 @@ func Test_embedsMarker(t *testing.T) {
 		"= Contact: replace this":                      false,
 	} {
 		assert.Equal(t, want, embedsMarker(body, nss), body)
+	}
+}
+
+func Test_extractor_addLink(t *testing.T) {
+	t.Parallel()
+
+	var x extractor
+	x.lineNo = 7
+	x.addLink("a.ja.md#h", kindUse)
+	assert.Equal(t, []string{"a.ja.md"}, x.s.links)
+	assert.Equal(t, []ref{{raw: "a.ja.md#h", line: 7, kind: kindUse}}, x.s.refs)
+}
+
+func Test_extractor_paragraph(t *testing.T) {
+	t.Parallel()
+
+	t.Run("段落の行は連ね、段落でない行で捨てる", func(t *testing.T) {
+		t.Parallel()
+		got := extract("First\nSecond\n---\n\nalone\n\n- item\n---\n", 0)
+		assert.Equal(t, []string{"First Second"}, got.anchorTexts, "setext の見出しは段落の行を空白でつなぐ。一覧の後ろの --- は見出しでない")
+	})
+	t.Run("ATX の見出し・参照の定義・setext の見出しの後ろの段落は、前の行を連ねない", func(t *testing.T) {
+		t.Parallel()
+		got := extract("para\n# H\nnext\n---\n\npre\n[r]: x.md\nafter\n===\nlast\n---\n", 0)
+		assert.Equal(t, []string{"H", "next", "after", "last"}, got.anchorTexts)
+	})
+	t.Run("空行で前の段落を捨てる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"New"}, extract("Old\n\nNew\n---\n", 0).anchorTexts)
+	})
+	t.Run("段落の外の字下げのコードは段落を始めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"Title"}, extract("    example\nTitle\n---\n", 0).anchorTexts)
+	})
+	t.Run("引用と一覧の中の ATX 見出しは、アンカーの文字としてだけ数える", func(t *testing.T) {
+		t.Parallel()
+		got := extract("# Top\n> ## Quoted\n- ### In list ##\n1. #### Numbered\n> - # Nested\n", 0)
+		assert.Equal(t, []string{"#"}, got.headings)
+		assert.Equal(t, []string{"Top", "Quoted", "In list", "Numbered", "Nested"}, got.anchorTexts)
+	})
+	t.Run("コメントの中の引用の見出しは数えない", func(t *testing.T) {
+		t.Parallel()
+		got := extract("<!--\n> ## Hidden\n-->\n", 0)
+		assert.Empty(t, got.anchorTexts)
+	})
+}
+
+func Test_extractor_htmlOrAutolink(t *testing.T) {
+	t.Parallel()
+
+	t.Run("href と src は HTML のリンクとして、# の後ろを保って並べる", func(t *testing.T) {
+		t.Parallel()
+		got := extract("<a href=\"b.md#x\">t</a> <img src=c.png>\n", 0)
+		assert.Equal(t, []ref{{raw: "b.md#x", line: 1, kind: kindHTML}, {raw: "c.png", line: 1, kind: kindHTML}}, got.refs)
+	})
+
+	for name, tc := range map[string]struct {
+		in      string
+		links   []string
+		anchors []string
+	}{
+		"a の href と id":           {in: `<a href="x.md#y" id="p">t</a>`, links: []string{"x.md"}, anchors: []string{"p"}},
+		"一重引用符の name":             {in: `<a name='n'></a>`, anchors: []string{"n"}},
+		"data-id は id でない":        {in: `<a data-id="d"></a>`},
+		"img の src":               {in: `<IMG SRC="i.png" alt="a">`, links: []string{"i.png"}},
+		"img の id は明示のアンカーでない":    {in: `<img id="q" src="i.png">`, links: []string{"i.png"}},
+		"ほかのタグは読まない":              {in: `<span id="s" href="h"></span>`},
+		"autolink は autolink として": {in: `<https://e.example/#x>`, links: []string{"https://e.example/"}},
+		"inline code の中は読まない":     {in: "`<a id=\"c\">`"},
+		"属性の文字の参照は戻す":             {in: `<a id="a&amp;b"></a>`, anchors: []string{"a&b"}},
+		"属性の中の [x](y) はリンクでない":    {in: `<img alt="[x](y)" src="i.png">`, links: []string{"i.png"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := extract(tc.in+"\n", 0)
+			assert.Equal(t, tc.links, got.links)
+			assert.Equal(t, tc.anchors, got.anchors)
+		})
+	}
+}
+
+func Test_unescapeAttr(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want string }{
+		"; で閉じた参照を戻す":     {in: "a&amp;b&#x41;&#66;", want: "a&bAB"},
+		"; で閉じない並びは字面のまま": {in: "a&copycat.md", want: "a&copycat.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, unescapeAttr(tc.in))
+		})
 	}
 }

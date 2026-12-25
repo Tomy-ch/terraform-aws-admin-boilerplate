@@ -4757,7 +4757,7 @@ func gdOptionsWith(root string) options {
 
 // backfillOptions は、候補の記録 files と GuardDuty の書き手を渡す workload root を読み、書いた記録を written に残す options。
 // written が nil なら書けない。
-func backfillOptions(files map[string]string, written map[string]string) options {
+func backfillOptions(files, written map[string]string) options {
 	o := gdOptions()
 	o.now = func() time.Time { return testNow }
 	all := map[string]string{gdRootPath: auditGDRootTF}
