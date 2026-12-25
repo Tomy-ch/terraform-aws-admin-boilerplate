@@ -184,6 +184,11 @@ func Test_planPR_mergeTree(t *testing.T) {
 	assert.Equal(t, []string{"always", "from-base", "from-head"}, p.should)
 	assert.Empty(t, p.removed, "分岐の後に base が足した検査を、外したと読まない")
 
+	g.trees["m"] = newDeployHead
+	p, err = planPR(options{merge: "m", base: "base", head: "head", baseRef: prTarget}, fakeGit{trees: g.trees, rng: g.rng, files: []string{"env/qa/main.tf"}}.reader(), d, b)
+	require.NoError(t, err)
+	assert.Contains(t, p.should, "plan-qa", "分岐の宣言も merge の木から読む")
+
 	delete(g.trees, "m")
 	_, err = planPR(options{merge: "m", base: "base", head: "head", baseRef: prTarget}, g.reader(), d, b)
 	require.ErrorIs(t, err, errGit)

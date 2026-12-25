@@ -85,7 +85,9 @@ func TestRender(t *testing.T) {
 			"line.yaml":     prHead + bothLines,
 			RemovalWorkflow: prHead + bothLines,
 		}, on(got))
-		assert.Equal(t, runTitle, got["always.yaml"].Title)
+		for file, r := range got {
+			assert.Equal(t, runTitle, r.Title, file)
+		}
 		assert.Equal(t, "concurrency:\n  group: always-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n  cancel-in-progress: true\n", got["always.yaml"].Concurrency)
 	})
 
@@ -261,7 +263,21 @@ func Test_layout_verify(t *testing.T) {
 		"concurrency と題の重なり":    {on: none, concurrency: span{4, 8}, title: span{7, 9}},
 		"題が囲む concurrency":      {on: none, concurrency: none, title: span{4, 9}},
 	} {
-		require.ErrorIs(t, l.verify(lines), ErrMarkers, name)
+		t.Run(name+"は ErrMarkers", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, l.verify(lines), ErrMarkers)
+		})
+	}
+	blank := strings.SplitAfter("on:\n# b\n\n# b\n\n# e\n\n# e\njobs:\n", "\n")
+	for name, l := range map[string]layout{
+		"on と題":            {on: span{1, 5}, concurrency: none, title: span{3, 7}},
+		"on と concurrency": {on: span{1, 5}, concurrency: span{3, 7}, title: none},
+		"題と concurrency":   {on: none, concurrency: span{3, 7}, title: span{1, 5}},
+	} {
+		t.Run(name+"の区間は、中が空でも重なれば ErrMarkers", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, l.verify(blank), ErrMarkers)
+		})
 	}
 }
 
@@ -437,6 +453,7 @@ var broken = map[string]string{
 	"jobs: が2つ":                      marked + "jobs:\n",
 	"on: が2つ":                        marked + "on:\n",
 	"name: が2つ":                      marked + "name: Y\n",
+	"2組目の題":                          strings.Replace(marked, TitleEndMarker+"\n", TitleEndMarker+"\n"+TitleBeginMarker+"\n"+TitleEndMarker+"\n", 1),
 	"end の無い題の begin":                strings.Replace(marked, TitleEndMarker+"\n", "", 1),
 	"begin の無い題の end":                strings.Replace(marked, TitleBeginMarker+"\n", "", 1),
 	"題の区間に知らない key":                  strings.Replace(marked, "run-name: x\n", "run-name: x\nenv: {}\n", 1),

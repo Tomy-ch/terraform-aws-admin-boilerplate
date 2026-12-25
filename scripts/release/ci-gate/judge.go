@@ -68,11 +68,11 @@ func removedChecks(base, tree checksdecl.Decl) []checksdecl.Check {
 func judgeRemoved(removed []checksdecl.Check) ([]string, error) {
 	var notes, unmarked []string
 	for _, c := range removed {
-		if c.Removable == nil {
+		if c.Removable == "" {
 			unmarked = append(unmarked, c.Name)
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("⚠️ この Pull Request は検査 %s を外します（base の宣言の理由: %s）", c.Name, *c.Removable))
+		notes = append(notes, fmt.Sprintf("⚠️ この Pull Request は検査 %s を外します（base の宣言の理由: %s）", c.Name, c.Removable))
 	}
 	if len(unmarked) > 0 {
 		return notes, xerrors.Wrapf(errRemoved, "%s（removable を足す Pull Request を先に入れてください）", checksdecl.JoinNames(unmarked))

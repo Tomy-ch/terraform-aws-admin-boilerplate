@@ -669,6 +669,34 @@ func Test_section_attribute(t *testing.T) {
 	}
 }
 
+func Test_selectChecks_baseSelect(t *testing.T) {
+	t.Parallel()
+	b, err := branchdecl.Read(filepath.Join(writeBranches(t), "branches.json"))
+	require.NoError(t, err)
+	base := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+	tree := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Paths: []string{"never/**"}}}}
+	for name, touched := range map[string]bool{"関われば選ぶ": true, "関わらなければ選ばない": false} {
+		t.Run("base が取り除きで選ぶ検査を木が paths で選ぶ形に変えても、変更が取り除きに"+name, func(t *testing.T) {
+			t.Parallel()
+			got, err := selectChecks(tree, checksdecl.Change{Files: []string{"tool/a.go"}, RemovalTouched: touched}, prTarget, selector{base, b}, selector{tree, b})
+			require.NoError(t, err)
+			if touched {
+				assert.Equal(t, []string{"removed"}, got)
+				return
+			}
+			assert.Empty(t, got)
+		})
+	}
+}
+
+// writeBranches は、branchesFixture を branches.json に置いたディレクトリを返す。
+func writeBranches(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "branches.json", branchesFixture)
+	return dir
+}
+
 func Test_prChange(t *testing.T) {
 	t.Parallel()
 

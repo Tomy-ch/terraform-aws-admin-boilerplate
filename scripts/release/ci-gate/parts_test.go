@@ -176,7 +176,7 @@ func Test_run_movedPart(t *testing.T) {
 	require.NoError(t, run(args, repoOf(base, map[string]string{checksdecl.File: head, "m/a": "x\n"}).reader(), envOf(nil), &bytes.Buffer{}))
 	got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 	require.NoError(t, err)
-	assert.Contains(t, string(got), `"lint:moved"`, "paths を狭めて移した部分も、base の paths に当たる変更で走る")
+	assert.Equal(t, "run=[\"lint\",\"other\",\"lint:moved\",\"other:o\"]\n", string(got), "paths を狭めて移した部分も、base の paths に当たる変更で走る")
 }
 
 func Test_runList_noPartSelected(t *testing.T) {

@@ -234,6 +234,9 @@ func Test_judgeRun(t *testing.T) {
 		"走るべきでない検査の failure は失敗":           {shouldNot, done(1, wfA, "failure"), true, time.Minute, stateFailed, "failure（試行 1）"},
 		"走るべきでない検査の success は合格":           {shouldNot, done(1, wfA, "success"), true, time.Minute, stateOK, "success（試行 1）"},
 		"走るべきでない検査の cancelled は失敗":         {shouldNot, done(1, wfA, "cancelled"), true, time.Minute, stateFailed, "cancelled（試行 1）"},
+		"走るべきでない検査の neutral は失敗":           {shouldNot, done(1, wfA, "neutral"), true, time.Minute, stateFailed, "neutral（試行 1）"},
+		"走るべきでない検査の timed_out は失敗":         {shouldNot, done(1, wfA, "timed_out"), true, time.Minute, stateFailed, "timed_out（試行 1）"},
+		"走るべきでない検査の知らない結論は失敗":              {shouldNot, done(1, wfA, "new_value"), true, time.Minute, stateFailed, "new_value（試行 1）"},
 		"走るべきでない検査の skipped は失敗":           {shouldNot, done(1, wfA, "skipped"), true, time.Minute, stateFailed, "skipped（試行 1）"},
 		"走るべきでない検査は、5分より後に作られても結論で決める":     {shouldNot, createdAt(done(1, wfA, "success"), notStarted+time.Second), true, time.Hour, stateOK, "success（試行 1）"},
 	} {
@@ -596,6 +599,13 @@ func Test_pollRuns(t *testing.T) {
 		require.ErrorIs(t, err, errFailed)
 	})
 
+	t.Run("settled までに取り消された run の後の run が成功すれば合格する", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, prQuery, runs(done(1, wfA, "cancelled")), runs(done(1, wfA, "cancelled"), done(2, wfA, "success")))
+		_, err := pollRuns(context.Background(), list, newFakeClock().clock(), exps, prQuery, settling, io.Discard)
+		require.NoError(t, err)
+	})
+
 	t.Run("合否に数える検査が無ければ settled を待たずに ErrNoChecks", func(t *testing.T) {
 		t.Parallel()
 		list, n := listSeq(t, prQuery, runs())
@@ -793,16 +803,25 @@ func Test_runPoll(t *testing.T) {
 		"題が workflow の名前":    "Always",
 		"題が空":                "",
 	} {
-		t.Run("走るべき検査の run が"+name+"だけなら、failure でも success でも errNotStarted", func(t *testing.T) {
-			t.Parallel()
-			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-			for _, conclusion := range []string{"success", "failure"} {
+		for _, conclusion := range []string{"success", "failure"} {
+			t.Run("走るべき検査の run が"+name+"の "+conclusion+" だけなら errNotStarted", func(t *testing.T) {
+				t.Parallel()
+				g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 				r := headRun(1, "always", conclusion)
 				r.DisplayTitle = title
 				list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
 				api, _ := fakeAPI(list)
 				require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errNotStarted)
-			}
+			})
+		}
+		t.Run("自分の failure の後に"+name+"の success が在っても errFailed", func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			other := headRun(2, "always", "success")
+			other.DisplayTitle = title
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(headRun(1, "always", "failure"), other))
+			api, _ := fakeAPI(list)
+			require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
 		})
 	}
 
@@ -832,6 +851,23 @@ func Test_runPoll(t *testing.T) {
 		})
 	}
 
+	for name, moved := range map[string]pullState{"head": {headSHA: "newer", base: prTarget}, "base": {headSHA: "head", base: "hotfix/x"}} {
+		t.Run("検査を待つ間に Pull Request の "+name+" が変われば errPullMoved", func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			now := pullState{headSHA: "head", base: prTarget}
+			waits := runs(running(1, ".github/workflows/always.yaml"))
+			last := func() ([]wfRun, rateInfo, error) {
+				now = moved
+				return runs(headRun(1, "always", "success"))()
+			}
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, waits, waits, waits, waits, waits, waits, last)
+			api, _ := fakeAPI(list)
+			api.pull = func(context.Context, int) (pullState, error) { return now, nil }
+			require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errPullMoved)
+		})
+	}
+
 	t.Run("Pull Request の読み直しが rate limit で拒まれたら、待って読み直す", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
@@ -851,13 +887,15 @@ func Test_runPoll(t *testing.T) {
 		assert.Equal(t, 30*time.Second, fc.slept[len(fc.slept)-1])
 	})
 
-	t.Run("起動から2分までに現れた走るべきでない検査の run が失敗なら合格にしない", func(t *testing.T) {
+	t.Run("起動から2分までに現れた走るべきでない検査の run が、ちょうど2分の問い合わせで初めて見えた失敗なら合格にしない", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		always := headRun(1, "always", "success")
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(always), runs(always, headRun(2, "go", "failure")))
+		only := runs(always)
+		list, n := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, only, only, only, only, only, runs(always, headRun(2, "go", "failure")))
 		api, _ := fakeAPI(list)
 		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
+		assert.Equal(t, 6, *n)
 	})
 
 	t.Run("失敗したら、run へのリンク・失敗した job と step・次の一手を summary に書く", func(t *testing.T) {

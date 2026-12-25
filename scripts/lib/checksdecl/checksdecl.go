@@ -66,7 +66,7 @@ type Check struct {
 	Select string `json:"select,omitempty"`
 	// Removable は、この検査を宣言から外す Pull Request を gate が通してよい理由（ADR-0603 決定18）。無ければ通さない。gate は
 	// base の宣言の値を読むので、印を足す Pull Request と外す Pull Request は分かれる。
-	Removable *string `json:"removable,omitempty"`
+	Removable Reason `json:"removable,omitempty"`
 }
 
 // Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
@@ -84,9 +84,21 @@ type Decl struct {
 // IsRequired は、gate の合否に数える検査かを返す。
 func (c Check) IsRequired() bool { return c.Required != nil && *c.Required }
 
-// oneLine は、s が前後に空白の無い、空でない1行かを返します。
-func oneLine(s string) bool {
-	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsAny(s, "\r\n")
+// Reason は、理由の1行。宣言に無ければ空。
+type Reason string
+
+// UnmarshalJSON は、前後に空白の無い、空でない1行だけを読みます。null も誤りにする —— 省いたのと同じに読むと、書いた印が
+// 効かないことに、検査を外すときまで気付かない。
+func (r *Reason) UnmarshalJSON(raw []byte) error {
+	var s *string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return xerrors.Wrap(err, "理由")
+	}
+	if s == nil || *s == "" || *s != strings.TrimSpace(*s) || strings.ContainsAny(*s, "\r\n") {
+		return xerrors.Newf("理由 %s は、前後に空白の無い、空でない1行にします", raw)
+	}
+	*r = Reason(*s)
+	return nil
 }
 
 // Parse は宣言を読み、形を検める。未知のキー、欠けたキー、重複したキー、重複した名前、解釈できない path はどれも誤りとする。
@@ -131,8 +143,6 @@ func Parse(raw []byte) (Decl, error) {
 			return Decl{}, at("contexts は plan_env を持つ検査にだけ、1つ以上置きます")
 		case !validContexts(c.Contexts):
 			return Decl{}, at("contexts は空でなく前後に空白の無い名前の、重複の無い配列にします")
-		case c.Removable != nil && !oneLine(*c.Removable):
-			return Decl{}, at("removable には、外してよい理由を1行で書きます")
 		case c.Bases != nil && !validBases(c.Bases):
 			return Decl{}, at("bases は %q と %q の重複の無い空でない配列にします", BaseLine, BaseDeploy)
 		}

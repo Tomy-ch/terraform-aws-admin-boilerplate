@@ -64,9 +64,9 @@ func Test_mergeDecls(t *testing.T) {
 
 	t.Run("木に在る検査を木の宣言の順に返し、どちらかが合否に数えれば数える", func(t *testing.T) {
 		t.Parallel()
-		base := checksdecl.Decl{Checks: []checksdecl.Check{check("loosened", true), check("tightened", false), check("gone", true)}}
-		tree := checksdecl.Decl{Checks: []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", false)}}
-		assert.Equal(t, []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", true)}, mergeDecls(base, tree).Checks)
+		base := checksdecl.Decl{Checks: []checksdecl.Check{check("loosened", true), check("tightened", false), check("optional", false), check("gone", true)}}
+		tree := checksdecl.Decl{Checks: []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", false), check("optional", false)}}
+		assert.Equal(t, []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", true), check("optional", false)}, mergeDecls(base, tree).Checks)
 	})
 
 	t.Run("workflow は木の値を使う", func(t *testing.T) {
@@ -119,7 +119,7 @@ func Test_judgeRemoved(t *testing.T) {
 
 	t.Run("印のある検査は理由を添えて通し、印の無い検査だけを名指して errRemoved", func(t *testing.T) {
 		t.Parallel()
-		notes, err := judgeRemoved([]checksdecl.Check{{Name: "marked", Removable: &why}, {Name: "lost"}, {Name: "gone"}})
+		notes, err := judgeRemoved([]checksdecl.Check{{Name: "marked", Removable: checksdecl.Reason(why)}, {Name: "lost"}, {Name: "gone"}})
 		require.ErrorIs(t, err, errRemoved)
 		require.ErrorContains(t, err, "lost")
 		require.ErrorContains(t, err, "gone")
@@ -185,6 +185,15 @@ func Test_selectChecks(t *testing.T) {
 		got, err := selectChecks(d, ch, line, selector{d, hotfix}, selector{d, hotfix})
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	t.Run("木で足した plan の env へこの線からは運ばなければ、選ばない", func(t *testing.T) {
+		t.Parallel()
+		tree := decl(plain, plan("plan-qa", "qa"))
+		hotfix := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["hotfix/"] }`)
+		got, err := selectChecks(tree, ch, line, selector{decl(plain), branchesWith(t, "")}, selector{tree, hotfix})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"always"}, got)
 	})
 
 	t.Run("judged に無い検査は、base で走るべきでも返さない", func(t *testing.T) {

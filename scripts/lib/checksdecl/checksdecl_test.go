@@ -97,31 +97,22 @@ func TestParse_removable(t *testing.T) {
 		return Parse([]byte(`{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true` + removable + `}]}`))
 	}
 
-	t.Run("理由を読み、書かなければ nil にする", func(t *testing.T) {
+	t.Run("理由を読み、書かなければ空にする", func(t *testing.T) {
 		t.Parallel()
 		d, err := parse(`, "removable": "使わない"`)
 		require.NoError(t, err)
-		require.NotNil(t, d.Checks[0].Removable)
-		assert.Equal(t, "使わない", *d.Checks[0].Removable)
+		assert.Equal(t, Reason("使わない"), d.Checks[0].Removable)
 		d, err = parse("")
 		require.NoError(t, err)
-		assert.Nil(t, d.Checks[0].Removable)
+		assert.Empty(t, d.Checks[0].Removable)
 	})
 
-	for name, v := range map[string]string{"空": `""`, "空白だけ": `" "`, "前に空白": `" a"`, "2行": `"a\nb"`, "復帰": `"a\rb"`, "真偽値": `true`} {
+	for name, v := range map[string]string{"空": `""`, "空白だけ": `" "`, "前に空白": `" a"`, "2行": `"a\nb"`, "復帰": `"a\rb"`, "真偽値": `true`, "null": `null`} {
 		t.Run("値が"+name+"なら ErrDecl", func(t *testing.T) {
 			t.Parallel()
 			_, err := parse(`, "removable": ` + v)
 			require.ErrorIs(t, err, ErrDecl)
 		})
-	}
-}
-
-func Test_oneLine(t *testing.T) {
-	t.Parallel()
-	assert.True(t, oneLine("a b"))
-	for _, s := range []string{"", " ", "a ", "a\nb"} {
-		assert.False(t, oneLine(s), "%q", s)
 	}
 }
 
