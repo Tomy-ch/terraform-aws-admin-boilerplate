@@ -70,6 +70,7 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             files.pythonhosted.org
+            deb.debian.org
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -142,6 +143,7 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             files.pythonhosted.org
+            deb.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
