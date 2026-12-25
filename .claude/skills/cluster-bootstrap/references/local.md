@@ -131,7 +131,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 ```
 
 - Each stamp adds a time, so stamp once per PR.
-- The stamp goes into the current window. If this window was compacted by hand, cleared or replaced after the PR was opened, do
+- The stamp goes into the current window. If this window was compacted by hand, cleared, closed and resumed, or replaced after the PR was opened, do
   not stamp: the merge would be filed under other work.
 - A manual compaction switches the observation window (ADR-0703 decision 4), so the PR and its merge would land in two windows.
   Automatic compaction does not switch it.
@@ -181,7 +181,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 | --- | --- | --- | --- | --- |
 | The role word for the lead | `統括` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; in added lines, also the word in another sense (a worker of a program) | Operational vocabulary is not baked into the repository |
 | The role word for a worker | `worker` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; in added lines, also the word in another sense (a worker of a program) | The same |
-| Any 12-digit number | `(?<![0-9])[0-9]{12}(?![0-9])` | The text of PRs, issues and commits; added lines; input to Codex | None | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
+| Any 12-digit number | `(?:(?<![0-9A-Za-z])[0-9a-f]{64}(?![0-9A-Za-z])(*SKIP)(*FAIL))?(?<![0-9])[0-9]{12}(?![0-9])` | The text of PRs, issues and commits; added lines; input to Codex | A run inside a 64-digit lowercase hexadecimal value, such as a SHA-256. The pattern leaves out only that | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
 
 ## Local files
 
