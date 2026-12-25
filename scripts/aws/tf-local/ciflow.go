@@ -360,115 +360,185 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	return "✅ " + s.Root + " の init の値と全文の置き場を決めました", nil
 }
 
+// removeStale は、前の起動が残した paths を消します。無いものは飛ばし、消せなければ errCIState です。
+func removeStale(paths ...string) error {
+	for _, p := range paths {
+		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return xerrors.Wrap(errCIState, err.Error())
+		}
+	}
+
+	return nil
+}
+
+// ciStateKey は、入口 mode の state の root（<env>-<root>）の全文を置く S3 の key を返します。drift の plan はデプロイ
+// ブランチの木の plan なので、保護ブランチの plan の key（branch/）に置く。知らない mode なら空です。
+func ciStateKey(d deps, mode, env, stateRoot string) (string, error) {
+	run, attempt := envValue(d.environ, "GITHUB_RUN_ID"), envValue(d.environ, "GITHUB_RUN_ATTEMPT")
+	switch mode {
+	case ciModePlan:
+		return planKey(envValue(d.environ, "CI_PR"), "", run, attempt, stateRoot)
+	case ciModeDrift:
+		branch, err := deployBranch(d.root, env)
+		if err != nil {
+			return "", err
+		}
+
+		return planKey("", branch, run, attempt, stateRoot)
+	case ciModeApply:
+		return applyKey(run, attempt, stateRoot)
+	}
+
+	return "", nil
+}
+
 func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile, base, header, statePath string) (ciState, error) {
 	out, jsonPath, tfplan := ciStatePaths(statePath)
 	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
 		Permissions: permissionsRequired(mode, env, root), AppliedCheck: appliedCheckRequired(mode, env, root),
 		Started: unixNow(d)}
-	if mode == ciModeApply && root == string(cientry.RootIdentity) {
-		decl, err := readCloseDecl(d.root)
-		if err != nil {
-			return s, err
-		}
-		s.Close = closeRequired(mode, root, decl.ManagementEnv)
-	} else {
-		s.Close = closeRequired(mode, root, "")
+	if err := ciPrepareClose(d, &s, root); err != nil {
+		return s, err
 	}
-	for _, p := range []string{out, jsonPath, tfplan} {
-		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return s, xerrors.Wrap(errCIState, err.Error())
-		}
-	}
-	// 権限の段は、この後に make が build する bootstrap-check を起動する。build が落ちたときに前の build を起動しない。
-	if s.Permissions {
-		if err := os.Remove(filepath.Join(d.root, bootstrapCheckBin)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return s, xerrors.Wrapf(errCIState, "前の bootstrap-check を消せません: %v", err)
-		}
+	if err := ciRemovePrevious(d, s); err != nil {
+		return s, err
 	}
 	dir, err := localRoot(base, env, root)
 	if err != nil {
 		return s, err
 	}
 	s.Dir = dir
-	run, attempt := envValue(d.environ, "GITHUB_RUN_ID"), envValue(d.environ, "GITHUB_RUN_ATTEMPT")
-	switch mode {
-	case ciModePlan:
-		s.Key, err = planKey(envValue(d.environ, "CI_PR"), "", run, attempt, s.Root)
-	case ciModeDrift:
-		// drift の plan はデプロイブランチの木の plan なので、保護ブランチの plan の key（branch/）に置く。
-		var branch string
-		if branch, err = deployBranch(d.root, env); err == nil {
-			s.Key, err = planKey("", branch, run, attempt, s.Root)
-		}
-	case ciModeApply:
-		s.Key, err = applyKey(run, attempt, s.Root)
-	}
-	if err != nil {
+	if s.Key, err = ciStateKey(d, mode, env, s.Root); err != nil {
 		return s, err
 	}
-	line, err := d.readFile(header)
-	if err != nil || strings.TrimSpace(string(line)) == "" {
-		return s, errCIHeader
-	}
-	text := strings.TrimSpace(string(line)) + "\n"
-	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return s, xerrors.Wrap(errCIState, err.Error())
-	}
-	if err := os.WriteFile(filepath.Clean(out), []byte(text), 0o600); err != nil {
-		return s, xerrors.Wrap(errCIState, err.Error())
-	}
-	if _, err := io.WriteString(stdout, text); err != nil {
+	if err := ciWriteHeader(d, stdout, out, header); err != nil {
 		return s, err
 	}
 	if s.Region, err = rootRegion(dir, d.readFile); err != nil {
 		return s, err
 	}
+	// state の保存は、aws を起動した一時ディレクトリを消すより先に行う（defer の cleanup は save の後に走る）。
 	work, cleanup, err := workdir.Temp(filepath.Dir(out), "prepare-")
 	if err != nil {
 		return s, xerrors.Wrap(errCIState, err.Error())
 	}
 	defer cleanup()
-	awsEnv := localEnv(d.environ, profile, "AWS_REGION="+s.Region)
-	identity, err := ciRunTool(d.tool, work, awsEnv, stepCallerIdentity, d.stderr)
-	if err != nil {
+	if err := ciResolveBackend(d, &s, work, env, root); err != nil {
 		return s, err
 	}
-	s.Account, err = accountOf(strings.TrimSpace(string(identity)))
-	if err != nil {
-		return s, err
-	}
-	bucket, err := bucketName(project, env, tfoutput.BucketState, s.Account, s.Region)
-	if err != nil {
-		return s, err
-	}
-	if mode != ciModeHold && mode != ciModeReimport {
-		if s.OutBucket, err = bucketName(project, env, ciOutputBucketKind(mode, root), s.Account, s.Region); err != nil {
-			return s, err
-		}
-	}
-	aliases, err := ciRunTool(d.tool, work, awsEnv, stepListAliases, d.stderr)
-	if err != nil {
-		return s, err
-	}
-	input, err := json.Marshal(map[string]string{"Bucket": bucket, "ExpectedBucketOwner": s.Account})
-	if err != nil {
-		return s, xerrors.Wrap(err, "input.json")
-	}
-	if err := os.WriteFile(filepath.Join(work, "input.json"), input, 0o600); err != nil {
-		return s, xerrors.Wrap(err, "input.json")
-	}
-	encryption, err := ciRunTool(d.tool, work, awsEnv, stepBucketEncrypt, d.stderr)
-	if err != nil {
-		return s, err
-	}
-	kms, err := stateKey(project, env, s.Region, s.Account, aliases, encryption, missingFail)
-	if err != nil {
-		return s, err
-	}
-	s.InitArgs = []string{"-backend-config=bucket=" + bucket, kms}
 	s.done(stagePrepare)
 
 	return s, s.save(statePath)
+}
+
+// ciPrepareClose は、s.Close（立ち上げを閉じる順序の段を要るか）を決めます。identity root の apply だけが root の宣言を
+// 読み、読めなければその誤りを返す。
+func ciPrepareClose(d deps, s *ciState, root string) error {
+	if s.Mode != ciModeApply || root != string(cientry.RootIdentity) {
+		s.Close = closeRequired(s.Mode, root, "")
+
+		return nil
+	}
+	decl, err := readCloseDecl(d.root)
+	if err != nil {
+		return err
+	}
+	s.Close = closeRequired(s.Mode, root, decl.ManagementEnv)
+
+	return nil
+}
+
+// ciRemovePrevious は、前の起動が残した全文・JSON・plan のファイルと、権限の段を要るなら前の bootstrap-check を消します。
+// 消せなければ errCIState です。
+func ciRemovePrevious(d deps, s ciState) error {
+	if err := removeStale(s.Out, s.JSON, s.TFPlan); err != nil {
+		return err
+	}
+	// 権限の段は、この後に make が build する bootstrap-check を起動する。build が落ちたときに前の build を起動しない。
+	if s.Permissions {
+		if err := os.Remove(filepath.Join(d.root, bootstrapCheckBin)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return xerrors.Wrapf(errCIState, "前の bootstrap-check を消せません: %v", err)
+		}
+	}
+
+	return nil
+}
+
+// ciWriteHeader は、header の1行を全文 out の先頭に書き、stdout にも出します。header を読めないか空なら errCIHeader、
+// out を書けなければ errCIState です。
+func ciWriteHeader(d deps, stdout io.Writer, out, header string) error {
+	line, err := d.readFile(header)
+	if err != nil || strings.TrimSpace(string(line)) == "" {
+		return errCIHeader
+	}
+	text := strings.TrimSpace(string(line)) + "\n"
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		return xerrors.Wrap(errCIState, err.Error())
+	}
+	if err := os.WriteFile(filepath.Clean(out), []byte(text), 0o600); err != nil {
+		return xerrors.Wrap(errCIState, err.Error())
+	}
+	if _, err := io.WriteString(stdout, text); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// ciResolveBackend は、作業ディレクトリ work で s.Region と s.Profile の資格情報の aws を起動し、s.Account・s.OutBucket・
+// s.InitArgs を決めます。work は消さない。
+func ciResolveBackend(d deps, s *ciState, work, env, root string) error {
+	awsEnv := localEnv(d.environ, s.Profile, "AWS_REGION="+s.Region)
+	identity, err := ciRunTool(d.tool, work, awsEnv, stepCallerIdentity, d.stderr)
+	if err != nil {
+		return err
+	}
+	s.Account, err = accountOf(strings.TrimSpace(string(identity)))
+	if err != nil {
+		return err
+	}
+	bucket, err := ciBuckets(s, env, root)
+	if err != nil {
+		return err
+	}
+	aliases, err := ciRunTool(d.tool, work, awsEnv, stepListAliases, d.stderr)
+	if err != nil {
+		return err
+	}
+	input, err := json.Marshal(map[string]string{"Bucket": bucket, "ExpectedBucketOwner": s.Account})
+	if err != nil {
+		return xerrors.Wrap(err, inputFile)
+	}
+	if err := os.WriteFile(filepath.Join(work, inputFile), input, 0o600); err != nil {
+		return xerrors.Wrap(err, inputFile)
+	}
+	encryption, err := ciRunTool(d.tool, work, awsEnv, stepBucketEncrypt, d.stderr)
+	if err != nil {
+		return err
+	}
+	kms, err := stateKey(s.Project, env, s.Region, s.Account, aliases, encryption, missingFail)
+	if err != nil {
+		return err
+	}
+	s.InitArgs = []string{"-backend-config=bucket=" + bucket, kms}
+
+	return nil
+}
+
+// ciBuckets は、state の bucket の名前を返し、全文を置く入口なら s.OutBucket に全文の bucket の名前を入れます。hold と
+// reimport の入口は全文の bucket を持たない。
+func ciBuckets(s *ciState, env, root string) (string, error) {
+	bucket, err := bucketName(s.Project, env, tfoutput.BucketState, s.Account, s.Region)
+	if err != nil {
+		return "", err
+	}
+	if s.Mode != ciModeHold && s.Mode != ciModeReimport {
+		if s.OutBucket, err = bucketName(s.Project, env, ciOutputBucketKind(s.Mode, root), s.Account, s.Region); err != nil {
+			return "", err
+		}
+	}
+
+	return bucket, nil
 }
 
 func ciStepArgs(name string, args []string, d deps, more func(*flag.FlagSet)) (string, error) {
@@ -787,6 +857,9 @@ func (l *stringList) Set(v string) error {
 
 const policyInputDir = "input"
 
+// pathErrFormat は、読めないファイルの path と誤りを並べる誤りの詳細の形。
+const pathErrFormat = "%s: %v"
+
 func ciRunPolicy(s ciState, d deps, stdout io.Writer, parent, policy, decl, layer string, namespaces []string) error {
 	work, cleanup, err := ciWorkUnder(d.root, parent, "policy-", d.stderr)
 	if err != nil {
@@ -1059,7 +1132,7 @@ func readCloseDecl(root string) (bootstrapclose.Decl, error) {
 	defer func() { _ = r.Close() }()
 	raw, err := fs.ReadFile(r.FS(), bootstrapclose.DeclFile)
 	if err != nil {
-		return bootstrapclose.Decl{}, xerrors.Wrapf(bootstrapclose.ErrInput, "%s: %v", bootstrapclose.DeclFile, err)
+		return bootstrapclose.Decl{}, xerrors.Wrapf(bootstrapclose.ErrInput, pathErrFormat, bootstrapclose.DeclFile, err)
 	}
 
 	return bootstrapclose.ParseDecl(raw)
@@ -1134,7 +1207,7 @@ func ciRunBootstrapClose(s ciState, d deps, stdout io.Writer) (string, int, erro
 	fsys := r.FS()
 	raw, err := fs.ReadFile(fsys, bootstrapclose.DeclFile)
 	if err != nil {
-		return "", 0, xerrors.Wrapf(bootstrapclose.ErrInput, "%s: %v", bootstrapclose.DeclFile, err)
+		return "", 0, xerrors.Wrapf(bootstrapclose.ErrInput, pathErrFormat, bootstrapclose.DeclFile, err)
 	}
 	decl, err := bootstrapclose.ParseDecl(raw)
 	if err != nil {
@@ -1207,7 +1280,7 @@ func ciCloseManagement(fsys fs.FS, root string, targets []bootstrapclose.Target)
 	}
 	raw, err := fs.ReadFile(fsys, checksdecl.File)
 	if err != nil {
-		return nil, xerrors.Wrapf(bootstrapclose.ErrInput, "%s: %v", checksdecl.File, err)
+		return nil, xerrors.Wrapf(bootstrapclose.ErrInput, pathErrFormat, checksdecl.File, err)
 	}
 	checks, err := checksdecl.Parse(raw)
 	if err != nil {
@@ -1244,25 +1317,9 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.Mode != ciModeApply {
-		return "", xerrors.Wrap(errUsage, "plan の入口は apply しません")
-	}
-	if retry && s.Retry != retryArmed {
-		return "やり直しの対象ではないので apply しません", nil
-	}
-	// やり直しの間の state に、部分集合の検査を通らない apply を当てない。
-	if !retry && s.retryInProgress() {
-		return "", s.refuseRetry(statePath, "やり直しの state に、やり直しでない apply を当てません", nil)
-	}
-	// 立ち上げを閉じる順序の段を要る入口は、その判定を通った plan だけを当てる（ADR-0604 決定6）。
-	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Close && !slices.Contains(s.Done, stageClose)) {
-		return "前の段が終わっていないので apply しません", nil
-	}
-	if retry {
-		var reason string
-		if limit, reason = retryApplyGate(s, d.now, limit); reason != "" {
-			return "", s.refuseRetry(statePath, reason, nil)
-		}
+	limit, skip, err := applyGate(&s, d, statePath, limit, retry)
+	if skip != "" || err != nil {
+		return skip, err
 	}
 	s.fail(stageApply)
 	if err := s.save(statePath); err != nil {
@@ -1279,60 +1336,19 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 		return "", err
 	}
 	s.ApplyEnded = unixNow(d)
-	// 終了コード 0 の後に記録や出力で落ちても、適用は終わっている。失敗の種類を applied にして先に残す（revert しない）。
-	if code == 0 {
-		s.Applied = true
-		s.Stage = ""
-		s.fail("applied")
-		if retry {
-			s.Retry = retryDone
-		}
-		if err := s.save(statePath); err != nil {
-			return "", err
-		}
+	if err := keepApplied(&s, statePath, code, retry); err != nil {
+		return "", err
 	}
 	if _, err := fmt.Fprintf(stdout, "apply の終了コード: %d\n", code); err != nil {
 		return "", err
 	}
-	out, err := readInRoot(s.Out)
-	if err != nil || len(out) < len(before) {
-		return "", xerrors.Wrap(errCIState, "全文")
-	}
-	stream := readStream(out[len(before):])
-	diag := diagReport(stream, code)
-	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok {
-		diag = append(diag, bpaRecovery(stream, env)...)
-	}
-	// やり直しの apply は、初回と2回目の plan の記録の後に足す（job summary に両方を残す）。
-	if retry {
-		s.Diag = append(s.Diag, diag...)
-	} else {
-		s.Diag = diag
-	}
-	if err := writeLines(stdout, diag); err != nil {
+	out, err := applyDiagnose(&s, stdout, before, code, retry)
+	if err != nil {
 		return "", err
 	}
 	s.Stage = ""
-	kind := failureKind(stageApply, code, out)
-	if kind != "applied" {
-		// やり直しの apply は初回の apply の後なので、lock で落ちても初回の apply の失敗として残す（打ち切りはそのまま）。
-		if retry && kind != "timeout" {
-			kind = stageApply
-		}
-		s.fail(kind)
-		s.Established = true
-		if retry {
-			s.Retry = retryFailed
-			s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
-		}
-		if serr := s.save(statePath); serr != nil {
-			return "", serr
-		}
-		if code == applyTimedOut {
-			return "", errApplyTimeout
-		}
-
-		return "", xerrors.Wrapf(errApplyFailed, "終了コード %d", code)
+	if kind := failureKind(stageApply, code, out); kind != "applied" {
+		return "", applyFailed(&s, statePath, code, kind, retry)
 	}
 	s.Applied = true
 	s.done(stageApply)
@@ -1342,6 +1358,94 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 
 	return "✅ apply が終わりました", s.save(statePath)
+}
+
+// applyGate は、ci-apply が apply を始める前の判定です。apply しないときは、その理由の文 skip か誤りを返す。やり直しの
+// apply（retry）なら、job の残りから決めた打ち切りを返し、そうでなければ limit をそのまま返す。
+func applyGate(s *ciState, d deps, statePath string, limit time.Duration, retry bool) (time.Duration, string, error) {
+	if s.Mode != ciModeApply {
+		return limit, "", xerrors.Wrap(errUsage, "plan の入口は apply しません")
+	}
+	if retry && s.Retry != retryArmed {
+		return limit, "やり直しの対象ではないので apply しません", nil
+	}
+	// やり直しの間の state に、部分集合の検査を通らない apply を当てない。
+	if !retry && s.retryInProgress() {
+		return limit, "", s.refuseRetry(statePath, "やり直しの state に、やり直しでない apply を当てません", nil)
+	}
+	// 立ち上げを閉じる順序の段を要る入口は、その判定を通った plan だけを当てる（ADR-0604 決定6）。
+	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Close && !slices.Contains(s.Done, stageClose)) {
+		return limit, "前の段が終わっていないので apply しません", nil
+	}
+	if !retry {
+		return limit, "", nil
+	}
+	limit, reason := retryApplyGate(*s, d.now, limit)
+	if reason != "" {
+		return limit, "", s.refuseRetry(statePath, reason, nil)
+	}
+
+	return limit, "", nil
+}
+
+// keepApplied は、apply の終了コード code が 0 なら、失敗の種類を applied にした state を statePath に先に残します。
+// 0 の後に記録や出力で落ちても、適用は終わっている（revert しない）。
+func keepApplied(s *ciState, statePath string, code int, retry bool) error {
+	if code != 0 {
+		return nil
+	}
+	s.Applied = true
+	s.Stage = ""
+	s.fail("applied")
+	if retry {
+		s.Retry = retryDone
+	}
+
+	return s.save(statePath)
+}
+
+// applyDiagnose は、全文のうち apply が書いた区間（before の後）から診断を組み、s.Diag に置いて stdout に書き、全文を
+// 返します。やり直しの apply（retry）の診断は、初回と2回目の plan の記録の後に足す（job summary に両方を残す）。
+func applyDiagnose(s *ciState, stdout io.Writer, before []byte, code int, retry bool) ([]byte, error) {
+	out, err := readInRoot(s.Out)
+	if err != nil || len(out) < len(before) {
+		return nil, xerrors.Wrap(errCIState, "全文")
+	}
+	stream := readStream(out[len(before):])
+	diag := diagReport(stream, code)
+	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok {
+		diag = append(diag, bpaRecovery(stream, env)...)
+	}
+	if retry {
+		s.Diag = append(s.Diag, diag...)
+	} else {
+		s.Diag = diag
+	}
+
+	return out, writeLines(stdout, diag)
+}
+
+// applyFailed は、失敗の種類 kind で落ちた apply の state を statePath に残し、apply の失敗を返します。打ち切り（code が
+// applyTimedOut）は errApplyTimeout、ほかは errApplyFailed。
+func applyFailed(s *ciState, statePath string, code int, kind string, retry bool) error {
+	// やり直しの apply は初回の apply の後なので、lock で落ちても初回の apply の失敗として残す（打ち切りはそのまま）。
+	if retry && kind != "timeout" {
+		kind = stageApply
+	}
+	s.fail(kind)
+	s.Established = true
+	if retry {
+		s.Retry = retryFailed
+		s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
+	}
+	if serr := s.save(statePath); serr != nil {
+		return serr
+	}
+	if code == applyTimedOut {
+		return errApplyTimeout
+	}
+
+	return xerrors.Wrapf(errApplyFailed, "終了コード %d", code)
 }
 
 // waitCode は、Start した道具の Wait の結果を終了コードに分けます。シグナルで終わった・待てなかったときは
@@ -1453,7 +1557,7 @@ func ciRunUpload(s *ciState, d deps, stdout io.Writer) error {
 	if err != nil {
 		return xerrors.Wrap(errCIUpload, err.Error())
 	}
-	if err := writeInRoot(filepath.Join(work, "input.json"), input); err != nil {
+	if err := writeInRoot(filepath.Join(work, inputFile), input); err != nil {
 		return xerrors.Wrap(errCIUpload, err.Error())
 	}
 	out, err := ciRunTool(d.tool, work, localEnv(d.environ, s.Profile, "AWS_REGION="+s.Region), stepCIPutObject, d.stderr)
@@ -1514,45 +1618,65 @@ func ciFinishStep(args []string, d deps) (string, error) {
 	if s.Mode == ciModeDrift {
 		return ciFinishDrift(s, d)
 	}
-	// やり直しを開いたまま適用に届かずに終わっていれば、後の段の失敗（全文の upload を含む）に関わらず、初回の apply の
-	// 失敗として渡す。初回に適用された変更が実環境に残るので、revert の判定はそれを読む。
-	if s.retryInProgress() && !s.Applied {
-		if s.Stage != "" && s.Stage != stageApply {
-			s.Diag = append(s.Diag, retryRecordPrefix+"やり直しの途中で "+s.Stage+" の段が落ちました")
-		}
-		s.Stage = stageApply
-		s.Established = true
-	}
+	settleRetry(&s)
 	for _, step := range ciRequired(s) {
 		if !slices.Contains(s.Done, step) {
 			s.fail(step)
 		}
 	}
 	if s.Stage != "" {
-		err := errCIUnfinish
-		if slices.Contains(s.Done, stageUpload) {
-			err = errCIFailed
-		}
-		// 判定に届いていなければ、判定の sentinel を連鎖に残さない（残すと終了コードが 1 になる）。
-		if !s.Established {
-			err = xerrors.Wrapf(errCINotEstablished, "%v", err)
-		}
-		if s.Mode == ciModeApply {
-			if werr := writeFailure(d.environ, failureOutput(s.Stage)); werr != nil {
-				return "", errors.Join(err, werr)
-			}
-		}
-		// 失敗の経路でも job summary に診断を書く。書けなくても失敗の種類と終了コードは変えない。
-		failed := fmt.Sprintf("### %s\n\n失敗の段: %s\n\n%s", s.Root, s.Stage, diagSection(s.Diag))
-		if s.Key != "" && slices.Contains(s.Done, stageUpload) {
-			failed += fmt.Sprintf("- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Key, s.SHA, s.Version)
-		}
-		if werr := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), failed); werr != nil {
-			_, _ = fmt.Fprintln(d.stderr, "⚠️ job summary に書けません")
-		}
-
-		return "", xerrors.Wrapf(err, "失敗の段: %s", s.Stage)
+		return "", ciFinishFailure(s, d)
 	}
+	if err := ciFinishSummary(s, d); err != nil {
+		return "", err
+	}
+
+	return "✅ " + s.Root + " の " + s.Mode + " が終わりました", nil
+}
+
+// settleRetry は、やり直しを開いたまま適用に届かずに終わった s を、後の段の失敗（全文の upload を含む）に関わらず、
+// 初回の apply の失敗にします。初回に適用された変更が実環境に残るので、revert の判定はそれを読む。
+func settleRetry(s *ciState) {
+	if !s.retryInProgress() || s.Applied {
+		return
+	}
+	if s.Stage != "" && s.Stage != stageApply {
+		s.Diag = append(s.Diag, retryRecordPrefix+"やり直しの途中で "+s.Stage+" の段が落ちました")
+	}
+	s.Stage = stageApply
+	s.Established = true
+}
+
+// ciFinishFailure は、段 s.Stage で落ちた plan と apply の入口の失敗を返します。apply の入口は failure にその種類を書き、
+// 失敗の経路でも job summary に診断を書く。job summary に書けなくても、失敗の種類と終了コードは変えない。
+func ciFinishFailure(s ciState, d deps) error {
+	err := errCIUnfinish
+	if slices.Contains(s.Done, stageUpload) {
+		err = errCIFailed
+	}
+	// 判定に届いていなければ、判定の sentinel を連鎖に残さない（残すと終了コードが 1 になる）。
+	if !s.Established {
+		err = xerrors.Wrapf(errCINotEstablished, "%v", err)
+	}
+	if s.Mode == ciModeApply {
+		if werr := writeFailure(d.environ, failureOutput(s.Stage)); werr != nil {
+			return errors.Join(err, werr)
+		}
+	}
+	failed := fmt.Sprintf("### %s\n\n失敗の段: %s\n\n%s", s.Root, s.Stage, diagSection(s.Diag))
+	if s.Key != "" && slices.Contains(s.Done, stageUpload) {
+		failed += fmt.Sprintf("- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Key, s.SHA, s.Version)
+	}
+	if werr := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), failed); werr != nil {
+		_, _ = fmt.Fprintln(d.stderr, "⚠️ job summary に書けません")
+	}
+
+	return xerrors.Wrapf(err, "失敗の段: %s", s.Stage)
+}
+
+// ciFinishSummary は、すべての段が終わった s の job summary を書き、apply の入口は outputs の plan に要約を書きます。
+// apply の入口でそれらを書けなければ、失敗の種類を applied にする。
+func ciFinishSummary(s ciState, d deps) error {
 	done := ""
 	if s.Mode == ciModeApply {
 		done = "apply が終わりました\n\n"
@@ -1562,18 +1686,16 @@ func ciFinishStep(args []string, d deps) (string, error) {
 		list = "<pre>\n" + html.EscapeString(strings.Join(s.Changes, "\n")) + "\n</pre>\n\n"
 	}
 	summary := fmt.Sprintf("### %s\n\n%s\n\n%s%s%s- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Root, s.Summary, list, diagSection(s.Diag), done, s.Key, s.SHA, s.Version)
-	err = appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), summary)
-	if s.Mode == ciModeApply {
-		err = errors.Join(err, appendGitHub(envValue(d.environ, "GITHUB_OUTPUT"), "plan="+s.Summary+"\n"))
-		if err != nil {
-			if werr := writeFailure(d.environ, "applied"); werr != nil {
-				err = errors.Join(err, werr)
-			}
+	err := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), summary)
+	if s.Mode != ciModeApply {
+		return err
+	}
+	err = errors.Join(err, appendGitHub(envValue(d.environ, "GITHUB_OUTPUT"), "plan="+s.Summary+"\n"))
+	if err != nil {
+		if werr := writeFailure(d.environ, "applied"); werr != nil {
+			err = errors.Join(err, werr)
 		}
 	}
-	if err != nil {
-		return "", err
-	}
 
-	return "✅ " + s.Root + " の " + s.Mode + " が終わりました", nil
+	return err
 }

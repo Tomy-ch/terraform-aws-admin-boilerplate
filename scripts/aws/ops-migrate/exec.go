@@ -93,7 +93,7 @@ type writeGuard struct {
 var guards = map[[2]string]writeGuard{
 	{"kms", "schedule-key-deletion"}: {
 		read: func(a map[string]any) operation {
-			return operation{"kms", "describe-key", map[string]any{paramKeyID: a[paramKeyID]}}
+			return operation{"kms", opDescribeKey, map[string]any{paramKeyID: a[paramKeyID]}}
 		},
 		ready: func(o observation) bool { return o.Present && (o.KeyState == "Enabled" || o.KeyState == "Disabled") },
 		done: func(o observation, op operation, sentFrom, sentTo time.Time) bool {
@@ -114,7 +114,7 @@ var guards = map[[2]string]writeGuard{
 	},
 	{"kms", "delete-alias"}: {
 		read: func(a map[string]any) operation {
-			return operation{"kms", "describe-key", map[string]any{paramKeyID: a["alias-name"]}}
+			return operation{"kms", opDescribeKey, map[string]any{paramKeyID: a["alias-name"]}}
 		},
 		ready: func(o observation) bool { return o.Present && o.KeyID != "" },
 		done:  func(o observation, _ operation, _, _ time.Time) bool { return !o.Present },
@@ -148,7 +148,7 @@ func lineAchieved(l manifestLine, o observation, from, to time.Time) bool {
 // 4xx の code で返せば Present が偽で、ほかの失敗は errAWS です。失敗でも、応答が在れば分類はその要求 ID と code を持つ。
 func observe(ctx context.Context, svc services, op operation) (observation, callResult, error) {
 	switch [2]string{op.Service, op.Operation} {
-	case [2]string{"kms", "describe-key"}:
+	case [2]string{"kms", opDescribeKey}:
 		return observeKey(ctx, svc.kms, op)
 	case [2]string{"sns", "get-topic-attributes"}:
 		return observeTopic(ctx, svc.sns, op)

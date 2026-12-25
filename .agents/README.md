@@ -1,26 +1,20 @@
 # `.agents/`
 
-エージェントの道具が読む、エージェントに依らない宣言を置く。Claude Code と Codex のどちらの道具が読んでも同じ中身に
-なるよう、どちらかのディレクトリ（`.claude/`・`.codex/`）には置かない。リポジトリの規約は [AGENTS.md](../AGENTS.md)
-が持つ。
+Holds agent-independent declarations that agent tools read. They are not placed in either tool's directory (`.claude/`, `.codex/`), so that the content is the same whether Claude Code or Codex reads it. The repository's conventions are owned by [AGENTS.md](../AGENTS.md).
 
-## 置き場
+## Layout
 
-| パス | 中身 |
+| Path | Contents |
 | --- | --- |
-| `doc-pair/doc-pair.toml` | Markdown の正本と訳の対の、免除と未訳の猶予の宣言（読むのは `make doc-pair-lint`） |
-| `doc-router/routes.conf` | 編集先のパスから、その変更を統べる文書を引く表 |
+| `doc-pair/doc-pair.toml` | Declaration of exemptions and grace periods for untranslated documents for the canonical / translation pairs of Markdown (read by `make doc-pair-lint`) |
+| `doc-router/routes.conf` | Table that maps an edited path to the documents that govern that change |
 
 ## doc-router
 
-編集先のパスから、そのファイルを統べる文書を引く表である。引くのは、最も近い README（上へ辿って導く）と、この表で
-当たった行の文書。書式と照らし方の正本は `scripts/lib/docrouter` の package doc にある。
+A table that maps an edited path to the documents that govern that file. What it looks up is the nearest README (derived by walking upward) and the documents of the rows this table matches. The canonical source for the format and the matching is the package doc of `scripts/lib/docrouter`.
 
-ファイルを書く直前に、Claude Code の Edit・Write と Codex の apply_patch の PreToolUse の hook（`agent-hook doc-router`）が、
-編集先ごとに引いた文書をエージェントの文脈へ渡す。編集は止めない。
+Right before a file is written, the PreToolUse hook (`agent-hook doc-router`) on Claude Code's Edit and Write and on Codex's apply_patch passes the documents looked up for each edited path into the agent's context. It does not block the edit.
 
-- **最も近い README は書かない。** 上へ辿れば出てくるものを表に置くと、README を移した日に表だけが古くなる
-- **表は不完全でよい。** 載っていないパスは README だけを知らせる。足すのは、最も近い README から辿れない文書で、
-  その根拠（ADR の決定など）を確かめられた行だけにする。間違った行が唯一の欠陥である
-- **`make doc-router-lint` が見る**のは、各行の glob が追跡されたファイルに当たることと、文書が追跡された通常の
-  ファイルとして在ること。文書がそのパスを本当に統べているかは見ない —— そこはレビューに残る
+- **Do not write the nearest README.** Putting into the table what walking upward already finds leaves only the table stale on the day the README moves
+- **The table may be incomplete.** A path not listed reports only its README. Add only rows for documents not reachable from the nearest README, and only rows whose basis (an ADR decision, etc.) has been confirmed. A wrong row is the only defect
+- **What `make doc-router-lint` checks** is that each row's glob matches a tracked file and that the document exists as a tracked regular file. It does not check whether the document really governs that path —— that is left to review

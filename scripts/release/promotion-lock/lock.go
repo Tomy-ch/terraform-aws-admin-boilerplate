@@ -149,24 +149,11 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 	}
 	n := 0
 	for _, r := range rs {
-		if r.DisplayTitle == "" {
-			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の run-name を読めません", r.ID)
+		ok, err := ownerApproval(r, owner, failed, base, pr, head)
+		if err != nil {
+			return false, err
 		}
-		m := recoveryTitle.FindStringSubmatch(r.DisplayTitle)
-		if m == nil || m[1] != base || m[2] != strconv.FormatInt(failed.RunID, 10) || m[3] != strconv.Itoa(failed.Attempt) ||
-			m[4] != strconv.Itoa(pr) || m[5] != head {
-			continue
-		}
-		if r.Event == "" || r.Conclusion == "" {
-			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の event か結論を読めません", r.ID)
-		}
-		if r.Event != "workflow_dispatch" || r.Status != "completed" || r.Conclusion != "success" {
-			continue
-		}
-		if r.Actor == nil || r.Actor.Login == "" {
-			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の起動した人を読めません", r.ID)
-		}
-		if r.Actor.Login == owner {
+		if ok {
 			n++
 		}
 	}
@@ -174,6 +161,29 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 		return false, xerrors.Wrapf(errLock, "回復の承認が %d 件あります（1件であるべき）", n)
 	}
 	return n == 1, nil
+}
+
+// ownerApproval は、承認の run r が、base・run・attempt・Pull Request・head の一致する、所有者 owner の起動した成功した
+// 承認であるときだけ真を返します。照らすのに要る欄を読めなければ errAPI です。
+func ownerApproval(r ghactions.Run, owner string, failed applyAttempt, base string, pr int, head string) (bool, error) {
+	if r.DisplayTitle == "" {
+		return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の run-name を読めません", r.ID)
+	}
+	m := recoveryTitle.FindStringSubmatch(r.DisplayTitle)
+	if m == nil || m[1] != base || m[2] != strconv.FormatInt(failed.RunID, 10) || m[3] != strconv.Itoa(failed.Attempt) ||
+		m[4] != strconv.Itoa(pr) || m[5] != head {
+		return false, nil
+	}
+	if r.Event == "" || r.Conclusion == "" {
+		return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の event か結論を読めません", r.ID)
+	}
+	if r.Event != "workflow_dispatch" || r.Status != "completed" || r.Conclusion != "success" {
+		return false, nil
+	}
+	if r.Actor == nil || r.Actor.Login == "" {
+		return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の起動した人を読めません", r.ID)
+	}
+	return r.Actor.Login == owner, nil
 }
 
 // noActiveApply は、apply の workflow に、完了していない run が無いことを確かめます（M4）。since 以降に作られた run を状態で

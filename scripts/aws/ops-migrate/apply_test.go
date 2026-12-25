@@ -25,23 +25,60 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// runApplyCI は、CI の経路の依存で runApply を走らせ、出力と誤りを返します。
+func runApplyCI(t *testing.T, w *world, f applyFlags) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := runApply(context.Background(), f, w.dir, &out, w.deps())
+
+	return out.String(), err
+}
+
+// runApplyLocal は、手元の経路の依存（打ち込み input と、端末かどうか terminal）で runApply を走らせ、出力と誤りを返します。
+func runApplyLocal(t *testing.T, w *world, f applyFlags, input string, terminal bool) (string, error) {
+	t.Helper()
+	d := w.localDeps(t, input)
+	d.isTerminal = func() bool { return terminal }
+	var out bytes.Buffer
+	err := runApply(context.Background(), f, w.dir, &out, d)
+
+	return out.String(), err
+}
+
+// unchangedLedger は、呼び出しの前の記録の key の全体と KMS・SNS の送信の件数を控え、後で変わっていないことを確かめる関数を
+// 返します。
+func unchangedLedger(t *testing.T, w *world) func() {
+	t.Helper()
+	keys, kmsSends, snsSends := w.ledger.keys(), len(w.kms.sends), len(w.sns.sends)
+
+	return func() {
+		t.Helper()
+		assert.Equal(t, keys, w.ledger.keys(), "記録を書かない")
+		assert.Len(t, w.kms.sends, kmsSends, "KMS へ送らない")
+		assert.Len(t, w.sns.sends, snsSends, "SNS へ送らない")
+	}
+}
+
+// approveTyped は、手元の経路の manifest の approve の行（2行目）の digest の、確認の打ち込みを返します。
+func approveTyped(t *testing.T, w *world) string {
+	t.Helper()
+	m, err := decodeManifest(w.ledger.body(t, w.localManifestKey()))
+	require.NoError(t, err)
+	ld, err := lineDigest(m.Lines[1])
+	require.NoError(t, err)
+
+	return typed(ld)
+}
+
 func Test_runApply(t *testing.T) {
 	t.Parallel()
-
-	apply := func(t *testing.T, w *world, f applyFlags) (string, error) {
-		t.Helper()
-		var out bytes.Buffer
-		err := runApply(context.Background(), f, w.dir, &out, w.deps())
-
-		return out.String(), err
-	}
 
 	t.Run("承認を記録し、試行を取り、行ごとに意図・送信・結果を記録して、試行の終わりを書く", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
 		digest, version := w.plan(t)
-		out, err := apply(t, w, w.applyFlags(digest, version))
+		out, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n", out, "公開の出力は行の要約だけ")
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
@@ -165,6 +202,10 @@ func Test_runApply(t *testing.T) {
 			}
 		}
 	})
+}
+
+func Test_runApply_mergeApproved(t *testing.T) {
+	t.Parallel()
 
 	t.Run("デプロイブランチの merge を承認とする env では、environment の承認を読まずに、token の claim を承認として記録して実行する", func(t *testing.T) {
 		t.Parallel()
@@ -173,7 +214,7 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.plan(t)
 		f := w.applyFlags(digest, version)
 		require.Empty(t, f.ApproveRunID)
-		_, err := apply(t, w, f)
+		_, err := runApplyCI(t, w, f)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
@@ -196,7 +237,7 @@ func Test_runApply(t *testing.T) {
 		w.putDeployBranchAttempt(t, digest, version)
 		const sha2, actor2 = "fedcba9876543210fedcba9876543210fedcba98", "other-owner"
 		w.claims["sha"], w.claims["actor"] = sha2, actor2
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 		assert.Contains(t, w.ledger.keys(), "dev/e-1/attempt-2/end.json")
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
@@ -277,6 +318,10 @@ func Test_runApply(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_runApply_contention(t *testing.T) {
+	t.Parallel()
 
 	t.Run("試行の承認の記录が既に別の中身で在れば、送らない", func(t *testing.T) {
 		t.Parallel()
@@ -295,7 +340,7 @@ func Test_runApply(t *testing.T) {
 			return nil
 		}
 		var err error
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errNotApproved)
 		assert.Empty(t, w.kms.sends)
 	})
@@ -342,6 +387,10 @@ func Test_runApply(t *testing.T) {
 		assert.Len(t, w.kms.sends, 1)
 		assert.Len(t, w.sns.sends, 1)
 	})
+}
+
+func Test_runApply_resume(t *testing.T) {
+	t.Parallel()
 
 	t.Run("行の action だけを変えた manifest（制御ファイルは同じ）は、行の照合で errDenied", func(t *testing.T) {
 		t.Parallel()
@@ -371,7 +420,7 @@ func Test_runApply(t *testing.T) {
 
 			return nil
 		}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errAttemptTaken)
 		assert.Empty(t, w.kms.sends)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/end.json")
@@ -389,11 +438,11 @@ func Test_runApply(t *testing.T) {
 
 			return nil
 		}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errRecord)
 		w.ledger.failPut = nil
 		sent := len(w.kms.sends)
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errAttemptActive)
 		assert.Len(t, w.kms.sends, sent)
 	})
@@ -410,13 +459,13 @@ func Test_runApply(t *testing.T) {
 
 			return nil
 		}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errResultUnknown)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Empty(t, w.sns.sends, "後続を止める")
 
 		w.ledger.failPut = nil
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends, "副作用を重ねない")
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
@@ -425,11 +474,15 @@ func Test_runApply(t *testing.T) {
 		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "key-id=k1;key-state=PendingDeletion;deletion-date=2026-12-22T00:00:00Z", Written: "2026-12-15T00:00:00Z"}, res)
 
 		w.advance(2 * time.Hour)
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err, "解決を記録した履歴を、次の起動も読める")
 		assert.Len(t, w.kms.sends, 1)
 		assert.Len(t, w.sns.sends, 1)
 	})
+}
+
+func Test_runApply_claims(t *testing.T) {
+	t.Parallel()
 
 	for name, claims := range map[string]map[string]any{
 		"run_id が -run-id と違う":        {"run_id": "999", "run_attempt": "1", "repository": testRepo, "environment": "stg-ops-apply"},
@@ -444,7 +497,7 @@ func Test_runApply(t *testing.T) {
 			w := newWorld(t)
 			digest, version := w.plan(t)
 			w.claims = claims
-			_, err := apply(t, w, w.applyFlags(digest, version))
+			_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 			require.ErrorIs(t, err, errNotApproved)
 			assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 			assert.Zero(t, w.ledger.gets, "manifest も読まない")
@@ -457,7 +510,7 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		w.claims = map[string]any{"run_id": applyRun, "run_attempt": "1", "repository": testRepo}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
 	})
 
@@ -467,13 +520,13 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		w.sns.sendErr = errNoResponse
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errResultUnknown)
 		w.ledger.objects = slices.DeleteFunc(w.ledger.objects, func(o fakeObject) bool { return o.key == "stg/e-1/attempt-1/end.json" })
 		_, err = ledger{api: w.ledger, bucket: testBucket}.put(context.Background(), "stg/e-1/attempt-1/end.json", []byte(`{"attempt":1}`))
 		require.NoError(t, err)
 		w.sns.sendErr = nil
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errRecord)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-2/start.json")
 		assert.Len(t, w.sns.sends, 1)
@@ -485,7 +538,7 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		w.kms.sendErr = apiErr{code: "KMSInternalException", status: 500}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errResultUnknown)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/result.json")
 	})
@@ -496,7 +549,7 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		w.kms.sendErr = apiErr{code: "KMSInvalidStateException", status: 400, reqID: "req-bad"}
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errAWS)
 		assert.NotContains(t, err.Error(), "secret message", "AWS のエラーの文を出さない")
 		assert.Contains(t, err.Error(), "code=KMSInvalidStateException")
@@ -506,7 +559,7 @@ func Test_runApply(t *testing.T) {
 		assert.Equal(t, []string{"req-bad"}, res.RequestIDs)
 
 		w.kms.sendErr = nil
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errManifestEnded)
 		assert.Len(t, w.kms.sends, 1)
 		assert.Empty(t, w.sns.sends)
@@ -518,10 +571,10 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		w.sns.sendErr = errNoResponse
-		_, err := apply(t, w, w.applyFlags(digest, version))
+		_, err := runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errResultUnknown)
 		w.sns.sendErr = nil
-		_, err = apply(t, w, w.applyFlags(digest, version))
+		_, err = runApplyCI(t, w, w.applyFlags(digest, version))
 		require.ErrorIs(t, err, errReplan, "topic は消えておらず、事後の状態から達成を確かめられない")
 		assert.Len(t, w.sns.sends, 1)
 	})
@@ -539,43 +592,15 @@ func Test_runApply(t *testing.T) {
 			w := newWorld(t)
 			f := w.applyFlags(strings.Repeat("0", 64), "v1")
 			mutate(&f)
-			_, err := apply(t, w, f)
+			_, err := runApplyCI(t, w, f)
 			require.ErrorIs(t, err, errUsage)
 			assert.Empty(t, w.sts.calls)
 		})
 	}
+}
 
-	localApply := func(t *testing.T, w *world, f applyFlags, input string, terminal bool) (string, error) {
-		t.Helper()
-		d := w.localDeps(t, input)
-		d.isTerminal = func() bool { return terminal }
-		var out bytes.Buffer
-		err := runApply(context.Background(), f, w.dir, &out, d)
-
-		return out.String(), err
-	}
-	// unchanged は、呼び出しの前の記録の key の全体と KMS・SNS の送信の件数を控え、後で変わっていないことを確かめる関数を
-	// 返します。
-	unchanged := func(t *testing.T, w *world) func() {
-		t.Helper()
-		keys, kmsSends, snsSends := w.ledger.keys(), len(w.kms.sends), len(w.sns.sends)
-
-		return func() {
-			t.Helper()
-			assert.Equal(t, keys, w.ledger.keys(), "記録を書かない")
-			assert.Len(t, w.kms.sends, kmsSends, "KMS へ送らない")
-			assert.Len(t, w.sns.sends, snsSends, "SNS へ送らない")
-		}
-	}
-	approveTyped := func(t *testing.T, w *world) string {
-		t.Helper()
-		m, err := decodeManifest(w.ledger.body(t, w.localManifestKey()))
-		require.NoError(t, err)
-		ld, err := lineDigest(m.Lines[1])
-		require.NoError(t, err)
-
-		return typed(ld)
-	}
+func Test_runApply_localPath(t *testing.T) {
+	t.Parallel()
 
 	t.Run("手元の経路は、確認の打ち込みの後に手元の承認と試行を記録し、approve の行の前に再確認を置いて送り、GitHub・STS の引き受け・環境変数を使わない", func(t *testing.T) {
 		t.Parallel()
@@ -583,7 +608,7 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
 		f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
-		out, err := localApply(t, w, f, typed(digest)+approveTyped(t, w), true)
+		out, err := runApplyLocal(t, w, f, typed(digest)+approveTyped(t, w), true)
 		require.NoError(t, err)
 		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n", out, "標準出力は公開の要約だけ")
 		assert.Contains(t, w.tty.String(), "契機: scp-denied\n", "確認の詳細は標準エラーに出す")
@@ -617,8 +642,8 @@ func Test_runApply(t *testing.T) {
 
 		w := newWorld(t)
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
-		gets, identities, same := w.ledger.gets, slices.Clone(w.sts.identities), unchanged(t, w)
-		_, err := localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), false)
+		gets, identities, same := w.ledger.gets, slices.Clone(w.sts.identities), unchangedLedger(t, w)
+		_, err := runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), false)
 		require.ErrorIs(t, err, errNotTerminal)
 		same()
 		assert.Equal(t, gets, w.ledger.gets)
@@ -630,8 +655,8 @@ func Test_runApply(t *testing.T) {
 
 		w := newWorld(t)
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
-		same := unchanged(t, w)
-		_, err := localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), "000000000000\nproj\n", true)
+		same := unchangedLedger(t, w)
+		_, err := runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), "000000000000\nproj\n", true)
 		require.ErrorIs(t, err, errConfirm)
 		same()
 	})
@@ -641,7 +666,7 @@ func Test_runApply(t *testing.T) {
 
 		w := newWorld(t)
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
-		_, err := localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest)+typed(digest), true)
+		_, err := runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest)+typed(digest), true)
 		require.ErrorIs(t, err, errConfirm)
 		assert.Len(t, w.kms.sends, 1)
 		assert.Empty(t, w.sns.sends)
@@ -651,7 +676,7 @@ func Test_runApply(t *testing.T) {
 		assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-1/end.json")
 
 		w.advance(time.Minute)
-		_, err = localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply2.json", "AK-A2"), digest, version), typed(digest)+approveTyped(t, w), true)
+		_, err = runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply2.json", "AK-A2"), digest, version), typed(digest)+approveTyped(t, w), true)
 		require.NoError(t, err, "次の試行で、打ち込みが合えば行 2 を送る")
 		assert.Len(t, w.kms.sends, 1)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
@@ -668,8 +693,8 @@ func Test_runApply(t *testing.T) {
 			w := newWorld(t)
 			digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
 			w.write(t, "apply.json", credentialJSON("AK-A1", c.arn, c.assumedID, testNow.Add(time.Hour)))
-			gets, same := w.ledger.gets, unchanged(t, w)
-			_, err := localApply(t, w, w.localApplyFlags("apply.json", digest, version), typed(digest), true)
+			gets, same := w.ledger.gets, unchangedLedger(t, w)
+			_, err := runApplyLocal(t, w, w.localApplyFlags("apply.json", digest, version), typed(digest), true)
 			require.ErrorIs(t, err, errPrincipal)
 			same()
 			assert.Equal(t, gets, w.ledger.gets)
@@ -684,8 +709,8 @@ func Test_runApply(t *testing.T) {
 		w.sts.mu.Lock()
 		w.sts.caller = &sts.GetCallerIdentityOutput{Arn: aws.String(localARN), Account: aws.String("111111111111"), UserId: aws.String(localAssumedID)}
 		w.sts.mu.Unlock()
-		gets, same := w.ledger.gets, unchanged(t, w)
-		_, err := localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), true)
+		gets, same := w.ledger.gets, unchangedLedger(t, w)
+		_, err := runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), true)
 		require.ErrorIs(t, err, errPrincipal)
 		same()
 		assert.Equal(t, gets, w.ledger.gets)
@@ -697,8 +722,8 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		cred := w.writeCredentials(t, "plan.json", "AK-PLAN")
 		digest, version := w.localPlan(t, cred, triggerSCPDenied)
-		tty, same := w.tty.String(), unchanged(t, w)
-		_, err := localApply(t, w, w.localApplyFlags(cred, digest, version), typed(digest), true)
+		tty, same := w.tty.String(), unchangedLedger(t, w)
+		_, err := runApplyLocal(t, w, w.localApplyFlags(cred, digest, version), typed(digest), true)
 		require.ErrorIs(t, err, errLocalCredential)
 		assert.Equal(t, tty, w.tty.String(), "標準エラーに確認の詳細も促しも出さない")
 		same()
@@ -711,8 +736,8 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerSCPDenied)
 		f := w.applyFlags(digest, version)
 		f.ManifestKey = w.localManifestKey()
-		same := unchanged(t, w)
-		_, err := apply(t, w, f)
+		same := unchangedLedger(t, w)
+		_, err := runApplyCI(t, w, f)
 		require.ErrorIs(t, err, errMismatch)
 		same()
 
@@ -720,8 +745,8 @@ func Test_runApply(t *testing.T) {
 		digest, version = ci.plan(t)
 		lf := ci.localApplyFlags(ci.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
 		lf.ManifestKey = testManifestKey
-		same = unchanged(t, ci)
-		_, err = localApply(t, ci, lf, typed(digest), true)
+		same = unchangedLedger(t, ci)
+		_, err = runApplyLocal(t, ci, lf, typed(digest), true)
 		require.ErrorIs(t, err, errMismatch)
 		same()
 	})
@@ -737,8 +762,8 @@ func Test_runApply(t *testing.T) {
 		})
 		require.NoError(t, err)
 		w.putAttemptBody(t, ciRec, digest, "")
-		same := unchanged(t, w)
-		_, err = localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), true)
+		same := unchangedLedger(t, w)
+		_, err = runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version), typed(digest), true)
 		require.ErrorIs(t, err, errNotApproved)
 		same()
 
@@ -750,8 +775,8 @@ func Test_runApply(t *testing.T) {
 		})
 		require.NoError(t, err)
 		ci.putAttemptBody(t, localRec, digest, "303")
-		same = unchanged(t, ci)
-		_, err = apply(t, ci, ci.applyFlags(digest, version))
+		same = unchangedLedger(t, ci)
+		_, err = runApplyCI(t, ci, ci.applyFlags(digest, version))
 		require.ErrorIs(t, err, errNotApproved)
 		same()
 	})
@@ -763,8 +788,8 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.plan(t)
 		f := w.applyFlags(digest, version)
 		f.StopAfter = 1
-		same := unchanged(t, w)
-		_, err := apply(t, w, f)
+		same := unchangedLedger(t, w)
+		_, err := runApplyCI(t, w, f)
 		require.ErrorIs(t, err, errUsage)
 		assert.Len(t, w.sts.calls, 1, "plan の引き受けだけ")
 		same()
@@ -785,8 +810,8 @@ func Test_runApply(t *testing.T) {
 			digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), c.trigger)
 			f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
 			f.StopAfter = c.stop
-			same := unchanged(t, w)
-			_, err := localApply(t, w, f, typed(digest), true)
+			same := unchangedLedger(t, w)
+			_, err := runApplyLocal(t, w, f, typed(digest), true)
 			require.ErrorIs(t, err, errUsage)
 			same()
 		})
@@ -799,7 +824,7 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerAdoptionTest)
 		f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
 		f.StopAfter, f.StopGiven = 2, true
-		_, err := localApply(t, w, f, typed(digest), true)
+		_, err := runApplyLocal(t, w, f, typed(digest), true)
 		require.ErrorIs(t, err, errTestStop)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
@@ -817,7 +842,7 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.localPlan(t, w.writeCredentials(t, "plan.json", "AK-PLAN"), triggerAdoptionTest)
 		f := w.localApplyFlags(w.writeCredentials(t, "apply.json", "AK-A1"), digest, version)
 		f.StopAfter = 1
-		_, err := localApply(t, w, f, typed(digest), true)
+		_, err := runApplyLocal(t, w, f, typed(digest), true)
 		require.ErrorIs(t, err, errTestStop)
 		assert.Equal(t, 3, exitCode(err))
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
@@ -827,18 +852,18 @@ func Test_runApply(t *testing.T) {
 			"dev/e-1/attempt-1/line-1/read-1.json", "dev/e-1/attempt-1/line-1/read-1.result.json", "dev/e-1/attempt-1/line-1/intent.json",
 		}, w.ledger.keys(), "結果と試行の終了を置かない")
 
-		_, err = localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply2.json", "AK-A2"), digest, version), typed(digest), true)
+		_, err = runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply2.json", "AK-A2"), digest, version), typed(digest), true)
 		require.ErrorIs(t, err, errAttemptActive, "止めた試行の資格情報が失効するまで再開しない")
 
 		w.advance(time.Hour + time.Second)
 		keys := w.ledger.keys()
 		again := w.localApplyFlags(w.writeCredentials(t, "apply-again.json", "AK-AX"), digest, version)
 		again.StopAfter, again.StopGiven = 1, true
-		_, err = localApply(t, w, again, typed(digest), true)
+		_, err = runApplyLocal(t, w, again, typed(digest), true)
 		require.ErrorIs(t, err, errUsage, "意図だけの行（事後の状態で解決する行）には止まれない")
 		assert.Equal(t, keys, w.ledger.keys(), "試行を取らない")
 
-		_, err = localApply(t, w, w.localApplyFlags(w.writeCredentials(t, "apply3.json", "AK-A3"), digest, version), typed(digest), true)
+		_, err = runApplyLocal(t, w, w.localApplyFlags(w.writeCredentials(t, "apply3.json", "AK-A3"), digest, version), typed(digest), true)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends, "副作用を重ねない")
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)

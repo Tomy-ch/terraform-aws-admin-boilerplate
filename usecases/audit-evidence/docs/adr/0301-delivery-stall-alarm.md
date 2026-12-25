@@ -1,4 +1,4 @@
-# ADR-0301: 保管の Bucket への書き込みが1時間途絶えたら、同じアカウントの通知の Topic へ知らせる
+# ADR-0301: Notify the same account's notification Topic when writes to the archive Bucket stop for one hour
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,58 +7,58 @@
 
 ## Context
 
-trail を止める、Bucket Policy で配信を拒む、鍵を止めるといった操作は、既に書かれた証跡を消さないが、以後の証跡を残させない。通知のための metric alarm は、その metric を出す resource を持つ module が持ち、同じアカウントの通知の Topic へ送る（repository-wide/ADR-0102 (use-case-centric-scope) 決定23・24）。組織の trail は数分ごとに配信する。
+Operations such as stopping the trail, rejecting delivery with the Bucket Policy, or stopping the key do not delete evidence already written, but they keep later evidence from being recorded. A metric alarm for notification is owned by the module that owns the resource emitting that metric, and sends to the same account's notification Topic (repository-wide/ADR-0102 (use-case-centric-scope) decisions 23 and 24). The organization trail delivers every few minutes.
 
-S3 の request metrics は、要求が無い期間には metric を出さない。
+S3 request metrics emit no metric during periods without requests.
 
 ## Decision
 
-1. Bucket の `AWSLogs/` の下を数える request metrics と、`PutRequests` の1時間の合計が1未満なら発報する alarm を `internal/archive-bucket` に置く。
-2. metric の欠落を途絶として読む（`treat_missing_data = "breaching"`）。
-3. 3つの action（alarm・OK・insufficient data）に入力 `notify_topic_arn` の Topic だけを入れ、`actions_enabled` を有効にする。Topic は Bucket と同じアカウントとリージョンに限る。
+1. Place in `internal/archive-bucket` request metrics that count under `AWSLogs/` of the Bucket, and an alarm that fires when the 1-hour sum of `PutRequests` is less than 1.
+2. Read a missing metric as a stall (`treat_missing_data = "breaching"`).
+3. Put only the Topic of the input `notify_topic_arn` in the three actions (alarm, OK, insufficient data), and enable `actions_enabled`. The Topic is limited to the same account and region as the Bucket.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: alarm を持たず、Topic も受けない
+### Option A: Have no alarm, and do not receive a Topic
 
-証跡の途絶に誰も気づかない。通知に値する metric を出す resource を持つユースケースが Topic を受ける規則（repository-wide/ADR-0102 (use-case-centric-scope) 決定25）から外れる。
+No one notices an evidence stall. It falls outside the rule that a use case owning a resource that emits a metric worth notifying receives a Topic (repository-wide/ADR-0102 (use-case-centric-scope) decision 25).
 
-### 案B: 途絶の検知を組織の trail の側に置く
+### Option B: Place stall detection on the organization trail side
 
-途絶を観測できるのは書き込みを受ける Bucket で、metric を出す resource はこのユースケースが持つ。
+What can observe the stall is the Bucket that receives the writes, and this use case owns the resource that emits the metric.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 低 | 中 | 高 |
-| Testability | 高 | 中 | 高 |
-| Contract Clarity | 中 | 低 | 高 |
-| Maintainability | 高 | 中 | 中（request metrics の費用） |
-| Scope Control | 高 | 低 | 高 |
+| Security | Low | Medium | High |
+| Testability | High | Medium | High |
+| Contract Clarity | Medium | Low | High |
+| Maintainability | High | Medium | Medium (the cost of request metrics) |
+| Scope Control | High | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-trail だけの途絶の検知。Config が書き込んでいる間は、trail が止まっても alarm は鳴らない。
+Detecting a stall of the trail alone. While Config is writing, the alarm does not fire even if the trail stops.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: alarm の metric・期間・閾値・`treat_missing_data` が決定1・2 のとおりで、3つの action が入力の Topic だけを指すこと
-- 保証しないこと: 実際の途絶で alarm が鳴ること
+- Guaranteed: the alarm's metric, period, threshold and `treat_missing_data` are as in decisions 1 and 2, and the three actions point only to the input Topic
+- Not guaranteed: that the alarm fires on an actual stall
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/archive-bucket/tests/alarm.tftest.hcl` が alarm の値を mock の apply で確かめる
-- Policy Test: `PLAN-ALARM-01`（3つの action が同じ SNS の Topic 1つだけを指す。根拠は repository-wide/ADR-0102 (use-case-centric-scope) 決定24 で、すべての metric alarm に掛かる）、`PLAN-AUDIT-00`（alarm が入力に在る）
-- Security: `actions_enabled` は Checkov の CKV_AWS_319 が見る
+- Unit Test: `internal/archive-bucket/tests/alarm.tftest.hcl` confirms the alarm's values with a mock apply
+- Policy Test: `PLAN-ALARM-01` (the three actions point only to the same single SNS Topic; the basis is repository-wide/ADR-0102 (use-case-centric-scope) decision 24, and it applies to every metric alarm), `PLAN-AUDIT-00` (the alarm is in the input)
+- Security: Checkov CKV_AWS_319 checks `actions_enabled`
 
-## 影響
+## Consequences
 
-request metrics と alarm の月額が掛かる。
+The monthly cost of request metrics and the alarm is incurred.
 
-## 見直し条件
+## Conditions for revisiting
 
-- trail だけの途絶を検知する要求が出たとき
-- 書き手ごとに prefix を分けた metric が要るとき
+- When a requirement arises to detect a stall of the trail alone
+- When a metric split by prefix per writer is needed

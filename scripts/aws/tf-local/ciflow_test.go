@@ -823,6 +823,34 @@ func Test_ciPrepareState(t *testing.T) {
 		assert.False(t, s.Close)
 	})
 
+	t.Run("aws は state の隣の一時ディレクトリで起動し、state を保存し、そのディレクトリを残さない", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+		inner := f.d.tool
+		var dirs []string
+		f.d.tool = func(ctx context.Context, dir string, env []string, s string, ops ...string) *exec.Cmd {
+			dirs = append(dirs, dir)
+			return inner(ctx, dir, env, s, ops...)
+		}
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModePlan, "tabp", "admin", "identity", "p", f.base, f.header, f.state)
+		require.NoError(t, err)
+		saved, err := loadCIState(f.state)
+		require.NoError(t, err)
+		assert.Contains(t, saved.Done, stagePrepare)
+		require.NotEmpty(t, dirs)
+		work := dirs[0]
+		assert.Equal(t, filepath.Dir(f.state), filepath.Dir(work))
+		assert.True(t, strings.HasPrefix(filepath.Base(work), "prepare-"), work)
+		assert.Equal(t, slices.Repeat([]string{work}, len(dirs)), dirs, "aws の段はどれも同じ一時ディレクトリで起動する")
+		assert.NoDirExists(t, work)
+		entries, err := os.ReadDir(filepath.Dir(f.state))
+		require.NoError(t, err)
+		require.NotEmpty(t, entries, "state を保存したディレクトリを読めている")
+		for _, e := range entries {
+			assert.False(t, strings.HasPrefix(e.Name(), "prepare-"), "state の隣に一時ディレクトリを残さない: %s", e.Name())
+		}
+	})
+
 	t.Run("root の宣言を読めなければ、identity root の apply を準備しない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)

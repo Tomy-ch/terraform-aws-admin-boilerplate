@@ -1,73 +1,84 @@
-# AWS と Terraform（worker）
+# AWS and Terraform (worker)
 
-Provider の schema の確かめ方は `AGENTS.md` *正典となる文書* と ADR-0501 決定21、テストの層は ADR-0401 決定4、
-実 AWS の優先順位は `AGENTS.md` *使うコマンド* が持つ。ここに書くのは、クラスタでの分担と、踏んだ落とし穴である。
+How to verify the Provider schema is owned by `AGENTS.md` *Canonical documents* and ADR-0501 decision 21, the test
+layers by ADR-0401 decision 4, and the order of preference for real AWS by `AGENTS.md` *Commands to use*. What is written
+here is the division of work in a cluster, and the pitfalls hit.
 
-## 1. 分担
+## 1. Division of work
 
-- **worker は AWS に書かない。** apply も break-glass もしない。読み取りが要るときは、コマンドを統括に送る（統括が
-  read-only で打つ）。break-glass が要る読み取りは所有者の段になる。
-- 所有者の段の下書き（統括へ渡す手順）では、次を守る。
-  - 成否の判定に make の出力の特定の行を使わない。判定の行が出ないときに越えられる形（時刻・パスの欄）にしておく。
-  - break-glass でしか復号できない記録の本文を、read-only で読める前提を置かない。確かめは head-object（版・保持・
-    KMS）、plan の診断の行、digest の控えで行う。
-- 失われた値を書き戻す setup の入口（AWS に書く入口）は、先に読み取りで状態を判定し、書き込みは上書きしない形に
-  する（ssm put-parameter に `--overwrite` を付けない）。候補が1つに絞れないときは書かずに落とす。消えた原因の側には
-  `prevent_destroy` を足す。
+- **The worker does not write to AWS.** It does not apply or break-glass either. When a read is needed, send the command
+  to the lead (the lead runs it read-only). A read that needs break-glass becomes an owner step.
+- In drafts of owner steps (procedures handed to the lead), keep to the following.
+  - Do not use a specific line of make output to judge success or failure. Shape it so it can be passed when the verdict
+    line does not appear (a time or path field).
+  - Do not assume that the body of a record decryptable only with break-glass can be read read-only. Confirm with
+    head-object (version, retention, KMS), the plan's diagnostic lines, and the digest copy.
+- A setup entry point that writes back a lost value (an entry point that writes to AWS) first judges the state with a
+  read, and writes in a form that does not overwrite (do not add `--overwrite` to ssm put-parameter). When the candidates
+  cannot be narrowed to one, fail without writing. Add `prevent_destroy` on the side that caused the loss.
 
 ## 2. Terraform
 
-- 宣言の値の一覧（NotAction・鍵の利用者など）を変えるときは、写しの全部（policies・access・
-  `conftest/plan/decl.json`・tftest）と件数の期待値を一緒に直す。
-- 公開の出力を消すのは破壊的変更である。experimental の usecase は ADR-0102 決定21 で免除されるが、stable は
-  v1.0.0 の後に入れられない。
-- 出力を消しても、手順書がその resource を名前で読んでいるなら、名前の Unit Test に名前の assert を足して固定する。
-  README の Contract の行も、指すテストのファイルと件数を一緒に直す。
-- variable の validation がほかの object を読むのは Terraform 1.9.0 から、`strcontains` は 1.5.0 から。usecase の
-  `required_version` が低いままでも手元では通るので、参照したらその usecase の `versions.tf` と README の版の行を
-  上げ、公開契約の破壊的変更として本文とリリースノートの担当へ載せる。
-- 付与の `policy_arn` は `each.value` でなく、管理 policy の instance への直の参照で書く（`scripts/aws/tf-local` の Go の
-  テストが形を検査する）。
-- 権限と、その権限で作る resource は、同じ PR・同じ昇格に入れてよい。IAM の反映の遅れで初回の apply が AccessDenied
-  で落ちたら、失敗した job を走らせ直す（CloudTrail の拒否の時刻が同じ apply の権限の更新の直後なら反映待ち、
-  走らせ直しも落ちるなら権限の不足）。権限が実際の要求の形（ARN・条件キーの多値）に合うかは、昇格の前に
-  simulate-principal-policy で確かめる手順を本文に置く。手順の正本は `docs/setup/bootstrap.md`。
-- simulate がすべて allowed でも実際の呼び出しが拒まれることがある（条件キーが一部の resource の評価にしか付かない
-  など）。simulate は値をすべての resource に渡すので、この違いは見えない。
-- Terraform を上げると、`scripts/aws/tf-local` の lock の形の見張りが落ちる（意図した見張り）。上流の
-  `internal/states/statemgr/locker.go` と s3 の backend の差分を比べてから定数を上げる。
-- HashiCorp の SHA256SUMS の署名は、ホストに gpg が無くても検証できる。`scripts/go.mod` が既に依存する
-  ProtonMail/go-crypto の `openpgp.CheckDetachedSignature` を使う使い捨ての Go の module で照らし、主鍵の fingerprint を
-  公式の頁の値と突き合わせる。
+- When you change a list of declared values (NotAction, key users, and so on), fix all the copies (policies, access,
+  `conftest/plan/decl.json`, tftest) and the expected counts together.
+- Removing a public output is a breaking change. An experimental usecase is exempt under ADR-0102 decision 21, but a
+  stable one cannot take it after v1.0.0.
+- Even after removing an output, if a runbook reads that resource by name, pin it by adding a name assert to the
+  name's Unit Test. Fix the README's Contract row together with the test file and the count it points to.
+- A variable's validation can read other objects from Terraform 1.9.0, and `strcontains` exists from 1.5.0. It passes
+  locally even when the usecase's `required_version` stays low, so when you use them, raise that usecase's
+  `versions.tf` and the README's version line, and pass it to the body and to whoever owns the release notes as a
+  breaking change of the public contract.
+- Write the `policy_arn` of an attachment as a direct reference to the managed policy instance, not as `each.value`
+  (a Go test in `scripts/aws/tf-local` checks the shape).
+- A permission and the resource created with that permission may go in the same PR and the same promotion. If the first
+  apply fails with AccessDenied because of IAM propagation delay, re-run the failed job (if the CloudTrail denial time is
+  right after the same apply's permission update, it is waiting for propagation; if the re-run also fails, the
+  permission is insufficient). Put in the body the procedure to confirm with simulate-principal-policy, before the
+  promotion, that the permission matches the actual request's shape (ARN, multi-valued condition keys). The canonical
+  procedure is `docs/setup/bootstrap.md`.
+- Even when simulate shows everything allowed, the actual call can be denied (a condition key attached to the evaluation
+  of only some resources, and so on). simulate passes the value to every resource, so this difference is invisible.
+- Upgrading Terraform fails the lock-shape watch in `scripts/aws/tf-local` (an intended watch). Compare upstream
+  `internal/states/statemgr/locker.go` and the s3 backend's diff before raising the constant.
+- HashiCorp's SHA256SUMS signature can be verified even without gpg on the host. Check it with a throwaway Go module
+  that uses `openpgp.CheckDetachedSignature` of ProtonMail/go-crypto, which `scripts/go.mod` already depends on, and
+  match the primary key fingerprint against the value on the official page.
 
-## 3. Policy（Rego）の書き方
+## 3. Writing Policy (Rego)
 
-- **boundary・policy の上限は、「許すのはこの形だけ」の肯定の検査で書く。** 否定の検査は思いついた悪い形しか落とさず、
-  ワイルドカード、条件の欠落、Action の足しすぎ、NotAction・NotResource が黙って通る。
-  - 許す文の形を全部名指す: Action の集合の完全一致、Resource は1つで完全な形、Condition の演算子と key と値、
-    NotAction・NotResource の不在。
-  - 語彙は既存の定数を参照し、写しを作らない。
-  - 負例は1つの性質だけを崩し、残りは正しい形に保つ。規則の条件を1つずつ外す変異で、対応する負例が落ちることを
-    確かめる。
-- **plan の規則で、書かない欄を `== null` と比べない。** 実の AWS Provider は、state から読み戻した値で書かない欄を
-  空の値（`""`・`0`・`{}`）で出す。作成の plan でも、set の block の要素の文字列の欄は `""` で出る。mock の plan は
-  どれも `null`。「持たない」を期待する欄は、null と空の値を同じに読む helper を欄を名指して使い、Unit Test に mock の
-  形・実の作成の形・在る資源の形の3つの入力を置く。
-- Rego の宣言から例外の経路を外したら fixture を見直す。外した経路に頼る fixture が落ちる。
-- 実環境の受け入れのために実物の制御ファイルを読むテストを足すときは、受け入れの規則が「揃って在る」「揃って無い」の
-  両方で通り、片方だけなら落ちる形にする。後片付けの PR がテストを書き換えずに通り、外し忘れも落ちる。
+- **Write boundary and policy ceilings as positive checks: "only this form is allowed".** A negative check fails only the
+  bad forms you thought of, and wildcards, missing conditions, too many Actions, NotAction and NotResource pass
+  silently.
+  - Name every form of allowed statement: exact match of the Action set, a single Resource in complete form, the
+    Condition operator, key and value, and the absence of NotAction and NotResource.
+  - Reference existing constants for the vocabulary; do not make copies.
+  - Each negative case breaks only one property and keeps the rest in the correct form. Confirm with mutations that
+    remove the rule's conditions one at a time that the matching negative case fails.
+- **In plan rules, do not compare unwritten fields with `== null`.** The real AWS Provider emits unwritten fields as
+  empty values (`""`, `0`, `{}`) for values read back from state. Even in a create plan, string fields of elements of
+  set blocks come out as `""`. A mock plan emits `null` for all of them. For fields expected "not to have" a value, use a
+  helper that reads null and empty values the same, naming the field, and put three inputs in the Unit Test: the mock
+  shape, the real create shape, and the shape of an existing resource.
+- When you remove an exception path from a Rego declaration, review the fixtures. Fixtures that rely on the removed path
+  fail.
+- When you add a test that reads the real control file for acceptance in the real environment, shape it so the
+  acceptance rules pass both when "all are present" and when "all are absent", and fail when only one side is. The
+  cleanup PR then passes without rewriting the test, and a forgotten removal fails too.
 
-## 4. ops-migrate の移行のファイル
+## 4. ops-migrate migration files
 
-- 移行のファイルの ARN のアカウントは `${account_id}` で書く。`ops/control.json` の `re:` の式は要素の全体に当たる。
-- 試験のために足したルールとファイルを外す PR は、足した PR の前の commit との `git diff -- ops/` が空になることで
-  戻し切ったと確かめる。
-- 後片付けで移行のファイルを残すか外すかは、`scripts/aws/ops-migrate` のテストがパスを指定して読むかで決める。読むものは
-  ルールと権限だけ外して残し、読まれないものは外す。残す理由を本文に書く。
+- Write the account in the ARNs of migration files as `${account_id}`. An `re:` expression in `ops/control.json` matches
+  the whole element.
+- For a PR that removes rules and files added for a trial, confirm that the reversal is complete by
+  `git diff -- ops/` against the commit before the adding PR being empty.
+- Whether cleanup keeps or removes a migration file is decided by whether the tests of `scripts/aws/ops-migrate` read it
+  by path. Keep the ones that are read, removing only their rules and permissions, and remove the ones that are not read.
+  Write the reason for keeping them in the body.
 
-## 5. AWS の CLI と JSON
+## 5. AWS CLI and JSON
 
-- AWS CLI の JSON を Go で照合するときは、欄を string・bool で受けると欠落・null・空が同じ値に潰れる。`*string`・
-  `*bool` で受けて欠落と null を拒み、空と欠落を区別するテストを置く。
-- aws-cli の引数の検査は、省略形・`=` の形・`--cli-input-json`・`file://`・alias を受けることを前提にする。`--debug`
-  の出力には session token が出る。確かめは偽の endpoint で行う。
+- When matching AWS CLI JSON in Go, receiving fields as string or bool collapses missing, null and empty into the same
+  value. Receive them as `*string` or `*bool`, reject missing and null, and put a test that tells empty from missing.
+- Checks of aws-cli arguments assume that it accepts short forms, the `=` form, `--cli-input-json`, `file://` and
+  aliases. The output of `--debug` shows the session token. Confirm with a fake endpoint.
