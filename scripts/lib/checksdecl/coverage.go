@@ -414,9 +414,6 @@ var AlwaysRun = []AlwaysRunCheck{
 	// remover:end
 	{Name: "promotion-compat", Reason: "読む場所をデプロイブランチの先頭のコードが決め、先頭は Pull Request と無関係に動く"},
 	{Name: "trivy-release-gate", Reason: "bases が deploy なので、線宛ての gate では paths より先に外れる。デプロイブランチでは deploy-gate が無条件に呼ぶ"},
-	// sonarcloud:begin
-	{Name: "sonarcloud", Reason: "走査は docs と Markdown を除く木の全体（テストの *_test.go と *.tftest.hcl も別に取り込む）で、否定の glob が無いので、省けるのは docs と直下の Markdown だけの変更に限られる"},
-	// sonarcloud:end
 	{Name: "trivy-config", Reason: "Trivy の config の走査の Ansible が、拡張子の無いファイルをどこからでも読む（iac-scan trivy-paths が確かめる）"},
 }
 

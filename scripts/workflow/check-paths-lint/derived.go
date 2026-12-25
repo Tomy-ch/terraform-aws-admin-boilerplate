@@ -1,0 +1,192 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"maps"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"scripts/lib/atomicwrite"
+	"scripts/lib/checksdecl"
+	"scripts/lib/checkset"
+	"scripts/lib/goimports"
+	"scripts/lib/lintreport"
+	"scripts/lib/makedb"
+	"scripts/lib/xerrors"
+)
+
+// 検査の paths のうち、導く部分の頭。scripts/lib の package は道具の import から、.makefiles の mk は make の入口から導く。
+const (
+	libPrefix = "scripts/lib/"
+	mkPrefix  = ".makefiles/"
+	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-n でも $(MAKE) を含む
+	// recipe の行が実行される。
+	dbSentinel = "__check_paths_db__"
+)
+
+// deriver は、検査 c の paths のあるべき並びを導き、導く途中で見つけた食い違いを文で返します。
+type deriver func(repo string, c checksdecl.Check, db makedb.DB, tracked []string) (want, findings []string, err error)
+
+// derivers は、paths を導く検査。広い glob のままだと、検査が読まない入力の変更でも走る。
+var derivers = map[string]deriver{
+	"terraform-gates": func(repo string, c checksdecl.Check, db makedb.DB, _ []string) ([]string, []string, error) {
+		return derivePaths(repo, c, ".github/workflows/terraform-gates.yaml", db)
+	},
+}
+
+var (
+	toolGlob  = regexp.MustCompile(`^scripts/([a-z0-9-]+/[a-z0-9-]+)/\*\*$`)
+	toolCall  = regexp.MustCompile(`RUN_SCRIPT[A-Z_]*,([a-z0-9-]+/[a-z0-9-]+)`)
+	errMakeDB = xerrors.New("make のデータベースを読めません")
+)
+
+// dbFunc は、リポジトリ repo の make のデータベースを返します。
+type dbFunc func(repo string) (makedb.DB, error)
+
+// makeDatabase は、`make -p -q RUNNER_MODE=host <dbSentinel>` の出力を読みます。入口が無いことによる終了だけを受け入れ、
+// ほかの失敗は errMakeDB にする。
+func makeDatabase(repo string) (makedb.DB, error) {
+	cmd := exec.CommandContext(context.Background(), "make", "-p", "-q", runnerHost, dbSentinel)
+	cmd.Dir = repo
+	cmd.Env = childEnv(cmd.Environ())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if err != nil && !strings.Contains(stderr.String(), dbSentinel) {
+		return makedb.DB{}, xerrors.Wrapf(errMakeDB, "%v: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	db, perr := makedb.Parse(stdout.String())
+	if perr != nil {
+		return makedb.DB{}, xerrors.Join(errMakeDB, perr)
+	}
+	return db, nil
+}
+
+// entryTargets は、workflow の make の起動の行 calls から、option と変数の代入を除いた入口を返します。
+func entryTargets(calls []string) []string {
+	var out []string
+	for _, c := range calls {
+		words := strings.Fields(c)
+		for _, w := range words[1:] {
+			if strings.HasPrefix(w, "-") || strings.Contains(w, "=") {
+				continue
+			}
+			if !slices.Contains(out, w) {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
+}
+
+// checksetTargets は、recipe が検査の組の道具（release/check-set）を起動するとき、その組の入口を返します。組の名前は
+// 規則の名前（-set $@）。
+func checksetTargets(target string, recipe []string) ([]string, error) {
+	if !strings.Contains(strings.Join(recipe, "\n"), "release/check-set") {
+		return nil, nil
+	}
+	return checkset.Targets(target)
+}
+
+// derivePaths は、検査 c の paths を、手で書く部分（scripts/lib と .makefiles の外）の並びのまま、道具の import の閉包の
+// scripts/lib の package と、make の入口から辿った .makefiles の mk を字の順に続けたものにして返します。make の recipe が
+// 起動する道具が paths に無ければ、その文を findings に返す —— 道具の入力が paths に無いと、その変更で検査が走らない。
+func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB) (want, findings []string, err error) {
+	calls, err := workflowMakeCalls(repo, workflow, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	targets := entryTargets(calls)
+	if len(targets) == 0 {
+		return nil, nil, xerrors.Wrapf(errUnreadable, "%s に make の起動がありません", workflow)
+	}
+	reach, err := db.Reach(targets, checksetTargets)
+	if err != nil {
+		return nil, nil, xerrors.Join(errMakeDB, err)
+	}
+	var manual, tools []string
+	for _, p := range c.Paths {
+		if strings.HasPrefix(p, libPrefix) || strings.HasPrefix(p, mkPrefix) {
+			continue
+		}
+		manual = append(manual, p)
+		if m := toolGlob.FindStringSubmatch(p); m != nil {
+			tools = append(tools, "scripts/"+m[1])
+		}
+	}
+	for _, text := range reach.Texts {
+		for _, m := range toolCall.FindAllStringSubmatch(text, -1) {
+			if t := "scripts/" + m[1]; !slices.Contains(tools, t) {
+				findings = append(findings, fmt.Sprintf("検査 %s の make の入口が起動する道具 %s が paths にありません（%s/** を足してください）", c.Name, t, t))
+				tools = append(tools, t)
+			}
+		}
+	}
+	deps, err := goimports.Closure(repo, tools)
+	if err != nil {
+		return nil, nil, xerrors.Join(errUnreadable, err)
+	}
+	want = slices.Clone(manual)
+	for _, d := range deps {
+		if strings.HasPrefix(d+"/", libPrefix) {
+			want = append(want, d+"/**")
+		}
+	}
+	for _, f := range reach.Files {
+		if strings.HasPrefix(f, mkPrefix) {
+			want = append(want, f)
+		}
+	}
+	return want, findings, nil
+}
+
+// derived は、ders の各検査の paths のあるべき並びを導き、宣言と違うものと導く途中の食い違いを findings に返します。
+// 検査が宣言に無ければ errUnreadable —— 照らす相手が無いまま通さない。
+func derived(repo string, decl checksdecl.Decl, db makedb.DB, tracked []string, ders map[string]deriver) (map[string][]string, []lintreport.Finding, error) {
+	wants := map[string][]string{}
+	var findings []lintreport.Finding
+	for _, name := range slices.Sorted(maps.Keys(ders)) {
+		i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == name })
+		if i < 0 {
+			return nil, nil, xerrors.Wrapf(errUnreadable, "paths を導く検査 %s が宣言にありません", name)
+		}
+		want, msgs, err := ders[name](repo, decl.Checks[i], db, tracked)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, m := range msgs {
+			findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: m})
+		}
+		if !slices.Equal(decl.Checks[i].Paths, want) {
+			findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: fmt.Sprintf(
+				"検査 %s の paths が、導いたものと違います（make check-paths-apply で書き直します）", name)})
+		}
+		wants[name] = want
+	}
+	return wants, findings, nil
+}
+
+// apply は、derivers の各検査の paths を導いたものに替えて、宣言を書き直します。
+func apply(repo string, decl checksdecl.Decl, wants map[string][]string) error {
+	for i, c := range decl.Checks {
+		if w, ok := wants[c.Name]; ok {
+			decl.Checks[i].Paths = w
+		}
+	}
+	raw, err := checksdecl.Format(decl)
+	if err != nil {
+		return err
+	}
+	if _, err := checksdecl.Parse(raw); err != nil {
+		return xerrors.Join(errUnreadable, err)
+	}
+	if err := atomicwrite.Apply(map[string]string{filepath.Join(repo, checksdecl.File): string(raw)}, 0o644); err != nil {
+		return xerrors.Wrapf(errUnreadable, "%s を書けません: %v", checksdecl.File, err)
+	}
+	return nil
+}

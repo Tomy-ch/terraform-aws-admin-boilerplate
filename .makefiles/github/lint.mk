@@ -82,9 +82,13 @@ actions-mise-pin-lint:
 runner-token-lint:
 	@$(call RUN_SCRIPT,workflow/runner-token-lint,)
 
-.PHONY: check-paths-lint ## 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持つことを検査（ADR-0603 決定17）
+.PHONY: check-paths-lint ## 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持ち、導く検査の paths が導いたものと一致することを検査（ADR-0603 決定17）
 check-paths-lint:
 	@$(call RUN_SCRIPT,workflow/check-paths-lint,)
+
+.PHONY: check-paths-apply ## 検査の宣言のうち paths を導く検査の paths を、道具の import の閉包・make の入口から辿った mk・追跡しているファイルから導いて書く
+check-paths-apply:
+	@$(call RUN_SCRIPT,workflow/check-paths-lint,-apply)
 
 .PHONY: go-modules-lint ## Go のモジュールの取得が go-modules の action を通り、復元した cache を go.sum と突き合わせることを検査
 go-modules-lint:
