@@ -6,7 +6,7 @@
 .PHONY: secret-scan ## push 予定の commit 範囲に秘密が無いことを検査
 secret-scan: export RANGE_FROM = $(call literal_value,COMMITLINT_FROM)
 secret-scan:
-	@$(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan gitleaks-range -from "$$RANGE_FROM"
+	@$(RANGE_FROM_RESOLVE) && $(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan gitleaks-range -from "$$RANGE_FROM"
 
 .PHONY: secret-scan-line ## HEAD から届く履歴を走査（線への push。ADR-0302 決定6）
 secret-scan-line:
