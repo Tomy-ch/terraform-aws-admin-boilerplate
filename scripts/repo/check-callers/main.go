@@ -1,5 +1,5 @@
-// Package main は、検査の宣言（.github/settings/checks.json）から、定期の検証などの、検査を呼ぶ workflow の呼び出しの
-// job と集める job の needs を書き換えるツール。生成の規則と印は scripts/lib/checkcallers が持ち、照合は
+// Package main は、検査の宣言（.github/settings/checks.json）から、手動の検証などの、検査を呼ぶ workflow の呼び出しの
+// job を書き換えるツール。生成の規則と印は scripts/lib/checkcallers が持ち、照合は
 // required-check-lint が同じ規則で行う。
 //
 //	apply  対象の workflow（checkcallers.Targets）の印の間を書き換える（ネットワークを使わない）
@@ -65,7 +65,7 @@ func run(args []string, root string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		next, err := t.Replace(src, r)
+		next, err := checkcallers.Replace(src, r)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s", t.File)
 		}

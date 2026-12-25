@@ -17,7 +17,6 @@ import (
 	"scripts/lib/testenv"
 )
 
-// fixturePlan は、fixtureTree の木から作った plan を返します。
 func fixturePlan(t *testing.T) (string, []string, plan) {
 	t.Helper()
 	root, list := fixtureTree(t)
@@ -26,7 +25,6 @@ func fixturePlan(t *testing.T) (string, []string, plan) {
 	return root, list, p
 }
 
-// withExcluded は、d に、[removedtree.Excluded] の名前のうち無いものを、線の検証の検査として足した写しを返します。
 func withExcluded(d checksdecl.Decl) checksdecl.Decl {
 	yes := true
 	out := checksdecl.Decl{Checks: slices.Clone(d.Checks)}
@@ -43,7 +41,6 @@ func withExcluded(d checksdecl.Decl) checksdecl.Decl {
 	return out
 }
 
-// withDerived は、d に除外の名前を足し、[removedtree.Check] の paths を root の木から導いたものにした写しを返します。
 func withDerived(t *testing.T, root string, p plan, d checksdecl.Decl) checksdecl.Decl {
 	t.Helper()
 	out := withExcluded(d)
@@ -101,12 +98,12 @@ func Test_afterContent(t *testing.T) {
 func Test_withoutCallerRegions(t *testing.T) {
 	t.Parallel()
 
-	src := "# x\njobs:\n  # check-callers:begin jobs\n  call-scan:\n  # check-callers:end\n  notify-failure:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"
+	src := "# x\njobs:\n  # check-callers:begin jobs\n  call-scan:\n  # check-callers:end\n  tail:\n"
 	t.Run("check-callers の workflow は印の間だけを空にする", func(t *testing.T) {
 		t.Parallel()
 		got, err := withoutCallerRegions(".github/workflows/scheduled-verify.yaml", src)
 		require.NoError(t, err)
-		assert.Equal(t, "# x\njobs:\n  # check-callers:begin jobs\n  # check-callers:end\n  notify-failure:\n    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", got)
+		assert.Equal(t, "# x\njobs:\n  # check-callers:begin jobs\n  # check-callers:end\n  tail:\n", got)
 	})
 	t.Run("ほかのファイルはそのまま返す", func(t *testing.T) {
 		t.Parallel()
@@ -125,7 +122,7 @@ func Test_withoutCallerRegions(t *testing.T) {
 func Test_checkLeftovers(t *testing.T) {
 	t.Parallel()
 
-	// leftoverTree は、取り除いた後に「scan」が残るファイルと残らないファイルを持つ木。
+	// leftoverTree は、追加のファイルのパスも照合の一覧に入れる。
 	leftoverTree := func(t *testing.T, extra map[string]string) (string, []string, plan) {
 		t.Helper()
 		root, list, p := fixturePlan(t)
@@ -148,8 +145,7 @@ func Test_checkLeftovers(t *testing.T) {
 		t.Run("check-callers の印の間の名前は残りに数えない", func(t *testing.T) {
 			t.Parallel()
 			root, list, p := leftoverTree(t, map[string]string{".github/workflows/scheduled-verify.yaml": "jobs:\n" +
-				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
-				"  notify-failure:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n"})
 			require.NoError(t, checkLeftovers(root, fixtureDomains, list, p))
 		})
 
@@ -201,8 +197,7 @@ func Test_checkLeftovers(t *testing.T) {
 		t.Run("check-callers の workflow でも、印の外の名前は落とす", func(t *testing.T) {
 			t.Parallel()
 			root, list, p := leftoverTree(t, map[string]string{".github/workflows/scheduled-verify.yaml": "# scan を呼ぶ\njobs:\n" +
-				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
-				"  notify-failure:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n"})
 			err := checkLeftovers(root, fixtureDomains, list, p)
 			require.ErrorIs(t, err, errLeftover)
 			assert.Contains(t, err.Error(), ".github/workflows/scheduled-verify.yaml（scan）")
@@ -219,8 +214,7 @@ func Test_checkLeftovers(t *testing.T) {
 		t.Run("check-callers の workflow でない同じ名前のファイルは印の間も照らす", func(t *testing.T) {
 			t.Parallel()
 			root, list, p := leftoverTree(t, map[string]string{"docs/scheduled-verify.yaml": "jobs:\n" +
-				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
-				"  notify-failure:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
+				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n"})
 			err := checkLeftovers(root, fixtureDomains, list, p)
 			require.ErrorIs(t, err, errLeftover)
 			assert.Contains(t, err.Error(), "docs/scheduled-verify.yaml（scan・.github/workflows/scan.yaml）")
