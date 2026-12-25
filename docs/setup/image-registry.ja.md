@@ -8,7 +8,7 @@ dev・stg・prd の workload root が `image-registry` を呼び、CI の apply 
 
 | 実施者 | 担当 |
 | --- | --- |
-| 発火側のリポジトリの管理者 | 4つの environment を置き、保護すること |
+| 発火側のリポジトリの管理者 | 3つの environment を置き、保護すること |
 | このリポジトリの管理者 | env の root が image-registry を呼ぶ Pull Request の merge と、apply の後に発火側へ値を渡すこと |
 
 environment を置くのは、image-registry を呼ぶ変更を含む最初の昇格の Pull Request を merge する前である。push の role が先にできると、発火側の workflow が名指した名前の environment が、保護なしで作られうる。
@@ -35,7 +35,7 @@ gh api repos/Tomy-ch/go-boilerplate/actions/oidc/customization/sub
 
 ### 3.1 environment が在るかを、一覧で確かめる
 
-一覧を読めることを確かめ、4つの名前のそれぞれが在るかを、一覧に名前が在るかどうかで見分ける。名前ごとの取得（`GET .../environments/<名前>`）の応答は、無いときの status code を GitHub の REST の文書が載せないので、在るかの判定に使わない。
+一覧を読めることを確かめ、3つの名前のそれぞれが在るかを、一覧に名前が在るかどうかで見分ける。名前ごとの取得（`GET .../environments/<名前>`）の応答は、無いときの status code を GitHub の REST の文書が載せないので、在るかの判定に使わない。
 
 ```sh
 names=$(gh api --paginate repos/Tomy-ch/go-boilerplate/environments --jq '.environments[].name') && for e in dev stg prd; do printf '%s\n' "$names" | grep -qx "$e-publish" && echo "$e-publish: 在る" || echo "$e-publish: 無い"; done
@@ -60,7 +60,7 @@ JSON
 
 ### 3.3 保護を確かめる
 
-4つの名前のそれぞれで、reviewer と deployment branch policy を読む。
+3つの名前のそれぞれで、reviewer と deployment branch policy を読む。
 
 ```sh
 for e in dev stg prd; do gh api "repos/Tomy-ch/go-boilerplate/environments/$e-publish" --jq "{name, reviewers: [.protection_rules[] | select(.reviewers) | .reviewers[].reviewer.id], branch: .deployment_branch_policy}"; done
