@@ -61,12 +61,12 @@ type fakeGit struct {
 	rng     string
 	files   []string
 	numstat []string
-	// mb と mbErr は、merge-base の答え。どちらも無ければ base をそのまま返す。
+	// mb と mbErr の既定動作は fakeGit.mergeBase を参照。
 	mb    string
 	mbErr error
 }
 
-// mergeBase は、merge-base の答え。mb と mbErr のどちらも無ければ base をそのまま返す。
+// mergeBase は、mb か mbErr が在ればその組を返し、どちらも無ければ base を返す。
 func (f fakeGit) mergeBase(base, _ string) (string, error) {
 	if f.mbErr != nil || f.mb != "" {
 		return f.mb, f.mbErr
@@ -115,7 +115,6 @@ func repoOf(declBody string, files map[string]string) fakeGit {
 	return fakeGit{trees: map[string]map[string]string{"base": base, "head": head}, rng: "base...head", files: slices.Sorted(maps.Keys(files))}
 }
 
-// removedGoHead は、base（repoDecl）の検査 go を外し、go の paths に当たるファイルを変えた Pull Request の木。
 var removedGoHead = map[string]string{
 	"a/b.go":        "package b\n",
 	checksdecl.File: `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`,
@@ -168,7 +167,6 @@ func Test_run(t *testing.T) {
 		return append([]string{sub, "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0"}, extra...)
 	}
 
-	// pollPR は、head の pull_request の run として rs を返す API で、prArgs の poll に extra を足して行う。
 	pollPR := func(t *testing.T, g fakeGit, extra []string, out *bytes.Buffer, rs ...wfRun) error {
 		t.Helper()
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(rs...))

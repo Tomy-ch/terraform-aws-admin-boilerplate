@@ -110,7 +110,6 @@ func attributed(list runsLister, pulls pullsLister, own ownPull) runsLister {
 	}
 }
 
-// unattached は、run がどの Pull Request にも結び付いていないかを返す。
 func (r wfRun) unattached() bool { return len(r.pulls()) == 0 }
 
 // ownsHead は、head のブランチを own と共にする Pull Request の一覧 ps から、own の head の commit の run を own のものと決められるかを

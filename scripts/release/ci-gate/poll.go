@@ -222,12 +222,11 @@ func realClock() clock {
 	}
 }
 
-// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。w.created より staleMargin 前
-// より前に作られた run は数えない。w.deadline までに決まらなければ、待っている検査を名指して errTimeout にする。rate limit で
-// 待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す。API の一時的な失敗は、maxTransient 回続くまで問い合わせ直す
-// （どれも時間切れを数える）。問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。
-// 判定が決まらなかった問い合わせの後と、rate limit で待つ前は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、
-// 取り消された run でも進み具合が残る。
+// pollRuns は、検査 exps の run を q で問い合わせ、判定が決まるまで待つ。w.created より staleMargin 前より前の run は数えない。
+// w.deadline までに決まらなければ、待っている検査を名指して errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に
+// 変わったら問い合わせ直す。API の一時的な失敗は、maxTransient 回続くまで問い合わせ直す。判定が未確定で、残りが rateFloor を
+// 切っていれば reset まで待つ。待ちと問い合わせ直しも期限に含む。判定が決まらなかった問い合わせの後と、rate limit で待つ前は、
+// 待っている検査を out へ書く（[progress]）。最後の判定の表の行を返す。表を書く前に run が取り消されても、経過はログに残る。
 func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, w window, out io.Writer) ([]row, error) {
 	deadline := w.deadline
 	var last []row
@@ -276,8 +275,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 	}
 }
 
-// progress は、問い合わせの途中の経過の書き手。待っている検査の並びが前に書いたものと変わったとき、または前に書いてから
-// progressEvery たったときだけ書く（20秒ごとの問い合わせのたびには書かない）。
+// progress は、待つ検査の並びが変わるか、前の出力から progressEvery たったときだけ経過を書く。
 type progress struct {
 	w    io.Writer
 	last string
@@ -320,7 +318,7 @@ func (r *retries) again(err error) bool {
 	return true
 }
 
-// window は、問い合わせの時間の枠。created は gate の run の作成で、再実行しても最初の試行の時刻のまま。start は gate の job の
+// window は、問い合わせの時間の枠。created は gate の run の作成で、再実行しても最初の試行の時刻のまま。start はこのプログラムの
 // 起動で、再実行のたびに新しくなる。古い run は created で外し、未起動と時間切れは start から数える（ADR-0603 決定17・18）。
 type window struct {
 	created, start, deadline time.Time

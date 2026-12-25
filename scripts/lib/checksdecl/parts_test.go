@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// partsDecl は、部分を持つ検査 bundle と、部分を持たない検査 solo の宣言。bundle の paths は部分の paths の和。
 const partsDecl = `{"checks": [
 	{"name": "solo", "workflow": "solo.yaml", "paths": ["s/**"], "scope": "tree", "required": true},
 	{"name": "bundle", "workflow": "bundle.yaml", "paths": ["a/**", "b/**", "shared"], "scope": "tree", "required": true, "parts": [

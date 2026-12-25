@@ -39,7 +39,6 @@ func (f *fakeClock) clock() clock {
 // t0 は、試しの gate の run が作られた時刻で、試しの時計の始まり。
 var t0 = time.Unix(1_000_000, 0)
 
-// fromT0 は、run の作成と起動がどちらも t0 の gate の時間の枠。
 var fromT0 = window{created: t0, start: t0, deadline: t0.Add(pollTimeout)}
 
 func newFakeClock() *fakeClock { return &fakeClock{t: t0} }
@@ -50,10 +49,8 @@ const (
 	wfB     = ".github/workflows/b.yaml"
 )
 
-// prQuery は、試しの Pull Request の問い合わせ。
 var prQuery = runsQuery{headSHA: headSHA, event: "pull_request"}
 
-// prTarget は、試しの Pull Request の宛先。
 const prTarget = "release/v0.2.0"
 
 func done(id int64, path, conclusion string) wfRun {
@@ -71,7 +68,6 @@ func pullsTo(bases ...string) *[]runPull {
 	return &out
 }
 
-// ambiguousOf は、r に宛先が曖昧の印を付ける。
 func ambiguousOf(r wfRun) wfRun {
 	r.ambiguous = true
 	return r
@@ -83,7 +79,6 @@ func running(id int64, path string) wfRun {
 	return r
 }
 
-// createdAt は、r の作成時刻を t0 から d ずらす。
 func createdAt(r wfRun, d time.Duration) wfRun {
 	r.CreatedAt = t0.Add(d)
 	return r
@@ -761,7 +756,6 @@ func fakeAPI(list runsLister) (runsAPI, *int64) {
 	}, jobs: func(context.Context, int64) ([]runJob, int, error) { return nil, 0, nil }}, &got
 }
 
-// ciEnv は、gate の run の ID を持つ環境変数。
 var ciEnv = envOf(map[string]string{"GITHUB_RUN_ID": "42"})
 
 // prEnv は、head が head の Pull Request 7（リポジトリ 100 のブランチ feature/x から）の gate の環境変数。
@@ -1332,7 +1326,6 @@ func Test_planPR(t *testing.T) {
 	})
 }
 
-// flakyWriter は、最初の fail 回の書き込みを誤りにし、その後は w へ書く。
 type flakyWriter struct {
 	fail int
 	w    io.Writer

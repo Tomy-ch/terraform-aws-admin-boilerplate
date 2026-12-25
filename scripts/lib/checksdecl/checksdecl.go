@@ -34,14 +34,13 @@ const (
 var (
 	// ErrDecl は、宣言を読めないか、形が誤っていることを表す。
 	ErrDecl = xerrors.New("検査の宣言を解釈できません")
-	// ErrNoChecks は、宣言に検査が1つも無いことを表す。gate が何も見ずに成功する形なので、合格と区別する。
+	// ErrNoChecks は、宣言に検査が1つも無いことを表す（ADR-0702 決定13）。
 	ErrNoChecks = xerrors.New("検査の宣言に検査がありません")
 
 	nameRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	workflowRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.yaml$`)
 	envRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
-	// declKeys は、宣言の object が持てるキー（[Decl]・[Check]・[Part] の json の名前）。
 	declKeys = map[string]bool{
 		"checks": true, "name": true, "workflow": true, "paths": true, "scope": true, "required": true, "plan_env": true,
 		"bases": true, "contexts": true, "parts": true, "select": true,

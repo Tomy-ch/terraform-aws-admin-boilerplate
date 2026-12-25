@@ -111,7 +111,6 @@ type Version struct {
 var versionRe = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 
 // ParseVersion は、[VersionForm] の形の s を読みます。形が違うか、桁が int に収まらなければ ok は false。
-// プレリリースとビルドメタデータは受け付けない。
 func ParseVersion(s string) (Version, bool) {
 	m := versionRe.FindStringSubmatch(s)
 	if m == nil {
@@ -212,10 +211,8 @@ func (b Branches) DeployForBranch(branch string) (DeployBranch, bool) {
 // ErrNoEnv は、env を持たないデプロイブランチが宣言にあることを表す。[ErrDeclaration] の一種である。
 var ErrNoEnv = xerrors.Wrap(ErrDeclaration, "env を持たないデプロイブランチがあります")
 
-// RequireEnv は、デプロイブランチがどれも env を持つことを確かめ、持たないものがあれば [ErrNoEnv] を返します
-// （ADR-0603 決定36）。デプロイブランチへの経路の検査（決定31）は、env を持つデプロイブランチの ruleset が required とする
-// check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。[Validate] には含めない —— 読み手のうち、
-// デプロイブランチを作るか保護設定を生成する道具（repo-settings・repo-setup）が、書き込みの前に呼ぶ。
+// RequireEnv は、env を持たないデプロイブランチがあれば [ErrNoEnv] を返します（ADR-0603 決定36）。
+// [Validate] とは別に、デプロイブランチを作るか保護設定を生成する道具が書き込みの前に呼びます。
 func (b Branches) RequireEnv() error {
 	for _, d := range b.Deploy {
 		if d.Env == "" {
@@ -269,8 +266,7 @@ func Read(path string) (Branches, error) {
 	return b, nil
 }
 
-// rejectNullAfter は、path の宣言の deploy の要素の after の値が null なら ErrDeclaration を返します。
-// encoding/json は null を省略と同じ nil にするので、書いたつもりの宣言が、宣言なしとして通る。
+// encoding/json は after の null と省略を同じ nil にするため、明示的な null は別に検出します。
 func rejectNullAfter(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -378,8 +374,6 @@ func validateAfter(b Branches) error {
 	return nil
 }
 
-// validateAfterOf は、after を持つ1つの entry d について validateAfter の条件を確かめます。byName は宣言の
-// デプロイブランチを名前で引きます。
 func validateAfterOf(d DeployBranch, byName map[string]DeployBranch) error {
 	if !d.ReleaseBase {
 		return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)

@@ -43,7 +43,6 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	require.NoError(t, json.NewEncoder(w).Encode(v))
 }
 
-// manyRuns は、ID が 1 から n の、別々の workflow のファイルの成功した run を返す。
 func manyRuns(n int) []wfRun {
 	var all []wfRun
 	for i := range n {

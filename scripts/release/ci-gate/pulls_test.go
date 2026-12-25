@@ -34,7 +34,6 @@ func pullOf(number int, head string, repo int64, base string) listedPull {
 	return p
 }
 
-// self は、fork（リポジトリ 100）のブランチ feature/x から prTarget へ出した、試しの Pull Request。
 var self = ownPull{number: 7, headSHA: headSHA, headRef: "feature/x", headRepo: 100, headOwner: "own", base: prTarget}
 
 // loose は、リポジトリ repo のブランチ branch の、どの Pull Request にも結び付かない run。
