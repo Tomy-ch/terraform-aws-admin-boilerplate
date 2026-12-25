@@ -331,14 +331,34 @@ func Test_headingAnchors(t *testing.T) {
 
 	t.Run("見出しの描画される文字からアンカーを作る", func(t *testing.T) {
 		t.Parallel()
-		got := headingAnchors([]string{"See [the guide](x.md#y)", "A &amp; B", "`code` *x*", "[`API`](guide.md)", "\\![Logo](ok.png)", "`[x](guide.md)`"})
-		assert.Equal(t, anchorSet{"see-the-guide": "h0", "a--b": "h1", "code-x": "h2", "api": "h3", "logo": "h4", "xguidemd": "h5"}, got)
+		got := headingAnchors([]string{"See [the guide](x.md#y)", "A &amp; B", "`code` *x*", "[`API`](guide.md)", "\\![Logo](ok.png)", "`[x](guide.md)`", "`[x](y)` [z](w)"})
+		assert.Equal(t, anchorSet{"see-the-guide": "h0", "a--b": "h1", "code-x": "h2", "api": "h3", "logo": "h4", "xguidemd": "h5", "xy-z": "h6"}, got)
 	})
 
 	t.Run("見出しが無ければ空", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, headingAnchors(nil))
 	})
+}
+
+func Test_plainCode(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "<T> and Init", plainCode("`<T>` and __Init__"), "code の中は字面のまま、外は描画される文字")
+}
+
+func Test_hideCodeSpans(t *testing.T) {
+	t.Parallel()
+
+	got, spans := hideCodeSpans("a `b` c ` d")
+	assert.Equal(t, "a \ue0100\ue011 c ` d", got, "閉じの無いバッククォートは退避しない")
+	assert.Equal(t, []string{"`b`"}, spans)
+}
+
+func Test_showCodeSpans(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "a `b` `c`", showCodeSpans("a \ue0100\ue011 \ue0101\ue011", []string{"`b`", "`c`"}))
 }
 
 func Test_plainHeading(t *testing.T) {

@@ -277,15 +277,58 @@ func headingAnchors(texts []string) anchorSet {
 // plainHeading は、見出しの Markdown の文字 t から、描画される文字を取り出します。inline code の中は字面のまま残し、
 // その外は plainText で読む。
 func plainHeading(t string) string {
-	// リンクの文字に inline code を含む見出し（[`API`](x.md)）は、先にリンクを文字だけにしてから code を分ける。リンクの
-	// 形が inline code の中だけにある見出し（`[x](y)`）は、code の字面を保つので置き換えない。
+	// リンクの文字に inline code を含む見出し（[`API`](x.md)）は、先にリンクを文字だけにしてから code を分ける。
+	// リンクの置き換えは inline code を印に退避してから当て、code の字面を保つ。
 	if inlineLinkOutsideCode(t) {
-		t = escapedRunes.Replace(t)
-		t = imageRe.ReplaceAllString(t, "")
-		t = inlineLinkRe.ReplaceAllString(t, "$1")
-		t = refUseRe.ReplaceAllString(t, "$1")
-		t = restoredEscapes.Replace(t)
+		hidden, spans := hideCodeSpans(escapedRunes.Replace(t))
+		hidden = imageRe.ReplaceAllString(hidden, "")
+		hidden = inlineLinkRe.ReplaceAllString(hidden, "$1")
+		hidden = refUseRe.ReplaceAllString(hidden, "$1")
+		t = restoredEscapes.Replace(showCodeSpans(hidden, spans))
 	}
+
+	return plainCode(t)
+}
+
+// hideCodeSpans は、t の inline code を印（私用領域の U+E010 と番号と U+E011）に置き換え、置き換えた code を返します。
+func hideCodeSpans(t string) (string, []string) {
+	var b strings.Builder
+	var spans []string
+	last := 0
+	for i := 0; i < len(t); {
+		if t[i] != '`' {
+			i++
+
+			continue
+		}
+		end := skipCode(t, i)
+		run := len(t[i:]) - len(strings.TrimLeft(t[i:], "`"))
+		if end == i+run {
+			i = end
+
+			continue
+		}
+		b.WriteString(t[last:i])
+		fmt.Fprintf(&b, "\ue010%d\ue011", len(spans))
+		spans = append(spans, t[i:end])
+		last, i = end, end
+	}
+	b.WriteString(t[last:])
+
+	return b.String(), spans
+}
+
+// showCodeSpans は、hideCodeSpans の印を、置き換えた code に戻します。
+func showCodeSpans(t string, spans []string) string {
+	for i, s := range spans {
+		t = strings.Replace(t, fmt.Sprintf("\ue010%d\ue011", i), s, 1)
+	}
+
+	return t
+}
+
+// plainCode は、見出しの文字 t の inline code の中を字面のまま残し、その外を plainText で読みます。
+func plainCode(t string) string {
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(t); {
