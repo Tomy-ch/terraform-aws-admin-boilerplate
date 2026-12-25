@@ -3370,6 +3370,8 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, err.Error(), "write GITHUB_OUTPUT")
 		})
 	})
+
+	t.Run("providerとバイパスのgate", runProviderAndBypassGate)
 }
 
 //nolint:paralleltest // GITHUB_TOKEN を t.Setenv で差し替えるため並列化できない

@@ -199,26 +199,7 @@ func Test_writeShared(t *testing.T) {
 		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, filepath.Join(parent, "publish")))
 	})
 
-	t.Run("書いている間に出力先へファイルが置かれたら、それを消さずに落とし、一時ディレクトリを残さない", func(t *testing.T) {
-		t.Parallel()
-
-		parent := t.TempDir()
-		dir := filepath.Join(parent, "publish")
-		intrude := func(name string, data []byte, perm fs.FileMode) error {
-			if filepath.Base(name) == metadataFile {
-				if err := os.WriteFile(dir, []byte("other"), 0o600); err != nil {
-					return err
-				}
-			}
-
-			return os.WriteFile(name, data, perm)
-		}
-		require.Error(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: intrude, rename: os.Rename}))
-		got, err := os.ReadFile(dir) //nolint:gosec // テストの一時ファイル
-		require.NoError(t, err)
-		assert.Equal(t, "other", string(got))
-		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
-	})
+	t.Run("書いている間に出力先へファイルが置かれたら、それを消さずに落とし、一時ディレクトリを残さない", writeSharedIntruded)
 
 	t.Run("親を作れなければ落とし、何も作らない", func(t *testing.T) {
 		t.Parallel()
@@ -279,6 +260,29 @@ func Test_writeShared(t *testing.T) {
 		assert.Equal(t, []string{"stray"}, entryNames(t, staging))
 		assert.NoDirExists(t, dir)
 	})
+
+	t.Run("出力先の形", writeSharedOutPaths)
+}
+
+func writeSharedIntruded(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "publish")
+	intrude := func(name string, data []byte, perm fs.FileMode) error {
+		if filepath.Base(name) == metadataFile {
+			if err := os.WriteFile(dir, []byte("other"), 0o600); err != nil {
+				return err
+			}
+		}
+
+		return os.WriteFile(name, data, perm)
+	}
+	require.Error(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: intrude, rename: os.Rename}))
+	got, err := os.ReadFile(dir) //nolint:gosec // テストの一時ファイル
+	require.NoError(t, err)
+	assert.Equal(t, "other", string(got))
+	assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 }
 
 // entryNames は、dir の直下の名前を名前の順で返します。
@@ -791,7 +795,7 @@ func Test_onlyRegularFiles(t *testing.T) {
 	})
 }
 
-func Test_writeShared_出力先の形(t *testing.T) {
+func writeSharedOutPaths(t *testing.T) {
 	t.Parallel()
 
 	for _, out := range []string{".", "./", ".//"} {

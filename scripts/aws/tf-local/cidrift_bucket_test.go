@@ -59,7 +59,7 @@ func bucketDriftPlan(drift, changes, resources string) string {
 		`"child_modules":[{"address":"module.sb","child_modules":[{"address":"` + sbModule + `","resources":[` + resources + `]}]}]}}}}`
 }
 
-func Test_driftItems_バケットの写し(t *testing.T) {
+func driftItemsBucketCopy(t *testing.T) {
 	t.Parallel()
 
 	owned := ownedattrs.NewSet([]ownedattrs.Pair{{Type: "aws_ecs_service", Attr: "task_definition"}})

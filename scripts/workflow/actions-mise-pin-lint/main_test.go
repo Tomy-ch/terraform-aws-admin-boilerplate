@@ -50,6 +50,42 @@ func Test_run(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, xerrors.Is(err, errUnreadable))
 	})
+
+	t.Run("違反の出力", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("不一致は本文へ出す", func(t *testing.T) {
+			t.Parallel()
+			// 版を上げて digest とキーを据え置いた形。キャッシュは古いバイナリを新しい版として返し続ける。
+			body := "        key: mise-1.0.0-dad54e0b\n        MISE_VERSION: 2.0.0\n        MISE_SHA256: dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180\n"
+			var out bytes.Buffer
+			err := run([]string{"-action", writeAction(t, body)}, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), "キャッシュキーが版を含んでいません")
+		})
+
+		t.Run("読み取れない項目は不一致より先に報告する", func(t *testing.T) {
+			t.Parallel()
+			// 3点のどれかが欠けた状態は、検証があるように見えて効いていない状態である。
+			var out bytes.Buffer
+			err := run([]string{"-action", writeAction(t, "        key: k\n")}, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), "MISE_VERSION を読み取れません")
+			assert.Contains(t, out.String(), "MISE_SHA256 を読み取れません")
+			assert.NotContains(t, out.String(), "キャッシュキーが版を含んでいません")
+		})
+
+		t.Run("digest が8桁未満なら違反として報告する", func(t *testing.T) {
+			t.Parallel()
+			// 短い digest で添字が範囲外になると、検査が panic して「実行されなかった」状態になる。
+			// 素通りさせるのも同じく誤りで、キーが digest を含むことを確かめようがない。
+			body := "        key: k-1.0.0\n        MISE_VERSION: 1.0.0\n        MISE_SHA256: abc\n"
+			var out bytes.Buffer
+			err := run([]string{"-action", writeAction(t, body)}, &out)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), "MISE_SHA256 が短すぎます")
+		})
+	})
 }
 
 func Test_findViolations(t *testing.T) {
@@ -97,14 +133,50 @@ func Test_findViolations(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("読み取れない値をそれぞれ報告", func(t *testing.T) {
+		t.Parallel()
+
+		// 3点のどれかが欠けた状態は、検証があるように見えて効いていない状態である。
+		// 1件だけ報告すると、直した後にもう1件が出てくることになる。
+		got := findViolations(misePin{})
+		require.Len(t, got, 3)
+		assert.Contains(t, got[0], "MISE_VERSION")
+		assert.Contains(t, got[1], "MISE_SHA256")
+		assert.Contains(t, got[2], "キャッシュの key")
+	})
 }
 
 func Test_readPin(t *testing.T) {
 	t.Parallel()
-	got := readPin(consistent)
-	assert.Equal(t, "2026.7.12", got.version)
-	assert.Equal(t, "dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180", got.digest)
-	assert.Equal(t, "mise-linux-x64-2026.7.12-dad54e0b", got.cacheKey)
+
+	t.Run("三点を読み取る", func(t *testing.T) {
+		t.Parallel()
+		got := readPin(consistent)
+		assert.Equal(t, "2026.7.12", got.version)
+		assert.Equal(t, "dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180", got.digest)
+		assert.Equal(t, "mise-linux-x64-2026.7.12-dad54e0b", got.cacheKey)
+	})
+
+	t.Run("読み取れない値と空の値", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読み取れない値を空で返す", func(t *testing.T) {
+			t.Parallel()
+			got := readPin("        other: x\n")
+			assert.Empty(t, got.version)
+			assert.Empty(t, got.digest)
+			assert.Empty(t, got.cacheKey)
+		})
+
+		t.Run("空の値を空で返す", func(t *testing.T) {
+			t.Parallel()
+			got := readPin("        MISE_VERSION:\n        MISE_SHA256:   \n        key:\n")
+			assert.Empty(t, got.version)
+			assert.Empty(t, got.digest)
+			assert.Empty(t, got.cacheKey)
+		})
+	})
 }
 
 func Test_readYAMLValue(t *testing.T) {
@@ -131,76 +203,8 @@ func Test_readYAMLValue(t *testing.T) {
 	}
 }
 
-func Test_run_違反の出力(t *testing.T) {
-	t.Parallel()
-
-	t.Run("不一致は本文へ出す", func(t *testing.T) {
-		t.Parallel()
-		// 版を上げて digest とキーを据え置いた形。キャッシュは古いバイナリを新しい版として返し続ける。
-		body := "        key: mise-1.0.0-dad54e0b\n        MISE_VERSION: 2.0.0\n        MISE_SHA256: dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180\n"
-		var out bytes.Buffer
-		err := run([]string{"-action", writeAction(t, body)}, &out)
-		require.Error(t, err)
-		assert.Contains(t, out.String(), "キャッシュキーが版を含んでいません")
-	})
-
-	t.Run("読み取れない項目は不一致より先に報告する", func(t *testing.T) {
-		t.Parallel()
-		// 3点のどれかが欠けた状態は、検証があるように見えて効いていない状態である。
-		var out bytes.Buffer
-		err := run([]string{"-action", writeAction(t, "        key: k\n")}, &out)
-		require.Error(t, err)
-		assert.Contains(t, out.String(), "MISE_VERSION を読み取れません")
-		assert.Contains(t, out.String(), "MISE_SHA256 を読み取れません")
-		assert.NotContains(t, out.String(), "キャッシュキーが版を含んでいません")
-	})
-
-	t.Run("digest が8桁未満なら違反として報告する", func(t *testing.T) {
-		t.Parallel()
-		// 短い digest で添字が範囲外になると、検査が panic して「実行されなかった」状態になる。
-		// 素通りさせるのも同じく誤りで、キーが digest を含むことを確かめようがない。
-		body := "        key: k-1.0.0\n        MISE_VERSION: 1.0.0\n        MISE_SHA256: abc\n"
-		var out bytes.Buffer
-		err := run([]string{"-action", writeAction(t, body)}, &out)
-		require.Error(t, err)
-		assert.Contains(t, out.String(), "MISE_SHA256 が短すぎます")
-	})
-}
-
 func Test_digestPrefixLength(t *testing.T) {
 	t.Parallel()
 	// キャッシュキーへ埋める桁数。変えるとキーの形が変わり、既存のキャッシュが全て外れる。
 	assert.Equal(t, 8, digestPrefixLength)
-}
-
-func Test_readPin_読み取れない値と空の値(t *testing.T) {
-	t.Parallel()
-
-	t.Run("読み取れない値を空で返す", func(t *testing.T) {
-		t.Parallel()
-		got := readPin("        other: x\n")
-		assert.Empty(t, got.version)
-		assert.Empty(t, got.digest)
-		assert.Empty(t, got.cacheKey)
-	})
-
-	t.Run("空の値を空で返す", func(t *testing.T) {
-		t.Parallel()
-		got := readPin("        MISE_VERSION:\n        MISE_SHA256:   \n        key:\n")
-		assert.Empty(t, got.version)
-		assert.Empty(t, got.digest)
-		assert.Empty(t, got.cacheKey)
-	})
-}
-
-func Test_findViolations_読み取れない値をそれぞれ報告(t *testing.T) {
-	t.Parallel()
-
-	// 3点のどれかが欠けた状態は、検証があるように見えて効いていない状態である。
-	// 1件だけ報告すると、直した後にもう1件が出てくることになる。
-	got := findViolations(misePin{})
-	require.Len(t, got, 3)
-	assert.Contains(t, got[0], "MISE_VERSION")
-	assert.Contains(t, got[1], "MISE_SHA256")
-	assert.Contains(t, got[2], "キャッシュの key")
 }

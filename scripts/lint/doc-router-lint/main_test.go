@@ -267,19 +267,6 @@ func Test_globHits(t *testing.T) {
 	})
 }
 
-// Test_gitLsFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
-func Test_gitLsFiles_外側のgit環境(t *testing.T) {
-	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
-		root := initRepo(t, "a.txt")
-		outer := initRepo(t, "outer.txt")
-		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
-		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
-		got, err := gitLsFiles(root)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"a.txt"}, got)
-	})
-}
-
 // initRepo は、tracked を追跡した git のリポジトリを作ります。
 func initRepo(t *testing.T, tracked ...string) string {
 	t.Helper()
@@ -307,9 +294,8 @@ func cleanEnv() []string {
 	return env
 }
 
+// Test_gitLsFiles は、t.Setenv を使うケースを持つので並行にしない。
 func Test_gitLsFiles(t *testing.T) {
-	t.Parallel()
-
 	t.Run("追跡されたファイルだけを返す", func(t *testing.T) {
 		t.Parallel()
 		root := repo(t, "x = y # z\n", "a.txt", "b.txt")
@@ -330,5 +316,17 @@ func Test_gitLsFiles(t *testing.T) {
 		t.Parallel()
 		_, err := gitLsFiles(t.TempDir())
 		require.Error(t, err)
+	})
+
+	t.Run("外側のgit環境", func(t *testing.T) {
+		t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
+			root := initRepo(t, "a.txt")
+			outer := initRepo(t, "outer.txt")
+			t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+			t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+			got, err := gitLsFiles(root)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a.txt"}, got)
+		})
 	})
 }

@@ -248,7 +248,7 @@ func Test_bypassesAt(t *testing.T) { //nolint:paralleltest // t.Chdir を使う
 	})
 }
 
-func Test_run_providerとバイパスのgate(t *testing.T) { //nolint:paralleltest // t.Chdir を使う
+func runProviderAndBypassGate(t *testing.T) {
 	now := day("2026-08-06")
 	expired := `"aqua:owner/repo@9.9.9" = { expires = 2026-01-01, issue = 1, reason = "x" }` + "\n"
 
