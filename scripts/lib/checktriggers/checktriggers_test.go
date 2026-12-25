@@ -36,7 +36,7 @@ const prHead = "  pull_request:\n    types: [opened, synchronize, reopened, edit
 
 func TestEvents(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []Event{PullRequest}, Events())
+	assert.Equal(t, []Event{PullRequest, Push}, Events())
 }
 
 func TestRender(t *testing.T) {

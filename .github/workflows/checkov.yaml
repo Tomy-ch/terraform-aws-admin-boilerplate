@@ -38,6 +38,10 @@ on:
       - 'modules/**'
       - 'env'
       - 'env/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
   # check-triggers:end
   workflow_dispatch:
   workflow_call:

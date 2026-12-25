@@ -13,6 +13,7 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/removaltouch"
 	"scripts/lib/xerrors"
 )
@@ -153,15 +154,18 @@ func Test_run_changes_removal(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		// judge が changes の判定を信じると、changes が select の検査を省いたまま合格する。
-		t.Run("judge は取り除きに関わる変更で select の検査が skipped なら不合格にする", func(t *testing.T) {
+		t.Run("poll は取り除きに関わる変更で select の検査をまとめる workflow の run が skipped なら不合格にする", func(t *testing.T) {
 			t.Parallel()
 			dir, base, head := selectRepo(t, map[string]string{"doc.md": doc}, map[string]string{"doc.md": strings.Replace(doc, "d\n", "D\n", 1)})
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\"]"}}, "call-always": {"result": "success"}, "call-removed": {"result": "skipped"}}`
+			always := done(1, ".github/workflows/always.yaml", "success")
+			removal := done(2, ".github/workflows/"+checktriggers.RemovalWorkflow, "skipped")
+			always.HeadSHA, removal.HeadSHA = head, head
+			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, removal))
+			api, _ := fakeAPI(list)
 			var w bytes.Buffer
-			err := run([]string{"judge", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w)
+			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), ciEnv, &w, api, newFakeClock().clock())
 			require.ErrorIs(t, err, errFailed)
-			assert.Contains(t, w.String(), "| removed | はい | はい | skipped | ❌ |")
+			assert.Contains(t, w.String(), "| removed | はい | はい | skipped（試行 1） | ❌ |")
 			assert.Contains(t, w.String(), "取り除きに関わる: はい")
 		})
 

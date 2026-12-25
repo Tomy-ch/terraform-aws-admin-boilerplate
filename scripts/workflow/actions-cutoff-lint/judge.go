@@ -13,8 +13,7 @@ import (
 )
 
 // 1つの job の中の step の結果を集めて判定する step（判定の step）の形。名前が judgeStep で、env の resultsEnv に
-// `<名前> <結果>`（部分を持つ job では `<名前> <結果> <選び>`）の行を並べる。線の検証の判定の step も同じ名前を持つが、
-// resultsEnv を持たないので対象にしない。
+// `<名前> <結果>`（部分を持つ job では `<名前> <結果> <選び>`）の行を並べる。
 const (
 	judgeStep  = "Judge the checks"
 	resultsEnv = "RESULTS"

@@ -2,14 +2,12 @@
 //
 //	changes: 走るべき検査と部分を決め、GITHUB_OUTPUT の run へ JSON の配列で書く。検査をまとめて起動する workflow と、
 //	         部分を持つ検査の workflow の job select が読む。
-//	judge:   走るべき検査を自分で決め直し、needs の結果と照らす判定。
-//	line:    線の検証の判定。線への push で、木の検査がすべて success であることを見る。
 //	needs:   needs のすべての job が success であることの判定。宣言を読まない。
 //	poll:    Pull Request の gate の判定を、走るべき検査の workflow の run を問い合わせて行う（changes と同じ規則で集合を決める）。
 //	line-poll: 線の検証の判定を、線への push の木の検査の workflow の run を問い合わせて行う。
 //
 // 宣言（checks.json と branches.json）は、引数の rev の木から読む。gate は Pull Request の base の commit を渡す ——
-// Pull Request の木の宣言で判定すると、その Pull Request が宣言を1行変えるだけで自分の検査を省ける。changes と judge は
+// Pull Request の木の宣言で判定すると、その Pull Request が宣言を1行変えるだけで自分の検査を省ける。changes と poll は
 // Pull Request の木（--head）の checks.json も読むが、使うのは検査の増減だけである（[mergeDecls]）。両方に在る検査は
 // base の宣言で判定するので、paths や required を緩めても効かない。
 //
@@ -76,7 +74,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 // runWith は、run に、workflow runs の API（零なら [envRuns] で作る）と時計を渡す形。api と c を使うのは poll と line-poll だけ。
 func runWith(args []string, g gitReader, getenv func(string) string, out io.Writer, api runsAPI, c clock) error {
 	if len(args) == 0 {
-		return xerrors.Wrap(errUsage, "ci-gate <changes|judge|line|needs|poll|line-poll> [flags]")
+		return xerrors.Wrap(errUsage, "ci-gate <changes|needs|poll|line-poll> [flags]")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
@@ -84,13 +82,13 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 	var o options
 	fs.StringVar(&o.declRev, "decl-rev", "", "宣言を読む rev（Pull Request では base の commit）")
 	fs.StringVar(&o.base, "base", "", "差分の基点の commit")
-	fs.StringVar(&o.merge, "merge", "", "changes・judge: Pull Request の merge commit。base と宣言をその第1の親から読む（--decl-rev・--base の代わり）")
-	fs.StringVar(&o.head, "head", "", "差分の先の commit（changes・judge は検査の増減をこの木の宣言から読む）")
+	fs.StringVar(&o.merge, "merge", "", "changes・poll: Pull Request の merge commit。base と宣言をその第1の親から読む（--decl-rev・--base の代わり）")
+	fs.StringVar(&o.head, "head", "", "差分の先の commit（changes・poll は検査の増減をこの木の宣言から読む）")
 	fs.StringVar(&o.baseRef, "base-ref", "", "Pull Request の base のブランチ名")
-	fs.StringVar(&o.event, "event", "", "line: 起動したイベント")
-	fs.StringVar(&o.ref, "ref", "", "line: 起動した ref")
+	fs.StringVar(&o.event, "event", "", "line-poll: 起動したイベント")
+	fs.StringVar(&o.ref, "ref", "", "line-poll: 起動した ref")
 	fs.StringVar(&o.output, "output", "", "changes: 出力を追記するファイル（GITHUB_OUTPUT）")
-	fs.StringVar(&o.summary, "summary", "", "judge・line・needs: 判定の表を追記するファイル（GITHUB_STEP_SUMMARY）")
+	fs.StringVar(&o.summary, "summary", "", "needs・poll・line-poll: 判定の表を追記するファイル（GITHUB_STEP_SUMMARY）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
@@ -98,8 +96,8 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 		return runNeeds(o, getenv, out)
 	}
 	if o.merge != "" {
-		if (sub != "changes" && sub != "judge" && sub != "poll") || o.declRev != "" || o.base != "" {
-			return xerrors.Wrap(errUsage, "--merge は changes・judge・poll で、--decl-rev と --base の代わりに渡します")
+		if (sub != "changes" && sub != "poll") || o.declRev != "" || o.base != "" {
+			return xerrors.Wrap(errUsage, "--merge は changes・poll で、--decl-rev と --base の代わりに渡します")
 		}
 		base, err := prBase(g, o.merge, o.head)
 		if err != nil {
@@ -116,10 +114,8 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 	}
 
 	switch sub {
-	case "changes", "judge":
-		return runPR(sub, o, g, d, b, getenv, out)
-	case "line":
-		return runLine(o, d, b, getenv, out)
+	case "changes":
+		return runPR(o, g, d, b, out)
 	case "poll", "line-poll":
 		if api.list == nil {
 			a, err := envRuns(getenv)
@@ -172,40 +168,30 @@ func runNeeds(o options, getenv func(string) string, out io.Writer) error {
 	return report(o.summary, "needs", rows, verdict, out)
 }
 
-// runPR は、changes と judge のサブコマンドを、base の宣言 d・b で行う。changes は走るべき検査を o.output へ書き、judge は
-// needs の結果と照らして判定する。
-func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, getenv func(string) string, out io.Writer) error {
-	if sub == "changes" && o.output == "" {
+// runPR は、changes のサブコマンドを、base の宣言 d・b で行い、走るべき検査を o.output へ書く。
+func runPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, out io.Writer) error {
+	if o.output == "" {
 		return xerrors.Wrap(errUsage, "changes には --output が要ります")
 	}
 	p, err := planPR(o, g, d, b)
 	if err != nil {
 		return err
 	}
-	if sub == "changes" {
-		return writeChanges(o.output, p.run, len(p.files), p.notes, out)
-	}
-	needs, err := parseNeeds(getenv("NEEDS"))
-	if err != nil {
-		return err
-	}
-	rows, verdict := judgePR(p.judged, p.removed, p.should, p.run, needs)
-	return report(o.summary, "gate", rows, verdict, out, p.notes...)
+	return writeChanges(o.output, p.run, len(p.files), p.notes, out)
 }
 
-// prPlan は、Pull Request で判定する検査と、そのうち走るべき検査。judged と removed は [mergeDecls] の、should は
+// prPlan は、Pull Request で判定する検査と、そのうち走るべき検査。judged は [mergeDecls] の、should は
 // [selectChecks] の、run は [runList] の結果で、notes は表に添える行。
 type prPlan struct {
-	judged  checksdecl.Decl
-	removed []string
-	should  []string
-	run     []string
-	notes   []string
-	files   []string
+	judged checksdecl.Decl
+	should []string
+	run    []string
+	notes  []string
+	files  []string
 }
 
 // planPR は、base の宣言 d・b、merge-base と head の宣言、変更したファイルから、Pull Request で走るべき検査を決める。
-// changes・judge・poll が同じ規則で決める。
+// changes・poll が同じ規則で決める。
 func planPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches) (prPlan, error) {
 	if o.base == "" || o.head == "" || o.baseRef == "" {
 		return prPlan{}, xerrors.Wrap(errUsage, "--base・--head・--base-ref が要ります")
@@ -222,7 +208,7 @@ func planPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches) (p
 	if err != nil {
 		return prPlan{}, xerrors.Wrap(err, "base と Pull Request の merge-base の検査の宣言")
 	}
-	judged, removed := mergeDecls(d, mbChecks, head)
+	judged := mergeDecls(d, mbChecks, head)
 	files, err := changedFiles(g, o.base, o.head)
 	if err != nil {
 		return prPlan{}, err
@@ -243,24 +229,7 @@ func planPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches) (p
 	if err != nil {
 		return prPlan{}, err
 	}
-	return prPlan{judged: judged, removed: removed, should: should, run: runList(judged, files, should), notes: notes, files: files}, nil
-}
-
-// runLine は、line のサブコマンドの判定を行う。線への push でだけ、宣言 d の木の検査がすべて success であることを見る。
-func runLine(o options, d checksdecl.Decl, b branchdecl.Branches, getenv func(string) string, out io.Writer) error {
-	if o.event != "push" {
-		return xerrors.Wrapf(errEvent, "event=%q", o.event)
-	}
-	branch, ok := strings.CutPrefix(o.ref, "refs/heads/")
-	if !ok || !b.IsLine(branch) {
-		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
-	}
-	needs, err := parseNeeds(getenv("NEEDS"))
-	if err != nil {
-		return err
-	}
-	rows, verdict := judgeLine(d, needs)
-	return report(o.summary, "line-gate", rows, verdict, out)
+	return prPlan{judged: judged, should: should, run: runList(judged, files, should), notes: notes, files: files}, nil
 }
 
 func readChecks(g gitReader, rev string) (checksdecl.Decl, error) {

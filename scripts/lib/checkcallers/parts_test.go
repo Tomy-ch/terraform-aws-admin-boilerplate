@@ -14,7 +14,7 @@ func TestRender_parts(t *testing.T) {
 	d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "b", Workflow: "b.yaml", Paths: []string{}, Scope: "tree", Required: &yes,
 		Parts: []checksdecl.Part{{Name: "one", Paths: []string{}}}}}}
 	src := "on:\n  workflow_call:\njobs:\n  b:\n    permissions:\n      contents: read\n"
-	r, err := Render(target(t, "line-verify.yaml"), d, func(string) ([]byte, error) { return []byte(src), nil })
+	r, err := Render(target(t, "scheduled-verify.yaml"), d, func(string) ([]byte, error) { return []byte(src), nil })
 	require.NoError(t, err)
 	assert.Contains(t, r.Jobs, "uses: ./.github/workflows/b.yaml")
 	assert.NotContains(t, r.Jobs, "with:", "呼び手は選びを渡さず、全部の部分を走らせる")

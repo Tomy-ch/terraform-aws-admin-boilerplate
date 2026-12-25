@@ -16,7 +16,7 @@ import (
 const File = ".github/settings/checks.json"
 
 // 検査の scope（tree: 木だけで決まる検査、change: 変更の範囲で決まる検査、pr: 変更の外の状態で結果が変わり、Pull Request
-// でだけ走らせる検査）と、走る base の役割。線の検証は pr の検査を呼ばない（ADR-0603 決定51）。
+// でだけ走らせる検査）と、走る base の役割。線の検証は pr の検査を待たない（ADR-0603 決定51）。
 const (
 	ScopeTree   = "tree"
 	ScopeChange = "change"

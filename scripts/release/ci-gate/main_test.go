@@ -16,6 +16,7 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/xerrors"
 )
 
@@ -114,6 +115,19 @@ func repoOf(declBody string, files map[string]string) fakeGit {
 	return fakeGit{trees: map[string]map[string]string{"base": base, "head": head}, rng: "base...head", files: slices.Sorted(maps.Keys(files))}
 }
 
+// removedGoHead は、base（repoDecl）の検査 go を外し、go の paths に当たるファイルを変えた Pull Request の木。
+var removedGoHead = map[string]string{
+	"a/b.go":        "package b\n",
+	checksdecl.File: `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`,
+}
+
+// headRun は、rev head の pull_request の、検査 name の workflow の完了した run を返す。
+func headRun(id int64, name, conclusion string) wfRun {
+	r := done(id, ".github/workflows/"+name+".yaml", conclusion)
+	r.HeadSHA = "head"
+	return r
+}
+
 func envOf(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
@@ -152,6 +166,14 @@ func Test_run(t *testing.T) {
 
 	prArgs := func(sub string, extra ...string) []string {
 		return append([]string{sub, "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0"}, extra...)
+	}
+
+	// pollPR は、head の pull_request の run として rs を返す API で、prArgs の poll に extra を足して行う。
+	pollPR := func(t *testing.T, g fakeGit, extra []string, out *bytes.Buffer, rs ...wfRun) error {
+		t.Helper()
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(rs...))
+		api, _ := fakeAPI(list)
+		return runWith(prArgs("poll", extra...), g.reader(), ciEnv, out, api, newFakeClock().clock())
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -225,35 +247,32 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\",\"plan-qa\",\"plan-extra\"]\n", string(got))
 		})
 
-		t.Run("judge は PR の木で外した検査を判定せず、表に載せる", func(t *testing.T) {
+		t.Run("changes は PR の木で外した検査を、当たる変更があっても run に入れない", func(t *testing.T) {
 			t.Parallel()
-			g := repoOf(repoDecl, map[string]string{
-				"a/b.go":        "package b\n",
-				checksdecl.File: `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`,
-			})
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\"]"}}, "call-always": {"result": "success"}}`
+			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.NoError(t, run(prArgs("judge"), g.reader(), envOf(map[string]string{"NEEDS": needs}), &out))
-			assert.Contains(t, out.String(), "| go | いいえ | いいえ | 宣言から外した | ✅ |")
+			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, removedGoHead).reader(), envOf(nil), &out))
+			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
+			require.NoError(t, err)
+			assert.Equal(t, "run=[\"always\"]\n", string(got))
 		})
 
-		t.Run("judge は needs が決め直した集合と合えば合格し、表を summary へ書く", func(t *testing.T) {
+		t.Run("poll は PR の木で外した検査を判定せず、run を待たない", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, pollPR(t, repoOf(repoDecl, removedGoHead), nil, &out, headRun(1, "always", "success")))
+			assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
+			assert.NotContains(t, out.String(), "| go |")
+		})
+
+		t.Run("poll は走るべきでない検査の run が無ければ合格し、表を summary へ書く", func(t *testing.T) {
 			t.Parallel()
 			summary := filepath.Join(t.TempDir(), "summary")
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}}`
 			var out bytes.Buffer
-			require.NoError(t, run(prArgs("judge", "--summary", summary), repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"}).reader(), envOf(map[string]string{"NEEDS": needs}), &out))
+			require.NoError(t, pollPR(t, repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"}), []string{"--summary", summary}, &out, headRun(1, "always", "success")))
 			got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
-			assert.Contains(t, string(got), "| go | はい | いいえ | skipped | ✅ |")
-		})
-
-		t.Run("line は線への push で木の検査が success なら合格", func(t *testing.T) {
-			t.Parallel()
-			needs := `{"call-go": {"result": "success"}}`
-			var out bytes.Buffer
-			require.NoError(t, run([]string{"line", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, repoOf(repoDecl, nil).reader(), envOf(map[string]string{"NEEDS": needs}), &out))
-			assert.Contains(t, out.String(), "| go | はい | はい | success | ✅ |")
+			assert.Contains(t, string(got), "| go | はい | いいえ | run なし | ✅ |")
 		})
 
 		t.Run("needs は宣言を読まず、needs がすべて success なら合格し、表を summary へ書く", func(t *testing.T) {
@@ -271,12 +290,13 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("judge は同じ変更が足したデプロイブランチの env の plan の検査の失敗を不合格にする", func(t *testing.T) {
+		t.Run("poll は同じ変更が足したデプロイブランチの env の plan の検査の失敗を不合格にする", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"plan-qa\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-plan-qa": {"result": "failure"}}`
+			plan := headRun(2, "", "failure")
+			plan.Path = ".github/workflows/" + checktriggers.PlanWorkflow
 			var out bytes.Buffer
-			require.ErrorIs(t, run(prArgs("judge"), repoOf(repoDecl, newDeployHead).reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed)
-			assert.Contains(t, out.String(), "| plan-qa | はい | はい | failure | ❌ |")
+			require.ErrorIs(t, pollPR(t, repoOf(repoDecl, newDeployHead), nil, &out, headRun(1, "always", "success"), plan), errFailed)
+			assert.Contains(t, out.String(), "| plan-qa | はい | はい | failure（試行 1） | ❌ |")
 		})
 
 		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言の JSON が壊れていれば ErrDeclaration を返し、出力を作らない", func(t *testing.T) {
@@ -328,39 +348,43 @@ func Test_run(t *testing.T) {
 	{"name": "go", "workflow": "go.yaml", "paths": ["none/**"], "scope": "tree", "required": false}
 ]}`,
 			})
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"go\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}}`
 			var out bytes.Buffer
-			err := run(prArgs("judge"), g.reader(), envOf(map[string]string{"NEEDS": needs}), &out)
+			err := pollPR(t, g, nil, &out, headRun(1, "always", "success"), headRun(2, "go", "skipped"))
 			require.ErrorIs(t, err, errFailed)
-			assert.Contains(t, out.String(), "| go | はい | はい | skipped | ❌ |")
+			assert.Contains(t, out.String(), "| go | はい | はい | skipped（試行 1） | ❌ |")
 		})
 
-		t.Run("judge は PR の木で足した検査の job が needs に無ければ誤りにする", func(t *testing.T) {
+		t.Run("poll は PR の木で足した検査の run が来なければ errNotStarted", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}}`
 			var out bytes.Buffer
-			err := run(prArgs("judge"), repoOf(repoDecl, map[string]string{checksdecl.File: addedDecl}).reader(), envOf(map[string]string{"NEEDS": needs}), &out)
-			require.ErrorIs(t, err, errNeeds)
+			err := pollPR(t, repoOf(repoDecl, map[string]string{checksdecl.File: addedDecl}), nil, &out, headRun(1, "always", "success"))
+			require.ErrorIs(t, err, errNotStarted)
+			assert.Contains(t, out.String(), "| new | はい | はい | 起動していない | ❌ |")
 		})
 
-		t.Run("judge は PR の木で足した required の検査が skipped なら不合格", func(t *testing.T) {
+		t.Run("poll は PR の木で足した required の検査が skipped なら不合格", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "skipped"}}`
 			var out bytes.Buffer
-			err := run(prArgs("judge"), repoOf(repoDecl, map[string]string{checksdecl.File: addedDecl}).reader(), envOf(map[string]string{"NEEDS": needs}), &out)
+			err := pollPR(t, repoOf(repoDecl, map[string]string{checksdecl.File: addedDecl}), nil, &out, headRun(1, "always", "success"), headRun(2, "new", "skipped"))
 			require.ErrorIs(t, err, errFailed)
-			assert.Contains(t, out.String(), "| new | はい | はい | skipped | ❌ |")
+			assert.Contains(t, out.String(), "| new | はい | はい | skipped（試行 1） | ❌ |")
 		})
 
-		for _, sub := range []string{"changes", "judge"} {
-			t.Run(sub+" は PR の木の検査の宣言を読めなければ誤りにする", func(t *testing.T) {
-				t.Parallel()
-				var out bytes.Buffer
-				err := run(prArgs(sub, "--output", filepath.Join(t.TempDir(), "out")), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(),
-					envOf(map[string]string{"NEEDS": `{"changes": {"result": "success"}}`}), &out)
-				require.ErrorIs(t, err, checksdecl.ErrDecl)
-			})
-		}
+		t.Run("changes は PR の木の検査の宣言を読めなければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			err := run(prArgs("changes", "--output", filepath.Join(t.TempDir(), "out")), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), envOf(nil), &out)
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+		})
+
+		t.Run("poll は PR の木の検査の宣言を読めなければ問い合わせずに誤りにする", func(t *testing.T) {
+			t.Parallel()
+			list, n := listSeq(t, runsQuery{}, runs())
+			api, _ := fakeAPI(list)
+			err := runWith(prArgs("poll"), repoOf(repoDecl, map[string]string{checksdecl.File: "{"}).reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+			require.ErrorIs(t, err, checksdecl.ErrDecl)
+			assert.Equal(t, 0, *n)
+		})
 
 		t.Run("PR の木に検査の宣言が無ければ誤りにする", func(t *testing.T) {
 			t.Parallel()
@@ -383,57 +407,35 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run(prArgs("changes", "--output", ""), repoOf(repoDecl, nil).reader(), envOf(nil), &out), errUsage)
 		})
 
-		t.Run("judge は走るべき検査が skipped なら不合格", func(t *testing.T) {
+		t.Run("poll は走るべき検査が skipped なら不合格", func(t *testing.T) {
 			t.Parallel()
-			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"go\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}}`
 			var out bytes.Buffer
-			err := run(prArgs("judge"), repoOf(repoDecl, map[string]string{"a/b.go": "package b\n"}).reader(), envOf(map[string]string{"NEEDS": needs}), &out)
+			err := pollPR(t, repoOf(repoDecl, map[string]string{"a/b.go": "package b\n"}), nil, &out, headRun(1, "always", "success"), headRun(2, "go", "skipped"))
 			require.ErrorIs(t, err, errFailed)
-			assert.Contains(t, out.String(), "| go | はい | はい | skipped | ❌ |")
+			assert.Contains(t, out.String(), "| go | はい | はい | skipped（試行 1） | ❌ |")
 		})
 
-		t.Run("judge は NEEDS が無ければ誤りにする", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			require.ErrorIs(t, run(prArgs("judge"), repoOf(repoDecl, nil).reader(), envOf(nil), &out), errNeeds)
-		})
-
-		t.Run("line は NEEDS が無ければ誤りにする", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			err := run([]string{"line", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, repoOf(repoDecl, nil).reader(), envOf(nil), &out)
-			require.ErrorIs(t, err, errNeeds)
-		})
-
-		for name, args := range map[string][]string{
-			"push でない":  {"--event", "pull_request", "--ref", "refs/heads/release/v0.2.0"},
-			"ref が線でない": {"--event", "push", "--ref", "refs/heads/feature/x"},
-			"ref がタグ":   {"--event", "push", "--ref", "refs/tags/release/v0.2.0"},
+		for _, args := range [][]string{
+			{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"},
+			{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", "out"},
 		} {
-			t.Run("line は"+name+"なら誤りにする", func(t *testing.T) {
+			t.Run(args[0]+" は宣言に検査が無ければ合格と区別する", func(t *testing.T) {
 				t.Parallel()
 				var out bytes.Buffer
-				err := run(append([]string{"line", "--decl-rev", "head"}, args...), repoOf(repoDecl, nil).reader(), envOf(map[string]string{"NEEDS": `{"call-go": {"result": "success"}}`}), &out)
-				require.ErrorIs(t, err, errEvent)
+				err := run(args, repoOf(`{"checks": []}`, nil).reader(), envOf(nil), &out)
+				require.ErrorIs(t, err, checksdecl.ErrNoChecks)
 			})
 		}
-
-		t.Run("宣言に検査が無ければ合格と区別する", func(t *testing.T) {
-			t.Parallel()
-			var out bytes.Buffer
-			err := run([]string{"line", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, repoOf(`{"checks": []}`, nil).reader(), envOf(nil), &out)
-			require.ErrorIs(t, err, checksdecl.ErrNoChecks)
-		})
 
 		// どれも --output を付け、名前の挙がった1つの理由だけで落ちる形にする。
 		for name, args := range map[string][]string{
 			"サブコマンドが無い":        {},
 			"未知のサブコマンド":        {"x", "--decl-rev", "base"},
-			"--decl-rev が無い":   {"line"},
+			"--decl-rev が無い":   {"line-poll"},
 			"--base だけが無い":     {"changes", "--decl-rev", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", "out"},
 			"--head だけが無い":     {"changes", "--decl-rev", "base", "--base", "base", "--base-ref", "release/v0.2.0", "--output", "out"},
 			"--base-ref だけが無い": {"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--output", "out"},
-			"未知のフラグ":           {"line", "--x"},
+			"未知のフラグ":           {"line-poll", "--x"},
 		} {
 			t.Run(name+"なら使い方の誤りにする", func(t *testing.T) {
 				t.Parallel()

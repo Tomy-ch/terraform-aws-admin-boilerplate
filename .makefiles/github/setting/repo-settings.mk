@@ -18,8 +18,6 @@
 .PHONY: promotion-egress-gate ## [CI] 昇格を、宛先の env の root が要る egress の宛先を head の job の許可が通すときだけ受け付ける判定
 .PHONY: promotion-compat-check ## [CI] 線の Pull Request の merge の木を、各デプロイブランチの先頭の昇格の受付が読めるかを確かめる（ADR-0603 決定50）
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
-.PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
-.PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
 .PHONY: ci-gate-poll ## [CI] Pull Request の gate の判定を、走るべき検査の workflow の run の問い合わせで行う（ADR-0603 決定17・18）
 .PHONY: ci-line-poll ## [CI] 線への push の検証の判定を、木の検査の workflow の push の run の問い合わせで行う（ADR-0603 決定37・38）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
@@ -97,14 +95,6 @@ promotion-compat-check:
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-changes:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,changes --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --output "$${GITHUB_OUTPUT:-}")
-
-# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
-ci-gate:
-	@$(call RUN_SCRIPT_HOST,release/ci-gate,judge --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
-
-# host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
-ci-line-gate:
-	@$(call RUN_SCRIPT_HOST,release/ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
 # GITHUB_REPOSITORY・GITHUB_TOKEN・GITHUB_API_URL・GITHUB_RUN_ID は ci-gate が環境変数から読む（ci-line-poll も同じ）。
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く

@@ -68,6 +68,10 @@ on:
       - 'scripts/go.sum'
       - 'conftest/hcl'
       - 'conftest/hcl/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
   # check-triggers:end
   workflow_call:
 

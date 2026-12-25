@@ -176,7 +176,7 @@ Checks for workflows and actions, commit messages, the egress SSOT, pinning of a
 | `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
 | `actions-shellcheck` | composite action の run: を検査 |
 | `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
-| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（線の検証・定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
+| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
 | `check-paths-apply` | 検査の宣言のうち paths を導く検査（terraform-gates）の scripts/lib の部分を、道具の import の閉包から導いて書く |
 | `check-paths-lint` | 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持ち、導く検査の paths が導いたものと一致することを検査（ADR-0603 決定17） |
 | `check-triggers-apply` | 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件と concurrency を印の間へ書く |
@@ -245,8 +245,8 @@ and do not go through `RUNNER_MODE`. The reasons are in each `.mk`'s comments.
 
 ### `github/setting/`
 
-Applying branch protection, labels, and repository settings, the entry points for judging the Pull Request gate and line verification (`ci-changes`, `ci-gate`,
-`ci-line-gate`), and the entry point for judging that all needs succeeded (`ci-needs-judge`).
+Applying branch protection, labels, and repository settings, the entry points for judging the Pull Request gate and line verification (`ci-changes`, `ci-gate-poll`,
+`ci-line-poll`), and the entry point for judging that all needs succeeded (`ci-needs-judge`).
 The protection-settings judgment and writes to GitHub are owned by `scripts/repo/repo-settings`; the gate, line verification, and needs judgments by `scripts/release/ci-gate`.
 
 <!-- BEGIN_MAKE_TARGETS github/setting/ -->
@@ -254,9 +254,7 @@ The protection-settings judgment and writes to GitHub are owned by `scripts/repo
 | Target | Description |
 | --- | --- |
 | `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
-| `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
 | `ci-gate-poll` | [CI] Pull Request の gate の判定を、走るべき検査の workflow の run の問い合わせで行う（ADR-0603 決定17・18） |
-| `ci-line-gate` | [CI] 線への push の検証の判定（ADR-0603 決定37・38） |
 | `ci-line-poll` | [CI] 線への push の検証の判定を、木の検査の workflow の push の run の問い合わせで行う（ADR-0603 決定37・38） |
 | `ci-needs-judge` | [CI] needs のすべての job が success であることの判定 |
 | `deploy-branch-exists` | DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前） |

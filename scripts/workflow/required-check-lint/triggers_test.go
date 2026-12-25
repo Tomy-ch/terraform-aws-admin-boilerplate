@@ -96,6 +96,25 @@ func Test_triggerFindings(t *testing.T) {
 		assert.Empty(t, triggerFindings(in, want, nil, map[string]bool{"a.yaml": true}))
 	})
 
+	t.Run("まとめて起動する検査が自身の push を持てば違反にする", func(t *testing.T) {
+		t.Parallel()
+		grouped := in
+		c := declCheck("g", "g.yaml", checksdecl.ScopeTree, true)
+		c.Select = checksdecl.SelectRemoval
+		plan := declCheck("p", "p.yaml", checksdecl.ScopeTree, true)
+		plan.PlanEnv = "dev"
+		grouped.decl.Checks = []checksdecl.Check{c, plan, declCheck("own", "own.yaml", checksdecl.ScopeTree, true)}
+		src := strings.Replace(triggerBody, "on:\n", "on:\n  push:\n", 1)
+		got := triggerFindings(grouped, nil, []wfDoc{parsed(t, "wf/g.yaml", src), parsed(t, "wf/p.yaml", src), parsed(t, "wf/own.yaml", src), parsed(t, "wf/other.yaml", src)}, nil)
+		require.Len(t, got, 2, messages(got))
+		for i, file := range []string{"wf/g.yaml", "wf/p.yaml"} {
+			assert.Equal(t, file, got[i].File)
+			assert.Equal(t, 2, got[i].Line)
+			assert.Contains(t, got[i].Message, "この検査は、まとめる workflow が起動します")
+		}
+		assert.Empty(t, triggerFindings(grouped, nil, []wfDoc{parsed(t, "wf/g.yaml", triggerBody)}, nil))
+	})
+
 	t.Run("生成の対象でない workflow に印が残れば違反にする", func(t *testing.T) {
 		t.Parallel()
 		got := triggerFindings(in, want, []wfDoc{parsed(t, "wf/a.yaml", good), parsed(t, "wf/old.yaml", good)}, nil)

@@ -175,11 +175,11 @@ func Test_repoLintCallers(t *testing.T) {
 	for key := range got {
 		files[strings.SplitN(key, ":", 2)[0]] = true
 	}
-	require.GreaterOrEqual(t, len(files), 2, "repo-lint を呼ぶ workflow を見つけられません")
+	require.NotEmpty(t, files, "repo-lint を呼ぶ workflow を見つけられません")
 	for key, v := range got {
 		assert.Empty(t, v, "%s は selected を渡さず、全部の部分を走らせる", key)
 	}
-	assert.Contains(t, got, "line-verify.yaml:call-repo-lint")
+	assert.Contains(t, got, "scheduled-verify.yaml:call-repo-lint")
 }
 
 // stepSelectionIDs は、実物の repo-lint の job の、id を持つ step のうち、入力 input と準備の成功で if: の選びが真になる
