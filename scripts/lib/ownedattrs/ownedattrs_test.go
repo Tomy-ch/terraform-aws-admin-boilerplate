@@ -267,7 +267,7 @@ func Test_headerAt(t *testing.T) {
 		}
 		return out
 	}
-	const head = "  | resource type | 属性 | 発火側が行う操作 |"
+	const head = "  | resource type | Attribute | Operation the triggering side performs |"
 
 	t.Run("見出しの行の位置を返す", func(t *testing.T) {
 		t.Parallel()
