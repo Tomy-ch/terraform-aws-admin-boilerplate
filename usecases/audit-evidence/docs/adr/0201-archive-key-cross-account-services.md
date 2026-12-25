@@ -65,9 +65,9 @@ Limiting, by Policy, which outside accounts may be accepted. The accepted accoun
 ## Verification
 
 - Unit Test: `cloudtrail_service`, `config_service` and `guardduty_service` in `modules/kms/tests/policy.tftest.hcl` confirm an exact match of the documents, and `validation.tftest.hcl` confirms the shape of the values
-- Policy Test: `test_pass_declared_cross_account_sources`, `test_violation_cross_account_sources_not_declared`, `test_violation_declared_cross_account_sources_not_typed` and `test_violation_declared_cross_account_mixed_principal` of `PLAN-KMS-05`; `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one account outside the key's account)
+- Policy Test: `test_pass_declared_cross_account_sources`, `test_violation_cross_account_sources_not_declared`, `test_violation_declared_cross_account_sources_not_typed` and `test_violation_declared_cross_account_mixed_principal` of `PLAN-KMS-05`; `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one other account outside the key's account)
 - Policy Test: `PLAN-KMS-03` (the `cross_account_readers` declaration and the shape of the reader statement), `PLAN-KMS-12` (the object prefix of the reader statement)
-- Policy Test: `PLAN-KMS-13` (the shape of the DescribeKey statement for outside accounts in the declared Key Policy), `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one account outside the key's account)
+- Policy Test: `PLAN-KMS-13` (the shape of the DescribeKey statement for outside accounts in the declared Key Policy), `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one other account outside the key's account)
 - That delivery passes is confirmed in the live environment. No test checks it
 
 ## Consequences
