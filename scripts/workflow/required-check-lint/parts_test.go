@@ -90,7 +90,7 @@ func Test_partsFindings(t *testing.T) {
 		},
 		"選びを読む job が選びの job を待たなければ落とす": {
 			check: bundleCheck("one", "two"),
-			src:   swap(t, bundleSrc, "    needs: select\n", ""),
+			src:   swap(t, bundleSrc, "    needs: select\n", "") + "      - run: make judge\n",
 			want:  "が選びを読みますが、needs: に `select` がありません",
 		},
 		"選びの job の形を崩せば落とす": {

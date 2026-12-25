@@ -253,8 +253,10 @@ func Test_gateFindings(t *testing.T) {
 
 	t.Run("検査がまとめる workflow の名前を使えば違反にする", func(t *testing.T) {
 		t.Parallel()
-		got := messages(gateFindings(with(declCheck("c", checktriggers.PlanWorkflow, checksdecl.ScopeChange, true)), valid()))
-		assert.Contains(t, got, "検査 `c` の workflow `plan-gate.yaml` は、検査をまとめる workflow の名前です")
+		for _, file := range []string{checktriggers.RemovalWorkflow, checktriggers.PlanWorkflow} {
+			got := messages(gateFindings(with(declCheck("c", file, checksdecl.ScopeChange, true)), valid()))
+			assert.Contains(t, got, "検査 `c` の workflow `"+file+"` は、検査をまとめる workflow の名前です")
+		}
 	})
 
 	t.Run("まとめる workflow が宣言の検査を呼ばなければ違反にする", func(t *testing.T) {
@@ -2091,6 +2093,7 @@ func Test_calledConcurrencyFindings(t *testing.T) {
 	t.Parallel()
 	const jobs = "jobs:\n  a:\n    runs-on: x\n"
 	assert.Empty(t, calledConcurrencyFindings(parsed(t, "a.yaml", "on: workflow_call\n"+jobs)))
+	assert.Empty(t, calledConcurrencyFindings(parsed(t, "a.yaml", "on:\n  workflow_call:\n  push:\nconcurrency:\n  group: x\n"+jobs)), "自身の push の run をまとめる")
 	got := calledConcurrencyFindings(parsed(t, "a.yaml", "on: workflow_call\nconcurrency:\n  group: x\n"+jobs))
 	require.Len(t, got, 1)
 	assert.Equal(t, 2, got[0].Line)
@@ -2359,7 +2362,7 @@ func Test_planJudgeFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが、checks.json の plan_env を持つ検査の contexts に `plan-dev-workload` がありません")
 	})
 
-	t.Run("gate が呼ぶ workflow（pull_request で起動しない）の plan は、宣言の context を求めない", func(t *testing.T) {
+	t.Run("plan-gate.yaml が呼ぶ workflow（pull_request で起動しない）の plan は、宣言の context を求めない", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev"}}}
 		called := parsed(t, "wf/terraform-plan-dev.yaml", "on:\n  workflow_call:\njobs:\n  dev-identity:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")

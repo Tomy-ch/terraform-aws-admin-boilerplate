@@ -1476,11 +1476,11 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	return findings
 }
 
-// calledConcurrencyFindings は、自身で起動しない検査の workflow d が、最上位に concurrency を持たないことを検査します。
+// calledConcurrencyFindings は、workflow_call だけで起動する検査の workflow d が、最上位に concurrency を持たないことを検査します。
 // 呼び出しどうしが、別の Pull Request や線の検証の run を取り消し合う。
 func calledConcurrencyFindings(d wfDoc) []lintreport.Finding {
 	k, _ := lookup(d.root, "concurrency")
-	if k == nil {
+	if k == nil || slices.ContainsFunc(d.events, func(e wfEvent) bool { return e.name != "workflow_call" }) {
 		return nil
 	}
 	return []lintreport.Finding{{File: d.file, Line: k.Line,

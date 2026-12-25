@@ -623,7 +623,7 @@ func checkPullRequestGate(dir string, records []groupRecord, found int, g gate) 
 	if found > 0 || !slices.ContainsFunc(records, func(r groupRecord) bool { return r.kind == cientry.Apply }) {
 		return nil
 	}
-	return []lintreport.Finding{{File: dir, Line: 1, Message: fmt.Sprintf("gate が呼ぶ required の検査の workflow の job に、%s を走らせるものがありません。apply の job が待つ%sを、merge の前の必須検査にも置いてください", g.check, g.noun)}}
+	return []lintreport.Finding{{File: dir, Line: 1, Message: fmt.Sprintf("required の検査の workflow の job に、%s を走らせるものがありません。apply の job が待つ%sを、merge の前の必須検査にも置いてください", g.check, g.noun)}}
 }
 
 // environments は、宣言された environment の名前と、出所の検査の job が置ける go-modules の download の step の正本

@@ -350,7 +350,7 @@ const checksDecl = "{\"checks\": [\n" +
 	"  {\"name\": \"other\", \"workflow\": \"other.yaml\", \"paths\": [], \"scope\": \"change\", \"required\": false}\n" +
 	"]}"
 
-// gatesWorkflow は、Pull Request の必須検査として順序の検査・層の検査・root の検査を走らせる、gate が呼ぶ workflow。
+// gatesWorkflow は、Pull Request の必須検査として順序の検査・層の検査・root の検査を走らせる workflow。
 // repoWith が既定で置く。
 var gatesWorkflow = strings.Join([]string{
 	"name: Terraform Gates",
