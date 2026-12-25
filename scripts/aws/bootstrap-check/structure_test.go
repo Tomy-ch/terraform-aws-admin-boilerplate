@@ -539,3 +539,92 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 		})
 	}
 }
+
+func Test_structureInputKeys(t *testing.T) {
+	t.Parallel()
+
+	got := structureInputKeys(map[string]any{"b": 1, "a": 2}, map[string]any{"c": true, "a": map[string]any{}})
+	assert.Equal(t, []string{"a", "b", "c"}, got, "決まる値と決まらない位置の key の和を並べる")
+
+	assert.Equal(t, []string{"a"}, structureInputKeys(map[string]any{"a": 1}, true), "決まらない位置が object でなければ、決まる値の key だけ")
+	assert.Empty(t, structureInputKeys(nil, nil))
+}
+
+func Test_declaredPolicyReason(t *testing.T) {
+	t.Parallel()
+
+	n := newNames(verifyOptions{project: testProject, region: testRegion}, testAccount)
+	arn := "arn:aws:iam::" + testAccount + ":policy/p"
+	p := structurePolicy{address: "m.aws_iam_policy.k", roles: []string{"plan"}}
+	policy := planChange{address: p.address, typ: typeManagedPolicy, after: map[string]any{"arn": arn}}
+	attached := planChange{typ: typeRoleAttachments, after: map[string]any{"role_name": "tabp-admin-ci-plan", "policy_arns": []any{arn}}}
+
+	for name, tc := range map[string]struct {
+		changes []planChange
+		want    string
+	}{
+		"plan に在り、宣言の role に付けば合う": {[]planChange{policy, attached}, ""},
+		"plan に無い":            {[]planChange{attached}, "宣言の policy k（m.aws_iam_policy.k）が plan に無いか、削除される"},
+		"削除される":               {[]planChange{{address: p.address, typ: typeManagedPolicy}, attached}, "宣言の policy k（m.aws_iam_policy.k）が plan に無いか、削除される"},
+		"aws_iam_policy ではない": {[]planChange{{address: p.address, typ: typeTerraformData, after: map[string]any{}}, attached}, "宣言の policy k（m.aws_iam_policy.k）が aws_iam_policy ではない"},
+		"宣言の role に付いていない":    {[]planChange{policy, {typ: typeRoleAttachments, after: map[string]any{"role_name": "tabp-admin-ci-plan", "policy_arns": []any{}}}}, "宣言の policy k が、role tabp-admin-ci-plan の付与（policy_arns）に無い"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, declaredPolicyReason(tc.changes, "k", p, n))
+		})
+	}
+}
+
+func Test_structuredStatements(t *testing.T) {
+	t.Parallel()
+
+	st := func(resources ...any) any {
+		return map[string]any{"Effect": "Allow", "Resource": resources}
+	}
+
+	t.Run("決まらない Resource の要素を除き、要素が残らない文を落として、除いた数を合計する", func(t *testing.T) {
+		t.Parallel()
+
+		statements := []any{st("a", nil), st(nil), st("b")}
+		unknown := []any{map[string]any{"Resource": []any{false, true}}, map[string]any{"Resource": []any{true}}, false}
+
+		kept, pending, reason := structuredStatements(statements, unknown, 1, "p")
+
+		require.Empty(t, reason)
+		assert.Equal(t, []any{st("a"), st("b")}, kept)
+		assert.Equal(t, 2, pending)
+	})
+
+	t.Run("決まらない位置が無ければ、文をそのまま残す", func(t *testing.T) {
+		t.Parallel()
+
+		kept, pending, reason := structuredStatements([]any{st("a")}, nil, 0, "p")
+
+		require.Empty(t, reason)
+		assert.Equal(t, []any{st("a")}, kept)
+		assert.Zero(t, pending)
+	})
+
+	for name, tc := range map[string]struct {
+		statements []any
+		unknown    any
+		reason     string
+	}{
+		"文が object でない":         {[]any{"x"}, nil, "p の構造の文 0 が object ではない"},
+		"文が丸ごと決まらない":            {[]any{st("a")}, []any{true}, "p の構造の文 0 が plan で決まらない"},
+		"Resource のほかが決まらない":    {[]any{st("a")}, []any{map[string]any{"Effect": true}}, "p の構造の文 0 の Effect が plan で決まらない"},
+		"決まらない要素が作る組織の資源の数を超える": {[]any{st(nil, nil)}, []any{map[string]any{"Resource": []any{true, true}}}, "p の構造の文 0 の決まらない Resource が 2 個で、この plan で作る組織の資源の 1 個を超える"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			kept, pending, reason := structuredStatements(tc.statements, tc.unknown, 1, "p")
+
+			assert.Nil(t, kept)
+			assert.Zero(t, pending)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+}
