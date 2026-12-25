@@ -92,7 +92,7 @@ func Test_runRead(t *testing.T) {
 			var out bytes.Buffer
 			code := run(args, getenvOf(nil), nil, testRoot, r.dir, realGit, &out)
 			assert.Equal(t, 2, code, name+": "+out.String())
-			assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, args[1:], &bytes.Buffer{}), errUsage, name)
+			assert.ErrorIs(t, runRead(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, args[1:], &bytes.Buffer{}), errUsage, name)
 			assert.NotContains(t, out.String(), "promotion-egress: read ", name)
 		}
 	})
@@ -100,7 +100,7 @@ func Test_runRead(t *testing.T) {
 	t.Run("手元に無い commit は、取り出せずに 2", func(t *testing.T) {
 		t.Parallel()
 		r, tip, _ := promotion(t, s1(env), s1(env))
-		assert.ErrorIs(t, runRead(r.dir, t.TempDir(), realGit, readArgs(tip, strings.Repeat("1", 40))[1:], &bytes.Buffer{}), errTree)
+		assert.ErrorIs(t, runRead(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, readArgs(tip, strings.Repeat("1", 40))[1:], &bytes.Buffer{}), errTree)
 	})
 
 	t.Run("引数の誤りは 2", func(t *testing.T) {
@@ -125,7 +125,7 @@ func Test_runRead(t *testing.T) {
 func readErr(t *testing.T, dir, tip, head string) error {
 	t.Helper()
 	var out bytes.Buffer
-	return runRead(dir, t.TempDir(), realGit, readArgs(tip, head)[1:], &out)
+	return runRead(checkout{git: realGit, dir: dir, tmp: t.TempDir()}, readArgs(tip, head)[1:], &out)
 }
 
 func Test_extractAndRead(t *testing.T) {
@@ -134,7 +134,7 @@ func Test_extractAndRead(t *testing.T) {
 	t.Run("基準の木は要る宛先まで読み、候補の木はそれを読まない", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
-		base, cand, err := extractAndRead(realGit, r.dir, t.TempDir(), env, tip, head)
+		base, cand, err := extractAndRead(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, env, tip, head)
 		require.NoError(t, err)
 		assert.NotEmpty(t, base.roots[cientry.RootWorkload].required)
 		assert.Empty(t, cand.roots[cientry.RootWorkload].required)
@@ -144,7 +144,7 @@ func Test_extractAndRead(t *testing.T) {
 	t.Run("候補の commit が無ければ、取り出せずに errTree", func(t *testing.T) {
 		t.Parallel()
 		r, tip, _ := promotion(t, s1(env), s1(env))
-		_, _, err := extractAndRead(realGit, r.dir, t.TempDir(), env, tip, strings.Repeat("0", 40))
+		_, _, err := extractAndRead(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, env, tip, strings.Repeat("0", 40))
 		assert.ErrorIs(t, err, errTree)
 	})
 }
@@ -155,7 +155,7 @@ func Test_readTrees(t *testing.T) {
 	t.Run("読めれば、基準・候補の順に SHA と job の数を返す", func(t *testing.T) {
 		t.Parallel()
 		r, tip, head := promotion(t, s1(env), dropC(s1(env)))
-		got, err := readTrees(realGit, r.dir, t.TempDir(), env, tip, head)
+		got, err := readTrees(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, env, tip, head)
 		require.NoError(t, err)
 		assert.Equal(t, []readSide{{side: "base", sha: tip, jobs: 4}, {side: "head", sha: head, jobs: 4}}, got)
 	})
@@ -164,7 +164,7 @@ func Test_readTrees(t *testing.T) {
 		t.Parallel()
 		cand := withCIMake(s1(env), ".PHONY: ci-report-other\nci-report-other:\n\t@$(call TF_LOCAL,x)\n")
 		r, tip, head := promotion(t, s1(env), cand)
-		got, err := readTrees(realGit, r.dir, t.TempDir(), env, tip, head)
+		got, err := readTrees(checkout{git: realGit, dir: r.dir, tmp: t.TempDir()}, env, tip, head)
 		assert.ErrorIs(t, err, cientry.ErrParse)
 		assert.Nil(t, got)
 	})

@@ -11,7 +11,7 @@ TRUFFLEHOG_FORMAT ?= text
 trufflehog-scan: export RANGE_FROM = $(call literal_value,COMMITLINT_FROM)
 trufflehog-scan: export SCAN_FORMAT = $(call literal_value,TRUFFLEHOG_FORMAT)
 trufflehog-scan:
-	@$(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan trufflehog-range -from "$$RANGE_FROM" -format "$$SCAN_FORMAT"
+	@$(RANGE_FROM_RESOLVE) && $(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan trufflehog-range -from "$$RANGE_FROM" -format "$$SCAN_FORMAT"
 
 .PHONY: trufflehog-line ## HEAD から届く履歴を trufflehog で走査（線への push。ADR-0302 決定6）
 trufflehog-line: export SCAN_FORMAT = $(call literal_value,TRUFFLEHOG_FORMAT)

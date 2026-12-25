@@ -16,22 +16,6 @@ import (
 	"scripts/lib/fakeexec"
 )
 
-// TestEnvContext_起動後の取り消し は t.Setenv を使うので並行にしない。
-func TestEnvContext_起動後の取り消し(t *testing.T) {
-	t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
-		started := stuckGit(t)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		cancelWhenStarted(t, started, cancel)
-
-		begin := time.Now()
-		_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
-		require.ErrorIs(t, err, ErrNames)
-		assert.FileExists(t, started)
-		assert.Less(t, time.Since(begin), 10*time.Second)
-	})
-}
-
 // stuckGit は、出力を継いだ子孫を残して止まる偽の git を PATH の先頭に置き、子孫が起動した印のパスを返します。
 // t.Setenv を使うので、呼ぶテストは並行にしない。
 func stuckGit(t *testing.T) string {
@@ -105,9 +89,8 @@ func TestEnv(t *testing.T) {
 	})
 }
 
+// TestEnvContext は、t.Setenv を使うケースを持つので並行にしない。
 func TestEnvContext(t *testing.T) {
-	t.Parallel()
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -136,6 +119,21 @@ func TestEnvContext(t *testing.T) {
 			cancel()
 			_, err := EnvContext(ctx, []string{"HOME=/h"})
 			require.ErrorIs(t, err, ErrNames)
+		})
+	})
+
+	t.Run("起動後の取り消し", func(t *testing.T) {
+		t.Run("一覧の照会を起動した後に取り消しても、パイプを待ち続けず ErrNames で戻る", func(t *testing.T) {
+			started := stuckGit(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cancelWhenStarted(t, started, cancel)
+
+			begin := time.Now()
+			_, err := EnvContext(ctx, []string{"GIT_DIR=/x", "PATH=" + os.Getenv("PATH")})
+			require.ErrorIs(t, err, ErrNames)
+			assert.FileExists(t, started)
+			assert.Less(t, time.Since(begin), 10*time.Second)
 		})
 	})
 }

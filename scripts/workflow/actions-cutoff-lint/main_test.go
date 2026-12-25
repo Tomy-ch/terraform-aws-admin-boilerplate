@@ -193,15 +193,64 @@ func Test_conditionOf(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("続き行の打ち切り", func(t *testing.T) {
+		t.Parallel()
+
+		// 次のキーで続き行の取り込みを止める。止めないと、後続のキーまで条件式に混ざる。
+		step := workflow.Step{Number: 1, Lines: []workflow.Line{
+			{Number: 1, Text: "      - if: >-"},
+			{Number: 2, Text: "          always()"},
+			{Number: 3, Text: "        uses: x"},
+		}}
+		got, ok := conditionOf(step)
+		require.True(t, ok)
+		assert.Equal(t, "always()", got.value)
+		assert.NotContains(t, got.value, "uses")
+	})
 }
 
 func Test_reachesCancelled(t *testing.T) {
 	t.Parallel()
-	assert.True(t, reachesCancelled.MatchString("always()"))
-	assert.True(t, reachesCancelled.MatchString("cancelled() || failure()"))
-	assert.True(t, reachesCancelled.MatchString("always( )"))
-	assert.False(t, reachesCancelled.MatchString("failure()"))
-	assert.False(t, reachesCancelled.MatchString("success()"))
+
+	t.Run("打ち切りに到達する式だけに当たる", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, reachesCancelled.MatchString("always()"))
+		assert.True(t, reachesCancelled.MatchString("cancelled() || failure()"))
+		assert.True(t, reachesCancelled.MatchString("always( )"))
+		assert.False(t, reachesCancelled.MatchString("failure()"))
+		assert.False(t, reachesCancelled.MatchString("success()"))
+	})
+
+	t.Run("式の書き方の差", func(t *testing.T) {
+		t.Parallel()
+
+		tests := map[string]struct {
+			cond string
+			want bool
+		}{
+			"always()":                      {cond: "always()", want: true},
+			"cancelled()":                   {cond: "cancelled()", want: true},
+			"空白入りの呼び出し":                     {cond: "always( )", want: true},
+			"failure() は cancelled で false": {cond: "failure()", want: false},
+			"関数名の大小を問わない":                   {cond: "Always()", want: true},
+			"大文字の cancelled":                {cond: "CANCELLED()", want: true},
+			"大文字の failure も到達しない":           {cond: "FAILURE()", want: false},
+			"success() だけ":                  {cond: "success()", want: false},
+			"条件を書かない（暗黙の success()）":        {cond: "", want: false},
+			// 接尾辞が一致するだけの識別子を関数呼び出しと見なさない。
+			// 見なすと、無関係な式が「打ち切りに到達する」ことになり検査が沈黙する。
+			"接尾辞一致の識別子": {cond: "myalways()", want: false},
+			"接頭辞に語が続く":  {cond: "notcancelled()", want: false},
+		}
+
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, tt.want, reachesCancelled.MatchString(tt.cond))
+			})
+		}
+	})
 }
 
 func Test_titleOf(t *testing.T) {
@@ -274,6 +323,29 @@ func Test_scanWorkflow(t *testing.T) {
 		got := scanWorkflow("a.yaml", src)
 		require.Len(t, got.findings, 1)
 		assert.Equal(t, 5, got.findings[0].Line)
+	})
+
+	t.Run("同じステップの複数欠落", func(t *testing.T) {
+		t.Parallel()
+
+		// if: と title: は別々の問いなので、片方の欠落でもう片方の検査を止めない。
+		src := "jobs:\n  lint:\n    timeout-minutes: 1\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n"
+		got := scanWorkflow("a.yaml", src)
+		require.Len(t, got.findings, 2)
+		assert.Contains(t, got.findings[0].Message, "if: がありません")
+		assert.Contains(t, got.findings[1].Message, "title: がありません")
+		assert.Equal(t, 5, got.findings[0].Line)
+		assert.Equal(t, 5, got.findings[1].Line)
+	})
+
+	t.Run("timeout違反の行番号", func(t *testing.T) {
+		t.Parallel()
+
+		// job 見出しの行を指す。違反を直しに行く先がそこだから。
+		src := "jobs:\n  a:\n    runs-on: x\n  b:\n    timeout-minutes: 1\n"
+		got := scanWorkflow("a.yaml", src)
+		require.Len(t, got.findings, 1)
+		assert.Equal(t, 2, got.findings[0].Line)
 	})
 }
 
@@ -348,74 +420,6 @@ func Test_callsCommentAction(t *testing.T) {
 			assert.Equal(t, tt.want, callsCommentAction(step))
 		})
 	}
-}
-
-func Test_conditionOf_続き行の打ち切り(t *testing.T) {
-	t.Parallel()
-
-	// 次のキーで続き行の取り込みを止める。止めないと、後続のキーまで条件式に混ざる。
-	step := workflow.Step{Number: 1, Lines: []workflow.Line{
-		{Number: 1, Text: "      - if: >-"},
-		{Number: 2, Text: "          always()"},
-		{Number: 3, Text: "        uses: x"},
-	}}
-	got, ok := conditionOf(step)
-	require.True(t, ok)
-	assert.Equal(t, "always()", got.value)
-	assert.NotContains(t, got.value, "uses")
-}
-
-func Test_reachesCancelled_式の書き方の差(t *testing.T) {
-	t.Parallel()
-
-	tests := map[string]struct {
-		cond string
-		want bool
-	}{
-		"always()":                      {cond: "always()", want: true},
-		"cancelled()":                   {cond: "cancelled()", want: true},
-		"空白入りの呼び出し":                     {cond: "always( )", want: true},
-		"failure() は cancelled で false": {cond: "failure()", want: false},
-		"関数名の大小を問わない":                   {cond: "Always()", want: true},
-		"大文字の cancelled":                {cond: "CANCELLED()", want: true},
-		"大文字の failure も到達しない":           {cond: "FAILURE()", want: false},
-		"success() だけ":                  {cond: "success()", want: false},
-		"条件を書かない（暗黙の success()）":        {cond: "", want: false},
-		// 接尾辞が一致するだけの識別子を関数呼び出しと見なさない。
-		// 見なすと、無関係な式が「打ち切りに到達する」ことになり検査が沈黙する。
-		"接尾辞一致の識別子": {cond: "myalways()", want: false},
-		"接頭辞に語が続く":  {cond: "notcancelled()", want: false},
-	}
-
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, reachesCancelled.MatchString(tt.cond))
-		})
-	}
-}
-
-func Test_scanWorkflow_同じステップの複数欠落(t *testing.T) {
-	t.Parallel()
-
-	// if: と title: は別々の問いなので、片方の欠落でもう片方の検査を止めない。
-	src := "jobs:\n  lint:\n    timeout-minutes: 1\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n"
-	got := scanWorkflow("a.yaml", src)
-	require.Len(t, got.findings, 2)
-	assert.Contains(t, got.findings[0].Message, "if: がありません")
-	assert.Contains(t, got.findings[1].Message, "title: がありません")
-	assert.Equal(t, 5, got.findings[0].Line)
-	assert.Equal(t, 5, got.findings[1].Line)
-}
-
-func Test_scanWorkflow_timeout違反の行番号(t *testing.T) {
-	t.Parallel()
-
-	// job 見出しの行を指す。違反を直しに行く先がそこだから。
-	src := "jobs:\n  a:\n    runs-on: x\n  b:\n    timeout-minutes: 1\n"
-	got := scanWorkflow("a.yaml", src)
-	require.Len(t, got.findings, 1)
-	assert.Equal(t, 2, got.findings[0].Line)
 }
 
 func Test_checkCommentStep(t *testing.T) {

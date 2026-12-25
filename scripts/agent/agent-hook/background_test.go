@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/agent/agent-hook/internal/hookpayload"
+	"scripts/lib/fakeexec"
 )
 
 // errFake は、差し替えた外界が返す誤り。
@@ -461,6 +463,30 @@ func Test_buildTree(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
 		})
 
+		t.Run("期限の前に hash を埋め込んだ binary の build を終えていれば、前の binary へ戻さず、build の印を外す", func(t *testing.T) {
+			t.Parallel()
+			if _, err := exec.LookPath("make"); err != nil {
+				t.Skip("make が PATH に無いので、作り直しの起動を確かめられない")
+			}
+			root := builtTree(t)
+			bin := filepath.Join(root, filepath.FromSlash(binaryRel))
+			want, err := os.ReadFile(bin)
+			require.NoError(t, err)
+			require.NoError(t, os.Rename(bin, filepath.Join(root, "built")))
+			require.NoError(t, os.WriteFile(bin, []byte("prev"), 0o600))
+			prev := filepath.Join(root, filepath.FromSlash(buildPrevRel))
+			require.NoError(t, os.WriteFile(prev, []byte("prev"), 0o600))
+			// recipe は、印を置き、前の binary を新しい binary に替えてから、終わらずに待つ。
+			recipe := buildTarget + ":\n\t@touch tmp/bin/.agent-hook.build.running; mv -f built " + binaryRel + "; touch ready; sleep 5\n"
+			require.NoError(t, os.WriteFile(filepath.Join(root, "Makefile"), []byte(recipe), 0o600))
+			require.Error(t, buildStopped(t, root, filepath.Join(root, "ready")))
+			got, err := os.ReadFile(bin)
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(want, got), "作り終えた binary を残す")
+			assert.FileExists(t, prev)
+			assert.NoFileExists(t, filepath.Join(root, filepath.FromSlash(buildRunningRel)))
+		})
+
 		t.Run("ログを開けなければ誤り", func(t *testing.T) {
 			t.Parallel()
 			require.Error(t, buildTree(t.Context(), t.TempDir()))
@@ -560,7 +586,7 @@ func Test_spawnBackground(t *testing.T) {
 		root := t.TempDir()
 		bin := filepath.Join(root, filepath.FromSlash(binaryRel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
-		require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\ntouch \"$PWD/ran-$1\"\n"), 0o700)) //nolint:gosec // G306: テストの binary の置き場
+		fakeexec.Write(t, bin, "#!/bin/sh\ntouch \"$PWD/ran-$1\"\n", 0o700)
 		require.NoError(t, spawnBackground(t.Context(), "x", "-root", root))
 		require.Eventually(t, func() bool {
 			_, err := os.Stat(filepath.Join(root, "ran-x"))
@@ -641,8 +667,34 @@ func Test_ownMarker(t *testing.T) {
 	})
 }
 
+// builtTree は、source の hash を ldflags で埋め込んで build した本物の binary を置いた木を建て、その直下を返します。
+func builtTree(t *testing.T) string {
+	t.Helper()
+	root, id := hookTree(t)
+	src := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(src, "go.mod"), []byte("module x\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(src, "main.go"), []byte("package main\n\nvar buildID string\n\nfunc main() { println(buildID) }\n"), 0o600))
+	cmd := exec.CommandContext(t.Context(), "go", "build", "-ldflags", "-X main.buildID="+id, "-o", filepath.Join(root, filepath.FromSlash(binaryRel)), ".") //nolint:gosec // G204: 引数は固定の option と、テストの木の path
+	cmd.Dir = src
+	// GOFLAGS（環境と、go env -w のファイル）の -trimpath は ldflags の記録を消し、-modfile と GOWORK は別の module を指しうる。
+	cmd.Env = append(os.Environ(), "GOENV=off", "GOFLAGS=", "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	return root
+}
+
 func Test_builtFresh(t *testing.T) {
 	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		root := builtTree(t)
+		assert.True(t, builtFresh(t.Context(), root), "今の source の hash を埋め込んで build を終えている")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		assert.True(t, builtFresh(ctx, root), "期限の後に呼ばれるので、切れた ctx でも hash を計算する")
+	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -658,6 +710,13 @@ func Test_builtFresh(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o750))
 			require.NoError(t, os.WriteFile(bin, b, 0o700)) //nolint:gosec // G306: テストの binary の置き場
 			assert.False(t, builtFresh(t.Context(), root), "今の source の hash を計算して答える binary でも、埋め込んでいなければ build を終えていない")
+		})
+
+		t.Run("build の後に source が変わっていれば偽", func(t *testing.T) {
+			t.Parallel()
+			root := builtTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "go.mod"), []byte("module y\n"), 0o600))
+			assert.False(t, builtFresh(t.Context(), root))
 		})
 
 		t.Run("実行形式でなければ偽", func(t *testing.T) {

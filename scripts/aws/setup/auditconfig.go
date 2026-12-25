@@ -596,10 +596,10 @@ func checkConfigReplica(c *client, r *report, w io.Writer, v auditVault, label s
 	return nil
 }
 
-// checkConfigSources は、宣言の配信元 envs のそれぞれについて、受けの Bucket への配信と保管庫の replica を確かめる。
+// checkConfigSources は、宣言 d の配信元のそれぞれについて、受けの Bucket への配信と保管庫の replica を確かめる。
 // 宣言の配信元と Bucket Policy の配信元が合わなければ、配信元ごとの行へ進まない。
-func checkConfigSources(c *client, r *report, w io.Writer, v auditVault, envs []string, ids map[string]string, days int, since *time.Time) error {
-	sources, err := resolveConfigSources(envs, ids)
+func checkConfigSources(c *client, r *report, w io.Writer, v auditVault, d auditDecl, ids map[string]string, since *time.Time) error {
+	sources, err := resolveConfigSources(d.configSources, ids)
 	if err != nil {
 		return err
 	}
@@ -610,7 +610,7 @@ func checkConfigSources(c *client, r *report, w io.Writer, v auditVault, envs []
 	}
 
 	for _, src := range sources {
-		if err := checkConfigSource(c, r, w, v, src, days, since); err != nil {
+		if err := checkConfigSource(c, r, w, v, src, d.days, since); err != nil {
 			return err
 		}
 	}

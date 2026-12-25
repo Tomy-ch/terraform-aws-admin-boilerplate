@@ -542,7 +542,7 @@ func Test_summary(t *testing.T) {
 
 		t.Run("違反が無ければ対象件数だけを述べる", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, nil, nil, nil, []requirement{{module: "a", version: "v1"}}, 7)
+			got := summary(checkResult{sub: "audit", targets: []requirement{{module: "a", version: "v1"}}, window: 7})
 			assert.Contains(t, got, "対象 1 件 / 窓 7 日")
 			assert.NotContains(t, got, "## cooldown 未達")
 		})
@@ -551,7 +551,7 @@ func Test_summary(t *testing.T) {
 		// 壊れて何も書けなかったのかを読者が区別できない。
 		t.Run("節が 1 つも無ければ違反なしと明示する", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, nil, nil, nil, nil, 7)
+			got := summary(checkResult{sub: "audit", window: 7})
 			assert.Equal(t, "対象 0 件 / 窓 7 日 / バイパス 0 件\n\n違反はありません。\n", got)
 		})
 
@@ -559,7 +559,7 @@ func Test_summary(t *testing.T) {
 		t.Run("ブロックしないものは参考の見出しへ分けて並べる", func(t *testing.T) {
 			t.Parallel()
 			f := finding{req: requirement{module: "i", version: "v1", indirect: true}, ageDays: 3}
-			got := summary("gate", []finding{f}, nil, nil, nil, nil, []requirement{f.req}, 7)
+			got := summary(checkResult{sub: "gate", findings: []finding{f}, targets: []requirement{f.req}, window: 7})
 			assert.Contains(t, got, "## 参考: 窓内だがブロックしないもの (1)")
 			assert.Contains(t, got, "- i@v1 — 公開 3 日")
 			assert.NotContains(t, got, "## cooldown 未達")
@@ -568,14 +568,14 @@ func Test_summary(t *testing.T) {
 		t.Run("ブロックした件を見出し付きで並べる", func(t *testing.T) {
 			t.Parallel()
 			f := finding{req: requirement{module: "d", version: "v1"}, published: day("2026-08-01"), ageDays: 5}
-			got := summary("gate", []finding{f}, nil, nil, nil, nil, []requirement{f.req}, 7)
+			got := summary(checkResult{sub: "gate", findings: []finding{f}, targets: []requirement{f.req}, window: 7})
 			assert.Contains(t, got, "## cooldown 未達 (1)")
 			assert.Contains(t, got, "- d@v1 — 公開 5 日（2026-08-01）")
 		})
 
 		t.Run("バイパス設定の違反を見出し付きで並べる", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, []string{"期限切れ"}, nil, nil, nil, 7)
+			got := summary(checkResult{sub: "audit", policyViolations: []string{"期限切れ"}, window: 7})
 			assert.Contains(t, got, "## バイパス設定の違反 (1)")
 			assert.Contains(t, got, "期限切れ")
 		})
@@ -583,14 +583,14 @@ func Test_summary(t *testing.T) {
 		// 値は go.mod 由来で pull request が中身を決めるため、フェンスは値の側から長さを取る。
 		t.Run("値に含まれるバッククォート連より長いフェンスで包む", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, []string{"``` を含む理由"}, nil, nil, nil, 7)
+			got := summary(checkResult{sub: "audit", policyViolations: []string{"``` を含む理由"}, window: 7})
 			assert.Contains(t, got, "````text")
 		})
 
 		// 取得できなかったものを黙らせると、「見た結果 OK」と「見ていない」が区別できなくなる。
 		t.Run("公開時刻を取得できなかったものを別枠で並べる", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, []requirement{{module: "p", version: "v1"}}, nil, nil, nil, nil, 7)
+			got := summary(checkResult{sub: "audit", unresolved: []requirement{{module: "p", version: "v1"}}, window: 7})
 			assert.Contains(t, got, "## 公開時刻を取得できなかったもの (1)")
 			assert.Contains(t, got, "- p@v1")
 		})
@@ -887,28 +887,28 @@ func Test_report(t *testing.T) {
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("gate は direct の窓内違反を非ゼロ終了として数える", func(t *testing.T) {
 			captureLog(t)
-			got := report("gate", []finding{direct}, nil, nil, nil, nil, []requirement{direct.req}, 7, false)
+			got := report(checkResult{sub: "gate", findings: []finding{direct}, targets: []requirement{direct.req}, window: 7}, false)
 			assert.Equal(t, 1, got)
 		})
 
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("gate でも indirect の窓内違反は数えない", func(t *testing.T) {
 			captureLog(t)
-			got := report("gate", []finding{indirect}, nil, nil, nil, nil, []requirement{indirect.req}, 7, false)
+			got := report(checkResult{sub: "gate", findings: []finding{indirect}, targets: []requirement{indirect.req}, window: 7}, false)
 			assert.Equal(t, 0, got)
 		})
 
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("audit は窓内違反では落ちない", func(t *testing.T) {
 			captureLog(t)
-			got := report("audit", []finding{direct, indirect}, nil, nil, nil, nil, nil, 7, false)
+			got := report(checkResult{sub: "audit", findings: []finding{direct, indirect}, window: 7}, false)
 			assert.Equal(t, 0, got)
 		})
 
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("バイパス設定の違反は audit でも数える", func(t *testing.T) {
 			buf := captureLog(t)
-			got := report("audit", nil, nil, []string{"期限が切れています"}, nil, nil, nil, 7, false)
+			got := report(checkResult{sub: "audit", policyViolations: []string{"期限が切れています"}, window: 7}, false)
 			assert.Equal(t, 1, got)
 			assert.Contains(t, buf.String(), "期限が切れています")
 		})
@@ -917,7 +917,7 @@ func Test_report(t *testing.T) {
 		t.Run("有効なバイパスは数えず通した事実を残す", func(t *testing.T) {
 			buf := captureLog(t)
 			bypasses := map[string]bypass{"d@v1": {expires: day("2026-09-06"), issue: 931, reason: "CRITICAL への即応"}}
-			got := report("gate", []finding{direct}, nil, nil, bypasses, nil, []requirement{direct.req}, 7, false)
+			got := report(checkResult{sub: "gate", findings: []finding{direct}, bypasses: bypasses, targets: []requirement{direct.req}, window: 7}, false)
 			assert.Equal(t, 0, got)
 			assert.Contains(t, buf.String(), "#931 のバイパスで通します")
 		})
@@ -926,14 +926,14 @@ func Test_report(t *testing.T) {
 		t.Run("gate は公開時刻を取得できなかった direct だけを数える", func(t *testing.T) {
 			captureLog(t)
 			unresolved := []requirement{direct.req, indirect.req}
-			got := report("gate", nil, unresolved, nil, nil, nil, unresolved, 7, false)
+			got := report(checkResult{sub: "gate", unresolved: unresolved, targets: unresolved, window: 7}, false)
 			assert.Equal(t, 1, got)
 		})
 
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("github 指定のときだけアノテーションを出す", func(t *testing.T) {
 			buf := captureLog(t)
-			report("gate", []finding{direct}, nil, nil, nil, nil, []requirement{direct.req}, 7, true)
+			report(checkResult{sub: "gate", findings: []finding{direct}, targets: []requirement{direct.req}, window: 7}, true)
 			assert.Contains(t, buf.String(), "::error file=go.mod::d@v1 は公開 1 日で")
 		})
 
@@ -942,14 +942,14 @@ func Test_report(t *testing.T) {
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("バイパス設定の違反はバイパス lockfile 宛のアノテーションにする", func(t *testing.T) {
 			buf := captureLog(t)
-			report("audit", nil, nil, []string{"期限が切れています"}, nil, nil, nil, 7, true)
+			report(checkResult{sub: "audit", policyViolations: []string{"期限が切れています"}, window: 7}, true)
 			assert.Contains(t, buf.String(), "::error file="+bypassFile+"::期限が切れています")
 		})
 
 		//nolint:paralleltest // 親が log の出力先を差し替えるため並列化不可
 		t.Run("報告に留めるものは error ではなく warning のアノテーションにする", func(t *testing.T) {
 			buf := captureLog(t)
-			report("gate", []finding{indirect}, nil, nil, nil, nil, []requirement{indirect.req}, 7, true)
+			report(checkResult{sub: "gate", findings: []finding{indirect}, targets: []requirement{indirect.req}, window: 7}, true)
 			assert.Contains(t, buf.String(), "::warning file=go.mod::i@v1（indirect）は公開 1 日で")
 			assert.NotContains(t, buf.String(), "::error")
 		})
@@ -958,7 +958,7 @@ func Test_report(t *testing.T) {
 		t.Run("公開時刻を取得できなかった direct もアノテーションにする", func(t *testing.T) {
 			buf := captureLog(t)
 			unresolved := []requirement{direct.req}
-			report("gate", nil, unresolved, nil, nil, nil, unresolved, 7, true)
+			report(checkResult{sub: "gate", unresolved: unresolved, targets: unresolved, window: 7}, true)
 			assert.Contains(t, buf.String(), "::error file=go.mod::d@v1 の公開時刻を module proxy から取得できませんでした")
 		})
 	})

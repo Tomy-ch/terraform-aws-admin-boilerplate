@@ -57,10 +57,12 @@ func runCheckov(args []string, log io.Writer, r runner) error {
 	if err != nil {
 		return err
 	}
-	err = runCanary("checkov の canary", s.base, "tmp/checkov-canary", checkovCanary, image, checkovTool, r, log,
-		func(rc int, out string) error {
+	err = runCanary(canarySpec{
+		name: "checkov の canary", work: "tmp/checkov-canary", fixture: checkovCanary,
+		judge: func(rc int, out string) error {
 			return judgeCheckovCanary(rc, filepath.Join(out, "results_json.json"))
-		}, nil)
+		},
+	}, s.base, image, checkovTool, r, log)
 	if err != nil {
 		return err
 	}

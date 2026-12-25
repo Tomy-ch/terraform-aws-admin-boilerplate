@@ -67,7 +67,7 @@ func main() {
 
 // run は、最新のリリースラインのブランチ名を out へ 1 行で書き出します。wd はリポジトリ直下（宣言を
 // 読む場所）を返し、list は origin の参照一覧を返します。宣言を読めなければ、git を呼ぶ前に失敗する。
-func run(args []string, wd func() (string, error), list func() (string, error), out io.Writer) error {
+func run(args []string, wd, list func() (string, error), out io.Writer) error {
 	fs := flag.NewFlagSet("base-branch", flag.ContinueOnError)
 
 	if err := fs.Parse(args); err != nil {

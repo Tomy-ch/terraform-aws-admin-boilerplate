@@ -98,7 +98,7 @@ func copyInputs(src, dst string) (int, error) {
 // Conftest は stepConftest の固定の引数で起動します。schema が空なら空の一覧を置きます。Conftest の終了コードは捨てます。
 // 入力が0件なら errNoInput、Conftest を起動できない・シグナルで終わったときは errTool です。本走査（runApply）と canary が
 // 同じこの経路を通ります。
-func applyPolicy(dir, policy string, namespaces []string, inputs, decl, layer, schema string, w io.Writer, tool toolFunc) ([]byte, error) {
+func applyPolicy(dir string, shared applyShared, namespaces []string, inputs, schema string, w io.Writer, tool toolFunc) ([]byte, error) {
 	n, err := copyInputs(inputs, filepath.Join(dir, "out", "inputs"))
 	if err != nil {
 		return nil, err
@@ -106,10 +106,10 @@ func applyPolicy(dir, policy string, namespaces []string, inputs, decl, layer, s
 	if n == 0 {
 		return nil, xerrors.Wrapf(errNoInput, "%s に Policy の入力が0件です", inputs)
 	}
-	if err := selectPolicy(policy, filepath.Join(dir, "rego"), namespaces); err != nil {
+	if err := selectPolicy(shared.policy, filepath.Join(dir, "rego"), namespaces); err != nil {
 		return nil, err
 	}
-	files := map[string]string{decl: layoutDeclFile, layer: layoutLayerFile}
+	files := map[string]string{shared.decl: layoutDeclFile, shared.layer: layoutLayerFile}
 	if schema != "" {
 		files[schema] = filepath.Join("out", "provider-schema.json")
 	} else if err := writeText(filepath.Join(dir, "out", "provider-schema.json"), "{}\n"); err != nil {
@@ -223,10 +223,10 @@ func applyCanary(dir string, w io.Writer, tool toolFunc) error {
 		{"violation", "bad", []string{canaryNamespaceA}, []string{canaryNamespaceA}, []string{"[CANARY-A] a"}},
 		{"env", "bad", []string{"plan.env_b"}, []string{"plan.env_b"}, []string{"[CANARY-B] b"}},
 	}
+	shared := applyShared{policy: filepath.Join(dir, "rego"), decl: filepath.Join(dir, "decl.json"), layer: filepath.Join(dir, "layer.json")}
 	var failed []string
 	for _, c := range cases {
-		out, err := applyPolicy(filepath.Join(dir, "case-"+c.name), filepath.Join(dir, "rego"), c.namespaces, filepath.Join(dir, c.inputs),
-			filepath.Join(dir, "decl.json"), filepath.Join(dir, "layer.json"), "", w, tool)
+		out, err := applyPolicy(filepath.Join(dir, "case-"+c.name), shared, c.namespaces, filepath.Join(dir, c.inputs), "", w, tool)
 		if err != nil {
 			return xerrors.Wrapf(err, "conftest の canary（%s）", c.name)
 		}
@@ -316,7 +316,7 @@ type applyTarget struct {
 	inputs, namespaces, schema, result, name string
 }
 
-// applyShared は、すべての target に共通して applyPolicy へ渡す policy の木と宣言と層のパスです。
+// applyShared は、applyPolicy が配置へ写す policy の木と宣言と層のパスです。runApply では、すべての target に共通します。
 type applyShared struct {
 	policy, decl, layer string
 }
@@ -374,7 +374,7 @@ func readNamespaceLists(targets []applyTarget) ([][]string, error) {
 func applyTargets(dir string, shared applyShared, targets []applyTarget, lists [][]string, w io.Writer, tool toolFunc) error {
 	outs := make([][]byte, len(targets))
 	for i, t := range targets {
-		out, err := applyPolicy(filepath.Join(dir, t.name), shared.policy, lists[i], t.inputs, shared.decl, shared.layer, t.schema, w, tool)
+		out, err := applyPolicy(filepath.Join(dir, t.name), shared, lists[i], t.inputs, t.schema, w, tool)
 		if err != nil {
 			return xerrors.Wrapf(err, "%s の入力", t.name)
 		}

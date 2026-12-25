@@ -38,7 +38,7 @@ func planWith(t *testing.T, changes map[string][]map[string]any) []byte {
 	return b
 }
 
-func allow(sid string, action any, resource any) map[string]any {
+func allow(sid string, action, resource any) map[string]any {
 	return map[string]any{"Sid": sid, "Effect": "Allow", "Action": action, "Resource": resource}
 }
 

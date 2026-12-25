@@ -66,7 +66,7 @@ func idPSValues(arn string) map[string]any {
 
 func idKeyValues(arn string) map[string]any { return map[string]any{"arn": arn, "key_id": "x"} }
 
-func idDescribeKey(arn, acct, state string, extra string) string {
+func idDescribeKey(arn, acct, state, extra string) string {
 	return `{"KeyMetadata":{"Arn":"` + arn + `","AWSAccountId":"` + acct + `","KeyState":"` + state +
 		`","KeyManager":"CUSTOMER","MultiRegion":false` + extra + `}}`
 }

@@ -128,7 +128,7 @@ func counts(key string, groups ...string) awsResult {
 	return ok(`{"TotalDiscoveredResources":0,"GroupByKey":"` + key + `","GroupedResourceCounts":[` + strings.Join(groups, ",") + `]}`)
 }
 
-func group(name string, n string) string {
+func group(name, n string) string {
 	return `{"GroupName":"` + name + `","ResourceCount":` + n + `}`
 }
 

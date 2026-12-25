@@ -256,34 +256,41 @@ func prepareWork(base, work string) (string, error) {
 	return dir, nil
 }
 
-// runCanary は、作業ディレクトリ work に fixture の main.tf と、prepare（nil でなければ）が置く残りの入力を用意して t を
-// 起動し、judge で判定します。canary の出力は、落ちたときだけ log へ出します。通れば作業ディレクトリを消します。
-func runCanary(name, base, work, fixture, image string, t imageTool, r runner, log io.Writer,
-	judge func(rc int, out string) error, prepare func(dir string) error,
-) error {
-	dir, err := prepareWork(base, work)
+// canarySpec は、道具が検出することを確かめる canary の1件です。name は出力の見出し、work は base の下の作業ディレクトリ、
+// fixture は work/src/main.tf に置く内容、judge は終了コードと出力のディレクトリからの判定、prepare は（nil でなければ）
+// 残りの入力を作業ディレクトリへ置く処理です。
+type canarySpec struct {
+	name, work, fixture string
+	judge               func(rc int, out string) error
+	prepare             func(dir string) error
+}
+
+// runCanary は、作業ディレクトリ c.work に c.fixture の main.tf と、c.prepare（nil でなければ）が置く残りの入力を用意して
+// t を起動し、c.judge で判定します。canary の出力は、落ちたときだけ log へ出します。通れば作業ディレクトリを消します。
+func runCanary(c canarySpec, base, image string, t imageTool, r runner, log io.Writer) error {
+	dir, err := prepareWork(base, c.work)
 	if err != nil {
 		return err
 	}
-	if err := writeText(filepath.Join(dir, "work", "src", "main.tf"), fixture); err != nil {
+	if err := writeText(filepath.Join(dir, "work", "src", "main.tf"), c.fixture); err != nil {
 		return err
 	}
-	if prepare != nil {
-		if err := prepare(dir); err != nil {
+	if c.prepare != nil {
+		if err := c.prepare(dir); err != nil {
 			return err
 		}
 	}
 	var buf bytes.Buffer
 	rc, err := runImage(dir, image, t, r, &buf)
 	if err == nil {
-		err = judge(rc, filepath.Join(dir, "out"))
+		err = c.judge(rc, filepath.Join(dir, "out"))
 	}
 	if err != nil {
-		fmt.Fprintf(log, "--- %s の出力:\n%s\n", name, buf.String())
+		fmt.Fprintf(log, "--- %s の出力:\n%s\n", c.name, buf.String())
 
 		return err
 	}
-	if err := workdir.Remove(base, work); err != nil {
+	if err := workdir.Remove(base, c.work); err != nil {
 		return xerrors.Wrapf(errInput, "%s の削除: %v", dir, err)
 	}
 

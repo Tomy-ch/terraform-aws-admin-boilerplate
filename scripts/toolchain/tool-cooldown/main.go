@@ -162,6 +162,18 @@ type options struct {
 	version    string
 }
 
+// checkResult は、1回の検査（sub）の結果。findings は窓内のツール、unresolved は公開時刻を取得できなかったツール、
+// policyViolations は宣言側の違反、bypasses と invalid は読んだバイパスとそのうち無効なもの、targets は照らしたツール。
+type checkResult struct {
+	sub              string
+	findings         []finding
+	unresolved       []tool
+	policyViolations []violation
+	bypasses         map[string]bypass
+	invalid          map[string]struct{}
+	targets          []tool
+}
+
 func (t tool) id() string { return t.key + "@" + t.version }
 
 func main() {
@@ -302,19 +314,14 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 
 	findings, unresolved := inspect(ctx, client, resolved, now)
 
-	blocking := report(
-		sub,
-		findings,
-		unresolved,
-		policyViolations,
-		bypasses,
-		invalidBypasses,
-		resolved,
-		opt.github,
-	)
+	res := checkResult{
+		sub: sub, findings: findings, unresolved: unresolved, policyViolations: policyViolations,
+		bypasses: bypasses, invalid: invalidBypasses, targets: resolved,
+	}
+	blocking := report(res, opt.github)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, resolved)
+		body := summary(res)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -1235,24 +1242,20 @@ func hasBypass(bypasses map[string]bypass, invalid map[string]struct{}, t tool) 
 // report は結果を標準出力へ書き、終了コードを非ゼロにすべき件数を返す。audit は窓内の finding では
 // 落ちない。ただしバイパス自身の規約違反だけは audit でも失敗させる（定期実行を要する理由は
 // ADR-0702 決定18）。
-func report(
-	sub string, findings []finding, unresolved []tool,
-	policyViolations []violation, bypasses map[string]bypass, invalid map[string]struct{},
-	targets []tool, github bool,
-) int {
+func report(res checkResult, github bool) int {
 	//nolint:gosec // sub は gate / audit / candidate のいずれかに限定済み
 	log.Printf("ℹ️ tool-cooldown %s: 対象 %d 件 / 窓 リリース %d 日・レジストリ %d 日",
-		sub, len(targets), releaseWindowDays, registryWindowDays)
+		res.sub, len(res.targets), releaseWindowDays, registryWindowDays)
 
-	blockingCount := len(policyViolations)
-	for _, v := range policyViolations {
+	blockingCount := len(res.policyViolations)
+	for _, v := range res.policyViolations {
 		logBlocking(v.msg, v.file, github)
 	}
 
-	bypassed, blocked, reported := classify(sub, findings, bypasses, invalid)
+	bypassed, blocked, reported := classify(res.sub, res.findings, res.bypasses, res.invalid)
 
 	for _, f := range bypassed {
-		b := bypasses[f.tool.id()]
+		b := res.bypasses[f.tool.id()]
 		log.Printf("🔓 %s は公開 %d 日ですが、#%d のバイパスで通します（期限 %s / %s）",
 			f.tool.id(), f.ageDays, b.issue, b.expires.Format(time.DateOnly), b.reason)
 	}
@@ -1268,10 +1271,10 @@ func report(
 		log.Printf("⚠️ %s（%s）は公開 %d 日で cooldown %d 日を満たしていません", f.tool.id(), f.tool.backend, f.ageDays, f.window)
 	}
 
-	for _, t := range unresolved {
+	for _, t := range res.unresolved {
 		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
 		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした", t.id(), t.backend)
-		if sub == "gate" || sub == "candidate" {
+		if res.sub == "gate" || res.sub == "candidate" {
 			blockingCount++
 			logBlocking(msg, t.file, github)
 			continue
@@ -1281,7 +1284,7 @@ func report(
 
 	if blockingCount == 0 {
 		//nolint:gosec // sub は gate / audit / candidate のいずれかに限定済み
-		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
+		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", res.sub, len(res.bypasses))
 	}
 	return blockingCount
 }
@@ -1295,20 +1298,16 @@ func logBlocking(msg, file string, github bool) {
 }
 
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。
-func summary(
-	sub string, findings []finding, unresolved []tool,
-	policyViolations []violation, bypasses map[string]bypass, invalid map[string]struct{},
-	targets []tool,
-) string {
+func summary(res checkResult) string {
 	var b strings.Builder
-	_, blocked, reported := classify(sub, findings, bypasses, invalid)
+	_, blocked, reported := classify(res.sub, res.findings, res.bypasses, res.invalid)
 
 	fmt.Fprintf(&b, "対象 %d 件 / バイパス %d 件 / 窓 リリース %d 日・レジストリ %d 日\n\n",
-		len(targets), len(bypasses), releaseWindowDays, registryWindowDays)
+		len(res.targets), len(res.bypasses), releaseWindowDays, registryWindowDays)
 
-	if len(policyViolations) > 0 {
-		lines := make([]string, 0, len(policyViolations))
-		for _, v := range policyViolations {
+	if len(res.policyViolations) > 0 {
+		lines := make([]string, 0, len(res.policyViolations))
+		for _, v := range res.policyViolations {
 			lines = append(lines, v.msg)
 		}
 		mdfence.Section(&b, "宣言側の違反", lines)
@@ -1328,9 +1327,9 @@ func summary(
 		}
 		mdfence.Section(&b, "参考: 窓内だがブロックしないもの", lines)
 	}
-	if len(unresolved) > 0 {
-		lines := make([]string, 0, len(unresolved))
-		for _, t := range unresolved {
+	if len(res.unresolved) > 0 {
+		lines := make([]string, 0, len(res.unresolved))
+		for _, t := range res.unresolved {
 			lines = append(lines, fmt.Sprintf("- %s（%s）", t.id(), t.backend))
 		}
 		mdfence.Section(&b, "公開時刻を取得できなかったもの", lines)

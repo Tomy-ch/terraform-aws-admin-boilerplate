@@ -133,7 +133,7 @@ func orListing(objs ...string) awsResult {
 	return ok(`{"KeyCount":` + strconv.Itoa(len(items)) + `,"IsTruncated":false` + contents + `}`)
 }
 
-func orObject(sse, keyID, checksum string, length string) awsResult {
+func orObject(sse, keyID, checksum, length string) awsResult {
 	return ok(`{"ServerSideEncryption":"` + sse + `","SSEKMSKeyId":"` + keyID + `","ChecksumSHA256":"` + checksum + `","ContentLength":` + length + `}`)
 }
 

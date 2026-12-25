@@ -368,7 +368,7 @@ func Test_writeTrivyReport(t *testing.T) {
 		t.Parallel()
 		f, r := newFake(t)
 		var stdout bytes.Buffer
-		require.NoError(t, writeTrivyReport([]byte(`{"a":1}`), "/repo", t.TempDir(), "", nil, r, &stdout, &bytes.Buffer{}))
+		require.NoError(t, writeTrivyReport([]byte(`{"a":1}`), "/repo", t.TempDir(), "", r, &stdout, &bytes.Buffer{}))
 		assert.Equal(t, `{"a":1}`, stdout.String())
 		assert.Empty(t, f.calls())
 	})
@@ -378,7 +378,7 @@ func Test_writeTrivyReport(t *testing.T) {
 		f, r := newFake(t)
 		tmp := t.TempDir()
 		var stdout bytes.Buffer
-		require.NoError(t, writeTrivyReport([]byte(`{"a":1}`), "/repo", tmp, "trivy-convert/table", os.Environ(), r, &stdout, &bytes.Buffer{}))
+		require.NoError(t, writeTrivyReport([]byte(`{"a":1}`), "/repo", tmp, "trivy-convert/table", runner{tool: r.tool, environ: os.Environ()}, &stdout, &bytes.Buffer{}))
 		assert.Equal(t, `converted table:{"a":1}`, stdout.String())
 		assert.Equal(t, []string{"trivy-config-convert trivy-convert/table"}, f.calls())
 		left, err := os.ReadDir(tmp)
@@ -392,7 +392,7 @@ func Test_writeTrivyReport(t *testing.T) {
 		f.write("convert-sarif", `{"version":"2.1.0","runs":[{"originalUriBaseIds":{"ROOTPATH":{"uri":"file:///tmp/x/result.json/"}},`+
 			`"results":[{"ruleId":"AVD-1","locations":[{"physicalLocation":{"artifactLocation":{"uri":"env/c/main.tf","uriBaseId":"ROOTPATH"}}}]}]}]}`)
 		var stdout bytes.Buffer
-		require.NoError(t, writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", os.Environ(), r, &stdout, &bytes.Buffer{}))
+		require.NoError(t, writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", runner{tool: r.tool, environ: os.Environ()}, &stdout, &bytes.Buffer{}))
 		assert.JSONEq(t, `{"version":"2.1.0","runs":[{"originalUriBaseIds":{"ROOTPATH":{"uri":"file:///repo/"}},`+
 			`"results":[{"ruleId":"AVD-1","locations":[{"physicalLocation":{"artifactLocation":{"uri":"env/c/main.tf","uriBaseId":"ROOTPATH"}}}]}]}]}`, stdout.String())
 	})
@@ -406,7 +406,7 @@ func Test_writeTrivyReport(t *testing.T) {
 			f, r := newFake(t)
 			f.write("convert-sarif", out)
 			var stdout bytes.Buffer
-			err := writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", os.Environ(), r, &stdout, &bytes.Buffer{})
+			err := writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", runner{tool: r.tool, environ: os.Environ()}, &stdout, &bytes.Buffer{})
 			require.ErrorIs(t, err, errResult)
 			assert.Empty(t, stdout.String())
 		})
@@ -416,7 +416,7 @@ func Test_writeTrivyReport(t *testing.T) {
 		t.Parallel()
 		f, r := newFake(t)
 		dir := tree(t, map[string]string{"file": ""})
-		err := writeTrivyReport([]byte(`{}`), "/repo", filepath.Join(dir, "file"), "trivy-convert/sarif", os.Environ(), r, &bytes.Buffer{}, &bytes.Buffer{})
+		err := writeTrivyReport([]byte(`{}`), "/repo", filepath.Join(dir, "file"), "trivy-convert/sarif", runner{tool: r.tool, environ: os.Environ()}, &bytes.Buffer{}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errInput)
 		assert.Empty(t, f.calls())
 	})
@@ -424,7 +424,7 @@ func Test_writeTrivyReport(t *testing.T) {
 	t.Run("変換を起動できなければ errTool", func(t *testing.T) {
 		t.Parallel()
 		tool := tooltest.Missing
-		err := writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", os.Environ(), runner{tool: tool}, &bytes.Buffer{}, &bytes.Buffer{})
+		err := writeTrivyReport([]byte(`{}`), "/repo", t.TempDir(), "trivy-convert/sarif", runner{tool: tool, environ: os.Environ()}, &bytes.Buffer{}, &bytes.Buffer{})
 		require.ErrorIs(t, err, errTool)
 	})
 }

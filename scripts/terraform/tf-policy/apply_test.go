@@ -407,7 +407,7 @@ func Test_applyPolicy(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "apply")
 		var got []string
 		layouts := map[string]map[string]string{}
-		out, err := applyPolicy(dir, applyTree(t), []string{"plan.a", "plan.input"}, filepath.Join(src, "inputs"), filepath.Join(src, "d.json"), filepath.Join(src, "l.json"), "", &bytes.Buffer{}, conftestTool(t, &got, layouts, map[string]string{"apply": `[{"namespace":"plan.a"}]`}))
+		out, err := applyPolicy(dir, applyShared{policy: applyTree(t), decl: filepath.Join(src, "d.json"), layer: filepath.Join(src, "l.json")}, []string{"plan.a", "plan.input"}, filepath.Join(src, "inputs"), "", &bytes.Buffer{}, conftestTool(t, &got, layouts, map[string]string{"apply": `[{"namespace":"plan.a"}]`}))
 		require.NoError(t, err)
 		assert.Equal(t, `[{"namespace":"plan.a"}]`, string(out))
 		assert.Equal(t, []string{"apply " + stepConftest}, got)
@@ -422,7 +422,7 @@ func Test_applyPolicy(t *testing.T) {
 		t.Parallel()
 		src := tree(t, map[string]string{"inputs/a.json": "{}", "l.json": "L"})
 		var got []string
-		_, err := applyPolicy(filepath.Join(t.TempDir(), "apply"), applyTree(t), []string{"plan.a"}, filepath.Join(src, "inputs"), filepath.Join(src, "none.json"), filepath.Join(src, "l.json"), "", &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
+		_, err := applyPolicy(filepath.Join(t.TempDir(), "apply"), applyShared{policy: applyTree(t), decl: filepath.Join(src, "none.json"), layer: filepath.Join(src, "l.json")}, []string{"plan.a"}, filepath.Join(src, "inputs"), "", &bytes.Buffer{}, conftestTool(t, &got, nil, nil))
 		require.ErrorIs(t, err, errRead)
 		assert.Nil(t, got)
 	})

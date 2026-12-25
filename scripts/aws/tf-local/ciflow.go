@@ -339,7 +339,7 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 			return "", err
 		}
 	}
-	s, err := ciPrepareState(d, stdout, *mode, *project, *env, *root, *profile, *base, *header, abs)
+	s, err := ciPrepareState(d, stdout, prepareTarget{mode: *mode, project: *project, env: *env, root: *root, profile: *profile}, *base, *header, abs)
 	if err != nil {
 		s.remove()
 		if *mode == ciModeApply {
@@ -392,23 +392,30 @@ func ciStateKey(d deps, mode, env, stateRoot string) (string, error) {
 	return "", nil
 }
 
-func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile, base, header, statePath string) (ciState, error) {
+// prepareTarget は、ci-prepare が整える1つの job が何（mode）をどの root に対して、どの project と profile で行うかです。
+type prepareTarget struct {
+	mode, project, env, root, profile string
+}
+
+func ciPrepareState(d deps, stdout io.Writer, target prepareTarget, base, header, statePath string) (ciState, error) {
 	out, jsonPath, tfplan := ciStatePaths(statePath)
-	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
-		Permissions: permissionsRequired(mode, env, root), AppliedCheck: appliedCheckRequired(mode, env, root),
-		Started: unixNow(d)}
-	if err := ciPrepareClose(d, &s, root); err != nil {
+	s := ciState{Mode: target.mode, Project: target.project, Root: target.env + "-" + target.root, Profile: target.profile,
+		Out: out, JSON: jsonPath, TFPlan: tfplan,
+		Permissions:  permissionsRequired(target.mode, target.env, target.root),
+		AppliedCheck: appliedCheckRequired(target.mode, target.env, target.root),
+		Started:      unixNow(d)}
+	if err := ciPrepareClose(d, &s, target.root); err != nil {
 		return s, err
 	}
 	if err := ciRemovePrevious(d, s); err != nil {
 		return s, err
 	}
-	dir, err := localRoot(base, env, root)
+	dir, err := localRoot(base, target.env, target.root)
 	if err != nil {
 		return s, err
 	}
 	s.Dir = dir
-	if s.Key, err = ciStateKey(d, mode, env, s.Root); err != nil {
+	if s.Key, err = ciStateKey(d, target.mode, target.env, s.Root); err != nil {
 		return s, err
 	}
 	if err := ciWriteHeader(d, stdout, out, header); err != nil {
@@ -423,7 +430,7 @@ func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile,
 		return s, xerrors.Wrap(errCIState, err.Error())
 	}
 	defer cleanup()
-	if err := ciResolveBackend(d, &s, work, env, root); err != nil {
+	if err := ciResolveBackend(d, &s, work, target.env, target.root); err != nil {
 		return s, err
 	}
 	s.done(stagePrepare)
@@ -828,7 +835,7 @@ func ciPolicyStep(args []string, d deps, stdout io.Writer) (string, error) {
 			return "", s.refuseRetry(statePath, reason, nil)
 		}
 	}
-	if err := ciRunPolicy(s, d, stdout, work, policy, decl, layer, namespaces); err != nil {
+	if err := ciRunPolicy(s, d, stdout, work, policySet{dir: policy, decl: decl, layer: layer, namespaces: namespaces}); err != nil {
 		if retry {
 			return "", s.refuseRetry(statePath, "2回目の plan が Policy を通りません", err)
 		}
@@ -860,13 +867,19 @@ const policyInputDir = "input"
 // pathErrFormat は、読めないファイルの path と誤りを並べる誤りの詳細の形。
 const pathErrFormat = "%s: %v"
 
-func ciRunPolicy(s ciState, d deps, stdout io.Writer, parent, policy, decl, layer string, namespaces []string) error {
+// policySet は、plan に掛ける Policy の1組です。rego の木 dir、それが読む宣言 decl と layer、評価する名前空間を持ちます。
+type policySet struct {
+	dir, decl, layer string
+	namespaces       []string
+}
+
+func ciRunPolicy(s ciState, d deps, stdout io.Writer, parent string, policy policySet) error {
 	work, cleanup, err := ciWorkUnder(d.root, parent, "policy-", d.stderr)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	if err := copyTree(policy, filepath.Join(work, "rego")); err != nil {
+	if err := copyTree(policy.dir, filepath.Join(work, "rego")); err != nil {
 		return xerrors.Wrap(errPolicyRules, err.Error())
 	}
 	// plan は input の下へ root の名前で置く。Policy は入力のファイル名から root を読む（stateful_protection の
@@ -877,7 +890,7 @@ func ciRunPolicy(s ciState, d deps, stdout io.Writer, parent, policy, decl, laye
 	if err := os.Mkdir(filepath.Join(work, policyInputDir), 0o700); err != nil {
 		return xerrors.Wrap(errPolicyJSON, err.Error())
 	}
-	for src, dst := range map[string]string{decl: "decl.json", layer: "layer.json", s.JSON: filepath.Join(policyInputDir, s.Root+".json")} {
+	for src, dst := range map[string]string{policy.decl: "decl.json", policy.layer: "layer.json", s.JSON: filepath.Join(policyInputDir, s.Root+".json")} {
 		if err := copyFile(src, filepath.Join(work, dst)); err != nil {
 			return xerrors.Wrap(errPolicyJSON, err.Error())
 		}
@@ -907,8 +920,8 @@ func ciRunPolicy(s ciState, d deps, stdout io.Writer, parent, policy, decl, laye
 	}
 	var failed []string
 	var unestablished []error
-	for _, ns := range namespaces {
-		rego, err := readInRoot(filepath.Join(policy, strings.TrimPrefix(ns, "plan.")+".rego"))
+	for _, ns := range policy.namespaces {
+		rego, err := readInRoot(filepath.Join(policy.dir, strings.TrimPrefix(ns, "plan.")+".rego"))
 		if err != nil {
 			return xerrors.Wrapf(errPolicyRules, "%s の rego を読めません", ns)
 		}

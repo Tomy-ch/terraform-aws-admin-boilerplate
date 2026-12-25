@@ -118,6 +118,42 @@ func Test_secretReferences(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("式の書き方の差", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("複数行にまたがる式でも中身を見る", func(t *testing.T) {
+			t.Parallel()
+			// 式は改行を跨げる。行単位で切ってから当てると、跨いだ参照を取り逃がす。
+			got := secretReferences(workflow.Line{Number: 1, Text: "x: ${{\n  secrets.FOO\n}}"})
+			require.Len(t, got, 1)
+			assert.Equal(t, "FOO", got[0].name)
+		})
+
+		t.Run("閉じていない式は検査対象にしない", func(t *testing.T) {
+			t.Parallel()
+			// 構文誤りは actionlint の担当。ここで拾うと、同じ誤りを2箇所が別の言葉で報告する。
+			assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ secrets.FOO"}))
+		})
+
+		t.Run("GITHUB_TOKEN と別 secret が同居しても別 secret だけを返す", func(t *testing.T) {
+			t.Parallel()
+			got := secretReferences(workflow.Line{Number: 1, Text: "a: ${{ secrets.GITHUB_TOKEN }} b: ${{ secrets.OTHER }}"})
+			require.Len(t, got, 1)
+			assert.Equal(t, "OTHER", got[0].name)
+		})
+
+		t.Run("接頭辞が一致するだけの語を secrets 参照にしない", func(t *testing.T) {
+			t.Parallel()
+			// `secretsmanager` のような語に反応すると、無関係な式が違反になる。
+			assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ env.secretsmanager }}"}))
+		})
+
+		t.Run("secret を含まない行は空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ github.sha }}"}))
+		})
+	})
 }
 
 func Test_describeSecret(t *testing.T) {
@@ -188,6 +224,27 @@ func Test_scanWorkflow(t *testing.T) {
 			{File: "a.yaml", Line: 2, Message: "workflow 全体に及ぶ `secrets.PRE` は " + commentAction + " を使う job にも届きます" + maskNote},
 		}, got.findings)
 	})
+
+	t.Run("許可された参照とenvの切り分け", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("許可された GITHUB_TOKEN だけなら違反にしない", func(t *testing.T) {
+			t.Parallel()
+			got := scanWorkflow("a.yaml", commentingJob)
+			require.True(t, got.found)
+			assert.Empty(t, got.findings)
+			assert.Equal(t, 1, got.commentingJobs)
+		})
+
+		t.Run("ワークフロー全体の env は別の文言で挙げる", func(t *testing.T) {
+			t.Parallel()
+			// job 本文の違反と区別できないと、直す場所が分からない。
+			got := scanWorkflow("a.yaml", "env:\n  T: ${{ secrets.OTHER }}\n\n"+commentingJob)
+			require.Len(t, got.findings, 1)
+			assert.Contains(t, got.findings[0].Message, "workflow 全体に及ぶ")
+			assert.NotContains(t, got.findings[0].Message, "job `")
+		})
+	})
 }
 
 func Test_usesCommentAction(t *testing.T) {
@@ -235,63 +292,6 @@ func Test_secretName(t *testing.T) {
 			assert.Equal(t, tt.want, secretName(tt.rest))
 		})
 	}
-}
-
-func Test_secretReferences_式の書き方の差(t *testing.T) {
-	t.Parallel()
-
-	t.Run("複数行にまたがる式でも中身を見る", func(t *testing.T) {
-		t.Parallel()
-		// 式は改行を跨げる。行単位で切ってから当てると、跨いだ参照を取り逃がす。
-		got := secretReferences(workflow.Line{Number: 1, Text: "x: ${{\n  secrets.FOO\n}}"})
-		require.Len(t, got, 1)
-		assert.Equal(t, "FOO", got[0].name)
-	})
-
-	t.Run("閉じていない式は検査対象にしない", func(t *testing.T) {
-		t.Parallel()
-		// 構文誤りは actionlint の担当。ここで拾うと、同じ誤りを2箇所が別の言葉で報告する。
-		assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ secrets.FOO"}))
-	})
-
-	t.Run("GITHUB_TOKEN と別 secret が同居しても別 secret だけを返す", func(t *testing.T) {
-		t.Parallel()
-		got := secretReferences(workflow.Line{Number: 1, Text: "a: ${{ secrets.GITHUB_TOKEN }} b: ${{ secrets.OTHER }}"})
-		require.Len(t, got, 1)
-		assert.Equal(t, "OTHER", got[0].name)
-	})
-
-	t.Run("接頭辞が一致するだけの語を secrets 参照にしない", func(t *testing.T) {
-		t.Parallel()
-		// `secretsmanager` のような語に反応すると、無関係な式が違反になる。
-		assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ env.secretsmanager }}"}))
-	})
-
-	t.Run("secret を含まない行は空を返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Empty(t, secretReferences(workflow.Line{Number: 1, Text: "x: ${{ github.sha }}"}))
-	})
-}
-
-func Test_scanWorkflow_許可された参照とenvの切り分け(t *testing.T) {
-	t.Parallel()
-
-	t.Run("許可された GITHUB_TOKEN だけなら違反にしない", func(t *testing.T) {
-		t.Parallel()
-		got := scanWorkflow("a.yaml", commentingJob)
-		require.True(t, got.found)
-		assert.Empty(t, got.findings)
-		assert.Equal(t, 1, got.commentingJobs)
-	})
-
-	t.Run("ワークフロー全体の env は別の文言で挙げる", func(t *testing.T) {
-		t.Parallel()
-		// job 本文の違反と区別できないと、直す場所が分からない。
-		got := scanWorkflow("a.yaml", "env:\n  T: ${{ secrets.OTHER }}\n\n"+commentingJob)
-		require.Len(t, got.findings, 1)
-		assert.Contains(t, got.findings[0].Message, "workflow 全体に及ぶ")
-		assert.NotContains(t, got.findings[0].Message, "job `")
-	})
 }
 
 func Test_jobFindings(t *testing.T) {

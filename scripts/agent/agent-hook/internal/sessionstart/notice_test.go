@@ -60,9 +60,8 @@ func gitRepoAt(t *testing.T, root string) (string, func(args ...string) string) 
 	return root, git
 }
 
+// TestNotice は、t.Setenv を使うケースを持つので並行にしない。
 func TestNotice(t *testing.T) {
-	t.Parallel()
-
 	t.Run("main の checkout で、base との前後の数を出す", func(t *testing.T) {
 		t.Parallel()
 		root, git := gitRepo(t)
@@ -143,6 +142,26 @@ func TestNotice(t *testing.T) {
 		assert.Equal(t, "checkout=不明（呼び手が取り消しました）", Notice(ctx, root))
 	})
 
+	t.Run("外側のgit環境", func(t *testing.T) {
+		t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、指定した木を読む", func(t *testing.T) {
+			root, git := gitRepo(t)
+			git("update-ref", "refs/remotes/origin/release/v1.0.0", git("rev-parse", "HEAD"))
+			outer, outerGit := gitRepo(t)
+			outerGit("switch", "-q", "-c", "outer-branch")
+			t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+			t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+
+			assert.Equal(t, "checkout=main branch=topic base=origin/release/v1.0.0（ローカル参照） 進み=0 遅れ=0", Notice(t.Context(), root))
+		})
+
+		t.Run("呼び手が設定した GIT_CEILING_DIRECTORIES を保ち、上の別のリポジトリを読まない", func(t *testing.T) {
+			outer, _ := gitRepo(t)
+			inner := filepath.Join(outer, "plain", "dir")
+			require.NoError(t, os.MkdirAll(inner, 0o700))
+			t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Join(outer, "plain"))
+			assert.Equal(t, "checkout=不明（git のリポジトリを読めません）", Notice(t.Context(), inner))
+		})
+	})
 }
 
 func Test_noticeWithin(t *testing.T) {
@@ -174,28 +193,6 @@ func Test_noticeWithin(t *testing.T) {
 		t.Parallel()
 		root, _ := gitRepo(t)
 		assert.Equal(t, "checkout=main branch=topic base=不明（手元にリリースの線の ref がありません）", noticeWithin(t.Context(), root, noticeTimeout, gitenv.EnvContext))
-	})
-}
-
-// TestNotice_外側のgit環境 は t.Setenv を使うので並行にしない。
-func TestNotice_外側のgit環境(t *testing.T) {
-	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、指定した木を読む", func(t *testing.T) {
-		root, git := gitRepo(t)
-		git("update-ref", "refs/remotes/origin/release/v1.0.0", git("rev-parse", "HEAD"))
-		outer, outerGit := gitRepo(t)
-		outerGit("switch", "-q", "-c", "outer-branch")
-		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
-		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
-
-		assert.Equal(t, "checkout=main branch=topic base=origin/release/v1.0.0（ローカル参照） 進み=0 遅れ=0", Notice(t.Context(), root))
-	})
-
-	t.Run("呼び手が設定した GIT_CEILING_DIRECTORIES を保ち、上の別のリポジトリを読まない", func(t *testing.T) {
-		outer, _ := gitRepo(t)
-		inner := filepath.Join(outer, "plain", "dir")
-		require.NoError(t, os.MkdirAll(inner, 0o700))
-		t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Join(outer, "plain"))
-		assert.Equal(t, "checkout=不明（git のリポジトリを読めません）", Notice(t.Context(), inner))
 	})
 }
 
@@ -535,36 +532,8 @@ func Test_reason(t *testing.T) {
 	})
 }
 
-// Test_runGit_止めた子孫 は t.Setenv を使うので並行にしない。
-func Test_runGit_止めた子孫(t *testing.T) {
-	t.Run("取り消した後、子孫がパイプを開いたままでも戻る", func(t *testing.T) {
-		bin := t.TempDir()
-		started := filepath.Join(bin, "started")
-		fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 30 &\nsleep 30 &\n: > '"+started+"'\nwait\n", 0o700)
-		t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		go func() {
-			defer cancel()
-			for range 500 {
-				if _, err := os.Stat(started); err == nil {
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		}()
-
-		begin := time.Now()
-		_, err := runGit(ctx, t.TempDir(), nil, "rev-parse")
-		require.Error(t, err)
-		assert.FileExists(t, started)
-		assert.Less(t, time.Since(begin), 10*time.Second)
-	})
-}
-
+// Test_runGit は、t.Setenv を使うケースを持つので並行にしない。
 func Test_runGit(t *testing.T) {
-	t.Parallel()
-
 	t.Run("標準出力を返し、失敗はエラー", func(t *testing.T) {
 		t.Parallel()
 		root, _ := gitRepo(t)
@@ -574,6 +543,32 @@ func Test_runGit(t *testing.T) {
 
 		_, err = runGit(t.Context(), t.TempDir(), nil, "rev-parse", "HEAD")
 		require.Error(t, err)
+	})
+
+	t.Run("止めた子孫", func(t *testing.T) {
+		t.Run("取り消した後、子孫がパイプを開いたままでも戻る", func(t *testing.T) {
+			bin := t.TempDir()
+			started := filepath.Join(bin, "started")
+			fakeexec.Write(t, filepath.Join(bin, "git"), "#!/bin/sh\nsleep 30 &\nsleep 30 &\n: > '"+started+"'\nwait\n", 0o700)
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				defer cancel()
+				for range 500 {
+					if _, err := os.Stat(started); err == nil {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+
+			begin := time.Now()
+			_, err := runGit(ctx, t.TempDir(), nil, "rev-parse")
+			require.Error(t, err)
+			assert.FileExists(t, started)
+			assert.Less(t, time.Since(begin), 10*time.Second)
+		})
 	})
 }
 
