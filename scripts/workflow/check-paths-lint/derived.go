@@ -23,6 +23,8 @@ import (
 // libPrefix は、検査の paths のうち導く部分の頭（導き方は [derivePaths]）。
 const (
 	libPrefix = "scripts/lib/"
+	// mkGlob は、make の定義の全体。導かずに手で書く。
+	mkGlob = ".makefiles/**"
 	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-q でも $(MAKE) を含む
 	// recipe の行が実行される。
 	dbSentinel = "__check_paths_db__"
@@ -41,7 +43,7 @@ var derivers = map[string]deriver{
 var (
 	toolGlob  = regexp.MustCompile(`^scripts/([a-z0-9-]+/[a-z0-9-]+)/\*\*$`)
 	toolCall  = regexp.MustCompile(`RUN_SCRIPT[A-Z_]*,([a-z0-9-]+/[a-z0-9-]+)`)
-	toolBuild = regexp.MustCompile(`go -C scripts build[^\n]* \./([a-z0-9-]+/[a-z0-9-]+)`)
+	toolPkg   = regexp.MustCompile(`^\./([a-z0-9-]+/[a-z0-9-]+)$`)
 	errMakeDB = xerrors.New("make のデータベースを読めません")
 )
 
@@ -103,6 +105,10 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 	if err != nil {
 		return nil, nil, err
 	}
+	runs, err := workflowRuns(workflow, raw, "")
+	if err != nil {
+		return nil, nil, err
+	}
 	calls, err := workflowMakeCalls(repo, workflow, "")
 	if err != nil {
 		return nil, nil, err
@@ -131,13 +137,19 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 			launched["scripts/"+m[1]] = "make の入口が起動する"
 		}
 	}
-	for _, m := range toolBuild.FindAllStringSubmatch(raw, -1) {
-		launched["scripts/"+m[1]] = "workflow が go build で起動する"
+	for _, t := range goBuildTools(runs) {
+		launched[t] = "workflow が go build で起動する"
 	}
 	for _, t := range slices.Sorted(maps.Keys(launched)) {
 		if !slices.Contains(tools, t) {
 			findings = append(findings, fmt.Sprintf("検査 %s の%s道具 %s が paths にありません（%s/** を足してください）", c.Name, launched[t], t, t))
 			tools = append(tools, t)
+		}
+	}
+	// .makefiles は導かないので、make の入口を起動する検査は make の定義の全体を入力に持つ。
+	for _, p := range []string{mkGlob, "Makefile"} {
+		if !slices.Contains(manual, p) {
+			findings = append(findings, fmt.Sprintf("検査 %s は make の入口を起動するので、paths に %s が要ります", c.Name, p))
 		}
 	}
 	deps, err := goimports.Closure(repo, tools)
@@ -197,4 +209,24 @@ func apply(repo string, decl checksdecl.Decl, wants map[string][]string) error {
 		return xerrors.Wrapf(errUnreadable, "%s を書けません: %v", checksdecl.File, err)
 	}
 	return nil
+}
+
+// goBuildTools は、workflow の step の run のうち、コメントでない行の `go -C scripts build` が名指す package（./<区分>/<道具>）
+// を、scripts からのパスで返します。1行に複数の package があれば全部を返す。
+func goBuildTools(runs []string) []string {
+	var out []string
+	for _, run := range runs {
+		for _, line := range strings.Split(run, "\n") {
+			t := strings.TrimSpace(line)
+			if strings.HasPrefix(t, "#") || !strings.Contains(t, "go -C scripts build") {
+				continue
+			}
+			for _, w := range strings.Fields(t) {
+				if m := toolPkg.FindStringSubmatch(w); m != nil && !slices.Contains(out, "scripts/"+m[1]) {
+					out = append(out, "scripts/"+m[1])
+				}
+			}
+		}
+	}
+	return out
 }

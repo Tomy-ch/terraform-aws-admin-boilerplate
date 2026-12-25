@@ -84,11 +84,23 @@ func Test_derivePaths(t *testing.T) {
 	t.Run("手で書く部分（.makefiles も含む）の後に、import の閉包の lib を続ける", func(t *testing.T) {
 		t.Parallel()
 		repo := derivedRepo(t, "gate-a")
-		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**", "scripts/lib/**", ".makefiles/**", "env/**"}}
+		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**", "scripts/lib/**", ".makefiles/**", "Makefile", "env/**"}}
 		want, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
 		require.NoError(t, err)
 		assert.Empty(t, findings)
-		assert.Equal(t, []string{"scripts/terraform/gate/**", ".makefiles/**", "env/**", "scripts/lib/x/**"}, want)
+		assert.Equal(t, []string{"scripts/terraform/gate/**", ".makefiles/**", "Makefile", "env/**", "scripts/lib/x/**"}, want)
+	})
+
+	// .makefiles は導かないので、手で書く .makefiles/** を消しても導いたものとの違いにならない。
+	t.Run("make の入口を起動する検査の paths に .makefiles/** と Makefile が無ければ文を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := derivedRepo(t, "gate-a")
+		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**"}}
+		_, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
+		require.NoError(t, err)
+		require.Len(t, findings, 2)
+		assert.Contains(t, findings[0], ".makefiles/**")
+		assert.Contains(t, findings[1], "Makefile")
 	})
 
 	// workflow が make を通さずに直に build する道具は、make のデータベースに現れない。
@@ -99,7 +111,7 @@ func Test_derivePaths(t *testing.T) {
 			"scripts/terraform/gate/m.go":  "package main\n",
 			"scripts/terraform/extra/m.go": "package main\n",
 		})
-		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**"}}
+		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**", ".makefiles/**", "Makefile"}}
 		_, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
 		require.NoError(t, err)
 		require.Len(t, findings, 1)
@@ -110,7 +122,7 @@ func Test_derivePaths(t *testing.T) {
 	t.Run("make が起動する道具が paths に無ければ文を返す", func(t *testing.T) {
 		t.Parallel()
 		repo := derivedRepo(t, "gate-b")
-		c := checksdecl.Check{Name: "g", Paths: []string{"env/**"}}
+		c := checksdecl.Check{Name: "g", Paths: []string{"env/**", ".makefiles/**", "Makefile"}}
 		_, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
 		require.NoError(t, err)
 		require.Len(t, findings, 1)
@@ -253,5 +265,37 @@ func Test_run_apply(t *testing.T) {
 		bad := func(string) (makedb.DB, error) { return makedb.DB{}, errMakeDB }
 		err := run([]string{"-repo", repo}, &bytes.Buffer{}, ls("a"), nil, bad, map[string]deriver{"a": nil})
 		require.ErrorIs(t, err, errUnreadable)
+	})
+}
+
+func Test_goBuildTools(t *testing.T) {
+	t.Parallel()
+
+	t.Run("1行の複数の package を全部拾い、コメントの行と go build でない行は見ない", func(t *testing.T) {
+		t.Parallel()
+		got := goBuildTools([]string{
+			"GOWORK=off go -C scripts build -o ../tmp/bin/ ./terraform/a ./terraform/b\n# go -C scripts build ./terraform/c\necho ./terraform/d",
+			"go -C scripts build ./terraform/a",
+		})
+		assert.Equal(t, []string{"scripts/terraform/a", "scripts/terraform/b"}, got)
+	})
+}
+
+func Test_run_blocking(t *testing.T) {
+	t.Parallel()
+	decl := "{\n  \"checks\": [\n    {\n      \"name\": \"a\",\n      \"workflow\": \"a.yaml\",\n      \"paths\": [\n        \"x/**\"\n      ],\n      \"scope\": \"tree\",\n      \"required\": true\n    }\n  ]\n}\n"
+
+	// 導いたものと同じでも、paths に無い道具を見逃すと、その道具の変更で検査が走らない。
+	t.Run("導いたものとの違いが無くても、導く途中の食い違いがあれば落とす", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{checksdecl.File: decl})
+		ders := map[string]deriver{"a": func(string, checksdecl.Check, makedb.DB, []string) ([]string, []string, error) {
+			return []string{"x/**"}, []string{"道具 scripts/terraform/z が paths にありません"}, nil
+		}}
+		var out bytes.Buffer
+		err := run([]string{"-repo", repo}, &out, func(string) ([]string, error) { return []string{"x/a"}, nil }, nil,
+			func(string) (makedb.DB, error) { return makedb.DB{}, nil }, ders)
+		require.ErrorIs(t, err, errFindings)
+		assert.Contains(t, out.String(), "scripts/terraform/z")
 	})
 }

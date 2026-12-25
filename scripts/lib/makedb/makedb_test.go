@@ -192,3 +192,17 @@ func FuzzParse(f *testing.F) {
 		}
 	})
 }
+
+func TestDB_Reach_doubleColon(t *testing.T) {
+	t.Parallel()
+
+	t.Run("二重のコロンの各項の前提を辿る", func(t *testing.T) {
+		t.Parallel()
+		db, err := Parse("# Files\n\nt:: p\n#  recipe to execute (from `x', line 1):\n\t@one\n\nt:: q\n#  recipe to execute (from `x', line 3):\n\t@two\n\np:\n#  recipe to execute (from `x', line 5):\n\t@from-p\n\nq:\n#  recipe to execute (from `x', line 7):\n\t@from-q\n\n# VPATH Search Paths\n")
+		require.NoError(t, err)
+		got, err := db.Reach([]string{"t"}, noExtra)
+		require.NoError(t, err)
+		assert.Contains(t, got.Texts, "@from-p")
+		assert.Contains(t, got.Texts, "@from-q")
+	})
+}
