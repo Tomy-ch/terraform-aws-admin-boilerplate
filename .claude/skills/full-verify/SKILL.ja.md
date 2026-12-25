@@ -175,7 +175,7 @@ echo "started pid=$!  -> tail -f tmp/skills/reviews/run.log"
    基準（`BASIS`）を確定する（バックグラウンドモードと同じ1回の確認）。
    必要なら `tmp/skills/reviews/_structure/`（tree / signatures / deps / meta）を軽く生成する。
 2. **Pass1 の構造の検証**: Agent tool で `arch-verifier` を1つ起動する（`BASIS` /
-   `SRC` / `STRUCTURE_DIR` を渡す）。**統括する側（本文）**が、返ってきた本文を
+   `SRC` / `STRUCTURE_DIR` を渡す）。**取りまとめる側（本文）**が、返ってきた本文を
    `tmp/skills/reviews/architecture.md` へ書く。
 3. **Pass2 の実装の検証**: 単位ごとに `impl-verifier` を**1つのメッセージの中で
    並列に**起動する（`MODULE_ID` / `MODULE_PATH` / `BASIS` / `STRUCTURE_DIR` /
@@ -185,7 +185,7 @@ echo "started pid=$!  -> tail -f tmp/skills/reviews/run.log"
    `tmp/skills/reviews/_index.md` を書く（`--no-index` では省く）。
 
 不変条件: 速い経路の検証役は **read-only（Read/Grep/Glob のみ、Write/Edit なし）**で、ファイルの
-書き込みは常に統括する側（本文）が行う = `run.sh` が
+書き込みは常に取りまとめる側（本文）が行う = `run.sh` が
 `claude -p` に書き込みの権限を与えないのと同じ設計である。基準は `prompts/verify-*.md` を単一の正として参照する（バックグラウンドモードと
 共有し、二重に管理しない）。
 
