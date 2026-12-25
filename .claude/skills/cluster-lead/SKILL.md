@@ -12,7 +12,7 @@ restated here.
 
 | File | Contents |
 | --- | --- |
-| `.claude/skills/cluster-lead/references/merge-and-promotion.md` | The merge queue, verification on a stacked tree, promotion, tags and lines, checks after merge, waiting mechanisms |
+| `.claude/skills/cluster-lead/references/merge-queue.md` | The merge queue, verification on a stacked tree, promotion, tags and lines, checks after merge, waiting mechanisms |
 | `.claude/skills/cluster-lead/references/decisions-and-owner.md` | How to raise judgments, the wording for where a decision came from, the owner's manual steps, proxying while the owner is away |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | The know-how collection loop (the lead's side), and folding it into the skills |
 
@@ -117,7 +117,7 @@ PR body.
 
 The owner has answered `/impl-issue`'s "the merge itself" question once for the cluster (`/cluster-bootstrap` §2). In a
 cluster whose ledger has no such answer, ask the owner before merging. **Only the lead merges.** The full procedure is
-in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
+in `.claude/skills/cluster-lead/references/merge-queue.md` §1 and §2. The skeleton is as follows.
 
 1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
    required checks reported on that PR, a record for each of impl and test that meets `/cluster-worker` §5, commits after
@@ -151,7 +151,7 @@ in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. 
   before merge even when delegated (ADR-0601 decision 10).
 - The canonical procedure for opening and merging a promotion PR is in `.github/workflows/README.md` (the "apply job"
   section). Batching, parallelism and what to do when stuck are in
-  `.claude/skills/cluster-lead/references/merge-and-promotion.md` §3.
+  `.claude/skills/cluster-lead/references/merge-queue.md` §3.
 - A change that adds a declaration shape the intake reads goes in two stages (ADR-0603 decision 52). Do not mix it into
   a batch.
 

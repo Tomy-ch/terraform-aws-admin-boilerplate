@@ -86,7 +86,7 @@ wording below. Do not write the role words lead or worker (`統括`, `worker`) (
   - If the steps are dispatched with case, confirm the added step comes before `*)` (unknown step), and run it once by
     the added step's name to see that it is reached. Neither `bash -n` nor the usage display catches this mistake.
   - Shell quirks (a variable right before full-width characters, zsh word splitting) are in
-    `.claude/skills/cluster-worker/references/checks.md` §8.
+    `.claude/skills/cluster-worker/references/local-checks.md` §8.
   - For a step that temporarily rewrites a setting, read back only the values touched and confirm them.
   - Do not judge success or failure on a specific line of make output. A bug in the recipe that prints that line makes
     the judgment impossible.

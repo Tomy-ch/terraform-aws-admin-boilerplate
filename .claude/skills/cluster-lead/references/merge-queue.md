@@ -256,7 +256,7 @@ is no reason for them to wait on each other). For each env, do the following.
 ## 6. Waiting mechanisms
 
 Pitfalls when waiting for a merge or promotion to end with a background command. Shell quirks themselves are owned by
-`.claude/skills/cluster-worker/references/checks.md` §8.
+`.claude/skills/cluster-worker/references/local-checks.md` §8.
 
 - **Keep waits in one serial chain.** Do not tie a wait to an argument of another wait's command line. When reordering,
   stop all the later waits first, then start them again. Before stopping one, confirm with `gh pr view --json state`

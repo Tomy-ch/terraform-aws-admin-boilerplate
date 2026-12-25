@@ -1,4 +1,4 @@
-> このファイルは `checks.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+> このファイルは `local-checks.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
 
 # 手元の検査（worker）
 
@@ -138,7 +138,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   畳まれた式）を fixture に置いて落ちることを見る。否定の形を固定させたいなら、Rego で式の木の全体を等しさで照らす。
 - 層の検査を docker なしで実の木に当てる順は `scripts/terraform/hcl-tally` → `scripts/terraform/hcl-input`（`-listed` が要る）→
   `opa eval`。decl.json はディレクトリで入るので `-d` で重ねない。
-- 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/aws-terraform.md` §3。
+- 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/local-aws-terraform.md` §3。
 
 ## 6. Terraform のテストと Security の道具
 

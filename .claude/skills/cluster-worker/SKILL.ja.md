@@ -11,11 +11,11 @@
 | ファイル | 中身 |
 | --- | --- |
 | `.claude/skills/cluster-worker/references/git-pr.md` | branch・commit・push・PR の本文・CI の追い・取り込み・gh の癖 |
-| `.claude/skills/cluster-worker/references/checks.md` | 手元の検査の選び方と、道具・lint・テストの落とし穴、シェルの癖 |
+| `.claude/skills/cluster-worker/references/local-checks.md` | 手元の検査の選び方と、道具・lint・テストの落とし穴、シェルの癖 |
 | `.claude/skills/cluster-worker/references/review.md` | impl と test のレビュー、Codex、回の止めどころ、記録 |
-| `.claude/skills/cluster-worker/references/adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
-| `.claude/skills/cluster-worker/references/aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
-| `.claude/skills/cluster-worker/references/promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
+| `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
+| `.claude/skills/cluster-worker/references/local-aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
+| `.claude/skills/cluster-worker/references/local-promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
 
 ## 契約
 
@@ -143,7 +143,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 報告の後に何かを変えたいときは、`#<PR>（worker<N>）: 取り下げ（<理由>）` を送り、`差し戻し` を待つ。それが届くまでは、変更を
 含まない報告済みの head のまま merge されうる。
 
-最後の行の受付は、昇格の受付が読むファイルに触れたときに書く（`.claude/skills/cluster-worker/references/promotion-compat.md`）。
+最後の行の受付は、昇格の受付が読むファイルに触れたときに書く（`.claude/skills/cluster-worker/references/local-promotion-compat.md`）。
 
 ## 4. 判断を統括へ出す
 
@@ -200,7 +200,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
   subagent に重い検査を走らせるときは、同じ上限を指示に書く。
 - 道具の版が `mise.toml` の宣言と違うセッションでは、手元の検証を走らせず CI に任せる。install も uninstall もしない。
 - 報告では、手元で走らせた検査と CI に任せた検査を分けて書く。「hook は全部通過」とは書かない。
-- head を返す前に当てる軽い検査と、領域ごとの落とし穴は `.claude/skills/cluster-worker/references/checks.md`。
+- head を返す前に当てる軽い検査と、領域ごとの落とし穴は `.claude/skills/cluster-worker/references/local-checks.md`。
 
 ## 7. 公開の文面
 

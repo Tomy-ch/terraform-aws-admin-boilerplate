@@ -71,7 +71,7 @@ PR の本文・commit の本文の「下した決定」は、決定ごとに出�
     switch → `--ff-only` → HEAD と origin の一致）。前提を origin の ref で照らしても、走るのは手元の木である。
   - 段を case で振り分けるなら、足した段が `*)`（知らない段）より前にあることを確かめ、足した段の名前で一度
     打って届くことを見る。`bash -n` も usage の表示も、この誤りを捕まえない。
-  - シェルの癖（全角の直前の変数、zsh の語の分割）は `.claude/skills/cluster-worker/references/checks.md` §8。
+  - シェルの癖（全角の直前の変数、zsh の語の分割）は `.claude/skills/cluster-worker/references/local-checks.md` §8。
   - 設定を一時的に書き換える段は、触った値だけを読み直して確かめる。
   - 成否の判定に make の出力の特定の行を使わない。その行を出すレシピの不具合で判定できなくなる。
 - **所有者の端末は fish のことがある。** fish でもそのまま打てる1行で渡す（シェルの変数の代入や `VAR=値 cmd` の形に頼らず、

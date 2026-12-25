@@ -1,4 +1,4 @@
-> このファイルは `merge-and-promotion.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+> このファイルは `merge-queue.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
 
 # merge の列と昇格（統括）
 
@@ -228,7 +228,7 @@ env ごとに次を行う。
 ## 6. 待ちの仕掛け
 
 背景のコマンドで merge や昇格の終わりを待つときの落とし穴である。シェルそのものの癖は
-`.claude/skills/cluster-worker/references/checks.md` §8 が持つ。
+`.claude/skills/cluster-worker/references/local-checks.md` §8 が持つ。
 
 - **待ちは1本の直列にする。** 待ちを別の待ちのコマンド行の引数に結び付けない。並べ替えるときは、後ろの待ちを先に全部
   止めてから起動し直す。止める前に、その待ちがもう merge していないかを `gh pr view --json state` で確かめる。

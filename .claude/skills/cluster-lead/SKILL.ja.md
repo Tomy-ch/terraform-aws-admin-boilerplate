@@ -7,7 +7,7 @@
 
 | ファイル | 中身 |
 | --- | --- |
-| `.claude/skills/cluster-lead/references/merge-and-promotion.md` | merge の列、重ねた木での検証、昇格、タグと線、merge の後の確かめ、待ちの仕掛け |
+| `.claude/skills/cluster-lead/references/merge-queue.md` | merge の列、重ねた木での検証、昇格、タグと線、merge の後の確かめ、待ちの仕掛け |
 | `.claude/skills/cluster-lead/references/decisions-and-owner.md` | 判断の上げ方、決定の出どころの字面、所有者の手作業、所有者の不在中の代理 |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | ノウハウの回収のループ（統括の側）と、スキルへの取り込み |
 
@@ -96,7 +96,7 @@
 
 `/impl-issue` の「merge そのもの」の問いには、所有者がクラスタで一度答えている（`/cluster-bootstrap` §2）。その答えが
 台帳に無いクラスタでは、merge の前に所有者に訊く。**merge するのは統括だけである。** 手順の全体は
-`.claude/skills/cluster-lead/references/merge-and-promotion.md` §1・§2。骨組みは次のとおり。
+`.claude/skills/cluster-lead/references/merge-queue.md` §1・§2。骨組みは次のとおり。
 
 1. 「merge 可」を受けたら、列に入れる前に照らす —— head の SHA、base（活きたリリース線）、CI を取り直した一覧、宣言の必須がその PR で報告されて
    いるか、impl と test のそれぞれに、`/cluster-worker` §5 の条件を満たす記録があるか、最後のレビューの後の commit、公開の文面の走査。
@@ -121,7 +121,7 @@
   行。既定は所有者のまま）だけ、統括が開いて merge する。見込みに無い変更（destroy を含む）と取り消せない変更は、委任があっても merge の前に所有者へ
   止める（ADR-0601 決定10）。
 - 昇格の PR の開き方と merge の手順の正本は `.github/workflows/README.md`（「apply の job」の節）にある。束ね方・並行・
-  止まったときは `.claude/skills/cluster-lead/references/merge-and-promotion.md` §3。
+  止まったときは `.claude/skills/cluster-lead/references/merge-queue.md` §3。
 - 受付が読む宣言の形を足す変更は、2段で入れる（ADR-0603 決定52）。束に混ぜない。
 
 ## 6. 合図の台帳

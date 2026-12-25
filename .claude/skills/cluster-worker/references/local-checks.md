@@ -157,7 +157,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   `scripts/terraform/hcl-input` (needs `-listed`) → `opa eval`. decl.json comes in with the directory, so do not add it
   again with `-d`.
 - How to write the rules themselves (writing the allowed form, the read-back form) is
-  `.claude/skills/cluster-worker/references/aws-terraform.md` §3.
+  `.claude/skills/cluster-worker/references/local-aws-terraform.md` §3.
 
 ## 6. Terraform tests and the Security tools
 

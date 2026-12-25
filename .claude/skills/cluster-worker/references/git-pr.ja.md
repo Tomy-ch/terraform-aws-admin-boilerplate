@@ -4,7 +4,7 @@
 
 `/cluster-worker` §2・§3 の詳細である。禁止（force push・rebase・amend の後の push・保護ブランチの checkout）は
 `AGENTS.md` *Git 規約* が持つ。commit message の検査は `commitlint.config.js` が持つ。make の target の呼び方（ai- の形と、
-成功のときに何も出さないので件数はログで読むこと）は `.claude/skills/cluster-worker/references/checks.md` の冒頭が持つ。
+成功のときに何も出さないので件数はログで読むこと）は `.claude/skills/cluster-worker/references/local-checks.md` の冒頭が持つ。
 
 ## 1. branch と worktree
 

@@ -213,9 +213,9 @@ change — only who answers, and when, changes.
 | `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
 | `/submit-pr` Step 2 | This branch's PR is MERGED or CLOSED | The lead answers |
 | `/submit-pr` Step 5 | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
-| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3) |
+| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
 | `/submit-pr` Step 9 | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
-| `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5) |
+| `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §5) |
 | Promotion approval (opening and merging) | Which envs' promotions to entrust to the lead | By default, stays with the owner. Only the envs and conditions the owner answered become a standing answer (`/cluster-lead` §5) |
 | `/settle-comments` Step 0 | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |

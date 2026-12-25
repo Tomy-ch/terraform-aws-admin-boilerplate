@@ -16,11 +16,11 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 | File | Contents |
 | --- | --- |
 | `.claude/skills/cluster-worker/references/git-pr.md` | branch, commit, push, PR body, chasing CI, merging in the release line, gh quirks |
-| `.claude/skills/cluster-worker/references/checks.md` | choosing local checks, and the pitfalls of tools, lint, tests and the shell |
+| `.claude/skills/cluster-worker/references/local-checks.md` | choosing local checks, and the pitfalls of tools, lint, tests and the shell |
 | `.claude/skills/cluster-worker/references/review.md` | impl and test reviews, Codex, where to stop the rounds, records |
-| `.claude/skills/cluster-worker/references/adr-docs.md` | ADR wording, issue drafts, public text, release notes |
-| `.claude/skills/cluster-worker/references/aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
-| `.claude/skills/cluster-worker/references/promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |
+| `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR wording, issue drafts, public text, release notes |
+| `.claude/skills/cluster-worker/references/local-aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
+| `.claude/skills/cluster-worker/references/local-promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |
 
 ## Contract
 
@@ -159,7 +159,7 @@ To change something after reporting, send `#<PR>（worker<N>）: 取り下げ（
 PR can still be merged at the reported head without your change.
 
 Write the admission item on the last line when you touched a file that the promotion admission reads
-(`.claude/skills/cluster-worker/references/promotion-compat.md`).
+(`.claude/skills/cluster-worker/references/local-promotion-compat.md`).
 
 ## 4. Raising a decision to the lead
 
@@ -228,7 +228,7 @@ Write the admission item on the last line when you touched a file that the promo
   CI. Do not install or uninstall anything.
 - In the report, list the checks you ran locally separately from those left to CI. Do not write "all hooks passed".
 - The light checks to run before handing back the head, and the pitfalls per area, are in
-  `.claude/skills/cluster-worker/references/checks.md`.
+  `.claude/skills/cluster-worker/references/local-checks.md`.
 
 ## 7. Public text
 

@@ -3,7 +3,7 @@
 This is the detail of `/cluster-worker` §2 and §3. The prohibitions (force push, rebase, push after amend, checkout of a
 protected branch) are owned by `AGENTS.md` *Git conventions*. The commit message check is owned by
 `commitlint.config.js`. How to call make targets (the ai- form, and reading counts from the log because it prints nothing
-on success) is owned by the opening of `.claude/skills/cluster-worker/references/checks.md`.
+on success) is owned by the opening of `.claude/skills/cluster-worker/references/local-checks.md`.
 
 ## 1. Branches and worktrees
 
