@@ -399,7 +399,7 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, ref, deadline)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{ref: ref, deadline: deadline}, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
 
@@ -420,6 +420,6 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 		return err
 	}
 	tree := checksdecl.Decl{Checks: d.TreeCheckDecls()}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, ref, deadline)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{ref: ref, deadline: deadline}, out)
 	return report(o.summary, "line-gate", rows, verdict, out)
 }
