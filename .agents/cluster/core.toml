@@ -1,0 +1,13 @@
+# クラスタのスキルの共通の本文（ほかのリポジトリと同じ字面で持つ英語の正本）と、本文の SHA-256（改行は LF、SKILL.md は front matter を除く）。
+# 照らすのは scripts/lint/skill-lint（core.go）で、違えば新しいハッシュを出して落ちる。
+# 共通の本文を直すリポジトリは .claude/skills/cluster-bootstrap/references/local.md が決める。写した側は本文もこの宣言も直さない。
+
+".claude/skills/cluster-bootstrap/SKILL.md" = "28cb23c280fa2c83b5928ce80b7df62eaee1e4a0a77d85a6da0b344355fcad7e"
+".claude/skills/cluster-lead/SKILL.md" = "56946e2a36a62457f6101dc782d2b526d8076b1084e241b3d2537c628dcbcf8a"
+".claude/skills/cluster-lead/references/decisions-and-owner.md" = "1a694e5413eefc6137faae5ff7278c9e651299922ff416800eb796514558e4e9"
+".claude/skills/cluster-lead/references/knowhow-loop.md" = "1e4157c98e8d26e58f88de77f5568a5f79a667b056e16bb0f38d148380a65b93"
+".claude/skills/cluster-lead/references/merge-queue.md" = "d316a4366a3a6ad6e73118214d728e0ebbbc208858cf3c00d36197a6b1f2d613"
+".claude/skills/cluster-worker/SKILL.md" = "da3f542a32735a98199db3d6add41891ec77206421af9e21455eed2befddd2fc"
+".claude/skills/cluster-worker/references/git-pr.md" = "90897a1583fb60e50ab1fb5541b45608b2c25406cc911636c98292ac046325ab"
+".claude/skills/cluster-worker/references/review.md" = "3101d82b29621a6f142aa7a02491317d06212f45659a46062308e01927d6616f"
+".claude/skills/cluster-worker/references/shell.md" = "42cbe1714d8ca8c7c6a1d7e6dc4612edea52d02383eb71a0209682fbbef8828c"
