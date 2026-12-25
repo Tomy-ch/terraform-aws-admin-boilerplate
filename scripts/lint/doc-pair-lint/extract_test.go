@@ -997,3 +997,17 @@ func Test_extractor_htmlOrAutolink(t *testing.T) {
 		})
 	}
 }
+
+func Test_unescapeAttr(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct{ in, want string }{
+		"; で閉じた参照を戻す":     {in: "a&amp;b&#x41;&#66;", want: "a&bAB"},
+		"; で閉じない並びは字面のまま": {in: "a&copycat.md", want: "a&copycat.md"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, unescapeAttr(tc.in))
+		})
+	}
+}

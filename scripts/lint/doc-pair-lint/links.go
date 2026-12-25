@@ -277,12 +277,15 @@ func headingAnchors(texts []string) anchorSet {
 // plainHeading は、見出しの Markdown の文字 t から、描画される文字を取り出します。inline code の中は字面のまま残し、
 // その外は plainText で読む。
 func plainHeading(t string) string {
-	// リンクの文字に inline code を含む見出し（[`API`](x.md)）は、先にリンクを文字だけにしてから code を分ける。
-	t = escapedRunes.Replace(t)
-	t = imageRe.ReplaceAllString(t, "")
-	t = inlineLinkRe.ReplaceAllString(t, "$1")
-	t = refUseRe.ReplaceAllString(t, "$1")
-	t = restoredEscapes.Replace(t)
+	// リンクの文字に inline code を含む見出し（[`API`](x.md)）は、先にリンクを文字だけにしてから code を分ける。リンクの
+	// 形が inline code の中だけにある見出し（`[x](y)`）は、code の字面を保つので置き換えない。
+	if inlineLinkOutsideCode(t) {
+		t = escapedRunes.Replace(t)
+		t = imageRe.ReplaceAllString(t, "")
+		t = inlineLinkRe.ReplaceAllString(t, "$1")
+		t = refUseRe.ReplaceAllString(t, "$1")
+		t = restoredEscapes.Replace(t)
+	}
 	var b strings.Builder
 	last := 0
 	for i := 0; i < len(t); {
@@ -310,6 +313,24 @@ func plainHeading(t string) string {
 	b.WriteString(plainText(t[last:]))
 
 	return b.String()
+}
+
+// inlineLinkOutsideCode は、見出しの文字 t の inline code の外に `](` か `][` があるかを返します。
+func inlineLinkOutsideCode(t string) bool {
+	for i := 0; i < len(t); {
+		switch {
+		case t[i] == '\\':
+			i += 2
+		case t[i] == '`':
+			i = skipCode(t, i)
+		case strings.HasPrefix(t[i:], "](") || strings.HasPrefix(t[i:], "]["):
+			return true
+		default:
+			i++
+		}
+	}
+
+	return false
 }
 
 // plainText は、inline code の外の文字 t から描画される文字を取り出します: HTML コメント・画像・タグを落とし、リンクと

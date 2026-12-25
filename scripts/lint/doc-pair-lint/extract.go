@@ -405,7 +405,7 @@ func (x *extractor) htmlOrAutolink(s string, i int) int {
 	}
 	tag := strings.ToLower(m[1])
 	for _, a := range htmlAttrRe.FindAllStringSubmatch(m[2], -1) {
-		name, val := strings.ToLower(a[1]), html.UnescapeString(a[2]+a[3]+a[4])
+		name, val := strings.ToLower(a[1]), unescapeAttr(a[2]+a[3]+a[4])
 		switch {
 		case tag == "a" && name == "href", tag == "img" && name == "src":
 			x.addLink(val, kindHTML)
@@ -415,6 +415,14 @@ func (x *extractor) htmlOrAutolink(s string, i int) int {
 	}
 
 	return i + len(m[0])
+}
+
+// charRefRe は、`;` で閉じた文字の参照です。
+var charRefRe = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);`)
+
+// unescapeAttr は、HTML の属性の値 v の、`;` で閉じた文字の参照だけを戻します（`&copycat` のような閉じない並びは字面のまま）。
+func unescapeAttr(v string) string {
+	return charRefRe.ReplaceAllStringFunc(v, html.UnescapeString)
 }
 
 // autolink は、s[i] の `<` が autolink を開くなら指し先をリンクとして並べてその後ろの位置を、開かなければ i+1 を返します。

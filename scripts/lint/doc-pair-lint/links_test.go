@@ -331,8 +331,8 @@ func Test_headingAnchors(t *testing.T) {
 
 	t.Run("見出しの描画される文字からアンカーを作る", func(t *testing.T) {
 		t.Parallel()
-		got := headingAnchors([]string{"See [the guide](x.md#y)", "A &amp; B", "`code` *x*", "[`API`](guide.md)", "\\![Logo](ok.png)"})
-		assert.Equal(t, anchorSet{"see-the-guide": "h0", "a--b": "h1", "code-x": "h2", "api": "h3", "logo": "h4"}, got)
+		got := headingAnchors([]string{"See [the guide](x.md#y)", "A &amp; B", "`code` *x*", "[`API`](guide.md)", "\\![Logo](ok.png)", "`[x](guide.md)`"})
+		assert.Equal(t, anchorSet{"see-the-guide": "h0", "a--b": "h1", "code-x": "h2", "api": "h3", "logo": "h4", "xguidemd": "h5"}, got)
 	})
 
 	t.Run("見出しが無ければ空", func(t *testing.T) {
@@ -498,6 +498,26 @@ func Test_naiveAttrCount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tc.want, naiveAttrCount(tc.in))
+		})
+	}
+}
+
+func Test_inlineLinkOutsideCode(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		in   string
+		want bool
+	}{
+		"inline のリンク":     {in: "[a](b)", want: true},
+		"参照の使用":           {in: "[a][b]", want: true},
+		"code の中のリンクの形だけ": {in: "`[x](guide.md)`", want: false},
+		"逃がした ]( はリンクでない": {in: `a\](b`, want: false},
+		"リンクの形が無い":        {in: "Usage", want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, inlineLinkOutsideCode(tc.in))
 		})
 	}
 }
