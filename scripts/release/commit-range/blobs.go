@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"strconv"
@@ -25,46 +24,25 @@ type finding struct {
 	format string
 }
 
-// runCheck は、root のリポジトリで -from と -to を commit へ解決し、範囲の commit が足した blob の先頭を読みます。実行形式が
-// 在れば、すべてを w へ挙げて errFound です。commit が0件なら errNoCommits です。
-func runCheck(args []string, w io.Writer, tool toolFunc, env envFunc, root string) error {
-	fset := flag.NewFlagSet("binary-blob-lint check", flag.ContinueOnError)
-	fset.SetOutput(w)
-	from := fset.String("from", "", "範囲の起点（ベースの先端）")
-	to := fset.String("to", "", "範囲の終点")
-	if err := fset.Parse(args); err != nil {
-		return xerrors.Wrapf(errUsage, "%v", err)
-	}
-	if *to == "" || fset.NArg() > 0 {
-		return xerrors.Wrap(errUsage, "binary-blob-lint check -from <base> -to <head>")
-	}
-	if *from == "" {
-		return errNoBase
-	}
-	e, err := env()
-	if err != nil {
-		return xerrors.Wrapf(errGit, "%v", err)
-	}
-	fromSHA, err := resolve(tool, e, root, *from)
+// runBlobs は、範囲の commit が足した blob の先頭を読みます。実行形式が在れば、すべてを w へ挙げて errFound です。commit が
+// 0件なら errNoCommits です。
+func runBlobs(args []string, w io.Writer, tool toolFunc, env envFunc, root string) error {
+	r, err := parseRange("blobs", args, w, tool, env, root)
 	if err != nil {
 		return err
 	}
-	toSHA, err := resolve(tool, e, root, *to)
-	if err != nil {
-		return err
-	}
-	commits, objects, err := listObjects(tool, e, root, fromSHA, toSHA)
+	commits, objects, err := listObjects(tool, root, r)
 	if err != nil {
 		return err
 	}
 	if commits == 0 {
-		return xerrors.Wrapf(errNoCommits, "base=%s head=%s", *from, *to)
+		return r.noCommits()
 	}
-	blobs, found, err := readObjects(tool, e, root, objects)
+	blobs, found, err := readObjects(tool, r.env, root, objects)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "検査対象: %d commit が足した %d blob (%s..%s)\n", commits, blobs, *from, *to)
+	fmt.Fprintf(w, "検査対象: %d commit が足した %d blob (%s..%s)\n", commits, blobs, r.from, r.to)
 	if len(found) == 0 {
 		return nil
 	}
@@ -77,29 +55,10 @@ func runCheck(args []string, w io.Writer, tool toolFunc, env envFunc, root strin
 	return xerrors.Wrapf(errFound, "%d 件", len(found))
 }
 
-// resolve は、rev を root のリポジトリで commit の完全な sha へ解決します。解決できなければ errUnresolved です。
-func resolve(tool toolFunc, env []string, root, rev string) (string, error) {
-	unresolved := xerrors.Wrapf(errUnresolved, "%q", rev)
-	stdin, err := gitrev.Query(rev)
-	if err != nil {
-		return "", unresolved
-	}
-	out, err := gitOutput(tool, env, root, stepResolve, stdin)
-	if err != nil {
-		return "", err
-	}
-	sha, err := gitrev.Parse(out)
-	if err != nil {
-		return "", unresolved
-	}
-
-	return sha, nil
-}
-
-// listObjects は、from から届かず to から届く commit の数と、その commit が足した tree と blob を返します。リポジトリが浅ければ
-// errShallow、浅いかを読めないか、一覧の commit の数が数え直した数と違えば errGit です。
-func listObjects(tool toolFunc, env []string, root, from, to string) (int, []object, error) {
-	shallow, err := gitOutput(tool, env, root, stepShallow, "")
+// listObjects は、範囲の commit の数と、その commit が足した tree と blob を返します。リポジトリが浅ければ errShallow、
+// 浅いかを読めないか、一覧の commit の数が数え直した数と違えば errGit です。
+func listObjects(tool toolFunc, root string, r commitRange) (int, []object, error) {
+	shallow, err := gitOutput(tool, r.env, root, stepShallow, "")
 	if err != nil {
 		return 0, nil, err
 	}
@@ -110,12 +69,11 @@ func listObjects(tool toolFunc, env []string, root, from, to string) (int, []obj
 	default:
 		return 0, nil, xerrors.Wrapf(errGit, "rev-parse --is-shallow-repository の出力 %q を読めません", answer)
 	}
-	stdin := "^" + from + "\n" + to + "\n"
-	count, err := gitOutput(tool, env, root, stepCount, stdin)
+	want, err := count(tool, stepCountAll, root, r)
 	if err != nil {
 		return 0, nil, err
 	}
-	out, err := gitOutput(tool, env, root, stepObjects, stdin)
+	out, err := gitOutput(tool, r.env, root, stepObjects, r.stdin())
 	if err != nil {
 		return 0, nil, err
 	}
@@ -123,8 +81,8 @@ func listObjects(tool toolFunc, env []string, root, from, to string) (int, []obj
 	if err != nil {
 		return 0, nil, err
 	}
-	if want := strings.TrimSpace(count); strconv.Itoa(commits) != want {
-		return 0, nil, xerrors.Wrapf(errGit, "一覧の commit は %d 件ですが、rev-list --count は %q です", commits, want)
+	if commits != want {
+		return 0, nil, xerrors.Wrapf(errGit, "一覧の commit は %d 件ですが、rev-list --count は %d 件です", commits, want)
 	}
 
 	return commits, objects, nil
@@ -256,21 +214,4 @@ func readHead(r *bufio.Reader, size int64) ([]byte, error) {
 	}
 
 	return head, nil
-}
-
-// gitOutput は、root で git の段 step を stdin を渡して起動し、stdout を返します。0 でない終了コードは、stderr だけを添えた
-// errGit です。
-func gitOutput(tool toolFunc, env []string, root, step, stdin string) (string, error) {
-	cmd := tool(context.Background(), root, env, step)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
-	code, err := toolrun.Exec(cmd)
-	if err != nil {
-		return "", err
-	}
-	if code != 0 {
-		return "", xerrors.Wrapf(errGit, "git（%s）が rc=%d で終わりました: %s", step, code, strings.TrimSpace(stderr.String()))
-	}
-
-	return stdout.String(), nil
 }

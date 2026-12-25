@@ -302,12 +302,13 @@ Formatting, lint, and tests for the Go of the operations substrate (`scripts/`).
 
 ### `hygiene/`
 
-Spelling, conformance to `.editorconfig`, and the form of editorconfig-checker disable markers. The judgments and canaries are owned by `scripts/lint/typos-gate`, `scripts/lint/editorconfig-gate`, and `scripts/lint/editorconfig-directive-lint`.
+Spelling, conformance to `.editorconfig`, the form of editorconfig-checker disable markers, and executables that slipped into commits. The judgments and canaries are owned by `scripts/lint/typos-gate`, `scripts/lint/editorconfig-gate`, `scripts/lint/editorconfig-directive-lint`, and `scripts/release/commit-range`.
 
 <!-- BEGIN_MAKE_TARGETS hygiene/ -->
 
 | Target | Description |
 | --- | --- |
+| `binary-blob-lint` | Pull Request が積んだ commit の範囲に、実行形式（ELF・Mach-O・PE）の blob が無いことを検査 |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
 | `gate-go-test` | 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |

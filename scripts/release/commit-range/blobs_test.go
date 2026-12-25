@@ -20,16 +20,16 @@ import (
 
 const machO64 = "\xcf\xfa\xed\xfe\x0c\x00\x00\x01"
 
-// check は、r の main..topic を実物の git で検査し、出力とエラーを返します。
-func check(t *testing.T, r *repo) (string, error) {
+// blobs は、r の main..topic を実物の git で検査し、出力とエラーを返します。
+func blobs(t *testing.T, r *repo) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
-	err := runCheck([]string{"-from", "main", "-to", "topic"}, &out, command, environ, r.dir)
+	err := runBlobs([]string{"-from", "main", "-to", "topic"}, &out, command, environ, r.dir)
 
 	return out.String(), err
 }
 
-func Test_runCheck(t *testing.T) {
+func Test_runBlobs(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct{ body, format string }{
@@ -39,10 +39,10 @@ func Test_runCheck(t *testing.T) {
 	} {
 		t.Run(name+"を足した commit を、パスと形式と blob を挙げて落とす", func(t *testing.T) {
 			t.Parallel()
-			r := newRepo(t)
+			r := newTopic(t)
 			r.write("scripts/tool", c.body)
-			r.commit("add")
-			out, err := check(t, r)
+			r.commitAll("add")
+			out, err := blobs(t, r)
 			require.ErrorIs(t, err, errFound)
 			assert.Contains(t, err.Error(), "1 件")
 			assert.Contains(t, out, `"scripts/tool": `+c.format+"（blob "+r.git("rev-parse", "topic:scripts/tool")+"）\n")
@@ -51,100 +51,100 @@ func Test_runCheck(t *testing.T) {
 
 	t.Run("途中の commit で足し、後の commit で外したものも落とす", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("tool", elf)
-		r.commit("add")
+		r.commitAll("add")
 		r.git("rm", "-q", "tool")
-		r.commit("remove")
+		r.commitAll("remove")
 		require.NotContains(t, r.git("ls-tree", "--name-only", "topic"), "tool", "head の木には残っていない")
-		out, err := check(t, r)
+		out, err := blobs(t, r)
 		require.ErrorIs(t, err, errFound)
 		assert.Contains(t, out, `"tool": ELF`)
 	})
 
 	t.Run("同じパスの中身の違う2つの版は、2件として挙げる", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("tool", elf+"1")
-		r.commit("v1")
+		r.commitAll("v1")
 		r.write("tool", elf+"2")
-		r.commit("v2")
-		out, err := check(t, r)
+		r.commitAll("v2")
+		out, err := blobs(t, r)
 		require.ErrorIs(t, err, errFound)
 		assert.Equal(t, 2, strings.Count(out, `"tool": ELF`), out)
 	})
 
 	t.Run("merge commit の中でだけ足したものも落とす", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("a.txt", "a\n")
-		r.commit("a")
+		r.commitAll("a")
 		r.git("switch", "-q", "-c", "side", "main")
 		r.write("b.txt", "b\n")
-		r.commit("b")
+		r.commitAll("b")
 		r.git("switch", "-q", "topic")
 		r.git("merge", "-q", "--no-ff", "--no-commit", "side")
 		r.write("tool", elf)
-		r.commit("merge")
-		_, err := check(t, r)
+		r.commitAll("merge")
+		_, err := blobs(t, r)
 		require.ErrorIs(t, err, errFound)
 	})
 
 	t.Run("既存のファイルを実行形式へ書き換えたものも落とす", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("base.txt", elf)
-		r.commit("modify")
-		out, err := check(t, r)
+		r.commitAll("modify")
+		out, err := blobs(t, r)
 		require.ErrorIs(t, err, errFound)
 		assert.Contains(t, out, `"base.txt": ELF`)
 	})
 
 	t.Run("通常のファイルだけなら通し、commit と blob の件数を出す", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("scripts/run.sh", "#!/bin/sh\necho x\n")
 		r.write("docs/空 白.md", "# 見出し\n")
-		r.commit("text")
+		r.commitAll("text")
 		r.write("empty", "")
 		r.write("logo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
 		r.write("mz.txt", "MZ"+strings.Repeat("a", 2*headSize))
 		r.write("nul-inside", strings.Repeat("a", 2*headSize)+elf)
-		r.commit("others")
-		out, err := check(t, r)
+		r.commitAll("others")
+		out, err := blobs(t, r)
 		require.NoError(t, err)
 		assert.Equal(t, "検査対象: 2 commit が足した 6 blob (main..topic)\n", out)
 	})
 
 	t.Run("ベースに既に在る実行形式は、範囲が足したものではないので通す", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.git("switch", "-q", "main")
 		r.write("old", elf)
-		r.commit("old")
+		r.commitAll("old")
 		r.git("switch", "-q", "topic")
 		r.git("merge", "-q", "--no-ff", "-m", "catch up", "main")
 		r.write("a.txt", "a\n")
-		r.commit("a")
-		out, err := check(t, r)
+		r.commitAll("a")
+		out, err := blobs(t, r)
 		require.NoError(t, err)
 		assert.Contains(t, out, "が足した 1 blob")
 	})
 
 	t.Run("削除だけの範囲は、足した blob が0件と出して通す", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.git("rm", "-q", "base.txt")
-		r.commit("remove")
-		out, err := check(t, r)
+		r.commitAll("remove")
+		out, err := blobs(t, r)
 		require.NoError(t, err)
 		assert.Equal(t, "検査対象: 1 commit が足した 0 blob (main..topic)\n", out)
 	})
 
 	t.Run("commit が0件の範囲は errNoCommits で、件数を出さない", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
-		out, err := check(t, r)
+		r := newTopic(t)
+		out, err := blobs(t, r)
 		require.ErrorIs(t, err, errNoCommits)
 		assert.Contains(t, err.Error(), "base=main head=topic")
 		assert.Empty(t, out)
@@ -153,9 +153,9 @@ func Test_runCheck(t *testing.T) {
 	t.Run("git の一覧も件数も0件なら errNoCommits で、中身を読みに行かない", func(t *testing.T) {
 		t.Parallel()
 		f := fakeRange(t)
-		f.Set(stepCount, "out", "0\n")
+		f.Set(stepCountAll, "out", "0\n")
 		f.Set(stepObjects, "out", "")
-		require.ErrorIs(t, runCheck([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), environ, t.TempDir()), errNoCommits)
+		require.ErrorIs(t, runBlobs([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), environ, t.TempDir()), errNoCommits)
 		assert.NotContains(t, f.Args(), stepRead)
 	})
 
@@ -163,44 +163,15 @@ func Test_runCheck(t *testing.T) {
 		t.Parallel()
 		f := fakeRange(t, tooltest.WithPrelude(`echo "$step ${MARK:-}" >> "$ctl/env.log"`))
 		marked := func() ([]string, error) { return append(os.Environ(), "MARK=isolated"), nil }
-		require.NoError(t, runCheck([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), marked, t.TempDir()))
-		want := []string{stepResolve, stepResolve, stepShallow, stepCount, stepObjects, stepRead}
+		require.NoError(t, runBlobs([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), marked, t.TempDir()))
+		want := []string{stepResolve, stepResolve, stepShallow, stepCountAll, stepObjects, stepRead}
 		assert.Equal(t, strings.Join(want, " isolated\n")+" isolated\n", f.Read("env.log"))
 	})
 
-	for name, args := range map[string][]string{
-		"起点": {"-from", "origin/does-not-exist", "-to", "topic"},
-		"終点": {"-from", "main", "-to", "does-not-exist"},
-	} {
-		t.Run("解決できない"+name+"は errUnresolved", func(t *testing.T) {
-			t.Parallel()
-			require.ErrorIs(t, runCheck(args, new(bytes.Buffer), command, environ, newRepo(t).dir), errUnresolved)
-		})
-	}
-
-	for name, c := range map[string]struct {
-		args []string
-		want error
-	}{
-		"起点が空":      {[]string{"-from", "", "-to", "HEAD"}, errNoBase},
-		"-to が無い":   {[]string{"-from", "main"}, errUsage},
-		"余分な引数":     {[]string{"-from", "main", "-to", "topic", "x"}, errUsage},
-		"知らない flag": {[]string{"-x"}, errUsage},
-	} {
-		t.Run(name+"なら git を起動せずに落とす", func(t *testing.T) {
-			t.Parallel()
-			f := tooltest.New(t)
-			require.ErrorIs(t, runCheck(c.args, new(bytes.Buffer), f.Tool(), environ, t.TempDir()), c.want)
-			assert.Nil(t, f.Calls())
-		})
-	}
-
-	t.Run("切り離した env を作れなければ git を起動せずに errGit", func(t *testing.T) {
+	t.Run("解決できない終点は errUnresolved", func(t *testing.T) {
 		t.Parallel()
-		f := tooltest.New(t)
-		failing := func() ([]string, error) { return nil, errors.New("x") }
-		require.ErrorIs(t, runCheck([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), failing, t.TempDir()), errGit)
-		assert.Nil(t, f.Calls())
+		args := []string{"-from", "main", "-to", "does-not-exist"}
+		require.ErrorIs(t, runBlobs(args, new(bytes.Buffer), command, environ, newTopic(t).dir), errUnresolved)
 	})
 
 	for name, c := range map[string]struct{ step, suffix, body string }{
@@ -214,41 +185,10 @@ func Test_runCheck(t *testing.T) {
 			f := fakeRange(t)
 			f.Set(c.step, c.suffix, c.body)
 			var out bytes.Buffer
-			require.ErrorIs(t, runCheck([]string{"-from", "a", "-to", "b"}, &out, f.Tool(), environ, t.TempDir()), errGit)
+			require.ErrorIs(t, runBlobs([]string{"-from", "a", "-to", "b"}, &out, f.Tool(), environ, t.TempDir()), errGit)
 			assert.Empty(t, out.String())
 		})
 	}
-}
-
-func Test_resolve(t *testing.T) {
-	t.Parallel()
-
-	t.Run("commit の完全な sha を返す", func(t *testing.T) {
-		t.Parallel()
-		r := newRepo(t)
-		got, err := resolve(command, os.Environ(), r.dir, "topic")
-		require.NoError(t, err)
-		assert.Equal(t, r.git("rev-parse", "topic"), got)
-	})
-
-	t.Run("`-` で始まる rev は git を起動せずに errUnresolved", func(t *testing.T) {
-		t.Parallel()
-		f := tooltest.New(t)
-		_, err := resolve(f.Tool(), nil, t.TempDir(), "--all")
-		require.ErrorIs(t, err, errUnresolved)
-		assert.Nil(t, f.Calls())
-	})
-
-	t.Run("commit でなければ errUnresolved、git が rc≠0 なら errGit", func(t *testing.T) {
-		t.Parallel()
-		f := tooltest.New(t)
-		f.Set(stepResolve, "out", shaA+" tree\n")
-		_, err := resolve(f.Tool(), nil, t.TempDir(), "x")
-		require.ErrorIs(t, err, errUnresolved)
-		f.Set(stepResolve, "rc", "128")
-		_, err = resolve(f.Tool(), nil, t.TempDir(), "x")
-		require.ErrorIs(t, err, errGit)
-	})
 }
 
 func Test_listObjects(t *testing.T) {
@@ -257,35 +197,37 @@ func Test_listObjects(t *testing.T) {
 	t.Run("範囲を stdin で渡し、commit の数と object を返す", func(t *testing.T) {
 		t.Parallel()
 		f := fakeRange(t, tooltest.WithPrelude(`cat > "$ctl/$step.stdin"`))
-		commits, objects, err := listObjects(f.Tool(), nil, t.TempDir(), shaB, shaA)
+		commits, objects, err := listObjects(f.Tool(), t.TempDir(), commitRange{fromSHA: shaB, toSHA: shaA})
 		require.NoError(t, err)
 		assert.Equal(t, 1, commits)
 		assert.Equal(t, []object{{shaB, "a"}}, objects)
-		for _, step := range []string{stepCount, stepObjects} {
+		for _, step := range []string{stepCountAll, stepObjects} {
 			assert.Equal(t, "^"+shaB+"\n"+shaA+"\n", f.Read(step+".stdin"), step)
 		}
 	})
 
 	t.Run("浅い取得のリポジトリは、両端が解決できても errShallow", func(t *testing.T) {
 		t.Parallel()
-		r := newRepo(t)
+		r := newTopic(t)
 		r.write("tool", elf)
-		r.commit("add")
+		r.commitAll("add")
 		r.git("rm", "-q", "tool")
-		r.commit("remove")
+		r.commitAll("remove")
 		clone := &repo{t: t, dir: t.TempDir()}
 		clone.git("clone", "-q", "--depth=1", "--no-single-branch", "file://"+r.dir, ".")
-		_, _, err := listObjects(command, os.Environ(), clone.dir, clone.git("rev-parse", "origin/main"), clone.git("rev-parse", "origin/topic"))
+		_, _, err := listObjects(command, clone.dir, commitRange{
+			fromSHA: clone.git("rev-parse", "origin/main"), toSHA: clone.git("rev-parse", "origin/topic"), env: os.Environ(),
+		})
 		require.ErrorIs(t, err, errShallow)
 	})
 
 	for name, c := range map[string]struct{ step, suffix, body string }{
 		"浅いかの git が rc≠0":               {stepShallow, "rc", "128"},
 		"浅いかを読めない":                      {stepShallow, "out", "--is-shallow-repository\n"},
-		"数え直しの git が rc≠0":              {stepCount, "rc", "128"},
+		"数え直しの git が rc≠0":              {stepCountAll, "rc", "128"},
 		"一覧の git が rc≠0":                {stepObjects, "rc", "128"},
-		"数え直した数が多い":                     {stepCount, "out", "2\n"},
-		"数え直した数が空":                      {stepCount, "out", ""},
+		"数え直した数が多い":                     {stepCountAll, "out", "2\n"},
+		"数え直した数が空":                      {stepCountAll, "out", ""},
 		"一覧からパスが消えて blob が commit に見える": {stepObjects, "out", shaA + "\n" + shaB + "\n"},
 		"一覧が読めた行の後ろで壊れる":                {stepObjects, "out", shaA + "\n" + shaB + " a\nx\n"},
 	} {
@@ -293,7 +235,7 @@ func Test_listObjects(t *testing.T) {
 			t.Parallel()
 			f := fakeRange(t)
 			f.Set(c.step, c.suffix, c.body)
-			commits, objects, err := listObjects(f.Tool(), nil, t.TempDir(), shaB, shaA)
+			commits, objects, err := listObjects(f.Tool(), t.TempDir(), commitRange{fromSHA: shaB, toSHA: shaA})
 			require.ErrorIs(t, err, errGit)
 			assert.Zero(t, commits)
 			assert.Empty(t, objects)
@@ -508,37 +450,4 @@ func Test_readHead(t *testing.T) {
 			require.ErrorIs(t, err, errGit)
 		})
 	}
-}
-
-func Test_gitOutput(t *testing.T) {
-	t.Parallel()
-
-	t.Run("stdout だけを返す", func(t *testing.T) {
-		t.Parallel()
-		f := tooltest.New(t)
-		f.Set(stepObjects, "out", "OUT\n")
-		f.Set(stepObjects, "err", "ERR\n")
-		got, err := gitOutput(f.Tool(), nil, t.TempDir(), stepObjects, "")
-		require.NoError(t, err)
-		assert.Equal(t, "OUT\n", got)
-	})
-
-	t.Run("rc≠0 なら段と rc と stderr を添え、stdout は添えずに errGit", func(t *testing.T) {
-		t.Parallel()
-		f := tooltest.New(t)
-		f.Set(stepObjects, "out", "OUT\n")
-		f.Set(stepObjects, "err", "fatal: bad\n")
-		f.Set(stepObjects, "rc", "128")
-		_, err := gitOutput(f.Tool(), nil, t.TempDir(), stepObjects, "")
-		require.ErrorIs(t, err, errGit)
-		assert.Contains(t, err.Error(), "git（objects）が rc=128")
-		assert.Contains(t, err.Error(), "fatal: bad")
-		assert.NotContains(t, err.Error(), "OUT")
-	})
-
-	t.Run("起動できなければ errTool", func(t *testing.T) {
-		t.Parallel()
-		_, err := gitOutput(tooltest.Missing, nil, t.TempDir(), stepObjects, "")
-		require.ErrorIs(t, err, toolrun.ErrTool)
-	})
 }
