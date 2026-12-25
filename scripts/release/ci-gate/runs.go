@@ -151,15 +151,16 @@ func ghRunsPage(ctx context.Context, client *http.Client, root, token string, q 
 		return nil, 0, rate, xerrors.Wrap(errRunsAPI, "応答に total_count か workflow_runs がありません")
 	}
 	for _, r := range *parsed.WorkflowRuns {
-		if err := checkRun(r); err != nil {
+		if err := checkRun(r, q.branch != ""); err != nil {
 			return nil, 0, rate, err
 		}
 	}
 	return *parsed.WorkflowRuns, *parsed.TotalCount, rate, nil
 }
 
-// checkRun は、run が判定に要る値をすべて持つかを確かめる。完了した run は結論も要る。
-func checkRun(r wfRun) error {
+// checkRun は、run が判定に要る値をすべて持つかを確かめる。完了した run は結論も、ブランチで照らすとき（byBranch）は
+// head_branch も要る。
+func checkRun(r wfRun, byBranch bool) error {
 	var missing []string
 	for _, f := range []struct {
 		name string
@@ -169,7 +170,7 @@ func checkRun(r wfRun) error {
 		{"path", r.Path != ""},
 		{"event", r.Event != ""},
 		{"head_sha", r.HeadSHA != ""},
-		{"head_branch", r.HeadBranch != ""},
+		{"head_branch", !byBranch || r.HeadBranch != ""},
 		{"run_attempt", r.RunAttempt >= 1},
 		{"status", r.Status != ""},
 		{"created_at", !r.CreatedAt.IsZero()},

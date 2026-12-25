@@ -226,8 +226,15 @@ func Test_checkRun(t *testing.T) {
 
 	t.Run("値がそろった run は通す。完了していない run は結論が無くてよい", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkRun(done(1, wfA, "success")))
-		require.NoError(t, checkRun(running(1, wfA)))
+		require.NoError(t, checkRun(done(1, wfA, "success"), true))
+		require.NoError(t, checkRun(running(1, wfA), true))
+	})
+
+	t.Run("ブランチで照らさなければ head_branch は無くてよい", func(t *testing.T) {
+		t.Parallel()
+		r := done(1, wfA, "success")
+		r.HeadBranch = ""
+		require.NoError(t, checkRun(r, false))
 	})
 
 	for name, broke := range map[string]func(*wfRun){
@@ -245,7 +252,7 @@ func Test_checkRun(t *testing.T) {
 			t.Parallel()
 			r := done(1, wfA, "success")
 			broke(&r)
-			err := checkRun(r)
+			err := checkRun(r, true)
 			require.ErrorIs(t, err, errRunsAPI)
 			assert.Contains(t, err.Error(), name)
 		})
