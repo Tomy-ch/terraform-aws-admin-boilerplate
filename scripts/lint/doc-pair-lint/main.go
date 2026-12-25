@@ -4,9 +4,11 @@
 //
 // 文書は git が追跡する *.md のうち *.ja.md でないもの、訳は追跡された *.ja.md である。免除と未訳の猶予は
 // 宣言（.agents/doc-pair/doc-pair.toml。書式は decl.go）が持つ。免除でも猶予でもない文書は訳を持ち、訳は正本を
-// 持つ。対は、訳の頭の注記と front matter の無さ、見出しの階層の並び、コードフェンス、リンクの指し先の並び、
-// 印の HTML コメントと生成区間の中身が一致することを照らす。宣言・文書を読めない・文書が0件・宣言の表の見出しの
-// 数と読んだ表の数の食い違い（ADR-0702 決定15）は終了コード 2、対と宣言の問題は 1。
+// 持つ。対は、訳の頭の注記と front matter の無さ、見出しの階層の並び、コードフェンス、リンクの指し先の並びと
+// ほかのファイルを指すリンクのアンカー、印の HTML コメントと生成区間の中身が一致することを照らす。すべての文書と訳の、
+// リポジトリの中を指すリンクのパスとアンカーが解決することも照らす（links.go）。宣言・文書を読めない・文書が0件・
+// リポジトリの中を指すリンクが0件・宣言の表の見出しの数と読んだ表の数の食い違い（ADR-0702 決定15）は終了コード 2、
+// 対と宣言とリンクの問題は 1。
 package main
 
 import (
@@ -37,10 +39,12 @@ const (
 )
 
 var (
-	errUsage    = xerrors.New("使い方: doc-pair-lint [-root <リポジトリ直下>]")
-	errNoDocs   = xerrors.New("git の追跡する Markdown の文書が0件です")
-	errRead     = xerrors.New("読めないファイルがあります")
-	errFindings = xerrors.New("文書の対か宣言に問題があります")
+	errUsage     = xerrors.New("使い方: doc-pair-lint [-root <リポジトリ直下>]")
+	errNoDocs    = xerrors.New("git の追跡する Markdown の文書が0件です")
+	errNoLinks   = xerrors.New("パスを持つリポジトリの中へのリンクが0件です（リンクの抽出が何も拾っていません）")
+	errLinkCount = xerrors.New("リンクの抽出の件数が、素朴な数えと食い違います（ADR-0702 決定15）")
+	errRead      = xerrors.New("読めないファイルがあります")
+	errFindings  = xerrors.New("文書の対か宣言に問題があります")
 )
 
 // lister は、root の下で git が追跡するファイルを、root からの相対パスで返します。
@@ -113,13 +117,34 @@ func run(args []string, out io.Writer, ls lister, parse parser, now func() time.
 		}
 		r.findings = append(r.findings, fs...)
 	}
+	lr, err := checkLinks(*root, slices.Concat(docs, trans), tracked)
+	if err != nil {
+		return err
+	}
+	r.findings = append(r.findings, lr.findings...)
+	// 抽出が信じられないとき（件数の食い違い・0件）は終了コード 2 にし、それまでに見つけた問題も一緒に出す。
+	if len(lr.miscounts) > 0 {
+		return xerrors.Wrapf(errLinkCount, "%s%s", strings.Join(lr.miscounts, "\n  "), withFindings(r.findings))
+	}
+	if lr.pathLinks == 0 {
+		return xerrors.Wrapf(errNoLinks, "照らしたリンク %d 本%s", lr.internal, withFindings(r.findings))
+	}
 	if len(r.findings) > 0 {
 		return xerrors.Wrapf(errFindings, "%d 件\n  %s", len(r.findings), strings.Join(r.findings, "\n  "))
 	}
-	fmt.Fprintf(out, "✅ doc-pair-lint: 文書 %d 件のうち、対 %d 組を照らし、免除 %d 件・未訳の猶予 %d 件に問題はありません\n",
-		len(docs), len(r.pairs), r.exempt, r.pending)
+	fmt.Fprintf(out, "✅ doc-pair-lint: 文書 %d 件のうち、対 %d 組を照らし、免除 %d 件・未訳の猶予 %d 件に問題はありません。リポジトリの中を指すリンク %d 本が解決します\n",
+		len(docs), len(r.pairs), r.exempt, r.pending, lr.internal)
 
 	return nil
+}
+
+// withFindings は、問題の一覧を、エラーの文に添える形で返します。無ければ空。
+func withFindings(findings []string) string {
+	if len(findings) == 0 {
+		return ""
+	}
+
+	return fmt.Sprintf("\nほかに見つけた問題 %d 件:\n  %s", len(findings), strings.Join(findings, "\n  "))
 }
 
 // split は、追跡されたファイルから文書（*.md のうち *.ja.md でないもの）と訳（*.ja.md）を、それぞれ並べて返します。
