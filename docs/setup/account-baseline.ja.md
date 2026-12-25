@@ -63,7 +63,7 @@
 
 初めて VPC Block Public Access を設定するアカウントとリージョンでは、AWS 側の設定は進むのに、provider の待ちが作成を失敗にして taint することがある。apply の診断の行は `kind=bpa-default-state` で、その後の `回復:` の行が、この節の workflow と region を名指す。原因と回復の要否の判断は [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) の故障モードの表が持つ。
 
-取り込み直しは、その env の state の取り込み直しの workflow（`terraform-reimport.yaml`・`terraform-reimport-<env>.yaml`）が、apply の role で行う（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。CI の apply の role は、使うリージョンの外への要求の拒否（`deny-enable-region`）の例外なので、使うリージョンの外のリージョンも取り込み直せる。job の形は [`.github/workflows/README.md`](../../.github/workflows/README.md) の「state の取り込み直しの job」が持つ。
+取り込み直しは、その env の state の取り込み直しの workflow（`terraform-reimport.yaml`・`terraform-reimport-<env>.yaml`）が、apply の role で行う（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。CI の apply の role は、使うリージョンの外への要求の拒否（`deny-enable-region`）の例外なので、使うリージョンの外のリージョンも取り込み直せる。job の形は [`.github/workflows/README.md`](../../.github/workflows/README.md#state-reimport-job) の「state の取り込み直しの job」が持つ。
 
 1. CI の apply を走らせ直さない。taint された resource の replace は、削除の側で provider の既定のリージョンの設定を外す。replace は `PLAN-STATE-*` が止める
 2. その env の CI の apply の run が走っていないことと、待っていないことを確かめ、取り込み直しの workflow を、その env のデプロイブランチから起動する。対象の region は入力に取らず、state の taint から求める
