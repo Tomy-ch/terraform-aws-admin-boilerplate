@@ -799,8 +799,9 @@ func regionFindings(s gateSpec, d wfDoc, checksPath string, byName map[string]wf
 	return nil
 }
 
-// jobPlacement は、call-* の job callers が d の check-callers の区間の行の中に在ることを検査します。区間は行で読むので、印と
-// 本文を YAML の文字列の中へ置き、実の job を区間の外に書くと、字面と件数は一致したまま実の job が照らされない。
+// jobPlacement は、call-* の job callers が、始まりから終わりまで d の check-callers の区間の行の中に在ることを検査します。区間は
+// 行で読むので、印と本文を YAML の文字列の中へ置いて実の job を区間の外に書くか、end の印の後に最後の job の key を続けると、
+// 字面と件数は一致したまま、その job や key が照らされない。
 func jobPlacement(d wfDoc, callers []wfJob) []lintreport.Finding {
 	begin, end, ok := regionSpan(d.lines)
 	if !ok {
@@ -811,9 +812,26 @@ func jobPlacement(d wfDoc, callers []wfJob) []lintreport.Finding {
 		if j.line <= begin || j.line >= end {
 			findings = append(findings, lintreport.Finding{File: d.file, Line: j.line,
 				Message: fmt.Sprintf("job `%s` が check-callers の区間（%d-%d 行目）の外にあります", j.id, begin, end)})
+			continue
+		}
+		if last := lastLine(j.node); last >= end {
+			findings = append(findings, lintreport.Finding{File: d.file, Line: last,
+				Message: fmt.Sprintf("job `%s` の key が check-callers の区間（%d-%d 行目）の外へ続いています", j.id, begin, end)})
 		}
 	}
 	return findings
+}
+
+// lastLine は、n とその中の節の始まる行のうち、最も大きいものを返します。n が nil なら 0。
+func lastLine(n *yaml.Node) int {
+	if n == nil {
+		return 0
+	}
+	last := n.Line
+	for _, c := range n.Content {
+		last = max(last, lastLine(c))
+	}
+	return last
 }
 
 // regionSpan は、lines の check-callers の区間の始まりと終わりの印の行番号を返します。無ければ ok が偽。
@@ -901,10 +919,15 @@ func callerJobFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, byN
 	return findings
 }
 
-// manualTriggerFindings は、手動の検証の workflow が workflow_dispatch だけで起動することを検査します。
+// manualTriggerFindings は、手動の検証の workflow が workflow_dispatch だけで起動し、入力を持たないことを検査します。Release の
+// 記録は、入力を渡さずに起動する。
 func manualTriggerFindings(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
-	if _, ok := d.event("workflow_dispatch"); !ok {
+	if e, ok := d.event("workflow_dispatch"); ok {
+		if k, _ := lookup(e.value, "inputs"); k != nil {
+			findings = append(findings, lintreport.Finding{File: d.file, Line: k.Line, Message: scheduledVerifyFile + " の workflow_dispatch に inputs は置けません。Release の記録は入力を渡さずに起動します"})
+		}
+	} else {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に workflow_dispatch トリガーがありません。Release の記録が手動で起動できません"})
 	}
 	for _, e := range d.events {

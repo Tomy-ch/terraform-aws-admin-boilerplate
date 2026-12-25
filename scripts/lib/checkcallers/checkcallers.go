@@ -11,7 +11,7 @@ package checkcallers
 
 import (
 	"fmt"
-	"slices"
+	"slices" // remover:line
 	"sort"
 	"strings"
 

@@ -12,7 +12,7 @@ and the check definitions by `.makefiles/`. This directory owns **only the trigg
 | --- | --- | --- |
 | Pull Request gate | Pull Requests targeting a line | Each check's workflow starts itself on that Pull Request, and `pr-gate.yaml` waits for the runs of the checks that must run and stops the merge on lint / tests / drift between declaration and reality |
 | Line verification | Push to a line | The workflow of each required check determined by the tree alone (for checks started as a group, the grouping workflow) starts on that push without path filtering, and `line-verify.yaml` waits for their runs. Promotion to a deploy branch waits for its success |
-| Manual verification | Manual | `scheduled-verify.yaml` runs the same checks as line verification against the chosen ref (the manual-run row of ADR-0401 decision 8). It stops nothing and has no notification |
+| Manual verification | Manual | `scheduled-verify.yaml` runs the same checks as line verification against the chosen ref (the manual-run row of ADR-0401 decision 8). It stops no merge and no promotion, and has no notification. Creating a Release tag needs its results |
 | Path to deploy branches | Pull Requests targeting a deploy branch | The per-target `deploy-gate-<env>.yaml` reports the source of the commit entering the deploy branch and the plan of the target env. `deploy-gate.yaml` holds the check common to all targets (`call-trivy-release-gate`) |
 | Supply-chain cooldown | Pull Request (judged by the gate) and weekly | Stops adoption of just-published versions with a window and collects expired bypasses |
 | Scanning | Pull Request (judged by the gate) and weekly (`<x>-schedule.yaml`) | Reports secrets, misconfiguration, dependency vulnerabilities, and holes in the workflows themselves |
@@ -125,10 +125,10 @@ commit.
   workflow — a skipped job's check satisfies a required context of the same name on the same commit as success
 
 `scheduled-verify.yaml` calls the same checks as those whose runs `line-verify.yaml` waits for, against the ref chosen on manual dispatch
-(the manual-run row of ADR-0401 decision 8). `make tag-*` dispatches it by this file name on `production` and records the results in the Release
-([`docs/setup/release.md`](../../docs/setup/release.md)). It has no judgment job (`line-gate`). This keeps the manual run's
+(the manual-run row of ADR-0401 decision 8). The `make tag-*` targets that create a new tag dispatch it by this file name on `production`,
+record the results in the Release, and stop before the tag if a required result is missing ([`docs/setup/release.md`](../../docs/setup/release.md)). It has no judgment job (`line-gate`). This keeps the manual run's
 check-runs out of the `line-gate` context that promotion waits for. It has no notification: whoever dispatches it reads the result.
-`make required-check-lint` confirms that it triggers only on `workflow_dispatch`
+`make required-check-lint` confirms that it triggers only on `workflow_dispatch` without `inputs`
 and calls the same set of checks as line verification without conditions (`if:`, `needs:`).
 
 - `secret-scan.yaml` scans the entire history on the schedule trigger and on manual dispatch.

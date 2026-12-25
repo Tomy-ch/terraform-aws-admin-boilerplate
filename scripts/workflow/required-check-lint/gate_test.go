@@ -1324,7 +1324,17 @@ func Test_jobPlacement(t *testing.T) {
 	assert.Empty(t, jobPlacement(d, callers))
 	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 15})
 	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, outside))
+	trailing := parsed(t, "scheduled-verify.yaml", callersSrc+"    if: false\n")
+	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-b` の key が check-callers の区間（4-14 行目）の外へ続いています"}},
+		jobPlacement(trailing, classifyGateJobs(regionSpec(), trailing).callers), "end の印の後の key は、最後の job のもの")
 	assert.Empty(t, jobPlacement(parsed(t, "scheduled-verify.yaml", "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}), "区間が無ければ見ない（印の欠けは区間の照合が落とす）")
+}
+
+func Test_lastLine(t *testing.T) {
+	t.Parallel()
+	assert.Zero(t, lastLine(nil))
+	j := parsed(t, "w.yaml", "on: push\njobs:\n  a:\n    permissions:\n      contents: read\n      actions: read\n").jobs[0]
+	assert.Equal(t, 6, lastLine(j.node), "入れ子の中の最後の行")
 }
 
 func Test_regionSpan(t *testing.T) {
@@ -2473,6 +2483,8 @@ func Test_manualTriggerFindings(t *testing.T) {
 			{File: file, Line: 3, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（schedule）で起動できません"}}},
 		"pull_request でも起動すれば違反": {"on:\n  pull_request:\n  workflow_dispatch:\n", []lintreport.Finding{
 			{File: file, Line: 2, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（pull_request）で起動できません"}}},
+		"workflow_dispatch が inputs を持てば、その行を名指して違反": {"on:\n  workflow_dispatch:\n    inputs:\n      x:\n        required: true\n", []lintreport.Finding{
+			{File: file, Line: 3, Message: "scheduled-verify.yaml の workflow_dispatch に inputs は置けません。Release の記録は入力を渡さずに起動します"}}},
 		"workflow_dispatch が無ければ違反": {"on:\n  schedule:\n    - cron: '7 3 * * *'\n", []lintreport.Finding{
 			{File: file, Line: 1, Message: "scheduled-verify.yaml に workflow_dispatch トリガーがありません。Release の記録が手動で起動できません"},
 			{File: file, Line: 2, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（schedule）で起動できません"}}},

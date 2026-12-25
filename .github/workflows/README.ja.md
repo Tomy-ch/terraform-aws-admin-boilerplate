@@ -14,7 +14,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | --- | --- | --- |
 | Pull Request の gate | 線宛の Pull Request | 各検査の workflow がその Pull Request で自身を起動し、`pr-gate.yaml` が走るべき検査の run を待って、lint / テスト / 宣言と実体のずれで merge を止める |
 | 線の検証 | 線への push | 木だけで決まる required の検査の workflow（まとめて起動する検査では、束ねる workflow）が、その push で path で絞らずに起動し、`line-verify.yaml` がその run を待つ。デプロイブランチへの昇格はその成功を待つ |
-| 手動の検証 | 手動 | `scheduled-verify.yaml` が、線の検証と同じ検査を選んだ ref に走らせる（ADR-0401 決定8 の手動の起動の行）。何も止めず、通知を持たない |
+| 手動の検証 | 手動 | `scheduled-verify.yaml` が、線の検証と同じ検査を選んだ ref に走らせる（ADR-0401 決定8 の手動の起動の行）。merge も昇格も止めず、通知を持たない。Release のタグを打つには、その結果が要る |
 | デプロイブランチへの経路 | デプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
 | 供給網のクールダウン | Pull Request（gate が判定する）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
 | 走査 | Pull Request（gate が判定する）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
@@ -127,10 +127,10 @@ workflow から走る）。`line-verify.yaml`（印 `# branch-set: lines`）は�
   置かない —— skip された job の check は、同じ commit の同じ名前の required の context を成功として満たす
 
 `scheduled-verify.yaml` は、手動の起動で選んだ ref に、`line-verify.yaml` が
-run を待つものと同じ検査を呼ぶ（ADR-0401 決定8 の手動の起動の行）。`make tag-*` が、このファイルの名前で `production` に起動し、結果を Release に記録する
-（[`docs/setup/release.md`](../../docs/setup/release.md)）。判定の job（`line-gate`）は持たない。手動の run の
+run を待つものと同じ検査を呼ぶ（ADR-0401 決定8 の手動の起動の行）。新しいタグを打つ `make tag-*` が、このファイルの名前で `production` に起動し、
+結果を Release に記録し、要る結果が欠ければタグの前に止まる（[`docs/setup/release.md`](../../docs/setup/release.md)）。判定の job（`line-gate`）は持たない。手動の run の
 check-run を、昇格が待つ `line-gate` の context に混ぜないためである。通知は持たない。起動した人が結果を読む。
-`make required-check-lint` が、`workflow_dispatch` だけで起動することと、
+`make required-check-lint` が、`inputs` の無い `workflow_dispatch` だけで起動することと、
 呼ぶ検査の集合が線の検証と同じで条件（`if:`・`needs:`）なしに呼ぶことを確かめる。
 
 - `secret-scan.yaml` は schedule の起動と手動の起動では履歴の全体を走査する。
