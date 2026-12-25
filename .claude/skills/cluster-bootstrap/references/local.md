@@ -18,7 +18,7 @@ them; this file only says which command, path or document plays each part here.
 ## AGENTS.md sections
 
 The names the common files use are the headings of `AGENTS.md` here: *Where you may stop* (with *Stop points*, *Trip-wires* and
-*Everything else*), *What to recommend*, *Review arrangement*, *Commands to use*, *Git conventions*, *Language* and
+*Everything else*), *What to recommend*, *Review arrangement* (with *A response to review is itself unreviewed*), *Commands to use*, *Git conventions*, *Language* and
 *Protected documents*.
 
 ## Workspace
