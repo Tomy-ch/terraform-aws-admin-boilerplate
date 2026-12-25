@@ -24,7 +24,7 @@ Also, this repository is copied and used by its users. The findings of work at t
 
 ### The loop
 
-1. Agent work is observed as the following loop. The span of a piece of work is stamped locally. After the span closes, fixed facts are counted and sent to that repository's issue tracker as a Feedback Issue. They are aggregated weekly per category. A human decides what to fix, fixes it, and closes the Issue. 14 days after closing, recurrence in the same category is measured.
+1. Agent work is observed as the following loop. The span of a piece of work is stamped locally. After the span closes, fixed facts are counted and sent to that repository's issue tracker as a Feedback Issue. They are aggregated weekly per category. A human decides what to fix, fixes it, and closes the Issue. Only an Issue closed as completed is measured. 14 days after that close, whether an Issue of the same category was created within those 14 days is measured. A recurrence after the 14 days is shown separately. The recurrence side does not look at why an Issue was closed.
 2. A human decides what to fix and when to close an Issue. No stage of the loop automatically rewrites skills, rules, settings or Issues.
 
 ### Windows
@@ -128,7 +128,7 @@ The decisions can be gathered in one ADR. But ADR-0702's areas are the checks an
 - Same: if the destination has no `feedback` label, nothing is sent and the window remains unsent. If `gh` is absent or not authenticated, nothing is sent and it does not end in failure (decisions 16 and 17)
 - Same: only manual compaction and clear switch the window, and automatic compaction and resume continue the same window, except that a window whose dispatch has started is not continued on resume and a new window opens. SessionStart of subagents and child sessions does not open or switch a window (decisions 4 and 5)
 - Same: a window identifier contains no run of 12 or more digits (decision 6). A stamp name outside the closed list is not stamped (decision 7)
-- Same: the weekly aggregation outputs counts per category and recurrence in the same category 14 days after closing. It builds no call that rewrites Issues (decision 22)
+- Same: the weekly aggregation outputs counts per category, recurrence in the same category within 14 days of a close as completed, and recurrence after that. A close not yet 14 days old is not judged. A recurrence is counted regardless of why it was closed (decision 1). It builds no call that rewrites Issues (decision 22)
 - Same: the stamp entry point and the dispatch entry point exit 0 even when the core fails (decision 24)
 - Static Analysis: `scripts/agent/closed-loop` has tests (ADR-0702 decision 16. `make test-mapping`)
 - Review: decision 2 (no automatic rewriting) and decision 21 (no model reads the conversation) are review points for Pull Requests that change the loop's machinery
