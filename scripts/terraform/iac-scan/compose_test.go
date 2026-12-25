@@ -479,6 +479,7 @@ func Test_runCanary(t *testing.T) {
 		err := runCanary(spec("tmp/x-canary", judgeRC(1), func(got string) error {
 			prepared = true
 			assert.Equal(t, dir, got)
+			assert.FileExists(t, filepath.Join(got, "work", "src", "main.tf"), "prepare は fixture を置いた後に呼ぶ")
 			return writeText(filepath.Join(got, "work", "cfg", "r.yaml"), "")
 		}), base, testImage, testTool, tool, &log)
 		require.NoError(t, err)
