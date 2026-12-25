@@ -313,3 +313,25 @@ func Test_declKeys(t *testing.T) {
 		assert.Equal(t, want, declKeys)
 	})
 }
+
+func Test_Reason_UnmarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前後に空白の無い1行を読む", func(t *testing.T) {
+		t.Parallel()
+		var r Reason
+		require.NoError(t, r.UnmarshalJSON([]byte(`"a b"`)))
+		assert.Equal(t, Reason("a b"), r)
+	})
+
+	for name, raw := range map[string]string{
+		"null": `null`, "空": `""`, "前の空白": `" a"`, "後ろの空白": `"a "`, "LF": `"a\nb"`, "CR": `"a\rb"`, "文字列でない値": `1`,
+	} {
+		t.Run(name+"なら、値を名指して失敗し、前の値を書き換えない", func(t *testing.T) {
+			t.Parallel()
+			r := Reason("前")
+			require.ErrorContains(t, r.UnmarshalJSON([]byte(raw)), "removable の値 "+raw)
+			assert.Equal(t, Reason("前"), r)
+		})
+	}
+}
