@@ -260,49 +260,42 @@ func Test_checkRun(t *testing.T) {
 
 	t.Run("値がそろった run は通す。完了していない run は結論が無くてよい", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkRun(done(1, wfA, "success"), true, true))
-		require.NoError(t, checkRun(running(1, wfA), true, true))
+		require.NoError(t, checkRun(done(1, wfA, "success"), true))
+		require.NoError(t, checkRun(running(1, wfA), true))
 	})
 
-	t.Run("宛先で照らすとき、pull_requests が空の配列なら通す（数えるかは latestRuns が決める）", func(t *testing.T) {
-		t.Parallel()
-		r := done(1, wfA, "success")
-		r.PullRequests = pullsTo()
-		require.NoError(t, checkRun(r, false, true))
-	})
-
-	t.Run("宛先で照らさなければ pull_requests は無くてよい", func(t *testing.T) {
+	t.Run("pull_requests が無くても、base.ref が空でも通す（宛先の曖昧は鮮度で絞った後に latestRuns が扱う）", func(t *testing.T) {
 		t.Parallel()
 		r := done(1, wfA, "success")
 		r.PullRequests = nil
-		require.NoError(t, checkRun(r, false, false))
+		require.NoError(t, checkRun(r, false))
+		r.PullRequests = pullsTo(prTarget, "")
+		require.NoError(t, checkRun(r, false))
 	})
 
 	t.Run("ブランチで照らさなければ head_branch は無くてよい", func(t *testing.T) {
 		t.Parallel()
 		r := done(1, wfA, "success")
 		r.HeadBranch = ""
-		require.NoError(t, checkRun(r, false, true))
+		require.NoError(t, checkRun(r, false))
 	})
 
 	for name, broke := range map[string]func(*wfRun){
-		"id":                       func(r *wfRun) { r.ID = 0 },
-		"path":                     func(r *wfRun) { r.Path = "" },
-		"event":                    func(r *wfRun) { r.Event = "" },
-		"head_sha":                 func(r *wfRun) { r.HeadSHA = "" },
-		"head_branch":              func(r *wfRun) { r.HeadBranch = "" },
-		"run_attempt":              func(r *wfRun) { r.RunAttempt = 0 },
-		"status":                   func(r *wfRun) { r.Status = "" },
-		"created_at":               func(r *wfRun) { r.CreatedAt = time.Time{} },
-		"conclusion":               func(r *wfRun) { r.Conclusion = "" },
-		"pull_requests の base.ref": func(r *wfRun) { r.PullRequests = pullsTo(prTarget, "") },
-		"pull_requests":            func(r *wfRun) { r.PullRequests = nil },
+		"id":          func(r *wfRun) { r.ID = 0 },
+		"path":        func(r *wfRun) { r.Path = "" },
+		"event":       func(r *wfRun) { r.Event = "" },
+		"head_sha":    func(r *wfRun) { r.HeadSHA = "" },
+		"head_branch": func(r *wfRun) { r.HeadBranch = "" },
+		"run_attempt": func(r *wfRun) { r.RunAttempt = 0 },
+		"status":      func(r *wfRun) { r.Status = "" },
+		"created_at":  func(r *wfRun) { r.CreatedAt = time.Time{} },
+		"conclusion":  func(r *wfRun) { r.Conclusion = "" },
 	} {
 		t.Run(name+" を欠けば errRunsAPI で名指す", func(t *testing.T) {
 			t.Parallel()
 			r := done(1, wfA, "success")
 			broke(&r)
-			err := checkRun(r, true, true)
+			err := checkRun(r, true)
 			require.ErrorIs(t, err, errRunsAPI)
 			assert.Contains(t, err.Error(), name)
 		})

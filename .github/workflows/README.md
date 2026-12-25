@@ -80,7 +80,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   of the newest run (its latest attempt) per workflow file. Runs created more than 1 minute before the gate's own run are not counted, so after base is changed on the
   same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read` and `contents: read`
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
-  pass when they have no run, and otherwise must be completed and not `failure`. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
+  pass when they have no run, and otherwise must be completed and not `failure`. A run's state and conclusion are evaluated only once it is attributed to this base alone. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
   60 minutes (the job's `timeout-minutes` is longer than that), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary
 - **A check with parts selects steps within its job.** A check whose `checks.json` entry has `parts` (`repo-lint`)

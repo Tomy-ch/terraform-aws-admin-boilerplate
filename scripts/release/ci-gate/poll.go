@@ -63,7 +63,8 @@ func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
 		}
 		if q.base != "" {
 			ps := r.pulls()
-			if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == q.base }) {
+			// 宛先の分かる Pull Request がすべて別の宛先なら、別の Pull Request の run。base.ref の空は宛先の分からないものとして残す。
+			if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == q.base || p.Base.Ref == "" }) {
 				continue
 			}
 			r.ambiguous = len(ps) == 0 || slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref != q.base })

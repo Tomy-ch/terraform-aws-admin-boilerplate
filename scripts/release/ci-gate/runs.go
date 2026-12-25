@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +38,6 @@ type wfRun struct {
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
 	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
-	// nil は応答がキーを持たないか null だったこと（空の配列とは区別する）。
 	PullRequests *[]runPull `json:"pull_requests"`
 	// ambiguous は、宛先で照らした run が、別の宛先の Pull Request にも結び付くか、どの Pull Request にも結び付かないこと。
 	// latestRuns が付ける。
@@ -184,7 +182,7 @@ func ghRunsPage(ctx context.Context, client *http.Client, root, token string, q 
 		return nil, 0, rate, xerrors.Wrap(errRunsAPI, "応答に total_count か workflow_runs がありません")
 	}
 	for _, r := range *parsed.WorkflowRuns {
-		if err := checkRun(r, q.branch != "", q.base != ""); err != nil {
+		if err := checkRun(r, q.branch != ""); err != nil {
 			return nil, 0, rate, err
 		}
 	}
@@ -192,8 +190,8 @@ func ghRunsPage(ctx context.Context, client *http.Client, root, token string, q 
 }
 
 // checkRun は、run が判定に要る値をすべて持つかを確かめる。完了した run は結論も、ブランチで照らすとき（byBranch）は
-// head_branch も、宛先で照らすとき（byBase）は pull_requests（空の配列でよい）も要る。
-func checkRun(r wfRun, byBranch, byBase bool) error {
+// head_branch も要る。pull_requests の欠落は、鮮度で絞った後に latestRuns が宛先の曖昧として扱う。
+func checkRun(r wfRun, byBranch bool) error {
 	var missing []string
 	for _, f := range []struct {
 		name string
@@ -208,8 +206,6 @@ func checkRun(r wfRun, byBranch, byBase bool) error {
 		{"status", r.Status != ""},
 		{"created_at", !r.CreatedAt.IsZero()},
 		{"conclusion", r.Status != "completed" || r.Conclusion != ""},
-		{"pull_requests", !byBase || r.PullRequests != nil},
-		{"pull_requests の base.ref", !slices.ContainsFunc(r.pulls(), func(p runPull) bool { return p.Base.Ref == "" })},
 	} {
 		if !f.ok {
 			missing = append(missing, f.name)

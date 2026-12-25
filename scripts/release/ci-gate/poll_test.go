@@ -210,6 +210,26 @@ func Test_latestRuns(t *testing.T) {
 		assert.Equal(t, map[string]wfRun{wfA: ambiguousOf(r)}, latestRuns([]wfRun{r}, q, t0))
 	})
 
+	t.Run("base を指定したら、pull_requests の無い run と base.ref の空の Pull Request に結び付いた run は宛先が曖昧", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		missing := done(1, wfA, "success")
+		missing.PullRequests = nil
+		blank := done(2, wfB, "success")
+		blank.PullRequests = pullsTo("")
+		got := latestRuns([]wfRun{missing, blank}, q, t0)
+		assert.Equal(t, map[string]wfRun{wfA: ambiguousOf(missing), wfB: ambiguousOf(blank)}, got)
+	})
+
+	t.Run("基準より古い run は、pull_requests が無くても数えない", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		old := createdAt(done(9, wfA, "failure"), -2*time.Minute)
+		old.PullRequests = nil
+		got := latestRuns([]wfRun{done(1, wfA, "success"), old}, q, t0)
+		assert.Equal(t, map[string]wfRun{wfA: done(1, wfA, "success")}, got)
+	})
+
 	t.Run("最も新しい候補の宛先が曖昧なら、古い宛先の確かな run へ繰り下がらない", func(t *testing.T) {
 		t.Parallel()
 		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
