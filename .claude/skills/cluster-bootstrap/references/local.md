@@ -131,7 +131,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 ```
 
 - Each stamp adds a time, so stamp once per PR.
-- The stamp goes into the current window. If this window was compacted by hand, cleared or replaced after the PR was opened, do
+- The stamp goes into the current window. If this window was compacted by hand, cleared, closed and resumed, or replaced after the PR was opened, do
   not stamp: the merge would be filed under other work.
 - A manual compaction switches the observation window (ADR-0703 decision 4), so the PR and its merge would land in two windows.
   Automatic compaction does not switch it.
