@@ -14,6 +14,9 @@ import (
 
 const gitTimeout = 60 * time.Second
 
+// noRenames は、rename を削除と追加に分ける git diff の flag。
+const noRenames = "--no-renames"
+
 var (
 	// errGit は、git から差分か宣言を取れないことを表す。浅い clone で merge-base が無いときもここに来る。
 	errGit       = xerrors.New("git から読めません")
@@ -29,7 +32,7 @@ type gitReader struct {
 }
 
 func patchArgs(rng string) []string {
-	return []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", rng}
+	return []string{"-c", "core.quotePath=false", "diff", noRenames, "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", rng}
 }
 
 // hostGit は、dir のリポジトリを実物の git で読む gitReader を返す。
@@ -67,11 +70,11 @@ func git(dir string, args ...string) ([]byte, error) {
 // rename は削除と追加に分ける —— 新しい名前だけを見ると、検査の入力から外へ動かした変更でその検査が走らない。
 func changedFiles(g gitReader, base, head string) ([]string, error) {
 	rng := base + "..." + head
-	names, err := g.diff("--no-renames", "--name-only", "-z", rng)
+	names, err := g.diff(noRenames, "--name-only", "-z", rng)
 	if err != nil {
 		return nil, err
 	}
-	stat, err := g.diff("--no-renames", "--numstat", "-z", rng)
+	stat, err := g.diff(noRenames, "--numstat", "-z", rng)
 	if err != nil {
 		return nil, err
 	}

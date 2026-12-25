@@ -532,3 +532,135 @@ func Test_readSide(t *testing.T) {
 		require.ErrorIs(t, err, errGit)
 	})
 }
+
+func Test_patchParser_open(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読んでいない本文の行があれば開いている", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, (&patchParser{plus: 1}).open())
+	})
+
+	t.Run("本文を読み終えていれば閉じている", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, (&patchParser{}).open())
+	})
+}
+
+func Test_patchParser_cur(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最後に読んだファイルを指す", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{out: []section{{path: "a"}, {path: "b"}}}
+		p.cur().added = true
+		assert.True(t, p.out[1].added)
+		assert.False(t, p.out[0].added)
+	})
+}
+
+func Test_patchParser_bodyLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("消した行と足した行を数える", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{out: []section{{path: "a"}}, minus: 1, plus: 1}
+		require.NoError(t, p.bodyLine("-x"))
+		require.NoError(t, p.bodyLine(`\ No newline at end of file`))
+		require.NoError(t, p.bodyLine("+y"))
+		assert.False(t, p.open())
+	})
+
+	t.Run("見出しより多い消した行は errPatch", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{out: []section{{path: "a"}}, plus: 1}
+		require.ErrorIs(t, p.bodyLine("-x"), errPatch)
+	})
+}
+
+func Test_patchParser_headLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイルの見出しで新しいファイルを始め、属性を写す", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{}
+		require.NoError(t, p.headLine("diff --git a/x b/x"))
+		require.NoError(t, p.headLine("new file mode 100644"))
+		assert.Equal(t, []section{{path: "x", added: true}}, p.out)
+	})
+
+	t.Run("hunk を読んだ後の本文の行は errPatch", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{out: []section{{path: "x", hunks: 1}}}
+		require.ErrorIs(t, p.headLine("+z"), errPatch)
+	})
+
+	t.Run("見出しの前の行は errPatch", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, (&patchParser{}).headLine("x"), errPatch)
+	})
+}
+
+func Test_patchParser_hunkLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("範囲を記録し、本文の行数を数え始める", func(t *testing.T) {
+		t.Parallel()
+		p := &patchParser{out: []section{{path: "x"}}}
+		require.NoError(t, p.hunkLine("@@ -2,0 +3,2 @@"))
+		assert.Equal(t, section{path: "x", hunks: 1, headLines: []removaltouch.Range{{Start: 3, Count: 2}}}, p.out[0])
+		assert.Equal(t, 0, p.minus)
+		assert.Equal(t, 2, p.plus)
+	})
+
+	t.Run("両側が0行なら errPatch", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, (&patchParser{out: []section{{path: "x"}}}).hunkLine("@@ -1,0 +1,0 @@"), errPatch)
+	})
+}
+
+func Test_patchParser_finish(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み終えたファイルを返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := (&patchParser{out: []section{{path: "m"}}}).finish()
+		require.NoError(t, err)
+		assert.Equal(t, []section{{path: "m"}}, got)
+	})
+
+	t.Run("本文が途中なら errPatch", func(t *testing.T) {
+		t.Parallel()
+		_, err := (&patchParser{out: []section{{path: "x"}}, minus: 1}).finish()
+		require.ErrorIs(t, err, errPatch)
+	})
+
+	t.Run("中身の差分に hunk が無ければ errPatch", func(t *testing.T) {
+		t.Parallel()
+		_, err := (&patchParser{out: []section{{path: "x", body: true}}}).finish()
+		require.ErrorIs(t, err, errPatch)
+	})
+}
+
+func Test_section_attribute(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		line string
+		want section
+	}{
+		"足したファイル":    {"new file mode 100644", section{added: true}},
+		"消したファイル":    {"deleted file mode 100644", section{deleted: true}},
+		"中身の差分":      {"--- a/x", section{body: true}},
+		"空でない index": {"index 1111111..2222222 100644", section{index: true}},
+		"バイナリ":       {"Binary files a/x and b/x differ", section{binary: true}},
+		"ほかの行は読み飛ばす": {"old mode 100644", section{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var s section
+			s.attribute(c.line)
+			assert.Equal(t, c.want, s)
+		})
+	}
+}

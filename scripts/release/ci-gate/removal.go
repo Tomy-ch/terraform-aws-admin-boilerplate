@@ -97,76 +97,118 @@ type section struct {
 // 長さからパスを切り出せる。hunk の本文の消した行と足した行の数は見出しの数と突き合わせる。引用符で囲まれたパス、読めない
 // hunk の見出し、見出しと本文の行数の食い違い、中身の差分（--- の行）があるのに hunk が無いファイルは errPatch にする。
 func parsePatch(raw string) ([]section, error) {
-	var (
-		out         []section
-		minus, plus int // 開いている hunk の本文の、まだ読んでいない消した行と足した行
-	)
-	open := func() bool { return minus > 0 || plus > 0 }
+	var p patchParser
 	for _, line := range strings.Split(raw, "\n") {
-		if open() {
-			switch {
-			case strings.HasPrefix(line, "-") && minus > 0:
-				minus--
-			case strings.HasPrefix(line, "+") && plus > 0:
-				plus--
-			case strings.HasPrefix(line, "\\"):
-			default:
-				return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", out[len(out)-1].path, line)
-			}
-			continue
+		var err error
+		if p.open() {
+			err = p.bodyLine(line)
+		} else {
+			err = p.headLine(line)
 		}
-		switch {
-		case len(out) > 0 && hasHunk(out[len(out)-1]) && line != "" && strings.ContainsAny(line[:1], "+- "):
-			return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", out[len(out)-1].path, line)
-		case strings.HasPrefix(line, "diff --git "):
-			p, err := headerPath(strings.TrimPrefix(line, "diff --git "))
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, section{path: p})
-		case len(out) == 0:
-			if line != "" {
-				return nil, xerrors.Wrapf(errPatch, "ファイルの見出しの前に行があります: %q", line)
-			}
-		case strings.HasPrefix(line, "new file mode "):
-			out[len(out)-1].added = true
-		case strings.HasPrefix(line, "deleted file mode "):
-			out[len(out)-1].deleted = true
-		case strings.HasPrefix(line, "--- "):
-			out[len(out)-1].body = true
-		case strings.HasPrefix(line, "index "):
-			out[len(out)-1].index = true
-			out[len(out)-1].emptyIndex = emptyIndex(strings.TrimPrefix(line, "index "))
-		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
-			out[len(out)-1].binary = true
-		case strings.HasPrefix(line, "@@"):
-			b, h, err := parseHunk(line)
-			if err != nil {
-				return nil, err
-			}
-			if b.Count == 0 && h.Count == 0 {
-				return nil, xerrors.Wrapf(errPatch, "%s: 行を変えない hunk です: %q", out[len(out)-1].path, line)
-			}
-			cur := &out[len(out)-1]
-			cur.hunks++
-			if b.Count > 0 {
-				cur.baseLines = append(cur.baseLines, b)
-			}
-			if h.Count > 0 {
-				cur.headLines = append(cur.headLines, h)
-			}
-			minus, plus = b.Count, h.Count
+		if err != nil {
+			return nil, err
 		}
 	}
-	if open() {
-		return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文が途中で終わっています", out[len(out)-1].path)
+	return p.finish()
+}
+
+// patchParser は、[parsePatch] が読んでいる途中の状態。minus と plus は、開いている hunk の本文の、まだ読んでいない
+// 消した行と足した行の数。
+type patchParser struct {
+	out         []section
+	minus, plus int
+}
+
+func (p *patchParser) open() bool { return p.minus > 0 || p.plus > 0 }
+
+func (p *patchParser) cur() *section { return &p.out[len(p.out)-1] }
+
+// bodyLine は、開いている hunk の本文の1行を数える。
+func (p *patchParser) bodyLine(line string) error {
+	switch {
+	case strings.HasPrefix(line, "-") && p.minus > 0:
+		p.minus--
+	case strings.HasPrefix(line, "+") && p.plus > 0:
+		p.plus--
+	case strings.HasPrefix(line, "\\"):
+	default:
+		return xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", p.cur().path, line)
 	}
-	for _, s := range out {
+	return nil
+}
+
+// headLine は、hunk の外の1行（ファイルの見出し・その属性・hunk の見出し）を読む。
+func (p *patchParser) headLine(line string) error {
+	switch {
+	case len(p.out) > 0 && hasHunk(*p.cur()) && line != "" && strings.ContainsAny(line[:1], "+- "):
+		return xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", p.cur().path, line)
+	case strings.HasPrefix(line, "diff --git "):
+		path, err := headerPath(strings.TrimPrefix(line, "diff --git "))
+		if err != nil {
+			return err
+		}
+		p.out = append(p.out, section{path: path})
+	case len(p.out) == 0:
+		if line != "" {
+			return xerrors.Wrapf(errPatch, "ファイルの見出しの前に行があります: %q", line)
+		}
+	case strings.HasPrefix(line, "@@"):
+		return p.hunkLine(line)
+	default:
+		p.cur().attribute(line)
+	}
+	return nil
+}
+
+// hunkLine は、hunk の見出しを読み、本文の行数を数え始める。
+func (p *patchParser) hunkLine(line string) error {
+	b, h, err := parseHunk(line)
+	if err != nil {
+		return err
+	}
+	cur := p.cur()
+	if b.Count == 0 && h.Count == 0 {
+		return xerrors.Wrapf(errPatch, "%s: 行を変えない hunk です: %q", cur.path, line)
+	}
+	cur.hunks++
+	if b.Count > 0 {
+		cur.baseLines = append(cur.baseLines, b)
+	}
+	if h.Count > 0 {
+		cur.headLines = append(cur.headLines, h)
+	}
+	p.minus, p.plus = b.Count, h.Count
+	return nil
+}
+
+// finish は、読み終えた差分を返す。hunk の本文が途中で終わっているか、中身の差分に hunk が無ければ errPatch。
+func (p *patchParser) finish() ([]section, error) {
+	if p.open() {
+		return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文が途中で終わっています", p.cur().path)
+	}
+	for _, s := range p.out {
 		if (s.body || (s.index && !s.emptyIndex)) && !s.binary && s.hunks == 0 {
 			return nil, xerrors.Wrapf(errPatch, "%s: 中身の差分に hunk がありません", s.path)
 		}
 	}
-	return out, nil
+	return p.out, nil
+}
+
+// attribute は、ファイルの見出しに続く属性の行（足した・消したファイル、中身の差分、index、バイナリ）を写す。ほかの行は読み飛ばす。
+func (s *section) attribute(line string) {
+	switch {
+	case strings.HasPrefix(line, "new file mode "):
+		s.added = true
+	case strings.HasPrefix(line, "deleted file mode "):
+		s.deleted = true
+	case strings.HasPrefix(line, "--- "):
+		s.body = true
+	case strings.HasPrefix(line, "index "):
+		s.index = true
+		s.emptyIndex = emptyIndex(strings.TrimPrefix(line, "index "))
+	case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
+		s.binary = true
+	}
 }
 
 func hasHunk(s section) bool { return s.hunks > 0 }
