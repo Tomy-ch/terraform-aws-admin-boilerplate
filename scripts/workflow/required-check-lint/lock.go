@@ -53,20 +53,25 @@ func lockFindings(docs []wfDoc) []lintreport.Finding {
 		job := d.jobs[i]
 		lockStepFindings(job, add)
 		lockOutputFindings(job, add)
-		for _, j := range d.jobs {
-			if j.id == lockJob || !runsPlan(j) {
-				continue
-			}
-			var needs []string
-			if _, n := j.get("needs"); n != nil {
-				needs, _ = needsOf(n)
-			}
-			if !slices.Contains(needs, lockJob) {
-				add(j.line, "plan の job `%s` の needs に `%s` を置いてください。受付の前に plan を始めます", j.id, lockJob)
-			}
-		}
+		lockNeedsFindings(d.jobs, add)
 	}
 	return findings
+}
+
+// lockNeedsFindings は、admin の plan を走らせうる job が、それぞれ needs に受付の job を置くことを検査します。
+func lockNeedsFindings(jobs []wfJob, add func(int, string, ...any)) {
+	for _, j := range jobs {
+		if j.id == lockJob || !runsPlan(j) {
+			continue
+		}
+		var needs []string
+		if _, n := j.get("needs"); n != nil {
+			needs, _ = needsOf(n)
+		}
+		if !slices.Contains(needs, lockJob) {
+			add(j.line, "plan の job `%s` の needs に `%s` を置いてください。受付の前に plan を始めます", j.id, lockJob)
+		}
+	}
 }
 
 // lockStepFindings は、受付の step がちょうど1つで、その後に artifact を上げる step があり、両方が受付の出力先を同じ
@@ -81,54 +86,18 @@ func lockStepFindings(job wfJob, add func(int, string, ...any)) {
 	uploads := 0
 	for i, st := range steps.Content {
 		if _, r := lookup(st, "run"); r != nil && strings.TrimSpace(r.Value) == lockRun {
-			if lockAt >= 0 {
-				add(r.Line, "`%s` の step が2つあります", lockRun)
-			}
-			if uploads > 0 {
-				add(r.Line, "受付の artifact を上げる step は、受付の step の後に置いてください")
-			}
+			lockOrderFindings(r, lockAt >= 0, uploads > 0, add)
 			lockAt = i
-			if _, id := lookup(st, "id"); id == nil || id.Value != lockStepID {
-				add(r.Line, "`%s` の step の id を `%s` にしてください。job の outputs がこの id を読みます", lockRun, lockStepID)
-			}
-			for _, key := range []string{"if", "continue-on-error"} {
-				if k, _ := lookup(st, key); k != nil {
-					add(k.Line, "`%s` の step に %s: を置けません", lockRun, key)
-				}
-			}
-			_, env := lookup(st, "env")
-			if _, v := lookup(env, lockEnvFile); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
-				file = strings.TrimSpace(v.Value)
-			}
-			if file == "" || filepath.Base(file) != lockJSON {
-				add(r.Line, "`%s` の step の env に、名前が `%s` のファイルを指す `%s` を置いてください。merge の直前の照合がその名前で読みます", lockRun, lockJSON, lockEnvFile)
-				file = ""
-			}
+			file = lockRunStepFindings(st, r, file, add)
 			continue
 		}
 		_, u := lookup(st, "uses")
 		if u == nil || !strings.HasPrefix(u.Value, "actions/upload-artifact@") {
 			continue
 		}
-		if lockAt < 0 || i < lockAt {
-			uploads++
-			continue
-		}
 		uploads++
-		_, with := lookup(st, "with")
-		if _, name := lookup(with, "name"); name == nil || strings.TrimSpace(name.Value) != lockArtifact {
-			add(u.Line, "受付の artifact の name は `%s` にしてください。merge の直前の照合が attempt ごとの名前で引きます", lockArtifact)
-		}
-		if _, path := lookup(with, "path"); path == nil || path.Kind != yaml.ScalarNode || path.Tag != "!!str" || file == "" || strings.TrimSpace(path.Value) != file {
-			add(u.Line, "受付の artifact の path は、受付の step の `%s` と同じ値にしてください", lockEnvFile)
-		}
-		if _, nf := lookup(with, "if-no-files-found"); nf == nil || strings.TrimSpace(nf.Value) != "error" {
-			add(u.Line, "受付の artifact の if-no-files-found は error にしてください。組が無いまま成功させません")
-		}
-		for _, key := range []string{"if", "continue-on-error"} {
-			if k, _ := lookup(st, key); k != nil {
-				add(k.Line, "受付の artifact の step に %s: を置けません", key)
-			}
+		if lockAt >= 0 {
+			lockUploadFindings(st, u, file, add)
 		}
 	}
 	if lockAt < 0 {
@@ -136,6 +105,59 @@ func lockStepFindings(job wfJob, add func(int, string, ...any)) {
 	}
 	if lockAt >= 0 && uploads != 1 {
 		add(job.line, "受付の step の後に、受付の artifact を上げる actions/upload-artifact の step がちょうど1つ要ります（実際: %d）", uploads)
+	}
+}
+
+// lockOrderFindings は、受付の step r が2つ目であること（dup）と、受付の artifact を上げる step がその前にあること
+// （uploadBefore）を違反として報せます。
+func lockOrderFindings(r *yaml.Node, dup, uploadBefore bool, add func(int, string, ...any)) {
+	if dup {
+		add(r.Line, "`%s` の step が2つあります", lockRun)
+	}
+	if uploadBefore {
+		add(r.Line, "受付の artifact を上げる step は、受付の step の後に置いてください")
+	}
+}
+
+// lockRunStepFindings は、受付の step st（r はその run）の id・条件・出力先の env を検査し、artifact の path と照らす
+// 出力先を返します。env が文字列の出力先を持たないときは file をそのまま返し、出力先の名前が違えば空を返します。
+func lockRunStepFindings(st, r *yaml.Node, file string, add func(int, string, ...any)) string {
+	if _, id := lookup(st, "id"); id == nil || id.Value != lockStepID {
+		add(r.Line, "`%s` の step の id を `%s` にしてください。job の outputs がこの id を読みます", lockRun, lockStepID)
+	}
+	for _, key := range []string{"if", continueOnErrorKey} {
+		if k, _ := lookup(st, key); k != nil {
+			add(k.Line, "`%s` の step に %s: を置けません", lockRun, key)
+		}
+	}
+	_, env := lookup(st, "env")
+	if _, v := lookup(env, lockEnvFile); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
+		file = strings.TrimSpace(v.Value)
+	}
+	if file == "" || filepath.Base(file) != lockJSON {
+		add(r.Line, "`%s` の step の env に、名前が `%s` のファイルを指す `%s` を置いてください。merge の直前の照合がその名前で読みます", lockRun, lockJSON, lockEnvFile)
+		return ""
+	}
+	return file
+}
+
+// lockUploadFindings は、受付の後の artifact を上げる step st（u はその uses）が、決まった name、受付の出力先 file と
+// 同じ path、if-no-files-found: error を持ち、条件を持たないことを検査します。
+func lockUploadFindings(st, u *yaml.Node, file string, add func(int, string, ...any)) {
+	_, with := lookup(st, "with")
+	if _, name := lookup(with, "name"); name == nil || strings.TrimSpace(name.Value) != lockArtifact {
+		add(u.Line, "受付の artifact の name は `%s` にしてください。merge の直前の照合が attempt ごとの名前で引きます", lockArtifact)
+	}
+	if _, path := lookup(with, "path"); path == nil || path.Kind != yaml.ScalarNode || path.Tag != "!!str" || file == "" || strings.TrimSpace(path.Value) != file {
+		add(u.Line, "受付の artifact の path は、受付の step の `%s` と同じ値にしてください", lockEnvFile)
+	}
+	if _, nf := lookup(with, "if-no-files-found"); nf == nil || strings.TrimSpace(nf.Value) != "error" {
+		add(u.Line, "受付の artifact の if-no-files-found は error にしてください。組が無いまま成功させません")
+	}
+	for _, key := range []string{"if", continueOnErrorKey} {
+		if k, _ := lookup(st, key); k != nil {
+			add(k.Line, "受付の artifact の step に %s: を置けません", key)
+		}
 	}
 }
 

@@ -532,3 +532,73 @@ func Test_readEmailPattern(t *testing.T) {
 		})
 	}
 }
+
+func Test_readOUResources(t *testing.T) {
+	t.Parallel()
+
+	t.Run("OU の resource ごとに for_each の名前を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := readOUResources(parseBody(t, ouMainTF))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Security", "Workloads"}, got["top"].names)
+		assert.Equal(t, []string{"Prod", "NonProd"}, got["workloads"].names)
+		assert.Len(t, got, 2)
+	})
+
+	for name, src := range map[string]string{
+		"OU の resource が無ければ": `locals {}`,
+		"for_each が無ければ":      "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tparent_id = local.root_id\n}\n",
+		"parent_id が無ければ":     "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tfor_each = toset([\"X\"])\n}\n",
+	} {
+		t.Run(name+"、errOUShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readOUResources(parseBody(t, src))
+			require.ErrorIs(t, err, errOUShape)
+		})
+	}
+}
+
+func Test_resolveOUParents(t *testing.T) {
+	t.Parallel()
+
+	resources := func(t *testing.T, src string) map[string]ouResource {
+		t.Helper()
+
+		r, err := readOUResources(parseBody(t, src))
+		require.NoError(t, err)
+
+		return r
+	}
+
+	t.Run("Root の直下なら空を、その下なら Root からの親の並びを返す", func(t *testing.T) {
+		t.Parallel()
+
+		r := resources(t, ouMainTF)
+
+		top, err := resolveOUParents(r, "top", nil)
+		require.NoError(t, err)
+		assert.Empty(t, top)
+
+		under, err := resolveOUParents(r, "workloads", nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Workloads"}, under)
+	})
+
+	for name, src := range map[string]string{
+		"parent_id が循環すれば": "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tfor_each  = toset([\"X\"])\n\tparent_id = aws_organizations_organizational_unit.b[\"Y\"].id\n}\n" +
+			"resource \"aws_organizations_organizational_unit\" \"b\" {\n\tfor_each  = toset([\"Y\"])\n\tparent_id = aws_organizations_organizational_unit.a[\"X\"].id\n}\n",
+		"親の resource が無ければ":  "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tfor_each  = toset([\"X\"])\n\tparent_id = aws_organizations_organizational_unit.none[\"Y\"].id\n}\n",
+		"parent_id が参照でなければ": "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tfor_each  = toset([\"X\"])\n\tparent_id = \"r-1\"\n}\n",
+		"親の OU が for_each に無ければ": "resource \"aws_organizations_organizational_unit\" \"a\" {\n\tfor_each  = toset([\"X\"])\n\tparent_id = aws_organizations_organizational_unit.b[\"Z\"].id\n}\n" +
+			"resource \"aws_organizations_organizational_unit\" \"b\" {\n\tfor_each  = toset([\"Y\"])\n\tparent_id = local.root_id\n}\n",
+	} {
+		t.Run(name+"、errOUShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := resolveOUParents(resources(t, src), "a", nil)
+			require.ErrorIs(t, err, errOUShape)
+		})
+	}
+}

@@ -128,27 +128,13 @@ func collectWarnings(base string, results []dirResult) ([]warning, error) {
 	var out []warning
 	for _, r := range results {
 		for _, d := range r.warnings {
-			w := warning{summary: d.Summary, detail: d.Detail}
-			if d.Snippet != nil && d.Snippet.Context != nil {
-				w.block = *d.Snippet.Context
-			}
-			if d.Range != nil {
-				abs, err := filepath.Abs(filepath.Join(r.dir, d.Range.Filename))
-				if err != nil {
-					return nil, xerrors.Wrapf(errOutside, "%s: %s", r.dir, d.Range.Filename)
-				}
-				rel, err := filepath.Rel(absBase, abs)
-				rel = filepath.ToSlash(rel)
-				if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || slices.Contains(strings.Split(rel, "/"), ".terraform") {
-					return nil, xerrors.Wrapf(errOutside, "%s: %s", r.dir, d.Range.Filename)
-				}
-				w.path, w.line, w.column = rel, d.Range.Start.Line, d.Range.Start.Column
+			w, err := newWarning(absBase, r.dir, d)
+			if err != nil {
+				return nil, err
 			}
 			k := key{w.path, w.line, w.column, w.summary, w.detail}
 			if i, ok := index[k]; ok {
-				if !slices.Contains(out[i].dirs, r.dir) {
-					out[i].dirs = append(out[i].dirs, r.dir)
-				}
+				out[i].dirs = appendUnique(out[i].dirs, r.dir)
 				continue
 			}
 			w.dirs = []string{r.dir}
@@ -157,4 +143,45 @@ func collectWarnings(base string, results []dirResult) ([]warning, error) {
 		}
 	}
 	return out, nil
+}
+
+// newWarning は、dir で validate した diagnostic d を、絶対パスの基点 absBase からのパスで表した警告にします。
+// dirs は埋めません。基点の外か `.terraform` の下を指すときは [errOutside] です。
+func newWarning(absBase, dir string, d diagnostic) (warning, error) {
+	w := warning{summary: d.Summary, detail: d.Detail}
+	if d.Snippet != nil && d.Snippet.Context != nil {
+		w.block = *d.Snippet.Context
+	}
+	if d.Range == nil {
+		return w, nil
+	}
+	rel, err := warningPath(absBase, dir, d.Range.Filename)
+	if err != nil {
+		return warning{}, err
+	}
+	w.path, w.line, w.column = rel, d.Range.Start.Line, d.Range.Start.Column
+	return w, nil
+}
+
+// warningPath は、dir からの filename を、絶対パスの基点 absBase からの `/` 区切りのパスで返します。
+// 基点の外か `.terraform` の下を指すときは [errOutside] です。
+func warningPath(absBase, dir, filename string) (string, error) {
+	abs, err := filepath.Abs(filepath.Join(dir, filename))
+	if err != nil {
+		return "", xerrors.Wrapf(errOutside, "%s: %s", dir, filename)
+	}
+	rel, err := filepath.Rel(absBase, abs)
+	rel = filepath.ToSlash(rel)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") || slices.Contains(strings.Split(rel, "/"), ".terraform") {
+		return "", xerrors.Wrapf(errOutside, "%s: %s", dir, filename)
+	}
+	return rel, nil
+}
+
+// appendUnique は、s が v を持たなければ末尾に足した slice を、持てば s をそのまま返します。
+func appendUnique(s []string, v string) []string {
+	if slices.Contains(s, v) {
+		return s
+	}
+	return append(s, v)
 }

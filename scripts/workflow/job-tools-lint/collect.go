@@ -111,18 +111,7 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	case slices.Contains(unreadableBuiltins, name):
 		return xerrors.Wrapf(errCollect, "%s の中身は読めません: %s", name, strings.Join(c.Words, " "))
 	case name == "trap":
-		// trap の本文は後で実行される（後始末の rm など）。字面で決まる本文を、起動として読む。
-		if len(c.Words) < 2 || c.Words[1] == "-" || strings.HasPrefix(c.Words[1], "-") {
-			return nil
-		}
-		if !c.Literal[1] {
-			return xerrors.Wrapf(errCollect, "trap の本文が字面で決まりません: %s", strings.Join(c.Words, " "))
-		}
-		calls, err := parseCalls(c.Words[1])
-		if err != nil {
-			return xerrors.Wrapf(errCollect, "trap の本文: %v", err)
-		}
-		return collectCalls(calls, nil, n)
+		return collectTrap(c, n)
 	case slices.Contains(shellBuiltins, name):
 		return nil
 	case name == "sh" || name == "bash":
@@ -134,6 +123,29 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	if name == "go" && slices.Contains(c.Words, "test") {
 		n.GoTest = true
 	}
+	stageBuild(c, n)
+	return nil
+}
+
+// collectTrap は、trap の本文を起動として読みます。本文は後で実行される（後始末の rm など）。本文の無い形と、option の形は
+// 読まない。本文が字面で決まらなければ誤り。
+func collectTrap(c shCall, n *needs) error {
+	if len(c.Words) < 2 || c.Words[1] == "-" || strings.HasPrefix(c.Words[1], "-") {
+		return nil
+	}
+	if !c.Literal[1] {
+		return xerrors.Wrapf(errCollect, "trap の本文が字面で決まりません: %s", strings.Join(c.Words, " "))
+	}
+	calls, err := parseCalls(c.Words[1])
+	if err != nil {
+		return xerrors.Wrapf(errCollect, "trap の本文: %v", err)
+	}
+	return collectCalls(calls, nil, n)
+}
+
+// stageBuild は、起動 c が一時ディレクトリへのビルド（goBuild）なら n.staged に入れ、tmp/bin への置き換え（installBin）で
+// 置き換える元がそのビルドの出力の原文なら、その道具を n.Built に入れます。
+func stageBuild(c shCall, n *needs) {
 	if t, out, ok := goBuild(c); ok {
 		// 同じ出力へ別の道具をビルドし直したら、その出力は後の道具のものになる。
 		for prev, o := range n.staged {
@@ -146,7 +158,6 @@ func collectCall(c shCall, n *needs, pathBin bool) error {
 	if t, src, ok := installBin(c); ok && n.staged[t] == src {
 		n.Built[t] = true
 	}
-	return nil
 }
 
 // goBuild は、go -C scripts build -o <出力> ./<区分>/<道具> の形で、出力が字面で決まらない（runner.mk が mktemp -d で

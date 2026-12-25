@@ -673,7 +673,7 @@ func Test_writeChanges(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "out")
 			require.NoError(t, os.WriteFile(p, []byte("x=1\n"), 0o600))
 			var out bytes.Buffer
-			require.NoError(t, writeChanges(p, []string{"a"}, 3, &out))
+			require.NoError(t, writeChanges(p, []string{"a"}, 3, nil, &out))
 			got, err := os.ReadFile(p) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
 			assert.Equal(t, "x=1\nrun=[\"a\"]\n", string(got))
@@ -683,11 +683,18 @@ func Test_writeChanges(t *testing.T) {
 			t.Parallel()
 			p := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.NoError(t, writeChanges(p, nil, 0, &out))
+			require.NoError(t, writeChanges(p, nil, 0, nil, &out))
 			got, err := os.ReadFile(p) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
 			assert.Equal(t, "run=[]\n", string(got))
 			assert.Contains(t, out.String(), "走るべき検査 0 件")
+		})
+
+		t.Run("添える行を1行ずつ書く", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, writeChanges(filepath.Join(t.TempDir(), "out"), nil, 0, []string{"取り除きに関わる: いいえ"}, &out))
+			assert.Contains(t, out.String(), "ℹ️ 取り除きに関わる: いいえ\n")
 		})
 	})
 
@@ -697,13 +704,13 @@ func Test_writeChanges(t *testing.T) {
 		t.Run("出力先が無ければ使い方の誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.ErrorIs(t, writeChanges("", nil, 0, &out), errUsage)
+			require.ErrorIs(t, writeChanges("", nil, 0, nil, &out), errUsage)
 		})
 
 		t.Run("出力先を開けなければ誤りにする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.ErrorIs(t, writeChanges(filepath.Join(t.TempDir(), "no", "dir"), nil, 0, &out), errWrite)
+			require.ErrorIs(t, writeChanges(filepath.Join(t.TempDir(), "no", "dir"), nil, 0, nil, &out), errWrite)
 		})
 	})
 }
@@ -737,6 +744,14 @@ func Test_report(t *testing.T) {
 			assert.Contains(t, got, "| a | はい | はい | failure | ❌ |\n")
 			assert.Contains(t, got, "\n❌ "+errFailed.Error()+"\n")
 			assert.Equal(t, got, out.String())
+		})
+
+		t.Run("添える行を表の前に書く", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, report("", "gate", []row{{Name: "a", OK: true, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
+			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
+			assert.Equal(t, 1, strings.Count(out.String(), "取り除きに関わる: いいえ"))
 		})
 
 		t.Run("summary が既にあれば追記し、前の内容を残す", func(t *testing.T) {
@@ -794,3 +809,37 @@ func Test_yesNo(t *testing.T) {
 		})
 	})
 }
+
+func Test_patchArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("パスを引用符で囲まず、rename を分け、文脈と外部の差分と変換を使わない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
+	})
+}
+
+// remover:replace-begin
+// remover:replace-with
+// = // 取り除いた後の木には取り除きの判定が無い。select の検査を省くと、取り除いた木を起点に足した select の検査が PR で走らない。
+// = func Test_run_selectWithoutJudgment(t *testing.T) {
+// = 	t.Parallel()
+// = 	decl := `{"checks": [{"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}]}`
+// = 	out := filepath.Join(t.TempDir(), "out")
+// = 	var w bytes.Buffer
+// = 	args := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", out}
+// = 	require.NoError(t, run(args, repoOf(decl, map[string]string{"docs/a.md": "x\n"}).reader(), envOf(nil), &w))
+// = 	got, err := os.ReadFile(out) //nolint:gosec // t.TempDir の下
+// = 	require.NoError(t, err)
+// = 	assert.Equal(t, "run=[\"removed\"]\n", string(got))
+// = 	// head にだけ在る select の検査も省かない。
+// = 	head := `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}, {"name": "removed", "workflow": "removed.yaml", "paths": [], "scope": "tree", "required": true, "select": "removal"}]}`
+// = 	base := `{"checks": [{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}]}`
+// = 	out2 := filepath.Join(t.TempDir(), "out")
+// = 	args2 := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", out2}
+// = 	require.NoError(t, run(args2, repoOf(base, map[string]string{checksdecl.File: head}).reader(), envOf(nil), &w))
+// = 	got2, err := os.ReadFile(out2) //nolint:gosec // t.TempDir の下
+// = 	require.NoError(t, err)
+// = 	assert.Equal(t, "run=[\"always\",\"removed\"]\n", string(got2))
+// = }
+// remover:replace-end

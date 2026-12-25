@@ -115,7 +115,9 @@ func (t *terminal) secret(prompt string) (string, error) {
 		return "", err
 	}
 
-	restore := func() {}
+	restore := func() {
+		// begin が無いか、戻す状態を返さなかったとき、端末に戻すものは無い。
+	}
 
 	if t.begin != nil {
 		r, err := t.begin()

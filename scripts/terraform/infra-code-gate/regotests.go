@@ -124,7 +124,7 @@ func checkParseConfig(repo string, policyDirs []string) ([]lintreport.Finding, e
 func scanParseConfig(dir, rel string) ([]lintreport.Finding, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s を開く", rel)
+		return nil, xerrors.Wrapf(err, openingFormat, rel)
 	}
 	defer func() { _ = root.Close() }()
 	var findings []lintreport.Finding
@@ -147,7 +147,7 @@ func scanParseConfig(dir, rel string) ([]lintreport.Finding, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の走査", rel)
+		return nil, xerrors.Wrapf(err, walkingFormat, rel)
 	}
 	return findings, nil
 }
@@ -163,7 +163,7 @@ func checkStrayData(repo string, policyDirs []string) ([]lintreport.Finding, err
 	for _, dir := range policyDirs {
 		root, err := os.OpenRoot(filepath.Join(repo, dir))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s を開く", dir)
+			return nil, xerrors.Wrapf(err, openingFormat, dir)
 		}
 		err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
 			if err != nil {
@@ -181,7 +181,7 @@ func checkStrayData(repo string, policyDirs []string) ([]lintreport.Finding, err
 		})
 		_ = root.Close()
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の走査", dir)
+			return nil, xerrors.Wrapf(err, walkingFormat, dir)
 		}
 	}
 	return findings, nil
@@ -209,7 +209,7 @@ func scanRego(dir string, namespaces []string, parse func(src string) ([]byte, e
 	suite := &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s を開く", dir)
+		return nil, xerrors.Wrapf(err, openingFormat, dir)
 	}
 	defer func() { _ = root.Close() }()
 	err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
@@ -223,58 +223,74 @@ func scanRego(dir string, namespaces []string, parse func(src string) ([]byte, e
 		if err != nil {
 			return err
 		}
-		src := string(raw)
-		rel := filepath.ToSlash(filepath.Join(dir, p))
-		if loc := forbiddenBuiltin.FindStringIndex(src); loc != nil {
-			line := strings.Count(src[:loc[0]], "\n") + 1
-			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: line,
-				Message: fmt.Sprintf("判定を外界に依存させる組み込み関数 %s を使っています", src[loc[0]:loc[1]])})
-		}
-		pkg := packageLine.FindStringSubmatch(src)
-		if pkg == nil {
-			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: 1, Message: "package 宣言がありません"})
-			return nil
-		}
-		if !strings.HasSuffix(e.Name(), "_test.rego") {
-			ids := denyID.FindAllStringSubmatch(src, -1)
-			for _, m := range ids {
-				suite.ids[m[1]] = rel
-			}
-			rules := len(ruleHead.FindAllStringIndex(src, -1))
-			// ID を持たない規則は、違反と非違反のテストの対を要求されないまま通る。
-			if rules != len(ids) {
-				suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: 1,
-					Message: fmt.Sprintf("規則 %d 個に対し、メッセージの先頭の ID が %d 個です。各規則のメッセージを ID で始める", rules, len(ids))})
-			}
-			// 検出が評価しない名前空間の規則は、テストが通っても検出では一度も評価されない。
-			if rules > 0 && !slices.Contains(namespaces, pkg[1]) {
-				suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: 1,
-					Message: fmt.Sprintf("package %s の規則は、検出が評価する名前空間（%s）にありません", pkg[1], strings.Join(namespaces, ", "))})
-			}
-			return nil
-		}
-		// テストの rego は、検出と同じ package を名乗れる。その名前の規則は検出の判定に入る。
-		parsed, err := parse(src)
-		if err != nil {
-			return xerrors.Wrapf(err, "%s", rel)
-		}
-		rows, err := conftestrule.Rows(parsed)
-		if err != nil {
-			return xerrors.Wrapf(err, "%s", rel)
-		}
-		for _, n := range rows {
-			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: n,
-				Message: "テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）"})
-		}
-		for _, m := range testName.FindAllStringSubmatch(src, -1) {
-			suite.tests["data."+pkg[1]+"."+m[1]] = rel
-		}
-		return nil
+		return suite.scanFile(filepath.ToSlash(filepath.Join(dir, p)), string(raw), namespaces, parse)
 	})
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の走査", dir)
+		return nil, xerrors.Wrapf(err, walkingFormat, dir)
 	}
 	return suite, nil
+}
+
+// scanFile は、rego のファイル rel（本文 src）の ID・テスト・違反を s に足します。ファイル名が _test.rego で終わるものを
+// テストの rego として読む。テストの rego の構文木を読めないことはエラーです。
+func (s *regoSuite) scanFile(rel, src string, namespaces []string, parse func(src string) ([]byte, error)) error {
+	if loc := forbiddenBuiltin.FindStringIndex(src); loc != nil {
+		line := strings.Count(src[:loc[0]], "\n") + 1
+		s.findings = append(s.findings, lintreport.Finding{File: rel, Line: line,
+			Message: fmt.Sprintf("判定を外界に依存させる組み込み関数 %s を使っています", src[loc[0]:loc[1]])})
+	}
+	pkg := packageLine.FindStringSubmatch(src)
+	if pkg == nil {
+		s.findings = append(s.findings, lintreport.Finding{File: rel, Line: 1, Message: "package 宣言がありません"})
+		return nil
+	}
+	if !strings.HasSuffix(rel, "_test.rego") {
+		s.scanPolicy(rel, pkg[1], src, namespaces)
+		return nil
+	}
+	return s.scanTest(rel, pkg[1], src, parse)
+}
+
+// scanPolicy は、package pkg の検査の rego rel（本文 src）の deny の ID を s に足し、ID を持たない規則と、namespaces に
+// 無い名前空間の規則を違反として足します。
+func (s *regoSuite) scanPolicy(rel, pkg, src string, namespaces []string) {
+	ids := denyID.FindAllStringSubmatch(src, -1)
+	for _, m := range ids {
+		s.ids[m[1]] = rel
+	}
+	rules := len(ruleHead.FindAllStringIndex(src, -1))
+	// ID を持たない規則は、違反と非違反のテストの対を要求されないまま通る。
+	if rules != len(ids) {
+		s.findings = append(s.findings, lintreport.Finding{File: rel, Line: 1,
+			Message: fmt.Sprintf("規則 %d 個に対し、メッセージの先頭の ID が %d 個です。各規則のメッセージを ID で始める", rules, len(ids))})
+	}
+	// 検出が評価しない名前空間の規則は、テストが通っても検出では一度も評価されない。
+	if rules > 0 && !slices.Contains(namespaces, pkg) {
+		s.findings = append(s.findings, lintreport.Finding{File: rel, Line: 1,
+			Message: fmt.Sprintf("package %s の規則は、検出が評価する名前空間（%s）にありません", pkg, strings.Join(namespaces, ", "))})
+	}
+}
+
+// scanTest は、package pkg のテストの rego rel（本文 src）のテストの名前を s に足し、Conftest が判定の規則として評価する
+// 名前の規則を違反として足します。構文木を読めないことはエラーです。
+func (s *regoSuite) scanTest(rel, pkg, src string, parse func(src string) ([]byte, error)) error {
+	// テストの rego は、検出と同じ package を名乗れる。その名前の規則は検出の判定に入る。
+	parsed, err := parse(src)
+	if err != nil {
+		return xerrors.Wrapf(err, "%s", rel)
+	}
+	rows, err := conftestrule.Rows(parsed)
+	if err != nil {
+		return xerrors.Wrapf(err, "%s", rel)
+	}
+	for _, n := range rows {
+		s.findings = append(s.findings, lintreport.Finding{File: rel, Line: n,
+			Message: "テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）"})
+	}
+	for _, m := range testName.FindAllStringSubmatch(src, -1) {
+		s.tests["data."+pkg+"."+m[1]] = rel
+	}
+	return nil
 }
 
 // checkPairs は、deny の ID ごとに違反と非違反のテストが各1つ以上あることを検査します（ADR-0402 決定8）。
@@ -361,14 +377,14 @@ func (e testEntry) status() (string, string) {
 func readReport(p string) (map[string]string, []string, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	if !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
 		return nil, nil, xerrors.Wrapf(errReport, "%s: JSON の配列ではありません", p)
 	}
 	var entries []testEntry
 	if err := json.Unmarshal(raw, &entries); err != nil {
-		return nil, nil, xerrors.Wrapf(errReport, "%s: %v", p, err)
+		return nil, nil, xerrors.Wrapf(errReport, pathCauseFormat, p, err)
 	}
 	results := map[string]string{}
 	reasons := map[string]string{}

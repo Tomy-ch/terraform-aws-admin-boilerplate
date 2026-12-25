@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/regotest"
+	"scripts/lib/xerrors"
 
 	"scripts/lib/toolrun/tooltest"
 )
@@ -223,13 +224,7 @@ func Test_policyChain(t *testing.T) {
 			_, err := policyChain(dir, "/d", stepVerify, tool, verified)
 			require.NoError(t, err)
 		}
-		n := 0
-		for _, c := range calls() {
-			if len(c) > 7 && c[len(c)-7:] == "verify " {
-				n++
-			}
-		}
-		assert.Equal(t, 1, n)
+		assert.Equal(t, 1, countCalls(calls(), "verify "))
 	})
 
 	for name, c := range map[string]struct {
@@ -248,13 +243,7 @@ func Test_policyChain(t *testing.T) {
 		t.Run(name+"なら落ちる", func(t *testing.T) {
 			t.Parallel()
 			dir := chainDir(t, c.verify, c.plan, c.conftest)
-			if c.failStep != "" {
-				target := dir
-				if c.failStep == "init" || c.failStep == "plan" {
-					target = filepath.Join(dir, "base/usecases/x/reference")
-				}
-				require.NoError(t, writeText(filepath.Join(target, "fail-"+c.failStep), ""))
-			}
+			markFailStep(t, dir, c.failStep)
 			tool, _ := fakeTool(t)
 			out, err := policyChain(dir, "/d", stepVerify, tool, map[string][]byte{})
 			require.Error(t, err)
@@ -272,22 +261,13 @@ func Test_policyChain(t *testing.T) {
 			t.Parallel()
 			dir := chainDir(t, verifyOK, planOK, resultOK)
 			fake, calls := fakeTool(t)
-			tool := func(ctx context.Context, d string, env []string, s string, _ ...string) *exec.Cmd {
-				if s == step {
-					return tooltest.Missing(ctx, d, env, s)
-				}
-				return fake(ctx, d, env, s)
-			}
+			tool := missingWhere(fake, func(_, s string) bool { return s == step })
 			verified := map[string][]byte{}
 			_, err := policyChain(dir, "/d", stepVerify, tool, verified)
 			require.ErrorIs(t, err, errTool)
 			require.NotErrorIs(t, err, errFailed)
 			assert.Equal(t, 2, exitCode(err))
-			var started []string
-			for _, c := range calls() {
-				started = append(started, strings.Fields(c)[1])
-			}
-			assert.Equal(t, before, started)
+			assert.Equal(t, before, startedSteps(calls()))
 			if step == stepVerify {
 				assert.Empty(t, verified, "起動できなかった verify の結果を持ち回らない")
 			}
@@ -380,12 +360,7 @@ func Test_verifyKey(t *testing.T) {
 func Test_runCanary(t *testing.T) {
 	t.Parallel()
 
-	argsWith := func(t *testing.T, work string) []string {
-		t.Helper()
-		ref := tree(t, map[string]string{"versions.tf": "", ".terraform.lock.hcl": "", "decl.json": "{}", "layer.json": layerWithNulls})
-		return []string{"-data", t.TempDir(), "-work", work, "-policy", policyTree(t),
-			"-decl", filepath.Join(ref, "decl.json"), "-layer", filepath.Join(ref, "layer.json"), "-reference", ref}
-	}
+	argsWith := canaryArgsWith
 	args := func(t *testing.T) []string {
 		t.Helper()
 		return argsWith(t, "tmp/w")
@@ -405,16 +380,7 @@ func Test_runCanary(t *testing.T) {
 		t.Parallel()
 		tool, calls := fakeTool(t)
 		require.ErrorIs(t, runCanary(args(t), &bytes.Buffer{}, tool, tree(t, nil)), errCanary, "偽の道具では canary が成り立たない")
-		var timed, normal []string
-		for _, c := range calls() {
-			f := strings.Fields(c)
-			switch f[1] {
-			case stepVerifyTimeout:
-				timed = append(timed, filepath.Base(f[0]))
-			case stepVerify:
-				normal = append(normal, filepath.Base(f[0]))
-			}
-		}
+		timed, normal := stepDirs(calls(), stepVerifyTimeout), stepDirs(calls(), stepVerify)
 		assert.Equal(t, []string{"test-timeout"}, timed)
 		assert.NotContains(t, normal, "test-timeout")
 		assert.Contains(t, normal, "ok", "対照: ほかのケースは本走査と同じ上限の段で走る")
@@ -434,12 +400,7 @@ func Test_runCanary(t *testing.T) {
 	t.Run("落ちることを期待するケースで道具を起動できなくても、期待どおりに落ちたと数えずに errTool", func(t *testing.T) {
 		t.Parallel()
 		fake, _ := fakeTool(t)
-		tool := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			if step == stepVerify && filepath.Base(d) == "failing-rego-test" {
-				return tooltest.Missing(ctx, d, env, step)
-			}
-			return fake(ctx, d, env, step)
-		}
+		tool := missingWhere(fake, func(d, step string) bool { return step == stepVerify && filepath.Base(d) == "failing-rego-test" })
 		var out bytes.Buffer
 		err := runCanary(args(t), &out, tool, tree(t, nil))
 		require.ErrorIs(t, err, errTool)
@@ -482,20 +443,7 @@ func Test_runCanary(t *testing.T) {
 		} {
 			t.Run(work, func(t *testing.T) {
 				t.Parallel()
-				world, root, _ := workWorld(t)
-				if work == "<root>/keep" {
-					work = filepath.Join(root, "keep")
-				}
-				before := snapshot(t, world)
-				tool, calls := fakeTool(t)
-				err := runCanary(argsWith(t, work), &bytes.Buffer{}, tool, root)
-				require.ErrorIs(t, err, errUsage)
-				assert.Equal(t, 2, exitCode(err))
-				if work != "" {
-					assert.Contains(t, err.Error(), fmt.Sprintf("-work %q", work))
-				}
-				assert.Empty(t, calls())
-				assert.Equal(t, before, snapshot(t, world))
+				assertCanaryWorkRejected(t, work)
 			})
 		}
 	})
@@ -525,11 +473,7 @@ func Test_runCanary(t *testing.T) {
 				tool, calls := fakeTool(t)
 				require.ErrorIs(t, runCanary(argsWith(t, work), &bytes.Buffer{}, tool, root), errCanary, "偽の道具では期待どおりにならない")
 				after := snapshot(t, world)
-				for rel, sum := range before {
-					if !strings.HasPrefix(rel, filepath.Join("root", "tmp", "c", "work")) {
-						assert.Equal(t, sum, after[rel], rel)
-					}
-				}
+				assertUnchangedOutside(t, before, after, filepath.Join("root", "tmp", "c", "work"))
 				assert.NotContains(t, after, filepath.Join("root", "tmp", "c", "work", "old"), "前回の中身は消す")
 				require.NotEmpty(t, calls())
 				assert.True(t, strings.HasPrefix(calls()[0], filepath.Join(root, "tmp", "c", "work")+string(filepath.Separator)), "道具は絶対パスの fixture で起動する: %s", calls()[0])
@@ -650,5 +594,174 @@ func Test_appendText(t *testing.T) {
 		require.NoError(t, appendText(p, "b"))
 		assert.Equal(t, "ab", readText(t, p))
 		require.Error(t, appendText(filepath.Join(t.TempDir(), "none"), "b"))
+	})
+}
+
+// canaryArgsWith は、-work を work にした runCanary の引数を、一時ディレクトリの宣言と Policy の木で組む。
+func canaryArgsWith(t *testing.T, work string) []string {
+	t.Helper()
+	ref := tree(t, map[string]string{"versions.tf": "", ".terraform.lock.hcl": "", "decl.json": "{}", "layer.json": layerWithNulls})
+	return []string{"-data", t.TempDir(), "-work", work, "-policy", policyTree(t),
+		"-decl", filepath.Join(ref, "decl.json"), "-layer", filepath.Join(ref, "layer.json"), "-reference", ref}
+}
+
+// markFailStep は、偽の道具の段 step が落ちるように、その段の作業ディレクトリへ fail-<段> を置く。step が空なら何も置かない。
+func markFailStep(t *testing.T, dir, step string) {
+	t.Helper()
+	if step == "" {
+		return
+	}
+	target := dir
+	if step == stepInit || step == stepPlan {
+		target = filepath.Join(dir, "base/usecases/x/reference")
+	}
+	require.NoError(t, writeText(filepath.Join(target, "fail-"+step), ""))
+}
+
+// assertCanaryWorkRejected は、-work が work の runCanary が、何も消さず道具も起動せずに、-work を名指す errUsage で終了
+// コード 2 を返すことを確かめる。work が "<root>/keep" なら root の下の keep の絶対パスに読み替える。
+func assertCanaryWorkRejected(t *testing.T, work string) {
+	t.Helper()
+	world, root, _ := workWorld(t)
+	if work == "<root>/keep" {
+		work = filepath.Join(root, "keep")
+	}
+	before := snapshot(t, world)
+	tool, calls := fakeTool(t)
+	err := runCanary(canaryArgsWith(t, work), &bytes.Buffer{}, tool, root)
+	require.ErrorIs(t, err, errUsage)
+	assert.Equal(t, 2, exitCode(err))
+	if work != "" {
+		assert.Contains(t, err.Error(), fmt.Sprintf("-work %q", work))
+	}
+	assert.Empty(t, calls())
+	assert.Equal(t, before, snapshot(t, world))
+}
+
+func Test_canaryRun_runCases(t *testing.T) {
+	t.Parallel()
+
+	newRun := func(t *testing.T) canaryRun {
+		t.Helper()
+		return canaryRun{work: t.TempDir(), policy: policyTree(t), data: "/d", planDecl: []byte("{}"), layerDecl: []byte("{}")}
+	}
+	cases := []canaryCase{{name: "a", pattern: "<<a>>", main: canaryOK}, {name: "b", pattern: "<<b>>", main: canaryOK, timeout: true}}
+
+	t.Run("期待どおりでないケースを順に名指し、その出力を書く", func(t *testing.T) {
+		t.Parallel()
+		tool, calls := fakeTool(t)
+		var w bytes.Buffer
+		failed, err := newRun(t).runCases(cases, &w, tool)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, failed)
+		assert.Contains(t, w.String(), "--- canary a の出力")
+		assert.Equal(t, []string{"a"}, stepDirs(calls(), stepVerify))
+		assert.Equal(t, []string{"b"}, stepDirs(calls(), stepVerifyTimeout), "段の違うケースは opa test を持ち回らない")
+	})
+
+	t.Run("道具を起動できなければ、残りを走らせずに、それまでに落ちたケースを添えて errTool", func(t *testing.T) {
+		t.Parallel()
+		fake, calls := fakeTool(t)
+		tool := missingWhere(fake, func(d, _ string) bool { return filepath.Base(d) == "b" })
+		_, err := newRun(t).runCases(append(cases, canaryCase{name: "c", main: canaryOK, timeout: true}), &bytes.Buffer{}, tool)
+		require.ErrorIs(t, err, errTool)
+		assert.Contains(t, err.Error(), "canary b で打ち切りました（それまでに落ちたケース: a）")
+		assert.NotContains(t, stepDirs(calls(), stepVerifyTimeout), "c")
+	})
+
+	t.Run("fixture を建てられなければ、ケースを名指して失敗する", func(t *testing.T) {
+		t.Parallel()
+		r := newRun(t)
+		r.policy = filepath.Join(t.TempDir(), "none")
+		tool, calls := fakeTool(t)
+		_, err := r.runCases(cases, &bytes.Buffer{}, tool)
+		require.ErrorIs(t, err, errRead)
+		assert.Contains(t, err.Error(), "a の fixture")
+		assert.Empty(t, calls())
+	})
+}
+
+func Test_abortedCanary(t *testing.T) {
+	t.Parallel()
+
+	t.Run("落ちたケースが無ければ誤りをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		cause := xerrors.Wrap(errTool, "x")
+		assert.Equal(t, cause, abortedCanary(cause, "a", nil))
+	})
+
+	t.Run("落ちたケースがあれば、打ち切ったケースとともに添える", func(t *testing.T) {
+		t.Parallel()
+		err := abortedCanary(xerrors.Wrap(errTool, "x"), "c", []string{"a", "b"})
+		require.ErrorIs(t, err, errTool)
+		assert.Contains(t, err.Error(), "canary c で打ち切りました（それまでに落ちたケース: a b）")
+	})
+}
+
+func Test_canaryCase_verifyStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("timeout のケースは極小の上限の段、ほかは通常の段を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, stepVerifyTimeout, canaryCase{timeout: true}.verifyStep())
+		assert.Equal(t, stepVerify, canaryCase{}.verifyStep())
+	})
+}
+
+func Test_canaryCase_matches(t *testing.T) {
+	t.Parallel()
+
+	fail := xerrors.Wrap(errFailed, "x")
+	for name, c := range map[string]struct {
+		pass bool
+		out  string
+		err  error
+		want bool
+	}{
+		"通るケースが通り、文が現れる":  {pass: true, out: "ok x", want: true},
+		"通るケースが落ちる":       {pass: true, out: "ok x", err: fail},
+		"通るケースで文が現れない":    {pass: true, out: "ok"},
+		"落ちるケースが落ち、文が現れる": {out: "ng x", err: fail, want: true},
+		"落ちるケースが通る":       {out: "ng x"},
+		"落ちるケースで文が現れない":   {out: "ng", err: fail},
+	} {
+		t.Run(name+"なら期待どおりかを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, canaryCase{pass: c.pass, pattern: "x"}.matches(c.out, c.err))
+		})
+	}
+}
+
+func Test_excludedPattern(t *testing.T) {
+	t.Parallel()
+
+	t.Run("木の直下で当たる名前なら最初のパターンを返す", func(t *testing.T) {
+		t.Parallel()
+		got, ok := excludedPattern("finops_budget.rego")
+		require.True(t, ok)
+		assert.Equal(t, "finops*.rego", got)
+	})
+
+	t.Run("木の直下でなければ当たらない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := excludedPattern("lib/finops_budget.rego")
+		assert.False(t, ok)
+	})
+
+	t.Run("どのパターンにも当たらなければ false", func(t *testing.T) {
+		t.Parallel()
+		_, ok := excludedPattern("iam_action_wildcard.rego")
+		assert.False(t, ok)
+	})
+}
+
+func Test_envPolicy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("package が plan.env_ で始まるかを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, envPolicy([]byte("package plan.env_x\n")))
+		assert.False(t, envPolicy([]byte("package plan.a\n")))
+		assert.False(t, envPolicy([]byte("deny contains \"x\" if false\n")), "package の行が無ければ false")
 	})
 }

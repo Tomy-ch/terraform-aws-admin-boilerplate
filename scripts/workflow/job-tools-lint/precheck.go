@@ -49,25 +49,34 @@ func precheckMake(repo string) error {
 		}
 		rel, _ := filepath.Rel(repo, f)
 		for i, l := range strings.Split(string(raw), "\n") {
-			code := l
-			if !strings.HasPrefix(l, "\t") {
-				if j := strings.Index(l, "#"); j >= 0 {
-					code = l[:j]
-				}
-			}
-			switch {
-			case plusRecipe.MatchString(code):
-				return xerrors.Wrapf(errPrecheck, "%s:%d: + の接頭辞の行は -n でも実行されます", rel, i+1)
-			case specialTarget.MatchString(code):
-				return xerrors.Wrapf(errPrecheck, "%s:%d: %s は記録の単位か引数の形を変えます", rel, i+1, strings.TrimSpace(code))
-			case fileFunc.MatchString(code):
-				return xerrors.Wrapf(errPrecheck, "%s:%d: file 関数は SHELL を経ずに書きます", rel, i+1)
-			case makeInVar.MatchString(code):
-				return xerrors.Wrapf(errPrecheck, "%s:%d: 変数の値に $(MAKE) を入れると、-n が実行する行が字面で読めません", rel, i+1)
-			case makefileRule.MatchString(code):
-				return xerrors.Wrapf(errPrecheck, "%s:%d: make の定義を作る rule は、-n でも作り直して読み直されます", rel, i+1)
+			if err := precheckLine(rel, i+1, l); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+// precheckLine は、ファイル rel の line 行目の l が make -n で安全に展開できない形なら、位置つきの誤りを返します。recipe
+// でない行は、# から後ろのコメントを外して見る。
+func precheckLine(rel string, line int, l string) error {
+	code := l
+	if !strings.HasPrefix(l, "\t") {
+		if j := strings.Index(l, "#"); j >= 0 {
+			code = l[:j]
+		}
+	}
+	switch {
+	case plusRecipe.MatchString(code):
+		return xerrors.Wrapf(errPrecheck, "%s:%d: + の接頭辞の行は -n でも実行されます", rel, line)
+	case specialTarget.MatchString(code):
+		return xerrors.Wrapf(errPrecheck, "%s:%d: %s は記録の単位か引数の形を変えます", rel, line, strings.TrimSpace(code))
+	case fileFunc.MatchString(code):
+		return xerrors.Wrapf(errPrecheck, "%s:%d: file 関数は SHELL を経ずに書きます", rel, line)
+	case makeInVar.MatchString(code):
+		return xerrors.Wrapf(errPrecheck, "%s:%d: 変数の値に $(MAKE) を入れると、-n が実行する行が字面で読めません", rel, line)
+	case makefileRule.MatchString(code):
+		return xerrors.Wrapf(errPrecheck, "%s:%d: make の定義を作る rule は、-n でも作り直して読み直されます", rel, line)
 	}
 	return nil
 }

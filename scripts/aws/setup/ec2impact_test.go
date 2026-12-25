@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -1800,5 +1801,239 @@ func Test_printEc2Skipped(t *testing.T) {
 
 		printEc2Skipped(&out, nil, "代わりに見るもの")
 		assert.Empty(t, out.String())
+	})
+}
+
+func Test_readEc2PublicSnapshots(t *testing.T) {
+	t.Parallel()
+
+	t.Run("公開の snapshot の ID をリージョンの下に足す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		f.responses[at(ec2OtherRegion, ec2SnapshotsArgs)] = ok(ec2SnapshotsJSON("snap-1", "snap-2"))
+
+		found := newEc2ImpactFound()
+		require.NoError(t, readEc2PublicSnapshots(f.client(), ec2OtherRegion, found))
+		assert.Equal(t, ec2Found{ec2OtherRegion: {"snap-1", "snap-2"}}, found.snapshots)
+	})
+
+	t.Run("ID の空な snapshot があれば errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		f.responses[at(ec2OtherRegion, ec2SnapshotsArgs)] = ok(`{"Snapshots":[{"SnapshotId":""}]}`)
+
+		require.ErrorIs(t, readEc2PublicSnapshots(f.client(), ec2OtherRegion, newEc2ImpactFound()), errAWSResponse)
+	})
+}
+
+func Test_readEc2PublicImages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Public の AMI の ID だけをリージョンの下に足す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		f.responses[at(ec2OtherRegion, ec2ImagesArgs)] = ok(`{"Images":[{"ImageId":"ami-1","Public":true},{"ImageId":"ami-2","Public":false}]}`)
+
+		found := newEc2ImpactFound()
+		require.NoError(t, readEc2PublicImages(f.client(), ec2OtherRegion, found))
+		assert.Equal(t, ec2Found{ec2OtherRegion: {"ami-1"}}, found.images)
+	})
+
+	t.Run("Public の無い AMI があれば errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		f.responses[at(ec2OtherRegion, ec2ImagesArgs)] = ok(`{"Images":[{"ImageId":"ami-1"}]}`)
+
+		require.ErrorIs(t, readEc2PublicImages(f.client(), ec2OtherRegion, newEc2ImpactFound()), errAWSResponse)
+	})
+}
+
+func Test_ec2AutoScalingGroup_templateRefs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("LaunchTemplate、MixedInstancesPolicy の起動テンプレート、overrides の順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		var g ec2AutoScalingGroup
+		require.NoError(t, json.Unmarshal([]byte(`{"AutoScalingGroupName":"g","LaunchTemplate":{"LaunchTemplateId":"lt-a"},`+
+			`"MixedInstancesPolicy":{"LaunchTemplate":{"LaunchTemplateSpecification":{"LaunchTemplateId":"lt-b"},"Overrides":[{"LaunchTemplateSpecification":{"LaunchTemplateName":"c"}},{}]}}}`), &g))
+
+		refs := g.templateRefs()
+		require.Len(t, refs, 4)
+		assert.Equal(t, "lt-a", refs[0].LaunchTemplateID)
+		assert.Equal(t, "lt-b", refs[1].LaunchTemplateID)
+		assert.Equal(t, "c", refs[2].LaunchTemplateName)
+		assert.Nil(t, refs[3])
+	})
+
+	t.Run("MixedInstancesPolicy が無ければ LaunchTemplate だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []*ec2TemplateRef{nil}, ec2AutoScalingGroup{}.templateRefs())
+	})
+}
+
+func Test_addPinnedVersion(t *testing.T) {
+	t.Parallel()
+
+	t.Run("番号の版を名指しの key の一覧へ重複なく足す", func(t *testing.T) {
+		t.Parallel()
+
+		pinned := map[string][]int{}
+		require.NoError(t, addPinnedVersion(pinned, &ec2TemplateRef{LaunchTemplateID: "lt-a", Version: "3"}, "w"))
+		require.NoError(t, addPinnedVersion(pinned, &ec2TemplateRef{LaunchTemplateID: "lt-a", Version: "3"}, "w"))
+		require.NoError(t, addPinnedVersion(pinned, &ec2TemplateRef{LaunchTemplateName: "n", Version: "1"}, "w"))
+		assert.Equal(t, map[string][]int{"--launch-template-id lt-a": {3}, "--launch-template-name n": {1}}, pinned)
+	})
+
+	t.Run("nil か、版が無いか $Default・$Latest なら何も足さない", func(t *testing.T) {
+		t.Parallel()
+
+		pinned := map[string][]int{}
+		require.NoError(t, addPinnedVersion(pinned, nil, "w"))
+
+		for _, v := range []string{"", "$Default", "$Latest"} {
+			require.NoError(t, addPinnedVersion(pinned, &ec2TemplateRef{LaunchTemplateID: "lt-a", Version: v}, "w"))
+		}
+
+		assert.Empty(t, pinned)
+	})
+
+	for name, ref := range map[string]*ec2TemplateRef{
+		"ID も名前も無ければ":   {Version: "1"},
+		"版が番号でなければ":     {LaunchTemplateID: "lt-a", Version: "x"},
+		"版が 0 なら":       {LaunchTemplateID: "lt-a", Version: "0"},
+		"版が 0 で始まる番号なら": {LaunchTemplateID: "lt-a", Version: "01"},
+	} {
+		t.Run(name+"、errAWSResponse を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := addPinnedVersion(map[string][]int{}, ref, "w")
+			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), "w: ")
+		})
+	}
+}
+
+func Test_classifyEc2Instance(t *testing.T) {
+	t.Parallel()
+
+	instance := func(t *testing.T, raw string) ec2Instance {
+		t.Helper()
+
+		var i ec2Instance
+		require.NoError(t, json.Unmarshal([]byte(raw), &i))
+
+		return i
+	}
+
+	t.Run("止まっている optional の instance は、値を読まずに stopped へ足す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		found := newEc2ImpactFound()
+		require.NoError(t, classifyEc2Instance(f.client(), ec2OtherRegion, ec2TestWindow, found, instance(t, ec2InstanceJSON("i-s", "stopped", "optional")), "w"))
+		assert.Equal(t, ec2Found{ec2OtherRegion: {"i-s"}}, found.stopped)
+		assert.Zero(t, f.ran("cloudwatch get-metric-statistics"))
+	})
+
+	t.Run("実行中で IMDSv1 を使った optional の instance は imdsUsed へ足す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		f.responses[at(ec2OtherRegion, ec2Metric("i-u"))] = ok(ec2DatapointsJSON(1))
+		found := newEc2ImpactFound()
+		require.NoError(t, classifyEc2Instance(f.client(), ec2OtherRegion, ec2TestWindow, found, instance(t, ec2InstanceJSON("i-u", "running", "optional")), "w"))
+		assert.Equal(t, ec2Found{ec2OtherRegion: {"i-u"}}, found.imdsUsed)
+	})
+
+	t.Run("required の instance は、どこにも足さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		found := newEc2ImpactFound()
+		require.NoError(t, classifyEc2Instance(f.client(), ec2OtherRegion, ec2TestWindow, found, instance(t, ec2InstanceJSON("i-r", "running", "required")), "w"))
+		assert.Equal(t, newEc2ImpactFound(), found)
+	})
+
+	t.Run("知らない状態の instance は errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2ImpactWorld(t)
+		err := classifyEc2Instance(f.client(), ec2OtherRegion, ec2TestWindow, newEc2ImpactFound(), instance(t, ec2InstanceJSON("i-t", "terminated", "optional")), "w")
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+func Test_ec2Note(t *testing.T) {
+	t.Parallel()
+
+	t.Run("注記の1行を出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		ec2Note(&out, "%s が %d 件", "x", 2)
+		assert.Equal(t, "  注記: x が 2 件\n", out.String())
+	})
+}
+
+func Test_judgeEc2Enforced(t *testing.T) {
+	t.Parallel()
+
+	t.Run("optional の版と起動設定が無く required を課せば、✅ と注記だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "t")
+		judgeEc2Enforced(r, &out, false, newEc2ImpactFound(), true)
+		assert.Zero(t, r.ngs)
+		assert.Contains(t, out.String(), "注記: "+ec2EnforcedPath+" = enabled: ")
+	})
+
+	t.Run("指定の無い版が在り required を課さなければ ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		f := newEc2ImpactFound()
+		f.templatesUnset[testRegion] = []string{"lt-a:1"}
+		r := newReport(&out, "t")
+		judgeEc2Enforced(r, &out, false, f, false)
+		assert.Equal(t, 1, r.ngs)
+		assert.Contains(t, out.String(), "HttpTokens の指定が無い起動テンプレートの版が 1 件在る。ec2-defaults が http_tokens に required を課さない")
+	})
+}
+
+func Test_judgeEc2Required(t *testing.T) {
+	t.Parallel()
+
+	t.Run("IMDSv1 を使ったものも観測しきれていないものも無ければ ✅ にする", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "t")
+		judgeEc2Required(r, &out, false, newEc2ImpactFound(), ec2TestWindow)
+		assert.Zero(t, r.ngs)
+		assert.Contains(t, out.String(), "✅ "+ec2TokensPath+" = required: ")
+	})
+
+	t.Run("観測しきれていない instance があれば、✅ を出さずに ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		f := newEc2ImpactFound()
+		f.imdsYoung[testRegion] = []string{"i-y"}
+		r := newReport(&out, "t")
+		judgeEc2Required(r, &out, false, f, ec2TestWindow)
+		assert.Equal(t, 1, r.ngs)
+		assert.NotContains(t, out.String(), "✅")
 	})
 }

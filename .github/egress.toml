@@ -546,7 +546,7 @@ extra = [
 classes = ["terraform"]
 
 # 一方の区分だけを取り除き、残った木で宣言と生成物の検査を走らせる。go・node・pnpm を mise で入れる。
-[job."sample-remove-check.yaml:partial-removal"]
+[job."sample-remove-scan.yaml:partial-removal"]
 classes = ["mise"]
 
 # 取り除きを計算するだけで、検査の道具を取らない。go・node・pnpm を mise で入れる。
@@ -554,7 +554,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 # 以下の4つは、取り除いた後の木で terraform-gates.yaml と infra-code-gate.yaml と Security の道具の job と同じ検査を走らせ、同じ先から取る。
-[job."sample-remove-check.yaml:removed-tf-lint"]
+[job."sample-remove-scan.yaml:removed-tf-lint"]
 classes = ["terraform"]
 
 [job."sample-remove-tree.yaml:removed-tf-validate-test"]
@@ -565,7 +565,7 @@ classes = ["terraform"]
 
 # Checkov・KICS・Semgrep はイメージを Docker Hub から取り、Semgrep のルールは codeload.github.com（base）から取る。
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
-[job."sample-remove-check.yaml:removed-iac-scan"]
+[job."sample-remove-scan.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
 # remover:end
 

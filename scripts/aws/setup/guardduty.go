@@ -11,6 +11,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const effectivePolicySubject = "実効の GuardDuty の policy の "
+
 const (
 	guardDutyPolicyType = "GUARDDUTY_POLICY"
 	guardDutyPolicyKey  = "guardduty-enablement"
@@ -184,56 +186,72 @@ func (e guardDutyEffective) matches(d guardDutyDecl, regions []string) (bool, st
 			continue
 		}
 
-		plans := make([]string, 0, len(block))
-		for k := range block {
-			plans = append(plans, k)
+		regionDiffs, err := guardDutyRegionDiffs(d, region, block, wantPlans)
+		if err != nil {
+			return false, "", err
 		}
 
-		if missing, extra := setDiff(wantPlans, plans); len(missing) > 0 || len(extra) > 0 {
-			slices.Sort(extra)
-			diffs = append(diffs, fmt.Sprintf("%s の保護プランに不足 %s・余分 %s", region, joinOrNone(missing), joinOrNone(extra)))
-		}
-
-		for _, plan := range wantPlans {
-			raw, ok := block[plan]
-			if !ok {
-				continue
-			}
-
-			allowed := []string{"status"}
-			if plan == guardDutyRuntime {
-				allowed = append(allowed, guardDutyAdditional)
-			}
-
-			// sample:replace-begin
-			fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed, d.wantStatus())
-			// sample:replace-with
-			// = fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed)
-			// sample:replace-end
-			if err != nil {
-				return false, "", err
-			}
-
-			diffs = append(diffs, diff...)
-
-			if plan != guardDutyRuntime {
-				continue
-			}
-
-			// sample:replace-begin
-			agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents, d.wantStatus())
-			// sample:replace-with
-			// = agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents)
-			// sample:replace-end
-			if err != nil {
-				return false, "", err
-			}
-
-			diffs = append(diffs, agentDiffs...)
-		}
+		diffs = append(diffs, regionDiffs...)
 	}
 
 	return len(diffs) == 0, strings.Join(diffs, "、"), nil
+}
+
+// guardDutyRegionDiffs は、リージョン region の実効の policy の block が、保護プラン wantPlans をちょうど持ち、どれも宣言の
+// status で、runtime_monitoring の additional_configuration が宣言の agent をちょうど持つかを比べ、違いを返す。
+// block・status が object・文字列として読めなければ errAWSResponse。
+func guardDutyRegionDiffs(d guardDutyDecl, region string, block map[string]json.RawMessage, wantPlans []string) ([]string, error) {
+	var diffs []string
+
+	plans := make([]string, 0, len(block))
+	for k := range block {
+		plans = append(plans, k)
+	}
+
+	if missing, extra := setDiff(wantPlans, plans); len(missing) > 0 || len(extra) > 0 {
+		slices.Sort(extra)
+		diffs = append(diffs, fmt.Sprintf("%s の保護プランに不足 %s・余分 %s", region, joinOrNone(missing), joinOrNone(extra)))
+	}
+
+	for _, plan := range wantPlans {
+		raw, ok := block[plan]
+		if !ok {
+			continue
+		}
+
+		allowed := []string{"status"}
+		if plan == guardDutyRuntime {
+			allowed = append(allowed, guardDutyAdditional)
+		}
+
+		// sample:replace-begin
+		fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed, d.wantStatus())
+		// sample:replace-with
+		// = fields, diff, err := guardDutyPlanDiff(region+" の "+plan, raw, allowed)
+		// sample:replace-end
+		if err != nil {
+			return nil, err
+		}
+
+		diffs = append(diffs, diff...)
+
+		if plan != guardDutyRuntime {
+			continue
+		}
+
+		// sample:replace-begin
+		agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents, d.wantStatus())
+		// sample:replace-with
+		// = agentDiffs, err := guardDutyAgentDiff(region, fields[guardDutyAdditional], d.agents)
+		// sample:replace-end
+		if err != nil {
+			return nil, err
+		}
+
+		diffs = append(diffs, agentDiffs...)
+	}
+
+	return diffs, nil
 }
 
 // sample:replace-begin
@@ -248,7 +266,7 @@ func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string, wan
 
 	var block map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
-		return nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+		return nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" が object ではありません")
 	}
 
 	got := make([]string, 0, len(block))
@@ -282,7 +300,7 @@ func guardDutyAgentDiff(region string, raw json.RawMessage, agents []string, wan
 func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want string) (map[string]json.RawMessage, []string, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-		return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+		return nil, nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" が object ではありません")
 	}
 
 	var diffs []string
@@ -293,7 +311,7 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want
 	} else {
 		var s string
 		if err := json.Unmarshal(status, &s); err != nil {
-			return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" の status が文字列ではありません")
+			return nil, nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" の status が文字列ではありません")
 		}
 
 		if s != want {
@@ -329,7 +347,7 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want
 // =
 // = 	var block map[string]json.RawMessage
 // = 	if err := json.Unmarshal(raw, &block); err != nil || block == nil {
-// = 		return nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+// = 		return nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" が object ではありません")
 // = 	}
 // =
 // = 	got := make([]string, 0, len(block))
@@ -363,7 +381,7 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want
 // = func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string) (map[string]json.RawMessage, []string, error) {
 // = 	var fields map[string]json.RawMessage
 // = 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
-// = 		return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" が object ではありません")
+// = 		return nil, nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" が object ではありません")
 // = 	}
 // =
 // = 	var diffs []string
@@ -374,7 +392,7 @@ func guardDutyPlanDiff(where string, raw json.RawMessage, allowed []string, want
 // = 	} else {
 // = 		var s string
 // = 		if err := json.Unmarshal(status, &s); err != nil {
-// = 			return nil, nil, xerrors.Wrap(errAWSResponse, "実効の GuardDuty の policy の "+where+" の status が文字列ではありません")
+// = 			return nil, nil, xerrors.Wrap(errAWSResponse, effectivePolicySubject+where+" の status が文字列ではありません")
 // = 		}
 // =
 // = 		if s != guardDutyEnabled {

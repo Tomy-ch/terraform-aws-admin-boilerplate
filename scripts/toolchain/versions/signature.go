@@ -151,26 +151,13 @@ func awsCLITargetsOf(platforms []string, locked []misetoml.LockEntry) ([]awsTarg
 
 	var targets []awsTarget
 	for _, p := range platforms {
-		arch, ok := awsCLILinuxArch[p]
-		if !ok {
-			if strings.HasPrefix(p, awsCLIUnverifiedPrefix) {
-				continue
-			}
-
-			return nil, "", xerrors.Wrapf(errSignature, "lockfile_platforms の %q を照らすか照らさないかが決まっていません（awsCLILinuxArch に足すか、照らさない理由を記録する）", p)
+		target, ok, err := awsCLITargetOf(entry, p)
+		if err != nil {
+			return nil, "", err
 		}
-		src, ok := entry.Platforms[p]
-		if !ok {
-			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の取得元がありません", awsCLITool, p)
+		if ok {
+			targets = append(targets, target)
 		}
-		want := awsCLIHost + "awscli-exe-linux-" + arch + "-" + entry.Version + ".zip"
-		if src.URL != want {
-			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の url は %q です（%s のはず）", awsCLITool, p, src.URL, want)
-		}
-		if !checksumRe.MatchString(src.Checksum) {
-			return nil, "", xerrors.Wrapf(errSignature, "%s の %s の照合値 %q が sha256 ではありません", awsCLITool, p, src.Checksum)
-		}
-		targets = append(targets, awsTarget{platform: p, url: src.URL, checksum: src.Checksum})
 	}
 	for p := range awsCLILinuxArch {
 		if !slices.Contains(platforms, p) {
@@ -179,6 +166,32 @@ func awsCLITargetsOf(platforms []string, locked []misetoml.LockEntry) ([]awsTarg
 	}
 
 	return targets, entry.Version, nil
+}
+
+// awsCLITargetOf は aws-cli の entry の platform p の照らす対象を返します。照らさない platform なら ok は偽。取得元が
+// 公式の配布物の url と sha256 の照合値を持たなければ errSignature。
+func awsCLITargetOf(entry misetoml.LockEntry, p string) (awsTarget, bool, error) {
+	arch, ok := awsCLILinuxArch[p]
+	if !ok {
+		if strings.HasPrefix(p, awsCLIUnverifiedPrefix) {
+			return awsTarget{}, false, nil
+		}
+
+		return awsTarget{}, false, xerrors.Wrapf(errSignature, "lockfile_platforms の %q を照らすか照らさないかが決まっていません（awsCLILinuxArch に足すか、照らさない理由を記録する）", p)
+	}
+	src, ok := entry.Platforms[p]
+	if !ok {
+		return awsTarget{}, false, xerrors.Wrapf(errSignature, "%s の %s の取得元がありません", awsCLITool, p)
+	}
+	want := awsCLIHost + "awscli-exe-linux-" + arch + "-" + entry.Version + ".zip"
+	if src.URL != want {
+		return awsTarget{}, false, xerrors.Wrapf(errSignature, "%s の %s の url は %q です（%s のはず）", awsCLITool, p, src.URL, want)
+	}
+	if !checksumRe.MatchString(src.Checksum) {
+		return awsTarget{}, false, xerrors.Wrapf(errSignature, "%s の %s の照合値 %q が sha256 ではありません", awsCLITool, p, src.Checksum)
+	}
+
+	return awsTarget{platform: p, url: src.URL, checksum: src.Checksum}, true, nil
 }
 
 // readKey は、バイナリの公開鍵を読み、鍵がちょうど1つで、主鍵の指紋が宣言と一致し、now で失効も期限切れもして

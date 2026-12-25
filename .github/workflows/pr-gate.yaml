@@ -325,6 +325,13 @@ jobs:
     permissions:
       contents: read
 
+  call-sample-remove-scan:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'sample-remove-scan')) }}
+    uses: ./.github/workflows/sample-remove-scan.yaml
+    permissions:
+      contents: read
+
   call-removed-tree-verify:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'removed-tree-verify')) }}
@@ -570,6 +577,7 @@ jobs:
       - call-commitlint
       - call-promotion-compat
       - call-sample-remove-check
+      - call-sample-remove-scan
       - call-removed-tree-verify
       - call-sample-remove-tree
       - call-secret-scan

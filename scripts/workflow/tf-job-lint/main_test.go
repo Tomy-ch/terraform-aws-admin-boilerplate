@@ -321,6 +321,83 @@ func Test_checkCheckout(t *testing.T) {
 	assert.Contains(t, got[0].Message, "persist-credentials: false がありません")
 }
 
+func stepLines(texts ...string) []workflow.Line {
+	lines := make([]workflow.Line, 0, len(texts))
+	for i, text := range texts {
+		lines = append(lines, workflow.Line{Number: i + 1, Text: text})
+	}
+	return lines
+}
+
+func Test_checkoutPersistsCredentials(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		lines []string
+		want  bool
+	}{
+		"with: に persist-credentials: false を持つ checkout は残さない": {[]string{"      - uses: actions/checkout@abc", "        with:", "          persist-credentials: false"}, false},
+		"with: を持たない checkout は残す":                              {[]string{"      - uses: actions/checkout@abc"}, true},
+		"false と true を両方持つ checkout は残す":                       {[]string{"      - uses: actions/checkout@abc", "        with:", "          persist-credentials: false", "          persist-credentials: true"}, true},
+		"env: の下の persist-credentials: false は効かない":             {[]string{"      - uses: actions/checkout@abc", "        env:", "          persist-credentials: false"}, true},
+		"コメントの中の checkout は checkout として数えない":                   {[]string{"      # - uses: actions/checkout@abc", "      - run: make tf-test"}, false},
+		"checkout でない step は残さない":                               {[]string{"      - uses: ./.github/actions/setup-mise"}, false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, checkoutPersistsCredentials(stepLines(tc.lines...)))
+		})
+	}
+}
+
+func Test_withLines(t *testing.T) {
+	t.Parallel()
+
+	t.Run("with: の下の行だけを、コメントを除いて返す", func(t *testing.T) {
+		t.Parallel()
+		got := withLines(stepLines(
+			"      - uses: actions/checkout@abc",
+			"        with:",
+			"          # 注記",
+			"          fetch-depth: 0",
+			"",
+			"          persist-credentials: false",
+			"        env:",
+			"          X: y",
+		))
+		require.Len(t, got, 3)
+		assert.Equal(t, 4, got[0].Number)
+		assert.Equal(t, 5, got[1].Number)
+		assert.Equal(t, 6, got[2].Number)
+	})
+	t.Run("with: が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, withLines(stepLines("      - uses: actions/checkout@abc", "        env:", "          X: y")))
+	})
+}
+
+func Test_usesAllowed(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		ref  string
+		want bool
+	}{
+		"@ で終わる項目は版を問わず許す":     {"actions/checkout@abc", true},
+		"@ で終わらない項目は完全一致で許す":   {"./.github/actions/setup-mise", true},
+		"@ で終わらない項目の下のパスは許さない": {"./.github/actions/setup-mise/../other", false},
+		"一覧に無い action は許さない":   {"actions/cache@abc", false},
+		"@ を持たない前方一致は許さない":     {"actions/checkout", false},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, usesAllowed(tc.ref))
+		})
+	}
+}
+
 func Test_checkUses(t *testing.T) {
 	t.Parallel()
 

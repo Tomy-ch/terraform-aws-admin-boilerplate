@@ -1246,10 +1246,7 @@ func report(
 
 	blockingCount := len(policyViolations)
 	for _, v := range policyViolations {
-		log.Printf("❌ %s", v.msg)
-		if github {
-			log.Printf("::error file=%s::%s", v.file, v.msg)
-		}
+		logBlocking(v.msg, v.file, github)
 	}
 
 	bypassed, blocked, reported := classify(sub, findings, bypasses, invalid)
@@ -1264,10 +1261,7 @@ func report(
 	for _, f := range blocked {
 		msg := fmt.Sprintf("%s（%s）は公開 %d 日で cooldown %d 日を満たしていません。窓明けを待つか、"+
 			"待てない根拠を %s へ期限付きで記録してください", f.tool.id(), f.tool.backend, f.ageDays, f.window, bypassFile)
-		log.Printf("❌ %s", msg)
-		if github {
-			log.Printf("::error file=%s::%s", f.tool.file, msg)
-		}
+		logBlocking(msg, f.tool.file, github)
 	}
 
 	for _, f := range reported {
@@ -1279,10 +1273,7 @@ func report(
 		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした", t.id(), t.backend)
 		if sub == "gate" || sub == "candidate" {
 			blockingCount++
-			log.Printf("❌ %s", msg)
-			if github {
-				log.Printf("::error file=%s::%s", t.file, msg)
-			}
+			logBlocking(msg, t.file, github)
 			continue
 		}
 		log.Printf("⚠️ %s", msg)
@@ -1293,6 +1284,14 @@ func report(
 		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}
 	return blockingCount
+}
+
+// logBlocking は、落とす理由 msg をログへ書き、github なら file を名指す GitHub Actions の error 注釈も書く。
+func logBlocking(msg, file string, github bool) {
+	log.Printf("❌ %s", msg)
+	if github {
+		log.Printf("::error file=%s::%s", file, msg)
+	}
 }
 
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。
