@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,12 +42,14 @@ type scriptedGH struct {
 	prs       string
 	runs      string
 	artifacts string
-	shared    provenance
-	rawProv   string
-	extra     bool
-	cache     bool
-	dlErr     error
-	calls     [][]string
+	// byRun は、照会の path ごとの artifact の一覧。無い path は、実行 42 だけに artifacts を返す。
+	byRun   map[string]string
+	shared  provenance
+	rawProv string
+	extra   bool
+	cache   bool
+	dlErr   error
+	calls   [][]string
 }
 
 func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
@@ -54,7 +57,11 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 
 	switch {
 	case args[0] == "api":
-		if !strings.HasSuffix(args[len(args)-1], "/actions/runs/42/artifacts?per_page=100") {
+		if out, ok := s.byRun[args[len(args)-1]]; ok {
+			return []byte(out), nil
+		}
+
+		if args[len(args)-1] != artifactsPath(42) {
 			return nil, errors.New("偽の gh: 照会した実行が違う: " + strings.Join(args, " "))
 		}
 
@@ -100,6 +107,11 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 	}
 
 	return nil, nil
+}
+
+// artifactsPath は、実行 id の artifact の一覧を照会する path を返します。
+func artifactsPath(id int64) string {
+	return "repos/o/r/actions/runs/" + strconv.FormatInt(id, 10) + "/artifacts?per_page=100"
 }
 
 // scriptedGit は、origin の URL と作業ツリーのブランチと、そのブランチの origin の追跡先（空なら無し）を返す偽の git。
@@ -278,7 +290,7 @@ func Test_publish(t *testing.T) {
 
 		wf, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
 		require.NoError(t, err)
-		assert.Contains(t, string(wf), "          name: "+artifactName+"\n")
+		assert.Contains(t, string(wf), "          name: "+artifactPrefix+"${{ github.run_attempt }}\n")
 		assert.Contains(t, string(wf), "            "+publishDir+"/"+graphFile+"\n            "+publishDir+"/"+provenanceFile+"\n")
 	})
 
@@ -387,7 +399,7 @@ func Test_fetch(t *testing.T) {
 		gh := &scriptedGH{
 			prs:       `[{"baseRefName":"rel/v1.0.0","isCrossRepository":false}]`,
 			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
 			shared:    shared,
 		}
 		var out bytes.Buffer
@@ -423,7 +435,7 @@ func Test_fetch(t *testing.T) {
 
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":true}]}`,
 		}
 		root := repoWithDecl(t)
 		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errNoRun)
@@ -432,6 +444,40 @@ func Test_fetch(t *testing.T) {
 	})
 
 	// 形は正しいが、選んだ実行とは違う値。どの欄も1つだけ替える。
+	t.Run("artifact が失効した実行を飛ばして前の実行を取得し、飛ばした実行を出す", func(t *testing.T) {
+		t.Parallel()
+
+		root := repoWithDecl(t)
+		gh := &scriptedGH{
+			runs: `[{"databaseId":43,"attempt":2,"headSha":"` + shaB + `","event":"push","headBranch":"rel/v1.0.0"},` +
+				`{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			byRun:     map[string]string{artifactsPath(43): `{"total_count":1,"artifacts":[{"id":8,"name":"graphify-2","expired":true}]}`},
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
+			shared:    shared,
+		}
+		var out bytes.Buffer
+		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &out))
+		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
+		assert.Contains(t, out.String(), "飛ばした実行: 43 の試行 2（graphify-2 が無いか失効している）\n取得元: ")
+	})
+
+	t.Run("最新の実行の照合に落ちたら、前の実行へ遡らない", func(t *testing.T) {
+		t.Parallel()
+
+		root := repoWithDecl(t)
+		gh := &scriptedGH{
+			runs: `[{"databaseId":43,"attempt":1,"headSha":"` + shaB + `","event":"push","headBranch":"rel/v1.0.0"},` +
+				`{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			byRun:     map[string]string{artifactsPath(43): `{"total_count":1,"artifacts":[{"id":8,"name":"graphify-1","expired":false}]}`},
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
+			shared:    shared,
+		}
+		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errMismatch)
+		assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))
+		assert.NoDirExists(t, filepath.Join(root, sharedDir, "8"))
+		noDownloadLeft(t, root)
+	})
+
 	mismatch := map[string]func(*provenance){
 		"リポジトリ":       func(p *provenance) { p.Repository = "o/other" },
 		"ブランチ":        func(p *provenance) { p.Branch = "main-line" },
@@ -448,7 +494,7 @@ func Test_fetch(t *testing.T) {
 			change(&m)
 			gh := &scriptedGH{
 				runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-				artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+				artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
 				shared:    m,
 			}
 			require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errMismatch)
@@ -463,7 +509,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
 			shared:    shared,
 			extra:     true,
 		}
@@ -478,7 +524,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
 			shared:    shared,
 			cache:     true,
 		}
@@ -488,13 +534,13 @@ func Test_fetch(t *testing.T) {
 	})
 
 	okRun := `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`
-	okArt := `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`
+	okArt := `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`
 
 	listFailures := map[string]struct {
 		artifacts string
 		want      error
 	}{
-		"artifact を一意に決められなければ取得しない": {`{"total_count":2,"artifacts":[{"id":7,"name":"graphify","expired":false},{"id":9,"name":"graphify","expired":false}]}`, errAmbiguousArt},
+		"artifact を一意に決められなければ取得しない": {`{"total_count":2,"artifacts":[{"id":7,"name":"graphify-1","expired":false},{"id":9,"name":"graphify-1","expired":false}]}`, errAmbiguousArt},
 		"artifact の一覧を読めなければ取得しない":   {`{"artifacts":[]}`, errBadResponse},
 	}
 	for name, tc := range listFailures {
@@ -591,7 +637,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
-			artifacts: `{"total_count":1,"artifacts":[{"id":9,"name":"graphify","expired":false}]}`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":9,"name":"graphify-1","expired":false}]}`,
 			shared:    shared,
 		}
 		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}))

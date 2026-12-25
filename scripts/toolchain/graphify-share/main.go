@@ -3,7 +3,7 @@
 //	graphify-share publish -graph <graph.json> -out <dir> -in <graphify.in>
 //	    公開の workflow の中で、知識グラフと生成元の情報を artifact の置き場へ書く。公開ブランチ以外の ref では落とす
 //	graphify-share fetch [-branch <公開ブランチ>]
-//	    作業ツリーのベースに当たる公開ブランチの、最後に成功した公開の実行の共有グラフを tmp/graphify/shared/ へ取得する
+//	    作業ツリーのベースに当たる公開ブランチの、共有グラフの artifact が残る最も新しい公開の実行から tmp/graphify/shared/ へ取得する
 //
 // 公開ブランチは、分岐のパターンの宣言（`.github/settings/branches.json`、ADR-0603 決定1）の release_base の
 // デプロイブランチと、版の形の線である。公開の workflow の起動条件（branch-set: release-base-lines）と同じ宣言から読み、
@@ -138,7 +138,8 @@ func publish(args []string, decl branchdecl.Branches, getenv func(string) string
 	return writeShared(*outDir, graph, p)
 }
 
-// fetch は、作業ツリーのベースに当たる公開ブランチの共有グラフを取得し、取得元と置き場と問い方を out へ書きます。
+// fetch は、作業ツリーのベースに当たる公開ブランチの共有グラフを取得し、取得元と置き場と問い方、artifact が無く飛ばした
+// 実行を out へ書きます。
 func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit string, gh github, out io.Writer) error {
 	repo, err := gh.originRepo(ctx)
 	if err != nil {
@@ -156,22 +157,9 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 		return err
 	}
 
-	r, ok, err := gh.latestRun(ctx, branch)
+	r, id, skipped, err := gh.newestShared(ctx, branch)
 	if err != nil {
 		return err
-	}
-
-	if !ok {
-		return xerrors.Wrapf(errNoRun, "%s に成功した実行がありません", branch)
-	}
-
-	id, ok, err := gh.artifactID(ctx, r.ID)
-	if err != nil {
-		return err
-	}
-
-	if !ok {
-		return xerrors.Wrapf(errNoRun, "%s の実行 %d の artifact が無いか失効しています", branch, r.ID)
 	}
 
 	parent := filepath.Join(root, sharedDir)
@@ -185,7 +173,7 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	}
 	defer cleanup()
 
-	if err := gh.download(ctx, r.ID, staging); err != nil {
+	if err := gh.download(ctx, r, staging); err != nil {
 		return err
 	}
 
@@ -205,6 +193,12 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	target := filepath.Join(parent, strconv.FormatInt(id, 10))
 	if err := place(staging, target); err != nil {
 		return err
+	}
+
+	for _, s := range skipped {
+		if _, err := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); err != nil {
+			return err
+		}
 	}
 
 	rel := filepath.Join(sharedDir, strconv.FormatInt(id, 10), graphFile)
