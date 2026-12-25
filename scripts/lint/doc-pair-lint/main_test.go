@@ -420,38 +420,36 @@ func cleanEnv() []string {
 	return env
 }
 
-// Test_gitLsFiles_外側のgit環境 は t.Setenv を使うので並行にしない。
-func Test_gitLsFiles_外側のgit環境(t *testing.T) {
-	t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
-		root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
-		gitInit(t, root, "a.md")
-		outer := repo(t, goodDecl, map[string]string{"outer.md": "x\n"})
-		gitInit(t, outer, "outer.md")
-		t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
-		t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
-		got, err := gitLsFiles(root)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"a.md"}, got)
-	})
-
-	t.Run("外す変数の一覧を git から得られなければ、継いだ env へ戻らず gitenv.ErrNames", func(t *testing.T) {
-		root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
-		gitInit(t, root, "a.md")
-		t.Setenv("PATH", t.TempDir())
-		_, err := gitLsFiles(root)
-		require.ErrorIs(t, err, gitenv.ErrNames)
-	})
-}
-
+// Test_gitLsFiles は、t.Setenv を使うケースを持つので並行にしない。
 func Test_gitLsFiles(t *testing.T) {
-	t.Parallel()
-
 	t.Run("git のリポジトリでなければ、git の終了のエラーを包んで返す", func(t *testing.T) {
 		t.Parallel()
 		_, err := gitLsFiles(t.TempDir())
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr)
 		assert.Contains(t, err.Error(), "git ls-files")
+	})
+
+	t.Run("外側のgit環境", func(t *testing.T) {
+		t.Run("外側の GIT_DIR と GIT_INDEX_FILE があっても、root の追跡ファイルを返す", func(t *testing.T) {
+			root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
+			gitInit(t, root, "a.md")
+			outer := repo(t, goodDecl, map[string]string{"outer.md": "x\n"})
+			gitInit(t, outer, "outer.md")
+			t.Setenv("GIT_DIR", filepath.Join(outer, ".git"))
+			t.Setenv("GIT_INDEX_FILE", filepath.Join(outer, ".git", "index"))
+			got, err := gitLsFiles(root)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a.md"}, got)
+		})
+
+		t.Run("外す変数の一覧を git から得られなければ、継いだ env へ戻らず gitenv.ErrNames", func(t *testing.T) {
+			root := repo(t, goodDecl, map[string]string{"a.md": "x\n"})
+			gitInit(t, root, "a.md")
+			t.Setenv("PATH", t.TempDir())
+			_, err := gitLsFiles(root)
+			require.ErrorIs(t, err, gitenv.ErrNames)
+		})
 	})
 }
 

@@ -66,6 +66,18 @@ func Test_parseDecl(t *testing.T) {
 			require.ErrorIs(t, err, errDecl)
 		})
 	}
+
+	t.Run("複数行の配列", func(t *testing.T) {
+		t.Parallel()
+
+		content := "[[pending]]\npaths = [\"a\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n\n" +
+			"[[pending]]\npaths = [\"b\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n"
+		d, err := parseDecl([]byte(content))
+		require.NoError(t, err)
+		require.Len(t, d.pending, 2)
+		assert.Equal(t, []string{"a"}, d.pending[0].paths)
+		assert.Equal(t, []string{"b"}, d.pending[1].paths, "前の配列の要素を混ぜない")
+	})
 }
 
 func Test_countTables(t *testing.T) {
@@ -478,16 +490,4 @@ func Test_checkPath(t *testing.T) {
 		assert.Contains(t, got[0], declFile+" 2 行目: 免除の path を読めません: ")
 		assert.Len(t, checkPath(declared, 4, "免除", "a/**b"), 2)
 	})
-}
-
-func Test_parseDecl_複数行の配列(t *testing.T) {
-	t.Parallel()
-
-	content := "[[pending]]\npaths = [\"a\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n\n" +
-		"[[pending]]\npaths = [\"b\",\n]\nexpires = \"2027-01-31\"\nreason = \"r\"\n"
-	d, err := parseDecl([]byte(content))
-	require.NoError(t, err)
-	require.Len(t, d.pending, 2)
-	assert.Equal(t, []string{"a"}, d.pending[0].paths)
-	assert.Equal(t, []string{"b"}, d.pending[1].paths, "前の配列の要素を混ぜない")
 }

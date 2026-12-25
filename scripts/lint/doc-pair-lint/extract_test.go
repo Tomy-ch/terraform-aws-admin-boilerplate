@@ -16,6 +16,11 @@ func Test_extract(t *testing.T) {
 	t.Run("リンク", extractLinks)
 	t.Run("印", extractMarkers)
 	t.Run("生成区間", extractRegions)
+	t.Run("参照の定義", extractDefinitions)
+	t.Run("定義の読み直し", extractRereads)
+	t.Run("定義の読み直しの連鎖", extractRereadChain)
+	t.Run("定義の振動", extractOscillation)
+	t.Run("参照の定義は段落を切る", extractDefinitionEndsParagraph)
 }
 
 // extractHeadings は Test_extract の部分。
@@ -483,7 +488,7 @@ func Test_read(t *testing.T) {
 	})
 }
 
-func Test_extract_参照の定義(t *testing.T) {
+func extractDefinitions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("リンクの文字に <!-- を含む参照の使用の後ろのリンクも読む", func(t *testing.T) {
@@ -496,7 +501,7 @@ func Test_extract_参照の定義(t *testing.T) {
 	})
 }
 
-func Test_extract_定義の読み直し(t *testing.T) {
+func extractRereads(t *testing.T) {
 	t.Parallel()
 
 	t.Run("参照でないラベルが開いたコメントの中の定義は、最初の定義にしない", func(t *testing.T) {
@@ -506,7 +511,7 @@ func Test_extract_定義の読み直し(t *testing.T) {
 	})
 }
 
-func Test_extract_定義の読み直しの連鎖(t *testing.T) {
+func extractRereadChain(t *testing.T) {
 	t.Parallel()
 
 	// 読み直すたびに、先頭から1つずつ定義がコメントの中に隠れる。最後の参照の定義も隠れるので、リンクは無い。
@@ -520,7 +525,7 @@ func Test_extract_定義の読み直しの連鎖(t *testing.T) {
 	assert.False(t, got.unsettled, "何度も読み直して定まった文書は unsettled でない")
 }
 
-func Test_extract_定義の振動(t *testing.T) {
+func extractOscillation(t *testing.T) {
 	t.Parallel()
 
 	t.Run("定義が振動して定まらなければ unsettled を立てる", func(t *testing.T) {
@@ -853,7 +858,7 @@ func Test_skipTitle(t *testing.T) {
 	}
 }
 
-func Test_extract_参照の定義は段落を切る(t *testing.T) {
+func extractDefinitionEndsParagraph(t *testing.T) {
 	t.Parallel()
 
 	got := extract("para\n[A]: <c.ja.md#x>\n---\n", 0)
@@ -864,29 +869,32 @@ func Test_extract_参照の定義は段落を切る(t *testing.T) {
 func Test_markerText(t *testing.T) {
 	t.Parallel()
 
-	content := "<!-- = Contact: replace -->|<!-- =  -->|<!-- sample\x3aline -->"
-	parts := strings.Split(content, "|")
-	at := func(i int) (int, int) {
-		start := 0
-		for _, p := range parts[:i] {
-			start += len(p) + 1
+	t.Run("戻る行と、戻る行でない印", func(t *testing.T) {
+		t.Parallel()
+		content := "<!-- = Contact: replace -->|<!-- =  -->|<!-- sample\x3aline -->"
+		parts := strings.Split(content, "|")
+		at := func(i int) (int, int) {
+			start := 0
+			for _, p := range parts[:i] {
+				start += len(p) + 1
+			}
+
+			return start, start + len(parts[i])
 		}
+		s0, e0 := at(0)
+		s1, e1 := at(1)
+		s2, e2 := at(2)
+		assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}, nil))
+		assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}, nil), "本文の無い戻る行は空行")
+		assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}, nil), "戻る行でない印は字面のまま")
+	})
 
-		return start, start + len(parts[i])
-	}
-	s0, e0 := at(0)
-	s1, e1 := at(1)
-	s2, e2 := at(2)
-	assert.Equal(t, restoreText, markerText(content, marker{start: s0, end: e0, restore: true}, nil))
-	assert.Equal(t, restoreBlank, markerText(content, marker{start: s1, end: e1, restore: true}, nil), "本文の無い戻る行は空行")
-	assert.Equal(t, "<!-- sample\x3aline -->", markerText(content, marker{start: s2, end: e2}, nil), "戻る行でない印は字面のまま")
-}
+	t.Run("印を含む戻る行", func(t *testing.T) {
+		t.Parallel()
 
-func Test_markerText_印を含む戻る行(t *testing.T) {
-	t.Parallel()
-
-	content := "<!-- = # sample\x3aline -->"
-	assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}, map[string]bool{"sample": true}), "本文が印の形を含む戻る行は字面のまま")
+		content := "<!-- = # sample\x3aline -->"
+		assert.Equal(t, content, markerText(content, marker{start: 0, end: len(content), restore: true}, map[string]bool{"sample": true}), "本文が印の形を含む戻る行は字面のまま")
+	})
 }
 
 func Test_markerNamespaces(t *testing.T) {
