@@ -69,7 +69,7 @@ audit-evidence/ADR-0105 の案A と同じ理由で採らない。決定4 の app
 
 - 保証すること: `protect-log-vault` が決定1 の Action を決定1 の Resource と alias について拒み、例外が log-archive の CI の apply の role と、Bucket の文の root のセッションだけであること（`PLAN-ORG-11`）
 - 保証しないこと: 管理アカウントの主体の操作。SCP は管理アカウントに効かない
-- 保証しないこと: 手元の経路の記録の構成物を作ってから SCP に `<m>` を足すまでの間、例外の外の主体がそれを変えられること。手元の経路は、SCP の後に使い始める（docs/setup/ops-migrate.md）
+- 保証しないこと: 手元の経路の記録の構成物を作ってから SCP に `<m>` を足すまでの間、例外の外の主体がそれを変えられないこと。手元の経路は、SCP の後に使い始める（docs/setup/ops-migrate.md）
 - 保証しないこと: 鍵に記録の alias が付いていない間と、alias の変更が鍵の認可に届くまでの間の、例外の外の主体の鍵の操作（audit-evidence/ADR-0105 の保証しないことと同じ性質）
 - 保証しないこと: 記録の Bucket の inventory の設定（`s3:PutInventoryConfiguration`）を拒むこと。inventory は object の一覧を別の Bucket へ出すだけで、記録の中身・保持・書き込みを変えない
 - 保証しないこと: `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）

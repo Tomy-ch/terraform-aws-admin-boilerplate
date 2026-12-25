@@ -15,7 +15,7 @@ record の指す先（CloudFront、ALB、S3 など）と record の持ち主が�
 
 1. このユースケースが書く record は、prd の委任の NS と DS だけとする。
 2. ほかの record は、指す先を持つユースケースの module が `zone_id` と `zone_name` を入力で受けて書き、指す先と一緒に destroy する（repository-wide/ADR-0102 (use-case-centric-scope) 決定18 の、受け側の module の意味論的な入力）。
-3. record の書き手は、`zone_name` の下の名前だけを書く。apex、NS、DS、SOA を書かない。
+3. 決定2 の record の書き手は、`zone_name` の下の名前だけを書く。apex、NS、DS、SOA を書かない。
 4. record を書く role の `route53:ChangeResourceRecordSets` は、`ForAllValues:StringEquals` か `ForAllValues:StringLike` の `route53:ChangeResourceRecordSetsNormalizedRecordNames` で、書く名前に限る。Deny ではなく Allow で絞る。その Allow と、絞らない Allow を落とす Policy は `deployment-identity` の変更が持つ（#814）。
 5. zone の record を排他に持つ `aws_route53_records_exclusive` を使わない。
 

@@ -38,13 +38,13 @@ The original source and destination of traffic through a NAT Gateway are unknown
 
 ## Guarantee scope
 
-- That the key's alias, the Log Group's name and the Log Group's ARN are passed to the outputs is seen by `tests/composition.tftest.hcl`. That the Log Group is encrypted with this key is seen by PLAN-NET-05.
+- The key's alias and the Log Group's name are seen by `tests/composition.tftest.hcl`, and that the Log Group's ARN is passed to the output is seen by `tests/contract.tftest.hcl`. That the Log Group is encrypted with this key is seen by PLAN-NET-05.
 - The shape of the key's Key Policy is seen by `plan.kms_key_policy`, and the range of the delivery role's Resource `"*"` is seen by `plan.iam_action_wildcard`.
 - That Flow Logs arrive with a delivery role that does not hold `logs:CreateLogGroup` has not been confirmed (a deviation of `modules/vpc`).
 
 ## Verification
 
-- `conftest/plan/network_foundation_test.rego` and `tests/composition.tftest.hcl`
+- `conftest/plan/network_foundation_test.rego`, `tests/composition.tftest.hcl` and `tests/contract.tftest.hcl`
 
 ## Consequences
 

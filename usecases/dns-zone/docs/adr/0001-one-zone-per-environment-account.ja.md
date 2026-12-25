@@ -38,7 +38,7 @@ zone の持ち主が2つになり、`force_destroy` と置換の保護を二重�
 ## 保証範囲
 
 - zone の名前の導出は `tests/composition.tftest.hcl` と `tests/contract.tftest.hcl` が mock の plan で見る。
-- zone と委任の作成が実際の AWS で通ることは、env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
+- zone の作成が実際の AWS で通ることは、env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる。委任の作成は、その出力を写した後の prd の apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
 - 保証しないこと: destroy が実際の AWS で通ること、destroy の後に削除待ちの鍵（us-east-1 のクエリログの鍵と DNSSEC の鍵）のほかに resource が残らないこと（repository-wide/ADR-0401 (testing-policy) 決定12）。
 
 ## 検証方法

@@ -13,7 +13,7 @@ If a record's target (CloudFront, ALB, S3 and so on) and the record's owner are 
 
 1. The only records this use case writes are the prd delegation NS and DS.
 2. Other records are written by the module of the use case that owns the target. That module receives `zone_id` and `zone_name` as input, and the records are destroyed together with the target (a semantic input of the receiving module, per repository-wide/ADR-0102 (use-case-centric-scope) decision 18).
-3. A record writer writes only names under `zone_name`. It does not write the apex, NS, DS or SOA.
+3. A record writer under decision 2 writes only names under `zone_name`. It does not write the apex, NS, DS or SOA.
 4. The `route53:ChangeResourceRecordSets` of a role that writes records is limited to the names it writes, with `route53:ChangeResourceRecordSetsNormalizedRecordNames` under `ForAllValues:StringEquals` or `ForAllValues:StringLike`. Narrow with Allow, not Deny. That Allow, and the Policy that rejects an unnarrowed Allow, belong to a change in `deployment-identity` (#814).
 5. Do not use `aws_route53_records_exclusive`, which holds a zone's records exclusively.
 
