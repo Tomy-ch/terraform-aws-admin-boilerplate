@@ -42,6 +42,8 @@ gh pr checks <PR> --json name,state,link
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
   - worker の PR は merge まで draft である。draft でも CLEAN と出ることがあるので、draft かどうかは `isDraft` で読む。
+    draft であることだけを理由に PR を返さない。draft は検査と衝突の有無で判断し、ready にした後で状態を読み直す
+    （§2.3）。
   - admin への昇格の PR で draft を ready にした直後の BLOCKED は、ready で走り直す必須の検査の実行中であることが多い。終わるのを待つ。code
     owner の承認を頼まない。
   - Dependabot の PR は code owner の承認が無いと CLEAN にならない。検査を通してから所有者に承認を頼む。統括が代わりに
@@ -108,12 +110,15 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
   gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
   ```
 
-  head、head のブランチ名、base を §1 で読んだものと比べる。3つとも一致したときだけ、draft を ready にし、merge を別の
-  コマンドとして打つ。
+  head、head のブランチ名、base を §1 で読んだものと比べる。3つとも一致したときだけ、draft を ready にし（draft でない PR
+  では飛ばす）、状態を読み直す。
 
   ```sh
   gh pr ready <PR>
+  gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
+
+  CLEAN か UNSTABLE なら、merge を別のコマンドとして打つ。
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>

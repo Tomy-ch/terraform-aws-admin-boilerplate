@@ -68,7 +68,7 @@
 ## 4. PR の本文
 
 - 日本語。`.github/pull_request_template.md` に従う（`/submit-pr`）。公開の文面の走査は `/cluster-worker` §7。
-- **クラスタでは、PR を draft で開く**（`gh pr create --draft`）。CI は draft でもほかの PR と同じに走る。自分で ready に
+- **その常設の答え（`/cluster-bootstrap` §2）が在るクラスタでは、PR を draft で開く**（`gh pr create --draft`）。CI は draft でもほかの PR と同じに走る。自分で ready に
   しない。統括が merge の直前にする。昇格の PR は統括が持ち、draft にしない。
 - **閉じる issue は本文に `Closes #N` を書く。** 書かないと merge しても閉じない。キーワードが効くのは base が
   既定のブランチのときだけで、既定でない base では Development の手動の紐付けと merge の後の手動の close が要る。

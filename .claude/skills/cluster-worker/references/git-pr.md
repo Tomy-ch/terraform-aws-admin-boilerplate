@@ -72,7 +72,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 ## 4. PR body
 
 - Japanese. Follow `.github/pull_request_template.md` (`/submit-pr`). The public-text scan is `/cluster-worker` §7.
-- **In a cluster, open the PR as a draft** (`gh pr create --draft`). CI runs on a draft as on any other PR. Do not turn it
+- **In a cluster with that standing answer (`/cluster-bootstrap` §2), open the PR as a draft** (`gh pr create --draft`). CI runs on a draft as on any other PR. Do not turn it
   ready yourself; the lead does that right before the merge. Promotion PRs are the lead's and are not drafts.
 - **Write `Closes #N` in the body for the issue it closes.** Without it, the issue does not close on merge. The keyword
   works only when the base is the default branch; with a non-default base, a manual Development link and a manual close

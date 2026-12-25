@@ -61,7 +61,8 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 5. **Copy the lead's window name, the `委任` text and the first instruction, exactly as received, into the run record,
    `tmp/cluster-record.md`.** It is one file per window, separate from the per-issue record of `/impl-issue`, because these
    outlive an assignment. The standing answers and the lead's name are the first things a compaction drops.
-   - When the owner types a new lead name or an answer is revised, update the record at once.
+   - When the owner types a new lead name or an answer is revised, update the record at once. A new name without `委任` ends
+     the old delegation.
    - After a /compact, read the record again instead of repeating steps 3 to 5.
 6. The lead's overrides take precedence over this skill. When you notice a conflict, tell the lead.
 7. Do not touch git in the owner's main checkout.
@@ -78,7 +79,8 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 4. **Commit** (`/commit`; see the paragraph after this list in §2).
 5. **impl and test reviews** (§5) → response commits → re-review the scope of the response
    (`.claude/skills/cluster-worker/references/review.md` §6).
-6. **Push and PR** (`/submit-pr`). Open the PR as a draft, and leave it a draft. Push and body practice are in `.claude/skills/cluster-worker/references/git-pr.md`
+6. **Push and PR** (`/submit-pr`). Open the PR as a draft and leave it a draft (a
+   standing answer; if line 4 does not list it, ask the lead). Push and body practice are in `.claude/skills/cluster-worker/references/git-pr.md`
    §3 and §4.
 7. **Chase CI.** When it fails, read the cause from the failed step's log, fix it, and push again. Do not make the
    lead investigate.
@@ -90,7 +92,8 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
    make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
    ```
 
-   The stamp goes into the current window. If this window was compacted by hand, cleared or replaced after the PR was
+   Do both once per PR, at its first `merge 済`, and note it in the run record. A withdrawal that crosses the merge can bring
+   the word twice, and each stamp adds a time. The stamp goes into the current window. If this window was compacted by hand, cleared or replaced after the PR was
    opened, do not stamp: the merge would be filed under other work.
 
 Answer the questions that `/commit`, `/submit-pr`, `/impl-review`, `/test-review` and `/settle-comments` ask the user
@@ -144,12 +147,12 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
 ```
 
-The lead answers with one of three words. **None of them is an instruction to push.**
+The lead answers with the PR number and one of three words. **None of them is an instruction to push.**
 
 | Answer | Meaning | What you do |
 | --- | --- | --- |
-| `受領` | The report is in the queue | Do not push to that branch |
-| `差し戻し（<理由>）` | The PR is out of the queue | Fix it, push, and send a new report with the new head |
+| `受領` | The report is in the queue | Do not push to that branch until one of the other two words arrives |
+| `差し戻し（<理由>）` | The PR is out of the queue | Fix what the reason names, push if it needs a commit, and report again with the current head and a freshly fetched CI list |
 | `merge 済` | The PR is merged | Step 9 of §2 |
 
 To change something after reporting, send `#<PR>（worker<N>）: 取り下げ（<理由>）` and wait for `差し戻し`. Until it arrives, the

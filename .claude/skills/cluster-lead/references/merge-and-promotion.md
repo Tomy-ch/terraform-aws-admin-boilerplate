@@ -46,7 +46,9 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - A worker's PR is a draft until the merge. A draft can still report CLEAN; read `isDraft` to tell.
+  - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
+    because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
+    (§2.3).
   - On a promotion PR to admin, BLOCKED right after turning a draft ready usually means the required checks that rerun on
     ready are running. Wait for them to finish. Do not ask for code owner approval.
   - A Dependabot PR does not become CLEAN without code owner approval. Ask the owner to approve after the checks pass.
@@ -120,12 +122,15 @@ locally and find what breaks in combination before merging.
   gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
   ```
 
-  Compare the head, the head branch name and the base with those from §1. Only when all three match, turn the draft ready,
-  then run the merge as a separate command.
+  Compare the head, the head branch name and the base with those from §1. Only when all three match, turn the draft ready
+  (skip this for a PR that is not a draft) and read the state again.
 
   ```sh
   gh pr ready <PR>
+  gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
+
+  When it is CLEAN or UNSTABLE, run the merge as a separate command.
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
