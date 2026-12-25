@@ -68,6 +68,8 @@
 ## 4. PR の本文
 
 - 日本語。`.github/pull_request_template.md` に従う（`/submit-pr`）。公開の文面の走査は `/cluster-worker` §7。
+- **その常設の答え（`/cluster-bootstrap` §2）が在るクラスタでは、PR を draft で開く**（`gh pr create --draft`）。CI は draft でもほかの PR と同じに走る。自分で ready に
+  しない。統括が merge の直前にする。昇格の PR は統括が持ち、draft にしない。
 - **閉じる issue は本文に `Closes #N` を書く。** 書かないと merge しても閉じない。キーワードが効くのは base が
   既定のブランチのときだけで、既定でない base では Development の手動の紐付けと merge の後の手動の close が要る。
   紐付けは `gh pr view <PR> --json closingIssuesReferences` で照らす。
@@ -85,8 +87,9 @@
   gh pr edit <PR> --body-file <scratchpad>/body.md
   ```
 
-- 本文を直すと PR Gate が走り直し、進行中の run は cancelled になる。push の直後に本文を直すと、新しい head の run が
-  2本起動して片方が取り消される。**本文は push の前に直しておく**か、CI の結果を読んでから1回にまとめて直す。直した後は
+- **push の直後に、PR の題や本文を編集しない。** 編集でも PR Gate が起動するので、新しい head の run が2本できて片方が
+  取り消され、gate が取り消された側を見て赤になることがある（ADR-0603 決定17）。push の前に直すか、検査が終わってから
+  1回にまとめて直す。赤になったら、取り消された sibling の run の規則（`/cluster-worker` §3）に従う。直した後は
   新しい run が緑になってから merge 可を送る。
 - `gh pr view` も `gh issue view` も `--comments` と `--json` を同時に使えない。コメントは `--json comments` で読む。
 
