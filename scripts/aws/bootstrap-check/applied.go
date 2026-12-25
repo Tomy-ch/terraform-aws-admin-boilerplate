@@ -69,64 +69,90 @@ func readStateResources(data []byte) ([]stateResource, error) {
 
 	var out []stateResource
 
-	// 在る欄は読み切る。読めない欄や要素を捨てると、照合する resource の不在と区別できない。
-	var walk func(m map[string]any) error
-	walk = func(m map[string]any) error {
-		list, ok := m["resources"].([]any)
-		if raw, present := m["resources"]; present && !ok {
-			return xerrors.Wrapf(errAppliedInput, "resources が配列ではない（%T）", raw)
-		}
-
-		for i, raw := range list {
-			r, ok := raw.(map[string]any)
-			if !ok {
-				return xerrors.Wrapf(errAppliedInput, "resources の %d 番目が object ではない", i)
-			}
-
-			address, _ := r["address"].(string)
-			typ, _ := r["type"].(string)
-			mode, _ := r["mode"].(string)
-
-			if address == "" || typ == "" || mode == "" {
-				return xerrors.Wrapf(errAppliedInput, "resources の %d 番目の address・type・mode が文字列ではない", i)
-			}
-
-			if mode != "managed" {
-				continue
-			}
-
-			values, ok := r["values"].(map[string]any)
-			if !ok {
-				return xerrors.Wrapf(errAppliedInput, "%s の values が object ではない", address)
-			}
-
-			out = append(out, stateResource{address: address, typ: typ, values: values})
-		}
-
-		children, ok := m["child_modules"].([]any)
-		if raw, present := m["child_modules"]; present && !ok {
-			return xerrors.Wrapf(errAppliedInput, "child_modules が配列ではない（%T）", raw)
-		}
-
-		for i, c := range children {
-			cm, ok := c.(map[string]any)
-			if !ok {
-				return xerrors.Wrapf(errAppliedInput, "child_modules の %d 番目が object ではない", i)
-			}
-
-			if err := walk(cm); err != nil {
-				return err
-			}
-		}
-
-		return nil
-	}
-
-	if err := walk(root); err != nil {
+	if err := collectStateResources(root, &out); err != nil {
 		return nil, err
 	}
 
 	return out, nil
+}
+
+// collectStateResources は、module m の managed resource と、子の module（入れ子を含む）のそれを、この順に out へ足す。
+// 在る欄は読み切る。読めない欄や要素を捨てると、照合する resource の不在と区別できない。
+func collectStateResources(m map[string]any, out *[]stateResource) error {
+	resources, err := moduleStateResources(m)
+	if err != nil {
+		return err
+	}
+
+	*out = append(*out, resources...)
+
+	children, ok := m["child_modules"].([]any)
+	if raw, present := m["child_modules"]; present && !ok {
+		return xerrors.Wrapf(errAppliedInput, "child_modules が配列ではない（%T）", raw)
+	}
+
+	for i, c := range children {
+		cm, ok := c.(map[string]any)
+		if !ok {
+			return xerrors.Wrapf(errAppliedInput, "child_modules の %d 番目が object ではない", i)
+		}
+
+		if err := collectStateResources(cm, out); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// moduleStateResources は、module m の resources のうち managed のもの（子の module を含まない）。
+func moduleStateResources(m map[string]any) ([]stateResource, error) {
+	list, ok := m["resources"].([]any)
+	if raw, present := m["resources"]; present && !ok {
+		return nil, xerrors.Wrapf(errAppliedInput, "resources が配列ではない（%T）", raw)
+	}
+
+	var out []stateResource
+
+	for i, raw := range list {
+		r, managed, err := stateResourceOf(i, raw)
+		if err != nil {
+			return nil, err
+		}
+
+		if managed {
+			out = append(out, r)
+		}
+	}
+
+	return out, nil
+}
+
+// stateResourceOf は、resources の i 番目の要素 raw を読む。managed でなければ false を返す。
+func stateResourceOf(i int, raw any) (stateResource, bool, error) {
+	r, ok := raw.(map[string]any)
+	if !ok {
+		return stateResource{}, false, xerrors.Wrapf(errAppliedInput, "resources の %d 番目が object ではない", i)
+	}
+
+	address, _ := r["address"].(string)
+	typ, _ := r["type"].(string)
+	mode, _ := r["mode"].(string)
+
+	if address == "" || typ == "" || mode == "" {
+		return stateResource{}, false, xerrors.Wrapf(errAppliedInput, "resources の %d 番目の address・type・mode が文字列ではない", i)
+	}
+
+	if mode != "managed" {
+		return stateResource{}, false, nil
+	}
+
+	values, ok := r["values"].(map[string]any)
+	if !ok {
+		return stateResource{}, false, xerrors.Wrapf(errAppliedInput, "%s の values が object ではない", address)
+	}
+
+	return stateResource{address: address, typ: typ, values: values}, true, nil
 }
 
 // appliedFinding は、照らした1件の結果。
@@ -249,12 +275,22 @@ func appliedFindings(q *query, resources []stateResource, structures structureDe
 	return findings, nil
 }
 
+// policyLine は、policy name についての1行（`policy <name>: <text>`）。
+func policyLine(name, text string) string {
+	return "policy " + name + ": " + text
+}
+
+// rolePolicyLine は、role に付く policy name についての1行（`role <role> の policy <name>: <text>`）。
+func rolePolicyLine(role, name, text string) string {
+	return "role " + role + " の policy " + name + ": " + text
+}
+
 // appliedPolicy は、宣言の policy の、実際の既定の版の本文と、宣言の role への付与（state の付与先と、実際の付与の
 // 完全な ARN）を照らす。
 func appliedPolicy(q *query, resources []stateResource, key string, p structurePolicy, doc map[string]any, n names) ([]appliedFinding, error) {
 	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == p.address })
 	if idx < 0 {
-		return []appliedFinding{{line: "policy " + key + ": 宣言に在るのに state に policy が無い", ng: true}}, nil
+		return []appliedFinding{{line: policyLine(key, "宣言に在るのに state に policy が無い"), ng: true}}, nil
 	}
 
 	arn, _ := resources[idx].values["arn"].(string)
@@ -266,7 +302,7 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 	}
 
 	if reason != "" {
-		return []appliedFinding{{line: "policy " + name + ": 実際の policy を読めない（" + reason + "）", ng: true}}, nil
+		return []appliedFinding{{line: policyLine(name, "実際の policy を読めない（"+reason+"）"), ng: true}}, nil
 	}
 
 	version, _ := at(v, "Policy", "DefaultVersionId").(string)
@@ -277,7 +313,7 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 	}
 
 	if reason != "" {
-		return []appliedFinding{{line: "policy " + name + ": 実際の既定の版を読めない（" + reason + "）", ng: true}}, nil
+		return []appliedFinding{{line: policyLine(name, "実際の既定の版を読めない（"+reason+"）"), ng: true}}, nil
 	}
 
 	live, err := json.Marshal(at(pv, "PolicyVersion", "Document"))
@@ -285,9 +321,9 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 		return nil, xerrors.Wrap(errAppliedInput, "実際の本文を JSON にできない")
 	}
 
-	findings := []appliedFinding{{line: "policy " + name + ": 実際の既定の版の本文が構造と同じ"}}
+	findings := []appliedFinding{{line: policyLine(name, "実際の既定の版の本文が構造と同じ")}}
 	if !sameDocument(string(live), doc) {
-		findings = []appliedFinding{{line: "policy " + name + ": 種類=本文が構造と違う（実際の既定の版）", ng: true}}
+		findings = []appliedFinding{{line: policyLine(name, "種類=本文が構造と違う（実際の既定の版）"), ng: true}}
 	}
 
 	expected := make([]string, 0, len(p.roles))
@@ -295,12 +331,27 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 		expected = append(expected, n.roleName(r))
 	}
 
+	findings = append(findings, undeclaredAttachmentFindings(resources, arn, name, expected)...)
+
+	attached, err := expectedAttachmentFindings(q, resources, arn, name, expected)
+	if err != nil {
+		return nil, err
+	}
+
+	return append(findings, attached...), nil
+}
+
+// undeclaredAttachmentFindings は、policy arn（名前 name）を、宣言の role（expected）の外の role へ付ける state の付与先
+// （排他の付与と個別の attachment）を、resources の順に NG の行にしたもの。
+func undeclaredAttachmentFindings(resources []stateResource, arn, name string, expected []string) []appliedFinding {
+	var findings []appliedFinding
+
 	for _, r := range resources {
 		arns, _ := r.values["policy_arns"].([]any)
 		role, _ := r.values["role_name"].(string)
 
 		if r.typ == typeRoleAttachments && slices.Contains(arns, any(arn)) && !slices.Contains(expected, role) {
-			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=宣言に無い role の state の付与先", ng: true})
+			findings = append(findings, appliedFinding{line: rolePolicyLine(role, name, "種類=宣言に無い role の state の付与先"), ng: true})
 		}
 
 		// 個別の attachment も付与先として数える。
@@ -308,9 +359,17 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 		singleRole, _ := r.values["role"].(string)
 
 		if r.typ == typeRoleAttachment && single == arn && !slices.Contains(expected, singleRole) {
-			findings = append(findings, appliedFinding{line: "role " + singleRole + " の policy " + name + ": 種類=宣言に無い role の state の付与先（個別の attachment）", ng: true})
+			findings = append(findings, appliedFinding{line: rolePolicyLine(singleRole, name, "種類=宣言に無い role の state の付与先（個別の attachment）"), ng: true})
 		}
 	}
+
+	return findings
+}
+
+// expectedAttachmentFindings は、宣言の role（expected）ごとに、policy arn（名前 name）が state の付与先に在り、実際にも
+// 付いているかを照らした行。
+func expectedAttachmentFindings(q *query, resources []stateResource, arn, name string, expected []string) ([]appliedFinding, error) {
+	var findings []appliedFinding
 
 	for _, role := range expected {
 		inState := slices.ContainsFunc(resources, func(r stateResource) bool {
@@ -320,7 +379,7 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 			return r.typ == typeRoleAttachments && rn == role && slices.Contains(arns, any(arn))
 		})
 		if !inState {
-			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=state の付与先に無い", ng: true})
+			findings = append(findings, appliedFinding{line: rolePolicyLine(role, name, "種類=state の付与先に無い"), ng: true})
 
 			continue
 		}
@@ -332,9 +391,9 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 
 		switch {
 		case reason != "":
-			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 付与を読めない（" + reason + "）", ng: true})
+			findings = append(findings, appliedFinding{line: rolePolicyLine(role, name, "付与を読めない（"+reason+"）"), ng: true})
 		case !slices.Contains(attached, arn):
-			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=実際の付与が無い", ng: true})
+			findings = append(findings, appliedFinding{line: rolePolicyLine(role, name, "種類=実際の付与が無い"), ng: true})
 		default:
 			findings = append(findings, appliedFinding{line: "role " + role + " に policy " + name + " が付いている"})
 		}
@@ -345,14 +404,14 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 
 // attachedARNs は、role に実際に付く managed policy の完全な ARN。読めなければ理由を返す。
 func attachedARNs(q *query, roleName string) ([]string, string, error) {
-	v, reason, err := q.object("iam", "list-attached-role-policies", "--role-name", roleName)
+	v, reason, err := q.object("iam", "list-attached-role-policies", flagRoleName, roleName)
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
 
 	list, ok := items(get(v, "AttachedPolicies"))
 	if !ok {
-		return nil, "応答を読めない", nil
+		return nil, reasonUnreadable, nil
 	}
 
 	out := make([]string, 0, len(list))
@@ -360,7 +419,7 @@ func attachedARNs(q *query, roleName string) ([]string, string, error) {
 	for _, e := range list {
 		arn, _ := at(e, "PolicyArn").(string)
 		if arn == "" {
-			return nil, "応答を読めない", nil
+			return nil, reasonUnreadable, nil
 		}
 
 		out = append(out, arn)

@@ -335,3 +335,65 @@ func Test_iamUsersSteps(t *testing.T) {
 		assert.Empty(t, writeOps(f.calls))
 	})
 }
+
+func Test_declaredUsersReasons(t *testing.T) {
+	t.Parallel()
+
+	bg1 := iamUser{name: "break-glass-1", path: breakGlassPath}
+	bg2 := iamUser{name: "break-glass-2", path: breakGlassPath}
+
+	for name, tc := range map[string]struct {
+		users []iamUser
+		want  []string
+	}{
+		"宣言の user だけがすべて在れば空":   {[]iamUser{bg2, bg1}, nil},
+		"宣言の user が欠ければ、欠けた数":   {[]iamUser{bg1}, []string{"宣言の user のうち 1 つが無い"}},
+		"宣言の外の user があれば、その数":   {[]iamUser{bg1, bg2, {name: "x", path: "/"}}, []string{"宣言の外の user が 1 つ在る"}},
+		"宣言の名前でも path が違えば宣言の外": {[]iamUser{bg1, {name: "break-glass-2", path: "/"}}, []string{"宣言の user のうち 1 つが無い", "宣言の外の user が 1 つ在る"}},
+		"user が無ければ、すべて欠ける":     {nil, []string{"宣言の user のうち 2 つが無い"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, declaredUsersReasons(tc.users))
+		})
+	}
+}
+
+func Test_usersWithAccessKeys(t *testing.T) {
+	t.Parallel()
+
+	users := []iamUser{{name: "break-glass-1"}, {name: "break-glass-2"}}
+
+	for name, tc := range map[string]struct {
+		responses map[string]awsResult
+		count     int
+		reason    string
+	}{
+		"アクセスキーを持つ user の数を返す": {map[string]awsResult{accessKeysKey("break-glass-1"): okResult(oneKey), accessKeysKey("break-glass-2"): okResult(noKeys)}, 1, ""},
+		"一覧を読めなければ理由を返す":       {map[string]awsResult{accessKeysKey("break-glass-1"): okResult(noKeys), accessKeysKey("break-glass-2"): okResult(`{}`)}, 0, "応答を読めない"},
+		"呼び出しが失敗すれば理由を返す":      {map[string]awsResult{accessKeysKey("break-glass-1"): failed("denied")}, 0, "呼び出しが失敗: denied"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := &fakeAWS{t: t, responses: tc.responses}
+
+			count, reason, err := usersWithAccessKeys(newQuery(f.fn, testRegion), users)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.count, count)
+			assert.Equal(t, tc.reason, reason)
+		})
+	}
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, responses: map[string]awsResult{accessKeysKey("break-glass-1"): {err: os.ErrNotExist}}}
+
+		_, _, err := usersWithAccessKeys(newQuery(f.fn, testRegion), users)
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
+}
