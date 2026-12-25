@@ -60,7 +60,7 @@ func Test_countUser(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, "please", nil)
+		countUser(&c, transcriptLine{}, "please", nil)
 		assert.Equal(t, counts{prompts: 1}, c)
 	})
 
@@ -68,7 +68,7 @@ func Test_countUser(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, interruptPrefix+"]", nil)
+		countUser(&c, transcriptLine{}, interruptPrefix+"]", nil)
 		assert.Equal(t, counts{interrupts: 1}, c)
 	})
 
@@ -76,7 +76,7 @@ func Test_countUser(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, "", []contentBlock{{Type: "tool_result", IsError: true}, {Type: "tool_result"}, {Type: "text", Text: "next"}})
+		countUser(&c, transcriptLine{}, "", []contentBlock{{Type: "tool_result", IsError: true}, {Type: "tool_result"}, {Type: "text", Text: "next"}})
 		assert.Equal(t, counts{toolFailures: 1, prompts: 1}, c)
 	})
 
@@ -84,23 +84,23 @@ func Test_countUser(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, "", nil)
+		countUser(&c, transcriptLine{}, "", nil)
 		assert.Equal(t, counts{}, c)
 	})
 
-	t.Run("本文が空の text のブロックも依頼として数える", func(t *testing.T) {
+	t.Run("本文が空の text のブロックは依頼に数えない", func(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, "", []contentBlock{{Type: "text"}})
-		assert.Equal(t, counts{prompts: 1}, c)
+		countUser(&c, transcriptLine{}, "", []contentBlock{{Type: "text"}})
+		assert.Equal(t, counts{}, c)
 	})
 
 	t.Run("道具の結果だけの行は依頼に数えない", func(t *testing.T) {
 		t.Parallel()
 
 		var c counts
-		countUser(&c, "", []contentBlock{{Type: "tool_result"}})
+		countUser(&c, transcriptLine{}, "", []contentBlock{{Type: "tool_result"}})
 		assert.Equal(t, counts{}, c)
 	})
 }
@@ -134,4 +134,51 @@ func Test_categoryRowFor(t *testing.T) {
 
 		assert.Equal(t, categoryRow{name: "none"}, categoryRowFor("none", nil, now))
 	})
+}
+
+func Test_humanText(t *testing.T) {
+	t.Parallel()
+	line := func(kind, source string) transcriptLine {
+		l := transcriptLine{PromptSource: source}
+		l.Origin.Kind = kind
+		return l
+	}
+	for name, c := range map[string]struct {
+		l    transcriptLine
+		text string
+		want bool
+	}{
+		"origin.kind が human なら、差し込みの目印を含む文でも人の文": {line("human", ""), "<system-reminder> とは何か", true},
+		"origin.kind が human でなければ、普通の文でも人の文でない":  {line("task-notification", ""), "done", false},
+		"origin.kind は promptSource より先に決める":      {line("task-notification", "typed"), "done", false},
+		"typed は人の文":                {line("", "typed"), "x", true},
+		"suggestion_accepted は人の文":  {line("", "suggestion_accepted"), "x", true},
+		"queued は人の文":               {line("", "queued"), "x", true},
+		"知らない promptSource は人の文でない": {line("", "system"), "x", false},
+		"圧縮の要約は、出所が human でも人の文でない": {func() transcriptLine {
+			l := line("human", "typed")
+			l.IsCompactSummary = true
+			return l
+		}(), "x", false},
+		"出所の欄が無く目印も無ければ人の文": {transcriptLine{}, "please", true},
+		"文の途中に在る頭の目印では外さない": {transcriptLine{}, "ログの <bash-stdout> を読んで", true},
+		"頭の目印の前の空白は無視する":    {transcriptLine{}, "\n <bash-stdout>x", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, humanText(c.l, c.text))
+		})
+	}
+	for _, m := range injectedMarkers {
+		t.Run("出所の欄が無い行は、途中に在っても外す: "+m, func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, humanText(transcriptLine{}, "a "+m))
+		})
+	}
+	for _, p := range injectedPrefixes {
+		t.Run("出所の欄が無い行は、頭に在れば外す: "+p, func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, humanText(transcriptLine{}, p+"x"))
+		})
+	}
 }
