@@ -47,7 +47,7 @@ The names of this use case's components all start with `<project>-<env>-audit` (
 
 ### Option A: Make the break-glass role an exception too
 
-It could be fixed with break-glass even when the CI path is unavailable. However, break-glass has `AdministratorAccess`, and one more principal could change the vault. It would change the decision that limits SCPs excepting break-glass to `deny-state-write`, and `PLAN-ORG-05`.
+It could be fixed with break-glass even when the CI path is unavailable. However, break-glass has `AdministratorAccess`, and one more principal could change the vault. It would change the decision that limits SCPs excepting break-glass to `deny-state-write` and the bootstrap-time denial of requests outside the used regions, and `PLAN-ORG-05`.
 
 ### Option B: Deny on all keys in log-archive (`key/*`)
 

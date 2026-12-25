@@ -49,7 +49,7 @@ SCP は管理アカウントと service-linked role と AWS のサービスの�
 
 ### 案A: break-glass の role も例外にする
 
-CI の経路が使えないときにも break-glass で直せる。しかし break-glass は `AdministratorAccess` を持ち、保管庫を変えられる主体が1つ増える。break-glass を例外にする SCP を `deny-state-write` に限る決定と `PLAN-ORG-05` を変えることになる。
+CI の経路が使えないときにも break-glass で直せる。しかし break-glass は `AdministratorAccess` を持ち、保管庫を変えられる主体が1つ増える。break-glass を例外にする SCP を `deny-state-write` と立ち上げの中の使うリージョンの外への要求の拒否に限る決定と `PLAN-ORG-05` を変えることになる。
 
 ### 案B: 鍵を log-archive のすべての鍵（`key/*`）に拒む
 
