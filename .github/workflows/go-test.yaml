@@ -239,9 +239,15 @@ jobs:
       # the comment the way a failing test does rather than only turning the check red.
       - name: Coverage gate
         id: cover-gate
-        if: steps.cover-test.outputs.exit_code == '0'
         shell: bash
+        env:
+          COVER_CODE: ${{ steps.cover-test.outputs.exit_code }}
         run: |
+          # No exit_code is written here, and the last step reads an empty one as a failure.
+          if [ "${COVER_CODE-}" != "0" ]; then
+            echo "the tests did not pass, so the coverage gate did not run"
+            exit 0
+          fi
           set +e
           make cover-gate RUNNER_MODE=host 2>&1 | tee /tmp/go-test-gate.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
@@ -252,7 +258,7 @@ jobs:
       # cut-off notice, which names no cause.
       - name: Build PR comment body
         id: comment
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash
         # Read as variables rather than interpolated: README.md の「補足」.
         env:
@@ -287,8 +293,7 @@ jobs:
 
           if [ "$status" = "success" ]; then
             echo "title=## ✅ Go test: PASS" >> "$GITHUB_OUTPUT"
-            # Reached only when an earlier push left a red comment to overwrite; a passing run
-            # creates none. The failure log has nothing left to say, so the body states the verdict.
+            # The failure log has nothing left to say, so the body states the verdict.
             echo "All Go tests passed." > "$out"
             exit 0
           fi
@@ -382,8 +387,8 @@ jobs:
           body-file: /tmp/go-test-comment.md
           details-summary: 'go test log'
 
-      # The verdict is re-derived from the exit codes rather than read off the comment step, which
-      # only runs for a pull request and could not carry the check on any other trigger.
+      # The verdict is re-derived from the exit codes rather than read off the comment step, whose
+      # status also reflects the rest of the job.
       - name: Fail if Go tests failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash
@@ -395,8 +400,7 @@ jobs:
           cover_code="${COVER_CODE-}"
           gate_code="${GATE_CODE-}"
 
-          # Empty means the run never reached its own exit: the job was cut off, or a step before
-          # it failed outright.
+          # An empty gate code also covers failed tests: the coverage gate then writes none.
           if [ -z "$cover_code" ] || [ -z "$gate_code" ]; then
             echo "a test step produced no exit code; see the steps above for how far the job got"
             exit 1

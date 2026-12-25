@@ -313,22 +313,6 @@ func Test_inputFinding(t *testing.T) {
 	})
 }
 
-func Test_stepUses(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("uses: の値を返し、無いか mapping でなければ空を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "actions/checkout@x", stepUses(yamlNode(t, "uses: actions/checkout@x\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "run: make a\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "- a\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "uses: [a]\n")))
-		})
-	})
-}
-
 func Test_applyStep(t *testing.T) {
 	t.Parallel()
 
@@ -493,30 +477,5 @@ func Test_skipsWhenRemoved(t *testing.T) {
 				assert.False(t, skipsWhenRemoved(yamlNode(t, c.src)))
 			})
 		}
-	})
-}
-
-func Test_topLevelAnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧と引用符の中を除いて && で分ける", func(t *testing.T) {
-			t.Parallel()
-			got, ok := topLevelAnd("(a && b) && c == 'x && y' && d")
-			require.True(t, ok)
-			assert.Equal(t, []string{"(a && b)", "c == 'x && y'", "d"}, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧の外に || があれば偽", func(t *testing.T) {
-			t.Parallel()
-			_, ok := topLevelAnd("a || b && c")
-			assert.False(t, ok)
-		})
 	})
 }

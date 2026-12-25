@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"scripts/lib/closedloop"
@@ -16,7 +17,7 @@ import (
 // errTranscript は、transcript を件数へ数えられないことを表します。件数は欠測として送ります。
 var errTranscript = xerrors.New("transcript を数えられません")
 
-// counts は、窓の間に transcript に現れた件数です。known が偽なら欠測です。
+// counts は、known が偽なら欠測です。
 type counts struct {
 	known        bool
 	prompts      int
@@ -38,6 +39,22 @@ type summary struct {
 // interruptPrefix は、利用者が作業を中断したときに transcript に残る発話の頭。
 const interruptPrefix = "[Request interrupted by user"
 
+// typedSources は、人が入力したことを示す promptSource の値。
+var typedSources = []string{"typed", "suggestion_accepted", "queued"}
+
+// injectedMarkers と injectedPrefixes は、出所の欄を持たない行のうち、エージェントの実行環境が差し込んだ文の目印。
+// 前者は文のどこかに、後者は文の頭に現れる。
+var (
+	injectedMarkers = []string{
+		"<task-notification>", "<local-command-caveat>", "<command-name>", "<system-reminder>",
+		"This session is being continued from a previous conversation",
+	}
+	injectedPrefixes = []string{
+		"<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
+		"[Subagent hand-back]", "Another Claude session sent a message:",
+	}
+)
+
 // summarize は、閉じた窓 w を summary にします。Claude の窓だけ transcript を数え、Codex の窓は件数を欠測にします。
 func summarize(w closedloop.Window, cfg closedloop.Config) summary {
 	const minute = int64(time.Minute / time.Millisecond)
@@ -48,7 +65,7 @@ func summarize(w closedloop.Window, cfg closedloop.Config) summary {
 		}
 	}
 	if w.Agent == "claude" {
-		if c, err := countTranscript(w.Transcript, time.UnixMilli(w.Opened), time.UnixMilli(w.Closed)); err == nil {
+		if c, err := countTranscript(w.Transcript, w.SessionID, time.UnixMilli(w.Opened), time.UnixMilli(w.Closed)); err == nil {
 			s.counts = c
 		}
 	}
@@ -71,13 +88,18 @@ func classify(c counts, rules []closedloop.Rule) []string {
 	return labels
 }
 
-// transcriptLine は、Claude の transcript の1行のうち数えるのに要る欄です。
 type transcriptLine struct {
-	Type        string    `json:"type"`
-	Timestamp   time.Time `json:"timestamp"`
-	IsSidechain bool      `json:"isSidechain"`
-	IsMeta      bool      `json:"isMeta"`
-	Message     struct {
+	Type             string    `json:"type"`
+	SessionID        string    `json:"sessionId"`
+	Timestamp        time.Time `json:"timestamp"`
+	IsSidechain      bool      `json:"isSidechain"`
+	IsMeta           bool      `json:"isMeta"`
+	IsCompactSummary bool      `json:"isCompactSummary"`
+	PromptSource     string    `json:"promptSource"`
+	Origin           struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	Message struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -88,15 +110,13 @@ type contentBlock struct {
 	IsError bool   `json:"is_error"`
 }
 
-// countTranscript は、path の transcript のうち [from, to) の時刻の行を数えます。subagent の行（isSidechain）は数えません。
-// 解釈できない行が1つでもあれば、件数を出さずに errTranscript です。
-func countTranscript(path string, from, to time.Time) (counts, error) {
-	if !filepath.IsAbs(path) || filepath.Ext(path) != ".jsonl" {
-		return counts{}, xerrors.Wrap(errTranscript, "transcript の場所の形が誤り")
-	}
-	f, err := os.Open(filepath.Clean(path))
+// countTranscript は、session の記録 path のうち [from, to) の時刻の user と assistant の行を数えます。subagent の行と
+// isMeta の行は数えません。記録を開けないか、解釈できない行か、数える行に別の session の行が1つでもあれば errTranscript です。
+// 行の cwd は照らさない。1つの session は複数の worktree で作業するので、照らすとその分が落ちる。
+func countTranscript(path, session string, from, to time.Time) (counts, error) {
+	f, err := openTranscript(path, session)
 	if err != nil {
-		return counts{}, xerrors.Wrapf(errTranscript, "%v", err)
+		return counts{}, err
 	}
 	defer func() { _ = f.Close() }()
 	c := counts{known: true}
@@ -110,6 +130,12 @@ func countTranscript(path string, from, to time.Time) (counts, error) {
 		if l.IsSidechain || l.IsMeta || l.Timestamp.Before(from) || !l.Timestamp.Before(to) {
 			continue
 		}
+		if l.Type != "user" && l.Type != "assistant" {
+			continue
+		}
+		if l.SessionID != session {
+			return counts{}, xerrors.Wrap(errTranscript, "別の session の行があります")
+		}
 		if err := countLine(&c, l); err != nil {
 			return counts{}, err
 		}
@@ -120,11 +146,25 @@ func countTranscript(path string, from, to time.Time) (counts, error) {
 	return c, nil
 }
 
-// countLine は、1行を件数へ足します。content が文字列でもブロックの配列でもなければ errTranscript です。
-func countLine(c *counts, l transcriptLine) error {
-	if l.Type != "user" && l.Type != "assistant" {
-		return nil
+// openTranscript は、名前が session の記録の形で、symlink でない通常ファイルの path を開きます。通常ファイルかは開いた物で
+// 確かめる。O_NONBLOCK は、名前付きパイプを開くときに書き手を待たないため。
+func openTranscript(path, session string) (*os.File, error) {
+	if !filepath.IsAbs(path) || filepath.Base(path) != session+".jsonl" {
+		return nil, xerrors.Wrap(errTranscript, "transcript の場所の形が誤り")
 	}
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, xerrors.Wrapf(errTranscript, "%v", err)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, xerrors.Wrap(errTranscript, "transcript が通常ファイルでない")
+	}
+	return f, nil
+}
+
+// countLine は、user か assistant の1行を件数へ足します。content が文字列でもブロックの配列でもなければ errTranscript です。
+func countLine(c *counts, l transcriptLine) error {
 	text, blocks, err := lineContent(l)
 	if err != nil {
 		return err
@@ -137,7 +177,7 @@ func countLine(c *counts, l transcriptLine) error {
 		}
 		return nil
 	}
-	countUser(c, text, blocks)
+	countUser(c, l, text, blocks)
 	return nil
 }
 
@@ -158,10 +198,10 @@ func lineContent(l transcriptLine) (string, []contentBlock, error) {
 	return "", blocks, nil
 }
 
-// countUser は、user の行を件数へ足します。道具の結果の誤りを数え、文字列か text のブロックがあれば、割り込みの印で
-// 始まるものを割り込みとして、ほかを依頼として数える。
-func countUser(c *counts, text string, blocks []contentBlock) {
-	prompt := text != ""
+// countUser は、user の行を件数へ足します。道具の結果の誤りはブロックごとに数える。最後の文が割り込みの印で
+// 始まれば割り込み1件、そうでなく人が打った空でない文が在れば発話1件。
+func countUser(c *counts, l transcriptLine, text string, blocks []contentBlock) {
+	texts := []string{text}
 	for _, b := range blocks {
 		switch b.Type {
 		case "tool_result":
@@ -169,14 +209,29 @@ func countUser(c *counts, text string, blocks []contentBlock) {
 				c.toolFailures++
 			}
 		case "text":
-			text = b.Text
-			prompt = true
+			texts = append(texts, b.Text)
 		}
 	}
 	switch {
-	case strings.HasPrefix(text, interruptPrefix):
+	case strings.HasPrefix(texts[len(texts)-1], interruptPrefix):
 		c.interrupts++
-	case prompt:
+	case slices.ContainsFunc(texts, func(s string) bool { return s != "" && humanText(l, s) }):
 		c.prompts++
 	}
+}
+
+// humanText は、行 l の空でない文 text を人が打ったかを返します。圧縮の要約は人の文でない。出所の欄（origin.kind、無ければ
+// promptSource）が在ればその値だけで決め、知らない値は人としない。どちらも無い行だけ、差し込まれた文の目印で決める。
+func humanText(l transcriptLine, text string) bool {
+	switch {
+	case l.IsCompactSummary:
+		return false
+	case l.Origin.Kind != "":
+		return l.Origin.Kind == "human"
+	case l.PromptSource != "":
+		return slices.Contains(typedSources, l.PromptSource)
+	}
+	head := strings.TrimSpace(text)
+	return !slices.ContainsFunc(injectedMarkers, func(m string) bool { return strings.Contains(text, m) }) &&
+		!slices.ContainsFunc(injectedPrefixes, func(p string) bool { return strings.HasPrefix(head, p) })
 }

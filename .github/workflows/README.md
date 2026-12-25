@@ -227,16 +227,21 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
 - **A job `if:` may be placed only when its value is exactly `always()`.** If a check's workflow skips a job on its own condition,
   the run ends in success without checking. `always()` is a condition on the side that runs the job and creates no skip
   - `report` of `sonarcloud.yaml` has this. It writes scan failures to the Pull Request too, and the event is looked at in the `if:` of the step that writes to the Pull Request <!-- sonarcloud:line -->
+- **A step of a required check does not skip the check by its own condition.** A skipped step does not fail the job, so the run ends in success without checking.
+  A condition on the event is placed only on a step that writes to the Pull Request, and `continue-on-error` only there and on a step that sends SARIF. The permitted terms, and what is not
+  inspected (such as conditions inside the shell of `run:`), are owned by the `required-check-lint/` row of [scripts/README.md](../../scripts/README.md)
 - **Only the generated top-level `concurrency` is placed.** The `concurrency` of a workflow that starts itself is generated with its triggers, so that a later start cancels the previous run.
   The group is separated by ref for Pull Requests and pushes and by run for other events, and, for the checks the same run calls again on the removed tree, also by input `remove_samples`.
   The group of a called workflow is evaluated with the caller's `github`. Jobs have no `concurrency`, and a workflow that triggers only on `workflow_call` has no top-level `concurrency` either;
   cancellation of its run is handled by the caller's group
 - **They are called on the removed tree too.** A workflow called by `removed-tree-verify.yaml` with input `remove_samples: true` has, immediately after every checkout, a step that applies the removal diff; that pass does not write results to the Pull Request and separates artifact names by input. The checks called and the exclusions are owned by `scripts/lib/removedtree`, and the shape is checked by `required-check-lint` (the `lib/removedtree/` row of [scripts/README.md](../../scripts/README.md)) <!-- remover:line -->
 - **Code scanning on the default branch is updated by the runs on pushes to the lines.** The default branch is one of the lines. A workflow that sends SARIF
-  to code scanning includes the lines in its own `push` without path filtering; being called by another workflow does not count. If line verification
+  to code scanning includes the lines in its own `push` without path filtering; being called by another workflow does not count. A failed upload is tolerated
+  only on a Pull Request (`continue-on-error: ${{ github.event_name == 'pull_request' }}`): an outage of code scanning does not block a merge, and on other triggers the run fails so that
+  stale findings on the default branch are visible. While the outage lasts, line verification stays red and promotion waits. If line verification
   waits for the check, the `if:` of the sending step and of the job holding it (including those of the steps leading to the upload inside the sending
-  composite action) is written only with fixed terms that hold no condition on the event or the ref (success of runner preparation, `always()`, existence of the
-  SARIF file at the same path as `with.sarif_file`), and the sending job's effective permissions (the workflow's if the job has none) have `security-events: write`. Such a check does not call a reusable workflow of this repository that sends SARIF, and is not started as a group. However, a workflow whose triggers
+  composite action) is written only with fixed terms that hold no condition on the event or the ref (success of runner preparation, `always()`) —— not the
+  existence of the SARIF file, whose absence must fail the upload —— and the sending job's effective permissions (the workflow's if the job has none) have `security-events: write`. Such a check does not call a reusable workflow of this repository that sends SARIF, and is not started as a group. However, a workflow whose triggers
   <!-- github-code-security:replace-begin -->
   include `schedule` and otherwise only `workflow_dispatch` (such as the weekly scan `codeql.yaml`) updates code scanning on the default branch once a week
   by design, so it is outside this rule. Whether the `if:` of a workflow whose result line verification does not wait for
