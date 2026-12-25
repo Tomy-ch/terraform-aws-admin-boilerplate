@@ -42,15 +42,15 @@ const interruptPrefix = "[Request interrupted by user"
 // typedSources は、人が入力したことを示す promptSource の値。
 var typedSources = []string{"typed", "suggestion_accepted", "queued"}
 
-// injectedMarkers と injectedPrefixes は、出所の欄を持たない行のうち、エージェントの実行環境が差し込んだ文の目印。
-// 前者は文のどこかに、後者は文の頭に現れる。
+// injectedMarkers と injectedPrefixes は、人が打った文でないことを示す目印。出所の欄を持たない行では、前者は文のどこかに、
+// 後者は文の頭に在れば当たる。出所が人の行では、どちらも文の頭だけを見る。
 var (
 	injectedMarkers = []string{
 		"<task-notification>", "<local-command-caveat>", "<command-name>", "<system-reminder>",
 		"This session is being continued from a previous conversation",
 	}
 	injectedPrefixes = []string{
-		"<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
+		"<command-message>", "<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
 		"[Subagent hand-back]", "Another Claude session sent a message:",
 	}
 )
@@ -221,17 +221,22 @@ func countUser(c *counts, l transcriptLine, text string, blocks []contentBlock) 
 }
 
 // humanText は、行 l の空でない文 text を人が打ったかを返します。圧縮の要約は人の文でない。出所の欄（origin.kind、無ければ
-// promptSource）が在ればその値だけで決め、知らない値は人としない。どちらも無い行だけ、差し込まれた文の目印で決める。
+// promptSource）が在れば、その値が人を示さない行は人の文でなく、知らない値も人としない。スラッシュコマンドの行も出所は人に
+// なるので、目印で始まる文は除く。目印を途中で引用しただけの文は除かない。
 func humanText(l transcriptLine, text string) bool {
-	switch {
-	case l.IsCompactSummary:
+	if l.IsCompactSummary {
 		return false
+	}
+	head := strings.TrimSpace(text)
+	starts := func(m string) bool { return strings.HasPrefix(head, m) }
+	if slices.ContainsFunc(injectedPrefixes, starts) || slices.ContainsFunc(injectedMarkers, starts) {
+		return false
+	}
+	switch {
 	case l.Origin.Kind != "":
 		return l.Origin.Kind == "human"
 	case l.PromptSource != "":
 		return slices.Contains(typedSources, l.PromptSource)
 	}
-	head := strings.TrimSpace(text)
-	return !slices.ContainsFunc(injectedMarkers, func(m string) bool { return strings.Contains(text, m) }) &&
-		!slices.ContainsFunc(injectedPrefixes, func(p string) bool { return strings.HasPrefix(head, p) })
+	return !slices.ContainsFunc(injectedMarkers, func(m string) bool { return strings.Contains(text, m) })
 }

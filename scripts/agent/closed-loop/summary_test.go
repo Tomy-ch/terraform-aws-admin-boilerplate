@@ -120,6 +120,7 @@ func Test_countTranscript(t *testing.T) {
 			{at: 3, typ: "user", content: "<command-name>/x</command-name>"},
 			{at: 4, typ: "user", content: "<local-command-stdout>x</local-command-stdout>"},
 			{at: 5, typ: "user", content: "x", extra: map[string]any{"origin": map[string]any{"kind": "human"}, "promptSource": "typed"}},
+			{at: 6, typ: "user", content: "<command-message>x</command-message>\n<command-name>/x</command-name>", extra: map[string]any{"origin": map[string]any{"kind": "human"}}},
 		})
 		c, err := countTranscript(path, testSession, from, to)
 		require.NoError(t, err)

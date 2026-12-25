@@ -170,7 +170,8 @@ func Test_humanText(t *testing.T) {
 		text string
 		want bool
 	}{
-		"origin.kind が human なら、差し込みの目印を含む文でも人の文": {line("human", ""), "<system-reminder> とは何か", true},
+		"origin.kind が human なら、目印を途中で引用した文でも人の文": {line("human", ""), "この <system-reminder> とは何か", true},
+		"promptSource が人なら、目印を途中で引用した文でも人の文":      {line("", "typed"), "この <system-reminder> とは何か", true},
 		"origin.kind が human でなければ、普通の文でも人の文でない":  {line("task-notification", ""), "done", false},
 		"origin.kind は promptSource より先に決める":      {line("task-notification", "typed"), "done", false},
 		"typed は人の文":                {line("", "typed"), "x", true},
@@ -192,6 +193,15 @@ func Test_humanText(t *testing.T) {
 		})
 	}
 	for _, m := range []string{
+		"<command-message>", "<command-name>", "<system-reminder>", "<bash-input>", "Another Claude session sent a message:",
+	} {
+		t.Run("出所が人の行でも、頭に在れば外す: "+m, func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, humanText(line("human", ""), "\n"+m+"x"), "origin.kind")
+			assert.False(t, humanText(line("", "typed"), "\n"+m+"x"), "promptSource")
+		})
+	}
+	for _, m := range []string{
 		"<task-notification>", "<local-command-caveat>", "<command-name>", "<system-reminder>",
 		"This session is being continued from a previous conversation",
 	} {
@@ -201,7 +211,7 @@ func Test_humanText(t *testing.T) {
 		})
 	}
 	for _, p := range []string{
-		"<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
+		"<command-message>", "<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
 		"[Subagent hand-back]", "Another Claude session sent a message:",
 	} {
 		t.Run("出所の欄が無い行は、頭に在れば外す: "+p, func(t *testing.T) {
