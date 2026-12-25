@@ -278,6 +278,9 @@ func onlyRegularFiles(dir string) error {
 // _touch_query_stamp。置き場所は変えられない）。
 const queryCacheDir = "cache"
 
+// staleDetailFormat は、errStale に置き場のパスと、違う中身と判じた理由を添える書式です。
+const staleDetailFormat = "%s（%v）"
+
 // onlySharedFiles は、dir が graph.json と metadata.json の2つの通常のファイルだけを持つかを確かめます。allowQueryCache なら、
 // 取得の後に問い合わせた置き場として、通常のファイルだけを持つ queryCacheDir の名前のディレクトリも許す。展開した artifact
 // には許さない。
@@ -328,12 +331,12 @@ func place(staging, target string) error {
 	}
 
 	if !info.IsDir() {
-		return xerrors.Wrapf(errStale, "%s（%v）", target, err)
+		return xerrors.Wrapf(errStale, staleDetailFormat, target, err)
 	}
 
 	if extraErr := onlySharedFiles(target, true); extraErr != nil {
 		if xerrors.Is(extraErr, errExtraFiles) {
-			return xerrors.Wrapf(errStale, "%s（%v）", target, extraErr)
+			return xerrors.Wrapf(errStale, staleDetailFormat, target, extraErr)
 		}
 
 		return extraErr
@@ -347,7 +350,7 @@ func place(staging, target string) error {
 
 		got, readErr := os.ReadFile(filepath.Join(target, name)) //nolint:gosec // target は道具が組んだ置き場
 		if readErr != nil || !bytes.Equal(want, got) {
-			return xerrors.Wrapf(errStale, "%s（%v）", target, err)
+			return xerrors.Wrapf(errStale, staleDetailFormat, target, err)
 		}
 	}
 
