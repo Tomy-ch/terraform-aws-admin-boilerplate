@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,7 +50,8 @@ type runPull struct {
 }
 
 // runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。base が空でなければ、宛先が base の
-// Pull Request に結び付いた run だけを数える（結び付きの無い run は数えない）。
+// Pull Request だけに結び付いた run を数える。結び付きの無い run と、別の宛先の Pull Request にも結び付いた run は、
+// どの Pull Request の run かを決められないので数えない。
 type runsQuery struct {
 	headSHA string
 	event   string
@@ -194,6 +196,7 @@ func checkRun(r wfRun, byBranch bool) error {
 		{"status", r.Status != ""},
 		{"created_at", !r.CreatedAt.IsZero()},
 		{"conclusion", r.Status != "completed" || r.Conclusion != ""},
+		{"pull_requests の base.ref", !slices.ContainsFunc(r.PullRequests, func(p runPull) bool { return p.Base.Ref == "" })},
 	} {
 		if !f.ok {
 			missing = append(missing, f.name)

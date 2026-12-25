@@ -59,7 +59,7 @@ The checks of Pull Requests targeting a line (marker `# branch-set: gate`) are j
 only `gate`. Which checks run on which paths is owned by [`checks.json`](../settings/checks.json) (key semantics are in
 "checks.json" of [`.github/settings/README.md`](../settings/README.md)). The judgment is owned by `scripts/release/ci-gate` (`poll`).
 
-- **Only the declaration holds the conditions for running.** Each check's workflow starts itself on `pull_request`. Its `types`, `branches`, and `paths`
+- **Only the declaration holds the conditions for running.** Each check's workflow, other than those a grouping workflow starts (next item), starts itself on `pull_request`. Its `types`, `branches`, and `paths`
   (between `# check-triggers:begin` and `# check-triggers:end`) and its top-level `concurrency` (between `# check-triggers-concurrency:begin` and
   `# check-triggers-concurrency:end`) are written from `checks.json` and `branches.json` by `make check-triggers-apply`, and `make check-triggers-check`
   fails on drift (the `check-triggers/` and `lib/checktriggers/` rows of [`scripts/README.md`](../../scripts/README.md)). A check does not skip a job on its own condition
@@ -76,15 +76,15 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   and is listed in the table as "removed from the declaration"; if the merge-base does not have it (a check base added after the branch point), it is judged with the base values.
   The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate decides the checks that must run once and queries their runs.** Job `gate` (`make ci-gate-poll`) decides, once at start, the checks that must run with the same
-  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied to a Pull Request into the same base. It judges by the conclusion
+  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied only to Pull Requests into the same base. It judges by the conclusion
   of the newest run (its latest attempt) per workflow file. Runs created more than 1 minute before the gate's own run are not counted, so after base is changed on the
   same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read` and `contents: read`
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
-  must be completed and not `failure`. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
+  pass when they have no run, and otherwise must be completed and not `failure`. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
   60 minutes (the job's `timeout-minutes` is longer than that), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary
 - **A check with parts selects steps within its job.** A check whose `checks.json` entry has `parts` (`repo-lint`)
-  has one step per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
+  has one or more steps per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
   Each part step's `if:` ends with
   `(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), '<check>:<part>'))` and runs everything when the output is empty —
   `select` judges only on Pull Requests and not on the removed tree, so line verification, scheduled verification, and the removed tree run every part.

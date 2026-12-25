@@ -196,11 +196,19 @@ func Test_latestRuns(t *testing.T) {
 		assert.Empty(t, latestRuns([]wfRun{r}, q, t0))
 	})
 
-	t.Run("base を指定したら、宛先の1つが base の run を数える", func(t *testing.T) {
+	t.Run("base を指定したら、別の宛先の Pull Request にも結び付いた run を数えない", func(t *testing.T) {
 		t.Parallel()
 		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
 		r := done(1, wfA, "success")
 		r.PullRequests = pullsTo("hotfix/x", prTarget)
+		assert.Empty(t, latestRuns([]wfRun{r}, q, t0))
+	})
+
+	t.Run("base を指定したら、宛先がすべて base の run を数える", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		r := done(1, wfA, "success")
+		r.PullRequests = pullsTo(prTarget, prTarget)
 		assert.Equal(t, map[string]wfRun{wfA: r}, latestRuns([]wfRun{r}, q, t0))
 	})
 }

@@ -61,7 +61,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 `gate` だけである。どの検査をどの path で走らせるかは [`checks.json`](../settings/checks.json) が持つ（キーの意味は
 [`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
 
-- **走らせる条件は宣言だけが持つ。** 各検査の workflow は `pull_request` で自身を起動する。その `types`・`branches`・`paths`
+- **走らせる条件は宣言だけが持つ。** 各検査の workflow は、束ねる workflow が起動するもの（次の項）を除き、`pull_request` で自身を起動する。その `types`・`branches`・`paths`
   （`# check-triggers:begin` と `# check-triggers:end` の間）と最上位の `concurrency`（`# check-triggers-concurrency:begin` と
   `# check-triggers-concurrency:end` の間）は、`make check-triggers-apply` が `checks.json` と `branches.json` から書き、`make check-triggers-check`
   がずれで落とす（[`scripts/README.md`](../../scripts/README.md) の `check-triggers/`・`lib/checktriggers/` の行）。検査は自身の条件で job を飛ばさない
@@ -78,15 +78,15 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   では判定せず、表に「宣言から外した」と載せる。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
   外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
-  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものを問い合わせる。workflow の
+  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request だけに結び付いたものを問い合わせる。workflow の
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
   base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read` と `contents: read` だけである
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
-  完了して `failure` でないことを求める。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
+  run が無ければ合格、在れば完了して `failure` でないことを求める。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
   検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出す
 - **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
-  1つの job の中に部分ごとの step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
+  1つの job の中に部分ごとに1つ以上の step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
   部分の step の `if:` は末尾に
   `(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), '<検査>:<部分>'))` を持ち、出力が空なら全部を走らせる ——
   `select` は Pull Request でだけ、取り除いた後の木でないときだけ判定するので、線の検証・定期の検証・取り除いた後の木は全部の部分を走らせる。
