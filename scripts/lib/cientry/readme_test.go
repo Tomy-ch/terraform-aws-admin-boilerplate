@@ -158,7 +158,7 @@ func Test_registry_checkReadmeRoles(t *testing.T) {
 func Test_readmeHeads(t *testing.T) {
 	t.Parallel()
 
-	lines := strings.Split("| 役割 | role 名 |\n```\n| 役割 | role 名 |\n```\n| 役割 | role 名 |", "\n")
+	lines := strings.Split("| Role | Role name |\n```\n| Role | Role name |\n```\n| Role | Role name |", "\n")
 	assert.Equal(t, []int{0, 4}, readmeHeads(lines), "コードフェンスの中の見出しは数えない")
 }
 

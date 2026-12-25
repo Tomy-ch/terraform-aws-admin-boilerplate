@@ -88,8 +88,8 @@ func tableCells(l string) []string {
 	return strings.Split(l[1:len(l)-1], "|")
 }
 
-// readmeTableRoles は、lines の from 行目（0始まり）から続く `|` で始まる行の役割の列の role を、書かれた順で返します。
-// 列の数が cols でない行、role の形でない役割、重複は [ErrReadmeParse]。
+// readmeTableRoles は、lines の from 行目（0始まり）から続く `|` で始まる行の Role の列の role を、書かれた順で返します。
+// 列の数が cols でない行、role の形でない Role の列、重複は [ErrReadmeParse]。
 func readmeTableRoles(lines []string, from, cols int) ([]string, error) {
 	var roles []string
 	for i := from; i < len(lines) && strings.HasPrefix(lines[i], "|"); i++ {
