@@ -39,7 +39,7 @@
 
 | 時期 | 読み取り（`-check` の入口と、読むだけの `aws`） | 書き込み（ほかの `setup-` の入口と、書く `aws`） |
 | --- | --- | --- |
-| bootstrap の段1-5（一時 IAM user が在る間） | 一時 IAM user の profile（[bootstrap 手順書](bootstrap.md#2-0b-aws-login-用のプロファイルを作る) の 2-0b） | 同じ |
+| bootstrap の段1-5（一時 IAM user が在る間） | 一時 IAM user の profile（[bootstrap 手順書](bootstrap.md#2-0b-create-the-profile-for-aws-login) の 2-0b） | 同じ |
 | 一時 IAM user を消した後、3.3 の手順7 の昇格の前 | break-glass の role の profile（break-glass の user で `aws login` した profile を `source_profile` に、管理アカウントの break-glass の role を `role_arn` に持つ profile）。break-glass の使用なので、使った日と目的を Pull Request に書く（3.6 の毎月の試験の記録とは別） | 同じ |
 | 3.3 の手順7 の昇格の後 | `<project>-read-only` の permission set の profile（3.12） | `organization_admin` の一時の profile（下） |
 
@@ -104,7 +104,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
    - MFA デバイスを持たないユーザー: 「サインイン時に MFA デバイスの登録を求める」
 4. 管理アカウントへ入る人の user をコンソールで作る。API（`identitystore create-user`）で作った user には招待のメールが届かず、パスワードの設定に別の手順が要るので、コンソールの「ユーザーを追加」で作る
    - user は組織全体で1人につき1回だけ作る。どのアカウントへ入れるかは permission set の割当が決めるので、user の名前に環境の接尾辞（`-admin`・`-dev` など）を付けない
-   - 「ユーザーを追加」では、ユーザー名・メールアドレス・名・姓・表示名だけを入れる。任意の「お問い合わせ方法」「ジョブ関連情報」「アドレス」「環境設定」「追加の属性」（日本語のコンソールでの表記）は空のままにする。追加の属性は属性で権限を分ける ABAC のためのもので、この構成は使わない。CIS AWS Foundations Benchmark 1.1・1.2 の連絡先は AWS アカウントの代替連絡先で、[`bootstrap.md`](bootstrap.md#2-1-連絡先を登録する) の 2-1 で登録する
+   - 「ユーザーを追加」では、ユーザー名・メールアドレス・名・姓・表示名だけを入れる。任意の「お問い合わせ方法」「ジョブ関連情報」「アドレス」「環境設定」「追加の属性」（日本語のコンソールでの表記）は空のままにする。追加の属性は属性で権限を分ける ABAC のためのもので、この構成は使わない。CIS AWS Foundations Benchmark 1.1・1.2 の連絡先は AWS アカウントの代替連絡先で、[`bootstrap.md`](bootstrap.md#2-1-register-the-contacts) の 2-1 で登録する
    - 招待のメールから AWS access portal でパスワードと MFA を登録し、サインインできることを確かめる。割り当てたアカウントが無い間、ポータルには何も表示されない
    - `make setup-organization-baseline-identity-center-user-check PROFILE=<管理アカウントの profile> IDC_USER=<user 名>` で user が在ることを確かめる（ID は手順6 の入口が名前から引く）。同じ出力が、すべての user の名前が環境の接尾辞（`-admin` とメンバーアカウントの env）で終わらないことを確かめる
 5. メンバーアカウントへ入る人の group と、証跡の保管庫を読む人の group をコンソールの「グループを作成」で作り、手順4 の user を入れる。group の名前にも環境の接尾辞を付けない。group の ID は手順6 の入口が名前から引く
@@ -119,7 +119,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 
      この出力は ID を伏せないので、Pull Request と issue に貼らない
 
-7. [bootstrap 手順書](bootstrap.md#段2-plan-で突合する) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。そのときは、管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で taint を外す入口を起動する。入口は、同じ permission set が在り、所有の tag で読めることを確かめてから state の taint を外し、宣言の外の taint があるか確かめられなければ何も変えずに止まる（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。成功したら、失敗した job を走らせ直す。入口が止まったときは、作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
+7. [bootstrap 手順書](bootstrap.md#stage-2-reconcile-with-a-plan) の段2 の最初の plan の前に `false` にした、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `true` に戻す Pull Request を出す。割当は label で書き、管理アカウントへは user、メンバーアカウントへは group で入れる。`identity_center` が null の間は permission set を作らない。`organization_admin` の割当は1つ以上要る。昇格の apply は、CI の apply-identity の role に Identity Center の書き込みの権限を付けてから permission set を作る（[organization-baseline/ADR-0204](../../usecases/organization-baseline/docs/adr/0204-identity-center-permission-sets.md) 決定11）。IAM の反映の遅れで `sso:CreatePermissionSet` が拒まれたら、失敗した job を走らせ直す。作成の直後の読み戻しが拒まれて permission set が tainted で残ると、次の plan は `prevent_destroy` で止まる。そのときは、管理アカウントのデプロイブランチから `gh workflow run terraform-reimport-admin-identity.yaml --ref admin` で taint を外す入口を起動する。入口は、同じ permission set が在り、所有の tag で読めることを確かめてから state の taint を外し、宣言の外の taint があるか確かめられなければ何も変えずに止まる（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。成功したら、失敗した job を走らせ直す。入口が止まったときは、作ったばかりの permission set には割当も付与も無いので、permission set を消せる人の資格情報で IAM Identity Center のコンソールから、plan が置換を示す permission set を消し、失敗した job を走らせ直す。管理アカウントへの割当では、Identity Center が CI の apply-identity の role の権限で管理アカウントの IAM に role を作り、SAML provider（`AWSSSO_<ID>_DO_NOT_DELETE`）が無ければ作る。この IAM の権限は、Identity Center を経た要求（`aws:CalledVia` に `sso.amazonaws.com`）に限る（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定3・4）。昇格の apply で割当（`aws_ssoadmin_account_assignment`）が失敗したら、失敗した step の出力の失敗の理由で、拒まれた Action と対象を確かめる。`iam:CreateSAMLProvider` か `iam:UpdateSAMLProvider` の拒否なら、走らせ直さずに issue にする（この2つの要求がこの条件に当たるかは、同 ADR の保証範囲の「保証しないこと」に置く）。昇格の後に 3.10 を行う
 
 ### 3.4 break-glass の資格情報を設定する
 
@@ -148,7 +148,7 @@ role の引き受けは連鎖なので、セッションは1時間を超えず�
 1. `make setup-organization-baseline-stack-instances-check PROFILE=<管理アカウントの profile>` で、project の StackSet のすべての stack instance が `CURRENT` であることを確かめる
 2. 3.6 の試験で、メンバーアカウントの break-glass の role へも切り替えられることを確かめ、結果を Pull Request に書く
 
-StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#段4-の-apply-が失敗した) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の「Failure handling」）。
+StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で（[`usecases/organization-baseline/README.md`](../../usecases/organization-baseline/README.md)）、後から足したメンバーへの配備は自動配備が行い、Terraform の作成ではない。段4 の apply がそれらの作成で止まったときは、[bootstrap 手順書](bootstrap.md#stage-4-apply-failed) の段4 の失敗の表に従う。作成の API が拒まれて state に残らなければ原因を直してやり直し、操作が失敗して tainted で残れば、段4 の実行者が原因を直してから tainted を外し、同じテンプレートで StackSet の更新を送って配り直してから段4 をやり直す（[organization-baseline/ADR-0202](../../usecases/organization-baseline/docs/adr/0202-member-break-glass-via-stacksets.md) の「Failure handling」）。
 
 段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。段5 の後に StackSet か stack instance が tainted で残っていれば、走らせ直さず、CloudFormation の「StackSets」の失敗した StackSet（`<project>-break-glass` か `<project>-bootstrap-read`）の「オペレーション」に残った失敗の理由と、run を Pull Request に記録して、所有者に返す。置換を許す宣言は足さない（StackSet と stack instance は `prevent_destroy` を持つ）。
 
@@ -261,7 +261,7 @@ break-glass の user の `aws login` のセッションから、break-glass の 
 5. `make setup-organization-baseline-identity-center-check PROFILE=<project>-read-only` が `✅` だけを出すことを確かめる
 6. 次の CI の plan が変更を示さないことを確かめる
 7. 3.6 の試験を1回行う
-8. `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` が `NG 0 件` を出すことを確かめる（[bootstrap 手順書](bootstrap.md#一時-iam-user-の削除)。CloudTrail を読む暫定の IAM user を作っていたなら、先に消す）
+8. `make setup-bootstrap-verify PROFILE=<project>-read-only STAGE=iam-users` が `NG 0 件` を出すことを確かめる（[bootstrap 手順書](bootstrap.md#delete-the-temporary-iam-user)。CloudTrail を読む暫定の IAM user を作っていたなら、先に消す）
 9. アカウントごとに、次の入口が `✅` だけを出すことを確かめる。先に、下の [SSO の一時の profile](#sso-の一時の-profile) で、そのアカウントの `<project>-terraform-plan-temp` を置く。管理アカウントでは、同じ節で `<project>-org-admin-temp-sso` も置き、`DENY_PROFILES` にコンマで続ける
 
    ```sh
@@ -397,7 +397,7 @@ CI の plan と apply の全文は、state の鍵の Key Policy が読み手に�
 
 そのアカウントのどの CI の role も、bootstrap の構成物（CI の role の信頼条件と policy、state Bucket の Bucket Policy、state の鍵の Key Policy など）を直す apply を完了できなくなったとき、所有者が break-glass の role で、壊れた構成物だけを修正を含む commit の宣言の値へ AWS の API で書き戻す（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定9 の2つ目の契機）。Terraform で apply しない。break-glass の role は state に書けず、state の鍵で暗号化された state を読めない（同 決定11）。state と lock file には触れず、Bucket Policy と Key Policy の書き手と利用者も広げない。統制の構成物とアカウントの前提の構成物は変えない（同 決定1）。この手順に make の入口は無く、エージェントは実行しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
 
-1. 契機を確かめる。そのアカウントのどの CI の role でも、bootstrap の構成物を直す apply を完了できないことを確かめる。CI の role の引き受けそのものが拒まれたなら、セッションが発行されないので `make ci-trail` では引けない。そのアカウントの CloudTrail の event history で、失敗した run の時刻の `AssumeRoleWithWebIdentity` の失敗を引く。引き受けた後の呼び出しが拒まれたなら、`make ci-trail PROFILE=<そのアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引く（[bootstrap 手順書](bootstrap.md#cloudtrail-で拒否を引く)）
+1. 契機を確かめる。そのアカウントのどの CI の role でも、bootstrap の構成物を直す apply を完了できないことを確かめる。CI の role の引き受けそのものが拒まれたなら、セッションが発行されないので `make ci-trail` では引けない。そのアカウントの CloudTrail の event history で、失敗した run の時刻の `AssumeRoleWithWebIdentity` の失敗を引く。引き受けた後の呼び出しが拒まれたなら、`make ci-trail PROFILE=<そのアカウントの読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>` で引く（[bootstrap 手順書](bootstrap.md#look-up-denials-in-cloudtrail)）
 2. 壊れた構成物を宣言で直す Pull Request を開く。plan 以外の required check がその commit で成功し、保護設定が承認者を求めるならその承認を得る
 3. 書き込みの前に、書き戻す構成物の address と、値をその commit のどの宣言から導いたか（reference の root か usecase のファイルと、その中の resource）を Pull Request に記録する（同 決定10）。値そのもの（ARN・アカウント ID・policy の全文）は書かない（同 決定13）
 4. 3.10 の手順1-2 のとおり、break-glass の user で `aws login` し、手順4 の形で、そのアカウントの break-glass の role（`arn:aws:iam::<そのアカウントの ID>:role/break-glass/<project>-break-glass`）を引き受ける profile を使う。`role_session_name` は `<project>-<env>-recovery` にし、CloudTrail で回復の呼び出しを見分ける

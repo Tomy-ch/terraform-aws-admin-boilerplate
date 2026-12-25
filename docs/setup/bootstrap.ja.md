@@ -183,7 +183,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 #### 2-5. メンバーアカウントのメールを置く
 
-段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make setup-bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-メンバーアカウントを作る) の手順1-3 を行う。
+段4 の apply は、メンバーアカウント（security・log-archive・dev・stg・prd）も作る。`env/admin/identity` が立ち上げの中のメンバーアカウントの module を呼んでいる間（[メンバーアカウントの立ち上げ 手順書](member-bootstrap.md)）は、新しいアカウントの段2-4 を行えない。その provider がまだ無いアカウントの ID を読むためである（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定8）。`make setup-bootstrap-check-account` の最後の確認の行（`段2-4 の前提 …`）が、木がその間でないことを確かめる。段2 の plan はそのメールを管理アカウントの parameter から読むので、parameter が無いと落ちる。[organization-baseline 手順書](organization-baseline.md#38-create-member-accounts) の手順1-3 を行う。
 
 ### 段1. state Bucket を作る
 
@@ -228,7 +228,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 > **重要**: 段2 では apply しない。
 
-最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（log-archive のほかの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-identity-center-を有効にする) の 3.3 で有効にし、その手順7 で戻す。
+最初の plan の前に、`env/admin/identity/main.tf` の `locals` の `identity_center_enabled` を `false` にして（`module "organization_baseline"` の `identity_center` が `null` になる）commit する。あわせて、ops-migrate の role を段1 の宣言に戻す（log-archive のほかの identity root の `ops_ledger_key_lookup` を `false`、CI の入口の登録簿の ops の3つの種別を `DeniedAfterStage2`。log-archive の記録の鍵がまだ無いので、段2 の宣言のままでは記録の鍵の読みで落ちる。段2 へは [ops-ledger 手順書](ops-ledger.md) の 3.3 で戻す）。ほかの行は変えない。`identity_center` が null の間は、渡す値も null になる。この commit は段3 の Pull Request に含める。IAM Identity Center は組織の後でしか有効にできず、`identity_center` があると段2-4 の plan が Identity Center のインスタンスを読めずに落ちる。Identity Center は段5 の後に [organization-baseline 手順書](organization-baseline.md#33-enable-identity-center) の 3.3 で有効にし、その手順7 で戻す。
 
 1. init する。段2 から段4 の `make` には `TF_LOCAL_MISSING_STATE_KEY=sse-s3` を付ける
 
@@ -679,7 +679,7 @@ aws s3api list-objects-v2 --bucket "$BUCKET" --expected-bucket-owner "$ACCOUNT_I
 | 待ちの打ち切り、StackSets の中の失敗 | 診断の行の分類。StackSets はコンソールの「StackSets」のオペレーション |
 | init と prepare の失敗、打ち切り、全文の置き場への書き込みの失敗 | ログの診断の行。全文は残らない |
 
-引く主体は、CloudTrail を読むだけの主体である。`make ci-trail` は root の資格情報を拒み、主体の profile を `PROFILE=` で受ける。IAM Identity Center の permission set が配線された後は、`<project>-read-only` の permission set の profile（[organization-baseline.md](organization-baseline.md) 3.12）を渡す。配線されるまでは、管理アカウントに IAM user を1つ作り、`cloudtrail:LookupEvents`（Resource `"*"`）だけを許す inline policy を付け、アクセスキーを `aws configure --profile <その profile>` で手元に置く。permission set が配線され、`<project>-read-only` の profile で `make ci-trail` が引けることを確かめたら、その IAM user を次の順で消す。消す呼び出しには、`<project>-organization-admin` の一時の profile（[organization-baseline.md](organization-baseline.md#organization_admin-の一時の-profile)）を `--profile <一時の profile>` で渡す。user は、アクセスキーか inline policy が残っていると消せない（`DeleteConflict`）。
+引く主体は、CloudTrail を読むだけの主体である。`make ci-trail` は root の資格情報を拒み、主体の profile を `PROFILE=` で受ける。IAM Identity Center の permission set が配線された後は、`<project>-read-only` の permission set の profile（[organization-baseline.md](organization-baseline.md) 3.12）を渡す。配線されるまでは、管理アカウントに IAM user を1つ作り、`cloudtrail:LookupEvents`（Resource `"*"`）だけを許す inline policy を付け、アクセスキーを `aws configure --profile <その profile>` で手元に置く。permission set が配線され、`<project>-read-only` の profile で `make ci-trail` が引けることを確かめたら、その IAM user を次の順で消す。消す呼び出しには、`<project>-organization-admin` の一時の profile（[organization-baseline.md](organization-baseline.md#temporary-organization_admin-profile)）を `--profile <一時の profile>` で渡す。user は、アクセスキーか inline policy が残っていると消せない（`DeleteConflict`）。
 
 1. `aws iam list-access-keys --profile <一時の profile> --user-name <その user>` が返すキーを、1つずつ `aws iam delete-access-key --profile <一時の profile> --user-name <その user> --access-key-id <キーの ID>` で消す
 2. `aws iam list-user-policies --profile <一時の profile> --user-name <その user>` が返す inline policy を、1つずつ `aws iam delete-user-policy --profile <一時の profile> --user-name <その user> --policy-name <policy の名前>` で消す
