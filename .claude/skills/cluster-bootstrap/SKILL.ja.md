@@ -8,8 +8,15 @@
 
 **`local.md`**（`.claude/skills/cluster-bootstrap/references/local.md`）が、このリポジトリに固有のものをすべて持つ。クラスタの
 3つのスキルと references は、節の名前でそこを指す。「無し」と書いた節は何も足さない。飛ばすのはそこから来るはずの
-ものだけで、そこを指す文の残りは行う。`AGENTS.md` の
-後の斜体の名前は、`local.md` *AGENTS.md の節* がそれに当てた節を指す。
+ものだけで、そこを指す文の残りは行う。
+
+- **`local.md` の行がこれらのファイルと食い違うとき、その行が勝つのは、より厳しいときだけである** —— 人の確認を足すか、
+  操作を減らすとき。緩める行は効かない。これらのファイルが `local.md` に任せた名前・命令・パス・手順を埋めることは、食い違いではない。
+  例外は1つだけである。`local.md` *検査と負荷* は、push の hook を CI に任せてよい。ただし秘密の検査は任せられない
+  （`.claude/skills/cluster-worker/references/git-pr.md` §3）。`AGENTS.md` が求めるものは、これで外れない。
+- **`AGENTS.md` の後の斜体の名前は、`local.md` *AGENTS.md の節* がそれに当てたものを指す。** 1つの名前に、複数の節や、
+  スキルの中の表を当ててよい。*手を止めてよい場所* かその一部に当てたものが無いとき、統括や worker が決めてよいとは
+  読まない。設計・方針の決定のすべて、依存や道具の追加のすべてと、どちらとも決められないものを、所有者に上げる。
 
 ## 契約
 
@@ -205,7 +212,12 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
 
 - 1列目は、段をその働きで名指す。段の番号はリポジトリごとに違うからである。
-- `local.md` *常設の答えに足す行* の行も、この表の一部である。
+- `local.md` *常設の答えに足す行* の行も、この表の一部である。そこの行で、公開・merge・レビューの選択・
+  計画・委任・issue を閉じることについて、より厳しい規則を有効にすることもできる。それぞれが何を変えるかは `.claude/skills/cluster-bootstrap/references/stricter-rules.md` が持つ。
+- フラグ（`--apply`・`--codex-model`）は、それを受け取るスキルにだけ渡す。書く前の確認を `AGENTS.md` が求めるなら、フラグは
+  その代わりにならない。その問いは統括へ出す。
+- **hotfix の間は、新しい branch と新しい PR の base は所有者のままである。** 上の行に何と書いてあっても変わらない。
+  統括は答えを担当の「分岐元」として渡し、worker はその base を、branch・PR・取り込みに使う。
 - **常設の答えは、所有者がそう答えたクラスタの中でだけ効く。** 常設の答えの行のうち、最初の指示の4行目に
   載っていないものは、統括へ出す。
 - **クラスタに属さない単独の窓は、元のスキルの手順どおりに訊く。** 常設の答えも
@@ -229,26 +241,17 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
 3. **各 worker に、片付けの前の段を指示する。** 手順は `/cluster-worker` §10 が持つ（記録を本体の checkout の
    `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す、外してよいことを確かめる、`local.md` *片付けに足す段* を行う、
    報告する）。worker はこのスキルを起動しない。
-4. 報告を受けたら、統括が自分の worktree から、その worker の worktree と branch を外す。worker は自分の worktree の中に
+4. 報告を受けたら、統括が自分の worktree から、その worker の worktree を外す。worker は自分の worktree の中に
    いるので、自分で外せない。外すのは、次の2つのどちらかの報告を受けたときだけである。
    - `退避完了（<写した先>）`: **先に写しを `ls -A <写した先>` で見る。空か、無ければ worktree を外さず**、worker に返す。
    - `保存対象なし`: 見る写しは無い。
 
    それ以外の報告（許可待ち、写しの失敗）は、記録がまだ安全でないことを意味する。
 
-   ```sh
-   ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-   BASE=<線>
-   git -C "$ROOT" fetch origin "$BASE"
-   git -C "$ROOT" worktree remove "<worktree の絶対パス>"
-   git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
-   ```
-
-   `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
-   確かめる。残っているのが未追跡の道具の作業場所（`local.md` *片付けに足す段* が挙げるものなど）と、上の確かめを通った `tmp/`（写しが在る、または
-   `保存対象なし` と報告された）だけなら `--force` で外す。
-   それ以外が残っていれば外さず、worker に返す。`branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけの
-   ことがあるので、線の祖先であることを確かめてから `-D` で消す。
+   続きは `local.md` *作業場所* に従う。worktree を外す命令、断られたときの扱い、branch も消すかどうかは、そこにある。そこに何と
+   書いてあっても、失ってよいのは、未追跡の道具の作業場所（`local.md` *片付けに足す段* が挙げるものなど）と、上の確かめを
+   通った `tmp/`（写しが在る、または `保存対象なし` と報告された）だけである。それ以外が残っていれば worktree を外さず、worker に返す。
+   その節に命令が無ければ、worktree と台帳の行を残し、所有者に訊く。
 5. 台帳の担当の節から行を外し、畳んだ時刻を書く。窓を閉じるのは所有者である。
 
 ## 完了の定義

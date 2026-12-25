@@ -20,8 +20,9 @@ gh pr checks <PR> --json name,state,link
 - **The head SHA matches the report.** If it differs, the worker pushed afterwards. Have it report again with the new
   head.
 - **The base is the live release line** (`local.md` *Names* has the command that returns it). If it is not, do not queue the
-  PR. A PR left on the old line right after the next line was cut is retargeted (`local.md` *Promotion*); raise any other base
-  to the owner. This item does not apply to promotion PRs.
+  PR. A PR left on the old line right after the next line was cut is retargeted as `local.md` *Promotion* says. Raise it to the
+  owner when that section leaves retargeting to the owner or does not say, and raise any other base to the owner. Queue
+  such a PR only on an answer that names its base, and check it on a tree stacked on that base. This item does not apply to promotion PRs.
 - **Read CI from a freshly fetched list.** How to count green (including handling cancelled sibling runs) is owned by
   `/cluster-worker` §3.
 - **The declared required checks reported on that PR.** If the PR's base is old, checks added since then have not run.
@@ -49,6 +50,15 @@ gh pr checks <PR> --json name,state,link
   - A PR that waits for an approval does not become CLEAN without it. `local.md` *Names* says which PRs can wait and who
     approves. When the PR does wait, ask that approver after the checks pass, also when you see it only after turning the
     PR ready. The lead does not approve in the approver's place.
+  - **An unresolved review thread can keep a PR BLOCKED while every check is green**, when the ruleset requires threads to be
+    resolved. The command prints the ID of each unresolved thread; none exist only when it prints nothing and exits 0. A PR that
+    has any goes back to the worker, who answers each thread and resolves it.
+
+    ```sh
+    Q='query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}'
+    gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query="$Q" --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | .id'
+    ```
+
   - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
 ## 2. Running the queue
@@ -86,6 +96,9 @@ locally and find what breaks in combination before merging.
   However, a PR that waits only for an approval goes to the approver (§1), not back to the worker, and for a PR that is
   BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
+- **When the ruleset does require an up-to-date branch, merge one PR at a time.** Each merge leaves the next PR behind its base.
+  Answer a PR that is behind, the first one included, `差し戻し（base の取り込み）`; its worker takes in the base, waits for CI and reports the new head, and it goes
+  through §1 again. The stacked tree is still worth building first: it shows which PRs break together before the waiting starts.
 - **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
   *Environment* before this merge.
 - **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the

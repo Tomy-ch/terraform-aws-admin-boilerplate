@@ -9,7 +9,9 @@ description: >-
 How to run the lead's window. Setup, the owner's standing answers and the wind-down procedure are owned by
 `/cluster-bootstrap`; worker etiquette is owned by `/cluster-worker`. The rules of `AGENTS.md` and the ADRs are not
 restated here. `local.md` is `.claude/skills/cluster-bootstrap/references/local.md`, which holds what is specific to this
-repository (how to read it is at the top of `/cluster-bootstrap`).
+repository (how to read it is at the top of `/cluster-bootstrap`). When its *Rows added to the standing answers* turns on a
+stricter rule, read `.claude/skills/cluster-bootstrap/references/stricter-rules.md` too; it replaces the text here that it
+conflicts with.
 
 | File | Contents |
 | --- | --- |
@@ -97,7 +99,7 @@ at the end.
 
 **What goes to the owner is the stop points and trip-wires in `AGENTS.md` *Where you may stop*; the list is there.** It
 is not copied here. Everything else (the "Everything else" section) the lead decides, and records in the ledger and the
-PR body.
+PR body. When `AGENTS.md` has no such list, follow the top of `/cluster-bootstrap`.
 
 - If a worker's recommendation is within implementation scope (it changes no ADR wording, public contract, safe-side
   setting or cost-bearing setting), the lead decides. If README or runbook wording is only a restatement of an approved

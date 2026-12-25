@@ -20,7 +20,9 @@ gh pr checks <PR> --json name,state,link
 
 - **head の SHA が報告と一致する。** 違えば worker が後から push している。新しい head で報告し直させる。
 - **base が活きたリリース線である**（線を返す命令は `local.md` *名前*）。違えば列に入れない。次の線を切った直後に古い線へ残った
-  PR は付け替え（`local.md` *昇格*）、それ以外の base は所有者に上げる。昇格の PR は、この項に当てない。
+  PR は、`local.md` *昇格* が述べるとおりに付け替える。その節が付け替えを所有者に残すか、何も述べていなければ、所有者に
+  上げる。それ以外の base も所有者に上げる。その PR は、base を名指した答えが
+  あるときだけ列に入れ、その base の上に重ねた木で照らす。昇格の PR は、この項に当てない。
 - **CI は取り直した一覧で読む。** 緑の数え方（取り消した sibling の run の扱いを含む）は `/cluster-worker` §3 が持つ。
 - **宣言の必須がその PR で報告されている。** PR の base が古いと、その後に足された検査が走っていない。いまの線で
   宣言された検査の名前（`local.md` *検査と負荷*）と、PR の check の名前を突き合わせる。path で選ばれずに skip されたものと、
@@ -43,6 +45,15 @@ gh pr checks <PR> --json name,state,link
     （§2.3）。
   - 承認を待っている PR は、承認が無いと CLEAN にならない。待つことのある PR と承認者は、`local.md` *名前* が挙げる。
     待っていたら、検査を通してから、その承認者に頼む。ready にした後で分かったときも同じである。統括が代わりに承認しない。
+  - **ruleset がスレッドの解決を求めるとき、未解決のレビューのスレッドが在ると、検査が全部緑でも PR は BLOCKED のままになりうる。**
+    次の命令は、未解決のスレッドの ID を1行ずつ出す。無いと言えるのは、何も出さず exit 0 で終わったときだけである。1件でも在れば
+    worker に返し、worker がスレッドごとに返事をして解決にする。
+
+    ```sh
+    Q='query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}'
+    gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query="$Q" --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | .id'
+    ```
+
   - push の直後の `mergeStateStatus` は UNKNOWN を返すことがある。間を置いて読み直す。
 
 ## 2. 列を流す
@@ -73,6 +84,10 @@ gh pr checks <PR> --json name,state,link
   衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
   どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、承認だけを待つ PR は worker に返さず、承認者に頼む（§1）。取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
+- **ruleset が最新の base を求めるときは、1本ずつ merge する。** 1本 merge するたびに、次の PR は base より遅れる。遅れている PR には、
+  最初の1本でも
+  `差し戻し（base の取り込み）` と返す。worker が base を取り込み、CI を待って、新しい head を報告し、その PR はもう一度 §1 を通る。
+  重ねた木は、この場合も先に作る値打ちがある。一緒に入れると壊れる PR が、待つ前に分かる。
 - **前の merge の後に、リポジトリ設定や environment が一時的に変えられていたら**、この merge の前に `local.md` *環境* の
   確かめを行う。
 - **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、

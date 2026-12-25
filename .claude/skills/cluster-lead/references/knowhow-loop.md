@@ -44,7 +44,7 @@ For each reply, check the skill set and the owning documents with `rg`.
 | Circumstances specific to a person or machine (paths under the home directory, accounts, session IDs, the lead's private helpers) | Do not fold it in |
 
 - **Keep the common files free of anything specific to a repository.** The common files are the ones whose name is none of
-  `local.md`, `local.ja.md` and `local-*` (the translations included). Several repositories hold the same common files, and only the one that `local.md`
+  `local.md` and `local-*`, translations included. Several repositories hold the same common files, and only the one that `local.md`
   *Names* says edits them does so. Elsewhere, do not edit them; write the item in the report to the owner.
 - **If a document already owns it, point to it instead of copying.** Copying a rule owned by `AGENTS.md`, an ADR or a
   README into a skill means the skill does not move when the canonical moves.
@@ -60,7 +60,7 @@ For each reply, check the skill set and the owning documents with `rg`.
   an `rg` confirming there are no personal paths or accounts.
 - **Make a fold-in PR only on the owner's request or at a collection break the owner set.** Put it in one PR and show it
   to the owner before merge. It is included neither in the owner's standing answers nor in proxy while the owner is
-  away. The role words lead and worker (`統括`, `worker`) may be used only in this skill set and in the body of that PR.
+  away. `local.md` *Public-text patterns* says what its text is exempt from.
 - When one `references/` file grows large (about 200 lines as a guide), consult the owner on whether to split it by
   topic or make it an independent skill. Do not reorganize on your own.
 - When a reply arrives late, add it by the same procedure when it arrives, and report it in one or two lines.

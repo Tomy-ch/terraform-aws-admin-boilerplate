@@ -27,6 +27,20 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
   `/cluster-bootstrap` 1.2.
 - Running `git fetch origin` for everything while a promotion is running can make the deployment branch ref fail with
   "cannot lock ref", and the following `make base-branch` can then return empty.
+- Removing a worktree (step 4 of `/cluster-bootstrap` §4). The lead deletes its branch too.
+
+  ```sh
+  ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+  BASE=<線>
+  git -C "$ROOT" fetch origin "$BASE"
+  git -C "$ROOT" worktree remove "<worktree の絶対パス>"
+  git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
+  ```
+
+  - When `worktree remove` refuses with "modified or untracked files", check the contents with
+    `git -C <worktree> status --short --ignored`. If all that remains is what step 4 allows to be lost, remove it with `--force`.
+  - When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm it is an ancestor of
+    the line, then delete it with `-D`.
 - When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
   repository at the repository root or from an old worktree. This is not a bug).
 
@@ -37,7 +51,7 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
   targets whose output is itself the value (`make base-branch` and the like) bare.
 - Run local checks on the host. Leave anything run through docker to CI.
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
-- Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
+- The push hooks run locally on every push; they are not left to CI. Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
 - The rule for a cancelled sibling run covers runs of the PR Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
   (ADR-0603 decision 17).
@@ -54,6 +68,8 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 Things only one window may use at a time: 無し.
 
 ## Rows added to the standing answers
+
+None of the rules in `.claude/skills/cluster-bootstrap/references/stricter-rules.md` is turned on here.
 
 | Skill and step | Question | Handling in the cluster |
 | --- | --- | --- |
@@ -161,9 +177,11 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 ## Public-text patterns
 
-| Forbidden | Pattern to search with | Why |
-| --- | --- | --- |
-| Any 12-digit number | `(?<![0-9])[0-9]{12}(?![0-9])` | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
+| Forbidden | Pattern to search with | Where it applies | Exempt | Why |
+| --- | --- | --- | --- | --- |
+| The role word for the lead | `統括` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; the word in another sense (a worker of a program) | Operational vocabulary is not baked into the repository |
+| The role word for a worker | `worker` | The text of PRs, issues and commits; added lines | The cluster skills and their PRs; the word in another sense (a worker of a program) | The same |
+| Any 12-digit number | `(?<![0-9])[0-9]{12}(?![0-9])` | The text of PRs, issues and commits; added lines; input to Codex | None | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
 
 ## Local files
 

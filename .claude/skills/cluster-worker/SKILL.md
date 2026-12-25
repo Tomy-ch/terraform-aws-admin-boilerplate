@@ -11,7 +11,9 @@ This is how a worker operates under the lead. How the lead runs the cluster is o
 owner's standing answers are owned by `/cluster-bootstrap`. The rules of `AGENTS.md` and the ADRs are not restated here.
 
 `local.md` is `.claude/skills/cluster-bootstrap/references/local.md`, which holds what is specific to this
-repository (how to read it is at the top of `/cluster-bootstrap`).
+repository (how to read it is at the top of `/cluster-bootstrap`). When its *Rows added to the standing answers* turns on a
+stricter rule, read `.claude/skills/cluster-bootstrap/references/stricter-rules.md` too; it replaces the text here that it
+conflicts with.
 
 `references/` holds the hands-on practice accumulated in work. A single window outside a
 cluster may read it too (practice specific to the cluster lives only in this SKILL.md).
@@ -230,10 +232,10 @@ PRs, issues and commits are public surfaces. This section is where the public-te
 files point here).
 
 - Write in Japanese (`AGENTS.md` *Language*).
-- **Do not write the words `統括` or `worker`, or any value that `local.md` *Public-text patterns* forbids** (only this family
-  of cluster skills and their PRs are exempt). Before publishing, run `rg -n '統括|worker'` and `rg -P` with each of those
-  patterns, and get zero hits. Local records (`tmp/`) may keep them.
-- **Scan the lines you added for those patterns too, before the push.** The commit itself is public, and a real value in a
+- **Do not write any word or value that `local.md` *Public-text patterns* forbids.** Each row says where it applies and what is
+  exempt. Before publishing, run `rg -nP` with each pattern that applies to the text, and get zero hits. Local records (`tmp/`)
+  may keep them.
+- **Before the push, also scan the lines you added for each pattern that applies to added lines.** The commit itself is public, and a real value in a
   file passes a scan of the messages only. Scan every commit, not the final diff: a value added in one commit and removed in
   the next is still pushed. `--remerge-diff` shows what a merge commit added while resolving conflicts, which `-p` alone
   leaves out.
@@ -281,7 +283,7 @@ When the lead asks for collection (`/cluster-lead` §9), return it in the follow
 ## 10. The steps before your worktree is cleaned up
 
 When you receive the lead's instruction (`/cluster-bootstrap` §4), do the following for your own worktree. The lead
-removes the worktree and the branch — the worker is inside its own worktree, so it cannot remove it itself.
+removes the worktree, and the branch where `local.md` *Workspace* says so — the worker is inside its own worktree, so it cannot remove it itself.
 
 1. Copy the records you want to keep (plans, review records, Codex output) to
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout. Do not copy bin or build artifacts.
@@ -298,7 +300,7 @@ removes the worktree and the branch — the worker is inside its own worktree, s
    on).
 3. Do the steps of `local.md` *Steps added to the cleanup*.
 4. Report to the lead the state of the records, the results of the confirmation, what remains, and what you did
-   in step 3. The lead removes the worktree and the branch.
+   in step 3.
    - The state of the records is one of two: `退避完了（<写した先>）` or `保存対象なし`. If the copy is waiting for a permission
      confirmation or failed, it is neither; report exactly that.
 5. **After reporting `退避完了` or `保存対象なし`, write nothing in that worktree and run no command there**, unless the lead
