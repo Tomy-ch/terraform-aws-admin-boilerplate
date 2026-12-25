@@ -100,7 +100,8 @@ func graphifyPin(path string) (string, error) {
 	return "", xerrors.Wrap(errNoPin, path)
 }
 
-// writeShared は、検証した知識グラフとメタデータを dir へ書きます。グラフとメタデータを取得側と同じ検査に掛けてから、
+// writeShared は、検証した知識グラフとメタデータを dir へ書きます。グラフとメタデータを取得側と同じ検査に、グラフを
+// 機械の絶対パスの検査に掛けてから、
 // dir と同じ親の一時ディレクトリへ2つを書き切り、そのディレクトリを1回の rename で dir にする。dir は無いか空でなければ
 // ならず、中身があるか symlink・ファイルなら書かずに落とす。どの段で落ちても、片方だけが新しい状態はできない。
 func writeShared(dir string, graph []byte, m metadata) error {
@@ -116,6 +117,10 @@ type publishOps struct {
 // writeSharedWith は writeShared の本体です。
 func writeSharedWith(dir string, graph []byte, m metadata, ops publishOps) (err error) {
 	if err := checkGraph(graph); err != nil {
+		return err
+	}
+
+	if err := checkMachinePaths(graph); err != nil {
 		return err
 	}
 

@@ -153,10 +153,12 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # graphify の出力はランナーのファイルへ向け、ログへ出さない（公開の面へ出すのは、公開ブランチの名前と commit から組んだメタデータだけ）。
+      # 機械の絶対パスで落ちた行は、欄の名前と件数と位置だけを持ち、見つけた値を持たないので、ログへ出す。
       - name: Build the knowledge graph and its metadata
         shell: bash
         run: |
           if ! make graphify-publish RUNNER_MODE=host > /tmp/graphify.log 2>&1; then
+            grep -F '❌ 共有グラフに機械の絶対パスがあります' /tmp/graphify.log || true
             echo "::error::make graphify-publish failed; the tool output is kept off the public log"
             exit 1
           fi

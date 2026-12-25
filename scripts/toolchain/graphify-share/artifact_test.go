@@ -132,6 +132,15 @@ func Test_writeShared(t *testing.T) {
 		assert.NoDirExists(t, dir)
 	})
 
+	t.Run("知識グラフに機械の絶対パスがあれば、どちらのファイルも書かない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		graph := `{"nodes":[{"id":"a","source_file":"/home/runner/work/main.tf"}]}`
+		require.ErrorIs(t, writeShared(filepath.Join(parent, "publish"), []byte(graph), validMeta), errMachinePath)
+		assert.Empty(t, entryNames(t, parent))
+	})
+
 	t.Run("メタデータが取得側の検査に通らなければ書かない", func(t *testing.T) {
 		t.Parallel()
 
