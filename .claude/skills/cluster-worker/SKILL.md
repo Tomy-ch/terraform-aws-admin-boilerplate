@@ -142,7 +142,7 @@ gh pr checks <PR> --json name,state,link
 #<PR>（worker<N>）: merge 可 head <SHA>
 CI: SUCCESS=<n> SKIPPED=<n> FAILURE・PENDING 0 / CANCELLED <0 か「取り消された sibling の run の行だけ（run ID 2つ）」> / 所見コメント: なし
 issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
-レビュー: impl <範囲・モデル・CONFIRMED の扱い> / test <同>（省いたなら「省略と見積もり」）/ 難易度とモデル: <低|通常|高>・<モデル>
+レビュー: impl <範囲・モデル>・指摘 <n> 件・直した <n> 件 / test <同じ形か「対象なし」> / 省いたもの <無し か、スキルと理由> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
 順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
 ```
@@ -189,7 +189,8 @@ Write the admission item on the last line when you touched a file that the promo
 - **When the owner types an instruction in this window, it is an interrupt.** The normal route is through the lead
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §1). Follow the owner's words, send them to the lead at
   once, unchanged, and keep them in the run record.
-  Text the owner pastes because a message did not arrive is not an interrupt; its headings decide (`/cluster-bootstrap` 1.6).
+  Text that starts with `転送（配送の失敗）` is not an interrupt; treat it as a message from the window it names
+  (`/cluster-bootstrap` 1.6).
 - **When a relayed answer is not enough for an operation** (for example, this window's rules stop a change to `AGENTS.md`),
   do not work around it and do not ask the owner to type here. Tell the lead what stopped it, and go on with the rest.
 - Even the owner's answer does not cross a trip-wire of `AGENTS.md` or `permissions.deny`, and it does not answer this
@@ -198,11 +199,14 @@ Write the admission item on the last line when you touched a file that the promo
 ## 5. Reviews
 
 - **Every PR goes through both `/impl-review` and `/test-review`** (a standing answer of `/cluster-bootstrap` §2).
-  Do not skip them even for a docs-only PR. If there are no test changes, write "test は対象なし".
-- **Only small changes may be skipped** (spelling-only or name-only fixes, a few lines of docs. Anything that touches
-  control flow, permissions, check verdicts, or a new group of tests does not count as small). If you skip, put a
-  "省略と見積もり" section in the PR body and write the skipped skill, the reason, and the expected return. The lead
-  accepts only a record in this form as a skip.
+  If there are no test changes, write "test は対象なし".
+- **On a small change, you may skip either one without asking.** Small means spelling-only or name-only fixes, or a few
+  lines of docs. Being docs-only is not a reason to skip; only being small is. Anything that touches control flow,
+  permissions, check verdicts, or a new group of tests is not small. If you skip, put a "省略と見積もり" section in the PR
+  body and write the skipped skill, the reason, and the expected return. The lead accepts only a record in this form as a
+  skip.
+- **To skip one on any other change, raise it to the lead before skipping.** The lead asks the owner. Record the owner's
+  answer in the same section.
 - Commits added after the last review are unreviewed (`AGENTS.md` *A response to review is itself unreviewed*).
   The scope to re-review and where to stop are in `.claude/skills/cluster-worker/references/review.md` §3 and §6.
 - Always add the one-line "難易度とモデル" to the report and the PR body.

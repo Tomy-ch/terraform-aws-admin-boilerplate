@@ -171,6 +171,7 @@ A stopped window sends nothing, so the lead cannot see it. Agreed waits drop out
   leading to the failure of replying in English as is. Put the answer first, and do not repeat history that is already
   approved.
 - The etiquette for messaging workers is `/cluster-bootstrap` 1.6.
+- When reporting a merge to the owner, add the `レビュー:` line of the worker's report (`/cluster-worker` §3).
 - At breaks (on receiving a head, on merge), output one block of summary the owner can use for /compact in this window
   — assignments, branches, heads, what remains, decisions, what is undecided.
 - The rules for what goes on a public surface are owned by `/cluster-worker` §7. They also apply to issue comments the

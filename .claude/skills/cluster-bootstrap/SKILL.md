@@ -153,8 +153,9 @@ The lead sends one message to each worker it has started.
   quoted unchanged, `統括の判断` over what the lead decided or added. `/cluster-worker` §4 owns the two headings and how a
   worker treats each.
 - When a message does not arrive (the window is not in the list, or sending fails), ask the owner to paste the text
-  into that window. The pasted text keeps its sender and headings: a part under `統括の判断` stays the lead's judgment. Do not
-  hand over an approval this way; hold it until messages go through.
+  into that window. Start the text with the line `転送（配送の失敗） 元の窓: <名前>`, so the
+  receiver does not take it for the owner's own words. The receiver checks the name and the headings as for a message. Do
+  not hand over an approval this way; hold it until messages go through.
 - Use window names as recipients. On the other hand, **never write session names or IDs into the repository (PRs,
   issues, commits, documents)** — a name is an address between windows, not something to leave on a public surface.
   The exception is the attribution lines the harness instructs you to add to commits and PRs; add them as instructed.
