@@ -32,7 +32,7 @@ make graphify-fetch GRAPHIFY_BRANCH=release/v1.0.0   # 取得元を明示する�
   changes or your local uncommitted changes. When you answer, state which commit's graph you used.
 - When the resolution stops (detached HEAD, two or more PRs, a cycle, no published branch reached), when the shared graph is missing or expired, or when `gh`
   has no authentication, relay the output as is and stop. Do not guess and pick another branch.
-- The fetch destination is `tmp/graphify/shared/<artifact の ID>/`. Ask with the `GRAPH=` the output shows (step 2).
+- The fetch destination is `tmp/graphify/shared/<artifact-id>/`. Ask with the `GRAPH=` the output shows (step 2).
 
 To ask with your local changes included, build the graph locally.
 

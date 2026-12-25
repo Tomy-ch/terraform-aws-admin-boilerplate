@@ -21,14 +21,14 @@ When asked about repository facts in general, point to `$repo-truth`.
 
 To ask about the structure of the work's base (the Pull Request's base), fetch the shared graph that CI built for each published branch
 with `make graphify-fetch`. The source is resolved in order from the working branch, the chain of open PR bases, then the tracking branch on `origin`.
-You can specify it explicitly with `GRAPHIFY_BRANCH=<公開ブランチ>`.
+You can specify it explicitly with `GRAPHIFY_BRANCH=<publish-branch>`.
 
 - Confirm that the source branch in the output (`取得元`) matches the work's base. If it differs, specify it again with `GRAPHIFY_BRANCH`.
 - Check the generating commit in the output (`生成元の commit`) against the commit you are examining. Later changes and uncommitted changes are not included.
   When you answer, state which commit's graph you used.
 - When the resolution stops, when the shared graph is missing or expired, or when `gh` has no authentication, show the output and stop.
   Do not guess and pick another branch.
-- The fetch destination is `tmp/graphify/shared/<artifact の ID>/`. Ask with the `GRAPH=` the output shows.
+- The fetch destination is `tmp/graphify/shared/<artifact-id>/`. Ask with the `GRAPH=` the output shows.
 
 To ask with your local changes included, build the graph with one of the two, matching the runtime that is already set up.
 
