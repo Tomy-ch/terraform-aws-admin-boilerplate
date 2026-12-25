@@ -17,7 +17,7 @@ EC2.7・IAM.28・Config.1・EC2.172・SSM.6・SSM.7・EMR.2 はリージョン�
 
 1. リージョンごとの設定は、repository-wide/ADR-0209 (default-regions-for-regional-controls) の集合（`modules/default-regions` の出力）のすべてに、`for_each` と resource の `region = each.key` で置く。provider は1つのままにする。
 2. `modules/default-regions` が key を持たない partition では、`data.aws_partition` の postcondition で plan を止める。
-3. アカウントで有効なリージョンが集合の外を含むなら、`data.aws_regions`（引数なし）の postcondition で plan を止める。opt-in のリージョンが有効なアカウントには置けない。
+3. アカウントで有効なリージョンが集合の外を含むなら、`data.aws_regions`（引数なし）を参照する、リージョンごとの設定の resource の precondition で plan を止める。opt-in のリージョンが有効なアカウントには置けない。
 4. opt-in のリージョンの有効化は、メンバーの OU に付ける SCP で拒む。SCP の付け先は `organization-baseline` が持つ。管理アカウントには SCP が効かないので、管理アカウントの opt-in のリージョンは、決定3 の事後の検出だけになる。
 5. internal の module は、全リージョンへ置くリージョンごとの設定を `internal/regional-controls` に、アカウントに1つの設定を `internal/account-controls` にまとめ、集合を受けて `for_each` で展開する場所と、集合を受けない場所を module の境界で分ける。Config の記録は置くリージョンが使うリージョンなので、`internal/config-recorder` に分ける（account-baseline/ADR-0102 (config-recorder-in-every-account) 決定1）。ECR の registry のスキャンの設定も、`env` で有無が変わり、置くリージョンが使うリージョンなので、`internal/registry-scanning` に分ける（account-baseline/ADR-0104）。
 

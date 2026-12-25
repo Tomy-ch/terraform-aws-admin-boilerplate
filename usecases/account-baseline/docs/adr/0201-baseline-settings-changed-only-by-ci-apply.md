@@ -13,7 +13,7 @@ The settings that this use case places can be placed only once per account or pe
 
 account-baseline/ADR-0101 (default-regions-per-partition) decision 4 decided to deny enabling opt-in regions by SCP in order to close the set of regions.
 
-SCPs do not apply to the management account. The only SCP that makes the break-glass role an exception is `deny-state-write` (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9).
+SCPs do not apply to the management account. The only SCPs that make the break-glass role an exception are `deny-state-write` and the denial of requests outside the used regions in member accounts still being bootstrapped (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9).
 
 ## Decision
 
@@ -35,7 +35,7 @@ SCPs do not apply to the management account. The only SCP that makes the break-g
    | `ecr:PutRegistryScanningConfiguration` | The ECR registry scanning configuration (change to BASIC, changes of rules and filter, deletion. account-baseline/ADR-0104) |
 
 2. The exception of `deny-baseline-stop` is the CI apply role (`<project>-<env>-ci-apply`) of each member env (security, log-archive, dev, stg, prd), named with the env fixed. That role applies this use case, and it is also the path that restores the settings. The Actions of decision 1 are denied by one statement that has this exception.
-3. The break-glass role is not made an exception of `deny-baseline-stop`. This aligns with the decision that limits the SCPs that make break-glass an exception to `deny-state-write` (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9) and with `PLAN-ORG-05`, which protects it. Recovery when a setting breaks is done through the CI apply path. When the CI path is unusable, break-glass fixes the state and the CI path, and then the CI apply restores the setting.
+3. The break-glass role is not made an exception of `deny-baseline-stop`. This aligns with the decision that limits the SCPs that make break-glass an exception to `deny-state-write` and the bootstrap-time denial of requests outside the used regions (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9) and with `PLAN-ORG-05`, which protects it. Recovery when a setting breaks is done through the CI apply path. When the CI path is unusable, break-glass fixes the state and the CI path, and then the CI apply restores the setting.
 4. Enabling opt-in regions (`account:EnableRegion`) is denied without exception by the SCP `deny-enable-region` of `organization-baseline`. When using an opt-in region, the statement of this SCP is revised in the same change that changes the set of account-baseline/ADR-0101 (default-regions-per-partition). If it were also opened to the CI apply role, a region would become enabled before the set changes, and the detection of account-baseline/ADR-0101 (default-regions-per-partition) decision 3 would stop that account's plan.
 5. Both SCPs are attached to Security and Workloads, following organization-baseline/ADR-0101 (organizational-units-and-policies) decision 4.
 6. SCPs do not apply to the management account. Neither SCP can deny stopping the management account's settings or enabling opt-in regions there. Only the plan detection of account-baseline/ADR-0101 (default-regions-per-partition) decision 3 sees opt-in regions, after the fact.

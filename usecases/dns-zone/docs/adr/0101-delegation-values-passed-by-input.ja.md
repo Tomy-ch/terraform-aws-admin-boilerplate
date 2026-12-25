@@ -50,7 +50,7 @@ record の入力が Provider の表現の素通しになる（repository-wide/AD
 
 ## 影響
 
-- 子の zone の置換を許可の宣言で通したときは、同じ変更で prd の `delegations` を写し直す。
+- 子の zone の置換を許可の宣言で通すときは、置換の apply より先に prd の `delegations` からその子を外して apply し、新しい zone の apply の後に出力を写し直す（docs/setup/dns-zone.md）。
 
 ## 見直し条件
 

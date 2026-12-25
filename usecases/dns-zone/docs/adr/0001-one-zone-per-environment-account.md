@@ -36,7 +36,7 @@ One apply role writes to several accounts (repository-wide/ADR-0301 (least-privi
 ## Guarantee scope
 
 - `tests/composition.tftest.hcl` and `tests/contract.tftest.hcl` check the derivation of the zone name with a mock plan.
-- That creating the zone and the delegation succeeds on real AWS is confirmed when an env's workload root calls this use case, by the deployment branch apply of dev and stg, which are applied before prd (repository-wide/ADR-0401 (testing-policy) decision 5).
+- That creating the zone succeeds on real AWS is confirmed when an env's workload root calls this use case, by the deployment branch apply of dev and stg, which are applied before prd. Creating the delegation is confirmed by the prd apply after their outputs are copied (repository-wide/ADR-0401 (testing-policy) decision 5).
 - Not guaranteed: that destroy succeeds on real AWS, and that no resource other than the keys pending deletion (the us-east-1 query log key and the DNSSEC key) remains after destroy (repository-wide/ADR-0401 (testing-policy) decision 12).
 
 ## Verification

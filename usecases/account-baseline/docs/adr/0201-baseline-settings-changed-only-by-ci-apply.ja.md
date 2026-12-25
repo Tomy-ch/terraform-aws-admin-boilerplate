@@ -15,7 +15,7 @@ SCP の付け先は `organization-baseline` が持つ（organization-baseline/AD
 
 account-baseline/ADR-0101 (default-regions-per-partition) 決定4 は、リージョンの集合を閉じるために opt-in のリージョンの有効化を SCP で拒むとした。
 
-SCP は管理アカウントに効かない。break-glass の role を SCP の例外にするのは `deny-state-write` だけである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）。
+SCP は管理アカウントに効かない。break-glass の role を SCP の例外にするのは、`deny-state-write` と、立ち上げの中のメンバーアカウントでの使うリージョンの外への要求の拒否だけである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）。
 
 ## Decision
 
@@ -37,7 +37,7 @@ SCP は管理アカウントに効かない。break-glass の role を SCP の�
    | `ecr:PutRegistryScanningConfiguration` | ECR の registry のスキャンの設定（BASIC への変更、規則と filter の変更、削除。account-baseline/ADR-0104） |
 
 2. `deny-baseline-stop` の例外は、メンバーの env（security・log-archive・dev・stg・prd）ごとの CI の apply の role（`<project>-<env>-ci-apply`）とし、名前を env を固定して名指す。このユースケースを apply するのはその role であり、設定を戻す経路もそれである。決定1 の Action は、この例外を持つ1つの文で拒む。
-3. break-glass の role を `deny-baseline-stop` の例外にしない。break-glass を例外にする SCP を `deny-state-write` に限る決定（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）と、それを守る `PLAN-ORG-05` に揃える。設定が壊れたときの回復は、CI の apply の経路で行う。CI の経路が使えないときは、break-glass で state と CI の経路を直してから、CI の apply で戻す。
+3. break-glass の role を `deny-baseline-stop` の例外にしない。break-glass を例外にする SCP を `deny-state-write` と立ち上げの中の使うリージョンの外への要求の拒否に限る決定（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）と、それを守る `PLAN-ORG-05` に揃える。設定が壊れたときの回復は、CI の apply の経路で行う。CI の経路が使えないときは、break-glass で state と CI の経路を直してから、CI の apply で戻す。
 4. opt-in のリージョンの有効化（`account:EnableRegion`）を、`organization-baseline` の SCP `deny-enable-region` で、例外なしに拒む。opt-in のリージョンを使うときは、account-baseline/ADR-0101 (default-regions-per-partition) の集合を変える変更と同じ変更で、この SCP の文を改める。CI の apply の role にも開けると、集合を変える前にリージョンが有効になり、account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の検出でそのアカウントの plan が止まる。
 5. どちらの SCP も、organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4 に従い、Security・Workloads に付ける。
 6. 管理アカウントには SCP が効かない。管理アカウントの設定の停止と opt-in のリージョンの有効化は、どちらの SCP も拒めない。opt-in のリージョンは account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の plan の検出だけが事後に見る。
