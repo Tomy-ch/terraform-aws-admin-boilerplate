@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -71,6 +72,9 @@ type liveReviewer struct {
 }
 
 const reviewerTypeUser = "User"
+
+// differsSuffix は、宣言と実態の値が違う項目の名前の後ろに付ける所見の文。
+const differsSuffix = " が宣言と異なります"
 
 // liveVulnerabilityReporting は Private Vulnerability Reporting の実態。Public が偽なら Enabled は観測していない。
 type liveVulnerabilityReporting struct {
@@ -196,11 +200,11 @@ func diffRuleset(want map[string]any, got liveRuleset) rulesetDiff {
 			rd.Exceptions = append(rd.Exceptions, exceptions...)
 		case "bypass_actors":
 			if v, ok := got.Body[k]; ok && !subsetMatch(want[k], v) {
-				rd.Findings = append(rd.Findings, "bypass_actors が宣言と異なります")
+				rd.Findings = append(rd.Findings, "bypass_actors"+differsSuffix)
 			}
 		default:
 			if !subsetMatch(want[k], got.Body[k]) {
-				rd.Findings = append(rd.Findings, k+" が宣言と異なります")
+				rd.Findings = append(rd.Findings, k+differsSuffix)
 			}
 		}
 	}
@@ -225,16 +229,9 @@ func diffRules(want, got any) ([]string, []string) {
 		if subsetMatch(wantRules[t], g) {
 			continue
 		}
-		approval, others := true, true
-		if t == "pull_request" {
-			approval, others = splitApprovalCount(wantRules[t], g)
-		}
-		if others {
-			out = append(out, "ルール "+t+" が宣言と異なります"+contextDelta(wantRules[t], g))
-		}
-		if t == "pull_request" && approval {
-			exceptions = append(exceptions, "ルール pull_request の "+approvalCountKey+" が宣言と異なります")
-		}
+		f, e := diffChangedRule(t, wantRules[t], g)
+		out = append(out, f...)
+		exceptions = append(exceptions, e...)
 	}
 	for _, t := range sortedKeys(gotRules) {
 		if _, ok := wantRules[t]; !ok {
@@ -242,6 +239,23 @@ func diffRules(want, got any) ([]string, []string) {
 		}
 	}
 	return out, exceptions
+}
+
+// diffChangedRule は、宣言と実態で異なる type t のルールどうしの所見を、ほかの差分（1つ目）と ADR-0603 決定7 の
+// 例外に当たる承認者数の相違（2つ目）に分けて返します。どちらも高々1件である。
+func diffChangedRule(t string, want, got any) ([]string, []string) {
+	approval, others := true, true
+	if t == "pull_request" {
+		approval, others = splitApprovalCount(want, got)
+	}
+	var findings, exceptions []string
+	if others {
+		findings = append(findings, "ルール "+t+differsSuffix+contextDelta(want, got))
+	}
+	if t == "pull_request" && approval {
+		exceptions = append(exceptions, "ルール pull_request の "+approvalCountKey+differsSuffix)
+	}
+	return findings, exceptions
 }
 
 const approvalCountKey = "required_approving_review_count"
@@ -422,26 +436,27 @@ func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv, owner int64) envDiff {
 		ed.Put = true
 		ed.Findings = append(ed.Findings, "deployment branch policy が宣言のパターンだけを許す形ではありません")
 	}
+	diffPatterns(&ed, want.Patterns, got.Patterns)
+	return ed
+}
+
+// diffPatterns は、宣言のパターン want と実態のパターン got（名前から id を引く）の過不足を ed へ足します。足りない
+// ものは宣言の順に、余分なものは名前の昇順に並べる。
+func diffPatterns(ed *envDiff, want []string, got map[string]int64) {
 	wantSet := map[string]bool{}
-	for _, p := range want.Patterns {
+	for _, p := range want {
 		wantSet[p] = true
-		if _, ok := got.Patterns[p]; !ok {
+		if _, ok := got[p]; !ok {
 			ed.AddPatterns = append(ed.AddPatterns, p)
 			ed.Findings = append(ed.Findings, "パターン "+p+" がありません")
 		}
 	}
-	names := make([]string, 0, len(got.Patterns))
-	for name := range got.Patterns {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range slices.Sorted(maps.Keys(got)) {
 		if !wantSet[name] {
-			ed.RemovePatterns = append(ed.RemovePatterns, got.Patterns[name])
+			ed.RemovePatterns = append(ed.RemovePatterns, got[name])
 			ed.Findings = append(ed.Findings, "宣言に無いパターン "+name+" があります")
 		}
 	}
-	return ed
 }
 
 // diffReviewers は承認者の差分を返します。want が偽なら承認者を1件も持たないことを、真なら承認者がちょうど所有者
@@ -527,27 +542,40 @@ const (
 // 差分が無いか、only がその2つのどちらでもなければ空を返します。ruleset は宣言の順に、無ければ POST、ずれていれば
 // PUT を組みます。宣言に無い ruleset と environment を消す要求は組みません。
 func planRequests(d diff, want desired, repo, only string) []request {
-	var out []request
-	base := "/repos/" + repo
+	base := reposPrefix + repo
 	switch only {
 	case onlyRuleset:
-		bodies := map[string]map[string]any{}
-		for _, r := range want.Rulesets {
-			bodies[r.Name] = r.Body
-		}
-		for _, rd := range d.Rulesets {
-			switch {
-			case rd.Missing:
-				out = append(out, request{Method: "POST", Path: base + "/rulesets", Body: bodies[rd.Name]})
-			case len(rd.Findings) > 0 || len(rd.Exceptions) > 0:
-				out = append(out, request{Method: "PUT", Path: fmt.Sprintf("%s/rulesets/%d", base, rd.ID), Body: bodies[rd.Name]})
-			}
-		}
-		return out
+		return rulesetRequests(d, want, base)
 	case onlyEnvironments:
+		return envRequests(d, want, base)
 	default:
 		return nil
 	}
+}
+
+// rulesetRequests は、ruleset の差分を宣言の順に、無ければ POST、ずれていれば PUT の要求へ変えます。base は
+// リポジトリの API の path である。
+func rulesetRequests(d diff, want desired, base string) []request {
+	var out []request
+	bodies := map[string]map[string]any{}
+	for _, r := range want.Rulesets {
+		bodies[r.Name] = r.Body
+	}
+	for _, rd := range d.Rulesets {
+		switch {
+		case rd.Missing:
+			out = append(out, request{Method: "POST", Path: base + "/rulesets", Body: bodies[rd.Name]})
+		case len(rd.Findings) > 0 || len(rd.Exceptions) > 0:
+			out = append(out, request{Method: "PUT", Path: fmt.Sprintf("%s/rulesets/%d", base, rd.ID), Body: bodies[rd.Name]})
+		}
+	}
+	return out
+}
+
+// envRequests は、environment の差分ごとに、本体の PUT、余分なパターンの DELETE、足りないパターンの POST の順で
+// 要求を組みます。base はリポジトリの API の path である。
+func envRequests(d diff, want desired, base string) []request {
+	var out []request
 	patterns := map[string][]string{}
 	gated := map[string]bool{}
 	for _, e := range want.Envs {
@@ -557,22 +585,7 @@ func planRequests(d diff, want desired, repo, only string) []request {
 	for _, ed := range d.Envs {
 		envPath := base + "/environments/" + url.PathEscape(ed.Name)
 		if ed.Put {
-			var policy *branchPolicy
-			if patterns[ed.Name] != nil {
-				policy = &customOnly
-			}
-			// 承認者を持たない environment は null を送り、実在の承認者を外す。
-			var reviewers any
-			if gated[ed.Name] {
-				reviewers = []map[string]any{{"type": reviewerTypeUser, "id": want.OwnerID}}
-			}
-			out = append(out, request{Method: "PUT", Path: envPath, Body: map[string]any{
-				"wait_timer":               0,
-				"prevent_self_review":      false,
-				"reviewers":                reviewers,
-				"deployment_branch_policy": policy,
-				"can_admins_bypass":        false,
-			}})
+			out = append(out, envPutRequest(envPath, patterns[ed.Name] != nil, gated[ed.Name], want.OwnerID))
 		}
 		for _, id := range ed.RemovePatterns {
 			out = append(out, request{Method: "DELETE", Path: fmt.Sprintf("%s/deployment-branch-policies/%d", envPath, id)})
@@ -585,4 +598,25 @@ func planRequests(d diff, want desired, repo, only string) []request {
 		}
 	}
 	return out
+}
+
+// envPutRequest は、environment の本体を宣言の形へ書き換える PUT を組みます。custom は宣言のパターンだけを許す
+// policy を、gated はリポジトリの所有者 owner を承認者に持つことを表す。承認者を持たない environment は null を
+// 送り、実在の承認者を外す。
+func envPutRequest(envPath string, custom, gated bool, owner int64) request {
+	var policy *branchPolicy
+	if custom {
+		policy = &customOnly
+	}
+	var reviewers any
+	if gated {
+		reviewers = []map[string]any{{"type": reviewerTypeUser, "id": owner}}
+	}
+	return request{Method: "PUT", Path: envPath, Body: map[string]any{
+		"wait_timer":               0,
+		"prevent_self_review":      false,
+		"reviewers":                reviewers,
+		"deployment_branch_policy": policy,
+		"can_admins_bypass":        false,
+	}}
 }

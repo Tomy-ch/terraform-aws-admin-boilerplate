@@ -529,9 +529,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 				assert.Contains(t, out, want)
 			}
 			public := out + f.d.stderr.(*bytes.Buffer).String()
-			for _, secret := range []string{"deployment-identity", "ssoins-", idMember, "0123abcd"} {
-				assert.NotContains(t, public, secret)
-			}
+			assertNoSecrets(t, public, "deployment-identity", "ssoins-", idMember, "0123abcd")
 			for _, c := range f.callsOf(stepPermissionSetTag) {
 				assert.Contains(t, c, "profile=tabp-admin-ci-apply-identity region=ap-northeast-1")
 			}
@@ -548,6 +546,21 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			assert.Len(t, f.callsOf(stepBPAShow), 1)
 		})
 	})
+
+	t.Run("workload root の取り込み直しは -decl を渡しても VPC BPA の段のまま", func(t *testing.T) {
+		t.Parallel()
+		f := newReimportFlow(t, nil)
+		require.NoError(t, f.reimportPrepare())
+		require.NoError(t, f.step("ci-reimport-targets", "-state", f.state, "-decl", fileWith(t, idDecl(t, true))))
+		s := f.ciState()
+		assert.Equal(t, []string{"us-east-1", "us-west-2"}, s.BPARegions)
+		assert.Empty(t, s.IdentityTargets)
+		assert.True(t, slices.Contains(s.Done, stageReimportTargets))
+	})
+}
+
+func Test_identityRecoveryFlow_failure(t *testing.T) {
+	t.Parallel()
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -673,9 +686,7 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			require.ErrorIs(t, err, errIdentityMismatch)
 			assert.Empty(t, f.knob("untaint.log"))
 			public := f.stdout.String() + f.d.stderr.(*bytes.Buffer).String() + err.Error()
-			for _, secret := range []string{"deployment-identity", "aws-side-mark", "ssoins-", idMember, "0123abcd"} {
-				assert.NotContains(t, public, secret)
-			}
+			assertNoSecrets(t, public, "deployment-identity", "aws-side-mark", "ssoins-", idMember, "0123abcd")
 		})
 
 		t.Run("untaint が落ちれば、残りを外さずに止める", func(t *testing.T) {
@@ -712,17 +723,15 @@ func Test_identityRecoveryFlow(t *testing.T) {
 			assert.Empty(t, f.callsOf(stepBPAShow))
 		})
 	})
+}
 
-	t.Run("workload root の取り込み直しは -decl を渡しても VPC BPA の段のまま", func(t *testing.T) {
-		t.Parallel()
-		f := newReimportFlow(t, nil)
-		require.NoError(t, f.reimportPrepare())
-		require.NoError(t, f.step("ci-reimport-targets", "-state", f.state, "-decl", fileWith(t, idDecl(t, true))))
-		s := f.ciState()
-		assert.Equal(t, []string{"us-east-1", "us-west-2"}, s.BPARegions)
-		assert.Empty(t, s.IdentityTargets)
-		assert.True(t, slices.Contains(s.Done, stageReimportTargets))
-	})
+// assertNoSecrets は、公開の出力 public が secrets のどれも含まないことを確かめます。
+func assertNoSecrets(t *testing.T, public string, secrets ...string) {
+	t.Helper()
+
+	for _, secret := range secrets {
+		assert.NotContains(t, public, secret)
+	}
 }
 
 // idPrepared は、管理アカウントの identity root の取り込み直しの入口を prepare まで進めた段の state を返す。
