@@ -62,20 +62,19 @@ done
 
 case "$EFFORT" in high|xhigh) ;; *) echo "--effort は high|xhigh: $EFFORT" >&2; exit 2 ;; esac
 case "$GRANULARITY" in module|file) ;; *) echo "--granularity は module|file: $GRANULARITY" >&2; exit 2 ;; esac
-# --parallel を test の -gt と同じく十進の整数（前後の空白と符号を許し、64 bit の範囲を超えれば整数でない）として読み、
-# 2 以上なら並列で回す。整数でなければ逐次で回す。算術式は 08 を8進数として拒み、1+1 を 2 と読み、桁あふれを折り返すので、
-# 範囲を確かめた数字だけを 10# で渡す。xargs の子でも呼ぶので export -f の一覧に置く。
-parallel_on() {
-  [[ $PARALLEL =~ ^[[:space:]]*([+-]?)0*([0-9]+)[[:space:]]*$ ]] || return 1
-  local sign=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
-  [[ $sign != - ]] || return 1
-  # 64 bit の最大は 9223372036854775807（19 桁）。19 桁は先頭 18 桁と末尾 1 桁に分けて比べる。
-  (( ${#n} <= 19 )) || return 1
-  if (( ${#n} == 19 )); then
-    (( 10#${n:0:18} < 922337203685477580 || (10#${n:0:18} == 922337203685477580 && ${n:18} <= 7) )) || return 1
+# --parallel の正の十進の数を、数字だけの表記にそろえる（xargs -P は前後の空白・+・先頭のゼロを受け付けない）。2 以上なら、
+# xargs が受け付ける大きさか（上限は xargs の実装による）を warm-up を回す前に確かめる。2 以上かは桁数でも見るので、bash の
+# 整数の範囲を超える値も止められる。ワーカーの終了コードは単位の失敗（1）と上限（99）を含むので、xargs の起動の失敗とは
+# 後から見分けられない。負の数と数でない値はそのまま残し、逐次で回す。
+if [[ $PARALLEL =~ ^[[:space:]]*[+]?0*([0-9]+)[[:space:]]*$ ]]; then
+  PARALLEL=${BASH_REMATCH[1]}
+  if (( ${#PARALLEL} > 1 )) || [[ $PARALLEL != [01] ]]; then
+    xargs -P "$PARALLEL" true < /dev/null 2> /dev/null || { echo "--parallel は xargs -P が受け付ける数: $PARALLEL" >&2; exit 2; }
   fi
-  (( 10#$n > 1 ))
-}
+fi
+# 並列で回すか。上でそろえた後の PARALLEL が、xargs の受け付けた 2 以上の数のときだけ真になる。算術式は 08 を8進数として
+# 読むので 10# を付ける。xargs の子でも呼ぶので export -f の一覧に置く。
+parallel_on() { [[ $PARALLEL =~ ^[0-9]+$ ]] && (( 10#$PARALLEL > 1 )); }
 
 # ---- パス確定 ---------------------------------------------------------------
 REPO_ROOT="$(pwd)"
@@ -736,7 +735,7 @@ if parallel_on; then
   # 上限検知/CB で STOP_FLAG が立つと以降のワーカーは即 skip するためキューが速やかに枯れる。
   # 進行状況は per-unit 更新だと競合するため、開始時(既出)と終了時のみ更新する。
   export -f process_module run_one mod_id render log have cb_on_fail cb_reset parallel_on
-  export OUT STRUCT REPO_ROOT SRC PROMPTS EFFORT READONLY_TOOLS TIMEOUT_MIN MAX_TURNS \
+  export OUT OUTREL STRUCT REPO_ROOT SRC PROMPTS EFFORT READONLY_TOOLS TIMEOUT_MIN MAX_TURNS \
           BASIS STOP_FLAG PARALLEL LIMIT_WAIT ARCH_DOC \
           LIMIT_RE CB_FILE CB_FAST_SECS CB_THRESHOLD
   printf '%s\n' "${MODULES[@]}" \
