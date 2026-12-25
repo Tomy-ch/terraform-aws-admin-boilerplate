@@ -22,6 +22,9 @@ var (
 // s3ObjectBasis は、repository-wide/ADR-0301 決定11 の S3 object の但し書きを根拠にする行の basis。
 const s3ObjectBasis = "S3 object"
 
+// causeFormat は、誤りや問題の対象と原因を並べる書式です。
+const causeFormat = "%s: %v"
+
 // combo は、確定した行が名指す1つの文の組。condition は null だけを持つ（Condition の有る文は数える対象にならない）。
 type combo struct {
 	Address   string          `json:"address"`
@@ -73,7 +76,7 @@ func loadDecl(root string) (decl, error) {
 	}
 
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return decl{}, xerrors.Wrapf(errShape, "%s: %v", declPath, err)
+		return decl{}, xerrors.Wrapf(errShape, causeFormat, declPath, err)
 	}
 
 	d := file.PolicyPlan.Decl
@@ -162,22 +165,32 @@ func validateStatements(d decl) error {
 	}
 
 	for _, s := range d.Statements {
-		if len(s.Roots) == 0 {
-			return xerrors.Wrapf(errShape, "行 %s の %s の roots が空です", s.Address, s.Sid)
+		if err := validateStatementRow(s, d); err != nil {
+			return err
 		}
+	}
 
-		for _, r := range s.Roots {
-			if !slices.Contains(d.Roots, r) {
-				return xerrors.Wrapf(errShape, "行 %s の %s の root %s が roots にありません", s.Address, s.Sid, r)
-			}
+	return nil
+}
+
+// validateStatementRow は、行 s の roots が空でなく宣言の roots の中だけを名指し、basis が exception_rows の ID、S3 object、
+// groups_in_progress の群のどれかであるかを検めます。外れれば errShape です。
+func validateStatementRow(s row, d decl) error {
+	if len(s.Roots) == 0 {
+		return xerrors.Wrapf(errShape, "行 %s の %s の roots が空です", s.Address, s.Sid)
+	}
+
+	for _, r := range s.Roots {
+		if !slices.Contains(d.Roots, r) {
+			return xerrors.Wrapf(errShape, "行 %s の %s の root %s が roots にありません", s.Address, s.Sid, r)
 		}
+	}
 
-		_, exception := d.ExceptionRows[s.Basis]
-		m := groupBasisRe.FindStringSubmatch(s.Basis)
+	_, exception := d.ExceptionRows[s.Basis]
+	m := groupBasisRe.FindStringSubmatch(s.Basis)
 
-		if !exception && s.Basis != s3ObjectBasis && (m == nil || !slices.Contains(d.GroupsInProgress, m[1])) {
-			return xerrors.Wrapf(errShape, "行 %s の %s の basis %q は、exception_rows の ID、S3 object、groups_in_progress の群のどれでもありません", s.Address, s.Sid, s.Basis)
-		}
+	if !exception && s.Basis != s3ObjectBasis && (m == nil || !slices.Contains(d.GroupsInProgress, m[1])) {
+		return xerrors.Wrapf(errShape, "行 %s の %s の basis %q は、exception_rows の ID、S3 object、groups_in_progress の群のどれでもありません", s.Address, s.Sid, s.Basis)
 	}
 
 	return nil

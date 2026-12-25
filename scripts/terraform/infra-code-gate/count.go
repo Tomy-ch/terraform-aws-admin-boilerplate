@@ -83,11 +83,11 @@ func runCount(args []string, repo string, out io.Writer) error {
 func readResults(p string) ([]conftestResult, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	var results []conftestResult
 	if err := json.Unmarshal(raw, &results); err != nil {
-		return nil, xerrors.Wrapf(errResults, "%s: %v", p, err)
+		return nil, xerrors.Wrapf(errResults, pathCauseFormat, p, err)
 	}
 	return results, nil
 }
@@ -118,7 +118,7 @@ func walkConfigs(repo string, roots []string) ([]string, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の走査", root)
+			return nil, xerrors.Wrapf(err, walkingFormat, root)
 		}
 	}
 	slices.Sort(files)

@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -162,6 +164,14 @@ func buildRepo(t *testing.T) string {
 		}
 	}
 	return repo
+}
+
+// assertUncoveredInputs は、runDecl の出力 out が、inputs のそれぞれを検出の検査の paths が覆わない違反として持つことを確かめる。
+func assertUncoveredInputs(t *testing.T, out string, inputs []string) {
+	t.Helper()
+	for _, in := range inputs {
+		assert.Contains(t, out, "検出が読む "+in+" の変化")
+	}
 }
 
 func Test_runDecl(t *testing.T) {
@@ -403,9 +413,7 @@ func Test_runDecl(t *testing.T) {
 				writeFile(t, filepath.Join(repo, checksdecl.File), checksWith(slices.DeleteFunc(slices.Clone(gatePathsOK), func(p string) bool { return p == pattern })))
 				var out bytes.Buffer
 				require.ErrorIs(t, runDecl([]string{"-decl", testDeclPath}, repo, &out), errViolations)
-				for _, in := range inputs {
-					assert.Contains(t, out.String(), "検出が読む "+in+" の変化")
-				}
+				assertUncoveredInputs(t, out.String(), inputs)
 			})
 		}
 		for name, tt := range tests {
@@ -1432,4 +1440,237 @@ func Test_checkCovered(t *testing.T) {
 			{File: "CODEOWNERS", Line: 1, Message: "other.mk に当たる行がありません（ADR-0103 決定14）"},
 		}, got)
 	})
+}
+
+func Test_typeMessages(t *testing.T) {
+	t.Parallel()
+
+	got := typeMessages(map[string]typeClass{
+		"resource.ok":   {ExecutesCode: ptr(true), BodyArgs: []string{"b"}},
+		"resource.args": {ExecutesCode: ptr(false), PathArgs: []string{"p"}},
+		"bad key":       {},
+		"resource.none": {ExecutesCode: ptr(false)},
+	})
+	assert.Equal(t, []string{
+		`型の分類の行 "bad key" が ` + "`<種別>.<型>`" + ` の形ではありません`,
+		"型の分類の行 bad key に executes_code がありません",
+		"型の分類の行 resource.args はコードを実行させないのに、引数を名指しています",
+	}, got)
+	assert.Empty(t, typeMessages(nil))
+}
+
+func Test_languageMessages(t *testing.T) {
+	t.Parallel()
+
+	got := languageMessages(map[string]language{
+		"go":     {Contexts: []string{"go-test"}},
+		"python": {Contexts: []string{"python-test", "python-lint"}},
+		"ruby":   {},
+	}, []string{"go-test", "python-test"})
+	assert.Equal(t, []string{
+		"言語 python の context python-lint が required の検査の workflow の job にありません（ADR-0103 決定18）",
+		"言語 ruby に lint と test の required context がありません（ADR-0103 決定18）",
+	}, got)
+}
+
+func Test_allowlistMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("識別の形・重複・owner を項目の順に見る", func(t *testing.T) {
+		t.Parallel()
+		d := &declaration{Allowlist: []item{
+			{ID: "usecases/x#resource.aws_lambda_function.g", Owner: "external", Repository: "github.com/org/app"},
+			{ID: "usecases/x#resource.aws_lambda_function.g", Owner: "external", Repository: "github.com/org/app"},
+			{ID: "bad", Owner: "nobody"},
+		}}
+		got, err := allowlistMessages(t.TempDir(), d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"項目 usecases/x#resource.aws_lambda_function.g が2回現れます",
+			`項目 "bad" の識別が ` + "`<module のディレクトリ>#<種別>.<型>.<名前>`" + ` の形ではありません`,
+			`項目 bad の owner "nobody" は repository か external のどちらかです`,
+		}, got)
+	})
+
+	t.Run("本リポジトリ所有の項目の ADR を読めなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		d := &declaration{Allowlist: []item{{ID: "a#resource.t.n", Owner: "repository", Source: "s", Language: "go", ADR: "x/y"}}}
+		repo := t.TempDir()
+		writeFile(t, filepath.Join(repo, "usecases/x/docs/adr"), "x")
+		_, err := allowlistMessages(repo, d)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+	})
+}
+
+func Test_repositoryItemMessages(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "usecases/x/internal/fn/src/handler.py"), "x")
+	writeFile(t, filepath.Join(repo, "usecases/x/docs/adr/0001-fn-runtime.md"), acceptedADR)
+	ok := item{ID: "i", Owner: "repository", Source: "usecases/x/internal/fn/src", Language: "python", ADR: "x/fn-runtime"}
+	languages := map[string]language{"python": {}}
+
+	t.Run("揃った項目は違反なし", func(t *testing.T) {
+		t.Parallel()
+		got, err := repositoryItemMessages(repo, languages, ok)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("repository を持ち source を欠けば、その2つだけを返す", func(t *testing.T) {
+		t.Parallel()
+		it := ok
+		it.Repository, it.Source = "github.com/o/r", ""
+		got, err := repositoryItemMessages(repo, languages, it)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"項目 i は本リポジトリ所有なのに repository を持っています",
+			"項目 i は本リポジトリ所有なので、source・language・adr を要します（ADR-0103 決定12）",
+		}, got)
+	})
+
+	t.Run("所在・言語・ADR の違反に項目の識別を付けて返す", func(t *testing.T) {
+		t.Parallel()
+		it := ok
+		it.Source, it.Language, it.ADR = "usecases/x/internal/none", "ruby", "x/none"
+		got, err := repositoryItemMessages(repo, languages, it)
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		assert.Equal(t, "項目 i: ソースの所在 usecases/x/internal/none が実在しません", got[0])
+		assert.Equal(t, "項目 i の言語 ruby が言語の対応にありません（ADR-0103 決定18）", got[1])
+		assert.Contains(t, got[2], "項目 i: ADR x/none")
+	})
+
+	t.Run("ADR を読めなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		broken := t.TempDir()
+		writeFile(t, filepath.Join(broken, "usecases/x/internal/fn/src/handler.py"), "x")
+		writeFile(t, filepath.Join(broken, "usecases/x/docs/adr"), "x")
+		_, err := repositoryItemMessages(broken, languages, ok)
+		require.ErrorIs(t, err, syscall.ENOTDIR)
+	})
+}
+
+func Test_externalItemMessages(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, externalItemMessages(item{ID: "e", Repository: "github.com/org/app"}))
+	assert.Equal(t, []string{
+		"項目 e は外部所有なのに source・language・adr のいずれかを持っています",
+		"項目 e は外部所有なので、ソースを持つリポジトリ（`<host>/<owner>/<repo>`）を要します（ADR-0103 決定12）",
+	}, externalItemMessages(item{ID: "e", ADR: "x/y", Repository: "nope"}))
+}
+
+func Test_resolveSource(t *testing.T) {
+	t.Parallel()
+
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "usecases/x/src/a.py"), "x")
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(repo, "usecases/x/out")))
+	realRepo, err := filepath.EvalSymlinks(repo)
+	require.NoError(t, err)
+
+	t.Run("リポジトリ内の所在は実体のパスを返す", func(t *testing.T) {
+		t.Parallel()
+		got, msg := resolveSource(repo, "usecases/x/src")
+		assert.Empty(t, msg)
+		assert.Equal(t, filepath.Join(realRepo, "usecases/x/src"), got)
+	})
+
+	for name, c := range map[string]struct{ src, want string }{
+		"正規化されていないパス":  {"usecases/./x/src", "正規化した相対パスではありません"},
+		"ユースケースの全体":    {"usecases/x", "全体を指しています"},
+		"実在しない所在":      {"usecases/x/none", "実在しません"},
+		"外を指す symlink": {"usecases/x/out", "リポジトリの外か root そのもの"},
+	} {
+		t.Run(name+"は違反の文だけを返す", func(t *testing.T) {
+			t.Parallel()
+			got, msg := resolveSource(repo, c.src)
+			assert.Empty(t, got)
+			assert.Contains(t, msg, c.want)
+		})
+	}
+}
+
+func Test_sourceDirMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("コードを持ち違反の無いディレクトリは空", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "a.py"), "x")
+		assert.Empty(t, sourceDirMessages(dir, "s"))
+	})
+
+	t.Run("構成ファイルを、所在からの名前で違反にする", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "sub/main.tf"), "x")
+		assert.Equal(t, []string{"所在が Terraform の構成ファイル s/sub/main.tf を含みます。所在が module の全体を指しています"}, sourceDirMessages(dir, "s"))
+	})
+
+	t.Run("コードのファイルが無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "README.md"), "x")
+		assert.Equal(t, []string{"ソースの所在 s はコードのファイルを1つも含みません"}, sourceDirMessages(dir, "s"))
+	})
+
+	t.Run("走査できなければ違反で、コードの有無は問わない", func(t *testing.T) {
+		t.Parallel()
+		got := sourceDirMessages(filepath.Join(t.TempDir(), "missing"), "s")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "ソースの所在 s を走査できません")
+	})
+}
+
+func Test_sourceEntry(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.py"), "x")
+	writeFile(t, filepath.Join(dir, ".hidden"), "x")
+	writeFile(t, filepath.Join(dir, "README.MD"), "x")
+	writeFile(t, filepath.Join(dir, "main.tf.json"), "x")
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join(dir, "a.py"), filepath.Join(dir, "in.py")))
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "out")))
+	realDir, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	entries := map[string]fs.DirEntry{}
+	des, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range des {
+		entries[e.Name()] = e
+	}
+
+	for name, c := range map[string]struct {
+		entry string
+		code  bool
+		msg   string
+	}{
+		"コードのファイルは数え、違反なし":          {"a.py", true, ""},
+		"隠しファイルは数えない":               {".hidden", false, ""},
+		"大文字の .MD も文書として数えない":       {"README.MD", false, ""},
+		"ディレクトリは数えない":               {"sub", false, ""},
+		"構成ファイルは数え、違反":              {"main.tf.json", true, "所在が Terraform の構成ファイル r/main.tf.json を含みます。所在が module の全体を指しています"},
+		"所在の内側を指す symlink は数え、違反なし": {"in.py", true, ""},
+		"所在の外を指す symlink は違反":       {"out", true, "r/out は所在の外を指す symlink です"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			code, msg := sourceEntry(realDir, filepath.Join(realDir, c.entry), "r/"+c.entry, entries[c.entry])
+			assert.Equal(t, c.code, code)
+			assert.Equal(t, c.msg, msg)
+		})
+	}
+}
+
+func Test_moduleDirs(t *testing.T) {
+	t.Parallel()
+
+	got := moduleDirs([]string{"example.com/m", "example.com/m/lib/a", "fmt", "example.com/mx/b"}, "example.com/m", "scripts")
+	assert.Equal(t, []string{"scripts", "scripts/lib/a"}, got)
+	assert.Empty(t, moduleDirs([]string{"fmt"}, "example.com/m", "scripts"))
 }

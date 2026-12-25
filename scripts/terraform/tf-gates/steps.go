@@ -98,95 +98,124 @@ func runEachN(name string, targets []target, w io.Writer, detect []int, jobs int
 // runEachStatus は [runEachN] と同じく走らせ、targets の順に、対象ごとの結果も返します。走って 0 で終わった対象は
 // Success、落ちたディレクトリとして数えた対象は Failure、起動しなかったか、打ち切りの原因になった対象は NotRun です。
 func runEachStatus(name string, targets []target, w io.Writer, detect []int, jobs int, cmdOf func(target) *exec.Cmd) ([]unitresult.Status, error) {
-	type outcome struct {
-		done bool
-		out  bytes.Buffer
-		code int
-		err  error
+	run := &eachRun{
+		name: name, targets: targets, w: w, detect: detect,
+		results:  make([]eachOutcome, len(targets)),
+		statuses: make([]unitresult.Status, len(targets)),
 	}
-	results := make([]outcome, len(targets))
-	var (
-		mu       sync.Mutex
-		next     int
-		failed   []string
-		abortErr error
-		writeErr error
-	)
-	abort := func(err error, t target) error {
-		if len(failed) > 0 {
-			return xerrors.Wrapf(err, "%s: %s で打ち切りました（それまでに落ちたディレクトリ: %s）", name, t.path, strings.Join(failed, " "))
-		}
-
-		return xerrors.Wrapf(err, "%s: %s で打ち切りました", name, t.path)
+	for i := range run.statuses {
+		run.statuses[i] = unitresult.NotRun
 	}
-	notDetected := func(code int) bool { return code != 0 && len(detect) > 0 && !slices.Contains(detect, code) }
-	// emit は、終わった対象を targets の順に流します。mu を持って呼びます。
-	put := func(b []byte, t target, stop func()) {
-		if _, err := w.Write(b); err != nil && writeErr == nil {
-			writeErr = xerrors.Wrapf(errTool, "%s: %s の出力を流せません: %v", name, t.path, err)
-			stop()
-		}
-	}
-	// statuses は targets の順の判定。打ち切り（起動の失敗・検出でない終了コード・出力の失敗）の対象と、その後の対象は、
-	// 並行に走り終えていても NotRun のまま残す。
-	statuses := make([]unitresult.Status, len(targets))
-	for i := range statuses {
-		statuses[i] = unitresult.NotRun
-	}
-	emit := func(stop func()) {
-		for next < len(results) && results[next].done {
-			r, t := &results[next], targets[next]
-			put(r.out.Bytes(), t, stop)
-			r.out = bytes.Buffer{}
-			ok := abortErr == nil && writeErr == nil
-			switch {
-			case abortErr != nil:
-			case r.err != nil:
-				abortErr = abort(r.err, t)
-			case notDetected(r.code):
-				abortErr = abort(xerrors.Wrapf(errToolFailed, "exit status %d", r.code), t)
-			case r.code != 0:
-				put(fmt.Appendf(nil, "%s: %s: exit status %d\n", name, t.path, r.code), t, stop)
-				failed = append(failed, t.path)
-				if ok && writeErr == nil {
-					statuses[next] = unitresult.Failure
-				}
-			default:
-				if ok {
-					statuses[next] = unitresult.Success
-				}
-			}
-			next++
-		}
-	}
+	var mu sync.Mutex
 	dispatched := forEachBounded(len(targets), jobs, func(i int, stop func()) {
-		r := &results[i]
+		r := &run.results[i]
 		cmd := cmdOf(targets[i])
 		cmd.Stdout, cmd.Stderr = &r.out, &r.out
 		code, err := toolrun.Exec(cmd)
-		if err != nil || notDetected(code) {
+		if err != nil || run.notDetected(code) {
 			stop()
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		r.done, r.code, r.err = true, code, err
-		emit(stop)
+		run.emit(stop)
 	})
-	if abortErr != nil || writeErr != nil {
-		return statuses, xerrors.Join(abortErr, writeErr)
+
+	return run.statuses, run.finish(dispatched)
+}
+
+// eachOutcome は、1つの対象を走らせた結果です。done は走り終えたかです。
+type eachOutcome struct {
+	done bool
+	out  bytes.Buffer
+	code int
+	err  error
+}
+
+// eachRun は [runEachStatus] の1回の状態です。results 以降の欄は、並行に走る間は呼び出し側の排他を持って触ります。
+type eachRun struct {
+	name    string
+	targets []target
+	w       io.Writer
+	detect  []int
+	results []eachOutcome
+	// statuses は targets の順の判定。打ち切り（起動の失敗・検出でない終了コード・出力の失敗）の対象と、その後の対象は、
+	// 並行に走り終えていても NotRun のまま残す。
+	statuses []unitresult.Status
+	next     int
+	failed   []string
+	abortErr error
+	writeErr error
+}
+
+// abort は、対象 t で打ち切ったことを err に添えます。それまでに落ちたディレクトリがあれば文面に並べます。
+func (r *eachRun) abort(err error, t target) error {
+	if len(r.failed) > 0 {
+		return xerrors.Wrapf(err, "%s: %s で打ち切りました（それまでに落ちたディレクトリ: %s）", r.name, t.path, strings.Join(r.failed, " "))
 	}
-	if dispatched != len(targets) || next != len(targets) {
-		return statuses, xerrors.Wrapf(errTool, "%s: %d 件のうち %d 件しか結果を受けていません", name, len(targets), next)
+
+	return xerrors.Wrapf(err, "%s: %s で打ち切りました", r.name, t.path)
+}
+
+// notDetected は、code が 0 でなく、検出の終了コード（detect）を指定しているのにそのどれでもないかを返します。
+func (r *eachRun) notDetected(code int) bool {
+	return code != 0 && len(r.detect) > 0 && !slices.Contains(r.detect, code)
+}
+
+// put は b を w へ流します。最初に流せなかったときだけ、その誤りを writeErr に残して stop を呼びます。
+func (r *eachRun) put(b []byte, t target, stop func()) {
+	if _, err := r.w.Write(b); err != nil && r.writeErr == nil {
+		r.writeErr = xerrors.Wrapf(errTool, "%s: %s の出力を流せません: %v", r.name, t.path, err)
+		stop()
 	}
-	if len(failed) > 0 {
-		if _, err := fmt.Fprintf(w, "❌ %s が落ちたディレクトリ: %s\n", name, strings.Join(failed, " ")); err != nil {
-			return statuses, xerrors.Wrapf(errTool, "%s: 落ちたディレクトリの報告を流せません: %v", name, err)
+}
+
+// emit は、終わった対象を targets の順に流し、判定を statuses へ、落ちたディレクトリを failed へ書きます。
+func (r *eachRun) emit(stop func()) {
+	for r.next < len(r.results) && r.results[r.next].done {
+		o, t := &r.results[r.next], r.targets[r.next]
+		r.put(o.out.Bytes(), t, stop)
+		o.out = bytes.Buffer{}
+		ok := r.abortErr == nil && r.writeErr == nil
+		switch {
+		case r.abortErr != nil:
+		case o.err != nil:
+			r.abortErr = r.abort(o.err, t)
+		case r.notDetected(o.code):
+			r.abortErr = r.abort(xerrors.Wrapf(errToolFailed, "exit status %d", o.code), t)
+		case o.code != 0:
+			r.put(fmt.Appendf(nil, "%s: %s: exit status %d\n", r.name, t.path, o.code), t, stop)
+			r.failed = append(r.failed, t.path)
+			if ok && r.writeErr == nil {
+				r.statuses[r.next] = unitresult.Failure
+			}
+		default:
+			if ok {
+				r.statuses[r.next] = unitresult.Success
+			}
+		}
+		r.next++
+	}
+}
+
+// finish は、dispatched 件を起動して全部を走り終えた後の結果を返します。打ち切りと出力の失敗、結果を受けていない
+// 対象、落ちたディレクトリの順に見て、どれも無ければ nil です。
+func (r *eachRun) finish(dispatched int) error {
+	if r.abortErr != nil || r.writeErr != nil {
+		return xerrors.Join(r.abortErr, r.writeErr)
+	}
+	if dispatched != len(r.targets) || r.next != len(r.targets) {
+		return xerrors.Wrapf(errTool, "%s: %d 件のうち %d 件しか結果を受けていません", r.name, len(r.targets), r.next)
+	}
+	if len(r.failed) > 0 {
+		if _, err := fmt.Fprintf(r.w, "❌ %s が落ちたディレクトリ: %s\n", r.name, strings.Join(r.failed, " ")); err != nil {
+			return xerrors.Wrapf(errTool, "%s: 落ちたディレクトリの報告を流せません: %v", r.name, err)
 		}
 
-		return statuses, xerrors.Wrapf(errDirsFailed, "%s: %d 件", name, len(failed))
+		return xerrors.Wrapf(errDirsFailed, "%s: %d 件", r.name, len(r.failed))
 	}
 
-	return statuses, nil
+	return nil
 }
 
 // runEachUnits は [runEachStatus] で走らせ、units が空でなければ、対象ごとの結果を units へ書きます（name を段とし、
@@ -318,7 +347,7 @@ func initTargets(data string, targets []target, w io.Writer, tool toolFunc, c *c
 	}
 
 	return runEach("tf-init", targets, w, nil, func(t target) *exec.Cmd {
-		return tool(context.Background(), t.path, tfexec.Env(os.Environ(), "TF_DATA_DIR="+tfexec.DataDir(data, t.rel)), stepInitReadonly)
+		return tool(context.Background(), t.path, tfexec.Env(os.Environ(), tfDataDirEnv+tfexec.DataDir(data, t.rel)), stepInitReadonly)
 	})
 }
 
@@ -364,21 +393,47 @@ func runValidate(args []string, w io.Writer, tool toolFunc, canary canaryFunc, r
 // 古い一覧が残らないようにします。
 func validateTargets(data, out string, targets []target, jobs int, tool toolFunc) error {
 	if err := os.MkdirAll(out, 0o750); err != nil {
-		return xerrors.Wrapf(err, "%s の作成", out)
+		return xerrors.Wrapf(err, msgCreate, out)
 	}
 	manifestPath := filepath.Join(out, "manifest.tsv")
 	if err := os.Remove(manifestPath); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
 		return xerrors.Wrapf(err, "%s の削除", manifestPath)
 	}
-	var plain, stubbed []int
+	plain, stubbed, err := splitByAliases(targets)
+	if err != nil {
+		return err
+	}
+	results := make([]validateResult, len(targets))
+	ran := make([]bool, len(targets))
+	one := func(i int) validateResult { return validateOne(data, out, i, targets[i], tool) }
+	if validateBatch(plain, jobs, one, results, ran) {
+		validateBatch(stubbed, 1, one, results, ran)
+	}
+	if err := checkValidateRan(results, ran); err != nil {
+		return err
+	}
+	var manifest strings.Builder
+	for i, r := range results {
+		fmt.Fprintf(&manifest, "%s\t%d\t%s\t%s\n", targets[i].path, r.code, r.jsonPath, r.errPath)
+	}
+	if err := os.WriteFile(manifestPath, []byte(manifest.String()), 0o600); err != nil {
+		return xerrors.Wrapf(err, "%s の書き込み", manifestPath)
+	}
+
+	return nil
+}
+
+// splitByAliases は、targets の添字を、configuration_aliases を宣言しないもの（plain）と宣言するもの（stubbed）に
+// 分けて、targets の順で返します。前の起動の空の provider の宣言が残っているか、宣言を読めなければ [errAliasStub] です。
+func splitByAliases(targets []target) (plain, stubbed []int, err error) {
 	for i, t := range targets {
 		// 前の起動の残りは、構文が壊れていても、構成として読む前に名指す。
 		if _, err := os.Lstat(filepath.Join(t.path, aliasStubFile)); err == nil {
-			return xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", filepath.Join(t.path, aliasStubFile))
+			return nil, nil, xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", filepath.Join(t.path, aliasStubFile))
 		}
 		aliases, err := configurationAliases(t.path)
 		if err != nil {
-			return xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", t.path, err)
+			return nil, nil, xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", t.path, err)
 		}
 		if len(aliases) > 0 {
 			stubbed = append(stubbed, i)
@@ -386,31 +441,35 @@ func validateTargets(data, out string, targets []target, jobs int, tool toolFunc
 			plain = append(plain, i)
 		}
 	}
-	results := make([]validateResult, len(targets))
-	ran := make([]bool, len(targets))
-	run := func(indices []int, j int) bool {
-		dispatched := forEachBounded(len(indices), j, func(k int, stop func()) {
-			i := indices[k]
-			results[i] = validateOne(data, out, i, targets[i], tool)
-			ran[i] = true
-			if results[i].err != nil {
-				stop()
-			}
-		})
-		for _, i := range indices[:dispatched] {
-			if results[i].err != nil {
-				return false
-			}
-		}
 
-		return dispatched == len(indices)
+	return plain, stubbed, nil
+}
+
+// validateBatch は、indices の対象を one で同時に j 本まで走らせ、結果を results へ、走らせたことを ran へ添字で
+// 書きます。どれかが検査を成り立たせられなければ新しい対象を起動しません。すべてを起動し、どれも成り立ったときだけ true です。
+func validateBatch(indices []int, j int, one func(i int) validateResult, results []validateResult, ran []bool) bool {
+	dispatched := forEachBounded(len(indices), j, func(k int, stop func()) {
+		i := indices[k]
+		results[i] = one(i)
+		ran[i] = true
+		if results[i].err != nil {
+			stop()
+		}
+	})
+	for _, i := range indices[:dispatched] {
+		if results[i].err != nil {
+			return false
+		}
 	}
-	if run(plain, jobs) {
-		run(stubbed, 1)
-	}
-	var manifest strings.Builder
+
+	return dispatched == len(indices)
+}
+
+// checkValidateRan は、走らせた対象のうち添字の順で最初の検査を成り立たせられなかった誤りを返します。どれも成り立ち、
+// 走らせていない対象があれば [errTool] です。
+func checkValidateRan(results []validateResult, ran []bool) error {
 	count := 0
-	for i := range targets {
+	for i := range results {
 		if !ran[i] {
 			continue
 		}
@@ -419,14 +478,8 @@ func validateTargets(data, out string, targets []target, jobs int, tool toolFunc
 			return results[i].err
 		}
 	}
-	if count != len(targets) {
-		return xerrors.Wrapf(errTool, "validate: %d 件のうち %d 件しか起動していません", len(targets), count)
-	}
-	for i, r := range results {
-		fmt.Fprintf(&manifest, "%s\t%d\t%s\t%s\n", targets[i].path, r.code, r.jsonPath, r.errPath)
-	}
-	if err := os.WriteFile(manifestPath, []byte(manifest.String()), 0o600); err != nil {
-		return xerrors.Wrapf(err, "%s の書き込み", manifestPath)
+	if count != len(results) {
+		return xerrors.Wrapf(errTool, "validate: %d 件のうち %d 件しか起動していません", len(results), count)
 	}
 
 	return nil
@@ -445,14 +498,14 @@ func validateOne(data, out string, i int, t target, tool toolFunc) (r validateRe
 	r.errPath = filepath.Join(out, strconv.Itoa(i+1)+".err")
 	stdout, err := os.Create(filepath.Clean(r.jsonPath))
 	if err != nil {
-		r.err = xerrors.Wrapf(err, "%s の作成", r.jsonPath)
+		r.err = xerrors.Wrapf(err, msgCreate, r.jsonPath)
 
 		return r
 	}
 	stderr, err := os.Create(filepath.Clean(r.errPath))
 	if err != nil {
 		_ = stdout.Close()
-		r.err = xerrors.Wrapf(err, "%s の作成", r.errPath)
+		r.err = xerrors.Wrapf(err, msgCreate, r.errPath)
 
 		return r
 	}
@@ -464,7 +517,7 @@ func validateOne(data, out string, i int, t target, tool toolFunc) (r validateRe
 
 		return r
 	}
-	cmd := tool(context.Background(), t.path, tfexec.Env(os.Environ(), "TF_DATA_DIR="+tfexec.DataDir(data, t.rel)), stepValidate)
+	cmd := tool(context.Background(), t.path, tfexec.Env(os.Environ(), tfDataDirEnv+tfexec.DataDir(data, t.rel)), stepValidate)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	code, err := toolrun.Exec(cmd)
 	_ = stdout.Close()
@@ -488,6 +541,12 @@ func validateOne(data, out string, i int, t target, tool toolFunc) (r validateRe
 	return r
 }
 
+// msgCreate は、ファイルかディレクトリを作れなかったときの文面です（パス）。
+const msgCreate = "%s の作成"
+
+// tfDataDirEnv は、対象ごとの TF_DATA_DIR を渡す環境変数の接頭辞です。
+const tfDataDirEnv = "TF_DATA_DIR="
+
 // aliasStubFile は、validate の間だけ置く、configuration_aliases の別名ごとの空の provider の宣言のファイルです。
 const aliasStubFile = "zz_tf_gates_configuration_aliases.tf"
 
@@ -503,7 +562,7 @@ func placeAliasStub(dir string) (func() error, error) {
 	if _, err := os.Lstat(p); err == nil {
 		return nil, xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", p)
 	} else if !xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrapf(errAliasStub, "%s: %v", p, err)
+		return nil, xerrors.Wrapf(errAliasStub, subjectCause, p, err)
 	}
 	aliases, err := configurationAliases(dir)
 	if err != nil {
@@ -576,7 +635,7 @@ func runTest(args []string, w io.Writer, tool toolFunc) error {
 	}
 
 	if err := runEachUnits("tf-test", units, tested, w, nil, jobs, func(t target) *exec.Cmd {
-		return tool(context.Background(), t.path, tfexec.Env(os.Environ(), "TF_DATA_DIR="+tfexec.DataDir(data, t.rel)), stepTest)
+		return tool(context.Background(), t.path, tfexec.Env(os.Environ(), tfDataDirEnv+tfexec.DataDir(data, t.rel)), stepTest)
 	}); err != nil {
 		return err
 	}
@@ -657,11 +716,11 @@ func rulesetDir(ruleset string) (string, error) {
 	}
 	abs, err := filepath.Abs(ruleset)
 	if err != nil {
-		return "", xerrors.Wrapf(errRuleset, "%s: %v", ruleset, err)
+		return "", xerrors.Wrapf(errRuleset, subjectCause, ruleset, err)
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return "", xerrors.Wrapf(errRuleset, "%s: %v", abs, err)
+		return "", xerrors.Wrapf(errRuleset, subjectCause, abs, err)
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", xerrors.Wrapf(errRuleset, "%s は実行できるファイルではありません", abs)
