@@ -89,7 +89,7 @@ The guarantee is set by the permissions of the principal that executes. The brea
    - The default is `deny`, and it cannot be changed.
 10. Rule fields
     - Required
-      - `id`: lowercase letters, digits and hyphens, with no duplicates
+      - `id`: ASCII lowercase letters, digits and hyphens, with no duplicates
       - `match`: a sequence of argv elements
       - `action`
       - `reason`: a string that is not whitespace only
@@ -109,7 +109,7 @@ The guarantee is set by the permissions of the principal that executes. The brea
       - Options for endpoint, profile, debug, CA, and skipping signing
       - Any other global option
     - Operations that amount to arbitrary execution or privilege escalation inside AWS (the mechanism's Go holds the list)
-    - Values containing non-ASCII characters, control characters or NUL (except those allowed by naming the type)
+    - Values containing non-ASCII characters, control characters or NUL (except those the type explicitly allows)
     - The built-in denials apply to the argv after the replacement of decision 1.
     - The list is changed as a change to the mechanism's Go and to this ADR.
 
@@ -279,7 +279,7 @@ Each decision is mapped to the layer that detects it.
 | Decision | Verification |
 | --- | --- |
 | 1 | Unit Test: `check` and plan fail if the grounds field of a migration file is empty. The correctness of the grounds' content (whether the target is truly outside the declaration) is reviewed in the Pull Request that adds the migration file (no machine check). plan fails if the migration file's path is not a normalized relative path under `ops/`, or if it is a control file. `${account_id}` in a migration file is replaced by the account of the plan session and enters the manifest, and plan fails on a `$` in a non-value element and on any other `$` in a value |
-| 2 | A decision that defines an out-of-scope mechanism, with no check. When an entry point of `scripts/aws/setup` is moved, the ADR is amended per decision 2 |
+| 2 | A decision that defines an out-of-scope mechanism, with no check. When an entry point of `scripts/aws/setup` is moved, this ADR and ADR-0702 are amended per decision 2 |
 | 3 and 5 | Unit Test: fails if a line the planner produces is not only typed operations, or lacks a precondition, a resume type or a public summary |
 | 4 | Unit Test: the encoding of the manifest is deterministic, and argv with different element boundaries yield different digests |
 | 6 | Unit Test: on a mismatch in argv regeneration, a mismatch in control file matching, a change in a precondition, or an expired manifest, not a single write is sent |
