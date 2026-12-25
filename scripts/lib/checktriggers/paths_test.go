@@ -27,7 +27,7 @@ func TestGitHubPaths(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
-	for _, p := range []string{"a?.go", "a+b", "[ab].go", "a]", "!a", "a//b", ""} {
+	for _, p := range []string{"a?.go", "a+b", "[ab].go", "a]", "!a", "a//b", "", "a\nb", "a\u0085b"} {
 		t.Run("GitHub と意味の違う形か誤った形 "+p+" は拒む", func(t *testing.T) {
 			t.Parallel()
 			_, err := GitHubPaths([]string{p})

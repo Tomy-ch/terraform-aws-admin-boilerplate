@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"scripts/lib/checksdecl"
 	"scripts/lib/xerrors"
@@ -35,6 +36,9 @@ func GitHubPaths(decl []string) ([]string, error) {
 		}
 		if strings.ContainsAny(p, "?+[]") {
 			return nil, xerrors.Wrapf(ErrPath, "%q: ? と + と [ ] は GitHub では意味が違います", p)
+		}
+		if strings.ContainsFunc(p, unicode.IsControl) {
+			return nil, xerrors.Wrapf(ErrPath, "%q: 制御文字は YAML へ写すと変わります", p)
 		}
 		for rest, ok := strings.CutSuffix(p, "/"+anyDepth); ok; rest, ok = strings.CutSuffix(rest, "/"+anyDepth) {
 			add(rest)

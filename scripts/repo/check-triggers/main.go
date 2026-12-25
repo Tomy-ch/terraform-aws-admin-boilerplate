@@ -43,6 +43,9 @@ var (
 // listFunc は、root の木の追跡しているファイルを返す。
 type listFunc func(root string) ([]string, error)
 
+// convertFunc は、宣言の path の並びを GitHub の paths の並びへ写す。
+type convertFunc func(decl []string) ([]string, error)
+
 func main() {
 	log.SetFlags(0)
 	if err := run(os.Args[1:], ".", gitLsFiles, os.Stdout); err != nil {
@@ -88,7 +91,7 @@ func run(args []string, root string, list listFunc, out io.Writer) error {
 		return err
 	}
 	if args[0] == "check" {
-		return check(fsys, root, d, want, list, out)
+		return check(fsys, root, d, want, checktriggers.GitHubPaths, list, out)
 	}
 	return apply(fsys, root, want, out)
 }
@@ -117,7 +120,7 @@ func apply(fsys fs.FS, root string, want map[string]checktriggers.Regions, out i
 }
 
 // check は、ずれた workflow をすべて out へ書いてから誤りを返します。
-func check(fsys fs.FS, root string, d checksdecl.Decl, want map[string]checktriggers.Regions, list listFunc, out io.Writer) error {
+func check(fsys fs.FS, root string, d checksdecl.Decl, want map[string]checktriggers.Regions, convert convertFunc, list listFunc, out io.Writer) error {
 	drift := 0
 	for _, file := range slices.Sorted(maps.Keys(want)) {
 		src, err := fs.ReadFile(fsys, path.Join(workflowsDir, file))
@@ -146,7 +149,7 @@ func check(fsys fs.FS, root string, d checksdecl.Decl, want map[string]checktrig
 	if err != nil {
 		return err
 	}
-	if err := checkPaths(d, checktriggers.GitHubPaths, files, out); err != nil {
+	if err := checkPaths(d, convert, files, out); err != nil {
 		return err
 	}
 	if drift > 0 {
@@ -181,7 +184,7 @@ func staleRegions(fsys fs.FS, want map[string]checktriggers.Regions) ([]string, 
 
 // checkPaths は、検査ごとに、宣言の path と、convert が写した GitHub の paths の判定が files で一致することを確かめ、食い違いを
 // すべて out へ書いてから誤りを返します。
-func checkPaths(d checksdecl.Decl, convert func([]string) ([]string, error), files []string, out io.Writer) error {
+func checkPaths(d checksdecl.Decl, convert convertFunc, files []string, out io.Writer) error {
 	n := 0
 	for _, c := range d.Checks {
 		if len(c.Paths) == 0 {
