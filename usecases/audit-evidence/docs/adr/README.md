@@ -15,7 +15,7 @@ Design decisions that apply only to the `audit-evidence` use case. Repository-wi
 | ID | Title | Status |
 | --- | --- | --- |
 | [0101](0101-object-lock-retention.md) | Lock every version of the evidence with the Object Lock default retention, and expire it after the same number of days | Accepted |
-| [0102](0102-archive-bucket-policy.md) | The archive Bucket Policy holds only Deny without principal exceptions and Allow for typed writer services | Accepted |
+| [0102](0102-archive-bucket-policy.md) | The archive Bucket Policy holds only Deny without principal exceptions and Allow for typed writer services and the one investigation role | Accepted |
 | [0103](0103-deviations-replication-mfa-delete-notifications.md) | Give the archive Bucket no cross-region replication, no MFA delete and no event notification | Accepted |
 | [0104](0104-server-access-logs-to-cloudwatch.md) | Deliver the S3 server access logs of the archive Bucket to CloudWatch Logs | Accepted |
 | [0105](0105-vault-config-changed-only-by-ci-apply.md) | Let nothing outside the log-archive CI apply role change the vault's Bucket, keys, log delivery or alarms | Accepted |

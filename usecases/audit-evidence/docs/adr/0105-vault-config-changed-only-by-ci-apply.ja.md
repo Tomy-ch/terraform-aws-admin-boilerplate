@@ -13,7 +13,7 @@
 
 SCP の付け先は `organization-baseline` が持ち、何を拒むかは守る設定の持ち主が決める（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定5）。account-baseline/ADR-0201 (baseline-settings-changed-only-by-ci-apply) が同じ分け方で `deny-baseline-stop` の中身を持つ。
 
-SCP は管理アカウントと service-linked role と AWS のサービスの主体に効かない。書き手（組織の trail・Config・CloudWatch Logs の配送）は AWS のサービスの主体として書くので、この SCP の対象にならない。break-glass の role を SCP の例外にするのは `deny-state-write` だけである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）。どの SCP も `sts:AssumeRoot` の root のセッションの回復の Action を拒まない（同 決定8）。
+SCP は管理アカウントと service-linked role と AWS のサービスの主体に効かない。書き手（組織の trail・Config・CloudWatch Logs の配送）は AWS のサービスの主体として書くので、この SCP の対象にならない。break-glass の role を SCP の例外にするのは、`deny-state-write` と、立ち上げの中のメンバーアカウントでの使うリージョンの外への要求の拒否だけである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）。どの SCP も `sts:AssumeRoot` の root のセッションの回復の Action を拒まない（同 決定8）。
 
 このユースケースの構成物の名前は、すべて `<project>-<env>-audit` で始まる（Bucket・2つの鍵の alias・アクセスログの Log Group・delivery source と delivery destination・alarm）。鍵の ARN は作成まで決まらない。
 

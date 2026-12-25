@@ -59,20 +59,20 @@ Limiting, by Policy, which outside accounts may be accepted. The accepted accoun
 
 ## Guarantee scope
 
-- Guaranteed: the CloudTrail, Config and GuardDuty statements of the evidence key's Key Policy have only the input trail, accounts and detectors as request sources. Cryptographic operations by principals of accounts other than the key's account are limited to `kms:Decrypt` via S3 by one investigation role in the declared Key Policy, and that role matches the role to which the vault's Bucket Policy allows reads (`PLAN-KMS-03`, `PLAN-KMS-12`, `PLAN-AUDIT-05`). Undeclared Key Policies, and statements that list undeclared services, do not accept accounts other than the key's account. The trail and GuardDuty detectors named by the Bucket Policy and the Key Policy match. The accounts allowed DescribeKey match the union of `config_source_accounts` and `cloudtrail_organization_trail.creator_account_id`, minus the key's account (Unit Test). They include all Config accounts, and at most one other (`PLAN-AUDIT-05`)
+- Guaranteed: the CloudTrail, Config and GuardDuty statements of the evidence key's Key Policy have only the input trail, accounts and detectors as request sources. Cryptographic operations by principals of accounts other than the key's account are limited to `kms:Decrypt` via S3 by one investigation role in the declared Key Policy, and that role matches the role to which the vault's Bucket Policy allows reads (`PLAN-KMS-03`, `PLAN-KMS-12`, `PLAN-AUDIT-05`). Undeclared Key Policies, and statements that list undeclared services, do not accept accounts other than the key's account. The trail and GuardDuty detectors named by the Bucket Policy and the Key Policy match. The accounts allowed DescribeKey match the union of `config_source_accounts` and `cloudtrail_organization_trail.creator_account_id`, minus the key's account (Unit Test). They include every Config account other than the key's account, plus at most one other account outside the key's account (`PLAN-AUDIT-05`)
 - Not guaranteed: that organization trail delivery passes with the exact-match encryption context. Preventing deletion and disabling of the key (the organization SCP holds this)
 
 ## Verification
 
 - Unit Test: `cloudtrail_service`, `config_service` and `guardduty_service` in `modules/kms/tests/policy.tftest.hcl` confirm an exact match of the documents, and `validation.tftest.hcl` confirms the shape of the values
-- Policy Test: `test_pass_declared_cross_account_sources`, `test_violation_cross_account_sources_not_declared`, `test_violation_declared_cross_account_sources_not_typed` and `test_violation_declared_cross_account_mixed_principal` of `PLAN-KMS-05`; `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include the Config accounts, and at most one other)
+- Policy Test: `test_pass_declared_cross_account_sources`, `test_violation_cross_account_sources_not_declared`, `test_violation_declared_cross_account_sources_not_typed` and `test_violation_declared_cross_account_mixed_principal` of `PLAN-KMS-05`; `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one account outside the key's account)
 - Policy Test: `PLAN-KMS-03` (the `cross_account_readers` declaration and the shape of the reader statement), `PLAN-KMS-12` (the object prefix of the reader statement)
-- Policy Test: `PLAN-KMS-13` (the shape of the DescribeKey statement for outside accounts in the declared Key Policy), `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include the Config accounts, and at most one other)
+- Policy Test: `PLAN-KMS-13` (the shape of the DescribeKey statement for outside accounts in the declared Key Policy), `PLAN-AUDIT-05` (the match of the trail, the Config accounts and the GuardDuty detectors; the accounts allowed DescribeKey include every Config account other than the key's account, plus at most one account outside the key's account)
 - That delivery passes is confirmed in the live environment. No test checks it
 
 ## Consequences
 
-Until the organization SCP is in place, a principal in the log-archive account with key management permissions can stop the key and make the evidence unreadable.
+The exception principal of SCP `protect-log-vault` (audit-evidence/ADR-0105), and any principal with key management permissions before the key has its alias, can stop the key and make the evidence unreadable.
 
 ## Conditions for revisiting
 

@@ -56,9 +56,9 @@ Making the Security Hub S3.9 and CloudTrail.7 evaluations PASSED.
 
 - Unit Test: `internal/archive-bucket/tests/access-log.tftest.hcl` confirms the values of the delivery source and delivery with a mock apply
 <!-- sonarcloud:replace-begin -->
-- Security: `make checkov kics` does not report CKV_AWS_18 or f861041c on paths other than `internal/archive-bucket/main.tf`. `s6258auditevidence` in `sonar-project.properties` holds the suppression of SonarCloud S6258
+- Security: `make checkov kics` does not report CKV_AWS_18 or f861041c on paths other than `internal/archive-bucket/main.tf` and `internal/landing/main.tf`. `s6258auditevidence` and `s6258landing` in `sonar-project.properties` hold the suppression of SonarCloud S6258
 <!-- sonarcloud:replace-with -->
-<!-- = - Security: `make checkov kics` does not report CKV_AWS_18 or f861041c on paths other than `internal/archive-bucket/main.tf` -->
+<!-- = - Security: `make checkov kics` does not report CKV_AWS_18 or f861041c on paths other than `internal/archive-bucket/main.tf` and `internal/landing/main.tf` -->
 <!-- sonarcloud:replace-end -->
 - Log arrival is confirmed in the live environment. No test checks it
 

@@ -59,7 +59,7 @@ Being able to read the evidence during a regional outage.
 
 ## Verification
 
-- Security: `make checkov` does not report CKV_AWS_144 or CKV2_AWS_62 on paths other than `internal/archive-bucket/main.tf`. The `checkov:skip` in that file holds the suppression declaration
+- Security: `make checkov` does not report CKV_AWS_144 on paths other than `internal/archive-bucket/main.tf`, or CKV2_AWS_62 on paths other than `internal/archive-bucket/main.tf` and `internal/landing/main.tf`. The `checkov:skip` in each file holds the suppression declaration
 
 ## Consequences
 
