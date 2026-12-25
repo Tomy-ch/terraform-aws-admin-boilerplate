@@ -362,7 +362,7 @@ than in an ordinary repository.
 
     - The targets are all the deployment branches that have an env in the declaration of decision 1 of the Pull Request's base commit. That set matches the declaration of the merge result's tree.
     - The admission of decision 46 in each tip's code reads both trees in full, taking that tip's tree as the baseline tree and the merge result's tree as the candidate tree, with the same extraction and reading as the admission.
-    - The shapes of the workflows, jobs, artifacts and run-names that the admissions in each tip's code (decisions 31, 40, 43 and 46) look for on GitHub, and the keys of the admission outputs that later steps use, are present in the workflows of the merge result's tree.
+    - The shapes of the workflows, jobs, artifacts, run-names and triggering events that the admissions in each tip's code (decisions 31, 40, 43 and 46) look for on GitHub, and the keys of the admission outputs that later steps use, are present in the workflows of the merge result's tree.
     - The make entry points called by the steps of the job that checks out the base's commit and runs the admission are present in that tip's Makefile.
 
     The admission's reading and the list of names the admission looks for are taken from each deployment branch's tip code, and the Pull Request side's code is not used. It fails in the following cases.
@@ -563,7 +563,7 @@ statuses.
   - A mismatch in the declared set
   - A tip that cannot be built
   - A tip without the entry point
-  - Jobs, artifacts, run-names, output keys and make entry points absent from the merge result's tree, and triggering events the workflows of the merge result's tree do not have
+  - Jobs, artifacts, run-names and output keys absent from the merge result's tree, triggering events the workflows of the merge result's tree do not have, and make entry points absent from that tip's Makefile
 - `make required-check-lint` confirms that the compatibility check is called from the gate of Pull Requests into a line, and not from the line verification (decisions 50 and 51).
 
 ## Consequences

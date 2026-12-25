@@ -146,7 +146,7 @@ Compliance with this ADR itself is checked by the following.
 - Adding a new public setting comes with adding a means of verification.
 - Because Integration / E2E are not run in a real environment, the review scope at Provider updates matters (ADR-0206 decision 12).
 - Adding or changing a reference is treated as a change to test assets.
-- The kinds of failure that Integration / E2E carry first appear, before production-equivalent, in the promotion apply to develop or staging. Recovery from a failure of that apply is a revert on the release line and its promotion (ADR-0601).
+- The kinds of failure that the Integration Test carries and that are observed at the promotion apply (decision 5) first appear, before production-equivalent, in the promotion apply to develop or staging. Recovery from a failure of that apply is a revert on the release line and its promotion (ADR-0601).
 - Use case ADRs carry the "Not guaranteed" items of decision 12.
 
 ## Conditions for revisiting
