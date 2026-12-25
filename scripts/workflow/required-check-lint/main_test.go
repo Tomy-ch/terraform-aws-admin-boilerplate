@@ -42,13 +42,11 @@ var errListFixture = xerrors.New("一覧を得られません")
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// treeDecl は、validTree の checks.json のうち、起動条件を決める部分。
 var treeDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "a", Workflow: "a.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true)},
 	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**", ".github/workflows/b.yaml"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
 }}
 
-// treeBranches は、validTree の branches.json のうち、起動条件を決める部分。
 var treeBranches = branchdecl.Branches{
 	Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin", From: []string{"release/"}}},
 	Lines:  branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
@@ -69,8 +67,6 @@ func validTree() map[string]string {
 		"wf/pr-gate.yaml":     strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": strings.Replace(lineVerifySrc, "  push:\n", "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", 1),
 		"wf/scheduled-verify.yaml": `on:
-  schedule:
-    - cron: '7 3 * * *'
   workflow_dispatch:
 jobs:
   # check-callers:begin jobs
@@ -79,15 +75,6 @@ jobs:
     permissions:
       contents: read
   # check-callers:end
-  notify-failure:
-    needs:
-      # check-callers:begin needs
-      - call-a
-      # check-callers:end
-    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
-    uses: ./.github/workflows/notify.yaml
-    with:
-      failed-job: scheduled-verify
 `,
 		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
@@ -143,7 +130,6 @@ jobs:
 
 // editorconfig-checker-enable
 
-// files の値が空文字なら、そのファイルを validTree から取り除く。
 func treeWith(files map[string]string) map[string]string {
 	tree := validTree()
 	for k, v := range files {
@@ -178,7 +164,7 @@ func withCallers(tree map[string]string) map[string]string {
 		if err != nil {
 			panic(err)
 		}
-		out, err := tg.Replace([]byte(tree["wf/"+tg.File]), r)
+		out, err := checkcallers.Replace([]byte(tree["wf/"+tg.File]), r)
 		if err != nil {
 			panic(err)
 		}

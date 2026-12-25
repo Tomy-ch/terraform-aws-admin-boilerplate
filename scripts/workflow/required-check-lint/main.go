@@ -9,7 +9,7 @@
 // **その Pull Request は恒久的にマージ可能になりません。**
 //
 // 検査の workflow は自分の起動条件で起動し、gate は宣言から求めた検査の run の結論を待ちます。起動条件が宣言からずれると、
-// gate は来ない run を待ち続けるか、待たない検査が落ちたまま判定します。線の検証も、受け取る検査の集合を同じ宣言から求めます。定期の
+// gate は来ない run を待ち続けるか、待たない検査が落ちたまま判定します。線の検証も、受け取る検査の集合を同じ宣言から求めます。手動の
 // 検証では、呼び出しの job の集合が宣言からずれると、呼ばれなかった検査が走りません。
 //
 // 検査の入力は保護設定の宣言と検査の宣言そのものです。検査が独自の一覧を持つと、宣言を変えたときに片方だけが
@@ -43,12 +43,11 @@ const (
 	defaultRulesetsDir  = ".github/settings/rulesets"
 	defaultWorkflowsDir = ".github/workflows"
 	gitTimeout          = 60 * time.Second
-	// causeFormat は、誤りの対象（path など）と原因の誤りを並べる Wrapf の書式。
-	causeFormat = "%s: %v"
+	causeFormat         = "%s: %v"
 )
 
 var (
-	// errNoFiles は、リポジトリの木のファイルの一覧が空であることを表す。宣言の path が何にも当たらないことを確かめられない。
+	// 一覧が空なら、宣言の path に当たるファイルが在るかを照らせない。
 	errNoFiles    = xerrors.New("リポジトリの木のファイルが1件もありません")
 	errLsFiles    = xerrors.New("git ls-files でファイルの一覧を得られません")
 	errViolations = xerrors.New("不整合があります")
@@ -90,7 +89,7 @@ func gitLsFiles(root string) ([]string, error) {
 	return files, nil
 }
 
-// run は検査を走らせます。files はリポジトリの木のファイルの一覧を返し、宣言の path の突き合わせに使います。
+// files は、宣言の path と突き合わせる、リポジトリの木のファイルの一覧を返す。
 func run(args []string, files func() ([]string, error), out io.Writer) error {
 	fs := flag.NewFlagSet("required-check-lint", flag.ContinueOnError)
 	fs.SetOutput(out)

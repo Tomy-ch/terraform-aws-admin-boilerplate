@@ -50,27 +50,27 @@ func Test_run(t *testing.T) {
 		t.Run("違反が無ければ件数を添えて成功する", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, run([]string{"-root", fixture(t, soundRepo())}, &out, nil))
+			require.NoError(t, run([]string{"-root", fixture(t, withCore(soundRepo()))}, &out, nil))
 			assert.Contains(t, out.String(), "✅ skill-lint")
-			assert.Contains(t, out.String(), "文書 2 件の参照 6 件と、役の本文 2 件の make の参照 2 件")
-			assert.Contains(t, out.String(), "スキル 1 件・エージェント 1 件")
+			assert.Contains(t, out.String(), "文書 4 件の参照 6 件と、役の本文 2 件の make の参照 2 件")
+			assert.Contains(t, out.String(), "スキル 2 件・エージェント 1 件")
 		})
 
 		t.Run("例外の表に理由とともに宣言したスキルは、片方にだけ在っても通す", func(t *testing.T) {
 			t.Parallel()
-			files := soundRepo()
+			files := withCore(soundRepo())
 			files[".claude/skills/solo/SKILL.md"] = "`/commit`\n"
 			exemptions := map[subject]string{{kind: kindSkill, name: "solo"}: "Claude Code の側でだけ意味を持つ"}
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, exemptions))
-			assert.Contains(t, out.String(), "スキル 2 件")
+			assert.Contains(t, out.String(), "スキル 3 件")
 		})
 
 		// #2399 の基準: 素の呼び出しは、対象外でも検査の名前を挙げる文でも通す。寄せるべき行が素のまま残る向きは
 		// 字面では分けられないので、ここで落とさない。
 		t.Run("役の本文の素の呼び出しと接頭辞つきの実在の呼び出しは通し、フェンスの中は照らさない", func(t *testing.T) {
 			t.Parallel()
-			files := soundRepo()
+			files := withCore(soundRepo())
 			files[".claude/agents/reviewer.md"] = "---\nname: reviewer\n---\n`make md-lint` で検査する。`make help` は素で呼ぶ。\n```sh\nmake ai-help\n`make ai-no-such`\n```\n"
 			files[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n`make ai-md-lint` を打つ。\n'''\n"
 			var out bytes.Buffer
@@ -80,7 +80,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("フェンスの中は検査しない", func(t *testing.T) {
 			t.Parallel()
-			files := soundRepo()
+			files := withCore(soundRepo())
 			files[".claude/skills/commit/SKILL.md"] = "```sh\n`make no-such`\n```\n`make md-lint`\n"
 			var out bytes.Buffer
 			assert.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
@@ -197,7 +197,7 @@ func Test_run(t *testing.T) {
 		for name, tt := range violations {
 			t.Run(name+"を違反として返す", func(t *testing.T) {
 				t.Parallel()
-				files := soundRepo()
+				files := withCore(soundRepo())
 				tt.mutate(files)
 				var out bytes.Buffer
 				err := run([]string{"-root", fixture(t, files)}, &out, nil)
