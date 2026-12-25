@@ -38,15 +38,16 @@ gh pr checks <PR> --json name,state,link
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
 - **Read the bot comments on the PR.** Tools sometimes put findings only in comments, not in checks (`local.md` *Checks and load*).
+- **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
+  *Environment* before this merge.
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
   - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
-  - A Dependabot PR does not become CLEAN without code owner approval. Ask the owner to approve after the checks pass.
-    The lead does not approve in the owner's place. When a worker pushes to a Dependabot PR, the owner's approval is
-    dismissed.
+  - A PR that needs an approval by the ruleset (`local.md` *Names*) does not become CLEAN without it. Ask the owner to
+    approve after the checks pass. The lead does not approve in the owner's place.
   - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
 ## 2. Running the queue
@@ -76,7 +77,8 @@ locally and find what breaks in combination before merging.
 
 ### 2.3 Merge one after another
 
-- Merge one after another without re-taking-in. The release line is not strict. Wait for PRs whose CI has not
+- Merge one after another without re-taking-in, as long as the ruleset does not require an up-to-date branch (`local.md`
+  *Names*). Wait for PRs whose CI has not
   finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
   `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
   neither is skipped and returned too.
@@ -105,7 +107,7 @@ locally and find what breaks in combination before merging.
   ```
 
   - If the base or the head branch name differs from what you checked, go back to §1, even when the new base is another
-    `release/*`. The stacked tree was built on the old base.
+    release line. The stacked tree was built on the old base.
   - If `headRefOid` moved, have the worker report again with the new head.
   - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
     returning it to the worker.

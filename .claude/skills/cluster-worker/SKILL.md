@@ -123,9 +123,9 @@ gh pr checks <PR> --json name,state,link
 - **Read the CI verdict from a freshly fetched list.** The end of `gh pr checks --watch` is not a verdict (it can
   return exit 0 while dropping failed rows) — use `--watch` only to wait. Green means zero FAILURE, CANCELLED and
   PENDING.
-- **The rule for a cancelled sibling run** (`/cluster-lead` §4 points to the same rule): when two runs of the PR's checks start on
-  the same head and one is cancelled, the cancelled run's rows (CANCELLED, and the gate FAILURE that follows it) stay
-  in the list. If the latest run of the PR's checks for the head SHA is success and the only remaining red is the cancelled run's
+- **The rule for a cancelled sibling run** (`/cluster-lead` §4 points to the same rule): when two runs of the workflow that
+  `local.md` *Checks and load* names for this rule start on the same head and one is cancelled, the cancelled run's rows (CANCELLED, and the gate FAILURE that follows it) stay
+  in the list. If the latest run of that workflow for the head SHA is success and the only remaining red is the cancelled run's
   rows, the worker sends `merge 可` as green and writes both run IDs. The worker does not re-run the cancelled run. If
   those rows keep the PR BLOCKED, the lead decides (the lead re-runs it, or asks the owner if the lead cannot).
 - For skips, confirm by name that the checks the diff touches passed, not by count.
@@ -139,7 +139,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 レビュー: impl <範囲・モデル・指摘 <n> 件・直した <n> 件 | 省略> / test <同じ形 | 省略 | 対象なし（テストの変更が無い）> / 省いた理由: <無ければ「無し」> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
 順: <「#N の merge の後」など。無ければ省く>
-<local.md の「merge 可」に足す行。無ければ省く>
+<local.md の Lines added to the merge report の行。無ければ省く>
 ```
 
 The lead answers with the PR number and one of three words. **None of them is an instruction to push.**
@@ -229,7 +229,7 @@ PRs, issues and commits are public surfaces. This section is where the public-te
 files point here).
 
 - Write in Japanese (`AGENTS.md` *Language*).
-- **Do not write the words `統括` or `worker`, or anything that matches `local.md` *Public-text patterns*** (only this family
+- **Do not write the words `統括` or `worker`, or any value that `local.md` *Public-text patterns* forbids** (only this family
   of cluster skills and their PRs are exempt). Before publishing, run `rg -n '統括|worker'` and `rg` with each of those
   patterns, and get zero hits. Local records (`tmp/`) may keep them.
 - **Scan the lines you added for those patterns too, before the push.** The commit itself is public, and a real value in a

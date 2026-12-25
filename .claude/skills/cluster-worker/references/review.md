@@ -48,7 +48,7 @@ lead checks it before approving.
 
 ## 4. What to pass Codex
 
-- **Do not put anything that matches `local.md` *Public-text patterns* in the input (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
+- **Do not put any value that `local.md` *Public-text patterns* forbids in the input (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
   §7). Fixture IDs and lockfile hashes count too. Scan and mask before passing. Exclude lockfiles from the diff and pass
   only the shape of their head.
 - Do not write credential-shaped values (user:pass embedded in a URL, key shapes) in test fixtures. Do not line up

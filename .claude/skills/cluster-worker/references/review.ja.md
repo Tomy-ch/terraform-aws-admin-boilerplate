@@ -45,7 +45,7 @@
 
 ## 4. Codex に渡すもの
 
-- **入力（指示・差分・文案・ログ）に、`local.md` *公開の文面で探す語* に当たるものを入れない**（走査の形は `/cluster-worker` §7）。fixture の ID や lockfile の
+- **入力（指示・差分・文案・ログ）に、`local.md` *公開の文面で探す語* が禁じる値を入れない**（走査の形は `/cluster-worker` §7）。fixture の ID や lockfile の
   ハッシュも当たる。渡す前に当てて伏せる。lockfile は差分から外し、先頭の形だけを渡す。
 - テストの fixture に資格情報の形の値（URL に埋めた user:pass、キーの形）を書かない。ケース名に token・key・secret と
   長い語を並べない（秘密の走査の generic な規則に当たる）。

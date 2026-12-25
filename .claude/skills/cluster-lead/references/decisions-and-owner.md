@@ -85,7 +85,8 @@ wording below. Do not write the role words lead or worker (`統括`, `worker`) (
     the added step's name to see that it is reached. Neither `bash -n` nor the usage display catches this mistake.
   - Shell quirks (a variable right before full-width characters, zsh word splitting) are in
     `.claude/skills/cluster-worker/references/shell.md`.
-  - For a step that temporarily rewrites a setting, read back only the values touched and confirm them.
+  - For a step that temporarily rewrites a setting, read back only the values touched and confirm them. For a repository
+    setting or an environment, also do the check of `local.md` *Environment* right after the work.
   - Do not judge success or failure on a specific line of make output. A bug in the recipe that prints that line makes
     the judgment impossible.
 - A command run from `!` in the Claude screen cannot answer prompts (`read`) or typed input, and is cancelled. Guide the

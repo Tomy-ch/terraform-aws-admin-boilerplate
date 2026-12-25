@@ -43,8 +43,8 @@ For each reply, check the skill set and the owning documents with `rg`.
 | Anything that changes a rule itself (ADR or `AGENTS.md` wording) | Do not fold it in. Raise it to the owner as a stop point |
 | Circumstances specific to a person or machine (paths under the home directory, accounts, session IDs, the lead's private helpers) | Do not fold it in |
 
-- **Keep the common files free of anything specific to a repository.** The common files are the ones whose name is neither
-  `local.md` nor starts with `local-`. Several repositories hold the same common files, and only the one that `local.md`
+- **Keep the common files free of anything specific to a repository.** The common files are the ones whose name is none of
+  `local.md`, `local.ja.md` and `local-*` (the translations included). Several repositories hold the same common files, and only the one that `local.md`
   *Names* says edits them does so. Elsewhere, do not edit them; write the item in the report to the owner.
 - **If a document already owns it, point to it instead of copying.** Copying a rule owned by `AGENTS.md`, an ADR or a
   README into a skill means the skill does not move when the canonical moves.

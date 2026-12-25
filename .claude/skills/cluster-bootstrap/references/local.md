@@ -11,7 +11,7 @@ them; this file only says which command, path or document plays each part here.
 | Abbreviation in window names | `tabp` |
 | Command that returns the live release line | `make -s base-branch`. If it prints nothing, suspect the fetch. GitHub's default branch can lag behind |
 | Protected branch patterns | `.github/settings/branches.json` |
-| Ruleset that fixes the merge method | `.github/settings/rulesets/common.json` |
+| Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; code owner approval is required (a Dependabot PR waits for it), and a push dismisses approvals. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
 | Commit message check | `commitlint.config.js` |
 | Whether the common files are edited here | Yes. The other repositories receive them as they are |
 
@@ -39,8 +39,9 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
 - Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
-- The PR's checks are the PR Gate workflow. Editing a PR's title or body starts it too, and the gate can read the cancelled run
+- The PR's check workflow, and the one the rule for a cancelled sibling run covers, is PR Gate only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
   (ADR-0603 decision 17).
+- Run helper scripts with `/usr/bin/python3 -I` (`.claude/skills/cluster-worker/references/local-checks.md` §8).
 - The declared required checks are in `.github/settings/checks.json`.
 - Trivy and other tools put findings in PR comments (`.github/workflows/trivy-fs.yaml`). When Trivy in the PR checks shows
   NEUTRAL with "configuration not found", it is a note that the trivy scan did not run by paths and code scanning has nothing
@@ -103,7 +104,7 @@ When the PR touched a file that the promotion admission reads
 
 - Delete the network of the worktree's compose project (`<worktree-name>_default`), both after `/submit-pr` (its Step 10) and
   before the worktree is removed. Do not prune, which would also delete other windows' networks.
-- The untracked tool workspace that may remain is `.mise/`.
+- Untracked tool workspaces that may remain are `.mise/` and the like.
 
 ## Stamp after the merge
 
@@ -160,9 +161,9 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 ## Public-text patterns
 
-| Pattern | Why |
-| --- | --- |
-| `\b[0-9]{12}\b` | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
+| Forbidden | Pattern to search with | Why |
+| --- | --- | --- |
+| Any 12-digit number | `\b[0-9]{12}\b` | A 12-digit number reads as an account ID. This holds even when it is not one, such as a job ID. Refer by run ID (11 digits), date, or count |
 
 ## Local files
 

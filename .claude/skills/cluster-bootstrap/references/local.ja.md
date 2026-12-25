@@ -13,7 +13,7 @@
 | 窓の名前に付ける略称 | `tabp` |
 | 活きたリリース線を返す命令 | `make -s base-branch`。何も出なければ fetch を疑う。GitHub の既定のブランチは遅れていることがある |
 | 保護ブランチのパターン | `.github/settings/branches.json` |
-| merge の方式を決める ruleset | `.github/settings/rulesets/common.json` |
+| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。code owner の承認が要り（Dependabot の PR はこれを待つ）、push で承認は外れる。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
 | commit message の検査 | `commitlint.config.js` |
 | 共通のファイルをここで直すか | 直す。ほかのリポジトリは、そのまま受け取る |
 
@@ -39,8 +39,9 @@
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
 - push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
-- PR の検査は PR Gate の workflow である。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
+- PR の検査の workflow と、取り消された sibling の run の規則が当たる workflow は、PR Gate だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
+- 補助のスクリプトは `/usr/bin/python3 -I` で走らせる（`.claude/skills/cluster-worker/references/local-checks.md` §8）。
 - 宣言の必須の検査は `.github/settings/checks.json` にある。
 - Trivy ほかの道具は、所見を PR のコメントに出す（`.github/workflows/trivy-fs.yaml`）。PR の checks の Trivy が NEUTRAL で
   「configuration not found」と出るのは、paths で trivy の走査が走らず code scanning が比べる相手を持たないという注記で、
@@ -101,7 +102,7 @@
 
 - その worktree の compose project の network（`<worktree 名>_default`）を、`/submit-pr` の後（その Step 10）と、worktree を
   外す前に消す。他の窓の分まで消す prune はしない。
-- 残ってよい未追跡の道具の作業場所は `.mise/` である。
+- 残ってよい未追跡の道具の作業場所は `.mise/` などである。
 
 ## merge の後の打刻
 
@@ -153,9 +154,9 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 ## 公開の文面で探す語
 
-| 語 | 理由 |
-| --- | --- |
-| `\b[0-9]{12}\b` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
+| 禁じる値 | 探す語 | 理由 |
+| --- | --- | --- |
+| 12桁の数字のすべて | `\b[0-9]{12}\b` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
 
 ## 固有のファイル
 

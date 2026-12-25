@@ -7,7 +7,8 @@
 `AGENTS.md` と ADR の規則は再掲しない。
 
 **`local.md`**（`.claude/skills/cluster-bootstrap/references/local.md`）が、このリポジトリに固有のものをすべて持つ。クラスタの
-3つのスキルと references は、節の名前でそこを指す。「無し」と書いた節には足すものが無く、そこを指す文は飛ばす。`AGENTS.md` の
+3つのスキルと references は、節の名前でそこを指す。「無し」と書いた節は何も足さない。飛ばすのはそこから来るはずの
+ものだけで、そこを指す文の残りは行う。`AGENTS.md` の
 後の斜体の名前は、`local.md` *AGENTS.md の節* がそれに当てた節を指す。
 
 ## 契約
@@ -64,7 +65,7 @@ fetch と `git worktree add` のほかを打たない（畳むときの §4 の�
 
 ```sh
 ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-BASE=<線>   # local.md の「名前」の命令で得る
+BASE=<線>   # local.md の Names の命令で得る
 test -n "$BASE" || { echo "線を解決できない（fetch を疑う）"; exit 1; }
 git -C "$ROOT" fetch origin "$BASE"
 git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
@@ -241,7 +242,7 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
    ```
 
    `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
-   確かめる。残っているのが未追跡の道具の作業場所（`local.md` *片付けに足す段* が挙げる）と、上の確かめを通った `tmp/`（写しが在る、または
+   確かめる。残っているのが未追跡の道具の作業場所（`local.md` *片付けに足す段* が挙げるものなど）と、上の確かめを通った `tmp/`（写しが在る、または
    `保存対象なし` と報告された）だけなら `--force` で外す。
    それ以外が残っていれば外さず、worker に返す。`branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけの
    ことがあるので、線の祖先であることを確かめてから `-D` で消す。

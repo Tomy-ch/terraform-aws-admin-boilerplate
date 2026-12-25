@@ -108,9 +108,10 @@ gh pr checks <PR> --json name,state,link
   `git merge --ff-only <sha>`。
 - **CI の判定は、取り直した一覧で読む。** `gh pr checks --watch` の終わりは判定ではない（落ちた行を落としたまま
   exit 0 を返すことがある）—— `--watch` は待つためだけに使う。FAILURE・CANCELLED・PENDING が0件なら緑。
-- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: 同じ head で PR の検査の run が2本起動して
+- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: `local.md` *検査と負荷* がこの規則に挙げる
+  workflow の run が同じ head で2本起動して
   片方が取り消されると、取り消された run の行（CANCELLED と、それに連れた gate の FAILURE）が一覧に残る。head の SHA の
-  最新の、PR の検査の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
+  最新の、その workflow の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
   両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら、統括が
   決める（統括が自分で走らせ直すか、できなければ所有者に頼む）。
 - skip は件数でなく、差分が触る検査が pass かを名指しで確かめる。
@@ -124,7 +125,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 レビュー: impl <範囲・モデル・指摘 <n> 件・直した <n> 件 | 省略> / test <同じ形 | 省略 | 対象なし（テストの変更が無い）> / 省いた理由: <無ければ「無し」> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
 順: <「#N の merge の後」など。無ければ省く>
-<local.md の「merge 可」に足す行。無ければ省く>
+<local.md の Lines added to the merge report の行。無ければ省く>
 ```
 
 統括は、PR の番号と3語のどれかで返す。**どれも push の指示ではない。**
@@ -202,7 +203,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 PR・issue・commit は公開の面である。この節が、公開の文面の走査の置き場である（ほかの節とファイルはここを指す）。
 
 - 日本語で書く（`AGENTS.md` *言語*）。
-- **統括・worker の語と、`local.md` *公開の文面で探す語* に当たるものを書かない**（このクラスタ系のスキルと
+- **統括・worker の語と、`local.md` *公開の文面で探す語* が禁じる値を書かない**（このクラスタ系のスキルと
   その PR だけが例外）。出す前に `rg -n '統括|worker'` と、その語のそれぞれを `rg` で当てて0件にする。手元の記録（`tmp/`）
   には残してよい。
 - **足した行も、push の前に同じ語で走査する。** commit そのものが公開の面であり、ファイルに入った本物の値は、

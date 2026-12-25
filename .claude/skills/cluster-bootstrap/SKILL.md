@@ -11,8 +11,8 @@ the next skill to read, and winds the cluster down at the end. Day-to-day runnin
 `/cluster-lead` and each worker has `/cluster-worker`. The rules of `AGENTS.md` and the ADRs are not restated here.
 
 **`local.md`** (`.claude/skills/cluster-bootstrap/references/local.md`) holds everything specific to this repository. The three
-cluster skills and their references point to it by section name. A section that says `無し` has nothing to add, and the text
-that points to it is skipped. An italic name after `AGENTS.md` means the section that `local.md` *AGENTS.md sections* gives for it.
+cluster skills and their references point to it by section name. A section that says `無し` adds nothing: skip only
+what would come from it, and still do the rest of the text that points to it. An italic name after `AGENTS.md` means the section that `local.md` *AGENTS.md sections* gives for it.
 
 ## Contract
 
@@ -73,7 +73,7 @@ down).
 
 ```sh
 ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-BASE=<線>   # local.md の「名前」の命令で得る
+BASE=<線>   # local.md の Names の命令で得る
 test -n "$BASE" || { echo "線を解決できない（fetch を疑う）"; exit 1; }
 git -C "$ROOT" fetch origin "$BASE"
 git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
@@ -266,7 +266,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
    ```
 
    When `worktree remove` refuses with "modified or untracked files", check the contents with
-   `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (named in `local.md` *Steps added to
+   `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (such as those in `local.md` *Steps added to
    the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was reported as `保存対象なし`), remove it with
    `--force`. If anything else remains, do not remove it; return it
    to the worker. When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm
