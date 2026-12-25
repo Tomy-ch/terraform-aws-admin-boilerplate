@@ -293,6 +293,19 @@ func Test_scanFindings(t *testing.T) {
 		docs := scanDocs(t, map[string]string{"other.yaml": scanTool(scanLinesPush, "", "      - uses: ./.github/actions/up\n")})
 		assert.Empty(t, scanFindings(scanBranches, scanDecl, docs, acts))
 	})
+
+	t.Run("線の検証が結果を受け取らない workflow でも、composite action の中の continue-on-error は見る", func(t *testing.T) {
+		t.Parallel()
+		acts := scanActions(t, map[string]string{
+			"actions/up/action.yaml":   scanComposite + "    - uses: github/codeql-action/upload-sarif@v4\n",
+			"actions/wrap/action.yaml": scanComposite + "    - uses: ./.github/actions/up\n      continue-on-error: " + uploadTolerance + "\n",
+		})
+		docs := scanDocs(t, map[string]string{"other.yaml": scanTool(scanLinesPush, "", "      - uses: ./.github/actions/wrap\n")})
+		got := scanFindings(scanBranches, scanDecl, docs, acts)
+		require.Len(t, got, 1, messages(got))
+		assert.True(t, strings.HasSuffix(got[0].File, "actions/wrap/action.yaml"), got[0].File)
+		assert.Equal(t, 5, got[0].Line)
+	})
 }
 
 // scanHit は、Finding を比べやすくした写し。

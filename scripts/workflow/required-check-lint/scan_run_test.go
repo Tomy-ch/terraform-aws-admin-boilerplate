@@ -111,7 +111,7 @@ func Test_scanRun_toleranceRules(t *testing.T) {
 		r, d, sites := scanRunOf(t, scanBranches, scanTool(scanTreePush, "", step("true"), scanUploadStep, step("${{ github.event_name != 'push' }}")))
 		require.Len(t, sites, 3)
 		r.toleranceRules(d, sites)
-		want := " job `scan` の SARIF を送る step の continue-on-error が `${{ github.event_name == 'pull_request' }}` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
+		want := " job `scan` の SARIF を送る step の " + fmt.Sprintf(toleranceFormat, uploadTolerance)
 		assert.Equal(t, []string{"wf/a.yaml:14" + want, "wf/a.yaml:21" + want}, runHits(r))
 	})
 	t.Run("送る composite action の中の値も、定義のファイルと行を名指して違反", func(t *testing.T) {

@@ -136,7 +136,7 @@ func (r *scanRun) coverage(d wfDoc) {
 }
 
 // toleranceFormat は、[hidesUploadFailure] の違反の文。引数は許す値。
-const toleranceFormat = "continue-on-error が `%s` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
+const toleranceFormat = "continue-on-error が、upload-sarif を直接使う step の `%s` ではありません。送信か、送る composite action の中のほかの step が落ちても run が成功します"
 
 // toleranceRules は、workflow d の SARIF を送る step s と、その先の composite action の中で送信へ至る step に
 // [hidesUploadFailure] を課します。
@@ -158,11 +158,11 @@ func (r *scanRun) toleranceRules(d wfDoc, s []uploadSite) {
 	}
 }
 
-// hidesUploadFailure は、SARIF を送る step の continue-on-error が [uploadTolerance] でなければ、その行と真を返します。無ければ
-// 失敗を隠さないので偽。
+// hidesUploadFailure は、SARIF を送る step が continue-on-error を持ち、upload-sarif を直接使う step の [uploadTolerance] で
+// なければ、その行と真を返します。composite action を呼ぶ step に置くと、その中のほかの step の失敗も隠す。
 func hidesUploadFailure(step *yaml.Node) (int, bool) {
 	k, v := lookup(step, continueOnErrorKey)
-	if k == nil || v.Kind == yaml.ScalarNode && strings.TrimSpace(v.Value) == uploadTolerance {
+	if k == nil || uploadsVia(stepUses(step), nil) && v.Kind == yaml.ScalarNode && strings.TrimSpace(v.Value) == uploadTolerance {
 		return 0, false
 	}
 	return k.Line, true

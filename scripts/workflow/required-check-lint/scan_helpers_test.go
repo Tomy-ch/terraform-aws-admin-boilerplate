@@ -437,12 +437,13 @@ func Test_hidesUploadFailure(t *testing.T) {
 		line int
 		want bool
 	}{
-		"無ければ隠さない":              {"uses: x/y@v1\n", 0, false},
-		"Pull Request だけなら隠さない": {"uses: x/y@v1\ncontinue-on-error: ${{ github.event_name == 'pull_request' }}\n", 0, false},
-		"true なら隠す":             {"uses: x/y@v1\ncontinue-on-error: true\n", 2, true},
-		"false も決めた値ではない":       {"uses: x/y@v1\ncontinue-on-error: false\n", 2, true},
-		"別のイベントなら隠す":            {"uses: x/y@v1\ncontinue-on-error: ${{ github.event_name != 'pull_request' }}\n", 2, true},
-		"スカラーでなければ隠す":           {"uses: x/y@v1\ncontinue-on-error: [true]\n", 2, true},
+		"無ければ隠さない":                                         {"uses: github/codeql-action/upload-sarif@v4\n", 0, false},
+		"Pull Request だけなら隠さない":                            {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: ${{ github.event_name == 'pull_request' }}\n", 0, false},
+		"composite action を呼ぶ step なら、Pull Request だけでも隠す": {"uses: ./.github/actions/up\ncontinue-on-error: ${{ github.event_name == 'pull_request' }}\n", 2, true},
+		"true なら隠す":                                        {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: true\n", 2, true},
+		"false も決めた値ではない":                                  {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: false\n", 2, true},
+		"別のイベントなら隠す":                                       {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: ${{ github.event_name != 'pull_request' }}\n", 2, true},
+		"スカラーでなければ隠す":                                      {"uses: github/codeql-action/upload-sarif@v4\ncontinue-on-error: [true]\n", 2, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

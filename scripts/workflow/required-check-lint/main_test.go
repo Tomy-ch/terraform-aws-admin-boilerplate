@@ -707,7 +707,7 @@ func Test_readWorkflows(t *testing.T) {
 		root := writeFixture(t, map[string]string{"wf/a.yaml": "x"})
 		require.NoError(t, os.Symlink("missing.yaml", filepath.Join(root, "wf", "b.yaml")))
 		_, err := readWorkflows(filepath.Join(root, "wf"))
-		require.Error(t, err)
+		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 
 	t.Run("ディレクトリが無ければエラー", func(t *testing.T) {
