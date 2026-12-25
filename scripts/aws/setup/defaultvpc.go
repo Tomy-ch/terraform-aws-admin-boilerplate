@@ -9,6 +9,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// vpcIDFilter は、ec2 の describe 系の --filters で VPC を絞る値の接頭辞。
+const vpcIDFilter = "Name=vpc-id,Values="
+
 // 既定の VPC の一度だけの削除（account-baseline/ADR-0105 決定2、repository-wide/ADR-0601 決定11 の例外）。
 const (
 	// regionalControlsSource は、ADR-0209 の集合のリージョンを regions に受ける module の source。削除の対象の
@@ -86,7 +89,7 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		} `json:"Vpcs"`
 	}
 
-	if err := c.readIn(region, &vpcs, "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true"); err != nil {
+	if err := c.readIn(region, &vpcs, "ec2", "describe-vpcs", flagFilters, "Name=is-default,Values=true"); err != nil {
 		return d, err
 	}
 
@@ -100,7 +103,7 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 	}
 
 	d.vpc = (*vpcs.Vpcs)[0].VpcID
-	byVpc := "Name=vpc-id,Values=" + d.vpc
+	byVpc := vpcIDFilter + d.vpc
 
 	var subnets struct {
 		Subnets *[]struct {
@@ -109,7 +112,7 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		} `json:"Subnets"`
 	}
 
-	if err := c.readIn(region, &subnets, "ec2", "describe-subnets", "--filters", byVpc); err != nil {
+	if err := c.readIn(region, &subnets, "ec2", "describe-subnets", flagFilters, byVpc); err != nil {
 		return d, err
 	}
 
@@ -136,7 +139,7 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		} `json:"InternetGateways"`
 	}
 
-	if err := c.readIn(region, &igws, "ec2", "describe-internet-gateways", "--filters", "Name=attachment.vpc-id,Values="+d.vpc); err != nil {
+	if err := c.readIn(region, &igws, "ec2", "describe-internet-gateways", flagFilters, "Name=attachment.vpc-id,Values="+d.vpc); err != nil {
 		return d, err
 	}
 
@@ -203,19 +206,19 @@ type dependencyQuery struct {
 
 // dependencyQueries は、vpc の依存を数える読み取りの一覧。
 func dependencyQueries(vpc string) []dependencyQuery {
-	byVpc := "Name=vpc-id,Values=" + vpc
+	byVpc := vpcIDFilter + vpc
 
 	return []dependencyQuery{
-		{what: "ENI", args: []string{"ec2", "describe-network-interfaces", "--filters", byVpc}, key: "NetworkInterfaces"},
-		{what: "instance", args: []string{"ec2", "describe-instances", "--filters", byVpc, "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped"}, key: "Reservations"},
-		{what: "VPC endpoint", args: []string{"ec2", "describe-vpc-endpoints", "--filters", byVpc}, key: "VpcEndpoints", field: "State", skip: []string{"deleted"}},
+		{what: "ENI", args: []string{"ec2", "describe-network-interfaces", flagFilters, byVpc}, key: "NetworkInterfaces"},
+		{what: "instance", args: []string{"ec2", "describe-instances", flagFilters, byVpc, "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped"}, key: "Reservations"},
+		{what: "VPC endpoint", args: []string{"ec2", "describe-vpc-endpoints", flagFilters, byVpc}, key: "VpcEndpoints", field: "State", skip: []string{"deleted"}},
 		{what: "NAT gateway", args: []string{"ec2", "describe-nat-gateways", "--filter", byVpc}, key: "NatGateways", field: "State", skip: []string{"deleted"}},
-		{what: "peering（要求側）", args: []string{"ec2", "describe-vpc-peering-connections", "--filters", "Name=requester-vpc-info.vpc-id,Values=" + vpc}, key: "VpcPeeringConnections", field: "Status.Code", skip: []string{"deleted", "rejected", "failed", "expired"}},
-		{what: "peering（受け側）", args: []string{"ec2", "describe-vpc-peering-connections", "--filters", "Name=accepter-vpc-info.vpc-id,Values=" + vpc}, key: "VpcPeeringConnections", field: "Status.Code", skip: []string{"deleted", "rejected", "failed", "expired"}},
-		{what: "既定でない security group", args: []string{"ec2", "describe-security-groups", "--filters", byVpc}, key: "SecurityGroups", field: "GroupName", skip: []string{"default"}},
-		{what: "既定でない network ACL", args: []string{"ec2", "describe-network-acls", "--filters", byVpc, "Name=default,Values=false"}, key: "NetworkAcls"},
-		{what: "VPN gateway の接続", args: []string{"ec2", "describe-vpn-gateways", "--filters", "Name=attachment.vpc-id,Values=" + vpc}, key: "VpnGateways", field: "State", skip: []string{"deleted"}},
-		{what: "Transit Gateway の接続", args: []string{"ec2", "describe-transit-gateway-vpc-attachments", "--filters", byVpc}, key: "TransitGatewayVpcAttachments", field: "State", skip: []string{"deleted", "failed", "rejected"}},
+		{what: "peering（要求側）", args: []string{"ec2", "describe-vpc-peering-connections", flagFilters, "Name=requester-vpc-info.vpc-id,Values=" + vpc}, key: "VpcPeeringConnections", field: "Status.Code", skip: []string{"deleted", "rejected", "failed", "expired"}},
+		{what: "peering（受け側）", args: []string{"ec2", "describe-vpc-peering-connections", flagFilters, "Name=accepter-vpc-info.vpc-id,Values=" + vpc}, key: "VpcPeeringConnections", field: "Status.Code", skip: []string{"deleted", "rejected", "failed", "expired"}},
+		{what: "既定でない security group", args: []string{"ec2", "describe-security-groups", flagFilters, byVpc}, key: "SecurityGroups", field: "GroupName", skip: []string{"default"}},
+		{what: "既定でない network ACL", args: []string{"ec2", "describe-network-acls", flagFilters, byVpc, "Name=default,Values=false"}, key: "NetworkAcls"},
+		{what: "VPN gateway の接続", args: []string{"ec2", "describe-vpn-gateways", flagFilters, "Name=attachment.vpc-id,Values=" + vpc}, key: "VpnGateways", field: "State", skip: []string{"deleted"}},
+		{what: "Transit Gateway の接続", args: []string{"ec2", "describe-transit-gateway-vpc-attachments", flagFilters, byVpc}, key: "TransitGatewayVpcAttachments", field: "State", skip: []string{"deleted", "failed", "rejected"}},
 		{what: "egress-only IGW", args: []string{"ec2", "describe-egress-only-internet-gateways"}, key: "EgressOnlyInternetGateways", vpcIn: "Attachments", vpc: vpc},
 	}
 }
@@ -229,9 +232,11 @@ func countItems(c *client, region string, q dependencyQuery) (int, error) {
 		return 0, err
 	}
 
+	what := "aws " + op(q.args) + "（" + region + "）: "
+
 	items, ok := res[q.key].([]any)
 	if !ok {
-		return 0, xerrors.Wrap(errAWSResponse, "aws "+op(q.args)+"（"+region+"）: "+q.key+" がありません")
+		return 0, xerrors.Wrap(errAWSResponse, what+q.key+" がありません")
 	}
 
 	n := 0
@@ -239,39 +244,50 @@ func countItems(c *client, region string, q dependencyQuery) (int, error) {
 	for _, it := range items {
 		m, ok := it.(map[string]any)
 		if !ok {
-			return 0, xerrors.Wrap(errAWSResponse, "aws "+op(q.args)+"（"+region+"）: "+q.key+" の要素が object ではありません")
+			return 0, xerrors.Wrap(errAWSResponse, what+q.key+" の要素が object ではありません")
 		}
 
-		if q.key == "Reservations" {
-			inst, ok := m["Instances"].([]any)
-			if !ok {
-				return 0, xerrors.Wrap(errAWSResponse, "aws "+op(q.args)+"（"+region+"）: Instances がありません")
-			}
-
-			n += len(inst)
-
-			continue
+		k, err := q.countOf(m, what)
+		if err != nil {
+			return 0, err
 		}
 
-		if q.field != "" && slices.Contains(q.skip, nestedString(m, q.field)) {
-			continue
-		}
-
-		if q.vpcIn != "" {
-			attached, ok := vpcAttached(m, q.vpcIn, q.vpc)
-			if !ok {
-				return 0, xerrors.Wrap(errAWSResponse, "aws "+op(q.args)+"（"+region+"）: "+q.vpcIn+" の VpcId を読めない要素があります")
-			}
-
-			if !attached {
-				continue
-			}
-		}
-
-		n++
+		n += k
 	}
 
 	return n, nil
+}
+
+// countOf は、応答の配列の要素 m が数に足す数を返す。Reservations なら中の Instances の数、skip に当たるか vpc に
+// 付いていなければ 0、ほかは 1。読めない要素は、what を頭にした errAWSResponse。
+func (q dependencyQuery) countOf(m map[string]any, what string) (int, error) {
+	if q.key == "Reservations" {
+		inst, ok := m["Instances"].([]any)
+		if !ok {
+			return 0, xerrors.Wrap(errAWSResponse, what+"Instances がありません")
+		}
+
+		return len(inst), nil
+	}
+
+	if q.field != "" && slices.Contains(q.skip, nestedString(m, q.field)) {
+		return 0, nil
+	}
+
+	if q.vpcIn == "" {
+		return 1, nil
+	}
+
+	attached, ok := vpcAttached(m, q.vpcIn, q.vpc)
+	if !ok {
+		return 0, xerrors.Wrap(errAWSResponse, what+q.vpcIn+" の VpcId を読めない要素があります")
+	}
+
+	if !attached {
+		return 0, nil
+	}
+
+	return 1, nil
 }
 
 // nestedString は、m の "a.b" の形の field の文字列。無ければ空。
@@ -337,12 +353,13 @@ func routeTableCounts(c *client, region, vpc, igw string) (int, int, error) {
 		} `json:"RouteTables"`
 	}
 
-	if err := c.readIn(region, &res, "ec2", "describe-route-tables", "--filters", "Name=vpc-id,Values="+vpc); err != nil {
+	if err := c.readIn(region, &res, "ec2", "describe-route-tables", flagFilters, vpcIDFilter+vpc); err != nil {
 		return 0, 0, err
 	}
 
+	what := "ec2 describe-route-tables（" + region + "）"
 	if res.RouteTables == nil {
-		return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: RouteTables がありません")
+		return 0, 0, xerrors.Wrap(errAWSResponse, what+": RouteTables がありません")
 	}
 
 	nonMain, mains, extra := 0, 0, 0
@@ -361,7 +378,7 @@ func routeTableCounts(c *client, region, vpc, igw string) (int, int, error) {
 		mains++
 
 		if rt.Routes == nil {
-			return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: main の経路表の Routes がありません")
+			return 0, 0, xerrors.Wrap(errAWSResponse, what+": main の経路表の Routes がありません")
 		}
 
 		for _, r := range *rt.Routes {
@@ -375,7 +392,7 @@ func routeTableCounts(c *client, region, vpc, igw string) (int, int, error) {
 	}
 
 	if mains != 1 {
-		return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: main の経路表が1つではありません")
+		return 0, 0, xerrors.Wrap(errAWSResponse, what+": main の経路表が1つではありません")
 	}
 
 	return nonMain, extra, nil

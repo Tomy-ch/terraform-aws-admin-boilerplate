@@ -614,18 +614,7 @@ func dvWorld(t *testing.T, byRegion map[string]map[string]awsResult) (*fakeAWS, 
 		f.calls = append(f.calls, args)
 		f.mu.Unlock()
 
-		table := tokyo
-		if region == "us-east-1" {
-			table = useast
-		}
-
-		if state[region] {
-			if r, ok := gone[key]; ok {
-				return r
-			}
-		}
-
-		if r, ok := table[key]; ok {
+		if r, ok := dvRegionRead(tokyo, useast, gone, state[region], region, key); ok {
 			return r
 		}
 
@@ -887,4 +876,79 @@ func Test_removeDefaultVpc(t *testing.T) {
 		require.ErrorIs(t, r.result(), errNG)
 		assert.Contains(t, out.String(), "❌ ap-northeast-1: 消した後に既定の VPC が無い")
 	})
+}
+
+func Test_dependencyQuery_countOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Reservations は中の Instances の数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		n, err := dependencyQuery{key: "Reservations"}.countOf(map[string]any{"Instances": []any{1, 2}}, "w: ")
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+	})
+
+	t.Run("Reservations に Instances が無ければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := dependencyQuery{key: "Reservations"}.countOf(map[string]any{}, "w: ")
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.Contains(t, err.Error(), "w: Instances がありません")
+	})
+
+	t.Run("skip に当たれば 0、当たらなければ 1 を返す", func(t *testing.T) {
+		t.Parallel()
+
+		q := dependencyQuery{key: "VpcEndpoints", field: "State", skip: []string{"deleted"}}
+
+		skipped, err := q.countOf(map[string]any{"State": "deleted"}, "w: ")
+		require.NoError(t, err)
+		assert.Zero(t, skipped)
+
+		counted, err := q.countOf(map[string]any{"State": "available"}, "w: ")
+		require.NoError(t, err)
+		assert.Equal(t, 1, counted)
+	})
+
+	t.Run("vpcIn が在れば、vpc に付いているときだけ 1 を返す", func(t *testing.T) {
+		t.Parallel()
+
+		q := dependencyQuery{key: "EgressOnlyInternetGateways", vpcIn: "Attachments", vpc: dvVpc}
+
+		attached, err := q.countOf(map[string]any{"Attachments": []any{map[string]any{"VpcId": dvVpc}}}, "w: ")
+		require.NoError(t, err)
+		assert.Equal(t, 1, attached)
+
+		other, err := q.countOf(map[string]any{"Attachments": []any{map[string]any{"VpcId": "vpc-other"}}}, "w: ")
+		require.NoError(t, err)
+		assert.Zero(t, other)
+	})
+
+	t.Run("vpcIn の VpcId を読めなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		q := dependencyQuery{key: "EgressOnlyInternetGateways", vpcIn: "Attachments", vpc: dvVpc}
+		_, err := q.countOf(map[string]any{"Attachments": "x"}, "w: ")
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+// dvRegionRead は、dvWorld の region の読み取り key の応答を引く。VPC を消した後（deleted）は gone を先に引き、無ければ
+// region の表（us-east-1 なら useast、ほかは tokyo）から引く。
+func dvRegionRead(tokyo, useast, gone map[string]awsResult, deleted bool, region, key string) (awsResult, bool) {
+	table := tokyo
+	if region == "us-east-1" {
+		table = useast
+	}
+
+	if deleted {
+		if r, ok := gone[key]; ok {
+			return r, true
+		}
+	}
+
+	r, ok := table[key]
+
+	return r, ok
 }

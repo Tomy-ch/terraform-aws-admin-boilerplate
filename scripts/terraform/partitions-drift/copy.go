@@ -46,7 +46,7 @@ func parseHCL(path string) (*hclsyntax.Body, error) {
 func readLockedVersion(path string) (string, error) {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return "", xerrors.Wrapf(errRead, "%s: %v", path, err)
+		return "", xerrors.Wrapf(errRead, causeFormat, path, err)
 	}
 	providers, err := tflock.ParseLock(src, path)
 	if err != nil {

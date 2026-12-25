@@ -490,6 +490,14 @@ func Test_checkEc2Defaults(t *testing.T) {
 		})
 	}
 
+	runCheckEc2DefaultsPolicyCases(t, identity)
+	runCheckEc2DefaultsJudgedCases(t, identity)
+}
+
+// runCheckEc2DefaultsPolicyCases は、checkEc2Defaults の、policy が効く前の値と、policies.tf の読み方の場合を確かめる。
+func runCheckEc2DefaultsPolicyCases(t *testing.T, identity []string) {
+	t.Helper()
+
 	t.Run("policy が効く前の値（既定を持たない値で、ManagedBy が account）は errNG で、残りの項目とリージョンも判定する", func(t *testing.T) {
 		t.Parallel()
 
@@ -580,6 +588,11 @@ func Test_checkEc2Defaults(t *testing.T) {
 		assert.Contains(t, out.String(), "✅ ap-northeast-1 instance_metadata_defaults.http_tokens = required")
 		assert.Contains(t, out.String(), "# 判定した組: 6（リージョン 1 × 課す項目 6）、❌ 0\n")
 	})
+}
+
+// runCheckEc2DefaultsJudgedCases は、checkEc2Defaults が値と管理主体を判定して数を出す場合を確かめる。
+func runCheckEc2DefaultsJudgedCases(t *testing.T, identity []string) {
+	t.Helper()
 
 	t.Run("値が1つ違えば errNG で、残りの項目とリージョンも判定して数を出す", func(t *testing.T) {
 		t.Parallel()
@@ -711,5 +724,72 @@ func Test_checkEc2Defaults(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, f.ran("ec2 get-instance-metadata-defaults"))
 		assert.Contains(t, out, "# 判定した組: 3（リージョン 1 × 課す項目 3）、❌ 0\n")
+	})
+}
+
+func Test_judgeEc2Defaults(t *testing.T) {
+	t.Parallel()
+
+	gets, err := planEc2Defaults(ec2Want)
+	require.NoError(t, err)
+
+	t.Run("リージョンと課す項目の組ごとに行を出し、判定した組と ❌ の数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2DefaultsWorld(t, testRegion)
+		f.responses[at(ec2OtherRegion, ec2GetSerialArgs)] = ok(`{"SerialConsoleAccessEnabled":true,"ManagedBy":"declarative-policy"}`)
+
+		var out bytes.Buffer
+
+		judged, ngs, err := judgeEc2Defaults(f.client(), newReport(&out, "x"), []string{testRegion, ec2OtherRegion}, gets)
+		require.NoError(t, err)
+		assert.Equal(t, 2*len(ec2Want), judged)
+		assert.Equal(t, 1, ngs)
+		assert.Contains(t, out.String(), ec2DefaultsGoodLines(testRegion))
+	})
+
+	t.Run("読み取りが落ちれば、その誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2DefaultsWorld(t, testRegion)
+		f.responses[at(testRegion, ec2GetImageArgs)] = fail(t, "AccessDenied")
+
+		var out bytes.Buffer
+
+		_, _, err := judgeEc2Defaults(f.client(), newReport(&out, "x"), []string{testRegion}, gets)
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
+
+func Test_judgeEc2DefaultsGet(t *testing.T) {
+	t.Parallel()
+
+	gets, err := planEc2Defaults(ec2Want)
+	require.NoError(t, err)
+
+	t.Run("読み取りの項目ごとに行を出し、判定した項目と ❌ の数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2DefaultsWorld(t, testRegion)
+		f.responses[at(testRegion, ec2GetImageArgs)] = ok(`{"ImageBlockPublicAccessState":"unblocked","ManagedBy":"declarative-policy"}`)
+
+		var out bytes.Buffer
+
+		judged, ngs, err := judgeEc2DefaultsGet(f.client(), newReport(&out, "x"), testRegion, gets[0])
+		require.NoError(t, err)
+		assert.Equal(t, len(gets[0].items), judged)
+		assert.Equal(t, 1, ngs)
+	})
+
+	t.Run("読み取りが落ちれば、その誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := ec2DefaultsWorld(t, testRegion)
+		f.responses[at(testRegion, ec2GetImageArgs)] = fail(t, "AccessDenied")
+
+		var out bytes.Buffer
+
+		_, _, err := judgeEc2DefaultsGet(f.client(), newReport(&out, "x"), testRegion, gets[0])
+		require.ErrorIs(t, err, errAWSFailed)
 	})
 }

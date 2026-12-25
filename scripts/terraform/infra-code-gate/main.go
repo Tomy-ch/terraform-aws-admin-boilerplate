@@ -30,6 +30,14 @@ var (
 	errReport         = xerrors.New("Rego のテストの結果を読めません")
 )
 
+// 誤りに文脈を付ける書式です。%s は対象（パスなど）。
+const (
+	pathCauseFormat = "%s: %v" // 対象と、その原因の誤り
+	readingFormat   = "%s の読み取り"
+	openingFormat   = "%s を開く"
+	walkingFormat   = "%s の走査"
+)
+
 func main() {
 	log.SetFlags(0)
 	if err := run(os.Args[1:], ".", os.Stdout); err != nil {

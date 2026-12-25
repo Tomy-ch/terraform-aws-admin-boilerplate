@@ -287,3 +287,74 @@ func writeFile(t *testing.T, dir, name, body string) string {
 	require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	return p
 }
+
+func Test_newWarning(t *testing.T) {
+	t.Parallel()
+
+	t.Run("位置と snippet の context を持つ diagnostic は、基点からのパス・行・列・block を持つ", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		ctx := `module "i"`
+		d := diagnostic{Summary: "s", Detail: "d", Range: &diagRange{Filename: "main.tf"}}
+		d.Range.Start.Line, d.Range.Start.Column = 3, 12
+		d.Snippet = &struct {
+			Context *string `json:"context"`
+		}{Context: &ctx}
+		got, err := newWarning(base, filepath.Join(base, "modules/a"), d)
+		require.NoError(t, err)
+		assert.Equal(t, warning{path: "modules/a/main.tf", line: 3, column: 12, summary: "s", detail: "d", block: ctx}, got)
+	})
+
+	t.Run("位置を持たない diagnostic は、パスと block を持たない", func(t *testing.T) {
+		t.Parallel()
+		got, err := newWarning(t.TempDir(), "x", diagnostic{Summary: "s", Detail: "d"})
+		require.NoError(t, err)
+		assert.Equal(t, warning{summary: "s", detail: "d"}, got)
+	})
+
+	t.Run("基点の外を指す diagnostic は errOutside", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		_, err := newWarning(base, base, diagnostic{Range: &diagRange{Filename: "../x.tf"}})
+		require.ErrorIs(t, err, errOutside)
+	})
+}
+
+func Test_warningPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("dir からのファイル名を、基点からの / 区切りのパスで返す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		got, err := warningPath(base, filepath.Join(base, "modules", "a"), "../inner/main.tf")
+		require.NoError(t, err)
+		assert.Equal(t, "modules/inner/main.tf", got)
+	})
+
+	for name, filename := range map[string]string{
+		"基点の親そのもの":           "../..",
+		"基点の外のファイル":          "../../x.tf",
+		".terraform の下のファイル": ".terraform/modules/m/main.tf",
+	} {
+		t.Run(name+"を指せば errOutside", func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			_, err := warningPath(base, filepath.Join(base, "modules"), filename)
+			require.ErrorIs(t, err, errOutside)
+		})
+	}
+}
+
+func Test_appendUnique(t *testing.T) {
+	t.Parallel()
+
+	t.Run("持たない値は末尾に足す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a", "b"}, appendUnique([]string{"a"}, "b"))
+	})
+
+	t.Run("既に持つ値は足さない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a", "b"}, appendUnique([]string{"a", "b"}, "a"))
+	})
+}

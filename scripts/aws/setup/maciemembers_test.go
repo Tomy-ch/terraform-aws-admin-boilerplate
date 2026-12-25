@@ -575,3 +575,55 @@ func macieMembersRunWorld(t *testing.T) *fakeAWS {
 
 	return f
 }
+
+func Test_printMaciePlans(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リージョンごとの行を出し、期待しない状態の数と足す組の数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		plans := []macieRegionPlan{
+			{region: "us-east-1", add: []string{"dev"}, done: []string{"log-archive"}, ignored: []string{"Removed"}},
+			{region: "ap-northeast-1", add: []string{"dev", "prd"}, problems: []string{"x"}},
+		}
+		problems, pending := printMaciePlans(&out, plans)
+		assert.Equal(t, 1, problems)
+		assert.Equal(t, 3, pending)
+		assert.Equal(t, "  済み: us-east-1: log-archive（Enabled）\n  足す: us-east-1: dev\n  判定しない: us-east-1: 宣言の外のアカウントが Removed\n"+
+			"  足す: ap-northeast-1: dev\n  足す: ap-northeast-1: prd\n❌ x\n", out.String())
+	})
+}
+
+func Test_checkMacieMembersAdded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("env ごとに Enabled のメンバーであることを行にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{
+			listMacieMembers: ok(`{"members":[{"accountId":"` + auditLA + `","relationshipStatus":"Enabled"},{"accountId":"` + macieDevID + `","relationshipStatus":"Enabled"}]}`),
+		})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		checkMacieMembersAdded(testClient(f), r, "us-east-1", macieMemberIDs)
+		require.NoError(t, r.result())
+		assert.Contains(t, out.String(), "✅ 足した後: us-east-1: dev のメンバーの状態が Enabled")
+	})
+
+	t.Run("読めなければ、そのリージョンを ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{listMacieMembers: fail(t, "AccessDenied")})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		checkMacieMembersAdded(testClient(f), r, "us-east-1", macieMemberIDs)
+		require.ErrorIs(t, r.result(), errNG)
+		assert.Contains(t, out.String(), "❌ us-east-1: 足した後を読めない")
+	})
+}

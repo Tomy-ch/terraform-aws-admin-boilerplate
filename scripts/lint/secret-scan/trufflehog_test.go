@@ -111,9 +111,7 @@ func Test_runTrufflehogGit(t *testing.T) {
 		assert.Equal(t, before, outer.snapshot())
 		calls := s.calls()
 		require.Len(t, calls, 3)
-		for _, c := range calls {
-			assert.Empty(t, c.gitDir, "%s へ GIT_DIR を渡した", c.step)
-		}
+		assertNoGitDir(t, calls)
 	})
 
 	for name, mode := range map[string]scanMode{"全履歴": modeHistory, "線": modeLine, "範囲": modeRange} {
@@ -123,14 +121,9 @@ func Test_runTrufflehogGit(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(r.dir, trufflehogExcludeHistory), []byte("(\n"), 0o600))
 			s := newScanner(t)
 			s.passingCanaries()
-			args := []string(nil)
-			if mode == modeRange {
-				args = []string{"-from", "HEAD~1"}
-			}
+			args := map[scanMode][]string{modeRange: {"-from", "HEAD~1"}}[mode]
 			require.ErrorIs(t, runTrufflehogGit(args, mode, &bytes.Buffer{}, &bytes.Buffer{}, r.runner(s)), errExclude)
-			for _, step := range s.steps() {
-				assert.NotContains(t, step, r.name()+" ", "本走査を起動した")
-			}
+			assertNoStepContains(t, s.steps(), r.name()+" ")
 		})
 	}
 
@@ -208,9 +201,7 @@ func Test_runTrufflehogGit(t *testing.T) {
 			s.set(c.key, "rc", c.rc)
 			var stdout bytes.Buffer
 			require.ErrorIs(t, runTrufflehogGit([]string{"-from", "HEAD~1"}, modeRange, &stdout, &bytes.Buffer{}, r.runner(s)), c.want)
-			for _, step := range s.steps() {
-				assert.NotEqual(t, r.name()+" "+stepTrufflehogRange, step, "本走査を起動した")
-			}
+			assert.NotContains(t, s.steps(), r.name()+" "+stepTrufflehogRange, "本走査を起動した")
 			assert.Empty(t, stdout.String())
 			noWork(t, r.dir, "trufflehog-range")
 		})
@@ -300,9 +291,7 @@ func Test_runTrufflehogGit(t *testing.T) {
 		assert.Equal(t, before, outer.snapshot())
 		calls := s.calls()
 		assert.Equal(t, from, calls[2].rev)
-		for _, c := range calls {
-			assert.Empty(t, c.gitDir, "%s へ GIT_DIR を渡した", c.step)
-		}
+		assertNoGitDir(t, calls)
 	})
 }
 
@@ -448,4 +437,20 @@ func Test_tail(t *testing.T) {
 	assert.Equal(t, "b\nc", tail("a\nb\nc\n", 2))
 	assert.Equal(t, "a\nb", tail("a\nb", 5))
 	assert.Empty(t, tail("", 5))
+}
+
+// assertNoGitDir は、どの呼び出しにも GIT_DIR を渡していないことを確かめます。
+func assertNoGitDir(t *testing.T, calls []call) {
+	t.Helper()
+	for _, c := range calls {
+		assert.Empty(t, c.gitDir, "%s へ GIT_DIR を渡した", c.step)
+	}
+}
+
+// assertNoStepContains は、どの段の記録も sub を含まないこと（本走査を起動していないこと）を確かめます。
+func assertNoStepContains(t *testing.T, steps []string, sub string) {
+	t.Helper()
+	for _, step := range steps {
+		assert.NotContains(t, step, sub, "本走査を起動した")
+	}
 }

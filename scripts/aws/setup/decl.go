@@ -11,6 +11,12 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// 宣言の形の誤りの文言で、対象を名指す接頭辞。
+const (
+	moduleSubject = "module "
+	localsSubject = "locals の "
+)
+
 // errEnvName は、-env が、ユースケースの variable "env" の validation が許す env でないこと。
 var errEnvName = xerrors.New("env が、ユースケースの宣言が許す env ではありません")
 
@@ -155,7 +161,7 @@ func evalLocals(body *hclsyntax.Body, names []string, vars map[string]string) (m
 
 		v, d := attr.Expr.Value(ctx())
 		if d.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || v.AsString() == "" {
-			return nil, nil, xerrors.Wrap(errDeclShape, "locals の "+name+" が、var と前の local だけを使う文字列の式ではありません")
+			return nil, nil, xerrors.Wrap(errDeclShape, localsSubject+name+" が、var と前の local だけを使う文字列の式ではありません")
 		}
 
 		locals[name] = v
@@ -174,7 +180,7 @@ func localItemString(body *hclsyntax.Body, local, key string, ctx *hcl.EvalConte
 
 	obj, ok := attr.Expr.(*hclsyntax.ObjectConsExpr)
 	if !ok {
-		return "", xerrors.Wrap(errDeclShape, "locals の "+local+" が object の式ではありません")
+		return "", xerrors.Wrap(errDeclShape, localsSubject+local+" が object の式ではありません")
 	}
 
 	var found []hclsyntax.ObjectConsItem
@@ -192,7 +198,7 @@ func localItemString(body *hclsyntax.Body, local, key string, ctx *hcl.EvalConte
 
 	v, d := found[0].ValueExpr.Value(ctx)
 	if d.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || v.AsString() == "" {
-		return "", xerrors.Wrap(errDeclShape, "locals の "+local+" の "+key+" が、var と local だけを使う文字列の式ではありません")
+		return "", xerrors.Wrap(errDeclShape, localsSubject+local+" の "+key+" が、var と local だけを使う文字列の式ではありません")
 	}
 
 	return v.AsString(), nil

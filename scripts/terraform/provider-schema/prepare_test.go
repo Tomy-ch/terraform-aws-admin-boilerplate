@@ -550,6 +550,111 @@ func Test_needsFetch(t *testing.T) {
 	})
 }
 
+func Test_collectLocks(t *testing.T) {
+	t.Parallel()
+
+	lister := func(locks []string, err error) lockLister {
+		return func(string, []string) ([]string, error) { return locks, err }
+	}
+
+	t.Run("独立の走査と一致すれば、追跡している lock を返す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		listed := writeFile(t, base, "found.txt", "a/.terraform.lock.hcl\na/main.tf\n")
+		got, err := collectLocks(base, []string{"a"}, listed, lister([]string{"a/.terraform.lock.hcl"}, nil), noIgnore)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a/.terraform.lock.hcl"}, got)
+	})
+
+	t.Run("lock が1つも無ければ errNoLocks", func(t *testing.T) {
+		t.Parallel()
+		_, err := collectLocks(t.TempDir(), []string{"a"}, "unused", lister(nil, nil), noIgnore)
+		require.ErrorIs(t, err, errNoLocks)
+	})
+
+	t.Run("lister の誤りをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := collectLocks(t.TempDir(), []string{"a"}, "unused", lister(nil, exec.ErrNotFound), noIgnore)
+		require.ErrorIs(t, err, exec.ErrNotFound)
+	})
+
+	t.Run("一覧を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := collectLocks(t.TempDir(), []string{"a"}, filepath.Join(t.TempDir(), "missing.txt"), lister([]string{"a/.terraform.lock.hcl"}, nil), noIgnore)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("独立の走査と食い違えば errCountMismatch", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		listed := writeFile(t, base, "found.txt", "a/main.tf\n")
+		_, err := collectLocks(base, []string{"a"}, listed, lister([]string{"a/.terraform.lock.hcl"}, nil), noIgnore)
+		require.ErrorIs(t, err, errCountMismatch)
+	})
+}
+
+func Test_planFetch(t *testing.T) {
+	t.Parallel()
+
+	p, err := parseProvider(awsProvider)
+	require.NoError(t, err)
+
+	t.Run("取り直す版だけに lock と versions.tf の内容を積み、versions.txt は全版を持つ", func(t *testing.T) {
+		t.Parallel()
+		out := t.TempDir()
+		fresh := []byte(awsBlock("6.2.0", "h1:a="))
+		writeFile(t, filepath.Join(out, "6.2.0"), lockName, string(fresh))
+		writeFile(t, filepath.Join(out, "6.2.0"), rawName, "{}")
+		blocks := map[string][]byte{"6.2.0": fresh, "5.9.0": []byte(awsBlock("5.9.0", "h1:b="))}
+
+		fetch, changes, err := planFetch(out, p, []string{"6.2.0", "5.9.0"}, blocks)
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(out, "5.9.0")}, fetch)
+		assert.Equal(t, map[string]string{
+			filepath.Join(out, versionsName):           "6.2.0\n5.9.0\n",
+			filepath.Join(out, "5.9.0", lockName):      awsBlock("5.9.0", "h1:b="),
+			filepath.Join(out, "5.9.0", "versions.tf"): versionsTF(p, "5.9.0"),
+		}, changes)
+	})
+
+	t.Run("既存の lock を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		out := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(out, "6.2.0", lockName), 0o750))
+		_, _, err := planFetch(out, p, []string{"6.2.0"}, map[string][]byte{"6.2.0": []byte("x")})
+		require.ErrorIs(t, err, syscall.EISDIR)
+	})
+}
+
+func Test_resetFetchDirs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ディレクトリを作り、在る raw.json を消す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		withRaw := filepath.Join(base, "6.2.0")
+		writeFile(t, withRaw, rawName, "{}")
+		fresh := filepath.Join(base, "5.9.0")
+		require.NoError(t, resetFetchDirs([]string{withRaw, fresh}))
+		assert.NoFileExists(t, filepath.Join(withRaw, rawName))
+		assert.DirExists(t, fresh)
+	})
+
+	t.Run("作れなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		writeFile(t, base, "file", "")
+		require.ErrorIs(t, resetFetchDirs([]string{filepath.Join(base, "file", "6.2.0")}), syscall.ENOTDIR)
+	})
+
+	t.Run("raw.json を消せなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, rawName), "x", "")
+		require.ErrorIs(t, resetFetchDirs([]string{dir}), fs.ErrExist)
+	})
+}
+
 // lockFixture は base に lock を置き、prepare の引数（-base・-listed・root）と、追跡している lock を返す偽の
 // lister を返す。tracked が nil なら、置いた lock のすべてを追跡しているとする。
 func lockFixture(t *testing.T, base string, locks map[string]string, tracked []string) ([]string, lockLister) {
