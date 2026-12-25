@@ -18,24 +18,39 @@ TFLint、Policy Test などの検査が実際に示した範囲で答える。�
 作業のベース（Pull Request の base）の構造を問うときは、CI が公開ブランチごとに作った共有グラフを
 `make graphify-fetch` で取る。取得元は作業ブランチ、open な PR の base の連鎖、`origin` の追跡先の順に決まり、
 `GRAPHIFY_BRANCH=<公開ブランチ>` で明示できる。
+`make graphify-source-branch` は同じ `GRAPHIFY_BRANCH` を受け取り、グラフを取得せずに取得元となる公開ブランチ名だけを出す。
 
 - 出力の「取得元」のブランチが作業のベースと一致するかを確かめ、違えば `GRAPHIFY_BRANCH` で指定し直す。
-- 出力の「生成元の commit」を調べている commit と照らす。それより後の変更と未コミットの変更は入っていない。
-  答えるときは、どの commit のグラフを使ったかを述べる。
-- 判定が止まったとき、共有グラフが無いか失効したとき、`gh` の認証が無いときは、出力を示して止まる。
-  別のブランチを推測して選ばない。
+- 共有グラフは「生成元の commit」の木の構造を表す。その commit と `HEAD` の関係を「鮮度」の行で読み、答える前に表のとおりに対応する。
+  答えには、使ったグラフの commit と鮮度を記す。
+
+  | 「鮮度」 | `HEAD` との関係 | すること |
+  | --- | --- | --- |
+  | `一致` | 同じ commit | そのまま使う |
+  | `古い` | グラフが `HEAD` より前 | 差分に関わるコードを読む |
+  | `先行` | `HEAD` に無い変更がグラフに含まれる | ベースを取り込むか、手元でグラフを作る |
+  | `分岐` | 両方に相手に無い変更がある | 手元でグラフを作る |
+  | `不明` | commit が手元の履歴に無い、履歴が浅いなど、手元の履歴と比較できない | `git fetch` してからグラフを取り直す。それでも `不明` なら答えに記す |
+
+  未コミットの変更は共有グラフに含まれず、鮮度にも数えない。
+- artifact が無いか失効しているときは、前の実行へ遡り、飛ばした実行ごとに「飛ばした実行」の行が出る。
+  この行があれば、使ったグラフが以前の公開分であることを答えに記す。
+- 取得が止まったら、出力をそのまま伝えて止まる。別のブランチを選ばず、検査を回避しない。
+  取得元が決まらない（detached HEAD、PR が2件以上、循環、公開ブランチに届かない）、共有グラフが残っていない、
+  1つの起動の種類で100件の実行を読んでもグラフが見つからない（「読み切れず」）、生成元の情報が不正か、
+  選んだ実行やグラフと合わない（「食い違います」「形ではありません」）、`gh` の認証が無いときに止まる。
 - 取得先は `tmp/graphify/shared/<artifact の ID>/` で、出力が示す `GRAPH=` を付けて問う。
 
 手元の変更を含めて問うときは、用意済みの実行環境に合わせて、どちらか一方でグラフを作る。
 
 | 実行環境 | コマンド |
 | --- | --- |
-| コンテナ（既定） | `make ai-graphify` は `python_tools` イメージで実行する |
-| ホスト | `make ai-graphify RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
+| コンテナ（既定） | `make ai-graphify-update` は `python_tools` イメージで実行する |
+| ホスト | `make ai-graphify-update RUNNER_MODE=host` は uv と Python で lockfile から `tmp/python-tools/venv` へ同期して実行する |
 
 リポジトリ全体を `--code-only` で抽出する。`.gitignore` が除外する `tmp/` などは読まない。
 `tmp/graphify/graphify-out/` に `graph.json`、解析の補助ファイル、AST のキャッシュができる。
-変更が無ければキャッシュを再利用する。`tmp/graphify/` はコミットしない。消しても次の `make graphify` で作り直せる。
+変更が無ければキャッシュを再利用する。`tmp/graphify/` はコミットしない。消しても次の `make graphify-update` で作り直せる。
 
 **作成に失敗したら報告して止まる。** 修復も別経路での再試行もしない。
 
@@ -58,7 +73,7 @@ make graphify-query Q='aws_s3_bucket.this を参照しているもの'
 make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'
 ```
 
-- グラフが無ければ、先に `make graphify` か `make graphify-fetch` を実行するよう求めて失敗する。
+- グラフが無ければ、先に `make graphify-update` か `make graphify-fetch` を実行するよう求めて失敗する。
 - 名前が曖昧で graphify が終了コード 3 と候補を返したら、`source_file` で対象を見分け、候補を1つ選んで問い直す。
 - 幅優先でたどった結果から、ノードの `source_file` と `source_location`（`L<行>`）を引く。
   **元の `.tf` の該当箇所を開き、定義や参照を確かめて引用する。** グラフだけで断定しない。

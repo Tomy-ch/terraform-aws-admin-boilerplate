@@ -809,7 +809,7 @@ func Test_parseMise(t *testing.T) {
 			})
 		}
 
-		// make graphify が起動する道具なので、ほかの pypi の道具があっても graphifyy の宣言は欠かせない。
+		// make graphify-update が起動する道具なので、ほかの pypi の道具があっても graphifyy の宣言は欠かせない。
 		t.Run("graphifyy をほかの pypi の道具に置き換えた宣言はエラーにする", func(t *testing.T) {
 			t.Parallel()
 			src := strings.ReplaceAll(soundMise, "pypi:graphifyy", "pypi:foo-bar")

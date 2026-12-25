@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -83,7 +84,6 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 	return nil, nil
 }
 
-// download は、dir へ成果物を書く。dlErr が在れば何も書かずに返す。
 func (s *scriptedGH) download(dir string) error {
 	if s.dlErr != nil {
 		return s.dlErr
@@ -118,7 +118,8 @@ func artifactsPath(id int64) string {
 	return "repos/o/r/actions/runs/" + strconv.FormatInt(id, 10) + "/artifacts?per_page=100"
 }
 
-// scriptedGit は、origin の URL と作業ツリーのブランチと、そのブランチの origin の追跡先（空なら無し）を返す偽の git。
+// scriptedGit は、origin の URL と作業ツリーのブランチと、そのブランチの origin の追跡先（空なら無し）を返す偽の git。HEAD は、
+// どの commit からも3つ先にある。
 func scriptedGit(branch, upstream string) commandFunc {
 	return func(_ context.Context, args ...string) ([]byte, error) {
 		switch args[0] {
@@ -132,6 +133,10 @@ func scriptedGit(branch, upstream string) commandFunc {
 			}
 
 			return []byte("refs/heads/" + branch + "\t" + originPrefix + upstream + "\n"), nil
+		case "rev-parse":
+			return []byte(shaA + "\n"), nil
+		case "rev-list":
+			return []byte("0\t3\n"), nil
 		}
 
 		return nil, nil
@@ -255,6 +260,31 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, [][]string{{"remote", "get-url", "origin"}}, git.calls, "作業ツリーのブランチを読まない")
 	})
 
+	t.Run("source-branch は位置引数を取らない", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, run(t.Context(), []string{"source-branch", "main-line"}, wdOf(repoWithDecl(t)), envOf(nil), github{}, fixedNow, &bytes.Buffer{}), errUsage)
+	})
+
+	t.Run("source-branch は取得元のブランチの名前だけを出し、実行も artifact も照会しない", func(t *testing.T) {
+		t.Parallel()
+
+		gh := &scriptedGH{prs: `[{"baseRefName":"rel/v1.0.0","isCrossRepository":false}]`}
+		var out bytes.Buffer
+		require.NoError(t, run(t.Context(), []string{"source-branch"}, wdOf(repoWithDecl(t)), envOf(nil), github{git: scriptedGit("feature/a", ""), gh: gh.run}, fixedNow, &out))
+		assert.Equal(t, "rel/v1.0.0\n", out.String())
+		require.Len(t, gh.calls, 1)
+		assert.Equal(t, "pr", gh.calls[0][0])
+	})
+
+	t.Run("source-branch は明示されたブランチが公開ブランチでなければ、何も出さずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+		err := run(t.Context(), []string{"source-branch", "-branch", "feature/b"}, wdOf(repoWithDecl(t)), envOf(nil), github{git: scriptedGit("feature/a", "")}, fixedNow, &out)
+		require.ErrorIs(t, err, errNotPublishing)
+		assert.Empty(t, out.String())
+	})
+
 	t.Run("publish へ振り分ける", func(t *testing.T) {
 		t.Parallel()
 
@@ -268,6 +298,80 @@ func Test_run(t *testing.T) {
 		boom := errors.New("getwd")
 		wd := func() (string, error) { return "", boom }
 		require.ErrorIs(t, run(t.Context(), []string{"fetch"}, wd, envOf(nil), github{}, fixedNow, &bytes.Buffer{}), boom)
+	})
+}
+
+func Test_branchFlags(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"指定が無ければ空":        {nil, ""},
+		"空の指定は空":          {[]string{"-branch", ""}, ""},
+		"-branch の値を受け取る": {[]string{"-branch", "x"}, "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fs, branch := branchFlags("fetch")
+			require.NoError(t, parseFlags(fs, tc.args))
+			assert.Equal(t, tc.want, *branch)
+		})
+	}
+}
+
+func Test_parseFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("位置引数を、サブコマンドの名前を添えて拒む", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := branchFlags("source-branch")
+		err := parseFlags(fs, []string{"x"})
+		require.ErrorIs(t, err, errUsage)
+		assert.Contains(t, err.Error(), "source-branch の余分な引数")
+	})
+
+	t.Run("知らないフラグを拒む", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := branchFlags("fetch")
+		fs.SetOutput(io.Discard)
+		require.Error(t, parseFlags(fs, []string{"-x"}))
+	})
+}
+
+func Test_sourceBranch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("照会先を origin から決めて、公開ブランチと一緒に返す", func(t *testing.T) {
+		t.Parallel()
+
+		repo, branch, err := sourceBranch(t.Context(), testDecl, "rel/v1.0.0", github{git: scriptedGit("feature/a", "")})
+		require.NoError(t, err)
+		assert.Equal(t, "rel/v1.0.0", branch)
+		assert.Equal(t, testRepo, repo)
+	})
+
+	t.Run("origin を読めなければ落とす", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := sourceBranch(t.Context(), testDecl, "rel/v1.0.0", github{git: (&fakeCommand{out: "/srv/r.git\n"}).run})
+		require.ErrorIs(t, err, errOrigin)
+	})
+}
+
+func Test_printSourceBranch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("公開ブランチの名前と改行だけを書く", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+		require.NoError(t, printSourceBranch(t.Context(), testDecl, "rel/v1.0.0", github{git: scriptedGit("feature/a", "")}, &out))
+		assert.Equal(t, "rel/v1.0.0\n", out.String())
 	})
 }
 
@@ -468,6 +572,7 @@ func Test_fetch(t *testing.T) {
 		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
 		assert.Equal(t, "取得元: github.com/o/r のブランチ rel/v1.0.0\n"+
 			"生成元の commit: "+shaA+"\n"+
+			"鮮度: "+freshOld.String()+"\n"+
 			"実行: 42 の試行 1（生成 2026-12-23T00:00:00Z、graphify 0.9.130）\n"+
 			"保存先: tmp/graphify/shared/7/graph.json\n"+
 			"問い合わせ: make graphify-query GRAPH=tmp/graphify/shared/7/graph.json Q='問い'\n", out.String())

@@ -21,20 +21,35 @@ Terraform の構成を、AST だけで知識グラフにして読むためのス
 ```sh
 make graphify-fetch                                  # 作業ブランチ → open な PR の base の連鎖 → origin の追跡先 の順に公開ブランチを探す
 make graphify-fetch GRAPHIFY_BRANCH=release/v1.0.0   # 取得元を明示する（作業のベースと違う線を読むとき、判定が止まったとき）
+make graphify-source-branch                          # 取得せずに、取得元になる公開ブランチの名前だけを出す
 ```
 
 - 出力の「取得元」のブランチが作業のベースと一致することを確かめる。違えば `GRAPHIFY_BRANCH` で指定し直す。
-- 出力の「生成元の commit」を、調べている commit と照らす。共有グラフはその commit の木の構造であり、それより後の
-  変更と手元の未コミットの変更は入っていない。答えるときに、どの commit のグラフを使ったかを述べる。
-- 判定が止まった（detached HEAD、PR が2件以上、循環、公開ブランチに届かない）・共有グラフが無いか失効した・`gh` の
-  認証が無いときは、出力をそのまま伝えて止まる。別のブランチを推測して選ばない。
+- 共有グラフは、出力の「生成元の commit」の木の構造である。その commit と手元の `HEAD` の関係を「鮮度」の行で読み、
+  答える前に下の表のとおりにする。答えるときに、どの commit のグラフを使ったかと、その鮮度を述べる。
+
+  | 「鮮度」 | `HEAD` との関係 | すること |
+  | --- | --- | --- |
+  | `一致` | 同じ commit | そのまま使う |
+  | `古い` | グラフが `HEAD` より前 | 差分に関わる所は、コードを読む |
+  | `先行` | `HEAD` に無い変更がグラフに入っている | ベースを取り込むか、手元でグラフを作る |
+  | `分岐` | 両方に、相手に無い変更がある | 手元でグラフを作る |
+  | `不明` | commit が手元の履歴に無いか、履歴が浅い | `git fetch` してから取り直す。それでも `不明` なら、答えの中でそう述べる |
+
+  未コミットの変更は共有グラフに入っておらず、鮮度にも数えない。
+- 新しい実行に artifact が無いか、失効していることがある。そのとき取得は前の実行へ遡り、飛ばした実行を1行ずつ出す
+  （「飛ばした実行」）。その行があれば、グラフは最も新しい公開のものではない。答えの中でそう述べる。
+- 取得が止まったら、出力をそのまま伝えて止まる。別のブランチを推測して選ばず、検査を避ける手も探さない。止まるのは、
+  取得元が決まらない（detached HEAD、PR が2件以上、循環、公開ブランチに届かない）、共有グラフが残っていない、1つの起動の種類で
+  100件の実行を読んでも見つからない（「読み切れず」）、生成元の情報が選んだ実行やグラフと合わない（「食い違います」
+  「形ではありません」）、`gh` の認証が無い、のどれかである。
 - 取得先は `tmp/graphify/shared/<artifact の ID>/`。出力が示す `GRAPH=` を付けて問う（手順 2）。
 
 手元の変更を含めて問うなら、手元で作る。
 
 ```sh
-make ai-graphify                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
-make ai-graphify RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
+make ai-graphify-update                      # RUNNER_MODE=container（既定）—— python_tools のコンテナで実行
+make ai-graphify-update RUNNER_MODE=host     # ホストの uv と Python で、lockfile から tmp/python-tools/venv へ同期して実行
 ```
 
 - 入力はリポジトリ全体で、`.gitignore` が外すもの（`tmp/` ほか）は読まない。
@@ -63,7 +78,7 @@ make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'   # 取得
 
 - `Q` は自然文でも、ノードの名前（下の語彙）でもよい。グラフを幅優先でたどった結果が返る。
 - 名前が曖昧なときは終了コード 3 で候補が返る。候補から1つを選んで問い直す。
-- グラフが無ければ `make graphify` か `make graphify-fetch` を先に走らせるよう求めて落ちる。
+- グラフが無ければ `make graphify-update` か `make graphify-fetch` を先に走らせるよう求めて落ちる。
 
 答えるときは、グラフの答えを**元の `.tf` で確かめてから**述べる。ノードは `source_file` と
 `source_location`（`L<行>`）を持つので、そこを開いて引用する。グラフだけを根拠に断定しない。
@@ -85,4 +100,4 @@ make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'   # 取得
 
 - グラフに外部の Terraform module への辺が無いことを、外部 module に依存していない根拠として述べない。
   外部 module への依存を禁じているのは ADR-0205 であり、グラフはそれを確かめる手段ではない。
-- `tmp/graphify/` は作業用の置き場で、消してよい。消したら次の `make graphify` が作り直す。
+- `tmp/graphify/` は作業用の置き場で、消してよい。消したら次の `make graphify-update` が作り直す。
