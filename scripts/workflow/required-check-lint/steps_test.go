@@ -136,6 +136,30 @@ func stepsTriple() string {
 	return strings.Join(harden.Render("        uses: "+harden.Action+"@x", nil), "\n") + "\n"
 }
 
+func Test_checkSteps_jobs(t *testing.T) {
+	t.Parallel()
+
+	const bad = "      - run: make x\n        if: github.actor == 'x'\n"
+	selecting := strings.Replace(stepsSrc(bad), "  a:\n", "  select:\n", 1)
+
+	t.Run("部分を持つ検査でだけ、選びの job を見ない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "a.yaml", selecting)
+		assert.Empty(t, checkSteps{parts: map[string]bool{"p": true}}.jobs(d))
+		assert.NotEmpty(t, checkSteps{}.jobs(d))
+	})
+
+	t.Run("結果を書く job は、形と step の if: の規則で見る", func(t *testing.T) {
+		t.Parallel()
+		got := checkSteps{}.jobs(parsed(t, "a.yaml", commentDoc()))
+		assert.Empty(t, got, messages(got))
+		got = checkSteps{}.jobs(parsed(t, "a.yaml", commentDoc()+bad))
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "結果を Pull Request へ書く job `comment` に、")
+		assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+	})
+}
+
 func Test_checkSteps_job(t *testing.T) {
 	t.Parallel()
 

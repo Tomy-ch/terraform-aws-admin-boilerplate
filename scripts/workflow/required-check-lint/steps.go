@@ -71,15 +71,21 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 			s.parts[checksdecl.PartSelection(c.Name, p.Name)] = true
 		}
 		findings = append(findings, writeGrantFindings(d)...)
-		for _, j := range d.jobs {
-			if len(c.Parts) > 0 && j.id == checksdecl.SelectJob {
-				continue
-			}
-			if j.id == commentJob {
-				findings = append(findings, commentJobFindings(d, j)...)
-				findings = append(findings, s.commentConditions(d, j)...)
-				continue
-			}
+		findings = append(findings, s.jobs(d)...)
+	}
+	return findings
+}
+
+// jobs は、検査の workflow d の job を、job の役ごとの規則で検査します。部分を持つ検査の選びの job は見ない。
+func (s checkSteps) jobs(d wfDoc) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, j := range d.jobs {
+		switch {
+		case len(s.parts) > 0 && j.id == checksdecl.SelectJob:
+		case j.id == commentJob:
+			findings = append(findings, commentJobFindings(d, j)...)
+			findings = append(findings, s.commentConditions(d, j)...)
+		default:
 			findings = append(findings, s.job(d, j)...)
 		}
 	}
