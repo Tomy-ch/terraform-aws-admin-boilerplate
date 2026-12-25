@@ -216,6 +216,20 @@ func Test_layout_topKey(t *testing.T) {
 	require.ErrorIs(t, r.topKey(jobsLine, 3), ErrMarkers)
 }
 
+func Test_layout_verify(t *testing.T) {
+	t.Parallel()
+	lines := strings.SplitAfter("on:\n# b\n  push:\n# e\n# b\nconcurrency: a\n# e\njobs:\n", "\n")
+	require.NoError(t, layout{on: span{1, 3}, concurrency: span{4, 6}}.verify(lines))
+	require.NoError(t, layout{on: span{-1, -1}, concurrency: span{-1, -1}}.verify(lines), "印が無い")
+	for name, l := range map[string]layout{
+		"区間の重なり":             {on: span{1, 4}, concurrency: span{3, 6}},
+		"on の中の知らない key":     {on: span{1, 6}, concurrency: span{-1, -1}},
+		"concurrency が囲む on": {on: span{-1, -1}, concurrency: span{1, 6}},
+	} {
+		require.ErrorIs(t, l.verify(lines), ErrMarkers, name)
+	}
+}
+
 func Test_content(t *testing.T) {
 	t.Parallel()
 	for line, want := range map[string]struct {
