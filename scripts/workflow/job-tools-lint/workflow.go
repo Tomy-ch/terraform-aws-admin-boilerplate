@@ -170,17 +170,25 @@ func crossCheck(path, source string, f wfFile) error {
 		if !ok {
 			return xerrors.Wrapf(errMismatch, "%s:%d: job %s を字面の走査が見つけません", path, j.Line, j.ID)
 		}
-		ts := workflow.SplitSteps(tj)
-		if len(ts) != len(j.Steps) {
-			return xerrors.Wrapf(errMismatch, "%s:%d: job %s の step の数が違います（構造 %d、字面 %d）", path, j.Line, j.ID, len(j.Steps), len(ts))
+		if err := crossCheckSteps(path, j, tj); err != nil {
+			return err
 		}
-		for i, s := range j.Steps {
-			if ts[i].Number != s.Line {
-				return xerrors.Wrapf(errMismatch, "%s:%d: job %s の %d 番目の step の行が違います（字面 %d）", path, s.Line, j.ID, i+1, ts[i].Number)
-			}
-			if textHasRun(ts[i]) != (s.RunLine > 0) {
-				return xerrors.Wrapf(errMismatch, "%s:%d: job %s の step の run: の有無が、構造と字面で違います", path, s.Line, j.ID)
-			}
+	}
+	return nil
+}
+
+// crossCheckSteps は、構造で読んだ job j の step を、字面の走査の同じ job tj の step に、数・先頭の行・run: の有無で照らします。
+func crossCheckSteps(path string, j wfJob, tj workflow.Job) error {
+	ts := workflow.SplitSteps(tj)
+	if len(ts) != len(j.Steps) {
+		return xerrors.Wrapf(errMismatch, "%s:%d: job %s の step の数が違います（構造 %d、字面 %d）", path, j.Line, j.ID, len(j.Steps), len(ts))
+	}
+	for i, s := range j.Steps {
+		if ts[i].Number != s.Line {
+			return xerrors.Wrapf(errMismatch, "%s:%d: job %s の %d 番目の step の行が違います（字面 %d）", path, s.Line, j.ID, i+1, ts[i].Number)
+		}
+		if textHasRun(ts[i]) != (s.RunLine > 0) {
+			return xerrors.Wrapf(errMismatch, "%s:%d: job %s の step の run: の有無が、構造と字面で違います", path, s.Line, j.ID)
 		}
 	}
 	return nil
@@ -205,7 +213,7 @@ func decodeStrict(path string, raw []byte) (*yaml.Node, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, xerrors.Wrapf(errRead, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errRead, pathErrFormat, path, err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {

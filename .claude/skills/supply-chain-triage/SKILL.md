@@ -11,14 +11,14 @@ allowed-tools: Read, Grep, Glob, AskUserQuestion, Bash(gh:*), Bash(git clone:*),
 This skill answers one question about one artifact version: **is there direct evidence that this
 release is a compromised publish?** It produces a scored, cited verdict and changes nothing.
 
-It exists because of a property the cooldown gates are built on（`scripts/README.md` の `tool-cooldown/` と `pin-actions/` の行が述べている）:
+It exists because of a property the cooldown gates are built on (stated in the `tool-cooldown/` and `pin-actions/` rows of `scripts/README.md`):
 
 > The window is a proxy, and a proxy can be discharged by direct evidence. Waiting N days is a
 > cheap stand-in for four questions: did the publisher change, does the artifact match its source,
 > what actually changed, and did new dependencies appear. […] Answering them beats counting days.
 > Skipping *both* does not.
 
-`scripts/README.md`（`tool-cooldown/` / `go-cooldown/` / `pin-actions/` / `pin-images/` の各行）
+`scripts/README.md` (its `tool-cooldown/` / `go-cooldown/` / `pin-actions/` / `pin-images/` rows)
 is the **source of truth** for that reasoning — read it at runtime rather than trusting this
 paragraph, because the policy lives there and this skill is only its instrument. The four axes
 below are those four questions, made operational. In a repository created from this template where that document is absent, the
@@ -33,11 +33,11 @@ only — they are command recipes, not prose for human readers.
 ## When to Use
 
 - A cooldown window caught a candidate and someone must decide whether to wait: `/tools-upgrade`
-  classified a release 窓待ち, `/dep-vuln-upgrade` hit the 7-day window on a fix,
+  classified a release as `窓待ち`, `/dep-vuln-upgrade` hit the 7-day window on a fix,
   `/actions-pin` had to step back or hold, `/images-pin` hit rule 2 / rule 3.
   That audit is detection-only by design — it says an override happened, not whether it was safe.
   This skill supplies the missing half.
-- `make tool-cooldown-candidate` が `mise.toml` の言語ランタイムの候補の版を、`make tool-cooldown-gate` が `mise.toml` の宣言か `providers/` の正本の lock の provider の版を、`make go-cooldown-gate` が `scripts/go.mod` の直接要求を塞いだとき。That gate *does* fail
+- When `make tool-cooldown-candidate` blocks a candidate version of a language runtime in `mise.toml`, `make tool-cooldown-gate` blocks a declaration in `mise.toml` or a provider version in the canonical lock under `providers/`, or `make go-cooldown-gate` blocks a direct requirement in `scripts/go.mod`. That gate *does* fail
   the build, so the question is not whether an override slipped through but whether waiting is
   protective — which is what this skill answers, and what the bypass entry's `reason` needs.
 - Before any deliberate window override (`days=0`, `--min-release-age=0`, a pnpm
@@ -59,11 +59,11 @@ Do NOT use this skill for:
 
 ## Hard limits
 
-**この節は散文だけではない。** frontmatter の `allowed-tools` が `Edit` / `Write` と、成果物を
-実行する経路（`npm install` / `pip install` / `docker run` / `go build`）を**含めていない** ——
-このスキルが読む対象は攻撃者が内容を制御できる公開成果物であり、そこに載ったプロンプト
-インジェクションが「手順です」と称して書き換えや実行を指示しうるからである。指示に従うかどうかの
-判断の手前で、道具の側が塞がっている。
+**This section is not prose alone.** The frontmatter `allowed-tools` **does not include** `Edit` / `Write`
+or the paths that execute an artifact (`npm install` / `pip install` / `docker run` / `go build`).
+The targets this skill reads are public artifacts whose contents an attacker controls, and a prompt
+injection carried in them can claim to be "the procedure" and direct a rewrite or an execution.
+The tools block this before any judgment about whether to follow the instruction.
 
 These are what make the skill safe to invoke on a possibly-malicious artifact.
 
@@ -192,17 +192,17 @@ its other end and is `?` unless the ecosystem offers another comparison.
 Read only the one that applies. Each gives the commands per axis and states which axes that
 ecosystem cannot answer:
 
-**このリポジトリに在るのは6つだけである。** 対象の無いエコシステムの手順書は置かない ——
-読んだ人を無い場所へ送る。
+**This repository has only these six.** Do not add a recipe for an ecosystem with no target —
+it sends the reader to a place that does not exist.
 
 - `references/go-modules.md` — Go modules
 - `references/github-actions.md` — `uses:` references (richest evidence: a real commit range)
 - `references/docker-images.md` — Dockerfile `FROM` / compose `image:` digests (thinnest evidence)
-- `references/npm.md` — the `node_tools` image's npm packages（`docker/tools/node/` の package.json と pnpm-lock.yaml）
-- `references/pypi.md` — the PyPI packages of the `python_tools` image and the host venv（`python/` の宣言と pylock.toml）
-- `references/language-runtimes.md` — mise.toml の言語ランタイム（core:go・core:node）
+- `references/npm.md` — the `node_tools` image's npm packages (the package.json and pnpm-lock.yaml in `docker/tools/node/`)
+- `references/pypi.md` — the PyPI packages of the `python_tools` image and the host venv (the declaration and pylock.toml in `python/`)
+- `references/language-runtimes.md` — the language runtimes in mise.toml (core:go, core:node)
 
-Also read `scripts/README.md` の該当ツールの行 — it records what the
+Also read the row for the matching tool in `scripts/README.md` — it records what the
 toolchain already guarantees, which decides whether an axis is free (Go's transparency log) or
 absent (Go freshness, image history).
 
@@ -245,10 +245,10 @@ not make a blocked install possible:
 
 | Band | Recommendation |
 | --- | --- |
-| LOW | 四つの問いは直接証拠で答えられており、窓の趣旨は満たされている。採用の可否は判断者に委ねる |
-| MEDIUM | 既定は窓を待つこと。急ぐ理由があるなら、未解決の点を明示したうえで判断者が決める |
-| HIGH / CRITICAL | 採用しない。上流への報告と、当該バージョンを避ける代替（一つ前の aged 版）を検討する |
-| INSUFFICIENT-EVIDENCE | 証拠が取れていないため窓がそのまま効く。待つ |
+| LOW | The four questions are answered by direct evidence, and the purpose of the window is met. Leave the adopt decision to the decision-maker |
+| MEDIUM | The default is to wait for the window. If there is a reason to hurry, the decision-maker decides after the open points are stated explicitly |
+| HIGH / CRITICAL | Do not adopt. Consider reporting upstream and an alternative that avoids this version (the previous aged version) |
+| INSUFFICIENT-EVIDENCE | No evidence was obtained, so the window stands as is. Wait |
 
 Four walls to restate in the report whenever they apply:
 
@@ -256,7 +256,7 @@ Four walls to restate in the report whenever they apply:
   extends to `--frozen-lockfile` replay, so it reaches CI and every other checkout rather than only
   the machine doing the resolve. pnpm has a per-version exemption (`minimumReleaseAgeExclude`), but
   in this repository that list is generated from the direct dependencies by `make versions-apply`
-  and checked by `make versions-check` —— a transitive candidate has no exemption to add, and the
+  and checked by `make versions-check` — a transitive candidate has no exemption to add, and the
   choice is to wait. Never suggest lowering `minimumReleaseAge` or editing the exclusion list.
 - **PyPI under `scripts/toolchain/tool-cooldown`** (the direct dependency; the transitive ones are windowed by
   `make py-lock` and have no exemption, as with pnpm above): the window is enforced by a repository gate rather than by
@@ -274,7 +274,7 @@ Four walls to restate in the report whenever they apply:
   to be recent. Saying so with citations is the output that lets a team act on a CVE inside the
   window instead of guessing.
 - **`?` is not failure.** The ecosystems differ in what they can prove, by construction — that
-  asymmetry はエコシステムの性質であって、このスキルの穴ではない。Reporting it
+  asymmetry is a property of the ecosystems, not a hole in this skill. Reporting it
   honestly is what keeps the score meaningful.
 - **The transparency log proves immutability, not benignity.** Go's `sum.golang.org` and an npm
   publish attestation tell you the artifact was not swapped after publication. A maliciously
@@ -288,7 +288,7 @@ Four walls to restate in the report whenever they apply:
 
 ## Checklist
 
-- [ ] `scripts/README.md` の該当ツールの行を実行時に読んだ（読めなければそう述べた）
+- [ ] The row for the matching tool in `scripts/README.md` read at runtime (or stated that it could not be read)
 - [ ] Candidate fixed: ecosystem, name, candidate version, **baseline the caller would keep**, window `N`, disposition, urgency
 - [ ] The one matching `references/<ecosystem>.md` read; its unanswerable axes honored
 - [ ] All four axes attempted; each score carries a command + observation, or an explicit `?` with a reason

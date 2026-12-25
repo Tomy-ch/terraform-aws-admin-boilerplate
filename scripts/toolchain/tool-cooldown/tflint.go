@@ -31,70 +31,93 @@ var (
 // 読めない記述は読み飛ばさずエラーにする（ADR-0702 決定14）。読み飛ばすと、その plugin は窓を
 // 掛けられないまま TFLint に使われる。どの block が対象かは tflintPluginTool が決める。
 func parseTflintPlugins(content []byte) ([]tool, error) {
-	var (
-		tools   []tool
-		inBlock bool
-		name    string
-		attrs   map[string]string
-	)
-
+	var p tflintParser
 	scanner := bufio.NewScanner(bytes.NewReader(content))
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
-			continue
+		if err := p.feed(lineNo, strings.TrimSpace(scanner.Text())); err != nil {
+			return nil, err
 		}
-		// 複数行のコメントは中に plugin を隠せる。行単位では区別できないので、`/*` を含む行は読まない。
-		if strings.Contains(line, "/*") {
-			return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目: `/*` を含む行は読めません（複数行のコメントと区別できないため）", lineNo))
-		}
-
-		if !inBlock {
-			m := tflintPluginOpen.FindStringSubmatch(line)
-			if m == nil {
-				if tflintPluginHead.MatchString(line) {
-					return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin の開始）: %s", lineNo, line))
-				}
-				// plugin 以外の block（config、rule）は版を持たないので読まない。
-				continue
-			}
-			inBlock, name, attrs = true, m[1], map[string]string{}
-
-			continue
-		}
-
-		if line == "}" {
-			t, ok, err := tflintPluginTool(name, attrs)
-			if err != nil {
-				return nil, xerrors.Wrap(err, fmt.Sprintf("%d 行目で閉じる plugin %q", lineNo, name))
-			}
-			if ok {
-				tools = append(tools, t)
-			}
-			inBlock = false
-
-			continue
-		}
-
-		m := tflintAttribute.FindStringSubmatch(line)
-		if m == nil {
-			return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin %q の中）: %s", lineNo, name, line))
-		}
-		if _, dup := attrs[m[1]]; dup {
-			return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin %q の中）: %s が重複しています", lineNo, name, m[1]))
-		}
-		attrs[m[1]] = m[3]
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, xerrors.Wrap(err, "読み取り")
 	}
-	if inBlock {
-		return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("plugin %q が閉じていません", name))
+	if p.inBlock {
+		return nil, xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("plugin %q が閉じていません", p.name))
 	}
 
-	return tools, nil
+	return p.tools, nil
+}
+
+// tflintParser は、.tflint.hcl を1行ずつ読む途中の状態。inBlock の間、name と attrs は開いている plugin block のもの。
+type tflintParser struct {
+	tools   []tool
+	inBlock bool
+	name    string
+	attrs   map[string]string
+}
+
+// feed は、前後の空白を除いた lineNo 行目の line を読む。
+func (p *tflintParser) feed(lineNo int, line string) error {
+	if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "//") {
+		return nil
+	}
+	// 複数行のコメントは中に plugin を隠せる。行単位では区別できないので、`/*` を含む行は読まない。
+	if strings.Contains(line, "/*") {
+		return xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目: `/*` を含む行は読めません（複数行のコメントと区別できないため）", lineNo))
+	}
+	if !p.inBlock {
+		return p.open(lineNo, line)
+	}
+	if line == "}" {
+		return p.close(lineNo)
+	}
+
+	return p.attribute(lineNo, line)
+}
+
+// open は、block の外の line が plugin block の開始なら、その block を開く。
+func (p *tflintParser) open(lineNo int, line string) error {
+	m := tflintPluginOpen.FindStringSubmatch(line)
+	if m == nil {
+		if tflintPluginHead.MatchString(line) {
+			return xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin の開始）: %s", lineNo, line))
+		}
+		// plugin 以外の block（config、rule）は版を持たないので読まない。
+		return nil
+	}
+	p.inBlock, p.name, p.attrs = true, m[1], map[string]string{}
+
+	return nil
+}
+
+// close は、開いている plugin block を閉じ、検査の対象なら tools へ足す。
+func (p *tflintParser) close(lineNo int) error {
+	t, ok, err := tflintPluginTool(p.name, p.attrs)
+	if err != nil {
+		return xerrors.Wrap(err, fmt.Sprintf("%d 行目で閉じる plugin %q", lineNo, p.name))
+	}
+	if ok {
+		p.tools = append(p.tools, t)
+	}
+	p.inBlock = false
+
+	return nil
+}
+
+// attribute は、plugin block の中の line を属性として attrs へ足す。属性の形でない行と、重複する属性は誤り。
+func (p *tflintParser) attribute(lineNo int, line string) error {
+	m := tflintAttribute.FindStringSubmatch(line)
+	if m == nil {
+		return xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin %q の中）: %s", lineNo, p.name, line))
+	}
+	if _, dup := p.attrs[m[1]]; dup {
+		return xerrors.Wrap(ErrInvalidTflint, fmt.Sprintf("%d 行目（plugin %q の中）: %s が重複しています", lineNo, p.name, m[1]))
+	}
+	p.attrs[m[1]] = m[3]
+
+	return nil
 }
 
 // tflintPluginTool は plugin block の属性を検査の対象へ変換する。第2戻り値が false のものは、

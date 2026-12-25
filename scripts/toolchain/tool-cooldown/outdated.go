@@ -183,50 +183,78 @@ const githubReleasePages = 30
 func githubReleases(ctx context.Context, client *http.Client, repo, pinned string) ([]release, error) {
 	var out []release
 	for page := 1; ; page++ {
-		var body *[]struct {
-			//nolint:tagliatelle // GitHub API の応答フィールド名
-			TagName string `json:"tag_name"`
-			//nolint:tagliatelle // GitHub API の応答フィールド名
-			PublishedAt time.Time `json:"published_at"`
-			Prerelease  bool      `json:"prerelease"`
-			Draft       bool      `json:"draft"`
-		}
-		url := githubAPI + repo + "/releases?per_page=100"
-		if page > 1 {
-			url += "&page=" + strconv.Itoa(page)
-		}
-		if err := getJSON(ctx, client, url, &body); err != nil {
+		var body *[]githubRelease
+		if err := getJSON(ctx, client, githubReleasesURL(repo, page), &body); err != nil {
 			return nil, err
 		}
 		if body == nil {
 			return nil, xerrors.Wrap(errMissingTime, repo+" の Release の一覧が null です")
 		}
 		if page > githubReleasePages {
-			if len(*body) == 0 {
-				return out, nil
-			}
-
-			return nil, xerrors.Wrapf(errNotFound, "%s の Release の %d 頁までに %s がありません", repo, githubReleasePages, pinned)
+			return pastReleasePages(out, len(*body), repo, pinned)
 		}
-		found := false
-		for _, r := range *body {
-			if r.Prerelease || r.Draft {
-				continue
-			}
-			v := strings.TrimPrefix(r.TagName, "v")
-			if !stableVersion(v) {
-				continue
-			}
-			if r.PublishedAt.IsZero() {
-				return nil, xerrors.Wrap(errMissingTime, repo+"@"+r.TagName+" の published_at")
-			}
-			found = found || v == pinned
-			out = append(out, release{version: v, at: r.PublishedAt})
+		stable, found, err := stableGithubReleases(*body, repo, pinned)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, stable...)
 		if len(*body) < 100 || found {
 			return out, nil
 		}
 	}
+}
+
+// githubRelease は GitHub の Release の一覧の1件である。
+type githubRelease struct {
+	//nolint:tagliatelle // GitHub API の応答フィールド名
+	TagName string `json:"tag_name"`
+	//nolint:tagliatelle // GitHub API の応答フィールド名
+	PublishedAt time.Time `json:"published_at"`
+	Prerelease  bool      `json:"prerelease"`
+	Draft       bool      `json:"draft"`
+}
+
+// githubReleasesURL は repo の Release の一覧の page 頁目の URL を返す。1頁目には page を付けない。
+func githubReleasesURL(repo string, page int) string {
+	url := githubAPI + repo + "/releases?per_page=100"
+	if page > 1 {
+		url += "&page=" + strconv.Itoa(page)
+	}
+
+	return url
+}
+
+// pastReleasePages は上限の頁を越えた頁の件数 n を見て、空なら一覧の終わりとして out を返し、版が在れば
+// pinned が上限の頁までに無かったとして errNotFound を返す。
+func pastReleasePages(out []release, n int, repo, pinned string) ([]release, error) {
+	if n == 0 {
+		return out, nil
+	}
+
+	return nil, xerrors.Wrapf(errNotFound, "%s の Release の %d 頁までに %s がありません", repo, githubReleasePages, pinned)
+}
+
+// stableGithubReleases は1頁の Release のうち prerelease でも draft でもない安定版を、先頭の v を落とした版で返し、
+// pinned がその中に在ったかも返す。安定版が published_at を欠けば errMissingTime。
+func stableGithubReleases(body []githubRelease, repo, pinned string) ([]release, bool, error) {
+	var out []release
+	found := false
+	for _, r := range body {
+		if r.Prerelease || r.Draft {
+			continue
+		}
+		v := strings.TrimPrefix(r.TagName, "v")
+		if !stableVersion(v) {
+			continue
+		}
+		if r.PublishedAt.IsZero() {
+			return nil, false, xerrors.Wrap(errMissingTime, repo+"@"+r.TagName+" の published_at")
+		}
+		found = found || v == pinned
+		out = append(out, release{version: v, at: r.PublishedAt})
+	}
+
+	return out, found, nil
 }
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします（上限の理由は
@@ -322,11 +350,7 @@ func npmReleases(ctx context.Context, client *http.Client, pkg string) ([]releas
 // 並べる版が1件も無ければ errNotFound。
 func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]release, error) {
 	var body struct {
-		Releases map[string][]struct {
-			//nolint:tagliatelle // PyPI の応答フィールド名
-			UploadTime time.Time `json:"upload_time_iso_8601"`
-			Yanked     bool      `json:"yanked"`
-		} `json:"releases"`
+		Releases map[string][]pypiFile `json:"releases"`
 	}
 	name := pypiName(pkg)
 	if err := getJSON(ctx, client, pypiBase+url.PathEscape(name)+"/json", &body); err != nil {
@@ -338,17 +362,9 @@ func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]relea
 		if !stableVersion(v) {
 			continue
 		}
-		var earliest time.Time
-		for _, f := range files {
-			if f.Yanked {
-				continue
-			}
-			if f.UploadTime.IsZero() {
-				return nil, xerrors.Wrap(errMissingTime, name+"@"+v+" の upload_time_iso_8601")
-			}
-			if earliest.IsZero() || f.UploadTime.Before(earliest) {
-				earliest = f.UploadTime
-			}
+		earliest, err := earliestUpload(files, name+"@"+v)
+		if err != nil {
+			return nil, err
 		}
 		if earliest.IsZero() {
 			continue
@@ -360,6 +376,32 @@ func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]relea
 	}
 
 	return out, nil
+}
+
+// pypiFile は PyPI の版の配布物の1件です。
+type pypiFile struct {
+	//nolint:tagliatelle // PyPI の応答フィールド名
+	UploadTime time.Time `json:"upload_time_iso_8601"`
+	Yanked     bool      `json:"yanked"`
+}
+
+// earliestUpload は files のうち yank されていない配布物の最も早いアップロード時刻を返します。該当が無ければ
+// ゼロ値。yank されていない配布物が時刻を欠けば、版 release を添えて errMissingTime。
+func earliestUpload(files []pypiFile, release string) (time.Time, error) {
+	var earliest time.Time
+	for _, f := range files {
+		if f.Yanked {
+			continue
+		}
+		if f.UploadTime.IsZero() {
+			return time.Time{}, xerrors.Wrap(errMissingTime, release+" の upload_time_iso_8601")
+		}
+		if earliest.IsZero() || f.UploadTime.Before(earliest) {
+			earliest = f.UploadTime
+		}
+	}
+
+	return earliest, nil
 }
 
 // stableVersion は数値だけの区切りからなる版かどうかを返します。プレリリース識別子やビルド
@@ -452,42 +494,8 @@ func outdatedReport(cands []candidate, now time.Time) string {
 	fmt.Fprintf(&b, "窓: GitHub リリース %d 日 / パッケージレジストリ %d 日\n\n",
 		releaseWindowDays, registryWindowDays)
 
-	b.WriteString("## 今すぐ上げられる\n\n")
-	if len(actionable) == 0 {
-		b.WriteString("なし。\n\n")
-	} else {
-		b.WriteString("| ツール | 現在 | 窓を満たす最新 | 齢 | 宣言 |\n| --- | --- | --- | --- | --- |\n")
-		for _, c := range actionable {
-			declared := "`" + c.tool.file + "`"
-			if c.tool.self {
-				// mise 本体は [tools] ではなく min_version が宣言し、配布物の digest は pin-mise が写しへ書く。
-				declared += "（`min_version` を上げ、`make pin-mise-resolve` で写しを書く）"
-			}
-			if c.commit != nil {
-				// 内容の sha256 は commit と対で照合されるので、片方だけを上げると make semgrep が落ちる。
-				declared += "（同じファイルの `SEMGREP_RULES_SHA256` も同時に上げる）"
-			}
-			fmt.Fprintf(&b, "| `%s` | %s | **%s** | %dd | %s |\n",
-				c.tool.key, c.tool.version, c.eligible, c.eligibleAge, declared)
-		}
-	}
-
-	b.WriteString("## 窓が明けるのを待っている\n\n")
-	if len(held) == 0 {
-		b.WriteString("なし。\n\n")
-	} else {
-		b.WriteString("| ツール | 現在 | 上流最新 | 齢 | 窓 |\n| --- | --- | --- | --- | --- |\n")
-		for _, c := range held {
-			key := "`" + c.tool.key + "`"
-			if c.tool.self {
-				key += "（`min_version`。上げるときは `make pin-mise-resolve` で写しを書く）"
-			}
-			fmt.Fprintf(&b, "| %s | %s | %s | %dd | %dd |\n",
-				key, c.tool.version, c.latest, c.latestAge, c.window)
-		}
-		b.WriteString("\n上流の最新が窓の内側にあるものです。齢が窓に届けば次回から上の表へ移ります。\n")
-		b.WriteString("major 跨ぎもここに出ます（同じ major に窓を満たす新版が無いため）。\n\n")
-	}
+	writeActionable(&b, actionable)
+	writeHeld(&b, held)
 
 	if len(failed) > 0 {
 		b.WriteString("## 上流を確認できなかった\n\n")
@@ -498,6 +506,51 @@ func outdatedReport(cands []candidate, now time.Time) string {
 	}
 
 	return b.String()
+}
+
+// writeActionable は棚卸しの本文へ「今すぐ上げられる」節を書きます。
+func writeActionable(b *strings.Builder, actionable []candidate) {
+	b.WriteString("## 今すぐ上げられる\n\n")
+	if len(actionable) == 0 {
+		b.WriteString("なし。\n\n")
+
+		return
+	}
+	b.WriteString("| ツール | 現在 | 窓を満たす最新 | 齢 | 宣言 |\n| --- | --- | --- | --- | --- |\n")
+	for _, c := range actionable {
+		declared := "`" + c.tool.file + "`"
+		if c.tool.self {
+			// mise 本体は [tools] ではなく min_version が宣言し、配布物の digest は pin-mise が写しへ書く。
+			declared += "（`min_version` を上げ、`make pin-mise-resolve` で写しを書く）"
+		}
+		if c.commit != nil {
+			// 内容の sha256 は commit と対で照合されるので、片方だけを上げると make semgrep が落ちる。
+			declared += "（同じファイルの `SEMGREP_RULES_SHA256` も同時に上げる）"
+		}
+		fmt.Fprintf(b, "| `%s` | %s | **%s** | %dd | %s |\n",
+			c.tool.key, c.tool.version, c.eligible, c.eligibleAge, declared)
+	}
+}
+
+// writeHeld は棚卸しの本文へ「窓が明けるのを待っている」節を書きます。
+func writeHeld(b *strings.Builder, held []candidate) {
+	b.WriteString("## 窓が明けるのを待っている\n\n")
+	if len(held) == 0 {
+		b.WriteString("なし。\n\n")
+
+		return
+	}
+	b.WriteString("| ツール | 現在 | 上流最新 | 齢 | 窓 |\n| --- | --- | --- | --- | --- |\n")
+	for _, c := range held {
+		key := "`" + c.tool.key + "`"
+		if c.tool.self {
+			key += "（`min_version`。上げるときは `make pin-mise-resolve` で写しを書く）"
+		}
+		fmt.Fprintf(b, "| %s | %s | %s | %dd | %dd |\n",
+			key, c.tool.version, c.latest, c.latestAge, c.window)
+	}
+	b.WriteString("\n上流の最新が窓の内側にあるものです。齢が窓に届けば次回から上の表へ移ります。\n")
+	b.WriteString("major 跨ぎもここに出ます（同じ major に窓を満たす新版が無いため）。\n\n")
 }
 
 // reportOutdated は棚卸しを実行し、結果を標準出力と（指定があれば）ファイルへ書きます。

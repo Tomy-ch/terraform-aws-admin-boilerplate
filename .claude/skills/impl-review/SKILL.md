@@ -1,7 +1,7 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under *Review arrangement* in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
+  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance and placement, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under *Review arrangement* in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
 ---
 
 # Impl Review
@@ -24,7 +24,7 @@ Do NOT use this skill for:
 
 | | |
 | --- | --- |
-| **Owns** | The change itself (adr-conformance / gate-discipline / security / correctness / declaration-drift / doc-accuracy) |
+| **Owns** | The change itself (adr-conformance / adr-placement / gate-discipline / security / correctness / declaration-drift / doc-accuracy) |
 | **Never** | The test viewpoint (`test-review`) / the comment viewpoint (`settle-comments`) / invoking other skills |
 | **Starts when** | A reviewable diff and its intent exist |
 | **Stops when** | A tier 1 finding needs a human design decision |

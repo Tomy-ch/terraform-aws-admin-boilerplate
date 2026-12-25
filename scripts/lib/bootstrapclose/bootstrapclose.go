@@ -376,7 +376,7 @@ func counted(checks checksdecl.Decl, t Target, line string, b branchdecl.Branche
 		if !c.IsRequired() || c.PlanEnv != t.Env {
 			continue
 		}
-		ok, err := c.Selected([]string{t.File}, line, b)
+		ok, err := c.Selected(checksdecl.Change{Files: []string{t.File}}, line, b)
 		if err != nil {
 			return "", false, err
 		}

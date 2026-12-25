@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"testing"
@@ -93,6 +95,102 @@ func Test_checker_goNeeds(t *testing.T) {
 		_, err := c.goNeeds(toolKey{Tool: "tool", Sub: "fmt"}, maxDepth+1)
 		require.ErrorIs(t, err, errGoExec)
 	})
+}
+
+func Test_checker_dynamicNeeds(t *testing.T) {
+	t.Parallel()
+	site := execSite{Pos: "p", Fn: "t.f"}
+
+	for runs, want := range map[string]string{"make": "make", "npm": "node", "name:aws": "aws"} {
+		t.Run("dynamic の "+runs+" を起動の名前にする", func(t *testing.T) {
+			t.Parallel()
+			c := newChecker(&decl{Dynamic: []dynamicDecl{{At: "t.f", Runs: runs}}}, nil, nil)
+			out := map[string]bool{}
+			require.NoError(t, c.dynamicNeeds(toolKey{Tool: "t"}, site, out, 0))
+			assert.Equal(t, map[string]bool{want: true}, out)
+			assert.True(t, c.usedDyn[0])
+		})
+	}
+
+	t.Run("dynamic に無い起動は、無いものとして数える", func(t *testing.T) {
+		t.Parallel()
+		c := newChecker(&decl{Dynamic: []dynamicDecl{{At: "t.g", Runs: "make"}}}, nil, nil)
+		out := map[string]bool{}
+		require.NoError(t, c.dynamicNeeds(toolKey{Tool: "t"}, site, out, 0))
+		assert.Empty(t, out)
+		assert.Len(t, c.missing(), 1)
+		assert.False(t, c.usedDyn[0])
+	})
+
+	t.Run("tool: の連鎖が深さの上限を超えれば誤り", func(t *testing.T) {
+		t.Parallel()
+		c := newChecker(&decl{Dynamic: []dynamicDecl{{At: "t.f", Runs: "tool:x"}}}, nil, nil)
+		err := c.dynamicNeeds(toolKey{Tool: "t"}, site, map[string]bool{}, maxDepth)
+		require.ErrorIs(t, err, errGoExec)
+	})
+}
+
+func Test_checker_searchNeeds(t *testing.T) {
+	t.Parallel()
+	c := newChecker(&decl{Exclusions: []exclusionDecl{{Tool: "t", Sub: "s", Name: "opa", At: "t.f"}}}, nil, nil)
+	out := map[string]bool{}
+	c.searchNeeds(toolKey{Tool: "t", Sub: "s"}, execSite{Fn: "t.f", Names: []string{"", "./x", "/bin/y", "opa", "git"}, Search: true}, out)
+	assert.Equal(t, map[string]bool{"git": true}, out, "空の名前・/ を含む名前・除外した名前を足さない")
+	assert.True(t, c.usedEx[0])
+}
+
+func Test_checker_toolNeeds(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	m := stepMake{Point: runPoint{Job: &wfJob{File: "w.yaml", ID: "j"}}, Line: 3, Goals: []string{"fmt"}}
+
+	t.Run("道具とサブコマンドが探す名前と go を足す", func(t *testing.T) {
+		c := fixtureChecker(t, &decl{Commands: map[string]commandDecl{}})
+		need := map[string]string{"terraform": "recipe"}
+		require.NoError(t, c.toolNeeds(m, toolRun{Tool: "tool", Args: []string{"fmt"}}, need))
+		assert.Equal(t, map[string]string{"terraform": "recipe", "go": "recipe"}, need, "既に在る名前の出どころは変えない")
+		require.NoError(t, c.toolNeeds(m, toolRun{Tool: "tool", Args: []string{"lint"}}, need))
+		assert.Equal(t, "tool lint", need["tflint"])
+		assert.Empty(t, c.findings)
+	})
+
+	t.Run("built の名前は足さず、tmp/bin に置く形でなければ所見にする", func(t *testing.T) {
+		d := &decl{Commands: map[string]commandDecl{"terraform": {From: fromBuilt}}}
+		c := fixtureChecker(t, d)
+		need := map[string]string{}
+		require.NoError(t, c.toolNeeds(m, toolRun{Tool: "tool", Args: []string{"fmt"}}, need))
+		assert.NotContains(t, need, "terraform")
+		require.Len(t, c.findings, 1)
+		assert.Contains(t, c.findings[0].Message, "tmp/bin")
+
+		c = fixtureChecker(t, d)
+		require.NoError(t, c.toolNeeds(m, toolRun{Tool: "tool", Args: []string{"fmt"}, PathBin: true, Built: map[string]bool{"terraform": true}}, need))
+		assert.Empty(t, c.findings, "ビルドして PATH の先頭に tmp/bin を置く")
+	})
+
+	t.Run("option で始まる最初の引数はサブコマンドにしない", func(t *testing.T) {
+		c := fixtureChecker(t, &decl{})
+		need := map[string]string{}
+		require.NoError(t, c.toolNeeds(m, toolRun{Tool: "tool", Args: []string{"-v"}}, need))
+		assert.Equal(t, "tool", need["terraform"])
+	})
+
+	t.Run("導出の誤りを返す", func(t *testing.T) {
+		c := fixtureChecker(t, &decl{})
+		require.ErrorIs(t, c.toolNeeds(m, toolRun{Tool: "missing"}, map[string]string{}), errGoExec)
+	})
+}
+
+func Test_checker_checkSupplied(t *testing.T) {
+	t.Parallel()
+	c := newChecker(&decl{Commands: map[string]commandDecl{"go": {From: fromGo}, "x": {From: "mise:x"}}}, nil, nil)
+	m := stepMake{Point: runPoint{Job: &wfJob{File: "w.yaml", ID: "j"}, Supplied: map[string]bool{"go": true}}, Line: 3, Goals: []string{"g"}}
+	c.checkSupplied(m, map[string]string{"go": "recipe", "x": "recipe", "y": "tool fmt"})
+	require.Len(t, c.findings, 2)
+	assert.Contains(t, c.findings[0].Message, "x（recipe）を、この step より前の step が供給していません")
+	assert.Contains(t, c.findings[1].Message, "y（tool fmt）の供給元が、宣言の commands にありません")
+	assert.Equal(t, "w.yaml", c.findings[0].File)
+	assert.Equal(t, 3, c.findings[0].Line)
 }
 
 func Test_checker_exclusionFor(t *testing.T) {
@@ -221,4 +319,14 @@ func Test_testNeeds(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(broken, "b_test.go"), []byte("package"), 0o600))
 	_, err = testNeeds(broken)
 	require.ErrorIs(t, err, errGoExec)
+}
+
+func Test_testenvCalls(t *testing.T) {
+	t.Parallel()
+	src := "package a\nfunc TestX(t *testing.T) { testenv.RequireShellcheck(t); testenv.Other(t); other.RunGitIsolated(t); f(); x.y.RunGitIsolated(t) }\n"
+	f, err := parser.ParseFile(token.NewFileSet(), "x_test.go", src, 0)
+	require.NoError(t, err)
+	out := map[string]bool{}
+	testenvCalls(f, out)
+	assert.Equal(t, map[string]bool{"shellcheck": true}, out, "lib/testenv の入口の呼び出しだけ")
 }

@@ -192,3 +192,74 @@ func TestMarkers_Strip(t *testing.T) {
 		}
 	})
 }
+
+func TestMarkers_Layout(t *testing.T) {
+	t.Parallel()
+	m := markers.New("sample")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("begin と end の間と印の行を区間とし、印の行番号を返す", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("a\n# sample:begin\nb\n# sample:end\nc")
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false, false, true, true, true, false}, l.InRegion)
+			assert.Equal(t, []int{2, 4}, l.Marks)
+		})
+
+		t.Run("line の印はその行だけを区間とする", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("a\nb # sample:line\nc")
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false, false, true, false}, l.InRegion)
+			assert.Equal(t, []int{2}, l.Marks)
+		})
+
+		t.Run("replace の区間は replace-with の後ろの行も区間とする", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("# sample:replace-begin\na\n# sample:replace-with\n# = b\n# sample:replace-end\nc")
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false, true, true, true, true, true, false}, l.InRegion)
+			assert.Equal(t, []int{1, 3, 5}, l.Marks)
+		})
+
+		t.Run("入れ子の区間は外側の end まで区間とする", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("# sample:begin\n# sample:begin\n# sample:end\na\n# sample:end\nb")
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false, true, true, true, true, true, false}, l.InRegion)
+		})
+
+		t.Run("CRLF の行も印として読む", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("a\r\n# sample:line\r\nb")
+			require.NoError(t, err)
+			assert.Equal(t, []int{2}, l.Marks)
+		})
+
+		t.Run("印の無い内容では区間も印も無い", func(t *testing.T) {
+			t.Parallel()
+			l, err := m.Layout("a\nb")
+			require.NoError(t, err)
+			assert.Equal(t, []bool{false, false, false}, l.InRegion)
+			assert.Empty(t, l.Marks)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対応の取れない印は ErrUnbalanced", func(t *testing.T) {
+			t.Parallel()
+			_, err := m.Layout("# sample:begin\na")
+			require.ErrorIs(t, err, markers.ErrUnbalanced)
+		})
+
+		t.Run("綴りの揺れた印は ErrUnknownMarker", func(t *testing.T) {
+			t.Parallel()
+			_, err := m.Layout("# Sample:line")
+			require.ErrorIs(t, err, markers.ErrUnknownMarker)
+		})
+	})
+}

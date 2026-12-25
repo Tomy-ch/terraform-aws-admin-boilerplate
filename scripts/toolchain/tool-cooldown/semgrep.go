@@ -115,44 +115,71 @@ func githubCommit(ctx context.Context, client *http.Client, repo, sha string) (c
 func githubCommits(
 	ctx context.Context, client *http.Client, repo, pin string, window int, now time.Time,
 ) ([]commitInfo, error) {
-	var (
-		out               []commitInfo
-		pinSeen, eligible bool
-	)
-	for page := 1; page <= maxCommitPages; page++ {
-		var body []commitBody
-		url := fmt.Sprintf("%s%s/commits?per_page=%d&page=%d", githubAPI, repo, commitsPerPage, page)
-		if err := getJSON(ctx, client, url, &body); err != nil {
-			return nil, err
-		}
-		if page == 1 && len(body) == 0 {
-			return nil, xerrors.Wrap(errNotFound, repo+" の commit")
-		}
-		for _, b := range body {
-			info := b.info()
-			if info.sha == "" || info.at.IsZero() || info.tree == "" {
-				return nil, xerrors.Wrap(errNotFound, repo+" の commit の sha・committer の日付・tree")
-			}
-			out = append(out, info)
-			pinSeen = pinSeen || info.sha == pin
-			eligible = eligible || ageDays(info.at, now) >= window
-		}
-		if pinSeen && eligible {
-			return out, nil
-		}
-		if len(body) < commitsPerPage {
-			break
-		}
+	s, err := scanCommitPages(ctx, client, repo, pin, window, now)
+	if err != nil {
+		return nil, err
 	}
-	if eligible && !pinSeen {
+	if s.pinSeen && s.eligible {
+		return s.out, nil
+	}
+	if s.eligible {
 		if err := pinPrecedes(ctx, client, repo, pin); err != nil {
 			return nil, err
 		}
 
-		return out, nil
+		return s.out, nil
 	}
 
-	return nil, xerrors.Wrap(errCommitsExhausted, fmt.Sprintf("%s（pin %s、%d 件）", repo, pin, len(out)))
+	return nil, xerrors.Wrap(errCommitsExhausted, fmt.Sprintf("%s（pin %s、%d 件）", repo, pin, len(s.out)))
+}
+
+// commitScan は既定ブランチの commit を新しい順に読んだ結果である。pinSeen は pin が現れたか、eligible は
+// 窓を満たす commit が現れたかを持つ。
+type commitScan struct {
+	out               []commitInfo
+	pinSeen, eligible bool
+}
+
+// scanCommitPages は既定ブランチの commit の一覧を、pin と窓を満たす commit の両方が現れるか、一覧が尽きるか、
+// maxCommitPages に達するまで読む。最初の頁が空なら errNotFound で落とす。
+func scanCommitPages(
+	ctx context.Context, client *http.Client, repo, pin string, window int, now time.Time,
+) (commitScan, error) {
+	var s commitScan
+	for page := 1; page <= maxCommitPages; page++ {
+		var body []commitBody
+		url := fmt.Sprintf("%s%s/commits?per_page=%d&page=%d", githubAPI, repo, commitsPerPage, page)
+		if err := getJSON(ctx, client, url, &body); err != nil {
+			return commitScan{}, err
+		}
+		if page == 1 && len(body) == 0 {
+			return commitScan{}, xerrors.Wrap(errNotFound, repo+" の commit")
+		}
+		if err := s.add(body, repo, pin, window, now); err != nil {
+			return commitScan{}, err
+		}
+		if (s.pinSeen && s.eligible) || len(body) < commitsPerPage {
+			break
+		}
+	}
+
+	return s, nil
+}
+
+// add は1頁の commit を out へ足し、pin と、now から window 日以上前の commit が現れたかを記録する。sha・
+// committer の日付・tree のどれかを欠く commit があれば errNotFound で落とす。
+func (s *commitScan) add(body []commitBody, repo, pin string, window int, now time.Time) error {
+	for _, b := range body {
+		info := b.info()
+		if info.sha == "" || info.at.IsZero() || info.tree == "" {
+			return xerrors.Wrap(errNotFound, repo+" の commit の sha・committer の日付・tree")
+		}
+		s.out = append(s.out, info)
+		s.pinSeen = s.pinSeen || info.sha == pin
+		s.eligible = s.eligible || ageDays(info.at, now) >= window
+	}
+
+	return nil
 }
 
 // verifyOnDefaultBranch は sha が上流の既定ブランチから辿れる commit かを確かめる。compare の

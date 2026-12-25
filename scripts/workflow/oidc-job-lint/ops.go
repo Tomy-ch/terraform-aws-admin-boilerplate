@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -67,7 +68,7 @@ func checkOpsJob(file string, job workflow.Job, permissions []string, kind strin
 	}
 	var findings []lintreport.Finding
 	for _, v := range permissions {
-		if v != "contents: read" && !idToken.MatchString(v) && (v != opsActionsRead || kind != cientry.OpsApply) {
+		if v != contentsRead && !idToken.MatchString(v) && (v != opsActionsRead || kind != cientry.OpsApply) {
 			findings = append(findings, finding(job.Number, "ops の job の permissions は contents: read と id-token: write だけにしてください。actions: read は apply の job だけが置けます（%s）", v))
 		}
 	}
@@ -124,47 +125,36 @@ func checkOpsLines(job workflow.Job, kind string, entry workflow.Line, finding f
 }
 
 func checkOpsHidden(job workflow.Job, kind string, entry workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	var findings []lintreport.Finding
-	for _, l := range append(slices.Clone(w.preamble), job.Lines...) {
-		if commentLine.MatchString(l.Text) {
-			continue
-		}
-		if makeFlags.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます"))
-		}
-		if pathKey.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "PATH を替えないでください。make と ops-migrate を別のものに差し替えます"))
-		}
-		findings = append(findings, checkIndirect(l, finding)...)
-	}
-	for _, l := range w.preamble {
-		if defaultsAt.MatchString(l.Text) || envAt.MatchString(l.Text) {
-			findings = append(findings, finding(l.Number, "ops の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます"))
-		}
-	}
-	for _, key := range []string{"continue-on-error", "container", "services", "defaults", "env"} {
-		if _, at, ok := jobKey(job, key); ok {
-			findings = append(findings, finding(at, "ops の job に %s: を置かないでください", key))
-		}
-	}
+	findings := makeOverrideFindings(append(slices.Clone(w.preamble), job.Lines...),
+		"MAKEFLAGS と MAKEFILES を渡さないでください。-n や -i、先に読む makefile は何も実行せずに成功させます",
+		"PATH を替えないでください。make と ops-migrate を別のものに差し替えます", finding)
+	findings = append(findings, preambleDefaultsFindings(w.preamble, "ops の job を持つ workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます", finding)...)
+	findings = append(findings, forbiddenJobKeys(job, "ops の job に %s: を置かないでください", finding)...)
 	generated := harden.GeneratedLines(job)
 	for _, step := range workflow.SplitSteps(job) {
-		runs, ok := stepRunLine(step)
-		if !ok || generated[runs.Number] {
-			if !ok {
-				findings = append(findings, stepEnvFindings(step, nil, finding)...)
-			}
-			continue
-		}
-		if runs.Number != entry.Number {
-			findings = append(findings, finding(runs.Number, "ops の job の run: は make ci-%s-<env> だけにしてください。ほかの run: は後続の step の PATH と環境を替えるか、資格情報を読みます", kind))
-			continue
-		}
-		findings = append(findings, stepEnvFindings(step, opsEnvKeys[kind], finding)...)
-		for _, l := range step.Lines {
-			if stepIf.MatchString(l.Text) || stepContinue.MatchString(l.Text) || stepShell.MatchString(l.Text) || stepWorkDir.MatchString(l.Text) {
-				findings = append(findings, finding(l.Number, "ops の入口の step に if:・continue-on-error:・shell:・working-directory: を置かないでください。skip も失敗も成功として報告され、別の Makefile を走らせます"))
-			}
+		findings = append(findings, opsStepFindings(step, kind, entry, generated, finding)...)
+	}
+	return findings
+}
+
+// opsStepFindings は、ops の job の step の違反を返します。run: を持たない step は env: に名前を置けず、run: を持つ step は
+// egress が生成したもの（generated）のほかは入口 entry の step に限り、その env: は opsEnvKeys の名前に限り、
+// if:・continue-on-error:・shell:・working-directory: を持たない。
+func opsStepFindings(step workflow.Step, kind string, entry workflow.Line, generated map[int]bool, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	runs, ok := stepRunLine(step)
+	if !ok {
+		return stepEnvFindings(step, nil, finding)
+	}
+	if generated[runs.Number] {
+		return nil
+	}
+	if runs.Number != entry.Number {
+		return []lintreport.Finding{finding(runs.Number, "ops の job の run: は make ci-%s-<env> だけにしてください。ほかの run: は後続の step の PATH と環境を替えるか、資格情報を読みます", kind)}
+	}
+	findings := stepEnvFindings(step, opsEnvKeys[kind], finding)
+	for _, l := range step.Lines {
+		if skipsOrRelocates(l.Text) {
+			findings = append(findings, finding(l.Number, "ops の入口の step に if:・continue-on-error:・shell:・working-directory: を置かないでください。skip も失敗も成功として報告され、別の Makefile を走らせます"))
 		}
 	}
 	return findings
@@ -182,11 +172,11 @@ func checkOpsApprove(file string, job workflow.Job, envs environments, w workflo
 		findings = append(findings, finding(at, "environment %s の job に id-token を置かないでください。approve の行の再確認は資格情報を持ちません", env))
 	}
 	switch values, pat, ok := permissionsBlock(job.Lines, "    "); {
-	case !ok || unreadable(values) || !slices.Contains(values, "contents: read"):
+	case !ok || unreadable(values) || !slices.Contains(values, contentsRead):
 		findings = append(findings, finding(job.Number, "environment %s の job の permissions を contents: read の1行で書いてください。workflow の permissions を引き継がせません", env))
 	default:
 		for _, v := range values {
-			if v != "contents: read" && !idToken.MatchString(v) {
+			if v != contentsRead && !idToken.MatchString(v) {
 				findings = append(findings, finding(pat, "environment %s の job の permissions は contents: read だけにしてください（%s）", env, v))
 			}
 		}
@@ -212,14 +202,26 @@ var opsRoleNames = map[string]string{cientry.OpsPlan: "plan", cientry.OpsApply: 
 // workflow を、ops の workflow とする。前者は役割の job がすべて消えても ops の workflow のままで、入口と再確認の env は
 // ファイルの名前の env に限る。
 func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
-	envs := map[string]int{}
 	fileEnv := ""
 	if m := opsWorkflowFile.FindStringSubmatch(filepath.Base(file)); m != nil {
 		fileEnv = m[1]
 	}
-	ops := fileEnv != ""
+	envs, roles, found := collectOps(jobs)
+	if fileEnv == "" && !found {
+		return nil
+	}
+	findings := checkOpsRoleCounts(file, workflowEnv(fileEnv, envs), roles)
+	findings = append(findings, otherEntryFindings(file, jobs)...)
+	findings = append(findings, otherEnvFindings(file, fileEnv, envs)...)
+	return append(findings, mixedEnvFindings(file, envs)...)
+}
+
+// collectOps は、jobs の ops の入口と再確認の env ごとの行（入口はその行、再確認は job の行）と、役割（ops の種別と
+// opsApproveSuffix）ごとの job の数と、ops の job か ops の environment を使う job が1つでも在るかを返します。
+func collectOps(jobs []workflow.Job) (map[string]int, map[string]int, bool) {
+	envs := map[string]int{}
 	roles := map[string]int{}
-	var findings []lintreport.Finding
+	ops := false
 	for _, job := range jobs {
 		if kind := opsKindOf(job); kind != "" {
 			ops = true
@@ -228,21 +230,35 @@ func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 				envs[entryRuns[kind].FindStringSubmatch(l.Text)[1]] = l.Number
 			}
 		}
-		if name, _ := environment(job); name != "" {
-			if env, ok := opsApproveEnv(name); ok {
-				ops = true
-				roles[opsApproveSuffix]++
-				envs[env] = job.Number
-			}
-			if _, role, ok := cientry.SplitEnvironment(name); ok && slices.Contains(cientry.OpsRoles(), role) {
-				ops = true
-			}
+		if opsEnvironmentJob(job, envs, roles) {
+			ops = true
 		}
 	}
-	if !ops {
-		return nil
+	return envs, roles, ops
+}
+
+// opsEnvironmentJob は、job の字面の environment が ops の environment（再確認の `<env>-ops-approve` か ops の role の
+// `<env>-<role>`）かを返します。再確認の environment なら、その env を envs へ、job の数を roles へ足す。
+func opsEnvironmentJob(job workflow.Job, envs, roles map[string]int) bool {
+	name, _ := environment(job)
+	if name == "" {
+		return false
 	}
-	findings = append(findings, checkOpsRoleCounts(file, workflowEnv(fileEnv, envs), roles)...)
+	ops := false
+	if env, ok := opsApproveEnv(name); ok {
+		ops = true
+		roles[opsApproveSuffix]++
+		envs[env] = job.Number
+	}
+	if _, role, ok := cientry.SplitEnvironment(name); ok && slices.Contains(cientry.OpsRoles(), role) {
+		ops = true
+	}
+	return ops
+}
+
+// otherEntryFindings は、ops の workflow の jobs の、ops の種別でない CI の入口の行ごとの違反を返します。
+func otherEntryFindings(file string, jobs []workflow.Job) []lintreport.Finding {
+	var findings []lintreport.Finding
 	for _, job := range jobs {
 		for _, l := range job.Lines {
 			if entryLine(l.Text) && !opsEntry.MatchString(l.Text) {
@@ -250,27 +266,35 @@ func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 			}
 		}
 	}
-	if fileEnv != "" {
-		var other []string
-		for e := range envs {
-			if e != fileEnv {
-				other = append(other, e)
-			}
-		}
-		if len(other) > 0 {
-			slices.Sort(other)
-			findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf("%s は env %s の入口と再確認だけを持ってください（%s）", filepath.Base(file), fileEnv, strings.Join(other, ", "))})
-		}
-	}
-	if len(envs) > 1 {
-		names := make([]string, 0, len(envs))
-		for e := range envs {
-			names = append(names, e)
-		}
-		slices.Sort(names)
-		findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf("ops の job を持つ workflow は1つの env の入口と再確認だけを持ってください（%s）", strings.Join(names, ", "))})
-	}
 	return findings
+}
+
+// otherEnvFindings は、ファイルの名前の env fileEnv が在り、入口と再確認の env（envs）にそれと違う env が在れば、その
+// 違反を返します。
+func otherEnvFindings(file, fileEnv string, envs map[string]int) []lintreport.Finding {
+	if fileEnv == "" {
+		return nil
+	}
+	var other []string
+	for e := range envs {
+		if e != fileEnv {
+			other = append(other, e)
+		}
+	}
+	if len(other) == 0 {
+		return nil
+	}
+	slices.Sort(other)
+	return []lintreport.Finding{{File: file, Line: 1, Message: fmt.Sprintf("%s は env %s の入口と再確認だけを持ってください（%s）", filepath.Base(file), fileEnv, strings.Join(other, ", "))}}
+}
+
+// mixedEnvFindings は、入口と再確認の env（envs）が2つ以上なら、その違反を返します。
+func mixedEnvFindings(file string, envs map[string]int) []lintreport.Finding {
+	if len(envs) <= 1 {
+		return nil
+	}
+	names := slices.Sorted(maps.Keys(envs))
+	return []lintreport.Finding{{File: file, Line: 1, Message: fmt.Sprintf("ops の job を持つ workflow は1つの env の入口と再確認だけを持ってください（%s）", strings.Join(names, ", "))}}
 }
 
 // workflowEnv は、ops の workflow の env を返します。ファイルの名前の env が在ればそれを、無ければ入口と再確認の env が

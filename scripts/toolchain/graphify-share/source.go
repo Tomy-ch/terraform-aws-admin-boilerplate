@@ -292,66 +292,9 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 		return 0, false, err
 	}
 
-	type artifact struct {
-		ID      int64  `json:"id"`
-		Name    string `json:"name"`
-		Expired bool   `json:"expired"`
-	}
-
-	var (
-		all   []artifact
-		total = -1
-		seen  = map[int64]bool{}
-	)
-
-	// --paginate は頁ごとの JSON の値を続けて出す。頁の間で総数が変われば境界がずれうるので、最初の総数で照らす。
-	dec := json.NewDecoder(bytes.NewReader(out))
-	for {
-		var page struct {
-			TotalCount *int        `json:"total_count"`
-			Artifacts  *[]artifact `json:"artifacts"`
-		}
-
-		err := dec.Decode(&page)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-
-		if err != nil {
-			return 0, false, xerrors.Wrap(errBadResponse, err.Error())
-		}
-
-		if page.TotalCount == nil || page.Artifacts == nil {
-			return 0, false, xerrors.Wrap(errBadResponse, "artifact の一覧の total_count か artifacts が欠けています")
-		}
-
-		if *page.TotalCount < 0 {
-			return 0, false, xerrors.Wrapf(errBadResponse, "artifact の総数が負です（%d）", *page.TotalCount)
-		}
-
-		if total >= 0 && *page.TotalCount != total {
-			return 0, false, xerrors.Wrapf(errBadResponse, "頁の間で artifact の総数が変わりました（%d → %d）", total, *page.TotalCount)
-		}
-
-		total = *page.TotalCount
-
-		for _, a := range *page.Artifacts {
-			if a.ID <= 0 {
-				return 0, false, xerrors.Wrap(errBadResponse, "ID の無い artifact があります")
-			}
-
-			if seen[a.ID] {
-				return 0, false, xerrors.Wrapf(errBadResponse, "artifact %d を2回読みました", a.ID)
-			}
-
-			seen[a.ID] = true
-		}
-
-		all = append(all, *page.Artifacts...)
-	}
-
-	if total < 0 || total != len(all) {
-		return 0, false, xerrors.Wrapf(errBadResponse, "artifact の一覧を読み切れません（total_count %d、読んだ %d 件）", total, len(all))
+	all, err := decodeArtifactPages(out)
+	if err != nil {
+		return 0, false, err
 	}
 
 	var ids []int64
@@ -370,6 +313,87 @@ func (g github) artifactID(ctx context.Context, runID int64) (int64, bool, error
 	default:
 		return 0, false, xerrors.Wrapf(errAmbiguousArt, "実行 %d に %d 件", runID, len(ids))
 	}
+}
+
+// listedArtifact は、artifact の一覧の1件です。
+type listedArtifact struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Expired bool   `json:"expired"`
+}
+
+// artifactPage は、artifact の一覧の1頁です。欠けたフィールドを nil で見分けるためにポインタで受ける。
+type artifactPage struct {
+	TotalCount *int              `json:"total_count"`
+	Artifacts  *[]listedArtifact `json:"artifacts"`
+}
+
+// decodeArtifactPages は、gh api --paginate が続けて出す頁の JSON を読み切り、artifact をすべて返します。
+// 総数と件数が合わなければ errBadResponse で落とす。
+func decodeArtifactPages(out []byte) ([]listedArtifact, error) {
+	var (
+		all   []listedArtifact
+		total = -1
+		seen  = map[int64]bool{}
+	)
+
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var page artifactPage
+
+		err := dec.Decode(&page)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+
+		if err != nil {
+			return nil, xerrors.Wrap(errBadResponse, err.Error())
+		}
+
+		if err := checkArtifactPage(page, total, seen); err != nil {
+			return nil, err
+		}
+
+		total = *page.TotalCount
+		all = append(all, *page.Artifacts...)
+	}
+
+	if total < 0 || total != len(all) {
+		return nil, xerrors.Wrapf(errBadResponse, "artifact の一覧を読み切れません（total_count %d、読んだ %d 件）", total, len(all))
+	}
+
+	return all, nil
+}
+
+// checkArtifactPage は、1頁が total_count と artifacts を持ち、総数が負でなく、前の頁までの総数 total（未読なら負）と
+// 同じで、どの artifact も ID を持ち seen に無いことを確かめ、読んだ ID を seen へ書き足します。頁の間で総数が
+// 変われば境界がずれうるので、最初の総数で照らす。
+func checkArtifactPage(page artifactPage, total int, seen map[int64]bool) error {
+	if page.TotalCount == nil || page.Artifacts == nil {
+		return xerrors.Wrap(errBadResponse, "artifact の一覧の total_count か artifacts が欠けています")
+	}
+
+	if *page.TotalCount < 0 {
+		return xerrors.Wrapf(errBadResponse, "artifact の総数が負です（%d）", *page.TotalCount)
+	}
+
+	if total >= 0 && *page.TotalCount != total {
+		return xerrors.Wrapf(errBadResponse, "頁の間で artifact の総数が変わりました（%d → %d）", total, *page.TotalCount)
+	}
+
+	for _, a := range *page.Artifacts {
+		if a.ID <= 0 {
+			return xerrors.Wrap(errBadResponse, "ID の無い artifact があります")
+		}
+
+		if seen[a.ID] {
+			return xerrors.Wrapf(errBadResponse, "artifact %d を2回読みました", a.ID)
+		}
+
+		seen[a.ID] = true
+	}
+
+	return nil
 }
 
 // download は、実行 runID の共有グラフの artifact を dir へ展開します。
