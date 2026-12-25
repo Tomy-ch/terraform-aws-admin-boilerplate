@@ -208,7 +208,7 @@ func put(out map[string]trigger, c checksdecl.Check, t trigger) {
 	if len(t.branches) == 0 {
 		return
 	}
-	file := groupWorkflow(c)
+	file := GroupWorkflow(c)
 	if file == "" {
 		out[c.Workflow] = t
 		return
@@ -228,8 +228,8 @@ func put(out map[string]trigger, c checksdecl.Check, t trigger) {
 	out[file] = t
 }
 
-// groupWorkflow は、検査 c をほかの検査とまとめて起動する workflow のファイル名を返します。自身で起動する検査では空。
-func groupWorkflow(c checksdecl.Check) string {
+// GroupWorkflow は、検査 c をほかの検査とまとめて起動する workflow のファイル名を返します。自身で起動する検査では空。
+func GroupWorkflow(c checksdecl.Check) string {
 	switch {
 	case c.Select == checksdecl.SelectRemoval:
 		return RemovalWorkflow

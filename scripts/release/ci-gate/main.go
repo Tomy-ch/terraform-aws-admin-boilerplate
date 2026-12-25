@@ -1,8 +1,8 @@
 // ci-gate は、Pull Request の gate と線の検証の判定を行う（ADR-0603 決定17・18・37・38）。
 //
-//	changes: 走るべき検査と部分を決め、GITHUB_OUTPUT の run へ JSON の配列で書く。gate の workflow の caller の job と、
-//	         部分を持つ検査の workflow（caller の job の入力 selected）が読む。
-//	judge:   Pull Request の gate の判定。走るべき検査を自分で決め直し、needs の結果と照らす。
+//	changes: 走るべき検査と部分を決め、GITHUB_OUTPUT の run へ JSON の配列で書く。検査をまとめて起動する workflow と、
+//	         部分を持つ検査の workflow の job select が読む。
+//	judge:   走るべき検査を自分で決め直し、needs の結果と照らす判定。
 //	line:    線の検証の判定。線への push で、木の検査がすべて success であることを見る。
 //	needs:   needs のすべての job が success であることの判定。宣言を読まない。
 //	poll:    Pull Request の gate の判定を、走るべき検査の workflow の run を問い合わせて行う（changes と同じ規則で集合を決める）。

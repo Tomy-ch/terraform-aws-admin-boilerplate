@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/xerrors"
 )
 
@@ -37,11 +38,16 @@ type expectation struct {
 	should   bool
 }
 
-// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。
+// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。ほかの検査とまとめて起動する
+// 検査（[checktriggers.GroupWorkflow]）は、まとめる workflow の run で受け取る。
 func expectations(d checksdecl.Decl, should []string) []expectation {
 	out := make([]expectation, 0, len(d.Checks))
 	for _, c := range d.Checks {
-		out = append(out, expectation{name: c.Name, path: ".github/workflows/" + c.Workflow, required: c.IsRequired(), should: slices.Contains(should, c.Name)})
+		wf := c.Workflow
+		if g := checktriggers.GroupWorkflow(c); g != "" {
+			wf = g
+		}
+		out = append(out, expectation{name: c.Name, path: ".github/workflows/" + wf, required: c.IsRequired(), should: slices.Contains(should, c.Name)})
 	}
 	return out
 }

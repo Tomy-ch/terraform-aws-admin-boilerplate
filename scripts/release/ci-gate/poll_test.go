@@ -11,6 +11,7 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/xerrors"
 )
 
@@ -73,6 +74,33 @@ func Test_expectations(t *testing.T) {
 		yes, no := true, false
 		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Workflow: "a.yaml", Required: &yes}, {Name: "b", Workflow: "b.yaml", Required: &no}}}
 		assert.Equal(t, []expectation{exp("a", wfA, true, false), exp("b", wfB, false, true)}, expectations(d, []string{"b"}))
+	})
+
+	t.Run("取り除きで選ぶ検査と plan の検査は、まとめて起動する workflow の run で受け取る", func(t *testing.T) {
+		t.Parallel()
+		d := checksdecl.Decl{Checks: []checksdecl.Check{
+			{Name: "r", Workflow: "r.yaml", Select: checksdecl.SelectRemoval},
+			{Name: "p", Workflow: "terraform-plan.yaml", PlanEnv: "dev"},
+		}}
+		got := expectations(d, []string{"r", "p"})
+		require.Len(t, got, 2)
+		assert.Equal(t, ".github/workflows/"+checktriggers.RemovalWorkflow, got[0].path)
+		assert.Equal(t, ".github/workflows/"+checktriggers.PlanWorkflow, got[1].path)
+	})
+
+	t.Run("まとめる workflow の run が1つ失敗すれば、まとめた走るべき検査はどれも失敗になる", func(t *testing.T) {
+		t.Parallel()
+		yes := true
+		d := checksdecl.Decl{Checks: []checksdecl.Check{
+			{Name: "p1", Workflow: "terraform-plan.yaml", PlanEnv: "dev", Required: &yes},
+			{Name: "p2", Workflow: "terraform-plan.yaml", PlanEnv: "stg", Required: &yes},
+		}}
+		plan := done(1, ".github/workflows/"+checktriggers.PlanWorkflow, "failure")
+		_, verdict, err := evaluate(expectations(d, []string{"p1", "p2"}), map[string]wfRun{plan.Path: plan}, t0, t0.Add(time.Minute))
+		assert.Equal(t, pollFail, verdict)
+		require.ErrorIs(t, err, errFailed)
+		assert.ErrorContains(t, err, "p1")
+		assert.ErrorContains(t, err, "p2")
 	})
 }
 

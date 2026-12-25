@@ -198,11 +198,11 @@ func Test_put(t *testing.T) {
 	}
 }
 
-func Test_groupWorkflow(t *testing.T) {
+func TestGroupWorkflow(t *testing.T) {
 	t.Parallel()
-	assert.Empty(t, groupWorkflow(check("a", nil)))
-	assert.Equal(t, RemovalWorkflow, groupWorkflow(checksdecl.Check{Select: checksdecl.SelectRemoval}))
-	assert.Equal(t, PlanWorkflow, groupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
+	assert.Empty(t, GroupWorkflow(check("a", nil)))
+	assert.Equal(t, RemovalWorkflow, GroupWorkflow(checksdecl.Check{Select: checksdecl.SelectRemoval}))
+	assert.Equal(t, PlanWorkflow, GroupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
 }
 
 func Test_layout_topKey(t *testing.T) {
