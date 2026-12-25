@@ -340,3 +340,16 @@ func (c Check) RunsOn(role string) bool {
 	}
 	return false
 }
+
+// Format は、宣言 d を、宣言のファイルの字面（2つの空白の字下げ、HTML の文字を逃がさない、末尾の改行）で返します。宣言の
+// ファイルはこの字面で書く —— 道具が宣言を書き直しても、触らない項の字面が変わらない。
+func Format(d Decl) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(d); err != nil {
+		return nil, xerrors.Wrapf(ErrDecl, "%v", err)
+	}
+	return b.Bytes(), nil
+}
