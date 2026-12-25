@@ -12,7 +12,7 @@ and the check definitions by `.makefiles/`. This directory owns **only the trigg
 | --- | --- | --- |
 | Pull Request gate | Pull Requests targeting a line | Each check's workflow starts itself on that Pull Request, and `pr-gate.yaml` waits for the runs of the checks that must run and stops the merge on lint / tests / drift between declaration and reality |
 | Line verification | Push to a line | The workflow of each required check determined by the tree alone (for checks started as a group, the grouping workflow) starts on that push without path filtering, and `line-verify.yaml` waits for their runs. Promotion to a deploy branch waits for its success |
-| Scheduled verification | Daily (and manual dispatch) | `scheduled-verify.yaml` runs the same checks as line verification, against the tip of the default branch on schedule and against the chosen ref on manual dispatch (the scheduled-run row of ADR-0401 decision 8). It stops nothing and notifies the maintenance channel of failures |
+| Manual verification | Manual | `scheduled-verify.yaml` runs the same checks as line verification against the chosen ref (the manual-run row of ADR-0401 decision 8). It stops no merge and no promotion, and has no notification. Creating a Release tag needs its results |
 | Path to deploy branches | Pull Requests targeting a deploy branch | The per-target `deploy-gate-<env>.yaml` reports the source of the commit entering the deploy branch and the plan of the target env. `deploy-gate.yaml` holds the check common to all targets (`call-trivy-release-gate`) |
 | Supply-chain cooldown | Pull Request (judged by the gate) and weekly | Stops adoption of just-published versions with a window and collects expired bypasses |
 | Scanning | Pull Request (judged by the gate) and weekly (`<x>-schedule.yaml`) | Reports secrets, misconfiguration, dependency vulnerabilities, and holes in the workflows themselves |
@@ -96,7 +96,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   has one or more steps per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
   Each part step's `if:` ends with
   `(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), '<check>:<part>'))` and runs everything when the output is empty —
-  `select` judges only on Pull Requests and not on the removed tree, so line verification, scheduled verification, and the removed tree run every part.
+  `select` judges only on Pull Requests and not on the removed tree, so line verification, manual verification, and the removed tree run every part.
   The judgment step counts as success only steps skipped because they were not selected, and fails when no step of a selected part exists. The gate
   reads only the conclusion of that run. The shape is checked by `make required-check-lint` and `make actions-cutoff-lint`
 - **A new head cancels the gate of the earlier head.** The `concurrency` of `pr-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
@@ -124,15 +124,15 @@ commit.
 - `line-verify.yaml` triggers only on push and does not filter pushes by path. The job id `line-gate` is not placed outside this
   workflow — a skipped job's check satisfies a required context of the same name on the same commit as success
 
-`scheduled-verify.yaml` calls the same checks as those whose runs `line-verify.yaml` waits for, against the tip of the default branch on the daily schedule and against the chosen ref on manual dispatch
-(the scheduled-run row of ADR-0401 decision 8). The purpose is to learn, even on days when the line does not move, that a check broke because of a change outside the tree such as a runner image update,
-before the next Pull Request is blocked by it. It has no judgment job (`line-gate`). This keeps the scheduled run's
-check-runs out of the `line-gate` context that promotion waits for. `make required-check-lint` confirms that it has a schedule,
-does not trigger on push or pull_request, calls the same set of checks as line verification without conditions (`if:`, `needs:`),
-and that the failure notification job waits for every check.
+`scheduled-verify.yaml` calls the same checks as those whose runs `line-verify.yaml` waits for, against the ref chosen on manual dispatch
+(the manual-run row of ADR-0401 decision 8). The `make tag-*` targets that create a new tag dispatch it by this file name on `production`,
+record the results in the Release, and stop before the tag if a required result is missing ([`docs/setup/release.md`](../../docs/setup/release.md)). It has no judgment job (`line-gate`). This keeps the manual run's
+check-runs out of the `line-gate` context that promotion waits for. It has no notification: whoever dispatches it reads the result.
+`make required-check-lint` confirms that it triggers only on `workflow_dispatch` without `inputs`
+and calls the same set of checks as line verification without conditions (`if:`, `needs:`).
 
-- `secret-scan.yaml` scans the entire history on the schedule trigger. Detections in the daily run reach the maintenance channel as failures.
-  Only failures of the weekly `secret-scan-schedule.yaml` reach the security channel
+- `secret-scan.yaml` scans the entire history on the schedule trigger and on manual dispatch.
+  Failures of the weekly `secret-scan-schedule.yaml` reach the security channel
 
 ### Path to deploy branches
 
@@ -207,8 +207,7 @@ are in the `required-check-lint/` row of [`scripts/README.md`](../../scripts/REA
   ("Dependency on infra-code detection")
 - `select` (which the workflow of a check with parts also has) has the fixed shape that passes the output of `make ci-changes` through unchanged; the `if:` of each part's step
   ends with the selection expression that reads that output; and the job holding that step has `select` directly in `needs`
-- The content between the check-callers markers of `scheduled-verify.yaml` (the `call-<name>` jobs and
-  the sequence of calls in the `needs` of `notify-failure`) is the same as what `make check-callers-apply` writes from the declaration,
+- The content between the check-callers markers of `scheduled-verify.yaml` (the `call-<name>` jobs) is the same as what `make check-callers-apply` writes from the declaration,
   and there is no `call-<name>` outside the markers
 - A `call-<name>` job between the markers has no `with:`, has in `permissions` the union of the permissions of the called jobs, and in `secrets:`
   passes `${{ secrets.<name> }}` to the names of the callee's `workflow_call.secrets`.
@@ -1085,7 +1084,7 @@ Notifications are split into four channels by recipient. The two deploy channels
 | Security (CodeQL) | Weekly failures and cancellations of `codeql.yaml` (findings go only to code scanning) <!-- github-code-security:line --> |
 | critical deploy | Successes and failures of the applies of the management account (admin), security, log-archive, and production (prd), and changes and failures of drift detection |
 | promotion deploy | Successes and failures of the applies of the intermediate stages on the way to production (dev, stg). Drift goes to critical regardless of env |
-| Maintenance | Failures of the upstream report (`partitions-drift-report.yaml`), scheduled verification (`scheduled-verify.yaml`), the weekly aggregation of agent work observations (`closed-loop-weekly.yaml`), and the weekly reader fuzzing (`go-fuzz-schedule.yaml`) |
+| Maintenance | Failures of the upstream report (`partitions-drift-report.yaml`), the weekly aggregation of agent work observations (`closed-loop-weekly.yaml`), and the weekly reader fuzzing (`go-fuzz-schedule.yaml`) |
 
 critical covers environments whose breakage affects other environments. Production affects users; the management account affects every environment through the state backend and the CI
 roles; security and log-archive affect every environment through organization-wide detection and audit evidence. When adding an env, assign it to the channel that matches its role.
