@@ -17,6 +17,9 @@ declared(a) := sprintf("%s:%s", [lower(split(a, ":")[0]), split(a, ":")[1]])
 
 write_output := {"Effect": "Allow", "Action": "s3:PutObject", "Resource": [sprintf("%s/pr/*", [plan_bucket]), sprintf("%s/branch/*", [plan_bucket])]}
 
+# PLAN-ROLE-07 は、結合した入力に払い出した Bucket が無いと 00 で落ちる。
+svc_plan(rcs) := fixture.plan(array.concat(rcs, fixture.service_buckets))
+
 rc(type, address, after) := {"address": address, "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {}}}
 
 role := rc("aws_iam_role", "module.x.aws_iam_role.this[\"plan\"]", {"name": "ci-plan"})
@@ -27,7 +30,7 @@ attachments_exclusive := rc("aws_iam_role_policy_attachments_exclusive", "module
 
 plan_policy(statements) := object.union(fixture.role_policy(statements), {"change": {"after": object.union(fixture.role_policy(statements).change.after, {"name": "plan", "role": "ci-plan"})}})
 
-with_role(statements, others) := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy(statements)], others))
+with_role(statements, others) := svc_plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy(statements)], others))
 
 test_pass_reads_and_plan_output_write if {
 	statements := [fixture.allow(["s3:GetObject", "s3:ListBucket", "iam:GetRole", "ec2:DescribeVpcs", "s3:HeadObject"]), write_output]
@@ -57,11 +60,11 @@ test_pass_other_role_policy_is_not_checked if {
 }
 
 test_violation_plan_role_policy_missing if {
-	fixture.has("[PLAN-ROLE-00]", p.deny) with input as fixture.plan([role, policies_exclusive, attachments_exclusive]) with data.policy_plan.deployment_identity as decl
+	fixture.has("[PLAN-ROLE-00]", p.deny) with input as svc_plan([role, policies_exclusive, attachments_exclusive]) with data.policy_plan.deployment_identity as decl
 }
 
 test_violation_plan_role_missing if {
-	fixture.has("[PLAN-ROLE-00]", p.deny) with input as fixture.plan([plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
+	fixture.has("[PLAN-ROLE-00]", p.deny) with input as svc_plan([plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
 }
 
 test_violation_declaration_missing if {
@@ -138,7 +141,7 @@ test_violation_unknown_role_of_attachment_and_exclusive if {
 test_violation_exclusive_count if {
 	every e in [policies_exclusive, attachments_exclusive] {
 		without := [r | some r in [role, policies_exclusive, attachments_exclusive, plan_policy([write_output])]; r.address != e.address]
-		fixture.has(sprintf("[PLAN-ROLE-04] plan の role ci-plan の %s が 0 件です", [e.type]), p.deny) with input as fixture.plan(without) with data.policy_plan.deployment_identity as decl
+		fixture.has(sprintf("[PLAN-ROLE-04] plan の role ci-plan の %s が 0 件です", [e.type]), p.deny) with input as svc_plan(without) with data.policy_plan.deployment_identity as decl
 		twice := json.patch(e, [{"op": "replace", "path": "/address", "value": sprintf("%s.again", [e.address])}])
 		fixture.has(sprintf("[PLAN-ROLE-04] plan の role ci-plan の %s が 2 件です", [e.type]), p.deny) with input as with_role([write_output], [twice]) with data.policy_plan.deployment_identity as decl
 	}
@@ -147,8 +150,8 @@ test_violation_exclusive_count if {
 test_violation_exclusive_allows_more if {
 	names := rc("aws_iam_role_policies_exclusive", "module.x.aws_iam_role_policies_exclusive.this[\"plan\"]", {"role_name": "ci-plan", "policy_names": ["plan", "extra"]})
 	arns := rc("aws_iam_role_policy_attachments_exclusive", "module.x.aws_iam_role_policy_attachments_exclusive.this[\"plan\"]", {"role_name": "ci-plan", "policy_arns": ["arn:aws:iam::aws:policy/AdministratorAccess"]})
-	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_names が", [names.address]), p.deny) with input as fixture.plan([role, names, attachments_exclusive, plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
-	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_arns が [] ではありません", [arns.address]), p.deny) with input as fixture.plan([role, policies_exclusive, arns, plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
+	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_names が", [names.address]), p.deny) with input as svc_plan([role, names, attachments_exclusive, plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
+	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_arns が [] ではありません", [arns.address]), p.deny) with input as svc_plan([role, policies_exclusive, arns, plan_policy([write_output])]) with data.policy_plan.deployment_identity as decl
 }
 
 test_violation_exclusive_contents_absent if {
@@ -158,7 +161,7 @@ test_violation_exclusive_contents_absent if {
 	] {
 		absent := json.patch(c.e, [{"op": "remove", "path": sprintf("/change/after/%s", [c.attr])}])
 		others := [r | some r in [role, policies_exclusive, attachments_exclusive, plan_policy([write_output])]; r.address != c.e.address]
-		fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の %s %s", [c.e.address, c.attr, c.says]), p.deny) with input as fixture.plan(array.concat(others, [absent])) with data.policy_plan.deployment_identity as decl
+		fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の %s %s", [c.e.address, c.attr, c.says]), p.deny) with input as svc_plan(array.concat(others, [absent])) with data.policy_plan.deployment_identity as decl
 	}
 }
 
@@ -174,7 +177,7 @@ test_pass_other_role_exclusive_and_attachment_are_not_checked if {
 
 test_violation_policy_name_unknown if {
 	unnamed := json.patch(plan_policy([write_output]), [{"op": "remove", "path": "/change/after/name"}, {"op": "add", "path": "/change/after_unknown/name", "value": true}])
-	plan := fixture.plan([role, policies_exclusive, attachments_exclusive, unnamed])
+	plan := svc_plan([role, policies_exclusive, attachments_exclusive, unnamed])
 	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_names が [null] ではありません", [policies_exclusive.address]), p.deny) with input as plan with data.policy_plan.deployment_identity as decl
 }
 
@@ -194,15 +197,16 @@ test_violation_service_name_wildcard if {
 # 読めない文書の Allow はこの package からは見えない。落とすのは plan.input の PLAN-INPUT-04 である。
 test_violation_unknown_plan_policy_is_left_to_input if {
 	unknown := {"address": "module.x.aws_iam_role_policy.this[\"plan\"]", "type": "aws_iam_role_policy", "change": {"actions": ["create"], "after": {"name": "plan", "role": "ci-plan"}, "after_unknown": {"policy": true}}}
-	plan := fixture.plan([role, policies_exclusive, attachments_exclusive, unknown])
+	plan := svc_plan([role, policies_exclusive, attachments_exclusive, unknown])
 	fixture.has("[PLAN-INPUT-04]", gate.deny) with input as plan with data.policy_plan.deployment_identity as decl
 }
 
+# "*" と policy 変数の Resource は払い出した Bucket の object にも当たりうるので、PLAN-ROLE-07 も報告しうる。
 test_violation_put_object_policy_variable if {
 	every r in ["arn:aws:s3:::${aws:username}-tfplan-x/pr/*", "arn:aws:s3:::tabp-admin-tfplan-${aws:PrincipalAccount}-ap-northeast-1-an/pr/*"] {
 		s := {"Effect": "Allow", "Action": "s3:PutObject", "Resource": r}
 		msgs := p.deny with input as with_role([s], []) with data.policy_plan.deployment_identity as decl
-		{substring(m, 0, 14) | some m in msgs} == {"[PLAN-ROLE-03]"}
+		{substring(m, 0, 14) | some m in msgs} - {"[PLAN-ROLE-07]"} == {"[PLAN-ROLE-03]"}
 		some m in msgs
 		contains(m, "policy 変数を含みます")
 	}
@@ -219,7 +223,7 @@ test_violation_put_object_resource_array if {
 	] {
 		s := {"Effect": "Allow", "Action": "s3:PutObject", "Resource": resources}
 		msgs := p.deny with input as with_role([s], []) with data.policy_plan.deployment_identity as decl
-		{substring(m, 0, 14) | some m in msgs} == {"[PLAN-ROLE-03]"}
+		{substring(m, 0, 14) | some m in msgs} - {"[PLAN-ROLE-07]"} == {"[PLAN-ROLE-03]"}
 	}
 }
 
@@ -323,7 +327,7 @@ read_attachment := rc("aws_iam_role_policy_attachment", "module.x.aws_iam_role_p
 
 attached_exclusive := rc("aws_iam_role_policy_attachments_exclusive", attachments_exclusive.address, {"role_name": "ci-plan", "policy_arns": [read_policy_arn]})
 
-with_managed(statements, others) := fixture.plan(array.concat([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_policy(statements), read_attachment], others))
+with_managed(statements, others) := svc_plan(array.concat([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_policy(statements), read_attachment], others))
 
 test_pass_declared_managed_policy if {
 	count(p.deny) == 0 with input as with_managed([fixture.allow(["sns:GetTopicAttributes", "config:DescribeDeliveryChannels"])], []) with data.policy_plan.deployment_identity as managed_decl
@@ -340,13 +344,13 @@ test_violation_not_action_in_managed_policy if {
 }
 
 test_violation_managed_policy_missing if {
-	plan := fixture.plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_attachment])
+	plan := svc_plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_attachment])
 	fixture.has(sprintf("[PLAN-ROLE-00] plan の role に付ける policy %s が入力にないか", [read_policy_address]), p.deny) with input as plan with data.policy_plan.deployment_identity as managed_decl
 }
 
 test_violation_managed_policy_arn_unknown if {
 	unknown := json.patch(read_policy([fixture.allow("s3:GetObject")]), [{"op": "remove", "path": "/change/after/arn"}, {"op": "add", "path": "/change/after_unknown/arn", "value": true}])
-	plan := fixture.plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), unknown, read_attachment])
+	plan := svc_plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), unknown, read_attachment])
 	fixture.has(sprintf("[PLAN-ROLE-00] plan の role に付ける policy %s が入力にないか、ARN が plan で決まっていません", [read_policy_address]), p.deny) with input as plan with data.policy_plan.deployment_identity as managed_decl
 }
 
@@ -358,12 +362,12 @@ test_violation_managed_policies_malformed if {
 
 test_violation_attachment_policy_arn_unknown if {
 	unknown := json.patch(read_attachment, [{"op": "remove", "path": "/change/after/policy_arn"}, {"op": "add", "path": "/change/after_unknown/policy_arn", "value": true}])
-	plan := fixture.plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), unknown])
+	plan := svc_plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), unknown])
 	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_arn を plan で読めません", [read_attachment.address]), p.deny) with input as plan with data.policy_plan.deployment_identity as managed_decl
 }
 
 test_violation_exclusive_without_managed_policy if {
-	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_arns が [%q] ではありません", [attachments_exclusive.address, read_policy_arn]), p.deny) with input as fixture.plan([role, policies_exclusive, attachments_exclusive, plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), read_attachment]) with data.policy_plan.deployment_identity as managed_decl
+	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s の policy_arns が [%q] ではありません", [attachments_exclusive.address, read_policy_arn]), p.deny) with input as svc_plan([role, policies_exclusive, attachments_exclusive, plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), read_attachment]) with data.policy_plan.deployment_identity as managed_decl
 }
 
 test_violation_other_policy_attached_beside_managed if {
@@ -375,7 +379,7 @@ test_violation_other_policy_attached_beside_managed if {
 test_violation_attachment_without_policy_arn_while_managed_arn_unknown if {
 	unknown := json.patch(read_policy([fixture.allow("s3:GetObject")]), [{"op": "remove", "path": "/change/after/arn"}, {"op": "add", "path": "/change/after_unknown/arn", "value": true}])
 	bare := json.patch(read_attachment, [{"op": "remove", "path": "/change/after/policy_arn"}])
-	plan := fixture.plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), unknown, bare])
+	plan := svc_plan([role, policies_exclusive, attached_exclusive, plan_policy([write_output]), unknown, bare])
 	fixture.has(sprintf("[PLAN-ROLE-04] p.json: %s が plan の role に付ける policy が", [read_attachment.address]), p.deny) with input as plan with data.policy_plan.deployment_identity as managed_decl
 }
 
@@ -425,7 +429,7 @@ security_read := rc("aws_iam_policy", security_read_address, {"name": "ci-apply-
 
 security_read_attachment := rc("aws_iam_role_policy_attachment", "module.x.aws_iam_role_policy_attachment.plan_security_tooling_read[0]", {"role": "ci-plan", "policy_arn": security_read_arn})
 
-with_security(arns, others) := fixture.plan(array.concat([role, policies_exclusive, rc("aws_iam_role_policy_attachments_exclusive", attachments_exclusive.address, {"role_name": "ci-plan", "policy_arns": arns}), plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), read_attachment], others))
+with_security(arns, others) := svc_plan(array.concat([role, policies_exclusive, rc("aws_iam_role_policy_attachments_exclusive", attachments_exclusive.address, {"role_name": "ci-plan", "policy_arns": arns}), plan_policy([write_output]), read_policy([fixture.allow("s3:GetObject")]), read_attachment], others))
 
 test_pass_env_limited_policy_only_in_its_env if {
 	count(p.deny) == 0 with input as with_security([read_policy_arn, security_read_arn], [security_read, security_read_attachment]) with data.policy_plan.deployment_identity as security_decl with data.plan.lib.instance_env as "security"
@@ -550,3 +554,102 @@ test_plan_role_06_sample_actions if {
 	p.declared_plan_actions == set() with p.plan_reads as {"roots": [], "policies": {}} with data.plan.lib.sample_plan_read_action_set as sample
 }
 # sample:end
+
+# --- 払い出した Bucket の object（state-backend/ADR-0002 決定4）---
+
+role_07 := "[PLAN-ROLE-07] p.json: plan の role の Allow が、払い出した Bucket "
+
+role_07_messages(statements) := msgs if {
+	msgs := p.deny with input as with_role(statements, []) with data.policy_plan.deployment_identity as decl
+}
+
+test_violation_object_access_to_provisioned_bucket if {
+	every r in fixture.service_object_resources {
+		fixture.has(role_07, role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output]))
+	}
+	every a in fixture.service_object_actions {
+		fixture.has(role_07, role_07_messages([{"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::tabp-svc-*"}, write_output]))
+	}
+}
+
+test_violation_object_access_names_bucket_resource_and_action if {
+	r := "arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate"
+	msgs := role_07_messages([{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetObject"], "Resource": r}, write_output])
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an の object に当たりうる Resource %s に、s3 の object の操作 s3:getobject を許しています", [role_07, r]), msgs)
+	count([m | some m in msgs; startswith(m, role_07)]) == 1
+}
+
+test_violation_object_access_in_managed_policy if {
+	msgs := p.deny with input as with_managed([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::*"}], []) with data.policy_plan.deployment_identity as managed_decl
+	fixture.has(role_07, msgs)
+}
+
+# NotResource は、払い出した Bucket の object のすべてを除くときだけ当たらない。NotAction は S3 のすべてを除くときだけ当たらない。
+test_violation_object_access_through_not_resource_and_not_action if {
+	every s in [
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::tabp-admin-*"},
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": ["arn:aws:s3:::tabp-svc-dev-tfstate-*", "arn:aws:s3:::tabp-svc-dev-tfplan-*"]},
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::${aws:PrincipalTag/b}*"},
+		{"Effect": "Allow", "NotAction": "iam:*", "Resource": "arn:aws:s3:::*"},
+		{"Effect": "Allow", "NotAction": ["s3:Get*", "s3:Put*"], "Resource": "arn:aws:s3:::*"},
+	] {
+		fixture.has(role_07, role_07_messages([s, write_output]))
+	}
+}
+
+test_pass_object_access_outside_provisioned_buckets if {
+	every r in fixture.service_object_unreached_resources {
+		not fixture.has("[PLAN-ROLE-07]", role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output]))
+	}
+	every a in fixture.service_object_unrelated_actions {
+		not fixture.has("[PLAN-ROLE-07]", role_07_messages([{"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::*"}, write_output]))
+	}
+	every s in [
+		{"Effect": "Deny", "Action": "s3:*", "Resource": "*"},
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::tabp-svc-*"},
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "*"},
+		{"Effect": "Allow", "NotAction": "s3:*", "Resource": "*"},
+		{"Effect": "Allow", "NotAction": "*", "Resource": "*"},
+	] {
+		not fixture.has("[PLAN-ROLE-07]", role_07_messages([s, write_output]))
+	}
+}
+
+# 払い出しの module の Bucket の ARN は、宣言の正規の接頭辞のほかの払い出しの接頭辞（kms_key_policy.provisioned）からも読む。
+test_violation_object_access_to_other_provisioned_prefix if {
+	dev := {"address": "module.state_backend_dev.module.service_backend[0].module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"arn": "arn:aws:s3:::tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an"}, "after_unknown": {}}}
+	others := [b | some m, kind in {"plan_output": "tfplan", "apply_output": "tfapply"}; b := object.union(dev, {"address": sprintf("module.state_backend_dev.module.service_backend[0].module.%s.aws_s3_bucket.this", [m]), "change": {"after": {"arn": sprintf("arn:aws:s3:::tabp-svc-dev-%s-444444444444-ap-northeast-1-an", [kind])}}})]
+	inp := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an/x"}, write_output])], array.concat([dev], others)))
+	msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an の object", [role_07]), msgs)
+	not fixture.has("[PLAN-ROLE-00]", msgs)
+}
+
+# 結合した入力に払い出した Bucket が無ければ、照らす対象が0件のまま緑にしない。メンバーの形の評価では求めない。
+test_violation_no_provisioned_bucket_in_input if {
+	inp := fixture.plan([role, policies_exclusive, attachments_exclusive, plan_policy([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "*"}, write_output])])
+	msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+	fixture.has("[PLAN-ROLE-00] 入力に払い出した Bucket がありません", msgs)
+	not fixture.has("[PLAN-ROLE-07]", msgs)
+	member := p.deny with input as inp with data.policy_plan.deployment_identity as decl with data.plan.lib.member_form as true
+	not fixture.has("[PLAN-ROLE-00] 入力に払い出した Bucket がありません", member)
+}
+
+# 払い出しの宣言が入力の module に当たらなければ、Bucket が入力に在っても0件として落ちる。
+test_violation_provisioned_declaration_misses_input if {
+	msgs := p.deny with input as with_role([write_output], []) with data.policy_plan as object.union(fixture.policy_plan_provisioning({"module.other.module.service_backend.aws_kms_key.state": "state"}), {"deployment_identity": decl})
+	fixture.has("[PLAN-ROLE-00] 入力に払い出した Bucket がありません", msgs)
+}
+
+# 払い出しの module が在るのに Bucket が欠けるか ARN を読めなければ、その Bucket を黙って対象から外さない。
+test_violation_provisioned_bucket_unreadable if {
+	state := fixture.service_bucket("s3", {"bucket": fixture.service_bucket_names.s3})
+	unknown := object.union(state, {"change": {"after_unknown": {"arn": true}}})
+	not_arn := fixture.service_bucket("s3", {"arn": fixture.service_bucket_names.s3})
+	rest := [b | some b in fixture.service_buckets; not endswith(b.address, ".module.s3.aws_s3_bucket.this")]
+	every buckets in [array.concat([unknown], rest), array.concat([not_arn], rest), rest] {
+		inp := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy([write_output])], buckets))
+		msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+		fixture.has("[PLAN-ROLE-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", msgs)
+	}
+}
