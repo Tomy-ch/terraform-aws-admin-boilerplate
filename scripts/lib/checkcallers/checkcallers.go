@@ -1,19 +1,17 @@
 // Package checkcallers は、検査の宣言（.github/settings/checks.json）と呼ばれる側の workflow から、検査を呼ぶ workflow
-// （[Targets]）が検査を呼ぶ job（`call-<name>`）と、その結果を集める job の needs を作ります。
+// （[Targets]）が検査を呼ぶ job（`call-<name>`）を作ります。
 //
-// 作る区間は、workflow の中の印の間です。needs の区間は、集める job を持つ workflow だけが持つ。
+// 作る区間は、workflow の jobs の直下の印の間です。
 //
-//	# check-callers:begin jobs        call-<name> の job の並び（jobs の直下）
+//	# check-callers:begin jobs
 //	# check-callers:end
-//	    # check-callers:begin needs   集める job の needs の、call-<name> の行の並び
-//	    # check-callers:end
 //
 // 書き込みは scripts/repo/check-callers が、照合は required-check-lint が、同じ [Render] の結果で行う。
 package checkcallers
 
 import (
 	"fmt"
-	"slices"
+	"slices" // remover:line
 	"sort"
 	"strings"
 
@@ -26,17 +24,16 @@ import (
 
 const (
 	marker = "# check-callers:"
-	// JobsKind は、call-<name> の job の区間の begin の印の後ろの語。
-	JobsKind = "jobs"
-	// NeedsKind は、集める job の needs の区間の begin の印の後ろの語。
-	NeedsKind = "needs"
-	endWord   = "end"
+	// Begin は、区間の始まりの印。
+	Begin = marker + "begin jobs"
+	// End は、区間の終わりの印。
+	End = marker + "end"
 
 	workflowPrefix = "./.github/workflows/"
 )
 
 var (
-	// ErrMarkers は、印が見つからない・対にならない・同じ種類が2つ在ることを表す。
+	// ErrMarkers は、印が見つからない・対にならない・2つ在ることを表す。
 	ErrMarkers = xerrors.New("check-callers の印の対を読めません")
 	// ErrCalled は、呼ばれる側の workflow から permissions か secrets を導けないことを表す。
 	ErrCalled = xerrors.New("呼ばれる側の workflow から呼び出しの job を導けません")
@@ -48,13 +45,11 @@ var (
 type Target struct {
 	// File は、.github/workflows の下のファイル名。
 	File string
-	// Collector は、call-<name> の job をすべて needs に持つ job の id。空なら needs の区間を持たない。
-	Collector string
 	// Needs は、call-<name> の job がそれぞれ待つ job の id。
 	Needs []string
 	// Inputs は、call-<name> の job が呼ばれる側へ with: で渡す入力。
 	Inputs []Input
-	// NoSecrets は、呼ばれる側へ secret を渡さないこと。呼ばれる側が workflow_call.secrets を宣言すれば誤りにする。
+	// NoSecrets が真のとき、呼ばれる側が workflow_call.secrets を宣言すると Render は ErrCalled を返す。
 	NoSecrets bool
 	checks    func(checksdecl.Decl) ([]checksdecl.Check, error)
 	// when は、空でなければ、宣言がこの workflow を対象にするかを決める。
@@ -70,18 +65,10 @@ type Input struct{ Name, Value string }
 // Checks は、宣言 d から、t が呼ぶ検査を宣言の順に返します。
 func (t Target) Checks(d checksdecl.Decl) ([]checksdecl.Check, error) { return t.checks(d) }
 
-// kinds は、t の workflow が持つ区間の種類。
-func (t Target) kinds() []string {
-	if t.Collector == "" {
-		return []string{JobsKind}
-	}
-	return []string{JobsKind, NeedsKind}
-}
-
 // Targets は、呼び出しの job を作る workflow の一覧。
 func Targets() []Target {
 	return []Target{
-		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
+		{File: "scheduled-verify.yaml", checks: treeChecks},
 		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // remover:line
 	}
 }
@@ -103,44 +90,35 @@ func treeChecks(d checksdecl.Decl) ([]checksdecl.Check, error) {
 	return out, nil
 }
 
-// Regions は、1つの workflow の印の間に置く本文。どちらも印の行を含まず、行の末尾の改行を含む。集める job を持たない
-// workflow では Needs は空。
-type Regions struct {
-	Jobs  string
-	Needs string
-}
-
-// Render は、宣言 d と呼ばれる側の workflow（read が名前から本文を返す）から、t の区間の本文を作ります。
-func Render(t Target, d checksdecl.Decl, read func(workflow string) ([]byte, error)) (Regions, error) {
+// Render は、宣言 d と呼ばれる側の workflow（read が名前から本文を返す）から、t の区間の本文を作ります。本文は印の行を
+// 含まず、行の末尾の改行を含む。
+func Render(t Target, d checksdecl.Decl, read func(workflow string) ([]byte, error)) (string, error) {
 	checks, err := t.Checks(d)
 	if err != nil {
-		return Regions{}, xerrors.Wrapf(err, "%s", t.File)
+		return "", xerrors.Wrapf(err, "%s", t.File)
 	}
 	if len(checks) == 0 {
-		return Regions{}, xerrors.Wrapf(ErrEmpty, "%s", t.File)
+		return "", xerrors.Wrapf(ErrEmpty, "%s", t.File)
 	}
-	var jobs, needs strings.Builder
+	var jobs strings.Builder
 	for i, c := range checks {
 		raw, err := read(c.Workflow)
 		if err != nil {
-			return Regions{}, xerrors.Wrapf(err, "%s が呼ぶ %s を読めません", t.File, c.Workflow)
+			return "", xerrors.Wrapf(err, "%s が呼ぶ %s を読めません", t.File, c.Workflow)
 		}
 		called, err := readCalled(raw)
 		if err != nil {
-			return Regions{}, xerrors.Wrapf(err, "%s", c.Workflow)
+			return "", xerrors.Wrapf(err, "%s", c.Workflow)
 		}
 		if t.NoSecrets && len(called.secrets) > 0 {
-			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: %s は secret を渡さないが、workflow_call.secrets（%s）を宣言しています", c.Workflow, t.File, strings.Join(called.secrets, ", "))
+			return "", xerrors.Wrapf(ErrCalled, "%s: %s は secret を渡さないが、workflow_call.secrets（%s）を宣言しています", c.Workflow, t.File, strings.Join(called.secrets, ", "))
 		}
 		if i > 0 {
 			jobs.WriteString("\n")
 		}
 		writeJob(&jobs, t, c, called)
-		if t.Collector != "" {
-			fmt.Fprintf(&needs, "      - %s\n", checksdecl.CallerJob(c.Name))
-		}
 	}
-	return Regions{Jobs: jobs.String(), Needs: needs.String()}, nil
+	return jobs.String(), nil
 }
 
 // called は、呼ばれる側の workflow から導いた、呼び出しの job の欄。
@@ -248,7 +226,6 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	}
 }
 
-// writeHead は、検査 c を呼ぶ job の id・needs・uses・with を b へ書きます。
 func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
 	if len(t.Needs) > 0 {
@@ -285,84 +262,56 @@ func writePerms(b *strings.Builder, perms map[string]string) {
 	}
 }
 
+// TrimLine は、行 l の前後の、YAML がコメントの前の字下げと行の終わりに認める空白だけを除きます。ほかの空白（U+00A0 など）を
+// 除くと、YAML では値の続きになる行を印と読む。
+func TrimLine(l string) string { return strings.Trim(l, " \t\r\n") }
+
 // span は、印の対1つ。begin と end は印の行の位置（0 起点）。
 type span struct{ begin, end int }
 
-// spans は、src の行 lines から、種類ごとの印の対を読みます。begin の印の後ろの語が kinds に無い語、begin の無い end、
-// 入れ子、同じ種類の2つめの対、kinds のどれかの欠け（end の無い begin はその種類の欠けになる）は誤り。
-func spans(lines, kinds []string) (map[string]span, error) {
-	out := map[string]span{}
-	open := ""
-	at := 0
+// findSpan は、src の行 lines から印の対を読みます。知らない印、begin の無い end、入れ子、2つめの対、対の欠け（end の無い
+// begin を含む）は誤り。
+func findSpan(lines []string) (span, error) {
+	var out span
+	open, found := false, false
 	for i, l := range lines {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(l), marker)
-		if !ok {
-			continue
-		}
-		word, kind, _ := strings.Cut(rest, " ")
+		l = TrimLine(l)
 		switch {
-		case word == "begin" && open == "" && slices.Contains(kinds, kind):
-			if _, dup := out[kind]; dup {
-				return nil, xerrors.Wrapf(ErrMarkers, "%d 行目: %s の区間が2つ目です", i+1, kind)
-			}
-			open, at = kind, i
-		case word == endWord && kind == "" && open != "":
-			out[open] = span{begin: at, end: i}
-			open = ""
+		case !strings.HasPrefix(l, marker):
+		case l == Begin && found:
+			return span{}, xerrors.Wrapf(ErrMarkers, "%d 行目: 区間が2つ目です", i+1)
+		case l == Begin && !open:
+			open, out.begin = true, i
+		case l == End && open:
+			open, found, out.end = false, true, i
 		default:
-			return nil, xerrors.Wrapf(ErrMarkers, "%d 行目: 印 %q を読めません", i+1, strings.TrimSpace(l))
+			return span{}, xerrors.Wrapf(ErrMarkers, "%d 行目: 印 %q を読めません", i+1, l)
 		}
 	}
-	for _, k := range kinds {
-		if _, ok := out[k]; !ok {
-			return nil, xerrors.Wrapf(ErrMarkers, "%s の区間がありません（end の無い begin を含む）", k)
-		}
+	if !found {
+		return span{}, xerrors.Wrap(ErrMarkers, "区間がありません（end の無い begin を含む）")
 	}
 	return out, nil
 }
 
-// Extract は、t の workflow の本文 src の印の間の本文を返します。
-func (t Target) Extract(src []byte) (Regions, error) {
+// Extract は、workflow の本文 src の印の間の本文を返します。
+func Extract(src []byte) (string, error) {
 	lines := strings.SplitAfter(string(src), "\n")
-	sp, err := spans(lines, t.kinds())
+	s, err := findSpan(lines)
 	if err != nil {
-		return Regions{}, err
+		return "", err
 	}
-	body := func(k string) string {
-		s, ok := sp[k]
-		if !ok {
-			return ""
-		}
-		return strings.Join(lines[s.begin+1:s.end], "")
-	}
-	return Regions{Jobs: body(JobsKind), Needs: body(NeedsKind)}, nil
+	return strings.Join(lines[s.begin+1:s.end], ""), nil
 }
 
-// Replace は、t の workflow の本文 src の印の間を r で置き換えた本文を返します。印の行はそのまま残す。
-func (t Target) Replace(src []byte, r Regions) ([]byte, error) {
+// Replace は、workflow の本文 src の印の間を body で置き換えた本文を返します。印の行はそのまま残す。
+func Replace(src []byte, body string) ([]byte, error) {
 	lines := strings.SplitAfter(string(src), "\n")
-	sp, err := spans(lines, t.kinds())
+	s, err := findSpan(lines)
 	if err != nil {
 		return nil, err
 	}
-	type part struct {
-		s    span
-		body string
-	}
-	parts := []part{{sp[JobsKind], r.Jobs}}
-	if s, ok := sp[NeedsKind]; ok {
-		parts = append(parts, part{s, r.Needs})
-	}
-	slices.SortFunc(parts, func(a, b part) int { return a.s.begin - b.s.begin })
-	var out strings.Builder
-	prev := 0
-	for _, p := range parts {
-		out.WriteString(strings.Join(lines[prev:p.s.begin+1], ""))
-		out.WriteString(p.body)
-		prev = p.s.end
-	}
-	out.WriteString(strings.Join(lines[prev:], ""))
-	return []byte(out.String()), nil
+	return []byte(strings.Join(lines[:s.begin+1], "") + body + strings.Join(lines[s.end:], "")), nil
 }
 
 // lookup は、mapping m の key の鍵と値を返します。無ければ nil。

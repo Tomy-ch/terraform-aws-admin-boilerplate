@@ -16,14 +16,14 @@ func TestRender_parts(t *testing.T) {
 	src := "on:\n  workflow_call:\njobs:\n  b:\n    permissions:\n      contents: read\n"
 	r, err := Render(target(t, "scheduled-verify.yaml"), d, func(string) ([]byte, error) { return []byte(src), nil })
 	require.NoError(t, err)
-	assert.Contains(t, r.Jobs, "uses: ./.github/workflows/b.yaml")
-	assert.NotContains(t, r.Jobs, "with:", "呼び手は選びを渡さず、全部の部分を走らせる")
+	assert.Contains(t, r, "uses: ./.github/workflows/b.yaml")
+	assert.NotContains(t, r, "with:", "呼び手は選びを渡さず、全部の部分を走らせる")
 
 	// remover:begin
 	removed := target(t, "removed-tree-verify.yaml")
 	removed.checks = treeChecks
 	r, err = Render(removed, d, func(string) ([]byte, error) { return []byte(src), nil })
 	require.NoError(t, err)
-	assert.Contains(t, r.Jobs, "    with:\n      remove_samples: true\n    permissions:", "取り除いた後の木の呼び手も、選びを渡さない")
+	assert.Contains(t, r, "    with:\n      remove_samples: true\n    permissions:", "取り除いた後の木の呼び手も、選びを渡さない")
 	// remover:end
 }

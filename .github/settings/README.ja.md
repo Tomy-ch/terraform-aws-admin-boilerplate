@@ -179,8 +179,8 @@ Pull Request の gate と線の検証が待つ検査と、その path の対応�
 
 | キー | 意味 |
 | --- | --- |
-| `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。検査を呼ぶ workflow（定期の検証と、まとめる workflow）は、それを job `call-<name>` で呼びます |
-| `workflow` | 検査の workflow の `.github/workflows/` の下のファイル名（`.yaml`）。定期の検証か、まとめる workflow が呼ぶなら、`workflow_call` で起動できなければなりません |
+| `name` | 検査の名前。小文字・数字・ハイフンで、重複できません。検査を呼ぶ workflow（手動の検証と、まとめる workflow）は、それを job `call-<name>` で呼びます |
+| `workflow` | 検査の workflow の `.github/workflows/` の下のファイル名（`.yaml`）。手動の検証か、まとめる workflow が呼ぶなら、`workflow_call` で起動できなければなりません |
 | `paths` | 変更したファイル（base と head の merge-base から head まで。rename は削除と追加に分ける）のどれかが当たれば走る path の一覧。空の配列は常に走ります。`/` で区切った segment の列で、segment は `path.Match` の形か segment 全体の `**`（0個以上の segment）だけを受けます。否定・波括弧・先頭と末尾の `/` は受けません |
 | `scope` | `tree`（木だけで決まる検査）、`change`（変更の範囲で決まる検査）、`pr`（デプロイブランチの先頭のような変更の外の状態で結果が変わり、Pull Request でだけ走らせる検査。ADR-0603 決定50・51）のどれか。線の検証は `tree` で `required` が `true` の検査だけを待ちます |
 | `required` | `true` なら gate の合否に数えます。`false` の検査も走らせて判定の表に載せますが、合否に数えません。省略できません |

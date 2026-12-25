@@ -13,9 +13,9 @@
 
 送り先に `rules` の label が無ければ、その label を付けずに送ります。`feedback` の label が無ければ何も送りません（決定16）。label を作るのは人です。
 
-打刻と送出の待ちは、その worktree の `tmp/closed-loop/` に在ります（決定8）。送る予定の本文は `make closed-loop-report` で見られます。
+打刻と送出の待ちは、clone に1つの置き場（`git rev-parse --git-common-dir` の下の `closed-loop/`）に在ります（決定8）。送る予定の本文は `make closed-loop-report` で見られます。
 
-段の打刻は、その worktree のいまの窓（最後に開いた窓）に入ります。同じ worktree で2つの session を並べて走らせると、片方のスキルや commit の打刻がもう片方の窓に入ることがあります。窓ごとの打刻を正しく分けたいときは、session ごとに worktree を分けてください。
+段の打刻は、同じ clone のどの checkout から打っても、それを動かしている session の開いた窓に入ります。session は、エージェントがコマンドに渡す環境変数（`CODEX_SESSION_ID`・`CODEX_THREAD_ID`・`CLAUDE_CODE_SESSION_ID` のうち、先に在るもの）から読むので、エージェントの外で行った commit は何も打刻しません。clone の置き場に書けない sandbox の中では、打刻を checkout の `tmp/closed-loop/staged/` に一時的に置き、同じ checkout の次の hook か送出が移します。置いた打刻には checkout の絶対パスを書くので、`tmp/` が別のリポジトリと同じ場所を指していても、移すのはこの checkout の打刻だけです。読めない打刻と、置いた場所の書かれていない打刻は、消さずに残し、その hook か `send.log` で知らせます。中を見てから手で消してください。パスは手元にだけ残り、Issue には出ません。別の checkout から送るなどして、移す前に窓が送られれば、その打刻は Issue に載りません。
 
 週次の集計（`make closed-loop-weekly`）の対象は、完了した日だけの期間です。日は JST で切り、両端を含みます。期間を指定しなければ、直近に完了した月曜から日曜を対象にするので、その日曜の翌日から7日間の実行は、遅れて始まっても同じ期間を集計します。もっと前の週を集計するには、`TO=` でその週の日曜を指定します。期間は `FROM=` と `TO=`（`YYYY-MM-DD`）で指定します。`FROM=` だけなら実行の前日まで、`TO=` だけならその日を含む7日間です。最終日が完了していないか、期間が逆転していれば失敗します。どの数も期間の終わりの時点のものです。後に作られた Issue は除き、後に閉じた Issue は開いているものとして数えます。ただし label と開き直しは、集計したときの姿で読みます。
 

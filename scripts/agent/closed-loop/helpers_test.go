@@ -36,7 +36,7 @@ func newRepo(t *testing.T) closedloop.Store {
 	repo := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".agents/closed-loop"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, closedloop.ConfigFile), []byte(testConfig), 0o600))
-	st := closedloop.NewStore(repo)
+	st := closedloop.NewStore(repo, t.TempDir())
 	var mu sync.Mutex
 	now := t0
 	st.Now = func() time.Time {
@@ -108,7 +108,7 @@ func closedWindow(t *testing.T, st closedloop.Store, session, transcript string)
 	}
 	ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: session, Source: "startup", Transcript: transcript}
 	require.NoError(t, at(0).OnEvent(ev, false))
-	require.NoError(t, at(20).Mark("commitAt"))
+	require.NoError(t, at(20).Mark(session, "commitAt"))
 	ev.Kind = closedloop.EventSessionEnd
 	require.NoError(t, at(60).OnEvent(ev, false))
 }
