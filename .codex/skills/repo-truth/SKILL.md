@@ -283,7 +283,7 @@ This skill is invoked in its own right and chains into nothing. It reports what 
 be — `research` for an undecided design question, `repo-ops` for a known symptom — and the user
 decides whether to run it.
 
-That is the same reason the review skills are peers under the review procedure in
+That is the same reason the review skills are peers under *Review arrangement* in
 `AGENTS.md`: a skill that runs the next one for you removes that decision from the user, and a drift
 in this skill's judgment would then silently redirect every flow that passed through it.
 

@@ -62,7 +62,7 @@ the code) is also in scope.
 - When a use case is touched, that use case's `usecases/<use-case>/README.md` and
   `usecases/<use-case>/docs/adr/` are also part of the basis (ADR-0001 decisions 12-14). Never judge by reading only the root ADRs.
 - Points that cannot be verified are not filled in by guessing — they are explicitly stated in the
-  output as "unverifiable (basis missing)."
+  output as `検証不能（基準欠如）` (unverifiable, basis missing).
 
 ## Usage
 

@@ -124,10 +124,10 @@ situation and confirms with the user where the basis lives. Using Read/Grep/Glob
 - If none, **prompt the user** to supply `INTENT.md` (adopted architecture, layer conventions,
   allowed dependency direction).
   - Even without it, **do not abort**; proceed with general principles only. All structure-derived
-    findings are explicitly marked "basis: general principles only (intent undocumented)" (`run.sh`
+    findings are explicitly marked `基準: 一般原則のみ（意図未文書化）` (basis: general principles only, intent undocumented) (`run.sh`
     injects the basis into the prompt).
 - **Do not fill in undocumented intent by guessing.** Points that cannot be verified are recorded as
-  "unverifiable (basis missing)."
+  `検証不能（基準欠如）` (unverifiable, basis missing).
 
 > Claude confirms with the user exactly once here:
 > "I detected / did not detect design documents. Will you provide the basis via `INTENT.md` etc.?

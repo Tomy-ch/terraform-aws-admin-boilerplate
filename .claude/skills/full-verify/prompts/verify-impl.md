@@ -49,7 +49,7 @@ However, "unnatural placement of responsibilities (as a cleanliness problem)" th
 
 **If the target is not code (config/SQL/Dockerfile/shell etc.)**, look at it from the viewpoints of that kind:
 
-- SQL (`*.sql`): correctness (NULL / join conditions / sort stability), injection, unused indexes / full scans, inducing N+1, reversibility/destructiveness of migrations.
+- SQL (`*.sql`): correctness (NULL / join conditions / sort stability), injection, queries that do not use an applicable index / full scans, inducing N+1, reversibility/destructiveness of migrations.
 - YAML/JSON (OpenAPI sources, compose, CI etc.): schema validity, contract consistency (duplicates/missing/types), hard-coded secrets, least privilege.
 - Dockerfile: layer-cache efficiency, version pinning of the base image/dependencies, security such as running as root or unnecessary packages.
 - Makefile/`.mk`/shell: correctness, portability (bashisms / unquoted variables), idempotency, error handling (`set -e` etc.).
@@ -65,7 +65,7 @@ Generated files (`*.gen.*` / `*.sql.go` / `*_mock.go` / vendor etc.) are **out o
 ## Output requirements
 
 - State the target module and the "location of the basis" on the first line.
-- Each finding **must** include the following. Emit the labels in Japanese and in bold, exactly as written:
+- Each finding **must** include the following:
   - `**重大度**`: Critical | High | Medium | Low
   - `**ファイル:行**`: the concrete location (a range is allowed)
   - `**問題**`: what happens / how it breaks

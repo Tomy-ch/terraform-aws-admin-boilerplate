@@ -67,7 +67,7 @@ For each entry found, read its frontmatter and body. Extract:
 | Model override | `model:` | — | `model:` |
 | Path | relative to working dir | relative to working dir | relative to working dir |
 
-Description should be truncated to the first sentence (or ~120 characters) for the inventory table.
+Truncate each description to the first sentence (or about 120 characters) for the inventory table.
 
 ## Step 4. Detect Dependencies
 

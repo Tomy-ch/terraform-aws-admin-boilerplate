@@ -70,7 +70,7 @@ Do this from the sentence and its context, not by reading the codebase. Investig
 is doing the destination's job, and it is also usually futile: no file says which *now* the asker
 meant.
 
-Two contextual facts legitimately settle an axis, and both should be stated when used:
+Two contextual facts legitimately settle an axis, and state each one whenever you use it:
 
 - **An open diff.** Unmerged commits on the branch make the *this window* reading live; a clean tree
   makes it nearly impossible. Check, and say what you found.

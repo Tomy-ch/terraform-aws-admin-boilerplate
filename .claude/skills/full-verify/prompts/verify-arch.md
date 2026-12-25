@@ -48,7 +48,7 @@ responsibilities, and the quality of abstraction design (the "structural version
 ## Output requirements
 
 - State the "location of the basis" on the first line (summarize {{BASIS}}).
-- Each finding uses the following format (1 finding = 1 bullet block). Emit the labels in Japanese and in bold, exactly as written:
+- Each finding uses the following format (1 finding = 1 bullet block):
   - `**重大度**`: Critical | High | Medium | Low
   - `**対象**`: package/module (where possible, a representative file:line)
   - `**問題**`: what is wrong with the design

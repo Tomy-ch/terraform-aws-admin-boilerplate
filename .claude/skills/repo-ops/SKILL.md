@@ -194,7 +194,7 @@ fail on conditions broader than drift. **All of them are problems in the reposit
 
 | Failure | Meaning | Fix |
 | --- | --- | --- |
-| A line the lockfile cannot parse | A line that is not `"key" = "<40-hex>"`, not blank, and not a comment | `make pin-actions-resolve`, or delete the line |
+| An unparsable line in the lockfile | A line that is not `"key" = "<40-hex>"`, not blank, and not a comment | `make pin-actions-resolve`, or delete the line |
 | A duplicate key in the lockfile | Leftover from resolving a merge conflict mechanically | Same as above |
 | An unreferenced entry in the lockfile | Left behind when a workflow was deleted. The lockfile stops reflecting reality | Same as above |
 | A `uses:` that cannot be parsed as a pin target | Flow mapping / quoted key / block scalar / alias. **It cannot be rewritten, so it is not pinned** | Rewrite it in plain block style. **Do not suppress it** |
@@ -255,7 +255,7 @@ The match count is checked **strictly** for the same reason: it fails both when 
 The scan target is the commit range about to be pushed, not the working tree. If you have pulled in someone else's commits,
 they are in the range too.
 
-**When a leak is detected, the first move is to revoke the credential, not to remove it from history**
+**When a credential is found mixed into the commits, the first move is to revoke it, not to remove it from history**
 (ADR-0302 decisions 11-12). If it has already been pushed, rewriting history cannot undo the fact of the leak.
 
 If it is a false positive, put it in the detecting tool's suppression — `.gitleaksignore` / `.gitleaks.toml` for gitleaks,
