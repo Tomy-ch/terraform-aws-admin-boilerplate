@@ -92,6 +92,8 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
   （[Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)）。中継された答えで worker が動ける
   ようにする文は、所有者がその窓で打つ必要がある。2つの文が何を許すかを所有者に伝える: 統括が中継する答え（§2 の
   常設の答えを含む）に従うことと、統括が承認した計画に着手すること。
+- **同意を `AGENTS.md`・`CLAUDE.md`・設定のファイルの編集に及ぼすには、`委任` の文でそれを名指しする。** 上の行は名指しして
+  いないので、中継された答えでも、統括による計画の承認でも足りない。そうした編集が要るときは、次の再起動か /compact で足すかを所有者が決める。
 - **単一引用符を外さず、その中に単一引用符を書かない。** 二重引用符の中では、シェルが `$` を展開し、バッククォートと
   `!` も展開するシェルがある。
 
@@ -179,29 +181,30 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 
 | スキル・段 | 問い | クラスタでの扱い |
 | --- | --- | --- |
-| `/impl-issue` 停止1（Step 0） | 4つのモードと Codex のモデル | 統括が答える（最初の指示の3行目） |
-| `/impl-issue` 停止2（Step 3） | 計画の承認 | 統括が答える（どの計画も）。計画が停止点に当たるときだけ所有者のまま |
-| `/impl-issue` 停止3（Step 4） | 止めるトリップワイヤ | 所有者のまま |
-| `/impl-issue` 停止4（Step 7）と `AGENTS.md` *レビューの段取り* | どのレビューのスキルを走らせるか | クラスタの既定: `/cluster-worker` §5 |
+| `/impl-issue` のモードの確認 | モードと Codex のモデル | 統括が答える（最初の指示の3行目） |
+| `/impl-issue` の計画の承認 | 計画の承認 | 統括が答える（どの計画も）。計画が停止点に当たるときだけ所有者のまま |
+| `/impl-issue` の実装 | 止めるトリップワイヤ | 所有者のまま |
+| `/impl-issue` のレビューと `AGENTS.md` *レビューの段取り* | どのレビューのスキルを走らせるか | クラスタの既定: `/cluster-worker` §5 |
 | `/impl-issue` *Seams*（PR の継ぎ目） | PR を開いた後に圧縮するか | 常設の答え: 訊かない。run record を書いて続ける（`/cluster-worker` §8） |
-| `/impl-issue` 停止5（Step 8） | ゲートが落ちたときの扱い | 常設の答え: worker が原因を読んで直す |
-| `/impl-issue` 停止5（Step 8） | merge そのもの | 常設の答え: worker は merge せず「merge 可」を返し、統括が `/cluster-lead` §4 の照らしを通して merge する |
-| `/commit` Step 1 | 現在の branch の PR が merge 済み | 常設の答え: リリース線から新しい branch を切る |
-| `/commit` Step 4 | 分け方の承認 | 常設の答え: worker の案で commit し、分け方を報告に書く |
-| `/commit` Step 5 | 失敗からの戻し方 | 統括が答える |
-| `/commit` Step 6 | （問いではない）hook の全体の一括 | 所有者の常設の指示で走らせない。各 commit は `/commit` 自身の仕組みどおり `--no-verify` で作られ、全体の検査は CI に置く。手元は変更箇所だけ（`/cluster-worker` §6） |
-| `/impl-review` Step 0 | 範囲、reviewer のモデル、Codex のモデル | 常設の答え: 範囲はリリース線との差分（応答の回は `<最後のレビューの commit>...HEAD`）、モデルは `.claude/skills/cluster-worker/references/review.md` §2、Codex のモデルは `--codex-model` で渡す |
-| `/test-review` First Step（Resolve Scope） | 範囲、Codex のモデル（reviewer のモデルの問いは無い） | 常設の答え: 範囲はリリース線との差分（応答の回は同上）、Codex のモデルは `--codex-model` で渡す |
-| `/submit-pr` Step 1 | push の前のレビューの申し出 | 常設の答え: レビューは push の前に済んでいる（`/cluster-worker` §2）ので、進める |
-| `/submit-pr` Step 2 | 新しい PR の base | 常設の答え: 活きたリリース線 |
-| `/submit-pr` Step 2 | この branch の PR が MERGED・CLOSED | 統括が答える |
-| `/submit-pr` Step 5 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
-| `/submit-pr` Step 5 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-queue.md` §2.3） |
-| `/submit-pr` Step 9 | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
-| `/impl-issue` Step 9 | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-queue.md` §3） |
-| `/settle-comments` Step 0 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
+| `/impl-issue` の PR から merge まで | ゲートが落ちたときの扱い | 常設の答え: worker が原因を読んで直す |
+| `/impl-issue` の PR から merge まで | merge そのもの | 常設の答え: worker は merge せず「merge 可」を返し、統括が `/cluster-lead` §4 の照らしを通して merge する |
+| `/commit` の始める前の確かめ | 現在の branch の PR が merge 済み | 常設の答え: リリース線から新しい branch を切る |
+| `/commit` の分け方の提案 | 分け方の承認 | 常設の答え: worker の案で commit し、分け方を報告に書く |
+| `/commit` の commit の実行 | 失敗からの戻し方 | 統括が答える |
+| `/commit` の最後の検証 | （問いではない）hook の全体の一括 | 所有者の常設の指示で走らせない。各 commit は `/commit` 自身の仕組みどおり `--no-verify` で作られ、全体の検査は CI に置く。手元は変更箇所だけ（`/cluster-worker` §6） |
+| `/impl-review` の範囲の確認 | 範囲、reviewer のモデル、Codex のモデル | 常設の答え: 範囲はリリース線との差分（応答の回は `<最後のレビューの commit>...HEAD`）、モデルは `.claude/skills/cluster-worker/references/review.md` §2、Codex のモデルは `--codex-model` で渡す |
+| `/test-review` の範囲の確認 | 範囲、Codex のモデル（reviewer のモデルの問いは無い） | 常設の答え: 範囲はリリース線との差分（応答の回は同上）、Codex のモデルは `--codex-model` で渡す |
+| `/submit-pr` の push の前のレビューの確認 | push の前のレビューの申し出 | 常設の答え: レビューは push の前に済んでいる（`/cluster-worker` §2）ので、進める |
+| `/submit-pr` の PR と base の検出 | 新しい PR の base | 常設の答え: 活きたリリース線 |
+| `/submit-pr` の PR と base の検出 | この branch の PR が MERGED・CLOSED | 統括が答える |
+| `/submit-pr` の利用者への確認 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
+| `/submit-pr` の利用者への確認 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-queue.md` §2.3） |
+| `/submit-pr` の PR の後のレビュー | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
+| `/impl-issue` の締めくくり | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-queue.md` §3） |
+| `/settle-comments` の範囲の確認 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
 
+- 1列目は、段をその働きで名指す。段の番号はリポジトリごとに違うからである。
 - `local.md` *常設の答えに足す行* の行も、この表の一部である。
 - **常設の答えは、所有者がそう答えたクラスタの中でだけ効く。** 常設の答えの行のうち、最初の指示の4行目に
   載っていないものは、統括へ出す。

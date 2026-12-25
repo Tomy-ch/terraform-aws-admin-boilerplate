@@ -41,11 +41,14 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
+  - A worker's PR is a draft until the lead turns it ready for the merge (§2.3). Read `isDraft` to tell. A draft can report BLOCKED while its checks run, and
+    CLEAN once they are green. BLOCKED alone does not say why: look at the checks, a cancelled run's rows and a missing
+    approval one by one. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
-  - A PR that `local.md` *Names* says waits for an approval does not become CLEAN without it. Ask the approver named there
-    after the checks pass. The lead does not approve in the approver's place.
+  - A PR that waits for an approval does not become CLEAN without it. `local.md` *Names* says which PRs can wait and who
+    approves. When the PR does wait, ask that approver after the checks pass, also when you see it only after turning the
+    PR ready. The lead does not approve in the approver's place.
   - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
 ## 2. Running the queue
@@ -80,7 +83,8 @@ locally and find what breaks in combination before merging.
   finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
   `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
   neither is skipped and returned too.
-  However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
+  However, a PR that waits only for an approval goes to the approver (§1), not back to the worker, and for a PR that is
+  BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
 - **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
   *Environment* before this merge.
@@ -100,7 +104,7 @@ locally and find what breaks in combination before merging.
   gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
 
-  When it is CLEAN or UNSTABLE, run the merge as a separate command.
+  Right after `gh pr ready` it can be UNKNOWN; wait a few seconds and read it again. When it is CLEAN or UNSTABLE, run the merge as a separate command.
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -110,7 +114,8 @@ locally and find what breaks in combination before merging.
     release line. The stacked tree was built on the old base.
   - If `headRefOid` moved, have the worker report again with the new head.
   - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
-    returning it to the worker.
+    returning it to the worker. A PR that waits only for an approval stays ready; once it is approved, start again from the
+    re-read right before the merge.
 - **Do not add `ready_for_review` to the triggers of the checks for PRs to the release line.** Turning a draft ready right
   before the merge would start every check again and hold the merge until they finish.
 - **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one
@@ -123,7 +128,7 @@ locally and find what breaks in combination before merging.
 
 ## 3. After the merge
 
-- **The lead closes issues** (the `/impl-issue` Step 9 row of `/cluster-bootstrap` §2). Closing keywords work only when
+- **The lead closes issues** (the closing-out row of `/impl-issue` in `/cluster-bootstrap` §2). Closing keywords work only when
   the base is the default branch. After the merge, read the issue's state; if the verdict in the `merge 可` report is
   complete and the issue is still open, close it as completed and comment with the grounds. If the verdict is partial
   or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.

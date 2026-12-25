@@ -101,6 +101,8 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
   owner's consent ([Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)), so what lets a worker
   act on a relayed answer has to be typed by the owner there. Tell the owner what the two sentences grant: following the
   answers the lead relays (the standing answers of §2 included), and starting on a plan the lead approved.
+- **To let the consent cover edits of `AGENTS.md`, `CLAUDE.md` or the settings files, the `委任` text names them.** The line above
+  does not, so neither a relayed answer nor the lead's approval of a plan is enough for them. When such an edit comes up, the owner decides whether to add it at the next restart or /compact.
 - **Keep the single quotes, and put no single quote inside them.** Inside double quotes shells expand `$`, and
   some also backticks and `!`.
 - **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,
@@ -199,29 +201,30 @@ change — only who answers, and when, changes.
 
 | Skill and step | Question | Handling in the cluster |
 | --- | --- | --- |
-| `/impl-issue` stop 1 (Step 0) | The four modes and the Codex model | The lead answers (line 3 of the first brief) |
-| `/impl-issue` stop 2 (Step 3) | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
-| `/impl-issue` stop 3 (Step 4) | A trip-wire that stops the work | Stays with the owner |
-| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
+| `/impl-issue`, confirming the modes | The modes and the Codex model | The lead answers (line 3 of the first brief) |
+| `/impl-issue`, approving the plan | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
+| `/impl-issue`, implementing | A trip-wire that stops the work | Stays with the owner |
+| `/impl-issue`, the review, and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
 | `/impl-issue` *Seams* (the PR seam) | Whether to compact once the PR is open | Standing answer: do not ask. Write the run record and continue (`/cluster-worker` §8) |
-| `/impl-issue` stop 5 (Step 8) | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
-| `/impl-issue` stop 5 (Step 8) | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
-| `/commit` Step 1 | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
-| `/commit` Step 4 | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
-| `/commit` Step 5 | How to back out of a failure | The lead answers |
-| `/commit` Step 6 | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
-| `/impl-review` Step 0 | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
-| `/test-review` First Step (Resolve Scope) | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
-| `/submit-pr` Step 1 | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
-| `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
-| `/submit-pr` Step 2 | This branch's PR is MERGED or CLOSED | The lead answers |
-| `/submit-pr` Step 5 | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
-| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
-| `/submit-pr` Step 9 | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
-| `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §3) |
-| `/settle-comments` Step 0 | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
+| `/impl-issue`, from the PR to the merge | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
+| `/impl-issue`, from the PR to the merge | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
+| `/commit`, the pre-flight checks | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
+| `/commit`, proposing the grouping | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
+| `/commit`, executing each commit | How to back out of a failure | The lead answers |
+| `/commit`, the verification at the end | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
+| `/impl-review`, confirming the scope | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
+| `/test-review`, resolving the scope | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
+| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
+| `/submit-pr`, detecting the PR and its base | The base of a new PR | Standing answer: the live release line |
+| `/submit-pr`, detecting the PR and its base | This branch's PR is MERGED or CLOSED | The lead answers |
+| `/submit-pr`, confirming with the user | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
+| `/submit-pr`, confirming with the user | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
+| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
+| `/impl-issue`, closing out | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §3) |
+| `/settle-comments`, confirming the scope | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
+- The first column names a step by what it does, because step numbers differ between repositories.
 - The rows of `local.md` *Rows added to the standing answers* are part of this table.
 - **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.

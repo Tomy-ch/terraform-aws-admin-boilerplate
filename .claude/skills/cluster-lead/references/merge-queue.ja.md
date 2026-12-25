@@ -37,11 +37,12 @@ gh pr checks <PR> --json name,state,link
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
-  - worker の PR は merge まで draft である。draft でも CLEAN と出ることがあるので、draft かどうかは `isDraft` で読む。
+  - worker の PR は、統括が merge のために ready にするまで（§2.3）draft である。draft かどうかは `isDraft` で読む。draft は、検査の実行中は BLOCKED、緑になると CLEAN と
+    出ることがある。BLOCKED だけでは理由は分からないので、検査・取り消された run の行・足りない承認を1つずつ見る。
     draft であることだけを理由に PR を返さない。draft は検査と衝突の有無で判断し、ready にした後で状態を読み直す
     （§2.3）。
-  - `local.md` *名前* が承認を待つと書いた PR は、承認が無いと CLEAN にならない。検査を通してから、そこが挙げる承認者に
-    頼む。統括が代わりに承認しない。
+  - 承認を待っている PR は、承認が無いと CLEAN にならない。待つことのある PR と承認者は、`local.md` *名前* が挙げる。
+    待っていたら、検査を通してから、その承認者に頼む。ready にした後で分かったときも同じである。統括が代わりに承認しない。
   - push の直後の `mergeStateStatus` は UNKNOWN を返すことがある。間を置いて読み直す。
 
 ## 2. 列を流す
@@ -70,7 +71,7 @@ gh pr checks <PR> --json name,state,link
 
 - 取り込み直しなしで続けて merge する。ruleset が最新の base を求めない（`local.md` *名前*）間に限る。CI が終わっていない PR は待ち、fail か
   衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
-  どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、取り消された sibling の
+  どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、承認だけを待つ PR は worker に返さず、承認者に頼む（§1）。取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
 - **前の merge の後に、リポジトリ設定や environment が一時的に変えられていたら**、この merge の前に `local.md` *環境* の
   確かめを行う。
@@ -90,7 +91,7 @@ gh pr checks <PR> --json name,state,link
   gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
 
-  CLEAN か UNSTABLE なら、merge を別のコマンドとして打つ。
+  `gh pr ready` の直後は UNKNOWN のことがあるので、数秒置いて読み直す。CLEAN か UNSTABLE なら、merge を別のコマンドとして打つ。
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -100,6 +101,7 @@ gh pr checks <PR> --json name,state,link
     作ったものである。
   - `headRefOid` が動いていれば、新しい head で worker に報告し直させる。
   - ready にした後で merge できなければ、draft に戻して（`gh pr ready <PR> --undo`）から worker に返す。
+    承認だけを待つ PR は ready のまま置き、承認の後、merge の直前の読み直しからやり直す。
 - **リリース線宛ての PR の検査の起動の条件に `ready_for_review` を足さない。** merge の直前に draft を ready にするたびに、
   すべての検査が走り直し、終わるまで merge が止まる。
 - **同じ宣言の隣り合う行を消す PR どうしは、必ず衝突する。** 同じ束に入れない。1本を merge し、次の PR の worker に線を
@@ -110,7 +112,7 @@ gh pr checks <PR> --json name,state,link
 
 ## 3. merge の後
 
-- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` Step 9 の行）。閉じるキーワードが効くのは、
+- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` の締めくくりの行）。閉じるキーワードが効くのは、
   base が既定のブランチのときだけである。merge の後に issue の状態を読み、merge 可の報告の判定が完了で、まだ開いていれば
   completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して

@@ -22,9 +22,11 @@ recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local
     be decided, and why it goes to the owner into the question text.
   - Put the recommendation first and mark it `(Recommended)`. Write the cost (files touched, what breaks for whom) on every
     option.
+  - When raising a plan, attach the commits it plans to make.
 - Relay the answer to the worker under the heading `所有者の回答（日付）`, in the owner's words unchanged, with the PR or issue
   number, the question, and the option chosen. A bare "go with the recommendation" could be read as the answer to another
-  question. Whatever the lead
+  question. If the options shown to the owner were worded differently from the worker's, also say which of the worker's
+  options the answer is. Whatever the lead
   adds goes under `統括の判断` (`/cluster-worker` §4 owns both headings).
 - **For ADR wording, always include an option to choose "see the full text first".**
 - When the owner answers conditionally ("X if there is no problem"), confirm that no problem matching the condition

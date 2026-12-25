@@ -71,7 +71,7 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 ## 2. Flow
 
 1. **Cut a working branch** (when you receive an assignment). The worktree is handed over detached. Cut it as in
-   `/impl-issue` Step 2 (name it `feature/<n>-<slug>`; do not use a name that matches the protected patterns —
+   `/impl-issue`, in its step that secures the environment (name it `feature/<n>-<slug>`; do not use a name that matches the protected patterns —
    `local.md` *Names*). Make the first push explicit with `-u origin <branch>`.
 2. **Plan.** If the way of working calls for a plan, build it with `/impl-issue` and get the lead's approval (the lead
    decides whether to raise it to the owner).
@@ -127,7 +127,7 @@ gh pr checks <PR> --json name,state,link
   `local.md` *Checks and load* names for this rule start on the same head and one is cancelled, the cancelled run's rows (CANCELLED, and the gate FAILURE that follows it) stay
   in the list. If the latest run of that workflow for the head SHA is success and the only remaining red is the cancelled run's
   rows, the worker sends `merge 可` as green and writes both run IDs. The worker does not re-run the cancelled run. If
-  those rows keep the PR BLOCKED, the lead decides (the lead re-runs it, or asks the owner if the lead cannot).
+  those rows keep the PR BLOCKED (they can, even when the newer gate is green), the lead decides (the lead re-runs it, or asks the owner if the lead cannot).
 - For skips, confirm by name that the checks the diff touches passed, not by count.
 - Read the tool findings posted as PR comments (`local.md` *Checks and load* names the tools). Findings can remain even when the check passes.
 - If `mergeStateStatus` is UNKNOWN, wait and read it again.
@@ -185,7 +185,8 @@ The last line is the one `local.md` *Lines added to the merge report* gives, in 
   once, unchanged, and keep them in the run record.
   Text whose first line has the full form `転送（配送の失敗） 元の窓: <名前>` is not an interrupt; treat it as a message from the window it names
   (`/cluster-bootstrap` 1.6).
-- **When a relayed answer is not enough for an operation** (for example, this window's rules stop a change to `AGENTS.md`),
+- **When a relayed answer or the lead's approval of a plan is not enough for an operation** (for example, this window has no `委任`, or its text does not name an
+  edit of `AGENTS.md`, `CLAUDE.md` or the settings files that the operation needs),
   do not work around it and do not ask the owner to type here. Tell the lead what stopped it, and go on with the rest.
 - Even the owner's answer does not cross a trip-wire of `AGENTS.md` or `permissions.deny`, and it does not answer this
   window's permission confirmation. The owner answers that in this window.
@@ -230,7 +231,7 @@ files point here).
 
 - Write in Japanese (`AGENTS.md` *Language*).
 - **Do not write the words `統括` or `worker`, or any value that `local.md` *Public-text patterns* forbids** (only this family
-  of cluster skills and their PRs are exempt). Before publishing, run `rg -n '統括|worker'` and `rg` with each of those
+  of cluster skills and their PRs are exempt). Before publishing, run `rg -n '統括|worker'` and `rg -P` with each of those
   patterns, and get zero hits. Local records (`tmp/`) may keep them.
 - **Scan the lines you added for those patterns too, before the push.** The commit itself is public, and a real value in a
   file passes a scan of the messages only. Scan every commit, not the final diff: a value added in one commit and removed in
@@ -238,7 +239,7 @@ files point here).
   leaves out.
 
   ```sh
-  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '<探す語>'
+  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg -P '<探す語>'
   ```
 
   Zero hits mean nothing unless the first command printed a SHA. The only hits that may stay are example values the tree
