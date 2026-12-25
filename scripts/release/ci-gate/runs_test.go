@@ -15,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runsServer は、workflow runs の API の形で runs を per_page ごとに返す試しの server。handler が nil でなければ、それで
-// 応答を差し替える。
 func runsServer(t *testing.T, runs []wfRun, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

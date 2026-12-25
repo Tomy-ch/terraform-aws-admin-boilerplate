@@ -19,7 +19,6 @@ import (
 const runsPerPage = 100
 
 var (
-	// errRunsAPI は、workflow runs の API から読めないことを表す。
 	errRunsAPI = xerrors.New("workflow runs の API から読めません")
 	// errRateLimited は、API が rate limit で拒んだか、残りが閾値を切ったことを表す。
 	errRateLimited = xerrors.New("workflow runs の API の rate limit で待ちます")
@@ -29,7 +28,7 @@ var (
 	errTransient = xerrors.New("GitHub の API の一時的な失敗です")
 )
 
-// wfRun は、workflow の run 1つのうち、gate が読む値。ID は、同じ workflow のファイルの run のうち最も新しいものを選ぶのにだけ使う。
+// wfRun の新旧を同じ workflow のファイルの中で比べるときは、ID の大きい方を新しい run とする。
 type wfRun struct {
 	ID         int64     `json:"id"`
 	Path       string    `json:"path"`
@@ -41,7 +40,7 @@ type wfRun struct {
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
 	HTMLURL    string    `json:"html_url"`
-	// DisplayTitle は、run の題。Pull Request で起動した検査の run では、[checktriggers.ParseTitle] が読む形になる。
+	// DisplayTitle は、Pull Request の検査として数える条件の1つとして [checktriggers.ParseTitle] で照らす。
 	DisplayTitle string `json:"display_title"`
 	// HeadRepository は、head のブランチを持つリポジトリ。fork の Pull Request では fork の側。
 	HeadRepository repoRef `json:"head_repository"`
@@ -86,7 +85,6 @@ type runsLister func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error
 // runCreated は、ID の workflow run が作られた時刻を返す。
 type runCreated func(ctx context.Context, id int64) (time.Time, error)
 
-// runsAPI は、gate が使う GitHub の API。
 type runsAPI struct {
 	list    runsLister
 	created runCreated
@@ -233,7 +231,6 @@ func ghRunCreated(ctx context.Context, client *http.Client, root, token string, 
 	return parsed.CreatedAt, nil
 }
 
-// ghGet は、u を GET する [ghSend]。
 func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, rateInfo, error) {
 	return ghSend(ctx, client, http.MethodGet, u, token, nil)
 }

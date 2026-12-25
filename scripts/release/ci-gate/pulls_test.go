@@ -16,14 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// eventOf は、リポジトリ repo のブランチ ref の head から出した Pull Request の、イベントの payload。
 func eventOf(number int, head, ref string, repo int64) map[string]any {
 	return map[string]any{"pull_request": map[string]any{"number": number, "head": map[string]any{
 		"sha": head, "ref": ref, "repo": map[string]any{"id": repo},
 	}}}
 }
 
-// retargetOf は、base の from から prTarget への変更で起動した、時刻 at に更新された Pull Request 7 のイベントの payload。
 func retargetOf(head, from string, at time.Time) map[string]any {
 	e := eventOf(7, head, "feature/x", 100)
 	e["pull_request"].(map[string]any)["updated_at"] = at //nolint:forcetypeassert // eventOf の作る形
@@ -112,7 +110,6 @@ func Test_readOwnPull(t *testing.T) {
 	})
 }
 
-// pullResponse は、Pull Request の状態の問い合わせの応答。
 func pullResponse(head, base string, nodes any) map[string]any {
 	return map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": map[string]any{
 		"headRefOid": head, "baseRefName": base, "timelineItems": map[string]any{"nodes": nodes},
@@ -134,6 +131,7 @@ func Test_ghPull(t *testing.T) {
 			assert.NoError(t, json.NewDecoder(r.Body).Decode(&q))
 			assert.Equal(t, map[string]any{"owner": "o", "name": "r", "number": 7.0}, q.Variables)
 			for _, want := range []string{
+				"repository(owner: $owner, name: $name)", "pullRequest(number: $number)", "headRefOid", "baseRefName",
 				"last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]",
 				"... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }",
 				"... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }",
@@ -196,12 +194,27 @@ func Test_ghPull(t *testing.T) {
 		require.ErrorContains(t, err, "FORBIDDEN m")
 	})
 
-	t.Run("errors が RATE_LIMITED なら reset まで待つ", func(t *testing.T) {
+	t.Run("errors のどれかが RATE_LIMITED なら reset まで、無ければ1分待つ", func(t *testing.T) {
 		t.Parallel()
-		_, err := read(t, http.StatusOK, `{"errors": [{"type": "RATE_LIMITED"}]}`)
+		_, err := read(t, http.StatusOK, `{"errors": [{"type": "INTERNAL"}, {"type": "RATE_LIMITED"}]}`)
 		var limited rateLimitedError
 		require.ErrorAs(t, err, &limited)
 		assert.True(t, t0.Equal(limited.reset))
+		assert.Equal(t, time.Minute, limited.retryAfter)
+	})
+
+	t.Run("複数の変更をすべて読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := read(t, http.StatusOK, pull("h", prTarget, append(node(t0, prTarget, "x"), node(t0.Add(time.Minute), "x", prTarget)...)))
+		require.NoError(t, err)
+		require.Len(t, got.changes, 2)
+		assert.True(t, t0.Add(time.Minute).Equal(got.lastChange()))
+	})
+
+	t.Run("2件目の変更の値が欠けていても errRunsAPI", func(t *testing.T) {
+		t.Parallel()
+		_, err := read(t, http.StatusOK, pull("h", prTarget, append(node(t0, prTarget, "x"), node(t0, "x", "")...)))
+		require.ErrorIs(t, err, errRunsAPI)
 	})
 }
 
@@ -249,7 +262,6 @@ func Test_settledPull(t *testing.T) {
 	own.baseFrom, own.updatedAt = "x", t0
 	w := window{start: t0, deadline: t0.Add(pollTimeout)}
 
-	// 変更が、起動から visible たつと履歴に出る。
 	settle := func(visible time.Duration) (pullState, *fakeClock, error) {
 		fc := newFakeClock()
 		read := func(context.Context, int) (pullState, error) {
@@ -305,14 +317,20 @@ func Test_ownPull_unchanged(t *testing.T) {
 		"head も base も同じ": {pullState{headSHA: headSHA, base: prTarget}, nil},
 		"head が違う":        {pullState{headSHA: "x", base: prTarget}, errPullMoved},
 		"base が違う":        {pullState{headSHA: headSHA, base: "x"}, errPullMoved},
-		"base の変更が gate の作成と同じ時刻":    {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0}}}, nil},
-		"base の変更が gate の作成より後（戻した）": {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(time.Second)}}}, errPullMoved},
+		"base の変更が run を選ぶのに使った変更と同じ":          {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Hour)}}}, nil},
+		"base の変更が gate の作成より前でも、選ぶのに使った変更より後": {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Second)}}}, errPullMoved},
+		"base の変更が gate の作成より後（戻した）":           {pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(time.Second)}}}, errPullMoved},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, self.unchanged(c.state, t0), c.want)
+			require.ErrorIs(t, self.unchanged(c.state, t0, t0.Add(-time.Hour)), c.want)
 		})
 	}
+
+	t.Run("gate の作成と同じ時刻の変更は、選ぶのに使っていれば起動の契機とみなす", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0}}}, t0, t0))
+	})
 }
 
 func Test_ownPull_started(t *testing.T) {
@@ -411,7 +429,6 @@ func Test_pollOwn(t *testing.T) {
 	w := window{start: t0, deadline: t0.Add(pollTimeout)}
 	exps := []expectation{exp("a", wfA, true, true)}
 
-	// 履歴は、1回目の読み取りで first、2回目で second を返す。
 	poll := func(t *testing.T, first, second []baseChange, rs ...wfRun) ([]row, error) {
 		t.Helper()
 		list, _ := listSeq(t, prQuery, runs(rs...))
@@ -437,6 +454,21 @@ func Test_pollOwn(t *testing.T) {
 		t.Parallel()
 		_, err := poll(t, before, before, createdAt(done(1, wfA, "success"), -time.Hour))
 		require.ErrorIs(t, err, errNotStarted)
+	})
+	t.Run("gate の作成より前の変更が、合格の直前に初めて履歴に出れば errPullMoved", func(t *testing.T) {
+		t.Parallel()
+		_, err := poll(t, nil, before, createdAt(done(1, wfA, "success"), -time.Hour))
+		require.ErrorIs(t, err, errPullMoved)
+	})
+	t.Run("gate の作成の後、最初の読み取りの前に base が変わって戻っていれば errPullMoved", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, prQuery, runs(done(1, wfA, "success")))
+		api, _ := fakeAPI(list)
+		api.pull = func(context.Context, int) (pullState, error) {
+			return pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Second), From: "x", To: prTarget}}}, nil
+		}
+		_, err := pollOwn(context.Background(), api, self, t0.Add(-time.Minute), newFakeClock().clock(), exps, prQuery, w, io.Discard)
+		require.ErrorIs(t, err, errPullMoved)
 	})
 	t.Run("問い合わせの間に base が変わって戻れば、表と errPullMoved を返す", func(t *testing.T) {
 		t.Parallel()

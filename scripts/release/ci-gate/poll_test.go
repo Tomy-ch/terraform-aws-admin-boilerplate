@@ -23,7 +23,6 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// fakeClock は、sleep で now を進め、待った長さを覚える時計。
 type fakeClock struct {
 	t     time.Time
 	slept []time.Duration
@@ -327,7 +326,6 @@ func Test_runResult(t *testing.T) {
 	})
 }
 
-// listSeq は、呼ばれるたびに次の応答を返す runsLister。最後の応答を繰り返す。受け取った問い合わせが want でなければ落とす。
 func listSeq(t *testing.T, want runsQuery, resp ...func() ([]wfRun, rateInfo, error)) (runsLister, *int) {
 	t.Helper()
 	n := 0
@@ -377,7 +375,6 @@ func Test_pollRuns(t *testing.T) {
 		fc := newFakeClock()
 		two := []expectation{exp("a", wfA, true, true), exp("b", wfB, true, true)}
 		seq := []func() ([]wfRun, rateInfo, error){runs(running(1, wfA), running(2, wfB)), runs(done(1, wfA, "success"), running(2, wfB))}
-		// 5分（15回）まで b を待ち続け、その次の問い合わせで書き直す。
 		for i := 0; i < int(progressEvery/pollInterval); i++ {
 			seq = append(seq, runs(done(1, wfA, "success"), running(2, wfB)))
 		}
@@ -715,7 +712,6 @@ func fakeAPI(list runsLister) (runsAPI, *int64) {
 
 var ciEnv = envOf(map[string]string{"GITHUB_RUN_ID": "42"})
 
-// prEnv は、head が head の Pull Request 7（リポジトリ 100 のブランチ feature/x から）の gate の環境変数。
 func prEnv(t *testing.T, head string) func(string) string {
 	t.Helper()
 	return envOf(map[string]string{"GITHUB_RUN_ID": "42", "GITHUB_EVENT_PATH": eventFile(t, eventOf(7, head, "feature/x", 100))})
@@ -919,7 +915,8 @@ func Test_runPoll(t *testing.T) {
 	t.Run("base の変更で起動した gate は、変更が履歴に出てから、その後の run だけで決める", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-		stale, fresh := createdAt(headRun(1, "always", "failure"), -time.Hour), createdAt(headRun(2, "always", "success"), time.Minute)
+		// 時刻で外さなければ、ID の大きい stale が選ばれる。
+		stale, fresh := createdAt(headRun(2, "always", "failure"), -time.Hour), createdAt(headRun(1, "always", "success"), time.Minute)
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(stale), runs(stale, fresh))
 		api, _ := fakeAPI(list)
 		n := 0
@@ -1353,6 +1350,19 @@ func Test_envRuns(t *testing.T) {
 		assert.NotNil(t, a.created)
 		assert.NotNil(t, a.pull)
 		assert.NotNil(t, a.jobs)
+	})
+
+	t.Run("GITHUB_GRAPHQL_URL が無ければ、GITHUB_API_URL の下の /graphql へ送る", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/graphql", r.URL.Path)
+			writeJSON(t, w, pullResponse("h", prTarget, []any{}))
+		}))
+		t.Cleanup(srv.Close)
+		a, err := envRuns(envOf(map[string]string{"GITHUB_REPOSITORY": "o/r", "GITHUB_TOKEN": "t", "GITHUB_API_URL": srv.URL + "/"}))
+		require.NoError(t, err)
+		_, err = a.pull(context.Background(), 7)
+		require.NoError(t, err)
 	})
 
 	t.Run("GITHUB_GRAPHQL_URL の API で Pull Request を読む", func(t *testing.T) {

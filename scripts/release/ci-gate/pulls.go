@@ -90,7 +90,6 @@ type baseChange struct {
 	To   string    `json:"to"`
 }
 
-// pullState は、Pull Request のいまの head の commit、base のブランチ、base の変更。
 type pullState struct {
 	headSHA string
 	base    string
@@ -108,10 +107,9 @@ func (s pullState) lastChange() time.Time {
 	return last
 }
 
-// pullReader は、番号の Pull Request のいまの状態を返す。
 type pullReader func(ctx context.Context, number int) (pullState, error)
 
-// pullQuery は、Pull Request の状態の問い合わせ。要るのは最後の変更だけなので、履歴は新しい方の1頁で足りる。
+// pullQuery は、起動の契機の照合と最後の base の変更の判定に使う、新しい方から100件の base の変更を取る。
 const pullQuery = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
@@ -127,8 +125,8 @@ const pullQuery = `query($owner: String!, $name: String!, $number: Int!) {
   }
 }`
 
-// ghPull は、番号の Pull Request を GraphQL の API の URL u で読む。誤りを返す応答は一時的な失敗とし、値が欠けていれば
-// errRunsAPI。
+// ghPull は、GraphQL の RATE_LIMITED を rateLimitedError、ほかの GraphQL の誤りを一時的な失敗、要る値を欠く応答を errRunsAPI
+// にする。
 func ghPull(ctx context.Context, client *http.Client, u, repo, token string, number int) (pullState, error) {
 	owner, name, _ := strings.Cut(repo, "/")
 	query, err := json.Marshal(map[string]any{"query": pullQuery, "variables": map[string]any{"owner": owner, "name": name, "number": number}})
@@ -159,11 +157,14 @@ func ghPull(ctx context.Context, client *http.Client, u, repo, token string, num
 	if err := json.Unmarshal(body, &res); err != nil {
 		return pullState{}, xerrors.Wrapf(errRunsAPI, "Pull Request %d: %v", number, err)
 	}
-	if len(res.Errors) > 0 {
-		if e := res.Errors[0]; e.Type != "RATE_LIMITED" {
-			return pullState{}, transient(xerrors.Wrapf(errRunsAPI, "Pull Request %d: %s %s", number, e.Type, e.Message))
+	for _, e := range res.Errors {
+		if e.Type == "RATE_LIMITED" {
+			return pullState{}, rateLimitedError{retryAfter: time.Minute, reset: rate.reset}
 		}
-		return pullState{}, rateLimitedError{retryAfter: time.Minute, reset: rate.reset}
+	}
+	if len(res.Errors) > 0 {
+		e := res.Errors[0]
+		return pullState{}, transient(xerrors.Wrapf(errRunsAPI, "Pull Request %d: %s %s", number, e.Type, e.Message))
 	}
 	p := res.Data.Repository.PullRequest
 	if p.HeadRefOid == "" || p.BaseRefName == "" || p.TimelineItems.Nodes == nil {
@@ -208,13 +209,14 @@ func readPull(ctx context.Context, c clock, read pullReader, own ownPull, w wind
 	return readWithRetry(ctx, c, w.deadline, out, "Pull Request の状態", func(ctx context.Context) (pullState, error) { return read(ctx, own.number) })
 }
 
-// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成 created より後に base が変わっていないことを
-// 確かめ、違えば errPullMoved を返す。base を変えて戻すと、名前だけでは変わったことが分からない。
-func (own ownPull) unchanged(s pullState, created time.Time) error {
+// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成 created より後にも、run を選ぶのに使った最後の
+// base の変更 counted より後にも base が変わっていないことを確かめ、違えば errPullMoved を返す。base を変えて戻すと、名前だけ
+// では変わったことが分からない。created より前の変更も、履歴に遅れて出ることがある。
+func (own ownPull) unchanged(s pullState, created, counted time.Time) error {
 	if s.headSHA != own.headSHA || s.base != own.base {
 		return xerrors.Wrapf(errPullMoved, "head %s → %s、base %s → %s", own.headSHA, s.headSHA, own.base, s.base)
 	}
-	if last := s.lastChange(); last.After(created) {
+	if last := s.lastChange(); last.After(created) || last.After(counted) {
 		return xerrors.Wrapf(errPullMoved, "base の変更 %s", last.UTC().Format(time.RFC3339))
 	}
 	return nil

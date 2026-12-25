@@ -61,7 +61,7 @@ type sharedGate struct {
 		Should bool   `json:"should"`
 	} `json:"checks"`
 	Elapsed int `json:"elapsed"`
-	// BaseChanges は base の変更で、無ければ空。gate は手動と自動を同じに扱うので、Automatic は判定に使わない。
+	// gate は手動と自動の base の変更を同じに扱うので、Automatic は判定に使わない。
 	BaseChanges []struct {
 		At        int  `json:"at"`
 		Automatic bool `json:"automatic"`
@@ -82,7 +82,6 @@ type sharedGate struct {
 // errStillPending は、1回目の問い合わせで判定が決まらず、gate が次の問い合わせまで待とうとしたことを表す。
 var errStillPending = xerrors.New("判定が決まらず待っています")
 
-// sharedVerdicts は、gates の want の語と、この gate が返す誤り。pass は誤りなし。
 var sharedVerdicts = map[string]error{
 	"pass":        nil,
 	"pending":     errStillPending,
