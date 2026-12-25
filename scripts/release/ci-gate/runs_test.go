@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -14,8 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// runsServer は、workflow runs の API の形で runs を per_page ごとに返す試しの server。handler が nil でなければ、それで
-// 応答を差し替える。
 func runsServer(t *testing.T, runs []wfRun, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -52,13 +51,13 @@ func manyRuns(n int) []wfRun {
 }
 
 func listOf(srv *httptest.Server) runsLister {
-	return ghAPI(srv.Client(), srv.URL, "o/r", "tok").list
+	return ghAPI(srv.Client(), srv.URL, srv.URL+"/graphql", "o/r", "tok").list
 }
 
 func Test_ghAPI(t *testing.T) {
 	t.Parallel()
 
-	t.Run("list・created・jobs は actions/runs の下を、pull は番号の Pull Request を読む", func(t *testing.T) {
+	t.Run("list・created・jobs は REST の actions/runs の下を、pull は GraphQL の URL を読む", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -68,13 +67,13 @@ func Test_ghAPI(t *testing.T) {
 				writeJSON(t, w, map[string]any{"created_at": t0})
 			case "/repos/o/r/actions/runs/42/attempts/1/jobs":
 				writeJSON(t, w, map[string]any{"total_count": 1, "jobs": []runJob{{Name: "j"}}})
-			case "/repos/o/r/pulls/7":
-				writeJSON(t, w, map[string]any{"head": map[string]any{"sha": "head"}, "base": map[string]any{"ref": prTarget}})
+			case "/graphql":
+				writeJSON(t, w, pullResponse("head", prTarget, []any{}))
 			default:
 				t.Errorf("想定しない path %s", r.URL.Path)
 			}
 		})
-		api := ghAPI(srv.Client(), srv.URL+"/", "o/r", "tok")
+		api := ghAPI(srv.Client(), srv.URL+"/", srv.URL+"/graphql", "o/r", "tok")
 		got, _, err := api.list(context.Background(), prQuery)
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
@@ -87,7 +86,7 @@ func Test_ghAPI(t *testing.T) {
 		assert.Equal(t, 1, total)
 		pull, err := api.pull(context.Background(), 7)
 		require.NoError(t, err)
-		assert.Equal(t, pullState{headSHA: "head", base: prTarget}, pull)
+		assert.Equal(t, pullState{headSHA: "head", base: prTarget, changes: []baseChange{}}, pull)
 	})
 }
 
@@ -525,5 +524,31 @@ func Test_appendUnseen(t *testing.T) {
 		t.Parallel()
 		_, err := appendUnseen(nil, map[int64]bool{}, []wfRun{{ID: 4}, {ID: 4}})
 		require.ErrorIs(t, err, errRunsChanged)
+	})
+}
+
+func Test_ghSend(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+		w.Header().Set("X-RateLimit-Remaining", "12")
+		_, _ = w.Write([]byte(r.Method + " " + string(body)))
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Run("method と payload を送り、本文と rate limit の残りを返す", func(t *testing.T) {
+		t.Parallel()
+		got, rate, err := ghSend(context.Background(), srv.Client(), http.MethodPost, srv.URL, "tok", []byte(`{"a":1}`))
+		require.NoError(t, err)
+		assert.Equal(t, `POST {"a":1}`, string(got))
+		assert.Equal(t, 12, rate.remaining)
+	})
+	t.Run("payload が無ければ本文を送らない", func(t *testing.T) {
+		t.Parallel()
+		got, _, err := ghSend(context.Background(), srv.Client(), http.MethodGet, srv.URL, "tok", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "GET ", string(got))
 	})
 }

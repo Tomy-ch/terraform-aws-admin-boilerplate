@@ -84,10 +84,10 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
   `pull-requests: read` だけである
 - **gate は、自分の run を題で見分ける。** 生成した `run-name` は、Pull Request の run の題を `pr=<number> base=<branch> action=<action>` にする。gate は、題が
-  自分の Pull Request の番号といまの base を示す run だけを数え、ほかはまだ作られていないものとして扱う。同じ head を別の base へ出した Pull Request の run と、
-  base を付け替える前の run は、これで読まない
+  自分の Pull Request の番号といまの base を示し、最後の base の変更より後に作られた run だけを数え、ほかはまだ作られていないものとして扱う。
+  同じ head を別の base へ出した Pull Request の run と、base を付け替える前の run は、base を元に戻しても、これで読まない
 - **gate は、最初の2分は決めず、合格の直前に確かめ直す。** 起動から2分までは run の結論で決めない。遅れて一覧に出た run も見るためである。
-  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする
+  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする。base を変えて戻した場合も含む
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
   run が無ければ合格、在れば `success` であることを求める。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
@@ -103,8 +103,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
 - **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
-- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、いまの base の run だけを数える
-  gate は、同じ head にその base の run が既に在るのでなければ失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
+- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、変更より後に作られた run だけを数える
+  gate は失敗する。base を元に戻しても同じである。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
 - **`edited` でも起動するのは gate だけである。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
