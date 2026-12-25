@@ -65,11 +65,11 @@ func removalTouched(g gitReader, baseSelect bool, declRev, base, head string, fi
 	return removaltouch.Judge(scope, changes), nil
 }
 
-// prChange は、変更したファイル files の変更が取り除きに関わるかを、判定する検査 judged に select の検査があるときだけ
-// 判定し、gate が検査を選ぶ入力と、出力に添える行を返す。base は base の commit の宣言。
-func prChange(g gitReader, judged, base checksdecl.Decl, o options, files []string) (checksdecl.Change, []string, error) {
+// prChange は、変更したファイル files の変更が取り除きに関わるかを、merge の結果の木の宣言 tree か base の commit の
+// 宣言 base に select の検査があるときだけ判定し、gate が検査を選ぶ入力と、出力に添える行を返す。
+func prChange(g gitReader, tree, base checksdecl.Decl, o options, files []string) (checksdecl.Change, []string, error) {
 	ch := checksdecl.Change{Files: files}
-	if !hasSelect(judged) {
+	if !hasSelect(tree) && !hasSelect(base) {
 		return ch, nil, nil
 	}
 	reasons, err := removalTouched(g, hasSelect(base), o.declRev, o.base, o.head, files)

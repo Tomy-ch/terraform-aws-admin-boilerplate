@@ -34,11 +34,11 @@ required-check-lint:
 check-callers-apply:
 	@$(call RUN_SCRIPT,repo/check-callers,apply)
 
-.PHONY: check-triggers-apply ## 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件と concurrency を印の間へ書く
+.PHONY: check-triggers-apply ## 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件・題・concurrency を印の間へ書く
 check-triggers-apply:
 	@$(call RUN_SCRIPT,repo/check-triggers,apply)
 
-.PHONY: check-triggers-check ## 各検査の workflow の起動条件と concurrency が、宣言から生成したものと一致することを検査
+.PHONY: check-triggers-check ## 各検査の workflow の起動条件・題・concurrency が、宣言から生成したものと一致することを検査
 check-triggers-check:
 	@$(call RUN_SCRIPT,repo/check-triggers,check)
 

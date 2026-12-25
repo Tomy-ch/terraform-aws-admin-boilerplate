@@ -45,7 +45,6 @@ func messages(findings []lintreport.Finding) string {
 
 func boolPtr(v bool) *bool { return &v }
 
-// recordAdd は、検査の add の形の関数と、それが受けた文言を書式どおりに溜める一覧を返します。
 func recordAdd() (func(int, string, ...any), *[]string) {
 	got := []string{}
 	return func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }, &got
@@ -57,7 +56,6 @@ func jobNode(t *testing.T, src string) wfJob {
 	return wfJob{id: "j", line: 1, node: yamlNode(t, src)}
 }
 
-// stepsOf は、steps の一覧の本体 src の各 step。
 func stepsOf(t *testing.T, src string) []*yaml.Node {
 	t.Helper()
 	_, steps := lookup(yamlNode(t, "steps:\n"+src), "steps")
@@ -452,7 +450,7 @@ func Test_gateFindings(t *testing.T) {
 	t.Run("検査の workflow の起動条件が生成したものと違えば違反", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
-		srcs[2].Source = strings.Replace(srcs[2].Source, ", edited]", "]", 1)
+		srcs[2].Source = strings.Replace(srcs[2].Source, ", reopened]", "]", 1)
 		require.NotEqual(t, valid()[2].Source, srcs[2].Source)
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 1, messages(got))
@@ -740,7 +738,6 @@ func Test_treeChecks(t *testing.T) {
 // adminOnly は、env を持つデプロイブランチが admin だけの宣言。deploy-admin.json の required は、その全宛先に当たる。
 var adminOnly = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}}, Lines: branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"}}
 
-// adminSecurity は、env を持つデプロイブランチが admin と security（env sec）の宣言。
 var adminSecurity = branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 	{Branch: "admin", Env: "admin"}, {Branch: "security", Env: "sec"}, {Branch: "main"},
 }}
@@ -2134,7 +2131,6 @@ func Test_collisionFindings(t *testing.T) {
 	})
 }
 
-// planDecl は、env dev の plan の context を2つ持つ検査の宣言。
 var planDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity", "plan-dev-workload"}},
 }}
@@ -2393,7 +2389,6 @@ func Test_canonicalSet(t *testing.T) {
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// sourceWorkflow は、出所の検査の job を1つ持つ workflow。
 const sourceWorkflow = `on:
   pull_request:
 jobs:
