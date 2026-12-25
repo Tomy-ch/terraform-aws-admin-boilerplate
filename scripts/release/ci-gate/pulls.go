@@ -25,6 +25,7 @@ type ownPull struct {
 	headRepo  int64
 	headOwner string
 	base      string
+	created   time.Time
 }
 
 // readOwnPull は、イベントの payload のファイル path（GITHUB_EVENT_PATH）から、gate を起動した Pull Request を読む。
@@ -40,8 +41,9 @@ func readOwnPull(path, head, baseRef string) (ownPull, error) {
 	}
 	var e struct {
 		PullRequest struct {
-			Number int `json:"number"`
-			Head   struct {
+			Number    int       `json:"number"`
+			CreatedAt time.Time `json:"created_at"`
+			Head      struct {
 				SHA  string `json:"sha"`
 				Ref  string `json:"ref"`
 				Repo struct {
@@ -57,10 +59,10 @@ func readOwnPull(path, head, baseRef string) (ownPull, error) {
 		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH: %v", err)
 	}
 	h := e.PullRequest.Head
-	if e.PullRequest.Number <= 0 || h.Ref == "" || h.SHA != head {
-		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH の Pull Request（番号 %d、head %q）が head %s のものではありません", e.PullRequest.Number, h.SHA, head)
+	if e.PullRequest.Number <= 0 || h.Ref == "" || h.SHA != head || e.PullRequest.CreatedAt.IsZero() {
+		return ownPull{}, xerrors.Wrapf(errUsage, "GITHUB_EVENT_PATH の Pull Request（番号 %d、head %q、作成 %s）が head %s のものでないか、要る値がありません", e.PullRequest.Number, h.SHA, e.PullRequest.CreatedAt, head)
 	}
-	return ownPull{number: e.PullRequest.Number, headSHA: h.SHA, headRef: h.Ref, headRepo: h.Repo.ID, headOwner: h.Repo.Owner.Login, base: baseRef}, nil
+	return ownPull{number: e.PullRequest.Number, headSHA: h.SHA, headRef: h.Ref, headRepo: h.Repo.ID, headOwner: h.Repo.Owner.Login, base: baseRef, created: e.PullRequest.CreatedAt}, nil
 }
 
 // listedPull は、Pull Request の一覧の1件のうち、gate が読む値。
@@ -86,21 +88,24 @@ func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, br
 	if err != nil {
 		return nil, err
 	}
-	var out []listedPull
+	var out *[]listedPull
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, xerrors.Wrapf(errRunsAPI, "Pull Request の一覧: %v", err)
 	}
-	for _, p := range out {
+	if out == nil {
+		return nil, xerrors.Wrap(errRunsAPI, "Pull Request の一覧が null です")
+	}
+	for _, p := range *out {
 		if p.Number <= 0 || p.Head.SHA == "" || p.Base.Ref == "" {
 			return nil, xerrors.Wrapf(errRunsAPI, "Pull Request の一覧の %d 番に、番号か head.sha か base.ref がありません", p.Number)
 		}
 	}
-	return out, nil
+	return *out, nil
 }
 
 // attributed は、list の返す run のうち Pull Request に結び付かないもの（fork の Pull Request の run は、いつもこの形）を、
 // pulls の一覧で own のものと決められれば own の base に結び付けて返す runsLister を返す。決められない run はそのまま返すので、
-// latestRuns が宛先の曖昧として扱う。
+// latestRuns が宛先の曖昧として扱う。own より前に作られた run は、同じ head を先に出した別の Pull Request のものなので落とす。
 //
 // since より前に作られた run は latestRuns が数えないので、その帰属のためには一覧を読まない。
 //
@@ -108,10 +113,14 @@ func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, br
 func attributed(list runsLister, pulls pullsLister, own ownPull, since time.Time) runsLister {
 	return func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 		runs, rate, err := list(ctx, q)
-		if err != nil || own.headRepo == 0 {
-			return runs, rate, err
+		if err != nil {
+			return nil, rate, err
 		}
-		if !slices.ContainsFunc(runs, func(r wfRun) bool { return r.unattached() && !r.CreatedAt.Before(since) }) {
+		runs = slices.DeleteFunc(slices.Clone(runs), func(r wfRun) bool { return r.CreatedAt.Before(own.created) })
+		if own.headRepo == 0 {
+			return runs, rate, nil
+		}
+		if !slices.ContainsFunc(runs, func(r wfRun) bool { return r.unattached() && !r.CreatedAt.Before(since) && !own.foreign(r) }) {
 			return attribute(runs, own, false), rate, nil
 		}
 		ps, err := pulls(ctx, own.headOwner, own.headRef)
@@ -124,6 +133,11 @@ func attributed(list runsLister, pulls pullsLister, own ownPull, since time.Time
 
 // unattached は、pull_requests が空の並びかを返す。欄が無い run は、空と言えないので含めない。
 func (r wfRun) unattached() bool { return r.PullRequests != nil && len(*r.PullRequests) == 0 }
+
+// foreign は、run r の head のリポジトリとブランチが分かっていて、own のものと違うかを返す。
+func (own ownPull) foreign(r wfRun) bool {
+	return r.HeadRepository.ID != 0 && r.HeadBranch != "" && (r.HeadRepository.ID != own.headRepo || r.HeadBranch != own.headRef)
+}
 
 // ownsHead は、head のブランチを own と共にする Pull Request の一覧 ps から、own の head の commit の run を own のものと決められるかを
 // 返す。own がいまの head と base で一覧に在り、同じ commit を別の base へ出した Pull Request が、閉じたものも含めて1件も
@@ -150,15 +164,13 @@ func ownsHead(ps []listedPull, own ownPull) bool {
 func attribute(runs []wfRun, own ownPull, owns bool) []wfRun {
 	out := make([]wfRun, 0, len(runs))
 	for _, r := range runs {
-		if r.unattached() && r.HeadRepository.ID != 0 && r.HeadBranch != "" {
-			if r.HeadRepository.ID != own.headRepo || r.HeadBranch != own.headRef {
-				continue
-			}
-			if owns {
-				var p runPull
-				p.Base.Ref = own.base
-				r.PullRequests = &[]runPull{p}
-			}
+		if r.unattached() && own.foreign(r) {
+			continue
+		}
+		if owns && r.unattached() && r.HeadRepository.ID != 0 && r.HeadBranch != "" {
+			var p runPull
+			p.Base.Ref = own.base
+			r.PullRequests = &[]runPull{p}
 		}
 		out = append(out, r)
 	}

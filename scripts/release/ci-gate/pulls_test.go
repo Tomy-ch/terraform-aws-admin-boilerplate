@@ -13,9 +13,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// openedAt は、試しの Pull Request が作られた時刻。
+var openedAt = t0.Add(-time.Hour).UTC()
+
 // eventOf は、リポジトリ repo（所有者 owner）のブランチ ref の head から出した Pull Request の、イベントの payload。
 func eventOf(number int, head, ref string, repo int64, owner string) map[string]any {
-	return map[string]any{"pull_request": map[string]any{"number": number, "head": map[string]any{
+	return map[string]any{"pull_request": map[string]any{"number": number, "created_at": openedAt, "head": map[string]any{
 		"sha": head, "ref": ref, "repo": map[string]any{"id": repo, "owner": map[string]any{"login": owner}},
 	}}}
 }
@@ -35,7 +38,7 @@ func pullOf(number int, head string, repo int64, base string) listedPull {
 	return p
 }
 
-var self = ownPull{number: 7, headSHA: headSHA, headRef: "feature/x", headRepo: 100, headOwner: "own", base: prTarget}
+var self = ownPull{number: 7, headSHA: headSHA, headRef: "feature/x", headRepo: 100, headOwner: "own", base: prTarget, created: openedAt}
 
 // loose は、リポジトリ repo のブランチ branch の、どの Pull Request にも結び付かない run。
 func loose(id, repo int64, branch string) wfRun {
@@ -56,7 +59,7 @@ func Test_readOwnPull(t *testing.T) {
 
 	t.Run("head のリポジトリが消えていても読む", func(t *testing.T) {
 		t.Parallel()
-		event := map[string]any{"pull_request": map[string]any{"number": 7, "head": map[string]any{"sha": headSHA, "ref": "feature/x", "repo": nil}}}
+		event := map[string]any{"pull_request": map[string]any{"number": 7, "created_at": openedAt, "head": map[string]any{"sha": headSHA, "ref": "feature/x", "repo": nil}}}
 		got, err := readOwnPull(eventFile(t, event), headSHA, prTarget)
 		require.NoError(t, err)
 		assert.Zero(t, got.headRepo)
@@ -67,6 +70,7 @@ func Test_readOwnPull(t *testing.T) {
 		"番号が無い":                 eventOf(0, headSHA, "feature/x", 100, "own"),
 		"ブランチ名が無い":              eventOf(7, headSHA, "", 100, "own"),
 		"Pull Request のイベントでない": map[string]any{"ref": "refs/heads/x"},
+		"作成時刻が無い":               map[string]any{"pull_request": map[string]any{"number": 7, "head": map[string]any{"sha": headSHA, "ref": "feature/x"}}},
 		"形が違う":                  []string{"x"},
 	} {
 		t.Run(name+"なら使い方の誤り", func(t *testing.T) {
@@ -112,7 +116,8 @@ func Test_ghPulls(t *testing.T) {
 	})
 
 	for name, h := range map[string]http.HandlerFunc{
-		"権限が無い": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"権限が無い":    func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"本文が null": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`null`)) },
 		"番号の無い行が在る": func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`[{"head": {"sha": "h"}, "base": {"ref": "x"}}]`))
 		},
@@ -162,6 +167,26 @@ func Test_ownsHead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, c.want, ownsHead(c.ps, self))
+		})
+	}
+}
+
+func Test_ownPull_foreign(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		run  wfRun
+		want bool
+	}{
+		"head が同じ":          {loose(1, 100, "feature/x"), false},
+		"リポジトリが違う":          {loose(1, 200, "feature/x"), true},
+		"ブランチが違う":           {loose(1, 100, "feature/y"), true},
+		"リポジトリが分からなければ言えない": {loose(1, 0, "feature/y"), false},
+		"ブランチが分からなければ言えない":  {loose(1, 200, ""), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, self.foreign(c.run))
 		})
 	}
 }
@@ -260,10 +285,25 @@ func Test_attributed(t *testing.T) {
 
 	t.Run("Pull Request の一覧を読まないときも、別の head の run は落とす", func(t *testing.T) {
 		t.Parallel()
-		list, _ := listSeq(t, prQuery, runs(createdAt(loose(1, 200, "feature/x"), -time.Second)))
+		list, _ := listSeq(t, prQuery, runs(loose(1, 200, "feature/x"), loose(2, 100, "feature/y")))
 		got, _, err := attributed(list, nil, self, t0)(context.Background(), prQuery)
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	t.Run("自分の Pull Request の作成より前の run は、結び付きによらず落とし、作成と同時の run は残す", func(t *testing.T) {
+		t.Parallel()
+		reopened := self
+		reopened.created = t0
+		at := loose(3, 100, "feature/x")
+		list, _ := listSeq(t, prQuery, runs(createdAt(loose(1, 100, "feature/x"), -time.Second), createdAt(done(2, wfA, "success"), -time.Second), at))
+		pulls := func(context.Context, string, string) ([]listedPull, error) {
+			return []listedPull{pullOf(7, headSHA, 100, prTarget), pullOf(6, headSHA, 100, prTarget)}, nil
+		}
+		got, _, err := attributed(list, pulls, reopened, t0.Add(-staleMargin))(context.Background(), prQuery)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, int64(3), got[0].ID)
 	})
 
 	t.Run("run の一覧を読めなければ、その誤りを返して Pull Request の一覧を読まない", func(t *testing.T) {

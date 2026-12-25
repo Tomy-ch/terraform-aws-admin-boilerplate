@@ -914,7 +914,7 @@ func Test_runPoll(t *testing.T) {
 		start := t0.Add(10 * time.Minute)
 		fc := &fakeClock{t: start}
 		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()), errTimeout)
-		assert.Equal(t, start.Add(pollTimeout), fc.t)
+		assert.Equal(t, start.Add(time.Hour), fc.t)
 	})
 
 	t.Run("GITHUB_EVENT_PATH が無ければ問い合わせずに使い方の誤り", func(t *testing.T) {
@@ -1174,7 +1174,24 @@ func Test_runLinePoll(t *testing.T) {
 		fc := &fakeClock{t: start}
 		err := runWith([]string{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock())
 		require.ErrorIs(t, err, errTimeout)
-		assert.Equal(t, start.Add(pollTimeout), fc.t)
+		assert.Equal(t, start.Add(time.Hour), fc.t)
+	})
+
+	t.Run("未起動の5分は、宣言を読む時間を含めて数える", func(t *testing.T) {
+		t.Parallel()
+		fc := newFakeClock()
+		slow := g.reader()
+		show := slow.show
+		slow.show = func(rev, path string) ([]byte, error) {
+			fc.t = fc.t.Add(10 * time.Second)
+			return show(rev, path)
+		}
+		r := createdAt(done(1, ".github/workflows/go.yaml", "success"), 5*time.Minute+time.Second)
+		r.Event, r.HeadSHA, r.HeadBranch = "push", "head", "release/v0.2.0"
+		list, _ := listSeq(t, lineQuery, runs(r))
+		api, _ := fakeAPI(list)
+		err := runWith([]string{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, slow, ciEnv, &bytes.Buffer{}, api, fc.clock())
+		require.ErrorIs(t, err, errNotStarted)
 	})
 
 	t.Run("別の線への push の run だけなら、その線では起動していない", func(t *testing.T) {

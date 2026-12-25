@@ -230,6 +230,7 @@ func Test_ghRunsPage(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, int64(100), got[0].HeadRepository.ID)
+		assert.Equal(t, "feature/x", got[0].HeadBranch)
 		assert.Equal(t, "https://example.com/runs/1", got[0].HTMLURL)
 		assert.Equal(t, pullsTo(prTarget), got[0].PullRequests)
 	})
