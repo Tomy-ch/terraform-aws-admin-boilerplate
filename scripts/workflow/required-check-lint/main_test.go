@@ -143,7 +143,7 @@ jobs:
 
 // editorconfig-checker-enable
 
-// treeWith は validTree の写しに files を重ねる。値が空のファイルは消す。
+// files の値が空文字なら、そのファイルを validTree から取り除く。
 func treeWith(files map[string]string) map[string]string {
 	tree := validTree()
 	for k, v := range files {
@@ -226,7 +226,6 @@ func planJudgeTree() map[string]string {
 
 // editorconfig-checker-enable
 
-// goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
 var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
 
 func treeFiles() ([]string, error) {
@@ -247,13 +246,17 @@ func runArgs(root string) []string {
 const literalTreeCheck = "on:\n" +
 	"  # check-triggers:begin\n" +
 	"  pull_request:\n" +
-	"    types: [opened, synchronize, reopened, edited]\n" +
+	"    types: [opened, synchronize, reopened]\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"  push:\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"  # check-triggers:end\n" +
 	"  workflow_call:\n" +
 	"\n" +
+	"name: X\n" +
+	"# check-triggers-title:begin\n" +
+	"run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\n" +
+	"# check-triggers-title:end\n" +
 	"# check-triggers-concurrency:begin\n" +
 	"concurrency:\n" +
 	"  group: a-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n" +
@@ -264,12 +267,16 @@ const literalTreeCheck = "on:\n" +
 const literalChangeCheck = "on:\n" +
 	"  # check-triggers:begin\n" +
 	"  pull_request:\n" +
-	"    types: [opened, synchronize, reopened, edited]\n" +
+	"    types: [opened, synchronize, reopened]\n" +
 	"    branches:\n      - 'release/**'\n      - 'hotfix/**'\n" +
 	"    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/b.yaml'\n" +
 	"  # check-triggers:end\n" +
 	"  workflow_call:\n" +
 	"\n" +
+	"name: X\n" +
+	"# check-triggers-title:begin\n" +
+	"run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\n" +
+	"# check-triggers-title:end\n" +
 	"# check-triggers-concurrency:begin\n" +
 	"concurrency:\n" +
 	"  group: b-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n" +
@@ -299,12 +306,13 @@ func Test_run(t *testing.T) {
 			require.NoError(t, err, out)
 		})
 
-		const generated = "起動条件か concurrency が、検査の宣言から生成したものと違います"
+		const generated = "起動条件か題か concurrency が、検査の宣言から生成したものと違います"
 		for name, c := range map[string]struct{ file, src, from, to string }{
 			"木の検査の push が無い":              {"wf/a.yaml", literalTreeCheck, "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n", ""},
 			"木の検査の push を path で絞る":       {"wf/a.yaml", literalTreeCheck, "  push:\n", "  push:\n    paths:\n      - 'x/**'\n"},
 			"木の検査の push が片方の線だけ":          {"wf/a.yaml", literalTreeCheck, "      - 'hotfix/**'\n  # check-triggers:end\n", "  # check-triggers:end\n"},
 			"木の検査の後の run が前の run を取り消さない": {"wf/a.yaml", literalTreeCheck, "cancel-in-progress: true", "cancel-in-progress: false"},
+			"題が Pull Request の番号を示さない":    {"wf/b.yaml", literalChangeCheck, "pr={0} base={1}", "base={1}"},
 			"差分で選ぶ検査の paths が無い":          {"wf/b.yaml", literalChangeCheck, "    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/b.yaml'\n", ""},
 			"差分で選ぶ検査の paths が1つ足りない":      {"wf/b.yaml", literalChangeCheck, "      - 'x/**'\n", ""},
 			"差分で選ぶ検査が線への push でも起動する":     {"wf/b.yaml", literalChangeCheck, "  # check-triggers:end\n", "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n  # check-triggers:end\n"},
