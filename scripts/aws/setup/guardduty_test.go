@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1267,4 +1268,52 @@ func Test_memberEnvsByID(t *testing.T) {
 			assert.NotContains(t, err.Error(), "333333333333")
 		})
 	}
+}
+
+func Test_guardDutyRegionDiffs(t *testing.T) {
+	t.Parallel()
+
+	d := guardDutyDecl{features: gdFeatures, agents: gdAgents}
+	wantPlans := append(slices.Clone(gdFeatures), guardDutyRuntime)
+
+	block := func(t *testing.T, e map[string]any) map[string]json.RawMessage {
+		t.Helper()
+
+		b, err := json.Marshal(gdBlock(e, "us-east-1"))
+		require.NoError(t, err)
+
+		var out map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(b, &out))
+
+		return out
+	}
+
+	t.Run("宣言どおりの block なら違いを返さない", func(t *testing.T) {
+		t.Parallel()
+
+		diffs, err := guardDutyRegionDiffs(d, "us-east-1", block(t, gdEnablement()), wantPlans)
+		require.NoError(t, err)
+		assert.Empty(t, diffs)
+	})
+
+	t.Run("保護プランが欠ければ、リージョンを名指す違いを返す", func(t *testing.T) {
+		t.Parallel()
+
+		b := block(t, gdEnablement())
+		delete(b, "foundational")
+
+		diffs, err := guardDutyRegionDiffs(d, "us-east-1", b, wantPlans)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1 の保護プランに不足 foundational・余分 なし"}, diffs)
+	})
+
+	t.Run("保護プランが object でなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		b := block(t, gdEnablement())
+		b["foundational"] = json.RawMessage(`"x"`)
+
+		_, err := guardDutyRegionDiffs(d, "us-east-1", b, wantPlans)
+		require.ErrorIs(t, err, errAWSResponse)
+	})
 }

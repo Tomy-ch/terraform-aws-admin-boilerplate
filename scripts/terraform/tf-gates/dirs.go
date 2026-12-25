@@ -14,6 +14,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// subjectCause は、誤りの対象（パスか root の名前）と、その原因を並べる文面です。
+const subjectCause = "%s: %v"
+
 // target は対象のディレクトリです。rel は走査の基点からの `/` 区切りの相対パス、path は基点を前置したパスです。
 type target struct {
 	rel  string
@@ -45,7 +48,7 @@ func listDirs(s scan) ([]target, error) {
 
 			continue
 		case err != nil:
-			return nil, xerrors.Wrapf(errMissingRoot, "%s: %v", root, err)
+			return nil, xerrors.Wrapf(errMissingRoot, subjectCause, root, err)
 		case !info.IsDir():
 			return nil, xerrors.Wrapf(errMissingRoot, "%s はディレクトリではありません", root)
 		}
@@ -73,7 +76,7 @@ func listDirs(s scan) ([]target, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, xerrors.Wrapf(errWalk, "%s: %v", root, err)
+			return nil, xerrors.Wrapf(errWalk, subjectCause, root, err)
 		}
 	}
 	rels := make([]string, 0, len(seen))
@@ -110,7 +113,7 @@ func hasTests(dir string) (bool, error) {
 		case xerrors.Is(err, fs.ErrNotExist):
 			continue
 		case err != nil:
-			return false, xerrors.Wrapf(errWalk, "%s: %v", d, err)
+			return false, xerrors.Wrapf(errWalk, subjectCause, d, err)
 		}
 		for _, e := range entries {
 			if !e.IsDir() && strings.HasSuffix(e.Name(), ".tftest.hcl") {

@@ -420,3 +420,329 @@ func Test_withStem(t *testing.T) {
 		assert.Equal(t, []string{"prep-a"}, withStem([]string{"prep-%"}, "dir/%.out", "dir/a.out"))
 	})
 }
+
+// newMakeDefs は、空の makeDefs を返す。
+func newMakeDefs() *makeDefs {
+	return &makeDefs{rules: map[string]*makeRule{}, vars: map[string][]string{}}
+}
+
+func Test_makeDefs_readLines(t *testing.T) {
+	t.Parallel()
+
+	t.Run("recipe の行を直前の rule の target へ足し、変数・define・条件の行の後ろの recipe は受けない", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		lines := []string{"a b: p", "\techo 1", "V = x", "\techo 2", "define D", "body", "endef", "ifeq (1,1)", "", "c:", "\techo 3"}
+		require.NoError(t, d.readLines(t.TempDir(), "x.mk", []string{"x.mk"}, lines))
+		assert.Equal(t, []string{"\techo 1"}, d.rules["a"].recipe)
+		assert.Equal(t, []string{"\techo 1"}, d.rules["b"].recipe)
+		assert.Equal(t, []string{"\techo 3"}, d.rules["c"].recipe)
+		assert.Equal(t, []string{" x"}, d.vars["V"])
+		assert.Equal(t, []string{"body"}, d.vars["D"])
+	})
+
+	t.Run("解釈できない行は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		err := newMakeDefs().readLines(t.TempDir(), "x.mk", []string{"x.mk"}, []string{"!!!"})
+		require.ErrorIs(t, err, errMakeDefs)
+		assert.ErrorContains(t, err, "x.mk: 解釈できない行です: !!!")
+	})
+
+	t.Run("include の先を読めなければ、その誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		err := newMakeDefs().readLines(t.TempDir(), "x.mk", []string{"x.mk"}, []string{"include missing.mk"})
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+
+	t.Run("endef の無い define は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		err := newMakeDefs().readLines(t.TempDir(), "x.mk", []string{"x.mk"}, []string{"define D", "body"})
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+}
+
+func Test_makeDefs_readIncludes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("並んだ先を順に読む", func(t *testing.T) {
+		t.Parallel()
+		repo := makeRepo(t, map[string]string{"a.mk": "A = 1\n", "b.mk": "B = 2\n"})
+		d := newMakeDefs()
+		require.NoError(t, d.readIncludes(repo, "Makefile", []string{"Makefile"}, "a.mk  b.mk"))
+		assert.Equal(t, []string{"a.mk", "b.mk"}, d.files)
+	})
+
+	for name, list := range map[string]string{
+		"字面で決まらない先":   "$(D)/a.mk",
+		"リポジトリの外を指す先": "../a.mk",
+		"絶対の path の先": "/etc/a.mk",
+		"実在しない先":      "missing.mk",
+	} {
+		t.Run(name+"は errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			err := newMakeDefs().readIncludes(t.TempDir(), "Makefile", []string{"Makefile"}, list)
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}
+
+func Test_makeDefs_readDefine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("本体を改行で繋いで変数へ足し、endef の行の添字を返す", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		end, err := d.readDefine("x.mk", "D", []string{"define D", "a", "b", "endef", "c"}, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 3, end)
+		assert.Equal(t, []string{"a\nb"}, d.vars["D"])
+	})
+
+	t.Run("本体が空なら空の値を足す", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		end, err := d.readDefine("x.mk", "D", []string{"define D", "  endef  "}, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 1, end)
+		assert.Equal(t, []string{""}, d.vars["D"])
+	})
+
+	t.Run("endef が無ければ errMakeDefs で、変数を足さない", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		_, err := d.readDefine("x.mk", "D", []string{"define D", "a"}, 0)
+		require.ErrorIs(t, err, errMakeDefs)
+		assert.NotContains(t, d.vars, "D")
+	})
+}
+
+func Test_makeDefs_addRule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前提と ; の後ろの recipe を足し、. で始まらない target を recipe の受け手として返す", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		got := d.addRule("a .PHONY b: p q ; echo 1")
+		assert.Equal(t, []string{"a", "b"}, got)
+		assert.Equal(t, []string{"p", "q"}, d.rules["a"].prereqs)
+		assert.Equal(t, []string{" echo 1"}, d.rules["b"].recipe)
+		assert.NotContains(t, d.rules, ".PHONY")
+	})
+
+	t.Run("target ごとの変数は targetVars に足し、recipe の受け手を返さない", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		assert.Nil(t, d.addRule("a b: V = x"))
+		assert.Equal(t, []string{" V = x"}, d.rules["a"].targetVars)
+		assert.Equal(t, []string{" V = x"}, d.rules["b"].targetVars)
+		assert.Empty(t, d.rules["a"].recipe)
+	})
+
+	t.Run("同じ target の2度目の rule は足し合わせる", func(t *testing.T) {
+		t.Parallel()
+		d := newMakeDefs()
+		d.addRule("a: p")
+		d.addRule("a: q")
+		assert.Equal(t, []string{"p", "q"}, d.rules["a"].prereqs)
+	})
+}
+
+// walkDefs は、makefile の本文を読んだ makeDefs の上の makeWalk を返す。
+func walkDefs(t *testing.T, makefile string) *makeWalk {
+	t.Helper()
+	d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": makefile}))
+	require.NoError(t, err)
+	return &makeWalk{d: d, tools: map[string]bool{}, seenVars: map[string]bool{}}
+}
+
+func Test_makeWalk_walkTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前提・target ごとの変数・recipe の $(MAKE) の target を辿り、道具を集める", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "a: b\n\t$(MAKE) c\nb:\n\t@$(call RUN_SCRIPT,g/b,)\nc:\n\t@$(call RUN_SCRIPT,g/c,)\n"+
+			"a: V = $(call RUN_SCRIPT,g/v,)\nfile.txt:\n")
+		require.NoError(t, w.walkTargets([]string{"a", "a", "missing"}))
+		assert.Equal(t, map[string]bool{"g/b": true, "g/c": true, "g/v": true}, w.tools)
+	})
+
+	t.Run("target ごとの変数が $(MAKE) を持てば errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "a: V = $(MAKE) b\na:\n\techo\n")
+		require.ErrorIs(t, w.walkTargets([]string{"a"}), errMakeDefs)
+	})
+
+	t.Run("recipe を辿れなければ、target の名前を付けて返す", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "a:\n\t$(call NOPE,x)\n")
+		err := w.walkTargets([]string{"a"})
+		require.ErrorIs(t, err, errMakeDefs)
+		assert.ErrorContains(t, err, "target a")
+	})
+}
+
+func Test_makeWalk_scanVar(t *testing.T) {
+	t.Parallel()
+
+	t.Run("値の $(MAKE) の target を返し、2度目は辿らない", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "V = $(MAKE) x\nV += $(call RUN_SCRIPT,g/v,)\n")
+		got, err := w.scanVar("V")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"x"}, got)
+		assert.True(t, w.tools["g/v"])
+		again, err := w.scanVar("V")
+		require.NoError(t, err)
+		assert.Empty(t, again)
+	})
+
+	t.Run("値を辿れなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "V = $(call $(X),y)\n")
+		_, err := w.scanVar("V")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+}
+
+func Test_makeWalk_scan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("call と $(MAKE) の target を、その順に返し、変数の参照の道具を集める", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "C = $(MAKE) from-call\nV = $(call RUN_SCRIPT,g/v,)\n")
+		got, err := w.scan("$(call C) $(V) $(MAKE) direct")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"from-call", "direct"}, got)
+		assert.True(t, w.tools["g/v"])
+	})
+
+	for name, text := range map[string]string{
+		"call の先が変数":          "$(call $(X),y)",
+		"定義の無い call":          "$(call NOPE)",
+		"$(MAKE) を持つ変数の参照":    "$(M)",
+		"字面で決まらない $(MAKE) の先": "$(MAKE) $(T)",
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			w := walkDefs(t, "M = $(MAKE) x\n")
+			_, err := w.scan(text)
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}
+
+func Test_makeWalk_scanCalls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前置きの call の道具を集め、前置きと定義の在る call の値を辿る", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "RUN_SCRIPT = $(MAKE) from-launcher\nF = $(MAKE) from-f\n")
+		got, err := w.scanCalls("$(call RUN_SCRIPT, g/a ,x) $(call F,y)")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"from-launcher", "from-f"}, got)
+		assert.Equal(t, map[string]bool{"g/a": true}, w.tools)
+	})
+
+	t.Run("前置きの道具の名前が字面で決まらなければ errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		_, err := walkDefs(t, "").scanCalls("$(call RUN_SCRIPT,$(T),x)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+
+	t.Run("定義の無い call は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		_, err := walkDefs(t, "").scanCalls("$(call NOPE,x)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+
+	t.Run("辿った値の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := walkDefs(t, "F = $(call NOPE)\n").scanCalls("$(call F)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+}
+
+func Test_makeWalk_scanVarRefs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("$(MAKE) を除く変数の値を辿り、道具を集める", func(t *testing.T) {
+		t.Parallel()
+		w := walkDefs(t, "V = $(call RUN_SCRIPT,g/v,)\n")
+		got, err := w.scanVarRefs("$(MAKE) ${V} $(UNDEFINED)")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		assert.Equal(t, map[string]bool{"g/v": true}, w.tools)
+	})
+
+	t.Run("値に $(MAKE) を持つ変数は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		_, err := walkDefs(t, "V = $(MAKE) x\n").scanVarRefs("$(V)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+
+	t.Run("辿った値の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := walkDefs(t, "V = $(call NOPE)\n").scanVarRefs("$(V)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+}
+
+func Test_subMakeTargets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("flag と代入を除いた語を target として返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := subMakeTargets(`$(MAKE) -s a X=1 b; ${MAKE} c`)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b", "c"}, got)
+	})
+
+	t.Run("$(MAKE) が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		got, err := subMakeTargets("echo make a")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("字面で決まらない target は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+		_, err := subMakeTargets("$(MAKE) $(T)")
+		require.ErrorIs(t, err, errMakeDefs)
+	})
+}
+
+func Test_checkSetEntryJudges(t *testing.T) {
+	t.Parallel()
+
+	entry := &makeRule{recipe: []string{"\t" + checkSetLine}}
+
+	t.Run("組が entries のどれかを含めば判定する", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkSetEntryJudges("tf-static-check", entry, []string{"x", "layer-check"})
+		require.NoError(t, err)
+		assert.True(t, got)
+	})
+
+	t.Run("組が entries を含まなければ判定しない", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkSetEntryJudges("tf-static-check", entry, []string{"x"})
+		require.NoError(t, err)
+		assert.False(t, got)
+	})
+
+	for name, c := range map[string]struct {
+		target string
+		rule   *makeRule
+	}{
+		"target ごとの変数が check-set を起動する": {"tf-static-check", &makeRule{targetVars: []string{"CS = check-set"}, recipe: entry.recipe}},
+		"recipe が2行ある":                  {"tf-static-check", &makeRule{recipe: []string{"\t" + checkSetLine, "\techo"}}},
+		"recipe が組の入口の字面でない":            {"tf-static-check", &makeRule{recipe: []string{"\t" + checkSetLine + " || true"}}},
+		"target が組でない":                  {"nope", entry},
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkSetEntryJudges(c.target, c.rule, []string{"layer-check"})
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}

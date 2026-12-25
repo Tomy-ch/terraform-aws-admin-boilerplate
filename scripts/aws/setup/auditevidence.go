@@ -190,7 +190,7 @@ func readAuditDecl(o options) (auditDecl, error) {
 	}
 
 	if project != o.project {
-		return auditDecl{}, xerrors.Wrap(errDeclShape, "module "+auditModule+" の project が -project と違います")
+		return auditDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+auditModule+" の project が -project と違います")
 	}
 
 	days, err := literal(attrs["retention_days"])
@@ -250,7 +250,7 @@ func readAuditDecl(o options) (auditDecl, error) {
 
 	// 書き手は、module の writers が引く local から読む。
 	if !isWritersLocal(attrs["writers"]) {
-		return auditDecl{}, xerrors.Wrap(errDeclShape, "module "+auditModule+" の writers が local.audit_evidence_writers ではありません")
+		return auditDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+auditModule+" の writers が local.audit_evidence_writers ではありません")
 	}
 
 	if d.guardduty, err = readGuardDutyWriter(body); err != nil {
@@ -283,15 +283,9 @@ func readGuardDutyWriter(body *hclsyntax.Body) (*auditGuardDutyDecl, error) {
 		return nil, xerrors.Wrap(errDeclShape, "locals の audit_evidence_writers が object の式ではありません")
 	}
 
-	var values []hclsyntax.Expression
-
-	for _, item := range writers.Items {
-		switch objectKey(item.KeyExpr) {
-		case "":
-			return nil, xerrors.Wrap(errDeclShape, "audit_evidence_writers のキーが字面ではありません")
-		case "guardduty":
-			values = append(values, item.ValueExpr)
-		}
+	values, err := guardDutyWriterValues(writers)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(values) == 0 {
@@ -303,6 +297,38 @@ func readGuardDutyWriter(body *hclsyntax.Body) (*auditGuardDutyDecl, error) {
 		return nil, xerrors.Wrap(errDeclShape, "audit_evidence_writers の guardduty がただ1つの object の式ではありません")
 	}
 
+	env, detectors, err := guardDutyEnvAndDetectors(writer)
+	if err != nil {
+		return nil, err
+	}
+
+	regions, err := guardDutyDetectorRegions(detectors)
+	if err != nil {
+		return nil, err
+	}
+
+	return &auditGuardDutyDecl{env: env, regions: regions}, nil
+}
+
+// guardDutyWriterValues は、audit_evidence_writers の guardduty のキーの値をすべて返す。字面でないキーがあれば errDeclShape。
+func guardDutyWriterValues(writers *hclsyntax.ObjectConsExpr) ([]hclsyntax.Expression, error) {
+	var values []hclsyntax.Expression
+
+	for _, item := range writers.Items {
+		switch objectKey(item.KeyExpr) {
+		case "":
+			return nil, xerrors.Wrap(errDeclShape, "audit_evidence_writers のキーが字面ではありません")
+		case "guardduty":
+			values = append(values, item.ValueExpr)
+		}
+	}
+
+	return values, nil
+}
+
+// guardDutyEnvAndDetectors は、guardduty の object の account_id が引く env と、detectors の object を返す。
+// account_id が local.account_ids["<env>"] の形でないか、detectors が object でないか、どちらかがただ1つでなければ errDeclShape。
+func guardDutyEnvAndDetectors(writer *hclsyntax.ObjectConsExpr) (string, *hclsyntax.ObjectConsExpr, error) {
 	var (
 		envs      []string
 		detectors []*hclsyntax.ObjectConsExpr
@@ -313,14 +339,14 @@ func readGuardDutyWriter(body *hclsyntax.Body) (*auditGuardDutyDecl, error) {
 		case "account_id":
 			env, ok := accountIDsLocalEnv(item.ValueExpr)
 			if !ok {
-				return nil, xerrors.Wrap(errDeclShape, `guardduty の account_id が local.account_ids["<env>"] の形ではありません`)
+				return "", nil, xerrors.Wrap(errDeclShape, `guardduty の account_id が local.account_ids["<env>"] の形ではありません`)
 			}
 
 			envs = append(envs, env)
 		case "detectors":
 			d, ok := item.ValueExpr.(*hclsyntax.ObjectConsExpr)
 			if !ok {
-				return nil, xerrors.Wrap(errDeclShape, "guardduty の detectors が object の式ではありません")
+				return "", nil, xerrors.Wrap(errDeclShape, "guardduty の detectors が object の式ではありません")
 			}
 
 			detectors = append(detectors, d)
@@ -328,27 +354,33 @@ func readGuardDutyWriter(body *hclsyntax.Body) (*auditGuardDutyDecl, error) {
 	}
 
 	if len(envs) != 1 || len(detectors) != 1 {
-		return nil, xerrors.Wrap(errDeclShape, "guardduty の account_id と detectors がそれぞれただ1つではありません")
+		return "", nil, xerrors.Wrap(errDeclShape, "guardduty の account_id と detectors がそれぞれただ1つではありません")
 	}
 
-	g := &auditGuardDutyDecl{env: envs[0]}
+	return envs[0], detectors[0], nil
+}
 
-	for _, item := range detectors[0].Items {
+// guardDutyDetectorRegions は、detectors のキーのリージョンを辞書順で返す。キーが重複の無いリージョンの名前の字面でないか、
+// 空なら errDeclShape。
+func guardDutyDetectorRegions(detectors *hclsyntax.ObjectConsExpr) ([]string, error) {
+	var regions []string
+
+	for _, item := range detectors.Items {
 		region := objectKey(item.KeyExpr)
-		if !regionName.MatchString(region) || slices.Contains(g.regions, region) {
+		if !regionName.MatchString(region) || slices.Contains(regions, region) {
 			return nil, xerrors.Wrap(errDeclShape, "guardduty の detectors のキーが、重複の無いリージョンの名前の字面ではありません")
 		}
 
-		g.regions = append(g.regions, region)
+		regions = append(regions, region)
 	}
 
-	if len(g.regions) == 0 {
+	if len(regions) == 0 {
 		return nil, xerrors.Wrap(errDeclShape, "guardduty の detectors が空です")
 	}
 
-	slices.Sort(g.regions)
+	slices.Sort(regions)
 
-	return g, nil
+	return regions, nil
 }
 
 // isWritersLocal は、attribute の式が local.audit_evidence_writers そのものであること。
@@ -533,7 +565,7 @@ func passesAuditReader(attr *hclsyntax.Attribute) (bool, error) {
 		}
 	}
 
-	return false, xerrors.Wrap(errDeclShape, "module "+auditModule+" の audit_reader_account_id が、null・12桁の ID のリテラル・local.account_ids[\"<env>\"] のどれでもありません")
+	return false, xerrors.Wrap(errDeclShape, moduleSubject+auditModule+" の audit_reader_account_id が、null・12桁の ID のリテラル・local.account_ids[\"<env>\"] のどれでもありません")
 }
 
 // singleLiteralPart は、補間の無い文字列のテンプレートの字面。
@@ -690,8 +722,8 @@ func withFindingAccounts(v auditVault, ids map[string]string) auditVault {
 	for _, env := range envs {
 		id := ids[env]
 		v.landingRules = append(v.landingRules, guarddutyLanding.rule+"-"+id)
-		v.landingPrefixes[guarddutyLanding.rule+"-"+id] = "AWSLogs/" + id + "/GuardDuty/"
-		v.replicationAlarms = append(v.replicationAlarms, v.landingBase+"-replication-"+id+"-failed", v.landingBase+"-replication-"+id+"-delayed")
+		v.landingPrefixes[guarddutyLanding.rule+"-"+id] = auditLandingPrefix + id + guarddutyKeySegment
+		v.replicationAlarms = append(v.replicationAlarms, v.landingBase+replicationAlarmInfix+id+"-failed", v.landingBase+replicationAlarmInfix+id+"-delayed")
 		v.alarmLabels = append(v.alarmLabels, v.rowPrefix+" "+env+" の複製の失敗", v.rowPrefix+" "+env+" の複製の滞り")
 	}
 
@@ -724,18 +756,18 @@ func auditNamesFor(project, region string, la auditCaller, w landingWriter) audi
 		topicARN:     prefix("sns") + project + "-" + auditEnv + "-ops-notification",
 		source:       source,
 		destARN:      prefix("logs") + "delivery-destination:" + source,
-		aliasARN:     prefix("kms") + "alias/" + base,
+		aliasARN:     prefix("kms") + kmsAliasPrefix + base,
 		keyARNPrefix: prefix("kms") + "key/",
 
 		landing:           landing + suffix,
 		landingARN:        s3ARN + landing + suffix,
 		landingBase:       landing,
 		landingRules:      []string{w.rule},
-		landingPrefixes:   map[string]string{w.rule: "AWSLogs/"},
+		landingPrefixes:   map[string]string{w.rule: auditLandingPrefix},
 		replicationAlarms: []string{landing + "-replication-failed", landing + "-replication-delayed"},
 		alarmLabels:       []string{landingRowPrefix(w) + "複製の失敗", landingRowPrefix(w) + "複製の滞り"},
 		rowPrefix:         landingRowPrefix(w),
-		batchRoleARN:      "arn:" + la.partition + ":iam::" + la.account + ":role/" + landing + "-batch-replication",
+		batchRoleARN:      "arn:" + la.partition + iamARNInfix + la.account + ":role/" + landing + "-batch-replication",
 	}
 }
 
@@ -789,7 +821,7 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 
 		ids := accounts.all
 		if ids[g.env] == "" {
-			return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
+			return noGuardDutyWriterAccount(g.env)
 		}
 
 		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), accounts.findings)
@@ -834,7 +866,7 @@ func checkAuditObjectLock(c *client, r *report, v auditVault, days int) error {
 		} `json:"ObjectLockConfiguration"`
 	}
 
-	if err := c.read(&resp, "s3api", "get-object-lock-configuration", "--bucket", v.bucket); err != nil {
+	if err := c.read(&resp, "s3api", "get-object-lock-configuration", flagBucket, v.bucket); err != nil {
 		return err
 	}
 
@@ -861,7 +893,7 @@ func checkAuditBucketPolicy(c *client, r *report, bucket, label string, want map
 		Policy string `json:"Policy"`
 	}
 
-	if err := c.read(&resp, "s3api", "get-bucket-policy", "--bucket", bucket); err != nil {
+	if err := c.read(&resp, "s3api", "get-bucket-policy", flagBucket, bucket); err != nil {
 		return quietAWS("s3api get-bucket-policy", err)
 	}
 
@@ -1041,7 +1073,7 @@ func checkLandingObjectLock(c *client, r *report, v auditVault) error {
 		} `json:"ObjectLockConfiguration"`
 	}
 
-	found, err := c.readOptional("ObjectLockConfigurationNotFoundError", &resp, "s3api", "get-object-lock-configuration", "--bucket", v.landing)
+	found, err := c.readOptional("ObjectLockConfigurationNotFoundError", &resp, "s3api", "get-object-lock-configuration", flagBucket, v.landing)
 	if err != nil {
 		return quietAWS("s3api get-object-lock-configuration", err)
 	}
@@ -1082,7 +1114,7 @@ func readLandingReplication(c *client, v auditVault) ([]replicationRule, error) 
 		} `json:"ReplicationConfiguration"`
 	}
 
-	found, err := c.readOptional("ReplicationConfigurationNotFoundError", &resp, "s3api", "get-bucket-replication", "--bucket", v.landing)
+	found, err := c.readOptional("ReplicationConfigurationNotFoundError", &resp, "s3api", "get-bucket-replication", flagBucket, v.landing)
 	if err != nil || !found {
 		return nil, err
 	}
@@ -1195,7 +1227,7 @@ func eachReplicationAlarm(c *client, r *report, v auditVault, each func(label st
 func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]string, g *auditGuardDutyDecl) error {
 	account := ids[g.env]
 	if account == "" {
-		return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
+		return noGuardDutyWriterAccount(g.env)
 	}
 
 	for _, region := range g.regions {
@@ -1208,14 +1240,14 @@ func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]st
 			} `json:"Contents"`
 		}
 
-		key := "AWSLogs/" + account + "/GuardDuty/" + region + "/"
+		key := auditLandingPrefix + account + guarddutyKeySegment + region + "/"
 
-		if err := c.read(&resp, "s3api", "list-objects-v2", "--bucket", v.landing, "--prefix", key, "--max-keys", "1", "--no-paginate"); err != nil {
-			return quietAWS("s3api list-objects-v2", err)
+		if err := c.read(&resp, "s3api", listObjectsV2, flagBucket, v.landing, flagPrefix, key, "--max-keys", "1", flagNoPaginate); err != nil {
+			return quietAWS(listObjectsRead, err)
 		}
 
 		if resp.KeyCount == nil || *resp.KeyCount != len(resp.Contents) || len(resp.Contents) > 1 || len(resp.Contents) == 1 && resp.Contents[0].Size == nil {
-			return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: KeyCount か Contents の Size を読めません")
+			return xerrors.Wrap(errAWSResponse, listObjectsRead+": KeyCount か Contents の Size を読めません")
 		}
 
 		found := len(resp.Contents) == 1 && resp.Contents[0].Key == key
@@ -1252,20 +1284,20 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string, re
 		} `json:"CommonPrefixes"`
 	}
 
-	if err := c.read(&resp, "s3api", "list-objects-v2", "--bucket", v.landing, "--prefix", "AWSLogs/", "--delimiter", "/", "--no-paginate"); err != nil {
-		return quietAWS("s3api list-objects-v2", err)
+	if err := c.read(&resp, "s3api", listObjectsV2, flagBucket, v.landing, flagPrefix, auditLandingPrefix, "--delimiter", "/", flagNoPaginate); err != nil {
+		return quietAWS(listObjectsRead, err)
 	}
 
 	if resp.IsTruncated == nil || *resp.IsTruncated {
-		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix を1回で読めません（IsTruncated）")
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": AWSLogs/ の下の prefix を1回で読めません（IsTruncated）")
 	}
 
 	if !slices.ContainsFunc(resp.CommonPrefixes, func(p struct {
 		Prefix string `json:"Prefix"`
 	}) bool {
-		return p.Prefix == "AWSLogs/"+admin+"/"
+		return p.Prefix == auditLandingPrefix+admin+"/"
 	}) {
-		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix に、folder の在る委任管理者の prefix がありません")
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": AWSLogs/ の下の prefix に、folder の在る委任管理者の prefix がありません")
 	}
 
 	outside, skipped := 0, 0
@@ -1273,7 +1305,7 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string, re
 	for _, p := range resp.CommonPrefixes {
 		switch {
 		case carried[p.Prefix+"GuardDuty/"]:
-		case slices.ContainsFunc(retired, func(id string) bool { return p.Prefix == "AWSLogs/"+id+"/" }):
+		case slices.ContainsFunc(retired, func(id string) bool { return p.Prefix == auditLandingPrefix+id+"/" }):
 			skipped++
 		default:
 			outside++
@@ -1342,7 +1374,7 @@ func checkAuditDescribeKey(o options, c *client, w io.Writer) error {
 		} `json:"KeyMetadata"`
 	}
 
-	if err := c.read(&resp, "kms", "describe-key", "--key-id", v.aliasARN); err != nil {
+	if err := c.read(&resp, "kms", "describe-key", flagKeyID, v.aliasARN); err != nil {
 		return err
 	}
 
@@ -1359,7 +1391,7 @@ func checkAuditDescribeKey(o options, c *client, w io.Writer) error {
 		return r.result()
 	}
 
-	res, err := c.call("", "kms", "describe-key", "--key-id", resp.Key.Arn)
+	res, err := c.call("", "kms", "describe-key", flagKeyID, resp.Key.Arn)
 
 	var denied bool
 
@@ -1389,62 +1421,14 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 		return err
 	}
 
-	v := auditNamesFor(o.project, o.region, la, w)
-
-	var ids map[string]string
-
-	if w == guarddutyLanding {
-		writer, retired, err := readGuardDutyRetirement(o)
-		if err != nil {
-			return err
-		}
-
-		org, err := readOrgIdentity(c)
-		if err != nil {
-			return err
-		}
-
-		accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
-		if err != nil {
-			return err
-		}
-
-		ids = accounts.findings
-		v = withFindingAccounts(v, ids)
-	}
-
-	rules, err := readLandingReplication(c, v)
-	if xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), "NoSuchBucket") {
-		return xerrors.Wrap(errPrecondition, w.label+" の受けの Bucket "+v.landing+" がありません。資格情報が log-archive のアカウントのものか、env/log-archive がその書き手を渡しているかを確かめてください")
-	}
-
+	v, ids, err := retryVault(o, c, la, w)
 	if err != nil {
 		return err
 	}
 
-	if !replicatesToVault(rules, v) {
-		return xerrors.Wrap(errPrecondition, "受けの Bucket "+v.landing+" の複製のルールが、宣言のルール "+strings.Join(v.landingRules, "・")+" とちょうど一致し、どれも Enabled で保管庫へ送る形ではありません。apply の状態を確かめてください")
-	}
-
-	role := v.batchRoleARN[strings.LastIndex(v.batchRoleARN, "/")+1:]
-
-	var roleResp struct {
-		Role *struct {
-			Arn string `json:"Arn"`
-		} `json:"Role"`
-	}
-
-	found, err := c.readOptional("NoSuchEntity", &roleResp, "iam", "get-role", "--role-name", role)
+	role, err := checkBatchReplicationRole(c, v)
 	if err != nil {
 		return err
-	}
-
-	if !found {
-		return xerrors.Wrap(errPrecondition, "Batch Replication の role "+role+" がありません")
-	}
-
-	if roleResp.Role == nil || roleResp.Role.Arn != v.batchRoleARN {
-		return xerrors.Wrap(errAWSResponse, "iam get-role: Batch Replication の role の Arn を読めません")
 	}
 
 	run := o.now().UTC().Format("20060102T150405.000000000Z")
@@ -1454,30 +1438,8 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 	var candidates []backfillCandidate
 
 	if kind.perRun {
-		// job は所有者が break-glass の role の profile で作る（決定8）。role の名前は organization-baseline の公開契約。
-		var who struct {
-			Arn string `json:"Arn"`
-		}
-
-		if err := c.read(&who, "sts", "get-caller-identity"); err != nil {
+		if candidates, err = perRunBackfillCandidates(o, c, t, la, v, ids); err != nil {
 			return err
-		}
-
-		if !strings.HasPrefix(who.Arn, "arn:"+la.partition+":sts::"+la.account+":assumed-role/"+o.project+"-break-glass/") {
-			return xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
-		}
-
-		versions, err := listLandingVersions(c, v, ids)
-		if err != nil {
-			return err
-		}
-
-		printLandingVersions(t.out, versions, ids)
-
-		for _, ver := range versions {
-			if ver.status == "NONE" {
-				candidates = append(candidates, backfillCandidate{Key: ver.key, VersionID: ver.versionID})
-			}
 		}
 
 		if len(candidates) == 0 {
@@ -1508,9 +1470,102 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 		return err
 	}
 
+	status, err := rereadJobStatus(o, c, la, id)
+	if err != nil {
+		return xerrors.Wrap(err, "作った job "+id+" を読めません")
+	}
+
+	fmt.Fprintf(t.out, "✅ job %s を作りました（状態 %s）\n", id, status)
+
+	return nil
+}
+
+// guardDutyFindingAccounts は、GuardDuty の書き手の宣言と退役の一覧から、findings を書くアカウントの env と ID の対応を返す。
+func guardDutyFindingAccounts(o options, c *client, la auditCaller) (map[string]string, error) {
+	writer, retired, err := readGuardDutyRetirement(o)
+	if err != nil {
+		return nil, err
+	}
+
+	org, err := readOrgIdentity(c)
+	if err != nil {
+		return nil, err
+	}
+
+	accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
+	if err != nil {
+		return nil, err
+	}
+
+	return accounts.findings, nil
+}
+
+// checkBatchReplicationRole は、v の Batch Replication の role が在り、その Arn が宣言のものであることを確かめ、role の名前を
+// 返す。無ければ errPrecondition、Arn が読めないか違えば errAWSResponse。
+func checkBatchReplicationRole(c *client, v auditVault) (string, error) {
+	role := v.batchRoleARN[strings.LastIndex(v.batchRoleARN, "/")+1:]
+
+	var roleResp struct {
+		Role *struct {
+			Arn string `json:"Arn"`
+		} `json:"Role"`
+	}
+
+	found, err := c.readOptional("NoSuchEntity", &roleResp, "iam", "get-role", flagRoleName, role)
+	if err != nil {
+		return "", err
+	}
+
+	if !found {
+		return "", xerrors.Wrap(errPrecondition, "Batch Replication の role "+role+" がありません")
+	}
+
+	if roleResp.Role == nil || roleResp.Role.Arn != v.batchRoleARN {
+		return "", xerrors.Wrap(errAWSResponse, "iam get-role: Batch Replication の role の Arn を読めません")
+	}
+
+	return role, nil
+}
+
+// perRunBackfillCandidates は、資格情報が log-archive の break-glass の role のセッションであることを確かめ、受けの Bucket の
+// 版を出して、複製の状態を持たない版を候補として返す。job は所有者が break-glass の role の profile で作る
+// （audit-evidence/ADR-0106 決定8）。role の名前は organization-baseline の公開契約。
+func perRunBackfillCandidates(o options, c *client, t *terminal, la auditCaller, v auditVault, ids map[string]string) ([]backfillCandidate, error) {
+	var who struct {
+		Arn string `json:"Arn"`
+	}
+
+	if err := c.read(&who, "sts", "get-caller-identity"); err != nil {
+		return nil, err
+	}
+
+	if !strings.HasPrefix(who.Arn, "arn:"+la.partition+":sts::"+la.account+":assumed-role/"+o.project+"-break-glass/") {
+		return nil, xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
+	}
+
+	versions, err := listLandingVersions(c, v, ids)
+	if err != nil {
+		return nil, err
+	}
+
+	printLandingVersions(t.out, versions, ids)
+
+	var candidates []backfillCandidate
+
+	for _, ver := range versions {
+		if ver.status == "NONE" {
+			candidates = append(candidates, backfillCandidate{Key: ver.key, VersionID: ver.versionID})
+		}
+	}
+
+	return candidates, nil
+}
+
+// rereadJobStatus は、la のアカウントの S3 Batch Operations の job id を、状態が読めるまで読み直し、その状態を返す。
+func rereadJobStatus(o options, c *client, la auditCaller, id string) (string, error) {
 	var status string
 
-	if err := reread(o, func() (bool, error) {
+	err := reread(o, func() (bool, error) {
 		var resp struct {
 			Job *struct {
 				JobID  string `json:"JobId"`
@@ -1518,7 +1573,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 			} `json:"Job"`
 		}
 
-		if err := c.read(&resp, "s3control", "describe-job", "--account-id", la.account, "--job-id", id); err != nil {
+		if err := c.read(&resp, "s3control", "describe-job", flagAccountID, la.account, "--job-id", id); err != nil {
 			return false, err
 		}
 
@@ -1529,13 +1584,9 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 		status = resp.Job.Status
 
 		return true, nil
-	}); err != nil {
-		return xerrors.Wrap(err, "作った job "+id+" を読めません")
-	}
+	})
 
-	fmt.Fprintf(t.out, "✅ job %s を作りました（状態 %s）\n", id, status)
-
-	return nil
+	return status, err
 }
 
 // createReplicationJob は、create-job を起動して job の ID を返す。ClientRequestToken は起動の時刻から組み、
@@ -1556,7 +1607,7 @@ func createReplicationJob(c *client, v auditVault, la auditCaller, w landingWrit
 
 	token := strings.ToLower(w.label) + "-replication-" + kind.token + "-" + run
 
-	res, err := c.call("", "s3control", "create-job", "--account-id", la.account, "--no-confirmation-required",
+	res, err := c.call("", "s3control", "create-job", flagAccountID, la.account, "--no-confirmation-required",
 		"--operation", `{"S3ReplicateObject":{}}`, "--report", `{"Enabled":false}`, "--manifest-generator", string(generator),
 		"--priority", "10", "--role-arn", v.batchRoleARN, "--client-request-token", token,
 		"--description", jobDescription(w, v, kind, run))
@@ -1615,7 +1666,7 @@ func checkLatestJob(c *client, w io.Writer, la auditCaller, title, description s
 		} `json:"Jobs"`
 	}
 
-	if err := c.read(&resp, "s3control", "list-jobs", "--account-id", la.account); err != nil {
+	if err := c.read(&resp, "s3control", "list-jobs", flagAccountID, la.account); err != nil {
 		return err
 	}
 
@@ -1672,7 +1723,7 @@ func checkLatestJob(c *client, w io.Writer, la auditCaller, title, description s
 // auditTrailPrefix は、組織の trail が組織の ID の下に配信する object の key の接頭辞（CloudTrail の組織の trail の
 // 配信先の形。Bucket Policy の AWSCloudTrailOrganizationWrite の文の Resource と同じ）。
 func auditTrailPrefix(orgID string) string {
-	return "AWSLogs/" + orgID + "/"
+	return auditLandingPrefix + orgID + "/"
 }
 
 // auditRetentionSlack は、object の保持の期限と、作成の時刻に既定の保持の日数を足した時刻の、許す差。
@@ -1779,12 +1830,12 @@ func checkAuditObjectRetention(c *client, r *report, v auditVault, prefix string
 		} `json:"Contents"`
 	}
 
-	if err := c.read(&list, "s3api", "list-objects-v2", "--bucket", v.bucket, "--prefix", prefix, "--max-keys", "1", "--no-paginate"); err != nil {
-		return quietAWS("s3api list-objects-v2", err)
+	if err := c.read(&list, "s3api", listObjectsV2, flagBucket, v.bucket, flagPrefix, prefix, "--max-keys", "1", flagNoPaginate); err != nil {
+		return quietAWS(listObjectsRead, err)
 	}
 
 	if list.KeyCount == nil || *list.KeyCount != len(list.Contents) || *list.KeyCount > 1 {
-		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: KeyCount と Contents を読めません")
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": KeyCount と Contents を読めません")
 	}
 
 	r.check(len(list.Contents) == 1, "組織の trail が配信した object が在る（AWSLogs/<組織の ID>/ の下）")
@@ -1797,7 +1848,7 @@ func checkAuditObjectRetention(c *client, r *report, v auditVault, prefix string
 
 	created, err := time.Parse(time.RFC3339Nano, obj.LastModified)
 	if err != nil || !strings.HasPrefix(obj.Key, prefix) || obj.Key == prefix {
-		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: object の key か LastModified を読めません")
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": object の key か LastModified を読めません")
 	}
 
 	var ret struct {
@@ -1807,7 +1858,7 @@ func checkAuditObjectRetention(c *client, r *report, v auditVault, prefix string
 		} `json:"Retention"`
 	}
 
-	found, err := c.readOptional("NoSuchObjectLockConfiguration", &ret, "s3api", "get-object-retention", "--bucket", v.bucket, "--key", obj.Key)
+	found, err := c.readOptional("NoSuchObjectLockConfiguration", &ret, "s3api", "get-object-retention", flagBucket, v.bucket, "--key", obj.Key)
 	if err != nil {
 		return quietAWS("s3api get-object-retention", err)
 	}
@@ -1842,6 +1893,27 @@ const auditLandingPrefix = "AWSLogs/"
 // 完全一致で名指す（repository-wide/ADR-0702 決定26）。
 const headObjectRead = "s3api head-object"
 
+// s3api の読み取りの操作の名前と、その誤りの文言に使う名前。
+const (
+	headObject      = "head-object"
+	listObjectsV2   = "list-objects-v2"
+	listObjectsRead = "s3api list-objects-v2"
+)
+
+// guarddutyKeySegment は、受けの Bucket の key で、アカウントの段の後に GuardDuty が配信する段。
+const guarddutyKeySegment = "/GuardDuty/"
+
+// replicationAlarmInfix は、複製の失敗と遅延の alarm の名前で、受けの Bucket の名前の後に続く段。
+const replicationAlarmInfix = "-replication-"
+
+// backfillRecordSubject は、候補の記録の読み書きの誤りの文言で、記録の path の前に置く語。
+const backfillRecordSubject = "候補の記録 "
+
+// noGuardDutyWriterAccount は、アカウントの ID の対応表に GuardDuty の書き手の env が無いことを示す errPrecondition を返す。
+func noGuardDutyWriterAccount(env string) error {
+	return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+env+" がありません")
+}
+
 // landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の版（0 byte の版を含む）と、その大きさ
 // （byte）と複製の状態（状態を持たなければ NONE）。
 type landingVersion struct {
@@ -1857,7 +1929,7 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]land
 	var out []landingVersion
 
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
-		versions, err := listLandingPrefix(c, v, "AWSLogs/"+ids[env]+"/GuardDuty/")
+		versions, err := listLandingPrefix(c, v, auditLandingPrefix+ids[env]+guarddutyKeySegment)
 		if err != nil {
 			return nil, err
 		}
@@ -1913,7 +1985,7 @@ func readLandingPage(c *client, v auditVault, prefix string, marker [2]string) (
 		} `json:"Versions"`
 	}
 
-	args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
+	args := []string{"s3api", "list-object-versions", flagBucket, v.landing, flagPrefix, prefix, flagNoPaginate}
 	if marker[0] != "" {
 		args = append(args, "--key-marker", marker[0], "--version-id-marker", marker[1])
 	}
@@ -1950,8 +2022,8 @@ func readReplicationStatus(c *client, bucket, key, versionID string) (string, er
 		ReplicationStatus string `json:"ReplicationStatus"`
 	}
 
-	if err := c.read(&head, "s3api", "head-object", "--bucket", bucket, "--key", key, "--version-id", versionID); err != nil {
-		return "", quietAWS("s3api head-object", err)
+	if err := c.read(&head, "s3api", headObject, flagBucket, bucket, "--key", key, flagVersionID, versionID); err != nil {
+		return "", quietAWS(headObjectRead, err)
 	}
 
 	if head.ReplicationStatus == "" {
@@ -1964,7 +2036,7 @@ func readReplicationStatus(c *client, bucket, key, versionID string) (string, er
 // underFindingPrefix は、key が finding のアカウント ids のどれかの AWSLogs/<アカウント>/GuardDuty/ の下にあること。
 func underFindingPrefix(key string, ids map[string]string) bool {
 	for _, id := range ids {
-		if strings.HasPrefix(key, "AWSLogs/"+id+"/GuardDuty/") {
+		if strings.HasPrefix(key, auditLandingPrefix+id+guarddutyKeySegment) {
 			return true
 		}
 	}
@@ -1975,7 +2047,7 @@ func underFindingPrefix(key string, ids map[string]string) bool {
 // maskedKey は、key の AWSLogs/<アカウント>/ を AWSLogs/<env>/ に替える。行にアカウントの ID を載せない。
 func maskedKey(key string, ids map[string]string) string {
 	for env, id := range ids {
-		if rest, ok := strings.CutPrefix(key, "AWSLogs/"+id+"/"); ok {
+		if rest, ok := strings.CutPrefix(key, auditLandingPrefix+id+"/"); ok {
 			return "AWSLogs/<" + env + ">/" + rest
 		}
 	}
@@ -2041,7 +2113,7 @@ func writeBackfillCandidates(o options, v auditVault, run string, candidates []b
 	}
 
 	if err := o.writeFile(backfillCandidatesName(v), b); err != nil {
-		return xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を書けません: "+err.Error())
+		return xerrors.Wrap(errPrecondition, backfillRecordSubject+backfillCandidatesPath(v)+" を書けません: "+err.Error())
 	}
 
 	return nil
@@ -2052,12 +2124,12 @@ func writeBackfillCandidates(o options, v auditVault, run string, candidates []b
 func readBackfillCandidates(o options, v auditVault) (backfillRecord, error) {
 	b, err := o.readFile(backfillCandidatesPath(v))
 	if err != nil {
-		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を読めません。guardduty-replication-backfill を走らせた checkout で確かめてください")
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, backfillRecordSubject+backfillCandidatesPath(v)+" を読めません。guardduty-replication-backfill を走らせた checkout で確かめてください")
 	}
 
 	var rec backfillRecord
 	if err := json.Unmarshal(b, &rec); err != nil || rec.Landing != v.landing || rec.Run == "" || len(rec.Candidates) == 0 {
-		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" が、この受けの Bucket の、起動の識別子と1件以上の候補を持つ記録ではありません")
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, backfillRecordSubject+backfillCandidatesPath(v)+" が、この受けの Bucket の、起動の識別子と1件以上の候補を持つ記録ではありません")
 	}
 
 	for _, cand := range rec.Candidates {
@@ -2120,11 +2192,11 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 
 		var status string
 
-		found, err := c.readOptional("Not Found", &src, "s3api", "head-object", "--bucket", v.landing, "--key", cand.Key, "--version-id", cand.VersionID)
+		found, err := c.readOptional("Not Found", &src, "s3api", headObject, flagBucket, v.landing, "--key", cand.Key, flagVersionID, cand.VersionID)
 
 		switch {
 		case err != nil:
-			status = "受けの Bucket で読めない: " + quietAWS("s3api head-object", err).Error()
+			status = "受けの Bucket で読めない: " + quietAWS(headObjectRead, err).Error()
 		case !found:
 			status = "受けの Bucket で読めない"
 		default:
@@ -2137,12 +2209,12 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 			Until             string `json:"ObjectLockRetainUntilDate"`
 		}
 
-		inVault, vaultErr := c.readOptional("Not Found", &replica, "s3api", "head-object", "--bucket", v.bucket, "--key", cand.Key, "--version-id", cand.VersionID)
+		inVault, vaultErr := c.readOptional("Not Found", &replica, "s3api", headObject, flagBucket, v.bucket, "--key", cand.Key, flagVersionID, cand.VersionID)
 		vaultNote := ""
 
 		if vaultErr != nil {
 			inVault = false
-			vaultNote = "、保管庫で読めない: " + quietAWS("s3api head-object", vaultErr).Error()
+			vaultNote = "、保管庫で読めない: " + quietAWS(headObjectRead, vaultErr).Error()
 		}
 
 		completed := err == nil && found && src.ReplicationStatus == "COMPLETED"
@@ -2162,4 +2234,37 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 	}
 
 	return jobErr
+}
+
+// retryVault は、資格情報のアカウント la から書き手 w の受けの Bucket と保管庫の名前を組み（GuardDuty なら findings を書く
+// アカウントの対応も返す）、受けの Bucket の複製のルールが宣言どおり保管庫へ送ることを確かめる。受けの Bucket が無いか、
+// ルールが宣言どおりでなければ errPrecondition。
+func retryVault(o options, c *client, la auditCaller, w landingWriter) (auditVault, map[string]string, error) {
+	v := auditNamesFor(o.project, o.region, la, w)
+
+	var ids map[string]string
+
+	if w == guarddutyLanding {
+		var err error
+		if ids, err = guardDutyFindingAccounts(o, c, la); err != nil {
+			return auditVault{}, nil, err
+		}
+
+		v = withFindingAccounts(v, ids)
+	}
+
+	rules, err := readLandingReplication(c, v)
+	if xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), "NoSuchBucket") {
+		return auditVault{}, nil, xerrors.Wrap(errPrecondition, w.label+" の受けの Bucket "+v.landing+" がありません。資格情報が log-archive のアカウントのものか、env/log-archive がその書き手を渡しているかを確かめてください")
+	}
+
+	if err != nil {
+		return auditVault{}, nil, err
+	}
+
+	if !replicatesToVault(rules, v) {
+		return auditVault{}, nil, xerrors.Wrap(errPrecondition, "受けの Bucket "+v.landing+" の複製のルールが、宣言のルール "+strings.Join(v.landingRules, "・")+" とちょうど一致し、どれも Enabled で保管庫へ送る形ではありません。apply の状態を確かめてください")
+	}
+
+	return v, ids, nil
 }

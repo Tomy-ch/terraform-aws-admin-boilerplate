@@ -42,6 +42,17 @@ var trivyFormats = []string{"table", "json", "sarif"}
 
 const stepTrivyConvertSARIF = "trivy-convert/sarif"
 
+// 段の引数のうち、複数の段が渡す道具のフラグ。
+const (
+	flagImages           = "--images"
+	flagExitCode         = "--exit-code"
+	flagFormat           = "--format"
+	flagIgnoreFile       = "--ignorefile"
+	flagSeverity         = "--severity"
+	flagSkipDirs         = "--skip-dirs"
+	flagSkipVersionCheck = "--skip-version-check"
+)
+
 const trivyResult = "result.json"
 
 // trivyStep は、閾値と出力の形を一覧と照らし、trivy-config の走査の段と、json 以外の形へ変える段（json なら空）を
@@ -67,11 +78,11 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 	var cmd *exec.Cmd
 	switch step {
 	case stepImageCheckov:
-		cmd = exec.CommandContext(ctx, "docker", "compose", "config", "--images", "checkov_runner")
+		cmd = exec.CommandContext(ctx, "docker", "compose", "config", flagImages, "checkov_runner")
 	case stepImageKics:
-		cmd = exec.CommandContext(ctx, "docker", "compose", "config", "--images", "kics_runner")
+		cmd = exec.CommandContext(ctx, "docker", "compose", "config", flagImages, "kics_runner")
 	case stepImageSemgrep:
-		cmd = exec.CommandContext(ctx, "docker", "compose", "config", "--images", "semgrep_runner")
+		cmd = exec.CommandContext(ctx, "docker", "compose", "config", flagImages, "semgrep_runner")
 	case stepCreate:
 		cmd = exec.CommandContext(ctx, "docker", "compose", "create")
 	case stepCopyIn:
@@ -86,16 +97,16 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 	case stepDown:
 		cmd = exec.CommandContext(ctx, "docker", "compose", "down")
 	case "trivy-config/CRITICAL,HIGH,MEDIUM":
-		cmd = exec.CommandContext(ctx, "trivy", "config", "--severity", "CRITICAL,HIGH,MEDIUM", "--ignorefile", trivyIgnore, "--exit-code", "1", "--skip-version-check", "--skip-dirs", "tmp", "--format", "json", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "config", flagSeverity, "CRITICAL,HIGH,MEDIUM", flagIgnoreFile, trivyIgnore, flagExitCode, "1", flagSkipVersionCheck, flagSkipDirs, "tmp", flagFormat, "json", ".")
 	case "trivy-config/CRITICAL,HIGH,MEDIUM,LOW":
-		cmd = exec.CommandContext(ctx, "trivy", "config", "--severity", "CRITICAL,HIGH,MEDIUM,LOW", "--ignorefile", trivyIgnore, "--exit-code", "1", "--skip-version-check", "--skip-dirs", "tmp", "--format", "json", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "config", flagSeverity, "CRITICAL,HIGH,MEDIUM,LOW", flagIgnoreFile, trivyIgnore, flagExitCode, "1", flagSkipVersionCheck, flagSkipDirs, "tmp", flagFormat, "json", ".")
 	case "trivy-config/CRITICAL,HIGH,MEDIUM,LOW,UNKNOWN":
-		cmd = exec.CommandContext(ctx, "trivy", "config", "--severity", "CRITICAL,HIGH,MEDIUM,LOW,UNKNOWN", "--ignorefile", trivyIgnore, "--exit-code", "1", "--skip-version-check", "--skip-dirs", "tmp", "--format", "json", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "config", flagSeverity, "CRITICAL,HIGH,MEDIUM,LOW,UNKNOWN", flagIgnoreFile, trivyIgnore, flagExitCode, "1", flagSkipVersionCheck, flagSkipDirs, "tmp", flagFormat, "json", ".")
 	case "trivy-convert/table":
 		// 抑止は走査で済んでいるので、ここでは抑止のファイルを読まない。
-		cmd = exec.CommandContext(ctx, "trivy", "convert", "--format", "table", "--scanners", "misconfig", "--ignorefile", "", trivyResult)
+		cmd = exec.CommandContext(ctx, "trivy", "convert", flagFormat, "table", "--scanners", "misconfig", flagIgnoreFile, "", trivyResult)
 	case stepTrivyConvertSARIF:
-		cmd = exec.CommandContext(ctx, "trivy", "convert", "--format", "sarif", "--ignorefile", "", trivyResult)
+		cmd = exec.CommandContext(ctx, "trivy", "convert", flagFormat, "sarif", flagIgnoreFile, "", trivyResult)
 	default:
 		cmd = exec.CommandContext(ctx, "false")
 	}

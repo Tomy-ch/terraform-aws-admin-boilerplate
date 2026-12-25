@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
@@ -260,4 +261,137 @@ func containsSub(xs []string, sub string) bool {
 		}
 	}
 	return false
+}
+
+func Test_lockNeedsFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan の job がどれも受付を待てば違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		lockNeedsFindings(lockDoc(t, "", "").jobs, add)
+		assert.Empty(t, *got)
+	})
+
+	t.Run("受付を待たない plan の job をそれぞれ報せ、plan でない job は見ない", func(t *testing.T) {
+		t.Parallel()
+		d := lockDoc(t, "    needs: [deploy-source-check-admin, detect-infra-code]\n", "    needs: detect-infra-code\n")
+		d.jobs = append(d.jobs, jobNode(t, "steps:\n  - run: make other RUNNER_MODE=host\n"))
+		add, got := recordAdd()
+		lockNeedsFindings(d.jobs, add)
+		assert.Equal(t, []string{
+			"plan の job `run-plan-admin-identity` の needs に `deploy-source-check-admin` を置いてください。受付の前に plan を始めます",
+			"plan の job `run-plan-admin-workload` の needs に `deploy-source-check-admin` を置いてください。受付の前に plan を始めます",
+		}, *got)
+	})
+}
+
+func Test_lockOrderFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("2つ目の受付の step と、その前の artifact の step を報せる", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		lockOrderFindings(&yaml.Node{Line: 3}, true, true, add)
+		assert.Equal(t, []string{
+			"`make promotion-lock-gate RUNNER_MODE=host` の step が2つあります",
+			"受付の artifact を上げる step は、受付の step の後に置いてください",
+		}, *got)
+	})
+
+	t.Run("最初の受付の step で、前に artifact の step が無ければ違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		lockOrderFindings(&yaml.Node{Line: 3}, false, false, add)
+		assert.Empty(t, *got)
+	})
+}
+
+func Test_lockRunStepFindings(t *testing.T) {
+	t.Parallel()
+
+	const ok = "id: promotion-lock\nenv:\n  PROMOTION_LOCK_FILE: /t/promotion-lock.json\nrun: make promotion-lock-gate RUNNER_MODE=host\n"
+	check := func(t *testing.T, src, file string) (string, []string) {
+		t.Helper()
+		st := yamlNode(t, src)
+		_, r := lookup(st, "run")
+		add, got := recordAdd()
+		return lockRunStepFindings(st, r, file, add), *got
+	}
+
+	t.Run("決まった形なら違反なしで、出力先を返す", func(t *testing.T) {
+		t.Parallel()
+		file, got := check(t, ok, "")
+		assert.Equal(t, "/t/promotion-lock.json", file)
+		assert.Empty(t, got)
+	})
+
+	t.Run("id の違いと if・continue-on-error を報せる", func(t *testing.T) {
+		t.Parallel()
+		file, got := check(t, strings.Replace(ok, "id: promotion-lock\n", "id: other\nif: x\ncontinue-on-error: true\n", 1), "")
+		assert.Equal(t, "/t/promotion-lock.json", file)
+		require.Len(t, got, 3)
+		assert.Contains(t, got[0], "の step の id を `promotion-lock` に")
+		assert.Contains(t, got[1], "の step に if: を置けません")
+		assert.Contains(t, got[2], "の step に continue-on-error: を置けません")
+	})
+
+	t.Run("出力先の名前が違えば報せて空を返す", func(t *testing.T) {
+		t.Parallel()
+		file, got := check(t, strings.Replace(ok, "/t/promotion-lock.json", "/t/other.json", 1), "/a/promotion-lock.json")
+		assert.Empty(t, file)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "名前が `promotion-lock.json` のファイルを指す `PROMOTION_LOCK_FILE`")
+	})
+
+	t.Run("env が文字列の出力先を持たなければ、前の出力先を引き継ぐ", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(ok, "  PROMOTION_LOCK_FILE: /t/promotion-lock.json\n", "  PROMOTION_LOCK_FILE: null\n", 1)
+		file, got := check(t, src, "/a/promotion-lock.json")
+		assert.Equal(t, "/a/promotion-lock.json", file)
+		assert.Empty(t, got)
+
+		file, got = check(t, src, "")
+		assert.Empty(t, file)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "名前が `promotion-lock.json` のファイルを指す")
+	})
+}
+
+func Test_lockUploadFindings(t *testing.T) {
+	t.Parallel()
+
+	const ok = "uses: actions/upload-artifact@x\nwith:\n  name: promotion-lock-${{ github.run_attempt }}\n  path: /t/promotion-lock.json\n  if-no-files-found: error\n"
+	check := func(t *testing.T, src, file string) []string {
+		t.Helper()
+		st := yamlNode(t, src)
+		_, u := lookup(st, "uses")
+		add, got := recordAdd()
+		lockUploadFindings(st, u, file, add)
+		return *got
+	}
+
+	t.Run("決まった形で受付の出力先を上げれば違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, check(t, ok, "/t/promotion-lock.json"))
+	})
+
+	t.Run("受付の出力先が無ければ path を報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, ok, "")
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "受付の artifact の path は")
+	})
+
+	t.Run("name・if-no-files-found・if・continue-on-error を報せる", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(ok, "promotion-lock-${{ github.run_attempt }}", "x", 1)
+		src = strings.Replace(src, "  if-no-files-found: error\n", "", 1) + "if: x\ncontinue-on-error: true\n"
+		got := check(t, src, "/t/promotion-lock.json")
+		require.Len(t, got, 4)
+		assert.Contains(t, got[0], "受付の artifact の name は")
+		assert.Contains(t, got[1], "if-no-files-found は error")
+		assert.Contains(t, got[2], "受付の artifact の step に if: を置けません")
+		assert.Contains(t, got[3], "受付の artifact の step に continue-on-error: を置けません")
+	})
 }

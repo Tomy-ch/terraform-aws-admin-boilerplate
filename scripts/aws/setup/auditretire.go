@@ -115,9 +115,9 @@ func checkGuardDutyRetireDrain(o options, c *client, w io.Writer) error {
 			Until             string `json:"ObjectLockRetainUntilDate"`
 		}
 
-		found, err := c.readOptional("Not Found", &replica, "s3api", "head-object", "--bucket", v.bucket, "--key", ver.key, "--version-id", ver.versionID)
+		found, err := c.readOptional("Not Found", &replica, "s3api", headObject, flagBucket, v.bucket, "--key", ver.key, flagVersionID, ver.versionID)
 		if err != nil {
-			return quietAWS("s3api head-object", err)
+			return quietAWS(headObjectRead, err)
 		}
 
 		until, perr := time.Parse(time.RFC3339Nano, replica.Until)
@@ -170,7 +170,7 @@ func checkGuardDutyRetireRemoval(o options, c *client, w io.Writer) error {
 	v := withFindingAccounts(auditNamesFor(o.project, o.region, t.la, guarddutyLanding), t.accounts.findings)
 	r := newReport(w, "GuardDuty の finding のアカウント "+t.env+" を外した後の、GuardDuty の受けの Bucket の複製のルールと alarm")
 
-	gone := []string{v.landingBase + "-replication-" + t.id + "-failed", v.landingBase + "-replication-" + t.id + "-delayed"}
+	gone := []string{v.landingBase + replicationAlarmInfix + t.id + "-failed", v.landingBase + replicationAlarmInfix + t.id + "-delayed"}
 
 	steps := []func() error{
 		func() error { return checkGuardDutyAlarmSet(c, r, v, t.env, gone) },
@@ -212,7 +212,7 @@ type alarmSet struct {
 // ops-notification の Topic だけであることを確かめる。種類の欄が1つも無い応答、続きの token が残る応答、名前の欠けた alarm を
 // 含む応答は、無いことの根拠にせず、どの行も出さずに errAWSResponse。
 func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone []string) error {
-	prefix := v.landingBase + "-replication-"
+	prefix := v.landingBase + replicationAlarmInfix
 
 	var resp alarmSet
 
@@ -235,20 +235,7 @@ func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone
 		metrics = *resp.Metric
 	}
 
-	var others []string
-
-	if resp.Composite != nil {
-		for _, a := range *resp.Composite {
-			others = append(others, a.Name)
-		}
-	}
-
-	if resp.Log != nil {
-		for _, a := range *resp.Log {
-			others = append(others, a.Name)
-		}
-	}
-
+	others := resp.otherNames()
 	names := slices.Clone(others)
 	extra := len(others)
 
@@ -275,6 +262,33 @@ func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone
 	r.check(left == 0, fmt.Sprintf("GuardDuty の %s の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（%d 件）", env, left))
 	r.check(extra == 0, fmt.Sprintf("GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（%d 件）", extra))
 
+	checkDeclaredReplicationAlarms(r, v, metrics, prefix)
+
+	return nil
+}
+
+// otherNames は、composite と log の alarm の名前を、その順に返す。
+func (s alarmSet) otherNames() []string {
+	var out []string
+
+	if s.Composite != nil {
+		for _, a := range *s.Composite {
+			out = append(out, a.Name)
+		}
+	}
+
+	if s.Log != nil {
+		for _, a := range *s.Log {
+			out = append(out, a.Name)
+		}
+	}
+
+	return out
+}
+
+// checkDeclaredReplicationAlarms は、宣言の各名前（v.replicationAlarms）の metric alarm が metrics にただ1つ在り、その alarm が
+// 名前から prefix を除いたアカウントのルールの metric を見て、通知先が v.topicARN だけであることを行にする。
+func checkDeclaredReplicationAlarms(r *report, v auditVault, metrics []metricAlarm, prefix string) {
 	for i, name := range v.replicationAlarms {
 		var got []metricAlarm
 
@@ -292,8 +306,6 @@ func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone
 				label+"の alarm が、そのアカウントのルールの複製の metric（AWS/S3 の RuleId・SourceBucket・DestinationBucket）を見て、通知先が ops-notification の Topic だけ")
 		}
 	}
-
-	return nil
 }
 
 // watchesReplicationRule は、alarm a が、名前の末尾 suffix（<アカウント>-failed か <アカウント>-delayed）のアカウントの GuardDuty の複製の

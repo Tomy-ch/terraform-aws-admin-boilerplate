@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -749,6 +750,52 @@ func passCanary(got *[]string) canaryFunc {
 	}
 }
 
+// canaryFlagsWithout は、canaryFlags から drop の flag とその値を除いた引数を返す。
+func canaryFlagsWithout(drop string) []string {
+	var args []string
+	for i := 0; i < len(canaryFlags); i += 2 {
+		if canaryFlags[i] != drop {
+			args = append(args, canaryFlags[i], canaryFlags[i+1])
+		}
+	}
+	return args
+}
+
+// assertCanaryWorkUsage は、-canary-work が work のとき、canary も道具も起動せず何も消さずに、-canary-work を名指す
+// errUsage で終わることを確かめる。work が "<root>/keep" なら root の下の keep の絶対パスに読み替える。
+func assertCanaryWorkUsage(t *testing.T, work string) {
+	t.Helper()
+	world, root, _ := workWorld(t)
+	if work == "<root>/keep" {
+		work = filepath.Join(root, "keep")
+	}
+	base := okTree(t, nil)
+	before := snapshot(t, world)
+	tool, calls := fakeTool(t)
+	var got []string
+	args := []string{"-base", base, "-data", "/d", "-out", filepath.Join(t.TempDir(), "v"),
+		"-canary-data", "/cd", "-canary-work", work, "-canary-reference", "cr", "modules"}
+	err := runValidate(args, &bytes.Buffer{}, tool, passCanary(&got), root)
+	require.ErrorIs(t, err, errUsage)
+	assert.Equal(t, 2, exitCode(err))
+	if work != "" {
+		assert.Contains(t, err.Error(), fmt.Sprintf("-canary-work %q", work))
+	}
+	assert.Nil(t, got, "canary を起動しない")
+	assert.Empty(t, calls())
+	assert.Equal(t, before, snapshot(t, world))
+}
+
+// missingAt は、paths のどれかのディレクトリでは起動できない道具を返し、それ以外は next へ渡す。
+func missingAt(next toolFunc, paths ...string) toolFunc {
+	return func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
+		if slices.Contains(paths, d) {
+			return tooltest.Missing(ctx, d, env, step)
+		}
+		return next(ctx, d, env, step)
+	}
+}
+
 func Test_runValidate(t *testing.T) {
 	t.Parallel()
 
@@ -840,13 +887,7 @@ func Test_runValidate(t *testing.T) {
 			t.Run(drop, func(t *testing.T) {
 				t.Parallel()
 				world, root, _ := workWorld(t)
-				var args []string
-				for i := 0; i < len(canaryFlags); i += 2 {
-					if canaryFlags[i] != drop {
-						args = append(args, canaryFlags[i], canaryFlags[i+1])
-					}
-				}
-				args = append(append([]string{"-base", okTree(t, nil), "-data", "/d", "-out", filepath.Join(t.TempDir(), "v")}, args...), "modules")
+				args := append(append([]string{"-base", okTree(t, nil), "-data", "/d", "-out", filepath.Join(t.TempDir(), "v")}, canaryFlagsWithout(drop)...), "modules")
 				before := snapshot(t, world)
 				tool, calls := fakeTool(t)
 				var got []string
@@ -868,25 +909,7 @@ func Test_runValidate(t *testing.T) {
 		} {
 			t.Run(work, func(t *testing.T) {
 				t.Parallel()
-				world, root, _ := workWorld(t)
-				if work == "<root>/keep" {
-					work = filepath.Join(root, "keep")
-				}
-				base := okTree(t, nil)
-				before := snapshot(t, world)
-				tool, calls := fakeTool(t)
-				var got []string
-				args := []string{"-base", base, "-data", "/d", "-out", filepath.Join(t.TempDir(), "v"),
-					"-canary-data", "/cd", "-canary-work", work, "-canary-reference", "cr", "modules"}
-				err := runValidate(args, &bytes.Buffer{}, tool, passCanary(&got), root)
-				require.ErrorIs(t, err, errUsage)
-				assert.Equal(t, 2, exitCode(err))
-				if work != "" {
-					assert.Contains(t, err.Error(), fmt.Sprintf("-canary-work %q", work))
-				}
-				assert.Nil(t, got, "canary を起動しない")
-				assert.Empty(t, calls())
-				assert.Equal(t, before, snapshot(t, world))
+				assertCanaryWorkUsage(t, work)
 			})
 		}
 	})
@@ -967,13 +990,7 @@ func Test_validateTargets(t *testing.T) {
 		require.Len(t, targets, 3)
 		out := tree(t, map[string]string{"manifest.tsv": "stale\t0\tx\ty\n"})
 		tool, calls := fakeTool(t)
-		cmdOf := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			if d == targets[1].path {
-				return tooltest.Missing(ctx, d, env, step)
-			}
-			return tool(ctx, d, env, step)
-		}
-		err = validateTargets("/d", out, targets, 1, cmdOf)
+		err = validateTargets("/d", out, targets, 1, missingAt(tool, targets[1].path))
 		require.ErrorIs(t, err, errTool)
 		require.NotErrorIs(t, err, errDirsFailed)
 		assert.Equal(t, 2, exitCode(err))
@@ -1054,13 +1071,7 @@ func Test_validateTargets(t *testing.T) {
 		require.Len(t, targets, 3)
 		out := tree(t, map[string]string{"manifest.tsv": "stale\n"})
 		tool, _ := fakeTool(t)
-		cmdOf := func(ctx context.Context, d string, env []string, step string, _ ...string) *exec.Cmd {
-			if d == targets[1].path || d == targets[2].path {
-				return tooltest.Missing(ctx, d, env, step)
-			}
-			return tool(ctx, d, env, step)
-		}
-		err = validateTargets("/d", out, targets, 3, cmdOf)
+		err = validateTargets("/d", out, targets, 3, missingAt(tool, targets[1].path, targets[2].path))
 		require.ErrorIs(t, err, errTool)
 		assert.Contains(t, err.Error(), targets[1].path+" の validate で打ち切りました")
 		assert.NoFileExists(t, filepath.Join(out, "manifest.tsv"))

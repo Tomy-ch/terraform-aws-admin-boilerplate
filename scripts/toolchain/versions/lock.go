@@ -407,17 +407,7 @@ func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables s
 			problems = append(problems, "shortBackends の "+key+" は mise.toml の [tools] にありません")
 		}
 	}
-	owners := map[string]bool{}
-	for _, t := range tools {
-		if name, ok := strings.CutPrefix(t.Key, "github:"); ok {
-			owners[strings.SplitN(name, "/", 2)[0]] = true
-		}
-	}
-	for _, owner := range slices.Sorted(maps.Keys(tables.githubOwners)) {
-		if !owners[owner] {
-			problems = append(problems, "githubOwners の "+owner+" は mise.toml のどの github: の道具にも当たりません")
-		}
-	}
+	problems = append(problems, unusedGithubOwners(tools, tables.githubOwners)...)
 	for _, table := range []struct {
 		name    string
 		entries []string
@@ -425,10 +415,40 @@ func orphanEntries(tools []misetoml.Entry, locked []misetoml.LockEntry, tables s
 		{"distSources", slices.Sorted(maps.Keys(tables.dist))},
 		{"unverifiedSources", slices.Sorted(maps.Keys(tables.unverified))},
 	} {
-		for _, b := range table.entries {
-			if !backends[b] {
-				problems = append(problems, table.name+" の "+b+" は mise.lock のどの backend にも当たりません")
-			}
+		problems = append(problems, unlockedBackends(table.name, table.entries, backends)...)
+	}
+
+	return problems
+}
+
+// githubBackendPrefix は、GitHub の Release から入れる mise の backend の接頭辞です。
+const githubBackendPrefix = "github:"
+
+// unusedGithubOwners は、githubOwners の owner のうち、宣言のどの github: の道具の owner でもないものを名前の順に
+// 名指します。
+func unusedGithubOwners(tools []misetoml.Entry, githubOwners map[string]string) []string {
+	owners := map[string]bool{}
+	for _, t := range tools {
+		if name, ok := strings.CutPrefix(t.Key, githubBackendPrefix); ok {
+			owners[strings.SplitN(name, "/", 2)[0]] = true
+		}
+	}
+	var problems []string
+	for _, owner := range slices.Sorted(maps.Keys(githubOwners)) {
+		if !owners[owner] {
+			problems = append(problems, "githubOwners の "+owner+" は mise.toml のどの github: の道具にも当たりません")
+		}
+	}
+
+	return problems
+}
+
+// unlockedBackends は、表 table の entries のうち、mise.lock の backend の集合 backends に無いものを名指します。
+func unlockedBackends(table string, entries []string, backends map[string]bool) []string {
+	var problems []string
+	for _, b := range entries {
+		if !backends[b] {
+			problems = append(problems, table+" の "+b+" は mise.lock のどの backend にも当たりません")
 		}
 	}
 
@@ -450,50 +470,67 @@ func expectedBackend(key string, tables sourceTables) (string, bool) {
 // checkSources は1つの道具の backend と、platform ごとの取得元と照合値を検めます。go: と npm: は配布物を持たない
 // backend なので、platform を持たないことだけを見ます。
 func checkSources(key string, e misetoml.LockEntry, platforms []string, tables sourceTables) []string {
-	want, ok := expectedBackend(key, tables)
-	if !ok {
-		return []string{key + " の解決されるべき backend を決められません（shortBackends に足す）"}
-	}
-	if e.Backend != want {
-		return []string{fmt.Sprintf("%s の backend が %s です（宣言からは %s）", key, e.Backend, want)}
-	}
-	if strings.HasPrefix(e.Backend, "go:") || strings.HasPrefix(e.Backend, "npm:") {
-		if len(e.Platforms) > 0 {
-			return []string{key + " は platform の取得元を持たない backend です"}
-		}
-
-		return nil
-	}
-	if name, ok := strings.CutPrefix(e.Backend, "github:"); ok {
-		owner := strings.SplitN(name, "/", 2)[0]
-		if _, trusted := tables.githubOwners[owner]; !trusted {
-			return []string{fmt.Sprintf("%s の owner %s は githubOwners にありません（足すなら理由とともに表へ）", key, owner)}
-		}
+	if problems, done := checkBackend(key, e, tables); done {
+		return problems
 	}
 
 	var problems []string
 	_, unverified := tables.unverified[e.Backend]
 	for _, p := range platforms {
-		src, ok := e.Platforms[p]
-		if !ok || src.URL == "" {
-			problems = append(problems, fmt.Sprintf("%s の %s に url がありません", key, p))
-
-			continue
-		}
-		if msg := checkURL(e.Backend, e.Version, src.URL, tables); msg != "" {
-			problems = append(problems, fmt.Sprintf("%s の %s の url %s: %s", key, p, src.URL, msg))
-		}
-		switch {
-		case unverified && src.Checksum != "":
-			problems = append(problems, fmt.Sprintf("%s の %s が照合値を持ちます（unverifiedSources から外す）", key, p))
-		case !unverified && !checksumRe.MatchString(src.Checksum):
-			problems = append(problems, fmt.Sprintf("%s の %s の照合値 %q が sha256 ではありません", key, p, src.Checksum))
-		}
+		problems = append(problems, checkPlatformSource(key, p, e, unverified, tables)...)
 	}
 	for p := range e.Platforms {
 		if !slices.Contains(platforms, p) {
 			problems = append(problems, fmt.Sprintf("%s の %s は lockfile_platforms にありません", key, p))
 		}
+	}
+
+	return problems
+}
+
+// checkBackend は道具 key の backend が宣言から決まるものと一致し、github: なら owner が githubOwners に在るかを見ます。
+// 検めを終えてよいとき（問題が在るか、platform を持たない go: と npm: の backend のとき）は done を真にして問題を返す。
+func checkBackend(key string, e misetoml.LockEntry, tables sourceTables) (problems []string, done bool) {
+	want, ok := expectedBackend(key, tables)
+	if !ok {
+		return []string{key + " の解決されるべき backend を決められません（shortBackends に足す）"}, true
+	}
+	if e.Backend != want {
+		return []string{fmt.Sprintf("%s の backend が %s です（宣言からは %s）", key, e.Backend, want)}, true
+	}
+	if strings.HasPrefix(e.Backend, "go:") || strings.HasPrefix(e.Backend, "npm:") {
+		if len(e.Platforms) > 0 {
+			return []string{key + " は platform の取得元を持たない backend です"}, true
+		}
+
+		return nil, true
+	}
+	if name, ok := strings.CutPrefix(e.Backend, githubBackendPrefix); ok {
+		owner := strings.SplitN(name, "/", 2)[0]
+		if _, trusted := tables.githubOwners[owner]; !trusted {
+			return []string{fmt.Sprintf("%s の owner %s は githubOwners にありません（足すなら理由とともに表へ）", key, owner)}, true
+		}
+	}
+
+	return nil, false
+}
+
+// checkPlatformSource は道具 key の platform p の取得元が、配布元を指す url と、unverified でなければ sha256 の照合値を
+// 持ち、unverified なら照合値を持たないかを見ます。
+func checkPlatformSource(key, p string, e misetoml.LockEntry, unverified bool, tables sourceTables) []string {
+	src, ok := e.Platforms[p]
+	if !ok || src.URL == "" {
+		return []string{fmt.Sprintf("%s の %s に url がありません", key, p)}
+	}
+	var problems []string
+	if msg := checkURL(e.Backend, e.Version, src.URL, tables); msg != "" {
+		problems = append(problems, fmt.Sprintf("%s の %s の url %s: %s", key, p, src.URL, msg))
+	}
+	switch {
+	case unverified && src.Checksum != "":
+		problems = append(problems, fmt.Sprintf("%s の %s が照合値を持ちます（unverifiedSources から外す）", key, p))
+	case !unverified && !checksumRe.MatchString(src.Checksum):
+		problems = append(problems, fmt.Sprintf("%s の %s の照合値 %q が sha256 ではありません", key, p, src.Checksum))
 	}
 
 	return problems
@@ -546,7 +583,7 @@ func versionIn(p, version string) bool {
 
 // repoOf は `aqua:owner/repo` と `github:owner/repo` の owner/repo を返します。
 func repoOf(key string) (string, bool) {
-	for _, prefix := range []string{"aqua:", "github:"} {
+	for _, prefix := range []string{"aqua:", githubBackendPrefix} {
 		if name, ok := strings.CutPrefix(key, prefix); ok && strings.Count(name, "/") == 1 {
 			return name, true
 		}
@@ -655,47 +692,78 @@ var dockerInstructionRe = regexp.MustCompile(`(?i)^\s*([a-z]+)\b`)
 // その stage で最初に mise を呼ぶより前にあり、mise を呼ぶ stage が1つだけであるかを見ます。`#` で始まる行は
 // コメントとして読みません。問題が無ければ空を返します。
 func lockedDockerfile(content []byte) string {
-	type stage struct {
-		assigns  []string
-		assigned int
-		call     int
-	}
-	cur := &stage{call: -1}
-	stages := []*stage{cur}
-	kind := ""
-	cont := false
-	offset := 0
+	cur := &dockerStage{call: -1}
+	s := &dockerScan{cur: cur, stages: []*dockerStage{cur}}
 	for line := range strings.Lines(string(content)) {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
-			offset += len(line)
-
-			continue
-		}
-		if !cont {
-			kind = ""
-			if m := dockerInstructionRe.FindStringSubmatch(line); m != nil {
-				kind = strings.ToUpper(m[1])
-			}
-			if kind == "FROM" {
-				cur = &stage{call: -1}
-				stages = append(stages, cur)
-			}
-		}
-		if kind == "ENV" || kind == "ARG" {
-			for _, m := range lockedAssignRe.FindAllStringSubmatchIndex(line, -1) {
-				cur.assigns = append(cur.assigns, line[m[2]:m[3]])
-				cur.assigned = offset + m[0]
-			}
-		}
-		if at := miseCalls(line); len(at) > 0 && cur.call < 0 {
-			cur.call = offset + at[0]
-		}
-		cont = strings.HasSuffix(trimmed, "\\")
-		offset += len(line)
+		s.line(line)
 	}
 
-	var calling []*stage
+	return lockedStage(s.stages)
+}
+
+// dockerStage は Dockerfile の1つの stage で読んだものです。assigns は ENV・ARG の MISE_LOCKED に代入した値、assigned は
+// 最後の代入の位置、call は最初に mise を呼ぶ位置（呼ばなければ負）です。位置は内容の頭からのバイトで数える。
+type dockerStage struct {
+	assigns  []string
+	assigned int
+	call     int
+}
+
+// dockerScan は Dockerfile を1行ずつ読む間の状態です。cur は読んでいる stage、kind は読んでいる命令の名前（大文字）、
+// cont は前の行が `\` で続くか、offset は読んでいる行の頭の位置です。
+type dockerScan struct {
+	cur    *dockerStage
+	stages []*dockerStage
+	kind   string
+	cont   bool
+	offset int
+}
+
+// line は Dockerfile の1行を読み、状態を進めます。`#` で始まる行はコメントとして読まない。
+func (s *dockerScan) line(line string) {
+	trimmed := strings.TrimSpace(line)
+	if strings.HasPrefix(trimmed, "#") {
+		s.offset += len(line)
+
+		return
+	}
+	if !s.cont {
+		s.startInstruction(line)
+	}
+	if s.kind == "ENV" || s.kind == "ARG" {
+		s.recordAssigns(line)
+	}
+	if at := miseCalls(line); len(at) > 0 && s.cur.call < 0 {
+		s.cur.call = s.offset + at[0]
+	}
+	s.cont = strings.HasSuffix(trimmed, "\\")
+	s.offset += len(line)
+}
+
+// startInstruction は継続行でない line から命令の名前を読み、FROM なら新しい stage を始めます。
+func (s *dockerScan) startInstruction(line string) {
+	s.kind = ""
+	if m := dockerInstructionRe.FindStringSubmatch(line); m != nil {
+		s.kind = strings.ToUpper(m[1])
+	}
+	if s.kind == "FROM" {
+		s.cur = &dockerStage{call: -1}
+		s.stages = append(s.stages, s.cur)
+	}
+}
+
+// recordAssigns は line の MISE_LOCKED の代入を、値と位置ごと読んでいる stage へ書き足します。
+func (s *dockerScan) recordAssigns(line string) {
+	for _, m := range lockedAssignRe.FindAllStringSubmatchIndex(line, -1) {
+		s.cur.assigns = append(s.cur.assigns, line[m[2]:m[3]])
+		s.cur.assigned = s.offset + m[0]
+	}
+}
+
+// lockedStage は stages のうち mise を呼ぶ stage が1つだけで、その stage が MISE_LOCKED をちょうど1つ 1 に代入し、
+// それが最初に mise を呼ぶより前にあるかを見ます。問題が無ければ空を返します。
+func lockedStage(stages []*dockerStage) string {
+	var calling []*dockerStage
 	for _, st := range stages {
 		if st.call >= 0 {
 			calling = append(calling, st)
@@ -736,8 +804,15 @@ var (
 // 入れる行が1つ以上あり、ほかの target のレシピが mise の語を持たないかを見ます。読めない形の行は、道具を入れて
 // いないと言えないので落とします。問題が無ければ空を返します。
 func lockedMakefile(content []byte) string {
-	type recipe struct{ target, line string }
-	var recipes []recipe
+	return lockedRecipes(makeRecipes(content))
+}
+
+// makeRecipe は Makefile のレシピの1行で、target はそれを持つ target です。
+type makeRecipe struct{ target, line string }
+
+// makeRecipes は Makefile のレシピの行を、`\` の継続を1行につなぎ、頭のタブと `@+-` を外して、target ごと返します。
+func makeRecipes(content []byte) []makeRecipe {
+	var recipes []makeRecipe
 	target := ""
 	cont := false
 	for line := range strings.Lines(string(content)) {
@@ -747,7 +822,7 @@ func lockedMakefile(content []byte) string {
 			last := &recipes[len(recipes)-1]
 			last.line = strings.TrimSpace(last.line) + " " + strings.TrimSpace(strings.TrimSuffix(trimmed, "\\"))
 		case strings.HasPrefix(trimmed, "\t"):
-			recipes = append(recipes, recipe{target, strings.TrimLeft(strings.TrimPrefix(strings.TrimSuffix(trimmed, "\\"), "\t"), "@+- \t")})
+			recipes = append(recipes, makeRecipe{target, strings.TrimLeft(strings.TrimPrefix(strings.TrimSuffix(trimmed, "\\"), "\t"), "@+- \t")})
 		default:
 			cont = false
 			if m := makeTargetRe.FindStringSubmatch(trimmed); m != nil {
@@ -759,6 +834,12 @@ func lockedMakefile(content []byte) string {
 		cont = strings.HasSuffix(trimmed, "\\")
 	}
 
+	return recipes
+}
+
+// lockedRecipes は、setup-host-tools-install の recipes がどれも hostToolsInstallRe か hostToolsOtherRes の形で、道具を
+// 入れる行が1つ以上あり、ほかの target の recipes が mise の語を持たないかを見ます。問題が無ければ空を返します。
+func lockedRecipes(recipes []makeRecipe) string {
 	installs := 0
 	for _, r := range recipes {
 		r.line = strings.TrimSpace(r.line)

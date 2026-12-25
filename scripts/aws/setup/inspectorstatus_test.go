@@ -299,17 +299,7 @@ func Test_showInspectorMemberStatus(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "registry のスキャンの設定: ap-northeast-1: ENHANCED、規則 1\n  規則 1: 頻度 CONTINUOUS_SCAN、filter * (WILDCARD)\n"+
 			"registry のスキャンの設定: us-east-1: ENHANCED、規則 1\n  規則 1: 頻度 SCAN_ON_PUSH、filter app (WILDCARD)\n")
-		var regions []string
-		for _, c := range f.calls {
-			if strings.Contains(strings.Join(c, " "), imsScanConfig) {
-				for i, a := range c {
-					if a == "--region" && i+1 < len(c) {
-						regions = append(regions, c[i+1])
-					}
-				}
-			}
-		}
-		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, regions)
+		assert.Equal(t, []string{"ap-northeast-1", "us-east-1"}, regionsOfCalls(f.calls, imsScanConfig))
 	})
 
 	t.Run("scanType の無い応答は errAWSResponse", func(t *testing.T) {
@@ -380,4 +370,56 @@ func Test_scanningRule_describe(t *testing.T) {
 			require.ErrorIs(t, err, errAWSResponse, body)
 		}
 	})
+}
+
+func Test_showInspectorRegion(t *testing.T) {
+	t.Parallel()
+
+	d := inspectorDecl{scans: []inspectorScan{inspectorScanKinds["ec2_scanning"]}}
+
+	t.Run("アカウントごとの関連づけと状態を出し、状態を読めたアカウントの数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		n, err := showInspectorRegion(namedClient(icWorld(t), inspectorStatusRead), &out, d, icTestWorld(), "ap-northeast-1")
+		require.NoError(t, err)
+		assert.Equal(t, 3, n)
+		assert.Contains(t, out.String(), "## ap-northeast-1（自動の有効化: すべて false）")
+		assert.Contains(t, out.String(), "  security: 関連づけ 一覧に無い、")
+	})
+
+	t.Run("状態を読めないアカウントは失敗として出し、数えない", func(t *testing.T) {
+		t.Parallel()
+
+		f := icWorld(t)
+		f.responses[icStatusCall] = ok(`{"accounts":[` + icState("222222222222", "ENABLED") + `,` + icState("444444444444", "ENABLED") +
+			`],"failedAccounts":[{"accountId":"333333333333","errorCode":"ACCESS_DENIED"}]}`)
+
+		var out bytes.Buffer
+
+		n, err := showInspectorRegion(namedClient(f, inspectorStatusRead), &out, d, icTestWorld(), "ap-northeast-1")
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+		assert.Contains(t, out.String(), "  prd: 関連づけ ENABLED、状態を読めない（ACCESS_DENIED）")
+	})
+}
+
+// regionsOfCalls は、calls のうち、引数を空白で繋いだものが call を含む呼び出しの --region の値を、呼んだ順に返す。
+func regionsOfCalls(calls [][]string, call string) []string {
+	var regions []string
+
+	for _, c := range calls {
+		if !strings.Contains(strings.Join(c, " "), call) {
+			continue
+		}
+
+		for i, a := range c {
+			if a == "--region" && i+1 < len(c) {
+				regions = append(regions, c[i+1])
+			}
+		}
+	}
+
+	return regions
 }

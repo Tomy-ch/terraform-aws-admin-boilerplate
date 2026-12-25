@@ -73,6 +73,49 @@ const (
 	trufflehogLineExclude    = "tmp/secret-scan/trufflehog-line/exclude-paths.txt"
 )
 
+// git の引数です。gitNoHooks は hook を起動させません。
+const (
+	gitNoHooks      = "core.hooksPath=/dev/null"
+	gitNoMerges     = "--no-merges"
+	gitNoDeletes    = "--diff-filter=d"
+	gitCommitFormat = "--format=commit %H"
+	gitNumstat      = "--numstat"
+)
+
+// gitleaks の引数です。
+const (
+	gitleaksRedact         = "--redact"
+	gitleaksNoBanner       = "--no-banner"
+	gitleaksIgnoreAllow    = "--ignore-gitleaks-allow"
+	gitleaksConfigFlag     = "--config"
+	gitleaksIgnorePathFlag = "--gitleaks-ignore-path"
+	gitleaksReportFormat   = "--report-format"
+	gitleaksReportPath     = "--report-path"
+)
+
+// trufflehog の引数です。
+const (
+	trufflehogRepoURL          = "file://."
+	trufflehogBranch           = "--branch"
+	trufflehogNoVerification   = "--no-verification"
+	trufflehogNoUpdate         = "--no-update"
+	trufflehogFail             = "--fail"
+	trufflehogFailOnScanErrors = "--fail-on-scan-errors"
+	trufflehogNoIgnoreTag      = "--no-ignore-tag"
+	trufflehogResults          = "--results=verified,unverified,unknown"
+	trufflehogExcludePaths     = "--exclude-paths="
+	trufflehogJSON             = "--json"
+)
+
+// trivy の引数です。
+const (
+	trivyScanners         = "--scanners"
+	trivyExitCode         = "--exit-code"
+	trivySkipVersionCheck = "--skip-version-check"
+	trivyFormat           = "--format"
+	trivyIgnoreFile       = "--ignorefile"
+)
+
 // command は toolFunc の実物です。引数は段ごとに固定で、範囲と線の段だけが rev を置きます。rev が完全な sha の形で
 // なければ、範囲と線の段は道具を起動せずに落ちます。知らない段も同じです。
 //
@@ -91,61 +134,61 @@ func command(dir string, env []string, step, rev string) *exec.Cmd {
 	}
 	switch step {
 	case stepResolve:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "cat-file", "--batch-check=%(objectname) %(objecttype)")
 	case stepNumstatRange:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", rev+"..HEAD")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "log", gitNoMerges, "-M", gitNoDeletes, gitCommitFormat, gitNumstat, "-z", rev+"..HEAD")
 	case stepNumstatHead:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", "HEAD")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "log", gitNoMerges, "-M", gitNoDeletes, gitCommitFormat, gitNumstat, "-z", "HEAD")
 	case stepNumstatLine:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "log", "--no-merges", "-M", "--diff-filter=d", "--format=commit %H", "--numstat", "-z", rev)
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "log", gitNoMerges, "-M", gitNoDeletes, gitCommitFormat, gitNumstat, "-z", rev)
 	case stepLsFiles:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "core.quotepath=false", "ls-files", "-z", "-co", "--exclude-standard")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "-c", "core.quotepath=false", "ls-files", "-z", "-co", "--exclude-standard")
 	case stepInit:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "init", "-q")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "init", "-q")
 	case stepCommitBase:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=canary", "-c", "user.email=canary@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "-c", "user.name=canary", "-c", "user.email=canary@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "base")
 	case stepAddCanary:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "add", "--", canaryCredentials)
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "add", "--", canaryCredentials)
 	case stepCommitCanary:
-		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "-c", "user.name=canary", "-c", "user.email=canary@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "canary")
+		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "-c", "user.name=canary", "-c", "user.email=canary@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "canary")
 	case stepGitleaksRange:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow", "--config", gitleaksConfig, "--gitleaks-ignore-path", ".", "--report-format", "json", "--report-path", "-", "--log-opts="+rev+"..HEAD", ".")
+		cmd = exec.CommandContext(ctx, "gitleaks", "git", gitleaksRedact, gitleaksNoBanner, gitleaksIgnoreAllow, gitleaksConfigFlag, gitleaksConfig, gitleaksIgnorePathFlag, ".", gitleaksReportFormat, "json", gitleaksReportPath, "-", "--log-opts="+rev+"..HEAD", ".")
 	case stepGitleaksHistory:
-		cmd = exec.CommandContext(ctx, "gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow", "--config", gitleaksConfig, "--gitleaks-ignore-path", ".", "--report-format", "json", "--report-path", "-", ".")
+		cmd = exec.CommandContext(ctx, "gitleaks", "git", gitleaksRedact, gitleaksNoBanner, gitleaksIgnoreAllow, gitleaksConfigFlag, gitleaksConfig, gitleaksIgnorePathFlag, ".", gitleaksReportFormat, "json", gitleaksReportPath, "-", ".")
 	case stepGitleaksLine:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "gitleaks", "git", "--redact", "--no-banner", "--ignore-gitleaks-allow", "--config", gitleaksConfig, "--gitleaks-ignore-path", ".", "--report-format", "json", "--report-path", "-", "--log-opts="+rev, ".")
+		cmd = exec.CommandContext(ctx, "gitleaks", "git", gitleaksRedact, gitleaksNoBanner, gitleaksIgnoreAllow, gitleaksConfigFlag, gitleaksConfig, gitleaksIgnorePathFlag, ".", gitleaksReportFormat, "json", gitleaksReportPath, "-", "--log-opts="+rev, ".")
 	case stepTrufflehogRange:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--since-commit", rev, "--branch", "HEAD", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogRangeExclude)
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, "--since-commit", rev, trufflehogBranch, "HEAD", trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogRangeExclude)
 	case stepTrufflehogRangeJSON:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--since-commit", rev, "--branch", "HEAD", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogRangeExclude, "--json")
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, "--since-commit", rev, trufflehogBranch, "HEAD", trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogRangeExclude, trufflehogJSON)
 	case stepTrufflehogHistory:
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogHistoryExclude)
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogHistoryExclude)
 	case stepTrufflehogHistoryJSON:
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogHistoryExclude, "--json")
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogHistoryExclude, trufflehogJSON)
 	case stepTrufflehogLine:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--branch", rev, "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogLineExclude)
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, trufflehogBranch, rev, trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogLineExclude)
 	case stepTrufflehogLineJSON:
 		//nolint:gosec // G204: rev は resolveFrom が git で commit へ解決し、gitrev.IsHash で確かめた完全な sha だけ（上の分岐）
-		cmd = exec.CommandContext(ctx, "trufflehog", "git", "file://.", "--branch", rev, "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--exclude-paths="+trufflehogLineExclude, "--json")
+		cmd = exec.CommandContext(ctx, "trufflehog", "git", trufflehogRepoURL, trufflehogBranch, rev, trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogExcludePaths+trufflehogLineExclude, trufflehogJSON)
 	case stepTrufflehogFilesystem:
-		cmd = exec.CommandContext(ctx, "trufflehog", "filesystem", ".", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown")
+		cmd = exec.CommandContext(ctx, "trufflehog", "filesystem", ".", trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults)
 	case stepTrufflehogFilesystemJSON:
-		cmd = exec.CommandContext(ctx, "trufflehog", "filesystem", ".", "--no-verification", "--no-update", "--fail", "--fail-on-scan-errors", "--no-ignore-tag", "--results=verified,unverified,unknown", "--json")
+		cmd = exec.CommandContext(ctx, "trufflehog", "filesystem", ".", trufflehogNoVerification, trufflehogNoUpdate, trufflehogFail, trufflehogFailOnScanErrors, trufflehogNoIgnoreTag, trufflehogResults, trufflehogJSON)
 	case stepTrivyCanary:
-		cmd = exec.CommandContext(ctx, "trivy", "fs", "--scanners", "secret", "--exit-code", "0", "--skip-version-check", "--quiet", "--format", "json", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "fs", trivyScanners, "secret", trivyExitCode, "0", trivySkipVersionCheck, "--quiet", trivyFormat, "json", ".")
 	case stepTrivyTable:
-		cmd = exec.CommandContext(ctx, "trivy", "fs", "--scanners", "secret", "--exit-code", "1", "--ignorefile", trivyIgnore, "--skip-version-check", "--format", "table", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "fs", trivyScanners, "secret", trivyExitCode, "1", trivyIgnoreFile, trivyIgnore, trivySkipVersionCheck, trivyFormat, "table", ".")
 	case stepTrivyJSON:
-		cmd = exec.CommandContext(ctx, "trivy", "fs", "--scanners", "secret", "--exit-code", "1", "--ignorefile", trivyIgnore, "--skip-version-check", "--format", "json", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "fs", trivyScanners, "secret", trivyExitCode, "1", trivyIgnoreFile, trivyIgnore, trivySkipVersionCheck, trivyFormat, "json", ".")
 	case stepTrivySARIF:
-		cmd = exec.CommandContext(ctx, "trivy", "fs", "--scanners", "secret", "--exit-code", "1", "--ignorefile", trivyIgnore, "--skip-version-check", "--format", "sarif", ".")
+		cmd = exec.CommandContext(ctx, "trivy", "fs", trivyScanners, "secret", trivyExitCode, "1", trivyIgnoreFile, trivyIgnore, trivySkipVersionCheck, trivyFormat, "sarif", ".")
 	default:
 		cmd = exec.CommandContext(ctx, "false")
 	}

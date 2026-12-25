@@ -620,3 +620,58 @@ func Test_stopDetector(t *testing.T) {
 		assert.Empty(t, f.writes())
 	})
 }
+
+func Test_printRetiredFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("finding の在る detector だけを、消さないものとして出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		printRetiredFindings(&out, []retiredRegion{{region: "eu-west-1", detectors: []string{"d1", "d2"}, findings: map[string]int{"d2": 3}}})
+		assert.Equal(t, "  eu-west-1: detector の finding が 3 件あるので消しません（読んでから決める）\n", out.String())
+	})
+}
+
+func Test_stopRetiredRegion(t *testing.T) {
+	t.Parallel()
+
+	t.Run("finding の在る detector は消さずに ❌ にし、Security Hub を無効にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{disableRetiredHub: ok(`{}`)})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		stopRetiredRegion(testClient(f, "securityhub disable-security-hub"), r, retiredRegion{region: "eu-west-1", detectors: []string{"d1"}, findings: map[string]int{"d1": 2}, hub: true})
+		assert.Equal(t, []string{disableRetiredHub}, f.writes())
+		assert.Contains(t, out.String(), "❌ eu-west-1: GuardDuty の detector を消していない（finding 2 件。読んでから決める）")
+		assert.Contains(t, out.String(), "✅ eu-west-1: Security Hub を無効にした")
+	})
+
+	t.Run("Security Hub が無効なら、書き込まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, nil)
+
+		var out bytes.Buffer
+
+		stopRetiredRegion(testClient(f, "securityhub disable-security-hub"), newReport(&out, "x"), retiredRegion{region: "eu-west-1"})
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("Security Hub を無効にできなければ ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{disableRetiredHub: fail(t, "AccessDenied")})
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		stopRetiredRegion(testClient(f, "securityhub disable-security-hub"), r, retiredRegion{region: "eu-west-1", hub: true})
+		require.ErrorIs(t, r.result(), errNG)
+		assert.Contains(t, out.String(), "❌ eu-west-1: Security Hub を無効にできない")
+	})
+}

@@ -53,47 +53,12 @@ func showInspectorStatus(o options, c *client, w io.Writer, org organization) er
 	read := 0
 
 	for _, region := range world.regions {
-		auto, err := readAutoEnable(c, region)
+		n, err := showInspectorRegion(c, w, d, world, region)
 		if err != nil {
 			return err
 		}
 
-		members, err := readInspectorMembers(c, region)
-		if err != nil {
-			return err
-		}
-
-		states, err := readInspectorStates(c, region, world.ids(), nil)
-		if err != nil {
-			return err
-		}
-
-		fmt.Fprintf(w, "## %s（自動の有効化: %s）\n", region, auto)
-
-		for _, a := range world.accounts {
-			s := states[a.ID]
-
-			relation := members[a.ID]
-			if relation == "" {
-				relation = "一覧に無い"
-			}
-
-			if s.failed != "" {
-				fmt.Fprintf(w, "  %s: 関連づけ %s、状態を読めない（%s）\n", world.names[a.ID], relation, s.failed)
-
-				continue
-			}
-
-			for _, scan := range d.scans {
-				if s.status[scan.field] != "" {
-					read++
-
-					break
-				}
-			}
-
-			fmt.Fprintf(w, "  %s: 関連づけ %s、%s\n", world.names[a.ID], relation, formatStatus(d, s))
-		}
+		read += n
 	}
 
 	if read == 0 {
@@ -101,6 +66,52 @@ func showInspectorStatus(o options, c *client, w io.Writer, org organization) er
 	}
 
 	return nil
+}
+
+// showInspectorRegion は、region の自動の有効化と、アカウントごとの関連づけと scan type ごとの状態を出し、宣言の scan type の
+// 状態を1つ以上読めたアカウントの数を返す。
+func showInspectorRegion(c *client, w io.Writer, d inspectorDecl, world inspectorOrg, region string) (int, error) {
+	auto, err := readAutoEnable(c, region)
+	if err != nil {
+		return 0, err
+	}
+
+	members, err := readInspectorMembers(c, region)
+	if err != nil {
+		return 0, err
+	}
+
+	states, err := readInspectorStates(c, region, world.ids(), nil)
+	if err != nil {
+		return 0, err
+	}
+
+	fmt.Fprintf(w, "## %s（自動の有効化: %s）\n", region, auto)
+
+	read := 0
+
+	for _, a := range world.accounts {
+		s := states[a.ID]
+
+		relation := members[a.ID]
+		if relation == "" {
+			relation = "一覧に無い"
+		}
+
+		if s.failed != "" {
+			fmt.Fprintf(w, "  %s: 関連づけ %s、状態を読めない（%s）\n", world.names[a.ID], relation, s.failed)
+
+			continue
+		}
+
+		if slices.ContainsFunc(d.scans, func(scan inspectorScan) bool { return s.status[scan.field] != "" }) {
+			read++
+		}
+
+		fmt.Fprintf(w, "  %s: 関連づけ %s、%s\n", world.names[a.ID], relation, formatStatus(d, s))
+	}
+
+	return read, nil
 }
 
 // formatStatus は、scan type の欄を宣言の順に、無い欄は「欄が無い」として並べる。
@@ -188,12 +199,13 @@ func showInspectorMemberStatus(o options, c *client, w io.Writer) error {
 			} `json:"scanningConfiguration"`
 		}
 
+		what := "ecr get-registry-scanning-configuration（" + region + "）"
 		if err := c.readIn(region, &resp, "ecr", "get-registry-scanning-configuration"); err != nil {
-			return quietAWS("ecr get-registry-scanning-configuration（"+region+"）", err)
+			return quietAWS(what, err)
 		}
 
 		if resp.ScanningConfiguration == nil || resp.ScanningConfiguration.ScanType == "" {
-			return xerrors.Wrap(errAWSResponse, "ecr get-registry-scanning-configuration（"+region+"）: scanType がありません")
+			return xerrors.Wrap(errAWSResponse, what+": scanType がありません")
 		}
 
 		lines := make([]string, 0, len(resp.ScanningConfiguration.Rules))
@@ -201,7 +213,7 @@ func showInspectorMemberStatus(o options, c *client, w io.Writer) error {
 		for i, rule := range resp.ScanningConfiguration.Rules {
 			line, err := rule.describe()
 			if err != nil {
-				return xerrors.Wrap(err, "ecr get-registry-scanning-configuration（"+region+"）の規則 "+strconv.Itoa(i+1))
+				return xerrors.Wrap(err, what+"の規則 "+strconv.Itoa(i+1))
 			}
 
 			lines = append(lines, fmt.Sprintf("  規則 %d: %s\n", i+1, line))

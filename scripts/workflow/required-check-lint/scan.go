@@ -375,7 +375,7 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 		return actionSet{uploads: map[string]bool{}, defs: map[string]compositeAction{}}, nil
 	}
 	if err != nil {
-		return actionSet{}, xerrors.Wrapf(errActions, "%s: %v", dir, err)
+		return actionSet{}, xerrors.Wrapf(errActions, causeFormat, dir, err)
 	}
 	defer func() { _ = root.Close() }()
 	direct := map[string]bool{}
@@ -383,46 +383,76 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 	defs := map[string]compositeAction{}
 	err = fs.WalkDir(root.FS(), ".", func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return xerrors.Wrapf(errActions, "%s: %v", p, err)
+			return xerrors.Wrapf(errActions, causeFormat, p, err)
 		}
-		if e.IsDir() || (e.Name() != "action.yml" && e.Name() != "action.yaml") {
+		if e.IsDir() || !slices.Contains(actionFiles, e.Name()) {
 			return nil
 		}
 		key := path.Clean(".github/actions/" + path.Dir(p))
-		src, err := fs.ReadFile(root.FS(), p)
+		def, err := readActionDef(root, dir, p)
 		if err != nil {
-			return xerrors.Wrapf(errActions, "%s: %v", p, err)
-		}
-		var doc yaml.Node
-		if err := yaml.Unmarshal(src, &doc); err != nil {
-			return xerrors.Wrapf(errActions, "%s: %v", p, err)
-		}
-		if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-			return xerrors.Wrapf(errActions, "%s: 最上位が mapping ではありません", p)
-		}
-		_, runs := lookup(doc.Content[0], "runs")
-		_, steps := lookup(runs, "steps")
-		def := compositeAction{file: filepath.Join(dir, filepath.FromSlash(p))}
-		if steps != nil {
-			def.steps = steps.Content
+			return err
 		}
 		defs[key] = def
-		for _, st := range def.steps {
-			_, u := lookup(st, "uses")
-			if u == nil || u.Kind != yaml.ScalarNode {
-				continue
-			}
-			if dep, ok := localActionKey(u.Value); ok {
-				deps[key] = append(deps[key], dep)
-			} else if uploadsVia(u.Value, nil) {
-				direct[key] = true
-			}
+		ds, uploads := actionStepDeps(def.steps)
+		deps[key] = append(deps[key], ds...)
+		if uploads {
+			direct[key] = true
 		}
 		return nil
 	})
 	if err != nil {
 		return actionSet{}, err
 	}
+	return actionSet{uploads: uploadClosure(direct, deps), defs: defs}, nil
+}
+
+// actionFiles は、composite action の定義のファイルの名前。
+var actionFiles = []string{"action.yml", "action.yaml"}
+
+// readActionDef は、root（dir を開いたもの）の中の composite action の定義 p を読みます。読めないか、最上位が mapping で
+// なければ errActions を返す。
+func readActionDef(root *os.Root, dir, p string) (compositeAction, error) {
+	src, err := fs.ReadFile(root.FS(), p)
+	if err != nil {
+		return compositeAction{}, xerrors.Wrapf(errActions, causeFormat, p, err)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(src, &doc); err != nil {
+		return compositeAction{}, xerrors.Wrapf(errActions, causeFormat, p, err)
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return compositeAction{}, xerrors.Wrapf(errActions, "%s: 最上位が mapping ではありません", p)
+	}
+	_, runs := lookup(doc.Content[0], "runs")
+	_, steps := lookup(runs, "steps")
+	def := compositeAction{file: filepath.Join(dir, filepath.FromSlash(p))}
+	if steps != nil {
+		def.steps = steps.Content
+	}
+	return def, nil
+}
+
+// actionStepDeps は、composite action の steps が uses: で名指すリポジトリの中の composite action の一覧と、steps が
+// upload-sarif を直接使うかを返します。
+func actionStepDeps(steps []*yaml.Node) (deps []string, uploads bool) {
+	for _, st := range steps {
+		_, u := lookup(st, "uses")
+		if u == nil || u.Kind != yaml.ScalarNode {
+			continue
+		}
+		if dep, ok := localActionKey(u.Value); ok {
+			deps = append(deps, dep)
+		} else if uploadsVia(u.Value, nil) {
+			uploads = true
+		}
+	}
+	return deps, uploads
+}
+
+// uploadClosure は、upload-sarif を直接使う action の集合 direct に、deps（action → 使う action）を辿って、それらを
+// 通じて使う action を加えた集合を返します。
+func uploadClosure(direct map[string]bool, deps map[string][]string) map[string]bool {
 	out := map[string]bool{}
 	for key := range direct {
 		out[key] = true
@@ -436,7 +466,7 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 			}
 		}
 	}
-	return actionSet{uploads: out, defs: defs}, nil
+	return out
 }
 
 // scheduledOnly は、workflow の起動が schedule と workflow_dispatch だけで、schedule を含むかを、on: の字面で返します。
@@ -498,6 +528,12 @@ func pushCoversLines(d wfDoc, prefixes []string) bool {
 		tagsIgnore, _ := lookup(e.value, "tags-ignore")
 		return tags == nil && tagsIgnore == nil
 	}
+	return branchesCoverLines(br, prefixes)
+}
+
+// branchesCoverLines は、push の branches の一覧 br が、接頭辞 prefixes の各線（`<接頭辞>**`）か `**` を名指し、否定の
+// pattern を持たないかを返します。一覧でなければ false。
+func branchesCoverLines(br *yaml.Node, prefixes []string) bool {
 	if br.Kind != yaml.SequenceNode {
 		return false
 	}

@@ -200,29 +200,10 @@ func check(path string, raw []byte) ([]lintreport.Finding, int) {
 			continue
 		}
 		count++
-		rest := line[idx+len(prefix):]
-		switch {
-		case strings.HasPrefix(rest, "disable-file"),
-			strings.HasPrefix(rest, "disable-next-line"),
-			strings.HasPrefix(rest, "disable-line"):
-			add(n, "ファイル・行の単位で外す印は使わない。範囲を開く印と閉じる印で囲む")
-		case strings.HasPrefix(rest, "disable"):
-			if open > 0 {
-				add(n, fmt.Sprintf("%d 行目で開いた範囲の中で、また範囲を開いている", open))
-				continue
-			}
-			open = n
-			if !hasReason(rest[len("disable"):]) {
-				add(n, "範囲を開く印に ` -- <理由>。撤回: <条件>` が無い")
-			}
-		case strings.HasPrefix(rest, "enable"):
-			if open == 0 {
-				add(n, "開いていない範囲を閉じている")
-				continue
-			}
-			open = 0
-		default:
-			add(n, "印として解釈できない。散文で印に触れるときは綴りを書かない")
+		var msg string
+		msg, open = classify(line[idx+len(prefix):], n, open)
+		if msg != "" {
+			add(n, msg)
 		}
 	}
 	if open > 0 {
@@ -233,6 +214,32 @@ func check(path string, raw []byte) ([]lintreport.Finding, int) {
 		add(1, fmt.Sprintf("印の出現 %d 件のうち %d 件しか分類できていない。1行に印を2つ書かない", total, count))
 	}
 	return findings, count
+}
+
+// classify は、n 行目の印の接頭辞より後ろ rest を、open 行目で範囲が開いている（0 は開いていない）もとで分類し、
+// その行の所見の文言（無ければ空）と、その行の後の open を返します。
+func classify(rest string, n, open int) (string, int) {
+	switch {
+	case strings.HasPrefix(rest, "disable-file"),
+		strings.HasPrefix(rest, "disable-next-line"),
+		strings.HasPrefix(rest, "disable-line"):
+		return "ファイル・行の単位で外す印は使わない。範囲を開く印と閉じる印で囲む", open
+	case strings.HasPrefix(rest, "disable"):
+		if open > 0 {
+			return fmt.Sprintf("%d 行目で開いた範囲の中で、また範囲を開いている", open), open
+		}
+		if !hasReason(rest[len("disable"):]) {
+			return "範囲を開く印に ` -- <理由>。撤回: <条件>` が無い", n
+		}
+		return "", n
+	case strings.HasPrefix(rest, "enable"):
+		if open == 0 {
+			return "開いていない範囲を閉じている", 0
+		}
+		return "", 0
+	default:
+		return "印として解釈できない。散文で印に触れるときは綴りを書かない", open
+	}
 }
 
 // candidates は、接頭辞の後ろがこれで始まるときだけ印の候補とする綴りです。editorconfig-checker が読む印は

@@ -36,6 +36,8 @@ const (
 	reportsTemp = "${{ runner.temp }}/tf-policy-reports"
 	// hardenedAlways は、失敗しても報告を上げる upload の if: です（egress-check が hardening の成功で始めることを求める）。
 	hardenedAlways = "(steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()"
+	// keyTimeout は、job と step の時間の上限の鍵です。
+	keyTimeout = "timeout-minutes"
 )
 
 var (
@@ -43,16 +45,16 @@ var (
 	// 解決を変えうるので置けない。
 	topKeys = []string{"name", "run-name", "on", "permissions", "concurrency", "jobs"}
 	jobKeys = map[string][]string{
-		regoJob:   {"name", "runs-on", "timeout-minutes", "permissions", "strategy", "steps"},
-		verifyJob: {"needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"},
+		regoJob:   {"name", "runs-on", keyTimeout, "permissions", "strategy", "steps"},
+		verifyJob: {"needs", "if", "runs-on", keyTimeout, "permissions", "steps"},
 	}
-	usesKeys = []string{"name", "id", "uses", "with", "if", "continue-on-error", "timeout-minutes"}
+	usesKeys = []string{"name", "id", "uses", "with", "if", "continue-on-error", keyTimeout}
 	// artifactKeys は、artifact の step が持ってよい鍵です。download は条件も失敗の無視も持てない。upload の if: は
 	// hardenedAlways に限る。
 	artifactKeys = []string{"name", "uses", "with", "if"}
 	// fixedKeys は、checkout と setup-mise が持ってよい鍵です。条件や失敗の無視で、取得や道具の導入を飛ばさせない。
 	fixedKeys    = []string{"name", "uses", "with"}
-	recoveryKeys = []string{"name", "if", "continue-on-error", "timeout-minutes", "run"}
+	recoveryKeys = []string{"name", "if", "continue-on-error", keyTimeout, "run"}
 	runKeys      = []string{"name", "run", "env"}
 )
 
@@ -123,12 +125,12 @@ func jobSpec(id string, entry runStep) []stepSpec {
 func readDoc(path string) (*yaml.Node, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, xerrors.Wrapf(regotest.ErrRead, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(regotest.ErrRead, pathErrFormat, path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, xerrors.Wrapf(regotest.ErrRead, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(regotest.ErrRead, pathErrFormat, path, err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -305,77 +307,116 @@ func checkJob(id string, job *yaml.Node, want []stepSpec) []string {
 
 // checkStep は、job の i 番目の step が spec に一致するかを見ます。
 func checkStep(id string, i int, st *yaml.Node, spec stepSpec) []string {
-	var violations []string
-	add := func(format string, args ...any) {
-		violations = append(violations, fmt.Sprintf("%s:%d: job %s の %d 番目の step（%s）: ", workflowFile, st.Line, id, i+1, spec.kind)+fmt.Sprintf(format, args...))
-	}
-	ks := keys(st)
-	uses, run := lookup(st, "uses"), lookup(st, "run")
-	recovery := strings.Join(harden.RecoveryScript(), "\n") + "\n"
+	c := &stepCheck{st: st, ks: keys(st), uses: lookup(st, "uses"), run: lookup(st, "run"),
+		prefix: fmt.Sprintf("%s:%d: job %s の %d 番目の step（%s）: ", workflowFile, st.Line, id, i+1, spec.kind)}
 	switch spec.kind {
 	case kindRecovery:
-		if uses != nil || run == nil || run.Value != recovery {
-			add("生成器が描く再試行の準備の形ではありません")
-		}
-		violations = append(violations, unknownKeys(st, ks, recoveryKeys)...)
+		c.checkRecovery()
 	case kindRun:
-		if uses != nil || run == nil {
-			add("run: の step ではありません")
-
-			return violations
-		}
-		violations = append(violations, unknownKeys(st, ks, runKeys)...)
-		if run.Kind != yaml.ScalarNode || strings.Contains(run.Value, "\n") {
-			add("run: は1行に限ります")
-		}
-		env := map[string]string{}
-		if e := lookup(st, "env"); e != nil {
-			m, ok := scalarMap(e)
-			if !ok {
-				add("env: を読めません")
-			}
-			env = m
-		}
-		if run.Value != spec.run.run || len(env) != len(spec.run.env) || !mapsEqual(env, spec.run.env) {
-			add("run: は %q（env は %v）に限ります（あったもの: %q、env %v）", spec.run.run, spec.run.env, run.Value, env)
-		}
+		c.checkRun(spec.run)
 	default:
-		if run != nil || uses == nil || !usesMatch(uses.Value, spec.uses) {
-			add("%s に限ります", spec.uses)
-
-			return violations
-		}
-		switch spec.kind {
-		case kindUpload, kindDownload:
-			violations = append(violations, unknownKeys(st, ks, artifactKeys)...)
-			cond := lookup(st, "if")
-			if spec.kind == kindDownload && cond != nil {
-				add("if: は置けません（取得を飛ばさせない）")
-			}
-			if spec.kind == kindUpload && (cond == nil || cond.Value != hardenedAlways) {
-				add("if: は %s に限ります", hardenedAlways)
-			}
-		case kindCheckout, kindMise:
-			violations = append(violations, unknownKeys(st, ks, fixedKeys)...)
-		default:
-			violations = append(violations, unknownKeys(st, ks, usesKeys)...)
-		}
-		if spec.with != nil {
-			with := map[string]string{}
-			if w := lookup(st, "with"); w != nil {
-				m, ok := scalarMap(w)
-				if !ok {
-					add("with: を読めません")
-				}
-				with = m
-			}
-			if len(with) != len(spec.with) || !mapsEqual(with, spec.with) {
-				add("with: は %v に限ります（あったもの: %v）", spec.with, with)
-			}
-		}
+		c.checkUses(spec)
 	}
 
-	return violations
+	return c.violations
+}
+
+// stepCheck は、1つの step を見る文脈と、見つけた違反の並びです。ks は step の鍵の並び、uses・run はその値（無ければ
+// nil）、prefix は add が違反の頭に置く位置と step の名指しです。
+type stepCheck struct {
+	st         *yaml.Node
+	ks         []string
+	uses, run  *yaml.Node
+	prefix     string
+	violations []string
+}
+
+// add は、prefix に続けて format の文を違反として足します。
+func (c *stepCheck) add(format string, args ...any) {
+	c.violations = append(c.violations, c.prefix+fmt.Sprintf(format, args...))
+}
+
+// checkRecovery は、step が生成器の描く hardening の再試行の準備の run: で、recoveryKeys のほかの鍵を持たないかを見ます。
+func (c *stepCheck) checkRecovery() {
+	recovery := strings.Join(harden.RecoveryScript(), "\n") + "\n"
+	if c.uses != nil || c.run == nil || c.run.Value != recovery {
+		c.add("生成器が描く再試行の準備の形ではありません")
+	}
+	c.violations = append(c.violations, unknownKeys(c.st, c.ks, recoveryKeys)...)
+}
+
+// checkRun は、step が runKeys のほかの鍵を持たない1行の run: で、run: と env: がちょうど want であるかを見ます。
+func (c *stepCheck) checkRun(want runStep) {
+	if c.uses != nil || c.run == nil {
+		c.add("run: の step ではありません")
+
+		return
+	}
+	c.violations = append(c.violations, unknownKeys(c.st, c.ks, runKeys)...)
+	if c.run.Kind != yaml.ScalarNode || strings.Contains(c.run.Value, "\n") {
+		c.add("run: は1行に限ります")
+	}
+	env := c.scalarsOf("env", "env: を読めません")
+	if c.run.Value != want.run || len(env) != len(want.env) || !mapsEqual(env, want.env) {
+		c.add("run: は %q（env は %v）に限ります（あったもの: %q、env %v）", want.run, want.env, c.run.Value, env)
+	}
+}
+
+// checkUses は、step が spec の action の uses: で、種類ごとに決めた鍵のほかを持たず、条件と入力が spec に一致するかを
+// 見ます。
+func (c *stepCheck) checkUses(spec stepSpec) {
+	if c.run != nil || c.uses == nil || !usesMatch(c.uses.Value, spec.uses) {
+		c.add("%s に限ります", spec.uses)
+
+		return
+	}
+	switch spec.kind {
+	case kindUpload, kindDownload:
+		c.violations = append(c.violations, unknownKeys(c.st, c.ks, artifactKeys)...)
+		c.checkArtifactIf(spec.kind)
+	case kindCheckout, kindMise:
+		c.violations = append(c.violations, unknownKeys(c.st, c.ks, fixedKeys)...)
+	default:
+		c.violations = append(c.violations, unknownKeys(c.st, c.ks, usesKeys)...)
+	}
+	c.checkWith(spec.with)
+}
+
+// checkArtifactIf は、artifact の step の if: を見ます。download は if: を持てず、upload の if: は hardenedAlways に限る。
+func (c *stepCheck) checkArtifactIf(kind string) {
+	cond := lookup(c.st, "if")
+	if kind == kindDownload && cond != nil {
+		c.add("if: は置けません（取得を飛ばさせない）")
+	}
+	if kind == kindUpload && (cond == nil || cond.Value != hardenedAlways) {
+		c.add("if: は %s に限ります", hardenedAlways)
+	}
+}
+
+// checkWith は、want が nil でなければ、step の with: がちょうど want であるかを見ます。
+func (c *stepCheck) checkWith(want map[string]string) {
+	if want == nil {
+		return
+	}
+	with := c.scalarsOf("with", "with: を読めません")
+	if len(with) != len(want) || !mapsEqual(with, want) {
+		c.add("with: は %v に限ります（あったもの: %v）", want, with)
+	}
+}
+
+// scalarsOf は、step の key の値を鍵から値への写しとして返します。key が無ければ空の写し、値が scalar だけの mapping で
+// なければ unreadable を違反として足して nil を返します。
+func (c *stepCheck) scalarsOf(key, unreadable string) map[string]string {
+	n := lookup(c.st, key)
+	if n == nil {
+		return map[string]string{}
+	}
+	m, ok := scalarMap(n)
+	if !ok {
+		c.add("%s", unreadable)
+	}
+
+	return m
 }
 
 // usesMatch は、uses: の値が want に当たるかを返します。ローカルの action（./ で始まる）はパスの完全一致、外部の

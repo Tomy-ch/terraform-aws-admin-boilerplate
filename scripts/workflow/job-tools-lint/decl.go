@@ -82,45 +82,69 @@ func readDecl(raw []byte) (*decl, error) {
 	if _, err := dec.Token(); err != io.EOF {
 		return nil, xerrors.Wrapf(errDecl, "JSON の値の後ろに続きがあります")
 	}
-	if len(d.Commands) == 0 {
-		return nil, xerrors.Wrapf(errDecl, "commands が空です")
+	if err := checkCommands(d.Commands); err != nil {
+		return nil, err
 	}
-	for name, c := range d.Commands {
+	if err := checkDynamic(d.Dynamic); err != nil {
+		return nil, err
+	}
+	if err := checkExclusions(d.Exclusions); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// checkCommands は、commands が空でなく、名前と from が読める形かを確かめます。
+func checkCommands(commands map[string]commandDecl) error {
+	if len(commands) == 0 {
+		return xerrors.Wrapf(errDecl, "commands が空です")
+	}
+	for name, c := range commands {
 		if !commandName.MatchString(name) {
-			return nil, xerrors.Wrapf(errDecl, "commands の名前 %q は読めません", name)
+			return xerrors.Wrapf(errDecl, "commands の名前 %q は読めません", name)
 		}
 		if c.From != fromRunner && c.From != fromGo && c.From != fromBuilt && !miseSpec.MatchString(c.From) {
-			return nil, xerrors.Wrapf(errDecl, "commands.%s.from %q は runner・go・built・mise:<指定> のどれでもありません", name, c.From)
+			return xerrors.Wrapf(errDecl, "commands.%s.from %q は runner・go・built・mise:<指定> のどれでもありません", name, c.From)
 		}
 	}
+	return nil
+}
+
+// checkDynamic は、dynamic の項目が at と reason を持ち、at が重複せず、runs が読める形かを確かめます。
+func checkDynamic(dynamic []dynamicDecl) error {
 	seenAt := map[string]bool{}
-	for _, x := range d.Dynamic {
+	for _, x := range dynamic {
 		if x.At == "" || strings.TrimSpace(x.Reason) == "" {
-			return nil, xerrors.Wrapf(errDecl, "dynamic の項目に at か reason がありません: %+v", x)
+			return xerrors.Wrapf(errDecl, "dynamic の項目に at か reason がありません: %+v", x)
 		}
 		if seenAt[x.At] {
-			return nil, xerrors.Wrapf(errDecl, "dynamic の at %q が重複しています", x.At)
+			return xerrors.Wrapf(errDecl, "dynamic の at %q が重複しています", x.At)
 		}
 		seenAt[x.At] = true
 		tool, isTool := strings.CutPrefix(x.Runs, runsTool)
 		name, isName := strings.CutPrefix(x.Runs, runsName)
 		known := x.Runs == runsSelf || x.Runs == runsMake || x.Runs == runsNPM || (isTool && tool != "") || (isName && name != "")
 		if !known {
-			return nil, xerrors.Wrapf(errDecl, "dynamic.runs %q は tool:<道具>・name:<名前>・self・make・npm のどれでもありません", x.Runs)
+			return xerrors.Wrapf(errDecl, "dynamic.runs %q は tool:<道具>・name:<名前>・self・make・npm のどれでもありません", x.Runs)
 		}
 	}
+	return nil
+}
+
+// checkExclusions は、exclusions の項目が tool・name・at・reason を持ち、重複しないかを確かめます。
+func checkExclusions(exclusions []exclusionDecl) error {
 	seenEx := map[string]bool{}
-	for _, x := range d.Exclusions {
+	for _, x := range exclusions {
 		if x.Tool == "" || x.Name == "" || x.At == "" || strings.TrimSpace(x.Reason) == "" {
-			return nil, xerrors.Wrapf(errDecl, "exclusions の項目に tool・name・at・reason のどれかがありません: %+v", x)
+			return xerrors.Wrapf(errDecl, "exclusions の項目に tool・name・at・reason のどれかがありません: %+v", x)
 		}
 		k := x.Tool + " " + x.Sub + " " + x.Name + " " + x.At
 		if seenEx[k] {
-			return nil, xerrors.Wrapf(errDecl, "exclusions の %s が重複しています", k)
+			return xerrors.Wrapf(errDecl, "exclusions の %s が重複しています", k)
 		}
 		seenEx[k] = true
 	}
-	return &d, nil
+	return nil
 }
 
 // noDuplicateKeys は、JSON の object の重複した key を落とします（encoding/json は後の値で黙って上書きする）。
