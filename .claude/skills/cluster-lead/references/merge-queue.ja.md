@@ -37,7 +37,7 @@ gh pr checks <PR> --json name,state,link
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
-  - worker の PR は merge まで draft である。draft かどうかは `isDraft` で読む。draft は、検査の実行中は BLOCKED、緑になると CLEAN と
+  - worker の PR は、統括が merge のために ready にするまで（§2.3）draft である。draft かどうかは `isDraft` で読む。draft は、検査の実行中は BLOCKED、緑になると CLEAN と
     出ることがある。BLOCKED だけでは理由は分からないので、検査・取り消された run の行・足りない承認を1つずつ見る。
     draft であることだけを理由に PR を返さない。draft は検査と衝突の有無で判断し、ready にした後で状態を読み直す
     （§2.3）。
