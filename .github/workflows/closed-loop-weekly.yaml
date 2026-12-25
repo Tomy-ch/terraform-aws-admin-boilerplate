@@ -7,6 +7,15 @@ on:
   schedule:
     - cron: '15 5 * * 1'
   workflow_dispatch:
+    inputs:
+      from:
+        description: 期間の初日（YYYY-MM-DD、JST）。空なら、最終日までの7日間か既定の週
+        required: false
+        type: string
+      to:
+        description: 期間の最終日（YYYY-MM-DD、JST の完了した日）。空なら、初日を指定したときは実行の前日
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -146,6 +155,8 @@ jobs:
       - name: Aggregate feedback issues
         env:
           GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
         run: |
           set -o pipefail
           make -s closed-loop-weekly RUNNER_MODE=host | tee -a "${GITHUB_STEP_SUMMARY}"
