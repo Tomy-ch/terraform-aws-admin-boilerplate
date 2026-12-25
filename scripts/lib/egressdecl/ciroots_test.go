@@ -672,3 +672,173 @@ func TestJobNames(t *testing.T) {
 		assert.Equal(t, map[string]string{"c": "c"}, JobNames(data))
 	})
 }
+
+func Test_entryRoot(t *testing.T) {
+	t.Parallel()
+
+	plan, _ := cientry.Lookup(cientry.Plan)
+	ops, _ := cientry.Lookup(cientry.OpsPlan)
+	assert.Equal(t, "env/t/identity", entryRoot(cientry.Entry{Kind: plan, Env: "t", Root: cientry.RootIdentity}))
+	assert.Empty(t, entryRoot(cientry.Entry{Kind: ops, Env: "t"}), "env を対象とする種別の入口は root に触れない")
+}
+
+func Test_readWorkflowJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("本文と job ごとの行を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		body := ciWorkflow("one", "make ci-plan-t-identity")
+		writeFile(t, repo, ".github/workflows/a.yaml", body)
+		data, jobs, err := readWorkflowJobs(openRoot(t, repo), "a.yaml")
+		require.NoError(t, err)
+		assert.Equal(t, body, string(data))
+		require.Len(t, jobs, 1)
+		assert.Equal(t, "one", jobs[0].ID)
+	})
+
+	t.Run("job の外に入口の名前があれば落とす", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		writeFile(t, repo, ".github/workflows/a.yaml", "env:\n  X: ci-plan-t-identity\n"+ciWorkflow("one", "make lint"))
+		_, _, err := readWorkflowJobs(openRoot(t, repo), "a.yaml")
+		require.ErrorIs(t, err, errCIOutsideJob)
+	})
+
+	t.Run("ファイルが無ければ落とす", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := readWorkflowJobs(openRoot(t, t.TempDir()), "a.yaml")
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_addJobRuns(t *testing.T) {
+	t.Parallel()
+
+	targets := map[string]ciEntry{
+		"ci-plan-t-identity": {root: "env/t/identity", terraform: true},
+		"ci-opsplan-t":       {},
+	}
+	line := func(text string) workflow.Line { return workflow.Line{Number: 3, Text: text} }
+
+	t.Run("入口の root を足し、root に触れない入口は run: のときだけ ジョブを作る", func(t *testing.T) {
+		t.Parallel()
+		ran := map[string]RootRuns{}
+		require.NoError(t, addJobRuns(ran, "a.yaml:one", []workflow.Line{line("        run: make ci-plan-t-identity")}, targets))
+		require.NoError(t, addJobRuns(ran, "a.yaml:two", []workflow.Line{line("        env: ci-opsplan-t")}, targets))
+		require.NoError(t, addJobRuns(ran, "a.yaml:three", []workflow.Line{line("        run: make ci-opsplan-t")}, targets))
+		assert.Equal(t, map[string]RootRuns{"a.yaml:one": {"env/t/identity": true}, "a.yaml:three": {}}, ran)
+	})
+
+	t.Run("ci.mk に無い入口は落とす", func(t *testing.T) {
+		t.Parallel()
+		err := addJobRuns(map[string]RootRuns{}, "a.yaml:one", []workflow.Line{line("        run: make ci-plan-u-identity")}, targets)
+		require.ErrorIs(t, err, errCITargetUnknown)
+		assert.ErrorContains(t, err, "a.yaml:one 3 行目: ci-plan-u-identity")
+	})
+}
+
+func Test_markRun(t *testing.T) {
+	t.Parallel()
+
+	ran := map[string]RootRuns{}
+	markRun(ran, "k", ciEntry{})
+	assert.Equal(t, map[string]RootRuns{"k": {}}, ran, "root に触れない入口はジョブだけを作る")
+	markRun(ran, "k", ciEntry{root: "r", terraform: true})
+	markRun(ran, "k", ciEntry{root: "r"})
+	assert.Equal(t, map[string]RootRuns{"k": {"r": true}}, ran, "Terraform を実行した root は、後の入口で偽に戻らない")
+}
+
+func Test_jobEntryUses(t *testing.T) {
+	t.Parallel()
+
+	plan, _ := cientry.Lookup(cientry.Plan)
+	targets := map[string]cientry.Entry{"ci-plan-t-identity": {Target: "ci-plan-t-identity", Kind: plan, Env: "t", Root: cientry.RootIdentity}}
+
+	t.Run("名指す入口を行の順に、run: で実行するかとともに返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := jobEntryUses("a.yaml:one", []workflow.Line{
+			{Number: 1, Text: "        env: ci-plan-t-identity"},
+			{Number: 2, Text: "        run: make ci-plan-t-identity"},
+		}, targets)
+		require.NoError(t, err)
+		want := EntryUse{Target: "ci-plan-t-identity", Root: "env/t/identity", Kind: cientry.Plan}
+		run := want
+		run.Run = true
+		assert.Equal(t, []EntryUse{want, run}, got)
+	})
+
+	t.Run("ci.mk に無い入口は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := jobEntryUses("a.yaml:one", []workflow.Line{{Number: 1, Text: "        run: make ci-plan-u-identity"}}, targets)
+		require.ErrorIs(t, err, errCITargetUnknown)
+	})
+}
+
+func Test_jobPattern_mayBe(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, jobPattern{}.mayBe("x"), "名前を決められない job はどの名前でも現れうる")
+	assert.True(t, jobPattern{exact: "x"}.mayBe("x"))
+	assert.False(t, jobPattern{exact: "x"}.mayBe("y"))
+	assert.True(t, jobPattern{prefix: "call / "}.mayBe("call / build"))
+	assert.False(t, jobPattern{prefix: "call / "}.mayBe("call"))
+}
+
+func Test_nameUnique(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{"a", "b"}
+	assert.True(t, nameUnique("a", "A", ids, map[string]jobPattern{"a": {exact: "A"}, "b": {exact: "B"}}))
+	assert.False(t, nameUnique("a", "A", ids, map[string]jobPattern{"a": {exact: "A"}, "b": {exact: "A"}}), "ほかの job と同じ名前")
+	assert.False(t, nameUnique("a", "A", ids, map[string]jobPattern{"a": {exact: "A"}, "b": {}}), "名前を決められない job がある")
+}
+
+func Test_scanJobKeys(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+
+	t.Run("name: の値と uses: の有無を返す", func(t *testing.T) {
+		t.Parallel()
+		name, uses, ok := scanJobKeys(node(t, "name: Build\nuses: ./x.yaml\nstrategy:\n  fail-fast: false\n"))
+		require.True(t, ok)
+		assert.Equal(t, "Build", name.Value)
+		assert.True(t, uses)
+	})
+
+	for name, src := range map[string]string{
+		"引用符のキー":               "\"name\": x\n",
+		"マージキー":                "<<: {a: 1}\n",
+		"name: の重複":            "name: a\nname: b\n",
+		"matrix を持つ strategy":  "strategy:\n  matrix:\n    a: [1]\n",
+		"mapping でない strategy": "strategy: x\n",
+	} {
+		t.Run(name+"なら名前を決められない", func(t *testing.T) {
+			t.Parallel()
+			_, _, ok := scanJobKeys(node(t, src))
+			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_plainName(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte("name: "+src+"\n"), &doc))
+		return doc.Content[0].Content[1]
+	}
+	assert.True(t, plainName(node(t, "Build")))
+	assert.False(t, plainName(node(t, "'Build'")), "引用符の文字列")
+	assert.False(t, plainName(node(t, "1")), "文字列でない")
+	assert.False(t, plainName(node(t, "${{ matrix.x }}")), "式を持つ")
+	assert.False(t, plainName(node(t, "[a]")), "スカラーでない")
+}
