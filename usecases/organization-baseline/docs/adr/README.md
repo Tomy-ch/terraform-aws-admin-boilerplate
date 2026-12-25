@@ -1,27 +1,27 @@
 # Architecture Decision Records (organization-baseline)
 
-`organization-baseline` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `organization-baseline` use case. [`docs/adr/`](../../../../docs/adr/README.md) holds the repository-wide ADRs, and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-governance-in-management-identity-root.md) | 統制を管理アカウントの identity root に置き、Identity Center と root の中央管理を委任しない | Accepted |
+| [0001](0001-governance-in-management-identity-root.md) | Place governance in the management account's identity root, and do not delegate Identity Center or centralized root management | Accepted |
 
-### 01 組織の構造と policy
+### 01 Organization structure and policies
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-organizational-units-and-policies.md) | OU の木と、SCP・RCP・declarative policy・有効化の policy の中身と付け先を内部で固定する | Accepted |
-| [0102](0102-ec2-account-status-report.md) | EC2 の account status report の出力を専用の Bucket と鍵に置き、専用の role で始める | Accepted |
+| [0101](0101-organizational-units-and-policies.md) | Fix internally the OU tree and the content and attachment targets of SCPs, RCPs, declarative policies and enablement policies | Accepted |
+| [0102](0102-ec2-account-status-report.md) | Place the EC2 account status report output in a dedicated Bucket and key, and start it with a dedicated role | Accepted |
 
-### 02 人の到達
+### 02 Human access
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-break-glass.md) | break-glass を管理アカウントの IAM user と role で持つ | Accepted |
-| [0202](0202-member-break-glass-via-stacksets.md) | メンバーアカウントの break-glass の role を、service-managed の StackSet で配る | Accepted |
-| [0203](0203-member-bootstrap-read-role.md) | メンバーアカウントの立ち上げの plan に、StackSet で配る読み取りの role を使う | Accepted |
-| [0204](0204-identity-center-permission-sets.md) | IAM Identity Center の permission set を閉じた一覧で持ち、管理アカウントへは USER、メンバーへは GROUP で割り当てる | Accepted |
+| [0201](0201-break-glass.md) | Hold break-glass as IAM users and a role in the management account | Accepted |
+| [0202](0202-member-break-glass-via-stacksets.md) | Distribute the member accounts' break-glass role with a service-managed StackSet | Accepted |
+| [0203](0203-member-bootstrap-read-role.md) | Use a read role distributed by a StackSet for the plan of member account bootstrap | Accepted |
+| [0204](0204-identity-center-permission-sets.md) | Hold IAM Identity Center permission sets as a closed list, and assign them by USER to the management account and by GROUP to members | Accepted |
