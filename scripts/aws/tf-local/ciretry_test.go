@@ -2353,16 +2353,75 @@ func Test_retryConfigResource(t *testing.T) {
 	})
 }
 
+// writeConfigDir は、files（名前から中身へ）を置いた一時のディレクトリを返します。
+func writeConfigDir(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range files {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+	}
+	return dir
+}
+
+// assertOIDCAttachmentsBound は、github-oidc の module のすべての付与の policy_arn を、retryDirectRef が管理 policy の
+// instance に結べることを確かめます。for_each の付与 image_registry_roles も見る。
+func assertOIDCAttachmentsBound(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join("..", "..", "..", "usecases", "deployment-identity", "internal", "github-oidc")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	found := 0
+	forEach := false
+	for _, e := range entries {
+		if terraformIgnores(e.Name()) || !strings.HasSuffix(e.Name(), ".tf") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		require.NoError(t, err)
+		file, diags := hclsyntax.ParseConfig(src, e.Name(), hcl.InitialPos)
+		require.False(t, diags.HasErrors(), diags.Error())
+		for _, b := range file.Body.(*hclsyntax.Body).Blocks {
+			if b.Type != "resource" || len(b.Labels) != 2 || b.Labels[0] != attachmentType {
+				continue
+			}
+			found++
+			forEach = assertAttachmentBound(t, dir, b) || forEach
+		}
+	}
+	assert.Positive(t, found)
+	assert.True(t, forEach, "for_each の付与 image_registry_roles を見ていません")
+}
+
+// assertAttachmentBound は、付与の block b の policy_arn を、retryDirectRef が管理 policy の instance に結べることを
+// 確かめ、b が for_each の付与 image_registry_roles かを返します。for_each の付与は、同じ key の管理 policy の instance に
+// 結ぶ（固定の key への参照を通さない）。
+func assertAttachmentBound(t *testing.T, dir string, b *hclsyntax.Block) bool {
+	t.Helper()
+	key := ""
+	switch {
+	case b.Body.Attributes["for_each"] != nil:
+		key = `["k"]`
+	case b.Body.Attributes["count"] != nil:
+		key = "[0]"
+	}
+	got, ok := retryDirectRef(dir, attachmentType+"."+b.Labels[1]+key, "policy_arn", key)
+	assert.True(t, ok, b.Labels[1])
+	assert.True(t, strings.HasPrefix(got, managedPolicyType+"."), "%s: %s", b.Labels[1], got)
+	if b.Labels[1] != "image_registry_roles" {
+		return false
+	}
+	for _, k := range []string{`["a"]`, `["b"]`} {
+		got, ok := retryDirectRef(dir, attachmentType+".image_registry_roles"+k, "policy_arn", k)
+		assert.True(t, ok)
+		assert.Equal(t, managedPolicyType+".image_registry_roles"+k, got)
+	}
+
+	return true
+}
+
 func Test_retryDirectRef(t *testing.T) {
 	t.Parallel()
-	write := func(t *testing.T, files map[string]string) string {
-		t.Helper()
-		dir := t.TempDir()
-		for name, text := range files {
-			require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
-		}
-		return dir
-	}
+	write := writeConfigDir
 	role := `resource "aws_iam_role" "service" {
 	permissions_boundary = aws_iam_policy.service_boundary[each.key].arn
 }
@@ -2372,47 +2431,7 @@ func Test_retryDirectRef(t *testing.T) {
 	// each.value のように参照を結べない式だと、初回に ARN が決まらない付与の拒否と drift を、やり直しが説明できずに止まる。
 	t.Run("github-oidc の module のすべての付与の policy_arn を、管理 policy の instance に結べる", func(t *testing.T) {
 		t.Parallel()
-		dir := filepath.Join("..", "..", "..", "usecases", "deployment-identity", "internal", "github-oidc")
-		entries, err := os.ReadDir(dir)
-		require.NoError(t, err)
-		found := 0
-		forEach := false
-		for _, e := range entries {
-			if terraformIgnores(e.Name()) || !strings.HasSuffix(e.Name(), ".tf") {
-				continue
-			}
-			src, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			require.NoError(t, err)
-			file, diags := hclsyntax.ParseConfig(src, e.Name(), hcl.InitialPos)
-			require.False(t, diags.HasErrors(), diags.Error())
-			for _, b := range file.Body.(*hclsyntax.Body).Blocks {
-				if b.Type != "resource" || len(b.Labels) != 2 || b.Labels[0] != attachmentType {
-					continue
-				}
-				found++
-				key := ""
-				switch {
-				case b.Body.Attributes["for_each"] != nil:
-					key = `["k"]`
-				case b.Body.Attributes["count"] != nil:
-					key = "[0]"
-				}
-				got, ok := retryDirectRef(dir, attachmentType+"."+b.Labels[1]+key, "policy_arn", key)
-				assert.True(t, ok, b.Labels[1])
-				assert.True(t, strings.HasPrefix(got, managedPolicyType+"."), "%s: %s", b.Labels[1], got)
-				if b.Labels[1] == "image_registry_roles" {
-					forEach = true
-					// for_each の付与は、同じ key の管理 policy の instance に結ぶ（固定の key への参照を通さない）。
-					for _, k := range []string{`["a"]`, `["b"]`} {
-						got, ok := retryDirectRef(dir, attachmentType+".image_registry_roles"+k, "policy_arn", k)
-						assert.True(t, ok)
-						assert.Equal(t, managedPolicyType+".image_registry_roles"+k, got)
-					}
-				}
-			}
-		}
-		assert.Positive(t, found)
-		assert.True(t, forEach, "for_each の付与 image_registry_roles を見ていません")
+		assertOIDCAttachmentsBound(t)
 	})
 
 	t.Run("each.key の index を instance の key に置き換える", func(t *testing.T) {

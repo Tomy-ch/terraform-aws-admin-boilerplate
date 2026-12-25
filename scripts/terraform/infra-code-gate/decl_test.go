@@ -30,7 +30,7 @@ func writeFile(t *testing.T, p, content string) {
 	require.NoError(t, os.WriteFile(p, []byte(content), 0o600))
 }
 
-const acceptedADR = "# ADR-0001: x\n\n- Status: Accepted\n\n## ネイティブ統合で解けない理由\n\n## 入出力\n\n## 失敗時の扱い\n\n## 業務要件の変更で修正が必要にならない理由\n"
+const acceptedADR = "# ADR-0001: x\n\n- Status: Accepted\n\n## Why native integration cannot solve it\n\n## Inputs and outputs\n\n## Failure handling\n\n## Why business requirement changes do not require modification\n"
 
 const declOK = `{"infra_code_decl": {` +
 	`"types": {"resource.aws_s3_bucket": {"executes_code": false}, "resource.aws_lambda_function": {"executes_code": true, "path_args": ["filename"]}},` +
@@ -800,11 +800,11 @@ func Test_checkADR(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, filepath.Join(repo, "docs/adr/0001-ok.md"), acceptedADR)
 	writeFile(t, filepath.Join(repo, "docs/adr/0002-proposed.md"), strings.Replace(acceptedADR, "Accepted", "Proposed", 1))
-	writeFile(t, filepath.Join(repo, "docs/adr/0003-no-heading.md"), strings.Replace(acceptedADR, "## 入出力\n", "", 1))
-	writeFile(t, filepath.Join(repo, "docs/adr/0004-fenced.md"), strings.Replace(acceptedADR, "## 入出力\n", "```\n## 入出力\n```\n", 1))
-	writeFile(t, filepath.Join(repo, "docs/adr/0005-deep.md"), strings.Replace(acceptedADR, "## 入出力", "#### 入出力", 1))
+	writeFile(t, filepath.Join(repo, "docs/adr/0003-no-heading.md"), strings.Replace(acceptedADR, "## Inputs and outputs\n", "", 1))
+	writeFile(t, filepath.Join(repo, "docs/adr/0004-fenced.md"), strings.Replace(acceptedADR, "## Inputs and outputs\n", "```\n## Inputs and outputs\n```\n", 1))
+	writeFile(t, filepath.Join(repo, "docs/adr/0005-deep.md"), strings.Replace(acceptedADR, "## Inputs and outputs", "#### Inputs and outputs", 1))
 	writeFile(t, filepath.Join(repo, "docs/adr/0006-no-status.md"), strings.Replace(acceptedADR, "- Status: Accepted\n", "", 1))
-	writeFile(t, filepath.Join(repo, "docs/adr/0007-commented.md"), strings.Replace(acceptedADR, "## 入出力\n", "<!--\n## 入出力\n-->\n", 1))
+	writeFile(t, filepath.Join(repo, "docs/adr/0007-commented.md"), strings.Replace(acceptedADR, "## Inputs and outputs\n", "<!--\n## Inputs and outputs\n-->\n", 1))
 	writeFile(t, filepath.Join(repo, "docs/adr/0008-unclosed.md"), acceptedADR+"<!-- 閉じない\n")
 	writeFile(t, filepath.Join(repo, "docs/adr/0009-unclosed-proposed.md"), strings.Replace(acceptedADR, "Accepted", "Proposed", 1)+"<!--\n")
 
@@ -815,10 +815,10 @@ func Test_checkADR(t *testing.T) {
 		"Accepted で4見出しを持てば通る":         {id: "repository-wide/ok"},
 		"見出しのレベルは問わない":                 {id: "repository-wide/deep"},
 		"Status 行の無い ADR は落ちる":         {id: "repository-wide/no-status", want: []string{"Status が Accepted ではありません"}},
-		"HTML コメントの中の見出しは数えない":         {id: "repository-wide/commented", want: []string{"見出し「入出力」がありません"}},
+		"HTML コメントの中の見出しは数えない":         {id: "repository-wide/commented", want: []string{"見出し「Inputs and outputs」がありません"}},
 		"Accepted でなければ落ちる":            {id: "repository-wide/proposed", want: []string{"Status が Accepted ではありません"}},
-		"見出しが欠ければ落ちる":                  {id: "repository-wide/no-heading", want: []string{"見出し「入出力」がありません"}},
-		"フェンスの中の見出しは数えない":              {id: "repository-wide/fenced", want: []string{"見出し「入出力」がありません"}},
+		"見出しが欠ければ落ちる":                  {id: "repository-wide/no-heading", want: []string{"見出し「Inputs and outputs」がありません"}},
+		"フェンスの中の見出しは数えない":              {id: "repository-wide/fenced", want: []string{"見出し「Inputs and outputs」がありません"}},
 		"見出しをすべて持っても、閉じないコメントは落ちる":     {id: "repository-wide/unclosed", want: []string{"HTML コメントが閉じていません"}},
 		"閉じないコメントは Status の違反と並べて報告する": {id: "repository-wide/unclosed-proposed", want: []string{"Status が Accepted ではありません", "HTML コメントが閉じていません"}},
 		"実在しない ADR は落ちる":               {id: "repository-wide/none", want: []string{"identity に当たる ADR がありません"}},

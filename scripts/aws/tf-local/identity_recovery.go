@@ -119,12 +119,9 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 	if ir.PermissionSet == "" || len(ir.PermissionSetKeys) == 0 || ir.MemberAccount == "" {
 		return nil, xerrors.Wrap(errIdentityDecl, "permission set の address か key か、メンバーのアカウントの address がありません")
 	}
-	declared := map[string]declaredTarget{}
-	for _, k := range ir.PermissionSetKeys {
-		if !declKey.MatchString(k) {
-			return nil, xerrors.Wrap(errIdentityDecl, "permission set の key の形が不正です")
-		}
-		declared[fmt.Sprintf(permissionSetFormat, ir.PermissionSet, k)] = declaredTarget{kind: identityKindPermissionSet, label: "permission set " + k}
+	declared, err := permissionSetTargets(ir.PermissionSet, ir.PermissionSetKeys)
+	if err != nil {
+		return nil, err
 	}
 	stateKey, okState := strings.CutPrefix(sb.StateKey, sb.Module)
 	if !declRootModule.MatchString(sb.Module) || !okState || !declKeyAddress.MatchString(stateKey) {
@@ -145,6 +142,20 @@ func identityDeclared(raw []byte) (map[string]declaredTarget, error) {
 		}
 		account := fmt.Sprintf(permissionSetFormat, ir.MemberAccount, inst.Env)
 		declared[inst.StateBackend+stateKey] = declaredTarget{identityKindKey, inst.Name + " の state の鍵", account}
+	}
+
+	return declared, nil
+}
+
+// permissionSetTargets は、permission set の address set の key ごとの instance を、回復の対象として返します。key の形が
+// 不正なら errIdentityDecl です。
+func permissionSetTargets(set string, keys []string) (map[string]declaredTarget, error) {
+	declared := map[string]declaredTarget{}
+	for _, k := range keys {
+		if !declKey.MatchString(k) {
+			return nil, xerrors.Wrap(errIdentityDecl, "permission set の key の形が不正です")
+		}
+		declared[fmt.Sprintf(permissionSetFormat, set, k)] = declaredTarget{kind: identityKindPermissionSet, label: "permission set " + k}
 	}
 
 	return declared, nil
@@ -190,18 +201,9 @@ func identityTargetOf(addr string, decl declaredTarget, v map[string]any, values
 		if ps == nil || inst == nil || ps[1] != inst[1] {
 			return t, xerrors.Wrapf(errIdentityState, "%s: arn か instance_arn", decl.label)
 		}
-		tags, _ := v["tags_all"].(map[string]any)
-		t.Tags = map[string]string{}
-		for k, raw := range tags {
-			s, ok := raw.(string)
-			if !ok {
-				return t, xerrors.Wrapf(errIdentityState, "%s: tags_all", decl.label)
-			}
-			t.Tags[k] = s
-		}
-		// permissionSetReady が tag で作成の完了を確かめるので、tag の無い state は確かめられない。
-		if len(t.Tags) == 0 {
-			return t, xerrors.Wrapf(errIdentityState, "%s: tags_all が空です", decl.label)
+		var err error
+		if t.Tags, err = permissionSetTags(v, decl.label); err != nil {
+			return t, err
 		}
 	case identityKindKey:
 		m := keyARN.FindStringSubmatch(t.ID)
@@ -218,6 +220,26 @@ func identityTargetOf(addr string, decl declaredTarget, v map[string]any, values
 	}
 
 	return t, nil
+}
+
+// permissionSetTags は、permission set の state の値 v の tags_all を返します。文字列でない値があるか、空なら
+// errIdentityState です（permissionSetReady が tag で作成の完了を確かめるので、tag の無い state は確かめられない）。
+// 文字列でない値のときも、それまでに読めた tag を返す。
+func permissionSetTags(v map[string]any, label string) (map[string]string, error) {
+	tags, _ := v["tags_all"].(map[string]any)
+	out := map[string]string{}
+	for k, raw := range tags {
+		s, ok := raw.(string)
+		if !ok {
+			return out, xerrors.Wrapf(errIdentityState, "%s: tags_all", label)
+		}
+		out[k] = s
+	}
+	if len(out) == 0 {
+		return out, xerrors.Wrapf(errIdentityState, "%s: tags_all が空です", label)
+	}
+
+	return out, nil
 }
 
 // identityReadTargets は、state を読み、decl の宣言と突き合わせた対象を返します。
@@ -249,10 +271,10 @@ func identityReadTargets(d deps, s ciState, declPath string) ([]identityTarget, 
 func identityRunAWS(d deps, work string, env []string, step string, input any) ([]byte, error) {
 	raw, err := json.Marshal(input)
 	if err != nil {
-		return nil, xerrors.Wrap(err, "input.json")
+		return nil, xerrors.Wrap(err, inputFile)
 	}
-	if err := os.WriteFile(filepath.Join(work, "input.json"), raw, 0o600); err != nil {
-		return nil, xerrors.Wrap(err, "input.json")
+	if err := os.WriteFile(filepath.Join(work, inputFile), raw, 0o600); err != nil {
+		return nil, xerrors.Wrap(err, inputFile)
 	}
 	out, err := ciRunTool(d.tool, work, env, step, d.stderr)
 	if err != nil {
@@ -349,7 +371,7 @@ func memberConfig(source, partition, account, region string) string {
 func identityCheckTargets(d deps, s ciState, targets []identityTarget, stdout io.Writer) error {
 	work, cleanup, err := workdir.Temp("", "tf-local-identity-")
 	if err != nil {
-		return xerrors.Wrap(err, "作業ディレクトリ")
+		return xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	for _, t := range targets {
