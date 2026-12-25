@@ -353,7 +353,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
     - 対象は、Pull Request の base の commit の決定1 の宣言で env を持つデプロイブランチのすべてとする。merge の結果の木の宣言とその集合が一致する。
     - 各先頭のコードの決定46 の受付が、その先頭の木を基準の木、merge の結果の木を候補の木として、受付と同じ取り出しと読み取りで両方を読み切る。
-    - 各先頭のコードの受付（決定31・40・43・46）が GitHub で探す workflow・job・artifact・run-name の形と、後の step が使う受付の出力の鍵が、merge の結果の木の workflow に在る。
+    - 各先頭のコードの受付（決定31・40・43・46）が GitHub で探す workflow・job・artifact・run-name・起動のイベントの形と、後の step が使う受付の出力の鍵が、merge の結果の木の workflow に在る。
     - base の commit を checkout して受付を走らせる job の step が呼ぶ make の入口が、その先頭の Makefile に在る。
 
     受付の読み取りと、受付が探す名前の一覧は、各デプロイブランチの先頭のコードから取り、Pull Request の側のコードを使わない。次のときは失敗とする。
@@ -551,7 +551,7 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   - 宣言の集合の不一致
   - build できない先頭
   - 入口を持たない先頭
-  - merge の結果の木に無い job・artifact・run-name・出力の鍵・make の入口と、merge の結果の木の workflow が持たない起動のイベント
+  - merge の結果の木に無い job・artifact・run-name・出力の鍵と、merge の結果の木の workflow が持たない起動のイベントと、その先頭の Makefile に無い make の入口
 - `make required-check-lint` で、互換の検査が線の Pull Request の gate から呼ばれ、線の検証から呼ばれないことを確かめる（決定50・51）。
 
 ## 影響

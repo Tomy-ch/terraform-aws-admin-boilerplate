@@ -56,7 +56,7 @@ Also, an external module holds its internal resource configuration as its own co
 
 ### Option A: Adopt official modules as runtime dependencies
 
-Superior in implementation cost and initial coverage. But the authority over the public contract, default values and internal configuration moves outside, and none of ADR-0201 / 0005 / 0006 / 0010 / 0011 can be guaranteed at the external module layer. The timing of applying security fixes also becomes subordinate to the external release cycle.
+Superior in implementation cost and initial coverage. But the authority over the public contract, default values and internal configuration moves outside, and none of ADR-0201 / 0202 / 0203 / 0207 / 0301 can be guaranteed at the external module layer. The timing of applying security fixes also becomes subordinate to the external release cycle.
 
 ### Option B: Fork official modules and use them
 

@@ -335,7 +335,7 @@ identity root の apply がその2つを宣言の形へ戻した後に、残り�
 - Static Analysis: plan を行う job と apply を行う job が、異なる role を assume すること（決定13）
 - Static Analysis: plan を行う job が artifact を上げず、Pull Request へ plan の全文をコメントしないこと（決定13）
 - Unit Test（`scripts/lib/publicdiag` と `scripts/aws/tf-local`）: 公開の面へ出す各行が、合成の入力と、固定の種から乱数で組んだ敵対的な入力のどちらに対しても、行頭から行末まで許可の文法に当たり、12桁の数字と `@` を含まないこと。全文の error の行の数が、出した診断の行と、JSON として読めなかった error の行の和に一致し、合わなければそのことを公開の面に出すこと（決定13）
-- Policy Test: plan の role の変更系の Action が、plan の出力の置き場への `s3:PutObject` に限られること（決定13）
+- Policy Test: plan の role の変更系の Action が、plan の出力の置き場への `s3:PutObject` と、立ち上げの中のメンバーアカウントの読み取りの role への `sts:AssumeRole` に限られること（決定13）
 - Static Analysis: role を assume する job が `environment` を宣言していること（決定14）
 - Static Analysis: plan を行う job と apply を行う job が、異なる `environment` を宣言すること（決定14）
 - Static Analysis: apply-identity の role を assume する job が、apply の role を assume する job と異なる role と `environment` を宣言すること（決定13-14）

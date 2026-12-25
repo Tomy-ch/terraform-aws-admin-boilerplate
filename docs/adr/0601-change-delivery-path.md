@@ -110,7 +110,7 @@ The version of the application's artifact (the container image) is changed by a 
 
 ### Accepting promotions to the management account
 
-24. A normal promotion to the management account is accepted only when, for the preceding identity apply that promotion-lock designated, `plan-admin-identity`, for which item 5 of deployment-identity/ADR-0201 decision 23 and the permission check of the candidate's own plan are required, succeeded. A failure, non-execution or interruption of the reconciliation right after the preceding apply is neither a reason to change the target nor a reason to exempt item 5. A recovery promotion that the owner releases, once only, after the preceding apply fails follows item 6 of decision 26. Mutual exclusion and the reconciliation right before merge are owned by the decision of promotion-lock. Deferral by structure is enabled only after these acceptance conditions are enforced by machine.
+24. A normal promotion to the management account is accepted only when, for the preceding identity apply that promotion-lock designated, `plan-admin-identity`, for which item 5 of deployment-identity/ADR-0201 decision 23 and the permission check of the candidate's own plan are required, succeeded. A failure, non-execution or interruption of the reconciliation right after the preceding apply is neither a reason to change the target nor a reason to exempt item 5. A recovery promotion that the owner releases, once only, after the preceding apply fails follows item 6 of deployment-identity/ADR-0201 decision 23. Mutual exclusion and the reconciliation right before merge are owned by the decision of promotion-lock. Deferral by structure is enabled only after these acceptance conditions are enforced by machine.
 
 ### What triggers a release
 
