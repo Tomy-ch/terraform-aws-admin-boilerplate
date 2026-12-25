@@ -77,37 +77,41 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 
 		return []byte(s.runs), nil
 	case args[0] == "run" && args[1] == "download":
-		if s.dlErr != nil {
-			return nil, s.dlErr
-		}
-
-		dir := args[len(args)-1]
-		if s.rawProv != "" {
-			if err := os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600); err != nil {
-				return nil, err
-			}
-
-			return nil, os.WriteFile(filepath.Join(dir, provenanceFile), []byte(s.rawProv), 0o600)
-		}
-
-		if err := writeShared(dir, []byte(graphAt(s.shared.SourceCommit)), s.shared); err != nil {
-			return nil, err
-		}
-
-		if s.cache {
-			if err := os.Mkdir(filepath.Join(dir, queryCacheDir), 0o750); err != nil {
-				return nil, err
-			}
-		}
-
-		if !s.extra {
-			return nil, nil
-		}
-
-		return nil, os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600)
+		return nil, s.download(args[len(args)-1])
 	}
 
 	return nil, nil
+}
+
+// download は、dir へ成果物を書く。dlErr が在れば何も書かずに返す。
+func (s *scriptedGH) download(dir string) error {
+	if s.dlErr != nil {
+		return s.dlErr
+	}
+
+	if s.rawProv != "" {
+		if err := os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600); err != nil {
+			return err
+		}
+
+		return os.WriteFile(filepath.Join(dir, provenanceFile), []byte(s.rawProv), 0o600)
+	}
+
+	if err := writeShared(dir, []byte(graphAt(s.shared.SourceCommit)), s.shared); err != nil {
+		return err
+	}
+
+	if s.cache {
+		if err := os.Mkdir(filepath.Join(dir, queryCacheDir), 0o750); err != nil {
+			return err
+		}
+	}
+
+	if !s.extra {
+		return nil
+	}
+
+	return os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600)
 }
 
 func artifactsPath(id int64) string {

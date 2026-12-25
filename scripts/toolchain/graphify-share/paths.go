@@ -18,6 +18,8 @@ const (
 	sourceFileField = "source_file"
 	// unnamedField は、識別子の形でないキーの代わりに出す名前。キーの字面そのものがパスでありうるので出さない。
 	unnamedField = "(識別子でないキー)"
+	// readingJSON は、字句の読み取りの失敗に添える文。
+	readingJSON = "JSON の読み取り"
 )
 
 var (
@@ -58,7 +60,7 @@ func checkUniqueKeys(data []byte) error {
 func uniqueKeys(dec *json.Decoder) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return xerrors.Wrap(err, "JSON の読み取り")
+		return xerrors.Wrap(err, readingJSON)
 	}
 
 	open, ok := tok.(json.Delim)
@@ -72,7 +74,7 @@ func uniqueKeys(dec *json.Decoder) error {
 		if open == '{' {
 			key, err := dec.Token()
 			if err != nil {
-				return xerrors.Wrap(err, "JSON の読み取り")
+				return xerrors.Wrap(err, readingJSON)
 			}
 
 			if seen[key] {
@@ -88,7 +90,7 @@ func uniqueKeys(dec *json.Decoder) error {
 	}
 
 	if _, err := dec.Token(); err != nil {
-		return xerrors.Wrap(err, "JSON の読み取り")
+		return xerrors.Wrap(err, readingJSON)
 	}
 
 	return nil
