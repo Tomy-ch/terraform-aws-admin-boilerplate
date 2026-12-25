@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -246,10 +247,57 @@ func Test_buildCanaryRepo(t *testing.T) {
 func Test_fakeAWSCredentials(t *testing.T) {
 	t.Parallel()
 
-	a, b := fakeAWSCredentials(), fakeAWSCredentials()
-	re := `^\[default\]\naws_access_key_id = AK` + `IA[A-Z2-7]{16}\naws_secret_access_key = [A-Za-z0-9/+]{40}\n$`
-	assert.Regexp(t, re, a)
-	assert.NotEqual(t, a, b, "実行ごとに乱数で作る")
+	t.Run("実行ごとに乱数で作る", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEqual(t, fakeAWSCredentials(), fakeAWSCredentials())
+	})
+
+	t.Run("検出器が捨てる形の値を作らない", func(t *testing.T) {
+		t.Parallel()
+		re := regexp.MustCompile(`^\[default\]\naws_access_key_id = AK` + `IA([2-7](?:[A-Z]{2}[2-7]){5})\naws_secret_access_key = ([A-Za-z0-9/+]{40})\n$`)
+		for range 2000 {
+			got := fakeAWSCredentials()
+			m := re.FindStringSubmatch(got)
+			require.NotNil(t, m, "英字が3文字以上続くと、誤検知の語を含みうる: %s", got)
+			for _, part := range m[1:] {
+				require.Len(t, uniqueBytes(part), len(part), "文字が重なると、エントロピーの下限を割りうる: %s", part)
+			}
+		}
+	})
+}
+
+func uniqueBytes(s string) map[byte]bool {
+	seen := map[byte]bool{}
+	for i := range len(s) {
+		seen[s[i]] = true
+	}
+
+	return seen
+}
+
+func Test_randomDistinct(t *testing.T) {
+	t.Parallel()
+
+	t.Run("alphabet の文字を重ねずに n 個並べる", func(t *testing.T) {
+		t.Parallel()
+		got := randomDistinct("abcdefgh", 5)
+		assert.Regexp(t, `^[a-h]{5}$`, got)
+		assert.Len(t, uniqueBytes(got), 5)
+	})
+
+	t.Run("n が alphabet の長さなら、全部の文字を1つずつ並べる", func(t *testing.T) {
+		t.Parallel()
+		assert.ElementsMatch(t, []byte("abcdef"), []byte(randomDistinct("abcdef", 6)))
+	})
+
+	t.Run("どの文字も先頭に出る", func(t *testing.T) {
+		t.Parallel()
+		first := map[byte]bool{}
+		for range 1000 {
+			first[randomDistinct("abcd", 2)[0]] = true
+		}
+		assert.Len(t, first, 4)
+	})
 }
 
 func Test_fakeGitHubToken(t *testing.T) {

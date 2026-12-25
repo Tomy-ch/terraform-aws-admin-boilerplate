@@ -113,16 +113,37 @@ func buildCanaryRepo(r runner, env []string, dir, credentials string) (string, e
 	return from, nil
 }
 
-// fakeAWSCredentials は、AWS の検出器が拾う形の偽の資格情報を乱数で作ります。検出器は ID と secret のエントロピーに
-// 閾値を持つので、固定の値を使いません。
+// fakeAWSCredentials は、AWS の検出器が必ず拾う形の偽の資格情報を乱数で作ります。一様な乱数では、検出器がまれに捨てる
+// 値が混じり、canary が走査器の不全と区別できずに落ちます。捨てる条件は2つで、どちらにも当たらない形だけを作ります。
+//
+//   - trufflehog は、ID が誤検知の語の一覧（大文字と小文字を区別しない4文字以上の語）のどれかを含むと捨てる。ID の乱数の
+//     部分は、英字を2文字ごとに数字で区切る。
+//   - trufflehog は ID と secret の、gitleaks は ID のエントロピーが下限に届かないと捨てる。乱数の文字を重ねない。
 func fakeAWSCredentials() string {
-	return fmt.Sprintf("[default]\naws_access_key_id = %s%s\naws_secret_access_key = %s\n",
-		"AK"+"IA", randomString("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", 16),
-		randomString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/+", 40))
+	digits, letters := randomDistinct("234567", 6), randomDistinct("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 10)
+	id := []byte("AK" + "IA" + digits[:1])
+	for i := range len(letters) / 2 {
+		id = append(id, letters[2*i], letters[2*i+1], digits[i+1])
+	}
+
+	return fmt.Sprintf("[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n",
+		id, randomDistinct("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/+", 40))
 }
 
 func fakeGitHubToken() string {
 	return fmt.Sprintf("token = %q\n", "gh"+"p_"+randomString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 36))
+}
+
+// randomDistinct は、alphabet から重ならない n 文字を乱数で選んで並べます。n は alphabet の長さ以下です。
+func randomDistinct(alphabet string, n int) string {
+	b, r := []byte(alphabet), make([]byte, n)
+	_, _ = rand.Read(r) // crypto/rand.Read は失敗しない（Go 1.24 以降）。
+	for i := range r {
+		j := i + int(r[i])%(len(b)-i)
+		b[i], b[j] = b[j], b[i]
+	}
+
+	return string(b[:n])
 }
 
 // randomString は、alphabet の文字を n 個、乱数で並べます。偏りは検出器のエントロピーの閾値に届く限り問いません。
