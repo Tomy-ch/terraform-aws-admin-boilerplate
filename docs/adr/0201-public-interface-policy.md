@@ -1,4 +1,4 @@
-# ADR-0201: 公開インターフェースは意図を表現し、Provider schemaを露出しない
+# ADR-0201: Public interfaces express intent and do not expose the Provider schema
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,7 +7,7 @@
 
 ## Context
 
-module interfaceをAWS Provider resourceの引数と対応付けて設計すると、実質的にProviderのschemaを再公開することになる。例えば次の形は、`aws_ecs_service` のschemaをそのまま利用者へ渡しているに等しい。
+Designing a module interface to map to the arguments of AWS Provider resources effectively republishes the Provider's schema. For example, the following shape is equivalent to handing the schema of `aws_ecs_service` straight to the user.
 
 ```hcl
 ecs_service = {
@@ -20,23 +20,23 @@ ecs_service = {
 }
 ```
 
-この形には次の問題がある。
+This shape has the following problems.
 
-- 利用者はAWS Providerのdocumentationを読まなければ設定できない（抽象化が存在しない）
-- 入力の組合せ空間がProviderのschemaと同等になり、テストできない
-- 内部resource構成を変更すると公開契約が壊れる（ADR-0202が成立しない）
-- 安全な既定値を維持できない（ADR-0301が成立しない）
-- 属性の意味がAWS側の都合で変化した場合、boilerplateが吸収できない
+- The user cannot configure it without reading the AWS Provider documentation (no abstraction exists)
+- The space of input combinations becomes equal to the Provider's schema, and cannot be tested
+- Changing the internal resource layout breaks the public contract (ADR-0202 does not hold)
+- Safe defaults cannot be maintained (ADR-0301 does not hold)
+- When the meaning of an attribute changes for AWS's reasons, the boilerplate cannot absorb it
 
-同様に、IAMを `actions = ["s3:GetObject", "s3:GetObjectVersion", ...]` の形で受け取ると、最小権限の保証主体が利用者側へ移る。
+Likewise, taking IAM in the form `actions = ["s3:GetObject", "s3:GetObjectVersion", ...]` moves the party that guarantees least privilege to the user's side.
 
 ## Decision
 
-### 入力
+### Input
 
-1. 公開variableは、AWS Providerのschemaではなく、ユースケース上の意味論で定義する。
-2. Provider resourceの引数と1:1対応する公開variableを原則として作らない。
-3. 利用者が宣言するのは「どのresourceをどう作るか」ではなく「何を実現したいか」とする。想定する形は次のとおり。
+1. Public variables are defined by the semantics of the use case, not by the AWS Provider schema.
+2. As a rule, do not create public variables that map 1:1 to the arguments of Provider resources.
+3. What the user declares is "what they want to achieve", not "which resources to create and how". The intended shape is as follows.
 
    ```hcl
    services = {
@@ -50,85 +50,85 @@ ecs_service = {
    }
    ```
 
-4. 権限は意味論で受け取り、必要なIAM Actionはboilerplate内部で導出する。
+4. Permissions are taken by semantics, and the boilerplate derives the required IAM Actions internally.
 
    ```hcl
    permissions = ["read"]
    ```
 
-   利用者へIAM Actionの列挙を要求する形を標準としない（ADR-0301）。
+   A shape that requires the user to enumerate IAM Actions is not the standard (ADR-0301).
 
-5. 役割の指定（例: `service_type = "web"`）から、ALB連携・health check・service構成・security group・log deliveryなどの構成を導出する。個別の有効化フラグを並べる形を標準としない。
-6. 公式推奨で一意に決まる値は、そもそも公開しない（ADR-0207）。公開するのは、利用者固有の要件に属する入力に限る。
+5. From the role specified (for example, `service_type = "web"`), configuration such as ALB integration, health checks, service configuration, security groups and log delivery is derived. A shape that lines up individual enable flags is not the standard.
+6. Values the official recommendation determines uniquely are not exposed at all (ADR-0207). Only inputs that belong to the user's own requirements are exposed.
 
-### 出力
+### Output
 
-7. outputは内部resourceの網羅的なexportを行わない。
-8. outputとして公開するのは、以下のいずれかに該当し、かつ具体的な接続先が説明できるものに限る。
+7. Outputs do not export internal resources exhaustively.
+8. What is exposed as an output is limited to values that fall under one of the following and whose concrete connection target can be explained.
 
-   - 他のサポート対象ユースケースとの接続に必要な識別子
-   - boilerplate外部のシステム（DNS、CI/CD、監視基盤など）との接続に必要な識別子
-   - 利用者が運用上参照する必要がある、安定した論理的な値
+   - An identifier needed to connect to another supported use case
+   - An identifier needed to connect to a system outside the boilerplate (DNS, CI/CD, monitoring platforms, and so on)
+   - A stable, logical value the user needs to refer to in operations
 
-9. 各outputは、それを必要とする接続ユースケースとともに正当化する。「あると便利」を理由に追加しない。
-10. ARNやIDを公開する場合も、公開するのは「その識別子が表す役割」であり、内部resourceの構成ではない。命名は役割ベースとする（例: `alb_dns_name` は可、`aws_lb_main_dns_name` のような内部address由来の命名は不可）。
-11. デバッグ目的の情報は公開契約としない。内部状態の観測はTerraform stateおよびAWS側の観測手段で行う。
-12. outputの追加・削除・意味変更は公開契約の変更として扱う（ADR-0202）。
+9. Each output is justified together with the connecting use case that needs it. Do not add one because it "would be convenient".
+10. When an ARN or ID is exposed, what is exposed is "the role that identifier represents", not the internal resource layout. Naming is role-based (for example, `alb_dns_name` is allowed; naming derived from an internal address, such as `aws_lb_main_dns_name`, is not).
+11. Information for debugging is not part of the public contract. Internal state is observed through Terraform state and AWS-side means of observation.
+12. Adding, removing or changing the meaning of an output is treated as a change to the public contract (ADR-0202).
 
-### 例外
+### Exceptions
 
-13. 本ADRの例外は、当該ユースケースのADRに、露出する属性・理由・代替案・見直し条件を記録した場合に限り認める。例外を暗黙に導入しない。
+13. An exception to this ADR is allowed only when the ADR of the use case records the exposed attribute, the reason, the alternatives and the conditions for revisiting. Do not introduce an exception implicitly.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Provider schemaをそのまま通す（pass-through）
+### Option A: Pass the Provider schema through as is (pass-through)
 
-実装コストは最小で、Providerの新機能へ即応できる。ただし抽象化が存在せず、ADR-0101が掲げる保証（安全なdefault、テスト可能性、認知負荷の低減）のいずれも成立しない。
+The implementation cost is minimal, and new Provider features are available immediately. But no abstraction exists, and none of the guarantees ADR-0101 sets out (safe defaults, testability, reduced cognitive load) holds.
 
-### 案B: 意味論的interfaceを基本としつつ、内部resourceへの部分的な直接設定を併置する
+### Option B: A semantic interface as the base, with partial direct settings on internal resources alongside it
 
-移行が容易で個別要求へ対応しやすいが、直接設定経路が既定の利用形態になりやすく、実質的に案Aへ収束する。Generic Escape Hatchの禁止（ADR-0204）とも整合しない。
+Migration is easy and individual requests are easy to meet, but the direct-setting path tends to become the default way of use, and it effectively converges to Option A. It is also inconsistent with the prohibition of Generic Escape Hatches (ADR-0204).
 
-### 案C: 内部resourceの全属性をoutputとして公開する
+### Option C: Expose every attribute of internal resources as outputs
 
-利用者の観測性は最大化されるが、内部構成が公開契約へ固定され、ADR-0202が成立しない。
+The user's observability is maximized, but the internal layout is fixed into the public contract, and ADR-0202 does not hold.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: pass-through | 案B: 併置 | 案C: 全output公開 | 採用案: 意味論的契約 |
+| Axis | Option A: pass-through | Option B: alongside | Option C: expose all outputs | Adopted: semantic contract |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 低 | 中 | 高 |
-| Testability | 低 | 低 | 中 | 高 |
-| Contract Clarity | 低 | 低 | 中 | 高 |
-| Cognitive Load | 高 | 高 | 中 | 低 |
-| Upgradeability | 低 | 低 | 低 | 高 |
-| Maintainability | 中（追従は容易） | 低 | 低 | 高 |
+| Security | Low | Low | Medium | High |
+| Testability | Low | Low | Medium | High |
+| Contract Clarity | Low | Low | Medium | High |
+| Cognitive Load | High | High | Medium | Low |
+| Upgradeability | Low | Low | Low | High |
+| Maintainability | Medium (following is easy) | Low | Low | High |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- Providerの新機能へ設定変更なしで即応できること
-- 利用者が内部resourceを直接調整できること
-- 内部resourceの網羅的な観測をoutput経由で行えること
+- Using new Provider features immediately without a configuration change
+- The user adjusting internal resources directly
+- Observing internal resources exhaustively through outputs
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 公開variableとoutputが、AWS Providerのschemaから独立した意味論で定義されていること
-- 保証しないこと: Providerが提供する全機能へのアクセス手段
+- Guaranteed: public variables and outputs are defined by semantics independent of the AWS Provider schema
+- Not guaranteed: a means of access to every feature the Provider offers
 
-## 検証方法
+## Verification
 
-- Contract Test: 公開variableとoutputのschemaをsnapshotとして固定し、意図しない追加・削除・型変更を検出する。
-- Static Analysis: 公開variable名がProvider resourceの引数名と一致するパターンを検出し、警告する。
-- Policy Test: 意味論的入力（例: `permissions`）から生成されたIAM policyが、想定するActionの集合と一致することを検証する。
-- Unit Test: 役割指定（例: `service_type`）から導出される構成が、planレベルで期待どおりであることを検証する。
+- Contract Test: fix the schema of public variables and outputs as a snapshot, and detect unintended additions, removals and type changes.
+- Static Analysis: detect patterns where a public variable name matches the argument name of a Provider resource, and warn.
+- Policy Test: verify that the IAM policy generated from a semantic input (for example, `permissions`) matches the intended set of Actions.
+- Unit Test: verify at the plan level that the configuration derived from a role specification (for example, `service_type`) is as expected.
 
-## 影響
+## Consequences
 
-- Providerの新機能はboilerplate側の設計判断を経てから公開される。
-- 利用者はAWS Providerのdocumentationを読まずに設定できる状態を目標とする。
-- 内部実装の変更自由度が確保される（ADR-0202）。
+- New Provider features are exposed only after a design decision on the boilerplate side.
+- The goal is a state where the user can configure without reading the AWS Provider documentation.
+- Freedom to change the internal implementation is secured (ADR-0202).
 
-## 見直し条件
+## Conditions for revisiting
 
-- 意味論的抽象では表現できないユースケース要求が、複数ユースケースで反復した場合
-- outputに関する例外が特定ユースケースで累積し、実質的な内部構成の公開へ近づいた場合
+- When use case requirements that semantic abstraction cannot express recur across several use cases
+- When exceptions about outputs accumulate in a particular use case and approach an effective exposure of the internal layout

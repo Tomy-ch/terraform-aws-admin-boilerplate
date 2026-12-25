@@ -463,7 +463,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 			assert.Equal(t, 0, code, errOut)
 			var got map[string]map[string]string
 			require.NoError(t, json.Unmarshal([]byte(out), &got), "binary が判定しなければ何も出ない: %q", out)
-			assert.Equal(t, msgGuardStale, got["hookSpecificOutput"]["additionalContext"], "古い binary の知らせは binary が判定したときだけ出る")
+			assert.Equal(t, staleLaunched, got["hookSpecificOutput"]["additionalContext"], "古い binary の知らせは binary が判定したときだけ出る")
 		})
 
 		t.Run("古い binary が当たらないと判定すれば、知らせだけの JSON を返して 0", func(t *testing.T) {
@@ -471,7 +471,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 			root := tree(t)
 			code, out, errOut := run(t, root, payload(root, "git status"), "AGENT_HOOK_TEST_BUILD_ID=stale")
 			assert.Equal(t, 0, code, errOut)
-			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"`+msgGuardStale+`"}}`, out)
+			assert.JSONEq(t, `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"`+staleLaunched+`"}}`, out)
 		})
 
 		t.Run("古い binary が deny すれば、deny と知らせの2行を返して 2", func(t *testing.T) {
@@ -483,7 +483,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 			lines := strings.Split(strings.TrimSuffix(errOut, "\n"), "\n")
 			require.Len(t, lines, 2, errOut)
 			assert.True(t, strings.HasPrefix(lines[0], "command-guard: git.rebase: "), errOut)
-			assert.Equal(t, msgGuardStale, lines[1])
+			assert.Equal(t, staleLaunched, lines[1], "起動部の木の binary が古ければ、作り直しを起動したことを添える")
 		})
 	})
 
@@ -519,3 +519,6 @@ func TestGeneratedHookCommand(t *testing.T) {
 		})
 	})
 }
+
+// staleLaunched は、起動部の木の binary（その木の tmp/bin/agent-hook）が古いときの知らせ。作り直しを起動したことを言う。
+const staleLaunched = msgGuardRebuild

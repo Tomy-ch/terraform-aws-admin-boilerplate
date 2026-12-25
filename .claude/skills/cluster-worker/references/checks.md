@@ -44,8 +44,8 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   `.claude/settings.json`) and `make makefiles-readme-apply` (the generated region of `.makefiles/README.md`), and stack
   the generated files in the same PR. If you forget, `agent-rules-check`, `makefiles-readme-check` and `skill-lint` fail,
   and the gate fails with them.
-- When you add a pattern-rule entry point (`<接頭辞>%`) to make, check the two readers. `skill-lint` reads `%` as any
-  string, so `make <接頭辞><何でも>` passes as a real reference, and the Codex rules do not forbid prefixed spellings, so
+- When you add a pattern-rule entry point (`<prefix>%`) to make, check the two readers. `skill-lint` reads `%` as any
+  string, so `make <prefix><anything>` passes as a real reference, and the Codex rules do not forbid prefixed spellings, so
   a prohibition can be bypassed. Put the prefix in one .mk variable and make both tools read it from there.
 - When you add a Go function, add the matching Test. `test-mapping` fails otherwise, and the other checks and the gate
   that call it fail with it. Do not write another test's name as the reason in `t.Skip` (test-mapping fails it). The
@@ -119,7 +119,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
     a reason to hurry, hold it, and write in the PR body the date the digest reaches the window.
   - Running `make mise-lock` bare writes `checksum_source` into the lock and `make versions-check` fails. Run it as
     `MISE_USE_VERSIONS_HOST=0 make mise-lock`.
-  - `make tool-cooldown-outdated` run bare prints only counts. Add `OUT=<ファイル>` if you need the list.
+  - `make tool-cooldown-outdated` run bare prints only counts. Add `OUT=<file>` if you need the list.
   - Upgrading only opa fails the check that requires a match with Conftest's built-in OPA. Hold it until Conftest
     catches up.
   - A bypass key is the `mise.toml` key itself. Before the expiry, you may remove the row before the window opens (the
@@ -175,7 +175,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 
 ## 7. Mutation (a temporary rewrite to see a check fail)
 
-- After the commit, apply it to a copy made with `git archive HEAD | tar -x -C <置き場>`, and run serially. Do not apply
+- After the commit, apply it to a copy made with `git archive HEAD | tar -x -C <destination>`, and run serially. Do not apply
   it to the working tree and revert.
 - **Confirm with `git diff` that the mutation landed before reading the verdict.** A replacement tool can silently do
   nothing.
@@ -194,7 +194,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 - `rg` skips hidden directories (`.makefiles`, `.github`, `.claude`). To count over everything, use `--hidden` or
   `git grep -c '<pat>' <ref> -- ':!tmp'`. **Do not say "none" from truncated output (`| head`).** Count, or read
   without truncating, and state how far you counted.
-- `sd` reads a search term starting with `-` as a flag (`sd -F -- '<旧>' '<新>' <file>`). A newline in the search term of
+- `sd` reads a search term starting with `-` as a flag (`sd -F -- '<old>' '<new>' <file>`). A newline in the search term of
   `sd -F` silently matches zero times and exits 0. For line units, match with a `(?m)^…$` regular expression, and count
   the matches afterwards.
 - Long Python containing Japanese can fail with UTF-8 errors when passed via `-c` or a heredoc. Put a .py in the
@@ -206,7 +206,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 - The Bash tool's safety check can block heredocs and `bash -c` containing `$$(` or `rm`. Rewrite `$$(...)` in .mk with
   the Edit tool, and put long drafts in a file before using them. Run rm alone with a literal path.
 - Under isolation, if compound commands containing `.github` in a path, or commands naming gitleaks, are blocked, put a
-  small .sh in the scratchpad and run it as `bash <絶対パス> <対象>`.
+  small .sh in the scratchpad and run it as `bash <absolute-path> <target>`.
 - `grep -c` returns exit 1 on zero matches and stops a `&&` chain. macOS grep has no `-P`. Use `rg`.
 - make 3.81 quirks: it does not accept target-specific `override export`. `$*` is empty in pattern-specific variables.
   Command-line values beat per-target assignments, so writing `X: export X = …` with the same name fails recursively

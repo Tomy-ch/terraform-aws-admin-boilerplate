@@ -40,22 +40,22 @@ organization-baseline/ADR-0101 決定7 は、EC2 の declarative policy（`ec2-d
    <!-- sonarcloud:replace-end -->
 7. make の入口 `setup-organization-baseline-ec2-report`・`-check`・`-cancel`（`scripts/aws/setup`）は、資格情報が report の role のセッションで、組織の管理アカウントであることを書き込みの前に確かめる。`-check` は、`setup-organization-baseline-ec2-report` が出した report の ID を受け、その report の Bucket と対象が一致しなければ落とす。最新の report を選ぶと、開始を打ち忘れたときに前回の `complete` を通すためである。判定の規則は手順書（`docs/setup/organization-baseline.md` 3.15）と `scripts/aws/setup` の Go のテストが持つ。
 
-## ネイティブ統合で解けない理由
+## Why native integration cannot solve it
 
 Organizations のコンソールは report を始めて30日見せるが、出力先の Bucket と書き込みの権限は利用者が用意する。コンソールは report と `ec2-defaults` の値の突き合わせを行わない。
 
-## 入出力
+## Inputs and outputs
 
 - 入力: `ec2_report_manage_role_arn`（`deployment-identity` の `ec2_report_manage_role_arn`）、`ec2_report_plan_role_arn`（`deployment-identity` の `plan_role_arn`）
 - 出力: `ec2_report`（Bucket の名前と ARN、role の ARN、鍵の alias の名前。名前から組み plan で決まる）。`deployment-identity` が管理アカウントの apply-identity の権限と apply の role の Deny に使い、人が report の profile の `role_arn` に写す
 
-## 失敗時の扱い
+## Failure handling
 
 - report の書き込みが拒まれたとき（`-check` が object を見つけない）: Bucket Policy の書き手と TLS と暗号化の Deny、または Key Policy の名指しが原因の候補になる。組織の trail は S3 の data event を記録しないので、拒否された要求は記録に残らない。切り分けは人の判断に返し、Deny を弱める変更をその場で行わない
 - report を始めた資格情報の失効の後に書き込みが通るかは、公式文書が述べない。落ちたら、連鎖の引き受けではセッションを1時間より延ばせないので、人の判断に返す
 - `-check` の判定が ❌ のとき: 1-4 の行（status・アカウントの数・失敗したアカウント・object）は report をやり直す。属性の行は、付けると変わる属性で、扱いを付け先を広げる Pull Request に書く（手順書 3.15）
 
-## 業務要件の変更で修正が必要にならない理由
+## Why business requirement changes do not require modification
 
 report の対象（アカウントか OU）は入口の引数で、`ec2-defaults` の属性は `internal/organization/policies.tf` を入口が読む。付け先や属性が変わっても、Bucket・鍵・role は変わらない。
 

@@ -36,10 +36,10 @@ lead checks it before approving.
 
 ## 3. Scope
 
-- A response round declares `<最後のレビューの commit>...HEAD` as a new scope (`AGENTS.md`).
+- A response round declares `<last-reviewed-commit>...HEAD` as a new scope (`AGENTS.md`).
 - On a branch that has merged in the release line, do not start from the parent of the first commit (other PRs' work
   gets in). When unreviewed commits exist both before and after the merge-in, view
-  `<最後のレビューの head>..<取り込みの直前の head>` as one scope, and view the fixes after the merge-in (including how
+  `<last-reviewed-head>..<head-before-merge>` as one scope, and view the fixes after the merge-in (including how
   the conflicts were resolved) as a separate scope.
 - When you want to show only your own fixes, excluding the merged-in code of the new line, build a patch with
   `git diff --no-index` that sets only the before and after of the fixes side by side, and pass that.
@@ -69,7 +69,7 @@ lead checks it before approving.
 - Pass the verifier only the claim and the location, not the finder's reasoning. If you ask "did this commit introduce
   it", also pass the verifier the start of the scope.
 - Write the reason for each finding you do not adopt in the PR body.
-- For findings whose classification is decided by approved ADR wording, do not reject them on the basis of the wording;
+- For findings whose classification is decided by approved ADR wording, do not adopt them, and give the wording as the reason;
   write a reason for each one in the impl review section of the body. If you want to change it, raise it separately as
   an ADR revision.
 - If review finds a sentence broader than or conflicting with approved ADR wording, raise a fix proposal to the lead

@@ -184,7 +184,7 @@ env ごとに次を行う。
 
 - **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` Step 9 の行）。閉じるキーワードが効くのは、
   base が既定のブランチのときだけである。merge の後に issue の状態を読み、merge 可の報告の判定が完了で、まだ開いていれば
-  completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らせた worker が書く。
+  completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
   コメントする。
 - 合図の台帳を照らし、渡した worker に merge・昇格の結果を知らせる。

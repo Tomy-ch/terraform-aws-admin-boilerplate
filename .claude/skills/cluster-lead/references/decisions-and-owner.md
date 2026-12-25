@@ -113,7 +113,7 @@ another model's recommendation; **always wait for the owner to return**.
 The procedure is as follows.
 
 1. Relay the owner's words as is to every worker. Make a proxy section in the ledger, and add, in the order they occur,
-   what was decided, what the owner should choose on return, what was handed out, and the commands run.
+   what was decided, what the owner should choose on return, what was handed out, and the commands to run.
 2. Decide "Everything else" judgments on the recommendation. For anything where recommendations split, the grounds are
    weak, or the official documents disagree, give the material to another company's model (Codex; the procedure is
    `.claude/skills/impl-review/references/codex-run.md`), have it produce a recommendation, and use that as material

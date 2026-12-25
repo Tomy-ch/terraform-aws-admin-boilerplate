@@ -344,16 +344,36 @@ func Test_roleSuffixOf(t *testing.T) {
 	}
 }
 
+// kindNames は、種別の名前を順に返します。
+func kindNames(kinds []cientry.Kind) []string {
+	out := make([]string, len(kinds))
+	for i, k := range kinds {
+		out[i] = k.Name
+	}
+	return out
+}
+
+// keepKinds は、登録簿の種別のうち keep が真のものを順に返します。
+func keepKinds(keep func(cientry.Kind) bool) []cientry.Kind {
+	var kinds []cientry.Kind
+	for _, k := range cientry.Kinds() {
+		if keep(k) {
+			kinds = append(kinds, k)
+		}
+	}
+	return kinds
+}
+
+// assertDisjoint は、a の名前がどれも b に無いことを確かめます。
+func assertDisjoint(t *testing.T, a, b []string) {
+	t.Helper()
+	for _, n := range a {
+		assert.NotContains(t, b, n)
+	}
+}
+
 func Test_splitEnvKinds(t *testing.T) {
 	t.Parallel()
-
-	names := func(kinds []cientry.Kind) []string {
-		out := make([]string, len(kinds))
-		for i, k := range kinds {
-			out[i] = k.Name
-		}
-		return out
-	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -364,17 +384,15 @@ func Test_splitEnvKinds(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, shared)
 			require.NotEmpty(t, other)
-			for _, k := range shared {
-				assert.NotContains(t, names(other), k.Name)
-			}
-			assert.ElementsMatch(t, names(cientry.Kinds()), append(names(shared), names(other)...))
+			assertDisjoint(t, kindNames(shared), kindNames(other))
+			assert.ElementsMatch(t, kindNames(cientry.Kinds()), append(kindNames(shared), kindNames(other)...))
 		})
 
 		t.Run("apply と environment を共有するのは hold と reimport だけ", func(t *testing.T) {
 			t.Parallel()
 			shared, _, err := splitEnvKinds(cientry.Kinds())
 			require.NoError(t, err)
-			assert.Equal(t, []string{cientry.Hold, cientry.Reimport}, names(shared))
+			assert.Equal(t, []string{cientry.Hold, cientry.Reimport}, kindNames(shared))
 		})
 
 		t.Run("初期化された変数は登録簿を分けたものと同じ", func(t *testing.T) {
@@ -399,13 +417,7 @@ func Test_splitEnvKinds(t *testing.T) {
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {
 				t.Parallel()
-				var kinds []cientry.Kind
-				for _, k := range cientry.Kinds() {
-					if c.keep(k) {
-						kinds = append(kinds, k)
-					}
-				}
-				_, _, err := splitEnvKinds(kinds)
+				_, _, err := splitEnvKinds(keepKinds(c.keep))
 				require.ErrorIs(t, err, errKindSplit)
 				assert.Contains(t, err.Error(), c.want)
 			})
