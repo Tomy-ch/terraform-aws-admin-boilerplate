@@ -38,7 +38,7 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 	dir := filepath.Join(root, workflowsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, 0, xerrors.Wrapf(err, "%s の読み取り", workflowsDir)
+		return nil, 0, xerrors.Wrapf(err, readFailedFormat, workflowsDir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -53,7 +53,7 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 	for _, path := range workflow.SelectFiles(names, dir) {
 		src, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return nil, 0, xerrors.Wrapf(err, "%s の読み取り", path)
+			return nil, 0, xerrors.Wrapf(err, readFailedFormat, path)
 		}
 		rel, _ := filepath.Rel(root, path)
 		rendered, n, err := renderSetLines(string(src), b, slices.Contains(applyPaths, rel))
@@ -71,69 +71,91 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 // renderSetLines は、1つの workflow の印を持つ行を生成し直した本文と、印の数を返します。isApply は apply の
 // workflow であることで、そのとき on.push.branches は印を持たずに [renderApplyTriggers] が生成する。
 func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
-	lines := strings.Split(src, "\n")
-	var applyStart int
+	r := &setLineRenderer{lines: strings.Split(src, "\n"), b: b, isApply: isApply}
 	if isApply {
-		start, _, err := pushBranchesItems(lines)
+		start, _, err := pushBranchesItems(r.lines)
 		if err != nil {
 			return "", 0, err
 		}
-		applyStart = start - 1
+		r.applyStart = start - 1
 	}
-	var (
-		out   []string
-		marks int
-		keys  int
-		loose int
-	)
-	for i := 0; i < len(lines); i++ {
-		l := lines[i]
-		code, comment := workflow.StripComment(l)
+	loose := 0
+	for i := 0; i < len(r.lines); {
+		code, comment := workflow.StripComment(r.lines[i])
 		if branchesLoose.MatchString(code) {
 			loose++
 		}
-		mark := ""
-		if m := workflow.SetMarker.FindStringSubmatch(comment); m != nil && strings.TrimSpace(code) != "" {
-			mark = m[1]
+		next, err := r.line(i, code, comment)
+		if err != nil {
+			return "", 0, err
 		}
-		if mark != "" && isApply {
-			return "", 0, xerrors.Wrapf(errBranchSet, "%d 行目: apply の workflow には印を置けません（起動条件は job の environment から生成します）", i+1)
-		}
-		switch {
-		case branchesLine.MatchString(code):
-			keys++
-			if mark == "" {
-				if isApply && i == applyStart {
-					out = append(out, l)
-					continue
-				}
-				return "", 0, xerrors.Wrapf(errBranchSet, "%d 行目: 印 `# branch-set: <集合>` の無い branches の一覧があります", i+1)
-			}
-			items, next, err := renderBranchesItems(lines, i, code, b, mark)
-			if err != nil {
-				return "", 0, err
-			}
-			out = append(out, l)
-			out = append(out, items...)
-			marks++
-			i = next - 1
-		case mark != "" && ifLine.MatchString(code):
-			rendered, err := renderIfLine(code, b, mark)
-			if err != nil {
-				return "", 0, xerrors.Wrapf(err, "%d 行目", i+1)
-			}
-			out = append(out, rendered+comment)
-			marks++
-		case mark != "":
-			return "", 0, xerrors.Wrapf(errBranchSet, "%d 行目: 印は branches か if: の行にだけ置けます", i+1)
-		default:
-			out = append(out, l)
-		}
+		i = next
 	}
-	if keys != loose {
-		return "", 0, xerrors.Wrapf(errBranchSet, "branches のキーを %d 件読みましたが、字面では %d 件あります。読めない書き方があります", keys, loose)
+	if r.keys != loose {
+		return "", 0, xerrors.Wrapf(errBranchSet, "branches のキーを %d 件読みましたが、字面では %d 件あります。読めない書き方があります", r.keys, loose)
 	}
-	return strings.Join(out, "\n"), marks, nil
+	return strings.Join(r.out, "\n"), r.marks, nil
+}
+
+// setLineRenderer は、[renderSetLines] が1つの workflow を読む途中の状態。applyStart は、apply の workflow の
+// on.push.branches のキーの行の位置である。
+type setLineRenderer struct {
+	lines      []string
+	b          branches
+	isApply    bool
+	applyStart int
+	out        []string
+	marks      int
+	keys       int
+}
+
+// line は、i 行目（コメントを除いた字面 code とコメント comment）を生成し直して out へ足し、次に読む行の位置を
+// 返します。印を置けない行の印は失敗する。
+func (r *setLineRenderer) line(i int, code, comment string) (int, error) {
+	mark := ""
+	if m := workflow.SetMarker.FindStringSubmatch(comment); m != nil && strings.TrimSpace(code) != "" {
+		mark = m[1]
+	}
+	if mark != "" && r.isApply {
+		return 0, xerrors.Wrapf(errBranchSet, "%d 行目: apply の workflow には印を置けません（起動条件は job の environment から生成します）", i+1)
+	}
+	switch {
+	case branchesLine.MatchString(code):
+		r.keys++
+		return r.branchesKey(i, code, mark)
+	case mark != "" && ifLine.MatchString(code):
+		rendered, err := renderIfLine(code, r.b, mark)
+		if err != nil {
+			return 0, xerrors.Wrapf(err, "%d 行目", i+1)
+		}
+		r.out = append(r.out, rendered+comment)
+		r.marks++
+	case mark != "":
+		return 0, xerrors.Wrapf(errBranchSet, "%d 行目: 印は branches か if: の行にだけ置けます", i+1)
+	default:
+		r.out = append(r.out, r.lines[i])
+	}
+	return i + 1, nil
+}
+
+// branchesKey は、i 行目の branches のキーの行と、その下の一覧を集合 mark の展開で生成し直して out へ足し、一覧の
+// 次の行の位置を返します。印の無いキーは、apply の workflow の on.push.branches のほかは失敗する。
+func (r *setLineRenderer) branchesKey(i int, code, mark string) (int, error) {
+	if mark == "" {
+		if r.isApply && i == r.applyStart {
+			r.out = append(r.out, r.lines[i])
+			return i + 1, nil
+		}
+		return 0, xerrors.Wrapf(errBranchSet, "%d 行目: 印 `# branch-set: <集合>` の無い branches の一覧があります", i+1)
+	}
+	items, next, err := renderBranchesItems(r.lines, i, code, r.b, mark)
+	if err != nil {
+		return 0, err
+	}
+	r.out = append(r.out, r.lines[i])
+	r.out = append(r.out, items...)
+	r.marks++
+	return next, nil
 }
 
 // renderBranchesItems は、at 行の branches のキーの下の一覧を、集合 set の展開で置き換えた行と、一覧の次の行の
@@ -190,39 +212,51 @@ func renderIfLine(code string, b branches, set string) (string, error) {
 	}
 	switch set {
 	case setDeploy:
-		found := workflow.ContainsSet.FindAllStringSubmatchIndex(code, -1)
-		if len(found) != 1 {
-			return "", xerrors.Wrapf(errBranchSet, "印 deploy の行には contains(fromJSON('[...]'), <ref>) がちょうど1つ要ります（%d 件）", len(found))
-		}
-		array, err := jsonArray(b.DeployNames())
-		if err != nil {
-			return "", err
-		}
-		f := found[0]
-		return code[:f[2]] + array + code[f[3]:], nil
+		return renderDeploySet(code, b)
 	case setLines:
-		found := workflow.PrefixGroup.FindAllStringIndex(code, -1)
-		if len(found) != 1 {
-			return "", xerrors.Wrapf(errBranchSet, "印 lines の行には (startsWith(<ref>, '<接頭辞>') || ...) の群がちょうど1つ要ります（%d 件）", len(found))
-		}
-		f := found[0]
-		group := code[f[0]:f[1]]
-		var ctx string
-		for _, m := range startsCtx.FindAllStringSubmatch(group, -1) {
-			if ctx != "" && !strings.EqualFold(m[1], ctx) {
-				return "", xerrors.Wrapf(errBranchSet, "startsWith の群が別の context（%s と %s）を比べています", ctx, m[1])
-			}
-			if ctx == "" {
-				ctx = m[1]
-			}
-		}
-		prefixes := b.Lines.Prefixes()
-		if len(prefixes) == 0 {
-			return "", xerrors.Wrap(errBranchSet, "集合 lines の展開が0件です")
-		}
-		return code[:f[0]] + prefixExpression(ctx, prefixes) + code[f[1]:], nil
+		return renderLinesSet(code, b)
 	}
 	return "", xerrors.Wrapf(errBranchSet, "if: の行に置ける印は %s と %s です（%q）", setDeploy, setLines, set)
+}
+
+// renderDeploySet は、if: の行の contains(fromJSON('[...]'), <ref>) の配列を、デプロイブランチの名前で書き換えます。
+// その項がちょうど1つでなければ失敗する。
+func renderDeploySet(code string, b branches) (string, error) {
+	found := workflow.ContainsSet.FindAllStringSubmatchIndex(code, -1)
+	if len(found) != 1 {
+		return "", xerrors.Wrapf(errBranchSet, "印 deploy の行には contains(fromJSON('[...]'), <ref>) がちょうど1つ要ります（%d 件）", len(found))
+	}
+	array, err := jsonArray(b.DeployNames())
+	if err != nil {
+		return "", err
+	}
+	f := found[0]
+	return code[:f[2]] + array + code[f[3]:], nil
+}
+
+// renderLinesSet は、if: の行の (startsWith(<ref>, '<prefix>') || ...) の群を、線の接頭辞で書き換えます。群が
+// ちょうど1つでないとき、群が別の context を比べるとき、接頭辞が0件のときは失敗する。
+func renderLinesSet(code string, b branches) (string, error) {
+	found := workflow.PrefixGroup.FindAllStringIndex(code, -1)
+	if len(found) != 1 {
+		return "", xerrors.Wrapf(errBranchSet, "印 lines の行には (startsWith(<ref>, '<接頭辞>') || ...) の群がちょうど1つ要ります（%d 件）", len(found))
+	}
+	f := found[0]
+	group := code[f[0]:f[1]]
+	var ctx string
+	for _, m := range startsCtx.FindAllStringSubmatch(group, -1) {
+		if ctx != "" && !strings.EqualFold(m[1], ctx) {
+			return "", xerrors.Wrapf(errBranchSet, "startsWith の群が別の context（%s と %s）を比べています", ctx, m[1])
+		}
+		if ctx == "" {
+			ctx = m[1]
+		}
+	}
+	prefixes := b.Lines.Prefixes()
+	if len(prefixes) == 0 {
+		return "", xerrors.Wrap(errBranchSet, "集合 lines の展開が0件です")
+	}
+	return code[:f[0]] + prefixExpression(ctx, prefixes) + code[f[1]:], nil
 }
 
 func prefixExpression(ctx string, prefixes []string) string {
@@ -279,7 +313,7 @@ func checkRefLiterals(root string) (int, error) {
 	for _, path := range files {
 		src, err := os.ReadFile(filepath.Clean(path))
 		if err != nil {
-			return 0, xerrors.Wrapf(err, "%s の読み取り", path)
+			return 0, xerrors.Wrapf(err, readFailedFormat, path)
 		}
 		rel, _ := filepath.Rel(root, path)
 		exprs, err := expressions(string(src))
@@ -310,7 +344,7 @@ func expressionFiles(root string) ([]string, error) {
 	dir := filepath.Join(root, workflowsDir)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", workflowsDir)
+		return nil, xerrors.Wrapf(err, readFailedFormat, workflowsDir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -330,7 +364,7 @@ func expressionFiles(root string) ([]string, error) {
 		return nil
 	})
 	if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", actionsDir)
+		return nil, xerrors.Wrapf(err, readFailedFormat, actionsDir)
 	}
 	return files, nil
 }
@@ -345,87 +379,113 @@ type expression struct {
 // 文字列なので、`#` を含めて生のまま読む。それ以外のコメントは読まない。印 `# branch-set:` の if: の行は、生成した
 // 項を除く。
 func expressions(src string) ([]expression, error) {
-	lines := strings.Split(src, "\n")
-	var (
-		out        []expression
-		opens, ifs int
-		readOpens  int
-		readIfs    int
-	)
-	for i := 0; i < len(lines); i++ {
-		code, comment := workflow.StripComment(lines[i])
-		if strings.TrimSpace(code) == "" {
-			continue
+	s := &exprScanner{lines: strings.Split(src, "\n")}
+	for i := 0; i < len(s.lines); {
+		next, err := s.line(i)
+		if err != nil {
+			return nil, err
 		}
-		opens += len(exprOpen.FindAllString(code, -1))
-		if ifLoose.MatchString(code) {
-			ifs++
-		}
-		if explicitKey.MatchString(code) {
-			return nil, xerrors.Wrapf(errExpression, "%d 行目: 明示的なキー（`? `）の書き方は読めません", i+1)
-		}
-		col := keyColumn(code)
-		m := ifLine.FindStringSubmatch(code)
-		if m == nil {
-			value, err := unquotedValue(code, col)
-			if err != nil {
-				return nil, xerrors.Wrapf(err, "%d 行目", i+1)
-			}
-			for _, e := range exprSpans(value) {
-				out = append(out, expression{line: i + 1, text: e})
-				readOpens++
-			}
-			if blockScalar.MatchString(code) {
-				body, next := blockBody(lines, i+1, blockColumn(code, col))
-				for j, l := range body {
-					opens += len(exprOpen.FindAllString(l, -1))
-					for _, e := range exprSpans(l) {
-						out = append(out, expression{line: i + 2 + j, text: e})
-						readOpens++
-					}
-				}
-				i = next - 1
-			}
-			continue
-		}
-		readIfs++
-		at := i + 1
-		value := strings.TrimSpace(m[2])
-		if blockScalar.MatchString(code) {
-			body, next := blockBody(lines, i+1, col)
-			// opens と readOpens を同じ字面から数えるので、ここは突き合わせにならない。本文はまるごと1つの式として
-			// 読むので、閉じない `${{` や包みの外の字面は refComparisons の exprBody が失敗させる。
-			for _, l := range body {
-				n := len(exprOpen.FindAllString(l, -1))
-				opens += n
-				readOpens += n
-			}
-			value = strings.Join(body, "\n")
-			i = next - 1
-		} else {
-			folded, next, err := foldedScalar(lines, i, value, col)
-			if err != nil {
-				return nil, xerrors.Wrapf(err, "%d 行目", at)
-			}
-			for _, l := range lines[i+1 : next] {
-				opens += len(exprOpen.FindAllString(l, -1))
-			}
-			value = folded
-			readOpens += len(exprSpans(value))
-			i = next - 1
-		}
-		if mark := workflow.SetMarker.FindStringSubmatch(comment); mark != nil {
-			value = workflow.WithoutGenerated(value, mark[1])
-		}
-		out = append(out, expression{line: at, text: value})
+		i = next
 	}
-	if opens != readOpens {
-		return nil, xerrors.Wrapf(errExpression, "`${{` を %d 件読みましたが、字面では %d 件あります。閉じていない式があります", readOpens, opens)
+	if s.opens != s.readOpens {
+		return nil, xerrors.Wrapf(errExpression, "`${{` を %d 件読みましたが、字面では %d 件あります。閉じていない式があります", s.readOpens, s.opens)
 	}
-	if ifs != readIfs {
-		return nil, xerrors.Wrapf(errExpression, "if: を %d 件読みましたが、字面では %d 件あります。読めない書き方があります", readIfs, ifs)
+	if s.ifs != s.readIfs {
+		return nil, xerrors.Wrapf(errExpression, "if: を %d 件読みましたが、字面では %d 件あります。読めない書き方があります", s.readIfs, s.ifs)
 	}
-	return out, nil
+	return s.out, nil
+}
+
+// exprScanner は、[expressions] が読んだ式と、字面から数えた `${{` と if: の件数（opens・ifs）と、式として読んだ
+// 件数（readOpens・readIfs）を持つ。
+type exprScanner struct {
+	lines      []string
+	out        []expression
+	opens, ifs int
+	readOpens  int
+	readIfs    int
+}
+
+// line は、i 行目から始まる値の式を読み、次に読む行の位置を返します。明示的なキーの行は失敗する。
+func (s *exprScanner) line(i int) (int, error) {
+	code, comment := workflow.StripComment(s.lines[i])
+	if strings.TrimSpace(code) == "" {
+		return i + 1, nil
+	}
+	s.opens += len(exprOpen.FindAllString(code, -1))
+	if ifLoose.MatchString(code) {
+		s.ifs++
+	}
+	if explicitKey.MatchString(code) {
+		return 0, xerrors.Wrapf(errExpression, "%d 行目: 明示的なキー（`? `）の書き方は読めません", i+1)
+	}
+	col := keyColumn(code)
+	m := ifLine.FindStringSubmatch(code)
+	if m == nil {
+		return s.plainLine(i, code, col)
+	}
+	return s.ifValue(i, code, comment, strings.TrimSpace(m[2]), col)
+}
+
+// plainLine は、if: でない i 行目の値の中の `${{ }}` を式として読みます。値がブロックスカラーなら、その本文の
+// 中の `${{ }}` も読み、本文の次の行の位置を返す。
+func (s *exprScanner) plainLine(i int, code string, col int) (int, error) {
+	value, err := unquotedValue(code, col)
+	if err != nil {
+		return 0, xerrors.Wrapf(err, "%d 行目", i+1)
+	}
+	for _, e := range exprSpans(value) {
+		s.out = append(s.out, expression{line: i + 1, text: e})
+		s.readOpens++
+	}
+	if !blockScalar.MatchString(code) {
+		return i + 1, nil
+	}
+	body, next := blockBody(s.lines, i+1, blockColumn(code, col))
+	for j, l := range body {
+		s.opens += len(exprOpen.FindAllString(l, -1))
+		for _, e := range exprSpans(l) {
+			s.out = append(s.out, expression{line: i + 2 + j, text: e})
+			s.readOpens++
+		}
+	}
+	return next, nil
+}
+
+// ifValue は、i 行目の if: の値 value（ブロックスカラーなら本文、そうでなければ続きの行と合わせたもの）を1つの式と
+// して読み、値の次の行の位置を返します。印 `# branch-set:` の行は、生成した項を除く。
+func (s *exprScanner) ifValue(i int, code, comment, value string, col int) (int, error) {
+	s.readIfs++
+	at := i + 1
+	var next int
+	if blockScalar.MatchString(code) {
+		var body []string
+		body, next = blockBody(s.lines, i+1, col)
+		// opens と readOpens を同じ字面から数えるので、ここは突き合わせにならない。本文はまるごと1つの式として
+		// 読むので、閉じない `${{` や包みの外の字面は refComparisons の exprBody が失敗させる。
+		for _, l := range body {
+			n := len(exprOpen.FindAllString(l, -1))
+			s.opens += n
+			s.readOpens += n
+		}
+		value = strings.Join(body, "\n")
+	} else {
+		folded, n, err := foldedScalar(s.lines, i, value, col)
+		if err != nil {
+			return 0, xerrors.Wrapf(err, "%d 行目", at)
+		}
+		for _, l := range s.lines[i+1 : n] {
+			s.opens += len(exprOpen.FindAllString(l, -1))
+		}
+		value = folded
+		s.readOpens += len(exprSpans(value))
+		next = n
+	}
+	if mark := workflow.SetMarker.FindStringSubmatch(comment); mark != nil {
+		value = workflow.WithoutGenerated(value, mark[1])
+	}
+	s.out = append(s.out, expression{line: at, text: value})
+	return next, nil
 }
 
 // unquotedValue は、col 桁にキーか列の要素が始まる行 code の値が一重引用符のスカラーなら、YAML の文字列として

@@ -47,8 +47,11 @@ const (
 	paramTopicARN = "topic-arn"
 )
 
+// opDescribeKey は、鍵の状態を読む kms の操作の名前です。書き込みの前提と後の確かめの読み取りが使う。
+const opDescribeKey = "describe-key"
+
 var opCatalog = map[[2]string]opSpec{
-	{"kms", "describe-key"}: {params: []paramSpec{{paramKeyID, paramString, true}}, targets: []string{paramKeyID}},
+	{"kms", opDescribeKey}:  {params: []paramSpec{{paramKeyID, paramString, true}}, targets: []string{paramKeyID}},
 	{"kms", "list-aliases"}: {params: []paramSpec{{paramKeyID, paramString, false}}, targets: []string{paramKeyID}},
 	{"kms", "delete-alias"}: {
 		write: true, resume: resumePostcondition,

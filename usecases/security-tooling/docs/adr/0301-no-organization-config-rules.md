@@ -1,4 +1,4 @@
-# ADR-0301: AWS Config の組織のルールと conformance pack を配らない
+# ADR-0301: Do not distribute AWS Config organization rules or conformance packs
 
 - Status: Accepted
 - Date: 2026-12-09
@@ -7,112 +7,112 @@
 
 ## Context
 
-AWS Config の記録（recorder と配信）は、workload root を持つすべてのアカウントの、使うリージョン（repository-wide/ADR-0209 決定8）に `account-baseline` が置く（account-baseline/ADR-0102 (config-recorder-in-every-account)）。記録した構成を規則で評価するもの（Config のルール）は、このリポジトリに無い。
+`account-baseline` places AWS Config recording (the recorder and delivery) in every account that has a workload root, in the regions in use (repository-wide/ADR-0209 decision 8) (account-baseline/ADR-0102 (config-recorder-in-every-account)). This repository has nothing that evaluates the recorded configuration against rules (Config rules).
 
-AWS は、評価を組織に配る形を2つ持つ。組織のルールと、組織の conformance pack である。どちらも、Config の委任管理者から、リージョンごとに配る。AWS Security Reference Architecture（SRA）の Security Tooling のアカウントの節は "The AWS Config delegated administrator SHOULD deploy a common set of organization Config rules to all accounts. Exclusions MAY be specified and SHOULD be documented." と書き、SRA の checklist は "AWS Config conformance packs SHOULD be deployed uniformly to all member accounts from the delegated administrator account." と書く。
+AWS has two forms for distributing evaluation to an organization: organization rules and organization conformance packs. Both are distributed from the Config delegated administrator, per region. The Security Tooling account section of the AWS Security Reference Architecture (SRA) says "The AWS Config delegated administrator SHOULD deploy a common set of organization Config rules to all accounts. Exclusions MAY be specified and SHOULD be documented.", and the SRA checklist says "AWS Config conformance packs SHOULD be deployed uniformly to all member accounts from the delegated administrator account."
 
-同じ規則の評価は、Security Hub CSPM の標準も持つ。Security Hub CSPM は、標準の control ごとに、自分用の service-linked のルールを Config に作る。利用者が同じルールを置いていても、別に作る。AWS は2つの使い分けを次のように書く。
+The Security Hub CSPM standards also hold evaluation of the same rules. For each control of a standard, Security Hub CSPM creates its own service-linked rule in Config. It creates it separately even when the user has placed the same rule. AWS describes when to use each of the two as follows.
 
-- AWS Config の FAQ: "Use AWS Security Hub CSPM when you want AWS security best-practice checks with findings management, investigation through Amazon Detective, and automated response through Amazon EventBridge. Use a managed conformance pack when you need to evaluate and report your resources against a specific compliance or governance framework, including frameworks that Security Hub CSPM doesn't offer. Use a custom conformance pack to assemble your own standard, which can mix security, operational, and cost checks."
-- SRA の Security Tooling の節の、Security Hub CSPM の Design considerations: "If a compliance standard, such as PCI-DSS, is already present in Security Hub CSPM, the fully managed Security Hub CSPM service is the easiest way to operationalize it. However, if you want to assemble your own compliance or security standard, which might include security, operational, or cost optimization checks, AWS Config conformance packs offer a simplified customization process."
+- AWS Config FAQ: "Use AWS Security Hub CSPM when you want AWS security best-practice checks with findings management, investigation through Amazon Detective, and automated response through Amazon EventBridge. Use a managed conformance pack when you need to evaluate and report your resources against a specific compliance or governance framework, including frameworks that Security Hub CSPM doesn't offer. Use a custom conformance pack to assemble your own standard, which can mix security, operational, and cost checks."
+- Design considerations for Security Hub CSPM in the SRA Security Tooling section: "If a compliance standard, such as PCI-DSS, is already present in Security Hub CSPM, the fully managed Security Hub CSPM service is the easiest way to operationalize it. However, if you want to assemble your own compliance or security standard, which might include security, operational, or cost optimization checks, AWS Config conformance packs offer a simplified customization process."
 
-Config のルールが足せる評価は、3種類に分かれる。
+The evaluations that Config rules could add fall into three kinds.
 
-| 種類 | 中身 | Security Hub CSPM の標準 |
+| Kind | Contents | Security Hub CSPM standards |
 | --- | --- | --- |
-| A | 標準に在る規則（このリポジトリが control の ID で「従う」と記録しているもの） | Security Hub CSPM と、その標準と control が有効なアカウントとリージョンで、対象の resource が評価の前提を満たせば、評価する |
-| B | このリポジトリの ADR から導く規則で、標準に無いもの（通知の行き先、配信元の集合、信頼の条件など） | 評価しない |
-| C | AWS が sample として配る conformance pack の規則 | 一部が重なる。重なりの表は作っていない |
+| A | Rules that are in a standard (those this repository records by control ID as "followed") | Evaluated in accounts and regions where Security Hub CSPM and the standard and control are enabled, when the target resource meets the evaluation's preconditions |
+| B | Rules derived from this repository's ADRs that are not in a standard (notification destinations, the set of delivery sources, trust conditions and so on) | Not evaluated |
+| C | Rules of the conformance packs that AWS distributes as samples | Partly overlapping. No table of the overlap has been made |
 
-B を Config で評価するには、当たる managed のルールが在ればそれを使い、無ければ、Policy Test（Rego）で書いた規則を Guard で書き直した custom のルールにする。B の数と、managed のルールが当たる数は、数えていない。B を Config が評価できるか（記録する型と属性、Guard で読める範囲）も確かめていない。
+To evaluate B with Config, use a matching managed rule where one exists, and otherwise make a custom rule that rewrites in Guard a rule written in Policy Test (Rego). The number of B rules and the number that managed rules match have not been counted. Whether Config can evaluate B (the recorded types and attributes, what Guard can read) has not been confirmed either.
 
-このリポジトリは、規則への適合を、いまは次の3つで見ている。
+This repository currently checks conformance to rules with the following three.
 
-- Terraform の変更は、Policy Test が plan で見る（repository-wide/ADR-0402 (policy-test-scope-and-verification)）
-- 適用の後のずれは、宣言か state に在る resource について、定期の plan が見る（repository-wide/ADR-0601 (change-delivery-path) 決定12）。定期の plan は、1日1回の起動で、昇格済みの root を対象にし、plan に現れて drift の判定の対象に残る差分を見る（発火側が所有する属性だけの更新は除く）。Policy Test は掛けないので、規則の評価のやり直しではない。plan の前か後に state の lock file が見つかった回は判定しない。plan の途中だけの apply との重なりは検出しない。定期の実行そのものは保証しない
-- 人による変更のうち、SCP が列挙して拒む操作は、その SCP の付け先のアカウントで拒まれる。CI の role の権限は、その role にできる操作を限るだけで、人が使うほかの role を拒まない
+- Policy Test checks Terraform changes on the plan (repository-wide/ADR-0402 (policy-test-scope-and-verification))
+- The scheduled plan checks drift after apply for resources in the declaration or state (repository-wide/ADR-0601 (change-delivery-path) decision 12). The scheduled plan runs once a day, targets the promoted roots, and looks at the differences that appear in the plan and remain subject to the drift judgment (excluding updates of only the attributes the triggering side owns). It does not apply Policy Test, so it is not a re-evaluation of the rules. A run in which a state lock file is found before or after the plan is not judged. Overlap with an apply only in the middle of the plan is not detected. The scheduled run itself is not guaranteed
+- Among human changes, operations that an SCP enumerates and denies are denied in the accounts the SCP is attached to. The permissions of a CI role only limit what that role can do and do not deny the other roles that humans use
 
-Config のルールの結果は、評価の起きたアカウントとリージョンに出る。Security Hub CSPM が有効なリージョンでは、有効にした後に行われた managed と custom のルールの評価の所見を、同じリージョンの Security Hub CSPM が受け取る（Security Hub CSPM の service-linked のルールの評価は除く）。メンバーのアカウントの結果を security のアカウントの通知の Topic へ運ぶ配線は、このリポジトリに無い。
+Config rule results appear in the account and region where the evaluation occurred. In regions where Security Hub CSPM is enabled, Security Hub CSPM in the same region receives the findings of managed and custom rule evaluations performed after enablement (excluding the evaluations of Security Hub CSPM's service-linked rules). This repository has no wiring that carries member account results to the security account's notification Topic.
 
-この ADR は、記録した構成を Config のルールと conformance pack で評価するかどうかを決める。組織に配る形と、その代わりにアカウントごとに置く形を扱う。Security Hub CSPM を有効にするかどうかと、Config の集約（aggregator）を置くかどうかは、この ADR は決めない。
+This ADR decides whether to evaluate the recorded configuration with Config rules and conformance packs. It covers the form that distributes to the organization and the form that places them per account instead. This ADR does not decide whether to enable Security Hub CSPM or whether to place a Config aggregator.
 
 ## Decision
 
-1. Config の組織のルール（managed・custom）と、組織の conformance pack を、配らない。
-2. 種類 A を、Config の組織のルールとして重ねて置かない。種類 A が評価されるのは、Security Hub CSPM と、その標準と control が有効なアカウントとリージョンに限る。Security Hub CSPM を有効にする決定と、標準と control の選び方は、この ADR の外に在る。
-3. 種類 B と C の評価を、Config で持たない。B は、Policy Test と、定期の plan と、SCP が見る範囲に留める。
-4. 組織に配る形の代わりに、アカウントごとのルールと conformance pack（各 root が自分のアカウントに置く形）を採らない。メンバーが変えられる形になり、SRA の "Organization Config rules MUST be deployed from the delegated administrator account so that member accounts cannot modify them." の狙いから外れる。`account-baseline` は、Config のルールと conformance pack を unsupported に置いている。
-5. 組織に配らないので、配布に要る委任の登録（`config-multiaccountsetup.amazonaws.com`）を、`organization-baseline` に求めない。集約のための登録（`config.amazonaws.com`）は、この決定の外に在る。
+1. Do not distribute Config organization rules (managed or custom) or organization conformance packs.
+2. Do not place kind A again as Config organization rules. Kind A is evaluated only in accounts and regions where Security Hub CSPM and the standard and control are enabled. The decision to enable Security Hub CSPM and the choice of standards and controls are outside this ADR.
+3. Do not hold the evaluation of kinds B and C in Config. B stays within what Policy Test, the scheduled plan and SCPs check.
+4. Instead of the form that distributes to the organization, do not adopt per-account rules and conformance packs (the form in which each root places them in its own account). That form is one members can change, and departs from the aim of the SRA's "Organization Config rules MUST be deployed from the delegated administrator account so that member accounts cannot modify them." `account-baseline` lists Config rules and conformance packs as unsupported.
+5. Because nothing is distributed to the organization, do not ask `organization-baseline` for the delegation registration needed for distribution (`config-multiaccountsetup.amazonaws.com`). The registration for aggregation (`config.amazonaws.com`) is outside this decision.
 
-## 公式推奨からの逸脱
+## Departures from official recommendations
 
-repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
+The record of repository-wide/ADR-0207 (default-value-policy) decision 11.
 
-- 外れる公式推奨: SRA の "The AWS Config delegated administrator SHOULD deploy a common set of organization Config rules to all accounts." と、SRA の checklist の "AWS Config conformance packs SHOULD be deployed uniformly to all member accounts from the delegated administrator account."
-- 外れる理由: 種類 A を Config の組織のルールでも置くと、同じ control が有効で、対象の resource が評価の前提を満たすところでは、同じ規則の評価と所見が2系統になる（Context の、AWS の使い分けの2つの文）。種類 B は、managed のルールが当たらないものを、Rego と Guard の2つの言語で持つことになる。種類 C のうち CIS の sample は v1.4 までで、Security Hub CSPM では、標準として CIS の v5.0.0 を選べる。ほかの sample と標準の重なりは、確かめていない
-- ユースケース上の制約: `security-tooling` は、組織の検知を security の委任管理者で持つ（security-tooling/ADR-0001 (security-account-delegated-admin)）。メンバーのアカウントの Config の結果を、security の通知の Topic へ運ぶ配線を持たない。配っても、このリポジトリの配線では、結果は security の通知の Topic に届かない
-- 影響
-  - security: 種類 B と、有効な標準の control が対象にしない resource は、Config のルールでは評価されない。宣言か state に在る resource の変更は、定期の plan が判定できた回に、drift の判定の対象に残る差分として分かる。検出までの時間は保証しない。次の plan の前に元へ戻された変更と、plan に差分として現れない変更は、分からない。Security Hub CSPM と、当たる標準と control が有効でないアカウントとリージョンでは、種類 A も実環境では評価されない
-  - availability: この決定が変える稼働中の resource は無い
-  - cost: Config のルールの評価の料金は、この決定では増えない
-- 代替案: 「検討した代替案」の案S・案P・案A
-- 見直し条件: 末尾の「見直し条件」の節
+- Official recommendation departed from: the SRA's "The AWS Config delegated administrator SHOULD deploy a common set of organization Config rules to all accounts." and the SRA checklist's "AWS Config conformance packs SHOULD be deployed uniformly to all member accounts from the delegated administrator account."
+- Reason for the departure: if kind A is also placed as Config organization rules, then where the same control is enabled and the target resource meets the evaluation's preconditions, the evaluation and findings of the same rule come in two streams (the two AWS statements on when to use each, in Context). For kind B, the rules that no managed rule matches would be held in two languages, Rego and Guard. Among kind C, the CIS sample goes only up to v1.4, while Security Hub CSPM offers CIS v5.0.0 as a standard. The overlap between the other samples and the standards has not been confirmed
+- Use case constraint: `security-tooling` holds organization detection with the security delegated administrator (security-tooling/ADR-0001 (security-account-delegated-admin)). It has no wiring that carries member account Config results to the security notification Topic. Even if rules were distributed, with this repository's wiring the results would not reach the security notification Topic
+- Consequences
+  - security: kind B, and resources that the controls of the enabled standards do not target, are not evaluated by Config rules. A change to a resource in the declaration or state is known as a difference that remains subject to the drift judgment, in a run in which the scheduled plan could judge. The time to detection is not guaranteed. A change reverted before the next plan, and a change that does not appear in the plan as a difference, are not known. In accounts and regions where Security Hub CSPM and the matching standard and control are not enabled, kind A is not evaluated in the real environment either
+  - availability: no running resource is changed by this decision
+  - cost: Config rule evaluation charges do not increase with this decision
+- Alternatives: Options S, P and A in "Alternatives considered"
+- Conditions for revisiting: the "Conditions for revisiting" section at the end
 
-## 検討した代替案
+## Alternatives considered
 
-### 案S: 種類 B から選んだ少数を、組織のルールで配る
+### Option S: Distribute a few rules chosen from kind B as organization rules
 
-独立に検出したい規則を選び、当たる managed のルールか、custom のルールで、使うリージョン（repository-wide/ADR-0209 決定8）に配る。配る先では Config の記録が有効であることが要る。委任管理者から管理アカウントへ配るには、要る service-linked role が管理アカウントに無ければ、人が作る。委任の登録、信頼アクセス、security の CI の role の権限、SCP の文が要る。custom のルールは、加えて Guard の規則とそのテストが要る。Provider の文書は、組織の managed のルールを管理アカウントで作ると書き、AWS の API リファレンスは委任管理者を認める（食い違い。解いていない）。
+Choose the rules to detect independently, and distribute them as a matching managed rule or a custom rule to the regions in use (repository-wide/ADR-0209 decision 8). Config recording must be enabled where they are distributed. To distribute from the delegated administrator to the management account, a human creates the required service-linked role if the management account lacks it. The delegation registration, trusted access, the permissions of the security CI role and SCP statements are needed. Custom rules additionally need Guard rules and their tests. The Provider documentation says organization managed rules are created in the management account, while the AWS API Reference allows the delegated administrator (a conflict, not resolved).
 
-### 案P: sample の conformance pack を配る
+### Option P: Distribute sample conformance packs
 
-CIS か Well-Architected の Security Pillar の sample を、案S と同じ配り先に配る。Guard の規則は要らない。CIS の sample は v1.4 までで、Security Hub CSPM では、標準として CIS の v5.0.0 を選べる。
+Distribute the CIS or the Well-Architected Security Pillar sample to the same targets as Option S. No Guard rules are needed. The CIS sample goes only up to v1.4, while Security Hub CSPM offers CIS v5.0.0 as a standard.
 
-### 案A: アカウントごとのルール
+### Option A: Per-account rules
 
-`account-baseline` が、各 root でルールを置く。委任の登録が要らない。メンバーが変えられる（決定4）。
+`account-baseline` places the rules in each root. No delegation registration is needed. Members can change them (decision 4).
 
-### 評価
+### Evaluation
 
-| 観点 | 採用案 | 案S | 案P | 案A |
+| Aspect | Adopted option | Option S | Option P | Option A |
 | --- | --- | --- | --- | --- |
-| Security | 種類 B と、有効な標準の control が対象にしない resource を、Config のルールで評価しない | 選んだ規則を、変更の契機か周期で評価する。結果を security の通知の Topic へ運ぶ配線は無い | sample の範囲を評価する。結果を security の通知の Topic へ運ぶ配線は無い | 案S と同じ。メンバーがルールを変えられる |
-| Testability | 足す検査は無い | 配布の状態を読む確かめが要る。custom のルールは、Guard の規則のテストも要る | 配布の状態を読む確かめが要る | 各 root の配線の検査が要る |
-| Contract Clarity | 公開契約は変わらない | 配るルールの一覧が契約に入る | pack の名前と版が契約に入る | `account-baseline` の契約が変わる |
-| Scope Control | 文書だけ | `organization-baseline`・`deployment-identity`・`security-tooling` に及ぶ | 案S と同じ | すべての env の root に及ぶ |
-| 公式推奨との関係 | SRA の SHOULD 2つから外れる。使い分けの2つの文には沿う | 共通のルールの SHOULD に沿う。pack の SHOULD から外れる | pack の SHOULD に沿う。共通の組織のルールの SHOULD は別の項目で、pack を配ることで満たすかは確かめていない。使い分けの文には沿わない | 委任管理者から配る MUST の狙いから外れる |
+| Security | Kind B, and resources that the controls of the enabled standards do not target, are not evaluated by Config rules | The chosen rules are evaluated on change triggers or periodically. There is no wiring that carries the results to the security notification Topic | The scope of the sample is evaluated. There is no wiring that carries the results to the security notification Topic | Same as Option S. Members can change the rules |
+| Testability | No check is added | A confirmation that reads the distribution state is needed. Custom rules also need tests of the Guard rules | A confirmation that reads the distribution state is needed | Checks of the wiring of each root are needed |
+| Contract Clarity | The public contract does not change | The list of distributed rules enters the contract | The pack name and version enter the contract | The contract of `account-baseline` changes |
+| Scope Control | Documents only | Reaches `organization-baseline`, `deployment-identity` and `security-tooling` | Same as Option S | Reaches the roots of every env |
+| Relation to official recommendations | Departs from the two SRA SHOULD statements. Follows the two statements on when to use each | Follows the SHOULD for common rules. Departs from the pack SHOULD | Follows the pack SHOULD. The SHOULD for common organization rules is a separate item, and whether distributing packs satisfies it has not been confirmed. Does not follow the statements on when to use each | Departs from the aim of the MUST to distribute from the delegated administrator |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 種類 B の規則の、Config のルールによる評価（変更の契機と周期）
-- 宣言にも state にも無い resource に対する、このリポジトリが置く Config のルールによる評価
-- Security Hub CSPM に無い枠組みへの、conformance pack による報告
+- Evaluation of kind B rules by Config rules (on change triggers and periodically)
+- Evaluation, by Config rules this repository places, of resources that are in neither the declaration nor state
+- Reporting by conformance packs against frameworks that Security Hub CSPM does not have
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 無い。この ADR は構成物を置かない
-- 保証しないこと
-  - 種類 A が実環境で評価されていること。Security Hub CSPM の有効化と、標準と control の選び方に依る
-  - 種類 B が、適用の後も規則に合っていること。定期の plan が見るのは、宣言か state に在る resource の、判定できた回の、drift の判定の対象に残る差分だけで、規則の評価ではない
-  - 宣言にも state にも無い resource が規則に合っていること
-  - 誰かが、アカウントの中で Config のルールや pack を置いていないこと。置くことを拒む SCP の文は無い
+- Guaranteed: nothing. This ADR places no components
+- Not guaranteed
+  - That kind A is evaluated in the real environment. It depends on enabling Security Hub CSPM and on the choice of standards and controls
+  - That kind B still conforms to the rules after apply. The scheduled plan only looks, in runs it could judge, at the differences that remain subject to the drift judgment for resources in the declaration or state, and is not a rule evaluation
+  - That resources in neither the declaration nor state conform to the rules
+  - That nobody has placed Config rules or packs inside an account. No SCP statement denies placing them
 
-## 検証方法
+## Verification
 
-- 構成物を置かないので、Unit Test と Policy Test は無い
-- Config のルールと conformance pack の宣言を、木の全体で拒む検査は無い。HCL の規則 `IC010` は、分類の宣言（`conftest/hcl/infra_code/decl.json`）に無い型を拒むので、ルールと pack の型を足す変更は、分類の宣言の変更を伴う。分類に足せば、`IC010` では拒まれない。足す変更は、この ADR の変更を伴う
-- 委任の登録は、`organization-baseline` の Unit Test が、既存の resource の key（サービスの主体）と登録先を完全一致で見る。配布用の主体を同じ宣言に足せば落ちる。別の resource として足す変更と、key を変えずに主体の引数だけを変える変更は見ない
-- 実環境に、人が置いたルールや pack が無いことは、見ない
+- No components are placed, so there is no Unit Test or Policy Test
+- No check denies Config rule and conformance pack declarations across the whole tree. The HCL rule `IC010` rejects types not in the classification declaration (`conftest/hcl/infra_code/decl.json`), so a change that adds the rule and pack types comes with a change to the classification declaration. Once added to the classification, they are not rejected by `IC010`. A change that adds them comes with a change to this ADR
+- For the delegation registration, the Unit Test of `organization-baseline` checks the keys of the existing resource (service principals) and the registration target by exact match. Adding the distribution principal to the same declaration fails it. A change that adds it as a separate resource, and a change that alters only the principal argument without changing the key, are not checked
+- That the real environment has no rules or packs placed by humans is not checked
 
-## 影響
+## Consequences
 
-- `account-baseline` の unsupported の「Config rule と conformance pack」の行は、この ADR を指す
-- Security Hub CSPM の標準を有効にする決定は、種類 A の評価を、この ADR の代わりに負う
+- The "Config rules and conformance packs" row in the unsupported list of `account-baseline` points to this ADR
+- The decision that enables the Security Hub CSPM standards bears the evaluation of kind A in place of this ADR
 
-## 見直し条件
+## Conditions for revisiting
 
-- Security Hub CSPM を置かないと決めたとき
-- Security Hub CSPM の標準の control が、期待した違反を検出しなかったとき
-- 種類 B の中に、定期の plan では要る検出の時間を満たせない規則か、その変更を拒む SCP が当たらない主体が変えうる規則が見つかったとき
-- Security Hub CSPM に無い枠組みへの報告が要るとき
-- メンバーのアカウントの Config の結果を、security のアカウントへ運ぶ経路ができたとき
+- When it is decided not to place Security Hub CSPM
+- When a Security Hub CSPM standard control does not detect an expected violation
+- When a rule is found in kind B for which the scheduled plan cannot meet the required detection time, or which a principal not covered by an SCP denying its change can alter
+- When reporting against a framework that Security Hub CSPM does not have is needed
+- When a path that carries member account Config results to the security account comes into existence

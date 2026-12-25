@@ -392,23 +392,28 @@ func readTestOutput(data []byte) (testOutput, error) {
 			return testOutput{}, errMockUnreadable
 		}
 
-		if ev.Level == "error" {
-			out.errors = append(out.errors, ev.Message)
+		out.add(ev)
+	}
+}
+
+// add は、出力の1行の event ev を out に足す。
+func (out *testOutput) add(ev testEvent) {
+	if ev.Level == "error" {
+		out.errors = append(out.errors, ev.Message)
+	}
+
+	switch ev.Type {
+	case "test_run":
+		if ev.TestRun.Status == "fail" || ev.TestRun.Status == "error" {
+			out.failed = true
 		}
 
-		switch ev.Type {
-		case "test_run":
-			if ev.TestRun.Status == "fail" || ev.TestRun.Status == "error" {
-				out.failed = true
-			}
-
-			if ev.File == mockFile && ev.Run == mockRun && ev.TestRun.Status == "pass" {
-				out.passed++
-			}
-		case "test_plan":
-			if ev.File == mockFile && ev.Run == mockRun {
-				out.plans = append(out.plans, ev.TestPlan)
-			}
+		if ev.File == mockFile && ev.Run == mockRun && ev.TestRun.Status == "pass" {
+			out.passed++
+		}
+	case "test_plan":
+		if ev.File == mockFile && ev.Run == mockRun {
+			out.plans = append(out.plans, ev.TestPlan)
 		}
 	}
 }

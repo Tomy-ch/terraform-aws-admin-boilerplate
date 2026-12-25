@@ -175,10 +175,10 @@ func (c ciTarget) assumeInput(work, role, session string) error {
 	}
 	raw, err := json.Marshal(map[string]string{"RoleArn": arn, "RoleSessionName": session, "WebIdentityToken": c.token})
 	if err != nil {
-		return xerrors.Wrap(err, "input.json")
+		return xerrors.Wrap(err, inputFile)
 	}
 
-	return xerrors.Wrap(os.WriteFile(filepath.Join(work, "input.json"), raw, 0o600), "input.json")
+	return xerrors.Wrap(os.WriteFile(filepath.Join(work, inputFile), raw, 0o600), inputFile)
 }
 
 // ciWorkUnder は、-work の値 parent を root の tmp/ の下に限って検証し、その下に pattern の一時ディレクトリを
@@ -194,7 +194,7 @@ func ciWorkUnder(root, parent, pattern string, w io.Writer) (string, func(), err
 	}
 	work, cleanup, err := workdir.Temp(dir, pattern)
 	if err != nil {
-		return "", nil, xerrors.Wrap(err, "作業ディレクトリ")
+		return "", nil, xerrors.Wrap(err, workDirDetail)
 	}
 	if w == nil {
 		w = io.Discard

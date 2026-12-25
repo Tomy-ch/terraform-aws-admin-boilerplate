@@ -59,10 +59,10 @@ const goModPath = "scripts/go.mod"
 
 // requiredHeadings は、本リポジトリ所有の項目が参照する ADR が持つ見出しです（ADR-0103 決定13）。
 var requiredHeadings = []string{
-	"ネイティブ統合で解けない理由",
-	"入出力",
-	"失敗時の扱い",
-	"業務要件の変更で修正が必要にならない理由",
+	"Why native integration cannot solve it",
+	"Inputs and outputs",
+	"Failure handling",
+	"Why business requirement changes do not require modification",
 }
 
 var (

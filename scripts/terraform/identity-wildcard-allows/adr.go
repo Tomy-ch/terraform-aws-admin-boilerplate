@@ -24,10 +24,11 @@ var (
 	rowIDRe = regexp.MustCompile(`[A-Z]+[0-9]+`)
 	// arnTokenRe は、組を持たない例外表の行の第4列に書いた ARN の語。
 	arnTokenRe = regexp.MustCompile("`arn:[^`]+`")
-	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
+	// generatedRowRe は、生成した表の本文の行。Action と Resource の列は、バッククォートの語を `, ` でつないだ並び。
+	// 区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
-		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
-		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
+		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
+		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
 	}
 	// separatorRe は、Markdown の表の見出しの下の区切りの行。
 	separatorRe = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$`)
@@ -492,18 +493,18 @@ func checkS3Coverage(order []s3Pair, d decl) error {
 	return nil
 }
 
-// comboCells は、組の address 以降のセルを返します。並びの各語はバッククォートで囲み、`・` でつなぐ。
+// comboCells は、組の address 以降のセルを返します。並びの各語はバッククォートで囲み、`, ` でつなぐ。
 func comboCells(c combo) string {
 	code := func(xs []string) string {
-		return "`" + strings.Join(xs, "`・`") + "`"
+		return "`" + strings.Join(xs, "`, `") + "`"
 	}
 
-	return fmt.Sprintf("`%s` | `%s` | %s | %s | なし |", c.Address, c.Sid, code(c.Actions), code(c.Resources))
+	return fmt.Sprintf("`%s` | `%s` | %s | %s | none |", c.Address, c.Sid, code(c.Actions), code(c.Resources))
 }
 
 func renderExceptions(order []string, d decl) []string {
 	out := []string{
-		"| 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |",
 		"| --- | --- | --- | --- | --- | --- |",
 	}
 
@@ -518,7 +519,7 @@ func renderExceptions(order []string, d decl) []string {
 
 func renderS3(order []s3Pair, d decl) []string {
 	out := []string{
-		"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| Policy (address from github-oidc) | Sid | Action | Resource | Condition |",
 		"| --- | --- | --- | --- | --- |",
 	}
 

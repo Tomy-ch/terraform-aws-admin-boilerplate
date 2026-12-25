@@ -1142,3 +1142,40 @@ func Test_withConditional(t *testing.T) {
 		assert.Contains(t, err.Error(), a+" と "+b)
 	})
 }
+
+func Test_testOutput_add(t *testing.T) {
+	t.Parallel()
+
+	event := func(t *testing.T, line string) testEvent {
+		t.Helper()
+
+		var ev testEvent
+		require.NoError(t, json.Unmarshal([]byte(line), &ev))
+
+		return ev
+	}
+
+	for name, tc := range map[string]struct {
+		line string
+		want testOutput
+	}{
+		"error の event は文を足す":          {errorEvent("壊れた"), testOutput{errors: []string{"壊れた"}}},
+		"check_plan の run の pass を数える": {runEvent(mockFile, mockRun, "pass"), testOutput{passed: 1}},
+		"ほかの run の pass は数えない":         {runEvent(mockFile, "other", "pass"), testOutput{}},
+		"どの run の fail も落ちたとする":        {runEvent(mockFile, "other", "fail"), testOutput{failed: true}},
+		"どの run の error も落ちたとする":       {runEvent("other.tftest.hcl", "x", "error"), testOutput{failed: true}},
+		"check_plan の run の plan を足す":  {planEvent(mockFile, mockRun, `"1.2"`), testOutput{plans: []testPlan{event(t, planEvent(mockFile, mockRun, `"1.2"`)).TestPlan}}},
+		"ほかの run の plan は足さない":         {planEvent(mockFile, "other", `"1.2"`), testOutput{}},
+		"ほかの種類の event は何も足さない":         {`{"type":"version"}`, testOutput{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var out testOutput
+
+			out.add(event(t, tc.line))
+
+			assert.Equal(t, tc.want, out)
+		})
+	}
+}
