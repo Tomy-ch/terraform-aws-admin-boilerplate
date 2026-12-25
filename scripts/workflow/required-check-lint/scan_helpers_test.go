@@ -408,3 +408,27 @@ func Test_branchesCoverLines(t *testing.T) {
 		})
 	}
 }
+
+func Test_hidesUploadFailure(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		src  string
+		line int
+		want bool
+	}{
+		"無ければ隠さない":              {"uses: x/y@v1\n", 0, false},
+		"Pull Request だけなら隠さない": {"uses: x/y@v1\ncontinue-on-error: ${{ github.event_name == 'pull_request' }}\n", 0, false},
+		"true なら隠す":             {"uses: x/y@v1\ncontinue-on-error: true\n", 2, true},
+		"false も決めた値ではない":       {"uses: x/y@v1\ncontinue-on-error: false\n", 2, true},
+		"別のイベントなら隠す":            {"uses: x/y@v1\ncontinue-on-error: ${{ github.event_name != 'pull_request' }}\n", 2, true},
+		"スカラーでなければ隠す":           {"uses: x/y@v1\ncontinue-on-error: [true]\n", 2, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			line, bad := hidesUploadFailure(yamlNode(t, c.src))
+			assert.Equal(t, c.want, bad)
+			assert.Equal(t, c.line, line)
+		})
+	}
+}
