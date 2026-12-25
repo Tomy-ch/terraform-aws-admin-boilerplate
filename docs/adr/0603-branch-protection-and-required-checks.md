@@ -168,7 +168,7 @@ than in an ordinary repository.
     - The Pull Request trigger of that workflow follows decision 16
     - The trigger conditions of each declared check's workflow match those generated from the declaration, and no workflow file is held by two checks.
       No workflow absent from the declaration starts on a Pull Request into the gate's target branches
-    - The gate's job holds only the steps that query the runs
+    - The jobs of the gate and the line verification hold only the steps that query the runs
     - The set of checks the line verification (decision 37) receives matches the declaration in both directions
     - The job of the line verification is in a form that runs even when cancelled
     - The workflows the line verification calls do not skip jobs by their own trigger conditions, and do not share a cancellation group with the caller
@@ -273,7 +273,9 @@ than in an ordinary repository.
     so a deployment branch without an env has no place to impose it. The check of the declaration (decision 1) fails
     a deployment branch without an env.
 37. On each push to a line, all checks determined by the tree alone run against that commit's tree without being narrowed by path or by whether the change
-    concerns the removal (decision 17), and are reported in one context (the line verification). When a later push comes to the same line, the run of the earlier push is cancelled. As a result, the checks
+    concerns the removal (decision 17), and are reported in one context (the line verification). Each check's workflow starts itself on the push to the line, and the line
+    verification's job receives the conclusions of the runs of the checks that the push of that commit started, querying them in the same form as the gate. When a later push comes to the
+    same line, the runs of the earlier push of each check and of the line verification are cancelled. As a result, the checks
     the gate skipped have also run for commits that enter a deployment branch. A commit that did not become the tip of the line
     and a commit whose run was cancelled have no success of a run on a push to the line, so even when reachable they do not enter a deployment
     branch (decision 31 confirms success by the run, not by the name).
