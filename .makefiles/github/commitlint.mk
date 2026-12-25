@@ -18,10 +18,11 @@ commitlint-msg:
 ##
 ## 完全な履歴の取得が要る。浅い取得では範囲の両端が解決できない。
 ##
-## 起点は CI が渡す。渡されない手元では origin/HEAD を引き、それも無ければ空にする。
+## 起点は CI が渡す。渡されない手元では make base-branch が origin の実状態から解決した線を引き、解決できなければ
+## 空にする。ローカルの refs/remotes/origin/HEAD は clone の時点の線を指したまま更新されないので読まない。
 ## **既定値を固定のブランチ名にしない** —— 存在しない ref を既定にすると、範囲が 0 件になった
 ## 理由が「積んだ commit が無い」なのか「ref が解決できない」なのか区別できなくなる。
-COMMITLINT_FROM ?= $(if $(GITHUB_BASE_REF),origin/$(call literal_value,GITHUB_BASE_REF),$(shell git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null))
+COMMITLINT_FROM ?= $(if $(GITHUB_BASE_REF),origin/$(call literal_value,GITHUB_BASE_REF),$(addprefix origin/,$(shell $(MAKE) -s --no-print-directory base-branch 2>/dev/null)))
 COMMITLINT_TO ?= HEAD
 
 ## 範囲の件数の判定は scripts/release/commit-range が持つ。
