@@ -49,7 +49,7 @@ Until the merge, do not run `make setup-environments-apply` from any other check
    make repo-settings-drift
    ```
 
-   In a repository that lowers only the actual approver count ("Lowering only the actual reviewer count" in [`.github/settings/README.md`](../../.github/settings/README.md)), the exception also counts as drift and the run ends in failure, so judge by the drift outside the exception, not by the exit code.
+   In a repository that lowers only the actual required approval count ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md)), the exception also counts as drift and the run ends in failure, so judge by the drift outside the exception, not by the exit code.
 
 A change that moves an env to the form where the merge into the deploy branch is the approval (removing the `<env>-ops-apply` approver and `<env>-ops-approve` from the declaration) goes in the reverse order.
 

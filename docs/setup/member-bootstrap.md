@@ -37,7 +37,7 @@ Before that Pull Request is merged, the repository administrator does the follow
 
 1. Create the declared environments with `make setup-environments-apply`
 2. Check whether the deploy branch exists with `make deploy-branch-exists DEPLOY_ENV=<env>`. If it does not, create it with `make setup-deploy-branch-create DEPLOY_ENV=<env>` (this fails if it exists). The `release_base` branch (`production`) has an env, so initialization does not create it, and `make tag-*` and `make branch-*` fail until it is created here
-3. Put the deploy branch under ruleset protection with `make setup-branch-protection-apply`. If you lowered the actual approver count by hand, lower it again after applying ("Lowering only the actual reviewer count" in [`.github/settings/README.md`](../../.github/settings/README.md))
+3. Put the deploy branch under ruleset protection with `make setup-branch-protection-apply`. If you lowered the actual required approval count by hand, lower it again after applying ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md))
 4. With the management account credentials, place the secret `AWS_ACCOUNT_ID` in each environment. The value is the ID of the organization's `<project>-<env>` account. It is read from the organization's account list and passed to gh on standard input, so it appears neither on screen nor in arguments. Existing secrets are not overwritten; add `REPLACE=1` only when replacing one
 
    ```bash
@@ -80,7 +80,7 @@ Before the management account lets go of them with a `removed` block (`destroy =
 
 After that Pull Request is merged, do the following. `<env>` is each env being bootstrapped.
 
-1. The repository administrator adds `plan-<env>-identity` to the `deploy-<branch>` ruleset with `make setup-branch-protection-apply`. If you lowered the actual approver count by hand, lower it again after applying ("Lowering only the actual reviewer count" in [`.github/settings/README.md`](../../.github/settings/README.md))
+1. The repository administrator adds `plan-<env>-identity` to the `deploy-<branch>` ruleset with `make setup-branch-protection-apply`. If you lowered the actual required approval count by hand, lower it again after applying ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md))
 2. Confirm with `make repo-settings-drift` that the declaration and the actual state differ in nothing but the approver-count exception (same section), and write its output in the promotion Pull Request
 3. In the promotion Pull Request from release to `<branch>`, confirm that `plan-<env>-identity` shows the same counts as above, then merge. After the merge, confirm that the `apply-<env>-identity` job succeeded
 4. Confirm that the CI `plan-<env>-identity` of the next Pull Request shows no changes, and write this in the Pull Request. The CI of the Pull Request that closes the bootstrap requires the same (3.4)
