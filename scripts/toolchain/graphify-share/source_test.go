@@ -359,8 +359,8 @@ func Test_github_latestRun(t *testing.T) {
 
 		var calls [][]string
 		gh := eventGH(map[string]string{
-			"push":              `[{"databaseId":40,"headSha":"old","event":"push","headBranch":"production"}]`,
-			"workflow_dispatch": `[{"databaseId":42,"headSha":"abc","event":"workflow_dispatch","headBranch":"production"}]`,
+			"push":              `[{"databaseId":40,"attempt":1,"headSha":"old","event":"push","headBranch":"production"}]`,
+			"workflow_dispatch": `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"workflow_dispatch","headBranch":"production"}]`,
 		}, &calls)
 		got, ok, err := github{gh: gh, repo: testRepo}.latestRun(t.Context(), "production")
 		require.NoError(t, err)
@@ -369,7 +369,7 @@ func Test_github_latestRun(t *testing.T) {
 		assert.Equal(t, "abc", got.HeadSHA)
 		want := func(event string) []string {
 			return []string{"run", "list", "-R", "github.com/o/r", "--workflow", workflowFile, "--status", "success",
-				"--event", event, "--limit", "1", "--json", "databaseId,headSha,event,headBranch", "--branch", "production"}
+				"--event", event, "--limit", "1", "--json", "databaseId,attempt,headSha,event,headBranch", "--branch", "production"}
 		}
 		assert.Equal(t, [][]string{want("push"), want("workflow_dispatch")}, calls)
 	})
@@ -379,8 +379,8 @@ func Test_github_latestRun(t *testing.T) {
 
 		var calls [][]string
 		gh := eventGH(map[string]string{
-			"push":              `[{"databaseId":42,"headSha":"new","event":"push","headBranch":"production"}]`,
-			"workflow_dispatch": `[{"databaseId":40,"headSha":"old","event":"workflow_dispatch","headBranch":"production"}]`,
+			"push":              `[{"databaseId":42,"attempt":1,"headSha":"new","event":"push","headBranch":"production"}]`,
+			"workflow_dispatch": `[{"databaseId":40,"attempt":1,"headSha":"old","event":"workflow_dispatch","headBranch":"production"}]`,
 		}, &calls)
 		got, ok, err := github{gh: gh, repo: testRepo}.latestRun(t.Context(), "production")
 		require.NoError(t, err)
@@ -392,7 +392,7 @@ func Test_github_latestRun(t *testing.T) {
 		t.Parallel()
 
 		var calls [][]string
-		gh := eventGH(map[string]string{"push": `[{"databaseId":40,"headSha":"abc","event":"push","headBranch":"production"}]`}, &calls)
+		gh := eventGH(map[string]string{"push": `[{"databaseId":40,"attempt":1,"headSha":"abc","event":"push","headBranch":"production"}]`}, &calls)
 		got, ok, err := github{gh: gh, repo: testRepo}.latestRun(t.Context(), "production")
 		require.NoError(t, err)
 		assert.True(t, ok)
@@ -411,10 +411,11 @@ func Test_github_latestRun(t *testing.T) {
 	bad := map[string]string{
 		"読めない応答":      `{`,
 		"実行 ID が欠ける":  `[{"headSha":"abc","event":"push","headBranch":"production"}]`,
-		"commit が欠ける": `[{"databaseId":42,"event":"push","headBranch":"production"}]`,
-		"照会と違う起動の種類":  `[{"databaseId":42,"headSha":"abc","event":"pull_request","headBranch":"production"}]`,
-		"照会と違うブランチ":   `[{"databaseId":42,"headSha":"abc","event":"push","headBranch":"production-old"}]`,
-		"1件を求めた照会に2件": `[{"databaseId":42,"headSha":"abc","event":"push","headBranch":"production"},{"databaseId":41,"headSha":"x","event":"push","headBranch":"production"}]`,
+		"試行が欠ける":      `[{"databaseId":42,"headSha":"abc","event":"push","headBranch":"production"}]`,
+		"commit が欠ける": `[{"databaseId":42,"attempt":1,"event":"push","headBranch":"production"}]`,
+		"照会と違う起動の種類":  `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"pull_request","headBranch":"production"}]`,
+		"照会と違うブランチ":   `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production-old"}]`,
+		"1件を求めた照会に2件": `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production"},{"databaseId":41,"attempt":1,"headSha":"x","event":"push","headBranch":"production"}]`,
 	}
 	for name, out := range bad {
 		t.Run(name+"は落とす", func(t *testing.T) {

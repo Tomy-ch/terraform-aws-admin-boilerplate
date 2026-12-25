@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,8 +41,8 @@ type scriptedGH struct {
 	prs       string
 	runs      string
 	artifacts string
-	shared    metadata
-	rawMeta   string
+	shared    provenance
+	rawProv   string
 	extra     bool
 	cache     bool
 	dlErr     error
@@ -73,15 +74,15 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 		}
 
 		dir := args[len(args)-1]
-		if s.rawMeta != "" {
+		if s.rawProv != "" {
 			if err := os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600); err != nil {
 				return nil, err
 			}
 
-			return nil, os.WriteFile(filepath.Join(dir, metadataFile), []byte(s.rawMeta), 0o600)
+			return nil, os.WriteFile(filepath.Join(dir, provenanceFile), []byte(s.rawProv), 0o600)
 		}
 
-		if err := writeShared(dir, []byte(validGraph), s.shared); err != nil {
+		if err := writeShared(dir, []byte(graphAt(s.shared.SourceCommit)), s.shared); err != nil {
 			return nil, err
 		}
 
@@ -210,7 +211,17 @@ func Test_publish(t *testing.T) {
 	t.Parallel()
 
 	decl := testDecl
-	env := map[string]string{"GITHUB_REF": "refs/heads/rel/v1.0.0", "GITHUB_SHA": shaA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2"}
+	env := map[string]string{
+		"GITHUB_REF": "refs/heads/rel/v1.0.0", "GITHUB_SHA": shaA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
+		"GITHUB_REPOSITORY": "o/r", "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/" + workflowFile + "@refs/heads/rel/v1.0.0",
+	}
+	// envWith は、env の key だけを value に替えたものを返す。
+	envWith := func(key, value string) func(string) string {
+		m := maps.Clone(env)
+		m[key] = value
+
+		return envOf(m)
+	}
 
 	inputs := func(t *testing.T) (string, string, string) {
 		t.Helper()
@@ -224,7 +235,7 @@ func Test_publish(t *testing.T) {
 		return graph, in, filepath.Join(dir, "publish")
 	}
 
-	t.Run("公開ブランチの ref で知識グラフとメタデータを書く", func(t *testing.T) {
+	t.Run("公開ブランチの ref で知識グラフと生成元の情報を書く", func(t *testing.T) {
 		t.Parallel()
 
 		graph, in, out := inputs(t)
@@ -232,9 +243,9 @@ func Test_publish(t *testing.T) {
 
 		got, err := readShared(out)
 		require.NoError(t, err)
-		assert.Equal(t, metadata{
-			Branch: "rel/v1.0.0", SourceCommit: shaA, RunID: "42", RunAttempt: "2",
-			GeneratedAt: "2026-12-23T01:02:03Z", Graphify: "graphifyy[terraform]==0.9.130",
+		assert.Equal(t, provenance{
+			Version: 2, Repository: "o/r", Branch: "rel/v1.0.0", Workflow: "graphify.yaml", RunID: 42, RunAttempt: 2,
+			SourceCommit: shaA, GraphCommit: shaA, GraphifyVersion: "0.9.130", GeneratedAt: "2026-12-23T01:02:03Z",
 		}, got)
 	})
 
@@ -242,8 +253,7 @@ func Test_publish(t *testing.T) {
 		t.Parallel()
 
 		graph, in, out := inputs(t)
-		other := map[string]string{"GITHUB_REF": "refs/heads/feature/a", "GITHUB_SHA": shaA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
-		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envOf(other), fixedNow), errNotPublishing)
+		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envWith("GITHUB_REF", "refs/heads/feature/a"), fixedNow), errNotPublishing)
 		assert.NoDirExists(t, out)
 	})
 
@@ -251,8 +261,7 @@ func Test_publish(t *testing.T) {
 		t.Parallel()
 
 		graph, in, out := inputs(t)
-		tag := map[string]string{"GITHUB_REF": "refs/tags/rel/v1.0.0", "GITHUB_SHA": shaA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
-		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envOf(tag), fixedNow), errNotBranch)
+		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envWith("GITHUB_REF", "refs/tags/rel/v1.0.0"), fixedNow), errNotBranch)
 		assert.NoDirExists(t, out)
 	})
 
@@ -270,22 +279,15 @@ func Test_publish(t *testing.T) {
 		wf, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
 		require.NoError(t, err)
 		assert.Contains(t, string(wf), "          name: "+artifactName+"\n")
-		assert.Contains(t, string(wf), "            "+publishDir+"/"+graphFile+"\n            "+publishDir+"/"+metadataFile+"\n")
+		assert.Contains(t, string(wf), "            "+publishDir+"/"+graphFile+"\n            "+publishDir+"/"+provenanceFile+"\n")
 	})
 
-	for _, key := range []string{"GITHUB_REF", "GITHUB_SHA", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"} {
+	for _, key := range slices.Sorted(maps.Keys(env)) {
 		t.Run(key+" が無ければ書かない", func(t *testing.T) {
 			t.Parallel()
 
-			partial := map[string]string{}
-			for k, v := range env {
-				if k != key {
-					partial[k] = v
-				}
-			}
-
 			graph, in, out := inputs(t)
-			require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envOf(partial), fixedNow), errMissingEnv)
+			require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envWith(key, ""), fixedNow), errMissingEnv)
 			assert.NoDirExists(t, out)
 		})
 	}
@@ -316,12 +318,34 @@ func Test_publish(t *testing.T) {
 		assert.NoDirExists(t, out)
 	})
 
-	t.Run("GITHUB_SHA が40桁の16進でなければ書かない", func(t *testing.T) {
+	for name, tc := range map[string]struct {
+		key, value string
+		want       error
+	}{
+		"GITHUB_SHA が知識グラフの commit と違う": {"GITHUB_SHA", shaB, errMismatch},
+		"GITHUB_SHA が40桁の16進でない":        {"GITHUB_SHA", "abc", errBadProvenance},
+		"GITHUB_RUN_ID が数でない":           {"GITHUB_RUN_ID", "x", errBadProvenance},
+		"GITHUB_RUN_ID が0":              {"GITHUB_RUN_ID", "0", errBadProvenance},
+		"GITHUB_RUN_ATTEMPT が数でない":      {"GITHUB_RUN_ATTEMPT", "x", errBadProvenance},
+		"GITHUB_RUN_ATTEMPT が0":         {"GITHUB_RUN_ATTEMPT", "0", errBadProvenance},
+		"ほかの workflow から起動された":          {"GITHUB_WORKFLOW_REF", "o/r/.github/workflows/other.yaml@refs/heads/x", errBadProvenance},
+		"GITHUB_REPOSITORY に所有者が無い":     {"GITHUB_REPOSITORY", "r", errBadProvenance},
+	} {
+		t.Run(name+"なら書かない", func(t *testing.T) {
+			t.Parallel()
+
+			graph, in, out := inputs(t)
+			require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envWith(tc.key, tc.value), fixedNow), tc.want)
+			assert.NoDirExists(t, out)
+		})
+	}
+
+	t.Run("知識グラフが作った commit を持たなければ書かない", func(t *testing.T) {
 		t.Parallel()
 
 		graph, in, out := inputs(t)
-		bad := map[string]string{"GITHUB_REF": "refs/heads/rel/v1.0.0", "GITHUB_SHA": "abc", "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
-		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envOf(bad), fixedNow), errBadMetadata)
+		require.NoError(t, os.WriteFile(graph, []byte(`{"nodes":[{"id":"a"}]}`), 0o600))
+		require.ErrorIs(t, publish([]string{"-graph", graph, "-out", out, "-in", in}, decl, envOf(env), fixedNow), errBadGraph)
 		assert.NoDirExists(t, out)
 	})
 
@@ -350,7 +374,7 @@ func Test_publish(t *testing.T) {
 func Test_fetch(t *testing.T) {
 	t.Parallel()
 
-	shared := metadata{Branch: "rel/v1.0.0", SourceCommit: shaA, RunID: "42", RunAttempt: "1", GeneratedAt: "2026-12-23T00:00:00Z", Graphify: "graphifyy[terraform]==0.9.130"}
+	shared := validProv
 
 	newGH := func(gh *scriptedGH) github {
 		return github{git: scriptedGit("feature/a", ""), gh: gh.run}
@@ -362,7 +386,7 @@ func Test_fetch(t *testing.T) {
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
 			prs:       `[{"baseRefName":"rel/v1.0.0","isCrossRepository":false}]`,
-			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 		}
@@ -372,7 +396,7 @@ func Test_fetch(t *testing.T) {
 		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
 		assert.Equal(t, "取得元: github.com/o/r のブランチ rel/v1.0.0\n"+
 			"生成元の commit: "+shaA+"\n"+
-			"実行: 42（生成 \"2026-12-23T00:00:00Z\"、\"graphifyy[terraform]==0.9.130\"）\n"+
+			"実行: 42 の試行 1（生成 2026-12-23T00:00:00Z、graphify 0.9.130）\n"+
 			"保存先: tmp/graphify/shared/7/graph.json\n"+
 			"問い合わせ: make graphify-query GRAPH=tmp/graphify/shared/7/graph.json Q='問い'\n", out.String())
 		for _, call := range gh.calls {
@@ -398,7 +422,7 @@ func Test_fetch(t *testing.T) {
 		t.Parallel()
 
 		gh := &scriptedGH{
-			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":true}]}`,
 		}
 		root := repoWithDecl(t)
@@ -407,17 +431,23 @@ func Test_fetch(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(root, sharedDir))
 	})
 
-	mismatch := map[string]metadata{
-		"生成元の commit が実行と違う": {Branch: "rel/v1.0.0", SourceCommit: shaB},
-		"ブランチが取得元と違う":        {Branch: "main-line", SourceCommit: shaA},
+	// 形は正しいが、選んだ実行とは違う値。どの欄も1つだけ替える。
+	mismatch := map[string]func(*provenance){
+		"リポジトリ":       func(p *provenance) { p.Repository = "o/other" },
+		"ブランチ":        func(p *provenance) { p.Branch = "main-line" },
+		"実行の ID":      func(p *provenance) { p.RunID = 41 },
+		"試行":          func(p *provenance) { p.RunAttempt = 2 },
+		"生成元の commit": func(p *provenance) { p.SourceCommit, p.GraphCommit = shaB, shaB },
 	}
-	for name, m := range mismatch {
-		t.Run(name+"なら置かない", func(t *testing.T) {
+	for name, change := range mismatch {
+		t.Run(name+"が選んだ実行と違えば置かない", func(t *testing.T) {
 			t.Parallel()
 
 			root := repoWithDecl(t)
+			m := shared
+			change(&m)
 			gh := &scriptedGH{
-				runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+				runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 				artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 				shared:    m,
 			}
@@ -432,7 +462,7 @@ func Test_fetch(t *testing.T) {
 
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
-			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 			extra:     true,
@@ -447,7 +477,7 @@ func Test_fetch(t *testing.T) {
 
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
-			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 			cache:     true,
@@ -457,7 +487,7 @@ func Test_fetch(t *testing.T) {
 		noDownloadLeft(t, root)
 	})
 
-	okRun := `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`
+	okRun := `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`
 	okArt := `{"total_count":1,"artifacts":[{"id":7,"name":"graphify","expired":false}]}`
 
 	listFailures := map[string]struct {
@@ -490,12 +520,12 @@ func Test_fetch(t *testing.T) {
 		noDownloadLeft(t, root)
 	})
 
-	t.Run("artifact のメタデータが壊れていれば置かない", func(t *testing.T) {
+	t.Run("artifact の生成元の情報が壊れていれば置かない", func(t *testing.T) {
 		t.Parallel()
 
 		root := repoWithDecl(t)
-		gh := &scriptedGH{runs: okRun, artifacts: okArt, rawMeta: `{"branch":"rel/v1.0.0","source_commit":"abc"}`}
-		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errBadMetadata)
+		gh := &scriptedGH{runs: okRun, artifacts: okArt, rawProv: `{"version":2}`}
+		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errBadProvenance)
 		assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))
 		noDownloadLeft(t, root)
 	})
@@ -515,9 +545,7 @@ func Test_fetch(t *testing.T) {
 
 		root := repoWithDecl(t)
 		target := filepath.Join(root, sharedDir, "7")
-		other := shared
-		other.SourceCommit = shaB
-		require.NoError(t, writeShared(target, []byte(validGraph), other))
+		require.NoError(t, writeShared(target, []byte(graphAt(shaB)), provAt(shaB)))
 
 		gh := &scriptedGH{runs: okRun, artifacts: okArt, shared: shared}
 		require.ErrorIs(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}), errStale)
@@ -557,21 +585,21 @@ func Test_fetch(t *testing.T) {
 		assert.Equal(t, "pr", gh.calls[0][0], "PR を照会したあと、実行の照会へ進まない")
 	})
 
-	t.Run("出力のメタデータは JSON として読み戻せる", func(t *testing.T) {
+	t.Run("置いた生成元の情報は JSON として読み戻せる", func(t *testing.T) {
 		t.Parallel()
 
 		root := repoWithDecl(t)
 		gh := &scriptedGH{
-			runs:      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
 			artifacts: `{"total_count":1,"artifacts":[{"id":9,"name":"graphify","expired":false}]}`,
 			shared:    shared,
 		}
 		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{}))
 
-		data, err := os.ReadFile(filepath.Join(root, sharedDir, "9", metadataFile)) //nolint:gosec // テストの一時ファイル
+		data, err := os.ReadFile(filepath.Join(root, sharedDir, "9", provenanceFile)) //nolint:gosec // テストの一時ファイル
 		require.NoError(t, err)
 
-		var got metadata
+		var got provenance
 		require.NoError(t, json.Unmarshal(data, &got))
 		assert.Equal(t, shared, got)
 	})

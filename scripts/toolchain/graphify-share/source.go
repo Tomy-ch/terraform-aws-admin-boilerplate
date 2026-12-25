@@ -235,6 +235,7 @@ func (g github) upstream(ctx context.Context, branch string) (string, error) {
 // workflowRun は、公開の workflow の成功した実行である。
 type workflowRun struct {
 	ID         int64  `json:"databaseId"`
+	Attempt    int    `json:"attempt"`
 	HeadSHA    string `json:"headSha"`
 	Event      string `json:"event"`
 	HeadBranch string `json:"headBranch"`
@@ -250,7 +251,7 @@ func (g github) latestRun(ctx context.Context, branch string) (workflowRun, bool
 
 	for _, event := range publishEvents {
 		out, err := g.gh(ctx, "run", "list", "-R", g.repo.String(), "--workflow", workflowFile, "--status", "success",
-			"--event", event, "--limit", "1", "--json", "databaseId,headSha,event,headBranch", "--branch", branch)
+			"--event", event, "--limit", "1", "--json", "databaseId,attempt,headSha,event,headBranch", "--branch", branch)
 		if err != nil {
 			return workflowRun{}, false, err
 		}
@@ -269,8 +270,8 @@ func (g github) latestRun(ctx context.Context, branch string) (workflowRun, bool
 		}
 
 		r := runs[0]
-		if r.ID <= 0 || r.HeadSHA == "" || r.Event != event || r.HeadBranch != branch {
-			return workflowRun{}, false, xerrors.Wrap(errBadResponse, "実行 ID・commit・起動の種類・ブランチが照会の条件と合いません")
+		if r.ID <= 0 || r.Attempt <= 0 || r.HeadSHA == "" || r.Event != event || r.HeadBranch != branch {
+			return workflowRun{}, false, xerrors.Wrap(errBadResponse, "実行 ID・試行・commit・起動の種類・ブランチが照会の条件と合いません")
 		}
 
 		if !found || r.ID > best.ID {

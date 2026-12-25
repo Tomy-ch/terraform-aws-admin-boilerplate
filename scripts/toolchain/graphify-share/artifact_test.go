@@ -14,68 +14,60 @@ import (
 	"scripts/lib/testenv"
 )
 
-const validGraph = `{"nodes":[{"id":"usecases/state-backend"}],"links":[]}`
-
 var (
 	shaA = strings.Repeat("a", 40)
 	shaB = strings.Repeat("b", 40)
+
+	validGraph = graphAt(shaA)
 )
 
-var validMeta = metadata{Branch: "production", SourceCommit: shaA, RunID: "42", RunAttempt: "1", GeneratedAt: "2026-12-23T00:00:00Z", Graphify: "graphifyy[terraform]==0.9.130"}
+var validProv = provenance{
+	Version: provenanceVersion, Repository: "o/r", Branch: "rel/v1.0.0", Workflow: workflowFile, RunID: 42, RunAttempt: 1,
+	SourceCommit: shaA, GraphCommit: shaA, GraphifyVersion: "0.9.130", GeneratedAt: "2026-12-23T00:00:00Z",
+}
 
-func Test_checkGraph(t *testing.T) {
+// graphAt は、commit で作ったことにした知識グラフを返します。
+func graphAt(commit string) string {
+	return `{"nodes":[{"id":"usecases/state-backend"}],"links":[],"built_at_commit":"` + commit + `"}`
+}
+
+// provAt は、validProv の commit の2欄を commit に替えたものを返します。
+func provAt(commit string) provenance {
+	p := validProv
+	p.SourceCommit, p.GraphCommit = commit, commit
+
+	return p
+}
+
+func Test_readGraph(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nodes を持つ知識グラフは通す", func(t *testing.T) {
+	t.Run("nodes を持つ知識グラフを作った commit を返す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkGraph([]byte(validGraph)))
+
+		got, err := readGraph([]byte(validGraph))
+		require.NoError(t, err)
+		assert.Equal(t, shaA, got)
 	})
 
 	for name, body := range map[string]string{
-		"nodes が空":     `{"nodes":[]}`,
-		"nodes が無い":    `{"links":[]}`,
+		"nodes が空":     `{"nodes":[],"built_at_commit":"` + shaA + `"}`,
+		"nodes が無い":    `{"links":[],"built_at_commit":"` + shaA + `"}`,
+		"commit が無い":   `{"nodes":[{"id":"a"}]}`,
+		"commit が短い":   `{"nodes":[{"id":"a"}],"built_at_commit":"abc"}`,
 		"JSON でない":     `nodes`,
 		"nodes が配列でない": `{"nodes":{}}`,
 	} {
 		t.Run(name+"は落とす", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, checkGraph([]byte(body)), errBadGraph)
+
+			_, err := readGraph([]byte(body))
+			require.ErrorIs(t, err, errBadGraph)
 		})
 	}
 }
 
-func Test_readMetadata(t *testing.T) {
-	t.Parallel()
-
-	t.Run("揃ったメタデータを返す", func(t *testing.T) {
-		t.Parallel()
-
-		data, err := json.Marshal(validMeta)
-		require.NoError(t, err)
-
-		got, err := readMetadata(data)
-		require.NoError(t, err)
-		assert.Equal(t, validMeta, got)
-	})
-
-	for name, body := range map[string]string{
-		"ブランチが欠ける":           `{"source_commit":"` + strings.Repeat("a", 40) + `"}`,
-		"commit が40桁の16進でない": `{"branch":"production","source_commit":"abc"}`,
-		"commit が41桁":        `{"branch":"production","source_commit":"` + strings.Repeat("a", 41) + `"}`,
-		"commit が大文字の16進":    `{"branch":"production","source_commit":"` + strings.Repeat("A", 40) + `"}`,
-		"commit が欠ける":        `{"branch":"production"}`,
-		"JSON でない":           `{`,
-	} {
-		t.Run(name+"は落とす", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := readMetadata([]byte(body))
-			require.ErrorIs(t, err, errBadMetadata)
-		})
-	}
-}
-
-func Test_graphifyPin(t *testing.T) {
+func Test_graphifyVersion(t *testing.T) {
 	t.Parallel()
 
 	write := func(t *testing.T, body string) string {
@@ -87,25 +79,34 @@ func Test_graphifyPin(t *testing.T) {
 		return p
 	}
 
-	t.Run("graphify の要求の行を返す", func(t *testing.T) {
+	t.Run("graphify の要求の行から版だけを返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := graphifyPin(write(t, "# 注記\n\n  graphifyy[terraform]==0.9.130  \n"))
+		got, err := graphifyVersion(write(t, "# 注記\n\n  graphifyy[terraform]==0.9.130  \n"))
 		require.NoError(t, err)
-		assert.Equal(t, "graphifyy[terraform]==0.9.130", got)
+		assert.Equal(t, "0.9.130", got)
 	})
 
 	t.Run("要求の行が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := graphifyPin(write(t, "# 注記だけ\nother==1.0\n"))
+		_, err := graphifyVersion(write(t, "# 注記だけ\nother==1.0\n"))
 		require.ErrorIs(t, err, errNoPin)
 	})
+
+	for _, line := range []string{"graphifyy[terraform]>=0.9.130", "graphifyy", "graphifyy==", "graphifyy==0.9.130 ; extra", "graphifyy==0.9.*"} {
+		t.Run(line+" は、== で固定した版が無いとして落とす", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := graphifyVersion(write(t, line+"\n"))
+			require.ErrorIs(t, err, errNoPin)
+		})
+	}
 
 	t.Run("宣言が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := graphifyPin(filepath.Join(t.TempDir(), "missing.in"))
+		_, err := graphifyVersion(filepath.Join(t.TempDir(), "missing.in"))
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 }
@@ -113,22 +114,22 @@ func Test_graphifyPin(t *testing.T) {
 func Test_writeShared(t *testing.T) {
 	t.Parallel()
 
-	t.Run("知識グラフとメタデータを書き、読み戻せる", func(t *testing.T) {
+	t.Run("知識グラフと生成元の情報を書き、読み戻せる", func(t *testing.T) {
 		t.Parallel()
 
 		dir := filepath.Join(t.TempDir(), "publish")
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 
 		got, err := readShared(dir)
 		require.NoError(t, err)
-		assert.Equal(t, validMeta, got)
+		assert.Equal(t, validProv, got)
 	})
 
 	t.Run("知識グラフが壊れていれば、どちらのファイルも書かない", func(t *testing.T) {
 		t.Parallel()
 
 		dir := filepath.Join(t.TempDir(), "publish")
-		require.ErrorIs(t, writeShared(dir, []byte(`{"nodes":[]}`), validMeta), errBadGraph)
+		require.ErrorIs(t, writeShared(dir, []byte(`{"nodes":[]}`), validProv), errBadGraph)
 		assert.NoDirExists(t, dir)
 	})
 
@@ -136,18 +137,36 @@ func Test_writeShared(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
-		graph := `{"nodes":[{"id":"a","source_file":"/home/runner/work/main.tf"}]}`
-		require.ErrorIs(t, writeShared(filepath.Join(parent, "publish"), []byte(graph), validMeta), errMachinePath)
+		graph := `{"nodes":[{"id":"a","source_file":"/home/runner/work/main.tf"}],"built_at_commit":"` + shaA + `"}`
+		require.ErrorIs(t, writeShared(filepath.Join(parent, "publish"), []byte(graph), validProv), errMachinePath)
 		assert.Empty(t, entryNames(t, parent))
 	})
 
-	t.Run("メタデータが取得側の検査に通らなければ書かない", func(t *testing.T) {
+	t.Run("生成元の情報に機械の絶対パスがあれば、どちらのファイルも書かない", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		bad := validProv
+		bad.Branch = "rel/home/x"
+		require.ErrorIs(t, writeShared(filepath.Join(parent, "publish"), []byte(validGraph), bad), errMachinePath)
+		assert.Empty(t, entryNames(t, parent))
+	})
+
+	t.Run("別の commit の知識グラフなら書かない", func(t *testing.T) {
 		t.Parallel()
 
 		dir := filepath.Join(t.TempDir(), "publish")
-		bad := validMeta
+		require.ErrorIs(t, writeShared(dir, []byte(graphAt(shaB)), validProv), errMismatch)
+		assert.NoDirExists(t, dir)
+	})
+
+	t.Run("生成元の情報が取得側の検査に通らなければ書かない", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "publish")
+		bad := validProv
 		bad.SourceCommit = "abc"
-		require.ErrorIs(t, writeShared(dir, []byte(validGraph), bad), errBadMetadata)
+		require.ErrorIs(t, writeShared(dir, []byte(validGraph), bad), errBadProvenance)
 		assert.NoDirExists(t, dir)
 	})
 
@@ -159,12 +178,12 @@ func Test_writeShared(t *testing.T) {
 		old := `{"nodes":[{"id":"old"}]}`
 		require.NoError(t, os.Mkdir(dir, 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte(old), 0o600))
-		require.ErrorIs(t, writeShared(dir, []byte(validGraph), validMeta), errOutNotEmpty)
+		require.ErrorIs(t, writeShared(dir, []byte(validGraph), validProv), errOutNotEmpty)
 
 		got, err := os.ReadFile(filepath.Join(dir, graphFile)) //nolint:gosec // テストの一時ファイル
 		require.NoError(t, err)
 		assert.Equal(t, old, string(got))
-		assert.NoFileExists(t, filepath.Join(dir, metadataFile))
+		assert.NoFileExists(t, filepath.Join(dir, provenanceFile))
 		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 	})
 
@@ -174,26 +193,26 @@ func Test_writeShared(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "publish")
 		require.NoError(t, os.Mkdir(dir, 0o750))
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
-		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, dir))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
+		assert.Equal(t, []string{graphFile, provenanceFile}, entryNames(t, dir))
 		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 	})
 
-	t.Run("知識グラフを書いた後にメタデータを書けなければ、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
+	t.Run("知識グラフを書いた後に生成元の情報を書けなければ、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "publish")
 		var stagedIn string
-		failMeta := func(name string, data []byte, perm fs.FileMode) error {
+		failProv := func(name string, data []byte, perm fs.FileMode) error {
 			stagedIn = filepath.Dir(filepath.Dir(name))
-			if filepath.Base(name) == metadataFile {
+			if filepath.Base(name) == provenanceFile {
 				return fs.ErrPermission
 			}
 
 			return os.WriteFile(name, data, perm)
 		}
-		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: failMeta, rename: os.Rename}), fs.ErrPermission)
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: failProv, rename: os.Rename}), fs.ErrPermission)
 		assert.Equal(t, parent, stagedIn, "一時ディレクトリは出力先と同じ親に作る（rename をファイルシステムの中に収める）")
 		assert.NoDirExists(t, dir)
 		assert.Empty(t, entryNames(t, parent))
@@ -203,9 +222,9 @@ func Test_writeShared(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
-		require.NoError(t, writeShared(filepath.Join(parent, "publish")+string(filepath.Separator), []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(filepath.Join(parent, "publish")+string(filepath.Separator), []byte(validGraph), validProv))
 		assert.Equal(t, []string{"publish"}, entryNames(t, parent))
-		assert.Equal(t, []string{graphFile, metadataFile}, entryNames(t, filepath.Join(parent, "publish")))
+		assert.Equal(t, []string{graphFile, provenanceFile}, entryNames(t, filepath.Join(parent, "publish")))
 	})
 
 	t.Run("書いている間に出力先へファイルが置かれたら、それを消さずに落とし、一時ディレクトリを残さない", writeSharedIntruded)
@@ -217,7 +236,7 @@ func Test_writeShared(t *testing.T) {
 		ro := t.TempDir()
 		require.NoError(t, os.Chmod(ro, 0o500))       //nolint:gosec // テストの一時ディレクトリを読み取りだけにする
 		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // 消せるように戻す
-		require.ErrorIs(t, writeShared(filepath.Join(ro, "sub", "publish"), []byte(validGraph), validMeta), fs.ErrPermission)
+		require.ErrorIs(t, writeShared(filepath.Join(ro, "sub", "publish"), []byte(validGraph), validProv), fs.ErrPermission)
 		assert.Empty(t, entryNames(t, ro))
 	})
 
@@ -228,7 +247,7 @@ func Test_writeShared(t *testing.T) {
 		ro := t.TempDir()
 		require.NoError(t, os.Chmod(ro, 0o500))       //nolint:gosec // テストの一時ディレクトリを読み取りだけにする
 		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) }) //nolint:gosec // 消せるように戻す
-		require.ErrorIs(t, writeShared(filepath.Join(ro, "publish"), []byte(validGraph), validMeta), fs.ErrPermission)
+		require.ErrorIs(t, writeShared(filepath.Join(ro, "publish"), []byte(validGraph), validProv), fs.ErrPermission)
 		assert.Empty(t, entryNames(t, ro))
 	})
 
@@ -241,7 +260,7 @@ func Test_writeShared(t *testing.T) {
 			t.Parallel()
 
 			base := t.TempDir()
-			require.ErrorIs(t, writeShared(base+string(filepath.Separator)+filepath.FromSlash(out), []byte(validGraph), validMeta), errOutPath)
+			require.ErrorIs(t, writeShared(base+string(filepath.Separator)+filepath.FromSlash(out), []byte(validGraph), validProv), errOutPath)
 			assert.Empty(t, entryNames(t, base))
 		})
 	}
@@ -254,7 +273,7 @@ func Test_writeShared(t *testing.T) {
 		var staging string
 		write := func(name string, data []byte, perm fs.FileMode) error {
 			staging = filepath.Dir(name)
-			if filepath.Base(name) == metadataFile {
+			if filepath.Base(name) == provenanceFile {
 				if err := os.WriteFile(filepath.Join(staging, "stray"), []byte("x"), 0o600); err != nil {
 					return err
 				}
@@ -263,7 +282,7 @@ func Test_writeShared(t *testing.T) {
 			return os.WriteFile(name, data, perm)
 		}
 		fail := func(string, string) error { return fs.ErrPermission }
-		err := writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: write, rename: fail})
+		err := writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: write, rename: fail})
 		require.ErrorIs(t, err, fs.ErrPermission)
 		assert.Contains(t, err.Error(), staging)
 		assert.Equal(t, []string{"stray"}, entryNames(t, staging))
@@ -279,7 +298,7 @@ func writeSharedIntruded(t *testing.T) {
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "publish")
 	intrude := func(name string, data []byte, perm fs.FileMode) error {
-		if filepath.Base(name) == metadataFile {
+		if filepath.Base(name) == provenanceFile {
 			if err := os.WriteFile(dir, []byte("other"), 0o600); err != nil {
 				return err
 			}
@@ -287,7 +306,7 @@ func writeSharedIntruded(t *testing.T) {
 
 		return os.WriteFile(name, data, perm)
 	}
-	require.Error(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: intrude, rename: os.Rename}))
+	require.Error(t, writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: intrude, rename: os.Rename}))
 	got, err := os.ReadFile(dir) //nolint:gosec // テストの一時ファイル
 	require.NoError(t, err)
 	assert.Equal(t, "other", string(got))
@@ -323,25 +342,25 @@ func Test_readShared(t *testing.T) {
 		return dir
 	}
 
-	meta, err := json.Marshal(validMeta)
+	prov, err := json.Marshal(validProv)
 	require.NoError(t, err)
 
-	t.Run("揃った成果物のメタデータを返す", func(t *testing.T) {
+	t.Run("揃った成果物の生成元の情報を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := readShared(write(t, map[string]string{graphFile: validGraph, metadataFile: string(meta)}))
+		got, err := readShared(write(t, map[string]string{graphFile: validGraph, provenanceFile: string(prov)}))
 		require.NoError(t, err)
-		assert.Equal(t, validMeta, got)
+		assert.Equal(t, validProv, got)
 	})
 
 	t.Run("graph.json が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := readShared(write(t, map[string]string{metadataFile: string(meta)}))
+		_, err := readShared(write(t, map[string]string{provenanceFile: string(prov)}))
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
 
-	t.Run("metadata.json が無ければ落とす", func(t *testing.T) {
+	t.Run("provenance.json が無ければ落とす", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := readShared(write(t, map[string]string{graphFile: validGraph}))
@@ -351,7 +370,7 @@ func Test_readShared(t *testing.T) {
 	t.Run("壊れた知識グラフは落とす", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := readShared(write(t, map[string]string{graphFile: `{}`, metadataFile: string(meta)}))
+		_, err := readShared(write(t, map[string]string{graphFile: `{}`, provenanceFile: string(prov)}))
 		require.ErrorIs(t, err, errBadGraph)
 	})
 }
@@ -364,7 +383,7 @@ func Test_place(t *testing.T) {
 
 		dir, err := os.MkdirTemp(parent, ".download-")
 		require.NoError(t, err)
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 
 		return dir
 	}
@@ -385,7 +404,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(target, []byte(validGraph), validProv))
 		require.NoError(t, os.Mkdir(filepath.Join(target, queryCacheDir), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir, "last_query_stamp"), []byte("1"), 0o600))
 		staging := staged(t, parent)
@@ -398,7 +417,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(target, []byte(validGraph), validProv))
 		require.NoError(t, os.MkdirAll(filepath.Join(target, queryCacheDir, "last_query_stamp"), 0o750))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 	})
@@ -408,7 +427,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(`{"nodes":[{"id":"other"}]}`), validMeta))
+		require.NoError(t, writeShared(target, []byte(`{"nodes":[{"id":"other"}],"built_at_commit":"`+shaA+`"}`), validProv))
 		require.NoError(t, os.Mkdir(filepath.Join(target, queryCacheDir), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir, "last_query_stamp"), []byte("1"), 0o600))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
@@ -419,7 +438,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(target, []byte(validGraph), validProv))
 		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir), []byte("x"), 0o600))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 	})
@@ -429,13 +448,13 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(target, []byte(validGraph), validProv))
 		staging := staged(t, parent)
 		require.NoError(t, place(staging, target))
 
 		got, err := readShared(target)
 		require.NoError(t, err)
-		assert.Equal(t, validMeta, got)
+		assert.Equal(t, validProv, got)
 	})
 
 	t.Run("既存の置き場が壊れていれば、上書きせずに置き場を名指して落とす", func(t *testing.T) {
@@ -456,7 +475,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(target, []byte(validGraph), validProv))
 		require.NoError(t, os.WriteFile(filepath.Join(target, "extra"), []byte("x"), 0o600))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 		assert.FileExists(t, filepath.Join(target, "extra"))
@@ -477,9 +496,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		other := validMeta
-		other.SourceCommit = shaB
-		require.NoError(t, writeShared(target, []byte(validGraph), other))
+		require.NoError(t, writeShared(target, []byte(graphAt(shaB)), provAt(shaB)))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 
 		got, err := readShared(target)
@@ -487,13 +504,13 @@ func Test_place(t *testing.T) {
 		assert.Equal(t, shaB, got.SourceCommit, "既存の中身を上書きしない")
 	})
 
-	t.Run("メタデータが同じでも知識グラフだけが違う置き場は使わずに落とす", func(t *testing.T) {
+	t.Run("生成元の情報が同じでも知識グラフだけが違う置き場は使わずに落とす", func(t *testing.T) {
 		t.Parallel()
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		otherGraph := `{"nodes":[{"id":"other"}]}`
-		require.NoError(t, writeShared(target, []byte(otherGraph), validMeta))
+		otherGraph := `{"nodes":[{"id":"other"}],"built_at_commit":"` + shaA + `"}`
+		require.NoError(t, writeShared(target, []byte(otherGraph), validProv))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 
 		got, err := os.ReadFile(filepath.Join(target, graphFile)) //nolint:gosec // テストの一時ファイル
@@ -509,7 +526,7 @@ func Test_onlySharedFiles(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 		require.NoError(t, onlySharedFiles(dir, false))
 	})
 
@@ -517,7 +534,7 @@ func Test_onlySharedFiles(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "extra.sh"), []byte("x"), 0o600))
 		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
 	})
@@ -526,7 +543,7 @@ func Test_onlySharedFiles(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 		require.NoError(t, os.Mkdir(filepath.Join(dir, queryCacheDir), 0o750))
 		require.NoError(t, onlySharedFiles(dir, true))
 		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
@@ -536,7 +553,7 @@ func Test_onlySharedFiles(t *testing.T) {
 		t.Parallel()
 
 		dir := t.TempDir()
-		require.NoError(t, writeShared(dir, []byte(validGraph), validMeta))
+		require.NoError(t, writeShared(dir, []byte(validGraph), validProv))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, queryCacheDir), []byte("x"), 0o600))
 		require.ErrorIs(t, onlySharedFiles(dir, true), errExtraFiles)
 	})
@@ -554,7 +571,7 @@ func Test_onlySharedFiles(t *testing.T) {
 
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte(validGraph), 0o600))
-		require.NoError(t, os.Symlink(filepath.Join(dir, graphFile), filepath.Join(dir, metadataFile)))
+		require.NoError(t, os.Symlink(filepath.Join(dir, graphFile), filepath.Join(dir, provenanceFile)))
 		require.ErrorIs(t, onlySharedFiles(dir, false), errExtraFiles)
 	})
 
@@ -576,11 +593,11 @@ func Test_writeSharedWith(t *testing.T) {
 			wrote = append(wrote, filepath.Base(name))
 			return os.WriteFile(name, data, perm)
 		}
-		require.NoError(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: write, rename: os.Rename}))
-		assert.Equal(t, []string{graphFile, metadataFile}, wrote)
+		require.NoError(t, writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: write, rename: os.Rename}))
+		assert.Equal(t, []string{graphFile, provenanceFile}, wrote)
 		got, err := readShared(dir)
 		require.NoError(t, err)
-		assert.Equal(t, validMeta, got)
+		assert.Equal(t, validProv, got)
 	})
 
 	t.Run("最初のファイルを書けなければ、出力先を作らず一時ディレクトリも残さない", func(t *testing.T) {
@@ -589,7 +606,7 @@ func Test_writeSharedWith(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "publish")
 		fail := func(string, []byte, fs.FileMode) error { return fs.ErrPermission }
-		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: fail, rename: os.Rename}), fs.ErrPermission)
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: fail, rename: os.Rename}), fs.ErrPermission)
 		assert.NoDirExists(t, dir)
 		assert.Empty(t, entryNames(t, parent))
 	})
@@ -600,7 +617,7 @@ func Test_writeSharedWith(t *testing.T) {
 		parent := t.TempDir()
 		dir := filepath.Join(parent, "publish")
 		fail := func(string, string) error { return fs.ErrPermission }
-		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validMeta, publishOps{write: os.WriteFile, rename: fail}), fs.ErrPermission)
+		require.ErrorIs(t, writeSharedWith(dir, []byte(validGraph), validProv, publishOps{write: os.WriteFile, rename: fail}), fs.ErrPermission)
 		assert.NoDirExists(t, dir)
 		assert.Empty(t, entryNames(t, parent))
 	})
@@ -616,7 +633,7 @@ func Test_removeStaging(t *testing.T) {
 		dir := filepath.Join(parent, ".graphify-publish-x")
 		require.NoError(t, os.Mkdir(dir, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, graphFile), []byte("x"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, metadataFile), []byte("x"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, provenanceFile), []byte("x"), 0o600))
 		require.NoError(t, removeStaging(dir))
 		assert.Empty(t, entryNames(t, parent))
 	})
@@ -683,7 +700,7 @@ func Test_checkOutDir(t *testing.T) {
 			setup(t, path)
 			before := describe(t, path)
 			require.ErrorIs(t, checkOutDir(path), errOutNotDir)
-			require.ErrorIs(t, writeShared(path, []byte(validGraph), validMeta), errOutNotDir)
+			require.ErrorIs(t, writeShared(path, []byte(validGraph), validProv), errOutNotDir)
 			assert.Equal(t, before, describe(t, path))
 			assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 		})
@@ -810,7 +827,38 @@ func writeSharedOutPaths(t *testing.T) {
 	for _, out := range []string{".", "./", ".//"} {
 		t.Run(out+" は入口で落とす", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, writeShared(filepath.FromSlash(out), []byte(validGraph), validMeta), errOutPath)
+			require.ErrorIs(t, writeShared(filepath.FromSlash(out), []byte(validGraph), validProv), errOutPath)
+		})
+	}
+}
+
+func Test_checkShared(t *testing.T) {
+	t.Parallel()
+
+	prov, err := json.Marshal(validProv)
+	require.NoError(t, err)
+
+	t.Run("同じ commit の知識グラフと生成元の情報なら、生成元の情報を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := checkShared([]byte(validGraph), prov)
+		require.NoError(t, err)
+		assert.Equal(t, validProv, got)
+	})
+
+	for name, tc := range map[string]struct {
+		graph, prov string
+		want        error
+	}{
+		"知識グラフの形が崩れていれば":        {`{}`, string(prov), errBadGraph},
+		"生成元の情報の形が崩れていれば":       {validGraph, `{}`, errBadProvenance},
+		"知識グラフが別の commit のものなら": {graphAt(shaB), string(prov), errMismatch},
+	} {
+		t.Run(name+"落とす", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := checkShared([]byte(tc.graph), []byte(tc.prov))
+			require.ErrorIs(t, err, tc.want)
 		})
 	}
 }

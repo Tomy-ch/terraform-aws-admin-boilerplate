@@ -1,7 +1,7 @@
 // Package main は、Terraform の構成の知識グラフ（make graphify の出力）を公開ブランチごとに共有する道具。
 //
 //	graphify-share publish -graph <graph.json> -out <dir> -in <graphify.in>
-//	    公開の workflow の中で、知識グラフと生成元のメタデータを artifact の置き場へ書く。公開ブランチ以外の ref では落とす
+//	    公開の workflow の中で、知識グラフと生成元の情報を artifact の置き場へ書く。公開ブランチ以外の ref では落とす
 //	graphify-share fetch [-branch <公開ブランチ>]
 //	    作業ツリーのベースに当たる公開ブランチの、最後に成功した公開の実行の共有グラフを tmp/graphify/shared/ へ取得する
 //
@@ -37,7 +37,7 @@ var (
 	errNotBranch  = xerrors.New("❌ 公開の workflow がブランチ以外の ref で起動されました")
 	errMissingEnv = xerrors.New("❌ 公開の workflow の環境変数がありません")
 	errNoRun      = xerrors.New("❌ 取得できる共有グラフがありません。公開の workflow をそのブランチで実行してください")
-	errMismatch   = xerrors.New("❌ 共有グラフのメタデータが公開の実行と食い違います")
+	errMismatch   = xerrors.New("❌ 共有グラフの生成元の情報が食い違います")
 )
 
 func main() {
@@ -86,7 +86,7 @@ func run(ctx context.Context, args []string, wd func() (string, error), getenv f
 	}
 }
 
-// publish は、公開の workflow の中で知識グラフとメタデータを out へ書きます。ref が公開ブランチでなければ書かずに落とす。
+// publish は、公開の workflow の中で知識グラフと生成元の情報を out へ書きます。ref が公開ブランチでなければ書かずに落とす。
 func publish(args []string, decl branchdecl.Branches, getenv func(string) string, now func() time.Time) error {
 	fs := flag.NewFlagSet("publish", flag.ContinueOnError)
 	graphPath := fs.String("graph", "", "make graphify が書いた graph.json")
@@ -101,15 +101,9 @@ func publish(args []string, decl branchdecl.Branches, getenv func(string) string
 		return errUsage
 	}
 
-	ref := getenv("GITHUB_REF")
-	m := metadata{
-		SourceCommit: getenv("GITHUB_SHA"),
-		RunID:        getenv("GITHUB_RUN_ID"),
-		RunAttempt:   getenv("GITHUB_RUN_ATTEMPT"),
-		GeneratedAt:  now().UTC().Format(time.RFC3339),
-	}
-	if ref == "" || m.SourceCommit == "" || m.RunID == "" || m.RunAttempt == "" {
-		return xerrors.Wrap(errMissingEnv, "GITHUB_REF・GITHUB_SHA・GITHUB_RUN_ID・GITHUB_RUN_ATTEMPT")
+	p, ref, err := runProvenance(getenv)
+	if err != nil {
+		return err
 	}
 
 	// 手動の起動はタグでもできる。公開ブランチと同じ名前のタグの木を、そのブランチの共有グラフとして上げない。
@@ -118,25 +112,30 @@ func publish(args []string, decl branchdecl.Branches, getenv func(string) string
 		return xerrors.Wrapf(errNotBranch, "%q", ref)
 	}
 
-	m.Branch = name
+	p.Branch = name
 
-	if !publishes(decl, m.Branch) {
-		return xerrors.Wrapf(errNotPublishing, "ref %q", m.Branch)
+	if !publishes(decl, p.Branch) {
+		return xerrors.Wrapf(errNotPublishing, "ref %q", p.Branch)
 	}
 
-	pin, err := graphifyPin(*inPath)
+	p.GraphifyVersion, err = graphifyVersion(*inPath)
 	if err != nil {
 		return err
 	}
-
-	m.Graphify = pin
 
 	graph, err := os.ReadFile(*graphPath)
 	if err != nil {
 		return xerrors.Wrap(err, "知識グラフ")
 	}
 
-	return writeShared(*outDir, graph, m)
+	p.GraphCommit, err = readGraph(graph)
+	if err != nil {
+		return err
+	}
+
+	p.GeneratedAt = now().UTC().Format(generatedAtLayout)
+
+	return writeShared(*outDir, graph, p)
 }
 
 // fetch は、作業ツリーのベースに当たる公開ブランチの共有グラフを取得し、取得元と置き場と問い方を out へ書きます。
@@ -194,13 +193,13 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 		return err
 	}
 
-	m, err := readShared(staging)
+	p, err := readShared(staging)
 	if err != nil {
 		return err
 	}
 
-	if m.Branch != branch || m.SourceCommit != r.HeadSHA {
-		return xerrors.Wrapf(errMismatch, "メタデータ %q@%q、実行 %s@%s", m.Branch, m.SourceCommit, branch, r.HeadSHA)
+	if err := p.matchRun(repo, branch, r); err != nil {
+		return err
 	}
 
 	target := filepath.Join(parent, strconv.FormatInt(id, 10))
@@ -209,8 +208,8 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	}
 
 	rel := filepath.Join(sharedDir, strconv.FormatInt(id, 10), graphFile)
-	_, err = fmt.Fprintf(out, "取得元: %s のブランチ %s\n生成元の commit: %s\n実行: %d（生成 %q、%q）\n保存先: %s\n問い合わせ: make graphify-query GRAPH=%s Q='問い'\n",
-		repo, branch, m.SourceCommit, r.ID, m.GeneratedAt, m.Graphify, rel, rel)
+	_, err = fmt.Fprintf(out, "取得元: %s のブランチ %s\n生成元の commit: %s\n実行: %d の試行 %d（生成 %s、graphify %s）\n保存先: %s\n問い合わせ: make graphify-query GRAPH=%s Q='問い'\n",
+		repo, branch, p.SourceCommit, r.ID, r.Attempt, p.GeneratedAt, p.GraphifyVersion, rel, rel)
 
 	return err
 }

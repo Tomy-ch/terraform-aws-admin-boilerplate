@@ -1,6 +1,6 @@
 name: Graphify
 
-# 公開ブランチ（release_base のデプロイブランチと各線）の Terraform の構成の知識グラフを、生成元のメタデータと一緒に
+# 公開ブランチ（release_base のデプロイブランチと各線）の Terraform の構成の知識グラフを、生成元の情報と一緒に
 # artifact として公開する。手元の make graphify-fetch が、作業のベースの公開ブランチの最後に成功した実行から取得する。
 # 必須の検査ではなく、どの gate も呼ばない。抽出は AST だけで、LLM の API とその鍵を使わない。
 on:
@@ -152,9 +152,9 @@ jobs:
           tools: python aqua:astral-sh/uv
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # graphify の出力はランナーのファイルへ向け、ログへ出さない（公開の面へ出すのは、公開ブランチの名前と commit から組んだメタデータだけ）。
+      # graphify の出力はランナーのファイルへ向け、ログへ出さない（公開の面へ出すのは、公開ブランチの名前と commit から組んだ生成元の情報だけ）。
       # 機械の絶対パスで落ちた行は、欄の名前と件数と位置だけを持ち、見つけた値を持たないので、ログへ出す。
-      - name: Build the knowledge graph and its metadata
+      - name: Build the knowledge graph and its provenance
         shell: bash
         run: |
           if ! make graphify-publish RUNNER_MODE=host > /tmp/graphify.log 2>&1; then
@@ -169,6 +169,6 @@ jobs:
           name: graphify
           path: |
             tmp/graphify/publish/graph.json
-            tmp/graphify/publish/metadata.json
+            tmp/graphify/publish/provenance.json
           if-no-files-found: error
           retention-days: 90
