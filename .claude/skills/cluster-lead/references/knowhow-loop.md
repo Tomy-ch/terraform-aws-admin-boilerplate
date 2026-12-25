@@ -3,7 +3,8 @@
 The hands-on know-how a worker gains during work is lost when its window closes. The lead collects it and **folds it
 into this skill set** — the canonical home of cluster operating know-how is `/cluster-bootstrap`, `/cluster-lead` and
 `/cluster-worker`, and it is not left anywhere else (such as each window's private notes). The worker's side (what to
-return, in what form, and when) is owned by `/cluster-worker` §9.
+return, in what form, and when) is owned by `/cluster-worker` §9. `local.md` is
+`.claude/skills/cluster-bootstrap/references/local.md`.
 
 ## 1. When to run it
 
@@ -34,25 +35,28 @@ For each reply, check the skill set and the owning documents with `rg`.
 
 | Contents | Where it goes |
 | --- | --- |
-| A worker's hands-on practice (checks, git and PRs, reviews, ADRs and docs, AWS and Terraform, promotion intake). Hands-on practice in this repository that is not limited to clusters also goes here (the `references/` of `/cluster-worker` are read by single windows too) | The matching file in the `references/` of `/cluster-worker` |
+| A worker's hands-on practice that holds in any repository (git and PRs, reviews, the shell). Practice not limited to clusters also goes here (the `references/` of `/cluster-worker` are read by single windows too) | The matching common file in the `references/` of `/cluster-worker` |
+| Hands-on practice specific to this repository (a command, a path, an ADR number, a check name) | The matching section of `local.md`, or the matching file of `local.md` *Local files* |
 | The lead's judgments (merge order, how to consult the owner, approval lines) and operations | The body or `references/` of `/cluster-lead` |
 | Setup and cleanup | `/cluster-bootstrap` |
 | An index row that looks up a fix from a symptom ("fails with ..." → how to fix) | `/repo-ops`. If a README or ADR owns the rule, point to it |
 | Anything that changes a rule itself (ADR or `AGENTS.md` wording) | Do not fold it in. Raise it to the owner as a stop point |
 | Circumstances specific to a person or machine (paths under the home directory, accounts, session IDs, the lead's private helpers) | Do not fold it in |
 
+- **Keep the common files free of anything specific to a repository.** The common files are the ones whose name is none of
+  `local.md`, `local.ja.md` and `local-*` (the translations included). Several repositories hold the same common files, and only the one that `local.md`
+  *Names* says edits them does so. Elsewhere, do not edit them; write the item in the report to the owner.
 - **If a document already owns it, point to it instead of copying.** Copying a rule owned by `AGENTS.md`, an ADR or a
   README into a skill means the skill does not move when the canonical moves.
 - When several workers return the same thing, fold it into one line, or split it by angle per destination (the event
-  in the checks section, the prevention in the promotion-intake section).
+  in one section, the prevention in another).
 - Do not write the history of an incident (dates, PR numbers, window names). Keep "what happens → what to do → why
   (one line)".
 
 ## 5. Folding it in
 
-- **Edit skills with `/manage-skill`.** The checks to run are owned by its §4 and Definition of Done
-  (`make ai-skill-lint`, `make ai-adr-lint` and `make ai-md-lint` by exit code, and matching the description against
-  the body). Do not make a separate list here. This is a public surface, so also apply the `/cluster-worker` §7 scan and
+- **Edit skills with `/manage-skill`.** That skill owns the checks to run (read them by exit code, and match the
+  description against the body; their names are in `local.md` *Reviews*). Do not make a separate list here. This is a public surface, so also apply the `/cluster-worker` §7 scan and
   an `rg` confirming there are no personal paths or accounts.
 - **Make a fold-in PR only on the owner's request or at a collection break the owner set.** Put it in one PR and show it
   to the owner before merge. It is included neither in the owner's standing answers nor in proxy while the owner is

@@ -157,7 +157,7 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
   `scripts/terraform/hcl-input` (needs `-listed`) → `opa eval`. decl.json comes in with the directory, so do not add it
   again with `-d`.
 - How to write the rules themselves (writing the allowed form, the read-back form) is
-  `.claude/skills/cluster-worker/references/aws-terraform.md` §3.
+  `.claude/skills/cluster-worker/references/local-aws-terraform.md` §3.
 
 ## 6. Terraform tests and the Security tools
 
@@ -184,38 +184,17 @@ local run uses the ai- form. An ai- target prints nothing on success, so read fi
 - Change a JSON declaration by reading and writing it with python's json, save the original and restore it, and confirm
   that `git diff` is empty after restoring.
 
-## 8. Shell and tool quirks
+## 8. Shell and make quirks of this repository
 
-- The Bash tool's shell is zsh. It does not split unquoted variables into words (`set -- $x`). `:c` in `"$R:c"` is read
-  as a modifier, so write `"${R}:path"`. If you rely on word splitting, use `bash -c '…'`.
-- Write a shell variable right before a full-width character as `${var}`. Only macOS bash reads the full-width
-  character as a continuation of the variable name and fails under `set -u`. `make shell-brace-lint` checks Makefile,
-  .mk, .sh and workflow run steps.
-- `rg` skips hidden directories (`.makefiles`, `.github`, `.claude`). To count over everything, use `--hidden` or
-  `git grep -c '<pat>' <ref> -- ':!tmp'`. **Do not say "none" from truncated output (`| head`).** Count, or read
-  without truncating, and state how far you counted.
-- `sd` reads a search term starting with `-` as a flag (`sd -F -- '<old>' '<new>' <file>`). A newline in the search term of
-  `sd -F` silently matches zero times and exits 0. For line units, match with a `(?m)^…$` regular expression, and count
-  the matches afterwards.
-- Long Python containing Japanese can fail with UTF-8 errors when passed via `-c` or a heredoc. Put a .py in the
-  scratchpad and run it with `python3 -I -X utf8 <path>`. Before replacing, assert that "the old string appears exactly
-  once". The replacement string of `re.subn` turns `\n` into a newline, so pass a function. Running bare `python3` in a
-  worktree that declares a new python makes the shim run all the way to installation. Run helper scripts with
-  `/usr/bin/python3 -I`.
+Quirks that hold in any repository are in `.claude/skills/cluster-worker/references/shell.md`.
+
+- `make shell-brace-lint` checks Makefile, .mk, .sh and workflow run steps for a shell variable right before a full-width
+  character (write it as `${var}`).
+- Running bare `python3` in a worktree that declares a new python makes the shim run all the way to installation. Run
+  helper scripts with `/usr/bin/python3 -I`.
 - PyYAML is not available in local Python. Do not install it; read with a throwaway Go test.
-- The Bash tool's safety check can block heredocs and `bash -c` containing `$$(` or `rm`. Rewrite `$$(...)` in .mk with
-  the Edit tool, and put long drafts in a file before using them. Run rm alone with a literal path.
-- Under isolation, if compound commands containing `.github` in a path, or commands naming gitleaks, are blocked, put a
-  small .sh in the scratchpad and run it as `bash <absolute-path> <target>`.
-- `grep -c` returns exit 1 on zero matches and stops a `&&` chain. macOS grep has no `-P`. Use `rg`.
 - make 3.81 quirks: it does not accept target-specific `override export`. `$*` is empty in pattern-specific variables.
   Command-line values beat per-target assignments, so writing `X: export X = …` with the same name fails recursively
   when unspecified. Put `MAKE='$(MAKE)'` on recipe lines that call a tool which starts a child make.
 - Do not make make recipes the subject of tests. Put verdicts, calculations and branches in Go (`scripts/`), and Go owns
   the tests too (ADR-0702). If you need to touch a .mk test, tell the lead before starting.
-- If an Edit after formatting (gofmt, opa fmt) fails with "does not match", read again and reapply to the actual text.
-- After rewriting functions with a script, look at `git diff --stat` and confirm that no unrelated function disappeared.
-- Do not look at post-push hook or CI output through a filter that picks only fail or error lines. No list of what ran
-  remains.
-- Before handing the lead commands for local confirmation, confirm with diff that the check code of the tree they will
-  run on matches the release line.

@@ -6,6 +6,11 @@
 渡し、最後に畳む。日々の回し方はここに無い —— 統括は `/cluster-lead`、worker は `/cluster-worker` が持つ。
 `AGENTS.md` と ADR の規則は再掲しない。
 
+**`local.md`**（`.claude/skills/cluster-bootstrap/references/local.md`）が、このリポジトリに固有のものをすべて持つ。クラスタの
+3つのスキルと references は、節の名前でそこを指す。「無し」と書いた節は何も足さない。飛ばすのはそこから来るはずの
+ものだけで、そこを指す文の残りは行う。`AGENTS.md` の
+後の斜体の名前は、`local.md` *AGENTS.md の節* がそれに当てた節を指す。
+
 ## 契約
 
 | | |
@@ -19,11 +24,11 @@
 
 | 担当 | 持つもの |
 | --- | --- |
-| 所有者（人） | 方針と停止点の決定、AWS の書き込み・break-glass・手元の apply、リポジトリ設定の適用、console でしか見られないものの読み取り、常設の答え（§2） |
-| 統括 | 割り当て、計画の承認、判断（所有者へ上げるかの一次判断）、merge、昇格と apply の見張り、AWS の読み取り、所有者の手作業の段取り、記録、ノウハウの回収 |
+| 所有者（人） | 方針と停止点の決定、`local.md` *所有者の手作業* の段、console でしか見られないものの読み取り、常設の答え（§2） |
+| 統括 | 割り当て、計画の承認、判断（所有者へ上げるかの一次判断）、merge、昇格の見張り、`local.md` *所有者の手作業* の読み取り、所有者の手作業の段取り、記録、ノウハウの回収 |
 | worker | 実装、テスト、レビューの手配、commit・push・PR の作成、PR の CI の追いかけ、リリース線の取り込み（衝突の解消） |
 
-- エージェント（統括も worker も）は apply しない、break-glass を使わない、トリップワイヤを越えない。当たったら
+- エージェント（統括も worker も）は、`local.md` *所有者の手作業* が所有者に残すものをしない、トリップワイヤを越えない。当たったら
   止めて所有者へ上げる（`AGENTS.md` *トリップワイヤ*）。
 - worker が所有者でなく統括に訊く規則は `/cluster-worker` §4 が持つ。
 
@@ -45,30 +50,28 @@
   （`/cluster-lead` §2.2）。流れより多い窓は待機を生み、少ない窓は直列の待ちを生む。
 - **手元の負荷が上限になる**（1窓で重い検査と Codex は同時に1本まで。`/cluster-worker` §6）。
 - 統括の注意（merge の列と合図）も数を縛る。
-- **窓の名前には、リポジトリの略称を前に付ける**: 統括は `<略称>-統括`、worker は `<略称>-worker<N>`。同じ機械で複数の
+- **窓の名前には、リポジトリの略称（`local.md` *名前*）を前に付ける**: 統括は `<略称>-統括`、worker は `<略称>-worker<N>`。同じ機械で複数の
   クラスタが動くことがあり、略称の無い名前は重なる。メッセージの中では「worker<N>」でよい。
 
 ### 1.2 統括の置き場と worker の worktree
 
 - **統括も自分の worktree で動く。** 所有者の本体の checkout は所有者の作業場所であり、そこで branch を切り替え
-  ない（保護ブランチの checkout はトリップワイヤ7）。本体から打ってよいのは `git worktree add` だけである。
+  ない（保護ブランチの checkout はトリップワイヤである）。本体から打ってよいのは `git worktree add` だけである。
 - **worker の worktree は、起動の時点では活きたリリース線の先頭に detached で置く。** 作業 branch は割り当ての
   ときに worker が切る（`/cluster-worker` §2 の手順1）。切り方は1通りに揃える。
 
-統括は自分の worktree から次を打つ。worktree の置き場は本体の checkout の直下の .claude/worktrees の下で、本体に対しては
+統括は自分の worktree から次を打つ。worktree の置き場と、作った後の用意は `local.md` *作業場所* が持つ。本体に対しては
 fetch と `git worktree add` のほかを打たない（畳むときの §4 の手順4を除く）。
 
 ```sh
 ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-BASE=$(make -s base-branch)
+BASE=<線>   # local.md の Names の命令で得る
 test -n "$BASE" || { echo "線を解決できない（fetch を疑う）"; exit 1; }
 git -C "$ROOT" fetch origin "$BASE"
-git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$BASE"
+git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 ```
 
-- 線の名前は `make base-branch` で得る。GitHub の既定のブランチは遅れていることがある。
-- 昇格が走っている間に `git fetch origin` を全体に打つと、デプロイブランチの ref が「cannot lock ref」で落ちる
-  ことがある。要る線だけを fetch する。
+- 線の名前は `local.md` *名前* の命令で得る。要る線だけを fetch する。
 - **各 worktree の `tmp/` は、その worktree の中の、gitignore された実ディレクトリにする。** 外への symlink にしない。
   作業ディレクトリの外へ書くと許可の確認が出て、答える人がいないと窓が止まる。確かめ方は `/cluster-worker` §1 の手順2。
   統括も、台帳を開く（1.7）前に、自分の worktree で同じ確かめをする。
@@ -193,13 +196,13 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 | `/submit-pr` Step 2 | 新しい PR の base | 常設の答え: 活きたリリース線 |
 | `/submit-pr` Step 2 | この branch の PR が MERGED・CLOSED | 統括が答える |
 | `/submit-pr` Step 5 | 題・本文・push の承認（新しい PR を作るときと、既存の PR へ CI の直しなどを push するときの両方） | 常設の答え: worker が自分の feature branch へ push して PR を作る・更新する |
-| `/submit-pr` Step 5 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3） |
+| `/submit-pr` Step 5 | PR を draft で開くか | 常設の答え: 必ず draft で開く。統括が merge の直前に ready にする（`.claude/skills/cluster-lead/references/merge-queue.md` §2.3） |
 | `/submit-pr` Step 9 | PR の後のレビューの申し出 | 常設の答え: 走らせない（レビューは済み、記録は本文） |
-| `/impl-issue` Step 9 | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5） |
-| 昇格の承認（開いて merge する） | どの env の昇格を統括に任せるか | 既定は所有者のまま。所有者が答えた env と条件だけを常設の答えにする（`/cluster-lead` §5） |
+| `/impl-issue` Step 9 | merge の後の引き継ぎのコメントと issue の close | 統括が答える: 統括が merge を知らせたら、worker が引き継ぎのコメントを書く。issue を閉じるのは統括で、merge 可の報告の判定（完了・一部・保留）に従う（`.claude/skills/cluster-lead/references/merge-queue.md` §3） |
 | `/settle-comments` Step 0 | 範囲と適用の形 | 常設の答え: `--apply` と、範囲（リリース線との差分で変わったファイル）を引数で渡す |
 | `AGENTS.md` *停止点* | amend の後の既存の PR への push ほか、停止点の全部 | 所有者のまま |
 
+- `local.md` *常設の答えに足す行* の行も、この表の一部である。
 - **常設の答えは、所有者がそう答えたクラスタの中でだけ効く。** 常設の答えの行のうち、最初の指示の4行目に
   載っていないものは、統括へ出す。
 - **クラスタに属さない単独の窓は、元のスキルの手順どおりに訊く。** 常設の答えも
@@ -221,7 +224,7 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
    **全窓が答えるまで、何も外さない。**
 2. 同じ回でノウハウの回収を頼む（`/cluster-lead` §9）。窓が閉じると、その文脈のノウハウは失われる。
 3. **各 worker に、片付けの前の段を指示する。** 手順は `/cluster-worker` §10 が持つ（記録を本体の checkout の
-   `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す、外してよいことを確かめる、compose の network を消す、
+   `tmp/worktree-records/<worker 名>-<worktree 名>/` へ写す、外してよいことを確かめる、`local.md` *片付けに足す段* を行う、
    報告する）。worker はこのスキルを起動しない。
 4. 報告を受けたら、統括が自分の worktree から、その worker の worktree と branch を外す。worker は自分の worktree の中に
    いるので、自分で外せない。外すのは、次の2つのどちらかの報告を受けたときだけである。
@@ -232,14 +235,14 @@ merge 済みで更新が古くても、別の作業の記録の置き場にな�
 
    ```sh
    ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-   BASE=$(make -s base-branch)
+   BASE=<線>
    git -C "$ROOT" fetch origin "$BASE"
-   git -C "$ROOT" worktree remove "$ROOT/.claude/worktrees/<name>"
+   git -C "$ROOT" worktree remove "<worktree の絶対パス>"
    git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
    ```
 
    `worktree remove` が「modified or untracked files」で断ったら、`git -C <worktree> status --short --ignored` で中身を
-   確かめる。残っているのが未追跡の道具の作業場所（`.mise/` など）と、上の確かめを通った `tmp/`（写しが在る、または
+   確かめる。残っているのが未追跡の道具の作業場所（`local.md` *片付けに足す段* が挙げるものなど）と、上の確かめを通った `tmp/`（写しが在る、または
    `保存対象なし` と報告された）だけなら `--force` で外す。
    それ以外が残っていれば外さず、worker に返す。`branch -d` が「not fully merged」で拒むのは HEAD に入っていないだけの
    ことがあるので、線の祖先であることを確かめてから `-D` で消す。

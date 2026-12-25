@@ -8,20 +8,22 @@ description: >-
 
 How to run the lead's window. Setup, the owner's standing answers and the wind-down procedure are owned by
 `/cluster-bootstrap`; worker etiquette is owned by `/cluster-worker`. The rules of `AGENTS.md` and the ADRs are not
-restated here.
+restated here. `local.md` is `.claude/skills/cluster-bootstrap/references/local.md`, which holds what is specific to this
+repository (how to read it is at the top of `/cluster-bootstrap`).
 
 | File | Contents |
 | --- | --- |
-| `.claude/skills/cluster-lead/references/merge-and-promotion.md` | The merge queue, verification on a stacked tree, promotion, tags and lines, checks after merge, waiting mechanisms |
+| `.claude/skills/cluster-lead/references/merge-queue.md` | The merge queue, verification on a stacked tree, checks after merge, waiting mechanisms |
 | `.claude/skills/cluster-lead/references/decisions-and-owner.md` | How to raise judgments, the wording for where a decision came from, the owner's manual steps, proxying while the owner is away |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | The know-how collection loop (the lead's side), and folding it into the skills |
+| The files of `local.md` *Local files* | What is specific to this repository, such as promotion |
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | Assignment, plan approval, judgment and how to raise to the owner, merge, watching promotion and apply, the signal ledger, AWS reads, arranging the owner's manual steps, records, collecting know-how |
-| **Never** | Investigating CI failures itself (that is the worker's job) / apply or break-glass / crossing a trip-wire / merging a PR whose verification is not done / approving, in the owner's place, anything that needs the owner's approval |
+| **Owns** | Assignment, plan approval, judgment and how to raise to the owner, merge, watching promotion, the signal ledger, the reads of `local.md` *Owner's manual steps*, arranging the owner's manual steps, records, collecting know-how |
+| **Never** | Investigating CI failures itself (that is the worker's job) / what `local.md` *Owner's manual steps* leaves to the owner / crossing a trip-wire / merging a PR whose verification is not done / approving, in the owner's place, anything that needs the owner's approval |
 | **Starts when** | After the cluster is set up, and after each /compact |
 | **Stops when** | It hits a stop point or trip-wire of `AGENTS.md` (raise to the owner). Otherwise, decide and record |
 
@@ -107,9 +109,9 @@ PR body.
   is raised to the owner every time it comes up.
 - **ADR wording** is put forward by the worker before commit (the paragraph after `/cluster-worker` §2). The lead raises
   it to the owner and waits for approval.
-- Apply, break-glass, applying repository settings, and write entry points are arranged as the owner's manual steps.
+- What `local.md` *Owner's manual steps* leaves to the owner is arranged as the owner's manual steps.
 - **Excluding hook steps** (LEFTHOOK_EXCLUDE and the like) is the lead's decision. Never exclude the secret scans.
-  Write the reason in the ledger and the PR body. An exclusion that weakens the safe side hits trip-wire 3.
+  Write the reason in the ledger and the PR body. An exclusion that weakens the safe side hits a trip-wire.
 - How to raise (batching, where to put the recommendation, how to handle "No preference") and the wording for where a
   decision came from are owned by `.claude/skills/cluster-lead/references/decisions-and-owner.md`.
 
@@ -117,17 +119,17 @@ PR body.
 
 The owner has answered `/impl-issue`'s "the merge itself" question once for the cluster (`/cluster-bootstrap` §2). In a
 cluster whose ledger has no such answer, ask the owner before merging. **Only the lead merges.** The full procedure is
-in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
+in `.claude/skills/cluster-lead/references/merge-queue.md` §1 and §2. The skeleton is as follows.
 
 1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
    required checks reported on that PR, a record for each of impl and test that meets `/cluster-worker` §5, commits after
    the last review, a scan of the public wording.
 2. **Confirm no promotion is running.** If one is, only receive and line up the PRs, and wait for the promotion to end.
-3. **Stack the queued PRs locally on top of the live release line**, and run the generated-output checks and the
-   promotion-intake compatibility on the stacked tree. Skip a PR that conflicts and return it to the worker. A PR that
+3. **Stack the queued PRs locally on top of the live release line**, and run the checks of `local.md` *Checks on
+   the stacked tree* on it. Skip a PR that conflicts and return it to the worker. A PR that
    is BLOCKED only by rows of a cancelled sibling run is not returned to the worker; the lead reruns it
    (`/cluster-worker` §3).
-4. Merge one after another without re-taking-in (update-branch), re-reading each PR's head and base right before its
+4. Merge one after another without re-taking-in (update-branch), as long as the ruleset does not require an up-to-date branch (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3), re-reading each PR's head and base right before its
    merge, then turning the draft ready. Verifying the combination is the job of the line's
    verification after merge.
 5. After the merge: see whether the issues that should close have closed, check the signal ledger, and answer the worker
@@ -142,18 +144,13 @@ in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. 
 
 ## 5. Promotion
 
-- **Finish each merge as it arrives, and batch promotion into one run at a break.** A break is when the PRs you want
-  in are all there, before the owner steps away, or when a PR that produces a diff has gone in. Waiting accumulates as
-  count × cost per run × serial.
-- **The owner is the approver of promotions.** Only within the range the owner delegated to the lead by standing answer
-  (the "promotion approval" row of the `/cluster-bootstrap` §2 table; by default it stays with the owner) does the lead
-  open and merge. Unexpected changes (including destroy) and irreversible changes are stopped and raised to the owner
-  before merge even when delegated (ADR-0601 decision 10).
-- The canonical procedure for opening and merging a promotion PR is in `.github/workflows/README.md` (the "apply job"
-  section). Batching, parallelism and what to do when stuck are in
-  `.claude/skills/cluster-lead/references/merge-and-promotion.md` §3.
-- A change that adds a declaration shape the intake reads goes in two stages (ADR-0603 decision 52). Do not mix it into
-  a batch.
+*Promotion* is what this repository does after the merge to put the line into an environment or a release. What it is here,
+how to batch it, and how to handle tags and lines are in the file that `local.md` *Promotion* names. Where that section says
+`無し`, skip the text about promotion in these skills.
+
+**The owner is the approver of promotions.** Only within the range the owner delegated to the lead by standing answer does the
+lead open and merge. Unexpected changes and irreversible changes are stopped and raised to the owner before the merge even when
+delegated.
 
 ## 6. The signal ledger
 
@@ -185,10 +182,10 @@ decide as proxy without creating waits for confirmation. **This is not a standin
 owner returns.
 
 - What the proxy may decide is only `AGENTS.md`'s "Everything else", recorded so that the owner can overturn it. The
-  wording of Accepted ADRs and `AGENTS.md`, trip-wire 5 disagreements, and the other stop points and trip-wires wait
+  wording of Accepted ADRs and `AGENTS.md`, disagreements between two sources that claim authority, and the other stop points and trip-wires wait
   until the owner returns.
-- Deciding "the order of merges and promotions" covers the order only. Opening and merging a promotion PR (applying to
-  a real environment) is limited to envs the owner approved before stepping away. Other envs wait.
+- Deciding "the order of merges and promotions" covers the order only. Opening and merging a promotion PR is limited to the
+  destinations the owner approved before stepping away. Other destinations wait.
 - The procedure is `.claude/skills/cluster-lead/references/decisions-and-owner.md` §4.
 
 ## 9. Collecting know-how

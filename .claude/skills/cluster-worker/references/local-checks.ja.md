@@ -1,4 +1,4 @@
-> このファイルは `checks.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+> このファイルは `local-checks.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
 
 # 手元の検査（worker）
 
@@ -138,7 +138,7 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   畳まれた式）を fixture に置いて落ちることを見る。否定の形を固定させたいなら、Rego で式の木の全体を等しさで照らす。
 - 層の検査を docker なしで実の木に当てる順は `scripts/terraform/hcl-tally` → `scripts/terraform/hcl-input`（`-listed` が要る）→
   `opa eval`。decl.json はディレクトリで入るので `-d` で重ねない。
-- 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/aws-terraform.md` §3。
+- 書き方そのもの（許す形で書く、読み戻しの形）は `.claude/skills/cluster-worker/references/local-aws-terraform.md` §3。
 
 ## 6. Terraform のテストと Security の道具
 
@@ -161,33 +161,16 @@ Terraform を変えたら最低限何を走らせるかは `AGENTS.md` *使う�
   表明を足す。
 - JSON の宣言は python の json で読み書きして変え、元を退避して戻し、戻した後の `git diff` が空であることを見る。
 
-## 8. シェルと道具の癖
+## 8. このリポジトリのシェルと make の癖
 
-- Bash ツールのシェルは zsh。未クォートの変数を語に分けない（`set -- $x`）。`"$R:c"` の `:c` は修飾子として読まれる
-  ので `"${R}:path"` と書く。語の分割に頼るなら `bash -c '…'`。
-- 全角の文字の直前のシェルの変数は `${var}`。macOS の bash だけが全角を変数名の続きと読み、`set -u` で落ちる。
-  `make shell-brace-lint` が Makefile・.mk・.sh・workflow の run を見る。
-- `rg` は隠しディレクトリ（`.makefiles`・`.github`・`.claude`）を飛ばす。全体を数えるなら `--hidden` か
-  `git grep -c '<pat>' <ref> -- ':!tmp'`。**切った出力（`| head`）から「無い」と言わない。** 件数を数えるか切らずに
-  読み、どこまで数えたかを添える。
-- `sd` は検索語が `-` で始まると flag と読む（`sd -F -- '<旧>' '<新>' <file>`）。`sd -F` の検索語に改行を入れると
-  黙って0件で exit 0。行の単位なら `(?m)^…$` の正規表現で当て、当てた後に件数を数える。
-- 日本語を含む長い Python を `-c` や heredoc で流すと UTF-8 で落ちることがある。scratchpad に .py を置き、
-  `python3 -I -X utf8 <path>` で走らせる。置換は「旧い文字列がちょうど1回在る」を assert してから。`re.subn` の
-  置換文字列は `\n` を改行に変えるので、関数で渡す。新しい python を宣言した worktree で素の `python3` を打つと
-  shim が導入まで走らせる。補助のスクリプトは `/usr/bin/python3 -I` で。
+どのリポジトリでも成り立つ癖は `.claude/skills/cluster-worker/references/shell.md` が持つ。
+
+- `make shell-brace-lint` が、全角の文字の直前のシェルの変数（`${var}` と書く）を Makefile・.mk・.sh・workflow の run で見る。
+- 新しい python を宣言した worktree で素の `python3` を打つと shim が導入まで走らせる。補助のスクリプトは
+  `/usr/bin/python3 -I` で。
 - 手元の Python に PyYAML は無い。install せず、使い捨ての Go のテストで読む。
-- Bash ツールの安全検査は、`$$(` や `rm` を含む heredoc・`bash -c` を止めることがある。.mk の `$$(...)` の書き換えは
-  Edit ツールで、長い文案はファイルに置いてから使う。rm は字面のパスで単発で打つ。
-- 隔離の下で、パスに `.github` を含む複合のコマンドや gitleaks を名指すコマンドが止められたら、scratchpad に小さな
-  .sh を置いて `bash <絶対パス> <対象>` で走らせる。
-- `grep -c` は0件で exit 1 を返し、`&&` の鎖を止める。macOS の grep は `-P` を持たない。`rg` を使う。
 - make 3.81 の癖: target 固有の `override export` を受けない。パターン固有の変数では `$*` が空になる。コマンド
   ラインの値は target ごとの代入より勝つので、同じ名前で `X: export X = …` と書くと未指定のとき再帰で落ちる。
   レシピから子の make を起動する道具を呼ぶ行には `MAKE='$(MAKE)'` を置く。
 - make のレシピをテストの対象にしない。判定・計算・分岐は Go（`scripts/`）へ置き、テストも Go が持つ（ADR-0702）。
   .mk のテストに手を入れる必要が出たら、着手の前に統括へ知らせる。
-- 整形（gofmt・opa fmt）の後の Edit が「一致しない」で落ちたら、読み直して実際の字面に当て直す。
-- スクリプトで関数を書き換えた後は `git diff --stat` を見て、関係のない関数が消えていないかを確かめる。
-- push の後の hook や CI の出力を、fail・error の行だけを拾うフィルタ越しに見ない。何が走ったかの一覧が残らない。
-- 手元の確かめのコマンドを統括に渡す前に、走らせる木の検査コードがリリース線と同じかを diff で確かめる。
