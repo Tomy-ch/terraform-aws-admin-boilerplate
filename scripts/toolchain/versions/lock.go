@@ -37,7 +37,7 @@ var (
 	errLockStale  = xerrors.New("候補を作っている間に mise.toml か mise.lock が変わりました（もう一度 make mise-lock）")
 	errLockBusy   = xerrors.New("ほかの make mise-lock が走っています")
 	// mise の版が違うと、同じ宣言からでも lock の中身が変わる。
-	errMiseVersion = xerrors.New("起動する mise が mise.toml の min_version の版だと確かめられません（宣言の版の mise で走らせる手順は .makefiles/README.md の「直下」の節）")
+	errMiseVersion = xerrors.New("起動する mise が mise.toml の min_version の版だと確かめられません（宣言の版の mise で走らせる手順は .makefiles/README.md の「Repository root」の節）")
 )
 
 // 実行ファイルとの照合に使う版を1つに定める。
