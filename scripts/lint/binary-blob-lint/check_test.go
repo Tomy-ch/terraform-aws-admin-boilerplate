@@ -164,11 +164,8 @@ func Test_runCheck(t *testing.T) {
 		f := fakeRange(t, tooltest.WithPrelude(`echo "$step ${MARK:-}" >> "$ctl/env.log"`))
 		marked := func() ([]string, error) { return append(os.Environ(), "MARK=isolated"), nil }
 		require.NoError(t, runCheck([]string{"-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), marked, t.TempDir()))
-		want := ""
-		for _, step := range []string{stepResolve, stepResolve, stepShallow, stepCount, stepObjects, stepRead} {
-			want += step + " isolated\n"
-		}
-		assert.Equal(t, want, f.Read("env.log"))
+		want := []string{stepResolve, stepResolve, stepShallow, stepCount, stepObjects, stepRead}
+		assert.Equal(t, strings.Join(want, " isolated\n")+" isolated\n", f.Read("env.log"))
 	})
 
 	for name, args := range map[string][]string{
