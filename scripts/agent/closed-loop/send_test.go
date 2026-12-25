@@ -88,7 +88,8 @@ func Test_decide(t *testing.T) {
 		"発話があれば送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, prompts: 1}}, fresh, sendIt},
 		"ツールの失敗だけでも送る":                  {summary{agent: "claude", marks: none, counts: counts{known: true, toolFailures: 1}}, fresh, sendIt},
 		"中断だけでも送る":                      {summary{agent: "claude", marks: none, counts: counts{known: true, interrupts: 1}}, fresh, sendIt},
-		"件数が分かって活動が無ければ empty":          {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 3}}, fresh, recordEmpty},
+		"ツールの呼び出しだけでも送る":                {summary{agent: "claude", marks: none, counts: counts{known: true, toolCalls: 1}}, fresh, sendIt},
+		"件数が分かってどれも0なら empty":           {summary{agent: "claude", marks: none, counts: counts{known: true}}, fresh, recordEmpty},
 		"Claude の transcript を読めなければ待つ": {summary{agent: "claude", marks: none}, fresh, retryLater},
 		"閉じてから7日の1ミリ秒前までは待つ":            {summary{agent: "claude", marks: none}, 7*24*time.Hour - time.Millisecond, retryLater},
 		"閉じてから7日ちょうどで待たずに empty":        {summary{agent: "claude", marks: none}, 7 * 24 * time.Hour, recordEmpty},
@@ -389,6 +390,27 @@ func Test_send(t *testing.T) {
 		require.Len(t, ws, 1)
 		assert.Equal(t, map[string]indexEntry{ws[0].ID: {State: stateEmpty, Resumes: 1}}, indexOf(t, st))
 		assert.False(t, ws[0].Frozen)
+		assert.Empty(t, f.creates())
+	})
+	t.Run("スラッシュコマンドとその出力だけの窓は送らずに empty と記録する", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		transcript := writeTranscript(t, []tline{
+			{at: 1, typ: "user", content: "<command-name>/x</command-name>"},
+			{at: 2, typ: "user", content: "<local-command-stdout>x</local-command-stdout>"},
+		})
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: testSession, Source: "startup", Transcript: transcript}
+		opened := st
+		opened.Now = func() time.Time { return t0 }
+		require.NoError(t, opened.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
+		f := newFake()
+		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.Len(t, ws, 1)
+		assert.Equal(t, map[string]indexEntry{ws[0].ID: {State: stateEmpty}}, indexOf(t, st))
 		assert.Empty(t, f.creates())
 	})
 	t.Run("送り始めて作れなかった窓は凍結され、resume しても伸びずに新しい窓が開く", func(t *testing.T) {
@@ -741,7 +763,6 @@ func Test_sender_prepare(t *testing.T) {
 	})
 }
 
-// assertGhTargets は、gh の呼び出しが、label を github.com の repo の下で引き、Issue を repo へだけ作ることを確かめます。
 func assertGhTargets(t *testing.T, calls [][]string, repo string) {
 	t.Helper()
 	for _, c := range ghCalls(calls) {
@@ -754,7 +775,6 @@ func assertGhTargets(t *testing.T, calls [][]string, repo string) {
 	}
 }
 
-// assertOriginOnly は、どの呼び出しも upstream を読まず、git は origin だけを引き、gh は repo だけを相手にすることを確かめます。
 func assertOriginOnly(t *testing.T, calls [][]string, repo string) {
 	t.Helper()
 	for _, c := range calls {
@@ -766,7 +786,6 @@ func assertOriginOnly(t *testing.T, calls [][]string, repo string) {
 	assertGhTargets(t, calls, repo)
 }
 
-// assertNoLeak は、本文とどの呼び出しの引数にも、leaks の文字列が出ないことを確かめます。
 func assertNoLeak(t *testing.T, body string, calls [][]string, leaks []string) {
 	t.Helper()
 	for _, leak := range leaks {
@@ -777,7 +796,6 @@ func assertNoLeak(t *testing.T, body string, calls [][]string, leaks []string) {
 	}
 }
 
-// ghCalls は、calls のうち gh の呼び出しを返します。
 func ghCalls(calls [][]string) [][]string {
 	var out [][]string
 	for _, c := range calls {
@@ -788,7 +806,6 @@ func ghCalls(calls [][]string) [][]string {
 	return out
 }
 
-// paginatedCalls は、calls のうち Issue を探す gh api --paginate の呼び出しを返します。
 func paginatedCalls(calls [][]string) [][]string {
 	var out [][]string
 	for _, c := range ghCalls(calls) {
@@ -799,7 +816,6 @@ func paginatedCalls(calls [][]string) [][]string {
 	return out
 }
 
-// issueOrder は、calls の Issue に関わる gh の呼び出しの順を、探す（find）と gh issue の下位コマンドの名前で返します。
 func issueOrder(calls [][]string) []string {
 	var order []string
 	for _, c := range ghCalls(calls) {
