@@ -1774,7 +1774,7 @@ func checkAuditWriter(o options, c *client, w io.Writer) error {
 			return err
 		}
 
-		if err := checkConfigSources(c, r, w, v, d.configSources, ids, d.days, since); err != nil {
+		if err := checkConfigSources(c, r, w, v, d, ids, since); err != nil {
 			return err
 		}
 

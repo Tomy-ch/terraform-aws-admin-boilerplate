@@ -1555,7 +1555,7 @@ func Test_checkConfigSources(t *testing.T) {
 
 		f := newFakeAWS(t, responses)
 		rep := newReport(&out, "t")
-		err := checkConfigSources(testClient(f), rep, &out, auditTestNames(), envs, ids, 365, nil)
+		err := checkConfigSources(testClient(f), rep, &out, auditTestNames(), auditDecl{days: 365, configSources: envs}, ids, nil)
 
 		return out.String(), f, err, rep.result()
 	}
