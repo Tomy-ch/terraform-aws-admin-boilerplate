@@ -180,8 +180,8 @@ func Test_put(t *testing.T) {
 		t.Parallel()
 		out := map[string]trigger{}
 		put(out, plan, trigger{branches: []string{"a"}, paths: []string{"x", "y"}})
-		put(out, plan, trigger{branches: []string{"a"}, paths: []string{"z", "x"}})
-		assert.Equal(t, map[string]trigger{PlanWorkflow: {branches: []string{"a"}, paths: []string{own, "x", "y", "z"}}}, out)
+		put(out, plan, trigger{branches: []string{"b"}, paths: []string{"z", "x"}})
+		assert.Equal(t, map[string]trigger{PlanWorkflow: {branches: []string{"a", "b"}, paths: []string{own, "x", "y", "z"}}}, out)
 	})
 
 	for name, order := range map[string][2]trigger{

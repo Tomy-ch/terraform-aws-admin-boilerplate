@@ -242,7 +242,7 @@ func Test_startedChecks(t *testing.T) {
 	t.Parallel()
 	b, err := branchdecl.Read(filepath.Join(tree(t, nil), branchdecl.File))
 	require.NoError(t, err)
-	line, deploy := checksdecl.Check{Name: "a"}, checksdecl.Check{Name: "b", Bases: []string{checksdecl.BaseDeploy}}
+	line, deploy := checksdecl.Check{Name: "a", Paths: []string{"x/**"}}, checksdecl.Check{Name: "b", Bases: []string{checksdecl.BaseDeploy}}
 	got, err := startedChecks(checksdecl.Decl{Checks: []checksdecl.Check{line, deploy}}, b)
 	require.NoError(t, err)
 	assert.Equal(t, []checksdecl.Check{line}, got.Checks)
