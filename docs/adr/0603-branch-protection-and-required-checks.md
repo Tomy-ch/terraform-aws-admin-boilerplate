@@ -130,8 +130,9 @@ than in an ordinary repository.
     **Only the declaration holds the condition for whether a check runs.** The trigger conditions of each check's workflow are generated from the declaration, and a check
     does not skip a job by its own trigger condition. The one exception is a job that inspects nothing and only writes the check's result to the Pull Request; it runs only on the Pull Request event, and its result does not change the run's conclusion. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
     for that check's workflow file against the commit of the Pull Request's head (the latest attempt of the newest run). Only a run whose title shows a Pull Request number and a base that match the number
-    of the Pull Request being judged and its current base is counted; any other run is treated as not yet created. It does not read commit statuses or check runs.
-    The gate succeeds only when all the checks that must run succeed and the head and the base of the Pull Request have not changed since the gate started. Until 2 minutes after the gate starts, it does not decide pass or fail from the conclusions of runs. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
+    of the Pull Request being judged and its current base is counted, and, when the base has changed, only if the run was created after the last change of the base.
+    Manual and automatic changes of the base are treated alike, and their times are read from the history of the Pull Request. Any other run is treated as not yet created. It does not read commit statuses or check runs.
+    The gate succeeds only when all the checks that must run succeed and the head and the base of the Pull Request have not changed since the gate started. A base that was changed and then changed back counts as changed. Until 2 minutes after the gate starts, it does not decide pass or fail from the conclusions of runs. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
 
     A check that inspects the tree after the samples are removed is marked in the declaration, and is selected not by path but by
     whether the change concerns the removal. A change that meets any of the following concerns the removal.
@@ -155,6 +156,7 @@ than in an ordinary repository.
     - a run of a declared check that must not run exists, and its conclusion is not success
     - a check present in the base's declaration is absent from the declaration of the merge result's tree, and the base's declaration does not hold, for that check, the mark that it may be removed and the reason. When the mark exists, the removed check is named in a warning
     - failing to determine the set of checks that must run
+    - the change of the base that started the gate does not appear in the history of the Pull Request within 5 minutes of the gate starting
     - the runs of the checks that must run are not all completed within 60 minutes of starting (the checks not created and not completed are named)
 
     When the head of the Pull Request changes, the gate's run for the earlier head is cancelled, and the gate for the new head reports. When the gate's run cannot start
@@ -542,8 +544,8 @@ statuses.
   confirm a change that concerns the removal and one that does not. Confirm the distance from a marker with the boundary pair of 3 and 4 lines.
   Confirm that a change whose regions cannot be interpreted concerns the removal, and that the gate fails when the diff cannot be taken.
 - Unit Test (the queries of scripts/release/ci-gate): confirm an expected set of zero checks, a run not created within 5 minutes, a conclusion that is not success, the 60-minute timeout,
-  a conclusion that is not success on a check that must not run, a run whose title shows a different Pull Request number or base and a run whose title cannot be read (neither is counted), the presence and absence of the mark that a check may be removed,
-  the 2-minute boundary, a change of the head or the base right before passing, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
+  a conclusion that is not success on a check that must not run, a run whose title shows a different Pull Request number or base and a run whose title cannot be read (neither is counted), a run created before or at the time of the last change of the base (not counted), the presence and absence of the mark that a check may be removed,
+  the 2-minute boundary, a change of the head or the base right before passing (including a base changed and changed back), the wait until the change of the base appears in the history and its 5-minute boundary, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
   The runs API and the clock are replaced
 - Static Analysis (make check-triggers-check): the trigger conditions and the run title of each check's workflow match those generated from the declaration
 - Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. The target of the common ruleset

@@ -324,6 +324,73 @@ func Test_checkSteps_commentConditions(t *testing.T) {
 	})
 }
 
+func Test_checkSteps_comments(t *testing.T) {
+	t.Parallel()
+
+	find := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return checkSteps{}.comments(parsed(t, "wf/a.yaml", src))
+	}
+
+	for name, src := range map[string]string{
+		"結果を書く job が正しい形": commentDoc(),
+		"steps を持たない job": "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/b.yaml\n",
+	} {
+		t.Run(name+"なら違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := find(t, src)
+			assert.Empty(t, got, messages(got))
+		})
+	}
+
+	t.Run("結果を書く job の前と後ろの job を、どちらも見る", func(t *testing.T) {
+		t.Parallel()
+		const post = "      - uses: ./.github/actions/upsert-pr-comment\n"
+		got := find(t, stepsSrc(post)+strings.Replace(commentSrc("a"), "needs: [a]", "needs: [a, b]", 1)+"  b:\n    runs-on: x\n    steps:\n"+post)
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "job `a` の step が Pull Request へ書きます")
+		assert.Contains(t, got[1].Message, "job `b` の step が Pull Request へ書きます")
+		assert.Less(t, got[0].Line, got[1].Line)
+	})
+
+	t.Run("ほかの job の step が Pull Request へ書けば、その行に違反", func(t *testing.T) {
+		t.Parallel()
+		got := find(t, stepsSrc(stepsBody+"      - if: always()\n"+stepsComment))
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, 9, got[0].Line)
+		assert.Contains(t, got[0].Message, "job `a` の step が Pull Request へ書きます。書く step は job `comment` だけに置きます")
+	})
+
+	t.Run("結果を書く job の形と、step の if: の違反を、どちらも返す", func(t *testing.T) {
+		t.Parallel()
+		got := find(t, commentDoc()+"      - run: make x\n        if: github.actor == 'x'\n")
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
+		assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+	})
+}
+
+func Test_checkSteps_callGrantFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("書き込みの権限を渡してよい reusable workflow は、宣言の検査だけ", func(t *testing.T) {
+		t.Parallel()
+		s := checkSteps{checked: map[string]bool{"b.yaml": true}}
+		find := func(uses, perm string) []lintreport.Finding {
+			d := parsed(t, "wf/a.yaml", "on: workflow_call\njobs:\n  a:\n    uses: "+uses+"\n    permissions:\n      pull-requests: "+perm+"\n")
+			return s.callGrantFindings(d, d.jobs[0])
+		}
+		assert.Empty(t, find("./.github/workflows/b.yaml", "write"))
+		assert.Empty(t, find("./.github/workflows/x.yaml", "read"))
+		for _, uses := range []string{"./.github/workflows/x.yaml", "o/r/.github/workflows/b.yaml@v1"} {
+			got := find(uses, "write")
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, 4, got[0].Line)
+			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `"+uses+"` へ `pull-requests: write` を渡します")
+		}
+	})
+}
+
 func Test_writeGrantFindings(t *testing.T) {
 	t.Parallel()
 

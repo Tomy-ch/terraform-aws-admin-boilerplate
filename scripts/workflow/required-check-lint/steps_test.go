@@ -48,12 +48,6 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Empty(t, stepFindingsOf(t, "n.yaml", prOnly))
 		})
 
-		t.Run("required でない検査の、Pull Request へ書く権限は見ない", func(t *testing.T) {
-			t.Parallel()
-			src := strings.Replace(stepsSrc(stepsBody), "    runs-on: x\n", "    runs-on: x\n    permissions:\n      pull-requests: write\n", 1)
-			assert.Empty(t, stepFindingsOf(t, "n.yaml", src))
-		})
-
 		t.Run("宣言に無い workflow の step は見ない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, stepFindingsOf(t, "other.yaml", prOnly))
@@ -123,6 +117,48 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
 		})
 
+		t.Run("required でない検査でも、Pull Request へ書く権限と step は違反", func(t *testing.T) {
+			t.Parallel()
+			src := strings.Replace(stepsSrc("      - if: failure()\n"+stepsComment), "    runs-on: x\n", "    runs-on: x\n    permissions:\n      pull-requests: write\n", 1)
+			got := stepFindingsOf(t, "n.yaml", src)
+			require.Len(t, got, 2, messages(got))
+			assert.Contains(t, got[0].Message, "job `a` が `pull-requests: write` を持っています")
+			assert.Contains(t, got[1].Message, "job `a` の step が Pull Request へ書きます")
+		})
+
+		t.Run("required でない検査でも、結果を書く job の形と step の if: を見る", func(t *testing.T) {
+			t.Parallel()
+			got := stepFindingsOf(t, "n.yaml", stepsSrc(stepsBody)+commentSrc("a")+"      - run: make x\n        if: github.actor == 'x'\n")
+			require.Len(t, got, 2, messages(got))
+			assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
+			assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+		})
+
+		t.Run("required の検査の、Pull Request へ書く step は、step の規則でも見る", func(t *testing.T) {
+			t.Parallel()
+			got := stepFindingsOf(t, "a.yaml", stepsSrc(stepsBody+"      - if: github.event_name == 'pull_request'\n        continue-on-error: true\n"+stepsComment))
+			require.Len(t, got, 3, messages(got))
+			assert.Contains(t, got[0].Message, "の step が Pull Request へ書きます")
+			assert.Contains(t, got[1].Message, "の step が continue-on-error を持っています")
+			assert.Contains(t, got[2].Message, "の項 `github.event_name == 'pull_request'`")
+		})
+
+		t.Run("書き込みの権限を渡してよい先は、木に在る workflow でなく、宣言の検査の workflow", func(t *testing.T) {
+			t.Parallel()
+			find := func(callee string) []lintreport.Finding {
+				return checkStepFindings(gateInput{decl: stepsDecl()}, map[string]wfDoc{
+					"n.yaml": parsed(t, "wf/n.yaml", "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/"+callee+"\n    permissions:\n      pull-requests: write\n"),
+					callee:   parsed(t, "wf/"+callee, stepsSrc(stepsBody)),
+				}, nil)
+			}
+			got := find("c.yaml")
+			assert.Empty(t, got, messages(got))
+			got = find("x.yaml")
+			require.Len(t, got, 1, messages(got))
+			assert.Equal(t, "wf/n.yaml", got[0].File)
+			assert.Contains(t, got[0].Message, "宣言の検査でない reusable workflow `./.github/workflows/x.yaml`")
+		})
+
 		t.Run("別の検査の部分の選びの式は違反", func(t *testing.T) {
 			t.Parallel()
 			got := stepFindingsOf(t, "c.yaml", stepsSrc(stepsBody+"      - run: make x\n        if: "+checksdecl.PartSelection("a", "p")+"\n"))
@@ -149,14 +185,10 @@ func Test_checkSteps_jobs(t *testing.T) {
 		assert.NotEmpty(t, checkSteps{}.jobs(d))
 	})
 
-	t.Run("結果を書く job は、形と step の if: の規則で見る", func(t *testing.T) {
+	t.Run("結果を書く job は見ない", func(t *testing.T) {
 		t.Parallel()
-		got := checkSteps{}.jobs(parsed(t, "a.yaml", commentDoc()))
+		got := checkSteps{}.jobs(parsed(t, "a.yaml", commentDoc()+bad))
 		assert.Empty(t, got, messages(got))
-		got = checkSteps{}.jobs(parsed(t, "a.yaml", commentDoc()+bad))
-		require.Len(t, got, 2, messages(got))
-		assert.Contains(t, got[0].Message, "結果を Pull Request へ書く job `comment` に、")
-		assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
 	})
 }
 
@@ -210,7 +242,6 @@ func Test_checkSteps_job(t *testing.T) {
 			"落とすだけの step しか無い":                            {stepsSrc("      - id: s\n        uses: x/y@v1\n      - run: exit 1\n        if: steps.s.outputs.status != 'success'\n"), 4, noBody},
 			"id の無い step を参照する":                           {stepsSrc(stepsBody + "      - run: make x\n        if: steps.scam.outcome == 'success'\n"), 10, "`steps.scam.outcome == 'success'`"},
 			"後ろの step を参照する":                              {stepsSrc("      - run: make x\n        if: steps.scan.outcome == 'success'\n" + stepsBody), 8, "`steps.scan.outcome == 'success'`"},
-			"Pull Request へ書く step を置く":                   {stepsSrc(stepsBody + "      - if: always()\n" + stepsComment), 9, "の step が Pull Request へ書きます。書く step は job `comment` だけに置きます"},
 			"三つ組の本体だけの成功を求める":                             {stepsSrc(stepsTriple() + stepsBody + "      - run: make x\n        if: steps.harden-runner.outcome == 'success'\n"), 0, "`steps.harden-runner.outcome == 'success'`"},
 			"required でない reusable workflow を呼ぶ":          {"on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/n.yaml\n", 4, "reusable workflow `./.github/workflows/n.yaml` を呼びます"},
 			"リポジトリの外の reusable workflow を呼ぶ":              {"on: workflow_call\njobs:\n  a:\n    uses: o/r/.github/workflows/b.yaml@v1\n", 4, "reusable workflow `o/r/.github/workflows/b.yaml@v1` を呼びます"},
@@ -236,14 +267,6 @@ func Test_checkSteps_job(t *testing.T) {
 			got := find(t, stepsSrc("      - run: make x\n        continue-on-error: true\n"))
 			require.Len(t, got, 2, messages(got))
 			assert.Contains(t, got[1].Message, noBody)
-		})
-
-		t.Run("Pull Request へ書く step の continue-on-error と起動の条件も、それぞれ違反", func(t *testing.T) {
-			t.Parallel()
-			got := find(t, stepsSrc(stepsBody+"      - if: github.event_name == 'pull_request'\n        continue-on-error: true\n"+stepsComment))
-			require.Len(t, got, 3, messages(got))
-			assert.Contains(t, got[0].Message, "の step が continue-on-error を持っています")
-			assert.Contains(t, got[2].Message, "の項 `github.event_name == 'pull_request'`")
 		})
 
 		t.Run("失敗を隠す step は、後ろの step が成功を求める先に数えない", func(t *testing.T) {

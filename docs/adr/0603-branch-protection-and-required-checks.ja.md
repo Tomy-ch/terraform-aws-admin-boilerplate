@@ -134,9 +134,10 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     自身の起動条件で job を skip しない。ただ1つの例外は、何も検査せず、検査の結果を Pull Request へ書くだけの job である。その job は Pull Request のイベントでだけ走り、その結果は run の結論を変えない。gate は、走るべき各検査の結果を、Pull Request の head の commit に対する
     その検査の workflow のファイルの、Pull Request のイベントで起動した run の結論（最も新しい run の最新の試行）で
     受け取る。run の題が示す Pull Request の番号と base が、判定する Pull Request の番号といまの base に一致する run だけを
-    数え、ほかはまだ作られていないものとして扱う。
+    数える。base が変わったことがあれば、最後に base が変わった時刻より後に作られた run だけを数える。base の手動の変更と自動の変更は
+    同じに扱い、その時刻は Pull Request の履歴から読む。ほかの run は、まだ作られていないものとして扱う。
     commit status と check run は読まない。走るべき検査がすべて成功し、Pull Request の head と base が gate の
-    起動の時から変わっていないときだけ、gate は成功する。gate の起動から2分までは、run の結論で合否を決めない。required が false の検査は gate の合否に数えず、判定の表にだけ載せる。
+    起動の時から変わっていないときだけ、gate は成功する。base を変えてから元に戻した場合も、変わったものとする。gate の起動から2分までは、run の結論で合否を決めない。required が false の検査は gate の合否に数えず、判定の表にだけ載せる。
 
     サンプルを取り除いた後の木を検査する検査は、宣言で印を付け、path ではなく、変更が取り除きに関わるかで選ぶ。
     次のどれかに当たる変更を、取り除きに関わるとする。
@@ -160,6 +161,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     - base の宣言に在る検査が merge の結果の木の宣言に無く、base の宣言がその検査に、外してよい印とその理由を持たないこと。
       印が在れば、外した検査を警告で名指す
     - 走るべき検査の集合を決められなかったこと
+    - gate を起動した base の変更が、gate の起動から5分たっても Pull Request の履歴に出ないこと
     - 起動から60分たっても、走るべき検査の run がすべて完了しないこと（未着と未完の検査を名指す）
 
     Pull Request の head が替わったら、前の head の gate の run は取り消し、新しい head の gate が報告する。gate の run が起動できない
@@ -548,8 +550,8 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   変更を確かめる。印からの行数は3行と4行の境界の対で確かめる。区間を解釈できない変更が関わるものになり、差分を取れない
   ときに gate が失敗することを確かめる。
 - Unit Test（scripts/release/ci-gate の問い合わせ）: 期待する集合が0件、run が5分作られない、結論が success でない、60分の時間切れ、
-  走るべきでない検査の success でない結論、題の番号か base が違う run と題が読めない run（どちらも数えない）、
-  外してよい印の有無、2分の境界、合格の直前の head と base の変化、同じ workflow の複数の run と試行（最も新しい run の最新の試行を使う）、rate limit の待ちを確かめる。
+  走るべきでない検査の success でない結論、題の番号か base が違う run と題が読めない run（どちらも数えない）、最後の base の変更より前か同じ時刻に作られた run（数えない）、
+  外してよい印の有無、2分の境界、合格の直前の head と base の変化（base を変えて戻した場合を含む）、base の変更が履歴に出るまでの待ちと5分の境界、同じ workflow の複数の run と試行（最も新しい run の最新の試行を使う）、rate limit の待ちを確かめる。
   runs の API と時計は差し替える
 - Static Analysis（make check-triggers-check）: 各検査の workflow の起動条件と run の題が、宣言から生成したものと一致すること
 - Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。共通の ruleset の

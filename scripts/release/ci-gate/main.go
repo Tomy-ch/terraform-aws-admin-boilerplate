@@ -167,7 +167,6 @@ func runNeeds(o options, getenv func(string) string, out io.Writer) error {
 	return report(o.summary, "needs", rows, verdict, out)
 }
 
-// runPR は、changes のサブコマンドを行い、[planPR] が選んだ検査と部分を o.output へ書く。
 func runPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, out io.Writer) error {
 	if o.output == "" {
 		return xerrors.Wrap(errUsage, "changes には --output が要ります")
@@ -179,8 +178,7 @@ func runPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, out
 	return writeChanges(o.output, p.run, len(p.files), p.notes, out)
 }
 
-// prPlan は、Pull Request で判定する検査と、そのうち走るべき検査。judged は [mergeDecls] の、should は
-// [selectChecks] の、run は [runList] の、removed は [removedChecks] の結果で、notes は表に添える行。
+// prPlan は、Pull Request で判定する検査と、そのうち走るべき検査を持つ。notes は判定の表に添える行。
 type prPlan struct {
 	judged checksdecl.Decl
 	should []string
@@ -396,8 +394,9 @@ func yesNo(v bool) string {
 	return "いいえ"
 }
 
-// envRuns は、環境変数の GITHUB_API_URL（無ければ https://api.github.com）・GITHUB_REPOSITORY・GITHUB_TOKEN で workflow runs を
-// 読む runsAPI を返す。GITHUB_REPOSITORY か GITHUB_TOKEN が無ければ使い方の誤り。
+// envRuns は、環境変数の GITHUB_API_URL（無ければ https://api.github.com）・GITHUB_GRAPHQL_URL（無ければ
+// GITHUB_API_URL の下の /graphql）・GITHUB_REPOSITORY・GITHUB_TOKEN で GitHub の API を読む runsAPI を返す。
+// GITHUB_REPOSITORY か GITHUB_TOKEN が無ければ使い方の誤り。
 func envRuns(getenv func(string) string) (runsAPI, error) {
 	repo, token := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_TOKEN")
 	if repo == "" || token == "" {
@@ -407,11 +406,14 @@ func envRuns(getenv func(string) string) (runsAPI, error) {
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	return ghAPI(&http.Client{Timeout: gitTimeout}, base, repo, token), nil
+	graphql := getenv("GITHUB_GRAPHQL_URL")
+	if graphql == "" {
+		graphql = strings.TrimSuffix(base, "/") + "/graphql"
+	}
+	return ghAPI(&http.Client{Timeout: gitTimeout}, base, graphql, repo, token), nil
 }
 
-// gateCreated は、環境変数 GITHUB_RUN_ID の run（この判定を走らせている run）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
-// rate limit で拒まれたとき・一時的に失敗したときの読み直しは [readWithRetry]。
+// gateCreated は、GITHUB_RUN_ID の run（この判定を走らせている run）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
 func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock, deadline time.Time, out io.Writer) (time.Time, error) {
 	id, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
 	if err != nil || id <= 0 {
@@ -421,7 +423,7 @@ func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c
 }
 
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、この Pull Request が
-// 起動した run を問い合わせて判定する。合格の直前に、head と base が起動の時から変わっていないことを確かめる。
+// 起動した run を問い合わせて判定する。
 func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
 	const title = "gate"
 	p, err := planPR(o, g, d, b)
@@ -439,18 +441,33 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	}
 	ctx := context.Background()
 	w := window{start: o.start, settled: o.start.Add(settleTime), deadline: o.start.Add(pollTimeout)}
-	q := runsQuery{headSHA: o.head, event: "pull_request"}
-	rows, verdict := pollRuns(ctx, ownRuns(api.list, own), c, expectations(p.judged, p.should), q, w, out)
-	if verdict == nil {
-		now, err := readWithRetry(ctx, c, w.deadline, out, "Pull Request の状態", func(ctx context.Context) (pullState, error) { return api.pull(ctx, own.number) })
-		if err != nil {
-			verdict = err
-		} else {
-			verdict = own.unchanged(now)
-		}
+	own.gateCreated, err = gateCreated(ctx, api, getenv, c, w.deadline, out)
+	if err != nil {
+		return err
 	}
+	rows, verdict := pollOwn(ctx, api, own, c, expectations(p.judged, p.should), w, out)
 	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, title, rows, verdict, out, notes...)
+}
+
+// pollOwn は、own が起動した検査 exps の run を、最後の base の変更より後のものだけで判定する。合格の直前に、gate の run の作成
+// から head と base が変わっていないことを確かめる。
+func pollOwn(ctx context.Context, api runsAPI, own ownPull, c clock, exps []expectation, w window, out io.Writer) ([]row, error) {
+	s, err := settledPull(ctx, c, api.pull, own, w, out)
+	if err != nil {
+		return nil, err
+	}
+	counted := s.lastChange()
+	q := runsQuery{headSHA: own.headSHA, event: "pull_request"}
+	rows, err := pollRuns(ctx, ownRuns(api.list, own, counted), c, exps, q, w, out)
+	if err != nil {
+		return rows, err
+	}
+	s, err = readPull(ctx, c, api.pull, own, w, out)
+	if err != nil {
+		return rows, err
+	}
+	return rows, own.unchanged(s, counted)
 }
 
 // runLinePoll は、line-poll のサブコマンドの判定を行う。線への push でだけ、push した commit（--decl-rev）の木の検査の、

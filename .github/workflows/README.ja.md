@@ -84,10 +84,10 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
   `pull-requests: read` だけである
 - **gate は、自分の run を題で見分ける。** 生成した `run-name` は、Pull Request の run の題を `pr=<number> base=<branch> action=<action>` にする。gate は、題が
-  自分の Pull Request の番号といまの base を示す run だけを数え、ほかはまだ作られていないものとして扱う。同じ head を別の base へ出した Pull Request の run と、
-  base を付け替える前の run は、これで読まない
+  自分の Pull Request の番号といまの base を示し、最後の base の変更より後に作られた run だけを数え、ほかはまだ作られていないものとして扱う。
+  同じ head を別の base へ出した Pull Request の run と、base を付け替える前の run は、base を元に戻しても、これで読まない
 - **gate は、最初の2分は決めず、合格の直前に確かめ直す。** 起動から2分までは run の結論で決めない。遅れて一覧に出た run も見るためである。
-  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする
+  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする。base を変えて戻した場合も含む
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
   run が無ければ合格、在れば `success` であることを求める。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
@@ -103,8 +103,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
 - **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
-- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、いまの base の run だけを数える
-  gate は、同じ head にその base の run が既に在るのでなければ失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
+- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、変更より後に作られた run だけを数える
+  gate は失敗する。base を元に戻しても同じである。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
 - **`edited` でも起動するのは gate だけである。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
@@ -238,11 +238,11 @@ workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）�
   `schedule` の起動と、線の検証が待たない検査の `push`（保護ブランチへの merge の後の code scanning など）の起動は、その workflow 自身が持ってよい
 - **job の `if:` は値がちょうど `always()` のものだけを置ける**（下の job `comment` を除く）。検査の workflow が job を自身の条件で skip
   すると、検査しないまま run が成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
-  - `sonarcloud.yaml` の `report` がこれを持つ。走査の失敗も Pull Request へ書くためで、イベントは Pull Request へ書く step の `if:` で見る <!-- sonarcloud:line -->
+  - `sonarcloud.yaml` の `findings` がこれを持つ。走査が落ちても、コメントの本文を組み立てる <!-- sonarcloud:line -->
 - **required の検査の step は、自身の条件で検査を飛ばさない。** 飛んだ step は job を落とさないので、検査しないまま run が成功で終わる。
   `continue-on-error` は SARIF を送る step だけに置く。許す項と、
   見ないもの（`run:` の shell の中の条件など）は、[scripts/README.md](../../scripts/README.md) の `required-check-lint/` の行が持つ
-- **required の検査で Pull Request へ書くのは job `comment` だけである。** 検査を走らせる job は外から取った code を動かすので、その token に `pull-requests: write` を持たせない。検査の job は、
+- **検査で Pull Request へ書くのは job `comment` だけである。** 検査を走らせる job は外から取った code を動かすので、その token に `pull-requests: write` を持たせない。検査の job は、
   status と title を job の出力で、本文を artifact で渡す。`comment` はほかの job をすべて待ち、本文を取って `upsert-pr-comment` を呼ぶ。何も検査しないので、自身の条件で skip する（Pull Request でだけ走る）
   ただ1つの job で、`continue-on-error` を持つただ1つの job でもある（ADR-0603 決定17）。`make required-check-lint` がその形に限る。ほかの step を持つなら、同じ名前でもふつうの検査の job として見る。
   検査を呼ぶ workflow は `pull-requests: write` を渡したままである。GitHub が、呼ばれる job の権限を呼び手以下に限るためで、検査の job には付かない。
@@ -983,7 +983,8 @@ Pull Request のコメントは、**検査が報告すべきことを持って�
 
 判定は `upsert-pr-comment` の `status` が運ぶ。コメントの作成を抑えるのは文字列 `success` だけで、
 それ以外の値 —— 打ち切られた job が残す空文字を含めて —— はコメントを作る。
-required の検査では、検査を走らせた job ではなく job `comment` が投稿する（「検査の workflow」）。
+検査では、検査を走らせた job ではなく job `comment` が投稿する（「検査の workflow」）。
+Dependency Review は例外で、通ってもコメントする。変わった package の一覧と評点を載せるためである。 <!-- github-code-security:line -->
 
 **沈黙は修正の報告にならない。** `success` が抑えるのは*作成*であって更新ではない。前の push で
 落ちた検査は、自分の赤いコメントを緑の結果でその場に上書きする。読み手は、失敗が報告された場所で
@@ -1040,7 +1041,7 @@ truthy 側へ置く。
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
 | `deploy-gate-<env>.yaml:detect-infra-code`、`plan-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `removal-gate.yaml:select`、`plan-gate.yaml:select`、`repo-lint.yaml:select` | 10 | 実測できる完了 run が無い（新設）。変更の判定（`make ci-changes`）だけを走らせる |
-| required の各検査の job `comment` | 10 | 実測できる完了した run がまだ無い（新規）。本文を取って投稿するだけである。別の workflow の同じ仕事の job は、直近6回の run で最大87秒だった |
+| 各検査の job `comment` | 10 | 実測の最大は94秒。本文を取って投稿するだけである |
 | `pr-gate.yaml:gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
@@ -1049,7 +1050,7 @@ truthy 側へ置く。
 | `terraform-{plan,apply,unlock,lock-hold}-<env>.yaml`・`deploy-gate-<env>.yaml`・`terraform-drift.yaml` のメンバーアカウントの env の job | admin の同じ役割の job と同じ | 同上 |
 | `deploy-gate-<env>.yaml` の判定の job（`plan-<env>-identity`・`plan-<env>-workload`） | 15 | 実測できる完了 run が無い（新設）。判定だけを走らせる |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
-| `sonarcloud.yaml` の3 job | 15 | 同上（新設） <!-- sonarcloud:line --> |
+| `sonarcloud.yaml:sonarcloud`、`sonarcloud.yaml:findings` | 15 | 同上（新設） <!-- sonarcloud:line --> |
 | `sonarcloud-branch.yaml:scan` | 15 | `sonarcloud.yaml:sonarcloud` の走査と解析の待ちと同じ（新設） <!-- sonarcloud:line --> |
 | `sample-remove-check.yaml:sample-remove-check` | 15 | 実測 約2分 <!-- remover:line --> |
 | `sample-remove-scan.yaml:partial-removal` | 25 | 完了 run の実測が無い（新設）。取り除きを5回と、一方の区分だけを取り除いた木2つでの宣言と生成物の検査を順に走らせる <!-- remover:line --> |
