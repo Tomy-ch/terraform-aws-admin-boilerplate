@@ -239,9 +239,15 @@ jobs:
       # the comment the way a failing test does rather than only turning the check red.
       - name: Coverage gate
         id: cover-gate
-        if: steps.cover-test.outputs.exit_code == '0'
         shell: bash
+        env:
+          COVER_CODE: ${{ steps.cover-test.outputs.exit_code }}
         run: |
+          # No exit_code is written here, and the last step reads an empty one as a failure.
+          if [ "${COVER_CODE-}" != "0" ]; then
+            echo "the tests did not pass, so the coverage gate did not run"
+            exit 0
+          fi
           set +e
           make cover-gate RUNNER_MODE=host 2>&1 | tee /tmp/go-test-gate.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
@@ -252,7 +258,7 @@ jobs:
       # cut-off notice, which names no cause.
       - name: Build PR comment body
         id: comment
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash
         # Read as variables rather than interpolated: README.md の「補足」.
         env:
@@ -382,8 +388,8 @@ jobs:
           body-file: /tmp/go-test-comment.md
           details-summary: 'go test log'
 
-      # The verdict is re-derived from the exit codes rather than read off the comment step, which
-      # only runs for a pull request and could not carry the check on any other trigger.
+      # The verdict is re-derived from the exit codes rather than read off the comment step, whose
+      # status also reflects the rest of the job.
       - name: Fail if Go tests failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash
