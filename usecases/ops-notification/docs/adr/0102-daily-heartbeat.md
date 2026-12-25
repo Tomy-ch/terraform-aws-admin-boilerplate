@@ -43,7 +43,7 @@ It passes through the same path, so it cannot report a failure of the path.
 
 - Automated detection of the heartbeat's absence
 - Users choosing a time other than 09:00 or a timezone other than the fixed one
-- The morning heartbeat being a single message (two messages arrive from two Topics)
+- The morning heartbeat being a single message (in an account that holds the us-east-1 Topic, two messages arrive from two Topics)
 
 ## Guarantee scope
 

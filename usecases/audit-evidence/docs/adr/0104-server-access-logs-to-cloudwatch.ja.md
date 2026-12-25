@@ -58,9 +58,9 @@ Security Hub の S3.9 と CloudTrail.7 の判定を PASSED にすること。
 
 - Unit Test: `internal/archive-bucket/tests/access-log.tftest.hcl` が delivery source と delivery の値を mock の apply で確かめる
 <!-- sonarcloud:replace-begin -->
-- Security: `make checkov kics` が CKV_AWS_18・f861041c を `internal/archive-bucket/main.tf` 以外の path で報告しないこと。SonarCloud の S6258 の抑止は `sonar-project.properties` の `s6258auditevidence` が持つ
+- Security: `make checkov kics` が CKV_AWS_18・f861041c を `internal/archive-bucket/main.tf` と `internal/landing/main.tf` 以外の path で報告しないこと。SonarCloud の S6258 の抑止は `sonar-project.properties` の `s6258auditevidence` と `s6258landing` が持つ
 <!-- sonarcloud:replace-with -->
-<!-- = - Security: `make checkov kics` が CKV_AWS_18・f861041c を `internal/archive-bucket/main.tf` 以外の path で報告しないこと -->
+<!-- = - Security: `make checkov kics` が CKV_AWS_18・f861041c を `internal/archive-bucket/main.tf` と `internal/landing/main.tf` 以外の path で報告しないこと -->
 <!-- sonarcloud:replace-end -->
 - ログの到着は実環境で確かめる。どのテストも見ない
 

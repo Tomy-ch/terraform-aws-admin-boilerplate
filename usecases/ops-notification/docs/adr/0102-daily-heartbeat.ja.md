@@ -45,7 +45,7 @@ EventBridge Scheduler は SNS の Publish を templated target として呼べ�
 
 - 心拍の不在の自動検知
 - 09:00 以外の時刻・timezone を利用者が選ぶこと
-- 毎朝の心拍が1通であること（2つの Topic から2通が来る）
+- 毎朝の心拍が1通であること（us-east-1 の Topic を持つアカウントでは、2つの Topic から2通が来る）
 
 ## 保証範囲
 

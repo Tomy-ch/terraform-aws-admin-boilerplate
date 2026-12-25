@@ -11,7 +11,7 @@ The archive Bucket Policy rejects deleting and overwriting objects and changing 
 
 `organization-baseline` owns where an SCP is attached, and the owner of the protected configuration decides what it denies (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 5). account-baseline/ADR-0201 (baseline-settings-changed-only-by-ci-apply) holds the content of `deny-baseline-stop` with the same split.
 
-An SCP does not affect the management account, service-linked roles or AWS service principals. The writers (the organization trail, Config, CloudWatch Logs delivery) write as AWS service principals, so this SCP does not apply to them. Only `deny-state-write` makes the break-glass role an exception to an SCP (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9). No SCP denies the recovery Actions of a root session via `sts:AssumeRoot` (decision 8 of the same).
+An SCP does not affect the management account, service-linked roles or AWS service principals. The writers (the organization trail, Config, CloudWatch Logs delivery) write as AWS service principals, so this SCP does not apply to them. The only SCP exceptions for the break-glass role are `deny-state-write` and the denial of requests outside the used regions in member accounts still being bootstrapped (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9). No SCP denies the recovery Actions of a root session via `sts:AssumeRoot` (decision 8 of the same).
 
 The names of this use case's components all start with `<project>-<env>-audit` (the Bucket, the aliases of the two keys, the access log Log Group, the delivery source and delivery destination, the alarm). A key's ARN is not determined until it is created.
 
@@ -47,7 +47,7 @@ The names of this use case's components all start with `<project>-<env>-audit` (
 
 ### Option A: Make the break-glass role an exception too
 
-It could be fixed with break-glass even when the CI path is unavailable. However, break-glass has `AdministratorAccess`, and one more principal could change the vault. It would change the decision that limits SCPs excepting break-glass to `deny-state-write`, and `PLAN-ORG-05`.
+It could be fixed with break-glass even when the CI path is unavailable. However, break-glass has `AdministratorAccess`, and one more principal could change the vault. It would change the decision that limits SCPs excepting break-glass to `deny-state-write` and the bootstrap-time denial of requests outside the used regions, and `PLAN-ORG-05`.
 
 ### Option B: Deny on all keys in log-archive (`key/*`)
 

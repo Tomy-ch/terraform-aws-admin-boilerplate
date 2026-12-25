@@ -61,7 +61,7 @@ Terraform の経路に乗らず、lifecycle と併用できない。
 
 ## 検証方法
 
-- Security: `make checkov` が CKV_AWS_144・CKV2_AWS_62 を `internal/archive-bucket/main.tf` 以外の path で報告しないこと。抑止の宣言は同ファイルの `checkov:skip` が持つ
+- Security: `make checkov` が CKV_AWS_144 を `internal/archive-bucket/main.tf` 以外の path で、CKV2_AWS_62 を `internal/archive-bucket/main.tf` と `internal/landing/main.tf` 以外の path で報告しないこと。抑止の宣言は各ファイルの `checkov:skip` が持つ
 
 ## 影響
 

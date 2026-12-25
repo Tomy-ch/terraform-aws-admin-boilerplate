@@ -40,13 +40,13 @@ NAT Gateway 越しの通信で元の送信元と宛先が分からない。
 
 ## 保証範囲
 
-- 鍵の alias と Log Group の名前、Log Group の ARN が出力に渡ることは `tests/composition.tftest.hcl` が見る。Log Group がこの鍵で暗号化されることは PLAN-NET-05 が見る。
+- 鍵の alias と Log Group の名前は `tests/composition.tftest.hcl` が、Log Group の ARN が出力に渡ることは `tests/contract.tftest.hcl` が見る。Log Group がこの鍵で暗号化されることは PLAN-NET-05 が見る。
 - 鍵の Key Policy の形は `plan.kms_key_policy` が、配送 role の Resource `"*"` の範囲は `plan.iam_action_wildcard` が見る。
 - `logs:CreateLogGroup` を持たない配送 role で Flow Logs が届くことは確かめていない（`modules/vpc` の逸脱）。
 
 ## 検証方法
 
-- `conftest/plan/network_foundation_test.rego`・`tests/composition.tftest.hcl`
+- `conftest/plan/network_foundation_test.rego`・`tests/composition.tftest.hcl`・`tests/contract.tftest.hcl`
 
 ## 影響
 

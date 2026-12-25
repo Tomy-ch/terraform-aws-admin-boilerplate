@@ -415,6 +415,10 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
+# pull_request_target の check run の付き先を確かめる観測だけの job。外へ出ない。
+[job."gate-probe.yaml:gate-probe"]
+classes = []
+
 # github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]

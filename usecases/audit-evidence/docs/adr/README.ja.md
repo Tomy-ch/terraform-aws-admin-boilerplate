@@ -17,7 +17,7 @@
 | ID | タイトル | Status |
 | --- | --- | --- |
 | [0101](0101-object-lock-retention.md) | 証跡の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる | Accepted |
-| [0102](0102-archive-bucket-policy.md) | 保管の Bucket Policy は、主体の例外を持たない Deny と、型付きの書き手のサービスへの Allow だけを持つ | Accepted |
+| [0102](0102-archive-bucket-policy.md) | 保管の Bucket Policy は、主体の例外を持たない Deny と、型付きの書き手のサービスと調査用の role 1つへの Allow だけを持つ | Accepted |
 | [0103](0103-deviations-replication-mfa-delete-notifications.md) | 保管の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない | Accepted |
 | [0104](0104-server-access-logs-to-cloudwatch.md) | 保管の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する | Accepted |
 | [0105](0105-vault-config-changed-only-by-ci-apply.md) | 保管庫の Bucket・鍵・配送・alarm は、log-archive の CI の apply の role の外から変えさせない | Accepted |
