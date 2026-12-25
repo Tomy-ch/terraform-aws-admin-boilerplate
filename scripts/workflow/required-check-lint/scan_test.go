@@ -271,16 +271,19 @@ func Test_scanFindings(t *testing.T) {
 				wantFile: "actions/wrap/action.yaml", wantKey: ".github/actions/wrap", wantLine: 7,
 			},
 		} {
-			acts := scanActions(t, map[string]string{
-				"actions/up/action.yaml":   scanComposite + c.up,
-				"actions/wrap/action.yaml": scanComposite + "    - run: echo\n      shell: bash\n      if: ${{ false }}\n" + c.wrap,
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				acts := scanActions(t, map[string]string{
+					"actions/up/action.yaml":   scanComposite + c.up,
+					"actions/wrap/action.yaml": scanComposite + "    - run: echo\n      shell: bash\n      if: ${{ false }}\n" + c.wrap,
+				})
+				docs := scanDocs(t, tree(scanTool(scanTreePush, "", "      - uses: ./.github/actions/wrap\n")))
+				got := scanFindings(scanBranches, scanDecl, docs, acts)
+				require.Len(t, got, 1)
+				assert.True(t, strings.HasSuffix(got[0].File, c.wantFile), got[0].File)
+				assert.Equal(t, c.wantLine, got[0].Line)
+				assert.Contains(t, got[0].Message, "composite action `"+c.wantKey+"` の、SARIF の送信へ至る step の if: が、許した形")
 			})
-			docs := scanDocs(t, tree(scanTool(scanTreePush, "", "      - uses: ./.github/actions/wrap\n")))
-			got := scanFindings(scanBranches, scanDecl, docs, acts)
-			require.Len(t, got, 1, name)
-			assert.True(t, strings.HasSuffix(got[0].File, c.wantFile), got[0].File)
-			assert.Equal(t, c.wantLine, got[0].Line, name)
-			assert.Contains(t, got[0].Message, "composite action `"+c.wantKey+"` の、SARIF の送信へ至る step の if: が、許した形", name)
 		}
 	})
 

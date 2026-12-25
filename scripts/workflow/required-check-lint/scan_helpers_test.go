@@ -300,16 +300,36 @@ func Test_uploadPathFindings(t *testing.T) {
 	add := func(file string, line int, format string, args ...any) {
 		got = append(got, filepath.Base(filepath.Dir(file))+":"+strconv.Itoa(line)+" "+fmt.Sprintf(format, args...))
 	}
-	uploadPathFindings(".github/actions/top", acts, map[string]bool{}, add)
-	require.Len(t, got, 2, got)
+	uploadPathFindings(".github/actions/top", acts, add)
+	require.Len(t, got, 1, got)
 	assert.True(t, strings.HasPrefix(got[0], "mid:4 composite action `.github/actions/mid` の、SARIF の送信へ至る step の if:"), got[0])
-	assert.True(t, strings.HasPrefix(got[1], "up:5 composite action `.github/actions/up` の、SARIF の送信へ至る step の continue-on-error が"), got[1])
 
 	got = nil
-	uploadPathFindings(".github/actions/plain", acts, map[string]bool{}, add)
+	uploadPathFindings(".github/actions/plain", acts, add)
 	assert.Empty(t, got, "送信へ至らない step の if: は見ない")
-	uploadPathFindings(".github/actions/missing", acts, map[string]bool{}, add)
+	uploadPathFindings(".github/actions/missing", acts, add)
 	assert.Empty(t, got, "定義の無い action は何も返さない")
+}
+
+func Test_walkUploadPath(t *testing.T) {
+	t.Parallel()
+
+	composite := "runs:\n  using: composite\n  steps:\n"
+	acts := scanActions(t, map[string]string{
+		"actions/up/action.yaml":  composite + "    - run: make x\n    - uses: github/codeql-action/upload-sarif@v4\n",
+		"actions/top/action.yaml": composite + "    - uses: ./.github/actions/up\n    - uses: ./.github/actions/top\n    - uses: actions/checkout@v4\n",
+	})
+	walk := func(key string, seen map[string]bool) []string {
+		var got []string
+		walkUploadPath(key, acts, seen, func(key, file string, st *yaml.Node) {
+			got = append(got, key+" "+filepath.Base(filepath.Dir(file))+":"+strconv.Itoa(st.Line))
+		})
+		return got
+	}
+
+	assert.Equal(t, []string{".github/actions/top top:4", ".github/actions/up up:5", ".github/actions/top top:5"}, walk(".github/actions/top", map[string]bool{}), "送信へ至る step だけを、循環を2度辿らずに渡す")
+	assert.Empty(t, walk(".github/actions/up", map[string]bool{".github/actions/up": true}), "辿った action は辿らない")
+	assert.Empty(t, walk(".github/actions/missing", map[string]bool{}), "定義の無い action は何も渡さない")
 }
 
 func Test_readActionDef(t *testing.T) {

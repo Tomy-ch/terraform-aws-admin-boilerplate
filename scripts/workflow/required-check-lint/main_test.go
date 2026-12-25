@@ -702,6 +702,14 @@ func Test_readWorkflows(t *testing.T) {
 		assert.Len(t, got, 1)
 	})
 
+	t.Run("在るのに読めない workflow があればエラー", func(t *testing.T) {
+		t.Parallel()
+		root := writeFixture(t, map[string]string{"wf/a.yaml": "x"})
+		require.NoError(t, os.Symlink("missing.yaml", filepath.Join(root, "wf", "b.yaml")))
+		_, err := readWorkflows(filepath.Join(root, "wf"))
+		require.Error(t, err)
+	})
+
 	t.Run("ディレクトリが無ければエラー", func(t *testing.T) {
 		t.Parallel()
 		_, err := readWorkflows(filepath.Join(t.TempDir(), "missing"))

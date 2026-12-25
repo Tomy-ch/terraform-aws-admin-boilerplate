@@ -114,6 +114,19 @@ func Test_scanRun_toleranceRules(t *testing.T) {
 		want := " job `scan` の SARIF を送る step の continue-on-error が `${{ github.event_name == 'pull_request' }}` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
 		assert.Equal(t, []string{"wf/a.yaml:14" + want, "wf/a.yaml:21" + want}, runHits(r))
 	})
+	t.Run("送る composite action の中の値も、定義のファイルと行を名指して違反", func(t *testing.T) {
+		t.Parallel()
+		acts := scanActions(t, map[string]string{
+			"actions/up/action.yaml": "runs:\n  using: composite\n  steps:\n    - uses: github/codeql-action/upload-sarif@v4\n      continue-on-error: true\n",
+		})
+		d := parsed(t, "wf/a.yaml", scanTool(scanTreePush, "", "      - uses: ./.github/actions/up\n", "      - uses: ./.github/actions/up\n"))
+		r := &scanRun{actions: acts}
+		r.toleranceRules(d, uploadSites(d, acts.uploads))
+		require.Len(t, r.findings, 1)
+		assert.Equal(t, 5, r.findings[0].Line)
+		assert.Contains(t, r.findings[0].File, "actions/up/action.yaml")
+		assert.Contains(t, r.findings[0].Message, "composite action `.github/actions/up` の、SARIF の送信へ至る step の continue-on-error が")
+	})
 }
 
 func Test_scanRun_siteRules(t *testing.T) {

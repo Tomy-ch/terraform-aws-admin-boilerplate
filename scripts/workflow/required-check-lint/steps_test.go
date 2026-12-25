@@ -92,6 +92,17 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Contains(t, got[0].Message, "job `select` の step の if: の項")
 		})
 
+		t.Run("reusable workflow を呼ぶ job は、required の検査の workflow なら違反0件、required でない検査の workflow なら違反", func(t *testing.T) {
+			t.Parallel()
+			call := func(name string) string {
+				return "on: workflow_call\njobs:\n  x:\n    uses: ./.github/workflows/" + name + "\n"
+			}
+			assert.Empty(t, stepFindingsOf(t, "c.yaml", call("a.yaml")))
+			got := stepFindingsOf(t, "c.yaml", call("n.yaml"))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "required の検査でない reusable workflow `./.github/workflows/n.yaml`")
+		})
+
 		t.Run("別の検査の部分の選びの式は違反", func(t *testing.T) {
 			t.Parallel()
 			got := stepFindingsOf(t, "c.yaml", stepsSrc(stepsBody+"      - run: make x\n        if: "+checksdecl.PartSelection("a", "p")+"\n"))
@@ -108,7 +119,7 @@ func stepsTriple() string {
 func Test_checkSteps_job(t *testing.T) {
 	t.Parallel()
 
-	s := checkSteps{parts: map[string]bool{checksdecl.PartSelection("a", "p"): true}, uploads: map[string]bool{}, scanned: true}
+	s := checkSteps{parts: map[string]bool{checksdecl.PartSelection("a", "p"): true}, uploads: map[string]bool{".github/actions/up": true}, required: map[string]bool{"b.yaml": true}, scanned: true}
 	find := func(t *testing.T, src string) []lintreport.Finding {
 		t.Helper()
 		d := parsed(t, "wf/a.yaml", src)
@@ -119,7 +130,7 @@ func Test_checkSteps_job(t *testing.T) {
 		t.Parallel()
 
 		for name, src := range map[string]string{
-			"reusable workflow を呼ぶ job":     "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/b.yaml\n",
+			"required の検査の reusable workflow を呼ぶ job": "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/b.yaml\n",
 			"if: の無い本体":                     stepsSrc(stepsBody),
 			"!cancelled() の本体":              stepsSrc("      - run: make scan\n        if: " + harden.Guard + " && !cancelled()\n"),
 			"部分の本体":                         stepsSrc("      - run: make scan\n        if: ${{ !cancelled() && " + checksdecl.PartSelection("a", "p") + " }}\n"),
@@ -147,16 +158,21 @@ func Test_checkSteps_job(t *testing.T) {
 			line int
 			want string
 		}{
-			"steps が並びでない":              {"on: workflow_call\njobs:\n  a:\n    steps: {}\n", 4, "の steps を step の並びとして読めません"},
-			"steps が空":                  {"on: workflow_call\njobs:\n  a:\n    steps: []\n", 3, noBody},
-			"run: を持つ step が無い":         {stepsSrc("      - uses: actions/checkout@v4\n"), 4, noBody},
-			"run: を持つ step が集計だけ":       {stepsSrc("      - run: make judge\n        if: always()\n"), 4, noBody},
-			"落とすだけの step しか無い":          {stepsSrc("      - id: s\n        uses: x/y@v1\n      - run: exit 1\n        if: steps.s.outputs.status != 'success'\n"), 4, noBody},
-			"id の無い step を参照する":         {stepsSrc(stepsBody + "      - run: make x\n        if: steps.scam.outcome == 'success'\n"), 10, "`steps.scam.outcome == 'success'`"},
-			"後ろの step を参照する":            {stepsSrc("      - run: make x\n        if: steps.scan.outcome == 'success'\n" + stepsBody), 8, "`steps.scan.outcome == 'success'`"},
-			"起動で飛ぶ step の成功を求める":        {stepsSrc(stepsBody + "      - id: pr\n        if: github.event_name == 'pull_request'\n" + stepsComment + "      - run: make x\n        if: steps.pr.outcome == 'success'\n"), 13, "`steps.pr.outcome == 'success'`"},
-			"三つ組の本体だけの成功を求める":           {stepsSrc(stepsTriple() + stepsBody + "      - run: make x\n        if: steps.harden-runner.outcome == 'success'\n"), 0, "`steps.harden-runner.outcome == 'success'`"},
-			"本体に continue-on-error を足す": {stepsSrc(stepsBody + "      - run: make x\n        continue-on-error: true\n"), 10, "の step が continue-on-error を持っています"},
+			"steps が並びでない":                                {"on: workflow_call\njobs:\n  a:\n    steps: {}\n", 4, "の steps を step の並びとして読めません"},
+			"steps が空":                                    {"on: workflow_call\njobs:\n  a:\n    steps: []\n", 3, noBody},
+			"run: を持つ step が無い":                           {stepsSrc("      - uses: actions/checkout@v4\n"), 4, noBody},
+			"三つ組のほかに step が無い":                            {stepsSrc(stepsTriple()), 4, noBody},
+			"run: を持つ step が集計だけ":                         {stepsSrc("      - run: make judge\n        if: always()\n"), 4, noBody},
+			"落とすだけの step しか無い":                            {stepsSrc("      - id: s\n        uses: x/y@v1\n      - run: exit 1\n        if: steps.s.outputs.status != 'success'\n"), 4, noBody},
+			"id の無い step を参照する":                           {stepsSrc(stepsBody + "      - run: make x\n        if: steps.scam.outcome == 'success'\n"), 10, "`steps.scam.outcome == 'success'`"},
+			"後ろの step を参照する":                              {stepsSrc("      - run: make x\n        if: steps.scan.outcome == 'success'\n" + stepsBody), 8, "`steps.scan.outcome == 'success'`"},
+			"起動で飛ぶ step の成功を求める":                          {stepsSrc(stepsBody + "      - id: pr\n        if: github.event_name == 'pull_request'\n" + stepsComment + "      - run: make x\n        if: steps.pr.outcome == 'success'\n"), 13, "`steps.pr.outcome == 'success'`"},
+			"三つ組の本体だけの成功を求める":                             {stepsSrc(stepsTriple() + stepsBody + "      - run: make x\n        if: steps.harden-runner.outcome == 'success'\n"), 0, "`steps.harden-runner.outcome == 'success'`"},
+			"required でない reusable workflow を呼ぶ":          {"on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/n.yaml\n", 4, "reusable workflow `./.github/workflows/n.yaml` を呼びます"},
+			"リポジトリの外の reusable workflow を呼ぶ":              {"on: workflow_call\njobs:\n  a:\n    uses: o/r/.github/workflows/b.yaml@v1\n", 4, "reusable workflow `o/r/.github/workflows/b.yaml@v1` を呼びます"},
+			"選ばれないと飛ぶ部分の成功を求める":                           {stepsSrc(stepsBody + "      - id: p\n        run: make p\n        if: " + checksdecl.PartSelection("a", "p") + "\n      - run: make x\n        if: steps.p.outcome == 'success'\n"), 13, "`steps.p.outcome == 'success'`"},
+			"送る composite action に continue-on-error を足す": {stepsSrc(stepsBody + "      - uses: ./.github/actions/up\n        continue-on-error: ${{ github.event_name == 'pull_request' }}\n"), 10, "の step が continue-on-error を持っています"},
+			"本体に continue-on-error を足す":                   {stepsSrc(stepsBody + "      - run: make x\n        continue-on-error: true\n"), 10, "の step が continue-on-error を持っています"},
 		} {
 			t.Run(name+"と違反", func(t *testing.T) {
 				t.Parallel()
@@ -171,6 +187,13 @@ func Test_checkSteps_job(t *testing.T) {
 			})
 		}
 
+		t.Run("本体が continue-on-error を持つ step だけなら、本体が無いことにも違反", func(t *testing.T) {
+			t.Parallel()
+			got := find(t, stepsSrc("      - run: make x\n        continue-on-error: true\n"))
+			require.Len(t, got, 2, messages(got))
+			assert.Contains(t, got[1].Message, noBody)
+		})
+
 		t.Run("失敗を隠す step は、後ろの step が成功を求める先に数えない", func(t *testing.T) {
 			t.Parallel()
 			got := find(t, stepsSrc("      - run: make y\n      - id: s\n        continue-on-error: true\n        run: make z\n      - run: make x\n        if: steps.s.outcome == 'success'\n"))
@@ -183,15 +206,17 @@ func Test_checkSteps_job(t *testing.T) {
 func Test_checkSteps_step(t *testing.T) {
 	t.Parallel()
 
+	part := checksdecl.PartSelection("a", "p")
+
 	type result struct {
-		runs, always bool
-		lines        []int
-		msgs         []string
+		runs, body bool
+		lines      []int
+		msgs       []string
 	}
 	step := func(t *testing.T, s checkSteps, src string) result {
 		t.Helper()
 		var r result
-		r.runs, r.always = s.step(yamlNode(t, src), map[string]bool{"scan": true}, func(line int, format string, _ ...any) {
+		r.runs, r.body = s.step(yamlNode(t, src), map[string]bool{"scan": true}, func(line int, format string, _ ...any) {
 			r.lines = append(r.lines, line)
 			r.msgs = append(r.msgs, format)
 		})
@@ -202,22 +227,24 @@ func Test_checkSteps_step(t *testing.T) {
 		t.Parallel()
 
 		for name, c := range map[string]struct {
-			src          string
-			runs, always bool
+			src        string
+			runs, body bool
 		}{
-			"if: が無い":         {"run: make x\n", true, false},
-			"always() を持つ":    {"run: make x\nif: always()\n", true, true},
-			"!cancelled() だけ": {"run: make x\nif: '!cancelled()'\n", true, false},
-			"起動で飛ぶ":           {"uses: ./.github/actions/upsert-pr-comment\nif: always() && github.event_name == 'pull_request'\n", false, true},
+			"if: が無い":         {"run: make x\n", true, true},
+			"always() を持つ":    {"run: make x\nif: always()\n", true, false},
+			"!cancelled() だけ": {"run: make x\nif: '!cancelled()'\n", true, true},
+			"部分の選び":           {"run: make x\nif: " + part + "\n", false, true},
+			"run: を持たない":      {"uses: x/y@v1\n", true, false},
+			"起動で飛ぶ":           {"uses: ./.github/actions/upsert-pr-comment\nif: always() && github.event_name == 'pull_request'\n", false, false},
 			"失敗を隠してよい step は数えない":             {"uses: ./.github/actions/upsert-pr-comment\ncontinue-on-error: true\n", false, false},
-			"失敗を隠してよい step は、if: を持っていても数えない": {"uses: ./.github/actions/upsert-pr-comment\nif: always()\ncontinue-on-error: true\n", false, true},
+			"失敗を隠してよい step は、if: を持っていても数えない": {"uses: ./.github/actions/upsert-pr-comment\nif: always()\ncontinue-on-error: true\n", false, false},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				got := step(t, checkSteps{}, c.src)
+				got := step(t, checkSteps{parts: map[string]bool{part: true}}, c.src)
 				assert.Empty(t, got.msgs)
 				assert.Equal(t, c.runs, got.runs)
-				assert.Equal(t, c.always, got.always)
+				assert.Equal(t, c.body, got.body)
 			})
 		}
 	})
@@ -248,6 +275,7 @@ func Test_checkSteps_step(t *testing.T) {
 				require.NotEmpty(t, got.msgs)
 				assert.Equal(t, 2, got.lines[0])
 				assert.False(t, got.runs)
+				assert.False(t, got.body)
 			})
 		}
 
@@ -277,7 +305,7 @@ func Test_checkSteps_term(t *testing.T) {
 		"三つ組の成否":                    {harden.Guard, plain, termRuns},
 		"always()":                  {"always()", plain, termRuns},
 		"!cancelled()":              {"!cancelled()", plain, termRuns},
-		"自身の部分の選び":                  {part, plain, termRuns},
+		"自身の部分の選び":                  {part, plain, termPart},
 		"宣言に無い部分の選び":                {checksdecl.PartSelection("a", "q"), plain, termUnknown},
 		"必ず走る step の成功":             {"steps.scan.outcome == 'success'", plain, termRuns},
 		"必ず走るとは限らない step の成功":       {"steps.other.outcome == 'success'", plain, termUnknown},
@@ -305,15 +333,21 @@ func Test_checkSteps_term(t *testing.T) {
 func Test_failsOnly(t *testing.T) {
 	t.Parallel()
 
-	for src, want := range map[string]bool{
-		"run: exit 1\n":           true,
-		"run: |\n  exit 1\n":      true,
-		"run: exit 0\n":           false,
-		"run: make x && exit 1\n": false,
-		"run: [exit 1]\n":         false,
-		"uses: x/y@v1\n":          false,
+	for name, c := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"落とすだけ":         {"run: exit 1\n", true},
+		"複数行の書き方":       {"run: |\n  exit 1\n", true},
+		"落とさない":         {"run: exit 0\n", false},
+		"ほかの命令と一緒":      {"run: make x && exit 1\n", false},
+		"run: がスカラーでない": {"run: [exit 1]\n", false},
+		"run: が無い":      {"uses: x/y@v1\n", false},
 	} {
-		assert.Equal(t, want, failsOnly(yamlNode(t, src)), src)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, failsOnly(yamlNode(t, c.src)))
+		})
 	}
 }
 
@@ -339,5 +373,19 @@ func Test_topLevelAnd(t *testing.T) {
 			_, ok := topLevelAnd("a || b && c")
 			assert.False(t, ok)
 		})
+	})
+}
+
+// FuzzTopLevelAnd は、読めた式の項をつなぐと、空白を除いて元の式に戻ることを見る（項を落とすと、許していない条件を見逃す）。
+func FuzzTopLevelAnd(f *testing.F) {
+	for _, seed := range []string{harden.Guard + " && always()", "(a && b) && c == 'x && y'", "a || b", "'", ")&&(", "&&"} {
+		f.Add(seed)
+	}
+	squeeze := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	f.Fuzz(func(t *testing.T, expr string) {
+		terms, ok := topLevelAnd(expr)
+		if got := strings.Join(terms, "&&"); ok && squeeze(got) != squeeze(expr) {
+			t.Fatalf("項 %q をつないでも元の式 %q に戻りません", terms, expr)
+		}
 	})
 }

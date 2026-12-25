@@ -138,11 +138,23 @@ func (r *scanRun) coverage(d wfDoc) {
 // toleranceFormat は、[hidesUploadFailure] の違反の文。引数は許す値。
 const toleranceFormat = "continue-on-error が `%s` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
 
+// toleranceRules は、workflow d の SARIF を送る step s と、その先の composite action の中で送信へ至る step に
+// [hidesUploadFailure] を課します。
 func (r *scanRun) toleranceRules(d wfDoc, s []uploadSite) {
+	seen := map[string]bool{}
 	for _, site := range s {
 		if line, bad := hidesUploadFailure(site.step); bad {
 			r.add(d.file, line, "job `%s` の SARIF を送る step の "+toleranceFormat, site.job.id, uploadTolerance)
 		}
+		key, ok := localActionKey(stepUses(site.step))
+		if !ok {
+			continue
+		}
+		walkUploadPath(key, r.actions, seen, func(key, file string, st *yaml.Node) {
+			if line, bad := hidesUploadFailure(st); bad {
+				r.add(file, line, "composite action `%s` の、SARIF の送信へ至る step の "+toleranceFormat, key, uploadTolerance)
+			}
+		})
 	}
 }
 
@@ -178,7 +190,7 @@ func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
 	}
 	if _, u := lookup(site.step, "uses"); u != nil {
 		if key, ok := localActionKey(u.Value); ok {
-			uploadPathFindings(key, r.actions, map[string]bool{}, r.add)
+			uploadPathFindings(key, r.actions, r.add)
 		}
 	}
 }
@@ -282,10 +294,20 @@ func uploadIfAllowed(v *yaml.Node) bool {
 	return true
 }
 
-// uploadPathFindings は、composite action key の step のうち送信へ至るもの（upload-sarif を直接使うか、送る composite action を
-// 使う step）の if: に [uploadIfAllowed] を、continue-on-error に [hidesUploadFailure] を課し、送る composite action の中を辿ります。
-// 違反は定義のファイルと行で add へ渡す。seen は辿った action で、循環を2度辿らない。
-func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add func(file string, line int, format string, args ...any)) {
+// uploadPathFindings は、composite action key の中で送信へ至る step（[walkUploadPath]）の if: に [uploadIfAllowed] を課します。
+// 違反は定義のファイルと行で add へ渡す。
+func uploadPathFindings(key string, actions actionSet, add func(file string, line int, format string, args ...any)) {
+	walkUploadPath(key, actions, map[string]bool{}, func(key, file string, st *yaml.Node) {
+		if k, v := lookup(st, "if"); k != nil && !uploadIfAllowed(v) {
+			add(file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always() の積）ではありません。線への push の run で送らないまま成功しえます", key, harden.Guard)
+		}
+	})
+}
+
+// walkUploadPath は、composite action key の step のうち送信へ至るもの（upload-sarif を直接使うか、送る composite action を使う
+// step）を、送る composite action の中へ辿りながら visit へ、属する action と定義のファイルと一緒に渡します。seen は辿った
+// action で、同じ action を2度辿らない。
+func walkUploadPath(key string, actions actionSet, seen map[string]bool, visit func(key, file string, st *yaml.Node)) {
 	if seen[key] {
 		return
 	}
@@ -296,14 +318,9 @@ func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add
 		if u == nil || u.Kind != yaml.ScalarNode || !uploadsVia(u.Value, actions.uploads) {
 			continue
 		}
-		if k, v := lookup(st, "if"); k != nil && !uploadIfAllowed(v) {
-			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always() の積）ではありません。線への push の run で送らないまま成功しえます", key, harden.Guard)
-		}
-		if line, bad := hidesUploadFailure(st); bad {
-			add(def.file, line, "composite action `%s` の、SARIF の送信へ至る step の "+toleranceFormat, key, uploadTolerance)
-		}
+		visit(key, def.file, st)
 		if dep, ok := localActionKey(u.Value); ok {
-			uploadPathFindings(dep, actions, seen, add)
+			walkUploadPath(dep, actions, seen, visit)
 		}
 	}
 }
