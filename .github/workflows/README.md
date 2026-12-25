@@ -68,9 +68,9 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 - **Only additions and removals of checks are read from the declaration in the Pull Request's tree.** A check present only in the Pull Request tree's `checks.json` (an added
   check) runs and is judged with that value, and must be in `needs`. A check present only in base (a removed check) is not judged in that Pull Request,
   need not be in `needs`, and is listed in the table as "removed from the declaration". A `call-<name>` in `needs` that is in neither declaration
-  fails. The removal appears in the declaration diff and is caught by code owner review (ADR-0603's non-guarantees)
+  fails. The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate re-derives the checks that must run.** Job `gate` (`make ci-gate`) re-derives the checks that must run with the same rules as `changes`, and
-  compares against the output of `changes`. It passes only `success` for checks that must run, and `skipped` or `success` for checks that must not run;
+  compares against the output of `changes`. It passes only `success` for checks that must run, and `skipped` or `success` for checks that need not run;
   it also fails when `changes` did not succeed and when the set of jobs in `needs` disagrees with the declaration. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. It fails when no check counts toward pass/fail. The table lists every entry in the job summary
 - **If `changes` does not succeed, no check is skipped.** The `if:` of `call-<name>` is
@@ -222,7 +222,7 @@ The caller decides whether to run; the called workflow does not skip on its own 
   need not include the lines in its own `push`. The called run's `github` is that of the caller's push, so the `if:` of the sending step and of the job holding it
   (including those of the steps leading to the upload inside the sending composite action) is written only with fixed terms that take the same value under line verification's calls too
   (success of runner preparation, `always()`, existence of the SARIF file at the same path as `with.sarif_file`), and
-  the calling job and the sending job in `line-verify.yaml` have `security-events: write`. A sending reusable workflow is called directly from `line-verify.yaml`
+  the job in `line-verify.yaml` that calls it and the sending job have `security-events: write`. A sending reusable workflow is called directly from `line-verify.yaml`
   and not nested. A sending workflow not called by line verification includes the lines in its own `push` without path filtering. However, a workflow whose triggers
   <!-- github-code-security:replace-begin -->
   include `schedule` and otherwise only `workflow_dispatch` (such as the weekly scan `codeql.yaml`) updates code scanning on the default branch once a week
@@ -440,12 +440,12 @@ fails on drift ("branches.json" in [`.github/settings/README.md`](../settings/RE
   - Only for the workload root's apply job, the identity root's apply job of the same env in the same workflow. The waiting side's `if:`
     includes its `result == 'success'`. The identity root's apply writes the apply role's permissions and permissions boundary,
     and the workload root's apply uses them, so they are applied in order within the same run
-- **Per root, exactly one each of plan, apply, unlock, and lock-hold jobs is placed.** Roots are limited to `env/<env>/identity/` (identity root) and
+- **Per root, place one each of plan, apply, unlock, and lock-hold jobs.** Roots are limited to `env/<env>/identity/` (identity root) and
   `env/<env>/` (workload root) (ADR-0604 decision 5), and each needs one or more plan jobs triggered by Pull Requests and
   exactly one apply job, one unlock job, and one lock-hold job. A state reimport job (ADR-0602 decision 13)
   is placed at most once, only in roots that have a type to reimport. The make entry point is `ci-<kind>-<env>-<root>`
   (kind is a kind in the registry of `scripts/lib/cientry`; `<root>` is `identity` or `workload`). A change that adds a root adds those jobs in the same change.
-  Placement and missing or extra jobs are failed by `make oidc-job-lint`, and the usecase a root calls and the backend configuration (key is the value of ADR-0604 decision 7, using a
+  Placement and missing or extra jobs are failed by `make oidc-job-lint`, and the usecases a root calls and the backend configuration (key is the value of ADR-0604 decision 7, using a
   lock file) are failed by `make root-check`
 - **Per env, exactly one each of the apply workflow, the unlock workflow, and the lock-hold workflow is placed.** If one workflow held applies for multiple envs,
   `on.push.branches` could not be fixed to one deploy branch (`make repo-settings-check`). The apply jobs of the same env's
@@ -1334,7 +1334,7 @@ mismatch fails the job.
 
 Tool versions stay in [`mise.toml`](../../mise.toml). The caller passes only the specification of the tools it needs.
 The action installs tools with `MISE_LOCKED` only from the sources and checksums in [`mise.lock`](../../mise.lock), and does not query
-the GitHub API for versions or sources — querying would make the CI of queued Pull Requests share the `GITHUB_TOKEN` API limit, and jobs that hit
+the GitHub API for versions or sources — querying would make the CI of concurrent Pull Requests share the `GITHUB_TOKEN` API limit, and jobs that hit
 the limit fail (ADR-0503 decision 2). Tools not in the lock and versions differing from the declaration fail without being installed.
 When changing a version, rewrite the lock with `make mise-lock`. Drift between the lock and the declaration is failed by `make versions-check`.
 `make actions-mise-pin-lint` rejects a mismatch among the action's version, digest, and cache key. To update mise

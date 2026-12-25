@@ -114,12 +114,12 @@ On GitHub you cannot approve your own PR. With `required_approving_review_count:
 
 ### Lowering only the actual reviewer count
 
-In a repository with nobody able to approve, a person lowers only the actual reviewer count by hand. A reviewer count lower than the declaration is the exception of ADR-0603 decision 7, and `make repo-settings-drift` reports it separately from other drift (`splitApprovalCount` of `scripts/repo/repo-settings`). The declared value stays at 1 or more (decision 21), and `bypass_actors` is not used (decision 22). The actual 0 is a relaxation until someone who can approve joins. When they join, skip step 1, restore the declared value with `make setup-branch-protection-apply`, and confirm that `make repo-settings-drift` reports no exception.
+In a repository with nobody able to approve, a person lowers only the actual required approval count by hand. A required approval count lower than the declaration is the exception of ADR-0603 decision 7, and `make repo-settings-drift` reports it separately from other drift (`splitApprovalCount` of `scripts/repo/repo-settings`). The declared value stays at 1 or more (decision 21), and `bypass_actors` is not used (decision 22). The actual 0 is a relaxation until someone who can approve joins. When they join, skip step 1, restore the declared value with `make setup-branch-protection-apply`, and confirm that `make repo-settings-drift` reports no exception.
 
-`make setup-branch-protection-apply` restores a ruleset whose reviewer count is lower than the declaration to the declared value. Therefore, do the following after every apply.
+`make setup-branch-protection-apply` restores a ruleset whose required approval count is lower than the declaration to the declared value. Therefore, do the following after every apply.
 
 1. In GitHub, under "Settings" → "Rules" → "Rulesets", open each ruleset that has the `pull_request` rule (the ones in `rulesets/` that have `pull_request`, including newly added rulesets), set "Required approvals" under "Require a pull request before merging" to 0, and save
-2. Run `make repo-settings-drift` and confirm that all drift sits under "Drift under the exception of ADR-0603 decision 7 (the reviewer count requirement)". The reconciliation counts this exception as drift too and ends in failure, so judge by zero drift outside the exception, not by the exit code
+2. Run `make repo-settings-drift` and confirm that all drift sits under `ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ` (drift under the exception of ADR-0603 decision 7, the required approval count). The reconciliation counts this exception as drift too and ends in failure, so judge by zero drift outside the exception, not by the exit code
 
 ### `code_quality` needs the underlying feature to report first
 

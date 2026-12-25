@@ -1,4 +1,4 @@
-# Infrastructure code detection
+# Infra-code detection (code embedded in the infrastructure)
 
 It is started with `make infra-code-gate`, and the CI required context has the same name. Its content is split into three stages.
 
@@ -98,7 +98,7 @@ reference, `for` expression, other; a path if it is a `file()`-family call), a l
 
 - References are not followed. If an attribute value of a provider whose `command_blocks` is empty is a reference or a function call,
   `exec` inside the referred value is not seen
-- Providers whose alias is not a literal get the same `id` (`<unresolved-alias>`) within the same module and match one entry
+- Providers whose alias is not a literal get the same `id` (`<解けない alias>`, the literal that `alias_of` returns) within the same module and match one entry
 - Composition by override files is not reproduced. Detection is per block, so provisioners added by override files
   are detected too. Argument values after composition are not seen
 - Completeness of `path_args` and `body_args`. Reviewing the type rows on a provider update that adds arguments is the job of review
