@@ -20,16 +20,14 @@ var (
 type Change struct {
 	// Files は、変更したファイル。
 	Files []string
-	// remover:begin
 	// RemovalTouched は、変更が取り除きに関わるか（ADR-0603 決定17）。select が [SelectRemoval] の検査を選ぶ。
 	RemovalTouched bool
-	// remover:end
 }
 
 // Select は、変更 ch と Pull Request の base のブランチから、gate が走らせる検査の名前を宣言の順に返す。
 // 読み手は gate（ci-gate）と、gate が検査を数えるかを確かめる道具で、同じ規則で選ぶ。
 //
-//   - select が [SelectRemoval] の検査は、変更が取り除きに関わるときに走る。 // remover:line
+//   - select が [SelectRemoval] の検査は、変更が取り除きに関わるときに走る。
 //   - paths が空の検査は常に走る。
 //   - そうでなければ、変更したファイルのどれかが paths のどれかに当たるときに走る。
 //   - plan_env を持つ検査は、さらに base がその env へ変更を運ぶ線（宣言の from）のときだけ走る。
@@ -68,11 +66,9 @@ func (c Check) Selected(ch Change, baseRef string, b branchdecl.Branches) (bool,
 			return false, nil
 		}
 	}
-	// remover:begin
 	if c.Select == SelectRemoval {
 		return ch.RemovalTouched, nil
 	}
-	// remover:end
 	return len(c.Paths) == 0 || touches(c.Paths, ch.Files), nil
 }
 

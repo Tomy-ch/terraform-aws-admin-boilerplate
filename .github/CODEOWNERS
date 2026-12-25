@@ -171,7 +171,12 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/infra-code-gate.yaml     @Tomy-ch
 # remover:begin
 .github/workflows/sample-remove-check.yaml @Tomy-ch
+.github/workflows/sample-remove-scan.yaml  @Tomy-ch
 .github/workflows/sample-remove-tree.yaml  @Tomy-ch
+# gate が select の検査を選ぶ判定と、その範囲の宣言（ADR-0603 決定17）。判定を狭めると、取り除いた後の木の検査を省いて通る。
+scripts/lib/removaltouch/                  @Tomy-ch
+scripts/lib/markers/                       @Tomy-ch
+.github/settings/removal-scope.json        @Tomy-ch
 # remover:end
 .github/workflows/terraform-plan.yaml      @Tomy-ch
 .github/workflows/terraform-apply.yaml     @Tomy-ch

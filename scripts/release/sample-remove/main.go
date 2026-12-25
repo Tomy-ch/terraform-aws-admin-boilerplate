@@ -128,7 +128,6 @@ var manifest = []domain{
 			".github/actions/apply-sample-removal",
 			"scripts/lib/removedtree",
 			"scripts/lib/removaltouch",
-			"scripts/lib/checksdecl/removal_test.go",
 			"scripts/release/ci-gate/removal.go",
 			"scripts/release/ci-gate/removal_test.go",
 			".github/workflows/sample-remove-scan.yaml",
@@ -310,6 +309,16 @@ func runCheck(root string, ds []domain, list func(string) ([]string, error), w i
 	}
 	if err := checkScope(root, rest, p); err != nil {
 		return err
+	}
+	// select の検査は取り除く道具の domain が持ち込む。道具が残る木でだけ照らす。
+	if slices.ContainsFunc(rest, func(d domain) bool { return d.classOf() == classRemover }) {
+		decl, err := readChecksDecl(root)
+		if err != nil {
+			return err
+		}
+		if err := checkSelectChecks(decl); err != nil {
+			return err
+		}
 	}
 	fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
 		p.markerCount, len(p.markedFiles), len(p.deletes), countActions(rest))

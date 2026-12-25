@@ -449,12 +449,10 @@ func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
 	}
 	var out []string
 	declared := map[string]bool{}
-	// remover:begin
 	selected := map[string]bool{}
 	for _, c := range decl.Checks {
 		selected[c.Name] = c.Select != ""
 	}
-	// remover:end
 	for _, u := range decl.Units() {
 		declared[u.Name] = true
 		reason, listed := reasons[u.Name]
@@ -462,11 +460,9 @@ func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
 			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s の理由が空です", u.Name))
 		}
 		switch {
-		// remover:begin
 		case selected[u.Name] && listed:
 			out = append(out, fmt.Sprintf("検査 %s は select で選ぶ検査です。checksdecl.AlwaysRun から外してください", u.Name))
 		case selected[u.Name]:
-		// remover:end
 		case len(u.Paths) == 0 && !listed:
 			out = append(out, fmt.Sprintf("検査 %s の paths が空です。読む入力を paths に書くか、常に走らせる理由を checksdecl.AlwaysRun に書いてください", u.Name))
 		case len(u.Paths) > 0 && listed:

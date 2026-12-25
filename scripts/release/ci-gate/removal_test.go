@@ -214,15 +214,17 @@ func Test_parsePatch(t *testing.T) {
 			"diff --git a/n b/n\nnew file mode 100644\n@@ -0,0 +1 @@\n+z\n" +
 			"diff --git a/d b/d\ndeleted file mode 100644\n@@ -1 +0,0 @@\n-z\n" +
 			"diff --git a/p.png b/p.png\nBinary files a/p.png and b/p.png differ\n" +
-			"diff --git a/m b/m\nold mode 100644\nnew mode 100755\n"
+			"diff --git a/m b/m\nold mode 100644\nnew mode 100755\n" +
+			"diff --git a/e b/e\nnew file mode 100644\nindex 0000000..e69de29\n"
 		got, err := parsePatch(raw)
 		require.NoError(t, err)
 		assert.Equal(t, []section{
-			{path: "x", baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
+			{path: "x", body: true, baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
 			{path: "n", added: true, headLines: []removaltouch.Range{{Start: 1, Count: 1}}},
 			{path: "d", deleted: true, baseLines: []removaltouch.Range{{Start: 1, Count: 1}}},
 			{path: "p.png", binary: true},
 			{path: "m"},
+			{path: "e", added: true},
 		}, got)
 	})
 
@@ -236,11 +238,12 @@ func Test_parsePatch(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		for name, raw := range map[string]string{
-			"引用符で囲まれたパス":     "diff --git \"a/x\\ty\" \"b/x\\ty\"\n",
-			"a と b のパスが違う":   "diff --git a/x b/y\n",
-			"読めない hunk の見出し": "diff --git a/x b/x\n@@ bogus @@\n",
-			"見出しの前の行":        "garbage\n",
-			"短すぎる見出し":        "diff --git a\n",
+			"引用符で囲まれたパス":      "diff --git \"a/x\\ty\" \"b/x\\ty\"\n",
+			"a と b のパスが違う":    "diff --git a/x b/y\n",
+			"読めない hunk の見出し":  "diff --git a/x b/x\n@@ bogus @@\n",
+			"見出しの前の行":         "garbage\n",
+			"短すぎる見出し":         "diff --git a\n",
+			"中身の差分に hunk が無い": "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n",
 		} {
 			t.Run(name+"なら errPatch", func(t *testing.T) {
 				t.Parallel()

@@ -15,18 +15,27 @@ import (
 	"scripts/lib/checksdecl"
 	"scripts/lib/releasecheckdecl"
 	"scripts/lib/removaltouch"
+	"scripts/lib/removedtree"
 	"scripts/lib/xerrors"
 )
 
+// egressFile は、job の外向きの通信の宣言。取り除きは印で書き換え、取り除いた後の木の検査の job もここで通信先が決まる。
+const egressFile = ".github/egress.toml"
+
+// selectChecks は、select: removal で選ぶ検査（取り除いた後の木を検査する検査）。ほかの検査に select を付けると、取り除きと
+// 関わらない入力の変更でその検査を省く。
+var selectChecks = []string{"sample-remove-scan", "sample-remove-tree", removedtree.Check}
+
 var (
-	errScopeDrift = xerrors.New("❌ 取り除きの範囲の宣言が、manifest から導いたものと違います（make sample-remove-paths-apply で書き直します）")
-	errImports    = xerrors.New("❌ 取り除く道具が import する package を辿れません")
+	errSelectChecks = xerrors.New("❌ select: removal を持つ検査が、取り除いた後の木を検査する検査と違います")
+	errScopeDrift   = xerrors.New("❌ 取り除きの範囲の宣言が、manifest から導いたものと違います（make sample-remove-paths-apply で書き直します）")
+	errImports      = xerrors.New("❌ 取り除く道具が import する package を辿れません")
 )
 
 // deriveScope は、残っている domain rest と、それをすべて取り除く plan p から、取り除きの範囲の宣言を導きます（ADR-0603
 // 決定17）。名前空間と名前は rest の印の名前空間と [leftoverTerms]。パスは、消すパス（ディレクトリは配下の全部）、取り除く
 // 道具が import する scripts の package、取り除きが書き換える宣言（検査の宣言・pin・usecase ごとの必須の検査・jsonKeys の
-// ファイル）と、この宣言自身を、字の順に重ねずに並べる。
+// ファイル・取り除いた後の木の検査の job の外向きの通信の宣言）と、この宣言自身を、字の順に重ねずに並べる。
 func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error) {
 	var paths []string
 	for _, d := range p.deletes {
@@ -46,7 +55,7 @@ func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error)
 	for _, dep := range deps {
 		paths = append(paths, dep+"/**")
 	}
-	paths = append(paths, checksdecl.File, pinFile, releasecheckdecl.File, removaltouch.File)
+	paths = append(paths, checksdecl.File, pinFile, releasecheckdecl.File, removaltouch.File, egressFile)
 	for _, d := range rest {
 		for _, k := range d.jsonKeys {
 			paths = append(paths, k.file)
@@ -197,6 +206,23 @@ func writeScope(root string, rest []domain, p plan) error {
 	}
 	if err := atomicwrite.Apply(map[string]string{filepath.Join(root, removaltouch.File): string(raw)}, 0o644); err != nil {
 		return xerrors.Wrap(err, "❌ 書き換えに失敗しました")
+	}
+	return nil
+}
+
+// checkSelectChecks は、宣言で select を持つ検査が、ちょうど [selectChecks] であることを確かめます。
+func checkSelectChecks(decl checksdecl.Decl) error {
+	var got []string
+	for _, c := range decl.Checks {
+		if c.Select != "" {
+			got = append(got, c.Name)
+		}
+	}
+	want := slices.Clone(selectChecks)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		return xerrors.Wrapf(errSelectChecks, "select を持つ検査: %s / 持つべき検査: %s", orNone(got), orNone(want))
 	}
 	return nil
 }

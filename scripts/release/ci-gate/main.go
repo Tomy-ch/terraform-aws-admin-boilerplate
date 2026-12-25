@@ -116,7 +116,8 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 		}
 		ch := checksdecl.Change{Files: files}
 		var notes []string
-		// remover:begin
+		// 取り除いた後の木には判定が無いので、select の検査は省かずに走らせる。
+		// remover:replace-begin
 		if hasSelect(judged) {
 			reasons, err := removalTouched(g, hasSelect(d), o.declRev, o.base, o.head, files)
 			if err != nil {
@@ -125,7 +126,9 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 			ch.RemovalTouched = len(reasons) > 0
 			notes = append(notes, removalNote(reasons))
 		}
-		// remover:end
+		// remover:replace-with
+		// = ch.RemovalTouched = true
+		// remover:replace-end
 		should, err := selectChecks(judged, d, ch, o.baseRef, b, func() (branchdecl.Branches, error) {
 			_, hb, err := readDecls(g, o.head)
 			return hb, err

@@ -79,7 +79,9 @@ func readScope(g gitReader, rev string) (removaltouch.Scope, error) {
 
 // section は、差分のファイル1つ。
 type section struct {
-	path      string
+	path string
+	// body は、ファイルの中身の差分（--- と +++ の行）があったこと。中身の差分があるのに hunk が無ければ読めていない。
+	body      bool
 	added     bool
 	deleted   bool
 	binary    bool
@@ -107,6 +109,8 @@ func parsePatch(raw string) ([]section, error) {
 			out[len(out)-1].added = true
 		case strings.HasPrefix(line, "deleted file mode "):
 			out[len(out)-1].deleted = true
+		case strings.HasPrefix(line, "--- "):
+			out[len(out)-1].body = true
 		case strings.HasPrefix(line, "Binary files ") || line == "GIT binary patch":
 			out[len(out)-1].binary = true
 		case strings.HasPrefix(line, "@@"):
@@ -121,6 +125,11 @@ func parsePatch(raw string) ([]section, error) {
 			if h.Count > 0 {
 				cur.headLines = append(cur.headLines, h)
 			}
+		}
+	}
+	for _, s := range out {
+		if s.body && !s.binary && len(s.baseLines) == 0 && len(s.headLines) == 0 {
+			return nil, xerrors.Wrapf(errPatch, "%s: 中身の差分に hunk がありません", s.path)
 		}
 	}
 	return out, nil

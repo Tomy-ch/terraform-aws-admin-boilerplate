@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,7 +49,7 @@ func Test_deriveScope(t *testing.T) {
 			assert.Equal(t, []string{"paid", "remover"}, got.Namespaces)
 			assert.Equal(t, []string{"docs/guide.md", "paid", "paid-check", "paid.yaml", "scripts/tool", "tool"}, got.Terms)
 			assert.Equal(t, []string{
-				pinFile, checksdecl.File, releasecheckdecl.File, removaltouch.File,
+				pinFile, egressFile, checksdecl.File, releasecheckdecl.File, removaltouch.File,
 				"conf/decl.json", "docs/guide.md", "paid.yaml", "scripts/lib/a/**", "scripts/lib/b/**", "scripts/tool/**",
 			}, got.Paths)
 		})
@@ -192,5 +193,39 @@ func Test_checkScope(t *testing.T) {
 			require.ErrorIs(t, writeScope(root, ds, p), errMissingPath)
 			assert.NoFileExists(t, filepath.Join(root, removaltouch.File))
 		})
+	})
+}
+
+func Test_checkSelectChecks(t *testing.T) {
+	t.Parallel()
+	yes := true
+	declOf := func(sel map[string]string) checksdecl.Decl {
+		var d checksdecl.Decl
+		for _, n := range []string{"repo-lint", "sample-remove-scan", "sample-remove-tree", "removed-tree-verify"} {
+			d.Checks = append(d.Checks, checksdecl.Check{Name: n, Scope: checksdecl.ScopeTree, Required: &yes, Select: sel[n]})
+		}
+		return d
+	}
+	all := map[string]string{"sample-remove-scan": checksdecl.SelectRemoval, "sample-remove-tree": checksdecl.SelectRemoval, "removed-tree-verify": checksdecl.SelectRemoval}
+
+	t.Run("取り除いた後の木を検査する検査だけが select を持てば通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkSelectChecks(declOf(all)))
+	})
+
+	t.Run("ほかの検査が select を持てば errSelectChecks", func(t *testing.T) {
+		t.Parallel()
+		sel := maps.Clone(all)
+		sel["repo-lint"] = checksdecl.SelectRemoval
+		err := checkSelectChecks(declOf(sel))
+		require.ErrorIs(t, err, errSelectChecks)
+		assert.Contains(t, err.Error(), "repo-lint")
+	})
+
+	t.Run("取り除いた後の木を検査する検査が select を持たなければ errSelectChecks", func(t *testing.T) {
+		t.Parallel()
+		sel := maps.Clone(all)
+		delete(sel, "sample-remove-tree")
+		require.ErrorIs(t, checkSelectChecks(declOf(sel)), errSelectChecks)
 	})
 }
