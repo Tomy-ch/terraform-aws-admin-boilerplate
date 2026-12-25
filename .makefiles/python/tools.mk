@@ -9,7 +9,7 @@
 .PHONY: graphify ## Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない）
 .PHONY: graphify-query ## 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=<graph.json> で make graphify-fetch の取得分。LLM を呼ばない）
 .PHONY: graphify-fetch ## 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify）
-.PHONY: graphify-publish ## 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす）
+.PHONY: graphify-publish ## 知識グラフと生成元の情報（provenance.json）を tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす）
 
 # host(toolchain/python-tools): lockfile — uv で lockfile を生成する。イメージはこの lockfile から組むので、イメージに頼らない
 py-lock:
