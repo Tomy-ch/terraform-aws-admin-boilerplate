@@ -1,9 +1,9 @@
 // Package checktriggers は、検査の宣言（.github/settings/checks.json）と分岐の宣言（.github/settings/branches.json）から、
-// 各検査の workflow が自身で起動する条件（on.pull_request と on.push）と、続けての起動で前の run を取り消す concurrency を
-// 作ります。
+// 各検査の workflow が自身で起動する条件（on.pull_request と on.push）、起動した Pull Request の番号と base を載せる run の題、
+// 続けての起動で前の run を取り消す concurrency を作ります。
 //
-// 作る区間は、workflow の `on:` の直下の [BeginMarker] と [EndMarker] の行の間と、最上位の [ConcurrencyBeginMarker] と
-// [ConcurrencyEndMarker] の行の間です。
+// 作る区間は、workflow の `on:` の直下の [BeginMarker] と [EndMarker] の行の間と、最上位の [TitleBeginMarker] と
+// [TitleEndMarker]、[ConcurrencyBeginMarker] と [ConcurrencyEndMarker] の行の間です。
 //
 // 書き込みは scripts/repo/check-triggers が、照合は同じ [Render] の結果で行う。
 package checktriggers
@@ -11,7 +11,9 @@ package checktriggers
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -33,7 +35,13 @@ const (
 	// ConcurrencyEndMarker は、concurrency の区間の終わりの行。
 	ConcurrencyEndMarker = "# check-triggers-concurrency:end"
 
+	// TitleBeginMarker は、run の題の区間の始まりの行。
+	TitleBeginMarker = "# check-triggers-title:begin"
+	// TitleEndMarker は、run の題の区間の終わりの行。
+	TitleEndMarker = "# check-triggers-title:end"
+
 	markerWord   = "# check-triggers"
+	nameKey      = "name:"
 	onLine       = "on:"
 	workflowsDir = ".github/workflows"
 	jobsLine     = "jobs:"
@@ -56,9 +64,29 @@ const (
 	Push Event = "push"
 )
 
-// pullRequestTypes は、on.pull_request の types。既定の types は base の付け替え（edited）を含まず、付け替えた後も古い base の
-// run が最新のまま残る。
-const pullRequestTypes = "[opened, synchronize, reopened, edited]"
+// pullRequestTypes は、on.pull_request の types。edited を含めると、本文や題を直すたびに検査が走り直し、push と重なると2組
+// 起動して片方が取り消される。base の付け替えの前の run は、gate が題の base で見分けて数えない。
+const pullRequestTypes = "[opened, synchronize, reopened]"
+
+// runTitle は、run-name の行。Pull Request で起動した run の題を [ParseTitle] が読む形にし、ほかの起動では workflow の名前に
+// する。折り返しの形で書くと、oidc-job-lint が行の検査で読めない値として落とす。
+const runTitle = "run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\n"
+
+// titleRe は、[runTitle] が Pull Request で作る題。ブランチの名前は空白を含まない。
+var titleRe = regexp.MustCompile(`^pr=([1-9][0-9]*) base=([^ ]+) action=[a-z_]+$`)
+
+// ParseTitle は、run の題 title から、起動した Pull Request の番号と base を読みます。題がその形でなければ ok が false。
+func ParseTitle(title string) (number int, base string, ok bool) {
+	m := titleRe.FindStringSubmatch(title)
+	if m == nil {
+		return 0, "", false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, "", false
+	}
+	return n, m[2], true
+}
 
 var (
 	// ErrNoMarkers は、印が1つも無いことを表す。
@@ -88,6 +116,7 @@ type trigger struct {
 // Regions は、1つの workflow の印の間に置く本文。行末の改行を含み、印の行を含まない。
 type Regions struct {
 	On          string
+	Title       string
 	Concurrency string
 }
 
@@ -122,6 +151,7 @@ func Render(d checksdecl.Decl, b branchdecl.Branches, events []Event) (map[strin
 	}
 	// remover:end
 	for file, r := range out {
+		r.Title = runTitle
 		r.Concurrency = concurrency(file, variants[file])
 		out[file] = r
 	}
@@ -326,14 +356,14 @@ type span struct{ begin, end int }
 
 // layout が持つ行の位置は 0 起点。
 type layout struct {
-	onAt, jobsAt    int
-	on, concurrency span
+	nameAt, onAt, jobsAt   int
+	on, title, concurrency span
 }
 
-// locate は、行 lines から `on:` と `jobs:` と印を読みます。on の印は `on:` の直下（次の字下げの無い key まで）に、concurrency の
-// 印は最上位に、定数の字面で高々1組だけ在ることを求める。どちらの字下げの行も、その位置の複数行の文字列の中には現れない。
+// locate は、行 lines から `name:` と `on:` と `jobs:` と印を読みます。on の印は `on:` の直下（次の字下げの無い key まで）に、題と
+// concurrency の印は最上位に、定数の字面で高々1組だけ在ることを求める。どちらの字下げの行も、その位置の複数行の文字列の中には現れない。
 func locate(lines []string) (layout, error) {
-	r := layout{onAt: -1, jobsAt: -1, on: span{-1, -1}, concurrency: span{-1, -1}}
+	r := layout{nameAt: -1, onAt: -1, jobsAt: -1, on: span{-1, -1}, title: span{-1, -1}, concurrency: span{-1, -1}}
 	inOn := false
 	for i, raw := range lines {
 		l := strings.TrimSuffix(raw, "\n")
@@ -346,22 +376,26 @@ func locate(lines []string) (layout, error) {
 		if !strings.Contains(l, markerWord) {
 			continue
 		}
-		if !r.on.mark(l, i, BeginMarker, EndMarker, inOn) && !r.concurrency.mark(l, i, ConcurrencyBeginMarker, ConcurrencyEndMarker, true) {
+		if !r.on.mark(l, i, BeginMarker, EndMarker, inOn) && !r.title.mark(l, i, TitleBeginMarker, TitleEndMarker, true) &&
+			!r.concurrency.mark(l, i, ConcurrencyBeginMarker, ConcurrencyEndMarker, true) {
 			return layout{}, xerrors.Wrapf(ErrMarkers, "%d 行目: 印 %q の位置か対が誤っています", i+1, strings.TrimSpace(l))
 		}
 	}
 	if r.onAt < 0 || r.jobsAt < 0 {
 		return layout{}, xerrors.Wrap(ErrMarkers, "ブロック形式の on: と jobs: が要ります")
 	}
-	if r.on.open() || r.concurrency.open() {
+	if r.on.open() || r.title.open() || r.concurrency.open() {
 		return layout{}, xerrors.Wrap(ErrMarkers, "begin に対する end がありません")
 	}
 	return r, r.verify(lines)
 }
 
-// topKey は、字下げの無い行 l が `on:` か `jobs:` なら、その位置 i を記録します。
+// topKey は、字下げの無い行 l が `name:` の行か `on:` か `jobs:` なら、その位置 i を記録します。
 func (r *layout) topKey(l string, i int) error {
 	at := map[string]*int{onLine: &r.onAt, jobsLine: &r.jobsAt}[l]
+	if strings.HasPrefix(l, nameKey) {
+		at = &r.nameAt
+	}
 	if at == nil {
 		return nil
 	}
@@ -373,8 +407,11 @@ func (r *layout) topKey(l string, i int) error {
 }
 
 func (r layout) verify(lines []string) error {
-	if !r.on.absent() && !r.concurrency.absent() && r.on.begin < r.concurrency.end && r.concurrency.begin < r.on.end {
+	if r.on.overlaps(r.concurrency) || r.on.overlaps(r.title) || r.title.overlaps(r.concurrency) {
 		return xerrors.Wrap(ErrMarkers, "2つの区間が重なっています")
+	}
+	if err := r.title.enclosed(lines, 0, "run-name"); err != nil {
+		return err
 	}
 	if err := r.on.enclosed(lines, 2, string(PullRequest), string(Push)); err != nil {
 		return err
@@ -437,6 +474,10 @@ func (s span) open() bool { return s.begin >= 0 && s.end < 0 }
 
 func (s span) absent() bool { return s.begin < 0 }
 
+func (s span) overlaps(o span) bool {
+	return !s.absent() && !o.absent() && s.begin < o.end && o.begin < s.end
+}
+
 // HasMarker は、workflow の本文 src に、位置と対を問わず印の字面が在るかを返します。
 func HasMarker(src []byte) bool { return strings.Contains(string(src), markerWord) }
 
@@ -452,7 +493,7 @@ func OnRegion(src []byte) (begin, end int, ok bool, err error) {
 	return r.on.begin + 1, r.on.end + 1, true, nil
 }
 
-// Extract は、workflow の本文 src の印の間の本文を返します。印が1つも無ければ [ErrNoMarkers]、片方の区間だけなら [ErrMarkers]。
+// Extract は、workflow の本文 src の印の間の本文を返します。印が1つも無ければ [ErrNoMarkers]、欠けた区間が在れば [ErrMarkers]。
 func Extract(src []byte) (Regions, error) {
 	if !HasMarker(src) {
 		return Regions{}, ErrNoMarkers
@@ -462,15 +503,15 @@ func Extract(src []byte) (Regions, error) {
 	if err != nil {
 		return Regions{}, err
 	}
-	if r.on.absent() || r.concurrency.absent() {
-		return Regions{}, xerrors.Wrap(ErrMarkers, "on と concurrency の区間が両方要ります")
+	if r.on.absent() || r.title.absent() || r.concurrency.absent() {
+		return Regions{}, xerrors.Wrap(ErrMarkers, "on と題と concurrency の区間がどれも要ります")
 	}
 	body := func(s span) string { return strings.Join(lines[s.begin+1:s.end], "") }
-	return Regions{On: body(r.on), Concurrency: body(r.concurrency)}, nil
+	return Regions{On: body(r.on), Title: body(r.title), Concurrency: body(r.concurrency)}, nil
 }
 
 // Replace は、workflow の本文 src の印の間を want で置き換えた本文を返します。無い区間は印ごと置く —— on は `on:` の直後、
-// concurrency は `jobs:` とその直前のコメントの前。置いた後の `on:` に同じイベントか、最上位に concurrency が2つ在れば
+// 題は `name:` の直後、concurrency は `jobs:` とその直前のコメントの前。置いた後の `on:` に同じイベントか、最上位に run-name か concurrency が2つ在れば
 // [ErrPlace]。
 func Replace(src []byte, want Regions) ([]byte, error) {
 	lines := strings.SplitAfter(string(src), "\n")
@@ -495,7 +536,14 @@ func Replace(src []byte, want Regions) ([]byte, error) {
 		con.from, con.to = at, at
 		con.text += "\n"
 	}
-	edits := []edit{on, con}
+	title := edit{r.title.begin, r.title.end + 1, TitleBeginMarker + "\n" + want.Title + TitleEndMarker + "\n"}
+	if r.title.absent() {
+		if r.nameAt < 0 {
+			return nil, xerrors.Wrap(ErrMarkers, "題の区間を置く name: が要ります")
+		}
+		title.from, title.to = r.nameAt+1, r.nameAt+1
+	}
+	edits := []edit{on, title, con}
 	slices.SortFunc(edits, func(a, b edit) int { return a.from - b.from })
 	var out strings.Builder
 	prev := 0

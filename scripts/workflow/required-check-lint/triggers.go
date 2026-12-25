@@ -13,7 +13,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// generatedTriggers は、検査の宣言から生成した、自身で起動する workflow のファイル名ごとの起動条件と concurrency を返します。
+// generatedTriggers は、検査の宣言から生成した、自身で起動する workflow のファイル名ごとの起動条件・題・concurrency を返します。
 // 作れなければ、宣言のファイルへの違反を返す。1つの workflow を2つの検査が持つことと、検査をまとめる
 // workflow の名前を検査が持つことは [sharedWorkflowFindings] が挙げるので、ここでは違反にしない。
 func generatedTriggers(in gateInput) (map[string]checktriggers.Regions, []lintreport.Finding) {
@@ -78,7 +78,7 @@ func generatedFindings(d wfDoc, want checktriggers.Regions) []lintreport.Finding
 	}
 	var findings []lintreport.Finding
 	if got != want {
-		findings = append(findings, one(begin, "起動条件か concurrency が、検査の宣言から生成したものと違います（make check-triggers-apply）"))
+		findings = append(findings, one(begin, "起動条件か題か concurrency が、検査の宣言から生成したものと違います（make check-triggers-apply）"))
 	}
 	for _, e := range d.events {
 		if slices.Contains(prEvents, e.name) && (e.line <= begin || e.line >= end) {

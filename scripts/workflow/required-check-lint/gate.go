@@ -1303,7 +1303,7 @@ func lineVerifyTriggerFindings(d wfDoc, prefixes []string) []lintreport.Finding 
 }
 
 // calledFindings は、検査の宣言が名指す各 workflow を、宣言の順に1度ずつ検査します。解釈できなかった workflow は
-// [gateFindings] が違反として返しているので、ここでは飛ばす。want は、起動条件と concurrency を生成する workflow。作れなかった
+// [gateFindings] が違反として返しているので、ここでは飛ばす。want は、起動条件・題・concurrency を生成する workflow。作れなかった
 // （nil）ときは、どの workflow の concurrency も見ない。
 func calledFindings(in gateInput, want map[string]checktriggers.Regions, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding

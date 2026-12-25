@@ -160,7 +160,7 @@ func Test_run_changes_removal(t *testing.T) {
 			always := done(1, ".github/workflows/always.yaml", "success")
 			removal := done(2, ".github/workflows/"+checktriggers.RemovalWorkflow, "skipped")
 			always.HeadSHA, removal.HeadSHA = head, head
-			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, removal))
+			list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request"}, runs(always, removal))
 			api, _ := fakeAPI(list)
 			var w bytes.Buffer
 			err := runWith([]string{"poll", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", prTarget}, hostGit(dir), prEnv(t, head), &w, api, newFakeClock().clock())
@@ -678,6 +678,15 @@ func Test_prChange(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, checksdecl.Change{Files: []string{"x"}}, ch)
 		assert.Empty(t, notes)
+	})
+
+	t.Run("select の検査が base にだけ在っても判定する", func(t *testing.T) {
+		t.Parallel()
+		dir, base, head := selectRepo(t, map[string]string{"tool/a.go": "x\n"}, map[string]string{"tool/a.go": "y\n"})
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+		ch, _, err := prChange(hostGit(dir), checksdecl.Decl{}, d, options{declRev: base, base: base, head: head}, []string{"tool/a.go"})
+		require.NoError(t, err)
+		assert.True(t, ch.RemovalTouched)
 	})
 
 	t.Run("select の検査があれば判定し、関わるかと理由の行を返す", func(t *testing.T) {

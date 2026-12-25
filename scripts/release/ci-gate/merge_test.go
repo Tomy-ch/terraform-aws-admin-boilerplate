@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -115,7 +115,7 @@ func Test_run_merge(t *testing.T) {
 		always := done(1, ".github/workflows/always.yaml", "success")
 		added := done(2, ".github/workflows/new.yaml", newResult)
 		always.HeadSHA, added.HeadSHA = head, head
-		list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, added))
+		list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request"}, runs(always, added))
 		api, _ := fakeAPI(list)
 		return runWith([]string{"poll", "--merge", merge, "--head", head, "--base-ref", prTarget}, hostGit(dir), prEnv(t, head), w, api, newFakeClock().clock())
 	}
@@ -163,34 +163,28 @@ func Test_run_merge(t *testing.T) {
 	}
 }
 
-func Test_run_mergeBaseDecl(t *testing.T) {
+// Pull Request の側の宣言は、merge commit の木から読む。merge が2つの変更を合わせた宣言は、head にも base にも無い。
+func Test_planPR_mergeTree(t *testing.T) {
 	t.Parallel()
-	prArgs := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", "out"}
-	errBoom := xerrors.New("boom")
-
-	// merge-base の宣言を読めないまま空の宣言で判定すると、base の検査がすべて「分岐の後に足した」になり、外した検査を求める。
-	for name, c := range map[string]struct {
-		mb    map[string]string
-		mbErr error
-		want  error
-	}{
-		"merge-base を取れない":     {nil, errBoom, errBoom},
-		"merge-base に宣言が無い":    {map[string]string{}, nil, errGit},
-		"merge-base の宣言が壊れている": {map[string]string{checksdecl.File: "{"}, nil, checksdecl.ErrDecl},
-		"merge-base の宣言に検査が無い": {map[string]string{checksdecl.File: `{"checks": []}`}, nil, checksdecl.ErrNoChecks},
-	} {
-		t.Run(name+"なら誤りにする", func(t *testing.T) {
-			t.Parallel()
-			g := repoOf(repoDecl, map[string]string{"a.md": "x\n"})
-			g.mb, g.mbErr = "mb", c.mbErr
-			if c.mb != nil {
-				g.trees["mb"] = c.mb
-			}
-			out := filepath.Join(t.TempDir(), "out")
-			args := append(slices.Clone(prArgs[:len(prArgs)-1]), out)
-			err := run(args, g.reader(), envOf(nil), &bytes.Buffer{})
-			require.ErrorIs(t, err, c.want)
-			assert.NoFileExists(t, out)
-		})
+	always := `{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true}`
+	extra := func(name string) string {
+		return `{"name": "` + name + `", "workflow": "` + name + `.yaml", "paths": [], "scope": "tree", "required": true}`
 	}
+	tree := func(checks ...string) map[string]string {
+		return map[string]string{checksdecl.File: `{"checks": [` + strings.Join(checks, ",") + `]}`, branchdecl.File: branchesFixture}
+	}
+	g := fakeGit{trees: map[string]map[string]string{
+		"base": tree(always, extra("from-base")), "head": tree(always, extra("from-head")), "m": tree(always, extra("from-base"), extra("from-head")),
+	}, rng: "base...head", files: []string{"docs/a.md"}}
+	d, b, err := readDecls(g.reader(), "base")
+	require.NoError(t, err)
+
+	p, err := planPR(options{merge: "m", base: "base", head: "head", baseRef: prTarget}, g.reader(), d, b)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"always", "from-base", "from-head"}, p.should)
+	assert.Empty(t, p.removed, "分岐の後に base が足した検査を、外したと読まない")
+
+	delete(g.trees, "m")
+	_, err = planPR(options{merge: "m", base: "base", head: "head", baseRef: prTarget}, g.reader(), d, b)
+	require.ErrorIs(t, err, errGit)
 }

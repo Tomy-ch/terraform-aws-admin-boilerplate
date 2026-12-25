@@ -62,7 +62,8 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 [`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
 
 - **走らせる条件は宣言だけが持つ。** 各検査の workflow は、束ねる workflow が起動するもの（次の項）を除き、`pull_request` で自身を起動する。その `types`・`branches`・`paths`
-  （`# check-triggers:begin` と `# check-triggers:end` の間）と最上位の `concurrency`（`# check-triggers-concurrency:begin` と
+  （`# check-triggers:begin` と `# check-triggers:end` の間）、run の題（`run-name`。`# check-triggers-title:begin` と
+  `# check-triggers-title:end` の間）、最上位の `concurrency`（`# check-triggers-concurrency:begin` と
   `# check-triggers-concurrency:end` の間）は、`make check-triggers-apply` が `checks.json` と `branches.json` から書き、`make check-triggers-check`
   がずれで落とす（[`scripts/README.md`](../../scripts/README.md) の `check-triggers/`・`lib/checktriggers/` の行）。検査は自身の条件で job を飛ばさない
 - **GitHub の起動の条件で選べない検査は、束ねる workflow が起動する。** `select` が `removal` の検査は
@@ -70,27 +71,26 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   job `select`（`make ci-changes`）が gate と同じ規則で判定し、検査ごとの job `call-<name>` が選ばれたものだけを `workflow_call` で呼ぶ。
   `plan-gate.yaml` は `detect-infra-code` の成功の後にだけ plan を呼ぶ（「インフラ内コードの検出への依存」）。gate はそれらの検査を、
   束ねる workflow の run で受け取る。`select` が成功しなければ、呼び出しは飛ばされ、その run は成功で終わらない
-- **宣言は base の commit から読む。** gate と job `select` は、`checks.json` と `branches.json` を Pull Request の
-  base の commit（workflow の定義の木である merge commit `github.sha` の第1の親）の木から読み、両方に在る検査を base の値で判定する。Pull Request の木で判定すると、その Pull Request
-  が宣言を1行変えるだけで自分の検査を省ける
-- **検査の増減だけは Pull Request の木の宣言から読む。** Pull Request の木の `checks.json` にだけ在る検査（足した
-  検査）は、その値で走らせて判定する。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
-  では判定しない。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
-  外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
+- **宣言は base の commit と merge の結果から読む。** gate と job `select` は、`checks.json` と `branches.json` を、Pull Request の
+  base の commit（merge commit `github.sha` の第1の親）の木と、workflow の定義の木であるその merge commit の木から読む。どちらかの宣言で走るべき検査は
+  走るべきとし、どちらかが合否に数える検査は数える。宣言を1行変えるだけで、Pull Request が自分の検査を省くことはできない
+- **検査を外すには、base に既に在る印が要る。** base に在り merge の結果に無い検査は、base の宣言がその検査に
+  `removable`（外してよい理由）を持たなければ gate を失敗にする。印が在れば、gate はその検査を待たず、警告で名指す。印の無い検査を
+  外すには、先に `removable` を足す Pull Request を入れる
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
-  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
-  ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
-  base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
+  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run を問い合わせる。workflow の
+  ファイルごとに最新の run（その最後の attempt）の結論で判定する。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
   `pull-requests: read` だけである
-- **gate は、run が自分のものであることを Pull Request の一覧で確かめる。** GitHub が run に示す Pull Request は、run を起動したものではなく、その head のブランチから、読んだ時に
-  開いているものであり、fork からの Pull Request では1つも無い。合格にする前と、数える新しさの run にどの Pull Request にも結び付かないものが在るときに、gate はその head のブランチの Pull Request の
-  一覧（閉じたものも含む）を読み、自分の Pull Request が在り、同じ commit を別の base へ出したものが、gate 自身の run の作成の1分前より前に閉じたものを除いて無いときだけ、run を数える。
-  そうでなければその検査を失敗にする。もう一方の Pull Request を閉じて新しい commit を push すると分かれる
+- **gate は、自分の run を題で見分ける。** 生成した `run-name` は、Pull Request の run の題を `pr=<number> base=<branch> action=<action>` にする。gate は、題が
+  自分の Pull Request の番号といまの base を示す run だけを数え、ほかはまだ作られていないものとして扱う。同じ head を別の base へ出した Pull Request の run と、
+  base を付け替える前の run は、これで読まない
+- **gate は、最初の2分は決めず、合格の直前に確かめ直す。** 起動から2分までは run の結論で決めない。遅れて一覧に出た run も見るためである。
+  合格にする直前に Pull Request を読み、head か base が起動の時から変わっていれば失敗にする
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
-  run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
+  run が無ければ合格、在れば `success` であることを求める。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
   検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出し、
-  run へのリンクと、合否に数える検査に限り、失敗した job と step と、失敗した・作られなかった・持ち主を決められなかったときの次の一手を添える
+  run へのリンクと、合否に数える検査に限り、失敗した job と step と、失敗した・作られなかったときの次の一手を添える
 - **失敗した検査を走り直したら、gate も走り直す。** 検査の走り直しでは gate は起動しない。検査が成功した後に gate を走り直す。5分と60分は数え直す
 - **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
   1つの job の中に部分ごとに1つ以上の step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
@@ -101,7 +101,9 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
 - **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
-- **`edited` でも起動する。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
+- **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、いまの base の run だけを数える
+  gate は失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
+- **`edited` でも起動するのは gate だけである。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
 
@@ -190,7 +192,7 @@ ruleset が直接 required とする context は、merge の前に**報告され
   するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `gate` の1つだけであること
-- 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件と workflow の
+- 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件・run の題・workflow の
   `concurrency`）が、`make check-triggers-apply` が宣言から書くものと同じであること。ほかの workflow が印を持たず、2つの検査が1つの workflow を共有せず、
   検査が束ねる workflow の名前を使わず、宣言に無い workflow が線への Pull Request で起動しないこと
 - `pr-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `gate` だけを持つこと。

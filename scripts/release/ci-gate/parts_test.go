@@ -49,7 +49,7 @@ func Test_run_parts(t *testing.T) {
 	})
 }
 
-func Test_mergeParts(t *testing.T) {
+func Test_mergeDecls_parts(t *testing.T) {
 	t.Parallel()
 	part := func(name string, paths ...string) checksdecl.Part {
 		return checksdecl.Part{Name: name, Paths: append([]string{}, paths...)}
@@ -57,78 +57,50 @@ func Test_mergeParts(t *testing.T) {
 	check := func(name string, paths []string, parts ...checksdecl.Part) checksdecl.Check {
 		return checksdecl.Check{Name: name, Paths: paths, Parts: parts}
 	}
-	// merge は、base の宣言を検査 base だけ（とほかの検査 others）とみなして mergeParts を呼ぶ。
-	merge := func(base, head checksdecl.Check, others ...checksdecl.Check) checksdecl.Check {
-		units := map[string][]string{}
-		for _, u := range (checksdecl.Decl{Checks: append([]checksdecl.Check{base}, others...)}).Units() {
-			units[u.Name] = u.Paths
-		}
-		return mergeParts(&base, head, units)
+	merge := func(tree checksdecl.Check, base ...checksdecl.Check) checksdecl.Check {
+		return mergeDecls(checksdecl.Decl{Checks: base}, checksdecl.Decl{Checks: []checksdecl.Check{tree}}).Checks[0]
 	}
 
-	t.Run("足した部分は head の paths で、両方に在る部分は base の paths で使い、検査の paths に足した部分を加える", func(t *testing.T) {
+	t.Run("足した部分は木の paths で、両方に在る部分は両方の paths で使い、検査の paths は部分の和にする", func(t *testing.T) {
 		t.Parallel()
-		got := merge(check("lint", []string{"a/**"}, part("a", "a/**")), check("lint", []string{"x"}, part("a", "x"), part("b", "b/**")))
+		got := merge(check("lint", []string{"x"}, part("a", "x"), part("b", "b/**")), check("lint", []string{"a/**"}, part("a", "a/**")))
 		assert.Equal(t, []checksdecl.Part{part("a", "a/**", "x"), part("b", "b/**")}, got.Parts)
-		assert.Equal(t, []string{"a/**", "x", "b/**"}, got.Paths, "Pull Request の側で両方に在る部分の paths を書き換えても狭まらず、足した path では走る")
+		assert.Equal(t, []string{"a/**", "x", "b/**"}, got.Paths)
 	})
 
 	t.Run("外した部分は使わない", func(t *testing.T) {
 		t.Parallel()
-		got := merge(check("lint", []string{"a/**", "b/**"}, part("a", "a/**"), part("b", "b/**")), check("lint", []string{"a/**"}, part("a", "a/**")))
+		got := merge(check("lint", []string{"a/**"}, part("a", "a/**")), check("lint", []string{"a/**", "b/**"}, part("a", "a/**"), part("b", "b/**")))
 		assert.Equal(t, []checksdecl.Part{part("a", "a/**")}, got.Parts)
-		assert.Equal(t, []string{"a/**", "b/**"}, got.Paths, "検査の paths は base のまま狭めない")
 	})
 
 	t.Run("別の検査から移した部分と、部分にした検査は base の paths を引き継ぐ", func(t *testing.T) {
 		t.Parallel()
-		got := merge(check("lint", []string{"a/**"}, part("a", "a/**")),
-			check("lint", []string{}, part("a", "a/**"), part("moved", "narrow"), part("solo", "narrow")),
-			check("other", []string{"m/**"}, part("moved", "m/**")), check("solo", []string{"s/**"}))
+		got := merge(check("lint", []string{}, part("a", "a/**"), part("moved", "narrow"), part("solo", "narrow")),
+			check("lint", []string{"a/**"}, part("a", "a/**")), check("other", []string{"m/**"}, part("moved", "m/**")), check("solo", []string{"s/**"}))
 		assert.Equal(t, []checksdecl.Part{part("a", "a/**"), part("moved", "m/**", "narrow"), part("solo", "s/**", "narrow")}, got.Parts)
 		assert.Equal(t, []string{"a/**", "m/**", "narrow", "s/**"}, got.Paths)
 	})
 
-	t.Run("足した部分が常に走るなら検査も常に走る", func(t *testing.T) {
+	t.Run("常に走る部分が base か木のどちらかに在れば、検査も常に走る", func(t *testing.T) {
 		t.Parallel()
-		got := merge(check("lint", []string{"a/**"}, part("a", "a/**")), check("lint", []string{}, part("a", "a/**"), part("b")))
-		assert.Equal(t, []string{}, got.Paths)
-	})
-
-	t.Run("base で常に走る検査は、常に走る部分を head で外しても常に走る", func(t *testing.T) {
-		t.Parallel()
-		got := merge(check("lint", []string{}, part("a"), part("b", "b/**")), check("lint", []string{"b/**"}, part("b", "b/**")))
-		assert.Equal(t, []string{}, got.Paths)
-	})
-
-	t.Run("base で常に走る部分は、head で paths を付けても常に走る", func(t *testing.T) {
-		t.Parallel()
-		got := merge(check("lint", []string{}, part("a")), check("lint", []string{"x"}, part("a", "x")))
+		assert.Equal(t, []string{}, merge(check("lint", []string{}, part("a", "a/**"), part("b")), check("lint", []string{"a/**"}, part("a", "a/**"))).Paths)
+		got := merge(check("lint", []string{"x"}, part("a", "x")), check("lint", []string{}, part("a")))
 		assert.Equal(t, []checksdecl.Part{part("a")}, got.Parts)
+		assert.Equal(t, []string{}, got.Paths)
 	})
 
-	t.Run("head が部分を持たなければ base の paths で、部分を使わない", func(t *testing.T) {
+	t.Run("部分を持たない検査は木の値のまま使う", func(t *testing.T) {
 		t.Parallel()
-		got := merge(check("lint", []string{"a/**"}, part("a", "a/**")), check("lint", []string{"z"}))
-		assert.Nil(t, got.Parts)
-		assert.Equal(t, []string{"a/**"}, got.Paths)
-	})
-
-	t.Run("足した検査の部分は、base に同じ名前の検査が在ればその paths を使い、検査の paths は部分の和にする", func(t *testing.T) {
-		t.Parallel()
-		units := map[string][]string{"old": {"o/**"}}
-		got := mergeParts(nil, check("bundle", []string{"narrow", "n/**"}, part("old", "narrow"), part("new", "n/**")), units)
-		assert.Equal(t, []checksdecl.Part{part("old", "o/**", "narrow"), part("new", "n/**")}, got.Parts)
-		assert.Equal(t, []string{"o/**", "narrow", "n/**"}, got.Paths)
-		assert.Equal(t, check("plain", []string{"p"}), mergeParts(nil, check("plain", []string{"p"}), units), "部分を持たない足した検査は head のまま")
+		tree := check("lint", []string{"z"})
+		assert.Equal(t, tree, merge(tree, check("lint", []string{"a/**"}, part("a", "a/**"))))
 	})
 
 	t.Run("base の宣言を書き換えない", func(t *testing.T) {
 		t.Parallel()
-		base := check("lint", make([]string, 1, 4), part("a", "a/**"))
-		base.Paths[0] = "a/**"
-		merge(base, check("lint", []string{}, part("a"), part("b", "b/**")))
-		assert.Equal(t, []string{"a/**", ""}, base.Paths[:2], "後ろの容量へ書き込まない")
+		paths := append(make([]string, 0, 4), "a/**")
+		merge(check("lint", []string{"x"}, part("a", "x")), check("lint", []string{"a/**"}, checksdecl.Part{Name: "a", Paths: paths}))
+		assert.Equal(t, []string{"a/**", ""}, paths[:2], "後ろの容量へ書き込まない")
 	})
 }
 
@@ -186,6 +158,25 @@ func Test_run_removedPartOnly(t *testing.T) {
 	got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 	require.NoError(t, err)
 	assert.Equal(t, "run=[\"lint\",\"lint:doc\"]\n", string(got), "外した部分の paths にだけ当たる変更では、残る部分を全部走らせる")
+}
+
+func Test_run_movedPart(t *testing.T) {
+	t.Parallel()
+	decl := func(lint, other string) string {
+		return `{"checks": [
+	{"name": "lint", "workflow": "lint.yaml", ` + lint + `},
+	{"name": "other", "workflow": "other.yaml", ` + other + `}
+]}`
+	}
+	const tail = `, "scope": "tree", "required": true, "parts": `
+	base := decl(`"paths": ["a/**"]`+tail+`[{"name": "a", "paths": ["a/**"]}]`, `"paths": ["m/**", "o/**"]`+tail+`[{"name": "moved", "paths": ["m/**"]}, {"name": "o", "paths": ["o/**"]}]`)
+	head := decl(`"paths": ["a/**", "narrow"]`+tail+`[{"name": "a", "paths": ["a/**"]}, {"name": "moved", "paths": ["narrow"]}]`, `"paths": ["o/**"]`+tail+`[{"name": "o", "paths": ["o/**"]}]`)
+	outFile := filepath.Join(t.TempDir(), "out")
+	args := []string{"changes", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0", "--output", outFile}
+	require.NoError(t, run(args, repoOf(base, map[string]string{checksdecl.File: head, "m/a": "x\n"}).reader(), envOf(nil), &bytes.Buffer{}))
+	got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
+	require.NoError(t, err)
+	assert.Contains(t, string(got), `"lint:moved"`, "paths を狭めて移した部分も、base の paths に当たる変更で走る")
 }
 
 func Test_runList_noPartSelected(t *testing.T) {

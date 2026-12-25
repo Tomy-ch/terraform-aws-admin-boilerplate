@@ -1,4 +1,7 @@
 name: Commitlint
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # commitlint is reachable from exactly one place, the lefthook `commit-msg` hook, and the
 # repository's own commit workflow bypasses it: commits are split with `--no-verify`, and the
@@ -21,7 +24,7 @@ name: Commitlint
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

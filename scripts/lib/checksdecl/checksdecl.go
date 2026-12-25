@@ -43,7 +43,7 @@ var (
 
 	declKeys = map[string]bool{
 		"checks": true, "name": true, "workflow": true, "paths": true, "scope": true, "required": true, "plan_env": true,
-		"bases": true, "contexts": true, "parts": true, "select": true,
+		"bases": true, "contexts": true, "parts": true, "select": true, "removable": true,
 	}
 )
 
@@ -64,6 +64,9 @@ type Check struct {
 	Parts []Part `json:"parts,omitempty"`
 	// Select は、paths に代わる選び方。値は [SelectRemoval] だけで、持つ検査は [Change.RemovalTouched] で走る。
 	Select string `json:"select,omitempty"`
+	// Removable は、この検査を宣言から外す Pull Request を gate が通してよい理由（ADR-0603 決定18）。無ければ通さない。gate は
+	// base の宣言の値を読むので、印を足す Pull Request と外す Pull Request は分かれる。
+	Removable *string `json:"removable,omitempty"`
 }
 
 // Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
@@ -80,6 +83,11 @@ type Decl struct {
 
 // IsRequired は、gate の合否に数える検査かを返す。
 func (c Check) IsRequired() bool { return c.Required != nil && *c.Required }
+
+// oneLine は、s が前後に空白の無い、空でない1行かを返します。
+func oneLine(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && !strings.ContainsAny(s, "\r\n")
+}
 
 // Parse は宣言を読み、形を検める。未知のキー、欠けたキー、重複したキー、重複した名前、解釈できない path はどれも誤りとする。
 // 読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮める。
@@ -123,6 +131,8 @@ func Parse(raw []byte) (Decl, error) {
 			return Decl{}, at("contexts は plan_env を持つ検査にだけ、1つ以上置きます")
 		case !validContexts(c.Contexts):
 			return Decl{}, at("contexts は空でなく前後に空白の無い名前の、重複の無い配列にします")
+		case c.Removable != nil && !oneLine(*c.Removable):
+			return Decl{}, at("removable には、外してよい理由を1行で書きます")
 		case c.Bases != nil && !validBases(c.Bases):
 			return Decl{}, at("bases は %q と %q の重複の無い空でない配列にします", BaseLine, BaseDeploy)
 		}

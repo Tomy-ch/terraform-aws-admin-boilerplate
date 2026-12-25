@@ -452,7 +452,7 @@ func Test_gateFindings(t *testing.T) {
 	t.Run("検査の workflow の起動条件が生成したものと違えば違反", func(t *testing.T) {
 		t.Parallel()
 		srcs := valid()
-		srcs[2].Source = strings.Replace(srcs[2].Source, ", edited]", "]", 1)
+		srcs[2].Source = strings.Replace(srcs[2].Source, ", reopened]", "]", 1)
 		require.NotEqual(t, valid()[2].Source, srcs[2].Source)
 		got := gateFindings(in, srcs)
 		require.Len(t, got, 1, messages(got))

@@ -1,4 +1,7 @@
 name: Repo Lint
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # 木の全体か宣言を読む軽い検査を1つの job に束ねる。部分（.github/settings/checks.json の repo-lint の parts）は、
 # job select が変更から選んだ部分だけを走らせ、空なら全部を走らせる。何をどの部分が見るかは .github/workflows/README.md。
@@ -6,7 +9,7 @@ name: Repo Lint
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

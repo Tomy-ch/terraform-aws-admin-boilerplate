@@ -32,7 +32,7 @@ func decl(cs ...checksdecl.Check) checksdecl.Decl { return checksdecl.Decl{Check
 
 const bothLines = "    branches:\n      - 'release/**'\n      - 'hotfix/**'\n"
 
-const prHead = "  pull_request:\n    types: [opened, synchronize, reopened, edited]\n"
+const prHead = "  pull_request:\n    types: [opened, synchronize, reopened]\n"
 
 func TestEvents(t *testing.T) {
 	t.Parallel()
@@ -85,6 +85,7 @@ func TestRender(t *testing.T) {
 			"line.yaml":     prHead + bothLines,
 			RemovalWorkflow: prHead + bothLines,
 		}, on(got))
+		assert.Equal(t, runTitle, got["always.yaml"].Title)
 		assert.Equal(t, "concurrency:\n  group: always-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}\n  cancel-in-progress: true\n", got["always.yaml"].Concurrency)
 	})
 
@@ -236,27 +237,84 @@ func TestGroupWorkflow(t *testing.T) {
 
 func Test_layout_topKey(t *testing.T) {
 	t.Parallel()
-	r := layout{onAt: -1, jobsAt: -1}
+	r := layout{nameAt: -1, onAt: -1, jobsAt: -1}
+	require.NoError(t, r.topKey("permissions:", 0))
 	require.NoError(t, r.topKey("name: X", 0))
 	require.NoError(t, r.topKey(onLine, 1))
 	require.NoError(t, r.topKey(jobsLine, 2))
 	assert.Equal(t, layout{onAt: 1, jobsAt: 2}, r)
+	require.ErrorIs(t, r.topKey("name: Y", 3), ErrMarkers)
 	require.ErrorIs(t, r.topKey(onLine, 3), ErrMarkers)
 	require.ErrorIs(t, r.topKey(jobsLine, 3), ErrMarkers)
 }
 
 func Test_layout_verify(t *testing.T) {
 	t.Parallel()
-	lines := strings.SplitAfter("on:\n# b\n  push:\n# e\n# b\nconcurrency: a\n# e\njobs:\n", "\n")
-	require.NoError(t, layout{on: span{1, 3}, concurrency: span{4, 6}}.verify(lines))
-	require.NoError(t, layout{on: span{-1, -1}, concurrency: span{-1, -1}}.verify(lines), "印が無い")
+	none := span{-1, -1}
+	lines := strings.SplitAfter("on:\n# b\n  push:\n# e\n# b\nconcurrency: a\n# e\n# b\nrun-name: x\n# e\njobs:\n", "\n")
+	require.NoError(t, layout{on: span{1, 3}, concurrency: span{4, 6}, title: span{7, 9}}.verify(lines))
+	require.NoError(t, layout{on: none, concurrency: none, title: none}.verify(lines), "印が無い")
 	for name, l := range map[string]layout{
-		"区間の重なり":             {on: span{1, 4}, concurrency: span{3, 6}},
-		"on の中の知らない key":     {on: span{1, 6}, concurrency: span{-1, -1}},
-		"concurrency が囲む on": {on: span{-1, -1}, concurrency: span{1, 6}},
+		"on と concurrency の重なり": {on: span{1, 4}, concurrency: span{3, 6}, title: none},
+		"on の中の知らない key":        {on: span{1, 6}, concurrency: none, title: none},
+		"concurrency が囲む on":    {on: none, concurrency: span{1, 6}, title: none},
+		"concurrency と題の重なり":    {on: none, concurrency: span{4, 8}, title: span{7, 9}},
+		"題が囲む concurrency":      {on: none, concurrency: none, title: span{4, 9}},
 	} {
 		require.ErrorIs(t, l.verify(lines), ErrMarkers, name)
 	}
+}
+
+func Test_span_overlaps(t *testing.T) {
+	t.Parallel()
+	assert.True(t, span{0, 3}.overlaps(span{2, 5}))
+	assert.True(t, span{2, 5}.overlaps(span{0, 3}))
+	assert.False(t, span{0, 2}.overlaps(span{3, 5}))
+	assert.False(t, span{-1, -1}.overlaps(span{0, 3}))
+	assert.False(t, span{0, 3}.overlaps(span{-1, -1}))
+}
+
+func TestParseTitle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("番号と base を読む", func(t *testing.T) {
+		t.Parallel()
+		n, base, ok := ParseTitle("pr=2626 base=release/v1.0.0 action=ready_for_review")
+		assert.True(t, ok)
+		assert.Equal(t, 2626, n)
+		assert.Equal(t, "release/v1.0.0", base)
+	})
+
+	for name, title := range map[string]string{
+		"空":            "",
+		"workflow の名前": "Go Test",
+		"action が無い":   "pr=1 base=main",
+		"base が空":      "pr=1 base= action=opened",
+		"番号が0":         "pr=0 base=main action=opened",
+		"番号の前に0が付く":    "pr=01 base=main action=opened",
+		"番号が大きすぎる":     "pr=99999999999999999999 base=main action=opened",
+		"前に字が在る":       "x pr=1 base=main action=opened",
+		"後ろに字が在る":      "pr=1 base=main action=opened x",
+		"後ろに改行が在る":     "pr=1 base=main action=opened\n",
+	} {
+		t.Run(name+"なら読まない", func(t *testing.T) {
+			t.Parallel()
+			_, _, ok := ParseTitle(title)
+			assert.False(t, ok)
+		})
+	}
+
+	t.Run("生成する run-name の format が作る題を読める", func(t *testing.T) {
+		t.Parallel()
+		_, rest, ok := strings.Cut(runTitle, "format('")
+		require.True(t, ok)
+		format, _, ok := strings.Cut(rest, "', github.event.pull_request.number, github.base_ref, github.event.action)")
+		require.True(t, ok)
+		n, base, ok := ParseTitle(strings.NewReplacer("{0}", "7", "{1}", "hotfix/x", "{2}", "synchronize").Replace(format))
+		assert.True(t, ok)
+		assert.Equal(t, 7, n)
+		assert.Equal(t, "hotfix/x", base)
+	})
 }
 
 func Test_content(t *testing.T) {
@@ -349,11 +407,11 @@ func Test_addVariants(t *testing.T) {
 
 const (
 	bare   = "name: X\n\non:\n  workflow_call:\n\npermissions:\n  contents: read\n\n# jobs の説明\njobs:\n  a: {}\n"
-	marked = "name: X\n\non:\n" + BeginMarker + "\n  push:\n" + EndMarker + "\n  workflow_call:\n\npermissions:\n  contents: read\n\n" +
+	marked = "name: X\n" + TitleBeginMarker + "\nrun-name: x\n" + TitleEndMarker + "\n\non:\n" + BeginMarker + "\n  push:\n" + EndMarker + "\n  workflow_call:\n\npermissions:\n  contents: read\n\n" +
 		ConcurrencyBeginMarker + "\nconcurrency:\n  group: a\n" + ConcurrencyEndMarker + "\n\n# jobs の説明\njobs:\n  a: {}\n"
 )
 
-var body = Regions{On: "  push:\n", Concurrency: "concurrency:\n  group: a\n"}
+var body = Regions{On: "  push:\n", Title: "run-name: x\n", Concurrency: "concurrency:\n  group: a\n"}
 
 var broken = map[string]string{
 	"end の無い on の begin":             strings.Replace(marked, EndMarker+"\n", "", 1),
@@ -369,30 +427,37 @@ var broken = map[string]string{
 	"交差した印":                          strings.NewReplacer(EndMarker+"\n", ConcurrencyBeginMarker+"\n"+EndMarker+"\n", ConcurrencyBeginMarker+"\n", "").Replace(marked),
 	"jobs: を囲む concurrency の印":       strings.Replace(marked, ConcurrencyEndMarker+"\n\n# jobs の説明\njobs:\n  a: {}\n", "jobs:\n  a: {}\n"+ConcurrencyEndMarker+"\n", 1),
 	"ほかのイベントを囲む on の印":               strings.Replace(marked, EndMarker+"\n  workflow_call:\n", "  workflow_call:\n"+EndMarker+"\n", 1),
-	"値を挟まずに交差した印":                    "on:\n" + BeginMarker + "\n  push:\n" + ConcurrencyBeginMarker + "\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
-	"concurrency の区間が on の区間を囲む":     ConcurrencyBeginMarker + "\non:\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
-	"concurrency の区間が on の区間の中から始まる": "on:\n" + ConcurrencyBeginMarker + "\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
-	"on の区間が concurrency の区間を囲む":     "on:\n" + BeginMarker + "\n" + ConcurrencyBeginMarker + "\n" + ConcurrencyEndMarker + "\n  push:\n" + EndMarker + "\njobs:\n",
-	"ほかのイベントの子から始まる on の区間":          "on:\n  workflow_call:\n" + BeginMarker + "\n    inputs: {}\n  push:\n" + EndMarker + "\njobs:\n",
+	"値を挟まずに交差した印":                    "name: X\non:\n" + BeginMarker + "\n  push:\n" + ConcurrencyBeginMarker + "\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"concurrency の区間が on の区間を囲む":     "name: X\n" + ConcurrencyBeginMarker + "\non:\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"concurrency の区間が on の区間の中から始まる": "name: X\non:\n" + ConcurrencyBeginMarker + "\n" + BeginMarker + "\n  push:\n" + EndMarker + "\nconcurrency: a\n" + ConcurrencyEndMarker + "\njobs:\n",
+	"on の区間が concurrency の区間を囲む":     "name: X\non:\n" + BeginMarker + "\n" + ConcurrencyBeginMarker + "\n" + ConcurrencyEndMarker + "\n  push:\n" + EndMarker + "\njobs:\n",
+	"ほかのイベントの子から始まる on の区間":          "name: X\non:\n  workflow_call:\n" + BeginMarker + "\n    inputs: {}\n  push:\n" + EndMarker + "\njobs:\n",
 	"on の区間の値の続きが印の外に在る":             strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
 	"concurrency の値の続きが印の外に在る":       strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
 	"jobs: が2つ":                      marked + "jobs:\n",
 	"on: が2つ":                        marked + "on:\n",
+	"name: が2つ":                      marked + "name: Y\n",
+	"end の無い題の begin":                strings.Replace(marked, TitleEndMarker+"\n", "", 1),
+	"begin の無い題の end":                strings.Replace(marked, TitleBeginMarker+"\n", "", 1),
+	"題の区間に知らない key":                  strings.Replace(marked, "run-name: x\n", "run-name: x\nenv: {}\n", 1),
+	"題の値の続きが印の外に在る":                  strings.Replace(marked, TitleEndMarker+"\n", TitleEndMarker+"\n  y\n", 1),
+	"題の区間が on の区間を囲む":                strings.NewReplacer(TitleEndMarker+"\n", "", "\n  workflow_call:", "\n"+TitleEndMarker+"\n  workflow_call:").Replace(marked),
 }
 
 var halves = map[string]string{
-	"on":          strings.Replace(marked, ConcurrencyBeginMarker+"\nconcurrency:\n  group: a\n"+ConcurrencyEndMarker+"\n\n", "", 1),
-	"concurrency": strings.Replace(marked, BeginMarker+"\n  push:\n"+EndMarker+"\n", "", 1),
+	"on":               strings.Replace(marked, ConcurrencyBeginMarker+"\nconcurrency:\n  group: a\n"+ConcurrencyEndMarker+"\n\n", "", 1),
+	"concurrency":      strings.Replace(marked, BeginMarker+"\n  push:\n"+EndMarker+"\n", "", 1),
+	"on と concurrency": strings.Replace(marked, TitleBeginMarker+"\nrun-name: x\n"+TitleEndMarker+"\n", "", 1),
 }
 
 func Test_locate(t *testing.T) {
 	t.Parallel()
 
-	t.Run("印の無い本文は、on: と jobs: の位置だけを持つ", func(t *testing.T) {
+	t.Run("印の無い本文は、name: と on: と jobs: の位置だけを持つ", func(t *testing.T) {
 		t.Parallel()
 		got, err := locate(strings.SplitAfter(bare, "\n"))
 		require.NoError(t, err)
-		assert.Equal(t, layout{onAt: 2, jobsAt: 9, on: span{-1, -1}, concurrency: span{-1, -1}}, got)
+		assert.Equal(t, layout{nameAt: 0, onAt: 2, jobsAt: 9, on: span{-1, -1}, title: span{-1, -1}, concurrency: span{-1, -1}}, got)
 	})
 
 	for name, src := range broken {
@@ -454,7 +519,7 @@ func TestOnRegion(t *testing.T) {
 		begin, end, ok, err := OnRegion([]byte(marked))
 		require.NoError(t, err)
 		assert.True(t, ok)
-		assert.Equal(t, [2]int{4, 6}, [2]int{begin, end})
+		assert.Equal(t, [2]int{7, 9}, [2]int{begin, end})
 	})
 
 	t.Run("印が1つも無ければ、on: の無い本文でも誤りにしない", func(t *testing.T) {
@@ -474,7 +539,7 @@ func TestOnRegion(t *testing.T) {
 func TestExtract(t *testing.T) {
 	t.Parallel()
 
-	t.Run("2つの区間の本文を返す", func(t *testing.T) {
+	t.Run("3つの区間の本文を返す", func(t *testing.T) {
 		t.Parallel()
 		got, err := Extract([]byte(marked))
 		require.NoError(t, err)
@@ -508,7 +573,7 @@ func TestExtract(t *testing.T) {
 func TestReplace(t *testing.T) {
 	t.Parallel()
 
-	t.Run("印が無ければ、on: の直後と jobs: の説明の前に印ごと置き、2度目は変えない", func(t *testing.T) {
+	t.Run("印が無ければ、name: と on: の直後と jobs: の説明の前に印ごと置き、2度目は変えない", func(t *testing.T) {
 		t.Parallel()
 		got, err := Replace([]byte(bare), body)
 		require.NoError(t, err)
@@ -546,15 +611,16 @@ func TestReplace(t *testing.T) {
 
 	t.Run("印の間だけを置き換える", func(t *testing.T) {
 		t.Parallel()
-		got, err := Replace([]byte(marked), Regions{On: "  pull_request:\n", Concurrency: "concurrency: b\n"})
+		got, err := Replace([]byte(marked), Regions{On: "  pull_request:\n", Title: "run-name: y\n", Concurrency: "concurrency: b\n"})
 		require.NoError(t, err)
-		assert.Equal(t, strings.NewReplacer("  push:\n", "  pull_request:\n", "concurrency:\n  group: a\n", "concurrency: b\n").Replace(marked), string(got))
+		assert.Equal(t, strings.NewReplacer("  push:\n", "  pull_request:\n", "run-name: x\n", "run-name: y\n", "concurrency:\n  group: a\n", "concurrency: b\n").Replace(marked), string(got))
 	})
 
 	for name, src := range map[string]string{
 		"区間の外に同じイベントが在る":        strings.Replace(bare, "on:\n", "on:\n  push:\n", 1),
 		"on: の子の字下げが4つ":         strings.Replace(bare, "  workflow_call:\n", "    workflow_call:\n", 1),
 		"区間の外に concurrency が在る": "concurrency: z\n" + bare,
+		"区間の外に run-name が在る":    "run-name: z\n" + bare,
 	} {
 		t.Run(name+"なら失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -567,6 +633,16 @@ func TestReplace(t *testing.T) {
 		t.Parallel()
 		_, err := Replace([]byte(broken["on: が無い"]), body)
 		require.ErrorIs(t, err, ErrMarkers)
+	})
+
+	t.Run("name: が無ければ、題の区間が既に在るときだけ置き換える", func(t *testing.T) {
+		t.Parallel()
+		_, err := Replace([]byte(strings.Replace(bare, "name: X\n", "", 1)), body)
+		require.ErrorIs(t, err, ErrMarkers)
+		src := strings.Replace(marked, "name: X\n", "", 1)
+		got, err := Replace([]byte(src), body)
+		require.NoError(t, err)
+		assert.Equal(t, src, string(got))
 	})
 }
 
