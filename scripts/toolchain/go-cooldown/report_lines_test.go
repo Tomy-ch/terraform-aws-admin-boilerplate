@@ -11,15 +11,15 @@ func Test_policyViolationLines(t *testing.T) {
 
 	t.Run("違反ごとに行を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"❌ a", "❌ b"}, policyViolationLines([]string{"a", "b"}, false))
+		assert.Equal(t, []string{"❌ b", "❌ a"}, policyViolationLines([]string{"b", "a"}, false))
 	})
 
 	t.Run("github なら各違反の後ろにバイパスのファイルへの注釈を続ける", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"❌ a", "::error file=" + bypassFile + "::a",
 			"❌ b", "::error file=" + bypassFile + "::b",
-		}, policyViolationLines([]string{"a", "b"}, true))
+			"❌ a", "::error file=" + bypassFile + "::a",
+		}, policyViolationLines([]string{"b", "a"}, true))
 	})
 
 	t.Run("違反が無ければ空", func(t *testing.T) {
@@ -44,9 +44,9 @@ func Test_blockedLines(t *testing.T) {
 	t.Run("github なら go.mod への注釈を続ける", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"❌ " + msg, "::error file=go.mod::" + msg,
 			"❌ " + msg2, "::error file=go.mod::" + msg2,
-		}, blockedLines([]finding{f, g}, 7, true))
+			"❌ " + msg, "::error file=go.mod::" + msg,
+		}, blockedLines([]finding{g, f}, 7, true))
 	})
 }
 
@@ -59,19 +59,19 @@ func Test_reportedLines(t *testing.T) {
 	t.Run("direct と indirect を書き分けた警告の行を返す", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"⚠️ d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
 			"⚠️ i@v1（indirect）は公開 2 日で cooldown 7 日を満たしていません",
-		}, reportedLines([]finding{direct, indirect}, 7, false))
+			"⚠️ d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
+		}, reportedLines([]finding{indirect, direct}, 7, false))
 	})
 
 	t.Run("github なら go.mod への警告の注釈を続ける", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"⚠️ d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
-			"::warning file=go.mod::d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
 			"⚠️ i@v1（indirect）は公開 2 日で cooldown 7 日を満たしていません",
 			"::warning file=go.mod::i@v1（indirect）は公開 2 日で cooldown 7 日を満たしていません",
-		}, reportedLines([]finding{direct, indirect}, 7, true))
+			"⚠️ d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
+			"::warning file=go.mod::d@v1（direct）は公開 1 日で cooldown 7 日を満たしていません",
+		}, reportedLines([]finding{indirect, direct}, 7, true))
 	})
 }
 
@@ -87,18 +87,19 @@ func Test_unresolvedLines(t *testing.T) {
 
 	t.Run("gate は direct だけを落とす件数に数え、indirect は警告にする", func(t *testing.T) {
 		t.Parallel()
-		lines, blocking := unresolvedLines("gate", []requirement{direct, indirect}, false)
+		lines, blocking := unresolvedLines("gate", []requirement{indirect, direct}, false)
 		assert.Equal(t, 1, blocking)
-		assert.Equal(t, []string{"❌ " + msg("d@v1"), "⚠️ " + msg("i@v1")}, lines)
+		assert.Equal(t, []string{"⚠️ " + msg("i@v1"), "❌ " + msg("d@v1")}, lines)
 	})
 
-	t.Run("gate で github なら落とす行に go.mod への注釈を続ける", func(t *testing.T) {
+	t.Run("gate で github なら落とす行にだけ go.mod への注釈を続け、indirect は警告の行だけにする", func(t *testing.T) {
 		t.Parallel()
-		lines, blocking := unresolvedLines("gate", []requirement{direct, direct2}, true)
+		lines, blocking := unresolvedLines("gate", []requirement{indirect, direct2, direct}, true)
 		assert.Equal(t, 2, blocking)
 		assert.Equal(t, []string{
-			"❌ " + msg("d@v1"), "::error file=go.mod::" + msg("d@v1"),
+			"⚠️ " + msg("i@v1"),
 			"❌ " + msg("e@v2"), "::error file=go.mod::" + msg("e@v2"),
+			"❌ " + msg("d@v1"), "::error file=go.mod::" + msg("d@v1"),
 		}, lines)
 	})
 
