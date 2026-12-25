@@ -144,6 +144,16 @@ func Test_linePollFindings(t *testing.T) {
 		assert.Empty(t, find(t, lineVerifySrc))
 	})
 
+	t.Run("正本と同じ download の step なら違反は無い", func(t *testing.T) {
+		t.Parallel()
+		inline := in
+		inline.download = download()
+		const local = "      - uses: ./.github/actions/go-modules\n        with:\n          cache: \"false\"\n"
+		require.Contains(t, lineVerifySrc, local)
+		src := strings.Replace(lineVerifySrc, local, downloadStep, 1)
+		assert.Empty(t, linePollFindings(inline, map[string]wfDoc{lineVerifyFile: parsed(t, "wf/line-verify.yaml", src)}, nil))
+	})
+
 	t.Run("workflow が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []lintreport.Finding{{File: "wf/line-verify.yaml", Line: 1,

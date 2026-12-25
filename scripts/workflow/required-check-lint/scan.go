@@ -61,7 +61,7 @@ type uploadSite struct {
 // 数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送る step とそれを持つ job の if: と、送る composite
 // action の中で送信へ至る step の if: が [uploadIfAllowed] の形で、hashFiles が送るファイルを名指し（[sarifMismatch]）、job の
 // 実効の permissions が `security-events: write` を持つことを求める —— どれかを欠くと、線への push の run は送らないまま
-// 成功する。
+// 成功する。SARIF を送る reusable workflow を呼ぶことも拒む。呼ばれる側には、これらの規則が当たらない。
 //
 // 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。既定ブランチの code scanning を
 // 週に1度更新する形だからである。
@@ -75,8 +75,18 @@ func scanFindings(b branchdecl.Branches, decl checksdecl.Decl, docs []wfDoc, act
 	for _, c := range treeChecks(decl) {
 		tree[c.Workflow] = true
 	}
+	sites := map[string][]uploadSite{}
 	for _, d := range docs {
-		s := uploadSites(d, actions.uploads)
+		if s := uploadSites(d, actions.uploads); len(s) > 0 {
+			sites[filepath.Base(d.file)] = s
+		}
+	}
+	uploads := uploadingWorkflows(docs, sites)
+	for _, d := range docs {
+		if tree[filepath.Base(d.file)] {
+			r.nestedUploads(d, uploads)
+		}
+		s := sites[filepath.Base(d.file)]
 		if len(s) == 0 || scheduledOnly(d) {
 			continue
 		}
@@ -97,6 +107,16 @@ type scanRun struct {
 
 func (r *scanRun) add(file string, line int, format string, args ...any) {
 	r.findings = append(r.findings, lintreport.Finding{File: file, Line: line, Message: scanPrefix + fmt.Sprintf(format, args...)})
+}
+
+// nestedUploads は、線の検証が結果を受け取る workflow d の job が、SARIF を送る reusable workflow（uploads）を呼ぶことを違反に
+// します。
+func (r *scanRun) nestedUploads(d wfDoc, uploads map[string]bool) {
+	for _, j := range d.jobs {
+		if name, ok := localWorkflow(j); ok && uploads[name] {
+			r.add(d.file, j.line, "job `%s` が、SARIF を送る reusable workflow %s を呼びます。送る step は、この workflow の job に置きます", j.id, name)
+		}
+	}
 }
 
 // coverage は、SARIF を送る workflow d の自身の push が、すべての線を path で絞らずに含むことを求めます。
@@ -183,6 +203,34 @@ func uploadsVia(uses string, uploadActions map[string]bool) bool {
 	return strings.EqualFold(action, uploadSarifAction)
 }
 
+// localWorkflow は、job j が uses: で呼ぶ、リポジトリの中の reusable workflow のファイル名を返します。
+func localWorkflow(j wfJob) (string, bool) {
+	_, u := j.get("uses")
+	return strings.CutPrefix(scalarValue(u), localWorkflowPrefix)
+}
+
+// uploadingWorkflows は、SARIF を送る step を持つ（sites に在る）か、そういう reusable workflow を job の uses: で（入れ子を
+// 含めて）呼ぶ workflow の名前の集合を返します。
+func uploadingWorkflows(docs []wfDoc, sites map[string][]uploadSite) map[string]bool {
+	out := map[string]bool{}
+	for name := range sites {
+		out[name] = true
+	}
+	calls := func(j wfJob) bool {
+		name, ok := localWorkflow(j)
+		return ok && out[name]
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, d := range docs {
+			if name := filepath.Base(d.file); !out[name] && slices.ContainsFunc(d.jobs, calls) {
+				out[name], changed = true, true
+			}
+		}
+	}
+	return out
+}
+
 // grantsSecurityEvents は、job の permissions（jobPerms）か、それが無ければ workflow の permissions（topPerms）が
 // `security-events: write`（または write-all）を与えるかを返します。どちらも無ければ、既定の権限はリポジトリの設定に依るので
 // false にする。
@@ -202,7 +250,7 @@ func grantsSecurityEvents(jobPerms, topPerms *yaml.Node) bool {
 }
 
 // uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()・hashFiles('<path>') != ”）だけの
-// `&&` の積かを返します。許した項は、どのイベントの run でも同じ値になる。それ以外の形（イベント・ref・定数の false
+// `&&` の積かを返します。許した項は、イベントと ref を条件にしない。それ以外の形（イベント・ref・定数の false
 // など）は、送らないまま成功しうるものを数え上げきれないので拒む。
 func uploadIfAllowed(v *yaml.Node) bool {
 	if v == nil || v.Kind != yaml.ScalarNode {
@@ -377,12 +425,8 @@ func uploadClosure(direct map[string]bool, deps map[string][]string) map[string]
 }
 
 // scheduledOnly は、workflow の起動が schedule と workflow_dispatch だけで、schedule を含むかを、on: の字面で返します。
-// ほかのイベント（workflow_call・pull_request・push を含む）を1つでも持つか、最上位の on: が1つでなければ false にする
-// —— YAML の読み手は同じキーの重複を拒まず、[lookup] は最初の on: だけを読む。
+// ほかのイベント（workflow_call・pull_request・push を含む）を1つでも持てば false にする。
 func scheduledOnly(d wfDoc) bool {
-	if len(d.events) == 0 || onKeys(d.root) != 1 {
-		return false
-	}
 	hasSchedule := false
 	for _, e := range d.events {
 		switch e.name {
@@ -394,20 +438,6 @@ func scheduledOnly(d wfDoc) bool {
 		}
 	}
 	return hasSchedule
-}
-
-// onKeys は、mapping m の中のキー on の数を返します。
-func onKeys(m *yaml.Node) int {
-	if m == nil || m.Kind != yaml.MappingNode {
-		return 0
-	}
-	n := 0
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if k := m.Content[i]; k.Kind == yaml.ScalarNode && k.Value == "on" {
-			n++
-		}
-	}
-	return n
 }
 
 // pushCoversLines は、workflow 自身の push が、接頭辞 prefixes の各線（`<接頭辞>**`）へのすべての push で起動するかを返します。

@@ -5,7 +5,7 @@ provides a migration such as a `moved` block in the same change) against the HCL
 [ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) decision 5 assigns it to Conftest as a convention on the structure of the source).
 What is required is owned by the ADR and is not restated here.
 
-It is started with `make moved-check`. In CI, `tf-lint` in `terraform-gates.yaml` (called by the Pull Request gate, the line verification, and the scheduled verification)
+It is started with `make moved-check`. In CI, `tf-lint` in `terraform-gates.yaml` (run on Pull Requests to a line, on pushes to a line, and in the scheduled verification)
 runs `moved-verify` within the `make tf-static-check` set and `moved-detect` in a separate step.
 
 | Stage | make | What it judges |

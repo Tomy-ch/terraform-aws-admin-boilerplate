@@ -44,6 +44,15 @@ func nilIfEmpty(s []string) []string {
 	return s
 }
 
+func Test_scanRun_nestedUploads(t *testing.T) {
+	t.Parallel()
+
+	r, _, _ := scanRunOf(t, scanBranches, scanTreeTool)
+	d := parsed(t, "wf/a.yaml", "on:\n  push:\njobs:\n  up:\n    uses: ./.github/workflows/up.yaml\n  plain:\n    uses: ./.github/workflows/plain.yaml\n  own:\n    runs-on: x\n")
+	r.nestedUploads(d, map[string]bool{"up.yaml": true})
+	assert.Equal(t, []string{"wf/a.yaml:4 job `up` が、SARIF を送る reusable workflow up.yaml を呼びます。送る step は、この workflow の job に置きます"}, runHits(r))
+}
+
 func Test_scanRun_coverage(t *testing.T) {
 	t.Parallel()
 

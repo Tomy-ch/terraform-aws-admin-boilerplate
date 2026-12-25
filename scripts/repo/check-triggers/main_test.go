@@ -89,6 +89,18 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"check"}, root, list("f"), &bytes.Buffer{}))
 	})
 
+	t.Run("線への push だけで起動する検査の paths は、GitHub へ写せなくても失敗せず、push に写さない", func(t *testing.T) {
+		t.Parallel()
+		deploy := `{"name": "d", "workflow": "d.yaml", "paths": ["env/?.tf"], "bases": ["deploy"], "scope": "tree", "required": true}, `
+		wfD := ".github/workflows/d.yaml"
+		root := tree(t, map[string]string{wfD: workflow, checksdecl.File: strings.Replace(checks, `{"name": "a"`, deploy+`{"name": "a"`, 1)})
+		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
+		require.NoError(t, run([]string{"check"}, root, list("f"), &bytes.Buffer{}))
+		got := read(t, root, wfD)
+		assert.Contains(t, got, "  push:\n    branches:\n      - 'release/**'\n")
+		assert.NotContains(t, got, "paths:")
+	})
+
 	for name, tc := range map[string]struct {
 		files map[string]string
 		want  error

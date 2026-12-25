@@ -36,7 +36,7 @@ const (
 // scanDecl は、tool.yaml と local.yaml を、線の検証が結果を受け取る検査とする宣言。
 var scanDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	declCheck("tool", "tool.yaml", checksdecl.ScopeTree, true), declCheck("local", "local.yaml", checksdecl.ScopeTree, true),
-	declCheck("change", "change.yaml", checksdecl.ScopeChange, true),
+	declCheck("change", "change.yaml", checksdecl.ScopeChange, true), declCheck("optional", "optional.yaml", checksdecl.ScopeTree, false),
 }}
 
 // scanDocs は、workflow の名前と本文の組から、scanFindings の docs を作ります。
@@ -224,7 +224,19 @@ func Test_scanFindings(t *testing.T) {
 		t.Parallel()
 		step := strings.Replace(scanUploadStep, "if: always()", "if: github.event_name == 'push'", 1)
 		tool := strings.Replace(scanTool(scanLinesPush, "", step), "security-events: write", "contents: read", 1)
-		assert.Empty(t, find(t, map[string]string{"other.yaml": tool, "change.yaml": tool}))
+		assert.Empty(t, find(t, map[string]string{"other.yaml": tool, "change.yaml": tool, "optional.yaml": tool}))
+	})
+
+	t.Run("木の検査の workflow が、送る reusable workflow を入れ子で呼べば違反", func(t *testing.T) {
+		t.Parallel()
+		inner := scanTool(scanTreePush+"  workflow_call:\n", "", strings.Replace(scanUploadStep, "if: always()", "if: github.event_name == 'schedule'", 1))
+		call := func(name string) string {
+			return "on:\n  push:\njobs:\n  c:\n    uses: ./.github/workflows/" + name + "\n"
+		}
+		got := one(t, map[string]string{"tool.yaml": call("mid.yaml"), "mid.yaml": call("inner.yaml"), "inner.yaml": inner})
+		assert.Equal(t, "wf/tool.yaml", got.file)
+		assert.Equal(t, 4, got.line)
+		assert.Contains(t, got.message, "job `c` が、SARIF を送る reusable workflow mid.yaml を呼びます")
 	})
 
 	t.Run("upload-sarif の名前は大文字小文字と版の指定に依らず数える", func(t *testing.T) {

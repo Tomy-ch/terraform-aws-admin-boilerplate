@@ -49,6 +49,39 @@ func Test_uploadsVia(t *testing.T) {
 	}
 }
 
+func Test_uploadingWorkflows(t *testing.T) {
+	t.Parallel()
+
+	calls := func(name, callee string) wfDoc {
+		return parsed(t, "wf/"+name, "on:\n  workflow_call:\njobs:\n  c:\n    uses: ./.github/workflows/"+callee+"\n")
+	}
+	// 呼ぶ側を先に並べ、1巡では辿り切れない順にする。
+	docs := []wfDoc{calls("top.yaml", "mid.yaml"), calls("mid.yaml", "tool.yaml"), calls("other.yaml", "none.yaml")}
+	got := uploadingWorkflows(docs, map[string][]uploadSite{"tool.yaml": {{}}})
+	assert.Equal(t, map[string]bool{"tool.yaml": true, "mid.yaml": true, "top.yaml": true}, got)
+	assert.Empty(t, uploadingWorkflows(docs, nil))
+}
+
+func Test_localWorkflow(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		uses, want string
+		ok         bool
+	}{
+		"リポジトリの中の workflow": {"uses: ./.github/workflows/a.yaml", "a.yaml", true},
+		"リポジトリの外の workflow": {"uses: o/r/.github/workflows/a.yaml@v1", "o/r/.github/workflows/a.yaml@v1", false},
+		"uses を持たない job":    {"runs-on: x", "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := localWorkflow(wfJob{node: yamlNode(t, c.uses+"\n")})
+			assert.Equal(t, c.want, got)
+			assert.Equal(t, c.ok, ok)
+		})
+	}
+}
+
 func Test_grantsSecurityEvents(t *testing.T) {
 	t.Parallel()
 
@@ -206,45 +239,9 @@ func Test_scheduledOnly(t *testing.T) {
 		})
 	}
 
-	t.Run("最上位の on: が重なり、後の on: にほかのイベントがある workflow は対象から外さない", func(t *testing.T) {
-		t.Parallel()
-		d := parsed(t, "wf/x.yaml", "on:\n  schedule:\n    - cron: '0 0 * * 1'\non:\n  pull_request:\njobs:\n  x:\n    runs-on: x\n")
-		require.Len(t, d.events, 1, "前提: 最初の on: だけが読まれる")
-		assert.False(t, scheduledOnly(d))
-	})
-
 	t.Run("起動が1つも無い workflow は対象から外さない", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, scheduledOnly(wfDoc{}))
-	})
-}
-
-func Test_onKeys(t *testing.T) {
-	t.Parallel()
-
-	mapping := func(t *testing.T, src string) *yaml.Node {
-		t.Helper()
-		var doc yaml.Node
-		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
-		return doc.Content[0]
-	}
-
-	t.Run("同じキーが重なれば、その数を返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 2, onKeys(mapping(t, "on: a\njobs: b\non: c\n")))
-	})
-	t.Run("1つだけなら 1 を返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 1, onKeys(mapping(t, "on: a\njobs: b\n")))
-	})
-	t.Run("入れ子のキーは数えない", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 0, onKeys(mapping(t, "jobs:\n  on: a\n")))
-	})
-	t.Run("mapping でなければ 0 を返す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, 0, onKeys(mapping(t, "- on\n")))
-		assert.Equal(t, 0, onKeys(nil))
 	})
 }
 

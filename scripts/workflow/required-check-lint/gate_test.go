@@ -330,6 +330,17 @@ func Test_gateFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "scheduled-verify.yaml がありません")
 	})
 
+	t.Run("解釈できない線の検証の workflow は、無いとは報告しない", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		i := slices.IndexFunc(srcs, func(s Source) bool { return s.File == "wf/"+lineVerifyFile })
+		require.GreaterOrEqual(t, i, 0)
+		srcs[i].Source = "on: [\n"
+		got := gateFindings(in, srcs)
+		assert.Contains(t, messages(got), "workflow を解釈できません")
+		assert.NotContains(t, messages(got), "line-verify.yaml がありません")
+	})
+
 	t.Run("解釈できない定期の検証の workflow は、無いとは報告しない", func(t *testing.T) {
 		t.Parallel()
 		got := sched("on: [\n")
@@ -508,6 +519,9 @@ func Test_parseWorkflow(t *testing.T) {
 		"pull_request の値が別名":         {"x-pr: &pr\n  paths: [x]\non:\n  pull_request: *pr\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n", 4, "別名（*）は使えません"},
 		"pull_request のマージキー":        {"x-pr: &pr\n  paths: [x]\non:\n  pull_request:\n    <<: *pr\njobs:\n  a:\n    runs-on: x\n    permissions:\n      contents: read\n", 5, "マージキー（<<）は使えません"},
 		"step の値が別名":                 {"x: &x echo\non: push\njobs:\n  a:\n    steps:\n      - run: *x\n", 6, "別名（*）は使えません"},
+		"2つ目の push が path で絞る":       {"on:\n  push:\n  push:\n    paths: [x]\njobs:\n  a:\n    runs-on: x\n", 3, "同じキー（push）の2つ目は使えません"},
+		"同じ id の job が2つ":            {"on: push\njobs:\n  a:\n    runs-on: x\n  a:\n    runs-on: x\n", 5, "同じキー（a）の2つ目は使えません"},
+		"最上位の on: が2つ":               {"on: push\non:\n  schedule:\njobs:\n  a:\n    runs-on: x\n", 2, "同じキー（on）の2つ目は使えません"},
 		"スカラーでないキー":                  {"on: push\njobs:\n  a:\n    ? [b]\n    : x\n", 4, "スカラーでないキーは使えません"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -612,12 +626,14 @@ func Test_opaqueNode(t *testing.T) {
 		line int
 		what string
 	}{
-		"マージキーも別名も無ければ0":         {"a: &x [b]\nc:\n  - d: e\n", 0, ""},
-		"深い mapping のマージキーの行を返す": {"a:\n  b:\n    - c: 1\n      <<: {d: 2}\n", 4, "マージキー（<<）"},
-		"配列の要素の別名の行を返す":          {"a: &x 1\nb:\n  - *x\n", 3, "別名（*）"},
-		"スカラーでないキーの行を返す":         {"? [a]\n: x\n", 1, "スカラーでないキー"},
-		"文書の順で最初のものを返す":          {"a: &x 1\nb: *x\n<<: {c: 1}\n", 2, "別名（*）"},
-		"引用符付きの << はマージキーではない":   {"'<<': x\n", 0, ""},
+		"マージキーも別名も無ければ0":            {"a: &x [b]\nc:\n  - d: e\n", 0, ""},
+		"深い mapping のマージキーの行を返す":    {"a:\n  b:\n    - c: 1\n      <<: {d: 2}\n", 4, "マージキー（<<）"},
+		"配列の要素の別名の行を返す":             {"a: &x 1\nb:\n  - *x\n", 3, "別名（*）"},
+		"スカラーでないキーの行を返す":            {"? [a]\n: x\n", 1, "スカラーでないキー"},
+		"文書の順で最初のものを返す":             {"a: &x 1\nb: *x\n<<: {c: 1}\n", 2, "別名（*）"},
+		"引用符付きの << はマージキーではない":      {"'<<': x\n", 0, ""},
+		"深い mapping の2つ目の同じキーの行を返す": {"a:\n  - b: 1\n    c: 2\n    b: 3\n", 4, "同じキー（b）の2つ目"},
+		"別の mapping の同じキーは2つ目ではない":  {"a:\n  b: 1\nc:\n  b: 2\n", 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1136,10 +1152,6 @@ func Test_gateWorkflowFindings(t *testing.T) {
 			withoutJob(callersSrc, "notify-failure"),
 			[]string{"job `notify-failure` は 1 件必要です（実際: 0）"},
 		},
-		"通知の job が2件": {
-			callersSrc + jobOf(callersSrc, "notify-failure"),
-			[]string{"job `notify-failure` は 1 件必要です（実際: 2）"},
-		},
 		"最上位に env: がある": {
 			strings.Replace(callersSrc, "jobs:\n", "env:\n  MAKEFLAGS: -n\njobs:\n", 1),
 			[]string{"scheduled-verify.yaml の最上位に env: を置けません"},
@@ -1161,8 +1173,9 @@ func Test_gateWorkflowFindings(t *testing.T) {
 
 	t.Run("同じ id の call-* が2つあれば件数の差として現れる", func(t *testing.T) {
 		t.Parallel()
-		src := strings.Replace(callersSrc, "  notify-failure:\n", jobOf(callersSrc, "call-a")+"  notify-failure:\n", 1)
-		got := gateWorkflowFindings(gateSpecAB(), parsed(t, "scheduled-verify.yaml", src), "checks.json", nil)
+		d := parsed(t, "scheduled-verify.yaml", callersSrc)
+		d.jobs = append(d.jobs, d.jobs[0])
+		got := gateWorkflowFindings(gateSpecAB(), d, "checks.json", nil)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "call-* の job は 3 件、checks.json の検査は 2 件です")
 	})
@@ -1374,7 +1387,7 @@ func Test_generatedTriple(t *testing.T) {
 	triple := strings.Join(harden.Render("        uses: bullfrogsec/bullfrog@x # v0.11.1", nil), "\n") + "\n"
 	job := func(t *testing.T, steps string) (wfDoc, wfJob, *yaml.Node) {
 		t.Helper()
-		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  settle:\n    runs-on: x\n    steps:\n"+steps)
+		d := parsed(t, "w.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: x\n    steps:\n"+steps)
 		_, s := d.jobs[0].get("steps")
 		return d, d.jobs[0], s
 	}
@@ -1547,7 +1560,7 @@ func Test_hardenLines(t *testing.T) {
 	t.Parallel()
 
 	triple := strings.Join(harden.Render("        uses: "+harden.Action+"@x", nil), "\n") + "\n"
-	src := "on: push\njobs:\n  other:\n    runs-on: x\n  gate:\n    runs-on: x\n    steps:\n" + triple + "      - run: make ci-line-gate RUNNER_MODE=host\n"
+	src := "on: push\njobs:\n  other:\n    runs-on: x\n  gate:\n    runs-on: x\n    steps:\n" + triple + "      - run: make x RUNNER_MODE=host\n"
 	d := parsed(t, "g.yaml", src)
 
 	t.Run("job の先頭の生成した三つ組の行を返す", func(t *testing.T) {
@@ -1880,6 +1893,13 @@ func Test_lineVerifyTriggerFindings(t *testing.T) {
 		})
 	}
 
+	t.Run("線が宣言に1件も無ければ、push が在っても宣言の1行目に違反", func(t *testing.T) {
+		t.Parallel()
+		got := lineVerifyTriggerFindings(parsed(t, lineVerifyFile, "on:\n  push:\njobs:\n  line-gate:\n    runs-on: x\n"), nil)
+		assert.Equal(t, []lintreport.Finding{{File: branchdecl.File, Line: 1,
+			Message: "線が宣言に1件もありません。line-verify.yaml が線への push で走るかを検査しないまま通しません"}}, got)
+	})
+
 	t.Run("push が無ければ1行目に違反", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []lintreport.Finding{{File: lineVerifyFile, Line: 1, Message: "line-verify.yaml に push トリガーがありません"}}, find(t, "on:\n  workflow_dispatch:\n"))
@@ -1916,7 +1936,7 @@ func Test_calledFindings(t *testing.T) {
 		assert.Empty(t, calledFindings(in, nil, map[string]wfDoc{}, map[string]bool{"a.yaml": true}))
 	})
 
-	t.Run("線の検証が呼ぶ検査に workflow_call が無ければ違反", func(t *testing.T) {
+	t.Run("定期の検証が呼ぶ検査に workflow_call が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n")
 		got := calledFindings(in, nil, map[string]wfDoc{"a.yaml": d}, nil)
@@ -1994,7 +2014,7 @@ func Test_calledWorkflowFindings(t *testing.T) {
 		})
 	}
 
-	t.Run("線の検証が呼ばない検査は、workflow_call を持たなくてよい", func(t *testing.T) {
+	t.Run("ほかの workflow が呼ばない検査は、workflow_call を持たなくてよい", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", "on:\n  pull_request:\n"+job), false))
 	})
@@ -2078,7 +2098,7 @@ func Test_collisionFindings(t *testing.T) {
 
 	t.Run("gate と line-gate がそれぞれの workflow に在り、call-* が context と重ならなければ違反0件", func(t *testing.T) {
 		t.Parallel()
-		docs := []wfDoc{jobs(t, "wf/"+prGateFile, "gate", "call-a"), jobs(t, "wf/"+lineVerifyFile, "line-gate", "call-a")}
+		docs := []wfDoc{jobs(t, "wf/"+prGateFile, "gate"), jobs(t, "wf/"+lineVerifyFile, "line-gate"), jobs(t, "wf/"+scheduledVerifyFile, "call-a")}
 		assert.Empty(t, collisionFindings(docs, contexts))
 	})
 
@@ -2932,6 +2952,7 @@ func Test_fixedJobFindings(t *testing.T) {
 			want string
 		}{
 			{"取り除きの job が無ければ落とす", gateSpec{setup: "setup"}, gateJobs{}, "job `setup` は 1 件必要です（実際: 0）"},
+			{"取り除きの job が2つなら落とす", gateSpec{setup: "setup"}, gateJobs{setups: []wfJob{{id: "setup"}, {id: "setup"}}}, "job `setup` は 1 件必要です（実際: 2）"},
 			{"通知の job が2つなら落とす", gateSpec{scheduled: true}, gateJobs{notifies: []wfJob{{id: "n"}, {id: "n"}}}, "job `notify-failure` は 1 件必要です（実際: 2）"},
 		} {
 			t.Run(c.name, func(t *testing.T) {

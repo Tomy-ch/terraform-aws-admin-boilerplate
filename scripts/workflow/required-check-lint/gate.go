@@ -216,7 +216,7 @@ func callerTarget(file string) *checkcallers.Target {
 }
 
 // parseWorkflow は workflow を YAML として読みます。読めないときと、文書のどこかにマージキー・別名・スカラーでない
-// キーがあるときは違反1件を返します。取り込まれた先のキーは、mapping を1段ずつ読む検査からは見えない。
+// キー・同じ mapping の2つ目の同じキーがあるときは違反1件を返します。取り込まれた先のキーは、mapping を1段ずつ読む検査からは見えない。
 func parseWorkflow(src Source) (wfDoc, *lintreport.Finding) {
 	fail := func(line int, format string, args ...any) (wfDoc, *lintreport.Finding) {
 		return wfDoc{}, &lintreport.Finding{File: src.File, Line: line, Message: "workflow を解釈できません: " + fmt.Sprintf(format, args...)}
@@ -311,12 +311,14 @@ func emptyEvent(v *yaml.Node) bool {
 // mergeTag は、yaml のマージキー（<<）の解決後の tag です。
 const mergeTag = "!!merge"
 
-// opaqueNode は、n の下を文書の順に辿り、中身を読めない最初の node（マージキー、別名、スカラーでない mapping の
-// キー）の行とその種類を返します。無ければ行は 0 です。
+// opaqueNode は、n の下を文書の順に辿り、1通りに読めない最初の node（マージキー、別名、スカラーでない mapping の
+// キー、同じ mapping の2つ目の同じキー）の行とその種類を返します。無ければ行は 0 です。[lookup] は同じキーの先頭だけを返すので、
+// 2つ目を許すと検査しない値が残る。
 func opaqueNode(n *yaml.Node) (int, string) {
 	if n.Kind == yaml.AliasNode {
 		return n.Line, "別名（*）"
 	}
+	keys := map[string]bool{}
 	for i, c := range n.Content {
 		if n.Kind == yaml.MappingNode && i%2 == 0 {
 			switch {
@@ -324,7 +326,10 @@ func opaqueNode(n *yaml.Node) (int, string) {
 				return c.Line, "スカラーでないキー"
 			case c.ShortTag() == mergeTag:
 				return c.Line, "マージキー（<<）"
+			case keys[c.Value]:
+				return c.Line, "同じキー（" + c.Value + "）の2つ目"
 			}
+			keys[c.Value] = true
 		}
 		if line, what := opaqueNode(c); line != 0 {
 			return line, what
@@ -672,7 +677,7 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 
 	for _, key := range []string{"env", "defaults"} {
 		if k, _ := lookup(d.root, key); k != nil {
-			add(k.Line, "%s の最上位に %s: を置けません。判定の step の環境・shell・場所を替えます", s.file, key)
+			add(k.Line, "%s の最上位に %s: を置けません。この workflow の job の step の環境・shell・場所を替えます", s.file, key)
 		}
 	}
 	if s.scheduled && len(s.checks) == 0 {
@@ -1284,6 +1289,9 @@ func needsOf(v *yaml.Node) ([]string, bool) {
 func lineVerifyTriggerFindings(d wfDoc, prefixes []string) []lintreport.Finding {
 	e, ok := d.event("push")
 	switch {
+	case len(prefixes) == 0:
+		return []lintreport.Finding{{File: branchdecl.File, Line: 1,
+			Message: "線が宣言に1件もありません。" + lineVerifyFile + " が線への push で走るかを検査しないまま通しません"}}
 	case !ok:
 		return []lintreport.Finding{{File: d.file, Line: 1, Message: lineVerifyFile + " に push トリガーがありません"}}
 	case pushCoversLines(d, prefixes):
