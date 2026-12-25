@@ -27,7 +27,7 @@ func (r *fatalRecorder) Fatalf(format string, args ...any) {
 	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
 }
 
-// WriteString と Close の失敗の分岐はテストから到達できない（O_EXCL なので /dev/full へ書けない）。未検証である。
+// 書き込みと Close の失敗の分岐はテストから到達できない（O_EXCL なので /dev/full へ書けない）。未検証である。
 func TestWrite(t *testing.T) {
 	t.Parallel()
 
@@ -145,6 +145,129 @@ func TestWrite(t *testing.T) {
 	})
 }
 
+func TestCopy(t *testing.T) {
+	t.Parallel()
+
+	self, err := os.Executable()
+	require.NoError(t, err)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("#! で始まらない中身も、そのまま perm で写す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			src, path := filepath.Join(dir, "src"), filepath.Join(dir, "tool")
+			body := []byte{0x7f, 'E', 'L', 'F', 0, 0xff, '\n'}
+			require.NoError(t, os.WriteFile(src, body, 0o600))
+			Copy(t, path, src, 0o700)
+
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, body, got)
+
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm())
+		})
+
+		// Linux でだけ意味を持つ（macOS は ETXTBSY を返さない）。
+		t.Run("並行に写した binary を直に exec できる", func(t *testing.T) {
+			t.Parallel()
+
+			for i := range 16 {
+				t.Run(strconv.Itoa(i), func(t *testing.T) {
+					t.Parallel()
+
+					path := filepath.Join(t.TempDir(), "tool")
+					Copy(t, path, self, 0o700)
+					require.NoError(t, exec.CommandContext(t.Context(), path, "-test.run=^$").Run())
+				})
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("写す元が無ければ書かずに失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			path := filepath.Join(dir, "tool")
+			r := &fatalRecorder{TB: t}
+			Copy(r, path, filepath.Join(dir, "missing"), 0o700)
+
+			require.Len(t, r.fatals, 1)
+			assert.Contains(t, r.fatals[0], "を読めません")
+			assert.NoFileExists(t, path)
+		})
+
+		t.Run("所有者の実行権が無ければ書かずに失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "tool")
+			r := &fatalRecorder{TB: t}
+			Copy(r, path, self, 0o600)
+
+			require.Len(t, r.fatals, 1)
+			assert.Contains(t, r.fatals[0], "所有者の実行権を持ちません")
+			assert.NoFileExists(t, path)
+		})
+	})
+}
+
+func Test_put(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "tool")
+		put(t, path, []byte("\x7fELF"), 0o500)
+
+		got, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Equal(t, "\x7fELF", string(got))
+
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o500), info.Mode().Perm())
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("所有者の実行権が無ければ書かずに失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "tool")
+			r := &fatalRecorder{TB: t}
+			put(r, path, []byte("x"), 0o677)
+
+			require.Len(t, r.fatals, 1)
+			assert.Contains(t, r.fatals[0], "所有者の実行権を持ちません")
+			assert.NoFileExists(t, path)
+		})
+
+		t.Run("既に在るファイルを上書きせず失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			path := filepath.Join(t.TempDir(), "tool")
+			require.NoError(t, os.WriteFile(path, []byte("keep\n"), 0o600))
+			r := &fatalRecorder{TB: t}
+			put(r, path, []byte("x"), 0o700)
+
+			require.Len(t, r.fatals, 1)
+			assert.Contains(t, r.fatals[0], "を書けません")
+			got, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, "keep\n", string(got))
+		})
+	})
+}
+
 // t.Parallel を呼ばない。ForkLock はプロセスで1つなので、並行のテストの fork が書き込みロックを握ると TryLock の
 // 結果が揺れる。並行のテストが走り出す前に終える。
 func Test_write(t *testing.T) {
@@ -152,10 +275,14 @@ func Test_write(t *testing.T) {
 	const body = "#!/bin/sh\n"
 
 	called := false
-	err := write(path, body, 0o700, func() {
+	err := write(path, []byte(body), 0o700, func() {
 		called = true
 
-		assert.False(t, syscall.ForkLock.TryLock(), "閉じる前に ForkLock の読みロックが外れている")
+		locked := syscall.ForkLock.TryLock()
+		if locked {
+			syscall.ForkLock.Unlock()
+		}
+		assert.False(t, locked, "閉じる前に ForkLock の読みロックが外れている")
 
 		got, err := os.ReadFile(path)
 		require.NoError(t, err)

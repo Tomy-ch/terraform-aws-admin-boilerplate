@@ -1,4 +1,4 @@
-# ADR-0105: 既定の VPC を、6つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める
+# ADR-0105: Delete the default VPC in every region enabled by default in the six accounts, and stop the plan if one exists
 
 - Status: Accepted
 - Date: 2026-12-14
@@ -7,80 +7,80 @@
 
 ## Context
 
-アカウントのリージョンごとに、AWS は既定の VPC を作る。既定の VPC は Internet Gateway と、public IP を自動で割り当てる既定の subnet を持ち、subnet を指定しない起動はそこへ置かれる。既定の VPC はアカウント×リージョンに1つで、持ち主はアカウント単位の安全側の設定を持つこのユースケースである（所有者の決定、2026-12-14）。
+AWS creates a default VPC in each region of an account. The default VPC has an Internet Gateway and default subnets that automatically assign public IPs, and a launch that does not specify a subnet is placed there. The default VPC exists once per account x region. Its owner is this use case, which holds the account-level safe-side settings (the owner's decision, 2026-12-14).
 
-AWS Control Tower は、Account Factory で作るアカウントと landing zone の管理アカウントで、統制するリージョンの既定の VPC を消す（Control Tower User Guide）。Security Hub の EC2 のコントロールには、既定の VPC が無いことを見るものが無く、EC2.9（instance の public IPv4）と EC2.15（subnet の public IP の自動割当て）が、既定の VPC と既定の subnet を原因として挙げる。
+AWS Control Tower deletes the default VPC in the governed regions for accounts created with Account Factory and for the landing zone's management account (Control Tower User Guide). Among Security Hub's EC2 controls, none checks that there is no default VPC. EC2.9 (public IPv4 of instances) and EC2.15 (automatic public IP assignment of subnets) name the default VPC and the default subnets as a cause.
 
-メンバーアカウントでは、使うリージョンの外への要求を SCP が拒み、例外は CI の plan・apply の role と、立ち上げの中のメンバーアカウントの break-glass の role である（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9・12）。
-管理アカウントには SCP が効かない。
+In member accounts, the SCP denies requests outside the regions in use. The exceptions are the CI plan and apply roles and the break-glass role of a member account that is being bootstrapped (organization-baseline/ADR-0101 (organizational-units-and-policies) decisions 9 and 12).
+SCPs do not apply to the management account.
 
 ## Decision
 
-1. 6つのアカウントの、repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定2 の集合のすべてのリージョンで、既定の VPC を持たない。対象は、管理アカウントを含む6つのアカウントと集合の17リージョンの組である。
-2. 既に在る既定の VPC は、所有者が repository-wide/ADR-0702 (repository-operations-substrate) 決定27 の書き込みの入口で一度だけ消す（repository-wide/ADR-0601 (change-delivery-path) 決定11 の例外）。メンバーアカウントでは、立ち上げの間に、そのアカウントの break-glass の role で消す（organization-baseline/ADR-0101 決定9）。立ち上げを閉じる変更は、そのアカウントの集合の17リージョンのどれかに既定の VPC が在るか、読めなければ、リリース線の gate を通らない（repository-wide/ADR-0604 (state-split-by-apply-role) 決定6）。入口は、組ごとに、ENI・instance・VPC endpoint・NAT gateway・peering・既定でない subnet・既定でない security group・main でない経路表を数え、どれかが在る組と、読み取りが揃わない組には書かない。消すのは既定の subnet・Internet Gateway・既定の VPC だけとする。書く直前に依存を読み直し、最後に読み戻して0件を確かめる。
-3. `internal/regional-controls` は、集合のリージョンごとに既定の VPC を読み、0件のときだけ通す postcondition で plan を止める。読み取りの失敗と拒否も plan を止める。
-4. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）は、`deny-baseline-stop` の、主体の例外を持たない文で拒む（account-baseline/ADR-0201 (baseline-settings-changed-only-by-ci-apply)）。管理アカウントでは、決定3 の plan の検査で再出現を見つけるだけである。
-5. CI の plan と apply の role には、決定3 の読み取りだけを与え、既定の VPC の削除の権限を与えない（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。
+1. There is no default VPC in any region of the set of repository-wide/ADR-0209 (default-regions-for-regional-controls) decision 2 in the six accounts. The targets are the pairs of the six accounts, including the management account, and the 17 regions of the set.
+2. An existing default VPC is deleted once by the owner through the write entry point of repository-wide/ADR-0702 (repository-operations-substrate) decision 27 (an exception to repository-wide/ADR-0601 (change-delivery-path) decision 11). In a member account, it is deleted during bootstrap with that account's break-glass role (organization-baseline/ADR-0101 decision 9). The change that closes bootstrap does not pass the release line gate if any of the 17 regions of that account's set has a default VPC or cannot be read (repository-wide/ADR-0604 (state-split-by-apply-role) decision 6). The entry point counts, per pair, ENIs, instances, VPC endpoints, NAT gateways, peering, non-default subnets, non-default security groups and non-main route tables. It does not write to a pair where any of them exists or where the reads are incomplete. It deletes only the default subnets, the Internet Gateway and the default VPC. Right before writing, it re-reads the dependencies, and at the end it reads back and confirms zero.
+3. `internal/regional-controls` reads the default VPC per region of the set, and a postcondition that passes only on zero stops the plan. A read failure or denial also stops the plan.
+4. Creating a default VPC or default subnet (`ec2:CreateDefaultVpc`, `ec2:CreateDefaultSubnet`) is denied by a statement of `deny-baseline-stop` that has no principal exception (account-baseline/ADR-0201 (baseline-settings-changed-only-by-ci-apply)). In the management account, there is only the finding of a reappearance by the plan check of decision 3.
+5. The CI plan and apply roles are given only the reads of decision 3 and are not given permission to delete the default VPC (deployment-identity/ADR-0201 (enumerated-permissions) decision 13).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `aws_default_vpc` を `force_destroy = true` で取り込み、次の変更で宣言を外して消す
+### Option A: Import `aws_default_vpc` with `force_destroy = true`, and delete it by removing the declaration in the next change
 
-取り込みと削除を別々に全対象へ昇格し、CI の role に一時の削除の権限を配って回収することになる。宣言を外した後の再出現は別の検査が要る。
+Import and deletion would each be promoted to all targets separately, and a temporary delete permission would be distributed to the CI role and then withdrawn. A reappearance after the declaration is removed needs a separate check.
 
-### 案B: `aws_default_vpc` を定常で宣言する
+### Option B: Declare `aws_default_vpc` permanently
 
-取り込みが通って差分が無くなれば、既定の VPC が在ることを受け入れる。
+Once the import passes and the diff disappears, it accepts that a default VPC exists.
 
-### 案C: 作成の拒否だけを持つ
+### Option C: Hold only the denial of creation
 
-既に在る既定の VPC が残る。
+Existing default VPCs remain.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中（CI に一時の削除の権限） | 低（在ることを受け入れる） | 低（既存が残る） | 高 |
-| Testability | 中 | 中 | 高 | 高（plan の検査） |
-| Contract Clarity | 中 | 低 | 中 | 高 |
-| Maintainability | 低（2回の昇格） | 中 | 高 | 中（一度だけの入口） |
-| Scope Control | 中 | 中 | 高 | 高 |
+| Security | Medium (temporary delete permission for CI) | Low (accepts existence) | Low (existing ones remain) | High |
+| Testability | Medium | Medium | High | High (plan check) |
+| Contract Clarity | Medium | Low | Medium | High |
+| Maintainability | Low (two promotions) | Medium | High | Medium (one-time entry point) |
+| Scope Control | Medium | Medium | High | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- subnet を指定しない起動と、既定の VPC を前提にするサービスの既定の動き
-- 消した既定の VPC と subnet の ID（作り直しても同じ ID には戻らない）
+- Launches that do not specify a subnet, and the default behavior of services that presuppose the default VPC
+- The IDs of the deleted default VPCs and subnets (recreating them does not bring back the same IDs)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 6つのアカウントの17リージョンの実 plan で、既定の VPC が在れば plan が落ちること。メンバーアカウントで、17リージョンのどれかに既定の VPC が残る間は、立ち上げを閉じる変更がリリース線の gate を通らないこと。メンバーの5つのアカウントで、CI の apply の role を含むすべての主体の既定の VPC と既定の subnet の作成を SCP が拒むこと（文の形まで）
-- 保証しないこと: 管理アカウントで、root・break-glass・CI の role が既定の VPC を作り直すことを止めること。次の plan までの検出の遅れ。既定の subnet を暗黙に使う起動設定の移行。SCP の実際の拒否（EC2 の作成の Action は、応答から SCP の拒否と判定できないので打たない。判定できる手段を確かめたら実測に数える）。立ち上げを閉じた後に既定の VPC の残りに気づいたときの回復の経路（`bootstrapping` に戻すと `OrganizationAccountAccessRole` の統制まで開くので、通常の回復にしない）
+- Guaranteed: in the real plans of the 17 regions of the six accounts, the plan fails if a default VPC exists. In a member account, while a default VPC remains in any of the 17 regions, the change that closes bootstrap does not pass the release line gate. In the five member accounts, the SCP denies creating a default VPC and default subnet for every principal, including the CI apply role (up to the form of the statement)
+- Not guaranteed: stopping root, break-glass or the CI role from recreating the default VPC in the management account. The delay of detection until the next plan. Migrating launch configurations that implicitly use default subnets. The actual denial by the SCP (EC2 create Actions are not invoked, because an SCP denial cannot be determined from the response. Once a means to determine it is confirmed, it counts as a measurement). The recovery path when a remaining default VPC is noticed after bootstrap is closed (returning to `bootstrapping` also removes the SCP that governs the use of `OrganizationAccountAccessRole`, so it is not made a normal recovery)
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/regional-controls/tests/` が、mock の17リージョンすべてで既定の VPC が0件なら plan が通り、1つのリージョンで1件なら postcondition で落ちることを確かめる
-- Policy Test: `deny-baseline-stop` に、主体の例外を持たない `ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet` の Deny が在ることと、CI の plan・apply の role の既定の VPC の読み取りが17リージョンに限られ、削除の Action を持たないことを確かめる（`PLAN-ORG-*`、`PLAN-REGION-*`）
-- 実 plan: 6つの workload root の CI の plan が、決定3 の検査を評価して通ること
-- 初回の削除: 入口が、組ごとに依存を数えて書かない組を出し、消した組を読み戻して0件と記録すること（`docs/setup/account-baseline.md`）。メンバーでは、立ち上げの手順（`docs/setup/member-bootstrap.md`）の中で行う
-- Unit Test（`scripts/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーの identity root の plan の入口が、17リージョンのどれかの既定の VPC、読めないリージョン、読んだリージョンが17に足りないことで失敗すること
+- Unit Test: `internal/regional-controls/tests/` confirms that the plan passes if there are zero default VPCs in all 17 mock regions, and that it fails on the postcondition if there is one in one region
+- Policy Test: confirms that `deny-baseline-stop` has a Deny of `ec2:CreateDefaultVpc` and `ec2:CreateDefaultSubnet` with no principal exception, and that the CI plan and apply roles' reads of the default VPC are limited to the 17 regions and have no delete Action (`PLAN-ORG-*`, `PLAN-REGION-*`)
+- Real plan: the CI plans of the six workload roots evaluate the check of decision 3 and pass
+- First deletion: the entry point counts dependencies per pair, outputs the pairs it does not write to, reads back the deleted pairs and records zero (`docs/setup/account-baseline.md`). In members, it is done within the bootstrap procedure (`docs/setup/member-bootstrap.md`)
+- Unit Test (`scripts/aws/tf-local`): when the management account's identity root has a `removed` block that releases the member, the plan entry point of the member's identity root fails on a default VPC in any of the 17 regions, on a region it cannot read, and on fewer than 17 regions read
 
-## 影響
+## Consequences
 
-- 1つのリージョンで既定の VPC が作り直されるか、読み取りの権限が欠けると、そのアカウントの workload root の plan が止まる
-- CI の plan と apply の role に、17リージョンの既定の VPC の読み取りが増える
-- 所有者の一度だけの書き込みが増える。メンバーでは、立ち上げの間に、そのアカウントの break-glass の role で打つ（organization-baseline/ADR-0101 決定9）
-- メンバーアカウントの立ち上げの手順に、既定の VPC の削除が加わり、閉じる変更の plan の入口が17リージョンの既定の VPC を読む
+- If the default VPC is recreated in one region or the read permission is missing, the plan of that account's workload root stops
+- The CI plan and apply roles gain reads of the default VPC in 17 regions
+- The owner gains a one-time write. In members, it is run during bootstrap with that account's break-glass role (organization-baseline/ADR-0101 decision 9)
+- The member account bootstrap procedure gains the deletion of the default VPC, and the plan entry point of the closing change reads the default VPC of 17 regions
 
-## 見直し条件
+## Conditions for revisiting
 
-- Security Hub か AWS SRA が、既定の VPC を残すことを勧める、か、既定の VPC の不在を見るコントロールを置いたとき
-- AWS が、既定の VPC の作成を止める Organizations の policy（declarative policy の属性など）を出したとき
-- 既定の VPC を前提にするサービスを、利用者が使う必要が出たとき
+- When Security Hub or AWS SRA recommends keeping the default VPC, or places a control that checks the absence of the default VPC
+- When AWS releases an Organizations policy that stops the creation of default VPCs (such as an attribute of a declarative policy)
+- When users need to use a service that presupposes the default VPC
 
-## 公式実装の参照
+## Official implementation reference
 
-- 採用した知見: AWS Control Tower の Account Factory と landing zone が、新しいアカウントと管理アカウントの、統制するリージョンの既定の VPC を消すこと（Control Tower User Guide、2026-12-14）
-- 採用した知見: AWS Control Tower のリージョンの拒否の control（GRREGIONDENY）が、アカウントの払い出しと統制の当て直しの実行の role（`AWSControlTowerExecution`）を、リージョンの拒否から外すこと（Control Tower Controls Reference、2026-12-22）。払い出しの間だけ、払い出しの主体を拒否から外す形を採る。既定の VPC を消す主体と、リージョンの拒否の control との順序は、文書に無い（Control Tower User Guide「Overview of AWS Control Tower and VPCs」「How AWS Control Tower works with roles」、2026-12-22）
-- Security Hub の EC2 のコントロールは、既定の VPC の有無を見ない（EC2.9・EC2.15 が原因として挙げるだけ）
+- Adopted findings: AWS Control Tower's Account Factory and landing zone delete the default VPC in the governed regions of new accounts and of the management account (Control Tower User Guide, 2026-12-14)
+- Adopted findings: AWS Control Tower's region deny control (GRREGIONDENY) excludes the execution role for account provisioning and re-applying governance (`AWSControlTowerExecution`) from the region deny (Control Tower Controls Reference, 2026-12-22). The form of excluding the provisioning principal from the deny only during provisioning is adopted. The order between the principal that deletes the default VPC and the region deny control is not in the documentation (Control Tower User Guide "Overview of AWS Control Tower and VPCs", "How AWS Control Tower works with roles", 2026-12-22)
+- Security Hub's EC2 controls do not check whether a default VPC exists (EC2.9 and EC2.15 only name it as a cause)

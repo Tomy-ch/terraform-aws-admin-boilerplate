@@ -1,4 +1,4 @@
-# ADR-0210: project の token は役割を名指し、クラウドの種類の名前を含めない
+# ADR-0210: The project token names the role and does not include the name of the cloud
 
 - Status: Accepted
 - Date: 2026-12-23
@@ -7,85 +7,85 @@
 
 ## Context
 
-usecase は、資源の名前の先頭に project の token を置く（`<project>-<env>-...`）。token は英小文字と数字だけで、区切りの文字を持たない。token は S3 の Bucket や IAM の role など、名前を変えると置換になる資源の名前に入る。token を変えることは、それらの資源を作り直すことである。
+A use case puts the project token at the head of resource names (`<project>-<env>-...`). The token consists only of lowercase letters and digits, and has no separator character. The token goes into the names of resources where a name change means replacement, such as S3 Buckets and IAM roles. Changing the token means recreating those resources.
 
-同じ役割（組織の管理の側、サービス基盤の側）を、別のクラウドでも Terraform で持つことがありうる。同じ役割を同じ token で名指せれば、どのクラウドの資源かは置き場所（アカウント、プロジェクト、サブスクリプション）から分かる。token がクラウドの種類の名前（`aws` など）を含むと、別のクラウドの同じ役割は別の token を要し、token で役割を対応づけられなくなる。後から外すには、上のとおり資源を作り直すことになる。
+The same role (the organization management side, the service platform side) may also be held with Terraform on another cloud. If the same role can be named with the same token, which cloud a resource belongs to is known from where it is placed (account, project, subscription). If the token includes the name of the kind of cloud (such as `aws`), the same role on another cloud needs a different token, and roles can no longer be matched by token. Removing it later means recreating resources, as above.
 
-token は区切りの文字を持たないので、語の境目で照らせない。部分一致で照らすと、拒む語を部分に含む普通の語も拒む。
+The token has no separator character, so it cannot be matched at word boundaries. Matching by substring also rejects ordinary words that contain a rejected word as a part.
 
 ## Decision
 
-1. project の token は、その構成が担う役割を名指す。クラウドの種類を表す語を、token のどの位置にも含めない。
-2. 拒む語は、一般 module `modules/project-token` の出力 `cloud_words`（literal の list）として1つだけ持ち、Terraform のほかの場所に literal で書かない。語は、Terraform Registry に事業者の公式 provider を持つパブリッククラウドについて、その略称・事業者名・provider の名前とする。普通の英単語に広く現れる語（`oci`）は置かない。ADR-0205 (module-dependency-policy) 決定1・2 が採らないのは外部の module であり、リポジトリの中の一般 module（同 決定3・12）はこれに当たらない。
-3. 照合は部分一致とする。拒む語を部分に含む普通の語（`laws` は `aws` を含む）の token も拒む。
-4. project の token を受ける usecase の公開 variable は、`validation` で、決定2 の語のどれかを部分に含む値を拒む。対象は、`project` のほか、別のリポジトリが project の token として使う値を受ける入力（払い出す token、共有する資源の token のキーなど）とする。usecase の `internal/` の module は、usecase の root の `validation` を通った値だけを受けるので、これを要さない（ADR-0202 (internal-topology-as-implementation-detail) 決定1）。この拒否は token が受ける値の集合の制約であり、セキュリティ上の invariant ではないので、`validation` だけで ADR-0203 (typed-configuration-policy) 決定11 を満たし、Policy Test を要さない。
-5. usecase の root が `variable "project"` を宣言するときは、同じディレクトリから `modules/project-token` を呼ぶ。その `validation` の条件は、`cloud_words` の各語について token が含まないことを `alltrue` で確かめる形とする。
+1. The project token names the role the configuration carries. Do not include a word that denotes a kind of cloud at any position in the token.
+2. The rejected words are held exactly once, as the output `cloud_words` (a literal list) of the general module `modules/project-token`, and are not written as literals anywhere else in Terraform. The words are, for each public cloud that has the vendor's official provider in the Terraform Registry, its abbreviation, the vendor name, and the provider name. Words that appear widely in ordinary English words (`oci`) are not included. What ADR-0205 (module-dependency-policy) decisions 1 and 2 reject is external modules; a general module inside the repository (decisions 3 and 12 of the same) is not one.
+3. Matching is by substring. A token that is an ordinary word containing a rejected word as a part (`laws` contains `aws`) is also rejected.
+4. A use case's public variable that receives the project token rejects, by `validation`, any value that contains one of the words of decision 2 as a part. This covers `project` and also inputs that receive values another repository uses as a project token (a token handed off, the key of the token of a shared resource, and so on). A module in the use case's `internal/` receives only values that passed the `validation` of the use case root, so it does not need this (ADR-0202 (internal-topology-as-implementation-detail) decision 1). This rejection constrains the set of values the token accepts and is not a security invariant, so `validation` alone satisfies ADR-0203 (typed-configuration-policy) decision 11, and no Policy Test is needed.
+5. When a use case root declares `variable "project"`, it calls `modules/project-token` from the same directory. The condition of that `validation` takes the form of checking with `alltrue` that the token contains none of the words of `cloud_words`.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 各 usecase の `validation` に語の一覧を literal で写す
+### Option A: Copy the word list as a literal into each use case's `validation`
 
-写しが usecase と入力の数だけでき、揃っていることを見る検査が別に要る。共通化の単位を一般 module とする ADR-0205 決定12 と合わない。
+Copies are made for every use case and input, and a separate check is needed to see that they are aligned. It does not fit ADR-0205 decision 12, which makes the general module the unit of sharing.
 
-### 案B: env の root が渡す値だけを、HCL のソースの検査で見る
+### Option B: Check only the values the env roots pass, with a check on the HCL source
 
-usecase の公開契約は何も拒まない。reference の root、利用者の root、テストの値を見ず、落ちるのも plan ではなく静的な検査の段になる。
+The use case's public contract rejects nothing. It does not see the reference roots, users' roots or test values, and the failure comes at the static check stage rather than at plan.
 
-### 案C: 語の境目で照らす
+### Option C: Match at word boundaries
 
-token は区切りの文字を持たないので、境目が無い。
+The token has no separator character, so there are no boundaries.
 
-### 案D: 一覧に `oci` を置く
+### Option D: Include `oci` in the list
 
-`social`・`associate`・`society` など、役割の名前に使う普通の語を広く拒む。Oracle Cloud は `oracle` で拒める。
+It widely rejects ordinary words used in role names, such as `social`, `associate` and `society`. Oracle Cloud can be rejected with `oracle`.
 
-### 案E: token を一般 module に渡し、判定も module に持つ
+### Option E: Pass the token to a general module and keep the judgment in the module too
 
-失敗が子 module の variable で起きる。usecase の公開 variable を指して落ちないので、公開契約の Unit Test で固定できない。
+The failure happens on the child module's variable. It does not fail pointing at the use case's public variable, so it cannot be pinned by the public contract's Unit Test.
 
-### 案F: 文書の規則だけにし、検査を置かない
+### Option F: Keep only a documented rule, with no check
 
-検査を持たない規則は保証にならない（ADR-0401 (testing-policy) 決定3）。
+A rule with no check is not a guarantee (ADR-0401 (testing-policy) decision 3).
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案D | 案F | 採用案 |
+| Axis | Option A | Option B | Option D | Option F | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 中 | 中 | 中 | 低 | 中（名前の規則で、権限を変えない） |
-| Testability | 中（写しごとの検査） | 低（env の root だけ） | 高 | 低 | 高 |
-| Contract Clarity | 中 | 低 | 中（偽陽性が多い） | 低 | 高 |
-| Maintainability | 低（写しが増える） | 中 | 高 | 高 | 高 |
-| Scope Control | 中 | 中 | 中 | 高 | 高 |
+| Security | Medium | Medium | Medium | Low | Medium (a naming rule; it does not change permissions) |
+| Testability | Medium (a check per copy) | Low (env roots only) | High | Low | High |
+| Contract Clarity | Medium | Low | Medium (many false positives) | Low | High |
+| Maintainability | Low (copies multiply) | Medium | High | High | High |
+| Scope Control | Medium | Medium | Medium | High | High |
 
-評価軸の定義は ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 拒む語を部分に含む普通の語の token（`laws`・`paws`・`draws` など）
-- `oci` を含む token と、一覧に無いクラウドの名前を含む token を拒むこと
-- Terraform 1.9.0 より前で usecase の root を使うこと（`validation` が module の出力を読むため）
+- Tokens that are ordinary words containing a rejected word as a part (`laws`, `paws`, `draws`, and so on)
+- Rejecting tokens that contain `oci`, and tokens that contain the name of a cloud not on the list
+- Using a use case root with Terraform before 1.9.0 (because `validation` reads a module's output)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: usecase の root の `variable "project"` が、決定2 の語のどれかを部分に含む値を拒むこと。`validation` の条件が決定5 の形（`cloud_words` の各語について、token が含まないことの `alltrue`）であることは層の検査（`LY601`）が見る。語ごとに拒むことと、語を含まない token を通すことは Unit Test が見る
-- 保証すること: 語の一覧が module の宣言のとおりであること（module の Unit Test）
-- 保証しないこと: 一覧が、すべてのクラウドの名前を含むこと
-- 保証しないこと: 語を略した文字（頭文字など）でクラウドを表す token を拒むこと
-- 保証しないこと: `project` 以外の名前で token を受ける入力（決定4）が `validation` を持つこと。`LY601` は見ず、その usecase の Unit Test だけが見る
+- Guaranteed: the use case root's `variable "project"` rejects any value that contains one of the words of decision 2 as a part. That the `validation` condition has the form of decision 5 (`alltrue` over each word of `cloud_words` that the token does not contain it) is checked by the layer check (`LY601`). Rejection per word, and acceptance of tokens that contain no word, are checked by the Unit Test
+- Guaranteed: the word list is as the module declares (the module's Unit Test)
+- Not guaranteed: that the list includes the names of all clouds
+- Not guaranteed: rejecting tokens that denote a cloud with an abbreviation of a word (initials and the like)
+- Not guaranteed: that inputs receiving a token under a name other than `project` (decision 4) have a `validation`. `LY601` does not look at them; only that use case's Unit Test does
 
-## 検証方法
+## Verification
 
-- Unit Test: `modules/project-token/tests/`（`cloud_words` の完全一致）、token を受ける各 usecase の負例（決定2 の語を含む token を `expect_failures` で落とす）、env と reference の root の値が通ること（それらの root のテスト）
-- Static Analysis（`make layer-check` の `LY601`）: usecase の root の `variable "project"` が、同じディレクトリの `modules/project-token` の `cloud_words` を反復の対象にし、`var.project` だけを照らす `alltrue` の `validation` を持つこと。条件の式は `contains([false], strcontains(var.project, w))` の形に限り、反復の語 `w` を照らすことまで層の検査が見る
+- Unit Test: `modules/project-token/tests/` (exact match of `cloud_words`), negative cases in each use case that receives a token (a token containing a word of decision 2 fails with `expect_failures`), and that the values of the env and reference roots pass (those roots' tests)
+- Static Analysis (`LY601` of `make layer-check`): the use case root's `variable "project"` has a `validation` with an `alltrue` that iterates over `cloud_words` of `modules/project-token` in the same directory and tests only `var.project`. The condition expression is limited to the form `contains([false], strcontains(var.project, w))`, and the layer check goes as far as confirming that it tests the iterated word `w`
 
-## 影響
+## Consequences
 
-- token を受ける usecase は `modules/project-token` を呼び、Terraform の下限は 1.9.0 以上になる
-- Terraform 1.9.0 より前の版の呼び手と、決定2 の語を含む token をすでに使っている呼び手にとっては、公開契約を壊す変更である。後者は token を変えるので、決定の Context のとおり資源を作り直すことになる
-- 新しく `variable "project"` を持つ usecase は、決定5 の `validation` を足す。足さなければ `LY601` が落とす
+- A use case that receives the token calls `modules/project-token`, and its Terraform lower bound becomes 1.9.0 or later
+- For callers on Terraform versions before 1.9.0, and for callers already using a token that contains a word of decision 2, this is a change that breaks the public contract. The latter change the token, and so recreate resources, as the decision's Context states
+- A use case that newly has `variable "project"` adds the `validation` of decision 5. If it does not, `LY601` fails
 
-## 見直し条件
+## Conditions for revisiting
 
-- 主要なクラウドが加わるか、名前を変えたとき
-- 偽陽性が、利用者の token の選択を実際に妨げたとき
-- token に区切りの文字を持たせるとき
+- When a major cloud is added or changes its name
+- When false positives actually prevent a user from choosing a token
+- When the token is given a separator character

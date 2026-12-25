@@ -86,17 +86,6 @@ func Test_Validate(t *testing.T) {
 			require.NoError(t, Validate(ops))
 		})
 
-		t.Run("Codex の aws.codex と Claude の aws.any は同じ Pattern を持つ", func(t *testing.T) {
-			t.Parallel()
-			byID := map[string]Op{}
-			for _, op := range ops {
-				byID[op.ID] = op
-			}
-			require.Contains(t, byID, "aws.codex")
-			require.Contains(t, byID, "aws.any")
-			assert.Equal(t, byID["aws.codex"].Pattern, byID["aws.any"].Pattern)
-		})
-
 		t.Run("Claude の deny・ask の行は、どれも fixture にその行が判定を決める例を持ち、allow の行は静的な allow の例を持つ", checkValidateFixtureCoverage)
 	})
 
@@ -154,7 +143,8 @@ func checkValidateErrors(t *testing.T) {
 		{name: "理由が無い", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Deny, Unknown: Deny}}},
 		{name: "知らない Codex の判定", table: []Op{{ID: "x", Pattern: good.Pattern, Codex: Deny, Reason: "r"}}},
 		{name: "知らない Claude の判定", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Forbidden, Reason: "r"}}},
-		{name: "Unknown の無い deny", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Deny, Reason: "r"}}},
+		{name: "Unknown が Ask の deny", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Deny, Unknown: Ask, Reason: "r"}}},
+		{name: "Unknown が Ask の ask", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Ask, Unknown: Ask, Reason: "r"}}},
 		{name: "Unknown が Allow の ask", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Ask, Unknown: Allow, Reason: "r"}}},
 		{name: "条件を持つ allow", table: []Op{{ID: "x", Pattern: good.Pattern, Claude: Allow, Match: anyFlag{}, Reason: "r"}}},
 		{name: "判定の無い行の条件", table: []Op{{ID: "x", Pattern: good.Pattern, Codex: Forbidden, Match: anyFlag{}, Reason: "r"}}},

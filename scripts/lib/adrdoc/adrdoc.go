@@ -11,8 +11,8 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/mdscan"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/mdscan"
+	"scripts/lib/xerrors"
 )
 
 const (

@@ -51,8 +51,8 @@ func TestCovered(t *testing.T) {
 		{"ファイルは当たる glob で覆う", []string{"mise.toml"}, PathInput("mise.toml"), true},
 		{"ファイルはワイルドカードの glob でも覆う", []string{"mise.*"}, PathInput("mise.lock"), true},
 		{"ファイルは当たらない glob で覆わない", []string{"mise.lock"}, PathInput("mise.toml"), false},
-		{"ディレクトリは dir/** で覆う", []string{"scripts/egress/**"}, PathInput("scripts/egress/"), true},
-		{"ディレクトリは dir/* で覆わない", []string{"scripts/egress/*"}, PathInput("scripts/egress/"), false},
+		{"ディレクトリは dir/** で覆う", []string{"scripts/toolchain/egress/**"}, PathInput("scripts/toolchain/egress/"), true},
+		{"ディレクトリは dir/* で覆わない", []string{"scripts/toolchain/egress/*"}, PathInput("scripts/toolchain/egress/"), false},
 		{"どこでもの名前は **/*字面 で覆う", []string{"**/*.tf"}, Input{Name: "*.tf", Kind: InputAnywhere, Target: ".tf"}, true},
 		{"どこでもの名前は見本の名前で覆わない", []string{"**/x.tf"}, Input{Name: "*.tf", Kind: InputAnywhere, Target: ".tf"}, false},
 		{"空の名前は覆わない", []string{"**"}, Input{Name: "空", Kind: InputAnywhere}, false},
@@ -137,7 +137,7 @@ func TestRunInputs(t *testing.T) {
 		got, err := RunInputs(repo, "x.yaml")
 		require.NoError(t, err)
 		assert.Equal(t, PathInputs(
-			File, ".github/workflows/pr-gate.yaml", ".github/workflows/x.yaml",
+			File, ".github/workflows/x.yaml",
 			".github/actions/setup-mise/", ".github/actions/upsert-pr-comment/", ".github/actions/go-modules/",
 			"Makefile", ".makefiles/", "mise.toml", "mise.lock", "scripts/go.mod", "scripts/go.sum",
 		), got)
@@ -237,7 +237,7 @@ func TestGlobInput(t *testing.T) {
 func TestGoToolInputs(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, PathInputs("scripts/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("egress"))
+	assert.Equal(t, PathInputs("scripts/toolchain/egress/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum"), GoToolInputs("toolchain/egress"))
 }
 
 func TestCheckInputs(t *testing.T) {
@@ -304,6 +304,26 @@ func TestCheckCoverage(t *testing.T) {
 		err := CheckCoverage(repo, "c", PathInput("tool.toml"))
 		require.ErrorIs(t, err, ErrCoverage)
 		assert.Contains(t, err.Error(), "Makefile")
+	})
+
+	t.Run("workflow のパスは自分のファイルだけを覆えば足りる", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml": wf,
+			File:                       body(`[".github/settings/checks.json", ".github/workflows/x.yaml", "Makefile", ".makefiles/**"]`),
+		})
+		require.NoError(t, CheckCoverage(repo, "c"))
+	})
+
+	t.Run("検査の宣言だけを覆わなければ、それを名指す ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml": wf,
+			File:                       body(`[".github/workflows/x.yaml", "Makefile", ".makefiles/**"]`),
+		})
+		err := CheckCoverage(repo, "c")
+		require.ErrorIs(t, err, ErrCoverage)
+		assert.Contains(t, err.Error(), File)
 	})
 
 	t.Run("宣言を読めなければ ErrDecl", func(t *testing.T) {

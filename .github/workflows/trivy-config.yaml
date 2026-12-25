@@ -10,11 +10,28 @@ name: Config Scan
 # is the security-policy layer over them.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: trivy-config-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   trivy-config:
@@ -22,7 +39,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -220,6 +237,7 @@ jobs:
           exit 0
         shell: bash
 
+      # github-code-security:begin
       # Its own category so misconfiguration alerts stay separable from the
       # dependency findings uploaded under trivy-fs.
       - name: Upload Trivy config SARIF to code scanning
@@ -229,6 +247,7 @@ jobs:
         with:
           sarif_file: trivy-config.sarif
           category: trivy-misconfig
+      # github-code-security:end
 
       # Accepted exceptions live in .trivyignore.yaml, pinned per path.
       # A non-zero exit with no finding counted is the canary or trivy itself failing.

@@ -1,7 +1,7 @@
 // Package egressdecl は egress の宣言（.github/egress.toml）と、それが名指す木（workflow・ci.mk・Terraform の設定）を読む。
 //
 // 宣言の解析と検証、ジョブの実効の許可リストの展開、ジョブと root の対応、root が型を通して呼ぶ宛先の展開を持つ。
-// 宣言の読み方を、workflow を書き換える生成器（scripts/egress）の外からも同じ形で使えるように、ここ1か所に置く。
+// 宣言の読み方を、workflow を書き換える生成器（scripts/toolchain/egress）の外からも同じ形で使えるように、ここ1か所に置く。
 package egressdecl
 
 import (
@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // scalarKeys はスカラーで書くキー。それ以外のキーは配列で書く。
@@ -184,6 +184,36 @@ var regionTemplateRe = regexp.MustCompile(`\{([^{}]*)\}`)
 // expandRegionSets は class・job の extra・type の宛先の `{<name>}` を、region_set の各 region に展開する。
 // 未知の集合、使われない集合、空の集合、region の形でない要素、1 つの宛先に 2 つ以上の `{}` を拒む。
 func (s *Decl) expandRegionSets() error {
+	if err := s.validateRegionSets(); err != nil {
+		return err
+	}
+	used := map[string]bool{}
+	var err error
+	for _, name := range sortedKeys(s.classes) {
+		if s.classes[name].hosts, err = s.expandHosts("class "+name, s.classes[name].hosts, used); err != nil {
+			return err
+		}
+	}
+	for _, key := range s.jobOrder {
+		if s.jobs[key].extra, err = s.expandHosts("job "+key, s.jobs[key].extra, used); err != nil {
+			return err
+		}
+	}
+	for _, name := range s.typeOrder {
+		if s.types[name].hosts, err = s.expandHosts("type "+name, s.types[name].hosts, used); err != nil {
+			return err
+		}
+	}
+	for _, name := range sortedKeys(s.regionSets) {
+		if !used[name] {
+			return xerrors.Wrap(errSSOTRegionSet, name+"（どの宛先も使いません。"+File+" から削除してください）")
+		}
+	}
+	return nil
+}
+
+// validateRegionSets は、どの region_set も空でなく、要素がすべて region の形であることを確かめます。
+func (s *Decl) validateRegionSets() error {
 	for name, rs := range s.regionSets {
 		if len(rs.regions) == 0 {
 			return xerrors.Wrap(errSSOTRegionSet, name+": regions が空です")
@@ -194,56 +224,37 @@ func (s *Decl) expandRegionSets() error {
 			}
 		}
 	}
-	used := map[string]bool{}
-	expand := func(owner string, hosts []string) ([]string, error) {
-		var out []string
-		for _, h := range hosts {
-			m := regionTemplateRe.FindAllStringSubmatchIndex(h, -1)
-			if len(m) == 0 {
-				out = append(out, h)
-				continue
-			}
-			if len(m) > 1 {
-				return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（{} は 1 つだけ）")
-			}
-			name := h[m[0][2]:m[0][3]]
-			rs, ok := s.regionSets[name]
-			if !ok {
-				return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（region_set "+name+" がありません）")
-			}
-			used[name] = true
-			for _, r := range rs.regions {
-				out = append(out, h[:m[0][0]]+r+h[m[0][1]:])
-			}
-		}
-		// 展開した宛先と、同じリストのリテラルの宛先の重複を拒む（requireUnique と同じ理由）。
-		if err := requireUnique(out); err != nil {
-			return nil, xerrors.Wrap(err, owner)
-		}
-		return out, nil
-	}
-	var err error
-	for _, name := range sortedKeys(s.classes) {
-		if s.classes[name].hosts, err = expand("class "+name, s.classes[name].hosts); err != nil {
-			return err
-		}
-	}
-	for _, key := range s.jobOrder {
-		if s.jobs[key].extra, err = expand("job "+key, s.jobs[key].extra); err != nil {
-			return err
-		}
-	}
-	for _, name := range s.typeOrder {
-		if s.types[name].hosts, err = expand("type "+name, s.types[name].hosts); err != nil {
-			return err
-		}
-	}
-	for _, name := range sortedKeys(s.regionSets) {
-		if !used[name] {
-			return xerrors.Wrap(errSSOTRegionSet, name+"（どの宛先も使いません。"+File+" から削除してください）")
-		}
-	}
 	return nil
+}
+
+// expandHosts は、owner の宛先 hosts の `{<name>}` を region_set の各 region に展開して返し、使った集合の名前を used に
+// 記します。未知の集合、1 つの宛先に 2 つ以上の `{}`、展開した宛先とリテラルの宛先の重複を拒む。
+func (s *Decl) expandHosts(owner string, hosts []string, used map[string]bool) ([]string, error) {
+	var out []string
+	for _, h := range hosts {
+		m := regionTemplateRe.FindAllStringSubmatchIndex(h, -1)
+		if len(m) == 0 {
+			out = append(out, h)
+			continue
+		}
+		if len(m) > 1 {
+			return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（{} は 1 つだけ）")
+		}
+		name := h[m[0][2]:m[0][3]]
+		rs, ok := s.regionSets[name]
+		if !ok {
+			return nil, xerrors.Wrap(errSSOTRegionSet, owner+": "+h+"（region_set "+name+" がありません）")
+		}
+		used[name] = true
+		for _, r := range rs.regions {
+			out = append(out, h[:m[0][0]]+r+h[m[0][1]:])
+		}
+	}
+	// 展開した宛先と、同じリストのリテラルの宛先の重複を拒む（requireUnique と同じ理由）。
+	if err := requireUnique(out); err != nil {
+		return nil, xerrors.Wrap(err, owner)
+	}
+	return out, nil
 }
 
 // stripComment は行末コメントを落とす。値のクオート内に `#` は現れない前提。
@@ -398,23 +409,8 @@ func (s *Decl) validate() error {
 		s.baseIPs = base.ips
 	}
 	for name, c := range s.classes {
-		if len(c.ips) > 0 && name != "base" {
-			return xerrors.Wrap(errSSOTIPScope, name)
-		}
-		for _, ip := range c.ips {
-			if err := validateIP(ip); err != nil {
-				return xerrors.Wrap(err, name)
-			}
-		}
-		for _, h := range c.hosts {
-			if err := validateDomain(h); err != nil {
-				return xerrors.Wrap(err, name)
-			}
-		}
-		for _, inc := range c.includes {
-			if _, ok := s.classes[inc]; !ok {
-				return xerrors.Wrap(errSSOTUnknownClass, name+" includes "+inc)
-			}
+		if err := s.validateClass(name, c); err != nil {
+			return err
 		}
 	}
 	for _, key := range s.jobOrder {
@@ -428,17 +424,49 @@ func (s *Decl) validate() error {
 		}
 	}
 	for _, name := range s.typeOrder {
-		prefix := typePrefixRe.MatchString(name)
-		if !prefix && !typeNameRe.MatchString(name) {
-			return xerrors.Wrap(errSSOTTypeName, name)
+		if err := s.validateType(name); err != nil {
+			return err
 		}
-		if prefix && len(s.types[name].hosts) == 0 {
-			return xerrors.Wrap(errSSOTTypeHosts, name)
+	}
+	return nil
+}
+
+// validateClass は、クラス name の ips が base だけにあって loopback の範囲に収まり、宛先がドメイン名の形で、includes が
+// 定義されたクラスを名指すことを確かめます。
+func (s *Decl) validateClass(name string, c *class) error {
+	if len(c.ips) > 0 && name != "base" {
+		return xerrors.Wrap(errSSOTIPScope, name)
+	}
+	for _, ip := range c.ips {
+		if err := validateIP(ip); err != nil {
+			return xerrors.Wrap(err, name)
 		}
-		for _, h := range s.types[name].hosts {
-			if err := validateDomain(h); err != nil {
-				return xerrors.Wrap(err, "type "+name)
-			}
+	}
+	for _, h := range c.hosts {
+		if err := validateDomain(h); err != nil {
+			return xerrors.Wrap(err, name)
+		}
+	}
+	for _, inc := range c.includes {
+		if _, ok := s.classes[inc]; !ok {
+			return xerrors.Wrap(errSSOTUnknownClass, name+" includes "+inc)
+		}
+	}
+	return nil
+}
+
+// validateType は、type name が型名か型の接頭辞の形で、接頭辞なら宛先を持ち、宛先がドメイン名の形であることを確かめます。
+func (s *Decl) validateType(name string) error {
+	prefix := typePrefixRe.MatchString(name)
+	if !prefix && !typeNameRe.MatchString(name) {
+		return xerrors.Wrap(errSSOTTypeName, name)
+	}
+	if prefix && len(s.types[name].hosts) == 0 {
+		return xerrors.Wrap(errSSOTTypeHosts, name)
+	}
+	for _, h := range s.types[name].hosts {
+		if err := validateDomain(h); err != nil {
+			return xerrors.Wrap(err, "type "+name)
 		}
 	}
 	return nil

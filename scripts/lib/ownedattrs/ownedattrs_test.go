@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"scripts/lib/mdscan"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const header = "    | resource type | 属性 | 発火側が行う操作 |\n    | --- | --- | --- |\n"
+const header = "    | resource type | Attribute | Operation the triggering side performs |\n    | --- | --- | --- |\n"
 
 func doc(rows ...string) string {
 	return "## Decision\n\n20. 次の一覧に限る。\n\n" + header + strings.Join(rows, "") + "\n    後の段落。\n"
@@ -65,7 +67,7 @@ func TestParse(t *testing.T) {
 			"本文が空":                            {"", ErrNoTable},
 			"表が2つある":                          {doc(rowECS) + "\n" + doc(rowOrg), ErrNoTable},
 			"表が0行":                            {doc(), ErrEmpty},
-			"区切りの行が無い":                        {"    | resource type | 属性 | 発火側が行う操作 |\n" + rowECS, ErrMalformed},
+			"区切りの行が無い":                        {"    | resource type | Attribute | Operation the triggering side performs |\n" + rowECS, ErrMalformed},
 			"列が2つしかない":                        {doc("    | `aws_ecs_service` | `task_definition` |\n"), ErrMalformed},
 			"resource type が inline code でない": {doc("    | aws_ecs_service | `task_definition` | x |\n"), ErrMalformed},
 			"属性が inline code でない":             {doc("    | `aws_ecs_service` | task_definition | x |\n"), ErrMalformed},
@@ -76,8 +78,8 @@ func TestParse(t *testing.T) {
 			"組が重複する":                          {doc(rowECS, rowECS), ErrMalformed},
 			"HTML コメントが閉じない":                  {"<!--\n" + doc(rowECS), ErrMalformed},
 			"表の途中で行が | で始まらない":                {doc(rowECS, "    `aws_x` | `y` | z |\n", rowOrg), ErrMalformed},
-			"見出しの列名が違う":                       {strings.Replace(doc(rowECS), "| 属性 |", "| 属性名 |", 1), ErrNoTable},
-			"見出しに列が足されている":                    {strings.Replace(doc(rowECS), "| 発火側が行う操作 |", "| 発火側が行う操作 | 備考 |", 1), ErrNoTable},
+			"見出しの列名が違う":                       {strings.Replace(doc(rowECS), "| Attribute |", "| Attribute name |", 1), ErrNoTable},
+			"見出しに列が足されている":                    {strings.Replace(doc(rowECS), "| Operation the triggering side performs |", "| Operation the triggering side performs | Notes |", 1), ErrNoTable},
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {
 				t.Parallel()
@@ -252,5 +254,83 @@ func Test_codeCell(t *testing.T) {
 				require.ErrorIs(t, err, ErrMalformed)
 			})
 		}
+	})
+}
+
+func Test_headerAt(t *testing.T) {
+	t.Parallel()
+
+	lines := func(texts ...string) []mdscan.Line {
+		out := make([]mdscan.Line, len(texts))
+		for i, text := range texts {
+			out[i] = mdscan.Line{Number: i + 1, Text: text}
+		}
+		return out
+	}
+	const head = "  | resource type | Attribute | Operation the triggering side performs |"
+
+	t.Run("見出しの行の位置を返す", func(t *testing.T) {
+		t.Parallel()
+		at, err := headerAt(lines("x", head, "| --- | --- | --- |"))
+		require.NoError(t, err)
+		assert.Equal(t, 1, at)
+	})
+
+	t.Run("見出しが無ければ ErrNoTable", func(t *testing.T) {
+		t.Parallel()
+		_, err := headerAt(lines("x"))
+		require.ErrorIs(t, err, ErrNoTable)
+	})
+
+	t.Run("見出しが2つなら ErrNoTable で両方の行を名指す", func(t *testing.T) {
+		t.Parallel()
+		_, err := headerAt(lines(head, "x", head))
+		require.ErrorIs(t, err, ErrNoTable)
+		assert.Contains(t, err.Error(), "1 行目と 3 行目")
+	})
+}
+
+func Test_parseRows(t *testing.T) {
+	t.Parallel()
+
+	rows := func(texts ...string) []mdscan.Line {
+		out := make([]mdscan.Line, len(texts))
+		for i, text := range texts {
+			out[i] = mdscan.Line{Number: 10 + i, Text: text}
+		}
+		return out
+	}
+
+	t.Run("空行の手前までの行を書かれた順に組にする", func(t *testing.T) {
+		t.Parallel()
+		got, err := parseRows(rows(rowECS, rowOrg, "", "| x |"))
+		require.NoError(t, err)
+		assert.Equal(t, []Pair{{"aws_ecs_service", "task_definition"}, {"aws_organizations_organization", "aws_service_access_principals"}}, got)
+	})
+
+	t.Run("行が無ければ ErrEmpty", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRows(rows(""))
+		require.ErrorIs(t, err, ErrEmpty)
+	})
+
+	t.Run("表の行でない行は ErrMalformed で行を名指す", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRows(rows(rowECS, "後の段落"))
+		require.ErrorIs(t, err, ErrMalformed)
+		assert.Contains(t, err.Error(), "11 行目")
+	})
+
+	t.Run("読めない行は ErrMalformed で行を名指す", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRows(rows("| a | b |"))
+		require.ErrorIs(t, err, ErrMalformed)
+		assert.Contains(t, err.Error(), "10 行目")
+	})
+
+	t.Run("重複した組は ErrMalformed", func(t *testing.T) {
+		t.Parallel()
+		_, err := parseRows(rows(rowECS, rowECS))
+		require.ErrorIs(t, err, ErrMalformed)
 	})
 }

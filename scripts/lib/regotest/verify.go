@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Entry は `opa test -f json` の1要素です。duration はナノ秒です。

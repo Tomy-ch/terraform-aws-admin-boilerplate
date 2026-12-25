@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/fakeexec"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/fakeexec"
+	"scripts/lib/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"

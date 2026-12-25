@@ -46,9 +46,9 @@ func swap(t *testing.T, uid int, env string, look func(string) (string, error)) 
 	return &fakeReporter{}
 }
 
-// 既定値が本物を指していることを、実際の syscall と突き合わせて見ます。差し替え可能に
-// したことで、既定値を書き間違えても全部緑になる余地が生まれるため。
-func Test_外界の既定値(t *testing.T) { //nolint:paralleltest // パッケージ変数を読む
+// TestExternalDefaults は、geteuid・getenv・lookPath の既定値が、os と os/exec の実物と同じ結果を返すことを確かめます。
+// ほかのテストは3つを差し替えるので、既定値を書き間違えても緑のままになる。
+func TestExternalDefaults(t *testing.T) { //nolint:paralleltest // パッケージ変数を読む
 	assert.Equal(t, os.Geteuid(), geteuid(), "geteuid が os.Geteuid を指していない")
 	assert.Equal(t, os.Getenv("PATH"), getenv("PATH"), "getenv が os.Getenv を指していない")
 

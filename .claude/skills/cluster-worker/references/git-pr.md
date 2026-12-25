@@ -1,144 +1,162 @@
-# git と PR（worker）
+# git and PRs (worker)
 
-`/cluster-worker` §2・§3 の詳細である。禁止（force push・rebase・amend の後の push・保護ブランチの checkout）は
-`AGENTS.md` *Git 規約* が持つ。commit message の検査は `commitlint.config.js` が持つ。make の target の呼び方（ai- の形と、
-成功のときに何も出さないので件数はログで読むこと）は `.claude/skills/cluster-worker/references/checks.md` の冒頭が持つ。
+This is the detail of `/cluster-worker` §2 and §3. The prohibitions (force push, rebase, push after amend, checkout of a
+protected branch) are owned by `AGENTS.md` *Git conventions*. The commit message check is owned by
+`commitlint.config.js`. How to call make targets (the ai- form, and reading counts from the log because it prints nothing
+on success) is owned by the opening of `.claude/skills/cluster-worker/references/checks.md`.
 
-## 1. branch と worktree
+## 1. Branches and worktrees
 
-- branch は今の origin のリリース線（`make base-branch`）から切る。待機していた古い branch は、使う前に
-  リリース線を取り込み直す。
-- 同じ worktree で続きの PR を切るときは、上流を保護ブランチにしない。
+- Cut the branch from the current origin release line (`make base-branch`). Before using an old branch that has been
+  waiting, merge the release line into it again.
+- When you cut a follow-up PR in the same worktree, do not make a protected branch its upstream.
 
   ```sh
   git switch --no-track -c <新しい branch> "origin/$(make -s base-branch)"
   git push -u origin <新しい branch>
   ```
 
-- worktree を作り直すと、`tmp/` の前の回のレビューの記録を失う。要るなら先に写す。
-- worktree の隔離の下では、別の worktree へ cd する複合の git コマンドや `git worktree add` が止められる。
-  EnterWorktree の path で木を移ってから単発のコマンドに分けて打つか、隔離を抜けて（ExitWorktree の keep）から
-  `git worktree add -b <branch> <path> origin/<線>` → `git branch --unset-upstream` と打つ。
-- 昇格が走っている間に `git fetch origin` を全体に打つと、デプロイブランチの ref が「cannot lock ref」で落ち、
-  続く `make base-branch` が空を返すことがある。要る線だけを fetch する。
-- worktree を `rsync` などで写すと、`.git` は gitdir を指す1行のファイルなので、写しの中の git 操作が**元の
-  worktree の index** を書き換える。写すときは `.git` を外す（git が要るなら写しで `git init`）。木の写しが要る
-  確かめは `git archive HEAD | tar -x -C <置き場>` で作る。
+- Recreating a worktree loses the previous round's review records in `tmp/`. Copy them first if you need them.
+- Under worktree isolation, compound git commands that cd into another worktree, and `git worktree add`, are blocked.
+  Either move into the tree with the EnterWorktree path and split the work into single commands, or leave isolation
+  (ExitWorktree with keep) and run `git worktree add -b <branch> <path> origin/<line>` → `git branch --unset-upstream`.
+- Running `git fetch origin` for everything while a promotion is running can make the deployment branch ref fail with
+  "cannot lock ref", and the following `make base-branch` can then return empty. Fetch only the lines you need.
+- When you copy a worktree with `rsync` or similar, `.git` is a one-line file pointing at the gitdir, so git operations
+  inside the copy rewrite **the original worktree's index**. Remove `.git` when copying (run `git init` in the copy if
+  it needs git). For checks that need a copy of the tree, build it with `git archive HEAD | tar -x -C <destination>`.
 
-## 2. commit
+## 2. Commits
 
-- `/commit` は各 commit を `--no-verify` で作り、最後に hook の全体を1回走らせる（Step 6）。クラスタで所有者の常設の
-  答えがあるときは Step 6 を走らせない（`/cluster-bootstrap` §2）。単独の窓では `/commit` の手順どおりに走らせる。
-- **件名の prefix の直後に issue 番号を置かない。** `Fix: #N` は閉じるキーワードとして読まれ、既定のブランチへの
-  merge で issue が閉じる。番号は後ろへ回す（「Fix: …の…（#N）」）。commit の本文にも `Closes #N` を書かず、
-  `Refs #N` にする。閉じるのは PR 本文の `Closes` だけ。
-- リリース線を取り込む merge commit は、既定の件名のまま（`git commit --no-verify --no-edit`）。`Merge: …` の
-  ような自作の件名は commitlint が型として落とす。merge の中の追加の直しは、本文に書くか型つきの別の commit に。
-- commit の本文に誤りを書いても amend しない。正しい事実を PR 本文に書く。
-- 未 push の branch に入れてはいけない値（秘密の形の値、抑止を要る形）が入ったら、同じ base から新しい branch を
-  切り、`git checkout <古い> -- <paths>` か `git cherry-pick -n` で役割ごとに積み直す。古い方を消す前に、
-  `git diff <古い> <新しい>` が空なことと、古い branch が origin に無いことを確かめる。全履歴の秘密の走査は
-  ローカルの全 ref を読むので、古い branch が残る限り0件にならない。
+- `/commit` creates each commit with `--no-verify` and runs the whole hook set once at the end (Step 6). In a cluster,
+  when the owner has a standing answer, do not run Step 6 (`/cluster-bootstrap` §2). In a single window, run it as the
+  `/commit` procedure says.
+- **Do not put an issue number right after the subject prefix.** `Fix: #N` is read as a closing keyword, and the issue
+  closes on merge into the default branch. Move the number to the end ("Fix: …の…（#N）"). Do not write `Closes #N` in
+  the commit body either; write `Refs #N`. Only `Closes` in the PR body closes an issue.
+- Keep the default subject for a merge commit that merges in the release line
+  (`git commit --no-verify --no-edit`). commitlint rejects a home-made subject such as `Merge: …` as a type. Put extra
+  fixes made inside the merge in the body, or in a separate typed commit.
+- Do not amend even when a commit body contains a mistake. Write the correct fact in the PR body.
+- If a value that must not go in (a secret-shaped value, a shape that would need a suppression) gets into an unpushed
+  branch, cut a new branch from the same base and restack by role with `git checkout <old> -- <paths>` or
+  `git cherry-pick -n`. Before deleting the old one, confirm that `git diff <old> <new>` is empty and that the old
+  branch is not on origin. The full-history secret scan reads all local refs, so it never reaches zero while the old
+  branch remains.
 
-## 3. push
+## 3. Push
 
-- push は `RUNNER_MODE=host git push -u origin <branch>`。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、
-  綴りを違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になって
-  いない。
-- pre-push が「bad revision」で落ちたら、ローカルに base の branch が無い。`git branch <base> origin/<base>`。
-- **pre-push が落ちたら、打ち直す前にログを残す。** `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1` を
-  打ち、どの段が落ちたかを読んでから打ち直す。理由が分からないまま通すと、検査を飛ばしたのと見分けがつかない。
-  報告に `--no-verify` も `LEFTHOOK=0` も付けていないことと、ログのパスを書く。
-- docker の network の枯渇（`all predefined address pools have been fully subnetted`）で落ちたら、統括に知らせる。
-- リモートの branch を消すときは、リリース線の先頭に近い worktree から push する（リポジトリ直下の bare や古い
-  worktree からは pre-push が落ちる。不具合ではない）。
+- Push with `RUNNER_MODE=host git push -u origin <branch>`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`);
+  if you misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are
+  not on host.
+- If pre-push fails with "bad revision", the base branch is missing locally. Run `git branch <base> origin/<base>`.
+- **When pre-push fails, keep the log before retrying.** Run
+  `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1`, read which stage failed, then retry. Getting it through
+  without knowing why is indistinguishable from skipping the check. In the report, state that you used neither
+  `--no-verify` nor `LEFTHOOK=0`, and give the log path.
+- If it fails on docker network exhaustion (`all predefined address pools have been fully subnetted`), tell the lead.
+- When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
+  repository at the repository root or from an old worktree. This is not a bug).
 
-## 4. PR の本文
+## 4. PR body
 
-- 日本語。`.github/pull_request_template.md` に従う（`/submit-pr`）。公開の文面の走査は `/cluster-worker` §7。
-- **閉じる issue は本文に `Closes #N` を書く。** 書かないと merge しても閉じない。キーワードが効くのは base が
-  既定のブランチのときだけで、既定でない base では Development の手動の紐付けと merge の後の手動の close が要る。
-  紐付けは `gh pr view <PR> --json closingIssuesReferences` で照らす。
-- 決定の出どころは決まった字面で書く（`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
-- エージェントの設定ファイル（`.claude/`・`.codex/`）に1行でも触れたら、「下した決定」に、触れた行と振る舞いを
-  変えないことを書く。
-- 別の PR の merge が前提の PR は、本文の頭に「#N の merge の後に merge します」と書き、merge 可の報告にも順を
-  添える。前提の節が base に無いという指摘は、merge の順で解けるなら直さず、理由を本文に書く。
-- 宛先が付け替わったら、本文の宛先の行と前提の記述を直す。
-- **push せずに本文だけ直すときは、いまの本文を取ってから直す。** 手元の下書きから戻すと、後から書かれたものを
-  消す。
+- Japanese. Follow `.github/pull_request_template.md` (`/submit-pr`). The public-text scan is `/cluster-worker` §7.
+- **Write `Closes #N` in the body for the issue it closes.** Without it, the issue does not close on merge. The keyword
+  works only when the base is the default branch; with a non-default base, a manual Development link and a manual close
+  after the merge are needed. Check the link with `gh pr view <PR> --json closingIssuesReferences`.
+- Write the source of a decision in the fixed wording
+  (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
+- If you touch even one line of an agent configuration file (`.claude/`, `.codex/`), write under "下した決定" the lines
+  you touched and that they do not change behavior.
+- For a PR that depends on another PR being merged, write "#N の merge の後に merge します" at the top of the body, and add
+  the order to the `merge 可` report too. If a review says the prerequisite section is not in the base, and the merge order
+  resolves it, do not fix it; write the reason in the body.
+- When the target branch is changed, fix the target line and the prerequisite statements in the body.
+- **When you edit only the body without pushing, fetch the current body first and then edit it.** Restoring from a local
+  draft erases what others wrote later.
 
   ```sh
   gh pr view <PR> --json body -q .body > <scratchpad>/body.md
   gh pr edit <PR> --body-file <scratchpad>/body.md
   ```
 
-- 本文を直すと PR Gate が走り直し、進行中の run は cancelled になる。push の直後に本文を直すと、新しい head の run が
-  2本起動して片方が取り消される。**本文は push の前に直しておく**か、CI の結果を読んでから1回にまとめて直す。直した後は
-  新しい run が緑になってから merge 可を送る。
-- `gh pr view` も `gh issue view` も `--comments` と `--json` を同時に使えない。コメントは `--json comments` で読む。
+- Editing the body re-runs PR Gate, and the run in progress is cancelled. Editing the body right after a push starts two
+  runs for the new head and one is cancelled. **Edit the body before the push**, or edit it once, all together, after
+  reading the CI results. After editing, send `merge 可` only once the new run is green.
+- Neither `gh pr view` nor `gh issue view` can use `--comments` and `--json` together. Read comments with
+  `--json comments`.
 
-## 5. CI を追う
+## 5. Chasing CI
 
-- CI の判定の読み方は `/cluster-worker` §3。
-- 落ちたら失敗した step のログを読む。全体のログを引かない。
-  - 進行中の run の失敗を早く読むには job 単位で引く（`gh run view --log-failed` は run の完了まで読めない）。
+- How to read the CI verdict is `/cluster-worker` §3.
+- When it fails, read the failed step's log. Do not pull the whole log.
+  - To read a failure in a run in progress early, pull it per job (`gh run view --log-failed` cannot read until the run
+    completes).
 
     ```sh
     gh api repos/<owner>/<repo>/actions/jobs/<id>/logs --allow-escape-sequences | sed 's/\x1b\[[0-9;]*m//g' | rg '<語>'
     ```
 
-  - step ごとの conclusion を先に `gh api repos/<owner>/<repo>/actions/jobs/<id>` で見てから引く。
-- 同じ SHA で PR Gate が2本起動し、片方が cancelled になって gate が赤を残すことがある。手で走らせ直さず、head の SHA の
-  最新の run の success で判定する（`/cluster-worker` §3）。
-- 一時的な失敗（runner の準備の失敗、道具の取得の「error sending request」、Go のテストの揺らぎ）は、
-  `gh run rerun <run> --failed` で通るかを見てから原因を調べる。
-- skip は path で選ばれなかった検査である。差分が触る検査が pass かを名指しで確かめて報告する。
-- PR の checks の Trivy が NEUTRAL で「configuration not found」と出るのは、paths で trivy の走査が走らず code scanning が
-  比べる相手を持たないという注記で、所見ではない。PR のコメントに所見が無いことを確かめて、そう書く。
-- 新しい usecase・tree の検査・規則を持つ package を足す PR は、`.github/settings/release-checks.json` への追加も
-  要る（`release-checks-lint` が名指しで落とす）。
-- CI を待つ背景の仕掛けは head の SHA で止める。push のたびに新しい head で立て直す。
+  - Look at each step's conclusion first with `gh api repos/<owner>/<repo>/actions/jobs/<id>`, then pull the log.
+- Two PR Gate runs can start on the same SHA, and one is cancelled and leaves the gate red. Do not re-run by hand; judge
+  by the success of the latest run for the head SHA (`/cluster-worker` §3).
+- For transient failures (runner preparation failure, "error sending request" when fetching a tool, Go test flakiness),
+  first see whether `gh run rerun <run> --failed` passes, then investigate the cause.
+- A skip is a check not selected by path. Confirm by name that the checks the diff touches passed, and report that.
+- When Trivy in the PR checks shows NEUTRAL with "configuration not found", it is a note that the trivy scan did not run
+  by paths and code scanning has nothing to compare against; it is not a finding. Confirm that the PR comments have no
+  findings, and write so.
+- A PR that adds a new usecase, a tree check, or a package that holds rules also needs an addition to
+  `.github/settings/release-checks.json` (`release-checks-lint` fails it by name).
+- Stop the background mechanism that waits for CI by head SHA. Rebuild it for the new head on every push.
 
-## 6. リリース線の取り込み
+## 6. Merging in the release line
 
-- 取り込みは merge で（rebase しない）。衝突は `/resolve-merge` で解く。生成物は手で直さず、作り直す。
-- 束の中で先の PR と衝突して DIRTY になったら、統括から取り込みを頼まれる。
-- 新しいリリース線へ宛先を付け替えた後は、`origin/<新しい線>` を merge で取り込む。宛先を変えただけでは merge ref
-  は古い base のまま。`promotion-compat` が緑なのを確かめてから merge 可を出し直す。
-- 隣り合う段落を相手と自分がそれぞれ消していて衝突したら、両方を消して空行を1つにそろえ、どちらの字面も
-  残っていないことを `rg` で確かめる。
-- `AGENTS.md` の同じ項を相手の PR も書き換えていたら、リリース線側の新しい字面を採り、自分の意図だけを当て直す。
-- merge の途中で自分の直しを別の commit に分けたいときに、`git restore --staged` で外さない（取り込んだ側の
-  そのファイルの内容が merge の commit から抜ける）。merge は解消だけで commit し、直しは後に足す。
-- 長い1行の表が衝突したら、`git checkout --conflict=diff3` で三者の版を出し、句読点で区切って `git merge-file`
-  に掛けると機械で解けることが多い。区切りの印に NUL を使わない（binary と見なされる）。
-- `docker/images-pin.toml` が衝突したら、`git checkout --theirs` で base 側を取ってから `make pin-images-resolve`（ai- で
-  包めない target なので素で呼ぶ）と `make ai-pin-images-apply` を走らせる。続けて `make ai-versions-check`・
-  `make ai-egress-check`・`make ai-pin-actions-check`。結果はそれぞれ `tmp/ai-logs/` の下のログで読む。
-- 取り込んだ新しい入口やテストが、自分の PR が外したもの（宣言の欄・fixture・address）を読んでいないかを、
-  衝突が無くても `rg` で探す。
-- 「相手の PR が消すので merge の順で解く」とした行は、取り込んだ後に消えたことと、置き換わった節が自分の
-  前提に頼っていないことを確かめ、本文の記述を事実に直す。
-- 衝突の解消や取り込みで機能・テストの意味を変える直しを積んだら、merge 可の前にその直しだけをレビューに掛ける。
+- Merge it in (do not rebase). Resolve conflicts with `/resolve-merge`. Do not fix generated files by hand; regenerate
+  them.
+- When a PR conflicts with an earlier PR in the batch and becomes DIRTY, the lead asks you to merge in.
+- After retargeting to a new release line, merge in `origin/<new-line>`. Changing the target alone leaves the merge ref
+  on the old base. Confirm that `promotion-compat` is green before sending `merge 可` again.
+- If adjacent paragraphs were each deleted by the other side and by you and they conflict, delete both, normalize to a
+  single blank line, and confirm with `rg` that neither wording remains.
+- If the other PR also rewrote the same item of `AGENTS.md`, take the new wording from the release line side and
+  reapply only your intent.
+- When you want to split your own fixes into a separate commit in the middle of a merge, do not unstage them with
+  `git restore --staged` (the merged-in side's content of that file drops out of the merge commit). Commit the merge
+  with the resolution only, and add the fixes after.
+- When a table on one long line conflicts, bring up the three versions with `git checkout --conflict=diff3`, split them
+  at punctuation, and run `git merge-file`; this often resolves it mechanically. Do not use NUL as the split marker
+  (the file is treated as binary).
+- When `docker/images-pin.toml` conflicts, take the base side with `git checkout --theirs`, then run
+  `make pin-images-resolve` (a target that cannot be wrapped in ai-, so call it bare) and `make ai-pin-images-apply`.
+  Then run `make ai-versions-check`, `make ai-egress-check` and `make ai-pin-actions-check`. Read each result from its
+  log under `tmp/ai-logs/`.
+- Even without a conflict, search with `rg` whether the new entry points or tests you merged in read what your PR removed
+  (declaration fields, fixtures, addresses).
+- For lines you settled as "the other PR deletes it, so resolve it by merge order", confirm after merging in that they are
+  gone and that the replacing section does not depend on your premise, then correct the statement in the body to the
+  facts.
+- If you stacked a fix that changes the meaning of a feature or a test while resolving conflicts or merging in, put just
+  that fix through review before `merge 可`.
 
-## 7. 片付け
+## 7. Cleanup
 
-- クラスタでの worktree の片付けは `/cluster-worker` §10。
-- `/submit-pr` の後は、その worktree の compose project の network（`<worktree 名>_default`）を消す（`/submit-pr` の
-  Step 10）。prune で他の窓の分まで消さない。
-- ADR の字面の承認より先に実装の commit を積んでしまったら（`/cluster-worker` §2 の後の段落に反する）、base から新しい branch を切り、承認済みの ADR の
-  commit を先頭に置いてから実装の commit を cherry-pick する。古い branch は統括の了承を得てから消す。
+- Worktree cleanup in a cluster is `/cluster-worker` §10.
+- After `/submit-pr`, delete the network of that worktree's compose project (`<worktree-name>_default`) (Step 10 of
+  `/submit-pr`). Do not prune, which would also delete other windows' networks.
+- If you stacked implementation commits before the ADR wording was approved (against the paragraph after the list in
+  `/cluster-worker` §2), cut a new branch from the base, put the approved ADR commit first, then cherry-pick the
+  implementation commits. Delete the old branch only after the lead agrees.
 
-## 8. gh の落とし穴
+## 8. gh pitfalls
 
-- `gh run list --workflow X` は既定のブランチに X が無いと 404。`--branch` は fork の PR の head の名前にも当たる
-  ので event で絞る。照会先は `GH_REPO` と set-default に従うので、origin を名指すなら `-R`。
-- `gh api --paginate` は頁ごとの JSON を続けて出す。total_count と ID の重複で読み切ったかを照らし、1頁目だけで
-  「無い」と言わない。
-- `gh ... --jq` の `env.X` は export した変数しか読めない。
-- `gh release view <無いタグ>` の stderr はちょうど「release not found」。`gh api --include` は 4xx でも stdout の
-  1行目に状態行を出す。
-- Dependabot の docker-compose の PR は `docker/images-pin.toml` を書かないので、pin-images-check が落ちる。
-  `make pin-images-resolve`（素で）と `make ai-pin-images-apply` の commit を同じ branch に積む（base から大きく遅れていたら
-  先に base を merge する）。Dependabot の PR に push すると所有者の承認は外れるので、merge 可にその旨を添える。
+- `gh run list --workflow X` returns 404 if X is not on the default branch. `--branch` also matches the head name of a
+  fork's PR, so filter by event. The target of a query follows `GH_REPO` and set-default, so use `-R` to name origin.
+- `gh api --paginate` emits each page's JSON back to back. Check total_count and duplicate IDs to confirm you read
+  everything; do not say "none" from the first page alone.
+- `env.X` in `gh ... --jq` reads only exported variables.
+- The stderr of `gh release view <missing-tag>` is exactly "release not found". `gh api --include` prints the status line on
+  the first line of stdout even for 4xx.
+- Dependabot's docker-compose PRs do not write `docker/images-pin.toml`, so pin-images-check fails. Stack a commit of
+  `make pin-images-resolve` (bare) and `make ai-pin-images-apply` on the same branch (merge the base first if the branch
+  is far behind). Pushing to a Dependabot PR removes the owner's approval, so mention that in the `merge 可` report.

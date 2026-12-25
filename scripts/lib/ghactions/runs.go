@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // FullSHA は、commit の完全な sha の形。
@@ -89,52 +89,106 @@ func CommitOf(a API, sha string) (Commit, error) {
 // 欠けた行。GitHub は次の頁を /repositories/<id>/ の形で返すことがあり、id が同じリポジトリのものなら同じ一覧と読む。
 func Runs(a API, workflow string, q url.Values) ([]Run, error) {
 	q.Set("per_page", "100")
-	rel := "/actions/workflows/" + workflow + "/runs?"
-	path := rel + q.Encode()
-	prefix := a.Base + rel
-	idPrefix := ""
-	first := q.Encode()
+	c := newPageCursor(a, "/actions/workflows/"+workflow+"/runs?", q)
 	var all []Run
-	seen, visited := map[int64]bool{}, map[string]bool{}
+	seen := map[int64]bool{}
 	total := -1
-	for u := a.Base + path; u != ""; {
-		if idPrefix == "" && a.Root != "" && strings.HasPrefix(u, a.Root+"/repositories/") {
-			b, err := a.IDBase()
-			if err != nil {
-				return nil, err
-			}
-			idPrefix = b + rel
+	for u := a.Base + c.path; u != ""; {
+		if err := c.admit(u); err != nil {
+			return nil, err
 		}
-		same := samePagedQuery(u, prefix, first) || (idPrefix != "" && samePagedQuery(u, idPrefix, first))
-		if visited[u] || !same {
-			return nil, xerrors.Wrapf(ErrAPI, "%s の次の頁の URL を使えません: %s", path, u)
-		}
-		visited[u] = true
 		var p runsPage
 		next, err := a.Page(u, &p)
 		if err != nil {
 			return nil, err
 		}
-		if p.TotalCount == nil || p.Runs == nil || (total >= 0 && *p.TotalCount != total) {
-			return nil, xerrors.Wrapf(ErrAPI, "%s の run の一覧の形が違います", path)
+		if total, err = pageTotal(c.path, runKind, p.TotalCount, p.Runs != nil, total); err != nil {
+			return nil, err
 		}
-		total = *p.TotalCount
-		for _, r := range *p.Runs {
-			if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" || seen[r.ID] {
-				return nil, xerrors.Wrapf(ErrAPI, "%s の run %d の記録が欠けているか重なっています", path, r.ID)
-			}
-			seen[r.ID] = true
-			all = append(all, r)
+		if all, err = appendRuns(all, *p.Runs, c.path, workflow, seen); err != nil {
+			return nil, err
 		}
-		if next != "" && (len(*p.Runs) == 0 || len(all) >= total) {
-			return nil, xerrors.Wrapf(ErrAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", path)
+		if err := checkNext(c.path, next, len(*p.Runs), len(all), total); err != nil {
+			return nil, err
 		}
 		u = next
 	}
 	if total != len(all) {
-		return nil, xerrors.Wrapf(ErrAPI, "%s の run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
+		return nil, xerrors.Wrapf(ErrAPI, "%s の %s の一覧を読み切れません（%d 件のうち %d 件）", c.path, runKind, total, len(all))
 	}
 	return all, nil
+}
+
+// appendRuns は、頁の行 rows を all に足して返します。id・attempt・path・status の欠けた行と、seen に在る run は [ErrAPI]。
+// seen には足した run の id を記す。
+func appendRuns(all, rows []Run, path, workflow string, seen map[int64]bool) ([]Run, error) {
+	for _, r := range rows {
+		if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" || seen[r.ID] {
+			return nil, xerrors.Wrapf(ErrAPI, "%s の run %d の記録が欠けているか重なっています", path, r.ID)
+		}
+		seen[r.ID] = true
+		all = append(all, r)
+	}
+	return all, nil
+}
+
+// 誤りの文に出す、一覧の行の種類。
+const (
+	runKind      = "run"
+	checkRunKind = "check run"
+)
+
+// pageCursor は、一覧の頁を辿るときに、次の頁の URL が同じ一覧の未読の頁であるかを確かめる。
+type pageCursor struct {
+	a        API
+	rel      string
+	path     string
+	prefix   string
+	idPrefix string
+	first    string
+	visited  map[string]bool
+}
+
+// newPageCursor は、a.Base からの相対の一覧 rel（`?` で終わる）を問い q で辿る pageCursor を返します。path は最初の頁の
+// 相対の URL。
+func newPageCursor(a API, rel string, q url.Values) *pageCursor {
+	first := q.Encode()
+	return &pageCursor{a: a, rel: rel, path: rel + first, prefix: a.Base + rel, first: first, visited: map[string]bool{}}
+}
+
+// admit は、u が同じ一覧（GitHub が返す /repositories/<id>/ の形を含む）のまだ読んでいない頁であることを確かめ、読んだ
+// 印を付けます。そうでなければ [ErrAPI]。
+func (c *pageCursor) admit(u string) error {
+	if c.idPrefix == "" && c.a.Root != "" && strings.HasPrefix(u, c.a.Root+"/repositories/") {
+		b, err := c.a.IDBase()
+		if err != nil {
+			return err
+		}
+		c.idPrefix = b + c.rel
+	}
+	same := samePagedQuery(u, c.prefix, c.first) || (c.idPrefix != "" && samePagedQuery(u, c.idPrefix, c.first))
+	if c.visited[u] || !same {
+		return xerrors.Wrapf(ErrAPI, "%s の次の頁の URL を使えません: %s", c.path, u)
+	}
+	c.visited[u] = true
+	return nil
+}
+
+// pageTotal は、頁の total_count（count）を返します。count か行の一覧（hasRows）が無い、または前の頁の total（初めは負）と
+// 違えば [ErrAPI]。kind は誤りの文に出す行の種類。
+func pageTotal(path, kind string, count *int, hasRows bool, total int) (int, error) {
+	if count == nil || !hasRows || (total >= 0 && *count != total) {
+		return 0, xerrors.Wrapf(ErrAPI, "%s の %s の一覧の形が違います", path, kind)
+	}
+	return *count, nil
+}
+
+// checkNext は、次の頁 next が在るのに、頁の行が無い（rows が 0）か、読んだ件数 read が total に達していれば [ErrAPI] を返します。
+func checkNext(path, next string, rows, read, total int) error {
+	if next != "" && (rows == 0 || read >= total) {
+		return xerrors.Wrapf(ErrAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", path)
+	}
+	return nil
 }
 
 // samePagedQuery は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。

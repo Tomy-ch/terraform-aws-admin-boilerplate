@@ -3,7 +3,7 @@ package regotest
 import (
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // VersionLine は、text の行のうち prefix で始まる最初の行の残りを返します。

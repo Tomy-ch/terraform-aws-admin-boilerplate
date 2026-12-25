@@ -14,3 +14,9 @@
 ae66fbdfb5af692bcbfd45f59c884bf71a743660:conftest/hcl/root/input_test.rego:generic-api-key:287
 # 理由: 同上（"RT202_deny_workload_key_in_identity_root" の行）。撤回: この commit が履歴から消えたとき。
 ae66fbdfb5af692bcbfd45f59c884bf71a743660:conftest/hcl/root/input_test.rego:generic-api-key:289
+# 理由: generic-api-key の誤検出。秘密ではなく、actions-mise-pin-lint のフィクスチャのキャッシュキー（`mise-<版>-<digest の先頭8桁>` の
+# 合成値）に当たった。このファイルは後の commit で scripts/workflow/ の下へ移り、`.gitleaks.toml` の allowlist は移った先の path だけを
+# 受けるので、元の path の検出はこの commit の行だけに残る。撤回: この commit が履歴から消えたとき。
+e3359402ffa7e090b086cb9b9319ff2ccb79dead:scripts/actions-mise-pin-lint/main_test.go:generic-api-key:61
+# 理由: 同上（`key:` の行）。撤回: この commit が履歴から消えたとき。
+e3359402ffa7e090b086cb9b9319ff2ccb79dead:scripts/actions-mise-pin-lint/main_test.go:generic-api-key:136

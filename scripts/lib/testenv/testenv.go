@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/shellcheck"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/shellcheck"
+	"scripts/lib/xerrors"
 )
 
 // RequireNonRootEnv は、root 実行による skip を失敗へ変える環境変数の名前です。

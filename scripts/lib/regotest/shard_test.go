@@ -335,3 +335,140 @@ func Test_diffTestIDs(t *testing.T) {
 		assert.Empty(t, extra)
 	})
 }
+
+func Test_fileTests(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最初の package の行の名前で、行頭の test_ を書かれた順に返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := fileTests(File{Rel: "p_test.rego", Src: "package plan.p_test\n\ntest_z if true\npackage other\ntest_a if true\n", Test: true})
+		require.NoError(t, err)
+		assert.Equal(t, ids("plan.p_test:test_z", "plan.p_test:test_a"), got)
+	})
+
+	t.Run("package の行より前のテストは ErrRead", func(t *testing.T) {
+		t.Parallel()
+		_, err := fileTests(File{Rel: "p_test.rego", Src: "test_a if true\npackage plan.p_test\n", Test: true})
+		require.ErrorIs(t, err, ErrRead)
+	})
+}
+
+func Test_reportShards(t *testing.T) {
+	t.Parallel()
+
+	t.Run("only が 0 なら 1 から total まで", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []int{1, 2, 3}, reportShards(3, 0))
+	})
+
+	t.Run("only が k なら k だけ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []int{2}, reportShards(3, 2))
+	})
+}
+
+func Test_checkReportNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("報告がちょうど揃えば誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-1-of-2.json": "", "verify-2-of-2.json": ""})
+		require.NoError(t, checkReportNames(dir, []int{1, 2}, 2))
+	})
+
+	t.Run("報告が無ければ ErrNoInput", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkReportNames(t.TempDir(), []int{1}, 2), ErrNoInput)
+	})
+
+	t.Run("過不足があれば ErrRead", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-1-of-2.json": "", "verify-1-of-3.json": ""})
+		require.ErrorIs(t, checkReportNames(dir, []int{1, 2}, 2), ErrRead)
+	})
+
+	t.Run("ディレクトリを読めなければ ErrRead", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkReportNames(t.TempDir()+"/absent", []int{1}, 1), ErrRead)
+	})
+}
+
+func Test_checkAssigned(t *testing.T) {
+	t.Parallel()
+
+	t.Run("どの shard にも割り当てが在れば誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkAssigned([][]TestID{ids("p:test_a"), ids("p:test_b")}, []int{1, 2}, 2, 2))
+	})
+
+	t.Run("割り当ての空の shard は ErrNoInput", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkAssigned([][]TestID{ids("p:test_a"), nil}, []int{1, 2}, 2, 1), ErrNoInput)
+	})
+
+	t.Run("突き合わせない shard の空の割り当ては問わない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkAssigned([][]TestID{ids("p:test_a"), nil}, []int{1}, 2, 1))
+	})
+}
+
+func Test_readShardReport(t *testing.T) {
+	t.Parallel()
+
+	t.Run("要素と、todo_ の skip を除いて並べたテストを返し、shard を控える", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-1-of-1.json": `[{"package":"data.p","name":"test_b"},{"package":"data.p","name":"test_a"},{"package":"data.p","name":"todo_x","skip":true}]`})
+		seen := map[TestID]int{}
+		entries, got, err := readShardReport(dir, 1, 1, seen)
+		require.NoError(t, err)
+		assert.Len(t, entries, 3)
+		assert.Equal(t, ids("p:test_a", "p:test_b"), got)
+		assert.Equal(t, 1, seen[TestID{Pkg: "p", Name: "test_a"}])
+	})
+
+	t.Run("報告を読めなければ ErrRead", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := readShardReport(t.TempDir(), 1, 1, map[TestID]int{})
+		require.ErrorIs(t, err, ErrRead)
+	})
+
+	t.Run("JSON の配列でなければ ErrRead", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-1-of-1.json": `{}`})
+		_, _, err := readShardReport(dir, 1, 1, map[TestID]int{})
+		require.ErrorIs(t, err, ErrRead)
+	})
+
+	t.Run("0件の報告は ErrNoInput", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-1-of-1.json": `[]`})
+		_, _, err := readShardReport(dir, 1, 1, map[TestID]int{})
+		require.ErrorIs(t, err, ErrNoInput)
+	})
+
+	t.Run("別の shard が報告したテストは ErrFailed", func(t *testing.T) {
+		t.Parallel()
+		dir := tree(t, map[string]string{"verify-2-of-2.json": `[{"package":"data.p","name":"test_a"}]`})
+		_, _, err := readShardReport(dir, 2, 2, map[TestID]int{{Pkg: "p", Name: "test_a"}: 1})
+		require.ErrorIs(t, err, ErrFailed)
+	})
+}
+
+func Test_reportDiff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("一致すれば何も書かずに誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		var w bytes.Buffer
+		require.NoError(t, reportDiff(&w, 1, 1, ids("p:test_a"), ids("p:test_a")))
+		assert.Empty(t, w.String())
+	})
+
+	t.Run("欠けと余分を書いて ErrFailed", func(t *testing.T) {
+		t.Parallel()
+		var w bytes.Buffer
+		err := reportDiff(&w, 1, 2, ids("p:test_a"), ids("p:test_b"))
+		require.ErrorIs(t, err, ErrFailed)
+		assert.Equal(t, "  shard 1/2 が報告していない: p.test_a\n  shard 1/2 に割り当てていない: p.test_b\n", w.String())
+	})
+}

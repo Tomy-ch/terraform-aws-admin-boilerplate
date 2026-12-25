@@ -1,6 +1,6 @@
 # インフラ内コードの検出の入力の検査（ADR-0103 決定11）。
 #
-# 入力は scripts/hcl-input が走査の root の下の通常のファイルすべてから作る JSON で、形と、独立の経路の数
+# 入力は scripts/terraform/hcl-input が走査の root の下の通常のファイルすべてから作る JSON で、形と、独立の経路の数
 # （find の一覧と行頭の数え）との一致を、ほかの規則より先に見る。崩れた入力の上では、それを読む規則を
 # 評価しない（doc が undefined になる）。
 package infra_code

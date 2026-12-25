@@ -4,14 +4,58 @@ name: Semgrep
 # Rules are fetched at run time from a pinned semgrep-rules commit and never committed here
 # (.makefiles/security/semgrep.mk). Any finding fails; accepted exceptions are `nosemgrep`
 # comments. The tool runs from its upstream image with the target copied in, not bind-mounted
-# (ADR-0503 決定7; scripts/iac-scan).
+# (ADR-0503 決定7; scripts/terraform/iac-scan).
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/semgrep.yaml'
+      - '.github/settings/checks.json'
+      - '.makefiles/security/semgrep.mk'
+      - '.makefiles/runner.mk'
+      - '.makefiles/terraform/gates.mk'
+      - 'Makefile'
+      - 'docker-compose.yaml'
+      - 'docker/images-pin.toml'
+      - 'scripts/terraform/iac-scan'
+      - 'scripts/terraform/iac-scan/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'usecases'
+      - 'usecases/**'
+      - 'modules'
+      - 'modules/**'
+      - 'env'
+      - 'env/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: semgrep-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   semgrep:
@@ -19,7 +63,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 
@@ -181,6 +225,7 @@ jobs:
           body-file: semgrep-summary.md
           details-summary: '📄 Summary'
 
+      # github-code-security:begin
       - name: Upload Semgrep SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/semgrep/out/results.sarif') != ''
         continue-on-error: true
@@ -188,8 +233,9 @@ jobs:
         with:
           sarif_file: tmp/semgrep/out/results.sarif
           category: semgrep
+      # github-code-security:end
 
-      # The verdict is make's exit code, judged by scripts/iac-scan. The count only reports.
+      # The verdict is make's exit code, judged by scripts/terraform/iac-scan. The count only reports.
       - name: Fail if the gate failed
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         shell: bash

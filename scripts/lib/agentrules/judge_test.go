@@ -40,11 +40,11 @@ func Test_Judge(t *testing.T) {
 			id   string
 		}{
 			{name: "当たった行のうち強い方", tool: "aws", args: "secretsmanager get-secret-value", want: Deny, id: "aws.secret"},
-			{name: "同じ強さなら表で先の行（aws.write は aws.any より先）", tool: "aws", args: "iam delete-role", want: Ask, id: "aws.write"},
-			{name: "どの行にも名指されない aws は ask", tool: "aws", args: "s3 ls", want: Ask, id: "aws.any"},
+			{name: "同じ強さなら表で先の行（aws.write は aws.inject より先）", tool: "aws", args: "iam delete-role --cli-input-json x", want: Ask, id: "aws.write"},
+			{name: "書き込みでない aws は規則なし", tool: "aws", args: "s3 ls", want: None},
 			{name: "global option を除いて Pattern に当てる", tool: "terraform", args: "-chdir=x apply", want: Deny, id: "tf.apply"},
 			{name: "terraform の読み取りは規則なし", tool: "terraform", args: "state list", want: None},
-			{name: "terraform console は ask", tool: "terraform", args: "console", want: Ask, id: "tf.console"},
+			{name: "terraform console は規則なし", tool: "terraform", args: "console", want: None},
 			{name: "Pattern の語が字面で決まらなければ Unknown", tool: "git", args: "$SUB x", want: Deny},
 			{name: "allow の行は当てない", tool: "rtk", args: "git diff", want: None},
 			{name: "表に無い道具", tool: "ls", args: "-la", want: None},
@@ -61,21 +61,13 @@ func Test_Judge(t *testing.T) {
 				}
 			})
 		}
-
-		t.Run("同じ強さなら、字面で当たった行を Unknown の行より先にする（保護ブランチの宣言を読めないときのタグ宛ての push）", func(t *testing.T) {
-			t.Parallel()
-			got := Judge("git", args("push origin v1.2.3"), MatchContext{BranchesUnknown: true})
-			assert.Equal(t, Ask, got.Verdict)
-			assert.Equal(t, "git.push.tag", got.ID)
-			assert.False(t, got.Unknown)
-		})
 	})
 }
 
 func Test_judgeOp(t *testing.T) {
 	t.Parallel()
 
-	op := Op{ID: "x", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce}, Claude: Deny, Unknown: Ask}
+	op := Op{ID: "x", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushForce}, Claude: Deny, Unknown: Deny}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -89,9 +81,9 @@ func Test_judgeOp(t *testing.T) {
 		}{
 			{name: "Pattern と条件に当たれば判定", args: "push -f", globalsOK: true, want: Deny},
 			{name: "条件に当たらなければ None", args: "push origin x", globalsOK: true, want: None},
-			{name: "条件の語が字面で決まらなければ Unknown", args: "push $R", globalsOK: true, want: Ask, unknown: true},
+			{name: "条件の語が字面で決まらなければ Unknown", args: "push $R", globalsOK: true, want: Deny, unknown: true},
 			{name: "Pattern に当たらなければ None", args: "pull -f", globalsOK: true, want: None},
-			{name: "global option が字面で決まらなければ Unknown", args: "push -f", globalsOK: false, want: Ask, unknown: true},
+			{name: "global option が字面で決まらなければ Unknown", args: "push -f", globalsOK: false, want: Deny, unknown: true},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -110,6 +102,18 @@ func Test_judgeOp(t *testing.T) {
 			got, unknown := judgeOp(o, a, a, true, testCtx)
 			assert.Equal(t, Deny, got)
 			assert.False(t, unknown)
+		})
+
+		t.Run("Unknown の無い ask の行は、語が字面で決まらなければ規則なし", func(t *testing.T) {
+			t.Parallel()
+			o := Op{ID: "z", Pattern: [][]string{{"git"}, {"push"}}, Match: gitPushMatcher{kind: pushTag}, Claude: Ask}
+			a := args("push $R")
+			got, unknown := judgeOp(o, a, a, true, testCtx)
+			assert.Equal(t, None, got)
+			assert.True(t, unknown)
+			a = args("push --tags")
+			got, _ = judgeOp(o, a, a, true, testCtx)
+			assert.Equal(t, Ask, got, "字面で当たれば ask")
 		})
 	})
 }

@@ -604,7 +604,7 @@ run "ci_role_arns_unlock_user" {
 
 # Key Policy の割当は state-backend/ADR-0201 決定9。state Bucket の ARN は名前から組むので、Bucket を作る plan でも文書が決まる。
 # 出力の2つの Bucket の ARN は override しない。その ARN を待つと、apply の出力の Bucket を CI が作る plan で文書が決まらない。
-# object の key は backend.tf の key と lock file、scripts/tf-local の planKey・applyKey が組む key の接頭辞と同じ文字列である。
+# object の key は backend.tf の key と lock file、scripts/aws/tf-local の planKey・applyKey が組む key の接頭辞と同じ文字列である。
 run "key_policy_apply_and_unlock" {
   command = plan
 
