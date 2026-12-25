@@ -447,8 +447,14 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	if err != nil {
 		return err
 	}
-	list := attributed(api.list, api.pulls, own, created.Add(-staleMargin))
-	rows, verdict := pollRuns(ctx, list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: o.start, deadline: deadline}, out)
+	exps := expectations(p.judged, p.should)
+	q := runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}
+	since := created.Add(-staleMargin)
+	list := attributed(api.list, api.pulls, own, since, func(runs []wfRun) bool {
+		_, v, _ := evaluate(exps, latestRuns(runs, q, since), o.start, c.now())
+		return v == pollPass
+	})
+	rows, verdict := pollRuns(ctx, list, c, exps, q, window{created: created, start: o.start, deadline: deadline}, out)
 	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }

@@ -82,9 +82,10 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
   base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read`・`contents: read`・
   `pull-requests: read` だけである
-- **fork からの Pull Request の run は、Pull Request の一覧で自分のものと決める。** GitHub は、このような run にどの Pull Request も結び付けない。gate は、その head の
-  ブランチの Pull Request の一覧（閉じたものも含む）に自分の Pull Request が在り、同じ commit を別の base へ出したものが無いときだけ数える。そうでなければその検査を失敗にする。
-  もう一方の Pull Request を閉じて新しい commit を push すると分かれる
+- **gate は、run が自分のものであることを Pull Request の一覧で確かめる。** GitHub が run に示す Pull Request は、run を起動したものではなく、その head のブランチから、読んだ時に
+  開いているものであり、fork からの Pull Request では1つも無い。合格にする前と、どの Pull Request にも結び付かない run が在るときに、gate はその head のブランチの Pull Request の
+  一覧（閉じたものも含む）を読み、自分の Pull Request が在り、同じ commit を別の base へ出したものが、gate 自身の run の作成の1分前より前に閉じたものを除いて無いときだけ、run を数える。
+  そうでなければその検査を失敗にする。もう一方の Pull Request を閉じて新しい commit を push すると分かれる
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
   run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
   `timeout-minutes` はそれより長い。どちらも、job の開始より少し後の、判定のプログラムの起動から数える）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の

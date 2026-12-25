@@ -759,10 +759,17 @@ func Test_realClock(t *testing.T) {
 // fakeAPI は、list と、gate の run の作成を t0、job を0件として返す runsAPI。pulls は nil なので、呼べば落ちる。created に渡された ID を覚える。
 func fakeAPI(list runsLister) (runsAPI, *int64) {
 	var got int64
-	return runsAPI{list: list, created: func(_ context.Context, id int64) (time.Time, error) {
+	var head string
+	asked := func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
+		head = q.headSHA
+		return list(ctx, q)
+	}
+	return runsAPI{list: asked, created: func(_ context.Context, id int64) (time.Time, error) {
 		got = id
 		return t0, nil
-	}, jobs: func(context.Context, int64, int) ([]runJob, int, error) { return nil, 0, nil }}, &got
+	}, jobs: func(context.Context, int64, int) ([]runJob, int, error) { return nil, 0, nil }, pulls: func(context.Context, string, string) ([]listedPull, error) {
+		return []listedPull{pullOf(7, head, 100, prTarget)}, nil
+	}}, &got
 }
 
 var ciEnv = envOf(map[string]string{"GITHUB_RUN_ID": "42"})
@@ -789,6 +796,21 @@ func Test_runPoll(t *testing.T) {
 		assert.Equal(t, int64(42), *id)
 		assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
 		assert.Contains(t, out.String(), "| go | はい | いいえ | run なし | ✅ |")
+	})
+
+	t.Run("別の base の Pull Request が閉じて、その成功の run が自分に結び付いて見えても、合格にしない", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		r := done(1, ".github/workflows/always.yaml", "success")
+		r.HeadSHA = "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+		api, _ := fakeAPI(list)
+		api.pulls = func(context.Context, string, string) ([]listedPull, error) {
+			return []listedPull{pullOf(7, "head", 100, prTarget), closedAt(pullOf(8, "head", 100, "hotfix/x"), t0)}, nil
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()), errFailed)
+		assert.Contains(t, out.String(), "宛先を決められない")
 	})
 
 	t.Run("決まらない問い合わせの後に待っている検査を書き、判定の表は最後に1度だけ書く。summary には経過を書かない", func(t *testing.T) {
@@ -933,13 +955,14 @@ func Test_runPoll(t *testing.T) {
 		r.HeadSHA = "head"
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		n := 0
-		api := runsAPI{list: list, created: func(context.Context, int64) (time.Time, error) {
+		api, _ := fakeAPI(list)
+		api.created = func(context.Context, int64) (time.Time, error) {
 			n++
 			if n == 1 {
 				return time.Time{}, rateLimitedError{retryAfter: 30 * time.Second}
 			}
 			return t0, nil
-		}}
+		}
 		fc := newFakeClock()
 		require.NoError(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()))
 		assert.Equal(t, 2, n)

@@ -68,7 +68,9 @@ func readOwnPull(path, head, baseRef string) (ownPull, error) {
 // listedPull は、Pull Request の一覧の1件のうち、gate が読む値。
 type listedPull struct {
 	Number int `json:"number"`
-	Head   struct {
+	// ClosedAt は、開いていれば零。
+	ClosedAt time.Time `json:"closed_at"`
+	Head     struct {
 		SHA  string  `json:"sha"`
 		Repo repoRef `json:"repo"`
 	} `json:"head"`
@@ -103,38 +105,39 @@ func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, br
 	return *out, nil
 }
 
-// attributed は、list の返す run のうち Pull Request に結び付かないもの（fork の Pull Request の run は、いつもこの形）を、
-// pulls の一覧で own のものと決められれば own の base に結び付けて返す runsLister を返す。決められない run はそのまま返すので、
-// latestRuns が宛先の曖昧として扱う。own より前に作られた run と、head のリポジトリか
-// ブランチが own と違うと分かる run は、同じ commit を出した別の Pull Request のものなので落とす。
-// head の分からない run は、Pull Request に結び付いていても宛先の曖昧として扱わせる。
+// attributed は、list の返す run のうち own のものと決められるものを own の base に結び付け、決められないものを latestRuns が宛先の
+// 曖昧として扱う形にして返す runsLister を返す。own より前に作られた run と、head のリポジトリかブランチが own と違うと分かる run は、
+// 同じ commit を出した別の Pull Request のものなので落とす。
 //
-// since より前に作られた run は latestRuns が数えないので、その帰属のためには一覧を読まない。
+// run の pull_requests は、起動した Pull Request ではなく、その head のブランチから読んだ時に開いている Pull Request の並びで、
+// 別の base への Pull Request が閉じると、その run も own だけに結び付いて見える。fork の Pull Request の run では、いつも空になる。
+// なので、値が在っても pulls の一覧で確かめる。API の回数を抑えるため、読むのは、どの Pull Request にも結び付かない run が
+// since 以後に在るときと、いまの run で合格になる（settled）ときだけにする。
 //
 // Pull Request の一覧は、run の一覧の後に読む。先に読むと、その間に作られた Pull Request の run を own のものと取り違える。
-func attributed(list runsLister, pulls pullsLister, own ownPull, since time.Time) runsLister {
+func attributed(list runsLister, pulls pullsLister, own ownPull, since time.Time, settled func([]wfRun) bool) runsLister {
 	return func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 		runs, rate, err := list(ctx, q)
 		if err != nil {
 			return nil, rate, err
 		}
 		runs = slices.DeleteFunc(slices.Clone(runs), func(r wfRun) bool { return r.CreatedAt.Before(own.created) || own.foreign(r) })
-		for i := range runs {
-			if !runs[i].unattached() && !runs[i].headKnown() {
+		for i, r := range runs {
+			if candidate, _ := baseMatch(r, own.base); candidate && !r.unattached() && !r.headKnown() {
 				runs[i].PullRequests = nil
 			}
 		}
-		if own.headRepo == 0 {
+		if !slices.ContainsFunc(runs, func(r wfRun) bool { return r.unattached() && !r.CreatedAt.Before(since) }) && !settled(runs) {
 			return runs, rate, nil
 		}
-		if !slices.ContainsFunc(runs, func(r wfRun) bool { return r.unattached() && !r.CreatedAt.Before(since) }) {
-			return runs, rate, nil
+		if own.headRepo == 0 {
+			return attribute(runs, own, false), rate, nil
 		}
 		ps, err := pulls(ctx, own.headOwner, own.headRef)
 		if err != nil {
 			return nil, rate, err
 		}
-		return attribute(runs, own, ownsHead(ps, own)), rate, nil
+		return attribute(runs, own, ownsHead(ps, own, since)), rate, nil
 	}
 }
 
@@ -151,9 +154,10 @@ func (own ownPull) foreign(r wfRun) bool {
 }
 
 // ownsHead は、head のブランチを own と共にする Pull Request の一覧 ps から、own の head の commit の run を own のものと決められるかを
-// 返す。own がいまの head と base で一覧に在り、同じ commit を別の base へ出した Pull Request が、閉じたものも含めて1件も
-// 無いときだけ決められる。一覧が1頁に収まらなければ決めない。
-func ownsHead(ps []listedPull, own ownPull) bool {
+// 返す。own がいまの head と base で一覧に在り、同じ commit を別の base へ出した Pull Request が、since より前に閉じたものを除いて
+// 1件も無いときだけ決められる。since より前に閉じたものの run は、since より前に作られていて数えない。一覧が1頁に収まらなければ
+// 決めない。
+func ownsHead(ps []listedPull, own ownPull, since time.Time) bool {
 	if len(ps) >= pullsPerPage {
 		return false
 	}
@@ -163,22 +167,27 @@ func ownsHead(ps []listedPull, own ownPull) bool {
 		case p.Head.SHA != own.headSHA:
 		case p.Number == own.number:
 			found = p.Base.Ref == own.base && p.Head.Repo.ID == own.headRepo
-		case p.Base.Ref != own.base:
+		case p.Base.Ref != own.base && (p.ClosedAt.IsZero() || !p.ClosedAt.Before(since)):
 			return false
 		}
 	}
 	return found
 }
 
-// attribute は、runs のうち、Pull Request に結び付かず、head のリポジトリとブランチのどちらも分かっている run を、owns なら own の base に
-// 結び付ける。
+// attribute は、runs のうち own の base への候補を、owns で head も分かっていれば own の base に結び付け、そうでなければ宛先を
+// 分からないものにする。
 func attribute(runs []wfRun, own ownPull, owns bool) []wfRun {
 	out := make([]wfRun, 0, len(runs))
 	for _, r := range runs {
-		if owns && r.unattached() && r.headKnown() {
-			var p runPull
-			p.Base.Ref = own.base
-			r.PullRequests = &[]runPull{p}
+		if candidate, _ := baseMatch(r, own.base); candidate {
+			switch {
+			case !owns || !r.headKnown():
+				r.PullRequests = nil
+			case r.unattached():
+				var p runPull
+				p.Base.Ref = own.base
+				r.PullRequests = &[]runPull{p}
+			}
 		}
 		out = append(out, r)
 	}
