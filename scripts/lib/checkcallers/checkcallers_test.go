@@ -16,7 +16,6 @@ import (
 
 var yes = true
 
-// decl は、tree の検査 a（required）・plan の検査 p（plan_env）・change の検査 c・required でない tree の検査 n の宣言。
 func decl() checksdecl.Decl {
 	no := false
 	return checksdecl.Decl{Checks: []checksdecl.Check{
@@ -27,7 +26,6 @@ func decl() checksdecl.Decl {
 	}}
 }
 
-// files は、呼ばれる側の workflow の本文。p は secret を宣言し、job が2つある。
 var files = map[string]string{
 	"a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    permissions:\n      pull-requests: write\n      contents: read\n",
 	"p.yaml": "on:\n  workflow_call:\n    secrets:\n      AWS_ACCOUNT_ID:\n        required: true\njobs:\n" +
@@ -145,6 +143,13 @@ func Test_treeChecks(t *testing.T) {
 
 func TestRender(t *testing.T) {
 	t.Parallel()
+
+	t.Run("入力の無い workflow でも、待つ job を needs に書く", func(t *testing.T) {
+		t.Parallel()
+		got, err := Render(Target{File: "r.yaml", Needs: []string{"prep"}, checks: treeChecks}, decl(), read)
+		require.NoError(t, err)
+		assert.Equal(t, "  call-a:\n    needs: [prep]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", got)
+	})
 
 	t.Run("secret を渡さない対象で、呼ばれる側が secret を宣言すれば、required でなくとも誤り", func(t *testing.T) {
 		t.Parallel()
@@ -419,6 +424,7 @@ func Test_findSpan(t *testing.T) {
 		"end の無い2つ目の区間": {pair + "  # check-callers:begin jobs\n", "3 行目: 区間が2つ目です"},
 		"入れ子":           {"  # check-callers:begin jobs\n" + pair, "2 行目: 印 \"# check-callers:begin jobs\" を読めません"},
 		"知らない種類":        {pair + "  # check-callers:begin needs\n", "3 行目: 印 \"# check-callers:begin needs\" を読めません"},
+		"対の閉じた知らない種類":   {"  # check-callers:begin other\n  # check-callers:end\n", "1 行目: 印 \"# check-callers:begin other\" を読めません"},
 		"綴りの違う印":        {pair + "  # check-callers:start jobs\n", "3 行目: 印 \"# check-callers:start jobs\" を読めません"},
 		"end の後ろに語":     {"  # check-callers:begin jobs\n  # check-callers:end jobs\n", "2 行目: 印 \"# check-callers:end jobs\" を読めません"},
 	} {
@@ -434,6 +440,12 @@ func Test_findSpan(t *testing.T) {
 		got, err := findSpan(strings.SplitAfter(wf, "\n"))
 		require.NoError(t, err)
 		assert.Equal(t, span{begin: 1, end: 4}, got)
+	})
+	t.Run("先頭の行から始まる空の区間も読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := findSpan(strings.SplitAfter(pair, "\n"))
+		require.NoError(t, err)
+		assert.Equal(t, span{begin: 0, end: 1}, got)
 	})
 }
 
@@ -473,8 +485,6 @@ func TestReplace(t *testing.T) {
 	})
 }
 
-// FuzzFindSpan は、手書きの印の読み手が任意の入力で panic せず、読めたときの区間が入力の行の中に在り、begin が end より前で
-// あることを確かめる。
 func FuzzFindSpan(f *testing.F) {
 	f.Add(wf)
 	f.Add("  # check-callers:begin jobs\n  # check-callers:end\n")

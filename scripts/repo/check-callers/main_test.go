@@ -2,9 +2,13 @@ package main
 
 import (
 	"bytes"
+	"fmt" // remover:line
 	"io/fs"
+	"maps" // remover:line
 	"os"
 	"path/filepath"
+	"slices"  // remover:line
+	"strings" // remover:line
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +16,7 @@ import (
 
 	"scripts/lib/checkcallers"
 	"scripts/lib/checksdecl"
+	"scripts/lib/removedtree" // remover:line
 )
 
 const checks = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`
@@ -95,6 +100,23 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, run([]string{"apply"}, root, &bytes.Buffer{}), checkcallers.ErrMarkers)
 		assert.Equal(t, "jobs:\n", read(t, root, "scheduled-verify.yaml"))
 	})
+
+	// remover:begin
+	t.Run("2つ目の workflow の印が読めなければ、1つ目も書き換えない", func(t *testing.T) {
+		t.Parallel()
+		names := append(slices.Sorted(maps.Keys(removedtree.Excluded)), "a")
+		decl := make([]string, 0, len(names))
+		for _, name := range names {
+			decl = append(decl, fmt.Sprintf(`{"name": %q, "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}`, name))
+		}
+		root := tree(t, map[string]string{".github/settings/checks.json": `{"checks": [` + strings.Join(decl, ",") + "]}", ".github/workflows/" + removedtree.Workflow: "jobs:\n"})
+		before := read(t, root, "scheduled-verify.yaml")
+		err := run([]string{"apply"}, root, &bytes.Buffer{})
+		require.ErrorIs(t, err, checkcallers.ErrMarkers)
+		require.ErrorContains(t, err, removedtree.Workflow)
+		assert.Equal(t, before, read(t, root, "scheduled-verify.yaml"))
+	})
+	// remover:end
 
 	t.Run("workflow が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()

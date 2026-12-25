@@ -49,7 +49,6 @@ func recordAdd() (func(int, string, ...any), *[]string) {
 	return func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) }, &got
 }
 
-// jobNode は、本体が src の job `j`（1 行目）。
 func jobNode(t *testing.T, src string) wfJob {
 	t.Helper()
 	return wfJob{id: "j", line: 1, node: yamlNode(t, src)}
@@ -119,7 +118,6 @@ func download() gomodules.Download {
 		"set -euo pipefail\nfor attempt in $(seq 1 \"$ATTEMPTS\"); do\n  if GOWORK=off go -C scripts mod download; then\n    exit 0\n  fi\ndone\nexit 1\n")
 }
 
-// jobOf は、fixture の src から job id の区間（次の job の手前まで）を返す。
 func jobOf(src, id string) string {
 	start := strings.Index(src, "\n  "+id+":\n")
 	if start < 0 {
@@ -1134,7 +1132,6 @@ func regionSpec() gateSpec {
 	return s
 }
 
-// regionCalled は、callersSrc の区間を作る呼ばれる workflow。
 func regionCalled(t *testing.T) map[string]wfDoc {
 	t.Helper()
 	return map[string]wfDoc{
@@ -1324,6 +1321,8 @@ func Test_jobPlacement(t *testing.T) {
 	assert.Empty(t, jobPlacement(d, callers))
 	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 15})
 	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, outside))
+	before := append([]wfJob{{id: "call-x", line: 3}}, callers...)
+	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 3, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, before), "begin の印より前の job")
 	trailing := parsed(t, "scheduled-verify.yaml", callersSrc+"    if: false\n")
 	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-b` の key が check-callers の区間（4-14 行目）の外へ続いています"}},
 		jobPlacement(trailing, classifyGateJobs(regionSpec(), trailing).callers), "end の印の後の key は、最後の job のもの")
@@ -2481,6 +2480,12 @@ func Test_manualTriggerFindings(t *testing.T) {
 		"on: が文字列の書き方でも違反0件":         {"on: workflow_dispatch\n", nil},
 		"schedule が戻れば、その行を名指して違反": {"on:\n  workflow_dispatch:\n  schedule:\n    - cron: '7 3 * * *'\n", []lintreport.Finding{
 			{File: file, Line: 3, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（schedule）で起動できません"}}},
+		"週次と月日指定の schedule も違反": {"on:\n  workflow_dispatch:\n  schedule:\n    - cron: '7 3 * * 1'\n    - cron: '7 3 1 1 *'\n", []lintreport.Finding{
+			{File: file, Line: 3, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（schedule）で起動できません"}}},
+		"配列の書き方で足したイベントも違反": {"on: [workflow_dispatch, push]\n", []lintreport.Finding{
+			{File: file, Line: 1, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（push）で起動できません"}}},
+		"イベントが0件なら、workflow_dispatch の欠けを違反にする": {"on: []\n", []lintreport.Finding{
+			{File: file, Line: 1, Message: "scheduled-verify.yaml に workflow_dispatch トリガーがありません。Release の記録が手動で起動できません"}}},
 		"pull_request でも起動すれば違反": {"on:\n  pull_request:\n  workflow_dispatch:\n", []lintreport.Finding{
 			{File: file, Line: 2, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（pull_request）で起動できません"}}},
 		"workflow_dispatch が inputs を持てば、その行を名指して違反": {"on:\n  workflow_dispatch:\n    inputs:\n      x:\n        required: true\n", []lintreport.Finding{

@@ -17,7 +17,6 @@ import (
 	"scripts/lib/testenv"
 )
 
-// fixturePlan は、fixtureTree の木から作った plan を返します。
 func fixturePlan(t *testing.T) (string, []string, plan) {
 	t.Helper()
 	root, list := fixtureTree(t)
@@ -26,7 +25,6 @@ func fixturePlan(t *testing.T) (string, []string, plan) {
 	return root, list, p
 }
 
-// withExcluded は、d に、[removedtree.Excluded] の名前のうち無いものを、線の検証の検査として足した写しを返します。
 func withExcluded(d checksdecl.Decl) checksdecl.Decl {
 	yes := true
 	out := checksdecl.Decl{Checks: slices.Clone(d.Checks)}
@@ -43,7 +41,6 @@ func withExcluded(d checksdecl.Decl) checksdecl.Decl {
 	return out
 }
 
-// withDerived は、d に除外の名前を足し、[removedtree.Check] の paths を root の木から導いたものにした写しを返します。
 func withDerived(t *testing.T, root string, p plan, d checksdecl.Decl) checksdecl.Decl {
 	t.Helper()
 	out := withExcluded(d)
@@ -125,7 +122,7 @@ func Test_withoutCallerRegions(t *testing.T) {
 func Test_checkLeftovers(t *testing.T) {
 	t.Parallel()
 
-	// leftoverTree は、取り除いた後に「scan」が残るファイルと残らないファイルを持つ木。
+	// leftoverTree は、追加のファイルのパスも照合の一覧に入れる。
 	leftoverTree := func(t *testing.T, extra map[string]string) (string, []string, plan) {
 		t.Helper()
 		root, list, p := fixturePlan(t)

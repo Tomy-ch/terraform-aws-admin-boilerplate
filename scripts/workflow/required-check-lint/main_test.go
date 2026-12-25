@@ -42,13 +42,11 @@ var errListFixture = xerrors.New("一覧を得られません")
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// treeDecl は、validTree の checks.json のうち、起動条件を決める部分。
 var treeDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "a", Workflow: "a.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true)},
 	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**", ".github/workflows/b.yaml"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
 }}
 
-// treeBranches は、validTree の branches.json のうち、起動条件を決める部分。
 var treeBranches = branchdecl.Branches{
 	Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin", From: []string{"release/"}}},
 	Lines:  branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
@@ -132,7 +130,6 @@ jobs:
 
 // editorconfig-checker-enable
 
-// files の値が空文字なら、そのファイルを validTree から取り除く。
 func treeWith(files map[string]string) map[string]string {
 	tree := validTree()
 	for k, v := range files {

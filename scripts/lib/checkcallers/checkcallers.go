@@ -49,7 +49,7 @@ type Target struct {
 	Needs []string
 	// Inputs は、call-<name> の job が呼ばれる側へ with: で渡す入力。
 	Inputs []Input
-	// NoSecrets は、呼ばれる側へ secret を渡さないこと。呼ばれる側が workflow_call.secrets を宣言すれば誤りにする。
+	// NoSecrets が真のとき、呼ばれる側が workflow_call.secrets を宣言すると Render は ErrCalled を返す。
 	NoSecrets bool
 	checks    func(checksdecl.Decl) ([]checksdecl.Check, error)
 	// when は、空でなければ、宣言がこの workflow を対象にするかを決める。
@@ -226,7 +226,6 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	}
 }
 
-// writeHead は、検査 c を呼ぶ job の id・needs・uses・with を b へ書きます。
 func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
 	if len(t.Needs) > 0 {

@@ -64,7 +64,7 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	if len(leftoverTerms(ds)) == 0 {
 		return xerrors.Wrap(errNoLeftoverTargets, "取り除いたものの名前")
 	}
-	// 許しは、それを持つ domain の名前だけを許す。別の domain の名前の当たりで使ったことにすると、消えた残りの許しが残る。
+	// 許しを持つ domain は unallowedHits が照らす。
 	var allows []ownedLeftover
 	for i, d := range ds {
 		for _, l := range d.leftovers {
@@ -108,15 +108,14 @@ func checkLeftovers(root string, ds []domain, files []string, p plan) error {
 	return nil
 }
 
-// ownedLeftover は、許しと、それを持つ domain の ds での添字と、どれかのファイルに当たったか。
 type ownedLeftover struct {
 	leftover
 	owner int
 	used  bool
 }
 
-// unallowedHits は、ファイル f の中身 content に残る ds の名前のうち、その名前の domain の許しが f に当たらないものを
-// 返します。当たった許しの used を立てる。
+// unallowedHits は、f に残る各 domain の名前をその domain の許しだけで照らし、許しに当たらない名前を返します。
+// 当たった許しの used を立てる。別の domain の名前で used を立てると、消えた残りの許しが残る。
 func unallowedHits(f, content string, ds []domain, allows []ownedLeftover) []string {
 	var out []string
 	for di, d := range ds {
@@ -361,7 +360,6 @@ func pathsAt(obj json.RawMessage) (int, json.RawMessage, error) {
 	return at, found, nil
 }
 
-// checkElem は、宣言の checks の1つの項の元の字面と、raw の中での位置。
 type checkElem struct {
 	at  int
 	raw json.RawMessage

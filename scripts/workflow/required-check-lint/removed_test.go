@@ -53,7 +53,6 @@ jobs:
 
 // editorconfig-checker-enable
 
-// removedDecl は、除外の名前をすべて線の検証の検査として持ち、検査 a と extra を足した宣言を返す。
 func removedDecl(extra ...checksdecl.Check) checksdecl.Decl {
 	names := make([]string, 0, len(removedtree.Excluded))
 	for n := range removedtree.Excluded {

@@ -1,7 +1,7 @@
 name: Scheduled Verify
 
-# 手動の起動で、線の検証（line-verify.yaml）と同じ検査を選んだ ref に走らせる（ADR-0401 決定8 の手動の起動の行）。
-# 手動の起動の check-run が昇格の条件を満たさないよう、line-gate は線の検証にだけ置く。
+# 手動の起動で、線の検証（line-verify.yaml）と同じ検査を選んだ ref に走らせる（.github/workflows/README.md）。
+# 手動の起動の check-run が昇格の条件を満たさないよう、line-gate は線の検証にだけ置く（ADR-0603 決定38）。
 
 on:
   workflow_dispatch:

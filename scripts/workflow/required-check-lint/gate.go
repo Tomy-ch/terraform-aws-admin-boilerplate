@@ -50,7 +50,6 @@ const (
 	setDeployEnv = workflow.SetDeployEnv
 )
 
-// nullTag は、YAML の null のスカラーの tag。
 const nullTag = "!!null"
 
 // continueOnErrorKey は、job と step の失敗を成功へ変える key。
@@ -59,15 +58,14 @@ const continueOnErrorKey = "continue-on-error"
 var (
 	// branchSetMarker は、repo-settings が branches.json から生成する行の印（行末のコメント）。
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
-	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
-	makeTarget = regexp.MustCompile(`\bmake\s+ci-needs-judge\b`)
+	makeTarget      = regexp.MustCompile(`\bmake\s+ci-needs-judge\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
 	planRun   = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
 	errEvents = xerrors.New("on: のイベントを読めません")
 	// errNoCalled は、check-callers の区間を作るのに、呼ぶ workflow が読めた workflow の中に無いこと。
 	errNoCalled = xerrors.New("呼ぶ workflow がありません")
 
-	// 判定の step の形。env は、make の入口が読む変数だけを置ける。ほかの変数（MAKEFLAGS など）は make の振る舞いを替える。
+	// MAKEFLAGS などを env に許すと、判定の step が起動する make の振る舞いが変わる。
 	judgeStep = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
 	// の workflow）の pull_request の types に要るもの。base の付け替え（edited）でも走り直す。
@@ -859,7 +857,6 @@ func markerLine(lines []string) int {
 	return 1
 }
 
-// oneJobFormat は、決まった役割の job がちょうど1つでないことの文。
 const oneJobFormat = "job `%s` は 1 件必要です（実際: %d）"
 
 // fixedJobFindings は、s の形が求める決まった役割の job（取り除きの job）がちょうど1つ在ることを検査します。
@@ -1305,7 +1302,6 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 	return findings
 }
 
-// jobName は、job の name: の値を返します。無ければ空を返す。
 func jobName(j wfJob) string {
 	_, v := j.get("name")
 	if v == nil || v.Kind != yaml.ScalarNode {
@@ -1414,7 +1410,6 @@ var sourceEnv = envOfLines([]string{
 	"DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}",
 })
 
-// envOfLines は、`名前: 値` の行を名前 → 値へ読みます。
 func envOfLines(lines []string) map[string]string {
 	out := make(map[string]string, len(lines))
 	for _, l := range lines {
@@ -1550,7 +1545,6 @@ func sourceJobKeyFindings(d wfDoc, j wfJob, add func(int, string, ...any)) {
 	}
 }
 
-// sourceRunStepFindings は、出所の検査の step st が if: と continue-on-error: を持たないことを検査します。
 func sourceRunStepFindings(st *yaml.Node, add func(int, string, ...any)) {
 	for _, key := range []string{"if", continueOnErrorKey} {
 		if k, _ := lookup(st, key); k != nil {
