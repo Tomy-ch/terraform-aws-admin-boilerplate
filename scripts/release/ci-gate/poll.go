@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/xerrors"
 )
 
@@ -37,28 +38,52 @@ type expectation struct {
 	should   bool
 }
 
-// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。
+// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。ほかの検査とまとめて起動する
+// 検査（[checktriggers.GroupWorkflow]）は、まとめる workflow の run で受け取る。
 func expectations(d checksdecl.Decl, should []string) []expectation {
 	out := make([]expectation, 0, len(d.Checks))
 	for _, c := range d.Checks {
-		out = append(out, expectation{name: c.Name, path: ".github/workflows/" + c.Workflow, required: c.IsRequired(), should: slices.Contains(should, c.Name)})
+		wf := c.Workflow
+		if g := checktriggers.GroupWorkflow(c); g != "" {
+			wf = g
+		}
+		out = append(out, expectation{name: c.Name, path: ".github/workflows/" + wf, required: c.IsRequired(), should: slices.Contains(should, c.Name)})
 	}
 	return out
 }
 
 // latestRuns は、runs のうち q に当たり、since 以後に作られた run を、workflow のファイルごとに最も新しい（ID の大きい）1つに
-// して返す。API が返す run は、その run の最新の試行の値を持つ。
+// して返す。API が返す run は、その run の最新の試行の値を持つ。宛先で照らすときは、最も新しい候補の宛先が曖昧なら
+// ambiguous を付けて返し、古い run へ繰り下がらない。
 func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
 	out := map[string]wfRun{}
 	for _, r := range runs {
 		if r.Event != q.event || r.HeadSHA != q.headSHA || (q.branch != "" && r.HeadBranch != q.branch) || r.CreatedAt.Before(since) {
 			continue
 		}
+		if q.base != "" {
+			candidate, ambiguous := baseMatch(r, q.base)
+			if !candidate {
+				continue
+			}
+			r.ambiguous = ambiguous
+		}
 		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
 			out[r.Path] = r
 		}
 	}
 	return out
+}
+
+// baseMatch は、run r が宛先 base の Pull Request の run の候補か（candidate）と、候補なら宛先が曖昧か（ambiguous）を返す。
+// 宛先の分かる Pull Request がすべて別の宛先なら、別の Pull Request の run で候補でない。base.ref の空は宛先の分からない
+// ものとして候補に残す。Pull Request に結び付かないか、base でない宛先を1つでも含めば曖昧。
+func baseMatch(r wfRun, base string) (candidate, ambiguous bool) {
+	ps := r.pulls()
+	if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == base || p.Base.Ref == "" }) {
+		return false, false
+	}
+	return true, len(ps) == 0 || slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref != base })
 }
 
 // pollVerdict は、問い合わせ1回の判定。
@@ -90,6 +115,8 @@ const (
 func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, string) {
 	res := runResult(r, ok)
 	switch {
+	case ok && r.ambiguous:
+		return stateFailed, "宛先を決められない（" + res + "）"
 	case !e.should && !ok:
 		return stateOK, res
 	case !e.should && r.Status != "completed":

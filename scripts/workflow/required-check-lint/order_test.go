@@ -15,6 +15,7 @@ import (
 var orderWorkflow = strings.Join([]string{
 	"on:",
 	"  pull_request:",
+	"    branches: [production]",
 	"jobs:",
 	"  deploy-source-check-prd:",
 	"    permissions:",

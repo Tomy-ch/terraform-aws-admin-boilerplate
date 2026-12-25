@@ -51,12 +51,12 @@ func TestRender(t *testing.T) {
 			c.PlanEnv = "dev"
 			c.Contexts = []string{"plan-a"}
 			c.Workflow = "terraform-plan.yaml"
-			c.Paths = []string{".github/workflows/terraform-plan.yaml", "env/a.tf"}
+			c.Paths = []string{".github/workflows/terraform-plan.yaml", ".github/workflows/" + PlanWorkflow, "env/a.tf"}
 		}),
 		check("plan-b", func(c *checksdecl.Check) {
 			c.PlanEnv = "dev"
 			c.Contexts = []string{"plan-b"}
-			c.Paths = []string{".github/workflows/plan-b.yaml", "env/a.tf"}
+			c.Paths = []string{".github/workflows/plan-b.yaml", ".github/workflows/" + PlanWorkflow, "env/a.tf"}
 		}),
 		check("line", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseLine}; c.Scope = checksdecl.ScopePR }),
 		check("deploy", func(c *checksdecl.Check) { c.Bases = []string{checksdecl.BaseDeploy}; c.Paths = []string{"env/**"} }),
@@ -161,6 +161,35 @@ func Test_triggers(t *testing.T) {
 	assert.Equal(t, map[string]trigger{"a.yaml": {event: PullRequest, branches: []string{"release/**", "hotfix/**"}, paths: []string{".github/workflows/a.yaml"}}}, got)
 }
 
+func Test_ownPaths(t *testing.T) {
+	t.Parallel()
+	planPaths := func(ps ...string) checksdecl.Check {
+		return check("p", func(c *checksdecl.Check) { c.PlanEnv = "dev"; c.Paths = ps })
+	}
+	for name, c := range map[string]struct {
+		c       checksdecl.Check
+		wantErr bool
+	}{
+		"paths が空なら確かめない":                                {check("a", nil), false},
+		"自分の workflow を含めば通す":                            {check("a", func(c *checksdecl.Check) { c.Paths = []string{".github/workflows/a.yaml"} }), false},
+		"自分の workflow を含まなければ ErrOwnPath":                {check("a", func(c *checksdecl.Check) { c.Paths = []string{"x/**"} }), true},
+		"まとめる workflow と自分の workflow を含めば通す":             {planPaths(".github/workflows/p.yaml", ".github/workflows/"+PlanWorkflow), false},
+		"glob で両方を覆えば通す":                                 {planPaths(".github/workflows/**"), false},
+		"まとめる workflow を含まなければ ErrOwnPath":               {planPaths(".github/workflows/p.yaml"), true},
+		"自分の workflow を欠き、まとめる workflow だけなら ErrOwnPath": {planPaths(".github/workflows/" + PlanWorkflow), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := ownPaths(c.c)
+			if c.wantErr {
+				require.ErrorIs(t, err, ErrOwnPath)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func Test_put(t *testing.T) {
 	t.Parallel()
 	sel := check("s", func(c *checksdecl.Check) { c.Select = checksdecl.SelectRemoval })
@@ -198,11 +227,11 @@ func Test_put(t *testing.T) {
 	}
 }
 
-func Test_groupWorkflow(t *testing.T) {
+func TestGroupWorkflow(t *testing.T) {
 	t.Parallel()
-	assert.Empty(t, groupWorkflow(check("a", nil)))
-	assert.Equal(t, RemovalWorkflow, groupWorkflow(checksdecl.Check{Select: checksdecl.SelectRemoval}))
-	assert.Equal(t, PlanWorkflow, groupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
+	assert.Empty(t, GroupWorkflow(check("a", nil)))
+	assert.Equal(t, RemovalWorkflow, GroupWorkflow(checksdecl.Check{Select: checksdecl.SelectRemoval}))
+	assert.Equal(t, PlanWorkflow, GroupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
 }
 
 func Test_layout_topKey(t *testing.T) {

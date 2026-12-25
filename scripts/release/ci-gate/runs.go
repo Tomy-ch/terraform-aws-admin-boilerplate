@@ -37,13 +37,36 @@ type wfRun struct {
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
+	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
+	PullRequests *[]runPull `json:"pull_requests"`
+	// ambiguous は、宛先で照らした run が、別の宛先の Pull Request にも結び付くか、どの Pull Request にも結び付かないこと。
+	// latestRuns が付ける。
+	ambiguous bool
 }
 
-// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。
+// pulls は、r に結び付いた Pull Request の並びを返す。
+func (r wfRun) pulls() []runPull {
+	if r.PullRequests == nil {
+		return nil
+	}
+	return *r.PullRequests
+}
+
+// runPull は、run に結び付いた Pull Request のうち、gate が読む値。
+type runPull struct {
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。base が空でなければ、宛先が base の
+// Pull Request に結び付いた run と、どの Pull Request にも結び付かない run を候補にし、別の宛先の Pull Request だけに
+// 結び付いた run は数えない。
 type runsQuery struct {
 	headSHA string
 	event   string
 	branch  string
+	base    string
 }
 
 // rateInfo は、応答の rate limit の残り。remaining が負なら、応答が値を持たなかった。
@@ -167,7 +190,7 @@ func ghRunsPage(ctx context.Context, client *http.Client, root, token string, q 
 }
 
 // checkRun は、run が判定に要る値をすべて持つかを確かめる。完了した run は結論も、ブランチで照らすとき（byBranch）は
-// head_branch も要る。
+// head_branch も要る。pull_requests の欠落は、鮮度で絞った後に latestRuns が宛先の曖昧として扱う。
 func checkRun(r wfRun, byBranch bool) error {
 	var missing []string
 	for _, f := range []struct {

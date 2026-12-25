@@ -397,12 +397,15 @@ type scanHit struct {
 	message string
 }
 
+// scanBody は、SARIF を送る step を持つ、呼ばれる workflow の本文。
+const scanBody = "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n" +
+	"      - if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"
+
 // scanTree は、validTree の a.yaml を SARIF を送る workflow にし、line-verify.yaml が線への push でそれを送れる形で呼ぶ木に、
 // files を重ねたもの（値が空のファイルは消す）。
 func scanTree(files map[string]string) map[string]string {
 	tree := validTree()
-	tree["wf/a.yaml"] = "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n" +
-		"      - if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"
+	tree["wf/a.yaml"] = withTriggers(treeDecl, treeBranches, "a.yaml", scanBody)
 	tree["wf/line-verify.yaml"] = strings.Replace(tree["wf/line-verify.yaml"], "      - 'main'\n", "      - 'release/**'\n      - 'hotfix/**'\n", 1)
 	tree = withCallers(tree)
 	for k, v := range files {

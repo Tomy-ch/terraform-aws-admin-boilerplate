@@ -350,7 +350,7 @@ const checksDecl = "{\"checks\": [\n" +
 	"  {\"name\": \"other\", \"workflow\": \"other.yaml\", \"paths\": [], \"scope\": \"change\", \"required\": false}\n" +
 	"]}"
 
-// gatesWorkflow は、Pull Request の必須検査として順序の検査・層の検査・root の検査を走らせる、gate が呼ぶ workflow。
+// gatesWorkflow は、Pull Request の必須検査として順序の検査・層の検査・root の検査を走らせる workflow。
 // repoWith が既定で置く。
 var gatesWorkflow = strings.Join([]string{
 	"name: Terraform Gates",
@@ -586,14 +586,14 @@ func Test_run(t *testing.T) {
 			return map[string]string{"pr-call.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n"), "plan.yaml": calledPlanWorkflow}
 		}, "needs.detect-infra-code.result == 'success' を置いてください"},
 		"名前の順で後ろのファイルの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
-			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "plan.yaml": calledPlanWorkflow}
-		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan-gate.yaml": replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "plan.yaml": calledPlanWorkflow}
+		}, "plan-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
 		"同じ workflow の後ろの job だけが検出の job を needs に持たない": {func(*testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": gateCallerWorkflow + secondCaller, "plan.yaml": calledPlanWorkflow}
 		}, "pr-call.yaml の job call-plan-2: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
 		"id-token を渡さない後ろの呼び出し元だけが検出の job を needs に持たない": {func(t *testing.T) map[string]string {
-			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-gate.yaml": replaced(t, replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "      id-token: write\n", ""), "plan.yaml": calledPlanWorkflow}
-		}, "pr-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
+			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "plan-gate.yaml": replaced(t, replaced(t, gateCallerWorkflow, "    needs: [changes, detect-infra-code]\n", "    needs: [changes]\n"), "      id-token: write\n", ""), "plan.yaml": calledPlanWorkflow}
+		}, "plan-gate.yaml の job call-plan: needs に、同じ workflow の中で make infra-code-gate を走らせる job がありません"},
 		"2つの呼び出し元の1つだけが検出の成功を待たない": {func(t *testing.T) map[string]string {
 			return map[string]string{"pr-call.yaml": gateCallerWorkflow, "pr-call-2.yaml": replaced(t, gateCallerWorkflow, callerIf, "    if: ${{ always() }}\n"), "plan.yaml": calledPlanWorkflow}
 		}, "pr-call-2.yaml の job call-plan: if: を1つの ${{ }} の式にし、その最上位の && の項に needs.detect-infra-code.result == 'success' を置いてください"},
@@ -872,10 +872,10 @@ func Test_run(t *testing.T) {
 			map[string]string{"other.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n", "gates.yaml": strings.Replace(gatesWorkflow, "  workflow_call:\n", "  pull_request:\n", 1)},
 			"make resource-order-check を走らせるものがありません",
 		},
-		"required の検査の workflow が workflow_call を持たない": {
+		"required の検査の workflow が pull_request も workflow_call も持たない": {
 			checksDecl,
-			map[string]string{"gates.yaml": strings.Replace(gatesWorkflow, "  workflow_call:\n", "  pull_request:\n", 1)},
-			"required の検査の workflow に workflow_call がありません",
+			map[string]string{"gates.yaml": strings.Replace(gatesWorkflow, "  workflow_call:\n", "  push:\n", 1)},
+			"required の検査の workflow が pull_request も workflow_call も持ちません",
 		},
 		"検査を走らせる job が if: を持つ": {
 			checksDecl,
@@ -5543,17 +5543,27 @@ func Test_checkRequiredGateJobs(t *testing.T) {
 		assert.Empty(t, f)
 	})
 
-	t.Run("required の検査の workflow が workflow_call を持たなければ、数えずに違反", func(t *testing.T) {
+	t.Run("required の検査の workflow が pull_request も workflow_call も持たなければ、数えずに違反", func(t *testing.T) {
 		t.Parallel()
 
-		for _, on := range []string{"  pull_request:\n", "  push:\n"} {
+		for _, on := range []string{"  workflow_dispatch:\n", "  push:\n"} {
 			n, f := checkRequiredGateJobs("wf/g.yaml", replaced(t, gatesWorkflow, "  workflow_call:\n", on), required, orderGate)
 			assert.Zero(t, n)
 			require.Len(t, f, 1)
 			assert.Equal(t, "wf/g.yaml", f[0].File)
 			assert.Equal(t, 2, f[0].Line)
-			assert.Contains(t, f[0].Message, "workflow_call がありません")
+			assert.Contains(t, f[0].Message, "pull_request も workflow_call も持ちません")
 		}
+	})
+
+	t.Run("workflow_call を持たず pull_request で起動する workflow の job も数える", func(t *testing.T) {
+		t.Parallel()
+
+		want, _ := checkRequiredGateJobs("wf/g.yaml", gatesWorkflow, required, orderGate)
+		n, f := checkRequiredGateJobs("wf/g.yaml", replaced(t, gatesWorkflow, "  workflow_call:\n", "  pull_request:\n"), required, orderGate)
+		assert.Positive(t, n)
+		assert.Equal(t, want, n)
+		assert.Empty(t, f)
 	})
 
 	t.Run("required の検査の workflow が on: を持たなければ、1行目へ違反", func(t *testing.T) {
@@ -5563,7 +5573,7 @@ func Test_checkRequiredGateJobs(t *testing.T) {
 		assert.Zero(t, n)
 		require.Len(t, f, 1)
 		assert.Equal(t, 1, f[0].Line)
-		assert.Contains(t, f[0].Message, "workflow_call がありません")
+		assert.Contains(t, f[0].Message, "pull_request も workflow_call も持ちません")
 	})
 
 	t.Run("同じ workflow の別の id の job も数える", func(t *testing.T) {

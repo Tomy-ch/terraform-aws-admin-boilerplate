@@ -44,10 +44,3 @@ rules:
   dependabot-cooldown:
     ignore:
       - dependabot.yml
-
-  # gate-probe.yaml は、pull_request_target の check run が Pull Request の head の commit に付き、required を満たせるかを
-  # 確かめるための観測だけの workflow で、読み取りの権限だけを持ち、checkout も Pull Request のコードの実行もせず、echo だけを
-  # する（所有者の承認、2026-12-25）。撤回条件: 問い合わせる gate へ切り替える変更で gate-probe.yaml を消すとき。
-  dangerous-triggers:
-    ignore:
-      - gate-probe.yaml

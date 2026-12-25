@@ -238,9 +238,9 @@ func Test_runDecl(t *testing.T) {
 				},
 				want: errWorkflow,
 			},
-			"required の検査の workflow が workflow_call を持たなければ違反": {
+			"required の検査の workflow が pull_request も workflow_call も持たなければ違反": {
 				mutate: func(t *testing.T, repo string) {
-					writeFile(t, filepath.Join(repo, ".github/workflows/terraform-gates.yaml"), strings.Replace(gateWorkflowFixtures["terraform-gates.yaml"], "  workflow_call:\n", "  pull_request:\n", 1))
+					writeFile(t, filepath.Join(repo, ".github/workflows/terraform-gates.yaml"), strings.Replace(gateWorkflowFixtures["terraform-gates.yaml"], "  workflow_call:\n", "  push:\n", 1))
 				},
 				want: errViolations,
 				msg:  ".github/workflows/terraform-gates.yaml",
@@ -545,18 +545,18 @@ func Test_requiredJobs(t *testing.T) {
 		assert.Equal(t, []string{"c0", "c1", "c2", "off"}, got.Names())
 	})
 
-	t.Run("workflow_call を持たない workflow の job は返さず、違反を1件返す", func(t *testing.T) {
+	t.Run("pull_request も workflow_call も持たない workflow の job は返さず、違反を1件返す", func(t *testing.T) {
 		t.Parallel()
 		repo := write(t, decl("a.yaml", "b.yaml"), map[string]string{
-			"a.yaml": "on:\n  pull_request:\njobs:\n  a1:\n    runs-on: x\n",
-			"b.yaml": "on:\n  workflow_call:\njobs:\n  b1:\n    runs-on: x\n",
+			"a.yaml": "on:\n  push:\njobs:\n  a1:\n    runs-on: x\n",
+			"b.yaml": "on:\n  pull_request:\njobs:\n  b1:\n    runs-on: x\n",
 		})
 		_, jobs, findings, err := requiredJobs(repo, checksdecl.File)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"b1"}, jobs)
 		require.Len(t, findings, 1)
 		assert.Equal(t, ".github/workflows/a.yaml", findings[0].File)
-		assert.Contains(t, findings[0].Message, "workflow_call がありません")
+		assert.Contains(t, findings[0].Message, "pull_request も workflow_call も持ちません")
 	})
 
 	for name, c := range map[string]struct {
@@ -582,6 +582,58 @@ func Test_requiredJobs(t *testing.T) {
 			require.ErrorIs(t, err, c.want)
 		})
 	}
+}
+
+func Test_workflowJobs(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, body string) string {
+		t.Helper()
+		repo := t.TempDir()
+		writeFile(t, filepath.Join(repo, gateWorkflowDir, "a.yaml"), body)
+		return repo
+	}
+
+	t.Run("pull_request か workflow_call を持てば、job の id を宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+		for _, on := range []string{"pull_request", "workflow_call"} {
+			jobs, findings, err := workflowJobs(write(t, "on: "+on+"\njobs:\n  z:\n    runs-on: x\n  a:\n    runs-on: x\n"), "a.yaml")
+			require.NoError(t, err, on)
+			assert.Empty(t, findings, on)
+			assert.Equal(t, []string{"z", "a"}, jobs, on)
+		}
+	})
+
+	t.Run("どちらも持たなければ、job を返さずに違反を返す", func(t *testing.T) {
+		t.Parallel()
+		jobs, findings, err := workflowJobs(write(t, "on: push\njobs:\n  a:\n    runs-on: x\n"), "a.yaml")
+		require.NoError(t, err)
+		assert.Empty(t, jobs)
+		assert.Equal(t, []lintreport.Finding{{
+			File: ".github/workflows/a.yaml", Line: 1,
+			Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、その job は必須の検査になりません",
+		}}, findings)
+	})
+
+	t.Run("起動する workflow の jobs: が空の mapping なら、何も返さない", func(t *testing.T) {
+		t.Parallel()
+		jobs, findings, err := workflowJobs(write(t, "on: pull_request\njobs: {}\n"), "a.yaml")
+		require.NoError(t, err)
+		assert.Empty(t, jobs)
+		assert.Empty(t, findings)
+	})
+
+	t.Run("無い・解釈できない・jobs: が mapping でないならエラー", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := workflowJobs(t.TempDir(), "a.yaml")
+		require.ErrorIs(t, err, errWorkflow)
+		for _, body := range []string{"on: [\n", "on: pull_request\njobs: x\n", "on: pull_request\n", "on: push\njobs: x\n"} {
+			jobs, findings, err := workflowJobs(write(t, body), "a.yaml")
+			require.ErrorIs(t, err, errWorkflow, body)
+			assert.Nil(t, jobs, body)
+			assert.Nil(t, findings, body)
+		}
+	})
 }
 
 func Test_hasEvent(t *testing.T) {

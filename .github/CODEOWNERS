@@ -55,6 +55,7 @@ scripts/lint/doc-pair-lint/           @Tomy-ch
 scripts/lib/checksdecl/               @Tomy-ch
 scripts/release/ci-gate/                      @Tomy-ch
 .github/workflows/pr-gate.yaml        @Tomy-ch
+.github/workflows/plan-gate.yaml      @Tomy-ch
 .github/workflows/line-verify.yaml    @Tomy-ch
 .github/workflows/deploy-gate.yaml    @Tomy-ch
 .github/workflows/deploy-gate-admin.yaml @Tomy-ch
@@ -178,6 +179,7 @@ scripts/lib/tfregion/                      @Tomy-ch
 .github/workflows/sample-remove-check.yaml @Tomy-ch
 .github/workflows/sample-remove-scan.yaml  @Tomy-ch
 .github/workflows/sample-remove-tree.yaml  @Tomy-ch
+.github/workflows/removal-gate.yaml       @Tomy-ch
 # gate が select の検査を選ぶ判定と、その範囲の宣言（ADR-0603 決定17）。判定を狭めると、取り除いた後の木の検査を省いて通る。
 scripts/lib/removaltouch/                  @Tomy-ch
 scripts/lib/markers/                       @Tomy-ch

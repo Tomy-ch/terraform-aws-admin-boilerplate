@@ -104,7 +104,7 @@ func Test_withoutCallerRegions(t *testing.T) {
 	src := "# x\njobs:\n  # check-callers:begin jobs\n  call-scan:\n  # check-callers:end\n  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"
 	t.Run("check-callers の workflow は印の間だけを空にする", func(t *testing.T) {
 		t.Parallel()
-		got, err := withoutCallerRegions(".github/workflows/pr-gate.yaml", src)
+		got, err := withoutCallerRegions(".github/workflows/line-verify.yaml", src)
 		require.NoError(t, err)
 		assert.Equal(t, "# x\njobs:\n  # check-callers:begin jobs\n  # check-callers:end\n  gate:\n    needs:\n      # check-callers:begin needs\n      # check-callers:end\n", got)
 	})
@@ -147,7 +147,7 @@ func Test_checkLeftovers(t *testing.T) {
 
 		t.Run("check-callers の印の間の名前は残りに数えない", func(t *testing.T) {
 			t.Parallel()
-			root, list, p := leftoverTree(t, map[string]string{".github/workflows/pr-gate.yaml": "jobs:\n" +
+			root, list, p := leftoverTree(t, map[string]string{".github/workflows/line-verify.yaml": "jobs:\n" +
 				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
 				"  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
 			require.NoError(t, checkLeftovers(root, fixtureDomains, list, p))
@@ -218,12 +218,12 @@ func Test_checkLeftovers(t *testing.T) {
 
 		t.Run("check-callers の workflow でない同じ名前のファイルは印の間も照らす", func(t *testing.T) {
 			t.Parallel()
-			root, list, p := leftoverTree(t, map[string]string{"docs/pr-gate.yaml": "jobs:\n" +
+			root, list, p := leftoverTree(t, map[string]string{"docs/line-verify.yaml": "jobs:\n" +
 				"  # check-callers:begin jobs\n  call-scan:\n    uses: ./.github/workflows/scan.yaml\n  # check-callers:end\n" +
 				"  gate:\n    needs:\n      # check-callers:begin needs\n      - call-scan\n      # check-callers:end\n"})
 			err := checkLeftovers(root, fixtureDomains, list, p)
 			require.ErrorIs(t, err, errLeftover)
-			assert.Contains(t, err.Error(), "docs/pr-gate.yaml（scan・.github/workflows/scan.yaml）")
+			assert.Contains(t, err.Error(), "docs/line-verify.yaml（scan・.github/workflows/scan.yaml）")
 		})
 
 		t.Run("照らすファイルが0件なら落とす", func(t *testing.T) {

@@ -237,6 +237,16 @@ func Test_ghRunsPage_headBranch(t *testing.T) {
 		assert.Len(t, got, 1)
 	})
 
+	t.Run("pull_requests の宛先を読む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "pull_requests": [{"number": 7, "base": {"ref": "release/v0.2.0"}}]}]}`
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, pullsTo("release/v0.2.0"), got[0].PullRequests)
+	})
+
 	t.Run("ブランチで照らす問い合わせでは head_branch が無ければ errRunsAPI", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(noBranch)) })
@@ -252,6 +262,15 @@ func Test_checkRun(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, checkRun(done(1, wfA, "success"), true))
 		require.NoError(t, checkRun(running(1, wfA), true))
+	})
+
+	t.Run("pull_requests が無くても、base.ref が空でも通す（宛先の曖昧は鮮度で絞った後に latestRuns が扱う）", func(t *testing.T) {
+		t.Parallel()
+		r := done(1, wfA, "success")
+		r.PullRequests = nil
+		require.NoError(t, checkRun(r, false))
+		r.PullRequests = pullsTo(prTarget, "")
+		require.NoError(t, checkRun(r, false))
 	})
 
 	t.Run("ブランチで照らさなければ head_branch は無くてよい", func(t *testing.T) {
@@ -425,5 +444,19 @@ func Test_appendUnseen(t *testing.T) {
 		t.Parallel()
 		_, err := appendUnseen(nil, map[int64]bool{}, []wfRun{{ID: 4}, {ID: 4}})
 		require.ErrorIs(t, err, errRunsChanged)
+	})
+}
+
+func Test_wfRun_pulls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pull_requests が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, wfRun{}.pulls())
+	})
+
+	t.Run("pull_requests の並びを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, *pullsTo(prTarget, "hotfix/x"), wfRun{PullRequests: pullsTo(prTarget, "hotfix/x")}.pulls())
 	})
 }
