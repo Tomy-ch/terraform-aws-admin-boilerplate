@@ -22,7 +22,7 @@ S3 User Guide は、`x-amz-server-side-encryption: aws:kms` を指定して鍵 I
 3. 書き込みの Deny の Resource は object の ARN だけとし、Action は決定1 の5つに限る。Bucket の ARN と Bucket の設定の Action を含めない。Bucket Policy を書き換えられる主体が、拒否を誤ったときに直せるようにするためである。
 4. 例外の role・key・操作は、`modules/s3` の型付きの入力で受ける。操作は「書き込み」と「削除だけ」の2値で受け、AWS の Action の文字列を受けない。policy の文を受ける入力を作らない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定1・2）。
 5. state Bucket への `s3:PutObject` のうち、次のものを全主体に拒否する。暗号化の方式の header が在って `aws:kms` でないもの。鍵 ID の header が在って state の鍵の ARN でないもの。方式の header が `aws:kms` で鍵 ID の header が無いもの。条件キーを持たない要求は拒否しない。条件キーは `Null` で在ることを確かめてから値を比べる。方式の header が `aws:kms` で鍵 ID の header が無い要求をどの鍵で暗号化するかによらず、この拒否は state の鍵以外で書かれる要求だけに当たる。
-6. plan の出力の Bucket には書き込みの Deny を置かない。plan の出力を書く主体は plan の role だけで、repository-wide/ADR-0602 決定13 が IAM で限る。
+6. plan の出力の Bucket の書き込みの Deny は、この決定ではなく state-backend/ADR-0201 決定8 が持つ。
 7. 新しいアカウントの bootstrap の段4 の実行者（path を持たない IAM user）は、段5 の最初の変更が外すまで、決定1 の例外と、決定2 の identity root の apply の role と同じ key と操作と、決定5 の方式の header の拒否の例外に入る。例外は user の ARN で書く。`aws login` の session の要求で `aws:PrincipalArn` が user の ARN になることは、この repository の bootstrap の手順が `aws sts get-caller-identity` で観測する事実であり、AWS の文書の記述ではない。期間の終わりは、段5 の最初の変更の apply である。
 
 ## 検討した代替案

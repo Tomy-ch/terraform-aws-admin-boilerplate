@@ -24,9 +24,9 @@ SCP と RCP は管理アカウントに効かない。SCP はメンバーの roo
    | policy | 拒むもの | 付け先 |
    | --- | --- | --- |
    | `deny-leave-and-close` | 組織からの離脱、アカウントの閉鎖 | Root |
-   | `deny-bootstrap-role` | `OrganizationAccountAccessRole` のすべての要求 | 立ち上げの中でない各メンバーアカウント |
+   | `deny-bootstrap-role` | `OrganizationAccountAccessRole` と立ち上げの読み取りの role（organization-baseline/ADR-0203）のすべての要求 | 立ち上げの中でない各メンバーアカウント |
    | `deny-state-write` | メンバーの state Bucket の object の書き込み。CI の apply 系と lock の解除の role と break-glass の role を除く（repository-wide/ADR-0602 決定11） | Security・Workloads |
-   | `protect-governance-roles` | break-glass の role の変更。StackSets の実行の role（`stacksets-exec-*`）を除く（organization-baseline/ADR-0202）。IAM Identity Center の role（path `/aws-reserved/sso.amazonaws.com/`）と SAML provider（`saml-provider/AWSSSO_*`）の書き込み。例外を置かない | Security・Workloads |
+   | `protect-governance-roles` | break-glass の role と立ち上げの読み取りの role（organization-baseline/ADR-0203）の変更。StackSets の実行の role（`stacksets-exec-*`）を除く（organization-baseline/ADR-0202）。IAM Identity Center の role（path `/aws-reserved/sso.amazonaws.com/`）と SAML provider（`saml-provider/AWSSSO_*`）の書き込み。例外を置かない | Security・Workloads |
    | `deny-root-user` | `aws:AssumedRoot` の無い root の要求 | Security・Workloads |
    | `deny-iam-user` | IAM user と長期の資格情報の作成 | Security・Workloads |
    | `deny-detection-stop` | 組織の検知を止める操作と隠す操作（組織の trail の停止・削除・変更、その CloudWatch Logs への配送の Log Group・鍵・alarm・role の変更、GuardDuty・Inspector・Macie・Security Hub・Config の集約の有効化・無効化・メンバーの外し・組織の設定・抑止の規則の変更、GuardDuty の通知の rule・通知の経路を見る alarm・dead-letter queue とその鍵の変更）。security の CI の apply の role を除く（trail の停止と削除は除かない。dead-letter queue の文は `sts:AssumeRoot` の root のセッションも除く） | なし（決定4） |

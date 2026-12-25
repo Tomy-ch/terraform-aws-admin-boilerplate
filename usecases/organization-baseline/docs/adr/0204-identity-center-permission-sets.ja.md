@@ -51,7 +51,7 @@ repository-wide/ADR-0301 決定10 は、permission set に AWS managed policy �
     - 外れる推奨: 管理アカウント専用の permission set を作り、メンバーアカウントの permission set と分ける
     - 理由: User Guide の理由は、委任管理者が管理アカウントの permission set を変えられないことである。この構成は Identity Center の管理を委任しないので（organization-baseline/ADR-0001 決定2）、管理アカウントの permission set を変えられるのは管理アカウントの CI だけで、その理由が当たらない
     - 影響: permission set の変更が、それを割り当てたすべてのアカウントへ同時に及ぶ
-    - 代替案: 管理アカウント用の4つ（`read_only` など）を足して9つにする
+    - 代替案: 管理アカウント用の4つ（`read_only` など）を足して10にする
     - 見直し条件: Identity Center の管理を委任するとき（organization-baseline/ADR-0001 の見直し条件と同じ）
 11. permission set の作成は、入力 `identity_center_manage_role_arn`（deployment-identity の出力 `identity_center_manage_role_arn`）を参照し、その値が決まった後に行う。その出力は、管理アカウントの CI の apply-identity の role に IAM Identity Center の書き込みと読み取りを持つ policy（deployment-identity/ADR-0201 決定7 の `-governance-3`）を付けた後に決まる。`identity_center` を null から変える変更は、その付与と permission set の作成を1回の apply に入れるので、この順序が無いと作成が付与より先に走って拒まれる。所有の tag を持たない既存の permission set は、CI が管理できないので、CI の権限を所有の tag で限る変更を管理アカウントへ適用する前に、人がその permission set に所有の tag を付ける。手順は docs/setup/organization-baseline.md が持つ。`identity_center` が null でないときは、この入力を null にできない。
 
