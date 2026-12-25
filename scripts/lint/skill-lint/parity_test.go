@@ -453,3 +453,25 @@ func Test_sortedSubjects(t *testing.T) {
 		assert.Equal(t, []subject{{kindAgent, "z"}, {kindSkill, "a"}, {kindSkill, "b"}}, got, "種類、次に名前の順")
 	})
 }
+
+func Test_checkExemptions(t *testing.T) {
+	t.Parallel()
+
+	inv := inventory{skills: pair{claude: set("only-claude"), codex: set()}, agents: pair{claude: set("a"), codex: set("a")}}
+	require.NoError(t, checkExemptions(inv, map[subject]string{{kindSkill, "only-claude"}: "理由"}))
+	require.ErrorIs(t, checkExemptions(inv, map[subject]string{{kindSkill, "only-claude"}: " "}), errEmptyReason)
+	require.ErrorIs(t, checkExemptions(inv, map[subject]string{{kindAgent, "a"}: "理由"}), errStaleExemption)
+}
+
+func Test_missingPairs(t *testing.T) {
+	t.Parallel()
+
+	inv := inventory{skills: pair{claude: set("both", "only-claude", "exempt"), codex: set("both", "only-codex")}}
+	l := pairLayout{kindSkill, func(n string) string { return "c/" + n }, func(n string) string { return "x/" + n }}
+	got := missingPairs(inv, map[subject]string{{kindSkill, "exempt"}: "理由"}, l)
+	require.Len(t, got, 2)
+	assert.Equal(t, "c/only-claude", got[0].File)
+	assert.Contains(t, got[0].Message, "`x/only-claude`")
+	assert.Equal(t, "x/only-codex", got[1].File, "Codex にだけ在るものは Codex の側を名指す")
+	assert.Contains(t, got[1].Message, "`c/only-codex`")
+}

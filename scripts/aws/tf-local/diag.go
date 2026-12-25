@@ -112,20 +112,25 @@ func readStream(data []byte) streamDiag {
 			continue
 		}
 
-		switch {
-		case l.Type == "change_summary":
-			d.Summaries = append(d.Summaries, l.Changes)
-		case l.Type == "diagnostic" && l.Diagnostic != nil && l.Diagnostic.Severity == "error":
-			line, masked := diagnosticLine(*l.Diagnostic)
-			d.Lines = append(d.Lines, line)
-			d.Masked += masked
-			if region, ok := bpaDefaultState(*l.Diagnostic); ok {
-				d.BPARegions = append(d.BPARegions, region)
-			}
-		}
+		d.add(l)
 	}
 
 	return d
+}
+
+// add は、stream の読めた行 l が change_summary か error の診断なら、d に足します。
+func (d *streamDiag) add(l streamLine) {
+	switch {
+	case l.Type == "change_summary":
+		d.Summaries = append(d.Summaries, l.Changes)
+	case l.Type == "diagnostic" && l.Diagnostic != nil && l.Diagnostic.Severity == "error":
+		line, masked := diagnosticLine(*l.Diagnostic)
+		d.Lines = append(d.Lines, line)
+		d.Masked += masked
+		if region, ok := bpaDefaultState(*l.Diagnostic); ok {
+			d.BPARegions = append(d.BPARegions, region)
+		}
+	}
 }
 
 // diagnosticLine は、error の診断1つを公開の1行にします。address を持つ診断（provider の診断）は、summary と detail の
