@@ -429,10 +429,12 @@ test_violation_break_glass_exempt_outside_state_write if {
 
 break_glass_exempt_message(key) := sprintf("[PLAN-ORG-05] SCP %s が break-glass の role を例外にしています", [key])
 
+break_glass_exempt_value_message(key, v) := sprintf("%s（aws:PrincipalArn の否定の条件の値 %s が当たりえます）", [break_glass_exempt_message(key), v])
+
 leave_with_condition(c) := plan_with(with_doc("deny-leave-and-close", {"Effect": "Deny", "Action": ["account:CloseAccount"], "Resource": "*", "Condition": c}), valid_attachments)
 
 test_violation_break_glass_exempt_by_other_patterns if {
-	every v in [
+	values := [
 		"*",
 		"arn:aws:iam::*:role/*",
 		"arn:aws:iam::*:role/*break-glass*",
@@ -444,25 +446,32 @@ test_violation_break_glass_exempt_by_other_patterns if {
 		"arn:aws:iam::1*2:role/*/tabp-break-glass",
 		"arn:aws:iam::${aws:PrincipalAccount}:role/break-glass/tabp-break-glass",
 		"arn:aws:iam::*:role/break-glass/${aws:PrincipalTag/name}",
-	] {
-		fixture.has(break_glass_exempt_message("deny-leave-and-close"), p.deny) with input as leave_with_condition({"ArnNotLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/x", v]}}) with data.policy_plan as pp(decl)
+	]
+	msgs := p.deny with input as leave_with_condition({"ArnNotLike": {"aws:PrincipalArn": array.concat(["arn:aws:iam::*:role/x"], values)}}) with data.policy_plan as pp(decl)
+	every v in values {
+		fixture.has(break_glass_exempt_value_message("deny-leave-and-close", v), msgs)
 	}
+	count([x | some x in msgs; startswith(x, "[PLAN-ORG-05]")]) == count(values)
 }
 
 test_violation_break_glass_exempt_by_other_operators_and_key_case if {
-	every c in [
-		{"StringNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/*break-glass*"}},
-		{"ArnNotLikeIfExists": {"aws:PrincipalArn": "arn:aws:iam::*:role/*break-glass*"}},
-		{"ForAllValues:ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/*break-glass*"}},
-		{"ArnNotLike": {"AWS:principalarn": "arn:aws:iam::*:role/*break-glass*"}},
-		{"StringNotEqualsIgnoreCase": {"aws:PrincipalArn": "arn:aws:iam::123456789012:role/BREAK-GLASS/tabp-break-glass"}},
-	] {
-		fixture.has(break_glass_exempt_message("deny-leave-and-close"), p.deny) with input as leave_with_condition(c) with data.policy_plan as pp(decl)
+	c := {
+		"StringNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/*break-glass"},
+		"StringNotLikeIfExists": {"aws:PrincipalArn": "arn:aws:iam::*:role/b*break-glass"},
+		"ForAllValues:ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/br*break-glass"},
+		"ArnNotLike": {"AWS:principalarn": "arn:aws:iam::*:role/bre*break-glass"},
+		"StringNotEqualsIgnoreCase": {"aws:PrincipalArn": "arn:aws:iam::123456789012:role/BREAK-GLASS/tabp-break-glass"},
 	}
+	msgs := p.deny with input as leave_with_condition(c) with data.policy_plan as pp(decl)
+	reaching := {v | some _, kv in c; some v in kv}
+	every v in reaching {
+		fixture.has(break_glass_exempt_value_message("deny-leave-and-close", v), msgs)
+	}
+	count([x | some x in msgs; startswith(x, "[PLAN-ORG-05]")]) == count(reaching)
 }
 
 test_pass_exception_not_reaching_break_glass if {
-	every v in [
+	values := [
 		"arn:aws:iam::*:role/tabp-*",
 		"arn:aws:iam::*:role/tabp-break-glass",
 		"arn:aws:iam::*:role/stacksets-exec-*",
@@ -471,9 +480,14 @@ test_pass_exception_not_reaching_break_glass if {
 		"arn:aws:iam::*:user/break-glass/*",
 		"arn:aws:iam::a*:role/break-glass/tabp-break-glass",
 		"arn:aws:iam::*:role/ci/${aws:PrincipalTag/name}",
-	] {
-		not fixture.has("[PLAN-ORG-05]", p.deny) with input as leave_with_condition({"ArnNotLike": {"aws:PrincipalArn": v}}) with data.policy_plan as pp(decl)
-	}
+	]
+	not fixture.has("[PLAN-ORG-05]", p.deny) with input as leave_with_condition({"ArnNotLike": {"aws:PrincipalArn": values}}) with data.policy_plan as pp(decl)
+}
+
+# Allow の文の否定の条件は、許可の対象から外すもので、拒否の例外ではない。
+test_pass_break_glass_excluded_from_allow if {
+	docs := with_doc("deny-leave-and-close", {"Effect": "Allow", "Action": ["account:CloseAccount"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": bg_pattern}}})
+	not fixture.has("[PLAN-ORG-05]", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 # 肯定の条件は拒む主体を限るもので、例外ではない。
@@ -488,22 +502,40 @@ test_pass_state_write_break_glass_exception if {
 
 # 立ち上げの中の env の break-glass の role は、使うリージョンの外への要求の拒否の文でだけ、そのアカウントの ID を書いた ARN で例外にできる。
 test_break_glass_exception_of_bootstrapping_accounts if {
-	message := break_glass_exempt_message("deny-enable-region")
-	not fixture.has(message, p.deny) with input as valid with data.policy_plan as pp(decl)
-	every v in ["arn:aws:iam::*:role/*break-glass*", "arn:aws:iam::999999999999:role/break-glass/tabp-break-glass"] {
-		docs := unused_with([{"op": "add", "path": "/Condition/ArnNotLike/aws:PrincipalArn/-", "value": v}])
-		fixture.has(message, p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+	not fixture.has("[PLAN-ORG-05]", p.deny) with input as valid with data.policy_plan as pp(decl)
+	declared := unused_break_glass_exceptions[0]
+	others := ["arn:aws:iam::*:role/*break-glass*", "arn:aws:iam::999999999999:role/break-glass/tabp-break-glass"]
+	docs := object.union(
+		unused_with([{"op": "replace", "path": "/Condition/ArnNotLike/aws:PrincipalArn", "value": array.concat(unused_exceptions, others)}]),
+		{"deny-leave-and-close": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": ["account:CloseAccount"], "Resource": "*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": declared}}}]}},
+	)
+	msgs := p.deny with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+	every v in others {
+		fixture.has(break_glass_exempt_value_message("deny-enable-region", v), msgs)
 	}
+	fixture.has(break_glass_exempt_value_message("deny-leave-and-close", declared), msgs)
+	count([x | some x in msgs; startswith(x, "[PLAN-ORG-05]")]) == 3
+}
+
+test_violation_break_glass_exception_in_other_enable_region_statement if {
 	conditioned := object.union(enable_region_statement, {"Condition": {"ArnNotLike": {"aws:PrincipalArn": unused_break_glass_exceptions[0]}}})
-	other_statement := object.union(valid_docs, {"deny-enable-region": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [conditioned, unused_statement]}})
-	fixture.has(message, p.deny) with input as plan_with(other_statement, valid_attachments) with data.policy_plan as pp(decl)
-	other_policy := leave_with_condition({"ArnNotLike": {"aws:PrincipalArn": unused_break_glass_exceptions[0]}})
-	fixture.has(break_glass_exempt_message("deny-leave-and-close"), p.deny) with input as other_policy with data.policy_plan as pp(decl)
+	docs := object.union(valid_docs, {"deny-enable-region": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [conditioned, unused_statement]}})
+	fixture.has(break_glass_exempt_message("deny-enable-region"), p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
+}
+
+# 認める文を、同じ内容のままほかの SCP に写しても、例外にはできない。
+test_violation_break_glass_exception_statement_copied_to_other_scp if {
+	docs := with_doc("deny-leave-and-close", unused_statement)
+	fixture.has(break_glass_exempt_value_message("deny-leave-and-close", unused_break_glass_exceptions[0]), p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
 test_violation_closed_account_break_glass_exception if {
-	exceptions := array.concat(unused_ci_exceptions, array.concat(bootstrap_open_break_glass, ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]))
-	fixture.has(break_glass_exempt_message("deny-enable-region"), p.deny) with input as bootstrap_closed_plan(exceptions) with data.policy_plan as pp(account_decl)
+	closed := "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
+	exceptions := array.concat(unused_ci_exceptions, array.concat(bootstrap_open_break_glass, [closed]))
+	msgs := p.deny with input as bootstrap_closed_plan(exceptions) with data.policy_plan as pp(account_decl)
+	found := [x | some x in msgs; startswith(x, "[PLAN-ORG-05]")]
+	count(found) == 1
+	contains(found[0], sprintf("の値 %s が当たりえます", [closed]))
 }
 
 # 照らす role の ARN を組めないと、当たりうる値を探す規則は1件も見ずに黙る。

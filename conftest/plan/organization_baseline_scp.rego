@@ -451,6 +451,7 @@ deny contains msg if {
 	some key in scp_keys
 	key != "deny-state-write"
 	some s in statements(key)
+	s.Effect == "Deny"
 	some v in principal_exceptions(s)
 	lib.iam_may_match_any_account(v, replace(break_glass_pattern, "::*:", "::000000000000:"))
 	not bootstrap_break_glass_exception(key, s, v)
