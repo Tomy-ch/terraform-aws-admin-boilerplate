@@ -8427,17 +8427,39 @@ func Test_refusalEvents(t *testing.T) {
 	assert.Equal(t, "schedule | workflow_dispatch", refusalEvents())
 }
 
+// gateOf は、gates のうち g と同じ検査（noun）の gate を返します。無ければテストを落とす。
+func gateOf(t *testing.T, gates []gate, g gate) gate {
+	t.Helper()
+	i := slices.IndexFunc(gates, func(x gate) bool { return x.noun == g.noun })
+	require.GreaterOrEqual(t, i, 0, g.noun)
+
+	return gates[i]
+}
+
+// checksWithout は、applyGates のうち missing のほかの検査の make のターゲットの並びを返します。
+func checksWithout(missing gate) []string {
+	var list []string
+	for _, g := range applyGates {
+		if g.noun != missing.noun {
+			list = append(list, strings.TrimPrefix(g.check, "make "))
+		}
+	}
+	return list
+}
+
+// assertCountsOwnCheckOnly は、got の g の gate が、applyGates のうち g 自身の検査の行だけを数えることを確かめます。
+func assertCountsOwnCheckOnly(t *testing.T, got []gate, g gate) {
+	t.Helper()
+	x := gateOf(t, got, g)
+	for _, other := range applyGates {
+		assert.Equal(t, other.noun == g.noun, x.marks.MatchString("        run: "+other.check+" RUNNER_MODE=host"), g.noun+" と "+other.noun)
+	}
+}
+
 func Test_withCheckSet(t *testing.T) {
 	t.Parallel()
 
 	const entry = "        run: make tf-static-check RUNNER_MODE=host"
-	gateOf := func(t *testing.T, gates []gate, g gate) gate {
-		t.Helper()
-		i := slices.IndexFunc(gates, func(x gate) bool { return x.noun == g.noun })
-		require.GreaterOrEqual(t, i, 0, g.noun)
-
-		return gates[i]
-	}
 
 	t.Run("一覧が含む検査の gate だけが、入口の行を数える", func(t *testing.T) {
 		t.Parallel()
@@ -8451,13 +8473,7 @@ func Test_withCheckSet(t *testing.T) {
 	for _, missing := range []gate{orderGate, layerGate, rootGate} {
 		t.Run("一覧に "+missing.check+" が無ければ、その gate だけが入口の行を数えない", func(t *testing.T) {
 			t.Parallel()
-			var list []string
-			for _, g := range applyGates {
-				if g.noun != missing.noun {
-					list = append(list, strings.TrimPrefix(g.check, "make "))
-				}
-			}
-			got := withCheckSet(applyGates, staticSet, list)
+			got := withCheckSet(applyGates, staticSet, checksWithout(missing))
 			for _, g := range applyGates {
 				assert.Equal(t, g.noun != missing.noun, gateOf(t, got, g).marks.MatchString(entry), g.noun)
 			}
@@ -8469,11 +8485,8 @@ func Test_withCheckSet(t *testing.T) {
 		got := withCheckSet(applyGates, staticSet, nil)
 		require.Len(t, got, len(applyGates))
 		for _, g := range applyGates {
-			x := gateOf(t, got, g)
-			assert.False(t, x.marks.MatchString(entry), g.noun)
-			for _, other := range applyGates {
-				assert.Equal(t, other.noun == g.noun, x.marks.MatchString("        run: "+other.check+" RUNNER_MODE=host"), g.noun+" と "+other.noun)
-			}
+			assert.False(t, gateOf(t, got, g).marks.MatchString(entry), g.noun)
+			assertCountsOwnCheckOnly(t, got, g)
 		}
 	})
 

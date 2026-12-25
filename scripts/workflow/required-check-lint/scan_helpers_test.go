@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -369,4 +370,100 @@ func Test_uploadPathFindings(t *testing.T) {
 	assert.Empty(t, got, "送信へ至らない step の if: は見ない")
 	uploadPathFindings(".github/actions/missing", acts, map[string]bool{}, add)
 	assert.Empty(t, got, "定義の無い action は何も返さない")
+}
+
+func Test_readActionDef(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T, files map[string]string) (*os.Root, string) {
+		t.Helper()
+		dir := writeFixture(t, files)
+		root, err := os.OpenRoot(dir)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = root.Close() })
+		return root, dir
+	}
+
+	t.Run("定義のファイルの場所と steps を返す", func(t *testing.T) {
+		t.Parallel()
+		root, dir := open(t, map[string]string{"up/action.yml": "runs:\n  using: composite\n  steps:\n    - run: echo\n    - uses: x\n"})
+		def, err := readActionDef(root, dir, "up/action.yml")
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "up", "action.yml"), def.file)
+		assert.Len(t, def.steps, 2)
+	})
+
+	t.Run("steps が無ければ steps は空", func(t *testing.T) {
+		t.Parallel()
+		root, dir := open(t, map[string]string{"js/action.yml": "runs:\n  using: node20\n"})
+		def, err := readActionDef(root, dir, "js/action.yml")
+		require.NoError(t, err)
+		assert.Empty(t, def.steps)
+	})
+
+	for name, c := range map[string]struct{ files map[string]string }{
+		"ファイルが無い":          {files: map[string]string{"other": "x"}},
+		"YAML として読めない":     {files: map[string]string{"up/action.yml": "runs: [\n"}},
+		"最上位が mapping でない": {files: map[string]string{"up/action.yml": "- x\n"}},
+	} {
+		t.Run(name+"なら errActions", func(t *testing.T) {
+			t.Parallel()
+			root, dir := open(t, c.files)
+			_, err := readActionDef(root, dir, "up/action.yml")
+			require.ErrorIs(t, err, errActions)
+		})
+	}
+}
+
+func Test_actionStepDeps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リポジトリの中の action と upload-sarif の直接の使用を返す", func(t *testing.T) {
+		t.Parallel()
+		steps := stepsOf(t, "- uses: ./.github/actions/x/\n- uses: github/codeql-action/upload-sarif@v4\n- run: echo\n- uses: [a]\n- uses: ./.github/actions/y\n")
+		deps, uploads := actionStepDeps(steps)
+		assert.Equal(t, []string{".github/actions/x", ".github/actions/y"}, deps)
+		assert.True(t, uploads)
+	})
+
+	t.Run("どちらも無ければ空", func(t *testing.T) {
+		t.Parallel()
+		deps, uploads := actionStepDeps(stepsOf(t, "- uses: actions/checkout@v4\n- run: echo\n"))
+		assert.Empty(t, deps)
+		assert.False(t, uploads)
+	})
+}
+
+func Test_uploadClosure(t *testing.T) {
+	t.Parallel()
+
+	t.Run("直接送る action と、それを入れ子で使う action を返す", func(t *testing.T) {
+		t.Parallel()
+		got := uploadClosure(map[string]bool{"a": true}, map[string][]string{"c": {"b"}, "b": {"x", "a"}, "d": {"e"}, "e": nil})
+		assert.Equal(t, map[string]bool{"a": true, "b": true, "c": true}, got)
+	})
+
+	t.Run("直接送る action が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, uploadClosure(map[string]bool{}, map[string][]string{"b": {"a"}}))
+	})
+}
+
+func Test_branchesCoverLines(t *testing.T) {
+	t.Parallel()
+
+	prefixes := []string{"release/", "hotfix/"}
+	for src, want := range map[string]bool{
+		"['release/**', 'hotfix/**', 'develop']": true,
+		"['**']":                                 true,
+		"['release/**']":                         false,
+		"['**', '!release/x']":                   false,
+		"[[release/**]]":                         false,
+		"release/**":                             false,
+	} {
+		t.Run(src+" の判定", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, branchesCoverLines(yamlNode(t, src), prefixes))
+		})
+	}
 }
