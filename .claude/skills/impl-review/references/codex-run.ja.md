@@ -108,18 +108,18 @@ echo "RUN_DIR=$RUN_DIR"
 
 木は追跡物だけだが、指示と、木の外から写して読ませるファイル（`/impl-issue` の issue の本文など）は、issue の
 本文や PR の本文のように**リポジトリの検査を通っていない文字列**を含みうる。起動の前に、それらを秘密の
-走査と12桁の数字（AWS のアカウント ID の疑い）の検出に掛ける。`<読ませるファイル>` は、指示が名指しした
-木の外のファイルを並べる（無ければ書かない）。`<差分のファイル>` はレビューの `diff.patch` で、秘密の走査
+走査と12桁の数字（AWS のアカウント ID の疑い）の検出に掛ける。`<files-to-read>` は、指示が名指しした
+木の外のファイルを並べる（無ければ書かない）。`<diff-file>` はレビューの `diff.patch` で、秘密の走査
 だけに掛ける（無ければ書かない）。
 
 ```sh
 set -euo pipefail
 REPO=$(git rev-parse --show-toplevel)
 command -v gitleaks > /dev/null
-for f in '<RUN_DIR>/prompt.md' <読ませるファイル> <差分のファイル>; do
+for f in '<RUN_DIR>/prompt.md' <files-to-read> <diff-file>; do
   gitleaks dir --no-banner --redact --exit-code 1 --ignore-gitleaks-allow --config "$REPO/.gitleaks.toml" "$f" || { echo "秘密の走査が検出したか、走査が失敗した: $f" >&2; exit 1; }
 done
-for f in '<RUN_DIR>/prompt.md' <読ませるファイル>; do
+for f in '<RUN_DIR>/prompt.md' <files-to-read>; do
   rc=0; grep -Eq '(^|[^0-9])[0-9]{12}([^0-9]|$)' "$f" || rc=$?
   case $rc in
     0) echo "12桁の数字が在る: $f" >&2; exit 1 ;;
@@ -145,7 +145,7 @@ done
 
 ```sh
 cd '<WORK>/tree' && perl -e 'my $t = shift; $t =~ /^[1-9][0-9]*$/ or die "時間切れの秒数が不正: $t\n"; my $p = fork // die; if (!$p) { setpgrp(0, 0); exec @ARGV or die } $SIG{ALRM} = sub { kill "TERM", -$p; sleep 5; kill "KILL", -$p; exit 142 }; alarm $t; waitpid($p, 0); my $s = $?; alarm 0; kill "TERM", -$p; exit($s & 127 ? 128 + ($s & 127) : $s >> 8)' \
-  '<秒>' codex exec --skip-git-repo-check -m '<model>' -s read-only -c approval_policy='"never"' \
+  '<seconds>' codex exec --skip-git-repo-check -m '<model>' -s read-only -c approval_policy='"never"' \
   -o '<RUN_DIR>/out.md' - < '<RUN_DIR>/prompt.md' > '<RUN_DIR>/log.txt' 2>&1; rc=$?; echo "codex exit=$rc"; exit $rc
 ```
 
@@ -153,10 +153,10 @@ cd '<WORK>/tree' && perl -e 'my $t = shift; $t =~ /^[1-9][0-9]*$/ or die "時間
   この flag を「Allow running Codex outside a Git repository」と説明している。
 - `codex exec review --base` は独自の指示と同時に使えない（codex-cli 0.174.0 で確かめた）。指示を
   渡すのは `codex exec` の標準入力である。
-- `perl` は codex を**新しいプロセスグループ**で起動し、`<秒>` が過ぎたらグループごと止める。
+- `perl` は codex を**新しいプロセスグループ**で起動し、`<seconds>` が過ぎたらグループごと止める。
   codex 本体だけを止めると、それが起動したコマンドが木の中に残る。正常に終わったときも、グループに
   残ったものを止める。`perl` は macOS に標準で在る。
-- `<秒>` は時間切れの秒数で、呼び出し側が決める。指定が無ければ `900`（15 分）。正の整数でなければ
+- `<seconds>` は時間切れの秒数で、呼び出し側が決める。指定が無ければ `900`（15 分）。正の整数でなければ
   `perl` は codex を起動せずに 255 で終わり、下の表では失敗に当たる。
 - Bash の `run_in_background` で起動し、完了の通知を待つ。
 

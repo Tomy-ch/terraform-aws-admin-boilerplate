@@ -29,7 +29,7 @@ Codex は **commit 済みの head だけ**を読む（`codex-run.md` §3）。�
   Codex が走るスコープが選ばれたときに限り、起動の前にモデルを訊く。作業ツリーの差分のまま進めた回は、
   報告に「未実行（作業ツリーの差分。commit してから走らせ直す）」と書く。
 - ブランチの比較や特定のパスでも、対象のファイルに未コミットの変更があれば
-  （`git status --porcelain -- <対象>` が空でない）、木はその変更を含まない。古い内容を黙って読ませず、
+  （`git status --porcelain -- <target>` が空でない）、木はその変更を含まない。古い内容を黙って読ませず、
   同じく未実行として報告する。
 - **`/test-review` では、テストが固定する対象（subject）の区分で推奨を決める。** 変更がテストだけでも、
   そのテストが権限や検査の判定を固定しているなら、`codex-run.md` §2 の高い側の目安に当たる。
@@ -42,7 +42,7 @@ Codex は **commit 済みの head だけ**を読む（`codex-run.md` §3）。�
 
 1. `codex-run.md` §3 の準備を走らせる（`<name>` はスキル名）。`WORK` と `RUN_DIR` が出力される。
 2. `RUN_DIR` に `head.md` と `tail.md` を Write で書く（§3）。
-3. 次の準備を1回の Bash で走らせる。`<BASE>`・`<対象>`・`<見出し>` と、1 が出力したパスを埋める。
+3. 次の準備を1回の Bash で走らせる。`<BASE>`・`<target>`・`<heading>` と、1 が出力したパスを埋める。
 
 ```sh
 set -euo pipefail
@@ -50,10 +50,10 @@ REPO=$(git rev-parse --show-toplevel)
 HEAD_SHA='<HEAD_SHA>'; WORK='<WORK>'; RUN_DIR='<RUN_DIR>'
 git -C "$REPO" diff -z --name-only "origin/<BASE>...$HEAD_SHA" > "$RUN_DIR/changed.txt"
 if grep -zEq '(^|/)tmp/' "$RUN_DIR/changed.txt"; then echo "差分が tmp/ に触れている" >&2; exit 1; fi
-git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <対象> > "$WORK/diff.patch"
+git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <target> > "$WORK/diff.patch"
 section() { awk -v h="$2" 'index($0, h) == 1 { p = 1; print; next } p && /^## / { exit } p' "$1"; }
 : > "$RUN_DIR/lens.md"
-for h in '<見出し>' '<見出し>'; do
+for h in '<heading>' '<heading>'; do
   section "$WORK/tree/.claude/skills/<skill>/SKILL.md" "$h" > "$RUN_DIR/lens.part"
   if [ ! -s "$RUN_DIR/lens.part" ]; then echo "観点の節を抜き出せない: $h" >&2; exit 1; fi
   cat "$RUN_DIR/lens.part" >> "$RUN_DIR/lens.md"
@@ -63,7 +63,7 @@ cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.
 
 - **差分が `tmp/` に触れていたら起動しない。** base に誤って commit され head で消された値は、木には
   無くても、差分の削除行として平文で渡る。`codex-run.md` §6 で木を消し、未実行として報告する。
-- `<対象>` は、スキルがスコープから絞った対象である。`/test-review` は対象のテストファイルとその
+- `<target>` は、スキルがスコープから絞った対象である。`/test-review` は対象のテストファイルとその
   subject に絞る —— 差分の全体を渡すと、一覧の外の値も読ませることになる。`/impl-review` は `.`
   （差分の全体）。特定のパスのスコープでは `diff.patch` を作らず、`head.md` にパスの一覧を書く。
 - 観点は、取り出した木の中の `SKILL.md`、つまり `<HEAD_SHA>` の版から抜き出す。元の作業ツリーの
@@ -110,7 +110,7 @@ cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.
 ```
 
 送る前の走査・起動・判定・片付けは `codex-run.md` §5・§6 に従う。走査に掛けるのは `prompt.md`（変更の
-意図に PR の本文を写すため）と、作ったなら `<WORK>/diff.patch`（`<差分のファイル>` に並べる）である。
+意図に PR の本文を写すため）と、作ったなら `<WORK>/diff.patch`（`<diff-file>` に並べる）である。
 §5 の判定の「求めた形」は、番号付きの指摘の一覧か「指摘なし」である（「差分を取得できませんでした」は
 失敗）。起動は、Claude の finder を起動するのと**同じメッセージで**行い、verifier の段へ進む前に完了を待つ。失敗・時間切れのときは、**Claude の finder の
 結果だけで続ける。黙って落とさない** —— 報告の `Codex:` の行が、その回に何が欠けたかを述べる。

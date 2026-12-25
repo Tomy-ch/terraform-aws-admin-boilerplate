@@ -117,10 +117,10 @@ there is none).
 set -euo pipefail
 REPO=$(git rev-parse --show-toplevel)
 command -v gitleaks > /dev/null
-for f in '<RUN_DIR>/prompt.md' <読ませるファイル> <差分のファイル>; do
+for f in '<RUN_DIR>/prompt.md' <files-to-read> <diff-file>; do
   gitleaks dir --no-banner --redact --exit-code 1 --ignore-gitleaks-allow --config "$REPO/.gitleaks.toml" "$f" || { echo "秘密の走査が検出したか、走査が失敗した: $f" >&2; exit 1; }
 done
-for f in '<RUN_DIR>/prompt.md' <読ませるファイル>; do
+for f in '<RUN_DIR>/prompt.md' <files-to-read>; do
   rc=0; grep -Eq '(^|[^0-9])[0-9]{12}([^0-9]|$)' "$f" || rc=$?
   case $rc in
     0) echo "12桁の数字が在る: $f" >&2; exit 1 ;;
@@ -146,7 +146,7 @@ done
 
 ```sh
 cd '<WORK>/tree' && perl -e 'my $t = shift; $t =~ /^[1-9][0-9]*$/ or die "時間切れの秒数が不正: $t\n"; my $p = fork // die; if (!$p) { setpgrp(0, 0); exec @ARGV or die } $SIG{ALRM} = sub { kill "TERM", -$p; sleep 5; kill "KILL", -$p; exit 142 }; alarm $t; waitpid($p, 0); my $s = $?; alarm 0; kill "TERM", -$p; exit($s & 127 ? 128 + ($s & 127) : $s >> 8)' \
-  '<秒>' codex exec --skip-git-repo-check -m '<model>' -s read-only -c approval_policy='"never"' \
+  '<seconds>' codex exec --skip-git-repo-check -m '<model>' -s read-only -c approval_policy='"never"' \
   -o '<RUN_DIR>/out.md' - < '<RUN_DIR>/prompt.md' > '<RUN_DIR>/log.txt' 2>&1; rc=$?; echo "codex exit=$rc"; exit $rc
 ```
 

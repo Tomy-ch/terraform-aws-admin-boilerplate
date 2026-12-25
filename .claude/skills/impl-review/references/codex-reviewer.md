@@ -48,10 +48,10 @@ REPO=$(git rev-parse --show-toplevel)
 HEAD_SHA='<HEAD_SHA>'; WORK='<WORK>'; RUN_DIR='<RUN_DIR>'
 git -C "$REPO" diff -z --name-only "origin/<BASE>...$HEAD_SHA" > "$RUN_DIR/changed.txt"
 if grep -zEq '(^|/)tmp/' "$RUN_DIR/changed.txt"; then echo "差分が tmp/ に触れている" >&2; exit 1; fi
-git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <対象> > "$WORK/diff.patch"
+git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <target> > "$WORK/diff.patch"
 section() { awk -v h="$2" 'index($0, h) == 1 { p = 1; print; next } p && /^## / { exit } p' "$1"; }
 : > "$RUN_DIR/lens.md"
-for h in '<見出し>' '<見出し>'; do
+for h in '<heading>' '<heading>'; do
   section "$WORK/tree/.claude/skills/<skill>/SKILL.md" "$h" > "$RUN_DIR/lens.part"
   if [ ! -s "$RUN_DIR/lens.part" ]; then echo "観点の節を抜き出せない: $h" >&2; exit 1; fi
   cat "$RUN_DIR/lens.part" >> "$RUN_DIR/lens.md"

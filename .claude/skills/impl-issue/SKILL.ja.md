@@ -267,8 +267,8 @@ gh issue view <n> --json number,title,body,labels,state,comments
 
 **投稿の前に、コメントの本文のファイルを秘密の走査に掛ける。** 食い違いは木やログから写した値を含みうる。
 issue のコメントは投稿した時点で公開される。`.claude/skills/impl-review/references/codex-run.md` §5 の
-*送る前の走査* のコマンドを、`'<RUN_DIR>/prompt.md'` をこのファイルに置き換え、`<読ませるファイル>` と
-`<差分のファイル>` を書かずに走らせる。検出したら値を伏せて走らせ直し、exit 0 になってから投稿する。
+*送る前の走査* のコマンドを、`'<RUN_DIR>/prompt.md'` をこのファイルに置き換え、`<files-to-read>` と
+`<diff-file>` を書かずに走らせる。検出したら値を伏せて走らせ直し、exit 0 になってから投稿する。
 走査が失敗した（`gitleaks` が無いなど）ときは投稿しない —— 確かめられなかった本文を公開しない。
 
 ```bash
@@ -429,9 +429,9 @@ Codex が担うのは 3b の起草だけである。Codex は**読み取り専�
   直下へ置く —— `<WORK>/issue.md`（issue の本文。`gh issue view <n> --json body -q .body` の出力を
   リダイレクトで書き、言い換えない）、`<WORK>/discrepancies.md`（手順 1 の食い違い）、`full` では
   `<WORK>/questions.md`（3a の問い）。指示と、この3つ（`full` 以外は2つ）を §5 の *送る前の走査* に
-  掛けてから送る（`<読ませるファイル>` にこれらを並べる）。`tmp/` のファイル（run record、他の回の
+  掛けてから送る（`<files-to-read>` にこれらを並べる）。`tmp/` のファイル（run record、他の回の
   記録、plan の出力やログ）は渡さない —— 伏せていない値が混じりうる。
-- **指示は** `<RUN_DIR>/prompt.md` に Write で書き、§5 のコマンドで走らせる。時間切れの `<秒>` は
+- **指示は** `<RUN_DIR>/prompt.md` に Write で書き、§5 のコマンドで走らせる。時間切れの `<seconds>` は
   `1800`（30 分）にする —— 起草はレビューより広く木を読むので、既定の 900 より長く取る。`run_in_background` で
   起動し、完了の通知を待つ
   （待つことは停止ではない —— *停止する場所 —— 閉じた一覧* の「止められていることは停止ではない」）。
