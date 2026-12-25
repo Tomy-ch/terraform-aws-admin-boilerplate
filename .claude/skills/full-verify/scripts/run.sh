@@ -99,7 +99,7 @@ mkdir -p "$STRUCT"
 rm -f "$STOP_FLAG"
 
 log()  { echo "[$(date '+%H:%M:%S')] $*"; }
-have() { command -v "$1" >/dev/null 2>&1; }
+have() { local cmd="$1"; command -v "$cmd" >/dev/null 2>&1; }
 
 # ---- claude バイナリ確認 ----------------------------------------------------
 if ! have claude; then
@@ -604,19 +604,20 @@ run_one() { # $1=prompt(文字列) $2=out(最終パス)
 
 # attempt_module: 上限時のみ 5h 待機 → 1 回再送。なお上限なら 99 を返す（呼び出し側で break）。
 attempt_module() { # $1=prompt $2=out $3=label
-  run_one "$1" "$2"; local rc=$?
+  local prompt="$1" out="$2" label="$3"
+  run_one "$prompt" "$out"; local rc=$?
   [[ $rc -eq 0 ]] && return 0
   if [[ $rc -ne 99 ]]; then
-    echo "FAILED $3" >> "$OUT/run.err"
-    log "失敗(継続): $3 -> tmp/skills/reviews/run.err"
+    echo "FAILED $label" >> "$OUT/run.err"
+    log "失敗(継続): $label -> tmp/skills/reviews/run.err"
     # サーキットブレーカ: 即失敗が連続したら停止扱い(99)にして呼び出し側で break させる
     cb_on_fail "$RUN_ONE_DUR" || return 99
     return 1
   fi
-  log "上限検知。5h 待機して 1 回だけ再送: $3"
+  log "上限検知。5h 待機して 1 回だけ再送: $label"
   sleep "$LIMIT_WAIT"
-  run_one "$1" "$2" && return 0
-  log "再送も上限。停止（tmp/skills/reviews/ から再開可能。後で再投入）: $3"
+  run_one "$prompt" "$out" && return 0
+  log "再送も上限。停止（tmp/skills/reviews/ から再開可能。後で再投入）: $label"
   return 99
 }
 
