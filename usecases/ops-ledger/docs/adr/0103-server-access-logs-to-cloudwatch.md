@@ -1,4 +1,4 @@
-# ADR-0103: 記録の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する
+# ADR-0103: Deliver the S3 server access logs of the record Bucket to CloudWatch Logs
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -7,70 +7,70 @@
 
 ## Context
 
-Security Hub の S3.9 は、汎用の Bucket に S3 サーバーアクセスログを求める。ログの送り先の Bucket は、同じ region で、既定の保持（Object Lock）を持たないことが要件である（Security Hub の S3 のコントロール）。S3 User Guide は、Bucket と object の操作の記録に CloudTrail を推し、サーバーアクセスログは認証の失敗の要求も残す、と比べている（「Logging options for Amazon S3」）。audit-evidence は、保管庫のアクセスログを CloudWatch Logs へ配送している（audit-evidence/ADR-0104 (server-access-logs-to-cloudwatch)）。
+Security Hub S3.9 requires S3 server access logs for general purpose Buckets. The log destination Bucket must be in the same region and must not have a default retention (Object Lock) (the Security Hub controls for S3). The S3 User Guide recommends CloudTrail for recording Bucket and object operations, and notes in comparison that server access logs also keep requests that failed authentication ("Logging options for Amazon S3"). audit-evidence delivers the vault's access logs to CloudWatch Logs (audit-evidence/ADR-0104 (server-access-logs-to-cloudwatch)).
 
 ## Decision
 
-1. 記録の Bucket の S3 サーバーアクセスログを、`modules/vended-log-group` で、同じアカウントの CloudWatch Logs の Log Group へ配送する。手元の経路の記録の Bucket（ops-ledger/ADR-0001 決定1）のサーバーアクセスログも、同じ Log Group と delivery destination へ送る。delivery source は Bucket ごとに1つずつ持ち、受け側の resource policy の `aws:SourceArn` に、その2つだけを並べる。
-2. Log Group は専用の鍵で暗号化し、保持の日数を入力 `access_log_retention_days` で受け、log-archive では削除の保護を掛ける。
-3. S3 宛てのアクセスログを持たないことを、公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
-   - 外れる対象: Security Hub S3.9
-   - 理由: Object Lock の Bucket は送り先にできず、送り先のために Object Lock の無い Bucket を足すと、その Bucket 自身のログと保持の扱いが要る。audit-evidence と同じ配送にそろえる
-   - 影響: S3.9 が、この Bucket を所見として挙げる
-   - 代替案: 送り先の S3 の Bucket を足す（採らない。上の理由）
-   - 見直し条件: S3.9 が CloudWatch Logs への配送を認めたとき、または S3 宛ての送り先の Bucket を組織で1つ持つことにしたとき
+1. Deliver the S3 server access logs of the record Bucket with `modules/vended-log-group` to a CloudWatch Logs Log Group in the same account. The server access logs of the local-path record Bucket (ops-ledger/ADR-0001 decision 1) also go to the same Log Group and delivery destination. Hold one delivery source per Bucket, and list only those two in `aws:SourceArn` of the receiving side's resource policy.
+2. Encrypt the Log Group with a dedicated key, accept the retention days through the input `access_log_retention_days`, and apply deletion protection in log-archive.
+3. Record not having access logs to S3 as a deviation from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11).
+   - Recommendation departed from: Security Hub S3.9
+   - Reason: an Object Lock Bucket cannot be the destination, and adding a Bucket without Object Lock for the destination requires handling that Bucket's own logs and retention. Align with the same delivery as audit-evidence
+   - Impact: S3.9 lists this Bucket as a finding
+   - Alternative: add a destination S3 Bucket (not adopted, for the reason above)
+   - Conditions for revisiting: when S3.9 accepts delivery to CloudWatch Logs, or when the organization decides to hold one destination Bucket for S3
 <!-- sonarcloud:replace-begin -->
-4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。SonarCloud の S6258 も、`sonar-project.properties` の `s6258opsledger` で `internal/ledger-bucket/**` に限って抑止する。撤回の条件は、この ADR が変わったとき。
+4. For the same reason, suppress Checkov CKV_AWS_18 and KICS f861041c, limited to the record Bucket in `internal/ledger-bucket/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13). The condition for withdrawal is when each tool accepts delivery to CloudWatch Logs. Also suppress SonarCloud S6258 with `s6258opsledger` in `sonar-project.properties`, limited to `internal/ledger-bucket/**`. The condition for withdrawal is when this ADR changes.
 <!-- sonarcloud:replace-with -->
-<!-- = 4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。 -->
+<!-- = 4. For the same reason, suppress Checkov CKV_AWS_18 and KICS f861041c, limited to the record Bucket in `internal/ledger-bucket/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13). The condition for withdrawal is when each tool accepts delivery to CloudWatch Logs. -->
 <!-- sonarcloud:replace-end -->
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: S3 宛ての送り先の Bucket を足す
+### Option A: Add a destination Bucket for S3
 
-抑止は要らないが、送り先の Bucket のログ・保持・鍵を別に決める要がある。audit-evidence と形が割れる。採らない。
+No suppression is needed, but the destination Bucket's logs, retention and key must be decided separately. The form diverges from audit-evidence. Not adopted.
 
-### 案B: CloudTrail の data event で記録の Bucket の操作を残す
+### Option B: Keep the record Bucket's operations with CloudTrail data events
 
-S3 User Guide の推奨だが、費用がかかり、repository-wide/ADR-0606 (out-of-band-aws-operations) は記録の Put の照合を対象外にした。採らない。
+This is the S3 User Guide's recommendation, but it costs money, and repository-wide/ADR-0606 (out-of-band-aws-operations) excluded reconciliation of record Puts. Not adopted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 中 | 高 | 中 |
-| Testability | 中 | 中 | 高 |
-| Contract Clarity | 中 | 中 | 高 |
-| Maintainability | 低 | 中 | 高（audit-evidence と同じ形） |
-| Scope Control | 低 | 中 | 高 |
+| Security | Medium | High | Medium |
+| Testability | Medium | Medium | High |
+| Contract Clarity | Medium | Medium | High |
+| Maintainability | Low | Medium | High (the same form as audit-evidence) |
+| Scope Control | Low | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- S3 宛てのサーバーアクセスログ（Security Hub S3.9 の合格）
+- Server access logs to S3 (passing Security Hub S3.9)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 記録の Bucket のアクセスログが、Log Group へ配送される設定であること
-- 保証しないこと: 配送が実際に届くこと
+- Guaranteed: the record Bucket's access logs are configured to be delivered to the Log Group
+- Not guaranteed: that the delivery actually arrives
 
-## 検証方法
+## Verification
 
-- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: delivery source の log type と、配送の元と宛先
-- Unit Test（`tests/ledger.tftest.hcl`）: Log Group の名前と、記録の Bucket の配送の宛先がその Log Group の delivery destination であること。2つの Bucket の ARN から別々の source と delivery が同じ destination へ向き、受け側の `aws:SourceArn` がその2つだけであること
-- Security: SonarCloud の S6258 の抑止は `sonar-project.properties` の `s6258opsledger` が持つ <!-- sonarcloud:line -->
+- Unit Test (`internal/ledger-bucket/tests/bucket.tftest.hcl`): the delivery source's log type, and the delivery's source and destination
+- Unit Test (`tests/ledger.tftest.hcl`): the Log Group name, and that the delivery destination of the record Bucket is that Log Group's delivery destination. That separate sources and deliveries from the ARNs of the two Buckets point to the same destination, and that the receiving side's `aws:SourceArn` is only those two
+- Security: the suppression of SonarCloud S6258 is held by `s6258opsledger` in `sonar-project.properties` <!-- sonarcloud:line -->
 <!-- sonarcloud:replace-begin -->
-- Checkov と KICS の抑止が `internal/ledger-bucket/main.tf` の行に、SonarCloud の抑止が `internal/ledger-bucket/**` に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
+- That the Checkov and KICS suppressions are limited to the line in `internal/ledger-bucket/main.tf`, that the SonarCloud suppression is limited to `internal/ledger-bucket/**`, and that they have a reason and a condition for withdrawal has no machine check (review checks it)
 <!-- sonarcloud:replace-with -->
-<!-- = - Checkov と KICS の抑止が `internal/ledger-bucket/main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る） -->
+<!-- = - That the Checkov and KICS suppressions are limited to the line in `internal/ledger-bucket/main.tf` and have a reason and a condition for withdrawal has no machine check (review checks it) -->
 <!-- sonarcloud:replace-end -->
 
-## 影響
+## Consequences
 
-- Security Hub の S3.9 の所見が2件残る（CI の経路と手元の経路の記録の Bucket）。
+- Two Security Hub S3.9 findings remain (the record Buckets of the CI path and the local path).
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定3 の見直し条件
+- The conditions for revisiting of decision 3

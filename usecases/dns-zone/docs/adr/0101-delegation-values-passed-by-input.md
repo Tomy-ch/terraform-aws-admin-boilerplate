@@ -1,4 +1,4 @@
-# ADR-0101: 委任の NS と DS の値を入力で受け、prd の apply だけが書く
+# ADR-0101: Receive the delegation NS and DS values as input, and let only the prd apply write them
 
 - Status: Accepted
 - Date: 2026-11-20
@@ -7,50 +7,50 @@
 
 ## Context
 
-dev と stg の zone は別のアカウントにあり、その name server と DS は zone を作った後に決まる。prd の zone の委任の NS と DS は、その値を写したものでなければならない。親の NS が子の zone と食い違うか、子の zone の無い名前を指すと、dangling delegation になる（Route 53 Developer Guide「Protecting against dangling delegation records」）。別のアカウントの state を読むか、1つの root で2つのアカウントの provider を持てば値を自動で渡せるが、1つの apply が2つのアカウントへ書く（repository-wide/ADR-0301 (least-privilege-policy) 決定18）。
+The dev and stg zones are in other accounts, and their name servers and DS are decided after the zone is created. The delegation NS and DS in the prd zone must be copies of those values. If the parent's NS disagrees with the child zone, or points to a name that has no child zone, the result is a dangling delegation (Route 53 Developer Guide "Protecting against dangling delegation records"). Reading another account's state, or holding providers for two accounts in one root, would pass the values automatically, but then one apply writes to two accounts (repository-wide/ADR-0301 (least-privilege-policy) decision 18).
 
 ## Decision
 
-1. 入力 `delegations` は、key を `dev` か `stg`、値を `name_servers`（Route 53 の name server を4つ）と optional の `ds_record`（`<key tag> 13 2 <digest>`）とする。prd のほかの zone が空でない値を受けると plan で落ちる。
-2. 値は、子の zone のアカウントの apply の出力 `name_servers`・`ds_record` を、人が prd の env の値へ写す。手順は docs/setup/dns-zone.md が持つ。
-3. 順序は、子の zone の apply、出力の写し、prd の apply とする。子の zone を作る前に親へ NS を書かない。DS は子の zone の署名が有効になった後に足す。
-4. 委任の NS の TTL は 3600 秒、DS の TTL は 300 秒とする。DS は不整合のときに名前の解決を止めるので、短く始める（Route 53 Developer Guide「Enabling DNSSEC signing」）。NS は Route 53 の勧めの範囲の下限とする（同「Best practices for Amazon Route 53 DNS」）。値の選択は独自判断（repository-wide/ADR-0207 (default-value-policy) 決定3 の優先順位6）で、理由の記録は本 ADR とする。
-5. `allow_overwrite = false` を明示し、既にある record を黙って取り込まない。
+1. The input `delegations` takes `dev` or `stg` as each key, and as each value `name_servers` (four Route 53 name servers) and an optional `ds_record` (`<key tag> 13 2 <digest>`). If a zone other than prd receives a non-empty value, the plan fails.
+2. A human copies the values, the outputs `name_servers` and `ds_record` of the apply in the child zone's account, into the values of the prd env. docs/setup/dns-zone.md holds the procedure.
+3. The order is the child zone's apply, then copying the outputs, then the prd apply. Do not write the NS to the parent before the child zone is created. Add the DS after the child zone's signing becomes active.
+4. The TTL of the delegation NS is 3600 seconds, and the TTL of the DS is 300 seconds. The DS stops name resolution on a mismatch, so it starts short (Route 53 Developer Guide "Enabling DNSSEC signing"). The NS uses the lower bound of the range Route 53 recommends (same, "Best practices for Amazon Route 53 DNS"). The choice of values is this repository's own judgment (priority 6 in repository-wide/ADR-0207 (default-value-policy) decision 3), and this ADR is the record of the reason.
+5. State `allow_overwrite = false` explicitly, and do not silently take over an existing record.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 別のアカウントの state を読む、または provider の alias で子のアカウントを読む
+### Option A: Read another account's state, or read the child account with a provider alias
 
-1つの root が2つのアカウントへ届く権限を持つ（repository-wide/ADR-0301 決定18）。
+One root holds permissions that reach two accounts (repository-wide/ADR-0301 decision 18).
 
-### 案B: reusable delegation set で name server を固定する
+### Option B: Fix the name servers with a reusable delegation set
 
-zone を作り直しても name server が変わらず、写し直しが要らない。AWS の勧めの本体は親の NS と zone の name server を一致させることで、置換そのものを止める方が宙づりの窓を作らない（dns-zone/ADR-0201）。delegation set が zone を持たない間の宙づりも生じる。
+The name servers do not change even if the zone is recreated, and no re-copy is needed. The core of AWS's recommendation is to match the parent's NS to the zone's name servers, and stopping replacement itself opens no dangling window (dns-zone/ADR-0201). A dangling state also arises while the delegation set has no zone.
 
-### 案C: name server と DS を AWS の表現のまま任意の record として受ける
+### Option C: Receive the name servers and DS as arbitrary records in the AWS representation
 
-record の入力が Provider の表現の素通しになる（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定2）。
+The record input becomes a pass-through of the Provider representation (repository-wide/ADR-0204 (no-generic-escape-hatch) decision 2).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 子の zone の name server の変化に、親の委任が自動で追随すること。
-- 孫の委任と、apex のほかの zone からの委任。
+- The parent's delegation automatically following a change in the child zone's name servers.
+- Grandchild delegations, and delegations from zones other than the apex.
 
-## 保証範囲
+## Guarantee scope
 
-- 入力の形（key、name server の形と数、DS の algorithm と digest type）は `tests/validation.tftest.hcl` が見る。
-- 委任の NS と DS の名前・型・TTL・値は `internal/zone/tests/` が、prd のほかの環境が委任を持てないことは `tests/composition.tftest.hcl` が見る。このユースケースが NS と DS のほかの record を持たないことと、reference の委任の record の件数は PLAN-DNS-00・05 が見る。
-- 写した値が子の zone の実際の値と一致することは検査しない（別のアカウントの値で plan に出ない）。
+- `tests/validation.tftest.hcl` checks the shape of the input (the key, the form and number of name servers, the DS algorithm and digest type).
+- `internal/zone/tests/` checks the name, type, TTL and value of the delegation NS and DS, and `tests/composition.tftest.hcl` checks that environments other than prd cannot hold a delegation. PLAN-DNS-00 and 05 check that this use case holds no record other than NS and DS, and the count of delegation records in the reference.
+- That the copied values match the child zone's actual values is not checked (they are another account's values and do not appear in the plan).
 
-## 検証方法
+## Verification
 
-- `tests/validation.tftest.hcl`、`internal/zone/tests/attributes.tftest.hcl`・`validation.tftest.hcl`、`conftest/plan/dns_zone.rego`
+- `tests/validation.tftest.hcl`, `internal/zone/tests/attributes.tftest.hcl` and `validation.tftest.hcl`, `conftest/plan/dns_zone.rego`
 
-## 影響
+## Consequences
 
-- 子の zone の置換を許可の宣言で通したときは、同じ変更で prd の `delegations` を写し直す。
+- When a replacement of a child zone is let through with an allow declaration, re-copy the prd `delegations` in the same change.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 子の zone の値をアカウントをまたいで安全に渡す仕組み（組織の parameter の共有など）を repository-wide で採ったとき。
-- 置換を許可して通す運用が頻繁になったとき（案B）。
+- When a repository-wide mechanism is adopted that safely passes the child zone's values across accounts (such as sharing an organization parameter).
+- When letting replacements through with an allow declaration becomes frequent (Option B).

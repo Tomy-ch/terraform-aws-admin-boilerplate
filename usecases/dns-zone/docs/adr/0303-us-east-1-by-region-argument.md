@@ -1,4 +1,4 @@
-# ADR-0303: us-east-1 の資源を、provider の alias ではなく resource の region 引数で置く
+# ADR-0303: Place us-east-1 resources with the resource's region argument, not a provider alias
 
 - Status: Accepted
 - Date: 2026-11-20
@@ -7,35 +7,35 @@
 
 ## Context
 
-クエリログの Log Group と鍵、resource policy、DNSSEC の鍵、DNSSEC の alarm は us-east-1 に置く。us-east-1 にしか置けない資源の置き方は repository-wide/ADR-0208 (us-east-1-resources-by-region-argument) が決める。Route 53 の resource は region を持たない（グローバル）。
+The query log's Log Group and key, the resource policy, the DNSSEC key and the DNSSEC alarms are placed in us-east-1. repository-wide/ADR-0208 (us-east-1-resources-by-region-argument) decides how resources that can only live in us-east-1 are placed. Route 53 resources have no region (they are global).
 
 ## Decision
 
-1. us-east-1 の資源は、repository-wide/ADR-0208 決定1 に従い、各 resource の `region = "us-east-1"`（literal）で置く。このユースケースは `provider` block と `configuration_aliases` を持たない。
-2. クエリログの鍵（Key Policy・alias を含む）と Log Group は、repository-wide/ADR-0208 決定2 に従い `internal/query-log` が自分で持ち、`modules/kms` と `modules/log-group` を呼ばない。
-3. `internal/query-log` は `modules/kms`・`modules/log-group` と同じ値（対称鍵・自動 rotation 365 日・削除の猶予 30 日、管理の委任に暗号操作を含めない Key Policy、class `STANDARD`、`skip_destroy = false`）を持つ。重複は repository-wide/ADR-0205 (module-dependency-policy) 決定11 が許す重複で、保持日数の下限・鍵による暗号化・region は PLAN-DNS-02 が、Key Policy は `plan.kms_key_policy` が、一般 module と同じ検査で見る。
+1. Place us-east-1 resources with each resource's `region = "us-east-1"` (a literal), following repository-wide/ADR-0208 decision 1. This use case has no `provider` block and no `configuration_aliases`.
+2. `internal/query-log` holds the query log's key (including the Key Policy and alias) and the Log Group itself, following repository-wide/ADR-0208 decision 2, and does not call `modules/kms` or `modules/log-group`.
+3. `internal/query-log` holds the same values as `modules/kms` and `modules/log-group` (symmetric key, automatic rotation every 365 days, 30-day deletion grace, a Key Policy whose management delegation excludes cryptographic operations, class `STANDARD`, `skip_destroy = false`). The duplication is the duplication repository-wide/ADR-0205 (module-dependency-policy) decision 11 allows. PLAN-DNS-02 checks the lower bound of retention days, encryption with a key and the region, and `plan.kms_key_policy` checks the Key Policy, with the same checks as the general modules.
 
-## 検討した代替案
+## Alternatives considered
 
-provider の alias と、一般 module の `region` の入力は、repository-wide/ADR-0208 の案A・案B が退けている。
+A provider alias and a `region` input on the general modules are rejected by Options A and B of repository-wide/ADR-0208.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- クエリログの鍵と Log Group が、`modules/kms`・`modules/log-group` の変更に自動で追随すること（追随の漏れは上の Policy が落とす範囲に限って検出する）。
+- The query log's key and Log Group automatically following changes to `modules/kms` and `modules/log-group` (a missed follow-up is detected only within the range the Policy above rejects).
 
-## 保証範囲
+## Guarantee scope
 
-- 各資源の region と、クエリログの鍵・Key Policy・Log Group の値は `internal/*/tests/` が見る。Log Group・その鍵・resource policy・DNSSEC の鍵・alarm が us-east-1 にあることは PLAN-DNS-02・03・04 が見る。
-- `region` 引数を実際の AWS が受けることは確かめていない。env の workload root がこのユースケースを呼んだときに、prd より先に apply される dev・stg のデプロイブランチの apply で確かめる（repository-wide/ADR-0401 (testing-policy) 決定5）。
+- `internal/*/tests/` checks each resource's region and the values of the query log's key, Key Policy and Log Group. PLAN-DNS-02, 03 and 04 check that the Log Group, its key, the resource policy, the DNSSEC key and the alarms are in us-east-1.
+- That real AWS accepts the `region` argument is not confirmed. It is confirmed when an env's workload root calls this use case, by the deployment branch apply of dev and stg, which are applied before prd (repository-wide/ADR-0401 (testing-policy) decision 5).
 
-## 検証方法
+## Verification
 
-- `internal/*/tests/`、`conftest/plan/dns_zone.rego`、`conftest/plan/kms_key_policy.rego`、`make egress-check`
+- `internal/*/tests/`, `conftest/plan/dns_zone.rego`, `conftest/plan/kms_key_policy.rego`, `make egress-check`
 
-## 影響
+## Consequences
 
-- CI の apply の role の権限と、ランナーの egress の宛先を、us-east-1 についても列挙する必要がある（#814）。
+- The CI apply role's permissions and the runner's egress destinations must also be enumerated for us-east-1 (#814).
 
-## 見直し条件
+## Conditions for revisiting
 
-- repository-wide/ADR-0208 の見直し条件
+- The conditions for revisiting of repository-wide/ADR-0208

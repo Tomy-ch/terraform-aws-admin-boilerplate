@@ -1,4 +1,4 @@
-# ADR-0202: 基盤系アラームの通知先を受けない
+# ADR-0202: Do not accept the notification destination of infrastructure alarms
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,41 +7,41 @@
 
 ## Context
 
-基盤系アラームの通知先（`ops-notification` が出力する SNS Topic の ARN）は、各ユースケースの入力契約に含める規則がある。CloudWatch の metric alarm は、その metric を出す resource を持つ module が持つ。このユースケースの resource（VPC、subnet、Route Table、既定の Security Group、Flow Logs、配送 role、鍵、Log Group）のうち CloudWatch の metric を出すのは Log Group だけで、その流入の metric は、ENI の無い VPC（このユースケースだけを apply した直後）では途絶えるのが平常である。Flow Logs の配送の失敗は metric にならない。
+There is a rule that the notification destination of infrastructure alarms (the ARN of the SNS Topic that `ops-notification` outputs) is included in each use case's input contract. A CloudWatch metric alarm is held by the module that holds the resource emitting that metric. Of this use case's resources (VPC, subnets, Route Tables, the default Security Group, Flow Logs, the delivery role, the key, the Log Group), only the Log Group emits CloudWatch metrics. Its ingestion metric normally stops in a VPC with no ENIs (right after applying only this use case). Failures of Flow Logs delivery do not become metrics.
 
 ## Decision
 
-1. 基盤系アラームの通知先の Topic の ARN を入力に取らない。alarm を持たない。
-2. 使われない入力は置かない。「念のため」という理由だけで設定項目を足さない（repository-wide/ADR-0101 (architecture-principles) 決定8 の17）。
-3. 通知先の規則の除外に、このユースケースを足す。理由は「通知に値する metric を出す resource を持たない」である。
+1. Do not take the ARN of the notification destination Topic of infrastructure alarms as an input. Hold no alarms.
+2. Do not place unused inputs. Do not add a setting for the sole reason of "just in case" (item 17 of repository-wide/ADR-0101 (architecture-principles) decision 8).
+3. Add this use case to the exclusions of the notification destination rule. The reason is "it holds no resource that emits a metric worth notifying".
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 入力だけ受けて使わない
+### Option A: Receive the input but do not use it
 
-使われない入力になる。値を渡す env の側に、何も起こらない配線が残る。
+It becomes an unused input. Wiring that does nothing remains on the env side that passes the value.
 
-### 案B: Log Group の流入の途絶に alarm を置く
+### Option B: Place an alarm on the stop of the Log Group's ingestion
 
-途絶が平常な環境で鳴り続ける。鳴らない側に倒すと何も検知しない。alarm を置く先は `modules/log-group` になり、全呼び手に Topic の入力が増えるか、入力で alarm の有無を切り替えることになる。
+It keeps firing in an environment where the stop is normal. Setting it to stay quiet instead detects nothing. The alarm would be placed in `modules/log-group`, and either every caller gains a Topic input, or an input switches whether the alarm exists.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- VPC の基盤の異常の通知（このユースケースには対象の metric が無い）
+- Notification of anomalies in the VPC foundation (this use case has no target metric)
 
-## 保証範囲
+## Guarantee scope
 
-- 入力に Topic の ARN が無いことは `variables.tf` が持つ。
+- That the inputs contain no Topic ARN is held by `variables.tf`.
 
-## 検証方法
+## Verification
 
-- `tests/contract.tftest.hcl` が公開の出力を固定する。入力の一覧は README の公開契約が持つ。
+- `tests/contract.tftest.hcl` fixes the public outputs. The list of inputs is held by the public contract in the README.
 
-## 影響
+## Consequences
 
-- `ops-notification` の実装の後も、このユースケースの env の配線に Topic の ARN は要らない。
+- Even after `ops-notification` is implemented, the env wiring of this use case needs no Topic ARN.
 
-## 見直し条件
+## Conditions for revisiting
 
-- VPC か subnet の状態が CloudWatch の metric として出るようになったとき（たとえば subnet の空き IP）。
-- Flow Logs の配送の失敗が metric になったとき。
+- When the state of a VPC or subnet comes to be emitted as a CloudWatch metric (for example, a subnet's free IPs).
+- When failures of Flow Logs delivery become metrics.
