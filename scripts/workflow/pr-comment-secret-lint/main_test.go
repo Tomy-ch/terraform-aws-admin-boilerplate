@@ -137,11 +137,18 @@ func Test_scanWorkflow(t *testing.T) {
 		assert.Zero(t, got.commentingJobs)
 	})
 
-	t.Run("コメント投稿 job が複数あればすべて数える", func(t *testing.T) {
+	t.Run("コメント投稿 job が複数あればすべて数え、各 job の違反を job の順に返してから preamble の違反を返す", func(t *testing.T) {
 		t.Parallel()
-		src := commentingJob + "  b:\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n"
+		src := "env:\n  T: ${{ secrets.PRE }}\n\n" + commentingJob + "          token: ${{ secrets.JOB }}\n" +
+			"  b:\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n        with:\n          token: ${{ secrets.JOB2 }}\n"
 		got := scanWorkflow("a.yaml", src)
+		require.True(t, got.found)
 		assert.Equal(t, 2, got.commentingJobs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.yaml", Line: 10, Message: "job `lint` は " + commentAction + " を使うため `secrets.JOB` を渡せません" + maskNote},
+			{File: "a.yaml", Line: 15, Message: "job `b` は " + commentAction + " を使うため `secrets.JOB2` を渡せません" + maskNote},
+			{File: "a.yaml", Line: 2, Message: "workflow 全体に及ぶ `secrets.PRE` は " + commentAction + " を使う job にも届きます" + maskNote},
+		}, got.findings)
 	})
 
 	t.Run("コメント投稿 job が無ければ preamble を見ない", func(t *testing.T) {
