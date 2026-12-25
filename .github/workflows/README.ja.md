@@ -233,12 +233,18 @@ workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）�
 - **`pull_request` の起動と、線の検証が待つ検査の `push` の起動は、生成したものだけである。** 自身で起動する検査の workflow は、これらを check-triggers の印の間にだけ置く（「Pull Request の gate」）。
   束ねる workflow が起動する検査は、どちらでも起動しない。
   `schedule` の起動と、線の検証が待たない検査の `push`（保護ブランチへの merge の後の code scanning など）の起動は、その workflow 自身が持ってよい
-- **job の `if:` は値がちょうど `always()` のものだけを置ける。** 検査の workflow が job を自身の条件で skip
+- **job の `if:` は値がちょうど `always()` のものだけを置ける**（下の job `comment` を除く）。検査の workflow が job を自身の条件で skip
   すると、検査しないまま run が成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
   - `sonarcloud.yaml` の `report` がこれを持つ。走査の失敗も Pull Request へ書くためで、イベントは Pull Request へ書く step の `if:` で見る <!-- sonarcloud:line -->
 - **required の検査の step は、自身の条件で検査を飛ばさない。** 飛んだ step は job を落とさないので、検査しないまま run が成功で終わる。
-  イベントの条件は Pull Request へ書く step だけに、`continue-on-error` はその step と SARIF を送る step だけに置く。許す項と、
+  `continue-on-error` は SARIF を送る step だけに置く。許す項と、
   見ないもの（`run:` の shell の中の条件など）は、[scripts/README.md](../../scripts/README.md) の `required-check-lint/` の行が持つ
+- **required の検査で Pull Request へ書くのは job `comment` だけである。** 検査を走らせる job は外から取った code を動かすので、その token に `pull-requests: write` を持たせない。検査の job は、
+  status と title を job の出力で、本文を artifact で渡す。`comment` はほかの job をすべて待ち、本文を取って `upsert-pr-comment` を呼ぶ。何も検査しないので、自身の条件で skip する（Pull Request でだけ走る）
+  ただ1つの job で、`continue-on-error` を持つただ1つの job でもある（ADR-0603 決定17）。`make required-check-lint` がその形に限る。ほかの step を持つなら、同じ名前でもふつうの検査の job として見る。
+  検査を呼ぶ workflow は `pull-requests: write` を渡したままである。GitHub が、呼ばれる job の権限を呼び手以下に限るためで、検査の job には付かない。
+  取得そのものが落ちると、検査は終わっているのにコメントは打ち切りと書く。検査の判定は変わらない。
+  fork の Pull Request では token が読み取りだけなので、コメントは出ず、判定は変わらない
 - **生成した最上位の `concurrency` だけを置く。** 自身で起動する workflow の `concurrency` は、後の起動が前の run を取り消すよう、起動の条件と一緒に生成する。
   group は、Pull Request と push では ref で、ほかのイベントでは run で分け、同じ run が取り除いた後の木でもう一度呼ぶ検査では入力 `remove_samples` でも分ける。
   呼ばれた workflow の group は呼び手の `github` で評価される。job は `concurrency` を持たず、`workflow_call` だけで起動する workflow は最上位の `concurrency` も持たない。
@@ -974,6 +980,7 @@ Pull Request のコメントは、**検査が報告すべきことを持って�
 
 判定は `upsert-pr-comment` の `status` が運ぶ。コメントの作成を抑えるのは文字列 `success` だけで、
 それ以外の値 —— 打ち切られた job が残す空文字を含めて —— はコメントを作る。
+required の検査では、検査を走らせた job ではなく job `comment` が投稿する（「検査の workflow」）。
 
 **沈黙は修正の報告にならない。** `success` が抑えるのは*作成*であって更新ではない。前の push で
 落ちた検査は、自分の赤いコメントを緑の結果でその場に上書きする。読み手は、失敗が報告された場所で
@@ -982,7 +989,7 @@ Pull Request のコメントは、**検査が報告すべきことを持って�
 **判定は肯定側から導く。** 手前のステップが `status` を出すならそれを渡し、綺麗な状態が件数や
 フラグで表されるなら、その値そのものを検査する（`steps.<id>.outputs.count == '0' && 'success' || 'findings'`）。
 所見の側を検査してはならない。差が出るのは**生成側のステップが走らなかったとき**である ——
-出力は空になり、それは綺麗な値ではないので、検査は黙らずに報告する。逆に書くと、途中で終わった
+出力は空になり、それは綺麗な値ではない（`comment` へ渡す job の出力でも同じ）ので、検査は黙らずに報告する。逆に書くと、途中で終わった
 run がすべて合格に見える。
 
 ## ジョブの打ち切り
@@ -996,7 +1003,8 @@ Actions は、状態検査関数を含まない `if:` へ暗黙の `success() &&
 コメントステップを skip し、Pull Request には何の痕跡も残らない —— 一方 `Fail if …` は通常
 `always()` を持つので check は赤くなる。**理由の読めない赤は、どちらの半分よりも悪い。**
 条件には `always()` か `cancelled()` が要る。`failure()` は資格を持たない —— cancel された job で
-false になる。
+false になる。コメントする job が `needs` でほかの job を待つなら、その job の `if:` も同じである。
+無ければ、待つ job の失敗がコメントごと skip させる。
 
 **body ファイルの不在は、ステップの失敗ではなく打ち切りとして報告する。** 早くに打ち切られた job は
 ファイルを書くステップまで到達しないので、不在はまさにコメントが生き延びるべき場合の通常の形である。
@@ -1006,7 +1014,8 @@ false になる。
 **不在は検査の半分でしかないので、呼び出し側は打ち切り用の見出しも渡す。** 多くの検査ステップは
 出力を `tee` で body ファイルへ流し、`title` を終了コードから後で設定する。検査の途中で打ち切られた
 job は**書きかけのファイル**を残し、action はそれを完成したものと区別できない。呼び出し側が
-`${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}` でもう半分を運ぶ。
+`${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}` でもう半分を運ぶ
+（別の job がコメントするなら `needs.<job>.outputs.<名前>`）。
 GitHub の式の罠に注意 —— `cond && '' || X` は常に `X` になる。空文字が falsy なので、見出しは
 truthy 側へ置く。
 
@@ -1028,6 +1037,7 @@ truthy 側へ置く。
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
 | `deploy-gate-<env>.yaml:detect-infra-code`、`plan-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
 | `removal-gate.yaml:select`、`plan-gate.yaml:select`、`repo-lint.yaml:select` | 10 | 実測できる完了 run が無い（新設）。変更の判定（`make ci-changes`）だけを走らせる |
+| required の各検査の job `comment` | 10 | 実測できる完了した run がまだ無い（新規）。本文を取って投稿するだけである。別の workflow の同じ仕事の job は、直近6回の run で最大87秒だった |
 | `pr-gate.yaml:gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
@@ -1445,8 +1455,8 @@ module は `go.sum` で突き合わせる（[Go のモジュールの取得](#go
 - **PR へコメントする job に secret を渡さない。** secret のマスクが覆うのは、ランナーが job の出力を
   ログへ取り込む経路だけである。ステップが `tee` でファイルへ書いたバイトはそこを通らず、
   `upsert-pr-comment` は本文をまさにそのファイルから読む。ログでマスクされて見えた値が、公開された
-  コメントへ生のまま着地する。`make pr-comment-secret-lint` が、この action を使う job へ
-  `GITHUB_TOKEN` 以外が渡されたときに落ちる。検査は直接の `secrets` 参照だけを読むので、
+  コメントへ生のまま着地する。`make pr-comment-secret-lint` が、この action を使う job か、
+  その job が `artifact-ids` で取る artifact を上げた job へ `GITHUB_TOKEN` 以外が渡されたときに落ちる。検査は直接の `secrets` 参照だけを読むので、
   `needs.<job>.outputs` 経由なら迂回できる —— **保つのは linter ではなく規則である。**
 - **`upsert-pr-comment` は自分のコメントを、bot の作者と先頭のマーカーで突き合わせる。** 公開リポジトリ
   では誰でもマーカーを持つコメントを投稿でき、ここの workflow はすべて同じ bot でコメントするので、

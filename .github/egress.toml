@@ -415,6 +415,9 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
+[job."commitlint.yaml:comment"]
+classes = []
+
 # github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
@@ -444,6 +447,9 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+[job."go-test.yaml:comment"]
+classes = []
+
 # 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
 [job."go-fuzz-schedule.yaml:go-fuzz"]
 classes = ["mise"]
@@ -453,6 +459,9 @@ classes = ["mise"]
 
 [job."go-lint.yaml:go-fmt-check"]
 classes = ["mise"]
+
+[job."go-lint.yaml:comment"]
+classes = []
 
 [job."notify.yaml:notify"]
 classes = []
@@ -478,6 +487,9 @@ classes = ["mise", "docker-hub"]
 # git を入れる apt の取得元（deb.debian.org）。
 extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org", "deb.debian.org"]
 
+[job."versions-check.yaml:comment"]
+classes = []
+
 [job."graphify.yaml:graphify-publish"]
 classes = ["mise"]
 # lockfile（python/pylock.graphify.toml）の wheel の配布元。wheel の直の URL から取るので、PyPI の索引は引かない。
@@ -485,6 +497,9 @@ extra = ["files.pythonhosted.org"]
 
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
+
+[job."secret-scan.yaml:comment"]
+classes = []
 
 [job."trivy-secret.yaml:trivy-secret"]
 classes = ["mise"]
@@ -615,6 +630,9 @@ classes = ["mise"]
 
 [job."repo-lint.yaml:select"]
 classes = ["mise"]
+
+[job."repo-lint.yaml:comment"]
+classes = []
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
@@ -1225,15 +1243,27 @@ classes = ["mise", "aws-state"]
 [job."trivy-config.yaml:trivy-config"]
 classes = ["trivy"]
 
+[job."trivy-config.yaml:comment"]
+classes = []
+
 [job."checkov.yaml:checkov"]
 classes = ["go", "docker-hub"]
+
+[job."checkov.yaml:comment"]
+classes = []
 
 [job."kics.yaml:kics"]
 classes = ["go", "docker-hub"]
 
+[job."kics.yaml:comment"]
+classes = []
+
 # rule は codeload.github.com（base）から commit を固定して取る。走査そのものは network を持たない。
 [job."semgrep.yaml:semgrep"]
 classes = ["go", "docker-hub"]
+
+[job."semgrep.yaml:comment"]
+classes = []
 
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
@@ -1260,6 +1290,9 @@ extra = [
 
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
+
+[job."zizmor.yaml:comment"]
+classes = []
 
 # github-code-security:begin
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で

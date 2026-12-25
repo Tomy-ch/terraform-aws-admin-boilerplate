@@ -126,7 +126,7 @@ than in an ordinary repository.
 17. Whether the checks of a Pull Request pass is decided by one gate. The gate reads a single declaration of the mapping between checks and paths from the commit of the Pull Request's
     base, and decides once, when it starts, the set of checks that must run on that Pull Request.
     **Only the declaration holds the condition for whether a check runs.** The trigger conditions of each check's workflow are generated from the declaration, and a check
-    does not skip a job by its own trigger condition. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
+    does not skip a job by its own trigger condition. The one exception is a job that inspects nothing and only writes the check's result to the Pull Request; it runs only on the Pull Request event, and its result does not change the run's conclusion. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
     for that check's workflow file against the commit of the Pull Request's head (the latest attempt of the newest run). A run created earlier than one minute before the gate's run
     was created is not counted, and is treated as not yet created. It does not read commit statuses or check runs.
     The gate succeeds only when all the checks that must run succeed. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
@@ -170,7 +170,7 @@ than in an ordinary repository.
       No workflow absent from the declaration starts on a Pull Request into the gate's target branches
     - The jobs of the gate and the line verification hold only the steps that query the runs
     - The set of checks the line verification (decision 37) receives matches the declaration in both directions
-    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions
+    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions (except the job that only writes the result to the Pull Request, decision 17)
     - The name of the line verification's context is not present in workflows that start on other events (decision 38)
 
 20. The checks of decision 19, the gate and the line verification take the declarations themselves as input. None of them holds its own list
