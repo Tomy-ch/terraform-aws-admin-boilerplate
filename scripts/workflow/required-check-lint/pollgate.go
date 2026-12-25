@@ -23,9 +23,9 @@ type pollSpec struct {
 	// run と env は、判定の step の run: と env の全体。
 	run string
 	env map[string]string
-	// id と conds は、判定の step の id と、if: に置ける字面。id が空なら、どちらも置けない。
-	id    string
-	conds []string
+	// id と cond は、判定の step の id と if: の字面。id が空なら、どちらも置けない。
+	id   string
+	cond string
 	// ref は、checkout する commit。gate は base を取る —— Pull Request の木を checkout すると、判定のコードを Pull Request が
 	// 替えられる。空なら ref を置けない。
 	ref string
@@ -163,7 +163,7 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 	}
 	judge := "env が " + joinPairs(s.env) + " だけの `" + s.run + "`"
 	if s.id != "" {
-		judge = "id が " + s.id + "、if: が `" + strings.Join(s.conds, "` か `") + "`、" + judge
+		judge = "id が " + s.id + "、if: が `" + s.cond + "`、" + judge
 	}
 	shapes := []struct {
 		what string
@@ -217,7 +217,7 @@ func pollStep(st *yaml.Node, s pollSpec) bool {
 	}
 	_, id := lookup(st, "id")
 	_, cond := lookup(st, "if")
-	if s.id != "" && (scalarValue(id) != s.id || !slices.Contains(s.conds, strings.TrimSpace(unwrapExpr(scalarValue(cond))))) {
+	if s.id != "" && (scalarValue(id) != s.id || unwrapExpr(scalarValue(cond)) != s.cond) {
 		return false
 	}
 	_, r := lookup(st, "run")

@@ -45,7 +45,7 @@ var errListFixture = xerrors.New("一覧を得られません")
 // treeDecl は、validTree の checks.json のうち、起動条件を決める部分。
 var treeDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	{Name: "a", Workflow: "a.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true)},
-	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
+	{Name: "b", Workflow: "b.yaml", Paths: []string{"x/**", ".github/workflows/b.yaml"}, Scope: checksdecl.ScopeChange, Required: boolPtr(true)},
 }}
 
 // treeBranches は、validTree の branches.json のうち、起動条件を決める部分。
@@ -64,7 +64,7 @@ func validTree() map[string]string {
 		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
-  {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true}
+  {"name": "b", "workflow": "b.yaml", "paths": ["x/**", ".github/workflows/b.yaml"], "scope": "change", "required": true}
 ]}`,
 		"wf/pr-gate.yaml": strings.Replace(pollGateSrc, "edited]\n", "edited]\n    branches: # branch-set: gate\n      - 'main'\n", 1),
 		"wf/line-verify.yaml": `on:
@@ -224,7 +224,7 @@ func planJudgeTree() map[string]string {
 	tree := validTree()
 	tree["checks.json"] = `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
-  {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true},
+  {"name": "b", "workflow": "b.yaml", "paths": ["x/**", ".github/workflows/b.yaml"], "scope": "change", "required": true},
   {"name": "terraform-plan-admin", "workflow": "terraform-plan-admin.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "admin", "contexts": ["plan-admin-identity"]}
 ]}`
 	d := checksdecl.Decl{Checks: append(slices.Clone(treeDecl.Checks), checksdecl.Check{
@@ -257,7 +257,9 @@ func planJudgeTree() map[string]string {
 // goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
 var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
 
-func treeFiles() ([]string, error) { return []string{"x/a.go", "y.md"}, nil }
+func treeFiles() ([]string, error) {
+	return []string{"x/a.go", "y.md", ".github/workflows/b.yaml"}, nil
+}
 
 func runArgs(root string) []string {
 	return []string{
@@ -503,7 +505,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, validTree())
 			var out bytes.Buffer
-			require.ErrorIs(t, run(runArgs(root), func() ([]string, error) { return []string{"y.md"}, nil }, &out), errViolations)
+			require.ErrorIs(t, run(runArgs(root), func() ([]string, error) { return []string{"y.md", ".github/workflows/b.yaml"}, nil }, &out), errViolations)
 			assert.Contains(t, out.String(), "1 件の不整合")
 			assert.Contains(t, out.String(), "検査 `b` の paths の `x/**` が、リポジトリの木のどのファイルにも当たりません")
 		})

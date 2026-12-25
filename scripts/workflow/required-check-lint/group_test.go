@@ -221,12 +221,12 @@ func Test_selectJobFindings(t *testing.T) {
 		assert.Empty(t, find(t, removalSrc))
 	})
 
-	// remover:begin
-	t.Run("取り除いた木の検証で走らせない選びも置ける", func(t *testing.T) {
+	t.Run("取り除いた後の木でも走る workflow は、そのときに選ばない式だけを置ける", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, find(t, swap(t, removalSrc, "if: github.event_name == 'pull_request'\n", "if: github.event_name == 'pull_request' && !inputs.remove_samples\n")))
+		src := swap(t, removalSrc, "  pull_request:\n", "  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\n")
+		assert.Contains(t, find(t, src), "の 4 番目の step は")
+		assert.Empty(t, find(t, swap(t, src, "if: github.event_name == 'pull_request'\n", "if: github.event_name == 'pull_request' && !inputs.remove_samples\n")))
 	})
-	// remover:end
 
 	for name, tc := range map[string]struct{ from, to, want string }{
 		"選びの job が無い":     {"  select:\n", "  selects:\n", "job `select` は 1 件必要です（実際: 0）"},

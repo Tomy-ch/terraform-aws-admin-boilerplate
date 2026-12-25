@@ -10,7 +10,7 @@ import (
 	"scripts/lib/checktriggers"
 	"scripts/lib/gomodules"
 	"scripts/lib/lintreport"
-	"scripts/lib/removedtree" // remover:line
+	"scripts/lib/removedtree"
 )
 
 const (
@@ -32,11 +32,8 @@ var selectSpec = pollSpec{
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
 		"BASE_REF: ${{ github.base_ref }}",
 	}),
-	id: "changes",
-	conds: []string{
-		pullRequestOnly,
-		pullRequestOnly + " && !inputs." + removedtree.Input, // remover:line
-	},
+	id:    "changes",
+	cond:  pullRequestOnly,
 	perms: map[string]string{"contents": "read"},
 }
 
@@ -153,7 +150,8 @@ func groupCallIf(c checksdecl.Check, fixed []string) string {
 }
 
 // selectJobFindings は、workflow d の選びの job がちょうど1つ在り、[selectSpec] の step だけを走らせて、その出力をそのまま
-// 渡すことを検査します。出力が選びと違えば、どの検査も部分も走らないまま緑になる。
+// 渡すことを検査します。出力が選びと違えば、どの検査も部分も走らないまま緑になる。取り除いた後の木で走らせる入力
+// （[removedtree.Input]）を持つ workflow では、その入力が真なら選ばない —— 選べば、取り除いた後の木を一部の部分しか見ない。
 func selectJobFindings(d wfDoc, download gomodules.Download) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -191,6 +189,10 @@ func selectJobFindings(d wfDoc, download gomodules.Download) []lintreport.Findin
 	if _, o := j.get("outputs"); !scalarMap(o, outputs) {
 		jobAdd(j.line, "の outputs は %s だけにします", joinPairs(outputs))
 	}
-	pollStepsFindings(d, j, selectSpec, download, jobAdd)
+	spec := selectSpec
+	if inputFinding(d) == "" {
+		spec.cond += " && !inputs." + removedtree.Input
+	}
+	pollStepsFindings(d, j, spec, download, jobAdd)
 	return findings
 }
