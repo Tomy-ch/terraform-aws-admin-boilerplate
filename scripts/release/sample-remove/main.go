@@ -224,10 +224,15 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 		if err != nil {
 			return err
 		}
+		// 範囲の宣言を導けないなら、検査の宣言も書かない。
+		scope, err := deriveScope(root, rest, p)
+		if err != nil {
+			return err
+		}
 		if err := writeDerivedPaths(root, p); err != nil {
 			return err
 		}
-		if err := writeScope(root, rest, p); err != nil {
+		if err := writeScope(root, scope); err != nil {
 			return err
 		}
 		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths と、%s を書きました\n", checksdecl.File, removedtree.Check, removaltouch.File)
@@ -309,16 +314,6 @@ func runCheck(root string, ds []domain, list func(string) ([]string, error), w i
 	}
 	if err := checkScope(root, rest, p); err != nil {
 		return err
-	}
-	// select の検査は取り除く道具の domain が持ち込む。道具が残る木でだけ照らす。
-	if slices.ContainsFunc(rest, func(d domain) bool { return d.classOf() == classRemover }) {
-		decl, err := readChecksDecl(root)
-		if err != nil {
-			return err
-		}
-		if err := checkSelectChecks(decl); err != nil {
-			return err
-		}
 	}
 	fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",
 		p.markerCount, len(p.markedFiles), len(p.deletes), countActions(rest))

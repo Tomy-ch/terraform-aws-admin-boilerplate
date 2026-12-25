@@ -82,6 +82,7 @@ type section struct {
 	path string
 	// body は、ファイルの中身の差分（--- と +++ の行）があったこと。中身の差分があるのに hunk が無ければ読めていない。
 	body      bool
+	hunks     int
 	added     bool
 	deleted   bool
 	binary    bool
@@ -90,11 +91,30 @@ type section struct {
 }
 
 // parsePatch は、[patchArgs] の差分をファイルごとに分ける。rename を分けた差分では、ヘッダの a/ と b/ のパスは同じで、
-// 長さからパスを切り出せる。引用符で囲まれたパスと、読めない hunk の見出しは errPatch にする。
+// 長さからパスを切り出せる。hunk の本文の消した行と足した行の数は見出しの数と突き合わせる。引用符で囲まれたパス、読めない
+// hunk の見出し、見出しと本文の行数の食い違い、中身の差分（--- の行）があるのに hunk が無いファイルは errPatch にする。
 func parsePatch(raw string) ([]section, error) {
-	var out []section
+	var (
+		out         []section
+		minus, plus int // 開いている hunk の本文の、まだ読んでいない消した行と足した行
+	)
+	open := func() bool { return minus > 0 || plus > 0 }
 	for _, line := range strings.Split(raw, "\n") {
+		if open() {
+			switch {
+			case strings.HasPrefix(line, "-") && minus > 0:
+				minus--
+			case strings.HasPrefix(line, "+") && plus > 0:
+				plus--
+			case strings.HasPrefix(line, "\\"):
+			default:
+				return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", out[len(out)-1].path, line)
+			}
+			continue
+		}
 		switch {
+		case len(out) > 0 && hasHunk(out[len(out)-1]) && line != "" && strings.ContainsAny(line[:1], "+- "):
+			return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文の行数が見出しと合いません: %q", out[len(out)-1].path, line)
 		case strings.HasPrefix(line, "diff --git "):
 			p, err := headerPath(strings.TrimPrefix(line, "diff --git "))
 			if err != nil {
@@ -119,13 +139,18 @@ func parsePatch(raw string) ([]section, error) {
 				return nil, err
 			}
 			cur := &out[len(out)-1]
+			cur.hunks++
 			if b.Count > 0 {
 				cur.baseLines = append(cur.baseLines, b)
 			}
 			if h.Count > 0 {
 				cur.headLines = append(cur.headLines, h)
 			}
+			minus, plus = b.Count, h.Count
 		}
+	}
+	if open() {
+		return nil, xerrors.Wrapf(errPatch, "%s: hunk の本文が途中で終わっています", out[len(out)-1].path)
 	}
 	for _, s := range out {
 		if s.body && !s.binary && len(s.baseLines) == 0 && len(s.headLines) == 0 {
@@ -134,6 +159,8 @@ func parsePatch(raw string) ([]section, error) {
 	}
 	return out, nil
 }
+
+func hasHunk(s section) bool { return s.hunks > 0 }
 
 func headerPath(rest string) (string, error) {
 	n := len(rest)
@@ -177,28 +204,48 @@ func sameFiles(files []string, sections []section) error {
 	return nil
 }
 
-// fileChange は、差分のファイル s の判定の入力を組み立てる。中身は、範囲の宣言のパスに当たらず、その側で行を変えたときだけ
-// 読む（基点の版は merge-base mb から）。
+// fileChange は、差分のファイル s の判定の入力を組み立てる。中身は、範囲の宣言のパスに当たらないときに、その側で行を変えたか、
+// 行を変えずにモードだけを変えた（先の版の印を解釈できるかを見る）ときに読む。基点の版は merge-base mb から読む。hunk の
+// 範囲が中身の行の数を超えれば errPatch にする —— 範囲の外の行は照らせない。
 func fileChange(g gitReader, scope removaltouch.Scope, mb, head string, s section) (removaltouch.FileChange, error) {
 	fc := removaltouch.FileChange{Path: s.path, BaseLines: s.baseLines, HeadLines: s.headLines, Binary: s.binary}
-	if slices.ContainsFunc(scope.Paths, func(p string) bool { return checksdecl.MatchGlob(p, s.path) }) {
+	if s.binary || slices.ContainsFunc(scope.Paths, func(p string) bool { return checksdecl.MatchGlob(p, s.path) }) {
 		return fc, nil
 	}
+	modeOnly := len(s.baseLines) == 0 && len(s.headLines) == 0
 	if len(s.baseLines) > 0 && !s.added {
-		b, err := g.show(mb, s.path)
+		b, err := readSide(g, mb, s.path, s.baseLines)
 		if err != nil {
 			return removaltouch.FileChange{}, err
 		}
-		fc.Base = string(b)
+		fc.Base = b
 	}
-	if len(s.headLines) > 0 && !s.deleted {
-		b, err := g.show(head, s.path)
+	if (len(s.headLines) > 0 || modeOnly) && !s.deleted {
+		b, err := readSide(g, head, s.path, s.headLines)
 		if err != nil {
 			return removaltouch.FileChange{}, err
 		}
-		fc.Head = string(b)
+		fc.Head = b
 	}
 	return fc, nil
+}
+
+// readSide は、rev の path の中身を読み、範囲 ranges がその行の数に収まることを確かめる。
+func readSide(g gitReader, rev, path string, ranges []removaltouch.Range) (string, error) {
+	b, err := g.show(rev, path)
+	if err != nil {
+		return "", err
+	}
+	n := strings.Count(string(b), "\n")
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		n++
+	}
+	for _, r := range ranges {
+		if r.Start < 1 || r.Start+r.Count-1 > n {
+			return "", xerrors.Wrapf(errPatch, "%s: hunk の範囲 %d+%d が %s の %d 行を超えます", path, r.Start, r.Count, rev, n)
+		}
+	}
+	return string(b), nil
 }
 
 // removalNote は、判定の理由を、job の出力と表に添える1行にする。

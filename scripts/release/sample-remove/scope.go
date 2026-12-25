@@ -48,7 +48,11 @@ func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error)
 		}
 		paths = append(paths, d)
 	}
-	deps, err := importClosure(root, toolPackages(root, rest))
+	tools, err := toolPackages(root, rest)
+	if err != nil {
+		return removaltouch.Scope{}, err
+	}
+	deps, err := importClosure(root, tools)
 	if err != nil {
 		return removaltouch.Scope{}, err
 	}
@@ -68,30 +72,46 @@ func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error)
 }
 
 // toolPackages は、rest の取り除く道具の domain が消すパスのうち、テストでない Go のファイルを持つ scripts の下の
-// ディレクトリ（取り除く道具の package）の import path を返します。取り除く道具が取り除き済みなら空。
-func toolPackages(root string, rest []domain) []string {
+// ディレクトリ（取り除く道具の package）の import path を返します。取り除く道具が取り除き済みなら空。消すパスのディレクトリを
+// 読めなければ errImports —— 起点が黙って落ちると、その import の全体が範囲から消える。
+func toolPackages(root string, rest []domain) ([]string, error) {
 	var out []string
 	for _, d := range rest {
 		if d.classOf() != classRemover {
 			continue
 		}
 		for _, p := range d.paths {
-			if strings.HasPrefix(p, "scripts/") && hasGoFiles(filepath.Join(root, filepath.FromSlash(p))) {
+			if !strings.HasPrefix(p, "scripts/") {
+				continue
+			}
+			ok, err := hasGoFiles(filepath.Join(root, filepath.FromSlash(p)))
+			if err != nil {
+				return nil, xerrors.Wrapf(errImports, "%s: %v", p, err)
+			}
+			if ok {
 				out = append(out, p)
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
-func hasGoFiles(dir string) bool {
-	entries, err := os.ReadDir(dir)
+// hasGoFiles は、path がテストでない Go のファイルを持つディレクトリかを返します。ディレクトリでないファイルは false。
+func hasGoFiles(path string) (bool, error) {
+	info, err := os.Stat(path)
 	if err != nil {
-		return false
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return false, err
 	}
 	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
 		return !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go")
-	})
+	}), nil
 }
 
 // importClosure は、package pkgs が（テストを除いて）直接・間接に import する scripts の package の、リポジトリ直下からの
@@ -167,9 +187,18 @@ func renderScope(s removaltouch.Scope) ([]byte, error) {
 	return append(b, '\n'), nil
 }
 
-// checkScope は、宣言の字面が [deriveScope] から作ったものとちょうど同じで、[removaltouch.ParseScope] で読めることを
-// 確かめます。
+// checkScope は、宣言の字面が [deriveScope] から作ったものとちょうど同じで、[removaltouch.ParseScope] で読めることと、
+// 取り除く道具が残る木では select を持つ検査がちょうど [selectChecks] であること（[checkSelectChecks]）を確かめます。
 func checkScope(root string, rest []domain, p plan) error {
+	if slices.ContainsFunc(rest, func(d domain) bool { return d.classOf() == classRemover }) {
+		decl, err := readChecksDecl(root)
+		if err != nil {
+			return err
+		}
+		if err := checkSelectChecks(decl); err != nil {
+			return err
+		}
+	}
 	want, err := deriveScope(root, rest, p)
 	if err != nil {
 		return err
@@ -191,12 +220,8 @@ func checkScope(root string, rest []domain, p plan) error {
 	return nil
 }
 
-// writeScope は、宣言を [deriveScope] から書きます。
-func writeScope(root string, rest []domain, p plan) error {
-	s, err := deriveScope(root, rest, p)
-	if err != nil {
-		return err
-	}
+// writeScope は、[deriveScope] で導いた宣言 s を書きます。
+func writeScope(root string, s removaltouch.Scope) error {
 	raw, err := renderScope(s)
 	if err != nil {
 		return err

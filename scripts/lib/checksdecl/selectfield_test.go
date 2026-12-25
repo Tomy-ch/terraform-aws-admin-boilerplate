@@ -71,3 +71,30 @@ func Test_alwaysRunFindings_select(t *testing.T) {
 		assert.Contains(t, got[0], "検査 a は select で選ぶ検査です")
 	})
 }
+
+func Test_validSelect(t *testing.T) {
+	t.Parallel()
+	at := func(string, ...any) error { return ErrDecl }
+	base := Check{Name: "a", Paths: []string{}, Scope: ScopeTree, Required: boolp(true)}
+
+	t.Run("select を持たない検査は検めない", func(t *testing.T) {
+		t.Parallel()
+		c := base
+		c.Paths = []string{"x/**"}
+		require.NoError(t, validSelect(c, at))
+	})
+
+	t.Run("形の合う select の検査は通す", func(t *testing.T) {
+		t.Parallel()
+		c := base
+		c.Select = SelectRemoval
+		require.NoError(t, validSelect(c, at))
+	})
+
+	t.Run("required でない select の検査は誤りにする", func(t *testing.T) {
+		t.Parallel()
+		c := base
+		c.Select, c.Required = SelectRemoval, boolp(false)
+		require.ErrorIs(t, validSelect(c, at), ErrDecl)
+	})
+}

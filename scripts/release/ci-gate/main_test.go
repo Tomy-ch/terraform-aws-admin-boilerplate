@@ -751,6 +751,7 @@ func Test_report(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, report("", "gate", []row{{Name: "a", OK: true, Result: "success"}}, nil, &out, "取り除きに関わる: いいえ"))
 			assert.True(t, strings.HasPrefix(out.String(), "## gate\n\n取り除きに関わる: いいえ\n\n| 検査 |"), out.String())
+			assert.Equal(t, 1, strings.Count(out.String(), "取り除きに関わる: いいえ"))
 		})
 
 		t.Run("summary が既にあれば追記し、前の内容を残す", func(t *testing.T) {

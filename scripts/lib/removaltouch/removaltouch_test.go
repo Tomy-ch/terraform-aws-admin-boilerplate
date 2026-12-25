@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/markers"
 )
 
 func testScope() Scope {
@@ -54,6 +56,7 @@ func TestParseScope(t *testing.T) {
 			"前後に空白のある値":      `{"namespaces": ["s"], "terms": ["a "], "paths": ["b"]}`,
 			"解釈できない glob":    `{"namespaces": ["s"], "terms": ["a"], "paths": ["!b"]}`,
 			"宣言のあとに値がある":     `{"namespaces": ["s"], "terms": ["a"], "paths": ["b"]} {}`,
+			"宣言のあとに閉じ括弧がある":  `{"namespaces": ["s"], "terms": ["a"], "paths": ["b"]}]`,
 		} {
 			t.Run(name+"なら誤りにする", func(t *testing.T) {
 				t.Parallel()
@@ -93,9 +96,10 @@ func TestJudge(t *testing.T) {
 		"足した行が取り除く対象の名前を含めば関わる": {FileChange{Path: "a.tf", Head: "x\nresource \"aws_securityhub_standards_subscription\" \"a\" {}", HeadLines: []Range{{2, 1}}}, RuleTerm, 2},
 		"足した行が名前を大文字で含んでも関わる":   {FileChange{Path: "a.go", Head: "import \"Scripts/Lib/Markers\"", HeadLines: []Range{{1, 1}}}, RuleTerm, 1},
 		// 退化: 区間を解釈できないファイル。
-		"基点の版の印を解釈できなければ関わる": {FileChange{Path: "a.md", Base: "# sample:begin\nx", BaseLines: []Range{{2, 1}}}, RuleUnparsed, 0},
-		"先の版の印の綴りが揺れていれば関わる": {FileChange{Path: "a.md", Head: "# Sample:line\nx", HeadLines: []Range{{2, 1}}}, RuleUnparsed, 0},
-		"行の差分を取れないファイルは関わる":  {FileChange{Path: "a.png", Binary: true}, RuleUnparsed, 0},
+		"基点の版の印を解釈できなければ関わる":      {FileChange{Path: "a.md", Base: "# sample:begin\nx", BaseLines: []Range{{2, 1}}}, RuleUnparsed, 0},
+		"先の版の印の綴りが揺れていれば関わる":      {FileChange{Path: "a.md", Head: "# Sample:line\nx", HeadLines: []Range{{2, 1}}}, RuleUnparsed, 0},
+		"行の差分を取れないファイルは関わる":       {FileChange{Path: "a.png", Binary: true}, RuleUnparsed, 0},
+		"モードだけの変更でも印を解釈できなければ関わる": {FileChange{Path: "a.sh", Head: "# sample:begin\nx"}, RuleUnparsed, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -144,11 +148,141 @@ func TestJudge(t *testing.T) {
 
 func TestReason_String(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "印の行の増減: a.md:3（先の版 の sample の印）", Reason{Rule: RuleMarker, File: "a.md", Line: 3, Detail: "先の版 の sample の印"}.String())
-	assert.Equal(t, "取り除きの道具・宣言・消すパス: a（b/**）", Reason{Rule: RulePath, File: "a", Detail: "b/**"}.String())
+
+	t.Run("行のある理由は行番号を添える", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "印の行の増減: a.md:3（先の版 の sample の印）", Reason{Rule: RuleMarker, File: "a.md", Line: 3, Detail: "先の版 の sample の印"}.String())
+	})
+
+	t.Run("行の無い理由はファイルだけを書く", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "取り除きの道具・宣言・消すパス: a（b/**）", Reason{Rule: RulePath, File: "a", Detail: "b/**"}.String())
+	})
 }
 
 func TestNormalize(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "aws-securityhub-a", Normalize("AWS_SecurityHub-a"))
+
+	t.Run("小文字にしてアンダースコアをハイフンにする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "aws-securityhub-a", Normalize("AWS_SecurityHub-a"))
+	})
+}
+
+func Test_judgeFile(t *testing.T) {
+	t.Parallel()
+	s := testScope()
+
+	// パスに当たるファイルは、中身を読まずに関わるとする（ci-gate は中身を読まない）。
+	t.Run("パスの当たりを、行の差分を取れないことより先に返す", func(t *testing.T) {
+		t.Parallel()
+		r, ok := judgeFile(s, FileChange{Path: ".github/settings/checks.json", Binary: true})
+		require.True(t, ok)
+		assert.Equal(t, RulePath, r.Rule)
+	})
+
+	t.Run("印の当たりを、名前の当たりより先に返す", func(t *testing.T) {
+		t.Parallel()
+		r, ok := judgeFile(s, FileChange{Path: "a.md", Head: "securityhub-standards # sample:line", HeadLines: []Range{{1, 1}}})
+		require.True(t, ok)
+		assert.Equal(t, RuleMarker, r.Rule)
+	})
+
+	t.Run("どれにも当たらなければ関わらない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := judgeFile(s, FileChange{Path: "a.md", Head: "x", HeadLines: []Range{{1, 1}}})
+		assert.False(t, ok)
+	})
+}
+
+func Test_judgeSide(t *testing.T) {
+	t.Parallel()
+	m := markers.New("sample")
+
+	t.Run("変えた行が無ければ中身を見ない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := judgeSide(m, "sample", "先の版", "a", "# sample:begin", nil)
+		assert.False(t, ok)
+	})
+
+	t.Run("名前空間の字を含まない版は印を解釈しない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := judgeSide(m, "sample", "先の版", "a", "x\ny", []Range{{1, 2}})
+		assert.False(t, ok)
+	})
+
+	t.Run("印の行は区間の中より先に印の増減として返す", func(t *testing.T) {
+		t.Parallel()
+		r, ok := judgeSide(m, "sample", "先の版", "a", "# sample:begin\nx\n# sample:end", []Range{{1, 1}})
+		require.True(t, ok)
+		assert.Equal(t, RuleMarker, r.Rule)
+		assert.Equal(t, 1, r.Line)
+	})
+}
+
+func Test_isMark(t *testing.T) {
+	t.Parallel()
+
+	t.Run("印の行番号に一致すれば真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, isMark([]int{2, 5}, 5))
+	})
+
+	t.Run("一致しなければ偽", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, isMark([]int{2, 5}, 4))
+	})
+}
+
+func Test_nearMark(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		no   int
+		want bool
+	}{
+		"印の3行前は真": {7, true},
+		"印の4行前は偽": {6, false},
+		"印の3行後は真": {13, true},
+		"印の4行後は偽": {14, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, nearMark([]int{10}, c.no))
+		})
+	}
+}
+
+func Test_judgeTerms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("足した行の範囲の外の行番号は読み飛ばす", func(t *testing.T) {
+		t.Parallel()
+		_, ok := judgeTerms([]string{"x"}, FileChange{Path: "a", Head: "y", HeadLines: []Range{{2, 1}}})
+		assert.False(t, ok)
+	})
+
+	t.Run("足した行が名前を含めば、その行番号と名前を返す", func(t *testing.T) {
+		t.Parallel()
+		r, ok := judgeTerms([]string{"x-y"}, FileChange{Path: "a", Head: "a\nX_Y", HeadLines: []Range{{1, 2}}})
+		require.True(t, ok)
+		assert.Equal(t, Reason{Rule: RuleTerm, File: "a", Line: 2, Detail: "x-y"}, r)
+	})
+}
+
+func Test_judgeUnranged(t *testing.T) {
+	t.Parallel()
+
+	t.Run("先の版の印を解釈できれば関わらない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := judgeUnranged([]string{"sample"}, FileChange{Path: "a", Head: "# sample:line"})
+		assert.False(t, ok)
+	})
+
+	t.Run("先の版の印を解釈できなければ関わる", func(t *testing.T) {
+		t.Parallel()
+		r, ok := judgeUnranged([]string{"sample"}, FileChange{Path: "a", Head: "# sample:end"})
+		require.True(t, ok)
+		assert.Equal(t, RuleUnparsed, r.Rule)
+	})
 }

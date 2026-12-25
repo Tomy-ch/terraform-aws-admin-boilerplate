@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"scripts/lib/checksdecl"
@@ -56,7 +57,7 @@ func ParseScope(raw []byte) (Scope, error) {
 	if err := dec.Decode(&s); err != nil {
 		return Scope{}, xerrors.Wrapf(ErrScope, "%v", err)
 	}
-	if dec.More() {
+	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
 		return Scope{}, xerrors.Wrap(ErrScope, "宣言のあとに余分な値があります")
 	}
 	for name, list := range map[string][]string{"namespaces": s.Namespaces, "terms": s.Terms, "paths": s.Paths} {
@@ -132,6 +133,9 @@ func judgeFile(s Scope, f FileChange) (Reason, bool) {
 	if f.Binary {
 		return Reason{Rule: RuleUnparsed, File: f.Path, Detail: "行の差分を取れないファイル"}, true
 	}
+	if len(f.BaseLines) == 0 && len(f.HeadLines) == 0 {
+		return judgeUnranged(s.Namespaces, f)
+	}
 	for _, ns := range s.Namespaces {
 		m := markers.New(ns)
 		for _, side := range []struct {
@@ -169,6 +173,19 @@ func judgeSide(m markers.Markers, ns, side, path, content string, ranges []Range
 			if nearMark(l.Marks, no) {
 				return Reason{Rule: RuleRegion, File: path, Line: no, Detail: fmt.Sprintf("%s の %s の印から %d 行以内", side, ns, Context)}, true
 			}
+		}
+	}
+	return Reason{}, false
+}
+
+// judgeUnranged は、行を変えていない変更（モードだけの変更）で、先の版の印を解釈できるかを見る。解釈できなければ関わる。
+func judgeUnranged(namespaces []string, f FileChange) (Reason, bool) {
+	for _, ns := range namespaces {
+		if !strings.Contains(strings.ToLower(f.Head), strings.ToLower(ns)) {
+			continue
+		}
+		if _, err := markers.New(ns).Layout(f.Head); err != nil {
+			return Reason{Rule: RuleUnparsed, File: f.Path, Detail: fmt.Sprintf("先の版 の %s: %v", ns, err)}, true
 		}
 	}
 	return Reason{}, false

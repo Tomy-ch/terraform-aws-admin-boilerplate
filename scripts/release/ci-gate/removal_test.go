@@ -120,6 +120,23 @@ func Test_run_changes_removal(t *testing.T) {
 			assert.Equal(t, `run=["always","removed"]`+"\n", got)
 		})
 
+		// 基点の版を base の先頭から読むと、分岐の後に base で消した印の前後の変更を見落とす。
+		t.Run("base が分岐の後に進んでも、基点の版は merge-base で照らす", func(t *testing.T) {
+			t.Parallel()
+			dir, base := commitRepo(t, map[string]string{checksdecl.File: selectDecl, branchdecl.File: branchesFixture, removaltouch.File: scopeDecl, "doc.md": doc})
+			gitIn(t, dir, "checkout", "-q", "-b", "topic")
+			writeFile(t, dir, "doc.md", strings.Replace(doc, "e\n", "", 1))
+			gitIn(t, dir, "commit", "-qam", "topic")
+			head := gitIn(t, dir, "rev-parse", "HEAD")
+			gitIn(t, dir, "checkout", "-q", base)
+			writeFile(t, dir, "doc.md", strings.Replace(doc, "g # sample:line\n", "g\n", 1))
+			gitIn(t, dir, "commit", "-qam", "base moved")
+			got, out, err := runChanges(t, dir, gitIn(t, dir, "rev-parse", "HEAD"), head)
+			require.NoError(t, err)
+			assert.Equal(t, `run=["always","removed"]`+"\n", got)
+			assert.Contains(t, out, "基点の版 の sample の印から 3 行以内")
+		})
+
 		t.Run("select の検査が無ければ範囲の宣言を読まない", func(t *testing.T) {
 			t.Parallel()
 			dir, base := commitRepo(t, map[string]string{checksdecl.File: repoDecl, branchdecl.File: branchesFixture})
@@ -134,6 +151,18 @@ func Test_run_changes_removal(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		// judge が changes の判定を信じると、changes が select の検査を省いたまま合格する。
+		t.Run("judge は取り除きに関わる変更で select の検査が skipped なら不合格にする", func(t *testing.T) {
+			t.Parallel()
+			dir, base, head := selectRepo(t, map[string]string{"doc.md": doc}, map[string]string{"doc.md": strings.Replace(doc, "d\n", "D\n", 1)})
+			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\"]"}}, "call-always": {"result": "success"}, "call-removed": {"result": "skipped"}}`
+			var w bytes.Buffer
+			err := run([]string{"judge", "--decl-rev", base, "--base", base, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w)
+			require.ErrorIs(t, err, errFailed)
+			assert.Contains(t, w.String(), "| removed | はい | はい | skipped | ❌ |")
+			assert.Contains(t, w.String(), "取り除きに関わる: はい")
+		})
 
 		t.Run("範囲の宣言がどちらにも無ければ errNoScope", func(t *testing.T) {
 			t.Parallel()
@@ -191,6 +220,29 @@ func Test_removalTouched_gitFailure(t *testing.T) {
 		require.ErrorIs(t, err, errPatch)
 	})
 
+	t.Run("先の版の中身だけ読めなくても誤りにする", func(t *testing.T) {
+		t.Parallel()
+		show := func(rev, path string) ([]byte, error) {
+			if path == removaltouch.File {
+				return []byte(scopeDecl), nil
+			}
+			if rev == "mb" {
+				return []byte("a\n"), nil
+			}
+			return nil, errBoom
+		}
+		g := gitReader{show: show, mergeBase: func(_, _ string) (string, error) { return "mb", nil }, patch: func(string) ([]byte, error) { return []byte("diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n"), nil }}
+		_, err := removalTouched(g, true, "base", "base", "head", []string{"x"})
+		require.ErrorIs(t, err, errBoom)
+	})
+
+	t.Run("実物の git が merge-base を返せなければ errGit", func(t *testing.T) {
+		t.Parallel()
+		dir, base := commitRepo(t, map[string]string{removaltouch.File: scopeDecl})
+		_, err := removalTouched(hostGit(dir), true, base, "0000000000000000000000000000000000000001", base, nil)
+		require.ErrorIs(t, err, errGit)
+	})
+
 	t.Run("中身を読めなければ誤りにする", func(t *testing.T) {
 		t.Parallel()
 		show := func(_, path string) ([]byte, error) {
@@ -219,9 +271,9 @@ func Test_parsePatch(t *testing.T) {
 		got, err := parsePatch(raw)
 		require.NoError(t, err)
 		assert.Equal(t, []section{
-			{path: "x", body: true, baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
-			{path: "n", added: true, headLines: []removaltouch.Range{{Start: 1, Count: 1}}},
-			{path: "d", deleted: true, baseLines: []removaltouch.Range{{Start: 1, Count: 1}}},
+			{path: "x", body: true, hunks: 2, baseLines: []removaltouch.Range{{Start: 3, Count: 2}}, headLines: []removaltouch.Range{{Start: 3, Count: 1}, {Start: 9, Count: 2}}},
+			{path: "n", added: true, hunks: 1, headLines: []removaltouch.Range{{Start: 1, Count: 1}}},
+			{path: "d", deleted: true, hunks: 1, baseLines: []removaltouch.Range{{Start: 1, Count: 1}}},
 			{path: "p.png", binary: true},
 			{path: "m"},
 			{path: "e", added: true},
@@ -244,6 +296,9 @@ func Test_parsePatch(t *testing.T) {
 			"見出しの前の行":         "garbage\n",
 			"短すぎる見出し":         "diff --git a\n",
 			"中身の差分に hunk が無い": "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n",
+			"本文の行が見出しより少ない":   "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,2 +1 @@\n-a\n+b\ndiff --git a/y b/y\n",
+			"本文の行が見出しより多い":    "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n+c\n",
+			"本文が途中で終わる":       "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n+b",
 		} {
 			t.Run(name+"なら errPatch", func(t *testing.T) {
 				t.Parallel()
@@ -256,13 +311,160 @@ func Test_parsePatch(t *testing.T) {
 
 func Test_removalNote(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "取り除きに関わる: いいえ", removalNote(nil))
-	assert.Equal(t, "取り除きに関わる: はい（2 ファイル。最初: 取り除きの道具・宣言・消すパス: a（a））",
-		removalNote([]removaltouch.Reason{{Rule: removaltouch.RulePath, File: "a", Detail: "a"}, {Rule: removaltouch.RuleTerm, File: "b"}}))
+
+	t.Run("理由が無ければいいえ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "取り除きに関わる: いいえ", removalNote(nil))
+	})
+
+	t.Run("理由があれば件数と最初の理由", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "取り除きに関わる: はい（2 ファイル。最初: 取り除きの道具・宣言・消すパス: a（a））",
+			removalNote([]removaltouch.Reason{{Rule: removaltouch.RulePath, File: "a", Detail: "a"}, {Rule: removaltouch.RuleTerm, File: "b"}}))
+	})
 }
 
 func Test_hasSelect(t *testing.T) {
 	t.Parallel()
-	assert.False(t, hasSelect(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}}}))
-	assert.True(t, hasSelect(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}, {Name: "b", Select: checksdecl.SelectRemoval}}}))
+
+	t.Run("select の検査が無ければ偽", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, hasSelect(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}}}))
+	})
+
+	t.Run("select の検査が1つでもあれば真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, hasSelect(checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}, {Name: "b", Select: checksdecl.SelectRemoval}}}))
+	})
+}
+
+func Test_patchArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("パスを引用符で囲まず、rename を分け、文脈と外部の差分と変換を使わない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"-c", "core.quotePath=false", "diff", "--no-renames", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "a...b"}, patchArgs("a...b"))
+	})
+}
+
+func Test_headerPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a/ と b/ の同じパスを切り出す", func(t *testing.T) {
+		t.Parallel()
+		got, err := headerPath("a/x y b/x y")
+		require.NoError(t, err)
+		assert.Equal(t, "x y", got)
+	})
+
+	for name, rest := range map[string]string{
+		"引用符で始まる": `"a/x" "b/x"`,
+		"長さが合わない": "a/x b/xy",
+		"接頭辞が無い":  "c/x d/x",
+	} {
+		t.Run(name+"なら errPatch", func(t *testing.T) {
+			t.Parallel()
+			_, err := headerPath(rest)
+			require.ErrorIs(t, err, errPatch)
+		})
+	}
+}
+
+func Test_parseHunk(t *testing.T) {
+	t.Parallel()
+
+	t.Run("数を省いた範囲は1行と読む", func(t *testing.T) {
+		t.Parallel()
+		b, h, err := parseHunk("@@ -3 +4,0 @@ f")
+		require.NoError(t, err)
+		assert.Equal(t, removaltouch.Range{Start: 3, Count: 1}, b)
+		assert.Equal(t, removaltouch.Range{Start: 4, Count: 0}, h)
+	})
+
+	t.Run("読めない見出しは errPatch", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := parseHunk("@@ x @@")
+		require.ErrorIs(t, err, errPatch)
+	})
+}
+
+func Test_sameFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("並びが違っても同じ集合なら通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, sameFiles([]string{"b", "a"}, []section{{path: "a"}, {path: "b"}}))
+	})
+
+	// 件数だけを比べると、一覧の x の変更を見ないまま y の差分で判定する。
+	t.Run("件数が同じでもパスが違えば errPatch", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, sameFiles([]string{"x"}, []section{{path: "y"}}), errPatch)
+	})
+}
+
+func Test_readScope(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名指した rev の宣言を読む", func(t *testing.T) {
+		t.Parallel()
+		g := gitReader{show: func(rev, _ string) ([]byte, error) {
+			if rev == "base" {
+				return []byte(scopeDecl), nil
+			}
+			return nil, errGit
+		}}
+		s, err := readScope(g, "base")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sample"}, s.Namespaces)
+	})
+
+	t.Run("読めなければ errNoScope", func(t *testing.T) {
+		t.Parallel()
+		_, err := readScope(gitReader{show: func(_, _ string) ([]byte, error) { return nil, errGit }}, "base")
+		require.ErrorIs(t, err, errNoScope)
+	})
+}
+
+func Test_fileChange(t *testing.T) {
+	t.Parallel()
+	scope := removaltouch.Scope{Paths: []string{"tool/**"}}
+	reads := func(seen *[]string) gitReader {
+		return gitReader{show: func(rev, path string) ([]byte, error) {
+			*seen = append(*seen, rev+":"+path)
+			return []byte("a\nb\n"), nil
+		}}
+	}
+
+	t.Run("範囲の宣言のパスに当たるファイルは中身を読まない", func(t *testing.T) {
+		t.Parallel()
+		var seen []string
+		_, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "tool/a", headLines: []removaltouch.Range{{Start: 1, Count: 1}}})
+		require.NoError(t, err)
+		assert.Empty(t, seen)
+	})
+
+	t.Run("基点の版は merge-base から、先の版は head から読む", func(t *testing.T) {
+		t.Parallel()
+		var seen []string
+		fc, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x", baseLines: []removaltouch.Range{{Start: 1, Count: 1}}, headLines: []removaltouch.Range{{Start: 2, Count: 1}}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"mb:x", "head:x"}, seen)
+		assert.Equal(t, "a\nb\n", fc.Head)
+	})
+
+	t.Run("モードだけの変更は先の版を読む", func(t *testing.T) {
+		t.Parallel()
+		var seen []string
+		_, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"head:x"}, seen)
+	})
+
+	t.Run("hunk の範囲が中身の行の数を超えれば errPatch", func(t *testing.T) {
+		t.Parallel()
+		var seen []string
+		_, err := fileChange(reads(&seen), scope, "mb", "head", section{path: "x", headLines: []removaltouch.Range{{Start: 2, Count: 2}}})
+		require.ErrorIs(t, err, errPatch)
+	})
 }
