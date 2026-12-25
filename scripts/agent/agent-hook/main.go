@@ -145,7 +145,7 @@ func main() {
 func execute(args []string, e env) (code int) {
 	var h handler
 	defer func() {
-		if r := recover(); r != nil {
+		if recover() != nil {
 			code = h.failWith(e, msgInternal)
 		}
 	}()

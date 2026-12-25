@@ -116,7 +116,7 @@ func driftJSON(state, tree, result string) string {
 }
 
 // setArtifact は、run の artifact を1つ登録する。
-func setArtifact(t *testing.T, f *fakeAPI, run int64, id int64, name string, files map[string]string) {
+func setArtifact(t *testing.T, f *fakeAPI, run, id int64, name string, files map[string]string) {
 	t.Helper()
 	body := zipOf(t, files)
 	f.set("/actions/runs/"+itoa(int(run))+"/artifacts?per_page=100&name="+url.QueryEscape(name),

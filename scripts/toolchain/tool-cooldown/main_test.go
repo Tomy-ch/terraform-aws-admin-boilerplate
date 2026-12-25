@@ -937,7 +937,7 @@ func Test_summary(t *testing.T) {
 
 		t.Run("対象の件数と窓を先頭に述べる", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, nil, nil, nil, []tool{{key: "go", version: "1.26.5"}})
+			got := summary(checkResult{sub: "audit", targets: []tool{{key: "go", version: "1.26.5"}}})
 			assert.Contains(t, got, "対象 1 件 / バイパス 0 件 / 窓 リリース 14 日・レジストリ 7 日")
 		})
 
@@ -947,7 +947,7 @@ func Test_summary(t *testing.T) {
 				tool:      tool{key: "aqua:owner/repo", version: "1.2.3", backend: "aqua:owner/repo"},
 				published: day("2026-08-01"), ageDays: 5, window: 14,
 			}
-			got := summary("gate", []finding{f}, nil, nil, nil, nil, []tool{f.tool})
+			got := summary(checkResult{sub: "gate", findings: []finding{f}, targets: []tool{f.tool}})
 			assert.Contains(t, got, "## cooldown 未達 (1)")
 			assert.Contains(t, got, "aqua:owner/repo@1.2.3")
 		})
@@ -959,14 +959,14 @@ func Test_summary(t *testing.T) {
 				tool:      tool{key: "npm:@redocly/cli", version: "2.31.4", backend: "npm:@redocly/cli"},
 				published: day("2026-08-04"), ageDays: 2, window: registryWindowDays,
 			}
-			got := summary("audit", []finding{f}, nil, nil, nil, nil, []tool{f.tool})
+			got := summary(checkResult{sub: "audit", findings: []finding{f}, targets: []tool{f.tool}})
 			assert.Contains(t, got, "## 参考: 窓内だがブロックしないもの (1)")
 			assert.Contains(t, got, "npm:@redocly/cli@2.31.4")
 		})
 
 		t.Run("公開時刻を取得できなかったものを見出し付きで並べる", func(t *testing.T) {
 			t.Parallel()
-			got := summary("gate", nil, []tool{{key: "asdf:x", version: "1.0.0", backend: "asdf:x"}}, nil, nil, nil, nil)
+			got := summary(checkResult{sub: "gate", unresolved: []tool{{key: "asdf:x", version: "1.0.0", backend: "asdf:x"}}})
 			assert.Contains(t, got, "## 公開時刻を取得できなかったもの (1)")
 			assert.Contains(t, got, "asdf:x@1.0.0（asdf:x）")
 		})
@@ -974,7 +974,7 @@ func Test_summary(t *testing.T) {
 		// 値は mise.toml 由来で pull request が中身を決めるため、フェンスは値の側から長さを取る。
 		t.Run("値に含まれるバッククォート連より長いフェンスで包む", func(t *testing.T) {
 			t.Parallel()
-			got := summary("audit", nil, nil, []violation{{file: bypassFile, msg: "``` を含む理由"}}, nil, nil, nil)
+			got := summary(checkResult{sub: "audit", policyViolations: []violation{{file: bypassFile, msg: "``` を含む理由"}}})
 			assert.Contains(t, got, "````text")
 		})
 	})
@@ -2588,7 +2588,7 @@ func Test_report(t *testing.T) {
 		t.Run("gate は窓内のツールをブロック件数に数える", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("gate", []finding{blocked}, nil, nil, nil, nil, nil, false)
+				count = report(checkResult{sub: "gate", findings: []finding{blocked}}, false)
 			})
 			assert.Equal(t, 1, count)
 			assert.Contains(t, out, "cooldown 14 日を満たしていません")
@@ -2597,7 +2597,7 @@ func Test_report(t *testing.T) {
 		t.Run("candidate は取得できなかった候補をブロック件数に数え、注釈を出す", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("candidate", nil, unfetched, nil, nil, nil, nil, true)
+				count = report(checkResult{sub: "candidate", unresolved: unfetched}, true)
 			})
 			assert.Equal(t, 1, count)
 			assert.Contains(t, out, "::error file="+miseFile+"::asdf:x@1.0.0（asdf:x）の公開時刻を取得できませんでした")
@@ -2606,7 +2606,7 @@ func Test_report(t *testing.T) {
 		t.Run("audit は窓内のツールをブロック件数に数えない", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("audit", []finding{blocked}, nil, nil, nil, nil, nil, false)
+				count = report(checkResult{sub: "audit", findings: []finding{blocked}}, false)
 			})
 			assert.Equal(t, 0, count)
 			assert.Contains(t, out, "⚠️")
@@ -2615,7 +2615,7 @@ func Test_report(t *testing.T) {
 		t.Run("バイパス設定の違反は audit でもブロックする", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("audit", nil, nil, []violation{{file: bypassFile, msg: "期限が切れています"}}, nil, nil, nil, false)
+				count = report(checkResult{sub: "audit", policyViolations: []violation{{file: bypassFile, msg: "期限が切れています"}}}, false)
 			})
 			assert.Equal(t, 1, count)
 			assert.Contains(t, out, "期限が切れています")
@@ -2624,7 +2624,7 @@ func Test_report(t *testing.T) {
 		t.Run("gate は公開時刻を取得できなかったツールもブロックする", func(t *testing.T) {
 			var count int
 			captureLog(t, func() {
-				count = report("gate", nil, unfetched, nil, nil, nil, nil, false)
+				count = report(checkResult{sub: "gate", unresolved: unfetched}, false)
 			})
 			assert.Equal(t, 1, count)
 		})
@@ -2632,7 +2632,7 @@ func Test_report(t *testing.T) {
 		t.Run("audit は公開時刻を取得できなかったツールを警告に留める", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("audit", nil, unfetched, nil, nil, nil, nil, false)
+				count = report(checkResult{sub: "audit", unresolved: unfetched}, false)
 			})
 			assert.Equal(t, 0, count)
 			assert.Contains(t, out, "取得できませんでした")
@@ -2641,9 +2641,9 @@ func Test_report(t *testing.T) {
 		t.Run("有効なバイパスはブロックせず期限と理由を示す", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
-				count = report("gate", []finding{blocked}, nil, nil, map[string]bypass{
+				count = report(checkResult{sub: "gate", findings: []finding{blocked}, bypasses: map[string]bypass{
 					"aqua:owner/repo@1.2.3": {expires: day("2026-09-06"), issue: 931, reason: "CRITICAL への即応"},
-				}, nil, nil, false)
+				}}, false)
 			})
 			assert.Equal(t, 0, count)
 			assert.Contains(t, out, "#931 のバイパスで通します")
@@ -2652,7 +2652,7 @@ func Test_report(t *testing.T) {
 		// アノテーションが消えると、違反は差分ビューに出ずログの奥に埋もれる。
 		t.Run("github 指定時は違反をアノテーションとして出す", func(t *testing.T) {
 			out := captureLog(t, func() {
-				_ = report("gate", []finding{blocked}, nil, nil, nil, nil, nil, true)
+				_ = report(checkResult{sub: "gate", findings: []finding{blocked}}, true)
 			})
 			assert.Contains(t, out, "::error file=mise.toml::")
 		})
@@ -2660,14 +2660,14 @@ func Test_report(t *testing.T) {
 		// バイパス設定の違反は lockfile 側の問題なので、注釈も lockfile へ向ける。
 		t.Run("github 指定時はバイパス設定の違反を lockfile へ注釈する", func(t *testing.T) {
 			out := captureLog(t, func() {
-				_ = report("audit", nil, nil, []violation{{file: bypassFile, msg: "期限が切れています"}}, nil, nil, nil, true)
+				_ = report(checkResult{sub: "audit", policyViolations: []violation{{file: bypassFile, msg: "期限が切れています"}}}, true)
 			})
 			assert.Contains(t, out, "::error file="+bypassFile+"::期限が切れています")
 		})
 
 		t.Run("github 指定時は取得できなかったツールもアノテーションとして出す", func(t *testing.T) {
 			out := captureLog(t, func() {
-				_ = report("gate", nil, unfetched, nil, nil, nil, nil, true)
+				_ = report(checkResult{sub: "gate", unresolved: unfetched}, true)
 			})
 			assert.Contains(t, out, "::error file="+miseFile+"::asdf:x@1.0.0")
 		})

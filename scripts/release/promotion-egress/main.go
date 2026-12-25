@@ -105,8 +105,9 @@ func dispatch(args []string, getenv func(string) string, g ghactions.Getter, roo
 	if tmp == "" {
 		tmp = os.TempDir()
 	}
+	c := checkout{git: git, dir: dir, tmp: tmp}
 	if args[0] == "read" {
-		return runRead(dir, tmp, git, args[1:], out)
+		return runRead(c, args[1:], out)
 	}
 	if getenv("GH_TOKEN") == "" {
 		return xerrors.Wrap(errUsage, "GH_TOKEN がありません")
@@ -122,14 +123,14 @@ func dispatch(args []string, getenv func(string) string, g ghactions.Getter, roo
 	a := ghactions.NewAPI(g, root, repo)
 	switch args[0] {
 	case "gate":
-		return runGate(a, b, dir, tmp, git, args[1:], getenv, out)
+		return runGate(a, b, c, args[1:], getenv, out)
 	default:
 		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
 	}
 }
 
 // runRead は、read の引数を読み、基準の木と候補の木を gate と同じ経路で取り出して読みます。
-func runRead(dir, tmp string, git gitFunc, args []string, out io.Writer) error {
+func runRead(c checkout, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("read", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	env := fs.String("env", "", "宛先の env")
@@ -148,7 +149,7 @@ func runRead(dir, tmp string, git gitFunc, args []string, out io.Writer) error {
 		return xerrors.Wrapf(errUsage, "--base-sha=%q・--head-sha=%q は完全な SHA ではありません", *baseSHA, *headSHA)
 	}
 	for _, sha := range []string{*baseSHA, *headSHA} {
-		typ, err := git(dir, "cat-file", "-t", sha)
+		typ, err := c.git(c.dir, "cat-file", "-t", sha)
 		if err != nil {
 			return xerrors.Wrapf(errTree, "git cat-file %s: %v", sha, err)
 		}
@@ -156,7 +157,7 @@ func runRead(dir, tmp string, git gitFunc, args []string, out io.Writer) error {
 			return xerrors.Wrapf(errUsage, "%s は commit ではありません（%s）", sha, strings.TrimSpace(string(typ)))
 		}
 	}
-	sides, err := readTrees(git, dir, tmp, *env, *baseSHA, *headSHA)
+	sides, err := readTrees(c, *env, *baseSHA, *headSHA)
 	for _, s := range sides {
 		fmt.Fprintf(out, "promotion-egress: read %s %s %s jobs %d\n", *env, s.side, s.sha, s.jobs)
 	}
@@ -172,7 +173,7 @@ func envOf(b branchdecl.Branches, branch string) (string, bool) {
 	return d.Env, true
 }
 
-func runGate(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFunc, args []string, getenv func(string) string, out io.Writer) error {
+func runGate(a ghactions.API, b branchdecl.Branches, c checkout, args []string, getenv func(string) string, out io.Writer) error {
 	if len(args) != 0 {
 		return xerrors.Wrapf(errUsage, "gate は引数を取りません: %v", args)
 	}
@@ -189,7 +190,7 @@ func runGate(a ghactions.API, b branchdecl.Branches, dir, tmp string, git gitFun
 	if !ok {
 		return xerrors.Wrapf(errUsage, "BASE_REF=%q は env を持つデプロイブランチではありません", branch)
 	}
-	o, err := gate(a, git, dir, tmp, branch, env, pr, head)
+	o, err := gate(a, c, branch, env, pr, head)
 	text := report(pr, head, o)
 	fmt.Fprint(out, text)
 	errs := []error{err, appendFile(getenv("GITHUB_STEP_SUMMARY"), text)}

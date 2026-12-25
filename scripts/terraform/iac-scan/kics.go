@@ -91,18 +91,22 @@ func runKics(args []string, log io.Writer, r runner) error {
 	if err != nil {
 		return err
 	}
-	err = runCanary("kics の canary", s.base, "tmp/kics-canary", kicsCanary, image, t, r, log,
-		func(rc int, out string) error {
+	err = runCanary(canarySpec{
+		name: "kics の canary", work: "tmp/kics-canary", fixture: kicsCanary,
+		judge: func(rc int, out string) error {
 			return judgeKicsCanary(rc, filepath.Join(out, kicsResultsJSON), kicsCanaryID, 0)
-		}, nil)
+		},
+	}, s.base, image, t, r, log)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintln(log, "✅ kics の canary: Public Access Block を外した構成を検出しました")
-	err = runCanary("kics の閾値の canary", s.base, "tmp/kics-canary-threshold", kicsThresholdCanary, image, t, r, log,
-		func(rc int, out string) error {
+	err = runCanary(canarySpec{
+		name: "kics の閾値の canary", work: "tmp/kics-canary-threshold", fixture: kicsThresholdCanary,
+		judge: func(rc int, out string) error {
 			return judgeKicsCanary(rc, filepath.Join(out, kicsResultsJSON), kicsThresholdID, kicsThresholdRC)
-		}, nil)
+		},
+	}, s.base, image, t, r, log)
 	if err != nil {
 		return err
 	}
