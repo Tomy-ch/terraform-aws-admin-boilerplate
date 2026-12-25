@@ -1,43 +1,43 @@
-# finops 手順書
+# finops runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-アカウントごとに、月次の予算と費用の異常検知を常駐させる（[`usecases/finops/README.md`](../../usecases/finops/README.md)）。設定は、そのアカウントの workload root が finops を呼び、CI が apply して作る。人が行うのは、メンバーアカウントの root が finops を呼ぶ変更を apply するより前の、確認1つである。
+Each account keeps a resident monthly budget and cost anomaly detection ([`usecases/finops/README.md`](../../usecases/finops/README.md)). The configuration is created when the account's workload root calls finops and CI applies it. The one thing a person does is a single check, before applying the change that makes a member account's root call finops.
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| そのアカウントの読み取りの profile を持つ人 | 配線の前の確認 |
-| リポジトリの管理者 | root が finops を呼ぶ Pull Request |
+| A person who holds the account's read-only profile | The check before wiring |
+| The repository administrator | The Pull Request that makes the root call finops |
 
-finops を配線するメンバーアカウント（security・log-archive・dev・stg・prd）のそれぞれで、そのアカウントの読み取りの profile で行う。管理アカウントは対象にしない。管理アカウントは、bootstrap の構成物の AWS services monitor と subscription を持つのが正しい（[`bootstrap.md`](bootstrap.md) の 2-4、finops/ADR-0001 決定4）。
+Perform it in each member account that wires finops (security, log-archive, dev, stg, prd), with that account's read-only profile. The management account is out of scope. It is correct for the management account to hold the AWS services monitor and subscription as bootstrap artifacts ([`bootstrap.md`](bootstrap.md) 2-4, finops/ADR-0001 decision 4).
 
-そのアカウントの workload root が、ops-notification を呼んで apply されていること。finops の通知の宛先は同じアカウントの ops-notification の Topic で、この手順書の入口も、その Topic で見ているアカウントを確かめる。入口は、region を `ENV` の workload root（`env/<ENV>`）の provider の region から読む。その root が無い env では動かない。
+The account's workload root must already call ops-notification and be applied. finops notifies the ops-notification Topic in the same account, and the entry point of this runbook also uses that Topic to confirm which account it is looking at. The entry point reads the region from the provider region of the `ENV` workload root (`env/<ENV>`). It does not work for an env that has no such root.
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- finops を配線するメンバーアカウントに、配線の前の時点で、anomaly monitor と anomaly subscription と予算が1つも無い。どれも、この後の finops の apply が作る
+- At the point before wiring, a member account that wires finops has no anomaly monitor, no anomaly subscription, and no budget. The later finops apply creates all of them
 
-## 3. 手順
+## 3. Procedure
 
-### 3.1 配線の前に、anomaly monitor と subscription と予算が無いことを確かめる
+### 3.1 Before wiring, confirm there is no anomaly monitor, subscription, or budget
 
-メンバーアカウントでは、そのデプロイブランチへの merge の前に行う。
+In a member account, do this before the merge into its deploy branch.
 
-1. 次の入口が、すべての項目を `✅`・`❌` で出す。1つでも NG なら NG で終わる
+1. Run the entry point below. It prints every item as `✅` or `❌`. If any item is NG, it ends NG
 
    ```sh
    make setup-finops-preflight-check PROFILE=<そのアカウントの読み取りの profile> ENV=<env>
    ```
 
-   - 資格情報のアカウントに、その env の ops-notification の Topic が在ること。空の一覧はどのアカウントでも返るので、env の名前を持つ Topic で、見ているアカウントを確かめる。無ければ、anomaly と予算の一覧を読まずに NG で終わる
-   - anomaly monitor が無いこと。メンバーアカウントの AWS managed monitor は1つまでで、在れば finops の monitor の作成が落ちる。手で作った custom monitor も、配線の前に知るべき残りとして数える
-   - anomaly subscription が無いこと
-   - 予算が無いこと。同じ名前の予算が在れば finops の予算の作成が落ちる。手で作った別の名前の予算も、配線の前に知るべき残りとして数える
+   - The env's ops-notification Topic exists in the credentials' account. An empty list comes back from any account, so a Topic that carries the env name confirms which account is being looked at. If it is absent, the entry point ends NG without reading the anomaly and budget lists
+   - No anomaly monitor exists. A member account can have at most one AWS managed monitor, and if one exists, creating the finops monitor fails. A custom monitor created by hand also counts as a leftover you must know about before wiring
+   - No anomaly subscription exists
+   - No budget exists. If a budget with the same name exists, creating the finops budget fails. A budget created by hand under a different name also counts as a leftover you must know about before wiring
 
-   アカウントの確かめは、その env の名前の Topic が資格情報のアカウントに在ることまでである。同じ project と env の名前の Topic を持つ別のアカウント（作り直す前の古いアカウントなど）の profile を渡した取り違えは、入口では見分けられない。
+   The account confirmation goes only as far as the Topic with the env's name existing in the credentials' account. The entry point cannot detect a mix-up where you pass the profile of another account that holds a Topic with the same project and env name (such as an old account before it was recreated).
 
-   入口は読み取りだけを行う。Topic の名前は、入口が `usecases/ops-notification` の Terraform から毎回読む。出力は件数と monitor の種類だけで、アカウントの ID・ARN・名前を出さない。予算の無いアカウントでは、aws CLI は予算の一覧を何も出力せずに終了コード 0 で終わる。入口は `--query` で一覧と続きの token の2つを取り出し、aws CLI が `null` で出す一覧（応答に無い field）を0件として読む。何も出力されなかったときは、0件にせず失敗にする。aws CLI は、知らない field だけの応答と JSON として読めない本文にも同じ `null` を出すので、入口はそれらを予算が無い応答から分けられない。
+   The entry point only reads. It reads the Topic name from the `usecases/ops-notification` Terraform on every run. The output is only counts and monitor types; it does not print account IDs, ARNs, or names. In an account with no budget, the aws CLI prints nothing for the budget list and exits with code 0. The entry point uses `--query` to extract two values, the list and the continuation token, and reads a list the aws CLI prints as `null` (a field absent from the response) as zero items. When nothing is printed at all, it fails instead of reading zero items. The aws CLI also prints the same `null` for a response that has only unknown fields and for a body that cannot be parsed as JSON, so the entry point cannot tell those apart from a response with no budget.
 
-2. 見出しの行（`# env <env> のアカウントの…`）と項目の行が出ず、入口が `❌` で始まる診断の1行だけを出して終わったときは、確かめられていない。`ENV` に管理アカウント（`admin`）を渡したときは、診断が対象の外と述べる。workload root（`env/<ENV>`）の無い名前を渡したときは、入口は region を読めずに、その root の `backend.tf` が無いという診断で止まる。一覧を読めないか解釈できないときは、資格情報の期限、読み取りの権限（`sns:GetTopicAttributes`・`ce:GetAnomalyMonitors`・`ce:GetAnomalySubscriptions`・`budgets:ViewBudget`）、そのアカウントで Cost Explorer を使えることを見てから、1 をやり直す
+2. If the heading line (`# env <env> のアカウントの…`) and the item lines are not printed, and the entry point ends after printing only a single diagnostic line starting with `❌`, nothing has been confirmed. When you pass the management account (`admin`) as `ENV`, the diagnostic says it is out of scope. When you pass a name that has no workload root (`env/<ENV>`), the entry point cannot read the region and stops with a diagnostic that the root's `backend.tf` is missing. When a list cannot be read or interpreted, check the credentials' expiry, the read permissions (`sns:GetTopicAttributes`, `ce:GetAnomalyMonitors`, `ce:GetAnomalySubscriptions`, `budgets:ViewBudget`), and that Cost Explorer is available in the account, then redo 1
 
-3. NG なら配線しない。Topic の行が NG なら、profile が別のアカウントのものか、ops-notification がまだ apply されていない。monitor か subscription か予算の行が NG なら、何が作ったかを確かめ、消すか残すかを決めてから 1 をやり直す。finops は既存の monitor と subscription と予算を取り込まない
+3. If NG, do not wire. If the Topic line is NG, either the profile belongs to another account or ops-notification has not been applied yet. If the monitor, subscription, or budget line is NG, confirm what created it, decide whether to delete or keep it, then redo 1. finops does not import existing monitors, subscriptions, or budgets

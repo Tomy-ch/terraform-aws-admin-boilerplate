@@ -3,7 +3,6 @@ package ghactions
 import (
 	"fmt"
 	"net/url"
-	"strings"
 
 	"scripts/lib/xerrors"
 )
@@ -38,51 +37,45 @@ func CheckRuns(a API, sha string) ([]CheckRun, error) {
 	if !FullSHA.MatchString(sha) {
 		return nil, xerrors.Wrapf(ErrAPI, "check run を読む commit %q が完全な sha ではありません", sha)
 	}
-	q := url.Values{"filter": {"all"}, "per_page": {"100"}}
-	rel := "/commits/" + sha + "/check-runs?"
-	path := rel + q.Encode()
-	prefix := a.Base + rel
-	idPrefix := ""
-	first := q.Encode()
+	c := newPageCursor(a, "/commits/"+sha+"/check-runs?", url.Values{"filter": {"all"}, "per_page": {"100"}})
 	var all []CheckRun
-	seen, visited := map[int64]bool{}, map[string]bool{}
+	seen := map[int64]bool{}
 	total := -1
-	for u := a.Base + path; u != ""; {
-		if idPrefix == "" && a.Root != "" && strings.HasPrefix(u, a.Root+"/repositories/") {
-			b, err := a.IDBase()
-			if err != nil {
-				return nil, err
-			}
-			idPrefix = b + rel
+	for u := a.Base + c.path; u != ""; {
+		if err := c.admit(u); err != nil {
+			return nil, err
 		}
-		same := samePagedQuery(u, prefix, first) || (idPrefix != "" && samePagedQuery(u, idPrefix, first))
-		if visited[u] || !same {
-			return nil, xerrors.Wrapf(ErrAPI, "%s の次の頁の URL を使えません: %s", path, u)
-		}
-		visited[u] = true
 		var p checkRunsPage
 		next, err := a.Page(u, &p)
 		if err != nil {
 			return nil, err
 		}
-		if p.TotalCount == nil || p.CheckRuns == nil || (total >= 0 && *p.TotalCount != total) {
-			return nil, xerrors.Wrapf(ErrAPI, "%s の check run の一覧の形が違います", path)
+		if total, err = pageTotal(c.path, checkRunKind, p.TotalCount, p.CheckRuns != nil, total); err != nil {
+			return nil, err
 		}
-		total = *p.TotalCount
-		for _, r := range *p.CheckRuns {
-			if r.ID < 1 || r.Name == "" || r.App == nil || r.App.ID < 1 || r.CheckSuite == nil || r.CheckSuite.ID < 1 || seen[r.ID] {
-				return nil, xerrors.Wrapf(ErrAPI, "%s の check run %d の記録が欠けているか重なっています", path, r.ID)
-			}
-			seen[r.ID] = true
-			all = append(all, CheckRun{ID: r.ID, Name: r.Name, AppID: r.App.ID, SuiteID: r.CheckSuite.ID})
+		if all, err = appendCheckRuns(all, *p.CheckRuns, c.path, seen); err != nil {
+			return nil, err
 		}
-		if next != "" && (len(*p.CheckRuns) == 0 || len(all) >= total) {
-			return nil, xerrors.Wrapf(ErrAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", path)
+		if err := checkNext(c.path, next, len(*p.CheckRuns), len(all), total); err != nil {
+			return nil, err
 		}
 		u = next
 	}
 	if total != len(all) {
-		return nil, xerrors.Wrapf(ErrAPI, "%s の check run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
+		return nil, xerrors.Wrapf(ErrAPI, "%s の %s の一覧を読み切れません（%d 件のうち %d 件）", c.path, checkRunKind, total, len(all))
+	}
+	return all, nil
+}
+
+// appendCheckRuns は、頁の行 rows を CheckRun にして all に足して返します。id・name・app の id・check suite の id の欠けた行と、
+// seen に在る check run は [ErrAPI]。seen には足した check run の id を記す。
+func appendCheckRuns(all []CheckRun, rows []checkRunRow, path string, seen map[int64]bool) ([]CheckRun, error) {
+	for _, r := range rows {
+		if r.ID < 1 || r.Name == "" || r.App == nil || r.App.ID < 1 || r.CheckSuite == nil || r.CheckSuite.ID < 1 || seen[r.ID] {
+			return nil, xerrors.Wrapf(ErrAPI, "%s の check run %d の記録が欠けているか重なっています", path, r.ID)
+		}
+		seen[r.ID] = true
+		all = append(all, CheckRun{ID: r.ID, Name: r.Name, AppID: r.App.ID, SuiteID: r.CheckSuite.ID})
 	}
 	return all, nil
 }

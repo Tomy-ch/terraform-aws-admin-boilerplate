@@ -126,7 +126,7 @@ The decisions can be gathered in one ADR. But ADR-0702's areas are the checks an
 - Same: even when two dispatches are started concurrently, only one Issue is created from one window. A window already dispatched is not sent. A failed window remains unsent and is sent on the next run (decision 13)
 - Same: the destination is determined from `origin`, and if `origin` is another repository, it sends only to that repository. If there is no `origin` or it does not resolve, nothing is sent. It holds no upstream repository name (decisions 14 and 15)
 - Same: if the destination has no `feedback` label, nothing is sent and the window remains unsent. If `gh` is absent or not authenticated, nothing is sent and it does not end in failure (decisions 16 and 17)
-- Same: only manual compaction and clear switch the window, and automatic compaction and resume continue the same window. SessionStart of subagents and child sessions does not open or switch a window (decisions 4 and 5)
+- Same: only manual compaction and clear switch the window, and automatic compaction and resume continue the same window, except that a window whose dispatch has started is not continued on resume and a new window opens. SessionStart of subagents and child sessions does not open or switch a window (decisions 4 and 5)
 - Same: a window identifier contains no run of 12 or more digits (decision 6). A stamp name outside the closed list is not stamped (decision 7)
 - Same: the weekly aggregation outputs counts per category and recurrence in the same category 14 days after closing. It builds no call that rewrites Issues (decision 22)
 - Same: the stamp entry point and the dispatch entry point exit 0 even when the core fails (decision 24)

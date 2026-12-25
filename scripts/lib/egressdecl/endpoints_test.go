@@ -1338,3 +1338,86 @@ func TestReferenceDirs(t *testing.T) {
 		assert.Contains(t, err.Error(), "usecases/a/reference")
 	})
 }
+
+func Test_soleProvider_get(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ただ 1 つの region を返し、覚える", func(t *testing.T) {
+		t.Parallel()
+		p := &soleProvider{repo: endpointRepo(t, providerTF), dirs: []string{"r"}}
+		got, err := p.get()
+		require.NoError(t, err)
+		assert.Equal(t, "ap-northeast-1", got)
+		p.repo = t.TempDir()
+		got, err = p.get()
+		require.NoError(t, err)
+		assert.Equal(t, "ap-northeast-1", got, "2回目は読み直さない")
+	})
+
+	t.Run("region が 2 つなら ErrRegionNotOne", func(t *testing.T) {
+		t.Parallel()
+		repo := endpointRepo(t, providerTF+"provider \"aws\" {\n  alias  = \"use1\"\n  region = \"us-east-1\"\n}\n")
+		_, err := (&soleProvider{repo: repo, dirs: []string{"r"}}).get()
+		require.ErrorIs(t, err, ErrRegionNotOne)
+	})
+
+	t.Run("provider が無ければ ErrRegionUnknown", func(t *testing.T) {
+		t.Parallel()
+		_, err := (&soleProvider{repo: endpointRepo(t, "locals {}\n"), dirs: []string{"r"}}).get()
+		require.ErrorIs(t, err, ErrRegionUnknown)
+	})
+}
+
+func Test_regionalHosts(t *testing.T) {
+	t.Parallel()
+
+	got := regionalHosts([]string{"kms.us-east-1.amazonaws.com", "s3.amazonaws.com", "organizations.us-east-1.amazonaws.com", "s3-us-west-2.amazonaws.com"})
+	assert.Equal(t, map[string]string{"kms.us-east-1.amazonaws.com": "us-east-1", "s3-us-west-2.amazonaws.com": "us-west-2"}, got,
+		"region を持たない宛先と global の宛先は除く")
+}
+
+func Test_placedRegions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空の region を provider の region に置き換える", func(t *testing.T) {
+		t.Parallel()
+		p := &soleProvider{repo: endpointRepo(t, providerTF), dirs: []string{"r"}}
+		got, err := placedRegions(map[string]bool{"": true, "us-east-1": true}, p)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"ap-northeast-1": true, "us-east-1": true}, got)
+	})
+
+	t.Run("空の region が無ければ provider を読まない", func(t *testing.T) {
+		t.Parallel()
+		got, err := placedRegions(map[string]bool{"us-east-1": true}, &soleProvider{repo: t.TempDir()})
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{"us-east-1": true}, got)
+	})
+
+	t.Run("provider の region を読めなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := placedRegions(map[string]bool{"": true}, &soleProvider{repo: endpointRepo(t, "locals {}\n"), dirs: []string{"r"}})
+		require.ErrorIs(t, err, ErrRegionUnknown)
+	})
+}
+
+func Test_hostsInRegions(t *testing.T) {
+	t.Parallel()
+
+	hosts := []string{"a.test", "kms.us-east-1.test", "kms.us-west-2.test"}
+	regional := map[string]string{"kms.us-east-1.test": "us-east-1", "kms.us-west-2.test": "us-west-2"}
+
+	t.Run("region を持たない宛先と置く region の宛先を hosts の順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := hostsInRegions("aws_kms_", hosts, regional, map[string]bool{"us-west-2": true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a.test", "kms.us-west-2.test"}, got)
+	})
+
+	t.Run("置く region の宛先が無ければ ErrRegionMismatch", func(t *testing.T) {
+		t.Parallel()
+		_, err := hostsInRegions("aws_kms_", hosts, regional, map[string]bool{"eu-west-1": true})
+		require.ErrorIs(t, err, ErrRegionMismatch)
+		assert.ErrorContains(t, err, "aws_kms_: eu-west-1 の宛先がありません（宛先の region: us-east-1, us-west-2）")
+	})
+}

@@ -301,20 +301,41 @@ func Validate(b Branches) error {
 	if len(b.Deploy) == 0 && b.Lines == (Lines{}) {
 		return ErrEmpty
 	}
-	seen := map[string]bool{}
-	for _, role := range Roles() {
-		prefix, _ := b.Lines.Prefix(role)
-		if !prefixRe.MatchString(prefix) {
-			return xerrors.Wrapf(ErrDeclaration, "lines の %s の接頭辞 %q（`/` で終わる名前）", role, prefix)
-		}
-		if seen[prefix] {
-			return xerrors.Wrapf(ErrDeclaration, "lines の接頭辞 %q が重複しています", prefix)
-		}
-		seen[prefix] = true
+	seen, err := validateLinePrefixes(b.Lines)
+	if err != nil {
+		return err
 	}
 	if b.LineVersion != VersionForm {
 		return xerrors.Wrapf(ErrDeclaration, "line_version %q（受け付けるのは %q だけです）", b.LineVersion, VersionForm)
 	}
+	if err := validateDeployBranches(b, seen); err != nil {
+		return err
+	}
+	if err := validateAfter(b); err != nil {
+		return err
+	}
+	return validateRevert(b)
+}
+
+// validateLinePrefixes は、各役割の線の接頭辞が `/` で終わる名前で重ならないことを確かめ、見た接頭辞の集合を返します。
+func validateLinePrefixes(l Lines) (map[string]bool, error) {
+	seen := map[string]bool{}
+	for _, role := range Roles() {
+		prefix, _ := l.Prefix(role)
+		if !prefixRe.MatchString(prefix) {
+			return nil, xerrors.Wrapf(ErrDeclaration, "lines の %s の接頭辞 %q（`/` で終わる名前）", role, prefix)
+		}
+		if seen[prefix] {
+			return nil, xerrors.Wrapf(ErrDeclaration, "lines の接頭辞 %q が重複しています", prefix)
+		}
+		seen[prefix] = true
+	}
+	return seen, nil
+}
+
+// validateDeployBranches は、デプロイブランチの名前の形と、seen（線の接頭辞を含む）との重複、env と from、
+// release_base の印がちょうど1つであることを確かめます。seen には見た名前を足します。
+func validateDeployBranches(b Branches, seen map[string]bool) error {
 	envs := map[string]bool{}
 	bases := 0
 	for _, d := range b.Deploy {
@@ -335,10 +356,7 @@ func Validate(b Branches) error {
 	if bases != 1 {
 		return xerrors.Wrapf(ErrDeclaration, "release_base の印を持つ deploy の entry が %d 件あります（ちょうど1件）", bases)
 	}
-	if err := validateAfter(b); err != nil {
-		return err
-	}
-	return validateRevert(b)
+	return nil
 }
 
 // validateAfter は、after を持つのが release_base の entry だけで、その after が空でなく、名指す各々が自分でない・
@@ -353,28 +371,37 @@ func validateAfter(b Branches) error {
 		if d.After == nil {
 			continue
 		}
-		if !d.ReleaseBase {
-			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)
+		if err := validateAfterOf(d, byName); err != nil {
+			return err
 		}
-		if len(d.After) == 0 {
-			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が空です。先行を持たないなら after を書かないでください", d.Branch)
+	}
+	return nil
+}
+
+// validateAfterOf は、after を持つ1つの entry d について validateAfter の条件を確かめます。byName は宣言の
+// デプロイブランチを名前で引きます。
+func validateAfterOf(d DeployBranch, byName map[string]DeployBranch) error {
+	if !d.ReleaseBase {
+		return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)
+	}
+	if len(d.After) == 0 {
+		return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が空です。先行を持たないなら after を書かないでください", d.Branch)
+	}
+	seen := map[string]bool{}
+	for _, name := range d.After {
+		p, ok := byName[name]
+		switch {
+		case name == d.Branch:
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が自分を名指します", d.Branch)
+		case seen[name]:
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q が重複しています", d.Branch, name)
+		case !ok || p.Env == "":
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は env を持つデプロイブランチではありません", d.Branch, name)
 		}
-		seen := map[string]bool{}
-		for _, name := range d.After {
-			p, ok := byName[name]
-			switch {
-			case name == d.Branch:
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が自分を名指します", d.Branch)
-			case seen[name]:
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q が重複しています", d.Branch, name)
-			case !ok || p.Env == "":
-				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は env を持つデプロイブランチではありません", d.Branch, name)
-			}
-			seen[name] = true
-			for _, line := range d.From {
-				if !slices.Contains(p.From, line) {
-					return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は線 %q を受け取りません", d.Branch, name, line)
-				}
+		seen[name] = true
+		for _, line := range d.From {
+			if !slices.Contains(p.From, line) {
+				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は線 %q を受け取りません", d.Branch, name, line)
 			}
 		}
 	}

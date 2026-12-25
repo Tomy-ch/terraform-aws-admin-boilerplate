@@ -295,7 +295,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 | 15・19 | Unit Test：手元の経路で、標準入力が端末でなければ書かない。`approve` の行の打ち込みが合わなければ送らない。主体が break-glass の role でなければ送らない。採用の試験の契機を、dev でない manifest で受けない。試験の停止の指定を、採用の試験の契機の手元の apply のほか（ほかの契機と CI の経路）で受けると、何も送らない。指定した行の受理の直後、結果の記録の前に止まり、試行の終了を記録しない |
 | 16 | `ops-ledger` のテストと Policy Test（log-archive の workload root の mock の plan に `plan.env_ops_ledger` の `PLAN-OPL-*`。CI の経路と手元の経路の両方の Bucket に）：Object Lock の COMPLIANCE と日数、`s3:if-none-match` の強制、削除の拒否、plan の role の書き込みの Allow が自分の session の manifest（`${aws:userid}`）に限られること |
 | 17 | Unit Test：照合の状態の分け方（一致・要求 ID の欠け・照合待ち・候補が複数・承認行の無い要求）を、偽の CloudTrail の event で。初回と再開の両方の試行の session を引くこと、窓の境界の event、記録の無い session の event を除くこと。plan の session の、`phase: plan` のルールに当たらない要求を挙げること。要求 ID の無い意図だけの読み取りを、どの event にも当てず、照合待ちか要求 ID の欠けにすること。S3 が呼んだ記録の鍵の KMS の event を、session の access key・event の名前・暗号化コンテキストの object の組ごとに1件だけ除き、2件目を承認行の無い要求にすること |
-| 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数のほかを含めば落ちる（`scripts/lib/publicdiag` の文法）。plan の出力が、manifest の key・digest・版 ID・実行 ID・`approve` の行の digest の行を持つこと |
+| 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数と次の起動に渡す値のほかを含めば落ちる（`scripts/lib/publicdiag` の文法）。plan の出力が、manifest の key・digest・版 ID・実行 ID・`approve` の行の digest の行を持つこと |
 | 20 | 人の規律（AGENTS.md のトリップワイヤ8）。機械の検査を持たない |
 
 受け入れの試験（dev、手動の起動）：受け入れの移行のファイルで、plan・apply・verify を通す。

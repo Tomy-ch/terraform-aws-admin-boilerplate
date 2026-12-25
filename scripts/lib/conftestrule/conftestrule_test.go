@@ -1,6 +1,7 @@
 package conftestrule
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,4 +65,37 @@ func TestRows(t *testing.T) {
 			assert.ErrorContains(t, err, c.want)
 		})
 	}
+}
+
+func Test_errorMessages(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各々の誤りを行と文でつなぎ、位置の無い誤りの行は 0 にする", func(t *testing.T) {
+		t.Parallel()
+		var m module
+		require.NoError(t, json.Unmarshal([]byte(`{"errors":[{"message":"a","location":{"row":3}},{"message":"b"}]}`), &m))
+		assert.Equal(t, "3 行: a; 0 行: b", errorMessages(m))
+	})
+}
+
+func Test_matchingRows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("判定の名前の規則の行だけを返す", func(t *testing.T) {
+		t.Parallel()
+		var m module
+		require.NoError(t, json.Unmarshal([]byte(parsed), &m))
+		got, err := matchingRows(m)
+		require.NoError(t, err)
+		assert.Equal(t, []int{3, 5, 16, 18, 20}, got)
+	})
+
+	t.Run("2番目の規則が位置を欠けば ErrParse", func(t *testing.T) {
+		t.Parallel()
+		var m module
+		require.NoError(t, json.Unmarshal([]byte(`{"rules":[{"head":{"ref":[{"type":"var","value":"deny_x"}],"location":{"row":1}}},{"head":{"ref":[{"type":"var","value":"deny_y"}]}}]}`), &m))
+		_, err := matchingRows(m)
+		require.ErrorIs(t, err, ErrParse)
+		assert.ErrorContains(t, err, "2 番目の規則の名前か位置がありません")
+	})
 }

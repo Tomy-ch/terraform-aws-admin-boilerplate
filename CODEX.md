@@ -1,46 +1,46 @@
-# Codex の運用
+# Codex operations
 
-Codex CLI だけに当たる実行の詳細を置く。リポジトリの規約は [AGENTS.md](AGENTS.md) が持ち、本書は
-それを補うだけで上書きしない。食い違ったら AGENTS.md が勝つ。設定の置き場と由来は
-[.codex/README.md](.codex/README.md) が持つ。
+This document holds the execution details that apply only to Codex CLI. [AGENTS.md](AGENTS.md) owns the repository
+conventions; this document only supplements them and does not override them. Where the two disagree, AGENTS.md wins.
+[.codex/README.md](.codex/README.md) owns where the settings live and where they come from.
 
-## 始め方
+## Getting started
 
-- 作業の前に `git fetch origin` し、`make -s base-branch` が答えるリリース線から作業ブランチを切る。
-  リリース線・デプロイブランチの上で直接作業しない。
-- 作業は `.codex/worktrees/<名前>/` の worktree で行う。既に割り当てられた worktree があれば、そこで続ける。
-- 手順を持つスキルがある操作は、スキルを使う（AGENTS.md *作業手順* 6）。commit は `$commit`、
-  Pull Request の作成と更新は `$submit-pr`、レビューは `$impl-review`・`$test-review`。
+- Before working, run `git fetch origin` and cut a working branch from the release line that `make -s base-branch` answers.
+  Do not work directly on a release line or a deploy branch.
+- Work in a worktree under `.codex/worktrees/<name>/`. If a worktree is already assigned, continue there.
+- For an operation that has a skill owning its procedure, use the skill (AGENTS.md *Working procedure* 6). Commits use
+  `$commit`, creating and updating Pull Requests uses `$submit-pr`, and reviews use `$impl-review` and `$test-review`.
 
-## してよいこと・しないこと
+## What you may and may not do
 
-- 依頼の範囲の中の、リポジトリの中で戻せる作業（読む、書く、生成、整形、検査、commit、作業ブランチへの
-  通常の push、Pull Request の作成）は、1つずつ確認を取らずに進める。依頼の完了の条件を満たすまで続け、
-  途中の1手で手を止めない。
-- 止めて人へ返すのは AGENTS.md *手を止めてよい場所* の一覧だけである。
-- 実環境（AWS・GitHub の設定・秘密）に触れない。`.codex/rules/` は、該当する `make` の入口、`terraform`
-  の書き込み、`aws`、`gh` の設定・秘密・merge・workflow の起動・API の書き込み・リリースの公開・PR を閉じることと
-  レビューを、主な書き方について止める。
-  rules は事故を止める歯止めであって保証ではない —— 止まらない書き方があり（`.codex/README.md`）、
-  rules が通したことは、してよいことの根拠にならない。規則の正本は AGENTS.md である。
-- 削除をしない。消すべきファイルがあれば、理由を添えて報告する。
-- 道具を install しない（AGENTS.md *道具の導入*）。無い道具は報告する。
+- Within the scope of the request, proceed without asking one by one for work inside the repository that can be undone
+  (reading, writing, generating, formatting, checking, committing, an ordinary push to the working branch, creating a
+  Pull Request). Continue until the request's completion conditions are met; do not stop at an intermediate step.
+- Stop and return to a human only at the list in AGENTS.md *Where you may stop*.
+- Do not touch real environments (AWS, GitHub settings, secrets). `.codex/rules/` stops, in their common spellings, the
+  matching `make` entry points, `terraform` writes, `aws`, and `gh` settings, secrets, merges, workflow dispatches, API
+  writes, release publishing, closing PRs, and reviews.
+  The rules are a guard against accidents, not a guarantee. Some spellings are not stopped (`.codex/README.md`), and
+  the rules letting something through is no ground for doing it. The canonical source of the rules is AGENTS.md.
+- Do not delete. If a file should be removed, report it with the reason.
+- Do not install tools (AGENTS.md *Introducing tools*). Report a missing tool.
 
-## 検査
+## Checks
 
-- 全体の lint と test を手元で回さない。変更したところに対応する検査だけを手元で走らせ、全体は
-  Pull Request の CI で判定する。
-- push の前に `make secret-scan trufflehog-scan RUNNER_MODE=host` を走らせる。
+- Do not run the whole lint and test suite locally. Run locally only the checks that correspond to what you changed, and
+  let the Pull Request CI judge the whole.
+- Before pushing, run `make secret-scan trufflehog-scan RUNNER_MODE=host`.
 
-## 秘密
+## Secrets
 
-- `tmp/` は gitignore されており、plan の出力やログなど伏せていない値が残りうる。その中身を Pull
-  Request・issue・commit message・外部の道具へ写さない。
-- 資格情報の環境変数は外してある（`.codex/config.toml` の `shell_environment_policy`）。資格情報の
-  ファイル（`~/.aws/`、`~/.config/gh/` など）は読めてしまうが、読まない。外部へ値を送らない。
+- `tmp/` is gitignored and can hold unmasked values such as plan output and logs. Do not copy its contents into a Pull
+  Request, an issue, a commit message, or an external tool.
+- Credential environment variables are removed (`shell_environment_policy` in `.codex/config.toml`). Credential files
+  (`~/.aws/`, `~/.config/gh/`, and so on) remain readable, but do not read them. Do not send values outside.
 
-## 読み取り専用の段として呼ばれたとき
+## When called as a read-only stage
 
-`/impl-review`・`/test-review`・`/impl-issue` から `codex exec` で読み取り専用に呼ばれたときは、渡された
-指示の規則（読み取りだけ、指定された木と差分だけを読む）に従う。本書の「してよいこと」は当たらない。
-手順の正本は `.claude/skills/impl-review/references/codex-run.md` である。
+When `/impl-review`, `/test-review`, or `/impl-issue` calls Codex read-only through `codex exec`, follow the rules of the
+instructions passed in (read only; read only the specified tree and diff). The "What you may and may not do" section
+of this document does not apply. The canonical procedure is `.claude/skills/impl-review/references/codex-run.md`.
