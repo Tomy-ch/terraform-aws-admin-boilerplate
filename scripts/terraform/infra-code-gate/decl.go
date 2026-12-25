@@ -59,10 +59,10 @@ const goModPath = "scripts/go.mod"
 
 // requiredHeadings は、本リポジトリ所有の項目が参照する ADR が持つ見出しです（ADR-0103 決定13）。
 var requiredHeadings = []string{
-	"ネイティブ統合で解けない理由",
-	"入出力",
-	"失敗時の扱い",
-	"業務要件の変更で修正が必要にならない理由",
+	"Why native integration cannot solve it",
+	"Inputs and outputs",
+	"Failure handling",
+	"Why business requirement changes do not require modification",
 }
 
 var (
@@ -207,11 +207,11 @@ func runDecl(args []string, repo string, out io.Writer) error {
 func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintreport.Finding, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, checksPath)))
 	if err != nil {
-		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(checksdecl.ErrDecl, "%s: %v", checksPath, err)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(checksdecl.ErrDecl, pathCauseFormat, checksPath, err)
 	}
 	decl, err := checksdecl.Parse(raw)
 	if xerrors.Is(err, checksdecl.ErrNoChecks) {
-		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errNoInput, "%s: %v", checksPath, err)
+		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errNoInput, pathCauseFormat, checksPath, err)
 	}
 	if err != nil {
 		return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(err, "%s", checksPath)
@@ -235,14 +235,14 @@ func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintrep
 		p := gateWorkflowDir + "/" + w
 		b, err := os.ReadFile(filepath.Clean(filepath.Join(repo, p)))
 		if err != nil {
-			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
+			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
 		}
 		var doc struct {
 			On   yaml.Node `yaml:"on"`
 			Jobs yaml.Node `yaml:"jobs"`
 		}
 		if err := yaml.Unmarshal(b, &doc); err != nil {
-			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: %v", p, err)
+			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
 		}
 		if doc.Jobs.Kind != yaml.MappingNode {
 			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
@@ -282,14 +282,14 @@ func readDeclaration(p string) (*declaration, error) {
 	// 1つのファイルとして渡す。
 	info, err := os.Stat(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, xerrors.Wrapf(errDeclShape, "%s は通常のファイルではありません", p)
 	}
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	if err := checkDuplicateKeys(raw); err != nil {
 		return nil, xerrors.Wrapf(err, "%s", p)
@@ -298,7 +298,7 @@ func readDeclaration(p string) (*declaration, error) {
 	dec.DisallowUnknownFields()
 	var doc document
 	if err := dec.Decode(&doc); err != nil {
-		return nil, xerrors.Wrapf(errDeclShape, "%s: %v", p, err)
+		return nil, xerrors.Wrapf(errDeclShape, pathCauseFormat, p, err)
 	}
 	if dec.More() {
 		return nil, xerrors.Wrapf(errDeclShape, "%s: 値の後ろに続きがあります", p)
@@ -363,112 +363,134 @@ func checkDuplicateKeys(raw []byte) error {
 // checkDeclaration は、宣言を ADR・ファイルシステム・required の検査の job（contexts）と突き合わせます
 // （ADR-0103 決定12-15・18）。
 func checkDeclaration(repo, declPath string, d *declaration, contexts []string) ([]lintreport.Finding, error) {
-	var findings []lintreport.Finding
-	add := func(format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: declPath, Line: 1, Message: fmt.Sprintf(format, args...)})
-	}
-
+	var msgs []string
 	if !slices.Contains(contexts, gateContext) {
-		add("required の検査の workflow に job %s がありません（ADR-0103 決定14）", gateContext)
+		msgs = append(msgs, fmt.Sprintf("required の検査の workflow に job %s がありません（ADR-0103 決定14）", gateContext))
 	}
+	msgs = append(msgs, typeMessages(d.Types)...)
+	msgs = append(msgs, languageMessages(d.Languages, contexts)...)
+	items, err := allowlistMessages(repo, d)
+	if err != nil {
+		return nil, err
+	}
+	msgs = append(msgs, items...)
 
-	for _, k := range sortedKeys(d.Types) {
-		t := d.Types[k]
+	var findings []lintreport.Finding
+	for _, m := range msgs {
+		findings = append(findings, lintreport.Finding{File: declPath, Line: 1, Message: m})
+	}
+	return findings, nil
+}
+
+// typeMessages は、型の分類の行（キーの順）の違反の文を返します。
+func typeMessages(types map[string]typeClass) []string {
+	var msgs []string
+	for _, k := range sortedKeys(types) {
+		t := types[k]
 		if !typeKey.MatchString(k) {
-			add("型の分類の行 %q が `<種別>.<型>` の形ではありません", k)
+			msgs = append(msgs, fmt.Sprintf("型の分類の行 %q が `<種別>.<型>` の形ではありません", k))
 		}
 		if t.ExecutesCode == nil {
-			add("型の分類の行 %s に executes_code がありません", k)
+			msgs = append(msgs, fmt.Sprintf("型の分類の行 %s に executes_code がありません", k))
 			continue
 		}
 		if !*t.ExecutesCode && (len(t.BodyArgs) > 0 || len(t.PathArgs) > 0) {
-			add("型の分類の行 %s はコードを実行させないのに、引数を名指しています", k)
+			msgs = append(msgs, fmt.Sprintf("型の分類の行 %s はコードを実行させないのに、引数を名指しています", k))
 		}
 	}
+	return msgs
+}
 
-	for _, name := range sortedKeys(d.Languages) {
-		if len(d.Languages[name].Contexts) == 0 {
-			add("言語 %s に lint と test の required context がありません（ADR-0103 決定18）", name)
+// languageMessages は、言語の対応（名前の順）のうち、context を持たないものと、context が contexts に無いものの違反の
+// 文を返します（ADR-0103 決定18）。
+func languageMessages(languages map[string]language, contexts []string) []string {
+	var msgs []string
+	for _, name := range sortedKeys(languages) {
+		if len(languages[name].Contexts) == 0 {
+			msgs = append(msgs, fmt.Sprintf("言語 %s に lint と test の required context がありません（ADR-0103 決定18）", name))
 		}
-		for _, c := range d.Languages[name].Contexts {
+		for _, c := range languages[name].Contexts {
 			if !slices.Contains(contexts, c) {
-				add("言語 %s の context %s が required の検査の workflow の job にありません（ADR-0103 決定18）", name, c)
+				msgs = append(msgs, fmt.Sprintf("言語 %s の context %s が required の検査の workflow の job にありません（ADR-0103 決定18）", name, c))
 			}
 		}
 	}
+	return msgs
+}
 
+// allowlistMessages は、許可リストの項目（宣言の順）の違反の文を返します。ADR を読めないことはエラーです。
+func allowlistMessages(repo string, d *declaration) ([]string, error) {
+	var msgs []string
 	seen := map[string]bool{}
 	for _, it := range d.Allowlist {
 		if !itemID.MatchString(it.ID) {
-			add("項目 %q の識別が `<module のディレクトリ>#<種別>.<型>.<名前>` の形ではありません", it.ID)
+			msgs = append(msgs, fmt.Sprintf("項目 %q の識別が `<module のディレクトリ>#<種別>.<型>.<名前>` の形ではありません", it.ID))
 		}
 		if seen[it.ID] {
-			add("項目 %s が2回現れます", it.ID)
+			msgs = append(msgs, fmt.Sprintf("項目 %s が2回現れます", it.ID))
 		}
 		seen[it.ID] = true
 
 		switch it.Owner {
 		case "repository":
-			if it.Repository != "" {
-				add("項目 %s は本リポジトリ所有なのに repository を持っています", it.ID)
-			}
-			if it.Source == "" || it.Language == "" || it.ADR == "" {
-				add("項目 %s は本リポジトリ所有なので、source・language・adr を要します（ADR-0103 決定12）", it.ID)
-				continue
-			}
-			for _, msg := range checkSource(repo, it.Source) {
-				add("項目 %s: %s", it.ID, msg)
-			}
-			if _, ok := d.Languages[it.Language]; !ok {
-				add("項目 %s の言語 %s が言語の対応にありません（ADR-0103 決定18）", it.ID, it.Language)
-			}
-			msgs, err := checkADR(repo, it.ADR)
+			more, err := repositoryItemMessages(repo, d.Languages, it)
 			if err != nil {
 				return nil, err
 			}
-			for _, msg := range msgs {
-				add("項目 %s: %s", it.ID, msg)
-			}
+			msgs = append(msgs, more...)
 		case "external":
-			if it.Source != "" || it.Language != "" || it.ADR != "" {
-				add("項目 %s は外部所有なのに source・language・adr のいずれかを持っています", it.ID)
-			}
-			if !repository.MatchString(it.Repository) {
-				add("項目 %s は外部所有なので、ソースを持つリポジトリ（`<host>/<owner>/<repo>`）を要します（ADR-0103 決定12）", it.ID)
-			}
+			msgs = append(msgs, externalItemMessages(it)...)
 		default:
-			add("項目 %s の owner %q は repository か external のどちらかです", it.ID, it.Owner)
+			msgs = append(msgs, fmt.Sprintf("項目 %s の owner %q は repository か external のどちらかです", it.ID, it.Owner))
 		}
 	}
-	return findings, nil
+	return msgs, nil
+}
+
+// repositoryItemMessages は、本リポジトリ所有の項目 it の違反の文を返します（ADR-0103 決定12・13・15・18）。source・
+// language・adr のどれかを欠けば、その先は見ない。ADR を読めないことはエラーです。
+func repositoryItemMessages(repo string, languages map[string]language, it item) ([]string, error) {
+	var msgs []string
+	if it.Repository != "" {
+		msgs = append(msgs, fmt.Sprintf("項目 %s は本リポジトリ所有なのに repository を持っています", it.ID))
+	}
+	if it.Source == "" || it.Language == "" || it.ADR == "" {
+		return append(msgs, fmt.Sprintf("項目 %s は本リポジトリ所有なので、source・language・adr を要します（ADR-0103 決定12）", it.ID)), nil
+	}
+	for _, msg := range checkSource(repo, it.Source) {
+		msgs = append(msgs, fmt.Sprintf("項目 %s: %s", it.ID, msg))
+	}
+	if _, ok := languages[it.Language]; !ok {
+		msgs = append(msgs, fmt.Sprintf("項目 %s の言語 %s が言語の対応にありません（ADR-0103 決定18）", it.ID, it.Language))
+	}
+	adrMsgs, err := checkADR(repo, it.ADR)
+	if err != nil {
+		return nil, err
+	}
+	for _, msg := range adrMsgs {
+		msgs = append(msgs, fmt.Sprintf("項目 %s: %s", it.ID, msg))
+	}
+	return msgs, nil
+}
+
+// externalItemMessages は、外部所有の項目 it の違反の文を返します（ADR-0103 決定12）。
+func externalItemMessages(it item) []string {
+	var msgs []string
+	if it.Source != "" || it.Language != "" || it.ADR != "" {
+		msgs = append(msgs, fmt.Sprintf("項目 %s は外部所有なのに source・language・adr のいずれかを持っています", it.ID))
+	}
+	if !repository.MatchString(it.Repository) {
+		msgs = append(msgs, fmt.Sprintf("項目 %s は外部所有なので、ソースを持つリポジトリ（`<host>/<owner>/<repo>`）を要します（ADR-0103 決定12）", it.ID))
+	}
+	return msgs
 }
 
 // checkSource は、本リポジトリ所有の項目のソースの所在を検査します（ADR-0103 決定15）。
 func checkSource(repo, src string) []string {
-	clean := path.Clean(src)
-	if path.IsAbs(src) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean != src {
-		return []string{fmt.Sprintf("ソースの所在 %q は、リポジトリ内の正規化した相対パスではありません", src)}
+	realSrc, msg := resolveSource(repo, src)
+	if msg != "" {
+		return []string{msg}
 	}
-	if topLevels.MatchString(clean) {
-		return []string{fmt.Sprintf("ソースの所在 %s はユースケース・module・環境の全体を指しています", src)}
-	}
-
-	full := filepath.Join(repo, filepath.FromSlash(clean))
-	if _, err := os.Lstat(full); err != nil {
-		return []string{fmt.Sprintf("ソースの所在 %s が実在しません", src)}
-	}
-	realRoot, err := filepath.EvalSymlinks(repo)
-	if err != nil {
-		return []string{fmt.Sprintf("リポジトリの root を解決できません: %v", err)}
-	}
-	realSrc, err := filepath.EvalSymlinks(full)
-	if err != nil {
-		return []string{fmt.Sprintf("ソースの所在 %s を解決できません: %v", src, err)}
-	}
-	if !within(realRoot, realSrc) || realSrc == realRoot {
-		return []string{fmt.Sprintf("ソースの所在 %s は、解決するとリポジトリの外か root そのものを指します", src)}
-	}
-
 	info, err := os.Stat(realSrc)
 	if err != nil {
 		return nil
@@ -479,26 +501,55 @@ func checkSource(repo, src string) []string {
 		}
 		return nil
 	}
+	return sourceDirMessages(realSrc, src)
+}
+
+// resolveSource は、ソースの所在 src を symlink を解いた実体のパスにして返します。src がリポジトリ内の正規化した相対
+// パスでない、ユースケース・module・環境の全体を指す、実在しない、解決するとリポジトリの外か root そのものを指すときは、
+// 違反の文を返します（実体のパスは空）。
+func resolveSource(repo, src string) (string, string) {
+	clean := path.Clean(src)
+	if path.IsAbs(src) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || clean != src {
+		return "", fmt.Sprintf("ソースの所在 %q は、リポジトリ内の正規化した相対パスではありません", src)
+	}
+	if topLevels.MatchString(clean) {
+		return "", fmt.Sprintf("ソースの所在 %s はユースケース・module・環境の全体を指しています", src)
+	}
+
+	full := filepath.Join(repo, filepath.FromSlash(clean))
+	if _, err := os.Lstat(full); err != nil {
+		return "", fmt.Sprintf("ソースの所在 %s が実在しません", src)
+	}
+	realRoot, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		return "", fmt.Sprintf("リポジトリの root を解決できません: %v", err)
+	}
+	realSrc, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		return "", fmt.Sprintf("ソースの所在 %s を解決できません: %v", src, err)
+	}
+	if !within(realRoot, realSrc) || realSrc == realRoot {
+		return "", fmt.Sprintf("ソースの所在 %s は、解決するとリポジトリの外か root そのものを指します", src)
+	}
+	return realSrc, ""
+}
+
+// sourceDirMessages は、ディレクトリの所在 src（実体は realSrc）の下を走査し、違反の文を返します。走査できないこと、
+// コードのファイルを1つも含まないことも違反です。
+func sourceDirMessages(realSrc, src string) []string {
 	var msgs []string
 	files := 0
-	err = filepath.WalkDir(realSrc, func(p string, e fs.DirEntry, err error) error {
+	err := filepath.WalkDir(realSrc, func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !strings.HasSuffix(strings.ToLower(e.Name()), ".md") {
+		rel, _ := filepath.Rel(realSrc, p)
+		code, msg := sourceEntry(realSrc, p, path.Join(src, filepath.ToSlash(rel)), e)
+		if code {
 			files++
 		}
-		rel, _ := filepath.Rel(realSrc, p)
-		rel = path.Join(clean, filepath.ToSlash(rel))
-		if e.Type()&fs.ModeSymlink != 0 {
-			target, err := filepath.EvalSymlinks(p)
-			if err != nil || !within(realSrc, target) {
-				msgs = append(msgs, rel+" は所在の外を指す symlink です")
-			}
-			return nil
-		}
-		if !e.IsDir() && hasSuffix(e.Name(), configFiles) {
-			msgs = append(msgs, fmt.Sprintf("所在が Terraform の構成ファイル %s を含みます。所在が module の全体を指しています", rel))
+		if msg != "" {
+			msgs = append(msgs, msg)
 		}
 		return nil
 	})
@@ -511,6 +562,24 @@ func checkSource(repo, src string) []string {
 	return msgs
 }
 
+// sourceEntry は、所在 realSrc の下のエントリ e（パス p、報告の名前 rel）について、コードのファイルに数えるかと、違反の
+// 文（無ければ空）を返します。隠しファイルと .md はコードに数えない。所在の外を指す symlink と、Terraform の構成
+// ファイルは違反です。
+func sourceEntry(realSrc, p, rel string, e fs.DirEntry) (bool, string) {
+	code := !e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !strings.HasSuffix(strings.ToLower(e.Name()), ".md")
+	if e.Type()&fs.ModeSymlink != 0 {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil || !within(realSrc, target) {
+			return code, rel + " は所在の外を指す symlink です"
+		}
+		return code, ""
+	}
+	if !e.IsDir() && hasSuffix(e.Name(), configFiles) {
+		return code, fmt.Sprintf("所在が Terraform の構成ファイル %s を含みます。所在が module の全体を指しています", rel)
+	}
+	return code, ""
+}
+
 func checkADR(repo, id string) ([]string, error) {
 	p, err := adrdoc.Find(repo, id)
 	if err != nil {
@@ -521,12 +590,12 @@ func checkADR(repo, id string) ([]string, error) {
 	}
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s を開く", repo)
+		return nil, xerrors.Wrapf(err, openingFormat, repo)
 	}
 	defer func() { _ = root.Close() }()
 	raw, err := root.ReadFile(p)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	var msgs []string
 	if status, _ := adrdoc.Status(string(raw)); status != "Accepted" {
@@ -584,15 +653,7 @@ func goTargets(repo string, roots []string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, imp := range imports {
-			dep := modDir
-			if imp != module {
-				rest, ok := strings.CutPrefix(imp, module+"/")
-				if !ok {
-					continue
-				}
-				dep = path.Join(modDir, rest)
-			}
+		for _, dep := range moduleDirs(imports, module, modDir) {
 			if !seen[dep] {
 				seen[dep] = true
 				queue = append(queue, dep)
@@ -610,11 +671,27 @@ func goTargets(repo string, roots []string) ([]string, error) {
 	return out, nil
 }
 
+// moduleDirs は、imports のうち module の中のパッケージを、module のディレクトリ modDir からのディレクトリにして返します。
+// module の外の import は外す。
+func moduleDirs(imports []string, module, modDir string) []string {
+	var out []string
+	for _, imp := range imports {
+		if imp == module {
+			out = append(out, modDir)
+			continue
+		}
+		if rest, ok := strings.CutPrefix(imp, module+"/"); ok {
+			out = append(out, path.Join(modDir, rest))
+		}
+	}
+	return out
+}
+
 // modulePath は、goModPath の module 行のパスを返します。
 func modulePath(fsys fs.FS) (string, error) {
 	raw, err := fs.ReadFile(fsys, goModPath)
 	if err != nil {
-		return "", xerrors.Wrapf(errGoSource, "%s: %v", goModPath, err)
+		return "", xerrors.Wrapf(errGoSource, pathCauseFormat, goModPath, err)
 	}
 	f, err := modfile.ParseLax(goModPath, raw, nil)
 	if err != nil {
@@ -630,7 +707,7 @@ func modulePath(fsys fs.FS) (string, error) {
 func dirImports(fsys fs.FS, dir string) ([]string, error) {
 	entries, err := fs.ReadDir(fsys, dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(errGoSource, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errGoSource, pathCauseFormat, dir, err)
 	}
 	var out []string
 	files := 0
@@ -642,17 +719,17 @@ func dirImports(fsys fs.FS, dir string) ([]string, error) {
 		p := path.Join(dir, e.Name())
 		src, err := fs.ReadFile(fsys, p)
 		if err != nil {
-			return nil, xerrors.Wrapf(errGoSource, "%s: %v", p, err)
+			return nil, xerrors.Wrapf(errGoSource, pathCauseFormat, p, err)
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.ImportsOnly)
 		if err != nil {
-			return nil, xerrors.Wrapf(errGoSource, "%s: %v", p, err)
+			return nil, xerrors.Wrapf(errGoSource, pathCauseFormat, p, err)
 		}
 		for _, imp := range f.Imports {
 			// ParseFile が受けた文字列リテラルなので外れないが、外れたら import を1つ落として読むより止める。
 			v, err := strconv.Unquote(imp.Path.Value)
 			if err != nil {
-				return nil, xerrors.Wrapf(errGoSource, "%s: %v", p, err)
+				return nil, xerrors.Wrapf(errGoSource, pathCauseFormat, p, err)
 			}
 			out = append(out, v)
 		}
@@ -669,7 +746,7 @@ func dirImports(fsys fs.FS, dir string) ([]string, error) {
 func checkTargets(repo, file string, targets []string) ([]lintreport.Finding, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s を開く", repo)
+		return nil, xerrors.Wrapf(err, openingFormat, repo)
 	}
 	defer func() { _ = root.Close() }()
 	var findings []lintreport.Finding
@@ -695,7 +772,7 @@ func checkTargets(repo, file string, targets []string) ([]lintreport.Finding, er
 func readCodeowners(p string) ([]ownerRule, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	var rules []ownerRule
 	for i, line := range strings.Split(string(raw), "\n") {
@@ -860,7 +937,7 @@ var (
 func gateWorkflows(repo string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(repo, gateWorkflowDir))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", gateWorkflowDir)
+		return nil, xerrors.Wrapf(err, readingFormat, gateWorkflowDir)
 	}
 	var out []string
 	for _, e := range entries {
@@ -870,7 +947,7 @@ func gateWorkflows(repo string) ([]string, error) {
 		}
 		raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, gateWorkflowDir, name)))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", name)
+			return nil, xerrors.Wrapf(err, readingFormat, name)
 		}
 		for _, line := range strings.Split(string(raw), "\n") {
 			if !gateSkip.MatchString(line) && gateRun.MatchString(line) {

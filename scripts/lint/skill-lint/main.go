@@ -514,30 +514,47 @@ func (t targetSet) has(name string) bool {
 	if t.exact[name] {
 		return true
 	}
-	if t.quietPrefix != "" {
-		if inner, ok := strings.CutPrefix(name, t.quietPrefix); ok {
-			if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
-				return false
-			}
-
-			return t.has(inner)
-		}
+	if found, quiet := t.hasQuiet(name); quiet {
+		return found
 	}
 	for _, p := range t.patterns {
 		if p.MatchString(name) {
 			return true
 		}
 	}
-	// 文書の側がプレースホルダで書いている場合、指しているのは特定のターゲットではなく形である。
-	// その形に当たる実在のターゲットが1つでもあれば、記述は正しい。
-	if wildcard.MatchString(name) {
-		re := placeholderPattern(name)
-		for exact := range t.exact {
-			if re.MatchString(exact) {
-				return true
-			}
+	return t.hasPlaceholder(name)
+}
+
+// hasQuiet は、name が静かに走らせる入口の接頭辞を持つとき、接頭辞を外した名前が実在の target かを返します。2つ目の値は、
+// name が接頭辞を持つか。接頭辞だけ、接頭辞を重ねたもの、対象外の target を包むものは実在しない。
+func (t targetSet) hasQuiet(name string) (found, quiet bool) {
+	if t.quietPrefix == "" {
+		return false, false
+	}
+	inner, ok := strings.CutPrefix(name, t.quietPrefix)
+	if !ok {
+		return false, false
+	}
+	if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
+		return false, true
+	}
+
+	return t.has(inner), true
+}
+
+// hasPlaceholder は、name がプレースホルダで書いた形のとき、その形に当たる実在のターゲットが1つでもあるかを返します。
+// 文書の側がプレースホルダで書いている場合、指しているのは特定のターゲットではなく形である。
+func (t targetSet) hasPlaceholder(name string) bool {
+	if !wildcard.MatchString(name) {
+		return false
+	}
+	re := placeholderPattern(name)
+	for exact := range t.exact {
+		if re.MatchString(exact) {
+			return true
 		}
 	}
+
 	return false
 }
 
@@ -720,36 +737,58 @@ func parseQuiet(content string, set *targetSet) error {
 			continue // レシピ行
 		}
 		line = strings.TrimRight(stripComment(line), " \t")
-		if m := defineStart.FindStringSubmatch(line); m != nil {
-			if depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
-				return xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", i+1, m[1])
-			}
-			depth++
-			continue
+		inDefine, err := quietDefine(line, i+1, &depth)
+		if err != nil {
+			return err
 		}
-		if depth > 0 {
-			if defineEnd.MatchString(line) {
-				depth--
-			}
+		if inDefine {
 			continue // define の本文は make が展開するまで代入ではない
 		}
-		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
-			if set.quietPrefix != "" {
-				return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", i+1)
-			}
-			set.quietPrefix = m[1]
-			continue
-		}
-		if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
-			set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
-			continue
-		}
-		if quietName.MatchString(line) {
-			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
+		if err := quietAssign(line, i+1, set); err != nil {
+			return err
 		}
 	}
 	if depth > 0 {
 		return xerrors.Wrapf(errQuietDecl, "閉じていない define があります")
+	}
+	return nil
+}
+
+// quietDefine は、行 line（n 行目）が define の開き・本文・閉じのどれかなら深さ depth を進めて真を返します。2つの変数を
+// define で書いた行は errQuietDecl。
+func quietDefine(line string, n int, depth *int) (bool, error) {
+	if m := defineStart.FindStringSubmatch(line); m != nil {
+		if *depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
+			return false, xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", n, m[1])
+		}
+		*depth++
+		return true, nil
+	}
+	if *depth == 0 {
+		return false, nil
+	}
+	if defineEnd.MatchString(line) {
+		*depth--
+	}
+	return true, nil
+}
+
+// quietAssign は、define の外の行 line（n 行目）から、接頭辞と対象外のパターンの代入を set へ読みます。2つの変数を
+// ほかの形で書いた行と、接頭辞の2度目の代入は errQuietDecl。
+func quietAssign(line string, n int, set *targetSet) error {
+	if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
+		if set.quietPrefix != "" {
+			return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", n)
+		}
+		set.quietPrefix = m[1]
+		return nil
+	}
+	if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
+		set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
+		return nil
+	}
+	if quietName.MatchString(line) {
+		return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", n, line)
 	}
 	return nil
 }

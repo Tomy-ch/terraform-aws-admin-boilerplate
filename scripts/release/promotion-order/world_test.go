@@ -158,49 +158,11 @@ func (w *world) Get(u string) ([]byte, string, error) {
 func (w *world) route(path string, q url.Values) (any, error) {
 	switch {
 	case strings.HasPrefix(path, "/git/ref/heads/"):
-		b := strings.TrimPrefix(path, "/git/ref/heads/")
-		ts, ok := w.tips[b]
-		if !ok {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "ブランチ %s が無い", b)
-		}
-		i := min(w.reads[b], len(ts)-1)
-		w.reads[b]++
-		if f := w.onRead[b]; f != nil {
-			f(w)
-		}
-		return map[string]any{"object": map[string]any{"sha": ts[i], "type": "commit"}}, nil
+		return w.tipOf(strings.TrimPrefix(path, "/git/ref/heads/"))
 	case strings.HasPrefix(path, "/git/commits/"):
-		sha := strings.TrimPrefix(path, "/git/commits/")
-		c, ok := w.commits[sha]
-		if !ok {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "commit %s が無い", sha)
-		}
-		ps := []any{}
-		for _, p := range c.Parents {
-			ps = append(ps, map[string]any{"sha": p})
-		}
-		return map[string]any{"sha": sha, "tree": map[string]any{"sha": c.Tree}, "parents": ps}, nil
+		return w.commitOf(strings.TrimPrefix(path, "/git/commits/"))
 	case strings.HasPrefix(path, "/actions/workflows/") && strings.HasSuffix(path, "/runs"):
-		wf := strings.TrimSuffix(strings.TrimPrefix(path, "/actions/workflows/"), "/runs")
-		branch, sha := q.Get("branch"), q.Get("head_sha")
-		if q.Get("event") != "push" || q.Get("per_page") != "100" || len(q) != 4 || wf != applyWorkflowOf(branch) {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s %s", wf, q.Encode())
-		}
-		rows := []any{}
-		w.runReads++
-		defer func() {
-			if w.onRuns != nil {
-				w.onRuns(w)
-			}
-		}()
-		rowSHA := sha
-		if h, ok := w.rowHead[w.runReads]; ok {
-			rowSHA = h
-		}
-		for _, r := range w.applies[branch+"/"+sha] {
-			rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": rowSHA, "head_branch": branch, "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
-		}
-		return map[string]any{"total_count": len(rows), "workflow_runs": rows}, nil
+		return w.runsOf(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/workflows/"), "/runs"), q)
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
 		w.jobReads++
 		body, err := w.jobsOf(path)
@@ -212,6 +174,56 @@ func (w *world) route(path string, q url.Values) (any, error) {
 		return w.pull, nil
 	}
 	return nil, xerrors.Wrapf(ghactions.ErrAPI, "想定外の path %s", path)
+}
+
+// tipOf は、ブランチ b の先頭を、読むたびに tips から1つずつ返します。
+func (w *world) tipOf(b string) (any, error) {
+	ts, ok := w.tips[b]
+	if !ok {
+		return nil, xerrors.Wrapf(ghactions.ErrAPI, "ブランチ %s が無い", b)
+	}
+	i := min(w.reads[b], len(ts)-1)
+	w.reads[b]++
+	if f := w.onRead[b]; f != nil {
+		f(w)
+	}
+	return map[string]any{"object": map[string]any{"sha": ts[i], "type": "commit"}}, nil
+}
+
+// commitOf は、commit sha の木と親を返します。
+func (w *world) commitOf(sha string) (any, error) {
+	c, ok := w.commits[sha]
+	if !ok {
+		return nil, xerrors.Wrapf(ghactions.ErrAPI, "commit %s が無い", sha)
+	}
+	ps := []any{}
+	for _, p := range c.Parents {
+		ps = append(ps, map[string]any{"sha": p})
+	}
+	return map[string]any{"sha": sha, "tree": map[string]any{"sha": c.Tree}, "parents": ps}, nil
+}
+
+// runsOf は、apply の workflow wf の run の一覧の問い q に答えます。
+func (w *world) runsOf(wf string, q url.Values) (any, error) {
+	branch, sha := q.Get("branch"), q.Get("head_sha")
+	if q.Get("event") != "push" || q.Get("per_page") != "100" || len(q) != 4 || wf != applyWorkflowOf(branch) {
+		return nil, xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s %s", wf, q.Encode())
+	}
+	rows := []any{}
+	w.runReads++
+	defer func() {
+		if w.onRuns != nil {
+			w.onRuns(w)
+		}
+	}()
+	rowSHA := sha
+	if h, ok := w.rowHead[w.runReads]; ok {
+		rowSHA = h
+	}
+	for _, r := range w.applies[branch+"/"+sha] {
+		rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": rowSHA, "head_branch": branch, "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
+	}
+	return map[string]any{"total_count": len(rows), "workflow_runs": rows}, nil
 }
 
 func applyWorkflowOf(branch string) string {
@@ -226,6 +238,19 @@ func (w *world) jobsOf(path string) (any, error) {
 	id, _ := strconv.ParseInt(parts[3], 10, 64)
 	attempt, _ := strconv.Atoi(parts[5])
 	js := []any{}
+	for key, rs := range w.allRuns() {
+		env := map[string]string{"develop": "dev", "staging": "stg"}[strings.SplitN(key, "/", 2)[0]]
+		for _, r := range rs {
+			if r.id == id && r.attempt == attempt {
+				js = append(js, rootJobs(env, r, attempt)...)
+			}
+		}
+	}
+	return map[string]any{"total_count": len(js), "jobs": js}, nil
+}
+
+// allRuns は、applies と history の run を、ブランチと SHA の鍵ごとに合わせて返します。
+func (w *world) allRuns() map[string][]run1 {
 	all := map[string][]run1{}
 	for key, rs := range w.applies {
 		all[key] = append(all[key], rs...)
@@ -233,18 +258,16 @@ func (w *world) jobsOf(path string) (any, error) {
 	for key, rs := range w.history {
 		all[key] = append(all[key], rs...)
 	}
-	for key, rs := range all {
-		env := map[string]string{"develop": "dev", "staging": "stg"}[strings.SplitN(key, "/", 2)[0]]
-		for _, r := range rs {
-			if r.id != id || r.attempt != attempt {
-				continue
-			}
-			for root, c := range map[string]string{"identity": r.identity, "workload": r.workload} {
-				if c != "" {
-					js = append(js, map[string]any{"name": fmt.Sprintf("apply-%s-%s", env, root), "status": "completed", "conclusion": c, "run_attempt": attempt})
-				}
-			}
+	return all
+}
+
+// rootJobs は、env の run r の attempt の、結論を持つ root の apply の job の行を返します。
+func rootJobs(env string, r run1, attempt int) []any {
+	var js []any
+	for root, c := range map[string]string{"identity": r.identity, "workload": r.workload} {
+		if c != "" {
+			js = append(js, map[string]any{"name": fmt.Sprintf("apply-%s-%s", env, root), "status": "completed", "conclusion": c, "run_attempt": attempt})
 		}
 	}
-	return map[string]any{"total_count": len(js), "jobs": js}, nil
+	return js
 }

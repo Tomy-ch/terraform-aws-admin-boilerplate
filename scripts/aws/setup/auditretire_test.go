@@ -906,3 +906,57 @@ func Test_envListLocal(t *testing.T) {
 		assert.Contains(t, err.Error(), "xs が list ではありません")
 	})
 }
+
+func Test_alarmSet_otherNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("composite と log の alarm の名前をその順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		var s alarmSet
+		require.NoError(t, json.Unmarshal([]byte(`{"CompositeAlarms":[{"AlarmName":"c1"}],"LogAlarms":[{"AlarmName":"l1"},{"AlarmName":"l2"}],"MetricAlarms":[{"AlarmName":"m"}]}`), &s))
+		assert.Equal(t, []string{"c1", "l1", "l2"}, s.otherNames())
+	})
+
+	t.Run("どちらの欄も無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, alarmSet{}.otherNames())
+	})
+}
+
+func Test_checkDeclaredReplicationAlarms(t *testing.T) {
+	t.Parallel()
+
+	v := withFindingAccounts(auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, guarddutyLanding), map[string]string{"admin": auditAdmin, "security": auditSecurity})
+	metrics := func(t *testing.T, bodies ...map[string]any) []metricAlarm {
+		t.Helper()
+
+		var s alarmSet
+		require.NoError(t, json.Unmarshal(gdAlarmSetOf(t, bodies...).stdout, &s))
+
+		return *s.Metric
+	}
+
+	t.Run("宣言の名前ごとに、ただ1つ在りルールの metric を見る alarm を ✅ にする", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		rep := newReport(&out, "x")
+		checkDeclaredReplicationAlarms(rep, v, metrics(t, gdAlarmSetBodies(auditAdmin, auditSecurity)...), v.landingBase+replicationAlarmInfix)
+		require.NoError(t, rep.result())
+		assert.Equal(t, 4*2, strings.Count(out.String(), "✅"))
+	})
+
+	t.Run("宣言の名前の alarm が無ければ、その名前ごとに NG", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		rep := newReport(&out, "x")
+		checkDeclaredReplicationAlarms(rep, v, metrics(t, gdAlarmSetBodies(auditAdmin)...), v.landingBase+replicationAlarmInfix)
+		require.ErrorIs(t, rep.result(), errNG)
+		assert.Equal(t, 2, strings.Count(out.String(), "の alarm がただ1つ在る（0 件）"))
+	})
+}

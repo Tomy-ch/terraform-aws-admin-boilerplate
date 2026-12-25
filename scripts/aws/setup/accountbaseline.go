@@ -20,6 +20,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// notModuleOutputRef は、引数が module の output の partition の要素を参照していないことを示す文言の末尾。
+const notModuleOutputRef = " が module.<name>.<output>[<partition>] ではありません"
+
 const (
 	// configRole は、config.amazonaws.com の service-linked role の名前（internal/config-recorder が作る）。
 	configRole = "AWSServiceRoleForConfig"
@@ -139,7 +142,7 @@ func moduleCount(module *hclsyntax.Block, env string) (bool, error) {
 
 	v, d := attr.Expr.Value(ctx)
 	if d.HasErrors() || v.Type() != cty.Number || !v.IsKnown() || v.IsNull() {
-		return false, xerrors.Wrap(errDeclShape, "module "+module.Labels[0]+" の count を var.env だけから評価できません")
+		return false, xerrors.Wrap(errDeclShape, moduleSubject+module.Labels[0]+" の count を var.env だけから評価できません")
 	}
 
 	switch {
@@ -148,7 +151,7 @@ func moduleCount(module *hclsyntax.Block, env string) (bool, error) {
 	case v.Equals(cty.NumberIntVal(1)).True():
 		return true, nil
 	default:
-		return false, xerrors.Wrap(errDeclShape, "module "+module.Labels[0]+" の count が 0 か 1 ではありません")
+		return false, xerrors.Wrap(errDeclShape, moduleSubject+module.Labels[0]+" の count が 0 か 1 ではありません")
 	}
 }
 
@@ -181,11 +184,11 @@ const usedRegionsOutput = "used_by_partition"
 // 使うリージョンとして返す。-region が outputs.tf の by_partition の aws の集合に無ければ errDeclShape（読む先を誤らない）。
 func usedRegions(o options, module *hclsyntax.Block, outputs *hclsyntax.Body) (map[string][]string, error) {
 	if !isRegionRef(module.Body.Attributes["home_region"]) {
-		return nil, xerrors.Wrap(errDeclShape, "module "+module.Labels[0]+" の home_region が data.aws_region.<name>.region ではありません")
+		return nil, xerrors.Wrap(errDeclShape, moduleSubject+module.Labels[0]+" の home_region が data.aws_region.<name>.region ではありません")
 	}
 
 	if !usedOutputShape(outputs) {
-		return nil, xerrors.Wrap(errDeclShape, "module "+module.Labels[0]+" の output "+usedRegionsOutput+" が { aws = toset([var.home_region, \"us-east-1\"]) } ではありません")
+		return nil, xerrors.Wrap(errDeclShape, moduleSubject+module.Labels[0]+" の output "+usedRegionsOutput+" が { aws = toset([var.home_region, \"us-east-1\"]) } ではありません")
 	}
 
 	var value []*hclsyntax.Attribute
@@ -212,8 +215,8 @@ func usedRegions(o options, module *hclsyntax.Block, outputs *hclsyntax.Body) (m
 	}
 
 	regions := []string{o.region}
-	if o.region != "us-east-1" {
-		regions = append(regions, "us-east-1")
+	if o.region != usEast1Region {
+		regions = append(regions, usEast1Region)
 	}
 
 	slices.Sort(regions)
@@ -224,24 +227,41 @@ func usedRegions(o options, module *hclsyntax.Block, outputs *hclsyntax.Body) (m
 // usedOutputShape は、outputs が output usedRegionsOutput をちょうど1つ持ち、その value が
 // { aws = toset([var.home_region, "us-east-1"]) } の形か。usedRegions は値を評価せずにこの形から組むので、形が変われば読まない。
 func usedOutputShape(outputs *hclsyntax.Body) bool {
-	var value []*hclsyntax.Attribute
-
-	for _, b := range outputs.Blocks {
-		if b.Type == "output" && len(b.Labels) == 1 && b.Labels[0] == usedRegionsOutput {
-			a, ok := b.Body.Attributes["value"]
-			if !ok {
-				return false
-			}
-
-			value = append(value, a)
-		}
-	}
-
-	if len(value) != 1 {
+	value, ok := soleOutputValue(outputs, usedRegionsOutput)
+	if !ok {
 		return false
 	}
 
-	obj, ok := value[0].Expr.(*hclsyntax.ObjectConsExpr)
+	return isAWSHomeAndEastSet(value.Expr)
+}
+
+// soleOutputValue は、outputs の output name の value を返す。その output がちょうど1つで、value を持つときだけ ok。
+func soleOutputValue(outputs *hclsyntax.Body, name string) (*hclsyntax.Attribute, bool) {
+	var value []*hclsyntax.Attribute
+
+	for _, b := range outputs.Blocks {
+		if b.Type != "output" || len(b.Labels) != 1 || b.Labels[0] != name {
+			continue
+		}
+
+		a, ok := b.Body.Attributes["value"]
+		if !ok {
+			return nil, false
+		}
+
+		value = append(value, a)
+	}
+
+	if len(value) != 1 {
+		return nil, false
+	}
+
+	return value[0], true
+}
+
+// isAWSHomeAndEastSet は、expr が { aws = toset([var.home_region, "us-east-1"]) } の形か。
+func isAWSHomeAndEastSet(expr hclsyntax.Expression) bool {
+	obj, ok := expr.(*hclsyntax.ObjectConsExpr)
 	if !ok || len(obj.Items) != 1 {
 		return false
 	}
@@ -256,7 +276,12 @@ func usedOutputShape(outputs *hclsyntax.Body) bool {
 		return false
 	}
 
-	tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
+	return isHomeAndEastTuple(call.Args[0])
+}
+
+// isHomeAndEastTuple は、expr が [var.home_region, "us-east-1"] の形か。
+func isHomeAndEastTuple(expr hclsyntax.Expression) bool {
+	tuple, ok := expr.(*hclsyntax.TupleConsExpr)
 	if !ok || len(tuple.Exprs) != 2 {
 		return false
 	}
@@ -277,7 +302,7 @@ func usedOutputShape(outputs *hclsyntax.Body) bool {
 
 	v, diags := east.Value(nil)
 
-	return !diags.HasErrors() && v.AsString() == "us-east-1"
+	return !diags.HasErrors() && v.AsString() == usEast1Region
 }
 
 // isRegionRef は、attr が data.aws_region.<name>.region か。
@@ -308,52 +333,14 @@ func isRegionRef(attr *hclsyntax.Attribute) bool {
 // moduleRegions は、module の引数 arg（module.<name>.<output>[<partition>]）が引く output を、その module の
 // source の outputs.tf から読む。source はリポジトリの中の相対パスに限る。
 func moduleRegions(o options, body *hclsyntax.Body, module *hclsyntax.Block, arg string) (map[string][]string, error) {
-	attr, ok := module.Body.Attributes[arg]
-	if !ok {
-		return nil, xerrors.Wrap(errDeclShape, "module "+module.Labels[0]+" に "+arg+" がありません")
-	}
-
-	index, ok := attr.Expr.(*hclsyntax.IndexExpr)
-	if !ok {
-		return nil, xerrors.Wrap(errDeclShape, arg+" が module.<name>.<output>[<partition>] ではありません")
-	}
-
-	coll, ok := index.Collection.(*hclsyntax.ScopeTraversalExpr)
-	if !ok || len(coll.Traversal) != 3 || coll.Traversal.RootName() != "module" {
-		return nil, xerrors.Wrap(errDeclShape, arg+" が module.<name>.<output>[<partition>] ではありません")
-	}
-
-	// preflight は呼び手の partition で集合を引くので、apply も同じ key で引くことを確かめる。
-	if !isPartitionRef(index.Key) {
-		return nil, xerrors.Wrap(errDeclShape, arg+" の添字が data.aws_partition.<name>.partition ではありません")
-	}
-
-	name, ok1 := coll.Traversal[1].(hcl.TraverseAttr)
-	output, ok2 := coll.Traversal[2].(hcl.TraverseAttr)
-
-	if !ok1 || !ok2 {
-		return nil, xerrors.Wrap(errDeclShape, arg+" が module.<name>.<output>[<partition>] ではありません")
-	}
-
-	var found []*hclsyntax.Block
-
-	for _, b := range body.Blocks {
-		if b.Type == "module" && len(b.Labels) == 1 && b.Labels[0] == name.Name {
-			found = append(found, b)
-		}
-	}
-
-	if len(found) != 1 {
-		return nil, xerrors.Wrapf(errDeclShape, "module %s が %d 件", name.Name, len(found))
-	}
-
-	source, err := literalString(found[0].Body.Attributes["source"])
+	name, output, err := moduleOutputRef(module, arg)
 	if err != nil {
 		return nil, err
 	}
 
-	if !strings.HasPrefix(source, "./") && !strings.HasPrefix(source, "../") {
-		return nil, xerrors.Wrap(errDeclShape, "module "+name.Name+" の source がリポジトリの中の相対パスではありません")
+	called, source, err := localModuleSource(body, name)
+	if err != nil {
+		return nil, err
 	}
 
 	outputs, err := parseFile(o.readFile, path.Join(o.usecase, source, moduleOutputsFile))
@@ -361,14 +348,14 @@ func moduleRegions(o options, body *hclsyntax.Body, module *hclsyntax.Block, arg
 		return nil, err
 	}
 
-	if output.Name == usedRegionsOutput {
-		return usedRegions(o, found[0], outputs)
+	if output == usedRegionsOutput {
+		return usedRegions(o, called, outputs)
 	}
 
 	var value []*hclsyntax.Attribute
 
 	for _, b := range outputs.Blocks {
-		if b.Type == "output" && len(b.Labels) == 1 && b.Labels[0] == output.Name {
+		if b.Type == "output" && len(b.Labels) == 1 && b.Labels[0] == output {
 			if a, ok := b.Body.Attributes["value"]; ok {
 				value = append(value, a)
 			}
@@ -376,10 +363,69 @@ func moduleRegions(o options, body *hclsyntax.Body, module *hclsyntax.Block, arg
 	}
 
 	if len(value) != 1 {
-		return nil, xerrors.Wrapf(errDeclShape, "module %s の output %s の value が %d 件", name.Name, output.Name, len(value))
+		return nil, xerrors.Wrapf(errDeclShape, "module %s の output %s の value が %d 件", name, output, len(value))
 	}
 
 	return partitionRegionSets(value[0].Expr)
+}
+
+// moduleOutputRef は、module の引数 arg が module.<name>.<output>[<partition>] の形であることを求め、name と output を返す。
+func moduleOutputRef(module *hclsyntax.Block, arg string) (string, string, error) {
+	attr, ok := module.Body.Attributes[arg]
+	if !ok {
+		return "", "", xerrors.Wrap(errDeclShape, moduleSubject+module.Labels[0]+" に "+arg+" がありません")
+	}
+
+	index, ok := attr.Expr.(*hclsyntax.IndexExpr)
+	if !ok {
+		return "", "", xerrors.Wrap(errDeclShape, arg+notModuleOutputRef)
+	}
+
+	coll, ok := index.Collection.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || len(coll.Traversal) != 3 || coll.Traversal.RootName() != "module" {
+		return "", "", xerrors.Wrap(errDeclShape, arg+notModuleOutputRef)
+	}
+
+	// preflight は呼び手の partition で集合を引くので、apply も同じ key で引くことを確かめる。
+	if !isPartitionRef(index.Key) {
+		return "", "", xerrors.Wrap(errDeclShape, arg+" の添字が data.aws_partition.<name>.partition ではありません")
+	}
+
+	name, ok1 := coll.Traversal[1].(hcl.TraverseAttr)
+	output, ok2 := coll.Traversal[2].(hcl.TraverseAttr)
+
+	if !ok1 || !ok2 {
+		return "", "", xerrors.Wrap(errDeclShape, arg+notModuleOutputRef)
+	}
+
+	return name.Name, output.Name, nil
+}
+
+// localModuleSource は、body の module name がただ1つであることを求め、その block と、リポジトリの中の相対パスである
+// source を返す。
+func localModuleSource(body *hclsyntax.Body, name string) (*hclsyntax.Block, string, error) {
+	var found []*hclsyntax.Block
+
+	for _, b := range body.Blocks {
+		if b.Type == "module" && len(b.Labels) == 1 && b.Labels[0] == name {
+			found = append(found, b)
+		}
+	}
+
+	if len(found) != 1 {
+		return nil, "", xerrors.Wrapf(errDeclShape, "module %s が %d 件", name, len(found))
+	}
+
+	source, err := literalString(found[0].Body.Attributes["source"])
+	if err != nil {
+		return nil, "", err
+	}
+
+	if !strings.HasPrefix(source, "./") && !strings.HasPrefix(source, "../") {
+		return nil, "", xerrors.Wrap(errDeclShape, moduleSubject+name+" の source がリポジトリの中の相対パスではありません")
+	}
+
+	return found[0], source, nil
 }
 
 // partitionRegionSets は、{ <partition> = toset([<region>, ...]), ... } の literal を読む。partition が無いか、
@@ -403,31 +449,42 @@ func partitionRegionSets(expr hclsyntax.Expression) (map[string][]string, error)
 			return nil, xerrors.Wrap(errDeclShape, "partition "+partition+" が2回あります")
 		}
 
-		call, ok := item.ValueExpr.(*hclsyntax.FunctionCallExpr)
-		if !ok || call.Name != "toset" || len(call.Args) != 1 {
-			return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合が toset([...]) ではありません")
-		}
-
-		tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
-		if !ok || len(tuple.Exprs) == 0 {
-			return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合が、空か一覧ではありません")
-		}
-
-		regions := make([]string, 0, len(tuple.Exprs))
-
-		for _, e := range tuple.Exprs {
-			v, d := e.Value(nil)
-			if d.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || !publicdiag.IsRegion(v.AsString()) || slices.Contains(regions, v.AsString()) {
-				return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合に、リージョンの名前の文字列でない要素か重複があります")
-			}
-
-			regions = append(regions, v.AsString())
+		regions, err := partitionRegionSet(partition, item.ValueExpr)
+		if err != nil {
+			return nil, err
 		}
 
 		out[partition] = regions
 	}
 
 	return out, nil
+}
+
+// partitionRegionSet は、partition の集合 toset([<region>, ...]) のリージョンを読む。空か、リージョンの名前の文字列でない
+// 要素か重複があれば errDeclShape。
+func partitionRegionSet(partition string, expr hclsyntax.Expression) ([]string, error) {
+	call, ok := expr.(*hclsyntax.FunctionCallExpr)
+	if !ok || call.Name != "toset" || len(call.Args) != 1 {
+		return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合が toset([...]) ではありません")
+	}
+
+	tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
+	if !ok || len(tuple.Exprs) == 0 {
+		return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合が、空か一覧ではありません")
+	}
+
+	regions := make([]string, 0, len(tuple.Exprs))
+
+	for _, e := range tuple.Exprs {
+		v, d := e.Value(nil)
+		if d.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || !publicdiag.IsRegion(v.AsString()) || slices.Contains(regions, v.AsString()) {
+			return nil, xerrors.Wrap(errDeclShape, partition+" のリージョンの集合に、リージョンの名前の文字列でない要素か重複があります")
+		}
+
+		regions = append(regions, v.AsString())
+	}
+
+	return regions, nil
 }
 
 func callerPartition(c *client) (string, error) {
@@ -511,7 +568,7 @@ func checkAccountBaselinePreflight(o options, c *client, w io.Writer) error {
 		} `json:"Role"`
 	}
 
-	found, err := c.readOptional(noSuchEntity, &role, "iam", "get-role", "--role-name", configRole)
+	found, err := c.readOptional(noSuchEntity, &role, "iam", "get-role", flagRoleName, configRole)
 	if err != nil {
 		return err
 	}

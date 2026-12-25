@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -441,4 +442,213 @@ func Test_attachedARNs(t *testing.T) {
 	_, reason, err = attachedARNs(newQuery(f.fn, testRegion), "r")
 	require.NoError(t, err)
 	assert.Equal(t, "応答を読めない", reason, "ARN の無い応答は読めない")
+}
+
+func Test_collectStateResources(t *testing.T) {
+	t.Parallel()
+
+	t.Run("module の resource を、子の module（入れ子を含む）の resource より先に足す", func(t *testing.T) {
+		t.Parallel()
+
+		m := map[string]any{
+			"resources": []any{map[string]any{"address": "a", "mode": "managed", "type": "t", "values": map[string]any{}}},
+			"child_modules": []any{map[string]any{"child_modules": []any{map[string]any{
+				"resources": []any{map[string]any{"address": "b", "mode": "managed", "type": "t", "values": map[string]any{}}},
+			}}}},
+		}
+
+		out := []stateResource{{address: "x"}}
+
+		require.NoError(t, collectStateResources(m, &out))
+		assert.Equal(t, []string{"x", "a", "b"}, stateAddresses(out))
+	})
+
+	for name, m := range map[string]map[string]any{
+		"child_modules が配列でない":      {"child_modules": map[string]any{}},
+		"child_module が object でない": {"child_modules": []any{"x"}},
+		"子の module の要素が壊れている":       {"child_modules": []any{map[string]any{"resources": []any{nil}}}},
+	} {
+		t.Run(name+"なら errAppliedInput", func(t *testing.T) {
+			t.Parallel()
+
+			var out []stateResource
+
+			require.ErrorIs(t, collectStateResources(m, &out), errAppliedInput)
+		})
+	}
+}
+
+// stateAddresses は、resources の address の一覧。
+func stateAddresses(resources []stateResource) []string {
+	out := make([]string, 0, len(resources))
+	for _, r := range resources {
+		out = append(out, r.address)
+	}
+
+	return out
+}
+
+func Test_moduleStateResources(t *testing.T) {
+	t.Parallel()
+
+	t.Run("managed の resource だけを順に返し、子の module を含まない", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := moduleStateResources(map[string]any{
+			"resources": []any{
+				map[string]any{"address": "a", "mode": "managed", "type": "t", "values": map[string]any{"k": "v"}},
+				map[string]any{"address": "d", "mode": "data", "type": "t"},
+				map[string]any{"address": "b", "mode": "managed", "type": "u", "values": map[string]any{}},
+			},
+			"child_modules": []any{map[string]any{"resources": []any{map[string]any{"address": "c", "mode": "managed", "type": "t", "values": map[string]any{}}}}},
+		})
+
+		require.NoError(t, err)
+		assert.Equal(t, []stateResource{{address: "a", typ: "t", values: map[string]any{"k": "v"}}, {address: "b", typ: "u", values: map[string]any{}}}, got)
+	})
+
+	t.Run("resources が無ければ空", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := moduleStateResources(map[string]any{})
+
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, m := range map[string]map[string]any{
+		"resources が配列でない":      {"resources": map[string]any{}},
+		"resource が object でない": {"resources": []any{1}},
+	} {
+		t.Run(name+"なら errAppliedInput", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := moduleStateResources(m)
+
+			require.ErrorIs(t, err, errAppliedInput)
+		})
+	}
+}
+
+func Test_stateResourceOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("managed の resource は address・type・values を読む", func(t *testing.T) {
+		t.Parallel()
+
+		r, managed, err := stateResourceOf(0, map[string]any{"address": "a", "mode": "managed", "type": "t", "values": map[string]any{"k": "v"}})
+
+		require.NoError(t, err)
+		assert.True(t, managed)
+		assert.Equal(t, stateResource{address: "a", typ: "t", values: map[string]any{"k": "v"}}, r)
+	})
+
+	t.Run("managed でない resource は、values が無くても捨てる", func(t *testing.T) {
+		t.Parallel()
+
+		r, managed, err := stateResourceOf(0, map[string]any{"address": "a", "mode": "data", "type": "t"})
+
+		require.NoError(t, err)
+		assert.False(t, managed)
+		assert.Equal(t, stateResource{}, r)
+	})
+
+	for name, raw := range map[string]any{
+		"object でない":           "x",
+		"address が無い":          map[string]any{"mode": "managed", "type": "t", "values": map[string]any{}},
+		"type が無い":             map[string]any{"address": "a", "mode": "managed", "values": map[string]any{}},
+		"mode が無い":             map[string]any{"address": "a", "type": "t", "values": map[string]any{}},
+		"managed の values が無い": map[string]any{"address": "a", "mode": "managed", "type": "t"},
+	} {
+		t.Run(name+"なら errAppliedInput", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := stateResourceOf(3, raw)
+
+			require.ErrorIs(t, err, errAppliedInput)
+		})
+	}
+}
+
+func Test_policyLine(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "policy p: 本文", policyLine("p", "本文"))
+}
+
+func Test_rolePolicyLine(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "role r の policy p: 付与", rolePolicyLine("r", "p", "付与"))
+}
+
+func Test_undeclaredAttachmentFindings(t *testing.T) {
+	t.Parallel()
+
+	arn := appliedPolicyARN
+	resources := []stateResource{
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "declared", "policy_arns": []any{arn}}},
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "other", "policy_arns": []any{arn}}},
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "unrelated", "policy_arns": []any{"arn:x"}}},
+		{typ: typeRoleAttachment, values: map[string]any{"role": "single", "policy_arn": arn}},
+		{typ: typeRoleAttachment, values: map[string]any{"role": "declared", "policy_arn": arn}},
+	}
+
+	t.Run("宣言の外の role への排他の付与と個別の attachment を、resource の順に NG にする", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []appliedFinding{
+			{line: "role other の policy p: 種類=宣言に無い role の state の付与先", ng: true},
+			{line: "role single の policy p: 種類=宣言に無い role の state の付与先（個別の attachment）", ng: true},
+		}, undeclaredAttachmentFindings(resources, arn, "p", []string{"declared"}))
+	})
+
+	t.Run("付与先がすべて宣言の role なら空", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, undeclaredAttachmentFindings(resources, arn, "p", []string{"declared", "other", "single"}))
+	})
+}
+
+func Test_expectedAttachmentFindings(t *testing.T) {
+	t.Parallel()
+
+	arn := appliedPolicyARN
+	resources := []stateResource{
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "attached", "policy_arns": []any{arn}}},
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "detached", "policy_arns": []any{arn}}},
+		{typ: typeRoleAttachments, values: map[string]any{"role_name": "unreadable", "policy_arns": []any{arn}}},
+	}
+	listKey := func(role string) string { return jsonKey("iam", "list-attached-role-policies", "--role-name", role) }
+
+	t.Run("宣言の role ごとに、state の付与先と実際の付与を照らす", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, responses: map[string]awsResult{
+			listKey("attached"):   okResult(`{"AttachedPolicies":[{"PolicyArn":"` + arn + `"}]}`),
+			listKey("detached"):   okResult(`{"AttachedPolicies":[]}`),
+			listKey("unreadable"): failed("denied"),
+		}}
+
+		got, err := expectedAttachmentFindings(newQuery(f.fn, testRegion), resources, arn, "p", []string{"attached", "detached", "unreadable", "missing"})
+
+		require.NoError(t, err)
+		assert.Equal(t, []appliedFinding{
+			{line: "role attached に policy p が付いている"},
+			{line: "role detached の policy p: 種類=実際の付与が無い", ng: true},
+			{line: "role unreadable の policy p: 付与を読めない（呼び出しが失敗: denied）", ng: true},
+			{line: "role missing の policy p: 種類=state の付与先に無い", ng: true},
+		}, got)
+		assert.NotContains(t, f.calls, listKey("missing"), "state の付与先に無い role は実際の付与を読まない")
+	})
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, responses: map[string]awsResult{listKey("attached"): {err: os.ErrNotExist}}}
+
+		_, err := expectedAttachmentFindings(newQuery(f.fn, testRegion), resources, arn, "p", []string{"attached"})
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
 }

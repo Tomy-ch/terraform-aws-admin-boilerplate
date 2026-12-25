@@ -82,7 +82,7 @@ func readRulesets(root string, b branches) ([]rulesetDecl, error) {
 	} {
 		src, err := os.ReadFile(filepath.Clean(filepath.Join(root, s.spec.path)))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", s.spec.path)
+			return nil, xerrors.Wrapf(err, readFailedFormat, s.spec.path)
 		}
 		d, err := renderAuthored(s.spec, src, s.includes)
 		if err != nil {
@@ -107,7 +107,7 @@ func readRulesets(root string, b branches) ([]rulesetDecl, error) {
 func readChecks(root string) (checksdecl.Decl, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, checksdecl.File)))
 	if err != nil {
-		return checksdecl.Decl{}, xerrors.Wrapf(err, "%s の読み取り", checksdecl.File)
+		return checksdecl.Decl{}, xerrors.Wrapf(err, readFailedFormat, checksdecl.File)
 	}
 	checks, err := checksdecl.Parse(raw)
 	if err != nil {
@@ -172,7 +172,7 @@ func deployRulesets(root string, b branches, checks checksdecl.Decl) ([]rulesetD
 		}
 		current, err := os.ReadFile(filepath.Clean(filepath.Join(root, spec.path)))
 		if err != nil && !xerrors.Is(err, os.ErrNotExist) {
-			return nil, xerrors.Wrapf(err, "%s の読み取り", spec.path)
+			return nil, xerrors.Wrapf(err, readFailedFormat, spec.path)
 		}
 		out = append(out, rulesetDecl{spec: spec, current: current, rendered: rendered})
 	}
@@ -266,7 +266,7 @@ func checkStaleRulesets(root string, decls []rulesetDecl) error {
 	}
 	entries, err := os.ReadDir(filepath.Join(root, rulesetsDir))
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", rulesetsDir)
+		return xerrors.Wrapf(err, readFailedFormat, rulesetsDir)
 	}
 	var stale []string
 	for _, e := range entries {

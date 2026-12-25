@@ -257,22 +257,9 @@ func (w *world) route(path string, q url.Values) (any, error) {
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
 		return w.jobsOf(path, q)
 	case path == "/pulls":
-		if err := want(q, "state", "open", "base", "admin"); err != nil {
-			return nil, err
-		}
-		ps := w.pulls
-		if w.onPulls != nil {
-			w.onPulls(w)
-		}
-		return ps, nil
+		return w.openPulls(q)
 	case strings.HasPrefix(path, "/pulls/"):
-		n, _ := strconv.Atoi(strings.TrimPrefix(path, "/pulls/"))
-		for _, p := range w.pulls {
-			if p.Number == n {
-				return p, nil
-			}
-		}
-		return nil, xerrors.Wrapf(errAPI, "#%d が無い", n)
+		return w.pullOf(path)
 	case path == "/actions/workflows/"+recoveryWorkflow+"/runs":
 		if err := want(q, "event", "workflow_dispatch", "status", "success"); err != nil {
 			return nil, err
@@ -286,15 +273,43 @@ func (w *world) route(path string, q url.Values) (any, error) {
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/artifacts"):
 		return w.artifactList(path, q)
 	case strings.HasPrefix(path, "/actions/artifacts/") && strings.HasSuffix(path, "/zip"):
-		id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/artifacts/"), "/zip"), 10, 64)
-		for _, a := range w.artifacts {
-			if a.id == id {
-				return a.zip, nil
-			}
-		}
-		return nil, xerrors.Wrapf(errAPI, "artifact %d が無い", id)
+		return w.artifactZip(path)
 	}
 	return nil, xerrors.Wrapf(errAPI, "想定外の path %s", path)
+}
+
+// openPulls は、admin を宛先にする open な Pull Request の一覧の問い q に答えます。
+func (w *world) openPulls(q url.Values) (any, error) {
+	if err := want(q, "state", "open", "base", "admin"); err != nil {
+		return nil, err
+	}
+	ps := w.pulls
+	if w.onPulls != nil {
+		w.onPulls(w)
+	}
+	return ps, nil
+}
+
+// pullOf は、/pulls/<番号> の Pull Request を返します。
+func (w *world) pullOf(path string) (any, error) {
+	n, _ := strconv.Atoi(strings.TrimPrefix(path, "/pulls/"))
+	for _, p := range w.pulls {
+		if p.Number == n {
+			return p, nil
+		}
+	}
+	return nil, xerrors.Wrapf(errAPI, "#%d が無い", n)
+}
+
+// artifactZip は、/actions/artifacts/<id>/zip の artifact の中身を返します。
+func (w *world) artifactZip(path string) (any, error) {
+	id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/artifacts/"), "/zip"), 10, 64)
+	for _, a := range w.artifacts {
+		if a.id == id {
+			return a.zip, nil
+		}
+	}
+	return nil, xerrors.Wrapf(errAPI, "artifact %d が無い", id)
 }
 
 func page(rs []workflowRun) map[string]any {
@@ -360,24 +375,31 @@ func (w *world) jobsOf(path string, q url.Values) (any, error) {
 	attempt, _ := strconv.Atoi(parts[5])
 	js, ok := w.jobs[key(id, attempt)]
 	if !ok {
-		for _, as := range w.applies {
-			for _, a := range as {
-				if a.id != id || a.attempt != attempt {
-					continue
-				}
-				if a.identity != "" {
-					js = append(js, job{Name: "apply-admin-identity", Status: "completed", Conclusion: a.identity, RunAttempt: attempt})
-				}
-				if a.workload != "" {
-					js = append(js, job{Name: "apply-admin-workload", Status: "completed", Conclusion: a.workload, RunAttempt: attempt})
-				}
-			}
-		}
+		js = w.appliedJobs(id, attempt)
 	}
 	if js == nil {
 		js = []job{}
 	}
 	return map[string]any{"total_count": len(js), "jobs": js}, nil
+}
+
+// appliedJobs は、applies の run id・attempt の記録から、apply の job の一覧を作ります。
+func (w *world) appliedJobs(id int64, attempt int) []job {
+	var js []job
+	for _, as := range w.applies {
+		for _, a := range as {
+			if a.id != id || a.attempt != attempt {
+				continue
+			}
+			if a.identity != "" {
+				js = append(js, job{Name: "apply-admin-identity", Status: "completed", Conclusion: a.identity, RunAttempt: attempt})
+			}
+			if a.workload != "" {
+				js = append(js, job{Name: "apply-admin-workload", Status: "completed", Conclusion: a.workload, RunAttempt: attempt})
+			}
+		}
+	}
+	return js
 }
 
 func (w *world) artifactList(path string, q url.Values) (any, error) {

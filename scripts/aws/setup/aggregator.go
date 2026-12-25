@@ -69,15 +69,8 @@ func expectedAggregation(o options, ids map[string]string, partition string) ([]
 	ab := o
 	ab.usecase = path.Join(o.usecase, accountBaselineFromSectool)
 
-	// 対応表の key は、宣言に無い文字列でも在りうるので、error に出さない。
-	owned := map[string]bool{}
-
-	for _, id := range ids {
-		if owned[id] {
-			return nil, nil, xerrors.Wrap(errAWSResponse, "アカウントの ID の対応表で、2つの env が同じアカウントに解けます")
-		}
-
-		owned[id] = true
+	if err := distinctAccountIDs(ids); err != nil {
+		return nil, nil, err
 	}
 
 	variables, err := parseFile(ab.readFile, path.Join(ab.usecase, abVariablesFile))
@@ -90,11 +83,8 @@ func expectedAggregation(o options, ids map[string]string, partition string) ([]
 		return nil, nil, err
 	}
 
-	// 対応表が、宣言に無い key を持つなら、env と ID の対応がずれているかもしれない。key も値も出さずに止める。
-	for env := range ids {
-		if !slices.Contains(envs, env) {
-			return nil, nil, xerrors.Wrap(errAWSResponse, "アカウントの ID の対応表に、account-baseline の宣言に無い env が在ります")
-		}
+	if err := idsWithinEnvs(ids, envs); err != nil {
+		return nil, nil, err
 	}
 
 	var (
@@ -103,31 +93,13 @@ func expectedAggregation(o options, ids map[string]string, partition string) ([]
 	)
 
 	for _, env := range slices.Sorted(slices.Values(envs)) {
-		ab.env = env
-
-		// 記録を置かない env の root は読まない。
-		placed, _, _, err := readConfigPlacement(ab)
+		got, placed, err := placedEnvRegions(o, &ab, env, partition)
 		if err != nil {
 			return nil, nil, err
 		}
 
 		if !placed {
 			continue
-		}
-
-		// 使うリージョンは、その env の root の provider のリージョンから組む（repository-wide/ADR-0209 決定8）。
-		if ab.region, err = envProviderRegion(o, env); err != nil {
-			return nil, nil, err
-		}
-
-		shape, err := readConfigShape(ab)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		got := slices.Sorted(slices.Values(shape.regions[partition]))
-		if len(got) == 0 {
-			return nil, nil, xerrors.Wrap(errDeclShape, "account-baseline の、partition "+partition+" のリージョンの集合が空です")
 		}
 
 		if regions != nil && !slices.Equal(regions, got) {
@@ -148,6 +120,34 @@ func expectedAggregation(o options, ids map[string]string, partition string) ([]
 	}
 
 	return sources, regions, nil
+}
+
+// distinctAccountIDs は、アカウントの ID の対応表で2つの env が同じ ID に解ければ errAWSResponse を返す。
+// 対応表の key は、宣言に無い文字列でも在りうるので、error に出さない。
+func distinctAccountIDs(ids map[string]string) error {
+	owned := map[string]bool{}
+
+	for _, id := range ids {
+		if owned[id] {
+			return xerrors.Wrap(errAWSResponse, "アカウントの ID の対応表で、2つの env が同じアカウントに解けます")
+		}
+
+		owned[id] = true
+	}
+
+	return nil
+}
+
+// idsWithinEnvs は、アカウントの ID の対応表が envs に無い key を持てば errAWSResponse を返す。env と ID の対応が
+// ずれているかもしれないので、key も値も出さない。
+func idsWithinEnvs(ids map[string]string, envs []string) error {
+	for env := range ids {
+		if !slices.Contains(envs, env) {
+			return xerrors.Wrap(errAWSResponse, "アカウントの ID の対応表に、account-baseline の宣言に無い env が在ります")
+		}
+	}
+
+	return nil
 }
 
 // envProviderRegion は、env の root の providers.tf の provider のリージョン。読めないか、1つに決まらなければ errDeclShape。
@@ -336,7 +336,7 @@ func aggregateCounts(c *client, name, key, account string) (map[string]int64, er
 
 	args := []string{"configservice", "get-aggregate-discovered-resource-counts", "--configuration-aggregator-name", name, "--group-by-key", key, "--limit", aggregatorPageMax}
 	if account != "" {
-		args = append(args, "--filters", "AccountId="+account)
+		args = append(args, flagFilters, "AccountId="+account)
 	}
 
 	out := map[string]int64{}
@@ -363,16 +363,8 @@ func aggregateCounts(c *client, name, key, account string) (map[string]int64, er
 			return nil, xerrors.Wrap(errAWSResponse, operation+": "+key+" ごとの数の一覧がありません")
 		}
 
-		for _, g := range *resp.Groups {
-			if g.Group == "" || g.Count == nil || *g.Count < 0 {
-				return nil, xerrors.Wrap(errAWSResponse, operation+": 名前か数の欠けた行があります")
-			}
-
-			if _, dup := out[g.Group]; dup {
-				return nil, xerrors.Wrap(errAWSResponse, operation+": 同じ名前の行が2つあります")
-			}
-
-			out[g.Group] = *g.Count
+		if err := addResourceCounts(out, *resp.Groups, operation); err != nil {
+			return nil, err
 		}
 
 		if resp.Next == "" {
@@ -390,6 +382,24 @@ func aggregateCounts(c *client, name, key, account string) (map[string]int64, er
 	return nil, xerrors.Wrap(errAWSResponse, operation+": 頁が多すぎます")
 }
 
+// addResourceCounts は、1頁の groups の数を out へ足す。名前か数の欠けた行か、既に out に在る名前の行があれば、
+// operation を名指す errAWSResponse を返す。
+func addResourceCounts(out map[string]int64, groups []resourceCount, operation string) error {
+	for _, g := range groups {
+		if g.Group == "" || g.Count == nil || *g.Count < 0 {
+			return xerrors.Wrap(errAWSResponse, operation+": 名前か数の欠けた行があります")
+		}
+
+		if _, dup := out[g.Group]; dup {
+			return xerrors.Wrap(errAWSResponse, operation+": 同じ名前の行が2つあります")
+		}
+
+		out[g.Group] = *g.Count
+	}
+
+	return nil
+}
+
 // checkAggregatorCoverage は、集まったデータの範囲を、宣言から導いた期待と比べる。
 //   - 期待のアカウント（env）ごとに、resource が1件以上集まっていること（❌ にする）。
 //   - 期待のアカウント × リージョンの組のうち、resource が集まっている組の数（行として出すだけ。resource が0件のリージョンは
@@ -405,25 +415,7 @@ func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSo
 			return err
 		}
 
-		var (
-			resources int64
-			got       int
-			outside   int
-		)
-
-		for region, n := range counts {
-			if n == 0 {
-				continue
-			}
-
-			resources += n
-
-			if slices.Contains(regions, region) {
-				got++
-			} else {
-				outside++
-			}
-		}
+		resources, got, outside := splitRegionCounts(counts, regions)
 
 		pairs += got
 		seen[src.id] = resources > 0
@@ -442,6 +434,44 @@ func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSo
 		return err
 	}
 
+	unknown, missing := accountCoverageGaps(accounts, sources, seen)
+
+	r.check(missing == 0, fmt.Sprintf("アカウントごとの数にも、データの在る宣言のアカウントが現れる（現れない %d アカウント）", missing))
+	r.check(unknown == 0, fmt.Sprintf("宣言の外のアカウントのデータが無い（%d アカウント）", unknown))
+
+	return nil
+}
+
+// splitRegionCounts は、リージョンごとの数 counts の、正の数の合計と、数が正のリージョンのうち regions に在る数と
+// 無い数を返す。
+func splitRegionCounts(counts map[string]int64, regions []string) (int64, int, int) {
+	var (
+		resources int64
+		got       int
+		outside   int
+	)
+
+	for region, n := range counts {
+		if n == 0 {
+			continue
+		}
+
+		resources += n
+
+		if slices.Contains(regions, region) {
+			got++
+		} else {
+			outside++
+		}
+	}
+
+	return resources, got, outside
+}
+
+// accountCoverageGaps は、アカウントごとの数 accounts のうち、sources の外でデータの在るアカウントの数（unknown）と、
+// リージョンごとの数でデータが在った（seen）のに accounts に現れない sources のアカウントの数（missing）を返す。
+// 2つの読み取りは、同じ aggregator の同じ時点を見ているはずなので、missing が正なら範囲を確かめられていない。
+func accountCoverageGaps(accounts map[string]int64, sources []aggregatorSource, seen map[string]bool) (int, int) {
 	expected := map[string]bool{}
 	for _, src := range sources {
 		expected[src.id] = true
@@ -455,8 +485,6 @@ func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSo
 		}
 	}
 
-	// 2つの読み取りは、同じ aggregator の同じ時点を見ているはずである。アカウントごとの数に、リージョンごとの数で
-	// データが在ったアカウントが現れなければ、範囲を確かめられていない。
 	missing := 0
 
 	for _, src := range sources {
@@ -465,10 +493,7 @@ func checkAggregatorCoverage(c *client, d aggregatorDecl, sources []aggregatorSo
 		}
 	}
 
-	r.check(missing == 0, fmt.Sprintf("アカウントごとの数にも、データの在る宣言のアカウントが現れる（現れない %d アカウント）", missing))
-	r.check(unknown == 0, fmt.Sprintf("宣言の外のアカウントのデータが無い（%d アカウント）", unknown))
-
-	return nil
+	return unknown, missing
 }
 
 // checkAggregator は、Config の組織の aggregator の確認（読み取りだけ）。資格情報が ACTIVE の <project>-security のもので
@@ -508,7 +533,7 @@ func checkAggregator(o options, c *client, w io.Writer) error {
 
 	r := newReport(w, "Config の組織の aggregator（region "+c.region+"）")
 
-	one, err := checkAggregatorShape(c, d, "arn:"+partition+":iam::"+caller.account+":role/"+d.role, r, w)
+	one, err := checkAggregatorShape(c, d, "arn:"+partition+iamARNInfix+caller.account+":role/"+d.role, r, w)
 	if err != nil {
 		return err
 	}
@@ -526,4 +551,32 @@ func checkAggregator(o options, c *client, w io.Writer) error {
 	}
 
 	return r.result()
+}
+
+// placedEnvRegions は、ab を env の account-baseline の options にして、env が Config の記録を置くかと、置くならその partition
+// のリージョンの集合（整列）を返す。記録を置かない env の root は読まない。使うリージョンは、その env の root の provider の
+// リージョンから組む（repository-wide/ADR-0209 決定8）。集合が空なら errDeclShape。
+func placedEnvRegions(o options, ab *options, env, partition string) ([]string, bool, error) {
+	ab.env = env
+
+	placed, _, _, err := readConfigPlacement(*ab)
+	if err != nil || !placed {
+		return nil, false, err
+	}
+
+	if ab.region, err = envProviderRegion(o, env); err != nil {
+		return nil, false, err
+	}
+
+	shape, err := readConfigShape(*ab)
+	if err != nil {
+		return nil, false, err
+	}
+
+	got := slices.Sorted(slices.Values(shape.regions[partition]))
+	if len(got) == 0 {
+		return nil, false, xerrors.Wrap(errDeclShape, "account-baseline の、partition "+partition+" のリージョンの集合が空です")
+	}
+
+	return got, true, nil
 }

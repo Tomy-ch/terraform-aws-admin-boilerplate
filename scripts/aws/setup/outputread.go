@@ -98,7 +98,7 @@ func permissionSetNames(o options) (map[string]string, error) {
 
 	obj, ok := sets.Expr.(*hclsyntax.ObjectConsExpr)
 	if !ok || len(obj.Items) == 0 {
-		return nil, xerrors.Wrap(errDeclShape, "locals の "+permissionSetsLocal+" が、項目を持つ object の式ではありません")
+		return nil, xerrors.Wrap(errDeclShape, localsSubject+permissionSetsLocal+" が、項目を持つ object の式ではありません")
 	}
 
 	res, err := singleResource(body, permissionSetResource)
@@ -116,11 +116,11 @@ func permissionSetNames(o options) (map[string]string, error) {
 	for _, item := range obj.Items {
 		k, d := item.KeyExpr.Value(nil)
 		if d.HasErrors() || k.Type() != cty.String || !k.IsKnown() || k.IsNull() || k.AsString() == "" {
-			return nil, xerrors.Wrap(errDeclShape, "locals の "+permissionSetsLocal+" の key が字面の文字列ではありません")
+			return nil, xerrors.Wrap(errDeclShape, localsSubject+permissionSetsLocal+" の key が字面の文字列ではありません")
 		}
 
 		if _, dup := out[k.AsString()]; dup {
-			return nil, xerrors.Wrap(errDeclShape, "locals の "+permissionSetsLocal+" の key が重なっています")
+			return nil, xerrors.Wrap(errDeclShape, localsSubject+permissionSetsLocal+" の key が重なっています")
 		}
 
 		ctx := &hcl.EvalContext{
@@ -196,7 +196,7 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 
 	d := outputReadDecl{reader: sets[readerSet], readOnly: sets[readOnlySet], orgAdmin: sets[organizationAdminSet]}
 	if d.reader == "" || d.readOnly == "" || d.orgAdmin == "" {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "locals の "+permissionSetsLocal+" に "+readerSet+"・"+readOnlySet+"・"+organizationAdminSet+" のどれかがありません")
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, localsSubject+permissionSetsLocal+" に "+readerSet+"・"+readOnlySet+"・"+organizationAdminSet+" のどれかがありません")
 	}
 
 	rootDir := cientry.RootIdentity.Dir(o.env)
@@ -220,7 +220,7 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 	}
 
 	if values["project"] != o.project || values["env"] != o.env {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+stateBackendModule+" の project か env が、-project・-env と違います")
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+stateBackendModule+" の project か env が、-project・-env と違います")
 	}
 
 	if d.reader == d.readOnly || d.reader == d.orgAdmin || d.readOnly == d.orgAdmin {
@@ -256,7 +256,7 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 
 	name, ok := key.Body.Attributes["name"]
 	if !ok {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+stateKeyModule+" に name がありません")
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+stateKeyModule+" に name がありません")
 	}
 
 	ctx := &hcl.EvalContext{Variables: map[string]cty.Value{
@@ -270,10 +270,10 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 
 	v, diags := expr.Value(ctx)
 	if diags.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || v.AsString() == "" {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+stateKeyModule+" の name が、var.project と var.env だけを使う文字列の式（か、その式を持つ local）ではありません")
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+stateKeyModule+" の name が、var.project と var.env だけを使う文字列の式（か、その式を持つ local）ではありません")
 	}
 
-	d.keyAlias = "alias/" + v.AsString()
+	d.keyAlias = kmsAliasPrefix + v.AsString()
 
 	if d.targets, err = outputTargets(o); err != nil {
 		return outputReadDecl{}, err
@@ -448,7 +448,7 @@ func listOutputObjects(c *client, bucket, prefix, owner string) ([]listedObject,
 	seen := map[string]bool{}
 
 	for {
-		args := []string{"s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix, "--expected-bucket-owner", owner, "--no-paginate"}
+		args := []string{"s3api", "list-objects-v2", flagBucket, bucket, flagPrefix, prefix, "--expected-bucket-owner", owner, flagNoPaginate}
 		if token != "" {
 			args = append(args, "--continuation-token", token)
 		}
@@ -518,7 +518,7 @@ func latestObject(objs []listedObject, env string, root cientry.Root) (string, b
 // getObjectArgs は、object の中身を捨てて読む get-object の引数。outfile は os.DevNull で、中身を通常のファイルに
 // 書かない。
 func getObjectArgs(bucket, key, owner string) []string {
-	return []string{"s3api", "get-object", "--bucket", bucket, "--key", key, "--expected-bucket-owner", owner, "--checksum-mode", "ENABLED", os.DevNull}
+	return []string{"s3api", "get-object", flagBucket, bucket, "--key", key, "--expected-bucket-owner", owner, "--checksum-mode", "ENABLED", os.DevNull}
 }
 
 // getObject は、c の資格情報で object を読み、応答の JSON を返す。AccessDenied で拒まれたら denied が true。
@@ -551,7 +551,7 @@ func stateKeyARN(c *client, alias string) (string, error) {
 		} `json:"KeyMetadata"`
 	}
 
-	if err := c.read(&resp, "kms", "describe-key", "--key-id", alias); err != nil {
+	if err := c.read(&resp, "kms", "describe-key", flagKeyID, alias); err != nil {
 		return "", quietAWS("kms describe-key", err)
 	}
 

@@ -87,6 +87,23 @@ type wfJob struct {
 	Steps   []wfStep          `yaml:"steps"`
 }
 
+// exprSource は、job の式を持ちうる欄1つ。where はその欄の名指し、text はその値。
+type exprSource struct{ where, text string }
+
+// exprSources は、job の outputs の値と、各 step の式を持ちうる欄の値を返します。
+func (j wfJob) exprSources() []exprSource {
+	var texts []exprSource
+	for k, v := range j.Outputs {
+		texts = append(texts, exprSource{where: "output " + k, text: v})
+	}
+	for i, s := range j.Steps {
+		for _, e := range s.exprs() {
+			texts = append(texts, exprSource{where: fmt.Sprintf("step %d", i+1), text: e})
+		}
+	}
+	return texts
+}
+
 type wfStep struct {
 	ID               string            `yaml:"id"`
 	WorkingDirectory string            `yaml:"working-directory"`
@@ -291,8 +308,7 @@ func sourceReasons(lines []string, wf *workflows) []string {
 // lockReasons は、promotion-lock の `<種類> <workflow> <値>` の行を、merge の木の workflow と照らします。値は行の残り全体。
 func lockReasons(lines []string, wf *workflows) []string {
 	var reasons []string
-	outputs, jobs := map[string][]string{}, map[string][]string{}
-	artifacts := map[string][2]string{} // workflow → {name の式, ファイル}
+	c := lockDecl{outputs: map[string][]string{}, jobs: map[string][]string{}, artifacts: map[string][2]string{}}
 	for _, l := range lines {
 		kind, rest, ok1 := strings.Cut(l, " ")
 		file, value, ok2 := strings.Cut(rest, " ")
@@ -305,31 +321,51 @@ func lockReasons(lines []string, wf *workflows) []string {
 			reasons = append(reasons, err.Error())
 			continue
 		}
-		switch kind {
-		case "job":
-			jobs[file] = append(jobs[file], value)
-			if !f.hasJob(value) {
-				reasons = append(reasons, fmt.Sprintf("merge の木の %s に、受付が探す job %s がありません", file, value))
-			}
-		case "run-name":
-			if f.RunName != value {
-				reasons = append(reasons, fmt.Sprintf("merge の木の %s の run-name %q が、受付が読む形 %q と違います", file, f.RunName, value))
-			}
-		case "artifact-name":
-			a := artifacts[file]
-			a[0] = value
-			artifacts[file] = a
-		case "artifact-file":
-			a := artifacts[file]
-			a[1] = value
-			artifacts[file] = a
-		case "output":
-			outputs[file] = append(outputs[file], value)
-		default:
-			reasons = append(reasons, fmt.Sprintf("promotion-lock の契約の種類 %q を知りません", kind))
-		}
+		reasons = append(reasons, c.add(kind, file, value, f)...)
 	}
-	for file, a := range artifacts {
+	reasons = append(reasons, c.artifactReasons(wf)...)
+	return append(reasons, c.outputReasons(wf)...)
+}
+
+// lockDecl は、promotion-lock の契約の行のうち、workflow ごとに集めてから照らすもの。artifacts は workflow → {name の式,
+// ファイル}。
+type lockDecl struct {
+	outputs, jobs map[string][]string
+	artifacts     map[string][2]string
+}
+
+// add は、workflow file（中身は f）についての契約の行 `<kind> <file> <value>` を集め、その場で照らせる種類の理由を返します。
+func (c lockDecl) add(kind, file, value string, f wfFile) []string {
+	switch kind {
+	case "job":
+		c.jobs[file] = append(c.jobs[file], value)
+		if !f.hasJob(value) {
+			return []string{fmt.Sprintf("merge の木の %s に、受付が探す job %s がありません", file, value)}
+		}
+	case "run-name":
+		if f.RunName != value {
+			return []string{fmt.Sprintf("merge の木の %s の run-name %q が、受付が読む形 %q と違います", file, f.RunName, value)}
+		}
+	case "artifact-name":
+		a := c.artifacts[file]
+		a[0] = value
+		c.artifacts[file] = a
+	case "artifact-file":
+		a := c.artifacts[file]
+		a[1] = value
+		c.artifacts[file] = a
+	case "output":
+		c.outputs[file] = append(c.outputs[file], value)
+	default:
+		return []string{fmt.Sprintf("promotion-lock の契約の種類 %q を知りません", kind)}
+	}
+	return nil
+}
+
+// artifactReasons は、集めた artifact の名前とファイルの組を、merge の木の workflow と照らします。
+func (c lockDecl) artifactReasons(wf *workflows) []string {
+	var reasons []string
+	for file, a := range c.artifacts {
 		if a[0] == "" || a[1] == "" {
 			reasons = append(reasons, fmt.Sprintf("promotion-lock の契約が、%s の artifact の名前とファイルの片方しか持ちません", file))
 			continue
@@ -337,11 +373,17 @@ func lockReasons(lines []string, wf *workflows) []string {
 		f, _ := wf.get(file)
 		reasons = append(reasons, f.artifactReasons(file, a[0], a[1])...)
 	}
-	for file, keys := range outputs {
+	return reasons
+}
+
+// outputReasons は、集めた output の鍵と、受付を走らせる job が受付の確かめる job であることを、merge の木の workflow と照らします。
+func (c lockDecl) outputReasons(wf *workflows) []string {
+	var reasons []string
+	for file, keys := range c.outputs {
 		f, _ := wf.get(file)
 		reasons = append(reasons, f.outputReasons(file, keys)...)
-		if jid, _, err := f.gateStep(file); err == nil && !slices.Contains(jobs[file], f.names[jid]) {
-			reasons = append(reasons, fmt.Sprintf("merge の木の %s で受付を走らせる job %s が、受付が成功を確かめる job %v ではありません", file, jid, jobs[file]))
+		if jid, _, err := f.gateStep(file); err == nil && !slices.Contains(c.jobs[file], f.names[jid]) {
+			reasons = append(reasons, fmt.Sprintf("merge の木の %s で受付を走らせる job %s が、受付が成功を確かめる job %v ではありません", file, jid, c.jobs[file]))
 		}
 	}
 	return reasons
@@ -417,16 +459,7 @@ func (f wfFile) outputReasons(file string, keys []string) []string {
 			ids[s.ID] = true
 		}
 	}
-	type src struct{ where, text string }
-	var texts []src
-	for k, v := range j.Outputs {
-		texts = append(texts, src{where: "output " + k, text: v})
-	}
-	for i, s := range j.Steps {
-		for _, e := range s.exprs() {
-			texts = append(texts, src{where: fmt.Sprintf("step %d", i+1), text: e})
-		}
-	}
+	texts := j.exprSources()
 	var reasons []string
 	for _, t := range texts {
 		refs, ok := stepRefs(t.text)

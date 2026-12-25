@@ -1,4 +1,4 @@
-# ADR-0501: 証跡の保管庫を、security のアカウントの調査用の role 1つから、読み取りだけで読む
+# ADR-0501: Read the evidence vault read-only from a single investigation role in the security account
 
 - Status: Accepted
 - Date: 2026-12-11
@@ -7,66 +7,66 @@
 
 ## Context
 
-ログ保管のアカウントの監査ログの保管庫の出入りは、書き込みと、security の調査用の role からの読み取り（読み取りだけで、記録される）に限る（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。AWS SRA の Security Tooling account の頁は "Security Tooling account access SHOULD default to read-only/audit roles." と書き、Log Archive account の頁は "You MUST define and enforce which principals can access operational log data in the Log Archive account." と書く。
+Access to the audit log vault in the log archive account is limited to writes and to reads from security's investigation role (read only, and recorded) (repository-wide/ADR-0604 (state-split-by-apply-role) decision 1). The Security Tooling account page of AWS SRA says "Security Tooling account access SHOULD default to read-only/audit roles.", and the Log Archive account page says "You MUST define and enforce which principals can access operational log data in the Log Archive account."
 
-別のアカウントの主体が S3 の object を読むには、Bucket の側と主体のアカウントの側の両方の許可が要る（Amazon S3 User Guide「How Amazon S3 authorizes a request for an object operation」: "If the requester is an IAM principal, the principal must have permission from the parent AWS account to which it belongs."）。鍵も同じである（AWS KMS Developer Guide「Allowing users in other accounts to use a KMS key」: "Neither the key policy nor the IAM policy alone is sufficient—you must change both."）。保管庫は S3 Bucket Key を使わないので、S3 を経た復号の暗号化コンテキストは object の ARN である（audit-evidence の `internal/archive-bucket`）。
+For a principal in another account to read an S3 object, both the Bucket side and the principal's account side must allow it (Amazon S3 User Guide "How Amazon S3 authorizes a request for an object operation": "If the requester is an IAM principal, the principal must have permission from the parent AWS account to which it belongs."). The same holds for keys (AWS KMS Developer Guide "Allowing users in other accounts to use a KMS key": "Neither the key policy nor the IAM policy alone is sufficient—you must change both."). The vault does not use S3 Bucket Keys, so the encryption context of decryption through S3 is the object's ARN (audit-evidence's `internal/archive-bucket`).
 
-IAM Identity Center の permission set の role の ARN は、割当の作り直しで接尾辞が変わる（IAM Identity Center User Guide「Referencing permission sets in resource policies」: "The suffix change in the new name and ARN for the role will cause any policies that reference the original name and ARN to be out-of-date"）。
+The ARN of an IAM Identity Center permission set role changes its suffix when the assignment is recreated (IAM Identity Center User Guide "Referencing permission sets in resource policies": "The suffix change in the new name and ARN for the role will cause any policies that reference the original name and ARN to be out-of-date").
 
-組織の trail は管理の event だけを記録し、KMS の event は管理の event である（CloudTrail User Guide「Logging management events」: "Because AWS KMS events are treated as management events, and there can be a high volume of them,"）。S3 の object の読み取りは data event で、既定では記録されない（同「Logging data events」: "By default, trails and event data stores do not log data events."）。
+The organization trail records only management events, and KMS events are management events (CloudTrail User Guide "Logging management events": "Because AWS KMS events are treated as management events, and there can be a high volume of them,"). Reading an S3 object is a data event, which is not recorded by default (same source, "Logging data events": "By default, trails and event data stores do not log data events.").
 
 ## Decision
 
-1. このユースケースは、調査用の role `<project>-security-sec-audit-reader` を1つ作る。inline policy は次の3文だけを持つ: 保管庫の Bucket の `s3:ListBucket`・`s3:ListBucketVersions`、保管庫の `AWSLogs/` の下の `s3:GetObject`・`s3:GetObjectVersion`、証跡の鍵の `kms:Decrypt`（条件 `kms:ViaService` を鍵のリージョンの S3 に、`kms:EncryptionContext:aws:s3:arn` を保管庫の `AWSLogs/` の下に限る）。Bucket の名前と鍵の ARN は入力 `archive`（audit-evidence の出力）から取る。復号の文は、audit-evidence の証跡の鍵の Key Policy がこの role を名指す文の写しである（repository-wide/ADR-0301 決定12 の但し書き）。permissions boundary は security-tooling の boundary（deployment-identity/ADR-0201 決定15）で、managed policy は付けない。
-2. trust は、security のアカウントの root を Principal にし、`aws:PrincipalArn` を `ArnLike` で、入力 `audit_reader_permission_set_name` の permission set の role の pattern（`arn:<partition>:iam::<security のアカウント>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<名前>_*`。identity source が us-east-1 なら region の段を持たない）に限る。IAM Identity Center の region は provider の region と同じとして扱う。pattern は repository-wide/ADR-0301 決定11 の対象で、その記録は次のとおりである。
-   - 覆うべき ARN: その permission set を security のアカウントに割り当てたときの role の ARN
-   - pattern が覆うべき ARN の外に当てる範囲: security のアカウントの、同じ名前の permission set の role の、割当の作り直しの後の ARN
-   - 列挙しない理由: 接尾辞が割当の作り直しで変わり、完全一致の ARN は作り直しで読み手を失う
-3. role の名前は公開契約である。audit-evidence が、security のアカウントの ID とこの名前から ARN を組んで、保管庫の Bucket Policy と証跡の鍵の Key Policy に完全一致で名指す。変えると読み手が誰にも当たらない。`audit_reader_permission_set_name` が null なら role を作らない。
-4. 読み取りの記録は、組織の trail の `kms:Decrypt`（管理の event）と、保管庫のサーバーアクセスログに頼る。S3 の data events は足さない。
+1. This use case creates one investigation role, `<project>-security-sec-audit-reader`. Its inline policy holds only these three statements: `s3:ListBucket` and `s3:ListBucketVersions` on the vault Bucket, `s3:GetObject` and `s3:GetObjectVersion` under the vault's `AWSLogs/`, and `kms:Decrypt` on the evidence key (with the condition `kms:ViaService` limited to S3 in the key's Region and `kms:EncryptionContext:aws:s3:arn` limited to under the vault's `AWSLogs/`). The Bucket name and key ARN come from the input `archive` (an output of audit-evidence). The decryption statement is a copy of the statement in audit-evidence's evidence key Key Policy that names this role (the proviso in repository-wide/ADR-0301 decision 12). The permissions boundary is the security-tooling boundary (deployment-identity/ADR-0201 decision 15), and no managed policy is attached.
+2. The trust uses the security account's root as Principal, and limits `aws:PrincipalArn` with `ArnLike` to the role pattern of the permission set in the input `audit_reader_permission_set_name` (`arn:<partition>:iam::<security-account>:role/aws-reserved/sso.amazonaws.com/<region>/AWSReservedSSO_<name>_*`; if the identity source is us-east-1, there is no region segment). The IAM Identity Center region is treated as the same as the provider's region. The pattern is subject to repository-wide/ADR-0301 decision 11, and its record is as follows.
+   - ARN to cover: the role ARN when that permission set is assigned to the security account
+   - What the pattern matches beyond the ARN to cover: the ARN, after the assignment is recreated, of the role of the same-named permission set in the security account
+   - Reason for not enumerating: the suffix changes when the assignment is recreated, and an exact-match ARN loses its reader on recreation
+3. The role's name is a public contract. audit-evidence builds the ARN from the security account's ID and this name, and names it by exact match in the vault's Bucket Policy and the evidence key's Key Policy. Changing it makes the reader match no one. If `audit_reader_permission_set_name` is null, the role is not created.
+4. Rely on `kms:Decrypt` in the organization trail (a management event) and on the vault's server access logs for the record of reads. Do not add S3 data events.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: security の permission set を、保管庫の Bucket Policy と Key Policy に pattern で名指す
+### Option A: Name security's permission set by pattern in the vault's Bucket Policy and Key Policy
 
-引き受けの段が無い。しかし log-archive の2つの policy が、別のアカウントの permission set の role の pattern を名指すことになり、決定11 の記録が log-archive の側に要る。IAM の `kms:Decrypt` も permission set に要り、IAM Identity Center の permission set の閉じた一覧に inline の暗号操作が入る。
+There is no assume step. However, two log-archive policies would name a pattern of a permission set role in another account, and the record under decision 11 would be needed on the log-archive side. The permission set would also need IAM `kms:Decrypt`, putting an inline cryptographic operation into the closed list of IAM Identity Center permission sets.
 
-### 案B: log-archive の permission set に読ませる
+### Option B: Have the log-archive permission set read it
 
-log-archive の中で読むので、Bucket Policy も repository-wide/ADR-0301 決定12 も変わらない。しかし repository-wide/ADR-0604 (state-split-by-apply-role) 決定1 の「セキュリティのアカウントの調査用の role からの読み取り」に反し、証跡の読み手が、log-archive にその permission set を割り当てた人の集合に固定される。
+Reading happens inside log-archive, so neither the Bucket Policy nor repository-wide/ADR-0301 decision 12 changes. However, it contradicts "reads from the security account's investigation role" in repository-wide/ADR-0604 (state-split-by-apply-role) decision 1, and fixes the evidence readers to the set of people assigned that permission set in log-archive.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Criterion | Option A | Option B | Adopted option |
 | --- | --- | --- | --- |
-| Security | 中（log-archive が pattern を名指す） | 中（読み手を別に絞れない） | 高 |
-| Testability | 中 | 高 | 高 |
-| Contract Clarity | 中 | 中 | 高 |
-| Maintainability | 中 | 高 | 中 |
-| Scope Control | 中 | 低（repository-wide/ADR-0604 決定1 に反する） | 高 |
+| Security | Medium (log-archive names a pattern) | Medium (readers cannot be narrowed separately) | High |
+| Testability | Medium | High | High |
+| Contract Clarity | Medium | Medium | High |
+| Maintainability | Medium | High | Medium |
+| Scope Control | Medium | Low (contradicts repository-wide/ADR-0604 decision 1) | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+See repository-wide/ADR-0101 (architecture-principles) for the definitions of the criteria.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-保持と legal hold の読み取り（`s3:GetObjectRetention`・`s3:GetObjectLegalHold`）。版の中身の読み取りに要らない。S3 の data events による object ごとの読み取りの記録。
+Reading retention and legal hold (`s3:GetObjectRetention`, `s3:GetObjectLegalHold`). They are not needed to read a version's content. A per-object record of reads through S3 data events.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 調査用の role の inline policy が決定1 の3文だけであること、trust が決定2 の形の文1つであること、managed policy と宣言の外の inline policy が付かないこと（Unit Test、`PLAN-SECTOOL-16`）。復号の文の鍵が role と別のアカウントのもので（`PLAN-SECTOOL-16`）、`PLAN-IAM-04` の宣言した除外の形に当たること
-- 保証しないこと: 人がこの role を引き受けられること（organization-baseline の permission set の inline policy が持つ）。保管庫の Bucket Policy と Key Policy がこの role を名指すこと（audit-evidence が持つ）。実際の AWS で読めること
+- Guaranteed: the investigation role's inline policy is exactly the three statements of decision 1, the trust is one statement of the shape in decision 2, and no managed policy or inline policy outside the declaration is attached (Unit Test, `PLAN-SECTOOL-16`). The key in the decryption statement belongs to an account other than the role's (`PLAN-SECTOOL-16`), and matches the declared exclusion shape of `PLAN-IAM-04`
+- Not guaranteed: that a human can assume this role (the inline policy of organization-baseline's permission set owns this). That the vault's Bucket Policy and Key Policy name this role (audit-evidence owns this). That it can actually read in AWS
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/audit-reader/tests/audit-reader.tftest.hcl` が role と trust と inline policy と排他の一覧の値を、`tests/audit_reader.tftest.hcl` が名前と、`audit_reader_permission_set_name` が null のときに作らないことを確かめる
-- Policy Test: `PLAN-SECTOOL-16`（宣言の形と在ること、role・trust・inline policy・排他の一覧の形、復号の鍵が role と別のアカウントのものであること、`cross_account_key_readers` の宣言がこの文を名指すこと）、`PLAN-IAM-04`（宣言した除外の形）
-- 実際の AWS で読めることは、audit-evidence の読み手の確認の入口で人が確かめる。どのテストも見ない
+- Unit Test: `internal/audit-reader/tests/audit-reader.tftest.hcl` checks the values of the role, the trust, the inline policy and the exclusive list, and `tests/audit_reader.tftest.hcl` checks the name and that nothing is created when `audit_reader_permission_set_name` is null
+- Policy Test: `PLAN-SECTOOL-16` (the declaration's shape and existence; the shapes of the role, trust, inline policy and exclusive list; that the decryption key belongs to an account other than the role's; that the `cross_account_key_readers` declaration names this statement), `PLAN-IAM-04` (the declared exclusion shape)
+- That it can actually read in AWS is checked by a human through audit-evidence's reader check entry point. No test looks at it
 
-## 影響
+## Consequences
 
-security のアカウントで、この role を引き受けられる主体を変えられる主体（security の CI の apply の role）は、証跡を読める人を変えられる。security のアカウントを奪われると、証跡を読まれる。書き換えと削除は、保管庫の Bucket Policy の Deny と Object Lock が拒む。
+In the security account, a principal that can change which principals may assume this role (the security CI apply role) can change who can read the evidence. If the security account is taken over, the evidence can be read. Rewrites and deletions are denied by the Deny in the vault's Bucket Policy and by Object Lock.
 
-## 見直し条件
+## Conditions for revisiting
 
-- Security Lake など、購読者の形で読むと決めたとき
-- IAM Identity Center の region が provider の region と違う組織を受けるとき
+- When it is decided to read in the form of a subscriber, such as Security Lake
+- When an organization is accepted whose IAM Identity Center region differs from the provider's region

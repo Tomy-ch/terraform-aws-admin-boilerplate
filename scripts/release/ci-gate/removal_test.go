@@ -664,3 +664,34 @@ func Test_section_attribute(t *testing.T) {
 		})
 	}
 }
+
+func Test_prChange(t *testing.T) {
+	t.Parallel()
+
+	t.Run("select の検査が無ければ判定せず、添える行も無い", func(t *testing.T) {
+		t.Parallel()
+		ch, notes, err := prChange(gitReader{}, checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a"}}}, checksdecl.Decl{}, options{}, []string{"x"})
+		require.NoError(t, err)
+		assert.Equal(t, checksdecl.Change{Files: []string{"x"}}, ch)
+		assert.Empty(t, notes)
+	})
+
+	t.Run("select の検査があれば判定し、関わるかと理由の行を返す", func(t *testing.T) {
+		t.Parallel()
+		dir, base, head := selectRepo(t, map[string]string{"tool/a.go": "x\n"}, map[string]string{"tool/a.go": "y\n"})
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+		ch, notes, err := prChange(hostGit(dir), d, d, options{declRev: base, base: base, head: head}, []string{"tool/a.go"})
+		require.NoError(t, err)
+		assert.True(t, ch.RemovalTouched)
+		require.Len(t, notes, 1)
+		assert.Contains(t, notes[0], "取り除きに関わる: はい")
+	})
+
+	t.Run("判定に失敗すれば誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "removed", Select: checksdecl.SelectRemoval}}}
+		g := gitReader{show: func(_, _ string) ([]byte, error) { return nil, errGit }}
+		_, _, err := prChange(g, d, d, options{declRev: "base"}, nil)
+		require.ErrorIs(t, err, errNoScope)
+	})
+}

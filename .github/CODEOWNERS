@@ -42,6 +42,11 @@ scripts/repo/repo-settings/                @Tomy-ch
 # repo-settings-check は repo-lint.yaml の部分として走る。
 .github/workflows/repo-lint.yaml      @Tomy-ch
 
+# 文書の対の検査（ADR-0701 決定6・7）と、その免除と未訳の猶予の宣言。訳の無い文書を免除か猶予に足しても、検査の判定を
+# 緩めても、doc-pair-lint はその文書の訳の欠けを挙げずに通る。
+scripts/lint/doc-pair-lint/           @Tomy-ch
+.agents/doc-pair/doc-pair.toml        @Tomy-ch
+
 # Pull Request の gate と線の検証（ADR-0603 決定17・37）、役割ごとの ruleset の宣言（決定35）。検査の paths を狭めても、
 # required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate-<env>.yaml の出所の検査は
 # base の commit のコードと宣言で判定するが、job の定義は Pull Request の側のものである（ADR-0603 の保証しないこと）。

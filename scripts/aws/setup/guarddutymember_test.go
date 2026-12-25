@@ -813,3 +813,21 @@ func Test_requireActiveAccount(t *testing.T) {
 		require.ErrorIs(t, requireActiveAccount(testClient(f), "tabp-prd"), errAWSFailed)
 	})
 }
+
+func Test_missingMemberEnvs(t *testing.T) {
+	t.Parallel()
+
+	members := []memberAccount{{env: "security"}, {env: "log-archive"}, {env: "dev"}}
+
+	t.Run("対応表に無いメンバーの env を宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []string{"log-archive", "dev"}, missingMemberEnvs(members, map[string]string{"security": "111111111111"}))
+	})
+
+	t.Run("すべて在れば空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, missingMemberEnvs(members, map[string]string{"security": "1", "log-archive": "2", "dev": "3"}))
+	})
+}

@@ -960,10 +960,7 @@ func Test_accountChecks(t *testing.T) {
 
 		require.Len(t, checks, accountCheckCount)
 		require.Len(t, accountDescs, accountCheckCount)
-
-		for i, c := range checks {
-			assert.Equal(t, accountDescs[i], c.desc)
-		}
+		assert.Equal(t, accountDescs, checkDescs(checks))
 	})
 
 	t.Run("良い応答ではすべて ok", func(t *testing.T) {
@@ -971,11 +968,7 @@ func Test_accountChecks(t *testing.T) {
 
 		q := newQuery(newFake(t, nil).fn, testRegion)
 
-		for _, c := range accountChecks(testUser, testProject) {
-			v, err := c.eval(q)
-			require.NoError(t, err)
-			assert.True(t, v.ok, c.desc)
-		}
+		assertOnlyNG(t, q, accountChecks(testUser, testProject), -1, verdict{})
 	})
 
 	// 各行の判定の偽。1行だけを悪い応答に替え、その行だけが NG になることを見る。
@@ -1012,16 +1005,7 @@ func Test_accountChecks(t *testing.T) {
 
 			q := newQuery(newFake(t, map[string]awsResult{tc.key: okResult(tc.body)}).fn, testRegion)
 
-			for i, c := range accountChecks(testUser, testProject) {
-				v, err := c.eval(q)
-				require.NoError(t, err)
-
-				if i == tc.index {
-					assert.Equal(t, verdict{reason: tc.reason}, v, c.desc)
-				} else {
-					assert.True(t, v.ok, c.desc)
-				}
-			}
+			assertOnlyNG(t, q, accountChecks(testUser, testProject), tc.index, verdict{reason: tc.reason})
 		})
 	}
 
@@ -1049,16 +1033,7 @@ func Test_accountChecks(t *testing.T) {
 		t.Parallel()
 
 		q := newQuery(newFake(t, map[string]awsResult{jsonKey("ce", "get-anomaly-monitors"): okResult(`{"AnomalyMonitors":[]}`)}).fn, testRegion)
-		checks := accountChecks(testUser, testProject)
-
-		var got []verdict
-
-		for _, i := range []int{11, 13, 14} {
-			v, err := checks[i].eval(q)
-			require.NoError(t, err)
-
-			got = append(got, v)
-		}
+		got := evalAt(t, q, accountChecks(testUser, testProject), 11, 13, 14)
 
 		assert.Equal(t, []verdict{
 			{},
@@ -1071,16 +1046,7 @@ func Test_accountChecks(t *testing.T) {
 		t.Parallel()
 
 		q := newQuery(newFake(t, map[string]awsResult{jsonKey("ce", "get-anomaly-subscriptions"): okResult(`{"AnomalySubscriptions":[]}`)}).fn, testRegion)
-		checks := accountChecks(testUser, testProject)
-
-		var got []verdict
-
-		for _, i := range []int{12, 13, 14} {
-			v, err := checks[i].eval(q)
-			require.NoError(t, err)
-
-			got = append(got, v)
-		}
+		got := evalAt(t, q, accountChecks(testUser, testProject), 12, 13, 14)
 
 		assert.Equal(t, []verdict{{}, {ok: true}, {reason: "その monitor の subscription が1つではない（0 個）"}}, got)
 	})
@@ -1131,11 +1097,61 @@ func Test_accountChecks(t *testing.T) {
 
 		q := newQuery(func(...string) awsResult { return awsResult{err: os.ErrNotExist} }, testRegion)
 
-		for _, c := range accountChecks(testUser, testProject) {
-			_, err := c.eval(q)
-			require.ErrorIs(t, err, errAWSStart, c.desc)
-		}
+		assertAllErrorIs(t, q, accountChecks(testUser, testProject), errAWSStart)
 	})
+}
+
+// checkDescs は、checks の desc の一覧。
+func checkDescs(checks []check) []string {
+	out := make([]string, 0, len(checks))
+	for _, c := range checks {
+		out = append(out, c.desc)
+	}
+
+	return out
+}
+
+// assertOnlyNG は、checks を q で評価し、index 番目だけが want で、ほかがすべて ok であることを確かめる。index が負なら
+// すべてが ok であること。
+func assertOnlyNG(t *testing.T, q *query, checks []check, index int, want verdict) {
+	t.Helper()
+
+	for i, c := range checks {
+		v, err := c.eval(q)
+		require.NoError(t, err)
+
+		if i == index {
+			assert.Equal(t, want, v, c.desc)
+		} else {
+			assert.True(t, v.ok, c.desc)
+		}
+	}
+}
+
+// evalAt は、checks のうち indexes 番目を q で順に評価した判定。
+func evalAt(t *testing.T, q *query, checks []check, indexes ...int) []verdict {
+	t.Helper()
+
+	got := make([]verdict, 0, len(indexes))
+
+	for _, i := range indexes {
+		v, err := checks[i].eval(q)
+		require.NoError(t, err)
+
+		got = append(got, v)
+	}
+
+	return got
+}
+
+// assertAllErrorIs は、checks のどれを q で評価しても target の誤りを返すことを確かめる。
+func assertAllErrorIs(t *testing.T, q *query, checks []check, target error) {
+	t.Helper()
+
+	for _, c := range checks {
+		_, err := c.eval(q)
+		require.ErrorIs(t, err, target, c.desc)
+	}
 }
 
 func Test_serviceMonitor(t *testing.T) {

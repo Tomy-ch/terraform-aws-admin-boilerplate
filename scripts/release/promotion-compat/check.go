@@ -304,42 +304,17 @@ func extractTree(d deps, dir, tree, out string) error {
 	if err != nil {
 		return xerrors.Wrapf(errGit, "git ls-tree %s: %v", tree, err)
 	}
-	want := map[string][2]string{}
-	for _, rec := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
-		meta, p, ok := strings.Cut(rec, "\t")
-		f := strings.Fields(meta)
-		if !ok || len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
-			return xerrors.Wrapf(errGit, "%s の木の項目 %q を data として読めません", tree, rec)
-		}
-		want[p] = [2]string{f[0], f[2]}
+	want, err := treeBlobs(tree, raw)
+	if err != nil {
+		return err
 	}
 	seen := 0
 	err = filepath.WalkDir(out, func(p string, e os.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel(out, p)
-		if err != nil {
+		if err := matchBlob(tree, out, p, e, want); err != nil {
 			return err
-		}
-		w, ok := want[filepath.ToSlash(rel)]
-		if !ok || !e.Type().IsRegular() {
-			return xerrors.Wrapf(errGit, "%s の木に無い %s が取り出されました", tree, rel)
-		}
-		info, err := e.Info()
-		if err != nil {
-			return err
-		}
-		mode := "100644"
-		if info.Mode().Perm()&0o100 != 0 {
-			mode = "100755"
-		}
-		body, err := os.ReadFile(p) //nolint:gosec // 取り出した一時ディレクトリの中
-		if err != nil {
-			return err
-		}
-		if mode != w[0] || blobHash(body) != w[1] {
-			return xerrors.Wrapf(errGit, "%s の %s が木の blob と一致しません", tree, rel)
 		}
 		seen++
 		return nil
@@ -349,6 +324,50 @@ func extractTree(d deps, dir, tree, out string) error {
 	}
 	if seen != len(want) {
 		return xerrors.Wrapf(errGit, "%s の木の %d 件のうち %d 件しか取り出されていません", tree, len(want), seen)
+	}
+	return nil
+}
+
+// treeBlobs は、木 tree の git ls-tree -r -z の出力 raw を読み、path ごとの mode と blob のハッシュを返します。通常の
+// ファイルの blob でない項目があれば errGit です。
+func treeBlobs(tree string, raw []byte) (map[string][2]string, error) {
+	want := map[string][2]string{}
+	for _, rec := range strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
+		meta, p, ok := strings.Cut(rec, "\t")
+		f := strings.Fields(meta)
+		if !ok || len(f) != 3 || f[1] != "blob" || (f[0] != "100644" && f[0] != "100755") {
+			return nil, xerrors.Wrapf(errGit, "%s の木の項目 %q を data として読めません", tree, rec)
+		}
+		want[p] = [2]string{f[0], f[2]}
+	}
+	return want, nil
+}
+
+// matchBlob は、out の下へ取り出したファイル p が、木 tree の blob の一覧 want に在り、mode とハッシュが一致することを
+// 確かめます。一致しなければ errGit です。
+func matchBlob(tree, out, p string, e os.DirEntry, want map[string][2]string) error {
+	rel, err := filepath.Rel(out, p)
+	if err != nil {
+		return err
+	}
+	w, ok := want[filepath.ToSlash(rel)]
+	if !ok || !e.Type().IsRegular() {
+		return xerrors.Wrapf(errGit, "%s の木に無い %s が取り出されました", tree, rel)
+	}
+	info, err := e.Info()
+	if err != nil {
+		return err
+	}
+	mode := "100644"
+	if info.Mode().Perm()&0o100 != 0 {
+		mode = "100755"
+	}
+	body, err := os.ReadFile(p) //nolint:gosec // 取り出した一時ディレクトリの中
+	if err != nil {
+		return err
+	}
+	if mode != w[0] || blobHash(body) != w[1] {
+		return xerrors.Wrapf(errGit, "%s の %s が木の blob と一致しません", tree, rel)
 	}
 	return nil
 }

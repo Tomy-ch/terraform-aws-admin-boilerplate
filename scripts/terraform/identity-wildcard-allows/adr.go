@@ -24,10 +24,11 @@ var (
 	rowIDRe = regexp.MustCompile(`[A-Z]+[0-9]+`)
 	// arnTokenRe は、組を持たない例外表の行の第4列に書いた ARN の語。
 	arnTokenRe = regexp.MustCompile("`arn:[^`]+`")
-	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
+	// generatedRowRe は、生成した表の本文の行。Action と Resource の列は、バッククォートの語を `, ` でつないだ並び。
+	// 区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
-		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
-		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
+		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
+		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| `[^`]+`(?:, `[^`]+`)* \\| `[^`]+`(?:, `[^`]+`)* \\| none \\|$"),
 	}
 	// separatorRe は、Markdown の表の見出しの下の区切りの行。
 	separatorRe = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$`)
@@ -49,21 +50,50 @@ type region struct {
 // findRegions は、Decision の節の中に、既知の名前の区間がちょうど1対ずつ在ることを検めて位置を返します。
 // 知らない名前の印、片側の欠け、2対、逆順、入れ子、節の外の区間を拒む。
 func findRegions(lines []string) (map[string]region, error) {
-	sectionStart, sectionEnd := -1, len(lines)
-	for i, l := range lines {
-		if l == decisionHeading {
-			sectionStart = i
-		} else if sectionStart >= 0 && strings.HasPrefix(l, "## ") {
-			sectionEnd = i
-
-			break
-		}
-	}
-
+	sectionStart, sectionEnd := decisionSection(lines)
 	if sectionStart < 0 {
 		return nil, xerrors.Wrapf(errRegion, "%s に %q の節がありません", adrPath, decisionHeading)
 	}
 
+	found, err := scanMarkers(lines, sectionStart, sectionEnd)
+	if err != nil {
+		return nil, err
+	}
+
+	// 区間の中は、空か、生成した形の表1つだけを持つ。END を手書きの段落や表の後ろへ動かすと、apply がそれを消す。
+	for name, r := range found {
+		if err := generatedShape(name, lines[r.begin+1:r.end]); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, name := range []string{exceptionRegion, s3ObjectRegion} {
+		if _, ok := found[name]; !ok {
+			return nil, xerrors.Wrapf(errRegion, "区間 %s がありません", name)
+		}
+	}
+
+	return found, nil
+}
+
+// decisionSection は、Decision の節の見出しの行と、次の `## ` の見出しの行（無ければ len(lines)）を返します。
+// 節が無ければ start は -1 です。
+func decisionSection(lines []string) (start, end int) {
+	start, end = -1, len(lines)
+	for i, l := range lines {
+		if l == decisionHeading {
+			start = i
+		} else if start >= 0 && strings.HasPrefix(l, "## ") {
+			return start, i
+		}
+	}
+
+	return start, end
+}
+
+// scanMarkers は、lines の区間の印を上から読み、[sectionStart, sectionEnd) の中で対になった区間の位置を返します。
+// 知らない名前の印、節の外の印、対にならない印は errRegion です。
+func scanMarkers(lines []string, sectionStart, sectionEnd int) (map[string]region, error) {
 	found := map[string]region{}
 	open := ""
 
@@ -82,20 +112,9 @@ func findRegions(lines []string) (map[string]region, error) {
 			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が %s の節の外にあります", i+1, name, decisionHeading)
 		}
 
-		r, seen := found[name]
-
-		switch {
-		case m[2] == "BEGIN" && (open != "" || seen):
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子か2つ目です", i+1, name)
-		case m[2] == "BEGIN":
-			found[name] = region{begin: i, end: -1, indent: m[1]}
-			open = name
-		case open != name || r.end >= 0:
-			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, name)
-		default:
-			r.end = i
-			found[name] = r
-			open = ""
+		var err error
+		if open, err = applyMarker(found, open, i, m); err != nil {
+			return nil, err
 		}
 	}
 
@@ -103,20 +122,30 @@ func findRegions(lines []string) (map[string]region, error) {
 		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", open)
 	}
 
-	// 区間の中は、空か、生成した形の表1つだけを持つ。END を手書きの段落や表の後ろへ動かすと、apply がそれを消す。
-	for name, r := range found {
-		if err := generatedShape(name, lines[r.begin+1:r.end]); err != nil {
-			return nil, err
-		}
-	}
-
-	for _, name := range []string{exceptionRegion, s3ObjectRegion} {
-		if _, ok := found[name]; !ok {
-			return nil, xerrors.Wrapf(errRegion, "区間 %s がありません", name)
-		}
-	}
-
 	return found, nil
+}
+
+// applyMarker は、i 行目の印（markerRe の一致 m）を found へ当て、当てた後に開いている区間の名前を返します。
+// 入れ子か2つ目の BEGIN と、対応する BEGIN の無い END は errRegion です。
+func applyMarker(found map[string]region, open string, i int, m []string) (string, error) {
+	name := m[3]
+	r, seen := found[name]
+
+	switch {
+	case m[2] == "BEGIN" && (open != "" || seen):
+		return "", xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子か2つ目です", i+1, name)
+	case m[2] == "BEGIN":
+		found[name] = region{begin: i, end: -1, indent: m[1]}
+
+		return name, nil
+	case open != name || r.end >= 0:
+		return "", xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, name)
+	default:
+		r.end = i
+		found[name] = r
+
+		return "", nil
+	}
 }
 
 // generatedShape は、区間の中身が空か、見出しと区切りが生成の形で、本文の各行が生成した行の形である1つの表かを検めます。
@@ -239,12 +268,7 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 
 		cs, ok := d.ExceptionRows[id]
 		if !ok {
-			ref, without := d.withoutCombos()[id]
-			if !without {
-				return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にも exception_rows_without_combos にもありません", id)
-			}
-
-			if err := withoutComboRow(id, cells, ref, d); err != nil {
+			if err := checkWithoutRow(id, cells, d); err != nil {
 				return nil, err
 			}
 
@@ -258,34 +282,65 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 			order = append(order, id)
 		}
 
-		for _, m := range sidTokenRe.FindAllStringSubmatch(cells[1], -1) {
-			if !slices.Contains(sidsOf(cs), m[1]) {
-				return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が名指す %s は、宣言の %s の組にありません", id, m[1], id)
-			}
-
-			named[id][m[1]] = true
+		if err := markNamedSids(id, cells[1], cs, named[id]); err != nil {
+			return nil, err
 		}
 	}
 
+	if err := checkExceptionCoverage(d, named, withoutSeen); err != nil {
+		return nil, err
+	}
+
+	return order, nil
+}
+
+// checkWithoutRow は、宣言の exception_rows に無い ID の例外表の行を、exception_rows_without_combos の行として照らします。
+// どちらにも無い ID は errEvidence です。
+func checkWithoutRow(id string, cells []string, d decl) error {
+	ref, without := d.withoutCombos()[id]
+	if !without {
+		return xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にも exception_rows_without_combos にもありません", id)
+	}
+
+	return withoutComboRow(id, cells, ref, d)
+}
+
+// markNamedSids は、例外表の行 id の Sid の列 cell が名指す Sid を seen へ記します。宣言の id の組 cs に無い Sid は
+// errEvidence です。
+func markNamedSids(id, cell string, cs []combo, seen map[string]bool) error {
+	for _, m := range sidTokenRe.FindAllStringSubmatch(cell, -1) {
+		if !slices.Contains(sidsOf(cs), m[1]) {
+			return xerrors.Wrapf(errEvidence, "例外表の行 %s が名指す %s は、宣言の %s の組にありません", id, m[1], id)
+		}
+
+		seen[m[1]] = true
+	}
+
+	return nil
+}
+
+// checkExceptionCoverage は、宣言の exception_rows の各 ID とその組の Sid が named に、exception_rows_without_combos の
+// 各 ID が withoutSeen に在ることを検めます。欠けがあれば errEvidence です。
+func checkExceptionCoverage(d decl, named map[string]map[string]bool, withoutSeen map[string]bool) error {
 	for id, cs := range d.ExceptionRows {
 		if named[id] == nil {
-			return nil, xerrors.Wrapf(errEvidence, "宣言の exception_rows の %s が例外表にありません", id)
+			return xerrors.Wrapf(errEvidence, "宣言の exception_rows の %s が例外表にありません", id)
 		}
 
 		for _, sid := range sidsOf(cs) {
 			if !named[id][sid] {
-				return nil, xerrors.Wrapf(errEvidence, "宣言の %s の組 %s を、例外表の %s の行が名指しません", id, sid, id)
+				return xerrors.Wrapf(errEvidence, "宣言の %s の組 %s を、例外表の %s の行が名指しません", id, sid, id)
 			}
 		}
 	}
 
 	for id := range d.withoutCombos() {
 		if !withoutSeen[id] {
-			return nil, xerrors.Wrapf(errEvidence, "宣言の exception_rows_without_combos の %s が例外表にありません", id)
+			return xerrors.Wrapf(errEvidence, "宣言の exception_rows_without_combos の %s が例外表にありません", id)
 		}
 	}
 
-	return order, nil
+	return nil
 }
 
 // withoutComboRow は、組を持たない例外表の行を照らします。組を借りる行は、第4列が借りる先の ID を名指し、第2列の Sid が
@@ -370,18 +425,12 @@ func s3Order(rows [][]string, d decl) ([]s3Pair, error) {
 	var order []s3Pair
 
 	for _, cells := range rows {
-		ms := sidTokenRe.FindAllStringSubmatch(cells[0], -1)
-		if len(ms) != 1 {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目の Sid が %d 個です（1つを期待）", cells[0], len(ms))
+		pairs, err := s3RowPairs(cells[0])
+		if err != nil {
+			return nil, err
 		}
 
-		as := addressTokenRe.FindAllStringSubmatch(cells[0], -1)
-		if len(as) == 0 {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目が address を名指しません", cells[0])
-		}
-
-		for _, a := range as {
-			p := s3Pair{address: a[1], sid: ms[0][1]}
+		for _, p := range pairs {
 			if slices.Contains(order, p) {
 				return nil, xerrors.Wrapf(errEvidence, "S3 object の表に %s の %s が2回あります", p.address, p.sid)
 			}
@@ -390,6 +439,37 @@ func s3Order(rows [][]string, d decl) ([]s3Pair, error) {
 		}
 	}
 
+	if err := checkS3Coverage(order, d); err != nil {
+		return nil, err
+	}
+
+	return order, nil
+}
+
+// s3RowPairs は、S3 object の表の行の1列目 cell が名指す Sid と address の対を、address の並びの順で返します。
+// Sid がちょうど1つでないか、address が無ければ errEvidence です。
+func s3RowPairs(cell string) ([]s3Pair, error) {
+	ms := sidTokenRe.FindAllStringSubmatch(cell, -1)
+	if len(ms) != 1 {
+		return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目の Sid が %d 個です（1つを期待）", cell, len(ms))
+	}
+
+	as := addressTokenRe.FindAllStringSubmatch(cell, -1)
+	if len(as) == 0 {
+		return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目が address を名指しません", cell)
+	}
+
+	pairs := make([]s3Pair, 0, len(as))
+	for _, a := range as {
+		pairs = append(pairs, s3Pair{address: a[1], sid: ms[0][1]})
+	}
+
+	return pairs, nil
+}
+
+// checkS3Coverage は、order の各対が宣言の s3_object_statements にちょうど1件あり、宣言の各組が order に在ることを
+// 検めます。外れれば errEvidence です。
+func checkS3Coverage(order []s3Pair, d decl) error {
 	for _, p := range order {
 		n := 0
 
@@ -400,31 +480,31 @@ func s3Order(rows [][]string, d decl) ([]s3Pair, error) {
 		}
 
 		if n != 1 {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の %s の %s の組が宣言に %d 件です（1件を期待）", p.address, p.sid, n)
+			return xerrors.Wrapf(errEvidence, "S3 object の表の %s の %s の組が宣言に %d 件です（1件を期待）", p.address, p.sid, n)
 		}
 	}
 
 	for _, c := range d.S3ObjectStatements {
 		if !slices.Contains(order, s3Pair{address: c.Address, sid: c.Sid}) {
-			return nil, xerrors.Wrapf(errEvidence, "宣言の s3_object_statements の %s の %s が S3 object の表にありません", c.Address, c.Sid)
+			return xerrors.Wrapf(errEvidence, "宣言の s3_object_statements の %s の %s が S3 object の表にありません", c.Address, c.Sid)
 		}
 	}
 
-	return order, nil
+	return nil
 }
 
-// comboCells は、組の address 以降のセルを返します。並びの各語はバッククォートで囲み、`・` でつなぐ。
+// comboCells は、組の address 以降のセルを返します。並びの各語はバッククォートで囲み、`, ` でつなぐ。
 func comboCells(c combo) string {
 	code := func(xs []string) string {
-		return "`" + strings.Join(xs, "`・`") + "`"
+		return "`" + strings.Join(xs, "`, `") + "`"
 	}
 
-	return fmt.Sprintf("`%s` | `%s` | %s | %s | なし |", c.Address, c.Sid, code(c.Actions), code(c.Resources))
+	return fmt.Sprintf("`%s` | `%s` | %s | %s | none |", c.Address, c.Sid, code(c.Actions), code(c.Resources))
 }
 
 func renderExceptions(order []string, d decl) []string {
 	out := []string{
-		"| 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| Row | Policy (address from github-oidc) | Sid | Action | Resource | Condition |",
 		"| --- | --- | --- | --- | --- | --- |",
 	}
 
@@ -439,7 +519,7 @@ func renderExceptions(order []string, d decl) []string {
 
 func renderS3(order []s3Pair, d decl) []string {
 	out := []string{
-		"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| Policy (address from github-oidc) | Sid | Action | Resource | Condition |",
 		"| --- | --- | --- | --- | --- |",
 	}
 

@@ -1,4 +1,4 @@
-# ADR-0303: IAM Access Analyzer の組織の外部アクセスの analyzer を、委任管理者の security の、使うリージョンに1つずつ置く
+# ADR-0303: Place one IAM Access Analyzer organization external access analyzer in each region in use of the delegated administrator security account
 
 - Status: Accepted
 - Date: 2026-12-12
@@ -7,106 +7,106 @@
 
 ## Context
 
-IAM Access Analyzer の外部アクセスの analyzer は、信頼の範囲（zone of trust）の外の主体へ、資源の resource-based policy が許すアクセスを finding にする。信頼の範囲は、アカウントか組織である。`account-baseline` は、各アカウントの、repository-wide/ADR-0209 決定2 の集合のすべてのリージョンに、アカウントを信頼の範囲にする analyzer を置く（account-baseline/ADR-0101）。その finding はそのアカウントの中にだけ在り、組織の中の別のアカウントへの共有も finding になる。組織の外への公開と共有を、組織を通して1か所で引く手段は、このリポジトリに無い。
+An IAM Access Analyzer external access analyzer turns into findings the access that a resource's resource-based policy allows to principals outside the zone of trust. The zone of trust is an account or an organization. `account-baseline` places, in every region of the set of repository-wide/ADR-0209 decision 2 in each account, an analyzer whose zone of trust is the account (account-baseline/ADR-0101). Its findings exist only inside that account, and sharing with another account inside the organization also becomes a finding. This repository has no means to query, in one place across the organization, exposure and sharing outside the organization.
 
-IAM User Guide は、組織を信頼の範囲にする analyzer を、管理アカウントか、IAM Access Analyzer の委任管理者が作ると書く（"The delegated administrator has permissions to create and manage analyzers within the organization."）。委任管理者は security のアカウントに指定している（`access-analyzer.amazonaws.com`。organization-baseline）。委任管理者が組織を離れるか、指定が外れると、その組織の analyzer は無効になり、finding も読めなくなる（"All analyzers in the account with the organization as the zone of trust move to a disabled state. The existing findings for these analyzers are also no longer accessible."）。組織の analyzer を作ると、IAM Access Analyzer は service-linked role `AWSServiceRoleForAccessAnalyzer` を組織の各アカウントに作る（"a service-linked role named `AWSServiceRoleForAccessAnalyzer` is created in each account of your organization."）。
+The IAM User Guide says that an analyzer whose zone of trust is the organization is created by the management account or by the IAM Access Analyzer delegated administrator ("The delegated administrator has permissions to create and manage analyzers within the organization."). The delegated administrator is designated as the security account (`access-analyzer.amazonaws.com`; organization-baseline). When the delegated administrator leaves the organization or its designation is removed, its organization analyzers become disabled and their findings can no longer be read ("All analyzers in the account with the organization as the zone of trust move to a disabled state. The existing findings for these analyzers are also no longer accessible."). When an organization analyzer is created, IAM Access Analyzer creates the service-linked role `AWSServiceRoleForAccessAnalyzer` in each account of the organization ("a service-linked role named `AWSServiceRoleForAccessAnalyzer` is created in each account of your organization.").
 
-IAM Access Analyzer はリージョンのサービスで、外部アクセスの analyzer は、置いたリージョンの資源だけを見る。IAM User Guide「What is IAM Access Analyzer?」は "To monitor all resources in your AWS environment, you must create an external access analyzer to enable IAM Access Analyzer in each Region where you're using supported AWS resources." と書く。IAM Access Analyzer API Reference の `CreateAnalyzer` は、組織あたり・リージョンあたり5つまでの analyzer を許す。
+IAM Access Analyzer is a regional service, and an external access analyzer sees only the resources in the region where it is placed. The IAM User Guide "What is IAM Access Analyzer?" says "To monitor all resources in your AWS environment, you must create an external access analyzer to enable IAM Access Analyzer in each Region where you're using supported AWS resources." `CreateAnalyzer` in the IAM Access Analyzer API Reference allows up to five analyzers per organization per region.
 
-料金の頁は、外部アクセスの analyzer を "An external access analyzer creates public and cross-account access findings for AWS resources." "This is provided at no additional charge." と書く。内部アクセスの analyzer は "you pay per resource monitored per Region per month"、未使用のアクセスの analyzer は "you pay per IAM role or IAM user per month" と書く。
+The pricing page describes the external access analyzer as "An external access analyzer creates public and cross-account access findings for AWS resources." "This is provided at no additional charge." It says that for the internal access analyzer "you pay per resource monitored per Region per month", and for the unused access analyzer "you pay per IAM role or IAM user per month".
 
-メンバーアカウントでは、`DenyUnusedRegions` が使うリージョンの外への要求を制限する。この文は `NotAction` の操作（`kms:*` など）、当該メンバーの CI の plan・apply role、立ち上げの中の当該メンバーの break-glass role、および `sts:AssumeRoot` の特権セッションを拒否の対象から外す。この文だけから、リージョン外での作成・共有や finding の閲覧の実効権限は決まらない。
+In member accounts, `DenyUnusedRegions` restricts requests outside the regions in use. This statement excludes from its deny the `NotAction` operations (`kms:*` and so on), that member's CI plan and apply roles, that member's break-glass role during bootstrap, and `sts:AssumeRoot` privileged sessions. This statement alone does not determine the effective permissions for creating or sharing outside the regions, or for viewing findings.
 
-AWS Provider 6.73.0 の `aws_accessanalyzer_analyzer` は、作成で `CreateAnalyzer` を、読み取りで `GetAnalyzer` を呼び、tag も `GetAnalyzer` の応答から取る。更新は tag だけで、削除は `DeleteAnalyzer` を呼ぶ。`analyzer_name` と `type` は置換の引数である。
+`aws_accessanalyzer_analyzer` in AWS Provider 6.73.0 calls `CreateAnalyzer` on create and `GetAnalyzer` on read, and also takes tags from the `GetAnalyzer` response. Update covers only tags, and delete calls `DeleteAnalyzer`. `analyzer_name` and `type` are replacement arguments.
 
-この ADR は、組織の analyzer をどこに、どの種類で置くかを決める。
+This ADR decides where and of what kind to place the organization analyzers.
 
 ## Decision
 
-1. 組織を信頼の範囲にする外部アクセスの analyzer（`type` が `ORGANIZATION`）を、security のアカウントの、使うリージョン（repository-wide/ADR-0209 決定8 の集合）のそれぞれに1つずつ置く（同 決定1）。名前はどのリージョンでも `<project>-organization-external` とする。analyzer 名は英字で始まるため、`project` の先頭を account-baseline と同じく英小文字に限る。configuration・archive rule・tag を書かない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定5）。
-2. 置くリージョンの集合は `modules/default-regions` の `used_by_partition` の、provider の partition の集合とする。集合を持たない partition では plan を止める（repository-wide/ADR-0209 決定3）。
-3. security の CI の apply の role に、作成（`access-analyzer:CreateAnalyzer`）を、plan と apply の role に読み取り（`access-analyzer:GetAnalyzer`）を与える。Resource は、使うリージョンのこの名前の analyzer の ARN に限る。同じ Action を account-baseline の analyzer が集合のすべてのリージョンで使うので、Action を拒む Deny を置かない（repository-wide/ADR-0209 決定4）。削除・tag の書き込み・archive rule の Action は与えない（deployment-identity/ADR-0201 (enumerated-permissions) 決定13・18）。組織の analyzer 用の文は、apply に `CreateAnalyzer`、plan と apply に `GetAnalyzer` を与える。この用途で Organizations の読み取りや `iam:CreateServiceLinkedRole` は追加しない。
-4. analyzer を、置換と削除から守る型（`plan.stateful_protection` の `aws_accessanalyzer_analyzer`）のまま扱う。消すときは人が消す。
-5. analyzer の状態は、所有者の読み取りの入口 `make setup-security-tooling-access-analyzer-check` が、使うリージョンごとに見る。使うリージョンの外は読まない。
+1. Place one external access analyzer whose zone of trust is the organization (`type` is `ORGANIZATION`) in each of the regions in use (the set of repository-wide/ADR-0209 decision 8) of the security account (decision 1 of the same). The name is `<project>-organization-external` in every region. Because analyzer names start with a letter, limit the first character of `project` to a lowercase letter, as in account-baseline. Do not write configuration, archive rules or tags (repository-wide/ADR-0204 (no-generic-escape-hatch) decision 5).
+2. The set of regions to place them in is the set for the provider's partition in `used_by_partition` of `modules/default-regions`. In a partition with no set, stop the plan (repository-wide/ADR-0209 decision 3).
+3. Give the security CI apply role creation (`access-analyzer:CreateAnalyzer`), and give the plan and apply roles reading (`access-analyzer:GetAnalyzer`). The Resource is limited to the ARNs of the analyzers of this name in the regions in use. The account-baseline analyzers use the same Actions in every region of the set, so do not place a Deny that denies the Actions (repository-wide/ADR-0209 decision 4). Do not give the Actions for deletion, tag writes or archive rules (deployment-identity/ADR-0201 (enumerated-permissions) decisions 13 and 18). The statements for the organization analyzer give `CreateAnalyzer` to apply and `GetAnalyzer` to plan and apply. For this purpose, do not add Organizations reads or `iam:CreateServiceLinkedRole`.
+4. Keep the analyzer as a type protected from replacement and deletion (`aws_accessanalyzer_analyzer` in `plan.stateful_protection`). When it is deleted, a human deletes it.
+5. The owner's read entry point `make setup-security-tooling-access-analyzer-check` checks the analyzer's state per region in use. It does not read outside the regions in use.
 
-## 範囲に入れないもの
+## Out of scope
 
-- 組織の内部アクセスの analyzer（`ORGANIZATION_INTERNAL_ACCESS`）と、組織の未使用のアクセスの analyzer（`ORGANIZATION_UNUSED_ACCESS`）。どちらも課金される（料金の頁）。置く変更は、費用の見積もりと、この ADR の改定を伴う
-- 使うリージョンの外の組織の analyzer。そのリージョンの資源の外部アクセスは、この組織の analyzer の監視対象外とする。
-- archive rule・finding の通知・finding の書き出し・analyzer の tag
-- `account-baseline` のアカウントの analyzer の配置と範囲（account-baseline/ADR-0101 が持つ）
+- The organization internal access analyzer (`ORGANIZATION_INTERNAL_ACCESS`) and the organization unused access analyzer (`ORGANIZATION_UNUSED_ACCESS`). Both are charged (pricing page). A change that places them comes with a cost estimate and a revision of this ADR
+- Organization analyzers outside the regions in use. External access to resources in those regions is outside the monitoring of this organization analyzer.
+- Archive rules, finding notifications, finding export and analyzer tags
+- The placement and scope of the `account-baseline` account analyzers (account-baseline/ADR-0101 owns them)
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 組織の analyzer を、決定2 の集合（既定で有効な全リージョン）に置く
+### Option A: Place organization analyzers in the set of decision 2 (all regions enabled by default)
 
-アカウントの analyzer と同じ範囲で、IAM User Guide の "each Region where you're using supported AWS resources" を、使わないリージョンにも当てる形である。この案では、SCP が要求を制限するリージョンにも組織の analyzer を置き、そのリージョンの対応資源を分析対象に加える。CI の role の Resource が集合の17リージョンに広がる。
+This has the same scope as the account analyzers, and applies the IAM User Guide's "each Region where you're using supported AWS resources" to unused regions as well. In this option, organization analyzers are also placed in regions where the SCP restricts requests, and the supported resources of those regions are added to the analysis. The Resource of the CI role widens to the 17 regions of the set.
 
-### 案B: 組織の analyzer を置かない
+### Option B: Do not place an organization analyzer
 
-アカウントの analyzer だけで、組織の外への公開と共有を、アカウントごとに引く。組織の中の共有も finding になり、組織の外へのものと区別するには、アカウントごとに読む。
+Only the account analyzers are used, and exposure and sharing outside the organization are queried per account. Sharing inside the organization also becomes a finding, and distinguishing it from sharing outside the organization requires reading per account.
 
-### 案C: 管理アカウントに置く
+### Option C: Place it in the management account
 
-IAM User Guide は管理アカウントにも作れると書く。security-tooling/ADR-0001 は、組織の検知を security の委任管理者で持つと決めている。
+The IAM User Guide says it can also be created in the management account. security-tooling/ADR-0001 decides that organization detection is held with the security delegated administrator.
 
-### 評価
+### Evaluation
 
-| 観点 | 採用案 | 案A | 案B | 案C |
+| Aspect | Adopted option | Option A | Option B | Option C |
 | --- | --- | --- | --- | --- |
-| Security | 使うリージョンの組織の外への公開と共有を1か所で引く | 使うリージョンの外の対応資源も、組織を信頼の範囲とする分析の対象に含む。 | 組織の外へのものをアカウントごとに引く | 管理アカウントに検知の構成物が増える |
-| Cost | 掛からない（料金の頁） | 掛からない | 掛からない | 掛からない |
-| Testability | Unit Test・Policy Test・入口の Go のテスト | 同じ | 足す検査は無い | 管理アカウントの root に検査が要る |
-| Scope Control | `security-tooling` と security の CI の role | CI の role の Resource が17リージョンに広がる | 無い | security-tooling/ADR-0001 に反する |
+| Security | Exposure and sharing outside the organization in the regions in use are queried in one place | Supported resources outside the regions in use are also included in the analysis with the organization as the zone of trust. | Exposure and sharing outside the organization are queried per account | Detection components increase in the management account |
+| Cost | None (pricing page) | None | None | None |
+| Testability | Unit Test, Policy Test, the entry point's Go tests | Same | No check is added | Checks are needed in the management account's root |
+| Scope Control | `security-tooling` and the security CI role | The CI role's Resource widens to 17 regions | None | Contradicts security-tooling/ADR-0001 |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 使うリージョンの外の資源の外部アクセスの finding
-- security の CI による、組織の analyzer の削除と置換
-- 内部アクセスと未使用のアクセスの分析
+- External access findings for resources outside the regions in use
+- Deletion and replacement of the organization analyzers by the security CI
+- Internal access and unused access analysis
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること（reference と env の plan と、入口の Go のテストの上の保証）
-  - analyzer が使うリージョンのそれぞれにちょうど1つで、type が `ORGANIZATION` で、名前が `<project>-organization-external` で、configuration と tag を書かないこと（Unit Test）
-  - security の CI の role の作成と読み取りの Resource が、使うリージョンのこの名前の analyzer の ARN だけで、削除と tag の書き込みを持たないこと（deployment-identity の Unit Test）。CI の role の Allow が名指すリージョンが使うリージョンに限られること（`PLAN-REGION-08`）。`PLAN-REGION-09`: 対象の security の policy がある plan で、管理用 policy 名から `project` を、workload policy の ARN から partition とアカウントを読む。読めなければ違反とする。対応 partition では、対象の作成用・読み取り用 policy ごとに、宣言した Sid の Allow がちょうど1文、Action が所定の1つ、Condition が無く、Resource がその partition・アカウント・名前の使うリージョン全件の ARN と重複なく一致することを検査する。検査対象 role の読み取れた policy では、同名 analyzer に当たりうる他の Allow についても、Action・Resource の wildcard と policy 変数を考慮し、対象 ARN 外を含む文を違反とする。非対応 partition では、対象 policy の宣言 Sid の Allow または同名 analyzer の作成・読み取りに当たる Allow を違反とする。`PLAN-REGION-10`: `deployment_identity.organization_analyzer` の宣言の形を検査する。`name_suffix` と `policy_suffix` は `^-[a-z0-9-]+$`、`statements` のキーは `security_tooling` と `security_tooling_read` の2つで、各値は文字列の `sid` と `action` だけを持つ。欠落・型違い・余分なキーを違反とする。
-  - analyzer の削除と置換の plan が `PLAN-STATE-01` で落ちること
-  - 入口が、使うリージョンの外を読まず、書き込まず、0件・2件以上・type の違い・`ACTIVE` でない状態・読めない一覧を `❌` にすること（`scripts/aws/setup` の Go のテスト）
-- 保証しないこと
-  - security の apply role には、他の構成物のために、上記の条件付き SLR 作成と、Organizations の `ListAccounts`・`ListAWSServiceAccessForOrganization`・`ListDelegatedAdministrators`・`DescribeOrganization` の Allow がある。初回 apply で作成が成功した場合に確認できるのは、その時点の SLR・委任設定・実効権限の下で作成できたことまでである。成功だけでは、使用した個々の権限や `CreateAnalyzer` 単独での充足は特定できない
-  - 組織の各アカウントに service-linked role が作られ、analyzer が `ACTIVE` になること（入口を打った時点の状態だけが分かる）
-  - 組織の各アカウントの資源の外部アクセスが、実際に finding になること
-  - 使うリージョンの外の資源の外部アクセス。`DenyUnusedRegions` の拒否対象から外れる要求による共有も含む。
-  - finding が人に知らされること。通知は置かない
-  - SCP が、security のアカウントで analyzer を守ること。`deny-baseline-stop` は CI の apply の role の外の `DeleteAnalyzer` を拒むが、CI の apply の role の誤用と、SCP の効かない主体は守らない
+- Guaranteed (guarantees on the reference and env plans and on the entry point's Go tests)
+  - That there is exactly one analyzer in each region in use, its type is `ORGANIZATION`, its name is `<project>-organization-external`, and it writes no configuration or tags (Unit Test)
+  - That the Resource of the security CI role's creation and read is only the ARNs of the analyzers of this name in the regions in use, and that the role holds no deletion or tag writes (deployment-identity Unit Test). That the regions named by the CI role's Allows are limited to the regions in use (`PLAN-REGION-08`). `PLAN-REGION-09`: in a plan that has the target security policies, it reads `project` from the management policy name, and the partition and account from the ARN of the workload policy. If it cannot read them, it reports a violation. In a supported partition, for each target creation and read policy, it checks that there is exactly one Allow statement with the declared Sid, that its Action is the one prescribed, that it has no Condition, and that its Resource matches, without duplicates, the ARNs for all regions in use of that partition, account and name. In the readable policies of the checked roles, it also examines other Allows that can match an analyzer of the same name, taking wildcards in Action and Resource and policy variables into account, and reports a statement that includes anything outside the target ARNs as a violation. In an unsupported partition, it reports as a violation an Allow with a declared Sid of the target policies, or an Allow that matches creating or reading an analyzer of the same name. `PLAN-REGION-10`: it checks the shape of the `deployment_identity.organization_analyzer` declaration. `name_suffix` and `policy_suffix` are `^-[a-z0-9-]+$`, the keys of `statements` are the two `security_tooling` and `security_tooling_read`, and each value holds only the strings `sid` and `action`. A missing key, a wrong type or an extra key is a violation.
+  - That a plan that deletes or replaces the analyzer fails on `PLAN-STATE-01`
+  - That the entry point does not read outside the regions in use, does not write, and reports zero, two or more, a different type, a state other than `ACTIVE`, and an unreadable list as `❌` (the Go tests of `scripts/aws/setup`)
+- Not guaranteed
+  - The security apply role has, for other components, the conditional SLR creation above and Allows for the Organizations `ListAccounts`, `ListAWSServiceAccessForOrganization`, `ListDelegatedAdministrators` and `DescribeOrganization`. If creation succeeds in the first apply, what is confirmed is only that it could be created under the SLR, delegation settings and effective permissions at that time. Success alone does not identify the individual permissions used, or whether `CreateAnalyzer` alone suffices
+  - That the service-linked role is created in each account of the organization and the analyzer becomes `ACTIVE` (only the state at the time the entry point is run is known)
+  - That external access to resources in each account of the organization actually becomes findings
+  - External access to resources outside the regions in use. This includes sharing by requests excluded from the deny of `DenyUnusedRegions`.
+  - That findings are made known to humans. No notification is placed
+  - That an SCP protects the analyzer in the security account. `deny-baseline-stop` denies `DeleteAnalyzer` outside the CI apply role, but does not protect against misuse of the CI apply role or against principals SCPs do not apply to
 
-## 検証方法
+## Verification
 
-| 決定 | Unit Test（`terraform test`、mock の plan） | Policy Test | plan の外 |
+| Decision | Unit Test (`terraform test`, mock plan) | Policy Test | Outside the plan |
 | --- | --- | --- | --- |
-| 1 | `internal/access-analyzer/tests/`: リージョンごとに1つ、同じ名前の `ORGANIZATION`、configuration と tag が無いこと、名前の規則の境界。`tests/access_analyzer.tftest.hcl`: 使うリージョンにちょうど1つずつ、名前 `<project>-organization-external` | — | 実際に `ACTIVE` であることは、入口（決定5） |
-| 2 | `tests/access_analyzer.tftest.hcl`: provider の region が東京・us-east-1・eu-west-1 のときの集合、集合を持たない partition で plan が止まること | — | — |
-| 3 | deployment-identity の `permissions*.tftest.hcl`: security の作成と読み取りの文の完全一致（使うリージョンの ARN）、provider の region が us-east-1 のときの ARN、使うリージョンを持たない partition と security でない env に文が無いこと、削除と tag の書き込みが無いこと | `PLAN-REGION-08`: CI の role の Allow が名指すリージョンが使うリージョンに限られる。`PLAN-REGION-09`: 対象の security の policy がある plan で、管理用 policy 名から `project` を、workload policy の ARN から partition とアカウントを読む。読めなければ違反とする。対応 partition では、対象の作成用・読み取り用 policy ごとに、宣言した Sid の Allow がちょうど1文、Action が所定の1つ、Condition が無く、Resource がその partition・アカウント・名前の使うリージョン全件の ARN と重複なく一致することを検査する。検査対象 role の読み取れた policy では、同名 analyzer に当たりうる他の Allow についても、Action・Resource の wildcard と policy 変数を考慮し、対象 ARN 外を含む文を違反とする。非対応 partition では、対象 policy の宣言 Sid の Allow または同名 analyzer の作成・読み取りに当たる Allow を違反とする。`PLAN-REGION-10`: `deployment_identity.organization_analyzer` の宣言の形を検査する。`name_suffix` と `policy_suffix` は `^-[a-z0-9-]+$`、`statements` のキーは `security_tooling` と `security_tooling_read` の2つで、各値は文字列の `sid` と `action` だけを持つ。欠落・型違い・余分なキーを違反とする。 | 実際の作成は最初の apply |
-| 4 | — | `plan.stateful_protection` の保護の型の宣言 | — |
-| 5 | — | — | `scripts/aws/setup` の Go のテスト（判定、使うリージョンの外を読まないこと、書き込まないこと、宣言の形の崩れで止まること） |
+| 1 | `internal/access-analyzer/tests/`: one per region, `ORGANIZATION` with the same name, no configuration or tags, the boundaries of the naming rule. `tests/access_analyzer.tftest.hcl`: exactly one in each region in use, named `<project>-organization-external` | — | That it is actually `ACTIVE` is checked by the entry point (decision 5) |
+| 2 | `tests/access_analyzer.tftest.hcl`: the set when the provider's region is Tokyo, us-east-1 or eu-west-1, and that the plan stops in a partition with no set | — | — |
+| 3 | deployment-identity `permissions*.tftest.hcl`: exact match of the security creation and read statements (the ARNs of the regions in use), the ARNs when the provider's region is us-east-1, no statements in a partition with no regions in use or in a non-security env, and no deletion or tag writes | `PLAN-REGION-08`: the regions named by the CI role's Allows are limited to the regions in use. `PLAN-REGION-09`: in a plan that has the target security policies, it reads `project` from the management policy name, and the partition and account from the ARN of the workload policy. If it cannot read them, it reports a violation. In a supported partition, for each target creation and read policy, it checks that there is exactly one Allow statement with the declared Sid, that its Action is the one prescribed, that it has no Condition, and that its Resource matches, without duplicates, the ARNs for all regions in use of that partition, account and name. In the readable policies of the checked roles, it also examines other Allows that can match an analyzer of the same name, taking wildcards in Action and Resource and policy variables into account, and reports a statement that includes anything outside the target ARNs as a violation. In an unsupported partition, it reports as a violation an Allow with a declared Sid of the target policies, or an Allow that matches creating or reading an analyzer of the same name. `PLAN-REGION-10`: it checks the shape of the `deployment_identity.organization_analyzer` declaration. `name_suffix` and `policy_suffix` are `^-[a-z0-9-]+$`, the keys of `statements` are the two `security_tooling` and `security_tooling_read`, and each value holds only the strings `sid` and `action`. A missing key, a wrong type or an extra key is a violation. | The actual creation is the first apply |
+| 4 | — | The declaration of the protected type in `plan.stateful_protection` | — |
+| 5 | — | — | The Go tests of `scripts/aws/setup` (the judgment, not reading outside the regions in use, not writing, stopping on a malformed declaration) |
 
-- Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記録する。**残る観測は、Integration Test の代わりにならない**
+- Integration Test and E2E Test do not run against the real environment (repository-wide/ADR-0401 (testing-policy) decision 5). Record the observations that remain besides plan, promotion apply and drift, and the failure modes they do not see, in the format of decision 12 of the same. **The remaining observations are no substitute for Integration Test**
 
-    | 故障モード | 残る観測 |
+    | Failure mode | Remaining observation |
     | --- | --- |
-    | 委任管理者の CI の role から作れないこと | security への最初の apply（CloudTrail の event history） |
-    | analyzer が `DISABLED`・`FAILED` になること | 入口 `make setup-security-tooling-access-analyzer-check`（打った時点の状態だけ） |
-    | 作成の後の drift | env の root の定期の drift の検出 |
+    | It cannot be created from the delegated administrator's CI role | The first apply to security (CloudTrail event history) |
+    | The analyzer becomes `DISABLED` or `FAILED` | The entry point `make setup-security-tooling-access-analyzer-check` (only the state at the time it is run) |
+    | Drift after creation | Scheduled drift detection of the env root |
 
-## 影響
+## Consequences
 
-- security の CI の plan と apply の role は、使うリージョンの組織の analyzer の読み取りを、apply の role は作成を持つ（deployment-identity/ADR-0201 決定13）
-- 組織の analyzer を消すか名前を変えるときは、人が security の主体で消す。`deny-baseline-stop` が Security の OU に付いている間は、先に SCP の文を改める
+- The security CI plan and apply roles hold reading of the organization analyzers in the regions in use, and the apply role holds creation (deployment-identity/ADR-0201 decision 13)
+- To delete or rename an organization analyzer, a human deletes it with a security principal. While `deny-baseline-stop` is attached to the Security OU, revise the SCP statement first
 
-## 見直し条件
+## Conditions for revisiting
 
-- 最初の apply が、Organizations の読み取りか service-linked role の作成の不足で落ちたとき（CloudTrail で確かめてから、その Action を足す）
-- 内部アクセスか未使用のアクセスの分析が要るとき（費用を見積もる）
-- 使うリージョンを増やすとき
-- finding の通知か書き出しが要るとき
-- 共通の tag の入力が配線されたとき
+- When the first apply fails for lack of Organizations reads or service-linked role creation (confirm in CloudTrail, then add that Action)
+- When internal access or unused access analysis is needed (estimate the cost)
+- When the regions in use are expanded
+- When finding notification or export is needed
+- When common tag input is wired

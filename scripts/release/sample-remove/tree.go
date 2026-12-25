@@ -74,27 +74,41 @@ func treeCoverage(decl checksdecl.Decl) error {
 		if !ok {
 			return xerrors.Wrap(errMissingCheck, name)
 		}
-		if len(c.Paths) == 0 && len(tree.Paths) > 0 {
-			return xerrors.Wrapf(errTreeAlways, "%s は常に走るのに、%s は paths を持ちます", name, treeCheck)
-		}
-		for _, f := range sourceInputs[name] {
-			if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(g string) bool { return checksdecl.MatchGlob(g, f) }) {
-				return xerrors.Wrapf(errSourcePaths, "%s の paths が %s に当たりません", name, f)
-			}
+		if err := sourceCoverage(name, c, tree); err != nil {
+			return err
 		}
 		want = append(want, c.Paths...)
 	}
 	if len(tree.Paths) == 0 {
 		return nil
 	}
-	var missing []string
-	for _, p := range append(want, treeExtras...) {
-		if !slices.Contains(tree.Paths, p) && !slices.Contains(missing, p) {
-			missing = append(missing, p)
-		}
-	}
-	if len(missing) > 0 {
+	if missing := missingPaths(tree.Paths, append(want, treeExtras...)); len(missing) > 0 {
 		return xerrors.Wrapf(errTreePaths, "%s の paths に %s がありません", treeCheck, strings.Join(missing, "・"))
 	}
 	return nil
+}
+
+// sourceCoverage は、treeSources の検査 name（宣言は c）が常に走るなら treeCheck の検査 tree も常に走り、c の paths が
+// name の sourceInputs をすべて覆うことを確かめます。
+func sourceCoverage(name string, c, tree checksdecl.Check) error {
+	if len(c.Paths) == 0 && len(tree.Paths) > 0 {
+		return xerrors.Wrapf(errTreeAlways, "%s は常に走るのに、%s は paths を持ちます", name, treeCheck)
+	}
+	for _, f := range sourceInputs[name] {
+		if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(g string) bool { return checksdecl.MatchGlob(g, f) }) {
+			return xerrors.Wrapf(errSourcePaths, "%s の paths が %s に当たりません", name, f)
+		}
+	}
+	return nil
+}
+
+// missingPaths は、want のうち have に無い path を、重ねずに現れた順で返します。
+func missingPaths(have, want []string) []string {
+	var missing []string
+	for _, p := range want {
+		if !slices.Contains(have, p) && !slices.Contains(missing, p) {
+			missing = append(missing, p)
+		}
+	}
+	return missing
 }

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,52 +58,61 @@ type gitIndex struct{ root string }
 // 役割と plan_env は見ない —— gate 越しにする検査はどちらも持たない。宣言に検査が無いか、workflow が index に通常の
 // ファイルとして無ければ誤りにする。
 func ciCovers(idx indexReader, ciName string, files []string) (bool, string, error) {
-	entries, err := idx.entries()
+	entries, decl, err := indexDecl(idx)
 	if err != nil {
 		return false, "", err
+	}
+
+	i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == ciName })
+	if i < 0 {
+		return false, "", xerrors.Wrap(errCheckUndeclared, ciName)
+	}
+
+	c := decl.Checks[i]
+
+	wf := workflowsDir + "/" + c.Workflow
+	if e, ok := entries[wf]; !ok || !e.regular() {
+		return false, "", xerrors.Wrap(errWorkflowMissing, wf+" が index に通常のファイルとしてありません")
+	}
+
+	return len(c.Paths) == 0 || anyPathMatches(c.Paths, files), c.Workflow, nil
+}
+
+// indexDecl は、index の項と、index の checks.json を読んだ宣言を返します。checks.json が index に通常のファイルとして
+// 無ければ誤りにする。
+func indexDecl(idx indexReader) (map[string]indexEntry, checksdecl.Decl, error) {
+	entries, err := idx.entries()
+	if err != nil {
+		return nil, checksdecl.Decl{}, err
 	}
 
 	declEntry, ok := entries[checksdecl.File]
 	if !ok || !declEntry.regular() {
-		return false, "", xerrors.Wrap(errIndexEntry, checksdecl.File+" が index に通常のファイルとしてありません")
+		return nil, checksdecl.Decl{}, xerrors.Wrap(errIndexEntry, checksdecl.File+" が index に通常のファイルとしてありません")
 	}
 
 	raw, err := idx.blob(declEntry.blob, maxDecl)
 	if err != nil {
-		return false, "", err
+		return nil, checksdecl.Decl{}, err
 	}
 
 	decl, err := checksdecl.Parse(raw)
 	if err != nil {
-		return false, "", err
+		return nil, checksdecl.Decl{}, err
 	}
 
-	for _, c := range decl.Checks {
-		if c.Name != ciName {
-			continue
-		}
+	return entries, decl, nil
+}
 
-		wf := workflowsDir + "/" + c.Workflow
-		if e, ok := entries[wf]; !ok || !e.regular() {
-			return false, "", xerrors.Wrap(errWorkflowMissing, wf+" が index に通常のファイルとしてありません")
+// anyPathMatches は、files のどれかが paths の glob のどれかに当たるかを返します。
+func anyPathMatches(paths, files []string) bool {
+	for _, f := range files {
+		if slices.ContainsFunc(paths, func(p string) bool { return checksdecl.MatchGlob(p, f) }) {
+			return true
 		}
-
-		if len(c.Paths) == 0 {
-			return true, c.Workflow, nil
-		}
-
-		for _, f := range files {
-			for _, p := range c.Paths {
-				if checksdecl.MatchGlob(p, f) {
-					return true, c.Workflow, nil
-				}
-			}
-		}
-
-		return false, c.Workflow, nil
 	}
 
-	return false, "", xerrors.Wrap(errCheckUndeclared, ciName)
+	return false
 }
 
 // entries は、index の checks.json と workflow の置き場の項を、パスで引ける表で返します。
