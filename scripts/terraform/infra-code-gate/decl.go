@@ -232,30 +232,42 @@ func requiredJobs(repo, checksPath string) (checksdecl.Decl, []string, []lintrep
 		findings []lintreport.Finding
 	)
 	for _, w := range workflows {
-		p := gateWorkflowDir + "/" + w
-		b, err := os.ReadFile(filepath.Clean(filepath.Join(repo, p)))
+		ids, unreachable, err := workflowJobs(repo, w)
 		if err != nil {
-			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
+			return checksdecl.Decl{}, nil, nil, err
 		}
-		var doc struct {
-			On   yaml.Node `yaml:"on"`
-			Jobs yaml.Node `yaml:"jobs"`
-		}
-		if err := yaml.Unmarshal(b, &doc); err != nil {
-			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
-		}
-		if doc.Jobs.Kind != yaml.MappingNode {
-			return checksdecl.Decl{}, nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
-		}
-		if !hasEvent(&doc.On, "pull_request") && !hasEvent(&doc.On, "workflow_call") {
-			findings = append(findings, lintreport.Finding{File: p, Line: 1, Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、その job は必須の検査になりません"})
-			continue
-		}
-		for i := 0; i+1 < len(doc.Jobs.Content); i += 2 {
-			jobs = append(jobs, doc.Jobs.Content[i].Value)
-		}
+		jobs = append(jobs, ids...)
+		findings = append(findings, unreachable...)
 	}
 	return decl, jobs, findings, nil
+}
+
+// workflowJobs は、workflow のファイル w（[gateWorkflowDir] の下の名前）の job の id を宣言の順に返します。pull_request も
+// workflow_call も持たなければ、job を返さずに違反を返す。読めないことと jobs: が mapping でないことは errWorkflow にします。
+func workflowJobs(repo, w string) ([]string, []lintreport.Finding, error) {
+	p := gateWorkflowDir + "/" + w
+	b, err := os.ReadFile(filepath.Clean(filepath.Join(repo, p)))
+	if err != nil {
+		return nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
+	}
+	var doc struct {
+		On   yaml.Node `yaml:"on"`
+		Jobs yaml.Node `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(b, &doc); err != nil {
+		return nil, nil, xerrors.Wrapf(errWorkflow, pathCauseFormat, p, err)
+	}
+	if doc.Jobs.Kind != yaml.MappingNode {
+		return nil, nil, xerrors.Wrapf(errWorkflow, "%s: jobs: が mapping ではありません", p)
+	}
+	if !hasEvent(&doc.On, "pull_request") && !hasEvent(&doc.On, "workflow_call") {
+		return nil, []lintreport.Finding{{File: p, Line: 1, Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、その job は必須の検査になりません"}}, nil
+	}
+	var jobs []string
+	for i := 0; i+1 < len(doc.Jobs.Content); i += 2 {
+		jobs = append(jobs, doc.Jobs.Content[i].Value)
+	}
+	return jobs, nil, nil
 }
 
 // hasEvent は、workflow の on: の値（単一値・配列・マッピング）が event を含むかを返します。

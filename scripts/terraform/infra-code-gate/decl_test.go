@@ -584,6 +584,46 @@ func Test_requiredJobs(t *testing.T) {
 	}
 }
 
+func Test_workflowJobs(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, body string) string {
+		t.Helper()
+		repo := t.TempDir()
+		writeFile(t, filepath.Join(repo, gateWorkflowDir, "a.yaml"), body)
+		return repo
+	}
+
+	t.Run("pull_request か workflow_call を持てば、job の id を宣言の順に返す", func(t *testing.T) {
+		t.Parallel()
+		for _, on := range []string{"pull_request", "workflow_call"} {
+			jobs, findings, err := workflowJobs(write(t, "on: "+on+"\njobs:\n  z:\n    runs-on: x\n  a:\n    runs-on: x\n"), "a.yaml")
+			require.NoError(t, err, on)
+			assert.Empty(t, findings, on)
+			assert.Equal(t, []string{"z", "a"}, jobs, on)
+		}
+	})
+
+	t.Run("どちらも持たなければ、job を返さずに違反を返す", func(t *testing.T) {
+		t.Parallel()
+		jobs, findings, err := workflowJobs(write(t, "on: push\njobs:\n  a:\n    runs-on: x\n"), "a.yaml")
+		require.NoError(t, err)
+		assert.Empty(t, jobs)
+		require.Len(t, findings, 1)
+		assert.Equal(t, ".github/workflows/a.yaml", findings[0].File)
+	})
+
+	t.Run("無い・解釈できない・jobs: が mapping でないならエラー", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := workflowJobs(t.TempDir(), "a.yaml")
+		require.ErrorIs(t, err, errWorkflow)
+		for _, body := range []string{"on: [\n", "on: pull_request\njobs: x\n", "on: pull_request\n"} {
+			_, _, err := workflowJobs(write(t, body), "a.yaml")
+			require.ErrorIs(t, err, errWorkflow, body)
+		}
+	})
+}
+
 func Test_hasEvent(t *testing.T) {
 	t.Parallel()
 

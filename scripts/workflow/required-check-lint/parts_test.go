@@ -173,6 +173,57 @@ func Test_waitsFor(t *testing.T) {
 	}
 }
 
+func Test_jobPartRefs(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]string{"b:one": checksdecl.PartSelection("b", "one")}
+	job := func(t *testing.T, body string) wfJob {
+		t.Helper()
+		d := parsed(t, "a.yaml", "on: push\njobs:\n  a:\n    runs-on: x\n"+body)
+		require.Len(t, d.jobs, 1)
+		return d.jobs[0]
+	}
+	step := func(part, rest string) string {
+		return "      - if: \"x && " + checksdecl.PartSelection("b", part) + "\"\n" + rest
+	}
+	const run = "        id: s\n        run: y\n"
+
+	t.Run("選びの job を待ち、宣言の部分を選ぶ step なら、その部分を返して違反は無い", func(t *testing.T) {
+		t.Parallel()
+		refs, problems := jobPartRefs(job(t, "    needs: select\n    steps:\n"+step("one", run)), want)
+		assert.Equal(t, []string{"b:one"}, refs)
+		assert.Empty(t, problems)
+	})
+
+	t.Run("run の無い step の部分は返さないが、選びの job を待たないことは違反にする", func(t *testing.T) {
+		t.Parallel()
+		j := job(t, "    steps:\n"+step("one", "        id: s\n        uses: y\n"))
+		refs, problems := jobPartRefs(j, want)
+		assert.Empty(t, refs)
+		require.Len(t, problems, 1)
+		assert.Equal(t, j.line, problems[0].line)
+		assert.Contains(t, problems[0].msg, "job `a` が選びを読みますが、needs: に `select` がありません")
+	})
+
+	t.Run("宣言に無い部分を選ぶ step は、その行の違反にして、後の step の部分は返す", func(t *testing.T) {
+		t.Parallel()
+		refs, problems := jobPartRefs(job(t, "    needs: select\n    steps:\n"+step("two", run)+step("one", run)), want)
+		assert.Equal(t, []string{"b:one"}, refs)
+		require.Len(t, problems, 1)
+		assert.Equal(t, 7, problems[0].line)
+		assert.Contains(t, problems[0].msg, "宣言に無い部分 `b:two`")
+	})
+
+	t.Run("選びを読まない job と steps の無い job は、何も返さない", func(t *testing.T) {
+		t.Parallel()
+		for _, body := range []string{"    steps:\n      - run: y\n", ""} {
+			refs, problems := jobPartRefs(job(t, body), want)
+			assert.Empty(t, refs, body)
+			assert.Empty(t, problems, body)
+		}
+	})
+}
+
 func Test_stepPartRef(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{"b:one": checksdecl.PartSelection("b", "one")}

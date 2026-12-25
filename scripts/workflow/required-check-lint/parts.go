@@ -62,22 +62,12 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 	}
 	seen := map[string]bool{}
 	for _, j := range d.jobs {
-		_, steps := lookup(j.node, "steps")
-		if steps == nil || steps.Kind != yaml.SequenceNode {
-			continue
+		refs, problems := jobPartRefs(j, want)
+		for _, p := range problems {
+			add(p.line, "%s", p.msg)
 		}
-		reads := false
-		for _, st := range steps.Content {
-			ref, line, msg := stepPartRef(st, want)
-			if msg != "" {
-				add(line, "%s", msg)
-			} else if ref != "" && runStep(st) {
-				seen[ref] = true
-			}
-			reads = reads || ref != ""
-		}
-		if reads && !waitsFor(j, checksdecl.SelectJob) {
-			add(j.line, "job `%s` が選びを読みますが、needs: に `%s` がありません。選びがいつも空になり、全部を走らせます", j.id, checksdecl.SelectJob)
+		for _, ref := range refs {
+			seen[ref] = true
 		}
 	}
 	for _, ref := range sortedKeys(want) {
@@ -86,6 +76,35 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 		}
 	}
 	return findings
+}
+
+// partProblem は、部分の選びの違反の行と理由の文。
+type partProblem struct {
+	line int
+	msg  string
+}
+
+// jobPartRefs は、job j の id と run を持つ step が選ぶ部分の字面と、選びの違反を返します。want は [stepPartRef] と同じ。
+// 選びを読む step があるのに選びの job を直に待たないことも、違反として返す。
+func jobPartRefs(j wfJob, want map[string]string) (refs []string, problems []partProblem) {
+	_, steps := lookup(j.node, "steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil, nil
+	}
+	reads := false
+	for _, st := range steps.Content {
+		ref, line, msg := stepPartRef(st, want)
+		if msg != "" {
+			problems = append(problems, partProblem{line: line, msg: msg})
+		} else if ref != "" && runStep(st) {
+			refs = append(refs, ref)
+		}
+		reads = reads || ref != ""
+	}
+	if reads && !waitsFor(j, checksdecl.SelectJob) {
+		problems = append(problems, partProblem{line: j.line, msg: fmt.Sprintf("job `%s` が選びを読みますが、needs: に `%s` がありません。選びがいつも空になり、全部を走らせます", j.id, checksdecl.SelectJob)})
+	}
+	return refs, problems
 }
 
 // stepPartRef は、step st の if: が選びを読むなら、それが選ぶ部分の字面を返します。if: が宣言の部分（want: 字面 →
