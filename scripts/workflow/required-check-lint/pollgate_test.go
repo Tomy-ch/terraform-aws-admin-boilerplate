@@ -11,41 +11,40 @@ import (
 	"scripts/lib/lintreport"
 )
 
-const pollGateSrc = `on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-concurrency:
-  group: pr-gate-${{ github.ref }}
-  cancel-in-progress: true
-jobs:
-  gate:
-    runs-on: x
-    timeout-minutes: 70
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@x
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@x
-        with:
-          go-version-file: scripts/go.mod
-          cache: true
-          cache-dependency-path: scripts/go.sum
-      - uses: ./.github/actions/go-modules
-        with:
-          cache: "false"
-      - name: Judge
-        env:
-          MERGE_SHA: ${{ github.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_REF: ${{ github.base_ref }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: make ci-gate-poll RUNNER_MODE=host
-`
+const pollGateSrc = "on:\n" +
+	"  pull_request:\n" +
+	"    types: [opened, synchronize, reopened, edited]\n" +
+	"concurrency:\n" +
+	"  group: pr-gate-${{ github.ref }}\n" +
+	"  cancel-in-progress: true\n" +
+	"jobs:\n" +
+	"  gate:\n" +
+	"    runs-on: x\n" +
+	"    timeout-minutes: 70\n" +
+	"    permissions:\n" +
+	"      actions: read\n" +
+	"      contents: read\n" +
+	"    steps:\n" +
+	"      - name: Checkout\n" +
+	"        uses: actions/checkout@x\n" +
+	"        with:\n" +
+	"          fetch-depth: 0\n" +
+	"          persist-credentials: false\n" +
+	"      - uses: actions/setup-go@x\n" +
+	"        with:\n" +
+	"          go-version-file: scripts/go.mod\n" +
+	"          cache: true\n" +
+	"          cache-dependency-path: scripts/go.sum\n" +
+	"      - uses: ./.github/actions/go-modules\n" +
+	"        with:\n" +
+	"          cache: \"false\"\n" +
+	"      - name: Judge\n" +
+	"        env:\n" +
+	"          MERGE_SHA: ${{ github.sha }}\n" +
+	"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n" +
+	"          BASE_REF: ${{ github.base_ref }}\n" +
+	"          GITHUB_TOKEN: ${{ github.token }}\n" +
+	"        run: make ci-gate-poll RUNNER_MODE=host\n"
 
 func pollMessages(t *testing.T, src string) string {
 	t.Helper()
