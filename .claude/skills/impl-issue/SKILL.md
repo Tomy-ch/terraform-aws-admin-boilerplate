@@ -550,7 +550,7 @@ a decision was significant is exactly how drift goes unreported.
 | 1′ | The same **outside them** (repository-root configuration files, `.github/`, `scripts/`, `.makefiles/`, `docker/`) | **Halt** | The plan is the permitted surface. Widening it is the human's call |
 | 2 | Adopting an option the plan rejected, or a third option | **Halt** | The rejection had a reason. Overturning it silently throws that reason away |
 | 3 | A lint / CI failure rooted in a **design rule** | **Halt** | It is not formatting. Satisfying it changes the design |
-| 4 | Rejecting a reviewer's finding, or fixing it differently than proposed, **when it concerns design, security or the public contract, or when you cannot tell whether it does** | **Halt** | Even a correct finding can come with a harmful proposed fix. That call is not one person's |
+| 4 | Rejecting a reviewer's finding, or fixing it differently than proposed, **when it concerns design, safety (security included) or the public contract, or when you cannot tell whether it does** | **Halt** | Even a correct finding can come with a harmful proposed fix. That call is not one person's |
 | 4′ | The same for any other finding | Record | Write the reason for each one in the PR body, where a reader can overturn it |
 | 5 | Skipping a gate | Record | Step 6 already requires writing it in the PR |
 | **6** | **Hitting any of the `AGENTS.md` *Trip-wires*** | **Halt** | Stop the work whatever the judgment says. **Continuing is itself the error** |
