@@ -60,6 +60,11 @@ service_buckets := [service_bucket(m, {"arn": sprintf("arn:aws:s3:::%s", [n]), "
 
 # PLAN-ROLE-07 と PLAN-AIO-07 が共有するケース。払い出した Bucket の object に当たりうる Resource と、当たらない Resource。
 service_object_resources := [
+	"arn:aws:s3",
+	"arn:aws:s3:",
+	"arn:aws:s3::",
+	"arn:aws",
+	"arn:aws:s3:*",
 	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate",
 	"arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*",
 	"arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*",
@@ -78,6 +83,8 @@ service_object_resources := [
 ]
 
 service_object_unreached_resources := [
+	"arn:aws:sqs",
+	"arn:aws:kms:ap-northeast-1",
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/identity/terraform.tfstate",
 	"arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/pr/*",
 	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an",

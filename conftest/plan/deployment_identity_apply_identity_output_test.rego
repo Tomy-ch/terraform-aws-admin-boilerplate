@@ -585,6 +585,28 @@ test_pass_env_only_managed_policy_absent_in_other_env if {
 	not fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\"", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "security"
 }
 
+test_violation_provisioned_bucket_without_after if {
+	no_op := {"address": "module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["no-op"], "after": null, "after_unknown": {}}}
+	rest := [x | some x in fixture.service_buckets; not endswith(x.address, ".module.apply_output.aws_s3_bucket.this")]
+	inp := fixture.plan(array.concat(identity_side([write_apply]), array.concat([bucket, bucket_policy([tls_deny]), no_op], rest)))
+	fixture.has("[PLAN-AIO-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", messages_for(inp, decl))
+}
+
+test_violation_object_access_to_bucket_module_with_index_key if {
+	indexed := [object.union(x, {"address": regex.replace(x.address, `\.aws_s3_bucket\.this$`, `[0].aws_s3_bucket.this`)}) | some x in fixture.service_buckets]
+	inp := fixture.plan(array.concat(identity_side([write_apply, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws"}]), array.concat([bucket, bucket_policy([tls_deny])], indexed)))
+	msgs := messages_for(inp, decl)
+	fixture.has(aio_07, msgs)
+	not fixture.has("[PLAN-AIO-00]", msgs)
+}
+
+test_violation_object_access_to_bucket_passed_from_combined_input if {
+	s := {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an/x"}
+	msgs := messages([write_apply, s]) with data.plan.lib.member_form as true with data.plan.lib.instance_service_bucket_arns as {"arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an"}
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an の object", [aio_07]), msgs)
+	not fixture.has(aio_07, messages([write_apply, s]))
+}
+
 test_violation_env_only_managed_policy_absent_in_its_env if {
 	fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\" が、aws_iam_policy として入力にありません", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "dev"
 }

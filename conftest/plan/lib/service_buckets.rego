@@ -8,38 +8,65 @@ provisioned_bucket_modules := ["s3", "plan_output", "apply_output"]
 # 払い出しの module の宣言の接頭辞（index key を除いた形）を、各 module の名前の後に index key を許す正規表現にする。
 provisioned_instance_pattern(p) := concat("", ["^", regex.replace(regex.replace(p, `\.`, `\.`), `(module\\\.[a-z0-9_]+)`, `$1(\[[^\]]*\])?`)])
 
-# 入力に在る払い出しの module の instance（ファイルと、index key を含む接頭辞）。書かない変更は数えない。
+# 入力に在る払い出しの module の instance（ファイルと、index key を含む接頭辞）。削除だけの変更（lib.changes が除く）のほかは、
+# after を持たない変更も数え、その Bucket の ARN が読めなければ 00 にする。
 provisioned_instances contains {"path": c.path, "prefix": prefix} if {
 	some c in changes
 	is_string(c.rc.address)
-	is_object(object.get(c.rc.change, "after", null))
 	some p in provisioned_module_prefixes
 	startswith(strip_index(c.rc.address), p)
 	prefix := regex.find_n(provisioned_instance_pattern(p), c.rc.address, 1)[0]
 }
 
-provisioned_bucket_slots contains {"path": i.path, "address": concat("", [i.prefix, "module.", m, ".aws_s3_bucket.this"])} if {
+provisioned_bucket_slots contains {"path": i.path, "head": head, "address": concat("", [head, ".aws_s3_bucket.this"])} if {
 	some i in provisioned_instances
 	some m in provisioned_bucket_modules
+	head := concat("", [i.prefix, "module.", m])
 }
 
-provisioned_bucket_arn(slot) := arn if {
+# Bucket の module の後ろの index key（module.s3[0]）を許す。
+slot_changes(slot) := {c |
 	some c in changes
 	c.path == slot.path
-	c.rc.address == slot.address
 	c.rc.type == "aws_s3_bucket"
-	arn := object.get(c.rc.change.after, "arn", null)
+	startswith(c.rc.address, slot.head)
+	regex.match(`^(\[[^\]]*\])?\.aws_s3_bucket\.this$`, substring(c.rc.address, count(slot.head), -1))
+}
+
+bucket_arn_of(c) := arn if {
+	after := c.rc.change.after
+	is_object(after)
+	arn := object.get(after, "arn", null)
 	is_string(arn)
 	regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]$`, arn)
 }
 
-provisioned_bucket_arns := {provisioned_bucket_arn(s) | some s in provisioned_bucket_slots}
+provisioned_bucket_arns := {arn |
+	some s in provisioned_bucket_slots
+	some c in slot_changes(s)
+	arn := bucket_arn_of(c)
+}
 
 # 払い出しの module の instance が在るのに、Bucket が同じファイルに無いか、ARN を plan で読めない。黙って対象から外さない。
 unreadable_provisioned_buckets contains s if {
 	some s in provisioned_bucket_slots
-	not provisioned_bucket_arn(s)
+	count(slot_changes(s)) == 0
 }
+
+unreadable_provisioned_buckets contains s if {
+	some s in provisioned_bucket_slots
+	some c in slot_changes(s)
+	not bucket_arn_of(c)
+}
+
+# 07 が照らす Bucket の ARN。メンバーの形の評価し直し（plan.deployment_identity_instances）は、付け替える前の結合した入力の
+# provisioned_bucket_arns を with で渡す。付け替えた入力はほかの instance の Bucket を除くので、ほかの env の払い出し先への
+# 到達を見落とすためである。
+default instance_service_bucket_arns := null
+
+service_bucket_arns := instance_service_bucket_arns if is_set(instance_service_bucket_arns)
+
+service_bucket_arns := provisioned_bucket_arns if not is_set(instance_service_bucket_arns)
 
 # resource type に object を持つ S3 の Action（Service Authorization Reference の Actions の表の44件と、Permission-only の
 # InitiateReplication）。wildcard の Action はこの名前に当たるかで読む。
@@ -98,17 +125,32 @@ as_iam_pattern(r) := policy_variable_as_wildcard(r) if policy_variable(r)
 
 as_iam_pattern(r) := r if not policy_variable(r)
 
+# identity-based policy の Resource の欄が6つに足りない ARN は、足りない欄を * で補って照らされる（IAM User Guide の
+# "Identify AWS resources with Amazon Resource Names (ARNs)" の Note。arn:aws:s3 は arn:aws:s3:*:*:* と同じ）。
+complete_arn(p) := concat(":", array.concat(parts, ["*" | some _ in numbers.range(1, 6 - count(parts))])) if {
+	startswith(p, "arn:")
+	parts := split(p, ":")
+	count(parts) < 6
+}
+
+complete_arn(p) := p if not incomplete_arn(p)
+
+incomplete_arn(p) if {
+	startswith(p, "arn:")
+	count(split(p, ":")) < 6
+}
+
 # Resource が <Bucket の ARN>/<key> に当たりうる。policy 変数は任意の文字列と読む（repository-wide/ADR-0402 決定21）。IAM の
 # * と ? は "/" と ":" も越えるので、Resource のある接頭辞が "<Bucket の ARN>/" に当たれば、残りが key のどれかに当たる。
 reaches_bucket_objects(resource, bucket_arn) if {
 	is_string(resource)
-	p := as_iam_pattern(resource)
+	p := complete_arn(as_iam_pattern(resource))
 	startswith(regex.find_n(`^[^*?]*`, p, 1)[0], concat("", [bucket_arn, "/"]))
 }
 
 reaches_bucket_objects(resource, bucket_arn) if {
 	is_string(resource)
-	p := as_iam_pattern(resource)
+	p := complete_arn(as_iam_pattern(resource))
 	head := regex.find_n(`^[^*?]*`, p, 1)[0]
 	objects := concat("", [bucket_arn, "/"])
 	count(head) < count(p)

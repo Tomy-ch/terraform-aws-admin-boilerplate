@@ -210,7 +210,7 @@ deny contains msg if {
 # ADR-0604 決定16）。判定は PLAN-ROLE-07 と同じ lib/service_buckets.rego による。
 deny contains msg if {
 	some a in allows
-	some arn in lib.provisioned_bucket_arns
+	some arn in lib.service_bucket_arns
 	some action in lib.object_actions(a.statement)
 	some resource in lib.object_reaching_resources(a.statement, arn)
 	msg := sprintf("[PLAN-AIO-07] %s: apply-identity の role の Allow が、払い出した Bucket %s の object に当たりうる Resource %s に、s3 の object の操作 %s を許しています（state-backend/ADR-0002 決定4）", [a.path, arn, resource, action])

@@ -8,6 +8,10 @@ import data.plan.lib
 
 di := object.get(data.policy_plan, "deployment_identity", {})
 
+# PLAN-ROLE-07・PLAN-AIO-07 が照らす払い出した Bucket。付け替えた入力はほかの instance の Bucket を除くので、付け替える前の
+# 結合した入力から求めて渡す（lib.instance_service_bucket_arns）。
+service_bucket_arns := lib.provisioned_bucket_arns
+
 members contains i if {
 	some i in lib.instances
 	i.root != null
@@ -94,7 +98,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some i in members
-	some m in data.plan.deployment_identity_plan_role.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env
+	some m in data.plan.deployment_identity_plan_role.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env with data.plan.lib.instance_service_bucket_arns as service_bucket_arns
 	msg := sprintf("[PLAN-DIM-01] instance %s: %s", [i.name, m])
 }
 
@@ -106,7 +110,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some i in members
-	some m in data.plan.deployment_identity_apply_identity_output.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env
+	some m in data.plan.deployment_identity_apply_identity_output.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env with data.plan.lib.instance_service_bucket_arns as service_bucket_arns
 	msg := sprintf("[PLAN-DIM-01] instance %s: %s", [i.name, m])
 }
 

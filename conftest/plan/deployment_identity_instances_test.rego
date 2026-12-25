@@ -276,3 +276,21 @@ test_violation_security_member_without_management_account if {
 	canonical := [rc | some rc in rcs; rc.address != "module.deployment_identity.module.github_oidc.aws_iam_role.apply_identity"]
 	fixture.has("[PLAN-DIM-01] instance s: [PLAN-DIOT-00] env が security の instance の評価に、管理アカウントの ID", trail_messages(sec_input_from(canonical, apply_fixture.account)))
 }
+
+# --- 払い出した Bucket（PLAN-ROLE-07・PLAN-AIO-07）は、付け替える前の結合した入力から照らす ---
+
+# 別のメンバーの instance（dev の接頭辞。decl.json の kms_key_policy.provisioned に在る）が払い出した Bucket。member_view(m) は
+# その instance の resource を除く。
+provider_member := {"name": "d", "env": "dev", "state_backend": "module.state_backend_dev.", "deployment_identity": "module.deployment_identity_dev.", "deployment_identity_root": "di", "log_archive_account_id": null}
+
+two_members_decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [member, provider_member]}})})
+
+other_member_buckets := [object.union(b, {"address": concat("", ["module.state_backend_dev.", substring(b.address, count("module.state_backend."), -1)])}) | some b in fixture.service_buckets]
+
+test_violation_member_reaches_bucket_provisioned_for_other_member if {
+	inp := [file("sb.json", other_member_buckets), file("di.json", [moved(rc) | some rc in rcs])]
+	view := lib.member_view(member) with input as inp with data.policy_plan as two_members_decl
+	count(view[0].contents.resource_changes) == 0
+	msgs := p.deny with input as inp with data.policy_plan as two_members_decl
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-ROLE-07] di.json: plan の role の Allow が、払い出した Bucket arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an の object", msgs)
+}

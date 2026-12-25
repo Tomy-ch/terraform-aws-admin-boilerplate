@@ -653,3 +653,31 @@ test_violation_provisioned_bucket_unreadable if {
 		fixture.has("[PLAN-ROLE-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", msgs)
 	}
 }
+
+# after を持たない変更（削除だけのほか）も払い出しの module の instance と数え、ARN を読めなければ落とす。
+test_violation_provisioned_bucket_without_after if {
+	no_op := {"address": "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["no-op"], "after": null, "after_unknown": {}}}
+	every buckets in [[no_op], array.concat([no_op], [b | some b in fixture.service_buckets; not endswith(b.address, ".module.s3.aws_s3_bucket.this")])] {
+		inp := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy([write_output])], buckets))
+		msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+		fixture.has("[PLAN-ROLE-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", msgs)
+	}
+}
+
+# Bucket の module に index key が付いても、同じ Bucket と読む。
+test_violation_object_access_to_bucket_module_with_index_key if {
+	indexed := [object.union(b, {"address": regex.replace(b.address, `\.aws_s3_bucket\.this$`, `[0].aws_s3_bucket.this`)}) | some b in fixture.service_buckets]
+	inp := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/x"}, write_output])], indexed))
+	msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+	fixture.has(role_07, msgs)
+	not fixture.has("[PLAN-ROLE-00]", msgs)
+}
+
+# メンバーの形の評価し直しは、付け替える前の入力から求めた Bucket を lib.instance_service_bucket_arns で渡す。
+test_violation_object_access_to_bucket_passed_from_combined_input if {
+	s := {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an/x"}
+	inp := fixture.plan([role, policies_exclusive, attachments_exclusive, plan_policy([s, write_output])])
+	msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl with data.plan.lib.member_form as true with data.plan.lib.instance_service_bucket_arns as {"arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an"}
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an の object", [role_07]), msgs)
+	not fixture.has(role_07, role_07_messages([s, write_output]))
+}
