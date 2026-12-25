@@ -199,6 +199,9 @@ func (f *fakeRunner) remoteBranchExists(branch string) (bool, error) {
 	return f.remoteBranches[branch], nil
 }
 
+// testLine は、production の fakeSHA から release/v1.3.0 を切る線の組。
+var testLine = lineTarget{repo: "o/r", base: "production", sha: fakeSHA, line: "release/v1.3.0"}
+
 var testDecl = branchdecl.Branches{
 	Deploy:      []branchdecl.DeployBranch{{Branch: "production", ReleaseBase: true}, {Branch: "develop"}},
 	Lines:       branchdecl.Lines{Release: "release/", Hotfix: "hotfix/"},
@@ -3278,7 +3281,7 @@ func Test_cutLine(t *testing.T) {
 		t.Parallel()
 		f := lineRunner()
 		f.outputSeq[defaultReadCall] = []string{oldLine + "\n", "release/v1.3.0\n"}
-		require.NoError(t, cutLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"))
+		require.NoError(t, cutLine(f.runner(), testDecl, testLine))
 		assert.Equal(t, []string{
 			baseRefCall, defaultReadCall, oldFetchCall, logCall, lineExistsCall,
 			lineCreateCall, lineDefaultCall, defaultReadCall, lineRefCall,
@@ -3289,7 +3292,7 @@ func Test_cutLine(t *testing.T) {
 		t.Parallel()
 		f := lineRunner()
 		f.refs[baseRef] = strings.Repeat("2", 40)
-		require.ErrorIs(t, cutLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"), errLineBaseMoved)
+		require.ErrorIs(t, cutLine(f.runner(), testDecl, testLine), errLineBaseMoved)
 		assert.Equal(t, []string{baseRefCall}, f.calls)
 	})
 
@@ -3297,7 +3300,7 @@ func Test_cutLine(t *testing.T) {
 		t.Parallel()
 		f := lineRunner()
 		f.failOn = lineCreateCall
-		require.ErrorIs(t, cutLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0"), errFakeCommand)
+		require.ErrorIs(t, cutLine(f.runner(), testDecl, testLine), errFakeCommand)
 		assert.Equal(t, lineCreateCall, f.calls[len(f.calls)-1])
 	})
 }
@@ -3670,7 +3673,7 @@ func Test_advanceLine(t *testing.T) {
 	t.Run("線が無ければ、基点と古い線と権限を確かめてから作成・切り替え・読み直しの順に進む", func(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
-		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true))
+		require.NoError(t, advanceLine(f.runner(), testDecl, testLine, true))
 		assert.Equal(t, []string{
 			lineRefCall, defaultReadCall, baseRefCall, oldFetchCall, logCall, permCall,
 			lineCreateCall, lineDefaultCall, defaultReadCall, lineRefCall,
@@ -3681,7 +3684,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.refSeq = nil
-		require.NoError(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true))
+		require.NoError(t, advanceLine(f.runner(), testDecl, testLine, true))
 		assert.Equal(t, []string{
 			lineRefCall, defaultReadCall, oldFetchCall, logCall, permCall, lineDefaultCall, defaultReadCall, lineRefCall,
 		}, f.calls)
@@ -3691,7 +3694,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.outputs[permCall] = `{"admin":false,"push":true}`
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errPermission)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, testLine, true), errPermission)
 		assert.NotContains(t, f.calls, lineCreateCall)
 		assert.NotContains(t, f.calls, lineDefaultCall)
 	})
@@ -3700,7 +3703,7 @@ func Test_advanceLine(t *testing.T) {
 	t.Run("線を作らない段で線が無ければ、基点も古い線も権限も作れる状態でも何も書かずに errLineVanished", func(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
-		err := advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", false)
+		err := advanceLine(f.runner(), testDecl, testLine, false)
 		require.ErrorIs(t, err, errLineVanished)
 		assert.Empty(t, writes(f.calls))
 		assert.NotContains(t, f.calls, permCall)
@@ -3710,7 +3713,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.refFailOn = lineRef
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errRemoteRef)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, testLine, true), errRemoteRef)
 		assert.Equal(t, []string{lineRefCall}, f.calls)
 	})
 
@@ -3718,7 +3721,7 @@ func Test_advanceLine(t *testing.T) {
 		t.Parallel()
 		f := publishedRunner(t)
 		f.failOn = defaultReadCall
-		require.ErrorIs(t, advanceLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", true), errFakeCommand)
+		require.ErrorIs(t, advanceLine(f.runner(), testDecl, testLine, true), errFakeCommand)
 		assert.Equal(t, []string{lineRefCall, defaultReadCall}, f.calls)
 	})
 }
@@ -4121,7 +4124,7 @@ func Test_settleLine(t *testing.T) {
 	t.Parallel()
 
 	settle := func(f *fakeRunner, cause error) error {
-		return settleLine(f.runner(), testDecl, "o/r", "production", fakeSHA, "release/v1.3.0", "v1.2.4", "minor", cause)
+		return settleLine(f.runner(), testDecl, testLine, "v1.2.4", "minor", cause)
 	}
 
 	t.Run("線を切れない状態で予定の線が無ければ branch-<種別> を示す", func(t *testing.T) {
