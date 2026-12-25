@@ -138,7 +138,7 @@ func Test_countTranscript(t *testing.T) {
 			"食い違い、origin は人でない":    {map[string]any{"origin": kind("task-notification"), "promptSource": "typed"}, 0},
 		} {
 			got, err := countTranscript(writeTranscript(t, []tline{{at: 1, typ: "user", content: "x", extra: c.extra}}), testSession, from, to)
-			require.NoError(t, err, name)
+			assert.NoError(t, err, name)
 			assert.Equal(t, counts{known: true, prompts: c.want}, got, name)
 		}
 	})
@@ -167,6 +167,12 @@ func Test_countTranscript(t *testing.T) {
 			assert.Equal(t, counts{}, c)
 		})
 	}
+	t.Run("最初の行でも、sessionId が null の user の行なら errTranscript", func(t *testing.T) {
+		t.Parallel()
+		path := writeTranscript(t, []tline{{at: 1, typ: "user", content: "x", extra: map[string]any{"sessionId": nil}}})
+		_, err := countTranscript(path, testSession, from, to)
+		require.ErrorIs(t, err, errTranscript)
+	})
 	for name, l := range map[string]tline{
 		"窓の外の行":       {at: -1, typ: "user", content: "x", extra: other},
 		"system の行":   {at: 1, typ: "system", content: "x", extra: other},
@@ -216,6 +222,8 @@ func Test_openTranscript(t *testing.T) {
 	t.Run("在るファイルでも、相対の場所なら errTranscript", func(t *testing.T) {
 		t.Parallel()
 		wd, err := os.Getwd()
+		require.NoError(t, err)
+		wd, err = filepath.EvalSymlinks(wd)
 		require.NoError(t, err)
 		rel, err := filepath.Rel(wd, workTranscript(t))
 		require.NoError(t, err)
