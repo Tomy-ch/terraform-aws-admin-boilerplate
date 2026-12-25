@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -93,10 +94,9 @@ type runsAPI struct {
 	jobs    jobsLister
 }
 
-// ghAPI は、GitHub の REST API を読む runsAPI を返す。base は API の URL、repo は owner/name。
-func ghAPI(client *http.Client, base, repo, token string) runsAPI {
-	repoURL := strings.TrimSuffix(base, "/") + "/repos/" + repo
-	root := repoURL + "/actions/runs"
+// ghAPI は、GitHub の API を読む runsAPI を返す。base は REST の、graphql は GraphQL の URL、repo は owner/name。
+func ghAPI(client *http.Client, base, graphql, repo, token string) runsAPI {
+	root := strings.TrimSuffix(base, "/") + "/repos/" + repo + "/actions/runs"
 	return runsAPI{
 		list: func(ctx context.Context, q runsQuery) ([]wfRun, rateInfo, error) {
 			return ghRuns(ctx, client, root, token, q)
@@ -105,7 +105,7 @@ func ghAPI(client *http.Client, base, repo, token string) runsAPI {
 			return ghRunCreated(ctx, client, root, token, id)
 		},
 		pull: func(ctx context.Context, number int) (pullState, error) {
-			return ghPull(ctx, client, repoURL, token, number)
+			return ghPull(ctx, client, graphql, repo, token, number)
 		},
 		jobs: func(ctx context.Context, id int64, attempt int) ([]runJob, int, error) {
 			return ghJobs(ctx, client, root, token, id, attempt)
@@ -233,10 +233,15 @@ func ghRunCreated(ctx context.Context, client *http.Client, root, token string, 
 	return parsed.CreatedAt, nil
 }
 
-// ghGet は、u を GET して本文と rate limit の残りを返す。403・429 で Retry-After か残り0を持つ応答は rateLimitedError、
-// ほかの 2xx でない応答は errRunsAPI にする。届かない・本文が切れた・5xx・待ち時間の分からない 429 は [transient] を付ける。
+// ghGet は、u を GET する [ghSend]。
 func ghGet(ctx context.Context, client *http.Client, u, token string) ([]byte, rateInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	return ghSend(ctx, client, http.MethodGet, u, token, nil)
+}
+
+// ghSend は、u へ method で payload を送り、本文と rate limit の残りを返す。403・429 で Retry-After か残り0を持つ応答は rateLimitedError、
+// ほかの 2xx でない応答は errRunsAPI にする。届かない・本文が切れた・5xx・待ち時間の分からない 429 は [transient] を付ける。
+func ghSend(ctx context.Context, client *http.Client, method, u, token string, payload []byte) ([]byte, rateInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(payload))
 	if err != nil {
 		return nil, rateInfo{remaining: -1}, xerrors.Wrapf(errRunsAPI, "%v", err)
 	}

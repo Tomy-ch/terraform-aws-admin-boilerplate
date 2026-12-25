@@ -82,10 +82,11 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   of the newest run (its latest attempt) per workflow file. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read`, `contents: read`,
   and `pull-requests: read`
 - **The gate tells its own runs by their title.** The generated `run-name` titles a run on a Pull Request `pr=<number> base=<branch> action=<action>`. The gate counts only the
-  runs whose title shows the number and the current base of its own Pull Request, and treats any other run as not yet created. Runs of a Pull Request with the same head into another base,
-  and runs from before a retarget, are therefore not read
+  runs whose title shows the number and the current base of its own Pull Request and which were created after the last change of the base, and treats any other run as not yet created.
+  Runs of a Pull Request with the same head into another base, and runs from before a retarget, are therefore not read, even when the base is changed back
 - **The gate does not decide in its first 2 minutes, and checks again right before passing.** Until 2 minutes after its start it does not decide from the conclusions of runs, so that a run
-  listed late is seen. Right before passing it reads the Pull Request, and fails when the head or the base has changed since it started
+  listed late is seen. Right before passing it reads the Pull Request, and fails when the head or the base has changed since it started,
+  including a base changed and changed back
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run
   pass when they have no run, and otherwise must be `success`. The presence of the required fields is checked for every run read, before narrowing. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
   60 minutes (the job's `timeout-minutes` is longer than that; both are counted from the start of the judgment program, a little after the job starts), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
@@ -101,8 +102,8 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   reads only the conclusion of that run. The shape is checked by `make required-check-lint` and `make actions-cutoff-lint`
 - **A new head cancels the gate of the earlier head.** The `concurrency` of `pr-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
   reports. If the gate's run cannot start, `gate` is not reported and the merge stops (ADR-0603 decision 18)
-- **After changing the base, push or reopen the Pull Request.** The checks do not trigger on `edited`, so a changed base does not start them, and the gate, which counts only runs for the
-  current base, fails unless the same head already has them. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
+- **After changing the base, push or reopen the Pull Request.** The checks do not trigger on `edited`, so a changed base does not start them, and the gate, which counts only runs
+  created after the change, fails. This holds even when the base is changed back. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
 - **Only the gate triggers on `edited`.** The judgment depends on base, so it reruns when base is changed. Skipping title-only edits with a job `if:` would make `gate` skipped (counted as success) and could overwrite a failed `gate`, so it does not skip. Multiple `gate` checks on the same SHA are accepted (ADR-0603's non-guarantees)
 
 ### Line verification
