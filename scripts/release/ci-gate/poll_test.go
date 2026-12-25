@@ -717,112 +717,10 @@ func prEnv(t *testing.T, head string) func(string) string {
 	return envOf(map[string]string{"GITHUB_RUN_ID": "42", "GITHUB_EVENT_PATH": eventFile(t, eventOf(7, head, "feature/x", 100))})
 }
 
-func Test_runPoll(t *testing.T) {
+func Test_runPoll_pull(t *testing.T) {
 	t.Parallel()
 	prArgv := []string{"poll", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0"}
 
-	t.Run("changes と同じ規則で走るべき検査を決め、head の pull_request の run が success なら合格し、表を書く", func(t *testing.T) {
-		t.Parallel()
-		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-		r := done(1, ".github/workflows/always.yaml", "success")
-		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
-		api, _ := fakeAPI(list)
-		var out bytes.Buffer
-		require.NoError(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
-		assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
-		assert.Contains(t, out.String(), "| go | はい | いいえ | run なし | ✅ |")
-	})
-
-	t.Run("決まらない問い合わせの後に待っている検査を書き、判定の表は最後に1度だけ書く。summary には経過を書かない", func(t *testing.T) {
-		t.Parallel()
-		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-		pending, ok := running(1, ".github/workflows/always.yaml"), done(1, ".github/workflows/always.yaml", "success")
-		pending.HeadSHA, ok.HeadSHA = "head", "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(pending), runs(ok))
-		api, _ := fakeAPI(list)
-		summary := filepath.Join(t.TempDir(), "summary")
-		var out bytes.Buffer
-		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
-		got := out.String()
-		assert.Equal(t, 1, strings.Count(got, "⏳ 待っている検査（起動から 20s）: always\n"))
-		assert.Equal(t, 1, strings.Count(got, "## gate"))
-		assert.Less(t, strings.Index(got, "⏳"), strings.Index(got, "## gate"))
-		sum, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
-		require.NoError(t, err)
-		assert.NotContains(t, string(sum), "⏳")
-	})
-
-	for name, c := range map[string]struct {
-		made time.Duration
-		want error
-	}{
-		"gate の起動から5分で作られた run は数える":               {15 * time.Minute, nil},
-		"gate の起動から5分より後に作られた run は errNotStarted": {15*time.Minute + time.Second, errNotStarted},
-		"gate の起動より1時間前に作られた run も数える":             {-50 * time.Minute, nil},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-			r := createdAt(done(1, ".github/workflows/always.yaml", "success"), c.made)
-			r.HeadSHA = "head"
-			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
-			api, _ := fakeAPI(list)
-			fc := &fakeClock{t: t0.Add(10 * time.Minute)}
-			err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock())
-			if c.want == nil {
-				require.NoError(t, err)
-				return
-			}
-			require.ErrorIs(t, err, c.want)
-		})
-	}
-
-	t.Run("未起動の5分は、宣言を読む時間を含めて数える", func(t *testing.T) {
-		t.Parallel()
-		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"}).reader()
-		fc := newFakeClock()
-		show := g.show
-		g.show = func(rev, path string) ([]byte, error) {
-			fc.t = fc.t.Add(10 * time.Second)
-			return show(rev, path)
-		}
-		r := createdAt(done(1, ".github/workflows/always.yaml", "success"), notStarted+time.Second)
-		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
-		api, _ := fakeAPI(list)
-		require.ErrorIs(t, runWith(prArgv, g, prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()), errNotStarted)
-	})
-
-	for name, title := range map[string]string{
-		"別の Pull Request の題": titleOf(8, prTarget),
-		"前の base の題":         titleOf(7, "hotfix/x"),
-		"題が workflow の名前":    "Always",
-		"題が空":                "",
-	} {
-		for _, conclusion := range []string{"success", "failure"} {
-			t.Run("走るべき検査の run が"+name+"の "+conclusion+" だけなら errNotStarted", func(t *testing.T) {
-				t.Parallel()
-				g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-				r := headRun(1, "always", conclusion)
-				r.DisplayTitle = title
-				list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
-				api, _ := fakeAPI(list)
-				require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errNotStarted)
-			})
-		}
-		t.Run("自分の failure の後に"+name+"の success が在っても errFailed", func(t *testing.T) {
-			t.Parallel()
-			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-			other := headRun(2, "always", "success")
-			other.DisplayTitle = title
-			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(headRun(1, "always", "failure"), other))
-			api, _ := fakeAPI(list)
-			require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
-		})
-	}
-
-	// 合格の直前に Pull Request を読み直す。
 	for name, c := range map[string]struct {
 		pull pullState
 		err  error
@@ -943,6 +841,112 @@ func Test_runPoll(t *testing.T) {
 		require.NoError(t, runWith(prArgv, g.reader(), env, &bytes.Buffer{}, api, newFakeClock().clock()))
 		assert.Equal(t, 4, n)
 	})
+}
+
+func Test_runPoll(t *testing.T) {
+	t.Parallel()
+	prArgv := []string{"poll", "--decl-rev", "base", "--base", "base", "--head", "head", "--base-ref", "release/v0.2.0"}
+
+	t.Run("changes と同じ規則で走るべき検査を決め、head の pull_request の run が success なら合格し、表を書く", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		r := done(1, ".github/workflows/always.yaml", "success")
+		r.HeadSHA = "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+		api, _ := fakeAPI(list)
+		var out bytes.Buffer
+		require.NoError(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
+		assert.Contains(t, out.String(), "| always | はい | はい | success（試行 1） | ✅ |")
+		assert.Contains(t, out.String(), "| go | はい | いいえ | run なし | ✅ |")
+	})
+
+	t.Run("決まらない問い合わせの後に待っている検査を書き、判定の表は最後に1度だけ書く。summary には経過を書かない", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		pending, ok := running(1, ".github/workflows/always.yaml"), done(1, ".github/workflows/always.yaml", "success")
+		pending.HeadSHA, ok.HeadSHA = "head", "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(pending), runs(ok))
+		api, _ := fakeAPI(list)
+		summary := filepath.Join(t.TempDir(), "summary")
+		var out bytes.Buffer
+		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), prEnv(t, "head"), &out, api, newFakeClock().clock()))
+		got := out.String()
+		assert.Equal(t, 1, strings.Count(got, "⏳ 待っている検査（起動から 20s）: always\n"))
+		assert.Equal(t, 1, strings.Count(got, "## gate"))
+		assert.Less(t, strings.Index(got, "⏳"), strings.Index(got, "## gate"))
+		sum, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
+		require.NoError(t, err)
+		assert.NotContains(t, string(sum), "⏳")
+	})
+
+	for name, c := range map[string]struct {
+		made time.Duration
+		want error
+	}{
+		"gate の起動から5分で作られた run は数える":               {15 * time.Minute, nil},
+		"gate の起動から5分より後に作られた run は errNotStarted": {15*time.Minute + time.Second, errNotStarted},
+		"gate の起動より1時間前に作られた run も数える":             {-50 * time.Minute, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			r := createdAt(done(1, ".github/workflows/always.yaml", "success"), c.made)
+			r.HeadSHA = "head"
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+			api, _ := fakeAPI(list)
+			fc := &fakeClock{t: t0.Add(10 * time.Minute)}
+			err := runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock())
+			if c.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	t.Run("未起動の5分は、宣言を読む時間を含めて数える", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"}).reader()
+		fc := newFakeClock()
+		show := g.show
+		g.show = func(rev, path string) ([]byte, error) {
+			fc.t = fc.t.Add(10 * time.Second)
+			return show(rev, path)
+		}
+		r := createdAt(done(1, ".github/workflows/always.yaml", "success"), notStarted+time.Second)
+		r.HeadSHA = "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+		api, _ := fakeAPI(list)
+		require.ErrorIs(t, runWith(prArgv, g, prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()), errNotStarted)
+	})
+
+	for name, title := range map[string]string{
+		"別の Pull Request の題": titleOf(8, prTarget),
+		"前の base の題":         titleOf(7, "hotfix/x"),
+		"題が workflow の名前":    "Always",
+		"題が空":                "",
+	} {
+		for _, conclusion := range []string{"success", "failure"} {
+			t.Run("走るべき検査の run が"+name+"の "+conclusion+" だけなら errNotStarted", func(t *testing.T) {
+				t.Parallel()
+				g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+				r := headRun(1, "always", conclusion)
+				r.DisplayTitle = title
+				list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+				api, _ := fakeAPI(list)
+				require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errNotStarted)
+			})
+		}
+		t.Run("自分の failure の後に"+name+"の success が在っても errFailed", func(t *testing.T) {
+			t.Parallel()
+			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+			other := headRun(2, "always", "success")
+			other.DisplayTitle = title
+			list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(headRun(1, "always", "failure"), other))
+			api, _ := fakeAPI(list)
+			require.ErrorIs(t, runWith(prArgv, g.reader(), prEnv(t, "head"), &bytes.Buffer{}, api, newFakeClock().clock()), errFailed)
+		})
+	}
 
 	t.Run("起動から2分までに現れた走るべきでない検査の run が、ちょうど2分の問い合わせで初めて見えた失敗なら合格にしない", func(t *testing.T) {
 		t.Parallel()

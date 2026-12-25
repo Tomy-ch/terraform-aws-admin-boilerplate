@@ -441,24 +441,24 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	}
 	ctx := context.Background()
 	w := window{start: o.start, settled: o.start.Add(settleTime), deadline: o.start.Add(pollTimeout)}
-	q := runsQuery{headSHA: o.head, event: "pull_request"}
-	created, err := gateCreated(ctx, api, getenv, c, w.deadline, out)
+	own.gateCreated, err = gateCreated(ctx, api, getenv, c, w.deadline, out)
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollOwn(ctx, api, own, created, c, expectations(p.judged, p.should), q, w, out)
+	rows, verdict := pollOwn(ctx, api, own, c, expectations(p.judged, p.should), w, out)
 	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, title, rows, verdict, out, notes...)
 }
 
 // pollOwn は、own が起動した検査 exps の run を、最後の base の変更より後のものだけで判定する。合格の直前に、gate の run の作成
-// created から head と base が変わっていないことを確かめる。
-func pollOwn(ctx context.Context, api runsAPI, own ownPull, created time.Time, c clock, exps []expectation, q runsQuery, w window, out io.Writer) ([]row, error) {
+// から head と base が変わっていないことを確かめる。
+func pollOwn(ctx context.Context, api runsAPI, own ownPull, c clock, exps []expectation, w window, out io.Writer) ([]row, error) {
 	s, err := settledPull(ctx, c, api.pull, own, w, out)
 	if err != nil {
 		return nil, err
 	}
 	counted := s.lastChange()
+	q := runsQuery{headSHA: own.headSHA, event: "pull_request"}
 	rows, err := pollRuns(ctx, ownRuns(api.list, own, counted), c, exps, q, w, out)
 	if err != nil {
 		return rows, err
@@ -467,7 +467,7 @@ func pollOwn(ctx context.Context, api runsAPI, own ownPull, created time.Time, c
 	if err != nil {
 		return rows, err
 	}
-	return rows, own.unchanged(s, created, counted)
+	return rows, own.unchanged(s, counted)
 }
 
 // runLinePoll は、line-poll のサブコマンドの判定を行う。線への push でだけ、push した commit（--decl-rev）の木の検査の、

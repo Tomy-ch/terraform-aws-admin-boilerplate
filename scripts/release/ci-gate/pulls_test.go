@@ -38,16 +38,18 @@ func eventFile(t *testing.T, event any) string {
 	return path
 }
 
-var self = ownPull{number: 7, headSHA: headSHA, headRef: "feature/x", headRepo: 100, base: prTarget}
+var self = ownPull{number: 7, headSHA: headSHA, headRef: "feature/x", headRepo: 100, base: prTarget, gateCreated: t0}
 
 func Test_readOwnPull(t *testing.T) {
 	t.Parallel()
+	want := self
+	want.gateCreated = time.Time{}
 
 	t.Run("payload の Pull Request を読む", func(t *testing.T) {
 		t.Parallel()
 		got, err := readOwnPull(eventFile(t, eventOf(7, headSHA, "feature/x", 100)), headSHA, prTarget)
 		require.NoError(t, err)
-		assert.Equal(t, self, got)
+		assert.Equal(t, want, got)
 	})
 
 	t.Run("base の変更で起動していれば、前の base と更新の時刻も読む", func(t *testing.T) {
@@ -64,7 +66,7 @@ func Test_readOwnPull(t *testing.T) {
 		event["changes"] = map[string]any{"title": map[string]any{"from": "x"}}
 		got, err := readOwnPull(eventFile(t, event), headSHA, prTarget)
 		require.NoError(t, err)
-		assert.Equal(t, self, got)
+		assert.Equal(t, want, got)
 	})
 
 	t.Run("head のリポジトリが消えていても読む", func(t *testing.T) {
@@ -328,17 +330,17 @@ func Test_ownPull_unchanged(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, self.unchanged(c.state, t0, t0.Add(-time.Hour)), c.want)
+			require.ErrorIs(t, self.unchanged(c.state, t0.Add(-time.Hour)), c.want)
 		})
 	}
 
 	t.Run("選ぶのに使った変更が履歴から消えていれば errPullMoved", func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget}, t0, t0.Add(-time.Second)), errPullMoved)
+		require.ErrorIs(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget}, t0.Add(-time.Second)), errPullMoved)
 	})
 	t.Run("gate の作成と同じ時刻の変更は、選ぶのに使っていれば起動の契機とみなす", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0}}}, t0, t0))
+		require.NoError(t, self.unchanged(pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0}}}, t0))
 	})
 }
 
@@ -449,7 +451,7 @@ func Test_pollOwn(t *testing.T) {
 			}
 			return pullState{headSHA: headSHA, base: prTarget, changes: second}, nil
 		}
-		return pollOwn(context.Background(), api, self, t0, newFakeClock().clock(), exps, prQuery, w, io.Discard)
+		return pollOwn(context.Background(), api, self, newFakeClock().clock(), exps, w, io.Discard)
 	}
 	before := []baseChange{{At: t0.Add(-time.Minute), From: "x", To: prTarget}}
 
@@ -476,7 +478,9 @@ func Test_pollOwn(t *testing.T) {
 		api.pull = func(context.Context, int) (pullState, error) {
 			return pullState{headSHA: headSHA, base: prTarget, changes: []baseChange{{At: t0.Add(-time.Second), From: "x", To: prTarget}}}, nil
 		}
-		_, err := pollOwn(context.Background(), api, self, t0.Add(-time.Minute), newFakeClock().clock(), exps, prQuery, w, io.Discard)
+		own := self
+		own.gateCreated = t0.Add(-time.Minute)
+		_, err := pollOwn(context.Background(), api, own, newFakeClock().clock(), exps, w, io.Discard)
 		require.ErrorIs(t, err, errPullMoved)
 	})
 	t.Run("問い合わせの間に base が変わって戻れば、表と errPullMoved を返す", func(t *testing.T) {

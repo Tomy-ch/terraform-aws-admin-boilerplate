@@ -25,7 +25,7 @@ var errBaseChange = xerrors.New("gate を起動した base の変更が Pull Req
 const changeTolerance = time.Minute
 
 // ownPull は、gate を起動した Pull Request。headRepo は head のリポジトリの ID（消えていれば零）。baseFrom は、base の変更で
-// 起動したときの前の base（ほかのイベントでは空）で、updatedAt はそのときの Pull Request の更新の時刻。
+// 起動したときの前の base（ほかのイベントでは空）で、updatedAt はそのときの Pull Request の更新の時刻。gateCreated は、gate の run の作成の時刻。
 type ownPull struct {
 	number   int
 	headSHA  string
@@ -33,8 +33,9 @@ type ownPull struct {
 	headRepo int64
 	base     string
 
-	baseFrom  string
-	updatedAt time.Time
+	baseFrom    string
+	updatedAt   time.Time
+	gateCreated time.Time
 }
 
 // readOwnPull は、イベントの payload のファイル path（GITHUB_EVENT_PATH）から、gate を起動した Pull Request を読む。
@@ -209,14 +210,14 @@ func readPull(ctx context.Context, c clock, read pullReader, own ownPull, w wind
 	return readWithRetry(ctx, c, w.deadline, out, "Pull Request の状態", func(ctx context.Context) (pullState, error) { return read(ctx, own.number) })
 }
 
-// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成 created より後に base が変わっておらず、最後の
+// unchanged は、いまの状態 s の head と base が own と同じで、gate の run の作成より後に base が変わっておらず、最後の
 // base の変更が run を選ぶのに使った counted のままであることを確かめ、違えば errPullMoved を返す。base を変えて戻すと、名前
-// だけでは変わったことが分からない。created より前の変更も、履歴に遅れて出ることがある。
-func (own ownPull) unchanged(s pullState, created, counted time.Time) error {
+// だけでは変わったことが分からない。作成より前の変更も、履歴に遅れて出ることがある。
+func (own ownPull) unchanged(s pullState, counted time.Time) error {
 	if s.headSHA != own.headSHA || s.base != own.base {
 		return xerrors.Wrapf(errPullMoved, "head %s → %s、base %s → %s", own.headSHA, s.headSHA, own.base, s.base)
 	}
-	if last := s.lastChange(); last.After(created) || !last.Equal(counted) {
+	if last := s.lastChange(); last.After(own.gateCreated) || !last.Equal(counted) {
 		return xerrors.Wrapf(errPullMoved, "base の変更 %s", last.UTC().Format(time.RFC3339))
 	}
 	return nil
