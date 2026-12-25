@@ -60,6 +60,9 @@ func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
 		if r.Event != q.event || r.HeadSHA != q.headSHA || (q.branch != "" && r.HeadBranch != q.branch) || r.CreatedAt.Before(since) {
 			continue
 		}
+		if q.base != "" && !slices.ContainsFunc(r.PullRequests, func(p runPull) bool { return p.Base.Ref == q.base }) {
+			continue
+		}
 		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
 			out[r.Path] = r
 		}

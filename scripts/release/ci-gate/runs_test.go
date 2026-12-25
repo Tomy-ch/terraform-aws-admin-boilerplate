@@ -237,6 +237,16 @@ func Test_ghRunsPage_headBranch(t *testing.T) {
 		assert.Len(t, got, 1)
 	})
 
+	t.Run("pull_requests の宛先を読む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 1, "workflow_runs": [{"id": 1, "path": "p", "event": "pull_request", "head_sha": "h", "run_attempt": 1, "status": "completed", "conclusion": "success", "created_at": "2026-01-01T00:00:00Z", "pull_requests": [{"number": 7, "base": {"ref": "release/v0.2.0"}}]}]}`
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) })
+		got, _, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL, "tok", prQuery, 1)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, pullsTo("release/v0.2.0"), got[0].PullRequests)
+	})
+
 	t.Run("ブランチで照らす問い合わせでは head_branch が無ければ errRunsAPI", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(noBranch)) })

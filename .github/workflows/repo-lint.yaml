@@ -162,7 +162,11 @@ jobs:
 
       - name: Select the parts to run
         id: changes
+        # remover:replace-begin
         if: github.event_name == 'pull_request' && !inputs.remove_samples
+        # remover:replace-with
+        # = if: github.event_name == 'pull_request'
+        # remover:replace-end
         env:
           MERGE_SHA: ${{ github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}

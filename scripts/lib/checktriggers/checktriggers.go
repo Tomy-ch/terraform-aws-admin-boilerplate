@@ -69,7 +69,7 @@ var (
 	ErrEmpty = xerrors.New("起動する検査が0件です")
 	// ErrShared は、1つの workflow のファイルを2つの検査が持つことを表す。run はファイルでしか検査に当てられない。
 	ErrShared = xerrors.New("1つの workflow を2つの検査が持ちます")
-	// ErrOwnPath は、paths を持つ検査が、自分の workflow のファイルを paths に含まないことを表す。
+	// ErrOwnPath は、paths を持つ検査が、自分の workflow か、まとめて起動する workflow のファイルを paths に含まないことを表す。
 	ErrOwnPath = xerrors.New("検査の paths が自分の workflow のファイルを含みません")
 	// ErrPlace は、生成した区間を置いた workflow を読めないか、区間の外に同じイベントか concurrency が在ることを表す。
 	ErrPlace = xerrors.New("workflow に区間を置けません")
@@ -183,9 +183,8 @@ func triggers(d checksdecl.Decl, b branchdecl.Branches, e Event) (map[string]tri
 			if len(branches) == 0 {
 				continue
 			}
-			own := path.Join(workflowsDir, c.Workflow)
-			if len(c.Paths) > 0 && !slices.ContainsFunc(c.Paths, func(p string) bool { return checksdecl.MatchGlob(p, own) }) {
-				return nil, xerrors.Wrapf(ErrOwnPath, "%s: %s", c.Name, own)
+			if err := ownPaths(c); err != nil {
+				return nil, err
 			}
 			paths, err := GitHubPaths(c.Paths)
 			if err != nil {
@@ -201,6 +200,25 @@ func triggers(d checksdecl.Decl, b branchdecl.Branches, e Event) (map[string]tri
 		return nil, xerrors.Wrapf(ErrPlace, "知らないイベント %q", e)
 	}
 	return out, nil
+}
+
+// ownPaths は、paths を持つ検査 c の paths が、自分の workflow のファイルと、まとめて起動する workflow（[GroupWorkflow]）の
+// ファイルを含むことを確かめます。まとめる workflow だけを変える Pull Request でも、gate がその検査を走るべきと選ぶため。
+func ownPaths(c checksdecl.Check) error {
+	if len(c.Paths) == 0 {
+		return nil
+	}
+	files := []string{c.Workflow}
+	if g := GroupWorkflow(c); g != "" {
+		files = append(files, g)
+	}
+	for _, f := range files {
+		own := path.Join(workflowsDir, f)
+		if !slices.ContainsFunc(c.Paths, func(p string) bool { return checksdecl.MatchGlob(p, own) }) {
+			return xerrors.Wrapf(ErrOwnPath, "%s: %s", c.Name, own)
+		}
+	}
+	return nil
 }
 
 // put は、検査 c の起動条件 t を、起動する workflow の下へ足します。起動するブランチが無ければ足さない。

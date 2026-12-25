@@ -37,13 +37,24 @@ type wfRun struct {
 	Status     string    `json:"status"`
 	Conclusion string    `json:"conclusion"`
 	CreatedAt  time.Time `json:"created_at"`
+	// PullRequests は、run に結び付いた Pull Request。同じ head を別の宛先へ出した Pull Request の run を分けるのに使う。
+	PullRequests []runPull `json:"pull_requests"`
 }
 
-// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。
+// runPull は、run に結び付いた Pull Request のうち、gate が読む値。
+type runPull struct {
+	Base struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+}
+
+// runsQuery は、問い合わせる run の条件。branch が空なら、ブランチで絞らない。base が空でなければ、宛先が base の
+// Pull Request に結び付いた run だけを数える（結び付きの無い run は数えない）。
 type runsQuery struct {
 	headSHA string
 	event   string
 	branch  string
+	base    string
 }
 
 // rateInfo は、応答の rate limit の残り。remaining が負なら、応答が値を持たなかった。

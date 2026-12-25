@@ -474,6 +474,7 @@
       "workflow": "terraform-plan.yaml",
       "paths": [
         ".github/workflows/terraform-plan.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",
@@ -519,6 +520,7 @@
       "workflow": "terraform-plan-security.yaml",
       "paths": [
         ".github/workflows/terraform-plan-security.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",
@@ -564,6 +566,7 @@
       "workflow": "terraform-plan-log-archive.yaml",
       "paths": [
         ".github/workflows/terraform-plan-log-archive.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",
@@ -609,6 +612,7 @@
       "workflow": "terraform-plan-dev.yaml",
       "paths": [
         ".github/workflows/terraform-plan-dev.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",
@@ -654,6 +658,7 @@
       "workflow": "terraform-plan-stg.yaml",
       "paths": [
         ".github/workflows/terraform-plan-stg.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",
@@ -699,6 +704,7 @@
       "workflow": "terraform-plan-prd.yaml",
       "paths": [
         ".github/workflows/terraform-plan-prd.yaml",
+        ".github/workflows/plan-gate.yaml",
         ".github/settings/checks.json",
         ".github/actions/setup-mise/**",
         ".github/actions/go-modules/**",

@@ -306,6 +306,26 @@ func TestCheckCoverage(t *testing.T) {
 		assert.Contains(t, err.Error(), "Makefile")
 	})
 
+	t.Run("workflow のパスは自分のファイルだけを覆えば足りる", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml": wf,
+			File:                       body(`[".github/settings/checks.json", ".github/workflows/x.yaml", "Makefile", ".makefiles/**"]`),
+		})
+		require.NoError(t, CheckCoverage(repo, "c"))
+	})
+
+	t.Run("検査の宣言だけを覆わなければ、それを名指す ErrCoverage", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/x.yaml": wf,
+			File:                       body(`[".github/workflows/x.yaml", "Makefile", ".makefiles/**"]`),
+		})
+		err := CheckCoverage(repo, "c")
+		require.ErrorIs(t, err, ErrCoverage)
+		assert.Contains(t, err.Error(), File)
+	})
+
 	t.Run("宣言を読めなければ ErrDecl", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, CheckCoverage(t.TempDir(), "c"), ErrDecl)

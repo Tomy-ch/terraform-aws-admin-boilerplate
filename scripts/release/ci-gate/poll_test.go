@@ -46,8 +46,22 @@ const (
 // prQuery は、試しの Pull Request の問い合わせ。
 var prQuery = runsQuery{headSHA: headSHA, event: "pull_request"}
 
+// prTarget は、試しの Pull Request の宛先。
+const prTarget = "release/v0.2.0"
+
 func done(id int64, path, conclusion string) wfRun {
-	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadBranch: "feature/x", RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0}
+	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadBranch: "feature/x", RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0, PullRequests: pullsTo(prTarget)}
+}
+
+// pullsTo は、宛先が bases の Pull Request の並びを返す。
+func pullsTo(bases ...string) []runPull {
+	out := make([]runPull, 0, len(bases))
+	for _, b := range bases {
+		var p runPull
+		p.Base.Ref = b
+		out = append(out, p)
+	}
+	return out
 }
 
 func running(id int64, path string) wfRun {
@@ -88,19 +102,47 @@ func Test_expectations(t *testing.T) {
 		assert.Equal(t, ".github/workflows/"+checktriggers.PlanWorkflow, got[1].path)
 	})
 
+	yes := true
+	plans := checksdecl.Decl{Checks: []checksdecl.Check{
+		{Name: "p1", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Required: &yes},
+		{Name: "p2", Workflow: "terraform-plan-stg.yaml", PlanEnv: "stg", Required: &yes},
+	}}
+	planWf := ".github/workflows/" + checktriggers.PlanWorkflow
+
 	t.Run("まとめる workflow の run が1つ失敗すれば、まとめた走るべき検査はどれも失敗になる", func(t *testing.T) {
 		t.Parallel()
-		yes := true
-		d := checksdecl.Decl{Checks: []checksdecl.Check{
-			{Name: "p1", Workflow: "terraform-plan.yaml", PlanEnv: "dev", Required: &yes},
-			{Name: "p2", Workflow: "terraform-plan.yaml", PlanEnv: "stg", Required: &yes},
-		}}
-		plan := done(1, ".github/workflows/"+checktriggers.PlanWorkflow, "failure")
-		_, verdict, err := evaluate(expectations(d, []string{"p1", "p2"}), map[string]wfRun{plan.Path: plan}, t0, t0.Add(time.Minute))
+		plan := done(1, planWf, "failure")
+		_, verdict, err := evaluate(expectations(plans, []string{"p1", "p2"}), map[string]wfRun{plan.Path: plan}, t0, t0.Add(time.Minute))
 		assert.Equal(t, pollFail, verdict)
 		require.ErrorIs(t, err, errFailed)
 		assert.ErrorContains(t, err, "p1")
 		assert.ErrorContains(t, err, "p2")
+	})
+
+	t.Run("まとめる workflow の run が失敗すれば、選ばれていない検査も失敗に数える", func(t *testing.T) {
+		t.Parallel()
+		plan := done(1, planWf, "failure")
+		rows, verdict, err := evaluate(expectations(plans, []string{"p1"}), map[string]wfRun{plan.Path: plan}, t0, t0.Add(time.Minute))
+		assert.Equal(t, pollFail, verdict)
+		require.ErrorIs(t, err, errFailed)
+		assert.ErrorContains(t, err, "p2")
+		assert.Equal(t, []bool{true, false}, []bool{rows[0].Should, rows[1].Should})
+	})
+
+	t.Run("まとめる workflow の run が成功すれば、選ばれた検査も選ばれていない検査も合格する", func(t *testing.T) {
+		t.Parallel()
+		plan := done(1, planWf, "success")
+		_, verdict, err := evaluate(expectations(plans, []string{"p1"}), map[string]wfRun{plan.Path: plan}, t0, t0.Add(time.Minute))
+		require.NoError(t, err)
+		assert.Equal(t, pollPass, verdict)
+	})
+
+	t.Run("呼ばれる workflow のパスの run が在っても、まとめる workflow の run が来なければ起動していない", func(t *testing.T) {
+		t.Parallel()
+		child := done(1, ".github/workflows/terraform-plan-dev.yaml", "success")
+		_, verdict, err := evaluate(expectations(plans, []string{"p1"}), map[string]wfRun{child.Path: child}, t0, t0.Add(notStarted))
+		assert.Equal(t, pollFail, verdict)
+		require.ErrorIs(t, err, errNotStarted)
 	})
 }
 
@@ -135,6 +177,31 @@ func Test_latestRuns(t *testing.T) {
 		mine.HeadBranch = "release/v0.2.0"
 		got := latestRuns([]wfRun{mine, done(9, wfA, "success")}, q, t0)
 		assert.Equal(t, map[string]wfRun{wfA: mine}, got)
+	})
+
+	t.Run("base を指定したら、同じ head を別の宛先へ出した Pull Request の run を数えない", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		other := done(9, wfA, "success")
+		other.PullRequests = pullsTo("hotfix/x")
+		got := latestRuns([]wfRun{done(1, wfA, "failure"), other}, q, t0)
+		assert.Equal(t, map[string]wfRun{wfA: done(1, wfA, "failure")}, got)
+	})
+
+	t.Run("base を指定したら、Pull Request に結び付かない run を数えない", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		r := done(1, wfA, "success")
+		r.PullRequests = nil
+		assert.Empty(t, latestRuns([]wfRun{r}, q, t0))
+	})
+
+	t.Run("base を指定したら、宛先の1つが base の run を数える", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		r := done(1, wfA, "success")
+		r.PullRequests = pullsTo("hotfix/x", prTarget)
+		assert.Equal(t, map[string]wfRun{wfA: r}, latestRuns([]wfRun{r}, q, t0))
 	})
 }
 
@@ -483,7 +550,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		r := done(1, ".github/workflows/always.yaml", "success")
 		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, id := fakeAPI(list)
 		var out bytes.Buffer
 		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &out, api, newFakeClock().clock()))
@@ -497,7 +564,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		r := createdAt(done(1, ".github/workflows/always.yaml", "success"), 2*time.Minute)
 		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, _ := fakeAPI(list)
 		fc := &fakeClock{t: t0.Add(10 * time.Minute)}
 		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock()))
@@ -508,7 +575,7 @@ func Test_runPoll(t *testing.T) {
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 		r := done(1, ".github/workflows/always.yaml", "success")
 		r.HeadSHA = "head"
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs(r))
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		n := 0
 		api := runsAPI{list: list, created: func(context.Context, int64) (time.Time, error) {
 			n++
@@ -523,10 +590,22 @@ func Test_runPoll(t *testing.T) {
 		assert.Equal(t, 30*time.Second, fc.slept[0])
 	})
 
+	t.Run("走るべき検査の run が別の宛先の Pull Request のものだけなら errNotStarted", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		r := done(1, ".github/workflows/always.yaml", "success")
+		r.HeadSHA = "head"
+		r.PullRequests = pullsTo("hotfix/x")
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+		api, _ := fakeAPI(list)
+		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		require.ErrorIs(t, err, errNotStarted)
+	})
+
 	t.Run("走るべき検査が起動しなければ errNotStarted", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
-		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request"}, runs())
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs())
 		api, _ := fakeAPI(list)
 		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errNotStarted)
