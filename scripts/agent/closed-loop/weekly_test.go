@@ -33,6 +33,9 @@ func issueJSON(n, created, closed int, labels ...string) map[string]any {
 	return m
 }
 
+// until は、at に終わる期間です。初日を t0 の100日前に置くので、どの Issue も期間に作られたものになる。
+func until(at time.Time) period { return period{from: t0.AddDate(0, 0, -100), to: at} }
+
 func closedAs(reason string, issue map[string]any) map[string]any {
 	issue["stateReason"] = reason
 	return issue
@@ -59,8 +62,8 @@ func Test_weekly(t *testing.T) {
 		f := newFake()
 		f.list = listOf(t, issueJSON(1, 0, 1, "feedback", "feedback/tooling"), issueJSON(2, 5, -1, "feedback", "feedback/tooling"))
 		var out bytes.Buffer
-		require.NoError(t, weekly(f.run, weeklyConfig, t0.AddDate(0, 0, 30), &out))
-		assert.Contains(t, out.String(), "| feedback/tooling | 1 | 2 | 1 | 1 | 0 | 0 |")
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0.AddDate(0, 0, 30)), &out))
+		assert.Contains(t, out.String(), "| feedback/tooling | 2 | 1 | 2 | 1 | 1 | 0 | 0 | 0 |")
 		for _, c := range f.calls {
 			if c[0] == "gh" {
 				assert.Equal(t, []string{"issue", "list"}, c[1:3], "gh は issue list だけ")
@@ -69,25 +72,33 @@ func Test_weekly(t *testing.T) {
 			}
 		}
 	})
+	t.Run("期間の終わりより後の作成と close を、表に入れない", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		f.list = listOf(t, issueJSON(1, 0, 9, "feedback", "feedback/tooling"), issueJSON(2, 8, -1, "feedback", "feedback/tooling"))
+		var out bytes.Buffer
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0.AddDate(0, 0, 7)), &out))
+		assert.Contains(t, out.String(), "| feedback/tooling | 1 | 1 | 1 | 0 | 0 | 0 | 0 | 0 |")
+	})
 	t.Run("0件なら0件と書く", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.list = "[]"
 		var out bytes.Buffer
-		require.NoError(t, weekly(f.run, weeklyConfig, t0, &out))
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0), &out))
 		assert.Contains(t, out.String(), "0件")
 	})
 	t.Run("読めない・解釈できない・上限に達した一覧は errWeekly", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.listFail = true
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly)
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &bytes.Buffer{}), errWeekly)
 		f = newFake()
 		f.list = "{"
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly)
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &bytes.Buffer{}), errWeekly)
 		f = newFake()
 		f.list = "null"
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly, "null は0件と区別する")
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &bytes.Buffer{}), errWeekly, "null は0件と区別する")
 	})
 	t.Run("閉じた理由ごとに、測る列と対応せずに閉じた列へ分ける", func(t *testing.T) {
 		t.Parallel()
@@ -98,8 +109,8 @@ func Test_weekly(t *testing.T) {
 			closedAs("DUPLICATE", issueJSON(3, 0, 1, "feedback", "feedback/tooling")),
 		)
 		var out bytes.Buffer
-		require.NoError(t, weekly(f.run, weeklyConfig, t0.AddDate(0, 0, 30), &out))
-		assert.Contains(t, out.String(), "| feedback/tooling | 0 | 3 | 1 | 0 | 0 | 2 |\n")
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0.AddDate(0, 0, 30)), &out))
+		assert.Contains(t, out.String(), "| feedback/tooling | 3 | 0 | 3 | 1 | 0 | 0 | 0 | 2 |\n")
 	})
 	t.Run("閉じた理由が知らない値か空の Issue があれば、何も出さずに errWeekly", func(t *testing.T) {
 		t.Parallel()
@@ -107,7 +118,7 @@ func Test_weekly(t *testing.T) {
 			f := newFake()
 			f.list = listOf(t, issueJSON(1, 0, -1, "feedback"), issueJSON(2, 0, 1, "feedback"), closedAs(reason, issueJSON(3, 0, 1, "feedback")))
 			var out bytes.Buffer
-			require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &out), errWeekly, reason)
+			require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &out), errWeekly, reason)
 			assert.Empty(t, out.String(), reason)
 		}
 	})
@@ -120,21 +131,36 @@ func Test_weekly(t *testing.T) {
 		f := newFake()
 		f.list = listOf(t, items[:issueLimit-1]...)
 		var out bytes.Buffer
-		require.NoError(t, weekly(f.run, weeklyConfig, t0, &out))
-		assert.Contains(t, out.String(), "| "+uncategorized+" | 999 | 999 |")
+		require.NoError(t, weekly(f.run, weeklyConfig, until(t0), &out))
+		assert.Contains(t, out.String(), "| "+uncategorized+" | 999 | 999 | 999 |")
 		assert.Equal(t, "1000", flagValue(f.calls[len(f.calls)-1], "--limit"))
 		f = newFake()
 		f.list = listOf(t, items...)
 		out.Reset()
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &out), errWeekly)
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &out), errWeekly)
 		assert.Empty(t, out.String())
 	})
 	t.Run("origin が無ければ errNoOrigin", func(t *testing.T) {
 		t.Parallel()
 		f := newFake()
 		f.origin = ""
-		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errNoOrigin)
+		require.ErrorIs(t, weekly(f.run, weeklyConfig, until(t0), &bytes.Buffer{}), errNoOrigin)
 	})
+}
+
+func Test_asOf(t *testing.T) {
+	t.Parallel()
+	at := t0.AddDate(0, 0, 5)
+	got := asOf(parseIssues(t,
+		issueJSON(1, 0, 5, "feedback"),
+		issueJSON(2, 0, 6, "feedback"),
+		issueJSON(3, 5, -1, "feedback"),
+		issueJSON(4, 6, -1, "feedback"),
+	), at)
+	require.Len(t, got, 3, "後に作られた #4 を外す")
+	assert.Equal(t, "CLOSED", got[0].State, "ちょうどの時刻の close は残す")
+	assert.Equal(t, feedbackIssue{Number: 2, State: "OPEN", CreatedAt: got[1].CreatedAt, Labels: got[1].Labels}, got[1], "後の close は開いているものとする")
+	assert.Equal(t, 3, got[2].Number)
 }
 
 func Test_aggregate(t *testing.T) {
@@ -146,9 +172,9 @@ func Test_aggregate(t *testing.T) {
 			issueJSON(1, -5, 0, "feedback", "feedback/tooling"),
 			issueJSON(2, 1, 3, "feedback", "feedback/tooling"),
 		)
-		rows := aggregate(issues, t0.AddDate(0, 0, 30))
+		rows := aggregate(issues, until(t0.AddDate(0, 0, 30)))
 		require.Len(t, rows, 1)
-		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 2, measured: 2, recurred: 1}, rows[0])
+		assert.Equal(t, categoryRow{name: "feedback/tooling", created: 2, total: 2, measured: 2, recurred: 1}, rows[0])
 	})
 	for _, reason := range []string{"NOT_PLANNED", "DUPLICATE"} {
 		t.Run("完了でない理由で閉じた Issue は、測った close・再発・待ちに入れない: "+reason, func(t *testing.T) {
@@ -156,39 +182,55 @@ func Test_aggregate(t *testing.T) {
 			rows := aggregate(parseIssues(t,
 				closedAs(reason, issueJSON(1, -5, 0, "feedback", "feedback/tooling")),
 				closedAs(reason, issueJSON(2, 1, 29, "feedback", "feedback/tooling")),
-			), t0.AddDate(0, 0, 30))
-			assert.Equal(t, []categoryRow{{name: "feedback/tooling", total: 2, dropped: 2}}, rows)
+			), until(t0.AddDate(0, 0, 30)))
+			assert.Equal(t, []categoryRow{{name: "feedback/tooling", created: 2, total: 2, dropped: 2}}, rows)
 		})
 		t.Run("完了で閉じた後に作られた Issue は、完了でない理由で閉じられていても再発に数える: "+reason, func(t *testing.T) {
 			t.Parallel()
 			rows := aggregate(parseIssues(t,
 				issueJSON(1, -5, 0, "feedback", "feedback/tooling"),
 				closedAs(reason, issueJSON(2, 1, 2, "feedback", "feedback/tooling")),
-			), t0.AddDate(0, 0, 30))
-			assert.Equal(t, []categoryRow{{name: "feedback/tooling", total: 2, measured: 1, recurred: 1, dropped: 1}}, rows)
+			), until(t0.AddDate(0, 0, 30)))
+			assert.Equal(t, []categoryRow{{name: "feedback/tooling", created: 2, total: 2, measured: 1, recurred: 1, dropped: 1}}, rows)
 		})
 	}
-	t.Run("14日ちょうどに作られた Issue は再発で、それを過ぎたら再発でない", func(t *testing.T) {
+	for name, c := range map[string]struct {
+		created         time.Time
+		recurred, later int
+	}{
+		"閉じたのと同じ時刻に作られた Issue は再発でない":  {t0, 0, 0},
+		"閉じた1秒後に作られた Issue は14日以内の再発":  {t0.Add(time.Second), 1, 0},
+		"14日ちょうどに作られた Issue は14日以内の再発": {t0.Add(remeasureAfter), 1, 0},
+		"14日の1秒後に作られた Issue は後の再発":     {t0.Add(remeasureAfter + time.Second), 0, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			second := issueJSON(2, 0, -1, "feedback", "feedback/ci")
+			second["createdAt"] = c.created.Format(time.RFC3339)
+			rows := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), second), until(t0.AddDate(0, 0, 20)))
+			assert.Equal(t, []categoryRow{{name: "feedback/ci", created: 2, open: 1, total: 2, measured: 1, recurred: c.recurred, later: c.later}}, rows)
+		})
+	}
+	t.Run("期間に作成の列は、期間の両端を含み、前に作られた Issue を数えない", func(t *testing.T) {
 		t.Parallel()
-		at := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 14, -1, "feedback", "feedback/ci")), t0.AddDate(0, 0, 20))
-		assert.Equal(t, 1, at[0].recurred)
-		after := aggregate(parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/ci"), issueJSON(2, 15, -1, "feedback", "feedback/ci")), t0.AddDate(0, 0, 20))
-		assert.Equal(t, 0, after[0].recurred)
+		issues := parseIssues(t, issueJSON(1, -1, -1, "feedback"), issueJSON(2, 0, -1, "feedback"), issueJSON(3, 7, -1, "feedback"))
+		rows := aggregate(issues, period{from: t0, to: t0.AddDate(0, 0, 7)})
+		assert.Equal(t, []categoryRow{{name: uncategorized, created: 2, open: 3, total: 3}}, rows)
 	})
 	t.Run("閉じてから14日の手前の close は測り直し待ちで、14日ちょうどから測る", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/tooling"))
-		before := aggregate(issues, t0.Add(remeasureAfter-time.Second))
-		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 1, waiting: 1}, before[0])
-		at := aggregate(issues, t0.Add(remeasureAfter))
-		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 1, measured: 1}, at[0])
+		before := aggregate(issues, until(t0.Add(remeasureAfter-time.Second)))
+		assert.Equal(t, categoryRow{name: "feedback/tooling", created: 1, total: 1, waiting: 1}, before[0])
+		at := aggregate(issues, until(t0.Add(remeasureAfter)))
+		assert.Equal(t, categoryRow{name: "feedback/tooling", created: 1, total: 1, measured: 1}, at[0])
 	})
 	t.Run("未解決の多い順に並べる", func(t *testing.T) {
 		t.Parallel()
 		rows := aggregate(parseIssues(t,
 			issueJSON(1, 0, 1, "feedback", "feedback/tooling"),
 			issueJSON(2, 0, -1, "feedback"),
-		), t0)
+		), until(t0))
 		require.Len(t, rows, 2)
 		assert.Equal(t, uncategorized, rows[0].name)
 	})
@@ -208,12 +250,12 @@ func Test_fold(t *testing.T) {
 		t.Parallel()
 		rows := fold([]categoryRow{
 			{name: "feedback/tooling", open: 1, total: 1, dropped: 4},
-			{name: "feedback/x /home/user | a", total: 2, measured: 1, dropped: 1},
-			{name: "feedback/other", open: 1, total: 1, waiting: 1, dropped: 2},
+			{name: "feedback/x /home/user | a", created: 1, total: 2, measured: 1, later: 1, dropped: 1},
+			{name: "feedback/other", created: 1, open: 1, total: 1, waiting: 1, dropped: 2},
 			{name: uncategorized, total: 1},
 		}, weeklyConfig)
 		assert.Equal(t, []categoryRow{
-			{name: unknownCategory, open: 1, total: 3, measured: 1, waiting: 1, dropped: 3},
+			{name: unknownCategory, created: 2, open: 1, total: 3, measured: 1, later: 1, waiting: 1, dropped: 3},
 			{name: "feedback/tooling", open: 1, total: 1, dropped: 4},
 			{name: uncategorized, total: 1},
 		}, rows)
@@ -221,24 +263,24 @@ func Test_fold(t *testing.T) {
 	t.Run("同じ未知の分類の再発は、足し合わせた後も数える", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/a"), issueJSON(2, 1, -1, "feedback", "feedback/a"))
-		rows := fold(aggregate(issues, t0.AddDate(0, 0, 20)), weeklyConfig)
+		rows := fold(aggregate(issues, until(t0.AddDate(0, 0, 20))), weeklyConfig)
 		require.Len(t, rows, 1)
-		assert.Equal(t, categoryRow{name: unknownCategory, open: 1, total: 2, measured: 1, recurred: 1}, rows[0])
+		assert.Equal(t, categoryRow{name: unknownCategory, created: 2, open: 1, total: 2, measured: 1, recurred: 1}, rows[0])
 	})
 	t.Run("別の未知の分類どうしを再発と数えない", func(t *testing.T) {
 		t.Parallel()
 		issues := parseIssues(t, issueJSON(1, -1, 0, "feedback", "feedback/a"), issueJSON(2, 1, -1, "feedback", "feedback/b"))
-		rows := fold(aggregate(issues, t0.AddDate(0, 0, 20)), weeklyConfig)
+		rows := fold(aggregate(issues, until(t0.AddDate(0, 0, 20))), weeklyConfig)
 		require.Len(t, rows, 1)
-		assert.Equal(t, categoryRow{name: unknownCategory, open: 1, total: 2, measured: 1}, rows[0])
+		assert.Equal(t, categoryRow{name: unknownCategory, created: 2, open: 1, total: 2, measured: 1}, rows[0])
 	})
 }
 
 func Test_renderWeekly(t *testing.T) {
 	t.Parallel()
-	out := renderWeekly([]categoryRow{{name: "feedback/ci", open: 1, total: 3, measured: 2, recurred: 1, waiting: 4, dropped: 5}})
-	assert.Contains(t, out, "\n完了で閉じてから14日が経った close について、その14日の間に同じ分類の Issue が作られたかを数えます。\n\n| 分類 | 未解決 | 合計 | 測った close | 14日以内に再発 | 測り直し待ち | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- |\n| feedback/ci | 1 | 3 | 2 | 1 | 4 | 5 |\n")
-	assert.Contains(t, renderWeekly(nil), "0件")
+	out := renderWeekly(until(t0), []categoryRow{{name: "feedback/ci", created: 6, open: 1, total: 3, measured: 2, recurred: 1, later: 7, waiting: 4, dropped: 5}})
+	assert.Contains(t, out, "\n完了で閉じてから14日が経った close について、同じ分類の Issue がその14日の間に作られたかと、その後に作られたかを数えます。14日が経つまでは判定できません。\n\n| 分類 | 期間に作成 | 未解決 | 合計 | 測った close | 14日以内に再発 | 14日より後に再発 | 判定できない | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n| feedback/ci | 6 | 1 | 3 | 2 | 1 | 7 | 4 | 5 |\n")
+	assert.Contains(t, renderWeekly(until(t0), nil), "0件")
 }
 
 func Test_sortRows(t *testing.T) {

@@ -45,22 +45,25 @@ const (
 	reasonDuplicate  = "DUPLICATE"
 )
 
-// categoryRow は、1つの分類の集計です。measured は完了で閉じてから remeasureAfter が経った close の数、recurred はそのうち
-// remeasureAfter の間に同じ分類の Issue が新しく作られた close の数、waiting は完了で閉じてまだ remeasureAfter が経たない
-// close の数、dropped は完了のほかの理由で閉じた Issue の数。
+// categoryRow は、1つの分類の、期間の終わりの時点の集計です。created は期間に作られた Issue の数、measured は完了で
+// 閉じてから remeasureAfter が経った close の数、recurred と later はそのうち同じ分類の Issue が remeasureAfter の間に
+// 作られた close と、その後に作られた close の数（両方に入りうる）、waiting は完了で閉じてまだ remeasureAfter が
+// 経たない close の数、dropped は完了のほかの理由で閉じた Issue の数。
 type categoryRow struct {
 	name     string
+	created  int
 	open     int
 	total    int
 	measured int
 	recurred int
+	later    int
 	waiting  int
 	dropped  int
 }
 
-// weekly は、origin の feedback の Issue を分類ごとに集計し、Markdown の表を out へ出します。Issue を読むだけで、
+// weekly は、origin の feedback の Issue を期間 p の終わりの時点で分類ごとに集計し、Markdown の表を out へ出します。Issue を読むだけで、
 // 書き換える呼び出しを組まない（決定22）。
-func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) error {
+func weekly(run runFunc, cfg closedloop.Config, p period, out io.Writer) error {
 	repo, err := originRepo(run)
 	if err != nil {
 		return err
@@ -80,7 +83,7 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 	if err := checkReasons(issues); err != nil {
 		return err
 	}
-	fmt.Fprint(out, renderWeekly(fold(aggregate(issues, now), cfg)))
+	fmt.Fprint(out, renderWeekly(p, fold(aggregate(asOf(issues, p.to), p), cfg)))
 	return nil
 }
 
@@ -97,9 +100,25 @@ func checkReasons(issues []feedbackIssue) error {
 	return nil
 }
 
+// asOf は、issues を時刻 at の時点の姿にします。at より後に作られた Issue を外し、at より後に閉じた Issue は開いている
+// ものとします。同じ期間を後から集計し直しても、同じ数にするためです（開き直した Issue の前の close は残らない）。
+func asOf(issues []feedbackIssue, at time.Time) []feedbackIssue {
+	var out []feedbackIssue
+	for _, is := range issues {
+		if is.CreatedAt.After(at) {
+			continue
+		}
+		if is.State != "OPEN" && is.ClosedAt.After(at) {
+			is.State, is.StateReason, is.ClosedAt = "OPEN", "", nil
+		}
+		out = append(out, is)
+	}
+	return out
+}
+
 // aggregate は、Issue を元の分類の label ごとに数えます。close は Issue ごとの最後の close だけを見る（開き直して閉じた前の
 // close は数えない）。
-func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
+func aggregate(issues []feedbackIssue, p period) []categoryRow {
 	byCategory := map[string][]feedbackIssue{}
 	for _, is := range issues {
 		for _, c := range categories(is) {
@@ -108,16 +127,19 @@ func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	}
 	rows := make([]categoryRow, 0, len(byCategory))
 	for c, list := range byCategory {
-		rows = append(rows, categoryRowFor(c, list, now))
+		rows = append(rows, categoryRowFor(c, list, p))
 	}
 	sortRows(rows)
 	return rows
 }
 
 // categoryRowFor が測るのは、完了で閉じた close だけ。再発の側は、作られた時刻だけで決め、閉じた理由で絞らない。
-func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRow {
+func categoryRowFor(name string, list []feedbackIssue, p period) categoryRow {
 	r := categoryRow{name: name, total: len(list)}
 	for _, is := range list {
+		if p.contains(is.CreatedAt) {
+			r.created++
+		}
 		if is.State == "OPEN" {
 			r.open++
 			continue
@@ -127,7 +149,7 @@ func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRo
 			continue
 		}
 		end := is.ClosedAt.Add(remeasureAfter)
-		if now.Before(end) {
+		if p.to.Before(end) {
 			r.waiting++
 			continue
 		}
@@ -136,6 +158,9 @@ func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRo
 			return o.CreatedAt.After(*is.ClosedAt) && !o.CreatedAt.After(end)
 		}) {
 			r.recurred++
+		}
+		if slices.ContainsFunc(list, func(o feedbackIssue) bool { return o.CreatedAt.After(end) }) {
+			r.later++
 		}
 	}
 	return r
@@ -152,10 +177,12 @@ func fold(rows []categoryRow, cfg closedloop.Config) []categoryRow {
 			out = append(out, r)
 			continue
 		}
+		unknown.created += r.created
 		unknown.open += r.open
 		unknown.total += r.total
 		unknown.measured += r.measured
 		unknown.recurred += r.recurred
+		unknown.later += r.later
 		unknown.waiting += r.waiting
 		unknown.dropped += r.dropped
 	}
@@ -192,17 +219,18 @@ func categories(is feedbackIssue) []string {
 	return cs
 }
 
-func renderWeekly(rows []categoryRow) string {
+func renderWeekly(p period, rows []categoryRow) string {
 	var b strings.Builder
 	b.WriteString("## closed-loop の週次の集計\n\n")
+	b.WriteString("期間: " + p.String() + "。どの数も、期間の終わりの時点で数えます。\n\n")
 	if len(rows) == 0 {
 		b.WriteString("feedback の Issue は0件です。\n")
 		return b.String()
 	}
-	b.WriteString("完了で閉じてから14日が経った close について、その14日の間に同じ分類の Issue が作られたかを数えます。\n\n")
-	b.WriteString("| 分類 | 未解決 | 合計 | 測った close | 14日以内に再発 | 測り直し待ち | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("完了で閉じてから14日が経った close について、同じ分類の Issue がその14日の間に作られたかと、その後に作られたかを数えます。14日が経つまでは判定できません。\n\n")
+	b.WriteString("| 分類 | 期間に作成 | 未解決 | 合計 | 測った close | 14日以内に再発 | 14日より後に再発 | 判定できない | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d |\n", r.name, r.open, r.total, r.measured, r.recurred, r.waiting, r.dropped)
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d | %d | %d |\n", r.name, r.created, r.open, r.total, r.measured, r.recurred, r.later, r.waiting, r.dropped)
 	}
 	return b.String()
 }

@@ -79,8 +79,23 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &out))
 		assert.Contains(t, out.String(), "週次の集計")
+		out.Reset()
+		env := func(k string) string {
+			return map[string]string{"CLOSED_LOOP_FROM": "2026-12-01", "CLOSED_LOOP_TO": "2026-12-10"}[k]
+		}
+		assert.Equal(t, 0, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
+		assert.Contains(t, out.String(), "期間: 2026-12-01 から 2026-12-10 まで（JST）")
 		f.listFail = true
 		assert.Equal(t, 1, run([]string{"weekly"}, newRepo(t), f.run, noEnv, &bytes.Buffer{}))
+	})
+	t.Run("weekly は期間の指定が誤っていれば、gh を起動せずに 2", func(t *testing.T) {
+		t.Parallel()
+		f := newFake()
+		env := func(k string) string { return map[string]string{"CLOSED_LOOP_TO": "x"}[k] }
+		var out bytes.Buffer
+		assert.Equal(t, 2, run([]string{"weekly"}, newRepo(t), f.run, env, &out))
+		assert.Contains(t, out.String(), errPeriod.Error())
+		assert.Empty(t, f.calls)
 	})
 	t.Run("report は本文を出し、gh を起動しない", func(t *testing.T) {
 		t.Parallel()
