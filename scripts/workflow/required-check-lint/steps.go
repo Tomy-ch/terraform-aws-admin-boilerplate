@@ -46,8 +46,7 @@ type checkSteps struct {
 //   - steps を持つ job は、検査の本体になりうる step（[checkSteps.step]）を1つ以上持つ
 //   - reusable workflow を呼ぶ job は、required の検査の workflow だけを呼ぶ。ほかの workflow の step は、だれも照らさない
 //
-// ID が commentJob の job は、この規則の代わりに [commentJobFindings] と [checkSteps.commentConditions] が見る。
-// ほかの job が Pull Request へ書けないことは [writeGrantFindings] が見る。
+// Pull Request へ書く job と権限は、required でない検査の workflow も含めて [checkSteps.comments] が見る。
 //
 // egress が生成した三つ組と、[selectJobFindings] が形を決める選びの job は見ない。run: の中の shell の条件と、composite action
 // の中の step も見ない。
@@ -63,29 +62,27 @@ func checkStepFindings(in gateInput, byName map[string]wfDoc, failed map[string]
 	var findings []lintreport.Finding
 	for _, c := range in.decl.Checks {
 		d, ok := byName[c.Workflow]
-		if !ok || !c.IsRequired() || failed[c.Workflow] {
+		if !ok || failed[c.Workflow] {
 			continue
 		}
 		s := checkSteps{parts: map[string]bool{}, uploads: in.uploadActions.uploads, required: required, scanned: tree[c.Name]}
 		for _, p := range c.Parts {
 			s.parts[checksdecl.PartSelection(c.Name, p.Name)] = true
 		}
-		findings = append(findings, writeGrantFindings(d)...)
-		findings = append(findings, s.jobs(d)...)
+		findings = append(findings, s.comments(d)...)
+		if c.IsRequired() {
+			findings = append(findings, s.jobs(d)...)
+		}
 	}
 	return findings
 }
 
-// jobs は、検査の workflow d の job を、job の役ごとの規則で検査します。部分を持つ検査の選びの job は見ない。
+// jobs は、検査の workflow d の job の step を検査します。部分を持つ検査の選びの job と、[checkSteps.comments] が見る
+// commentJob は見ない。
 func (s checkSteps) jobs(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, j := range d.jobs {
-		switch {
-		case len(s.parts) > 0 && j.id == checksdecl.SelectJob:
-		case j.id == commentJob:
-			findings = append(findings, commentJobFindings(d, j)...)
-			findings = append(findings, s.commentConditions(d, j)...)
-		default:
+		if j.id != commentJob && (len(s.parts) == 0 || j.id != checksdecl.SelectJob) {
 			findings = append(findings, s.job(d, j)...)
 		}
 	}
@@ -141,9 +138,6 @@ func (s checkSteps) step(st *yaml.Node, ran map[string]bool, add func(line int, 
 		if !uploadsVia(uses, nil) {
 			add(k.Line, "の step が %s を持っています。step が落ちても run が成功し、gate が緑になります。置けるのは、upload-sarif を直接使う step だけです", continueOnErrorKey)
 		}
-	}
-	if uses == prCommentAction {
-		add(st.Line, "の step が Pull Request へ書きます。書く step は job `%s` だけに置きます", commentJob)
 	}
 	_, run := lookup(st, "run")
 	runs, body = !tolerated, !tolerated && run != nil

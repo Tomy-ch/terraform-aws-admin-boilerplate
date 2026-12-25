@@ -324,6 +324,42 @@ func Test_checkSteps_commentConditions(t *testing.T) {
 	})
 }
 
+func Test_checkSteps_comments(t *testing.T) {
+	t.Parallel()
+
+	find := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return checkSteps{}.comments(parsed(t, "wf/a.yaml", src))
+	}
+
+	for name, src := range map[string]string{
+		"結果を書く job が正しい形": commentDoc(),
+		"steps を持たない job": "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/b.yaml\n",
+	} {
+		t.Run(name+"なら違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := find(t, src)
+			assert.Empty(t, got, messages(got))
+		})
+	}
+
+	t.Run("ほかの job の step が Pull Request へ書けば、その行に違反", func(t *testing.T) {
+		t.Parallel()
+		got := find(t, stepsSrc(stepsBody+"      - if: always()\n"+stepsComment))
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, 9, got[0].Line)
+		assert.Contains(t, got[0].Message, "job `a` の step が Pull Request へ書きます。書く step は job `comment` だけに置きます")
+	})
+
+	t.Run("結果を書く job の形と、step の if: の違反を、どちらも返す", func(t *testing.T) {
+		t.Parallel()
+		got := find(t, commentDoc()+"      - run: make x\n        if: github.actor == 'x'\n")
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "に、結果を取って書くほかの step があります")
+		assert.Contains(t, got[1].Message, "項 `github.actor == 'x'` を置けません")
+	})
+}
+
 func Test_writeGrantFindings(t *testing.T) {
 	t.Parallel()
 

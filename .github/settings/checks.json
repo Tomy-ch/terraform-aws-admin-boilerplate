@@ -839,6 +839,7 @@
       "paths": [
         ".github/workflows/**",
         ".github/settings/checks.json",
+        ".github/actions/upsert-pr-comment/**",
         "**/go.mod",
         "**/package.json",
         "**/pnpm-lock.yaml"
