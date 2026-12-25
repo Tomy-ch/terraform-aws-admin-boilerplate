@@ -114,7 +114,8 @@ locally and find what breaks in combination before merging.
     release line. The stacked tree was built on the old base.
   - If `headRefOid` moved, have the worker report again with the new head.
   - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
-    returning it to the worker.
+    returning it to the worker. A PR that waits only for an approval stays ready; once it is approved, start again from the
+    re-read right before the merge.
 - **Do not add `ready_for_review` to the triggers of the checks for PRs to the release line.** Turning a draft ready right
   before the merge would start every check again and hold the merge until they finish.
 - **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one

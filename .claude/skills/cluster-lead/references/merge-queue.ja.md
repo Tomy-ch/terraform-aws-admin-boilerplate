@@ -101,6 +101,7 @@ gh pr checks <PR> --json name,state,link
     作ったものである。
   - `headRefOid` が動いていれば、新しい head で worker に報告し直させる。
   - ready にした後で merge できなければ、draft に戻して（`gh pr ready <PR> --undo`）から worker に返す。
+    承認だけを待つ PR は ready のまま置き、承認の後、merge の直前の読み直しからやり直す。
 - **リリース線宛ての PR の検査の起動の条件に `ready_for_review` を足さない。** merge の直前に draft を ready にするたびに、
   すべての検査が走り直し、終わるまで merge が止まる。
 - **同じ宣言の隣り合う行を消す PR どうしは、必ず衝突する。** 同じ束に入れない。1本を merge し、次の PR の worker に線を
