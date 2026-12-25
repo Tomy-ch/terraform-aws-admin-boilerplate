@@ -128,7 +128,7 @@ Claude Code の hook の binary の build。何をどこに置くかは `.codex/
 
 <!-- BEGIN_MAKE_TARGETS agents/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `agent-hook-build` | Claude Code と Codex の hook の binary（tmp/bin/agent-hook）を、入力の hash を埋め込んで build |
 | `agent-rules-apply` | エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と、hook の表を含む Claude Code の設定（.claude/settings.json）と Codex の hook（.codex/hooks.json）を宣言から生成 |
@@ -148,7 +148,7 @@ Dockerfile と compose の検査、image digest の固定。
 
 <!-- BEGIN_MAKE_TARGETS docker/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `docker-lint` | Dockerfile を hadolint で検査 |
 | `mise-npm-disabled-check` | mise が mise.toml の npm: の道具を入れる対象にしていないか検証 |
@@ -169,7 +169,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 <!-- BEGIN_MAKE_TARGETS github/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `actionlint` | workflow の構文と run: のシェルを検査 |
 | `actions-cutoff-lint` | 打ち切られた job でも PR に結果が残ることを検査 |
@@ -216,7 +216,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 <!-- BEGIN_MAKE_TARGETS github/operation/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `apply-revert` | CI が push できなかった revert のブランチを、手元の資格情報で push する（通知のコマンドをそのまま実行する） |
 | `branch-major` | releaseブランチ(vX+1.0.0)を作成して、デフォルトブランチに設定(現在のタグ基準) |
@@ -249,7 +249,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 <!-- BEGIN_MAKE_TARGETS github/setting/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
 | `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
@@ -285,7 +285,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 <!-- BEGIN_MAKE_TARGETS go/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `cover-gate` | 総カバレッジが下限以上かを検査 |
 | `go-fmt` | Go を整形 |
@@ -306,7 +306,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 <!-- BEGIN_MAKE_TARGETS hygiene/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
@@ -329,7 +329,7 @@ Markdown の体裁、ADR の構造、スキルの参照の実在、この文書�
 
 <!-- BEGIN_MAKE_TARGETS markdown/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `adr-lint` | ADR の構造と、外から ADR を指すリンクを検査 |
 | `doc-pair-lint` | Markdown の文書が英語の正本と日本語の訳（X.ja.md）の対として揃い、構造が一致するかを検査 |
@@ -359,7 +359,7 @@ token では Actions の読み取りの権限が要る。
 
 <!-- BEGIN_MAKE_TARGETS python/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
 | `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
@@ -377,7 +377,7 @@ secret scan、脆弱性・設定の走査、供給網のクールダウン。
 
 <!-- BEGIN_MAKE_TARGETS security/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `checkov` | Terraform の誤設定を Checkov で検査（所見があれば落ちる） |
 | `go-cooldown-audit` | go.mod 全件の cooldown 状況を棚卸し(警告のみ・ゲートしない) |
@@ -419,7 +419,7 @@ bootstrap の plan の期待値と identity root の一致）と、その検査�
 
 <!-- BEGIN_MAKE_TARGETS terraform/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `check-plan-expected` | bootstrap の plan の期待値が identity root の mock の plan と一致するかを検査 |
 | `contact-points` | Terraform のソースから接触点の候補（provider・state の置き場・共有の parameter ほか）を TSV で出す（0件なら失敗） |
@@ -512,7 +512,7 @@ aws の起動は bootstrap-check が持つ。
 
 <!-- BEGIN_MAKE_TARGETS terraform/operation/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `bootstrap-check-plan` | 保存した plan を段2-4 の期待値と突き合わせる（PLAN=&lt;plan のファイル&gt;、段4 のやり直しは PARTIAL=-partial） |
 | `ci-apply-admin-identity` | [CI] 管理アカウントの identity root を plan し直し、Policy を通った plan を apply する |
@@ -643,7 +643,7 @@ ops-notification・account-baseline・finops の `PROFILE`・`ENV`、dns-zone �
 
 <!-- BEGIN_MAKE_TARGETS setup/ -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `setup-account-baseline-default-vpc-check` | 既定の VPC の削除の前後: 既定で有効な全リージョンの既定の VPC と依存を読み、消すリージョン・書かないリージョン・読めないリージョンを出す。書かない（PROFILE=&lt;profile&gt; ENV=&lt;env&gt;） |
 | `setup-account-baseline-default-vpc-delete` | 既定の VPC の一度だけの削除: 依存の無いリージョンの既定の subnet・IGW・既定の VPC を、打ち込みの後に消して読み直す（PROFILE=&lt;EC2 に書ける profile。メンバーは break-glass&gt; ENV=&lt;env&gt;） |
@@ -757,7 +757,7 @@ PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
 
 <!-- BEGIN_MAKE_TARGETS . -->
 
-| ターゲット | 説明 |
+| Target | Description |
 | --- | --- |
 | `aws-cli-signature-check` | mise.lock の AWS CLI の Linux の照合値を配布元の署名で照らす（BASE を渡すと、照合の入力が BASE と同じ変更では照らさない） |
 | `mise-lock` | mise.toml の版から mise.lock を書き直す（上流の API を引くので手元で走らせる。AWS CLI の署名を照らせた lock だけを置く） |
