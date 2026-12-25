@@ -437,7 +437,7 @@ func directReporterFindings(name, want string, one bool, docs []wfDoc, b branchd
 			}
 			n++
 			findings = append(findings, directJobFindings(name, want, one, d, j, canonicalSet(b))...)
-			if _, pr := d.event(prEventOf(d)); pr && deploySet(want) && filepath.Base(d.file) != lineVerifyFile && !typed[d.file] {
+			if _, pr := d.event("pull_request"); pr && deploySet(want) && filepath.Base(d.file) != lineVerifyFile && !typed[d.file] {
 				typed[d.file] = true
 				findings = append(findings, typesFindings(d, baseTypes)...)
 			}
@@ -598,9 +598,9 @@ func directJobFindings(context, set string, one bool, d wfDoc, j wfJob, canon fu
 		}
 		return findings
 	}
-	pr, ok := d.event(prEventOf(d))
+	pr, ok := d.event("pull_request")
 	if !ok {
-		add(1, "の workflow に %s トリガーがありません", prEventOf(d))
+		add(1, "の workflow に pull_request トリガーがありません")
 		return findings
 	}
 	if single {
@@ -1157,7 +1157,7 @@ func dailySchedule(v *yaml.Node) bool {
 func typesFindings(d wfDoc, types []string) []lintreport.Finding {
 	line := 1
 	got := map[string]bool{}
-	if pr, ok := d.event(prEventOf(d)); ok {
+	if pr, ok := d.event("pull_request"); ok {
 		line = pr.line
 		if k, v := lookup(pr.value, "types"); k != nil {
 			line = k.Line

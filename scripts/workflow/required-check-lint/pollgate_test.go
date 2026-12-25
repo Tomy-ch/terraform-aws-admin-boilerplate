@@ -12,10 +12,10 @@ import (
 )
 
 const pollGateSrc = `on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
 concurrency:
-  group: pr-gate-${{ github.event.pull_request.number }}
+  group: pr-gate-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   gate:
@@ -24,12 +24,10 @@ jobs:
     permissions:
       actions: read
       contents: read
-      pull-requests: read
     steps:
       - name: Checkout
         uses: actions/checkout@x
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@x
@@ -42,11 +40,10 @@ jobs:
           cache: "false"
       - name: Judge
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: ${{ github.base_ref }}
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: make ci-gate-poll RUNNER_MODE=host
 `
 
@@ -94,7 +91,7 @@ func Test_pollGateFindings(t *testing.T) {
 		assert.Contains(t, messages(find(t, replaced(t, ", edited]", "]"))), "（無いもの: edited）")
 	})
 
-	for _, event := range []string{"pull_request", "push", "workflow_dispatch"} {
+	for _, event := range []string{"pull_request_target", "push", "workflow_dispatch"} {
 		t.Run("ほかのイベント "+event+" でも起動すれば違反", func(t *testing.T) {
 			t.Parallel()
 			got := find(t, replaced(t, "on:\n", "on:\n  "+event+":\n"))
@@ -127,12 +124,12 @@ func Test_pollWorkflowFindings(t *testing.T) {
 
 func Test_pollConcurrencyFindings(t *testing.T) {
 	t.Parallel()
-	const want = "concurrency は `group: pr-gate-${{ github.event.pull_request.number }}` と `cancel-in-progress: true` だけにします"
+	const want = "concurrency は `group: pr-gate-${{ github.ref }}` と `cancel-in-progress: true` だけにします"
 
 	for name, c := range map[string]struct{ from, to string }{
-		"group の github.ref は、全 Pull Request で同じ値になる": {"pr-gate-${{ github.event.pull_request.number }}", "pr-gate-${{ github.ref }}"},
-		"取り消さない":          {"cancel-in-progress: true", "cancel-in-progress: false"},
-		"concurrency が無い": {"concurrency:\n  group: pr-gate-${{ github.event.pull_request.number }}\n  cancel-in-progress: true\n", ""},
+		"group が Pull Request を分けない": {"pr-gate-${{ github.ref }}", "pr-gate"},
+		"取り消さない":                     {"cancel-in-progress: true", "cancel-in-progress: false"},
+		"concurrency が無い":            {"concurrency:\n  group: pr-gate-${{ github.ref }}\n  cancel-in-progress: true\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -149,8 +146,8 @@ func Test_pollJobKeyFindings(t *testing.T) {
 		"if を持てない":              {"    runs-on: x\n", "    runs-on: x\n    if: always()\n", "に if: を置けません"},
 		"job の env を持てない":       {"    runs-on: x\n", "    runs-on: x\n    env:\n      A: b\n", "に env: を置けません"},
 		"失敗を無視できない":             {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "に continue-on-error: を置けません"},
-		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
-		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n      pull-requests: read\n", "", "の permissions は"},
+		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read` だけにします"},
+		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n", "", "の permissions は"},
 		"問い合わせの時間切れと同じ時間は短い":    {"timeout-minutes: 70", "timeout-minutes: 60", "の timeout-minutes は 60 より大きい整数にします"},
 		"timeout-minutes を書かない": {"    timeout-minutes: 70\n", "", "の timeout-minutes は 60 より大きい整数にします"},
 	} {
@@ -170,12 +167,11 @@ func Test_pollStepsFindings(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"Pull Request の head を checkout する": {"          ref: ${{ github.event.pull_request.base.sha }}\n", "          ref: ${{ github.event.pull_request.head.sha }}\n", "の 1 番目の step は with が"},
-		"checkout に ref が無い":                {"          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の 1 番目の step は with が"},
+		"Pull Request の head を checkout する": {"          fetch-depth: 0\n", "          ref: ${{ github.event.pull_request.head.sha }}\n          fetch-depth: 0\n", "の 1 番目の step は with が"},
 		"checkout が別のリポジトリを取る":              {"          fetch-depth: 0\n", "          fetch-depth: 0\n          repository: a/b\n", "の 1 番目の step は with が"},
 		"checkout の後に木を替える step":            {"      - uses: actions/setup-go@x\n", "      - run: git checkout FETCH_HEAD\n      - uses: actions/setup-go@x\n", "の 2 番目の step は actions/setup-go にします"},
 		"判定の後の step":                        {"        run: make ci-gate-poll RUNNER_MODE=host\n", "        run: make ci-gate-poll RUNNER_MODE=host\n      - run: echo done\n", "に余分な step があります"},
-		"判定の step が無い":                      {"      - name: Judge\n        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASE_REF: ${{ github.base_ref }}\n          GITHUB_TOKEN: ${{ github.token }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n        run: make ci-gate-poll RUNNER_MODE=host\n", "", "に 4 番目の step（"},
+		"判定の step が無い":                      {"      - name: Judge\n        env:\n          MERGE_SHA: ${{ github.sha }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASE_REF: ${{ github.base_ref }}\n          GITHUB_TOKEN: ${{ github.token }}\n        run: make ci-gate-poll RUNNER_MODE=host\n", "", "に 4 番目の step（"},
 	} {
 		t.Run(name+"は違反", func(t *testing.T) {
 			t.Parallel()

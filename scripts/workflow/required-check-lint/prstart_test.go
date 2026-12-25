@@ -49,12 +49,6 @@ func Test_prStarters(t *testing.T) {
 	})
 }
 
-func Test_prEventOf(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, "pull_request_target", prEventOf(wfDoc{file: "wf/pr-gate.yaml"}))
-	assert.Equal(t, "pull_request", prEventOf(wfDoc{file: "wf/deploy-gate-dev.yaml"}))
-}
-
 func Test_undeclaredStartFindings(t *testing.T) {
 	t.Parallel()
 	b := branchdecl.Branches{Deploy: []branchdecl.DeployBranch{{Branch: "develop", Env: "dev"}, {Branch: "production", Env: "prd"}}}

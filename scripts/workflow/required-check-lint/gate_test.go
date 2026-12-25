@@ -1619,8 +1619,8 @@ func Test_typesFindings(t *testing.T) {
 	}
 
 	for name, on := range map[string]string{
-		"4つの types を並べる":    "on:\n  pull_request_target:\n    types: [opened, synchronize, reopened, edited]\n",
-		"ほかの types を足してもよい": "on:\n  pull_request_target:\n    types: [edited, labeled, reopened, synchronize, opened]\n",
+		"4つの types を並べる":    "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n",
+		"ほかの types を足してもよい": "on:\n  pull_request:\n    types: [edited, labeled, reopened, synchronize, opened]\n",
 	} {
 		t.Run(name+"なら違反0件", func(t *testing.T) {
 			t.Parallel()
@@ -1628,26 +1628,19 @@ func Test_typesFindings(t *testing.T) {
 		})
 	}
 
-	t.Run("gate のほかの workflow は pull_request の types を見る", func(t *testing.T) {
-		t.Parallel()
-		on := "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\njobs:\n  x:\n    runs-on: x\n"
-		assert.Empty(t, typesFindings(parsed(t, "wf/deploy-gate-admin.yaml", on), baseTypes))
-		assert.Len(t, typesFindings(parsed(t, "wf/"+prGateFile, on), baseTypes), 1)
-	})
-
 	for name, c := range map[string]struct {
 		on   string
 		line int
 		want string
 	}{
-		"types が無い（GitHub の既定は edited を含まない）": {"on:\n  pull_request_target:\n", 2, "（無いもの: opened, synchronize, reopened, edited）"},
-		"edited が無い":      {"on:\n  pull_request_target:\n    types: [opened, synchronize, reopened]\n", 3, "（無いもの: edited）"},
-		"単一値の types":      {"on:\n  pull_request_target:\n    types: edited\n", 3, "（無いもの: opened, synchronize, reopened）"},
+		"types が無い（GitHub の既定は edited を含まない）": {"on:\n  pull_request:\n", 2, "（無いもの: opened, synchronize, reopened, edited）"},
+		"edited が無い":      {"on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n", 3, "（無いもの: edited）"},
+		"単一値の types":      {"on:\n  pull_request:\n    types: edited\n", 3, "（無いもの: opened, synchronize, reopened）"},
 		"起動するイベントが無い":     {"on:\n  push:\n", 1, "（無いもの: opened, synchronize, reopened, edited）"},
-		"配列記法のイベント":       {"on: [pull_request_target]\n", 1, "（無いもの: opened, synchronize, reopened, edited）"},
-		"types が null":    {"on:\n  pull_request_target:\n    types: ~\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
-		"types が空配列":      {"on:\n  pull_request_target:\n    types: []\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
-		"types が mapping": {"on:\n  pull_request_target:\n    types:\n      edited: x\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
+		"配列記法のイベント":       {"on: [pull_request]\n", 1, "（無いもの: opened, synchronize, reopened, edited）"},
+		"types が null":    {"on:\n  pull_request:\n    types: ~\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
+		"types が空配列":      {"on:\n  pull_request:\n    types: []\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
+		"types が mapping": {"on:\n  pull_request:\n    types:\n      edited: x\n", 3, "（無いもの: opened, synchronize, reopened, edited）"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()

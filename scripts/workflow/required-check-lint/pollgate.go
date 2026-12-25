@@ -26,31 +26,25 @@ type pollSpec struct {
 	// id と cond は、判定の step の id と if: の字面。id が空なら、どちらも置けない。
 	id   string
 	cond string
-	// ref は、checkout する commit。gate は base を取る —— Pull Request の木を checkout すると、判定のコードを Pull Request が
-	// 替えられる。空なら ref を置けない。
-	ref string
 	// group は、workflow の concurrency の group。
 	group string
 	// perms は、判定の job の permissions の全体。
 	perms map[string]string
 }
 
-// gatePoll は、gate の workflow の形。pull_request_target の github.sha と github.ref は default branch のものなので、
-// base の commit と Pull Request の番号は event から取る。
+// gatePoll は、gate の workflow の形。
 var gatePoll = pollSpec{
 	job:   gateJob,
-	event: "pull_request_target",
+	event: "pull_request",
 	run:   "make ci-gate-poll RUNNER_MODE=host",
 	env: envOfLines([]string{
-		"BASE_SHA: " + sourceBaseRef,
+		"MERGE_SHA: ${{ github.sha }}",
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
 		"BASE_REF: ${{ github.base_ref }}",
 		"GITHUB_TOKEN: ${{ github.token }}",
-		"PR_NUMBER: ${{ github.event.pull_request.number }}",
 	}),
-	ref:   sourceBaseRef,
-	group: "pr-gate-${{ github.event.pull_request.number }}",
-	perms: map[string]string{"actions": "read", "contents": "read", "pull-requests": "read"},
+	group: "pr-gate-${{ github.ref }}",
+	perms: map[string]string{"actions": "read", "contents": "read"},
 }
 
 // pollMinutes は、問い合わせの時間切れ（ADR-0603 決定18）。判定の job の timeout-minutes はこれより長くする —— 先に job が
@@ -79,7 +73,7 @@ func pollGateFindings(in gateInput, byName map[string]wfDoc, failed map[string]b
 }
 
 // pollWorkflowFindings は、workflow d が s の形であることを検査します。job は判定の1つだけで、job の key と step は決めた
-// ものだけを置ける。step を閉じた並びにすることで、Pull Request の木を checkout する step も、判定の step の環境を替える
+// ものだけを置ける。step を閉じた並びにすることで、ほかの commit を checkout する step も、判定の step の環境を替える
 // step も置けない。
 func pollWorkflowFindings(d wfDoc, s pollSpec, download gomodules.Download) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -158,9 +152,6 @@ func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download
 		return
 	}
 	checkout := map[string]string{"fetch-depth": "0", "persist-credentials": "false"}
-	if s.ref != "" {
-		checkout["ref"] = s.ref
-	}
 	judge := "env が " + joinPairs(s.env) + " だけの `" + s.run + "`"
 	if s.id != "" {
 		judge = "id が " + s.id + "、if: が `" + s.cond + "`、" + judge

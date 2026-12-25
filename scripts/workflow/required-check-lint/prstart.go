@@ -48,15 +48,6 @@ func prStarters(decl checksdecl.Decl, want map[string]checktriggers.Regions) map
 	return out
 }
 
-// prEventOf は、workflow d が Pull Request の判定のために起動するイベントの名前を返します。gate の workflow は
-// [gatePoll] の event、ほかは pull_request。
-func prEventOf(d wfDoc) string {
-	if filepath.Base(d.file) == prGateFile {
-		return gatePoll.event
-	}
-	return "pull_request"
-}
-
 // undeclaredStartFindings は、allowed（ファイル名の集合）に無い workflow が、gate の対象のブランチ（線）への Pull Request で
 // 起動しないことを検査します（ADR-0603 決定19）。gate が待たない run は、落ちても merge を止めない。
 func undeclaredStartFindings(docs []wfDoc, allowed map[string]bool, b branchdecl.Branches) []lintreport.Finding {
