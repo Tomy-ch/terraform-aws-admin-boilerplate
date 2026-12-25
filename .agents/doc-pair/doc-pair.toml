@@ -18,15 +18,8 @@ path = ".github/pull_request_template.md"
 reason = "GitHub が雛形として読むのは pull_request_template.md の1本だけで、対にすると日本語で書く PR 本文（ADR-0701 決定9）の雛形が英語になる"
 
 # 未訳の猶予は、段1 の区分ごとに1つの表を持つ。区分を訳し終えた PR は、自分の表の path だけを外す（ほかの区分の進みに
-# 左右されない）。E の docs/** は A の docs/adr/** を含むが、どちらを先に外しても、残る文書はもう片方の path が覆う。
+# 左右されない）。
 # 期限はどの表も同じ日である。
-[[pending]]
-paths = [
-  "docs/adr/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 A: root の ADR。v1.0.0 のタグの前に訳す）"
-
 [[pending]]
 paths = [
   "usecases/account-baseline/docs/adr/**",
