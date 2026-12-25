@@ -138,6 +138,43 @@ func TestApply(t *testing.T) {
 				"rename の窓が塞がれたなら、このケースを書き換えること")
 		})
 	})
+
+	t.Run("モードの引き継ぎ", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("正常系", func(t *testing.T) {
+			t.Parallel()
+
+			// os.WriteFile は既存ファイルのモードを変えない。一時ファイル経由で置き換える
+			// ここでも、引き継がないと書き換えのたびにモードが既定値へ戻る。
+			t.Run("既存ファイルのモードを引き継ぐ", func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				a := filepath.Join(dir, "a.txt")
+				require.NoError(t, os.WriteFile(a, []byte("old"), 0o600))
+
+				require.NoError(t, atomicwrite.Apply(map[string]string{a: "new"}, filePerm))
+
+				info, err := os.Stat(a)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			})
+
+			t.Run("新規ファイルは渡されたモードで作る", func(t *testing.T) {
+				t.Parallel()
+
+				dir := t.TempDir()
+				a := filepath.Join(dir, "new.txt")
+
+				require.NoError(t, atomicwrite.Apply(map[string]string{a: "body"}, 0o600))
+
+				info, err := os.Stat(a)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+			})
+		})
+	})
 }
 
 func read(t *testing.T, path string) string {
@@ -165,41 +202,4 @@ func assertOnly(t *testing.T, dir string, want ...string) {
 	}
 
 	assert.ElementsMatch(t, want, got, "想定外のファイルが残っている")
-}
-
-func TestApply_モードの引き継ぎ(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		// os.WriteFile は既存ファイルのモードを変えない。一時ファイル経由で置き換える
-		// ここでも、引き継がないと書き換えのたびにモードが既定値へ戻る。
-		t.Run("既存ファイルのモードを引き継ぐ", func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			a := filepath.Join(dir, "a.txt")
-			require.NoError(t, os.WriteFile(a, []byte("old"), 0o600))
-
-			require.NoError(t, atomicwrite.Apply(map[string]string{a: "new"}, filePerm))
-
-			info, err := os.Stat(a)
-			require.NoError(t, err)
-			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-		})
-
-		t.Run("新規ファイルは渡されたモードで作る", func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			a := filepath.Join(dir, "new.txt")
-
-			require.NoError(t, atomicwrite.Apply(map[string]string{a: "body"}, 0o600))
-
-			info, err := os.Stat(a)
-			require.NoError(t, err)
-			assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-		})
-	})
 }
