@@ -70,7 +70,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   need not be in `needs`, and is listed in the table as "removed from the declaration". A `call-<name>` in `needs` that is in neither declaration
   fails. The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate re-derives the checks that must run.** Job `gate` (`make ci-gate`) re-derives the checks that must run with the same rules as `changes`, and
-  compares against the output of `changes`. It passes only `success` for checks that must run, and `skipped` or `success` for checks that need not run;
+  compares against the output of `changes`. It passes only `success` for checks that must run, and `skipped` or `success` for checks not selected to run;
   it also fails when `changes` did not succeed and when the set of jobs in `needs` disagrees with the declaration. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. It fails when no check counts toward pass/fail. The table lists every entry in the job summary
 - **If `changes` does not succeed, no check is skipped.** The `if:` of `call-<name>` is

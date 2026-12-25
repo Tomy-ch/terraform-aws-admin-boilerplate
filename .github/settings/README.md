@@ -96,7 +96,7 @@ Editing the generated regions or `deploy-<branch>.json` by hand makes `repo-sett
 - The include of `common.json` does not equal the full protected set, or another ruleset's include contains anything outside the include of `common.json`
 - `rulesets/` contains a `.json` other than the declared rulesets (it is neither applied nor reconciled, and reads as if a protection that should be gone were still declared)
 - `plan_env` in `checks.json` names an env that has no deploy branch with `env` (that plan is required nowhere)
-- Missing declared content of the rules below (reviewer count, bypass enumeration, `enforcement`, `target`, `exclude`, `integration_id`)
+- Missing declared content of the rules below (required approval count, bypass enumeration, `enforcement`, `target`, `exclude`, `integration_id`)
 
 The declared content of each rule is as follows.
 
@@ -112,7 +112,7 @@ The declared content of each rule is as follows.
 
 On GitHub you cannot approve your own PR. With `required_approving_review_count: 1` and an empty `bypass_actors`, a repository whose only participant is its owner has no human who can satisfy this rule, and every PR into a protected branch becomes permanently unmergeable. Even so, the declared value is not lowered (ADR-0603 decision 21). Nor is this solved by listing the maintainer in `bypass_actors` (decision 22 of the same).
 
-### Lowering only the actual reviewer count
+### Lowering only the actual required approval count
 
 In a repository with nobody able to approve, a person lowers only the actual required approval count by hand. A required approval count lower than the declaration is the exception of ADR-0603 decision 7, and `make repo-settings-drift` reports it separately from other drift (`splitApprovalCount` of `scripts/repo/repo-settings`). The declared value stays at 1 or more (decision 21), and `bypass_actors` is not used (decision 22). The actual 0 is a relaxation until someone who can approve joins. When they join, skip step 1, restore the declared value with `make setup-branch-protection-apply`, and confirm that `make repo-settings-drift` reports no exception.
 
