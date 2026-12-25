@@ -15,12 +15,20 @@ import (
 // prEvents は、Pull Request で workflow を起動するイベント。
 var prEvents = []string{"pull_request", "pull_request_target"}
 
-// sharedWorkflowFindings は、1つの workflow のファイルを2つの検査が持たないことを検査します（ADR-0603 決定19）。gate は
-// 検査の結果を workflow のファイルの run で受け取るので、共有すると、片方の結果をもう片方の結果として読む。
+// sharedWorkflowFindings は、1つの workflow のファイルを2つの検査が持たず、検査をまとめる workflow の名前をどの検査も
+// 持たないことを検査します（ADR-0603 決定19）。gate は検査の結果を workflow のファイルの run で受け取るので、共有すると、
+// 片方の結果をもう片方の結果として読む。[checktriggers.ErrShared] が表すものと同じ範囲を見る。
 func sharedWorkflowFindings(decl checksdecl.Decl, checksPath string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	owner := map[string]string{}
 	for _, c := range decl.Checks {
+		if c.Workflow == checktriggers.RemovalWorkflow || c.Workflow == checktriggers.PlanWorkflow {
+			findings = append(findings, lintreport.Finding{
+				File: checksPath, Line: 1,
+				Message: fmt.Sprintf("検査 `%s` の workflow `%s` は、検査をまとめる workflow の名前です。検査は別のファイルに置きます", c.Name, c.Workflow),
+			})
+			continue
+		}
 		if first, dup := owner[c.Workflow]; dup {
 			findings = append(findings, lintreport.Finding{
 				File: checksPath, Line: 1,

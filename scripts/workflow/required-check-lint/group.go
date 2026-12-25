@@ -1,16 +1,18 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"scripts/lib/checkcallers"
 	"scripts/lib/checksdecl"
 	"scripts/lib/checktriggers"
 	"scripts/lib/gomodules"
 	"scripts/lib/lintreport"
-	"scripts/lib/removedtree"
+	"scripts/lib/removedtree" // remover:line
 )
 
 const (
@@ -68,7 +70,7 @@ func groupFindings(in gateInput, want map[string]checktriggers.Regions, byName m
 		_, generated := want[g.file]
 		switch {
 		case ok:
-			findings = append(findings, groupJobsFindings(g, d, in.checksPath)...)
+			findings = append(findings, groupJobsFindings(g, d, byName, in.checksPath)...)
 			findings = append(findings, selectJobFindings(d, in.download)...)
 		case !failed[g.file] && !generated:
 			findings = append(findings, lintreport.Finding{File: filepath.Join(in.workflowsDir, g.file), Line: 1,
@@ -79,7 +81,7 @@ func groupFindings(in gateInput, want map[string]checktriggers.Regions, byName m
 }
 
 // groupJobsFindings は、workflow d の job が、g の検査を呼ぶ job と、選びの job（と検出の job）だけであることを検査します。
-func groupJobsFindings(g checkGroup, d wfDoc, checksPath string) []lintreport.Finding {
+func groupJobsFindings(g checkGroup, d wfDoc, byName map[string]wfDoc, checksPath string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf(format, args...)})
@@ -97,6 +99,9 @@ func groupJobsFindings(g checkGroup, d wfDoc, checksPath string) []lintreport.Fi
 		seen[j.id]++
 		if c, ok := calls[j.id]; ok {
 			groupCallFindings(j, c, fixed, add)
+			if called, ok := byName[c.Workflow]; ok {
+				groupGrantFindings(j, called, add)
+			}
 		} else if !slices.Contains(fixed, j.id) {
 			add(j.line, "job `%s` を置けません。この workflow は、%s の検査を呼ぶ job と %s だけを持ちます", j.id, checksPath, strings.Join(fixed, "・"))
 		}
@@ -137,6 +142,30 @@ func groupCallFindings(j wfJob, c checksdecl.Check, fixed []string, add func(int
 	}
 }
 
+// groupGrantFindings は、呼び出しの job j の permissions と secrets が、呼ばれる workflow called の宣言から作ったものと
+// ちょうど一致することを検査します。広い権限と要らない secret は、Pull Request の木のコードを走らせる検査へ渡る。
+func groupGrantFindings(j wfJob, called wfDoc, add func(int, string, ...any)) {
+	perms, names, err := checkcallers.Grants(docSource(called))
+	if err != nil {
+		add(j.line, "job `%s` に渡す権限を、呼ばれる workflow から作れません: %v", j.id, err)
+		return
+	}
+	if _, p := j.get("permissions"); !scalarMap(p, perms) {
+		add(j.line, "job `%s` の permissions は、呼ばれる workflow の job の和（%s）だけにします", j.id, cmp.Or(joinPairs(perms), "`{}`"))
+	}
+	secrets := map[string]string{}
+	for _, n := range names {
+		secrets[n] = "${{ secrets." + n + " }}"
+	}
+	k, s := j.get("secrets")
+	if len(secrets) == 0 && k != nil {
+		add(k.Line, "job `%s` に secrets: を置けません。呼ばれる workflow は secret を宣言していません", j.id)
+	}
+	if len(secrets) > 0 && !scalarMap(s, secrets) {
+		add(j.line, "job `%s` の secrets は、呼ばれる workflow が宣言する %s だけにします", j.id, joinPairs(secrets))
+	}
+}
+
 // groupCallIf は、検査 c を呼ぶ job の if: の字面。status の関数を持たないので、fixed の job がどれか落ちれば走らず、その
 // 落ちで run が落ちる。
 func groupCallIf(c checksdecl.Check, fixed []string) string {
@@ -148,8 +177,7 @@ func groupCallIf(c checksdecl.Check, fixed []string) string {
 }
 
 // selectJobFindings は、workflow d の選びの job がちょうど1つ在り、[selectSpec] の step だけを走らせて、その出力をそのまま
-// 渡すことを検査します。出力が選びと違えば、どの検査も部分も走らないまま緑になる。取り除いた後の木で走らせる入力
-// （[removedtree.Input]）を持つ workflow では、その入力が真なら選ばない —— 選べば、取り除いた後の木を一部の部分しか見ない。
+// 渡すことを検査します。出力が選びと違えば、どの検査も部分も走らないまま緑になる。
 func selectJobFindings(d wfDoc, download gomodules.Download) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -188,9 +216,12 @@ func selectJobFindings(d wfDoc, download gomodules.Download) []lintreport.Findin
 		jobAdd(j.line, "の outputs は %s だけにします", joinPairs(outputs))
 	}
 	spec := selectSpec
+	// remover:begin
+	// 取り除いた後の木で走らせる入力が真なら選ばない。選べば、その木を一部の部分しか見ない。
 	if inputFinding(d) == "" {
 		spec.cond += " && !inputs." + removedtree.Input
 	}
+	// remover:end
 	pollStepsFindings(d, j, spec, download, jobAdd)
 	return findings
 }

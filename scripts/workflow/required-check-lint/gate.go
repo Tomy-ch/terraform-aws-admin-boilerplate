@@ -13,6 +13,7 @@ import (
 	"scripts/lib/branchdecl"
 	"scripts/lib/checkcallers"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/gomodules"
 	"scripts/lib/harden"
 	"scripts/lib/lintreport"
@@ -202,7 +203,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 		findings = append(findings, scheduledTriggerFindings(d)...)
 	}
 
-	findings = append(findings, calledFindings(in, byName, failed)...)
+	findings = append(findings, calledFindings(in, want, byName, failed)...)
 	findings = append(findings, sharedWorkflowFindings(in.decl, in.checksPath)...)
 	findings = append(findings, undeclaredStartFindings(docs, prStarters(in.decl, want), in.branches)...)
 	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
@@ -1417,8 +1418,9 @@ func lineVerifyTriggerFindings(d wfDoc) []lintreport.Finding {
 }
 
 // calledFindings は、検査の宣言が名指す各 workflow を、宣言の順に1度ずつ検査します。解釈できなかった workflow は
-// [gateFindings] が違反として返しているので、ここでは飛ばす。
-func calledFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
+// [gateFindings] が違反として返しているので、ここでは飛ばす。want は、起動条件と concurrency を生成する workflow。作れなかった
+// （nil）ときは、どの workflow の concurrency も見ない。
+func calledFindings(in gateInput, want map[string]checktriggers.Regions, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	seen := map[string]bool{}
 	called := callable(in.decl)
@@ -1436,13 +1438,17 @@ func calledFindings(in gateInput, byName map[string]wfDoc, failed map[string]boo
 			continue
 		}
 		findings = append(findings, calledWorkflowFindings(d, called[c.Workflow])...)
+		if _, generated := want[c.Workflow]; want != nil && !generated {
+			findings = append(findings, calledConcurrencyFindings(d)...)
+		}
 	}
 	return findings
 }
 
 // calledWorkflowFindings は、検査の workflow 1つを検査します（決定17・19）。走らせるかどうかは宣言だけが決めるので、job は
-// if: で skip しない。job の if: は、前の job の失敗でも走らせる always() だけを許す。取り消しの単位は、生成した workflow の
-// concurrency（[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。called が真（ほかの workflow が
+// if: で skip しない。job の if: は、前の job の失敗でも走らせる always() だけを許す。gate は run の結論だけを読むので、job が
+// 1つも無いことと、失敗を成功に変える continue-on-error も違反にする。取り消しの単位は、生成した workflow の concurrency
+// （[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。step の if: と continue-on-error は見ない。called が真（ほかの workflow が
 // 呼ぶ）なら、workflow_call を持つことも課す。
 func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -1453,7 +1459,13 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	if _, ok := d.event("workflow_call"); called && !ok {
 		add(1, "に workflow_call トリガーがありません。線の検証か、検査をまとめる workflow が呼びます")
 	}
+	if len(d.jobs) == 0 {
+		add(1, "に job が1つもありません。何も検査しないまま終わります")
+	}
 	for _, j := range d.jobs {
+		if k, _ := j.get(continueOnErrorKey); k != nil {
+			add(k.Line, "の job `%s` が %s を持っています。job が落ちても run が成功し、gate が緑になります", j.id, continueOnErrorKey)
+		}
 		if k, v := j.get("if"); k != nil && !isAlways(v) {
 			add(k.Line, "の job `%s` の if: が always() ではありません。検査は自身の条件で skip しません", j.id)
 		}
@@ -1462,6 +1474,17 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 		}
 	}
 	return findings
+}
+
+// calledConcurrencyFindings は、自身で起動しない検査の workflow d が、最上位に concurrency を持たないことを検査します。
+// 呼び出しどうしが、別の Pull Request や線の検証の run を取り消し合う。
+func calledConcurrencyFindings(d wfDoc) []lintreport.Finding {
+	k, _ := lookup(d.root, "concurrency")
+	if k == nil {
+		return nil
+	}
+	return []lintreport.Finding{{File: d.file, Line: k.Line,
+		Message: "検査の workflow が最上位に concurrency を持っています。ほかの workflow が呼ぶだけの検査では、呼び出しどうしが取り消し合います"}}
 }
 
 // mayEqualContext は、式を含む name が、評価した後に contexts のどれかと同じになりうるかを返します。評価した後の名前は、

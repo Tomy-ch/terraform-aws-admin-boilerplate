@@ -179,6 +179,27 @@ func Test_pollStepsFindings(t *testing.T) {
 		})
 	}
 
+	// steps を1つだけ差し替え、ほかの位置は決めた形のままにする。
+	for name, c := range map[string]struct {
+		at         int
+		step, want string
+	}{
+		"setup-go の位置の別の action": {1, "uses: evil/x@x\n", "の 2 番目の step は"},
+		"setup-go の with が違う":    {1, "uses: actions/setup-go@x\nwith:\n  go-version-file: other/go.mod\n  cache: true\n  cache-dependency-path: scripts/go.sum\n", "の 2 番目の step は"},
+		"モジュールの取得の位置の run":       {2, "run: echo MAKEFLAGS=-n >> x\n", "の 3 番目の step は"},
+		"モジュールの取得の with が違う":     {2, "uses: ./.github/actions/go-modules\nwith:\n  cache: \"true\"\n", "の 3 番目の step は"},
+	} {
+		t.Run(name+"は違反", func(t *testing.T) {
+			t.Parallel()
+			d := parsed(t, "wf/pr-gate.yaml", pollGateSrc)
+			_, steps := d.jobs[0].get("steps")
+			steps.Content[c.at] = yamlNode(t, c.step)
+			got := pollWorkflowFindings(d, gatePoll, gomodules.Download{})
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, c.want)
+		})
+	}
+
 	t.Run("steps が一覧でなければ違反", func(t *testing.T) {
 		t.Parallel()
 		before, _, ok := strings.Cut(pollGateSrc, "    steps:\n")

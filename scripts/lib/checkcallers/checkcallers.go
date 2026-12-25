@@ -156,6 +156,13 @@ type called struct {
 	secrets []string
 }
 
+// Grants は、呼ばれる側の workflow の本文 raw から、呼び手の job が渡す permissions（権限の名前 → read か write）と、
+// workflow_call.secrets の名前を返します。
+func Grants(raw []byte) (perms map[string]string, secrets []string, err error) {
+	c, err := readCalled(raw)
+	return c.perms, c.secrets, err
+}
+
 var permRank = map[string]int{"none": 0, "read": 1, "write": 2}
 
 // readCalled は、呼ばれる側の workflow を読み、job の permissions の和と workflow_call.secrets の名前を返します。job が

@@ -231,7 +231,8 @@ func planJudgeTree() map[string]string {
 		Name: "terraform-plan-admin", Workflow: "terraform-plan-admin.yaml", Scope: checksdecl.ScopeTree, Required: boolPtr(true), PlanEnv: "admin", Contexts: []string{"plan-admin-identity"},
 	})}
 	tree["wf/terraform-plan-admin.yaml"] = "on:\n  workflow_call:\njobs:\n  p:\n    runs-on: x\n    permissions:\n      contents: read\n"
-	tree["wf/plan-gate.yaml"] = withTriggers(d, treeBranches, "plan-gate.yaml", strings.NewReplacer("  pull_request:\n", "", "p1", "terraform-plan-admin").Replace(planSrc))
+	tree["wf/plan-gate.yaml"] = withTriggers(d, treeBranches, "plan-gate.yaml", strings.NewReplacer("  pull_request:\n", "", "p1", "terraform-plan-admin",
+		"      id-token: write\n", "", "    secrets:\n      TOKEN: ${{ secrets.TOKEN }}\n", "").Replace(planSrc))
 	tree["wf/deploy-gate-admin.yaml"] += `  run-plan-admin-identity:
     needs: deploy-source-check-admin
     runs-on: x

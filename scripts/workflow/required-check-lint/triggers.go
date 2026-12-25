@@ -14,8 +14,8 @@ import (
 )
 
 // generatedTriggers は、検査の宣言から生成した、自身で起動する workflow のファイル名ごとの起動条件と concurrency を返します。
-// 作れなければ、宣言のファイルへの違反を返す。1つの workflow を2つの検査が持つことは [sharedWorkflowFindings] が挙げるので、
-// ここでは違反にしない。
+// 作れなければ、宣言のファイルへの違反を返す。1つの workflow を2つの検査が持つことと、検査をまとめる
+// workflow の名前を検査が持つことは [sharedWorkflowFindings] が挙げるので、ここでは違反にしない。
 func generatedTriggers(in gateInput) (map[string]checktriggers.Regions, []lintreport.Finding) {
 	want, err := checktriggers.Render(in.decl, in.branches, checktriggers.Events())
 	if err == nil || xerrors.Is(err, checktriggers.ErrShared) {

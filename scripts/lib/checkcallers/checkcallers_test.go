@@ -299,6 +299,17 @@ func Test_readCalled(t *testing.T) {
 	}
 }
 
+func TestGrants(t *testing.T) {
+	t.Parallel()
+	perms, secrets, err := Grants([]byte("on:\n  workflow_call:\n    secrets:\n      TOKEN:\n        required: true\njobs:\n  a:\n    permissions:\n      contents: read\n  b:\n    permissions:\n      id-token: write\n"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"contents": "read", "id-token": "write"}, perms)
+	assert.Equal(t, []string{"TOKEN"}, secrets)
+
+	_, _, err = Grants([]byte("on:\n  workflow_call:\njobs: {}\n"))
+	require.ErrorIs(t, err, ErrCalled)
+}
+
 func Test_jobPerms(t *testing.T) {
 	t.Parallel()
 

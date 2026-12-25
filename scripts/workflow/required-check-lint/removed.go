@@ -22,8 +22,6 @@ const (
 	prepareRemovalJob = "prepare-removal"
 	// applyRemovalAction は、checkout の直後に取り除きの差分を当てる composite action の uses:。
 	applyRemovalAction = localActionPrefix + "apply-sample-removal"
-	// checkoutAction は、checkout の action の uses: の `@` より前。
-	checkoutAction = "actions/checkout"
 	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
 	uploadArtifactAction = "actions/upload-artifact"
 	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。

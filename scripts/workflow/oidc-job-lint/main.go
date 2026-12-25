@@ -506,15 +506,18 @@ func missingRequired(checksFile, dir string, required map[string]bool, sources m
 
 // checkRequiredGateJobs は、workflow file が required の検査の workflow（required は検査の宣言の required: true の検査の
 // workflow の名前）なら、g の検査（自己テストを持つ検査では、その両方）を走らせる job の数と、その job が検査を
-// 走らせずに成功を報告しうる形の違反を返します。gate が workflow_call で呼べない workflow は違反にし、数えない。
+// 走らせずに成功を報告しうる形の違反を返します。Pull Request でもほかの workflow からも
+// 起動しない（pull_request も workflow_call も持たない）workflow は違反にし、数えない。どちらを持つべきかは
+// required-check-lint が見る。
 func checkRequiredGateJobs(file, source string, required map[string]bool, g gate) (int, []lintreport.Finding) {
 	if !required[filepath.Base(file)] {
 		return 0, nil
 	}
 	split := workflow.SplitJobs(source)
 	on, at := triggers(split.Preamble)
-	if _, ok := on[eventWorkflowCall]; !ok {
-		return 0, []lintreport.Finding{{File: file, Line: max(at, 1), Message: "required の検査の workflow に workflow_call がありません。gate が呼べないので、merge の前に走りません"}}
+	_, called := on[eventWorkflowCall]
+	if _, starts := on["pull_request"]; !starts && !called {
+		return 0, []lintreport.Finding{{File: file, Line: max(at, 1), Message: "required の検査の workflow が pull_request も workflow_call も持ちません。起動しないので、merge の前に走りません"}}
 	}
 	n := 0
 	var findings []lintreport.Finding
@@ -529,7 +532,7 @@ func checkRequiredGateJobs(file, source string, required map[string]bool, g gate
 }
 
 // checkRequiredGateJob は、必須検査の job と g の検査の step が、skip も失敗の無視も別の場所や別の shell
-// での実行もできないことを検査します。走らせるかどうかは gate が決め、skip された job は成功として数えられる
+// での実行もできないことを検査します。走らせるかどうかは検査の宣言が決め、skip された job は成功として数えられる
 // ので、job に if: を置かせない。
 func checkRequiredGateJob(file string, job workflow.Job, preamble []workflow.Line, g gate) []lintreport.Finding {
 	finding := func(line int, format string, args ...any) lintreport.Finding {
@@ -537,7 +540,7 @@ func checkRequiredGateJob(file string, job workflow.Job, preamble []workflow.Lin
 	}
 	var findings []lintreport.Finding
 	if _, at, ok := jobKey(job, "if"); ok {
-		findings = append(findings, finding(at, "検査を走らせる必須検査の job に if: を置かないでください。走らせるかどうかは gate が決め、skip された job は成功を報告します"))
+		findings = append(findings, finding(at, "検査を走らせる必須検査の job に if: を置かないでください。走らせるかどうかは検査の宣言が決め、skip された job は成功を報告します"))
 	}
 	findings = append(findings, forbiddenJobKeys(job, "検査を走らせる必須検査の job に %s: を置かないでください", finding)...)
 	findings = append(findings, preambleDefaultsFindings(preamble, "検査を走らせる必須検査の workflow に defaults: と env: を置かないでください。run: の shell・場所・道具を替えます", finding)...)

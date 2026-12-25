@@ -22,6 +22,7 @@ var partRefInIf = regexp.MustCompile(`contains\(fromJSON\(` + regexp.QuoteMeta(c
 //     1つ以上ある。その結果を判定が読むことは actions-cutoff-lint が見る
 //   - 選びを読む if: は、宣言の部分のどれかの選びの式をそのまま持つ。選びが空のとき全部を走らせる形を崩した式、宣言に
 //     無い部分、他の検査の部分を名指す式は、全部を走らせる起動でもその step を飛ばしうる
+//   - 選びを読む step を持つ job が、選びの job を直に needs で待つ。待たなければ選びはいつも空で、全部が走る
 //   - 選びを書く job が、決めた形である（[selectJobFindings]）
 func partsFindings(in gateInput, byName map[string]wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -65,6 +66,7 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 		if steps == nil || steps.Kind != yaml.SequenceNode {
 			continue
 		}
+		reads := false
 		for _, st := range steps.Content {
 			ref, line, msg := stepPartRef(st, want)
 			if msg != "" {
@@ -72,6 +74,10 @@ func workflowPartsFindings(c checksdecl.Check, d wfDoc) []lintreport.Finding {
 			} else if ref != "" && runStep(st) {
 				seen[ref] = true
 			}
+			reads = reads || ref != ""
+		}
+		if reads && !waitsFor(j, checksdecl.SelectJob) {
+			add(j.line, "job `%s` が選びを読みますが、needs: に `%s` がありません。選びがいつも空になり、全部を走らせます", j.id, checksdecl.SelectJob)
 		}
 	}
 	for _, ref := range sortedKeys(want) {
@@ -103,6 +109,16 @@ func stepPartRef(st *yaml.Node, want map[string]string) (ref string, line int, m
 		return "", v.Line, fmt.Sprintf("部分 `%s` の step の if: の末尾に、`&& %s` をそのまま置いてください（選びが空なら全部を走らせる形）", ref, sel)
 	}
 	return ref, v.Line, ""
+}
+
+// waitsFor は、job j の needs: が id を直に持つかを返します。
+func waitsFor(j wfJob, id string) bool {
+	_, needs := j.get("needs")
+	if needs == nil {
+		return false
+	}
+	ids, _ := needsOf(needs)
+	return slices.Contains(ids, id)
 }
 
 // runStep は、step が id と run を持つ（判定の step が結果を読む検査の step の形）かを返します。

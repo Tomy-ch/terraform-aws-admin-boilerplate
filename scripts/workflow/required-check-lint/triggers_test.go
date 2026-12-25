@@ -113,11 +113,12 @@ func Test_generatedFindings(t *testing.T) {
 	good := withTriggers(in.decl, in.branches, "a.yaml", triggerBody)
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"印が無い":                     {good, triggerBody, "生成した起動条件を読めません"},
-		"end の印が無い":                {checktriggers.EndMarker + "\n", "", "生成した起動条件を読めません"},
-		"on の区間が違う":                {", edited]", "]", "生成したものと違います"},
-		"concurrency が違う":          {"cancel-in-progress: true", "cancel-in-progress: false", "生成したものと違います"},
-		"印の外の pull_request_target": {"  workflow_call:\n", "  workflow_call:\n  pull_request_target:\n", "pull_request_target が check-triggers の印の間"},
+		"印が無い":                      {good, triggerBody, "生成した起動条件を読めません"},
+		"end の印が無い":                 {checktriggers.EndMarker + "\n", "", "生成した起動条件を読めません"},
+		"on の区間が違う":                 {", edited]", "]", "生成したものと違います"},
+		"concurrency が違う":           {"cancel-in-progress: true", "cancel-in-progress: false", "生成したものと違います"},
+		"印の外の pull_request_target":  {"  workflow_call:\n", "  workflow_call:\n  pull_request_target:\n", "pull_request_target が check-triggers の印の間"},
+		"印より前の pull_request_target": {"on:\n", "on:\n  pull_request_target:\n", "の外にあります"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -148,4 +149,5 @@ func Test_callable(t *testing.T) {
 	t.Parallel()
 	d := checksdecl.Decl{Checks: []checksdecl.Check{declCheck("a", "a.yaml", checksdecl.ScopeTree, true), declCheck("b", "b.yaml", checksdecl.ScopeChange, true)}}
 	assert.Equal(t, map[string]bool{"a.yaml": true}, callable(d))
+	assert.Equal(t, map[string]bool{"a.yaml": true, "r1.yaml": true, "r2.yaml": true, "p1.yaml": true}, callable(groupDecl()), "まとめる workflow が呼ぶ検査も含む")
 }

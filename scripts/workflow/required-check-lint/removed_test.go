@@ -109,6 +109,13 @@ func Test_removedFindings(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("部分を持たない検査では、select の job にも取り除きを当てなければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := removedCalledSrc + "  select:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@x\n"
+			in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": src})
+			assert.Contains(t, messages(removedFindings(in, byName, map[string]bool{})), "の job `select` の checkout の直後に")
+		})
+
 		t.Run("除外の名前が線の検証の検査に無ければ落とす", func(t *testing.T) {
 			t.Parallel()
 			decl := removedDecl()
@@ -210,6 +217,14 @@ func Test_removedCalledFindings(t *testing.T) {
 			src := removedCalledSrc + "  select:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@x\n"
 			assert.Empty(t, removedCalledFindings(parsed(t, "a.yaml", src), true))
 			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src), false)), "の job `select` の checkout の直後に")
+		})
+
+		t.Run("部分を持つ検査で、select だけが checkout すれば落とす", func(t *testing.T) {
+			t.Parallel()
+			head, _, ok := strings.Cut(removedCalledSrc, "jobs:\n")
+			require.True(t, ok)
+			src := head + "jobs:\n  select:\n    runs-on: x\n    steps:\n      - uses: actions/checkout@x\n"
+			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src), true)), "に checkout する job が1つもありません")
 		})
 
 		t.Run("checkout しない job は見ない", func(t *testing.T) {

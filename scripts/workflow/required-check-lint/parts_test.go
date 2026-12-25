@@ -88,6 +88,11 @@ func Test_partsFindings(t *testing.T) {
 			src:   strings.Replace(bundleSrc, "  workflow_call:\n", "  workflow_call:\n    inputs:\n      selected:\n        type: string\n", 1),
 			want:  "入力 selected を持てません",
 		},
+		"選びを読む job が選びの job を待たなければ落とす": {
+			check: bundleCheck("one", "two"),
+			src:   swap(t, bundleSrc, "    needs: select\n", ""),
+			want:  "が選びを読みますが、needs: に `select` がありません",
+		},
 		"選びの job の形を崩せば落とす": {
 			check: bundleCheck("one", "two"),
 			src:   strings.Replace(bundleSrc, "      run: ${{ steps.changes.outputs.run }}\n", "      run: '[]'\n", 1),
@@ -160,6 +165,14 @@ func Test_sortedKeys(t *testing.T) {
 	assert.Empty(t, sortedKeys(nil))
 }
 
+func Test_waitsFor(t *testing.T) {
+	t.Parallel()
+	for needs, want := range map[string]bool{"": false, "    needs: select\n": true, "    needs: [x, select]\n": true, "    needs: [x]\n": false} {
+		d := parsed(t, "a.yaml", "on: push\njobs:\n  a:\n    runs-on: x\n"+needs)
+		assert.Equal(t, want, waitsFor(d.jobs[0], "select"), needs)
+	}
+}
+
 func Test_stepPartRef(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{"b:one": checksdecl.PartSelection("b", "one")}
@@ -172,4 +185,8 @@ func Test_stepPartRef(t *testing.T) {
 	_, line, msg := stepPartRef(yamlNode(t, "id: z\nif: \"x && "+checksdecl.PartSelection("b", "two")+"\"\n"), want)
 	assert.Equal(t, 2, line)
 	assert.Contains(t, msg, "宣言に無い部分 `b:two`")
+	_, _, msg = stepPartRef(yamlNode(t, "if: \"x && !("+checksdecl.PartSelection("b", "one")+")\"\n"), want)
+	assert.Contains(t, msg, "の if: の末尾に", "選びの式の否定は、選びが空のときに走らない")
+	_, _, msg = stepPartRef(yamlNode(t, "if: \"x || "+checksdecl.PartSelection("b", "one")+"\"\n"), want)
+	assert.Contains(t, msg, "の if: の末尾に")
 }

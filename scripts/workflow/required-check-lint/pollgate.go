@@ -53,6 +53,7 @@ const pollMinutes = 60
 
 // 判定の step より前に置ける step の uses:（`@` より前）。
 const (
+	checkoutAction     = "actions/checkout"
 	setupGoAction      = "actions/setup-go"
 	fetchModulesAction = localActionPrefix + "go-modules"
 )
@@ -144,7 +145,7 @@ func pollJobKeyFindings(j wfJob, s pollSpec, add func(int, string, ...any)) {
 }
 
 // pollStepsFindings は、job j の steps が、egress の生成した三つ組・checkout・setup-go・go のモジュールの取得・s の run の step の
-// 順のちょうどその並びであることを検査します。
+// 順のちょうどその並びであることを検査します。三つ組が無いことは、ここでは見ない（egress-check が見る）。
 func pollStepsFindings(d wfDoc, j wfJob, s pollSpec, download gomodules.Download, add func(int, string, ...any)) {
 	_, steps := j.get("steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {

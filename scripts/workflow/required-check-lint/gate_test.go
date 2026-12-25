@@ -14,6 +14,7 @@ import (
 	"scripts/lib/branchdecl"
 	"scripts/lib/checkcallers"
 	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/gomodules"
 	"scripts/lib/harden"
 	"scripts/lib/lintreport"
@@ -230,6 +231,40 @@ func Test_gateFindings(t *testing.T) {
 	t.Run("宣言と workflow が一致すれば違反0件", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, gateFindings(in, valid()))
+	})
+
+	with := func(checks ...checksdecl.Check) gateInput {
+		out := in
+		out.decl = checksdecl.Decl{Checks: append(slices.Clone(decl.Checks), checks...)}
+		return out
+	}
+
+	t.Run("起動条件を作れない宣言は、宣言のファイルへの違反にする", func(t *testing.T) {
+		t.Parallel()
+		c := declCheck("c", "c.yaml", checksdecl.ScopeChange, true)
+		c.Paths = []string{"x/**"}
+		assert.Contains(t, messages(gateFindings(with(c), valid())), "検査の workflow の起動条件を作れません")
+	})
+
+	t.Run("1つの workflow を2つの検査が持てば違反にする", func(t *testing.T) {
+		t.Parallel()
+		assert.Contains(t, messages(gateFindings(with(declCheck("c", "a.yaml", checksdecl.ScopeChange, true)), valid())), "検査 `a` と `c` が同じ workflow `a.yaml` を持っています")
+	})
+
+	t.Run("検査がまとめる workflow の名前を使えば違反にする", func(t *testing.T) {
+		t.Parallel()
+		got := messages(gateFindings(with(declCheck("c", checktriggers.PlanWorkflow, checksdecl.ScopeChange, true)), valid()))
+		assert.Contains(t, got, "検査 `c` の workflow `plan-gate.yaml` は、検査をまとめる workflow の名前です")
+	})
+
+	t.Run("まとめる workflow が宣言の検査を呼ばなければ違反にする", func(t *testing.T) {
+		t.Parallel()
+		r := declCheck("r1", "r1.yaml", checksdecl.ScopeTree, true)
+		r.Select = checksdecl.SelectRemoval
+		grouped := with(r)
+		src := withTriggers(grouped.decl, adminOnly, checktriggers.RemovalWorkflow, "on:\n  workflow_dispatch:\njobs:\n"+selectJobSrc)
+		srcs := append(valid(), Source{File: "wf/removal-gate.yaml", Source: src})
+		assert.Contains(t, messages(gateFindings(grouped, srcs)), "job `call-r1` は 1 件必要です（実際: 0）")
 	})
 
 	t.Run("部分を持つ検査の workflow が部分を選ばなければ違反にする", func(t *testing.T) {
@@ -2010,14 +2045,14 @@ func Test_calledFindings(t *testing.T) {
 
 	t.Run("同じ workflow を名指す検査が2つあっても1度だけ検査する", func(t *testing.T) {
 		t.Parallel()
-		got := calledFindings(in, map[string]wfDoc{"a.yaml": skips}, nil)
+		got := calledFindings(in, nil, map[string]wfDoc{"a.yaml": skips}, nil)
 		require.Len(t, got, 1)
 		assert.Contains(t, got[0].Message, "が always() ではありません")
 	})
 
 	t.Run("workflow が無ければ宣言の側へ報告する", func(t *testing.T) {
 		t.Parallel()
-		got := calledFindings(in, map[string]wfDoc{}, nil)
+		got := calledFindings(in, nil, map[string]wfDoc{}, nil)
 		require.Len(t, got, 1)
 		assert.Equal(t, "checks.json", got[0].File)
 		assert.Contains(t, got[0].Message, "検査 `a` の workflow `a.yaml` が wf にありません")
@@ -2025,13 +2060,40 @@ func Test_calledFindings(t *testing.T) {
 
 	t.Run("解釈できなかった workflow は無いとは報告しない", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, calledFindings(in, map[string]wfDoc{}, map[string]bool{"a.yaml": true}))
+		assert.Empty(t, calledFindings(in, nil, map[string]wfDoc{}, map[string]bool{"a.yaml": true}))
+	})
+
+	t.Run("線の検証が呼ぶ検査に workflow_call が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/a.yaml", "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n")
+		got := calledFindings(in, nil, map[string]wfDoc{"a.yaml": d}, nil)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "に workflow_call トリガーがありません")
+	})
+
+	t.Run("起動条件を生成しない workflow だけ、最上位の concurrency を違反にする", func(t *testing.T) {
+		t.Parallel()
+		docs := map[string]wfDoc{"a.yaml": parsed(t, "wf/a.yaml", "on: workflow_call\nconcurrency:\n  group: x\njobs:\n  a:\n    runs-on: x\n")}
+		got := calledFindings(in, map[string]checktriggers.Regions{"b.yaml": {}}, docs, nil)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "最上位に concurrency を持っています")
+		assert.Empty(t, calledFindings(in, map[string]checktriggers.Regions{"a.yaml": {}}, docs, nil))
+		assert.Empty(t, calledFindings(in, nil, docs, nil), "生成できなかったときは見ない")
 	})
 
 	t.Run("workflow_call だけで起動する workflow は違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, calledFindings(in, map[string]wfDoc{"a.yaml": ok}, nil))
+		assert.Empty(t, calledFindings(in, nil, map[string]wfDoc{"a.yaml": ok}, nil))
 	})
+}
+
+func Test_calledConcurrencyFindings(t *testing.T) {
+	t.Parallel()
+	const jobs = "jobs:\n  a:\n    runs-on: x\n"
+	assert.Empty(t, calledConcurrencyFindings(parsed(t, "a.yaml", "on: workflow_call\n"+jobs)))
+	got := calledConcurrencyFindings(parsed(t, "a.yaml", "on: workflow_call\nconcurrency:\n  group: x\n"+jobs))
+	require.Len(t, got, 1)
+	assert.Equal(t, 2, got[0].Line)
 }
 
 func Test_calledWorkflowFindings(t *testing.T) {
@@ -2063,8 +2125,10 @@ func Test_calledWorkflowFindings(t *testing.T) {
 		"job の if: が !cancelled()":              {"on: workflow_call\njobs:\n  a:\n    if: ${{ !cancelled() }}\n    runs-on: x\n", 4, "job `a` の if: が always() ではありません"},
 		"job の if: が ${{ always() }} の後ろに条件を足す": {"on: workflow_call\njobs:\n  a:\n    if: ${{ always() }} && x\n    runs-on: x\n", 4, "job `a` の if: が always() ではありません"},
 		"job の if: の値がスカラーでない":                  {"on: workflow_call\njobs:\n  a:\n    if: [always()]\n    runs-on: x\n", 4, "job `a` の if: が always() ではありません"},
-		"job の concurrency の mapping":           {"on: workflow_call\njobs:\n  a:\n    concurrency:\n      group: x\n    runs-on: x\n", 4, "job `a` が concurrency を持っています"},
-		"job の concurrency の単一値":                {"on: workflow_call\njobs:\n  a:\n    concurrency: x-${{ github.job }}\n    runs-on: x\n", 4, "job `a` が concurrency を持っています"},
+		"job が無い":                     {"on: workflow_call\njobs: {}\n", 1, "に job が1つもありません"},
+		"job の continue-on-error":     {"on: workflow_call\njobs:\n  a:\n    continue-on-error: true\n    runs-on: x\n", 4, "job `a` が continue-on-error を持っています"},
+		"job の concurrency の mapping": {"on: workflow_call\njobs:\n  a:\n    concurrency:\n      group: x\n    runs-on: x\n", 4, "job `a` が concurrency を持っています"},
+		"job の concurrency の単一値":      {"on: workflow_call\njobs:\n  a:\n    concurrency: x-${{ github.job }}\n    runs-on: x\n", 4, "job `a` が concurrency を持っています"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -2081,7 +2145,14 @@ func Test_calledWorkflowFindings(t *testing.T) {
 		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", "on:\n  pull_request:\n"+job), false))
 	})
 
-	t.Run("workflow の concurrency は起動条件の照合に任せる", func(t *testing.T) {
+	t.Run("自身で起動するだけの検査でも、job の if: は違反", func(t *testing.T) {
+		t.Parallel()
+		got := calledWorkflowFindings(parsed(t, "a.yaml", "on:\n  pull_request:\njobs:\n  a:\n    if: false\n    runs-on: x\n"), false)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `a` の if: が always() ではありません")
+	})
+
+	t.Run("workflow の concurrency は [calledFindings] に任せる", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", "on: workflow_call\nconcurrency:\n  group: x\n"+job), true))
 	})
