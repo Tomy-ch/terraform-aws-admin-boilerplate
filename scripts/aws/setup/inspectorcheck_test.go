@@ -1444,8 +1444,15 @@ func Test_inspectorScanOff(t *testing.T) {
 	t.Run("ENABLED でないリージョンを <リージョン>=<状態> で返す", func(t *testing.T) {
 		t.Parallel()
 
-		got := inspectorScanOff(inspectorDecl{}, scan, []string{"ap-northeast-1", "us-east-1", "eu-west-1"}, icTestStates(), "333333333333")
+		got := inspectorScanOff("ENABLED", scan, []string{"ap-northeast-1", "us-east-1", "eu-west-1"}, icTestStates(), "333333333333")
 		assert.Equal(t, []string{"us-east-1=DISABLED", "eu-west-1="}, got)
+	})
+
+	t.Run("want が DISABLED なら、DISABLED でないリージョンを返す", func(t *testing.T) {
+		t.Parallel()
+
+		got := inspectorScanOff("DISABLED", scan, []string{"ap-northeast-1", "us-east-1", "eu-west-1"}, icTestStates(), "333333333333")
+		assert.Equal(t, []string{"ap-northeast-1=ENABLED", "eu-west-1="}, got)
 	})
 }
 
@@ -1460,7 +1467,7 @@ func Test_judgeInspectorScan(t *testing.T) {
 		var out bytes.Buffer
 
 		r := newReport(&out, "x")
-		judgeInspectorScan(r, &out, inspectorDecl{}, scan, nil)
+		judgeInspectorScan(r, &out, scan, nil)
 		assert.Zero(t, r.ngs)
 		assert.Contains(t, out.String(), "✅ Inspector.1: 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
 	})
@@ -1471,11 +1478,44 @@ func Test_judgeInspectorScan(t *testing.T) {
 		var out bytes.Buffer
 
 		r := newReport(&out, "x")
-		judgeInspectorScan(r, &out, inspectorDecl{}, scan, []string{"prd: us-east-1=DISABLED"})
+		judgeInspectorScan(r, &out, scan, []string{"prd: us-east-1=DISABLED"})
 		assert.Equal(t, 1, r.ngs)
 		assert.Contains(t, out.String(), "  有効でない: prd: us-east-1=DISABLED\n")
 	})
 }
+
+// sample:begin
+
+func Test_judgeInspectorScanStopped(t *testing.T) {
+	t.Parallel()
+
+	scan := inspectorScan{control: "Inspector.1"}
+
+	t.Run("欠けが無ければ、止める形の ✅ の1行だけを出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		judgeInspectorScanStopped(r, &out, scan, nil)
+		assert.Zero(t, r.ngs)
+		assert.Contains(t, out.String(), "✅ Inspector.1: 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
+		assert.NotContains(t, out.String(), "止まっていない")
+	})
+
+	t.Run("欠けがあれば ❌ にして、止まっていない内訳を出す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		r := newReport(&out, "x")
+		judgeInspectorScanStopped(r, &out, scan, []string{"prd: us-east-1=ENABLED"})
+		assert.Equal(t, 1, r.ngs)
+		assert.Contains(t, out.String(), "  止まっていない: prd: us-east-1=ENABLED\n")
+	})
+}
+
+// sample:end
 
 func Test_printUnavailableCodeScans(t *testing.T) {
 	t.Parallel()

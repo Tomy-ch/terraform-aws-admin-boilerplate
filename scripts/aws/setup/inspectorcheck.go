@@ -666,7 +666,16 @@ func checkInspectorStates(c *client, w io.Writer, r *report, d inspectorDecl, wo
 	}
 
 	for _, scan := range d.scans {
-		judgeInspectorScan(r, w, d, scan, inspectorScanLacks(d, world, inScope, states, scan))
+		lacks := inspectorScanLacks(d, world, inScope, states, scan)
+		// sample:begin
+		if d.off {
+			judgeInspectorScanStopped(r, w, scan, lacks)
+
+			continue
+		}
+
+		// sample:end
+		judgeInspectorScan(r, w, scan, lacks)
 	}
 
 	fmt.Fprintln(w, "# 判定しない項目")
@@ -712,12 +721,20 @@ func readInspectorRegionStates(c *client, d inspectorDecl, world inspectorOrg, i
 func inspectorScanLacks(d inspectorDecl, world inspectorOrg, inScope map[string]bool, states map[string]map[string]inspectorAccountState, scan inspectorScan) []string {
 	var lacks []string
 
+	want := "ENABLED"
+	// sample:begin
+	if d.off {
+		want = "DISABLED"
+	}
+
+	// sample:end
+
 	for _, a := range world.accounts {
 		if !inScope[a.ID] {
 			continue
 		}
 
-		if off := inspectorScanOff(d, scan, d.wantRegions(scan, world.regions), states, a.ID); len(off) > 0 {
+		if off := inspectorScanOff(want, scan, d.wantRegions(scan, world.regions), states, a.ID); len(off) > 0 {
 			lacks = append(lacks, world.names[a.ID]+": "+strings.Join(off, "・"))
 		}
 	}
@@ -725,23 +742,13 @@ func inspectorScanLacks(d inspectorDecl, world inspectorOrg, inScope map[string]
 	return lacks
 }
 
-// inspectorScanOff は、アカウント id の scan type scan の状態が、regions のうち宣言どおりでないリージョンを
+// inspectorScanOff は、アカウント id の scan type scan の状態が、regions のうち want でないリージョンを
 // "<リージョン>=<状態>" の形で返す。
-func inspectorScanOff(d inspectorDecl, scan inspectorScan, regions []string, states map[string]map[string]inspectorAccountState, id string) []string {
+func inspectorScanOff(want string, scan inspectorScan, regions []string, states map[string]map[string]inspectorAccountState, id string) []string {
 	var off []string
 
 	for _, region := range regions {
-		// sample:begin
-		if d.off {
-			if states[region][id].status[scan.field] != "DISABLED" {
-				off = append(off, region+"="+states[region][id].status[scan.field])
-			}
-
-			continue
-		}
-
-		// sample:end
-		if states[region][id].status[scan.field] != "ENABLED" {
+		if states[region][id].status[scan.field] != want {
 			off = append(off, region+"="+states[region][id].status[scan.field])
 		}
 	}
@@ -749,26 +756,28 @@ func inspectorScanOff(d inspectorDecl, scan inspectorScan, regions []string, sta
 	return off
 }
 
-// judgeInspectorScan は、scan type scan の、範囲のアカウントの宣言どおりでない状態 lacks を、コントロールの1行と内訳にする。
-func judgeInspectorScan(r *report, w io.Writer, d inspectorDecl, scan inspectorScan, lacks []string) {
-	// sample:begin
-	if d.off {
-		r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
-
-		for _, l := range lacks {
-			fmt.Fprintf(w, "  止まっていない: %s\n", l)
-		}
-
-		return
-	}
-
-	// sample:end
+// judgeInspectorScan は、scan type scan の、範囲のアカウントの ENABLED でない状態 lacks を、コントロールの1行と内訳にする。
+func judgeInspectorScan(r *report, w io.Writer, scan inspectorScan, lacks []string) {
 	r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで ENABLED")
 
 	for _, l := range lacks {
 		fmt.Fprintf(w, "  有効でない: %s\n", l)
 	}
 }
+
+// sample:begin
+
+// judgeInspectorScanStopped は、scan type scan の、範囲のアカウントの DISABLED でない状態 lacks を、止める形のコントロールの
+// 1行と内訳にする。
+func judgeInspectorScanStopped(r *report, w io.Writer, scan inspectorScan, lacks []string) {
+	r.check(len(lacks) == 0, scan.control+": 範囲のアカウントのすべてが、宣言のリージョンのすべてで DISABLED（止める形）")
+
+	for _, l := range lacks {
+		fmt.Fprintf(w, "  止まっていない: %s\n", l)
+	}
+}
+
+// sample:end
 
 // printUnavailableCodeScans は、コードの scan を提供しない world のリージョンでの、範囲のアカウントのその欄の状態を、
 // 判定せずに出す。
