@@ -29,7 +29,7 @@ tls_deny := {"Sid": "DenyInsecureTransport", "Effect": "Deny", "Principal": "*",
 
 bucket_policy(statements) := object.union(fixture.doc("aws_s3_bucket_policy", "module.s.aws_s3_bucket_policy.plan", "policy", {"Statement": statements}), {"change": {"after": {"bucket": "bkt-id"}}})
 
-state_side := [bucket, bucket_policy([tls_deny])]
+state_side := array.concat([bucket, bucket_policy([tls_deny])], fixture.service_buckets)
 
 policies_exclusive := rc("aws_iam_role_policies_exclusive", "module.x.aws_iam_role_policies_exclusive.this[\"apply_identity\"]", {"role_name": "ci-apply-identity", "policy_names": ["apply_identity"]})
 
@@ -511,6 +511,87 @@ test_pass_attachment_on_other_role if {
 	count([m | some m in msgs; startswith(m, "[PLAN-AIO-05]")]) == 0
 }
 
+# --- 払い出した Bucket の object（state-backend/ADR-0002 決定4）---
+
+aio_07 := "[PLAN-AIO-07] p.json: apply-identity の role の Allow が、払い出した Bucket "
+
+aio_07_set(msgs) := {m | some m in msgs; startswith(m, "[PLAN-AIO-07]")}
+
+aio_07_expected(resource, buckets, action) := {sprintf("%s%s の object に当たりうる Resource %s に、s3 の object の操作 %s を許しています（state-backend/ADR-0002 決定4）", [aio_07, fixture.service_bucket_arn(m), resource, action]) | some m in buckets}
+
+# 欄を補う前の元の Resource を名指し、wildcard が複数の Bucket に当たれば、そのすべてを報告する。
+test_violation_object_access_to_provisioned_bucket if {
+	every r, buckets in fixture.service_object_reaches {
+		aio_07_set(messages([write_apply, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}])) == aio_07_expected(r, buckets, "s3:getobject")
+	}
+	every a in fixture.service_object_actions {
+		aio_07_set(messages([write_apply, {"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::tabp-svc-*"}])) == aio_07_expected("arn:aws:s3:::tabp-svc-*", fixture.all_service_buckets, lower(a))
+	}
+}
+
+# Resource の配列は要素ごとに見る。どちらの並びでも当たる要素だけを報告し、当たる要素が無ければ報告しない。
+test_violation_object_access_resource_array if {
+	every resources in [[apply_key, "*"], ["*", apply_key]] {
+		aio_07_set(messages([write_apply, {"Effect": "Allow", "Action": "s3:PutObject", "Resource": resources}])) == aio_07_expected("*", fixture.all_service_buckets, "s3:putobject")
+	}
+	every resources in [[apply_key, 5], [5, apply_key]] {
+		aio_07_set(messages([write_apply, {"Effect": "Allow", "Action": "s3:PutObject", "Resource": resources}])) == set()
+	}
+}
+
+test_violation_object_access_names_bucket_resource_and_action if {
+	r := "arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*"
+	msgs := messages([write_apply, {"Effect": "Allow", "Action": ["s3:PutBucketPolicy", "s3:PutObject"], "Resource": r}])
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an の object に当たりうる Resource %s に、s3 の object の操作 s3:putobject を許しています", [aio_07, r]), msgs)
+	count([m | some m in msgs; startswith(m, "[PLAN-AIO-07]")]) == 1
+}
+
+test_violation_object_access_in_managed_policy if {
+	fixture.has(aio_07, messages_for(with_manage([configure_buckets, {"Effect": "Allow", "Action": "s3:DeleteObject", "Resource": "arn:aws:s3:::*"}]), mdecl))
+}
+
+test_violation_object_access_through_not_resource_and_not_action if {
+	every s in [
+		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::tabp-admin-*"},
+		{"Effect": "Allow", "NotAction": "iam:*", "Resource": "arn:aws:s3:::*"},
+	] {
+		fixture.has(aio_07, messages([write_apply, s]))
+	}
+}
+
+# 払い出した Bucket の作成と設定は Bucket の ARN への操作で、object には当たらない。
+test_pass_object_access_outside_provisioned_buckets if {
+	every r in fixture.service_object_unreached_resources {
+		msgs := messages([write_apply, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}])
+		not fixture.has("[PLAN-AIO-07]", msgs)
+		not fixture.has("[PLAN-AIO-00]", msgs)
+	}
+	every a in fixture.service_object_unrelated_actions {
+		not fixture.has("[PLAN-AIO-07]", messages([write_apply, {"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::*"}]))
+	}
+	configure := {"Effect": "Allow", "Action": ["s3:CreateBucket", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": [sprintf("arn:aws:s3:::%s", [n]) | some _, n in fixture.service_bucket_names]}
+	count(messages([write_apply, configure])) == 0
+}
+
+# 結合した入力に払い出した Bucket が無ければ、照らす対象が0件のまま緑にしない。メンバーの形の評価では求めない。
+test_violation_no_provisioned_bucket_in_input if {
+	inp := fixture.plan(array.concat(identity_side([write_apply, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-*"}]), [bucket, bucket_policy([tls_deny])]))
+	msgs := messages_for(inp, decl)
+	fixture.has("[PLAN-AIO-00] 入力に払い出した Bucket がありません", msgs)
+	not fixture.has("[PLAN-AIO-07]", msgs)
+	member := messages_for(inp, decl) with data.plan.lib.member_form as true
+	not fixture.has("[PLAN-AIO-00] 入力に払い出した Bucket がありません", member)
+}
+
+test_violation_provisioned_bucket_unreadable if {
+	unknown := object.union(fixture.service_bucket("plan_output", {"bucket": fixture.service_bucket_names.plan_output}), {"change": {"after_unknown": {"arn": true}}})
+	rest := [x | some x in fixture.service_buckets; not endswith(x.address, ".module.plan_output.aws_s3_bucket.this")]
+	every buckets in [array.concat([unknown], rest), rest] {
+		inp := fixture.plan(array.concat(identity_side([write_apply]), array.concat([bucket, bucket_policy([tls_deny])], buckets)))
+		fixture.has("[PLAN-AIO-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", messages_for(inp, decl))
+	}
+}
+
 # 払い出しの読み取りの policy のように、env を限った policy は、ほかの env の instance で入力に無くてよい（lib.env_excluded）。
 sdecl := object.union(gdecl, {
 	"apply_identity_role": object.union(decl.apply_identity_role, {"managed_policies": ["module.x.aws_iam_policy.service_read[0]"]}),
@@ -521,6 +602,56 @@ test_pass_env_only_managed_policy_absent_in_other_env if {
 	not fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\"", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "security"
 }
 
+test_violation_provisioned_bucket_without_after if {
+	no_op := {"address": "module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["no-op"], "after": null, "after_unknown": {}}}
+	rest := [x | some x in fixture.service_buckets; not endswith(x.address, ".module.apply_output.aws_s3_bucket.this")]
+	inp := fixture.plan(array.concat(identity_side([write_apply]), array.concat([bucket, bucket_policy([tls_deny]), no_op], rest)))
+	fixture.has("[PLAN-AIO-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", messages_for(inp, decl))
+}
+
+test_violation_object_access_to_bucket_module_with_index_key if {
+	indexed := [object.union(x, {"address": regex.replace(x.address, `\.aws_s3_bucket\.this$`, `[0].aws_s3_bucket.this`)}) | some x in fixture.service_buckets]
+	inp := fixture.plan(array.concat(identity_side([write_apply, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws"}]), array.concat([bucket, bucket_policy([tls_deny])], indexed)))
+	msgs := messages_for(inp, decl)
+	fixture.has(aio_07, msgs)
+	not fixture.has("[PLAN-AIO-00]", msgs)
+}
+
+test_violation_object_access_to_bucket_passed_from_combined_input if {
+	s := {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an/x"}
+	msgs := messages([write_apply, s]) with data.plan.lib.member_form as true with data.plan.lib.instance_service_bucket_arns as {"arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an"}
+	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an の object", [aio_07]), msgs)
+	not fixture.has(aio_07, messages([write_apply, s]))
+}
+
 test_violation_env_only_managed_policy_absent_in_its_env if {
 	fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\" が、aws_iam_policy として入力にありません", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "dev"
+}
+
+# 欠けた Bucket の代わりを、別のファイルの同じ address からも、同じファイルの外側の module の別の index からも取らない。
+test_violation_missing_bucket_not_filled_from_other_file_or_index if {
+	missing := "module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this"
+	plan_out := [x | some x in fixture.service_buckets; x.address == missing][0]
+	rest := [x | some x in fixture.service_buckets; x.address != missing]
+	own := array.concat(identity_side([write_apply]), [bucket, bucket_policy([tls_deny])])
+	other_file := [
+		{"path": "p.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(own, rest)}},
+		{"path": "q.json", "contents": {"plan_format_version": "1.2", "resource_changes": [plan_out]}},
+	]
+	other_index := fixture.plan(array.concat(own, array.concat(rest, [object.union(plan_out, {"address": "module.state_backend.module.service_backend[1].module.plan_output.aws_s3_bucket.this"})])))
+	every inp in [other_file, other_index] {
+		fixture.has(sprintf("[PLAN-AIO-00] p.json: 払い出しの module の Bucket %s が同じファイルに無いか、ARN を plan で読めません", [missing]), messages_for(inp, decl))
+	}
+}
+
+test_violation_member_form_provisioned_bucket_unreadable if {
+	rest := [x | some x in fixture.service_buckets; not endswith(x.address, ".module.plan_output.aws_s3_bucket.this")]
+	inp := fixture.plan(array.concat(identity_side([write_apply]), array.concat([bucket, bucket_policy([tls_deny])], rest)))
+	msgs := messages_for(inp, decl) with data.plan.lib.member_form as true
+	fixture.has("[PLAN-AIO-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", msgs)
+}
+
+test_pass_delete_only_change_is_not_a_provisioned_instance if {
+	deleted := {"address": "module.state_backend.module.service_backend[1].module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["delete"], "after": null, "after_unknown": {}}}
+	count(messages_with([write_apply], [deleted])) == 0
 }

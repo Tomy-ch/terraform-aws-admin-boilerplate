@@ -6,7 +6,7 @@ package checkset
 import (
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrUnknown は、名指した組が無いことを表します。

@@ -4,11 +4,46 @@ name: AWS CLI Signature
 # (ADR-0503 決定2; when it runs: .github/workflows/README.md「AWS CLI の署名」).
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/workflows/aws-cli-signature.yaml'
+      - '.github/settings/checks.json'
+      - '.makefiles/versions.mk'
+      - '.makefiles/runner.mk'
+      - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'scripts/toolchain/versions'
+      - 'scripts/toolchain/versions/**'
+      - 'scripts/lib/misetoml'
+      - 'scripts/lib/misetoml/**'
+      - 'scripts/lib/toolrun'
+      - 'scripts/lib/toolrun/**'
+      - 'scripts/lib/workdir'
+      - 'scripts/lib/workdir/**'
+      - 'scripts/lib/xerrors'
+      - 'scripts/lib/xerrors/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: aws-cli-signature-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   aws-cli-signature:

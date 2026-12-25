@@ -185,10 +185,14 @@ func Test_alwaysRunFindings_parts(t *testing.T) {
 		alwaysRunFindings(d, []AlwaysRunCheck{{Name: "pa", Reason: "r"}, {Name: "pb", Reason: "r"}}))
 }
 
+func TestSelection(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b')", Selection("b"), "選びが空なら真")
+}
+
 func TestPartSelection(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "(inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:p'))", PartSelection("b", "p"),
-		"入力が空なら真 —— 全部を走らせる呼び手でどの部分も選ばれる")
+	assert.Equal(t, "(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:p'))", PartSelection("b", "p"))
 }
 
 func Test_validParts(t *testing.T) {

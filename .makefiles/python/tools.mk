@@ -11,14 +11,14 @@
 .PHONY: graphify-fetch ## 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify）
 .PHONY: graphify-publish ## 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす）
 
-# host(python-tools): lockfile — uv で lockfile を生成する。イメージはこの lockfile から組むので、イメージに頼らない
+# host(toolchain/python-tools): lockfile — uv で lockfile を生成する。イメージはこの lockfile から組むので、イメージに頼らない
 py-lock:
-	@$(call RUN_SCRIPT_HOST,python-tools,lock -in python/graphify.in -out python/pylock.graphify.toml)
+	@$(call RUN_SCRIPT_HOST,toolchain/python-tools,lock -in python/graphify.in -out python/pylock.graphify.toml)
 
-## 照合の前に、壊した写しが照合で落ちることを同じ起動の中で確かめる（scripts/python-tools）。
-# host(python-tools): lockfile — uv で lockfile を照合する。イメージはこの lockfile から組むので、イメージに頼らない
+## 照合の前に、壊した写しが照合で落ちることを同じ起動の中で確かめる（scripts/toolchain/python-tools）。
+# host(toolchain/python-tools): lockfile — uv で lockfile を照合する。イメージはこの lockfile から組むので、イメージに頼らない
 py-lock-check:
-	@$(call RUN_SCRIPT_HOST,python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
+	@$(call RUN_SCRIPT_HOST,toolchain/python-tools,lock-check -in python/graphify.in -lockfile python/pylock.graphify.toml)
 
 ## 出力とキャッシュは tmp/graphify/graphify-out/ の下に置く。--code-only は AST だけで抽出し、LLM を呼ばない。
 graphify:
@@ -26,8 +26,12 @@ graphify:
 
 ## py-lock-check は lockfile の形と窓までしか見ない。配布物のハッシュの照合は、同期したときにだけ走る。
 ## キャッシュした層では同期が走らないので --no-cache で組む。
+## 組んだイメージで git を起動する。graphify は git が無いと黙って別の選び方へ退くので、ここで落とす。起動するのは
+## タグではなく、この build が書いたイメージの ID である（別の作業ツリーの build がタグを付け替えても、別のイメージを見ない）。
 python-tools-image-check:
-	@docker build --no-cache --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check .
+	@mkdir -p tmp
+	@docker build --no-cache --target python_tools -f docker/tools/Dockerfile -t python-tools-image-check --iidfile tmp/python-tools-image-check.iid .
+	@docker run --rm "$$(sed -n 1p tmp/python-tools-image-check.iid)" git --version
 
 ## Q と GRAPH は空白や $ を含みうるので、make にも sh -c の本文にも展開させず、環境から引数として渡す（versions.mk の BASE と同じ）。
 unexport Q GRAPH
@@ -44,11 +48,11 @@ override AI_QUIET_EXCLUDE += graphify-query
 ## GRAPHIFY_BRANCH は make にも sh -c の本文にも展開させず、別の名前の環境から引数として渡す（Q と同じ）。
 unexport GRAPHIFY_BRANCH
 graphify-fetch: export GRAPHIFY_SHARE_BRANCH = $(call literal_value,GRAPHIFY_BRANCH)
-# host(graphify-share): git,github — 利用者の認証のまま git と gh を使う
+# host(toolchain/graphify-share): git,github — 利用者の認証のまま git と gh を使う
 graphify-fetch:
-	@$(call RUN_SCRIPT_HOST,graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
+	@$(call RUN_SCRIPT_HOST,toolchain/graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
 
 override AI_QUIET_EXCLUDE += graphify-fetch
 
 graphify-publish: graphify
-	@$(call RUN_SCRIPT,graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))
+	@$(call RUN_SCRIPT,toolchain/graphify-share,publish -graph tmp/graphify/graphify-out/graph.json -out tmp/graphify/publish -in $(PYTHON_TOOLS_IN))

@@ -1,112 +1,112 @@
-# account-baseline 手順書
+# account-baseline runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-アカウントごとに、アカウントとリージョンに1つしか置けない安全側の設定を常駐させる（[`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md)）。設定は、そのアカウントの workload root が account-baseline を呼び、CI が apply して作る。人が行うのは、その root が account-baseline を呼ぶ変更の merge より前の2つである。
+For each account, keep resident the safe-side settings of which only one can exist per account and Region ([`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md)). The settings are created when that account's workload root calls account-baseline and CI applies it. What a human does is the following two things, before merging the change that makes that root call account-baseline.
 
-1. AWS Config を置くアカウントで、apply の作成を止めるものが無いことを確かめる
-2. セキュリティの代替の連絡先を、Terraform の外の parameter に置く。連絡先は個人の情報なので、リポジトリには置かない
+1. In the account that hosts AWS Config, confirm that nothing blocks the apply from creating resources
+2. Place the alternate security contact in a parameter outside Terraform. The contact is personal information, so it is not placed in the repository
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| そのアカウントの profile を持つ人 | 配線の前の確認と、parameter を置くこと |
-| リポジトリの管理者 | root が account-baseline を呼ぶ Pull Request と、apply の後の plan の確認 |
+| A person who holds the account's profile | The pre-wiring confirmation and placing the parameter |
+| The repository administrator | The Pull Request that makes the root call account-baseline, and checking the plan after the apply |
 
-各アカウント（admin・security・log-archive・dev・stg・prd）のそれぞれで、そのアカウントの profile で行う。メンバーアカウントへの割当は書き込みの権限を持たないので、メンバーでの 3.2 は、そのアカウントの break-glass の role の profile で行い、使ったことを記録する（[`member-bootstrap.md`](member-bootstrap.md) の 3.5）。この手順書の make の入口は、region を `ENV` の workload root（`env/<ENV>`）の provider の region から読み、その root が無い env では動かない。3.6 の既定の VPC の2つの入口だけは、identity root（`env/<ENV>/identity`）から読む。
+Perform this in each account (admin, security, log-archive, dev, stg, prd) with that account's profile. The assignment in member accounts has no write permission, so perform 3.2 in a member with the profile of that account's break-glass role, and record its use (3.5 of [`member-bootstrap.md`](member-bootstrap.md)). The make entry points of this runbook read the region from the provider region of the `ENV` workload root (`env/<ENV>`), and do not work in an env that lacks that root. Only the two default VPC entry points of 3.6 read it from the identity root (`env/<ENV>/identity`).
 
-そのアカウントの identity root が、workload root より先に apply されていること。CI の plan と apply の role が parameter を読む権限は、identity root の `deployment-identity` が持つ（`usecases/account-baseline/README.md` の「依存するユースケースと判断 Issue」）。
+That account's identity root must be applied before the workload root. The permission for the CI plan and apply roles to read the parameter is held by `deployment-identity` in the identity root ("Dependent use cases and decision Issues" of `usecases/account-baseline/README.md`).
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- Config を置くアカウントで、Config の service-linked role（`AWSServiceRoleForConfig`）が無く、使うリージョン（provider のリージョンと us-east-1）のそれぞれに configuration recorder と delivery channel が無い。どれも account-baseline の apply が作る
-- parameter `/<project>/account-baseline/security-contact` が、そのアカウントの workload root の provider の region に、型 String で在る。値は key `name`・`title`・`email_address`・`phone_number` だけを持つ JSON の object で、それぞれが account-baseline の variable `security_contact` の validation に通る
+- In the account that hosts Config, the Config service-linked role (`AWSServiceRoleForConfig`) does not exist, and no configuration recorder or delivery channel exists in each of the Regions in use (the provider Region and us-east-1). The account-baseline apply creates all of them
+- The parameter `/<project>/account-baseline/security-contact` exists with type String in the provider region of that account's workload root. Its value is a JSON object holding only the keys `name`, `title`, `email_address`, and `phone_number`, and each passes the validation of the account-baseline variable `security_contact`
 
-## 3. 手順
+## 3. Procedure
 
-### 3.1 配線の前に、Config の作成を止めるものが無いことを確かめる
+### 3.1 Before wiring, confirm that nothing blocks Config creation
 
-1. 次の入口が、1回で2つを確かめ、すべての項目を `✅`・`❌` で出す。1つでも NG なら NG で終わる
+1. The following entry point confirms two things in one run and prints every item as `✅` or `❌`. If even one is NG, it ends NG
 
    ```sh
    make setup-account-baseline-preflight-check PROFILE=<そのアカウントの profile> ENV=<env>
    ```
 
-   - Config の service-linked role が無いこと。account-baseline はこの role を作るので、在れば作成が落ちる
-   - Config を置くリージョン（使うリージョン: env の root の provider のリージョンと us-east-1）のそれぞれに、configuration recorder と delivery channel が無いこと。Security Hub の central configuration や Control Tower などが先に作っていれば、作成が落ちる
+   - The Config service-linked role does not exist. account-baseline creates this role, so creation fails if it exists
+   - In each Region that hosts Config (the Regions in use: the provider Region of the env's root and us-east-1), no configuration recorder or delivery channel exists. If Security Hub central configuration, Control Tower, or similar created them first, creation fails
 
-   Config を置くリージョンと env は、入口が `usecases/account-baseline` の Terraform（module `config_recorder` の `regions` が引く `modules/default-regions` の `used_by_partition` と、`count`）と、make が渡す env の root の provider のリージョンから毎回読む
+   The entry point reads the Regions that host Config and the env every time from the Terraform of `usecases/account-baseline` (`used_by_partition` of `modules/default-regions` that the `regions` of module `config_recorder` draws on, and `count`) and from the provider Region of the env's root that make passes
 
-2. NG なら配線しない。何が作ったかを確かめ、扱いを決めてから 1 をやり直す。recorder と delivery channel はリージョンに1つしか置けず、account-baseline は既存のものを取り込まない（[`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) の故障モードの表）
+2. If NG, do not wire. Find out what created it, decide how to handle it, and then redo 1. Only one recorder and one delivery channel can exist per Region, and account-baseline does not import existing ones (the failure mode table of [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md))
 
-### 3.2 代替の連絡先の parameter を置く
+### 3.2 Place the alternate contact parameter
 
-1. 次の入口で、parameter `/<project>/account-baseline/security-contact` を置く。すべてのアカウントで行う
+1. Place the parameter `/<project>/account-baseline/security-contact` with the following entry point. Do this in every account
 
    ```sh
    make setup-account-baseline-security-contact PROFILE=<そのアカウントの profile> ENV=<env>
    ```
 
-   - 4つの値（氏名・役職・メール・電話番号）を、表示せずに2回ずつ打ち込む。2回が一致しないか、account-baseline の variable `security_contact` の validation（入口が `usecases/account-baseline/variables.tf` から毎回読む）に通らなければ、書かずに終わる。そのときのメッセージは key だけを名指し、値を出さない
-   - 書く前に、置くか置き直すかと、変わる key を示し、project の名前の打ち込みを求める。値は示さない
-   - 置いた後に読み直し、打ち込んだ値と一致することを確かめる
-   - 既に打ち込んだとおりなら書かない。型が String でない parameter が在れば、書かずに終わる。置き直すかは人が決める
+   - Enter the four values (name, title, email, phone number) twice each, without echo. If the two entries do not match, or a value does not pass the validation of the account-baseline variable `security_contact` (which the entry point reads every time from `usecases/account-baseline/variables.tf`), it ends without writing. The message then names only the key and does not print the value
+   - Before writing, it shows whether it places or re-places the parameter and which keys change, and asks you to type the project name. It does not show values
+   - After placing, it reads the parameter back and confirms that it matches the entered values
+   - If the parameter already matches the entry, it does not write. If a parameter exists whose type is not String, it ends without writing. A human decides whether to re-place it
 
-2. 連絡先を変えるときも、1 をやり直す。parameter が在れば、変わる key を示して置き直す。workload root の次の apply が、アカウントの代替の連絡先を置き直す
+2. To change the contact, redo 1 as well. If the parameter exists, it shows the changing keys and re-places it. The next apply of the workload root re-places the account's alternate contact
 
-値は parameter にだけ置く。リポジトリ、Pull Request、issue、CI のログに書かない。入口は値を出力にもエラーにも出さず、aws へは引数でなく、所有者だけが読める一時ファイルで渡す。
+Place the value only in the parameter. Do not write it in the repository, a Pull Request, an issue, or CI logs. The entry point puts the value in neither output nor errors, and passes it to aws not as an argument but through a temporary file only the owner can read.
 
-型は String とする。CI の plan と apply の role は、この parameter を `ssm:GetParameter` で読む（`deployment-identity`）。env の root は値を account-baseline の `security_contact` へ渡し、variable は `sensitive` なので plan の表示には出ないが、Terraform の state には平文で残る。state の保護は state の Bucket と鍵が持つ（[`usecases/state-backend/README.md`](../../usecases/state-backend/README.md)）。
+The type is String. The CI plan and apply roles read this parameter with `ssm:GetParameter` (`deployment-identity`). The env root passes the value to account-baseline's `security_contact`; the variable is `sensitive`, so it does not appear in the plan display, but it remains in plaintext in the Terraform state. The state Bucket and key own the protection of the state ([`usecases/state-backend/README.md`](../../usecases/state-backend/README.md)).
 
-### 3.3 VPC Block Public Access の作成が taint されたときに、state を取り込み直す
+### 3.3 Re-import the state when VPC Block Public Access creation is tainted
 
-初めて VPC Block Public Access を設定するアカウントとリージョンでは、AWS 側の設定は進むのに、provider の待ちが作成を失敗にして taint することがある。apply の診断の行は `kind=bpa-default-state` で、その後の `回復:` の行が、この節の workflow と region を名指す。原因と回復の要否の判断は [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) の故障モードの表が持つ。
+In an account and Region that configures VPC Block Public Access for the first time, the AWS-side setting can progress while the provider's wait fails the creation and taints it. The apply diagnostic line is `kind=bpa-default-state`, and the `回復:` line after it names the workflow of this section and the region. The failure mode table of [`usecases/account-baseline/README.md`](../../usecases/account-baseline/README.md) owns the cause and the judgment of whether recovery is needed.
 
-取り込み直しは、その env の state の取り込み直しの workflow（`terraform-reimport.yaml`・`terraform-reimport-<env>.yaml`）が、apply の role で行う（[ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) 決定13）。CI の apply の role は、使うリージョンの外への要求の拒否（`deny-enable-region`）の例外なので、使うリージョンの外のリージョンも取り込み直せる。job の形は [`.github/workflows/README.md`](../../.github/workflows/README.md) の「state の取り込み直しの job」が持つ。
+The re-import is done with the apply role by that env's state re-import workflow (`terraform-reimport.yaml`, `terraform-reimport-<env>.yaml`) ([ADR-0602](../adr/0602-bootstrap-and-ci-authentication.md) decision 13). The CI apply role is an exception to the denial of requests outside the Regions in use (`deny-enable-region`), so it can also re-import in Regions outside the Regions in use. The "State reimport job" section of [`.github/workflows/README.md`](../../.github/workflows/README.md#state-reimport-job) owns the shape of the job.
 
-1. CI の apply を走らせ直さない。taint された resource の replace は、削除の側で provider の既定のリージョンの設定を外す。replace は `PLAN-STATE-*` が止める
-2. その env の CI の apply の run が走っていないことと、待っていないことを確かめ、取り込み直しの workflow を、その env のデプロイブランチから起動する。対象の region は入力に取らず、state の taint から求める
+1. Do not rerun the CI apply. Replacing the tainted resource removes the provider's default Region setting on the delete side. `PLAN-STATE-*` stops the replace
+2. Confirm that no CI apply run for that env is running or waiting, and dispatch the re-import workflow from that env's deploy branch. The target region is not taken as input; it is derived from the taint in the state
 
    ```sh
    gh workflow run terraform-reimport-<env>.yaml --ref <デプロイブランチ>   # admin は terraform-reimport.yaml --ref admin
    ```
 
-   - taint された region のそれぞれで、AWS 側の設定が宣言の mode（`block-bidirectional`）で `update-complete` であることを読み取りで確かめる。1つでも違えば state に触らずに落ちる。反映を待ってから起動し直す
-   - region のそれぞれで、resource を state から外し、`<region>@<region>` で import する
-   - 取り込んだ state の id と region がその region で、mode が宣言のとおりで、taint が外れたことを確かめる
-   - taint が無ければ、何も変えずに成功する
-3. CI の apply を走らせ直す前に、workload root の plan で、取り込み直した resource の replace が消え、残りの変更が、止まった apply が作るはずだった resource の作成だけであることを確かめる。drift の run（`gh workflow run terraform-drift.yaml`）の `drift-<env>-workload` の job summary で見る。続けてよいのは、手順2 のすべての run（途中で落ちた run を含む）のログが `<region>: taint されています` と名指した region の、どの VPC Block Public Access にも作成（`create`）と置換の行が無く、ほかの変更が、止まった apply が作るはずだった resource の作成だけのときに限る。名指した region の作成か置換が残っていれば、apply を走らせ直さずに止める（下の「途中で落ちたとき」）
-   - drift の run では、job の成否ではなく job summary の中身で読む。変わる resource の一覧は、plan の変更の行と、state と読み直した実態の差の行を、分けずに並べる。plan の側の件数は plan の要約の行が持つ
-   - 初めての apply の直後は、作成したときの state と読み直した実態の差（属性の名前が付いた `update` の行。`tags` や `recording_group` など）で判定が drift になり、job が赤になることがある。同じ resource に plan の変更の行が無ければ、この差は宣言との差ではなく、手順4 の apply が state を書き直すと消える
-4. CI の apply を、手順3で確かめた木と同じ commit で走らせ直す。失敗した apply の run を走らせ直すか、その commit を昇格する。別の commit を昇格するなら、その昇格の Pull Request の plan で手順3を確かめ直す。成功した後に drift の run を起こし、その env の `drift-<env>-workload` の job が成功で、判定が clean（0 件）であることを確かめる
+   - In each tainted region, it confirms read-only that the AWS-side setting is `update-complete` in the declared mode (`block-bidirectional`). If even one differs, it fails without touching the state. Wait for the change to take effect, then dispatch again
+   - In each region, it removes the resource from the state and imports it as `<region>@<region>`
+   - It confirms that the imported state's id and region are that region, that the mode is as declared, and that the taint is gone
+   - If there is no taint, it succeeds without changing anything
+3. Before rerunning the CI apply, confirm in the workload root's plan that the replace of the re-imported resource is gone and that the remaining changes are only the creation of resources the stopped apply would have created. Look at the job summary of `drift-<env>-workload` in a drift run (`gh workflow run terraform-drift.yaml`). You may continue only when no VPC Block Public Access in any region that the logs of all runs of step 2 (including runs that failed midway) named as `<region>: taint されています` has a create (`create`) or replace line, and the other changes are only the creation of resources the stopped apply would have created. If a create or replace remains in a named region, stop without rerunning the apply ("If it fails midway" below)
+   - In the drift run, read the contents of the job summary, not the job's success or failure. The list of changing resources puts the plan's change lines and the lines for differences between the state and the re-read reality side by side without separating them. The plan's summary line holds the count on the plan side
+   - Right after the first apply, the differences between the state at creation and the re-read reality (`update` lines carrying attribute names, such as `tags` or `recording_group`) can make the verdict drift and turn the job red. If the same resource has no plan change line, this difference is not a difference from the declaration, and it disappears when the apply of step 4 rewrites the state
+4. Rerun the CI apply on the same commit as the tree confirmed in step 3. Rerun the failed apply run or promote that commit. If you promote a different commit, reconfirm step 3 on the plan of that promotion Pull Request. After it succeeds, trigger a drift run and confirm that the env's `drift-<env>-workload` job succeeds and the verdict is clean (0 items)
 
-途中で落ちたとき: 外す前に落ちたなら、手順2 を起動し直せばよい。state から外したが import できていない region は、taint の印が state に残らないので、次の起動の対象にならず、手順3 の plan に作成として現れる。taint が残った region は置換として現れる。どちらも apply を走らせ直さずに止めて、Pull Request か issue に記録して相談する。止まった lock は、35分を過ぎてから `Terraform Unlock` が外せる。
+If it fails midway: if it failed before removal, dispatch step 2 again. A region that was removed from the state but not imported leaves no taint marker in the state, so it is not a target of the next dispatch and appears as a create in the plan of step 3. A region where the taint remains appears as a replace. In either case, stop without rerunning the apply, record it in a Pull Request or issue, and consult. A stuck lock can be released by `Terraform Unlock` after 35 minutes have passed.
 
-### 3.6 既定の VPC を一度だけ消す
+### 3.6 Delete the default VPC once
 
-各アカウントの、既定で有効な全リージョン（`usecases/account-baseline` の module `regional_controls` の `regions` が引く集合）の既定の VPC を、依存の無いものだけ一度だけ消す（[account-baseline/ADR-0105](../../usecases/account-baseline/docs/adr/0105-no-default-vpc.md) 決定2、[ADR-0601](../adr/0601-change-delivery-path.md) 決定11 の例外）。所有者が行う。メンバーアカウントでは、立ち上げの間（[`member-bootstrap.md`](member-bootstrap.md) の 3.3 の6）に、そのアカウントの break-glass の role の profile で行い、使った日と目的を Pull Request に書く。使うリージョンの外への要求を SCP が拒み、例外になる人の主体は、立ち上げの中のアカウントの break-glass の role だけである（[organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) 決定9）。
-管理アカウントでは、EC2 に書ける profile で行う。
+In each account, delete once the default VPCs of all Regions enabled by default (the set that the `regions` of module `regional_controls` in `usecases/account-baseline` draws on), only those without dependencies ([account-baseline/ADR-0105](../../usecases/account-baseline/docs/adr/0105-no-default-vpc.md) decision 2, the exception to [ADR-0601](../adr/0601-change-delivery-path.md) decision 11). The owner performs this. In member accounts, perform it during bootstrap (6 of 3.3 of [`member-bootstrap.md`](member-bootstrap.md)) with the profile of that account's break-glass role, and write the date and purpose of use in the Pull Request. An SCP denies requests outside the Regions in use, and the only human principal exempted is the break-glass role of an account in bootstrap ([organization-baseline/ADR-0101](../../usecases/organization-baseline/docs/adr/0101-organizational-units-and-policies.md) decision 9).
+In the management account, perform it with a profile that can write to EC2.
 
-1. 確かめだけを打ち、リージョンごとに「無い」「消す」「書かない（依存の数）」「読めない」を見る。この入口は書かない
+1. Run only the check, and see per Region 「無い」 (absent), 「消す」 (delete), 「書かない（依存の数）」 (do not write, with the dependency count), or 「読めない」 (unreadable). This entry point does not write
 
    ```sh
    make setup-account-baseline-default-vpc-check PROFILE=<profile> ENV=<env>
    ```
 
-   - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering（要求側と受け側）・既定でない subnet・既定でない security group・既定でない network ACL・VPN gateway の接続・Transit Gateway の接続・egress-only IGW・flow log・main でない経路表（関連付けの無いものを含む）・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
-   - 入口は、region を、そのアカウントの identity root（`env/<env>/identity`。管理アカウントは `env/admin/identity`）の provider から読む。workload root は立ち上げを閉じた後に足すので、立ち上げの間は無い
-   - 資格情報のアカウントが、管理アカウントが共有するアカウントの ID の一覧（parameter `/<project>/organization-baseline/account-ids`）の `ENV` の ID（admin は管理アカウント）でなければ、EC2 を読まずに止まる。profile は、その parameter を `ssm:GetParameter` で読めること。一覧で2つの env が同じアカウントに解けるときも止まる
-   - 「書かない」か「読めない」リージョンが在れば NG で終わる。どちらも消さない
-   - 既定の subnet を暗黙に使う起動設定（launch template ほか）は、この数には現れない。使っていないことを、利用者に確かめる
+   - Counted as dependencies are ENIs, instances, VPC endpoints, NAT gateways, peering (requester and accepter), non-default subnets, non-default security groups, non-default network ACLs, VPN gateway attachments, Transit Gateway attachments, egress-only IGWs, flow logs, non-main route tables (including those without associations), IGWs from the second onward, and routes in the main route table other than local and the default route (to the IGW). A Region with any of them is 「書かない」
+   - The entry point reads the region from the provider of that account's identity root (`env/<env>/identity`; for the management account, `env/admin/identity`). The workload root is added after bootstrap closes, so it does not exist during bootstrap
+   - If the credentials' account is not the `ENV` ID (for admin, the management account) in the list of account IDs that the management account shares (parameter `/<project>/organization-baseline/account-ids`), it stops without reading EC2. The profile must be able to read that parameter with `ssm:GetParameter`. It also stops when two envs in the list resolve to the same account
+   - If any Region is 「書かない」 or 「読めない」, it ends NG. It deletes neither
+   - Launch settings that implicitly use the default subnet (launch templates and others) do not appear in this count. Confirm with the users that they are not in use
 
-2. 「書かない」のリージョンは、依存を外して（サービスが管理する ENI は親のサービスで外す）から 1 をやり直す
-3. 消す。入口は「消す」のリージョンを示し、project の名前の打ち込みを受けてから、リージョンごとに読み直して同じなら、既定の subnet・IGW（外してから）・既定の VPC の順に消し、読み直して無いことを確かめる
+2. For a 「書かない」 Region, remove the dependencies (remove service-managed ENIs through the parent service), then redo 1
+3. Delete. The entry point shows the 「消す」 Regions, accepts the typed project name, then, per Region, re-reads and, if unchanged, deletes the default subnets, the IGW (after detaching it), and the default VPC in that order, and re-reads to confirm they are gone
 
    ```sh
    make setup-account-baseline-default-vpc-delete PROFILE=<profile> ENV=<env>
    ```
 
-   - 読み直すと変わっていたリージョンは書かずに `❌` にする
-   - 書き込みが途中で失敗したら止め、残りのリージョンを出す。1 で残りを確かめてからやり直す。IGW を外した後の削除が失敗したときは、外した IGW の ID を出す。外した IGW は 1 では見えないので、その ID の IGW を人が消す
-   - 消してあるリージョンは何もしない。作り直しても、元の VPC と subnet の ID には戻らない
+   - A Region that has changed on re-read is marked `❌` without writing
+   - If a write fails midway, it stops and prints the remaining Regions. Confirm the rest with 1, then redo. If the deletion after detaching the IGW fails, it prints the detached IGW's ID. A detached IGW is not visible to 1, so a human deletes the IGW with that ID
+   - It does nothing in Regions already deleted. Recreating does not restore the original VPC and subnet IDs
 
-4. 1 をもう一度打ち、すべてのリージョンが「無い」ことを確かめる
+4. Run 1 again and confirm that every Region is 「無い」

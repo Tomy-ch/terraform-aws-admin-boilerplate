@@ -1,0 +1,4 @@
+interface:
+  display_name: "context-map"
+  short_description: "外部との接触点を整理し、コンテキストマップを作成・更新する"
+  default_prompt: "$context-map を使い、外部との接触点を整理し、コンテキストマップを作成・更新して。"

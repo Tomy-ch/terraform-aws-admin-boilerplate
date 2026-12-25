@@ -1,128 +1,127 @@
-# root の構成と backend 設定の不変条件
+# Root composition and backend configuration invariants
 
-[ADR-0604](../../../docs/adr/0604-state-split-by-apply-role.md) 決定2-4 の root が呼ぶ usecase の構成と、同 決定7・8 の
-backend 設定の不変条件を、HCL のソースで検査する（同 ADR の検証方法の Static Analysis。
-[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として Conftest に割り当てる）。
-1つの env の workload root だけが呼ぶと usecase の ADR が決めた usecase の呼び出し元も、同じ入力で検査する
-（[security-tooling/ADR-0001](../../../usecases/security-tooling/docs/adr/0001-security-account-delegated-admin.md) 決定1 の検証方法）。
-すべての workload root から呼ぶと usecase の ADR が決めた usecase の呼び出しが在ることも、同じ入力で検査する
-（[finops/ADR-0001](../../../usecases/finops/docs/adr/0001-monitor-dimension-by-account.md)・
-[account-baseline/ADR-0001](../../../usecases/account-baseline/docs/adr/0001-workload-root-in-every-account.md)・
-[ops-notification/ADR-0001](../../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) の決定1 の検証方法）。
-何を禁じるかは ADR が持ち、ここには再掲しない。
+Checks, in the HCL source, the composition of usecases that roots call under [ADR-0604](../../../docs/adr/0604-state-split-by-apply-role.md) decisions 2-4, and the
+backend configuration invariants of decisions 7 and 8 of the same (the Static Analysis in the verification method of the same ADR;
+[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) decision 5 assigns it to Conftest as a convention on source structure).
+The same input is also used to check the callers of a usecase whose usecase ADR decided that only the workload root of one env calls it
+(verification method of [security-tooling/ADR-0001](../../../usecases/security-tooling/docs/adr/0001-security-account-delegated-admin.md) decision 1).
+The same input is also used to check that a call exists for a usecase whose usecase ADR decided that every workload root calls it
+(verification method of decision 1 of [finops/ADR-0001](../../../usecases/finops/docs/adr/0001-monitor-dimension-by-account.md),
+[account-baseline/ADR-0001](../../../usecases/account-baseline/docs/adr/0001-workload-root-in-every-account.md) and
+[ops-notification/ADR-0001](../../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md)).
+The ADRs own what is forbidden, and it is not restated here.
 
-起動は `make root-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の `tf-lint`）が
-走らせ、apply する木では `terraform-apply.yaml` の `apply-root-check` が走らせる。apply の job はその成功を待つ
-（[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、
-Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tally` などの Go のテストである。
+It is started by `make root-check`. In CI, the layer job of the Pull Request Static Analysis (`tf-lint` of `terraform-gates.yaml`)
+runs it, and on a tree being applied, `apply-root-check` of `terraform-apply.yaml` runs it. The apply job waits for its success
+("Apply job" in [`.github/workflows/README.md`](../../../.github/workflows/README.md)). The checks of the check itself are
+the Rego tests (`root-verify`) and the Go tests of `scripts/terraform/hcl-input`, `scripts/terraform/hcl-tally` and others.
 
-| 段 | make | 判定するもの |
+| Stage | make | What it judges |
 | --- | --- | --- |
-| Rego のテスト | `root-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 検査 | `root-detect` | 走査の root（`usecases` `env`）の下を [`scripts/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合を、構文として読んだファイルとトップレベルの block の数、ファイルごとの `module` block の数を、[`scripts/hcl-tally`](../../../scripts/README.md) が hcl-input とは別の経路（ファイルの列挙と行頭の正規表現）で数えた数と突き合わせ、評価した規則の数を `root.rego` の `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| Rego tests | `root-verify` | Every deny ID has both a violating and a non-violating test, and all tests ran and passed (`infra-code-gate rego-tests`) |
+| Check | `root-detect` | Applies as input the single JSON that [`scripts/terraform/hcl-input`](../../../scripts/README.md) read under the scan roots (`usecases` `env`). It matches the input's set of `.tf` and `.tf.json`, the files read as syntax and the count of top-level blocks, and the count of `module` blocks per file, against the counts that [`scripts/terraform/hcl-tally`](../../../scripts/README.md) took by a path separate from hcl-input (file enumeration and a line-start regular expression), and matches the number of rules evaluated against the number of `deny contains` in `root.rego` (`tf-local policy-result`) |
 
-`tf-local policy-result` は `root.rego` の行頭の `deny contains` を数える。規則は字下げせずにこのファイルへ置く。
+`tf-local policy-result` counts the `deny contains` at line start in `root.rego`. Place rules in this file without indentation.
 
-## 失敗の読み方
+## Reading failures
 
-| ID | 意味 | 直し方 |
+| ID | Meaning | How to fix |
 | --- | --- | --- |
-| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`required_callers` がオブジェクトでないか空か、usecase の値が `except`（重複の無い env の名前の配列）だけを持つオブジェクトでない、同じ usecase を `usecases` と `required_callers` の両方に置く、`workload_bound` で1つの env に縛った usecase を、`required_callers` がほかの workload root にも求める、`shared_locals` が無いか、空でない配列でないか、その組が `dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` か `name_list` への空でない対応）だけを持つオブジェクトでない、`local_arguments` が在るのに空でない配列でないか、組の形が違う、`retired_envs` の鍵が在って（値が `null` でも）`superset`・`subset`（違う2つの root のディレクトリ）と `name`（local の名前）と `protected_envs`（env の名前の配列）と `source`（共有の一覧の data source の `type`・`name` と、その JSON を持つ `attribute`）だけを持つオブジェクトでない、`uncalled_usecases` が無いか、重複の無い usecase の名前の配列でない、未知の鍵を持つ | 宣言を直す |
-| `RT002` | 構成ファイルか root が0件。入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う。ファイルの `module` block の数が独立の数え方と違う | 差のファイルを実体のファイルにするか、行頭に `module "` が来ないように書く。symlink は hcl-input が先に落とす |
-| `RT003` | JSON の構成（`.tf.json`）か、root の中の override のファイル（`override.tf`、`*_override.tf`）が在る。検査はどちらも解釈しない | HCL（`.tf`）の元のファイルに書く |
-| `RT004` | 宣言の usecase の `usecases/<名前>/` に `.tf` が無い。`management_env` の identity root に `.tf` が無い。`workload_bound` の env の workload root（`env/<env>/`）に `.tf` が無い。`required_callers` の usecase の `usecases/<名前>/` か、`except` の env の workload root に `.tf` が無い | 宣言を直す |
-| `RT005` | 入力（hcl-input の JSON）の形が違う。または構文として読んだファイルの集合とトップレベルの block の数が独立の数と違う（ヒアドキュメントやブロックコメントの行頭の block の頭の形）。崩れた入力の上では、それを読む規則を評価しない | `make root-check` から起動する。行頭に block の頭の形が来ないように書く |
-| `RT101` | identity root（`env/<env>/identity/`）が、宣言した usecase 以外を呼ぶ（決定3） | workload root（`env/<env>/`）から呼ぶ |
-| `RT102` | 管理アカウント以外の identity root が、`control` の usecase を呼ぶ（決定3） | 管理アカウントの identity root から呼ぶ |
-| `RT103` | workload root が、宣言した usecase を呼ぶ（決定4） | identity root から呼ぶ |
-| `RT104` | root の module の `source` が、走査の root の中を指す相対パスのリテラルでない。呼ぶ先を判定できない | リポジトリ内の相対パスにする（層の検査の `LY201`・`LY202` も同じ入力で落ちる） |
-| `RT105` | workload root が、`workload_bound` で別の env に縛った usecase を呼ぶ | 宣言した env の workload root（`env/<env>/`）から呼ぶ |
-| `RT106` | `required_callers` の usecase を、`except` に無い workload root（`env/<env>/`）が、source の解決先で数えてちょうど1回呼ばない（0回・2回以上。module の名前とファイルは問わない。Terraform が構成として読まないファイル（名前が `.` で始まる、`~` で終わる、`#` で始まり `#` で終わる）の呼び出しは数えない）。その呼び出しが `count` か `for_each` を持つ。`except` がすべての workload root を外して、見る root が0件 | `module` block を1つだけ、`count`・`for_each` なしで置く |
-| `RT107` | 宣言 `global_metric_alarms` の `notifier` の usecase を呼ぶ workload root の呼び出しが、入力 `input` に、参照や関数の呼び出しを含まないリテラルの真偽値を渡さない。その値が、同じ root が `usecases` のどれかを呼ぶときの true、呼ばないときの false でない（入力を渡さない呼び出しも落とす） | 宣言の usecase を呼ぶ root だけで true をリテラルで渡す |
-| `RT108` | workload root が、宣言 `uncalled_usecases` の usecase を呼ぶ（Terraform が構成として読まないファイルの呼び出しは数えない）。宣言 `global_metric_alarms` の `usecases` のどれかが `uncalled_usecases` に無い | 呼び出しを外す。宣言の抜けは足す。呼ぶ必要があるなら、宣言と、その usecase の持ち手を見直す |
-| `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列、`name_list` は重複の無い、小文字・数字・ハイフンの20文字以内の論理名の配列で空でよい。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
-| `RT302` | 宣言 `local_arguments` の root に、名前の合う `module` block がちょうど1つでない。その引数が無いか、`local.<名前>` の参照そのもの（関数・添字・変換・リテラルを含まない）でない | 引数に local をそのまま渡す |
-| `RT303` | 宣言 `retired_envs` の2つの root（`superset`・`subset`）のトップレベルの locals に、`name` の local がちょうど1つでない。値が重複の無い env の名前（英小文字で始まる英小文字・数字・ハイフン。数字だけのアカウントの ID は受けない）の配列（空でもよい）のリテラルでない（形の違う値はメッセージに出さない）。`protected_envs` の env を含む。`subset` の root の値が `superset` の root の値の部分集合でない。各 root に `data "<source.type>" "<source.name>"` がちょうど1つでないか、その block がちょうど1つの `lifecycle` の中にちょうど1つの `postcondition` を持たないか、その `condition` が `alltrue([for <変数> in local.<name> : contains(keys(jsondecode(self.<source.attribute>)), <変数>)])` の式の木（for は反復変数を1つだけ持ち、`if`・キー・`...` を持たない）で、式の中の参照が `local.<name>` と `self.<source.attribute>` だけ、でない（文字列の中の写しは block として数えない）（deployment-identity/ADR-0201 決定15） | 外す env は `superset` の root から先に足し、`subset` の root には `superset` に在る env だけを置く。`protected_envs` の env は置かない。共有の一覧の data source に、外す env がその JSON のキーに在ることを見る postcondition を置く |
-| `RT401` | 払い出しの2つの usecase（宣言 `service_provisioning` の `backend`・`identity`）を呼ぶ identity root の `provision_service` が、参照や関数の呼び出しを含まない値として、宣言の `envs` の env で `true`、ほかで `false` になっていない（定数の式は hcl-input が値に畳むので、字面ではなく値を見る。deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10） | 宣言の env の identity root では `provision_service = true`、ほかでは `false` を書く |
-| `RT402` | identity root が払い出しの2つの usecase をそれぞれちょうど1回呼ばない。宣言の `envs` の identity root で、`identity` の usecase の `service` の `bucket_names`・`key_alias_names` が同じ root の `backend` の usecase の出力 `service_bucket_names`・`service_key_alias_names` の、`backend` の usecase の `service` の `provisioning_grant` が同じ root の `identity` の usecase の出力 `service_provisioning_grant` の、ただ1つの参照でない。`service` がリテラルでない key を持つ（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定6） | 同じ root の出力を1回だけ参照する |
-| `RT201` | root の backend が1つでない、`backend.tf` に無い、`s3` でない、`cloud` block が在る | root の `backend.tf` に `backend "s3"` を1つ置く |
-| `RT202` | backend の `key` が決定7 の値（identity root は `identity/terraform.tfstate`、workload root は `workload/terraform.tfstate`）のリテラルでない | 決定7 の値を書く |
-| `RT203` | `use_lockfile` が真偽値のリテラル `true` でない（無い、`false`、文字列、式）（決定8） | `use_lockfile = true` を書く |
-| `RT204` | `encrypt` が真偽値のリテラル `true` でない（決定7） | `encrypt = true` を書く |
-| `RT205` | `dynamodb_table` を書く（値を問わない） | 消す。lock は lock file で取る |
-| `RT206` | `kms_key_id` を書く（値を問わない。決定7） | 消す。鍵は init の `-backend-config` で渡す |
+| `RT001` | The declaration (`decl.json`) is malformed. `management_env` is not an env name; `usecases` is not an object; a value is neither `bootstrap` nor `control`; there is no `bootstrap` usecase; `workload_bound` is not an object, is empty, or has a value that is not an env name; the same usecase is in both `usecases` and `workload_bound`; `required_callers` is not an object or is empty, or a usecase's value is not an object holding only `except` (an array of env names without duplicates); the same usecase is in both `usecases` and `required_callers`; `required_callers` also requires other workload roots to call a usecase that `workload_bound` binds to one env; `shared_locals` is missing, is not a non-empty array, or a group is not an object holding only `dirs` (two or more root directories without duplicates) and `names` (a non-empty mapping from local names to `env`, `env_list` or `name_list`); `local_arguments` is present but is not a non-empty array, or a group is malformed; the key `retired_envs` is present (even with a `null` value) and is not an object holding only `superset` and `subset` (two different root directories), `name` (a local name), `protected_envs` (an array of env names) and `source` (the `type` and `name` of the data source of the shared list, and the `attribute` holding its JSON); `uncalled_usecases` is missing or is not an array of usecase names without duplicates; it has an unknown key | Fix the declaration |
+| `RT002` | There are zero configuration files or roots. The files the input (hcl-input) read differ from the `hcl-tally` list. The count of `module` blocks in a file differs from the independent count | Make the files in the difference real files, or write so that `module "` does not come at line start. hcl-input fails on a symlink first |
+| `RT003` | There is a JSON configuration (`.tf.json`) or an override file in a root (`override.tf`, `*_override.tf`). The check interprets neither | Write it in the original HCL (`.tf`) file |
+| `RT004` | `usecases/<name>/` of a declared usecase has no `.tf`. The identity root of `management_env` has no `.tf`. The workload root (`env/<env>/`) of an env in `workload_bound` has no `.tf`. `usecases/<name>/` of a usecase in `required_callers`, or the workload root of an env in `except`, has no `.tf` | Fix the declaration |
+| `RT005` | The input (hcl-input JSON) is malformed. Or the set of files read as syntax and the count of top-level blocks differ from the independent count (the shape of a block head at line start in a heredoc or block comment). On a broken input, the rules that read it are not evaluated | Start it from `make root-check`. Write so that the shape of a block head does not come at line start |
+| `RT101` | An identity root (`env/<env>/identity/`) calls a usecase other than the declared ones (decision 3) | Call it from the workload root (`env/<env>/`) |
+| `RT102` | An identity root other than the management account's calls a `control` usecase (decision 3) | Call it from the management account's identity root |
+| `RT103` | A workload root calls a declared usecase (decision 4) | Call it from the identity root |
+| `RT104` | A root's module `source` is not a literal relative path pointing inside the scan roots. The call target cannot be judged | Make it a relative path within the repository (the layer check's `LY201` and `LY202` also fail on the same input) |
+| `RT105` | A workload root calls a usecase that `workload_bound` binds to another env | Call it from the workload root (`env/<env>/`) of the declared env |
+| `RT106` | A workload root (`env/<env>/`) not in `except` does not call a `required_callers` usecase exactly once, counted by the resolved source (zero times, or two or more; the module name and file do not matter; calls in files Terraform does not read as configuration (names starting with `.`, ending with `~`, or starting and ending with `#`) are not counted). That call has `count` or `for_each`. `except` excludes all workload roots, and zero roots are looked at | Place exactly one `module` block, without `count` or `for_each` |
+| `RT107` | The call of a workload root that calls the `notifier` usecase of the declaration `global_metric_alarms` does not pass to the input `input` a literal boolean containing no references or function calls. The value is not true when the same root calls any of `usecases`, or not false when it does not (a call that does not pass the input also fails) | Pass true as a literal only in the roots that call a declared usecase |
+| `RT108` | A workload root calls a usecase in the declaration `uncalled_usecases` (calls in files Terraform does not read as configuration are not counted). One of the `usecases` of the declaration `global_metric_alarms` is not in `uncalled_usecases` | Remove the call. Add what is missing from the declaration. If it needs to be called, revisit the declaration and the holder of that usecase |
+| `RT301` | In the top-level locals of a root in the declaration `shared_locals`, a name is not present exactly once (missing, or two or more). The value is not a literal of its kind (`env` is an env name string, `env_list` is a non-empty array of env names without duplicates, `name_list` is an array, possibly empty, of logical names without duplicates of up to 20 lowercase letters, digits and hyphens; a value containing references or function calls is not a literal). The literal text of the value differs between roots (arrays are also compared by order) | Align the locals of the declared roots to the same literal text |
+| `RT302` | A root in the declaration `local_arguments` does not have exactly one `module` block with a matching name. The argument is missing, or is not the reference `local.<name>` itself (containing no function, index, conversion or literal) | Pass the local to the argument as is |
+| `RT303` | In the top-level locals of the two roots (`superset`, `subset`) of the declaration `retired_envs`, the local `name` is not present exactly once. The value is not a literal array (possibly empty) of env names without duplicates (starting with a lowercase letter, of lowercase letters, digits and hyphens; a digits-only account ID is not accepted) (a malformed value is not printed in the message). It contains an env in `protected_envs`. The value of the `subset` root is not a subset of the value of the `superset` root. Either root does not have exactly one `data "<source.type>" "<source.name>"`, or that block does not have exactly one `postcondition` inside exactly one `lifecycle`, or its `condition` is not the expression tree `alltrue([for <variable> in local.<name> : contains(keys(jsondecode(self.<source.attribute>)), <variable>)])` (the for has exactly one iteration variable and no `if`, key or `...`) with only `local.<name>` and `self.<source.attribute>` as references in the expression (a copy inside a string is not counted as a block) (deployment-identity/ADR-0201 decision 15) | Add an env to be excluded to the `superset` root first, and place in the `subset` root only envs that are in `superset`. Do not place envs in `protected_envs`. Put on the data source of the shared list a postcondition checking that the excluded env is among the keys of its JSON |
+| `RT401` | `provision_service` of an identity root that calls the two provisioning usecases (`backend` and `identity` of the declaration `service_provisioning`) is not, as a value containing no references or function calls, `true` for the envs in the declaration's `envs` and `false` otherwise (hcl-input folds constant expressions into values, so the value is looked at, not the literal text; deployment-identity/ADR-0003 decision 9, state-backend/ADR-0002 decision 10) | Write `provision_service = true` in the identity roots of the declared envs, and `false` elsewhere |
+| `RT402` | An identity root does not call each of the two provisioning usecases exactly once. In the identity roots of the declaration's `envs`, `bucket_names` and `key_alias_names` of `service` of the `identity` usecase are not the single reference to the outputs `service_bucket_names` and `service_key_alias_names` of the `backend` usecase in the same root, or `provisioning_grant` of `service` of the `backend` usecase is not the single reference to the output `service_provisioning_grant` of the `identity` usecase in the same root. `service` has a non-literal key (deployment-identity/ADR-0003 decision 9, state-backend/ADR-0002 decision 6) | Reference the output in the same root exactly once |
+| `RT201` | A root's backend is not exactly one, is not in `backend.tf`, is not `s3`, or a `cloud` block exists | Place one `backend "s3"` in the root's `backend.tf` |
+| `RT202` | The backend `key` is not a literal of the value of decision 7 (`identity/terraform.tfstate` for an identity root, `workload/terraform.tfstate` for a workload root) | Write the value of decision 7 |
+| `RT203` | `use_lockfile` is not the boolean literal `true` (missing, `false`, a string, an expression) (decision 8) | Write `use_lockfile = true` |
+| `RT204` | `encrypt` is not the boolean literal `true` (decision 7) | Write `encrypt = true` |
+| `RT205` | `dynamodb_table` is written (regardless of value) | Remove it. The lock is taken with the lock file |
+| `RT206` | `kms_key_id` is written (regardless of value; decision 7) | Remove it. Pass the key with init's `-backend-config` |
 
-## root の決め方
+## Determining the root
 
-root はディレクトリの位置で決める。`env/<env>/` を workload root、`env/<env>/identity/` を identity root とし、その下の
-`.tf` を読む。名前が `.` で始まるディレクトリと `tests` という名前の env も、位置が合えば root として読む。
+The root is determined by the directory position. `env/<env>/` is a workload root and `env/<env>/identity/` is an identity root, and the
+`.tf` files under them are read. A directory whose name starts with `.` and an env named `tests` are also read as roots if the position matches.
 
-`env/` の下でそれ以外の位置（`.terraform` の下を除く）に `.tf` を置くこと（決定5 の配置）と、各 root に plan・apply・
-lock の解除・lock を残す job があることは、`make oidc-job-lint` が見る（ADR-0501 決定5）。
+That no `.tf` is placed at any other position under `env/` (except under `.terraform`) (the placement of decision 5), and that each root has jobs for plan, apply,
+lock release and leaving the lock, are checked by `make oidc-job-lint` (ADR-0501 decision 5).
 
-`module` の `source` は、ディレクトリと結んで `.` と `..` を字面で解いた後のパスで判定する（`lib.hcl_input.module_target`。
-層の検査と同じ解き方）。解いた先が `usecases/<名前>` で、`<名前>` が宣言に在れば、その種類の usecase を呼ぶとみなす。
-env の root が `usecases/<名前>` 以外（usecase の下のディレクトリ、別の root、ローカルの module、実在しない先）を呼ぶことは、
-層の検査の `LY203`・`LY204` が落とす（ADR-0102 決定17）。`RT101`-`RT103`・`RT105` はその検査を通った入力を前提にする。
-apply の job と Pull Request の必須検査が両方の検査を走らせることは、`make oidc-job-lint` が見る。
+A `module` `source` is judged by the path after joining it with the directory and resolving `.` and `..` textually (`lib.hcl_input.module_target`;
+the same resolution as the layer check). If the resolved target is `usecases/<name>` and `<name>` is in the declaration, it is taken as calling a usecase of that kind.
+An env root calling something other than `usecases/<name>` (a directory under a usecase, another root, a local module, a nonexistent target)
+fails in the layer check's `LY203` and `LY204` (ADR-0102 decision 17). `RT101`-`RT103` and `RT105` presuppose input that passed that check.
+That the apply job and the Pull Request required checks run both checks is checked by `make oidc-job-lint`.
 
-## 宣言
+## Declaration
 
-[`decl.json`](decl.json) の `root_decl` が持つ。
+`root_decl` of [`decl.json`](decl.json) holds it.
 
-- `management_env`: 管理アカウントの env の名前。統制の usecase を呼べる identity root は `env/<management_env>/identity/`
-  だけである
-- `usecases`: usecase のディレクトリ名から、それが持つ構成物の種類（[ADR-0602](../../../docs/adr/0602-bootstrap-and-ci-authentication.md)
-  決定1 の `bootstrap` か `control`）へ。identity root が呼べるのは、ここに在る usecase だけである
-- `workload_bound`: usecase のディレクトリ名から、それを呼べる唯一の workload root の env の名前へ。usecase の ADR が呼び出し元を
-  1つの env の workload root に限ると決めたものを置く。ほかの workload root からの呼び出しは `RT105` が、identity root からの
-  呼び出しは `RT101` が落とす（ここに置く usecase は `usecases` に置けないので、identity root は呼べない）
-- `required_callers`（必須）: usecase のディレクトリ名から `{"except": [<env の名前>...]}` へ。usecase の ADR がすべての workload root から呼ぶと決めたものを置く。
-  `except` に無いすべての workload root がちょうど1回呼ぶことを `RT106` が見る。env の一覧を持たないので、workload root を足すと自動で対象になる。
-  `except` は、usecase の README の手順が呼び出しを一時的に外す間だけ置く。
-  宣言から消すか空にすると `RT106` が何も見ないので `RT001` で落とす
-- `shared_locals`（必須）: 同じ字面を持つべき locals の組の、空でない配列。宣言から消すと、`RT301` が何も比べないまま通らないよう `RT001` で落とす。組の `dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
-  （`env`・`env_list`・`name_list`）へ。env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る。
-  - log-archive の workload root と identity root が、audit-evidence の送信元の env（`config_source_envs`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定15）
-  - dev・stg・prd の workload root と identity root が、image-registry の repository の論理名（`image_registry_repositories`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定13）
-- `local_arguments`（任意。在れば空でない配列）: root の `module` の引数に local をそのまま渡すべき組。組の `dirs` は root のディレクトリ、`module` は module の名前、`argument` は引数の名前、`local` は渡す local の名前。`shared_locals` が字面の一致を見る local を、引数が変換も除外もせずに受けることを `RT302` が見る。dev・stg・prd の identity root が `deployment_identity` の `image_registry_repositories` に local をそのまま渡すこと（deployment-identity/ADR-0201 決定13）。宣言から外したときに黙って比べなくならないよう、その env の identity root のテスト（`tests/imports.tftest.hcl`）がこの宣言と `shared_locals` の組を名指して見る。workload root の側は、`image-registry` の repository のキーが local と同じ集合であることを、その env の `tests/image_registry_wiring.tftest.hcl` が見る
-- `retired_envs`（省ける）: 2つの root が同じ名前の local で持つ、外す env の一覧の組。`superset` と `subset` は root のディレクトリ、`name` は local の名前、`protected_envs` はどちらの一覧にも置けない env、`source` は外す env の実在を postcondition で見る共有の一覧の data source（`data.aws_ssm_parameter.account_ids` の `insecure_value`）。log-archive の workload root（`superset`）と identity root（`subset`）が、GuardDuty の finding の所属アカウントから外す env（`guardduty_retired_envs`）を持ち、identity root の一覧が workload root の一覧の部分集合で、委任管理者の security を含まないことを `RT303` が見る（deployment-identity/ADR-0201 決定15、[`docs/setup/audit-evidence.md`](../../../docs/setup/audit-evidence.md) の 6）。宣言に無ければ `RT303` は何も見ない。実際の宣言がこの2つの root と local を名指すことは `env/log-archive/identity/tests/imports.tftest.hcl` が見る
+- `management_env`: The env name of the management account. The only identity root that can call control usecases is `env/<management_env>/identity/`
+- `usecases`: From a usecase directory name to the kind of components it has (`bootstrap` or `control` of [ADR-0602](../../../docs/adr/0602-bootstrap-and-ci-authentication.md)
+  decision 1). An identity root can call only the usecases here
+- `workload_bound`: From a usecase directory name to the env name of the only workload root that can call it. It holds the usecases whose usecase ADR limits the caller
+  to the workload root of one env. Calls from other workload roots fail with `RT105`, and calls from identity roots
+  fail with `RT101` (a usecase placed here cannot be placed in `usecases`, so identity roots cannot call it)
+- `required_callers` (required): From a usecase directory name to `{"except": [<env-name>...]}`. It holds the usecases whose usecase ADR decided that every workload root calls them.
+  `RT106` checks that every workload root not in `except` calls it exactly once. It holds no list of envs, so adding a workload root brings it into scope automatically.
+  `except` is placed only while the procedure in the usecase's README temporarily removes the call.
+  Removing `required_callers` from the declaration or emptying it would make `RT106` look at nothing, so it fails with `RT001`
+- `shared_locals` (required): A non-empty array of groups of locals that must have the same literal text. Removing it from the declaration fails with `RT001`, so that `RT301` does not pass without comparing anything. A group's `dirs` are root directories (two or more), and `names` maps a local name to its value kind
+  (`env`, `env_list`, `name_list`). A shared module cannot be placed under env (ADR-0102 decision 17), so the same list is written in two roots and their match is checked here.
+  - The log-archive workload root and identity root hold the audit-evidence source envs (`config_source_envs`) with the same literal text (deployment-identity/ADR-0201 decision 15)
+  - The dev, stg and prd workload roots and identity roots hold the logical names of image-registry repositories (`image_registry_repositories`) with the same literal text (deployment-identity/ADR-0201 decision 13)
+- `local_arguments` (optional; if present, a non-empty array): Groups where a local must be passed as is to an argument of a root's `module`. A group's `dirs` are root directories, `module` is the module name, `argument` is the argument name, and `local` is the name of the local passed. `RT302` checks that the argument receives, without conversion or exclusion, the local whose literal text `shared_locals` checks. The dev, stg and prd identity roots pass the local as is to `image_registry_repositories` of `deployment_identity` (deployment-identity/ADR-0201 decision 13). So that removing it from the declaration does not silently stop the comparison, the test of that env's identity root (`tests/imports.tftest.hcl`) names this declaration and the `shared_locals` group and checks them. On the workload root side, that env's `tests/image_registry_wiring.tftest.hcl` checks that the keys of the `image-registry` repositories are the same set as the local
+- `retired_envs` (may be omitted): A pair of lists of envs to exclude that two roots hold in a local of the same name. `superset` and `subset` are root directories, `name` is the local name, `protected_envs` are the envs that cannot be placed in either list, and `source` is the data source of the shared list whose postcondition checks that the excluded envs exist (`insecure_value` of `data.aws_ssm_parameter.account_ids`). The log-archive workload root (`superset`) and identity root (`subset`) hold the envs to exclude from the owning accounts of GuardDuty findings (`guardduty_retired_envs`), and `RT303` checks that the identity root's list is a subset of the workload root's list and does not include security, the delegated administrator (deployment-identity/ADR-0201 decision 15, step 6 of [`docs/setup/audit-evidence.md`](../../../docs/setup/audit-evidence.md)). If it is not in the declaration, `RT303` looks at nothing. That the actual declaration names these two roots and the local is checked by `env/log-archive/identity/tests/imports.tftest.hcl`
 
-- `global_metric_alarms`（必須）: us-east-1 にしか出ない metric の alarm を持つ usecase（`usecases`）と、その通知先を置くかを受ける usecase（`notifier`。`required_callers` の usecase）の入力の名前（`input`）。`RT107` が見る（[ops-notification/ADR-0001](../../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。宣言から消すと `RT107` が何も見ないまま通らないよう `RT001` で落とす。`input` の名前が実体とずれると、どの呼び出しも入力を渡さないとして `RT107` で落ちる
-- `uncalled_usecases`（必須）: このリポジトリの workload root が呼ばない usecase の名前の配列。`RT108` が見る。us-east-1 にしか出ない metric の alarm の通知先（us-east-1 の Topic・鍵・心拍・Chatbot の購読）の持ち手はサービス基盤のリポジトリで、このリポジトリの workload root は `notify_global_metric_alarms` を true にしない。そのため、`global_metric_alarms` の `usecases`（いまは `dns-zone`）をすべて含める。`RT107` だけでは、その usecase を呼ぶ root に true を求めて通るので、抜けは `RT108` で落とす。宣言から消すと `RT108` が何も見ないまま通らないよう `RT001` で落とす
+- `global_metric_alarms` (required): The usecases that have alarms on metrics emitted only in us-east-1 (`usecases`), and the name of the input (`input`) of the usecase that receives whether to place their notification destination (`notifier`; a `required_callers` usecase). `RT107` checks it ([ops-notification/ADR-0001](../../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) decision 1). Removing it from the declaration fails with `RT001`, so that `RT107` does not pass without looking at anything. If the `input` name drifts from the implementation, every call is treated as not passing the input and fails with `RT107`
+- `uncalled_usecases` (required): The array of names of usecases that this repository's workload roots do not call. `RT108` checks it. The holder of the notification destination for alarms on metrics emitted only in us-east-1 (the us-east-1 Topic, key, heartbeat and Chatbot subscription) is the service platform repository, and this repository's workload roots do not set `notify_global_metric_alarms` to true. Therefore, it includes all `usecases` of `global_metric_alarms` (`dns-zone` today). `RT107` alone would pass by requiring true of a root that calls that usecase, so a gap fails with `RT108`. Removing it from the declaration fails with `RT001`, so that `RT108` does not pass without looking at anything
 
-- `service_provisioning`（必須）: サービス基盤のリポジトリへ払い出す env（`envs`）と、払い出しの真偽値と名前と付与の識別子を渡し合う
-  2つの bootstrap の usecase（`backend` は state-backend、`identity` は deployment-identity）。`RT401`・`RT402` が見る。宣言から消すと、
-  `RT401`・`RT402` が何も見ないまま通らないよう `RT001` で落とす。`envs` の identity root の実在は `RT004` が見る
+- `service_provisioning` (required): The envs provisioned to the service platform repository (`envs`), and the two bootstrap usecases that pass each other the provisioning boolean, names and grant identifier
+  (`backend` is state-backend, `identity` is deployment-identity). `RT401` and `RT402` check it. Removing it from the declaration fails with `RT001`, so that
+  `RT401` and `RT402` do not pass without looking at anything. `RT004` checks that the identity roots of `envs` exist
 
-この宣言は Rego のほかに、CI の identity root の plan の入口と apply の入口の段 `ci-bootstrap-close`（`scripts/lib/bootstrapclose`）も読む。
-管理アカウントの env と `bootstrap` の usecase から、立ち上げを閉じる `removed` block の `from` を解く。`bootstrap` と
-`control` のほかの種類があれば、その段は読めずに落ちる。
+Besides Rego, this declaration is also read by the stage `ci-bootstrap-close` (`scripts/lib/bootstrapclose`) of CI's identity root plan entry point and apply entry point.
+From the management account's env and the `bootstrap` usecases, it resolves the `from` of the `removed` blocks that close the bootstrap. If there is a kind other than `bootstrap` and
+`control`, that stage cannot read it and fails.
 
-ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに当たるかはこの宣言が持つ。bootstrap か統制の構成物を
-持つ usecase を足す変更は、同じ変更でこの宣言に足す。宣言に在って実在しない usecase は `RT004` で落ちる。
+ADR-0602 decision 1 defines the kinds of components, and this declaration holds which usecase falls under which. A change that adds a usecase holding bootstrap or control components
+adds it to this declaration in the same change. A usecase in the declaration that does not exist fails with `RT004`.
 
-## HCL の読み方
+## How HCL is read
 
-読むのは block の種類（`module`、`terraform` の `backend` と `cloud`、`locals`、宣言 `retired_envs.source` の `data` と、その中の
-`lifecycle` と `postcondition`）と、`module` の `source` と、宣言 `required_callers` の usecase を呼ぶ `module` の `count`・`for_each` の有無と、`backend` の属性と、宣言 `shared_locals` と `retired_envs` が名指す locals の
-リテラルの値と、宣言 `local_arguments` が名指す module の引数の式の形と、その `postcondition` の `condition` の式の形と参照だけである。ほかの式の中の参照は読まない。リテラルでない値（補間を含むテンプレート、変数、関数の呼び出し）は、
-中身を読まずにリテラルでないものとして扱い、`source` なら `RT104`、`key`・`use_lockfile`・`encrypt` なら `RT202`-`RT204`
-で落とし、`shared_locals` の local なら `RT301` で、`retired_envs` の local なら `RT303` で落とす。hcl-input の JSON の形に触れるのは `root.rego` の「入力の読み方」の節と `lib.hcl_input` だけである。
+What is read is only: the block kinds (`module`, `backend` and `cloud` of `terraform`, `locals`, the `data` of the declaration `retired_envs.source`, and the
+`lifecycle` and `postcondition` inside it), the `source` of `module`, whether a `module` calling a usecase of the declaration `required_callers` has `count` or `for_each`, the attributes of `backend`, the
+literal values of the locals named by the declarations `shared_locals` and `retired_envs`, the shape of the expressions of the module arguments named by the declaration `local_arguments`, and the shape and references of the `condition` of that `postcondition`. References inside other expressions are not read. Non-literal values (templates containing interpolation, variables, function calls) are
+treated as non-literal without reading their content, and fail with `RT104` for `source`, with `RT202`-`RT204` for `key`, `use_lockfile` and `encrypt`,
+with `RT301` for a local of `shared_locals`, and with `RT303` for a local of `retired_envs`. Only the section `# --- 入力の読み方 ---` (reading the input) of `root.rego` and `lib.hcl_input` touch the shape of the hcl-input JSON.
 
-## 保証しないこと
+## What is not guaranteed
 
-- usecase の ADR が呼び出し元を限ったのに `workload_bound` に無い usecase。どの workload root から呼んでも落ちない
-- `required_callers` から usecase の行を消す変更と、`except` に env を足したまま戻し忘れること。どちらも宣言の明示の編集で、検査では落ちない（`conftest/hcl/` は code owner の review の対象）
-- 宣言の正しさ。bootstrap か統制の構成物を持つのに宣言に無い usecase は、workload root から呼んでも `RT103` に当たらず、
-  identity root から呼ぶと `RT101` で落ちる。各 usecase の README の責務境界と宣言の一致は機械で見ない
-- init の実際の引数。`-backend-config` による `key` などの上書きは、CI と手元の `make` の init が `bucket` と `kms_key_id`
-  だけを渡すこと（`scripts/tf-local` のテスト）で閉じており、人が手で打つ `terraform init` は見ない
-- `kms_key_id` の値が空でないこと。CI の init が state の鍵と照合した値を渡すことは `scripts/tf-local` の `stateKey` と
-  そのテストが見る。鍵が無い間の bootstrap の手元の init（[`docs/setup/bootstrap.md`](../../../docs/setup/bootstrap.md)
-  段2-4 の `-missing sse-s3`）は鍵を渡さない
-- 行頭の `module "` とトップレベルの block の頭を数える独立の経路は、ヒアドキュメントやブロックコメントの中の行も
-  数える。そのときは `RT005` か `RT002` で落ちる（通す向きには壊れない）
-- `RT303` の postcondition の condition の値。`RT303` は式の木の形を見て、`local.<name>` と共有の一覧の実際の値で condition が真になるかは評価しない（それは plan の postcondition が見る）
-- `shared_locals` と `retired_envs` の local の字面。hcl-input は参照も関数の呼び出しも含まない定数式（`true ? ["dev"] : ["prd"]` など）を値に畳んで渡すので、`RT301`・`RT303` は畳んだ後の値を見て、配列と文字列の構文で書いたかは見ない
-- 走査の root の外の `.tf`。root の外に構成ファイルを置くことは `make infra-code-gate` が落とす
+- A usecase whose usecase ADR limits its callers but which is not in `workload_bound`. It does not fail whichever workload root calls it
+- A change that removes a usecase's row from `required_callers`, and forgetting to revert an env added to `except`. Both are explicit edits of the declaration and do not fail the check (`conftest/hcl/` is subject to code owner review)
+- The correctness of the declaration. A usecase that holds bootstrap or control components but is not in the declaration does not hit `RT103` when called from a workload root,
+  and fails with `RT101` when called from an identity root. The match between each usecase's README responsibility boundary and the declaration is not checked by machine
+- The actual arguments of init. Overrides such as `key` via `-backend-config` are closed by CI's and the local `make` init passing only `bucket` and `kms_key_id`
+  (the tests of `scripts/aws/tf-local`), and a `terraform init` typed by hand is not looked at
+- That the value of `kms_key_id` is not empty. That CI's init passes the value matched against the state key is checked by `stateKey` of `scripts/aws/tf-local` and
+  its tests. The local bootstrap init while no key exists (`-missing sse-s3` in steps 2-4 of [`docs/setup/bootstrap.md`](../../../docs/setup/bootstrap.md))
+  does not pass a key
+- The independent path that counts `module "` and top-level block heads at line start also counts lines inside heredocs and block comments.
+  In that case it fails with `RT005` or `RT002` (it does not break in the passing direction)
+- The value of the condition of `RT303`'s postcondition. `RT303` looks at the shape of the expression tree, and does not evaluate whether the condition is true with `local.<name>` and the actual value of the shared list (the plan's postcondition checks that)
+- The literal text of the locals of `shared_locals` and `retired_envs`. hcl-input folds constant expressions containing no references or function calls (such as `true ? ["dev"] : ["prd"]`) into values before passing them, so `RT301` and `RT303` look at the folded value and not at whether it was written in array and string syntax
+- `.tf` outside the scan roots. Placing configuration files outside the roots fails in `make infra-code-gate`

@@ -34,4 +34,4 @@ root-detect:
 	@$(call HCL_INPUT,$(RT_BASE),$(RT_OUT),$(RT_ROOTS))
 	-@$(GO_TOOL) $(CONFTEST_BIN) test $(foreach p,$(RT_POLICY),-p $(p)) --data $(RT_DECL) --data $(RT_OUT)/files.json --data $(RT_OUT)/hcl-counts.json \
 		--namespace $(RT_NS) --no-color -o json $(RT_OUT)/hcl-input.json > $(RT_OUT)/result.json
-	@$(call RUN_SCRIPT,tf-local,policy-result -namespace $(RT_NS) -rego $(RT_REGO) $(RT_OUT)/result.json)
+	@$(call RUN_SCRIPT,aws/tf-local,policy-result -namespace $(RT_NS) -rego $(RT_REGO) $(RT_OUT)/result.json)

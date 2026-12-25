@@ -1,107 +1,123 @@
-# レビュー（worker）
+# Reviews (worker)
 
-`/cluster-worker` §5 の詳細である。3つの主題（`/impl-review`・`/test-review`・`/settle-comments`）とレビューへの
-応答の規律は `AGENTS.md` *レビューの段取り* が持つ。Codex（別の会社のモデル）を追加の finder として走らせる手順は
-`.claude/skills/impl-review/references/codex-reviewer.md` と `.claude/skills/impl-review/references/codex-run.md` が
-持つ。ここに書くのは、クラスタでの掛け方と、回を重ねて分かったことである。
+This is the detail of `/cluster-worker` §5. The three subjects (`/impl-review`, `/test-review`, `/settle-comments`) and
+the discipline for responding to reviews are owned by `AGENTS.md` *Review arrangement*. The procedure for running Codex
+(a model from another company) as an additional finder is owned by
+`.claude/skills/impl-review/references/codex-reviewer.md` and `.claude/skills/impl-review/references/codex-run.md`.
+What is written here is how reviews are run in a cluster, and what was learned over repeated rounds.
 
-## 1. 掛けるもの
+## 1. What to run
 
-- どのスキルを走らせるかは `AGENTS.md` *レビューの段取り* が訊くことを求める。クラスタでの答え（両方、省くときは
-  「省略と見積もり」）は `/cluster-worker` §5 と `/cluster-bootstrap` §2 が持つ。単独の窓では `AGENTS.md` のとおり訊く。
-- `/settle-comments` は見積もりの対象ではなく、実装の最後（commit とレビューの前）に無条件に走らせる。当てるのは削除と
-  短縮だけで、
-  確かめていない事実の主張を含む短縮は当てない。範囲の外のコメントの誤りを見つけたら、その PR では直さず、
-  本文と報告に書く（次にそのファイルを触る PR で直す）。
+- `AGENTS.md` *Review arrangement* requires asking which skills to run. The answer in a cluster (both; when skipping,
+  "省略と見積もり") is owned by `/cluster-worker` §5 and `/cluster-bootstrap` §2. A single window asks as `AGENTS.md`
+  says.
+- `/settle-comments` is not subject to the estimate; run it unconditionally at the end of implementing (before commit
+  and review). Apply only deletions and shortenings, and
+  do not apply a shortening that contains an unverified factual claim. If you find an error in a comment outside the
+  scope, do not fix it in that PR; write it in the body and the report (fix it in the next PR that touches the file).
 
-## 2. 難易度とモデル
+## 2. Difficulty and model
 
-難易度は迷ったら上に取る。報告と PR 本文に「難易度とモデル」の1行を必ず添え、統括は承認の前に照らす。
+When in doubt, take the higher difficulty. Always add the one-line "難易度とモデル" to the report and the PR body, and the
+lead checks it before approving.
 
-| 難易度 | 当たる変更 |
+| Difficulty | Changes it covers |
 | --- | --- |
-| 低 | 文書・コメント・命名だけ |
-| 通常 | それ以外 |
-| 高 | 権限・検査の判定や免除・アカウントやユースケースの境界またぎ・ADR の決定の変更・大きな差分 |
+| `低` | docs, comments, naming only |
+| `通常` | everything else |
+| `高` | permissions, check verdicts or exemptions, crossing account or use case boundaries, changes to ADR decisions, large diffs |
 
-- Codex のモデルの推奨は `.claude/skills/impl-review/references/codex-run.md` §2 が持つ。統括の最初の指示に
-  モデルの割り当ての上書きがあれば、それに従う。上書きが無ければ、reviewer のモデルは `/impl-review` の自動選択
-  （実装者と別のモデル）に任せる。
-- Codex が使用の上限で使えない間は、代わりのレビューで進めてよいかを統括に訊く。代えたら、本文に「別の会社の
-  モデルで見ていない」と書く。高は、急ぐ理由が無ければ再開を待つ。
+- The Codex model recommendation is owned by `.claude/skills/impl-review/references/codex-run.md` §2. If the lead's first
+  instruction overrides the model assignment, follow it. Without an override, leave the reviewer model to
+  `/impl-review`'s automatic selection (a model different from the implementer's).
+- While Codex is unavailable due to its usage limit, ask the lead whether you may proceed with a substitute review. If
+  you substitute, write "別の会社のモデルで見ていない" in the body. For `高`, wait for it to resume unless there is a reason
+  to hurry.
 
-## 3. 範囲
+## 3. Scope
 
-- 応答の回は `<最後のレビューの commit>...HEAD` を新しい範囲として宣言する（`AGENTS.md`）。
-- リリース線を取り込んだ枝では、最初の commit の親を起点にしない（他の PR の分まで入る）。未レビューの commit が取り込みの
-  前と後の両方にあるときは、`<最後のレビューの head>..<取り込みの直前の head>` を1つの範囲として見て、取り込みの後の直し
-  （衝突の解き方を含む）は別の範囲として見る。
-- 取り込んだ新しい線のコードを除いて自分の直しだけを見せたいときは、`git diff --no-index` で直しの前後だけを
-  並べたパッチを作って渡す。
-- Codex へは SHA を渡す（ref の名前でなく `git rev-parse` の値）。
-- 確かめる対象は commit してから渡す。
+- A response round declares `<last-reviewed-commit>...HEAD` as a new scope (`AGENTS.md`).
+- On a branch that has merged in the release line, do not start from the parent of the first commit (other PRs' work
+  gets in). When unreviewed commits exist both before and after the merge-in, view
+  `<last-reviewed-head>..<head-before-merge>` as one scope, and view the fixes after the merge-in (including how
+  the conflicts were resolved) as a separate scope.
+- When you want to show only your own fixes, excluding the merged-in code of the new line, build a patch with
+  `git diff --no-index` that sets only the before and after of the fixes side by side, and pass that.
+- Pass Codex a SHA (the value of `git rev-parse`, not a ref name).
+- Commit the target before passing it for confirmation.
 
-## 4. Codex に渡すもの
+## 4. What to pass Codex
 
-- **入力（指示・差分・文案・ログ）に12桁の数字を入れない**（走査の形は `/cluster-worker` §7）。fixture の ID や lockfile の
-  ハッシュも当たる。渡す前に当てて伏せる。lockfile は差分から外し、先頭の形だけを渡す。
-- Go のテストで ID の fixture に12桁が要るときは、`"1111"+"1111"+"1111"` のように連結で書く。
-- テストの fixture に資格情報の形の値（URL に埋めた user:pass、キーの形）を書かない。ケース名に token・key・secret と
-  長い語を並べない（秘密の走査の generic な規則に当たる）。
-- Codex の木には .git も gh も無い。文書の事実の照合（リリースノートなど）では、issue の一覧・PR の merge・commit の
-  件名を写したファイルを作って読ませる。
-- Codex の出力は、呼んだ worktree の `tmp/` の下に落ちる。片付けの前に写す。
-- impl-issue の計画を Codex が起草したとき、Codex は木の外の制約（テストの方針、編集してよい範囲）を見落としやすい。
-  計画のレビューの指示に、`scripts/README.md` の Test Strategy と編集の範囲に照らす観点を入れる。
+- **Do not put 12-digit numbers in the input (instructions, diffs, drafts, logs)** (the scan form is `/cluster-worker`
+  §7). Fixture IDs and lockfile hashes count too. Scan and mask before passing. Exclude lockfiles from the diff and pass
+  only the shape of their head.
+- When an ID fixture in a Go test needs 12 digits, write it as a concatenation such as `"1111"+"1111"+"1111"`.
+- Do not write credential-shaped values (user:pass embedded in a URL, key shapes) in test fixtures. Do not line up
+  token, key or secret with long words in case names (they hit the generic rules of the secret scan).
+- Codex's tree has neither .git nor gh. For fact-checking documents (release notes and the like), create files that
+  copy the issue list, PR merges and commit subjects, and have it read them.
+- Codex's output lands under `tmp/` of the worktree that called it. Copy it before cleanup.
+- When Codex drafts an impl-issue plan, it tends to miss constraints outside the tree (the test policy, the editable
+  scope). Put into the plan review instructions the viewpoint of checking against the Test Strategy of
+  `scripts/README.md` and the editable scope.
 
-## 5. 指摘の扱い
+## 5. Handling findings
 
-- **Codex の指摘は、当てる前に木で1件ずつ確かめる**（`review-verifier` で CONFIRMED・PLAUSIBLE・REFUTED に分ける）。
-  本物が多いが、既に在ったものを「追加」と言う誤りも混じる。
-- 確かめには主張と場所だけを渡し、finder の理由づけは渡さない。「この commit が持ち込んだか」を訊くなら、確かめの
-  側にも範囲の起点を渡す。
-- 採らない指摘は、理由を PR 本文に書く。
-- 承認済みの ADR の字面が分類を決めている所見は、字面を理由に採らず、1件ずつ理由を本文の impl のレビューの節に書く。
-  変えたいなら ADR の改訂として別に出す。
-- 承認済みの ADR の字面より広い・食い違う文がレビューで見つかったら、直す案を commit の前に統括へ出す（狭める向き
-  でも停止点）。
-- subagent に直しを渡すときは、実装した agent に送る。読み取り専用の auditor に送ると何もできずに返る。
+- **Confirm Codex's findings one by one in the tree before applying them** (classify them as CONFIRMED, PLAUSIBLE or
+  REFUTED with `review-verifier`). Most are real, but errors such as calling something that already existed an
+  "addition" are mixed in.
+- Pass the verifier only the claim and the location, not the finder's reasoning. If you ask "did this commit introduce
+  it", also pass the verifier the start of the scope.
+- Write the reason for each finding you do not adopt in the PR body.
+- For findings whose classification is decided by approved ADR wording, do not adopt them, and give the wording as the reason;
+  write a reason for each one in the impl review section of the body. If you want to change it, raise it separately as
+  an ADR revision.
+- If review finds a sentence broader than or conflicting with approved ADR wording, raise a fix proposal to the lead
+  before the commit (it is a stop point even when it narrows).
+- When handing a fix to a subagent, send it to the agent that implemented it. Sent to a read-only auditor, it comes back
+  having been unable to do anything.
 
-## 6. 回の止めどころ
+## 6. Where to stop the rounds
 
-**回数ではなく中身で止める。**
+**Stop on content, not on count.**
 
-- 応答の commit を掛け直すのは、機能・テストの意味・文書の述べる事実を変えたときだけ。字面・コメントだけの直しは
-  掛け直さない。その回の指摘に改良が無ければ終え、残りは本文に根拠つきで書く。回ごとに、続けた・止めた理由を
-  1行で記録する。
-- 検査（lint）や新しい防御を書くと、Codex は回ごとに新しい境界の入力（heredoc・継続行・別名・URL の端）を挙げ続ける。
-  偽陰性を減らす指摘だけを採り、機能の意味を変えない端の差になった時点で止め、採らない形を本文に列挙する。
-- わざと崩した書き方を照らす側が PR 側のコードなら、検査を書き換えれば通せる。「保証しないこと」に書いて回を
-  止めてよい。
-- 同じ箇所への指摘が続くときは、設計を替えるほうが回が少ない。
-- Sonar などの所見に答えた、振る舞いを変えない直し（関数の分割、定数への置き換え）は、低い推論強度で1回だけ掛ける。
-  コメントだけの直しは掛け直さない。
+- Re-review response commits only when they change a feature, the meaning of a test, or the facts a document states. Do
+  not re-review wording-only or comment-only fixes. If a round's findings bring no improvement, finish, and write the
+  rest in the body with grounds. For each round, record in one line why you continued or stopped.
+- When you write a check (lint) or a new defense, Codex keeps naming new boundary inputs every round (heredocs,
+  continuation lines, aliases, URL edges). Adopt only findings that reduce false negatives, stop once it comes down to
+  edge differences that do not change the meaning of the feature, and list the forms you did not adopt in the body.
+- If the side that checks a deliberately broken form is code on the PR side, it could be passed by rewriting the check.
+  You may write it under "保証しないこと" and stop the rounds.
+- When findings keep hitting the same spot, changing the design takes fewer rounds.
+- Behavior-preserving fixes in response to findings from Sonar and the like (splitting a function, replacing with a
+  constant) get one review at low reasoning effort. Do not re-review comment-only fixes.
 
-## 7. テストの観点で効いたもの
+## 7. What worked from the test viewpoint
 
-- 照合する値が複数の部分（module 名・添字・output 名など）から成るとき、部分を1つずつ変えた負例を置く。戻り値を
-  定数に固定しても正例・負例が通るなら、その部分は照合に効いていない。
-- 変異で外しても落ちない条件は、テストを足すか、入力の契約の上で冗長な守りであることを本文に書く。どちらかは、
-  入力のスキーマでその形が作れるかで決める。
-- 競合を待つような負荷のテストは、競合が重ならない実行があり得るうえ、子が起動しなくても通る。問題の状態を直接
-  作る決定的な形にし、直す前の形で毎回落ちることを変異で確かめる。
-- 実物の宣言を読むテストの節を外すと、その中の負例も一緒に消え、CI でも手元でも緑のまま見えない。`/test-review` に
-  「外したケースが持っていた負例を残りが覆うか」を名指しで訊く。
-- 宣言の欄を照合から外すときは、その照合が隣の欄の形の崩れも止めていなかったかを確かめ、外したら隣の欄の形を直接
-  検査する。
+- When a matched value consists of several parts (module name, index, output name, and so on), place negative cases
+  that change one part at a time. If the positive and negative cases pass even with the return value fixed to a
+  constant, that part is not effective in the match.
+- For a condition that does not fail when removed by mutation, either add a test or write in the body that it is a
+  redundant guard under the input contract. Decide which by whether the input schema can produce that shape.
+- Load tests that wait for contention can have runs where the contention does not overlap, and pass even if the child
+  does not start. Make them deterministic by creating the problem state directly, and confirm by mutation that the
+  pre-fix form fails every time.
+- Removing a section of a test that reads a real declaration also removes the negative cases inside it, which stays
+  invisible as green both on CI and locally. Ask `/test-review` by name "do the remaining cases cover the negative cases
+  the removed cases held".
+- When you remove a declaration field from a match, confirm whether that match was also stopping a broken shape in the
+  neighboring field, and if you remove it, check the neighboring field's shape directly.
 
-## 8. 記録
+## 8. Records
 
-- PR 本文に、impl と test を分けて、範囲・モデル・所見の件数と扱い（CONFIRMED を直した・採らない理由）を書く。
-- スキル（`.claude/skills/`）を直すときは `/manage-skill` を通し、その §4 と Definition of Done の検査
-  （`make ai-skill-lint`・`make ai-adr-lint`・`make ai-md-lint` を exit code で）と description と本体の突き合わせを済ませ、
-  本文に書く。Claude 専用でなければ `/sync-ai` で Codex
-  側へ写す。受け手の Codex が足した改善は Claude 側へ写し返す。別の agent が同じ worktree を編集している間に
-  受け渡しを走らせない。
-- worktree で足した新しい役（`.claude/agents/` の定義）は、走っているセッションの agent type に載らない（セッションの
-  開始時に読まれる）。試すときは general-purpose に役のファイルを読ませて、そのとおりに動かす。
+- In the PR body, write impl and test separately: scope, model, finding counts and their handling (fixed CONFIRMED, the
+  reasons for not adopting).
+- When you fix a skill (`.claude/skills/`), go through `/manage-skill`, complete its §4 and the Definition of Done
+  checks (`make ai-skill-lint`, `make ai-adr-lint`, `make ai-md-lint`, by exit code) and the cross-check of the
+  description against the body,
+  and write that in the body. If it is not Claude-only, port it to the Codex side with `/sync-ai`. Port improvements
+  added by the receiving Codex back to the Claude side. Do not run the handoff while another agent is editing the same
+  worktree.
+- A new role added in a worktree (a definition under `.claude/agents/`) does not appear among the running session's agent
+  types (they are read at session start). To try it, have general-purpose read the role file and act as it says.

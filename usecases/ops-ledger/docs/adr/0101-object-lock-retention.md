@@ -1,4 +1,4 @@
-# ADR-0101: 記録の各版を Object Lock の既定の保持でロックし、現在の版を失効させない
+# ADR-0101: Lock each version of a record with the Object Lock default retention, and do not expire the current version
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -7,59 +7,59 @@
 
 ## Context
 
-ops-migrate の記録は、書いた後に誰も書き直せず消せないことを要る（repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16）。S3 Object Lock の COMPLIANCE は、root を含めて誰も保持の期間を短縮できず、mode も変えられない。GOVERNANCE は `s3:BypassGovernanceRetention` を持つ主体が解除できる（Amazon S3 User Guide「Locking objects with Object Lock」）。Object Lock は版管理を前提とする。書き手は object ごとに保持を指定しないので、Bucket の既定の保持が無いと、書いた記録はすぐに消せる。
+The ops-migrate records require that, once written, no one can rewrite or delete them (repository-wide/ADR-0606 (out-of-band-aws-operations) decision 16). With S3 Object Lock COMPLIANCE, no one, root included, can shorten the retention period or change the mode. GOVERNANCE can be lifted by a principal that has `s3:BypassGovernanceRetention` (Amazon S3 User Guide "Locking objects with Object Lock"). Object Lock presupposes versioning. The writers do not specify a retention per object, so without a default retention on the Bucket, a written record can be deleted at once.
 
 ## Decision
 
-1. Bucket の作成時に Object Lock を有効にし、版管理を有効にする。
-2. 既定の保持は、COMPLIANCE で入力 `retention_days` の日数とする。
-3. `retention_days` は 365 以上 3653 以下の整数とする。log-archive の値は、audit-evidence の保管庫と同じ 365 から始める。COMPLIANCE の保持は延ばせても縮められないので、短い側から入る。
-4. lifecycle は、現在の版を失効させない。非現在の版を1日で失効させ、失効した delete marker を消すだけにする。保持の日数を縮めた後に、lifecycle が保持の中の key に delete marker を置くと、同じ key への条件付きの書き込みがまた通り、記録を書き換えたのと同じになるからである。記録は小さく、保管の費用は小さい（見込み：1件の object は manifest でも数 KB、意図と結果は1 KB 前後で、1回の移行は行の数の2倍と数件の object になる。月に10回・1回10行で、年に数千件・数 MB の水準である。推測で、実際の件数は記録の Bucket の一覧で測る）。
-5. 保持の日数を過ぎた記録を消すときは、Bucket Policy の版の削除（`s3:DeleteObjectVersion`）の拒否を外す変更を Git で入れ、保持の過ぎた版だけを版 ID を名指して、人が消す。版 ID の無い削除（保持の中の key に delete marker が置けると、同じ key がまた書ける）の拒否は外さない。版 ID を名指す削除に `s3:DeleteObject` の許可も要るかは、Amazon S3 User Guide と API Reference の記述が食い違う。要るなら、`s3:DeleteObject` の拒否を、条件キー `s3:versionid` の無い要求に限る形に替える。手順は、消す時に実際の要求で確かめる。lifecycle では消さない。
+1. Enable Object Lock when the Bucket is created, and enable versioning.
+2. The default retention is COMPLIANCE for the number of days in the input `retention_days`.
+3. `retention_days` is an integer from 365 to 3653 inclusive. The log-archive value starts at 365, the same as the audit-evidence vault. A COMPLIANCE retention can be extended but not shortened, so start from the short side.
+4. The lifecycle does not expire the current version. It only expires noncurrent versions after 1 day and removes expired delete markers. The reason is this: if, after the retention days are shortened, the lifecycle placed a delete marker on a key still under retention, a conditional write to the same key would pass again, which is the same as rewriting the record. The records are small, and the storage cost is small (estimate: one object is a few KB even for a manifest, and an intent or a result is around 1 KB; one migration is twice the number of lines plus a few objects. At 10 migrations a month with 10 lines each, this is a few thousand objects and a few MB a year. This is a guess; measure the actual count from the listing of the record Bucket).
+5. To delete records past the retention days, a change that removes the Bucket Policy's denial of version deletion (`s3:DeleteObjectVersion`) goes in through Git, and a human deletes only the versions past retention, naming each version ID. Do not remove the denial of deletion without a version ID (if a delete marker can be placed on a key under retention, the same key can be written again). Whether a deletion that names a version ID also needs the `s3:DeleteObject` permission is stated inconsistently between the Amazon S3 User Guide and the API Reference. If it does, replace the denial of `s3:DeleteObject` with one limited to requests without the condition key `s3:versionid`. Confirm the procedure with actual requests at the time of deletion. Do not delete with the lifecycle.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: GOVERNANCE を使う
+### Option A: Use GOVERNANCE
 
-`s3:BypassGovernanceRetention` を持つ主体（break-glass）が記録を消せる。記録される主体が消せない、という目的に合わない。採らない。
+A principal that has `s3:BypassGovernanceRetention` (break-glass) can delete records. This does not fit the goal that the recorded principals cannot delete them. Not adopted.
 
-### 案B: 保持を長く（例 2557日）始める
+### Option B: Start with a long retention (for example 2557 days)
 
-COMPLIANCE は縮められないので、要らない長さの費用を後から戻せない。必要になったら延ばす。採らない。
+COMPLIANCE cannot be shortened, so the cost of an unneeded length cannot be reversed later. Extend it when it becomes necessary. Not adopted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 低 | 高 | 高 |
-| Testability | 高 | 高 | 高 |
-| Contract Clarity | 中 | 高 | 高 |
-| Maintainability | 中 | 低（戻せない費用） | 高 |
-| Scope Control | 中 | 中 | 高 |
+| Security | Low | High | High |
+| Testability | High | High | High |
+| Contract Clarity | Medium | High | High |
+| Maintainability | Medium | Low (irreversible cost) | High |
+| Scope Control | Medium | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 保持の期間の中で、誤って書いた記録を消すこと
-- 365日より短い保持
-- 保持の後に記録を自動で消すこと
+- Deleting a mistakenly written record within the retention period
+- A retention shorter than 365 days
+- Deleting records automatically after retention
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 既定の保持が COMPLIANCE の入力の日数であり、lifecycle が現在の版を失効させないこと。Bucket が `force_destroy` を持たないこと
-- 保証しないこと: 実際の AWS で、Bucket の既定の保持が書いた版に掛かること。書いた版への legal hold の変更・保持の延長・版を指定しない削除・版の削除・bypass を付けた版の削除・COMPLIANCE の保持の中の版の削除が拒まれること。lifecycle が保持の後に非現在の版と delete marker を消すこと。決定5 の問い（版 ID を名指す削除に `s3:DeleteObject` の許可も要るか）の答え
+- Guaranteed: the default retention is COMPLIANCE for the input number of days, and the lifecycle does not expire the current version. The Bucket does not have `force_destroy`
+- Not guaranteed: that in actual AWS the Bucket's default retention applies to written versions. That changes to legal hold on a written version, extensions of retention, deletions that do not specify a version, version deletions, version deletions with bypass, and deletions of versions under COMPLIANCE retention are rejected. That the lifecycle removes noncurrent versions and delete markers after retention. The answer to the question of decision 5 (whether a deletion that names a version ID also needs the `s3:DeleteObject` permission)
 
-## 検証方法
+## Verification
 
-- Unit Test（`tests/ledger.tftest.hcl`）: 既定の保持と `force_destroy`
-- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: 版、lifecycle が現在の版の失効を持たないこと
-- Contract Test（`tests/validation.tftest.hcl`）: `retention_days` の範囲
+- Unit Test (`tests/ledger.tftest.hcl`): the default retention and `force_destroy`
+- Unit Test (`internal/ledger-bucket/tests/bucket.tftest.hcl`): versioning, and that the lifecycle has no expiration of the current version
+- Contract Test (`tests/validation.tftest.hcl`): the range of `retention_days`
 
-## 影響
+## Consequences
 
-- log-archive に置いた後は、保持の日数を縮められず、Bucket も保持の間は消せない。
+- Once placed in log-archive, the retention days cannot be shortened, and the Bucket cannot be deleted during retention.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 記録を365日より長く残す要件が出たとき（`retention_days` を延ばす）
+- When a requirement arises to keep records longer than 365 days (extend `retention_days`)

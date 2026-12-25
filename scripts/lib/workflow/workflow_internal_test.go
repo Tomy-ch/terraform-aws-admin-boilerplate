@@ -60,3 +60,21 @@ func Test_toLines(t *testing.T) {
 		})
 	})
 }
+
+func Test_jobID(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct {
+		line string
+		want string
+	}{
+		"二重引用の id": {`  "build":`, "build"},
+		"一重引用の id": {`  'build':`, "build"},
+		"裸の id":    {`  build: # 説明`, "build"},
+	} {
+		t.Run(name+"を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, jobID(jobHeader.FindStringSubmatch(tt.line)))
+		})
+	}
+}

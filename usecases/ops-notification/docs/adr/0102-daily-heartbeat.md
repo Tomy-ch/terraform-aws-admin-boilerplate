@@ -1,4 +1,4 @@
-# ADR-0102: 通知経路の死活を、毎日 09:00（Asia/Tokyo）の心拍で人が見る
+# ADR-0102: A human watches the liveness of the notification path through a daily heartbeat at 09:00 (Asia/Tokyo)
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,59 +7,59 @@
 
 ## Context
 
-基盤系のアラームは平常時に1通も来ないので、経路（Topic・鍵・Chatbot の構成・Slack の認可）が壊れても気づけない。同じ Topic へ送る alarm は、その経路の故障を知らせられない。アカウントの外で死活を見る仕組みは無い（#97）。
+Infrastructure alarms send not a single message in normal times, so a broken path (Topic, key, Chatbot configuration, Slack authorization) goes unnoticed. An alarm that sends to the same Topic cannot report a failure of that path. There is no mechanism that watches liveness from outside the account (#97).
 
-EventBridge Scheduler は SNS の Publish を templated target として呼べ、本文に予定時刻（`<aws.scheduler.scheduled-time>`）を置換して渡す（EventBridge Scheduler User Guide「Templated targets」「Context attributes」）。実行 role の信頼の `aws:SourceArn` は schedule group の ARN でなければならない（同「Confused deputy prevention」）。Amazon Q Developer in chat applications は `version`・`source`・`content.description` を持つ JSON を custom notification として描く（同 Administrator Guide「Custom notifications」）。Scheduler が別の region の Topic へ送れることは文書に無い。
+EventBridge Scheduler can call SNS Publish as a templated target, and passes the scheduled time (`<aws.scheduler.scheduled-time>`) substituted into the body (EventBridge Scheduler User Guide "Templated targets", "Context attributes"). The `aws:SourceArn` in the execution role's trust must be the ARN of the schedule group (the same, "Confused deputy prevention"). Amazon Q Developer in chat applications renders JSON that has `version`, `source` and `content.description` as a custom notification (its Administrator Guide, "Custom notifications"). The documentation does not state that Scheduler can send to a Topic in another region.
 
 ## Decision
 
-1. Topic ごとに専用の schedule group と、毎日 09:00（`Asia/Tokyo`）、`flexible_time_window` を OFF にした schedule を置く。us-east-1 の Topic を置くアカウント（ops-notification/ADR-0001 決定1）では、その schedule group と schedule を resource の `region = "us-east-1"` で置き、名前の末尾を `-us-east-1` にする。target は Topic で、本文は custom notification の JSON（title で警報でないことを示し、description に env・region・予定時刻を載せる。region で、どちらの Topic を通った心拍かを区別する。アカウント ID と ARN は載せない）。Scheduler は生の input の中の `<aws.scheduler.scheduled-time>` を置換するので、`jsonencode` が `<` `>` に変えたエスケープを戻し、トークンを生の input にそのまま置く。
-2. 実行 role を1つにし、その信頼は `scheduler.amazonaws.com` を `aws:SourceAccount` と、置いた schedule group（1つか2つ）の ARN の `aws:SourceArn`（`StringEquals`）で限る。role を region ごとに分けると、名前が IAM の 64 文字の上限を超え、`project` の長さの上限を縮める契約の変更が要る。権限は置いた Topic（1つか2つ）への `sns:Publish` だけとし、鍵の暗号操作は Topic の鍵の Key Policy が SNS 経由に限って許す（repository-wide/ADR-0301 (least-privilege-policy) 決定12）。Key Policy が名指す role の ARN は、role の resource の属性ではなく名前から組む。属性は作成まで plan で決まらず、決まらない Principal を持つ Key Policy は Policy Test で読めない。ARN を名前から組めるので、resource 参照による依存の解決で足り、prefix の pattern は要らない（repository-wide/ADR-0301 決定11）。作成の順序は出力の `depends_on` で role の後に置く。
-3. retry は 185 回・3600 秒を明示する。1日遅れの心拍は次の日の心拍と区別できない。DLQ を置かない。
-4. 人が気づく形とする。channel を見る人が、毎朝の心拍が来ていないことに気づき、README の手順で原因を確かめる。自動の検知を置かない。
-5. 時刻と timezone は独自の判断である（repository-wide/ADR-0207 (default-value-policy) 決定3・4。公式の推奨値は無い）。09:00 `Asia/Tokyo` は、始業の時刻に揃えて「来ていない」に気づける時刻として採る。入力にしない。
-6. 止める口（`state = "DISABLED"` の入力）を契約に置かない。止めるときは Git の経路で変更する。
-7. schedule の暗号化に customer managed key を使わず、AWS owned key のままにする（`kms_key_arn` を置かない）。AWS Well-Architected Framework（最新版、2026-11-16 更新）の SEC08-BP02「Enforce encryption at rest」は、鍵をデータの分類に対応させ、分類によらず1つの鍵を使うことを anti-pattern とし、customer managed key は分類が復号の policy を自分で持つことを求めるときに選ぶとする。心拍の本文は機微な値を持たない固定の文で、CMK は Key Policy に使い手（Scheduler と schedule を作る主体）を増やすだけで守りを足さない。Checkov の CKV_AWS_297 を `internal/heartbeat/main.tf` の `aws_scheduler_schedule.this` で抑止し（repository-wide/ADR-0501 (development-tooling-composition) 決定13）、その理由の正本を本決定とする。撤回は、本文が機微な値を持つときとする。
+1. For each Topic, place a dedicated schedule group, and a schedule at 09:00 (`Asia/Tokyo`) every day with `flexible_time_window` OFF. In the accounts that place the us-east-1 Topic (ops-notification/ADR-0001 decision 1), place that schedule group and schedule with the resource's `region = "us-east-1"`, and end their names with `-us-east-1`. The target is the Topic, and the body is custom notification JSON (the title shows that it is not an alert, and the description carries the env, region and scheduled time; the region distinguishes which Topic the heartbeat passed through; it carries no account ID and no ARN). Scheduler substitutes `<aws.scheduler.scheduled-time>` inside the raw input, so revert the escaping into which `jsonencode` turned `<` `>`, and place the token as is in the raw input.
+2. Use one execution role, and limit its trust to `scheduler.amazonaws.com` with `aws:SourceAccount` and with `aws:SourceArn` (`StringEquals`) of the ARNs of the placed schedule groups (one or two). Splitting the role per region makes the name exceed IAM's 64-character limit, and requires a contract change that shortens the length limit of `project`. The only permission is `sns:Publish` on the placed Topics (one or two). The key's cryptographic operations are allowed by the Key Policy of the Topic's key, limited to via SNS (repository-wide/ADR-0301 (least-privilege-policy) decision 12). The role ARN that the Key Policy names is built from the name, not from the attribute of the role resource. The attribute is not determined at plan until creation, and the Policy Test cannot read a Key Policy with an undetermined Principal. Because the ARN can be built from the name, dependency resolution through resource references suffices, and no prefix pattern is needed (repository-wide/ADR-0301 decision 11). `depends_on` on the output orders creation after the role.
+3. Set retry explicitly to 185 attempts and 3600 seconds. A heartbeat delayed by a day cannot be distinguished from the next day's heartbeat. Do not place a DLQ.
+4. It is a form in which a human notices. The person watching the channel notices that the morning heartbeat has not arrived, and confirms the cause by the procedure in the README. Do not place automated detection.
+5. The time and the timezone are an independent judgment (repository-wide/ADR-0207 (default-value-policy) decisions 3 and 4; there is no official recommended value). 09:00 `Asia/Tokyo` is adopted as a time aligned with the start of the working day, at which "it has not arrived" can be noticed. It is not an input.
+6. Do not put a stop control (an input of `state = "DISABLED"`) in the contract. To stop it, change it through the Git path.
+7. Do not use a customer managed key for the encryption of the schedule. Keep the AWS owned key (do not set `kms_key_arn`). SEC08-BP02 "Enforce encryption at rest" of the AWS Well-Architected Framework (latest edition, updated 2026-11-16) maps keys to data classification, calls using one key regardless of classification an anti-pattern, and says to choose a customer managed key when a classification requires owning its own decryption policy. The heartbeat body is a fixed text with no sensitive values, and a CMK only adds users (Scheduler and the principal that creates the schedule) to the Key Policy without adding protection. Suppress Checkov's CKV_AWS_297 on `aws_scheduler_schedule.this` in `internal/heartbeat/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13), and make this decision the canonical source of that reason. It is withdrawn when the body holds sensitive values.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: UTC の固定時刻
+### Option A: A fixed time in UTC
 
-利用者の事情を含まないが、日本の始業の時刻と合わず、気づきが遅れる。
+It includes no user's circumstances, but it does not match the start of the working day in Japan, and noticing is delayed.
 
-### 案B: 時間ごとの心拍
+### Option B: An hourly heartbeat
 
-雑音が増え、警報が埋もれる。死活の確認には毎日1回で足りる。
+Noise increases, and alerts get buried. Once a day suffices to confirm liveness.
 
-### 案C: SQS の DLQ
+### Option C: An SQS DLQ
 
-読み手が無い。失敗には心拍が来ないことで気づく。Scheduler の文書は DLQ を推奨として書いていない。
+It has no reader. A failure is noticed by the heartbeat not arriving. The Scheduler documentation does not state a DLQ as a recommendation.
 
-### 案D: Scheduler の失敗を知らせる alarm
+### Option D: An alarm that reports Scheduler failures
 
-同じ経路を通るので、経路の故障を知らせられない。
+It passes through the same path, so it cannot report a failure of the path.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 心拍の不在の自動検知
-- 09:00 以外の時刻・timezone を利用者が選ぶこと
-- 毎朝の心拍が1通であること（2つの Topic から2通が来る）
+- Automated detection of the heartbeat's absence
+- Users choosing a time other than 09:00 or a timezone other than the fixed one
+- The morning heartbeat being a single message (in an account that holds the us-east-1 Topic, two messages arrive from two Topics)
 
-## 保証範囲
+## Guarantee scope
 
-2つの schedule の固定値・本文・信頼と権限の文書は Unit Test（`internal/heartbeat/tests/`）が、信頼と権限の形は Policy Test（`PLAN-NOTIFY-04`・`05`）が見る。心拍が実際に Slack に届くことと、壊れた経路で届かなくなることは、設計の意図であり、管理アカウントの apply の後の着信でだけ確かめる。
+The fixed values, body, and trust and permission documents of the two schedules are seen by the Unit Test (`internal/heartbeat/tests/`), and the shape of the trust and the permissions is seen by the Policy Test (`PLAN-NOTIFY-04` and `05`). That the heartbeat actually reaches Slack, and that it stops arriving on a broken path, are the design intent, and are confirmed only by the arrival after the apply of the management account.
 
-## 検証方法
+## Verification
 
-README の「検証方法」の「心拍が見る故障」と、人が確かめる手順。
+"Failures the heartbeat sees" under "Verification" in the README, and the procedure a human confirms.
 
-## 影響
+## Consequences
 
-Scheduler の schedule は Terraform 以外に何も作らない。心拍の本文の templated target の置換が SNS で効かなければ、本文を固定の文字列に直す。
+The Scheduler schedule creates nothing outside Terraform. If the templated target substitution in the heartbeat body does not work with SNS, change the body to a fixed string.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 心拍の本文が機微な値を持つとき（決定7）
-- アカウントの外で死活を見る仕組み（obp）が稼働したとき
-- 運用の始業の時刻か、通知を見る人の timezone が変わったとき
-- `<aws.scheduler.scheduled-time>` が SNS の templated target で置換されないと分かったとき
+- When the heartbeat body holds sensitive values (decision 7)
+- When a mechanism that watches liveness from outside the account (obp) is in operation
+- When the start of the working day in operation, or the timezone of the people watching notifications, changes
+- When `<aws.scheduler.scheduled-time>` turns out not to be substituted in an SNS templated target

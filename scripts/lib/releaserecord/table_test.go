@@ -6,7 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
+	"scripts/lib/driftrecord"
 )
 
 func TestRecord_Table(t *testing.T) {
@@ -55,5 +55,23 @@ func Test_groups(t *testing.T) {
 			{check: "b", rows: []Row{{Check: "b", Unit: "1"}, {Check: "b", Unit: "3"}}},
 			{check: "a", rows: []Row{{Check: "a", Unit: "2"}}},
 		}, got)
+	})
+}
+
+func Test_groupResult(t *testing.T) {
+	t.Parallel()
+
+	t.Run("すべて満たせば達成の行を返し、理由を返さない", func(t *testing.T) {
+		t.Parallel()
+		line, reasons := groupResult("finops", group{check: "tf-validate", rows: []Row{{Check: "tf-validate", Unit: "a", Status: Met}, {Check: "tf-validate", Unit: "b", Status: Met}}})
+		assert.Equal(t, "| finops | tf-validate | 2/2 | 達成 |\n", line)
+		assert.Empty(t, reasons)
+	})
+
+	t.Run("満たさない単位があれば未達の行と、単位ごとの理由を返す", func(t *testing.T) {
+		t.Parallel()
+		line, reasons := groupResult("finops", group{check: "tf-validate", rows: []Row{{Check: "tf-validate", Unit: "a", Status: Met}, {Check: "tf-validate", Unit: "b", Status: Unmet, Reason: "落ちた"}}})
+		assert.Equal(t, "| finops | tf-validate | 1/2 | 未達 |\n", line)
+		assert.Equal(t, []string{"- finops・tf-validate・b: 落ちた"}, reasons)
 	})
 }

@@ -579,3 +579,12 @@ func Test_readRoles(t *testing.T) {
 		})
 	})
 }
+
+func Test_quotesUntilClose(t *testing.T) {
+	t.Parallel()
+
+	src := []byte("[\"a\", [\"b\"], \"c\"] \"d\"")
+	tokens, diags := hclsyntax.LexExpression(src, "x", hcl.InitialPos)
+	require.False(t, diags.HasErrors(), diags.Error())
+	assert.Equal(t, 3, quotesUntilClose(tokens), "対応する ] までの、入れ子の中も含む文字列を数え、その後は数えない")
+}
