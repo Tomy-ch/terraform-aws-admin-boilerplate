@@ -137,7 +137,7 @@ func coreHashes(root string) (map[string]string, error) {
 			if err != nil {
 				return nil, xerrors.Wrapf(err, readFailure, doc)
 			}
-			sum := sha256.Sum256(coreBody(doc, content))
+			sum := sha256.Sum256(coreBody(content, doc == path.Join(dir, skillEntry)))
 			hashes[doc] = hex.EncodeToString(sum[:])
 		}
 	}
@@ -148,16 +148,13 @@ func isLocalDoc(name string) bool {
 	return name == coreLocalDoc || strings.HasPrefix(name, coreLocalPrefix)
 }
 
-// coreBody は、doc の内容 content の改行を LF に揃え、SKILL.md なら先頭の front matter を除いて返します。
+// coreBody は、content の改行を LF に揃え、entry（スキルの直下の SKILL.md）なら先頭の front matter を除いて返します。
 //
 // ほかの文書は front matter を持たないので、先頭が `---` でもすべて本文として残します。
-func coreBody(doc string, content []byte) []byte {
+func coreBody(content []byte, entry bool) []byte {
 	text := strings.ReplaceAll(string(content), "\r\n", "\n")
-	if path.Base(doc) != skillEntry {
-		return []byte(text)
-	}
 	lines := strings.Split(text, "\n")
-	if lines[0] != frontMatterFence {
+	if !entry || lines[0] != frontMatterFence {
 		return []byte(text)
 	}
 	end := slices.Index(lines[1:], frontMatterFence)

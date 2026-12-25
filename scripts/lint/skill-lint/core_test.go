@@ -22,7 +22,9 @@ const (
 	fixedSum  = "ea095bd5b943c4508181b531cd8d168130dba05935b83486f9a064f511fb120d"
 	addedText = "足した本文\n"
 	addedSum  = "a6df95b0179662550522be8a60668872d7939722746b26e6eaf8f8a2decf6261"
-	coreSum   = "6b2676d80da84264c9c704f58ab4ba961651f6e4de14d639e54431c44fd5da8e"
+	// frontedSum は `---` で囲んだ「前置き」の行を addedText の前に置いた全体のハッシュです。
+	frontedSum = "18ff5fe063d808e0cc123b8fd5bfc4ea078f66041312c5647f6d47c6ab07794a"
+	coreSum    = "6b2676d80da84264c9c704f58ab4ba961651f6e4de14d639e54431c44fd5da8e"
 )
 
 func coreRepo() map[string]string {
@@ -61,8 +63,8 @@ func Test_checkCore(t *testing.T) {
 	// 同じスキルの2件に別々の本文を置き、文書ごとのハッシュと件数を固定する。
 	second := ".claude/skills/cluster-worker/references/git-pr.md"
 	two := func(f map[string]string) {
-		f[second] = addedText
-		f[coreDecl] += "\"" + second + "\" = \"" + addedSum + "\"\n"
+		f[second] = "---\n前置き\n---\n" + addedText
+		f[coreDecl] += "\"" + second + "\" = \"" + frontedSum + "\"\n"
 	}
 	t.Run("同じスキルの2件を、それぞれのハッシュで照らす", func(t *testing.T) {
 		t.Parallel()
@@ -71,10 +73,10 @@ func Test_checkCore(t *testing.T) {
 		assert.Empty(t, findings)
 		assert.Equal(t, 2, n)
 	})
-	t.Run("2件のうち違う方だけを違反にする", func(t *testing.T) {
+	t.Run("2件のうち、先頭の --- の間だけが違う参照の文書を違反にする", func(t *testing.T) {
 		t.Parallel()
 		files := with(two)
-		files[second] = fixedText
+		files[second] = "---\n直した前置き\n---\n" + addedText
 		findings, n, err := checkCore(fixture(t, files))
 		require.NoError(t, err)
 		require.Len(t, findings, 1)
@@ -215,6 +217,7 @@ func Test_parseCoreDecl(t *testing.T) {
 		"形にならない行":     "壊れた行",
 		"引用符の無いキー":    "version = \"" + coreSum + "\"",
 		"桁の足りないハッシュ":  "\"a.md\" = \"" + coreSum[1:] + "\"",
+		"16進でないハッシュ":  "\"a.md\" = \"g" + coreSum[1:] + "\"",
 		"大文字のハッシュ":    "\"a.md\" = \"" + strings.ToUpper(coreSum) + "\"",
 		"文字列でないハッシュ":  "\"a.md\" = 1",
 		"行末の注釈":       "\"a.md\" = \"" + coreSum + "\" # 注釈",
@@ -236,7 +239,7 @@ func Test_coreHashes(t *testing.T) {
 		t.Parallel()
 		hashes, err := coreHashes(fixture(t, map[string]string{
 			".claude/skills/cluster-bootstrap/SKILL.md":           coreText,
-			".claude/skills/cluster-lead/references/a.md":         coreText,
+			".claude/skills/cluster-lead/references/SKILL.md":     "---\n前置き\n---\n" + addedText,
 			".claude/skills/cluster-worker/SKILL.md":              "---\nname: cluster-worker\n---\n" + coreText,
 			".claude/skills/cluster-worker/SKILL.ja.md":           "訳\n",
 			".claude/skills/cluster-worker/references/local-a.md": "固有\n",
@@ -244,9 +247,9 @@ func Test_coreHashes(t *testing.T) {
 		}))
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
-			".claude/skills/cluster-bootstrap/SKILL.md":   coreSum,
-			".claude/skills/cluster-lead/references/a.md": coreSum,
-			".claude/skills/cluster-worker/SKILL.md":      coreSum,
+			".claude/skills/cluster-bootstrap/SKILL.md":       coreSum,
+			".claude/skills/cluster-lead/references/SKILL.md": frontedSum,
+			".claude/skills/cluster-worker/SKILL.md":          coreSum,
 		}, hashes)
 	})
 
@@ -300,19 +303,23 @@ func Test_isLocalDoc(t *testing.T) {
 func Test_coreBody(t *testing.T) {
 	t.Parallel()
 
-	for _, tc := range []struct{ name, doc, content, want string }{
-		{"front matter を除いた本文を返す", coreDoc, "---\nname: a\n---\n本文\n", "本文\n"},
-		{"空の front matter も除く", coreDoc, "---\n---\n本文\n", "本文\n"},
-		{"本文の中の --- は残す", coreDoc, "---\nname: a\n---\n前\n---\n後\n", "前\n---\n後\n"},
-		{"front matter が無ければ全体を返す", coreDoc, "本文\n---\n後\n", "本文\n---\n後\n"},
-		{"閉じない front matter は本文として残す", coreDoc, "---\nname: a\n本文\n", "---\nname: a\n本文\n"},
-		{"CRLF は LF に揃える", coreDoc, "---\r\nname: a\r\n---\r\n本文\r\n", "本文\n"},
-		{"改行を揃えた後に CR が残る 1行目は、front matter の始まりと見なさない", coreDoc, "---\r\r\n---", "---\r\n---"},
-		{"SKILL.md でない文書は、先頭が front matter の形でも全体を返す", "references/a.md", "---\n足した文\n---\n本文\n", "---\n足した文\n---\n本文\n"},
+	for _, tc := range []struct {
+		name          string
+		entry         bool
+		content, want string
+	}{
+		{"front matter を除いた本文を返す", true, "---\nname: a\n---\n本文\n", "本文\n"},
+		{"空の front matter も除く", true, "---\n---\n本文\n", "本文\n"},
+		{"本文の中の --- は残す", true, "---\nname: a\n---\n前\n---\n後\n", "前\n---\n後\n"},
+		{"front matter が無ければ全体を返す", true, "本文\n---\n後\n", "本文\n---\n後\n"},
+		{"閉じない front matter は本文として残す", true, "---\nname: a\n本文\n", "---\nname: a\n本文\n"},
+		{"CRLF は LF に揃える", true, "---\r\nname: a\r\n---\r\n本文\r\n", "本文\n"},
+		{"改行を揃えた後に CR が残る 1行目は、front matter の始まりと見なさない", true, "---\r\r\n---", "---\r\n---"},
+		{"スキルの直下の SKILL.md でない文書は、先頭が front matter の形でも全体を返す", false, "---\n足した文\n---\n本文\n", "---\n足した文\n---\n本文\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, string(coreBody(tc.doc, []byte(tc.content))))
+			assert.Equal(t, tc.want, string(coreBody([]byte(tc.content), tc.entry)))
 		})
 	}
 }

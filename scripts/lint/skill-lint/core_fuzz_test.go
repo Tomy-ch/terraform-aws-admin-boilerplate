@@ -28,6 +28,10 @@ func FuzzParseCoreDecl(f *testing.F) {
 			}
 		}
 		assert.Len(t, declared, lines)
+		for doc, sum := range declared {
+			assert.Len(t, sum, 64)
+			assert.Empty(t, strings.Trim(sum, "0123456789abcdef"), doc)
+		}
 	})
 }
 
@@ -38,7 +42,7 @@ func FuzzCoreBody(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, content string) {
 		text := strings.ReplaceAll(content, "\r\n", "\n")
-		assert.Equal(t, text, string(coreBody("references/a.md", []byte(content))))
+		assert.Equal(t, text, string(coreBody([]byte(content), false)))
 
 		want := text
 		if lines := strings.Split(text, "\n"); lines[0] == "---" {
@@ -49,6 +53,6 @@ func FuzzCoreBody(f *testing.F) {
 				}
 			}
 		}
-		assert.Equal(t, want, string(coreBody(coreDoc, []byte(content))))
+		assert.Equal(t, want, string(coreBody([]byte(content), true)))
 	})
 }
