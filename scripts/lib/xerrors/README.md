@@ -1,31 +1,31 @@
 # xerrors
 
-`github.com/cockroachdb/errors` をラップし、スタックトレース付きのエラー操作を提供します。
+Wraps `github.com/cockroachdb/errors` and provides error operations that carry a stack trace.
 
-## ラップ対象
+## What it wraps
 
 `github.com/cockroachdb/errors`
 
-## 注意点
+## Notes
 
-- このパッケージ経由で生成されたエラーはすべてスタックトレースを持つ
-- `StackTrace(err)` は `%+v` 表現（スタックが付いていればそれも含む）を返す（`err` が `nil` なら空文字列）
-- 一貫性のため `errors.Is` / `errors.As` ではなく本パッケージの `Is` / `As` を使用すること
-- エラーの生成・ラップには `fmt.Errorf` ではなく `New` / `Wrap` / `Join` を使用すること
-  （`Join` は複数エラーの結合）。メッセージに値を埋め込む場合は `fmt.Sprintf` で整形してから `Wrap` に渡すこと。
-  `fmt.Errorf` は `forbidigo` で禁止されています。
-- production コードでの `New` は **package-level の `var` 宣言**に限る（関数本体では使わない）。
-  センチネルを一度だけ宣言し（`var errXxx = New("...")`）、動的な文脈は発生箇所で `Wrap(errXxx, ctx)` として付与する。
-  これにより呼び出し側とテストはメッセージ一致ではなく `Is` でエラーを識別できる。
-  本リポジトリの静的検査がこの規約を強制する。`_test.go` は対象外で、
-  注入用のアドホックなエラーを作るのは正当な用法。
-- apperror センチネルを元エラーに付与する場合は、`Wrap(sentinel, err.Error())` で潰さず
-  `Join(sentinel, err)`（文脈が要る場合は `Join(sentinel, Wrap(err, "文脈"))`）を優先すること。
-  これにより元エラーの型・スタックが chain に残り `Is` / `As` で辿れる。
-  - 例外: 元エラーが機密情報（クエリ・userinfo を含む URL など）を含みうる場合は `Join` しないこと。
-    メッセージを redact してから `Wrap(sentinel, <redact済み文字列>)` し、生のエラーを伝播させない。
-  - 注意（意図的な型消去）: `Wrap(sentinel, err.Error())` は元エラーの型を chain から**意図的に消す**ため、
-    下流の `Is` / `As` はその型に到達できなくなる。既存の正規化器を `Wrap` から `Join` へ変える前に、
-    結果を検査する述語をすべて確認すること。元の型に**マッチしないこと**に依存している述語があると、
-    `Join` で型が再露出して挙動が黙って変わる（例: `*pgconn.PgError` の SQLSTATE を見る tx リトライ述語）。
-    型消去が意図的な場合は `Wrap` を維持すること。
+- Every error created through this package carries a stack trace
+- `StackTrace(err)` returns the `%+v` representation (including the stack when one is attached), and an empty string when `err` is `nil`
+- For consistency, use this package's `Is` / `As`, not `errors.Is` / `errors.As`
+- Create and wrap errors with `New` / `Wrap` / `Join`, not `fmt.Errorf`
+  (`Join` combines several errors). To embed values in a message, format it with `fmt.Sprintf` first and pass the result to `Wrap`.
+  `forbidigo` prohibits `fmt.Errorf`.
+- In production code, `New` appears only in **package-level `var` declarations** (never in a function body).
+  Declare a sentinel once (`var errXxx = New("...")`) and attach dynamic context where the error occurs, as `Wrap(errXxx, ctx)`.
+  Callers and tests then identify the error with `Is`, not by matching its message.
+  This repository's static checks enforce this convention. `_test.go` files are exempt;
+  creating ad hoc errors for injection there is a legitimate use.
+- When attaching an apperror sentinel to an original error, prefer `Join(sentinel, err)` (or `Join(sentinel, Wrap(err, "context"))` when
+  context is needed) over flattening it with `Wrap(sentinel, err.Error())`.
+  The original error's type and stack then stay in the chain, reachable with `Is` / `As`.
+  - Exception: do not `Join` when the original error may contain sensitive information (a URL with a query or userinfo, for example).
+    Redact the message, then `Wrap(sentinel, <redacted-string>)`, and do not propagate the raw error.
+  - Note (deliberate type erasure): `Wrap(sentinel, err.Error())` **deliberately removes** the original error's type from the chain,
+    so downstream `Is` / `As` can no longer reach that type. Before changing an existing normalizer from `Wrap` to `Join`,
+    check every predicate that inspects the result. A predicate that depends on **not matching** the original type
+    changes behavior silently when `Join` re-exposes the type (for example, a tx retry predicate that reads the SQLSTATE of a `*pgconn.PgError`).
+    Keep `Wrap` when the type erasure is deliberate.

@@ -13,9 +13,12 @@ const (
 	endGo   = "<!-- END_MAKE_TARGETS go/ -->"
 )
 
-// goSection は、「領域ごとの節」の `go/` の節の中にいる状態を返します。
+// scanHeadings は、正本とも訳とも違う見出しの組。regionScan が組を定数でなく h から読むことを固定する。
+var scanHeadings = headings{area: "Area", root: "Root"}
+
+// goSection は、scanHeadings の area の節の `go/` の節の中にいる状態を返します。
 func goSection(lines []string) *regionScan {
-	return &regionScan{lines: lines, done: map[string]bool{}, inArea: true, sectionKey: "go/"}
+	return &regionScan{lines: lines, h: scanHeadings, done: map[string]bool{}, inArea: true, sectionKey: "go/"}
 }
 
 func Test_regionScan_line(t *testing.T) {
@@ -78,23 +81,31 @@ func Test_regionScan_heading(t *testing.T) {
 
 		s := goSection(nil)
 		s.open = &region{key: "go/"}
-		require.ErrorIs(t, s.heading(0, "### 直下", "###", rootHeading, false), errRegion)
+		require.ErrorIs(t, s.heading(0, "### Root", "###", scanHeadings.root, false), errRegion)
 	})
 
 	t.Run("`###` の見出しは節のディレクトリを読む", func(t *testing.T) {
 		t.Parallel()
 
 		s := goSection(nil)
-		require.NoError(t, s.heading(0, "### 直下", "###", rootHeading, false))
+		require.NoError(t, s.heading(0, "### Root", "###", scanHeadings.root, false))
 		assert.Equal(t, rootKey, s.sectionKey)
 		assert.True(t, s.inArea)
 	})
 
-	t.Run("「領域ごとの節」の `##` の見出しは領域に入り、節を空にする", func(t *testing.T) {
+	t.Run("`###` の見出しが h.root でなければ、正本の root の字面でも節は空になる", func(t *testing.T) {
 		t.Parallel()
 
-		s := &regionScan{done: map[string]bool{}, sectionKey: "go/"}
-		require.NoError(t, s.heading(0, "## "+areaHeading, "##", areaHeading, false))
+		s := goSection(nil)
+		require.NoError(t, s.heading(0, "### "+readmeHeadings.root, "###", readmeHeadings.root, false))
+		assert.Empty(t, s.sectionKey)
+	})
+
+	t.Run("h.area の `##` の見出しは領域に入り、節を空にする", func(t *testing.T) {
+		t.Parallel()
+
+		s := &regionScan{h: scanHeadings, done: map[string]bool{}, sectionKey: "go/"}
+		require.NoError(t, s.heading(0, "## "+scanHeadings.area, "##", scanHeadings.area, false))
 		assert.True(t, s.inArea)
 		assert.Empty(t, s.sectionKey)
 	})
@@ -103,9 +114,17 @@ func Test_regionScan_heading(t *testing.T) {
 		t.Parallel()
 
 		s := goSection(nil)
-		require.NoError(t, s.heading(0, "# "+areaHeading, "#", areaHeading, false))
+		require.NoError(t, s.heading(0, "# "+scanHeadings.area, "#", scanHeadings.area, false))
 		assert.False(t, s.inArea)
 		assert.Empty(t, s.sectionKey)
+	})
+
+	t.Run("h.area でない `##` の見出しは、訳の area の字面でも領域を出る", func(t *testing.T) {
+		t.Parallel()
+
+		s := goSection(nil)
+		require.NoError(t, s.heading(0, "## "+translationHeadings.area, "##", translationHeadings.area, false))
+		assert.False(t, s.inArea)
 	})
 }
 
@@ -137,7 +156,7 @@ func Test_regionScan_marker(t *testing.T) {
 		s.inArea = false
 		err := s.marker(2, beginGo)
 		require.ErrorIs(t, err, errRegion)
-		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ が「"+areaHeading+"」の `###` の節の外にあります"), err.Error())
+		assert.True(t, strings.HasPrefix(err.Error(), "3 行目: 区間 go/ が「Area」の `###` の節の外にあります"), err.Error())
 	})
 
 	t.Run("見出しの対応しない節の印は errRegion を返す", func(t *testing.T) {
