@@ -19,6 +19,9 @@ const gitTimeout = 60 * time.Second
 // `git merge-tree --write-tree` も、衝突したときに同じ 1 を返す。
 const notAncestor = 1
 
+// endOfOptions は、git の引数のうちこれより後ろを選択肢として読ませない区切り。
+const endOfOptions = "--end-of-options"
+
 var (
 	errSource       = xerrors.New("デプロイブランチへ入れてよい commit ではありません（ADR-0603 決定31）")
 	errSourceGit    = xerrors.New("git の出力を読めません")
@@ -44,18 +47,18 @@ type exitCoder interface {
 // gitIsAncestor は、commit が ref の祖先かを `git merge-base --is-ancestor` に問います。祖先でなければ
 // 終了コード notAncestor を持つエラーを返す。
 func gitIsAncestor(dir, commit, ref string) error {
-	_, err := git(dir, "merge-base", "--is-ancestor", "--end-of-options", commit, ref)
+	_, err := git(dir, "merge-base", "--is-ancestor", endOfOptions, commit, ref)
 	return err
 }
 
 // gitMergeTree は、base と head の merge の結果を `git merge-tree --write-tree` に書かせ、その出力を返します。
 // 衝突すれば終了コード notAncestor を持つエラーを返す。
 func gitMergeTree(dir, base, head string) (string, error) {
-	return git(dir, "merge-tree", "--write-tree", "--end-of-options", base, head)
+	return git(dir, "merge-tree", "--write-tree", endOfOptions, base, head)
 }
 
 func gitTree(dir, commit string) (string, error) {
-	return git(dir, "rev-parse", "--verify", "--end-of-options", commit+"^{tree}")
+	return git(dir, "rev-parse", "--verify", endOfOptions, commit+"^{tree}")
 }
 
 // git は dir で git を起動し、標準出力を返します。失敗は終了コードを保ったまま返す。

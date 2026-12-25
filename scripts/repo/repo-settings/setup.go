@@ -45,7 +45,7 @@ type labelDecl struct {
 func readLabels(root string) ([]labelDecl, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, labelsFile)))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", labelsFile)
+		return nil, xerrors.Wrapf(err, readFailedFormat, labelsFile)
 	}
 
 	return parseLabels(raw)
@@ -87,7 +87,7 @@ func listLabels(ctx context.Context, c githubClient, repo string) ([]string, err
 		var list []struct {
 			Name string `json:"name"`
 		}
-		if err := c.do(ctx, http.MethodGet, pagedPath("/repos/"+repo+"/labels", page), nil, &list); err != nil {
+		if err := c.do(ctx, http.MethodGet, pagedPath(reposPrefix+repo+"/labels", page), nil, &list); err != nil {
 			return nil, err
 		}
 		for _, l := range list {
@@ -105,7 +105,7 @@ func listLabels(ctx context.Context, c githubClient, repo string) ([]string, err
 }
 
 func labelPath(repo, name string) string {
-	return "/repos/" + repo + "/labels/" + url.PathEscape(name)
+	return reposPrefix + repo + "/labels/" + url.PathEscape(name)
 }
 
 // deleteLabels は、labels.json が宣言として正しいことを確かめてから消します（後の create-labels が宣言で落ちて、
@@ -156,7 +156,7 @@ func createLabels(ctx context.Context, root string, c githubClient, repo string,
 		current, ok := existing[strings.ToLower(l.Name)]
 		if !ok {
 			body := map[string]string{"name": l.Name, "color": l.Color, "description": l.Description}
-			if err := c.do(ctx, http.MethodPost, "/repos/"+repo+"/labels", body, nil); err != nil {
+			if err := c.do(ctx, http.MethodPost, reposPrefix+repo+"/labels", body, nil); err != nil {
 				return err
 			}
 			continue
@@ -185,7 +185,7 @@ func listWorkflows(ctx context.Context, c githubClient, repo string) ([]workflow
 			TotalCount *int            `json:"total_count"`
 			Workflows  []workflowState `json:"workflows"`
 		}
-		if err := c.do(ctx, http.MethodGet, pagedPath("/repos/"+repo+"/actions/workflows", page), nil, &resp); err != nil {
+		if err := c.do(ctx, http.MethodGet, pagedPath(reposPrefix+repo+"/actions/workflows", page), nil, &resp); err != nil {
 			return nil, err
 		}
 		for _, w := range resp.Workflows {
@@ -221,7 +221,7 @@ func enableWorkflows(ctx context.Context, c githubClient, repo string, out io.Wr
 			continue
 		}
 		fmt.Fprintf(out, "  有効化: %s\n", w.Name)
-		path := "/repos/" + repo + "/actions/workflows/" + strconv.FormatInt(w.ID, 10) + "/enable"
+		path := reposPrefix + repo + "/actions/workflows/" + strconv.FormatInt(w.ID, 10) + "/enable"
 		if err := c.do(ctx, http.MethodPut, path, nil, nil); err != nil {
 			fmt.Fprintf(out, "  ⚠️ 有効化に失敗: %s: %v\n", w.Name, err)
 			failed = append(failed, w.Name)
@@ -256,7 +256,7 @@ func createDeployBranch(ctx context.Context, root string, c githubClient, repo, 
 	var meta struct {
 		DefaultBranch string `json:"default_branch"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/repos/"+repo, nil, &meta); err != nil {
+	if err := c.do(ctx, http.MethodGet, reposPrefix+repo, nil, &meta); err != nil {
 		return err
 	}
 	if meta.DefaultBranch == "" {
@@ -267,14 +267,14 @@ func createDeployBranch(ctx context.Context, root string, c githubClient, repo, 
 			SHA string `json:"sha"`
 		} `json:"object"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/repos/"+repo+"/git/ref/heads/"+escapeSegments(meta.DefaultBranch), nil, &ref); err != nil {
+	if err := c.do(ctx, http.MethodGet, reposPrefix+repo+"/git/ref/heads/"+escapeSegments(meta.DefaultBranch), nil, &ref); err != nil {
 		return err
 	}
 	if !objectSHA.MatchString(ref.Object.SHA) {
 		return xerrors.Wrapf(errUnexpectedResponse, "%s の先頭の sha %q", meta.DefaultBranch, ref.Object.SHA)
 	}
 	body := map[string]string{"ref": "refs/heads/" + d.Branch, "sha": ref.Object.SHA}
-	if err := c.do(ctx, http.MethodPost, "/repos/"+repo+"/git/refs", body, nil); err != nil {
+	if err := c.do(ctx, http.MethodPost, reposPrefix+repo+"/git/refs", body, nil); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "✅ %s を %s の先頭 %s から作りました\n", d.Branch, meta.DefaultBranch, ref.Object.SHA)
@@ -296,7 +296,7 @@ func deployBranchExists(ctx context.Context, root string, c githubClient, repo, 
 	var branch struct {
 		Name string `json:"name"`
 	}
-	err = c.do(ctx, http.MethodGet, "/repos/"+repo+"/branches/"+escapeSegments(d.Branch), nil, &branch)
+	err = c.do(ctx, http.MethodGet, reposPrefix+repo+"/branches/"+escapeSegments(d.Branch), nil, &branch)
 	if xerrors.Is(err, errNotFound) {
 		return xerrors.Wrapf(errNoDeployBranch, "%s に %s が見つかりません（リポジトリを読めないときも 404 になります）", repo, d.Branch)
 	}
