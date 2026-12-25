@@ -12,6 +12,8 @@ func Test_command(t *testing.T) {
 
 	for step, want := range map[string][]string{
 		stepResolve: {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch-check=%(objectname) %(objecttype)"},
+		stepShallow: {"git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-shallow-repository"},
+		stepCount:   {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", "--stdin"},
 		stepObjects: {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--objects", "--stdin"},
 		stepRead:    {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch=%(objectname) %(objecttype) %(objectsize)"},
 	} {

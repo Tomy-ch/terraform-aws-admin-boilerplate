@@ -11,6 +11,8 @@ type toolFunc = toolrun.Func
 
 const (
 	stepResolve = "resolve"
+	stepShallow = "shallow"
+	stepCount   = "count"
 	stepObjects = "objects"
 	stepRead    = "read"
 )
@@ -22,6 +24,10 @@ func command(ctx context.Context, dir string, env []string, step string, _ ...st
 	switch step {
 	case stepResolve:
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	case stepShallow:
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-shallow-repository")
+	case stepCount:
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", "--stdin")
 	case stepObjects:
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-list", "--objects", "--stdin")
 	case stepRead:

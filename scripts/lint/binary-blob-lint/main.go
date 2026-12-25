@@ -13,9 +13,10 @@
 //
 // -from と -to は git の引数に置かず、[gitrev] の取り決めで commit の sha へ解決します。範囲の commit が0件なら落とします
 // —— 積んだ commit が無いのか、範囲の解決が壊れたのかを、緑からは見分けられないためです。削除だけの commit のように、
-// commit が在って足した blob が0件の範囲は通し、件数を出します。
+// commit が在って足した blob が0件の範囲は通し、件数を出します。浅い取得のリポジトリは、範囲の途中の commit が黙って欠けるので
+// 落とします。一覧から読んだ commit の数は、git rev-list --count で数え直した数と突き合わせます（ADR-0702 決定15）。
 //
-// 実行形式が見つかれば終了コード 1、使い方の誤り・範囲の解決・git の失敗・読めない出力・0件は 2 です。
+// 実行形式が見つかれば終了コード 1、使い方の誤り・範囲の解決・浅い取得・git の失敗・読めない出力・0件は 2 です。
 package main
 
 import (
@@ -32,6 +33,7 @@ var (
 	errNoBase     = xerrors.New("比較対象が解決できません。GITHUB_BASE_REF を渡すか COMMITLINT_FROM を指定してください")
 	errUnresolved = xerrors.New("commit へ解決できません（浅い取得、ref の取り違え、または rev の形が不正）")
 	errGit        = xerrors.New("git が失敗しました")
+	errShallow    = xerrors.New("浅い取得のリポジトリです。範囲の途中の commit が欠けるので、git fetch --unshallow で完全な履歴を取得してください")
 	errNoCommits  = xerrors.New("検査対象の commit が 0 件です。参照解決が壊れている可能性があります")
 	errFound      = xerrors.New("実行形式の blob を足す commit があります")
 )

@@ -11,8 +11,8 @@ const (
 
 	fatMagic   = 0xcafebabe
 	fatMagic64 = 0xcafebabf
-	// maxFatArch は、universal binary が持つと読む architecture の数の上限です。Java の class ファイルも 0xcafebabe で
-	// 始まり、同じ位置に版（45 以上）を持つので、それより小さい数だけを universal binary と読みます。
+	// maxFatArch は、fatMagic で始まるものを universal binary と読む architecture の数の上限です。Java の class ファイルも
+	// 0xcafebabe で始まり、同じ位置に版（45 以上）を持つので、それより小さい数だけを universal binary と読みます。
 	maxFatArch = 44
 )
 
@@ -48,7 +48,7 @@ func machO(head []byte) bool {
 		}
 		n := binary.BigEndian.Uint32(head[magicSize:])
 
-		return n > 0 && n <= maxFatArch
+		return n > 0 && (magic == fatMagic64 || n <= maxFatArch)
 	default:
 		return false
 	}

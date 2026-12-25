@@ -41,6 +41,22 @@ func Test_run(t *testing.T) {
 		require.ErrorIs(t, run([]string{"check", "-no-such-flag"}, &out, command, environ), errUsage)
 		assert.Contains(t, out.String(), "-no-such-flag", "check の flag の解釈に届いている")
 	})
+
+	for name, c := range map[string]struct {
+		step, suffix, body string
+		want               error
+	}{
+		"実行形式が無ければ成功":          {stepRead, "out", shaB + " blob 1\nx\n", nil},
+		"実行形式が在れば errFound":    {stepRead, "out", shaB + " blob 8\n" + elf + "\n", errFound},
+		"git が rc≠0 なら errGit": {stepObjects, "rc", "128", errGit},
+	} {
+		t.Run("check の結果をそのまま返す: "+name, func(t *testing.T) {
+			t.Parallel()
+			f := fakeRange(t)
+			f.Set(c.step, c.suffix, c.body)
+			require.ErrorIs(t, run([]string{"check", "-from", "a", "-to", "b"}, new(bytes.Buffer), f.Tool(), environ), c.want)
+		})
+	}
 }
 
 func Test_report(t *testing.T) {
@@ -62,15 +78,16 @@ func Test_report(t *testing.T) {
 		"起点が空":      {errNoBase, 2},
 		"解決できない":    {errUnresolved, 2},
 		"git の失敗":   {errGit, 2},
+		"浅い取得":      {errShallow, 2},
 		"0件":        {errNoCommits, 2},
 		"道具を起動できない": {toolrun.ErrTool, 2},
 	} {
 		t.Run(name+"を1行で書き、違反だけを 1 にする", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			assert.Equal(t, c.want, report(xerrors.Wrap(c.err, "x"), &out))
-			assert.True(t, strings.HasPrefix(out.String(), "❌ binary-blob-lint: "), out.String())
-			assert.Equal(t, 1, strings.Count(out.String(), "\n"))
+			err := xerrors.Wrap(c.err, "x")
+			assert.Equal(t, c.want, report(err, &out))
+			assert.Equal(t, "❌ binary-blob-lint: "+err.Error()+"\n", out.String())
 		})
 	}
 }

@@ -53,11 +53,7 @@ func runCheck(args []string, w io.Writer, tool toolFunc, env envFunc, root strin
 	if err != nil {
 		return err
 	}
-	out, err := gitOutput(tool, e, root, stepObjects, "^"+fromSHA+"\n"+toSHA+"\n")
-	if err != nil {
-		return err
-	}
-	commits, objects, err := parseObjects(out)
+	commits, objects, err := listObjects(tool, e, root, fromSHA, toSHA)
 	if err != nil {
 		return err
 	}
@@ -98,6 +94,36 @@ func resolve(tool toolFunc, env []string, root, rev string) (string, error) {
 	}
 
 	return sha, nil
+}
+
+// listObjects は、from から届かず to から届く commit の数と、その commit が足した tree と blob を返します。リポジトリが浅いか
+// 判定できなければ errShallow、一覧の commit の数が数え直した数と違えば errGit です。
+func listObjects(tool toolFunc, env []string, root, from, to string) (int, []object, error) {
+	shallow, err := gitOutput(tool, env, root, stepShallow, "")
+	if err != nil {
+		return 0, nil, err
+	}
+	if strings.TrimSpace(shallow) != "false" {
+		return 0, nil, errShallow
+	}
+	stdin := "^" + from + "\n" + to + "\n"
+	count, err := gitOutput(tool, env, root, stepCount, stdin)
+	if err != nil {
+		return 0, nil, err
+	}
+	out, err := gitOutput(tool, env, root, stepObjects, stdin)
+	if err != nil {
+		return 0, nil, err
+	}
+	commits, objects, err := parseObjects(out)
+	if err != nil {
+		return 0, nil, err
+	}
+	if want := strings.TrimSpace(count); strconv.Itoa(commits) != want {
+		return 0, nil, xerrors.Wrapf(errGit, "一覧の commit は %d 件ですが、rev-list --count は %q です", commits, want)
+	}
+
+	return commits, objects, nil
 }
 
 // parseObjects は、git rev-list --objects の出力から、commit の数と、tree と blob の一覧を返します。commit の行は sha だけで、
@@ -228,17 +254,19 @@ func readHead(r *bufio.Reader, size int64) ([]byte, error) {
 	return head, nil
 }
 
-// gitOutput は、root で git の段 step を stdin を渡して起動し、stdout を返します。0 でない終了コードは errGit です。
+// gitOutput は、root で git の段 step を stdin を渡して起動し、stdout を返します。0 でない終了コードは、stderr だけを添えた
+// errGit です。
 func gitOutput(tool toolFunc, env []string, root, step, stdin string) (string, error) {
 	cmd := tool(context.Background(), root, env, step)
-	cmd.Stdin = strings.NewReader(stdin)
-	r, err := toolrun.Run(cmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(stdin), &stdout, &stderr
+	code, err := toolrun.Exec(cmd)
 	if err != nil {
 		return "", err
 	}
-	if r.Code != 0 {
-		return "", xerrors.Wrapf(errGit, "git（%s）が rc=%d で終わりました: %s", step, r.Code, strings.TrimSpace(r.Combined))
+	if code != 0 {
+		return "", xerrors.Wrapf(errGit, "git（%s）が rc=%d で終わりました: %s", step, code, strings.TrimSpace(stderr.String()))
 	}
 
-	return r.Stdout, nil
+	return stdout.String(), nil
 }

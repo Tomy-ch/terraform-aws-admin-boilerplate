@@ -8,6 +8,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/toolrun/tooltest"
+)
+
+const (
+	elf  = "\x7fELF\x02\x01\x01\x00"
+	shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 // repo は t.TempDir に建てた git のリポジトリです。
@@ -55,3 +63,16 @@ func (r *repo) commit(msg string) {
 }
 
 func environ() ([]string, error) { return os.Environ(), nil }
+
+// fakeRange は、1件の commit（shaA）が通常の blob を1件（shaB）足した範囲を返す偽の git です。
+func fakeRange(t *testing.T, opts ...tooltest.Option) *tooltest.Fake {
+	t.Helper()
+	f := tooltest.New(t, opts...)
+	f.Set(stepResolve, "out", shaA+" commit\n")
+	f.Set(stepShallow, "out", "false\n")
+	f.Set(stepCount, "out", "1\n")
+	f.Set(stepObjects, "out", shaA+"\n"+shaB+" a\n")
+	f.Set(stepRead, "out", shaB+" blob 1\nx\n")
+
+	return f
+}
