@@ -27,8 +27,8 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 
 ## 2. Commits
 
-- `/commit` creates each commit with `--no-verify` and runs the whole hook set once at the end (Step 6). In a cluster,
-  when the owner has a standing answer, do not run Step 6 (`/cluster-bootstrap` §2). In a single window, run it as the
+- `/commit` creates each commit with `--no-verify` and runs the whole hook set once at the end (its verification step). In a cluster,
+  when the owner has a standing answer, do not run that step (`/cluster-bootstrap` §2). In a single window, run it as the
   `/commit` procedure says.
 - **Do not put an issue number right after the subject prefix.** `Fix: #N` is read as a closing keyword, and the issue
   closes on merge into the default branch. Move the number to the end ("Fix: …の…（#N）"). Do not write `Closes #N` in

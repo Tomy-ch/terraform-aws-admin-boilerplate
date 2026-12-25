@@ -41,7 +41,8 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
+  - A worker's PR is a draft until the merge. Read `isDraft` to tell. A draft reports BLOCKED while its checks run, and
+    can report CLEAN once they are green; that BLOCKED does not mean an approval is missing. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
   - A PR that `local.md` *Names* says waits for an approval does not become CLEAN without it. Ask the approver named there
@@ -100,7 +101,7 @@ locally and find what breaks in combination before merging.
   gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
 
-  When it is CLEAN or UNSTABLE, run the merge as a separate command.
+  Right after `gh pr ready` it can be UNKNOWN; wait a few seconds and read it again. When it is CLEAN or UNSTABLE, run the merge as a separate command.
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -123,7 +124,7 @@ locally and find what breaks in combination before merging.
 
 ## 3. After the merge
 
-- **The lead closes issues** (the `/impl-issue` Step 9 row of `/cluster-bootstrap` §2). Closing keywords work only when
+- **The lead closes issues** (the closing-out row of `/impl-issue` in `/cluster-bootstrap` §2). Closing keywords work only when
   the base is the default branch. After the merge, read the issue's state; if the verdict in the `merge 可` report is
   complete and the issue is still open, close it as completed and comment with the grounds. If the verdict is partial
   or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.

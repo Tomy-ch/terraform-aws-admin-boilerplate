@@ -13,7 +13,7 @@
 | 窓の名前に付ける略称 | `tabp` |
 | 活きたリリース線を返す命令 | `make -s base-branch`。何も出なければ fetch を疑う。GitHub の既定のブランチは遅れていることがある |
 | 保護ブランチのパターン | `.github/settings/branches.json` |
-| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。push で承認は外れる。Dependabot の PR は code owner の承認が無いと CLEAN にならず、承認するのは所有者である。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
+| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。push で承認は外れる。code owner の在るパス（`.github/CODEOWNERS`）を変える Dependabot の PR は、その承認を待つ。承認するのは所有者である。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
 | commit message の検査 | `commitlint.config.js` |
 | 共通のファイルをここで直すか | 直す。ほかのリポジトリは、そのまま受け取る |
 
@@ -156,7 +156,7 @@ make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
 
 | 禁じる値 | 探す語 | 理由 |
 | --- | --- | --- |
-| 12桁の数字のすべて | `\b[0-9]{12}\b` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
+| 12桁の数字のすべて | `(?<![0-9])[0-9]{12}(?![0-9])` | 12桁の数字はアカウント ID に見える。アカウント ID でなくても、job ID でも同じ。run ID（11桁）や日付・件数で参照する |
 
 ## 固有のファイル
 

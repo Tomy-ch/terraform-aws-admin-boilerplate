@@ -6,7 +6,7 @@
 *固有のファイル* が挙げるファイルに置く（`local.md` は `.claude/skills/cluster-bootstrap/references/local.md`）。
 
 - Bash ツールのシェルが zsh のとき: 未クォートの変数を語に分けない（`set -- $x`）。`"$R:c"` の `:c` は修飾子として読まれる
-  ので `"${R}:path"` と書く。語の分割に頼るなら `bash -c '…'`。
+  ので `"${R}:path"` と書く。push の `"$SHA:refs/…"` の `:r` も同じに壊れるので、`"${SHA}:refs/…"` か SHA そのものを書く。語の分割に頼るなら `bash -c '…'`。
 - 全角の文字の直前のシェルの変数は `${var}`。macOS の bash だけが全角を変数名の続きと読み、`set -u` で落ちる。
 - `rg` は隠しディレクトリ（`.github`・`.claude` など）を飛ばす。全体を数えるなら `--hidden` か
   `git grep -c '<pat>' <ref> -- ':!tmp'`。**切った出力（`| head`）から「無い」と言わない。** 件数を数えるか切らずに

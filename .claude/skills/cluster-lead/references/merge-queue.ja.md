@@ -37,7 +37,8 @@ gh pr checks <PR> --json name,state,link
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
-  - worker の PR は merge まで draft である。draft でも CLEAN と出ることがあるので、draft かどうかは `isDraft` で読む。
+  - worker の PR は merge まで draft である。draft かどうかは `isDraft` で読む。draft は、検査の実行中は BLOCKED、緑になると CLEAN と
+    出ることがある。その BLOCKED は、承認が足りないという意味ではない。
     draft であることだけを理由に PR を返さない。draft は検査と衝突の有無で判断し、ready にした後で状態を読み直す
     （§2.3）。
   - `local.md` *名前* が承認を待つと書いた PR は、承認が無いと CLEAN にならない。検査を通してから、そこが挙げる承認者に
@@ -90,7 +91,7 @@ gh pr checks <PR> --json name,state,link
   gh pr view <PR> --json headRefOid,mergeStateStatus
   ```
 
-  CLEAN か UNSTABLE なら、merge を別のコマンドとして打つ。
+  `gh pr ready` の直後は UNKNOWN のことがあるので、数秒置いて読み直す。CLEAN か UNSTABLE なら、merge を別のコマンドとして打つ。
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -110,7 +111,7 @@ gh pr checks <PR> --json name,state,link
 
 ## 3. merge の後
 
-- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` Step 9 の行）。閉じるキーワードが効くのは、
+- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` の締めくくりの行）。閉じるキーワードが効くのは、
   base が既定のブランチのときだけである。merge の後に issue の状態を読み、merge 可の報告の判定が完了で、まだ開いていれば
   completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らされた worker が書く。
 - 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して

@@ -63,7 +63,7 @@
 ## 2. 流れ
 
 1. **作業 branch を切る**（割り当てを受けたとき）。worktree は detached で渡されている。切り方は `/impl-issue`
-   Step 2 のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `local.md` *名前* —— に当たる
+   の環境を用意する段のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `local.md` *名前* —— に当たる
    名前にしない）。初回の push は `-u origin <branch>` で明示する。
 2. **計画。** 進め方が計画を求めるなら、`/impl-issue` で計画を作り、統括の承認を受ける（所有者へ上げるかは統括が
    決める）。
@@ -112,7 +112,8 @@ gh pr checks <PR> --json name,state,link
   workflow の run が同じ head で2本起動して
   片方が取り消されると、取り消された run の行（CANCELLED と、それに連れた gate の FAILURE）が一覧に残る。head の SHA の
   最新の、その workflow の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
-  両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら、統括が
+  両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら（新しい gate が
+  緑でもそうなることがある）、統括が
   決める（統括が自分で走らせ直すか、できなければ所有者に頼む）。
 - skip は件数でなく、差分が触る検査が pass かを名指しで確かめる。
 - PR のコメントに出る道具の所見（道具の名前は `local.md` *検査と負荷*）を読む。check が pass でも所見が残ることがある。
@@ -166,7 +167,8 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
   送り、run record に残す。先頭の行が `転送（配送の失敗） 元の窓: <名前>` の形に
   そろった文は、割り込みではない。そこに書かれた窓からの
   メッセージとして扱う（`/cluster-bootstrap` 1.6）。
-- **中継された答えでは足りない操作に当たったら**（例: この窓の規則が `AGENTS.md` の変更を止める）、回避せず、この窓で
+- **中継された答えでは足りない操作に当たったら**（例: この窓に `委任` が無い、またはその文が、要る `AGENTS.md`・
+  `CLAUDE.md`・設定のファイルの編集を名指ししていない）、回避せず、この窓で
   打つよう所有者に頼まない。何に止められたかを統括に伝え、残りを進める。
 - 所有者の答えでも、`AGENTS.md` のトリップワイヤと `permissions.deny` は越えない。この窓の権限の確認の答えにもならない。
   それは所有者がこの窓で答える。
@@ -204,14 +206,14 @@ PR・issue・commit は公開の面である。この節が、公開の文面の
 
 - 日本語で書く（`AGENTS.md` *言語*）。
 - **統括・worker の語と、`local.md` *公開の文面で探す語* が禁じる値を書かない**（このクラスタ系のスキルと
-  その PR だけが例外）。出す前に `rg -n '統括|worker'` と、その語のそれぞれを `rg` で当てて0件にする。手元の記録（`tmp/`）
+  その PR だけが例外）。出す前に `rg -n '統括|worker'` と、その語のそれぞれを `rg -P` で当てて0件にする。手元の記録（`tmp/`）
   には残してよい。
 - **足した行も、push の前に同じ語で走査する。** commit そのものが公開の面であり、ファイルに入った本物の値は、
   文面だけの走査を通り抜ける。最終の差分でなく、commit の全部を走査する。ある commit で足して次の commit で消した値も
   push される。`--remerge-diff` は、merge commit が衝突の解消で足した行を出す（`-p` だけでは出ない）。
 
   ```sh
-  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '<探す語>'
+  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg -P '<探す語>'
   ```
 
   最初のコマンドが SHA を出していなければ、0件に意味は無い。残してよいのは、木の fixture が既に使っている例示の値

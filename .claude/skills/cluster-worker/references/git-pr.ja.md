@@ -28,8 +28,8 @@
 
 ## 2. commit
 
-- `/commit` は各 commit を `--no-verify` で作り、最後に hook の全体を1回走らせる（Step 6）。クラスタで所有者の常設の
-  答えがあるときは Step 6 を走らせない（`/cluster-bootstrap` §2）。単独の窓では `/commit` の手順どおりに走らせる。
+- `/commit` は各 commit を `--no-verify` で作り、最後に hook の全体を1回走らせる（最後の検証の段）。クラスタで所有者の常設の
+  答えがあるときは その段を走らせない（`/cluster-bootstrap` §2）。単独の窓では `/commit` の手順どおりに走らせる。
 - **件名の prefix の直後に issue 番号を置かない。** `Fix: #N` は閉じるキーワードとして読まれ、既定のブランチへの
   merge で issue が閉じる。番号は後ろへ回す（「Fix: …の…（#N）」）。commit の本文にも `Closes #N` を書かず、
   `Refs #N` にする。閉じるのは PR 本文の `Closes` だけ。

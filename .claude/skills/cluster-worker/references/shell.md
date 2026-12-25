@@ -4,7 +4,7 @@ Quirks hit in local commands that hold in any repository. Quirks of this reposit
 `local.md` *Local files* lists (`local.md` is `.claude/skills/cluster-bootstrap/references/local.md`).
 
 - When the Bash tool's shell is zsh: it does not split unquoted variables into words (`set -- $x`). `:c` in `"$R:c"` is read
-  as a modifier, so write `"${R}:path"`. If you rely on word splitting, use `bash -c '…'`.
+  as a modifier, so write `"${R}:path"`. In a push, `:r` in `"$SHA:refs/…"` breaks the same way; write `"${SHA}:refs/…"` or the SHA itself. If you rely on word splitting, use `bash -c '…'`.
 - Write a shell variable right before a full-width character as `${var}`. Only macOS bash reads the full-width
   character as a continuation of the variable name and fails under `set -u`.
 - `rg` skips hidden directories (`.github`, `.claude` and others). To count over everything, use `--hidden` or
