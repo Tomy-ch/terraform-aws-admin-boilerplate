@@ -437,9 +437,8 @@ func Test_validResolution(t *testing.T) {
 		_, last, _ := attemptWindow(a)
 		started, _, _ := attemptWindow(a)
 		within := func(s string) bool { t, ok := parseTime(s); return ok && !t.Before(started) && !t.After(last) }
-		rr, hasRR := a.ReadResults[1]
 
-		return validResolution(h[:1], a.Resolutions[1], m.Lines[0], 1, a.Reads[1], rr, hasRR, within)
+		return validResolution(h[:1], a.lineRecords(1), m.Lines[0], 1, within)
 	}
 
 	t.Run("事後の読み取りの応答と達成の条件を満たす解決は通り、履歴の検査も通る", func(t *testing.T) {
@@ -499,6 +498,44 @@ func Test_validResolution(t *testing.T) {
 	})
 }
 
+func Test_priorProgress(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前の試行が無ければ、済んだ行は無く、終えてもいない", func(t *testing.T) {
+		t.Parallel()
+
+		done, ended := priorProgress(nil)
+		assert.Empty(t, done)
+		assert.False(t, ended)
+	})
+
+	t.Run("結果か解決を得た行を済んだ行とし、成功の結果だけなら終えていない", func(t *testing.T) {
+		t.Parallel()
+
+		first, second := newAttemptLog(), newAttemptLog()
+		first.Results[1] = resultRecord{Requests: 1}
+		second.Resolutions[2] = resolutionRecord{IntentAttempt: 1}
+		done, ended := priorProgress([]attemptLog{*first, *second})
+		assert.Equal(t, map[int]bool{1: true, 2: true}, done)
+		assert.False(t, ended)
+	})
+
+	for name, res := range map[string]resultRecord{
+		"AWS のエラーの結果": {Requests: 1, ErrorCode: "AccessDeniedException"},
+		"送らなかった結果":    {NotSent: "expired"},
+	} {
+		t.Run(name+"があれば、その行を済んだ行とし、終えている", func(t *testing.T) {
+			t.Parallel()
+
+			a := newAttemptLog()
+			a.Results[3] = res
+			done, ended := priorProgress([]attemptLog{*a})
+			assert.Equal(t, map[int]bool{3: true}, done)
+			assert.True(t, ended)
+		})
+	}
+}
+
 func Test_validateAttempt(t *testing.T) {
 	t.Parallel()
 
@@ -508,7 +545,7 @@ func Test_validateAttempt(t *testing.T) {
 		a := newAttemptLog()
 		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
 			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
-		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", "", map[int]bool{}, false))
+		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "stg", ""))
 	})
 }
 

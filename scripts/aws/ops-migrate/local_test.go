@@ -513,7 +513,7 @@ func Test_localHooks(t *testing.T) {
 
 		w := newWorld(t)
 		lg := ledger{api: w.ledger, bucket: testBucket}
-		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader(typed(ld))}), lg, m, "d1", "v1", testProject, localARN, 2)
+		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader(typed(ld))}), applyFlags{commonFlags: commonFlags{Project: testProject}, Digest: "d1", VersionID: "v1", StopAfter: 2}, applyContext{lg: lg, m: m, s: session{ARN: localARN}})
 		assert.Equal(t, 2, h.stopAfter)
 		require.NoError(t, h.confirm(context.Background(), l, 3))
 		var got lineConfirmRecord
@@ -551,7 +551,7 @@ func Test_localHooks(t *testing.T) {
 
 		w := newWorld(t)
 		lg := ledger{api: w.ledger, bucket: testBucket}
-		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader("000000000000\nproj\n")}), lg, m, "d1", "v1", testProject, localARN, 0)
+		h := localHooks(w.deps(), newConsole(deps{stdin: strings.NewReader("000000000000\nproj\n")}), applyFlags{commonFlags: commonFlags{Project: testProject}, Digest: "d1", VersionID: "v1", StopAfter: 0}, applyContext{lg: lg, m: m, s: session{ARN: localARN}})
 		require.ErrorIs(t, h.confirm(context.Background(), l, 1), errConfirm)
 		assert.Empty(t, w.ledger.keys())
 	})

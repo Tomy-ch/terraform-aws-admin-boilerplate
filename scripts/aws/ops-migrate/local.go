@@ -390,23 +390,23 @@ type lineConfirmRecord struct {
 	Confirmed      string `json:"confirmed"`
 }
 
-// localHooks は、手元の経路の apply の行の振る舞いを組みます。approve の行は、打ち込みが合えば再確認の記録を置いてから
-// 先へ進み、合わなければその行の記録を何も置かずに errConfirm で止まる。
-func localHooks(d deps, con console, lg ledger, m manifest, digest, version, project, sessionARN string, stopAfter int) lineHooks {
+// localHooks は、起動の値 f と照らし終えた apply の文脈 a から、手元の経路の apply の行の振る舞いを組みます。approve の
+// 行は、打ち込みが合えば再確認の記録を置いてから先へ進み、合わなければその行の記録を何も置かずに errConfirm で止まる。
+func localHooks(d deps, con console, f applyFlags, a applyContext) lineHooks {
 	return lineHooks{
-		stopAfter: stopAfter,
+		stopAfter: f.StopAfter,
 		confirm: func(ctx context.Context, l manifestLine, k int) error {
-			ld, err := con.confirmLine(l, project)
+			ld, err := con.confirmLine(l, f.Project)
 			if err != nil {
 				return err
 			}
-			key, err := recordKey(recordConfirm, m.Env, m.ExecutionID, k, l.N)
+			key, err := recordKey(recordConfirm, a.m.Env, a.m.ExecutionID, k, l.N)
 			if err != nil {
 				return err
 			}
 
-			return lg.putJSON(ctx, key, lineConfirmRecord{
-				Attempt: k, Line: l.N, LineDigest: ld, ManifestDigest: digest, VersionID: version, SessionARN: sessionARN,
+			return a.lg.putJSON(ctx, key, lineConfirmRecord{
+				Attempt: k, Line: l.N, LineDigest: ld, ManifestDigest: f.Digest, VersionID: f.VersionID, SessionARN: a.s.ARN,
 				Confirmed: d.now().UTC().Format(time.RFC3339Nano),
 			})
 		},

@@ -1176,8 +1176,7 @@ func Test_lookupSession(t *testing.T) {
 			s3KMSEvent("own", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"/stg/e-1/x"),
 			ctEvent("x", "AK", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": "t"}),
 		}}
-		got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow},
-			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+		got, err := lookupSession(context.Background(), w.deps(), regionTrail{region: testRegion, api: w.trail, p: &pacer{}}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow}, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "x", got[0].EventID)
@@ -1192,8 +1191,7 @@ func Test_lookupSession(t *testing.T) {
 			s3KMSEvent("own", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object),
 			s3KMSEvent("extra", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object),
 		}}
-		got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow},
-			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+		got, err := lookupSession(context.Background(), w.deps(), regionTrail{region: testRegion, api: w.trail, p: &pacer{}}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow}, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "extra", got[0].EventID)
@@ -1214,8 +1212,7 @@ func Test_lookupSession(t *testing.T) {
 				page = []cttypes.Event{out, in}
 			}
 			w.trail.pages["AK"] = [][]cttypes.Event{page}
-			got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow.Add(500 * time.Millisecond)},
-				testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+			got, err := lookupSession(context.Background(), w.deps(), regionTrail{region: testRegion, api: w.trail, p: &pacer{}}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow.Add(500 * time.Millisecond)}, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/stg/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "out", got[0].EventID)
@@ -1227,7 +1224,7 @@ func Test_lookupSession(t *testing.T) {
 
 		w := newWorld(t)
 		w.trail.pages["AK"] = [][]cttypes.Event{{{EventId: aws.String("x")}}}
-		_, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK"}, testRegion, ledgerScope{}, ledgerBudget{})
+		_, err := lookupSession(context.Background(), w.deps(), regionTrail{region: testRegion, api: w.trail, p: &pacer{}}, trailSession{AccessKeyID: "AK"}, ledgerScope{}, ledgerBudget{})
 		require.ErrorIs(t, err, errTrail)
 	})
 }

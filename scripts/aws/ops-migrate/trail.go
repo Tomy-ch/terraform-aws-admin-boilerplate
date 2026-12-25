@@ -195,9 +195,9 @@ func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession
 	var events []trailEvent
 	budget := ledgerBudget{}
 	for _, region := range a.regions {
-		trail, p := d.services(region, a.s).trail, &pacer{}
+		rt := regionTrail{region: region, api: d.services(region, a.s).trail, p: &pacer{}}
 		for _, sess := range sessions {
-			evs, err := lookupSession(ctx, d, trail, p, sess, region, a.scope, budget)
+			evs, err := lookupSession(ctx, d, rt, sess, a.scope, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -208,11 +208,18 @@ func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession
 	return events, nil
 }
 
-// lookupSession は、region で session の窓（開始を秒へ切り下げ、終わりを秒へ切り上げる）の event を引き、照合の形に
+// regionTrail は、1つの region の CloudTrail の問い合わせの口と、その region の問い合わせの間隔を保つ pacer です。
+type regionTrail struct {
+	region string
+	api    trailAPI
+	p      *pacer
+}
+
+// lookupSession は、rt の region で session の窓（開始を秒へ切り下げ、終わりを秒へ切り上げる）の event を引き、照合の形に
 // します。機構の記録に伴う KMS の event は、budget の上限まで除く。除く枠を使えるのは session の窓（sessionOf）の中の
 // event だけで、問い合わせの終わりの切り上げで入った窓の外の event は除かずに返す（照合が窓の外として外す）。
-func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess trailSession, region string, scope ledgerScope, budget ledgerBudget) ([]trailEvent, error) {
-	raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
+func lookupSession(ctx context.Context, d deps, rt regionTrail, sess trailSession, scope ledgerScope, budget ledgerBudget) ([]trailEvent, error) {
+	raw, err := lookupEvents(ctx, d, rt.api, rt.p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +229,7 @@ func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess t
 		if _, in := sessionOf([]trailSession{sess}, trailEvent{AccessKeyID: sess.AccessKeyID, Time: aws.ToTime(e.EventTime)}); !in {
 			b = nil
 		}
-		ev, keep, err := trailEventOf(e, region, scope, b)
+		ev, keep, err := trailEventOf(e, rt.region, scope, b)
 		if err != nil {
 			return nil, err
 		}

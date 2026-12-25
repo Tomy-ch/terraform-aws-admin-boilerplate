@@ -65,9 +65,9 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 
 	var hooks lineHooks
 	if f.Local != "" {
-		hooks = localHooks(d, con, a.lg, a.m, f.Digest, f.VersionID, f.Project, a.s.ARN, f.StopAfter)
+		hooks = localHooks(d, con, f, a)
 	}
-	runErr := applyLines(ctx, d, a.svc, a.lg, a.ctl.rules, a.m, hist, k, hooks)
+	runErr := applyLines(ctx, d, a, hist, k, hooks)
 	if xerrors.Is(runErr, errTestStop) {
 		return runErr
 	}
@@ -187,7 +187,7 @@ func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext, con
 	var rec approvalRecord
 	var err error
 	if f.Local == "" {
-		if rec, err = buildApproval(a.api, a.m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID, a.s.Claims, a.deployRef); err != nil {
+		if rec, err = buildApproval(a, f); err != nil {
 			return 0, nil, err
 		}
 		if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env, a.deployRef); err != nil {
@@ -518,13 +518,14 @@ func lineHistory(hist []attemptLog, n int) (priorLine, error) {
 // （errManifestExpired）、ルールの変化（errDenied）、前提の変化（errPrecondition）、意図を記録できない（送らない）、
 // 応答から結果を決められないか結果の記録を失った（errResultUnknown）、AWS のエラー（結果を記録して errAWS）、手元の経路の
 // approve の行の打ち込みの不一致（errConfirm。その行の記録を置かない）、試験の停止（errTestStop。結果を記録しない）。
-func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []compiledRule, m manifest, hist []attemptLog, k int, hooks lineHooks) error {
-	fresh, err := freshness(d, rules, m)
+func applyLines(ctx context.Context, d deps, a applyContext, hist []attemptLog, k int, hooks lineHooks) error {
+	fresh, err := freshness(d, a.ctl.rules, a.m)
 	if err != nil {
 		return err
 	}
-	for _, l := range m.Lines {
-		if err := applyLine(ctx, d, svc, lg, m, l, hist, k, fresh, hooks); err != nil {
+	r := attemptRun{d: d, svc: a.svc, lg: a.lg, m: a.m, k: k, fresh: fresh}
+	for _, l := range a.m.Lines {
+		if err := r.applyLine(ctx, l, hist, hooks); err != nil {
 			return atLine(l.N, err)
 		}
 	}
@@ -553,10 +554,21 @@ func freshness(d deps, rules []compiledRule, m manifest) (func([]string, string,
 	}, nil
 }
 
+// attemptRun は、manifest m の試行 k の行を実行する文脈です。fresh は、送る直前と読む直前に、いまの時刻で manifest の
+// 失効と制御ファイルの照合を照らし直す関数（freshness）です。
+type attemptRun struct {
+	d     deps
+	svc   services
+	lg    ledger
+	m     manifest
+	k     int
+	fresh func([]string, string, string) error
+}
+
 // applyLine は、試行 k で1行を扱います。前の試行で済んだ行は飛ばし、意図だけの行は再開の型で扱い、ほかの行は前提を
 // 読み直してから送る。token の行は、承認の時に固定した同じ要求を送り直す（前の送信で前提は変わりうるので読み直さない）。
 // 送る approve の行は、読み直しの前に hooks.confirm を通す。
-func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, hist []attemptLog, k int, fresh func([]string, string, string) error, hooks lineHooks) error {
+func (r attemptRun) applyLine(ctx context.Context, l manifestLine, hist []attemptLog, hooks lineHooks) error {
 	p, err := lineHistory(hist, l.N)
 	if err != nil {
 		return err
@@ -567,36 +579,36 @@ func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest,
 	case p.done:
 		return nil
 	case p.pending != nil && l.Resume == resumePostcondition:
-		return resolveLine(ctx, d, svc, lg, m, l, k, p.pending, fresh)
+		return r.resolveLine(ctx, l, p.pending)
 	case p.pending != nil && l.Resume != resumeToken:
 		return xerrors.Wrap(errReplan, "前の試行の結果が不明で、再開の型は送り直しません")
 	}
 
-	if err := fresh(l.Argv, l.Action, l.Rule); err != nil {
+	if err := r.fresh(l.Argv, l.Action, l.Rule); err != nil {
 		return err
 	}
 	if l.Action == actionApprove && hooks.confirm != nil {
-		if err := hooks.confirm(ctx, l, k); err != nil {
+		if err := hooks.confirm(ctx, l, r.k); err != nil {
 			return err
 		}
 	}
 	if p.pending == nil {
-		if err := recheckPreconditions(ctx, d, svc, lg, m, l, k, fresh); err != nil {
+		if err := r.recheckPreconditions(ctx, l); err != nil {
 			return err
 		}
 	}
 
-	return sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) }, hooks.stopAfter == l.N)
+	return r.sendLine(ctx, l, func() error { return r.fresh(l.Argv, l.Action, l.Rule) }, hooks.stopAfter == l.N)
 }
 
 // recheckPreconditions は、書き込みの直前に、行の前提を照らし直してから読み直し、plan の時点の観測と違えば
 // errPrecondition です。
-func recheckPreconditions(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, fresh func([]string, string, string) error) error {
+func (r attemptRun) recheckPreconditions(ctx context.Context, l manifestLine) error {
 	for _, pre := range l.Preconditions {
-		if err := fresh(pre.Argv, actionAllow, ""); err != nil {
+		if err := r.fresh(pre.Argv, actionAllow, ""); err != nil {
 			return err
 		}
-		observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre, fresh)
+		observed, err := r.observeRecorded(ctx, l.N, pre)
 		if err != nil {
 			return err
 		}
@@ -610,63 +622,63 @@ func recheckPreconditions(ctx context.Context, d deps, svc services, lg ledger, 
 
 // resolveLine は、前の試行で意図だけが残った postcondition の行を、事後の読み取りで確かめます。承認した効果を達成した
 // と決められれば、送り直さずに解決を記録し、決められなければ errReplan です。
-func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, pending *intentRef, fresh func([]string, string, string) error) error {
+func (r attemptRun) resolveLine(ctx context.Context, l manifestLine, pending *intentRef) error {
 	read := l.Preconditions[0]
-	if err := fresh(read.Argv, actionAllow, ""); err != nil {
+	if err := r.fresh(read.Argv, actionAllow, ""); err != nil {
 		return err
 	}
-	observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, read, fresh)
+	observed, err := r.observeRecorded(ctx, l.N, read)
 	if err != nil {
 		return err
 	}
 	if !lineAchieved(l, observed, pending.from, pending.to) {
 		return xerrors.Wrap(errReplan, "前の試行の結果が不明で、事後の状態から承認した効果の達成を確かめられません")
 	}
-	key, err := recordKey(recordResolution, m.Env, m.ExecutionID, k, l.N)
+	key, err := recordKey(recordResolution, r.m.Env, r.m.ExecutionID, r.k, l.N)
 	if err != nil {
 		return err
 	}
 
-	return lg.putJSON(ctx, key, resolutionRecord{
-		Attempt: k, Line: l.N, IntentAttempt: pending.attempt, Observed: observed.String(),
-		Written: d.now().UTC().Format(time.RFC3339Nano),
+	return r.lg.putJSON(ctx, key, resolutionRecord{
+		Attempt: r.k, Line: l.N, IntentAttempt: pending.attempt, Observed: observed.String(),
+		Written: r.d.now().UTC().Format(time.RFC3339Nano),
 	})
 }
 
 // observeRecorded は、試行 k の行 n の読み取りの意図を記録し、fresh でいまの時刻の失効とルールを照らし直してから送り、
 // 応答の要求 ID を結果として記録します（意図を記録できなければ読まない）。照らし直しが落ちれば、送らなかったことを
 // 結果に記録してその誤りを返す。1つの行の読み取りは試行ごとに1回なので、番号は 1 です。
-func observeRecorded(ctx context.Context, d deps, svc services, lg ledger, m manifest, k, n int, read precondition, fresh func([]string, string, string) error) (observation, error) {
-	key, err := readKey(m.Env, m.ExecutionID, k, n, 1)
+func (r attemptRun) observeRecorded(ctx context.Context, n int, read precondition) (observation, error) {
+	key, err := readKey(r.m.Env, r.m.ExecutionID, r.k, n, 1)
 	if err != nil {
 		return observation{}, err
 	}
-	resultKey, err := readResultKey(m.Env, m.ExecutionID, k, n, 1)
+	resultKey, err := readResultKey(r.m.Env, r.m.ExecutionID, r.k, n, 1)
 	if err != nil {
 		return observation{}, err
 	}
-	if err := lg.putJSON(ctx, key, readRecord{Attempt: k, Line: n, Index: 1, Argv: read.Argv, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
+	if err := r.lg.putJSON(ctx, key, readRecord{Attempt: r.k, Line: n, Index: 1, Argv: read.Argv, Written: r.d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		return observation{}, xerrors.Wrap(err, "読み取りを記録できず、読みません")
 	}
-	result := readResultRecord{Attempt: k, Line: n, Index: 1}
-	if err := fresh(read.Argv, actionAllow, ""); err != nil {
-		result.NotSent, result.Written = notSentReason(err), d.now().UTC().Format(time.RFC3339Nano)
-		if perr := lg.putJSON(ctx, resultKey, result); perr != nil {
+	result := readResultRecord{Attempt: r.k, Line: n, Index: 1}
+	if err := r.fresh(read.Argv, actionAllow, ""); err != nil {
+		result.NotSent, result.Written = notSentReason(err), r.d.now().UTC().Format(time.RFC3339Nano)
+		if perr := r.lg.putJSON(ctx, resultKey, result); perr != nil {
 			return observation{}, xerrors.Wrap(errRecord, "読まなかったことを記録できません")
 		}
 
 		return observation{}, err
 	}
 
-	observed, r, err := observe(ctx, svc, read.Op)
+	observed, res, err := observe(ctx, r.svc, read.Op)
 	if err != nil {
-		return observation{}, recordReadFailure(ctx, d, lg, resultKey, result, r, err)
+		return observation{}, recordReadFailure(ctx, r.d, r.lg, resultKey, result, res, err)
 	}
-	if r.RequestID == "" {
+	if res.RequestID == "" {
 		return observation{}, xerrors.Wrap(errAWS, "読み取りの応答に要求 ID がありません")
 	}
-	result.RequestID, result.Written = r.RequestID, d.now().UTC().Format(time.RFC3339Nano)
-	if err := lg.putJSON(ctx, resultKey, result); err != nil {
+	result.RequestID, result.Written = res.RequestID, r.d.now().UTC().Format(time.RFC3339Nano)
+	if err := r.lg.putJSON(ctx, resultKey, result); err != nil {
 		return observation{}, xerrors.Wrap(errRecord, "読み取りの結果を記録できません")
 	}
 
@@ -695,44 +707,44 @@ func recordReadFailure(ctx context.Context, d deps, lg ledger, key string, resul
 // 送らない。照らし直しが落ちれば、送らなかったことを結果に記録して止まる。AWS が処理しなかったと決められる応答
 // （classify の Answered）だけを結果に記録し、ほかの失敗と、送った後に結果を記録できないときは errResultUnknown。stop が
 // 真なら、AWS が成功を返した直後に、結果を記録せずに errTestStop で止まる（採用の試験。ADR-0606 決定19）。
-func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, ready func() error, stop bool) error {
-	intentKey, err := recordKey(recordIntent, m.Env, m.ExecutionID, k, l.N)
+func (r attemptRun) sendLine(ctx context.Context, l manifestLine, ready func() error, stop bool) error {
+	intentKey, err := recordKey(recordIntent, r.m.Env, r.m.ExecutionID, r.k, l.N)
 	if err != nil {
 		return err
 	}
-	resultKey, err := recordKey(recordResult, m.Env, m.ExecutionID, k, l.N)
+	resultKey, err := recordKey(recordResult, r.m.Env, r.m.ExecutionID, r.k, l.N)
 	if err != nil {
 		return err
 	}
-	if err := lg.putJSON(ctx, intentKey, intentRecord{Attempt: k, Line: l.N, Argv: l.Argv, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
+	if err := r.lg.putJSON(ctx, intentKey, intentRecord{Attempt: r.k, Line: l.N, Argv: l.Argv, Written: r.d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		return xerrors.Wrap(err, "意図を記録できず、送りません")
 	}
-	res := resultRecord{Attempt: k, Line: l.N, RequestIDs: []string{}}
+	res := resultRecord{Attempt: r.k, Line: l.N, RequestIDs: []string{}}
 	if err := ready(); err != nil {
-		res.NotSent, res.Written = notSentReason(err), d.now().UTC().Format(time.RFC3339Nano)
-		if perr := lg.putJSON(ctx, resultKey, res); perr != nil {
+		res.NotSent, res.Written = notSentReason(err), r.d.now().UTC().Format(time.RFC3339Nano)
+		if perr := r.lg.putJSON(ctx, resultKey, res); perr != nil {
 			return xerrors.Wrap(errRecord, "送らなかったことを記録できません")
 		}
 
 		return err
 	}
 
-	md, sendErr := send(ctx, svc, l.Op)
-	r := classify(sendErr, md)
-	if !r.Answered {
+	md, sendErr := send(ctx, r.svc, l.Op)
+	c := classify(sendErr, md)
+	if !c.Answered {
 		return xerrors.Wrap(errResultUnknown, "応答から AWS が処理したかを決められません")
 	}
 	if stop && sendErr == nil {
 		return xerrors.Wrap(errTestStop, "結果を記録せずに止めます")
 	}
-	res.Requests, res.Written = 1, d.now().UTC().Format(time.RFC3339Nano)
-	if r.RequestID != "" {
-		res.RequestIDs = []string{r.RequestID}
+	res.Requests, res.Written = 1, r.d.now().UTC().Format(time.RFC3339Nano)
+	if c.RequestID != "" {
+		res.RequestIDs = []string{c.RequestID}
 	}
 	if sendErr != nil {
-		res.ErrorCode = r.Code
+		res.ErrorCode = c.Code
 	}
-	if err := lg.putJSON(ctx, resultKey, res); err != nil {
+	if err := r.lg.putJSON(ctx, resultKey, res); err != nil {
 		return xerrors.Wrap(errResultUnknown, "結果を記録できません")
 	}
 	if sendErr != nil {
