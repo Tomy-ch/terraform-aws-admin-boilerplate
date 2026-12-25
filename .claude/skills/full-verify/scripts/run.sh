@@ -310,7 +310,7 @@ is_junk_file() { # レビュー価値の無いメタ/ロック/バイナリ
 }
 # csv → 拡張子集合判定
 ext_of() { local b="${1##*/}"; case "$b" in *.*) echo "${b##*.}" ;; *) echo "" ;; esac; }
-in_csv() { case ",$1," in *,"$2",*) return 0 ;; *) ;; esac; return 1; }
+in_csv() { local list="$1" item="$2"; case ",$list," in *,"$item",*) return 0 ;; *) ;; esac; return 1; }
 
 enumerate_files() {
   local prod=() tests=() f e
