@@ -26,7 +26,6 @@ type sources struct {
 }
 
 // publishes は、name が共有グラフを公開するブランチ（release_base のデプロイブランチと、版の形の線）かを返します。
-// 公開の workflow の起動条件（branch-set: release-base-lines）は線をグロブで受けるので、版の形でない線の ref は publish が書かずに落とす。
 func publishes(decl branchdecl.Branches, name string) bool {
 	if base, ok := decl.ReleaseBase(); ok && base.Branch == name {
 		return true
