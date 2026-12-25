@@ -17,7 +17,7 @@ worktree, for example). Even when relying on a script, do not drop the checks be
 Do not queue on the strength of the worker's report. Re-read.
 
 ```sh
-gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft,mergeable
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -37,7 +37,7 @@ gh pr checks <PR> --json name,state,link
   from the checkout line in the job log (`Merge <head> into <current-line-head>`). Use reopening only to start CI on a
   head that has no run.
 - **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
-  Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
+  Check that each of the two meets the conditions of `/cluster-worker` §5. Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
   after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
@@ -46,8 +46,11 @@ gh pr checks <PR> --json name,state,link
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
-  - BLOCKED right after turning a draft ready usually means the required checks that rerun on ready are running. Wait
-    for them to finish. Do not ask for code owner approval.
+  - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
+    because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
+    (§2.3).
+  - On a promotion PR to admin, BLOCKED right after turning a draft ready usually means the required checks that rerun on
+    ready are running. Wait for them to finish. Do not ask for code owner approval.
   - A Dependabot PR does not become CLEAN without code owner approval. Ask the owner to approve after the checks pass.
     The lead does not approve in the owner's place. When a worker pushes to a Dependabot PR, the owner's approval is
     dismissed.
@@ -108,7 +111,9 @@ locally and find what breaks in combination before merging.
 ### 2.3 Merge one after another
 
 - Merge one after another without re-taking-in. The release line is not strict. Wait for PRs whose CI has not
-  finished; skip PRs that fail or whose `mergeStateStatus` is not CLEAN or UNSTABLE, and return them to the worker.
+  finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
+  `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
+  neither is skipped and returned too.
   However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
 - **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the
@@ -116,10 +121,18 @@ locally and find what breaks in combination before merging.
   (`.github/settings/rulesets/common.json`).
 
   ```sh
-  gh pr view <PR> --json headRefOid,headRefName,baseRefName
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
   ```
 
-  Compare the three values with those from §1. Only when all three match, run the merge as a separate command.
+  Compare the head, the head branch name and the base with those from §1. Only when all three match, turn the draft ready
+  (skip this for a PR that is not a draft) and read the state again.
+
+  ```sh
+  gh pr ready <PR>
+  gh pr view <PR> --json headRefOid,mergeStateStatus
+  ```
+
+  When it is CLEAN or UNSTABLE, run the merge as a separate command.
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
@@ -128,6 +141,11 @@ locally and find what breaks in combination before merging.
   - If the base or the head branch name differs from what you checked, go back to §1, even when the new base is another
     `release/*`. The stacked tree was built on the old base.
   - If `headRefOid` moved, have the worker report again with the new head.
+  - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
+    returning it to the worker.
+- **Do not add `ready_for_review` to the triggers of the checks for PRs to the release line.** Turning a draft ready right
+  before the merge would start every check again and hold the merge until they finish. Only the admin promotion gate
+  (`.github/workflows/deploy-gate-admin.yaml`) reads the draft state.
 - **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one
   batch. Merge one, have the worker of the next one take in the line, then merge that one.
 - For a PR that went DIRTY by conflicting with a PR merged before it, ask the worker to take in the line, and put it in
@@ -231,7 +249,8 @@ is no reason for them to wait on each other). For each env, do the following.
   or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.
 - If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
   commit body, reopen it and comment.
-- Check the signal ledger, and tell the worker who handed the PR over the result of the merge or promotion.
+- Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
+  stamps the merge time on that answer. Tell it the result of a promotion separately.
 - Take stock of newly filed issues and sort them (`/cluster-lead` §2.2).
 
 ## 6. Waiting mechanisms

@@ -34,10 +34,12 @@ at the end.
 
 | Event | What to do |
 | --- | --- |
-| A worker's `merge 可` | Put it in the queue (§4). Update the state in the ledger's assignments |
+| A worker's `merge 可` | Check it (§4), answer `受領` or `差し戻し（<理由>）`, and update the state in the ledger's assignments |
+| A worker's `取り下げ` | If it is already merged, answer `merge 済`. Otherwise take the PR out of the queue and answer `差し戻し（取り下げ）`. PRs whose body says they come after it leave the queue too: tell each of their workers they stay `受領`, waiting for that PR, and check them again (§4) after it is merged |
 | A worker asks for a judgment | Use §3 to sort deciding yourself from raising to the owner |
 | A worker's plan | Approve it under §2.3 |
 | A merge or promotion completes | Check the signal ledger and notify the waiting windows (§6). Confirm the issues that should close |
+| A worker reports an interrupt (the owner typed in its window) | Copy the owner's words into the ledger, check them against the other workers' assignments, and tell those affected |
 | A worker's hands are free | Hand over the next task (§2.1) |
 | An instruction from the owner | If it concerns every worker, relay it to all of them in the original words and copy it into the ledger |
 
@@ -100,7 +102,8 @@ PR body.
   ADR, the lead may approve it.
 - **Relay the owner's answers and your own judgment under separate headings** (`/cluster-worker` §4). A judgment of yours
   under the owner's heading would pass a human gate.
-- **A question with no standing answer** (a row of the `/cluster-bootstrap` §2 table the owner did not answer in 1.4)
+- **A question with no standing answer** (a "standing answer" row of the `/cluster-bootstrap` §2 table that the owner did
+  not answer in 1.4)
   is raised to the owner every time it comes up.
 - **ADR wording** is put forward by the worker before commit (the paragraph after `/cluster-worker` §2). The lead raises
   it to the owner and waits for approval.
@@ -117,7 +120,7 @@ cluster whose ledger has no such answer, ask the owner before merging. **Only th
 in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. The skeleton is as follows.
 
 1. On receiving `merge 可`, check before queueing — the head SHA, the base (the live release line), a freshly fetched CI list, whether the declared
-   required checks reported on that PR, the impl and test review records (or "skipped, with estimate"), commits after
+   required checks reported on that PR, a record for each of impl and test that meets `/cluster-worker` §5, commits after
    the last review, a scan of the public wording.
 2. **Confirm no promotion is running.** If one is, only receive and line up the PRs, and wait for the promotion to end.
 3. **Stack the queued PRs locally on top of the live release line**, and run the generated-output checks and the
@@ -125,11 +128,13 @@ in `.claude/skills/cluster-lead/references/merge-and-promotion.md` §1 and §2. 
    is BLOCKED only by rows of a cancelled sibling run is not returned to the worker; the lead reruns it
    (`/cluster-worker` §3).
 4. Merge one after another without re-taking-in (update-branch), re-reading each PR's head and base right before its
-   merge. Verifying the combination is the job of the line's
+   merge, then turning the draft ready. Verifying the combination is the job of the line's
    verification after merge.
-5. After the merge: see whether the issues that should close have closed, check the signal ledger, and tell the worker
-   who handed it over the result.
+5. After the merge: see whether the issues that should close have closed, check the signal ledger, and answer the worker
+   who handed it over with `merge 済`.
 
+- **Answer every `merge 可` with the PR number and one of the three words of `/cluster-worker` §3** (`受領`, `差し戻し（<理由>）`, `merge 済`). A
+  worker does not push while it holds `受領`, so asking it to take in the line is a `差し戻し`.
 - If CI is green, merge into the release line without waiting for the promotion-stage checks — those checks belong to
   the promotion stage.
 - Handle rows of a cancelled sibling run by the rule in `/cluster-worker` §3. If a PR stays BLOCKED because of such
@@ -167,6 +172,7 @@ A stopped window sends nothing, so the lead cannot see it. Agreed waits drop out
   leading to the failure of replying in English as is. Put the answer first, and do not repeat history that is already
   approved.
 - The etiquette for messaging workers is `/cluster-bootstrap` 1.6.
+- When reporting a merge to the owner, add the `レビュー:` line of the worker's report (`/cluster-worker` §3).
 - At breaks (on receiving a head, on merge), output one block of summary the owner can use for /compact in this window
   — assignments, branches, heads, what remains, decisions, what is undecided.
 - The rules for what goes on a public surface are owned by `/cluster-worker` §7. They also apply to issue comments the

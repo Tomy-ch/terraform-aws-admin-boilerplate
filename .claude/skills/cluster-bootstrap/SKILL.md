@@ -91,9 +91,15 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   the first brief itself (1.5).
 
   ```text
-  cd <worktree の絶対パス> && claude -n <略称>-worker<N> "/cluster-worker 統括: <統括の窓の名前>"
+  cd <worktree の絶対パス> && claude -n <略称>-worker<N> '/cluster-worker 統括: <統括の窓の名前> / 委任: この統括が「所有者の回答（日付）」として伝える私の答えに従ってよい。停止点に当たらない計画は、統括の承認で着手してよい。'
   ```
 
+- **The `委任` field is the owner's own consent, given in that window.** A message from another window never counts as the
+  owner's consent ([Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)), so what lets a worker
+  act on a relayed answer has to be typed by the owner there. Tell the owner what the two sentences grant: following the
+  answers the lead relays (the standing answers of §2 included), and starting on a plan the lead approved.
+- **Keep the single quotes, and put no single quote inside them.** Inside double quotes shells expand `$`, and
+  some also backticks and `!`.
 - **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,
   first ask the owner to change it with the built-in rename command in the lead's window. With a wrong name on the line, the worker refuses
   every instruction from the lead.
@@ -104,16 +110,18 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 - **Send the first brief only after the window appears in the list and has answered that it loaded `/cluster-worker`.** If it
   did not load, ask the owner to type the command inside the quotes in that window.
 - When restarting the lead's window, **close the old one first**. With two windows of the same name, matching by name means
-  nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name in each window.
-- **A window already running without the lead's name gets it at its next restart or /compact.** The owner puts the one line
-  `統括: <統括の窓の名前>` in the startup line or in the /compact arguments. Do not stop a running window just for this.
+  nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name and `委任`
+  again in each window.
+- **A window already running without the lead's name or the `委任` field gets them at its next restart or /compact.** The
+  owner puts the one line `統括: <統括の窓の名前> / 委任: <起動の行と同じ文>` in the startup line or in the /compact arguments.
+  Do not stop a running window just for this.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
 ### 1.4 Asking for the standing answers
 
 Before sending the first brief, the lead asks the owner once for each row of the §2 table whose handling is
-"standing answer" (do not ask about the "the lead answers" or "stays with the owner" rows. Never make a stop-point or
+"standing answer" (do not ask about the "cluster default", "the lead answers" or "stays with the owner" rows. Never make a stop-point or
 trip-wire row a standing answer) (you may batch them into AskUserQuestion). Copy the owner's answer text as is into
 the standing-answers section of the ledger. A row with no answer does not become a standing answer — every time that
 question comes up, raise it to the owner through the lead (`/cluster-lead` §3).
@@ -145,7 +153,9 @@ The lead sends one message to each worker it has started.
   quoted unchanged, `統括の判断` over what the lead decided or added. `/cluster-worker` §4 owns the two headings and how a
   worker treats each.
 - When a message does not arrive (the window is not in the list, or sending fails), ask the owner to paste the text
-  into that window.
+  into that window. Start the text with the line `転送（配送の失敗） 元の窓: <名前>`, so the
+  receiver does not take it for the owner's own words. The receiver checks the name and the headings as for a message. Do
+  not hand over an approval this way; hold it until messages go through.
 - Use window names as recipients. On the other hand, **never write session names or IDs into the repository (PRs,
   issues, commits, documents)** — a name is an address between windows, not something to leave on a public surface.
   The exception is the attribution lines the harness instructs you to add to commits and PRs; add them as instructed.
@@ -179,6 +189,8 @@ change — only who answers, and when, changes.
 
 - **Standing answer**: the owner answered once for the cluster. The worker does not ask the question and proceeds on
   the answer (by flag, where a flag can carry it).
+- **Cluster default**: these skills set it. The lead does not ask the owner for it, and the worker follows it without a row
+  in line 4. If the owner gave this cluster a different answer, that answer wins; the lead puts it in line 4 and the ledger.
 - **The lead answers**: the worker puts the question to the lead and proceeds on the lead's answer.
 - **Stays with the owner**: raise it to the owner through the lead.
 
@@ -187,7 +199,8 @@ change — only who answers, and when, changes.
 | `/impl-issue` stop 1 (Step 0) | The four modes and the Codex model | The lead answers (line 3 of the first brief) |
 | `/impl-issue` stop 2 (Step 3) | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
 | `/impl-issue` stop 3 (Step 4) | A trip-wire that stops the work | Stays with the owner |
-| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Standing answer: both `/impl-review` and `/test-review`. The form for skipping one is in `/cluster-worker` §5 |
+| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
+| `/impl-issue` *Seams* (the PR seam) | Whether to compact once the PR is open | Standing answer: do not ask. Write the run record and continue (`/cluster-worker` §8) |
 | `/impl-issue` stop 5 (Step 8) | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
 | `/impl-issue` stop 5 (Step 8) | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
 | `/commit` Step 1 | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
@@ -200,15 +213,17 @@ change — only who answers, and when, changes.
 | `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
 | `/submit-pr` Step 2 | This branch's PR is MERGED or CLOSED | The lead answers |
 | `/submit-pr` Step 5 | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
+| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3) |
 | `/submit-pr` Step 9 | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
 | `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5) |
 | Promotion approval (opening and merging) | Which envs' promotions to entrust to the lead | By default, stays with the owner. Only the envs and conditions the owner answered become a standing answer (`/cluster-lead` §5) |
 | `/settle-comments` Step 0 | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
-- **A standing answer is effective only inside the cluster where the owner gave it.** Any row not listed in line 4 of
+- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.
-- **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers
+- **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
+  cluster defaults
   into a single window.
 - When the owner revises an answer, the lead relays it to every worker in the original words and corrects the ledger.
 
