@@ -235,12 +235,18 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
 - **Their `pull_request` trigger, and their `push` trigger if line verification waits for them, are only the generated ones.** The workflow of a check that starts itself places these only between the check-triggers markers ("Pull Request gate").
   The checks a grouping workflow starts trigger on neither.
   A `schedule` trigger, and the `push` trigger of a check line verification does not wait for (code scanning after a merge to a protected branch, etc.), may be held by the workflow itself
-- **A job `if:` may be placed only when its value is exactly `always()`.** If a check's workflow skips a job on its own condition,
+- **A job `if:` may be placed only when its value is exactly `always()`,** except in the job `comment` below. If a check's workflow skips a job on its own condition,
   the run ends in success without checking. `always()` is a condition on the side that runs the job and creates no skip
   - `report` of `sonarcloud.yaml` has this. It writes scan failures to the Pull Request too, and the event is looked at in the `if:` of the step that writes to the Pull Request <!-- sonarcloud:line -->
 - **A step of a required check does not skip the check by its own condition.** A skipped step does not fail the job, so the run ends in success without checking.
-  A condition on the event is placed only on a step that writes to the Pull Request, and `continue-on-error` only there and on a step that sends SARIF. The permitted terms, and what is not
+  `continue-on-error` is placed only on a step that sends SARIF. The permitted terms, and what is not
   inspected (such as conditions inside the shell of `run:`), are owned by the `required-check-lint/` row of [scripts/README.md](../../scripts/README.md)
+- **In a required check, only the job `comment` writes to the Pull Request.** The jobs that run the check execute code fetched from outside, so their token has no `pull-requests: write`. The check job hands over
+  the status and the title as job outputs and the body as an artifact, and `comment` waits for every other job, downloads the body, and calls `upsert-pr-comment`. It inspects nothing, so it is the one job that skips
+  on its own condition (it runs only on a Pull Request) and the one job with `continue-on-error` (ADR-0603 decision 17). `make required-check-lint` holds it to that shape; a job of that name with any other step is an ordinary check job.
+  A workflow that calls the check still grants `pull-requests: write`, because GitHub does not let a called job exceed its caller; the check jobs do not receive it.
+  If the download itself fails, the comment reads as cut off although the check finished; the verdict of the check is unchanged.
+  On a Pull Request from a fork the token is read-only, so no comment appears and the verdict is unchanged
 - **Only the generated top-level `concurrency` is placed.** The `concurrency` of a workflow that starts itself is generated with its triggers, so that a later start cancels the previous run.
   The group is separated by ref for Pull Requests and pushes and by run for other events, and, for the checks the same run calls again on the removed tree, also by input `remove_samples`.
   The group of a called workflow is evaluated with the caller's `github`. Jobs have no `concurrency`, and a workflow that triggers only on `workflow_call` has no top-level `concurrency` either;
@@ -973,6 +979,7 @@ left a comment, things nobody asked about would pile up and bury the one comment
 
 The verdict is carried by the `status` of `upsert-pr-comment`. Only the string `success` suppresses comment creation;
 any other value — including the empty string a cut-off job leaves — creates a comment.
+In a required check, the job `comment` posts it, not the job that ran the check ("Check workflows").
 
 **Silence is not a report of a fix.** `success` suppresses *creation*, not updates. A check that failed on the previous push
 overwrites its own red comment in place with the green result. The reader learns that the failure was resolved
@@ -981,7 +988,7 @@ in the place where it was reported — not by noticing an absence.
 **The verdict is derived from the positive side.** If a preceding step emits a `status`, pass it; if the clean state is expressed by a count or
 flag, test that value itself (`steps.<id>.outputs.count == '0' && 'success' || 'findings'`).
 Do not test the findings side. The difference shows **when the producing step did not run** —
-the output becomes empty, which is not the clean value, so the check reports instead of falling silent. Written the other way round, every run that ended midway
+the output becomes empty, which is not the clean value (the same holds for a job output handed to `comment`), so the check reports instead of falling silent. Written the other way round, every run that ended midway
 looks like a pass.
 
 ## Job cutoff
@@ -995,7 +1002,8 @@ Actions prepends an implicit `success() &&` to an `if:` that contains no status 
 skips the comment step and leaves no trace on the Pull Request — while `Fail if …` usually has
 `always()`, so the check turns red. **A red with no readable reason is worse than either half.**
 The condition needs `always()` or `cancelled()`. `failure()` does not qualify — it is
-false in a cancelled job.
+false in a cancelled job. The same holds for the `if:` of a job that comments and waits for other jobs with `needs`:
+without it, the failure of the awaited job skips the comment too.
 
 **Absence of the body file is reported as a cutoff, not as a step failure.** A job cut off early does not reach the step that writes the file,
 so absence is the normal shape of exactly the case in which the comment must survive.
@@ -1005,7 +1013,8 @@ stating that the job did not run.
 **Absence is only half of the check, so the caller also passes a cutoff heading.** Many check steps
 stream output to the body file with `tee` and set `title` later from the exit code. A job cut off midway through the check
 leaves **a half-written file**, which the action cannot distinguish from a finished one. The caller
-carries the other half with `${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}`.
+carries the other half with `${{ steps.<id>.outputs.title || '## ⚠️ <check>: CUT OFF (no result produced)' }}`
+(`needs.<job>.outputs.<name>` when another job comments).
 Beware a GitHub expression trap — `cond && '' || X` always becomes `X`. The empty string is falsy, so put the heading on the
 truthy side.
 
@@ -1027,6 +1036,7 @@ yet gets 15 minutes.
 | `go-lint.yaml:go-lint`, `go-lint.yaml:go-fmt-check` | 15 | Same as above (new) |
 | `deploy-gate-<env>.yaml:detect-infra-code`, `plan-gate.yaml:detect-infra-code`, `terraform-apply.yaml:apply-infra-code-gate`, `terraform-apply.yaml:apply-resource-order-check`, `terraform-apply.yaml:apply-layer-check`, `terraform-apply.yaml:apply-root-check` | 15 | Same as above (new) |
 | `removal-gate.yaml:select`, `plan-gate.yaml:select`, `repo-lint.yaml:select` | 10 | No measurable completed run (new). Runs only the change judgment (`make ci-changes`) |
+| The job `comment` of each required check | 10 | No measurable completed run (new). Only downloads the body and posts it. A job of the same work in another workflow took at most 87 seconds in its six most recent runs |
 | `pr-gate.yaml:gate` | 70 | Longer than the 60-minute polling limit of `make ci-gate-poll`, so that the gate reaches its own verdict before the job is cut off |
 | The 3 jobs of `terraform-unlock.yaml` | 15 | Same as above (new). Unlike the apply job, does not call terraform |
 | `terraform-apply.yaml:revert-plan`, `terraform-apply.yaml:revert-push` | 15 | Same as above (new). Does not call terraform |
@@ -1441,7 +1451,8 @@ the fence is added** — a body cut there loses its closing fence.
 - **Do not pass secrets to jobs that comment on PRs.** Secret masking covers only the path by which the runner takes job output
   into the log. Bytes a step writes to a file with `tee` do not go through it, and
   `upsert-pr-comment` reads the body from exactly that file. A value that looked masked in the log lands raw in the published
-  comment. `make pr-comment-secret-lint` fails when anything other than `GITHUB_TOKEN` is passed to a job that uses this action.
+  comment. `make pr-comment-secret-lint` fails when anything other than `GITHUB_TOKEN` is passed to a job that uses this action,
+  or to a job whose artifact such a job downloads by `artifact-ids`.
   The check reads only direct `secrets` references, so it can be bypassed via
   `needs.<job>.outputs` — **what holds is the rule, not the linter.**
 - **`upsert-pr-comment` matches its own comments by the bot author and the leading marker.** In a public repository

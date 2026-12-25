@@ -2010,6 +2010,16 @@ func Test_calledWorkflowFindings(t *testing.T) {
 		})
 	}
 
+	t.Run("結果を書くだけの形の job は、if: と continue-on-error を持ってよい。形を崩せば、どちらも違反", func(t *testing.T) {
+		t.Parallel()
+		src := "on: workflow_call\n" + job + commentSrc("a")
+		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", src), true))
+		got := calledWorkflowFindings(parsed(t, "a.yaml", src+"      - run: make x\n"), true)
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, messages(got), "job `comment` が continue-on-error を持っています")
+		assert.Contains(t, messages(got), "job `comment` の if: が always() ではありません")
+	})
+
 	t.Run("ほかの workflow が呼ばない検査は、workflow_call を持たなくてよい", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, calledWorkflowFindings(parsed(t, "a.yaml", "on:\n  pull_request:\n"+job), false))

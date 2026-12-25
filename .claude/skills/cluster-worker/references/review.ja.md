@@ -4,8 +4,8 @@
 
 `/cluster-worker` §5 の詳細である。3つの主題（`/impl-review`・`/test-review`・`/settle-comments`）とレビューへの
 応答の規律は `AGENTS.md` *レビューの段取り* が持つ。Codex（別の会社のモデル）を追加の finder として走らせる手順は
-`.claude/skills/impl-review/references/codex-reviewer.md` と `.claude/skills/impl-review/references/codex-run.md` が
-持つ。ここに書くのは、クラスタでの掛け方と、回を重ねて分かったことである。
+`local.md` *レビュー* にある（`local.md` は `.claude/skills/cluster-bootstrap/references/local.md`）。
+ここに書くのは、クラスタでの掛け方と、回を重ねて分かったことである。
 
 ## 1. 掛けるもの
 
@@ -24,9 +24,9 @@
 | --- | --- |
 | 低 | 文書・コメント・命名だけ |
 | 通常 | それ以外 |
-| 高 | 権限・検査の判定や免除・アカウントやユースケースの境界またぎ・ADR の決定の変更・大きな差分 |
+| 高 | 権限・検査の判定や免除・`local.md` *レビュー* が名指す境界またぎ・ADR の決定の変更・大きな差分 |
 
-- Codex のモデルの推奨は `.claude/skills/impl-review/references/codex-run.md` §2 が持つ。統括の最初の指示に
+- Codex のモデルの推奨は `local.md` *レビュー* にある。統括の最初の指示に
   モデルの割り当ての上書きがあれば、それに従う。上書きが無ければ、reviewer のモデルは `/impl-review` の自動選択
   （実装者と別のモデル）に任せる。
 - Codex が使用の上限で使えない間は、代わりのレビューで進めてよいかを統括に訊く。代えたら、本文に「別の会社の
@@ -45,16 +45,15 @@
 
 ## 4. Codex に渡すもの
 
-- **入力（指示・差分・文案・ログ）に12桁の数字を入れない**（走査の形は `/cluster-worker` §7）。fixture の ID や lockfile の
+- **入力（指示・差分・文案・ログ）に、`local.md` *公開の文面で探す語* が禁じる値を入れない**（走査の形は `/cluster-worker` §7）。fixture の ID や lockfile の
   ハッシュも当たる。渡す前に当てて伏せる。lockfile は差分から外し、先頭の形だけを渡す。
-- Go のテストで ID の fixture に12桁が要るときは、`"1111"+"1111"+"1111"` のように連結で書く。
 - テストの fixture に資格情報の形の値（URL に埋めた user:pass、キーの形）を書かない。ケース名に token・key・secret と
   長い語を並べない（秘密の走査の generic な規則に当たる）。
 - Codex の木には .git も gh も無い。文書の事実の照合（リリースノートなど）では、issue の一覧・PR の merge・commit の
   件名を写したファイルを作って読ませる。
 - Codex の出力は、呼んだ worktree の `tmp/` の下に落ちる。片付けの前に写す。
 - impl-issue の計画を Codex が起草したとき、Codex は木の外の制約（テストの方針、編集してよい範囲）を見落としやすい。
-  計画のレビューの指示に、`scripts/README.md` の Test Strategy と編集の範囲に照らす観点を入れる。
+  計画のレビューの指示に、テストの方針（`local.md` *レビュー*）と編集の範囲に照らす観点を入れる。
 
 ## 5. 指摘の扱い
 
@@ -102,8 +101,8 @@
 ## 8. 記録
 
 - PR 本文に、impl と test を分けて、範囲・モデル・所見の件数と扱い（CONFIRMED を直した・採らない理由）を書く。
-- スキル（`.claude/skills/`）を直すときは `/manage-skill` を通し、その §4 と Definition of Done の検査
-  （`make ai-skill-lint`・`make ai-adr-lint`・`make ai-md-lint` を exit code で）と description と本体の突き合わせを済ませ、
+- スキル（`.claude/skills/`）を直すときは `/manage-skill` を通し、それが持つ検査
+  （exit code で読む。名前は `local.md` *レビュー*）と description と本体の突き合わせを済ませ、
   本文に書く。Claude 専用でなければ `/sync-ai` で Codex
   側へ写す。受け手の Codex が足した改善は Claude 側へ写し返す。別の agent が同じ worktree を編集している間に
   受け渡しを走らせない。

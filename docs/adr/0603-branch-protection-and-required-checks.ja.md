@@ -131,7 +131,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     どちらかの宣言で走るべき検査は、走るべき検査とし、どちらかの宣言が合否に数える検査は、合否に数える。
     merge の結果の木の宣言に無い検査は、決定18 の印が在れば待たない。
     **検査を走らせるかどうかの条件は宣言だけが持つ。** 各検査の workflow の起動条件は宣言から生成し、検査は
-    自身の起動条件で job を skip しない。gate は、走るべき各検査の結果を、Pull Request の head の commit に対する
+    自身の起動条件で job を skip しない。ただ1つの例外は、何も検査せず、検査の結果を Pull Request へ書くだけの job である。その job は Pull Request のイベントでだけ走り、その結果は run の結論を変えない。gate は、走るべき各検査の結果を、Pull Request の head の commit に対する
     その検査の workflow のファイルの、Pull Request のイベントで起動した run の結論（最も新しい run の最新の試行）で
     受け取る。run の題が示す Pull Request の番号と base が、判定する Pull Request の番号といまの base に一致する run だけを
     数え、ほかはまだ作られていないものとして扱う。
@@ -177,7 +177,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
       宣言に無い workflow が、gate の対象のブランチへの Pull Request で起動しないこと
     - gate と線の検証の job が、run の問い合わせの step だけを持つこと
     - 線の検証（決定37）が受け取る検査の集合が、宣言と両方向で一致すること
-    - 線の検証が結果を受け取る検査の workflow（まとめて起動する検査では、まとめる workflow）は、線への push で path で絞らずに起動し、検査の workflow は自身の条件で job を skip しないこと
+    - 線の検証が結果を受け取る検査の workflow（まとめて起動する検査では、まとめる workflow）は、線への push で path で絞らずに起動し、検査の workflow は自身の条件で job を skip しないこと（結果を Pull Request へ書くだけの job を除く。決定17）
     - 線の検証の context の名前が、ほかのイベントで起動する workflow に無いこと（決定38）
 
 20. 決定19 の検査と gate と線の検証は、宣言そのものを入力とする。どれも独自の一覧を持たない

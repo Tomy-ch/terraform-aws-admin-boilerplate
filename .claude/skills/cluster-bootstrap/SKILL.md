@@ -1,7 +1,7 @@
 ---
 name: cluster-bootstrap
 description: >-
-  Set up, route and wind down an agent cluster for this repository — one lead session (統括) plus several worker sessions, each a separate Claude Code window in its own git worktree, talking through cross-session messages. It sizes and names the workers, creates one worktree per worker, writes the first brief each worker receives (including the owner's standing answers to the questions other skills would ask), opens the lead's ledger, and tells every window which skill to load next: the lead goes on to `/cluster-lead`, each worker to `/cluster-worker`. It also holds the lead's wind-down procedure. Use it when the user wants to start, grow, shrink or close a cluster — 「クラスタを立ち上げて」「worker を増やして」「worker を畳んで」「窓を片付けて」. Do NOT use it for the lead's day-to-day running (`cluster-lead`) or for how a worker implements and reports (`cluster-worker`); a single session working one issue needs no cluster (`impl-issue`).
+  Set up, route and wind down an agent cluster — one lead session (統括) plus several worker sessions, each a separate Claude Code window in its own git worktree. It sizes and names the workers, creates their worktrees, writes each worker's first brief with the owner's standing answers, opens the lead's ledger, tells every window which skill to load next (`/cluster-lead` or `/cluster-worker`), and holds the wind-down procedure. Use it to start, grow, shrink or close a cluster — 「クラスタを立ち上げて」「worker を増やして」「worker を畳んで」「窓を片付けて」. Do NOT use it for the lead's day-to-day running (`cluster-lead`), for how a worker implements and reports (`cluster-worker`), or for a single session working one issue (`impl-issue`).
 ---
 
 # Cluster Bootstrap
@@ -9,6 +9,10 @@ description: >-
 This skill is the **entry point** for work split across several sessions. It sets the cluster up, hands each window
 the next skill to read, and winds the cluster down at the end. Day-to-day running is not here — the lead has
 `/cluster-lead` and each worker has `/cluster-worker`. The rules of `AGENTS.md` and the ADRs are not restated here.
+
+**`local.md`** (`.claude/skills/cluster-bootstrap/references/local.md`) holds everything specific to this repository. The three
+cluster skills and their references point to it by section name. A section that says `無し` adds nothing: skip only
+what would come from it, and still do the rest of the text that points to it. An italic name after `AGENTS.md` means the section that `local.md` *AGENTS.md sections* gives for it.
 
 ## Contract
 
@@ -23,11 +27,12 @@ the next skill to read, and winds the cluster down at the end. Day-to-day runnin
 
 | Who | Owns |
 | --- | --- |
-| Owner (human) | Policy and stop-point decisions, AWS writes, break-glass and local apply, applying repository settings, reading what only the console shows, the standing answers (§2) |
-| Lead | Assignment, plan approval, judgment (the first call on whether to raise to the owner), merge, watching promotion and apply, AWS reads, arranging the owner's manual steps, records, collecting know-how |
+| Owner (human) | Policy and stop-point decisions, the steps of `local.md` *Owner's manual steps*, reading what only the console shows, the standing answers (§2) |
+| Lead | Assignment, plan approval, judgment (the first call on whether to raise to the owner), merge, watching promotion, the reads of `local.md` *Owner's manual steps*, arranging the owner's manual steps, records, collecting know-how |
 | Worker | Implementation, tests, arranging reviews, commit, push and opening the PR, chasing the PR's CI, taking in the release line (resolving conflicts) |
 
-- Agents (the lead and workers alike) do not apply, do not use break-glass, and do not cross a trip-wire. When they
+- Agents (the lead and workers alike) do not do what `local.md` *Owner's manual steps* leaves to the owner, and do not cross a
+  trip-wire. When they
   hit one, they stop and raise it to the owner (`AGENTS.md` *Trip-wires*).
 - The rule that a worker asks the lead instead of the owner is owned by `/cluster-worker` §4.
 
@@ -51,32 +56,30 @@ cluster.
   fewer create serial waiting.
 - **Local load sets the ceiling** (one heavy check and one Codex run at a time per window. `/cluster-worker` §6).
 - The lead's attention (the merge queue and the signals) also limits the number.
-- **Prefix window names with an abbreviation of the repository**: `<略称>-統括` for the lead and `<略称>-worker<N>` for a
+- **Prefix window names with the abbreviation of the repository** (`local.md` *Names*): `<略称>-統括` for the lead and `<略称>-worker<N>` for a
   worker. Several clusters can run on one machine, and bare names then collide. Inside a message, "worker<N>" is enough.
 
 ### 1.2 Where the lead works, and the workers' worktrees
 
 - **The lead also works in its own worktree.** The owner's main checkout is the owner's workplace; do not switch
-  branches there (checking out a protected branch is trip-wire 7). The only thing you may run from the main checkout is
+  branches there (checking out a protected branch is a trip-wire). The only thing you may run from the main checkout is
   `git worktree add`.
 - **At startup, place each worker's worktree detached at the head of the live release line.** The worker cuts the
   working branch at assignment time (step 1 of `/cluster-worker` §2). Keep one way of cutting it.
 
-The lead runs the following from its own worktree. Worktrees live under .claude/worktrees directly below the main
-checkout. Against the main checkout, run nothing but fetch and `git worktree add` (except step 4 of §4 when winding
+The lead runs the following from its own worktree. `local.md` *Workspace* has the place of the worktrees and what to prepare
+in a new one. Against the main checkout, run nothing but fetch and `git worktree add` (except step 4 of §4 when winding
 down).
 
 ```sh
 ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-BASE=$(make -s base-branch)
+BASE=<線>   # local.md の Names の命令で得る
 test -n "$BASE" || { echo "線を解決できない（fetch を疑う）"; exit 1; }
 git -C "$ROOT" fetch origin "$BASE"
-git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$BASE"
+git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 ```
 
-- Get the line's name from `make base-branch`. GitHub's default branch can lag behind.
-- Running `git fetch origin` across everything while a promotion is running can fail on the deployment branch ref
-  with "cannot lock ref". Fetch only the lines you need.
+- Get the line's name with the command in `local.md` *Names*. Fetch only the lines you need.
 - **`tmp/` in each worktree is a real, gitignored directory inside that worktree.** Do not make it a symlink to somewhere
   outside: a write outside the working directory raises a permission prompt, and with nobody there to answer it the
   window stops. The check is step 2 of `/cluster-worker` §1. The lead runs the same check in its own worktree before opening
@@ -98,6 +101,8 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
   owner's consent ([Cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)), so what lets a worker
   act on a relayed answer has to be typed by the owner there. Tell the owner what the two sentences grant: following the
   answers the lead relays (the standing answers of §2 included), and starting on a plan the lead approved.
+- **To let the consent cover edits of `AGENTS.md`, `CLAUDE.md` or the settings files, the `委任` text names them.** The line above
+  does not, so neither a relayed answer nor the lead's approval of a plan is enough for them. When such an edit comes up, the owner decides whether to add it at the next restart or /compact.
 - **Keep the single quotes, and put no single quote inside them.** Inside double quotes shells expand `$`, and
   some also backticks and `!`.
 - **Write the lead window's actual name on the line.** The list of live windows shows it. If it is not in the form of 1.1,
@@ -196,30 +201,31 @@ change — only who answers, and when, changes.
 
 | Skill and step | Question | Handling in the cluster |
 | --- | --- | --- |
-| `/impl-issue` stop 1 (Step 0) | The four modes and the Codex model | The lead answers (line 3 of the first brief) |
-| `/impl-issue` stop 2 (Step 3) | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
-| `/impl-issue` stop 3 (Step 4) | A trip-wire that stops the work | Stays with the owner |
-| `/impl-issue` stop 4 (Step 7) and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
+| `/impl-issue`, confirming the modes | The modes and the Codex model | The lead answers (line 3 of the first brief) |
+| `/impl-issue`, approving the plan | Plan approval | The lead answers (for every plan). Stays with the owner only when the plan hits a stop point |
+| `/impl-issue`, implementing | A trip-wire that stops the work | Stays with the owner |
+| `/impl-issue`, the review, and `AGENTS.md` *Review arrangement* | Which review skills to run | Cluster default: `/cluster-worker` §5 |
 | `/impl-issue` *Seams* (the PR seam) | Whether to compact once the PR is open | Standing answer: do not ask. Write the run record and continue (`/cluster-worker` §8) |
-| `/impl-issue` stop 5 (Step 8) | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
-| `/impl-issue` stop 5 (Step 8) | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
-| `/commit` Step 1 | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
-| `/commit` Step 4 | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
-| `/commit` Step 5 | How to back out of a failure | The lead answers |
-| `/commit` Step 6 | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
-| `/impl-review` Step 0 | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
-| `/test-review` First Step (Resolve Scope) | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
-| `/submit-pr` Step 1 | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
-| `/submit-pr` Step 2 | The base of a new PR | Standing answer: the live release line |
-| `/submit-pr` Step 2 | This branch's PR is MERGED or CLOSED | The lead answers |
-| `/submit-pr` Step 5 | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
-| `/submit-pr` Step 5 | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §2.3) |
-| `/submit-pr` Step 9 | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
-| `/impl-issue` Step 9 | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-and-promotion.md` §5) |
-| Promotion approval (opening and merging) | Which envs' promotions to entrust to the lead | By default, stays with the owner. Only the envs and conditions the owner answered become a standing answer (`/cluster-lead` §5) |
-| `/settle-comments` Step 0 | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
+| `/impl-issue`, from the PR to the merge | Handling a failed gate | Standing answer: the worker reads the cause and fixes it |
+| `/impl-issue`, from the PR to the merge | The merge itself | Standing answer: the worker does not merge; it returns `merge 可`, and the lead merges after the checks in `/cluster-lead` §4 |
+| `/commit`, the pre-flight checks | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
+| `/commit`, proposing the grouping | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
+| `/commit`, executing each commit | How to back out of a failure | The lead answers |
+| `/commit`, the verification at the end | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
+| `/impl-review`, confirming the scope | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
+| `/test-review`, resolving the scope | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
+| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
+| `/submit-pr`, detecting the PR and its base | The base of a new PR | Standing answer: the live release line |
+| `/submit-pr`, detecting the PR and its base | This branch's PR is MERGED or CLOSED | The lead answers |
+| `/submit-pr`, confirming with the user | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
+| `/submit-pr`, confirming with the user | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
+| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
+| `/impl-issue`, closing out | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §3) |
+| `/settle-comments`, confirming the scope | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
 
+- The first column names a step by what it does, because step numbers differ between repositories.
+- The rows of `local.md` *Rows added to the standing answers* are part of this table.
 - **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
   the first brief goes to the lead.
 - **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
@@ -244,8 +250,8 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 2. In the same round, ask for know-how collection (`/cluster-lead` §9). When a window closes, the know-how in its
    context is lost.
 3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure (copy the records to
-   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, delete the
-   compose network, report). The worker does not invoke this skill.
+   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, do the
+   steps of `local.md` *Steps added to the cleanup*, report). The worker does not invoke this skill.
 4. On receiving the report, the lead removes that worker's worktree and branch from its own worktree. A worker is
    inside its own worktree, so it cannot remove it itself. Remove only on one of these two reports:
    - `退避完了（<写した先>）`: **first look at the copy with `ls -A <写した先>`. If it is empty or missing, do not remove the
@@ -256,15 +262,15 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 
    ```sh
    ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
-   BASE=$(make -s base-branch)
+   BASE=<線>
    git -C "$ROOT" fetch origin "$BASE"
-   git -C "$ROOT" worktree remove "$ROOT/.claude/worktrees/<name>"
+   git -C "$ROOT" worktree remove "<worktree の絶対パス>"
    git -C "$ROOT" merge-base --is-ancestor <branch> "origin/$BASE" && git -C "$ROOT" branch -D <branch>
    ```
 
    When `worktree remove` refuses with "modified or untracked files", check the contents with
-   `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (`.mise/` and the
-   like) and a `tmp/` that passed the check above (its copy is there, or it was reported as `保存対象なし`), remove it with
+   `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (such as those in `local.md` *Steps added to
+   the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was reported as `保存対象なし`), remove it with
    `--force`. If anything else remains, do not remove it; return it
    to the worker. When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm
    it is an ancestor of the line, then delete it with `-D`.
