@@ -182,13 +182,18 @@ func Test_run(t *testing.T) {
 		for _, mode := range []string{"apply", "check"} {
 			t.Run(mode+": "+tc.name, func(t *testing.T) {
 				t.Parallel()
-				root := soundTree(t, tc.readme)
+				// apply では正本の go/ の区間を空にし、正本に書く必要がある状態で訳の誤りに当てる。
+				readme := tc.readme
+				if mode == "apply" {
+					readme = strings.Replace(readme, goTable, "", 1)
+				}
+				root := soundTree(t, readme)
 				writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
 
 				err := run([]string{mode}, root, &bytes.Buffer{})
 				require.ErrorIs(t, err, errRegion)
 				assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
-				assert.Equal(t, tc.readme, readReadme(t, root))
+				assert.Equal(t, readme, readReadme(t, root))
 				ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
 				require.NoError(t, err)
 				assert.Equal(t, tc.translation, string(ja))
