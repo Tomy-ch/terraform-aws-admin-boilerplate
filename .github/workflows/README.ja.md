@@ -229,15 +229,20 @@ workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）�
 - **job の `if:` は値がちょうど `always()` のものだけを置ける。** 検査の workflow が job を自身の条件で skip
   すると、検査しないまま run が成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
   - `sonarcloud.yaml` の `report` がこれを持つ。走査の失敗も Pull Request へ書くためで、イベントは Pull Request へ書く step の `if:` で見る <!-- sonarcloud:line -->
+- **required の検査の step は、自身の条件で検査を飛ばさない。** 飛んだ step は job を落とさないので、検査しないまま run が成功で終わる。
+  イベントの条件は Pull Request へ書く step だけに、`continue-on-error` はその step と SARIF を送る step だけに置く。許す項と、
+  見ないもの（`run:` の shell の中の条件など）は、[scripts/README.md](../../scripts/README.md) の `required-check-lint/` の行が持つ
 - **生成した最上位の `concurrency` だけを置く。** 自身で起動する workflow の `concurrency` は、後の起動が前の run を取り消すよう、起動の条件と一緒に生成する。
   group は、Pull Request と push では ref で、ほかのイベントでは run で分け、同じ run が取り除いた後の木でもう一度呼ぶ検査では入力 `remove_samples` でも分ける。
   呼ばれた workflow の group は呼び手の `github` で評価される。job は `concurrency` を持たず、`workflow_call` だけで起動する workflow は最上位の `concurrency` も持たない。
   その run の取り消しは呼び手の group が担う
 - **取り除いた後の木でも呼ばれる。** `removed-tree-verify.yaml` が入力 `remove_samples: true` で呼ぶ workflow は、checkout のすべての直後に取り除きの差分を当てる step を持ち、その回は Pull Request へ結果を書かず、artifact の名前を入力で分ける。呼ぶ検査と除外は `scripts/lib/removedtree` が持ち、形は `required-check-lint` が見る（[scripts/README.md](../../scripts/README.md) の `lib/removedtree/` の行） <!-- remover:line -->
 - **既定ブランチの code scanning は、線への push の run が更新する。** 既定ブランチは線のどれかである。code scanning へ SARIF を
-  送る workflow は、自身の `push` に線を path で絞らずに含む。ほかの workflow に呼ばれることは数えない。線の検証が待つ検査なら、
+  送る workflow は、自身の `push` に線を path で絞らずに含む。ほかの workflow に呼ばれることは数えない。送信の失敗を許すのは
+  Pull Request だけにする（`continue-on-error: ${{ github.event_name == 'pull_request' }}`）。code scanning の障害で merge を止めず、ほかの起動では run を落として、
+  既定ブランチの所見が古いことを見えるようにする。障害の間は線の検証が赤いままで、昇格は待つ。線の検証が待つ検査なら、
   送る step とそれを持つ job の `if:`（送る composite action の中で送信へ至る step のものを含む）は、イベントと ref を条件にしない
-  決まった項（runner の準備の成否・`always()`・`with.sarif_file` と同じパスの SARIF のファイルの有無）だけで書き、
+  決まった項（runner の準備の成否・`always()`）だけで書き —— SARIF のファイルの有無は条件にせず、無ければ送信を落とす ——、
   送る job の実効の permissions（job に無ければ workflow のもの）は `security-events: write` を持つ。その検査は、このリポジトリの SARIF を送る reusable workflow を呼ばず、まとめて起動もしない。ただし、起動が
   <!-- github-code-security:replace-begin -->
   `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflow（週次の走査の `codeql.yaml` など）は、既定ブランチの code scanning を週に1度更新する

@@ -227,8 +227,8 @@ jobs:
 
       # github-code-security:begin
       - name: Upload Checkov SARIF to code scanning
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/checkov/out/results_sarif.sarif') != ''
-        continue-on-error: true
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: tmp/checkov/out/results_sarif.sarif

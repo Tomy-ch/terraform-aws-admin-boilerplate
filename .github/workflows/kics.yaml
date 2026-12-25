@@ -227,8 +227,8 @@ jobs:
 
       # github-code-security:begin
       - name: Upload KICS SARIF to code scanning
-        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && hashFiles('tmp/kics/out/results.sarif') != ''
-        continue-on-error: true
+        if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: tmp/kics/out/results.sarif
