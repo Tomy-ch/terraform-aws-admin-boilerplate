@@ -1,0 +1,165 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// runsServer は、workflow runs の API の形で runs を per_page ごとに返す試しの server。handler が nil でなければ、それで
+// 応答を差し替える。
+func runsServer(t *testing.T, runs []wfRun, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/repos/o/r/actions/runs", r.URL.Path)
+		assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+		assert.Equal(t, headSHA, r.URL.Query().Get("head_sha"))
+		assert.Equal(t, "pull_request", r.URL.Query().Get("event"))
+		if handler != nil {
+			handler(w, r)
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		per, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+		from, to := min((page-1)*per, len(runs)), min(page*per, len(runs))
+		w.Header().Set("X-RateLimit-Remaining", "321")
+		w.Header().Set("X-RateLimit-Reset", "2000000")
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"total_count": len(runs), "workflow_runs": runs[from:to]}))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func Test_ghRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("全頁を読み、rate limit の残りを返す", func(t *testing.T) {
+		t.Parallel()
+		var all []wfRun
+		for i := range runsPerPage + 5 {
+			all = append(all, done(int64(i+1), fmt.Sprintf(".github/workflows/w%d.yaml", i), "success"))
+		}
+		srv := runsServer(t, all, nil)
+		got, rate, err := ghRuns(srv.Client(), srv.URL, "o/r", "tok")(context.Background(), headSHA, "pull_request")
+		require.NoError(t, err)
+		assert.Equal(t, all, got)
+		assert.Equal(t, rateInfo{remaining: 321, reset: time.Unix(2000000, 0)}, rate)
+	})
+
+	t.Run("run が0件なら空を返す", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, []wfRun{}, nil)
+		got, _, err := ghRuns(srv.Client(), srv.URL, "o/r", "tok")(context.Background(), headSHA, "pull_request")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, c := range map[string]struct {
+		status int
+		header map[string]string
+		body   string
+		want   error
+	}{
+		"403 で Retry-After を持てば errRateLimited": {http.StatusForbidden, map[string]string{"Retry-After": "30"}, `{}`, errRateLimited},
+		"429 で残りが0なら errRateLimited":            {http.StatusTooManyRequests, map[string]string{"X-RateLimit-Remaining": "0"}, `{}`, errRateLimited},
+		"403 で待ちを決められなければ errRunsAPI":           {http.StatusForbidden, nil, `{"message": "x"}`, errRunsAPI},
+		"500 は errRunsAPI":                      {http.StatusInternalServerError, nil, `x`, errRunsAPI},
+		"本文が JSON でなければ errRunsAPI":             {http.StatusOK, nil, `{`, errRunsAPI},
+		"workflow_runs が無ければ errRunsAPI":        {http.StatusOK, nil, `{"total_count": 0}`, errRunsAPI},
+		"total_count が無ければ errRunsAPI":          {http.StatusOK, nil, `{"workflow_runs": []}`, errRunsAPI},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+				for k, v := range c.header {
+					w.Header().Set(k, v)
+				}
+				w.WriteHeader(c.status)
+				_, _ = w.Write([]byte(c.body))
+			})
+			_, _, err := ghRuns(srv.Client(), srv.URL, "o/r", "tok")(context.Background(), headSHA, "pull_request")
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	t.Run("Retry-After の長さを待ちにする", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Retry-After", "45")
+			w.WriteHeader(http.StatusForbidden)
+		})
+		_, _, err := ghRuns(srv.Client(), srv.URL, "o/r", "tok")(context.Background(), headSHA, "pull_request")
+		var limited rateLimitedError
+		require.ErrorAs(t, err, &limited)
+		assert.Equal(t, 45*time.Second, limited.retryAfter)
+	})
+
+	t.Run("届かなければ errRunsAPI", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, nil)
+		srv.Close()
+		_, _, err := ghRuns(srv.Client(), srv.URL, "o/r", "tok")(context.Background(), headSHA, "pull_request")
+		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
+func Test_ghRunsPage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("頁の run と総数を返す", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, []wfRun{done(1, wfA, "success")}, nil)
+		got, total, _, err := ghRunsPage(context.Background(), srv.Client(), srv.URL+"/", "o/r", "tok", headSHA, "pull_request", 1)
+		require.NoError(t, err)
+		assert.Equal(t, 1, total)
+		assert.Equal(t, []wfRun{done(1, wfA, "success")}, got)
+	})
+}
+
+func Test_readRate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("値が無ければ残りは -1", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, rateInfo{remaining: -1}, readRate(http.Header{}))
+	})
+
+	t.Run("残りと reset を読む", func(t *testing.T) {
+		t.Parallel()
+		h := http.Header{}
+		h.Set("X-RateLimit-Remaining", "5")
+		h.Set("X-RateLimit-Reset", "10")
+		assert.Equal(t, rateInfo{remaining: 5, reset: time.Unix(10, 0)}, readRate(h))
+	})
+}
+
+func Test_retryWait(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		h    http.Header
+		rate rateInfo
+		want time.Duration
+		ok   bool
+	}{
+		"Retry-After を優先する":    {http.Header{"Retry-After": {"7"}}, rateInfo{remaining: 0}, 7 * time.Second, true},
+		"残りが0なら1分":             {http.Header{}, rateInfo{remaining: 0}, time.Minute, true},
+		"どちらも無ければ待ちを決めない":      {http.Header{}, rateInfo{remaining: -1}, 0, false},
+		"負の Retry-After は使わない": {http.Header{"Retry-After": {"-1"}}, rateInfo{remaining: 3}, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := retryWait(c.h, c.rate)
+			assert.Equal(t, c.ok, ok)
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
