@@ -196,32 +196,46 @@ func scanWorkflow(file, source string) secretScan {
 
 	var findings []lintreport.Finding
 	for _, job := range commenting {
-		for _, line := range job.Lines {
-			for _, ref := range secretReferences(line) {
-				findings = append(findings, lintreport.Finding{
-					File: file, Line: ref.number,
-					Message: fmt.Sprintf(
-						"job `%s` は %s を使うため %s を渡せません"+
-							"（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）",
-						job.ID, commentAction, describeSecret(ref.name)),
-				})
-			}
-		}
+		findings = append(findings, jobFindings(file, job)...)
 	}
 
 	if len(commenting) > 0 {
-		for _, line := range split.Preamble {
-			for _, ref := range secretReferences(line) {
-				findings = append(findings, lintreport.Finding{
-					File: file, Line: ref.number,
-					Message: fmt.Sprintf(
-						"workflow 全体に及ぶ %s は %s を使う job にも届きます"+
-							"（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）",
-						describeSecret(ref.name), commentAction),
-				})
-			}
-		}
+		findings = append(findings, preambleFindings(file, split.Preamble)...)
 	}
 
 	return secretScan{found: true, findings: findings, commentingJobs: len(commenting)}
+}
+
+// jobFindings は、コメント投稿 job の本文にある secret 参照を、行の順の違反として返します。
+func jobFindings(file string, job workflow.Job) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, line := range job.Lines {
+		for _, ref := range secretReferences(line) {
+			findings = append(findings, lintreport.Finding{
+				File: file, Line: ref.number,
+				Message: fmt.Sprintf(
+					"job `%s` は %s を使うため %s を渡せません"+
+						"（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）",
+					job.ID, commentAction, describeSecret(ref.name)),
+			})
+		}
+	}
+	return findings
+}
+
+// preambleFindings は、jobs: の外側の行にある secret 参照を、コメント投稿 job へ届く違反として行の順に返します。
+func preambleFindings(file string, preamble []workflow.Line) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, line := range preamble {
+		for _, ref := range secretReferences(line) {
+			findings = append(findings, lintreport.Finding{
+				File: file, Line: ref.number,
+				Message: fmt.Sprintf(
+					"workflow 全体に及ぶ %s は %s を使う job にも届きます"+
+						"（マスキングは tee したファイルに効かず、生値が Pull Request のコメントに載ります）",
+					describeSecret(ref.name), commentAction),
+			})
+		}
+	}
+	return findings
 }

@@ -19,6 +19,12 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// policyVersion は、IAM の policy の文書の Version。
+const policyVersion = "2012-10-17"
+
+// stackSetLabel は、残りと消し損ねを名指す StackSet の行の接頭辞。
+const stackSetLabel = "StackSet "
+
 // stack-instance-region-probe は、管理アカウントの apply-identity の role の、stack instance の操作の文
 // （usecases/deployment-identity/internal/github-oidc/policies.tf の ManageMemberRoleStackInstances と
 // LimitMemberRoleStackInstanceRegions）が、UpdateStackInstances の実際の要求で region を限るかを実測する
@@ -153,7 +159,7 @@ func stackSetArns(partition, account, region, stackSet string) []string {
 // type の ARN の region を問わない形にする（条件だけが region を限るかを見る対照）。
 func targetPolicy(partition, account, region, typeRegion, stackSet string) string {
 	return mustJSON(map[string]any{
-		"Version": "2012-10-17",
+		"Version": policyVersion,
 		"Statement": []map[string]any{
 			{"Sid": "ManageMemberRoleStackInstances", "Effect": "Allow", "Action": stackInstanceActions, "Resource": stackSetArns(partition, account, region, stackSet)},
 			{
@@ -171,7 +177,7 @@ func targetPolicy(partition, account, region, typeRegion, stackSet string) strin
 // allowPolicy は、認可を通る側の対照。probe の StackSet と、region を問わない type の ARN だけに、更新だけを許す。
 func allowPolicy(partition, account, region, stackSet string) string {
 	return mustJSON(map[string]any{
-		"Version": "2012-10-17",
+		"Version": policyVersion,
 		"Statement": []map[string]any{{
 			"Sid": "AllowControl", "Effect": "Allow", "Action": "cloudformation:" + updateOperation,
 			"Resource": append(stackSetArns(partition, account, region, stackSet), fmt.Sprintf("arn:%s:cloudformation:*::type/resource/AWS-IAM-Role", partition)),
@@ -182,7 +188,7 @@ func allowPolicy(partition, account, region, stackSet string) string {
 // trustPolicy は、呼び出し元の role の、呼び出し元のセッション（aws:userid）だけが引き受けられる信頼の文書。
 func trustPolicy(partition, account, principal, userID string) string {
 	return mustJSON(map[string]any{
-		"Version": "2012-10-17",
+		"Version": policyVersion,
 		"Statement": []map[string]any{{
 			"Effect": "Allow", "Principal": map[string]any{"AWS": fmt.Sprintf("arn:%s:iam::%s:root", partition, account)},
 			"Action": "sts:AssumeRole",
@@ -407,7 +413,7 @@ func (p *probe) preconditions() (principal, userID string, err error) {
 		} `json:"Role"`
 	}
 
-	if err := p.c.read(&role, "iam", "get-role", "--role-name", caller.role); err != nil {
+	if err := p.c.read(&role, "iam", "get-role", flagRoleName, caller.role); err != nil {
 		return "", "", err
 	}
 
@@ -501,7 +507,7 @@ func (p *probe) leftovers() ([]string, error) {
 		}
 
 		if strings.HasPrefix(st.StackSetName, probePrefix) {
-			names = append(names, "StackSet "+st.StackSetName)
+			names = append(names, stackSetLabel+st.StackSetName)
 		}
 	}
 
@@ -545,9 +551,9 @@ func (p *probe) wait(d time.Duration) error {
 func (p *probe) run(principal, userID string) error {
 	p.stackSet = true
 
-	if r, err := p.c.call("", "cloudformation", "create-stack-set", "--stack-set-name", p.name, "--template-body", probeTemplate,
+	if r, err := p.c.call("", "cloudformation", "create-stack-set", flagStackSetName, p.name, "--template-body", probeTemplate,
 		"--permission-model", "SERVICE_MANAGED", "--auto-deployment", "Enabled=false", "--capabilities", "CAPABILITY_IAM"); err != nil {
-		p.stackSet = p.settle(r, "CreateStackSet", "StackSet "+p.name)
+		p.stackSet = p.settle(r, "CreateStackSet", stackSetLabel+p.name)
 
 		return err
 	}
@@ -561,7 +567,7 @@ func (p *probe) run(principal, userID string) error {
 
 		p.created = append(p.created, probeRole{suffix: r.suffix, policy: r.policy})
 
-		if res, err := p.c.call("", "iam", "create-role", "--role-name", p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
+		if res, err := p.c.call("", "iam", "create-role", flagRoleName, p.roleName(r), "--path", probePath, "--assume-role-policy-document", trust); err != nil {
 			if !p.settle(res, "CreateRole", "role "+p.roleName(r)) {
 				p.created = p.created[:len(p.created)-1]
 			}
@@ -570,7 +576,7 @@ func (p *probe) run(principal, userID string) error {
 		}
 
 		if r.policy != "" {
-			if err := p.c.write("iam", "put-role-policy", "--role-name", p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
+			if err := p.c.write("iam", "put-role-policy", flagRoleName, p.roleName(r), "--policy-name", probePolicyName, "--policy-document", r.policy); err != nil {
 				return err
 			}
 		}
@@ -686,7 +692,7 @@ func (p *probe) request(as *client, rc regionCase) (result, error) {
 		return result{}, err
 	}
 
-	args := append([]string{"cloudformation", "update-stack-instances", "--stack-set-name", p.name,
+	args := append([]string{"cloudformation", "update-stack-instances", flagStackSetName, p.name,
 		"--deployment-targets", `{"OrganizationalUnitIds":["` + p.ou + `"]}`, "--regions"}, rc.regions...)
 
 	// 失敗は分類する。aws を起動できなかったときだけ classify がエラーを返す。
@@ -764,7 +770,7 @@ func (p *probe) waitOperation(id string) (string, error) {
 			} `json:"StackSetOperation"`
 		}
 
-		if err := p.c.read(&op, "cloudformation", "describe-stack-set-operation", "--stack-set-name", p.name, "--operation-id", id); err != nil {
+		if err := p.c.read(&op, "cloudformation", "describe-stack-set-operation", flagStackSetName, p.name, "--operation-id", id); err != nil {
 			return "", err
 		}
 
@@ -905,7 +911,7 @@ func (p *probe) ownLeftovers() ([]string, error) {
 
 	own := map[string]bool{}
 	if p.stackSet {
-		own["StackSet "+p.name] = true
+		own[stackSetLabel+p.name] = true
 	}
 
 	for _, r := range p.created {
@@ -917,13 +923,13 @@ func (p *probe) ownLeftovers() ([]string, error) {
 
 // deleteRole は、role の inline policy と role を消す。失敗は failed に名前ごとに残し、成功か「既に無い」で消す。
 func (p *probe) deleteRole(name string, failed map[string]error) {
-	if err := p.remove("DeleteRolePolicy", "iam", "delete-role-policy", "--role-name", name, "--policy-name", probePolicyName); err != nil {
+	if err := p.remove("DeleteRolePolicy", "iam", "delete-role-policy", flagRoleName, name, "--policy-name", probePolicyName); err != nil {
 		failed["role "+name] = err
 
 		return
 	}
 
-	if err := p.remove("DeleteRole", "iam", "delete-role", "--role-name", name); err != nil {
+	if err := p.remove("DeleteRole", "iam", "delete-role", flagRoleName, name); err != nil {
 		failed["role "+name] = err
 
 		return
@@ -933,11 +939,11 @@ func (p *probe) deleteRole(name string, failed map[string]error) {
 }
 
 func (p *probe) deleteStackSet(failed map[string]error) {
-	key := "StackSet " + p.name
+	key := stackSetLabel + p.name
 
 	err := p.waitIdle()
 	if err == nil {
-		err = p.remove("DeleteStackSet", "cloudformation", "delete-stack-set", "--stack-set-name", p.name)
+		err = p.remove("DeleteStackSet", "cloudformation", "delete-stack-set", flagStackSetName, p.name)
 	}
 
 	if err != nil {
@@ -968,7 +974,7 @@ func (p *probe) waitIdle() error {
 			} `json:"Summaries"`
 		}
 
-		r, err := p.c.call("", "cloudformation", "list-stack-set-operations", "--stack-set-name", p.name)
+		r, err := p.c.call("", "cloudformation", "list-stack-set-operations", flagStackSetName, p.name)
 		if err != nil {
 			if errorCode(r.stderr, "ListStackSetOperations") == "StackSetNotFoundException" {
 				return nil

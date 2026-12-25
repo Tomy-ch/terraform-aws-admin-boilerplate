@@ -132,20 +132,26 @@ func (w *walker) call(ev *evaluator, call ssa.CallInstruction) {
 	}
 	v := ev.eval(c.Value)
 	if v.unknown || len(v.funcs) == 0 {
-		w.unresolvedCall(call)
-		sig, ok := c.Value.Type().Underlying().(*types.Signature)
-		if !ok {
-			return
-		}
-		for _, fn := range w.g.bySig[sigKey(sig)] {
-			if w.g.inClosure(fn) {
-				w.enter(ev, funcVal{fn: fn}, c.Args, fn.Signature.Recv() != nil)
-			}
-		}
+		w.enterBySig(ev, call)
 		return
 	}
 	for _, f := range v.funcs {
 		w.enter(ev, f, c.Args, false)
+	}
+}
+
+// enterBySig は、関数値を解けない呼び出し call の位置を記録し、signature の合う import の閉包の全部の関数を辿ります。
+func (w *walker) enterBySig(ev *evaluator, call ssa.CallInstruction) {
+	c := call.Common()
+	w.unresolvedCall(call)
+	sig, ok := c.Value.Type().Underlying().(*types.Signature)
+	if !ok {
+		return
+	}
+	for _, fn := range w.g.bySig[sigKey(sig)] {
+		if w.g.inClosure(fn) {
+			w.enter(ev, funcVal{fn: fn}, c.Args, fn.Signature.Recv() != nil)
+		}
 	}
 }
 
@@ -155,11 +161,7 @@ func (w *walker) enter(ev *evaluator, f funcVal, args []ssa.Value, invoke bool) 
 	inside := f.fn.Pkg != nil && inModule(f.fn.Pkg.Pkg.Path())
 	anon := f.fn.Pkg == nil && f.fn.Parent() != nil && f.fn.Parent().Pkg != nil && inModule(f.fn.Parent().Pkg.Pkg.Path())
 	if !inside && !anon {
-		for _, a := range args {
-			for _, fv := range ev.eval(a).funcs {
-				w.enter(ev, fv, nil, false)
-			}
-		}
+		w.enterCallbacks(ev, args)
 		return
 	}
 	fr := &frame{fn: f.fn, params: map[*ssa.Parameter]absVal{}, free: map[*ssa.FreeVar]absVal{}}
@@ -179,6 +181,15 @@ func (w *walker) enter(ev *evaluator, f funcVal, args []ssa.Value, invoke bool) 
 		}
 	}
 	w.push(fr)
+}
+
+// enterCallbacks は、module の外の関数に渡す引数 args のうち、関数値に解けるものを、引数を束ねずに辿ります。
+func (w *walker) enterCallbacks(ev *evaluator, args []ssa.Value) {
+	for _, a := range args {
+		for _, fv := range ev.eval(a).funcs {
+			w.enter(ev, fv, nil, false)
+		}
+	}
 }
 
 func (w *walker) record(ev *evaluator, call ssa.CallInstruction, args []ssa.Value, idx int) {

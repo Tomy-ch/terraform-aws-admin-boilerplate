@@ -726,6 +726,88 @@ func Test_accountIDs(t *testing.T) {
 	})
 }
 
+func Test_environmentBases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("environment ごとのアカウントの env を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := environmentBases([]string{"admin-plan", "security-apply-identity"}, true)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"admin-plan": "admin", "security-apply-identity": "security"}, got)
+	})
+
+	t.Run("アカウントの env を持たない environment は errNoAccountEnv を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := environmentBases([]string{"nowhere"}, true)
+		require.ErrorIs(t, err, errNoAccountEnv)
+	})
+
+	t.Run("member が偽で admin でない environment は errEntryEnv を返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := environmentBases([]string{"security-plan"}, false)
+		require.ErrorIs(t, err, errEntryEnv)
+	})
+}
+
+func Test_addManagementIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("admin の environment に資格情報のアカウントの ID を置く", func(t *testing.T) {
+		t.Parallel()
+
+		ids := map[string]string{}
+		require.NoError(t, addManagementIDs(testClient(callerWorld(t)), []string{"admin-plan", "security-plan"}, map[string]string{"admin-plan": "admin", "security-plan": "security"}, ids))
+		assert.Equal(t, map[string]string{"admin-plan": "111111111111"}, ids)
+	})
+
+	t.Run("資格情報のアカウント ID が読めなければ errAWSResponse を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{callerIdentity: ok(`{"Account":"x"}`)})
+		err := addManagementIDs(testClient(f), []string{"admin-plan"}, map[string]string{"admin-plan": "admin"}, map[string]string{})
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+}
+
+func Test_memberAccountID(t *testing.T) {
+	t.Parallel()
+
+	accounts := []orgAccount{
+		{ID: "111111111111", Name: "tabp-security", State: "ACTIVE"},
+		{ID: "333333333333", Name: "tabp-dev", State: "SUSPENDED"},
+		{ID: "x", Name: "tabp-stg", State: "ACTIVE"},
+		{ID: "y", Name: "tabp-log-archive", State: "SUSPENDED"},
+	}
+
+	t.Run("名前のアカウントの ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		id, err := memberAccountID(accounts, "tabp-security")
+		require.NoError(t, err)
+		assert.Equal(t, "111111111111", id)
+	})
+
+	for name, tc := range map[string]struct {
+		account string
+		want    error
+	}{
+		"無ければ errNoMember":                    {"tabp-prd", errNoMember},
+		"閉鎖済みか閉鎖の途中なら errPrecondition":        {"tabp-dev", errPrecondition},
+		"ID が読めなければ errAWSResponse":           {"tabp-stg", errAWSResponse},
+		"閉鎖中で ID も読めなければ、閉鎖の errPrecondition": {"tabp-log-archive", errPrecondition},
+	} {
+		t.Run(name+"を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := memberAccountID(accounts, tc.account)
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
+}
+
 // checkSetEnvSecretsNoTerminal は、Test_setEnvSecrets の「端末でなければ errNotTerminal で、secret を置かない」を、
 // bootstrap と member の両方の入口で確かめます。
 func checkSetEnvSecretsNoTerminal(t *testing.T) {

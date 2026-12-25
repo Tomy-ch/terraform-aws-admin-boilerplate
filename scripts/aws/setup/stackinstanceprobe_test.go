@@ -470,6 +470,15 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 		assert.Contains(t, out, "❌ A（条件なしで許す） は途中で止まりました")
 	})
 
+	runProbeUnreadableCases(t)
+	runProbeRequestShapeCases(t)
+	runProbeInterruptAndPreconditionCases(t)
+}
+
+// runProbeUnreadableCases は、probeStackInstanceRegions の、応答を解釈できない場合と片付けの読み直しの場合を確かめる。
+func runProbeUnreadableCases(t *testing.T) {
+	t.Helper()
+
 	t.Run("A の応答を解釈できなければ判定不能で、C と T を打たずに片付ける", func(t *testing.T) {
 		t.Parallel()
 
@@ -624,6 +633,11 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 			})
 		}
 	})
+}
+
+// runProbeRequestShapeCases は、probeStackInstanceRegions の、要求に渡す資格情報・template・前提の読み方の場合を確かめる。
+func runProbeRequestShapeCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("引き受けた3つの資格情報を、そのまま要求の環境に渡す", func(t *testing.T) {
 		t.Parallel()
@@ -738,6 +752,11 @@ func Test_probeStackInstanceRegions(t *testing.T) {
 			})
 		}
 	})
+}
+
+// runProbeInterruptAndPreconditionCases は、probeStackInstanceRegions の、中断・片付けの残り・前提の不成立の場合を確かめる。
+func runProbeInterruptAndPreconditionCases(t *testing.T) {
+	t.Helper()
 
 	t.Run("中断のシグナルを受けたら、打たずに片付けて errInterrupted", func(t *testing.T) {
 		t.Parallel()

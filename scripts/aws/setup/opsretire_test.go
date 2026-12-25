@@ -374,22 +374,7 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		assert.Empty(t, dev.writes())
 
 		// dev の組を alias を読むまで済ませてから、stg の組を起動する。
-		lastDev, firstStg, devAlias := -1, -1, -1
-
-		for i, c := range dev.calls {
-			switch {
-			case slices.Contains(c, "bg-stg"):
-				if firstStg < 0 {
-					firstStg = i
-				}
-			case slices.Contains(c, "bg-dev"):
-				lastDev = i
-
-				if strings.Contains(strings.Join(c, " "), retireDescribe) {
-					devAlias = i
-				}
-			}
-		}
+		lastDev, firstStg, devAlias := retireProfileOrder(dev.calls)
 
 		require.GreaterOrEqual(t, devAlias, 0, "dev の alias を読んでいません")
 		require.GreaterOrEqual(t, firstStg, 0, "stg の組を起動していません")
@@ -397,23 +382,7 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 
 		// stg の組の、env の region に送るべき読み取り（主体・組織・アカウントの ID の一覧）は、すべて stg の region に送る。
 		envOps := map[string]bool{"sts get-caller-identity": true, "organizations describe-organization": true, "ssm get-parameter": true}
-		stgSeen := map[string]bool{}
-
-		for _, c := range dev.calls {
-			if !envOps[op(c)] {
-				continue
-			}
-
-			switch {
-			case slices.Contains(c, "bg-stg"):
-				stgSeen[op(c)] = true
-				assert.Equal(t, "eu-west-1", lastRegion(c), "%v", c)
-			case slices.Contains(c, "bg-dev"):
-				assert.Equal(t, testRegion, lastRegion(c), "%v", c)
-			}
-		}
-
-		assert.Equal(t, envOps, stgSeen)
+		assert.Equal(t, envOps, assertRetireEnvOpsRegions(t, dev.calls, envOps))
 	})
 
 	t.Run("先の組に残りがあれば、次の組を起動しない", func(t *testing.T) {
@@ -777,4 +746,51 @@ func Test_describeRetireKey(t *testing.T) {
 		_, _, err := describeRetireKey(testClient(f), retireKeyARN)
 		require.ErrorIs(t, err, errAWSFailed)
 	})
+}
+
+// retireProfileOrder は、calls のうち、bg-dev の profile の最後の呼び出し、bg-stg の profile の最初の呼び出し、bg-dev の
+// profile で alias を読んだ呼び出しの位置を返す。無ければ -1。
+func retireProfileOrder(calls [][]string) (int, int, int) {
+	lastDev, firstStg, devAlias := -1, -1, -1
+
+	for i, c := range calls {
+		switch {
+		case slices.Contains(c, "bg-stg"):
+			if firstStg < 0 {
+				firstStg = i
+			}
+		case slices.Contains(c, "bg-dev"):
+			lastDev = i
+
+			if strings.Contains(strings.Join(c, " "), retireDescribe) {
+				devAlias = i
+			}
+		}
+	}
+
+	return lastDev, firstStg, devAlias
+}
+
+// assertRetireEnvOpsRegions は、calls の envOps の操作が、bg-stg の profile なら eu-west-1 に、bg-dev の profile なら
+// testRegion に送られたことを確かめ、bg-stg の profile で起動した操作の集合を返す。
+func assertRetireEnvOpsRegions(t *testing.T, calls [][]string, envOps map[string]bool) map[string]bool {
+	t.Helper()
+
+	stgSeen := map[string]bool{}
+
+	for _, c := range calls {
+		if !envOps[op(c)] {
+			continue
+		}
+
+		switch {
+		case slices.Contains(c, "bg-stg"):
+			stgSeen[op(c)] = true
+			assert.Equal(t, "eu-west-1", lastRegion(c), "%v", c)
+		case slices.Contains(c, "bg-dev"):
+			assert.Equal(t, testRegion, lastRegion(c), "%v", c)
+		}
+	}
+
+	return stgSeen
 }

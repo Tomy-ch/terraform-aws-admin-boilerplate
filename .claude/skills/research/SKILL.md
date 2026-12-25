@@ -23,10 +23,10 @@ diff (`impl-review` / `test-review` / `settle-comments`).
 
 | | |
 | --- | --- |
-| **Owns** | 未決の比較、評価軸の確定、推奨とその反転条件、決めるべきことの提示 |
-| **Never** | 採択 / ADR 承認 / 実装 / 案数合わせの選択肢捏造 / 出典・数値の捏造 |
-| **Starts when** | 選択が開いていて、まだ誰も決めていないとき |
-| **Stops when** | 現状が不明（`repo-truth` へ）、既に ADR / spec が決めている、外部情報を確認できない |
+| **Owns** | The comparison of an undecided question, fixing the evaluation axes, the recommendation and its reversal conditions, presenting what has to be decided |
+| **Never** | Adoption / ADR approval / implementation / fabricating options to reach a count / fabricating sources or figures |
+| **Starts when** | A choice is open and nobody has decided it yet |
+| **Stops when** | The current state is unclear (go to `repo-truth`), an ADR / spec already decides it, or external information cannot be confirmed |
 
 ## Why this exists
 
@@ -37,7 +37,7 @@ that favour it are the ones that get written down. Fixing the axes first is the 
 has to happen before any option is named.
 
 **Cost picks the answer.** "That would mean touching 30 files" quietly becomes the deciding argument.
-`AGENTS.md`'s *What to Recommend* section is explicit that on this repository quality and consistency
+`AGENTS.md`'s *What to recommend* section is explicit that on this repository quality and consistency
 outrank the cost of reaching them, and that the cost is stated so a human can decline the scope while
 keeping the direction. Stating the cost is required; letting it choose is not.
 
@@ -82,9 +82,9 @@ a precedent is not an authorization.
 
 **Look for that decision by concern, not by keyword.** `AGENTS.md` states plainly that searching the
 index for your feature's words is not enough, because a document is named for the concern it owns.
-Read the entries in `docs/adr/README.md` —— **repository-wide の ADR の一覧が存在する唯一の場所** —— and pick by what
-each one governs. 触っているユースケースがあるなら `usecases/<use-case>/docs/adr/` も同じ拘束力を
-持つ（ADR-0001 決定12-14）。 A decision missed this way does not
+Read the entries in `docs/adr/README.md` — **the only place the list of repository-wide ADRs exists** — and pick by what
+each one governs. If you are touching a use case, `usecases/<use-case>/docs/adr/` binds with the same force
+(ADR-0001 decisions 12-14). A decision missed this way does not
 surface as an error — it surfaces as a comparison that re-litigates something already settled, which
 is the most expensive output this skill can produce.
 
@@ -94,26 +94,26 @@ Before treating this as a design question, check whether the repository already 
 identical problem somewhere else. When it does, placement, construction, and call-site are already
 decided by that precedent, and scoring options would be inventing a branch that does not exist.
 
-This is the cheapest step and the most frequently skipped one. 運用機構なら `scripts/` の既存ツールを、
-ユースケースなら同じ `usecases/<use-case>/` の中を先に探す（`AGENTS.md` *作業手順* 3）。Read the owning
-`README.md` at runtime rather than reasoning from the shape of the problem。
+This is the cheapest step and the most frequently skipped one. For an operations mechanism, search the existing
+tools in `scripts/` first; for a use case, search inside the same `usecases/<use-case>/` first (`AGENTS.md` *Working procedure* 3). Read the owning
+`README.md` at runtime rather than reasoning from the shape of the problem.
 
-**重複のみを理由に共通化しないこと**（ADR-0205 決定11）**と、重複に気づかず二重に書くことは別である。**
-この段が探しているのは後者である。
+**Not consolidating merely because of duplication** (ADR-0205 decision 11) **is different from writing something twice without noticing the duplication.**
+This step looks for the latter.
 
 **An isomorphic mechanism is found by its shape, which means a keyword search will not find it.** It
 solves a different domain problem with the same structure, so it shares no vocabulary with the
 question — the precedent for a time window is a page cursor, and no search for "window" reaches it.
 Enumerate what a layer actually contains and look at each one's shape; do not grep for the concept.
 
-**構造で引く道具があれば、ここがその使いどころである** —— 問いと語を1つも共有しない先例は、
-テキスト検索が構造的に届かない唯一の場合だからである。**そういう索引はこのリポジトリにまだ無い。**
-無い以上、この段は列挙で代替する: 候補になる区分（`scripts/` のツール群、`usecases/<use-case>/`）を
-`ls` で並べ、1つずつ形を見る。**概念で grep しない** —— 届かないことが分かっている手段である。
+**If a tool that looks things up by structure exists, this is where to use it** — a precedent that shares no
+word with the question is the one case text search structurally cannot reach. **This repository has no such index yet.**
+Without one, this step substitutes enumeration: list the candidate areas (the tools in `scripts/`, `usecases/<use-case>/`)
+with `ls` and look at the shape of each one. **Do not grep for the concept** — it is a means known not to reach.
 
-Confirm any candidate in source before calling it isomorphic — 構造の近さは、同じ形の問題を解いて
-いることを意味しない。構造の走査を回せなかったなら、そう言うこと —— 走らせられなかった走査は
-「先例が無い」という主張を弱める側の事実である。
+Confirm any candidate in source before calling it isomorphic — structural closeness does not mean it solves
+a problem of the same shape. If you could not run the structural sweep, say so — a sweep that did not run
+is a fact that weakens the claim "there is no precedent".
 
 That asymmetry sets the burden of proof. "I found one" is verifiable by inspection, so it needs no
 frontier. "There is none" is a claim about 150 packages you did not open, so say which layers were
@@ -122,7 +122,7 @@ rather than asserting the branch is real.
 
 Say plainly when it applies:
 
-> 設計分岐なし。`<X>` は既存の `<Y>` と同型で、配置・構築・呼び出し位置はそちらの前例で確定する。
+> No design branch. `<X>` is isomorphic to the existing `<Y>`, and placement, construction, and call-site are settled by that precedent.
 
 Scoring axes are what you reach for when this step finds nothing — and finding nothing is a claim
 that has to be earned, because manufacturing a design branch that the codebase already settled is
@@ -132,8 +132,8 @@ exactly the failure this step exists to prevent.
 
 Choose the axes for *this* question and write them down before naming a single option.
 
-This repository has a precedent worth starting from — 業界的正しさ / DDD 整合性 / アーキテクチャ純粋性
-/ template 先の純粋性 — and it is a starting point, not a fixed rubric. A question about a build gate
+This repository has a precedent worth starting from — industry correctness / DDD consistency / architectural purity
+/ purity for the template recipient — and it is a starting point, not a fixed rubric. A question about a build gate
 does not have a DDD axis; a question about vocabulary is almost entirely the DDD one. Pick what the
 question actually turns on, and say why each axis is there.
 
@@ -145,7 +145,7 @@ comparison's shape is itself a claim about what mattered.
 The last of those four is the one most easily forgotten and most often decisive: **this repository's
 product is the state a project receives at `useTemplate` time**, not the history that produced it.
 Weigh each option for someone who has never seen this repository and will never read its git log.
-`AGENTS.md`'s *What to Recommend* section governs this.
+`AGENTS.md`'s *What to recommend* section governs this.
 
 ## Step 3 — Enumerate options — the count is not the point
 
@@ -158,11 +158,11 @@ Per option, and against the axes fixed in Step 2:
 
 | Field | What it must contain |
 | --- | --- |
-| 案 | A name that says what it is, not "案 A" |
-| 利点 / 欠点 | Consequences, not adjectives |
-| リスク | Failure mode, migration, operational burden, security, lock-in |
-| 既存構造との整合 | どの ADR の決定に触れるか、どこへ波及するか。トリップワイヤ（外部 module 依存 / Generic Escape Hatch / 安全側の設定を弱める）に当たらないか |
-| コスト | Files touched, what breaks for whom, what must be regenerated — stated, never weighted into the verdict |
+| `案` (option) | A name that says what it is, not "Option A" |
+| `利点` / `欠点` (advantages / disadvantages) | Consequences, not adjectives |
+| `リスク` (risk) | Failure mode, migration, operational burden, security, lock-in |
+| `既存構造との整合` (fit with the existing structure) | Which ADR decisions it touches and where it spreads. Whether it hits a trip-wire (external module dependency / Generic Escape Hatch / weakening a safe-side setting) |
+| `コスト` (cost) | Files touched, what breaks for whom, what must be regenerated — stated, never weighted into the verdict |
 
 An unmeasured cost is not a trade-off, it is a guess. "Adds a read on the hot path" is checkable —
 count the queries in both designs, or drop the claim. The same applies to blast radius: "touches
@@ -184,7 +184,7 @@ Then write the reversal conditions — the facts that, if different, would chang
 what makes a recommendation overturnable by evidence instead of by argument, and it is also the
 honest record of what you were unsure about:
 
-> この推奨は、`<前提>` が成り立つ限り。`<条件>` なら B が優位に転じる。
+> This recommendation holds as long as `<premise>` holds. If `<condition>`, B becomes the better option.
 
 ## Step 5 — Answer in this contract
 
@@ -230,9 +230,9 @@ Every external claim carries publisher, title, URL, and access date. Prefer prim
 material — the project's own documentation, a specification, a release note — over secondary
 summaries.
 
-AWS の構成を比べる問いでは、[ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) 決定3 が「公式」と定める情報源から当たり、
-評価軸の根拠もそこへ置く。情報源の間の優先順位は [ADR-0207](../../../docs/adr/0207-default-value-policy.md) 決定3 が持つ。
-それ以外の解説は、決定の根拠として単独で使わない（ADR-0206 決定4）。
+For a question that compares AWS configurations, consult first the sources that [ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) decision 3 defines as "official",
+and ground the evaluation axes there too. The precedence among sources is owned by [ADR-0207](../../../docs/adr/0207-default-value-policy.md) decision 3.
+Do not use any other commentary alone as the basis of a decision (ADR-0206 decision 4).
 
 When lookup is unavailable, or a claim cannot be confirmed, **say it is unverified and lower the
 confidence of anything resting on it**. Never produce a benchmark figure, a version number, a
@@ -244,12 +244,12 @@ For an in-repository claim, cite the path and the symbol, never a line number.
 ## Standalone by design
 
 This skill produces `決めるべきこと` and stops. It does not adopt an option, write an ADR, file an
-issue にする、あるいは実装に入る —— それを代わりに起動しない。
+issue, or start implementing — and it does not invoke anything that does so in its place.
 
 The gap between a recommendation and a decision is the whole point of the step. A recommendation that
 flows straight into implementation was never reviewed by anyone; `AGENTS.md` puts architecture,
 domain, and policy decisions behind a human gate precisely so that the option surviving to code is
-one somebody chose. その先は人の承認であり、承認より前に実装へ入らない。
+one somebody chose. What follows is human approval; do not start implementing before that approval.
 
 ## Do / Do NOT
 
@@ -277,7 +277,7 @@ one somebody chose. その先は人の承認であり、承認より前に実装
 - ❌ Adopt an option, write an ADR, file an issue, or implement anything.
 - ❌ Assert that no precedent exists off a keyword search, or off layers you did not enumerate.
 - ❌ Re-open a settled decision on your own initiative.
-- ❌ Chain into `repo-truth`、あるいは実装を始めるスキル。
+- ❌ Chain into `repo-truth`, or into a skill that starts implementing.
 
 ## Checklist
 

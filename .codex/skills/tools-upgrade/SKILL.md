@@ -6,93 +6,95 @@ description: >-
 
 # Tool Version Upgrade
 
-`mise.toml` の `[tools]` が pin している道具の版を、上流の最新と突き合わせて上げる。
+Compare the tool versions that `mise.toml` `[tools]` pins against upstream latest, and upgrade them.
 
-**分類はここで作らない。** `make tool-cooldown-outdated` が既にやっている —— バックエンドを
-`mise registry` に尋ねて解決し、そのバックエンドに応じた窓（GitHub Release 経由は14日、
-パッケージレジストリ経由は7日）を当て、分類まで出す。**表をここへ写すと、mise が変わった次の瞬間に
-ずれる**（`scripts/README.md` の `tool-cooldown/` の行がその理由を述べている）。
+**Do not build the classification here.** `make tool-cooldown-outdated` already does it. It asks
+`mise registry` to resolve each backend, applies the window that backend deserves (14 days through
+GitHub Releases, 7 days through package registries), and outputs the classification. **A table copied here
+drifts the moment mise changes** (the `tool-cooldown/` row of `scripts/README.md` states why).
 
-**Terraform の provider の版も同じ棚卸しに出る。** `providers/.terraform.lock.hcl` の provider を Terraform Registry の
-公開時刻でレジストリの窓に照らす。上げるときは `providers/providers.toml` の版を変え、`make ai-tf-providers-lock` で
-正本と root の lock を作り直す（`providers/README.md`）。
+**Terraform provider versions appear in the same audit.** The providers in `providers/.terraform.lock.hcl` are checked
+against the registry window by their publication time on the Terraform Registry. To upgrade one, change its version in
+`providers/providers.toml` and regenerate the canonical lock and the root locks with `make ai-tf-providers-lock`
+(`providers/README.md`).
 
-## 窓がツールではなくバックエンドで決まる理由
+## Why the window is set by the backend, not the tool
 
-タグは別のコミットへ付け替えられるので、GitHub Release 経由のものは `pin-actions` / `pin-images` と
-同じ14日。パッケージレジストリ（go / npm / pypi）は公開された版が不変なので `go-cooldown` と同じ7日。
+A tag can be moved to another commit, so anything through GitHub Releases gets 14 days, the same as
+`pin-actions` / `pin-images`. A package registry (go / npm / pypi) never changes a published version, so it gets
+7 days, the same as `go-cooldown`.
 
-**言語ランタイム（`core:go`・`core:node`・`core:python`）にもリリースの窓が掛かる。**
-棚卸しの結果には含め、今回の更新候補からは外す。ランタイムの更新時は宣言を書き換える前に
-`make tool-cooldown-candidate` で候補を照合する（`scripts/README.md` の `tool-cooldown/`）。
+**Language runtimes (`core:go`, `core:node`, `core:python`) also carry a release window.**
+Include them in the audit result, and exclude them from this run's upgrade candidates. When upgrading a runtime, check
+the candidate with `make tool-cooldown-candidate` before rewriting the declaration (`tool-cooldown/` in `scripts/README.md`).
 
 ## When to Use
 
-- 定期の棚卸し（月次 / 四半期）
-- セキュリティ勧告のあと
-- 窓で止まっていた版が、明けたので採りに行くとき
+- A routine audit (monthly / quarterly)
+- After a security advisory
+- When a version the window held has cleared and you go to take it
 
 Do NOT use it for:
 
-- **Go のランタイム** — `$go-upgrade`。写しへの伝播（`scripts/go.mod` と Dockerfile）が違う
-- **node / python のランタイム** — 同じく `mise.toml` を直したら `make versions-apply` が要る
-- GitHub Actions / Docker image の固定 — `$actions-pin` / `$images-pin`
-- 勧告が名指しした1件の依存 — そちらは `go.mod` の話で、このスキルの対象ではない
+- **The Go runtime** — `$go-upgrade`. The propagation to the copies (`scripts/go.mod` and the Dockerfile) differs
+- **The node / python runtimes** — likewise, editing `mise.toml` requires `make versions-apply`
+- Pinning GitHub Actions / Docker images — `$actions-pin` / `$images-pin`
+- One dependency an advisory names — that is a `go.mod` matter, not this skill's subject
 
 ## Arguments
 
-| Token | 意味 | 既定 |
+| Token | Meaning | Default |
 | --- | --- | --- |
-| `advisory` | 勧告を起点にした実行。窓待ちの全件を `$supply-chain-triage` へ回す | 棚卸し（triage は既定で走らせない） |
+| `advisory` | A run started from an advisory. Send every window-held entry to `$supply-chain-triage` | An audit (triage does not run by default) |
 
-## 変更してよい範囲
+## What you may change
 
-このスキルの起動が、リポジトリ直下の設定ファイルの編集の指示に当たる（`AGENTS.md` *スキルの起動による指示*）。触れてよいのは次だけ。
+Invoking this skill counts as an instruction to edit configuration files at the repository root (`AGENTS.md` *Instruction by invoking a skill*). Touch only the following.
 
-- `mise.toml` の `[tools]` —— **ユーザーが明示的に承認したエントリだけ**
-- `providers/providers.toml` —— 同じく承認した provider だけ。lock は `make tf-providers-lock` の出力としてのみ
-- `.github/tool-cooldown-bypass.toml` —— 理由と失効期限を書けるときだけ（ADR-0702 決定18）
-- `scripts/go.mod` / `docker/tools/Dockerfile` —— `make versions-apply` の出力としてのみ
-- `docker/tools/node/package.json` / `docker/tools/node/pnpm-workspace.yaml` / `docker/tools/node/pnpm-lock.yaml` —— `make versions-apply` と `make node-tools-lock` の出力としてのみ
-- `python/graphify.in` / `python/pylock.graphify.toml` —— それぞれ `make versions-apply` と `make py-lock` の出力としてのみ
+- `mise.toml` `[tools]` — **only the entries the user explicitly approved**
+- `providers/providers.toml` — likewise only the approved providers. The lock only as the output of `make tf-providers-lock`
+- `.github/tool-cooldown-bypass.toml` — only when you can write a reason and an expiry (ADR-0702 decision 18)
+- `scripts/go.mod` / `docker/tools/Dockerfile` — only as the output of `make versions-apply`
+- `docker/tools/node/package.json` / `docker/tools/node/pnpm-workspace.yaml` / `docker/tools/node/pnpm-lock.yaml` — only as the output of `make versions-apply` and `make node-tools-lock`
+- `python/graphify.in` / `python/pylock.graphify.toml` — only as the output of `make versions-apply` and `make py-lock` respectively
 
-**解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
+**Not released**: `AGENTS.md` / `LICENSE` / Accepted ADR bodies, and generated artifacts (*Trip-wires* 4).
 
-## 手順
+## Steps
 
-### 1. 棚卸しを取る
+### 1. Take the audit
 
 ```sh
 make tool-cooldown-outdated
 ```
 
-出力は3つの数を持つ —— **今すぐ上げられる / 窓待ち / 上流を確認できず**。
+The output carries three counts: **upgradable now / held by the window / upstream unconfirmed**.
 
-**「上流を確認できず」を0件でないまま進めない。** それは「最新である」とは違う。確認できなかった
-ものを「変わっていない」と読むのが、このリポジトリが繰り返し塞いでいる故障の形である
-（ADR-0702 決定14）。1件でもあればコマンドは非0で終わるが、内訳は同じ出力の「上流を確認できなかった」
-節にある。再実行で消そうとせず、ノイズとして読み飛ばさず、その節を読む。
+**Do not proceed while "upstream unconfirmed" is non-zero.** It is not the same as "latest". Reading what could not be
+confirmed as "unchanged" is the failure shape this repository keeps closing off (ADR-0702 decision 14). With even one
+entry the command exits non-zero, and the breakdown is in the `上流を確認できなかった` section of the same output. Do
+not try to clear it by re-running, and do not skip it as noise. Read that section.
 
-### 2. 窓待ちを triage する（判断が変わるときだけ）
+### 2. Triage the window-held entries (only when the decision would change)
 
-窓待ちは、**公開からの日数という代理指標だけで止めている**状態である。代理が答えようとしている
-問い —— 発行元が変わっていないか、成果物が出所と一致するか、何が変わったか、新しい依存が現れたか
-—— は直接答えられる。
+A window-held entry is held **only by a proxy: days since publication**. The questions the proxy tries to answer —
+whether the publisher is unchanged, whether the artifact matches its source, what changed, whether a new dependency
+appeared — can be answered directly.
 
-`$supply-chain-triage` を回すのは、**答えが人の行動を変えるとき**だけにする。
+Run `$supply-chain-triage` **only when the answer changes what a person does**.
 
-| 状況 | triage する？ |
+| Situation | Triage? |
 | --- | --- |
-| 定期の棚卸しで、待てばよい | ❌ 待つのが答えである |
-| 勧告があり、修正が新しい版にしか無い | ✅ 待つことが「脆弱なままでいる」を意味する |
-| ユーザーが「今採って大丈夫か」と訊いた | ✅ |
+| A routine audit where waiting is fine | ❌ Waiting is the answer |
+| An advisory exists and the fix is only in the new version | ✅ Waiting means "staying vulnerable" |
+| The user asked "is it safe to take it now" | ✅ |
 
-triage は報告のみで、宣言も bypass も窓も触らない。
+Triage only reports. It touches no declaration, no bypass, and no window.
 
-### 3. 出す案を確認する
+### 3. Confirm the proposal
 
-日本語で、分類ごとに並べる。窓待ちは**いつ明けるか**を添える —— 「待つ」を選べる形にするため。
-そのうえで Codex の対話で候補を示し、複数を選べる形で、**上げる集合を確定させる**。
+List the entries in Japanese, by class. For each window-held entry, add **when the window clears**, so that "wait"
+is a choice. Then present the candidates in the Codex conversation, in a form that allows several to be chosen, and **settle the set to upgrade**.
 
 ```text
 ツール版の棚卸し（GitHub 14日 / レジストリ 7日）
@@ -109,26 +111,26 @@ triage は報告のみで、宣言も bypass も窓も触らない。
 別途更新するランタイム（窓の検査対象）: go / node / python
 ```
 
-### 4. 承認された宣言を更新する
+### 4. Update the approved declarations
 
-道具は `mise.toml` の承認されたエントリだけ書き換える。provider は承認された版を `providers/providers.toml` に書き、`make ai-tf-providers-lock` で lock を再生成する。**承認されていないものを「ついでに」上げない。**
+For tools, rewrite only the approved entries in `mise.toml`. For providers, write the approved version into `providers/providers.toml` and regenerate the lock with `make ai-tf-providers-lock`. **Do not upgrade anything unapproved "while you are at it".**
 
-### 5. 写しへ反映する
+### 5. Propagate to the copies
 
-別途 `go` / `node` / `python` を上げたなら、次のコマンドで `docker/tools/Dockerfile` などの写しを更新する。
-`scripts/go.mod` に反映するのは Go の版だけである。
+If you upgraded `go` / `node` / `python` separately, update the copies such as `docker/tools/Dockerfile` with the following command.
+Only the Go version is propagated to `scripts/go.mod`.
 
 ```sh
 make ai-versions-apply
 ```
 
-ただし**ランタイムの版上げはこのスキルの仕事ではない** —— `go` は `$go-upgrade` が、そこに付随する
-digest の貼り直しまで含めて持っている。
+But **upgrading a runtime is not this skill's job**. `$go-upgrade` owns `go`, including the digest re-pin that comes
+with it.
 
-`npm:` の道具（`npm:markdownlint-cli2` / `npm:@commitlint/cli`）を上げたなら、版を
-`docker/tools/node/package.json` へ写し、lockfile を作り直す。mise.toml の `npm:` のキーは版の宣言
-だけで、道具はその lockfile から入る（ADR-0503 決定1・17）。lockfile を作り直さないと、CI と
-`RUNNER_MODE=host` の起動が frozen の不一致で落ちる。
+If you upgraded an `npm:` tool (`npm:markdownlint-cli2` / `npm:@commitlint/cli`), copy the version into
+`docker/tools/node/package.json` and regenerate the lockfile. The `npm:` key in mise.toml only declares the version,
+and the tool is installed from that lockfile (ADR-0503 decisions 1 and 17). Without regenerating the lockfile, CI and
+`RUNNER_MODE=host` startup fail on a frozen mismatch.
 
 ```sh
 make ai-versions-apply
@@ -136,8 +138,8 @@ make ai-node-tools-lock
 make ai-node-tools-lock-check
 ```
 
-`pypi:` の道具（`pypi:graphifyy`）を上げたなら、次の順で `python/graphify.in` に版を写し、
-`python/pylock.graphify.toml` を作り直して照合する。どちらも手で編集しない。
+If you upgraded a `pypi:` tool (`pypi:graphifyy`), copy the version into `python/graphify.in`, regenerate
+`python/pylock.graphify.toml`, and check it, in this order. Edit neither by hand.
 
 ```sh
 make ai-versions-apply
@@ -145,13 +147,14 @@ make ai-py-lock
 make ai-py-lock-check
 ```
 
-`npm:` と同じく `mise.toml` のキーは版の宣言だけに使う。イメージのビルドと `RUNNER_MODE=host` の
-起動では lockfile からハッシュを照合して wheel を同期する（ADR-0503 決定1・14-16）。
-古い lockfile を残すと `make py-lock-check` が宣言とのずれを検出し、実行環境に新しい版が入らない。
-直接の依存には `tool-cooldown` が窓を掛ける。推移的な依存の窓で `make ai-py-lock` が落ちたら、
-そこで止まり、窓が明けるのを待つ。推移的な依存を窓から外す方法は無い。
+As with `npm:`, use the key in `mise.toml` only to declare the version. The image build and `RUNNER_MODE=host`
+startup verify hashes from the lockfile and sync the wheels (ADR-0503 decisions 1 and 14-16).
+If a stale lockfile remains, `make py-lock-check` detects drift from the declaration, and the new version never reaches
+the runtime environment. `tool-cooldown` applies the window to direct dependencies. If the window on a transitive
+dependency makes `make ai-py-lock` fail, stop there and wait for the window to clear. There is no way to exempt a
+transitive dependency from the window.
 
-### 6. 検証
+### 6. Verify
 
 ```sh
 make tool-cooldown-audit     # 全件を並べる。窓では落とさない
@@ -161,38 +164,38 @@ make ai-go-lint
 make ai-go-test
 ```
 
-`gate` は base ref と比較して落とす。**窓に捕まったなら、それは正しく働いている** —— バイパスを
-書く前に §2 へ戻る。
+`gate` compares against the base ref and fails. **If the window catches something, it is working correctly.** Go back
+to §2 before writing a bypass.
 
-`audit` は `.github/tool-cooldown-bypass.toml` の**期限切れ・3ヶ月超・どれにも当たらないエントリ**で落ちる。
-`gate` がこの違反で落ちるのは、変更した宣言に掛かるエントリか、差分が追加・更新したエントリに限る。
-無効なエントリにバイパスの効力は無い。
+`audit` fails on entries in `.github/tool-cooldown-bypass.toml` that are **expired, longer than three months, or match nothing**.
+`gate` fails on such a violation only for entries that apply to a changed declaration, or entries the diff added or updated.
+An invalid entry has no bypass effect.
 
-### 7. 報告
+### 7. Report
 
-上げた版、窓で見送った版とその明ける日付、triage を回したならその判定、各ゲートの出力。
-**commit も push もしない。**
+The versions upgraded, the versions the window held back with the dates they clear, the triage verdict if triage ran,
+and the output of each gate. **Do not commit or push.**
 
 ## Notes
 
-- **上流を確認できなかったものを「最新」と読まない。** 数が0でないまま報告を終えない。
-- **バイパスは最後の手段である。** 理由を書けないものは抑止せず、値そのものを直す（ADR-0501 決定13）。
-  バイパスには期限が要り、期限切れ・3ヶ月超・対象不存在はゲートを落とす（ADR-0702 決定18）。
-- 版を下げる方向の「更新」を採らない。解決結果が pin より小さいなら、それは解決の失敗である。
-- 道具はそのまま実行する。version manager のサブコマンドで包まない（ADR-0501 決定20）。
-- このスキルは push しない。
+- **Do not treat an entry whose upstream you could not confirm as "latest".** Do not finish the report while the count is non-zero.
+- **A bypass is the last resort.** Do not suppress what you cannot give a reason for; fix the value itself (ADR-0501 decision 13).
+  A bypass needs an expiry, and an expired, over-three-months, or targetless entry fails the gate (ADR-0702 decision 18).
+- Do not take an "upgrade" that lowers a version. A resolved version smaller than the pin is a resolution failure.
+- Run tools directly. Do not wrap them in a version manager subcommand (ADR-0501 decision 20).
+- This skill does not push.
 
 ## Checklist
 
-- [ ] `make tool-cooldown-outdated` を走らせ、3つの数をそのまま報告した
-- [ ] 「上流を確認できず」が0件でないまま進めていない
-- [ ] 窓待ちを triage したのは、答えが人の行動を変えるときだけである
-- [ ] 窓待ちに**明ける日付**を添え、「待つ」を選べる形にした
-- [ ] 利用者の回答で上げる集合を確定させ、承認されたものだけ書き換えた
-- [ ] ランタイムを上げたなら `make ai-versions-apply` を走らせた（`go` は `$go-upgrade` へ回した）
-- [ ] `npm:` の道具を上げたなら `make ai-versions-apply` と `make ai-node-tools-lock` を走らせ、`make ai-node-tools-lock-check` が通った
-- [ ] `pypi:` の道具を上げたなら `make ai-versions-apply` と `make ai-py-lock` を走らせ、`make ai-py-lock-check` が通った
-- [ ] `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` を走らせ、出力を
-      そのまま報告した
-- [ ] バイパスを書いたなら、理由と失効期限を書いた
-- [ ] commit / push をしていない
+- [ ] Ran `make tool-cooldown-outdated` and reported the three counts as is
+- [ ] Did not proceed while "upstream unconfirmed" was non-zero
+- [ ] Triaged window-held entries only when the answer changes what a person does
+- [ ] Added **the clearing date** to each window-held entry so that "wait" is a choice
+- [ ] Settled the set to upgrade from the user's answer and rewrote only what was approved
+- [ ] If a runtime was upgraded, ran `make ai-versions-apply` (sent `go` to `$go-upgrade`)
+- [ ] If an `npm:` tool was upgraded, ran `make ai-versions-apply` and `make ai-node-tools-lock`, and `make ai-node-tools-lock-check` passed
+- [ ] If a `pypi:` tool was upgraded, ran `make ai-versions-apply` and `make ai-py-lock`, and `make ai-py-lock-check` passed
+- [ ] Ran `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` and reported the output
+      as is
+- [ ] If a bypass was written, wrote its reason and expiry
+- [ ] Did not commit / push

@@ -35,7 +35,7 @@ In addition, one of the points widely raised as a premise of this judgment was r
    - Adoption share
    - The corporate attributes of the provider
 
-5. Do not implement a replacement for TFLint in-house. tflint-ruleset-aws is a rule set maintained to follow the schema of the AWS provider. Replacing it is not one-time work; it becomes an obligation to follow every provider release. It contradicts ADR-0501 decision 2 (do not reimplement with external tools what the Terraform CLI provides) and decision 3 (the three conditions for an in-house implementation).
+5. Do not implement a replacement for TFLint in-house. tflint-ruleset-aws is a rule set maintained to follow the schema of the AWS provider. Replacing it is not one-time work; it becomes an obligation to follow every provider release. It contradicts ADR-0501 decision 1 (compose mature existing tools) and decision 3 (the three conditions for an in-house implementation).
 6. Do not assume that "TFLint works as long as OpenTofu-specific syntax is not used". State encryption is syntax inside the `terraform` block, so **the moment the biggest reason for adopting OpenTofu is actually used, the premise of Static Analysis collapses**. Do not adopt a configuration where whether a check holds depends on which features are used.
 
 ### Record of the stance given up
@@ -75,7 +75,7 @@ This appears to keep the license stance and Static Analysis both. But OpenTofu-s
 
 ### Option B: Adopt OpenTofu and replace Static Analysis with in-house Policy
 
-This keeps the license stance and allows the specific features. But it takes on the obligation to keep maintaining a rule set that follows the schema of the AWS provider. It contradicts ADR-0501 decisions 2 and 3, and it is not consistent with the priority order of ADR-0101 decision 3 (maintenance effort is not placed above testability).
+This keeps the license stance and allows the specific features. But it takes on the obligation to keep maintaining a rule set that follows the schema of the AWS provider. It contradicts ADR-0501 decisions 1 and 3, and it is not consistent with the priority order of ADR-0101 decision 3 (maintenance effort is not placed above testability).
 
 ### Option C: Adopt OpenTofu and have no Static Analysis layer
 

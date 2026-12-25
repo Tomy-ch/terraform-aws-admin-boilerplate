@@ -209,3 +209,114 @@ func Test_orderStepFindings(t *testing.T) {
 		assert.Contains(t, strings.Join(collect(t, src), "\n"), "（実際: 0）")
 	})
 }
+
+func Test_lastJob(t *testing.T) {
+	t.Parallel()
+
+	d := wfDoc{jobs: []wfJob{{id: "a", line: 1}, {id: "b", line: 2}, {id: "a", line: 3}}}
+	t.Run("同じ id の job のうち最後のものを返す", func(t *testing.T) {
+		t.Parallel()
+		j := lastJob(d, "a")
+		require.NotNil(t, j)
+		assert.Equal(t, 3, j.line)
+	})
+
+	t.Run("無ければ nil", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, lastJob(d, "c"))
+	})
+}
+
+func Test_orderPermFindings(t *testing.T) {
+	t.Parallel()
+
+	for name, src := range map[string]string{
+		"actions が無い":       "permissions:\n  contents: read\n",
+		"actions が write":   "permissions:\n  actions: write\n",
+		"permissions がスカラー": "permissions: read-all\n",
+		"permissions が無い":   "runs-on: x\n",
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			add, got := recordAdd()
+			orderPermFindings(jobNode(t, src), add)
+			assert.Equal(t, []string{"job `j` の permissions に `actions: read` を置いてください。受付が先行の apply の run と job を読みます"}, *got)
+		})
+	}
+
+	t.Run("actions: read があれば違反なし", func(t *testing.T) {
+		t.Parallel()
+		add, got := recordAdd()
+		orderPermFindings(jobNode(t, "permissions:\n  actions: read\n"), add)
+		assert.Empty(t, *got)
+	})
+}
+
+// orderStep は、決まった env を持つ受付の step の本体。
+const orderStep = "name: Order\nenv:\n  GH_TOKEN: ${{ github.token }}\n  BASE_REF: ${{ github.base_ref }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  PR_NUMBER: ${{ github.event.pull_request.number }}\nrun: make promotion-order-gate RUNNER_MODE=host\n"
+
+func Test_orderRunStepFindings(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, src string, afterSource bool) []string {
+		t.Helper()
+		st := yamlNode(t, src)
+		_, r := lookup(st, "run")
+		add, got := recordAdd()
+		orderRunStepFindings(st, r, afterSource, add)
+		return *got
+	}
+
+	t.Run("出所の検査の後の決まった形なら違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, check(t, orderStep, true))
+	})
+
+	t.Run("出所の検査の前にあれば違反", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, orderStep, false)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0], "の step の後に置いてください")
+	})
+
+	t.Run("置けないキーと env の違いを報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, "shell: bash\n"+strings.Replace(orderStep, "BASE_REF: ${{ github.base_ref }}", "BASE_REF: main", 1), true)
+		require.Len(t, got, 2)
+		assert.Contains(t, got[0], "の step に shell: を置けません")
+		assert.Contains(t, got[1], "env の `BASE_REF` を")
+	})
+}
+
+func Test_orderEnvFindings(t *testing.T) {
+	t.Parallel()
+
+	check := func(t *testing.T, src string) []string {
+		t.Helper()
+		st := yamlNode(t, src)
+		_, r := lookup(st, "run")
+		add, got := recordAdd()
+		orderEnvFindings(st, r, add)
+		return *got
+	}
+
+	t.Run("決まった env なら違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, check(t, orderStep))
+	})
+
+	t.Run("env が無ければ、名前ごとに欠けを報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, "run: make promotion-order-gate RUNNER_MODE=host\n")
+		require.Len(t, got, 4)
+		for i, name := range []string{"GH_TOKEN", "BASE_REF", "HEAD_SHA", "PR_NUMBER"} {
+			assert.Contains(t, got[i], "env の `"+name+"` を")
+		}
+	})
+
+	t.Run("余分な名前を報せる", func(t *testing.T) {
+		t.Parallel()
+		got := check(t, strings.Replace(orderStep, "env:\n", "env:\n  MAKEFLAGS: -n\n", 1))
+		assert.Equal(t, []string{"`make promotion-order-gate RUNNER_MODE=host` の step の env に `MAKEFLAGS` を置けません。make の振る舞いを替えます"}, got)
+	})
+}

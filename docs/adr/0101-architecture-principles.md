@@ -71,17 +71,17 @@ This repository takes (2). The criterion for design decisions must therefore be 
 
 7. The basic principles of the whole repository are as follows. The details and exception conditions of each principle are defined in the corresponding ADR.
 
-   1. Test everything that can reasonably be tested. (ADR-0401)
-   2. Do not expose raw AWS resources as the public interface. (ADR-0201)
-   3. Do not depend on external Terraform modules, including official modules. (ADR-0205)
-   4. Use the latest official implementations as reference implementations before building our own. (ADR-0206)
-   5. Optimize for supported use cases, not configurability. (ADR-0102)
-   6. Least privilege must be the default. (ADR-0301)
-   7. Configuration must be semantic, typed, and finite. (ADR-0203)
-   8. Raw JSON and untyped configuration are prohibited by default. (ADR-0203)
-   9. Generic escape hatches are prohibited by default. (ADR-0204)
-   10. Expose intent, not provider schema. (ADR-0201)
-   11. Treat the concrete AWS resource topology as an implementation detail whenever possible. (ADR-0202)
+   1. Test everything that can reasonably be tested. (ADR-0401 (testing-policy))
+   2. Do not expose raw AWS resources as the public interface. (ADR-0201 (public-interface-policy))
+   3. Do not depend on external Terraform modules, including official modules. (ADR-0205 (module-dependency-policy))
+   4. Use the latest official implementations as reference implementations before building our own. (ADR-0206 (official-implementations-as-reference))
+   5. Optimize for supported use cases, not configurability. (ADR-0102 (use-case-centric-scope))
+   6. Least privilege must be the default. (ADR-0301 (least-privilege-policy))
+   7. Configuration must be semantic, typed, and finite. (ADR-0203 (typed-configuration-policy))
+   8. Raw JSON and untyped configuration are prohibited by default. (ADR-0203 (typed-configuration-policy))
+   9. Generic escape hatches are prohibited by default. (ADR-0204 (no-generic-escape-hatch))
+   10. Expose intent, not provider schema. (ADR-0201 (public-interface-policy))
+   11. Treat the concrete AWS resource topology as an implementation detail whenever possible. (ADR-0202 (internal-topology-as-implementation-detail))
 
 ### Checks in design review
 
@@ -161,7 +161,7 @@ Provide safe defaults while making every setting overridable. In real operation 
 
 ## Verification
 
-This ADR is a higher-level principle and is not verified by machine on its own. Its effectiveness is secured by the verification means of each lower-level ADR (ADR-0201 / 0006 / 0007 / 0008 / 0011 / 0012). Of the warning signs, the following are subject to static checks.
+This ADR is a higher-level principle and is not verified by machine on its own. Its effectiveness is secured by the verification means of each lower-level ADR (ADR-0201 (public-interface-policy) / ADR-0203 (typed-configuration-policy) / ADR-0204 (no-generic-escape-hatch) / ADR-0205 (module-dependency-policy) / ADR-0301 (least-privilege-policy) / ADR-0401 (testing-policy)). Of the warning signs, the following are subject to static checks.
 
 - The appearance of the `any` type in public variables
 - The appearance of variable names that contain `extra_` / `additional_` / `override`
@@ -169,7 +169,7 @@ This ADR is a higher-level principle and is not verified by machine on its own. 
 
 ## Consequences
 
-- A user's individual request is classified as formal use case adoption, a new use case, or out of scope (ADR-0102).
+- A user's individual request is classified as generalization into an existing use case's contract, separation into a new use case, or out of responsibility (ADR-0102 decision 5).
 - "Cannot do it" can be the correct design outcome.
 
 ## Conditions for revisiting

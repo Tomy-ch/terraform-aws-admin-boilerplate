@@ -1,11 +1,11 @@
-# Evidence collection — language runtimes（`core:go` / `core:node` / `core:python`）
+# Evidence collection — language runtimes (`core:go` / `core:node` / `core:python`)
 
 Read this together with the axis definitions in `SKILL.md`. The candidate here is a runtime declared
 as a `core:` key in `mise.toml`, caught by `make tool-cooldown-candidate` (before `mise.toml` is
 edited) or `make tool-cooldown-gate` (on the pull request). The window counts from the date on
 go.dev's release page (the next day, 00:00 UTC) for Go, from the `nodejs/node` Release for Node, and
 from the `release_date` of python.org's release record for Python
-（`scripts/README.md` の `tool-cooldown/` の行）.
+(the `tool-cooldown/` row of `scripts/README.md`).
 
 What sets runtimes apart from modules and packages:
 
@@ -111,7 +111,7 @@ git diff --stat "go$BASE" "go$CAND" -- 'src/go.mod' 'src/cmd/go.mod' 'src/vendor
 
 ## Node
 
-### Axis P — publisher（Node）
+### Axis P — publisher (Node)
 
 ```sh
 gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at}'
@@ -124,7 +124,7 @@ gh api --paginate "repos/nodejs/node/releases?per_page=100" -q '.[] | select(.dr
   ties a person to the release team. If `gh api` exits non-zero, the partial list is not evidence
   and P is `?`.
 
-### Axis A — artifact versus source（Node）
+### Axis A — artifact versus source (Node)
 
 ```sh
 FILE="node-v$CAND-$PLATFORM.tar.gz"   # what mise fetches on this host
@@ -143,7 +143,7 @@ cd "$WORK" && grep " $FILE\$" SHASUMS256.txt | shasum -a 256 -c -
   points at a commit on the `vN.x` release line as well:
   `gh api "repos/nodejs/node/compare/v${CAND%%.*}.x...v$CAND" -q .status` is `behind` or `identical`.
 
-### Axis D — what actually changed（Node）
+### Axis D — what actually changed (Node)
 
 ```sh
 git clone -q --filter=blob:none --no-checkout --single-branch -b "v${CAND%%.*}.x" https://github.com/nodejs/node "$WORK/node"
@@ -160,7 +160,7 @@ git diff "v$BASE" "v$CAND" > "$WORK/node.diff" && wc -l "$WORK/node.diff"   # a 
   are normal; a `deps/` change the notes do not name, or a change under `tools/` touching the
   release or signing scripts, is the D finding.
 
-### Axis S — surface（Node）
+### Axis S — surface (Node)
 
 Node bundles npm and corepack. A release that changes the bundled `deps/npm` or `deps/corepack`
 version is a surface change; check that the notes name it.
@@ -168,7 +168,7 @@ version is a surface change; check that the notes name it.
 ## Python
 
 mise installs Python from the prebuilt python-build-standalone archives
-（`mise.lock` の `tools.python` の url）, while the window counts from python.org's release record. The
+(the url of `tools.python` in `mise.lock`), while the window counts from python.org's release record. The
 two are different artifacts: the CPython release is the source, the archive is a third-party build
 of it.
 
@@ -179,7 +179,7 @@ curl -fsS "https://www.python.org/api/v2/downloads/release/?name=Python%20$CAND"
 
 - **P**: CPython releases are cut by the release manager of that minor line. A release cut or signed
   by someone else is the finding. The python-build-standalone archive carries a
-  GitHub artifact attestation（`mise.lock` の `provenance`）; confirm it names the
+  GitHub artifact attestation (`provenance` in `mise.lock`); confirm it names the
   `astral-sh/python-build-standalone` repository.
 - **D**: the changelog is `release_notes_url`. A patch release that is not a scheduled bugfix or a
   security release named in the changelog is a `2` until explained.

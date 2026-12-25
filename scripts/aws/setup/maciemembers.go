@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -98,15 +99,16 @@ func readMacieMemberList(c *client, region string) (map[string]string, error) {
 		return nil, err
 	}
 
+	what := "macie2 list-members（" + region + "）"
 	if res.Members == nil {
-		return nil, xerrors.Wrap(errAWSResponse, "macie2 list-members（"+region+"）: members がありません")
+		return nil, xerrors.Wrap(errAWSResponse, what+": members がありません")
 	}
 
 	out := map[string]string{}
 
 	for _, m := range *res.Members {
 		if !accountID.MatchString(m.AccountID) || m.RelationshipStatus == "" {
-			return nil, xerrors.Wrap(errAWSResponse, "macie2 list-members（"+region+"）: accountId か relationshipStatus の読めないメンバーがあります")
+			return nil, xerrors.Wrap(errAWSResponse, what+": accountId か relationshipStatus の読めないメンバーがあります")
 		}
 
 		out[m.AccountID] = m.RelationshipStatus
@@ -256,28 +258,7 @@ func addMacieMembers(o options, c *client, t *terminal) error {
 func applyMacieMembers(o options, c *client, t *terminal, plans []macieRegionPlan, members, emails map[string]string, regions []string) error {
 	fmt.Fprintf(t.out, "Macie のメンバー（security のアカウント、%s）\n", strings.Join(regions, "・"))
 
-	var problems, pending int
-
-	for _, p := range plans {
-		for _, env := range p.done {
-			fmt.Fprintf(t.out, "  済み: %s: %s（Enabled）\n", p.region, env)
-		}
-
-		for _, env := range p.add {
-			fmt.Fprintf(t.out, "  足す: %s: %s\n", p.region, env)
-		}
-
-		for _, st := range p.ignored {
-			fmt.Fprintf(t.out, "  判定しない: %s: 宣言の外のアカウントが %s\n", p.region, st)
-		}
-
-		for _, line := range p.problems {
-			fmt.Fprintln(t.out, "❌ "+line)
-		}
-
-		problems += len(p.problems)
-		pending += len(p.add)
-	}
+	problems, pending := printMaciePlans(t.out, plans)
 
 	if problems > 0 {
 		return xerrors.Wrap(errPrecondition, "期待しない状態のメンバーがあるので、書きません")
@@ -302,26 +283,61 @@ func applyMacieMembers(o options, c *client, t *terminal, plans []macieRegionPla
 	}
 
 	for _, region := range regions {
-		current, err := readMacieMemberList(c, region)
-		if err != nil {
-			r.ng(region + ": 足した後を読めない（" + quietAWS("読み取り", err).Error() + "）")
+		checkMacieMembersAdded(c, r, region, members)
+	}
+
+	return r.result()
+}
+
+// printMaciePlans は、plans のリージョンごとの済み・足す・判定しない・期待しない状態を出し、期待しない状態の数と足す組の数を
+// 返す。
+func printMaciePlans(w io.Writer, plans []macieRegionPlan) (int, int) {
+	var problems, pending int
+
+	for _, p := range plans {
+		for _, env := range p.done {
+			fmt.Fprintf(w, "  済み: %s: %s（Enabled）\n", p.region, env)
+		}
+
+		for _, env := range p.add {
+			fmt.Fprintf(w, "  足す: %s: %s\n", p.region, env)
+		}
+
+		for _, st := range p.ignored {
+			fmt.Fprintf(w, "  判定しない: %s: 宣言の外のアカウントが %s\n", p.region, st)
+		}
+
+		for _, line := range p.problems {
+			fmt.Fprintln(w, "❌ "+line)
+		}
+
+		problems += len(p.problems)
+		pending += len(p.add)
+	}
+
+	return problems, pending
+}
+
+// checkMacieMembersAdded は、足した後の region のメンバーを読み直し、members の env ごとに Enabled のメンバーであることを
+// 行にする。読めなければ、そのリージョンを ❌ にする。
+func checkMacieMembersAdded(c *client, r *report, region string, members map[string]string) {
+	current, err := readMacieMemberList(c, region)
+	if err != nil {
+		r.ng(region + ": 足した後を読めない（" + quietAWS("読み取り", err).Error() + "）")
+
+		return
+	}
+
+	for _, env := range slices.Sorted(maps.Keys(members)) {
+		st, ok := current[members[env]]
+		if !ok {
+			r.ng("足した後: " + region + ": " + env + " がメンバーにない")
 
 			continue
 		}
 
-		for _, env := range slices.Sorted(maps.Keys(members)) {
-			st, ok := current[members[env]]
-			if !ok {
-				r.ng("足した後: " + region + ": " + env + " がメンバーにない")
-
-				continue
-			}
-
-			r.check(st == macieMemberEnabled, "足した後: "+region+": "+env+" のメンバーの状態が "+shown(statusWord, st))
-		}
+		r.check(st == macieMemberEnabled, "足した後: "+region+": "+env+" のメンバーの状態が "+shown(statusWord, st))
 	}
-
-	return r.result()
 }
 
 // createMacieMembers は、plans の足す組を順に CreateMember で足す。失敗したら止め、足した組と残りの組を出す（打ち直すと、

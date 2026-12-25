@@ -107,61 +107,13 @@ func (w *walker) walk(e hclsyntax.Expression, sc scope) (int, error) {
 
 		return len(w.refs) - 1, nil
 	case *hclsyntax.RelativeTraversalExpr:
-		idx, err := w.walk(e.Source, sc)
-		if err != nil {
-			return -1, err
-		}
-		steps, err := stepsOf(e.Traversal)
-		if err != nil {
-			return -1, xerrors.Wrapf(err, "%s", e.Range())
-		}
-		if idx >= 0 {
-			w.refs[idx].Steps = append(w.refs[idx].Steps, steps...)
-		}
-
-		return idx, nil
+		return w.walkRelative(e, sc)
 	case *hclsyntax.IndexExpr:
-		idx, err := w.walk(e.Collection, sc)
-		if err != nil {
-			return -1, err
-		}
-		inner := sc
-		if idx >= 0 {
-			w.refs[idx].Steps = append(w.refs[idx].Steps, step{Kind: stepIndex, Index: indexFormOf(e.Key, sc.locals)})
-			inner.within = append(slices.Clone(sc.within), within{Ref: idx, Step: len(w.refs[idx].Steps) - 1})
-		}
-
-		return idx, w.each(inner, e.Key)
+		return w.walkIndex(e, sc)
 	case *hclsyntax.SplatExpr:
-		idx, err := w.walk(e.Source, sc)
-		if err != nil {
-			return -1, err
-		}
-		if idx >= 0 {
-			w.refs[idx].Steps = append(w.refs[idx].Steps, step{Kind: stepSplat})
-		}
-
-		return -1, w.each(sc, e.Each)
+		return -1, w.walkSplat(e, sc)
 	case *hclsyntax.ForExpr:
-		if err := w.each(sc, e.CollExpr); err != nil {
-			return -1, err
-		}
-		inner := scope{within: sc.within, locals: map[string]bool{}, filter: sc.filter}
-		for name := range sc.locals {
-			inner.locals[name] = true
-		}
-		for _, name := range []string{e.KeyVar, e.ValVar} {
-			if name != "" {
-				inner.locals[name] = true
-			}
-		}
-		if err := w.each(inner, e.KeyExpr, e.ValExpr); err != nil {
-			return -1, err
-		}
-		cond := inner
-		cond.filter = true
-
-		return -1, w.each(cond, e.CondExpr)
+		return -1, w.walkFor(e, sc)
 	case *hclsyntax.ObjectConsKeyExpr:
 		if !e.ForceNonLiteral && hcl.ExprAsKeyword(e.Wrapped) != "" {
 			return -1, nil
@@ -200,6 +152,77 @@ func (w *walker) walk(e hclsyntax.Expression, sc scope) (int, error) {
 	default:
 		return -1, xerrors.Wrapf(errUnknownExpression, "%s: %T", e.Range(), e)
 	}
+}
+
+// walkRelative は相対の段 e を歩き、source が参照の鎖なら段をその参照へ足して、その位置を返します。
+// 鎖でなければ -1 です。
+func (w *walker) walkRelative(e *hclsyntax.RelativeTraversalExpr, sc scope) (int, error) {
+	idx, err := w.walk(e.Source, sc)
+	if err != nil {
+		return -1, err
+	}
+	steps, err := stepsOf(e.Traversal)
+	if err != nil {
+		return -1, xerrors.Wrapf(err, "%s", e.Range())
+	}
+	if idx >= 0 {
+		w.refs[idx].Steps = append(w.refs[idx].Steps, steps...)
+	}
+
+	return idx, nil
+}
+
+// walkIndex は添字 e を歩き、collection が参照の鎖なら添字の段をその参照へ足して、その位置を返します。
+// key の中の参照は、その段を within に足したスコープで歩きます。
+func (w *walker) walkIndex(e *hclsyntax.IndexExpr, sc scope) (int, error) {
+	idx, err := w.walk(e.Collection, sc)
+	if err != nil {
+		return -1, err
+	}
+	inner := sc
+	if idx >= 0 {
+		w.refs[idx].Steps = append(w.refs[idx].Steps, step{Kind: stepIndex, Index: indexFormOf(e.Key, sc.locals)})
+		inner.within = append(slices.Clone(sc.within), within{Ref: idx, Step: len(w.refs[idx].Steps) - 1})
+	}
+
+	return idx, w.each(inner, e.Key)
+}
+
+// walkSplat は splat e を歩き、source が参照の鎖なら splat の段をその参照へ足して、Each を鎖の外の式として歩きます。
+func (w *walker) walkSplat(e *hclsyntax.SplatExpr, sc scope) error {
+	idx, err := w.walk(e.Source, sc)
+	if err != nil {
+		return err
+	}
+	if idx >= 0 {
+		w.refs[idx].Steps = append(w.refs[idx].Steps, step{Kind: stepSplat})
+	}
+
+	return w.each(sc, e.Each)
+}
+
+// walkFor は for 式 e を歩きます。collection は sc のまま、キー・値・条件は反復変数を locals に足した
+// スコープで歩き、条件の中だけを filter にします。
+func (w *walker) walkFor(e *hclsyntax.ForExpr, sc scope) error {
+	if err := w.each(sc, e.CollExpr); err != nil {
+		return err
+	}
+	inner := scope{within: sc.within, locals: map[string]bool{}, filter: sc.filter}
+	for name := range sc.locals {
+		inner.locals[name] = true
+	}
+	for _, name := range []string{e.KeyVar, e.ValVar} {
+		if name != "" {
+			inner.locals[name] = true
+		}
+	}
+	if err := w.each(inner, e.KeyExpr, e.ValExpr); err != nil {
+		return err
+	}
+	cond := inner
+	cond.filter = true
+
+	return w.each(cond, e.CondExpr)
 }
 
 // each は、exprs を順に、鎖の外の式として歩きます。nil の要素（for のキーや条件の欠け）は飛ばします。

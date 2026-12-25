@@ -7,6 +7,7 @@
     "semgrep",
     "trivy-config",
     "sample-remove-check",
+    "sample-remove-scan",
     "sample-remove-tree",
     "removed-tree-verify",
     "repo-lint",

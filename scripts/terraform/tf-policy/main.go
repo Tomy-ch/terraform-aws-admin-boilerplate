@@ -36,6 +36,13 @@ var (
 	errTool    = toolrun.ErrTool
 )
 
+const (
+	// subjectCauseFormat は、対象と原因を「対象: 原因」の形で並べる誤りの文面です。
+	subjectCauseFormat = "%s: %v"
+	// writingFormat は、書き込めなかったファイルを名指す誤りの文面です。
+	writingFormat = "%s の書き込み"
+)
+
 func main() {
 	os.Exit(report(run(os.Args[1:], os.Stdout, command, "."), os.Stderr))
 }

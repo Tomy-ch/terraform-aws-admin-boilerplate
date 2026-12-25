@@ -48,18 +48,18 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 
 	tree, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(errInput, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errInput, causeFormat, dir, err)
 	}
 	defer func() { _ = tree.Close() }()
 
 	raw, err := tree.ReadFile(root + ".json")
 	if err != nil {
-		return nil, xerrors.Wrapf(errInput, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errInput, causeFormat, path, err)
 	}
 
 	var plan planFile
 	if err := json.Unmarshal(raw, &plan); err != nil {
-		return nil, xerrors.Wrapf(errInput, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errInput, causeFormat, path, err)
 	}
 
 	if plan.ResourceChanges == nil {
@@ -69,30 +69,13 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 	out := map[string][]statement{}
 
 	for _, rc := range *plan.ResourceChanges {
-		if (rc.Type != "aws_iam_policy" && rc.Type != "aws_iam_role_policy") || !strings.HasPrefix(rc.Address, policyPrefix) {
+		if !hasOIDCPolicyDocument(rc.Type, rc.Address, rc.Change.Actions) {
 			continue
 		}
 
-		// 消す変更と管理から外す変更だけは、文書を持たない。
-		if slices.Equal(rc.Change.Actions, []string{"delete"}) || slices.Equal(rc.Change.Actions, []string{"forget"}) {
-			continue
-		}
-
-		doc, ok := rc.Change.After["policy"].(string)
-		if !ok {
-			return nil, xerrors.Wrapf(errInput, "%s: %s の policy が文字列として読めません", path, rc.Address)
-		}
-
-		var parsed struct {
-			Statement json.RawMessage `json:"Statement"`
-		}
-		if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
-			return nil, xerrors.Wrapf(errInput, "%s: %s の policy: %v", path, rc.Address, err)
-		}
-
-		var sts []statement
-		if err := unmarshalOneOrMany(parsed.Statement, &sts); err != nil || len(sts) == 0 || string(parsed.Statement) == "null" {
-			return nil, xerrors.Wrapf(errInput, "%s: %s の Statement を文として読めません", path, rc.Address)
+		sts, err := policyStatements(path, rc.Address, rc.Change.After)
+		if err != nil {
+			return nil, err
 		}
 
 		addr := strings.TrimPrefix(rc.Address, policyPrefix)
@@ -103,6 +86,39 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 	}
 
 	return out, nil
+}
+
+// hasOIDCPolicyDocument は、resource_changes の1件が、github-oidc の下の policy で、変更の後に policy の文書を持つかを返します。
+// 消す変更と管理から外す変更だけは、文書を持たない。
+func hasOIDCPolicyDocument(typ, address string, actions []string) bool {
+	if (typ != "aws_iam_policy" && typ != "aws_iam_role_policy") || !strings.HasPrefix(address, policyPrefix) {
+		return false
+	}
+
+	return !slices.Equal(actions, []string{"delete"}) && !slices.Equal(actions, []string{"forget"})
+}
+
+// policyStatements は、plan の path の address の変更の後の値 after から policy の文書を読み、その文を返します。
+// 文書が文字列でないか、JSON として読めないか、Statement が1つ以上の文でなければ errInput です。
+func policyStatements(path, address string, after map[string]any) ([]statement, error) {
+	doc, ok := after["policy"].(string)
+	if !ok {
+		return nil, xerrors.Wrapf(errInput, "%s: %s の policy が文字列として読めません", path, address)
+	}
+
+	var parsed struct {
+		Statement json.RawMessage `json:"Statement"`
+	}
+	if err := json.Unmarshal([]byte(doc), &parsed); err != nil {
+		return nil, xerrors.Wrapf(errInput, "%s: %s の policy: %v", path, address, err)
+	}
+
+	var sts []statement
+	if err := unmarshalOneOrMany(parsed.Statement, &sts); err != nil || len(sts) == 0 || string(parsed.Statement) == "null" {
+		return nil, xerrors.Wrapf(errInput, "%s: %s の Statement を文として読めません", path, address)
+	}
+
+	return sts, nil
 }
 
 func unmarshalOneOrMany[T any](raw json.RawMessage, out *[]T) error {
@@ -318,7 +334,7 @@ func compareRow(d decl, plans map[string]map[string][]statement, r row) []string
 
 		got, err := raw(sts[0], r.Address)
 		if err != nil {
-			problems = append(problems, fmt.Sprintf("%s: %v", root, err))
+			problems = append(problems, fmt.Sprintf(causeFormat, root, err))
 
 			continue
 		}
@@ -414,7 +430,7 @@ func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, 
 		// 数えるかは、記号へ戻す前の ARN で決める（戻すと ARN の欄の数が変わりうる）。
 		plain, err := raw(sts[0], r.Address)
 		if err != nil {
-			return combo{}, fmt.Sprintf("%s: %v", root, err)
+			return combo{}, fmt.Sprintf(causeFormat, root, err)
 		}
 
 		if string(plain.Condition) != "null" {
@@ -427,7 +443,7 @@ func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, 
 
 		c, err := observed(sts[0], r.Address, d.RootValues[root])
 		if err != nil {
-			return combo{}, fmt.Sprintf("%s: %v", root, err)
+			return combo{}, fmt.Sprintf(causeFormat, root, err)
 		}
 
 		if i == 0 {
