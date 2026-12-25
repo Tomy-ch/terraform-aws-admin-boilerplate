@@ -33,8 +33,9 @@ var (
 	homePathRe = regexp.MustCompile(`(?i)/(?:users|home|root)/`)
 	// driveHomeRe は、ドライブ名で始まる、ホームディレクトリを通るパス。
 	driveHomeRe = regexp.MustCompile(`(?i)[a-z]:[\\/]+users[\\/]`)
-	// relativeRe は、値の先頭からそこまでが相対パスの途中である形。空白や区切りの記号の後ろは、別のパスの始まりでありうるので含めない。
-	relativeRe = regexp.MustCompile(`^[^/\-\s\\:="',;<>|&\x00-\x1f][^\s\\:="',;<>|&\x00-\x1f]*$`)
+	// relativeRe は、値の先頭からそこまでが相対パスである形。名前に使う ASCII の文字と * と ${…} だけを認める。ほかの文字の
+	// 後ろは、別のパスの始まりでありうる。
+	relativeRe = regexp.MustCompile(`^(?:[\w.*]|\$\{[\w.]+\})(?:[\w.*\-]|\$\{[\w.]+\})*(?:/(?:[\w.*\-]|\$\{[\w.]+\})+)*$`)
 	// drivePathRe は、ドライブ名で始まる絶対パス。
 	drivePathRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	fieldRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

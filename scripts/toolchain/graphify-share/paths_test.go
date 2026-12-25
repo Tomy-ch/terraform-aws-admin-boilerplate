@@ -189,6 +189,8 @@ func Test_hasHomePath(t *testing.T) {
 		"/home/x/a", "/Volumes/Macintosh HD/Users/x/a", "/mnt/o'brien/home/x/a", "-I/home/x/a", "-v/home/x:/x", `a\n/home/x/a`,
 		"\x1b[0m/home/x/a", "file:///home/x/a", "a,/home/x/a", "x>/home/x/a", "see modules/users/a", "modules/users/a /home/x/a",
 		"https://example.com/users/x", `C:\Users\x`, "a/c:/users/x",
+		"(/home/x/a)", "[/home/x/a]", "`/home/x/a`", "{/home/x/a}", "file(/home/x/a)", "[log](/Users/x/a)", "$(/home/x/bin/t)", "@/home/x/a", "#/home/x/a",
+		"（/Users/x/a）", "例、/Users/x/a", "\u3000/Users/x/a", "\u00a0/Users/x/a", "手元の/Users/x/a", "modules/共通/users/a", "${path.module} /home/x/a", "a//home/x/a",
 	} {
 		t.Run("「"+v+"」は含む", func(t *testing.T) {
 			t.Parallel()
@@ -197,7 +199,7 @@ func Test_hasHomePath(t *testing.T) {
 	}
 
 	for _, v := range []string{
-		"modules/users/main.tf", "modules/共通/users/main.tf", "共通/home/a", "modules/users/main.tf:12", "a/users/b/home/c", "${path.module}/users/a", "modules/*/users/a", "home/x/a", "/homepage/a", "",
+		"modules/users/main.tf", "modules/users/main.tf:12", "a/users/b/home/c", "${path.module}/users/a", "a-b/${var.x}-c/users/a", "../users/a", "modules/*/users/a", "home/x/a", "/homepage/a", "",
 	} {
 		t.Run("「"+v+"」は含まない", func(t *testing.T) {
 			t.Parallel()
