@@ -151,7 +151,7 @@ The lead answers with the PR number and one of three words. **None of them is an
 
 | Answer | Meaning | What you do |
 | --- | --- | --- |
-| `受領` | The report is in the queue | Do not push to that branch until one of the other two words arrives |
+| `受領` | The lead holds the report: it is in the queue, or waits for a PR it depends on | Do not push to that branch until one of the other two words arrives |
 | `差し戻し（<理由>）` | The PR is out of the queue | Fix what the reason names, push if it needs a commit, and report again with the current head and a freshly fetched CI list |
 | `merge 済` | The PR is merged | Step 9 of §2 |
 

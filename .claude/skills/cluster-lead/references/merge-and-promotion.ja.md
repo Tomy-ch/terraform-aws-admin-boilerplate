@@ -99,8 +99,9 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 
 ### 2.3 続けて merge する
 
-- 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か、
-  `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。ただし、取り消された sibling の
+- 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か
+  衝突した PR は飛ばして worker に返す。draft の `mergeStateStatus` は ready にした後（下）でだけ読む。その時点で
+  CLEAN・UNSTABLE でない PR も、飛ばして返す。ただし、取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
 - **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、
   照らした後の base の付け替えは止めない。ruleset が許す merge の方式は merge だけである

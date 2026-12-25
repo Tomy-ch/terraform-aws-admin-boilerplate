@@ -111,7 +111,8 @@ locally and find what breaks in combination before merging.
 ### 2.3 Merge one after another
 
 - Merge one after another without re-taking-in. The release line is not strict. Wait for PRs whose CI has not
-  finished; skip PRs that fail or whose `mergeStateStatus` is not CLEAN or UNSTABLE, and return them to the worker.
+  finished; skip PRs that fail or conflict, and return them to the worker. For a draft, read `mergeStateStatus` only after
+  turning it ready (below); a PR that is then not CLEAN or UNSTABLE is skipped and returned too.
   However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
 - **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the
