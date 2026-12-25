@@ -1482,3 +1482,327 @@ func opsStage(t *testing.T) DenyStage {
 
 	return stages[0]
 }
+
+func Test_validateKind(t *testing.T) {
+	t.Parallel()
+
+	valid := Kind{Name: "a", Lock: LockSkip, Events: []string{EventPullRequest}, IdentityRole: "a-identity", WorkloadRole: "a"}
+
+	t.Run("形が揃い、先の種別と名前が重ならなければ通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateKind([]Kind{{Name: "b"}}, valid))
+	})
+
+	for name, c := range map[string]struct {
+		prev []Kind
+		k    func(Kind) Kind
+		want string
+	}{
+		"名前が1語でない":          {nil, func(k Kind) Kind { k.Name = "a-b"; return k }, "名前は1語"},
+		"先の種別と名前が重なる":       {[]Kind{{Name: "a"}}, func(k Kind) Kind { return k }, "種別 a が重複しています"},
+		"lock の扱いを知らない":     {nil, func(k Kind) Kind { k.Lock = LockRemove + 1; return k }, "lock の扱い"},
+		"起動のイベントが無い":        {nil, func(k Kind) Kind { k.Events = nil; return k }, "起動のイベントがありません"},
+		"入口でないターゲットが入口の接頭辞": {nil, func(k Kind) Kind { k.Name = "aws"; return k }, "入口でないターゲット ci-aws-credentials"},
+		"対象の env を読めない":     {nil, func(k Kind) Kind { k.Envs = []string{"A"}; return k }, "対象の env"},
+		"role の種類が両方":       {nil, func(k Kind) Kind { k.EnvRole = "e"; return k }, "どちらか一方だけ"},
+		"拒否を確かめ始める時点を知らない":  {nil, func(k Kind) Kind { k.AssumeDeniedFrom = DeniedAfterStage2 + 1; return k }, "確かめ始める時点"},
+		"role を読めない":        {nil, func(k Kind) Kind { k.WorkloadRole = "A"; return k }, "role \"A\" を読めません"},
+	} {
+		t.Run(name+"なら拒む", func(t *testing.T) {
+			t.Parallel()
+			err := validateKind(c.prev, c.k(valid))
+			require.ErrorIs(t, err, errRegistry)
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
+func Test_validateKindEvents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("知っている重ならないイベントで、Daily なら schedule を含めば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateKindEvents(Kind{Name: "a", Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true}))
+	})
+
+	for name, c := range map[string]struct {
+		k    Kind
+		want string
+	}{
+		"イベントが無い":                {Kind{Name: "a"}, "起動のイベントがありません"},
+		"知らないイベント":               {Kind{Name: "a", Events: []string{"x"}}, "起動のイベント \"x\" を知りません"},
+		"重なるイベント":                {Kind{Name: "a", Events: []string{EventPush, EventPush}}, "重複しています"},
+		"Daily なのに schedule が無い": {Kind{Name: "a", Events: []string{EventPush}, Daily: true}, "schedule がありません"},
+	} {
+		t.Run(name+"なら拒む", func(t *testing.T) {
+			t.Parallel()
+			err := validateKindEvents(c.k)
+			require.ErrorIs(t, err, errRegistry)
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
+func Test_validateKindEnvs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("env の形で重ならなければ通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateKindEnvs(Kind{Name: "a", Envs: []string{"dev", "stg"}}))
+	})
+
+	t.Run("env の形でなければ拒む", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, validateKindEnvs(Kind{Name: "a", Envs: []string{"Dev"}}), errRegistry)
+	})
+
+	t.Run("重なる env は拒む", func(t *testing.T) {
+		t.Parallel()
+		err := validateKindEnvs(Kind{Name: "a", Envs: []string{"dev", "dev"}})
+		require.ErrorIs(t, err, errRegistry)
+		assert.ErrorContains(t, err, "重複しています")
+	})
+}
+
+func Test_validateKindModes(t *testing.T) {
+	t.Parallel()
+
+	for name, k := range map[string]Kind{
+		"root の種類の role の両方を持つ": {Name: "a", IdentityRole: "a-identity", WorkloadRole: "a"},
+		"env の role だけを持つ":      {Name: "a", EnvRole: "a"},
+	} {
+		t.Run(name+"なら通る", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateKindModes(k))
+		})
+	}
+
+	for name, c := range map[string]struct {
+		k    Kind
+		want string
+	}{
+		"どの role も持たない":            {Kind{Name: "a"}, "どちらか一方だけ"},
+		"root の種類と env の role の両方": {Kind{Name: "a", IdentityRole: "i", WorkloadRole: "w", EnvRole: "e"}, "どちらか一方だけ"},
+		"workload root の role が無い": {Kind{Name: "a", IdentityRole: "i"}, "両方が要ります"},
+	} {
+		t.Run(name+"なら拒む", func(t *testing.T) {
+			t.Parallel()
+			err := validateKindModes(c.k)
+			require.ErrorIs(t, err, errRegistry)
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
+func Test_validateKindDenied(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ops-migrate の種別は段2 から確かめられる", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateKindDenied(Kind{Name: OpsPlan, Events: []string{EventWorkflowDispatch}, AssumeDeniedFrom: DeniedAfterStage2}))
+	})
+
+	for name, c := range map[string]struct {
+		k    Kind
+		want string
+	}{
+		"知らない時点": {Kind{Name: "a", AssumeDeniedFrom: DeniedAfterStage2 + 1}, "を知りません"},
+		"pull_request で起動するのに時点を持つ":   {Kind{Name: "a", Events: []string{EventPullRequest}, AssumeDeniedFrom: DeniedAfterStage2}, "pull_request"},
+		"ops-migrate でない種別が段2 から確かめる": {Kind{Name: "a", Events: []string{EventPush}, AssumeDeniedFrom: DeniedAfterStage2}, "ops-migrate の種別だけ"},
+	} {
+		t.Run(name+"なら拒む", func(t *testing.T) {
+			t.Parallel()
+			err := validateKindDenied(c.k)
+			require.ErrorIs(t, err, errRegistry)
+			assert.ErrorContains(t, err, c.want)
+		})
+	}
+}
+
+func Test_checkOpsRoleSharing(t *testing.T) {
+	t.Parallel()
+
+	ops := Kind{Name: OpsPlan, EnvRole: "ops-plan"}
+
+	t.Run("ほかの種別が ops-migrate の role を持たなければ通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkOpsRoleSharing([]Kind{ops, {Name: "a", IdentityRole: "a-identity", WorkloadRole: "a"}}))
+	})
+
+	t.Run("ほかの種別が ops-migrate の role を持てば拒む", func(t *testing.T) {
+		t.Parallel()
+		err := checkOpsRoleSharing([]Kind{ops, {Name: "a", IdentityRole: "a-identity", WorkloadRole: "ops-plan"}})
+		require.ErrorIs(t, err, errRegistry)
+		assert.ErrorContains(t, err, "種別 a: role ops-plan は ops-migrate の種別の role です")
+	})
+}
+
+func Test_checkReservedEnvs(t *testing.T) {
+	t.Parallel()
+
+	roles := []string{"plan", "ops-plan"}
+
+	t.Run("予約した末尾で終わらない env は通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkReservedEnvs([]Kind{{Name: "a", Envs: []string{"dev"}}}, roles))
+	})
+
+	for _, env := range []string{"ops", "dev-ops"} {
+		t.Run("env "+env+" は予約した末尾で終わるので拒む", func(t *testing.T) {
+			t.Parallel()
+			err := checkReservedEnvs([]Kind{{Name: "a", Envs: []string{env}}}, roles)
+			require.ErrorIs(t, err, errRegistry)
+			assert.ErrorContains(t, err, "予約した末尾")
+		})
+	}
+}
+
+func Test_registry_parseEntry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ルール行の次の呼び出しから入口を読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := std.parseEntry([]string{"ci-unlock-t-workload:", "\t@$(call CI_UNLOCK,t,workload)"}, 0, "ci-unlock-t-workload")
+		require.NoError(t, err)
+		unlock, _ := Lookup(Unlock)
+		assert.Equal(t, Entry{Target: "ci-unlock-t-workload", Kind: unlock, Env: "t", Root: RootWorkload, Line: 1}, got)
+	})
+
+	for name, c := range map[string]struct {
+		lines  []string
+		target string
+		want   error
+	}{
+		"次の行が無い":        {[]string{"ci-unlock-t-workload:"}, "ci-unlock-t-workload", ErrParse},
+		"呼び出しと入口の名前が違う": {[]string{"ci-unlock-t-workload:", "\t@$(call CI_UNLOCK,u,workload)"}, "ci-unlock-t-workload", ErrParse},
+		"種別が登録簿に無い":     {[]string{"ci-nope-t-workload:", "\t@$(call CI_NOPE,t,workload)"}, "ci-nope-t-workload", ErrKindUnknown},
+		"3つ目の引数が無い":     {[]string{"ci-unlock-t:", "\t@$(call CI_UNLOCK,t)"}, "ci-unlock-t", ErrParse},
+	} {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+			_, err := std.parseEntry(c.lines, 0, c.target)
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+}
+
+func Test_callArgsProblem(t *testing.T) {
+	t.Parallel()
+
+	rooted := Kind{Name: "a", IdentityRole: "i", WorkloadRole: "w"}
+	envOnly := Kind{Name: "b", EnvRole: "e"}
+	for name, c := range map[string]struct {
+		k    Kind
+		last string
+		want string
+	}{
+		"root の種類の種別に identity": {rooted, string(RootIdentity), ""},
+		"root の種類の種別に workload": {rooted, string(RootWorkload), ""},
+		"env の種別に3つ目が無い":        {envOnly, "", ""},
+		"env の種別に3つ目がある":        {envOnly, "identity", "は 2つの引数（<env>）です"},
+		"root の種類の種別に3つ目が無い":    {rooted, "", "は 3つの引数です"},
+		"root の種類の種別の3つ目が別の値":   {rooted, "other", "の3つ目の引数は identity か workload です"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, callArgsProblem(c.k, c.last))
+		})
+	}
+}
+
+func Test_knownTarget(t *testing.T) {
+	t.Parallel()
+
+	index := map[string]int{"ci-plan-t-identity": 0}
+	assert.True(t, knownTarget(index, "ci-plan-t-identity"), "入口は知っている")
+	assert.True(t, knownTarget(index, "ci-aws-credentials"), "入口でないと名指したターゲットは知っている")
+	assert.False(t, knownTarget(index, "ci-plan-u-identity"), "ほかは知らない")
+}
+
+func Test_countPhony(t *testing.T) {
+	t.Parallel()
+
+	index := map[string]int{"ci-plan-t-identity": 0}
+
+	t.Run("ci- で始まるターゲットだけを、説明の前まで数える", func(t *testing.T) {
+		t.Parallel()
+		phony := map[string]int{}
+		require.NoError(t, countPhony(0, " ci-plan-t-identity ci-aws-credentials other ## ci-x", index, phony))
+		assert.Equal(t, map[string]int{"ci-plan-t-identity": 1, "ci-aws-credentials": 1}, phony)
+	})
+
+	t.Run("知らない ci- のターゲットは落とす", func(t *testing.T) {
+		t.Parallel()
+		err := countPhony(4, " ci-x", index, map[string]int{})
+		require.ErrorIs(t, err, ErrParse)
+		assert.ErrorContains(t, err, "5 行目: .PHONY の ci-x")
+	})
+}
+
+func Test_checkTargetLine(t *testing.T) {
+	t.Parallel()
+
+	entries := func() []Entry {
+		plan, _ := Lookup(Plan)
+		return []Entry{{Target: "ci-plan-t-identity", Kind: plan, Env: "t", Root: RootIdentity, Line: 3}}
+	}
+	index := map[string]int{"ci-plan-t-identity": 0}
+
+	t.Run("TF_LOCAL_PROFILE の行なら role を埋めて入口を返す", func(t *testing.T) {
+		t.Parallel()
+		es := entries()
+		got, err := checkTargetLine(0, "ci-plan-t-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,t,plan)", index, es)
+		require.NoError(t, err)
+		assert.Equal(t, "ci-plan-t-identity", got)
+		assert.Equal(t, "plan", es[0].Role)
+	})
+
+	t.Run("ほかの行なら空を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := checkTargetLine(0, "ci-plan-t-identity:", index, entries())
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, c := range map[string]struct {
+		line string
+		want error
+	}{
+		"コロンが無い":                 {"ci-plan-t-identity", ErrParse},
+		"知らないターゲット":              {"ci-x:", ErrParse},
+		"TF_LOCAL_PROFILE の形でない": {"ci-plan-t-identity: TF_LOCAL_PROFILE = x", ErrParse},
+		"env が入口と違う":             {"ci-plan-t-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,u,plan)", ErrParse},
+		"role が登録簿と違う":           {"ci-plan-t-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,t,apply)", ErrRole},
+	} {
+		t.Run(name+"なら落とす", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkTargetLine(0, c.line, index, entries())
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+}
+
+func Test_checkEntryLines(t *testing.T) {
+	t.Parallel()
+
+	entries := []Entry{{Target: "x", Line: 3}}
+
+	t.Run("入口ごとに1行ずつなら通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkEntryLines(entries, map[string]int{"x": 1}, map[string]int{"x": 1}))
+	})
+
+	t.Run(".PHONY の行が無ければ落とす", func(t *testing.T) {
+		t.Parallel()
+		err := checkEntryLines(entries, map[string]int{}, map[string]int{"x": 1})
+		require.ErrorIs(t, err, ErrParse)
+		assert.ErrorContains(t, err, "3 行目: x の .PHONY の行が 0 行です")
+	})
+
+	t.Run("TF_LOCAL_PROFILE の行が2行なら落とす", func(t *testing.T) {
+		t.Parallel()
+		err := checkEntryLines(entries, map[string]int{"x": 1}, map[string]int{"x": 2})
+		require.ErrorIs(t, err, ErrParse)
+		assert.ErrorContains(t, err, "TF_LOCAL_PROFILE の行が 2 行です")
+	})
+}

@@ -1,4 +1,4 @@
-# ADR-0201: アカウント単位の安全側の設定は、CI の apply の role の外から止めさせず、opt-in のリージョンは誰にも有効にさせない
+# ADR-0201: Do not let anyone outside the CI apply role stop the account-level safe-side settings, and let no one enable opt-in regions
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -7,104 +7,104 @@
 
 ## Context
 
-このユースケースが置く設定は、アカウントかリージョンに1つしか置けず、メンバーの中で権限を持つ主体なら誰でも止められる。止めた後の apply が戻すまで、Security Hub の EC2.7・IAM.28・Config.1・S3.1・EC2.172・SSM.6・SSM.7・EMR.2・ECR.1・Inspector.2 は外れたままになる。Well-Architected の FND01-BP01・FND02-BP01 は、検知と統制の停止を SCP で拒むことを勧める。
+The settings that this use case places can be placed only once per account or per region, and any principal with permissions inside a member can stop them. Until an apply after the stop restores them, Security Hub's EC2.7, IAM.28, Config.1, S3.1, EC2.172, SSM.6, SSM.7, EMR.2, ECR.1 and Inspector.2 stay failed. Well-Architected FND01-BP01 and FND02-BP01 recommend denying the stopping of detection and governance with SCPs.
 
-SCP の付け先は `organization-baseline` が持つ（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定5）。何を拒むかは、守る設定の持ち主が決める。組織の trail・GuardDuty・Inspector・Security Hub・Config の集約は `security-tooling` が（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）、監査ログの保管庫と鍵は `audit-evidence` が持ち、このユースケースが決めるのは自分の設定の分である。
+`organization-baseline` owns where SCPs are attached (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 5). The owner of the protected setting decides what to deny. `security-tooling` holds the organization trail, GuardDuty, Inspector, Security Hub and Config aggregation (security-tooling/ADR-0201 (detection-stop-denied-by-scp)), and `audit-evidence` holds the audit log vault and key. What this use case decides is the share for its own settings.
 
-account-baseline/ADR-0101 (default-regions-per-partition) 決定4 は、リージョンの集合を閉じるために opt-in のリージョンの有効化を SCP で拒むとした。
+account-baseline/ADR-0101 (default-regions-per-partition) decision 4 decided to deny enabling opt-in regions by SCP in order to close the set of regions.
 
-SCP は管理アカウントに効かない。break-glass の role を SCP の例外にするのは `deny-state-write` だけである（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）。
+SCPs do not apply to the management account. The only SCPs that make the break-glass role an exception are `deny-state-write` and the denial of requests outside the used regions in member accounts still being bootstrapped (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9).
 
 ## Decision
 
-1. このユースケースの設定を止める・変える Action を、`organization-baseline` の SCP `deny-baseline-stop` で拒む。拒む Action と、それが守る設定は次のとおりとする。
+1. The Actions that stop or change this use case's settings are denied by the SCP `deny-baseline-stop` of `organization-baseline`. The denied Actions and the settings they protect are as follows.
 
-   | Action | 守る設定 |
+   | Action | Protected setting |
    | --- | --- |
-   | `config:StopConfigurationRecorder`・`config:DeleteConfigurationRecorder`・`config:PutConfigurationRecorder` | Config の recorder（停止、削除、記録の範囲と role の変更） |
-   | `config:DeleteDeliveryChannel`・`config:PutDeliveryChannel` | Config の delivery channel（削除、配信先の変更） |
-   | `config:DeleteRetentionConfiguration`・`config:PutRetentionConfiguration` | Config の構成の履歴の保持日数 |
-   | `access-analyzer:DeleteAnalyzer` | 外部アクセスの analyzer |
-   | `access-analyzer:CreateArchiveRule`・`access-analyzer:UpdateArchiveRule` | analyzer の検出（archive rule で検出を隠すこと） |
-   | `ec2:DisableEbsEncryptionByDefault` | EBS の既定の暗号化 |
-   | `ec2:ModifyVpcBlockPublicAccessOptions`・`ec2:CreateVpcBlockPublicAccessExclusion`・`ec2:ModifyVpcBlockPublicAccessExclusion` | VPC Block Public Access（向きの変更と、例外の作成と変更） |
-   | `s3:PutAccountPublicAccessBlock` | アカウントの S3 Public Access Block |
-   | `elasticmapreduce:PutBlockPublicAccessConfiguration` | EMR の block public access |
-   | `ssm:UpdateServiceSetting`・`ssm:ResetServiceSetting` | SSM document の公開共有と Automation のログの出力先 |
-   | `iam:CreateAccountAlias`・`iam:DeleteAccountAlias` | account alias（作成と削除） |
-   | `ecr:PutRegistryScanningConfiguration` | ECR の registry のスキャンの設定（BASIC への変更、規則と filter の変更、削除。account-baseline/ADR-0104） |
+   | `config:StopConfigurationRecorder`, `config:DeleteConfigurationRecorder`, `config:PutConfigurationRecorder` | The Config recorder (stopping, deletion, changes of recording scope and role) |
+   | `config:DeleteDeliveryChannel`, `config:PutDeliveryChannel` | The Config delivery channel (deletion, change of delivery destination) |
+   | `config:DeleteRetentionConfiguration`, `config:PutRetentionConfiguration` | The retention days of Config configuration history |
+   | `access-analyzer:DeleteAnalyzer` | The external access analyzer |
+   | `access-analyzer:CreateArchiveRule`, `access-analyzer:UpdateArchiveRule` | The analyzer's findings (hiding findings with an archive rule) |
+   | `ec2:DisableEbsEncryptionByDefault` | EBS default encryption |
+   | `ec2:ModifyVpcBlockPublicAccessOptions`, `ec2:CreateVpcBlockPublicAccessExclusion`, `ec2:ModifyVpcBlockPublicAccessExclusion` | VPC Block Public Access (change of direction, and creation and change of exclusions) |
+   | `s3:PutAccountPublicAccessBlock` | The account's S3 Public Access Block |
+   | `elasticmapreduce:PutBlockPublicAccessConfiguration` | EMR block public access |
+   | `ssm:UpdateServiceSetting`, `ssm:ResetServiceSetting` | Public sharing of SSM documents and the log destination of Automation |
+   | `iam:CreateAccountAlias`, `iam:DeleteAccountAlias` | The account alias (creation and deletion) |
+   | `ecr:PutRegistryScanningConfiguration` | The ECR registry scanning configuration (change to BASIC, changes of rules and filter, deletion. account-baseline/ADR-0104) |
 
-2. `deny-baseline-stop` の例外は、メンバーの env（security・log-archive・dev・stg・prd）ごとの CI の apply の role（`<project>-<env>-ci-apply`）とし、名前を env を固定して名指す。このユースケースを apply するのはその role であり、設定を戻す経路もそれである。決定1 の Action は、この例外を持つ1つの文で拒む。
-3. break-glass の role を `deny-baseline-stop` の例外にしない。break-glass を例外にする SCP を `deny-state-write` に限る決定（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）と、それを守る `PLAN-ORG-05` に揃える。設定が壊れたときの回復は、CI の apply の経路で行う。CI の経路が使えないときは、break-glass で state と CI の経路を直してから、CI の apply で戻す。
-4. opt-in のリージョンの有効化（`account:EnableRegion`）を、`organization-baseline` の SCP `deny-enable-region` で、例外なしに拒む。opt-in のリージョンを使うときは、account-baseline/ADR-0101 (default-regions-per-partition) の集合を変える変更と同じ変更で、この SCP の文を改める。CI の apply の role にも開けると、集合を変える前にリージョンが有効になり、account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の検出でそのアカウントの plan が止まる。
-5. どちらの SCP も、organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4 に従い、Security・Workloads に付ける。
-6. 管理アカウントには SCP が効かない。管理アカウントの設定の停止と opt-in のリージョンの有効化は、どちらの SCP も拒めない。opt-in のリージョンは account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の plan の検出だけが事後に見る。
-7. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、`deny-baseline-stop` の、主体の例外を持たない別の文（Resource `"*"`）で拒む（account-baseline/ADR-0105 (no-default-vpc) 決定4）。決定2 の CI の apply の role の例外は、この文に置かない。このユースケースは既定の VPC を作らず、作り直しは CI の apply の経路でも戻す設定ではないからである。管理アカウントでは、決定6 のとおり拒めない。
+2. The exception of `deny-baseline-stop` is the CI apply role (`<project>-<env>-ci-apply`) of each member env (security, log-archive, dev, stg, prd), named with the env fixed. That role applies this use case, and it is also the path that restores the settings. The Actions of decision 1 are denied by one statement that has this exception.
+3. The break-glass role is not made an exception of `deny-baseline-stop`. This aligns with the decision that limits the SCPs that make break-glass an exception to `deny-state-write` and the bootstrap-time denial of requests outside the used regions (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9) and with `PLAN-ORG-05`, which protects it. Recovery when a setting breaks is done through the CI apply path. When the CI path is unusable, break-glass fixes the state and the CI path, and then the CI apply restores the setting.
+4. Enabling opt-in regions (`account:EnableRegion`) is denied without exception by the SCP `deny-enable-region` of `organization-baseline`. When using an opt-in region, the statement of this SCP is revised in the same change that changes the set of account-baseline/ADR-0101 (default-regions-per-partition). If it were also opened to the CI apply role, a region would become enabled before the set changes, and the detection of account-baseline/ADR-0101 (default-regions-per-partition) decision 3 would stop that account's plan.
+5. Both SCPs are attached to Security and Workloads, following organization-baseline/ADR-0101 (organizational-units-and-policies) decision 4.
+6. SCPs do not apply to the management account. Neither SCP can deny stopping the management account's settings or enabling opt-in regions there. Only the plan detection of account-baseline/ADR-0101 (default-regions-per-partition) decision 3 sees opt-in regions, after the fact.
+7. Creating a default VPC or default subnet (`ec2:CreateDefaultVpc`, `ec2:CreateDefaultSubnet`) is denied by a separate statement (Resource `"*"`) of `deny-baseline-stop` that has no principal exception (account-baseline/ADR-0105 (no-default-vpc) decision 4). The CI apply role exception of decision 2 is not placed on this statement. This is because this use case does not create a default VPC, and recreating one is not a setting that even the CI apply path restores. In the management account, it cannot be denied, as decision 6 states.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: break-glass の role も例外にする
+### Option A: Also make the break-glass role an exception
 
-CI の経路が使えないときにも、break-glass で設定を直せる。しかし break-glass は `AdministratorAccess` を持ち、例外にすると設定を止められる主体が1つ増える。break-glass を例外にする SCP を `deny-state-write` に限る決定と `PLAN-ORG-05` を変えることになる。
+Even when the CI path is unusable, break-glass could fix the settings. However, break-glass has `AdministratorAccess`, and making it an exception adds one more principal that can stop the settings. It would change the decision that limits the SCPs that make break-glass an exception to `deny-state-write` and the bootstrap-time denial of requests outside the used regions, and `PLAN-ORG-05`.
 
-### 案B: `deny-enable-region` に CI の apply の role の例外を置く
+### Option B: Place a CI apply role exception on `deny-enable-region`
 
-リージョンを足す変更が SCP を書き換えずに済む。しかし apply の role で集合の外のリージョンを有効にすると、そのアカウントの plan が account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の検出で止まり、集合を変える変更と有効化の順序が守られない。
+A change that adds a region would not need to rewrite the SCP. However, if the apply role enables a region outside the set, the detection of account-baseline/ADR-0101 (default-regions-per-partition) decision 3 stops that account's plan, and the order of changing the set and enabling is not kept.
 
-### 案C: 設定の中身ごとに SCP を分ける（Config・analyzer・EBS などで1つずつ）
+### Option C: Split the SCPs by the content of the setting (one each for Config, the analyzer, EBS and so on)
 
-例外はどの設定でも同じ CI の apply の role で（決定2）、SCP を分けても読む文書が増えるだけである。付け先ごとに直接付けられる SCP の数の上限（10。AWS Organizations の quota の文書）にも早く届く。
+The exception is the same CI apply role for every setting (decision 2), so splitting the SCPs only increases the documents to read. It also reaches the limit on the number of SCPs that can be attached directly per target (10, per the AWS Organizations quota documentation) sooner.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中（止められる主体が増える） | 中 | 高 | 高 |
-| Testability | 中 | 中 | 中 | 高（`PLAN-ORG-05`・`PLAN-ORG-09`） |
-| Contract Clarity | 低（例外の規則が2つになる） | 低 | 中 | 高 |
-| Maintainability | 中 | 高 | 低（付け先の上限） | 中（リージョンを足すと SCP も変える） |
-| Scope Control | 中 | 低 | 中 | 高 |
+| Security | Medium (more principals can stop it) | Medium | High | High |
+| Testability | Medium | Medium | Medium | High (`PLAN-ORG-05`, `PLAN-ORG-09`) |
+| Contract Clarity | Low (two exception rules) | Low | Medium | High |
+| Maintainability | Medium | High | Low (the per-target limit) | Medium (adding a region also changes the SCP) |
+| Scope Control | Medium | Low | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- break-glass で、CI の経路を通さずにこのユースケースの設定を直すこと
-- メンバーで opt-in のリージョンを有効にすること
+- Fixing this use case's settings with break-glass without going through the CI path
+- Enabling opt-in regions in members
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: `deny-baseline-stop` が決定1 の Action を拒み、例外がメンバーの env の CI の apply の role だけであること。`deny-enable-region` が `account:EnableRegion` を条件なしに拒むこと
-- 保証しないこと: 管理アカウントでの設定の停止と opt-in のリージョンの有効化。SCP は管理アカウントに効かない
-- 保証しないこと: CI の apply の role を書き換えられる主体（メンバーの apply-identity の role、break-glass の role）が、その role を経て設定を止めること
-- 保証しないこと: メンバーで role を作れるか信頼を書き換えられる主体が、`<project>-<env>-ci-apply` の名前の role を作って例外に入ること。例外は名前で当て、アカウントと env の組を問わない
-- 保証しないこと: 代替の連絡先と password policy の変更を拒むこと。決定1 の Action に含めない
-- 保証しないこと: SCP が実際に要求を拒むこと。実環境では試さない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定11）
+- Guaranteed: `deny-baseline-stop` denies the Actions of decision 1, and the only exception is the CI apply role of the member envs. `deny-enable-region` denies `account:EnableRegion` without conditions
+- Not guaranteed: preventing the stopping of settings and the enabling of opt-in regions in the management account. SCPs do not apply to the management account
+- Not guaranteed: preventing principals able to rewrite the CI apply role (the member's apply-identity role, the break-glass role) from stopping settings by way of that role
+- Not guaranteed: preventing a principal in a member that can create roles or rewrite trust from creating a role named `<project>-<env>-ci-apply` and entering the exception. The exception matches by name, regardless of the pair of account and env
+- Not guaranteed: denying changes to the alternate contact and the password policy. They are not included in the Actions of decision 1
+- Not guaranteed: that the SCP actually denies requests. It is not tried in the live environment (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 11)
 
-## 検証方法
+## Verification
 
-- Unit Test: `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` の `baseline_scps` が、`deny-baseline-stop` の2つの文（決定1 の Action の文と、既定の VPC の作成の文）と、`deny-enable-region` の `DenyEnableRegion` の文を固定する
-- Policy Test（`make tf-policy`）: `PLAN-ORG-09` が、`deny-baseline-stop` が決定1 の Action の文と既定の VPC の作成の文の2つだけを持ち、それぞれの文の key が決まった形で、決定1 の Action のすべてを Resource `*` について拒むことを見る。決定1 の文の例外が `ArnNotLike` の `aws:PrincipalArn` だけで、メンバーの env の CI の apply の role に一致することを見る。`deny-enable-region` が条件なしに拒むことを見る。`PLAN-ORG-05` が、break-glass の role を例外にする SCP が `deny-state-write` だけであることを見る。`PLAN-ORG-01` が付け先を見る
-- 実環境: 拒否は確かめない。CI の apply の role の例外は、Unit Test と Policy Test が文書で見る。例外が欠けていれば、その後に決定1 の Action を呼ぶメンバーの CI の apply が拒まれ、その run の失敗で気づく
+- Unit Test: `baseline_scps` in `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` pins the two statements of `deny-baseline-stop` (the statement for the Actions of decision 1 and the statement for creating a default VPC) and the `DenyEnableRegion` statement of `deny-enable-region`
+- Policy Test (`make tf-policy`): `PLAN-ORG-09` checks that `deny-baseline-stop` has only two statements, the statement for the Actions of decision 1 and the statement for creating a default VPC, that the keys of each statement have the fixed form, and that it denies all the Actions of decision 1 on Resource `*`. It checks that the exception of the decision 1 statement is only `aws:PrincipalArn` with `ArnNotLike` and matches the CI apply roles of the member envs. It checks that `deny-enable-region` denies without conditions. `PLAN-ORG-05` checks that `deny-state-write` makes the break-glass role's any-account ARN an exception, and that no other SCP places a value that could match that ARN in the exceptions of a negated `aws:PrincipalArn` condition, other than the `deny-enable-region` exceptions pinned to the account IDs of envs still being bootstrapped. The break-glass role exceptions pinned to the account IDs of envs still being bootstrapped are checked by `PLAN-ORG-15`, as exceptions of the `deny-enable-region` denial of requests outside the used regions. `PLAN-ORG-01` checks the attachment targets
+- Live environment: the denial is not confirmed. The Unit Test and the Policy Test check the CI apply role exception in the document. If the exception is missing, a member's CI apply that later calls an Action of decision 1 is denied, and the failure of that run reveals it
 
-## 未確認
+## Unconfirmed
 
-AWS の公式の文書で次を確かめきれていない。実環境でも確かめない。
+The following could not be fully confirmed in the official AWS documentation. They are not confirmed in the live environment either.
 
-- アカウントの Public Access Block を消す操作（`DeletePublicAccessBlock`）に要る権限。`s3:PutAccountPublicAccessBlock` が要ることは、設定の操作（`PutPublicAccessBlock`）についてだけ文書で確かめた。消す操作に別の Action が要るなら、決定1 は削除を拒まない
-- Inspector の有効化が ECR の registry のスキャンの設定を書く主体。Organizations User Guide の SCP の頁は「SCPs do not affect any service-linked role.」と書くので、書き手が Inspector の service-linked role（`AWSServiceRoleForAmazonInspector2`）なら、`deny-baseline-stop` は有効化を妨げない。その role の permission policy に `ecr:PutRegistryScanningConfiguration` が在ることは、Inspector の service-linked role の頁が policy を載せないので確かめていない。書き手が有効化を呼んだ主体なら、`deny-baseline-stop` が効いた後の有効化（新しいメンバー、Inspector の有効化のやり直し）は ENHANCED を書けない。所有者の読み取り（`make setup-organization-baseline-inspector-member-status`）で見えるのは有効化の後の設定と service-linked role の有無までで、書き手は見えない（account-baseline/ADR-0104）
+- The permission needed for the operation that deletes the account's Public Access Block (`DeletePublicAccessBlock`). That `s3:PutAccountPublicAccessBlock` is needed was confirmed in the documentation only for the setting operation (`PutPublicAccessBlock`). If the delete operation needs a different Action, decision 1 does not deny deletion
+- The principal that writes the ECR registry scanning configuration when Inspector is enabled. The SCP page of the Organizations User Guide says "SCPs do not affect any service-linked role.", so if the writer is Inspector's service-linked role (`AWSServiceRoleForAmazonInspector2`), `deny-baseline-stop` does not block enabling. It has not been confirmed that the permission policy of that role contains `ecr:PutRegistryScanningConfiguration`, because the page for Inspector's service-linked role does not show the policy. If the writer is the principal that called the enabling, an enabling after `deny-baseline-stop` takes effect (a new member, redoing Inspector's enabling) cannot write ENHANCED. The owner's read (`make setup-organization-baseline-inspector-member-status`) shows only the configuration after enabling and whether the service-linked role exists; it does not show the writer (account-baseline/ADR-0104)
 
-確かめたもの: config・access-analyzer・ec2（`DisableEbsEncryptionByDefault`・`CreateVpcBlockPublicAccessExclusion`。`ModifyVpcBlockPublicAccessOptions`・`ModifyVpcBlockPublicAccessExclusion` は VPC の IAM のポリシーの例）・elasticmapreduce・ssm・account の Action は、Service Authorization Reference と各 API の文書で確かめた。
+Confirmed: the config, access-analyzer, ec2 (`DisableEbsEncryptionByDefault`, `CreateVpcBlockPublicAccessExclusion`; `ModifyVpcBlockPublicAccessOptions` and `ModifyVpcBlockPublicAccessExclusion` from the VPC IAM policy examples), elasticmapreduce, ssm and account Actions were confirmed in the Service Authorization Reference and the documentation of each API.
 
-## 影響
+## Consequences
 
-- このユースケースに設定を足す変更は、その設定を止める Action を `deny-baseline-stop` に足し、`PLAN-ORG-09` と `baseline_scps` の一覧を同じ変更で改める
-- メンバーの CI の apply の role の名前を変える変更は、`deny-baseline-stop` の例外も改める
-- EBS の既定の暗号化の鍵を CMK にする変更は、`ec2:ModifyEbsDefaultKmsKeyId`・`ec2:ResetEbsDefaultKmsKeyId` を決定1 に足す
+- A change that adds a setting to this use case adds the Actions that stop that setting to `deny-baseline-stop`, and revises the lists of `PLAN-ORG-09` and `baseline_scps` in the same change
+- A change that renames the member CI apply role also revises the exception of `deny-baseline-stop`
+- A change that makes the EBS default encryption key a CMK adds `ec2:ModifyEbsDefaultKmsKeyId` and `ec2:ResetEbsDefaultKmsKeyId` to decision 1
 
-## 見直し条件
+## Conditions for revisiting
 
-- opt-in のリージョンを使う利用者が現れたとき（account-baseline/ADR-0101 (default-regions-per-partition) の見直しと同時）
-- break-glass を例外にする SCP の決定（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9）が変わったとき
-- 未確認の Action 名が文書で違うと分かったとき
-- 付け先ごとの SCP の数が上限に近づいたとき
+- When a user who uses opt-in regions appears (at the same time as the revisiting of account-baseline/ADR-0101 (default-regions-per-partition))
+- When the decision on the SCPs that make break-glass an exception (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9) changes
+- When an unconfirmed Action name turns out to differ in the documentation
+- When the number of SCPs per attachment target approaches the limit

@@ -5,7 +5,7 @@ import (
 	"net/url"
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -26,13 +26,15 @@ type Apply struct {
 }
 
 type jobsPage struct {
-	TotalCount *int `json:"total_count"`
-	Jobs       *[]struct {
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		RunAttempt int    `json:"run_attempt"`
-	} `json:"jobs"`
+	TotalCount *int      `json:"total_count"`
+	Jobs       *[]jobRow `json:"jobs"`
+}
+
+type jobRow struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	RunAttempt int    `json:"run_attempt"`
 }
 
 // LatestApply は、workflow の、branch の sha への push で起動した唯一の run の最新の attempt を返します。run が0件なら
@@ -155,24 +157,18 @@ func attemptJobs(a API, runID int64, attempt int, names []string, strict bool) (
 		out[name] = JobAbsent
 	}
 	for _, j := range *p.Jobs {
-		if j.Name == "" || j.RunAttempt < 1 || j.Status == "" || (j.Status == "completed" && j.Conclusion == "") {
+		if !jobRecorded(j) {
 			return nil, xerrors.Wrapf(ErrAPI, "%s の job の記録が欠けています", path)
 		}
 		if _, ok := out[j.Name]; !ok {
 			continue
 		}
-		if j.RunAttempt != attempt {
-			return nil, xerrors.Wrapf(ErrAPI, "%s の %s の attempt が %d です", path, j.Name, j.RunAttempt)
+		state, err := jobState(path, j, attempt, strict)
+		if err != nil {
+			return nil, err
 		}
 		count[j.Name]++
-		switch {
-		case j.Status == "completed" && j.Conclusion == "success":
-			out[j.Name] = JobSuccess
-		case !strict || j.Status == "completed" && slices.Contains(notSuccessConclusions, j.Conclusion):
-			out[j.Name] = JobNotSuccess
-		default:
-			return nil, xerrors.Wrapf(ErrAPI, "%s の %s の status %q・conclusion %q を読めません", path, j.Name, j.Status, j.Conclusion)
-		}
+		out[j.Name] = state
 	}
 	for _, name := range names {
 		if count[name] > 1 {
@@ -180,4 +176,25 @@ func attemptJobs(a API, runID int64, attempt int, names []string, strict bool) (
 		}
 	}
 	return out, nil
+}
+
+// jobRecorded は、j が名前・attempt・status を持ち、completed なら conclusion も持つかを返します。
+func jobRecorded(j jobRow) bool {
+	return j.Name != "" && j.RunAttempt >= 1 && j.Status != "" && (j.Status != "completed" || j.Conclusion != "")
+}
+
+// jobState は、求めた job j の状態を JobSuccess か JobNotSuccess で返します。attempt が問いと違うか、strict で読めない
+// status・conclusion なら [ErrAPI]。path は誤りの文に出す問い。
+func jobState(path string, j jobRow, attempt int, strict bool) (string, error) {
+	if j.RunAttempt != attempt {
+		return "", xerrors.Wrapf(ErrAPI, "%s の %s の attempt が %d です", path, j.Name, j.RunAttempt)
+	}
+	switch {
+	case j.Status == "completed" && j.Conclusion == "success":
+		return JobSuccess, nil
+	case !strict || j.Status == "completed" && slices.Contains(notSuccessConclusions, j.Conclusion):
+		return JobNotSuccess, nil
+	default:
+		return "", xerrors.Wrapf(ErrAPI, "%s の %s の status %q・conclusion %q を読めません", path, j.Name, j.Status, j.Conclusion)
+	}
 }

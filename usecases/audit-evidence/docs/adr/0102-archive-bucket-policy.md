@@ -1,4 +1,4 @@
-# ADR-0102: 保管の Bucket Policy は、主体の例外を持たない Deny と、型付きの書き手のサービスへの Allow だけを持つ
+# ADR-0102: The archive Bucket Policy holds only Deny without principal exceptions and Allow for typed writer services and the one investigation role
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,77 +7,77 @@
 
 ## Context
 
-証跡を書くのは、AWS のサービス（組織の trail）と、受けの Bucket（Config の配信と GuardDuty の finding の書き出しを、書き手ごとに受ける）から複製する同じアカウントの role（audit-evidence/ADR-0106）だけである。人と CI の主体は object を書かず、消さず、保持を変えない。Object Lock は版の削除を防ぐが、delete marker を置く削除、既定より長い保持の指定、legal hold と event hold による保持の延長は防がない（Amazon S3 User Guide「Object Lock considerations」）。
+The only writers of evidence are an AWS service (the organization trail) and a same-account role that replicates from the landing Buckets (which receive Config delivery and GuardDuty finding export, one per writer) (audit-evidence/ADR-0106). Human and CI principals do not write objects, do not delete them, and do not change retention. Object Lock prevents deleting versions. It does not prevent deletion that places a delete marker, specifying a retention longer than the default, or extending retention through legal hold and event hold (Amazon S3 User Guide "Object Lock considerations").
 
-サービスへの Allow に要求元の条件が無いと、別のアカウントの trail や Config から書き込める（confused deputy）。組織の trail の `aws:SourceArn` は管理アカウントが所有する trail の ARN である（CloudTrail User Guide「Amazon S3 bucket policy for CloudTrail」）。Bucket Policy は自分自身の書き換えと削除を防げない。
+If a service Allow has no request-source condition, a trail or Config in another account can write (confused deputy). The `aws:SourceArn` of the organization trail is the ARN of the trail owned by the management account (CloudTrail User Guide "Amazon S3 bucket policy for CloudTrail"). A Bucket Policy cannot prevent its own rewriting and deletion.
 
-GuardDuty の書き出しの Bucket Policy の例は、`s3:GetBucketLocation` と `s3:PutObject` を、`aws:SourceAccount` と detector の ARN の `aws:SourceArn` で限る。委任管理者のアカウントの書き出しは、同じリージョンのメンバーの finding も同じ先へ書く。その例の Allow に `s3:ListBucket` は無い（GuardDuty User Guide「Exporting generated findings to Amazon S3」）。
+The example Bucket Policy for GuardDuty export limits `s3:GetBucketLocation` and `s3:PutObject` with `aws:SourceAccount` and an `aws:SourceArn` of the detector ARN. The export of the delegated administrator account also writes the findings of members in the same region to the same destination. The Allow in that example has no `s3:ListBucket` (GuardDuty User Guide "Exporting generated findings to Amazon S3").
 
-2026-12-12、security の2リージョンで `CreatePublishingDestination` が `InvalidInputException` を返した。log-archive の受けの Bucket のアクセスログには、05:48:10Z に、`svc:guardduty.amazonaws.com` の `REST.GET.LOCATION` が 200、`REST.HEAD.BUCKET` が 403 `AccessDenied` の行があった。この試みで確認した記録に、`PutObject` と KMS の呼び出しは見当たらなかった。
+On 2026-12-12, `CreatePublishingDestination` returned `InvalidInputException` in two regions of security. The access log of the log-archive landing Bucket had lines at 05:48:10Z where `REST.GET.LOCATION` by `svc:guardduty.amazonaws.com` was 200 and `REST.HEAD.BUCKET` was 403 `AccessDenied`. No `PutObject` or KMS call was found in the records checked for this attempt.
 
-他の Allow と同じ要求元の条件で GuardDuty に `s3:ListBucket` を許した後も、11:01Z と 11:06Z の再試行で、2リージョンの `CreatePublishingDestination` が同じ例外を返した。11:01:22Z は us-east-1 の作成要求と同じ秒で、確認したアクセスログにあった操作は `REST.GET.LOCATION` だけだった。11:01:28Z は ap-northeast-1 の作成要求と同じ秒で、`REST.HEAD.BUCKET` が 403 `AccessDenied` だった。11:06:04Z には、key `AWSLogs/` への 0 byte の `REST.PUT.OBJECT` が 403 `AccessDenied` だった。両リージョンの作成要求が同じ秒にあり、この行がどちらに対応するかは特定できない。確認したアクセスログからは、各作成要求に対応する S3 の操作をすべて特定できない。
+After `s3:ListBucket` was allowed to GuardDuty with the same request-source conditions as the other Allows, `CreatePublishingDestination` in the two regions returned the same exception on retries at 11:01Z and 11:06Z. 11:01:22Z was the same second as the us-east-1 create request, and the only operation in the checked access log was `REST.GET.LOCATION`. 11:01:28Z was the same second as the ap-northeast-1 create request, and `REST.HEAD.BUCKET` was 403 `AccessDenied`. At 11:06:04Z, a 0 byte `REST.PUT.OBJECT` to the key `AWSLogs/` was 403 `AccessDenied`. The create requests of both regions fell in the same second, and which one this line corresponds to cannot be identified. The checked access logs do not identify all the S3 operations that correspond to each create request.
 
-当時の GuardDuty の `s3:PutObject` の Allow は `AWSLogs/<委任管理者のアカウント>/GuardDuty/*` に限られ、key `AWSLogs/` はその範囲外だった。同じ時間帯に確認した KMS の記録には、証跡の鍵への要求が拒否された記録は見当たらなかった。作成が落ちた原因は特定できていない。
+The GuardDuty `s3:PutObject` Allow at the time was limited to `AWSLogs/<delegated administrator account>/GuardDuty/*`, and the key `AWSLogs/` was outside that range. In the KMS records checked for the same time window, no record of a denied request to the evidence key was found. The cause of the failed creation has not been identified.
 
 ## Decision
 
-1. Bucket Policy の Deny は Principal `"*"` で、主体による例外（`aws:PrincipalArn` など）を持たない: TLS でない要求、サービスでない主体の `s3:PutObject`、`s3:DeleteObject`・`s3:DeleteObjectVersion`、既定の保持の日数を超える保持の指定、既定の mode 以外の mode の指定、legal hold と event hold。event hold の Deny は `s3:ReplicateObject` にも掛ける。複製（`s3:ReplicateObject`・`s3:ReplicateTags`・`s3:ReplicateDelete`）は、Config の配信元のアカウントの prefix（`AWSLogs/<アカウント>/Config/`）と、`writers.guardduty.finding_account_ids` に含むアカウントごとの prefix（`AWSLogs/<アカウント>/GuardDuty/`、audit-evidence/ADR-0106 決定3）のいずれにも一致しない宛先で拒む。保持と mode の条件キーは `s3:ReplicateObject` に無い（Service Authorization Reference）。replica が保持と mode を運べないことは、複製元の受けの Bucket が Object Lock を持たないことで保つ（audit-evidence/ADR-0106 決定1）。
-2. Allow は、サービス principal と、入力 `audit_reader_account_id` のアカウントの調査用の role（`<project>-security-sec-audit-reader`。security-tooling/ADR-0501）の1つにだけ置く。サービス principal の Allow は、要求元を固定の値（repository-wide/ADR-0402 決定20）で限る。調査用の role の Allow は、Principal をその role の ARN の完全一致にし、`s3:ListBucket`・`s3:ListBucketVersions` を Bucket に、`s3:GetObject`・`s3:GetObjectVersion` を `AWSLogs/` の下に許す2文で、Condition を持たない。決定1 の Deny は、この role にも掛かる。別のアカウントの主体の読み取りには、Bucket Policy の許可と、主体のアカウントの IAM の許可の両方が要る（Amazon S3 User Guide「How Amazon S3 authorizes a request for an object operation」）。組織の trail は `aws:SourceArn` を trail の ARN の完全一致で限る。GuardDuty と Config の Allow は保管庫に置かず、それぞれの受けの Bucket に置く（audit-evidence/ADR-0106 決定6）。GuardDuty には、受けの Bucket の ARN に `s3:GetBucketLocation` を、受けの Bucket のすべての object（`arn:aws:s3:::<受けの Bucket>/*`）に `s3:PutObject` を、各1文で許す。再試行と同じ秒に観測した key `AWSLogs/` への PUT も、書き込みの Resource に含める。2文とも、`aws:SourceAccount` は委任管理者のアカウント ID、`aws:SourceArn` は宣言した detector の ARN のいずれかとの完全一致で限る。書き出し先の作成が失敗しても、この要求元の条件は外さない。Config は `aws:SourceAccount` をアカウントの ID で限る。GuardDuty の受けの Bucket には、Principal を `guardduty.amazonaws.com` に限った `s3:PutObject` の Deny 2文も置く: SSE-KMS でない書き込みと、証跡の鍵でない鍵の書き込み（GuardDuty User Guide「Exporting generated findings to Amazon S3」の例）。記録される側が鍵を持つ書き出しの先を拒むためである（audit-evidence/ADR-0201 の Context）。Config の複製の role（同 決定4）には Bucket Policy で許さず、同じアカウントの IAM の権限だけで書かせる。
-3. 書き手は種類ごとの固定のキーを持つ型付きの入力 `writers` で受ける（`cloudtrail_organization_trail` は trail の名前・所有するアカウント・組織の ID・リージョン、`config_source_accounts` はアカウントの ID、`guardduty` は委任管理者のアカウント ID、リージョンごとの detector の ID、および複製対象の finding の所属アカウント ID の集合 `finding_account_ids`）。ARN と object の prefix は module が組む。新しい種類は、その書き手の要求を契約へ一般化するときに足す（repository-wide/ADR-0102 (use-case-centric-scope) 決定5）。
-4. Config の書き込みの文は、受けの Bucket でアカウントごとに分け、あるアカウントの Config が他のアカウントの prefix に書けないようにする。
-5. Principal `"*"` の、SSE-KMS 以外の書き込みを拒む Deny を置かない。CloudTrail の log file validation の digest の配信が壊れる（CloudTrail User Guide「Security best practices」）。決定1 の GuardDuty の Deny は Principal を GuardDuty に限るので、CloudTrail の書き込みに当たらない。
-6. Bucket・鍵・配送の設定を変える操作の拒否は、Bucket Policy ではなく、組織の SCP（`protect-log-vault`）が持つ。
+1. The Deny statements of the Bucket Policy use Principal `"*"` and hold no principal exceptions (`aws:PrincipalArn` and the like): requests that are not TLS, `s3:PutObject` by principals that are not services, `s3:DeleteObject` and `s3:DeleteObjectVersion`, specifying a retention that exceeds the default retention days, specifying a mode other than the default mode, and legal hold and event hold. The event hold Deny also applies to `s3:ReplicateObject`. Replication (`s3:ReplicateObject`, `s3:ReplicateTags`, `s3:ReplicateDelete`) is denied for destinations that match neither the prefix of a Config source account (`AWSLogs/<account>/Config/`) nor the per-account prefix of each account in `writers.guardduty.finding_account_ids` (`AWSLogs/<account>/GuardDuty/`, audit-evidence/ADR-0106 decision 3). `s3:ReplicateObject` has no condition keys for retention and mode (Service Authorization Reference). That a replica cannot carry retention and mode is kept by the source landing Bucket having no Object Lock (audit-evidence/ADR-0106 decision 1).
+2. Allow is placed only for service principals and for one investigation role in the account of the input `audit_reader_account_id` (`<project>-security-sec-audit-reader`; security-tooling/ADR-0501). A service principal Allow limits the request source to fixed values (repository-wide/ADR-0402 decision 20). The investigation role Allow sets the Principal to an exact match of that role's ARN, and consists of two statements: one allows `s3:ListBucket` and `s3:ListBucketVersions` on the Bucket, and the other allows `s3:GetObject` and `s3:GetObjectVersion` under `AWSLogs/`. They have no Condition. The Deny of decision 1 also applies to this role. A read by a principal in another account needs both the Bucket Policy permission and the IAM permission in the principal's account (Amazon S3 User Guide "How Amazon S3 authorizes a request for an object operation"). The organization trail limits `aws:SourceArn` to an exact match of the trail ARN. The GuardDuty and Config Allows are not placed on the vault; each is placed on its landing Bucket (audit-evidence/ADR-0106 decision 6). GuardDuty is allowed `s3:GetBucketLocation` on the landing Bucket ARN and `s3:PutObject` on all objects of the landing Bucket (`arn:aws:s3:::<landing Bucket>/*`), one statement each. The write Resource also covers the PUT to the key `AWSLogs/` observed in the same second as the retry. Both statements limit `aws:SourceAccount` to the delegated administrator account ID and `aws:SourceArn` to an exact match of one of the declared detector ARNs. Even if creating the export destination fails, these request-source conditions are not removed. Config limits `aws:SourceAccount` to the account ID. The GuardDuty landing Bucket also holds two `s3:PutObject` Deny statements whose Principal is limited to `guardduty.amazonaws.com`: writes that are not SSE-KMS, and writes with a key that is not the evidence key (the example in GuardDuty User Guide "Exporting generated findings to Amazon S3"). This rejects export destinations whose key the recorded side holds (Context of audit-evidence/ADR-0201). The Config replication role (audit-evidence/ADR-0106 decision 4) is not allowed through the Bucket Policy; it writes only with IAM permissions in the same account.
+3. Writers are received through the typed input `writers`, which has fixed keys per kind (`cloudtrail_organization_trail` is the trail name, the owning account, the organization ID and the region; `config_source_accounts` is account IDs; `guardduty` is the delegated administrator account ID, the per-region detector IDs, and `finding_account_ids`, the set of account IDs to which the replicated findings belong). The module builds the ARNs and object prefixes. A new kind is added when that writer's requirement is generalized into the contract (repository-wide/ADR-0102 (use-case-centric-scope) decision 5).
+4. The Config write statements are split per account on the landing Bucket, so that one account's Config cannot write to another account's prefix.
+5. Do not place a Principal `"*"` Deny that rejects writes other than SSE-KMS. It breaks the delivery of digests for CloudTrail log file validation (CloudTrail User Guide "Security best practices"). The GuardDuty Deny of decision 2 limits the Principal to GuardDuty, so it does not hit CloudTrail writes.
+6. Denying operations that change the Bucket, key and log delivery configuration is held not by the Bucket Policy but by the organization SCP (`protect-log-vault`).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: CI の apply の role を Deny の例外に名指す
+### Option A: Name the CI apply role as an exception to the Deny
 
-role の ARN を root をまたいで受ける口が増え、その role を奪われると証跡を消せる。Bucket Policy は自分の削除を防げないので、設定の変更を防ぐ効果も無い。
+An opening to receive the role ARN across roots is added, and if that role is taken over, the evidence can be deleted. A Bucket Policy cannot prevent its own deletion, so it would not prevent configuration changes either.
 
-### 案B: 書き手の ARN や policy の文を入力で受ける
+### Option B: Receive writer ARNs or policy statements as input
 
-値の意味が AWS の表現に依存する Generic Escape Hatch になる（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定2）。
+It becomes a Generic Escape Hatch whose value meaning depends on the AWS representation (repository-wide/ADR-0204 (no-generic-escape-hatch) decision 2).
 
-### 案C: Config の書き込みを1文で全アカウントへ許す
+### Option C: Allow Config writes to all accounts in one statement
 
-あるアカウントの Config が、他のアカウントの prefix に偽の記録を書ける。
+One account's Config could write fake records to another account's prefix.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中（例外の role が消せる） | 低 | 中 | 高 |
-| Testability | 高 | 低 | 高 | 高 |
-| Contract Clarity | 中 | 低 | 高 | 高 |
-| Maintainability | 中 | 低 | 高 | 高 |
-| Scope Control | 中 | 低 | 高 | 高 |
+| Security | Medium (the exception role can delete) | Low | Medium | High |
+| Testability | High | Low | High | High |
+| Contract Clarity | Medium | Low | High | High |
+| Maintainability | Medium | Low | High | High |
+| Scope Control | Medium | Low | High | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-証跡の訴訟のための保全（legal hold）と、書き手が object ごとに保持を指定すること。
+Preservation of evidence for litigation (legal hold), and writers specifying retention per object.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 保管庫の Bucket Policy の文書が、入力から決まる Deny の9文と、trail の Allow と、調査用の role の読み取りの2文（入力を渡したとき）に一致し、GuardDuty と Config の Allow を持たないこと。サービス principal の Allow が要求元を固定の値で限ること。サービスのほかの Allow が、Bucket のアカウントの外の `<project>-security-sec-audit-reader` の role 1つの、決まった形の読み取りの2文だけで、鍵の Key Policy が復号を許す別のアカウントの role と一致すること。Deny が主体の例外を持たないこと。Bucket Policy と鍵の Key Policy が名指す trail が一致すること。受けの Bucket Policy と鍵の Key Policy が名指す Config のアカウントが一致すること。GuardDuty の受けの Bucket の Bucket Policy と鍵の Key Policy が名指す GuardDuty の detector が一致すること
-- 保証しないこと: Deny が実際の API で拒むこと。log-archive の CI の apply の role（`protect-log-vault` の例外）が Bucket Policy を書き換えること・消すことを防ぐこと
+- Guaranteed: the vault's Bucket Policy document matches the nine Deny statements determined by the input, the trail Allow, and the two read statements of the investigation role (when the input is passed), and holds no GuardDuty or Config Allow. Service principal Allows limit the request source to fixed values. The only other Allow besides the services is the two fixed-shape read statements for the one `<project>-security-sec-audit-reader` role outside the Bucket's account, and that role matches the role in another account to which the key's Key Policy allows decryption. The Deny holds no principal exceptions. The trail named by the Bucket Policy matches the trail named by the key's Key Policy. The Config accounts named by the landing Bucket Policy match those named by the key's Key Policy. The GuardDuty detectors named by the Bucket Policy of the GuardDuty landing Bucket match those named by the key's Key Policy
+- Not guaranteed: that the Deny rejects in the actual API. Preventing the log-archive CI apply role (the exception of `protect-log-vault`) from rewriting or deleting the Bucket Policy
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/archive-bucket/tests/policy.tftest.hcl` が、Config と GuardDuty の有無と mode ごとに文書の完全一致を mock の apply で確かめる。GuardDuty の文は `internal/landing/tests/` が見る
-- Policy Test: `PLAN-AUDIT-02`（Allow の形。調査用の role の読み取りの2文の形と、その2文が揃い同じ role を名指すこと）、`PLAN-AUDIT-03`（Deny の存在・例外の不在・日数と mode の一致、GuardDuty の受けの Bucket が GuardDuty の書き込みを許すときの GuardDuty の Deny 2文の形）、`PLAN-AUDIT-05`（調査用の role の、Bucket Policy と Key Policy の一致、trail の一致、GuardDuty の受けの Bucket と鍵の GuardDuty の detector の Action ごとの一致と `aws:SourceArn` の在ること）
-- Deny が実 API で拒むことは確かめない。どのテストも見ない
+- Unit Test: `internal/archive-bucket/tests/policy.tftest.hcl` confirms an exact match of the document with a mock apply, for each presence or absence of Config and GuardDuty and for each mode. `internal/landing/tests/` checks the GuardDuty statements
+- Policy Test: `PLAN-AUDIT-02` (the shape of the Allows; the shape of the investigation role's two read statements, and that both statements are present and name the same role), `PLAN-AUDIT-03` (the presence of the Deny, the absence of exceptions, the match of days and mode, and the shape of the two GuardDuty Deny statements when the GuardDuty landing Bucket allows GuardDuty writes), `PLAN-AUDIT-05` (the match of the investigation role between the Bucket Policy and the Key Policy, the match of the trail, and the per-Action match of the GuardDuty detectors between the GuardDuty landing Bucket and the key, with `aws:SourceArn` present)
+- Whether the Deny rejects in the real API is not confirmed. No test checks it
 
-## 影響
+## Consequences
 
-人の調査で object を読む経路は、security のアカウントの調査用の role の1つだけである（security-tooling/ADR-0501）。`audit_reader_account_id` が null のときは、調査用の role へのアカウントをまたぐ読み取りの許可を置かない。Key Policy は在る主体しか名指せない（AWS KMS API Reference「PutKeyPolicy」）ので、`audit_reader_account_id` は、security の workload root がその role を作った後で渡す。
+The only path for a human investigation to read objects is the one investigation role in the security account (security-tooling/ADR-0501). When `audit_reader_account_id` is null, no cross-account read permission for the investigation role is placed. A Key Policy can name only existing principals (AWS KMS API Reference "PutKeyPolicy"), so `audit_reader_account_id` is passed after the security workload root has created that role.
 
-GuardDuty の Deny は証跡の鍵の ARN を持つので、`writers.guardduty` は鍵を作る apply より後で渡す。鍵と同じ plan では GuardDuty の受けの Bucket の Bucket Policy が plan で決まらず、`PLAN-AUDIT-07` が落ちる。
+The GuardDuty Deny holds the ARN of the evidence key, so `writers.guardduty` is passed after the apply that creates the key. In the same plan as the key, the Bucket Policy of the GuardDuty landing Bucket is not determined at plan, and `PLAN-AUDIT-07` fails.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定2の Bucket Policy を反映した後も書き出し先の作成が失敗し、同じ時間帯に GuardDuty の service principal による S3 の要求の拒否を観測したとき。Resource と Deny を保ったまま、反映された Bucket Policy、要求の主体、取得できた要求元の情報と暗号化の header、同じ時間帯の KMS の記録を照らす。
-- 作成の失敗と同じ時間帯に `REST.HEAD.BUCKET` の 403 を繰り返し観測し、その試みと対応づけられる `PutObject` が見当たらないとき。試みごとにリージョン、detector、CloudTrail と S3 のそれぞれの時刻と request ID を記録し、対応を特定できなかった行はその旨を残す。`HeadBucket` が作成に要るか、その要求に `aws:SourceAccount` と `aws:SourceArn` が含まれるかを AWS に確かめる。条件の無い `s3:ListBucket` は足さない。
-- 新しい書き手の種類を契約へ足すとき
-- legal hold を要る要求が出たとき
+- When creating the export destination still fails after the Bucket Policy of decision 2 is applied, and a denial of an S3 request by the GuardDuty service principal is observed in the same time window. Keeping the Resource and the Deny, compare the applied Bucket Policy, the principal of the request, the request-source information and encryption headers that could be obtained, and the KMS records of the same time window.
+- When 403s of `REST.HEAD.BUCKET` are observed repeatedly in the same time window as failed creations, and no `PutObject` that can be matched to that attempt is found. For each attempt, record the region, the detector, and the times and request IDs of both CloudTrail and S3, and note any line whose correspondence could not be identified. Confirm with AWS whether `HeadBucket` is needed for creation, and whether that request includes `aws:SourceAccount` and `aws:SourceArn`. Do not add an unconditioned `s3:ListBucket`.
+- When a new writer kind is added to the contract
+- When a requirement that needs legal hold arises

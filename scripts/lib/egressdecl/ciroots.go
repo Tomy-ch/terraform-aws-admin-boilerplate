@@ -12,9 +12,9 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/cientry"
-	"terraform-aws-boilerplate/scripts/lib/workflow"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/cientry"
+	"scripts/lib/workflow"
+	"scripts/lib/xerrors"
 )
 
 var (
@@ -39,6 +39,9 @@ var (
 	// 当たらない。
 	entryRunRe = regexp.MustCompile(`^ {6}(?:- | {2})["']?run["']?[ \t]*:[ \t]*make(?:\s+-k)?(?:\s+RUNNER_MODE=host)?\s+(ci-[a-z0-9-]+)(?:\s+RUNNER_MODE=host)?[ \t]*$`)
 )
+
+// githubDir は、workflow を置くディレクトリの、リポジトリ直下の親。
+const githubDir = ".github"
 
 var entryPrefixes = func() []string {
 	kinds := cientry.Kinds()
@@ -86,52 +89,80 @@ func (s *Decl) CheckCIRoots(repo string, names []string) (map[string]RootRuns, e
 func ciEntries(entries []cientry.Entry) map[string]ciEntry {
 	targets := make(map[string]ciEntry, len(entries))
 	for _, e := range entries {
-		root := ""
-		if !e.Kind.EnvOnly() {
-			root = e.Root.Dir(e.Env)
-		}
-		targets[e.Target] = ciEntry{root: root, terraform: e.Kind.Terraform}
+		targets[e.Target] = ciEntry{root: entryRoot(e), terraform: e.Kind.Terraform}
 	}
 	return targets
+}
+
+// entryRoot は、入口 e が実行する root のパスを返します。env を対象とする種別（cientry.Kind.EnvOnly）の入口は root に
+// 触れないので空。
+func entryRoot(e cientry.Entry) string {
+	if e.Kind.EnvOnly() {
+		return ""
+	}
+	return e.Root.Dir(e.Env)
+}
+
+// readWorkflowJobs は、repo の .github/workflows の下の name を読み、本文と job ごとの行を返します。job の外の行に CI の
+// 入口の名前があれば errCIOutsideJob。
+func readWorkflowJobs(repo *os.Root, name string) ([]byte, []workflow.Job, error) {
+	f := path.Join(githubDir, "workflows", name)
+	data, err := repo.ReadFile(f)
+	if err != nil {
+		return nil, nil, xerrors.Wrap(err, "read "+f)
+	}
+	split := workflow.SplitJobs(string(data))
+	for _, l := range split.Preamble {
+		if toks := entryTokens(l); len(toks) > 0 {
+			return nil, nil, xerrors.Wrap(errCIOutsideJob, fmt.Sprintf("%s %d 行目: %s", name, l.Number, toks[0]))
+		}
+	}
+	return data, split.Jobs, nil
 }
 
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]RootRuns, error) {
 	ran := map[string]RootRuns{}
 	for _, name := range names {
-		f := path.Join(".github", "workflows", name)
-		data, err := repo.ReadFile(f)
+		_, jobs, err := readWorkflowJobs(repo, name)
 		if err != nil {
-			return nil, xerrors.Wrap(err, "read "+f)
+			return nil, err
 		}
-		split := workflow.SplitJobs(string(data))
-		for _, l := range split.Preamble {
-			if toks := entryTokens(l); len(toks) > 0 {
-				return nil, xerrors.Wrap(errCIOutsideJob, fmt.Sprintf("%s %d 行目: %s", name, l.Number, toks[0]))
-			}
-		}
-		for _, job := range split.Jobs {
-			key := name + ":" + job.ID
-			for _, l := range job.Lines {
-				for _, tok := range entryTokens(l) {
-					e, ok := targets[tok]
-					if !ok {
-						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
-					}
-					if e.root == "" && !runsEntry(l, tok) {
-						continue
-					}
-					if ran[key] == nil {
-						ran[key] = RootRuns{}
-					}
-					if e.root == "" {
-						continue
-					}
-					ran[key][e.root] = ran[key][e.root] || e.terraform
-				}
+		for _, job := range jobs {
+			if err := addJobRuns(ran, name+":"+job.ID, job.Lines, targets); err != nil {
+				return nil, err
 			}
 		}
 	}
 	return ran, nil
+}
+
+// addJobRuns は、ジョブ key の行 lines が呼ぶ入口の root を ran[key] に足します。root に触れない入口は、run: で実行する
+// ときだけ ran[key] を作ります。ci.mk に無い入口は errCITargetUnknown。
+func addJobRuns(ran map[string]RootRuns, key string, lines []workflow.Line, targets map[string]ciEntry) error {
+	for _, l := range lines {
+		for _, tok := range entryTokens(l) {
+			e, ok := targets[tok]
+			if !ok {
+				return xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
+			}
+			if e.root == "" && !runsEntry(l, tok) {
+				continue
+			}
+			markRun(ran, key, e)
+		}
+	}
+	return nil
+}
+
+// markRun は、ran[key] を作り、入口 e が root に触れるなら、その root で Terraform を実行するかを足します。
+func markRun(ran map[string]RootRuns, key string, e ciEntry) {
+	if ran[key] == nil {
+		ran[key] = RootRuns{}
+	}
+	if e.root == "" {
+		return
+	}
+	ran[key][e.root] = ran[key][e.root] || e.terraform
 }
 
 func runsEntry(l workflow.Line, tok string) bool {
@@ -182,7 +213,7 @@ func (s *Decl) checkBindings(ran map[string]RootRuns) error {
 func WorkflowFiles(repo string) ([]string, error) {
 	var files []string
 	for _, ext := range []string{"*.yaml", "*.yml"} {
-		matched, err := filepath.Glob(filepath.Join(repo, ".github", "workflows", ext))
+		matched, err := filepath.Glob(filepath.Join(repo, githubDir, "workflows", ext))
 		if err != nil {
 			return nil, xerrors.Wrap(err, "glob workflows")
 		}
@@ -260,33 +291,16 @@ func CIJobs(repo string) (map[string]CIJob, error) {
 	out := map[string]CIJob{}
 	for _, file := range files {
 		name := filepath.Base(file)
-		f := path.Join(".github", "workflows", name)
-		data, err := r.ReadFile(f)
+		data, jobs, err := readWorkflowJobs(r, name)
 		if err != nil {
-			return nil, xerrors.Wrap(err, "read "+f)
-		}
-		split := workflow.SplitJobs(string(data))
-		for _, l := range split.Preamble {
-			if toks := entryTokens(l); len(toks) > 0 {
-				return nil, xerrors.Wrap(errCIOutsideJob, fmt.Sprintf("%s %d 行目: %s", name, l.Number, toks[0]))
-			}
+			return nil, err
 		}
 		names := jobNames(data)
-		for _, job := range split.Jobs {
+		for _, job := range jobs {
 			key := name + ":" + job.ID
-			var uses []EntryUse
-			for _, l := range job.Lines {
-				for _, tok := range entryTokens(l) {
-					e, ok := targets[tok]
-					if !ok {
-						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
-					}
-					root := ""
-					if !e.Kind.EnvOnly() {
-						root = e.Root.Dir(e.Env)
-					}
-					uses = append(uses, EntryUse{Target: tok, Root: root, Kind: e.Kind.Name, Run: runsEntry(l, tok)})
-				}
+			uses, err := jobEntryUses(key, job.Lines, targets)
+			if err != nil {
+				return nil, err
 			}
 			if len(uses) > 0 {
 				out[key] = CIJob{Name: names[job.ID], Entries: uses}
@@ -296,11 +310,32 @@ func CIJobs(repo string) (map[string]CIJob, error) {
 	return out, nil
 }
 
+// jobEntryUses は、ジョブ key の行 lines が名指す入口を、行の順に返します。ci.mk に無い入口は errCITargetUnknown。
+func jobEntryUses(key string, lines []workflow.Line, targets map[string]cientry.Entry) ([]EntryUse, error) {
+	var uses []EntryUse
+	for _, l := range lines {
+		for _, tok := range entryTokens(l) {
+			e, ok := targets[tok]
+			if !ok {
+				return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
+			}
+			uses = append(uses, EntryUse{Target: tok, Root: entryRoot(e), Kind: e.Kind.Name, Run: runsEntry(l, tok)})
+		}
+	}
+	return uses, nil
+}
+
 // jobPattern は、job 1つが REST の job の一覧に現れうる名前。exact はその名前そのもの、prefix は reusable workflow の
 // 呼び出しの job が現れる名前の頭（`<呼び出しの名前> / `）。どちらも空なら名前を字面から決められない。
 type jobPattern struct {
 	exact  string
 	prefix string
+}
+
+// mayBe は、p の job が REST の job の一覧に名前 n で現れうるかを返します。名前を字面から決められない job は、どの名前でも
+// 現れうる。
+func (p jobPattern) mayBe(n string) bool {
+	return (p.exact == "" && p.prefix == "") || p.exact == n || (p.prefix != "" && strings.HasPrefix(n, p.prefix))
 }
 
 // JobNames は、jobNames を外へ出す。REST の job の一覧で名前がただ1つに決まる job だけを、job id → 名前で返す。
@@ -328,25 +363,16 @@ func jobNames(data []byte) map[string]string {
 	}
 	out := map[string]string{}
 	for _, id := range ids {
-		n := pats[id].exact
-		if n == "" {
-			continue
-		}
-		unique := true
-		for _, other := range ids {
-			if other == id {
-				continue
-			}
-			p := pats[other]
-			if (p.exact == "" && p.prefix == "") || p.exact == n || (p.prefix != "" && strings.HasPrefix(n, p.prefix)) {
-				unique = false
-			}
-		}
-		if unique {
+		if n := pats[id].exact; n != "" && nameUnique(id, n, ids, pats) {
 			out[id] = n
 		}
 	}
 	return out
+}
+
+// nameUnique は、ids のうち id でないどの job も、REST の job の一覧に名前 n で現れえないかを返します。
+func nameUnique(id, n string, ids []string, pats map[string]jobPattern) bool {
+	return !slices.ContainsFunc(ids, func(other string) bool { return other != id && pats[other].mayBe(n) })
 }
 
 // patternOf は、job id と job の本体の node から、その job が REST に現れうる名前を返します。
@@ -354,30 +380,13 @@ func patternOf(id string, job *yaml.Node) jobPattern {
 	if job.Kind != yaml.MappingNode || job.Style&yaml.FlowStyle != 0 {
 		return jobPattern{}
 	}
-	var name *yaml.Node
-	uses := false
-	for i := 0; i+1 < len(job.Content); i += 2 {
-		k, v := job.Content[i], job.Content[i+1]
-		if k.Kind != yaml.ScalarNode || k.Style != 0 || k.Value == "<<" {
-			return jobPattern{}
-		}
-		switch k.Value {
-		case "name":
-			if name != nil {
-				return jobPattern{}
-			}
-			name = v
-		case "strategy":
-			if v.Kind != yaml.MappingNode || yamlValue(v, "matrix") != nil {
-				return jobPattern{}
-			}
-		case "uses":
-			uses = true
-		}
+	name, uses, ok := scanJobKeys(job)
+	if !ok {
+		return jobPattern{}
 	}
 	n := id
 	if name != nil {
-		if name.Kind != yaml.ScalarNode || name.Style != 0 || name.Tag != "!!str" || name.Value == "" || strings.Contains(name.Value, "${{") {
+		if !plainName(name) {
 			return jobPattern{}
 		}
 		n = name.Value
@@ -386,6 +395,38 @@ func patternOf(id string, job *yaml.Node) jobPattern {
 		return jobPattern{prefix: n + " / "}
 	}
 	return jobPattern{exact: n}
+}
+
+// scanJobKeys は、job の mapping の name: の値と、uses: を持つかを返します。キーが素の字面でない・マージキー・name: の
+// 重複・matrix を持つ strategy: のどれかがあれば、名前を決められないとして ok を偽にする。
+func scanJobKeys(job *yaml.Node) (*yaml.Node, bool, bool) {
+	var name *yaml.Node
+	uses := false
+	for i := 0; i+1 < len(job.Content); i += 2 {
+		k, v := job.Content[i], job.Content[i+1]
+		if k.Kind != yaml.ScalarNode || k.Style != 0 || k.Value == "<<" {
+			return nil, false, false
+		}
+		switch k.Value {
+		case "name":
+			if name != nil {
+				return nil, false, false
+			}
+			name = v
+		case "strategy":
+			if v.Kind != yaml.MappingNode || yamlValue(v, "matrix") != nil {
+				return nil, false, false
+			}
+		case "uses":
+			uses = true
+		}
+	}
+	return name, uses, true
+}
+
+// plainName は、name: の値が式を持たない空でない素の文字列かを返します。
+func plainName(name *yaml.Node) bool {
+	return name.Kind == yaml.ScalarNode && name.Style == 0 && name.Tag == "!!str" && name.Value != "" && !strings.Contains(name.Value, "${{")
 }
 
 // yamlValue は、mapping の node から key の値を返します。node が mapping でないか key が無ければ nil。

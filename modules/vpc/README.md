@@ -1,136 +1,136 @@
 # vpc
 
-VPC を1つ、VPC 単位の不変条件を必ず持つ形で作る一般 module（ADR-0102 決定12・15）。呼び出し1回が、VPC と、その既定の Security Group と main Route Table の封鎖と、VPC 単位の Flow Logs とその配送 role を作る。subnet・Route Table・経路・Internet Gateway・NAT Gateway は持たない。それらは VPC を持つ usecase（`network-foundation`）の `internal/` に置く。
+A general module that creates one VPC in a shape that always carries the per-VPC invariants (ADR-0102 decisions 12 and 15). One call creates the VPC, the lockdown of its default Security Group and main Route Table, and per-VPC Flow Logs with their delivery role. It does not have subnets, Route Tables, routes, Internet Gateways or NAT Gateways. Those go in the `internal/` of the usecase that owns the VPC (`network-foundation`).
 
-## 持つもの
+## What it owns
 
-| resource | 値 |
+| resource | Value |
 | --- | --- |
-| `aws_vpc` | IPv4 の CIDR は入力から。DNS の解決とホスト名を有効、IPv6 の CIDR を持たない、tenancy は `default`。tag を持たない |
-| `aws_default_security_group` | この VPC の既定の Security Group を管理下に置き、ingress と egress の規則を空にする（Security Hub EC2.2） |
-| `aws_default_route_table` | この VPC の main Route Table を管理下に置き、経路と経路の伝播を空にする |
-| `aws_flow_log` | VPC 単位。`traffic_type = "ALL"`、宛先は CloudWatch Logs の入力の Log Group、集約の間隔 600 秒、`log_format` は下の固定の項目集合（Security Hub EC2.6） |
-| `aws_iam_role`・`aws_iam_role_policy`・`aws_iam_role_policies_exclusive`・`aws_iam_role_policy_attachments_exclusive` | Flow Logs の配送 role（`<name>-vpc-flow-logs`）。下の文書だけを持ち、帯域外の policy は排他の resource が剥がす |
+| `aws_vpc` | The IPv4 CIDR comes from the input. DNS resolution and hostnames are enabled, it has no IPv6 CIDR, and tenancy is `default`. It has no tags |
+| `aws_default_security_group` | Brings this VPC's default Security Group under management and empties its ingress and egress rules (Security Hub EC2.2) |
+| `aws_default_route_table` | Brings this VPC's main Route Table under management and empties its routes and route propagation |
+| `aws_flow_log` | Per VPC. `traffic_type = "ALL"`, the destination is the input CloudWatch Logs Log Group, the aggregation interval is 600 seconds, and `log_format` is the fixed field set below (Security Hub EC2.6) |
+| `aws_iam_role`, `aws_iam_role_policy`, `aws_iam_role_policies_exclusive`, `aws_iam_role_policy_attachments_exclusive` | The Flow Logs delivery role (`<name>-vpc-flow-logs`). It carries only the documents below, and the exclusive resources strip out-of-band policies |
 
-| 入力 | 意味 |
+| Input | Meaning |
 | --- | --- |
-| `name` | 資源名の前半。小文字の英数字と `-` で 1-50 文字（配送 role の名前が IAM の上限 64 文字に収まる長さ） |
-| `cidr` | VPC の IPv4 の CIDR。`/16` から `/28`、RFC 1918 の範囲の中、`172.17.0.0/16` と重ならない（Amazon VPC User Guide の VPC CIDR blocks）。規模は env の値 |
-| `flow_logs_log_group_arn` | Flow Logs の宛先の Log Group の ARN。`modules/log-group` の出力 `log_group_arn` を resource 参照のまま渡す。VPC と同じ partition・リージョン・アカウントのものだけを受ける（plan で落ちる） |
+| `name` | The first half of resource names. 1-50 characters of lowercase alphanumerics and `-` (a length at which the delivery role's name fits the IAM limit of 64 characters) |
+| `cidr` | The VPC's IPv4 CIDR. From `/16` to `/28`, inside the RFC 1918 ranges, and not overlapping `172.17.0.0/16` (VPC CIDR blocks in the Amazon VPC User Guide). The size is an env value |
+| `flow_logs_log_group_arn` | The ARN of the Log Group that is the Flow Logs destination. Pass the `log_group_arn` output of `modules/log-group` as a resource reference. Only one in the same partition, Region and account as the VPC is accepted (it fails at plan) |
 
-| 出力 | 使う側 |
+| Output | Consumer |
 | --- | --- |
-| `vpc_id` | subnet・Route Table・Security Group・VPC Endpoint を置く module |
-| `vpc_cidr` | subnet の CIDR を切り出す module。Security Group の参照で書けない CIDR の許可（ADR-0301 決定14） |
+| `vpc_id` | Modules that place subnets, Route Tables, Security Groups and VPC Endpoints |
+| `vpc_cidr` | Modules that carve subnet CIDRs. CIDR allowances that cannot be written as Security Group references (ADR-0301 decision 14) |
 
-既定の Security Group と main Route Table の ID は出力しない。どちらも使ってはならないもので、出さなければ module の外から参照する経路が無い。
+The IDs of the default Security Group and the main Route Table are not output. Neither must be used, and without outputting them there is no path to reference them from outside the module.
 
-既定の Security Group と main Route Table は `conftest/hcl/layer/decl.json` で `aws_vpc` を親に取る attachment に分類している。層の検査（LY301）により、`aws_vpc` と同じ module 以外には置けない。`aws_main_route_table_association` も同じ分類で、この module の外から main Route Table を差し替えられない。
+`conftest/hcl/layer/decl.json` classifies the default Security Group and the main Route Table as attachments whose parent is `aws_vpc`. The layer check (LY301) prevents placing them in any module other than the one holding `aws_vpc`. `aws_main_route_table_association` has the same classification, so the main Route Table cannot be replaced from outside this module.
 
-Flow Logs の宛先に literal の ARN ではなく `modules/log-group` の出力を渡すのは、resource 参照の依存によって、destroy が Flow Logs、Log Group の順になるからである。
+The Flow Logs destination takes the output of `modules/log-group` rather than a literal ARN because the resource-reference dependency makes destroy run in the order Flow Logs, then Log Group.
 
-### 配送 role の文書
+### Delivery role documents
 
-文書は、テストが mock の下で中身を確かめられるよう `jsonencode` で組む。
+The documents are built with `jsonencode` so that tests can check their contents under mocks.
 
 trust policy:
 
 | Sid | Principal | Action | Condition |
 | --- | --- | --- | --- |
-| `AllowVpcFlowLogsOfThisAccount` | `vpc-flow-logs.amazonaws.com` | `sts:AssumeRole` | `aws:SourceAccount` が同じアカウント、`aws:SourceArn` が同じ partition・リージョン・アカウントの `vpc-flow-log/*` |
+| `AllowVpcFlowLogsOfThisAccount` | `vpc-flow-logs.amazonaws.com` | `sts:AssumeRole` | `aws:SourceAccount` is the same account, and `aws:SourceArn` is `vpc-flow-log/*` in the same partition, Region and account |
 
-`aws:SourceArn` を flow log の ID まで絞らないのは、ID が role より後に決まり、role と flow log が循環するからである（ADR-0301 決定11）。Amazon VPC User Guide の IAM role for publishing flow logs は、ID が未知のときに `*` を使うことを認めている。このため同じアカウントとリージョンの別の flow log もこの role を引き受けられ、書ける先は入力の Log Group に限られる。
+`aws:SourceArn` is not narrowed to the flow log ID because the ID is decided after the role, and the role and the flow log would form a cycle (ADR-0301 decision 11). IAM role for publishing flow logs in the Amazon VPC User Guide permits `*` when the ID is unknown. As a result, other flow logs in the same account and Region can also assume this role, and what they can write to is limited to the input Log Group.
 
 permission policy:
 
 | Sid | Action | Resource |
 | --- | --- | --- |
-| `WriteLogEvents` | `logs:CreateLogStream`・`logs:PutLogEvents` | 入力の Log Group の `log-stream:*` |
-| `DescribeLogStreams` | `logs:DescribeLogStreams` | 入力の Log Group |
-| `DescribeLogGroups` | `logs:DescribeLogGroups` | `*`（resource-level の権限を持たない。Service Authorization Reference） |
+| `WriteLogEvents` | `logs:CreateLogStream`, `logs:PutLogEvents` | `log-stream:*` of the input Log Group |
+| `DescribeLogStreams` | `logs:DescribeLogStreams` | The input Log Group |
+| `DescribeLogGroups` | `logs:DescribeLogGroups` | `*` (it has no resource-level permissions. Service Authorization Reference) |
 
-`logs:CreateLogGroup` を持たない。Log Group は Terraform が先に作り、サービスが保持日数と鍵の無い Log Group を暗黙に作る経路を残さない（`modules/log-group` の「持たないもの」）。AWS の文書の例からの逸脱であり、その記録は「公式推奨からの逸脱」が持つ。
+It does not have `logs:CreateLogGroup`. Terraform creates the Log Group first, and no path is left for the service to implicitly create a Log Group without retention or a key ("What it does not own" of `modules/log-group`). This is a deviation from the example in the AWS documentation, and its record is held by "Deviations from official recommendations".
 
 ### `log_format`
 
-AWS の既定（v2）の14項目に、次を足した固定の項目集合である。順序は Amazon VPC User Guide の Flow log records の表の順。項目集合を定める公式の推奨は無く、ADR-0207 決定3 の優先順位6（独自判断）に当たる。決定4 の理由の記録は、この module を呼ぶ最初の usecase の設計記録が持つ。
+A fixed field set: the 14 fields of the AWS default (v2) plus the following. The order follows the table in Flow log records of the Amazon VPC User Guide. No official recommendation defines a field set, so this falls under priority 6 (own judgment) of ADR-0207 decision 3. The record of reasons required by decision 4 is held by the design record of the first usecase that calls this module.
 
-| 項目 | 用途 |
+| Field | Purpose |
 | --- | --- |
-| `vpc-id`・`subnet-id`・`instance-id`・`type` | 記録がどこの通信か |
-| `tcp-flags` | 接続の試行（SYN）と、接続が閉じた後の遅れたパケットの区別 |
-| `pkt-srcaddr`・`pkt-dstaddr` | NAT Gateway など中間の ENI を越えた通信の、元の送信元と宛先 |
-| `region`・`az-id` | 記録の場所 |
-| `pkt-src-aws-service`・`pkt-dst-aws-service`・`flow-direction`・`traffic-path` | AWS のサービスとの通信と、通信の方向と経路 |
-| `reject-reason` | 拒否の理由（VPC Block Public Access による拒否の区別） |
-| `interface-type` | NAT Gateway・VPC Endpoint などの ENI の区別 |
+| `vpc-id`, `subnet-id`, `instance-id`, `type` | Where the recorded traffic is |
+| `tcp-flags` | Distinguishing connection attempts (SYN) from late packets after a connection closed |
+| `pkt-srcaddr`, `pkt-dstaddr` | The original source and destination of traffic that crossed an intermediate ENI such as a NAT Gateway |
+| `region`, `az-id` | Where the record is |
+| `pkt-src-aws-service`, `pkt-dst-aws-service`, `flow-direction`, `traffic-path` | Traffic with AWS services, and the direction and path of traffic |
+| `reject-reason` | The reason for a rejection (distinguishing rejections by VPC Block Public Access) |
+| `interface-type` | Distinguishing ENIs such as NAT Gateways and VPC Endpoints |
 
-ECS の項目（v7）は Flow Logs を作る主体に `ecs:ListClusters` を要し、tag の項目（v11）はアカウントに service-linked role と EventBridge の managed rule を作るので、入れない。ログ量は v2 の既定のおよそ2倍になる。Flow Logs は作成後に設定を変えられないので、項目集合の変更は Flow Logs の置換になる。
+The ECS fields (v7) are not included because they require `ecs:ListClusters` on the principal that creates the Flow Logs. The tag fields (v11) are not included because they create a service-linked role and an EventBridge managed rule in the account. Log volume is about twice the v2 default. Flow Logs settings cannot be changed after creation, so changing the field set replaces the Flow Logs.
 
-## 持たないもの
+## What it does not own
 
-| 持たないもの | 行き先 |
+| Not included | Where it goes |
 | --- | --- |
-| subnet・Route Table・経路・Route Table の関連付け | VPC を持つ usecase の `internal/`。tier の集合と外部 egress の有無は環境で変わり、入力で resource の有無を変える切り替えになる（ADR-0102 決定15）。経路は Route Table と同じ module に置く（同 決定18） |
-| Internet Gateway・NAT Gateway・Elastic IP | 同上。既定は外部 egress を持たず、usecase ごとに必要な範囲だけを持つ（ADR-0301 決定16） |
-| `aws_main_route_table_association` | main Route Table を差し替えない。Provider は `aws_default_route_table` との併用を禁じている。subnet は custom の Route Table へ明示的に関連付ける |
-| Network ACL（既定の NACL の管理を含む） | 既定の NACL を規則なしで管理下に置くと全通信が止まり、規則を書くと AWS の既定と同じになる。subnet 層の遮断が要る tier の NACL は、VPC を持つ usecase の `internal/` |
-| IPv6（`aws_vpc_ipv6_cidr_block_association`・`aws_egress_only_internet_gateway` など） | 責務外（ADR-0102 決定5・7）。IPv6 アドレスは既定で公開され、egress の不変条件を IPv6 に広げる検査が要る |
-| IPAM からの CIDR の割り当て | 入力が AWS の表現になる。要る usecase の着手時に見直す |
-| 追加の IPv4 CIDR | 同上 |
-| DNS Firewall・Resolver のクエリログ・VPC Block Public Access の除外 | VPC を親に取る関連付けで、所有者が決まっていない |
-| `aws_security_group` と規則 | 守られる側の module の入力（ADR-0102 決定18） |
+| Subnets, Route Tables, routes, Route Table associations | The `internal/` of the usecase that owns the VPC. The set of tiers and whether there is external egress vary by environment, and would become a switch that changes the presence of resources by input (ADR-0102 decision 15). Routes go in the same module as the Route Table (decision 18 of the same) |
+| Internet Gateway, NAT Gateway, Elastic IP | Same as above. The default has no external egress, and each usecase has only the range it needs (ADR-0301 decision 16) |
+| `aws_main_route_table_association` | The main Route Table is not replaced. The Provider forbids using it together with `aws_default_route_table`. Subnets are explicitly associated with custom Route Tables |
+| Network ACL (including management of the default NACL) | Managing the default NACL with no rules stops all traffic, and writing rules makes it the same as the AWS default. NACLs for tiers that need subnet-layer blocking go in the `internal/` of the usecase that owns the VPC |
+| IPv6 (`aws_vpc_ipv6_cidr_block_association`, `aws_egress_only_internet_gateway`, and so on) | Out of responsibility (ADR-0102 decisions 5 and 7). IPv6 addresses are public by default, and a check extending the egress invariant to IPv6 would be needed |
+| CIDR allocation from IPAM | The input would become an AWS representation. Revisit when starting a usecase that needs it |
+| Additional IPv4 CIDRs | Same as above |
+| DNS Firewall, Resolver query logs, VPC Block Public Access exclusions | Associations whose parent is the VPC, with no owner decided |
+| `aws_security_group` and rules | An input of the protected side's module (ADR-0102 decision 18) |
 | VPC Endpoint | `private-aws-access` |
-| Log Group と鍵 | 呼ぶ usecase が `modules/kms` と `modules/log-group` で作り、ARN を渡す。鍵の単位は呼ぶ usecase が決める |
-| 別のアカウントの宛先（`deliver_cross_account_role`）と S3・Firehose の宛先 | 別のアカウントは責務外（ADR-0301 決定18）。宛先は CloudWatch Logs に限る |
-| tag | 共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない |
+| Log Group and key | The calling usecase creates them with `modules/kms` and `modules/log-group` and passes the ARN. The calling usecase decides the unit of the key |
+| Destinations in another account (`deliver_cross_account_role`) and S3 or Firehose destinations | Other accounts are out of responsibility (ADR-0301 decision 18). The destination is limited to CloudWatch Logs |
+| tag | Attached only through the common single input (ADR-0204 decision 5). This module does not have that input |
 
-## 保証しないもの
+## What it does not guarantee
 
-- 入力から導いた値と固定の値（VPC の属性、既定の Security Group と main Route Table が空であること、Flow Logs の属性、配送 role の文書、validation と precondition）は `tests/` が mock の plan と apply で見る。Unit Test に属する（ADR-0501 決定9）。規則と経路の空は plan で見るので、宣言から空の list を消すと値が unknown になってテストが落ちる
-- IPv6・Internet Gateway・NAT Gateway の resource を持たないことは、宣言にそれらが無いことだけによる。どの検査も止めない。層の検査は未分類の型を止めるが（LY303）、型が分類された後はこの module への追加を止めない
-- 既定の Security Group の規則が空であることを見るのは `tests/` だけである。既定の Security Group に `0.0.0.0/0` への egress を足した変異に、Checkov と Trivy は所見を出さなかった。KICS の 9a4ef195 は規則の宣言を咎めるが抑止している。Flow Logs の存在は、`aws_flow_log` を消した変異で Checkov の CKV2_AWS_11 と Trivy の AWS-0178 が落とすことを確かめた。どちらも Policy で見る検査は無く、この module を含む最初の reference の root と同じ変更で足す
-- 配送 role の trust policy の Condition を Policy で見る検査は無い。同上
-- `logs:CreateLogGroup` と、Resource を Log Group に絞った `DescribeLogStreams` で配送が成り立つことは、どのテストも確かめていない。最初の消費者の apply の後に、Log Group へ Flow Logs の record が届くことで確かめる
-- Flow Logs を配送の policy の後に作り、先に消す順序は `depends_on` が持つ。mock の plan と apply には順序が現れないので、どのテストも見ていない
-- 帯域外で既定の Security Group に規則を足すか、main Route Table に経路を足したとき、次の plan が差分を出すこと。Provider のソース（attribute-as-blocks の空の list）から導いたもので、実際の AWS では確かめていない
-- VPC の destroy が、GuardDuty が作る VPC Endpoint で止まらないこと（Provider の `aws_vpc` の文書は、削除に任意の権限が要る場合を挙げる）
-- `flow_logs_log_group_arn` に resource 参照を渡すことは、呼ぶ usecase のテストが見る
-- Security の4つの道具のうち KICS の4件（既定の Security Group の規則、Network Firewall、IAM Access Analyzer、tag）は抑止している。理由と撤回条件は各ファイルの先頭が持つ
+- Values derived from inputs and fixed values (the VPC attributes, the emptiness of the default Security Group and the main Route Table, the Flow Logs attributes, the delivery role documents, validations and preconditions) are checked by `tests/` with mock plan and apply. They belong to Unit Test (ADR-0501 decision 9). The emptiness of rules and routes is checked at plan, so removing the empty list from the declaration makes the value unknown and fails the test
+- Not having IPv6, Internet Gateway or NAT Gateway resources rests only on their absence from the declaration. No check stops them. The layer check stops unclassified types (LY303), but once a type is classified it does not stop its addition to this module
+- Only `tests/` checks that the default Security Group has no rules. For a mutation that added egress to `0.0.0.0/0` on the default Security Group, Checkov and Trivy reported no findings. KICS 9a4ef195 flags declaring rules but is suppressed. For Flow Logs presence, a mutation that removed `aws_flow_log` was confirmed to fail Checkov CKV2_AWS_11 and Trivy AWS-0178. Neither has a Policy check, and those are added in the same change as the first reference root that includes this module
+- No Policy check covers the Condition of the delivery role's trust policy. Same as above
+- No test confirms that delivery works without `logs:CreateLogGroup` and with `DescribeLogStreams` whose Resource is narrowed to the Log Group. This is confirmed after the first consumer's apply by Flow Logs records arriving at the Log Group
+- `depends_on` holds the order of creating Flow Logs after the delivery policy and deleting them first. Mock plan and apply do not show order, so no test checks it
+- That the next plan shows a diff when rules are added to the default Security Group out of band or routes are added to the main Route Table. This is derived from the Provider source (empty lists in attribute-as-blocks) and has not been confirmed against real AWS
+- That VPC destroy does not get stuck on a VPC Endpoint created by GuardDuty (the Provider's `aws_vpc` documentation lists cases where deletion requires arbitrary permissions)
+- Passing a resource reference to `flow_logs_log_group_arn` is checked by the calling usecase's tests
+- Of the four Security tools, four KICS findings (default Security Group rules, Network Firewall, IAM Access Analyzer, tags) are suppressed. The reasons and withdrawal conditions are held at the top of each file
 
-## 版
+## Versions
 
-- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。使う引数と振る舞いは、どれも 6.x の最初の版から在る。既定の Security Group の `ingress`・`egress` と main Route Table の `route` は attribute-as-blocks で、省略は既存の規則と経路の無視、空の list は全削除になる（下の一次資料の文書とソース）。テストに使う版は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
+- `versions.tf` declares the AWS Provider lower bound derived from the arguments and behavior this module uses (ADR-0205 decision 7). Every argument and behavior used exists since the first 6.x release. The default Security Group's `ingress` and `egress` and the main Route Table's `route` are attribute-as-blocks: omitting them ignores existing rules and routes, and an empty list deletes them all (the documentation and source among the primary sources below). The canonical in `providers/` holds the version used for tests
+- Terraform is `>= 1.7.0, < 2.0.0`. The lower bound is the requirement of `mock_provider`, which the tests use
 
-## 公式実装の参照（ADR-0206 決定7・8）
+## Official implementation reference (ADR-0206 decisions 7 and 8)
 
-参照日: 2026-11-19
+Reference date: 2026-11-19
 
-- AWS が publisher の `aws-ia/vpc/aws` v4.9.0（Terraform Registry の latest）の `main.tf`・`variables.tf`・`modules/flow_logs/main.tf` を読んだ
-- 参照した一次資料: AWS Provider v6.73.0 の `aws_vpc`・`aws_default_security_group`・`aws_default_route_table`・`aws_flow_log`・`aws_iam_role_policies_exclusive`・`aws_iam_role_policy_attachments_exclusive` の文書、Amazon VPC User Guide の VPC CIDR blocks・Default security groups・Subnet route tables・IAM role for publishing flow logs・Flow log records・Flow logs limitations、Service Authorization Reference の Amazon CloudWatch Logs、AWS Security Hub の EC2.2・EC2.6・EC2.15・EC2.172、AWS Well-Architected の SEC05-BP01
+- Read `main.tf`, `variables.tf` and `modules/flow_logs/main.tf` of `aws-ia/vpc/aws` v4.9.0 (latest on the Terraform Registry), published by AWS
+- Primary sources referenced: the documentation of `aws_vpc`, `aws_default_security_group`, `aws_default_route_table`, `aws_flow_log`, `aws_iam_role_policies_exclusive` and `aws_iam_role_policy_attachments_exclusive` in AWS Provider v6.73.0; VPC CIDR blocks, Default security groups, Subnet route tables, IAM role for publishing flow logs, Flow log records and Flow logs limitations in the Amazon VPC User Guide; Amazon CloudWatch Logs in the Service Authorization Reference; EC2.2, EC2.6, EC2.15 and EC2.172 in AWS Security Hub; SEC05-BP01 in AWS Well-Architected
 
-採用した知見:
+Adopted findings:
 
-- DNS の解決とホスト名を有効にする（`aws-ia/vpc`。interface 型の VPC Endpoint の private DNS の前提）
-- Flow Logs の `traffic_type` を `ALL` にする（`aws-ia/vpc` の既定。EC2.6 の REJECT を含み、許可された通信の事後の調査にも使える）
-- 集約の間隔を AWS と Provider の既定の 600 秒にする
-- 配送 role の trust policy に `aws:SourceAccount` と `aws:SourceArn` を置く（IAM role for publishing flow logs）
-- 既定の Security Group の規則を空にする（EC2.2）。main Route Table を経路の無いまま残し、subnet を custom の Route Table へ明示的に関連付ける（Subnet route tables）
+- Enable DNS resolution and hostnames (`aws-ia/vpc`. A prerequisite for private DNS of interface VPC Endpoints)
+- Set the Flow Logs `traffic_type` to `ALL` (the `aws-ia/vpc` default. It includes the REJECT required by EC2.6 and also serves after-the-fact investigation of allowed traffic)
+- Set the aggregation interval to 600 seconds, the AWS and Provider default
+- Put `aws:SourceAccount` and `aws:SourceArn` in the delivery role's trust policy (IAM role for publishing flow logs)
+- Empty the default Security Group's rules (EC2.2). Leave the main Route Table without routes, and explicitly associate subnets with custom Route Tables (Subnet route tables)
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- `aws-ia/vpc` の Flow Logs の既定の無効: EC2.6 に反する
-- `aws-ia/vpc` の配送 role の Condition の無い trust policy と、Resource `*` の permission: 最小権限に反する（ADR-0301 決定8・9・11）
-- `aws-ia/vpc` が既定の Security Group と main Route Table を管理しないこと: 上の EC2.2 と Subnet route tables
-- `aws-ia/vpc` の public subnet の公開 IP の自動割り当て: EC2.15。この module は subnet を持たない
-- `aws-ia/vpc` の tier・NAT・IPv6・Transit Gateway などを入力で切り替える構成: ADR-0102 決定15、ADR-0101 決定9
-- VPC Block Public Access（EC2.172）: アカウント・リージョン単位の設定で、VPC を親に取らない。この module の範囲外
+- Flow Logs disabled by default in `aws-ia/vpc`: it violates EC2.6
+- The `aws-ia/vpc` delivery role's trust policy without a Condition, and permissions with Resource `*`: they violate least privilege (ADR-0301 decisions 8, 9 and 11)
+- `aws-ia/vpc` not managing the default Security Group and the main Route Table: EC2.2 and Subnet route tables above
+- Automatic public IP assignment on public subnets in `aws-ia/vpc`: EC2.15. This module does not have subnets
+- The `aws-ia/vpc` structure that switches tiers, NAT, IPv6, Transit Gateway and so on by input: ADR-0102 decision 15, ADR-0101 decision 9
+- VPC Block Public Access (EC2.172): an account- and Region-level setting whose parent is not the VPC. Outside the scope of this module
 
-## 公式推奨からの逸脱（ADR-0207 決定11）
+## Deviations from official recommendations (ADR-0207 decision 11)
 
-この module を使うすべてのユースケースが、次の逸脱を引き継ぐ。
+Every use case that uses this module inherits the following deviation.
 
-| 対象 | 理由 | 由来 | 影響（security / availability / cost） | 代替案 | 見直し条件 |
+| Target | Reason | Origin | Impact (security / availability / cost) | Alternative | Review condition |
 | --- | --- | --- | --- | --- | --- |
-| 配送 role に `logs:CreateLogGroup` を持たせない。Amazon VPC User Guide の IAM role for publishing flow logs は、role が少なくとも持つ権限としてこれを含む5つの Action を挙げる | Log Group が消えたときに、サービスが保持日数と鍵の無い Log Group を作る経路を残さない（ADR-0301 決定2・9、`modules/log-group` の「持たないもの」） | ユースケースの制約ではなく、この module の不変条件 | security は、保持日数と暗号化の不変条件を持たない Log Group の暗黙の作成を塞ぐ。availability は、配送が `logs:CreateLogGroup` を要するなら Flow Logs が届かない（「保証しないもの」）。cost は変わらない | 5つの Action をすべて持ち、`logs:CreateLogGroup` の Resource を入力の Log Group に絞る | 最初の消費者の apply の後に、Flow Logs の record が Log Group へ届かなかったとき |
+| The delivery role is not given `logs:CreateLogGroup`. IAM role for publishing flow logs in the Amazon VPC User Guide lists five Actions, including this one, as the permissions the role must have at least | No path is left for the service to create a Log Group without retention or a key when the Log Group disappears (ADR-0301 decisions 2 and 9, "What it does not own" of `modules/log-group`) | An invariant of this module, not a use case constraint | For security, it blocks implicit creation of a Log Group without the retention and encryption invariants. For availability, if delivery requires `logs:CreateLogGroup`, Flow Logs do not arrive ("What it does not guarantee"). Cost does not change | Have all five Actions and narrow the Resource of `logs:CreateLogGroup` to the input Log Group | When Flow Logs records do not arrive at the Log Group after the first consumer's apply |

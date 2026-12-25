@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrNames は、外す環境変数の一覧を git から得られないことを表します。

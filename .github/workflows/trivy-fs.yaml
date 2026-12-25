@@ -1,6 +1,33 @@
 name: Dependency Scan
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/trivy-fs.yaml'
+      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/actions/notify-detail'
+      - '.github/actions/notify-detail/**'
+      - '.github/actions/upsert-pr-comment'
+      - '.github/actions/upsert-pr-comment/**'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '**/go.mod'
+      - '**/go.sum'
+      - '**/pnpm-lock.yaml'
+      - '**/pylock.*.toml'
+  # check-triggers:end
   push:
     branches: # branch-set: ruleset
       - 'admin'
@@ -30,6 +57,12 @@ on:
 permissions:
   contents: read
 
+# check-triggers-concurrency:begin
+concurrency:
+  group: trivy-fs-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
+
 jobs:
   trivy-fs:
     runs-on: ubuntu-24.04
@@ -38,7 +71,7 @@ jobs:
     # （zizmor の excessive-permissions が広すぎると判定する）。
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
     outputs:
@@ -240,6 +273,7 @@ jobs:
         run: make -s trivy-fs RUNNER_MODE=host TRIVY_FORMAT=sarif > trivy-fs.sarif
         shell: bash
 
+      # github-code-security:begin
       - name: Upload Trivy FS SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         continue-on-error: true
@@ -247,6 +281,7 @@ jobs:
         with:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
+      # github-code-security:end
 
       # License inventory shares this job because it asks about the very same files, but its exit code,
       # PR comment and artifact are kept apart from the vulnerability verdict above.

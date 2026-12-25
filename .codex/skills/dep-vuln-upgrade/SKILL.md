@@ -6,96 +6,97 @@ description: >-
 
 # Advisory-driven Dependency Patch
 
-勧告が**名指しした**モジュールだけを、修正版まで上げる。
+Raise only the modules an advisory **names**, up to the fixed version.
 
-**このスキルが扱う依存の解決系は1つだけである** —— `scripts/go.mod` の Go モジュール。
-Terraform の provider の版は別の面だが、それは `.terraform.lock.hcl` の話で、このスキルの
-対象ではない。
+**This skill handles exactly one dependency resolution system** — the Go modules in `scripts/go.mod`.
+Terraform provider versions are a separate surface, but they belong to `.terraform.lock.hcl` and are not
+the target of this skill.
 
-## 勧告はどこから来るか
+## Where advisories come from
 
-| 出所 | 何を報告するか |
+| Source | What it reports |
 | --- | --- |
-| `make trivy-fs` | 依存の既知の脆弱性。**`--ignore-unfixed`** なので、修正版のあるものだけ |
-| `make trivy-fs-release` | 修正版の無いものも含む。リリース昇格のゲート |
-| `make govulncheck` | `scripts/` のコードの呼び出し経路が届く既知の脆弱性だけ。報告のみ |
-| `dependency-review` の job | PR が持ち込む依存の変更 <!-- sample:line --> |
-| 手書きの一覧 | 「package current → fixed (CVE)」の行 |
+| `make trivy-fs` | Known vulnerabilities in dependencies. It runs with **`--ignore-unfixed`**, so only those that have a fixed version |
+| `make trivy-fs-release` | Also includes those with no fixed version. The release promotion gate |
+| `make govulncheck` | Only known vulnerabilities that a call path in the `scripts/` code reaches. Report only |
+| The `dependency-review` job | Dependency changes a PR brings in <!-- sample:line --> |
+| A hand-written list | Lines of the form "package current → fixed (CVE)" |
 
-**`trivy-fs` が「所見なし」と言ったとき、見たことの証拠を確かめる。** 脆弱性 DB を取得できずに
-FATAL で落ちても、ログの下だけ読むと「所見なし」に見える —— 実例がある（`repo-ops` §5）。
+**When `trivy-fs` says "no findings", confirm the evidence that it looked.** If it fails with FATAL because it
+could not fetch the vulnerability DB, reading only the bottom of the log still looks like "no findings" — this
+has happened (`repo-ops` §4).
 
 ## When to Use
 
-- 勧告が `scripts/go.mod` の直接・間接のモジュールを名指ししていて、最小限の版上げが要るとき
+- An advisory names a direct or indirect module in `scripts/go.mod` and a minimal version bump is needed
 
 Do NOT use it for:
 
-- 勧告の無い一般の依存更新 — `go -C scripts get -u ./...` と `make go-tidy-check`
-- `mise.toml` の道具 — `$tools-upgrade`
-- Go のランタイム — `$go-upgrade`
-- GitHub Action / Docker image — `$actions-pin` / `$images-pin`
-- **一次コードのマルウェア検査** — このスキルは依存しか見ない
+- A general dependency refresh with no advisory — `go -C scripts get -u ./...` and `make go-tidy-check`
+- Tools in `mise.toml` — `$tools-upgrade`
+- The Go runtime — `$go-upgrade`
+- GitHub Actions / Docker images — `$actions-pin` / `$images-pin`
+- **Malware scanning of first-party code** — this skill looks only at dependencies
 
-## 変更してよい範囲
+## What you may change
 
-- `scripts/go.mod` / `scripts/go.sum` —— 勧告が名指ししたモジュールだけ
-- `.github/go-cooldown-bypass.toml` —— 理由・対応する issue・失効期限を書けるときだけ（ADR-0702 決定18）
-- `.trivyignore.yaml` —— **抑止は最後の手段である**。理由を書けないものは抑止せず、値を直す
+- `scripts/go.mod` / `scripts/go.sum` — only the modules the advisory names
+- `.github/go-cooldown-bypass.toml` — only when you can write the reason, the corresponding issue and the expiry date (ADR-0702 decision 18)
+- `.trivyignore.yaml` — **suppression is the last resort**. Do not suppress what you cannot give a reason for; fix the value instead
 
-**解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
+**Not lifted**: `AGENTS.md` / `LICENSE` / the bodies of Accepted ADRs, generated output (*Trip-wires* 4).
 
-## 手順
+## Steps
 
-### 1. 勧告を、名前と修正版の一覧へ正規化する
+### 1. Normalize the advisory into a list of names and fixed versions
 
-各行を `module / 現在の版 / 修正版 / 勧告 ID` にする。**直接と間接を区別する。**
+Turn each line into `module / current version / fixed version / advisory ID`. **Distinguish direct from indirect.**
 
 ```sh
 go -C scripts list -m -f '{{.Path}} {{.Version}} {{if .Indirect}}(indirect){{end}}' all | rg -F <module>
 go -C scripts mod why -m <module>     # なぜ木に在るのか
 ```
 
-`mod why` が「誰も要求していない」と答えるなら、それは `go mod tidy` で消える枝である。上げる前に
-確かめる —— **消える依存を上げるのは、上げ先の窓に無駄に捕まる。**
+If `mod why` answers that nothing requires it, that branch disappears under `go mod tidy`. Confirm this before
+bumping — **bumping a dependency that will disappear only gets caught needlessly by the window of the target version.**
 
-### 2. 上げ方を決める
+### 2. Decide how to bump
 
-| 立ち位置 | 手 |
+| Position | Move |
 | --- | --- |
-| 直接依存 | `go -C scripts get <module>@<fixed>` |
-| 間接依存で、直接の親が新しい版を要求していない | `go -C scripts get <module>@<fixed>` が間接のまま上げる |
-| 間接依存で、親の版上げが要る | **親の版上げは別の判断である** —— 名指しされていないものを巻き込むので、利用者に確認する |
-| major をまたぐ | **必ず訊く。** import path が変わるので、コードの変更を伴う |
+| Direct dependency | `go -C scripts get <module>@<fixed>` |
+| Indirect dependency, and the direct parent does not require a newer version | `go -C scripts get <module>@<fixed>` bumps it and keeps it indirect |
+| Indirect dependency, and the parent needs a bump | **Bumping the parent is a separate decision** — it drags in things the advisory did not name, so confirm with the user |
+| Crosses a major version | **Always ask.** The import path changes, so it comes with code changes |
 
-### 3. 当てる
+### 3. Apply
 
 ```sh
 go -C scripts get <module>@<fixed>
 go -C scripts mod tidy
 ```
 
-**名指しされたものだけを上げる。** `go get -u ./...` を混ぜない —— 落ちたときに、勧告の修正が原因か
-巻き添えの更新が原因かが分からなくなる。
+**Bump only what is named.** Do not mix in `go get -u ./...` — when something fails, you can no longer tell
+whether the advisory's fix or the collateral update caused it.
 
-### 4. クールダウンの判定を受ける
+### 4. Take the cooldown verdict
 
 ```sh
 make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)
 ```
 
-窓は7日。ゲートは直接要求を判定し、間接要求は報告する。**捕まったら、それは正しく働いている。**
+The window is 7 days. The gate judges direct requirements and reports indirect requirements. **If it catches something, it is working correctly.**
 
-| 手 | 条件 |
+| Move | Condition |
 | --- | --- |
-| 窓が明けるまで待つ | 既定。**ただし待つことは「脆弱なままでいる」ことでもある** |
-| `$supply-chain-triage` で証拠を取る | 修正が新しい版にしか無く、待てないとき |
-| バイパスを書く | triage の判定を見たうえで、理由・対応する issue・失効期限を書けるとき |
+| Wait until the window opens | The default. **But waiting also means staying vulnerable** |
+| Gather evidence with `$supply-chain-triage` | The fix exists only in a new version and you cannot wait |
+| Write a bypass | After seeing the triage verdict, when you can write the reason, the corresponding issue and the expiry date |
 
-**この判断はユーザーへ返す。** 脆弱性の重大度と供給網のリスクを天秤にかけるのは設計判断であり、
-`AGENTS.md` 制約2 が人のゲートを要求している。
+**Return this decision to the user.** Weighing the severity of a vulnerability against supply-chain risk is a
+design decision, and constraint 2 of `AGENTS.md` requires a human gate for it.
 
-### 5. 検証
+### 5. Verify
 
 ```sh
 make ai-go-tidy-check
@@ -105,31 +106,31 @@ make trivy-fs
 make govulncheck
 ```
 
-`trivy-fs` が当該 CVE を**報告しなくなったこと**を確かめる。勧告が `govulncheck` から来たなら、`govulncheck` でも同じことを確かめる。報告が消えない場合、上げた版が
-修正版でないか、別経路で古い版が残っている（`go -C scripts mod graph | rg -F <module>`）。
+Confirm that `trivy-fs` **no longer reports** the CVE. If the advisory came from `govulncheck`, confirm the same with `govulncheck`. If the report does not go away, either the version you bumped to
+is not the fixed version, or an old version remains through another path (`go -C scripts mod graph | rg -F <module>`).
 
-### 6. 報告
+### 6. Report
 
-上げたモジュールと版、勧告 ID、`trivy-fs` の前後、クールダウンで見送ったものとその明ける日付、
-巻き込んだ親があるならその理由。**commit も push もしない。**
+The modules and versions you bumped, the advisory IDs, `trivy-fs` before and after, what the cooldown deferred and
+the date its window opens, and, if you dragged in a parent, the reason. **Do not commit or push.**
 
 ## Notes
 
-- **勧告が名指ししていないものを上げない。** 「ついでに」は、落ちたときの切り分けを壊す。
-- **修正版の無い脆弱性**は `trivy-fs` の `--ignore-unfixed` に隠れる。`make trivy-fs-release` が
-  それを含めて見る —— リリース昇格のゲートである。
-- `.trivyignore.yaml` への追加は**新規の抑止**であり、`AGENTS.md` の停止点に当たる
-  （ADR-0501 決定13）。理由・影響・撤回条件を示し、追加前に利用者の承認を得る。
-- このスキルは push しない。
+- **Do not bump what the advisory does not name.** "While I'm at it" breaks isolating the cause when something fails.
+- **Vulnerabilities with no fixed version** hide behind the `--ignore-unfixed` of `trivy-fs`. `make trivy-fs-release`
+  looks at them too — it is the release promotion gate.
+- An addition to `.trivyignore.yaml` is a **new suppression**, which is a stop point in `AGENTS.md`
+  (ADR-0501 decision 13). Present the reason, the impact and the condition for withdrawal, and get the user's approval before adding it.
+- This skill does not push.
 
 ## Checklist
 
-- [ ] 勧告を `module / 現在 / 修正版 / 勧告 ID` の一覧へ正規化した
-- [ ] 各モジュールが直接か間接か、`mod why` で木に在る理由を確かめた
-- [ ] **名指しされたものだけ**を上げた（`go get -u ./...` を混ぜていない）
-- [ ] major をまたぐ版上げ、親を巻き込む版上げは 利用者に確認した
-- [ ] `make ai-go-cooldown-gate` を走らせ、捕まったなら判断をユーザーへ返した
-- [ ] `go-tidy-check` / `go-test` / `go-lint` / `trivy-fs` を走らせ、出力をそのまま報告した
-- [ ] `trivy-fs` が当該 CVE を報告しなくなったことを確かめた
-- [ ] 抑止を足したなら、理由・影響・撤回条件を書いた
-- [ ] commit / push をしていない
+- [ ] Normalized the advisory into a list of `module / current / fixed / advisory ID`
+- [ ] Confirmed whether each module is direct or indirect, and, with `mod why`, why it is in the tree
+- [ ] Bumped **only what is named** (did not mix in `go get -u ./...`)
+- [ ] Confirmed bumps that cross a major version or drag in a parent with the user
+- [ ] Ran `make ai-go-cooldown-gate`, and returned the decision to the user if it caught something
+- [ ] Ran `go-tidy-check` / `go-test` / `go-lint` / `trivy-fs` and reported their output as is
+- [ ] Confirmed that `trivy-fs` no longer reports the CVE
+- [ ] If a suppression was added, wrote the reason, the impact and the condition for withdrawal
+- [ ] Did not commit / push

@@ -1,4 +1,4 @@
-# ADR-0105: 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない
+# ADR-0105: Do not let anyone outside the log-archive CI apply role change the record Bucket, keys or delivery
 
 - Status: Accepted
 - Date: 2026-12-16
@@ -7,85 +7,85 @@
 
 ## Context
 
-記録の Bucket Policy は object の削除・上書き・保持の変更を拒むが、Bucket Policy そのものの書き換えと削除、Object Lock の既定の保持・暗号化・lifecycle の変更、鍵の停止と Key Policy の書き換え、サーバーアクセスログの配送の削除は拒まない（ops-ledger/ADR-0102 (ledger-bucket-policy) 決定6）。log-archive のアカウントで S3・KMS・CloudWatch Logs の管理の権限を持つ主体は、これらを変えて、まだ書かれていない記録を守りの外に出すか、記録の書き込みを止められる。既に書かれた版は COMPLIANCE の保持が守る（ops-ledger/ADR-0101 (object-lock-retention)）。
+The record Bucket Policy rejects deleting and overwriting objects and changing retention. It does not reject rewriting and deleting the Bucket Policy itself, changing the Object Lock default retention, encryption or lifecycle, disabling the key and rewriting the Key Policy, or deleting the delivery of server access logs (ops-ledger/ADR-0102 (ledger-bucket-policy) decision 6). A principal with S3, KMS and CloudWatch Logs administrative permissions in the log-archive account can change these and so move records not yet written outside the protection, or stop record writes. COMPLIANCE retention protects versions already written (ops-ledger/ADR-0101 (object-lock-retention)).
 
-SCP の付け先は `organization-baseline` が持ち、何を拒むかは守る設定の持ち主が決める（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定5）。証跡の保管庫は、同じ log-archive のアカウントで、同じ例外（log-archive の CI の apply の role）の SCP `protect-log-vault` を持つ（audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply)）。
+`organization-baseline` holds the attachment targets of SCPs, and the owner of the protected settings decides what to deny (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 5). The evidence vault is in the same log-archive account and has the SCP `protect-log-vault` with the same exception (the log-archive CI apply role) (audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply)).
 
-このユースケースを log-archive で呼ぶとき、CI の経路の記録の構成物の名前は `<project>-log-archive-ops-ledger` で始まる（Bucket・2つの鍵の alias・アクセスログの Log Group・delivery source と delivery destination）。手元の経路の記録の構成物（Bucket・鍵の alias・delivery source）の名前は `<project>-log-archive-ops-local` で始まり、Log Group と delivery destination は CI の経路と共有する。鍵の ARN は作成まで決まらない。alarm と role は持たない。
+When this use case is called in log-archive, the names of the CI-path record components start with `<project>-log-archive-ops-ledger` (the Bucket, the aliases of the two keys, the access log Log Group, the delivery source and the delivery destination). The names of the local-path record components (the Bucket, the key alias, the delivery source) start with `<project>-log-archive-ops-local`, and the Log Group and the delivery destination are shared with the CI path. The key ARNs are not known until creation. There are no alarms and no roles.
 
-記録の構成物の名前は `<project>-log-archive-ops-ledger` で始まり、そのアクセスログの Log Group の resource policy の書き込みは、保管庫と共有の `DenyVaultLogResourcePolicyChange` が、log-archive の CI の apply の role の外に拒む。
+The names of the record components start with `<project>-log-archive-ops-ledger`, and writes to the resource policy of their access log Log Group are denied outside the log-archive CI apply role by `DenyVaultLogResourcePolicyChange`, which is shared with the vault.
 
 ## Decision
 
-1. 記録の構成物を変える Action を、SCP `protect-log-vault` の、保管庫と同じ文で拒む。各文の Resource と alias の条件に、保管庫の値と並べて記録の値を置く。`<l>` は `<project>-log-archive-ops-ledger`、`<m>` は手元の経路の記録の `<project>-log-archive-ops-local` とする。
+1. Deny the Actions that change the record components in the same statements of the SCP `protect-log-vault` as the vault. In the Resource and the alias condition of each statement, place the record values alongside the vault values. `<l>` is `<project>-log-archive-ops-ledger`, and `<m>` is the local-path record's `<project>-log-archive-ops-local`.
 
-   | 対象 | Action | Resource |
+   | Target | Action | Resource |
    | --- | --- | --- |
-   | Bucket | audit-evidence/ADR-0105 決定1 の Bucket の行と同じ | `arn:aws:s3:::<l>-*`・`arn:aws:s3:::<m>-*` |
-   | 鍵 | audit-evidence/ADR-0105 決定1 の鍵の行と同じ | `arn:aws:kms:*:*:key/*`（条件 `ForAnyValue:StringLike` の `kms:ResourceAliases` に `alias/<l>*` と `alias/<m>*` を足す） |
-   | alias | audit-evidence/ADR-0105 決定1 の alias の行と同じ | `arn:aws:kms:*:*:alias/<l>*`・`arn:aws:kms:*:*:alias/<m>*` |
-   | 配送と Log Group | audit-evidence/ADR-0105 決定1 の配送と Log Group の行と同じ | `delivery-destination:<l>*`・`delivery-source:<l>*`・`delivery-source:<m>*`・`log-group:<l>*`（いずれも `arn:aws:logs:*:*:` の後。delivery destination と Log Group は2つの Bucket で共有する。`delivery:*` と、CloudWatch Logs の resource policy の文は保管庫と共有する） |
+   | Bucket | Same as the Bucket row of audit-evidence/ADR-0105 decision 1 | `arn:aws:s3:::<l>-*`, `arn:aws:s3:::<m>-*` |
+   | Key | Same as the key row of audit-evidence/ADR-0105 decision 1 | `arn:aws:kms:*:*:key/*` (add `alias/<l>*` and `alias/<m>*` to `kms:ResourceAliases` in the `ForAnyValue:StringLike` condition) |
+   | Alias | Same as the alias row of audit-evidence/ADR-0105 decision 1 | `arn:aws:kms:*:*:alias/<l>*`, `arn:aws:kms:*:*:alias/<m>*` |
+   | Delivery and Log Group | Same as the delivery and Log Group row of audit-evidence/ADR-0105 decision 1 | `delivery-destination:<l>*`, `delivery-source:<l>*`, `delivery-source:<m>*`, `log-group:<l>*` (each after `arn:aws:logs:*:*:`. The two Buckets share the delivery destination and the Log Group. `delivery:*` and the CloudWatch Logs resource policy statement are shared with the vault) |
 
-   新しい SCP を作らない。例外と付け先と拒む Action が保管庫と同じで、文を分けると同じ Action の並びを2か所で持つ。
-2. 例外は log-archive の CI の apply の role だけとし、その ARN のアカウントを log-archive のアカウントの ID に限る（Security の OU のほかのアカウントの同名の role は例外に入らない）。文は保管庫と共有するので、保管庫の例外も同じに限る。Bucket の文は、保管庫と同じく `Null` の `aws:AssumedRoot` を `true` に限り、`sts:AssumeRoot` の root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8、audit-evidence/ADR-0105 決定6）。
-3. break-glass の role を例外にしない（organization-baseline/ADR-0101 (organizational-units-and-policies) 決定9、`PLAN-ORG-05`）。記録の構成物が壊れたときの回復は、audit-evidence/ADR-0105 決定3 と同じく CI の apply の経路で行う。
-4. 記録の構成物の作成と変更は、log-archive の CI の apply の role だけが行う。手元の apply（break-glass の role）は、既にある `DenyVaultLogResourcePolicyChange` で止まる。そのため、記録の Bucket は CI の昇格の apply で作る。
-5. 鍵は ARN を名前から組めないので、`kms:ResourceAliases` で記録の3つの鍵（CI の記録の鍵、手元の経路の記録の鍵、アクセスログの鍵）に限る。alias の作成・付け替え・削除を同じ SCP で拒むので、例外の外の主体は鍵から alias を外して条件を外せない（audit-evidence/ADR-0105 決定4 と同じ）。
+   Do not create a new SCP. The exception, the attachment target and the denied Actions are the same as the vault's, and splitting the statements would hold the same list of Actions in two places.
+2. The only exception is the log-archive CI apply role, and the account of its ARN is limited to the ID of the log-archive account (a role of the same name in another account of the Security OU is not in the exception). The statements are shared with the vault, so the vault's exception is limited the same way. As with the vault, the Bucket statement limits `aws:AssumedRoot` in `Null` to `true`, which makes the root session of `sts:AssumeRoot` an exception (the recovery path; organization-baseline/ADR-0101 decision 8, audit-evidence/ADR-0105 decision 6).
+3. Do not make the break-glass role an exception (organization-baseline/ADR-0101 (organizational-units-and-policies) decision 9, `PLAN-ORG-05`). When the record components break, recovery goes through the CI apply path, as in audit-evidence/ADR-0105 decision 3.
+4. Only the log-archive CI apply role creates and changes the record components. A local apply (the break-glass role) is stopped by the existing `DenyVaultLogResourcePolicyChange`. For that reason, the record Bucket is created by the CI promotion apply.
+5. A key ARN cannot be built from a name, so limit to the three record keys (the CI record key, the local-path record key, the access log key) with `kms:ResourceAliases`. The same SCP denies creating, re-pointing and deleting aliases, so a principal outside the exception cannot remove an alias from a key to escape the condition (the same as audit-evidence/ADR-0105 decision 4).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 新しい SCP `protect-ops-ledger` を作る
+### Option A: Create a new SCP `protect-ops-ledger`
 
-所有の境界が SCP の単位で分かれる。しかし Action の並びと例外を保管庫の SCP と二重に持つ。付け先ごとの SCP の数の上限にも1つ近づく。
+The ownership boundary splits along SCP units. However, the list of Actions and the exception would be held twice, alongside the vault's SCP. It also moves one step closer to the limit on the number of SCPs per attachment target.
 
-### 案B: Bucket Policy と Key Policy の自己防衛だけにする
+### Option B: Rely only on the self-defense of the Bucket Policy and the Key Policy
 
-Bucket Policy は、Bucket の管理の権限を持つ主体の `s3:PutBucketPolicy` を拒めない（Bucket Policy の書き換えで拒否そのものを外せる）。
+The Bucket Policy cannot reject `s3:PutBucketPolicy` by a principal with administrative permissions on the Bucket (rewriting the Bucket Policy can remove the rejection itself).
 
-### 案C: break-glass の role も例外にする
+### Option C: Also make the break-glass role an exception
 
-audit-evidence/ADR-0105 の案A と同じ理由で採らない。決定4 の apply の順の縛りは、例外を足さずに順で解く。
+Not adopted, for the same reason as Option A of audit-evidence/ADR-0105. The apply-order constraint of decision 4 is solved by ordering, without adding an exception.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 高 | 低（管理の権限で外せる） | 中（変えられる主体が増える） | 高 |
-| Testability | 高 | 中 | 中 | 高（`PLAN-ORG-11`） |
-| Contract Clarity | 高 | 中 | 低（例外の規則が2つになる） | 中（中身の持ち主が2つの ADR に分かれる） |
-| Maintainability | 低（Action の並びの二重） | 高 | 中 | 高 |
-| Scope Control | 中 | 高 | 中 | 高 |
+| Security | High | Low (administrative permissions can remove it) | Medium (more principals can change it) | High |
+| Testability | High | Medium | Medium | High (`PLAN-ORG-11`) |
+| Contract Clarity | High | Medium | Low (two exception rules) | Medium (the owner of the content is split across two ADRs) |
+| Maintainability | Low (the list of Actions held twice) | High | Medium | High |
+| Scope Control | Medium | High | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- break-glass で、CI の経路を通さずに記録の構成物の設定を直すこと
-- SCP の拡張を、記録の構成物の作成より先に当てること
+- Fixing the settings of the record components with break-glass without going through the CI path
+- Applying the SCP extension before creating the record components
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: `protect-log-vault` が決定1 の Action を決定1 の Resource と alias について拒み、例外が log-archive の CI の apply の role と、Bucket の文の root のセッションだけであること（`PLAN-ORG-11`）
-- 保証しないこと: 管理アカウントの主体の操作。SCP は管理アカウントに効かない
-- 保証しないこと: 手元の経路の記録の構成物を作ってから SCP に `<m>` を足すまでの間、例外の外の主体がそれを変えられること。手元の経路は、SCP の後に使い始める（docs/setup/ops-migrate.md）
-- 保証しないこと: 鍵に記録の alias が付いていない間と、alias の変更が鍵の認可に届くまでの間の、例外の外の主体の鍵の操作（audit-evidence/ADR-0105 の保証しないことと同じ性質）
-- 保証しないこと: 記録の Bucket の inventory の設定（`s3:PutInventoryConfiguration`）を拒むこと。inventory は object の一覧を別の Bucket へ出すだけで、記録の中身・保持・書き込みを変えない
-- 保証しないこと: `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）
-- 保証しないこと: SCP が実際に要求を拒むこと。記録の文は保管庫の文に Resource を足したもので、実環境では試さない。文書の一致だけを `PLAN-ORG-11` と Unit Test が見る（organization-baseline/ADR-0101 の保証しないこと）
+- Guaranteed: `protect-log-vault` denies the Actions of decision 1 for the Resources and aliases of decision 1, and the only exceptions are the log-archive CI apply role and, in the Bucket statement, the root session (`PLAN-ORG-11`)
+- Not guaranteed: operations by principals of the management account. SCPs do not apply to the management account
+- Not guaranteed: that, between creating the local-path record components and adding `<m>` to the SCP, principals outside the exception cannot change them. The local path is put into use after the SCP (docs/setup/ops-migrate.md)
+- Not guaranteed: key operations by principals outside the exception while a key has no record alias, and until a change of alias reaches the key's authorization (the same nature as the "not guaranteed" of audit-evidence/ADR-0105)
+- Not guaranteed: denying the inventory configuration of the record Bucket (`s3:PutInventoryConfiguration`). Inventory only outputs a list of objects to another Bucket, and does not change the records' content, retention or writes
+- Not guaranteed: lifting the record Bucket's Bucket Policy and changing settings by the root session of `sts:AssumeRoot`. As with the vault, the Bucket statement makes the root session an exception (the recovery path; organization-baseline/ADR-0101 decision 8)
+- Not guaranteed: that the SCP actually denies requests. The record statements are the vault statements with Resources added, and they are not tried in the live environment. `PLAN-ORG-11` and the Unit Test check only that the documents match (the "not guaranteed" of organization-baseline/ADR-0101)
 
-## 検証方法
+## Verification
 
-- Unit Test: `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` の `vault_scp` が、`protect-log-vault` の Bucket・鍵・alias・配送と Log Group の文の Resource と alias の条件に記録の値が在ることを、`vault_scp_project` が記録の値を project から組むことを固定する
-- Policy Test（`make tf-policy`）: `PLAN-ORG-11` が、記録の Bucket・alias・Log Group・delivery source・delivery destination（`ledger-*` の種類）と、手元の経路の記録の Bucket・alias・delivery source（`<m>`）について決定1 の Action を Deny の文が拒み、鍵の Action を拒む文が記録の alias を条件に持ち、例外が log-archive の CI の apply の role だけで、記録の Resource の project がその role の project と同じであることを見る。`PLAN-ORG-05` が break-glass を例外にしないことを見る
-- 決定2・4: `vault_scp` と `vault_scp_project` が、例外を log-archive のアカウントの ID で組むことを、`PLAN-ORG-11` が、例外の ARN がそのアカウントの role であることと、鍵の文の条件が例外と alias の2つだけであることを見る。
+- Unit Test: `vault_scp` in `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` pins that the record values are in the Resource and the alias condition of the Bucket, key, alias, and delivery and Log Group statements of `protect-log-vault`, and `vault_scp_project` pins that the record values are built from project
+- Policy Test (`make tf-policy`): `PLAN-ORG-11` checks that a Deny statement denies the Actions of decision 1 for the record Bucket, alias, Log Group, delivery source and delivery destination (the `ledger-*` kinds) and for the local-path record Bucket, alias and delivery source (`<m>`); that the statement denying the key Actions has the record aliases in its condition; that the only exception is the log-archive CI apply role; and that the project of the record Resources is the same as the project of that role. `PLAN-ORG-05` checks that break-glass is not an exception
+- Decisions 2 and 4: `vault_scp` and `vault_scp_project` check that the exception is built with the ID of the log-archive account, and `PLAN-ORG-11` checks that the exception's ARN is a role of that account and that the key statement's conditions are only the two, the exception and the alias.
 
-## 影響
+## Consequences
 
-- このユースケースに構成物を足す変更は、それを変える Action と Resource を `protect-log-vault` に足し、`PLAN-ORG-11` と `vault_scp` を同じ変更で改める
-- 構成物の名前の先頭（`<project>-<env>-ops-ledger`）を変える変更は、`protect-log-vault` の Resource と alias の条件も改める
-- SCP の文書が長くなる。付け先ごとの SCP の文書の長さの上限に近づけば、見直し条件に当たる
+- A change that adds a component to this use case adds the Actions and Resources that change it to `protect-log-vault`, and revises `PLAN-ORG-11` and `vault_scp` in the same change
+- A change to the leading part of the component names (`<project>-<env>-ops-ledger`) also revises the Resource and the alias condition of `protect-log-vault`
+- The SCP document gets longer. If it approaches the per-attachment-target SCP document length limit, the conditions for revisiting apply
 
-## 見直し条件
+## Conditions for revisiting
 
-- `protect-log-vault` の文書の長さが、SCP の文書の長さの上限に近づいたとき（案A へ分ける）
-- break-glass を例外にする SCP の決定（organization-baseline/ADR-0101 決定9）が変わったとき
+- When the document length of `protect-log-vault` approaches the SCP document length limit (split into Option A)
+- When the decision on which SCPs make break-glass an exception (organization-baseline/ADR-0101 decision 9) changes

@@ -143,6 +143,8 @@ attached_targets(key) := {a.target | some a in attachments; a.policy == key}
 
 break_glass_pattern := sprintf("arn:aws:iam::*:role%s%s", [role.path, role.name]) if {
 	role := after(object.get(break_glass, "role", ""))
+	is_string(role.path)
+	is_string(role.name)
 }
 
 prod_path := sprintf("%s/%s/%s/%s/", [organization.id, root_id, after(ou_addresses.Workloads).id, after(ou_addresses.Prod).id])
@@ -444,15 +446,38 @@ deny contains msg if {
 	msg := "[PLAN-ORG-05] deny-state-write が break-glass の role を例外にしていません（回復を妨げる）"
 }
 
+# 値の字面ではなく、break-glass の role に当たりうるかで読む。別の wildcard や、アカウントの ID を書いた ARN でも例外になる。
 deny contains msg if {
 	some key in scp_keys
 	key != "deny-state-write"
 	some s in statements(key)
+	s.Effect == "Deny"
+	some v in principal_exceptions(s)
+	lib.iam_may_match_any_account(v, replace(break_glass_pattern, "::*:", "::000000000000:"))
+	not bootstrap_break_glass_exception(key, s, v)
+	msg := sprintf("[PLAN-ORG-05] SCP %s が break-glass の role を例外にしています（aws:PrincipalArn の否定の条件の値 %s が当たりえます）。例外は、state の書き込みの拒否と、立ち上げの中のアカウントの使うリージョンの外への要求の拒否に限ります", [key, v])
+}
+
+deny contains msg if {
+	after(object.get(break_glass, "role", ""))
+	not break_glass_pattern
+	msg := "[PLAN-ORG-05] break-glass の role の path と名前が plan で決まらず、SCP の例外を照らせません"
+}
+
+# 文の、aws:PrincipalArn の否定の条件の値。IAM は条件キーの大文字小文字を区別しない。
+principal_exceptions(s) := {v |
 	some op, keys in object.get(s, "Condition", {})
 	contains(lower(op), "not")
-	some v in lib.as_array(object.get(keys, "aws:PrincipalArn", []))
-	v == break_glass_pattern
-	msg := sprintf("[PLAN-ORG-05] SCP %s が break-glass の role を例外にしています。例外は state の書き込みの拒否に限ります", [key])
+	some k, vs in keys
+	lower(k) == "aws:principalarn"
+	some v in lib.as_array(vs)
+}
+
+# 立ち上げの中の env の break-glass の role は、アカウントの ID で限った ARN のときだけ、使うリージョンの外への要求の拒否の
+# 例外にできる（organization-baseline/ADR-0101 決定9）。
+bootstrap_break_glass_exception("deny-enable-region", s, v) if {
+	s in unused_regions_statements
+	v in unused_bootstrap_break_glass
 }
 
 deny contains msg if {

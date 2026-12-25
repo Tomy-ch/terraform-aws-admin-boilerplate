@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/testenv"
+	"scripts/lib/branchdecl"
+	"scripts/lib/testenv"
 )
 
 // testBranches は、デプロイブランチ2本と線2つの宣言。
@@ -28,8 +28,8 @@ func smallInputs() ClaudeInputs {
 	return ClaudeInputs{
 		Ops: []Op{
 			{ID: "a", Pattern: [][]string{{"git"}, {"rebase"}}, Claude: Deny, Unknown: Deny, StaticFromPattern: true, Reason: "r"},
-			{ID: "b", Pattern: [][]string{{"git"}, {"switch"}}, Claude: Deny, Unknown: Ask, Static: []string{"git switch {deploy}", "git switch {line}*"}, Reason: "r"},
-			{ID: "c", Pattern: [][]string{{"aws"}}, Claude: Ask, Unknown: Ask, StaticFromPattern: true, Reason: "r"},
+			{ID: "b", Pattern: [][]string{{"git"}, {"switch"}}, Claude: Deny, Unknown: Deny, Static: []string{"git switch {deploy}", "git switch {line}*"}, Reason: "r"},
+			{ID: "c", Pattern: [][]string{{"aws"}}, Claude: Ask, StaticFromPattern: true, Reason: "r"},
 			{ID: "d", Pattern: [][]string{{"rtk"}, {"ls"}}, Claude: Allow, StaticFromPattern: true, Reason: "r"},
 			{ID: "e", Pattern: [][]string{{"rm"}}, Codex: Forbidden, CodexFile: localRules, Reason: "r"},
 		},
@@ -208,20 +208,20 @@ func Test_hookCommand(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("木の直下の起動部へ下位コマンドとエージェントと契約の版を渡し、起動部が無ければ固定の1行で exit 1", func(t *testing.T) {
+		t.Run("木の直下の起動部へ下位コマンドとエージェントと契約の版を渡し、起動部が無ければ固定の1行で exit 2", func(t *testing.T) {
 			t.Parallel()
 			got := hookCommand(HookRow{Agent: AgentClaude, Sub: "command-guard"}, "0123abcd")
-			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent-hook/launch.sh" command-guard -agent claude -contract 0123abcd`), got)
+			assert.True(t, strings.HasSuffix(got, `exec sh "$d/scripts/agent/agent-hook/launch.sh" command-guard -agent claude -contract 0123abcd`), got)
 			assert.True(t, strings.HasPrefix(got, `d="${CLAUDE_PROJECT_DIR:-}"; `), got)
-			assert.Contains(t, got, `[ ! -f "$d/scripts/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent-hook/launch.sh" ]`)
-			assert.Contains(t, got, "exit 1")
+			assert.Contains(t, got, `[ ! -f "$d/scripts/agent/agent-hook/launch.sh" ] || [ ! -r "$d/scripts/agent/agent-hook/launch.sh" ]`)
+			assert.Contains(t, got, "' >&2; exit 2; fi; exec sh ")
 		})
 
 		t.Run("Codex の行は、木の直下を session の cwd の git の作業ツリーの直下から取り、契約の版を渡さない", checkHookCommandCodex)
 
 		t.Run("知らせと打刻の行は、起動部が無いか起動に失敗しても 0 で終わり、知らせの行は固定の1行を文脈へ渡す", checkHookCommandFallback)
 
-		t.Run("起動部を shell で走らせ、通常のファイルでないか起動できなければ固定の1行で 1、起動できれば終了値と出力を返す", func(t *testing.T) {
+		t.Run("起動部を shell で走らせ、通常のファイルでないか起動できなければ固定の1行で 2、起動できれば終了値と出力を返す", func(t *testing.T) {
 			t.Parallel()
 			for name, tc := range map[string]struct {
 				setup func(t *testing.T, p string)
@@ -231,11 +231,11 @@ func Test_hookCommand(t *testing.T) {
 				"起動部が終了値 2 で終わる": {setup: func(t *testing.T, p string) {
 					require.NoError(t, os.WriteFile(p, []byte("#!/bin/sh\necho \"$*\"\nexit 2\n"), 0o700))
 				}, code: 2, out: "command-guard -agent claude -contract x\n"},
-				"起動部がディレクトリ": {setup: func(t *testing.T, p string) { require.NoError(t, os.MkdirAll(p, 0o750)) }, code: 1},
+				"起動部がディレクトリ": {setup: func(t *testing.T, p string) { require.NoError(t, os.MkdirAll(p, 0o750)) }, code: 2},
 				"起動部を読めない": {setup: func(t *testing.T, p string) {
 					testenv.RequireNonRoot(t, "特権実行では読めないファイルも読めるため検証できない")
-					require.NoError(t, os.WriteFile(p, []byte("exit 2\n"), 0o100))
-				}, code: 1},
+					require.NoError(t, os.WriteFile(p, []byte("exit 0\n"), 0o100))
+				}, code: 2},
 				"実行ビットも shebang も無い起動部も sh で起動する": {setup: func(t *testing.T, p string) {
 					require.NoError(t, os.WriteFile(p, []byte("echo \"$*\"\nexit 3\n"), 0o600))
 				}, code: 3, out: "command-guard -agent claude -contract x\n"},
@@ -280,7 +280,7 @@ func writeLauncher(body string) func(t *testing.T, p string) {
 // ことを確かめます。
 func assertRowCommand(t *testing.T, command string, h HookRow, contract string) {
 	t.Helper()
-	run := `sh "$d/scripts/agent-hook/launch.sh" ` + h.Sub + ` -agent ` + h.Agent
+	run := `sh "$d/scripts/agent/agent-hook/launch.sh" ` + h.Sub + ` -agent ` + h.Agent
 	if h.Sub == "command-guard" {
 		assert.True(t, strings.HasSuffix(command, "exec "+run+" -contract "+contract), command)
 
@@ -301,9 +301,10 @@ type localSettings struct {
 	Hooks map[string][]struct {
 		Matcher string `json:"matcher"`
 		Hooks   []struct {
-			Type    string `json:"type"`
-			Command string `json:"command"`
-			Timeout int    `json:"timeout"`
+			Type      string `json:"type"`
+			Command   string `json:"command"`
+			Timeout   int    `json:"timeout"`
+			OnFailure string `json:"onFailure"`
 		} `json:"hooks"`
 	} `json:"hooks"`
 }
@@ -348,9 +349,27 @@ func assertProductionHook(t *testing.T, s localSettings, contract string) {
 			require.Len(t, got[i].Hooks, 1)
 			assert.Equal(t, "command", got[i].Hooks[0].Type)
 			assert.Equal(t, h.Timeout, got[i].Hooks[0].Timeout)
+			assert.Equal(t, h.OnFailure, got[i].Hooks[0].OnFailure)
 			assertRowCommand(t, got[i].Hooks[0].Command, h, contract)
 		}
 	}
+	assert.Equal(t, []string{"PreToolUse Bash block"}, blockingHooks(s), "失敗で止める hook は command-guard だけ")
+}
+
+// blockingHooks は、settings の hook のうち onFailure を持つものを「event matcher onFailure」で返します。
+func blockingHooks(s localSettings) []string {
+	var out []string
+	for event, groups := range s.Hooks {
+		for _, g := range groups {
+			for _, e := range g.Hooks {
+				if e.OnFailure != "" {
+					out = append(out, event+" "+g.Matcher+" "+e.OnFailure)
+				}
+			}
+		}
+	}
+
+	return out
 }
 
 // coexistHooks は、同じ event に matcher が2つ、matcher の無い同じ event に下位コマンドが2つ、Codex の行が1つの hook の表。

@@ -14,7 +14,7 @@ import (
 	"regexp"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const (
@@ -79,76 +79,106 @@ func (b *Blocks) Next(text string) bool {
 	line := expandTabs(text)
 	blank := strings.TrimSpace(line) == ""
 	ind := indentOf(line)
-	if b.fence != "" {
-		if blank || ind >= b.fenceBase {
-			// 長さを「以上」で見るのは、``` の例を ```` で囲む入れ子が成立するためです。
-			if marker, info, ok := fenceMarker(line[min(b.fenceBase, ind):]); ok && marker[0] == b.fence[0] &&
-				len(marker) >= len(b.fence) && strings.TrimSpace(info) == "" {
-				b.fence = ""
-			}
-			return true
-		}
-		// 囲む項目が続かない行は、項目とともにフェンスを閉じる。
-		b.fence = ""
+	if b.fence != "" && b.fenceLine(line, blank, ind) {
+		return true
 	}
 	if blank {
-		if n := len(b.items); n > 0 && b.items[n-1].empty {
-			b.items = b.items[:n-1]
-		}
-		b.paragraph = false
+		b.blankLine()
 		return false
 	}
 
+	matched := b.matchItems(ind)
+	c := blockCursor{line: line, matched: matched, lazy: b.paragraph && matched < len(b.items), v: lineView{line: line, m: b.m}}
+	if matched > 0 {
+		c.base = b.items[matched-1].col
+	}
+	for {
+		if fence, done := b.step(&c); done {
+			return fence
+		}
+	}
+}
+
+// fenceLine は、フェンスの中で読んだ行（字下げ ind、空なら blank）がフェンスに属するかを返し、閉じの区切りならフェンスを
+// 閉じます。囲む項目が続かない行は、項目とともにフェンスを閉じて false を返します。
+func (b *Blocks) fenceLine(line string, blank bool, ind int) bool {
+	if !blank && ind < b.fenceBase {
+		b.fence = ""
+		return false
+	}
+	// 長さを「以上」で見るのは、``` の例を ```` で囲む入れ子が成立するためです。
+	if marker, info, ok := fenceMarker(line[min(b.fenceBase, ind):]); ok && marker[0] == b.fence[0] &&
+		len(marker) >= len(b.fence) && strings.TrimSpace(info) == "" {
+		b.fence = ""
+	}
+	return true
+}
+
+// blankLine は、フェンスの外の空の行を読み、印だけの行で開いた中身の無い項目を閉じ、段落を終えます。
+func (b *Blocks) blankLine() {
+	if n := len(b.items); n > 0 && b.items[n-1].empty {
+		b.items = b.items[:n-1]
+	}
+	b.paragraph = false
+}
+
+// matchItems は、字下げ ind の行が中身の桁に届く、外側から続く開いた項目の数を返し、それらを中身の行を持つ項目にします。
+func (b *Blocks) matchItems(ind int) int {
 	matched := 0
 	for matched < len(b.items) && ind >= b.items[matched].col {
 		b.items[matched].empty = false
 		matched++
 	}
-	lazy := b.paragraph && matched < len(b.items)
-	base := 0
-	if matched > 0 {
-		base = b.items[matched-1].col
+	return matched
+}
+
+// blockCursor は、Next が1行の中の入れ子の項目の印を読み進めるあいだの位置です。matched は続く項目の数、base は
+// いちばん内側の項目の中身の桁、lazy は行が段落の遅延した続きになりうるかです。
+type blockCursor struct {
+	line    string
+	matched int
+	base    int
+	lazy    bool
+	v       lineView
+}
+
+// step は、c.base の桁から1つのブロックの頭を読みます。一覧の項目を開いて中身を同じ行で読み続けるときは done が
+// false で、c を次の項目の中身へ進めます。done が true なら、fence は行がフェンスの開始行かです。
+func (b *Blocks) step(c *blockCursor) (fence, done bool) {
+	rest := c.line[c.base:]
+	rel := indentOf(rest)
+	b.m.add(1 + rel)
+	body := rest[rel:]
+	allMatched := c.matched == len(b.items)
+	switch {
+	case rel > maxIndent:
+		if !b.paragraph {
+			b.items, b.paragraph = b.items[:c.matched], false
+		}
+		return false, true
+	case b.paragraph && allMatched && setextUnderline.MatchString(body):
+		b.paragraph = false
+		return false, true
 	}
-	v := lineView{line: line, m: b.m}
-	for {
-		rest := line[base:]
-		rel := indentOf(rest)
-		b.m.add(1 + rel)
-		body := rest[rel:]
-		allMatched := matched == len(b.items)
-		switch {
-		case rel > maxIndent:
-			if !b.paragraph {
-				b.items, b.paragraph = b.items[:matched], false
-			}
-			return false
-		case b.paragraph && allMatched && setextUnderline.MatchString(body):
-			b.paragraph = false
-			return false
-		}
-		if marker, _, ok := fenceMarker(rest); ok {
-			b.items, b.paragraph = b.items[:matched], false
-			b.fence, b.fenceBase = marker, base
-			return true
-		}
-		if v.thematicBreakAt(len(line)-len(body)) || interrupts(body) {
-			b.items, b.paragraph = b.items[:matched], false
-			return false
-		}
-		if col, empty, ok := listMarker(body, base+rel); ok && (!b.paragraph || !allMatched || canInterrupt(body, empty)) {
-			b.items = append(b.items[:matched], listItem{col: col, empty: empty})
-			matched, base, lazy, b.paragraph = matched+1, col, false, false
-			if empty {
-				return false
-			}
-			continue
-		}
-		if !lazy {
-			b.items = b.items[:matched]
-		}
-		b.paragraph = true
-		return false
+	if marker, _, ok := fenceMarker(rest); ok {
+		b.items, b.paragraph = b.items[:c.matched], false
+		b.fence, b.fenceBase = marker, c.base
+		return true, true
 	}
+	if c.v.thematicBreakAt(len(c.line)-len(body)) || interrupts(body) {
+		b.items, b.paragraph = b.items[:c.matched], false
+		return false, true
+	}
+	if col, empty, ok := listMarker(body, c.base+rel); ok && (!b.paragraph || !allMatched || canInterrupt(body, empty)) {
+		b.items = append(b.items[:c.matched], listItem{col: col, empty: empty})
+		c.matched, c.base, c.lazy, b.paragraph = c.matched+1, col, false, false
+		return false, empty
+	}
+	if !c.lazy {
+		b.items = b.items[:c.matched]
+	}
+	b.paragraph = true
+	return false, true
 }
 
 // lineView は、1行の中で入れ子の印を読み進めるあいだ、区切り線かの判定を行の長さに比例する手間で済ませます。
@@ -169,23 +199,30 @@ func (v *lineView) thematicBreakAt(p int) bool {
 		return false
 	}
 	if !v.ready {
-		v.lastBad, v.ready = [3]int{-1, -1, -1}, true
-		v.m.add(len(v.line))
-		for i := 0; i < len(v.line); i++ {
-			if ch := v.line[i]; ch != ' ' && ch != '\t' {
-				for j := range breakChars {
-					if ch != breakChars[j] {
-						v.lastBad[j] = i
-					}
-				}
-			}
-		}
+		v.prepare()
 	}
 	if v.lastBad[k] >= p {
 		return false
 	}
 	v.m.add(len(v.line) - p)
 	return thematicBreak.MatchString(v.line[p:])
+}
+
+// prepare は、行を1度だけ読み、`*`・`-`・`_` ごとの lastBad を埋めます。
+func (v *lineView) prepare() {
+	v.lastBad, v.ready = [3]int{-1, -1, -1}, true
+	v.m.add(len(v.line))
+	for i := 0; i < len(v.line); i++ {
+		ch := v.line[i]
+		if ch == ' ' || ch == '\t' {
+			continue
+		}
+		for j := range breakChars {
+			if ch != breakChars[j] {
+				v.lastBad[j] = i
+			}
+		}
+	}
 }
 
 const breakChars = "*-_"
@@ -365,49 +402,56 @@ func (s *Scanner) Unclosed() int {
 // 行の頭でコメントが開いているかです。inline code の中の `<!--` と、バックスラッシュで逃がした `<` はコメントを
 // 開きません。`<!-->` と `<!--->` は空のコメントです。m は inline code の走査の手間を数えます。
 func stripComments(text string, open bool, m *meter) (visible string, stillOpen bool) {
-	var b strings.Builder
-	var runs *backtickRuns
-	line := text
+	s := commentStripper{line: text, m: m}
 	for text != "" {
-		if open {
-			_, after, found := strings.Cut(text, commentClose)
-			if !found {
-				break
-			}
-			open, text = false, after
+		if !open {
+			text, open = s.visible(text)
 			continue
 		}
-		if text[0] == '`' {
-			if runs == nil {
-				runs = newBacktickRuns(line, m)
-			}
-			n, _ := runs.span(len(line) - len(text))
-			b.WriteString(text[:n])
-			text = text[n:]
-			continue
-		}
-		if text[0] == '\\' && len(text) > 1 {
-			b.WriteString(text[:2])
-			text = text[2:]
-			continue
-		}
-		if rest, ok := strings.CutPrefix(text, commentOpen); ok {
-			if empty, ok := cutEmptyComment(rest); ok {
-				text = empty
-				continue
-			}
-			open, text = true, rest
-			continue
-		}
-		next := strings.IndexAny(text[1:], "`<\\")
-		if next < 0 {
-			b.WriteString(text)
+		_, after, found := strings.Cut(text, commentClose)
+		if !found {
 			break
 		}
-		b.WriteString(text[:next+1])
-		text = text[next+1:]
+		open, text = false, after
 	}
-	return b.String(), open
+	return s.b.String(), open
+}
+
+// commentStripper は、stripComments が1行のコメントの外を読むあいだの、残した文字と inline code の並びです。
+type commentStripper struct {
+	b    strings.Builder
+	runs *backtickRuns
+	line string
+	m    *meter
+}
+
+// visible は、コメントの外の text の頭を1つ読み、残す文字を足して、続きの text と、コメントを開いたかを返します。
+func (s *commentStripper) visible(text string) (rest string, opened bool) {
+	switch {
+	case text[0] == '`':
+		if s.runs == nil {
+			s.runs = newBacktickRuns(s.line, s.m)
+		}
+		n, _ := s.runs.span(len(s.line) - len(text))
+		s.b.WriteString(text[:n])
+		return text[n:], false
+	case text[0] == '\\' && len(text) > 1:
+		s.b.WriteString(text[:2])
+		return text[2:], false
+	}
+	if after, ok := strings.CutPrefix(text, commentOpen); ok {
+		if empty, ok := cutEmptyComment(after); ok {
+			return empty, false
+		}
+		return after, true
+	}
+	next := strings.IndexAny(text[1:], "`<\\")
+	if next < 0 {
+		s.b.WriteString(text)
+		return "", false
+	}
+	s.b.WriteString(text[:next+1])
+	return text[next+1:], false
 }
 
 // cutEmptyComment は、`<!--` の直後の rest が `>` か `->` で始まる（`<!-->` か `<!--->` の）とき、その後ろを返します。

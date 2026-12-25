@@ -1,116 +1,138 @@
-# 判断と所有者（統括）
+# Decisions and the owner (lead)
 
-`/cluster-lead` §3・§8 の詳細である。何が停止点・トリップワイヤかは `AGENTS.md` *手を止めてよい場所* が持つ。
-ここに書くのは、クラスタの中で判断を集め、所有者へ上げ、記録する手順である。
+Details for `/cluster-lead` §3 and §8. What counts as a stop point or trip-wire is owned by `AGENTS.md` *Where you may
+stop*. This file holds the procedure for gathering judgments inside the cluster, raising them to the owner, and
+recording them.
 
-## 1. 所有者へ上げる
+## 1. Raising to the owner
 
-- worker が所有者でなく統括に訊く規則は `/cluster-worker` §4 が、問いごとの扱いは `/cluster-bootstrap` §2 が持つ。
-- 所有者がいるときは、AskUserQuestion で推奨を先頭に置いて訊く。worker の報告が溜まっていれば、1回に最大
-  4問をまとめる。
-- **ADR の字面は「全文を見てから」を選べる選択肢を必ず付ける。**
-- 所有者が「問題がないなら X」と条件付きで答えたら、条件に当たる問題が無いかを確かめてから進める。当たれば、
-  理由を添えて別の形で進めたと報告する。
-- 答えが「好みなし（No preference）」や空のときは、任されたと読まない。同じ問いを単独で出し直し、推奨と
-  それぞれの費用を1行ずつ添える。答えが出るまで、worker に決めたと伝えない。
-- 逸脱（公式の推奨から外れる構成）を勧める前は、**統括が公式の原文を自分で開く。** worker の要約に依らない ——
-  条件節（「〜なら」）を落とした要約に依った勧めは、誤りになりやすい。「〜と書いた文は無い」は、開いた頁の
-  範囲までしか言えない。
-- 「公式の推奨どおり」を選んでもらうときは、それがいくつの資源・リージョンに掛かるかを数で添える。
-- 範囲を越える検討（別のユースケースの設計、repository-wide の ADR の見直し）は、その場で広げず、issue に
-  して別の場所で検討する形を先に提案する。
-- 検査の追加や併用を比べるとき、道具の数や CI の簡潔さを決め手にしない。CI の形の案は「merge される木が、
-  要る検査で緑と確かめられているか」で判定する —— 検査を飛ばす案は、その検査の入力が変わらないことを示せる
-  ときに限る。
-- **検出の抑止を足す前に、避けられるかを見る。** 当たった commit が未 push なら、同じ base から新しい branch
-  を切り、当たった所だけ直して積み直させる（rebase・amend・force push ではない）。抑止（停止点）は避けられない
-  ときだけ諮る。抑止の理由の中の参照先だけを替えるのは新しい抑止ではない（ID・範囲・撤回の条件を変えていない
-  ことを確かめる）。
+- The rule that a worker asks the lead instead of the owner is owned by `/cluster-worker` §4; the handling for each
+  question is owned by `/cluster-bootstrap` §2.
+- When the owner is present, ask with AskUserQuestion, recommendation first. If worker reports have accumulated,
+  batch up to 4 questions per round.
+- **For ADR wording, always include an option to choose "see the full text first".**
+- When the owner answers conditionally ("X if there is no problem"), confirm that no problem matching the condition
+  exists before proceeding. If one does, proceed in a different form and report it with the reason.
+- When the answer is "No preference" or empty, do not read it as delegation. Ask the same question again on its own,
+  with the recommendation and each option's cost on one line each. Until an answer comes, do not tell the worker it is
+  decided.
+- Before recommending a deviation (a configuration that departs from the official recommendation), **the lead opens
+  the official source text itself.** Do not rely on the worker's summary — a recommendation built on a summary that
+  dropped a conditional clause ("if ...") tends to be wrong. "There is no text saying ..." holds only for the range of
+  pages actually opened.
+- When asking the owner to choose "as officially recommended", state as a number how many resources and Regions it
+  covers.
+- For a review that goes beyond scope (the design of another use case, revisiting a repository-wide ADR), do not widen
+  it on the spot; first propose filing an issue and reviewing it elsewhere.
+- When comparing adding or combining checks, do not decide on the number of tools or the simplicity of CI. Judge a CI
+  shape proposal by "is the tree that gets merged confirmed green on the checks it needs" — a proposal that skips a
+  check is allowed only when it can show that the check's inputs do not change.
+- **Before adding a detection suppression, see whether it can be avoided.** If the commit that hit it is not pushed
+  yet, have the worker cut a new branch from the same base, fix only what was hit, and rebuild on it (not rebase, amend
+  or force push). Put a suppression (a stop point) to the owner only when it cannot be avoided. Changing only the
+  reference inside a suppression's reason is not a new suppression (confirm the ID, scope and withdrawal condition are
+  unchanged).
 
-## 2. 決定の出どころの字面
+## 2. Wording for where a decision came from
 
-PR の本文・commit の本文の「下した決定」は、決定ごとに出どころを確かめ、次の字面だけで書く。統括・worker の
-語は書かない（運用の言葉をリポジトリに焼き込まない）。
+For the "decisions made" in a PR body or commit body, confirm the source of each decision and write it only with the
+wording below. Do not write the role words lead or worker (`統括`, `worker`) (do not bake operational vocabulary into the repository).
 
-| 出どころ | 字面 |
+| Source | Wording |
 | --- | --- |
-| 所有者が個別に決めた（AskUserQuestion など） | 所有者の決定（日付） |
-| 所有者が「推奨で進めて」と任せ、勧めを採った | 所有者の指示（判断は推奨で）により勧めを採った |
-| 統括がレビューして判断・承認した（ADR の字面の承認ではない実装の範囲の判断など） | 実装の判断（レビューで承認、日付） |
-| worker が任された範囲で自分で決めた | 所有者の委任による判断 |
-| 所有者の不在中に統括が代理で決めた（§4） | 代理の判断 |
+| The owner decided it individually (AskUserQuestion and the like) | `所有者の決定（日付）` |
+| The owner delegated with "go with the recommendation", and the recommendation was adopted | `所有者の指示（判断は推奨で）により勧めを採った` |
+| The lead reviewed and judged or approved it (an implementation-scope judgment that is not approval of ADR wording, and the like) | `実装の判断（レビューで承認、日付）` |
+| A worker decided it within the delegated range | `所有者の委任による判断` |
+| The lead decided it as proxy while the owner was away (§4) | `代理の判断` |
 
-- 「所有者が通した」は書かない —— 所有者が承認していないものを所有者に帰す。
-- 区別がつかなければ、worker は統括に訊く。統括は台帳の決定の節で確かめる。
-- 観測や確かめの主語も、統括と書かない。主語を省くか、「所有者」「エージェント」にする。
+- Do not write `所有者が通した` — it attributes to the owner something the owner did not approve.
+- If the source cannot be told apart, the worker asks the lead. The lead confirms it in the decisions section of the
+  ledger.
+- Do not use the lead as the subject of an observation or confirmation either. Omit the subject, or use `所有者` or
+  `エージェント`.
 
-## 3. 所有者の手作業
+## 3. The owner's manual steps
 
-- **読み取りは統括、書き込みは所有者。** read-only の profile で済む確かめ（`*-check` の入口、describe・get の
-  読み取り）は統括が打って記録する。所有者が同じものを打っている最中なら重ねない。所有者に回すのは、書き込みの
-  入口（`setup-*` の書き込み）、break-glass が要るもの、目で見るもの、GitHub の設定の適用。
-- 読み取りの SSO は1日ほどで切れる。読めなくなったら所有者にログインを頼む。
-- 打つ前に、走らせる木が最新の線にあるかを確かめる。古い木で確かめのコマンドを走らせると、古い検査で判定する。
-- **手順はコマンド一発の段にして渡す。** 手順書のコマンド列を写させない。既存の make の入口に揃えられるなら
-  それを使う。統括がリポジトリの外に段を集めた補助を持つなら、次を守る。
-  - make や道具を走らせる段は、先に所有者の手元の木を origin の線に揃える（作業ツリーが綺麗か → 線へ
-    switch → `--ff-only` → HEAD と origin の一致）。前提を origin の ref で照らしても、走るのは手元の木である。
-  - 段を case で振り分けるなら、足した段が `*)`（知らない段）より前にあることを確かめ、足した段の名前で一度
-    打って届くことを見る。`bash -n` も usage の表示も、この誤りを捕まえない。
-  - シェルの癖（全角の直前の変数、zsh の語の分割）は `.claude/skills/cluster-worker/references/checks.md` §8。
-  - 設定を一時的に書き換える段は、触った値だけを読み直して確かめる。
-  - 成否の判定に make の出力の特定の行を使わない。その行を出すレシピの不具合で判定できなくなる。
-- **所有者の端末は fish のことがある。** fish でもそのまま打てる1行で渡す（シェルの変数の代入や `VAR=値 cmd` の形に頼らず、
-  一時の環境変数は `env` を前に置く）。
-- Claude の画面の `!` から打つコマンドは、プロンプト（`read`）や打ち込みに答えられず取りやめになる。打ち込みの
-  要る段は所有者の端末で打つよう案内する。確認だけの段は `printf 'y\n' |` で渡せる。
-- ログから値（digest など）を env のファイルに写すときは、12桁を伏せる置換を通さない（値の中の数字の並びまで
-  伏せて壊す）。値はファイルに直接書き、画面には長さだけを出す。
-- 所有者から break-glass の資格情報を「使ってよい」と言われても使わない。読み取りは read-only で足りることを
-  伝え、使わないセッションを閉じるよう勧める。
-- worker に所有者の本体の checkout で git を触らせない。起きたら、戻すための checkout もさせず（保護ブランチの
-  checkout はトリップワイヤ7）、所有者に伝える。
-- Codex のスレッドへ統括からは送れない。所有者に、そのまま貼れる質問文（どこまで答えてほしいか、パスと版を
-  添えて）を渡し、返事は統括の `tmp/` に要旨で残して、worker にはパスを渡す。
-- 他のリポジトリに issue を切るのは、所有者に頼まれたときだけ。既定のブランチは
-  `gh repo view --json defaultBranchRef` で確かめてから読む。本文にこのリポジトリへのリンク（`#N` を含む）を
-  書かない。下流のリポジトリ（このリポジトリを写す先）向けの実装を先回りしない —— してよいのは、先方に issue を
-  切って内容をまとめることだけ。
+- **Reads are the lead's; writes are the owner's.** The lead runs and records confirmations that a read-only profile
+  covers (`*-check` entry points, describe and get reads). If the owner is running the same thing at the moment, do not
+  overlap. What goes to the owner: write entry points (the writes of `setup-*`), anything that needs break-glass,
+  anything that needs eyes, and applying GitHub settings.
+- The read SSO session expires in about a day. When reads stop working, ask the owner to log in.
+- Before running, confirm the tree you run in is on the latest line. Running a confirmation command in an old tree
+  judges with old checks.
+- **Hand the procedure over as steps of one command each.** Do not have the owner copy a runbook's command sequence.
+  Align with an existing make entry point where possible. If the lead keeps a helper outside the repository that
+  collects the steps, keep to the following.
+  - For a step that runs make or a tool, first align the owner's local tree with the origin line (is the working tree
+    clean → switch to the line → `--ff-only` → HEAD matches origin). Even if the premise is checked against origin's
+    ref, what runs is the local tree.
+  - If the steps are dispatched with case, confirm the added step comes before `*)` (unknown step), and run it once by
+    the added step's name to see that it is reached. Neither `bash -n` nor the usage display catches this mistake.
+  - Shell quirks (a variable right before full-width characters, zsh word splitting) are in
+    `.claude/skills/cluster-worker/references/checks.md` §8.
+  - For a step that temporarily rewrites a setting, read back only the values touched and confirm them.
+  - Do not judge success or failure on a specific line of make output. A bug in the recipe that prints that line makes
+    the judgment impossible.
+- **The owner's terminal may be fish.** Hand over a single line that also works as is in fish (do not rely on shell
+  variable assignment or the `VAR=値 cmd` form; put `env` in front for temporary environment variables).
+- A command run from `!` in the Claude screen cannot answer prompts (`read`) or typed input, and is cancelled. Guide the
+  owner to run steps that need typed input in the owner's own terminal. A confirmation-only step can be fed with
+  `printf 'y\n' |`.
+- When copying a value (a digest and the like) from a log into an env file, do not pass it through the substitution
+  that masks 12-digit numbers (it also masks digit runs inside the value and breaks it). Write the value directly to the
+  file, and show only its length on screen.
+- Even if the owner says the break-glass credentials "may be used", do not use them. Tell the owner that read-only is
+  enough for reads, and recommend closing the unused session.
+- Do not let a worker touch git in the owner's main checkout. If it happens, do not have it check out anything to put
+  it back either (checking out a protected branch is trip-wire 7); tell the owner.
+- The lead cannot send to a Codex thread. Give the owner a question text that can be pasted as is (how far it should be
+  answered, with paths and versions), keep the gist of the reply in the lead's `tmp/`, and give the worker the path.
+- File issues in other repositories only when the owner asks. Confirm the default branch with
+  `gh repo view --json defaultBranchRef` before reading. Do not write links to this repository (including `#N`) in the
+  body. Do not implement ahead for downstream repositories (those that copy this repository) — the only thing allowed
+  is filing an issue there and summarizing the content.
 
-## 4. 所有者の不在中の代理
+## 4. Proxying while the owner is away
 
-所有者が「離れる」「寝る」と告げて進行を任せたときに限る。**常設の手順ではない。** 戻ったら取り下げ、停止点は
-AskUserQuestion に戻す。所有者が操作できない間、質問のダイアログや「確認してください」で終わる turn は、戻る
-まで窓ごと止まる。
+Only when the owner says they are "stepping away" or "going to sleep" and leaves the running to the lead. **This is not
+a standing procedure.** Withdraw it when the owner returns, and put stop points back on AskUserQuestion. While the
+owner cannot operate, a turn that ends with a question dialog or "please confirm" stops the whole window until the
+owner returns.
 
-**代理で決めてよいのは、`AGENTS.md` *手を止めてよい場所* の「それ以外」 —— もともとエージェントの判断に委ねられて
-いるもの —— だけである。** 代理は、その判断を所有者が覆せるように記録する運用であって、人のゲート（`AGENTS.md`
-の制約2、*停止点*、*トリップワイヤ*、*保護された文書*）を代わりに通す運用ではない。次は、代理の推奨でも、別の
-モデルの推奨でも決めず、**必ず所有者が戻るのを待つ**。
+**What the proxy may decide is only "Everything else" in `AGENTS.md` *Where you may stop* — what was left to agent
+judgment in the first place.** Proxying is an operation that records those judgments so the owner can overturn them;
+it is not an operation that passes the human gates (constraint 2 of `AGENTS.md`, *Stop points*, *Trip-wires*,
+*Protected documents*) in the owner's place. The following are decided neither by the proxy's recommendation nor by
+another model's recommendation; **always wait for the owner to return**.
 
-- Accepted ADR の内容の変更（広げる向きも狭める向きも）と、`AGENTS.md` の字面の変更
-- 権威を主張する2つの情報源の食い違い（トリップワイヤ5）の解決
-- そのほかの停止点とトリップワイヤ（一覧は `AGENTS.md` *手を止めてよい場所*）
+- Changing the content of an Accepted ADR (whether widening or narrowing) and changing the wording of `AGENTS.md`
+- Resolving a disagreement between two sources that claim authority (trip-wire 5)
+- The other stop points and trip-wires (the list is in `AGENTS.md` *Where you may stop*)
 
-手順は次のとおり。
+The procedure is as follows.
 
-1. 所有者の文をそのまま添えて全 worker に伝える。台帳に代理の節を作り、決めたこと・戻ってから選んでほしいこと・
-   回したこと・打つコマンドを起きた順に足す。
-2. 「それ以外」の判断は推奨で決める。推奨が割れる・根拠が弱い・公式の文書が食い違うものは、別の会社のモデル
-   （Codex。手順は `.claude/skills/impl-review/references/codex-run.md`）に材料を渡して推奨を出させ、判断の材料に
-   する。Codex は外部の頁を開けないので、公式の原文は統括が開いて写したものを渡す。木の中の事実は自分で読むか、
-   検証役で確かめる。
-3. **worker の要約だけで決めない。原文を開いてから決める。**
-4. 代理で決めてよいものの例: 計画の前提、実装の範囲の選択（ADR の字面・公開契約・安全側の設定・費用の掛かる設定を
-   変えないもの）、merge と昇格の**順**。決めたものは PR 本文に「代理の判断」として書き、戻った所有者が覆せるようにする。
-   順を決めることは昇格の承認ではない。昇格の PR を開いて merge する（実環境へ当てる）のは、所有者が離れる前に承認した
-   env だけで、それ以外の env は戻るまで待つ。
-5. 待つもの（その1点だけを止め、残りは進める）: 上の一覧に加えて、所有者の権限で打つ読み取り、手元の apply、保護の
-   設定の適用、取り消せない操作、安全側を弱める・条件を広げる変更、常駐の実体の destroy、起票。ADR の字面の案は、
-   worker に作らせておいてよいが、commit は所有者の承認の後にする。
-6. apply・break-glass・保護の迂回も、代理では行わない。
-7. worker の窓が、統括の伝言を所有者の承認の代わりにしない（ADR の commit を控える、抑止の編集を権限の判定が
-   拒む）ことがある。正しい扱いなので押し通さない。戻ってからの作業に載せる。
-8. 所有者が戻ったら、取り下げを全 worker に伝える。取り下げるのは統括が代わりに決める運用だけで、Codex での
-   レビュー・設計の確かめは続く。この区別を伝える文に書く。台帳の代理の節（決めたものと、待たせたもの）を所有者に
-   見せる。
+1. Relay the owner's words as is to every worker. Make a proxy section in the ledger, and add, in the order they occur,
+   what was decided, what the owner should choose on return, what was handed out, and the commands to run.
+2. Decide "Everything else" judgments on the recommendation. For anything where recommendations split, the grounds are
+   weak, or the official documents disagree, give the material to another company's model (Codex; the procedure is
+   `.claude/skills/impl-review/references/codex-run.md`), have it produce a recommendation, and use that as material
+   for the judgment. Codex cannot open external pages, so give it the official source text the lead opened and copied.
+   Read facts in the tree yourself, or confirm them with a verifier.
+3. **Do not decide on a worker's summary alone. Open the source text before deciding.**
+4. Examples of what the proxy may decide: a plan's premises, choices within implementation scope (those that change no
+   ADR wording, public contract, safe-side setting or cost-bearing setting), the **order** of merges and promotions.
+   Write what was decided in the PR body as `代理の判断` so the returning owner can overturn it. Deciding the order is
+   not approving the promotion. Opening and merging a promotion PR (applying to a real environment) is limited to envs
+   the owner approved before stepping away; other envs wait until the owner returns.
+5. What waits (stop only that one item and move the rest forward): in addition to the list above, reads run with the
+   owner's permissions, local apply, applying protection settings, irreversible operations, changes that weaken the
+   safe side or widen conditions, destroying resident resources, and filing issues. A worker may draft ADR wording, but
+   commit it only after the owner's approval.
+6. Apply, break-glass and bypassing protection are not done under proxy either.
+7. A worker window may refuse to treat the lead's message as a substitute for the owner's approval (holding back an
+   ADR commit, the permission check refusing a suppression edit). That is correct handling, so do not force it through.
+   Put it on the work for after the owner returns.
+8. When the owner returns, tell every worker of the withdrawal. What is withdrawn is only the operation in which the
+   lead decides in the owner's place; reviews and design checks with Codex continue. State this distinction in the
+   message. Show the owner the ledger's proxy section (what was decided, and what was held).

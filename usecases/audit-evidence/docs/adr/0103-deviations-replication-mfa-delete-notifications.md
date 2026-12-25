@@ -1,4 +1,4 @@
-# ADR-0103: 保管の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない
+# ADR-0103: Give the archive Bucket no cross-region replication, no MFA delete and no event notification
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,66 +7,66 @@
 
 ## Context
 
-公式推奨のうち、次の3つをこのユースケースは採らない。
+This use case does not adopt the following three official recommendations.
 
-- AWS SRA「Log storage SHOULD be replicated and archived」と Security Hub の S3.7（リージョン間の複製）
-- Security Hub の S3.20 と CIS AWS Foundations Benchmark 2.1.2（MFA delete）
-- Security Hub の S3.11（event notification）
+- AWS SRA "Log storage SHOULD be replicated and archived" and Security Hub S3.7 (cross-region replication)
+- Security Hub S3.20 and CIS AWS Foundations Benchmark 2.1.2 (MFA delete)
+- Security Hub S3.11 (event notification)
 
-このユースケースは、DR（リージョン間の複製）を範囲に含めない。MFA delete は Bucket の所有者（root）しか有効にできず、lifecycle の設定と併用できない（Security Hub の S3.20 の文書）。
+This use case does not include DR (cross-region replication) in its scope. Only the Bucket owner (root) can enable MFA delete, and it cannot be combined with a lifecycle configuration (the Security Hub S3.20 documentation).
 
 ## Decision
 
-1. 保管庫からのリージョン間の複製を持たない。Checkov の CKV_AWS_144 を `internal/archive-bucket/main.tf` に限って抑止する。受けの Bucket（Config と GuardDuty）から保管庫への同じリージョンの複製（audit-evidence/ADR-0106）は、DR ではなく書き手の配信の経路であり、この決定の対象でない。
-2. MFA delete を持たない。版の削除は Bucket Policy の Deny（audit-evidence/ADR-0102）と Object Lock の COMPLIANCE（audit-evidence/ADR-0101）が防ぐ。
-3. 保管庫と受けの Bucket（Config と GuardDuty）に event notification を持たない。配信の途絶は request metrics の alarm（audit-evidence/ADR-0301）が、複製の失敗は複製の metrics の alarm（audit-evidence/ADR-0106 決定7）が、改変は Bucket Policy の Deny と組織の SCP が拒む。Checkov の CKV2_AWS_62 を `internal/archive-bucket/main.tf` と `internal/landing/main.tf` に限って抑止する。
-4. 3つを公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。抑止は repository-wide/ADR-0501 (development-tooling-composition) 決定13 に従う。
+1. Do not hold cross-region replication from the vault. Suppress Checkov CKV_AWS_144 only in `internal/archive-bucket/main.tf`. Same-region replication from the landing Buckets (Config and GuardDuty) to the vault (audit-evidence/ADR-0106) is not DR but the writers' delivery path, and is not the subject of this decision.
+2. Do not hold MFA delete. The Bucket Policy Deny (audit-evidence/ADR-0102) and Object Lock COMPLIANCE (audit-evidence/ADR-0101) prevent version deletion.
+3. Do not hold event notification on the vault or the landing Buckets (Config and GuardDuty). The request metrics alarm (audit-evidence/ADR-0301) handles delivery stalls, the replication metrics alarm (audit-evidence/ADR-0106 decision 7) handles replication failures, and the Bucket Policy Deny and the organization SCP reject alterations. Suppress Checkov CKV2_AWS_62 only in `internal/archive-bucket/main.tf` and `internal/landing/main.tf`.
+4. Record the three as deviations from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11). The suppressions follow repository-wide/ADR-0501 (development-tooling-composition) decision 13.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 別のリージョンに Object Lock の Bucket と鍵を置いて複製する
+### Option A: Place an Object Lock Bucket and key in another region and replicate
 
-DR をこのユースケースの範囲に含める変更になる。Bucket・鍵・複製の role と権限が倍になる。
+This change brings DR into the scope of this use case. The Bucket, key, replication role and permissions double.
 
-### 案B: root で MFA delete を有効にする
+### Option B: Enable MFA delete with root
 
-Terraform の経路に乗らず、lifecycle と併用できない。
+It is not on the Terraform path, and cannot be combined with the lifecycle.
 
-### 案C: EventBridge への通知を有効にする
+### Option C: Enable notification to EventBridge
 
-通知の受け手が無い。途絶の検知は alarm が持つ。
+There is no receiver for the notification. The alarm handles stall detection.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 高 | 中 | 中 | 中 |
-| Testability | 低 | 低（root が要る） | 中 | 高 |
-| Contract Clarity | 中 | 低 | 中 | 高 |
-| Maintainability | 低 | 低 | 中 | 高 |
-| Scope Control | 低（scope の外） | 低 | 中 | 高 |
+| Security | High | Medium | Medium | Medium |
+| Testability | Low | Low (root is needed) | Medium | High |
+| Contract Clarity | Medium | Low | Medium | High |
+| Maintainability | Low | Low | Medium | High |
+| Scope Control | Low (out of scope) | Low | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-リージョン障害のあいだ証跡を読めること。
+Being able to read the evidence during a regional outage.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 決定1 の抑止が `internal/archive-bucket/main.tf` にだけ、決定3 の抑止が `internal/archive-bucket/main.tf` と `internal/landing/main.tf` にだけ在ること
-- 保証しないこと: リージョン障害の後に証跡を読めること
+- Guaranteed: the suppression of decision 1 exists only in `internal/archive-bucket/main.tf`, and the suppression of decision 3 exists only in `internal/archive-bucket/main.tf` and `internal/landing/main.tf`
+- Not guaranteed: being able to read the evidence after a regional outage
 
-## 検証方法
+## Verification
 
-- Security: `make checkov` が CKV_AWS_144・CKV2_AWS_62 を `internal/archive-bucket/main.tf` 以外の path で報告しないこと。抑止の宣言は同ファイルの `checkov:skip` が持つ
+- Security: `make checkov` does not report CKV_AWS_144 on paths other than `internal/archive-bucket/main.tf`, or CKV2_AWS_62 on paths other than `internal/archive-bucket/main.tf` and `internal/landing/main.tf`. The `checkov:skip` in each file holds the suppression declaration
 
-## 影響
+## Consequences
 
-Security Hub を有効にしたとき、S3.7 と S3.11 の所見が残る。MFA delete を持たないことは、Security Hub の S3.20 では lifecycle を持つ Bucket として判定の外になるが、CIS 2.1.2 からは外れたまま残る。
+When Security Hub is enabled, the S3.7 and S3.11 findings remain. Having no MFA delete falls outside evaluation in Security Hub S3.20 because the Bucket has a lifecycle, but it remains out of compliance with CIS 2.1.2.
 
-## 見直し条件
+## Conditions for revisiting
 
-- DR が v1.0 の範囲に入ったとき（決定1）
-- root を使わずに MFA delete を有効にする手段を AWS が提供したとき（決定2）
-- 証跡の到着を契機に処理する消費者が現れたとき（決定3）
+- When DR enters the v1.0 scope (decision 1)
+- When AWS provides a means to enable MFA delete without using root (decision 2)
+- When a consumer appears that processes on the arrival of evidence (decision 3)

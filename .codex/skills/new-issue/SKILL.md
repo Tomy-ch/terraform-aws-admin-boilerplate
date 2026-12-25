@@ -54,7 +54,7 @@ duplicate gets filed.
 ## Step 1 — Capture the question
 
 Restate what the user is actually asking, in one or two sentences, and confirm it. A question asked in
-passing ("これ直せる？") usually carries an unstated assumption about *where* the problem is; naming
+passing (「これ直せる？」) usually carries an unstated assumption about *where* the problem is; naming
 that assumption early is what lets Step 2 disprove it.
 
 Record what triggered this: a symptom the user hit, a review finding, a code reading. The origin
@@ -70,27 +70,27 @@ For a behavioral question, follow the request from declaration through the check
 宣言（mise.toml / *.toml / scripts/lib/*）→ 生成器 → 生成先 → 検査（make *-check）→ hook / CI → 必須 context → merge
 ```
 
-**最も飛ばされ、最も決定的なのは検査の段である** —— 検査が対象を失っていれば、その先は全部
-緑になる。構造の問いなら依存の向きを辿り、規則は `docs/adr/README.md` から所有する ADR を開いて
-実行時に読む。**記憶から答えない。**
+**The check stage is the one most often skipped, and the most decisive** — when a check has lost its targets, everything past it
+turns green. For a structural question, trace the direction of the dependencies. For rules, open the owning ADR from `docs/adr/README.md` and
+read it at run time. **Do not answer from memory.**
 
 Then establish, for each thing you intend to assert:
 
 - **Is it current?** The file may have changed in a branch that merged this week. Check recent history
   for the paths involved (`git log --oneline -15 -- <paths>`) and recently merged PRs touching them.
-- **Is the radius complete?** 「X だけがこれをやっている」は**不在についての主張**である。
-  数えた範囲を言わない限り成立しない —— `rg -n '<symbol>' scripts/` と
-  `go -C scripts list ./...` で区分を並べ、**どこまで見たかを添える**。構造で引く索引は
-  このリポジトリにまだ無いので、代わりが網羅的な検索である。
+- **Is the radius complete?** "Only X does this" is **a claim about absence**.
+  It does not hold unless you state the range you counted — `rg -n '<symbol>' scripts/` and
+  `go -C scripts list ./...` list the areas; **state how far you looked**. This repository has no
+  index to query by structure yet, so an exhaustive search stands in for one.
 - **Does a cost comparison rest on anything?** "Adds a read on the hot path" is checkable — count the
   operations in both designs. An unmeasured cost is not a trade-off, it is a guess.
 
-`AGENTS.md` の *正典となる文書* と `scripts/README.md` を読んで該当箇所を特定する。
-**パスを推測しない。**
+Read *Canonical documents* in `AGENTS.md` and `scripts/README.md` to locate the relevant places.
+**Do not guess paths.**
 
-AWS の構成を扱う問いでは、AWS の外の事実（推奨値、制約、Security Hub のコントロール）を
-[ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) 決定3 の情報源から確かめ、
-前提の各行に出典を添える。どの情報源が優先するかは [ADR-0207](../../../docs/adr/0207-default-value-policy.md) 決定3 が持つ。
+For a question about AWS configuration, confirm the facts that live outside this repository (recommended values, constraints, Security Hub controls)
+against the sources of [ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) decision 3,
+and attach the source to each line of the premises. Which source takes precedence is owned by [ADR-0207](../../../docs/adr/0207-default-value-policy.md) decision 3.
 
 ## Step 3 — Five blockers
 
@@ -127,7 +127,7 @@ Use the shape this repository's issues already use, plus a premises section:
 ## 関連
 ```
 
-**The 前提 section is the part that is new, and it is the point.** Write each premise as a separate,
+**The `前提` section is the part that is new, and it is the point.** Write each premise as a separate,
 individually falsifiable statement with the evidence behind it:
 
 ```markdown
@@ -161,11 +161,11 @@ Write the body in Japanese. Present it and wait for approval.
 ## Step 5 — Runtime confirmation (when the draft asserts behavior)
 
 Under `--verify=runtime`, confirm the claims by **actually running the gate** before filing.
-This is the same stage `$impl-issue` runs before merging, for the same reason: 緑に見える出力と、
-実際に見た出力は区別できない。
+This is the same stage `$impl-issue` runs before merging, for the same reason: output that looks green
+cannot be told apart from output you actually saw.
 
-実行時の確認とは、主張しているゲートを走らせて
-その出力を読むことである。
+Runtime confirmation means running the gate the claim is about
+and reading its output.
 
 ```bash
 make <gate>-check            # 主張が「この検査が落ちる/落ちない」なら、走らせる
@@ -173,11 +173,11 @@ lefthook run pre-commit --force; echo "EXIT=$?"
 gh pr checks <n>             # 主張が CI についてなら、実際の報告を見る
 ```
 
-**「所見なし」を証拠にしない。** 件数か終了コードを確かめる（`$repo-ops` §5）。
-パイプで受けると終了コードが消えるので、`| tail` を挟んだ出力から合否を主張しない。
+**Do not treat "no findings" as evidence.** Check the count or the exit code (`$repo-ops` §4).
+A pipe swallows the exit code, so do not claim pass or fail from output that went through `| tail`.
 
-退化した入力を自分で作って確かめるのが、最も強い証拠である —— 対象0件のディレクトリ、
-解釈できない構文、写しを1件増やす/減らす。それで落ちなければ、その検査は働いていない。
+Building a degenerate input yourself and checking against it is the strongest evidence — a directory with zero targets,
+syntax that cannot be parsed, one copy more or one copy fewer. If the check does not fail on it, the check is not working.
 
 ## Step 6 — Decide whether this should be an issue at all
 
@@ -190,9 +190,9 @@ can read is a backlog nobody uses.
 | An existing issue covers it | Comment there with the new finding |
 | The fix is small enough to just make | Offer to make it now |
 | Step 2 disproved the premise | Report that; file nothing |
-| It is a decision, not a task | ADR を提案する（`docs/adr/`。**ADR の変更は停止点である**（ADR-0001 決定2・3。変更の形は決定2 が持つ）） |
-| ユースケースの責務境界の話だった | `usecases/<use-case>/README.md` の supported / unsupported へ（ADR-0102 決定7） |
-| **Terraform 本体が無いと対象0件になる** | それを issue の本文に書く —— 何が要るか、入ったときに**どう変容するか** |
+| It is a decision, not a task | Propose an ADR (`docs/adr/`; **changing an ADR is a stop point** — ADR-0001 decisions 2 and 3, and decision 2 owns the shape of the change) |
+| It was about a use case's responsibility boundary | Record it in supported / unsupported of `usecases/<use-case>/README.md` (ADR-0102 decision 7) |
+| **The check finds zero targets while the Terraform body is absent** | Write that in the issue body — what is needed, and **how the check changes** once it lands |
 
 Search before concluding it is new:
 
@@ -213,8 +213,8 @@ gh label list --limit 40          # 実在するラベルだけを使う
 gh issue create --title "<title>" --label <label> --body-file <file>
 ```
 
-**`gh issue create --body-file` は `.github/ISSUE_TEMPLATE/` の issue form を通らない。**
-上の節構成がそのまま本文になる。`type:usecase` / `type:scenario` / `type:decision` の節は、その種別の form（`.github/ISSUE_TEMPLATE/<種別>.yml`）が正本である。**title と body は日本語**（ADR-0701 決定9）。
+**`gh issue create --body-file` does not go through the issue forms in `.github/ISSUE_TEMPLATE/`.**
+The section layout above becomes the body as is. For the sections of `type:usecase` / `type:scenario` / `type:decision`, the form of that type (`.github/ISSUE_TEMPLATE/<kind>.yml`) is canonical. **Title and body are in Japanese** (ADR-0701 decision 9).
 
 Report the URL, and say which premises were verified at runtime and which only statically.
 
@@ -226,10 +226,10 @@ Upstream of this skill sits `$research`, which compares undecided options and st
 `決めるべきこと`. Its recommendation is not a decision — a human's approval is what turns it into one,
 and this skill is where that approved outcome becomes trackable. When an issue arrives carrying a
 recommendation nobody has approved yet, that is the gap to name, not to close: file the decision as
-the 論点, not as a settled plan.
+the `論点`, not as a settled plan.
 
 An issue produced here is meant to be picked up by `$impl-issue`, whose first step compares the issue
-against the base and reports every discrepancy in the kickoff comment. The 前提 section is what makes
+against the base and reports every discrepancy in the kickoff comment. The `前提` section is what makes
 that comparison possible. When drafting, write for that reader: state assumptions where they can be
 checked, not where they read most smoothly.
 
@@ -241,13 +241,13 @@ checked, not where they read most smoothly.
 - Search existing issues, closed ones included, before concluding it is new.
 - Say explicitly which claims are unverified.
 - Cite symbols and paths; record the recommendation's basis alongside it.
-- 禁止: Assert runtime behavior that was never executed, without labelling it as unverified.
-- 禁止: Present an unmeasured cost as a trade-off.
-- 禁止: Claim an impact radius from a partial search.
-- 禁止: File when an existing issue only needs a comment, or when the fix is smaller than the issue.
-- 禁止: Link another repository's issue with a plain `github.com` URL, or decide on your own that a
+- Prohibited: Assert runtime behavior that was never executed, without labelling it as unverified.
+- Prohibited: Present an unmeasured cost as a trade-off.
+- Prohibited: Claim an impact radius from a partial search.
+- Prohibited: File when an existing issue only needs a comment, or when the fix is smaller than the issue.
+- Prohibited: Link another repository's issue with a plain `github.com` URL, or decide on your own that a
   cross-reference is warranted.
-- 禁止: Write line numbers into the body.
+- Prohibited: Write line numbers into the body.
 
 ## Checklist
 
@@ -257,7 +257,7 @@ checked, not where they read most smoothly.
       radius searched exhaustively.
 - [ ] All five blockers cleared, or the corresponding claim narrowed / marked unverified.
 - [ ] Missing information asked about rather than estimated.
-- [ ] Body drafted in Japanese in the repo's shape, with a 前提 section carrying evidence per claim,
+- [ ] Body drafted in Japanese in the repo's shape, with a `前提` section carrying evidence per claim,
       symbols not line numbers, and the recommendation's basis recorded.
 - [ ] Runtime confirmation run, or every behavioral claim marked unverified.
 - [ ] Existing issues searched including closed; the should-this-be-an-issue gate applied and its

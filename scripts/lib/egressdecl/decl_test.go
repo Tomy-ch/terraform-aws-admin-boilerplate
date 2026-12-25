@@ -1093,3 +1093,117 @@ func Test_Decl_HasJob(t *testing.T) {
 	assert.False(t, s.HasJob("missing.yaml:none"))
 	assert.False(t, s.HasJob(""))
 }
+
+func Test_Decl_validateRegionSets(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		regions []string
+		wantErr bool
+	}{
+		"region の形の要素だけなら通る": {[]string{"us-east-1", "ap-northeast-1"}, false},
+		"空の集合は拒む":            {nil, true},
+		"region の形でない要素は拒む":  {[]string{"us-east"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSSOT()
+			s.regionSets["r"] = &regionSetSpec{regions: c.regions}
+			err := s.validateRegionSets()
+			if !c.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, errSSOTRegionSet)
+		})
+	}
+}
+
+func Test_Decl_expandHosts(t *testing.T) {
+	t.Parallel()
+
+	ssot := func() *Decl {
+		s := newSSOT()
+		s.regionSets["r"] = &regionSetSpec{regions: []string{"us-east-1", "us-west-2"}}
+		return s
+	}
+
+	t.Run("{<name>} を集合の各 region に展開し、使った集合を記す", func(t *testing.T) {
+		t.Parallel()
+		used := map[string]bool{}
+		got, err := ssot().expandHosts("class a", []string{"a.test", "kms.{r}.amazonaws.com"}, used)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a.test", "kms.us-east-1.amazonaws.com", "kms.us-west-2.amazonaws.com"}, got)
+		assert.Equal(t, map[string]bool{"r": true}, used)
+	})
+
+	for name, c := range map[string]struct {
+		hosts []string
+		want  error
+	}{
+		"{} が2つ": {[]string{"{r}.{r}.test"}, errSSOTRegionSet},
+		"未知の集合":  {[]string{"{x}.test"}, errSSOTRegionSet},
+		"展開した宛先とリテラルの宛先の重複": {[]string{"kms.us-east-1.test", "kms.{r}.test"}, errSSOTDuplicate},
+	} {
+		t.Run(name+"なら拒む", func(t *testing.T) {
+			t.Parallel()
+			_, err := ssot().expandHosts("class a", c.hosts, map[string]bool{})
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+}
+
+func Test_Decl_validateClass(t *testing.T) {
+	t.Parallel()
+
+	t.Run("base の ips と、ドメイン名の宛先と、定義されたクラスの includes は通る", func(t *testing.T) {
+		t.Parallel()
+		s := newSSOT()
+		s.classes["aws"] = &class{}
+		require.NoError(t, s.validateClass("base", &class{ips: []string{"127.0.0.1"}, hosts: []string{"a.test"}, includes: []string{"aws"}}))
+	})
+
+	for name, c := range map[string]struct {
+		name string
+		c    *class
+		want error
+	}{
+		"base でないクラスの ips":  {"aws", &class{ips: []string{"127.0.0.1"}}, errSSOTIPScope},
+		"loopback の外の ips":  {"base", &class{ips: []string{"10.0.0.1"}}, errSSOTIP},
+		"ドメイン名でない宛先":        {"aws", &class{hosts: []string{"a.test:443"}}, errSSOTDomain},
+		"未定義のクラスの includes": {"aws", &class{includes: []string{"nope"}}, errSSOTUnknownClass},
+	} {
+		t.Run(name+"は拒む", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, newSSOT().validateClass(c.name, c.c), c.want)
+		})
+	}
+}
+
+func Test_Decl_validateType(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		name  string
+		hosts []string
+		want  error
+	}{
+		"宛先を持つ接頭辞":   {"aws_x_", []string{"x.test"}, nil},
+		"宛先を持たない型名":  {"aws_none", nil, nil},
+		"型の形でない名前":   {"AWS", nil, errSSOTTypeName},
+		"宛先を持たない接頭辞": {"aws_x_", nil, errSSOTTypeHosts},
+		"ドメイン名でない宛先": {"aws_x", []string{"*x.test"}, errSSOTDomain},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSSOT()
+			s.types[c.name] = &typeSpec{hosts: c.hosts}
+			err := s.validateType(c.name)
+			if c.want == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+}

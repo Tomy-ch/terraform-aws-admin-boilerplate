@@ -1,32 +1,32 @@
 # Architecture Decision Records (dns-zone)
 
-`dns-zone` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `dns-zone` use case. Repository-wide ADRs are held by [`docs/adr/`](../../../../docs/adr/README.md), and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-one-zone-per-environment-account.md) | 各環境のアカウントに公開の zone を1つ置き、prd を apex とする | Accepted |
+| [0001](0001-one-zone-per-environment-account.md) | Place one public zone in each environment's account, with prd as the apex | Accepted |
 
-### 01 委任と record
+### 01 Delegation and records
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-delegation-values-passed-by-input.md) | 委任の NS と DS の値を入力で受け、prd の apply だけが書く | Accepted |
-| [0102](0102-records-written-by-target-owner.md) | record を、指す先を持つユースケースが書く | Accepted |
+| [0101](0101-delegation-values-passed-by-input.md) | Receive the delegation NS and DS values as input, and let only the prd apply write them | Accepted |
+| [0102](0102-records-written-by-target-owner.md) | The use case that owns a record's target writes the record | Accepted |
 
-### 02 zone の保護
+### 02 Zone protection
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-zone-replacement-and-deletion-stopped.md) | zone の置換と削除を止め、force_destroy と accelerated recovery を false に固定する | Accepted |
+| [0201](0201-zone-replacement-and-deletion-stopped.md) | Stop zone replacement and deletion, and fix force_destroy and accelerated recovery to false | Accepted |
 
-### 03 us-east-1 の観測と署名
+### 03 Observation and signing in us-east-1
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0301](0301-query-logging-in-us-east-1.md) | 公開 DNS のクエリログを us-east-1 の、このユースケースの鍵で暗号化した Log Group へ送る | Accepted |
-| [0302](0302-dnssec-with-own-key.md) | DNSSEC をこのユースケースの非対称の鍵で有効にし、2つの alarm を置く | Accepted |
-| [0303](0303-us-east-1-by-region-argument.md) | us-east-1 の資源を、provider の alias ではなく resource の region 引数で置く | Accepted |
+| [0301](0301-query-logging-in-us-east-1.md) | Send public DNS query logs to a Log Group in us-east-1 encrypted with this use case's key | Accepted |
+| [0302](0302-dnssec-with-own-key.md) | Enable DNSSEC with this use case's asymmetric key, and place two alarms | Accepted |
+| [0303](0303-us-east-1-by-region-argument.md) | Place us-east-1 resources with the resource's region argument, not a provider alias | Accepted |
