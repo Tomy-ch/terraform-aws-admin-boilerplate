@@ -1,8 +1,7 @@
 name: Line Verify
 
-# 線へ入った commit の木を、scope が tree の required の検査ですべて検査する（ADR-0603 決定37・38）。各検査の workflow
-# （まとめて起動する検査では、まとめる workflow）は線への push で自身が起動し、この job がその push の run の結論を問い合わせる。昇格は、その commit の line-gate を待つ。
-# path で絞らない。
+# 線へ入った commit について、その push で起動した required の木の検査（plan を除く）の run を待つ。まとめて起動する検査は、
+# まとめる workflow の run で判定する（ADR-0603 決定37・38）。昇格は、その commit の line-gate を待つ。
 
 on:
   push:

@@ -46,7 +46,6 @@ const pollGateSrc = "on:\n" +
 	"          GITHUB_TOKEN: ${{ github.token }}\n" +
 	"        run: make ci-gate-poll RUNNER_MODE=host\n"
 
-// lineVerifySrc は、決めた形（[linePoll]）の線の検証の workflow。
 const lineVerifySrc = "on:\n" +
 	"  push:\n" +
 	"concurrency:\n" +

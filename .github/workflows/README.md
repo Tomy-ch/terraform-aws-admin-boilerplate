@@ -236,7 +236,7 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
   to code scanning includes the lines in its own `push` without path filtering; being called by another workflow does not count. If line verification
   waits for the check, the `if:` of the sending step and of the job holding it (including those of the steps leading to the upload inside the sending
   composite action) is written only with fixed terms that hold no condition on the event or the ref (success of runner preparation, `always()`, existence of the
-  SARIF file at the same path as `with.sarif_file`), and the sending job has `security-events: write`. Such a check does not call a reusable workflow of this repository that sends SARIF, and is not started as a group. However, a workflow whose triggers
+  SARIF file at the same path as `with.sarif_file`), and the sending job's effective permissions (the workflow's if the job has none) have `security-events: write`. Such a check does not call a reusable workflow of this repository that sends SARIF, and is not started as a group. However, a workflow whose triggers
   <!-- github-code-security:replace-begin -->
   include `schedule` and otherwise only `workflow_dispatch` (such as the weekly scan `codeql.yaml`) updates code scanning on the default branch once a week
   by design, so it is outside this rule. Whether the `if:` of a workflow whose result line verification does not wait for

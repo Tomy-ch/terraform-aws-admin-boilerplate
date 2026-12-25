@@ -71,7 +71,6 @@ func declCheck(name, workflow, scope string, req bool) checksdecl.Check {
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML / シェルの字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 
-// callersSrc は、検査2件を呼ぶ定期の検証の workflow。
 const callersSrc = `on:
   schedule:
     - cron: '7 3 * * *'
@@ -1182,7 +1181,6 @@ func Test_gateWorkflowFindings(t *testing.T) {
 
 }
 
-// regionSpec は、gateSpecAB に check-callers の対象（scheduled-verify.yaml）と宣言を持たせたもの。
 func regionSpec() gateSpec {
 	s := gateSpecAB()
 	s.callers, s.decl = callerTarget(scheduledVerifyFile), checksdecl.Decl{Checks: s.checks}

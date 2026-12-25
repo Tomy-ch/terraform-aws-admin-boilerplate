@@ -57,11 +57,11 @@ type uploadSite struct {
 // scanFindings は、SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が線への push の
 // たびに更新されることを検査します。actions は composite action の定義（[readUploadActions]）。
 //
-// 自身の push が線を path で絞らずに含まなければならない（[pushCoversLines]）。ほかの workflow から呼ばれて線で走ることは
-// 数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送る step とそれを持つ job の if: と、送る composite
-// action の中で送信へ至る step の if: が [uploadIfAllowed] の形で、hashFiles が送るファイルを名指し（[sarifMismatch]）、job の
-// 実効の permissions が `security-events: write` を持つことを求める —— どれかを欠くと、線への push の run は送らないまま
-// 成功する。SARIF を送る reusable workflow を呼ぶことも拒む。呼ばれる側には、これらの規則が当たらない。
+// 送る workflow は、自身の push が線を path で絞らずに含まなければならない（[pushCoversLines]）。ほかの workflow から呼ばれて
+// 線で走ることは数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送信へ至る step と job の if: の形
+// （[uploadIfAllowed]）、hashFiles が送るファイルを名指すこと（[sarifMismatch]）、job の実効の送信の権限を求める —— どれかを
+// 欠くと、線への push の run は送らないまま成功する。送る step をリポジトリの中の reusable workflow へ移すことも拒む。
+// 呼ばれる側には、この追加の規則が当たらない。
 //
 // 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。既定ブランチの code scanning を
 // 週に1度更新する形だからである。

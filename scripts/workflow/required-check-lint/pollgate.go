@@ -19,8 +19,7 @@ import (
 type pollSpec struct {
 	job string
 	// event は、workflow を起動するただ1つのイベント。
-	event string
-	// checkout は、checkout の step の with の全体。
+	event    string
 	checkout map[string]string
 	// run と env は、判定の step の run: と env の全体。
 	run string

@@ -29,8 +29,7 @@ func scanTool(on, jobIf string, steps ...string) string {
 const (
 	scanDeployPush = "  push:\n    branches:\n      - 'develop'\n  workflow_call:\n"
 	scanLinesPush  = "  push:\n    branches:\n      - 'develop'\n      - 'release/**'\n      - 'hotfix/**'\n  schedule:\n    - cron: '0 0 * * 1'\n"
-	// scanTreePush は、生成した起動条件の push と同じ、線だけの push。
-	scanTreePush = "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n"
+	scanTreePush   = "  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n"
 )
 
 // scanDecl は、tool.yaml と local.yaml を、線の検証が結果を受け取る検査とする宣言。
@@ -39,7 +38,6 @@ var scanDecl = checksdecl.Decl{Checks: []checksdecl.Check{
 	declCheck("change", "change.yaml", checksdecl.ScopeChange, true), declCheck("optional", "optional.yaml", checksdecl.ScopeTree, false),
 }}
 
-// scanDocs は、workflow の名前と本文の組から、scanFindings の docs を作ります。
 func scanDocs(t *testing.T, files map[string]string) []wfDoc {
 	t.Helper()
 	docs := make([]wfDoc, 0, len(files))

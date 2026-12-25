@@ -12,10 +12,8 @@ import (
 	"scripts/lib/harden"
 )
 
-// scanTreeTool は、線への push で起動し、SARIF を送る step を持つ workflow。
 var scanTreeTool = scanTool(scanTreePush, "", scanUploadStep)
 
-// scanRunOf は、宣言 b の [scanRun] と、src の workflow と、その SARIF を送る step を返します。
 func scanRunOf(t *testing.T, b branchdecl.Branches, src string) (*scanRun, wfDoc, []uploadSite) {
 	t.Helper()
 	d := parsed(t, "wf/a.yaml", src)
