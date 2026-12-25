@@ -54,7 +54,7 @@ A **deploy branch** is a fixed-name protected branch, one per env; a merge into 
 The readers are as follows. All go through the same reader (`scripts/lib/branchdecl`).
 
 - Generated from here: the include of the ruleset declarations and `deploy-<branch>.json` ("rulesets/"), the environments' deployment branch policies, and the workflow triggers. The `on.push.branches` of an apply workflow (one whose job `environment:` is `<env>-<role>` for a role of a kind triggered by `push`; a job that leaves the lock that runs `make ci-hold-*` is triggered only by `workflow_dispatch` even with the same environment, so it is not counted) is the single deploy branch of that env, and the other workflows generate the lines carrying the marker `# branch-set: <set>` (the list of sets is in "Trigger policy" in [`.github/workflows/README.md`](../workflows/README.md)). `make repo-settings-apply` rewrites them, and `repo-settings-check` fails on drift
-- Read at run time: `scripts/release/ci-gate` (gate and line verification: whether the base is a line or a deploy branch, and the `from` of the deploy branch of the `plan_env` env; on a Pull Request it reads from the tree of the base commit), `source` (`deploy-source-check`) and `deploy-branch`, `create-deploy-branch`, `deploy-branch-exists` (`make setup-deploy-branch-create`, `make deploy-branch-exists`) of `scripts/repo/repo-settings`, `scripts/aws/apply-revert` (the `revert` prefix and the deploy branches' `from`), `scripts/release/base-branch` (`lines.release` and `line_version`), `scripts/release/release` (`release_base`, the line role prefixes and `line_version`), `scripts/repo/repo-setup` (the deploy branches without `env`, the `lines.release` prefix, the line prefixes)
+- Read at run time: `scripts/release/ci-gate` (gate and line verification: whether the base is a line or a deploy branch, and the `from` of the deploy branch of the `plan_env` env; on a Pull Request it reads from the trees of the base commit and of the merge result), `source` (`deploy-source-check`) and `deploy-branch`, `create-deploy-branch`, `deploy-branch-exists` (`make setup-deploy-branch-create`, `make deploy-branch-exists`) of `scripts/repo/repo-settings`, `scripts/aws/apply-revert` (the `revert` prefix and the deploy branches' `from`), `scripts/release/base-branch` (`lines.release` and `line_version`), `scripts/release/release` (`release_base`, the line role prefixes and `line_version`), `scripts/repo/repo-setup` (the deploy branches without `env`, the `lines.release` prefix, the line prefixes)
 
 ## environments.json
 
@@ -165,13 +165,13 @@ To add a check to the gate, add it to `checks.json`, not to a ruleset.
 The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is
 `scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating
 `deploy-<branch>.json`), `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows), and `scripts/release/sample-remove`
-read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit
+read it. The gate and line verification read the declaration from the trees of the base commit and of the merge result on a Pull Request, and from the tree of the pushed commit
 in line verification.
 <!-- remover:replace-with -->
 <!-- = The single declaration of the checks the Pull Request gate and line verification wait for, and their paths (ADR-0603 decisions 17, 19 and 20). The reader is -->
 <!-- = `scripts/lib/checksdecl`, through which `scripts/release/ci-gate` (the verdict of the gate and line verification), `scripts/repo/repo-settings` (generating -->
 <!-- = `deploy-<branch>.json`), and `scripts/workflow/required-check-lint` (matching against the gate and line verification workflows) -->
-<!-- = read it. The gate and line verification read the declaration from the tree of the base commit on a Pull Request, and from the tree of the pushed commit -->
+<!-- = read it. The gate and line verification read the declaration from the trees of the base commit and of the merge result on a Pull Request, and from the tree of the pushed commit -->
 <!-- = in line verification. -->
 <!-- remover:replace-end -->
 
@@ -186,6 +186,7 @@ in line verification.
 | `contexts` | Only a check with `plan_env` has it, with one or more entries. The contexts that the ruleset of that env's deploy branch (`deploy-<branch>.json`) makes directly required; the verdict job of the same name in `deploy-gate-<env>.yaml` reports them |
 | `bases` | The roles of the Pull Request base on which the check runs (`line`, `deploy`). If omitted, it runs on both |
 | `select` | Accepts only `removal`. A check that has it runs not by `paths` but by whether the change concerns the removal of the samples (ADR-0603 decision 17). It is limited to checks whose `paths` is empty, that have no `parts` or `plan_env`, and whose `scope` is `tree` and `required` is `true`. The input to the judgment is [`removal-scope.json`](#removal-scopejson) <!-- remover:line --> |
+| `removable` | The reason the check may be removed from the declaration, as one non-empty line. If omitted, a Pull Request that removes the check fails the gate. The gate reads the mark in the base commit's declaration, so adding the mark and removing the check take separate Pull Requests (ADR-0603 decision 18) |
 | `parts` | The list of groups of steps (parts) within one job that run only when their own inputs change. Each part has `name` (not overlapping the check name or other parts' names) and `paths` (same meaning as the check's `paths`). The `paths` of a check that has parts is the union of the parts' `paths` (empty if any part is empty). A check with `plan_env` cannot have it. How they are selected is in "Pull Request gate" in [`.github/workflows/README.md`](../workflows/README.md) |
 
 - An unknown key, a missing key, a duplicate name, a malformed value, or an unparsable path is an error in every reader. Skipping it would make the check judged as "should not run", and the gate would silently narrow its range. A declaration with zero checks fails with exit code 2 in `ci-gate` and `required-check-lint`, distinguished from a pass.

@@ -1,4 +1,7 @@
 name: Infra Code Gate
+# check-triggers-title:begin
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+# check-triggers-title:end
 
 # インフラ内コードの検出（ADR-0103）。検出の定義は .makefiles/terraform/infra-code.mk が持つ。gate は checks.json の
 # paths に当たる変更でだけ呼び、その paths が検出の読む入力を覆うことは infra-code-gate decl が確かめる。
@@ -6,7 +9,7 @@ name: Infra Code Gate
 on:
   # check-triggers:begin
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened]
     branches:
       - 'release/**'
       - 'hotfix/**'

@@ -43,7 +43,7 @@ var (
 
 	declKeys = map[string]bool{
 		"checks": true, "name": true, "workflow": true, "paths": true, "scope": true, "required": true, "plan_env": true,
-		"bases": true, "contexts": true, "parts": true, "select": true,
+		"bases": true, "contexts": true, "parts": true, "select": true, "removable": true,
 	}
 )
 
@@ -64,6 +64,9 @@ type Check struct {
 	Parts []Part `json:"parts,omitempty"`
 	// Select は、paths に代わる選び方。値は [SelectRemoval] だけで、持つ検査は [Change.RemovalTouched] で走る。
 	Select string `json:"select,omitempty"`
+	// Removable は、この検査を宣言から外す Pull Request を gate が通してよい理由（ADR-0603 決定18）。無ければ通さない。gate は
+	// base の宣言の値を読むので、印を足す Pull Request と外す Pull Request は分かれる。
+	Removable Reason `json:"removable,omitempty"`
 }
 
 // Part は、検査の job の中の、自分の入力が変わったときだけ走る step の組1つ。Name は宣言の中で検査の名前とも他の部分の
@@ -80,6 +83,23 @@ type Decl struct {
 
 // IsRequired は、gate の合否に数える検査かを返す。
 func (c Check) IsRequired() bool { return c.Required != nil && *c.Required }
+
+// Reason は、[Check] の Removable の値で、理由の1行。宣言に無ければ空。
+type Reason string
+
+// UnmarshalJSON は、前後に空白の無い、空でない1行だけを読みます。null も誤りにする —— 省いたのと同じに読むと、書いた印が
+// 効かないことに、検査を外すときまで気付かない。
+func (r *Reason) UnmarshalJSON(raw []byte) error {
+	var s *string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return xerrors.Wrapf(err, "removable の値 %s", raw)
+	}
+	if s == nil || *s == "" || *s != strings.TrimSpace(*s) || strings.ContainsAny(*s, "\r\n") {
+		return xerrors.Newf("removable の値 %s は、前後に空白の無い、空でない1行にします", raw)
+	}
+	*r = Reason(*s)
+	return nil
+}
 
 // Parse は宣言を読み、形を検める。未知のキー、欠けたキー、重複したキー、重複した名前、解釈できない path はどれも誤りとする。
 // 読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮める。
@@ -296,8 +316,7 @@ const CallerPrefix = "call-"
 func CallerJob(name string) string { return CallerPrefix + name }
 
 // TreeChecks は、線の検証が走らせる検査（scope が tree で required、かつ plan_env を持たないもの）の名前を宣言の
-// 順に返す。plan は AWS の状態に依り、木だけでは決まらない（ADR-0603 決定13）。
-// デプロイブランチへ入る木の plan は、その ruleset が直接 required とする。
+// 順に返す。plan の扱いは ADR-0603 決定13・35 が持つ。
 func (d Decl) TreeChecks() []string {
 	decls := d.TreeCheckDecls()
 	out := make([]string, 0, len(decls))
@@ -318,7 +337,7 @@ func (d Decl) TreeCheckDecls() []Check {
 	return out
 }
 
-// JoinNames は、名前を報告のために繋ぐ。
+// JoinNames は、名前をコンマと空白で区切って返す。
 func JoinNames(names []string) string { return strings.Join(names, ", ") }
 
 func validContexts(contexts []string) bool {
