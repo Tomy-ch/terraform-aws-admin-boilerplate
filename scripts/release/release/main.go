@@ -63,6 +63,23 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// git と gh の引数の字面。
+const (
+	remotePrefix = "origin/"
+	headsPrefix  = "refs/heads/"
+	apiRepos     = "repos/"
+	cmdRevParse  = "rev-parse"
+	flagVerify   = "--verify"
+	flagTags     = "--tags"
+	flagRepo     = "--repo"
+)
+
+// flagResumeLine は、次の線の欠けた段を足す版を受け取る flag の名前。
+const flagResumeLine = "resume-line"
+
+// lineHeadFormat は、線の先頭が期待した commit と違うことを、線・期待・観測の順に添える形。
+const lineHeadFormat = "%s の先頭 期待 %s・観測 %s"
+
 const (
 	releaseNoteDir = ".github/release"
 	// commandTimeout は、git / gh 1 コマンドあたりの上限。push や Release 作成は
@@ -240,8 +257,8 @@ func syncReleaseBaseSteps(base string) []step {
 	return []step{
 		{name: "git", args: []string{"fetch", "origin", base}},
 		{name: "git", args: []string{"switch", base}},
-		{name: "git", args: []string{"reset", "--hard", "origin/" + base}},
-		{name: "git", args: []string{"fetch", "--tags", "origin"}},
+		{name: "git", args: []string{"reset", "--hard", remotePrefix + base}},
+		{name: "git", args: []string{"fetch", flagTags, "origin"}},
 	}
 }
 
@@ -258,18 +275,18 @@ func tagSteps(repo, next, sha, notePath, notesPath, recordPath string) []step {
 }
 
 func createStep(repo, tag, notesPath string) step {
-	return step{name: "gh", args: []string{"release", "create", tag, "--repo", repo, "--verify-tag", "--title", tag, "--notes-file", notesPath}}
+	return step{name: "gh", args: []string{"release", "create", tag, flagRepo, repo, "--verify-tag", "--title", tag, "--notes-file", notesPath}}
 }
 
 // uploadStep は、記録を asset として添える。既に在る asset を置き換えない。
 func uploadStep(repo, tag, recordPath string) step {
-	return step{name: "gh", args: []string{"release", "upload", tag, recordPath, "--repo", repo}}
+	return step{name: "gh", args: []string{"release", "upload", tag, recordPath, flagRepo, repo}}
 }
 
 func branchSteps(base, branch string) []step {
 	return []step{
 		{name: "git", args: []string{"fetch", "origin", base}},
-		{name: "git", args: []string{"switch", "-c", branch, "origin/" + base}},
+		{name: "git", args: []string{"switch", "-c", branch, remotePrefix + base}},
 		{name: "git", args: []string{"push", "origin", branch}},
 		{name: "gh", args: []string{"repo", "edit", "--default-branch", branch}},
 	}
@@ -279,7 +296,7 @@ func notePath(v string) string { return releaseNoteDir + "/" + v + ".md" }
 
 // listTags は、origin のタグを取り直してから `git tag` の出力を返します。
 func listTags(r runner) (string, error) {
-	if err := r.run(step{name: "git", args: []string{"fetch", "--tags", "origin"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", flagTags, "origin"}}); err != nil {
 		return "", err
 	}
 
@@ -372,7 +389,7 @@ func parseTagFlags(args []string, out io.Writer) (tagArgs, error) {
 	fs.StringVar(&a.bump, "bump", "", "patch / minor / major")
 	fs.StringVar(&a.version, "version", "", "打つ版 vX.Y.Z（-bump と同時に指定できない）")
 	fs.StringVar(&a.resume, "resume", "", "Release と記録の asset の欠けを足す、打ったタグの版 vX.Y.Z")
-	fs.StringVar(&a.resumeLine, "resume-line", "", "次の線の欠けた段を足す、公開したタグの版 vX.Y.Z")
+	fs.StringVar(&a.resumeLine, flagResumeLine, "", "次の線の欠けた段を足す、公開したタグの版 vX.Y.Z")
 	fs.StringVar(&a.next, "next", "", "次の線の種別 patch / minor / major（線を切らないなら none）")
 
 	if err := parseFlags(fs, args); err != nil {
@@ -387,10 +404,10 @@ func parseTagFlags(args []string, out io.Writer) (tagArgs, error) {
 
 	switch {
 	case a.set["resume"]:
-		if a.set["bump"] || a.set["version"] || a.set["next"] || a.set["resume-line"] {
+		if a.set["bump"] || a.set["version"] || a.set["next"] || a.set[flagResumeLine] {
 			return tagArgs{}, errResumeFlags
 		}
-	case a.set["resume-line"]:
+	case a.set[flagResumeLine]:
 		if a.set["bump"] || a.set["version"] {
 			return tagArgs{}, errResumeLineFlags
 		}
@@ -440,7 +457,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return resumeTag(r, a.resume)
 	}
 
-	if a.set["resume-line"] {
+	if a.set[flagResumeLine] {
 		return resumeLine(r, decl, base.Branch, a.resumeLine, a.next)
 	}
 
@@ -493,7 +510,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 			return err
 		}
 
-		if err := checkLine(r, decl, repo, "origin/"+base.Branch, line); err != nil {
+		if err := checkLine(r, decl, repo, remotePrefix+base.Branch, line); err != nil {
 			return prePublishHint(err)
 		}
 	}
@@ -515,7 +532,7 @@ func runTag(r runner, decl branchdecl.Branches, args []string) error {
 		return err
 	}
 
-	tip, err := r.output("git", "rev-parse", "--verify", "origin/"+base.Branch)
+	tip, err := r.output("git", cmdRevParse, flagVerify, remotePrefix+base.Branch)
 	if err != nil {
 		return err
 	}
@@ -621,7 +638,7 @@ func checkWorktree(r runner) error {
 
 // readDefault は、リポジトリ repo のデフォルトブランチの名前を GitHub から読む。
 func readDefault(r runner, repo string) (string, error) {
-	out, err := r.output("gh", "api", "repos/"+repo, "--jq", ".default_branch")
+	out, err := r.output("gh", "api", apiRepos+repo, "--jq", ".default_branch")
 	if err != nil {
 		return "", err
 	}
@@ -723,7 +740,7 @@ func checkLine(r runner, decl branchdecl.Branches, repo, from, line string) erro
 
 // checkBase は、origin の基点のブランチ base の先頭が、固定した commit sha のままであることを確かめる。
 func checkBase(r runner, base, sha string) error {
-	tip, found, err := r.remoteRef("refs/heads/" + base)
+	tip, found, err := r.remoteRef(headsPrefix + base)
 	if err != nil {
 		return err
 	}
@@ -738,7 +755,7 @@ func checkBase(r runner, base, sha string) error {
 // checkWritePermission は、token の持ち主がリポジトリ repo へ書き込め、管理者の権限を持つことを確かめる（recorder の
 // checkPermission と同じ条件）。線の push とデフォルトブランチの切り替えの前に呼ぶ。
 func checkWritePermission(r runner, repo string) error {
-	out, err := r.output("gh", "api", "repos/"+repo, "--jq", ".permissions")
+	out, err := r.output("gh", "api", apiRepos+repo, "--jq", ".permissions")
 	if err != nil {
 		return err
 	}
@@ -765,7 +782,7 @@ func checkWritePermission(r runner, repo string) error {
 // 前提にしている）。
 func createLineStep(repo, line, sha string) step {
 	return step{name: "gh", args: []string{
-		"api", "--include", "-X", "POST", "repos/" + repo + "/git/refs", "-f", "ref=refs/heads/" + line, "-f", "sha=" + sha,
+		"api", "--include", "-X", "POST", apiRepos + repo + "/git/refs", "-f", "ref=refs/heads/" + line, "-f", "sha=" + sha,
 	}}
 }
 
@@ -817,14 +834,14 @@ func createLine(r runner, repo, line, sha string) error {
 		return xerrors.Wrapf(err, "線 %s を作れません（状態 %d、%s）", line, httpStatus(out), stderr)
 	}
 
-	head, found, rerr := r.remoteRef("refs/heads/" + line)
+	head, found, rerr := r.remoteRef(headsPrefix + line)
 	switch {
 	case rerr != nil:
 		return xerrors.Join(xerrors.Wrapf(err, "線 %s の作成が拒まれました（%s）", line, stderr), rerr)
 	case !found:
 		return xerrors.Wrapf(err, "線 %s の作成が拒まれ、線もありません（%s）", line, stderr)
 	case head != sha:
-		return xerrors.Wrapf(errLineHead, "%s の先頭 期待 %s・観測 %s", line, sha, head)
+		return xerrors.Wrapf(errLineHead, lineHeadFormat, line, sha, head)
 	}
 
 	log.Printf("ℹ️ 線 %s は既にタグの commit %s に在ります。デフォルトブランチの切り替えへ進みます", line, sha)
@@ -862,7 +879,7 @@ func verifyLine(r runner, repo, line, sha string) error {
 		return err
 	}
 
-	head, found, err := r.remoteRef("refs/heads/" + line)
+	head, found, err := r.remoteRef(headsPrefix + line)
 	if err != nil {
 		return err
 	}
@@ -930,14 +947,14 @@ func settleLine(r runner, decl branchdecl.Branches, repo, base, sha, line, tag, 
 		return afterTagError(err, tag, kind)
 	}
 
-	head, found, qerr := r.remoteRef("refs/heads/" + line)
+	head, found, qerr := r.remoteRef(headsPrefix + line)
 	switch {
 	case qerr != nil:
 		return incompleteError(xerrors.Join(err, qerr), tag, kind)
 	case !found:
 		return afterTagError(err, tag, kind)
 	case head != sha:
-		return afterTagError(xerrors.Join(err, xerrors.Wrapf(errLineHead, "%s の先頭 期待 %s・観測 %s", line, sha, head)), tag, kind)
+		return afterTagError(xerrors.Join(err, xerrors.Wrapf(errLineHead, lineHeadFormat, line, sha, head)), tag, kind)
 	}
 
 	log.Printf("ℹ️ 線 %s はタグの commit %s に在ります。デフォルトブランチの状態から残りの段を決めます", line, sha)
@@ -1006,7 +1023,7 @@ func releaseNotFound(err error) bool {
 // lookupRelease は、タグ tag の Release を名指しで読み、在るかと、添えてある asset の名前を返す。無ければ found は偽。
 // 下書きなら errReleaseDraft、別のタグの Release か形の違う応答なら errReleaseResponse、読めなければその誤りを返す。
 func lookupRelease(r runner, repo, tag string) (bool, []string, error) {
-	out, err := r.output("gh", "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,assets")
+	out, err := r.output("gh", "release", "view", tag, flagRepo, repo, "--json", "tagName,isDraft,assets")
 	if releaseNotFound(err) {
 		return false, nil, nil
 	}
@@ -1063,11 +1080,11 @@ func checkPublished(r runner, tag string) (string, string, error) {
 		return "", "", xerrors.Wrapf(errResumeNoTag, "origin に %s がありません", tag)
 	}
 
-	if err := r.run(step{name: "git", args: []string{"fetch", "--tags", "origin"}}); err != nil {
+	if err := r.run(step{name: "git", args: []string{"fetch", flagTags, "origin"}}); err != nil {
 		return "", "", err
 	}
 
-	local, err := r.output("git", "rev-parse", "--verify", tag+"^{commit}")
+	local, err := r.output("git", cmdRevParse, flagVerify, tag+"^{commit}")
 	if err != nil {
 		return "", "", err
 	}
@@ -1076,7 +1093,7 @@ func checkPublished(r runner, tag string) (string, string, error) {
 		return "", "", xerrors.Wrapf(errResumeNoTag, "手元の %s は %s、origin は %s", tag, strings.TrimSpace(local), sha)
 	}
 
-	tree, err := r.output("git", "rev-parse", "--verify", tag+"^{tree}")
+	tree, err := r.output("git", cmdRevParse, flagVerify, tag+"^{tree}")
 	if err != nil {
 		return "", "", err
 	}
@@ -1085,7 +1102,7 @@ func checkPublished(r runner, tag string) (string, string, error) {
 		return "", "", err
 	}
 
-	body, err := r.output("gh", "release", "download", tag, "--repo", repo, "--pattern", recordAsset, "--output", "-")
+	body, err := r.output("gh", "release", "download", tag, flagRepo, repo, "--pattern", recordAsset, "--output", "-")
 	if err != nil {
 		return "", "", err
 	}
@@ -1126,7 +1143,7 @@ func checkRelease(r runner, repo, tag string) error {
 // 線なら、切り替え・確かめ（古い線に届かない commit があれば、運ぶべきものとして出して続ける）。両方済みなら確かめだけ。
 // 書き込む前に、push と管理者の権限を確かめる。allowCreate が偽なら線を作らず、線が無ければ errLineVanished で止まる。
 func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line string, allowCreate bool) error {
-	head, found, err := r.remoteRef("refs/heads/" + line)
+	head, found, err := r.remoteRef(headsPrefix + line)
 	if err != nil {
 		return err
 	}
@@ -1142,7 +1159,7 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 
 	switch {
 	case found && head != sha:
-		return xerrors.Wrapf(errLineHead, "%s の先頭 期待 %s・観測 %s", line, sha, head)
+		return xerrors.Wrapf(errLineHead, lineHeadFormat, line, sha, head)
 	case found && def == line:
 		return verifyLine(r, repo, line, sha)
 	case found:
@@ -1190,7 +1207,7 @@ func advanceLine(r runner, decl branchdecl.Branches, repo, base, sha, line strin
 
 // verifyAsset は、Release に添えた記録を読み戻し、判定した記録 want と同じであることを確かめる。
 func verifyAsset(r runner, repo, tag string, want []byte) error {
-	got, err := r.output("gh", "release", "download", tag, "--repo", repo, "--pattern", recordAsset, "--output", "-")
+	got, err := r.output("gh", "release", "download", tag, flagRepo, repo, "--pattern", recordAsset, "--output", "-")
 	if err != nil {
 		return err
 	}
@@ -1246,12 +1263,12 @@ func resumeTag(r runner, tag string) error {
 		return xerrors.Wrap(errResumeNoTag, tag)
 	}
 
-	shaOut, err := r.output("git", "rev-parse", "--verify", tag+"^{commit}")
+	shaOut, err := r.output("git", cmdRevParse, flagVerify, tag+"^{commit}")
 	if err != nil {
 		return err
 	}
 
-	treeOut, err := r.output("git", "rev-parse", "--verify", tag+"^{tree}")
+	treeOut, err := r.output("git", cmdRevParse, flagVerify, tag+"^{tree}")
 	if err != nil {
 		return err
 	}
