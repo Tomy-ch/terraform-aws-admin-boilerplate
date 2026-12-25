@@ -67,30 +67,43 @@ func (s Store) stage(w Window, name string, at time.Time) error {
 		return xerrors.Wrap(ErrStore, "乱数を読めません")
 	}
 	session := stagedSession + w.Agent + "." + w.SessionID
-	if err := os.MkdirAll(filepath.Join(s.Repo, "tmp", filepath.Join(stagedPath...), session), 0o700); err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きの場所を作れません")
+	file := strconv.FormatInt(at.UnixMilli(), 10) + "." + name + "." + hex.EncodeToString(b)
+	// 開いてから置くまでの間に、回収が空の session を消すことがあるので、やり直す。
+	for range 3 {
+		if err = s.place(session, file, "-\t-\n\n"+from+"\n"); err == nil {
+			return nil
+		}
 	}
-	dir, err := s.openStaged(session)
+	return xerrors.Wrap(ErrStore, "一時置きに書けません")
+}
+
+// place は、一時置きの session に、中身 body のファイル file を置きます。書きかけを読ませないよう、読む側が読み飛ばす
+// 名前で書いてから置く。
+func (s Store) place(session, file, body string) error {
+	if err := os.MkdirAll(filepath.Join(s.Repo, "tmp"), 0o700); err != nil {
+		return err
+	}
+	dir, err := s.openStaged(func(parent *os.Root, name string) (*os.Root, error) {
+		if err := parent.Mkdir(name, 0o700); err != nil && !os.IsExist(err) {
+			return nil, err
+		}
+		return openDir(parent, name)
+	}, session)
 	if err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
+		return err
 	}
 	defer func() { _ = dir.Close() }()
-	file := strconv.FormatInt(at.UnixMilli(), 10) + "." + name + "." + hex.EncodeToString(b)
-	// 書きかけを読ませないよう、読む側が読み飛ばす名前で書いてから置く。
-	if err := dir.WriteFile("."+file, []byte("-\t-\n\n"+from+"\n"), 0o600); err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きに書けません")
+	if err := dir.WriteFile("."+file, []byte(body), 0o600); err != nil {
+		return err
 	}
-	if err := dir.Rename("."+file, file); err != nil {
-		return xerrors.Wrap(ErrStore, "一時置きに置けません")
-	}
-	return nil
+	return dir.Rename("."+file, file)
 }
 
 // collect は、置き場のロックを持って呼びます。移すのは、この checkout が置いた打刻だけです。tmp が別のリポジトリと同じ
 // 場所を指すことがあるので、別の checkout の打刻は触らずに残します。置いた checkout か打刻を読めないファイルも残し、
 // ErrStaged で知らせます。
 func (s Store) collect() error {
-	root, err := s.openStaged()
+	root, err := s.openStaged(openDir)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -98,15 +111,15 @@ func (s Store) collect() error {
 		return xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
 	}
 	defer func() { _ = root.Close() }()
-	sessions, err := list(root)
-	if err != nil || len(sessions) == 0 {
-		return err
+	sessions, listErr := list(root)
+	if len(sessions) == 0 {
+		return listErr
 	}
 	c, err := s.newCollector()
 	if err != nil {
 		return err
 	}
-	var errs []error
+	errs := []error{listErr}
 	for _, name := range sessions {
 		agent, session, ok := strings.Cut(strings.TrimPrefix(name, stagedSession), ".")
 		if !strings.HasPrefix(name, stagedSession) || !ok || !slices.Contains(Agents, agent) || !sessionID.MatchString(session) {
@@ -149,10 +162,7 @@ func (s Store) newCollector() (collector, error) {
 // session は、session の一時置き dir の打刻を移します。
 func (c collector) session(dir *os.Root, session string) error {
 	files, err := list(dir)
-	if err != nil {
-		return err
-	}
-	bad := false
+	bad := err != nil
 	for _, file := range files {
 		from, err := stagedFrom(dir, file)
 		if err == nil && from != c.from {
@@ -205,11 +215,11 @@ func stagedFrom(dir *os.Root, file string) (string, error) {
 	defer func() { _ = f.Close() }()
 	// symlink をたどって開いたものは、調べたものと同じにならない。
 	after, err := f.Stat()
-	if err != nil || !os.SameFile(before, after) {
+	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
 		return "", ErrStaged
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxStagedSize))
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(f, maxStagedSize+1))
+	if err != nil || len(data) > maxStagedSize {
 		return "", ErrStaged
 	}
 	lines := strings.Split(string(data), "\n")
@@ -219,16 +229,16 @@ func stagedFrom(dir *os.Root, file string) (string, error) {
 	return lines[stagedLines-1], nil
 }
 
-// openStaged は、checkout の一時置きの下の場所 rest を開きます。sandbox の中から書ける場所を、外で動く hook が読んで
+// openStaged は、checkout の一時置きの下の場所 rest を、1段ずつ step で開きます。sandbox の中から書ける場所を、外で動く hook が読んで
 // 消すので、tmp より下の symlink はたどりません。tmp 自身は、利用者が別の場所へ向けることがあるのでたどります。
-func (s Store) openStaged(rest ...string) (*os.Root, error) {
+func (s Store) openStaged(step func(*os.Root, string) (*os.Root, error), rest ...string) (*os.Root, error) {
 	dir, err := os.OpenRoot(filepath.Join(s.Repo, "tmp"))
 	for _, name := range append(slices.Clone(stagedPath), rest...) {
 		if err != nil {
 			return nil, err
 		}
 		parent := dir
-		dir, err = openDir(parent, name)
+		dir, err = step(parent, name)
 		_ = parent.Close()
 	}
 	return dir, err
@@ -253,18 +263,23 @@ func openDir(parent *os.Root, name string) (*os.Root, error) {
 	return dir, nil
 }
 
-// list は、dir の直下の、書きかけでない名前を、上限の数まで順に返します。
+// list は、dir の直下の、書きかけでない名前を順に返します。上限の数を超えれば、読めた名前に ErrStaged を添えます。
 func list(dir *os.Root) ([]string, error) {
 	f, err := dir.Open(".")
 	if err != nil {
 		return nil, xerrors.Wrap(ErrStore, "一時置きの場所を開けません")
 	}
 	defer func() { _ = f.Close() }()
-	names, err := f.Readdirnames(maxStaged)
+	names, err := f.Readdirnames(maxStaged + 1)
 	if err != nil && !xerrors.Is(err, io.EOF) {
 		return nil, xerrors.Wrap(ErrStore, "一時置きの一覧を読めません")
 	}
+	if len(names) > maxStaged {
+		names, err = names[:maxStaged], ErrStaged
+	} else {
+		err = nil
+	}
 	names = slices.DeleteFunc(names, func(n string) bool { return strings.HasPrefix(n, ".") })
 	slices.Sort(names)
-	return names, nil
+	return names, err
 }

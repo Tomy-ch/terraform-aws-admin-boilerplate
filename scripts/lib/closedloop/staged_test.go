@@ -1,6 +1,7 @@
 package closedloop
 
 import (
+	"crypto/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/testenv"
+	"scripts/lib/xerrors"
 )
 
 // minute は、t0 から m 分のミリ秒。
@@ -106,6 +108,31 @@ func TestStore_stage(t *testing.T) {
 		assert.Len(t, w.Marks["commitAt"], 2)
 		assert.NotZero(t, w.Closed)
 		assert.NoDirExists(t, sessionDir(st, "s1"))
+	})
+	t.Run("回収と並んで置いても、打刻は1つも失われない", func(t *testing.T) {
+		t.Parallel()
+		st := opened(t)
+		w := windows(t, st)[0]
+		done := make(chan error, 1)
+		go func() {
+			writer := st
+			writer.Rand = rand.Reader
+			var err error
+			for i := range 300 {
+				err = xerrors.Join(err, writer.stage(w, "commitAt", t0.Add(time.Duration(i)*time.Second)))
+			}
+			done <- err
+		}()
+		for running := true; running; {
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+				running = false
+			default:
+			}
+			require.NoError(t, st.Collect())
+		}
+		assert.Len(t, windows(t, st)[0].Marks["commitAt"], 300)
 	})
 	t.Run("一時置きの場所を作れなければ ErrStore", func(t *testing.T) {
 		t.Parallel()
@@ -278,6 +305,11 @@ func Test_stagedFrom(t *testing.T) {
 	from, err := stagedFrom(dir, "ok")
 	require.NoError(t, err)
 	assert.Equal(t, "/repo", from)
+	full := "-\t-\n" + strings.Repeat("x", maxStagedSize-len("-\t-\n\n/repo\n")) + "\n/repo\n"
+	require.NoError(t, os.WriteFile(filepath.Join(path, "full"), []byte(full), 0o600))
+	_, err = stagedFrom(dir, "full")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(path, "over"), []byte(full+"x"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(path, "relative"), []byte("-\t-\n\nrepo\n"), 0o600))
 	require.NoError(t, os.Symlink("ok", filepath.Join(path, "link")))
 	fifo := filepath.Join(path, "fifo")
@@ -288,7 +320,7 @@ func Test_stagedFrom(t *testing.T) {
 	time.AfterFunc(10*time.Second, func() { _ = writer.Close() })
 	_, err = writer.WriteString("-\t-\n\n/repo\n")
 	require.NoError(t, err)
-	for _, name := range []string{"relative", "link", "fifo", "none"} {
+	for _, name := range []string{"over", "relative", "link", "fifo", "none"} {
 		_, err := stagedFrom(dir, name)
 		require.ErrorIs(t, err, ErrStaged, name)
 	}
@@ -297,18 +329,35 @@ func Test_stagedFrom(t *testing.T) {
 func TestStore_openStaged(t *testing.T) {
 	t.Parallel()
 	st := newTestStore(t)
-	_, err := st.openStaged()
+	_, err := st.openStaged(openDir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, os.MkdirAll(sessionDir(st, "s1"), 0o700))
-	dir, err := st.openStaged("session.claude.s1")
+	dir, err := st.openStaged(openDir, "session.claude.s1")
 	require.NoError(t, err)
 	require.NoError(t, dir.Close())
 	loop := filepath.Join(st.Repo, "tmp", "closed-loop")
 	require.NoError(t, os.Rename(loop, filepath.Join(st.Repo, "tmp", "moved")))
 	require.NoError(t, os.Symlink("moved", loop))
-	_, err = st.openStaged()
+	_, err = st.openStaged(openDir)
 	require.ErrorIs(t, err, ErrStore, "tmp より下の symlink はたどらない")
 	require.ErrorIs(t, st.Collect(), ErrStore)
+}
+
+func TestStore_place(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	require.NoError(t, st.place("session.claude.s1", "a", "x"))
+	data, err := os.ReadFile(filepath.Join(sessionDir(st, "s1"), "a"))
+	require.NoError(t, err)
+	assert.Equal(t, "x", string(data))
+	st = newTestStore(t)
+	elsewhere := filepath.Join(st.Repo, "tmp", "elsewhere")
+	require.NoError(t, os.MkdirAll(elsewhere, 0o700))
+	require.NoError(t, os.Symlink("elsewhere", filepath.Join(st.Repo, "tmp", "closed-loop")))
+	require.Error(t, st.place("session.claude.s1", "a", "x"))
+	entries, err := os.ReadDir(elsewhere)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "symlink の先には何も作らない")
 }
 
 func Test_openDir(t *testing.T) {
@@ -348,6 +397,7 @@ func Test_list(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(path, "x"+strconv.Itoa(i)), nil, 0o600))
 	}
 	names, err = list(dir)
-	require.NoError(t, err)
+	require.ErrorIs(t, err, ErrStaged)
 	assert.LessOrEqual(t, len(names), maxStaged)
+	assert.NotEmpty(t, names, "読めた分は返す")
 }
