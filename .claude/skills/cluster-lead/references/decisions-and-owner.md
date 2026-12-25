@@ -2,7 +2,7 @@
 
 Details for `/cluster-lead` §3 and §8. What counts as a stop point or trip-wire is owned by `AGENTS.md` *Where you may
 stop*. This file holds the procedure for gathering judgments inside the cluster, raising them to the owner, and
-recording them.
+recording them. `local.md` is `.claude/skills/cluster-bootstrap/references/local.md`.
 
 ## 1. Raising to the owner
 
@@ -70,15 +70,13 @@ wording below. Do not write the role words lead or worker (`統括`, `worker`) (
 
 ## 3. The owner's manual steps
 
-- **Reads are the lead's; writes are the owner's.** The lead runs and records confirmations that a read-only profile
-  covers (`*-check` entry points, describe and get reads). If the owner is running the same thing at the moment, do not
-  overlap. What goes to the owner: write entry points (the writes of `setup-*`), anything that needs break-glass,
-  anything that needs eyes, and applying GitHub settings.
-- The read SSO session expires in about a day. When reads stop working, ask the owner to log in.
+- **What the owner does, what the lead reads, and how to hand a command to the owner's terminal are in `local.md` *Owner's
+  manual steps*.** The lead runs and records the confirmations it gives to the lead. If the owner is running the same thing
+  at the moment, do not overlap. Anything that needs eyes goes to the owner.
 - Before running, confirm the tree you run in is on the latest line. Running a confirmation command in an old tree
   judges with old checks.
 - **Hand the procedure over as steps of one command each.** Do not have the owner copy a runbook's command sequence.
-  Align with an existing make entry point where possible. If the lead keeps a helper outside the repository that
+  Align with an existing entry point of the repository where possible. If the lead keeps a helper outside the repository that
   collects the steps, keep to the following.
   - For a step that runs make or a tool, first align the owner's local tree with the origin line (is the working tree
     clean → switch to the line → `--ff-only` → HEAD matches origin). Even if the premise is checked against origin's
@@ -86,22 +84,18 @@ wording below. Do not write the role words lead or worker (`統括`, `worker`) (
   - If the steps are dispatched with case, confirm the added step comes before `*)` (unknown step), and run it once by
     the added step's name to see that it is reached. Neither `bash -n` nor the usage display catches this mistake.
   - Shell quirks (a variable right before full-width characters, zsh word splitting) are in
-    `.claude/skills/cluster-worker/references/local-checks.md` §8.
+    `.claude/skills/cluster-worker/references/shell.md`.
   - For a step that temporarily rewrites a setting, read back only the values touched and confirm them.
   - Do not judge success or failure on a specific line of make output. A bug in the recipe that prints that line makes
     the judgment impossible.
-- **The owner's terminal may be fish.** Hand over a single line that also works as is in fish (do not rely on shell
-  variable assignment or the `VAR=値 cmd` form; put `env` in front for temporary environment variables).
 - A command run from `!` in the Claude screen cannot answer prompts (`read`) or typed input, and is cancelled. Guide the
   owner to run steps that need typed input in the owner's own terminal. A confirmation-only step can be fed with
   `printf 'y\n' |`.
 - When copying a value (a digest and the like) from a log into an env file, do not pass it through the substitution
-  that masks 12-digit numbers (it also masks digit runs inside the value and breaks it). Write the value directly to the
+  that masks the values of `local.md` *Public-text patterns* (it also masks matching runs inside the value and breaks it). Write the value directly to the
   file, and show only its length on screen.
-- Even if the owner says the break-glass credentials "may be used", do not use them. Tell the owner that read-only is
-  enough for reads, and recommend closing the unused session.
 - Do not let a worker touch git in the owner's main checkout. If it happens, do not have it check out anything to put
-  it back either (checking out a protected branch is trip-wire 7); tell the owner.
+  it back either (checking out a protected branch is a trip-wire); tell the owner.
 - The lead cannot send to a Codex thread. Give the owner a question text that can be pasted as is (how far it should be
   answered, with paths and versions), keep the gist of the reply in the lead's `tmp/`, and give the worker the path.
 - File issues in other repositories only when the owner asks. Confirm the default branch with
@@ -118,12 +112,12 @@ owner returns.
 
 **What the proxy may decide is only "Everything else" in `AGENTS.md` *Where you may stop* — what was left to agent
 judgment in the first place.** Proxying is an operation that records those judgments so the owner can overturn them;
-it is not an operation that passes the human gates (constraint 2 of `AGENTS.md`, *Stop points*, *Trip-wires*,
+it is not an operation that passes the human gates of `AGENTS.md` (*Stop points*, *Trip-wires*,
 *Protected documents*) in the owner's place. The following are decided neither by the proxy's recommendation nor by
 another model's recommendation; **always wait for the owner to return**.
 
 - Changing the content of an Accepted ADR (whether widening or narrowing) and changing the wording of `AGENTS.md`
-- Resolving a disagreement between two sources that claim authority (trip-wire 5)
+- Resolving a disagreement between two sources that claim authority
 - The other stop points and trip-wires (the list is in `AGENTS.md` *Where you may stop*)
 
 The procedure is as follows.
@@ -132,20 +126,20 @@ The procedure is as follows.
    what was decided, what the owner should choose on return, what was handed out, and the commands to run.
 2. Decide "Everything else" judgments on the recommendation. For anything where recommendations split, the grounds are
    weak, or the official documents disagree, give the material to another company's model (Codex; the procedure is
-   `.claude/skills/impl-review/references/codex-run.md`), have it produce a recommendation, and use that as material
+   in `local.md` *Reviews*), have it produce a recommendation, and use that as material
    for the judgment. Codex cannot open external pages, so give it the official source text the lead opened and copied.
    Read facts in the tree yourself, or confirm them with a verifier.
 3. **Do not decide on a worker's summary alone. Open the source text before deciding.**
 4. Examples of what the proxy may decide: a plan's premises, choices within implementation scope (those that change no
    ADR wording, public contract, safe-side setting or cost-bearing setting), the **order** of merges and promotions.
    Write what was decided in the PR body as `代理の判断` so the returning owner can overturn it. Deciding the order is
-   not approving the promotion. Opening and merging a promotion PR (applying to a real environment) is limited to envs
-   the owner approved before stepping away; other envs wait until the owner returns.
+   not approving the promotion. Opening and merging a promotion PR is limited to destinations
+   the owner approved before stepping away; other destinations wait until the owner returns.
 5. What waits (stop only that one item and move the rest forward): in addition to the list above, reads run with the
-   owner's permissions, local apply, applying protection settings, irreversible operations, changes that weaken the
-   safe side or widen conditions, destroying resident resources, and filing issues. A worker may draft ADR wording, but
+   owner's permissions, what `local.md` *Owner's manual steps* leaves to the owner, irreversible operations, changes that
+   weaken the safe side or widen conditions, and filing issues. A worker may draft ADR wording, but
    commit it only after the owner's approval.
-6. Apply, break-glass and bypassing protection are not done under proxy either.
+6. What `local.md` *Owner's manual steps* leaves to the owner, and bypassing protection, are not done under proxy either.
 7. What the proxy decided goes to workers under `統括の判断`, marked `代理の判断` so the PR body carries it (§2), and never under the owner's heading. A worker window may refuse to
    treat it as a substitute for the owner's approval (holding back an
    ADR commit, the permission check refusing a suppression edit). That is correct handling, so do not force it through.

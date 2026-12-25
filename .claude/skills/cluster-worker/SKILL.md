@@ -1,7 +1,7 @@
 ---
 name: cluster-worker
 description: >-
-  How a worker session in an agent cluster works under the lead (統括) — what the worker owns (implement, test, arrange reviews, commit, push its own feature branch, open the PR, chase CI until green) versus what only the lead does (merge, promotion, decisions), the 「`merge 可`」 report, how to raise a decision to the lead instead of the owner, local checks versus CI, the /compact summary at seams, preparing its worktree for removal by the lead, and returning know-how when the lead collects it. Its `references/` carry this repository's hands-on know-how by area (git and PRs, checks, reviews, ADR and docs, AWS and Terraform, promotion compatibility) and are also valid reading for a single session outside any cluster. Load it first in every worker window, right after the window starts and again after every /compact. Use on 「worker として着手」「`merge 可`を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
+  How a worker session in an agent cluster works under the lead (統括): implementing, reviews, commit, push of its own branch, the PR and its CI until green, while merge, promotion and decisions stay with the lead. It covers the `merge 可` report, raising a decision to the lead instead of the owner, the /compact summary, worktree cleanup and returning know-how. Its `references/` hold hands-on know-how and are valid reading outside a cluster too. Load it first in every worker window, and again after every /compact. Use on 「worker として着手」「merge 可を返す」「CI が落ちた」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or as the procedure of a single-session run (`impl-issue`).
 argument-hint: "統括: <統括の窓の名前> / 委任: <所有者の文>"
 ---
 
@@ -10,24 +10,25 @@ argument-hint: "統括: <統括の窓の名前> / 委任: <所有者の文>"
 This is how a worker operates under the lead. How the lead runs the cluster is owned by `/cluster-lead`. Startup and the
 owner's standing answers are owned by `/cluster-bootstrap`. The rules of `AGENTS.md` and the ADRs are not restated here.
 
-`references/` holds the hands-on practice accumulated while working in this repository. A single window outside a
+`local.md` is `.claude/skills/cluster-bootstrap/references/local.md`, which holds what is specific to this
+repository (how to read it is at the top of `/cluster-bootstrap`).
+
+`references/` holds the hands-on practice accumulated in work. A single window outside a
 cluster may read it too (practice specific to the cluster lives only in this SKILL.md).
 
 | File | Contents |
 | --- | --- |
 | `.claude/skills/cluster-worker/references/git-pr.md` | branch, commit, push, PR body, chasing CI, merging in the release line, gh quirks |
-| `.claude/skills/cluster-worker/references/local-checks.md` | choosing local checks, and the pitfalls of tools, lint, tests and the shell |
 | `.claude/skills/cluster-worker/references/review.md` | impl and test reviews, Codex, where to stop the rounds, records |
-| `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR wording, issue drafts, public text, release notes |
-| `.claude/skills/cluster-worker/references/local-aws-terraform.md` | pitfalls of Terraform, IAM, Policy Test and AWS reads |
-| `.claude/skills/cluster-worker/references/local-promotion-compat.md` | changes that touch the promotion admission, egress, or the CI entry registry |
+| `.claude/skills/cluster-worker/references/shell.md` | quirks of the shell and command-line tools |
+| The files of `local.md` *Local files* | what is specific to this repository: its checks, documents, technology and promotion |
 
 ## Contract
 
 | | |
 | --- | --- |
 | **Owns** | implementation, tests, arranging reviews, commit, push to its own feature branch, opening the PR, chasing the PR's CI, merging in the release line, reporting to the lead, the steps before its own worktree is cleaned up (the lead removes it) |
-| **Never** | merge, promotion, push to the release line or a deployment branch, deciding a stop point itself, asking the owner directly, writing to AWS, apply, break-glass |
+| **Never** | merge, promotion, push to the release line or a deployment branch, deciding a stop point itself, asking the owner directly, what `local.md` *Owner's manual steps* leaves to the owner |
 | **Starts when** | right after the window starts, and after each /compact |
 | **Stops when** | a decision is needed (raise it to the lead), or a trip-wire is hit (stop and go to the lead; the lead raises it to the owner) |
 
@@ -71,7 +72,7 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 
 1. **Cut a working branch** (when you receive an assignment). The worktree is handed over detached. Cut it as in
    `/impl-issue` Step 2 (name it `feature/<n>-<slug>`; do not use a name that matches the protected patterns —
-   `.github/settings/branches.json`). Make the first push explicit with `-u origin <branch>`.
+   `local.md` *Names*). Make the first push explicit with `-u origin <branch>`.
 2. **Plan.** If the way of working calls for a plan, build it with `/impl-issue` and get the lead's approval (the lead
    decides whether to raise it to the owner).
 3. **Implement** → local checks (§6) → `/settle-comments` (the last step of implementing; run it with the arguments
@@ -85,16 +86,9 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 7. **Chase CI.** When it fails, read the cause from the failed step's log, fix it, and push again. Do not make the
    lead investigate.
 8. **When it is green, send "merge 可"** (§3). Do not merge.
-9. **When the lead answers `merge 済`**, stamp the merge, then write the hand-off comment (`/cluster-bootstrap` §2).
-   `/impl-issue` stamps it right after its own merge, which does not happen here.
-
-   ```sh
-   make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
-   ```
-
-   Do both once per PR, at its first `merge 済`, and note it in the run record. A withdrawal that crosses the merge can bring
-   the word twice, and each stamp adds a time. The stamp goes into the current window. If this window was compacted by hand, cleared or replaced after the PR was
-   opened, do not stamp: the merge would be filed under other work.
+9. **When the lead answers `merge 済`**, do what `local.md` *Stamp after the merge* says, then write the hand-off comment
+   (`/cluster-bootstrap` §2). Do both once per PR, at its first `merge 済`, and note it in the run record. A withdrawal that
+   crosses the merge can bring the word twice.
 
 Answer the questions that `/commit`, `/submit-pr`, `/impl-review`, `/test-review` and `/settle-comments` ask the user
 as `/cluster-bootstrap` §2 handles them — proceed with the cluster default, or with the standing answer listed in line 4 of the
@@ -129,13 +123,13 @@ gh pr checks <PR> --json name,state,link
 - **Read the CI verdict from a freshly fetched list.** The end of `gh pr checks --watch` is not a verdict (it can
   return exit 0 while dropping failed rows) — use `--watch` only to wait. Green means zero FAILURE, CANCELLED and
   PENDING.
-- **The rule for a cancelled sibling run** (`/cluster-lead` §4 points to the same rule): when two PR Gate runs start on
+- **The rule for a cancelled sibling run** (`/cluster-lead` §4 points to the same rule): when two runs of the PR's checks start on
   the same head and one is cancelled, the cancelled run's rows (CANCELLED, and the gate FAILURE that follows it) stay
-  in the list. If the latest PR Gate run for the head SHA is success and the only remaining red is the cancelled run's
+  in the list. If the latest run of the PR's checks for the head SHA is success and the only remaining red is the cancelled run's
   rows, the worker sends `merge 可` as green and writes both run IDs. The worker does not re-run the cancelled run. If
   those rows keep the PR BLOCKED, the lead decides (the lead re-runs it, or asks the owner if the lead cannot).
 - For skips, confirm by name that the checks the diff touches passed, not by count.
-- Read the tool findings posted as PR comments (Trivy and others). Findings can remain even when the check passes.
+- Read the tool findings posted as PR comments (`local.md` *Checks and load* names the tools). Findings can remain even when the check passes.
 - If `mergeStateStatus` is UNKNOWN, wait and read it again.
 
 ```text
@@ -144,7 +138,8 @@ CI: SUCCESS=<n> SKIPPED=<n> FAILURE・PENDING 0 / CANCELLED <0 か「取り消�
 issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 レビュー: impl <範囲・モデル・指摘 <n> 件・直した <n> 件 | 省略> / test <同じ形 | 省略 | 対象なし（テストの変更が無い）> / 省いた理由: <無ければ「無し」> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
-順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
+順: <「#N の merge の後」など。無ければ省く>
+<local.md の「merge 可」に足す行。無ければ省く>
 ```
 
 The lead answers with the PR number and one of three words. **None of them is an instruction to push.**
@@ -158,8 +153,7 @@ The lead answers with the PR number and one of three words. **None of them is an
 To change something after reporting, send `#<PR>（worker<N>）: 取り下げ（<理由>）` and wait for `差し戻し`. Until it arrives, the
 PR can still be merged at the reported head without your change.
 
-Write the admission item on the last line when you touched a file that the promotion admission reads
-(`.claude/skills/cluster-worker/references/local-promotion-compat.md`).
+The last line is the one `local.md` *Lines added to the merge report* gives, in the cases it names.
 
 ## 4. Raising a decision to the lead
 
@@ -217,18 +211,17 @@ Write the admission item on the last line when you touched a file that the promo
 
 ## 6. Checks and load
 
-- **Locally, check only the changed parts, on the host.** Leave the full lint and test runs, and anything run through
-  docker, to CI.
-- **Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). Add `RUNNER_MODE=host`. An ai- target
-  prints nothing on success, so read findings and counts from the logs under `tmp/ai-logs/`. Call targets whose output
-  is itself the value bare.
-- **Run at most one heavy check (opa, conftest, terraform test, go test) and one Codex run at a time per window.** Run
+- **Locally, check only the changed parts.** Leave the full lint and test runs to CI.
+- How to call the checks, where they run, which ones are heavy, and what else is left to CI are in `local.md` *Checks and
+  load*.
+- **Run at most one heavy check and one Codex run at a time per window.** Run
   mutation checks serially. When a subagent runs heavy checks, write the same limit into its instructions.
-- In a session whose tool versions differ from the `mise.toml` declaration, do not run local verification; leave it to
+  Use the resources of `local.md` *Serial resources* from one window at a time.
+- In a session whose tool versions differ from the repository's declaration, do not run local verification; leave it to
   CI. Do not install or uninstall anything.
 - In the report, list the checks you ran locally separately from those left to CI. Do not write "all hooks passed".
 - The light checks to run before handing back the head, and the pitfalls per area, are in
-  `.claude/skills/cluster-worker/references/local-checks.md`.
+  the files of `local.md` *Local files*.
 
 ## 7. Public text
 
@@ -236,20 +229,19 @@ PRs, issues and commits are public surfaces. This section is where the public-te
 files point here).
 
 - Write in Japanese (`AGENTS.md` *Language*).
-- **Do not write the words `統括` or `worker`, or any 12-digit number** (only this family of cluster skills and their PRs are
-  exempt). Before publishing, run `rg -n '統括|worker'` and `rg '\b[0-9]{12}\b'` and get zero hits. This holds even
-  when the number is not an account ID, such as a job ID. Refer by run ID (11 digits), date, or count. Local records
-  (`tmp/`) may keep them.
-- **Scan the lines you added for 12-digit numbers too, before the push.** The commit itself is public, and a real ID in a
-  file passes a scan of the messages only. Scan every commit, not the final diff: an ID added in one commit and removed in
+- **Do not write the words `統括` or `worker`, or anything that matches `local.md` *Public-text patterns*** (only this family
+  of cluster skills and their PRs are exempt). Before publishing, run `rg -n '統括|worker'` and `rg` with each of those
+  patterns, and get zero hits. Local records (`tmp/`) may keep them.
+- **Scan the lines you added for those patterns too, before the push.** The commit itself is public, and a real value in a
+  file passes a scan of the messages only. Scan every commit, not the final diff: a value added in one commit and removed in
   the next is still pushed. `--remerge-diff` shows what a merge commit added while resolving conflicts, which `-p` alone
   leaves out.
 
   ```sh
-  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '\b[0-9]{12}\b'
+  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '<探す語>'
   ```
 
-  Zero hits mean nothing unless the first command printed a SHA. The only hits that may stay are example IDs the tree
+  Zero hits mean nothing unless the first command printed a SHA. The only hits that may stay are example values the tree
   already uses in fixtures; look at each one. For any other hit, restack
   (`.claude/skills/cluster-worker/references/git-pr.md` §2).
 - Write the source of a decision in the fixed wording
@@ -262,9 +254,9 @@ files point here).
 When you hand back the head, when the lead tells you of a merge, and when the assignment changes, end the reply with
 one block that the owner can paste into /compact in that window. A window cannot run /compact itself.
 
-**From opening the PR until `merge 済`, do not ask for a /compact, and write 「貼るのは merge の後」 above the block.** A manual
-compaction switches the observation window (ADR-0703 decision 4), so the PR and its merge would land in two windows.
-Automatic compaction does not switch it; the run record (§1) covers what it drops. Outside that span, each window may decide
+**From opening the PR until `merge 済`, do not ask for a /compact, and write 「貼るのは merge の後」 above the block.** The
+reason is in `local.md` *Stamp after the merge*; where that section says `無し`, this rule does not apply. Automatic
+compaction may happen in that span; the run record (§1) covers what it drops. Outside that span, each window may decide
 to compact at a seam in the work.
 
 ```text
@@ -301,12 +293,11 @@ removes the worktree and the branch — the worker is inside its own worktree, s
    git status --short --ignored
    ```
 
-   List in the report what remains untracked (the tool workspace `.mise/`, a `tmp/` you have finished copying, and so
+   List in the report what remains untracked (a tool workspace, a `tmp/` you have finished copying, and so
    on).
-3. Delete the network of that worktree's compose project (`<worktree-name>_default`). Do not prune, which would also
-   delete other windows' networks.
-4. Report to the lead the state of the records, the results of the confirmation, what remains, and the network you
-   deleted. The lead removes the worktree and the branch.
+3. Do the steps of `local.md` *Steps added to the cleanup*.
+4. Report to the lead the state of the records, the results of the confirmation, what remains, and what you did
+   in step 3. The lead removes the worktree and the branch.
    - The state of the records is one of two: `退避完了（<写した先>）` or `保存対象なし`. If the copy is waiting for a permission
      confirmation or failed, it is neither; report exactly that.
 5. **After reporting `退避完了` or `保存対象なし`, write nothing in that worktree and run no command there**, unless the lead
@@ -318,5 +309,5 @@ removes the worktree and the branch — the worker is inside its own worktree, s
 - A PR exists, CI is green on a freshly fetched list, and the body has the impl and test review records (or
   "省略と見積もり") and the difficulty and model.
 - Commits after the last review have been reviewed.
-- The public-text scan has zero hits, and the scan of the added lines has none but example IDs (§7). The wording of decision sources is correct.
+- The public-text scan has zero hits, and the scan of the added lines has none but example values (§7). The wording of decision sources is correct.
 - "merge 可" was sent with the confirmed head SHA and the CI counts, and the /compact block was given.

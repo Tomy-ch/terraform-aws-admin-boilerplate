@@ -1,18 +1,18 @@
 # git and PRs (worker)
 
 This is the detail of `/cluster-worker` §2 and §3. The prohibitions (force push, rebase, push after amend, checkout of a
-protected branch) are owned by `AGENTS.md` *Git conventions*. The commit message check is owned by
-`commitlint.config.js`. How to call make targets (the ai- form, and reading counts from the log because it prints nothing
-on success) is owned by the opening of `.claude/skills/cluster-worker/references/local-checks.md`.
+protected branch) are owned by `AGENTS.md` *Git conventions*. How to call the
+repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
+`.claude/skills/cluster-bootstrap/references/local.md`).
 
 ## 1. Branches and worktrees
 
-- Cut the branch from the current origin release line (`make base-branch`). Before using an old branch that has been
+- Cut the branch from the current origin release line (`local.md` *Names*). Before using an old branch that has been
   waiting, merge the release line into it again.
 - When you cut a follow-up PR in the same worktree, do not make a protected branch its upstream.
 
   ```sh
-  git switch --no-track -c <新しい branch> "origin/$(make -s base-branch)"
+  git switch --no-track -c <新しい branch> "origin/<線>"
   git push -u origin <新しい branch>
   ```
 
@@ -20,8 +20,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - Under worktree isolation, compound git commands that cd into another worktree, and `git worktree add`, are blocked.
   Either move into the tree with the EnterWorktree path and split the work into single commands, or leave isolation
   (ExitWorktree with keep) and run `git worktree add -b <branch> <path> origin/<line>` → `git branch --unset-upstream`.
-- Running `git fetch origin` for everything while a promotion is running can make the deployment branch ref fail with
-  "cannot lock ref", and the following `make base-branch` can then return empty. Fetch only the lines you need.
+- Fetch only the lines you need.
 - When you copy a worktree with `rsync` or similar, `.git` is a one-line file pointing at the gitdir, so git operations
   inside the copy rewrite **the original worktree's index**. Remove `.git` when copying (run `git init` in the copy if
   it needs git). For checks that need a copy of the tree, build it with `git archive HEAD | tar -x -C <destination>`.
@@ -35,7 +34,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   closes on merge into the default branch. Move the number to the end ("Fix: …の…（#N）"). Do not write `Closes #N` in
   the commit body either; write `Refs #N`. Only `Closes` in the PR body closes an issue.
 - Keep the default subject for a merge commit that merges in the release line
-  (`git commit --no-verify --no-edit`). commitlint rejects a home-made subject such as `Merge: …` as a type. Put extra
+  (`git commit --no-verify --no-edit`). The commit message check rejects a home-made subject such as `Merge: …` as a type. Put extra
   fixes made inside the merge in the body, or in a separate typed commit.
 - **`git mv` puts the move in the index, and a plain `git commit` takes the whole index.** If you `git add` another path and
   commit while a move is staged, the move goes into that commit too. When you split commits by path, use
@@ -54,9 +53,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 
 ## 3. Push
 
-- Push with `RUNNER_MODE=host git push -u origin <branch>`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`);
-  if you misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are
-  not on host.
+- Push with `git push -u origin <branch>`, with the setting for hooks in `local.md` *Checks and load*.
 - **Merge in the release line before the push, and confirm `mergeable` once the PR exists** (after `/submit-pr` opens it, and
   after each later push). A PR that conflicts with its base does
   not start `pull_request` workflows, so its check list stays at zero — that is not "still waiting". Read it with
@@ -65,9 +62,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   `lefthook run pre-push > <scratchpad>/pre-push.log 2>&1`, read which stage failed, then retry. Getting it through
   without knowing why is indistinguishable from skipping the check. In the report, state that you used neither
   `--no-verify` nor `LEFTHOOK=0`, and give the log path.
-- If it fails on docker network exhaustion (`all predefined address pools have been fully subnetted`), tell the lead.
-- When deleting a remote branch, push from a worktree close to the tip of the release line (pre-push fails from the bare
-  repository at the repository root or from an old worktree. This is not a bug).
+- If it fails on something that `local.md` *Environment* lists, tell the lead.
 
 ## 4. PR body
 
@@ -93,8 +88,8 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   gh pr edit <PR> --body-file <scratchpad>/body.md
   ```
 
-- **Do not edit the title or body right after a push.** An edit starts PR Gate too, so the new head gets two runs and one is
-  cancelled; the gate can read the cancelled one and turn red (ADR-0603 decision 17). Edit before the push, or once, all
+- **Do not edit the title or body right after a push.** An edit can start the PR's checks too, so the new head gets two runs and one is
+  cancelled; the gate can read the cancelled one and turn red. Edit before the push, or once, all
   together, after the checks finish. If it turned red, follow the rule for a cancelled sibling run
   (`/cluster-worker` §3). After editing, send `merge 可` only once the new run is green.
 - Neither `gh pr view` nor `gh issue view` can use `--comments` and `--json` together. Read comments with
@@ -112,16 +107,11 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
     ```
 
   - Look at each step's conclusion first with `gh api repos/<owner>/<repo>/actions/jobs/<id>`, then pull the log.
-- Two PR Gate runs can start on the same SHA, and one is cancelled and leaves the gate red. Do not re-run by hand; judge
+- Two runs of the PR's checks can start on the same SHA, and one is cancelled and leaves the gate red. Do not re-run by hand; judge
   by the success of the latest run for the head SHA (`/cluster-worker` §3).
 - For transient failures (runner preparation failure, "error sending request" when fetching a tool, Go test flakiness),
   first see whether `gh run rerun <run> --failed` passes, then investigate the cause.
 - A skip is a check not selected by path. Confirm by name that the checks the diff touches passed, and report that.
-- When Trivy in the PR checks shows NEUTRAL with "configuration not found", it is a note that the trivy scan did not run
-  by paths and code scanning has nothing to compare against; it is not a finding. Confirm that the PR comments have no
-  findings, and write so.
-- A PR that adds a new usecase, a tree check, or a package that holds rules also needs an addition to
-  `.github/settings/release-checks.json` (`release-checks-lint` fails it by name).
 - Stop the background mechanism that waits for CI by head SHA. Rebuild it for the new head on every push.
 
 ## 6. Merging in the release line
@@ -130,7 +120,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
   them.
 - When a PR conflicts with an earlier PR in the batch and becomes DIRTY, the lead asks you to merge in.
 - After retargeting to a new release line, merge in `origin/<new-line>`. Changing the target alone leaves the merge ref
-  on the old base. Confirm that `promotion-compat` is green before sending `merge 可` again.
+  on the old base. Confirm that the checks `local.md` *Promotion* names for it are green before sending `merge 可` again.
 - If adjacent paragraphs were each deleted by the other side and by you and they conflict, delete both, normalize to a
   single blank line, and confirm with `rg` that neither wording remains.
 - If the other PR also rewrote the same item of `AGENTS.md`, take the new wording from the release line side and
@@ -141,10 +131,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - When a table on one long line conflicts, bring up the three versions with `git checkout --conflict=diff3`, split them
   at punctuation, and run `git merge-file`; this often resolves it mechanically. Do not use NUL as the split marker
   (the file is treated as binary).
-- When `docker/images-pin.toml` conflicts, take the base side with `git checkout --theirs`, then run
-  `make pin-images-resolve` (a target that cannot be wrapped in ai-, so call it bare) and `make ai-pin-images-apply`.
-  Then run `make ai-versions-check`, `make ai-egress-check` and `make ai-pin-actions-check`. Read each result from its
-  log under `tmp/ai-logs/`.
+- For a generated or resolved file that conflicts, follow `local.md` *Files to regenerate*.
 - Even without a conflict, search with `rg` whether the new entry points or tests you merged in read what your PR removed
   (declaration fields, fixtures, addresses).
 - For lines you settled as "the other PR deletes it, so resolve it by merge order", confirm after merging in that they are
@@ -156,8 +143,7 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 ## 7. Cleanup
 
 - Worktree cleanup in a cluster is `/cluster-worker` §10.
-- After `/submit-pr`, delete the network of that worktree's compose project (`<worktree-name>_default`) (Step 10 of
-  `/submit-pr`). Do not prune, which would also delete other windows' networks.
+- After `/submit-pr`, do the step that `local.md` *Steps added to the cleanup* gives for it.
 - If you stacked implementation commits before the ADR wording was approved (against the paragraph after the list in
   `/cluster-worker` §2), cut a new branch from the base, put the approved ADR commit first, then cherry-pick the
   implementation commits. Delete the old branch only after the lead agrees.
@@ -171,6 +157,4 @@ on success) is owned by the opening of `.claude/skills/cluster-worker/references
 - `env.X` in `gh ... --jq` reads only exported variables.
 - The stderr of `gh release view <missing-tag>` is exactly "release not found". `gh api --include` prints the status line on
   the first line of stdout even for 4xx.
-- Dependabot's docker-compose PRs do not write `docker/images-pin.toml`, so pin-images-check fails. Stack a commit of
-  `make pin-images-resolve` (bare) and `make ai-pin-images-apply` on the same branch (merge the base first if the branch
-  is far behind). Pushing to a Dependabot PR removes the owner's approval, so mention that in the `merge 可` report.
+- Pushing to a Dependabot PR removes the owner's approval, so mention that in the `merge 可` report.

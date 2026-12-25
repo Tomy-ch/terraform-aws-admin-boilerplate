@@ -5,24 +5,25 @@
 統括の下で動く worker の作法である。統括の回し方は `/cluster-lead`、立ち上げと所有者の常設の答えは
 `/cluster-bootstrap` が持つ。`AGENTS.md` と ADR の規則は再掲しない。
 
-`references/` は、このリポジトリで作業した中で溜まった手の動かし方である。クラスタの外の単独の窓が読んでもよい
+`local.md` は `.claude/skills/cluster-bootstrap/references/local.md` で、このリポジトリに固有のものを持つ
+（読み方は `/cluster-bootstrap` の冒頭）。
+
+`references/` は、作業の中で溜まった手の動かし方である。クラスタの外の単独の窓が読んでもよい
 （クラスタに固有の作法は、この SKILL.md の側にだけ置く）。
 
 | ファイル | 中身 |
 | --- | --- |
 | `.claude/skills/cluster-worker/references/git-pr.md` | branch・commit・push・PR の本文・CI の追い・取り込み・gh の癖 |
-| `.claude/skills/cluster-worker/references/local-checks.md` | 手元の検査の選び方と、道具・lint・テストの落とし穴、シェルの癖 |
 | `.claude/skills/cluster-worker/references/review.md` | impl と test のレビュー、Codex、回の止めどころ、記録 |
-| `.claude/skills/cluster-worker/references/local-adr-docs.md` | ADR の字面、issue の文案、公開の文面、リリースノート |
-| `.claude/skills/cluster-worker/references/local-aws-terraform.md` | Terraform・IAM・Policy Test・AWS の読み取りの落とし穴 |
-| `.claude/skills/cluster-worker/references/local-promotion-compat.md` | 昇格の受付・egress・CI の入口の登録簿に触れる変更 |
+| `.claude/skills/cluster-worker/references/shell.md` | シェルとコマンドラインの道具の癖 |
+| `local.md` *固有のファイル* が挙げるもの | このリポジトリに固有のもの: 検査・文書・技術・昇格 |
 
 ## 契約
 
 | | |
 | --- | --- |
 | **持つもの** | 実装、テスト、レビューの手配、commit、自分の feature branch への push、PR の作成、PR の CI の追いかけ、リリース線の取り込み、統括への報告、自分の worktree の片付けの前の段（外すのは統括） |
-| **しないこと** | merge、昇格、リリース線・デプロイブランチへの push、停止点の判断を自分で下す、所有者に直接訊く、AWS への書き込み・apply・break-glass |
+| **しないこと** | merge、昇格、リリース線・デプロイブランチへの push、停止点の判断を自分で下す、所有者に直接訊く、`local.md` *所有者の手作業* が所有者に残すもの |
 | **始まるとき** | 窓が起動した直後と、各 /compact の後 |
 | **止まるとき** | 判断が要る（統括へ出す）か、トリップワイヤに当たったとき（止めて統括へ。統括が所有者へ上げる） |
 
@@ -62,7 +63,7 @@
 ## 2. 流れ
 
 1. **作業 branch を切る**（割り当てを受けたとき）。worktree は detached で渡されている。切り方は `/impl-issue`
-   Step 2 のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `.github/settings/branches.json` —— に当たる
+   Step 2 のとおり（名前は `feature/<n>-<slug>`、保護対象のパターン —— `local.md` *名前* —— に当たる
    名前にしない）。初回の push は `-u origin <branch>` で明示する。
 2. **計画。** 進め方が計画を求めるなら、`/impl-issue` で計画を作り、統括の承認を受ける（所有者へ上げるかは統括が
    決める）。
@@ -73,16 +74,9 @@
    無ければ統括に訊く）。push と本文の作法は `.claude/skills/cluster-worker/references/git-pr.md` §3・§4。
 7. **CI を追う。** 落ちたら失敗した step のログから原因を読み、直して push し直す。統括に調べさせない。
 8. **緑になったら「merge 可」を送る**（§3）。merge はしない。
-9. **統括が `merge 済` を返したら**、merge を打刻し、引き継ぎのコメントを書く（`/cluster-bootstrap` §2）。`/impl-issue` は
-   自分で merge した直後に打刻するが、ここではその場面が無い。
-
-   ```sh
-   make -s closed-loop-mark NAME=mergedAt >/dev/null 2>&1 || true
-   ```
-
-   どちらも、PR ごとに最初の `merge 済` で1度だけ行い、run record に書く。取り下げと merge が行き違うと同じ語が2度届く
-   ことがあり、打刻は打つたびに時刻が増える。打刻はいまの窓に入る。PR を開いた後にこの窓を手で圧縮した、clear した、または作り直したなら、打刻しない。merge が
-   別の作業に数えられるからである。
+9. **統括が `merge 済` を返したら**、`local.md` *merge の後の打刻* のとおりに行い、引き継ぎのコメントを書く
+   （`/cluster-bootstrap` §2）。どちらも、PR ごとに最初の `merge 済` で1度だけ行い、run record に書く。取り下げと merge が
+   行き違うと同じ語が2度届くことがある。
 
 `/commit`・`/submit-pr`・`/impl-review`・`/test-review`・`/settle-comments` が利用者に訊く問いには、
 `/cluster-bootstrap` §2 の扱いで答える —— クラスタの既定か、最初の指示の4行目に載った常設の答えで進め、ほかの問いは
@@ -114,13 +108,13 @@ gh pr checks <PR> --json name,state,link
   `git merge --ff-only <sha>`。
 - **CI の判定は、取り直した一覧で読む。** `gh pr checks --watch` の終わりは判定ではない（落ちた行を落としたまま
   exit 0 を返すことがある）—— `--watch` は待つためだけに使う。FAILURE・CANCELLED・PENDING が0件なら緑。
-- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: 同じ head で PR Gate が2本起動して
+- **取り消された sibling の run の規則**（`/cluster-lead` §4 も同じ規則を指す）: 同じ head で PR の検査の run が2本起動して
   片方が取り消されると、取り消された run の行（CANCELLED と、それに連れた gate の FAILURE）が一覧に残る。head の SHA の
-  最新の PR Gate の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
+  最新の、PR の検査の run が success で、残りの赤がその取り消された run の行だけなら、worker は緑として merge 可を送り、
   両方の run ID を書く。worker は取り消された run を走らせ直さない。その行のせいで PR が BLOCKED のままなら、統括が
   決める（統括が自分で走らせ直すか、できなければ所有者に頼む）。
 - skip は件数でなく、差分が触る検査が pass かを名指しで確かめる。
-- PR のコメントに出る道具の所見（Trivy ほか）を読む。check が pass でも所見が残ることがある。
+- PR のコメントに出る道具の所見（道具の名前は `local.md` *検査と負荷*）を読む。check が pass でも所見が残ることがある。
 - `mergeStateStatus` が UNKNOWN なら、間を置いて読み直す。
 
 ```text
@@ -129,7 +123,8 @@ CI: SUCCESS=<n> SKIPPED=<n> FAILURE・PENDING 0 / CANCELLED <0 か「取り消�
 issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 レビュー: impl <範囲・モデル・指摘 <n> 件・直した <n> 件 | 省略> / test <同じ形 | 省略 | 対象なし（テストの変更が無い）> / 省いた理由: <無ければ「無し」> / 難易度とモデル: <低|通常|高>・<モデル>
 公開の文面の走査: 0件 / push: 計 <N> 回（<理由>）
-順: <「#N の merge の後」など。無ければ省く> / 受付が読む形: <足していない、根拠>
+順: <「#N の merge の後」など。無ければ省く>
+<local.md の「merge 可」に足す行。無ければ省く>
 ```
 
 統括は、PR の番号と3語のどれかで返す。**どれも push の指示ではない。**
@@ -143,7 +138,7 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 報告の後に何かを変えたいときは、`#<PR>（worker<N>）: 取り下げ（<理由>）` を送り、`差し戻し` を待つ。それが届くまでは、変更を
 含まない報告済みの head のまま merge されうる。
 
-最後の行の受付は、昇格の受付が読むファイルに触れたときに書く（`.claude/skills/cluster-worker/references/local-promotion-compat.md`）。
+最後の行は、`local.md` *merge の報告に足す行* が、挙げた場合に書かせる行である。
 
 ## 4. 判断を統括へ出す
 
@@ -193,32 +188,32 @@ issue: #<N> 判定 <完了|一部|保留>（根拠 1行）
 
 ## 6. 検査と負荷
 
-- **手元は変更箇所を host で。** 全体の lint・test と docker 経由のものは CI に任せる。
-- **make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。`RUNNER_MODE=host` を付ける。ai- は
-  成功のとき何も出さないので、所見や件数は `tmp/ai-logs/` の下のログを読む。出力そのものが値になる target は素で呼ぶ。
-- **重い検査（opa・conftest・terraform test・go test）と Codex は、1窓で同時に1本まで。** 変異を当てる確かめは直列に。
+- **手元は変更箇所だけ。** 全体の lint・test は CI に任せる。
+- 検査の呼び方、走らせる場所、重い検査の名前、ほかに CI に任せるものは `local.md` *検査と負荷* にある。
+- **重い検査と Codex は、1窓で同時に1本まで。** 変異を当てる確かめは直列に。
   subagent に重い検査を走らせるときは、同じ上限を指示に書く。
-- 道具の版が `mise.toml` の宣言と違うセッションでは、手元の検証を走らせず CI に任せる。install も uninstall もしない。
+  `local.md` *直列の資源* が挙げるものは、同時に1つの窓からだけ使う。
+- 道具の版が リポジトリの宣言と違うセッションでは、手元の検証を走らせず CI に任せる。install も uninstall もしない。
 - 報告では、手元で走らせた検査と CI に任せた検査を分けて書く。「hook は全部通過」とは書かない。
-- head を返す前に当てる軽い検査と、領域ごとの落とし穴は `.claude/skills/cluster-worker/references/local-checks.md`。
+- head を返す前に当てる軽い検査と、領域ごとの落とし穴は、`local.md` *固有のファイル* が挙げるファイルにある。
 
 ## 7. 公開の文面
 
 PR・issue・commit は公開の面である。この節が、公開の文面の走査の置き場である（ほかの節とファイルはここを指す）。
 
 - 日本語で書く（`AGENTS.md` *言語*）。
-- **統括・worker の語と、12桁の数字を書かない**（このクラスタ系のスキルとその PR だけが例外）。出す前に
-  `rg -n '統括|worker'` と `rg '\b[0-9]{12}\b'` を当てて0件にする。アカウント ID でなくても、job ID でも同じ。
-  run ID（11桁）や日付・件数で参照する。手元の記録（`tmp/`）には残してよい。
-- **足した行も、push の前に12桁の数字を走査する。** commit そのものが公開の面であり、ファイルに入った本物の ID は、
-  文面だけの走査を通り抜ける。最終の差分でなく、commit の全部を走査する。ある commit で足して次の commit で消した ID も
+- **統括・worker の語と、`local.md` *公開の文面で探す語* に当たるものを書かない**（このクラスタ系のスキルと
+  その PR だけが例外）。出す前に `rg -n '統括|worker'` と、その語のそれぞれを `rg` で当てて0件にする。手元の記録（`tmp/`）
+  には残してよい。
+- **足した行も、push の前に同じ語で走査する。** commit そのものが公開の面であり、ファイルに入った本物の値は、
+  文面だけの走査を通り抜ける。最終の差分でなく、commit の全部を走査する。ある commit で足して次の commit で消した値も
   push される。`--remerge-diff` は、merge commit が衝突の解消で足した行を出す（`-p` だけでは出ない）。
 
   ```sh
-  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '\b[0-9]{12}\b'
+  git rev-parse --verify "origin/<線>" && git log -p --remerge-diff --format= "origin/<線>..HEAD" | rg '^\+' | rg '<探す語>'
   ```
 
-  最初のコマンドが SHA を出していなければ、0件に意味は無い。残してよいのは、木の fixture が既に使っている例示の ID
+  最初のコマンドが SHA を出していなければ、0件に意味は無い。残してよいのは、木の fixture が既に使っている例示の値
   だけである。1件ずつ見る。それ以外が当たったら積み直す（`.claude/skills/cluster-worker/references/git-pr.md` §2）。
 - 決定の出どころは決まった字面で書く（`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。worker が
   任された範囲で決めたものは「所有者の委任による判断」。
@@ -229,9 +224,9 @@ PR・issue・commit は公開の面である。この節が、公開の文面の
 head を返すとき、統括から merge の知らせを受けたとき、担当が替わるときに、応答の最後に所有者がその窓で /compact に
 貼れる1ブロックを置く。窓は自分で /compact を打てない。
 
-**PR を開いてから `merge 済` までは /compact を頼まず、ブロックの上に「貼るのは merge の後」と書く。** 手動の圧縮は観測の窓を
-切り替える（ADR-0703 決定4）ので、PR とその merge が2つの窓に分かれる。自動の圧縮は切り替えない。それが落としたものは
-run record（§1）で補う。この間でなければ、圧縮は作業の区切りで各窓の判断でよい。
+**PR を開いてから `merge 済` までは /compact を頼まず、ブロックの上に「貼るのは merge の後」と書く。** 理由は
+`local.md` *merge の後の打刻* にあり、その節が「無し」なら、この規則は当たらない。この間に自動の圧縮は起きてよく、それが
+落としたものは run record（§1）で補う。この間でなければ、圧縮は作業の区切りで各窓の判断でよい。
 
 ```text
 統括: <統括の窓の名前> / 委任: <起動の行の文のまま>
@@ -267,9 +262,9 @@ run record（§1）で補う。この間でなければ、圧縮は作業の区�
    git status --short --ignored
    ```
 
-   未追跡で残っているもの（道具の作業場所の `.mise/`、写し終えた `tmp/` など）を報告に並べる。
-3. その worktree の compose project の network（`<worktree 名>_default`）を消す。他の窓の分まで消す prune はしない。
-4. 統括へ、記録の状態・確かめた結果・残っているもの・消した network を報告する。統括が worktree と branch を外す。
+   未追跡で残っているもの（道具の作業場所、写し終えた `tmp/` など）を報告に並べる。
+3. `local.md` *片付けに足す段* を行う。
+4. 統括へ、記録の状態・確かめた結果・残っているもの・手順3で行ったことを報告する。統括が worktree と branch を外す。
    - 記録の状態は `退避完了（<写した先>）` か `保存対象なし` の2つに限る。写しが権限の確認で待っているか失敗したなら、
      どちらでもない。そのとおりに報告する。
 5. **`退避完了` か `保存対象なし` を報告した後は、統括から差し戻されない限り、その worktree に何も書かず、コマンドも
@@ -280,5 +275,5 @@ run record（§1）で補う。この間でなければ、圧縮は作業の区�
 
 - PR があり、CI が取り直した一覧で緑で、impl と test のレビューの記録（または「省略と見積もり」）と難易度とモデルが本文にある。
 - 最後のレビューの後の commit がレビューされている。
-- 公開の文面の走査が0件で、足した行の走査に例示の ID のほかが無い（§7）。決定の出どころの字面が正しい。
+- 公開の文面の走査が0件で、足した行の走査に例示の値のほかが無い（§7）。決定の出どころの字面が正しい。
 - 「merge 可」を照らした head の SHA と CI の件数で送り、/compact の1ブロックを出した。
