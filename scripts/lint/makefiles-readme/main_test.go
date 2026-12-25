@@ -36,20 +36,31 @@ func soundMakefiles() map[string]string {
 }
 
 const (
-	emptyReadme = "# .makefiles\n\n前文。\n\n## 領域ごとの節\n\n" +
+	emptyReadme = "# .makefiles\n\n前文。\n\n## Per-area sections\n\n" +
 		"### `docker/`\n\nDocker の散文。\n\n<!-- BEGIN_MAKE_TARGETS docker/ -->\n<!-- END_MAKE_TARGETS docker/ -->\n\n" +
 		"### `go/`\n\nGo の散文。\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n\n" +
-		"### 直下\n\n直下の散文。\n\n<!-- BEGIN_MAKE_TARGETS . -->\n<!-- END_MAKE_TARGETS . -->\n"
+		"### Repository root\n\n直下の散文。\n\n<!-- BEGIN_MAKE_TARGETS . -->\n<!-- END_MAKE_TARGETS . -->\n"
 
-	dockerTable = "\n| ターゲット | 説明 |\n| --- | --- |\n" +
+	dockerTable = "\n| Target | Description |\n| --- | --- |\n" +
 		"| `docker-lint` | Dockerfile を検査 |\n| `pin-images` | 固定（MODE=&lt;a\\|b&gt;） |\n\n"
-	goTable   = "\n| ターゲット | 説明 |\n| --- | --- |\n| `go-test` | Go のテスト |\n\n"
-	rootTable = "\n| ターゲット | 説明 |\n| --- | --- |\n| `root-a` | 直下 A |\n| `root-b` | 直下 B |\n\n"
+	goTable   = "\n| Target | Description |\n| --- | --- |\n| `go-test` | Go のテスト |\n\n"
+	rootTable = "\n| Target | Description |\n| --- | --- |\n| `root-a` | 直下 A |\n| `root-b` | 直下 B |\n\n"
 
-	appliedReadme = "# .makefiles\n\n前文。\n\n## 領域ごとの節\n\n" +
+	appliedReadme = "# .makefiles\n\n前文。\n\n## Per-area sections\n\n" +
 		"### `docker/`\n\nDocker の散文。\n\n<!-- BEGIN_MAKE_TARGETS docker/ -->\n" + dockerTable + "<!-- END_MAKE_TARGETS docker/ -->\n\n" +
 		"### `go/`\n\nGo の散文。\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n" + goTable + "<!-- END_MAKE_TARGETS go/ -->\n\n" +
-		"### 直下\n\n直下の散文。\n\n<!-- BEGIN_MAKE_TARGETS . -->\n" + rootTable + "<!-- END_MAKE_TARGETS . -->\n"
+		"### Repository root\n\n直下の散文。\n\n<!-- BEGIN_MAKE_TARGETS . -->\n" + rootTable + "<!-- END_MAKE_TARGETS . -->\n"
+)
+
+// toTranslation は、正本の見出しの組を訳の組に置き換えます。区間の中身（表）は正本と同じバイトのまま。
+var toTranslation = strings.NewReplacer(
+	"## "+readmeHeadings.area+"\n", "## "+translationHeadings.area+"\n",
+	"### "+readmeHeadings.root+"\n", "### "+translationHeadings.root+"\n",
+)
+
+var (
+	emptyReadmeJa   = toTranslation.Replace(emptyReadme)
+	appliedReadmeJa = toTranslation.Replace(appliedReadme)
 )
 
 // soundTree は、soundMakefiles の木に readme を README として置いた root を返します。
@@ -93,14 +104,14 @@ func Test_run(t *testing.T) {
 	t.Run("訳が在れば、apply は同じ区間を訳にも書き、check は両方を照らす", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, emptyReadme)
-		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadmeJa})
 		var out bytes.Buffer
 
 		require.NoError(t, run([]string{"apply"}, root, &out))
 		assert.Equal(t, appliedReadme, readReadme(t, root))
 		ja, err := os.ReadFile(filepath.Join(root, readmeTranslation))
 		require.NoError(t, err)
-		assert.Equal(t, appliedReadme, string(ja))
+		assert.Equal(t, appliedReadmeJa, string(ja))
 
 		out.Reset()
 		require.NoError(t, run([]string{"check"}, root, &out))
@@ -110,7 +121,7 @@ func Test_run(t *testing.T) {
 	t.Run("訳の区間だけがずれていても、check は errDrift で訳を名指す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, appliedReadme)
-		writeTree(t, root, map[string]string{readmeTranslation: emptyReadme})
+		writeTree(t, root, map[string]string{readmeTranslation: emptyReadmeJa})
 		var out bytes.Buffer
 
 		err := run([]string{"check"}, root, &out)
@@ -121,7 +132,7 @@ func Test_run(t *testing.T) {
 	t.Run("正本の更新が要っても訳の区間が壊れていれば、apply はどちらも書かずに誤りを返す", func(t *testing.T) {
 		t.Parallel()
 		root := soundTree(t, emptyReadme)
-		broken := strings.Replace(emptyReadme, "<!-- BEGIN_MAKE_TARGETS go/ -->", "<!-- BEGIN_MAKE_TARGET go/ -->", 1)
+		broken := strings.Replace(emptyReadmeJa, "<!-- BEGIN_MAKE_TARGETS go/ -->", "<!-- BEGIN_MAKE_TARGET go/ -->", 1)
 		writeTree(t, root, map[string]string{readmeTranslation: broken})
 
 		err := run([]string{"apply"}, root, &bytes.Buffer{})
@@ -137,7 +148,7 @@ func Test_run(t *testing.T) {
 		t.Run(mode+" は在るが読めない訳を飛ばさずに誤りを返す", func(t *testing.T) {
 			t.Parallel()
 			root := soundTree(t, appliedReadme)
-			writeTree(t, root, map[string]string{readmeTranslation: appliedReadme})
+			writeTree(t, root, map[string]string{readmeTranslation: appliedReadmeJa})
 			ja := filepath.Join(root, readmeTranslation)
 			testenv.RequireNonRoot(t, "読めないファイルを root は読めてしまう")
 			require.NoError(t, os.Chmod(ja, 0o000))
@@ -146,6 +157,24 @@ func Test_run(t *testing.T) {
 			err := run([]string{mode}, root, &bytes.Buffer{})
 			require.ErrorIs(t, err, os.ErrPermission)
 			assert.Contains(t, err.Error(), readmeTranslation)
+		})
+	}
+
+	for _, tc := range []struct {
+		name, readme, translation, named string
+	}{
+		{name: "正本が訳の見出しのままなら、errRegion で正本を名指す", readme: emptyReadmeJa, translation: emptyReadmeJa, named: readmeFile},
+		{name: "訳が正本の見出しのままなら、errRegion で訳を名指す", readme: emptyReadme, translation: emptyReadme, named: readmeTranslation},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := soundTree(t, tc.readme)
+			writeTree(t, root, map[string]string{readmeTranslation: tc.translation})
+
+			err := run([]string{"apply"}, root, &bytes.Buffer{})
+			require.ErrorIs(t, err, errRegion)
+			assert.True(t, strings.HasPrefix(err.Error(), tc.named+": "), err.Error())
+			assert.Equal(t, tc.readme, readReadme(t, root))
 		})
 	}
 
@@ -307,7 +336,7 @@ func Test_run(t *testing.T) {
 	}{
 		{
 			name:   "正常な宣言と区間0件は errNoRegions",
-			readme: "# .makefiles\n\n## 領域ごとの節\n\n### `docker/`\n\n散文。\n\n### `go/`\n\n### 直下\n",
+			readme: "# .makefiles\n\n## Per-area sections\n\n### `docker/`\n\n散文。\n\n### `go/`\n\n### Repository root\n",
 			want:   errNoRegions,
 		},
 		{
@@ -396,7 +425,7 @@ func Test_run(t *testing.T) {
 			want: errRegion,
 		},
 		{
-			name:   "「領域ごとの節」の外の区間は errRegion",
+			name:   "「Per-area sections」の外の区間は errRegion",
 			readme: strings.Replace(emptyReadme, "前文。\n", "前文。\n\n<!-- BEGIN_MAKE_TARGETS . -->\n<!-- END_MAKE_TARGETS . -->\n", 1),
 			want:   errRegion,
 		},
@@ -531,7 +560,8 @@ func Test_headingKey(t *testing.T) {
 		text string
 		want string
 	}{
-		{text: "直下", want: "."},
+		{text: "Repository root", want: "."},
+		{text: "直下", want: ""},
 		{text: "`docker/`", want: "docker/"},
 		{text: "`github/operation/`", want: "github/operation/"},
 		{text: "docker/", want: ""},
@@ -542,7 +572,7 @@ func Test_headingKey(t *testing.T) {
 		t.Run(tc.text, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tc.want, headingKey(tc.text))
+			assert.Equal(t, tc.want, headingKey(tc.text, readmeHeadings.root))
 		})
 	}
 }
@@ -553,7 +583,7 @@ func Test_findRegions(t *testing.T) {
 	t.Run("区間を現れた順に、印の行の位置とともに返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := findRegions(strings.Split(emptyReadme, "\n"))
+		got, err := findRegions(strings.Split(emptyReadme, "\n"), readmeHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, []region{
 			{key: "docker/", begin: 10, end: 11},
@@ -566,11 +596,11 @@ func Test_findRegions(t *testing.T) {
 		t.Parallel()
 		for _, fence := range []string{"```", "~~~"} {
 			lines := strings.Split("## 領域ごとの節\n### 補足\n\n"+fence+"\n### `go/`\n## 領域ごとの節\n"+fence+"\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
-			_, err := findRegions(lines)
+			_, err := findRegions(lines, translationHeadings)
 			require.ErrorIs(t, err, errRegion, fence)
 
 			lines = strings.Split("## 領域ごとの節\n### `go/`\n\n"+fence+"\n### 補足\n# 別\n"+fence+"\n\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
-			got, err := findRegions(lines)
+			got, err := findRegions(lines, translationHeadings)
 			require.NoError(t, err, fence)
 			assert.Equal(t, []region{{key: "go/", begin: 8, end: 9}}, got, fence)
 		}
@@ -580,7 +610,7 @@ func Test_findRegions(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("## 領域ごとの節 ##\n### `go/` ###\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
 
-		got, err := findRegions(lines)
+		got, err := findRegions(lines, translationHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, []region{{key: "go/", begin: 2, end: 3}}, got)
 	})
@@ -589,7 +619,7 @@ func Test_findRegions(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("## 領域ごとの節\n### 補足\n   ### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
 
-		got, err := findRegions(lines)
+		got, err := findRegions(lines, translationHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, []region{{key: "go/", begin: 3, end: 4}}, got)
 	})
@@ -597,11 +627,11 @@ func Test_findRegions(t *testing.T) {
 	t.Run("`####` の見出しは節を区切らない", func(t *testing.T) {
 		t.Parallel()
 		lines := strings.Split("## 領域ごとの節\n### `go/`\n<!-- BEGIN_MAKE_TARGETS go/ -->\n#### 小見出し\n", "\n")
-		_, err := findRegions(lines)
+		_, err := findRegions(lines, translationHeadings)
 		require.ErrorIs(t, err, errRegion)
 
 		lines = strings.Split("## 領域ごとの節\n### `go/`\n#### 小見出し\n<!-- BEGIN_MAKE_TARGETS go/ -->\n<!-- END_MAKE_TARGETS go/ -->\n", "\n")
-		got, err := findRegions(lines)
+		got, err := findRegions(lines, translationHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, []region{{key: "go/", begin: 3, end: 4}}, got)
 	})
@@ -667,7 +697,7 @@ func Test_findRegions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := findRegions(strings.Split(tc.input, "\n"))
+			_, err := findRegions(strings.Split(tc.input, "\n"), translationHeadings)
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
@@ -831,7 +861,7 @@ func Test_renderReadme(t *testing.T) {
 		in := strings.Replace(appliedReadme, goTable, "", 1)
 		in = strings.Replace(in, rootTable, "\n", 1)
 
-		got, changed, err := renderReadme(in, groups())
+		got, changed, err := renderReadme(in, groups(), readmeHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, appliedReadme, got)
 		assert.Equal(t, []string{"go/", "."}, changed)
@@ -840,7 +870,7 @@ func Test_renderReadme(t *testing.T) {
 	t.Run("生成済みなら同じ全文を返し、変わった区間は無い", func(t *testing.T) {
 		t.Parallel()
 
-		got, changed, err := renderReadme(appliedReadme, groups())
+		got, changed, err := renderReadme(appliedReadme, groups(), readmeHeadings)
 		require.NoError(t, err)
 		assert.Equal(t, appliedReadme, got)
 		assert.Empty(t, changed)
@@ -851,7 +881,7 @@ func Test_renderReadme(t *testing.T) {
 		g := groups()
 		g["hygiene/"] = []makedecl.Decl{{Name: "typos"}}
 
-		_, _, err := renderReadme(emptyReadme, g)
+		_, _, err := renderReadme(emptyReadme, g, readmeHeadings)
 		require.ErrorIs(t, err, errMissingRegion)
 		assert.Contains(t, err.Error(), "hygiene/")
 	})
@@ -861,14 +891,14 @@ func Test_renderReadme(t *testing.T) {
 		g := groups()
 		delete(g, "go/")
 
-		_, _, err := renderReadme(emptyReadme, g)
+		_, _, err := renderReadme(emptyReadme, g, readmeHeadings)
 		require.ErrorIs(t, err, errOrphanRegion)
 	})
 
 	t.Run("区間の検査に落ちれば errRegion", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := renderReadme(strings.Replace(emptyReadme, "<!-- END_MAKE_TARGETS go/ -->", "散文\n<!-- END_MAKE_TARGETS go/ -->", 1), groups())
+		_, _, err := renderReadme(strings.Replace(emptyReadme, "<!-- END_MAKE_TARGETS go/ -->", "散文\n<!-- END_MAKE_TARGETS go/ -->", 1), groups(), readmeHeadings)
 		require.ErrorIs(t, err, errRegion)
 	})
 }
@@ -879,7 +909,7 @@ func Test_readmeFiles(t *testing.T) {
 		t.Parallel()
 		got, err := readmeFiles(t.TempDir())
 		require.NoError(t, err)
-		assert.Equal(t, []string{readmeFile}, got)
+		assert.Equal(t, []readmeDoc{{path: readmeFile, h: readmeHeadings}}, got)
 	})
 	t.Run("訳が在れば正本の後ろに訳を返す", func(t *testing.T) {
 		t.Parallel()
@@ -889,7 +919,7 @@ func Test_readmeFiles(t *testing.T) {
 		require.NoError(t, os.WriteFile(path, []byte("x\n"), 0o600))
 		got, err := readmeFiles(root)
 		require.NoError(t, err)
-		assert.Equal(t, []string{readmeFile, readmeTranslation}, got)
+		assert.Equal(t, []readmeDoc{{path: readmeFile, h: readmeHeadings}, {path: readmeTranslation, h: translationHeadings}}, got)
 	})
 	t.Run("訳の場所を調べられなければ誤りを返す", func(t *testing.T) {
 		t.Parallel()
