@@ -93,12 +93,35 @@ func runHits(r *scanRun) []string {
 	return out
 }
 
+func Test_scanRun_toleranceRules(t *testing.T) {
+	t.Parallel()
+
+	step := func(value string) string {
+		return strings.Replace(scanUploadStep, "        if: always()\n", "        if: always()\n        continue-on-error: "+value+"\n", 1)
+	}
+	t.Run("値を決めた式にするか、持たなければ違反でない", func(t *testing.T) {
+		t.Parallel()
+		r, d, sites := scanRunOf(t, scanBranches, scanTool(scanTreePush, "", scanUploadStep, step(uploadTolerance)))
+		require.Len(t, sites, 2)
+		r.toleranceRules(d, sites)
+		assert.Empty(t, runHits(r))
+	})
+	t.Run("ほかの値なら、送る step ごとにその行へ違反", func(t *testing.T) {
+		t.Parallel()
+		r, d, sites := scanRunOf(t, scanBranches, scanTool(scanTreePush, "", step("true"), scanUploadStep, step("${{ github.event_name != 'push' }}")))
+		require.Len(t, sites, 3)
+		r.toleranceRules(d, sites)
+		want := " job `scan` の SARIF を送る step の continue-on-error が `${{ github.event_name == 'pull_request' }}` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
+		assert.Equal(t, []string{"wf/a.yaml:14" + want, "wf/a.yaml:21" + want}, runHits(r))
+	})
+}
+
 func Test_scanRun_siteRules(t *testing.T) {
 	t.Parallel()
 
 	badStep := "      - name: Upload\n        if: github.event_name == 'push'\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567 # v4\n"
-	stepIf := " job `scan` の SARIF を送る step の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます"
-	jobIf := " SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます"
+	stepIf := " job `scan` の SARIF を送る step の if: が、許した形（" + harden.Guard + "・always() の積）ではありません。線への push の run で送らないまま成功しえます"
+	jobIf := " SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always() の積）ではありません。線への push の run で送らないまま成功しえます"
 	jobPerms := " SARIF を送る step を持つ job `scan` の実効の permissions に `security-events: write` がありません。code scanning へ送れません"
 	noWrite := func(wf string) string {
 		return strings.Replace(wf, "      security-events: write\n", "      contents: read\n", 1)
@@ -131,14 +154,14 @@ func Test_scanRun_siteRules(t *testing.T) {
 func Test_scanRun_stepRules(t *testing.T) {
 	t.Parallel()
 
-	mismatch := "      - name: Upload\n        if: hashFiles('a.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567 # v4\n        with:\n          sarif_file: b.sarif\n"
+	missing := "      - name: Upload\n        if: hashFiles('a.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567 # v4\n        with:\n          sarif_file: b.sarif\n"
 	cases := map[string]struct {
 		step string
 		want []string
 	}{
 		"許した形の if: なら違反でない": {step: scanUploadStep},
-		"hashFiles のパスが送るファイルと違えば、if: の行に違反": {step: mismatch, want: []string{
-			"wf/a.yaml:13 job `scan` の SARIF を送る step の if: の hashFiles('a.sarif') が、送るファイル（with.sarif_file: b.sarif）と違います。送らないまま成功しえます"}},
+		"SARIF のファイルが在ることを条件にすれば、if: の行に違反": {step: missing, want: []string{
+			"wf/a.yaml:13 job `scan` の SARIF を送る step の if: が、許した形（" + harden.Guard + "・always() の積）ではありません。線への push の run で送らないまま成功しえます"}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -165,7 +188,7 @@ func Test_scanRun_jobRules(t *testing.T) {
 		"job の if: が許した形でなく、permissions も無ければ、2つの違反を if: と job の行に": {
 			wf: strings.Replace(scanTool(scanTreePush, "    if: github.ref == 'refs/heads/main'\n", scanUploadStep), "    permissions:\n      security-events: write\n", "", 1),
 			want: []string{
-				"wf/a.yaml:9 SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます",
+				"wf/a.yaml:9 SARIF を送る step を持つ job `scan` の if: が、許した形（" + harden.Guard + "・always() の積）ではありません。線への push の run で送らないまま成功しえます",
 				"wf/a.yaml:7 SARIF を送る step を持つ job `scan` の実効の permissions に `security-events: write` がありません。code scanning へ送れません",
 			},
 		},

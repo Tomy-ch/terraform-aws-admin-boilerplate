@@ -365,7 +365,7 @@ func Test_run(t *testing.T) {
 			},
 			"送る step の if: を許した形の外にする": {
 				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()", "if: ${{ false }}", 1)},
-				"/wf/a.yaml\n    :26  " + scanPrefix + "job `a` の SARIF を送る step の if: が、許した形",
+				"/wf/a.yaml\n    :27  " + scanPrefix + "job `a` の SARIF を送る step の if: が、許した形",
 			},
 			"線への push で起動しない workflow が送る composite action を使う": {
 				map[string]string{
@@ -381,9 +381,13 @@ func Test_run(t *testing.T) {
 				},
 				"/actions/up/action.yaml\n    :4  " + scanPrefix + "composite action `.github/actions/up` の、SARIF の送信へ至る step の if: が、許した形",
 			},
-			"送る step の hashFiles を with.sarif_file と違うパスにする": {
-				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "if: always() && hashFiles('x.sarif') != ''\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n        with:\n          sarif_file: y.sarif\n", 1)},
-				"/wf/a.yaml\n    :26  " + scanPrefix + "job `a` の SARIF を送る step の if: の hashFiles('x.sarif') が、送るファイル（with.sarif_file: y.sarif）と違います",
+			"送る step の失敗をどの起動でも許す": {
+				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "if: always()\n", "if: always()\n        continue-on-error: true\n", 1)},
+				"/wf/a.yaml\n    :28  " + scanPrefix + "job `a` の SARIF を送る step の continue-on-error が",
+			},
+			"検査の本体を Pull Request に限る": {
+				map[string]string{"wf/a.yaml": strings.Replace(scanTree(nil)["wf/a.yaml"], "      - run: make scan\n", "      - run: make scan\n        if: github.event_name == 'pull_request'\n", 1)},
+				"/wf/a.yaml\n    :21  検査の workflow の job `a` に、検査の本体になる step",
 			},
 			"schedule と workflow_dispatch に repository_dispatch を足した SARIF を送る workflow が、線への push で起動しない": {
 				map[string]string{"wf/w.yaml": strings.Replace("on:\n  schedule:\n    - cron: '0 0 * * 1'\n  workflow_dispatch:\njobs:\n  w:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n", "  workflow_dispatch:\n", "  workflow_dispatch:\n  repository_dispatch:\n", 1)},

@@ -24,8 +24,6 @@ const (
 	applyRemovalAction = localActionPrefix + "apply-sample-removal"
 	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
 	uploadArtifactAction = "actions/upload-artifact"
-	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。
-	prCommentAction = localActionPrefix + "upsert-pr-comment"
 )
 
 // removedFindings は、取り除いた後の木で線の検証の検査を走らせる workflow（[removedtree.Workflow]）が、
@@ -155,32 +153,6 @@ func skipsWhenRemoved(st *yaml.Node) bool {
 	}
 	terms, ok := topLevelAnd(unwrapExpr(v.Value))
 	return ok && slices.Contains(terms, "!inputs."+removedtree.Input)
-}
-
-// topLevelAnd は、式 expr を括弧の外の `&&` で分けた項を、前後の空白を除いて返します。括弧の外に `||` があれば偽を返す。
-// 引用符の中は見ない。
-func topLevelAnd(expr string) ([]string, bool) {
-	var terms []string
-	depth, start := 0, 0
-	inQuote := false
-	for i := 0; i < len(expr); i++ {
-		switch c := expr[i]; {
-		case c == '\'':
-			inQuote = !inQuote
-		case inQuote:
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-		case depth == 0 && strings.HasPrefix(expr[i:], "||"):
-			return nil, false
-		case depth == 0 && strings.HasPrefix(expr[i:], "&&"):
-			terms = append(terms, strings.TrimSpace(expr[start:i]))
-			start = i + 2
-			i++
-		}
-	}
-	return append(terms, strings.TrimSpace(expr[start:])), true
 }
 
 // inputFinding は、workflow_call の入力 [removedtree.Input] が boolean で既定が false でなければ、その理由を返します。

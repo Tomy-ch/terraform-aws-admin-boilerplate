@@ -495,28 +495,3 @@ func Test_skipsWhenRemoved(t *testing.T) {
 		}
 	})
 }
-
-func Test_topLevelAnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧と引用符の中を除いて && で分ける", func(t *testing.T) {
-			t.Parallel()
-			got, ok := topLevelAnd("(a && b) && c == 'x && y' && d")
-			require.True(t, ok)
-			assert.Equal(t, []string{"(a && b)", "c == 'x && y'", "d"}, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧の外に || があれば偽", func(t *testing.T) {
-			t.Parallel()
-			_, ok := topLevelAnd("a || b && c")
-			assert.False(t, ok)
-		})
-	})
-}

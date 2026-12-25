@@ -67,7 +67,7 @@ func Test_scanFindings(t *testing.T) {
 
 	t.Run("線への push で送れる形の木の検査と、線を含む push の workflow は違反なし", func(t *testing.T) {
 		t.Parallel()
-		guarded := strings.Replace(scanUploadStep, "if: always()", "if: "+harden.Guard+" && always() && hashFiles('out/r.sarif') != ''", 1)
+		guarded := strings.Replace(scanUploadStep, "if: always()", "if: "+harden.Guard+" && always()", 1)
 		assert.Empty(t, find(t, map[string]string{
 			"tool.yaml":         scanTool(scanTreePush, "    if: ${{ always() }}\n", guarded),
 			"local.yaml":        scanTool(scanTreePush, "", "      - uses: ./.github/actions/up\n"),
@@ -174,8 +174,7 @@ func Test_scanFindings(t *testing.T) {
 			"always() || false",
 			"always() &&",
 			"''",
-			"hashFiles('a', 'b') != ''",
-			"hashFiles('a') == ''",
+			"hashFiles('a') != ''",
 			"success()",
 			"(steps.harden-runner.outcome == 'success')",
 		} {
@@ -243,19 +242,18 @@ func Test_scanFindings(t *testing.T) {
 		assert.Contains(t, one(t, map[string]string{"tool.yaml": scanTool(scanDeployPush, "", step)}).message, "tool.yaml は SARIF を送る step を持ちますが")
 	})
 
-	t.Run("送る step の hashFiles のパスが with.sarif_file と違えば、if: の行を名指して違反", func(t *testing.T) {
+	t.Run("送る step の continue-on-error は、線の検証が受け取らない workflow でも見る", func(t *testing.T) {
 		t.Parallel()
-		step := "      - if: always() && hashFiles('out/typo.sarif') != ''\n        uses: github/codeql-action/upload-sarif@v4\n        with:\n          sarif_file: out/r.sarif\n"
-		got := one(t, tree(scanTool(scanTreePush, "", step)))
-		assert.Equal(t, scanHit{file: "wf/tool.yaml", line: 12, message: scanPrefix + "job `scan` の SARIF を送る step の if: の hashFiles('out/typo.sarif') が、送るファイル（with.sarif_file: out/r.sarif）と違います。送らないまま成功しえます"}, got)
+		step := strings.Replace(scanUploadStep, "        if: always()\n", "        continue-on-error: true\n", 1)
+		got := one(t, map[string]string{"optional.yaml": scanTool(scanLinesPush, "", step)})
+		assert.Equal(t, "wf/optional.yaml", got.file)
+		assert.Contains(t, got.message, "の SARIF を送る step の continue-on-error が")
 	})
 
-	t.Run("hashFiles のパスが sarif_file と同じか、sarif_file が式なら違反なし", func(t *testing.T) {
+	t.Run("起動が schedule と workflow_dispatch だけの workflow の continue-on-error は見ない", func(t *testing.T) {
 		t.Parallel()
-		for _, with := range []string{"sarif_file: ./out/r.sarif", "sarif_file: ${{ env.F }}", "category: x"} {
-			step := "      - if: always() && hashFiles('out/r.sarif') != ''\n        uses: github/codeql-action/upload-sarif@v4\n        with:\n          " + with + "\n"
-			assert.Empty(t, find(t, tree(scanTool(scanTreePush, "", step))), with)
-		}
+		step := strings.Replace(scanUploadStep, "        if: always()\n", "        continue-on-error: true\n", 1)
+		assert.Empty(t, find(t, map[string]string{"weekly.yaml": scanTool("  schedule:\n    - cron: '0 0 * * 1'\n", "", step)}))
 	})
 
 	t.Run("送る composite action の中で、送信へ至る step の if: が許した形でなければ、定義のファイルと行を名指して違反", func(t *testing.T) {
@@ -286,18 +284,6 @@ func Test_scanFindings(t *testing.T) {
 		}
 	})
 
-	t.Run("送る composite action の中の hashFiles のパスが sarif_file と違えば、定義の行を名指して違反", func(t *testing.T) {
-		t.Parallel()
-		acts := scanActions(t, map[string]string{
-			"actions/up/action.yaml": scanComposite + "    - if: hashFiles('a.sarif') != ''\n      uses: github/codeql-action/upload-sarif@v4\n      with:\n        sarif_file: b.sarif\n",
-		})
-		docs := scanDocs(t, tree(scanTool(scanTreePush, "", "      - uses: ./.github/actions/up\n")))
-		got := scanFindings(scanBranches, scanDecl, docs, acts)
-		require.Len(t, got, 1)
-		assert.Equal(t, 4, got[0].Line)
-		assert.Contains(t, got[0].Message, "composite action `.github/actions/up` の SARIF を送る step の if: の hashFiles('a.sarif') が、送るファイル（with.sarif_file: b.sarif）と違います")
-	})
-
 	t.Run("線の検証が結果を受け取らない workflow の composite action の中の if: は見ない", func(t *testing.T) {
 		t.Parallel()
 		acts := scanActions(t, map[string]string{"actions/up/action.yaml": scanComposite + "    - if: ${{ false }}\n      uses: github/codeql-action/upload-sarif@v4\n"})
@@ -314,7 +300,7 @@ type scanHit struct {
 }
 
 // scanBody は、SARIF を送る step を持つ、呼ばれる workflow の本文。
-const scanBody = "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n" +
+const scanBody = "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n    permissions:\n      security-events: write\n    steps:\n      - run: make scan\n" +
 	"      - if: always()\n        uses: github/codeql-action/upload-sarif@0123456789abcdef0123456789abcdef01234567\n"
 
 // scanTree は、validTree の a.yaml（木の検査）を SARIF を送る workflow にした木に、files を重ねたもの（値が空のファイルは

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -25,13 +24,13 @@ const (
 	// localActionPrefix は、リポジトリの中の composite action を名指す uses: の接頭辞。
 	localActionPrefix = "./.github/actions/"
 	scanPrefix        = "code scanning の既定ブランチの更新: "
+	// uploadTolerance は、SARIF を送る step に置ける continue-on-error の値。送信の失敗を許すのは Pull Request だけで、ほかの
+	// 起動では run を落とす —— 許すと、線の code scanning の所見が古いまま run が成功する。
+	uploadTolerance = "${{ " + prEvent + " }}"
 )
 
 var (
 	errActions = xerrors.New("composite action の定義を読めません")
-
-	// hashFilesNonEmpty は、送る step の if: に置ける、SARIF のファイルが在ることの条件。1つ目の部分一致がファイルのパス。
-	hashFilesNonEmpty = regexp.MustCompile(`^hashFiles\('([^'()]+)'\)\s*!=\s*''$`)
 )
 
 // actionSet は、リポジトリの中の composite action の定義（[readUploadActions]）。uploads は upload-sarif を直接か入れ子で使う
@@ -57,9 +56,10 @@ type uploadSite struct {
 // scanFindings は、SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が線への push の
 // たびに更新されることを検査します。actions は composite action の定義（[readUploadActions]）。
 //
-// 送る workflow は、自身の push が線を path で絞らずに含まなければならない（[pushCoversLines]）。ほかの workflow から呼ばれて
+// 送る workflow は、自身の push が線を path で絞らずに含み（[pushCoversLines]）、送る step が送信の失敗を隠してはならない
+// （[hidesUploadFailure]）。ほかの workflow から呼ばれて
 // 線で走ることは数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送信へ至る step と job の if: の形
-// （[uploadIfAllowed]）、hashFiles が送るファイルを名指すこと（[sarifMismatch]）、job の実効の送信の権限を求める —— どれかを
+// （[uploadIfAllowed]）と、job の実効の送信の権限を求める —— どちらかを
 // 欠くと、線への push の run は送らないまま成功する。送る step をリポジトリの中の reusable workflow へ移すことも拒む。
 // 呼ばれる側には、この追加の規則が当たらない。
 //
@@ -91,6 +91,7 @@ func scanFindings(b branchdecl.Branches, decl checksdecl.Decl, docs []wfDoc, act
 			continue
 		}
 		r.coverage(d)
+		r.toleranceRules(d, s)
 		if tree[filepath.Base(d.file)] {
 			r.siteRules(d, s)
 		}
@@ -136,8 +137,30 @@ func (r *scanRun) coverage(d wfDoc) {
 	r.add(d.file, line, "%s は SARIF を送る step を持ちますが、自身の push が線（%s）を path で絞らずに含みません。既定ブランチの code scanning が更新されません", name, strings.Join(lineGlobs(r.prefixes), "・"))
 }
 
-// siteRules は、workflow d の SARIF を送る step s ごとに、step の if: の形と hashFiles のパス、送る composite action の中の
-// step、送る job の if: の形と実効の permissions を検査します。job の規則は job ごとに1度。
+// toleranceFormat は、[hidesUploadFailure] の違反の文。引数は許す値。
+const toleranceFormat = "continue-on-error が `%s` ではありません。送信が落ちても run が成功し、code scanning の所見が古いまま残ります"
+
+// toleranceRules は、workflow d の SARIF を送る step s ごとに、continue-on-error が送信の失敗を隠さないことを検査します。
+func (r *scanRun) toleranceRules(d wfDoc, s []uploadSite) {
+	for _, site := range s {
+		if line, bad := hidesUploadFailure(site.step); bad {
+			r.add(d.file, line, "job `%s` の SARIF を送る step の "+toleranceFormat, site.job.id, uploadTolerance)
+		}
+	}
+}
+
+// hidesUploadFailure は、SARIF を送る step の continue-on-error が [uploadTolerance] でなければ、その行と真を返します。無ければ
+// 失敗を隠さないので偽。
+func hidesUploadFailure(step *yaml.Node) (int, bool) {
+	k, v := lookup(step, continueOnErrorKey)
+	if k == nil || v.Kind == yaml.ScalarNode && strings.TrimSpace(v.Value) == uploadTolerance {
+		return 0, false
+	}
+	return k.Line, true
+}
+
+// siteRules は、workflow d の SARIF を送る step s ごとに、step の if: の形、送る composite action の中の step、送る job の
+// if: の形と実効の permissions を検査します。job の規則は job ごとに1度。
 func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 	_, top := lookup(d.root, "permissions")
 	seen := map[string]bool{}
@@ -151,13 +174,10 @@ func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 	}
 }
 
-// stepRules は、SARIF を送る step 1つの if: の形と hashFiles のパス、送る composite action の中の step を検査します。
+// stepRules は、SARIF を送る step 1つの if: の形と、送る composite action の中の step を検査します。
 func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
 	if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
-		r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", site.job.id, harden.Guard)
-	}
-	if line, got, want, bad := sarifMismatch(site.step); bad {
-		r.add(d.file, line, "job `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", site.job.id, got, want)
+		r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always() の積）ではありません。線への push の run で送らないまま成功しえます", site.job.id, harden.Guard)
 	}
 	if _, u := lookup(site.step, "uses"); u != nil {
 		if key, ok := localActionKey(u.Value); ok {
@@ -169,7 +189,7 @@ func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
 // jobRules は、SARIF を送る step を持つ job j の if: の形と、実効の permissions（無ければ workflow の top）を検査します。
 func (r *scanRun) jobRules(d wfDoc, j wfJob, top *yaml.Node) {
 	if k, v := j.get("if"); k != nil && !uploadIfAllowed(v) {
-		r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", j.id, harden.Guard)
+		r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always() の積）ではありません。線への push の run で送らないまま成功しえます", j.id, harden.Guard)
 	}
 	if _, perms := j.get("permissions"); !grantsSecurityEvents(perms, top) {
 		r.add(d.file, j.line, "SARIF を送る step を持つ job `%s` の実効の permissions に `security-events: write` がありません。code scanning へ送れません", j.id)
@@ -249,8 +269,8 @@ func grantsSecurityEvents(jobPerms, topPerms *yaml.Node) bool {
 	return v != nil && v.Kind == yaml.ScalarNode && strings.TrimSpace(v.Value) == "write"
 }
 
-// uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()・hashFiles('<path>') != ”）だけの
-// `&&` の積かを返します。許した項は、イベントと ref を条件にしない。それ以外の形（イベント・ref・定数の false
+// uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()）だけの `&&` の積かを
+// 返します。許した項は、イベントと ref を条件にしない。SARIF のファイルが在ることも条件にさせない —— 無ければ送信が落ちる。それ以外の形（イベント・ref・定数の false
 // など）は、送らないまま成功しうるものを数え上げきれないので拒む。
 func uploadIfAllowed(v *yaml.Node) bool {
 	if v == nil || v.Kind != yaml.ScalarNode {
@@ -258,35 +278,15 @@ func uploadIfAllowed(v *yaml.Node) bool {
 	}
 	for _, part := range strings.Split(unwrapExpr(v.Value), "&&") {
 		p := strings.TrimSpace(part)
-		if p != "always()" && p != harden.Guard && !hashFilesNonEmpty.MatchString(p) {
+		if p != alwaysTerm && p != harden.Guard {
 			return false
 		}
 	}
 	return true
 }
 
-// sarifMismatch は、upload-sarif の step の with.sarif_file が式を含まない値なら、if: の hashFiles('<path>') != ” の項の
-// パスがそれと同じかを見ます。違えば、if: の行、項のパス、sarif_file を返し、bad を真にする。パスは path.Clean で比べる。
-func sarifMismatch(step *yaml.Node) (line int, got, want string, bad bool) {
-	k, v := lookup(step, "if")
-	if k == nil || v.Kind != yaml.ScalarNode {
-		return 0, "", "", false
-	}
-	_, with := lookup(step, "with")
-	_, f := lookup(with, "sarif_file")
-	if f == nil || f.Kind != yaml.ScalarNode || strings.Contains(f.Value, "${{") {
-		return 0, "", "", false
-	}
-	for _, part := range strings.Split(unwrapExpr(v.Value), "&&") {
-		if m := hashFilesNonEmpty.FindStringSubmatch(strings.TrimSpace(part)); m != nil && path.Clean(m[1]) != path.Clean(f.Value) {
-			return k.Line, m[1], f.Value, true
-		}
-	}
-	return 0, "", "", false
-}
-
 // uploadPathFindings は、composite action key の step のうち送信へ至るもの（upload-sarif を直接使うか、送る composite action を
-// 使う step）の if: に [uploadIfAllowed] を、upload-sarif の step に [sarifMismatch] を課し、送る composite action の中を辿ります。
+// 使う step）の if: に [uploadIfAllowed] を、continue-on-error に [hidesUploadFailure] を課し、送る composite action の中を辿ります。
 // 違反は定義のファイルと行で add へ渡す。seen は辿った action で、循環を2度辿らない。
 func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add func(file string, line int, format string, args ...any)) {
 	if seen[key] {
@@ -300,10 +300,10 @@ func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add
 			continue
 		}
 		if k, v := lookup(st, "if"); k != nil && !uploadIfAllowed(v) {
-			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", key, harden.Guard)
+			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always() の積）ではありません。線への push の run で送らないまま成功しえます", key, harden.Guard)
 		}
-		if line, got, want, bad := sarifMismatch(st); bad {
-			add(def.file, line, "composite action `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", key, got, want)
+		if line, bad := hidesUploadFailure(st); bad {
+			add(def.file, line, "composite action `%s` の、SARIF の送信へ至る step の "+toleranceFormat, key, uploadTolerance)
 		}
 		if dep, ok := localActionKey(u.Value); ok {
 			uploadPathFindings(dep, actions, seen, add)

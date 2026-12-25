@@ -187,6 +187,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, partsFindings(in, byName, failed)...)
 	findings = append(findings, groupFindings(in, want, byName, failed)...)
 	findings = append(findings, calledFindings(in, want, byName, failed)...)
+	findings = append(findings, checkStepFindings(in, byName, failed)...)
 	findings = append(findings, sharedWorkflowFindings(in.decl, in.checksPath)...)
 	findings = append(findings, undeclaredStartFindings(docs, prStarters(in.decl, want), in.branches)...)
 	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
@@ -1332,8 +1333,8 @@ func calledFindings(in gateInput, want map[string]checktriggers.Regions, byName 
 // calledWorkflowFindings は、検査の workflow 1つを検査します（決定17・19）。走らせるかどうかは宣言だけが決めるので、job は
 // if: で skip しない。job の if: は、前の job の失敗でも走らせる always() だけを許す。gate は run の結論だけを読むので、job が
 // 1つも無いことと、失敗を成功に変える continue-on-error も違反にする。取り消しの単位は、生成した workflow の concurrency
-// （[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。step の if: と continue-on-error は見ない。called が真（ほかの workflow が
-// 呼ぶ）なら、workflow_call を持つことも課す。
+// （[triggerFindings] が照らす）だけが持つので、job に concurrency を置かない。step は [checkStepFindings] が見る。called が真
+// （ほかの workflow が呼ぶ）なら、workflow_call を持つことも課す。
 func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
