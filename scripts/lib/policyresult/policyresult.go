@@ -78,31 +78,7 @@ func Rules(dir string, readFile func(string) ([]byte, error)) (map[string]int, e
 			return xerrors.Wrap(ErrRules, path+": ファイルを読めません")
 		}
 
-		m := regoPackageRe.FindSubmatch(src)
-		if m == nil {
-			return xerrors.Wrap(ErrRules, path+": package の行がありません")
-		}
-
-		pkg, n := string(m[1]), CountRules(src)
-		rel, _ := filepath.Rel(dir, path)
-
-		switch {
-		case strings.HasSuffix(path, "_test.rego"):
-			subject, ok := strings.CutSuffix(pkg, "_test")
-			if !ok {
-				return xerrors.Wrap(ErrRules, path+": テストの package が _test で終わりません")
-			}
-
-			tested[subject] = path
-		case n == 0 && strings.Split(filepath.ToSlash(rel), "/")[0] != "lib":
-			return xerrors.Wrap(ErrRules, path+": deny contains を持たない rego は lib/ の下にだけ置けます")
-		}
-
-		if n > 0 {
-			rules[pkg] += n
-		}
-
-		return nil
+		return countRego(dir, path, src, rules, tested)
 	})
 	if err != nil {
 		if xerrors.Is(err, ErrRules) {
@@ -116,13 +92,54 @@ func Rules(dir string, readFile func(string) ([]byte, error)) (map[string]int, e
 		return nil, xerrors.Wrap(ErrRules, dir+": deny contains が1つもありません")
 	}
 
-	for _, subject := range slices.Sorted(maps.Keys(tested)) {
-		if rules[subject] == 0 {
-			return nil, xerrors.Wrap(ErrRules, tested[subject]+": テストの対象の "+subject+" に deny contains がありません")
-		}
+	if err := checkTested(rules, tested); err != nil {
+		return nil, err
 	}
 
 	return rules, nil
+}
+
+// countRego は、dir の下の rego（path、中身 src）の package の deny contains の数を rules へ足し、テストの package なら
+// 対象の package を tested へ控えます。package の行が無い、テストの package が _test で終わらない、規則を持たない
+// rego が lib/ の外に在る、のいずれかなら ErrRules。
+func countRego(dir, path string, src []byte, rules map[string]int, tested map[string]string) error {
+	m := regoPackageRe.FindSubmatch(src)
+	if m == nil {
+		return xerrors.Wrap(ErrRules, path+": package の行がありません")
+	}
+
+	pkg, n := string(m[1]), CountRules(src)
+	rel, _ := filepath.Rel(dir, path)
+
+	switch {
+	case strings.HasSuffix(path, "_test.rego"):
+		subject, ok := strings.CutSuffix(pkg, "_test")
+		if !ok {
+			return xerrors.Wrap(ErrRules, path+": テストの package が _test で終わりません")
+		}
+
+		tested[subject] = path
+	case n == 0 && strings.Split(filepath.ToSlash(rel), "/")[0] != "lib":
+		return xerrors.Wrap(ErrRules, path+": deny contains を持たない rego は lib/ の下にだけ置けます")
+	}
+
+	if n > 0 {
+		rules[pkg] += n
+	}
+
+	return nil
+}
+
+// checkTested は、テストの package が対象とする package（tested のキー）がどれも rules に規則を持つかを返します。持たない
+// ものが在れば、名前の順で最初のものを ErrRules で返します。
+func checkTested(rules map[string]int, tested map[string]string) error {
+	for _, subject := range slices.Sorted(maps.Keys(tested)) {
+		if rules[subject] == 0 {
+			return xerrors.Wrap(ErrRules, tested[subject]+": テストの対象の "+subject+" に deny contains がありません")
+		}
+	}
+
+	return nil
 }
 
 // Parse は `conftest test -o json` の結果を読みます。
