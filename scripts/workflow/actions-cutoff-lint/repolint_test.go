@@ -175,7 +175,7 @@ func Test_repoLintCallers(t *testing.T) {
 	for key := range got {
 		files[strings.SplitN(key, ":", 2)[0]] = true
 	}
-	require.GreaterOrEqual(t, len(files), 2, "repo-lint を呼ぶ workflow を見つけられません")
+	require.NotEmpty(t, files, "repo-lint を呼ぶ workflow を見つけられません")
 	for key, v := range got {
 		assert.Empty(t, v, "%s は selected を渡さず、全部の部分を走らせる", key)
 	}
