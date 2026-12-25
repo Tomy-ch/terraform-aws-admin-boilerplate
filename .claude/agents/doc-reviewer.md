@@ -41,7 +41,7 @@ from your preference.
   You judge the prose of the documents you are given; you do not sweep layers.
 - **Code comments** — `comment-reviewer` (started by `settle-comments`). Comments carry strict limits on How and
   history, but documents may write Why and How.
-- **The content of the `公式実装の参照` section and its agreement with the official implementation** — `interpretation-audit` (ADR-0206 decisions 12 and 13).
+- **The content of the `Official implementation reference` section and its agreement with the official implementation** — `interpretation-audit` (ADR-0206 decisions 12 and 13).
 
 ## Input
 
