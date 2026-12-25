@@ -20,12 +20,11 @@ const runsPerPage = 100
 var (
 	// errRunsAPI は、workflow runs の API から読めないことを表す。
 	errRunsAPI = xerrors.New("workflow runs の API から読めません")
-	// errRateLimited は、API が rate limit で拒んだことを表す。retryAfter だけ待って問い合わせ直す。
+	// errRateLimited は、API が rate limit で拒んだことを表す。
 	errRateLimited = xerrors.New("workflow runs の API が rate limit で拒みました")
 )
 
-// wfRun は、workflow の run 1つのうち、gate の判定が読む値。判定は path・event・head_sha・run_attempt・status・conclusion
-// だけで行い、ID は同じ workflow のファイルの run のうち最も新しいものを選ぶのにだけ使う。
+// wfRun は、workflow の run 1つのうち、gate が読む値。ID は、同じ workflow のファイルの run のうち最も新しいものを選ぶのにだけ使う。
 type wfRun struct {
 	ID         int64  `json:"id"`
 	Path       string `json:"path"`
@@ -56,8 +55,7 @@ func (e rateLimitedError) Unwrap() error { return errRateLimited }
 // runsLister は、head の SHA と event の workflow runs を全頁返す。
 type runsLister func(ctx context.Context, headSHA, event string) ([]wfRun, rateInfo, error)
 
-// ghRuns は、GitHub の REST API の workflow runs を読む runsLister を返す。base は API の URL（GITHUB_API_URL）、repo は
-// owner/name（GITHUB_REPOSITORY）、token は GITHUB_TOKEN。
+// ghRuns は、GitHub の REST API の workflow runs を読む runsLister を返す。base は API の URL、repo は owner/name。
 func ghRuns(client *http.Client, base, repo, token string) runsLister {
 	return func(ctx context.Context, headSHA, event string) ([]wfRun, rateInfo, error) {
 		var (
@@ -135,8 +133,8 @@ func readRate(h http.Header) rateInfo {
 	return r
 }
 
-// retryWait は、rate limit で拒まれた応答の待ち時間を返す。Retry-After を優先し、無ければ残りが0のときの reset までを
-// 使う（その時刻は呼び手の時計で引けないので、Retry-After が無いときは1分にする）。どちらも無ければ ok は false。
+// retryWait は、rate limit で拒まれた応答の待ち時間を返す。Retry-After（秒）を優先し、無ければ残りが0のとき1分
+// （reset との差は呼び手の時計でしか引けない）。どちらも無ければ ok は false。
 func retryWait(h http.Header, rate rateInfo) (time.Duration, bool) {
 	if v, err := strconv.Atoi(h.Get("Retry-After")); err == nil && v >= 0 {
 		return time.Duration(v) * time.Second, true

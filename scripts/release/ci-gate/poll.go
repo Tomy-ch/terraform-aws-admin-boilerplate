@@ -10,7 +10,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// 問い合わせの間隔と、起動しない検査と時間切れの閾値（ADR-0603 決定18）。rateFloor は、rate limit の残りがこれを切ったら
+// 問い合わせの間隔と、起動しない検査と時間切れの閾値。rateFloor は、rate limit の残りがこれを切ったら
 // reset まで待つ閾値で、ほかの job の API と 1,000 回/時を分け合うための余白。
 const (
 	pollInterval = 20 * time.Second

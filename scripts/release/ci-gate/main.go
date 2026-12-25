@@ -71,8 +71,7 @@ func run(args []string, g gitReader, getenv func(string) string, out io.Writer) 
 	return runWith(args, g, getenv, out, nil, realClock())
 }
 
-// runWith は、run に、workflow runs の API（nil なら getenv の GITHUB_API_URL・GITHUB_REPOSITORY・GITHUB_TOKEN で作る）と
-// 時計を渡す形。poll と line-poll だけが使う。
+// runWith は、run に、workflow runs の API（nil なら [envRuns] で作る）と時計を渡す形。list と c を使うのは poll と line-poll だけ。
 func runWith(args []string, g gitReader, getenv func(string) string, out io.Writer, list runsLister, c clock) error {
 	if len(args) == 0 {
 		return xerrors.Wrap(errUsage, "ci-gate <changes|judge|line|needs|poll|line-poll> [flags]")
