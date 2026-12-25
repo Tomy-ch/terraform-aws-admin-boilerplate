@@ -262,6 +262,10 @@ func writePerms(b *strings.Builder, perms map[string]string) {
 	}
 }
 
+// TrimLine は、行 l の前後の、YAML がコメントの前の字下げと行の終わりに認める空白だけを除きます。ほかの空白（U+00A0 など）を
+// 除くと、YAML では値の続きになる行を印と読む。
+func TrimLine(l string) string { return strings.Trim(l, " \t\r\n") }
+
 // span は、印の対1つ。begin と end は印の行の位置（0 起点）。
 type span struct{ begin, end int }
 
@@ -271,7 +275,7 @@ func findSpan(lines []string) (span, error) {
 	var out span
 	open, found := false, false
 	for i, l := range lines {
-		l = strings.TrimSpace(l)
+		l = TrimLine(l)
 		switch {
 		case !strings.HasPrefix(l, marker):
 		case l == Begin && found:

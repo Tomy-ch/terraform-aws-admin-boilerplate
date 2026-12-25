@@ -114,6 +114,7 @@ func Test_run(t *testing.T) {
 		err := run([]string{"apply"}, root, &bytes.Buffer{})
 		require.ErrorIs(t, err, checkcallers.ErrMarkers)
 		require.ErrorContains(t, err, removedtree.Workflow)
+		assert.Equal(t, "jobs:\n", read(t, root, removedtree.Workflow))
 		assert.Equal(t, before, read(t, root, "scheduled-verify.yaml"))
 	})
 	// remover:end

@@ -412,21 +412,28 @@ func Test_writeJob(t *testing.T) {
 
 const wf = "jobs:\n  # check-callers:begin jobs\n  call-old:\n    uses: x\n  # check-callers:end\n\n  tail:\n    runs-on: x\n"
 
+func TestTrimLine(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "# x", TrimLine(" \t# x \r\n"))
+	assert.Equal(t, "\u00a0# x", TrimLine(" \u00a0# x\n"), "YAML が字下げに認めない空白は残す")
+}
+
 func Test_findSpan(t *testing.T) {
 	t.Parallel()
 
 	const pair = "  # check-callers:begin jobs\n  # check-callers:end\n"
 	for name, c := range map[string]struct{ src, want string }{
-		"区間が無い":         {"jobs:\n", "区間がありません"},
-		"end の無い begin": {"  # check-callers:begin jobs\n", "区間がありません"},
-		"begin の無い end": {pair + "  # check-callers:end\n", "3 行目: 印 \"# check-callers:end\" を読めません"},
-		"区間が2つ":         {pair + pair, "3 行目: 区間が2つ目です"},
-		"end の無い2つ目の区間": {pair + "  # check-callers:begin jobs\n", "3 行目: 区間が2つ目です"},
-		"入れ子":           {"  # check-callers:begin jobs\n" + pair, "2 行目: 印 \"# check-callers:begin jobs\" を読めません"},
-		"知らない種類":        {pair + "  # check-callers:begin needs\n", "3 行目: 印 \"# check-callers:begin needs\" を読めません"},
-		"対の閉じた知らない種類":   {"  # check-callers:begin other\n  # check-callers:end\n", "1 行目: 印 \"# check-callers:begin other\" を読めません"},
-		"綴りの違う印":        {pair + "  # check-callers:start jobs\n", "3 行目: 印 \"# check-callers:start jobs\" を読めません"},
-		"end の後ろに語":     {"  # check-callers:begin jobs\n  # check-callers:end jobs\n", "2 行目: 印 \"# check-callers:end jobs\" を読めません"},
+		"区間が無い":             {"jobs:\n", "区間がありません"},
+		"end の無い begin":     {"  # check-callers:begin jobs\n", "区間がありません"},
+		"begin の無い end":     {pair + "  # check-callers:end\n", "3 行目: 印 \"# check-callers:end\" を読めません"},
+		"区間が2つ":             {pair + pair, "3 行目: 区間が2つ目です"},
+		"end の無い2つ目の区間":     {pair + "  # check-callers:begin jobs\n", "3 行目: 区間が2つ目です"},
+		"入れ子":               {"  # check-callers:begin jobs\n" + pair, "2 行目: 印 \"# check-callers:begin jobs\" を読めません"},
+		"知らない種類":            {pair + "  # check-callers:begin needs\n", "3 行目: 印 \"# check-callers:begin needs\" を読めません"},
+		"対の閉じた知らない種類":       {"  # check-callers:begin other\n  # check-callers:end\n", "1 行目: 印 \"# check-callers:begin other\" を読めません"},
+		"U+00A0 で字下げした end": {"  # check-callers:begin jobs\n\u00a0 # check-callers:end\n", "区間がありません"},
+		"綴りの違う印":            {pair + "  # check-callers:start jobs\n", "3 行目: 印 \"# check-callers:start jobs\" を読めません"},
+		"end の後ろに語":         {"  # check-callers:begin jobs\n  # check-callers:end jobs\n", "2 行目: 印 \"# check-callers:end jobs\" を読めません"},
 	} {
 		t.Run(name+"なら誤り", func(t *testing.T) {
 			t.Parallel()

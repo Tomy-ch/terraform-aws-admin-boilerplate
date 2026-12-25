@@ -1316,24 +1316,45 @@ func Test_regionCallerFindings(t *testing.T) {
 
 func Test_jobPlacement(t *testing.T) {
 	t.Parallel()
-	d := parsed(t, "scheduled-verify.yaml", callersSrc)
+	const file = "scheduled-verify.yaml"
+	d := parsed(t, file, callersSrc)
 	callers := classifyGateJobs(regionSpec(), d).callers
-	assert.Empty(t, jobPlacement(d, callers))
-	outside := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: 15})
-	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, outside))
-	before := append([]wfJob{{id: "call-x", line: 3}}, callers...)
-	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 3, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, before), "begin の印より前の job")
-	trailing := parsed(t, "scheduled-verify.yaml", callersSrc+"    if: false\n")
-	assert.Equal(t, []lintreport.Finding{{File: "scheduled-verify.yaml", Line: 15, Message: "job `call-b` の key が check-callers の区間（4-14 行目）の外へ続いています"}},
-		jobPlacement(trailing, classifyGateJobs(regionSpec(), trailing).callers), "end の印の後の key は、最後の job のもの")
-	assert.Empty(t, jobPlacement(parsed(t, "scheduled-verify.yaml", "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}), "区間が無ければ見ない（印の欠けは区間の照合が落とす）")
+
+	t.Run("区間の中の job だけなら違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, jobPlacement(d, callers))
+	})
+	for name, line := range map[string]int{"begin の印より前": 3, "end の印より後": 15} {
+		t.Run(name+"の job は違反", func(t *testing.T) {
+			t.Parallel()
+			with := append(append([]wfJob{}, callers...), wfJob{id: "call-x", line: line})
+			assert.Equal(t, []lintreport.Finding{{File: file, Line: line, Message: "job `call-x` が check-callers の区間（4-14 行目）の外にあります"}}, jobPlacement(d, with))
+		})
+	}
+	t.Run("end の印の後に最後の job の key が続けば違反", func(t *testing.T) {
+		t.Parallel()
+		trailing := parsed(t, file, callersSrc+"    if: false\n")
+		assert.Equal(t, []lintreport.Finding{{File: file, Line: 15, Message: "job `call-b` の key が check-callers の区間（4-14 行目）の外へ続いています"}},
+			jobPlacement(trailing, classifyGateJobs(regionSpec(), trailing).callers))
+	})
+	t.Run("区間が無ければ見ない（印の欠けは区間の照合が落とす）", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, jobPlacement(parsed(t, file, "on: push\njobs:\n  call-x:\n    uses: x\n"), []wfJob{{id: "call-x", line: 3}}))
+	})
 }
 
 func Test_lastLine(t *testing.T) {
 	t.Parallel()
-	assert.Zero(t, lastLine(nil))
-	j := parsed(t, "w.yaml", "on: push\njobs:\n  a:\n    permissions:\n      contents: read\n      actions: read\n").jobs[0]
-	assert.Equal(t, 6, lastLine(j.node), "入れ子の中の最後の行")
+
+	t.Run("nil なら 0", func(t *testing.T) {
+		t.Parallel()
+		assert.Zero(t, lastLine(nil))
+	})
+	t.Run("入れ子の中の最後の行を返す", func(t *testing.T) {
+		t.Parallel()
+		j := parsed(t, "w.yaml", "on: push\njobs:\n  a:\n    permissions:\n      contents: read\n      actions: read\n").jobs[0]
+		assert.Equal(t, 6, lastLine(j.node))
+	})
 }
 
 func Test_regionSpan(t *testing.T) {
@@ -1345,6 +1366,8 @@ func Test_regionSpan(t *testing.T) {
 	assert.False(t, ok, "end の無い begin")
 	_, _, ok = regionSpan(lines[:1])
 	assert.False(t, ok, "印の無い本文")
+	_, _, ok = regionSpan([]string{lines[0], lines[1], lines[2], "\u00a0 # check-callers:end"})
+	assert.False(t, ok, "U+00A0 で字下げした end は、YAML では値の続き")
 	b, e, ok = regionSpan(strings.Split("  # check-callers:begin jobs\n  # check-callers:begin jobs\n  # check-callers:end\n", "\n"))
 	assert.Equal(t, []any{1, 3, true}, []any{b, e, ok}, "begin が2つなら最初の begin から")
 }
@@ -2490,6 +2513,10 @@ func Test_manualTriggerFindings(t *testing.T) {
 			{File: file, Line: 2, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（pull_request）で起動できません"}}},
 		"workflow_dispatch が inputs を持てば、その行を名指して違反": {"on:\n  workflow_dispatch:\n    inputs:\n      x:\n        required: true\n", []lintreport.Finding{
 			{File: file, Line: 3, Message: "scheduled-verify.yaml の workflow_dispatch に inputs は置けません。Release の記録は入力を渡さずに起動します"}}},
+		"任意の入力だけでも、inputs の行を違反にする": {"on:\n  workflow_dispatch:\n    inputs:\n      x:\n        required: false\n", []lintreport.Finding{
+			{File: file, Line: 3, Message: "scheduled-verify.yaml の workflow_dispatch に inputs は置けません。Release の記録は入力を渡さずに起動します"}}},
+		"workflow_dispatch の設定が配列なら違反": {"on:\n  workflow_dispatch: [inputs]\n", []lintreport.Finding{
+			{File: file, Line: 2, Message: "scheduled-verify.yaml の workflow_dispatch の設定を mapping として読めません"}}},
 		"workflow_dispatch が無ければ違反": {"on:\n  schedule:\n    - cron: '7 3 * * *'\n", []lintreport.Finding{
 			{File: file, Line: 1, Message: "scheduled-verify.yaml に workflow_dispatch トリガーがありません。Release の記録が手動で起動できません"},
 			{File: file, Line: 2, Message: "scheduled-verify.yaml は workflow_dispatch のほかのイベント（schedule）で起動できません"}}},

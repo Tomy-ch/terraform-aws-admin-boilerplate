@@ -835,7 +835,7 @@ func lastLine(n *yaml.Node) int {
 // regionSpan は、lines の check-callers の区間の始まりと終わりの印の行番号を返します。無ければ ok が偽。
 func regionSpan(lines []string) (begin, end int, ok bool) {
 	for i, l := range lines {
-		t := strings.TrimSpace(l)
+		t := checkcallers.TrimLine(l)
 		if begin == 0 && t == checkcallers.Begin {
 			begin = i + 1
 			continue
@@ -850,7 +850,7 @@ func regionSpan(lines []string) (begin, end int, ok bool) {
 // markerLine は、lines の check-callers の始まりの印の行番号を返します。無ければ 1。
 func markerLine(lines []string) int {
 	for i, l := range lines {
-		if strings.TrimSpace(l) == checkcallers.Begin {
+		if checkcallers.TrimLine(l) == checkcallers.Begin {
 			return i + 1
 		}
 	}
@@ -923,6 +923,8 @@ func manualTriggerFindings(d wfDoc) []lintreport.Finding {
 	if e, ok := d.event("workflow_dispatch"); ok {
 		if k, _ := lookup(e.value, "inputs"); k != nil {
 			findings = append(findings, lintreport.Finding{File: d.file, Line: k.Line, Message: scheduledVerifyFile + " の workflow_dispatch に inputs は置けません。Release の記録は入力を渡さずに起動します"})
+		} else if e.value != nil && e.value.Kind != yaml.MappingNode && e.value.ShortTag() != nullTag {
+			findings = append(findings, lintreport.Finding{File: d.file, Line: e.line, Message: scheduledVerifyFile + " の workflow_dispatch の設定を mapping として読めません"})
 		}
 	} else {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に workflow_dispatch トリガーがありません。Release の記録が手動で起動できません"})
