@@ -26,7 +26,7 @@ const (
 	deploySHA   = "89abcdef0123456789abcdef0123456789abcdef"
 	branchesOK  = `{"deploy":[{"branch":"admin","env":"admin","from":["release/"]},{"branch":"production","release_base":true}],` +
 		`"lines":{"release":"release/","hotfix":"hotfix/"},"line_version":"v<major>.<minor>.<patch>","revert":"revert/"}`
-	ownedADR = "20. 一覧。\n\n    | resource type | 属性 | 発火側が行う操作 |\n    | --- | --- | --- |\n" +
+	ownedADR = "20. 一覧。\n\n    | resource type | Attribute | Operation the triggering side performs |\n    | --- | --- | --- |\n" +
 		"    | `aws_ecs_service` | `task_definition` | 登録と更新 |\n\n"
 )
 
@@ -685,7 +685,7 @@ func Test_ciRunDrift(t *testing.T) {
 		t.Run("一覧の表が0行なら失敗する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
-			writeRepo(t, root, map[string]string{ownedattrs.File: "    | resource type | 属性 | 発火側が行う操作 |\n    | --- | --- | --- |\n\n"})
+			writeRepo(t, root, map[string]string{ownedattrs.File: "    | resource type | Attribute | Operation the triggering side performs |\n    | --- | --- | --- |\n\n"})
 			s := ciState{JSON: jsonFile(t, driftPlan(change("a.b", `"no-op"`), ""))}
 			err := ciRunDrift(&s, deps{root: root})
 			require.ErrorIs(t, err, errDriftOwned)
