@@ -87,6 +87,11 @@ func Test_command(t *testing.T) {
 		stepCallerIdentity: {"aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", "--output", "text"},
 		stepListAliases:    {"aws", "kms", "list-aliases", "--output", "json"},
 		stepBucketEncrypt:  {"aws", "s3api", "get-bucket-encryption", "--cli-input-json", "file://input.json", "--output", "json"},
+		stepAssumeRole:     {"aws", "sts", "assume-role-with-web-identity", "--cli-input-json", "file://input.json", "--output", "json"},
+		stepCIPutObject:    {"aws", "s3api", "put-object", "--cli-input-json", "file://input.json", "--body", "body.txt", "--output", "json"},
+		stepS3List:         {"aws", "s3api", "list-objects-v2", "--cli-input-json", "file://input.json", "--no-paginate", "--output", "json"},
+		stepS3Delete:       {"aws", "s3api", "delete-object", "--cli-input-json", "file://input.json", "--output", "json"},
+		stepCIConftest:     {"conftest", "test", "--combine", "--all-namespaces", "--no-color", "-o", "json", "--policy", "rego", "--data", "decl.json", "--data", "layer.json", "input"},
 		stepLocalInit:      {"terraform", "init", "-input=false", "-lockfile=readonly"},
 		stepLocalPlan:      {"terraform", "plan", "-lock=false", "-input=false", "-no-color"},
 		stepGitFetch:       {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin"},
@@ -102,6 +107,7 @@ func Test_command(t *testing.T) {
 		stepCIStateJSON:    {"terraform", "show", "-json", "-no-color"},
 		stepGitArchive:     {"git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD"},
 		stepCIApply:        {"terraform", "apply"},
+		stepCIPlanHold:     {"terraform", "plan", "-input=false", "-no-color", "-parallelism=1"},
 		stepCICloseVPC:     {"aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", "--output", "text"},
 		// VPC BPA を取り込み直す段（cireimport.go）。
 		stepBPADescribe:  {"aws", "ec2", "describe-vpc-block-public-access-options", "--output", "json"},
@@ -121,6 +127,55 @@ func Test_command(t *testing.T) {
 			assert.Equal(t, want, c.Args)
 			assert.Equal(t, "/x", c.Dir)
 			assert.Equal(t, []string{"A=1"}, c.Env)
+		})
+	}
+}
+
+func Test_gitCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git の段は git を起動する", func(t *testing.T) {
+		t.Parallel()
+		c := gitCommand(context.Background(), stepGitCatFile)
+		assert.Equal(t, []string{"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch"}, c.Args)
+	})
+
+	t.Run("git でない段は、起動できないコマンドにする", func(t *testing.T) {
+		t.Parallel()
+		err := gitCommand(context.Background(), stepCallerIdentity).Err
+		require.ErrorIs(t, err, errStepTool)
+		require.ErrorContains(t, err, "git: "+stepCallerIdentity)
+	})
+}
+
+func Test_awsCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("aws の段は aws を起動する", func(t *testing.T) {
+		t.Parallel()
+		c := awsCommand(context.Background(), stepListAliases, nil)
+		assert.Equal(t, []string{"aws", "kms", "list-aliases", "--output", "json"}, c.Args)
+	})
+
+	t.Run("aws でない段は、起動できないコマンドにする", func(t *testing.T) {
+		t.Parallel()
+		err := awsCommand(context.Background(), stepGitCatFile, nil).Err
+		require.ErrorIs(t, err, errStepTool)
+		require.ErrorContains(t, err, "aws: "+stepGitCatFile)
+	})
+}
+
+func Test_terraformCommand(t *testing.T) {
+	t.Parallel()
+
+	for step, want := range map[string][]string{
+		stepCIApply:    {"terraform", "apply"},
+		stepCIPlanHold: {"terraform", "plan", "-input=false", "-no-color", "-parallelism=1"},
+		stepLocalPlan:  {"terraform", "plan", "-lock=false", "-input=false", "-no-color"},
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, terraformCommand(context.Background(), step).Args)
 		})
 	}
 }

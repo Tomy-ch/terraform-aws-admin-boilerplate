@@ -1289,7 +1289,7 @@ func Test_applyLines(t *testing.T) {
 
 		w, m, lg, rules := applySetup(t)
 		w.kms.states["k1"] = "Disabled"
-		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1, lineHooks{})
+		err := applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Empty(t, w.kms.sends)
 	})
@@ -1303,7 +1303,7 @@ func Test_applyLines(t *testing.T) {
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
 		w.kms.targets["alias/a"] = "k9"
-		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1, lineHooks{})
+		err = applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: ledger{api: w.ledger, bucket: testBucket}, ctl: loadedControl{rules: ctl.rules}, m: w.manifest(t)}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Empty(t, w.kms.sends)
 	})
@@ -1313,7 +1313,7 @@ func Test_applyLines(t *testing.T) {
 
 		w, m, lg, rules := applySetup(t)
 		w.advance(manifestTTL)
-		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1, lineHooks{})
+		err := applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errManifestExpired)
 		assert.Zero(t, w.kms.reads-1, "plan の1回の読み取りのほかに読まない")
 		assert.Empty(t, w.kms.sends)
@@ -1330,7 +1330,7 @@ func Test_applyLines(t *testing.T) {
 
 			return nil
 		}
-		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1, lineHooks{})
+		err := applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errManifestExpired)
 		assert.Empty(t, w.kms.sends)
 		var res resultRecord
@@ -1354,7 +1354,7 @@ func Test_applyLines(t *testing.T) {
 
 			return nil
 		}
-		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1, lineHooks{})
+		err = applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: ledger{api: w.ledger, bucket: testBucket}, ctl: loadedControl{rules: ctl.rules}, m: w.manifest(t)}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errDenied)
 		assert.Len(t, w.kms.sends, 1)
 		assert.Empty(t, w.sns.sends)
@@ -1375,7 +1375,7 @@ func Test_applyLines(t *testing.T) {
 
 			return nil
 		}
-		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1, lineHooks{})
+		err = applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: ledger{api: w.ledger, bucket: testBucket}, ctl: loadedControl{rules: ctl.rules}, m: w.manifest(t)}, nil, 1, lineHooks{})
 		require.ErrorIs(t, err, errDenied)
 		assert.Empty(t, w.sns.sends)
 		var res resultRecord
@@ -1388,7 +1388,7 @@ func Test_applyLines(t *testing.T) {
 
 		w, m, lg, rules := applySetup(t)
 		m.Lines[0].Resume = resumeReplan
-		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, pendingAt(1), 2, lineHooks{}), errReplan)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, pendingAt(1), 2, lineHooks{}), errReplan)
 		assert.Empty(t, w.kms.sends)
 	})
 
@@ -1398,7 +1398,7 @@ func Test_applyLines(t *testing.T) {
 		w, m, lg, rules := applySetup(t)
 		m.Lines[0].Resume = resumeToken
 		w.kms.states["k1"] = "Disabled"
-		require.NoError(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, pendingAt(1), 2, lineHooks{}))
+		require.NoError(t, applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, pendingAt(1), 2, lineHooks{}))
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 	})
 
@@ -1408,7 +1408,7 @@ func Test_applyLines(t *testing.T) {
 		w, m, lg, rules := applySetup(t)
 		h := pendingAt(1)
 		h[0].Results[1] = resultRecord{ErrorCode: "X"}
-		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, h, 2, lineHooks{}), errManifestEnded)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, h, 2, lineHooks{}), errManifestEnded)
 		assert.Empty(t, w.kms.sends)
 	})
 
@@ -1417,7 +1417,7 @@ func Test_applyLines(t *testing.T) {
 
 		w, m, lg, rules := applySetup(t)
 		m.Expires = "x"
-		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1, lineHooks{}), errManifest)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, nil, 1, lineHooks{}), errManifest)
 	})
 
 	t.Run("履歴の意図の時刻を読めなければ errRecord", func(t *testing.T) {
@@ -1426,11 +1426,11 @@ func Test_applyLines(t *testing.T) {
 		w, m, lg, rules := applySetup(t)
 		h := pendingAt(1)
 		h[0].Intents[1] = intentRecord{Written: "x"}
-		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, h, 2, lineHooks{}), errRecord)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), applyContext{svc: svc(w), lg: lg, ctl: loadedControl{rules: rules}, m: m}, h, 2, lineHooks{}), errRecord)
 	})
 }
 
-func Test_resolveLine(t *testing.T) {
+func Test_attemptRun_resolveLine(t *testing.T) {
 	t.Parallel()
 
 	fresh := func([]string, string, string) error { return nil }
@@ -1442,7 +1442,7 @@ func Test_resolveLine(t *testing.T) {
 		w, m, lg, _ := applySetup(t)
 		w.kms.states["k1"] = "PendingDeletion"
 		w.kms.deletions = map[string]time.Time{"k1": testNow.Add(7*24*time.Hour + 30*time.Minute)}
-		require.NoError(t, resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh))
+		require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.resolveLine(context.Background(), m.Lines[0], sent))
 		assert.Empty(t, w.kms.sends)
 		assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-2/line-1/resolution.json")
 	})
@@ -1457,7 +1457,7 @@ func Test_resolveLine(t *testing.T) {
 			w, m, lg, _ := applySetup(t)
 			w.kms.states["k1"] = "PendingDeletion"
 			w.kms.deletions = map[string]time.Time{"k1": at}
-			require.NoError(t, resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh))
+			require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.resolveLine(context.Background(), m.Lines[0], sent))
 		})
 	}
 
@@ -1479,7 +1479,7 @@ func Test_resolveLine(t *testing.T) {
 			if !c.at.IsZero() {
 				w.kms.deletions = map[string]time.Time{"k1": c.at}
 			}
-			err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh)
+			err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.resolveLine(context.Background(), m.Lines[0], sent)
 			require.ErrorIs(t, err, errReplan)
 			assert.Empty(t, w.kms.sends)
 			assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-2/line-1/resolution.json")
@@ -1493,7 +1493,7 @@ func Test_resolveLine(t *testing.T) {
 		w.kms.states["k1"] = "PendingDeletion"
 		w.kms.targets["k1"] = "k9"
 		w.kms.deletions = map[string]time.Time{"k9": testNow.Add(7*24*time.Hour + 30*time.Minute)}
-		err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh)
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.resolveLine(context.Background(), m.Lines[0], sent)
 		require.ErrorIs(t, err, errReplan)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-2/line-1/resolution.json")
 	})
@@ -1503,7 +1503,7 @@ func Test_resolveLine(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		reads := w.kms.reads
-		err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, func([]string, string, string) error { return errDenied })
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: func([]string, string, string) error { return errDenied }}.resolveLine(context.Background(), m.Lines[0], sent)
 		require.ErrorIs(t, err, errDenied)
 		assert.Equal(t, reads, w.kms.reads)
 	})
@@ -1512,12 +1512,12 @@ func Test_resolveLine(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		err := resolveLine(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, lg, m, m.Lines[0], 2, sent, fresh)
+		err := attemptRun{d: w.deps(), svc: services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, lg: lg, m: m, k: 2, fresh: fresh}.resolveLine(context.Background(), m.Lines[0], sent)
 		require.ErrorIs(t, err, errAWS)
 	})
 }
 
-func Test_sendLine(t *testing.T) {
+func Test_attemptRun_sendLine(t *testing.T) {
 	t.Parallel()
 
 	ok := func() error { return nil }
@@ -1533,7 +1533,7 @@ func Test_sendLine(t *testing.T) {
 
 			w, m, lg, _ := applySetup(t)
 			w.kms.sendErr = sendErr
-			err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok, false)
+			err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], ok, false)
 			require.ErrorIs(t, err, errResultUnknown)
 			assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/intent.json")
 			assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/result.json")
@@ -1544,7 +1544,7 @@ func Test_sendLine(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok, true)
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], ok, true)
 		require.ErrorIs(t, err, errTestStop)
 		assert.Len(t, w.kms.sends, 1)
 		assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/intent.json")
@@ -1556,7 +1556,7 @@ func Test_sendLine(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		w.kms.sendErr = apiErr{code: "AccessDeniedException", status: 400, reqID: "r"}
-		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok, true)
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], ok, true)
 		require.ErrorIs(t, err, errAWS)
 		assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/result.json")
 	})
@@ -1567,7 +1567,7 @@ func Test_sendLine(t *testing.T) {
 		w, m, lg, _ := applySetup(t)
 		_, err := lg.put(context.Background(), "stg/e-1/attempt-1/line-1/intent.json", []byte(`{}`))
 		require.NoError(t, err)
-		require.ErrorIs(t, sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok, false), errRecordExists)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], ok, false), errRecordExists)
 		assert.Empty(t, w.kms.sends)
 	})
 
@@ -1575,7 +1575,7 @@ func Test_sendLine(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func() error { return xerrors.Wrap(errDenied, "x") }, false)
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], func() error { return xerrors.Wrap(errDenied, "x") }, false)
 		require.ErrorIs(t, err, errDenied)
 		assert.Empty(t, w.kms.sends)
 		var res resultRecord
@@ -1594,7 +1594,7 @@ func Test_sendLine(t *testing.T) {
 
 			return nil
 		}
-		require.ErrorIs(t, sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func() error { return errManifestExpired }, false), errRecord)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1}.sendLine(context.Background(), m.Lines[0], func() error { return errManifestExpired }, false), errRecord)
 	})
 }
 
@@ -1609,7 +1609,7 @@ func Test_notSentReason(t *testing.T) {
 	})
 }
 
-func Test_observeRecorded(t *testing.T) {
+func Test_attemptRun_observeRecorded(t *testing.T) {
 	t.Parallel()
 
 	t.Run("読み取りを記録してから読む", func(t *testing.T) {
@@ -1617,7 +1617,7 @@ func Test_observeRecorded(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		reads := w.kms.reads
-		got, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		got, err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.NoError(t, err)
 		assert.Equal(t, "key-id=k1;key-state=Enabled", got.String())
 		assert.Equal(t, reads+1, w.kms.reads)
@@ -1631,8 +1631,7 @@ func Test_observeRecorded(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		reads := w.kms.reads
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0],
-			func([]string, string, string) error { return xerrors.Wrap(errManifestExpired, "x") })
+		_, err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: func([]string, string, string) error { return xerrors.Wrap(errManifestExpired, "x") }}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errManifestExpired)
 		assert.Equal(t, reads, w.kms.reads)
 		var r readResultRecord
@@ -1644,7 +1643,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.NoError(t, err)
 		var r readResultRecord
 		require.NoError(t, json.Unmarshal(w.ledger.body(t, "stg/e-1/attempt-1/line-1/read-1.result.json"), &r))
@@ -1655,7 +1654,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errAWS)
 		var r readResultRecord
 		require.NoError(t, json.Unmarshal(w.ledger.body(t, "stg/e-1/attempt-1/line-1/read-1.result.json"), &r))
@@ -1666,7 +1665,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		got, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "NotFoundException", status: 400, reqID: "rN"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		got, err := attemptRun{d: w.deps(), svc: services{kms: errKMS{apiErr{code: "NotFoundException", status: 400, reqID: "rN"}}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.NoError(t, err)
 		assert.False(t, got.Present)
 		var r readResultRecord
@@ -1678,7 +1677,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{status: 503, reqID: "r5"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: errKMS{apiErr{status: 503, reqID: "r5"}}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errAWS)
 		var r readResultRecord
 		require.NoError(t, json.Unmarshal(w.ledger.body(t, "stg/e-1/attempt-1/line-1/read-1.result.json"), &r))
@@ -1690,7 +1689,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{errNoResponse}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: errKMS{errNoResponse}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errAWS)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/read-1.result.json")
 	})
@@ -1706,7 +1705,7 @@ func Test_observeRecorded(t *testing.T) {
 
 			return nil
 		}
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400, reqID: "rD"}}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errRecord)
 	})
 
@@ -1714,7 +1713,7 @@ func Test_observeRecorded(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: noIDReqKMS{w.kms}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: noIDReqKMS{w.kms}}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errAWS)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/read-1.result.json")
 	})
@@ -1725,7 +1724,7 @@ func Test_observeRecorded(t *testing.T) {
 		w, m, lg, _ := applySetup(t)
 		w.ledger.failPut = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
 		reads := w.kms.reads
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		_, err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: noFresh}.observeRecorded(context.Background(), 1, m.Lines[0].Preconditions[0])
 		require.ErrorIs(t, err, errRecord)
 		assert.Equal(t, reads, w.kms.reads)
 	})
@@ -1911,10 +1910,10 @@ func Test_deployRef(t *testing.T) {
 		m := manifest{Lines: []manifestLine{{N: 1, Action: actionAllow}}}
 		renamed := devClaims()
 		renamed.Ref = ref
-		rec, err := deployBranchRecord(m, "d", "v1", "dev-ops-apply", applyRun, "", renamed, ref)
+		rec, err := deployBranchRecord(applyContext{m: m, s: session{Claims: renamed}, deployRef: ref}, applyFlags{Digest: "d", VersionID: "v1", RunID: applyRun}, "dev-ops-apply")
 		require.NoError(t, err)
 		require.NoError(t, checkDeployBranchValues(rec, m, ref))
-		_, err = deployBranchRecord(m, "d", "v1", "dev-ops-apply", applyRun, "", devClaims(), ref)
+		_, err = deployBranchRecord(applyContext{m: m, s: session{Claims: devClaims()}, deployRef: ref}, applyFlags{Digest: "d", VersionID: "v1", RunID: applyRun}, "dev-ops-apply")
 		require.ErrorIs(t, err, errNotApproved, "旧い名前の ref の claim")
 		old := rec
 		old.Ref = testDeployRef
@@ -2283,7 +2282,7 @@ func Test_freshness(t *testing.T) {
 	})
 }
 
-func Test_applyLine(t *testing.T) {
+func Test_attemptRun_applyLine(t *testing.T) {
 	t.Parallel()
 
 	setup := func(t *testing.T) (*world, manifest, ledger, func([]string, string, string) error) {
@@ -2302,7 +2301,7 @@ func Test_applyLine(t *testing.T) {
 		h := pendingAt(1)
 		h[0].Results[1] = resultRecord{Requests: 1}
 		reads := w.kms.reads
-		require.NoError(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], h, 2, fresh, lineHooks{}))
+		require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.applyLine(context.Background(), m.Lines[0], h, lineHooks{}))
 		assert.Equal(t, reads, w.kms.reads)
 		assert.Empty(t, w.kms.sends)
 	})
@@ -2313,14 +2312,14 @@ func Test_applyLine(t *testing.T) {
 		w, m, lg, fresh := setup(t)
 		h := pendingAt(1)
 		h[0].Results[1] = resultRecord{ErrorCode: "X"}
-		require.ErrorIs(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], h, 2, fresh, lineHooks{}), errManifestEnded)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 2, fresh: fresh}.applyLine(context.Background(), m.Lines[0], h, lineHooks{}), errManifestEnded)
 	})
 
 	t.Run("記録の無い行は、前提を読み直してから送る", func(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, fresh := setup(t)
-		require.NoError(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], nil, 1, fresh, lineHooks{}))
+		require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: fresh}.applyLine(context.Background(), m.Lines[0], nil, lineHooks{}))
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Contains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/read-1.json")
 	})
@@ -2335,9 +2334,9 @@ func Test_applyLine(t *testing.T) {
 
 			return errConfirm
 		}}
-		require.NoError(t, applyLine(context.Background(), w.deps(), services{kms: w.kms, sns: w.sns}, lg, m, m.Lines[0], nil, 1, fresh, hooks))
+		require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms, sns: w.sns}, lg: lg, m: m, k: 1, fresh: fresh}.applyLine(context.Background(), m.Lines[0], nil, hooks))
 		reads, keys := w.sns.reads, len(w.ledger.keys())
-		require.ErrorIs(t, applyLine(context.Background(), w.deps(), services{kms: w.kms, sns: w.sns}, lg, m, m.Lines[1], nil, 1, fresh, hooks), errConfirm)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms, sns: w.sns}, lg: lg, m: m, k: 1, fresh: fresh}.applyLine(context.Background(), m.Lines[1], nil, hooks), errConfirm)
 		assert.Equal(t, []int{2}, asked)
 		assert.Equal(t, reads, w.sns.reads)
 		assert.Len(t, w.ledger.keys(), keys)
@@ -2348,19 +2347,19 @@ func Test_applyLine(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, fresh := setup(t)
-		require.ErrorIs(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], nil, 1, fresh, lineHooks{stopAfter: 1}), errTestStop)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: fresh}.applyLine(context.Background(), m.Lines[0], nil, lineHooks{stopAfter: 1}), errTestStop)
 		assert.NotContains(t, w.ledger.keys(), "stg/e-1/attempt-1/line-1/result.json")
 	})
 }
 
-func Test_recheckPreconditions(t *testing.T) {
+func Test_attemptRun_recheckPreconditions(t *testing.T) {
 	t.Parallel()
 
 	t.Run("plan の時点と同じ観測なら通る", func(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
-		require.NoError(t, recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, noFresh))
+		require.NoError(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: noFresh}.recheckPreconditions(context.Background(), m.Lines[0]))
 	})
 
 	t.Run("観測が変われば errPrecondition", func(t *testing.T) {
@@ -2368,7 +2367,7 @@ func Test_recheckPreconditions(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		w.kms.states["k1"] = "Disabled"
-		require.ErrorIs(t, recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, noFresh), errPrecondition)
+		require.ErrorIs(t, attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: noFresh}.recheckPreconditions(context.Background(), m.Lines[0]), errPrecondition)
 	})
 
 	t.Run("照らし直しが落ちれば、読まずにその誤り", func(t *testing.T) {
@@ -2376,7 +2375,7 @@ func Test_recheckPreconditions(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		reads := w.kms.reads
-		err := recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func([]string, string, string) error { return errDenied })
+		err := attemptRun{d: w.deps(), svc: services{kms: w.kms}, lg: lg, m: m, k: 1, fresh: func([]string, string, string) error { return errDenied }}.recheckPreconditions(context.Background(), m.Lines[0])
 		require.ErrorIs(t, err, errDenied)
 		assert.Equal(t, reads, w.kms.reads)
 	})

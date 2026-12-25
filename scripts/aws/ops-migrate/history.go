@@ -278,24 +278,35 @@ func strictJSON(body []byte, v any) error {
 // 意図の送った時刻の窓で満たす。読み取りは1行に1回（番号 1）で、その結果の記録は読み取りの意図を持つ。意図・結果・
 // 解決・読み取りを持つ試行は、開始の記録が digest を名指す承認の記録を持つ。
 func validateHistory(hist []attemptLog, m manifest, digest, version, env, deployRef string) error {
-	done, ended := map[int]bool{}, false
+	prior := historyProgress{done: map[int]bool{}}
 	for i := range hist {
-		a := &hist[i]
-		if err := validateAttempt(hist[:i], a, m, digest, version, env, deployRef, done, ended); err != nil {
+		if err := validateAttempt(prior, &hist[i], m, digest, version, env, deployRef); err != nil {
 			return err
 		}
-		for _, r := range a.Results {
-			ended = ended || r.ErrorCode != "" || r.NotSent != ""
-		}
-		for n := range a.Results {
-			done[n] = true
-		}
-		for n := range a.Resolutions {
-			done[n] = true
-		}
+		prior.attempts = hist[:i+1]
+		prior.add(&hist[i])
 	}
 
 	return nil
+}
+
+// historyProgress は、ある試行より前の試行 attempts と、そこまでの manifest の行の進みです。done は結果か解決を得た行の番号の
+// 集合、ended は AWS のエラーか送らなかった結果を持つ（manifest の行の処理を終えた）かを表します。
+type historyProgress struct {
+	attempts []attemptLog
+	done     map[int]bool
+	ended    bool
+}
+
+// add は、試行 a の結果と解決を行の進みへ加えます。
+func (p *historyProgress) add(a *attemptLog) {
+	for n, r := range a.Results {
+		p.ended = p.ended || r.ErrorCode != "" || r.NotSent != ""
+		p.done[n] = true
+	}
+	for n := range a.Resolutions {
+		p.done[n] = true
+	}
 }
 
 func parseTime(s string) (time.Time, bool) {
@@ -323,7 +334,7 @@ func attemptWindow(a *attemptLog) (from, to time.Time, ok bool) {
 	return started, to, true
 }
 
-func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env, deployRef string, done map[int]bool, ended bool) error {
+func validateAttempt(prior historyProgress, a *attemptLog, m manifest, digest, version, env, deployRef string) error {
 	k := a.Start.Attempt
 	within, err := checkAttemptHead(a, digest, m.Local != nil)
 	if err != nil {
@@ -338,7 +349,7 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 			return err
 		}
 	}
-	if active && ended {
+	if active && prior.ended {
 		return xerrors.Wrapf(errRecord, "試行 %d は、前の試行で終わった manifest の行を処理しています", k)
 	}
 
@@ -346,9 +357,9 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 	for n := 1; n <= len(m.Lines); n++ {
 		r := a.lineRecords(n)
 		switch {
-		case done[n] && r.active():
+		case prior.done[n] && r.active():
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d は、前の試行で済んだ行の記録を持ちます", k, n)
-		case done[n]:
+		case prior.done[n]:
 			continue
 		case !r.active():
 			stopped = true
@@ -357,7 +368,7 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 		case stopped:
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の記録が、済まなかった前の行の後にあります", k, n)
 		}
-		if err := checkLineRecords(prior, m.Lines[n-1], k, n, r, within); err != nil {
+		if err := checkLineRecords(prior.attempts, m.Lines[n-1], k, n, r, within); err != nil {
 			return err
 		}
 		if err := checkLineConfirm(a, m, digest, version, n, r, within); err != nil {
@@ -519,7 +530,7 @@ func checkLineRecords(prior []attemptLog, l manifestLine, k, n int, r lineRecord
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の前提の読み取り・その結果・書き込みの意図の時刻が順に並びません", k, n)
 	case r.hasRes && !r.hasIntent:
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d は意図の無い結果です", k, n)
-	case r.hasRsl && (r.hasIntent || !validResolution(prior, r.rsl, l, n, r.reads, r.rr, r.hasRR, within)):
+	case r.hasRsl && (r.hasIntent || !validResolution(prior, r, l, n, within)):
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決が、事後の読み取りと達成の条件に合いません", k, n)
 	case r.hasRes && !validResult(r.res, within):
 		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の結果の値が欠けるか誤っています", k, n)
@@ -571,10 +582,11 @@ func validResult(res resultRecord, within func(string) bool) bool {
 	return (sent || notSent) && within(res.Written)
 }
 
-// validResolution は、解決 rsl が、前の試行 prior の結果の無い意図を名指し、応答を得た事後の読み取りを持ち、その観測が
-// 行 l の達成の条件を、意図の送った時刻の窓で満たすかを返します。
-func validResolution(prior []attemptLog, rsl resolutionRecord, l manifestLine, n int, reads []readRecord, rr readResultRecord, hasRR bool, within func(string) bool) bool {
-	if rsl.IntentAttempt < 1 || rsl.IntentAttempt > len(prior) || len(reads) != 1 || !hasRR || rr.RequestID == "" || rr.ErrorCode != "" || !within(rsl.Written) {
+// validResolution は、行 n の記録 r の解決が、前の試行 prior の結果の無い意図を名指し、応答を得た事後の読み取りを持ち、
+// その観測が行 l の達成の条件を、意図の送った時刻の窓で満たすかを返します。
+func validResolution(prior []attemptLog, r lineRecords, l manifestLine, n int, within func(string) bool) bool {
+	rsl := r.rsl
+	if rsl.IntentAttempt < 1 || rsl.IntentAttempt > len(prior) || len(r.reads) != 1 || !r.hasRR || r.rr.RequestID == "" || r.rr.ErrorCode != "" || !within(rsl.Written) {
 		return false
 	}
 	orig := &prior[rsl.IntentAttempt-1]

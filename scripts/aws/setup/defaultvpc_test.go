@@ -87,7 +87,7 @@ func dvClean() map[string]awsResult {
 	}
 }
 
-func dvMerge(m map[string]awsResult, extra map[string]awsResult) map[string]awsResult {
+func dvMerge(m, extra map[string]awsResult) map[string]awsResult {
 	out := map[string]awsResult{}
 
 	for k, v := range m {

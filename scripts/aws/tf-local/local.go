@@ -57,6 +57,8 @@ var (
 	errLocalInit  = xerrors.New("❌ terraform init が失敗しました")
 	errLocalPlan  = xerrors.New("❌ terraform plan が失敗しました")
 	errLocalLog   = xerrors.New("❌ plan の log を書けません")
+	// errStepTool は、段が、渡された道具のものでないことです。
+	errStepTool = xerrors.New("❌ 道具の段ではありません")
 )
 
 type toolFunc = toolrun.Func
@@ -69,50 +71,9 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 	case stepCIPermissions, stepCIAppliedPermissions, stepCILiveDrift, stepCILivePermissions, stepCILiveLegacy:
 		// bootstrap-check の置き場はリポジトリ直下を知る commandAt が決める。
 		cmd = errorCommand(ctx, xerrors.New("bootstrap-check の置き場を決められません（commandAt を使ってください）"))
-	case stepCallerIdentity:
-		cmd = exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", awsOutput, "text")
-	case stepListAliases:
-		cmd = exec.CommandContext(ctx, "aws", "kms", "list-aliases", awsOutput, "json")
-	case stepBucketEncrypt:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "get-bucket-encryption", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
-	case stepAssumeRole:
-		cmd = exec.CommandContext(ctx, "aws", "sts", "assume-role-with-web-identity", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
-	case stepCIInit:
-		cmd = exec.CommandContext(ctx, "terraform", "init", tfNoInput, tfNoColor, "-json", "-lockfile=readonly")
-	case stepCIPlanNoLock:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
-	case stepCIPlanLock:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
-	case stepCIShow:
-		cmd = exec.CommandContext(ctx, "terraform", "show")
-	case stepCIStateJSON:
-		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
-	case stepCIShowText:
-		cmd = exec.CommandContext(ctx, "terraform", "show")
-	case stepCIApply:
-		cmd = exec.CommandContext(ctx, "terraform", "apply")
 	case stepCIConftest:
 		cmd = exec.CommandContext(ctx, "conftest", "test", "--combine", "--all-namespaces", "--no-color", "-o", "json",
 			"--policy", "rego", "--data", "decl.json", "--data", "layer.json", policyInputDir)
-	case stepCIPutObject:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "put-object", awsCLIInputJSON, awsInputFileURL, "--body", "body.txt", awsOutput, "json")
-	case stepS3List:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "list-objects-v2", awsCLIInputJSON, awsInputFileURL, "--no-paginate", awsOutput, "json")
-	case stepS3GetObject:
-		cmd = getObjectCommand(ctx, operands)
-	case stepSSOLogin:
-		cmd = ssoLoginCommand(ctx, operands)
-	case stepS3Delete:
-		cmd = exec.CommandContext(ctx, "aws", "s3api", "delete-object", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
-	case stepCIPlanHold:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-parallelism=1")
-	case stepLocalInit:
-		cmd = exec.CommandContext(ctx, "terraform", "init", tfNoInput, "-lockfile=readonly")
-	case stepGitFetch:
-		// refspec は stdin の1行（refs/heads/<デプロイブランチ>）。hook を走らせない。
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
-	case stepGitArchive:
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "archive", "--format=tar", "FETCH_HEAD")
 	case stepLiveGoBuild:
 		// 版の木の scripts で起動し、作業ディレクトリ（木の親）の bootstrap-check へ書く（ciRunLive）。
 		switch {
@@ -123,47 +84,120 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		default:
 			cmd = errorCommand(ctx, xerrors.Newf("%s の operand が置き場の候補でない: %q", step, operands))
 		}
-	case stepGitRevParse:
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
-	case stepRetryHead:
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
-	case stepRetryRemote:
-		// checkout が残した origin（資格情報を持たない）の、ブランチの先頭の一覧。
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "ls-remote", "--heads", "origin")
-	case stepGitCatFile:
-		// object の名前は stdin の1行（<commit>:<path>）。
-		cmd = exec.CommandContext(ctx, "git", "-c", gitNoHooks, "cat-file", "--batch")
-	// VPC BPA を取り込み直す段（cireimport.go）。region は AWS_REGION で、address と import の ID は TF_CLI_ARGS_state_rm と
-	// TF_CLI_ARGS_import で渡す（bpaCLIArgs）。
-	case stepCICloseVPC:
-		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", awsOutput, "text")
-	case stepBPADescribe:
-		cmd = exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", awsOutput, "json")
-	case stepBPAStateList:
-		cmd = exec.CommandContext(ctx, "terraform", "state", "list")
-	case stepBPAStateRm:
-		cmd = exec.CommandContext(ctx, "terraform", "state", "rm")
-	case stepBPAImport:
-		// terraform は TF_CLI_ARGS_import をサブコマンドの直後へ差し込むので、option も値の側に置く。
-		cmd = exec.CommandContext(ctx, "terraform", "import")
-	case stepBPAShow:
-		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
-	// 管理アカウントの identity root で taint を外す段（identity_recovery.go）。address は TF_CLI_ARGS_untaint で渡す。
-	case stepIdentityUntaint:
-		cmd = exec.CommandContext(ctx, "terraform", "untaint")
-	case stepPermissionSet:
-		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "describe-permission-set", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
-	case stepPermissionSetTag:
-		cmd = exec.CommandContext(ctx, "aws", "sso-admin", "list-tags-for-resource", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
-	case stepKMSDescribeKey:
-		cmd = exec.CommandContext(ctx, "aws", "kms", "describe-key", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	case stepGitFetch, stepGitArchive, stepGitRevParse, stepRetryHead, stepRetryRemote,
+		stepGitCatFile:
+		cmd = gitCommand(ctx, step)
+	case stepCallerIdentity, stepListAliases, stepBucketEncrypt, stepAssumeRole, stepCIPutObject,
+		stepS3List, stepS3GetObject, stepSSOLogin, stepS3Delete, stepCICloseVPC,
+		stepBPADescribe, stepPermissionSet, stepPermissionSetTag, stepKMSDescribeKey:
+		cmd = awsCommand(ctx, step, operands)
 	default:
-		cmd = exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor)
+		cmd = terraformCommand(ctx, step)
 	}
 	cmd.Dir = dir
 	cmd.Env = env
 
 	return cmd
+}
+
+// gitCommand は、git を起動する段のコマンドです。ほかの段は起動できないコマンドを返します。
+func gitCommand(ctx context.Context, step string) *exec.Cmd {
+	switch step {
+	case stepGitFetch:
+		// refspec は stdin の1行（refs/heads/<デプロイブランチ>）。hook を走らせない。
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
+	case stepGitArchive:
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "archive", "--format=tar", "FETCH_HEAD")
+	case stepGitRevParse:
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
+	case stepRetryHead:
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+	case stepRetryRemote:
+		// checkout が残した origin（資格情報を持たない）の、ブランチの先頭の一覧。
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "ls-remote", "--heads", "origin")
+	case stepGitCatFile:
+		// object の名前は stdin の1行（<commit>:<path>）。
+		return exec.CommandContext(ctx, "git", "-c", gitNoHooks, "cat-file", "--batch")
+	default:
+		return errorCommand(ctx, xerrors.Wrapf(errStepTool, "git: %s", step))
+	}
+}
+
+// awsCommand は、aws を起動する段のコマンドです。ほかの段は起動できないコマンドを返します。
+func awsCommand(ctx context.Context, step string, operands []string) *exec.Cmd {
+	switch step {
+	case stepCallerIdentity:
+		return exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", awsOutput, "text")
+	case stepListAliases:
+		return exec.CommandContext(ctx, "aws", "kms", "list-aliases", awsOutput, "json")
+	case stepBucketEncrypt:
+		return exec.CommandContext(ctx, "aws", "s3api", "get-bucket-encryption", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	case stepAssumeRole:
+		return exec.CommandContext(ctx, "aws", "sts", "assume-role-with-web-identity", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	case stepCIPutObject:
+		return exec.CommandContext(ctx, "aws", "s3api", "put-object", awsCLIInputJSON, awsInputFileURL, "--body", "body.txt", awsOutput, "json")
+	case stepS3List:
+		return exec.CommandContext(ctx, "aws", "s3api", "list-objects-v2", awsCLIInputJSON, awsInputFileURL, "--no-paginate", awsOutput, "json")
+	case stepS3GetObject:
+		return getObjectCommand(ctx, operands)
+	case stepSSOLogin:
+		return ssoLoginCommand(ctx, operands)
+	case stepS3Delete:
+		return exec.CommandContext(ctx, "aws", "s3api", "delete-object", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	// VPC BPA を取り込み直す段（cireimport.go）。region は AWS_REGION で渡す。
+	case stepCICloseVPC:
+		return exec.CommandContext(ctx, "aws", "ec2", "describe-vpcs", "--filters", "Name=is-default,Values=true", "--query", "length(Vpcs)", awsOutput, "text")
+	case stepBPADescribe:
+		return exec.CommandContext(ctx, "aws", "ec2", "describe-vpc-block-public-access-options", awsOutput, "json")
+	case stepPermissionSet:
+		return exec.CommandContext(ctx, "aws", "sso-admin", "describe-permission-set", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	case stepPermissionSetTag:
+		return exec.CommandContext(ctx, "aws", "sso-admin", "list-tags-for-resource", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	case stepKMSDescribeKey:
+		return exec.CommandContext(ctx, "aws", "kms", "describe-key", awsCLIInputJSON, awsInputFileURL, awsOutput, "json")
+	default:
+		return errorCommand(ctx, xerrors.Wrapf(errStepTool, "aws: %s", step))
+	}
+}
+
+// terraformCommand は、terraform を起動する段のコマンドです。名指しの無い段は、手元の plan（lock なし）になります。
+func terraformCommand(ctx context.Context, step string) *exec.Cmd {
+	switch step {
+	case stepCIInit:
+		return exec.CommandContext(ctx, "terraform", "init", tfNoInput, tfNoColor, "-json", "-lockfile=readonly")
+	case stepCIPlanNoLock:
+		return exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
+	case stepCIPlanLock:
+		return exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-json", "-detailed-exitcode")
+	case stepCIShow:
+		return exec.CommandContext(ctx, "terraform", "show")
+	case stepCIStateJSON:
+		return exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
+	case stepCIShowText:
+		return exec.CommandContext(ctx, "terraform", "show")
+	case stepCIApply:
+		return exec.CommandContext(ctx, "terraform", "apply")
+	case stepCIPlanHold:
+		return exec.CommandContext(ctx, "terraform", "plan", tfNoInput, tfNoColor, "-parallelism=1")
+	case stepLocalInit:
+		return exec.CommandContext(ctx, "terraform", "init", tfNoInput, "-lockfile=readonly")
+	// VPC BPA を取り込み直す段（cireimport.go）。address と import の ID は TF_CLI_ARGS_state_rm と TF_CLI_ARGS_import で
+	// 渡す（bpaCLIArgs）。
+	case stepBPAStateList:
+		return exec.CommandContext(ctx, "terraform", "state", "list")
+	case stepBPAStateRm:
+		return exec.CommandContext(ctx, "terraform", "state", "rm")
+	case stepBPAImport:
+		// terraform は TF_CLI_ARGS_import をサブコマンドの直後へ差し込むので、option も値の側に置く。
+		return exec.CommandContext(ctx, "terraform", "import")
+	case stepBPAShow:
+		return exec.CommandContext(ctx, "terraform", "show", "-json", tfNoColor)
+	// 管理アカウントの identity root で taint を外す段（identity_recovery.go）。address は TF_CLI_ARGS_untaint で渡す。
+	case stepIdentityUntaint:
+		return exec.CommandContext(ctx, "terraform", "untaint")
+	default:
+		return exec.CommandContext(ctx, "terraform", "plan", "-lock=false", tfNoInput, tfNoColor)
+	}
 }
 
 // commandAt は、root をリポジトリ直下とする toolFunc の実物です。bootstrap-check の段は、置き場を root か作業ディレクトリ

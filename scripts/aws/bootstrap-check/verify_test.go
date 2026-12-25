@@ -48,7 +48,7 @@ func awsError(code string) awsResult {
 	return failed("\nAn error occurred (" + code + ") when calling the X operation: detail\n")
 }
 
-func verifyFake(t *testing.T, responses map[string]awsResult, override map[string]awsResult) *fakeAWS {
+func verifyFake(t *testing.T, responses, override map[string]awsResult) *fakeAWS {
 	t.Helper()
 
 	merged := map[string]awsResult{}
