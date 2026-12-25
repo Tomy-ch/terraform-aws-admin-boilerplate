@@ -137,11 +137,7 @@ func (s checkSteps) step(st *yaml.Node, ran map[string]bool, add func(line int, 
 	if upload && s.scanned {
 		return false, false
 	}
-	var terms []string
-	ok := v.Kind == yaml.ScalarNode
-	if ok {
-		terms, ok = topLevelAnd(unwrapExpr(v.Value))
-	}
+	terms, ok := ifTerms(v)
 	if !ok {
 		add(k.Line, "の step の if: を、項の `&&` の積として読めません。検査が飛んだまま run が成功しえます")
 		return false, false
@@ -203,6 +199,25 @@ func (s checkSteps) term(t string, st *yaml.Node, ran map[string]bool) termKind 
 		return termSkips
 	}
 	return termUnknown
+}
+
+// ifTerms は、if: の値 v を項に分けます。スカラーでないか、項の `&&` の積として読めなければ偽を返す。
+func ifTerms(v *yaml.Node) ([]string, bool) {
+	if v.Kind != yaml.ScalarNode {
+		return nil, false
+	}
+	return topLevelAnd(unwrapExpr(v.Value))
+}
+
+// stepUses は、step の uses: の値を返します。無ければ空。
+func stepUses(st *yaml.Node) string {
+	if st.Kind != yaml.MappingNode {
+		return ""
+	}
+	if _, v := lookup(st, "uses"); v != nil && v.Kind == yaml.ScalarNode {
+		return v.Value
+	}
+	return ""
 }
 
 // failsOnly は、step の run: が、前後の空白を除いて `exit 1` だけかを返します。

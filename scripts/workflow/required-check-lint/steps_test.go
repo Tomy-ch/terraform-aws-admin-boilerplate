@@ -131,15 +131,17 @@ func Test_checkSteps_job(t *testing.T) {
 
 		for name, src := range map[string]string{
 			"required の検査の reusable workflow を呼ぶ job": "on: workflow_call\njobs:\n  a:\n    uses: ./.github/workflows/b.yaml\n",
-			"if: の無い本体":                     stepsSrc(stepsBody),
-			"!cancelled() の本体":              stepsSrc("      - run: make scan\n        if: " + harden.Guard + " && !cancelled()\n"),
-			"部分の本体":                         stepsSrc("      - run: make scan\n        if: ${{ !cancelled() && " + checksdecl.PartSelection("a", "p") + " }}\n"),
-			"前の step の成功を求める step":          stepsSrc(stepsBody + "      - run: make x\n        if: steps.scan.outcome == 'success'\n"),
-			"前の step の出力で落とすだけの step":       stepsSrc(stepsBody + "      - run: exit 1\n        if: always() && steps.scan.outputs.status != 'success'\n"),
-			"Pull Request へ書く step":         stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request'\n        continue-on-error: true\n" + stepsComment),
-			"線の検証の検査の SARIF を送る step は見ない":  stepsSrc(stepsBody + "      - if: hashFiles('a') != ''\n        continue-on-error: true\n" + stepsSarif),
-			"!inputs.remove_samples で書かない":  stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request' && !inputs.remove_samples\n" + stepsComment), // remover:line
-			"inputs.remove_samples で差分を当てる": stepsSrc("      - if: inputs.remove_samples\n        uses: ./.github/actions/apply-sample-removal\n" + stepsBody),              // remover:line
+			"if: の無い本体":                    stepsSrc(stepsBody),
+			"!cancelled() の本体":             stepsSrc("      - run: make scan\n        if: " + harden.Guard + " && !cancelled()\n"),
+			"部分の本体":                        stepsSrc("      - run: make scan\n        if: ${{ !cancelled() && " + checksdecl.PartSelection("a", "p") + " }}\n"),
+			"前の step の成功を求める step":         stepsSrc(stepsBody + "      - run: make x\n        if: steps.scan.outcome == 'success'\n"),
+			"前の step の出力で落とすだけの step":      stepsSrc(stepsBody + "      - run: exit 1\n        if: always() && steps.scan.outputs.status != 'success'\n"),
+			"Pull Request へ書く step":        stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request'\n        continue-on-error: true\n" + stepsComment),
+			"線の検証の検査の SARIF を送る step は見ない": stepsSrc(stepsBody + "      - if: hashFiles('a') != ''\n        continue-on-error: true\n" + stepsSarif),
+			// remover:begin
+			"!inputs.remove_samples で書かない":  stepsSrc(stepsBody + "      - if: always() && github.event_name == 'pull_request' && !inputs.remove_samples\n" + stepsComment),
+			"inputs.remove_samples で差分を当てる": stepsSrc("      - if: inputs.remove_samples\n        uses: ./.github/actions/apply-sample-removal\n" + stepsBody),
+			// remover:end
 		} {
 			t.Run(name+"なら違反0件", func(t *testing.T) {
 				t.Parallel()
@@ -328,6 +330,43 @@ func Test_checkSteps_term(t *testing.T) {
 			assert.Equal(t, c.want, s.term(c.term, yamlNode(t, c.step), map[string]bool{"scan": true}))
 		})
 	}
+}
+
+func Test_ifTerms(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		src  string
+		want []string
+		ok   bool
+	}{
+		"式の囲みを外して分ける":  {"${{ a && b }}\n", []string{"a", "b"}, true},
+		"外側の || は読めない": {"a || b\n", nil, false},
+		"スカラーでない":      {"[a]\n", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := ifTerms(yamlNode(t, c.src))
+			assert.Equal(t, c.ok, ok)
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
+func Test_stepUses(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("uses: の値を返し、無いか mapping でなければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "actions/checkout@x", stepUses(yamlNode(t, "uses: actions/checkout@x\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "run: make a\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "- a\n")))
+			assert.Empty(t, stepUses(yamlNode(t, "uses: [a]\n")))
+		})
+	})
 }
 
 func Test_failsOnly(t *testing.T) {

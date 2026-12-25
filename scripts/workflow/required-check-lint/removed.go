@@ -177,17 +177,6 @@ func inputFinding(d wfDoc) string {
 	return ""
 }
 
-// stepUses は、step の uses: の値を返します。無ければ空。
-func stepUses(st *yaml.Node) string {
-	if st.Kind != yaml.MappingNode {
-		return ""
-	}
-	if _, v := lookup(st, "uses"); v != nil && v.Kind == yaml.ScalarNode {
-		return v.Value
-	}
-	return ""
-}
-
 // applyStep は、step が入力の真のときだけ取り除きの差分を当てる形かを返します。
 func applyStep(st *yaml.Node) bool {
 	if stepUses(st) != applyRemovalAction {

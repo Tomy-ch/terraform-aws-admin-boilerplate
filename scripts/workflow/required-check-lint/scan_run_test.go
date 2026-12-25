@@ -114,6 +114,17 @@ func Test_scanRun_toleranceRules(t *testing.T) {
 		want := " job `scan` の SARIF を送る step の " + fmt.Sprintf(toleranceFormat, uploadTolerance)
 		assert.Equal(t, []string{"wf/a.yaml:14" + want, "wf/a.yaml:21" + want}, runHits(r))
 	})
+	t.Run("送る composite action を呼ぶ step は、決めた式でも違反。その中の upload-sarif の決めた式は違反でない", func(t *testing.T) {
+		t.Parallel()
+		acts := scanActions(t, map[string]string{
+			"actions/up/action.yaml": scanComposite + "    - uses: github/codeql-action/upload-sarif@v4\n      continue-on-error: " + uploadTolerance + "\n",
+		})
+		d := parsed(t, "wf/a.yaml", scanTool(scanTreePush, "", "      - uses: ./.github/actions/up\n        continue-on-error: "+uploadTolerance+"\n"))
+		r := &scanRun{actions: acts}
+		r.toleranceRules(d, uploadSites(d, acts.uploads))
+		require.Len(t, r.findings, 1, messages(r.findings))
+		assert.Equal(t, "wf/a.yaml", r.findings[0].File)
+	})
 	t.Run("送る composite action の中の値も、定義のファイルと行を名指して違反", func(t *testing.T) {
 		t.Parallel()
 		acts := scanActions(t, map[string]string{
