@@ -114,7 +114,6 @@ func repoOf(declBody string, files map[string]string) fakeGit {
 	return fakeGit{trees: map[string]map[string]string{"base": base, "head": head}, rng: "base...head", files: slices.Sorted(maps.Keys(files))}
 }
 
-// removableDecl は、repoDecl の検査 go に外してよい印を付けた宣言。
 var removableDecl = strings.Replace(repoDecl, `"scope": "tree", "required": true}`, `"scope": "tree", "required": true, "removable": "使わない"}`, 1)
 
 var removedGoHead = map[string]string{

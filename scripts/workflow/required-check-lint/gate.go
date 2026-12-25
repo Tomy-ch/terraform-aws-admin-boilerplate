@@ -1096,7 +1096,7 @@ func typesFindings(d wfDoc, types []string) []lintreport.Finding {
 // stepFindings は、job j の steps に make の入口 s.run をちょうど1つ起動する step が在り、job と step が判定の
 // 失敗を成功へ変えず、make の振る舞いを替えない形であることを検査します。job は continue-on-error・env・defaults・
 // container を持たず、判定の step は s.keys の key だけを持ち、env は s.env の key だけを持つ。判定の step より前の
-// step は、egress が生成した bullfrog の三つ組（harden.GeneratedLines）のほかに run: を持たない —— run: は
+// step は、egress が生成した bullfrog の三つ組（harden.GeneratedLines）と、s.inline に一致する取得の step のほかに run: を持たない —— run: は
 // $GITHUB_ENV へ書いて判定の step の環境を替えられる。run: は字面で一致させるので、`||` や `;` の後続は一致しない。
 func stepFindings(id string, d wfDoc, j wfJob, s stepSpec) []lintreport.Finding {
 	var findings []lintreport.Finding

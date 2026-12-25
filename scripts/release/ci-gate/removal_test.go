@@ -689,7 +689,6 @@ func Test_selectChecks_baseSelect(t *testing.T) {
 	}
 }
 
-// writeBranches は、branchesFixture を branches.json に置いたディレクトリを返す。
 func writeBranches(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()

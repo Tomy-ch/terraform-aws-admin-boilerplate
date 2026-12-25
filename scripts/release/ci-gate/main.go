@@ -40,7 +40,6 @@ var (
 	errWrite = xerrors.New("出力先に書けません")
 )
 
-// pathErrFormat は、書けなかった出力先のパスと、その理由を添える形。
 const pathErrFormat = "%s: %v"
 
 func main() {
@@ -168,7 +167,7 @@ func runNeeds(o options, getenv func(string) string, out io.Writer) error {
 	return report(o.summary, "needs", rows, verdict, out)
 }
 
-// runPR は、changes のサブコマンドを、base の宣言 d・b で行い、走るべき検査を o.output へ書く。
+// runPR は、changes のサブコマンドを行い、[planPR] が選んだ検査と部分を o.output へ書く。
 func runPR(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, out io.Writer) error {
 	if o.output == "" {
 		return xerrors.Wrap(errUsage, "changes には --output が要ります")

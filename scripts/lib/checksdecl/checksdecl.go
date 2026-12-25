@@ -316,8 +316,7 @@ const CallerPrefix = "call-"
 func CallerJob(name string) string { return CallerPrefix + name }
 
 // TreeChecks は、線の検証が走らせる検査（scope が tree で required、かつ plan_env を持たないもの）の名前を宣言の
-// 順に返す。plan は AWS の状態に依り、木だけでは決まらない（ADR-0603 決定13）。
-// デプロイブランチへ入る木の plan は、その ruleset が直接 required とする。
+// 順に返す。plan の扱いは ADR-0603 決定13・35 が持つ。
 func (d Decl) TreeChecks() []string {
 	decls := d.TreeCheckDecls()
 	out := make([]string, 0, len(decls))
@@ -338,7 +337,7 @@ func (d Decl) TreeCheckDecls() []Check {
 	return out
 }
 
-// JoinNames は、名前を報告のために繋ぐ。
+// JoinNames は、名前をコンマと空白で区切って返す。
 func JoinNames(names []string) string { return strings.Join(names, ", ") }
 
 func validContexts(contexts []string) bool {

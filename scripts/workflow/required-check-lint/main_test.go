@@ -143,7 +143,7 @@ jobs:
 
 // editorconfig-checker-enable
 
-// treeWith は validTree の写しに files を重ねる。値が空のファイルは消す。
+// files の値が空文字なら、そのファイルを validTree から取り除く。
 func treeWith(files map[string]string) map[string]string {
 	tree := validTree()
 	for k, v := range files {
@@ -226,7 +226,6 @@ func planJudgeTree() map[string]string {
 
 // editorconfig-checker-enable
 
-// goModulesAction は、downloadStep を正本の download の step として持つ go-modules の action の定義。
 var goModulesAction = "runs:\n  using: composite\n  steps:" + strings.ReplaceAll("\n"+strings.TrimSuffix(downloadStep, "\n"), "\n  ", "\n") + "\n"
 
 func treeFiles() ([]string, error) {

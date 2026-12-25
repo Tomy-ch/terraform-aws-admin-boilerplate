@@ -91,7 +91,7 @@ func ParseTitle(title string) (number int, base string, ok bool) {
 var (
 	// ErrNoMarkers は、印が1つも無いことを表す。
 	ErrNoMarkers = xerrors.New("check-triggers の印がありません")
-	// ErrMarkers は、印が対にならない・2組在る・`on:` の直下に無いことと、`on:` を読めないことを表す。
+	// ErrMarkers は、区間の印・配置・内容が不正か、区間の配置に要る workflow の key が無いことを表す。
 	ErrMarkers = xerrors.New("check-triggers の印の対を読めません")
 	// ErrEmpty は、起動する検査が0件であることを表す。
 	ErrEmpty = xerrors.New("起動する検査が0件です")
@@ -99,7 +99,7 @@ var (
 	ErrShared = xerrors.New("1つの workflow を2つの検査が持ちます")
 	// ErrOwnPath は、paths を持つ検査が、自分の workflow か、まとめて起動する workflow のファイルを paths に含まないことを表す。
 	ErrOwnPath = xerrors.New("検査の paths が自分の workflow のファイルを含みません")
-	// ErrPlace は、生成した区間を置いた workflow を読めないか、区間の外に同じイベントか concurrency が在ることを表す。
+	// ErrPlace は、生成するイベントを知らないか、生成した区間を置いた workflow の YAML か区間の配置が不正なことを表す。
 	ErrPlace = xerrors.New("workflow に区間を置けません")
 )
 
@@ -288,7 +288,6 @@ func GroupWorkflow(c checksdecl.Check) string {
 	}
 }
 
-// union は、a の後ろに b のうち a に無いものを、順を保って足します。
 func union(a, b []string) []string {
 	out := slices.Clone(a)
 	for _, x := range b {

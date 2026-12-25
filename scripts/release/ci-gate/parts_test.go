@@ -12,7 +12,6 @@ import (
 	"scripts/lib/checksdecl"
 )
 
-// partsRepoDecl は、部分を持つ検査 lint（常に走る部分 any と、docs/ でだけ走る部分 doc）と、部分を持たない検査 go の宣言。
 const partsRepoDecl = `{"checks": [
 	{"name": "lint", "workflow": "lint.yaml", "paths": [], "scope": "tree", "required": true, "parts": [
 		{"name": "any", "paths": []},

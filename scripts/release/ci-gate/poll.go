@@ -47,7 +47,7 @@ type expectation struct {
 	should   bool
 }
 
-// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。ほかの検査とまとめて起動する
+// expectations は、d のすべての検査を宣言の順に返し、should に在るものを走るべきとする。ほかの検査とまとめて起動する
 // 検査（[checktriggers.GroupWorkflow]）は、まとめる workflow の run で受け取る。
 func expectations(d checksdecl.Decl, should []string) []expectation {
 	out := make([]expectation, 0, len(d.Checks))
@@ -181,7 +181,6 @@ type clock struct {
 	sleep func(ctx context.Context, d time.Duration) error
 }
 
-// realClock は、実時間の時計を返す。
 func realClock() clock {
 	return clock{
 		now: time.Now,

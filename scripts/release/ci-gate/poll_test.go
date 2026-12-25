@@ -59,7 +59,6 @@ func done(id int64, path, conclusion string) wfRun {
 	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadRepository: repoRef{ID: 100}, HeadBranch: "feature/x", DisplayTitle: titleOf(7, prTarget), RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0}
 }
 
-// titleOf は、base へ出した Pull Request number が起動した run の題。
 func titleOf(number int, base string) string {
 	return fmt.Sprintf("pr=%d base=%s action=opened", number, base)
 }
