@@ -18,7 +18,7 @@
 worker の報告を信じて列に入れない。読み直す。
 
 ```sh
-gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft,mergeable
 gh pr checks <PR> --json name,state,link
 ```
 
@@ -100,8 +100,8 @@ gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,create
 ### 2.3 続けて merge する
 
 - 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か
-  衝突した PR は飛ばして worker に返す。draft の `mergeStateStatus` は ready にした後（下）でだけ読む。その時点で
-  CLEAN・UNSTABLE でない PR も、飛ばして返す。ただし、取り消された sibling の
+  衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
+  どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
 - **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、
   照らした後の base の付け替えは止めない。ruleset が許す merge の方式は merge だけである
