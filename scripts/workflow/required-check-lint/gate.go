@@ -33,9 +33,8 @@ const (
 	lineGateJob         = "line-gate"
 	localWorkflowPrefix = "./.github/workflows/"
 
-	// lineRun は、線の検証の判定の step の run:。scripts/release/ci-gate を起動する make の入口（.makefiles/github/setting/repo-settings.mk）。
-	lineRun = "make ci-line-gate RUNNER_MODE=host"
-	// needsJudgeRun は、needs のすべての成功を判定する step の run:（宛先ごとの plan の判定の job）。
+	// needsJudgeRun は、needs のすべての成功を判定する step の run:（宛先ごとの plan の判定の job）。scripts/release/ci-gate を
+	// 起動する make の入口（.makefiles/github/setting/repo-settings.mk）。
 	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
 	needsEnv      = "${{ toJSON(needs) }}"
 	// sourcePrefix・sourceRun・sourceBaseRef は、宛先ごとの出所の検査の context の接頭辞、その job の判定の step の
@@ -63,7 +62,7 @@ var (
 	// branchSetMarker は、repo-settings が branches.json から生成する行の印（行末のコメント）。
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
-	makeTarget = regexp.MustCompile(`\bmake\s+(ci-line-gate|ci-needs-judge)\b`)
+	makeTarget = regexp.MustCompile(`\bmake\s+ci-needs-judge\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
 	planRun   = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
 	errEvents = xerrors.New("on: のイベントを読めません")
@@ -71,7 +70,6 @@ var (
 	errNoCalled = xerrors.New("呼ぶ workflow がありません")
 
 	// 判定の step の形。env は、make の入口が読む変数だけを置ける。ほかの変数（MAKEFLAGS など）は make の振る舞いを替える。
-	lineStep  = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}}
 	judgeStep = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
 	// の workflow）の pull_request の types に要るもの。base の付け替え（edited）でも走り直す。
@@ -114,17 +112,13 @@ type wfJob struct {
 	node *yaml.Node
 }
 
-// gateSpec は、宣言の検査を call-<name> の job で呼ぶ workflow（線の検証・定期の検証・取り除いた後の木の検証）の形。
+// gateSpec は、宣言の検査を call-<name> の job で呼ぶ workflow（定期の検証・取り除いた後の木の検証）の形。
 type gateSpec struct {
 	file      string
-	job       string
-	step      stepSpec
 	checks    []checksdecl.Check
 	scheduled bool
-	// setup は、call-* の job が needs で待つ、判定の job の代わりの1つの job。空でなければ判定の job を持たない。
+	// setup は、空でなければ、call-* の job が needs で待つ1つの job。
 	setup string
-	// wait は、call-* の job が needs で待つ、待つだけの1つの job（[waitFindings]）。判定の job と並んで置く。
-	wait string
 	// callers は、空でなければ、call-* の job と集める job の needs を、check-callers の区間（[checkcallers.Target]）が decl
 	// から作ったものと同じであることで検査する。空なら、call-* の job の uses: と callerShape の形を job ごとに検査する。
 	callers *checkcallers.Target
@@ -170,24 +164,20 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, directFindings(in.contexts, docs, in.branches)...)
 	findings = append(findings, linesRulesetFindings(in)...)
 
-	for _, g := range []gateSpec{
-		{file: lineVerifyFile, job: lineGateJob, step: lineStep, checks: treeChecks(in.decl), wait: checkcallers.SettleJob},
-		{file: scheduledVerifyFile, checks: treeChecks(in.decl), scheduled: true},
-	} {
-		g.callers, g.decl = callerTarget(g.file), in.decl
-		d, ok := byName[g.file]
-		switch {
-		case failed[g.file]:
-		case !ok:
-			findings = append(findings, lintreport.Finding{
-				File: filepath.Join(in.workflowsDir, g.file), Line: 1,
-				Message: fmt.Sprintf("%s がありません（%s の tree の検査を呼ぶ workflow です）", g.file, in.checksPath),
-			})
-		default:
-			findings = append(findings, gateWorkflowFindings(g, d, in.checksPath, byName)...)
-		}
+	switch d, ok := byName[scheduledVerifyFile]; {
+	case failed[scheduledVerifyFile]:
+	case !ok:
+		findings = append(findings, lintreport.Finding{
+			File: filepath.Join(in.workflowsDir, scheduledVerifyFile), Line: 1,
+			Message: fmt.Sprintf("%s がありません（%s の tree の検査を呼ぶ workflow です）", scheduledVerifyFile, in.checksPath),
+		})
+	default:
+		s := gateSpec{file: scheduledVerifyFile, checks: treeChecks(in.decl), scheduled: true, callers: callerTarget(scheduledVerifyFile), decl: in.decl}
+		findings = append(findings, gateWorkflowFindings(s, d, in.checksPath, byName)...)
+		findings = append(findings, scheduledTriggerFindings(d)...)
 	}
 	findings = append(findings, pollGateFindings(in, byName, failed)...)
+	findings = append(findings, linePollFindings(in, byName, failed)...)
 	want, unrendered := generatedTriggers(in)
 	findings = append(findings, unrendered...)
 	if want != nil {
@@ -196,13 +186,6 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, removedFindings(in, byName, failed)...) // remover:line
 	findings = append(findings, partsFindings(in, byName, failed)...)
 	findings = append(findings, groupFindings(in, want, byName, failed)...)
-	if d, ok := byName[lineVerifyFile]; ok {
-		findings = append(findings, lineVerifyTriggerFindings(d)...)
-	}
-	if d, ok := byName[scheduledVerifyFile]; ok {
-		findings = append(findings, scheduledTriggerFindings(d)...)
-	}
-
 	findings = append(findings, calledFindings(in, want, byName, failed)...)
 	findings = append(findings, sharedWorkflowFindings(in.decl, in.checksPath)...)
 	findings = append(findings, undeclaredStartFindings(docs, prStarters(in.decl, want), in.branches)...)
@@ -211,7 +194,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, lockFindings(docs)...)
 	findings = append(findings, orderFindings(in.branches, in.workflowsDir, byName, failed)...)
 	findings = append(findings, egressFindings(in.branches, in.workflowsDir, byName, failed)...)
-	findings = append(findings, scanFindings(in.branches, in.workflowsDir, docs, byName, failed, in.uploadActions)...)
+	findings = append(findings, scanFindings(in.branches, in.decl, docs, in.uploadActions)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {
@@ -361,7 +344,7 @@ func (d wfDoc) event(name string) (wfEvent, bool) {
 
 func (j wfJob) get(key string) (*yaml.Node, *yaml.Node) { return lookup(j.node, key) }
 
-// treeChecks は、線の検証が呼ぶ検査を宣言の順に返します。どれを呼ぶかは checksdecl の TreeChecks が決めます。
+// treeChecks は、線への push で起動し、定期の検証が呼ぶ検査を宣言の順に返します。どれかは checksdecl の TreeChecks が決めます。
 func treeChecks(d checksdecl.Decl) []checksdecl.Check {
 	names := map[string]bool{}
 	for _, n := range d.TreeChecks() {
@@ -704,7 +687,7 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 
 // gateJobs は、[gateSpec] の形の workflow の job を役割ごとに分けたもの。
 type gateJobs struct {
-	judges, notifies, setups, waits, callers []wfJob
+	notifies, setups, callers []wfJob
 }
 
 // classifyGateJobs は、d の job を、s の形での役割ごとに分けます。
@@ -714,12 +697,8 @@ func classifyGateJobs(s gateSpec, d wfDoc) gateJobs {
 		switch {
 		case s.setup != "" && j.id == s.setup:
 			g.setups = append(g.setups, j)
-		case s.wait != "" && j.id == s.wait:
-			g.waits = append(g.waits, j)
 		case s.scheduled && j.id == notifyFailureJob:
 			g.notifies = append(g.notifies, j)
-		case !s.scheduled && j.id == s.job:
-			g.judges = append(g.judges, j)
 		case strings.HasPrefix(j.id, checksdecl.CallerPrefix):
 			g.callers = append(g.callers, j)
 		}
@@ -906,84 +885,20 @@ func markerLine(lines []string, kind string) int {
 // oneJobFormat は、決まった役割の job がちょうど1つでないことの文。
 const oneJobFormat = "job `%s` は 1 件必要です（実際: %d）"
 
-// fixedJobFindings は、s の形が求める決まった役割の job（取り除きの job・通知・判定）を検査します。
+// fixedJobFindings は、s の形が求める決まった役割の job（取り除きの job か、通知の job）を検査します。
 func fixedJobFindings(s gateSpec, d wfDoc, g gateJobs, wantIDs []string) []lintreport.Finding {
-	var findings []lintreport.Finding
-	missing := func(id string, n int) {
-		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: fmt.Sprintf(oneJobFormat, id, n)})
+	missing := func(id string, n int) []lintreport.Finding {
+		return []lintreport.Finding{{File: d.file, Line: 1, Message: fmt.Sprintf(oneJobFormat, id, n)}}
 	}
-
 	switch {
-	case s.setup != "":
-		if len(g.setups) != 1 {
-			missing(s.setup, len(g.setups))
-		}
-		return findings
+	case s.setup != "" && len(g.setups) != 1:
+		return missing(s.setup, len(g.setups))
+	case s.scheduled && len(g.notifies) != 1:
+		return missing(notifyFailureJob, len(g.notifies))
 	case s.scheduled:
-		if len(g.notifies) != 1 {
-			missing(notifyFailureJob, len(g.notifies))
-			return findings
-		}
-		return append(findings, notifyFailureFindings(d.file, g.notifies[0], wantIDs)...)
+		return notifyFailureFindings(d.file, g.notifies[0], wantIDs)
 	}
-
-	if s.wait != "" {
-		if len(g.waits) != 1 {
-			missing(s.wait, len(g.waits))
-		} else {
-			findings = append(findings, waitFindings(d, g.waits[0])...)
-		}
-	}
-	if len(g.judges) != 1 {
-		missing(s.job, len(g.judges))
-		return findings
-	}
-	findings = append(findings, judgeFindings(s.job, d.file, g.judges[0], wantIDs)...)
-	return append(findings, stepFindings(s.job, d, g.judges[0], s.step)...)
-}
-
-// waitKeys は、待つだけの job に置ける key。needs と if は待ちの始まりを遅らせるか skip させ、continue-on-error・uses・
-// strategy・container・services・env・environment・outputs は、待つだけの job に要らない振る舞いを足す。
-var waitKeys = []string{"runs-on", "timeout-minutes", "permissions", "steps"}
-
-// waitRun は、待つだけの job の step の run:。秒は1〜3桁。
-var waitRun = regexp.MustCompile(`^sleep [1-9][0-9]{0,2}$`)
-
-// waitFindings は、call-* の job が待つ job j が、待つだけの形であることを検査します。key は [waitKeys] だけ、permissions は
-// すべて none、steps は egress が生成した bullfrog の三つ組のほかに `sleep <秒>` だけの step をちょうど1つ持つ。待ちが
-// 取り消されるか落ちれば、待つ側の call-* の job は skipped になり、判定の job（成功だけを数える）は通らない。
-func waitFindings(d wfDoc, j wfJob) []lintreport.Finding {
-	var findings []lintreport.Finding
-	add := func(line int, format string, args ...any) {
-		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf("job `%s` ", j.id) + fmt.Sprintf(format, args...)})
-	}
-	for i := 0; i+1 < len(j.node.Content); i += 2 {
-		if k := j.node.Content[i]; !slices.Contains(waitKeys, k.Value) {
-			add(k.Line, "に %s: を置けません。待つだけの job に置ける key は %s です", k.Value, strings.Join(waitKeys, ", "))
-		}
-	}
-	if k, v := j.get("permissions"); k == nil || !allNone(v) {
-		add(j.line, "の permissions は、権限を1行ずつ `none` で書きます（例 `contents: none`）。待つだけの job は権限を要りません")
-	}
-	_, steps := j.get("steps")
-	if steps == nil || steps.Kind != yaml.SequenceNode {
-		add(j.line, "に steps の一覧がありません")
-		return findings
-	}
-	rest := steps.Content[generatedTriple(d, j, steps):]
-	waits := 0
-	for _, st := range rest {
-		_, r := lookup(st, "run")
-		if r == nil || r.Kind != yaml.ScalarNode || !waitRun.MatchString(strings.TrimSpace(r.Value)) || !onlyKeys(st, "name", "run") {
-			add(st.Line, "の step は、egress の生成した三つ組のほかに `name` と `run: sleep <秒>` だけを持つものにします")
-			continue
-		}
-		waits++
-	}
-	if waits != 1 {
-		add(j.line, "に `sleep <秒>` の step は 1 件必要です（実際: %d）", waits)
-	}
-	return findings
+	return nil
 }
 
 // generatedTriple は、job j の steps の先頭の3つが egress の生成した三つ組なら 3 を、そうでなければ 0 を返します。三つ組の
@@ -1006,20 +921,6 @@ func generatedTriple(d wfDoc, j wfJob, steps *yaml.Node) int {
 		return 3
 	}
 	return 0
-}
-
-// allNone は、permissions の値 v が、1つ以上の権限をすべて none とする mapping であるかを返します。1行の {} は
-// contents-write-lint が読めないので使わない。
-func allNone(v *yaml.Node) bool {
-	if v == nil || v.Kind != yaml.MappingNode || len(v.Content) == 0 {
-		return false
-	}
-	for i := 1; i < len(v.Content); i += 2 {
-		if v.Content[i].Kind != yaml.ScalarNode || v.Content[i].Value != "none" {
-			return false
-		}
-	}
-	return true
 }
 
 // onlyKeys は、mapping m の key が keys のどれかだけであるかを返します。
@@ -1378,43 +1279,18 @@ func needsOf(v *yaml.Node) ([]string, bool) {
 	return nil, false
 }
 
-// lineVerifyTriggerFindings は、線の検証の workflow が push だけで起動し、push を path で絞らないことを検査します
-// （決定37・38）。ほかのイベントで起動すると、skip された判定の job の check が同じ commit の成功として数えられる。
-func lineVerifyTriggerFindings(d wfDoc) []lintreport.Finding {
-	var findings []lintreport.Finding
-	push := false
-	for _, e := range d.events {
-		if e.name != "push" {
-			findings = append(findings, lintreport.Finding{
-				File: d.file, Line: e.line,
-				Message: fmt.Sprintf("%s は push のほかのイベント（%s）で起動できません。job `%s` の名前が別のイベントの run に現れます", lineVerifyFile, e.name, lineGateJob),
-			})
-			continue
-		}
-		push = true
-		if emptyEvent(e.value) {
-			continue
-		}
-		if e.value.Kind != yaml.MappingNode {
-			findings = append(findings, lintreport.Finding{
-				File: d.file, Line: e.line,
-				Message: lineVerifyFile + " の push の値を読めません。フィルタを置くならマッピングで書きます",
-			})
-			continue
-		}
-		for i := 0; i+1 < len(e.value.Content); i += 2 {
-			if k := e.value.Content[i]; k.Value == "paths" || k.Value == "paths-ignore" {
-				findings = append(findings, lintreport.Finding{
-					File: d.file, Line: k.Line,
-					Message: fmt.Sprintf("%s の push に `%s` があります。線の検証は path で絞りません", lineVerifyFile, k.Value),
-				})
-			}
-		}
+// lineVerifyTriggerFindings は、線の検証の workflow の push が、接頭辞 prefixes の各線へのすべての push で起動することを検査します
+// （[pushCoversLines]。決定37）。ほかのイベントで起動しないことは [pollWorkflowFindings] が見る。
+func lineVerifyTriggerFindings(d wfDoc, prefixes []string) []lintreport.Finding {
+	e, ok := d.event("push")
+	switch {
+	case !ok:
+		return []lintreport.Finding{{File: d.file, Line: 1, Message: lineVerifyFile + " に push トリガーがありません"}}
+	case pushCoversLines(d, prefixes):
+		return nil
 	}
-	if !push {
-		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: lineVerifyFile + " に push トリガーがありません"})
-	}
-	return findings
+	return []lintreport.Finding{{File: d.file, Line: e.line,
+		Message: fmt.Sprintf("%s の push が線（%s）を path で絞らずに含みません。検査を待たない commit が残ります", lineVerifyFile, strings.Join(lineGlobs(prefixes), "・"))}}
 }
 
 // calledFindings は、検査の宣言が名指す各 workflow を、宣言の順に1度ずつ検査します。解釈できなかった workflow は
@@ -1457,7 +1333,7 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 	}
 
 	if _, ok := d.event("workflow_call"); called && !ok {
-		add(1, "に workflow_call トリガーがありません。線の検証か、検査をまとめる workflow が呼びます")
+		add(1, "に workflow_call トリガーがありません。定期の検証か、検査をまとめる workflow が呼びます")
 	}
 	if len(d.jobs) == 0 {
 		add(1, "に job が1つもありません。何も検査しないまま終わります")
@@ -1477,7 +1353,7 @@ func calledWorkflowFindings(d wfDoc, called bool) []lintreport.Finding {
 }
 
 // calledConcurrencyFindings は、workflow_call だけで起動する検査の workflow d が、最上位に concurrency を持たないことを検査します。
-// 呼び出しどうしが、別の Pull Request や線の検証の run を取り消し合う。
+// 呼び出しどうしが、別の Pull Request や線の run を取り消し合う。
 func calledConcurrencyFindings(d wfDoc) []lintreport.Finding {
 	k, _ := lookup(d.root, "concurrency")
 	if k == nil || slices.ContainsFunc(d.events, func(e wfEvent) bool { return e.name != "workflow_call" }) {

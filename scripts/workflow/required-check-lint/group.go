@@ -25,8 +25,9 @@ const (
 
 // selectSpec は、変更から走らせる検査か部分を選ぶ job（[checksdecl.SelectJob]）の step の形。
 var selectSpec = pollSpec{
-	job: checksdecl.SelectJob,
-	run: "make ci-changes RUNNER_MODE=host",
+	job:      checksdecl.SelectJob,
+	checkout: fullCheckout,
+	run:      "make ci-changes RUNNER_MODE=host",
 	env: envOfLines([]string{
 		"MERGE_SHA: ${{ github.sha }}",
 		"HEAD_SHA: ${{ github.event.pull_request.head.sha }}",

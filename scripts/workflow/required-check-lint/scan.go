@@ -13,6 +13,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
 	"scripts/lib/harden"
 	"scripts/lib/lintreport"
 	"scripts/lib/xerrors"
@@ -56,39 +57,33 @@ type uploadSite struct {
 // scanFindings は、SARIF を送る step を持つ workflow ごとに、既定ブランチ（線のどれか）の code scanning が線への push の
 // たびに更新されることを検査します。actions は composite action の定義（[readUploadActions]）。
 //
-// 自身の push が線を path で絞らずに含むか（[pushCoversLines]）、push が線を含む line-verify.yaml の job に呼ばれなければ
-// ならない。呼ばれるなら、呼ぶ job と送る job の実効の permissions が `security-events: write` を持ち、送る step とそれを持つ
-// job の if: と、送る composite action の中で送信へ至る step の if: が [uploadIfAllowed] の形で、hashFiles が送るファイルを
-// 名指すこと（[sarifMismatch]）—— 呼ばれた run の github は呼び手の push のもので、どれかを欠くと、線の
-// 検証の run は送らないまま成功する。line-verify.yaml が呼ぶ workflow の中の job が、送る reusable workflow を入れ子で呼ぶ
-// 形も違反にする（入れ子の送信の権限と条件はここで辿らない）。
+// 自身の push が線を path で絞らずに含まなければならない（[pushCoversLines]）。ほかの workflow から呼ばれて線で走ることは
+// 数えない。線の検証が結果を受け取る検査（[treeChecks]）では、さらに送る step とそれを持つ job の if: と、送る composite
+// action の中で送信へ至る step の if: が [uploadIfAllowed] の形で、hashFiles が送るファイルを名指し（[sarifMismatch]）、job の
+// 実効の permissions が `security-events: write` を持つことを求める —— どれかを欠くと、線への push の run は送らないまま
+// 成功する。
 //
-// 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。PR の gate と線の検証から呼ばれ
-// ない週次の走査で、既定ブランチの code scanning を週に1度更新する形だからである。この検査が守るのは、PR でも走る検査の
-// 線の分を、push の起動を外した後も線の検証が担っていることである。
+// 起動が schedule と workflow_dispatch だけの workflow（[scheduledOnly]）は対象から外す。既定ブランチの code scanning を
+// 週に1度更新する形だからである。
 //
-// 線の検証から呼ばれず、自身の push が線を含む workflow（scorecard.yaml）は、if: の形も、既定ブランチへの push で送る step に
-// 届くかも検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。
-// upload-sarif を内側で使う、リポジトリの外の action も見分けられない。line-verify.yaml が読めなければ、ほかの検査が違反と
-// して返すので何もしない。
-func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, failed map[string]bool, actions actionSet) []lintreport.Finding {
-	if failed[lineVerifyFile] {
-		return nil
+// 線の検証が結果を受け取らない workflow（scorecard.yaml など）は、if: の形も、既定ブランチへの push で送る step に届くかも
+// 検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。upload-sarif を
+// 内側で使う、リポジトリの外の action も見分けられない。
+func scanFindings(b branchdecl.Branches, decl checksdecl.Decl, docs []wfDoc, actions actionSet) []lintreport.Finding {
+	r := &scanRun{prefixes: b.Lines.Prefixes(), actions: actions}
+	tree := map[string]bool{}
+	for _, c := range treeChecks(decl) {
+		tree[c.Workflow] = true
 	}
-	r := newScanRun(b, workflowsDir, docs, byName, actions)
 	for _, d := range docs {
-		name := filepath.Base(d.file)
-		r.nestedUploads(d, name)
-		s := r.sites[name]
+		s := uploadSites(d, actions.uploads)
 		if len(s) == 0 || scheduledOnly(d) {
 			continue
 		}
-		caller, ok := r.coverage(d, name)
-		if !ok {
-			continue
+		r.coverage(d)
+		if tree[filepath.Base(d.file)] {
+			r.siteRules(d, s)
 		}
-		r.callerPermission(name, caller)
-		r.siteRules(d, s)
 	}
 	return r.findings
 }
@@ -96,95 +91,33 @@ func scanFindings(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byNa
 // scanRun は、[scanFindings] の1回の走査が規則の間で共有する値と、集めた違反。
 type scanRun struct {
 	prefixes []string
-	// lvCovers は、line-verify.yaml の push が線を path で絞らずに含むか。
-	lvCovers bool
-	// callers は、line-verify.yaml が job の uses: で呼ぶ workflow の名前 → 呼ぶ job。
-	callers map[string]wfJob
-	lvFile  string
-	lvPerms *yaml.Node
-	sites   map[string][]uploadSite
-	// uploads は、SARIF を直接か入れ子で送る workflow の名前（[uploadingWorkflows]）。
-	uploads  map[string]bool
 	actions  actionSet
 	findings []lintreport.Finding
-}
-
-// newScanRun は、line-verify.yaml の呼び出しと push、各 workflow の SARIF を送る step を読んで、[scanRun] を作ります。
-func newScanRun(b branchdecl.Branches, workflowsDir string, docs []wfDoc, byName map[string]wfDoc, actions actionSet) *scanRun {
-	r := &scanRun{prefixes: b.Lines.Prefixes(), callers: map[string]wfJob{}, lvFile: filepath.Join(workflowsDir, lineVerifyFile), sites: map[string][]uploadSite{}, actions: actions}
-	lv, lvFound := byName[lineVerifyFile]
-	r.lvCovers = lvFound && len(r.prefixes) > 0 && pushCoversLines(lv, r.prefixes)
-	for _, j := range lv.jobs {
-		if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && strings.HasPrefix(u.Value, localWorkflowPrefix) {
-			r.callers[strings.TrimPrefix(u.Value, localWorkflowPrefix)] = j
-		}
-	}
-	_, r.lvPerms = lookup(lv.root, "permissions")
-	for _, d := range docs {
-		if s := uploadSites(d, actions.uploads); len(s) > 0 {
-			r.sites[filepath.Base(d.file)] = s
-		}
-	}
-	r.uploads = uploadingWorkflows(docs, r.sites)
-	return r
 }
 
 func (r *scanRun) add(file string, line int, format string, args ...any) {
 	r.findings = append(r.findings, lintreport.Finding{File: file, Line: line, Message: scanPrefix + fmt.Sprintf(format, args...)})
 }
 
-// nestedUploads は、line-verify.yaml が呼ぶ workflow d（名前 name）の job が、SARIF を送る reusable workflow を入れ子で呼ぶ
-// ことを違反にします。
-func (r *scanRun) nestedUploads(d wfDoc, name string) {
-	if _, called := r.callers[name]; !called {
-		return
-	}
-	for _, j := range d.jobs {
-		if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && r.uploads[strings.TrimPrefix(u.Value, localWorkflowPrefix)] && strings.HasPrefix(u.Value, localWorkflowPrefix) {
-			r.add(d.file, j.line, "%s から呼ばれる %s の job `%s` が、SARIF を送る reusable workflow を入れ子で呼びます。入れ子の送信は扱えません。%s から直接呼んでください", lineVerifyFile, name, j.id, lineVerifyFile)
-		}
-	}
-}
-
-// coverage は、SARIF を送る workflow d（名前 name）が、自身の push か、push が線を含む line-verify.yaml の呼び出しで線を
-// 覆うかを見ます。line-verify.yaml の呼び出しで覆うなら、自身の push も覆うかに関わらず、呼ぶ job と真を返して呼び出しの
-// 規則へ進ませる。そうでなく自身の push で覆うときと、どちらでも覆わない（違反を足す）ときは偽を返す。
-func (r *scanRun) coverage(d wfDoc, name string) (wfJob, bool) {
+// coverage は、SARIF を送る workflow d の自身の push が、すべての線を path で絞らずに含むことを求めます。
+func (r *scanRun) coverage(d wfDoc) {
+	name := filepath.Base(d.file)
 	if len(r.prefixes) == 0 {
 		r.add(branchdecl.File, 1, "線が宣言に1件もありません。%s が線への push で走るかを検査しないまま通しません", name)
-		return wfJob{}, false
-	}
-	caller, called := r.callers[name]
-	if called && r.lvCovers {
-		return caller, true
+		return
 	}
 	if pushCoversLines(d, r.prefixes) {
-		return wfJob{}, false
+		return
 	}
 	line := 1
 	if e, ok := d.event("push"); ok {
 		line = e.line
 	}
-	lines := strings.Join(lineGlobs(r.prefixes), "・")
-	if called {
-		r.add(d.file, line, "%s は SARIF を送る step を持ち、%s から呼ばれますが、%s の push が線（%s）を path で絞らずに含まず、自身の push も含みません。既定ブランチの code scanning が更新されません", name, lineVerifyFile, lineVerifyFile, lines)
-		return wfJob{}, false
-	}
-	r.add(d.file, line, "%s は SARIF を送る step を持ちますが、自身の push が線（%s）を path で絞らずに含まず、%s からも呼ばれません。既定ブランチの code scanning が更新されません", name, lines, lineVerifyFile)
-	return wfJob{}, false
+	r.add(d.file, line, "%s は SARIF を送る step を持ちますが、自身の push が線（%s）を path で絞らずに含みません。既定ブランチの code scanning が更新されません", name, strings.Join(lineGlobs(r.prefixes), "・"))
 }
 
-// callerPermission は、name を呼ぶ line-verify.yaml の job caller の実効の permissions が `security-events: write` を持つ
-// ことを求めます。
-func (r *scanRun) callerPermission(name string, caller wfJob) {
-	if _, perms := caller.get("permissions"); !grantsSecurityEvents(perms, r.lvPerms) {
-		r.add(r.lvFile, caller.line, "%s を呼ぶ job `%s` の permissions に `security-events: write` を置いてください。呼ばれた run が code scanning へ送れません", name, caller.id)
-	}
-}
-
-// siteRules は、line-verify.yaml から呼ばれ、その push が線を覆う（[scanRun.coverage] が真の）workflow d の SARIF を送る
-// step s ごとに、step の if: の形と hashFiles の
-// パス、送る composite action の中の step、送る job の if: の形と実効の permissions を検査します。job の規則は job ごとに1度。
+// siteRules は、workflow d の SARIF を送る step s ごとに、step の if: の形と hashFiles のパス、送る composite action の中の
+// step、送る job の if: の形と実効の permissions を検査します。job の規則は job ごとに1度。
 func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 	_, top := lookup(d.root, "permissions")
 	seen := map[string]bool{}
@@ -201,7 +134,7 @@ func (r *scanRun) siteRules(d wfDoc, s []uploadSite) {
 // stepRules は、SARIF を送る step 1つの if: の形と hashFiles のパス、送る composite action の中の step を検査します。
 func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
 	if k, v := lookup(site.step, "if"); k != nil && !uploadIfAllowed(v) {
-		r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", site.job.id, harden.Guard, lineVerifyFile)
+		r.add(d.file, k.Line, "job `%s` の SARIF を送る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", site.job.id, harden.Guard)
 	}
 	if line, got, want, bad := sarifMismatch(site.step); bad {
 		r.add(d.file, line, "job `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", site.job.id, got, want)
@@ -216,7 +149,7 @@ func (r *scanRun) stepRules(d wfDoc, site uploadSite) {
 // jobRules は、SARIF を送る step を持つ job j の if: の形と、実効の permissions（無ければ workflow の top）を検査します。
 func (r *scanRun) jobRules(d wfDoc, j wfJob, top *yaml.Node) {
 	if k, v := j.get("if"); k != nil && !uploadIfAllowed(v) {
-		r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", j.id, harden.Guard, lineVerifyFile)
+		r.add(d.file, k.Line, "SARIF を送る step を持つ job `%s` の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", j.id, harden.Guard)
 	}
 	if _, perms := j.get("permissions"); !grantsSecurityEvents(perms, top) {
 		r.add(d.file, j.line, "SARIF を送る step を持つ job `%s` の実効の permissions に `security-events: write` がありません。code scanning へ送れません", j.id)
@@ -250,32 +183,6 @@ func uploadsVia(uses string, uploadActions map[string]bool) bool {
 	return strings.EqualFold(action, uploadSarifAction)
 }
 
-// uploadingWorkflows は、SARIF を送る step を持つ（sites に在る）か、そういう reusable workflow を job の uses: で（入れ子を
-// 含めて）呼ぶ workflow の名前の集合を返します。
-func uploadingWorkflows(docs []wfDoc, sites map[string][]uploadSite) map[string]bool {
-	out := map[string]bool{}
-	for name := range sites {
-		out[name] = true
-	}
-	for changed := true; changed; {
-		changed = false
-		for _, d := range docs {
-			name := filepath.Base(d.file)
-			if out[name] {
-				continue
-			}
-			for _, j := range d.jobs {
-				if _, u := j.get("uses"); u != nil && u.Kind == yaml.ScalarNode && strings.HasPrefix(u.Value, localWorkflowPrefix) && out[strings.TrimPrefix(u.Value, localWorkflowPrefix)] {
-					out[name] = true
-					changed = true
-					break
-				}
-			}
-		}
-	}
-	return out
-}
-
 // grantsSecurityEvents は、job の permissions（jobPerms）か、それが無ければ workflow の permissions（topPerms）が
 // `security-events: write`（または write-all）を与えるかを返します。どちらも無ければ、既定の権限はリポジトリの設定に依るので
 // false にする。
@@ -295,7 +202,7 @@ func grantsSecurityEvents(jobPerms, topPerms *yaml.Node) bool {
 }
 
 // uploadIfAllowed は、送る step か job の if: の値 v が、許した項（[harden.Guard]・always()・hashFiles('<path>') != ”）だけの
-// `&&` の積かを返します。許した項は線の検証の呼び出しでも push でも同じ値になる。それ以外の形（イベント・ref・定数の false
+// `&&` の積かを返します。許した項は、どのイベントの run でも同じ値になる。それ以外の形（イベント・ref・定数の false
 // など）は、送らないまま成功しうるものを数え上げきれないので拒む。
 func uploadIfAllowed(v *yaml.Node) bool {
 	if v == nil || v.Kind != yaml.ScalarNode {
@@ -345,7 +252,7 @@ func uploadPathFindings(key string, actions actionSet, seen map[string]bool, add
 			continue
 		}
 		if k, v := lookup(st, "if"); k != nil && !uploadIfAllowed(v) {
-			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。%s から呼ばれた run で送らないまま成功しえます", key, harden.Guard, lineVerifyFile)
+			add(def.file, k.Line, "composite action `%s` の、SARIF の送信へ至る step の if: が、許した形（%s・always()・hashFiles('<path>') != '' の積）ではありません。線への push の run で送らないまま成功しえます", key, harden.Guard)
 		}
 		if line, got, want, bad := sarifMismatch(st); bad {
 			add(def.file, line, "composite action `%s` の SARIF を送る step の if: の hashFiles('%s') が、送るファイル（with.sarif_file: %s）と違います。送らないまま成功しえます", key, got, want)

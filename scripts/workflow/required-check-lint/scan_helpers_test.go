@@ -49,20 +49,6 @@ func Test_uploadsVia(t *testing.T) {
 	}
 }
 
-func Test_uploadingWorkflows(t *testing.T) {
-	t.Parallel()
-
-	docs, _ := scanDocs(t, map[string]string{
-		"tool.yaml":  scanTool("  workflow_call:\n", "", scanUploadStep),
-		"mid.yaml":   "on:\n  workflow_call:\njobs:\n  m:\n    uses: ./.github/workflows/tool.yaml\n",
-		"top.yaml":   "on:\n  workflow_call:\njobs:\n  t:\n    uses: ./.github/workflows/mid.yaml\n",
-		"other.yaml": "on:\n  workflow_call:\njobs:\n  o:\n    uses: ./.github/workflows/none.yaml\n",
-	})
-	got := uploadingWorkflows(docs, map[string][]uploadSite{"tool.yaml": {{}}})
-	assert.Equal(t, map[string]bool{"tool.yaml": true, "mid.yaml": true, "top.yaml": true}, got)
-	assert.Empty(t, uploadingWorkflows(docs, nil))
-}
-
 func Test_grantsSecurityEvents(t *testing.T) {
 	t.Parallel()
 

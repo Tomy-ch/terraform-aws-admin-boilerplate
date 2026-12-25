@@ -83,7 +83,7 @@ func Test_run(t *testing.T) {
 
 	t.Run("起動しない検査の、GitHub へ写せない paths では、apply も check も失敗しない", func(t *testing.T) {
 		t.Parallel()
-		deploy := `{"name": "d", "workflow": "d.yaml", "paths": ["env/?.tf"], "bases": ["deploy"], "scope": "tree", "required": true}, `
+		deploy := `{"name": "d", "workflow": "d.yaml", "paths": ["env/?.tf"], "bases": ["deploy"], "scope": "change", "required": true}, `
 		root := tree(t, map[string]string{checksdecl.File: strings.Replace(checks, `{"name": "a"`, deploy+`{"name": "a"`, 1)})
 		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
 		require.NoError(t, run([]string{"check"}, root, list("f"), &bytes.Buffer{}))
