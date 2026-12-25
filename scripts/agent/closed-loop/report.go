@@ -95,6 +95,9 @@ func sendDry(st closedloop.Store, cfg closedloop.Config, run runFunc, out io.Wri
 	}
 	n := 0
 	for _, w := range pending(ws, idx) {
+		if idx[w.ID].State == stateSending {
+			fmt.Fprintf(out, "\n%s は前の送出が途中で止まった窓: 作った Issue が在るかを先に確かめ、在れば作らない\n", w.ID)
+		}
 		s := summarize(w, cfg)
 		if decide(s, st.Now().Sub(time.UnixMilli(w.Closed))) != sendIt {
 			continue
@@ -105,9 +108,6 @@ func sendDry(st closedloop.Store, cfg closedloop.Config, run runFunc, out io.Wri
 		}
 		n++
 		fmt.Fprintf(out, "\n%s\nlabel の候補: %s\n", title, strings.Join(s.labels, ", "))
-		if idx[w.ID].State == stateSending {
-			fmt.Fprintln(out, "前の送出が途中で止まった窓: 作った Issue が在るかを先に確かめ、在れば作らない")
-		}
 		fmt.Fprintf(out, "\n%s", body)
 	}
 	fmt.Fprintf(out, "\n送る予定の窓 %d件\n", n)

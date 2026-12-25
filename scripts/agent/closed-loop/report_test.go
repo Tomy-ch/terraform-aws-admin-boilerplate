@@ -83,7 +83,9 @@ func Test_sendDry(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
-		putStaged(t, st, "planApprovedAt", "-\t-\n\n"+st.Repo+"\n")
+		repo, err := filepath.EvalSymlinks(st.Repo)
+		require.NoError(t, err)
+		putStaged(t, st, "planApprovedAt", "-\t-\n\n"+repo+"\n")
 		before := []map[string]string{snapshot(t, st.Root), snapshot(t, st.Repo)}
 		f := newFake()
 		var out bytes.Buffer
@@ -115,13 +117,17 @@ func Test_sendDry(t *testing.T) {
 	t.Run("途中で止まった窓は、Issue が在るかを先に確かめると添える", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
-		closedWindow(t, st, "s1", workTranscript(t))
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s2", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		ev.Kind = closedloop.EventSessionEnd
+		require.NoError(t, st.OnEvent(ev, false))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		require.NoError(t, writeIndex(st.Root, map[string]indexEntry{ws[0].ID: {State: stateSending}}))
 		var out bytes.Buffer
 		require.NoError(t, sendDry(st, loadConfig(t, st), newFake().run, &out))
-		assert.Contains(t, out.String(), "途中で止まった窓")
+		assert.Contains(t, out.String(), ws[0].ID+" は前の送出が途中で止まった窓", "本文を組まない窓でも添える")
+		assert.Contains(t, out.String(), "送る予定の窓 0件")
 	})
 	t.Run("送出済みの窓と、中身の無い窓は出さない", func(t *testing.T) {
 		t.Parallel()
