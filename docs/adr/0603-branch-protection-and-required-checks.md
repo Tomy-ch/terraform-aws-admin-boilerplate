@@ -234,7 +234,7 @@ than in an ordinary repository.
 34. The actor that reports a required context is limited to GitHub Actions (the ruleset's `integration_id`). If a context is matched only by
     name, an actor with write permission can post a status of the same name through the commit status API and
     satisfy required. Since a merge into a deployment branch starts apply (ADR-0601 decision 4), spoofing a required
-    check bypasses the gate on deployment. The same applies to the contexts of the gate (decision 17) and the line verification (decision 37). `integration_id` does not
+    check circumvents the deployment controls. The same applies to the contexts of the gate (decision 17) and the line verification (decision 37). `integration_id` does not
     distinguish the reporting workflow, so it does not prevent a Pull Request in the same repository from reporting a context of the same name
     in its own job.
 
