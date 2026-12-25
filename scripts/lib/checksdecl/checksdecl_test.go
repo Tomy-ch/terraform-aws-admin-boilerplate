@@ -112,6 +112,7 @@ func TestParse_removable(t *testing.T) {
 			t.Parallel()
 			_, err := parse(`, "removable": ` + v)
 			require.ErrorIs(t, err, ErrDecl)
+			assert.ErrorContains(t, err, "removable の値 "+v)
 		})
 	}
 }

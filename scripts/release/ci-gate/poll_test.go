@@ -855,7 +855,9 @@ func Test_runPoll(t *testing.T) {
 			t.Parallel()
 			g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
 			now := pullState{headSHA: "head", base: prTarget}
-			waits := runs(running(1, ".github/workflows/always.yaml"))
+			pending := running(1, ".github/workflows/always.yaml")
+			pending.HeadSHA = "head"
+			waits := runs(pending)
 			last := func() ([]wfRun, rateInfo, error) {
 				now = moved
 				return runs(headRun(1, "always", "success"))()

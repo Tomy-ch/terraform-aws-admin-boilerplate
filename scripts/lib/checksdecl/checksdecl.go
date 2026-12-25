@@ -84,7 +84,7 @@ type Decl struct {
 // IsRequired は、gate の合否に数える検査かを返す。
 func (c Check) IsRequired() bool { return c.Required != nil && *c.Required }
 
-// Reason は、理由の1行。宣言に無ければ空。
+// Reason は、[Check] の Removable の値で、理由の1行。宣言に無ければ空。
 type Reason string
 
 // UnmarshalJSON は、前後に空白の無い、空でない1行だけを読みます。null も誤りにする —— 省いたのと同じに読むと、書いた印が
@@ -92,10 +92,10 @@ type Reason string
 func (r *Reason) UnmarshalJSON(raw []byte) error {
 	var s *string
 	if err := json.Unmarshal(raw, &s); err != nil {
-		return xerrors.Wrap(err, "理由")
+		return xerrors.Wrapf(err, "removable の値 %s", raw)
 	}
 	if s == nil || *s == "" || *s != strings.TrimSpace(*s) || strings.ContainsAny(*s, "\r\n") {
-		return xerrors.Newf("理由 %s は、前後に空白の無い、空でない1行にします", raw)
+		return xerrors.Newf("removable の値 %s は、前後に空白の無い、空でない1行にします", raw)
 	}
 	*r = Reason(*s)
 	return nil
