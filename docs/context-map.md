@@ -86,3 +86,5 @@ flowchart LR
 - Contracts between use cases. The canonical of a public `variable` / `output` is `usecases/<use-case>/README.md` ([ADR-0102](adr/0102-use-case-centric-scope.md) decision 2); these are relationships inside the repository, so they are not edges
 - External modules. [ADR-0205](adr/0205-module-dependency-policy.md) decision 5 forbids them, so there are always zero
 - How integrations work (role permissions, notification paths, delegation procedures). Each use case's README and ADRs own that
+
+This line is a trial and is not merged (#2639).

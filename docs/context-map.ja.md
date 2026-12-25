@@ -88,3 +88,5 @@ flowchart LR
 - ユースケースの間の契約。公開 `variable` / `output` の正本は `usecases/<use-case>/README.md` で（[ADR-0102](adr/0102-use-case-centric-scope.md) 決定2）、リポジトリの内側の関係なので辺にしない
 - 外部 module。[ADR-0205](adr/0205-module-dependency-policy.md) 決定5 が禁じており、常に0
 - 連携の仕組み（role の権限、通知の経路、委任の手順）。各ユースケースの README と ADR が持つ
+
+この行は試しで、merge しない（#2639）。
