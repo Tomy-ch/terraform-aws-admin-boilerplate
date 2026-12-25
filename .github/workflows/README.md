@@ -100,7 +100,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
 - **A new head cancels the gate of the earlier head.** The `concurrency` of `pr-gate.yaml` is a fixed group with `cancel-in-progress: true`, and the gate of the new head
   reports. If the gate's run cannot start, `gate` is not reported and the merge stops (ADR-0603 decision 18)
 - **After changing the base, push or reopen the Pull Request.** The checks do not trigger on `edited`, so a changed base does not start them, and the gate, which counts only runs for the
-  current base, fails. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
+  current base, fails unless the same head already has them. A push or closing and reopening the Pull Request starts them. Editing only the title or the body reruns only the gate
 - **Only the gate triggers on `edited`.** The judgment depends on base, so it reruns when base is changed. Skipping title-only edits with a job `if:` would make `gate` skipped (counted as success) and could overwrite a failed `gate`, so it does not skip. Multiple `gate` checks on the same SHA are accepted (ADR-0603's non-guarantees)
 
 ### Line verification

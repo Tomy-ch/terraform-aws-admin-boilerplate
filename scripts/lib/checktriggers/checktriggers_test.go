@@ -635,6 +635,17 @@ func TestReplace(t *testing.T) {
 		require.ErrorIs(t, err, ErrMarkers)
 	})
 
+	t.Run("題の区間の直後に jobs: が在っても、その間に concurrency の区間を置く", func(t *testing.T) {
+		t.Parallel()
+		title := TitleBeginMarker + "\nrun-name: x\n" + TitleEndMarker + "\n"
+		on := "on:\n  " + strings.TrimSpace(BeginMarker) + "\n  push:\n  " + strings.TrimSpace(EndMarker) + "\n"
+		for name, comment := range map[string]string{"コメントが無い": "", "コメントが在る": "# 説明\n"} {
+			got, err := Replace([]byte(on+"name: X\n"+title+comment+"jobs:\n  a: {}\n"), body)
+			require.NoError(t, err, name)
+			assert.Equal(t, on+"name: X\n"+title+ConcurrencyBeginMarker+"\n"+body.Concurrency+ConcurrencyEndMarker+"\n\n"+comment+"jobs:\n  a: {}\n", string(got), name)
+		}
+	})
+
 	t.Run("name: が無ければ、題の区間が既に在るときだけ置き換える", func(t *testing.T) {
 		t.Parallel()
 		_, err := Replace([]byte(strings.Replace(bare, "name: X\n", "", 1)), body)

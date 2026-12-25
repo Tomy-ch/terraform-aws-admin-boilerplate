@@ -511,7 +511,7 @@ func Extract(src []byte) (Regions, error) {
 }
 
 // Replace は、workflow の本文 src の印の間を want で置き換えた本文を返します。無い区間は印ごと置く —— on は `on:` の直後、
-// 題は `name:` の直後、concurrency は `jobs:` とその直前のコメントの前。置いた後の `on:` に同じイベントか、最上位に run-name か concurrency が2つ在れば
+// 題は `name:` の直後、concurrency は `jobs:` とその直前のコメント（題の区間の終わりの印を除く）の前。置いた後の `on:` に同じイベントか、最上位に run-name か concurrency が2つ在れば
 // [ErrPlace]。
 func Replace(src []byte, want Regions) ([]byte, error) {
 	lines := strings.SplitAfter(string(src), "\n")
@@ -530,7 +530,7 @@ func Replace(src []byte, want Regions) ([]byte, error) {
 	con := edit{r.concurrency.begin, r.concurrency.end + 1, ConcurrencyBeginMarker + "\n" + want.Concurrency + ConcurrencyEndMarker + "\n"}
 	if r.concurrency.absent() {
 		at := r.jobsAt
-		for at > 0 && strings.HasPrefix(lines[at-1], "#") {
+		for at > 0 && strings.HasPrefix(lines[at-1], "#") && at-1 != r.title.end {
 			at--
 		}
 		con.from, con.to = at, at

@@ -102,7 +102,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
   gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
 - **base を変えたら、push するか Pull Request を開き直す。** 検査は `edited` で起動しないので、base を変えても走らず、いまの base の run だけを数える
-  gate は失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
+  gate は、同じ head にその base の run が既に在るのでなければ失敗する。push するか、Pull Request を閉じて開き直すと検査が起動する。題か本文だけの編集では gate だけが走り直す
 - **`edited` でも起動するのは gate だけである。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
