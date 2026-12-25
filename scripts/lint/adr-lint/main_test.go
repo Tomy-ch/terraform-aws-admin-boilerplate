@@ -3164,15 +3164,21 @@ func Test_referencesInFile(t *testing.T) {
 		t.Parallel()
 		repo := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(repo, "a.md"), []byte("[0001](docs/adr/0001-a.md)\n"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(repo, "b.md"), []byte("[0001](docs/adr/0001-a.md)\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "b.md"), []byte("[0001](docs/adr/0001-a.md)\nsee docs/adr/0001-a.md\n"), 0o600))
 		refs, mentions := map[string]int{}, map[string]int{}
-		for _, file := range []string{"a.md", "b.md"} {
-			findings, err := referencesInFile(repo, file, indexes, dirs, refs, mentions)
+		for _, step := range []struct {
+			file           string
+			refs, mentions int
+		}{
+			{"a.md", 1, 1},
+			{"b.md", 2, 3},
+		} {
+			findings, err := referencesInFile(repo, step.file, indexes, dirs, refs, mentions)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
+			assert.Equal(t, map[string]int{"docs/adr": step.refs}, refs, step.file)
+			assert.Equal(t, map[string]int{"docs/adr": step.mentions}, mentions, step.file)
 		}
-		assert.Equal(t, map[string]int{"docs/adr": 2}, refs)
-		assert.Equal(t, map[string]int{"docs/adr": 2}, mentions)
 	})
 
 	t.Run("読めないファイルは誤りを返す", func(t *testing.T) {
