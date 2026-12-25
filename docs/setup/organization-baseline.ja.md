@@ -1,3 +1,5 @@
+> このファイルは `organization-baseline.md`（正本・英語）の日本語の訳です。直接直さず、正本を直してから合わせます。
+
 # organization-baseline 手順書
 
 ## 1. 設定の概要
