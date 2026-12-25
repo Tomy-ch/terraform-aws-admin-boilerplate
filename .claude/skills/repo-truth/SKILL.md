@@ -140,7 +140,7 @@ Read the indexes and pick entries by *what concern they own*, not by keyword mat
 | `AGENTS.md` *Canonical documents* | Which document owns which question. It is the index of indexes |
 | `scripts/README.md` | What each tool of the operations machinery solves, and the Test Strategy |
 | `.github/workflows/README.md` | Workflow rules, the approach to required checks, and result comments |
-| `make help` | The list of make targets that actually exist. **The canonical is the `.PHONY: <名前> ## <説明>` declaration**; `make help` and the tables in the per-area sections of `.makefiles/README.md` are generated from it. Which `.mk` carries what is in the prose of the same README |
+| `make help` | The list of make targets that actually exist. **The canonical is the `.PHONY: <name> ## <description>` declaration**; `make help` and the tables in the per-area sections of `.makefiles/README.md` are generated from it. Which `.mk` carries what is in the prose of the same README |
 | the README chain from the path in question up to its nearest ancestor | Responsibility boundary, supported / unsupported, design intent |
 | `usecases/<use-case>/README.md` and `usecases/<use-case>/docs/adr/` | The public contract and the specific decisions of the use case in question (**not yet created**) |
 
