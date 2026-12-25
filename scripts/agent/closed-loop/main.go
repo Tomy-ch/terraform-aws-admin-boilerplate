@@ -1,4 +1,4 @@
-// closed-loop は、閉じた窓の件数と分類と参照だけを、checkout の origin の issue tracker へ送ります（ADR-0703）。
+// closed-loop は、閉じた窓の件数と分類とエージェントの種類と時刻と参照だけを、checkout の origin の issue tracker へ送ります（ADR-0703）。
 //
 //	closed-loop send
 //	    閉じて未送出の窓を Feedback Issue として送る。SessionStart の hook が背景で起動する。標準出力に何も出さず、
@@ -6,7 +6,10 @@
 //	    失敗ではない。
 //
 //	closed-loop report
-//	    send が送る予定の題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
+//	    置き場のすべての窓の、送出の状態と、段の間の秒数と、所見（閉じていない、打刻が前後しているなど）を標準出力に出す。
+//
+//	closed-loop send-dry
+//	    send が送る予定の宛先と label の候補と題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
 //
 //	closed-loop weekly
 //	    origin の feedback の Issue を分類ごとに集計し、Markdown の表を標準出力に出す。週次の workflow が Job Summary へ
@@ -41,7 +44,7 @@ import (
 
 const logFile = "send.log"
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop send | report | weekly | mark [<段の名前>]）")
+var errUsage = xerrors.New("使い方が誤っています（closed-loop send | send-dry | report | weekly | mark [<段の名前>]）")
 
 func main() {
 	st, err := closedloop.Open(context.Background(), ".")
@@ -60,7 +63,7 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 		}
 		return mark(st, sessionOf(getenv), name, out)
 	}
-	if len(args) != 1 || !slices.Contains([]string{"send", "report", "weekly"}, args[0]) {
+	if len(args) != 1 || !slices.Contains([]string{"send", "send-dry", "report", "weekly"}, args[0]) {
 		fmt.Fprintf(out, "closed-loop: %v\n", errUsage)
 		return 2
 	}
@@ -87,11 +90,10 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 		return 0
 	}
 	if args[0] == "report" {
-		if err := report(st, cfg, out); err != nil {
-			fmt.Fprintf(out, "closed-loop: %v\n", err)
-			return 1
-		}
-		return 0
+		return shown(report(st, cfg, out), out)
+	}
+	if args[0] == "send-dry" {
+		return shown(sendDry(st, cfg, r, out), out)
 	}
 	log, closeLog := openLog(st.Root)
 	defer closeLog()
@@ -106,6 +108,15 @@ func run(args []string, st closedloop.Store, r runFunc, getenv func(string) stri
 		fmt.Fprintf(log, "closed-loop: %v\n", err)
 		return 1
 	}
+}
+
+// shown は、標準出力に出すだけの下位コマンドの終了コードを返します。
+func shown(err error, out io.Writer) int {
+	if err != nil {
+		fmt.Fprintf(out, "closed-loop: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // sessionEnv は、エージェントが起動するコマンドに session の識別子を渡す環境変数。先に在るものを使う。

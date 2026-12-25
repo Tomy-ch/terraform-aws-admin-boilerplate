@@ -53,9 +53,9 @@ Also, this repository is copied and used by its users. The findings of work at t
 
 ### Public-surface constraints
 
-18. The body and labels of a Feedback Issue carry only aggregated counts, categories, and references (window identifiers, commit SHAs, Issue and Pull Request numbers, skill names, stamp names).
+18. The body and labels of a Feedback Issue carry only aggregated counts, categories, the kind of agent, times (when the window opened and closed, and the seconds between stages), and references (window identifiers, commit SHAs, Issue and Pull Request numbers, skill names, stamp names).
 19. The following are not carried: the text of memory, conversation and tool output and quotations from them, file paths, account information (identifiers, ARNs, profile names, user names), and runs of 12 or more digits.
-20. The dispatch tool builds the body only from lines of fixed forms, and before sending confirms that every line of the body matches those forms. If even one line does not match, it does not send. It is not written as searching for and dropping forbidden things (it is written in the allowing form).
+20. The title is `[feedback] <window identifier>`. The body is one identifying line and one fenced block whose info string is `yaml closed-loop`, and the block's keys are in snake_case. The line of a value that could not be observed is omitted, which keeps it apart from 0. The dispatch tool builds the body only from lines of fixed forms, and before sending confirms that every line of the body matches those forms. If even one line does not match, it does not send. It is not written as searching for and dropping forbidden things (it is written in the allowing form).
 21. There is no path that has a model read the conversation (local reading, summarization in CI), and no path that substitutes a verbatim excerpt.
 
 ### Weekly
@@ -118,7 +118,7 @@ The decisions can be gathered in one ADR. But ADR-0702's areas are the checks an
 
 - Guaranteed: the body of a Feedback Issue consists only of lines of fixed forms, and contains no quotations, paths, account information or numbers of 12 or more digits (decisions 18-20). At most one Issue is created from one window (decision 13). The destination is only `origin` (decisions 14 and 15). A failure of the loop does not stop terraform runs or commits (decision 24)
 - Not guaranteed: that classification is correct. A human reassigns it in triage
-- Not guaranteed: that no stamp is missed. If a skill's procedure is skipped, stage times are missing. Missing values are sent as missing and are not filled in
+- Not guaranteed: that no stamp is missed. If a skill's procedure is skipped, stage times are missing. Missing values are sent as missing (their lines are omitted) and are not filled in
 - Not guaranteed: that the content of the work cannot be inferred from reference numbers or skill names. Only references that may be public are allowed by name
 - Not guaranteed: that the weekly aggregation runs every week. It is not a required check
 
