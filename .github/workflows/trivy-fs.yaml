@@ -1,6 +1,33 @@
 name: Dependency Scan
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/trivy-fs.yaml'
+      - '.github/settings/checks.json'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/actions/notify-detail'
+      - '.github/actions/notify-detail/**'
+      - '.github/actions/upsert-pr-comment'
+      - '.github/actions/upsert-pr-comment/**'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '**/go.mod'
+      - '**/go.sum'
+      - '**/pnpm-lock.yaml'
+      - '**/pylock.*.toml'
+  # check-triggers:end
   push:
     branches: # branch-set: ruleset
       - 'admin'
@@ -29,6 +56,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: trivy-fs-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   trivy-fs:

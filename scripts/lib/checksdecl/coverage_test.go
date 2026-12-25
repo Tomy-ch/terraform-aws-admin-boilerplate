@@ -137,7 +137,7 @@ func TestRunInputs(t *testing.T) {
 		got, err := RunInputs(repo, "x.yaml")
 		require.NoError(t, err)
 		assert.Equal(t, PathInputs(
-			File, ".github/workflows/pr-gate.yaml", ".github/workflows/x.yaml",
+			File, ".github/workflows/x.yaml",
 			".github/actions/setup-mise/", ".github/actions/upsert-pr-comment/", ".github/actions/go-modules/",
 			"Makefile", ".makefiles/", "mise.toml", "mise.lock", "scripts/go.mod", "scripts/go.sum",
 		), got)

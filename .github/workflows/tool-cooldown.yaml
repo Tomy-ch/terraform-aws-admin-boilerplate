@@ -14,6 +14,34 @@ name: Tool Cooldown
 # resolves to and a table kept here would drift silently the next time mise changes.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/settings/checks.json'
+      - '.github/workflows/tool-cooldown.yaml'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '.tflint.hcl'
+      - 'providers/.terraform.lock.hcl'
+      - '.github/tool-cooldown-bypass.toml'
+      - 'scripts/toolchain/tool-cooldown'
+      - 'scripts/toolchain/tool-cooldown/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+  # check-triggers:end
   schedule:
     - cron: '45 4 * * 1'
   workflow_dispatch:
@@ -21,6 +49,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: tool-cooldown-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   tool-cooldown:

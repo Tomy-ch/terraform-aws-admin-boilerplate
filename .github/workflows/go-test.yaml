@@ -1,6 +1,46 @@
 name: Go Test
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/workflows/go-test.yaml'
+      - '.github/settings/checks.json'
+      - '.github/workflows'
+      - '.github/workflows/**'
+      - '**/*.go'
+      - 'scripts'
+      - 'scripts/**'
+      - 'scripts/**/testdata/fuzz'
+      - 'scripts/**/testdata/fuzz/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'Makefile'
+      - 'env'
+      - 'env/**'
+      - 'usecases/state-backend'
+      - 'usecases/state-backend/**'
+      - 'usecases/deployment-identity'
+      - 'usecases/deployment-identity/**'
+      - 'modules/s3'
+      - 'modules/s3/**'
+      - 'docs/setup/bootstrap.md'
+      - 'conftest/plan/decl.json'
+      - 'ops'
+      - 'ops/**'
+      - 'mise.toml'
+      - 'mise.lock'
+  # check-triggers:end
   workflow_call:
     # remover:begin
     inputs:
@@ -12,6 +52,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: go-test-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.remove_samples && '-remove_samples' || '' }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   go-test:
