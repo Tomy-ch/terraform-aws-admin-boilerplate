@@ -14,6 +14,7 @@ package main
 //   - HTML コメント: `<!--` から `-->` まで。複数行にまたがってよい。
 
 import (
+	"html"
 	"maps"
 	"regexp"
 	"slices"
@@ -61,6 +62,14 @@ var (
 	autolinkRe = regexp.MustCompile(`^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>`)
 	// notParaRe は、次の行の `---` / `===` を setext の下線にしない行の頭（一覧の項目・引用・区切り線・HTML）。
 	notParaRe = regexp.MustCompile(`^ {0,3}(?:[-*+][ \t]|\d{1,9}[.)][ \t]|>|<|(?:[-*_][ \t]*){3,}$)`)
+	// indentedCodeRe は、字下げのコードの行の頭（空白4つかタブ）です。
+	indentedCodeRe = regexp.MustCompile("^(?: {4}|\t)")
+	// nestedAtxRe は、引用か一覧の項目の頭の後ろの ATX 見出しです。1つ目の組は `#` の後ろ。
+	nestedAtxRe = regexp.MustCompile(`^ {0,3}(?:(?:>[ \t]?|[-*+][ \t]+|\d{1,9}[.)][ \t]+)[ \t]*)+#{1,6}(?:[ \t]+(.*)|[ \t]*$)`)
+	// htmlTagOpenRe は、HTML の a か img の開きのタグです。1つ目の組はタグの名前、2つ目は属性の並び。
+	htmlTagOpenRe = regexp.MustCompile(`^<(?i:(a|img))(\s[^<>]*)?/?>`)
+	// htmlAttrRe は、二重か一重の引用符で囲んだ属性です。属性の名前の前は空白（data-id の id を拾わない）。
+	htmlAttrRe = regexp.MustCompile(`(?:^|\s)([A-Za-z][A-Za-z0-9-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>` + "`" + `]+))`)
 )
 
 // fence は、コードフェンス1つの info string（前後の空白を除く）と中身の行です。
@@ -94,13 +103,38 @@ type region struct {
 	body string
 }
 
+// linkKind は、リンクの書き方です。
+type linkKind int
+
+const (
+	kindInline linkKind = iota // `[t](dest)` と画像 `![t](dest)`
+	kindDef                    // 参照の定義 `[x]: dest`
+	kindUse                    // 参照の使用 `[t][x]`・`[x][]`
+	kindAuto                   // autolink `<scheme:...>`
+	kindHTML                   // HTML の `<a href>`・`<img src>`
+)
+
+// ref は、リンク1つの、正規化する前の指し先と、それが在る行の番号（1始まり）と、書き方です。
+type ref struct {
+	raw  string
+	line int
+	kind linkKind
+}
+
 // structure は、1つの文書から取り出した、対で照らす構造です。
 type structure struct {
 	headings []string
-	fences   []fence
-	links    []string
-	markers  []marker
-	regions  []region
+	// anchorTexts は、アンカーを作る見出しの文字を、文書の中の順に並べたものです（ATX は `#` と閉じの `#` を除いたもの、
+	// setext は下線の上の段落の行を空白でつないだもの）。引用と一覧の中の ATX 見出しも含むので、headings とは並びが揃わない。
+	anchorTexts []string
+	// anchors は、HTML の `<a>` の id と name の属性の値（明示のアンカー）です。
+	anchors []string
+	fences  []fence
+	links   []string
+	// refs は、links と同じ並びのリンクの、正規化する前の指し先と行です。
+	refs    []ref
+	markers []marker
+	regions []region
 	// unsettled は、参照の定義が読み直しで定まらなかったことです。リンクの並びを信じられない。
 	unsettled bool
 }
@@ -118,6 +152,8 @@ type extractor struct {
 	commentAt  int
 	commentBuf strings.Builder
 	prevPara   bool
+	paraLines  []string
+	lineNo     int
 	// defs は、この読みで出会った参照の定義（正規化したラベルから指し先へ。同じラベルは最初の定義）。known は、
 	// 先の読みで集めた文書全体の定義で、参照の使用はこれに在るラベルだけをリンクとして読む。
 	defs       map[string]string
@@ -165,6 +201,7 @@ func read(content string, skip int, known map[string]string) extractor {
 	off := 0
 	for i, line := range strings.Split(content, "\n") {
 		if i >= skip {
+			x.lineNo = i + 1
 			x.line(strings.TrimSuffix(line, "\r"), off)
 		}
 		off += len(line) + 1
@@ -194,6 +231,27 @@ func (x *extractor) line(l string, off int) {
 	}
 	x.scan(l, off, true)
 	x.prevPara = strings.TrimSpace(l) != "" && !startedInComment && !x.inComment && !notParaRe.MatchString(l)
+	x.paragraph(l, startedInComment || x.inComment)
+}
+
+// paragraph は、いまの行 l が段落の行なら、setext の見出しの文字の候補として連ね、そうでなければ連ねたものを捨てます。
+// 引用と一覧の中の ATX 見出しは、アンカーの文字としてだけ数える（見出しの階層の並びには入れない）。
+// commented は、行がコメントの中で始まるか終わることで、そのときは見出しとして読まない。
+func (x *extractor) paragraph(l string, commented bool) {
+	if !x.prevPara {
+		x.paraLines = nil
+		if m := nestedAtxRe.FindStringSubmatch(l); m != nil && !commented {
+			x.s.anchorTexts = append(x.s.anchorTexts, atxText(m[1]))
+		}
+
+		return
+	}
+	if len(x.paraLines) == 0 && indentedCodeRe.MatchString(l) {
+		x.prevPara = false // 段落の外の字下げ4つの行は字下げのコードで、段落を始めない
+
+		return
+	}
+	x.paraLines = append(x.paraLines, strings.TrimSpace(l))
 }
 
 // fenceLine は、コードフェンスの中の1行 l を読みます。l がフェンスを閉じればフェンスを並べ、閉じなければ中身に足す。
@@ -201,7 +259,7 @@ func (x *extractor) fenceLine(l string) {
 	if closesFence(l, x.fenceChar, x.fenceLen) {
 		x.s.fences = append(x.s.fences, fence{info: x.fenceInfo, body: strings.Join(x.fenceBody, "\n")})
 		x.inFence, x.fenceBody = false, nil
-		x.prevPara = false
+		x.prevPara, x.paraLines = false, nil
 
 		return
 	}
@@ -213,14 +271,15 @@ func (x *extractor) fenceLine(l string) {
 func (x *extractor) block(l string, off int) bool {
 	if m := openerRe.FindStringSubmatch(l); m != nil && (m[2][0] != '`' || !strings.Contains(m[3], "`")) {
 		x.inFence, x.fenceChar, x.fenceLen, x.fenceInfo = true, m[2][0], len(m[2]), strings.TrimSpace(m[3])
-		x.prevPara = false
+		x.prevPara, x.paraLines = false, nil
 
 		return true
 	}
 	if m := atxRe.FindStringSubmatch(l); m != nil {
 		x.s.headings = append(x.s.headings, m[1])
+		x.s.anchorTexts = append(x.s.anchorTexts, atxText(l[len(m[0]):]))
 		x.scan(l, off, true)
-		x.prevPara = false
+		x.prevPara, x.paraLines = false, nil
 
 		return true
 	}
@@ -230,13 +289,14 @@ func (x *extractor) block(l string, off int) bool {
 			level = "##"
 		}
 		x.s.headings = append(x.s.headings, level)
-		x.prevPara = false
+		x.s.anchorTexts = append(x.s.anchorTexts, strings.Join(x.paraLines, " "))
+		x.prevPara, x.paraLines = false, nil
 
 		return true
 	}
 	if m := refDefRe.FindStringSubmatch(l); m != nil {
-		x.define(m[1], normalizeDest(strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">")))
-		x.prevPara = false
+		x.define(m[1], strings.TrimSuffix(strings.TrimPrefix(m[2], "<"), ">"))
+		x.prevPara, x.paraLines = false, nil
 
 		return true
 	}
@@ -244,9 +304,26 @@ func (x *extractor) block(l string, off int) bool {
 	return false
 }
 
-// define は、参照の定義 label の指し先 dest をリンクとして並べ、この読みの定義に加えます。同じラベルは最初の定義が勝つ。
+// addLink は、書き方 kind の、正規化する前の指し先 raw のリンクを、いまの行のものとして並べます。
+func (x *extractor) addLink(raw string, kind linkKind) {
+	x.s.links = append(x.s.links, normalizeDest(raw))
+	x.s.refs = append(x.s.refs, ref{raw: raw, line: x.lineNo, kind: kind})
+}
+
+// atxText は、ATX 見出しの `#` の後ろの s から、閉じの `#` の並び（前に空白のあるもの）と前後の空白を除いた文字を返します。
+func atxText(s string) string {
+	t := strings.TrimSpace(s)
+	if u := strings.TrimRight(t, "#"); u != t && (u == "" || strings.HasSuffix(u, " ") || strings.HasSuffix(u, "\t")) {
+		t = strings.TrimSpace(u)
+	}
+
+	return t
+}
+
+// define は、参照の定義 label の指し先 dest（正規化する前）をリンクとして並べ、この読みの定義に加えます。同じラベルは最初の
+// 定義が勝つ。
 func (x *extractor) define(label, dest string) {
-	x.s.links = append(x.s.links, dest)
+	x.addLink(dest, kindDef)
 	if x.defs == nil {
 		x.defs = map[string]string{}
 	}
@@ -289,7 +366,7 @@ func (x *extractor) scan(s string, off int, comments bool) {
 			x.commentBuf.Reset()
 			i += 4
 		case c == '<':
-			i = x.autolink(s, i)
+			i = x.htmlOrAutolink(s, i)
 		case c == '[' || (c == '!' && i+1 < len(s) && s[i+1] == '['):
 			i = x.link(s, i, off)
 		default:
@@ -319,10 +396,39 @@ func (x *extractor) commentEnd(s string, i, off int) int {
 	return i + j + 3
 }
 
+// htmlOrAutolink は、s[i] の `<` が HTML の `<a>` か `<img>` の開きのタグなら、href・src をリンクとして、a の id・name を
+// 明示のアンカーとして並べてタグの後ろの位置を返します。そうでなければ autolink として読む。
+func (x *extractor) htmlOrAutolink(s string, i int) int {
+	m := htmlTagOpenRe.FindStringSubmatch(s[i:])
+	if m == nil {
+		return x.autolink(s, i)
+	}
+	tag := strings.ToLower(m[1])
+	for _, a := range htmlAttrRe.FindAllStringSubmatch(m[2], -1) {
+		name, val := strings.ToLower(a[1]), unescapeAttr(a[2]+a[3]+a[4])
+		switch {
+		case tag == "a" && name == "href", tag == "img" && name == "src":
+			x.addLink(val, kindHTML)
+		case tag == "a" && (name == "id" || name == "name"):
+			x.s.anchors = append(x.s.anchors, val)
+		}
+	}
+
+	return i + len(m[0])
+}
+
+// charRefRe は、`;` で閉じた文字の参照です。
+var charRefRe = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z][A-Za-z0-9]*);`)
+
+// unescapeAttr は、HTML の属性の値 v の、`;` で閉じた文字の参照だけを戻します（`&copycat` のような閉じない並びは字面のまま）。
+func unescapeAttr(v string) string {
+	return charRefRe.ReplaceAllStringFunc(v, html.UnescapeString)
+}
+
 // autolink は、s[i] の `<` が autolink を開くなら指し先をリンクとして並べてその後ろの位置を、開かなければ i+1 を返します。
 func (x *extractor) autolink(s string, i int) int {
 	if m := autolinkRe.FindStringSubmatch(s[i:]); m != nil {
-		x.s.links = append(x.s.links, normalizeDest(m[1]))
+		x.addLink(m[1], kindAuto)
 
 		return i + len(m[0])
 	}
@@ -341,7 +447,7 @@ func (x *extractor) link(s string, i, off int) int {
 	if !ok {
 		return x.refUse(s, start, off)
 	}
-	x.s.links = append(x.s.links, normalizeDest(dest))
+	x.addLink(dest, kindInline)
 	x.scan(s[start+1:textEnd], off+start+1, false)
 
 	return end
@@ -360,7 +466,7 @@ func (x *extractor) refUse(s string, start, off int) int {
 		return start + 1
 	}
 	if defined {
-		x.s.links = append(x.s.links, dest)
+		x.addLink(dest, kindUse)
 	}
 	x.scan(s[start+1:textEnd], off+start+1, false)
 
@@ -525,8 +631,8 @@ func skipSpaces(s string, i int) int {
 	return i
 }
 
-// normalizeDest は、指し先から `#` の後ろ（見出しの言語で変わる）を除き、*.ja.md を *.md に読み替えます。ページの中の
-// アンカーだけの指し先は "#" として残し、件数を保ちます。
+// normalizeDest は、指し先から `#` の後ろを除きます（アンカーは diffFragments が別に比べる）。ページの中のアンカーだけの
+// 指し先は "#" として残し、件数を保ちます。訳は正本と同じ指し先を持つ（ADR-0701 決定7）ので、*.ja.md は読み替えない。
 func normalizeDest(d string) string {
 	if i := strings.IndexByte(d, '#'); i >= 0 {
 		d = d[:i]
@@ -534,15 +640,8 @@ func normalizeDest(d string) string {
 	if d == "" {
 		return "#"
 	}
-	pathPart, query, hasQuery := strings.Cut(d, "?")
-	if strings.HasSuffix(pathPart, jaSuffix) {
-		pathPart = strings.TrimSuffix(pathPart, jaSuffix) + mdSuffix
-	}
-	if hasQuery {
-		return pathPart + "?" + query
-	}
 
-	return pathPart
+	return d
 }
 
 // regions は、各 BEGIN_<NAME> の印と、それより後ろの最初の END_<NAME> の印の間のバイト列を返します。対の無い

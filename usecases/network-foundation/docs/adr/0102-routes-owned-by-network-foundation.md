@@ -1,4 +1,4 @@
-# ADR-0102: Route Table の経路をこのユースケースだけが inline で排他に持つ
+# ADR-0102: Only this use case holds the Route Table routes, inline and exclusively
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,53 +7,53 @@
 
 ## Context
 
-`aws_route` と `aws_route_table_association` は、親の Route Table と同じ module に置く attachment である（`conftest/hcl/layer/decl.json`、LY301）。外部 egress の装置（NAT Gateway・Network Firewall）は `controlled-external-egress`（#27）が持つが、経路を書けるのは Route Table の持ち主だけである。Internet Gateway は VPC に1つしか付かず、外部 egress と公開の入口（`public-api-alb`）の両方が使う。Provider の `aws_route_table` は、inline の `route` を省くと既存の経路を無視し、空の list を書くと経路を排他に管理する。gateway 型の VPC Endpoint の経路は読み取りから外す（AWS Provider v6.73.0 の `internal/service/ec2/vpc_route_table.go`）。
+`aws_route` and `aws_route_table_association` are attachments placed in the same module as the parent Route Table (`conftest/hcl/layer/decl.json`, LY301). The external egress devices (NAT Gateway, Network Firewall) are held by `controlled-external-egress` (#27), but only the owner of the Route Table can write routes. Only one Internet Gateway attaches to a VPC, and both external egress and the public entry (`public-api-alb`) use it. The Provider's `aws_route_table` ignores existing routes when the inline `route` is omitted, and manages routes exclusively when an empty list is written. Routes of gateway-type VPC Endpoints are excluded from the read (`internal/service/ec2/vpc_route_table.go` of AWS Provider v6.73.0).
 
 ## Decision
 
-1. subnet・Route Table・経路・Route Table の関連付け・Internet Gateway は、このユースケースが持つ。NAT Gateway・EIP・Network Firewall は `controlled-external-egress` が持つ。
-2. Route Table の経路は inline の `route` で持ち、外部 egress を持たない既定では空の list にする。経路の伝播（`propagating_vgws`）も空の list にする。`aws_route` を使わない。帯域外で足された経路は次の plan に差分として出る。
-3. 外部 egress の経路は、`controlled-external-egress` の装置の識別子を入力で受けて、このユースケースが自分の Route Table に書く。有効化を bool の入力にしない。入力の名前と形は `controlled-external-egress` の設計で決める。この ADR は形を決めない。
-4. gateway 型の VPC Endpoint の関連付けは、endpoint の持ち主（`private-aws-access`）が `private_route_table_ids` の出力を受けて置く。inline の `route = []` と衝突しない（Context）。
-5. Route Table（subnet の Route Table と main Route Table）の経路と経路の伝播が空であること、このユースケースの module の下に宣言した型（`conftest/plan/decl.json` の `allowed_types`）の外の resource が無いことを、Policy（`plan.network_foundation` の PLAN-NET-04）で固定する（repository-wide/ADR-0402 (policy-test-scope-and-verification) 決定4）。経路を作る型を禁止の一覧で並べず、許す型を並べるので、Internet Gateway・NAT Gateway・VPN Gateway・Transit Gateway の attachment・VPC Endpoint・peering を、型の名前を知らなくても落とす。
+1. Subnets, Route Tables, routes, Route Table associations and the Internet Gateway are held by this use case. The NAT Gateway, EIPs and Network Firewall are held by `controlled-external-egress`.
+2. Route Table routes are held in the inline `route`, and by default, with no external egress, it is an empty list. Route propagation (`propagating_vgws`) is also an empty list. Do not use `aws_route`. Routes added out of band appear as a diff in the next plan.
+3. External egress routes are written by this use case into its own Route Tables, receiving the identifiers of the `controlled-external-egress` devices as inputs. Enabling is not made a bool input. The name and shape of the input are decided in the design of `controlled-external-egress`. This ADR does not decide the shape.
+4. Associations of gateway-type VPC Endpoints are placed by the endpoint's owner (`private-aws-access`), receiving the `private_route_table_ids` output. They do not conflict with the inline `route = []` (Context).
+5. That the routes and route propagation of the Route Tables (the subnets' Route Tables and the main Route Table) are empty, and that no resource outside the declared types (`allowed_types` of `conftest/plan/decl.json`) exists under this use case's module, are fixed by Policy (PLAN-NET-04 of `plan.network_foundation`) (repository-wide/ADR-0402 (policy-test-scope-and-verification) decision 4). The types that create routes are not listed in a prohibition list. The allowed types are listed instead, so Internet Gateways, NAT Gateways, VPN Gateways, Transit Gateway attachments, VPC Endpoints and peering fail without the type names being known.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `controlled-external-egress` が egress の subnet・Route Table・Internet Gateway を持つ
+### Option A: `controlled-external-egress` holds the egress subnets, Route Tables and Internet Gateway
 
-Internet Gateway が VPC に1つという制約で、公開の入口と両立しない。egress の subnet の CIDR がこのユースケースの割り付けの外で決まり、重なりが apply まで分からない。
+The constraint of one Internet Gateway per VPC makes it incompatible with the public entry. The CIDRs of the egress subnets are decided outside this use case's allocation, and overlaps are not known until apply.
 
-### 案B: NAT Gateway と EIP もこのユースケースが持ち、`controlled-external-egress` を Network Firewall に絞る
+### Option B: This use case also holds the NAT Gateway and EIPs, and `controlled-external-egress` is narrowed to the Network Firewall
 
-NAT Gateway は外部 egress のためだけの装置で、外部 egress を持たない環境の持ち主に置く理由が無い。
+The NAT Gateway is a device only for external egress, and there is no reason to place it in the owner of environments with no external egress.
 
-### 案C: このユースケースで外部 egress の入力と egress の tier を先に作る
+### Option C: Create the external egress input and the egress tier in this use case first
 
-経路の形（Network Firewall を Internet Gateway と NAT Gateway の間に置くか、NAT Gateway と workload の間に置くか）が `controlled-external-egress` の設計に依る。判断を保留したまま入力を作らない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定4）。
+The shape of the routes (whether the Network Firewall sits between the Internet Gateway and the NAT Gateway, or between the NAT Gateway and the workload) depends on the design of `controlled-external-egress`. Do not create an input while the judgment is pending (repository-wide/ADR-0204 (no-generic-escape-hatch) decision 4).
 
-### 案D: `aws_route` を使い、inline の `route` を書かない
+### Option D: Use `aws_route`, and do not write the inline `route`
 
-帯域外で足された経路が plan に出ない。
+Routes added out of band do not appear in plan.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 他のユースケースが Route Table に直接経路を書く構成
-- DNS 経由の持ち出しの遮断（Route 53 Resolver DNS Firewall と query logging）。経路の層の保証だけを持つ。DNS は `controlled-external-egress` の設計で扱う（#27）
+- A configuration in which other use cases write routes directly into the Route Tables
+- Blocking exfiltration through DNS (Route 53 Resolver DNS Firewall and query logging). Only the guarantee at the routing layer is held. DNS is handled in the design of `controlled-external-egress` (#27)
 
-## 保証範囲
+## Guarantee scope
 
-- 外部への経路の不在と Route Table の経路の空は、reference の plan を入力にした Policy（PLAN-NET-04）と `internal/subnet-tiers/tests/routing.tftest.hcl` が見る。
-- 帯域外で足された経路が実際に plan の差分に出ることは、Provider のソースから導いたもので、実際の AWS では確かめていない。
+- The absence of routes to the outside and the emptiness of the Route Table routes are seen by Policy (PLAN-NET-04) with the reference plan as input, and by `internal/subnet-tiers/tests/routing.tftest.hcl`.
+- That routes added out of band actually appear as a plan diff is derived from the Provider's source, and has not been confirmed on real AWS.
 
-## 検証方法
+## Verification
 
-- `conftest/plan/network_foundation_test.rego` が PLAN-NET-04 の違反と非違反を固定する。
+- `conftest/plan/network_foundation_test.rego` fixes the violations and non-violations of PLAN-NET-04.
 
-## 影響
+## Consequences
 
-- `controlled-external-egress` を有効にする変更は、このユースケースの入力と経路と Internet Gateway の追加を伴い、`allowed_types` と PLAN-NET-04 を「外部 egress を有効にしたときだけ private の Route Table が装置への経路を持つ」に改める。
+- A change that enables `controlled-external-egress` comes with adding inputs, routes and the Internet Gateway to this use case, and revises `allowed_types` and PLAN-NET-04 to "the private Route Tables hold routes to the devices only when external egress is enabled".
 
-## 見直し条件
+## Conditions for revisiting
 
-- `controlled-external-egress` の設計で、経路の持ち主をこのユースケースにできない理由が見つかったとき。
-- Provider が inline の `route` の読み取りから外す経路の種類が変わったとき。
+- When the design of `controlled-external-egress` finds a reason why this use case cannot be the owner of the routes.
+- When the kinds of routes that the Provider excludes from reading the inline `route` change.
