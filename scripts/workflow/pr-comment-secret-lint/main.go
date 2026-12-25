@@ -13,6 +13,7 @@
 package main
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 
 	"scripts/lib/lintreport"
 	"scripts/lib/workflow"
@@ -43,8 +45,10 @@ var (
 	expression       = regexp.MustCompile(`\$\{\{([\s\S]*?)\}\}`)
 	// secrets コンテキストへの参照。名前の有無はこの後ろを見て決めます。
 	secretContext = regexp.MustCompile(`\bsecrets\b`)
-	// 最初の捕獲グループは、needs で参照する job の ID です。
-	bodyArtifact = regexp.MustCompile(`^\s*artifact-ids:.*\bneeds\.([A-Za-z0-9_-]+)\.outputs\.`)
+	// 最初の捕獲グループは、キーの字下げです。
+	bodyArtifact = regexp.MustCompile(`^( *)["']?artifact-ids["']?:`)
+	// 捕獲グループは、needs で参照する job の ID です（属性形か添字形のどちらか1つ）。
+	needsJob = regexp.MustCompile(`\bneeds\s*(?:\.\s*([A-Za-z0-9_-]+)|\[\s*'([^']+)'\s*\])`)
 	// secrets の直後に続く、参照する名前の書き方。GitHub は属性形と添字形の2通りを受け付けます。
 	//
 	// 名前を後ろから別に読むのは、1本の正規表現へ詰めるとどの枝が当たったかを捕獲組の番号で
@@ -216,13 +220,23 @@ func scanWorkflow(file, source string) secretScan {
 	return secretScan{found: true, findings: findings, commentingJobs: len(commenting)}
 }
 
-// bodyProducers は、コメント投稿 job jobs が artifact-ids でneeds の出力として名指す job の ID の集合を返します。
+// bodyProducers は、コメント投稿 job jobs が artifact-ids でneeds の出力として名指す job の ID の集合を返します。値が次の行へ
+// 続くこともあるので、キーより深い字下げの行も値として読む。
 func bodyProducers(jobs []workflow.Job) map[string]bool {
 	out := map[string]bool{}
 	for _, job := range jobs {
+		indent := -1
 		for _, line := range job.Lines {
 			if m := bodyArtifact.FindStringSubmatch(line.Text); m != nil {
-				out[m[1]] = true
+				indent = len(m[1])
+			} else if text := strings.TrimLeft(line.Text, " "); text != "" && len(line.Text)-len(text) <= indent {
+				indent = -1
+			}
+			if indent < 0 {
+				continue
+			}
+			for _, m := range needsJob.FindAllStringSubmatch(line.Text, -1) {
+				out[cmp.Or(m[1], m[2])] = true
 			}
 		}
 	}

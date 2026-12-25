@@ -241,6 +241,7 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
   the status and the title as job outputs and the body as an artifact, and `comment` waits for every other job, downloads the body, and calls `upsert-pr-comment`. It inspects nothing, so it is the one job that skips
   on its own condition (it runs only on a Pull Request) and the one job with `continue-on-error` (ADR-0603 decision 17). `make required-check-lint` holds it to that shape; a job of that name with any other step is an ordinary check job.
   A workflow that calls the check still grants `pull-requests: write`, because GitHub does not let a called job exceed its caller; the check jobs do not receive it.
+  If the download itself fails, the comment reads as cut off although the check finished; the verdict of the check is unchanged.
   On a Pull Request from a fork the token is read-only, so no comment appears and the verdict is unchanged
 - **Only the generated top-level `concurrency` is placed.** The `concurrency` of a workflow that starts itself is generated with its triggers, so that a later start cancels the previous run.
   The group is separated by ref for Pull Requests and pushes and by run for other events, and, for the checks the same run calls again on the removed tree, also by input `remove_samples`.

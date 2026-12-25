@@ -51,6 +51,14 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "コメント投稿 job 1 件")
 	})
 
+	t.Run("正常な workflow があっても、別の workflow を読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		dir := writeWorkflows(t, map[string]string{"a.yaml": commentingJob})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "z.yaml")))
+		var out bytes.Buffer
+		require.ErrorContains(t, run([]string{"-workflows", dir}, &out), "z.yaml")
+	})
+
 	t.Run("他の secret を渡していれば落ちる", func(t *testing.T) {
 		t.Parallel()
 		// マスキングは runner が log へ捕える経路しか覆わない。tee で書いたバイトは通らず、
@@ -280,12 +288,20 @@ func Test_bodyProducers(t *testing.T) {
 		want map[string]bool
 	}{
 		"artifact-ids が名指す job": {"          artifact-ids: ${{ needs.repo-lint.outputs.body }}", map[string]bool{"repo-lint": true}},
+		"引用符付きのキー":              {"          \"artifact-ids\": ${{ needs.a.outputs.x }}", map[string]bool{"a": true}},
+		"添字形":                   {"          artifact-ids: ${{ needs['a'].outputs.x }}", map[string]bool{"a": true}},
+		"1行に複数の job":            {"          artifact-ids: ${{ needs.a.outputs.x }},${{ needs.b.outputs.x }}", map[string]bool{"a": true, "b": true}},
+		"次の行へ続く値":               {"          artifact-ids: >-\n            ${{ needs.a.outputs.x }},\n\n            ${{ needs.b.outputs.x }}\n          path: ${{ needs.c.outputs.x }}", map[string]bool{"a": true, "b": true}},
 		"出力だけを読む job は含めない":     {"          status: ${{ needs.scan.outputs.status }}", map[string]bool{}},
 		"自分の step の出力は含めない":     {"          artifact-ids: ${{ steps.up.outputs.artifact-id }}", map[string]bool{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, bodyProducers([]workflow.Job{{ID: "comment", Lines: []workflow.Line{{Number: 1, Text: c.line}}}}))
+			var lines []workflow.Line
+			for i, text := range strings.Split(c.line, "\n") {
+				lines = append(lines, workflow.Line{Number: i + 1, Text: text})
+			}
+			assert.Equal(t, c.want, bodyProducers([]workflow.Job{{ID: "comment", Lines: lines}}))
 		})
 	}
 }

@@ -249,6 +249,17 @@ func Test_removedCalledFindings(t *testing.T) {
 			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src), false)), "に checkout する job が1つもありません")
 		})
 
+		t.Run("結果を書く job だけが checkout すれば、checkout する検査の job が無いものとして落とす", func(t *testing.T) {
+			t.Parallel()
+			src := "on:\n  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make a\n" +
+				strings.Replace(commentSrc("a"), " == 'pull_request'\n", " == 'pull_request' && !inputs.remove_samples\n", 1)
+			d := parsed(t, "a.yaml", src)
+			require.True(t, isCommentJob(d, d.jobs[1]))
+			got := removedCalledFindings(d, false)
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "に checkout する job が1つもありません")
+		})
+
 		t.Run("steps が step の並びでなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps: x\n"

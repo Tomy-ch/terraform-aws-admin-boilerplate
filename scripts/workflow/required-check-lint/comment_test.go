@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -15,7 +16,8 @@ import (
 const (
 	commentIf    = "    if: always() && github.event_name == 'pull_request'\n"
 	commentWrite = "      - if: " + harden.Guard + " && always()\n        continue-on-error: true\n        uses: ./.github/actions/upsert-pr-comment\n"
-	commentFetch = "      - if: " + harden.Guard + " && always() && needs.a.outputs.body != ''\n        uses: actions/download-artifact@v8\n"
+	commentFetch = "      - if: " + harden.Guard + " && always() && needs.a.outputs.body != ''\n        uses: actions/download-artifact@v8\n" + commentWith
+	commentWith  = "        with:\n          artifact-ids: ${{ needs.a.outputs.body }}\n          path: ${{ runner.temp }}/comment\n          merge-multiple: true\n"
 )
 
 // commentSrc は、job needs を待つ、正しい形の結果を書く job の YAML です。jobs: の並びの末尾に続ける。
@@ -66,6 +68,10 @@ func Test_commentJobFindings(t *testing.T) {
 		"run: の step を足す":           {commentFetch, commentFetch + "      - run: make x\n", "に、結果を取って書くほかの step があります"},
 		"ほかの action を足す":            {commentFetch, commentFetch + "      - uses: x/y@v1\n", "に、結果を取って書くほかの step があります"},
 		"名前が前方一致する action を足す":      {commentFetch, commentFetch + "      - uses: actions/checkout-x@v1\n", "に、結果を取って書くほかの step があります"},
+		"本文を取る step が無い":            {commentFetch, "", "に、本文を取る step"},
+		"本文を workspace へ展開する":       {"${{ runner.temp }}/comment", ".", "の actions/download-artifact の with: は"},
+		"展開先を書かない":                  {"          path: ${{ runner.temp }}/comment\n", "", "の actions/download-artifact の with: は"},
+		"artifact を name で名指す":      {"          artifact-ids: ${{ needs.a.outputs.body }}\n", "          name: body\n", "の actions/download-artifact の with: は"},
 		"書く step が無い":               {commentWrite, "", "に、Pull Request へ書く step"},
 	} {
 		t.Run(name+"と違反", func(t *testing.T) {
@@ -84,15 +90,20 @@ func Test_commentJobFindings(t *testing.T) {
 func Test_isCommentJob(t *testing.T) {
 	t.Parallel()
 
-	d, j := commentOf(t, commentDoc())
-	assert.True(t, isCommentJob(d, j))
-	assert.False(t, isCommentJob(d, d.jobs[0]), "ほかの名前の job")
-
-	d, j = commentOf(t, strings.Replace(commentDoc(), "  comment:\n", "  report:\n", 1))
-	assert.False(t, isCommentJob(d, j), "形が同じでも名前が違う job")
-
-	d, j = commentOf(t, commentDoc()+"      - run: make x\n")
-	assert.False(t, isCommentJob(d, j), "検査の step を持つ、名前だけの job")
+	for name, c := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"正しい形の job comment":      {commentDoc(), true},
+		"形が同じでも名前が違う job":        {strings.Replace(commentDoc(), "  comment:\n", "  report:\n", 1), false},
+		"検査の step を持つ、名前だけの job": {commentDoc() + "      - run: make x\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, j := commentOf(t, c.src)
+			assert.Equal(t, c.want, isCommentJob(d, j))
+		})
+	}
 }
 
 func Test_commentAdder(t *testing.T) {
@@ -106,50 +117,104 @@ func Test_commentAdder(t *testing.T) {
 func Test_commentTerms(t *testing.T) {
 	t.Parallel()
 
-	base := []string{"always()", prEvent}
-	assert.Equal(t, base, commentTerms(parsed(t, "a.yaml", commentDoc())))
+	t.Run("待つ job を持つ検査の job が無ければ、always() とイベントだけ", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"always()", prEvent}, commentTerms(parsed(t, "a.yaml", commentDoc())))
+	})
 
-	waiting := commentDoc() + "  b:\n    needs: a\n    runs-on: x\n"
-	assert.Equal(t, append(base[:2:2], "needs.b.result != 'skipped'"), commentTerms(parsed(t, "a.yaml", waiting)))
+	t.Run("needs を持つ検査の job が飛んでいないことを足す", func(t *testing.T) {
+		t.Parallel()
+		src := commentDoc() + "  b:\n    needs: a\n    runs-on: x\n"
+		assert.Equal(t, []string{"always()", prEvent, "needs.b.result != 'skipped'"}, commentTerms(parsed(t, "a.yaml", src)))
+	})
 	// remover:begin
-	called := strings.Replace(commentDoc(), "  workflow_call:\n", "  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\n", 1)
-	assert.Equal(t, append(base[:2:2], "!inputs.remove_samples"), commentTerms(parsed(t, "a.yaml", called)))
+
+	t.Run("取り除いた後の木でも呼ばれるなら、その入力でないことを足す", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(commentDoc(), "  workflow_call:\n", "  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\n", 1)
+		assert.Equal(t, []string{"always()", prEvent, "!inputs.remove_samples"}, commentTerms(parsed(t, "a.yaml", src)))
+	})
 	// remover:end
 }
 
 func Test_sameTerms(t *testing.T) {
 	t.Parallel()
 
-	want := []string{"a", "b"}
-	assert.True(t, sameTerms(yamlNode(t, "b && a\n"), want))
-	assert.False(t, sameTerms(nil, want))
-	assert.False(t, sameTerms(yamlNode(t, "a\n"), want))
-	assert.False(t, sameTerms(yamlNode(t, "a && b && b\n"), want))
-	assert.False(t, sameTerms(yamlNode(t, "a || b\n"), want))
+	for name, c := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"順序だけが違う": {"b && a\n", true},
+		"項が足りない":  {"a\n", false},
+		"項が重なる":   {"a && b && b\n", false},
+		"または":     {"a || b\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, sameTerms(yamlNode(t, c.src), []string{"a", "b"}))
+		})
+	}
+
+	t.Run("if: が無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, sameTerms(nil, []string{"a", "b"}))
+	})
 }
 
 func Test_sameSet(t *testing.T) {
 	t.Parallel()
 
-	a := []string{"b", "a"}
-	assert.True(t, sameSet(a, []string{"a", "b"}))
-	assert.Equal(t, []string{"b", "a"}, a, "渡した並びを変えない")
-	assert.False(t, sameSet(a, []string{"a"}))
-	assert.False(t, sameSet([]string{"a", "a"}, a))
+	for name, c := range map[string]struct {
+		a, b []string
+		want bool
+	}{
+		"順序だけが違う": {[]string{"b", "a"}, []string{"a", "b"}, true},
+		"片方に足りない": {[]string{"b", "a"}, []string{"a"}, false},
+		"重なりを数える": {[]string{"a", "a"}, []string{"a", "b"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, sameSet(c.a, c.b))
+		})
+	}
+
+	t.Run("渡した並びを変えない", func(t *testing.T) {
+		t.Parallel()
+		a := []string{"b", "a"}
+		sameSet(a, []string{"a", "b"})
+		assert.Equal(t, []string{"b", "a"}, a)
+	})
 }
 
 func Test_needsAllOthers(t *testing.T) {
 	t.Parallel()
 
-	d := parsed(t, "a.yaml", commentDoc()+"  b:\n    runs-on: x\n")
-	assert.True(t, needsAllOthers(d, yamlNode(t, "[b, a]\n")))
-	assert.False(t, needsAllOthers(d, yamlNode(t, "a\n")), "待たない job が在る")
-	assert.False(t, needsAllOthers(d, yamlNode(t, "[a, b, b]\n")))
-	assert.False(t, needsAllOthers(d, yamlNode(t, "{a: b}\n")))
-	assert.False(t, needsAllOthers(d, nil))
+	for name, c := range map[string]struct {
+		needs string
+		want  bool
+	}{
+		"ほかの job をすべて並べる": {"[b, a]\n", true},
+		"待たない job が在る":    {"a\n", false},
+		"同じ job を2度並べる":   {"[a, b, b]\n", false},
+		"並びとして読めない":       {"{a: b}\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := parsed(t, "a.yaml", commentDoc()+"  b:\n    runs-on: x\n")
+			assert.Equal(t, c.want, needsAllOthers(d, yamlNode(t, c.needs)))
+		})
+	}
 
-	alone := parsed(t, "a.yaml", "on: workflow_call\njobs:\n"+commentSrc(""))
-	assert.False(t, needsAllOthers(alone, yamlNode(t, "[]\n")), "待つ検査の job が無い")
+	t.Run("needs が無い", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, needsAllOthers(parsed(t, "a.yaml", commentDoc()), nil))
+	})
+
+	t.Run("待つ検査の job が1つも無い", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "a.yaml", "on: workflow_call\njobs:\n"+commentSrc(""))
+		assert.False(t, needsAllOthers(d, yamlNode(t, "[]\n")))
+	})
 }
 
 func Test_commentStepFindings(t *testing.T) {
@@ -175,7 +240,7 @@ func Test_commentStepFindings(t *testing.T) {
 		t.Parallel()
 		lines, msgs := find(t, commentDoc()+"        run: make x\n")
 		require.Len(t, msgs, 1)
-		assert.Equal(t, 22, lines[0])
+		assert.Equal(t, 26, lines[0])
 	})
 
 	t.Run("steps を読めなければ、job の行に違反", func(t *testing.T) {
@@ -198,7 +263,10 @@ func Test_commentUses(t *testing.T) {
 		prCommentAction + "-v2":        false,
 		"":                             false,
 	} {
-		assert.Equal(t, want, commentUses(uses), uses)
+		t.Run(cmp.Or(uses, "uses: が無い"), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, commentUses(uses))
+		})
 	}
 }
 
@@ -234,10 +302,20 @@ func Test_checkSteps_commentConditions(t *testing.T) {
 			t.Parallel()
 			got := find(t, "      - uses: ./.github/actions/upsert-pr-comment\n        if: "+c.cond+"\n")
 			require.Len(t, got, 1, messages(got))
-			assert.Equal(t, 26, got[0].Line)
+			assert.Equal(t, 30, got[0].Line)
 			assert.Contains(t, got[0].Message, c.want)
 		})
 	}
+
+	t.Run("取る step の if: が、artifact-ids と別の出力を問えば違反", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(commentDoc(), "needs.a.outputs.body != ''", "needs.a.outputs.old != ''", 1)
+		require.NotEqual(t, commentDoc(), src)
+		d, j := commentOf(t, src)
+		got := s.commentConditions(d, j)
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "項 `needs.a.outputs.old != ''` を置けません")
+	})
 
 	t.Run("steps を読めない job は [commentStepFindings] に任せる", func(t *testing.T) {
 		t.Parallel()
@@ -291,6 +369,32 @@ func Test_grantsPullRequestsWrite(t *testing.T) {
 		"{}\n":                   false,
 		"{contents: read, pull-requests: write}\n": true,
 	} {
-		assert.Equal(t, want, grantsPullRequestsWrite(yamlNode(t, src)), src)
+		t.Run(strings.TrimSpace(src), func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, grantsPullRequestsWrite(yamlNode(t, src)))
+		})
 	}
+}
+
+func Test_bodyRef(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"決まった形":         {"", "", "needs.a.outputs.body"},
+		"key を足す":       {"          merge-multiple: true\n", "          merge-multiple: true\n          run-id: 1\n", ""},
+		"平らに展開しない":      {"merge-multiple: true", "merge-multiple: false", ""},
+		"複数の出力を名指す":     {"outputs.body }}", "outputs.body }},${{ needs.b.outputs.body }}", ""},
+		"自分の step を名指す": {"needs.a.outputs.body", "steps.a.outputs.body", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := strings.Replace(commentWith, c.from, c.to, 1)
+			assert.Equal(t, c.want, bodyRef(yamlNode(t, strings.ReplaceAll(src, "\n        ", "\n")[8:])))
+		})
+	}
+
+	t.Run("with: が無い", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, bodyRef(yamlNode(t, "uses: x\n")))
+	})
 }

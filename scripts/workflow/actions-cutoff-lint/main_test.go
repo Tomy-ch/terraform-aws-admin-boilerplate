@@ -83,6 +83,14 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "判定の step を持つ job 1 件")
 	})
 
+	t.Run("正常な workflow があっても、別の workflow を読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		dir := writeWorkflows(t, map[string]string{"a.yaml": sound, "j.yaml": judged})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "missing"), filepath.Join(dir, "z.yaml")))
+		var out bytes.Buffer
+		require.ErrorContains(t, run([]string{"-workflows", dir}, &out), "z.yaml")
+	})
+
 	t.Run("timeout-minutes が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		src := "jobs:\n  lint:\n    runs-on: x\n"
@@ -529,6 +537,8 @@ func Test_checkCommentJob(t *testing.T) {
 		"if: が無ければ、job の行に違反":       {"    needs: [scan]\n", 2},
 		"イベントだけの if: は、その行に違反":      {"    needs: [scan]\n    if: github.event_name == 'pull_request'\n", 5},
 		"failure() は打ち切りに到達しないので違反": {"    needs: [scan]\n    if: failure()\n", 5},
+		"引用符付きの needs も待つ job":      {"    \"needs\": [scan]\n    if: failure()\n", 5},
+		"行末のコメントの always() は数えない":   {"    needs: [scan]\n    if: failure() # always()\n", 5},
 		"折り畳んだ if: は読まずに違反":         {"    needs: [scan]\n    if: >-\n      always()\n", 5},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -544,4 +554,22 @@ func Test_checkCommentJob(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, scanWorkflow("a.yaml", "jobs:\n  a:\n    timeout-minutes: 1\n    needs: [b]\n    steps:\n      - run: x\n").findings)
 	})
+}
+
+func Test_reaches(t *testing.T) {
+	t.Parallel()
+
+	for value, want := range map[string]bool{
+		"always() && x":        true,
+		"${{ !cancelled() }}":  true,
+		"x == '#' && always()": true,
+		"failure()":            false,
+		"failure() # always()": false,
+		"":                     false,
+	} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, reaches(value))
+		})
+	}
 }

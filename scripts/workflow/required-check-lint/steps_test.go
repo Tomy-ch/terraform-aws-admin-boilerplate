@@ -48,6 +48,12 @@ func Test_checkStepFindings(t *testing.T) {
 			assert.Empty(t, stepFindingsOf(t, "n.yaml", prOnly))
 		})
 
+		t.Run("required でない検査の、Pull Request へ書く権限は見ない", func(t *testing.T) {
+			t.Parallel()
+			src := strings.Replace(stepsSrc(stepsBody), "    runs-on: x\n", "    runs-on: x\n    permissions:\n      pull-requests: write\n", 1)
+			assert.Empty(t, stepFindingsOf(t, "n.yaml", src))
+		})
+
 		t.Run("宣言に無い workflow の step は見ない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, stepFindingsOf(t, "other.yaml", prOnly))

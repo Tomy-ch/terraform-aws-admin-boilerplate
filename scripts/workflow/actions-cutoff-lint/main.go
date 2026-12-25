@@ -40,8 +40,8 @@ const (
 var (
 	jobLevelUses    = regexp.MustCompile(`^ {4}uses:\s*\S`)
 	jobLevelTimeout = regexp.MustCompile(`^ {4}timeout-minutes:\s*\S`)
-	jobLevelNeeds   = regexp.MustCompile(`^ {4}needs:`)
-	jobLevelIf      = regexp.MustCompile(`^ {4}if:[ \t]*(.*)$`)
+	jobLevelNeeds   = regexp.MustCompile(`^ {4}["']?needs["']?:`)
+	jobLevelIf      = regexp.MustCompile(`^ {4}["']?if["']?:[ \t]*(.*)$`)
 	// ステップのキーは列8に並びます。先頭キーだけは "      - " に続けて同じ列から始まります。
 	stepKeyIf     = regexp.MustCompile(`^(?: {6}- | {8})if:[ \t]*(.*)$`)
 	stepKeyTitle  = regexp.MustCompile(`^ {10}title:[ \t]*(.*)$`)
@@ -250,13 +250,19 @@ func checkCommentJob(file string, job workflow.Job) []lintreport.Finding {
 			cond = locatedValue{line: ln.Number, value: m[1]}
 		}
 	}
-	if !needs || reachesCancelled.MatchString(cond.value) {
+	if !needs || reaches(cond.value) {
 		return nil
 	}
 	return []lintreport.Finding{{
 		File: file, Line: cond.line,
 		Message: fmt.Sprintf("job `%s` は %s を使い、ほかの job を待つのに、job の if: が打ち切りに到達しません（always() / cancelled() が要ります。待つ job が落ちると、コメントごと skip されます）", job.ID, commentAction),
 	}}
+}
+
+// reaches は、if: の行の値が、行末のコメントを除いて、打ち切りに到達する条件を持つかを返します。
+func reaches(value string) bool {
+	code, _ := workflow.StripComment(value)
+	return reachesCancelled.MatchString(code)
 }
 
 func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Finding {
@@ -269,7 +275,7 @@ func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Findi
 			File: file, Line: step.Number,
 			Message: fmt.Sprintf("job `%s` の %s ステップに if: がありません（暗黙の success() で打ち切り時に skip されます）", jobID, commentAction),
 		})
-	case !reachesCancelled.MatchString(cond.value):
+	case !reaches(cond.value):
 		findings = append(findings, lintreport.Finding{
 			File: file, Line: cond.line,
 			Message: fmt.Sprintf("job `%s` の %s ステップの if: が打ち切りに到達しません（always() / cancelled() が要ります。failure() は cancelled では false です）", jobID, commentAction),

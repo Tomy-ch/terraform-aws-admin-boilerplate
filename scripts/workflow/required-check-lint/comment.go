@@ -24,8 +24,12 @@ const (
 
 var commentPerms = map[string]string{"contents": "read", pullRequestsScope: "write"}
 
-// bodyTerm は、本文の artifact を取る step の if: に置ける、検査の job の出力が空でないことを問う項。
-var bodyTerm = regexp.MustCompile(`^needs\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+ != ''$`)
+// bodyID は、本文の artifact を取る step の artifact-ids の値。捕獲グループは、検査の job の出力への参照。
+var bodyID = regexp.MustCompile(`^\$\{\{ (needs\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+) \}\}$`)
+
+// bodyPath は、本文の展開先。workspace へ展開すると、検査の job が作った file が、この job が書き込みの権限で動かす action を
+// 上書きできる。
+const bodyPath = "${{ runner.temp }}/comment"
 
 // isCommentJob は、job j が ID commentJob を持ち、[commentJobFindings] の違反が0件かを返します。名前だけでは外さない —— 検査の step を持つ job が、名前だけで skip と失敗の規則を免れる。
 func isCommentJob(d wfDoc, j wfJob) bool {
@@ -118,10 +122,16 @@ func commentStepFindings(d wfDoc, j wfJob, add func(line int, format string, arg
 		add(j.line, "の steps を step の並びとして読めません")
 		return
 	}
-	writes := false
+	writes, fetches := false, false
 	for _, st := range steps.Content[generatedTriple(d, j, steps):] {
 		uses := stepUses(st)
 		writes = writes || uses == prCommentAction
+		if strings.HasPrefix(uses, downloadArtifactAction+"@") {
+			fetches = true
+			if bodyRef(st) == "" {
+				add(st.Line, "の %s の with: は、artifact-ids（`${{ needs.<job>.outputs.<名前> }}`）・path（`%s`）・merge-multiple: true だけにします", downloadArtifactAction, bodyPath)
+			}
+		}
 		if k, _ := lookup(st, "run"); k != nil || !commentUses(uses) {
 			add(st.Line, "に、結果を取って書くほかの step があります。置けるのは、checkout・%s・%s だけです", downloadArtifactAction, prCommentAction)
 		}
@@ -129,13 +139,27 @@ func commentStepFindings(d wfDoc, j wfJob, add func(line int, format string, arg
 	if !writes {
 		add(j.line, "に、Pull Request へ書く step（%s）がありません", prCommentAction)
 	}
+	if !fetches {
+		add(j.line, "に、本文を取る step（%s）がありません", downloadArtifactAction)
+	}
+}
+
+// bodyRef は、本文の artifact を取る step st が名指す、検査の job の出力への参照を返します。with: が決まった形でなければ空。
+func bodyRef(st *yaml.Node) string {
+	_, with := lookup(st, "with")
+	_, ids := lookup(with, "artifact-ids")
+	m := bodyID.FindStringSubmatch(scalarValue(ids))
+	if m == nil || !scalarMap(with, map[string]string{"artifact-ids": m[0], "path": bodyPath, "merge-multiple": "true"}) {
+		return ""
+	}
+	return m[1]
 }
 
 func commentUses(uses string) bool {
 	return uses == prCommentAction || strings.HasPrefix(uses, checkoutAction+"@") || strings.HasPrefix(uses, downloadArtifactAction+"@")
 }
 
-// commentConditions は、commentJob j の step の if: が、[harden.Guard]・always()・検査の部分の選び・[bodyTerm] の項だけの `&&` の積で
+// commentConditions は、commentJob j の step の if: が、[harden.Guard]・always()・検査の部分の選びと、取る step では [bodyRef] が空でない項だけの `&&` の積で
 // あることを検査します。ほかの項は、書くはずの結果を黙って落とす。
 func (s checkSteps) commentConditions(d wfDoc, j wfJob) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -154,9 +178,9 @@ func (s checkSteps) commentConditions(d wfDoc, j wfJob) []lintreport.Finding {
 			add(k.Line, "の step の if: を、項の `&&` の積として読めません")
 			continue
 		}
+		ref := bodyRef(st)
 		for _, t := range terms {
-			fetches := bodyTerm.MatchString(t) && strings.HasPrefix(stepUses(st), downloadArtifactAction+"@")
-			if t != harden.Guard && t != alwaysTerm && !s.parts[t] && !fetches {
+			if t != harden.Guard && t != alwaysTerm && !s.parts[t] && (ref == "" || t != ref+" != ''") {
 				add(k.Line, "の step の if: に、項 `%s` を置けません。書くはずの結果が黙って落ちます", t)
 			}
 		}

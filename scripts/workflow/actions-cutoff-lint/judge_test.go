@@ -55,7 +55,8 @@ func Test_judgeFindings(t *testing.T) {
 		assert.Empty(t, got)
 		assert.Zero(t, n)
 		got, _ = judgeFindings("w.yaml", src+"      - uses: x/y@v1\n"+cond)
-		assert.Len(t, got, 1)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "判定の step（Judge the checks と env の RESULTS）がありません")
 	})
 
 	t.Run("判定の step を2つ持つ job を落とす", func(t *testing.T) {
