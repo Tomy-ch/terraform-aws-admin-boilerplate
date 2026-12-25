@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -292,6 +294,16 @@ func Test_baseMatch(t *testing.T) {
 func Test_progress_report(t *testing.T) {
 	t.Parallel()
 
+	t.Run("書けなかった行は、同じ並びでも次に書き直す", func(t *testing.T) {
+		t.Parallel()
+		var ok bytes.Buffer
+		w := &flakyWriter{fail: 1, w: &ok}
+		p := progress{w: w}
+		p.report(t0.Add(20*time.Second), t0, []string{"a"})
+		p.report(t0.Add(40*time.Second), t0, []string{"a"})
+		assert.Equal(t, "⏳ 待っている検査（起動から 40s）: a\n", ok.String())
+	})
+
 	t.Run("並びが変わったら書き、同じ並びは progressEvery たつまで書かない", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
@@ -460,6 +472,37 @@ func Test_pollRuns(t *testing.T) {
 		t.Parallel()
 		fc := newFakeClock()
 		list, _ := listSeq(t, prQuery, runs(running(1, wfA)), runs(running(1, wfA)), runs(done(1, wfA, "success")))
+		var out bytes.Buffer
+		_, err := pollRuns(context.Background(), list, fc.clock(), exps, prQuery, t0, t0.Add(pollTimeout), &out)
+		require.NoError(t, err)
+		assert.Equal(t, "⏳ 待っている検査（起動から 20s）: a\n", out.String())
+	})
+
+	t.Run("待っている検査の並びが変われば書き直し、同じ並びは5分たつまで書かない", func(t *testing.T) {
+		t.Parallel()
+		fc := newFakeClock()
+		two := []expectation{exp("a", wfA, true, true), exp("b", wfB, true, true)}
+		seq := []func() ([]wfRun, rateInfo, error){runs(running(1, wfA), running(2, wfB)), runs(done(1, wfA, "success"), running(2, wfB))}
+		// 5分（15回）まで b を待ち続け、その次の問い合わせで書き直す。
+		for i := 0; i < int(progressEvery/pollInterval); i++ {
+			seq = append(seq, runs(done(1, wfA, "success"), running(2, wfB)))
+		}
+		seq = append(seq, runs(done(1, wfA, "success"), done(2, wfB, "success")))
+		list, _ := listSeq(t, prQuery, seq...)
+		var out bytes.Buffer
+		_, err := pollRuns(context.Background(), list, fc.clock(), two, prQuery, t0, t0.Add(pollTimeout), &out)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"⏳ 待っている検査（起動から 20s）: a, b",
+			"⏳ 待っている検査（起動から 40s）: b",
+			"⏳ 待っている検査（起動から 5m40s）: b",
+		}, strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n"))
+	})
+
+	t.Run("rate limit で待つ前にも、待っている検査を書く", func(t *testing.T) {
+		t.Parallel()
+		fc := newFakeClock()
+		list, _ := listSeq(t, prQuery, fails(rateLimitedError{retryAfter: 3 * time.Minute}), runs(done(1, wfA, "success")))
 		var out bytes.Buffer
 		_, err := pollRuns(context.Background(), list, fc.clock(), exps, prQuery, t0, t0.Add(pollTimeout), &out)
 		require.NoError(t, err)
@@ -675,6 +718,25 @@ func Test_runPoll(t *testing.T) {
 		assert.Contains(t, out.String(), "| go | はい | いいえ | run なし | ✅ |")
 	})
 
+	t.Run("決まらない問い合わせの後に待っている検査を書き、判定の表は最後に1度だけ書く。summary には経過を書かない", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		pending, ok := running(1, ".github/workflows/always.yaml"), done(1, ".github/workflows/always.yaml", "success")
+		pending.HeadSHA, ok.HeadSHA = "head", "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(pending), runs(ok))
+		api, _ := fakeAPI(list)
+		summary := filepath.Join(t.TempDir(), "summary")
+		var out bytes.Buffer
+		require.NoError(t, runWith(append(prArgv, "--summary", summary), g.reader(), ciEnv, &out, api, newFakeClock().clock()))
+		got := out.String()
+		assert.Equal(t, 1, strings.Count(got, "⏳ 待っている検査（起動から 20s）: always\n"))
+		assert.Equal(t, 1, strings.Count(got, "## gate"))
+		assert.Less(t, strings.Index(got, "⏳"), strings.Index(got, "## gate"))
+		sum, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
+		require.NoError(t, err)
+		assert.NotContains(t, string(sum), "⏳")
+	})
+
 	t.Run("gate の run の作成から時間がたって始めても、その作成を基準に数える", func(t *testing.T) {
 		t.Parallel()
 		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
@@ -866,6 +928,22 @@ func Test_runLinePoll(t *testing.T) {
 		assert.NotContains(t, out.String(), "| always |")
 	})
 
+	t.Run("決まらない問い合わせの後に待っている検査を書き、失敗なら判定の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		pending, failed := done(1, ".github/workflows/go.yaml", ""), done(1, ".github/workflows/go.yaml", "failure")
+		pending.Status = "in_progress"
+		for _, r := range []*wfRun{&pending, &failed} {
+			r.Event, r.HeadSHA, r.HeadBranch = "push", "head", "release/v0.2.0"
+		}
+		list, _ := listSeq(t, lineQuery, runs(pending), runs(failed))
+		api, _ := fakeAPI(list)
+		var out bytes.Buffer
+		err := runWith([]string{"line-poll", "--decl-rev", "head", "--event", "push", "--ref", "refs/heads/release/v0.2.0"}, g.reader(), ciEnv, &out, api, newFakeClock().clock())
+		require.ErrorIs(t, err, errFailed)
+		assert.Contains(t, out.String(), "⏳ 待っている検査（起動から 20s）: go\n")
+		assert.Equal(t, 1, strings.Count(out.String(), "## line-gate"))
+	})
+
 	t.Run("別の線への push の run だけなら、その線では起動していない", func(t *testing.T) {
 		t.Parallel()
 		r := done(1, ".github/workflows/go.yaml", "success")
@@ -1051,4 +1129,18 @@ func Test_planPR(t *testing.T) {
 		_, err := planPR(options{base: "base", head: "head"}, gitReader{}, checksdecl.Decl{}, branchdecl.Branches{})
 		require.ErrorIs(t, err, errUsage)
 	})
+}
+
+// flakyWriter は、最初の fail 回の書き込みを誤りにし、その後は w へ書く。
+type flakyWriter struct {
+	fail int
+	w    io.Writer
+}
+
+func (f *flakyWriter) Write(b []byte) (int, error) {
+	if f.fail > 0 {
+		f.fail--
+		return 0, io.ErrClosedPipe
+	}
+	return f.w.Write(b)
 }

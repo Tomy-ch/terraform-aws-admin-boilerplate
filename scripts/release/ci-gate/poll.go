@@ -223,7 +223,7 @@ func realClock() clock {
 // それより staleMargin 前より前に作られた run は数えない。deadline までに決まらなければ、待っている検査を名指して
 // errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す（どちらも時間切れを数える）。
 // 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。判定が決まらなかった
-// 問い合わせの後は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、取り消された run でも進み具合が残る。
+// 問い合わせの後と、rate limit で待つ前は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、取り消された run でも進み具合が残る。
 func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, ref, deadline time.Time, out io.Writer) ([]row, error) {
 	var last []row
 	p := progress{w: out}
@@ -238,6 +238,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		var limited rateLimitedError
 		switch {
 		case xerrors.As(err, &limited):
+			p.report(c.now(), ref, waiting(exps, last))
 			if err := waitLimited(ctx, c, limited, deadline); err != nil {
 				return last, err
 			}
@@ -281,8 +282,11 @@ func (p *progress) report(now, ref time.Time, names []string) {
 	if line == p.last && now.Sub(p.at) < progressEvery {
 		return
 	}
+	// 書けなかった行は、次の問い合わせで書き直す。書き込みの誤りは判定に伝えない。
+	if _, err := fmt.Fprintf(p.w, "⏳ 待っている検査（起動から %s）: %s\n", now.Sub(ref).Round(time.Second), line); err != nil {
+		return
+	}
 	p.last, p.at = line, now
-	_, _ = fmt.Fprintf(p.w, "⏳ 待っている検査（起動から %s）: %s\n", now.Sub(ref).Round(time.Second), line)
 }
 
 // waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。
