@@ -264,8 +264,8 @@ func readShardReport(dir string, k, total int, seen map[TestID]int) ([]Entry, []
 			return nil, nil, xerrors.Wrapf(ErrFailed, "テスト %s が shard %d と %d の両方で報告されました", id, prev, k)
 		}
 		seen[id] = k
-		// todo_ の名前の skip は宣言に数えないので、割り当てと比べない。通った数にも入らない（JudgeEntries）。ほかの skip は
-		// 比べて、割り当てに無いものとして落とす。
+		// OPA が名前の接頭辞で飛ばすテストは宣言に数えないので、割り当てと比べない。通った数にも入らない（JudgeEntries）。
+		// ほかの skip は比べて、割り当てに無いものとして落とす。
 		if !e.Skip || !strings.HasPrefix(e.Name, "todo_") {
 			got = append(got, id)
 		}

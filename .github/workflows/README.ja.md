@@ -65,11 +65,11 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   head の merge-base から head まで）から走るべき検査を決め、検査ごとの job `call-<name>` がそれに当たるものだけを
   reusable workflow として呼ぶ。呼ばれる workflow は `workflow_call` で起動し、走らせるかどうかを自分で決めない
 - **宣言は base の commit から読む。** `changes` と `gate` は、`checks.json` と `branches.json` を Pull Request の
-  base の commit の木から読み、両方に在る検査を base の値で判定する。Pull Request の木で判定すると、その Pull Request
+  base の commit（workflow の定義の木である merge commit `github.sha` の第1の親）の木から読み、両方に在る検査を base の値で判定する。Pull Request の木で判定すると、その Pull Request
   が宣言を1行変えるだけで自分の検査を省ける
 - **検査の増減だけは Pull Request の木の宣言から読む。** Pull Request の木の `checks.json` にだけ在る検査（足した
-  検査）は、その値で走らせて判定し、`needs` に在ることを求める。base にだけ在る検査（外した検査）はその Pull Request
-  では判定せず、`needs` に無くてよく、表に「宣言から外した」と載せる。どちらの宣言にも無い `call-<name>` が `needs` に
+  検査）は、その値で走らせて判定し、`needs` に在ることを求める。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
+  では判定せず、`needs` に無くてよく、表に「宣言から外した」と載せる。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定し、`needs` に在ることを求める。どちらの宣言にも無い `call-<name>` が `needs` に
   在れば失敗する。外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
 - **gate は走るべき検査を決め直す。** job `gate`（`make ci-gate`）は、走るべき検査を `changes` と同じ規則で決め直し、
   `changes` の出力と照らす。走るべき検査の `success` と、走るべきでない検査の `skipped` か `success` だけを合格とし、

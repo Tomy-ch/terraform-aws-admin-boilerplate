@@ -29,6 +29,7 @@ type gitReader struct {
 	diff      func(args ...string) ([]byte, error)
 	mergeBase func(a, b string) (string, error)
 	patch     func(rng string) ([]byte, error)
+	parents   func(rev string) ([]string, error)
 }
 
 func patchArgs(rng string) []string {
@@ -40,6 +41,17 @@ func hostGit(dir string) gitReader {
 	return gitReader{
 		show: func(rev, path string) ([]byte, error) { return git(dir, "show", rev+":"+path) },
 		diff: func(args ...string) ([]byte, error) { return git(dir, append([]string{"diff"}, args...)...) },
+		parents: func(rev string) ([]string, error) {
+			out, err := git(dir, "rev-list", "--parents", "-n", "1", rev)
+			if err != nil {
+				return nil, err
+			}
+			fields := strings.Fields(string(out))
+			if len(fields) == 0 {
+				return nil, xerrors.Wrapf(errGit, "git rev-list --parents %s が何も返しません", rev)
+			}
+			return fields[1:], nil
+		},
 		mergeBase: func(a, b string) (string, error) {
 			out, err := git(dir, "merge-base", a, b)
 			return strings.TrimSpace(string(out)), err

@@ -65,6 +65,8 @@ services:
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
     volumes:
       - .:/app
+      # graphify が git で追跡ファイルと HEAD を読む。git worktree の共通の git ディレクトリの置き方は go_tool_runner と同じ。
+      - ${RUNNER_GIT_COMMON_DIR:-./.git}:${RUNNER_GIT_COMMON_DIR:-/tmp/git-common}:ro
     working_dir: /app
     environment:
       HOME: /tmp

@@ -254,23 +254,42 @@ func Test_mergeDecls(t *testing.T) {
 			t.Parallel()
 			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true, "a/**"), check("gone", true)}}
 			head := checksdecl.Decl{Checks: []checksdecl.Check{check("added", false, "b/**"), check("kept", false)}}
-			judged, removed := mergeDecls(base, head)
+			judged, removed := mergeDecls(base, base, head)
 			assert.Equal(t, []checksdecl.Check{check("kept", true, "a/**"), check("added", false, "b/**")}, judged.Checks)
 			assert.Equal(t, []string{"gone"}, removed)
 		})
 
 		t.Run("宣言が同じなら base の宣言をそのまま返す", func(t *testing.T) {
 			t.Parallel()
-			judged, removed := mergeDecls(judgeDecl(), judgeDecl())
+			judged, removed := mergeDecls(judgeDecl(), judgeDecl(), judgeDecl())
 			assert.Equal(t, judgeDecl(), judged)
 			assert.Empty(t, removed)
 		})
 
 		t.Run("head が全部を外せば判定する検査は0件になる", func(t *testing.T) {
 			t.Parallel()
-			judged, removed := mergeDecls(judgeDecl(), checksdecl.Decl{})
+			judged, removed := mergeDecls(judgeDecl(), judgeDecl(), checksdecl.Decl{})
 			assert.Empty(t, judged.Checks)
 			assert.Equal(t, []string{"a", "b", "c", "info"}, removed)
+		})
+
+		// base と head だけで比べると、分岐の後に base が足した検査を Pull Request が外したと読み、判定から落とす。
+		t.Run("分岐の後に base が足した検査は、head に無くても base の値で判定する", func(t *testing.T) {
+			t.Parallel()
+			mb := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true)}}
+			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true), check("new", true, "n/**")}}
+			judged, removed := mergeDecls(base, mb, mb)
+			assert.Equal(t, []checksdecl.Check{check("kept", true), check("new", true, "n/**")}, judged.Checks)
+			assert.Empty(t, removed)
+		})
+
+		t.Run("分岐の後に base が外した検査は、head に在れば head の値で判定する", func(t *testing.T) {
+			t.Parallel()
+			mb := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true), check("old", true)}}
+			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true)}}
+			judged, removed := mergeDecls(base, mb, mb)
+			assert.Equal(t, []checksdecl.Check{check("kept", true), check("old", true)}, judged.Checks)
+			assert.Empty(t, removed)
 		})
 	})
 }

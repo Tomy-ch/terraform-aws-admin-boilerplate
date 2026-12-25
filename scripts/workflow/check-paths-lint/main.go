@@ -38,6 +38,7 @@ import (
 
 	"scripts/lib/checksdecl"
 	"scripts/lib/lintreport"
+	"scripts/lib/makedb"
 	"scripts/lib/misetoml"
 	"scripts/lib/xerrors"
 )
@@ -271,7 +272,7 @@ func byName(tracked []string, match func(base string) bool) []checksdecl.Input {
 
 func main() {
 	log.SetFlags(0)
-	if err := run(os.Args[1:], os.Stdout, gitLsFiles, externals); err != nil {
+	if err := run(os.Args[1:], os.Stdout, gitLsFiles, externals, makeDatabase, derivers); err != nil {
 		if xerrors.Is(err, errFindings) {
 			log.Fatalf("❌ check-paths-lint: %v", err)
 		}
@@ -304,10 +305,11 @@ func gitLsFiles(repo string) ([]string, error) {
 	return out, nil
 }
 
-func run(args []string, out io.Writer, ls lsFunc, exts []external) error {
+func run(args []string, out io.Writer, ls lsFunc, exts []external, loadDB dbFunc, ders map[string]deriver) error {
 	fs := flag.NewFlagSet("check-paths-lint", flag.ContinueOnError)
 	fs.SetOutput(out)
 	repo := fs.String("repo", ".", "リポジトリの root")
+	write := fs.Bool("apply", false, "導く検査の paths を書き直す")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(err, "引数の解釈")
 	}
@@ -319,17 +321,40 @@ func run(args []string, out io.Writer, ls lsFunc, exts []external) error {
 	if err != nil {
 		return err
 	}
+	var db makedb.DB
+	if len(ders) > 0 {
+		if db, err = loadDB(*repo); err != nil {
+			return xerrors.Join(errUnreadable, err)
+		}
+	}
+	wants, blocking, drift, err := derived(*repo, decl, db, tracked, ders)
+	if err != nil {
+		return err
+	}
+	if *write {
+		// 導く途中の食い違い（paths に無い道具）を残したまま書くと、書いた宣言がその道具の入力を欠く。
+		if len(blocking) > 0 {
+			fmt.Fprintln(out, lintreport.Format(blocking))
+			return xerrors.Wrapf(errFindings, "%d 件の食い違いを直してから書き直してください", len(blocking))
+		}
+		if err := apply(*repo, decl, wants); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "✅ check-paths-lint: 検査 %d 件の paths を導いて書きました\n", len(wants))
+		return nil
+	}
 	findings, err := judge(*repo, decl, tracked, exts)
 	if err != nil {
 		return err
 	}
+	findings = append(append(findings, blocking...), drift...)
 	if len(findings) > 0 {
 		fmt.Fprintf(out, "❌ check-paths-lint: %d 件\n\n", len(findings))
 		fmt.Fprintln(out, lintreport.Format(findings))
 		return xerrors.Wrapf(errFindings, "%d 件", len(findings))
 	}
-	fmt.Fprintf(out, "✅ check-paths-lint: paths が空の検査 %d 件が常に走らせる理由を持ち、ここで入力を照らす検査 %d 件の paths が入力を覆います\n",
-		countEmpty(decl), len(exts))
+	fmt.Fprintf(out, "✅ check-paths-lint: paths が空の検査 %d 件が常に走らせる理由を持ち、ここで入力を照らす検査 %d 件の paths が入力を覆い、導く検査 %d 件の paths が導いたものと一致します\n",
+		countEmpty(decl), len(exts), len(wants))
 	return nil
 }
 
