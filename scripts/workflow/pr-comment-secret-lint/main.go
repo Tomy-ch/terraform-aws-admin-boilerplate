@@ -202,7 +202,7 @@ func scanWorkflow(file, source string) secretScan {
 	}
 
 	var findings []lintreport.Finding
-	producers, err := bodyProducers(source, commenting)
+	producers, err := bodyProducers(source)
 	if err != nil {
 		findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf("YAML として読めず、本文の artifact を渡す job を照らせません: %v", err)})
 	}
@@ -222,15 +222,12 @@ func scanWorkflow(file, source string) secretScan {
 	return secretScan{found: true, findings: findings, commentingJobs: len(commenting)}
 }
 
-// bodyProducers は、workflow source のコメント投稿 job jobs が、artifact-ids で needs の出力として名指す job の ID の集合を返します。
-func bodyProducers(source string, jobs []workflow.Job) (map[string]bool, error) {
-	out := map[string]bool{}
-	if len(jobs) == 0 {
-		return out, nil
-	}
+// bodyProducers は、workflow source のコメント投稿 job が、artifact-ids で needs の出力として名指す job の ID の集合を返します。
+func bodyProducers(source string) (map[string]bool, error) {
 	var doc struct {
 		Jobs map[string]struct {
 			Steps []struct {
+				Uses string `yaml:"uses"`
 				With struct {
 					ArtifactIDs string `yaml:"artifact-ids"`
 				} `yaml:"with"`
@@ -240,8 +237,16 @@ func bodyProducers(source string, jobs []workflow.Job) (map[string]bool, error) 
 	if err := yaml.Unmarshal([]byte(source), &doc); err != nil {
 		return nil, err
 	}
-	for _, job := range jobs {
-		for _, step := range doc.Jobs[job.ID].Steps {
+	out := map[string]bool{}
+	for _, job := range doc.Jobs {
+		comments := false
+		for _, step := range job.Steps {
+			comments = comments || step.Uses == commentAction
+		}
+		if !comments {
+			continue
+		}
+		for _, step := range job.Steps {
 			for _, m := range needsJob.FindAllStringSubmatch(step.With.ArtifactIDs, -1) {
 				out[cmp.Or(m[1], m[2])] = true
 			}

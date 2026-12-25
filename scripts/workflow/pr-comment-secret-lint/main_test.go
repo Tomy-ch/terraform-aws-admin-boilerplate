@@ -290,10 +290,10 @@ func Test_scanWorkflow_bodyProducer(t *testing.T) {
 func Test_bodyProducers(t *testing.T) {
 	t.Parallel()
 
-	const head = "jobs:\n  comment:\n    steps:\n      - uses: actions/download-artifact@v8\n        with:"
+	const head = "jobs:\n  comment :\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n      - uses: actions/download-artifact@v8\n        with:"
 	producers := func(t *testing.T, src string) (map[string]bool, error) {
 		t.Helper()
-		return bodyProducers(src, []workflow.Job{{ID: "comment"}})
+		return bodyProducers(src)
 	}
 
 	for name, c := range map[string]struct {
@@ -317,6 +317,13 @@ func Test_bodyProducers(t *testing.T) {
 			assert.Equal(t, c.want, got)
 		})
 	}
+
+	t.Run("コメントしない job の artifact-ids は読まない", func(t *testing.T) {
+		t.Parallel()
+		got, err := producers(t, "jobs:\n  a:\n    steps:\n      - with:\n          artifact-ids: ${{ needs.b.outputs.x }}\n")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
 
 	t.Run("読めない YAML はエラー", func(t *testing.T) {
 		t.Parallel()
