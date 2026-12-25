@@ -170,8 +170,7 @@ than in an ordinary repository.
       No workflow absent from the declaration starts on a Pull Request into the gate's target branches
     - The jobs of the gate and the line verification hold only the steps that query the runs
     - The set of checks the line verification (decision 37) receives matches the declaration in both directions
-    - The job of the line verification is in a form that runs even when cancelled
-    - The workflows the line verification calls do not skip jobs by their own trigger conditions, and do not share a cancellation group with the caller
+    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions
     - The name of the line verification's context is not present in workflows that start on other events (decision 38)
 
 20. The checks of decision 19, the gate and the line verification take the declarations themselves as input. None of them holds its own list
