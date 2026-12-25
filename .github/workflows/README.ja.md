@@ -78,7 +78,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
   では判定せず、表に「宣言から外した」と載せる。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
   外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
 - **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
-  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request だけに結び付いたものを問い合わせる。workflow の
+  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
   ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
   base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read` と `contents: read` だけである
 - **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は

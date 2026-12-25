@@ -76,7 +76,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   and is listed in the table as "removed from the declaration"; if the merge-base does not have it (a check base added after the branch point), it is judged with the base values.
   The removal appears in the declaration diff and is left to code owner review (ADR-0603's non-guarantees)
 - **The gate decides the checks that must run once and queries their runs.** Job `gate` (`make ci-gate-poll`) decides, once at start, the checks that must run with the same
-  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied only to Pull Requests into the same base. It judges by the conclusion
+  rules as `make ci-changes`, and then every 20 seconds queries the `pull_request` workflow runs for the Pull Request's head SHA that are tied to a Pull Request into the same base or to none; when the newest run of a workflow file cannot be attributed to this base alone, that check fails instead of falling back to an older run. It judges by the conclusion
   of the newest run (its latest attempt) per workflow file. Runs created more than 1 minute before the gate's own run are not counted, so after base is changed on the
   same head, the runs for the earlier base are not read. It reads no commit statuses or check runs. The job's `permissions` are only `actions: read` and `contents: read`
 - **The gate passes only when every check that must run succeeds.** Among the checks counted toward pass/fail, those that must run must be `success`, and declared checks that must not run

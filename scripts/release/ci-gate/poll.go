@@ -53,15 +53,20 @@ func expectations(d checksdecl.Decl, should []string) []expectation {
 }
 
 // latestRuns は、runs のうち q に当たり、since 以後に作られた run を、workflow のファイルごとに最も新しい（ID の大きい）1つに
-// して返す。API が返す run は、その run の最新の試行の値を持つ。
+// して返す。API が返す run は、その run の最新の試行の値を持つ。宛先で照らすときは、最も新しい候補の宛先が曖昧なら
+// ambiguous を付けて返し、古い run へ繰り下がらない。
 func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
 	out := map[string]wfRun{}
 	for _, r := range runs {
 		if r.Event != q.event || r.HeadSHA != q.headSHA || (q.branch != "" && r.HeadBranch != q.branch) || r.CreatedAt.Before(since) {
 			continue
 		}
-		if q.base != "" && (len(r.PullRequests) == 0 || slices.ContainsFunc(r.PullRequests, func(p runPull) bool { return p.Base.Ref != q.base })) {
-			continue
+		if q.base != "" {
+			ps := r.pulls()
+			if len(ps) > 0 && !slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref == q.base }) {
+				continue
+			}
+			r.ambiguous = len(ps) == 0 || slices.ContainsFunc(ps, func(p runPull) bool { return p.Base.Ref != q.base })
 		}
 		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
 			out[r.Path] = r
@@ -99,6 +104,8 @@ const (
 func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, string) {
 	res := runResult(r, ok)
 	switch {
+	case ok && r.ambiguous:
+		return stateFailed, "宛先を決められない（" + res + "）"
 	case !e.should && !ok:
 		return stateOK, res
 	case !e.should && r.Status != "completed":

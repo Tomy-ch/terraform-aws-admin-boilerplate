@@ -53,15 +53,21 @@ func done(id int64, path, conclusion string) wfRun {
 	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadBranch: "feature/x", RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0, PullRequests: pullsTo(prTarget)}
 }
 
-// pullsTo は、宛先が bases の Pull Request の並びを返す。
-func pullsTo(bases ...string) []runPull {
+// pullsTo は、宛先が bases の Pull Request の並びを返す。bases が無ければ空の並び（nil ではない）。
+func pullsTo(bases ...string) *[]runPull {
 	out := make([]runPull, 0, len(bases))
 	for _, b := range bases {
 		var p runPull
 		p.Base.Ref = b
 		out = append(out, p)
 	}
-	return out
+	return &out
+}
+
+// ambiguousOf は、r に宛先が曖昧の印を付ける。
+func ambiguousOf(r wfRun) wfRun {
+	r.ambiguous = true
+	return r
 }
 
 func running(id int64, path string) wfRun {
@@ -188,20 +194,29 @@ func Test_latestRuns(t *testing.T) {
 		assert.Equal(t, map[string]wfRun{wfA: done(1, wfA, "failure")}, got)
 	})
 
-	t.Run("base を指定したら、Pull Request に結び付かない run を数えない", func(t *testing.T) {
+	t.Run("base を指定したら、Pull Request に結び付かない run は宛先が曖昧の印を付けて返す", func(t *testing.T) {
 		t.Parallel()
 		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
 		r := done(1, wfA, "success")
-		r.PullRequests = nil
-		assert.Empty(t, latestRuns([]wfRun{r}, q, t0))
+		r.PullRequests = pullsTo()
+		assert.Equal(t, map[string]wfRun{wfA: ambiguousOf(r)}, latestRuns([]wfRun{r}, q, t0))
 	})
 
-	t.Run("base を指定したら、別の宛先の Pull Request にも結び付いた run を数えない", func(t *testing.T) {
+	t.Run("base を指定したら、別の宛先の Pull Request にも結び付いた run は宛先が曖昧の印を付けて返す", func(t *testing.T) {
 		t.Parallel()
 		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
 		r := done(1, wfA, "success")
 		r.PullRequests = pullsTo("hotfix/x", prTarget)
-		assert.Empty(t, latestRuns([]wfRun{r}, q, t0))
+		assert.Equal(t, map[string]wfRun{wfA: ambiguousOf(r)}, latestRuns([]wfRun{r}, q, t0))
+	})
+
+	t.Run("最も新しい候補の宛先が曖昧なら、古い宛先の確かな run へ繰り下がらない", func(t *testing.T) {
+		t.Parallel()
+		q := runsQuery{headSHA: headSHA, event: "pull_request", base: prTarget}
+		newer := done(9, wfA, "failure")
+		newer.PullRequests = pullsTo("hotfix/x", prTarget)
+		got := latestRuns([]wfRun{done(1, wfA, "success"), newer}, q, t0)
+		assert.Equal(t, map[string]wfRun{wfA: ambiguousOf(newer)}, got)
 	})
 
 	t.Run("base を指定したら、宛先がすべて base の run を数える", func(t *testing.T) {
@@ -236,6 +251,8 @@ func Test_judgeRun(t *testing.T) {
 		"走るべきでない検査が完了していなければ待つ":                  {shouldNot, running(1, wfA), true, time.Minute, statePending, "in_progress（試行 1）"},
 		"走るべきでない検査の failure は失敗":                 {shouldNot, done(1, wfA, "failure"), true, time.Minute, stateFailed, "failure（試行 1）"},
 		"走るべきでない検査の cancelled は合格":               {shouldNot, done(1, wfA, "cancelled"), true, time.Minute, stateOK, "cancelled（試行 1）"},
+		"走るべき検査の run の宛先が曖昧なら、success でも失敗":      {should, ambiguousOf(done(1, wfA, "success")), true, time.Minute, stateFailed, "宛先を決められない（success（試行 1））"},
+		"走るべきでない検査の run の宛先が曖昧なら失敗":              {shouldNot, ambiguousOf(running(1, wfA)), true, time.Minute, stateFailed, "宛先を決められない（in_progress（試行 1））"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -596,6 +613,18 @@ func Test_runPoll(t *testing.T) {
 		require.NoError(t, runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, fc.clock()))
 		assert.Equal(t, 2, n)
 		assert.Equal(t, 30*time.Second, fc.slept[0])
+	})
+
+	t.Run("走るべき検査の最も新しい run の宛先が曖昧なら errFailed", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"})
+		r := done(1, ".github/workflows/always.yaml", "success")
+		r.HeadSHA = "head"
+		r.PullRequests = pullsTo(prTarget, "hotfix/x")
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+		api, _ := fakeAPI(list)
+		err := runWith(prArgv, g.reader(), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
+		require.ErrorIs(t, err, errFailed)
 	})
 
 	t.Run("走るべき検査の run が別の宛先の Pull Request のものだけなら errNotStarted", func(t *testing.T) {

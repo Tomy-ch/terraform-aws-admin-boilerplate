@@ -260,22 +260,29 @@ func Test_checkRun(t *testing.T) {
 
 	t.Run("値がそろった run は通す。完了していない run は結論が無くてよい", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, checkRun(done(1, wfA, "success"), true))
-		require.NoError(t, checkRun(running(1, wfA), true))
+		require.NoError(t, checkRun(done(1, wfA, "success"), true, true))
+		require.NoError(t, checkRun(running(1, wfA), true, true))
 	})
 
-	t.Run("Pull Request に結び付かない run は通す（数えるかは問い合わせの側が決める）", func(t *testing.T) {
+	t.Run("宛先で照らすとき、pull_requests が空の配列なら通す（数えるかは latestRuns が決める）", func(t *testing.T) {
+		t.Parallel()
+		r := done(1, wfA, "success")
+		r.PullRequests = pullsTo()
+		require.NoError(t, checkRun(r, false, true))
+	})
+
+	t.Run("宛先で照らさなければ pull_requests は無くてよい", func(t *testing.T) {
 		t.Parallel()
 		r := done(1, wfA, "success")
 		r.PullRequests = nil
-		require.NoError(t, checkRun(r, false))
+		require.NoError(t, checkRun(r, false, false))
 	})
 
 	t.Run("ブランチで照らさなければ head_branch は無くてよい", func(t *testing.T) {
 		t.Parallel()
 		r := done(1, wfA, "success")
 		r.HeadBranch = ""
-		require.NoError(t, checkRun(r, false))
+		require.NoError(t, checkRun(r, false, true))
 	})
 
 	for name, broke := range map[string]func(*wfRun){
@@ -289,12 +296,13 @@ func Test_checkRun(t *testing.T) {
 		"created_at":               func(r *wfRun) { r.CreatedAt = time.Time{} },
 		"conclusion":               func(r *wfRun) { r.Conclusion = "" },
 		"pull_requests の base.ref": func(r *wfRun) { r.PullRequests = pullsTo(prTarget, "") },
+		"pull_requests":            func(r *wfRun) { r.PullRequests = nil },
 	} {
 		t.Run(name+" を欠けば errRunsAPI で名指す", func(t *testing.T) {
 			t.Parallel()
 			r := done(1, wfA, "success")
 			broke(&r)
-			err := checkRun(r, true)
+			err := checkRun(r, true, true)
 			require.ErrorIs(t, err, errRunsAPI)
 			assert.Contains(t, err.Error(), name)
 		})
@@ -443,5 +451,19 @@ func Test_appendUnseen(t *testing.T) {
 		t.Parallel()
 		_, err := appendUnseen(nil, map[int64]bool{}, []wfRun{{ID: 4}, {ID: 4}})
 		require.ErrorIs(t, err, errRunsChanged)
+	})
+}
+
+func Test_wfRun_pulls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("pull_requests が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, wfRun{}.pulls())
+	})
+
+	t.Run("pull_requests の並びを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, *pullsTo(prTarget, "hotfix/x"), wfRun{PullRequests: pullsTo(prTarget, "hotfix/x")}.pulls())
 	})
 }
