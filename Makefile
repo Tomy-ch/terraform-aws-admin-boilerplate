@@ -33,6 +33,7 @@ include .makefiles/agents/closed-loop.mk
 include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生
+include .makefiles/hygiene/binary-blob.mk
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
 include .makefiles/hygiene/load-band.mk

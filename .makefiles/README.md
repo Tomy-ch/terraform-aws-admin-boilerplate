@@ -301,12 +301,13 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `hygiene/`
 
-綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形。判定と canary は `scripts/lint/typos-gate`・`scripts/lint/editorconfig-gate`・`scripts/lint/editorconfig-directive-lint` が持つ。
+綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形、実行形式の混入。判定と canary は `scripts/lint/typos-gate`・`scripts/lint/editorconfig-gate`・`scripts/lint/editorconfig-directive-lint`・`scripts/lint/binary-blob-lint` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS hygiene/ -->
 
 | ターゲット | 説明 |
 | --- | --- |
+| `binary-blob-lint` | Pull Request が積んだ commit の範囲に、実行形式（ELF・Mach-O・PE）の blob が無いことを検査 |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
 | `gate-go-test` | 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
