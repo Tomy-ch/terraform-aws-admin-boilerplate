@@ -1,0 +1,295 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"time"
+
+	"scripts/lib/checksdecl"
+	"scripts/lib/xerrors"
+)
+
+// 問い合わせの間隔と、起動しない検査と時間切れの閾値。rateFloor は、rate limit の残りがこれを切ったら
+// reset まで待つ閾値で、ほかの job の API と 1,000 回/時を分け合うための余白。staleMargin は、gate の run と同じ
+// イベントで作られた検査の run が gate の run より先に作られうる幅で、gate の run の作成からこれより前に作られた run は数えない。
+const (
+	pollInterval = 20 * time.Second
+	notStarted   = 5 * time.Minute
+	pollTimeout  = 60 * time.Minute
+	rateFloor    = 100
+	staleMargin  = time.Minute
+)
+
+var (
+	// errNotStarted は、走るべき検査の run が、gate の run の作成から notStarted のうちに作られないことを表す。
+	errNotStarted = xerrors.New("走るべき検査の workflow が起動していません")
+	// errTimeout は、待つ検査の run が、起動から pollTimeout たってもすべて完了しないことを表す。
+	errTimeout = xerrors.New("走るべき検査が時間内に完了しません")
+)
+
+// expectation は、gate が run を待つ検査1つ。path は workflow のファイルのリポジトリ直下からのパス、should は走るべきか、
+// required は合否に数えるか。
+type expectation struct {
+	name     string
+	path     string
+	required bool
+	should   bool
+}
+
+// expectations は、判定する検査 d のうち走るべき検査 should から、gate が待つ検査の並びを返す。
+func expectations(d checksdecl.Decl, should []string) []expectation {
+	out := make([]expectation, 0, len(d.Checks))
+	for _, c := range d.Checks {
+		out = append(out, expectation{name: c.Name, path: ".github/workflows/" + c.Workflow, required: c.IsRequired(), should: slices.Contains(should, c.Name)})
+	}
+	return out
+}
+
+// latestRuns は、runs のうち q に当たり、since 以後に作られた run を、workflow のファイルごとに最も新しい（ID の大きい）1つに
+// して返す。API が返す run は、その run の最新の試行の値を持つ。
+func latestRuns(runs []wfRun, q runsQuery, since time.Time) map[string]wfRun {
+	out := map[string]wfRun{}
+	for _, r := range runs {
+		if r.Event != q.event || r.HeadSHA != q.headSHA || (q.branch != "" && r.HeadBranch != q.branch) || r.CreatedAt.Before(since) {
+			continue
+		}
+		if prev, ok := out[r.Path]; !ok || r.ID > prev.ID {
+			out[r.Path] = r
+		}
+	}
+	return out
+}
+
+// pollVerdict は、問い合わせ1回の判定。
+type pollVerdict int
+
+const (
+	pollPending pollVerdict = iota
+	pollPass
+	pollFail
+)
+
+// runState は、検査1つの、問い合わせ1回での状態。
+type runState int
+
+const (
+	stateOK runState = iota
+	statePending
+	stateNotMade
+	stateFailed
+)
+
+// judgeRun は、検査 e の最も新しい run r（ok は在るか）の状態と表の結果の欄を、gate の run の作成 ref と今 now で決める。
+// 同じ head の後のイベントで作られた run は、そのイベントで起動し直した gate が判定する。
+//
+//   - 走るべき検査: run が無ければ、now が ref から notStarted 以上で起動していない。run が ref から notStarted より後に
+//     作られたなら起動が遅れた。
+//     完了していなければ待つ。完了して結論が success でなければ失敗
+//   - 走るべきでない検査: run が無ければ合格。完了していなければ待つ。完了した結論が failure なら失敗
+func judgeRun(e expectation, r wfRun, ok bool, ref, now time.Time) (runState, string) {
+	res := runResult(r, ok)
+	switch {
+	case !e.should && !ok:
+		return stateOK, res
+	case !e.should && r.Status != "completed":
+		return statePending, res
+	case !e.should:
+		if r.Conclusion == "failure" {
+			return stateFailed, res
+		}
+		return stateOK, res
+	case ok && r.CreatedAt.After(ref.Add(notStarted)):
+		return stateNotMade, "起動が遅れた（" + res + "）"
+	case !ok && now.Sub(ref) >= notStarted:
+		return stateNotMade, "起動していない"
+	case !ok:
+		return statePending, "未着"
+	case r.Status != "completed":
+		return statePending, res
+	case r.Conclusion == "success":
+		return stateOK, res
+	}
+	return stateFailed, res
+}
+
+// evaluate は、待つ検査 exps を、workflow のファイルごとの run latest と、gate の run の作成 ref と今 now で判定し、表の行と
+// 判定を返す。合否に数える検査の状態で、起動していないもの・失敗が1つでもあれば pollFail（起動していないを先に返す）、
+// 待つものがあれば pollPending、ほかは pollPass。合否に数える検査が無ければ checksdecl.ErrNoChecks の pollFail。
+// 合否に数えない検査は待たず、いまの状態を表に載せる。
+func evaluate(exps []expectation, latest map[string]wfRun, ref, now time.Time) ([]row, pollVerdict, error) {
+	var (
+		rows                     []row
+		failed, pending, notMade []string
+		counted                  int
+	)
+	for _, e := range exps {
+		r, ok := latest[e.path]
+		st, res := judgeRun(e, r, ok, ref, now)
+		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, OK: st == stateOK})
+		if !e.required {
+			continue
+		}
+		counted++
+		switch st {
+		case statePending:
+			pending = append(pending, e.name)
+		case stateNotMade:
+			notMade = append(notMade, e.name)
+		case stateFailed:
+			failed = append(failed, e.name)
+		}
+	}
+	switch {
+	case counted == 0:
+		return rows, pollFail, checksdecl.ErrNoChecks
+	case len(notMade) > 0:
+		return rows, pollFail, xerrors.Wrapf(errNotStarted, "%s（gate の run の作成から %s）", checksdecl.JoinNames(notMade), notStarted)
+	case len(failed) > 0:
+		return rows, pollFail, xerrors.Wrapf(errFailed, "%s", checksdecl.JoinNames(failed))
+	case len(pending) > 0:
+		return rows, pollPending, nil
+	}
+	return rows, pollPass, nil
+}
+
+// runResult は、表の結果の欄の字面を返す。
+func runResult(r wfRun, ok bool) string {
+	switch {
+	case !ok:
+		return "run なし"
+	case r.Status != "completed":
+		return fmt.Sprintf("%s（試行 %d）", r.Status, r.RunAttempt)
+	default:
+		return fmt.Sprintf("%s（試行 %d）", r.Conclusion, r.RunAttempt)
+	}
+}
+
+// clock は、問い合わせの時計。テストで差し替える。
+type clock struct {
+	now   func() time.Time
+	sleep func(ctx context.Context, d time.Duration) error
+}
+
+// realClock は、実時間の時計を返す。
+func realClock() clock {
+	return clock{
+		now: time.Now,
+		sleep: func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		},
+	}
+}
+
+// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。ref は gate の run の作成で、
+// それより staleMargin 前より前に作られた run は数えない。deadline までに決まらなければ、待っている検査を名指して
+// errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す（どちらも時間切れを数える）。
+// 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。
+func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, ref, deadline time.Time) ([]row, error) {
+	var last []row
+	for {
+		if err := c.sleep(ctx, pollInterval); err != nil {
+			return last, err
+		}
+		if !c.now().Before(deadline) {
+			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
+		}
+		runs, rate, err := list(ctx, q)
+		var limited rateLimitedError
+		switch {
+		case xerrors.As(err, &limited):
+			if err := waitLimited(ctx, c, limited, deadline); err != nil {
+				return last, err
+			}
+			continue
+		case xerrors.Is(err, errRunsChanged):
+			continue
+		case err != nil:
+			return last, err
+		}
+		if !c.now().Before(deadline) {
+			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
+		}
+		rows, verdict, err := evaluate(exps, latestRuns(runs, q, ref.Add(-staleMargin)), ref, c.now())
+		last = rows
+		switch verdict {
+		case pollPass:
+			return rows, nil
+		case pollFail:
+			return rows, err
+		}
+		if rate.remaining >= 0 && rate.remaining < rateFloor && !rate.reset.IsZero() {
+			if err := waitUntil(ctx, c, rate.reset, deadline); err != nil {
+				return last, err
+			}
+		}
+	}
+}
+
+// waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。
+func waitLimited(ctx context.Context, c clock, limited rateLimitedError, deadline time.Time) error {
+	until := limited.reset
+	if until.IsZero() {
+		until = c.now().Add(limited.retryAfter)
+	}
+	return waitUntil(ctx, c, until, deadline)
+}
+
+// createdWithRetry は、gate の run の作成を読む。rate limit で待つべき応答なら待って読み直し、deadline を越えたら errTimeout
+// にする。
+func createdWithRetry(ctx context.Context, c clock, deadline time.Time, read func(context.Context) (time.Time, error)) (time.Time, error) {
+	for {
+		t, err := read(ctx)
+		var limited rateLimitedError
+		if !xerrors.As(err, &limited) {
+			if err == nil && !c.now().Before(deadline) {
+				return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を時間内に読めません")
+			}
+			return t, err
+		}
+		if err := waitLimited(ctx, c, limited, deadline); err != nil {
+			return time.Time{}, err
+		}
+		if !c.now().Before(deadline) {
+			return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を読めません")
+		}
+	}
+}
+
+// waitUntil は、時刻 t まで待つ。t が deadline より後なら deadline まで待つ。
+func waitUntil(ctx context.Context, c clock, t, deadline time.Time) error {
+	if t.After(deadline) {
+		t = deadline
+	}
+	if d := t.Sub(c.now()); d > 0 {
+		return c.sleep(ctx, d)
+	}
+	return nil
+}
+
+// waiting は、合否に数える検査のうち、まだ合格していないものの名前を返す。表の行 rows が無ければ（一度も判定していなければ）、
+// 合否に数える走るべき検査を返す。
+func waiting(exps []expectation, rows []row) []string {
+	var out []string
+	if rows == nil {
+		for _, e := range exps {
+			if e.required && e.should {
+				out = append(out, e.name)
+			}
+		}
+		return out
+	}
+	for _, r := range rows {
+		if r.Required && !r.OK {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
