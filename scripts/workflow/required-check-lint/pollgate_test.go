@@ -1,0 +1,227 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"scripts/lib/gomodules"
+)
+
+const pollGateSrc = `on:
+  pull_request_target:
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  gate:
+    runs-on: x
+    timeout-minutes: 70
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@x
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@x
+        with:
+          go-version-file: scripts/go.mod
+          cache: true
+          cache-dependency-path: scripts/go.sum
+      - uses: ./.github/actions/go-modules
+        with:
+          cache: "false"
+      - name: Judge
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: make ci-gate-poll RUNNER_MODE=host
+`
+
+func pollMessages(t *testing.T, src string) string {
+	t.Helper()
+	return messages(pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", src), gatePoll, gomodules.Download{}))
+}
+
+// replaced は、pollGateSrc の from を to に1度だけ替えます。from が無ければ落とす。
+func replaced(t *testing.T, from, to string) string {
+	t.Helper()
+	require.Contains(t, pollGateSrc, from)
+	return strings.Replace(pollGateSrc, from, to, 1)
+}
+
+func Test_pollWorkflowFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("決めた形なら違反は無い", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, pollWorkflowFindings(parsed(t, "wf/pr-gate.yaml", pollGateSrc), gatePoll, gomodules.Download{}))
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"最上位の env":      {"jobs:\n", "env:\n  A: b\njobs:\n", "最上位に env: を置けません"},
+		"最上位の defaults": {"jobs:\n", "defaults:\n  run:\n    shell: sh\njobs:\n", "最上位に defaults: を置けません"},
+		"ほかの job":       {"jobs:\n", "jobs:\n  other:\n    runs-on: x\n", "job `other` を置けません"},
+		"判定の job が無い":   {"  gate:\n", "  judge:\n", "job `gate` は 1 件必要です（実際: 0）"},
+	} {
+		t.Run(name+"は違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), c.want)
+		})
+	}
+}
+
+func Test_pollConcurrencyFindings(t *testing.T) {
+	t.Parallel()
+	const want = "concurrency は `group: pr-gate-${{ github.event.pull_request.number }}` と `cancel-in-progress: true` だけにします"
+
+	for name, c := range map[string]struct{ from, to string }{
+		"group の github.ref は、全 Pull Request で同じ値になる": {"pr-gate-${{ github.event.pull_request.number }}", "pr-gate-${{ github.ref }}"},
+		"取り消さない":          {"cancel-in-progress: true", "cancel-in-progress: false"},
+		"concurrency が無い": {"concurrency:\n  group: pr-gate-${{ github.event.pull_request.number }}\n  cancel-in-progress: true\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), want)
+		})
+	}
+}
+
+func Test_pollJobKeyFindings(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"needs を持てない":           {"    runs-on: x\n", "    runs-on: x\n    needs: a\n", "に needs: を置けません"},
+		"if を持てない":              {"    runs-on: x\n", "    runs-on: x\n    if: always()\n", "に if: を置けません"},
+		"job の env を持てない":       {"    runs-on: x\n", "    runs-on: x\n    env:\n      A: b\n", "に env: を置けません"},
+		"失敗を無視できない":             {"    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n", "に continue-on-error: を置けません"},
+		"権限を足せない":               {"      contents: read\n", "      contents: write\n", "の permissions は `actions: read`、`contents: read`、`pull-requests: read` だけにします"},
+		"権限を書かない":               {"    permissions:\n      actions: read\n      contents: read\n      pull-requests: read\n", "", "の permissions は"},
+		"問い合わせの時間切れと同じ時間は短い":    {"timeout-minutes: 70", "timeout-minutes: 60", "の timeout-minutes は 60 より大きい整数にします"},
+		"timeout-minutes を書かない": {"    timeout-minutes: 70\n", "", "の timeout-minutes は 60 より大きい整数にします"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+		})
+	}
+
+	t.Run("時間切れを1分超えれば足りる", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, pollMessages(t, replaced(t, "timeout-minutes: 70", "timeout-minutes: 61")))
+	})
+}
+
+func Test_pollStepsFindings(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"Pull Request の head を checkout する": {"          ref: ${{ github.event.pull_request.base.sha }}\n", "          ref: ${{ github.event.pull_request.head.sha }}\n", "の 1 番目の step は ref が"},
+		"checkout に ref が無い":                {"          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の 1 番目の step は ref が"},
+		"checkout が別のリポジトリを取る":              {"          fetch-depth: 0\n", "          fetch-depth: 0\n          repository: a/b\n", "の 1 番目の step は ref が"},
+		"checkout の後に木を替える step":            {"      - uses: actions/setup-go@x\n", "      - run: git checkout FETCH_HEAD\n      - uses: actions/setup-go@x\n", "の 2 番目の step は actions/setup-go にします"},
+		"判定の後の step":                        {"        run: make ci-gate-poll RUNNER_MODE=host\n", "        run: make ci-gate-poll RUNNER_MODE=host\n      - run: echo done\n", "に余分な step があります"},
+		"判定の step が無い":                      {"      - name: Judge\n        env:\n          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASE_REF: ${{ github.base_ref }}\n          GITHUB_TOKEN: ${{ github.token }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n        run: make ci-gate-poll RUNNER_MODE=host\n", "", "に 4 番目の step（"},
+	} {
+		t.Run(name+"は違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, pollMessages(t, replaced(t, c.from, c.to)), "job `gate` "+c.want)
+		})
+	}
+
+	t.Run("steps が一覧でなければ違反", func(t *testing.T) {
+		t.Parallel()
+		src := pollGateSrc[:strings.Index(pollGateSrc, "    steps:\n")] + "    steps: x\n"
+		assert.Contains(t, pollMessages(t, src), "job `gate` に steps の一覧がありません")
+	})
+}
+
+func Test_usesStep(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"action と with が同じ":     {"uses: a/b@v1\nwith: {x: 1}", true},
+		"接頭辞だけ同じ action":        {"uses: a/bc@v1\nwith: {x: 1}", false},
+		"with の値が違う":            {"uses: a/b@v1\nwith: {x: 2}", false},
+		"with が無い":              {"uses: a/b@v1", false},
+		"if を持つ":                {"uses: a/b@v1\nwith: {x: 1}\nif: false", false},
+		"continue-on-error を持つ": {"uses: a/b@v1\nwith: {x: 1}\ncontinue-on-error: true", false},
+		"mapping でない":           {"[a]", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, usesStep(yamlNode(t, c.src), "a/b", map[string]string{"x": "1"}))
+		})
+	}
+}
+
+func Test_pollStep(t *testing.T) {
+	t.Parallel()
+	s := pollSpec{run: "make x", env: map[string]string{"A": "b"}}
+
+	for name, c := range map[string]struct {
+		src  string
+		want bool
+	}{
+		"run と env が同じ":    {"name: J\nenv: {A: b}\nrun: make x", true},
+		"run に後続がある":       {"env: {A: b}\nrun: make x || true", false},
+		"env が足りない":        {"run: make x", false},
+		"env に余分な変数がある":    {"env: {A: b, MAKEFLAGS: -n}\nrun: make x", false},
+		"shell を替える":       {"env: {A: b}\nrun: make x\nshell: sh", false},
+		"if を持つ":           {"env: {A: b}\nrun: make x\nif: false", false},
+		"mapping でない step": {"[a]", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, pollStep(yamlNode(t, c.src), s))
+		})
+	}
+}
+
+func Test_scalarValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("スカラーの値だけを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "a", scalarValue(yamlNode(t, "a")))
+		assert.Empty(t, scalarValue(yamlNode(t, "[a]")))
+		assert.Empty(t, scalarValue(nil))
+	})
+}
+
+func Test_scalarMap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("値がすべてスカラーで、過不足なく同じときだけ真", func(t *testing.T) {
+		t.Parallel()
+		want := map[string]string{"a": "1"}
+		assert.True(t, scalarMap(yamlNode(t, "a: 1"), want))
+		assert.False(t, scalarMap(yamlNode(t, "a: 1\nb: 2"), want))
+		assert.False(t, scalarMap(yamlNode(t, "a: [1]"), want))
+		assert.False(t, scalarMap(yamlNode(t, "[a]"), want))
+		assert.False(t, scalarMap(nil, want))
+		assert.False(t, scalarMap(nil, nil), "無いことを、空の mapping と同じとは読まない")
+	})
+}
+
+func Test_joinPairs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前の順に並べる", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "`a: 1`、`b: 2`", joinPairs(map[string]string{"b": "2", "a": "1"}))
+	})
+}
