@@ -118,8 +118,8 @@ func artifactsPath(id int64) string {
 	return "repos/o/r/actions/runs/" + strconv.FormatInt(id, 10) + "/artifacts?per_page=100"
 }
 
-// scriptedGit は、origin の URL と作業ツリーのブランチと、そのブランチの origin の追跡先（空なら無し）を返す偽の git。HEAD は、
-// どの commit からも3つ先にある。
+// scriptedGit は、origin の URL と作業ツリーのブランチと、そのブランチの origin の追跡先（空なら無し）を返す偽の git。HEAD は
+// shaA の3つ先にあり、ほかの commit は手元の履歴に無い。
 func scriptedGit(branch, upstream string) commandFunc {
 	return func(_ context.Context, args ...string) ([]byte, error) {
 		switch args[0] {
@@ -134,9 +134,17 @@ func scriptedGit(branch, upstream string) commandFunc {
 
 			return []byte("refs/heads/" + branch + "\t" + originPrefix + upstream + "\n"), nil
 		case "rev-parse":
-			return []byte(shaA + "\n"), nil
+			if args[len(args)-1] == shaA+"^{commit}" {
+				return []byte(shaA + "\n"), nil
+			}
+
+			return nil, errors.New("exit status 1")
 		case "rev-list":
-			return []byte("0\t3\n"), nil
+			if args[len(args)-1] == shaA+"...HEAD" {
+				return []byte("0\t3\n"), nil
+			}
+
+			return nil, errors.New("exit status 128")
 		}
 
 		return nil, nil
@@ -339,7 +347,7 @@ func Test_parseFlags(t *testing.T) {
 
 		fs, _ := branchFlags("fetch")
 		fs.SetOutput(io.Discard)
-		require.Error(t, parseFlags(fs, []string{"-x"}))
+		require.ErrorContains(t, parseFlags(fs, []string{"-x"}), "flag provided but not defined: -x")
 	})
 }
 
@@ -372,6 +380,14 @@ func Test_printSourceBranch(t *testing.T) {
 		var out bytes.Buffer
 		require.NoError(t, printSourceBranch(t.Context(), testDecl, "rel/v1.0.0", github{git: scriptedGit("feature/a", "")}, &out))
 		assert.Equal(t, "rel/v1.0.0\n", out.String())
+	})
+
+	t.Run("書き込めなければ、そのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+
+		r, w := io.Pipe()
+		require.NoError(t, r.Close())
+		require.ErrorIs(t, printSourceBranch(t.Context(), testDecl, "rel/v1.0.0", github{git: scriptedGit("feature/a", "")}, w), io.ErrClosedPipe)
 	})
 }
 
@@ -572,7 +588,7 @@ func Test_fetch(t *testing.T) {
 		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
 		assert.Equal(t, "取得元: github.com/o/r のブランチ rel/v1.0.0\n"+
 			"生成元の commit: "+shaA+"\n"+
-			"鮮度: "+freshOld.String()+"\n"+
+			"鮮度: 古い（手元の HEAD より前の commit。差分に関わる所はコードを読む）\n"+
 			"実行: 42 の試行 1（生成 2026-12-23T00:00:00Z、graphify 0.9.130）\n"+
 			"保存先: tmp/graphify/shared/7/graph.json\n"+
 			"問い合わせ: make graphify-query GRAPH=tmp/graphify/shared/7/graph.json Q='問い'\n", out.String())
@@ -583,6 +599,23 @@ func Test_fetch(t *testing.T) {
 		entries, err := os.ReadDir(filepath.Join(root, sharedDir))
 		require.NoError(t, err)
 		assert.Len(t, entries, 1, "一時ディレクトリを残さない")
+	})
+
+	t.Run("生成元の commit が手元の履歴に無くても取得し、鮮度を不明と出す", func(t *testing.T) {
+		t.Parallel()
+
+		root := repoWithDecl(t)
+		other := shared
+		other.SourceCommit, other.GraphCommit = shaB, shaB
+		gh := &scriptedGH{
+			runs:      `[{"databaseId":42,"attempt":1,"headSha":"` + shaB + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
+			shared:    other,
+		}
+		var out bytes.Buffer
+		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &out))
+		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
+		assert.Contains(t, out.String(), "生成元の commit: "+shaB+"\n鮮度: 不明（")
 	})
 
 	t.Run("成功した実行が無ければ取得しない", func(t *testing.T) {

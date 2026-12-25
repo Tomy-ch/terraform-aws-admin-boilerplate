@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -17,13 +18,16 @@ const (
 	freshUnknown  freshness = "不明"
 )
 
+// countsPattern は、git rev-list --left-right --count の出力の全体。
+var countsPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\t(0|[1-9][0-9]*)\n$`)
+
 // advice は、鮮度ごとに読み手がすること。
 var advice = map[freshness]string{
 	freshSame:     "手元の HEAD と同じ commit。そのまま使える",
 	freshOld:      "手元の HEAD より前の commit。差分に関わる所はコードを読む",
 	freshAhead:    "手元の HEAD に無い変更を含む。ベースを取り込むか、make graphify-update で手元のグラフを作る",
 	freshDiverged: "手元の HEAD と両方に差がある。make graphify-update で手元のグラフを作る",
-	freshUnknown:  "手元の履歴と比べられない。git fetch してから取り直す",
+	freshUnknown:  "手元の履歴と比べられない。git fetch（浅い履歴なら git fetch --unshallow）してから取り直す",
 }
 
 func (f freshness) String() string {
@@ -44,17 +48,19 @@ func (g github) freshness(ctx context.Context, graphCommit string) freshness {
 		return freshUnknown
 	}
 
-	var graphOnly, headOnly int
-	if _, err := fmt.Sscanf(string(out), "%d\t%d\n", &graphOnly, &headOnly); err != nil {
+	counts := countsPattern.FindSubmatch(out)
+	if counts == nil {
 		return freshUnknown
 	}
 
+	graphOnly, headOnly := string(counts[1]) != "0", string(counts[2]) != "0"
+
 	switch {
-	case graphOnly == 0 && headOnly == 0:
+	case !graphOnly && !headOnly:
 		return freshSame
-	case graphOnly == 0:
+	case !graphOnly:
 		return freshOld
-	case headOnly == 0:
+	case !headOnly:
 		return freshAhead
 	}
 

@@ -38,14 +38,14 @@ make graphify-source-branch                          # 取得せずに、取得�
   | `古い` | The graph is behind `HEAD` | Read the code for whatever the difference touches |
   | `先行` | The graph holds changes `HEAD` does not have | Take the base in, or build the graph locally |
   | `分岐` | Each side has changes the other does not | Build the graph locally |
-  | `不明` | The commit is not in the local history, or the history is shallow | Run `git fetch` and fetch the graph again. If it stays `不明`, say so in the answer |
+  | `不明` | It cannot be compared: the commit is not in the local history, or a shallow history hides the relation | Run `git fetch` (`git fetch --unshallow` in a shallow clone) and fetch the graph again. If it stays `不明`, say so in the answer |
 
   Uncommitted changes are never in the shared graph, and the freshness does not count them.
 - The newest runs may hold no artifact, or an expired one. The fetch then goes back to an older run and prints a line for each run it skipped (`飛ばした実行`). When there
   is such a line, the graph is not the newest publication: say so in the answer.
-- When the fetch stops, relay the output as is and stop. Do not guess and pick another branch, and do not work around the check. It stops when the source
+- When the fetch stops, relay the output as is and stop. Do not guess and pick another branch, and do not work around the check. The main cases are when the source
   cannot be resolved (detached HEAD, two or more PRs, a cycle, no published branch reached), when no shared graph is left, when 100 runs of one trigger were read without
-  finding one (`読み切れず`), when the provenance does not match the chosen run or the graph (`食い違います`, or `形ではありません`), or when `gh` has no authentication.
+  finding one (`読み切れず`), when the provenance does not match the chosen run or the graph (`食い違います`, or `形ではありません`), and when `gh` has no authentication.
 - The fetch destination is `tmp/graphify/shared/<artifact-id>/`. Ask with the `GRAPH=` the output shows (step 2).
 
 To ask with your local changes included, build the graph locally.

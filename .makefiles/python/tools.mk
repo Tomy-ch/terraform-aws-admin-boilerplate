@@ -50,11 +50,11 @@ unexport GRAPHIFY_BRANCH
 graphify-fetch graphify-source-branch: export GRAPHIFY_SHARE_BRANCH = $(call literal_value,GRAPHIFY_BRANCH)
 # host(toolchain/graphify-share): git,github — 利用者の認証のまま git と gh を使う
 graphify-fetch:
-	@$(call RUN_SCRIPT_HOST,toolchain/graphify-share,fetch -branch "$$GRAPHIFY_SHARE_BRANCH")
+	@$(call RUN_SCRIPT_HOST_ARGS,toolchain/graphify-share) fetch -branch "$$GRAPHIFY_SHARE_BRANCH"
 
 # host(toolchain/graphify-share): git,github — 利用者の認証のまま git と gh を使う
 graphify-source-branch:
-	@$(call RUN_SCRIPT_HOST,toolchain/graphify-share,source-branch -branch "$$GRAPHIFY_SHARE_BRANCH")
+	@$(call RUN_SCRIPT_HOST_ARGS,toolchain/graphify-share) source-branch -branch "$$GRAPHIFY_SHARE_BRANCH"
 
 override AI_QUIET_EXCLUDE += graphify-fetch graphify-source-branch
 
