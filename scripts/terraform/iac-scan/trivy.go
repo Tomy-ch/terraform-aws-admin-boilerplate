@@ -96,7 +96,7 @@ func runTrivyConfig(args []string, stdout, log io.Writer, r runner) error {
 	if err := judgeTrivyTargets(out.Bytes(), roots); err != nil {
 		return err
 	}
-	if err := writeTrivyReport(out.Bytes(), *base, tmp, convertStep, env, r, stdout, log); err != nil {
+	if err := writeTrivyReport(out.Bytes(), *base, tmp, convertStep, r, stdout, log); err != nil {
 		return err
 	}
 	if rc != 0 {
@@ -154,8 +154,9 @@ func countTargetRoots(counts map[string]int, target string, roots []string) {
 }
 
 // writeTrivyReport は、本走査の json を stdout へ書きます。convertStep が空でなければ、tmp の下の一時のディレクトリに
-// 置いた json を trivy convert でその形へ変えたものを書きます。sarif は ROOTPATH を base へ向け直してから書きます。
-func writeTrivyReport(raw []byte, base, tmp, convertStep string, env []string, r runner, stdout, log io.Writer) error {
+// 置いた json を、r.environ から TRIVY_ の変数を外した環境の trivy convert でその形へ変えたものを書きます。sarif は
+// ROOTPATH を base へ向け直してから書きます。
+func writeTrivyReport(raw []byte, base, tmp, convertStep string, r runner, stdout, log io.Writer) error {
 	if convertStep == "" {
 		if _, err := stdout.Write(raw); err != nil {
 			return xerrors.Wrapf(errOutput, "trivy-config: %v", err)
@@ -172,7 +173,7 @@ func writeTrivyReport(raw []byte, base, tmp, convertStep string, env []string, r
 		return err
 	}
 	var out bytes.Buffer
-	cmd := r.tool(context.Background(), dir, env, convertStep)
+	cmd := r.tool(context.Background(), dir, withoutPrefix(r.environ, "TRIVY_"), convertStep)
 	cmd.Stdout, cmd.Stderr = &out, log
 	switch rc, err := toolrun.Exec(cmd); {
 	case err != nil:

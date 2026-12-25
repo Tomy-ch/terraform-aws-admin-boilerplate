@@ -63,10 +63,13 @@ func runSemgrep(args []string, log io.Writer, r runner) error {
 	if err != nil {
 		return err
 	}
-	err = runCanary("semgrep の canary", s.base, "tmp/semgrep-canary", semgrepCanary, image, semgrepTool, r, log,
-		func(rc int, out string) error {
+	err = runCanary(canarySpec{
+		name: "semgrep の canary", work: "tmp/semgrep-canary", fixture: semgrepCanary,
+		judge: func(rc int, out string) error {
 			return judgeSemgrepCanary(rc, filepath.Join(out, "results.json"))
-		}, func(canary string) error { return stageSemgrepWork(canary, rules, sha) })
+		},
+		prepare: func(canary string) error { return stageSemgrepWork(canary, rules, sha) },
+	}, s.base, image, semgrepTool, r, log)
 	if err != nil {
 		return err
 	}
