@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -75,9 +76,7 @@ func Test_lockFile(t *testing.T) {
 		require.ErrorIs(t, err, errBusy)
 
 		unlock()
-		again, err := lockFile(path)
-		require.NoError(t, err)
-		again()
+		lockSoon(t, path)()
 	})
 
 	t.Run("ロックが symlink なら ELOOP で、指す先を作らない", func(t *testing.T) {
@@ -99,4 +98,26 @@ func Test_lockFile(t *testing.T) {
 		require.ErrorIs(t, err, fs.ErrNotExist)
 		require.NotErrorIs(t, err, errBusy)
 	})
+}
+
+// lockSoonWait は、lockSoon が外した後のロックを取り直すまで待つ上限です。
+const lockSoonWait = 2 * time.Second
+
+// lockSoon は、外した直後のロック path を、errBusy の間だけ lockSoonWait まで取り直して、外す関数を返します。
+// 並行に走るテストが fork した子は、exec までの間だけ fd を持ち、flock はその間も残るので、外した直後の1回では
+// 取れないことがあります。errBusy 以外のエラーと、上限まで待っても取れないことは、テストの失敗にします。
+func lockSoon(t *testing.T, path string) func() {
+	t.Helper()
+	deadline := time.Now().Add(lockSoonWait)
+	for {
+		unlock, err := lockFile(path)
+		if err == nil {
+			return unlock
+		}
+		require.ErrorIs(t, err, errBusy)
+		if !time.Now().Before(deadline) {
+			t.Fatalf("外した後 %s 待っても、ロック %s を取り直せません", lockSoonWait, path)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
