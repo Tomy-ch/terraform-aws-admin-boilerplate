@@ -13,7 +13,7 @@
 | 窓の名前に付ける略称 | `tabp` |
 | 活きたリリース線を返す命令 | `make -s base-branch`。何も出なければ fetch を疑う。GitHub の既定のブランチは遅れていることがある |
 | 保護ブランチのパターン | `.github/settings/branches.json` |
-| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。code owner の承認が要り（Dependabot の PR はこれを待つ）、push で承認は外れる。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
+| ruleset | `.github/settings/rulesets/common.json`: merge の方式は merge だけ。push で承認は外れる。Dependabot の PR は code owner の承認が無いと CLEAN にならず、承認するのは所有者である。`.github/settings/rulesets/lines.json`: リリース線は最新の base を求めない |
 | commit message の検査 | `commitlint.config.js` |
 | 共通のファイルをここで直すか | 直す。ほかのリポジトリは、そのまま受け取る |
 
@@ -39,7 +39,7 @@
 - 重い検査は opa・conftest・terraform test・go test である。道具の版は `mise.toml` が宣言する。
 - push は、`git push` の前に `RUNNER_MODE=host` を付けて打つ。変数名は `RUNNER_MODE`（`.makefiles/runner.mk`）で、綴りを
   違えると pre-push の走査が docker で走る。pre-push のログに `docker compose build` が出たら host になっていない。
-- PR の検査の workflow と、取り消された sibling の run の規則が当たる workflow は、PR Gate だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
+- 取り消された sibling の run の規則が当たるのは、PR Gate の workflow の run だけである。PR の題や本文の編集でも起動し、gate が取り消された run を読むことがある
   （ADR-0603 決定17）。
 - 補助のスクリプトは `/usr/bin/python3 -I` で走らせる（`.claude/skills/cluster-worker/references/local-checks.md` §8）。
 - 宣言の必須の検査は `.github/settings/checks.json` にある。

@@ -34,16 +34,14 @@ gh pr checks <PR> --json name,state,link
   解き方を含む）がレビューされている。取り込みや衝突の解消で機能・テストの意味を変える直しを積んでいたら、その直しだけを
   レビューに掛けさせてから merge する。記録が無ければ列に入れない。merge 済みで記録が無いものは事後レビューに回す。
 - **PR の bot のコメントを読む。** 道具は所見を check でなくコメントにだけ出すことがある（`local.md` *検査と負荷*）。
-- **前の merge の後に、リポジトリ設定や environment が一時的に変えられていたら**、この merge の前に `local.md` *環境* の
-  確かめを行う。
 - **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
   （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
 - **状態の読み違いを避ける。**
   - worker の PR は merge まで draft である。draft でも CLEAN と出ることがあるので、draft かどうかは `isDraft` で読む。
     draft であることだけを理由に PR を返さない。draft は検査と衝突の有無で判断し、ready にした後で状態を読み直す
     （§2.3）。
-  - ruleset が承認を求める PR（`local.md` *名前*）は、承認が無いと CLEAN にならない。検査を通してから所有者に承認を頼む。
-    統括が代わりに承認しない。
+  - `local.md` *名前* が承認を待つと書いた PR は、承認が無いと CLEAN にならない。検査を通してから、そこが挙げる承認者に
+    頼む。統括が代わりに承認しない。
   - push の直後の `mergeStateStatus` は UNKNOWN を返すことがある。間を置いて読み直す。
 
 ## 2. 列を流す
@@ -74,6 +72,8 @@ gh pr checks <PR> --json name,state,link
   衝突した PR は飛ばして worker に返す。衝突は `mergeable` の CONFLICTING で読む。draft が CLEAN・UNSTABLE か
   どうかは、ready にした後（下）でだけ判定する。その時点でどちらでもない PR も、飛ばして返す。ただし、取り消された sibling の
   run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
+- **前の merge の後に、リポジトリ設定や environment が一時的に変えられていたら**、この merge の前に `local.md` *環境* の
+  確かめを行う。
 - **merge の直前に PR を読み直し、照らした head に固定して merge する。** `--match-head-commit` が固定するのは head だけで、
   照らした後の base の付け替えは止めない。merge の方式は merge である（それを許す ruleset は
   `local.md` *名前*）。

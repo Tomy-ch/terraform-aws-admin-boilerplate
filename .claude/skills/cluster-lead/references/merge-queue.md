@@ -38,16 +38,14 @@ gh pr checks <PR> --json name,state,link
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
 - **Read the bot comments on the PR.** Tools sometimes put findings only in comments, not in checks (`local.md` *Checks and load*).
-- **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
-  *Environment* before this merge.
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
 - **Avoid misreading the state.**
   - A worker's PR is a draft until the merge. Read `isDraft` to tell; a draft can report CLEAN. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
-  - A PR that needs an approval by the ruleset (`local.md` *Names*) does not become CLEAN without it. Ask the owner to
-    approve after the checks pass. The lead does not approve in the owner's place.
+  - A PR that `local.md` *Names* says waits for an approval does not become CLEAN without it. Ask the approver named there
+    after the checks pass. The lead does not approve in the approver's place.
   - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
 ## 2. Running the queue
@@ -84,6 +82,8 @@ locally and find what breaks in combination before merging.
   neither is skipped and returned too.
   However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
+- **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
+  *Environment* before this merge.
 - **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the
   head; it does not stop a base that was switched after the check. The merge method is merge (`local.md` *Names* has
   the ruleset that allows it).

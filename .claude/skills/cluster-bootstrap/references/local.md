@@ -11,7 +11,7 @@ them; this file only says which command, path or document plays each part here.
 | Abbreviation in window names | `tabp` |
 | Command that returns the live release line | `make -s base-branch`. If it prints nothing, suspect the fetch. GitHub's default branch can lag behind |
 | Protected branch patterns | `.github/settings/branches.json` |
-| Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; code owner approval is required (a Dependabot PR waits for it), and a push dismisses approvals. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
+| Rulesets | `.github/settings/rulesets/common.json`: the merge method is merge only; a push dismisses approvals. A Dependabot PR does not become CLEAN without code owner approval, which the owner gives. `.github/settings/rulesets/lines.json`: a release line does not require an up-to-date branch |
 | Commit message check | `commitlint.config.js` |
 | Whether the common files are edited here | Yes. The other repositories receive them as they are |
 
@@ -39,7 +39,7 @@ The names the common files use are the headings of `AGENTS.md` here: *Where you 
 - The heavy checks are opa, conftest, terraform test and go test. The tool versions are declared in `mise.toml`.
 - Push with `RUNNER_MODE=host` in front of `git push`. The variable name is `RUNNER_MODE` (`.makefiles/runner.mk`); if you
   misspell it, the pre-push scans run in docker. If `docker compose build` appears in the pre-push log, you are not on host.
-- The PR's check workflow, and the one the rule for a cancelled sibling run covers, is PR Gate only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
+- The rule for a cancelled sibling run covers runs of the PR Gate workflow only. Editing a PR's title or body starts it too, and the gate can read the cancelled run
   (ADR-0603 decision 17).
 - Run helper scripts with `/usr/bin/python3 -I` (`.claude/skills/cluster-worker/references/local-checks.md` §8).
 - The declared required checks are in `.github/settings/checks.json`.

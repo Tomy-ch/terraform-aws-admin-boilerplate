@@ -100,7 +100,7 @@
     ```
 
   - step ごとの conclusion を先に `gh api repos/<owner>/<repo>/actions/jobs/<id>` で見てから引く。
-- 同じ SHA で PR の検査の workflow が2本起動し、片方が cancelled になって gate が赤を残すことがある。手で走らせ直さず、head の SHA の
+- 同じ SHA で同じ workflow の run が2本起動し、片方が cancelled になって gate が赤を残すことがある。手で走らせ直さず、head の SHA の
   最新の run の success で判定する（`/cluster-worker` §3）。
 - 一時的な失敗（runner の準備の失敗、道具の取得の「error sending request」、Go のテストの揺らぎ）は、
   `gh run rerun <run> --failed` で通るかを見てから原因を調べる。
@@ -143,5 +143,6 @@
 - `gh ... --jq` の `env.X` は export した変数しか読めない。
 - `gh release view <無いタグ>` の stderr はちょうど「release not found」。`gh api --include` は 4xx でも stdout の
   1行目に状態行を出す。
-- Dependabot の PR が、生成したファイルや解決の結果のファイルの検査で落ちたら、`local.md` *作り直すファイル* に従う。push で
-  承認が外れるなら（`local.md` *名前*）、その PR に push すると所有者の承認も外れるので、merge 可にその旨を添える。
+- Dependabot の PR が、`local.md` *作り直すファイル* の名指す検査で落ちたら、その節に従う。
+- push で承認が外れるなら（`local.md` *名前*）、Dependabot の PR に push すると所有者の承認も外れるので、merge 可に
+  その旨を添える。
