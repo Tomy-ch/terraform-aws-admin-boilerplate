@@ -545,7 +545,7 @@ func Test_ciFinishStep(t *testing.T) {
 		f.leftovers()
 	})
 
-	preparedState := func(t *testing.T, established bool, drop bool) *flow {
+	preparedState := func(t *testing.T, established, drop bool) *flow {
 		t.Helper()
 		f := newFlow(t, nil)
 		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
@@ -794,14 +794,14 @@ func Test_ciPrepareState(t *testing.T) {
 	t.Run("形の違う root は失敗する", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
-		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModePlan, "tabp", "admin", "x", "p", f.base, f.header, f.state)
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModePlan, project: "tabp", env: "admin", root: "x", profile: "p"}, f.base, f.header, f.state)
 		require.ErrorIs(t, err, errUsage)
 	})
 
 	t.Run("メンバーの identity root の apply は、立ち上げを閉じる順序の段を要る", func(t *testing.T) {
 		t.Parallel()
 		f := memberFlow(t, "dev", "identity")
-		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "identity", "p", f.base, f.header, f.state)
+		s, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModeApply, project: "tabp", env: "dev", root: "identity", profile: "p"}, f.base, f.header, f.state)
 		require.NoError(t, err)
 		assert.True(t, s.Close)
 	})
@@ -809,7 +809,7 @@ func Test_ciPrepareState(t *testing.T) {
 	t.Run("管理アカウントの identity root の apply も、立ち上げを閉じる段を要る", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
-		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "admin", "identity", "p", f.base, f.header, f.state)
+		s, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModeApply, project: "tabp", env: "admin", root: "identity", profile: "p"}, f.base, f.header, f.state)
 		require.NoError(t, err)
 		assert.True(t, s.Close)
 	})
@@ -818,7 +818,7 @@ func Test_ciPrepareState(t *testing.T) {
 		t.Parallel()
 		f := memberFlow(t, "dev", "workload")
 		require.NoError(t, os.Remove(filepath.Join(f.d.root, bootstrapclose.DeclFile)))
-		s, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "workload", "p", f.base, f.header, f.state)
+		s, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModeApply, project: "tabp", env: "dev", root: "workload", profile: "p"}, f.base, f.header, f.state)
 		require.NoError(t, err)
 		assert.False(t, s.Close)
 	})
@@ -832,7 +832,7 @@ func Test_ciPrepareState(t *testing.T) {
 			dirs = append(dirs, dir)
 			return inner(ctx, dir, env, s, ops...)
 		}
-		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModePlan, "tabp", "admin", "identity", "p", f.base, f.header, f.state)
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModePlan, project: "tabp", env: "admin", root: "identity", profile: "p"}, f.base, f.header, f.state)
 		require.NoError(t, err)
 		saved, err := loadCIState(f.state)
 		require.NoError(t, err)
@@ -855,7 +855,7 @@ func Test_ciPrepareState(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
 		require.NoError(t, os.Remove(filepath.Join(f.d.root, bootstrapclose.DeclFile)))
-		_, err := ciPrepareState(f.d, &bytes.Buffer{}, ciModeApply, "tabp", "dev", "identity", "p", f.base, f.header, f.state)
+		_, err := ciPrepareState(f.d, &bytes.Buffer{}, prepareTarget{mode: ciModeApply, project: "tabp", env: "dev", root: "identity", profile: "p"}, f.base, f.header, f.state)
 		require.ErrorIs(t, err, bootstrapclose.ErrInput)
 	})
 }
@@ -2019,7 +2019,7 @@ func Test_ciRunPolicy(t *testing.T) {
 		t.Parallel()
 		tool, k := fakeFlow(t, nil)
 		s := ciState{Root: "../x", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
-		err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policyDirWith(t, map[string]string{"p.rego": onePolicy}), fileWith(t, "{}"), fileWith(t, "{}"), []string{"plan.p"})
+		err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policySet{dir: policyDirWith(t, map[string]string{"p.rego": onePolicy}), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: []string{"plan.p"}})
 		require.ErrorIs(t, err, errPolicyJSON)
 		assert.NoFileExists(t, filepath.Join(k, "conftest.ls"))
 	})
@@ -2043,7 +2043,7 @@ func Test_ciRunPolicy(t *testing.T) {
 			t.Parallel()
 			tool, _ := fakeFlow(t, map[string]string{stepCIConftest + ".out": c.out})
 			s := ciState{Root: "admin-identity", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
-			err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policyDirWith(t, c.files), fileWith(t, "{}"), fileWith(t, "{}"), []string{c.ns})
+			err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policySet{dir: policyDirWith(t, c.files), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: []string{c.ns}})
 			require.ErrorIs(t, err, c.want)
 			if c.code != 0 {
 				assert.Equal(t, c.code, exitCode(err))
@@ -2057,7 +2057,7 @@ func Test_ciRunPolicy(t *testing.T) {
 		s := ciState{Root: "admin-identity", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
 		files := map[string]string{"p.rego": onePolicy, "q.rego": strings.Replace(onePolicy, "plan.p", "plan.q", 1)}
 		for _, order := range [][]string{{"plan.p", "plan.q"}, {"plan.q", "plan.p"}} {
-			err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policyDirWith(t, files), fileWith(t, "{}"), fileWith(t, "{}"), order)
+			err := ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policySet{dir: policyDirWith(t, files), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: order})
 			require.ErrorIs(t, err, policyresult.ErrEmpty, order)
 			assert.NotErrorIs(t, err, errCIPolicy, order)
 			assert.Equal(t, 2, exitCode(err), order)
@@ -2069,7 +2069,7 @@ func Test_ciRunPolicy(t *testing.T) {
 	t.Run("conftest を起動できなければ ErrTool で、終了コード 2", func(t *testing.T) {
 		t.Parallel()
 		s := ciState{Root: "admin-identity", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
-		err := ciRunPolicy(s, deps{tool: tooltest.Missing, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policyDirWith(t, map[string]string{"p.rego": onePolicy}), fileWith(t, "{}"), fileWith(t, "{}"), []string{"plan.p"})
+		err := ciRunPolicy(s, deps{tool: tooltest.Missing, stderr: &bytes.Buffer{}, root: t.TempDir()}, &bytes.Buffer{}, "tmp/ci-policy", policySet{dir: policyDirWith(t, map[string]string{"p.rego": onePolicy}), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: []string{"plan.p"}})
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		assert.Equal(t, 2, exitCode(err))
 	})
@@ -2082,7 +2082,7 @@ func Test_ciRunPolicy(t *testing.T) {
 		})
 		s := ciState{Root: "admin-identity", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
 		var stdout, stderr bytes.Buffer
-		err := ciRunPolicy(s, deps{tool: tool, stderr: &stderr, root: t.TempDir()}, &stdout, "tmp/ci-policy", policyDirWith(t, map[string]string{"p.rego": onePolicy}), fileWith(t, "{}"), fileWith(t, "{}"), []string{"plan.p"})
+		err := ciRunPolicy(s, deps{tool: tool, stderr: &stderr, root: t.TempDir()}, &stdout, "tmp/ci-policy", policySet{dir: policyDirWith(t, map[string]string{"p.rego": onePolicy}), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: []string{"plan.p"}})
 		require.ErrorIs(t, err, errCIPolicy)
 		assert.Contains(t, stdout.String(), "診断: kind=policy; rule=[PLAN-P-01]; namespace=plan.p; count=1\n")
 		assert.Contains(t, stdout.String(), "conftest の stderr（1 行）は全文にあります")
@@ -2099,7 +2099,7 @@ func Test_ciRunPolicy(t *testing.T) {
 			tool, _ := fakeFlow(t, map[string]string{stepCIConftest + ".out": `[{"namespace":"plan.p","successes":1}]`, stepCIConftest + ".stderr": stderrText})
 			s := ciState{Root: "admin-identity", Out: fileWith(t, ""), JSON: fileWith(t, "{}")}
 			var stdout bytes.Buffer
-			require.NoError(t, ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &stdout, "tmp/ci-policy", policyDirWith(t, map[string]string{"p.rego": onePolicy}), fileWith(t, "{}"), fileWith(t, "{}"), []string{"plan.p"}))
+			require.NoError(t, ciRunPolicy(s, deps{tool: tool, stderr: &bytes.Buffer{}, root: t.TempDir()}, &stdout, "tmp/ci-policy", policySet{dir: policyDirWith(t, map[string]string{"p.rego": onePolicy}), decl: fileWith(t, "{}"), layer: fileWith(t, "{}"), namespaces: []string{"plan.p"}}))
 			if want == "" {
 				assert.NotContains(t, stdout.String(), "conftest の stderr")
 			} else {

@@ -125,6 +125,53 @@ func Test_command(t *testing.T) {
 	}
 }
 
+func Test_gitCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("git の段は git を起動する", func(t *testing.T) {
+		t.Parallel()
+		c := gitCommand(context.Background(), stepGitCatFile)
+		assert.Equal(t, []string{"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch"}, c.Args)
+	})
+
+	t.Run("git でない段は、起動できない道具として失敗する", func(t *testing.T) {
+		t.Parallel()
+		err := gitCommand(context.Background(), stepCallerIdentity).Run()
+		require.ErrorContains(t, err, "git の段ではありません: "+stepCallerIdentity)
+	})
+}
+
+func Test_awsCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("aws の段は aws を起動する", func(t *testing.T) {
+		t.Parallel()
+		c := awsCommand(context.Background(), stepListAliases, nil)
+		assert.Equal(t, []string{"aws", "kms", "list-aliases", "--output", "json"}, c.Args)
+	})
+
+	t.Run("aws でない段は、起動できない道具として失敗する", func(t *testing.T) {
+		t.Parallel()
+		err := awsCommand(context.Background(), stepGitCatFile, nil).Run()
+		require.ErrorContains(t, err, "aws の段ではありません: "+stepGitCatFile)
+	})
+}
+
+func Test_terraformCommand(t *testing.T) {
+	t.Parallel()
+
+	for step, want := range map[string][]string{
+		stepCIApply:    {"terraform", "apply"},
+		stepCIPlanHold: {"terraform", "plan", "-input=false", "-no-color", "-parallelism=1"},
+		stepLocalPlan:  {"terraform", "plan", "-lock=false", "-input=false", "-no-color"},
+	} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, terraformCommand(context.Background(), step).Args)
+		})
+	}
+}
+
 // requireBuilt は、コマンドの組み立てが通ったことを確かめる。道具が PATH に無い環境（tools のコンテナの aws）では、
 // exec が組み立てのときに探して見つからない失敗だけを持つので、それは組み立ての失敗としない。
 func requireBuilt(t *testing.T, c *exec.Cmd) {
