@@ -419,8 +419,9 @@ It owes an answer to **every** 3a question — either how it decided, or that th
 apply here.
 
 The plan is a written artifact, not a chat message, because Step 5 compares against it mechanically.
-Write it under the repo's gitignored `tmp/` (it may be a symlink to a directory outside the repo if
-the operator prefers). It must contain:
+Write it under the gitignored `tmp/`, a real directory inside the worktree. Do not make `tmp/` a symlink
+to a directory outside: a write outside the working directory raises a permission prompt, and an
+unattended run stops there. It must contain:
 
 | Section | Why it is required |
 | --- | --- |

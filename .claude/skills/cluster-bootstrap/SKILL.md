@@ -35,8 +35,8 @@ the next skill to read, and winds the cluster down at the end. Day-to-day runnin
 
 | Window | Reads first | Afterwards |
 | --- | --- | --- |
-| Lead | This skill (when setting up, growing, shrinking or closing) | Once setup is done, read `/cluster-lead` and run the cluster with it from then on. Read it again after every /compact |
-| Worker | `/cluster-worker` (right after the window starts, before the first task) | For each assignment, invoke the skill that owns the work (`/impl-issue`, `/commit`, `/submit-pr` and others) inside the flow of `/cluster-worker`. Read it again after every /compact |
+| Lead | This skill (when setting up, growing, shrinking or closing) | End setup by invoking `/cluster-lead` (1.8) and run the cluster with it from then on. Invoke it again after every /compact |
+| Worker | `/cluster-worker` (the startup line in 1.3 loads it, before the first task) | For each assignment, invoke the skill that owns the work (`/impl-issue`, `/commit`, `/submit-pr` and others) inside the flow of `/cluster-worker`. Read it again after every /compact |
 
 When a window starts working without reading its skill, its role boundaries fall back to the single-window defaults
 — and the single-window defaults are "ask the owner" and "go all the way to merge", both of which are wrong in a
@@ -51,7 +51,8 @@ cluster.
   fewer create serial waiting.
 - **Local load sets the ceiling** (one heavy check and one Codex run at a time per window. `/cluster-worker` §6).
 - The lead's attention (the merge queue and the signals) also limits the number.
-- The names are `統括` (the lead) and "worker<N>".
+- **Prefix window names with an abbreviation of the repository**: `<略称>-統括` for the lead and `<略称>-worker<N>` for a
+  worker. Several clusters can run on one machine, and bare names then collide. Inside a message, "worker<N>" is enough.
 
 ### 1.2 Where the lead works, and the workers' worktrees
 
@@ -76,14 +77,30 @@ git -C "$ROOT" worktree add --detach "$ROOT/.claude/worktrees/<name>" "origin/$B
 - Get the line's name from `make base-branch`. GitHub's default branch can lag behind.
 - Running `git fetch origin` across everything while a promotion is running can fail on the deployment branch ref
   with "cannot lock ref". Fetch only the lines you need.
+- **`tmp/` in each worktree is a real, gitignored directory inside that worktree.** Do not make it a symlink to somewhere
+  outside: a write outside the working directory raises a permission prompt, and with nobody there to answer it the
+  window stops. The check is in `/cluster-worker` §1.
 - A window under worktree isolation is blocked from `git worktree add`. Leave the isolation (ExitWorktree with keep)
   before running it, and when moving, enter with the path of EnterWorktree.
 
 ### 1.3 Starting the windows
 
 - **Start each session directly in the worktree root** (`AGENTS.md` *Commands to use*).
-- When the lead has no means of starting a window, ask the owner to start it. Put the request into a single command
-  (the worktree path and the first brief to paste).
+- **The owner starts each worker window by typing one line.** That line is all the lead asks of the owner; the lead sends
+  the first brief itself (1.5).
+
+  ```text
+  cd <worktree の絶対パス> && claude -n <略称>-worker<N> "/cluster-worker 統括: <統括の窓の名前>"
+  ```
+
+- **The line the owner typed is where trust starts.** A worker takes instructions only from the window named there
+  (`/cluster-worker` §1). So the lead does not start worker windows itself.
+- Do not write a second skill on the line. Only the first skill runs, and everything after it, a second slash command
+  included, becomes its argument.
+- **Send the first brief only after the window appears in the list and has answered that it loaded `/cluster-worker`.** If it
+  did not load, ask the owner to type the command inside the quotes in that window.
+- When restarting the lead's window, **close the old one first**. With two windows of the same name, matching by name means
+  nothing. If the lead's window name changes, only the owner can tell the workers, by typing the new name in each window.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
@@ -101,7 +118,7 @@ The lead sends one message to each worker it has started.
 
 ```text
 宛先: worker<N>
-1. 最初に /cluster-worker を読む。AGENTS.md を読む。
+1. AGENTS.md を読む（/cluster-worker は起動の行で読み込み済み）。
 2. 担当: <issue か作業> / worktree: <パス> / 分岐元: <線>
 3. 進め方: <impl-issue の4つのモードと Codex のモデル | 計画の承認の要否 | トリアージだけ>
 4. 所有者の常設の答え: <§2 の表のうち、所有者がこのクラスタで答えた行。無ければ「無し」>
@@ -118,6 +135,9 @@ The lead sends one message to each worker it has started.
   and send to that name. **When replying, use the from of the received message as the recipient, unchanged.**
 - Write so that the first line states the point. From a worker to the lead, start with
   `#<PR か issue の番号>（worker<N>）: <要件>`.
+- **The lead separates the owner's answers from its own judgment by heading**: `所有者の回答（日付）` over the owner's words
+  quoted unchanged, `統括の判断` over what the lead decided or added. `/cluster-worker` §4 owns the two headings and how a
+  worker treats each.
 - When a message does not arrive (the window is not in the list, or sending fails), ask the owner to paste the text
   into that window.
 - Use window names as recipients. On the other hand, **never write session names or IDs into the repository (PRs,
@@ -136,7 +156,12 @@ The lead keeps one record file (under `tmp/` in the lead's worktree; gitignored)
 | Decisions | Judgments made, and where they came from |
 | Owner's steps | Manual steps handed to the owner, and their results |
 
-Once setup is done, the lead reads `/cluster-lead` and starts running the cluster.
+### 1.8 Hand over to `/cluster-lead`
+
+After writing the assignments section of the ledger, the lead invokes `/cluster-lead` with the Skill tool. This is the last
+step of setup, and also the last step after growing or shrinking (§3). **Everything this skill defines — the ledger, the
+standing answers, the messaging between windows, the wind-down procedure — stays in force after the handover.** Only the
+setup procedure is over.
 
 ## 2. The owner's standing answers
 
@@ -186,6 +211,7 @@ change — only who answers, and when, changes.
 - **Growing**: repeat 1.2, 1.3 and 1.5 for each window you add. Add a row to the assignments section of the ledger.
 - **Shrinking**: wind down with §4. Hand the in-progress work to another window, or write the PR's state into the
   ledger before winding down.
+- End either one with 1.8.
 
 ## 4. Winding down (the lead's procedure)
 
@@ -200,7 +226,9 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
    `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, delete the
    compose network, report). The worker does not invoke this skill.
 4. On receiving the report, the lead removes that worker's worktree and branch from its own worktree. A worker is
-   inside its own worktree, so it cannot remove it itself.
+   inside its own worktree, so it cannot remove it itself. **Before removing, look at the reported copy with
+   `ls -A <写した先>`. If it is empty or missing, do not remove the worktree.** Remove only on `退避完了（<写した先>）` or
+   `保存対象なし`; any other report (waiting for permission, a failed copy) means the records are not safe yet.
 
    ```sh
    ROOT=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
@@ -212,7 +240,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 
    When `worktree remove` refuses with "modified or untracked files", check the contents with
    `git -C <worktree> status --short --ignored`. If all that remains is untracked tool workspaces (`.mise/` and the
-   like) and an already-copied `tmp/`, remove it with `--force`. If anything else remains, do not remove it; return it
+   like) and a `tmp/` whose copy you have checked as above, remove it with `--force`. If anything else remains, do not remove it; return it
    to the worker. When `branch -d` refuses with "not fully merged", it may only mean the branch is not in HEAD; confirm
    it is an ancestor of the line, then delete it with `-D`.
 5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes
@@ -220,7 +248,8 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
 
 ## Definition of Done
 
-- Each worker has a worktree and a first brief, and each window knows the next skill to read.
+- Each worker has a worktree and a first brief, and each window has loaded its skill (the lead `/cluster-lead`, each
+  worker `/cluster-worker`).
 - The lead's ledger has the assignments, standing answers, signals, decisions and owner's steps sections.
 - For each wound-down worktree, every window's answer, the copied records, and the worker's cleanup report are all in
   hand.
