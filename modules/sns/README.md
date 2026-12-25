@@ -1,127 +1,127 @@
 # sns
 
-暗号化した SNS の Topic と、その Topic Policy を持つ一般 module（ADR-0102 決定12・15）。呼び出し1回が、Topic 1つと Topic Policy 1文書を作る。Topic へ publish できるのは同じアカウントの AWS のサービスと、IAM で `sns:Publish` を与えた同じアカウントの role だけで、他のアカウントからの publish の口を持たない。
+A general module that holds an encrypted SNS Topic and its Topic Policy (ADR-0102 decisions 12 and 15). One call creates one Topic and one Topic Policy document. Only AWS services in the same account and roles in the same account granted `sns:Publish` through IAM can publish to the Topic, and it has no opening for publishing from other accounts.
 
-## 持つもの
+## What it owns
 
-| resource | 値 |
+| resource | Value |
 | --- | --- |
-| `aws_sns_topic` | 標準の Topic（FIFO ではない）、customer managed key での暗号化、署名 v2（SHA256）、`tracing_config = "PassThrough"`。inline の `policy`・`delivery_policy`・`display_name`・配送状況のログの role・tag を持たない |
-| `aws_sns_topic_policy` | 下の文書 |
+| `aws_sns_topic` | A standard Topic (not FIFO), encryption with a customer managed key, signature v2 (SHA256), `tracing_config = "PassThrough"`. It has no inline `policy`, `delivery_policy`, `display_name`, delivery status logging role or tags |
+| `aws_sns_topic_policy` | The document below |
 
-| 入力 | 意味 |
+| Input | Meaning |
 | --- | --- |
-| `name` | Topic の名前。英数字・`_`・`-` だけで 1-256 文字（FIFO の `.fifo` を受けない）。前半 `<project>-<env>-<purpose>` は呼び出す usecase が組み、その形は usecase のテストで固定する |
-| `kms_key_arn` | 暗号化に使う鍵の ARN。鍵の ARN だけを受け、alias の ARN・`alias/aws/sns`・多リージョンの鍵を受けない。Topic と同じ partition・リージョン・アカウントの鍵だけを受ける（鍵の ARN が plan で決まれば plan で、決まらなければ apply で落ちる） |
-| `publishers` | Topic へ publish する同じアカウントの AWS のサービス。`budgets`・`cloudwatch`・`costalerts`・`events` から選ぶ。空を受ける（role だけが publish する Topic） |
-| `publisher_name_prefix` | Topic へ通知できる送り手（CloudWatch の alarm、EventBridge の rule、Budgets の budget）の名前の接頭辞（呼び出す usecase は `<project>-` を渡す）。英数字・`_`・`-` だけで `-` で終わる 63 文字以下（rule の名前の上限 64 文字に、接頭辞のほかの1文字以上を残す）。`publishers` に `budgets`・`cloudwatch`・`events` のどれかを含むときは必須で、含まないときは渡さない（precondition）。`costalerts` は名前で限らない。Policy Test は、Topic の名前の先頭の要素（`<project>`）に `-` を続けた値を求める |
+| `name` | The Topic name. 1-256 characters of alphanumerics, `_` and `-` only (FIFO `.fifo` is not accepted). The calling usecase builds the first half `<project>-<env>-<purpose>`, and the usecase's tests pin its shape |
+| `kms_key_arn` | The ARN of the key used for encryption. It accepts only a key ARN, and does not accept alias ARNs, `alias/aws/sns` or multi-Region keys. Only a key in the same partition, Region and account as the Topic is accepted (it fails at plan if the key ARN is known at plan, otherwise at apply) |
+| `publishers` | AWS services in the same account that publish to the Topic. Chosen from `budgets`, `cloudwatch`, `costalerts` and `events`. Empty is accepted (a Topic that only roles publish to) |
+| `publisher_name_prefix` | The name prefix of senders (CloudWatch alarms, EventBridge rules, Budgets budgets) allowed to notify the Topic (the calling usecase passes `<project>-`). 63 characters or fewer of alphanumerics, `_` and `-` only, ending with `-` (leaving at least one character besides the prefix within the rule name limit of 64 characters). It is required when `publishers` includes any of `budgets`, `cloudwatch` or `events`, and is not passed when it does not (precondition). `costalerts` is not limited by name. The Policy Test requires the value to be the first element of the Topic name (`<project>`) followed by `-` |
 
-| 出力 | 使う側 |
+| Output | Consumer |
 | --- | --- |
-| `topic_arn` | 送り手（alarm の通知先、EventBridge の rule と Scheduler の target、Budgets と Cost Anomaly Detection の通知先）、購読する側、role の IAM の `sns:Publish` の Resource。partition・リージョン・アカウントと `name` から組むので、作成の plan でも値が決まる（`conftest/plan` が作成の plan で宛先を読める）。送り手が既定の Topic Policy の間に Topic を使わないよう、Topic Policy の置き換えの後に決まる（`depends_on`） |
+| `topic_arn` | Senders (alarm notification targets, EventBridge rule and Scheduler targets, Budgets and Cost Anomaly Detection notification targets), subscribers, and the Resource of `sns:Publish` in role IAM. It is built from the partition, Region, account and `name`, so its value is known even in the creation plan (`conftest/plan` can read the destination in the creation plan). It is resolved after the Topic Policy is replaced (`depends_on`), so that senders do not use the Topic while it has the default Topic Policy |
 
-鍵の Key Policy は `modules/kms` が持つ。呼び出す usecase は、同じ `name` と `publishers` を `modules/kms` の `users.services.sns` へ、publish する role を `users.roles[*]`（`via = "sns"`、`topics` に `name`）へ渡す。Topic の暗号化に要る鍵の許可は、Topic を暗号化する SNS ではなく、publish する側（サービス principal と role）に要る（Amazon SNS Developer Guide「Managing Amazon SNS encryption keys and costs」）。
+`modules/kms` holds the key's Key Policy. The calling usecase passes the same `name` and `publishers` to `users.services.sns` of `modules/kms`, and the publishing roles to `users.roles[*]` (`via = "sns"`, with `name` in `topics`). The key permissions required for Topic encryption are needed by the publishing side (service principals and roles), not by SNS, which encrypts the Topic (Amazon SNS Developer Guide "Managing Amazon SNS encryption keys and costs").
 
-### Topic Policy の文書
+### Topic Policy document
 
-文書は、テストが mock の下で中身を確かめられるよう `jsonencode` で組む。`Resource` は module が `name` から組む Topic の ARN で、plan で決まる。`publishers` に無いサービスの文は出さない。
+The document is built with `jsonencode` so that tests can check its contents under mocks. `Resource` is the Topic ARN the module builds from `name`, and is known at plan. No statement is emitted for a service not in `publishers`.
 
 | Sid | Effect | Principal | Action | Condition |
 | --- | --- | --- | --- | --- |
 | `DenyInsecureTransport` | Deny | `"*"` | `sns:Publish` | `Bool aws:SecureTransport = "false"` |
-| `DenyBudgetsPublishFromOtherBudgets`（`budgets` を含むとき） | Deny | `budgets.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:budgets::<account>:budget/<publisher_name_prefix>*`（Topic と同じアカウント。budget の ARN はリージョンを持たない） |
-| `DenyCloudWatchPublishFromOtherAlarms`（`cloudwatch` を含むとき） | Deny | `cloudwatch.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:cloudwatch:<region>:<account>:alarm:<publisher_name_prefix>*`（Topic と同じリージョンとアカウント） |
-| `DenyEventsPublishFromOtherRules`（`events` を含むとき） | Deny | `events.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:events:<region>:<account>:rule/<publisher_name_prefix>*`（Topic と同じリージョンとアカウント） |
-| `AllowBudgetsPublish` | Allow | `budgets.amazonaws.com` | `sns:Publish` | `StringEquals aws:SourceAccount` に Topic のアカウント |
-| `AllowCloudWatchPublish` | Allow | `cloudwatch.amazonaws.com` | 同上 | 同上 |
-| `AllowCostAlertsPublish` | Allow | `costalerts.amazonaws.com`（Cost Anomaly Detection） | 同上 | 同上 |
-| `AllowEventsPublish` | Allow | `events.amazonaws.com` | 同上 | 同上 |
+| `DenyBudgetsPublishFromOtherBudgets` (when `budgets` is included) | Deny | `budgets.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:budgets::<account>:budget/<publisher_name_prefix>*` (the same account as the Topic. Budget ARNs have no Region) |
+| `DenyCloudWatchPublishFromOtherAlarms` (when `cloudwatch` is included) | Deny | `cloudwatch.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:cloudwatch:<region>:<account>:alarm:<publisher_name_prefix>*` (the same Region and account as the Topic) |
+| `DenyEventsPublishFromOtherRules` (when `events` is included) | Deny | `events.amazonaws.com` | `sns:Publish` | `ArnNotLike aws:SourceArn = arn:<partition>:events:<region>:<account>:rule/<publisher_name_prefix>*` (the same Region and account as the Topic) |
+| `AllowBudgetsPublish` | Allow | `budgets.amazonaws.com` | `sns:Publish` | `StringEquals aws:SourceAccount` set to the Topic's account |
+| `AllowCloudWatchPublish` | Allow | `cloudwatch.amazonaws.com` | Same as above | Same as above |
+| `AllowCostAlertsPublish` | Allow | `costalerts.amazonaws.com` (Cost Anomaly Detection) | Same as above | Same as above |
+| `AllowEventsPublish` | Allow | `events.amazonaws.com` | Same as above | Same as above |
 
-IAM の role の `sns:Publish` は Topic Policy に書かない。同じアカウントの IAM の主体は、identity policy の許可だけで publish できる。Topic Policy の Allow は、サービス principal だけになる。
+`sns:Publish` for IAM roles is not written in the Topic Policy. IAM principals in the same account can publish with the identity policy's permission alone. The Allows in the Topic Policy are for service principals only.
 
-## まだ持たないもの
+## What it does not own yet
 
-ほかは、それを使う消費者が着手するときに、同じ形（入力の値か属性と、その文）で足す。
+Everything else is added in the same shape (an input value or attribute, and its statement) when the consumer that uses it starts.
 
-| 足すもの | 足す消費者 |
+| What to add | Consumer that adds it |
 | --- | --- |
-| SQS 宛の subscription と、その DLQ（`redrive_policy`） | realtime-delivery（[Tomy-ch/terraform-aws-service-boilerplate#47](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/47)）・email-delivery（[Tomy-ch/terraform-aws-service-boilerplate#48](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/48)） |
-| SES の configuration set からの publish | email-delivery（[Tomy-ch/terraform-aws-service-boilerplate#48](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/48)） |
-| `sms-voice` と platform application の送信 | sms-push-delivery（[Tomy-ch/terraform-aws-service-boilerplate#50](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/50)） |
-| email・https の subscription | 要る消費者。未確認の subscription は destroy で AWS に残り（AWS Provider の `aws_sns_topic_subscription` の NOTE）、届くことと購読が続くことを検査する手段を持たない |
-| 配送状況のログ（`*_failure_feedback_role_arn` と、その role） | 要る消費者。経路の死活は ops-notification の毎日の心拍が見る |
-| us-east-1 など別の region の Topic | その region の Topic を要る消費者が `internal/` に持つ。この module は呼ばれた provider の region に Topic を作り、`region` の入力を持たない（[ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md) 決定2）。us-east-1 の通知の Topic は `ops-notification` が持つ |
+| Subscriptions to SQS and their DLQ (`redrive_policy`) | realtime-delivery ([Tomy-ch/terraform-aws-service-boilerplate#47](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/47)), email-delivery ([Tomy-ch/terraform-aws-service-boilerplate#48](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/48)) |
+| Publishing from SES configuration sets | email-delivery ([Tomy-ch/terraform-aws-service-boilerplate#48](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/48)) |
+| Sending to `sms-voice` and platform applications | sms-push-delivery ([Tomy-ch/terraform-aws-service-boilerplate#50](https://github.com/Tomy-ch/terraform-aws-service-boilerplate/issues/50)) |
+| email and https subscriptions | The consumer that needs them. Unconfirmed subscriptions remain in AWS on destroy (the NOTE of `aws_sns_topic_subscription` in the AWS Provider), and there is no means to check delivery and continued subscription |
+| Delivery status logging (`*_failure_feedback_role_arn` and its role) | The consumer that needs it. The daily heartbeat of ops-notification checks the liveness of the path |
+| Topics in another region such as us-east-1 | The consumer that needs a Topic in that region holds it in `internal/`. This module creates the Topic in the region of the provider it is called with, and has no `region` input ([ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md) decision 2). `ops-notification` holds the us-east-1 notification Topic |
 
-## 持たないもの
+## What it does not own
 
-- message data protection policy（`aws_sns_topic_data_protection_policy`）: 2026-04-30 から新規の顧客に提供されない（Amazon SNS「message data protection availability change」）。通知の本文に機微な値を載せないことは、送り手の責務である
-- 他のアカウントからの publish: Topic は各アカウントに置き、アカウントを越えて送らない
-- FIFO の Topic
+- message data protection policy (`aws_sns_topic_data_protection_policy`): it is not offered to new customers from 2026-04-30 (Amazon SNS "message data protection availability change"). Keeping sensitive values out of notification bodies is the sender's responsibility
+- Publishing from other accounts: a Topic is placed in each account, and nothing is sent across accounts
+- FIFO Topics
 
-## 保証しないもの
+## What it does not guarantee
 
-- 入力から導いた値（Topic の固定値、Topic Policy の文書、validation と precondition、出力）は `tests/` が mock の plan と apply で見る。Unit Test に属する（ADR-0501 決定9）。`aws_sns_topic` の inline の `policy` を書かないことは、mock の plan で値が決まらないのでテストが見ていない
-- Topic Policy の文書の security invariant（TLS の Deny、Allow の Principal がサービス principal であること、Allow の Action が `sns:Publish` だけであること、条件が自アカウントの固定値であること、Topic ごとに Topic Policy が1つであること、CloudWatch・EventBridge・Budgets のそれぞれを許すなら、Topic の名前の先頭の要素（project）に `-` を続けた接頭辞の外の alarm・rule・budget を拒む Deny を、その送り手の主体の Deny としてちょうど1つ持つこと（`PLAN-SNS-06`））は、`conftest/plan` の `plan.sns_topic_policy`（`PLAN-SNS-*`）が `ops-notification` の reference の root の plan で見る。inline の `policy` を書かないことは `plan.input`（`PLAN-INPUT-09`）が、Topic の削除と置換を拒むことは `plan.stateful_protection` が見る
-- Topic Policy と鍵の Key Policy が同じ送り手を名指すことは、module の境界の外（呼び出す usecase が同じ値を両方へ渡す）である。`ops-notification` の分は `plan.ops_notification`（`PLAN-NOTIFY-01`）が見る
-- Topic へ通知する alarm の名前が Deny の接頭辞で始まることは、`plan.metric_alarm_actions`（`PLAN-ALARM-02`）が、その名前空間を掛ける workload root（security・log-archive）の実 plan で、同じ plan に Topic Policy が在る alarm について見る。同じ plan に宛先の Topic が在る（作成の plan では名前で見分ける）のに、その Topic Policy から CloudWatch の Deny の接頭辞を読めなければ落とす。ほかの root の alarm と、Topic を別の root に持つ alarm は見ない
-- Topic へ通知する budget の名前と、Topic を宛先に持つ EventBridge の target の rule の名前が、それぞれの送り手の Deny の接頭辞で始まることは、`plan.sns_sender_names`（`PLAN-SNSNAME-01`・`02`）が、同じ plan に Topic Policy が在る budget と target について、すべての workload root の CI の実 plan で見る。照らすのは同じ plan のファイルの Topic Policy だけで、同じ plan に宛先の Topic が在るのに、その Topic Policy からその送り手の Deny の接頭辞を読めなければ落とす。Topic を別の root に持つ送り手は見ない。Deny の `rule/<prefix>*` の `*` は `/` をまたぐので、Topic Policy だけでは別の event bus の rule（`rule/<bus>/<name>`）の名前を限れない。同じ plan の target を default の bus に限るのは `PLAN-SNSNAME-02` である
-- `aws_sns_topic_policy` を destroy すると、Provider は既定の Topic Policy（`Principal {"AWS":"*"}` と `AWS:SourceOwner` で `SNS:Publish`・`SNS:Subscribe`・`SNS:SetTopicAttributes` などを許す文書）を書き戻す（AWS Provider の `internal/service/sns/topic_policy.go`）。Topic の作成から Topic Policy の置き換えまでの間も、Topic は既定の Topic Policy を持つ。`topic_arn` の `depends_on` が送り手を置き換えの後に作らせることは、mock の plan と apply には順序が現れないので、どのテストも見ていない
-- 次は実際の AWS で確かめていない
-  - CloudWatch・EventBridge・Budgets・Cost Anomaly Detection と、EventBridge Scheduler の role からの publish が、Topic Policy と鍵の Key Policy で拒まれないこと
-  - TLS でない publish が拒まれること
-  - Security Hub の SNS.4 が、この Topic Policy を公開アクセスを許さないと判定すること。固定値だけの条件は非公開とみなされる（AWS Config `sns-topic-no-public-access`）が、Deny の `Principal "*"` の扱いは文書から読み切れていない
-- CloudWatch の Deny が見るのは alarm の名前だけである。接頭辞で始まる名前の alarm を作れる主体は、Topic へ通知できる。名前が ASCII でない alarm は、公式の文書が `aws:SourceArn` を使わず `aws:SourceAccount` だけで限るよう述べる場合で、この Deny に拒まれうる（Amazon CloudWatch User Guide「Notifying users on alarm changes」の Preventing confused deputy security issues）
-- CloudWatch が publish の要求に alarm の ARN を `aws:SourceArn` として載せることは、文書の字面（"The value of aws:SourceArn must be the ARN of the alarm that is sending notifications."）だけで、実際の AWS では確かめていない。載らなければ、否定の演算子が真になり、Deny が正しい alarm の通知まで拒む
-- Budgets と EventBridge が publish の要求に `aws:SourceArn` を載せることと、その形（`arn:<partition>:budgets::<account>:budget/<name>` と `arn:<partition>:events:<region>:<account>:rule/<name>`）は、どちらの文書も示しておらず、暗号化した Topic（Key Policy は modules/kms の形）へ送るときを含めて、実際の AWS で確かめる検査を持たない。載らなければ、否定の演算子が真になり、Deny が正しい通知まで拒む
-- Deny が見るのは budget と rule の名前だけである。接頭辞で始まる名前の budget や rule を作れる主体は、Topic へ通知できる
-- Security Hub の SNS.4 が、CloudWatch の Deny（`ArnNotLike` のワイルドカード）を持つ Topic Policy を公開アクセスを許さないと判定すること。SNS.4 は "doesn't evaluate policy conditions that use wildcard characters or variables" と書き、Allow の条件は固定値のままだが、Deny の扱いは文書から読み切れていない。security への昇格の後に、security の ops-notification の Topic の SNS.4 の所見を読んで確かめる
-- `aws` 以外の partition でのサービス principal の値は確かめていない
-- Security の4つの道具の所見と、その抑止の理由と撤回条件は、`main.tf` と `policy.tf` の先頭が持つ
+- `tests/` checks values derived from inputs (the Topic's fixed values, the Topic Policy document, validations and preconditions, outputs) with mock plan and apply. They belong to Unit Test (ADR-0501 decision 9). Not writing the inline `policy` of `aws_sns_topic` is not checked by tests, because its value is not known in the mock plan
+- `plan.sns_topic_policy` (`PLAN-SNS-*`) of `conftest/plan` checks the security invariants of the Topic Policy document on the plan of the `ops-notification` reference root: the TLS Deny, that Allow Principals are service principals, that Allow Actions are only `sns:Publish`, that conditions are fixed values of the own account, that there is one Topic Policy per Topic, and that when CloudWatch, EventBridge or Budgets is allowed, there is exactly one Deny for that sender principal rejecting alarms, rules and budgets outside the prefix formed by the first element of the Topic name (project) followed by `-` (`PLAN-SNS-06`). `plan.input` (`PLAN-INPUT-09`) checks that the inline `policy` is not written, and `plan.stateful_protection` checks that deleting and replacing the Topic is rejected
+- That the Topic Policy and the key's Key Policy name the same senders is outside the module boundary (the calling usecase passes the same values to both). For `ops-notification`, `plan.ops_notification` (`PLAN-NOTIFY-01`) checks it
+- `plan.metric_alarm_actions` (`PLAN-ALARM-02`) checks that the names of alarms notifying the Topic start with the Deny prefix, on the real plans of the workload roots that apply that namespace (security, log-archive), for alarms whose Topic Policy is in the same plan. It fails when the destination Topic is in the same plan (identified by name in a creation plan) but the CloudWatch Deny prefix cannot be read from its Topic Policy. It does not check alarms of other roots or alarms whose Topic is held in another root
+- `plan.sns_sender_names` (`PLAN-SNSNAME-01`, `02`) checks that the names of budgets notifying the Topic and the names of rules of EventBridge targets that have the Topic as destination start with the respective sender's Deny prefix, on the CI real plans of every workload root, for budgets and targets whose Topic Policy is in the same plan. It compares only against the Topic Policy in the same plan file, and fails when the destination Topic is in the same plan but that sender's Deny prefix cannot be read from its Topic Policy. It does not check senders whose Topic is held in another root. The `*` in the Deny's `rule/<prefix>*` spans `/`, so the Topic Policy alone cannot limit names of rules on another event bus (`rule/<bus>/<name>`). `PLAN-SNSNAME-02` limits targets in the same plan to the default bus
+- When `aws_sns_topic_policy` is destroyed, the Provider writes back the default Topic Policy (a document that allows `SNS:Publish`, `SNS:Subscribe`, `SNS:SetTopicAttributes` and others with `Principal {"AWS":"*"}` and `AWS:SourceOwner`) (`internal/service/sns/topic_policy.go` of the AWS Provider). Between Topic creation and Topic Policy replacement, the Topic also has the default Topic Policy. No test checks that the `depends_on` of `topic_arn` makes senders be created after the replacement, because order does not appear in mock plan and apply
+- The following have not been confirmed against real AWS
+  - That publishing from CloudWatch, EventBridge, Budgets, Cost Anomaly Detection and EventBridge Scheduler roles is not rejected by the Topic Policy and the key's Key Policy
+  - That publishing not over TLS is rejected
+  - That Security Hub SNS.4 judges this Topic Policy as not allowing public access. Conditions with only fixed values are considered non-public (AWS Config `sns-topic-no-public-access`), but the treatment of `Principal "*"` in a Deny could not be fully determined from the documentation
+- The CloudWatch Deny looks only at the alarm name. A principal that can create an alarm whose name starts with the prefix can notify the Topic. Alarms with non-ASCII names are a case in which the official documentation says to limit with `aws:SourceAccount` alone without `aws:SourceArn`, and they can be rejected by this Deny (Preventing confused deputy security issues in Amazon CloudWatch User Guide "Notifying users on alarm changes")
+- That CloudWatch puts the alarm ARN in publish requests as `aws:SourceArn` rests only on the wording of the documentation ("The value of aws:SourceArn must be the ARN of the alarm that is sending notifications.") and has not been confirmed against real AWS. If it is absent, the negated operator evaluates true and the Deny rejects even notifications from legitimate alarms
+- Neither documentation shows that Budgets and EventBridge put `aws:SourceArn` in publish requests, or its form (`arn:<partition>:budgets::<account>:budget/<name>` and `arn:<partition>:events:<region>:<account>:rule/<name>`), and there is no check confirming it against real AWS, including when sending to an encrypted Topic (Key Policy in the modules/kms shape). If it is absent, the negated operator evaluates true and the Deny rejects even legitimate notifications
+- The Deny looks only at budget and rule names. A principal that can create a budget or rule whose name starts with the prefix can notify the Topic
+- That Security Hub SNS.4 judges a Topic Policy with the CloudWatch Deny (a wildcard in `ArnNotLike`) as not allowing public access. SNS.4 says it "doesn't evaluate policy conditions that use wildcard characters or variables", and the Allow conditions remain fixed values, but the treatment of the Deny could not be fully determined from the documentation. After promotion to security, confirm it by reading the SNS.4 finding for security's ops-notification Topic
+- Service principal values in partitions other than `aws` have not been confirmed
+- The findings of the four Security tools, and the reasons and withdrawal conditions of their suppressions, are held at the top of `main.tf` and `policy.tf`
 
-## 版
+## Versions
 
-- AWS Provider の下限は、この module が使う引数と振る舞いから導いた版を `versions.tf` が宣言する（ADR-0205 決定7）。使う引数と振る舞いは、どれも 6.x の最初の版から在る。テストに使う版は `providers/` の正本が持つ
-- Terraform は `>= 1.7.0, < 2.0.0`。下限はテストが使う `mock_provider` の要求である
+- `versions.tf` declares the AWS Provider lower bound derived from the arguments and behavior this module uses (ADR-0205 decision 7). Every argument and behavior used exists since the first 6.x release. The canonical in `providers/` holds the version used for tests
+- Terraform is `>= 1.7.0, < 2.0.0`. The lower bound is the requirement of `mock_provider`, which the tests use
 
-## 公式実装の参照（ADR-0206 決定7・8）
+## Official implementation reference (ADR-0206 decisions 7 and 8)
 
-参照日: 2026-11-19、AWS Provider v6.70.0
+Reference date: 2026-11-19, AWS Provider v6.70.0
 
-- AWS / HashiCorp が publisher の SNS の Registry module は見つからなかった（`https://registry.terraform.io/v1/modules/search?q=sns&provider=aws&limit=50` の結果に namespace `aws-ia`・`hashicorp`・`aws`・`aws-samples` が無い）
-- 参照した一次資料: AWS Provider v6.70.0 の `aws_sns_topic`・`aws_sns_topic_policy`・`aws_sns_topic_subscription` の文書と `internal/service/sns/topic_policy.go`、Amazon SNS Developer Guide（[Managing Amazon SNS encryption keys and costs](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html)、[Setting up Amazon SNS topic encryption](https://docs.aws.amazon.com/sns/latest/dg/sns-enable-encryption-for-topic.html)、[Amazon SNS security best practices](https://docs.aws.amazon.com/sns/latest/dg/sns-security-best-practices.html)、[Verifying the signatures of Amazon SNS messages](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html)、[Amazon SNS message data protection availability change](https://docs.aws.amazon.com/sns/latest/dg/sns-message-data-protection-availability-change.html)）、Amazon CloudWatch User Guide（[Notifying users on alarm changes](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Notify_Users_Alarm_Changes.html)）、Amazon EventBridge User Guide（[Using resource-based policies](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-use-resource-based.html)）、AWS Cost Management（[Creating an Amazon SNS topic for budget notifications](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-sns-policy.html)、[Creating an Amazon SNS topic for anomaly notifications](https://docs.aws.amazon.com/cost-management/latest/userguide/ad-SNS.html)）、AWS Security Hub（[controls for Amazon SNS](https://docs.aws.amazon.com/securityhub/latest/userguide/sns-controls.html)）、AWS Config（[sns-topic-no-public-access](https://docs.aws.amazon.com/config/latest/developerguide/sns-topic-no-public-access.html)）
+- No SNS Registry module published by AWS / HashiCorp was found (the results of `https://registry.terraform.io/v1/modules/search?q=sns&provider=aws&limit=50` contain no namespace `aws-ia`, `hashicorp`, `aws` or `aws-samples`)
+- Primary sources referenced: the documentation of `aws_sns_topic`, `aws_sns_topic_policy` and `aws_sns_topic_subscription` and `internal/service/sns/topic_policy.go` in AWS Provider v6.70.0; the Amazon SNS Developer Guide ([Managing Amazon SNS encryption keys and costs](https://docs.aws.amazon.com/sns/latest/dg/sns-key-management.html), [Setting up Amazon SNS topic encryption](https://docs.aws.amazon.com/sns/latest/dg/sns-enable-encryption-for-topic.html), [Amazon SNS security best practices](https://docs.aws.amazon.com/sns/latest/dg/sns-security-best-practices.html), [Verifying the signatures of Amazon SNS messages](https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html), [Amazon SNS message data protection availability change](https://docs.aws.amazon.com/sns/latest/dg/sns-message-data-protection-availability-change.html)); the Amazon CloudWatch User Guide ([Notifying users on alarm changes](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/Notify_Users_Alarm_Changes.html)); the Amazon EventBridge User Guide ([Using resource-based policies](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-use-resource-based.html)); AWS Cost Management ([Creating an Amazon SNS topic for budget notifications](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-sns-policy.html), [Creating an Amazon SNS topic for anomaly notifications](https://docs.aws.amazon.com/cost-management/latest/userguide/ad-SNS.html)); AWS Security Hub ([controls for Amazon SNS](https://docs.aws.amazon.com/securityhub/latest/userguide/sns-controls.html)); AWS Config ([sns-topic-no-public-access](https://docs.aws.amazon.com/config/latest/developerguide/sns-topic-no-public-access.html))
 
-照らした Security Hub のコントロール:
+Security Hub controls compared against:
 
-| コントロール | この module の扱い |
+| Control | How this module treats it |
 | --- | --- |
-| SNS.4（AWS Foundational Security Best Practices。Topic Policy が公開アクセスを許さない） | `Principal "*"` の Allow を出さず、Allow の条件を固定値だけにする |
-| SNS.1（KMS での保存時の暗号化。AWS 管理鍵でも満たす） | customer managed key を必須にする。コントロールより強い側である |
-| SNS.3（tag） | tag を持たない。tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。SNS.3 は AWS Foundational Security Best Practices の標準に入らない。CIS AWS Foundations Benchmark の SNS の項目は確かめていない |
+| SNS.4 (AWS Foundational Security Best Practices. The Topic Policy does not allow public access) | Emit no Allow with `Principal "*"`, and make Allow conditions fixed values only |
+| SNS.1 (encryption at rest with KMS. An AWS managed key also satisfies it) | A customer managed key is required. This is stronger than the control |
+| SNS.3 (tags) | It has no tags. Tags are attached only through the common single input (ADR-0204 decision 5). SNS.3 is not part of the AWS Foundational Security Best Practices standard. The SNS items of the CIS AWS Foundations Benchmark have not been confirmed |
 
-採用した知見:
+Adopted findings:
 
-- AWS のサービスが publish する Topic は customer managed key で暗号化し、publish する側に `kms:GenerateDataKey*`・`kms:Decrypt` を許す（鍵の側は `modules/kms`）
-- TLS でない publish を拒む Deny（Amazon SNS security best practices の例と同じ形）
-- 署名 v2（SHA256）。API の既定は v1（SHA1）
-- `Principal "*"` の Allow を置かない。サービス principal の許可は `aws:SourceAccount` で限る（`aws:SourceOwner` は使わない）
-- Topic Policy は `aws_sns_topic_policy` で持ち、inline の `policy` と併用しない
-- CloudWatch・EventBridge・Budgets の送り手を、名前が `publisher_name_prefix` で始まる alarm・rule・budget に限る。限定は Allow でなく、`ArnNotLike aws:SourceArn` の Deny で持つ（下の「公式推奨からの逸脱」）
-- Cost Anomaly Detection（`costalerts.amazonaws.com`）は、AWS Cost Management User Guide の例のとおり `aws:SourceAccount` だけで限る。特定の subscription に限る `aws:SourceArn` は、送り手の subscription を Topic の側が知らないので置かない
+- Encrypt Topics that AWS services publish to with a customer managed key, and allow `kms:GenerateDataKey*` and `kms:Decrypt` to the publishing side (the key side is `modules/kms`)
+- A Deny rejecting publishing not over TLS (the same shape as the example in Amazon SNS security best practices)
+- Signature v2 (SHA256). The API default is v1 (SHA1)
+- Place no Allow with `Principal "*"`. Limit service principal permissions with `aws:SourceAccount` (do not use `aws:SourceOwner`)
+- Hold the Topic Policy in `aws_sns_topic_policy`, and do not use it together with the inline `policy`
+- Limit CloudWatch, EventBridge and Budgets senders to alarms, rules and budgets whose names start with `publisher_name_prefix`. The limitation is held not in the Allow but in a Deny with `ArnNotLike aws:SourceArn` ("Deviations from official recommendations" below)
+- Limit Cost Anomaly Detection (`costalerts.amazonaws.com`) with `aws:SourceAccount` alone, as in the example in the AWS Cost Management User Guide. An `aws:SourceArn` limiting to a specific subscription is not placed, because the Topic side does not know the sender's subscription
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- CloudWatch と Budgets の例の `ArnLike aws:SourceArn` のワイルドカード: 下の「公式推奨からの逸脱」
-- EventBridge の例の、条件の無い Allow: 下の「公式推奨からの逸脱」
-- `alias/aws/sns`（AWS 管理鍵）: Key Policy を変えられず、AWS のサービスの publisher に鍵の許可を与えられない
-- `aws_iam_policy_document`: mock の下で文書を確かめられない
-- TLS の Deny を `sns:*` に広げる: 公式の例は `sns:Publish` で、広げる根拠を一次資料で持てない
+- The `ArnLike aws:SourceArn` wildcard in the CloudWatch and Budgets examples: "Deviations from official recommendations" below
+- The Allow without a condition in the EventBridge example: "Deviations from official recommendations" below
+- `alias/aws/sns` (AWS managed key): its Key Policy cannot be changed, and key permissions cannot be granted to AWS service publishers
+- `aws_iam_policy_document`: the document cannot be checked under mocks
+- Widening the TLS Deny to `sns:*`: the official example uses `sns:Publish`, and no primary source supports widening it
 
-## 公式推奨からの逸脱（ADR-0207 決定11）
+## Deviations from official recommendations (ADR-0207 decision 11)
 
-この module を使うすべてのユースケースが、次の逸脱を引き継ぐ。
+Every use case that uses this module inherits the following deviations.
 
-| 対象 | 理由 | 由来 | 影響（security / availability / cost） | 代替案 | 見直し条件 |
+| Target | Reason | Origin | Impact (security / availability / cost) | Alternative | Review condition |
 | --- | --- | --- | --- | --- | --- |
-| CloudWatch の Allow に、例の `ArnLike aws:SourceArn`（`arn:<partition>:cloudwatch:<region>:<account>:alarm:*`）を置かず、`aws:SourceAccount` の固定値だけで許す。alarm の名前の限定は、`ArnNotLike aws:SourceArn`（`…:alarm:<publisher_name_prefix>*`）の Deny で持つ | 例のワイルドカードの ARN は `aws:SourceAccount` と同じ範囲（アカウントのすべての alarm）しか限らない。Security Hub SNS.4 の規則（AWS Config `sns-topic-no-public-access`）は、固定値だけで許す policy を非公開とみなし、ワイルドカードを含む条件をそうみなさない。名前で限ると接頭辞の外の alarm からの偽の通知を拒めるが、Allow の条件に置くと SNS.4 が PASSED にならないので、Deny に置く（#956） | ユースケースの制約ではなく、この module の判断。鍵の側の同じ判断は `modules/kms/README.md` が持つ | security は、例より強まる（接頭辞の外の alarm を拒む）。availability は、CloudWatch が `aws:SourceArn` を載せないなら、Deny が正しい通知まで拒む（上の「保証しないもの」）。cost は変わらない | 例のとおり Allow に `ArnLike aws:SourceArn` を置く（SNS.4 が PASSED にならない）。Deny を置かない（接頭辞の外の alarm からの偽の通知を拒めない） | 実環境で、CloudWatch の通知が `aws:SourceArn` で拒まれたと分かったとき。SNS.4 が Deny を持つ Topic Policy を FAILED にしたとき。AWS が例か SNS.4 の規則を改めたとき。AWS Provider の major 更新時（ADR-0206 決定12） |
-| Budgets の Allow に、例の `ArnLike aws:SourceArn`（`arn:<partition>:budgets::<account>:*`）を置かず、`aws:SourceAccount` の固定値だけで限る。budget の名前の限定は、`ArnNotLike aws:SourceArn`（`…:budget/<publisher_name_prefix>*`）の Deny で持つ | ワイルドカードの ARN は `aws:SourceAccount` と同じ範囲（アカウントのすべての budget）しか限らない。SNS.4 は、ワイルドカードを含む条件の Allow を非公開とみなさない。文書は budget の名前を含む ARN の形を示さない。載る値は実際の AWS で確かめていない（上の「保証しないもの」） | ユースケースの制約ではなく、この module の判断。鍵の側の同じ判断は `modules/kms/README.md` が持つ | security は、例より強まる（接頭辞の外の budget を拒む）。availability は、Budgets が `aws:SourceArn` を載せないなら、Deny が正しい通知まで拒む（上の「保証しないもの」）。cost は変わらない | 例のとおり `ArnLike aws:SourceArn` を足す（SNS.4 が PASSED にならない）。Deny を置かない（接頭辞の外の budget からの通知を拒めない） | 実環境で、Budgets の通知が `aws:SourceArn` で拒まれたと分かったとき。AWS が例か SNS.4 の規則を改めたとき。AWS Provider の major 更新時（ADR-0206 決定12） |
-| EventBridge の Allow に、例に無い `aws:SourceAccount` の固定値の条件を置き、rule の名前の限定を `ArnNotLike aws:SourceArn`（`…:rule/<publisher_name_prefix>*`）の Deny で持つ | 例の条件の無い Allow は、サービス principal の要求元を限らない。Security Hub SNS.4 の規則（AWS Config `sns-topic-no-public-access`）は、条件の無いサービス principal の Allow を公開とみなしうる。rule の名前で限ると、接頭辞の外の rule からの通知を拒める。載る値は実際の AWS で確かめていない（上の「保証しないもの」） | ユースケースの制約ではなく、この module の判断 | security は、要求元を自分のアカウントの、接頭辞の内の rule に限る側へ強まる。availability は、EventBridge の送信が `aws:SourceAccount` か `aws:SourceArn` を載せないなら拒まれる（上の「保証しないもの」）。cost は変わらない | 例のとおり条件の無い Allow にする。Deny を置かない（接頭辞の外の rule からの通知を拒めない） | 実環境で、EventBridge の送信が `aws:SourceAccount` か `aws:SourceArn` で拒まれたと分かったとき。AWS が例を改めたとき。AWS Provider の major 更新時（ADR-0206 決定12） |
+| The CloudWatch Allow does not place the example's `ArnLike aws:SourceArn` (`arn:<partition>:cloudwatch:<region>:<account>:alarm:*`) and allows with only the fixed value of `aws:SourceAccount`. The alarm name limitation is held in a Deny with `ArnNotLike aws:SourceArn` (`…:alarm:<publisher_name_prefix>*`) | The example's wildcard ARN limits only the same range as `aws:SourceAccount` (all alarms in the account). The Security Hub SNS.4 rule (AWS Config `sns-topic-no-public-access`) considers a policy that allows with fixed values only as non-public, and does not consider conditions containing wildcards so. Limiting by name rejects forged notifications from alarms outside the prefix, but placing it in the Allow condition keeps SNS.4 from PASSED, so it is placed in a Deny (#956) | A judgment of this module, not a use case constraint. `modules/kms/README.md` holds the same judgment on the key side | Security becomes stronger than the example (it rejects alarms outside the prefix). For availability, if CloudWatch does not put `aws:SourceArn`, the Deny rejects even legitimate notifications ("What it does not guarantee" above). Cost does not change | Place `ArnLike aws:SourceArn` in the Allow as in the example (SNS.4 does not become PASSED). Place no Deny (forged notifications from alarms outside the prefix cannot be rejected) | When it turns out in a real environment that CloudWatch notifications are rejected by `aws:SourceArn`. When SNS.4 marks a Topic Policy with the Deny as FAILED. When AWS revises the example or the SNS.4 rule. On an AWS Provider major update (ADR-0206 decision 12) |
+| The Budgets Allow does not place the example's `ArnLike aws:SourceArn` (`arn:<partition>:budgets::<account>:*`) and limits with only the fixed value of `aws:SourceAccount`. The budget name limitation is held in a Deny with `ArnNotLike aws:SourceArn` (`…:budget/<publisher_name_prefix>*`) | The wildcard ARN limits only the same range as `aws:SourceAccount` (all budgets in the account). SNS.4 does not consider an Allow with conditions containing wildcards as non-public. The documentation does not show an ARN form containing the budget name. The value actually present has not been confirmed against real AWS ("What it does not guarantee" above) | A judgment of this module, not a use case constraint. `modules/kms/README.md` holds the same judgment on the key side | Security becomes stronger than the example (it rejects budgets outside the prefix). For availability, if Budgets does not put `aws:SourceArn`, the Deny rejects even legitimate notifications ("What it does not guarantee" above). Cost does not change | Add `ArnLike aws:SourceArn` as in the example (SNS.4 does not become PASSED). Place no Deny (notifications from budgets outside the prefix cannot be rejected) | When it turns out in a real environment that Budgets notifications are rejected by `aws:SourceArn`. When AWS revises the example or the SNS.4 rule. On an AWS Provider major update (ADR-0206 decision 12) |
+| The EventBridge Allow places a fixed-value `aws:SourceAccount` condition absent from the example, and the rule name limitation is held in a Deny with `ArnNotLike aws:SourceArn` (`…:rule/<publisher_name_prefix>*`) | The example's Allow without a condition does not limit the origin of service principal requests. The Security Hub SNS.4 rule (AWS Config `sns-topic-no-public-access`) can consider a service principal Allow without a condition as public. Limiting by rule name rejects notifications from rules outside the prefix. The value actually present has not been confirmed against real AWS ("What it does not guarantee" above) | A judgment of this module, not a use case constraint | Security becomes stronger, limiting the origin to rules inside the prefix in the own account. For availability, EventBridge sends are rejected if they do not carry `aws:SourceAccount` or `aws:SourceArn` ("What it does not guarantee" above). Cost does not change | Make it an Allow without a condition as in the example. Place no Deny (notifications from rules outside the prefix cannot be rejected) | When it turns out in a real environment that EventBridge sends are rejected by `aws:SourceAccount` or `aws:SourceArn`. When AWS revises the example. On an AWS Provider major update (ADR-0206 decision 12) |
