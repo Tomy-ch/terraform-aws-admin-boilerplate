@@ -11,7 +11,7 @@
 closed-loop-report:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,report)
 
-.PHONY: closed-loop-send-dry ## closed-loop-send が送る予定の宛先と label と題と本文を出す（gh を起動せず、何も書かない）
+.PHONY: closed-loop-send-dry ## closed-loop-send が送る予定の宛先と label の候補と題と本文を出す（gh を起動せず、何も書かない）
 # host(agent/closed-loop): host-state — ホストのエージェントの作業記録（transcript）を読む
 closed-loop-send-dry:
 	@$(call RUN_SCRIPT_HOST,agent/closed-loop,send-dry)

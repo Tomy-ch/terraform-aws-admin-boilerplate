@@ -65,38 +65,38 @@ func Test_validate(t *testing.T) {
 	t.Parallel()
 	title, body := render(sampleSummary())
 	require.NoError(t, validate(title, body))
-	for name, bad := range map[string]string{
-		"引用":          "> secret prompt text",
-		"パス":          "window_id: /home/user/project",
-		"12桁の数字":      "prompts: " + twelveDigits,
-		"7桁の件数":       "prompts: 1234567",
-		"11桁の時刻":      "opened_at: 12345678901",
-		"知らないキー":      "branch: feature/x",
-		"見出し":         "## 会話",
-		"自由な文":        "メモ: 何でも",
-		"知らない client": "client: other",
-		"段の名前の形":      "  - {from: commit, to: closedAt, sec: 1}",
-		"段の余分な欄":      "  - {from: commitAt, to: closedAt, sec: 1, note: x}",
-		"別の囲み":        "```sh",
-		"空行":          "",
+	other := strings.Replace(testID, "a1b2c3d4", "ffffffff", 1)
+	mark := "<!-- closed-loop window=" + testID + " -->\n"
+	for name, c := range map[string][2]string{
+		"client が一覧の外": {"client: claude", "client: other"},
+		"client に行を足す": {"client: claude", "client: claude\nclient: codex"},
+		"窓がパス":         {"window_id: " + testID, "window_id: /home/user/project"},
+		"件数が12桁":       {"prompts: 2", "prompts: " + twelveDigits},
+		"件数が7桁":        {"prompts: 2", "prompts: 1234567"},
+		"件数の行が欠ける":     {"tool_calls: 3\n", ""},
+		"時刻が11桁":       {"opened_at: 1798106400", "opened_at: 12345678901"},
+		"知らないキー":       {"phases:\n", "branch: feature/x\nphases:\n"},
+		"キーの並びが違う":     {"prompts: 2\ntool_calls: 3\n", "tool_calls: 3\nprompts: 2\n"},
+		"段の名前の形":       {"to: commitAt", "to: commit"},
+		"段の余分な欄":       {"sec: 1200", "sec: 1200, note: x"},
+		"段の秒が10桁":      {"sec: 1200", "sec: 1234567890"},
+		"段が無い":         {body[strings.Index(body, "phases:\n")+len("phases:\n"):], "```\n"},
+		"囲みの印が違う":      {"yaml closed-loop", "yaml"},
+		"囲みの後の自由な文":    {"2400}\n```\n", "2400}\n```\nメモ\n"},
+		"囲みの前の自由な文":    {mark, mark + "メモ\n"},
+		"識別行が2つ":       {mark, mark + mark},
+		"囲みが2つ":        {"2400}\n```\n", "2400}\n```\n" + strings.TrimPrefix(body, mark)},
+		"識別行の窓が違う":     {mark, strings.Replace(mark, testID, other, 1)},
+		"囲みの窓が違う":      {"window_id: " + testID, "window_id: " + other},
+		"改行で終わらない":     {"2400}\n```\n", "2400}\n```"},
 	} {
-		t.Run(name+"の行を足した本文は送らない", func(t *testing.T) {
+		t.Run(name+"本文は送らない", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, validate(title, body+bad+"\n"), errBody)
+			require.Equal(t, 1, strings.Count(body, c[0]), "置き換える所は1つ")
+			require.ErrorIs(t, validate(title, strings.Replace(body, c[0], c[1], 1)), errBody)
 		})
 	}
-	t.Run("題の形の外と、改行で終わらない本文は送らない", func(t *testing.T) {
-		t.Parallel()
-		require.ErrorIs(t, validate("[feedback] "+twelveDigits, body), errBody)
-		require.ErrorIs(t, validate(title+" extra", body), errBody)
-		require.ErrorIs(t, validate(title, strings.TrimSuffix(body, "\n")), errBody)
-	})
-}
-
-func Test_matchesAny(t *testing.T) {
-	t.Parallel()
-	assert.True(t, matchesAny("phases:"))
-	assert.True(t, matchesAny("  - {from: openedAt, to: closedAt, sec: 1}"))
-	assert.False(t, matchesAny("- {from: openedAt, to: closedAt, sec: 1}"))
-	assert.False(t, matchesAny("phases: "))
+	for _, bad := range []string{"[feedback] " + twelveDigits, title + " extra", "[feedback] " + other, "closed-loop: 窓 " + testID} {
+		require.ErrorIs(t, validate(bad, body), errBody, bad)
+	}
 }

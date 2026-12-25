@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,8 +21,8 @@ func Test_report(t *testing.T) {
 	closedWindow(t, st, "s1", workTranscript(t))
 	ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "codex", SessionID: "s2", Source: "startup"}
 	require.NoError(t, st.OnEvent(ev, false))
-	before, err := os.ReadDir(st.Root)
-	require.NoError(t, err)
+	require.NoError(t, writeIndex(st.Root, map[string]indexEntry{}))
+	before := snapshot(t, st.Root)
 	var out bytes.Buffer
 	require.NoError(t, report(st, loadConfig(t, st), &out))
 	for _, want := range []string{
@@ -31,9 +32,22 @@ func Test_report(t *testing.T) {
 		assert.Contains(t, out.String(), want)
 	}
 	assert.NotContains(t, out.String(), "secret prompt")
-	after, err := os.ReadDir(st.Root)
-	require.NoError(t, err)
-	assert.Len(t, after, len(before), "何も書かない")
+	assert.Equal(t, before, snapshot(t, st.Root), "何も書かない")
+}
+
+// snapshot は、root の下のすべてのファイルの中身を、パスごとに返します。
+func snapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		out[path] = string(data)
+		return err
+	}))
+	return out
 }
 
 func Test_clock(t *testing.T) {
@@ -69,17 +83,21 @@ func Test_sendDry(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		closedWindow(t, st, "s1", workTranscript(t))
+		putStaged(t, st, "planApprovedAt", "-\t-\n\n"+st.Repo+"\n")
+		before := []map[string]string{snapshot(t, st.Root), snapshot(t, st.Repo)}
 		f := newFake()
 		var out bytes.Buffer
 		require.NoError(t, sendDry(st, loadConfig(t, st), f.run, &out))
 		for _, want := range []string{
-			"宛先: github.com/someone/downstream\n", "\n[feedback] w", "\nlabel: feedback, feedback/tooling, feedback/ai-misread\n",
+			"宛先: github.com/someone/downstream\n", "\n[feedback] w", "\nlabel の候補: feedback, feedback/tooling, feedback/ai-misread\n",
 			"\ntool_failures: 1\n", "\n送る予定の窓 1件\n",
 		} {
 			assert.Contains(t, out.String(), want)
 		}
 		assertNoLeak(t, out.String(), f.calls, []string{"secret prompt", twelveDigits, st.Repo})
-		assert.NoFileExists(t, filepath.Join(st.Root, indexFile))
+		assert.Equal(t, before, []map[string]string{snapshot(t, st.Root), snapshot(t, st.Repo)}, "何も書かない")
+		assert.NotContains(t, out.String(), "planApprovedAt", "一時置きの打刻は含まない")
+		assert.NotContains(t, out.String(), "途中で止まった窓")
 		for _, c := range f.calls {
 			assert.Equal(t, "git", c[0])
 		}
@@ -93,6 +111,17 @@ func Test_sendDry(t *testing.T) {
 		require.NoError(t, sendDry(st, loadConfig(t, st), run, &out))
 		assert.Contains(t, out.String(), "宛先: なし（")
 		assert.Contains(t, out.String(), blockStart)
+	})
+	t.Run("途中で止まった窓は、Issue が在るかを先に確かめると添える", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		closedWindow(t, st, "s1", workTranscript(t))
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		require.NoError(t, writeIndex(st.Root, map[string]indexEntry{ws[0].ID: {State: stateSending}}))
+		var out bytes.Buffer
+		require.NoError(t, sendDry(st, loadConfig(t, st), newFake().run, &out))
+		assert.Contains(t, out.String(), "途中で止まった窓")
 	})
 	t.Run("送出済みの窓と、中身の無い窓は出さない", func(t *testing.T) {
 		t.Parallel()

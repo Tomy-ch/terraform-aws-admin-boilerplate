@@ -185,7 +185,7 @@ func Test_send(t *testing.T) {
 		f := newFake()
 		f.issues = []map[string]any{
 			{"number": 70, "body": "前に " + id + " に触れた別の Issue"},
-			{"number": 77, "body": marker(id) + "\n" + blockStart + "\n"},
+			{"number": 77, "body": marker(id) + "\n## 窓\n\n- 窓: `" + id + "`\n"},
 		}
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Empty(t, f.creates())

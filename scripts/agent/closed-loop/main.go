@@ -9,7 +9,7 @@
 //	    置き場のすべての窓の、送出の状態と、段の間の秒数と、所見（閉じていない、打刻が前後しているなど）を標準出力に出す。
 //
 //	closed-loop send-dry
-//	    send が送る予定の宛先と label と題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
+//	    send が送る予定の宛先と label の候補と題と本文を標準出力に出す。gh を起動せず、送出索引も書かない。
 //
 //	closed-loop weekly
 //	    origin の feedback の Issue を分類ごとに集計し、Markdown の表を標準出力に出す。週次の workflow が Job Summary へ

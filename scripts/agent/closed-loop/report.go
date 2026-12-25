@@ -76,8 +76,9 @@ func findings(w closedloop.Window, names []string) []string {
 	return out
 }
 
-// sendDry は、send が送る予定の宛先と label と題と本文を out へ出します。gh を起動せず、何も書かない。一時置きの打刻は、
-// 移すと書くことになるので含まない。label は、送り先に無ければ付かない。
+// sendDry は、send が送る予定の宛先と label の候補と題と本文を out へ出します。gh を起動せず、何も書かない。一時置きの打刻は、
+// 移すと書くことになるので含まない。送り先を見ないので、label が在るかと、途中で止まった窓の Issue が既に在るかは
+// 分からない。
 func sendDry(st closedloop.Store, cfg closedloop.Config, run runFunc, out io.Writer) error {
 	ws, err := st.Windows()
 	if err != nil {
@@ -103,7 +104,11 @@ func sendDry(st closedloop.Store, cfg closedloop.Config, run runFunc, out io.Wri
 			return xerrors.Wrapf(err, "%s", w.ID)
 		}
 		n++
-		fmt.Fprintf(out, "\n%s\nlabel: %s\n\n%s", title, strings.Join(s.labels, ", "), body)
+		fmt.Fprintf(out, "\n%s\nlabel の候補: %s\n", title, strings.Join(s.labels, ", "))
+		if idx[w.ID].State == stateSending {
+			fmt.Fprintln(out, "前の送出が途中で止まった窓: 作った Issue が在るかを先に確かめ、在れば作らない")
+		}
+		fmt.Fprintf(out, "\n%s", body)
 	}
 	fmt.Fprintf(out, "\n送る予定の窓 %d件\n", n)
 	return nil

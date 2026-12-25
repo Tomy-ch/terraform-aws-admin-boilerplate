@@ -40,7 +40,7 @@ func Test_phasesOf(t *testing.T) {
 
 func Test_epochSec(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, int64(1), epochSec(1999))
+	assert.Equal(t, int64(1), epochSec(1999), "1秒に満たない分は捨てる")
 }
 
 func Test_summarize(t *testing.T) {
