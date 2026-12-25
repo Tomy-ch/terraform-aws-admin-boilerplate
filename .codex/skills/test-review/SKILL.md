@@ -8,111 +8,111 @@ description: >-
 
 Adversarial, low-bias review of Go and Terraform-side tests. Read-only — surfaces what looks broken / under-tested / over-tested, and the user decides how to act.
 
-## なぜこのスキルが要るか
+## Why this skill exists
 
-このリポジトリのテストが守っているのは、機能ではなく**ゲートである**。
+The tests in this repository protect **gates**, not features.
 
-> 検査器が検査をやめたとき、報告されるのはエラーではなく緑である。
-> （[ADR-0702](../../../docs/adr/0702-repository-operations-substrate.md) 決定16）
+> When a checker stops checking, what gets reported is green, not an error.
+> ([ADR-0702](../../../docs/adr/0702-repository-operations-substrate.md) decision 16)
 
-したがって「テストが通った」は「ツールが働いている」の証拠にならない。テストが**退化した入力**
-—— 対象0件、読めないファイル、解釈できない構文 —— に対してエラーを主張していなければ、その
-ツールは検査をやめた日に緑を返す。それを見つけるのがこのスキルの主目的である。
+So "the tests passed" is not evidence that "the tool works". If a test does not assert an error on
+**degenerate input** — zero targets, an unreadable file, syntax that cannot be parsed — the tool
+returns green on the day it stops checking. Finding that is the main purpose of this skill.
 
 ## When to Use
 
-- commit / PR の前に、変更に含まれる `*_test.go` に対して。
-- 新しい運用機構（`scripts/<tool>/`）を足した直後。ADR-0702 決定16 はテストの存在を要求するが、
-  **存在することと、検査をやめた状態を落とすことは別**である。
-- カバレッジは高いのにリグレッションが素通りするとき。構造としては準拠しているが意味が薄い、の兆候。
-- 特定パッケージの単独監査として。
+- Before a commit / PR, on the `*_test.go` files in the change.
+- Right after adding a new operations mechanism (`scripts/<tool>/`). ADR-0702 decision 16 requires tests to exist,
+  but **existing and failing the state where checking stopped are two different things**.
+- When coverage is high but regressions slip through. That is the sign of tests that comply structurally but carry little meaning.
+- As a standalone audit of a specific package.
 
 Do NOT use this skill for:
 
-- 実装コードのレビュー — `$impl-review`。
-- コメントの判定 — `$settle-comments`。
-- 修正の適用 — 本スキルはファイルを編集しない。報告し、ユーザが直す。
-- テストを**走らせる**こと — `make go-test` / `make go-test-cover` の仕事。ここは書かれたテストを読む。
+- Reviewing implementation code — `$impl-review`.
+- Judging comments — `$settle-comments`.
+- Applying fixes — this skill edits no file. It reports, and the user fixes.
+- **Running** tests — that is the job of `make go-test` / `make go-test-cover`. This skill reads the tests as written.
 
 ## What This Skill Reads / Writes
 
 **Reads (always)**:
 
-- [`scripts/README.md`](../../../scripts/README.md) の **Test Strategy** 節 —— このリポジトリの
-  テスト観点の正本。レイヤーの README は無く、ここが唯一の持ち主である。**この節をハードコードで
-  複製しない**（ドキュメントが動いた瞬間にずれる）。実行時に読み、そこにある観点を適用する。
+- The **Test Strategy** section of [`scripts/README.md`](../../../scripts/README.md) — the canonical source of this repository's
+  test viewpoints. There is no layer README; this section is the only owner. **Do not duplicate this section
+  by hardcoding it** (it drifts the moment the document moves). Read it at run time and apply the viewpoints it holds.
 - [`docs/adr/0702-repository-operations-substrate.md`](../../../docs/adr/0702-repository-operations-substrate.md)
-  決定13-17 —— 検査の規律とテストの要件。観点の根拠がここにある。
-- [`docs/adr/0401-testing-policy.md`](../../../docs/adr/0401-testing-policy.md) —— レイヤーと責務の表。
-  対象が `usecases/**` / `modules/**` / `env/**` 側のテストである場合の観点はこちらが持つ。
-- 対象の `*_test.go`。
-- 対応する subject（同パッケージの、`_test` を除いた `.go`）。**code-origin の2レンズ（Lens 4 / Lens 5）
-  はこれが無いと成立しない。**
-- 同パッケージの sibling test —— 確立した書き方（ヘルパの signature、フィクスチャの組み立て方、
-  外部コマンドの差し替え方）の参照。
+  decisions 13-17 — the discipline of checks and the requirements on tests. The basis of the viewpoints is here.
+- [`docs/adr/0401-testing-policy.md`](../../../docs/adr/0401-testing-policy.md) — the table of layers and responsibilities.
+  It owns the viewpoints when the target is a test on the `usecases/**` / `modules/**` / `env/**` side.
+- The target `*_test.go` files.
+- The corresponding subject (the `.go` file in the same package without `_test`). **The two code-origin lenses (Lens 4 / Lens 5)
+  cannot work without it.**
+- Sibling tests in the same package — the reference for established patterns (helper signatures, how fixtures are built,
+  how external commands are substituted).
 
-**Writes**: リポジトリの追跡下のファイルは何も書かない。出力は会話へ描画される日本語レポートである。
+**Writes**: no file tracked by the repository. The output is a Japanese report rendered into the conversation.
 
-**Never touches**: テストファイル / subject / 生成物 / `.claude/` 配下。
+**Never touches**: test files / subjects / generated artifacts / anything under `.claude/`.
 
-## 2つの対象、1つの観点の持ち主
+## Two areas, one viewpoint owner each
 
-このリポジトリのテストは2つの区分に分かれ、**観点の正本が違う**。どちらを見ているかを最初に確定する。
+The tests in this repository fall into two areas, and **each has a different canonical source of viewpoints**. Settle first which one you are looking at.
 
-| 区分 | 対象 | 観点の正本 |
+| Area | Target | Canonical source of viewpoints |
 | --- | --- | --- |
-| 運用機構 | `scripts/**/*_test.go` | [`scripts/README.md`](../../../scripts/README.md) Test Strategy 節、[ADR-0702](../../../docs/adr/0702-repository-operations-substrate.md) 決定13-17 |
-| インフラ | `usecases/<use-case>/tests/**`、`usecases/<use-case>/reference/**`、`env/**`、`*.tftest.hcl`、Policy Test | [ADR-0401](../../../docs/adr/0401-testing-policy.md) 決定4 のレイヤー表、[ADR-0402](../../../docs/adr/0402-policy-test-scope-and-verification.md) |
+| Operations mechanisms | `scripts/**/*_test.go` | [`scripts/README.md`](../../../scripts/README.md) Test Strategy section, [ADR-0702](../../../docs/adr/0702-repository-operations-substrate.md) decisions 13-17 |
+| Infrastructure | `usecases/<use-case>/tests/**`, `usecases/<use-case>/reference/**`, `env/**`, `*.tftest.hcl`, Policy Test | the layer table in [ADR-0401](../../../docs/adr/0401-testing-policy.md) decision 4, [ADR-0402](../../../docs/adr/0402-policy-test-scope-and-verification.md) |
 
-**インフラ側のレンズは層の割当を見る。** ADR-0401 決定4 は故障モードごとに検出手段を割り当てており、
-テストがどの層に属するかは書き手の好みではない。
+**The infrastructure-side lens looks at layer assignment.** ADR-0401 decision 4 assigns a detection means to each failure mode,
+and which layer a test belongs to is not the author's preference.
 
-| 層 | 検出する故障モード | 実 AWS |
+| Layer | Failure mode it detects | Real AWS |
 | --- | --- | --- |
-| Static Analysis | 構文・書式、既知の誤設定、本リポジトリの規約違反 | 不要 |
-| Contract Test | 公開 `variable` / `output` の schema の意図しない変更 | 不要 |
-| Policy Test | security / reliability invariant の違反 | 不要 |
-| Unit Test | 入力から構成を導出するロジックの誤り | 不要 |
-| Integration Test | resource 間の結合、AWS API 側の制約 | 必要 |
-| E2E Test | 利用者視点の振る舞い、権限境界の実効性 | 必要 |
+| Static Analysis | syntax and formatting, known misconfigurations, violations of this repository's conventions | not needed |
+| Contract Test | unintended changes to the schema of public `variable` / `output` | not needed |
+| Policy Test | violations of security / reliability invariants | not needed |
+| Unit Test | errors in logic that derives configuration from inputs | not needed |
+| Integration Test | coupling between resources, constraints on the AWS API side | needed |
+| E2E Test | behavior from the user's point of view, effectiveness of permission boundaries | needed |
 
-インフラ側で追加に見るもの:
+What the infrastructure side also looks at:
 
-- **層の取り違え。** 実 AWS を要さずに検出できる故障モードを Integration / E2E へ置いていないか
-  （ADR-0401 決定5-6、ADR-0501 決定30）。逆に、resource 間の結合でしか出ない故障を Unit で
-  検出したつもりになっていないか。
-- **`terraform plan` の成功を正しさの根拠にしていないか**（ADR-0401 決定1）。
-- **example がテストから参照されているか**（決定11-13）。参照されない example は
-  documentation でも fixture でもなくなる。
-- **security invariant が Policy Test として実装されているか**（決定18-20）。**レビューでの目視確認に
-  依存した invariant は「保証されている」と扱えない。** 実装されていない invariant を README や ADR が
-  保証として述べていれば、それは finding（ADR-0701 決定12）。
-- **破棄の失敗を検出できる構成か**（決定14-16）。実 AWS を使うテストで、残留 resource を特定できる
-  手段が無ければ finding。
-- **Security と Policy の境界**（ADR-0402 決定1-3）—— 「このリポジトリの ADR を読まなければ書けないルールか」で
-  分かれる。読まずに書けるルールが Conftest 側に居たら、それは Security の道具（ADR-0501 決定6）の取り分である。
-  道具の**いずれか**が既定ルールで持つ検査を Policy として重ねて書いていれば、Policy 側を削る（決定3）。
+- **Layer mix-ups.** Is a failure mode that can be detected without real AWS placed in Integration / E2E
+  (ADR-0401 decisions 5-6, ADR-0501 decision 30)? Conversely, does a test believe it detects in Unit a failure
+  that only appears in coupling between resources?
+- **Is the success of `terraform plan` used as the basis for correctness** (ADR-0401 decision 1)?
+- **Is each example referenced from a test** (decisions 11-13)? An example nobody references is
+  neither documentation nor a fixture.
+- **Is each security invariant implemented as a Policy Test** (decisions 18-20)? **An invariant that depends on visual
+  checking during review cannot be treated as "guaranteed".** If a README or ADR states an unimplemented invariant
+  as a guarantee, that is a finding (ADR-0701 decision 12).
+- **Can the configuration detect a failed teardown** (decisions 14-16)? For a test that uses real AWS, the absence of a means
+  to identify leftover resources is a finding.
+- **The boundary between Security and Policy** (ADR-0402 decisions 1-3) — it splits on "can this rule be written only by reading
+  this repository's ADRs?". A rule that can be written without reading them, sitting on the Conftest side, belongs to the Security tools (ADR-0501 decision 6).
+  If a check that **any one** of the tools already has as a default rule is written again as a Policy, remove the Policy side (decision 3).
 
-**`usecases/<use-case>/` を触ったなら、そのユースケースの `docs/adr/` も観点の出所になる**
-（ADR-0001 決定12-14）。root ADR だけを読んで判定しない。
+**If you touched `usecases/<use-case>/`, that use case's `docs/adr/` is also a source of viewpoints**
+(ADR-0001 decisions 12-14). Do not judge by reading only the root ADRs.
 
 ## First Step: Resolve Scope
 
-利用者に選択肢を示し、回答を待つ。キャンセルなら終了する。
+Show the user the options and wait for the answer. On cancel, stop.
 
 - Question: 「test-review の対象スコープを指定してください」
 - Options (single-select):
-  - 「変更ファイル（作業ツリーの差分, 推奨）」 — HEAD との差分と未追跡の一覧から Go・Terraform・Policy のテストを抽出する。
-  - 「ブランチ base 比較」 — base は PR があればその `baseRefName`、無ければ `make -s base-branch`
-    （`origin` の実状態から最新のリリースラインを解決する）。`gh repo view --json defaultBranchRef`
-    は使わない —— GitHub のデフォルトブランチは活きているリリースラインより遅れており、レビュー範囲が
-    1世代分黙って広がる。
+  - 「変更ファイル（作業ツリーの差分, 推奨）」 — extract the Go, Terraform and Policy tests from the diff against HEAD and the list of untracked files.
+  - 「ブランチ base 比較」 — the base is the PR's `baseRefName` if a PR exists, otherwise `make -s base-branch`
+    (which resolves the latest release line from the live state of `origin`). Do not use `gh repo view --json defaultBranchRef`
+    — the GitHub default branch lags behind the live release line, and the review range silently widens
+    by one generation.
   - 「特定パス / パッケージ（自由入力）」
   - 「キャンセル」
 
-対象が `scripts/**` か Terraform（`usecases/**` / `modules/**` / `env/**`）かで走るレンズが変わる。両方が動いていれば両方を走らせ、
-**レポートで区分を分ける** —— 観点の正本が違うものを1つの一覧に混ぜると、どちらの基準で見た
-finding なのかが読み取れなくなる。
+Which lenses run depends on whether the target is `scripts/**` or Terraform (`usecases/**` / `modules/**` / `env/**`). If both moved, run both and
+**separate the areas in the report** — mixing findings whose canonical sources of viewpoints differ into one list makes it impossible to read
+by which standard a finding was judged.
 
 ```sh
 BASE=$(gh pr view --json baseRefName -q '.baseRefName' 2>/dev/null || make -s base-branch)
@@ -120,174 +120,174 @@ test -n "$BASE" || { echo "ベースブランチを解決できませんでし�
 git diff --name-only "origin/${BASE}...HEAD" -- 'scripts/**/*_test.go' '**/*.tftest.hcl' '**/*_test.rego'
 ```
 
-対象のテストファイル（Go のテスト、`terraform test`、Policy Test の rego）が1件も無ければ、その旨を告げて終わる。**テストがまだ無い subject を見たい
-場合は、そのパスを「特定パス」で指定する** —— `*_test.go` の不在はまさに Lens 5 の主題であり、
-Lens 1-3 はそれに対して読むものを持たない。
+If there is no target test file (Go tests, `terraform test`, Policy Test rego) at all, say so and stop. **To look at a subject that has no tests
+yet, give its path as 「特定パス」** — the absence of `*_test.go` is exactly the subject of Lens 5,
+and Lens 1-3 have nothing to read against it.
 
-各対象について subject を解決する。Go なら同パッケージの、basename から `_test` を除いたもの。
-`*.tftest.hcl` ならそれを置いた `tests/` の親の root / module、rego のテストなら同じディレクトリの `_test` を除いた
-policy である。
+Resolve the subject for each target. For Go, it is the file in the same package whose basename is the test's without `_test`.
+For `*.tftest.hcl`, it is the root / module that is the parent of the `tests/` holding it. For a rego test, it is the policy in the same directory
+without `_test`.
 
 ## Step 1. Read Context
 
-対象ごとに:
+For each target:
 
-1. `scripts/**` が対象なら `scripts/README.md` の Test Strategy 節と ADR-0702 決定13-17 を読む（各1回）。
-2. `usecases/**` / `modules/**` / `env/**` が対象なら ADR-0401 決定4-20、ADR-0402、および
-   `usecases/<use-case>/README.md` と `usecases/<use-case>/docs/adr/` を読む。
-3. subject を読む。
-4. 同パッケージの sibling test を読む。
+1. If `scripts/**` is a target, read the Test Strategy section of `scripts/README.md` and ADR-0702 decisions 13-17 (once each).
+2. If `usecases/**` / `modules/**` / `env/**` is a target, read ADR-0401 decisions 4-20, ADR-0402, and
+   `usecases/<use-case>/README.md` and `usecases/<use-case>/docs/adr/`.
+3. Read the subject.
+4. Read the sibling tests in the same package.
 
-どちらの正本も当たらない対象（区分の外）に対しては、比較基準が無い。その場合は**そう明記する**
-—— 基準の無いレンズが「何も出なかった」と報告すると、合格と読まれる。
+For a target that neither canonical source covers (outside both areas), there is no baseline for comparison. In that case **state so explicitly**
+— when a lens with no baseline reports "nothing found", it is read as a pass.
 
 ## Step 2. Fan Out Five Adversarial Reviewers
 
-運用機構は次の5レンズ、インフラは上記の層と invariant の観点を使う。観点ごとに読み取り専用の `.codex/agents/adversarial-reviewer.toml` の役へ並行に委任し、実装者と異なるモデルが利用できれば選ぶ。委任できないときは同じ役の指示をその場で実行し、モデルと実行形態を報告する。
-5つのうち2つは **code-origin（subject 起点）** である —— テストファイルではなく subject から読み
-始めるので、**テストが1つも無いコード要素が視野に入る**。Lens 5（規約名の `TestXxx` が存在するか）と
-Lens 4（テストがある関数の中で、各分岐が到達され、固有の結果を assert されているか）。残る3つ
-（Lens 1 / 2 / 3）はテストファイルまたは規約から読み始める。テストファイル起点の読み方では構造上
-見えない「到達可能だが未検証のコード」を拾うのが、この code-origin の対です。
+Operations mechanisms use the following five lenses; infrastructure uses the layer and invariant viewpoints above. Delegate each viewpoint concurrently to the read-only role `.codex/agents/adversarial-reviewer.toml`, and choose a model different from the implementer's if one is available. When delegation is not possible, carry out the same role's instructions in place, and report the model and the execution form.
+Two of the five are **code-origin (subject-origin)** — they start reading from the subject, not from the test file, so
+**code elements with no test at all come into view**. Lens 5 (does a `TestXxx` with the conventional name exist) and
+Lens 4 (within functions that have tests, is each branch reached and its specific outcome asserted). The other three
+(Lens 1 / 2 / 3) start reading from the test file or the conventions. This code-origin pair catches "reachable but unverified code",
+which a reading that starts from the test file structurally cannot see.
 
-各 subagent には同じ Step 1 のコンテキスト束（Test Strategy 節、ADR-0702 決定13-17、対象テスト、
-subject、sibling test）を渡し、レンズのプロンプトだけを変える。
+Give each subagent the same Step 1 context bundle (the Test Strategy section, ADR-0702 decisions 13-17, the target tests,
+the subject, the sibling tests), and vary only the lens prompt.
 
 ### Lens 1: Structural Compliance
 
-`scripts/README.md` Test Strategy 節が課す機械的な規約への準拠を見る。実行時に読んだ内容を適用し、
-ここに写しを持たない。現時点で節が課しているもの:
+Check compliance with the mechanical conventions the Test Strategy section of `scripts/README.md` imposes. Apply what you read at run time,
+and keep no copy here. What the section imposes at present:
 
-- `main` が引数を組み立てて `run` を呼ぶだけになっており、不純な依存（作業ディレクトリ、HTTP
-  クライアント、時刻、コマンドランナー）が `run` の引数であること。**分岐がテストから到達可能で
-  あること**がこの分け方の目的なので、`run` に到達していないテストは構造違反。
-- `t.Parallel()` がケース単位で宣言されていること。`t.Setenv` を使うケースがそれと両立しないのは
-  既知で、**迂回ではなくケース単位の宣言で解く**。`t.Parallel()` を親から一括で外していたら違反。
-- サブケースが `t.Run` の中にあること（`t.Run` の外に裸の assert を置かない）。
-- ケース名が日本語であること。
-- エラーの assert が `require.*`、終端の値の assert が `assert.*` であること。
-  `require.NotNil` / `require.True` は、**後続のコードがそれ無しでは panic する / 無意味になる場合に
-  限り**正しい。後で誰も使わない値に対する `require.NotNil` は終端なので `assert.*` へ。
-- 失敗モードがパッケージレベルのセンチネルであり、テストが `require.ErrorIs` で到達していること。
-- フィクスチャが `t.TempDir()` の下にあり、リポジトリの実物を読んでいないこと（ADR-0702 決定17）。
-  **実物を読むテストは1件でも違反**。今日のリポジトリの内容で通ったり落ちたりするようになる。
-- 外界（`git` / `docker` / `gh` / レジストリ）が、その境界で差し替えられていること。
+- `main` only assembles arguments and calls `run`, and impure dependencies (working directory, HTTP
+  client, time, command runner) are arguments of `run`. **Making branches reachable from tests** is the purpose of this split,
+  so a test that does not reach `run` is a structural violation.
+- `t.Parallel()` is declared per case. It is known that a case using `t.Setenv` is incompatible with it,
+  and **this is solved by per-case declaration, not by a workaround**. Removing `t.Parallel()` wholesale from the parent is a violation.
+- Subcases are inside `t.Run` (no bare assert outside `t.Run`).
+- Case names are in Japanese.
+- Error asserts use `require.*`, and asserts on terminal values use `assert.*`.
+  `require.NotNil` / `require.True` are correct **only when the following code would panic / become meaningless
+  without them**. A `require.NotNil` on a value nobody uses afterwards is terminal, so it goes to `assert.*`.
+- Failure modes are package-level sentinels, and the tests reach them with `require.ErrorIs`.
+- Fixtures are under `t.TempDir()` and do not read the repository's real files (ADR-0702 decision 17).
+  **Even one test that reads real files is a violation**. It starts passing or failing depending on today's repository contents.
+- The outside world (`git` / `docker` / `gh` / registries) is substituted at its boundary.
 
-**table-driven の `for` ループは、このリポジトリでは違反ではない。** 他所の規約を持ち込まないこと。
-ここで見るのは、ループが**ケースを1つの `t.Run` に畳んで、どのケースが落ちたか分からなくなって
-いないか**だけである。
+**A table-driven `for` loop is not a violation in this repository.** Do not bring in conventions from elsewhere.
+What you look at here is only whether the loop **folds cases into one `t.Run` so that you cannot tell which case
+failed**.
 
-Output: `file:line` と違反した規約を添えた finding のリスト。
+Output: a list of findings, each with `file:line` and the violated convention.
 
-### Lens 2: 退化入力のカバレッジ（このリポジトリ固有・最重要）
+### Lens 2: Degenerate-Input Coverage (specific to this repository, most important)
 
-**このレンズがこのスキルの存在理由である。** subject がゲートであるとき、Test Strategy 節の
-「違反だけでなく、退化した入力を固定する」に対して、対応するケースが存在するかを見る。
+**This lens is the reason this skill exists.** When the subject is a gate, check whether a corresponding case exists for
+"pin down degenerate input, not only violations" in the Test Strategy section.
 
-subject の入力経路それぞれについて、次の退化形が**エラーを主張するケース**を持つか:
+For each input path of the subject, does each of the following degenerate forms have a **case that asserts an error**:
 
-| 退化形 | 対応するケースが無いとどうなるか |
+| Degenerate form | What happens without a corresponding case |
 | --- | --- |
-| 走査結果が**0件** | 「ゲートが外れた」と「合格した」が区別できない（ADR-0702 決定13） |
-| 対象ファイルが読めない / 存在しない | 黙って対象範囲が縮む |
-| 解釈できない構文（別記法の YAML、引用符付きキー、フロースタイル、壊れた TOML） | 取りこぼしが合格として報告される（決定14） |
-| 抽出件数が独立経路の件数と食い違う | 抽出器が壊れても誰も気付かない（決定15） |
-| 宣言に**どれにも当たらないエントリ**がある | 消えた対象へのバイパスが残り続ける（決定18） |
+| The scan result is **zero items** | "the gate came off" and "it passed" cannot be told apart (ADR-0702 decision 13) |
+| The target file cannot be read / does not exist | the target range shrinks silently |
+| Syntax that cannot be parsed (YAML in another notation, quoted keys, flow style, broken TOML) | what is missed is reported as a pass (decision 14) |
+| The extracted count disagrees with the count from an independent path | nobody notices when the extractor breaks (decision 15) |
+| The declaration has **an entry that matches nothing** | a bypass to a target that no longer exists stays forever (decision 18) |
 
-いずれかに対応するケースが無ければ **退化入力未固定** の finding → 重大度 **修正必須**。
-subject の該当する入力経路の `file:line` と、提案する `t.Run` のケース名を添える。
+If any of these has no corresponding case, raise a **退化入力未固定** finding → severity **修正必須**.
+Attach the `file:line` of the relevant input path of the subject and the proposed `t.Run` case name.
 
-**「テストが通っているから大丈夫」は反証にならない。** このレンズが探しているのは、テストが
-通ったまま検査が何も見なくなる経路そのものである。
+**"The tests pass, so it is fine" is not a refutation.** What this lens looks for is exactly the path by which
+the check stops seeing anything while the tests keep passing.
 
-Output: 退化形ごとに、カバーの有無、subject の `file:line`、提案するケース名。
+Output: for each degenerate form, whether it is covered, the subject's `file:line`, and the proposed case name.
 
 ### Lens 3: Semantic Quality
 
-assert が実際に意味を持っているかを、Test Strategy 節を SSOT として見る。実行時に読んだ内容を
-適用し、ここにアンチパターンの目録をハードコードしない。現時点で節が課しているもの:
+Check whether the asserts actually carry meaning, with the Test Strategy section as the SSOT. Apply what you read at run time,
+and do not hardcode a catalog of anti-patterns here. What the section imposes at present:
 
-- **メッセージだけを見ている assert。** 部分文字列の assert が単独の検査手段になっている場合、
-  文言を変えただけで別のエラーに対する通るテストへ静かに変わる。センチネルへの `require.ErrorIs`
-  が下に無ければ finding。
-- **窓に片側しか無い。** 閾値と比較するもの（日数、桁数）で、境界値そのものとその1つ手前の対に
-  なっていない。内側に余裕のある1ケースでは `>=` と `>` を区別できない。
-- **過剰なスタブ。** 外界をその境界ではなく、判断のすぐ隣で差し替えている。ツールが組み立てた
-  引数列そのものがテスト対象でなくなる。
-- **skip が実行として通っている。** `t.Skip` が既定の出力では見えず、報告より少ない検査で緑を残す。
-  skip を失敗へ変える環境変数（`REQUIRE_SHELLCHECK` 型）が無い skip は finding。
-- **失敗後のファイル内容を assert していない。** 書き換えるツールで、エラーが返ったことだけを
-  assert し、作業ツリーが手つかずであることを見ていない。
-- **出力そのものが契約なのに、出力を assert していない。** drift の一覧、`::warning::` 注釈。
-- テスト名が assert より多くを約束している。
+- **An assert that looks only at the message.** When a substring assert is the sole means of checking,
+  changing only the wording silently turns it into a test that passes for a different error. If there is no `require.ErrorIs`
+  on a sentinel beneath it, that is a finding.
+- **A window with only one side.** For something compared with a threshold (days, digits), the cases are not a pair of
+  the boundary value itself and the value just before it. A single case with room inside cannot tell `>=` from `>`.
+- **Excessive stubbing.** The outside world is substituted right next to the decision, not at its boundary. The argument list
+  the tool assembled stops being under test.
+- **A skip passes as a run.** `t.Skip` is invisible in the default output and leaves green with fewer checks than reported.
+  A skip without an environment variable that turns the skip into a failure (the `REQUIRE_SHELLCHECK` type) is a finding.
+- **No assert on file contents after a failure.** For a tool that rewrites, the test asserts only that an error was returned
+  and does not check that the working tree is untouched.
+- **The output itself is the contract, but the output is not asserted.** A drift list, a `::warning::` annotation.
+- A test name promises more than its asserts.
 
-Output: `file:line`、違反した観点、なぜその assert が弱いかの一文。
+Output: `file:line`, the violated viewpoint, and one sentence on why the assert is weak.
 
-### Lens 4: Viewpoint Gap — Branch × Meaning Completeness（subject 起点）
+### Lens 4: Viewpoint Gap — Branch × Meaning Completeness (subject-origin)
 
-subject を読み、関数・メソッドごとに2軸の網羅行列を建てる。カバレッジ ≠ 意味の網羅：分岐は、
-その分岐を他と区別する性質について何も assert しないケースによって実行され得る。
+Read the subject and build a two-axis completeness matrix for each function and method. Coverage ≠ completeness of meaning: a branch
+can be executed by a case that asserts nothing about the property that distinguishes that branch from the others.
 
-**Lens 5 との分担**: Lens 4 は `TestXxx` が既に存在するシンボルの**内側**を見る。「シンボルに
-テストが1つも無い」は **Lens 5 の finding** であり、Lens 5 が既に挙げたシンボルの分岐をここで
-列挙し直さない（1つのギャップであって N 個ではない）。
+**Division of work with Lens 5**: Lens 4 looks **inside** symbols that already have a `TestXxx`. "A symbol
+has no test at all" is a **Lens 5 finding**, and do not re-list here the branches of a symbol Lens 5 already raised
+(it is one gap, not N).
 
-**Axis A — 分岐網羅**: subject の各論理分岐が、少なくとも1ケースで到達される。
+**Axis A — branch coverage**: each logical branch of the subject is reached by at least one case.
 
-- 条件分岐の肯定側・否定側それぞれにケースがある。
-- 宣言または返却されるセンチネル（`errXxx`）それぞれに到達するケースがある。
-- 制約付きの値に対する境界値の対（境界そのもの / 1つ手前）がある。
-- ゼロ値・nil を拒む構築子に、拒否するケースがある。
-- **外部コマンドの終了コードの分岐**（`Run()` が非ゼロを返す経路）にケースがある。ここは PATH の
-  先頭に置いたスクリプトで到達できるので「再現不能」ではない。
+- The positive and negative sides of each conditional branch each have a case.
+- Each declared or returned sentinel (`errXxx`) has a case that reaches it.
+- A constrained value has a boundary pair (the boundary itself / just before it).
+- A constructor that rejects zero values or nil has a case that rejects them.
+- **Branches on an external command's exit code** (the path where `Run()` returns non-zero) have a case. These can be reached
+  with a script placed at the front of PATH, so they are not "impossible to reproduce".
 
-カバーされていない分岐は **分岐未カバー** → 重大度 **追加検討**。subject の `file:line` と提案する
-`t.Run` のケース名を挙げ、**criticality（1-10）** を本番影響で付け、降順に並べる：
-9-10 ゲートが何も見なくなる / 秘密の露出 / 取り返しのつかない操作 · 7-8 誤った判定（通すべきものを
-落とす、落とすべきものを通す）· 5-6 軽微な edge · 3-4 網羅性のための nice-to-have · 1-2 任意。
-**構造準拠（修正必須）には criticality を付けない** —— あれは常に今直すものである。
+An uncovered branch is **分岐未カバー** → severity **追加検討**. Give the subject's `file:line` and the proposed
+`t.Run` case name, assign a **criticality (1-10)** by production impact, and sort in descending order:
+9-10 the gate stops seeing anything / exposure of secrets / an irreversible operation · 7-8 a wrong verdict (fails what should
+pass, passes what should fail) · 5-6 a minor edge · 3-4 a nice-to-have for completeness · 1-2 optional.
+**Do not assign criticality to structural compliance (修正必須)** — that is always fixed now.
 
-**Axis B — 意味網羅**: カバーされている各分岐のケースが、その分岐に**固有の**結果を assert している。
+**Axis B — meaning coverage**: the case for each covered branch asserts the outcome **specific** to that branch.
 
-- エラー分岐が `require.ErrorIs` で特定のセンチネルを assert している（`require.Error` だけではない）。
-- 成功分岐が、他の分岐と区別される結果の値・状態を assert している（`require.NoError` だけではない）。
-- 書き換えを行う分岐が、書き換え後のファイル内容を assert している（呼び出しが返ったことだけではない）。
-- 境界のケースが、境界の**両側で異なる結果**を assert している（受け入れ側だけではない）。
+- An error branch asserts a specific sentinel with `require.ErrorIs` (not only `require.Error`).
+- A success branch asserts a result value or state that distinguishes it from the other branches (not only `require.NoError`).
+- A branch that rewrites asserts the file contents after the rewrite (not only that the call returned).
+- A boundary case asserts **different outcomes on the two sides** of the boundary (not only the accepting side).
 
-カバー済みだが固有の結果を assert していない分岐は **分岐カバー済み・意味未検証** → 重大度 **再考**。
+A branch that is covered but does not assert its specific outcome is **分岐カバー済み・意味未検証** → severity **再考**.
 
-### Lens 5: Subject Symbol Completeness（subject 起点）
+### Lens 5: Subject Symbol Completeness (subject-origin)
 
-subject から読み始める。単一の仕事は、subject の公開シンボル表に対して「そもそもテストが存在するか」
-に答えること。テストファイル起点の読み方（Lens 1）は、見つけた `TestXxx` しか判定できない。ゼロ
-テストのシンボルはそこからは見えない —— 到達可能だが未検証のコードが漏れるのはその死角である。
+Start reading from the subject. Its single job is to answer "does a test exist at all" against the subject's table of public symbols.
+A reading that starts from the test file (Lens 1) can judge only the `TestXxx` it finds. A symbol with zero
+tests is invisible from there — that blind spot is where reachable but unverified code leaks.
 
-1. **シンボル表を建てる。** subject（生成物でも `*_test.go` でもない `.go`）から、テストが期待される
-   シンボルを列挙する: 公開の関数・メソッド・構築子、および分岐を持つ非公開のパッケージレベル関数。
-   ADR-0702 決定16 は「検査ロジック」全体を対象にしているので、`run` から呼ばれる純関数は
-   非公開でも対象。
-2. **各シンボルを `TestXxx` へ突き合わせる。** 本体が `t.Skip` だけのものは、理由が「なぜ検証不能か」
-   を述べている場合に限り満たされているとみなす。「他のテストがカバーしている」と述べる skip は
-   **未充足** —— そのテストが縮んだ後も緑のままになる。
-3. **未充足のシンボルを** **シンボル未カバー** → 重大度 **補完推奨** として挙げる。`symbol @ file:line`、
-   提案する `TestXxx` 名と骨子、Lens 4 Axis A と同じ **criticality（1-10）** を添え、降順に並べる。
+1. **Build the symbol table.** From the subject (a `.go` file that is neither generated nor `*_test.go`), list the symbols
+   that are expected to have tests: public functions, methods and constructors, and unexported package-level functions that have branches.
+   ADR-0702 decision 16 covers "check logic" as a whole, so a pure function called from `run` is in scope even
+   when unexported.
+2. **Match each symbol to a `TestXxx`.** One whose body is only `t.Skip` counts as satisfied only when its reason states "why it cannot be
+   verified". A skip that says "another test covers it" is
+   **unsatisfied** — it stays green after that other test shrinks.
+3. **Raise each unsatisfied symbol** as **シンボル未カバー** → severity **補完推奨**. Attach `symbol @ file:line`,
+   the proposed `TestXxx` name and outline, and the same **criticality (1-10)** as Lens 4 Axis A, and sort in descending order.
 
 ## Step 3. Verify Each Finding
 
-同じ場所の同じ欠陥を挙げた指摘を1件にまとめる。各 finding を1件ずつ `.codex/agents/review-verifier.toml` の役へ渡す。委任できなければその場で同じ反証手順を実行する。
-verifier は finder を信用せず、コードから結論を導き直す。曖昧さが残るなら CONFIRMED ではなく
-PLAUSIBLE / REFUTED を付ける。
+Merge findings that name the same defect at the same place into one. Pass each finding, one at a time, to the role `.codex/agents/review-verifier.toml`. If delegation is not possible, carry out the same refutation procedure in place.
+The verifier does not trust the finder and re-derives the conclusion from the code. If ambiguity remains, it assigns PLAUSIBLE / REFUTED,
+not CONFIRMED.
 
-- **CONFIRMED** — 規約違反 / ギャップ / 弱い assert が実在し、再現可能。
-- **PLAUSIBLE** — もっともらしいが、verifier が推論の連鎖を再現しきれなかった。
-- **REFUTED** — 反証がある（引用行がコメントだった、その assert は文脈上十分だった等）。
+- **CONFIRMED** — the convention violation / gap / weak assert is real and reproducible.
+- **PLAUSIBLE** — plausible, but the verifier could not fully reproduce the chain of reasoning.
+- **REFUTED** — there is a counter-proof (the quoted line was a comment, the assert was sufficient in context, and so on).
 
-検証は finding 間で並行に走らせる。REFUTED は報告から落とす（件数だけはサマリに残す —— ユーザが
-ノイズフロアを知れるように）。
+Run verification concurrently across findings. Drop REFUTED from the report (keep only the count in the summary — so the user
+knows the noise floor).
 
 ## Step 4. Synthesize Report
 
-日本語のレポートを1本。
+One report in Japanese.
 
 ```text
 # Test Review レポート
@@ -343,68 +343,68 @@ verifier 通過: CONFIRMED <n> 件 / PLAUSIBLE <m> 件 / REFUTED <k> 件（REFUT
 - <他スキルが所管する観点として気づいた点。所管スキル名を添える>
 ```
 
-**退化入力を最初に置く。** このリポジトリで最も高く付く欠陥であり、順序がそれを述べる。
+**Put degenerate input first.** It is the most expensive defect in this repository, and the order says so.
 
-各 finding に指摘したレンズを添える。
+Attach to each finding the lens that raised it.
 
-`未監査の観点:` の行は必須であり、定型文ではない。本スキルは3つのレビュー主題のうち1つしか
-監査しない。それを述べないレポートは、走らせていない人には完全なレビューとして読まれる。
+The `未監査の観点:` line is mandatory, and it is not boilerplate. This skill audits only one of the three review subjects.
+A report that does not say so is read as a complete review by anyone who did not run it.
 
 Severity mapping:
 
-- **修正必須**（Lens 1 構造準拠 / Lens 2 退化入力）— `scripts/README.md` Test Strategy と ADR-0702 の
-  規律に対する違反。CONFIRMED → 修正必須、PLAUSIBLE → 確認推奨。
-- **補完推奨**（Lens 5）— シンボルにテストが1つも無い。CONFIRMED → 補完推奨、PLAUSIBLE → 確認推奨。
-- **再考**（Lens 3 / Lens 4 Axis B）— 通るが明らかにするものが少ない。CONFIRMED → 再考、PLAUSIBLE → 補強候補。
-- **追加検討**（Lens 4 Axis A）— subject を読んで見つけた未カバー分岐への先回りの提案。
+- **修正必須** (Lens 1 structural compliance / Lens 2 degenerate input) — a violation of the discipline of `scripts/README.md` Test Strategy and ADR-0702.
+  CONFIRMED → 修正必須, PLAUSIBLE → 確認推奨.
+- **補完推奨** (Lens 5) — a symbol has no test at all. CONFIRMED → 補完推奨, PLAUSIBLE → 確認推奨.
+- **再考** (Lens 3 / Lens 4 Axis B) — passes but reveals little. CONFIRMED → 再考, PLAUSIBLE → 補強候補.
+- **追加検討** (Lens 4 Axis A) — a proactive proposal for an uncovered branch found by reading the subject.
 
 ## Step 5. Next-Action Suggestion
 
-レポートの末尾に具体的な次の一手を1つ:
+At the end of the report, give one concrete next step:
 
-- 「修正必須」があれば → 該当のケースを足す。**退化入力の finding は、足すケースが1行で書ける**
-  ことが多い（対象0件のディレクトリを `t.TempDir()` で渡し、`require.ErrorIs` を書く）。
-- 「補完推奨」「追加検討」だけなら → 提案したケースを足す。
-- verifier 通過後0件なら → そう明言する（`「verifier 通過後 0 件です」`）。
+- If there is a 「修正必須」 → add the corresponding case. **A degenerate-input finding often needs a case that can be written
+  in one line** (pass a directory with zero targets via `t.TempDir()` and write `require.ErrorIs`).
+- If there are only 「補完推奨」「追加検討」 → add the proposed cases.
+- If zero remain after the verifier → say so explicitly (`「verifier 通過後 0 件です」`).
 
 ## Standalone by design
 
-本スキルは単独で起動され、他のレビュースキルの中からは呼ばれない。`$impl-review` は変更そのものを
-監査する。両者は `AGENTS.md` の「レビューの段取り」における対等な peer であり、それぞれ個別に
-依頼され、互いに委譲しない。コメントは `$settle-comments` が所管し、実装の最後にも実行する。
+This skill is started on its own and is not called from inside another review skill. `$impl-review` audits the change
+itself. The two are equal peers under the *Review arrangement* in `AGENTS.md`; each is
+asked for separately, and neither delegates to the other. Comments are owned by `$settle-comments`, which also runs at the end of implementing.
 
-レビュースキルが次のスキルの実行を提案すると、主題が独立に答えられるものではなくなり、片方の
-質問の劣化がそこを通ったすべての流れから他方を黙って落とす。
+When a review skill proposes running the next skill, the subjects stop being independently answerable, and degradation of one
+question silently drops the other from every flow that passed through it.
 
-出口側にも連鎖しない。ユーザがレポートを読み、手で直す。
+It does not chain on the exit side either. The user reads the report and fixes by hand.
 
-テスト観点の持ち主はこれで1つになる。Lens 5 が「シンボルにテストが無い」を、Lens 4 が
-branch × meaning を所管し、本スキルの外にこれらを報告するレンズは存在しない。
+This makes the owner of the test viewpoint one. Lens 5 owns "a symbol has no test", and Lens 4 owns
+branch × meaning; no lens outside this skill reports these.
 
 ## Constraints (Summary)
 
-- 禁止: ファイルを編集すること（read-only）。
-- 禁止: `make go-test` を走らせること（本スキルはテストを**読む**。通ったかどうかは別のターゲットの仕事）。
-- 禁止: finder の出力を検証せずに信用すること —— verifier の段は必須。
-- 禁止: Test Strategy 節の観点や、意味的品質のアンチパターン目録をここにハードコードすること
-  —— SSOT は `scripts/README.md` で、実行時に読む。
-- 禁止: 他のリポジトリの規約を持ち込むこと。**table-driven の `for` ループはここでは違反ではない。**
-- verifier は懐疑を既定とする（曖昧なら CONFIRMED より PLAUSIBLE）。
-- 既定のスコープは変更ファイル。他のスコープも選べる。
-- 最終レポートは日本語、レンズごとに分け、重大度タグを付ける。**退化入力を先頭に置く。**
-- criticality（1-10）は Lens 4 Axis A と Lens 5 の finding に付す本番影響のソート鍵であり、
-  レンズ由来の severity を置換しない。構造準拠と退化入力には付けない。
+- Forbidden: Editing files (read-only).
+- Forbidden: Running `make go-test` (this skill **reads** tests. Whether they pass is another target's job).
+- Forbidden: Trusting finder output without verification — the verifier stage is mandatory.
+- Forbidden: Hardcoding the viewpoints of the Test Strategy section or the catalog of semantic-quality anti-patterns here
+  — the SSOT is `scripts/README.md`, read at run time.
+- Forbidden: Bringing in conventions from other repositories. **A table-driven `for` loop is not a violation here.**
+- The verifier defaults to skepticism (when ambiguous, PLAUSIBLE rather than CONFIRMED).
+- The default scope is the changed files. Other scopes can be chosen.
+- The final report is in Japanese, separated by lens, with severity tags. **Degenerate input comes first.**
+- Criticality (1-10) is a production-impact sort key attached to Lens 4 Axis A and Lens 5 findings,
+  and does not replace the lens-derived severity. Do not attach it to structural compliance or degenerate input.
 
 ## Checklist
 
-- [ ] スコープを解決した（変更ファイル / base 比較 / 明示パス）。
-- [ ] 対象の `*_test.go` それぞれについて subject を特定した。
-- [ ] `scripts/README.md` Test Strategy 節と ADR-0702 決定13-17 を Step 1 で読んだ。
-- [ ] 対象区分に当たる全観点を調べ、委任の可否を報告した。
-- [ ] Lens 2 が、subject の各入力経路について退化形の表を突き合わせた。
-- [ ] Lens 5 がシンボル表を建ててから Lens 4 の分岐解析が走り、ゼロテストのシンボルを二重報告していない。
-- [ ] Lens 4 が Axis A と Axis B の両方を走らせた。
-- [ ] すべての finding が`review-verifier` を通った。REFUTED を落とし、件数を残した。
-- [ ] レポートは日本語、退化入力が先頭、`未監査の観点:` の行がある。
-- [ ] 次の一手は1つの具体的な推奨。
-- [ ] ファイルを1つも編集していない。
+- [ ] Resolved the scope (changed files / base comparison / explicit paths).
+- [ ] Identified the subject for each target `*_test.go`.
+- [ ] Read the Test Strategy section of `scripts/README.md` and ADR-0702 decisions 13-17 in Step 1.
+- [ ] Examined every viewpoint that applies to the target area, and reported whether delegation was possible.
+- [ ] Lens 2 matched the table of degenerate forms against each input path of the subject.
+- [ ] Lens 5 built the symbol table before Lens 4's branch analysis ran, and zero-test symbols are not reported twice.
+- [ ] Lens 4 ran both Axis A and Axis B.
+- [ ] Every finding went through `review-verifier`. Dropped REFUTED and kept the counts.
+- [ ] The report is in Japanese, degenerate input comes first, and it has the `未監査の観点:` line.
+- [ ] The next step is one concrete recommendation.
+- [ ] Edited not a single file.

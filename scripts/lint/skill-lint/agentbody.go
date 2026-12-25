@@ -96,22 +96,12 @@ func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) 
 			perDir[b.dir] = 0
 			dirs = append(dirs, b.dir)
 		}
-		for _, line := range mdscan.Lines(b.body) {
-			got := spans(line.Text)
-			if err := sameSpans(got, mdscan.InlineCodes(line.Text)); err != nil {
-				return nil, 0, xerrors.Wrapf(err, "%s:%d", b.file, line.Number)
-			}
-			for _, s := range got {
-				if !makeInvocation.MatchString(s.text) {
-					continue
-				}
-				n, problems := makeRefProblems(s.text, targets)
-				perDir[b.dir] += n
-				for _, p := range problems {
-					findings = append(findings, lintreport.Finding{File: b.file, Line: line.Number, Message: p})
-				}
-			}
+		n, f, err := bodyMakeRefs(b, targets, spans)
+		if err != nil {
+			return nil, 0, err
 		}
+		perDir[b.dir] += n
+		findings = append(findings, f...)
 	}
 
 	refs := 0
@@ -122,4 +112,26 @@ func checkAgentBodies(bodies []agentBody, targets targetSet, spans func(string) 
 		refs += perDir[dir]
 	}
 	return findings, refs, nil
+}
+
+// bodyMakeRefs は、役の本文 b の make の参照を照らし、照らした件数と違反を返します。span の抽出が lib/mdscan と
+// 食い違えば誤りを返します。
+func bodyMakeRefs(b agentBody, targets targetSet, spans func(string) []codeSpan) (int, []lintreport.Finding, error) {
+	var findings []lintreport.Finding
+	refs := 0
+	for _, line := range mdscan.Lines(b.body) {
+		got := spans(line.Text)
+		if err := sameSpans(got, mdscan.InlineCodes(line.Text)); err != nil {
+			return 0, nil, xerrors.Wrapf(err, "%s:%d", b.file, line.Number)
+		}
+		for _, s := range got {
+			if !makeInvocation.MatchString(s.text) {
+				continue
+			}
+			n, f := makeRefFindings(b.file, line.Number, s.text, targets)
+			refs += n
+			findings = append(findings, f...)
+		}
+	}
+	return refs, findings, nil
 }

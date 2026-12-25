@@ -63,12 +63,12 @@ func readAnalyzerDecl(o options) (analyzerDecl, error) {
 
 	for _, meta := range []string{"count", "for_each"} {
 		if _, ok := module.Body.Attributes[meta]; ok {
-			return analyzerDecl{}, xerrors.Wrap(errDeclShape, "module "+analyzerModule+" が "+meta+" を持ちます")
+			return analyzerDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+analyzerModule+" が "+meta+" を持ちます")
 		}
 	}
 
 	if !isLocalRef(module.Body.Attributes[analyzerNameVariable], analyzerNameLocal) {
-		return analyzerDecl{}, xerrors.Wrap(errDeclShape, "module "+analyzerModule+" の "+analyzerNameVariable+" が local."+analyzerNameLocal+" ではありません")
+		return analyzerDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+analyzerModule+" の "+analyzerNameVariable+" が local."+analyzerNameLocal+" ではありません")
 	}
 
 	source, err := literalString(module.Body.Attributes["source"])
@@ -101,7 +101,7 @@ func readAnalyzerDecl(o options) (analyzerDecl, error) {
 	// 使うリージョンの外を読まない（security-tooling/ADR-0303 決定5）。同じ module の by_partition（既定で有効な全リージョン）を
 	// 引く宣言は、読めたものとして進めない。
 	if !refsUsedRegions(module.Body.Attributes[analyzerRegionsVariable]) {
-		return analyzerDecl{}, xerrors.Wrap(errDeclShape, "module "+analyzerModule+" の "+analyzerRegionsVariable+" が module.<name>."+analyzerRegionsOutput+"[<partition>] ではありません")
+		return analyzerDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+analyzerModule+" の "+analyzerRegionsVariable+" が module.<name>."+analyzerRegionsOutput+"[<partition>] ではありません")
 	}
 
 	regionsBody, err := parseFile(o.readFile, path.Join(o.usecase, sectoolRegionsFile))
@@ -116,7 +116,7 @@ func readAnalyzerDecl(o options) (analyzerDecl, error) {
 
 	out := slices.Clone(regions["aws"])
 	if len(out) == 0 {
-		return analyzerDecl{}, xerrors.Wrap(errDeclShape, "module "+analyzerModule+" の "+analyzerRegionsVariable+" に aws の集合がありません")
+		return analyzerDecl{}, xerrors.Wrap(errDeclShape, moduleSubject+analyzerModule+" の "+analyzerRegionsVariable+" に aws の集合がありません")
 	}
 
 	slices.Sort(out)

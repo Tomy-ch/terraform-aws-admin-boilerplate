@@ -27,22 +27,64 @@ const policyTestOK = "package infra_code\n\ntest_IC010_deny_unknown if { true }\
 
 const reportOK = `[{"package":"data.infra_code","name":"test_IC010_deny_unknown","duration":1},{"package":"data.infra_code","name":"test_IC010_allow_known","duration":1}]`
 
+// regoRepo は、conftest/hcl に検査の rego policy とテストの rego test を置いたリポジトリと、report を書いた
+// `opa test -f json` の出力のパスを返す。
+func regoRepo(t *testing.T, policy, test, report string) (string, string) {
+	t.Helper()
+	repo := t.TempDir()
+	writeFile(t, filepath.Join(repo, "conftest/hcl/a.rego"), policy)
+	writeFile(t, filepath.Join(repo, "conftest/hcl/a_test.rego"), test)
+	p := filepath.Join(t.TempDir(), "verify.json")
+	writeFile(t, p, report)
+	return repo, p
+}
+
+// regoTestsCase は、runRegoTests の異常系の1件です。policy が空なら conftest を消す。stray は宣言のほかの data の
+// ファイルを足す。noReport は -report を渡さず、args は -report の後ろの引数を差し替える。
+type regoTestsCase struct {
+	policy, test, report string
+	noReport, stray      bool
+	args                 []string
+	notMsg               string
+	want                 error
+	msg                  string
+}
+
+// assertRunRegoTestsCase は、tt の木で runRegoTests を走らせ、tt.want の誤りと、tt.msg を含み tt.notMsg を含まない
+// 出力を確かめる。
+func assertRunRegoTestsCase(t *testing.T, tt regoTestsCase) {
+	t.Helper()
+	repo, p := regoRepo(t, tt.policy, tt.test, tt.report)
+	if tt.policy == "" {
+		testenv.RemoveUnder(t, repo, "conftest")
+	}
+	if tt.stray {
+		writeFile(t, filepath.Join(repo, "conftest/hcl/extra.json"), "{}\n")
+	}
+	args := []string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}
+	if tt.noReport {
+		args = []string{"-policy", "conftest/hcl", "-namespaces", "infra_code"}
+	}
+	if tt.args != nil {
+		args = append([]string{"-report", p}, tt.args...)
+	}
+	var out bytes.Buffer
+	err := runRegoTests(args, repo, &out, parseFixed(parseOK))
+	require.ErrorIs(t, err, tt.want)
+	if tt.msg != "" {
+		assert.Contains(t, out.String(), tt.msg)
+	}
+	if tt.notMsg != "" {
+		assert.NotContains(t, out.String(), tt.notMsg)
+	}
+}
+
 func Test_runRegoTests(t *testing.T) {
 	t.Parallel()
 
-	setup := func(t *testing.T, policy, test, report string) (string, string) {
-		t.Helper()
-		repo := t.TempDir()
-		writeFile(t, filepath.Join(repo, "conftest/hcl/a.rego"), policy)
-		writeFile(t, filepath.Join(repo, "conftest/hcl/a_test.rego"), test)
-		p := filepath.Join(t.TempDir(), "verify.json")
-		writeFile(t, p, report)
-		return repo, p
-	}
-
 	t.Run("複数の置き場所の ID とテストを合わせて見る", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, "package infra_code\n", reportOK)
+		repo, p := regoRepo(t, policyOK, "package infra_code\n", reportOK)
 		writeFile(t, filepath.Join(repo, "conftest/other/a_test.rego"), policyTestOK)
 		var out bytes.Buffer
 		require.NoError(t, runRegoTests([]string{"-policy", "conftest/hcl,conftest/other", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK)))
@@ -51,7 +93,7 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		var out bytes.Buffer
 		require.NoError(t, runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK)))
 		assert.Contains(t, out.String(), "ID 1 件")
@@ -61,7 +103,7 @@ func Test_runRegoTests(t *testing.T) {
 		t.Parallel()
 		policy := "package resource_order\n\ndeny contains msg if {\n\tmsg := \"RO001 [宣言の形] x\"\n}\n"
 		test := "package resource_order\n\ntest_RO001_allow_ok if { true }\n"
-		repo, p := setup(t, policy, test, `[{"package":"data.resource_order","name":"test_RO001_allow_ok"}]`)
+		repo, p := regoRepo(t, policy, test, `[{"package":"data.resource_order","name":"test_RO001_allow_ok"}]`)
 		var out bytes.Buffer
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "resource_order"}, repo, &out, parseFixed(parseOK))
 		require.ErrorIs(t, err, errViolations)
@@ -71,7 +113,7 @@ func Test_runRegoTests(t *testing.T) {
 	t.Run("テストの rego の Conftest の判定の名前の規則を、ファイルごとに行と理由で違反に出す", func(t *testing.T) {
 		t.Parallel()
 		report := strings.TrimSuffix(reportOK, "]") + `,{"package":"data.infra_code","name":"test_x","duration":1}]`
-		repo, p := setup(t, policyOK, policyTestOK, report)
+		repo, p := regoRepo(t, policyOK, policyTestOK, report)
 		const other = "package infra_code\nwarn if true\n\ntest_x if { true }\n"
 		writeFile(t, filepath.Join(repo, "conftest/hcl/sub/b_test.rego"), other)
 		parsed := map[string]string{
@@ -91,7 +133,7 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("テストの rego の構文木を読めなければ、ErrParse で止める", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &bytes.Buffer{},
 			parseFixed(`{"errors":[{"message":"unexpected assign token","location":{"row":4}}]}`))
 		require.ErrorIs(t, err, conftestrule.ErrParse)
@@ -102,7 +144,7 @@ func Test_runRegoTests(t *testing.T) {
 		t.Parallel()
 		report := `[{"package":"data.infra_code","name":"test_IC010_deny_unknown","fail":true},` +
 			`{"package":"data.infra_code","name":"test_IC010_allow_known","error":{"code":"eval_cancel_error","message":"caller cancelled query execution"}}]`
-		repo, p := setup(t, policyOK, policyTestOK, report)
+		repo, p := regoRepo(t, policyOK, policyTestOK, report)
 		var out bytes.Buffer
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK))
 		require.ErrorIs(t, err, errViolations)
@@ -114,7 +156,7 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("結果のファイルが無ければエラー", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		require.NoError(t, os.Remove(p))
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &bytes.Buffer{}, parseFixed(parseOK))
 		require.ErrorIs(t, err, os.ErrNotExist)
@@ -122,7 +164,7 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("通れば落ちたテストの見出しを写さない", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		var out bytes.Buffer
 		require.NoError(t, runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK)))
 		assert.NotContains(t, out.String(), "落ちた Rego のテスト")
@@ -130,7 +172,7 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("テストの中の parse_config も違反", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK+"\nx := parse_config(\"hcl2\", \"\")\n", reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK+"\nx := parse_config(\"hcl2\", \"\")\n", reportOK)
 		var out bytes.Buffer
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK))
 		require.ErrorIs(t, err, errViolations)
@@ -139,14 +181,14 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("-allow-parse-config は無くなった", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code", "-allow-parse-config", "conftest/hcl"}, repo, &bytes.Buffer{}, parseFixed(parseOK))
 		require.ErrorContains(t, err, "flag provided but not defined: -allow-parse-config")
 	})
 
 	t.Run("ID もテストも無い置き場所は違反", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		repo, p := regoRepo(t, policyOK, policyTestOK, reportOK)
 		writeFile(t, filepath.Join(repo, "conftest/empty/a.rego"), "package lib\n\nx := 1\n")
 		var out bytes.Buffer
 		err := runRegoTests([]string{"-policy", "conftest/hcl,conftest/empty", "-report", p, "-namespaces", "infra_code"}, repo, &out, parseFixed(parseOK))
@@ -157,14 +199,7 @@ func Test_runRegoTests(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		tests := map[string]struct {
-			policy, test, report string
-			noReport, stray      bool
-			args                 []string
-			notMsg               string
-			want                 error
-			msg                  string
-		}{
+		tests := map[string]regoTestsCase{
 			"報告の指定が無ければ使い方のエラー":        {policy: policyOK, test: policyTestOK, noReport: true, want: errUsage},
 			"-policy が無ければ使い方のエラー":     {policy: policyOK, test: policyTestOK, report: reportOK, args: []string{"-namespaces", "infra_code"}, want: errUsage},
 			"-policy が空でも使い方のエラー":      {policy: policyOK, test: policyTestOK, report: reportOK, args: []string{"-policy", "", "-namespaces", "infra_code"}, want: errUsage},
@@ -223,29 +258,7 @@ func Test_runRegoTests(t *testing.T) {
 		for name, tt := range tests {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				repo, p := setup(t, tt.policy, tt.test, tt.report)
-				if tt.policy == "" {
-					testenv.RemoveUnder(t, repo, "conftest")
-				}
-				if tt.stray {
-					writeFile(t, filepath.Join(repo, "conftest/hcl/extra.json"), "{}\n")
-				}
-				args := []string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}
-				if tt.noReport {
-					args = []string{"-policy", "conftest/hcl", "-namespaces", "infra_code"}
-				}
-				if tt.args != nil {
-					args = append([]string{"-report", p}, tt.args...)
-				}
-				var out bytes.Buffer
-				err := runRegoTests(args, repo, &out, parseFixed(parseOK))
-				require.ErrorIs(t, err, tt.want)
-				if tt.msg != "" {
-					assert.Contains(t, out.String(), tt.msg)
-				}
-				if tt.notMsg != "" {
-					assert.NotContains(t, out.String(), tt.notMsg)
-				}
+				assertRunRegoTestsCase(t, tt)
 			})
 		}
 	})
@@ -793,4 +806,118 @@ func Test_scanParseConfig(t *testing.T) {
 		}
 	})
 
+}
+
+// newRegoSuite は、空の regoSuite を返す。
+func newRegoSuite() *regoSuite {
+	return &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
+}
+
+func Test_regoSuite_scanFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("検査の rego は ID を、テストの rego はテストの名前を足す", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		require.NoError(t, s.scanFile("p/a.rego", policyOK, []string{"infra_code"}, parseFixed(parseOK)))
+		require.NoError(t, s.scanFile("p/a_test.rego", policyTestOK, []string{"infra_code"}, parseFixed(parseOK)))
+		assert.Equal(t, map[string]string{"IC010": "p/a.rego"}, s.ids)
+		assert.Equal(t, map[string]string{
+			"data.infra_code.test_IC010_deny_unknown": "p/a_test.rego",
+			"data.infra_code.test_IC010_allow_known":  "p/a_test.rego",
+		}, s.tests)
+		assert.Empty(t, s.findings)
+	})
+
+	t.Run("外界に依存する組み込み関数を、その行で違反にする", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		require.NoError(t, s.scanFile("p/a.rego", policyOK+"\nx := opa.runtime()\n", []string{"infra_code"}, parseFixed(parseOK)))
+		assert.Equal(t, []lintreport.Finding{{File: "p/a.rego", Line: 7, Message: "判定を外界に依存させる組み込み関数 opa.runtime を使っています"}}, s.findings)
+	})
+
+	t.Run("package 宣言が無ければ違反にし、その先は読まない", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		require.NoError(t, s.scanFile("p/a_test.rego", "test_x if { true }\n", nil, func(string) ([]byte, error) {
+			return nil, xerrors.New("呼ばれない")
+		}))
+		assert.Equal(t, []lintreport.Finding{{File: "p/a_test.rego", Line: 1, Message: "package 宣言がありません"}}, s.findings)
+		assert.Empty(t, s.tests)
+	})
+
+	t.Run("テストの rego の構文木を読めなければ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		err := newRegoSuite().scanFile("p/a_test.rego", policyTestOK, nil, parseFixed(`{"errors":[{"message":"x","location":{"row":1}}]}`))
+		require.ErrorIs(t, err, conftestrule.ErrParse)
+	})
+}
+
+func Test_regoSuite_scanPolicy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ID を持つ規則だけで、名前空間が検出の評価するものなら違反なし", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		s.scanPolicy("a.rego", "infra_code", policyOK, []string{"infra_code"})
+		assert.Equal(t, map[string]string{"IC010": "a.rego"}, s.ids)
+		assert.Empty(t, s.findings)
+	})
+
+	t.Run("ID を持たない規則と、評価されない名前空間の規則を違反にする", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		s.scanPolicy("a.rego", "other", policyOK+"\nwarn contains \"x\" if { true }\n", []string{"infra_code", "lib"})
+		assert.Equal(t, []lintreport.Finding{
+			{File: "a.rego", Line: 1, Message: "規則 2 個に対し、メッセージの先頭の ID が 1 個です。各規則のメッセージを ID で始める"},
+			{File: "a.rego", Line: 1, Message: "package other の規則は、検出が評価する名前空間（infra_code, lib）にありません"},
+		}, s.findings)
+	})
+
+	t.Run("規則の無い package は名前空間を問わない", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		s.scanPolicy("lib.rego", "lib", "package lib\n\nx := 1\n", []string{"infra_code"})
+		assert.Empty(t, s.findings)
+		assert.Empty(t, s.ids)
+	})
+}
+
+func Test_regoSuite_scanTest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("テストの名前を package で修飾して足す", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		require.NoError(t, s.scanTest("a_test.rego", "infra_code", policyTestOK, parseFixed(parseOK)))
+		assert.Equal(t, map[string]string{
+			"data.infra_code.test_IC010_deny_unknown": "a_test.rego",
+			"data.infra_code.test_IC010_allow_known":  "a_test.rego",
+		}, s.tests)
+		assert.Empty(t, s.findings)
+	})
+
+	t.Run("Conftest の判定の名前の規則を、その行で違反にする", func(t *testing.T) {
+		t.Parallel()
+		s := newRegoSuite()
+		require.NoError(t, s.scanTest("a_test.rego", "infra_code", "package infra_code\n", parseFixed(
+			`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny"}],"location":{"row":3}}}]}`)))
+		require.Len(t, s.findings, 1)
+		assert.Equal(t, 3, s.findings[0].Line)
+		assert.Contains(t, s.findings[0].Message, "Conftest が判定の規則として評価する名前")
+	})
+
+	t.Run("opa parse が誤りを返せば、ファイルの名前を付けて返す", func(t *testing.T) {
+		t.Parallel()
+		errParse := xerrors.New("起動できない")
+		err := newRegoSuite().scanTest("a_test.rego", "infra_code", policyTestOK, func(string) ([]byte, error) { return nil, errParse })
+		require.ErrorIs(t, err, errParse)
+		assert.ErrorContains(t, err, "a_test.rego")
+	})
+
+	t.Run("構文木を読めなければ ErrParse", func(t *testing.T) {
+		t.Parallel()
+		err := newRegoSuite().scanTest("a_test.rego", "infra_code", policyTestOK, parseFixed(`{"errors":[{"message":"x","location":{"row":1}}]}`))
+		require.ErrorIs(t, err, conftestrule.ErrParse)
+	})
 }

@@ -20,6 +20,13 @@ import (
 // undeclared は、宣言が provider_format_version を持たないときに出す値です。
 const undeclared = "（宣言に無い）"
 
+const (
+	// jsonlExt は、terraform test -json の出力を置くファイルの拡張子です。
+	jsonlExt = ".jsonl"
+	// namespacesFile は、入力に掛ける package の一覧のファイルの名前です。
+	namespacesFile = "namespaces.txt"
+)
+
 // declaredFormat は、Policy の宣言の policy_plan.provider_format_version を返します。
 func declaredFormat(decl []byte) (string, error) {
 	var d struct {
@@ -56,7 +63,7 @@ func extractPlan(name string, jsonl []byte, want string) ([]byte, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, xerrors.Wrapf(errFailed, "%s: %v", name, err)
+		return nil, xerrors.Wrapf(errFailed, subjectCauseFormat, name, err)
 	}
 	if len(plans) != 1 {
 		return nil, xerrors.Wrapf(errFailed, "%s: test_plan が %d 件です（1件を期待）", name, len(plans))
@@ -73,7 +80,7 @@ func extractPlan(name string, jsonl []byte, want string) ([]byte, error) {
 	delete(plans[0], "provider_schemas")
 	out, err := json.Marshal(plans[0])
 	if err != nil {
-		return nil, xerrors.Wrapf(errFailed, "%s: %v", name, err)
+		return nil, xerrors.Wrapf(errFailed, subjectCauseFormat, name, err)
 	}
 
 	return out, nil
@@ -100,10 +107,10 @@ func extractList(out string, jsonls []string, want string, w io.Writer) (int, er
 	var failed []string
 	n := 0
 	for _, p := range jsonls {
-		name := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		name := strings.TrimSuffix(filepath.Base(p), jsonlExt)
 		raw, err := os.ReadFile(filepath.Clean(p))
 		if err != nil {
-			return 0, xerrors.Wrapf(errRead, "%s: %v", p, err)
+			return 0, xerrors.Wrapf(errRead, subjectCauseFormat, p, err)
 		}
 		plan, err := extractPlan(name, raw, want)
 		if err != nil {
@@ -113,7 +120,7 @@ func extractList(out string, jsonls []string, want string, w io.Writer) (int, er
 			continue
 		}
 		if err := os.WriteFile(filepath.Join(inputs, name+".json"), plan, 0o600); err != nil {
-			return 0, xerrors.Wrapf(err, "%s の書き込み", name)
+			return 0, xerrors.Wrapf(err, writingFormat, name)
 		}
 		n++
 	}
@@ -138,33 +145,12 @@ func extractEnv(out, want string, decl map[string]envMockRoot, w io.Writer) (int
 	if err != nil {
 		return 0, err
 	}
-	seen := map[string]int{}
-	var bad []string
-	for _, p := range listed {
-		name := strings.TrimSuffix(filepath.Base(p), ".jsonl")
-		if _, ok := decl[name]; !ok || filepath.Clean(p) != filepath.Join(dir, "runs", name+".jsonl") || !regularFile(p) {
-			bad = append(bad, p+"（宣言の root の、この起動の出力ではない）")
-
-			continue
-		}
-		seen[name]++
+	bad := listedEnvProblems(dir, listed, decl)
+	stray, err := strayEnvInputs(dir, decl)
+	if err != nil {
+		return 0, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(decl)) {
-		if seen[name] != 1 {
-			bad = append(bad, fmt.Sprintf("%s（一覧に %d 件）", name, seen[name]))
-		}
-	}
-	entries, err := os.ReadDir(filepath.Join(dir, "inputs"))
-	if err != nil && !os.IsNotExist(err) {
-		return 0, xerrors.Wrapf(errRead, "%v", err)
-	}
-	for _, e := range entries {
-		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok {
-			if _, declared := decl[name]; !declared {
-				bad = append(bad, e.Name()+"（入力の置き場に残った、宣言に無い入力）")
-			}
-		}
-	}
+	bad = append(bad, stray...)
 	if len(bad) > 0 {
 		return 0, xerrors.Wrapf(errFailed, "宣言の env の root の Policy の入力がそろいません（%s）", strings.Join(bad, " "))
 	}
@@ -177,6 +163,47 @@ func extractEnv(out, want string, decl map[string]envMockRoot, w io.Writer) (int
 	}
 
 	return n, nil
+}
+
+// listedEnvProblems は、一覧 listed のうち、宣言の root の dir/runs/<name>.jsonl の通常のファイルでない行と、一覧にちょうど
+// 1行ずつでない宣言の root を、その順に名指して返します。宣言の root は名前の辞書順です。
+func listedEnvProblems(dir string, listed []string, decl map[string]envMockRoot) []string {
+	seen := map[string]int{}
+	var bad []string
+	for _, p := range listed {
+		name := strings.TrimSuffix(filepath.Base(p), jsonlExt)
+		if _, ok := decl[name]; !ok || filepath.Clean(p) != filepath.Join(dir, "runs", name+jsonlExt) || !regularFile(p) {
+			bad = append(bad, p+"（宣言の root の、この起動の出力ではない）")
+
+			continue
+		}
+		seen[name]++
+	}
+	for _, name := range slices.Sorted(maps.Keys(decl)) {
+		if seen[name] != 1 {
+			bad = append(bad, fmt.Sprintf("%s（一覧に %d 件）", name, seen[name]))
+		}
+	}
+
+	return bad
+}
+
+// strayEnvInputs は、入力の置き場 dir/inputs に残った、宣言に無い root の .json を名指して返します。置き場が無ければ
+// 空で、読めなければ errRead です。
+func strayEnvInputs(dir string, decl map[string]envMockRoot) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, "inputs"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	var stray []string
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".json")
+		if _, declared := decl[name]; ok && !declared {
+			stray = append(stray, e.Name()+"（入力の置き場に残った、宣言に無い入力）")
+		}
+	}
+
+	return stray, nil
 }
 
 // regularFile は、p が symlink でない通常のファイルかを返します。
@@ -213,12 +240,12 @@ func writeNamespaces(out, policy string, decl map[string]envMockRoot) error {
 	if len(ref) == 0 {
 		return xerrors.Wrap(errFailed, "reference の入力に掛ける package が0件です")
 	}
-	if err := os.WriteFile(filepath.Join(out, "namespaces.txt"), []byte(joinLines(ref)), 0o600); err != nil {
-		return xerrors.Wrapf(err, "%s の書き込み", filepath.Join(out, "namespaces.txt"))
+	if err := os.WriteFile(filepath.Join(out, namespacesFile), []byte(joinLines(ref)), 0o600); err != nil {
+		return xerrors.Wrapf(err, writingFormat, filepath.Join(out, namespacesFile))
 	}
-	p := filepath.Join(out, "env", "namespaces.txt")
+	p := filepath.Join(out, "env", namespacesFile)
 	if err := os.WriteFile(p, []byte(joinLines(slices.Sorted(maps.Keys(env)))), 0o600); err != nil {
-		return xerrors.Wrapf(err, "%s の書き込み", p)
+		return xerrors.Wrapf(err, writingFormat, p)
 	}
 
 	return nil
@@ -244,7 +271,7 @@ func runExtract(args []string, w io.Writer) error {
 	}
 	decl, err := os.ReadFile(filepath.Clean(*declPath))
 	if err != nil {
-		return xerrors.Wrapf(errRead, "%s: %v", *declPath, err)
+		return xerrors.Wrapf(errRead, subjectCauseFormat, *declPath, err)
 	}
 	want, err := declaredFormat(decl)
 	if err != nil {

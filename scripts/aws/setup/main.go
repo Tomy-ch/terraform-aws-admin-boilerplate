@@ -222,6 +222,13 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// 入口の writes に並べる書き込みの操作。
+const (
+	putParameterWrite = "ssm put-parameter"
+	secretSetWrite    = "gh secret set"
+	createJobWrite    = "s3control create-job"
+)
+
 var (
 	accountPattern = regexp.MustCompile(`[0-9]{12}`)
 
@@ -354,7 +361,7 @@ type entry struct {
 
 var entries = map[string]entry{
 	"member-emails": {
-		writes: []string{"ssm put-parameter"}, usecase: true,
+		writes: []string{putParameterWrite}, usecase: true,
 		run: putMemberEmails,
 	},
 	"member-emails-check": {
@@ -364,7 +371,7 @@ var entries = map[string]entry{
 		},
 	},
 	"member-email-update": {
-		writes:  []string{"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
+		writes:  []string{"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", putParameterWrite},
 		usecase: true, needsEnv: true,
 		run: updateMemberEmail,
 	},
@@ -375,7 +382,7 @@ var entries = map[string]entry{
 		},
 	},
 	"account-ids-restore": {
-		writes: []string{"ssm put-parameter"}, usecase: true, ids: true,
+		writes: []string{putParameterWrite}, usecase: true, ids: true,
 		run: restoreAccountIDs,
 	},
 	"member-accounts-check": {
@@ -489,7 +496,7 @@ var entries = map[string]entry{
 		},
 	},
 	"identity-center-principals": {
-		writes: []string{"ssm put-parameter"}, needsPrincipals: true,
+		writes: []string{putParameterWrite}, needsPrincipals: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return putPrincipals(o, c, t)
 		},
@@ -520,25 +527,25 @@ var entries = map[string]entry{
 		},
 	},
 	"bootstrap-env-secrets": {
-		writes: []string{"gh secret set"}, bootstrap: true, needsEnvironments: true,
+		writes: []string{secretSetWrite}, bootstrap: true, needsEnvironments: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setEnvSecrets(o, c, t, o.gh, false)
 		},
 	},
 	"member-env-secrets": {
-		writes: []string{"gh secret set"}, needsEnvironments: true,
+		writes: []string{secretSetWrite}, needsEnvironments: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setEnvSecrets(o, c, t, o.gh, true)
 		},
 	},
 	"ops-ledger-env-secrets": {
-		writes: []string{"gh secret set"}, account: true, needsEnvironments: true,
+		writes: []string{secretSetWrite}, account: true, needsEnvironments: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setOpsLedgerSecrets(o, c, t, o.gh)
 		},
 	},
 	"service-handoff-set": {
-		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true, quietCaller: true,
+		writes: []string{secretSetWrite}, account: true, needsEnv: true, needsRepo: true, quietCaller: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setServiceHandoffEntry(o, c, t)
 		},
@@ -687,7 +694,7 @@ var entries = map[string]entry{
 		},
 	},
 	"audit-config-replication-retry": {
-		writes: []string{"s3control create-job"}, account: true,
+		writes: []string{createJobWrite}, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retryReplication(o, c, t, configLanding, failedRetry)
 		},
@@ -698,7 +705,7 @@ var entries = map[string]entry{
 		},
 	},
 	"audit-guardduty-replication-retry": {
-		writes: []string{"s3control create-job"}, terraform: true, account: true,
+		writes: []string{createJobWrite}, terraform: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retryReplication(o, c, t, guarddutyLanding, failedRetry)
 		},
@@ -710,7 +717,7 @@ var entries = map[string]entry{
 		},
 	},
 	"audit-guardduty-replication-backfill": {
-		writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}, terraform: true, account: true,
+		writes: []string{createJobWrite}, namedReads: []string{headObjectRead}, terraform: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retryReplication(o, c, t, guarddutyLanding, noneBackfill)
 		},
@@ -787,7 +794,7 @@ var entries = map[string]entry{
 		},
 	},
 	"account-baseline-security-contact": {
-		writes: []string{"ssm put-parameter"}, terraform: true, needsEnv: true, account: true,
+		writes: []string{putParameterWrite}, terraform: true, needsEnv: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return putSecurityContact(o, c, t)
 		},
@@ -1000,60 +1007,85 @@ func parseArgs(args []string) (options, entry, error) {
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
 
-	switch {
-	case fs.NArg() != 0:
+	if fs.NArg() != 0 {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "余分な引数があります")
-	case o.project == "", o.region == "" && !e.perProfile:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-project と -region は必須です")
-	case e.perProfile && (given["region"] || given["env"]):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire と state-backend-output-key- の入口は -region と -env を受けず、env と region を -profiles の env から決めます")
-	case e.perProfile != (o.profiles != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire と state-backend-output-key- の入口にだけ必ず渡します")
-	case !e.readProfiles && given["read-profiles"]:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ渡します")
-	case !e.evidence && given["evidence"]:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ渡します")
-	case !e.requireSwitched && given["require-switched"]:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
-	case e.readProfiles != (o.readProfiles != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ必ず渡します")
-	case e.evidence != (o.evidence != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ必ず渡します")
-	case o.requireSwitched && !e.requireSwitched:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
-	case (e.usecase || e.terraform) != (o.usecase != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-usecase は Terraform を読む入口にだけ渡します")
-	case e.needsTarget && (o.env == "") == (o.ou == ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
-	case !e.needsTarget && !e.perProfile && e.needsEnv != (o.env != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口にだけ渡します")
-	case !e.needsTarget && o.ou != "":
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
-	case e.needsReportID != (o.reportID != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-report-id は ec2-report-check にだけ必ず渡します")
-	case e.needsOrgProfile != (o.orgProfile != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members にだけ必ず渡します")
-	case e.needsDenyProfiles != (o.denyProfiles != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-deny-profiles は output-read-check にだけ必ず渡します")
-	case e.needsUser != (o.user != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-user は identity-center-user-check にだけ渡します")
-	case e.needsPrincipals != (o.users != ""), o.groups != "" && !e.needsPrincipals:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-users は identity-center-principals にだけ必ず渡し、-groups もそこにだけ渡します")
-	case e.needsZone != (o.zone != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-zone は dns- の入口にだけ渡します")
-	case e.needsEnvironments != (o.environments != ""), (e.needsEnvironments || e.needsRepo) != (o.repo != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
-	case o.replace && !e.needsEnvironments:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ渡します")
-	case o.since != "" && !e.since:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
-	case given["apply"] && !e.apply:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と state-backend-output-key-retire にだけ渡します")
-	case o.showIDs && !e.ids:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と account-ids-restore と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
+	}
+
+	if err := checkProfileArgs(o, e, given); err != nil {
+		return options{}, entry{}, err
+	}
+
+	if err := checkEntryArgs(o, e, given); err != nil {
+		return options{}, entry{}, err
 	}
 
 	return o, e, nil
+}
+
+// checkProfileArgs は、必須の -project・-region と、profile ごとに起動する入口と state-backend-output-key- の入口にだけ渡す
+// flag の組み合わせを確かめる。違えば errUsage。given は、空の値でも渡された flag。
+func checkProfileArgs(o options, e entry, given map[string]bool) error {
+	switch {
+	case o.project == "", o.region == "" && !e.perProfile:
+		return xerrors.Wrap(errUsage, "-project と -region は必須です")
+	case e.perProfile && (given["region"] || given["env"]):
+		return xerrors.Wrap(errUsage, "ops-us-east-1-retire と state-backend-output-key- の入口は -region と -env を受けず、env と region を -profiles の env から決めます")
+	case e.perProfile != (o.profiles != ""):
+		return xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire と state-backend-output-key- の入口にだけ必ず渡します")
+	case !e.readProfiles && given["read-profiles"]:
+		return xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ渡します")
+	case !e.evidence && given["evidence"]:
+		return xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ渡します")
+	case !e.requireSwitched && given["require-switched"]:
+		return xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
+	case e.readProfiles != (o.readProfiles != ""):
+		return xerrors.Wrap(errUsage, "-read-profiles は state-backend-output-key-retire にだけ必ず渡します")
+	case e.evidence != (o.evidence != ""):
+		return xerrors.Wrap(errUsage, "-evidence は state-backend-output-key-retire にだけ必ず渡します")
+	case o.requireSwitched && !e.requireSwitched:
+		return xerrors.Wrap(errUsage, "-require-switched は state-backend-output-key-versions にだけ渡します")
+	}
+
+	return nil
+}
+
+// checkEntryArgs は、入口ごとに受ける flag と、必ず渡す flag の組み合わせを確かめる。違えば errUsage。given は、空の値でも
+// 渡された flag。
+func checkEntryArgs(o options, e entry, given map[string]bool) error {
+	switch {
+	case (e.usecase || e.terraform) != (o.usecase != ""):
+		return xerrors.Wrap(errUsage, "-usecase は Terraform を読む入口にだけ渡します")
+	case e.needsTarget && (o.env == "") == (o.ou == ""):
+		return xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
+	case !e.needsTarget && !e.perProfile && e.needsEnv != (o.env != ""):
+		return xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口にだけ渡します")
+	case !e.needsTarget && o.ou != "":
+		return xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
+	case e.needsReportID != (o.reportID != ""):
+		return xerrors.Wrap(errUsage, "-report-id は ec2-report-check にだけ必ず渡します")
+	case e.needsOrgProfile != (o.orgProfile != ""):
+		return xerrors.Wrap(errUsage, "-org-profile は ec2-impact・ec2-defaults-check・inspector-status・inspector-check・sectool-macie-members にだけ必ず渡します")
+	case e.needsDenyProfiles != (o.denyProfiles != ""):
+		return xerrors.Wrap(errUsage, "-deny-profiles は output-read-check にだけ必ず渡します")
+	case e.needsUser != (o.user != ""):
+		return xerrors.Wrap(errUsage, "-user は identity-center-user-check にだけ渡します")
+	case e.needsPrincipals != (o.users != ""), o.groups != "" && !e.needsPrincipals:
+		return xerrors.Wrap(errUsage, "-users は identity-center-principals にだけ必ず渡し、-groups もそこにだけ渡します")
+	case e.needsZone != (o.zone != ""):
+		return xerrors.Wrap(errUsage, "-zone は dns- の入口にだけ渡します")
+	case e.needsEnvironments != (o.environments != ""), (e.needsEnvironments || e.needsRepo) != (o.repo != ""):
+		return xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
+	case o.replace && !e.needsEnvironments:
+		return xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ渡します")
+	case o.since != "" && !e.since:
+		return xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
+	case given["apply"] && !e.apply:
+		return xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と state-backend-output-key-retire にだけ渡します")
+	case o.showIDs && !e.ids:
+		return xerrors.Wrap(errUsage, "-ids は member-accounts-check と account-ids-restore と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
+	}
+
+	return nil
 }
 
 // newClients は、入口の書き込みの一覧と名指しの読み取りを、make が渡した profile の client にだけ与える。-org-profile の

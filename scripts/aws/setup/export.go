@@ -51,14 +51,14 @@ func readExportRegions(o options) ([]string, error) {
 	// このリポジトリの開発に使う組織の切り替え（exportSwitchCount）の形だけを受ける。置かれるかは readExportOff が読む。
 	for _, meta := range []string{"count", "for_each"} {
 		if attr, ok := module.Body.Attributes[meta]; ok && (meta != "count" || !exportSwitchCount(attr)) {
-			return nil, xerrors.Wrap(errDeclShape, "module "+exportModule+" が "+meta+" を持ちます")
+			return nil, xerrors.Wrap(errDeclShape, moduleSubject+exportModule+" が "+meta+" を持ちます")
 		}
 	}
 	// sample:replace-with
 	// = // count や for_each を持つ module は、置かれないことがあり、読んだ集合が書き出し先を置くリージョンと限らない。
 	// = for _, meta := range []string{"count", "for_each"} {
 	// = 	if _, ok := module.Body.Attributes[meta]; ok {
-	// = 		return nil, xerrors.Wrap(errDeclShape, "module "+exportModule+" が "+meta+" を持ちます")
+	// = 		return nil, xerrors.Wrap(errDeclShape, moduleSubject+exportModule+" が "+meta+" を持ちます")
 	// = 	}
 	// = }
 	// sample:replace-end
@@ -89,7 +89,7 @@ func readExportRegions(o options) ([]string, error) {
 
 	out := slices.Clone(regions["aws"])
 	if len(out) == 0 {
-		return nil, xerrors.Wrap(errDeclShape, "module "+exportModule+" の "+exportRegionsVariable+" に aws の集合がありません")
+		return nil, xerrors.Wrap(errDeclShape, moduleSubject+exportModule+" の "+exportRegionsVariable+" に aws の集合がありません")
 	}
 
 	slices.Sort(out)
@@ -163,7 +163,7 @@ func readExportOff(o options) (bool, error) {
 	}
 
 	if attr, ok := module.Body.Attributes["count"]; !ok || !exportSwitchCount(attr) {
-		return false, xerrors.Wrap(errDeclShape, "module "+exportModule+" の count が local."+exportSwitch+" ? 1 : 0 ではありません")
+		return false, xerrors.Wrap(errDeclShape, moduleSubject+exportModule+" の count が local."+exportSwitch+" ? 1 : 0 ではありません")
 	}
 
 	on, err := readSampleSwitch(body, exportSwitch)

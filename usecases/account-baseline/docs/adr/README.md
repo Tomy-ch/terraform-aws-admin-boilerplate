@@ -1,27 +1,27 @@
 # Architecture Decision Records (account-baseline)
 
-`account-baseline` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `account-baseline` use case. [`docs/adr/`](../../../../docs/adr/README.md) holds the repository-wide ADRs, and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-workload-root-in-every-account.md) | 全アカウントの workload root から呼び、アカウントかリージョンに1つしか置けない安全側の設定だけを持ち、experimental で始める | Accepted |
+| [0001](0001-workload-root-in-every-account.md) | Call from the workload root of every account, hold only the safe-side settings that can be placed only once per account or region, and start as experimental | Accepted |
 
-### 01 設定の置き方
+### 01 How settings are placed
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-default-regions-per-partition.md) | リージョンごとの設定を、partition ごとの既定で有効な全リージョンに置き、有効なリージョンが集合の外なら plan を止める | Accepted |
-| [0102](0102-config-recorder-in-every-account.md) | AWS Config を全アカウントの使うリージョンで記録し、log-archive へ配信する | Accepted |
-| [0103](0103-service-linked-roles-by-arn-reference.md) | このユースケースは、AWS Config の記録に要る service-linked role だけを持つ | Accepted |
-| [0104](0104-registry-scanning-in-member-used-regions.md) | ECR の registry のスキャンの設定を、管理アカウントの外の使うリージョンに、ENHANCED・継続スキャン・全 repository で置く | Accepted |
-| [0105](0105-no-default-vpc.md) | 既定の VPC を、6つのアカウントの既定で有効な全リージョンで消し、在れば plan を止める | Accepted |
+| [0101](0101-default-regions-per-partition.md) | Place per-region settings in the set of repository-wide/ADR-0209, and stop the plan when an enabled region is outside the set | Accepted |
+| [0102](0102-config-recorder-in-every-account.md) | Record AWS Config in the regions in use of every account, and deliver to log-archive | Accepted |
+| [0103](0103-service-linked-roles-by-arn-reference.md) | This use case holds only the service-linked role that AWS Config recording needs | Accepted |
+| [0104](0104-registry-scanning-in-member-used-regions.md) | Place the ECR registry scanning configuration in the regions in use outside the management account, with ENHANCED, continuous scanning and all repositories | Accepted |
+| [0105](0105-no-default-vpc.md) | Delete the default VPC in every region enabled by default in the six accounts, and stop the plan if one exists | Accepted |
 
-### 02 組織の拒否
+### 02 Organization denials
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-baseline-settings-changed-only-by-ci-apply.md) | アカウント単位の安全側の設定は、CI の apply の role の外から止めさせず、opt-in のリージョンは誰にも有効にさせない | Accepted |
+| [0201](0201-baseline-settings-changed-only-by-ci-apply.md) | Do not let anyone outside the CI apply role stop the account-level safe-side settings, and let no one enable opt-in regions | Accepted |
