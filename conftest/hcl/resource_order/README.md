@@ -1,42 +1,42 @@
-# resource の作成の順序
+# Resource creation order
 
-宣言した module の resource が、`depends_on` に宣言した resource を持つことを、HCL のソースで検査する
-（[ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として Conftest に
-割り当てる、resource の作成の順序）。順序は `terraform show -json` の出力に現れないので（同 決定5）、Policy 層
-（`conftest/plan/`）では見ない。どの順序を守るかは、宣言の `adr` が名指すユースケースの ADR が決める。
+Checks against the HCL source that a resource in a declared module has the declared resource in its `depends_on`
+(the resource creation order that [ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) decision 5 assigns to Conftest as a convention on the structure of the source).
+The order does not appear in the output of `terraform show -json` (decision 5 of the same), so the Policy layer
+(`conftest/plan/`) does not see it. Which order to keep is decided by the use case ADR that the declaration's `adr` names.
 
-起動は `make resource-order-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の
-`tf-lint`）が TFLint の後に走らせ、apply する木では `terraform-apply.yaml` の `apply-resource-order-check` が
-走らせる。apply の job はその成功を待つ（[`.github/workflows/README.md`](../../../.github/workflows/README.md) の「apply の job」）。検査そのものの検査は、Rego のテスト（`resource-order-verify`）と、`scripts/hcl-input`・`scripts/hcl-tally` などの Go のテストである。
+It is started with `make resource-order-check`. In CI, the Pull Request's Static Analysis layer job (`tf-lint` in `terraform-gates.yaml`)
+runs it after TFLint, and for trees that are applied, `apply-resource-order-check` in `terraform-apply.yaml`
+runs it. The apply job waits for it to succeed ("Apply job" in [`.github/workflows/README.md`](../../../.github/workflows/README.md)). The checks of the check itself are the Rego tests (`resource-order-verify`) and the Go tests of `scripts/terraform/hcl-input`, `scripts/terraform/hcl-tally`, and others.
 
-| 段 | make | 判定するもの |
+| Stage | make | What it judges |
 | --- | --- | --- |
-| Rego のテスト | `resource-order-verify` | 各 deny の ID が違反と非違反の両方のテストを持ち、テストがすべて走って通ったこと（`infra-code-gate rego-tests`） |
-| 検査 | `resource-order-detect` | 走査の root（`usecases` `modules` `env`）の下を [`scripts/hcl-input`](../../../scripts/README.md) が読んだ JSON 1つを入力として掛ける。入力の `.tf` と `.tf.json` の集合と、構文として読んだファイルとトップレベルの block の数を、[`scripts/hcl-tally`](../../../scripts/README.md) の独立の数えと突き合わせ、評価した規則の数を `deny contains` の数と突き合わせる（`tf-local policy-result`） |
+| Rego tests | `resource-order-verify` | Each deny ID has both violating and non-violating tests, and all tests ran and passed (`infra-code-gate rego-tests`) |
+| Check | `resource-order-detect` | Runs with a single JSON that [`scripts/terraform/hcl-input`](../../../scripts/README.md) read under the scan roots (`usecases` `modules` `env`) as input. Matches the set of `.tf` and `.tf.json` in the input, and the files read as syntax and their top-level block counts, against the independent count of [`scripts/terraform/hcl-tally`](../../../scripts/README.md), and matches the number of rules evaluated against the number of `deny contains` (`tf-local policy-result`) |
 
-## 失敗の読み方
+## Reading failures
 
-| ID | 意味 | 直し方 |
+| ID | Meaning | How to fix |
 | --- | --- | --- |
-| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `target` / `input` / `value` / `adr` の6つの空でない文字列（`value` は `var.<名前>` かその属性か、`module.<名前>.<output>` か、`module.<名前>[<n>].<output>`。`n` は 0 以上の整数を先頭の 0 なしで書く）でもない | 宣言を直す |
-| `RO002` | 走査の root に `.tf` も `.tf.json` も無い。または入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う | 一覧の差のファイルを実体のファイルにするか、走査の root から外す。symlink は hcl-input が先に落とす |
-| `RO003` | 宣言した module のディレクトリに `.tf` が無い | module を動かしたなら宣言の `module` を直す |
-| `RO004` | 宣言した resource が module の中にちょうど1つ無い。`after` が `var.<名前>` なら、その variable が module の中にちょうど1つ無い | address や入力の名前を変えたなら宣言を直す |
-| `RO005` | resource の `depends_on` に宣言した resource が無い | `depends_on` を戻す。順序を変えるなら `adr` の決定を先に変える |
-| `RO006` | 走査の root に JSON の構成（`.tf.json`）が在る。検査はそれを解釈しない（ADR-0501 決定5、ADR-0103 決定11） | HCL（`.tf`）で書く |
-| `RO007` | 入力（hcl-input の JSON）の形が違う。または構文として読んだファイルの集合とトップレベルの block の数が独立の数と違う。崩れた入力の上では、それを読む規則を評価しない | `make resource-order-check` から起動する。block の数の差は、ヒアドキュメントやブロックコメントの行頭に block の頭の形が在る |
-| `RO008` | 呼び出しの規則で、module の中に `module.<call>` がちょうど1つ無いか、その `source` が `target` を指さないか、その `input` に `value`（`var.<名前>` かその属性か、`module.<名前>.<output>` か、`count` を持つ呼び出しの固定の instance の `module.<名前>[<n>].<output>`。`n` は 0 以上の整数を先頭の 0 なしで書く）をそのまま渡していない。`[<n>]` は、式の添字が数のリテラルで値が `n` のときだけ一致し、文字列の添字・splat・変数や式の添字は一致しない。順序の識別子が呼び出し先の `depends_on` へ届かない | 入力をそのまま渡す。順序を変えるなら `adr` の決定を先に変える |
+| `RO001` | The declaration's `rules` is empty, or an entry is neither four non-empty strings `module` / `resource` / `after` / `adr` (`after` is `<type>.<name>` or `var.<name>`) nor six non-empty strings `module` / `call` / `target` / `input` / `value` / `adr` (`value` is `var.<name>` or an attribute of it, `module.<name>.<output>`, or `module.<name>[<n>].<output>`; `n` is an integer of 0 or more written without leading 0) | Fix the declaration |
+| `RO002` | The scan roots have neither `.tf` nor `.tf.json`. Or the files the input (hcl-input) read differ from the `hcl-tally` list | Make the files in the list difference real files, or remove them from the scan roots. hcl-input fails symlinks first |
+| `RO003` | The declared module's directory has no `.tf` | If the module moved, fix the declaration's `module` |
+| `RO004` | The module does not have exactly one of the declared resource. If `after` is `var.<name>`, the module does not have exactly one of that variable | If the address or the input name changed, fix the declaration |
+| `RO005` | The resource's `depends_on` does not have the declared resource | Restore `depends_on`. To change the order, change the `adr` decision first |
+| `RO006` | The scan roots have a JSON configuration (`.tf.json`). The check does not interpret it (ADR-0501 decision 5, ADR-0103 decision 11) | Write it in HCL (`.tf`) |
+| `RO007` | The shape of the input (the hcl-input JSON) is wrong. Or the set of files read as syntax and the top-level block counts differ from the independent count. On a broken input, the rules that read it are not evaluated | Start it from `make resource-order-check`. A difference in block counts means a block-head shape is at the start of a line in a heredoc or block comment |
+| `RO008` | In a call rule, the module does not have exactly one `module.<call>`, its `source` does not point to `target`, or it does not pass `value` (`var.<name>` or an attribute of it, `module.<name>.<output>`, or `module.<name>[<n>].<output>` for a fixed instance of a call with `count`; `n` is an integer of 0 or more written without leading 0) as is to its `input`. `[<n>]` matches only when the expression index is a numeric literal whose value is `n`; a string index, splat, or variable or expression index does not match. The order identifier does not reach the callee's `depends_on` | Pass the input as is. To change the order, change the `adr` decision first |
 
-## 宣言
+## Declaration
 
-[`decl.json`](decl.json) が持つ。`module` は走査の root からのディレクトリ、`resource` と `after` は module の中の
-`<型>.<名前>`（index key を持たない）、`adr` はその順序を決めた ADR である。`after` には `var.<名前>` も書け、resource が
-`depends_on` で入力（作成の権限の付与の識別子など）を参照することを見る。呼び出しの規則（`module` / `call` / `target` / `input` /
-`value` / `adr`）は、module の中の `module.<call>` が `target` を呼び、`input` に `value` をそのまま渡すことを見て、入力の規則と組で順序の識別子が呼び出し先
-の resource へ届くことを固定する。
+[`decl.json`](decl.json) holds it. `module` is the directory from the scan root, `resource` and `after` are
+`<type>.<name>` within the module (without an index key), and `adr` is the ADR that decided the order. `after` can also be `var.<name>`, which checks that the resource
+references the input (such as the identifier of the grant of the creation permission) through `depends_on`. A call rule (`module` / `call` / `target` / `input` /
+`value` / `adr`) checks that `module.<call>` in the module calls `target` and passes `value` as is to `input`, and, paired with the input rule, pins that the order identifier reaches the callee's
+resource.
 
-## 保証しないこと
+## What is not guaranteed
 
-- `depends_on` 以外の参照から Terraform が導く依存。宣言した依存が明示されていることだけを見る。`depends_on` の
-  要素は、段がすべて属性の参照だけを address として読む
-- 宣言に無い module と resource の順序
+- Dependencies Terraform derives from references other than `depends_on`. Only that the declared dependency is explicit is checked. Of the elements of `depends_on`,
+  only those whose steps are all attribute references are read as addresses
+- The order of modules and resources not in the declaration

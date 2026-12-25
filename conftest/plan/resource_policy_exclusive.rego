@@ -61,13 +61,11 @@ workload_instance(root) := {"name": "workload", "root": root, "deployment_identi
 # 払い出しの module（kms_key_policy.provisioned から導く。state-backend/ADR-0002 決定2）の3つの Bucket と Bucket Policy の組。
 # module を置く root のファイルの中でだけ、入力の Bucket の address（index key を含む）から組む。宣言した policy が別の払い出しの
 # Bucket を指すことは 02 が、宣言の外の policy が払い出しの Bucket を指すことは 01 が落とす。
-provisioned_bucket_modules := ["s3", "plan_output", "apply_output"]
-
 pairs contains {"type": "aws_s3_bucket_policy", "attr": "bucket", "target": c.rc.address, "policy": policy, "refs": ["id", "bucket", "arn"], "statements": [], "instance": {"name": "provisioned", "root": root, "deployment_identity_root": root}} if {
 	some c in lib.changes
 	c.rc.type == "aws_s3_bucket"
 	some prefix in lib.provisioned_module_prefixes
-	some m in provisioned_bucket_modules
+	some m in lib.provisioned_bucket_modules
 	lib.strip_index(c.rc.address) == concat("", [prefix, "module.", m, ".aws_s3_bucket.this"])
 	policy := concat("", [substring(c.rc.address, 0, count(c.rc.address) - count("aws_s3_bucket.this")), "aws_s3_bucket_policy.this"])
 	root := lib.root_name(c.path)

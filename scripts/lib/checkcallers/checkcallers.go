@@ -8,7 +8,7 @@
 //	    # check-callers:begin needs   集める job の needs の、call-<name> の行の並び
 //	    # check-callers:end
 //
-// 書き込みは scripts/check-callers が、照合は required-check-lint が、同じ [Render] の結果で行う。
+// 書き込みは scripts/repo/check-callers が、照合は required-check-lint が、同じ [Render] の結果で行う。
 package checkcallers
 
 import (
@@ -19,14 +19,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
-	"terraform-aws-boilerplate/scripts/lib/removedtree" // sample:line
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/checksdecl"
+	"scripts/lib/removedtree" // remover:line
+	"scripts/lib/xerrors"
 )
-
-// SettleJob は、線の検証の workflow で、検査の呼び出しが待つ job の id。続けての push は、この job の間に前の run を
-// 取り消す。
-const SettleJob = "settle"
 
 const (
 	marker = "# check-callers:"
@@ -36,17 +32,7 @@ const (
 	NeedsKind = "needs"
 	endWord   = "end"
 
-	changesJob = "changes"
-	detectJob  = "detect-infra-code"
-
 	workflowPrefix = "./.github/workflows/"
-
-	// SelectedInput は、部分を持つ検査の workflow が workflow_call で受け取る、走らせる部分の JSON の配列の入力の名前。
-	// 空なら全部の部分を走らせる。
-	SelectedInput = "selected"
-	// SelectedValue は、gate の workflow が部分を持つ検査へ SelectedInput に渡す値。changes の job が落ちたときは空を
-	// 渡して全部を走らせる（caller の job の if: と同じ、開く向き）。gate でない呼び手は渡さないので、全部を走らせる。
-	SelectedValue = "${{ needs." + changesJob + ".result == 'success' && needs." + changesJob + ".outputs.run || '' }}"
 )
 
 var (
@@ -62,18 +48,15 @@ var (
 type Target struct {
 	// File は、.github/workflows の下のファイル名。
 	File string
-	// Gated は、gate の workflow（needs と if で、変更の判定に従って検査を走らせる）か。
-	Gated bool
 	// Collector は、call-<name> の job をすべて needs に持つ job の id。空なら needs の区間を持たない。
 	Collector string
-	// Needs は、Gated でない workflow で、call-<name> の job がそれぞれ待つ job の id。
+	// Needs は、call-<name> の job がそれぞれ待つ job の id。
 	Needs []string
 	// Inputs は、call-<name> の job が呼ばれる側へ with: で渡す入力。
 	Inputs []Input
 	// NoSecrets は、呼ばれる側へ secret を渡さないこと。呼ばれる側が workflow_call.secrets を宣言すれば誤りにする。
 	NoSecrets bool
-	// checks は、宣言からこの workflow が呼ぶ検査を宣言の順に選ぶ。
-	checks func(checksdecl.Decl) ([]checksdecl.Check, error)
+	checks    func(checksdecl.Decl) ([]checksdecl.Check, error)
 	// when は、空でなければ、宣言がこの workflow を対象にするかを決める。
 	when func(checksdecl.Decl) bool
 }
@@ -98,15 +81,12 @@ func (t Target) kinds() []string {
 // Targets は、呼び出しの job を作る workflow の一覧。
 func Targets() []Target {
 	return []Target{
-		{File: "pr-gate.yaml", Gated: true, Collector: "gate", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks, nil }},
-		{File: "line-verify.yaml", Collector: "line-gate", Needs: []string{SettleJob}, checks: treeChecks},
 		{File: "scheduled-verify.yaml", Collector: "notify-failure", checks: treeChecks},
-		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // sample:line
+		{File: removedtree.Workflow, Needs: []string{"prepare-removal"}, Inputs: []Input{{removedtree.Input, "true"}}, NoSecrets: true, checks: removedtree.Checks, when: hasRemovedCheck}, // remover:line
 	}
 }
 
-// hasRemovedCheck は、宣言が取り除いた後の木の検査を持つかを返します。 // sample:line
-func hasRemovedCheck(d checksdecl.Decl) bool { return slices.Contains(d.Names(), removedtree.Check) } // sample:line
+func hasRemovedCheck(d checksdecl.Decl) bool { return slices.Contains(d.Names(), removedtree.Check) } // remover:line
 
 // treeChecks は、[checksdecl.Decl.TreeChecks] の名前の検査を宣言の順に返します。
 func treeChecks(d checksdecl.Decl) ([]checksdecl.Check, error) {
@@ -149,9 +129,6 @@ func Render(t Target, d checksdecl.Decl, read func(workflow string) ([]byte, err
 		if err != nil {
 			return Regions{}, xerrors.Wrapf(err, "%s", c.Workflow)
 		}
-		if len(c.Parts) > 0 && !called.selected {
-			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: 検査 %s は部分を持つが、workflow_call.inputs.%s（type: string、default: ''）を宣言していません", c.Workflow, c.Name, SelectedInput)
-		}
 		if t.NoSecrets && len(called.secrets) > 0 {
 			return Regions{}, xerrors.Wrapf(ErrCalled, "%s: %s は secret を渡さないが、workflow_call.secrets（%s）を宣言しています", c.Workflow, t.File, strings.Join(called.secrets, ", "))
 		}
@@ -172,8 +149,13 @@ type called struct {
 	perms map[string]string
 	// secrets は、workflow_call.secrets の名前（宣言の順）。
 	secrets []string
-	// selected は、workflow_call.inputs に SelectedInput を type: string・default: '' で宣言しているか。
-	selected bool
+}
+
+// Grants は、呼ばれる側の workflow の本文 raw から、呼び手の job が渡す permissions（権限の名前 → read か write）と、
+// workflow_call.secrets の名前を返します。
+func Grants(raw []byte) (perms map[string]string, secrets []string, err error) {
+	c, err := readCalled(raw)
+	return c.perms, c.secrets, err
 }
 
 var permRank = map[string]int{"none": 0, "read": 1, "write": 2}
@@ -213,22 +195,7 @@ func readCalled(raw []byte) (called, error) {
 		return called{}, err
 	}
 	out.secrets = secrets
-	out.selected = declaresSelected(root)
 	return out, nil
-}
-
-// declaresSelected は、workflow の root の workflow_call.inputs が SelectedInput を、type が string で
-// 既定が空の文字列（空なら全部の部分を走らせる）の形で、required にせずに宣言しているかを返します。
-func declaresSelected(root *yaml.Node) bool {
-	_, on := lookup(root, "on")
-	_, wc := lookup(on, "workflow_call")
-	_, inputs := lookup(wc, "inputs")
-	_, in := lookup(inputs, SelectedInput)
-	_, typ := lookup(in, "type")
-	_, def := lookup(in, "default")
-	_, req := lookup(in, "required")
-	return typ != nil && typ.Value == "string" && def != nil && def.Kind == yaml.ScalarNode && def.Value == "" && def.ShortTag() == "!!str" &&
-		(req == nil || req.Value == "false")
 }
 
 // jobPerms は、job id の permissions p を、権限の名前ごとに強い方を取って perms へ重ねます。p が mapping でない・値が知らない
@@ -270,7 +237,6 @@ func readSecrets(root *yaml.Node) ([]string, error) {
 	}
 }
 
-// writeJob は、検査 c を呼ぶ job を b へ書きます。
 func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	writeHead(b, t, c)
 	writePerms(b, cd.perms)
@@ -282,29 +248,16 @@ func writeJob(b *strings.Builder, t Target, c checksdecl.Check, cd called) {
 	}
 }
 
-// writeHead は、検査 c を呼ぶ job の id・needs・if・uses・with を b へ書きます。gate の workflow は、部分を持つ検査へ
-// 走らせる部分（SelectedInput）を渡す。
+// writeHead は、検査 c を呼ぶ job の id・needs・uses・with を b へ書きます。
 func writeHead(b *strings.Builder, t Target, c checksdecl.Check) {
 	fmt.Fprintf(b, "  %s:\n", checksdecl.CallerJob(c.Name))
-	if t.Gated {
-		needs := CallerNeeds(c)
-		if len(needs) == 1 {
-			fmt.Fprintf(b, "    needs: %s\n", needs[0])
-		} else {
-			fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(needs, ", "))
-		}
-		fmt.Fprintf(b, "    if: ${{ %s }}\n", CallerIf(c))
-	} else if len(t.Needs) > 0 {
+	if len(t.Needs) > 0 {
 		fmt.Fprintf(b, "    needs: [%s]\n", strings.Join(t.Needs, ", "))
 	}
 	fmt.Fprintf(b, "    uses: %s%s\n", workflowPrefix, c.Workflow)
-	inputs := t.Inputs
-	if t.Gated && len(c.Parts) > 0 {
-		inputs = append(slices.Clone(inputs), Input{SelectedInput, SelectedValue})
-	}
-	if len(inputs) > 0 {
+	if len(t.Inputs) > 0 {
 		b.WriteString("    with:\n")
-		for _, in := range inputs {
+		for _, in := range t.Inputs {
 			fmt.Fprintf(b, "      %s: %s\n", in.Name, in.Value)
 		}
 	}
@@ -332,29 +285,12 @@ func writePerms(b *strings.Builder, perms map[string]string) {
 	}
 }
 
-// CallerIf は、gate の workflow の call-<name> の job の if: の式（`${{ }}` の中身）。
-func CallerIf(c checksdecl.Check) string {
-	fail := "(needs." + changesJob + ".result != 'success' || contains(fromJSON(needs." + changesJob + ".outputs.run), '" + c.Name + "'))"
-	if c.PlanEnv != "" {
-		return "!cancelled() && needs." + detectJob + ".result == 'success' && " + fail
-	}
-	return "!cancelled() && " + fail
-}
-
-// CallerNeeds は、gate の workflow の call-<name> の job の needs: の並び。
-func CallerNeeds(c checksdecl.Check) []string {
-	if c.PlanEnv != "" {
-		return []string{changesJob, detectJob}
-	}
-	return []string{changesJob}
-}
-
 // span は、印の対1つ。begin と end は印の行の位置（0 起点）。
 type span struct{ begin, end int }
 
 // spans は、src の行 lines から、種類ごとの印の対を読みます。begin の印の後ろの語が kinds に無い語、begin の無い end、
 // 入れ子、同じ種類の2つめの対、kinds のどれかの欠け（end の無い begin はその種類の欠けになる）は誤り。
-func spans(lines []string, kinds []string) (map[string]span, error) {
+func spans(lines, kinds []string) (map[string]span, error) {
 	out := map[string]span{}
 	open := ""
 	at := 0

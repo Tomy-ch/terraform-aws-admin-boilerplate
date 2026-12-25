@@ -1,34 +1,34 @@
 # Architecture Decision Records (audit-evidence)
 
-`audit-evidence` ユースケースにだけ適用される設計判断。repository-wide の ADR は [`docs/adr/`](../../../../docs/adr/README.md) が持ち、配置と番号は [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md) に従う。
+Design decisions that apply only to the `audit-evidence` use case. Repository-wide ADRs live in [`docs/adr/`](../../../../docs/adr/README.md), and placement and numbering follow [ADR-0001](../../../../docs/adr/0001-adr-process-and-placement.md).
 
-## 一覧
+## Index
 
-### 00 配置
+### 00 Placement
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0001](0001-log-archive-placement.md) | 組織の証跡の保管庫を log-archive のアカウントに1つ置き、experimental で始める | Accepted |
+| [0001](0001-log-archive-placement.md) | Place one organization evidence vault in the log-archive account, and start as experimental | Accepted |
 
-### 01 保管の保護
+### 01 Protection of storage
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0101](0101-object-lock-retention.md) | 証跡の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる | Accepted |
-| [0102](0102-archive-bucket-policy.md) | 保管の Bucket Policy は、主体の例外を持たない Deny と、型付きの書き手のサービスへの Allow だけを持つ | Accepted |
-| [0103](0103-deviations-replication-mfa-delete-notifications.md) | 保管の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない | Accepted |
-| [0104](0104-server-access-logs-to-cloudwatch.md) | 保管の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する | Accepted |
-| [0105](0105-vault-config-changed-only-by-ci-apply.md) | 保管庫の Bucket・鍵・配送・alarm は、log-archive の CI の apply の role の外から変えさせない | Accepted |
-| [0106](0106-config-landing-bucket-and-replication.md) | Config の配信と GuardDuty の finding の書き出しは、書き手ごとの受けの Bucket で受け、同じリージョンの複製で保管庫へ運ぶ | Accepted |
+| [0101](0101-object-lock-retention.md) | Lock every version of the evidence with the Object Lock default retention, and expire it after the same number of days | Accepted |
+| [0102](0102-archive-bucket-policy.md) | The archive Bucket Policy holds only Deny without principal exceptions and Allow for typed writer services and the one investigation role | Accepted |
+| [0103](0103-deviations-replication-mfa-delete-notifications.md) | Give the archive Bucket no cross-region replication, no MFA delete and no event notification | Accepted |
+| [0104](0104-server-access-logs-to-cloudwatch.md) | Deliver the S3 server access logs of the archive Bucket to CloudWatch Logs | Accepted |
+| [0105](0105-vault-config-changed-only-by-ci-apply.md) | Let nothing outside the log-archive CI apply role change the vault's Bucket, keys, log delivery or alarms | Accepted |
+| [0106](0106-config-landing-bucket-and-replication.md) | Receive Config delivery and GuardDuty finding export in a landing Bucket per writer, and carry them to the vault with same-region replication | Accepted |
 
-### 02 鍵
+### 02 Keys
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0201](0201-archive-key-cross-account-services.md) | 証跡の鍵をこのユースケースが持ち、鍵の外のアカウントの trail と Config と GuardDuty に型付きで暗号化を許す | Accepted |
+| [0201](0201-archive-key-cross-account-services.md) | This use case owns the evidence key, and lets the trail, Config and GuardDuty of accounts other than the key's account encrypt with it in a typed way | Accepted |
 
-### 03 監視
+### 03 Monitoring
 
-| ID | タイトル | Status |
+| ID | Title | Status |
 | --- | --- | --- |
-| [0301](0301-delivery-stall-alarm.md) | 保管の Bucket への書き込みが1時間途絶えたら、同じアカウントの通知の Topic へ知らせる | Accepted |
+| [0301](0301-delivery-stall-alarm.md) | Notify the same account's notification Topic when writes to the archive Bucket stop for one hour | Accepted |

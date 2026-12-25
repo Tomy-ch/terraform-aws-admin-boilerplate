@@ -4,10 +4,23 @@ name: Promotion Compat
 # （ADR-0603 決定50〜52）。受付の読み取りと受付が探す名前の一覧は、先頭の commit の scripts から build した道具が出す。
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: promotion-compat-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   promotion-compat:

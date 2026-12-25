@@ -1,4 +1,4 @@
-# ADR-0606: Terraform の外の AWS の書き込みを、承認した manifest だけで行い、記録する
+# ADR-0606: Make AWS writes outside Terraform only through approved manifests, and record them
 
 - Status: Accepted
 - Date: 2026-12-16
@@ -7,328 +7,328 @@
 
 ## Context
 
-インフラの正となる状態は、Git の Terraform の宣言である（ADR-0601 (change-delivery-path) 決定1）。それでも、AWS の API を直接呼ぶほかない書き込みが残る。
+The authoritative state of the infrastructure is the Terraform declaration in Git (ADR-0601 (change-delivery-path) decision 1). Even so, some writes remain that can only be made by calling the AWS API directly.
 
-- Terraform が作らない資源（AWS が作る既定の VPC）
-- state から外した資源の後始末（鍵の削除の予約、Topic の削除）
-- 一回限りの操作（backfill の job の起動）
-- CI の role では行えない回復（ADR-0602 (bootstrap-and-ci-authentication) 決定9）
+- Resources Terraform does not create (the default VPC that AWS creates)
+- Cleanup of resources removed from state (scheduling a key deletion, deleting a Topic)
+- One-time operations (starting a backfill job)
+- Recovery the CI role cannot perform (ADR-0602 (bootstrap-and-ci-authentication) decision 9)
 
-いまは、`scripts/setup` の書き込みの入口（ADR-0702 (repository-operations-substrate) 決定26・27）と、人の手元の shell の2つで行っている。
+Today these go through two places: the write entry points of `scripts/aws/setup` (ADR-0702 (repository-operations-substrate) decisions 26 and 27), and a person's local shell.
 
-手元の shell の作業は、誰が・どの承認で・何を打ち・AWS が何を返したかを残さない。手作業の37本を読んで分類した。shell の分岐・ループ・jq・待ちを持たずに1行1命令で書けるのは8本で、AWS の書き込みは0本だった。分岐と値の受け渡しは、実行の前に展開しなければ、承認の対象を固定できない。
+Work in a local shell leaves no record of who acted, under which approval, what was typed, and what AWS returned. We read and classified 37 manual procedures. Only 8 could be written as one command per line with no shell branching, loops, jq or waits, and none of those 8 was an AWS write. Unless branching and value passing are expanded before execution, the object of approval cannot be fixed.
 
-`scripts/setup` の入口は、規律（前提の読み取り・差分・人の確認・閉じた書き込みの一覧・読み直し）を持つ。一方で、承認の記録と、行ごとの結果と、AWS の側の証跡との照合を持たない。
+The entry points of `scripts/aws/setup` have discipline (reading preconditions, a diff, human confirmation, a closed list of writes, reading back). On the other hand, they have no record of approval, no per-line result, and no reconciliation against the trail on the AWS side.
 
-AWS CLI は、shell を通さなくても、引数と環境から任意の解釈を受ける。
+The AWS CLI accepts arbitrary interpretation from its arguments and environment, even without going through a shell.
 
-- option の名前の省略と重複
+- Abbreviation and duplication of option names
 - `--name=value`
 - `--cli-input-json`
-- 値の `file://`
-- alias の `!` の shell
-- 設定の `credential_process`
+- `file://` in values
+- The `!` shell of an alias
+- `credential_process` in the configuration
 
-`--debug` の stderr は、要求 ID と一緒に session token を出す。
+The stderr of `--debug` prints the session token together with the request ID.
 
-保証は、実行する主体の権限で決まる。break-glass の role は `AdministratorAccess` を持つ（ADR-0301 (least-privilege-policy) 決定19）。その主体は、どの機構も通らずに要求できる。
+The guarantee is set by the permissions of the principal that executes. The break-glass role has `AdministratorAccess` (ADR-0301 (least-privilege-policy) decision 19). That principal can make requests without passing through any mechanism.
 
 ## Decision
 
-### 範囲
+### Scope
 
-1. Terraform の宣言の外の AWS の書き込みは、`ops-migrate`（運用機構。ADR-0702 (repository-operations-substrate) 決定1）の plan と apply で行う。対象は、どの root の宣言にも無い資源と、`removed` で state から外した資源に限る。
-   - 移行のファイルは、対象が宣言の外である根拠を必須の欄に持つ（state から外した Pull Request、または Terraform が作らない理由）。
-   - 移行のファイルは、リポジトリの `ops/` の下に置く（制御ファイルを除く）。plan は、その下の正規化した相対 path だけを受ける。
-   - 移行のファイルの行は、書き込みの操作の argv をそのまま書く。値の要素の中の `${account_id}` だけは、plan が plan の session のアカウント（STS が返した、引き受けた role の session の ARN のアカウント）に置き換える。値でない要素（サービス・操作・option の名前）の `$` と、値の中の `${account_id}` の外の `$` は受けない。
-   - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
-2. `scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
+1. AWS writes outside the Terraform declaration are made through the plan and apply of `ops-migrate` (an operations mechanism; ADR-0702 (repository-operations-substrate) decision 1). The targets are limited to resources that are in no root's declaration, and resources removed from state with `removed`.
+   - A migration file has a required field giving the grounds that its target is outside the declaration (the Pull Request that removed it from state, or the reason Terraform does not create it).
+   - Migration files are placed under `ops/` in the repository (excluding control files). plan accepts only normalized relative paths under it.
+   - A line of a migration file writes the argv of the write operation as is. Only `${account_id}` inside a value element is replaced by plan with the account of the plan session (the account of the ARN of the assumed-role session that STS returned). A `$` in a non-value element (the service, operation and option names) and a `$` in a value outside `${account_id}` are not accepted.
+   - It is not used to change resources the Terraform declaration can hold, or to resolve drift (ADR-0601 (change-delivery-path) decision 13).
+2. The entry points of `scripts/aws/setup` (ADR-0702 (repository-operations-substrate) decisions 26 and 27) are outside the scope of this ADR. When a write entry point of `scripts/aws/setup` is moved into this mechanism, this ADR and ADR-0702 (repository-operations-substrate) are amended per entry point.
 
-### plan と manifest
+### Plan and manifest
 
-3. plan は読み取りだけを行い、承認の単位である manifest を作る。
-   - manifest の行は、型付きの操作と、その操作から機構が一通りに生成した argv（表示と照合の形）の組とする。
-   - 分岐・ループ・値の受け渡しは、plan の planner（機構の Go の閉じた一覧）が展開する。
-   - plan の時点で確定できない先（AWS が返す識別子、次の分岐、待ちの後の状態）は、その manifest に含めない。待ちは manifest の境界とし、待ちの後の作業は次の plan で作る。
-4. manifest は、型と配列の境界を保つ、鍵の順と空白を固定した JSON とし、承認の対象をその SHA-256 とする。manifest は次を含む。
-   - 一回限りの実行 ID
-   - リポジトリと commit
-   - 移行のファイルの path と SHA-256
-   - env・account・partition・region と、照合（決定17）で CloudTrail を引くリージョンの集合（region を含む）
-   - 期待する role の ARN
-   - 機構の binary の digest
-   - 制御ファイルの digest
-   - 作成と失効の時刻
-   - plan の session（session の ARN・AssumedRoleId・access key の ID・窓）
-   - 行（argv は決定1 の置き換えの後のもの）
-   資格情報を含めない。承認の digest と、制御ファイルの照合（決定6・9）は、置き換えの後の argv に当てる。
-5. 各行は、前提（書き込みの直前に読み直す読み取りの条件）と、再開の型（決定14）と、公開してよい要約（`scripts/lib/publicdiag` の文法に合うもの）を持つ。
+3. plan only reads, and produces a manifest, which is the unit of approval.
+   - A line of the manifest is a pair of a typed operation and the argv the mechanism generates from that operation in exactly one way (the form used for display and matching).
+   - Branching, loops and value passing are expanded by the plan's planner (a closed list in the mechanism's Go).
+   - Anything that cannot be fixed at plan time (identifiers AWS returns, the next branch, the state after a wait) is not included in that manifest. A wait is a manifest boundary, and the work after the wait is produced by the next plan.
+4. The manifest is JSON that keeps the boundaries of types and arrays, with fixed key order and whitespace, and the object of approval is its SHA-256. The manifest contains the following.
+   - A one-time execution ID
+   - The repository and commit
+   - The path and SHA-256 of the migration file
+   - env, account, partition and region, and the set of regions in which CloudTrail is queried for reconciliation (decision 17) (including region)
+   - The expected role ARN
+   - The digest of the mechanism's binary
+   - The digest of the control file
+   - The creation and expiry times
+   - The plan session (the session ARN, AssumedRoleId, access key ID and window)
+   - The lines (argv after the replacement of decision 1)
+   It contains no credentials. The approval digest and the control file matching (decisions 6 and 9) apply to the argv after the replacement.
+5. Each line has a precondition (a read condition re-read immediately before the write), a resume type (decision 14), and a summary safe to publish (one that fits the grammar of `scripts/lib/publicdiag`).
 
-### 実行
+### Execution
 
-6. apply は、承認した digest の manifest だけを実行する。
-   - 行ごとに、型付きの操作から argv を生成し直し、manifest の argv との完全一致を確かめる。
-   - 制御ファイルの照合をやり直す。
-   - 書き込みの直前に、その行の前提を読み直す。前提が崩れていれば、行を増減せず止める。
-   - 失効の時刻は、各書き込みの直前に評価する。
-7. AWS の呼び出しは Go SDK で行う。機構は外部のプログラムを起動しない。
-   - SDK は、機構が組んだ設定だけを使う：資格情報、region、再試行とページングの回数を機構が数える設定。
-   - 共有の設定ファイルと credentials のファイルと、`credential_process` を読まない。
-   - 資格情報を受ける段（決定19）だけは、人の設定を読む。
-   - SDK の依存は `scripts/go.mod` で固定し、ADR-0501 (development-tooling-composition) 決定3 と ADR-0702 (repository-operations-substrate) 決定8・9 の検討を経る。
-8. 再試行とページングによって、1つの行は複数の AWS の要求になりうる。機構は、行ごとの要求を数えて記録する。
+6. apply executes only a manifest whose digest was approved.
+   - For each line, it regenerates the argv from the typed operation and confirms an exact match with the argv in the manifest.
+   - It redoes the control file matching.
+   - Immediately before the write, it re-reads that line's precondition. If the precondition no longer holds, it stops without adding or removing lines.
+   - The expiry time is evaluated immediately before each write.
+7. AWS calls are made with the Go SDK. The mechanism does not start external programs.
+   - The SDK uses only the configuration the mechanism builds: credentials, region, and a configuration in which the mechanism counts retries and pages.
+   - It does not read the shared configuration file, the credentials file, or `credential_process`.
+   - Only the stage that receives credentials (decision 19) reads the person's configuration.
+   - The SDK dependency is pinned in `scripts/go.mod` and goes through the review of ADR-0501 (development-tooling-composition) decision 3 and ADR-0702 (repository-operations-substrate) decisions 8 and 9.
+8. Through retries and paging, one line can become several AWS requests. The mechanism counts and records the requests per line.
 
-### 制御ファイル
+### Control file
 
-9. 各行の生成した argv を、制御ファイルのルールに照らす。
-   - 制御ファイルは JSON で、ルールの並びを持つ。
-   - 上から照らし、最初に当たった終端のルールで決める。どの終端のルールにも当たらない行は拒否する。
-   - アクション
-     - 終端：`allow`、`deny`、`approve`（許すが、行ごとの追加の確認を要する）
-     - 非終端：`count`（当たったことを記録して次のルールへ進む）
-   - 既定は `deny` で、変えられない。
-10. ルールの項目
-    - 必須
-      - `id`：英小文字・数字・ハイフンで、重複しない
-      - `match`：argv の要素の並び
+9. The generated argv of each line is matched against the rules of the control file.
+   - The control file is JSON and holds a sequence of rules.
+   - Rules are matched from the top, and the first terminal rule that matches decides. A line that matches no terminal rule is rejected.
+   - Actions
+     - Terminal: `allow`, `deny`, `approve` (allows, but requires an additional per-line confirmation)
+     - Non-terminal: `count` (records the match and proceeds to the next rule)
+   - The default is `deny`, and it cannot be changed.
+10. Rule fields
+    - Required
+      - `id`: ASCII lowercase letters, digits and hyphens, with no duplicates
+      - `match`: a sequence of argv elements
       - `action`
-      - `reason`：空白だけでない文字列
-    - 任意
-      - `phase`：`plan` か `apply`。省けば `plan` だけに効く
-      - `env`：空でない env の名前の配列
-      - `expires`：UTC の瞬間。その瞬間を含まない
-    - `match` の要素：literal、`re:` で始まる要素（Go の regexp で要素の全体に当てる）、`*`（ちょうど1要素）、`**`（0個以上。`deny` と `count` だけ）。
-    - `allow` と `approve` は argv の全体に一致する。
-    - 先頭の2要素（サービスと操作）は literal とする（`deny` の `re:` を除く）。
-    - `phase` は、その要求を実行する段を指す。plan が実行する読み取りは `phase: plan` のルールに、apply が実行する行（書き込みと、書き込みの直前の前提の読み直し）は `phase: apply` のルールに照らす。
-    - 書き込みを許すルールは `phase: apply` を明示する。`plan` の段で許すのは、読み取りの閉じた一覧の操作だけとする。
-11. 制御ファイルより前に、機構の Go が持つ組み込みの拒否を当てる。制御ファイルで上書きできない。
-    - 引数の外への道
-      - `--cli-input-json`・`--cli-input-yaml`
-      - 値の、URI の scheme と `://` で始まるもの（`file://`・`fileb://`・`http://`・`https://` を含む）
-      - endpoint・profile・debug・CA・署名の省略の option
-      - そのほかのグローバルの option
-    - AWS の中で任意の実行か権限の昇格になる操作（一覧は機構の Go が持つ）
-    - ASCII でない文字・制御文字・NUL を含む値（型で名指して許すものを除く）
-    - 組み込みの拒否は、決定1 の置き換えの後の argv に当てる。
-    - 一覧の変更は、機構の Go と、この ADR の変更として行う。
+      - `reason`: a string that is not whitespace only
+    - Optional
+      - `phase`: `plan` or `apply`. If omitted, the rule applies only to `plan`
+      - `env`: a non-empty array of env names
+      - `expires`: an instant in UTC. The instant itself is not included
+    - Elements of `match`: a literal, an element starting with `re:` (a Go regexp matched against the whole element), `*` (exactly one element), `**` (zero or more; only for `deny` and `count`).
+    - `allow` and `approve` match the whole argv.
+    - The first two elements (the service and the operation) are literals (except `re:` in `deny`).
+    - `phase` names the stage that executes the request. Reads that plan executes are matched against `phase: plan` rules, and lines that apply executes (writes, and the re-read of preconditions immediately before a write) are matched against `phase: apply` rules.
+    - A rule that allows a write states `phase: apply` explicitly. The `plan` stage allows only operations in the closed list of reads.
+11. Before the control file, built-in denials held in the mechanism's Go are applied. The control file cannot override them.
+    - Routes out of the arguments
+      - `--cli-input-json` and `--cli-input-yaml`
+      - Values that start with a URI scheme and `://` (including `file://`, `fileb://`, `http://` and `https://`)
+      - Options for endpoint, profile, debug, CA, and skipping signing
+      - Any other global option
+    - Operations that amount to arbitrary execution or privilege escalation inside AWS (the mechanism's Go holds the list)
+    - Values containing non-ASCII characters, control characters or NUL (except those the type explicitly allows)
+    - The built-in denials apply to the argv after the replacement of decision 1.
+    - The list is changed as a change to the mechanism's Go and to this ADR.
 
-### 承認と保証
+### Approval and guarantees
 
-12. CI の経路
-    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、environment `<env>-ops-apply` で実行する。照合（決定17）は、照合の用途の role で、environment `<env>-ops-verify` で実行する。`approve` の行の再確認は、承認者を持つ env だけで、資格情報を持たない job が、承認者を持つ environment `<env>-ops-approve` で受ける。3つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認者を持つ env では、承認の前に、apply の role を引き受けられない。session は RoleSessionName を実行 ID とし、apply は返った assumed-role の session の名前が実行 ID であることを確かめる（AssumeRoleWithWebIdentity は要求で SourceIdentity を設定できない）。ops の environment を使う workflow は、env ごとに1つで、起動は workflow_dispatch に限り（workflow の起動条件）、plan・apply・verify と、承認者を持つ env では approve を、起動の入力の mode ごとに別の run として行う。ops の environment に入れる ref は宣言したブランチに限る（environment の deployment branch policy）。ADR-0602 (bootstrap-and-ci-authentication) 決定14 の割当（信頼条件は environment、ref は deployment branch policy、起動の event は workflow の起動条件）に従う。
-    - 承認の形は env ごとに決める。デプロイブランチの merge を承認とする env は、`<env>-ops-apply` に承認者を置かず、`<env>-ops-approve` を持たない。その env へ変更が入るのは、デプロイブランチへの Pull Request の merge だけであり（ADR-0603 (branch-protection-and-required-checks) 決定1-7 の保護と突合）、その merge を、移行のファイルと制御ファイルの承認とする。ほかの env は承認者を持ち、apply の承認と、`approve` の行の再確認を受ける。いまは dev だけを、デプロイブランチの merge を承認とする env とする。env の集合は、CI の入口の登録簿（`scripts/lib/cientry`）が1か所で持つ。apply・宣言の検査・workflow の検査が、この集合を読む。environment の承認者の有無からは決めない。承認者を宣言から消すだけで、その env の apply が承認なしで通る形を作らないためである。
-    - デプロイブランチの merge を承認とする env の apply は、environment の承認を読まない。代わりに、STS に渡した OIDC の token について、次を確かめる。
-      - `environment` が `<env>-ops-apply` である。
-      - `ref` が、その env のデプロイブランチである（分岐のパターンの単一宣言から引く）。
-      - `sha` と `actor` がある。
+12. The CI path
+    - plan runs with a purpose role that allows only reads, in environment `<env>-ops-plan`. apply runs with the write purpose role, in environment `<env>-ops-apply`. Reconciliation (decision 17) runs with the reconciliation purpose role, in environment `<env>-ops-verify`. The re-confirmation of `approve` lines is received only in envs with approvers, by a job without credentials, in environment `<env>-ops-approve`, which has approvers. The trust conditions of the three roles are each limited by their environment (ADR-0602 (bootstrap-and-ci-authentication) decision 14). In an env with approvers, the apply role cannot be assumed before approval. The session uses the execution ID as its RoleSessionName, and apply confirms that the name of the returned assumed-role session is the execution ID (AssumeRoleWithWebIdentity cannot set SourceIdentity in the request). There is one workflow per env that uses the ops environments; it is started only by workflow_dispatch (the workflow's trigger condition), and plan, apply, verify, and in envs with approvers approve, each run as a separate run per mode of the start input. The refs allowed into the ops environments are limited to the declared branches (the environment's deployment branch policy). This follows the assignment of ADR-0602 (bootstrap-and-ci-authentication) decision 14 (trust conditions by environment, refs by deployment branch policy, the start event by the workflow's trigger condition).
+    - The form of approval is decided per env. An env that treats the merge into the deployment branch as approval places no approvers on `<env>-ops-apply` and does not have `<env>-ops-approve`. Changes reach that env only through the merge of a Pull Request into the deployment branch (the protection and reconciliation of ADR-0603 (branch-protection-and-required-checks) decisions 1-7), and that merge is the approval of the migration file and the control file. Other envs have approvers and receive the apply approval and the re-confirmation of `approve` lines. Currently only dev is an env that treats the merge into the deployment branch as approval. The set of envs is held in one place, the registry of CI entry points (`scripts/lib/cientry`). apply, the declaration checks and the workflow checks read this set. It is not decided from whether an environment has approvers. This is so that merely removing approvers from the declaration does not create a shape in which that env's apply passes without approval.
+    - The apply of an env that treats the merge into the deployment branch as approval does not read the environment's approval. Instead, it confirms the following about the OIDC token passed to STS.
+      - `environment` is `<env>-ops-apply`.
+      - `ref` is that env's deployment branch (taken from the single declaration of branch patterns).
+      - `sha` and `actor` are present.
 
-      確かめた後、`ref`・`sha`・起動者（`actor`）と run の ID を、承認の記録に置く。記録は根拠の種類（デプロイブランチ）を持つ。承認者を持つ env の apply と、その試行の記録を読む照合と再開は、この種類の記録を拒む。機構は、Pull Request を引かない。記録の `sha` から、merge と Pull Request を後から辿れる。
-    - デプロイブランチの merge を承認とする env の plan は、`approve` のルールに当たる行を拒み、manifest を置かない。`check` は、env をその env だけに限った `approve` のルールを拒む。その env で操作を許すときは、`allow` をその env に、`approve` を承認者を持つ env に限り、両者の env を交差させない。制御ファイルの意味を、env で黙って変えないためである。
-    - plan の role は、読み取りのほかに、証跡の Bucket の、自分の session の manifest の key への `s3:PutObject` と、その書き込みに要る証跡の鍵の暗号操作（データ鍵の生成）だけを持つ（ADR-0602 (bootstrap-and-ci-authentication) 決定13 の、plan の出力の書き込みと同じ形。鍵が別のアカウントに在るときは、Key Policy と主体の側の IAM の両方で許す。ADR-0301 (least-privilege-policy) 決定12）。ほかの変更系の権限を持たない。manifest の key は `<env>/<plan の role の ID>:<実行 ID>/manifest.json` とし、証跡の Bucket の Bucket Policy と plan の role の IAM policy の Allow の Resource を `<env>/${aws:userid}/manifest.json` で限る（assumed-role の session の `aws:userid` は `<role の ID>:<session の名前>`。ops-ledger/ADR-0102 (ledger-bucket-policy) 決定3）。plan は STS の応答の AssumedRoleId から key を組んで出す。
-    - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ（ADR-0603 (branch-protection-and-required-checks) 決定49）。所有者1人の運用では、承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。両 environment の承認者の ID と、自己レビューの防止の設定と、管理者による迂回の禁止を、宣言と実態で照らす。
-    - 承認の記録（承認者を持つ env では、environment の承認を受けた run の ID と承認者、`approve` の行の再確認の記録。デプロイブランチの merge を承認とする env では、run の ID と、上の `ref`・`sha`・起動者）を、manifest の digest と版 ID の組に結び付けて証跡の Bucket に置く。apply は、書き込みの前に、その記録が、同じ digest と版 ID の組に対する、その env の形の承認であることを確かめる。承認者を持つ env では、`<env>-ops-apply` の承認であり、`approve` の行のすべての再確認を含むことを確かめる。違う組の記録と、再確認の欠けた記録を拒む。入力の digest と Bucket の中身が一致するだけでは、承認済みとしない。
-    - 承認は、GitHub の run の題（workflow の run-name）と承認で、manifest の digest と版 ID の組に結び付ける。apply は、承認の記録を組む前に、GitHub の REST で次をすべて確かめる。1つでも違えば、記録に触れずに止まる。
-      - STS に渡した OIDC の token の run と repository が起動の入力と一致し、`run_attempt` が 1 である（apply の run の再実行を受けない。再開は新しい起動で行う）。
-      - 自分の run が実行中で、題が `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たる。承認者を持つ env では、`<env>-ops-apply` の承認を受けている。
-      - `approve` の行があれば、再確認の run が、自分と別の、同じ repository の success で終わった run で、題が `ops-approve <env> <実行 ID> <digest> <版 ID> <行の digest>...`（行の digest の集合が `approve` の行とちょうど一致）に当たり、`<env>-ops-approve` の承認を受けている。
-    - manifest の本体は、plan が証跡の Bucket に置く（決定16）。所有者は、plan の公開の出力（決定18）の manifest の key・digest・版 ID・実行 ID・`approve` の行の digest を、次の起動の入力で渡す。workflow の artifact と job の出力は使わない。apply と照合は、読んだ manifest の plan の session の AssumedRoleId と起動の実行 ID から key（`<env>/<AssumedRoleId>/manifest.json`）を組み直し、渡された key と違えば何も実行しない。apply は key を版 ID で、照合は唯一の版で読む。
-    - apply の role は、書く前に manifest と試行の記録を読むので、証跡の Bucket の自分の env の記録の版の一覧（`s3:ListBucketVersions`）と、版 ID を添えた読み取り（`s3:GetObjectVersion`）と、その復号を持つ（ops-ledger/ADR-0102 決定3、ops-ledger/ADR-0201 (ledger-key) 決定2）。
-    - apply は、書き込みの前に、次をすべて確かめる。1つでも違えば、何も実行しない。
-      - 証跡の Bucket から版 ID で読んだ manifest の digest が、起動の入力の digest と一致する。
-      - 資格情報の主体・account・partition・region が、manifest の値と一致する。
-      - 実行している機構の binary の digest と、読み込んだ制御ファイルの digest が、manifest の値と一致する。
-      - 実行 ID の扱いが決定14 の初回か再開に当たる。
-    - 承認者を持つ env では、`approve` の行を含む manifest は、environment `<env>-ops-approve` で、その行の digest を入力に含めて再確認を受ける。
-    - 用途の role の権限は、許可リストの操作の和に限り、決定11 の組み込みの拒否の操作を含めない。記録先・その鍵・trail・role 自身の権限を変える権限を持たない。
-13. 保証は、実行の場所で分ける。
-    - CI の経路は、承認した manifest の行だけが、その role で実行されることを保証する。
-    - デプロイブランチの merge を承認とする env の「承認した manifest」は、次の2つで決まる manifest である。
-      - デプロイブランチの run の plan が置いたこと（`<env>-ops-plan` の deployment branch policy がデプロイブランチに限る）
-      - apply の run の題が名指したこと
+      After confirming, it places `ref`, `sha`, the starter (`actor`) and the run ID in the approval record. The record holds the kind of grounds (deployment branch). The apply of an env with approvers, and the reconciliation and resume that read that attempt's records, reject records of this kind. The mechanism does not look up Pull Requests. The merge and the Pull Request can be traced later from the `sha` in the record.
+    - The plan of an env that treats the merge into the deployment branch as approval rejects lines that match an `approve` rule, and places no manifest. `check` rejects an `approve` rule whose env is limited to only that env. To allow an operation in that env, limit `allow` to that env and `approve` to envs with approvers, and do not let the two env sets intersect. This is so that the meaning of the control file does not change silently by env.
+    - Besides reads, the plan role has only `s3:PutObject` on the key of its own session's manifest in the ledger Bucket, and the cryptographic operation on the ledger key that the write needs (generating a data key) (the same shape as the write of plan output in ADR-0602 (bootstrap-and-ci-authentication) decision 13; when the key is in another account, it is allowed both in the Key Policy and in the IAM on the principal's side, ADR-0301 (least-privilege-policy) decision 12). It has no other mutating permission. The manifest key is `<env>/<plan-role-id>:<execution-id>/manifest.json`, and the Resource of the Allow in the ledger Bucket's Bucket Policy and in the plan role's IAM policy is limited to `<env>/${aws:userid}/manifest.json` (the `aws:userid` of an assumed-role session is `<role-id>:<session-name>`; ops-ledger/ADR-0102 (ledger-bucket-policy) decision 3). plan builds the key from the AssumedRoleId in the STS response and outputs it.
+    - The approvers of environments are held by the declaration (`.github/settings/environments.json`) and by its application and reconciliation against the actual state (ADR-0603 (branch-protection-and-required-checks) decision 49). In single-owner operation, the approver of `<env>-ops-apply` and `<env>-ops-approve` in envs with approvers is the owner, and self-review prevention is not enabled (enabling it would leave no one able to approve). This approval is not two-person approval; it is treated the same as the "re-confirmation by the same person" of decision 15. The approver IDs of both environments, the self-review prevention setting, and the prohibition of bypass by administrators are matched between the declaration and the actual state.
+    - The approval record (in envs with approvers, the ID of the run that received the environment approval and its approver, and the records of the re-confirmation of `approve` lines; in envs that treat the merge into the deployment branch as approval, the run ID and the above `ref`, `sha` and starter) is bound to the pair of the manifest digest and the version ID, and placed in the ledger Bucket. Before writing, apply confirms that the record is that env's form of approval for the same pair of digest and version ID. In envs with approvers, it confirms that it is the approval of `<env>-ops-apply` and that it contains every re-confirmation of `approve` lines. It rejects records for a different pair and records missing a re-confirmation. A match between the input digest and the content of the Bucket alone is not treated as approved.
+    - Approval is bound to the pair of the manifest digest and the version ID through the GitHub run title (the workflow's run-name) and the approval. Before building the approval record, apply confirms all of the following through the GitHub REST API. If any one differs, it stops without touching the record.
+      - The run and repository of the OIDC token passed to STS match the start input, and `run_attempt` is 1 (a re-run of an apply run is not accepted; resume is done by a new start).
+      - Its own run is in progress, and its title exactly matches `ops-apply <env> <execution-id> <digest> <version-id>`. In envs with approvers, it has received the approval of `<env>-ops-apply`.
+      - If there are `approve` lines, the re-confirmation run is a different run from its own, in the same repository, finished with success, its title matches `ops-approve <env> <execution-id> <digest> <version-id> <line-digest>...` (the set of line digests exactly matches the `approve` lines), and it has received the approval of `<env>-ops-approve`.
+    - plan places the body of the manifest in the ledger Bucket (decision 16). The owner passes, as the input of the next start, the manifest key, digest, version ID, execution ID and `approve` line digests from plan's public output (decision 18). Workflow artifacts and job outputs are not used. apply and reconciliation rebuild the key (`<env>/<AssumedRoleId>/manifest.json`) from the AssumedRoleId of the plan session in the manifest they read and the execution ID of the start, and execute nothing if it differs from the key passed. apply reads the key by version ID, and reconciliation reads its only version.
+    - Because the apply role reads the manifest and the attempt records before writing, it has listing of the versions of its own env's records in the ledger Bucket (`s3:ListBucketVersions`), reads with a version ID (`s3:GetObjectVersion`), and their decryption (ops-ledger/ADR-0102 decision 3, ops-ledger/ADR-0201 (ledger-key) decision 2).
+    - Before writing, apply confirms all of the following. If any one differs, it executes nothing.
+      - The digest of the manifest read from the ledger Bucket by version ID matches the digest in the start input.
+      - The principal, account, partition and region of the credentials match the values in the manifest.
+      - The digest of the running mechanism binary and the digest of the loaded control file match the values in the manifest.
+      - The handling of the execution ID corresponds to a first run or a resume under decision 14.
+    - In envs with approvers, a manifest containing `approve` lines receives re-confirmation in environment `<env>-ops-approve`, with the digests of those lines included in the input.
+    - The permissions of the purpose roles are limited to the union of the operations in the allow list, and do not include the operations of the built-in denials of decision 11. They have no permission to change the record destination, its key, the trail, or the role's own permissions.
+13. The guarantee is divided by where execution happens.
+    - The CI path guarantees that only the lines of an approved manifest are executed, with that role.
+    - In an env that treats the merge into the deployment branch as approval, the "approved manifest" is the manifest determined by the following two.
+      - That the plan of a run on the deployment branch placed it (the deployment branch policy of `<env>-ops-plan` limits it to the deployment branch)
+      - That the title of the apply run named it
 
-      apply の claim が示すのは、そのブランチの apply の run が、その manifest を実行したことまでである。
-    - 手元の経路（決定19）は、その保証を持たない。独立した証跡（CloudTrail）の照合（決定17）で、承認行の無い要求を検出し、説明できることを保証する。
-    - 真の境界は IAM の権限であり、機構と制御ファイルは、監査と誤操作の防止の層である。
-14. 行ごとの実行の順
-    1. 意図を記録する。記録できなければ送らない。
-    2. AWS へ送る。
-    3. 結果を別の object として追記する。
-    - 送った後に応答か記録を失った行は「結果不明」とし、後続を止める。
-    - 初回と再開
-      - apply の起動は、実行 ID の下（`<env>/<実行 ID>/`。manifest の key とは接頭辞が分かれる）に `attempt-<k>` を `If-None-Match: *` で書いて取る（k は記録の最後の試行の次）。2つの起動が同じ k を取ろうとすれば、1つだけが通る。
-      - 試行の開始の記録に、その試行の主体（session の ARN と access key の ID）、開始の時刻、資格情報の失効の時刻を、AWS へ送る前に書く。試行の終わりに、終了の時刻を書く。
-      - 初回は k が1の起動である。再開は、前の試行の記録が在る起動である。
-      - 再開は、前のすべての試行が、終了を記録したか、資格情報の失効の時刻を過ぎて、もう送れないときに限る。どちらでもなければ、何も送らずに終える。
-      - 再開では、結果の在る行を飛ばし、意図だけが在る行を、下の再開の型で扱う。
-    - 再開は、planner が操作ごとに宣言した型で行う。
-      - `token`：承認の時に固定した冪等のトークンで、同じ要求を送り直す
-      - `postcondition`：事後の状態から達成を一意に判定できるとき、読み取りで達成を確かめて記録する
-      - `replan`：自動では送り直さず、残りを再計画・再承認する
-    - AWS がエラーを返した行で、その manifest は終わる。
-15. 所有者1人の運用では、`approve` の追加の確認は二者承認ではない。「本人による再確認」として、対象・影響・その行の digest に結び付けて記録する。デプロイブランチの merge を承認とする env は、`approve` の行を持たない（決定12）。
+      What the claims of apply show extends only to the fact that an apply run on that branch executed that manifest.
+    - The local path (decision 19) does not have that guarantee. It guarantees that requests without an approved line are detected and can be explained, through reconciliation (decision 17) against an independent trail (CloudTrail).
+    - The true boundary is IAM permissions. The mechanism and the control file are a layer for audit and for preventing mistakes.
+14. Order of execution per line
+    1. Record the intent. If it cannot be recorded, do not send.
+    2. Send to AWS.
+    3. Append the result as a separate object.
+    - A line whose response or record was lost after sending is "result unknown", and the subsequent lines stop.
+    - First run and resume
+      - A start of apply takes `attempt-<k>` under the execution ID (`<env>/<execution-id>/`; its prefix is separate from the manifest key) by writing it with `If-None-Match: *` (k is the next after the last attempt in the records). If two starts try to take the same k, only one passes.
+      - In the record of the attempt's start, the attempt's principal (the session ARN and the access key ID), the start time, and the expiry time of the credentials are written before sending to AWS. At the end of the attempt, the end time is written.
+      - A first run is a start with k equal to 1. A resume is a start for which records of a previous attempt exist.
+      - A resume is allowed only when every previous attempt has either recorded its end or passed the expiry time of its credentials and can no longer send. If neither, it ends without sending anything.
+      - In a resume, lines that have a result are skipped, and lines that have only an intent are handled by the resume types below.
+    - Resume follows the type the planner declared per operation.
+      - `token`: resend the same request with the idempotency token fixed at approval time
+      - `postcondition`: when achievement can be determined uniquely from the post-state, confirm achievement by a read and record it
+      - `replan`: do not resend automatically; replan and re-approve the rest
+    - The manifest ends at a line for which AWS returned an error.
+15. In single-owner operation, the additional confirmation of `approve` is not two-person approval. It is recorded as "re-confirmation by the same person", bound to the target, the impact and the digest of that line. An env that treats the merge into the deployment branch as approval has no `approve` lines (decision 12).
 
-### 記録と照合
+### Records and reconciliation
 
-16. 記録は、log-archive のアカウントの専用の証跡の Bucket に置く。CI の経路の記録と手元の経路（決定19）の記録は、別の Bucket と鍵に置く。どちらの Bucket も、新しいユースケース `ops-ledger` が持ち、次の性質を同じに持つ。
-    - Object Lock の COMPLIANCE と版を持つ。
-    - 書き込みは `If-None-Match: *` を Bucket Policy で強制する。
-    - 記録は版 ID を添えて読み、最新版だけを読まない。key の衝突を成功とみなさず、既存の内容を照らす。
-    - state Bucket と、audit-evidence の保管庫には置かない。
-17. 照合（verify）は、CloudTrail の管理 event を、試行ごとの主体の session と時刻の窓（決定14 の試行の開始の記録の時刻から、終了の時刻か、それが無ければ資格情報の失効の時刻まで）で引き、両方向で行う。plan の session も同じ形で記録して引く。plan の session の要求は、承認行ではなく、plan の段で許した読み取り（`phase: plan` のルール）と照らし、当たらない要求を「承認行の無い要求」として挙げる。
-    - 承認行に対応する要求
-    - AWS にあって承認行の無い要求
-    状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。照合は manifest のリージョンの集合のすべてで引き、行・読み取りに対応付けるのは manifest の region の event に限る。apply が送る前提と事後の読み取りは、送る前に意図を、応答の後に要求 ID を記録する（エラーの応答も、要求 ID を得たものは記録する）。照合は、その読み取りを要求 ID でだけ対応付ける。要求 ID の無い意図だけの読み取りは、どの event にも当てず、配信の猶予の内は照合待ち、猶予の後は要求 ID の欠けとする。
-    - 記録の読み書きで S3 が呼ぶ記録の鍵の KMS の event（`invokedBy` が S3 で、鍵が記録の鍵で、暗号化コンテキストの object が照合する実行の記録に当たるもの）は、照合から除く。除くのは、試行の session の access key・event の名前・暗号化コンテキストの object の組ごとに1件までとする。機構は、1つの session で1つの記録の object を高々1回書き（`If-None-Match`）、高々1回読むので、2件目からは機構の外の要求として照らす。
-18. 公開の出力（job のログと要約、Pull Request）には、各行の公開してよい要約と、照合の状態の数と、次の起動に渡す値（manifest の key・digest・版 ID、実行 ID、`approve` の行の digest）だけを出す。argv の全体・AWS のエラーの文・応答は、証跡の Bucket にだけ置く。
+16. Records are placed in a dedicated ledger Bucket in the log-archive account. The records of the CI path and the records of the local path (decision 19) are placed in separate Buckets and keys. Both Buckets are held by a new use case, `ops-ledger`, and share the following properties.
+    - They have Object Lock in COMPLIANCE mode and versioning.
+    - Writes are forced to use `If-None-Match: *` by the Bucket Policy.
+    - Records are read with a version ID, not by reading only the latest version. A key collision is not treated as success; the existing content is checked.
+    - They are not placed in the state Bucket or in the audit-evidence vault.
+17. Reconciliation (verify) queries CloudTrail management events by each attempt's principal session and time window (from the time in the attempt's start record of decision 14 to its end time, or, if absent, to the expiry time of the credentials), and works in both directions. The plan session is recorded and queried in the same form. Requests of the plan session are matched not against approved lines but against the reads allowed at the plan stage (`phase: plan` rules), and requests that do not match are listed as "requests without an approved line".
+    - Requests that correspond to approved lines
+    - Requests present in AWS without an approved line
+    States are divided into match, missing request ID, pending reconciliation (before delivery), multiple candidates, and request without an approved line. A match is not decided by closeness in time alone. Reconciliation of the Puts of records (S3 data events) is outside the scope of this ADR. Reconciliation queries all regions in the manifest's set of regions, and only events in the manifest's region are associated with lines and reads. For the precondition and post-state reads that apply sends, the intent is recorded before sending, and the request ID after the response (an error response is also recorded if a request ID was obtained). Reconciliation associates those reads by request ID only. An intent-only read without a request ID is not matched to any event; it is pending reconciliation within the delivery grace period, and missing request ID after the grace period.
+    - KMS events for the record key that S3 calls when reading and writing records (those whose `invokedBy` is S3, whose key is the record key, and whose encryption context object corresponds to a record of the execution being reconciled) are excluded from reconciliation. At most one is excluded per combination of the attempt session's access key, the event name, and the encryption context object. Because the mechanism writes one record object at most once (`If-None-Match`) and reads it at most once in one session, from the second one on they are checked as requests from outside the mechanism.
+18. Public output (job logs and summaries, Pull Requests) shows only each line's summary safe to publish, the counts of reconciliation states, and the values passed to the next start (the manifest key, digest and version ID, the execution ID, and the digests of `approve` lines). The full argv, AWS error messages and responses are placed only in the ledger Bucket.
 
-### 手元の経路
+### Local path
 
-19. 手元の経路の対象は、決定1 の範囲（宣言の外の資源）のうち、次のいずれかに当たる作業に限る。主体は、そのアカウントの break-glass の role（ADR-0301 (least-privilege-policy) 決定19）に限る。
-    - CI の用途の role では SCP に拒まれ、break-glass の role が ADR-0301 (least-privilege-policy) 決定19 の SCP の例外の中で行える作業
-    - そのアカウントのどの CI の role も引き受けられない間に行う作業
-    - dev のアカウントで行う、「検証方法」の採用の試験（その再実施を含む）。対象は、所有者がその試験のために作り、どの root も宣言しない使い捨ての資源に限る。ほかの env では、この契機を受けない
-    ADR-0602 (bootstrap-and-ci-authentication) 決定9 の回復の対象（bootstrap の構成物。宣言の中に在る）は、この経路の対象にしない。その回復は、同 決定9 の方法（break-glass の role による宣言の値の書き戻し）で行う。
-    - 機械で判定する条件：apply は、資格情報の主体が、そのアカウントの break-glass の role であることを確かめてから実行する。主体が違えば何も実行しない。採用の試験の契機は、env が dev の manifest だけが持てる。
-    - 採用の試験の契機の apply だけが、行を1つ名指す試験の停止の指定を受ける。その apply は、名指した行の要求を AWS が受理した直後、結果を記録する前に止まり、試行の終了を記録しない。止めた行は決定14 の「結果不明」の行であり、再開と照合は、ほかの試行と同じ記録だけで行う。ほかの契機の apply と CI の経路は、その指定を受けると何も送らずに終える。
-    - 人が根拠を確かめて記録する条件：plan は、契機（上のいずれか）と、その根拠（CI の用途の role の要求が SCP で拒まれた CloudTrail の event か、どの CI の role も引き受けられないことの記録か、採用の試験のために使い捨ての資源を作った記録）を manifest に書く。所有者は、apply の確認の打ち込みで、その根拠を確かめたことを記録する。根拠の正しさは、機械では判定しない。
-    - break-glass の role の引き受けは、ADR-0301 (least-privilege-policy) 決定19 のとおり通知される。引き受けた session の中の各要求は通知されない。それは決定17 の照合が挙げる。
-    - 資格情報は2つの段に分ける。1つ目の起動が人の profile から短命の資格情報を得る。2つ目の起動が、人の設定を読まずに、承認した manifest を実行する。
-    - 標準入力が端末でなければ書かない（ADR-0702 (repository-operations-substrate) 決定27 と同じ）。
-    - `approve` の行の直前に、その行の digest の先頭と project の名前の打ち込みを求める。
-    - 記録と照合の形は CI の経路と同じとし、記録は CI の経路と別の証跡の Bucket と鍵に置く（決定16、ops-ledger の入力 `local_writers`）。break-glass の role は、手元の経路の記録の Bucket の、自分の env の `<env>/` の下だけに書き、その鍵のデータ鍵の生成と復号もその下の object に限る。CI の ops-migrate の3つの用途の role は、手元の経路の記録の Bucket に書けず、その鍵を使えない。break-glass の role は、CI の記録の Bucket に書けず、その鍵を使えない。log-archive のアカウントの break-glass の role による、両方の Bucket の一覧と版の読み取りは、Bucket Policy では拒まない（同じアカウントの管理者の権限）。object の本体を取り出すには各鍵の復号の許可が要り、CI の記録の鍵は break-glass の role に復号を許さない。CI の apply と照合は手元の経路の記録の Bucket を受けず、手元の経路は CI の記録の Bucket を受けない。break-glass の role を書き手に足すのは、この経路を作る変更である。
-20. エージェントは、この機構の plan と apply を起動しない（AGENTS.md のトリップワイヤ8 と同じ理由。plan も実環境を読む）。
+19. The targets of the local path are limited to work within the scope of decision 1 (resources outside the declaration) that falls under one of the following. The principal is limited to that account's break-glass role (ADR-0301 (least-privilege-policy) decision 19).
+    - Work that SCPs deny to the CI purpose roles, and that the break-glass role can perform within the SCP exceptions of ADR-0301 (least-privilege-policy) decision 19
+    - Work done while no CI role of that account can be assumed
+    - An adoption test of "Verification" performed in the dev account (including its re-runs). The targets are limited to disposable resources the owner creates for that test and no root declares. Other envs do not accept this trigger
+    The recovery targets of ADR-0602 (bootstrap-and-ci-authentication) decision 9 (the bootstrap components, which are inside the declaration) are not targets of this path. That recovery is done by the method of decision 9 of the same (writing back the declared values with the break-glass role).
+    - Conditions judged by machine: apply executes only after confirming that the principal of the credentials is that account's break-glass role. If the principal differs, it executes nothing. Only a manifest whose env is dev can carry the adoption test trigger.
+    - Only an apply with the adoption test trigger accepts a test stop designation that names one line. That apply stops immediately after AWS accepts the request of the named line, before recording the result, and does not record the end of the attempt. The stopped line is a "result unknown" line of decision 14, and resume and reconciliation use only the same records as any other attempt. An apply with another trigger, and the CI path, end without sending anything if they receive that designation.
+    - Conditions a person confirms and records: plan writes the trigger (one of the above) and its grounds (a CloudTrail event showing a CI purpose role's request denied by an SCP, a record that no CI role can be assumed, or a record of creating disposable resources for the adoption test) into the manifest. The owner records, through the confirmation typed at apply, that they confirmed those grounds. The correctness of the grounds is not judged by machine.
+    - The assumption of the break-glass role is notified as ADR-0301 (least-privilege-policy) decision 19 states. The individual requests inside the assumed session are not notified. Reconciliation under decision 17 lists them.
+    - Credentials are split into two stages. The first start obtains short-lived credentials from the person's profile. The second start executes the approved manifest without reading the person's configuration.
+    - If standard input is not a terminal, nothing is written (the same as ADR-0702 (repository-operations-substrate) decision 27).
+    - Immediately before an `approve` line, typing the beginning of that line's digest and the project name is required.
+    - The form of records and reconciliation is the same as the CI path, and records are placed in a ledger Bucket and key separate from the CI path's (decision 16, the `ops-ledger` input `local_writers`). The break-glass role writes only under its own env's `<env>/` in the local path's record Bucket, and its data key generation and decryption with that key are also limited to objects under that prefix. The three purpose roles of the CI ops-migrate cannot write to the local path's record Bucket and cannot use its key. The break-glass role cannot write to the CI record Bucket and cannot use its key. Listing and version reads of both Buckets by the break-glass role of the log-archive account are not denied by the Bucket Policy (they are the permissions of an administrator in the same account). Retrieving an object body requires decryption permission on each key, and the CI record key does not allow decryption to the break-glass role. The CI apply and reconciliation do not accept the local path's record Bucket, and the local path does not accept the CI record Bucket. Adding the break-glass role as a writer is a change that creates this path.
+20. Agents do not start the plan or apply of this mechanism (for the same reason as trip-wire 8 in `AGENTS.md`; plan also reads the real environment).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 生の AWS CLI の argv を、shell を通さず実行する
+### Option A: Run raw AWS CLI argv without going through a shell
 
-手作業の AWS の書き込みは、1行1命令にそのまま載らなかった（0本）。CLI は、省略・重複・入力ファイル・alias・`credential_process` を解釈し、同じ要求を別の字面で書ける。`--debug` 以外で要求 ID を出さず、`--debug` は session token を出す。採らない。
+The manual AWS writes did not fit one command per line as they were (0 of them). The CLI interprets abbreviations, duplication, input files, aliases and `credential_process`, and the same request can be written in different text. It does not print the request ID except with `--debug`, and `--debug` prints the session token. Not adopted.
 
-### 案B: 型付きの操作から CLI の argv を生成し、apply で生成し直して一致を確かめる
+### Option B: Generate CLI argv from typed operations, and regenerate and match them at apply
 
-argv を人が読める形のまま実行できる。それでも、CLI の子のプロセスの環境（HOME・設定・環境変数）を塞ぐ検証と、要求 ID を取れない問題が残る。SDK を正本にして、argv は表示と照合の形にする方を採る。
+argv can be executed in a form people can read. Still, verification that seals the environment of the CLI child process (HOME, configuration, environment variables) remains, as does the problem that the request ID cannot be obtained. We adopt the alternative of making the SDK the canonical and argv the form used for display and matching.
 
-### 案C: 記録を state Bucket の別の接頭辞に置く
+### Option C: Place records under a separate prefix of the state Bucket
 
-state Bucket は role ごとの key だけの書き込みを許し（state-backend/ADR-0104 (state-object-write-deny)）、Object Lock を採らない（state-backend/ADR-0102 (no-mfa-delete-or-object-lock)）。`If-None-Match` は delete marker の後に通る。state の復旧と証跡の保全を、同じ Bucket で別々に検証できない。採らない。
+The state Bucket allows writes only to per-role keys (state-backend/ADR-0104 (state-object-write-deny)) and does not adopt Object Lock (state-backend/ADR-0102 (no-mfa-delete-or-object-lock)). `If-None-Match` passes after a delete marker. Recovery of state and preservation of the trail cannot be verified separately in the same Bucket. Not adopted.
 
-### 案D: DynamoDB と Lambda
+### Option D: DynamoDB and Lambda
 
-承認は GitHub か人の起動に頼るので、監査性を足さない。排他の道具を、Terraform の state の排他に使う S3 の lock file（ADR-0604 (state-split-by-apply-role) 決定8）と二重にする。権限を持つ主体が常に在る。採らない。
+Approval depends on GitHub or a person's start, so this adds no auditability. It duplicates the locking tool with the S3 lock file used for Terraform state locking (ADR-0604 (state-split-by-apply-role) decision 8). A principal holding permissions always exists. Not adopted.
 
-### 案E: 作らずに、`scripts/setup` の入口を足し続ける
+### Option E: Build nothing, and keep adding entry points to `scripts/aws/setup`
 
-規律は保てるが、承認の記録・行ごとの結果・AWS の側の照合を持たない。採らない（入口そのものは決定2 のとおり残す）。
+The discipline can be kept, but there is no approval record, no per-line result, and no reconciliation on the AWS side. Not adopted (the entry points themselves remain, per decision 2).
 
-### 案F: 引数の外への道と任意の実行の API を、制御ファイルの既定の deny にする
+### Option F: Make routes out of the arguments and arbitrary-execution APIs the default deny of the control file
 
-上に `allow` を1行書けば外れる。それを落とす検査が要り、同じ一覧を宣言で二重に持つことになる。採らない。
+Writing one `allow` line above them removes the denial. A check to catch that would be needed, and the same list would be held twice, in declarations. Not adopted.
 
-### 案G: `approve` を二者承認とする
+### Option G: Make `approve` a two-person approval
 
-所有者1人では、同じ人が承認を2回押すだけになる。名前を二者承認にしても、判断の主体は1人である。採らない。
+With a single owner, the same person just presses approve twice. Even if it is called two-person approval, one person makes the judgment. Not adopted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案C | 案D | 案E | 採用案 |
+| Axis | Option A | Option C | Option D | Option E | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 低（CLI の解釈で迂回できる） | 中（state Bucket の拒否を緩める） | 中（常駐の主体） | 中（承認の記録が無い） | 高（SDK・組み込みの拒否・専用の role・COMPLIANCE） |
-| Testability | 低 | 中 | 低 | 中 | 高（芯は AWS 無しでテストでき、採用の試験を dev で行う） |
-| Contract Clarity | 低 | 中 | 中 | 中 | 高（manifest の digest が承認の対象） |
-| Maintainability | 中 | 中 | 低 | 中（入口ごとに Go） | 中（planner と操作ごとに Go） |
-| Scope Control | 低 | 中 | 低 | 高 | 高（対象を宣言の外に限る） |
+| Security | Low (can be bypassed through CLI interpretation) | Medium (loosens the state Bucket's denials) | Medium (a resident principal) | Medium (no approval record) | High (SDK, built-in denials, dedicated roles, COMPLIANCE) |
+| Testability | Low | Medium | Low | Medium | High (the core is testable without AWS, and the adoption test is done in dev) |
+| Contract Clarity | Low | Medium | Medium | Medium | High (the manifest digest is the object of approval) |
+| Maintainability | Medium | Medium | Low | Medium (Go per entry point) | Medium (Go per planner and per operation) |
+| Scope Control | Low | Medium | Low | High | High (targets limited to outside the declaration) |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 手元の shell の自由（任意のコマンドを打って結果を見ながら進める作業）
-- plan の時点で先が決まらない作業を、1回の承認で終えること（待ちと、AWS が返す識別子は、承認の境界になる）
-- 手元の経路での「承認した列だけ」の保証（検出と説明に置き換える）
-- 二者承認
+- The freedom of a local shell (working by typing arbitrary commands and proceeding while looking at the results)
+- Finishing, with one approval, work whose continuation is not determined at plan time (waits and identifiers AWS returns become approval boundaries)
+- The "only the approved sequence" guarantee on the local path (replaced by detection and explanation)
+- Two-person approval
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること
-  - CI の経路では、承認した digest の manifest の行だけが、生成し直した argv と一致し、制御ファイルと組み込みの拒否を通った操作として、用途の role で実行されること
-  - AWS へ送る前に、各行の意図が、書き換えと削除のできない記録として残ること（Object Lock の保持の期間の間。期間は `ops-ledger` の ADR が定める）
-  - 結果を記録できた行の結果が、同じく残ること
-  - 結果不明の行で後続が止まること
-  - 試行ごとに記録した主体の session と時刻の窓の中で、承認行の無い要求が、CloudTrail の管理 event の照合で挙がること（配信された event に限る）
-- 保証しないこと
-  - 手元の経路で、承認した列の外の要求が実行されないこと（検出と説明だけを保証する）
-  - AWS が受理した後に止まった行の、結果の記録（その行は「結果不明」として意図だけが残る）
-  - 照合の窓の外の要求と、manifest の主体の session でない要求の検出
-  - 保持の期間を過ぎた記録
-  - 組み込みの拒否の一覧が、任意の実行と権限の昇格のすべての API を覆うこと（既定の拒否と、操作を literal で名指す `match` と、role の権限で補う）
-  - CloudTrail の `requestID` と SDK の応答の要求 ID の一致（一致しない行は別の状態として記録する）
-  - 記録の Put の、AWS の側の照合
-  - 二者承認
-  - デプロイブランチの merge を承認とする env で、Pull Request の承認者と、Pull Request で見た内容と実行の一致。機構はこれを照らさない。承認の根拠は、デプロイブランチの保護（Pull Request の merge だけ）と、run の `ref`・`sha` の記録である。起動者は workflow を起動した人であり、merge した人でも承認者でもない。
-  - plan の role を引き受けられる主体が、ほかの実行 ID を session の名前にして先に manifest を置き、その実行 ID の plan を失敗させること（先取り）。plan の role を引き受けられるのは、デプロイブランチの workflow_dispatch の `<env>-ops-plan` の job だけである。先に置かれた manifest は `If-None-Match` と Object Lock が上書きを拒むので、後の plan は失敗し、置き換えは起きない。承認は manifest の digest と版 ID の組に結び付くので、先に置かれた manifest は、その組の承認なしには実行されない
-  - 実際の要求で、`:` を含む manifest の key への書き込みが通ることと、別のアカウントの plan の role の要求で、証跡の Bucket の Bucket Policy の `${aws:userid}` が置き換わること。所有者の手元の入口では確かめられない（plan の role は GitHub の OIDC だけを信頼し、ほかの主体は証跡の Bucket の書き手でない）。dev の workflow での最初の plan から照合までで確かめる。それまで、workflow は dev のものだけを置き、ほかの env の workflow を足さない（「影響」の apply の順）
-  - workflow を足す前の env の経路を、workflow の有無のほかの仕組みで閉じること。守りは workflow の有無で決まり、environment の deployment branch policy（デプロイブランチに限る）が、merge されていない workflow の job の environment への入場を拒むので、その job は role を引き受けられない（role の信頼条件は environment で限る）
-  - 終了コードでの、結果不明と照合待ちの区別。CI の入口（make）を通すと、どちらも同じ失敗の終了コードになる。どちらかはログで読む
-  - `actions: read` の `GITHUB_TOKEN` で、run の承認の一覧を読めること。GitHub の文書は read の権限で読めると述べるが、`GITHUB_TOKEN` の権限との対応を述べていない。承認者を持つ env の最初の apply で確かめる
+- Guaranteed
+  - On the CI path, only the lines of a manifest whose digest was approved are executed with the purpose role, as operations that match the regenerated argv and have passed the control file and the built-in denials
+  - Before sending to AWS, each line's intent remains as a record that cannot be overwritten or deleted (during the Object Lock retention period; the `ops-ledger` ADR sets the period)
+  - The result of a line whose result could be recorded remains in the same way
+  - The subsequent lines stop at a result-unknown line
+  - Within the principal session and time window recorded per attempt, requests without an approved line are listed by reconciliation against CloudTrail management events (limited to delivered events)
+- Not guaranteed
+  - That requests outside the approved sequence are not executed on the local path (only detection and explanation are guaranteed)
+  - The record of the result of a line that stopped after AWS accepted it (that line remains as "result unknown" with only its intent)
+  - Detection of requests outside the reconciliation window, and of requests not from the manifest's principal session
+  - Records past the retention period
+  - That the list of built-in denials covers every API for arbitrary execution and privilege escalation (supplemented by the default denial, `match` that names operations as literals, and role permissions)
+  - That CloudTrail's `requestID` matches the request ID in the SDK response (lines that do not match are recorded as a separate state)
+  - Reconciliation on the AWS side of the Puts of records
+  - Two-person approval
+  - In an env that treats the merge into the deployment branch as approval, the approver of the Pull Request, and the match between what was seen in the Pull Request and what was executed. The mechanism does not check these. The grounds of approval are the protection of the deployment branch (Pull Request merges only) and the record of the run's `ref` and `sha`. The starter is the person who started the workflow, not the person who merged nor the approver.
+  - That a principal able to assume the plan role places a manifest first with another execution ID as its session name, making the plan for that execution ID fail (preemption). Only the `<env>-ops-plan` job of a workflow_dispatch on the deployment branch can assume the plan role. `If-None-Match` and Object Lock refuse to overwrite a manifest placed first, so the later plan fails and no replacement occurs. Approval is bound to the pair of the manifest digest and the version ID, so a manifest placed first is not executed without approval for that pair
+  - That, in actual requests, a write to a manifest key containing `:` passes, and that `${aws:userid}` in the ledger Bucket's Bucket Policy is substituted for a request from the plan role of another account. This cannot be confirmed from the owner's local entry point (the plan role trusts only GitHub OIDC, and other principals are not writers of the ledger Bucket). It is confirmed by the first plan through reconciliation in the dev workflow. Until then, only the dev workflow is placed, and no workflow for other envs is added (the apply order in "Consequences")
+  - Closing the path of an env before its workflow is added by any mechanism other than whether the workflow exists. Protection is determined by whether the workflow exists; the environment's deployment branch policy (limited to the deployment branch) refuses entry into the environment to a job of an unmerged workflow, so that job cannot assume the role (the role's trust condition is limited by environment)
+  - Distinguishing result unknown from pending reconciliation by exit code. Through the CI entry point (make), both become the same failure exit code. Which one it is must be read from the log
+  - That the list of a run's approvals can be read with a `GITHUB_TOKEN` with `actions: read`. GitHub's documentation says it can be read with read permission, but does not state the correspondence to the permissions of `GITHUB_TOKEN`. This is confirmed by the first apply in an env with approvers
 
-## 検証方法
+## Verification
 
-決定ごとに、検出する層を対応させる。
+Each decision is mapped to the layer that detects it.
 
-| 決定 | 検証 |
+| Decision | Verification |
 | --- | --- |
-| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない）。移行のファイルの path が `ops/` の下の正規化した相対 path でないか、制御ファイルなら plan が落ちる。移行のファイルの `${account_id}` が plan の session のアカウントに置き換わって manifest に入り、値でない要素の `$` と、値の中のほかの `$` で plan が落ちる |
-| 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/setup` の入口を移すときは、決定2 のとおり ADR を改める |
-| 3・5 | Unit Test：planner が作る行が型付きの操作だけで、前提・再開の型・公開の要約を欠けば落ちる |
-| 4 | Unit Test：manifest の符号化が決定的で、要素の境界の違う argv が別の digest になる |
-| 6 | Unit Test：argv の生成し直しの不一致、制御ファイルの照合の不一致、前提の変化、失効の過ぎた manifest で、書き込みを1つも送らない |
-| 7・8 | Unit Test：機構が外部のプログラムを起動しないこと（起動の口を持たない）、SDK が共有の設定ファイルを読まないこと、1つの行の要求の数を記録すること |
-| 9・10 | Unit Test：同じ読み取りの操作が、`phase: plan` のルールだけで許されているとき、plan の段では許され、apply の段（書き込みの直前の読み直し）では拒まれる。逆も同じ。`ops-migrate check` の各条件の落ちる例と通る例（未知の項目、重複した JSON の鍵、必須の欠け、空の `reason`、期限切れ、正規表現の解釈の失敗、`match` の形、死んだルール、`allow` と `approve` の部分的な重なり、規則0件、デプロイブランチの merge を承認とする env だけに限った `approve` のルール）。デプロイブランチの merge を承認とする env の plan が、`approve` に当たる行で manifest を置かないこと。plan の段で書き込みの操作を拒むこと。`check` の入力は制御ファイルの path で、同じ起動の中で、本走査の前に落ちるべき制御ファイルの canary を当てる（ADR-0702 (repository-operations-substrate) 決定25）。静的な検査として、`make ops-migrate-check` を CI の必須検査（`terraform-gates.yaml`）で走らせる（ADR-0702 (repository-operations-substrate) 決定5・19） |
-| 11 | Unit Test：組み込みの拒否の一覧の各要素が、制御ファイルの `allow` に当たっても拒まれる |
-| 12 | Policy Test（`plan.deployment_identity_ops_roles` の `PLAN-OPS-*`、identity root の reference の plan）：3つの用途の role の Allow の Action が、role ごとに宣言した閉じた集合に含まれること（許す形で照らす）。plan の role の変更系の権限が、証跡の Bucket の自分の session の manifest の key への `s3:PutObject` と、証跡の鍵のデータ鍵の生成だけであること。`terraform test`（deployment-identity の `internal/github-oidc` の `ops.tftest.hcl`）：3つの role の信頼条件が、それぞれの environment に限られること。`make repo-settings-check`・`make repo-settings-drift`：`<env>-ops-apply` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止と、ops の environment の deployment branch policy が、宣言と一致すること（ADR-0603 (branch-protection-and-required-checks) 決定49）。`make oidc-job-lint`：ops の job の起動条件が workflow_dispatch だけで、environment が入口の role と一致し、`approve` の行の再確認の job が id-token と CI の入口を持たないこと。Unit Test（`scripts/ops-migrate`）：apply の run の題・状態・`<env>-ops-apply` の承認、再確認の run の題・状態・`<env>-ops-approve` の承認、OIDC の token の `run_attempt` のどれかが違えば、承認の記録を置かず書き込みを送らない。デプロイブランチの merge を承認とする env では、environment の承認を読まずに通ること、claim の `environment`・`ref`・`sha`・`actor` のどれかが欠けるか違えば、承認の記録を置かず書き込みを送らないこと。承認者を持つ env（stg と prd）では、apply の承認が無い、`approve` の行の再確認が無い、根拠の種類がデプロイブランチの記録がある、のどれでも書き込みを送らないこと。`make repo-settings-check`：デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` が無いこと。`make oidc-job-lint`：その env の workflow が approve の job を持たず、ほかの env の workflow が持つこと |
-| 13 | 決定12・14・17・19 の検査の組で見る（CI の経路の保証は決定12 の検査、手元の経路の検出は決定17 の照合）。保証の書き分けそのものは、検査を持たない |
-| 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む。前の試行が終了も失効もしていないとき、次の k の起動が何も送らずに終える。承認の記録が無い manifest、違う digest か版 ID の組の承認の記録、`approve` の行の再確認が欠けた記録で、apply が書き込みを送らない |
-| 14 | Unit Test：再開の各型（`token` は同じトークンで送り直す、`postcondition` は送らずに読み取りで確かめる、`replan` は送らずに止まる）と、結果不明の停止 |
-| 15・19 | Unit Test：手元の経路で、標準入力が端末でなければ書かない。`approve` の行の打ち込みが合わなければ送らない。主体が break-glass の role でなければ送らない。採用の試験の契機を、dev でない manifest で受けない。試験の停止の指定を、採用の試験の契機の手元の apply のほか（ほかの契機と CI の経路）で受けると、何も送らない。指定した行の受理の直後、結果の記録の前に止まり、試行の終了を記録しない |
-| 16 | `ops-ledger` のテストと Policy Test（log-archive の workload root の mock の plan に `plan.env_ops_ledger` の `PLAN-OPL-*`。CI の経路と手元の経路の両方の Bucket に）：Object Lock の COMPLIANCE と日数、`s3:if-none-match` の強制、削除の拒否、plan の role の書き込みの Allow が自分の session の manifest（`${aws:userid}`）に限られること |
-| 17 | Unit Test：照合の状態の分け方（一致・要求 ID の欠け・照合待ち・候補が複数・承認行の無い要求）を、偽の CloudTrail の event で。初回と再開の両方の試行の session を引くこと、窓の境界の event、記録の無い session の event を除くこと。plan の session の、`phase: plan` のルールに当たらない要求を挙げること。要求 ID の無い意図だけの読み取りを、どの event にも当てず、照合待ちか要求 ID の欠けにすること。S3 が呼んだ記録の鍵の KMS の event を、session の access key・event の名前・暗号化コンテキストの object の組ごとに1件だけ除き、2件目を承認行の無い要求にすること |
-| 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数のほかを含めば落ちる（`scripts/lib/publicdiag` の文法）。plan の出力が、manifest の key・digest・版 ID・実行 ID・`approve` の行の digest の行を持つこと |
-| 20 | 人の規律（AGENTS.md のトリップワイヤ8）。機械の検査を持たない |
+| 1 | Unit Test: `check` and plan fail if the grounds field of a migration file is empty. The correctness of the grounds' content (whether the target is truly outside the declaration) is reviewed in the Pull Request that adds the migration file (no machine check). plan fails if the migration file's path is not a normalized relative path under `ops/`, or if it is a control file. `${account_id}` in a migration file is replaced by the account of the plan session and enters the manifest, and plan fails on a `$` in a non-value element and on any other `$` in a value |
+| 2 | A decision that defines an out-of-scope mechanism, with no check. When an entry point of `scripts/aws/setup` is moved, this ADR and ADR-0702 are amended per decision 2 |
+| 3 and 5 | Unit Test: fails if a line the planner produces is not only typed operations, or lacks a precondition, a resume type or a public summary |
+| 4 | Unit Test: the encoding of the manifest is deterministic, and argv with different element boundaries yield different digests |
+| 6 | Unit Test: on a mismatch in argv regeneration, a mismatch in control file matching, a change in a precondition, or an expired manifest, not a single write is sent |
+| 7 and 8 | Unit Test: the mechanism does not start external programs (it has no way to start them), the SDK does not read the shared configuration file, and the number of requests of one line is recorded |
+| 9 and 10 | Unit Test: when the same read operation is allowed only by a `phase: plan` rule, it is allowed at the plan stage and rejected at the apply stage (the re-read immediately before a write), and vice versa. Failing and passing examples for each condition of `ops-migrate check` (unknown fields, duplicate JSON keys, missing required fields, empty `reason`, expired, regular expression parse failures, the shape of `match`, dead rules, partial overlap of `allow` and `approve`, zero rules, an `approve` rule limited only to an env that treats the merge into the deployment branch as approval). The plan of an env that treats the merge into the deployment branch as approval places no manifest on a line matching `approve`. The plan stage rejects write operations. The input of `check` is the control file path, and within the same start, a canary control file that must fail is run before the main scan (ADR-0702 (repository-operations-substrate) decision 25). As a static check, `make ops-migrate-check` runs in the CI required checks (`terraform-gates.yaml`) (ADR-0702 (repository-operations-substrate) decisions 5 and 19) |
+| 11 | Unit Test: each element of the list of built-in denials is rejected even if it matches an `allow` in the control file |
+| 12 | Policy Test (`PLAN-OPS-*` of `plan.deployment_identity_ops_roles`, the reference plan of the identity root): the Allow Actions of the three purpose roles are contained in the closed set declared per role (checked in the allowing form). The mutating permissions of the plan role are only `s3:PutObject` on its own session's manifest key in the ledger Bucket and data key generation on the ledger key. `terraform test` (`ops.tftest.hcl` in `internal/github-oidc` of deployment-identity): the trust conditions of the three roles are each limited to their environment. `make repo-settings-check` and `make repo-settings-drift`: the approver IDs, the self-review prevention setting and the prohibition of bypass by administrators of `<env>-ops-apply` and `<env>-ops-approve`, and the deployment branch policy of the ops environments, match the declaration (ADR-0603 (branch-protection-and-required-checks) decision 49). `make oidc-job-lint`: the trigger condition of the ops jobs is workflow_dispatch only, the environment matches the entry point's role, and the job that re-confirms `approve` lines has neither id-token nor a CI entry point. Unit Test (`scripts/aws/ops-migrate`): if any of the apply run's title, state or `<env>-ops-apply` approval, the re-confirmation run's title, state or `<env>-ops-approve` approval, or the OIDC token's `run_attempt` differs, no approval record is placed and no write is sent. In an env that treats the merge into the deployment branch as approval, it passes without reading the environment approval, and if any of the claims `environment`, `ref`, `sha` or `actor` is missing or differs, no approval record is placed and no write is sent. In envs with approvers (stg and prd), no write is sent if the apply approval is missing, if the re-confirmation of `approve` lines is missing, or if there is a record whose kind of grounds is deployment branch. `make repo-settings-check`: `<env>-ops-apply` of an env that treats the merge into the deployment branch as approval has no approvers, and `<env>-ops-approve` does not exist. `make oidc-job-lint`: that env's workflow has no approve job, and the workflows of other envs have one |
+| 13 | Seen through the combination of the checks of decisions 12, 14, 17 and 19 (the guarantee of the CI path by the checks of decision 12, the detection on the local path by the reconciliation of decision 17). The division of the guarantee itself has no check |
+| 12 and 14 | Unit Test: if any of the matches before apply's write (the manifest digest; principal, account, partition and region; the binary and control file digests) differs, no write is sent. Of two starts taking `attempt-<k>` at the same time, only one proceeds. When a previous attempt has neither ended nor expired, the start for the next k ends without sending anything. apply sends no write for a manifest without an approval record, an approval record for a different pair of digest or version ID, or a record missing the re-confirmation of `approve` lines |
+| 14 | Unit Test: each resume type (`token` resends with the same token, `postcondition` confirms by a read without sending, `replan` stops without sending), and the stop on result unknown |
+| 15 and 19 | Unit Test: on the local path, nothing is written if standard input is not a terminal. Nothing is sent if the typing for an `approve` line does not match. Nothing is sent if the principal is not the break-glass role. The adoption test trigger is not accepted in a manifest that is not dev. If a test stop designation is received anywhere other than a local apply with the adoption test trigger (other triggers and the CI path), nothing is sent. It stops immediately after acceptance of the designated line, before recording the result, and does not record the end of the attempt |
+| 16 | Tests of `ops-ledger` and Policy Test (`PLAN-OPL-*` of `plan.env_ops_ledger` on the mock plan of the log-archive workload root, for both the CI path's and the local path's Buckets): Object Lock in COMPLIANCE mode and its days, enforcement of `s3:if-none-match`, denial of deletion, and that the plan role's write Allow is limited to its own session's manifest (`${aws:userid}`) |
+| 17 | Unit Test: the division of reconciliation states (match, missing request ID, pending reconciliation, multiple candidates, request without an approved line), using fake CloudTrail events. That the sessions of both first-run and resume attempts are queried, events at the window boundaries, and exclusion of events from sessions with no record. That requests of the plan session that do not match a `phase: plan` rule are listed. That an intent-only read without a request ID is matched to no event and becomes pending reconciliation or missing request ID. That KMS events for the record key called by S3 are excluded only once per combination of the session's access key, the event name and the encryption context object, and that the second one becomes a request without an approved line |
+| 18 | Unit Test: fails if the public output contains anything other than summaries safe to publish, the counts of reconciliation states, and the values passed to the next run (the grammar of `scripts/lib/publicdiag`). plan's output has the lines for the manifest key, digest, version ID, execution ID and `approve` line digests |
+| 20 | Human discipline (trip-wire 8 in `AGENTS.md`). No machine check |
 
-受け入れの試験（dev、手動の起動）：受け入れの移行のファイルで、plan・apply・verify を通す。
+Acceptance test (dev, manual start): plan, apply and verify pass with the acceptance migration file.
 
-- 受け入れの移行のファイルは、書き込みの行を1つ以上持つ。中身と、それに当たる制御ファイルの dev に限った `allow` のルールは、所有者が決める。行の操作は、機構の型付きの操作の表に在るものに限る。
-- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、CI の経路を入れる変更の時点では無い。deployment-identity/ADR-0201 決定24 のとおり、その移行のファイルを足す変更が権限も足し、受け入れの Pull Request は、移行のファイルと制御ファイルのルールと権限を一緒に持つ。
-- 例：所有者が、機構の外（break-glass の role など）で、Terraform の名前と重ならない使い捨ての SNS の Topic を先に作る。受け入れの移行のファイルは、その Topic の `sns delete-topic` の1行を持ち、その行が制御ファイルの dev に限った `allow` のルールに当たる。受け入れの Pull Request は、dev の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足す。
-- apply か verify が落ちて対象が残ったときは、所有者が break-glass の role で消すか、次の移行のファイルで消す。どちらにするかは所有者が決める。
+- The acceptance migration file has one or more write lines. Its content, and the matching `allow` rule of the control file limited to dev, are decided by the owner. The operations of the lines are limited to those in the mechanism's table of typed operations.
+- The permission for that write (the Actions and targets of the inline policy of dev's ops-apply role) does not exist at the time of the change that introduces the CI path. As deployment-identity/ADR-0201 decision 24 states, the change that adds that migration file also adds the permission, and the acceptance Pull Request carries the migration file, the control file rule and the permission together.
+- Example: the owner first creates, outside the mechanism (with the break-glass role or similar), a disposable SNS Topic whose name does not overlap Terraform's. The acceptance migration file has one line, `sns delete-topic` for that Topic, and that line matches an `allow` rule of the control file limited to dev. The acceptance Pull Request adds `sns:DeleteTopic` on exactly that Topic's ARN to dev's ops-apply role.
+- If apply or verify fails and the target remains, the owner deletes it with the break-glass role or with the next migration file. The owner decides which.
 
-承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる。
+The path of envs with approvers (the apply approval, the re-confirmation of `approve` lines, reading approvals with a `GITHUB_TOKEN` with `actions: read`) is confirmed at the first start after that env's workflow is added, with a migration file that has an `approve` line. It is confirmed in stg before prd.
 
-採用の試験（dev、手元の経路の採用の試験の契機、決定19）：試験の停止の指定で、AWS が受理した直後にプロセスを止め、同じ承認で再開して、次を確かめる。
+Adoption test (dev, the adoption test trigger of the local path, decision 19): with a test stop designation, the process is stopped immediately after AWS accepts, then resumed under the same approval, and the following are confirmed.
 
-- 副作用を重ねないこと（`token` の型は同じトークンで送り直してよく、`postcondition` と `replan` の型は送り直さない）
-- 未確定の行を特定できること
-- verify が、機構を通らない要求を「承認行の無い要求」として挙げること。止めた試行の照合の窓の中で、所有者がその試行と同じ資格情報で、機構を通らない要求を1つ送り、その event が挙がることを見る
+- No side effects are duplicated (the `token` type may resend with the same token; the `postcondition` and `replan` types do not resend)
+- The unsettled line can be identified
+- verify lists requests that did not go through the mechanism as "requests without an approved line". Within the reconciliation window of the stopped attempt, the owner sends one request outside the mechanism with the same credentials as that attempt, and sees that the event is listed
 
-## 影響
+## Consequences
 
-- ADR-0601 (change-delivery-path) 決定11 の閉じた一覧に、この経路を足す。
-- ADR-0702 (repository-operations-substrate) 決定1・24・26・27 に、この機構の扱いを足す。決定1：運用機構の対象に含める。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。ADR-0602 (bootstrap-and-ci-authentication) 決定13・14 に、ops の3つの role と、その environment と起動条件を足す。ADR-0603 (branch-protection-and-required-checks) 決定49 に、environment の承認者を足す。
-- ADR-0601 (change-delivery-path)・ADR-0602 (bootstrap-and-ci-authentication)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めは、CI の経路を入れる変更で行う。この ADR の Accepted は、dev の実際の要求での確かめ（下の apply の順の最後）の後の、ADR だけの変更で行う。
-- `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
-- log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。apply の順：各 env の identity root が用途の role を作る（段1）。log-archive の workload root が、CI の昇格の apply で `ops-ledger` を作る（手元の apply は SCP で止まる。ops-ledger/ADR-0105 決定4）。log-archive の外の identity root が証跡の鍵の文を置く段2 の変更で、CI の入口の登録簿も、用途の role の assume の拒否を確かめ始める。CI の経路を入れる変更（6つの env の environment と承認者の宣言と、dev の workflow）は、段2 の前後を問わない。dev での最初の plan は、段2 の apply の後に起動する。その merge の前に、所有者が environment を適用して実態と照らす。merge の後、dev で最初の plan から照合までを、受け入れの移行のファイル（「検証方法」の受け入れの試験）の実際の要求で通し、保証しないことに挙げた実際の要求の性質を確かめる。ほかの5つの env の workflow は、その確かめと、この ADR の Accepted の後に足す。手元の経路の記録の Bucket と鍵は、log-archive の identity root の apply の role の権限、log-archive の workload root の CI の昇格の apply（作成）、管理アカウントの identity root の apply（SCP の対象への追加）の順に当て、SCP の後に確かめてから手元の経路を使い始める。順の決定は deployment-identity/ADR-0201 決定24 と ops-ledger/ADR-0105 決定4 が持つ。手順は `docs/setup/ops-migrate.md` が持つ。
-- identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
-- GitHub の environment が env ごとに4つ増え（`<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-approve`・`<env>-ops-verify`。デプロイブランチの merge を承認とする env は `<env>-ops-approve` を除く3つ。`.github/settings/environments.json`）、env ごとの workflow（`ops-migrate-<env>.yaml`）が増える。environment の承認者を宣言して適用するため、ADR-0603 (branch-protection-and-required-checks) 決定49 と、repository の設定の道具を改める。
-- 手順書は、この機構の make の入口を名指す。
+- This path is added to the closed list of ADR-0601 (change-delivery-path) decision 11.
+- The handling of this mechanism is added to ADR-0702 (repository-operations-substrate) decisions 1, 24, 26 and 27. Decision 1: included in the targets of operations mechanisms. Decision 24: uses the SDK and does not start external tools. Decisions 26 and 27: its relation to running procedures, and writes in CI. The three ops roles, their environments and their trigger conditions are added to ADR-0602 (bootstrap-and-ci-authentication) decisions 13 and 14. Environment approvers are added to ADR-0603 (branch-protection-and-required-checks) decision 49.
+- The amendments to ADR-0601 (change-delivery-path), ADR-0602 (bootstrap-and-ci-authentication), ADR-0603 (branch-protection-and-required-checks) and ADR-0702 (repository-operations-substrate) are made in the change that introduces the CI path. This ADR becomes Accepted in an ADR-only change after confirmation with actual requests in dev (the last step of the apply order below).
+- A dependency on the AWS SDK for Go v2 enters `scripts/go.mod`. It becomes subject to the go-cooldown window and to vulnerability scanning.
+- A use case `ops-ledger`, which holds the ledger Buckets and keys, is added to the log-archive account. Apply order: each env's identity root creates the purpose roles (stage 1). The log-archive workload root creates `ops-ledger` through CI's promotion apply (a local apply is stopped by SCP; ops-ledger/ADR-0105 decision 4). In the stage 2 change, in which identity roots outside log-archive place the ledger key statements, the registry of CI entry points also starts confirming the denial of assuming the purpose roles. The change that introduces the CI path (the declarations of the environments and approvers of the six envs, and the dev workflow) may come before or after stage 2. The first plan in dev is started after the stage 2 apply. Before that merge, the owner applies the environments and checks them against the actual state. After the merge, the first plan through reconciliation in dev is run with actual requests of the acceptance migration file (the acceptance test of "Verification"), and the properties of actual requests listed under what is not guaranteed are confirmed. The workflows of the other five envs are added after that confirmation and after this ADR becomes Accepted. The local path's record Bucket and key are applied in the order of the permissions of the log-archive identity root's apply role, the CI promotion apply of the log-archive workload root (creation), and the apply of the management account's identity root (adding them to the SCP's targets), and the local path is put into use after confirming them following the SCP. The decision on the order is held by deployment-identity/ADR-0201 decision 24 and ops-ledger/ADR-0105 decision 4. The procedure is held by `docs/setup/ops-migrate.md`.
+- Per-env purpose roles and boundaries are added to the identity root (deployment-identity).
+- Four GitHub environments are added per env (`<env>-ops-plan`, `<env>-ops-apply`, `<env>-ops-approve`, `<env>-ops-verify`; an env that treats the merge into the deployment branch as approval has the three excluding `<env>-ops-approve`; `.github/settings/environments.json`), and a per-env workflow (`ops-migrate-<env>.yaml`) is added. To declare and apply environment approvers, ADR-0603 (branch-protection-and-required-checks) decision 49 and the repository settings tooling are amended.
+- Runbooks name this mechanism's make targets.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 所有者のほかに承認できる人が加わったとき（決定15 を二者承認へ）
-- 結果不明の停止か、照合の「承認行の無い要求」が、平時に繰り返し起きるとき
-- 組み込みの拒否の一覧の外に、任意の実行か権限の昇格になる操作が見つかったとき
-- 記録の Put の独立の照合が要るとき（data event の費用と配信先の除外）
-- 承認者を持つ経路のテストが CI で十分に固定されたとき、または stg を塞ぐ方向が決まったとき（stg を、デプロイブランチの merge を承認とする env に加えるか）
-- デプロイブランチの merge に、所有者のほかの承認者が要る運用になったとき（dev の承認の根拠に、Pull Request の承認を含めるか）
-- `scripts/setup` の書き込みの入口を、この機構へ移すとき
-- Terraform が、いまこの機構で行う操作を宣言として持てるようになったとき
+- When someone other than the owner who can approve joins (decision 15 to two-person approval)
+- When result-unknown stops, or "requests without an approved line" in reconciliation, recur in normal operation
+- When an operation that amounts to arbitrary execution or privilege escalation is found outside the list of built-in denials
+- When independent reconciliation of the Puts of records is needed (the cost of data events and excluding the delivery destination)
+- When the tests of the path with approvers are sufficiently pinned in CI, or when the direction of closing stg is decided (whether to add stg to the envs that treat the merge into the deployment branch as approval)
+- When operation comes to require approvers other than the owner for merges into the deployment branch (whether to include Pull Request approval in the grounds of dev's approval)
+- When a write entry point of `scripts/aws/setup` is moved into this mechanism
+- When Terraform comes to be able to hold, as declarations, the operations this mechanism currently performs

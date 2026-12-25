@@ -1,4 +1,4 @@
-# ADR-0504: 実AWSの資格情報を扱う道具をホストで実行する
+# ADR-0504: Run tools that handle real AWS credentials on the host
 
 - Status: Accepted
 - Date: 2026-09-24
@@ -7,87 +7,87 @@
 
 ## Context
 
-[ADR-0503](0503-tool-execution-form.md)（道具の宣言を1つに保ち、実行環境を3経路に分ける）決定4 は、道具の実行環境を表で分けた。その表の主語は、実行エンジン・単一の静的バイナリの検査ツール・パッケージエコシステムの install を要する道具・運用機構である。同ADRの Context 全体が「同じ検査が環境ごとに違う道具で走ると、CIと手元の食い違いを切り分けられない」という問題に向いており、表はその問題に答えるために引かれている。
+Decision 4 of [ADR-0503](0503-tool-execution-form.md) (Keep one declaration of tools, and split execution into three paths) divided the execution environments of tools in a table. The subjects of that table are the execution engine, inspection tools that are single static binaries, tools that need an install from a package ecosystem, and the operations machinery. The whole Context of the same ADR addresses one problem: "when the same check runs with a different tool in each environment, a mismatch between CI and the local machine cannot be isolated." The table is drawn to answer that problem.
 
-このリポジトリには、その表のどの行にも当たらない道具がある。[ADR-0602](0602-bootstrap-and-ci-authentication.md)（bootstrapをCLIとimportで立ち上げ、CI認証をOIDCとする）決定4 の段1 が state backend の実体を作るために使う AWS CLI である。検査の道具ではなく、実行エンジンでもなく、運用機構でもない。**実環境を変更する道具であり、人が持つ AWS の資格情報を使う。**
+This repository has a tool that fits no row of that table. It is the AWS CLI, which step 1 of decision 4 of [ADR-0602](0602-bootstrap-and-ci-authentication.md) (Bootstrap with the CLI and import, and authenticate CI with OIDC) uses to create the state backend itself. It is not an inspection tool, not an execution engine, and not operations machinery. **It is a tool that changes the real environment, and it uses AWS credentials that a human holds.**
 
-表に行が無いことは、その道具について決定が無いことを意味する。実際 `.makefiles/host-tools.mk` がこの道具をホストへ導入したとき、その判断の根拠は `mise.toml` の当該宣言の直上のコメントにしか存在しなかった。**規則の持ち主はコメントではない**（[ADR-0701](0701-documentation-ownership-and-language.md) 決定1）。コメントは検査を持たず、宣言が動いても誰も更新を求めない。
+A missing row in the table means there is no decision about that tool. In fact, when `.makefiles/host-tools.mk` introduced this tool on the host, the grounds for that judgment existed only in the comment directly above the tool's declaration in `mise.toml`. **A comment is not the owner of a rule** ([ADR-0701](0701-documentation-ownership-and-language.md) decision 1). A comment has no check, and nobody is asked to update it when the declaration moves.
 
-判断を要するのは実行環境である。検査の道具と違い、この道具が読むのは資格情報であり、書くのは実環境である。**実行環境の選択は、その資格情報がどこを通るかの選択でもある。**
+The judgment needed is about the execution environment. Unlike an inspection tool, this tool reads credentials and writes to the real environment. **Choosing the execution environment is also choosing where those credentials pass.**
 
 ## Decision
 
-1. 実 AWS の資格情報を用いて実環境を操作する道具を、手元ではホストで実行する。
-2. 決定1 の道具を `.makefiles/host-tools.mk` がホストへ導入する。版の出所は [ADR-0501](0501-development-tooling-composition.md)（検証と運用の道具を既存ツールの組み合わせで構成する）決定19 の manifest とし、そこへ書き写した版を静的検査が守る。
-3. 決定1 の理由を次の2つとする。
+1. On the local machine, tools that operate the real environment with real AWS credentials run on the host.
+2. `.makefiles/host-tools.mk` introduces the tools of decision 1 on the host. The source of the version is the manifest of decision 19 of [ADR-0501](0501-development-tooling-composition.md) (Compose verification and operations tools from existing tools), and a static check guards the version copied from there.
+3. The reasons for decision 1 are the following two.
 
-   - **人が持つ AWS の資格情報を、コンテナ境界越しに渡さない。** 渡すには環境変数・資格情報ファイルのマウント・credential process のいずれかを選ぶことになり、どれも資格情報の到達範囲を1つ広げる。広げた範囲は、道具を使い終えても縮まない。
-   - bootstrap は、CI が実行できるようになる前に人が手元から進める手順である（ADR-0602 決定4 の段1から段4）。起動経路を短く保つことの価値が、経路を統一することの価値を上回る。
+   - **Do not pass the AWS credentials a human holds across a container boundary.** Passing them means choosing an environment variable, a mount of the credentials file, or a credential process, and each of these widens the reach of the credentials by one. The widened reach does not shrink after the tool is done.
+   - Bootstrap is a procedure a human carries out from the local machine before CI can run (steps 1 to 4 of ADR-0602 decision 4). The value of keeping the launch path short outweighs the value of unifying the paths.
 
-4. 決定1 に当たる道具として AWS CLI を置く（ADR-0602 決定4 の段1）。
-5. 決定1 は実行環境についての決定であり、それ以上を含まない。ホストで実行することは、使う資格情報の権限を広げてよいことを意味しない —— ADR-0602 決定2 が bootstrap について [ADR-0301](0301-least-privilege-policy.md)（最小権限をdefaultとし、安全な設定をopt-inにしない）の免除を否定しているのと同じである。
+4. The AWS CLI is placed as a tool that falls under decision 1 (step 1 of ADR-0602 decision 4).
+5. Decision 1 is a decision about the execution environment and includes nothing more. Running on the host does not mean the permissions of the credentials used may be widened. This is the same as ADR-0602 decision 2 denying bootstrap an exemption from [ADR-0301](0301-least-privilege-policy.md) (Make least privilege the default, and do not make safe settings opt-in).
 
-### 本ADRで決定しない事項
+### Matters this ADR does not decide
 
-6. **決定1 の道具がツールランナーのイメージに存在してよいかは、本ADRの対象外とする。** その主張を機械的に検査する手段を現時点で持たないためである（[ADR-0401](0401-testing-policy.md)（テストを第一級の設計要件とする）決定3）。検査を持たない主張を決定として述べると、守られているかどうかを誰も知らないまま規則だけが残る。
+6. **Whether the tools of decision 1 may exist in the tool runner image is outside the scope of this ADR.** The reason is that no means of checking that claim by machine exists at present ([ADR-0401](0401-testing-policy.md) (Make tests a first-class design requirement) decision 3). If a claim without a check is stated as a decision, only the rule remains, and nobody knows whether it is kept.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: ツールランナーのイメージで実行する
+### Option A: Run in the tool runner image
 
-検査の道具と同じ経路になり、手元の実行環境が1つ減る。ADR-0503 決定8 の「定義は1箇所」とも整合する。
+It becomes the same path as the inspection tools, and the local machine has one fewer execution environment. It is also consistent with "definition in one place" of ADR-0503 decision 8.
 
-ただし資格情報をコンテナ境界越しに渡す必要があり、そのための経路を新たに選ばなければならない。得られるのは起動経路の統一であって、**塞がる故障モードが無い** —— bootstrap の失敗は道具の版ではなく資格情報と権限に起因するもので、コンテナはそれを再現可能にしない。
+However, the credentials must be passed across a container boundary, and a new path for that must be chosen. What is gained is a unified launch path, and **no failure mode is closed**. Bootstrap failures come from credentials and permissions, not from the tool's version, and a container does not make them reproducible.
 
-### 案B: 実行環境を決めず、利用者に委ねる
+### Option B: Do not decide the execution environment, and leave it to the user
 
-決定を持たないため、どの環境でも動く。ただし利用者ごとに資格情報の通り道が変わり、bootstrap の手順書が「どこで実行するか」を書けなくなる。手順書が書けない手順は、[ADR-0601](0601-change-delivery-path.md)（変更経路をGitに限定し、applyをmerge後のCI/CDで行う）決定5 の例外として記録する対象（ADR-0602 決定10）を曖昧にする。
+Without a decision, it works in any environment. However, the path of the credentials changes per user, and the bootstrap runbook cannot say "where to run it". A procedure whose runbook cannot be written blurs what is to be recorded (ADR-0602 decision 10) as an exception to decision 5 of [ADR-0601](0601-change-delivery-path.md) (Limit the change path to Git, and apply through CI/CD after merge).
 
-### 案C: ADR-0503 を supersede し、決定4 の表へ行を足す
+### Option C: Supersede ADR-0503 and add a row to the table of decision 4
 
-分類が1つの表に集まり、読む場所が1つで済む。**ADR-0503 決定5 は既に資格情報の経路を理由の1つとして挙げている**（`terraform` について「OIDC による資格情報の受け渡しに、コンテナ境界を1つ増やすと経路が増える」）ため、資格情報を理由とする行がその表に在ること自体は新しくない。
+The classification gathers into one table, and there is one place to read. **ADR-0503 decision 5 already names the path of credentials as one of its reasons** (about `terraform`: "adding one container boundary to the hand-off of credentials through OIDC adds a path"), so a row whose reason is credentials is not itself new in that table.
 
-採らない理由は主体の違いにある。決定5 が述べるのは **CI が OIDC で得る短命の資格情報**であり、本ADRが述べるのは**人が持つ長期の資格情報**である。前者は経路の数の問題だが、後者は到達範囲の問題であり、広がった範囲は道具を使い終えても縮まない。この2つを同じ表の行として並べると、行の根拠が読み手に区別できなくなる。加えて ADR-0503 の見直し条件（CIの実行環境の速度、npm / PyPI の道具の要否）は、この決定の見直し条件と一致しない。
+The reason not to adopt it is the difference in subject. Decision 5 speaks of **short-lived credentials that CI obtains through OIDC**, and this ADR speaks of **long-lived credentials that a human holds**. The former is a matter of the number of paths. The latter is a matter of reach, and a widened reach does not shrink after the tool is done. Placing these two as rows of the same table leaves the reader unable to tell the grounds of the rows apart. In addition, the conditions for revisiting ADR-0503 (the speed of the CI execution environment, whether npm / PyPI tools are needed) do not match the conditions for revisiting this decision.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: イメージで実行 | 案B: 委ねる | 案C: 0503をsupersede | 採用案: ホストで実行 |
+| Axis | Option A: run in the image | Option B: leave it to the user | Option C: supersede 0503 | Adopted: run on the host |
 | --- | --- | --- | --- | --- |
-| Security | 低（資格情報の到達範囲が広がる） | 低（通り道が不定） | 高 | 高 |
-| Testability | 中 | 低（前提を書けない） | 高 | 中（導入までを検査する） |
-| Contract Clarity | 中 | 低 | 中（表が2つの理由を持つ） | 高 |
-| Maintainability | 中 | 高 | 低（全参照の更新を伴う） | 高 |
-| Scope Control | 中 | 低 | 中 | 高 |
+| Security | Low (the reach of the credentials widens) | Low (the path is undefined) | High | High |
+| Testability | Medium | Low (the premise cannot be written) | High | Medium (checks up to the introduction) |
+| Contract Clarity | Medium | Low | Medium (the table carries two kinds of reason) | High |
+| Maintainability | Medium | High | Low (requires updating every reference) | High |
+| Scope Control | Medium | Low | Medium | High |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 手元の実行環境が1つであること
-- 検査の道具と同じ経路で bootstrap の道具を起動できること
-- 「決定1 の道具がイメージに入っていないこと」を機械的に知れること（決定6）
-- 道具の実行環境の分類が、単一の表から読み取れること
+- Having a single execution environment on the local machine
+- Launching the bootstrap tools on the same path as the inspection tools
+- Knowing by machine that "the tools of decision 1 are not in the image" (decision 6)
+- Reading the classification of tool execution environments from a single table
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 決定1 の道具が、manifest が宣言する版でホストへ導入されること。その版の写しが宣言からずれた状態で検査が通らないこと
-- 保証しないこと: 決定1 の道具がツールランナーのイメージに存在しないこと。実行時に人がどの資格情報を使うか。導入された道具が実際にホストで実行されたこと
+- Guaranteed: the tools of decision 1 are introduced on the host at the version the manifest declares. The check does not pass while the copy of that version has drifted from the declaration
+- Not guaranteed: that the tools of decision 1 do not exist in the tool runner image. Which credentials a human uses at run time. That the introduced tools were actually run on the host
 
-## 検証方法
+## Verification
 
-以下を静的検査の対象とする（ADR-0401 の Static Analysis レイヤー）。
+The following are targets of static checks (the Static Analysis layer of ADR-0401).
 
-- `.makefiles/host-tools.mk` が決定1 の道具を導入する記述を持ち、その版が決定2 の manifest と一致すること。**一致件数を期待値と突き合わせるため、記述が消えた場合は「0件一致」として検査が落ちる** —— 対象を失ったまま成功で返らない（[ADR-0702](0702-repository-operations-substrate.md)（リポジトリ運用機構を独立した区分とし、Goで実装する）決定13）
-- 決定6 のとおり、「イメージに存在しないこと」の検査は持たない。**この欠落は本ADRが明示的に引き受けたものであり、検査があるかのように読まれてはならない**
+- `.makefiles/host-tools.mk` has a statement that introduces the tools of decision 1, and its version matches the manifest of decision 2. **The number of matches is compared with an expected value, so if the statement disappears, the check fails as "0 matches".** It does not return success after losing its target (decision 13 of [ADR-0702](0702-repository-operations-substrate.md) (Make the repository operations substrate an independent area, implemented in Go))
+- As decision 6 says, there is no check for "does not exist in the image". **This gap is one this ADR explicitly accepts, and it must not be read as if a check existed**
 
-## 影響
+## Consequences
 
-- bootstrap の手順書は、決定1 の道具がホストに在ることを前提にしてよい。導入の入り口は `.makefiles/host-tools.mk` が提供する
-- Docker が使えない環境でも bootstrap の段1 は実行できる。ADR-0503 決定5 が terraform について述べた性質が、この道具にも当てはまる
-- ADR-0503 決定4 の表は変わらない。本ADRはその表が扱っていない類について述べるものであり、表の行を書き換えるものではない
-- 決定1 に当たる道具が増えた場合、その都度、適用範囲の判断を伴う
+- The bootstrap runbook may assume that the tools of decision 1 are on the host. `.makefiles/host-tools.mk` provides the entry point for introducing them
+- Step 1 of bootstrap can run even in an environment where Docker is not available. The property ADR-0503 decision 5 stated about terraform applies to this tool too
+- The table of ADR-0503 decision 4 does not change. This ADR speaks of a kind the table does not cover, and does not rewrite the table's rows
+- Each time the tools that fall under decision 1 increase, a judgment of the scope of application comes with it
 
-## 見直し条件
+## Conditions for revisiting
 
-- host / container の分類を突き合わせる検査が現れた場合。決定6 が対象外とした主張に、機械検査を与えられるようになる
-- 資格情報の受け渡しが、コンテナ境界を越えても経路を増やさない形で標準化された場合
-- 決定1 に当たる道具が2つ以上になり、個別の判断では扱えなくなった場合
-- bootstrap が人の手元での実行を要しなくなった場合
+- When a check that matches the host / container classification appears. The claim that decision 6 left out of scope can then be given a machine check
+- When passing credentials is standardized in a form that does not add a path even across a container boundary
+- When two or more tools fall under decision 1 and they can no longer be handled by individual judgment
+- When bootstrap no longer requires running on a human's local machine

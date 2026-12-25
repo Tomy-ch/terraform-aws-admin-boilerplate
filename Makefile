@@ -19,8 +19,8 @@ include .makefiles/github/commitlint.mk
 include .makefiles/github/pin.mk
 include .makefiles/github/egress.mk
 include .makefiles/github/workflows.mk
-include .makefiles/github/operation/sample-remove.mk # sample:line
-include .makefiles/github/sonarcloud.mk # sample:line
+include .makefiles/github/operation/sample-remove.mk # remover:line
+include .makefiles/github/sonarcloud.mk # sonarcloud:line
 # Go言語関連
 include .makefiles/go/fmt.mk
 include .makefiles/go/golangci-lint.mk
@@ -33,6 +33,7 @@ include .makefiles/agents/closed-loop.mk
 include .makefiles/agents/quiet.mk
 
 # リポジトリの衛生
+include .makefiles/hygiene/binary-blob.mk
 include .makefiles/hygiene/editorconfig.mk
 include .makefiles/hygiene/typos.mk
 include .makefiles/hygiene/load-band.mk
@@ -90,6 +91,6 @@ include .makefiles/github/operation/setup-repository.mk
 override AI_QUIET_EXCLUDE += help
 
 .PHONY: help
-# host(makefiles-readme): terminal — 一覧の表示だけを扱う。既定の goal なので docker に依らせない
+# host(lint/makefiles-readme): terminal — 一覧の表示だけを扱う。既定の goal なので docker に依らせない
 help:
-	@$(call RUN_SCRIPT_HOST,makefiles-readme,help)
+	@$(call RUN_SCRIPT_HOST,lint/makefiles-readme,help)

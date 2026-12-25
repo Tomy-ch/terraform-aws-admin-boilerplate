@@ -1,4 +1,4 @@
-# ADR-0201: repository をアカウントに1本の CMK で暗号化する
+# ADR-0201: Encrypt repositories with one CMK per account
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,59 +7,59 @@
 
 ## Context
 
-ECR の暗号化の既定は AES256 で、FSBP と CIS AWS Foundations Benchmark はそれを不合格にしない。ECR.5（CMK による暗号化）は FSBP に含まれない。一方、このリポジトリの Security の道具のうち Checkov（CKV_AWS_136）と KICS（0e32d561）は CMK を要求し、AES256 では抑止が2つ要る。暗号化の設定は repository の作成の後に変えられない。
+ECR's default encryption is AES256, and FSBP and the CIS AWS Foundations Benchmark do not fail it. ECR.5 (encryption with a CMK) is not part of FSBP. On the other hand, among this repository's Security tools, Checkov (CKV_AWS_136) and KICS (0e32d561) require a CMK, and AES256 needs two suppressions. The encryption setting cannot be changed after the repository is created.
 
 ## Decision
 
-1. repository を `encryption_type = "KMS"` で、このユースケースが持つ CMK（`modules/kms`）で暗号化する。暗号化方式を入力にしない。
-2. 鍵はアカウントに1本とし、この呼び出しが作るすべての repository（決定5 のほかの project の token の repository を含む）が共有する。
-3. 鍵の Key Policy は、ECR 経由（`kms:ViaService = ecr.<region>.amazonaws.com`）の `kms:CreateGrant`・`kms:DescribeKey` を、入力 `registry_manager_role_arn` の role だけに許す（`modules/kms` の `via = "ecr"`）。ECR は repository の作成者の権限で grant を作る（Amazon ECR User Guide「Encryption at rest」）。repository の削除で ECR が送る grant の廃止（`kms:RetireGrant`）は、Key Policy では効かないので Key Policy に置かず、repository を消す主体の IAM の側に ECR 経由で要る（AWS KMS Developer Guide「Retiring and revoking grants」）。
-4. 共有鍵を作る `modules/kms` の呼び出しには `aws.shared_key` を渡す。`project` の repository 本体には `aws.repository` を、`project_repositories` の repository 本体には `aws.project_repository` を使う。`aws.shared_key` で作る資源は鍵・Key Policy・alias に、後の2つの別名で作る資源は `aws_ecr_repository` に限る。repository の policy と lifecycle、push の role とその権限は通常の provider で作る。呼び手は、通常の provider と同じアカウント・リージョン・role を使い、同じ共通の tag を持つ provider を各別名に渡す。権限の条件として払い出された所有の tag の対は、その条件が守る資源を作る別名の既定の tag にだけ足す（repository-wide/ADR-0204 決定5）。
-5. 1つの呼び出しが、`project` の token の repository に加えて、入力 `project_repositories` に渡した、ほかの project の token の repository を持てる。repository の名前は `<token>-<env>/<論理名>`、push の role の名前は `<token>-<env>-ecr-publish-<論理名>` とし、鍵と alias の名前は `project` から導く（決定2 の1本）。token は `project` と同じ規則とし、`project` と異ならせる。鍵を外から受ける入力は置かない。移管の後に新しい token の repository を足すときは、移管した鍵を持つ呼び出しに足す（鍵と alias の書き手を1つに保つ）。サービス基盤のリポジトリが移管前に専用の token で共有鍵と repository を新設するときは、その token を `project` に渡し、`aws.shared_key` と `aws.repository` に所有の tag の対を足す。移管後は、引き継いだ token を `project` に渡し、共有鍵とその token の repository に使う `aws.shared_key` と `aws.repository` には所有の対を足さない。新規作成用の専用の token は `project_repositories` に渡し、`aws.project_repository` にだけ所有の対を足す。この別名に所有の対を足す呼び出しでは、`project_repositories` に置く repository をその専用の範囲に限る。
+1. Encrypt repositories with `encryption_type = "KMS"` and the CMK this use case holds (`modules/kms`). Do not make the encryption method an input.
+2. There is one key per account, and every repository this call creates (including the repositories of other project tokens in decision 5) shares it.
+3. The key's Key Policy allows `kms:CreateGrant` and `kms:DescribeKey` via ECR (`kms:ViaService = ecr.<region>.amazonaws.com`) only to the role of the input `registry_manager_role_arn` (`via = "ecr"` of `modules/kms`). ECR creates grants with the permissions of the repository's creator (Amazon ECR User Guide "Encryption at rest"). The grant retirement (`kms:RetireGrant`) that ECR sends on repository deletion does not take effect in a Key Policy, so it is not placed in the Key Policy. It is required via ECR on the IAM side of the principal that deletes the repository (AWS KMS Developer Guide "Retiring and revoking grants").
+4. Pass `aws.shared_key` to the `modules/kms` call that creates the shared key. Use `aws.repository` for the `project` repository itself, and `aws.project_repository` for the `project_repositories` repositories themselves. The resources created with `aws.shared_key` are limited to the key, the Key Policy and the alias, and the resources created with the latter two aliases are limited to `aws_ecr_repository`. The repository policy and lifecycle, and the push role and its permissions, are created with the default provider. The caller passes to each alias a provider that uses the same account, region and role as the default provider and has the same common tags. The provisioned pair of ownership tags used as a permission condition is added only to the default tags of the alias that creates the resources that condition protects (repository-wide/ADR-0204 decision 5).
+5. One call can hold, in addition to the repository of the `project` token, the repositories of other project tokens passed in the input `project_repositories`. The repository's name is `<token>-<env>/<logical-name>`, the push role's name is `<token>-<env>-ecr-publish-<logical-name>`, and the names of the key and the alias are derived from `project` (the one key of decision 2). A token follows the same rules as `project` and differs from `project`. There is no input that receives a key from outside. When a repository of a new token is added after the transfer, it is added to the call that holds the transferred key (keeping a single writer of the key and the alias). When the service platform repository newly creates a shared key and repositories with a dedicated token before the transfer, it passes that token to `project` and adds the pair of ownership tags to `aws.shared_key` and `aws.repository`. After the transfer, it passes the inherited token to `project`, and does not add the ownership pair to the `aws.shared_key` and `aws.repository` used for the shared key and that token's repositories. It passes the dedicated token for new creation to `project_repositories`, and adds the ownership pair only to `aws.project_repository`. A call that adds the ownership pair to this alias limits the repositories placed in `project_repositories` to that dedicated scope.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: AES256 を明示する
+### Option A: Make AES256 explicit
 
-公式推奨からの逸脱ではないが、Checkov と KICS の抑止が要る。抑止できない値で満たせる所見を抑止しない（repository-wide/ADR-0501 決定13）。ECR.5 も満たさない。
+It is not a deviation from the official recommendation, but it needs suppressions for Checkov and KICS. A finding that a value can satisfy is not suppressed (repository-wide/ADR-0501 decision 13). It also does not satisfy ECR.5.
 
-### 案B: AWS 管理鍵（`aws/ecr`）
+### Option B: The AWS managed key (`aws/ecr`)
 
-Checkov は通るが、KICS は CMK の ID を要求する。鍵を使う主体を Key Policy で名指せない。
+Checkov passes, but KICS requires a CMK ID. The Key Policy cannot name the principals that use the key.
 
-### 案C: repository ごとに鍵
+### Option C: One key per repository
 
-費用が repository の数に比例し、保証は増えない。
+The cost scales with the number of repositories, and the guarantee does not increase.
 
-### 案D: 既存の鍵を外から受ける入力
+### Option D: An input that receives an existing key from outside
 
-鍵の ARN、または鍵を持つ側の token から alias を引く形。鍵の書き手が1つであることと、Key Policy が grant を許す role が呼び出しの間で食い違いうる。鍵を持つ呼び出しを誤って受ける側に切り替えると、state の鍵・alias・Key Policy が削除の対象になる。
+The form that takes the key's ARN, or looks up the alias from the token of the side that holds the key. Whether the key has a single writer, and the role the Key Policy allows to create grants, can diverge between calls. If the call that holds the key is mistakenly switched to the receiving side, the key, alias and Key Policy in the state become targets of deletion.
 
-### 案E: 鍵に tag を渡す変数
+### Option E: A variable that passes tags to the key
 
-image-registry と `modules/kms` に tags の変数を足す形。repository-wide/ADR-0204 決定5 の、種別単位の tag の入力に当たる。
+The form that adds a tags variable to image-registry and `modules/kms`. It falls under the per-kind tag input of repository-wide/ADR-0204 decision 5.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: repository がこの usecase の CMK で暗号化され、Key Policy が ECR 経由の `kms:CreateGrant` の許可先を、入力 `registry_manager_role_arn` が示す role に限ること
-- 保証すること: `project` と `project_repositories` の repository が同じ1本の鍵を使うこと。このユースケースの中で、`aws.shared_key` を使う資源が鍵・Key Policy・alias に限られ、`aws.repository` と `aws.project_repository` を使う資源がそれぞれ決定4に定めた `aws_ecr_repository` に限られること。
-- 保証しないこと: 呼び出し元が `registry_manager_role_arn` に指定した role（本リポジトリの workload root では apply の role、サービス基盤のリポジトリへの移管の後は資源の role）の要求で、ECR が Key Policy のこの形で grant を作れること。repository の作成で ECR が repository ごとの grant を作り、削除で廃止すること。どちらも実際の AWS では確かめない。Unit Test と Policy Test が見るのは Key Policy の文である
-- 保証しないこと: 呼び手が各別名に渡す provider のアカウント・リージョン・role と既定の tag が決定4を満たすこと、呼び手が移管前後の token と provider を決定5どおりに割り当てること、呼び手がその provider をほかの用途にも使うことを防ぐこと。
+- Guaranteed: repositories are encrypted with this use case's CMK, and the Key Policy limits the principal allowed `kms:CreateGrant` via ECR to the role the input `registry_manager_role_arn` points to
+- Guaranteed: the repositories of `project` and `project_repositories` use the same one key. Within this use case, the resources that use `aws.shared_key` are limited to the key, the Key Policy and the alias, and the resources that use `aws.repository` and `aws.project_repository` are each limited to the `aws_ecr_repository` defined in decision 4.
+- Not guaranteed: that ECR can create grants with this shape of Key Policy at the request of the role the caller specified in `registry_manager_role_arn` (the apply role in this repository's workload root, and the resource role after the transfer to the service platform repository). That ECR creates a per-repository grant on repository creation and retires it on deletion. Neither is confirmed in real AWS. What the Unit Test and the Policy Test check is the statements of the Key Policy
+- Not guaranteed: that the account, region, role and default tags of the provider the caller passes to each alias satisfy decision 4, that the caller assigns the tokens and providers before and after the transfer as decision 5 says, or preventing the caller from using those providers for other purposes too.
 
-## 検証方法
+## Verification
 
-- Unit Test: `modules/kms/tests/policy.tftest.hcl` の `roles_via_ecr` が Key Policy の文を見る
-- Unit Test: `tests/naming.tftest.hcl` が、2つの token の repository が同じ鍵の ARN で暗号化され、鍵と alias が1つで、alias が `project` から導かれることを見る
-- Contract Test は、通常の provider と3つの別名を渡す呼び出し、および `project_repositories` を省いたときの既存の出力の形を固定する。provider の割当の検査は、鍵・Key Policy・alias、2種類の token の repository 本体、repository の policy と lifecycle、push の role とその権限の各定義について、子 module への受け渡しを含め、決定4の provider に解決されることを確認する。
-- Policy Test（`plan.image_registry` の PLAN-ECR-13）: grant を許す role の名前の接頭辞を、同じ instance の鍵の alias から取る
-- Policy Test（`plan.kms_key_policy`）: Key Policy の委任と Principal の形（`PLAN-KMS-*`）
-- Security: Checkov CKV_AWS_136、KICS 0e32d561、Trivy AVD-AWS-0033
+- Unit Test: `roles_via_ecr` in `modules/kms/tests/policy.tftest.hcl` checks the statements of the Key Policy
+- Unit Test: `tests/naming.tftest.hcl` checks that the repositories of two tokens are encrypted with the same key ARN, that there is one key and one alias, and that the alias is derived from `project`
+- The Contract Test pins a call that passes the default provider and the three aliases, and the shape of the existing outputs when `project_repositories` is omitted. The provider assignment check confirms that each definition of the key, the Key Policy, the alias, the repositories themselves of the two kinds of tokens, the repository policy and lifecycle, and the push role and its permissions resolves to the provider of decision 4, including the passing to child modules.
+- Policy Test (PLAN-ECR-13 of `plan.image_registry`): takes the name prefix of the role allowed to create grants from the alias of the key of the same instance
+- Policy Test (`plan.kms_key_policy`): the delegation and the shape of the Principal in the Key Policy (`PLAN-KMS-*`)
+- Security: Checkov CKV_AWS_136, KICS 0e32d561, Trivy AVD-AWS-0033
 
-## 影響
+## Consequences
 
-鍵の費用と、push・pull ごとの KMS の要求が掛かる。repository を消す主体の IAM に ECR 経由の `kms:RetireGrant` が無いと、ECR の grant の廃止が拒まれて grant が残り、鍵の grant の上限に数えられる（Amazon ECR User Guide「Encryption at rest」）。本リポジトリの workload root の apply の role は repository を消さないので、これを持たない（deployment-identity/ADR-0201 決定13）。サービス基盤のリポジトリの資源の role にも常駐 repository の削除を与えない（deployment-identity/ADR-0003 決定4）。
+The cost of the key and a KMS request on every push and pull are incurred. If the IAM of the principal that deletes a repository lacks `kms:RetireGrant` via ECR, ECR's grant retirement is denied, the grant remains, and it counts toward the key's grant limit (Amazon ECR User Guide "Encryption at rest"). The apply role of this repository's workload root does not delete repositories, so it does not hold this permission (deployment-identity/ADR-0201 decision 13). The resource role of the service platform repository is also not given deletion of resident repositories (deployment-identity/ADR-0003 decision 4).
 
-## 見直し条件
+## Conditions for revisiting
 
-- ECR が暗号化の設定の変更を許したとき
-- Security の道具が AES256 を所見としなくなったとき
+- When ECR allows changing the encryption setting
+- When the Security tools no longer treat AES256 as a finding

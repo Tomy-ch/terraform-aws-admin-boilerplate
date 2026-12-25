@@ -9,11 +9,14 @@ import (
 	"sort"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // Dir は、ruleset の宣言の置き場の、リポジトリ直下からの位置。
 const Dir = ".github/settings/rulesets"
+
+// pathErrFormat は、誤りに対象の位置と下の誤りを添える書式。
+const pathErrFormat = "%s: %v"
 
 var (
 	// ErrRead は、宣言を読めないか解釈できないことを表します。
@@ -45,12 +48,12 @@ type Context struct {
 func read(path string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, path, err)
 	}
 
 	var rs ruleset
 	if err := json.Unmarshal(raw, &rs); err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, path, err)
 	}
 
 	var contexts []string
@@ -77,7 +80,7 @@ func read(path string) ([]string, error) {
 func ReadDir(dir string) ([]Context, error) {
 	entries, err := os.ReadDir(filepath.Clean(dir))
 	if err != nil {
-		return nil, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
 	}
 	var names []string
 	for _, e := range entries {

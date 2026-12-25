@@ -6,7 +6,7 @@ import (
 	"syscall"
 	"time"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 const (

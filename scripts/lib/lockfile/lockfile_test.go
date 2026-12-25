@@ -9,8 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/lockfile"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/lockfile"
+	"scripts/lib/xerrors"
 )
 
 const (

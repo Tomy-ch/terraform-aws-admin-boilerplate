@@ -11,8 +11,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/makedecl"
+	"scripts/lib/branchdecl"
+	"scripts/lib/makedecl"
 )
 
 // fixture は、testdata/verdicts.jsonl の1件。期待は人が書き、宣言から作らない。

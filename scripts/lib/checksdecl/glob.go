@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrGlob は、宣言の path の形を解釈できないことを表す。

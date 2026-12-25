@@ -1,10 +1,10 @@
 # Evidence collection — Go modules
 
 Read this together with the axis definitions in `SKILL.md`. Go inverts the usual balance:
-integrity is nearly free —— `go.sum` と module proxy の checksum database が既に持っている。
-freshness の側は `make go-cooldown-gate` が見ており（`go.mod` の差分で追加・更新された direct の
-module が cooldown 窓を満たすか）、棚卸しは `make go-cooldown-audit` である。
-**窓を外す判断は、その1回の判断として現れる** —— そこがこの triage の場所である。
+integrity is nearly free — `go.sum` and the module proxy's checksum database already hold it.
+Freshness is watched by `make go-cooldown-gate` (whether each direct module added or updated in the
+`go.mod` diff meets the cooldown window), and the inventory is `make go-cooldown-audit`.
+**A decision to lift the window appears as that one decision** — that is where this triage belongs.
 
 Two consequences to hold onto:
 
@@ -121,11 +121,11 @@ Finally, ask the reachability question — but read its limit:
 make govulncheck
 ```
 
-A clean result means no *known* advisory is reachable. **その代償を明示する** —— Go の脆弱性
-データベースがまだ取り込んでいない advisory は、所見を1つも生まない。つまりこの結果は、今週
-publish されたものについて何も言っていない。triage が置かれているのはまさにその状況である。
-裏付けとして使い、答えとして使わない。
+A clean result means no *known* advisory is reachable. **State its cost explicitly** — an advisory
+the Go vulnerability database has not yet ingested produces no finding at all. So this result says
+nothing about what was published this week, and that is exactly the situation triage sits in.
+Use it as corroboration, not as the answer.
 
-`make govulncheck` は `scripts/` のコードの呼び出し経路が届くものだけを報告し、ゲートしない。
-呼び出し経路に関わらず依存に在る既知脆弱性は `make trivy-fs`（報告のみ）と `make trivy-fs-release`
-（リリース昇格ゲート）が見る。
+`make govulncheck` reports only what the call paths of the code in `scripts/` reach, and does not gate.
+Known vulnerabilities present in dependencies regardless of call path are covered by `make trivy-fs`
+(report only) and `make trivy-fs-release` (the release promotion gate).

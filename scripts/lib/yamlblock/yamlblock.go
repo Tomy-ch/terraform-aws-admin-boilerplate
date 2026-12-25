@@ -34,19 +34,22 @@ func ContentLines(data string) map[int]bool {
 			headerIndent = -1
 		}
 		// **注記を落としてからヘッダを判定する** —— 注記の中の `: |` は headerRe に一致する。
-		// YAML の注記は行頭か空白の直後の `#` から始まる。引用符の中の `#` まで落とすが、
-		// その向きは「ヘッダと見なさない」側 —— 走査対象が増える方 —— なので安全側である。
-		head := line
-		for k := range len(head) {
-			if head[k] == '#' && (k == 0 || head[k-1] == ' ' || head[k-1] == '\t') {
-				head = head[:k]
-				break
-			}
-		}
-		if headerRe.MatchString(head) {
+		if headerRe.MatchString(dropComment(line)) {
 			headerIndent = indent
 		}
 	}
 
 	return content
+}
+
+// dropComment は、line から注記（行頭か空白の直後の `#` から行末まで）を落とした残りを返す。引用符の中の `#` まで
+// 落とすが、その向きは「ヘッダと見なさない」側 —— 走査対象が増える方 —— なので安全側である。
+func dropComment(line string) string {
+	for k := range len(line) {
+		if line[k] == '#' && (k == 0 || line[k-1] == ' ' || line[k-1] == '\t') {
+			return line[:k]
+		}
+	}
+
+	return line
 }

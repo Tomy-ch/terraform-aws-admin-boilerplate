@@ -1,17 +1,67 @@
 name: Go Test
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/workflows/go-test.yaml'
+      - '.github/settings/checks.json'
+      - '.github/workflows'
+      - '.github/workflows/**'
+      - '**/*.go'
+      - 'scripts'
+      - 'scripts/**'
+      - 'scripts/**/testdata/fuzz'
+      - 'scripts/**/testdata/fuzz/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'Makefile'
+      - 'env'
+      - 'env/**'
+      - 'usecases/state-backend'
+      - 'usecases/state-backend/**'
+      - 'usecases/deployment-identity'
+      - 'usecases/deployment-identity/**'
+      - 'modules/s3'
+      - 'modules/s3/**'
+      - 'docs/setup/bootstrap.md'
+      - 'conftest/plan/decl.json'
+      - 'ops'
+      - 'ops/**'
+      - 'mise.toml'
+      - 'mise.lock'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
-    # sample:begin
+    # remover:begin
     inputs:
       remove_samples:
         description: サンプルを取り除いた後の木で走らせるか（removed-tree-verify が true で渡す）
         type: boolean
         default: false
-    # sample:end
+    # remover:end
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: go-test-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.remove_samples && '-remove_samples' || '' }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   go-test:
@@ -127,11 +177,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -275,7 +325,7 @@ jobs:
             fi
 
             # `make go-test-fails` owns the filter semantics — which lines are dropped, and why
-            # dropping them is safe — see `scripts/go-test-fails`. What matters here is that it
+            # dropping them is safe — see `scripts/lint/go-test-fails`. What matters here is that it
             # writes its nothing-left notice to stderr, so this file stays empty and the
             # emptiness check below is what decides.
             local filtered=/tmp/go-test-section.log
@@ -317,11 +367,11 @@ jobs:
           write_section 'make cover-gate RUNNER_MODE=host' /tmp/go-test-gate.log "$gate_code"
 
       - name: Comment Go test result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
@@ -475,11 +525,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise

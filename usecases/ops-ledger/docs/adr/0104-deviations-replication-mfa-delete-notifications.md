@@ -1,4 +1,4 @@
-# ADR-0104: 記録の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない
+# ADR-0104: Give the record Bucket no cross-region replication, MFA delete or event notification
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -7,68 +7,68 @@
 
 ## Context
 
-公式推奨のうち、次の3つをこのユースケースは採らない。
+Of the official recommendations, this use case does not adopt the following three.
 
-- Security Hub の S3.7（リージョン間の複製）
-- Security Hub の S3.20（MFA delete）
-- Security Hub の S3.11（event notification）
+- Security Hub S3.7 (cross-region replication)
+- Security Hub S3.20 (MFA delete)
+- Security Hub S3.11 (event notification)
 
-audit-evidence は、保管庫について同じ3つを採らないと記録している（audit-evidence/ADR-0103 (deviations-replication-mfa-delete-notifications)）。
+audit-evidence records that it does not adopt the same three for the vault (audit-evidence/ADR-0103 (deviations-replication-mfa-delete-notifications)).
 
 ## Decision
 
-1. リージョン間の複製を持たない（repository-wide/ADR-0207 (default-value-policy) 決定11 の記録）。
-   - 理由: 記録は ops-migrate の操作の監査の証跡で、ops-migrate は AWS の側の CloudTrail と照合する。リージョンの障害で記録が読めない間は、照合を止めて待てばよい。複製先にも Object Lock と鍵と Bucket Policy が要り、記録先が2つになる
-   - 影響: リージョンの障害の間、記録を書けず、ops-migrate の apply は意図を記録できないので送らない（repository-wide/ADR-0606 (out-of-band-aws-operations) 決定14）
-   - 代替案: 別のリージョンへの複製（採らない。上の理由）
-   - 見直し条件: 記録の可用性の要件が、ops-migrate を止めることを許さなくなったとき
-2. MFA delete を持たない（同 決定11）。
-   - 理由: 版の削除は Bucket Policy が全主体に拒み、保持の中の版は COMPLIANCE が守る。MFA delete は root の操作でしか設定できず、Terraform で宣言できない
-   - 影響: S3.20 の所見が残る
-   - 代替案: root で MFA delete を設定する（採らない。宣言の外の状態になる）
-   - 見直し条件: MFA delete を宣言で持てるようになったとき
-3. event notification を持たない（同 決定11）。
-   - 理由: 記録の書き込みを知らせる先が無い。ops-migrate の結果は、ops-migrate の照合と公開の要約が持つ
-   - 影響: S3.11 の所見が残る
-   - 代替案: 書き込みを Topic へ通知する（採らない。受ける先が無い）
-   - 見直し条件: 記録の書き込みを契機に動かす処理を足すとき
-4. 同じ理由で、Checkov の CKV_AWS_144（複製）と CKV2_AWS_62（event notification）を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、この ADR が変わったとき。
+1. Do not have cross-region replication (recorded per repository-wide/ADR-0207 (default-value-policy) decision 11).
+   - Reason: the records are the audit trail of ops-migrate operations, and ops-migrate reconciles them against CloudTrail on the AWS side. While a regional outage makes the records unreadable, it is enough to stop reconciliation and wait. The replica would also need Object Lock, a key and a Bucket Policy, and there would be two record destinations
+   - Impact: during a regional outage, records cannot be written, and ops-migrate apply cannot record its intent, so it does not send the request to AWS (repository-wide/ADR-0606 (out-of-band-aws-operations) decision 14)
+   - Alternative: replication to another region (not adopted, for the reason above)
+   - Conditions for revisiting: when the availability requirement for the records no longer allows stopping ops-migrate
+2. Do not have MFA delete (decision 11 of the same).
+   - Reason: the Bucket Policy rejects version deletion for all principals, and COMPLIANCE protects versions under retention. MFA delete can be set only by a root operation, and cannot be declared in Terraform
+   - Impact: the S3.20 finding remains
+   - Alternative: set MFA delete with root (not adopted; it becomes state outside the declaration)
+   - Conditions for revisiting: when MFA delete can be held in a declaration
+3. Do not have event notification (decision 11 of the same).
+   - Reason: there is no recipient to notify of record writes. ops-migrate's reconciliation and published summary hold the results of ops-migrate
+   - Impact: the S3.11 finding remains
+   - Alternative: notify writes to a Topic (not adopted; there is no recipient)
+   - Conditions for revisiting: when processing triggered by record writes is added
+4. For the same reasons, suppress Checkov CKV_AWS_144 (replication) and CKV2_AWS_62 (event notification), limited to the record Bucket in `internal/ledger-bucket/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13). The condition for withdrawal is when this ADR changes.
 
-## 検討した代替案
+## Alternatives considered
 
-決定1〜3 の各項の「代替案」を見よ。
+See "Alternative" in each item of decisions 1-3.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 複製・MFA delete・通知を持つ | 採用案 |
+| Axis | Have replication, MFA delete and notification | Adopted |
 | --- | --- | --- |
-| Security | 中（宣言の外の状態） | 高 |
-| Testability | 低 | 高 |
-| Contract Clarity | 中 | 高 |
-| Maintainability | 低（記録先が2つ） | 高 |
-| Scope Control | 低 | 高 |
+| Security | Medium (state outside the declaration) | High |
+| Testability | Low | High |
+| Contract Clarity | Medium | High |
+| Maintainability | Low (two record destinations) | High |
+| Scope Control | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- リージョンの障害の間の記録
-- MFA delete の二重の守り
+- Records during a regional outage
+- The double protection of MFA delete
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 機械の検査で保証するものは無い（このユースケースが複製のルールと通知の resource を書かないことは、レビューが見る）
-- 保証しないこと: リージョンの障害の間の書き込み。ほかの主体が複製のルールや通知を足さないこと
+- Guaranteed: nothing is guaranteed by a machine check (review checks that this use case does not write replication rules or notification resources)
+- Not guaranteed: writes during a regional outage. That other principals do not add replication rules or notifications
 
-## 検証方法
+## Verification
 
-- 機械の検査を持たない（このユースケースは複製のルールと通知の resource を書かない。レビューが見る）。ほかの主体がそれらを足すことの拒否は、決定の外（ops-ledger/ADR-0102 (ledger-bucket-policy) 決定6 の統制）
-- 抑止が `internal/ledger-bucket/main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
+- No machine check (this use case does not write replication rules or notification resources; review checks it). Rejecting other principals adding them is outside this decision (the control of ops-ledger/ADR-0102 (ledger-bucket-policy) decision 6)
+- That the suppressions are limited to the line in `internal/ledger-bucket/main.tf` and have a reason and a condition for withdrawal has no machine check (review checks it)
 
-## 影響
+## Consequences
 
-- Security Hub の S3.7・S3.11・S3.20 の所見が残る。
+- The Security Hub S3.7, S3.11 and S3.20 findings remain.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定1〜3 の各項の見直し条件
+- The conditions for revisiting in each item of decisions 1-3

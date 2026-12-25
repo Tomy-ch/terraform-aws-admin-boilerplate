@@ -1,7 +1,7 @@
 package policyresult
 
 import (
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/unitresult"
 
 	"os"
 	"path/filepath"
@@ -324,5 +324,69 @@ func TestUnits(t *testing.T) {
 			{Stage: "tf-policy-reference", Unit: "plan.ok", Status: unitresult.Success},
 			{Stage: "tf-policy-reference", Unit: "plan.short", Status: unitresult.Failure},
 		}, got)
+	})
+}
+
+func Test_countRego(t *testing.T) {
+	t.Parallel()
+
+	const dir = "policy"
+
+	t.Run("package ごとに deny contains の数を足す", func(t *testing.T) {
+		t.Parallel()
+		rules, tested := map[string]int{"plan.a": 1}, map[string]string{}
+		require.NoError(t, countRego(dir, filepath.Join(dir, "plan", "a2.rego"), []byte("package plan.a\n\ndeny contains msg if { true }\ndeny contains msg if { false }\n"), rules, tested))
+		assert.Equal(t, map[string]int{"plan.a": 3}, rules)
+		assert.Empty(t, tested)
+	})
+
+	t.Run("テストの package は対象の package を控える", func(t *testing.T) {
+		t.Parallel()
+		rules, tested := map[string]int{}, map[string]string{}
+		path := filepath.Join(dir, "plan", "a_test.rego")
+		require.NoError(t, countRego(dir, path, []byte("package plan.a_test\n"), rules, tested))
+		assert.Equal(t, map[string]string{"plan.a": path}, tested)
+		assert.Empty(t, rules)
+	})
+
+	t.Run("lib/ の下の規則を持たない rego は受ける", func(t *testing.T) {
+		t.Parallel()
+		rules, tested := map[string]int{}, map[string]string{}
+		require.NoError(t, countRego(dir, filepath.Join(dir, "lib", "util.rego"), []byte("package lib.util\n"), rules, tested))
+		assert.Empty(t, rules)
+	})
+
+	t.Run("package の行が無ければ ErrRules", func(t *testing.T) {
+		t.Parallel()
+		err := countRego(dir, filepath.Join(dir, "plan", "a.rego"), []byte("deny contains msg if { true }\n"), map[string]int{}, map[string]string{})
+		require.ErrorIs(t, err, ErrRules)
+	})
+
+	t.Run("_test で終わらないテストの package は ErrRules", func(t *testing.T) {
+		t.Parallel()
+		err := countRego(dir, filepath.Join(dir, "plan", "a_test.rego"), []byte("package plan.a\n"), map[string]int{}, map[string]string{})
+		require.ErrorIs(t, err, ErrRules)
+	})
+
+	t.Run("lib/ の外の規則を持たない rego は ErrRules", func(t *testing.T) {
+		t.Parallel()
+		err := countRego(dir, filepath.Join(dir, "plan", "util.rego"), []byte("package plan.util\n"), map[string]int{}, map[string]string{})
+		require.ErrorIs(t, err, ErrRules)
+	})
+}
+
+func Test_checkTested(t *testing.T) {
+	t.Parallel()
+
+	t.Run("テストの対象がどれも規則を持てば誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkTested(map[string]int{"plan.a": 1}, map[string]string{"plan.a": "a_test.rego"}))
+	})
+
+	t.Run("規則を持たない対象は名前の順で最初のものを ErrRules で返す", func(t *testing.T) {
+		t.Parallel()
+		err := checkTested(map[string]int{}, map[string]string{"plan.b": "b_test.rego", "plan.a": "a_test.rego"})
+		require.ErrorIs(t, err, ErrRules)
+		assert.Contains(t, err.Error(), "a_test.rego")
 	})
 }

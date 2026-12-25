@@ -1,4 +1,4 @@
-# Evidence collection — PyPI（uv）
+# Evidence collection — PyPI (uv)
 
 Read this together with the axis definitions in `SKILL.md`. The PyPI side of this repository is the
 `python_tools` image and the host venv: [`python/graphify.in`](../../../../python/graphify.in) holds
@@ -10,7 +10,7 @@ caught the candidate decides what the triage is for:
 | Caught by | What it covers | What a triage feeds |
 | --- | --- | --- |
 | `make tool-cooldown-gate` | the direct dependency, declared as a `pypi:` key in `mise.toml` | the `reason` of a dated `.github/tool-cooldown-bypass.toml` entry |
-| the transitive window of `make py-lock`（`--exclude-newer`）, re-checked offline by `make py-lock-check` | the transitive dependencies resolved into the lockfile | nothing to override —— see the wall below |
+| the transitive window of `make py-lock` (`--exclude-newer`), re-checked offline by `make py-lock-check` | the transitive dependencies resolved into the lockfile | nothing to override — see the wall below |
 
 **The transitive window has no per-version exemption in this repository.** `make py-lock` exempts
 only the direct dependencies read from `python/graphify.in`, and `make py-lock-check` fails a

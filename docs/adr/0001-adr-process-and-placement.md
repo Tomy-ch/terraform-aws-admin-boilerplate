@@ -1,245 +1,201 @@
-# ADR-0001: ADRの採用と配置・所有権ポリシー
+# ADR-0001: Adopt ADRs and set their placement and ownership policy
 
 - Status: Accepted
 - Date: 2026-10-21
 - Scope: repository-wide
 - Related: ADR-0101, ADR-0102, ADR-0202, ADR-0702
 
-本ADRは、番号を識別子として扱っていた先行ADRをsupersedeする。変更したのは**番号体系と
-identity の扱い**（決定4-11）だけで、他の決定はそのまま引き継ぐ。
+This ADR supersedes the preceding ADR, which treated numbers as identifiers. What changed is only **the numbering scheme and the handling of identity** (decisions 4-11). The other decisions carry over unchanged.
 
 ## Context
 
-先行ADRは番号について2つを定めていた。
+The preceding ADR set two rules about numbers.
 
-> 番号は採番後に再利用しない。欠番を許容する。
-> ADRのidentityは `<scope>/ADR-<number>` とする。
+> A number is not reused after it is assigned. Gaps in the numbering are allowed.
+> The identity of an ADR is `<scope>/ADR-<number>`.
 
-この組み合わせは、**ADRを削除できない**ことを意味していた。削除すると欠番が残り、番号が identity
-である以上その欠番は永久に埋められない。結果として、ADRの一覧は「今有効な決定」ではなく
-「これまでに書かれた決定」の並びになる。
+Together, these meant that **an ADR could not be deleted**. Deleting one left a gap, and because the number was the identity, the gap could never be filled. As a result, the ADR list became a sequence of "decisions written so far", not "decisions in force now".
 
-実際に問題が生じた。**書きすぎた決定を落とす**判断をしたとき、番号を詰めるか欠番を残すかの二択に
-なった。欠番を残す側は、読み手に「ここに何かがあったが、それが何かは分からない」という空白を
-渡す。詰める側は、既に git 履歴へ残った番号参照（commit message、Pull Request の本文）の意味を
-変える。
+A real problem arose. When we decided to **drop decisions written beyond what was needed**, we faced two choices: close up the numbers or leave a gap. Leaving a gap hands readers a blank that says "something was here, but you cannot tell what". Closing up changes the meaning of number references already left in the git history (commit messages, Pull Request bodies).
 
-どちらの代償が重いかは、番号が何であるかによる。
+Which cost is heavier depends on what a number is.
 
-- 番号が**識別子**なら、詰めてはならない。参照の解決先が変わるため
-- 番号が**順序**なら、詰めてよい。識別子は別にあるため
+- If a number is an **identifier**, it must not be closed up, because the target a reference resolves to changes
+- If a number is an **order**, it may be closed up, because the identifier is something else
 
-先行ADRは前者を採ったが、**識別子として使うには番号は弱い**。scope をまたげば重複し
-（決定10）、読み手は番号だけでは決定の内容を推測できない。一方でファイル名の後半（kebab-case の
-題）は、scope をまたいでも重複しにくく、内容を示す。
+The preceding ADR took the former, but **a number is weak as an identifier**. Numbers collide across scopes (decision 11), and readers cannot guess a decision's content from its number alone. The latter half of the file name (the kebab-case title), on the other hand, rarely collides across scopes and shows the content.
 
-したがって、identity をファイル名の題に移し、番号を順序として扱うほうが、実態に合う。
+Therefore, moving identity to the title in the file name and treating the number as an order fits the reality better.
 
 ## Decision
 
-### ADRの採用
+### Adopting ADRs
 
-1. 設計判断はADRとして記録する。コード、コードコメント、Pull Requestの説明のみで設計判断を伝達しない。
-2. ADRはimmutableとして扱う。内容の変更は、既存ADRの書き換えではなく新規ADRによるsupersedeで行う。
-   誤字修正および参照リンク修正はこの限りではない。
+1. Design decisions are recorded as ADRs. Design decisions are not conveyed only through code, code comments, or Pull Request descriptions.
+2. ADRs are treated as immutable. A change to the content is made by superseding with a new ADR, not by rewriting the existing ADR. Fixing typos and fixing reference links are exempt from this.
    <!-- sample:begin -->
-   **このリポジトリがテンプレートとして配布される間は、immutable を適用しない。** Accepted ADRの内容の変更は
-   本文の書き換えで行い、今有効な決定だけを述べる形に保つ。旧い本文は git が持つ。下流が受け取るのはその時点の
-   決定であって、打ち消しの連鎖ではないためである。書き換えは、どの Accepted ADR（原則を持つ 0101 を含む）にも
-   当ててよい。書き換えの結果、1つの ADR が独立に読まれるべき複数の決定を持つようになったら、分割してよい。分けた
-   ADR は、決定10 の「その群の次のスロット」の例外として、元の番号の直後に置き、その群の後続の番号を後ろへ
-   ずらす。ずらすときは、決定7 が挙げる更新を同一の変更で行う。書き換えも決定の変更であり、人の承認を要する
-   ことは変わらない（AGENTS.md の停止点と保護された文書）。この上書きは派生リポジトリへ渡らない。サンプルを
-   取り除くとこの区間が消え、上の一般形だけが残る。
+   **While this repository is distributed as a template, immutability does not apply.** A change to the content of an Accepted ADR is made by rewriting its body, keeping it in a form that states only the decisions in force now. git holds the old body. This is because what downstream receives is the decisions at that point, not a chain of reversals. A rewrite may be applied to any Accepted ADR (including 0101, which holds the principles). If, after a rewrite, one ADR holds several decisions that should be read independently, it may be split. As an exception to "the next slot in that group" of decision 10, the split-off ADR is placed right after the original number, and the later ADRs in that group are renumbered later in the sequence to make room. When shifting, the updates decision 7 lists are made in the same change. A rewrite is also a change of decisions and still requires human approval (the *Stop points* and *Protected documents* of AGENTS.md). This override does not pass to derived repositories. Removing the sample removes this region, and only the general form above remains.
    <!-- sample:end -->
-3. Statusは `Proposed` / `Accepted` / `Superseded by <scope>/<slug>` / `Deprecated` のいずれかとする。
+3. Status is one of `Proposed` / `Accepted` / `Superseded by <scope>/<slug>` / `Deprecated`.
 
-### 番号と identity
+### Numbers and identity
 
-4. **ADRのidentityは `<scope>/<slug>` とする。** slug はファイル名の番号を除いた部分
-   （`kebab-case-title`）である。`repository-wide/architecture-principles` と
-   `ecs-web-service/architecture-principles` は別のADRである。
-5. **番号は順序と所属を表す。識別子ではない。** 読む順序と関心事の境界を一覧から読み取れるように
-   するためのものであり、決定を指すためのものではない。
-6. **ADRを削除した場合、その群の後続の番号を詰めてよい。** 欠番を残す義務を負わない。群を跨いで
-   詰めない —— **詰め直しの範囲が群の内側に閉じることが、決定10 の形を採る理由である。**
-7. 決定6 を行う場合、次をすべて同一の変更で行う。分割すると、詰めた直後だけ参照が壊れた状態が残る。
+4. **The identity of an ADR is `<scope>/<slug>`.** The slug is the file name without the number (`kebab-case-title`). `repository-wide/architecture-principles` and `ecs-web-service/architecture-principles` are different ADRs.
+5. **A number expresses order and membership. It is not an identifier.** It exists so that the reading order and the boundaries of concerns can be read from the list, not to point to a decision.
+6. **When an ADR is deleted, the later numbers in its group may be closed up.** There is no obligation to leave a gap. Numbers are not closed up across groups —— **keeping the renumbering inside a group is the reason for taking the form of decision 10.**
+7. When decision 6 is applied, all of the following are done in the same change. Splitting them leaves references broken right after the close-up.
 
-   - ファイル名の変更
-   - **本文の見出しが名乗る番号の変更。** これを落とすと、参照の実在検査を全件通過したまま
-     不整合が残る —— 指す先が無いのではなく、実在する**別の**決定を指すからである
-   - 索引の更新
-   - 全ADR本文の相互参照の更新
-   - ADR以外の文書（作業規約、設定ファイルのコメント）からの参照の更新
+   - Renaming the files
+   - **Changing the number that the body's heading claims.** If this is dropped, the inconsistency remains while every reference passes the existence check —— the reference does not point to nothing; it points to a **different** decision that exists
+   - Updating the index
+   - Updating cross-references in all ADR bodies
+   - Updating references from documents other than ADRs (working conventions, comments in configuration files)
 
-8. **決定6 の代償を受け入れる。** git の履歴に残った番号参照（commit message、Pull Requestの本文、
-   会話の記録）は、詰め直しによって指す先が変わる。これらは遡って直せない。
-9. 決定8 を軽くするため、**ADR本文からADRを参照するときは番号と題の両方を書く**。番号だけの参照は、
-   詰め直しの後に読み手が誤った決定へ到達する。
-10. ファイル名は `NNNN-kebab-case-title.md` とする。番号は4桁とし、**前二桁を群、後二桁を群内の
-    スロットとする。** 群は関心事の境界を表し、スロットはその中での順序を表す。群は 00 から連番で
-    採り、群そのものを足すときは末尾へ次の番号で足す。
+8. **The cost of decision 6 is accepted.** Number references left in the git history (commit messages, Pull Request bodies, conversation records) point elsewhere after renumbering. These cannot be fixed retroactively.
+9. To lighten decision 8, **when an ADR body refers to an ADR, it writes both the number and the title**. A number-only reference leads readers to the wrong decision after renumbering.
+10. File names are `NNNN-kebab-case-title.md`. The number has four digits: **the first two are the group, and the last two are the slot within the group.** A group expresses a boundary of concerns, and a slot expresses order within it. Groups are taken consecutively from 00, and a new group is added at the end with the next number.
 
-    新しいADRは、その判断が属する群へ、その群の次のスロットで入る。**入る群が決まらない判断は、
-    群の切り方が実態と合っていない徴候である** —— 近い群へ押し込まず、新しい群を立てるかどうかを
-    先に判断する。
+    A new ADR enters the group its decision belongs to, at the next slot in that group. **A decision that fits no group is a sign that the way groups are cut does not match reality** —— do not force it into a nearby group; first decide whether to create a new group.
 
-11. 番号体系はscopeごとに独立させる。リポジトリ全体で一意である必要はない。群の切り方も
-    scopeごとに独立し、use-case scope が repository-wide と同じ群を持つ必要はない。
-    scopeを伴わない `ADR-NNNN` は、それが書かれたADRと同じscopeのADRを指す。他scopeのADRを
-    指すときはscopeを前置する。
+11. The numbering scheme is independent per scope. Numbers do not need to be unique across the repository. The way groups are cut is also independent per scope, and a use-case scope does not need to have the same groups as repository-wide. An `ADR-NNNN` without a scope points to an ADR in the same scope as the ADR it is written in. To point to an ADR in another scope, prefix the scope.
 
-### 配置
+### Placement
 
-12. ADRは適用範囲に応じて2階層で管理する。
+12. ADRs are managed in two tiers by their scope of application.
 
     - repository-wide ADR: `docs/adr/`
     - use-case-local ADR: `usecases/<use-case>/docs/adr/`
 
-    各scopeの索引は、そのscopeのADRディレクトリ直下の `README.md` に置く（`docs/adr/README.md`、
-    `usecases/<use-case>/docs/adr/README.md`）。root の索引は use-case ADR を載せない。
+    Each scope's index is placed in `README.md` directly under that scope's ADR directory (`docs/adr/README.md`, `usecases/<use-case>/docs/adr/README.md`). The root index does not list use-case ADRs.
 
-    `<use-case>` は use-case-local ADR の scope 名を兼ね、kebab-case（`[a-z0-9]+(-[a-z0-9]+)*`）とする。
-    scope を伴う参照（決定11）と `Superseded by`（決定3）は、この名前で宛先を引く。
+    `<use-case>` also serves as the scope name of use-case-local ADRs, and is kebab-case (`[a-z0-9]+(-[a-z0-9]+)*`). References with a scope (decision 11) and `Superseded by` (decision 3) look up their target by this name.
 
-13. 原則は以下とする。
+13. The principle is as follows.
 
     > Repository-wide decisions are stored at the repository level.
     > Use-case-specific decisions are colocated with the owning use case.
 
-14. ADRの配置場所そのものが、その設計判断の所有範囲を表す。配置はADRレビューの対象とする。
+14. The location of an ADR itself expresses the ownership scope of that design decision. Placement is subject to ADR review.
 
-### 所有権と主語
+### Ownership and subject
 
-15. ADRの主語はAWS resourceではなく、architecture invariantまたはuse caseとする。「Security Groupを
-    どう作るか」ではなく「当該ユースケースのネットワーク境界をどう保証するか」を主題とする。
-16. 特定resourceに関する判断であっても、そのresourceが特定ユースケースの内部実装である場合、ADRは
-    当該ユースケース配下へ置く。resource単位のroot ADRを新設しない。
+15. The subject of an ADR is an architecture invariant or a use case, not an AWS resource. The topic is "how to guarantee the network boundary of the use case", not "how to create a Security Group".
+16. Even a decision about a specific resource is placed under the use case when that resource is an internal implementation of a specific use case. No root ADR is created per resource.
 
-### 依存方向
+### Dependency direction
 
-17. 依存方向は root ADR → use-case ADR とする。
-18. use-case ADRはroot ADRを前提条件として参照してよい。
-19. root ADRから特定ユースケースの実装詳細へ依存しない。root ADRが例示として特定ユースケースに
-    触れる場合も、その存在を前提としない記述とする。
+17. The dependency direction is root ADR → use-case ADR.
+18. A use-case ADR may refer to a root ADR as a precondition.
+19. A root ADR does not depend on the implementation details of a specific use case. When a root ADR mentions a specific use case as an example, the text does not presume that use case exists.
 
-### 昇格
+### Promotion
 
-20. use-case ADRとして始まった判断は、以下のいずれかを満たす場合にroot ADRへの昇格を検討する。
+20. A decision that started as a use-case ADR is considered for promotion to a root ADR when it meets any of the following.
 
-    - 2つ以上のユースケースへ同一原則が適用される
-    - セキュリティ上のrepository-wide invariantである
-    - module間の公開契約に影響する
-    - リポジトリ全体のtest policyへ影響する
-    - 今後追加するユースケースでも原則として維持すべき
-    - 各ユースケースで個別判断させること自体がリスクになる
+    - The same principle applies to two or more use cases
+    - It is a repository-wide security invariant
+    - It affects the public contract between modules
+    - It affects the repository-wide test policy
+    - It should be kept as a principle for use cases added later too
+    - Leaving it to each use case to decide individually is itself a risk
 
-21. 以下は昇格の理由としない。
+21. The following are not reasons for promotion.
 
-    - 偶然同じAWS resourceを利用している
-    - 現時点で実装が似ている
-    - Providerのdefaultが同じ
-    - コード重複を減らしたい
-    - 将来共通化できるかもしれない
+    - Happening to use the same AWS resource
+    - The implementations being similar at the moment
+    - The Provider's default being the same
+    - Wanting to reduce code duplication
+    - Possibly being able to share it in the future
 
-22. 昇格の根拠は「同じresourceを利用しているから」ではなく「同じarchitecture invariantを共有して
-    いるから」とする。ADRの共通化はコードのDRYとは別問題として扱う。
-23. 昇格時は、元のuse-case ADRを `Superseded by repository-wide/<slug>` とし、root ADRからは元ADRを
-    参照しない（依存方向の維持）。
+22. The ground for promotion is "they share the same architecture invariant", not "they use the same resource". Sharing ADRs is treated as a separate matter from DRY in code.
+23. On promotion, the original use-case ADR becomes `Superseded by repository-wide/<slug>`, and the root ADR does not refer to the original ADR (keeping the dependency direction).
 
-### 何をADRにしないか
+### What not to make an ADR
 
-24. **守られなくても何も壊れない規定をADRに置かない。** 見た目の均一さ、表記の揺れ、作業の順序の
-    好みは、決定ではない。
-25. 決定24 の判定は「その規定が破られたとき、何が壊れるか」を述べられるかで行う。述べられない
-    ものは、ADRではなく作業規約か設定ファイルのコメントへ置く。
+24. **A rule whose violation breaks nothing is not placed in an ADR.** Visual uniformity, variation in notation, and preferences about the order of work are not decisions.
+25. Decision 24 is judged by whether one can state "what breaks when that rule is violated". A rule for which this cannot be stated goes into working conventions or comments in configuration files, not into an ADR.
 
-### レビュー
+### Review
 
-26. ADR追加・変更時は、内容に加えて以下を確認する。
+26. When adding or changing an ADR, check the following in addition to the content.
 
-    1. この判断はリポジトリ全体へ適用されるか。
-    2. 特定ユースケースのみの判断ではないか。
-    3. AWS resourceそのものを主語にしていないか。
-    4. より上位のarchitecture invariantとして表現できないか。
-    5. 他ユースケースへ強制する必要が本当にあるか。
-    6. 同じ判断が既にroot ADRとして存在しないか。
-    7. use-case ADRで十分なのにrootへ昇格させていないか。
-    8. 複数ユースケースに共通する不変条件なのに各所へ重複していないか。
-    9. **破られたときに何が壊れるかを述べられるか**（決定25）。
+    1. Does this decision apply to the whole repository?
+    2. Is it not a decision for a specific use case only?
+    3. Does it not take an AWS resource itself as its subject?
+    4. Can it not be expressed as a higher-level architecture invariant?
+    5. Is it really necessary to force it on other use cases?
+    6. Does the same decision not already exist as a root ADR?
+    7. Is it not promoted to root when a use-case ADR is enough?
+    8. Is an invariant common to several use cases not duplicated in each place?
+    9. **Can one state what breaks when it is violated?** (decision 25)
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 番号を識別子のまま保ち、欠番を許容する（先行ADRの形）
+### Option A: Keep numbers as identifiers and allow gaps (the form of the preceding ADR)
 
-参照の解決先が永久に変わらない。git 履歴の番号参照も安全である。ただしADRを削除できず、一覧は
-「今有効な決定」ではなく「これまでに書かれた決定」の並びになる。**書きすぎた決定を落とす判断が、
-一覧の可読性を犠牲にしなければ実行できない。**
+The target a reference resolves to never changes. Number references in the git history are safe too. But ADRs cannot be deleted, and the list becomes a sequence of "decisions written so far", not "decisions in force now". **A decision to drop decisions written beyond what was needed cannot be carried out without sacrificing the readability of the list.**
 
-### 案B: 番号を持たず、slug だけで管理する
+### Option B: Have no numbers and manage by slug only
 
-詰め直しの問題が原理的に生じない。ただし読む順序と依存の向きを一覧から読み取れなくなる。ADRは
-上位の決定から下位へ積む構造を持つため、順序は内容の一部である。
+The renumbering problem cannot arise in principle. But the reading order and the direction of dependency can no longer be read from the list. ADRs are built up from higher-level decisions to lower ones, so order is part of the content.
 
-### 案C: 番号を詰めるが、旧番号との対応表を索引に残す
+### Option C: Close up numbers but keep a mapping table to the old numbers in the index
 
-履歴の番号参照を解決できる。ただし対応表はADRが増えるたびに伸び、**何が有効な決定かを読む前に
-何が動いたかを読ませる**。索引の目的が変わってしまう。
+Number references in the history can be resolved. But the mapping table grows with every ADR, and **it makes readers read what moved before they read what is in force**. The purpose of the index changes.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 欠番を許容 | 案B: 番号なし | 案C: 対応表を残す | 採用案: 番号は順序 |
+| Axis | Option A: allow gaps | Option B: no numbers | Option C: keep a mapping table | Adopted: numbers are order |
 | --- | --- | --- | --- | --- |
-| Contract Clarity | 中（一覧が履歴になる） | 中（順序が読めない） | 低（索引が二重の目的を持つ） | 高 |
-| Maintainability | 低（削除できない） | 高 | 低（対応表が伸びる） | 高 |
-| Scope Control | 低（書きすぎを落とせない） | 高 | 中 | 高 |
-| Testability | 高 | 高 | 中 | 高（相互参照の実在を検査する） |
-| 外部参照の安定性 | 高 | 高 | 中 | **低（意図的に捨てる）** |
+| Contract Clarity | Medium (the list becomes a history) | Medium (order cannot be read) | Low (the index has two purposes) | High |
+| Maintainability | Low (cannot delete) | High | Low (the mapping table grows) | High |
+| Scope Control | Low (excess decisions cannot be dropped) | High | Medium | High |
+| Testability | High | High | Medium | High (the existence of cross-references is checked) |
+| Stability of external references | High | High | Medium | **Low (deliberately given up)** |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- git の履歴に残った番号参照が、常に同じ決定を指すこと
-- 番号だけでADRを一意に指せること
-- 「この番号は過去に何かがあった」という情報
+- Number references left in the git history always pointing to the same decision
+- Being able to point to an ADR uniquely by number alone
+- The information "something was at this number in the past"
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: ADR本文どうしの相互参照が、常に実在するADRを指すこと。各scopeの索引が実ファイルと一致すること
-- 保証しないこと: リポジトリの外（git 履歴、Pull Requestの本文、会話の記録）に残る番号参照の解決
+- Guaranteed: cross-references between ADR bodies always point to ADRs that exist. Each scope's index matches the actual files
+- Not guaranteed: resolution of number references left outside the repository (git history, Pull Request bodies, conversation records)
 
-## 検証方法
+## Verification
 
-以下を静的検査の対象とする（ADR-0401 の Static Analysis レイヤー）。
+The following are subject to static checks (the Static Analysis layer of ADR-0401).
 
-- ファイル名が `NNNN-kebab-case-title.md` に適合すること（決定10）
-- 同一scope内で番号が重複しないこと（決定11）
-- 同一scope内で slug が重複しないこと（決定4）
-- use-case の名前が kebab-case であること（決定12）
-- 本文の見出しが名乗る番号がファイル名の番号と一致すること（決定7）
-- 先頭メタデータに Status / Date / Scope が存在すること
-- Status が決定3 の値のいずれかであること（決定3）
-- Status が `Superseded by` の場合、参照先ADRが存在すること（決定3・23）
-- **ADR本文が参照する、scopeを伴わない `ADR-NNNN` が、すべて同じscopeに実在すること**（決定7・9・11）
-- ADR本文が参照する `<scope>/ADR-NNNN` が、その scope に実在すること（決定11）
-- 各scopeの索引が、そのscopeの実ファイルと一致し、索引の Status 列が本文の Status と一致すること（決定12）
-- 各scopeの索引の行が群の見出しの下にあり、番号の前二桁がその群と一致すること（決定2・10）
-- root ADR本文が特定ユースケースのディレクトリ（`usecases/<use-case>/`）またはその配下のpathを名指ししていないこと（決定19）
+- File names conform to `NNNN-kebab-case-title.md` (decision 10)
+- Numbers do not collide within the same scope (decision 11)
+- Slugs do not collide within the same scope (decision 4)
+- Use case names are kebab-case (decision 12)
+- The number the body's heading claims matches the number in the file name (decision 7)
+- The top metadata has Status / Date / Scope
+- Status is one of the values of decision 3 (decision 3)
+- When Status is `Superseded by`, the referenced ADR exists (decisions 3 and 23)
+- **Every `ADR-NNNN` without a scope that an ADR body refers to exists in the same scope** (decisions 7, 9 and 11)
+- Every `<scope>/ADR-NNNN` that an ADR body refers to exists in that scope (decision 11)
+- Each scope's index matches that scope's actual files, and the index's Status column matches the body's Status (decision 12)
+- Each row of each scope's index sits under a group heading, and the first two digits of its number match that group (decisions 2 and 10)
+- A root ADR body does not name a specific use case's directory (`usecases/<use-case>/`) or a path under it (decision 19)
 
-決定2 の上書き（配布の間の本文の書き換え）は機械判定できない。 <!-- sample:line -->
+The override of decision 2 (rewriting bodies while distributed) cannot be judged by machine. <!-- sample:line -->
 
-決定24-25（守られなくても何も壊れない規定を置かない）は機械判定できない。決定26 のレビュー観点9
-として扱う。
+Decisions 24-25 (do not place rules whose violation breaks nothing) cannot be judged by machine. They are handled as review point 9 of decision 26.
 
-## 影響
+## Consequences
 
-- ADRを削除し、後続を詰められるようになる。一覧は「今有効な決定」の並びになる。
-- 詰め直しは全参照の更新を伴うため、単独の変更として行う。他の変更と混ぜない。
-- git 履歴に残る番号参照は、詰め直しの後に別の決定を指す。**この代償は遡って解消できない。**
-- ADR本文からの参照に題を併記することで、詰め直し後も読み手が誤った決定へ到達しにくくなる。
+- ADRs can be deleted and the later numbers closed up. The list becomes a sequence of "decisions in force now".
+- Renumbering involves updating every reference, so it is done as a standalone change. It is not mixed with other changes.
+- Number references left in the git history point to a different decision after renumbering. **This cost cannot be undone retroactively.**
+- Writing the title alongside references from ADR bodies makes it harder for readers to reach the wrong decision after renumbering.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 詰め直しの頻度が上がり、履歴の番号参照が実務上追えなくなった場合
-- 相互参照の実在検査では捕まえられない参照の壊れ方が観測された場合
-- ADRの数が、番号による順序付けでは扱えない規模に達した場合
-- このリポジトリがテンプレートとしての配布をやめた場合。決定2 の上書きを削除する <!-- sample:line -->
+- When renumbering becomes frequent and number references in the history can no longer be followed in practice
+- When a way references break is observed that the existence check of cross-references cannot catch
+- When the number of ADRs reaches a scale that ordering by number cannot handle
+- When this repository stops being distributed as a template. Delete the override of decision 2 <!-- sample:line -->

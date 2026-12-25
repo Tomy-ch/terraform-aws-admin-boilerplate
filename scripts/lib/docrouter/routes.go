@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // File は、表のリポジトリ直下からの位置。

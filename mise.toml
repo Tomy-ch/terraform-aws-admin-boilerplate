@@ -73,7 +73,7 @@ python = "3.14.10"
 "aqua:zizmorcore/zizmor" = "1.33.1"
 
 # workflow 定義の構文と式、run: のシェルを検査する。走査が及ぶのは .github/workflows だけで、
-# composite action の中は scripts/actions-shellcheck が埋める。
+# composite action の中は scripts/workflow/actions-shellcheck が埋める。
 actionlint = "1.7.12"
 # actionlint が run: を検査するために PATH 上で参照する（同梱ではなく別バイナリ）。
 shellcheck = "0.12.0"

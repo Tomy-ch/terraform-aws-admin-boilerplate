@@ -2,7 +2,7 @@
 # was published. A security update skips it and opens immediately, which is Dependabot's own
 # behaviour and not configurable here.
 #
-# cooldown の下限（取り込みの窓）は scripts/repo-settings/dependabot_cooldown.go が検査する（ADR-0501 決定17）。
+# cooldown の下限（取り込みの窓）は scripts/repo/repo-settings/dependabot_cooldown.go が検査する（ADR-0501 決定17）。
 version: 2
 updates:
   - package-ecosystem: "gomod"

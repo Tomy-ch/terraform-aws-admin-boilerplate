@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"terraform-aws-boilerplate/scripts/lib/checksdecl"
+	"scripts/lib/checksdecl"
 )
 
 // withAllExcluded は、除外の名前をすべて線の検証の検査として持ち、その後ろに extra を足した宣言を返す。

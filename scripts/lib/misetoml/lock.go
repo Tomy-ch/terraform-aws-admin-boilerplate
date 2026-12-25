@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // LockFile は `mise lock` が書く lockfile の名前です。
@@ -59,15 +59,7 @@ type LockPlatform struct {
 // 読み飛ばすと、その取得元は検査されないまま CI が使います。同じ道具の entry が2つある lock も
 // エラーにします —— mise.toml は道具ごとに1つの版しか宣言しません。
 func ParseLock(content []byte) ([]LockEntry, error) {
-	var (
-		entries  []LockEntry
-		cur      *LockEntry
-		platform string
-		format   bool
-	)
-	seen := map[string]bool{}
-	var fields map[string]bool
-
+	p := lockParser{seen: map[string]bool{}}
 	sc := bufio.NewScanner(bytes.NewReader(content))
 	for lineNo := 1; sc.Scan(); lineNo++ {
 		line := strings.TrimSpace(sc.Text())
@@ -75,58 +67,104 @@ func ParseLock(content []byte) ([]LockEntry, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if m := lockEntryRe.FindStringSubmatch(line); m != nil {
-			key := m[1] + m[2]
-			if seen[key] {
-				return nil, xerrors.Wrap(ErrInvalidLock, "道具の entry の重複 "+where)
-			}
-			seen[key] = true
-			entries = append(entries, LockEntry{Key: key, Platforms: map[string]LockPlatform{}})
-			cur, platform, fields = &entries[len(entries)-1], "", map[string]bool{}
-
-			continue
-		}
-		if m := lockPlatformRe.FindStringSubmatch(line); m != nil {
-			if cur == nil || cur.Key != m[1]+m[2] {
-				return nil, xerrors.Wrap(ErrInvalidLock, "道具の entry の外の platform "+where)
-			}
-			if _, dup := cur.Platforms[m[3]]; dup {
-				return nil, xerrors.Wrap(ErrInvalidLock, "platform の重複 "+where)
-			}
-			platform = m[3]
-			cur.Platforms[platform] = LockPlatform{}
-
-			continue
-		}
-		if cur == nil {
-			m := lockFormatRe.FindStringSubmatch(line)
-			if m == nil || format {
-				return nil, xerrors.Wrap(ErrInvalidLock, where)
-			}
-			if m[1] != lockFormat {
-				return nil, xerrors.Wrap(ErrInvalidLock, "読める lockfile_version は "+lockFormat+" だけです "+where)
-			}
-			format = true
-
-			continue
-		}
-		if err := lockField(cur, platform, line, fields); err != nil {
-			return nil, xerrors.Wrap(err, where)
+		if err := p.line(line, where); err != nil {
+			return nil, err
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return nil, xerrors.Wrap(err, "mise.lock の走査")
 	}
-	if !format {
-		return nil, xerrors.Wrap(ErrInvalidLock, "lockfile_version がありません")
+	if err := p.finish(); err != nil {
+		return nil, err
 	}
-	for _, e := range entries {
+
+	return p.entries, nil
+}
+
+// lockParser は、ParseLock が行を順に読む間の状態です。cur は読んでいる entry、platform は読んでいる platform の名前
+// （entry の直下なら空）、format は lockfile_version を読んだか、seen は見た道具の key、fields は cur の中で見た key。
+type lockParser struct {
+	entries  []LockEntry
+	cur      *LockEntry
+	platform string
+	format   bool
+	seen     map[string]bool
+	fields   map[string]bool
+}
+
+// line は、空でもコメントでもない1行を読みます。where は誤りに添える行の位置と中身です。
+func (p *lockParser) line(line, where string) error {
+	if m := lockEntryRe.FindStringSubmatch(line); m != nil {
+		return p.entry(m[1]+m[2], where)
+	}
+	if m := lockPlatformRe.FindStringSubmatch(line); m != nil {
+		return p.platformHeader(m[1]+m[2], m[3], where)
+	}
+	if p.cur == nil {
+		return p.formatLine(line, where)
+	}
+	if err := lockField(p.cur, p.platform, line, p.fields); err != nil {
+		return xerrors.Wrap(err, where)
+	}
+
+	return nil
+}
+
+// entry は、道具 key の entry を開きます。同じ道具の2つ目の entry は ErrInvalidLock。
+func (p *lockParser) entry(key, where string) error {
+	if p.seen[key] {
+		return xerrors.Wrap(ErrInvalidLock, "道具の entry の重複 "+where)
+	}
+	p.seen[key] = true
+	p.entries = append(p.entries, LockEntry{Key: key, Platforms: map[string]LockPlatform{}})
+	p.cur, p.platform, p.fields = &p.entries[len(p.entries)-1], "", map[string]bool{}
+
+	return nil
+}
+
+// platformHeader は、道具 key の platform の節を開きます。読んでいる entry と違う道具の節と、同じ platform の2つ目の節は
+// ErrInvalidLock。
+func (p *lockParser) platformHeader(key, platform, where string) error {
+	if p.cur == nil || p.cur.Key != key {
+		return xerrors.Wrap(ErrInvalidLock, "道具の entry の外の platform "+where)
+	}
+	if _, dup := p.cur.Platforms[platform]; dup {
+		return xerrors.Wrap(ErrInvalidLock, "platform の重複 "+where)
+	}
+	p.platform = platform
+	p.cur.Platforms[platform] = LockPlatform{}
+
+	return nil
+}
+
+// formatLine は、最初の entry より前の行を lockfile_version として読みます。それ以外の行、2つ目の lockfile_version、
+// lockFormat でない版は ErrInvalidLock。
+func (p *lockParser) formatLine(line, where string) error {
+	m := lockFormatRe.FindStringSubmatch(line)
+	if m == nil || p.format {
+		return xerrors.Wrap(ErrInvalidLock, where)
+	}
+	if m[1] != lockFormat {
+		return xerrors.Wrap(ErrInvalidLock, "読める lockfile_version は "+lockFormat+" だけです "+where)
+	}
+	p.format = true
+
+	return nil
+}
+
+// finish は、読み終えたときに lockfile_version が無いか、version か backend の無い entry が在れば ErrInvalidLock を
+// 返します。
+func (p *lockParser) finish() error {
+	if !p.format {
+		return xerrors.Wrap(ErrInvalidLock, "lockfile_version がありません")
+	}
+	for _, e := range p.entries {
 		if e.Version == "" || e.Backend == "" {
-			return nil, xerrors.Wrap(ErrInvalidLock, e.Key+" に version か backend がありません")
+			return xerrors.Wrap(ErrInvalidLock, e.Key+" に version か backend がありません")
 		}
 	}
 
-	return entries, nil
+	return nil
 }
 
 // lockField は entry か platform の中の1行を cur へ書きます。

@@ -1,4 +1,4 @@
-# ADR-0503: 道具の宣言を1つに保ち、実行環境を3経路に分ける
+# ADR-0503: Keep one declaration of tools, and split execution into three paths
 
 - Status: Accepted
 - Date: 2026-09-17
@@ -7,193 +7,193 @@
 
 ## Context
 
-ADR-0501 決定19 は道具の版を単一の manifest で pin することを定めたが、**その道具をどこで実行するか**は定めていない。決定20 は「道具はそのまま実行する。version manager のサブコマンドで包まない」とだけ述べており、これは `PATH` の解決失敗を wrapper で誤魔化すことへの禁止であって、実行環境そのものの選択には答えていない。
+ADR-0501 decision 19 decided that tool versions are pinned in a single manifest, but it did not decide **where those tools run**. Decision 20 says only "Run tools as they are. Do not wrap them in version manager subcommands". That forbids covering up a failure to resolve `PATH` with a wrapper. It does not answer the choice of execution environment itself.
 
-本リポジトリには実行環境が3つある。
+This repository has three execution environments.
 
-- 利用者の手元
-- CIの使い捨ての実行環境
-- 検査のためのコンテナ
+- The user's local machine
+- The disposable execution environment of CI
+- A container for checks
 
-**同じ検査が環境ごとに違う道具で走ると、CIと手元の食い違いを切り分けられない。** 版が一致していても、依存の解決結果が違えば結果は変わる。したがって設計の目的は、実行環境をどれか1つに統一することではなく、**どの経路でも同じ道具が走ることを保証すること**にある。
+**When the same check runs with different tools in each environment, a discrepancy between CI and the local machine cannot be isolated.** Even when the versions match, the results change if dependency resolution differs. So the aim of the design is not to unify the execution environment into one. It is **to guarantee that the same tools run on every path**.
 
-manifest が版を固定できる範囲には限りがある。
+What the manifest can pin is limited.
 
-- **単一の静的バイナリ**は、版を固定すれば実行できる。取得したバイナリがそのまま道具である
-- **パッケージエコシステムの成果物**（npm / PyPI）は、ランタイムの版を固定しても**依存の install が残る**。manifest が置けるのはランタイムまでであり、そこから先は lockfile と install 手順が必要になる
+- **A single static binary** runs once its version is pinned. The binary fetched is the tool itself
+- **Artifacts of a package ecosystem** (npm / PyPI) still **need their dependencies installed** even when the runtime version is pinned. The manifest reaches only the runtime. Beyond it, a lockfile and an install procedure are needed
 
-本リポジトリは後者の道具を必要とする。Markdown はこのリポジトリの主要な成果物であり（ADR 群、`AGENTS.md`、各ユースケースの `README.md`）、その体裁を検査する既製品は npm エコシステムにある。commit message の検査（正本は `commitlint.config.js`）も同様で、ADR-0501 決定3 の第1条件（既存ツールで実現できない）を満たさない以上、自前実装を選ぶ理由がない。
+This repository needs tools of the latter kind. Markdown is a main product of this repository (the ADRs, `AGENTS.md`, the `README.md` of each use case), and the ready-made tools that check its format are in the npm ecosystem. The same applies to commit message checks (the canonical source is `commitlint.config.js`). Since they do not meet the first condition of ADR-0501 decision 3 (cannot be done with existing tools), there is no reason to choose an in-house implementation.
 
-加えて、**同じ検査に定義が2つあると片方が腐る**。実行環境ごとに別のターゲットを持つ構成は、同じコマンドを2箇所へ書くことになり、片方だけが更新された状態を両方実行するまで検出できない。
+In addition, **when one check has two definitions, one of them rots**. A configuration with a separate target per execution environment writes the same command in two places, and a state where only one was updated cannot be detected until both are run.
 
 ## Decision
 
-### 宣言は1つ
+### One declaration
 
-1. 道具の版の宣言を単一の manifest が持つ。**3つの実行経路すべてがこの manifest を読む。**
+1. A single manifest holds the declaration of tool versions. **All three execution paths read this manifest.**
 
-   | 経路 | 道具の用意のされ方 |
+   | Path | How tools are provided |
    | --- | --- |
-   | 手元 | version manager が manifest を読んでホストへ導入する。パッケージエコシステムの道具は除く |
-   | CI | 主要なランタイムは各 setup アクションが用意し、残りを manifest から読み込む。パッケージエコシステムの道具は除く |
-   | コンテナ | イメージのビルドが manifest を読んで install する |
+   | Local | The version manager reads the manifest and installs onto the host. Package ecosystem tools are excluded |
+   | CI | Each setup action provides the main runtimes, and the rest are read from the manifest. Package ecosystem tools are excluded |
+   | Container | The image build reads the manifest and installs |
 
-   ただし、決定4 の「上流がコンテナイメージとして配布する道具」は manifest に載せず、版の出所は決定10 が定める。
+   However, the "tools the upstream distributes as container images" of decision 4 are not listed in the manifest, and decision 10 defines the source of their versions.
 
-   パッケージエコシステムの道具も版の宣言は manifest が持つが、version manager にはそれを install させない。
-   version manager の install はリポジトリの lockfile を読まず、推移的な依存を install のたびに解決し直す。
-   どの経路も、manifest の宣言を写した同じ lockfile から入れる（決定17）。
-2. 版を並べ直した設定を、イメージ側にも CI の定義側にも置かない。第二の出所を作らない。決定10 の道具も、版の出所は1つである。
+   The manifest also holds the version declaration of package ecosystem tools, but the version manager does not install them.
+   The version manager's install does not read the repository's lockfile, and it re-resolves transitive dependencies on every install.
+   Every path installs from the same lockfile, which copies the manifest's declaration (decision 17).
+2. Do not place a configuration that re-lists the versions on the image side or on the CI definition side. Do not create a second source. The tools of decision 10 also have a single source of version.
 
-   イメージのビルドと CI の定義が要る写し（ランタイムの照合値、パッケージマネージャの版と配布物の照合値、version manager 本体の版と配布物の照合値）と、mise の lockfile（mise.lock。manifest の各道具について、解決した版と、platform ごとの取得元と照合値を持つ）は、manifest の宣言から生成し、宣言との一致を検査する。手で並べ直さない。CI とイメージのビルドは、道具を mise.lock からだけ解決する設定で入れる（lock に宣言と同じ版の entry が無ければ、version manager が入れずに失敗する）。version manager 本体の版は、manifest が version manager に課す下限（mise.toml の `min_version`）を宣言とし、CI とイメージのビルドはその版の配布物を照合値で確かめて入れる。手元の導入（make setup-host-tools-install）も、道具を mise.lock からだけ解決する設定で入れる。AWS CLI の mise.lock の Linux の照合値は、lock を作るときに、配布元が配布物ごとに出す PGP の署名を配布元の鍵で照らした配布物から得る。署名を照らせない lock は採らず、元の lock を残す。照らす鍵は指紋で固定する。
-3. **ベースイメージが提供するランタイムの版が manifest の宣言と一致することを、イメージのビルド時に検査する。** 一致しない場合はビルドを失敗させる。3経路の版が黙って割れるのを、ビルドの時点で止める。
+   The copies the image build and the CI definition need (the checksums of the runtime, the version of the package manager and the checksums of its distribution, the version of the version manager itself and the checksums of its distribution) and the mise lockfile (mise.lock; for each tool in the manifest it holds the resolved version and, per platform, the download source and checksum) are generated from the manifest's declaration, and their match with the declaration is checked. Do not re-list them by hand. CI and the image build install tools with a setting that resolves them only from mise.lock (if the lock has no entry with the same version as the declaration, the version manager fails without installing). For the version of the version manager itself, the declaration is the lower bound the manifest imposes on the version manager (`min_version` in mise.toml), and CI and the image build install the distribution of that version after verifying it against its checksums. The local install (make setup-host-tools-install) also installs tools with a setting that resolves them only from mise.lock. The Linux checksums of AWS CLI in mise.lock are obtained, when the lock is created, from distributions whose PGP signature, issued by the distributor per distribution, has been verified with the distributor's key. A lock whose signatures cannot be verified is not adopted, and the original lock is kept. The verifying key is pinned by fingerprint.
+3. **At image build time, check that the runtime version the base image provides matches the manifest's declaration.** If it does not match, the build fails. This stops the versions of the three paths from silently diverging, at build time.
 
-### 実行環境
+### Execution environments
 
-4. 実行環境を次で分ける。
+4. Execution environments are split as follows.
 
-   | 対象 | 手元での実行 |
+   | Target | Local execution |
    | --- | --- |
-   | 実行エンジン（`terraform`） | ホスト |
-   | 単一の静的バイナリの検査ツール | コンテナ。ホストにも導入されるが、検査の既定の経路はコンテナとする |
-   | パッケージエコシステムの install を要する道具（npm / PyPI） | コンテナ |
-   | 運用機構（ADR-0702）の実行 | コンテナ |
-   | 運用機構のうち、実環境の資格情報で `aws` を起動するもの（ADR-0702 決定26） | ホスト |
-   | 運用機構のうち、ツールランナーの提供段に無い前提を要するもの —— ホストの資格情報で `git`・`gh`・GitHub の API・エージェントの CLI を使う、`docker`・ホストの `terraform`・子の `make` を起動する、version manager 自身かイメージの build の入力を入力にする、端末の標準入力か一覧の表示だけを扱う、ホストの状態（負荷）かエージェントの作業記録を読む、git の hook とエージェントの hook から毎回起動する、CI の runner の環境変数と作業木の外の出力のファイルを使う | ホスト。GitHub の token はコンテナの環境に通さず、起動した道具にだけ渡す |
-   | 上流がコンテナイメージとして配布する道具 | コンテナ（上流のイメージを digest で固定する）。ホストのパスを mount せず、検査対象をコンテナへ複写して走らせる。CI も同じ |
-   | パッケージエコシステムの lockfile の生成と照合（pnpm・uv） | ホスト |
+   | The execution engine (`terraform`) | Host |
+   | Check tools that are a single static binary | Container. They are also installed on the host, but the default path for checks is the container |
+   | Tools that need a package ecosystem install (npm / PyPI) | Container |
+   | Running the operations substrate (ADR-0702) | Container |
+   | The part of the operations substrate that runs `aws` with credentials for a real environment (ADR-0702 decision 26) | Host |
+   | The part of the operations substrate that needs a premise the tool runner's provider stage does not have: using `git`, `gh`, the GitHub API or an agent CLI with host credentials; launching `docker`, the host's `terraform` or a child `make`; taking the version manager itself or the inputs of an image build as input; handling only the terminal's standard input or the display of a list; reading host state (load) or an agent's work records; being launched every time from git hooks and agent hooks; using the CI runner's environment variables and output files outside the working tree | Host. The GitHub token is not passed into the container's environment; it is passed only to the tool launched |
+   | Tools the upstream distributes as container images | Container (the upstream image pinned by digest). No host path is mounted; the check target is copied into the container and the tool is run against it. CI does the same |
+   | Generating and verifying package ecosystem lockfiles (pnpm, uv) | Host |
 
-   lockfile の生成と照合をホストで行うのは、コンテナのイメージがその lockfile から組まれるためである。lockfile が manifest からずれた時点でイメージが組めず、ずれを直す道具をコンテナに置くと、直す手段が先に壊れる。
+   Lockfiles are generated and verified on the host because the container image is built from those lockfiles. Once a lockfile drifts from the manifest, the image cannot be built. If the tool that fixes the drift were placed in the container, the means of fixing would break first.
 
-   運用機構をホストで起動するのは、ツールランナーの提供段がその前提を持てないときに限る。前提を持てるもののためにホストを選ばない。ホストを選ぶと決定6 の「道具が揃っていること」の保証を失う。どの入口がどの区分に当たるかは、その入口を持つ .mk のコメントが、決まった形の印で入口ごとに持つ。
+   The operations substrate is launched on the host only when the tool runner's provider stage cannot have its premise. Do not choose the host for what can have its premise there. Choosing the host loses the guarantee of decision 6 that "the tools are all present". Which entry point falls in which row is held per entry point by the comment in the .mk that holds the entry point, as a marker of a fixed form.
 
-5. `terraform` をコンテナへ入れない。理由を次とする。
+5. Do not put `terraform` in a container. The reasons are as follows.
 
-   - 単一の静的バイナリであり、版を固定すれば実行できる
-   - ADR-0602 決定12 の OIDC による資格情報の受け渡しに、コンテナ境界を1つ増やすと経路が増える
-   - 人とCIが最も頻繁に起動する道具であり、起動ごとの追加時間が累積する
+   - It is a single static binary and runs once its version is pinned
+   - Adding one more container boundary to the OIDC credential handoff of ADR-0602 decision 12 adds paths
+   - It is the tool people and CI launch most often, and extra time per launch accumulates
 
-6. 運用機構をコンテナで実行するのは、隔離のためではなく**道具が揃っていることを保証するため**である。運用機構は `git` などホスト側の道具を呼び、テストもそれらを実際に起動して組み立てた引数列を検査する。揃っていない環境では検査自体が成立しない。
-7. **CIでは、用意した道具を直接実行する。** 使い捨ての実行環境をさらにコンテナで包まない。既に隔離されている環境の上の二重の隔離は、新たに塞ぐ故障モードを持たない。
+6. The operations substrate runs in a container not for isolation but **to guarantee that the tools are all present**. The operations substrate calls host-side tools such as `git`, and its tests actually launch them and check the argument lists built. In an environment where they are missing, the check itself does not hold.
+7. **In CI, run the provided tools directly.** Do not wrap the disposable execution environment in another container. Double isolation on top of an already isolated environment closes no new failure mode.
 
-   ただし、決定4 の「上流がコンテナイメージとして配布する道具」は CI でもそのイメージで実行する。ここでのコンテナは隔離のためではなく配布の形である。runner の通信制限（ADR-0702 決定21）の下では daemon がホストのパスの mount を拒むので、検査対象は複写で渡す。
+   However, the "tools the upstream distributes as container images" of decision 4 run in that image in CI too. The container here is not for isolation; it is the form of distribution. Under the runner's network restriction (ADR-0702 decision 21) the daemon refuses to mount host paths, so the check target is passed by copying.
 
-   パッケージエコシステムの道具は、コンテナと同じ lockfile から決定17 の形でホストへ入れたものを直接実行する。
-   手元でホストの経路を選んだ場合も同じとする。
+   Package ecosystem tools are run directly after being installed onto the host in the form of decision 17, from the same lockfile as the container.
+   The same applies when the host path is chosen locally.
 
-### 定義は1箇所
+### One place of definition
 
-8. **同一の検査に対して、実行環境ごとの定義を作らない。** 検査の定義は1箇所に置き、実行環境の差は起動の前置きだけで表す。
-9. 決定8 が禁じるのは定義の重複であって、実行環境の差ではない。前置きを切り替える手段は、定義そのものを変えない形とする。
+8. **Do not create a definition per execution environment for the same check.** A check's definition is placed in one place, and the difference between execution environments is expressed only by the launch prefix.
+9. What decision 8 forbids is duplicated definitions, not differences between execution environments. The means of switching the prefix takes a form that does not change the definition itself.
 
-### コンテナ
+### Containers
 
-10. ベースイメージを digest で固定する。tag のみの参照を認めない。tag は付け替えられた時点で別のイメージを黙って引く。上流のイメージで実行する道具も同じとし、版は `image:` の tag が、digest はベースイメージと同じ lockfile が持つ。manifest に重ねて宣言しない（ADR-0501 決定19）。
-11. 道具をビルドする段と、道具を提供する段を分ける。提供する段に version manager 本体と install のキャッシュを残さない。
-12. ビルド時に必要な資格情報を build 引数で渡さない。イメージの履歴に残るため、履歴に残らない受け渡し手段を用いる。
-13. **ベースイメージの libc を、CIの実行環境と揃える。** 揃えないと、上流が一方の配布物しか公開していない道具がコンテナでのみ install できない。これは環境差分そのものであり、道具の追加時に初めて判明する。
+10. Pin the base image by digest. Tag-only references are not allowed. Once a tag is moved, it silently pulls a different image. The same applies to tools that run in an upstream image: the tag of `image:` holds the version, and the same lockfile as the base image holds the digest. Do not declare them again in the manifest (ADR-0501 decision 19).
+11. Separate the stage that builds tools from the stage that provides them. Do not leave the version manager itself or the install cache in the providing stage.
+12. Do not pass credentials needed at build time as build arguments. They remain in the image history, so use a handoff means that does not remain in the history.
+13. **Match the base image's libc with the CI execution environment.** Otherwise, a tool whose upstream publishes a distribution for only one of them can be installed in CI but not in the container. This is an environment difference in itself, and it surfaces only when a tool is added.
 
-### パッケージマネージャ
+### Package managers
 
-14. npm エコシステムのパッケージ管理を pnpm、PyPI エコシステムを uv とする。
-15. PyPI 側の lockfile は全エントリが版とハッシュを持つこととし、install 時にハッシュの照合を必須とする。記載漏れのある lockfile は install ごと失敗する。**ハッシュ照合そのものが検査を兼ねる。** lockfile は、配布物ごとにファイル名とハッシュを持つ形とする。どの配布物が載っているかを、install を待たずに lockfile から照合できるようにするためである。
-16. PyPI 側はビルド済み配布物のみを受け付ける。ハッシュが一致した source distribution であっても install 時に setup script が走るため、ハッシュ照合だけでは任意コードの実行を塞げない。解決時と install 時の両方で wheel 以外の配布物を拒み、lockfile に wheel 以外の配布物が載っていれば照合を失敗させる。
-17. npm 側は、in-tree のパッケージの有無に関わらず、道具とその推移的な依存を lockfile で固定して frozen で install し、依存のライフサイクルスクリプトの実行可否を宣言する。宣言に無い依存が script を持ち込んだ時点で install を失敗させる。
+14. Package management for the npm ecosystem is pnpm, and for the PyPI ecosystem it is uv.
+15. Every entry of the PyPI-side lockfile has a version and a hash, and hash verification at install time is mandatory. A lockfile in which any entry lacks a version or a hash fails the whole install. **Hash verification itself doubles as the check.** The lockfile takes a form that holds a file name and hash per distribution, so that which distributions are listed can be verified from the lockfile without waiting for the install.
+16. The PyPI side accepts only built distributions. Even a source distribution whose hash matches runs a setup script at install time, so hash verification alone cannot block arbitrary code execution. Distributions other than wheels are refused both at resolution time and at install time, and verification fails if the lockfile lists a distribution other than a wheel.
+17. On the npm side, whether or not there are in-tree packages, the tools and their transitive dependencies are pinned by the lockfile and installed frozen, and whether dependency lifecycle scripts may run is declared. The install fails the moment a dependency not in the declaration brings in a script.
 
-    npm 側も PyPI 側も、lockfile と宣言は1組とし、イメージのビルドも、ホストで直接実行する経路も、その1組から入れる。
-    ホストの経路は道具を起動するたびに frozen の install（PyPI 側はハッシュ照合つきの同期）を通し、lockfile が宣言の写しからずれているか、
-    integrity かハッシュが合わなければ、道具を起動する前に失敗させる。PATH に在る同名の道具へ退かない。
-18. 決定17 の宣言の既定は空とし、install 時の script を一律で実行しない。
+    On both the npm side and the PyPI side, the lockfile and the declaration form one pair, and both the image build and the path that runs directly on the host install from that one pair.
+    The host path goes through a frozen install (on the PyPI side, a sync with hash verification) every time it launches a tool, and if the lockfile drifts from the copy of the declaration,
+    or the integrity or hash does not match, it fails before launching the tool. It does not fall back to a tool of the same name on PATH.
+18. The default of the declaration of decision 17 is empty, and install-time scripts are not run at all.
 
-   推移的な依存へは、manifest の道具と同じ供給網の窓を lockfile の解決時に掛ける。直接の依存の窓は manifest に対して掛け、二重に掛けない。
+   On transitive dependencies, the same supply-chain window as the manifest's tools is applied when the lockfile is resolved. The window for direct dependencies is applied to the manifest, and it is not applied twice.
 
-### 導入の範囲
+### Scope of introduction
 
-19. ADR-0501 決定33 に従い、走らせる道具が存在しない runner を置かない。PyPI 側の runner は、対象の道具を導入する変更で同時に置く。
+19. Per ADR-0501 decision 33, do not place a runner whose tool to run does not exist. The PyPI-side runner is placed in the same change that introduces the target tool.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: すべてをホストで実行する
+### Option A: Run everything on the host
 
-起動が最も速く、Docker への依存が無い。ただし npm / PyPI の道具は、各利用者のホストで install と実行をすることになる。lockfile で依存の版と integrity は揃えられても、それを動かすランタイムと OS は利用者ごとに揃わず、**同じ検査が利用者ごとに異なる環境で走る**。CIと手元で結果が食い違ったとき、原因の切り分けができない。
+Launch is the fastest, and there is no dependence on Docker. But npm / PyPI tools are then installed and run on each user's host. A lockfile can align the versions and integrity of dependencies, but the runtime and OS that run them do not align across users, and **the same check runs in a different environment for each user**. When CI and the local machine disagree, the cause cannot be isolated.
 
-### 案B: 手元でもCIでもコンテナを使う
+### Option B: Use containers both locally and in CI
 
-起動経路が完全に1つになり、切り分けが最も単純になる。ただしCIの実行環境は既に使い捨てであり、そこでイメージを組み立てる時間が全ジョブに乗る。得られる隔離は二重であって、新たに塞ぐ故障モードが無い。
+The launch path becomes fully one, and isolation of problems is simplest. But the CI execution environment is already disposable, and the time to build the image there is added to every job. The isolation gained is double, and it closes no new failure mode.
 
-### 案C: 実行環境ごとに検査の定義を持つ
+### Option C: Keep a check definition per execution environment
 
-各環境で最短の記述にできる。ただし同じコマンドが2箇所へ書かれ、片方だけが更新された状態を、両方を実行するまで検出できない。
+Each environment can have the shortest description. But the same command is written in two places, and a state where only one was updated cannot be detected until both are run.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 全てホスト | 案B: 全てコンテナ | 案C: 定義を2つ | 採用案: 宣言1つ・経路3つ |
+| Axis | Option A: all on host | Option B: all in containers | Option C: two definitions | Adopted: one declaration, three paths |
 | --- | --- | --- | --- | --- |
-| Security | 中（install 環境が不定） | 高 | 中 | 高 |
-| Testability | 低（結果が利用者ごとに違い得る） | 高 | 低（片方が腐る） | 高 |
-| Contract Clarity | 中 | 高 | 低（どちらが正か不定） | 高 |
-| Scope Control | 高 | 中 | 低（記述が二重） | 高 |
-| Reproducibility | 低 | 高 | 中 | 高 |
-| 実行の速さ | 高 | 低 | 高 | 中 |
+| Security | Medium (install environment undefined) | High | Medium | High |
+| Testability | Low (results can differ per user) | High | Low (one side rots) | High |
+| Contract Clarity | Medium | High | Low (which is right is undefined) | High |
+| Scope Control | High | Medium | Low (descriptions doubled) | High |
+| Reproducibility | Low | High | Medium | High |
+| Speed of execution | High | Low | High | Medium |
 
-### AWS CLI の配布物の確かめ方
+### How AWS CLI distributions are verified
 
-AWS CLI の配布元は照合値を公開せず、Linux の zip に PGP の署名を出す（macOS の pkg には出さない）。次を比べ、Linux の署名を lock の作成と照合の入力の変更のときに照らす形を採った。
+The AWS CLI distributor does not publish checksums, and it issues a PGP signature for the Linux zip (not for the macOS pkg). The following were compared, and the form adopted verifies the Linux signature when the lock is created and when the inputs of the verification change.
 
-- 上流の定義（aqua-registry）へ照合値を足す: 写す公開値が無い。上流の定義が署名の照合を持てても、version manager がそれを lock の照合値の根拠にするかは別に決まる
-- lock の照合値を最初に取った配布物のまま受け入れ、記録だけする: Linux では配布元の署名で根拠を持てるので、持てる根拠を捨てることになる
-- すべての Pull Request の必須の検査で毎回署名を照らす: 配布元の障害で、照合と関係の無い Pull Request が落ちる
-- AWS CLI を manifest の pin から外し、手順書で人が署名を照らす: manifest による版の管理（ADR-0504 決定2）から外れ、AWS CLI を入れる CI の経路も manifest の外へ出る
-- GnuPG を道具として足す: 3つの実行環境へ同じ版で配る経路を新たに要する。署名の照合は既製の実装に任せ、lock の照合値と platform の集合の照合だけをこのリポジトリが持つ
+- Add checksums to the upstream definition (aqua-registry): there is no public value to copy. Even if the upstream definition can hold signature verification, whether the version manager uses it as the grounds for the lock's checksums is decided separately
+- Accept the lock's checksums as taken from the first distribution fetched, and only record them: on Linux the distributor's signature can provide grounds, so this throws away grounds that are available
+- Verify the signature every time in a required check of every Pull Request: an outage at the distributor would fail Pull Requests unrelated to the verification
+- Remove AWS CLI from the manifest pin and have a person verify the signature by a manual procedure: it leaves version management through the manifest (ADR-0504 decision 2), and the CI path that installs AWS CLI also leaves the manifest
+- Add GnuPG as a tool: it needs a new path that distributes the same version to the three execution environments. Signature verification is left to a ready-made implementation, and this repository holds only the verification of the lock's checksums and the set of platforms
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 3つの実行環境が同一であること
-- すべての検査を Docker 無しで実行できること
-- 検査の起動が最短であること
+- The three execution environments being identical
+- Being able to run every check without Docker
+- Checks launching in the shortest time
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 道具ごとに版の出所が単一であること（manifest、または決定10 の `image:` の tag）。同一の検査の定義が1箇所にあること。install を要する道具が、利用者の環境に依らず同じ依存で実行されること。ランタイムの版が3経路で一致していること（ビルド時に検査する）。npm 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版と integrity で入ること（決定17・18）。PyPI 側の道具の推移的な依存が、コンテナでもホストの経路でも、同じ lockfile の版とハッシュの wheel で入ること（決定15-17）
-- 保証しないこと: 3つの実行環境が同一であること。Docker が利用できない環境での全検査の実行。手元でホストの経路を選んだときに、npm 側の道具を動かすランタイムの版が manifest の宣言と一致すること。手元の導入（make setup-host-tools-install）が lock の照合値で確かめるのは、mise.lock の platform（linux-x64・linux-arm64・macos-arm64）に新しく入れる取得物だけであること。既に入っている同じ版と、入った後に書き換えられたファイルは照らし直さない。mise.lock に entry の無い platform（Intel の Mac ほか）では、手元の導入は道具を入れない。AWS CLI の macOS の pkg の照合値が、配布元の真正性を表すこと。配布元は pkg の署名と期待の署名者を公開しておらず、その照合値は lock を作るときに version manager が配布物から計算した値であり、その時点の配布物を信じる。
-- 保証しないこと: ホストで起動する入口の区分の前提を、道具の package の単位で確かめること。同じ道具の別のサブコマンドがその前提を使うか、その入口の経路で前提を必ず使うかは確かめない。
+- Guaranteed: each tool has a single source of version (the manifest, or the tag of `image:` for decision 10). The definition of the same check is in one place. Tools that need an install run with the same dependencies regardless of the user's environment. The runtime version matches across the three paths (checked at build time). The transitive dependencies of npm-side tools are installed with the versions and integrity of the same lockfile, in the container and on the host path alike (decisions 17 and 18). The transitive dependencies of PyPI-side tools are installed as wheels with the versions and hashes of the same lockfile, in the container and on the host path alike (decisions 15-17)
+- Not guaranteed: the three execution environments are identical. Running every check in an environment where Docker is unavailable. When the host path is chosen locally, the version of the runtime that runs npm-side tools matches the manifest's declaration. What the local install (make setup-host-tools-install) verifies against the lock's checksums is only what it newly installs for a platform of mise.lock (linux-x64, linux-arm64, macos-arm64). The same version already installed, and files rewritten after installation, are not verified again. On a platform with no entry in mise.lock (Intel Macs and others), the local install does not install the tools. The checksums of the AWS CLI macOS pkg represent the authenticity of the distributor. The distributor does not publish the pkg's signature or the expected signer; those checksums are values the version manager computed from the distribution when the lock was created, and they trust the distribution at that time.
+- Not guaranteed: the premise of the row of an entry point launched on the host is verified at the unit of the tool's package. Whether another subcommand of the same tool uses that premise, or whether the entry point's path always uses the premise, is not verified.
 
-## 検証方法
+## Verification
 
-- Static Analysis: 同一の検査に対して、実行環境ごとの定義が存在しないこと（決定8）
-- Static Analysis: ホストで起動する運用機構の入口が決定4 の区分の印を持ち、起動する道具がその区分の前提を使うコードを持つこと（決定4、`make host-entry-lint`）
-- Static Analysis: CIの定義が道具を用意する手段が、決定1 の manifest を読むものであること（決定2）
-- Static Analysis: ベースイメージと上流のイメージが digest で固定されていること（決定10）
-- **イメージのビルド**: ランタイムの版が manifest の宣言と一致しない場合にビルドが失敗すること（決定3）
-- **イメージのビルド**: 配布物の照合値と lockfile の integrity が一致しない場合にビルドが失敗すること（決定2・17、`make node-tools-image-check` を CI が走らせる）
-- Static Analysis: PyPI の lockfile の全エントリが版とハッシュを持つこと（決定15、`make py-lock-check`）
-- Static Analysis: PyPI の lockfile が wheel だけを持ち、推移的な依存が供給網の窓より新しくないこと（決定16・18、`make py-lock-check`。本走査の前に canary を走らせる）
-- Static Analysis: npm 側の lockfile が manifest の宣言を満たすこと（決定17・18、`make node-tools-lock-check`）
-- Static Analysis: lockfile の解決に掛ける供給網の窓と、窓から外す直接の依存が、manifest 側の窓と道具に一致すること（決定18、`make versions-check`）
-- Static Analysis: イメージが取るパッケージマネージャの版が manifest の宣言と一致し、配布物の照合値が揃っていること（決定2、`make pin-pnpm-check`）
-- Static Analysis: CI とイメージのビルドが入れる version manager 本体の版が manifest の宣言と一致し、配布物の照合値が揃っていること（決定2、`make pin-mise-check`）
-- Static Analysis: mise.lock が manifest の道具を宣言と同じ版で持ち、lockfile_platforms の各 platform の取得元が道具の配布元を指すこと、と、CI とイメージのビルドが mise.lock からだけ道具を入れる設定を持つこと（決定2、`make versions-check`）
-- Static Analysis: 手元の導入の入口が、manifest の各道具を mise.lock からだけ入れる設定を持つこと（決定2、`make versions-check`）
-- **実行**: mise.lock の AWS CLI の Linux の2つの照合値が、配布元の鍵で署名を照らした配布物の値であること。照合の入力（AWS CLI の entry、鍵、照合の実装）が変わる Pull Request で走らせ、署名か照合値が合わなければ失敗する（決定2、`make aws-cli-signature-check`）。lock を作り直す入口も同じ照合を通し、通らなければ lock を置き換えない
-- Static Analysis: version manager の install から外す宣言が、manifest の npm 側の道具の集合と一致すること（決定1、`make versions-check`）
-- **実行**: version manager が manifest の npm 側の道具を install の対象にしないこと（決定1、`make mise-npm-disabled-check` を CI が走らせる）
-- **実行**: ホストの経路が、宣言の写しが lockfile からずれたとき、および lockfile の integrity が合わないときに道具の起動の前に失敗し、PATH の同名の道具へ退かないこと（決定17、`make node-tools-lock-check` の Go の入口が本走査の前に走らせる canary）
-- Static Analysis: 運用機構をホストで起動する前置きのうち GitHub の token を渡すものが、道具のビルドの環境から token の変数を外し、token を起動した道具にだけ渡すこと。ほかのホストの前置きが token の変数を渡さないこと（ビルドの環境から外す unset を除く）。ツールランナーの前置きが token をイメージの build の secret にだけ渡し、コンテナの環境に通さないこと（決定4・12、`make runner-token-lint`）
-- Static Analysis: 走らせる道具を持たない runner が存在しないこと（決定19）
+- Static Analysis: no per-execution-environment definition exists for the same check (decision 8)
+- Static Analysis: each entry point of the operations substrate launched on the host has the marker of a row of decision 4, and the tool it launches has code that uses the premise of that row (decision 4, `make host-entry-lint`)
+- Static Analysis: the means by which the CI definition provides tools reads the manifest of decision 1 (decision 2)
+- Static Analysis: the base image and upstream images are pinned by digest (decision 10)
+- **Image build**: the build fails when the runtime version does not match the manifest's declaration (decision 3)
+- **Image build**: the build fails when the checksums of a distribution and the integrity in the lockfile do not match (decisions 2 and 17, `make node-tools-image-check` run by CI)
+- Static Analysis: every entry of the PyPI lockfile has a version and a hash (decision 15, `make py-lock-check`)
+- Static Analysis: the PyPI lockfile holds only wheels, and no transitive dependency is newer than the supply-chain window (decisions 16 and 18, `make py-lock-check`; a canary runs before the main scan)
+- Static Analysis: the npm-side lockfile satisfies the manifest's declaration (decisions 17 and 18, `make node-tools-lock-check`)
+- Static Analysis: the supply-chain window applied to lockfile resolution, and the direct dependencies excluded from the window, match the window and tools on the manifest side (decision 18, `make versions-check`)
+- Static Analysis: the package manager version the image takes matches the manifest's declaration, and the checksums of the distribution are complete (decision 2, `make pin-pnpm-check`)
+- Static Analysis: the version of the version manager itself that CI and the image build install matches the manifest's declaration, and the checksums of the distribution are complete (decision 2, `make pin-mise-check`)
+- Static Analysis: mise.lock holds the manifest's tools at the same versions as the declaration, the download source for each platform in lockfile_platforms points to the tool's distributor, and CI and the image build have the setting that installs tools only from mise.lock (decision 2, `make versions-check`)
+- Static Analysis: the entry point of the local install has the setting that installs each tool in the manifest only from mise.lock (decision 2, `make versions-check`)
+- **Execution**: the two Linux checksums of AWS CLI in mise.lock are the values of distributions whose signature was verified with the distributor's key. It runs on Pull Requests that change the inputs of the verification (the AWS CLI entry, the key, the verification implementation), and fails if the signature or the checksum does not match (decision 2, `make aws-cli-signature-check`). The entry point that recreates the lock goes through the same verification, and does not replace the lock if it fails
+- Static Analysis: the declaration that excludes tools from the version manager's install matches the set of npm-side tools in the manifest (decision 1, `make versions-check`)
+- **Execution**: the version manager does not take the npm-side tools of the manifest as install targets (decision 1, `make mise-npm-disabled-check` run by CI)
+- **Execution**: the host path fails before launching a tool when the copy of the declaration drifts from the lockfile and when the lockfile's integrity does not match, and does not fall back to a tool of the same name on PATH (decision 17, a canary the Go entry point of `make node-tools-lock-check` runs before the main scan)
+- Static Analysis: of the prefixes that launch the operations substrate on the host, those that pass the GitHub token remove the token variables from the tool build's environment and pass the token only to the tool launched. Other host prefixes do not pass the token variables (except the unset that removes them from the build's environment). The tool runner's prefix passes the token only to the image build's secret and not into the container's environment (decisions 4 and 12, `make runner-token-lint`)
+- Static Analysis: no runner exists without a tool to run (decision 19)
 
-## 影響
+## Consequences
 
-- Docker が手元の前提に加わる。ただし `terraform` の実行には要らない（決定5）。
-- 検査の定義を読んでも実行環境は分からない。どこで走るかは決定4・7 が答える。
-- npm / PyPI の道具を追加する変更は、イメージの再ビルドを伴う。
-- ADR-0501 決定4 の Security レイヤーのうち Trivy、および ADR-0302 決定2 の Secret Scan の道具は単一の静的バイナリであり、決定4 の第2行に当たる。Checkov / KICS / Semgrep CE は、上流のイメージで実行する行に当たる。
+- Docker becomes a local prerequisite. It is not needed to run `terraform`, though (decision 5).
+- Reading a check's definition does not tell you the execution environment. Decisions 4 and 7 answer where it runs.
+- A change that adds an npm / PyPI tool comes with an image rebuild.
+- Among the Security layer of ADR-0501 decision 4, Trivy, and the Secret Scan tool of ADR-0302 decision 2, are single static binaries and fall in the second row of decision 4. Checkov / KICS / Semgrep CE fall in the row that runs in an upstream image.
 
-## 見直し条件
+## Conditions for revisiting
 
-- CIの実行環境が、道具の用意に要する時間でコンテナを上回らなくなった場合
-- 3つの実行環境の差に起因する食い違いが反復して発生した場合
-- npm / PyPI の道具がすべて不要になった場合
-- PyPI の道具の経路（決定14-16）が配線され、上流のイメージで実行している道具をその経路で同じく再現できるようになった場合
-- runner の通信制限が、ホストのパスの mount を許すようになった場合（複写の手順が要らなくなる）
-- 資格情報の受け渡しが、コンテナ境界を越えても経路を増やさない形で標準化された場合
-- version manager のパッケージエコシステムの backend が、リポジトリの lockfile と install 時の script の宣言を読めるようになった場合（ホストの経路の install を version manager へ戻せる）
+- The CI execution environment no longer beats the container in the time needed to provide tools
+- Discrepancies caused by differences among the three execution environments recur
+- All npm / PyPI tools become unnecessary
+- The path for PyPI tools (decisions 14-16) is wired and can equally reproduce the tools running in upstream images
+- The runner's network restriction comes to allow mounting host paths (the copying step becomes unnecessary)
+- Credential handoff is standardized in a form that does not add paths even across a container boundary
+- The version manager's package ecosystem backend becomes able to read the repository's lockfile and the declaration of install-time scripts (the host path's install can be returned to the version manager)

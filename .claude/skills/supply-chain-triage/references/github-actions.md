@@ -121,11 +121,11 @@ diff action.old.yml action.new.yml
 - New `inputs` are usually benign; a new **default that points at a URL or a token** is not.
 - A JS action's `package.json` gaining dependencies means the bundle now carries code from somewhere
   else — apply the same axes to that dependency.
-- **追加された通信先に注目する。** このリポジトリの workflow は `bullfrogsec/bullfrog` を
-  `egress-policy: block` で走らせ、許可先は `.github/egress.toml` が宣言して
-  `make egress-check` が突合する。**宣言に無い宛先は落ちる** —— 事後に見えるのではなく、
-  塞がれる。action の更新が新しい宛先を要求しているなら、それは宣言を1つ増やす判断であり、
-  そこが審査の場所である。
+- **Watch for added network destinations.** This repository's workflows run `bullfrogsec/bullfrog` with
+  `egress-policy: block`; `.github/egress.toml` declares the allowed destinations and
+  `make egress-check` reconciles them. **A destination missing from the declaration fails** — it is
+  blocked, not merely visible after the fact. If an action update requires a new destination, that is
+  a decision to add one entry to the declaration, and that is where the review happens.
 
 ## Reporting notes
 

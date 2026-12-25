@@ -440,6 +440,20 @@ test_iam_match_wildcard_with_regex_characters if {
 	not lib.iam_match("arn:aws:s3:::b.c/*", "arn:aws:s3:::bxc/k")
 }
 
+may_match_target := "arn:aws:iam::000000000000:role/p/name"
+
+test_iam_may_match_any_account if {
+	every v in ["arn:aws:iam::*:role/p/name", "arn:aws:iam::123456789012:role/p/name", "arn:aws:iam::9*:role/*", "arn:aws:iam::*:role/p/name*", "arn:aws:iam::${a}:role/p/name", "arn:aws:iam::*:role/P/Name", "*"] {
+		lib.iam_may_match_any_account(v, may_match_target)
+	}
+}
+
+test_iam_may_not_match_any_account if {
+	every v in ["arn:aws:iam::12345:role/p/name", "arn:aws:iam::*:role/p/other", "arn:aws:iam::*:role/p/name?", "arn:aws:iam::x*:role/p/name", "arn:aws:iam::*:role/q/${a}", "", null, 1] {
+		not lib.iam_may_match_any_account(v, may_match_target)
+	}
+}
+
 test_derived_merges_parent_arguments_across_attachments if {
 	d := {
 		"attachments": {

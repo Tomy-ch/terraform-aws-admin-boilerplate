@@ -1,18 +1,52 @@
 name: Versions Check
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github'
+      - '.github/**'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'docker'
+      - 'docker/**'
+      - 'docker-compose.yaml'
+      - '.lefthook.yaml'
+      - 'scripts'
+      - 'scripts/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'python'
+      - 'python/**'
+      - 'conftest/hcl/layer/decl.json'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
-    # sample:begin
+    # remover:begin
     inputs:
       remove_samples:
         description: サンプルを取り除いた後の木で走らせるか（removed-tree-verify が true で渡す）
         type: boolean
         default: false
-    # sample:end
+    # remover:end
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: versions-check-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.remove_samples && '-remove_samples' || '' }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   versions-check:
@@ -70,6 +104,7 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             files.pythonhosted.org
+            deb.debian.org
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -142,16 +177,17 @@ jobs:
             ghcr.io
             pkg-containers.githubusercontent.com
             files.pythonhosted.org
+            deb.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # sample:begin
+      # remover:begin
       - name: Apply the sample removal
         if: inputs.remove_samples
         uses: ./.github/actions/apply-sample-removal
-      # sample:end
+      # remover:end
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -193,11 +229,11 @@ jobs:
           exit 0
 
       - name: Comment versions result on PR
-        # sample:replace-begin
+        # remover:replace-begin
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request' && !inputs.remove_samples
-        # sample:replace-with
+        # remover:replace-with
         # = if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'
-        # sample:replace-end
+        # remover:replace-end
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:

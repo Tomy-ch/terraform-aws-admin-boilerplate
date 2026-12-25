@@ -1,20 +1,22 @@
-# ノウハウの回収のループ（統括の側）
+# The know-how collection loop (the lead's side)
 
-worker が作業の中で得た手の動かし方は、窓が閉じると失われる。統括が回収し、**このスキル群へ取り込む** ——
-クラスタの運用のノウハウの正本は `/cluster-bootstrap`・`/cluster-lead`・`/cluster-worker` であり、ほかの場所
-（各窓の私的なメモなど）に残さない。worker の側（何を、どの形で、いつ返すか）は `/cluster-worker` §9 が持つ。
+The hands-on know-how a worker gains during work is lost when its window closes. The lead collects it and **folds it
+into this skill set** — the canonical home of cluster operating know-how is `/cluster-bootstrap`, `/cluster-lead` and
+`/cluster-worker`, and it is not left anywhere else (such as each window's private notes). The worker's side (what to
+return, in what form, and when) is owned by `/cluster-worker` §9.
 
-## 1. いつ回すか
+## 1. When to run it
 
-- 所有者に頼まれたとき。
-- 区切り: タグを打った後、フェーズや大きな PR 群が終わった後、worker の窓を閉じる・圧縮する前。窓を畳む回
-  （`/cluster-bootstrap` §4）と同じ回に頼むのがよい。
+- When the owner asks.
+- At breaks: after a tag, after a phase or a large group of PRs ends, before closing or compacting a worker window. It
+  is best to ask in the same round as winding windows down (`/cluster-bootstrap` §4).
 
-## 2. 誰に送るか
+## 2. Who to send to
 
-生きている手元の worker 全員（busy も idle も）。送っていない窓・返事の無い窓は、所有者への報告で名指す。
+Every live local worker (busy and idle alike). Name the windows not sent to, and the windows that did not reply, in the
+report to the owner.
 
-## 3. 頼む文面（定型）
+## 3. The request text (fixed form)
 
 ```text
 ノウハウの回収: 先に /cluster-worker とその references/ を読み、まだ書かれていないものだけを返してください。
@@ -23,39 +25,43 @@ worker が作業の中で得た手の動かし方は、窓が閉じると失わ�
 無ければ「無し」の1行。
 ```
 
-busy の窓には作業を止めないことを添える。片付けなど別件があれば、同じ文面に足す。
+For busy windows, add that they should not stop their work. If there is a separate matter such as cleanup, add it to
+the same text.
 
-## 4. 振り分けと重複の除去
+## 4. Sorting and removing duplicates
 
-返事ごとに、スキル群と所有する文書を `rg` で照らす。
+For each reply, check the skill set and the owning documents with `rg`.
 
-| 中身 | 置き場 |
+| Contents | Where it goes |
 | --- | --- |
-| worker の手の動かし方（検査・git と PR・レビュー・ADR と文書・AWS と Terraform・昇格の受付）。クラスタに限らない、このリポジトリでの手の動かし方もここに置く（`/cluster-worker` の `references/` は単独の窓も読む） | `/cluster-worker` の `references/` の該当するファイル |
-| 統括の判断（merge の順、所有者への諮り方、承認の線）と運用 | `/cluster-lead` の本体か `references/` |
-| 立ち上げ・片付け | `/cluster-bootstrap` |
-| 症状から是正手順を引く索引の行（「〜で落ちる」→ 直し方） | `/repo-ops`。規則を所有する README・ADR があれば、そこを指す |
-| 規則そのものを変える話（ADR・`AGENTS.md` の字面） | 取り込まない。停止点として所有者へ上げる |
-| 個人・機械に固有の事情（ホームの下のパス、アカウント、セッションの ID、統括の私的な補助） | 取り込まない |
+| A worker's hands-on practice (checks, git and PRs, reviews, ADRs and docs, AWS and Terraform, promotion intake). Hands-on practice in this repository that is not limited to clusters also goes here (the `references/` of `/cluster-worker` are read by single windows too) | The matching file in the `references/` of `/cluster-worker` |
+| The lead's judgments (merge order, how to consult the owner, approval lines) and operations | The body or `references/` of `/cluster-lead` |
+| Setup and cleanup | `/cluster-bootstrap` |
+| An index row that looks up a fix from a symptom ("fails with ..." → how to fix) | `/repo-ops`. If a README or ADR owns the rule, point to it |
+| Anything that changes a rule itself (ADR or `AGENTS.md` wording) | Do not fold it in. Raise it to the owner as a stop point |
+| Circumstances specific to a person or machine (paths under the home directory, accounts, session IDs, the lead's private helpers) | Do not fold it in |
 
-- **既に所有する文書があるなら、写さずに指す。** `AGENTS.md`・ADR・README が持つ規則をスキルへ写すと、
-  正本が動いてもスキルは動かない。
-- 複数の worker が同じ話を返したら、1行に畳むか、置き場ごとの角度（検査の節には事象、昇格の受付の節には予防）
-  に分ける。
-- 事件の経緯（日付・PR の番号・窓の名前）は書かない。残すのは「何が起きるか → どうするか → なぜ（1行）」。
+- **If a document already owns it, point to it instead of copying.** Copying a rule owned by `AGENTS.md`, an ADR or a
+  README into a skill means the skill does not move when the canonical moves.
+- When several workers return the same thing, fold it into one line, or split it by angle per destination (the event
+  in the checks section, the prevention in the promotion-intake section).
+- Do not write the history of an incident (dates, PR numbers, window names). Keep "what happens → what to do → why
+  (one line)".
 
-## 5. 取り込む
+## 5. Folding it in
 
-- **スキルの編集は `/manage-skill` で行う。** 確かめる検査はその §4 と Definition of Done が持つ（`make ai-skill-lint`・
-  `make ai-adr-lint`・`make ai-md-lint` を exit code で、description と本体の突き合わせ）。ここで別の一覧を作らない。
-  公開の面なので、`/cluster-worker` §7 の走査と、個人のパス・アカウントが無いことの `rg` も当てる。
-- **取り込みの PR を作るのは、所有者の依頼か、所有者が決めた回収の区切りのときだけ。** 1本の PR にまとめ、merge の前に
-  所有者に見せる。所有者の常設の答えにも、不在中の代理にも含めない。統括・worker の語は、このスキル群とその PR の本文に
-  だけ使ってよい。
-- 1つの `references/` のファイルが膨れたら（目安は200行）、主題で分けるか、独立のスキルにするかを所有者に
-  諮る。勝手に組み替えない。
-- 遅れて届いた返事は、届いたときに同じ手順で足し、1〜2行で知らせる。
+- **Edit skills with `/manage-skill`.** The checks to run are owned by its §4 and Definition of Done
+  (`make ai-skill-lint`, `make ai-adr-lint` and `make ai-md-lint` by exit code, and matching the description against
+  the body). Do not make a separate list here. This is a public surface, so also apply the `/cluster-worker` §7 scan and
+  an `rg` confirming there are no personal paths or accounts.
+- **Make a fold-in PR only on the owner's request or at a collection break the owner set.** Put it in one PR and show it
+  to the owner before merge. It is included neither in the owner's standing answers nor in proxy while the owner is
+  away. The role words lead and worker (`統括`, `worker`) may be used only in this skill set and in the body of that PR.
+- When one `references/` file grows large (about 200 lines as a guide), consult the owner on whether to split it by
+  topic or make it an independent skill. Do not reorganize on your own.
+- When a reply arrives late, add it by the same procedure when it arrives, and report it in one or two lines.
 
-## 6. 所有者への報告
+## 6. Reporting to the owner
 
-置き場ごとの件数と主なものの表、返事の無い窓、遅れて来たら後で足すこと。
+A table of counts and main items per destination, the windows that did not reply, and that late replies will be added
+later.

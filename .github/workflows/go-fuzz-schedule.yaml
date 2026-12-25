@@ -1,7 +1,7 @@
 name: Go Fuzz (schedule)
 
 # scripts/ の手で書いた読み手に Go の fuzz を週次で当てる。必須検査にしない（乱数に依るので、Pull Request の判定にすると
-# 結果が揺れる）。対象の列挙と起動は scripts/go-fuzz が持ち、seed の回帰は go-test.yaml の go test が走らせる。
+# 結果が揺れる）。対象の列挙と起動は scripts/lint/go-fuzz が持ち、seed の回帰は go-test.yaml の go test が走らせる。
 #
 # 失敗の入力は、Go がその package の testdata/fuzz/ に書く。artifact に上げるので、それを commit して直す（手順は
 # scripts/README.md の Test Strategy）。
