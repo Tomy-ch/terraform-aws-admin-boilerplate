@@ -114,4 +114,4 @@ DNSSEC の alarm が鳴ったときや、DS の不整合で名前が引けなく
 
 ## 5. KSK を入れ替える
 
-KSK の rotation は Route 53 が自動では行わない。新しい KSK を足し、親の DS を新しい KSK の値へ写し、古い DS の TTL を待ってから古い KSK を外す。KSK の追加はこのユースケースの契約の変更を要する。
+KSK の rotation は Route 53 が自動では行わない。新しい KSK を足し、親の DS を新しい KSK の値へ写し、古い DS の TTL を待ってから古い KSK を外す。KSK を足すことは、このユースケースの契約の変更を要する。
