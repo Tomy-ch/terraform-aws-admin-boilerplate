@@ -348,6 +348,8 @@ func Test_ghGet(t *testing.T) {
 		"429 で残りが0なら errRateLimited":            {http.StatusTooManyRequests, map[string]string{"X-RateLimit-Remaining": "0"}, errRateLimited},
 		"403 で待ちを決められなければ errRunsAPI":           {http.StatusForbidden, nil, errRunsAPI},
 		"500 は errRunsAPI":                      {http.StatusInternalServerError, nil, errRunsAPI},
+		"500 は一時的な失敗":                           {http.StatusInternalServerError, nil, errTransient},
+		"待ちの分からない 429 は一時的な失敗":                  {http.StatusTooManyRequests, nil, errTransient},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -379,6 +381,69 @@ func Test_ghGet(t *testing.T) {
 		t.Parallel()
 		_, _, err := ghGet(context.Background(), http.DefaultClient, "://bad", "tok")
 		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
+func Test_ghGet_transient(t *testing.T) {
+	t.Parallel()
+
+	for name, code := range map[string]int{"404": http.StatusNotFound, "待ちの分からない 403": http.StatusForbidden, "422": http.StatusUnprocessableEntity} {
+		t.Run(name+" は一時的な失敗にしない", func(t *testing.T) {
+			t.Parallel()
+			srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+			_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+			require.ErrorIs(t, err, errRunsAPI)
+			assert.NotErrorIs(t, err, errTransient)
+		})
+	}
+
+	t.Run("届かなければ一時的な失敗", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.NotFoundHandler())
+		srv.Close()
+		_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+		require.ErrorIs(t, err, errTransient)
+	})
+
+	t.Run("本文が途中で切れれば一時的な失敗", func(t *testing.T) {
+		t.Parallel()
+		srv := runsServer(t, nil, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "10")
+			_, _ = w.Write([]byte("{"))
+		})
+		_, _, err := ghGet(context.Background(), srv.Client(), srv.URL, "tok")
+		require.ErrorIs(t, err, errTransient)
+		require.ErrorIs(t, err, errRunsAPI)
+	})
+}
+
+func Test_transient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("元の誤りの文のまま、元の誤りとしても errTransient としても読める", func(t *testing.T) {
+		t.Parallel()
+		err := transient(errRunsAPI)
+		assert.Equal(t, errRunsAPI.Error(), err.Error())
+		require.ErrorIs(t, err, errRunsAPI)
+		require.ErrorIs(t, err, errTransient)
+	})
+}
+
+func Test_transientError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("元の誤りの文を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, errRunsAPI.Error(), transientError{err: errRunsAPI}.Error())
+	})
+}
+
+func Test_transientError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("errTransient と元の誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []error{errTransient, errRunsAPI}, transientError{err: errRunsAPI}.Unwrap())
 	})
 }
 

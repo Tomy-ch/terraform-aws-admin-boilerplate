@@ -24,6 +24,8 @@ const (
 	staleMargin  = time.Minute
 	// progressEvery は、待っている検査の並びが変わらないときに、途中の経過を書き直す間隔。
 	progressEvery = 5 * time.Minute
+	// maxTransient は、API の一時的な失敗が続けてこの回数になったら諦める数。間は pollInterval だけ空ける。
+	maxTransient = 3
 )
 
 var (
@@ -219,15 +221,17 @@ func realClock() clock {
 	}
 }
 
-// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。ref は gate の run の作成で、
-// それより staleMargin 前より前に作られた run は数えない。deadline までに決まらなければ、待っている検査を名指して
-// errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す（どちらも時間切れを数える）。
-// 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。判定が決まらなかった
-// 問い合わせの後と、rate limit で待つ前は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、取り消された run でも進み具合が残る。
+// pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。w.ref より staleMargin 前
+// より前に作られた run は数えない。w.deadline までに決まらなければ、待っている検査を名指して errTimeout にする。rate limit で
+// 待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す。API の一時的な失敗は、maxTransient 回続くまで問い合わせ直す
+// （どれも時間切れを数える）。問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。
+// 判定が決まらなかった問い合わせの後と、rate limit で待つ前は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、
+// 取り消された run でも進み具合が残る。
 func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, w window, out io.Writer) ([]row, error) {
-	ref, deadline := w.ref, w.deadline
+	deadline := w.deadline
 	var last []row
 	p := progress{w: out}
+	tries := retries{w: out}
 	for {
 		if err := c.sleep(ctx, pollInterval); err != nil {
 			return last, err
@@ -239,12 +243,14 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		var limited rateLimitedError
 		switch {
 		case xerrors.As(err, &limited):
-			p.report(c.now(), ref, waiting(exps, last))
+			p.report(c.now(), w.ref, waiting(exps, last))
 			if err := waitLimited(ctx, c, limited, deadline); err != nil {
 				return last, err
 			}
 			continue
 		case xerrors.Is(err, errRunsChanged):
+			continue
+		case tries.again(err):
 			continue
 		case err != nil:
 			return last, err
@@ -252,7 +258,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		if !c.now().Before(deadline) {
 			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
 		}
-		rows, verdict, err := evaluate(exps, latestRuns(runs, q, ref.Add(-staleMargin)), ref, c.now())
+		rows, verdict, err := evaluate(exps, latestRuns(runs, q, w.ref.Add(-staleMargin)), w.ref, c.now())
 		last = rows
 		switch verdict {
 		case pollPass:
@@ -260,7 +266,7 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		case pollFail:
 			return rows, err
 		}
-		p.report(c.now(), ref, waiting(exps, rows))
+		p.report(c.now(), w.ref, waiting(exps, rows))
 		if rate.remaining >= 0 && rate.remaining < rateFloor && !rate.reset.IsZero() {
 			if err := waitUntil(ctx, c, rate.reset, deadline); err != nil {
 				return last, err
@@ -290,6 +296,29 @@ func (p *progress) report(now, ref time.Time, names []string) {
 	p.last, p.at = line, now
 }
 
+// retries は、API の一時的な失敗の数え手。
+type retries struct {
+	w io.Writer
+	n int
+}
+
+// again は、err が一時的な失敗で、続いた数が maxTransient に満たなければ、1行書いて true を返す。成功（nil）で数え直す。
+func (r *retries) again(err error) bool {
+	if err == nil {
+		r.n = 0
+		return false
+	}
+	if !xerrors.Is(err, errTransient) {
+		return false
+	}
+	r.n++
+	if r.n >= maxTransient {
+		return false
+	}
+	fmt.Fprintf(r.w, "⚠️ API の一時的な失敗（続けて %d 回目）。%s 後に問い合わせ直します: %v\n", r.n, pollInterval, err)
+	return true
+}
+
 // window は、問い合わせの時間の枠。ref は gate の run の作成、deadline は時間切れの時刻。
 type window struct {
 	ref, deadline time.Time
@@ -304,20 +333,26 @@ func waitLimited(ctx context.Context, c clock, limited rateLimitedError, deadlin
 	return waitUntil(ctx, c, until, deadline)
 }
 
-// createdWithRetry は、gate の run の作成を読む。rate limit で待つべき応答なら待って読み直し、deadline を越えたら errTimeout
-// にする。
-func createdWithRetry(ctx context.Context, c clock, deadline time.Time, read func(context.Context) (time.Time, error)) (time.Time, error) {
+// createdWithRetry は、gate の run の作成を読む。rate limit で待つべき応答なら待って、一時的な失敗なら maxTransient 回続くまで
+// 読み直し、deadline を越えたら errTimeout にする。
+func createdWithRetry(ctx context.Context, c clock, deadline time.Time, out io.Writer, read func(context.Context) (time.Time, error)) (time.Time, error) {
+	tries := retries{w: out}
 	for {
 		t, err := read(ctx)
 		var limited rateLimitedError
-		if !xerrors.As(err, &limited) {
-			if err == nil && !c.now().Before(deadline) {
-				return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を時間内に読めません")
-			}
+		var wait error
+		switch {
+		case xerrors.As(err, &limited):
+			wait = waitLimited(ctx, c, limited, deadline)
+		case tries.again(err):
+			wait = waitUntil(ctx, c, c.now().Add(pollInterval), deadline)
+		case err == nil && !c.now().Before(deadline):
+			return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を時間内に読めません")
+		default:
 			return t, err
 		}
-		if err := waitLimited(ctx, c, limited, deadline); err != nil {
-			return time.Time{}, err
+		if wait != nil {
+			return time.Time{}, wait
 		}
 		if !c.now().Before(deadline) {
 			return time.Time{}, xerrors.Wrap(errTimeout, "gate の run の作成を読めません")

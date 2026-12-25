@@ -377,13 +377,13 @@ func envRuns(getenv func(string) string) (runsAPI, error) {
 }
 
 // gateCreated は、環境変数 GITHUB_RUN_ID の run（gate 自身）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
-// rate limit で拒まれたら c で deadline まで待って読み直す。
-func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock, deadline time.Time) (time.Time, error) {
+// rate limit で拒まれたとき・一時的に失敗したときの読み直しは [createdWithRetry]。
+func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c clock, deadline time.Time, out io.Writer) (time.Time, error) {
 	id, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
 	if err != nil || id <= 0 {
 		return time.Time{}, xerrors.Wrapf(errUsage, "GITHUB_RUN_ID=%q が gate の run の ID ではありません", getenv("GITHUB_RUN_ID"))
 	}
-	return createdWithRetry(ctx, c, deadline, func(ctx context.Context) (time.Time, error) { return api.created(ctx, id) })
+	return createdWithRetry(ctx, c, deadline, out, func(ctx context.Context) (time.Time, error) { return api.created(ctx, id) })
 }
 
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
@@ -395,7 +395,7 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 	}
 	ctx := context.Background()
 	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline)
+	ref, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
@@ -415,7 +415,7 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 	}
 	ctx := context.Background()
 	deadline := c.now().Add(pollTimeout)
-	ref, err := gateCreated(ctx, api, getenv, c, deadline)
+	ref, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
