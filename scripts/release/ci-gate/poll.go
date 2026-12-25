@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"scripts/lib/checksdecl"
@@ -20,6 +22,8 @@ const (
 	pollTimeout  = 60 * time.Minute
 	rateFloor    = 100
 	staleMargin  = time.Minute
+	// progressEvery は、待っている検査の並びが変わらないときに、途中の経過を書き直す間隔。
+	progressEvery = 5 * time.Minute
 )
 
 var (
@@ -218,9 +222,11 @@ func realClock() clock {
 // pollRuns は、待つ検査 exps の run を q で pollInterval ごとに問い合わせ、判定が決まるまで待つ。ref は gate の run の作成で、
 // それより staleMargin 前より前に作られた run は数えない。deadline までに決まらなければ、待っている検査を名指して
 // errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す（どちらも時間切れを数える）。
-// 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。
-func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, ref, deadline time.Time) ([]row, error) {
+// 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。判定が決まらなかった
+// 問い合わせの後は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、取り消された run でも進み具合が残る。
+func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, ref, deadline time.Time, out io.Writer) ([]row, error) {
 	var last []row
+	p := progress{w: out}
 	for {
 		if err := c.sleep(ctx, pollInterval); err != nil {
 			return last, err
@@ -252,12 +258,31 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 		case pollFail:
 			return rows, err
 		}
+		p.report(c.now(), ref, waiting(exps, rows))
 		if rate.remaining >= 0 && rate.remaining < rateFloor && !rate.reset.IsZero() {
 			if err := waitUntil(ctx, c, rate.reset, deadline); err != nil {
 				return last, err
 			}
 		}
 	}
+}
+
+// progress は、問い合わせの途中の経過の書き手。待っている検査の並びが前に書いたものと変わったとき、または前に書いてから
+// progressEvery たったときだけ書く（20秒ごとの問い合わせのたびには書かない）。
+type progress struct {
+	w    io.Writer
+	last string
+	at   time.Time
+}
+
+// report は、gate の run の作成 ref から now までの経過と、待っている検査 names を1行で書く。
+func (p *progress) report(now, ref time.Time, names []string) {
+	line := strings.Join(names, ", ")
+	if line == p.last && now.Sub(p.at) < progressEvery {
+		return
+	}
+	p.last, p.at = line, now
+	_, _ = fmt.Fprintf(p.w, "⏳ 待っている検査（起動から %s）: %s\n", now.Sub(ref).Round(time.Second), line)
 }
 
 // waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。
