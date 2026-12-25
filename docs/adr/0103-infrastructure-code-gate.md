@@ -1,4 +1,4 @@
-# ADR-0103: インフラは業務ロジックを持たず、リポジトリが持つ実行コードを人の判断に通す
+# ADR-0103: Infrastructure holds no business logic, and the executable code the repository holds passes human judgment
 
 - Status: Accepted
 - Date: 2026-10-25
@@ -7,180 +7,180 @@
 
 ## Context
 
-本リポジトリは AWS のリソースとその接続を持ち、利用者への表現と業務の処理は利用側のリポジトリが持つ。この割当が崩れる形のうち最も避けるべきものは、業務ロジックをインフラが所有することである。業務ロジックがインフラに入ると、業務要件の変更がインフラの変更になり、ADR-0102（ユースケース単位でスコープを定義する）が定める責務境界が、宣言とは別のところで決まる。
+This repository holds AWS resources and their connections. The consuming repository holds the presentation to users and the business processing. Of the ways this assignment can break, the one to avoid most is infrastructure owning business logic. When business logic enters the infrastructure, a change to business requirements becomes a change to the infrastructure, and the responsibility boundary that ADR-0102 (Define scope per use case) sets is decided somewhere other than its declaration.
 
-業務ロジックかどうかは、コードの形から判定できない。同じ形のコードが、ヘッダの正規化であることも、閲覧可否の判定であることもある。機械にできるのは、コードを実行させる構成要素を見つけることまでである。
+Whether code is business logic cannot be judged from its shape. Code of the same shape can be header normalization, or it can be a decision on whether something may be viewed. What a machine can do stops at finding the components that make code run.
 
-コードは2つの経路で実行される。AWS 上の実行経路（Lambda、Lambda@Edge、CloudFront Functions、EC2 の `user_data` 等）と、`terraform` の実行経路（provisioner、`external` data source）である。後者の一部は plan の中で実行される。`external` data source は state を refresh するたびにプログラムを実行し、`aws_lambda_invocation` data source は関数が既知であれば plan のたびに関数を invoke する（各 provider の文書）。`terraform show -json` を入力とする検査（ADR-0402（Policy Testの適用範囲と、その検証方法を定める）決定11）は、判定より先に実行を許す。
+Code runs on two paths. One is the execution path on AWS (Lambda, Lambda@Edge, CloudFront Functions, EC2 `user_data`, and so on). The other is the execution path of `terraform` (provisioners, the `external` data source). Part of the latter runs inside plan. The `external` data source runs its program every time state is refreshed, and the `aws_lambda_invocation` data source invokes the function on every plan when the function is known (each provider's documentation). A check that takes `terraform show -json` as input (ADR-0402 (Define the scope of Policy Tests and how they are verified) decision 11) lets the code run before it judges.
 
-コードを実行させる構成要素を列挙して検出する形は、列挙の漏れを全件の緑として返す。Lambda と provisioner のほかにも、CloudWatch Synthetics の canary、SSM Document、AppSync の resolver 等がコードを実行させる。
+A form that enumerates and detects the components that make code run returns a gap in the enumeration as an all-green result. Besides Lambda and provisioners, CloudWatch Synthetics canaries, SSM Documents, AppSync resolvers, and others make code run.
 
-構成のソースからは、実行されるコードのソースを誰が持つかを判別できない。コンテナイメージや他所で build された artifact の参照は、本リポジトリで build したものも指せる。
+From the configuration source, it cannot be determined who holds the source of the code that runs. A reference to a container image or to an artifact built elsewhere can also point to something built in this repository.
 
 ## Decision
 
-### 業務ロジックの判定
+### Judging business logic
 
-1. 本リポジトリは業務ロジックを所有しない。業務ロジックとは、業務要件が変わったときに変更を要するコードをいう。例: 閲覧可否、状態遷移、業務データの検証、通知内容の決定。
-2. 業務要件が変わっても変更を要しないコードは技術的ロジックであり、本リポジトリに置いてよい。例: ヘッダの正規化、URL の書き換え、AWS サービス間の形式変換、プロトコル処理。
-3. 仕組みと決定が同じ箇所に現れる場合、本リポジトリは仕組みを持ち、利用側のリポジトリが決定とデータを持つ。例: 拒否リストとの照合は本リポジトリが持ち、何を拒否するかとリストの中身は利用側のリポジトリが持つ。
-4. 論理リソース（ルーティング、event pattern、フィルタ等）の宣言は、決定5 に当たらない限りコードとして扱わない。
+1. This repository does not own business logic. Business logic is code that needs a change when business requirements change. Examples: whether something may be viewed, state transitions, validation of business data, deciding the content of a notification.
+2. Code that needs no change when business requirements change is technical logic, and may be placed in this repository. Examples: header normalization, URL rewriting, format conversion between AWS services, protocol handling.
+3. When a mechanism and a decision appear in the same place, this repository holds the mechanism, and the consuming repository holds the decision and the data. Example: this repository holds the matching against a deny list, and the consuming repository holds what to deny and the contents of the list.
+4. Declarations of logical resources (routing, event patterns, filters, and so on) are not treated as code unless they fall under decision 5.
 
-### 対象
+### Target
 
-5. 本 ADR がインフラ内コードと呼ぶものは、Terraform の構成要素のうち、次のいずれかを AWS 上または `terraform` の実行中に実行させるものとする。
+5. What this ADR calls infrastructure code is a Terraform component that makes one of the following run on AWS or while `terraform` runs.
 
-   - 引数に書いたプログラムの本文またはコマンド（例: CloudFront Functions の `code`、`user_data`、provisioner の `command` / `inline`）
-   - 本リポジトリ内のファイルを指す path、またはそこから作る artifact（例: Lambda の `filename`、`external` data source の `program`）
-   - 他所で build された artifact の参照（例: コンテナイメージ、他のリポジトリが持つ object）
+   - The body of a program or a command written in an argument (for example, the `code` of CloudFront Functions, `user_data`, the `command` / `inline` of a provisioner)
+   - A path that points to a file in this repository, or an artifact made from it (for example, the `filename` of Lambda, the `program` of the `external` data source)
+   - A reference to an artifact built elsewhere (for example, a container image, an object another repository holds)
 
-6. 決定5 の第3項に当たり、コードのソースを他のリポジトリが持つものを、外部所有のインフラ内コードと呼ぶ。そのロジックの所有者は、ソースを持つリポジトリである。本リポジトリは実行基盤の設定だけを持ち、外部所有のインフラ内コードに決定13・17・18 を課さない。
-7. リポジトリ運用機構（ADR-0702（リポジトリ運用機構を独立した区分とし、Goで実装する））は、AWS 上で実行されず、`terraform` から実行されることもないので（ADR-0702 決定3）、インフラ内コードではない。運用機構のプログラムを決定5 の構成要素から実行させた場合、その構成要素はインフラ内コードであり、他のインフラ内コードと同じ扱いを受ける。
+6. A component that falls under the third item of decision 5, and whose code source another repository holds, is called externally owned infrastructure code. The owner of that logic is the repository that holds the source. This repository holds only the settings of the execution platform, and does not impose decisions 13, 17 and 18 on externally owned infrastructure code.
+7. The repository operations substrate (ADR-0702 (Make the repository operations substrate an independent area, implemented in Go)) does not run on AWS and is not run from `terraform` (ADR-0702 decision 3), so it is not infrastructure code. If a program of the operations substrate is made to run from a component of decision 5, that component is infrastructure code and is treated the same as other infrastructure code.
 
-### 検出
+### Detection
 
-8. 業務ロジックかどうかは人が判定する。検査はインフラ内コードを検出し、許可リストに無いものを失敗させることで、人の判断へ回す。
-9. 本リポジトリの構成に現れる、型を持つ構成要素（resource、data source、ephemeral resource、action）の型を、単一の宣言で、決定5 に当たる型と当たらない型に分類する。分類に無い型が現れたら失敗させる。`user_data` を持てる型、いずれかの引数で決定5 に当たりうる型、および他の構成要素のコードを呼び出して実行させる型（例: `aws_lambda_invocation` data source）は、決定5 に当たる型とする。
-10. provisioner と、provider の設定によるコマンドの実行は、型の分類に依らず検出する。
-11. 検出は、ADR-0501（検証と運用の道具を既存ツールの組み合わせで構成する）決定5 の、HCL のソースから作った JSON を Conftest が読む Static Analysis で行う。`terraform show -json` を入力とする検査で行わない。検出の検査は、入力が0件のとき成功として終えず、解釈できない入力をエラーとする（ADR-0702 決定13・14 と同じ規律）。入力は Terraform が読む構成のファイルすべて（`.tf`、`.tf.json`、override のファイル、`terraform test` が読む `.tftest.hcl`）とし、読んだファイルの件数を、検出とは独立の経路で数えた件数と突き合わせる（ADR-0702 決定15）。JSON の構成（`.tf.json` 等）は、読んだうえで未対応の入力として失敗させる。HCL のソースから判定できない部分 —— 許可リストの項目が指すソースの所在の実体、参照する ADR、code owner の宣言と required の宣言との突き合わせ —— は、リポジトリ運用機構（ADR-0702）が判定する。`terraform` を AWS credentials 付きで実行する job と検出の順序は、ADR-0601（変更経路を Git に限定し、apply を merge 後の CI/CD で行う）決定9 が持つ。AWS credentials を持たずに `terraform` を実行し、検出に依存しない job（`terraform test` 等）は、検出より先にコードを実行しうるので、次を満たす。
+8. A human judges whether code is business logic. The check detects infrastructure code and fails what is not on the allowlist, which sends it to human judgment.
+9. A single declaration classifies the types of the typed components (resource, data source, ephemeral resource, action) that appear in this repository's configuration into types that fall under decision 5 and types that do not. If a type not in the classification appears, the check fails. A type that can have `user_data`, a type that can fall under decision 5 through any of its arguments, and a type that calls and runs the code of another component (for example, the `aws_lambda_invocation` data source) are types that fall under decision 5.
+10. Provisioners and command execution through provider settings are detected regardless of the type classification.
+11. Detection is done by the Static Analysis of ADR-0501 (Compose verification and operations tools from existing tools) decision 5, where Conftest reads JSON made from the HCL source. It is not done by a check that takes `terraform show -json` as input. The detection check does not end as success when the input has zero items, and treats input it cannot interpret as an error (the same discipline as ADR-0702 decisions 13 and 14). The input is every configuration file Terraform reads (`.tf`, `.tf.json`, override files, and the `.tftest.hcl` that `terraform test` reads), and the number of files read is matched against a number counted on a path independent of detection (ADR-0702 decision 15). JSON configuration (`.tf.json` and the like) is read and then failed as unsupported input. What cannot be judged from the HCL source —— the reality of the source location an allowlist entry points to, the referenced ADR, and the matching of the code owner declaration against the required declaration —— is judged by the repository operations substrate (ADR-0702). The ordering of detection and the jobs that run `terraform` with AWS credentials is owned by ADR-0601 (Limit the change path to Git, and apply through CI/CD after merge) decision 9. A job that runs `terraform` without AWS credentials and does not depend on detection (`terraform test` and the like) can run code before detection, so it meets the following.
 
-    - job の権限は、リポジトリの内容の読み取りに限る
-    - checkout は資格情報を作業ツリーに残さない
-    - outbound の通信は許可リストに限る
-    - 復元するキャッシュは、内容を固定値と突き合わせてから使う
+    - The job's permissions are limited to reading the repository's contents
+    - Checkout does not leave credentials in the working tree
+    - Outbound traffic is limited to an allowlist
+    - A restored cache is used only after its contents are matched against a fixed value
 
-### 許可リスト
+### Allowlist
 
-12. 検出したインフラ内コードは、許可リストの項目に当たる場合に限り通す。許可リストは単一の宣言とし、各項目は次を持つ。
+12. Detected infrastructure code passes only when it matches an allowlist entry. The allowlist is a single declaration, and each entry has the following.
 
-    - 構成要素を一意に指す識別
-    - 受け入れる検出の理由（決定9 の型、provisioner、provider の設定によるコマンドの実行、中を読めない provider の設定）。項目は、その構成要素の、挙げた理由の検出だけを通す
-    - 種別（本リポジトリ所有 / 外部所有）
-    - 本リポジトリ所有の場合: コードのソースの所在、その言語、決定13 の ADR の参照
-    - 外部所有の場合: ソースを持つリポジトリ
+    - An identification that points to the component uniquely
+    - The reasons of detection it accepts (a type of decision 9, a provisioner, command execution through provider settings, provider settings whose contents cannot be read). An entry passes only the detections of that component for the reasons it lists
+    - The kind (owned by this repository / externally owned)
+    - If owned by this repository: the location of the code source, its language, and the reference to the ADR of decision 13
+    - If externally owned: the repository that holds the source
 
-13. 本リポジトリ所有の項目が参照する ADR は、Status が `Accepted` であり、次の見出しの節を持つ。見出し名はこのとおりとする。
+13. The ADR that an entry owned by this repository references has the Status `Accepted` and has sections with the following headings. The heading names are exactly these.
 
     - `Why native integration cannot solve it`
     - `Inputs and outputs`
     - `Failure handling`
-    - `Why business requirement changes do not require modification` —— 決定1-3 の問いへの答え
+    - `Why business requirement changes do not require modification` —— the answer to the questions of decisions 1-3
 
-    参照は ADR-0001（ADRの採用と配置・所有権ポリシー（番号は群とスロット、identityはslug））決定4 の identity（`<scope>/<slug>`）で書き、番号で書かない。
+    The reference is written with the identity (`<scope>/<slug>`) of ADR-0001 (Adopt ADRs and set their placement and ownership policy (the number is group and slot, the identity is the slug)) decision 4, not with the number.
 
-14. 次の変更は、code owner による review の対象とする。
+14. The following changes are subject to review by a code owner.
 
-    - 許可リストと、決定9 の型の分類
-    - 検出の検査とそのテストの入力。検出の道具は、インフラ内コード・resource の順序・層・root の各検査の入口と、決定11の制約および検出への job の依存を確かめる検査の入口から、入力の生成、検査、結果の判定のために起動する本リポジトリの道具とする。各道具と、それがテストを含めて推移的に import する本リポジトリの package を対象とする。
-    - これらの入口が読み込む起動の定義（`Makefile` と、それが読み込む make の定義）と、道具のビルド・起動・Go module の解決を定める本リポジトリのファイル。
-    - 本リポジトリ所有の項目が指すコードのソース
-    - 検出の job を実行する workflow と、ADR-0601 決定9 の job の依存
-    - 検出の job を required とする宣言
-    - code owner の宣言そのもの
+    - The allowlist, and the type classification of decision 9
+    - The detection checks and the inputs of their tests. The detection tools are this repository's tools that are started for generating input, checking and judging results from the entry points of the infrastructure code, resource order, layer and root checks, and from the entry points of the checks that confirm the constraints of decision 11 and the jobs' dependence on detection. The target is each tool and this repository's packages that it imports transitively, tests included.
+    - The startup definitions these entry points load (`Makefile` and the make definitions it loads), and this repository's files that define the build, startup and Go module resolution of the tools.
+    - The code source an entry owned by this repository points to
+    - The workflow that runs the detection job, and the job dependencies of ADR-0601 decision 9
+    - The declaration that makes the detection job required
+    - The code owner declaration itself
 
-    検出の道具の依存の取得・検証、ビルドおよびテストでは Go workspace を使用せず、`scripts/go.mod` と `scripts/go.sum` を用いる。
+    Fetching and verifying the dependencies of the detection tools, building them and testing them do not use a Go workspace, and use `scripts/go.mod` and `scripts/go.sum`.
 
-15. 許可リストの項目のうち、どの構成要素にも当たらないもの、および挙げた理由のうちその構成要素の検出に当たらないものがあれば失敗させる。本リポジトリ所有の項目について、ソースの所在が実在しない場合と、構成要素が参照する path がソースの所在の下に無い場合も失敗させる。この判定は次に従う。
+15. If an allowlist entry matches no component, or a reason it lists does not match the detection of that component, the check fails. For an entry owned by this repository, the check also fails when the source location does not exist, and when a path the component references is not under the source location. This judgment follows these rules.
 
-    - path は、その構成要素を宣言した module のディレクトリを基準に解き、正規化し、symlink を解決してから判定する
-    - 静的に確定できない path（変数や式で組む path）と、リポジトリの外を指す path は失敗させる。`path.module` を基準とする path は、宣言したファイルの位置で値が決まるので、静的に確定するものとする
-    - ソースの所在がリポジトリの root、またはユースケースや module の全体を指す項目は失敗させる
-    - 外部所有の項目の構成要素がリポジトリ内の path を参照する場合は失敗させる
-16. 許可リストは検査の入力となる宣言であり（ADR-0702 決定12）、ADR-0501 決定13 の検査結果の抑止でも、ADR-0702 決定18 のバイパスでもない。期限を持たない。検出そのものを抑止する場合は ADR-0501 決定13 に従う。
+    - A path is resolved against the directory of the module that declared the component, normalized, and judged after symlinks are resolved
+    - A path that cannot be determined statically (a path built from variables or expressions) and a path that points outside the repository fail. A path based on `path.module` has its value determined by the location of the file that declared it, so it is treated as statically determined
+    - An entry whose source location points to the repository root, or to a whole use case or module, fails
+    - If the component of an externally owned entry references a path in the repository, the check fails
+16. The allowlist is a declaration that is an input to a check (ADR-0702 decision 12). It is neither the suppression of check results of ADR-0501 decision 13 nor the bypass of ADR-0702 decision 18. It has no expiry. Suppressing detection itself follows ADR-0501 decision 13.
 
-### 承認後
+### After approval
 
-17. 本リポジトリ所有のインフラ内コードは、ソース、依存ライブラリ、ビルド手順を本リポジトリ内に置く。
-18. 本リポジトリ所有のインフラ内コードの言語ごとに、lint と test を CI の required check とする。言語と、それを担う required context の対応は、許可リストと同じ宣言に置く。許可リストに項目を持つ言語は、対応する context が required に在ることを要する。対応に無い言語を持つ項目は失敗させる。
+17. Infrastructure code owned by this repository places its source, its dependency libraries and its build procedure in this repository.
+18. For each language of infrastructure code owned by this repository, lint and test are required checks in CI. The mapping between a language and the required context that carries it is placed in the same declaration as the allowlist. A language that has an entry on the allowlist requires its mapped context to be in the required set. An entry with a language not in the mapping fails.
 
 ### `user_data`
 
-19. EC2 と Lightsail の `user_data` は起動処理（エージェントの導入、イメージの取得）に限り、アプリのロジックを置かない。
+19. The `user_data` of EC2 and Lightsail is limited to startup processing (installing agents, fetching images), and holds no application logic.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: コードを実行させる構成要素を列挙して検出する
+### Option A: Enumerate and detect the components that make code run
 
-Lambda、Lambda@Edge、CloudFront Functions、provisioner、`external` data source を列挙し、それに当たるものを検出する。分類の宣言が要らず、保守は軽い。ただし列挙に無い経路（CloudWatch Synthetics、SSM Document、AppSync の resolver、`aws_lambda_invocation` data source 等）は検出されず、漏れは全件の緑として現れる。
+Enumerate Lambda, Lambda@Edge, CloudFront Functions, provisioners and the `external` data source, and detect what matches them. No classification declaration is needed, and maintenance is light. But paths not in the enumeration (CloudWatch Synthetics, SSM Documents, AppSync resolvers, the `aws_lambda_invocation` data source, and so on) are not detected, and a gap shows up as an all-green result.
 
-### 案B: `terraform show -json` を入力とする Policy 層で検出する
+### Option B: Detect in the Policy layer that takes `terraform show -json` as input
 
-Policy Test と同じ入力で検出する。module の展開後の構成を見られる。ただし `external` data source と `aws_lambda_invocation` data source は plan の中で実行されるので、判定より先にコードが走る。
+Detect with the same input as Policy Tests. The configuration after module expansion is visible. But the `external` data source and the `aws_lambda_invocation` data source run inside plan, so code runs before the judgment.
 
-### 案C: リポジトリ運用機構をインフラ内コードに含める
+### Option C: Include the repository operations substrate in infrastructure code
 
-`scripts/` のプログラムも許可リストと ADR の参照の対象にする。運用機構の変更のすべてに許可リストが掛かり、ADR-0702 決定1-2 の区分と権威が2つになる。運用機構は AWS 上でも terraform からも実行されないので（ADR-0702 決定3）、検出しても判定するものが無い。
+Make the programs of `scripts/` subject to the allowlist and ADR references too. The allowlist applies to every change to the operations substrate, and the area of ADR-0702 decisions 1-2 gets two authorities. The operations substrate runs neither on AWS nor from terraform (ADR-0702 decision 3), so detecting it leaves nothing to judge.
 
-### 案D: 外部所有のコードを検出から外す
+### Option D: Exclude externally owned code from detection
 
-ソースを他のリポジトリが持つものを検出しない。許可リストは小さく保てる。ただし構成のソースからはソースの所在を判別できないので、外部所有と称すれば、本リポジトリで build した artifact を検出なしで置ける。
+Do not detect what another repository holds the source of. The allowlist can be kept small. But the source location cannot be determined from the configuration source, so by claiming external ownership an artifact built in this repository can be placed without detection.
 
-### 案E: 許可リストの項目を構成要素の識別だけにする
+### Option E: Make an allowlist entry only the identification of the component
 
-項目を短く保てる。ただし許可された構成要素のソースを書き換える変更が、許可リストの変更を伴わず、人のレビューへ戻らない。
+Entries stay short. But a change that rewrites the source of an allowed component does not involve a change to the allowlist, and does not return to human review.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 列挙 | 案B: Policy 層 | 案C: 運用機構を含む | 案D: 外部所有を外す | 案E: 識別だけ | 採用案 |
+| Axis | Option A: enumeration | Option B: Policy layer | Option C: include the operations substrate | Option D: exclude externally owned | Option E: identification only | Adopted |
 | --- | --- | --- | --- | --- | --- | --- |
-| Security | 低（列挙外が通る） | 低（判定前に実行される） | 中 | 低（申告で外せる） | 低（ソースの差し替えが通る） | 高 |
-| Testability | 中（漏れを検出できない） | 中 | 中 | 中 | 中 | 高 |
-| Contract Clarity | 中 | 中 | 低（区分が2つの権威を持つ） | 中 | 中 | 高 |
-| Maintainability | 高 | 中 | 低（運用機構の変更すべてに掛かる） | 高 | 高 | 中（型ごとに分類の行が要る） |
-| Scope Control | 中 | 中 | 低 | 中 | 中 | 高 |
+| Security | Low (what is outside the enumeration passes) | Low (runs before the judgment) | Medium | Low (can be excluded by claim) | Low (swapping the source passes) | High |
+| Testability | Medium (gaps cannot be detected) | Medium | Medium | Medium | Medium | High |
+| Contract Clarity | Medium | Medium | Low (the area has two authorities) | Medium | Medium | High |
+| Maintainability | High | Medium | Low (applies to every change to the operations substrate) | High | High | Medium (each type needs a classification row) |
+| Scope Control | Medium | Medium | Low | Medium | Medium | High |
 
-評価軸の定義は ADR-0101（保証可能性を自由度より優先する）を参照する。
+For the definitions of the axes, see ADR-0101 (Prefer guaranteeability over freedom).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 新しい resource / data source の型を、分類の宣言とその review なしに使うこと
-- 外部所有の実行基盤（コンテナイメージで動く Compute 等）を、許可リストの項目なしに置くこと
-- plan の中でコードを実行する構成要素を、AWS credentials を伴う job で、検出より先に plan で評価すること
+- Using a new resource / data source type without a classification declaration and its review
+- Placing an externally owned execution platform (Compute that runs on a container image, and the like) without an allowlist entry
+- Evaluating, in plan, components that run code inside plan, in a job with AWS credentials, before detection
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること:
-  - 決定9 の分類に無い型、許可リストに無いインフラ内コード、許可リストの項目が挙げない理由で検出したインフラ内コード、どの構成要素にも当たらない許可リストの項目とその理由が、検出の検査を通らないこと
-  - 本リポジトリ所有の項目が、Status が `Accepted` で決定13 の見出しを持つ ADR を参照していること
-- 保証しないこと:
-  - インフラ内コードが業務ロジックを含まないこと、および決定13 の各節の記載の妥当性。検査は節の存在を見て、内容を見ない
-  - 分類の各行の正しさ。決定5 に当たる型を当たらない側へ分類する誤り、いずれかの引数で決定5 に当たりうる型の網羅、provider の更新で引数が増えた型の再分類は、分類の review（決定14）に委ねる
-  - 外部所有と申告した項目のソースが、実際に他のリポジトリに在ること
-  - `user_data` の内容が起動処理に限られること
-  - code owner による review の承認が実際に得られること。承認者数の要件は ADR-0603（分岐のパターンと保護設定を単一の宣言で管理し、required checkの基準を定める）決定21-22 が持つ
-  - Git を経由しない、AWS 上でのコードの差し替え
-  - AWS credentials を持たずに `terraform` を実行する job（`terraform test` 等）で、検出より先にコードが実行されないこと。検出への依存を求めるのは、credentials を伴う job だけである（ADR-0601 決定9）。その job で実行されたコードが届く範囲は、決定11 の制約で狭める
+- Guaranteed:
+  - A type not in the classification of decision 9, infrastructure code not on the allowlist, infrastructure code detected for a reason the allowlist entry does not list, and an allowlist entry and its reasons that match no component do not pass the detection check
+  - An entry owned by this repository references an ADR whose Status is `Accepted` and that has the headings of decision 13
+- Not guaranteed:
+  - That infrastructure code contains no business logic, and the validity of what each section of decision 13 says. The check looks at the presence of the sections, not their content
+  - The correctness of each row of the classification. Misclassifying a type that falls under decision 5 to the side that does not, covering every type that can fall under decision 5 through any of its arguments, and reclassifying a type whose arguments grew in a provider update are left to the review of the classification (decision 14)
+  - That the source of an entry declared externally owned actually exists in another repository
+  - That the content of `user_data` is limited to startup processing
+  - That the approval of a code owner's review is actually obtained. The requirement on the number of approvers is owned by ADR-0603 (Manage branch patterns and protection settings in a single declaration, and set the criteria for required checks) decisions 21-22
+  - Swapping code on AWS without going through Git
+  - That code does not run before detection in a job that runs `terraform` without AWS credentials (`terraform test` and the like). Dependence on detection is required only of jobs with credentials (ADR-0601 decision 9). The reach of code run in such a job is narrowed by the constraints of decision 11
 
-## 検証方法
+## Verification
 
-- Static Analysis（Conftest、HCL のソース）: 分類に無い型で失敗すること。`user_data` を持てる型と、決定9 が例に挙げる型が決定5 に当たる側に分類されていること（決定9）
-- Static Analysis（同）: provisioner と provider の設定によるコマンドの実行を、型に依らず検出すること。コマンドを実行しうる provider の設定の値が静的に解けないときも検出すること（決定10）
-- Static Analysis（同）: 許可リストに無いインフラ内コードで失敗すること。項目が挙げない理由で検出したインフラ内コードで失敗すること。どの構成要素にも当たらない項目と、その構成要素の検出に当たらない理由で失敗すること（決定12・15）
-- Static Analysis（リポジトリ運用機構）: 本リポジトリ所有の項目の参照先が実在し、Status が `Accepted` で、決定13 の見出しの節を持つこと。外部所有の項目がソースを持つリポジトリを持つこと（決定12-13）
-- Static Analysis（同）: code owner の対象に宣言した path が実在すること（決定14）
-- Static Analysis（Conftest と、件数を数えるリポジトリ運用機構）: 入力が0件のとき成功しないこと。解釈できない入力でエラーになること。読んだファイルの件数が独立の経路の件数と一致すること（決定11）
-- Static Analysis（Conftest、HCL のソース）: JSON の構成を、読んだうえで未対応の入力として失敗させること（決定11）
-- Static Analysis（Conftest、HCL のソース）: 構成要素が参照する path が所在の下に無い項目、静的に確定できない path、リポジトリの外を指す path、リポジトリ内の path を参照する外部所有の項目で失敗すること。`..` を解いてから判定すること。`path.module` を基準とする path を通し、`path.root`・`path.cwd` を基準とする path と式で組む path を失敗させること（決定15）
-- Static Analysis（リポジトリ運用機構）: ソースの所在が実在しない項目、広すぎる所在で失敗すること。symlink を解決してから判定すること（決定15）
-- Static Analysis: AWS credentials を持たずに `terraform` を実行し、検出に依存しない job が、決定11 の4つの制約を満たすこと（決定11）
-- 検査自身のテスト: 上の各検査が、違反する入力と違反しない入力の両方で検証されていること（ADR-0402 決定7-9 の規律を本検査に課す）
-- Static Analysis: 検出の context が required の宣言に在ること（決定14）
-- 整合の検査: 検出の job が required context を報告すること（ADR-0603 決定19）
-- Static Analysis: code owner の宣言が、決定14 の各対象を持つこと
-- `make infra-code-gate` の `decl` の段は、保護する入口から導いた道具・その import 先・起動の定義のファイルが code owner の宣言で覆われていることを確かめる。`go-modules-lint` は、道具の起動・ビルド・module の取得と検証の各経路が `GOWORK=off` を固定していることを確かめ、親のディレクトリに workspace を置いた fixture で、ビルドの入口が `scripts/go.mod` の依存を選ぶことを確かめる。
-- Static Analysis: 許可リストに項目を持つ言語について、対応する context が required の宣言に在ること。対応に無い言語の項目で失敗すること（決定18）
-- レビュー（機械判定できない）: 決定1-4 による判定、決定13 の各節の内容、決定19 の `user_data` の内容
+- Static Analysis (Conftest, HCL source): fails on a type not in the classification. A type that can have `user_data`, and the types decision 9 gives as examples, are classified on the side that falls under decision 5 (decision 9)
+- Static Analysis (same): detects provisioners and command execution through provider settings regardless of type. Detects them even when the value of a provider setting that can run commands cannot be resolved statically (decision 10)
+- Static Analysis (same): fails on infrastructure code not on the allowlist. Fails on infrastructure code detected for a reason the entry does not list. Fails on an entry that matches no component, and on a reason that does not match the detection of that component (decisions 12 and 15)
+- Static Analysis (repository operations substrate): the reference of an entry owned by this repository exists, its Status is `Accepted`, and it has sections with the headings of decision 13. An externally owned entry has the repository that holds the source (decisions 12-13)
+- Static Analysis (same): the paths declared as code owner targets exist (decision 14)
+- Static Analysis (Conftest, and the repository operations substrate that counts): does not succeed when the input has zero items. Errors on input it cannot interpret. The number of files read matches the number from the independent path (decision 11)
+- Static Analysis (Conftest, HCL source): reads JSON configuration and fails it as unsupported input (decision 11)
+- Static Analysis (Conftest, HCL source): fails on an entry whose component references a path not under the location, a path that cannot be determined statically, a path that points outside the repository, and an externally owned entry that references a path in the repository. Judges after resolving `..`. Passes a path based on `path.module`, and fails a path based on `path.root` or `path.cwd` and a path built from expressions (decision 15)
+- Static Analysis (repository operations substrate): fails on an entry whose source location does not exist, and on a location that is too broad. Judges after resolving symlinks (decision 15)
+- Static Analysis: a job that runs `terraform` without AWS credentials and does not depend on detection meets the four constraints of decision 11 (decision 11)
+- Tests of the checks themselves: each check above is verified with both violating and non-violating input (the discipline of ADR-0402 decisions 7-9 is imposed on this check)
+- Static Analysis: the detection context is in the required declaration (decision 14)
+- Consistency check: the detection job reports the required context (ADR-0603 decision 19)
+- Static Analysis: the code owner declaration has each target of decision 14
+- The `decl` stage of `make infra-code-gate` confirms that the tools derived from the protected entry points, what they import, and the files of the startup definitions are covered by the code owner declaration. `go-modules-lint` confirms that each path of starting the tools, building them, and fetching and verifying modules fixes `GOWORK=off`, and confirms, with a fixture that places a workspace in a parent directory, that the build entry point selects the dependencies of `scripts/go.mod`.
+- Static Analysis: for a language that has an entry on the allowlist, its mapped context is in the required declaration. Fails on an entry with a language not in the mapping (decision 18)
+- Review (cannot be judged by machine): the judgment by decisions 1-4, the content of each section of decision 13, and the content of `user_data` under decision 19
 
-## 影響
+## Consequences
 
-- コードを実行させる構成要素を持つユースケースは、許可リストの項目を伴う。本リポジトリ所有の項目は、決定13 の節を持つ ADR を伴う。
-- コンテナイメージで動く Compute のように、ソースを利用側が持つ実行基盤も、外部所有の項目を伴う。
-- 新しい型を使う変更は、分類の宣言の1行を伴い、その行は code owner による review の対象になる。
-- 検出の検査が、`terraform` を AWS credentials 付きで実行する job の前段に入る。
+- A use case that has components that make code run comes with allowlist entries. An entry owned by this repository comes with an ADR that has the sections of decision 13.
+- An execution platform whose source the consuming side holds, such as Compute that runs on a container image, also comes with an externally owned entry.
+- A change that uses a new type comes with one row in the classification declaration, and that row is subject to review by a code owner.
+- The detection check comes before the jobs that run `terraform` with AWS credentials.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 単独メンテナ体制で、code owner による review を成立させる手段が決まった場合。2人目のメンテナが加わった場合。エージェントを人と別の GitHub の主体で動かすと決めた場合（作成者と承認者が分かれ、承認の要件が単独でも成り立つ）
-- 分類の行の追加が、変更の経路を妨げるほど頻繁になった場合
-- HCL のソースから検出できない、コードを実行させる経路が見つかった場合
-- 外部所有と申告した項目に、本リポジトリで build した artifact が置かれた事例が観測された場合
+- When a means of making code owner review work under a single maintainer is decided. When a second maintainer joins. When it is decided to run agents as a GitHub principal separate from humans (the author and the approver separate, and the approval requirement holds even alone)
+- When adding classification rows becomes so frequent that it obstructs the change path
+- When a path that makes code run and cannot be detected from the HCL source is found
+- When a case is observed where an artifact built in this repository was placed in an entry declared externally owned

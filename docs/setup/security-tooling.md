@@ -160,7 +160,7 @@ make setup-security-tooling-export-check PROFILE=<security の profile>
 
 ### 3.7 既に在るメンバーアカウントを Macie のメンバーに足す
 
-security の workload root へ Macie を当てる昇格の apply の後に、1回行う（security-tooling/ADR-0403）。組織の設定の `autoEnable` は、組織に新しく加わるアカウントだけを有効にし、既に在るアカウントはメンバーにしない（Macie User Guide）。Terraform はメンバーを持たない（[security-tooling の README](../../usecases/security-tooling/README.md#macie-のメンバーを入口で足す理由)）。
+security の workload root へ Macie を当てる昇格の apply の後に、1回行う（security-tooling/ADR-0403）。組織の設定の `autoEnable` は、組織に新しく加わるアカウントだけを有効にし、既に在るアカウントはメンバーにしない（Macie User Guide）。Terraform はメンバーを持たない（[security-tooling の README](../../usecases/security-tooling/README.md#why-macie-members-are-added-through-an-entry-point)）。
 
 前提:
 
@@ -227,7 +227,7 @@ make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
 
 ### 3.11 Security Hub CSPM の費用を確かめる
 
-Security Hub CSPM の標準を組織で有効にするかを決める前に行う（[README](../../usecases/security-tooling/README.md#security-hub-cspm-の標準を有効にするか)）。読み取りだけで行う。
+Security Hub CSPM の標準を組織で有効にするかを決める前に行う（[README](../../usecases/security-tooling/README.md#whether-to-enable-security-hub-cspm-standards)）。読み取りだけで行う。
 
 1. security のアカウントの使うリージョンごとに、有効な標準を `aws securityhub get-enabled-standards` で読む。
 2. 同じアカウントとリージョンごとに、Security Hub CSPM のコンソールの Usage を読む。security check と finding の数と、無料期間の残りが出る（Security Hub User Guide）。値はそのアカウントとリージョンの分だけである。

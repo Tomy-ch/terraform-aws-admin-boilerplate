@@ -1,4 +1,4 @@
-# ADR-0102: AWS Config を全アカウントの使うリージョンで記録し、log-archive へ配信する
+# ADR-0102: Record AWS Config in the regions in use of every account, and deliver to log-archive
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -7,82 +7,82 @@
 
 ## Context
 
-Security Hub の Config.1（Critical）は、リージョンで Config が有効で、記録が有効な control の要求する resource を覆い、recorder が service-linked role を使うことを検査する。IAM のグローバルな resource の記録は1つのリージョンに限ることを勧める。CIS AWS Foundations Benchmark v3.0.0・v5.0.0 の 3.3 は、全リージョンで Config を有効にすることを求める。AWS SRA は、管理アカウントと各メンバーアカウントの、resource を持つ各リージョンで Config を有効にすることを求める。
+Security Hub's Config.1 (Critical) checks that Config is enabled in the region, that recording covers the resources that enabled controls require, and that the recorder uses the service-linked role. It recommends limiting the recording of IAM global resources to one region. Item 3.3 of the CIS AWS Foundations Benchmark v3.0.0 and v5.0.0 requires enabling Config in every region. AWS SRA requires enabling Config in each region that holds resources, in the management account and in each member account.
 
-費用の掛かる記録を置くリージョンは repository-wide/ADR-0209 (default-regions-for-regional-controls) が持ち、決定1・8 で使うリージョン（provider のリージョンと us-east-1）に限る。使うリージョンの外の要求は、メンバーの OU の SCP と管理アカウントの permission set の Deny が拒む（同 決定9）。
+repository-wide/ADR-0209 (default-regions-for-regional-controls) owns the regions where costly recording is placed, and decisions 1 and 8 of it limit them to the regions in use (the provider's region and us-east-1). Requests outside the regions in use are denied by the SCP of the member OUs and by the Deny of the management account's permission set (decision 9 of the same).
 
-customer managed の recorder は、アカウント×リージョンに1つしか作れない。配信先は、log-archive のアカウントの `audit-evidence` の Config の受けの Bucket と証跡の鍵である。Config は Object Lock の既定の保持を持つ Bucket へ配信できない（AWS Config Developer Guide「Working with the delivery channel」）ので、`audit-evidence` は受けの Bucket で Config の配信をアカウントごとの文（`config.amazonaws.com` と `aws:SourceAccount`）で受け、保管庫へ複製する（audit-evidence/ADR-0106）。
+A customer managed recorder can be created only once per account x region. The delivery destination is the Config landing Bucket of `audit-evidence` in the log-archive account and the evidence key. Config cannot deliver to a Bucket with a default Object Lock retention (AWS Config Developer Guide "Working with the delivery channel"). So `audit-evidence` receives Config delivery in the landing Bucket with a per-account statement (`config.amazonaws.com` and `aws:SourceAccount`) and replicates it to the vault (audit-evidence/ADR-0106).
 
 ## Decision
 
-1. Config の recorder・delivery channel・recorder の status・retention を、repository-wide/ADR-0209 決定8 の使うリージョン（modules/default-regions の used_by_partition）のすべてに置く。
-2. recorder は service-linked role（`AWSServiceRoleForConfig`）を使う。SLR の持ち方は account-baseline/ADR-0103 (service-linked-roles-by-arn-reference) が持つ。
-3. 記録の範囲はすべての対応する resource とし、IAM のグローバルな resource は provider のリージョン（home）でだけ記録する。記録の頻度は `CONTINUOUS` とする。範囲と頻度は入力にしない。
-4. 配信先は入力 `config_delivery`（`audit-evidence` の Config の受けの Bucket の `bucket_name` と、証跡の鍵の `kms_key_arn`）で受ける。鍵は ARN で受け、alias を受けない。
-5. 構成の履歴の保持日数は入力 `config_history_retention_days`（30 以上 2557 以下の整数）で受ける。
+1. The Config recorder, delivery channel, recorder status and retention are placed in every region in use of repository-wide/ADR-0209 decision 8 (used_by_partition of modules/default-regions).
+2. The recorder uses the service-linked role (`AWSServiceRoleForConfig`). account-baseline/ADR-0103 (service-linked-roles-by-arn-reference) owns how the SLR is held.
+3. The recording scope is all supported resources, and IAM global resources are recorded only in the provider's region (home). The recording frequency is `CONTINUOUS`. Scope and frequency are not inputs.
+4. The delivery destination is received through the input `config_delivery` (the `bucket_name` of the Config landing Bucket of `audit-evidence`, and the `kms_key_arn` of the evidence key). The key is received by ARN, not by alias.
+5. The retention days of the configuration history are received through the input `config_history_retention_days` (an integer from 30 to 2557 inclusive).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 常駐させ、使わない間は recorder を止める
+### Option A: Keep it resident, and stop the recorder while it is not used
 
-止めている間の変更は記録されず、Config.1 も満たさない。停止を拒む SCP とも両立しない。
+Changes while it is stopped are not recorded, and Config.1 is not met either. It is also incompatible with the SCP that denies stopping.
 
-### 案B: 自前の IAM role と `aws:PrincipalOrgID` で組織の1つの Bucket へ配信する（Config の文書の助言）
+### Option B: Deliver to one organization Bucket with a custom IAM role and `aws:PrincipalOrgID` (the advice of the Config documentation)
 
-Config.1 の SLR の検査で外れる。`audit-evidence` はアカウントごとの文で受けている。
+It fails the SLR check of Config.1. `audit-evidence` receives with per-account statements.
 
-### 案C: account-baseline/ADR-0101 の集合（既定で有効な 17）のすべてに置く
+### Option C: Place in every region of the set of account-baseline/ADR-0101 (the 17 enabled by default)
 
-使うリージョンの外では要求が SCP で拒まれ、記録する資源がほぼ生じない。それでも、アカウントとリージョンごとの記録の料金が掛かる。repository-wide/ADR-0209 決定1 に反する。
+Outside the regions in use, requests are denied by the SCP, and almost no resources to record arise. Even so, the per-account, per-region recording fee is charged. It contradicts repository-wide/ADR-0209 decision 1.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 中 | 高 | 高 |
-| Testability | 中 | 中 | 高 | 高 |
-| Contract Clarity | 低 | 中 | 高 | 高 |
-| Maintainability | 低 | 低（role を持つ） | 中 | 高 |
-| Scope Control | 低 | 中 | 中 | 高 |
+| Security | Low | Medium | High | High |
+| Testability | Medium | Medium | High | High |
+| Contract Clarity | Low | Medium | High | High |
+| Maintainability | Low | Low (holds a role) | Medium | High |
+| Scope Control | Low | Medium | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 記録の頻度と範囲を利用者が選ぶこと
+- Letting the user choose the recording frequency and scope
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: reference の plan で、Config の4つの型が使うリージョンの各リージョンに在り（既定で有効な集合のほかのリージョンに無く）、recorder の `role_arn` が Config の SLR の ARN の形で、status が有効で、グローバルな resource を記録する recorder がちょうど1つのリージョンであること。`config_delivery` が各リージョンの delivery channel に届くこと。provider のリージョンが集合の外にあるとき（グローバルな resource を記録する recorder が無くなるとき）と、集合が空のときに plan で落ちること
-- 保証しないこと: `env` の root の provider のリージョンがそろっていること（aggregator-check の期待は、それを前提にする）
-- 保証しないこと: 別のアカウントの Bucket へ、SLR の主体で配信が届くこと。配信された履歴が保管庫へ複製されること（audit-evidence/ADR-0106）。`config_history_retention_days` の範囲が API の受ける範囲と一致すること
+- Guaranteed: in the reference plan, the four Config types exist in each region in use (and not in the other regions of the set enabled by default), the recorder's `role_arn` has the form of the Config SLR's ARN, the status is enabled, and the recorder that records global resources is in exactly one region. `config_delivery` reaches the delivery channel of each region. The plan fails when the provider's region is outside the set (when no recorder records global resources) and when the set is empty
+- Not guaranteed: that the provider regions of the `env` roots are aligned (the expectation of aggregator-check presupposes it)
+- Not guaranteed: that delivery reaches a Bucket in another account with the SLR as the principal. That the delivered history is replicated to the vault (audit-evidence/ADR-0106). That the range of `config_history_retention_days` matches the range the API accepts
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/config-recorder/tests/` の `recorder_per_region` が、SLR の service 名、すべての resource の継続の記録、home だけのグローバルな記録、配信先、status、保持日数を確かめる。`home_region_outside` が、provider のリージョンが集合の外にあるときに recorder の precondition で plan が落ちることを、`empty_regions` が空の集合を拒むことを確かめる
-- Contract Test: `tests/contract.tftest.hcl` の `workload_account` が Config の合成と配信先を確かめる。`workload_account` が、recorder の集合が使うリージョン（`ap-northeast-1` と `us-east-1`）であることを確かめる。`tests/validation.tftest.hcl` が `config_delivery` の鍵の形と、保持日数の範囲を確かめる
-- Policy Test（`make tf-policy`）: `PLAN-ACB-01`（Config の型を1つでも持つ instance で、4つの型が `conftest/plan/decl.json` の使うリージョンの写しの各リージョンに過不足なく在る）、`PLAN-ACB-02`（`role_arn` と status）、`PLAN-ACB-03`（グローバルな記録が1つのリージョン）
+- Unit Test: `recorder_per_region` in `internal/config-recorder/tests/` confirms the SLR's service name, continuous recording of all resources, global recording only in home, the delivery destination, the status and the retention days. `home_region_outside` confirms that the plan fails on the recorder's precondition when the provider's region is outside the set, and `empty_regions` confirms that an empty set is rejected
+- Contract Test: `workload_account` in `tests/contract.tftest.hcl` confirms the Config composition and the delivery destination. `workload_account` confirms that the set of recorders is the regions in use (`ap-northeast-1` and `us-east-1`). `tests/validation.tftest.hcl` confirms the form of the key in `config_delivery` and the range of the retention days
+- Policy Test (`make tf-policy`): `PLAN-ACB-01` (in an instance that holds even one Config type, the four types exist in exactly each region of the copy of the regions in use in `conftest/plan/decl.json`, with none missing and none extra), `PLAN-ACB-02` (`role_arn` and status), `PLAN-ACB-03` (global recording in one region)
 
-## 影響
+## Consequences
 
-`audit-evidence` の `writers.config_source_accounts` に、このユースケースを呼ぶ各アカウントの ID が要る。
+`writers.config_source_accounts` of `audit-evidence` needs the ID of each account that calls this use case.
 
-## 公式推奨からの逸脱
+## Deviation from the official recommendation
 
-- 外れる推奨: CIS AWS Foundations Benchmark v3.0.0・v5.0.0 の 3.3（全リージョンで Config を有効にする）。各アカウントの、使うリージョンの外の 15 リージョン
-- 外れる理由: repository-wide/ADR-0209 決定1（費用の掛かる記録は使うリージョンだけ）。使うリージョンの外の要求は SCP と permission set の Deny が拒む（同 決定9）
-- ユースケース上の制約: 使うリージョンは provider のリージョンと us-east-1 だけである
-- 影響
-  - security: SCP の例外の主体（CI の plan・apply の role、service-linked role、管理アカウントの主体）が使うリージョンの外で作った資源の構成の履歴を持たない（repository-wide/ADR-0209 の「意図的に捨てるもの」）
-  - availability: 変わらない
-  - cost: 15 リージョンの記録の料金が掛からない
-- Config.1 と AWS SRA との関係:
-  - Config.1 は、Security Hub を使うリージョンで Config を求め、Security Hub も使うリージョンに置くので外れない
-  - AWS SRA の「each member account and AWS Region that contains the resources」は、資源を持つリージョンを使うリージョンに限ることで満たす。SCP の例外の主体（repository-wide/ADR-0209 決定9）が使うリージョンの外に作った資源は記録せず、その資源については満たさない
-- 代替案: 案C
-- 見直し条件: repository-wide/ADR-0209 の見直し条件のいずれか
+- Recommendation departed from: item 3.3 of the CIS AWS Foundations Benchmark v3.0.0 and v5.0.0 (enable Config in every region). The 15 regions outside the regions in use in each account
+- Reason: repository-wide/ADR-0209 decision 1 (costly recording only in the regions in use). Requests outside the regions in use are denied by the SCP and the Deny of the permission set (decision 9 of the same)
+- Use case constraint: the regions in use are only the provider's region and us-east-1
+- Impact
+  - security: there is no configuration history for resources that the SCP exception principals (the CI plan and apply roles, service-linked roles, management account principals) created outside the regions in use ("What is deliberately given up" of repository-wide/ADR-0209)
+  - availability: unchanged
+  - cost: the recording fee of 15 regions is not charged
+- Relation to Config.1 and AWS SRA:
+  - Config.1 requires Config in the regions where Security Hub is used, and Security Hub is also placed in the regions in use, so it does not fail
+  - "each member account and AWS Region that contains the resources" of AWS SRA is met by limiting the regions that hold resources to the regions in use. Resources that the SCP exception principals (repository-wide/ADR-0209 decision 9) created outside the regions in use are not recorded, and for those resources it is not met
+- Alternative: Option C
+- Conditions for revisiting: any of the conditions for revisiting of repository-wide/ADR-0209
 
-## 見直し条件
+## Conditions for revisiting
 
-- 上の「公式推奨からの逸脱」の見直し条件のいずれか
-- 記録の頻度や範囲を変えたい利用者が現れたとき（意味論の入力として足す）
+- Any of the conditions for revisiting in "Deviation from the official recommendation" above
+- When a user who wants to change the recording frequency or scope appears (add it as a semantic input)

@@ -149,6 +149,31 @@ type ouResource struct {
 // readOUHierarchy は、OU の resource の名前と OU の名前から、Root からその OU までの OU の名前の並びへの写像を作る。
 // parent_id は local.root_id（Root の直下）か、別の OU の resource の参照でなければならない。
 func readOUHierarchy(body *hclsyntax.Body) (map[string]map[string][]string, error) {
+	resources, err := readOUResources(body)
+	if err != nil {
+		return nil, err
+	}
+
+	hierarchy := map[string]map[string][]string{}
+
+	for name, r := range resources {
+		parents, err := resolveOUParents(resources, name, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		hierarchy[name] = map[string][]string{}
+		for _, ou := range r.names {
+			hierarchy[name][ou] = append(slices.Clone(parents), ou)
+		}
+	}
+
+	return hierarchy, nil
+}
+
+// readOUResources は、OU の resource の名前から、その for_each の OU の名前と parent_id の式への写像を返す。
+// OU の resource が1つも無いか、for_each か parent_id が読めなければ errOUShape。
+func readOUResources(body *hclsyntax.Body) (map[string]ouResource, error) {
 	resources := map[string]ouResource{}
 
 	for _, b := range body.Blocks {
@@ -173,59 +198,45 @@ func readOUHierarchy(body *hclsyntax.Body) (map[string]map[string][]string, erro
 		return nil, xerrors.Wrap(errOUShape, ouResourceType+" がありません")
 	}
 
-	hierarchy := map[string]map[string][]string{}
+	return resources, nil
+}
 
-	var resolve func(name string, seen []string) ([]string, error)
-
-	resolve = func(name string, seen []string) ([]string, error) {
-		if slices.Contains(seen, name) {
-			return nil, xerrors.Wrap(errOUShape, "parent_id が循環しています: "+strings.Join(append(seen, name), " → "))
-		}
-
-		r, ok := resources[name]
-		if !ok {
-			return nil, xerrors.Wrap(errOUShape, ouResourceType+"."+name+" がありません")
-		}
-
-		st, ok := r.parent.(*hclsyntax.ScopeTraversalExpr)
-		if !ok {
-			return nil, xerrors.Wrap(errOUShape, name+" の parent_id が参照ではありません")
-		}
-
-		if isRootRef(st.Traversal) {
-			return nil, nil
-		}
-
-		parentRes, ou, err := ouRef(st.Traversal)
-		if err != nil {
-			return nil, xerrors.Wrap(errOUShape, name+" の parent_id: "+err.Error())
-		}
-
-		above, err := resolve(parentRes, append(seen, name))
-		if err != nil {
-			return nil, err
-		}
-
-		if !slices.Contains(resources[parentRes].names, ou) {
-			return nil, xerrors.Wrap(errOUShape, name+" の親 "+ou+" が "+parentRes+" の for_each にありません")
-		}
-
-		return append(slices.Clone(above), ou), nil
+// resolveOUParents は、OU の resource name の親を Root から順にたどった OU の名前の並びを返す（Root の直下なら空）。
+// seen は、たどってきた resource の名前で、循環を検出する。
+func resolveOUParents(resources map[string]ouResource, name string, seen []string) ([]string, error) {
+	if slices.Contains(seen, name) {
+		return nil, xerrors.Wrap(errOUShape, "parent_id が循環しています: "+strings.Join(append(seen, name), " → "))
 	}
 
-	for name, r := range resources {
-		parents, err := resolve(name, nil)
-		if err != nil {
-			return nil, err
-		}
-
-		hierarchy[name] = map[string][]string{}
-		for _, ou := range r.names {
-			hierarchy[name][ou] = append(slices.Clone(parents), ou)
-		}
+	r, ok := resources[name]
+	if !ok {
+		return nil, xerrors.Wrap(errOUShape, ouResourceType+"."+name+" がありません")
 	}
 
-	return hierarchy, nil
+	st, ok := r.parent.(*hclsyntax.ScopeTraversalExpr)
+	if !ok {
+		return nil, xerrors.Wrap(errOUShape, name+" の parent_id が参照ではありません")
+	}
+
+	if isRootRef(st.Traversal) {
+		return nil, nil
+	}
+
+	parentRes, ou, err := ouRef(st.Traversal)
+	if err != nil {
+		return nil, xerrors.Wrap(errOUShape, name+" の parent_id: "+err.Error())
+	}
+
+	above, err := resolveOUParents(resources, parentRes, append(seen, name))
+	if err != nil {
+		return nil, err
+	}
+
+	if !slices.Contains(resources[parentRes].names, ou) {
+		return nil, xerrors.Wrap(errOUShape, name+" の親 "+ou+" が "+parentRes+" の for_each にありません")
+	}
+
+	return append(slices.Clone(above), ou), nil
 }
 
 func isRootRef(tr hcl.Traversal) bool {

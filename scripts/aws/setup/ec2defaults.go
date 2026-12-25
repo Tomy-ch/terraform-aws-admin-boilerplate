@@ -214,33 +214,60 @@ func checkEc2Defaults(o options, c *client, w io.Writer, org organization) error
 		}
 	}
 
-	judged, ngs := 0, 0
-
-	for _, region := range regions {
-		for _, get := range gets {
-			state, err := readEc2DefaultsState(c, region, get.read)
-			if err != nil {
-				return err
-			}
-
-			for _, item := range get.items {
-				same, line, err := judgeEc2DefaultsItem(region, item, state)
-				if err != nil {
-					return err
-				}
-
-				r.check(same, line)
-
-				judged++
-
-				if !same {
-					ngs++
-				}
-			}
-		}
+	judged, ngs, err := judgeEc2Defaults(c, r, regions, gets)
+	if err != nil {
+		return err
 	}
 
 	fmt.Fprintf(w, "# 判定した組: %d（リージョン %d × 課す項目 %d）、❌ %d\n", judged, len(regions), len(want), ngs)
 
 	return r.result()
+}
+
+// judgeEc2Defaults は、regions のそれぞれで gets の読み取りをして、各項目の判定を r の行にし、判定した組の数と ❌ の数を
+// 返す。読み取りか判定が落ちれば、そこで止めてその誤りを返す。
+func judgeEc2Defaults(c *client, r *report, regions []string, gets []ec2DefaultsGet) (int, int, error) {
+	judged, ngs := 0, 0
+
+	for _, region := range regions {
+		for _, get := range gets {
+			n, bad, err := judgeEc2DefaultsGet(c, r, region, get)
+			if err != nil {
+				return 0, 0, err
+			}
+
+			judged += n
+			ngs += bad
+		}
+	}
+
+	return judged, ngs, nil
+}
+
+// judgeEc2DefaultsGet は、region で get の読み取りをして、その項目のそれぞれの判定を r の行にし、判定した項目の数と ❌ の数を
+// 返す。読み取りか判定が落ちれば、そこで止めてその誤りを返す。
+func judgeEc2DefaultsGet(c *client, r *report, region string, get ec2DefaultsGet) (int, int, error) {
+	state, err := readEc2DefaultsState(c, region, get.read)
+	if err != nil {
+		return 0, 0, err
+	}
+
+	judged, ngs := 0, 0
+
+	for _, item := range get.items {
+		same, line, err := judgeEc2DefaultsItem(region, item, state)
+		if err != nil {
+			return 0, 0, err
+		}
+
+		r.check(same, line)
+
+		judged++
+
+		if !same {
+			ngs++
+		}
+	}
+
+	return judged, ngs, nil
 }

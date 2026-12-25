@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const header = "    | resource type | 属性 | 発火側が行う操作 |\n    | --- | --- | --- |\n"
+const header = "    | resource type | Attribute | Operation the triggering side performs |\n    | --- | --- | --- |\n"
 
 func doc(rows ...string) string {
 	return "## Decision\n\n20. 次の一覧に限る。\n\n" + header + strings.Join(rows, "") + "\n    後の段落。\n"
@@ -67,7 +67,7 @@ func TestParse(t *testing.T) {
 			"本文が空":                            {"", ErrNoTable},
 			"表が2つある":                          {doc(rowECS) + "\n" + doc(rowOrg), ErrNoTable},
 			"表が0行":                            {doc(), ErrEmpty},
-			"区切りの行が無い":                        {"    | resource type | 属性 | 発火側が行う操作 |\n" + rowECS, ErrMalformed},
+			"区切りの行が無い":                        {"    | resource type | Attribute | Operation the triggering side performs |\n" + rowECS, ErrMalformed},
 			"列が2つしかない":                        {doc("    | `aws_ecs_service` | `task_definition` |\n"), ErrMalformed},
 			"resource type が inline code でない": {doc("    | aws_ecs_service | `task_definition` | x |\n"), ErrMalformed},
 			"属性が inline code でない":             {doc("    | `aws_ecs_service` | task_definition | x |\n"), ErrMalformed},
@@ -78,8 +78,8 @@ func TestParse(t *testing.T) {
 			"組が重複する":                          {doc(rowECS, rowECS), ErrMalformed},
 			"HTML コメントが閉じない":                  {"<!--\n" + doc(rowECS), ErrMalformed},
 			"表の途中で行が | で始まらない":                {doc(rowECS, "    `aws_x` | `y` | z |\n", rowOrg), ErrMalformed},
-			"見出しの列名が違う":                       {strings.Replace(doc(rowECS), "| 属性 |", "| 属性名 |", 1), ErrNoTable},
-			"見出しに列が足されている":                    {strings.Replace(doc(rowECS), "| 発火側が行う操作 |", "| 発火側が行う操作 | 備考 |", 1), ErrNoTable},
+			"見出しの列名が違う":                       {strings.Replace(doc(rowECS), "| Attribute |", "| Attribute name |", 1), ErrNoTable},
+			"見出しに列が足されている":                    {strings.Replace(doc(rowECS), "| Operation the triggering side performs |", "| Operation the triggering side performs | Notes |", 1), ErrNoTable},
 		} {
 			t.Run(name+"なら失敗する", func(t *testing.T) {
 				t.Parallel()

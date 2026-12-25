@@ -300,7 +300,7 @@ func dnssecKeyChecks(c *client, arn string) ([]keyCheck, error) {
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptionalIn(usEast1Region, kmsNotFoundCode, &resp, "kms", "describe-key", "--key-id", arn)
+	found, err := c.readOptionalIn(usEast1Region, kmsNotFoundCode, &resp, "kms", "describe-key", flagKeyID, arn)
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +524,7 @@ func readRegistrar(c *client, domain string) (registrarDomain, error) {
 		DnssecKeys []registrarKey `json:"DnssecKeys"`
 	}
 
-	err := c.readIn(usEast1Region, &resp, "route53domains", "get-domain-detail", "--domain-name", domain)
+	err := c.readIn(usEast1Region, &resp, "route53domains", "get-domain-detail", flagDomainName, domain)
 	if xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), notRegisteredCode) {
 		return registrarDomain{}, xerrors.Wrap(errPrecondition, "ドメイン "+domain+" はこのアカウントの Route 53 Domains に無いか、名前が正しくありません（"+err.Error()+
 			"）。ほかの registrar では手順書 3.4 の手で行う手順で登録します")
@@ -633,7 +633,7 @@ func updateRegistrarNS(o options, c *client, t *terminal) error {
 		return err
 	}
 
-	args := []string{"route53domains", "update-domain-nameservers", "--domain-name", o.zone, "--nameservers"}
+	args := []string{"route53domains", "update-domain-nameservers", flagDomainName, o.zone, "--nameservers"}
 	for _, n := range ns {
 		args = append(args, "Name="+n)
 	}
@@ -725,7 +725,7 @@ func associateRegistrarDS(o options, c *client, t *terminal) error {
 		return err
 	}
 
-	if err := c.writeIn(usEast1Region, "route53domains", "associate-delegation-signer-to-domain", "--domain-name", o.zone, "--signing-attributes", string(attrs)); err != nil {
+	if err := c.writeIn(usEast1Region, "route53domains", "associate-delegation-signer-to-domain", flagDomainName, o.zone, "--signing-attributes", string(attrs)); err != nil {
 		return err
 	}
 

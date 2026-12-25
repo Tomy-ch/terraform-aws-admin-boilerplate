@@ -50,7 +50,7 @@ func readMacieRegions(o options) ([]string, error) {
 	// count や for_each を持つ module は、置かれないことがあり、読んだ集合が組織の設定を置くリージョンと限らない。
 	for _, meta := range []string{"count", "for_each"} {
 		if _, ok := module.Body.Attributes[meta]; ok {
-			return nil, xerrors.Wrap(errDeclShape, "module "+macieModule+" が "+meta+" を持ちます")
+			return nil, xerrors.Wrap(errDeclShape, moduleSubject+macieModule+" が "+meta+" を持ちます")
 		}
 	}
 
@@ -80,7 +80,7 @@ func readMacieRegions(o options) ([]string, error) {
 
 	out := slices.Clone(regions["aws"])
 	if len(out) == 0 {
-		return nil, xerrors.Wrap(errDeclShape, "module "+macieModule+" の "+macieRegionsVariable+" に aws の集合がありません")
+		return nil, xerrors.Wrap(errDeclShape, moduleSubject+macieModule+" の "+macieRegionsVariable+" に aws の集合がありません")
 	}
 
 	slices.Sort(out)

@@ -270,14 +270,7 @@ func disableRetiredRegions(o options, c *client, t *terminal) error {
 		fmt.Fprintln(t.out, "  "+describeRetired(s))
 	}
 
-	// 消す候補は、確認の前に finding が 0 件だった detector だけ。確認の後に読み直して 0 件になっても、候補に足さない。
-	for _, s := range states {
-		for _, id := range s.detectors {
-			if n := s.findings[id]; n > 0 {
-				fmt.Fprintf(t.out, "  %s: detector の finding が %d 件あるので消しません（読んでから決める）\n", s.region, n)
-			}
-		}
-	}
+	printRetiredFindings(t.out, states)
 
 	pending := slices.DeleteFunc(slices.Clone(states), retiredRegion.clean)
 	if len(pending) == 0 {
@@ -295,27 +288,7 @@ func disableRetiredRegions(o options, c *client, t *terminal) error {
 	r := newReport(t.out, "使うリージョンの外の GuardDuty と Security Hub を止める")
 
 	for _, s := range pending {
-		for _, id := range s.detectors {
-			if s.findings[id] > 0 {
-				r.ng(fmt.Sprintf("%s: GuardDuty の detector を消していない（finding %d 件。読んでから決める）", s.region, s.findings[id]))
-
-				continue
-			}
-
-			stopDetector(c, r, s.region, id)
-		}
-
-		if !s.hub {
-			continue
-		}
-
-		if err := c.writeIn(s.region, "securityhub", "disable-security-hub"); err != nil {
-			r.ng(s.region + ": Security Hub を無効にできない（" + quietAWS("securityhub disable-security-hub", err).Error() + "）")
-
-			continue
-		}
-
-		r.check(true, s.region+": Security Hub を無効にした")
+		stopRetiredRegion(c, r, s)
 	}
 
 	for _, s := range pending {
@@ -330,4 +303,41 @@ func disableRetiredRegions(o options, c *client, t *terminal) error {
 	}
 
 	return r.result()
+}
+
+// printRetiredFindings は、finding の在る detector を、消さないものとして出す。消す候補は、確認の前に finding が 0 件だった
+// detector だけで、確認の後に読み直して 0 件になっても、候補に足さない。
+func printRetiredFindings(w io.Writer, states []retiredRegion) {
+	for _, s := range states {
+		for _, id := range s.detectors {
+			if n := s.findings[id]; n > 0 {
+				fmt.Fprintf(w, "  %s: detector の finding が %d 件あるので消しません（読んでから決める）\n", s.region, n)
+			}
+		}
+	}
+}
+
+// stopRetiredRegion は、リージョン s の、finding の無い detector を消し、有効な Security Hub を無効にして、それぞれを r の行にする。
+func stopRetiredRegion(c *client, r *report, s retiredRegion) {
+	for _, id := range s.detectors {
+		if s.findings[id] > 0 {
+			r.ng(fmt.Sprintf("%s: GuardDuty の detector を消していない（finding %d 件。読んでから決める）", s.region, s.findings[id]))
+
+			continue
+		}
+
+		stopDetector(c, r, s.region, id)
+	}
+
+	if !s.hub {
+		return
+	}
+
+	if err := c.writeIn(s.region, "securityhub", "disable-security-hub"); err != nil {
+		r.ng(s.region + ": Security Hub を無効にできない（" + quietAWS("securityhub disable-security-hub", err).Error() + "）")
+
+		return
+	}
+
+	r.check(true, s.region+": Security Hub を無効にした")
 }

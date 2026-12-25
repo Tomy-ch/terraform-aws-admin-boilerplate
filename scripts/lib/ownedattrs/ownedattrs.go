@@ -20,7 +20,7 @@ import (
 // File は一覧を持つ ADR の、リポジトリの直下からのパスです。
 const File = "docs/adr/0601-change-delivery-path.md"
 
-const headerRow = "| resource type | 属性 | 発火側が行う操作 |"
+const headerRow = "| resource type | Attribute | Operation the triggering side performs |"
 
 var (
 	separatorRow = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|){3}$`)

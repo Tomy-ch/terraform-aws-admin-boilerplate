@@ -1,18 +1,18 @@
 # closed-loop
 
-エージェントの作業の観測の循環（[ADR-0703](../../docs/adr/0703-closed-loop-feedback.md)）の設定です。決定は ADR が、送出の本体は [`scripts/agent/closed-loop`](../../scripts/agent/closed-loop/main.go) と [`scripts/lib/closedloop`](../../scripts/lib/closedloop/window.go) が持ちます。
+Configuration for the observation loop of agent work ([ADR-0703](../../docs/adr/0703-closed-loop-feedback.md)). The decisions are owned by the ADR, and the sending itself by [`scripts/agent/closed-loop`](../../scripts/agent/closed-loop/main.go) and [`scripts/lib/closedloop`](../../scripts/lib/closedloop/window.go).
 
-`config.json` の欄:
+Fields of `config.json`:
 
-| 欄 | 意味 |
+| Field | Meaning |
 | --- | --- |
-| `marks` | スキルと post-commit が打刻してよい段の名前の閉じた一覧（決定7）。Feedback Issue の本文の段の並びもこの順 |
-| `rules` | 分類の規則。件数 `signal`（`toolFailures`・`interrupts`）が `min` 以上の窓に `label` を付ける。label は `feedback/` で始まる |
+| `marks` | Closed list of the stage names that skills and post-commit may stamp (decision 7). The order of stages in a Feedback Issue body also follows this order |
+| `rules` | Classification rules. A window whose count `signal` (`toolFailures`, `interrupts`) is `min` or more gets `label`. A label starts with `feedback/` |
 
-送り先に `rules` の label が無ければ、その label を付けずに送ります。`feedback` の label が無ければ何も送りません（決定16）。label を作るのは人です。
+If the destination does not have a `rules` label, the issue is sent without that label. If the destination does not have the `feedback` label, nothing is sent (decision 16). Humans create labels.
 
-打刻と送出の待ちは、その worktree の `tmp/closed-loop/` に在ります（決定8）。送る予定の本文は `make closed-loop-report` で見られます。
+Stamps and the send queue are in the worktree's `tmp/closed-loop/` (decision 8). The body to be sent can be viewed with `make closed-loop-report`.
 
-段の打刻は、その worktree のいまの窓（最後に開いた窓）に入ります。同じ worktree で2つの session を並べて走らせると、片方のスキルや commit の打刻がもう片方の窓に入ることがあります。窓ごとの打刻を正しく分けたいときは、session ごとに worktree を分けてください。
+A stage stamp goes into the worktree's current window (the last window opened). If two sessions run side by side in the same worktree, a skill or commit stamp from one can go into the other's window. To keep stamps correctly separated per window, use a separate worktree per session.
 
-週次の集計（`make closed-loop-weekly`）は、閉じてから14日が経った close ごとに、その14日の間に同じ分類の Issue が作られたかを数えます。close は Issue ごとの最後の close だけを見ます（開き直して閉じ直した前の close は数えません）。設定の `rules` に無い `feedback/` の label は「設定に無い分類」にまとめ、label の名前は出しません。
+The weekly aggregation (`make closed-loop-weekly`) counts, for each close at least 14 days old, whether an Issue of the same classification was created within those 14 days. Only the last close of each Issue is considered (an earlier close before a reopen and re-close is not counted). `feedback/` labels not in the configuration's `rules` are grouped as "classification not in the configuration", and label names are not output.

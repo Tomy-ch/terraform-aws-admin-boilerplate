@@ -1,4 +1,4 @@
-# ADR-0202: 内部のAWS resource構成を実装詳細として扱う
+# ADR-0202: Treat the internal AWS resource layout as an implementation detail
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,109 +7,109 @@
 
 ## Context
 
-利用者が「moduleがどのresourceを何個作るか」に依存し始めると、次の変更がすべて破壊的変更になる。
+Once users start depending on "which resources a module creates and how many", every one of the following changes becomes a breaking change.
 
-- AWSの推奨構成の変更
-- Providerにおけるresourceの分割・統合・置換
-- 同一機能を実現する別AWS機構への移行
-- 内部的なresource分割によるリファクタリング
+- A change to AWS's recommended configuration
+- Splitting, merging or replacing resources in the Provider
+- Moving to a different AWS mechanism that achieves the same function
+- Refactoring by splitting resources internally
 
-本リポジトリは公式推奨の変化をboilerplate内部で吸収することを方針としている（ADR-0207）。そのためには、内部構成が公開契約に含まれないことを明示的に決めておく必要がある。
+This repository's policy is to absorb changes in the official recommendation inside the boilerplate (ADR-0207). That requires deciding explicitly that the internal layout is not part of the public contract.
 
-一方で、Terraformにはstateという実務上の制約がある。内部resourceのaddressが変わると、利用者のstateには破壊と再作成が生じ得る。「実装詳細である」ことと「利用者に影響がない」ことは同義ではない。この差を埋める手段も併せて決める必要がある。
+On the other hand, Terraform has a practical constraint: state. When the address of an internal resource changes, the user's state can see destruction and re-creation. "Being an implementation detail" and "having no effect on the user" are not the same thing. The means of closing this gap must be decided too.
 
 ## Decision
 
-### 公開契約の定義
+### Definition of the public contract
 
-1. 公開契約は以下に限る。
+1. The public contract is limited to the following.
 
-   - 公開variableの名前・型・意味・既定値（ADR-0201、ADR-0203）
-   - 公開outputの名前・型・意味（ADR-0201）
-   - ユースケースが宣言する機能と性質（ネットワーク境界、可用性、observability、セキュリティのinvariant）
-   - supported / unsupported の宣言（ADR-0102）
+   - The name, type, meaning and default value of public variables (ADR-0201, ADR-0203)
+   - The name, type and meaning of public outputs (ADR-0201)
+   - The functions and properties a use case declares (network boundary, availability, observability, security invariants)
+   - The supported / unsupported declaration (ADR-0102)
 
-2. 以下は公開契約に含めない。
+2. The following are not part of the public contract.
 
-   - 内部AWS resourceの種類・個数
-   - 内部resourceのTerraform address
-   - 内部resourceの物理名（AWS上の名前）のうち、outputとして公開していないもの
-   - 内部で利用するProvider機能の選択
+   - The kind and number of internal AWS resources
+   - The Terraform address of internal resources
+   - The physical names (names on AWS) of internal resources, except the names exposed as outputs
+   - The choice of Provider features used internally
 
-3. ユースケースが契約するのは「Private Subnetで稼働し、ロードバランサ経由で公開され、指定されたobservability backendへtelemetryを送る」といった性質であり、「`aws_ecs_service` が1つ、`aws_security_group` が2つ、`aws_cloudwatch_log_group` が1つ」という構成ではない。
+3. What a use case contracts is a property such as "runs in a Private Subnet, is exposed through a load balancer, and sends telemetry to the specified observability backend", not a layout such as "one `aws_ecs_service`, two `aws_security_group`, one `aws_cloudwatch_log_group`".
 
-### 破壊的変更の定義
+### Definition of a breaking change
 
-4. 以下を破壊的変更（major）とする。
+4. The following are breaking changes (major).
 
-   - 公開variableの削除、型変更、意味変更、既定値の意味を変える変更
-   - 公開outputの削除、型変更、意味変更
-   - security invariantの緩和
-   - supported ユースケースまたはsupported構成の削除
-   - 利用者の入力変更なしには適用できない変更
+   - Removing a public variable, changing its type, changing its meaning, or a change that changes the meaning of its default value
+   - Removing a public output, changing its type, or changing its meaning
+   - Relaxing a security invariant
+   - Removing a supported use case or a supported configuration
+   - A change that cannot be applied without a change to the user's input
 
-5. 以下は破壊的変更としない。
+5. The following are not breaking changes.
 
-   - 公開契約を変えない内部resource構成の変更
-   - 内部resource addressの変更
-   - 公開契約を変えないdefault値の変更（公式推奨の更新に伴うもの、ADR-0207）
+   - A change to the internal resource layout that does not change the public contract
+   - A change to an internal resource address
+   - A change to a default value that does not change the public contract (one that follows an update of the official recommendation, ADR-0207)
 
-### state移行
+### State migration
 
-6. 内部resource addressの変更は、`moved` block等の移行手段を同一変更内で提供することを必須とする。移行手段を提供できない変更は、破壊的変更として扱う。
-7. 利用者による `terraform state` 直接操作、targeted apply、内部resourceの `import` を前提としない。これらを前提とする運用手順をドキュメント化しない。本リポジトリ自身が env の root に置く `import` block は、利用者による import に当たらない。対象は bootstrap の段2（[ADR-0602](0602-bootstrap-and-ci-authentication.md)（bootstrapをCLIとimportで立ち上げ、CI認証をOIDCとする）決定6）と、アカウント間の所有の移転（[ADR-0604](0604-state-split-by-apply-role.md)（state を apply する role ごとに分け、env ごとに identity と workload の2つの root とする）決定6）と、サービスの委任管理者の指定によって AWS がその委任管理者のアカウントに作った構成物を、その委任管理者の root が初回に取り込むことに限る。最後のものは、Terraform が作れば既に在るものと衝突し、取り込まずに置けば drift の検出が及ばないからである。
-8. resourceの置換（replace）が避けられない変更は、それ自体が公開契約を変えなくても、影響と移行手順を明示したうえでminor以上の変更として扱う。
+6. A change to an internal resource address must provide a migration means, such as a `moved` block, within the same change. A change that cannot provide a migration means is treated as a breaking change.
+7. Direct `terraform state` operations by the user, targeted apply, and `import` of internal resources are not assumed. Operating procedures that assume them are not documented. An `import` block this repository itself places in an env root is not an import by the user. Its targets are limited to stage 2 of bootstrap ([ADR-0602](0602-bootstrap-and-ci-authentication.md) (Bootstrap with the CLI and import, and authenticate CI with OIDC) decision 6), the transfer of ownership between accounts ([ADR-0604](0604-state-split-by-apply-role.md) (Split state per applying role, with two roots per env: identity and workload) decision 6), and the first-time import, by a delegated administrator's root, of the constructs AWS created in that delegated administrator's account because of the designation of a service's delegated administrator. The reason for the last is that if Terraform created them they would collide with what already exists, and if they were left without import, drift detection would not reach them.
+8. A change where replacing a resource (replace) is unavoidable is treated as a change of minor or above, with its impact and migration procedure stated, even if it does not itself change the public contract.
 
-### 物理名
+### Physical names
 
-9. 内部resourceの物理名は、boilerplateが決定する命名規則に従って生成する。命名規則そのものを利用者が制御する入力は公開しない。
-10. 命名規則の変更はresource置換を伴うため、決定8に従う。
+9. The physical names of internal resources are generated by a naming convention the boilerplate decides. No input that lets the user control the naming convention itself is exposed.
+10. A change to the naming convention involves resource replacement, so it follows decision 8.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 内部resource構成を公開契約に含める
+### Option A: Include the internal resource layout in the public contract
 
-利用者はaddressを前提とした運用（targeted apply、state操作、resource単位の監視設定）が可能になる。ただしAWSの推奨構成やProviderの進化に追従できなくなり、ADR-0207と両立しない。
+The user can operate on the assumption of addresses (targeted apply, state operations, monitoring settings per resource). But it can no longer follow AWS's recommended configuration or the evolution of the Provider, and it is incompatible with ADR-0207.
 
-### 案B: 実装詳細と宣言するが、state移行手段は提供しない
+### Option B: Declare it an implementation detail, but provide no state migration means
 
-宣言としては最も単純だが、実際には利用者環境で破壊と再作成が発生し、宣言が運用実態と乖離する。「実装詳細である」という主張が信頼されなくなる。
+The simplest as a declaration, but in practice destruction and re-creation happen in the user's environment, and the declaration diverges from operational reality. The claim "it is an implementation detail" stops being trusted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: 構成を契約化 | 案B: 移行手段なし | 採用案: 実装詳細 + 移行提供 |
+| Axis | Option A: layout as contract | Option B: no migration means | Adopted: implementation detail + migration provided |
 | --- | --- | --- | --- |
-| Security | 中 | 中 | 高（構成変更で改善を適用可能） |
-| Upgradeability | 低 | 中（宣言上は高、実態は低） | 高 |
-| Maintainability | 低 | 中 | 高 |
-| Contract Clarity | 中 | 低（契約と実態が乖離） | 高 |
-| Reproducibility | 中 | 低 | 高 |
-| Testability | 中 | 中 | 高（契約をsnapshot検証可能） |
+| Security | Medium | Medium | High (improvements can be applied by changing the layout) |
+| Upgradeability | Low | Medium (high as declared, low in reality) | High |
+| Maintainability | Low | Medium | High |
+| Contract Clarity | Medium | Low (contract and reality diverge) | High |
+| Reproducibility | Medium | Low | High |
+| Testability | Medium | Medium | High (the contract can be verified by snapshot) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 利用者によるresource address前提の運用（targeted apply、state直接操作、内部resourceのimport）
-- 内部resource構成の安定性に対する期待
-- 内部resource物理名を利用者が決定できること
+- Operations by the user that assume resource addresses (targeted apply, direct state operations, import of internal resources)
+- The expectation that the internal resource layout is stable
+- The user deciding the physical names of internal resources
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 公開契約（決定1）の安定性、内部構成変更時の移行手段の提供
-- 保証しないこと: 内部resourceの構成・address・物理名の安定性
+- Guaranteed: the stability of the public contract (decision 1), and the provision of a migration means when the internal layout changes
+- Not guaranteed: the stability of the layout, addresses and physical names of internal resources
 
-## 検証方法
+## Verification
 
-- Contract Test: 公開variable / outputのschemaをsnapshotとして固定し、差分を破壊的変更判定のトリガーとする。
-- Unit Test: 内部構成を変更した際も、ユースケースが宣言する性質（ネットワーク境界、権限、telemetry送信先）がplanレベルで維持されることを検証する。
-- Static Analysis（`make moved-check`）: Pull Request・線の検証・定期の検証の木で、検査する commit の最初の親の木と比べ、`usecases`・`modules`・`env` の `resource` と `module` の宣言（block の単位）のうち、前に在って後に無いもののそれぞれに、その宣言を `from` に名指す `moved` か `removed` の block が、同じ module か、それを呼ぶ module（呼び出しの名前を前に足した address）に在ることを求める。`for_each`・`count` の key の集合の変更（宣言が同じで instance の key だけが変わるもの）と、`data` と、`tests`・`reference` の木は見ない。
+- Contract Test: fix the schema of public variables / outputs as a snapshot, and use its diff as the trigger for judging a breaking change.
+- Unit Test: verify at the plan level that, even when the internal layout changes, the properties a use case declares (network boundary, permissions, telemetry destination) are kept.
+- Static Analysis (`make moved-check`): on the trees of Pull Requests, line verification and scheduled verification, compare with the tree of the first parent of the commit being checked. For each `resource` and `module` declaration (per block) in `usecases`, `modules` and `env` that existed before and does not exist after, require a `moved` or `removed` block that names that declaration as `from`, in the same module or in a module that calls it (the address with the call's name prefixed). It does not look at changes to the set of `for_each` / `count` keys (the declaration is the same and only the instance keys change), at `data`, or at the `tests` and `reference` trees.
 
-## 影響
+## Consequences
 
-- 内部リファクタリングの自由度が確保される。
-- 変更時のレビュー観点が「resourceが変わったか」ではなく「公開契約が変わったか」になる。
-- 移行手段の提供が実装コストとして常時発生する。
+- Freedom for internal refactoring is secured.
+- The review point on a change becomes "did the public contract change", not "did the resources change".
+- Providing migration means is a constant implementation cost.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 移行手段では吸収できない構成変更が反復して必要になった場合
-- Terraform側のstate移行機能に、本ADRの前提を変える変更があった場合
+- When layout changes that migration means cannot absorb become repeatedly necessary
+- When Terraform's state migration features change in a way that alters this ADR's premises
