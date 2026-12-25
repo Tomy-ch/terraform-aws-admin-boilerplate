@@ -48,7 +48,7 @@ The record input becomes a pass-through of the Provider representation (reposito
 
 ## Consequences
 
-- When a replacement of a child zone is let through with an allow declaration, re-copy the prd `delegations` in the same change.
+- When a replacement of a child zone is let through with an allow declaration, remove that child from the prd `delegations` and apply before the replacement is applied, and re-copy the outputs after the new zone is applied (docs/setup/dns-zone.md).
 
 ## Conditions for revisiting
 

@@ -144,6 +144,7 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
 - Unit Test（`scripts/aws/tf-local`）: 管理アカウントの identity root にそのメンバーを手放す `removed` block が在るとき、メンバーアカウントの identity root の plan の入口が、集合のどれかのリージョンの既定の VPC、読めないリージョン、読んだリージョンの数の不足で失敗し、手放す `removed` block が無ければ EC2 を読まないこと（決定6）
 
 - Policy Test（払い出しを持つ use-case の Policy Test）: reference の plan で、サービス基盤のリポジトリの CI の4つの role のそれぞれに付ける boundary が、本リポジトリの3つの Bucket とその object、2つの鍵の ARN を対象とする操作を拒否し、4つの role にそれぞれの boundary が付くこと。本リポジトリの CI の role の権限に、払い出した Bucket の object の読み書きと払い出した鍵の復号が無く、払い出した state の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと。本リポジトリの state の鍵の Key Policy が、サービス基盤のリポジトリの CI の role に暗号の操作を許さないこと（決定16）
+- Policy Test（`plan.deployment_identity_apply_role` の `PLAN-APPLY-03`、`plan.deployment_identity_plan_role` の `PLAN-ROLE-07`、`plan.deployment_identity_apply_identity_output` の `PLAN-AIO-07`）: 上の項の、本リポジトリの CI の role の権限に払い出した Bucket の object の読み書きが無いことを、apply の role・plan の role・apply-identity の role のそれぞれで見る（決定16）
 - Unit Test（払い出しを持つ use-case）: 払い出しの資源を dev・stg・prd の identity root だけが持ち、管理・security・log-archive の identity root が持たないこと。6つの identity root が同じ usecase を呼ぶので、root ごとに資源の有無を見る（決定14-15）
 - 実環境の受け入れ（dev。未配線）: サービス基盤のリポジトリの実際の role で、本リポジトリの state の読み取りと統制の構成物の変更が拒まれること（決定16）
 
