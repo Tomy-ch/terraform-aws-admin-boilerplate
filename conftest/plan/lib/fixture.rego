@@ -59,28 +59,34 @@ service_bucket(m, after) := {
 service_buckets := [service_bucket(m, {"arn": sprintf("arn:aws:s3:::%s", [n]), "bucket": n}) | some m, n in service_bucket_names]
 
 # PLAN-ROLE-07 と PLAN-AIO-07 が共有するケース。払い出した Bucket の object に当たりうる Resource と、当たらない Resource。
-service_object_resources := [
-	"arn:aws:s3",
-	"arn:aws:s3:",
-	"arn:aws:s3::",
-	"arn:aws",
-	"arn:aws:s3:*",
-	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate",
-	"arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*",
-	"arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*",
-	"*",
-	"arn:aws:s3:::*",
-	"arn:aws:s3:::*/*",
-	"arn:aws:s3:::tabp-svc-*/*",
-	"arn:aws:s3:::tabp-*",
-	"arn:aws:s3:::*-tfstate-*/x",
-	"arn:*:s3:::tabp-svc-dev-tfplan-*",
-	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-a?/*",
-	"arn:aws:s3:::${aws:PrincipalTag/bucket}/*",
-	"arn:aws:s3:::tabp-svc-${aws:PrincipalTag/env}-tfstate-123456789012-ap-northeast-1-an/x",
-	"arn:${aws:partition}:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/x",
-	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an${aws:username}",
-]
+service_bucket_arn(m) := sprintf("arn:aws:s3:::%s", [service_bucket_names[m]])
+
+all_service_buckets := ["s3", "plan_output", "apply_output"]
+
+# 当たりうる Resource と、それが当たる Bucket（service_bucket_names の key）。IAM の * と ? は "/" と ":" も越え、policy 変数は
+# 任意の文字列と読み、欄の足りない ARN は * で補う。
+service_object_reaches := {
+	"arn:aws:s3": all_service_buckets,
+	"arn:aws:s3:": all_service_buckets,
+	"arn:aws:s3::": all_service_buckets,
+	"arn:aws": all_service_buckets,
+	"arn:aws:s3:*": all_service_buckets,
+	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate": ["s3"],
+	"arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*": ["plan_output"],
+	"arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*": ["apply_output"],
+	"*": all_service_buckets,
+	"arn:aws:s3:::*": all_service_buckets,
+	"arn:aws:s3:::*/*": all_service_buckets,
+	"arn:aws:s3:::tabp-svc-*/*": all_service_buckets,
+	"arn:aws:s3:::tabp-*": all_service_buckets,
+	"arn:aws:s3:::*-tfstate-*/x": all_service_buckets,
+	"arn:*:s3:::tabp-svc-dev-tfplan-*": all_service_buckets,
+	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-a?/*": ["s3"],
+	"arn:aws:s3:::${aws:PrincipalTag/bucket}/*": all_service_buckets,
+	"arn:aws:s3:::tabp-svc-${aws:PrincipalTag/env}-tfstate-123456789012-ap-northeast-1-an/x": all_service_buckets,
+	"arn:${aws:partition}:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/x": all_service_buckets,
+	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an${aws:username}": ["s3"],
+}
 
 service_object_unreached_resources := [
 	"arn:aws:sqs",
@@ -93,8 +99,9 @@ service_object_unreached_resources := [
 	"arn:aws:s3:::tabp-svc-dev-tfstate-999999999999-*/*",
 	"arn:aws:s3:::tabp-admin-tfstate-${aws:PrincipalAccount}/x",
 	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-anx/*",
+	"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-a?",
 ]
 
-service_object_actions := ["s3:GetObject", "S3:PUTOBJECT", "s3:DeleteObjectVersion", "s3:GetObjectVersionTorrent", "s3:ListMultipartUploadParts", "s3:RenameObject", "s3:ObjectOwnerOverrideToBucketOwner", "s3:GetIncompleteUpload", "s3:*Annotation", "s3:GetIncomplete*", "s3:*", "*", "s3:Get*", "s3:*Object", "s3:G?tObject", "s?:GetObject", "s3:*Tagging", "s3:List*"]
+service_object_actions := ["s3:GetObject", "S3:PUTOBJECT", "s3:DeleteObjectVersion", "s3:GetObjectVersionTorrent", "s3:ListMultipartUploadParts", "s3:RenameObject", "s3:ObjectOwnerOverrideToBucketOwner", "s3:GetIncompleteUpload", "s3:*Annotation", "s3:GetIncomplete*", "s3:*", "*", "s3:Get*", "s3:*Object", "s3:G?tObject", "s?:GetObject", "s3:*Tagging", "s3:List*", "s3:AbortMultipartUploa?"]
 
 service_object_unrelated_actions := ["s3:ListBucket", "s3:GetBucketPolicy", "s3:GetBucketObjectLockConfiguration", "s3:ListAllMyBuckets", "kms:Decrypt", "s3:*BucketPolicy", "iam:*"]

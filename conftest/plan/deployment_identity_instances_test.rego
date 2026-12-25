@@ -287,10 +287,14 @@ two_members_decl := object.union(data.policy_plan, {"state_backend": object.unio
 
 other_member_buckets := [object.union(b, {"address": concat("", ["module.state_backend_dev.", substring(b.address, count("module.state_backend."), -1)])}) | some b in fixture.service_buckets]
 
+# apply-identity の role の inline policy（宣言 apply_identity_role.policy）。別のメンバーの払い出し先の object に届く。
+apply_identity_policy := {"address": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.apply_identity", "type": "aws_iam_role_policy", "change": {"actions": ["create"], "after": {"name": "apply_identity", "role": "ci-apply-identity", "policy": json.marshal({"Statement": [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/x"}]})}, "after_unknown": {}}}
+
 test_violation_member_reaches_bucket_provisioned_for_other_member if {
-	inp := [file("sb.json", other_member_buckets), file("di.json", [moved(rc) | some rc in rcs])]
+	inp := [file("sb.json", other_member_buckets), file("di.json", [moved(rc) | some rc in array.concat(rcs, [apply_identity_policy])])]
 	view := lib.member_view(member) with input as inp with data.policy_plan as two_members_decl
 	count(view[0].contents.resource_changes) == 0
 	msgs := p.deny with input as inp with data.policy_plan as two_members_decl
 	fixture.has("[PLAN-DIM-01] instance m: [PLAN-ROLE-07] di.json: plan の role の Allow が、払い出した Bucket arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an の object", msgs)
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-AIO-07] di.json: apply-identity の role の Allow が、払い出した Bucket arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an の object に当たりうる Resource arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/x", msgs)
 }

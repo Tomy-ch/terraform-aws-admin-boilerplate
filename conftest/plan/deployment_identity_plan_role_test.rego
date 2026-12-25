@@ -210,6 +210,9 @@ test_violation_put_object_policy_variable if {
 		some m in msgs
 		contains(m, "policy 変数を含みます")
 	}
+	var := "arn:aws:s3:::${aws:username}-tfplan-x/pr/*"
+	role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:PutObject", "Resource": var}])) == role_07_expected(var, fixture.all_service_buckets, "s3:putobject")
+	role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::tabp-admin-tfplan-${aws:PrincipalAccount}-ap-northeast-1-an/pr/*"}])) == set()
 }
 
 # Resource の配列は、正しい key が混ざっていても要素ごとに見る。
@@ -224,6 +227,17 @@ test_violation_put_object_resource_array if {
 		s := {"Effect": "Allow", "Action": "s3:PutObject", "Resource": resources}
 		msgs := p.deny with input as with_role([s], []) with data.policy_plan.deployment_identity as decl
 		{substring(m, 0, 14) | some m in msgs} - {"[PLAN-ROLE-07]"} == {"[PLAN-ROLE-03]"}
+	}
+	every c in [
+		{"resources": [valid, "*"], "reaching": "*"},
+		{"resources": ["*", valid], "reaching": "*"},
+		{"resources": [valid, "arn:aws:s3:::${aws:username}-tfplan-x/pr/*"], "reaching": "arn:aws:s3:::${aws:username}-tfplan-x/pr/*"},
+		{"resources": ["arn:aws:s3:::${aws:username}-tfplan-x/pr/*", valid], "reaching": "arn:aws:s3:::${aws:username}-tfplan-x/pr/*"},
+	] {
+		role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:PutObject", "Resource": c.resources}])) == role_07_expected(c.reaching, fixture.all_service_buckets, "s3:putobject")
+	}
+	every resources in [[valid, 5], [5, valid], [valid, sprintf("%s/branch/*", [plan_bucket])]] {
+		role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:PutObject", "Resource": resources}])) == set()
 	}
 }
 
@@ -563,12 +577,17 @@ role_07_messages(statements) := msgs if {
 	msgs := p.deny with input as with_role(statements, []) with data.policy_plan.deployment_identity as decl
 }
 
+role_07_set(msgs) := {m | some m in msgs; startswith(m, "[PLAN-ROLE-07]")}
+
+role_07_expected(resource, buckets, action) := {sprintf("%s%s の object に当たりうる Resource %s に、s3 の object の操作 %s を許しています（state-backend/ADR-0002 決定4）", [role_07, fixture.service_bucket_arn(m), resource, action]) | some m in buckets}
+
+# 欄を補う前の元の Resource を名指し、wildcard が複数の Bucket に当たれば、そのすべてを報告する。
 test_violation_object_access_to_provisioned_bucket if {
-	every r in fixture.service_object_resources {
-		fixture.has(role_07, role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output]))
+	every r, buckets in fixture.service_object_reaches {
+		role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output])) == role_07_expected(r, buckets, "s3:getobject")
 	}
 	every a in fixture.service_object_actions {
-		fixture.has(role_07, role_07_messages([{"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::tabp-svc-*"}, write_output]))
+		role_07_set(role_07_messages([{"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::tabp-svc-*"}, write_output])) == role_07_expected("arn:aws:s3:::tabp-svc-*", fixture.all_service_buckets, lower(a))
 	}
 }
 
@@ -588,18 +607,21 @@ test_violation_object_access_in_managed_policy if {
 test_violation_object_access_through_not_resource_and_not_action if {
 	every s in [
 		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::tabp-admin-*"},
-		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": ["arn:aws:s3:::tabp-svc-dev-tfstate-*", "arn:aws:s3:::tabp-svc-dev-tfplan-*"]},
 		{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": "arn:aws:s3:::${aws:PrincipalTag/b}*"},
 		{"Effect": "Allow", "NotAction": "iam:*", "Resource": "arn:aws:s3:::*"},
 		{"Effect": "Allow", "NotAction": ["s3:Get*", "s3:Put*"], "Resource": "arn:aws:s3:::*"},
 	] {
 		fixture.has(role_07, role_07_messages([s, write_output]))
 	}
+	partial := ["arn:aws:s3:::tabp-svc-dev-tfstate-*", "arn:aws:s3:::tabp-svc-dev-tfplan-*"]
+	role_07_set(role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "NotResource": partial}, write_output])) == role_07_expected(sprintf("NotResource %v", [partial]), ["apply_output"], "s3:getobject")
 }
 
 test_pass_object_access_outside_provisioned_buckets if {
 	every r in fixture.service_object_unreached_resources {
-		not fixture.has("[PLAN-ROLE-07]", role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output]))
+		msgs := role_07_messages([{"Effect": "Allow", "Action": "s3:GetObject", "Resource": r}, write_output])
+		not fixture.has("[PLAN-ROLE-07]", msgs)
+		not fixture.has("[PLAN-ROLE-00]", msgs)
 	}
 	every a in fixture.service_object_unrelated_actions {
 		not fixture.has("[PLAN-ROLE-07]", role_07_messages([{"Effect": "Allow", "Action": a, "Resource": "arn:aws:s3:::*"}, write_output]))
@@ -680,4 +702,40 @@ test_violation_object_access_to_bucket_passed_from_combined_input if {
 	msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl with data.plan.lib.member_form as true with data.plan.lib.instance_service_bucket_arns as {"arn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an"}
 	fixture.has(sprintf("%sarn:aws:s3:::tabp-svc-stg-tfstate-555555555555-ap-northeast-1-an の object", [role_07]), msgs)
 	not fixture.has(role_07, role_07_messages([s, write_output]))
+}
+
+# 欠けた Bucket の代わりを、別のファイルの同じ address からも、同じファイルの外側の module の別の index からも取らない。
+test_violation_missing_bucket_not_filled_from_other_file_or_index if {
+	missing := "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this"
+	state := [b | some b in fixture.service_buckets; b.address == missing][0]
+	rest := [b | some b in fixture.service_buckets; b.address != missing]
+	identity := [role, policies_exclusive, attachments_exclusive, plan_policy([write_output])]
+	other_file := [
+		{"path": "p.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(identity, rest)}},
+		{"path": "q.json", "contents": {"plan_format_version": "1.2", "resource_changes": [state]}},
+	]
+	other_index := fixture.plan(array.concat(identity, array.concat(rest, [object.union(state, {"address": "module.state_backend.module.service_backend[1].module.s3.aws_s3_bucket.this"})])))
+	every inp in [other_file, other_index] {
+		msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl
+		fixture.has(sprintf("[PLAN-ROLE-00] p.json: 払い出しの module の Bucket %s が同じファイルに無いか、ARN を plan で読めません", [missing]), msgs)
+	}
+}
+
+# メンバーの形の評価し直しでも、払い出しの module が在るのに Bucket が欠けるか ARN を読めなければ落とす（0件の 00 だけを外す）。
+test_violation_member_form_provisioned_bucket_unreadable if {
+	unknown := object.union(fixture.service_bucket("s3", {"bucket": fixture.service_bucket_names.s3}), {"change": {"after_unknown": {"arn": true}}})
+	rest := [b | some b in fixture.service_buckets; not endswith(b.address, ".module.s3.aws_s3_bucket.this")]
+	every buckets in [array.concat([unknown], rest), rest] {
+		inp := fixture.plan(array.concat([role, policies_exclusive, attachments_exclusive, plan_policy([write_output])], buckets))
+		msgs := p.deny with input as inp with data.policy_plan.deployment_identity as decl with data.plan.lib.member_form as true
+		fixture.has("[PLAN-ROLE-00] p.json: 払い出しの module の Bucket module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this が同じファイルに無いか、ARN を plan で読めません", msgs)
+	}
+}
+
+# 削除だけの変更は払い出しの module の instance を作らない。
+test_pass_delete_only_change_is_not_a_provisioned_instance if {
+	deleted := {"address": "module.state_backend.module.service_backend[1].module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["delete"], "after": null, "after_unknown": {}}}
+	msgs := p.deny with input as with_role([write_output], [deleted]) with data.policy_plan.deployment_identity as decl
+	not fixture.has("[PLAN-ROLE-00]", msgs)
+	not fixture.has("[PLAN-ROLE-07]", msgs)
 }
