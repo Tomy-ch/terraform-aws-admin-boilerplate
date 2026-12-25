@@ -86,7 +86,7 @@ runner-token-lint:
 check-paths-lint:
 	@$(call RUN_SCRIPT,workflow/check-paths-lint,)
 
-.PHONY: check-paths-apply ## 検査の宣言のうち paths を導く検査の paths を、道具の import の閉包・make の入口から辿った mk・追跡しているファイルから導いて書く
+.PHONY: check-paths-apply ## 検査の宣言のうち paths を導く検査（terraform-gates）の scripts/lib の部分を、道具の import の閉包から導いて書く
 check-paths-apply:
 	@$(call RUN_SCRIPT,workflow/check-paths-lint,-apply)
 

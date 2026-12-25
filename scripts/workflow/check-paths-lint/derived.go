@@ -20,10 +20,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// 検査の paths のうち、導く部分の頭（導き方は [derivePaths]）。
+// libPrefix は、検査の paths のうち導く部分の頭（導き方は [derivePaths]）。
 const (
 	libPrefix = "scripts/lib/"
-	mkPrefix  = ".makefiles/"
 	// dbSentinel は、make にデータベースだけを出させるための、どの規則にも無い入口。入口を名指すと、-q でも $(MAKE) を含む
 	// recipe の行が実行される。
 	dbSentinel = "__check_paths_db__"
@@ -42,6 +41,7 @@ var derivers = map[string]deriver{
 var (
 	toolGlob  = regexp.MustCompile(`^scripts/([a-z0-9-]+/[a-z0-9-]+)/\*\*$`)
 	toolCall  = regexp.MustCompile(`RUN_SCRIPT[A-Z_]*,([a-z0-9-]+/[a-z0-9-]+)`)
+	toolBuild = regexp.MustCompile(`go -C scripts build[^\n]* \./([a-z0-9-]+/[a-z0-9-]+)`)
 	errMakeDB = xerrors.New("make のデータベースを読めません")
 )
 
@@ -93,10 +93,16 @@ func checksetTargets(target string, recipe []string) ([]string, error) {
 	return checkset.Targets(target)
 }
 
-// derivePaths は、検査 c の paths を、手で書く部分（scripts/lib と .makefiles の外）の並びのまま、道具の import の閉包の
-// scripts/lib の package と、make の入口から辿った .makefiles の mk を字の順に続けたものにして返します。make の recipe が
-// 起動する道具が paths に無ければ、その文を findings に返す —— 道具の入力が paths に無いと、その変更で検査が走らない。
+// derivePaths は、検査 c の paths を、手で書く部分（scripts/lib の外）の並びのまま、道具の import の閉包の scripts/lib の
+// package を字の順に続けたものにして返します。道具は paths に名指したものと、workflow の make の入口から辿った recipe と
+// workflow の go build が起動するもの。起動する道具が paths に無ければ、その文を findings に返す —— 道具の入力が paths に
+// 無いと、その変更で検査が走らない。.makefiles は導かない（道具が mk をデータとして読むこと、条件で変わる前提などを、
+// make のデータベースからは辿りきれない）。
 func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB) (want, findings []string, err error) {
+	raw, err := readRel(repo, workflow)
+	if err != nil {
+		return nil, nil, err
+	}
 	calls, err := workflowMakeCalls(repo, workflow, "")
 	if err != nil {
 		return nil, nil, err
@@ -111,7 +117,7 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 	}
 	var manual, tools []string
 	for _, p := range c.Paths {
-		if strings.HasPrefix(p, libPrefix) || strings.HasPrefix(p, mkPrefix) {
+		if strings.HasPrefix(p, libPrefix) {
 			continue
 		}
 		manual = append(manual, p)
@@ -119,12 +125,19 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 			tools = append(tools, "scripts/"+m[1])
 		}
 	}
+	launched := map[string]string{}
 	for _, text := range reach.Texts {
 		for _, m := range toolCall.FindAllStringSubmatch(text, -1) {
-			if t := "scripts/" + m[1]; !slices.Contains(tools, t) {
-				findings = append(findings, fmt.Sprintf("検査 %s の make の入口が起動する道具 %s が paths にありません（%s/** を足してください）", c.Name, t, t))
-				tools = append(tools, t)
-			}
+			launched["scripts/"+m[1]] = "make の入口が起動する"
+		}
+	}
+	for _, m := range toolBuild.FindAllStringSubmatch(raw, -1) {
+		launched["scripts/"+m[1]] = "workflow が go build で起動する"
+	}
+	for _, t := range slices.Sorted(maps.Keys(launched)) {
+		if !slices.Contains(tools, t) {
+			findings = append(findings, fmt.Sprintf("検査 %s の%s道具 %s が paths にありません（%s/** を足してください）", c.Name, launched[t], t, t))
+			tools = append(tools, t)
 		}
 	}
 	deps, err := goimports.Closure(repo, tools)
@@ -137,38 +150,33 @@ func derivePaths(repo string, c checksdecl.Check, workflow string, db makedb.DB)
 			want = append(want, d+"/**")
 		}
 	}
-	for _, f := range reach.Files {
-		if strings.HasPrefix(f, mkPrefix) {
-			want = append(want, f)
-		}
-	}
 	return want, findings, nil
 }
 
-// derived は、ders の各検査の paths のあるべき並びを導き、宣言と違うものと導く途中の食い違いを findings に返します。
+// derived は、ders の各検査の paths のあるべき並びを導き、導く途中の食い違いを blocking に、宣言と導いたものの違いを drift に
+// 返します。
 // 検査が宣言に無ければ errUnreadable —— 照らす相手が無いまま通さない。
-func derived(repo string, decl checksdecl.Decl, db makedb.DB, tracked []string, ders map[string]deriver) (map[string][]string, []lintreport.Finding, error) {
-	wants := map[string][]string{}
-	var findings []lintreport.Finding
+func derived(repo string, decl checksdecl.Decl, db makedb.DB, tracked []string, ders map[string]deriver) (wants map[string][]string, blocking, drift []lintreport.Finding, err error) {
+	wants = map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(ders)) {
 		i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == name })
 		if i < 0 {
-			return nil, nil, xerrors.Wrapf(errUnreadable, "paths を導く検査 %s が宣言にありません", name)
+			return nil, nil, nil, xerrors.Wrapf(errUnreadable, "paths を導く検査 %s が宣言にありません", name)
 		}
 		want, msgs, err := ders[name](repo, decl.Checks[i], db, tracked)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 		for _, m := range msgs {
-			findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: m})
+			blocking = append(blocking, lintreport.Finding{File: checksdecl.File, Line: 1, Message: m})
 		}
 		if !slices.Equal(decl.Checks[i].Paths, want) {
-			findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: fmt.Sprintf(
+			drift = append(drift, lintreport.Finding{File: checksdecl.File, Line: 1, Message: fmt.Sprintf(
 				"検査 %s の paths が、導いたものと違います（make check-paths-apply で書き直します）", name)})
 		}
 		wants[name] = want
 	}
-	return wants, findings, nil
+	return wants, blocking, drift, nil
 }
 
 // apply は、wants が持つ各検査の paths をその値に替えて、宣言を書き直します。

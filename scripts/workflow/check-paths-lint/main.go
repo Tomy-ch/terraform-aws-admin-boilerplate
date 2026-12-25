@@ -327,11 +327,16 @@ func run(args []string, out io.Writer, ls lsFunc, exts []external, loadDB dbFunc
 			return xerrors.Join(errUnreadable, err)
 		}
 	}
-	wants, derivedFindings, err := derived(*repo, decl, db, tracked, ders)
+	wants, blocking, drift, err := derived(*repo, decl, db, tracked, ders)
 	if err != nil {
 		return err
 	}
 	if *write {
+		// 導く途中の食い違い（paths に無い道具）を残したまま書くと、書いた宣言がその道具の入力を欠く。
+		if len(blocking) > 0 {
+			fmt.Fprintln(out, lintreport.Format(blocking))
+			return xerrors.Wrapf(errFindings, "%d 件の食い違いを直してから書き直してください", len(blocking))
+		}
 		if err := apply(*repo, decl, wants); err != nil {
 			return err
 		}
@@ -342,7 +347,7 @@ func run(args []string, out io.Writer, ls lsFunc, exts []external, loadDB dbFunc
 	if err != nil {
 		return err
 	}
-	findings = append(findings, derivedFindings...)
+	findings = append(append(findings, blocking...), drift...)
 	if len(findings) > 0 {
 		fmt.Fprintf(out, "❌ check-paths-lint: %d 件\n\n", len(findings))
 		fmt.Fprintln(out, lintreport.Format(findings))

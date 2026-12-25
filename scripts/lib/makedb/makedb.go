@@ -1,5 +1,5 @@
-// Package makedb は、`make -p` が出すデータベースを読み、make の入口から辿れる規則と変数を定義したファイルを返す。
-// 検査の paths の .makefiles の部分を、検査の workflow が起動する make の入口から導くために使う。
+// Package makedb は、`make -p` が出すデータベースを読み、make の入口から辿れる recipe と変数の値を返す。検査の workflow が
+// make の入口から起動する道具を見つけるために使う。
 package makedb
 
 import (
@@ -17,7 +17,7 @@ var (
 	ErrEmpty = xerrors.New("make のデータベースに規則がありません")
 
 	recipeFrom = regexp.MustCompile("^#  (?:recipe|commands) to execute \\(from [`']([^']+)', line [0-9]+\\):$")
-	varFrom    = regexp.MustCompile("^# makefile \\(from [`']([^']+)', line [0-9]+\\)$")
+	varFrom    = regexp.MustCompile("^# (?:makefile|`override' directive) \\(from [`']([^']+)', line [0-9]+\\)$")
 	varLine    = regexp.MustCompile(`^(?:override )?([A-Za-z_][A-Za-z0-9_.-]*) *(?::::|::|:|\+|\?|!)?= ?(.*)$`)
 	varDefine  = regexp.MustCompile(`^(?:override )?define ([A-Za-z_][A-Za-z0-9_.-]*)`)
 	varRef     = regexp.MustCompile(`\$[({](?:call )?([A-Za-z_][A-Za-z0-9_.-]*)`)
@@ -105,25 +105,31 @@ func readRule(db DB, lines []string, i int) int {
 			r.Recipe = append(r.Recipe, strings.TrimPrefix(lines[j], "\t"))
 		}
 	}
-	db.Rules[strings.TrimSpace(name)] = r
+	key := strings.TrimSpace(name)
+	if prev, ok := db.Rules[key]; ok {
+		// 二重のコロンの規則は、同じ名前の項が並ぶ。後の項で先の項を消さずに足す。
+		r.Deps = append(prev.Deps, r.Deps...)
+		r.Recipe = append(prev.Recipe, r.Recipe...)
+		if r.File == "" {
+			r.File = prev.File
+		}
+	}
+	db.Rules[key] = r
 	return j
 }
 
-// Reach は、辿った結果。Files は辿った規則の recipe と変数を定義したファイルを字の順に重ねずに並べたもの、Texts は辿った
-// recipe と変数の値。
+// Reach は、辿った結果。Texts は辿った recipe と変数の値。
 type Reach struct {
-	Files []string
 	Texts []string
 }
 
 // Reach は、入口 targets から、前提と recipe の $(MAKE) の入口と extra が返す入口を辿り、辿った規則の recipe と、それらが
-// 参照する変数（変数の値が参照する変数も）を返す。extra は、recipe が道具に起動させる
+// 参照する変数（変数の値が参照する変数も）の値を返す。extra は、recipe が道具に起動させる
 // 入口（make の外で決まるもの）を返す。辿る入口がデータベースに無ければ ErrUnknownTarget —— 黙って飛ばすと、その入口の
-// ファイルが落ちる。
+// recipe が起動する道具が落ちる。
 func (db DB) Reach(targets []string, extra func(target string, recipe []string) ([]string, error)) (Reach, error) {
 	seen := map[string]bool{}
 	seenVar := map[string]bool{}
-	files := map[string]bool{}
 	queue := slices.Clone(targets)
 	var vars, texts []string
 	for len(queue) > 0 {
@@ -136,9 +142,6 @@ func (db DB) Reach(targets []string, extra func(target string, recipe []string) 
 		r, ok := db.Rules[t]
 		if !ok {
 			return Reach{}, xerrors.Wrap(ErrUnknownTarget, t)
-		}
-		if r.File != "" {
-			files[r.File] = true
 		}
 		queue = append(queue, r.Deps...)
 		queue = append(queue, makeTargets(r.Recipe)...)
@@ -159,17 +162,11 @@ func (db DB) Reach(targets []string, extra func(target string, recipe []string) 
 		}
 		seenVar[v] = true
 		if d, ok := db.Vars[v]; ok {
-			files[d.File] = true
 			texts = append(texts, d.Value)
 			vars = append(vars, refs(d.Value)...)
 		}
 	}
-	out := make([]string, 0, len(files))
-	for f := range files {
-		out = append(out, f)
-	}
-	slices.Sort(out)
-	return Reach{Files: out, Texts: texts}, nil
+	return Reach{Texts: texts}, nil
 }
 
 // refs は、s が参照する変数の名前（$(NAME)・${NAME}・$(call NAME,...)）を返す。make の関数の名前も混じるが、変数として

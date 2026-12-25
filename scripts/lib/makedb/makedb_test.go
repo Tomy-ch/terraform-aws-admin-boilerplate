@@ -11,8 +11,8 @@ import (
 const dbText = "# Variables\n\n" +
 	"# makefile (from `.makefiles/runner.mk', line 3)\n" +
 	"RUN_SCRIPT = go run $(TOOL_FLAGS) ./$(1)\n" +
-	"# makefile (from `.makefiles/flags.mk', line 1)\n" +
-	"TOOL_FLAGS := -trimpath\n" +
+	"# `override' directive (from `.makefiles/flags.mk', line 1)\n" +
+	"TOOL_FLAGS := -trimpath $(call RUN_SCRIPT,terraform/flagged)\n" +
 	"# makefile (from `.makefiles/unused.mk', line 1)\n" +
 	"UNUSED := x\n" +
 	"# makefile (from `.makefiles/defs.mk', line 5)\n" +
@@ -32,9 +32,12 @@ const dbText = "# Variables\n\n" +
 	"#  commands to execute (from `.makefiles/b.mk', line 4):\n" +
 	"\t@$(call CHECK_BODY,x)\n\n" +
 	"c:\n\n" +
-	"d:\n" +
+	"d::\n" +
 	"#  recipe to execute (from `.makefiles/d.mk', line 1):\n" +
-	"\t@true\n\n" +
+	"\t@first\n\n" +
+	"d::\n" +
+	"#  recipe to execute (from `.makefiles/d.mk', line 3):\n" +
+	"\t@second\n\n" +
 	"e:\n" +
 	"#  recipe to execute (from `.makefiles/e.mk', line 1):\n" +
 	"\t@true\n\n" +
@@ -53,7 +56,8 @@ func TestParse(t *testing.T) {
 		assert.Equal(t, ".makefiles/b.mk", db.Rules["b"].File)
 		assert.Equal(t, Rule{Deps: []string{}}, db.Rules["c"])
 		assert.Equal(t, Var{File: ".makefiles/defs.mk", Value: "@echo $(1)"}, db.Vars["CHECK_BODY"])
-		assert.Equal(t, Var{File: ".makefiles/flags.mk", Value: "-trimpath"}, db.Vars["TOOL_FLAGS"])
+		assert.Equal(t, Var{File: ".makefiles/flags.mk", Value: "-trimpath $(call RUN_SCRIPT,terraform/flagged)"}, db.Vars["TOOL_FLAGS"])
+		assert.Equal(t, []string{"@first", "@second"}, db.Rules["d"].Recipe)
 	})
 
 	// 読み取りが壊れて規則を1つも拾わないまま空の閉包を返すと、paths が黙って空になる。
@@ -69,12 +73,15 @@ func TestDB_Reach(t *testing.T) {
 	db, err := Parse(dbText)
 	require.NoError(t, err)
 
-	t.Run("前提・$(MAKE) の入口・参照する変数を辿り、起点のファイルを字の順に返す", func(t *testing.T) {
+	t.Run("前提・$(MAKE) の入口・参照する変数（override の変数も）を辿り、recipe と値を返す", func(t *testing.T) {
 		t.Parallel()
 		got, err := db.Reach([]string{"a"}, noExtra)
 		require.NoError(t, err)
-		assert.Equal(t, []string{".makefiles/a.mk", ".makefiles/b.mk", ".makefiles/d.mk", ".makefiles/defs.mk", ".makefiles/flags.mk", ".makefiles/runner.mk"}, got.Files)
 		assert.Contains(t, got.Texts, "go run $(TOOL_FLAGS) ./$(1)")
+		assert.Contains(t, got.Texts, "-trimpath $(call RUN_SCRIPT,terraform/flagged)")
+		assert.Contains(t, got.Texts, "@first\n@second")
+		assert.Contains(t, got.Texts, "@echo $(1)")
+		assert.NotContains(t, got.Texts, "x")
 	})
 
 	t.Run("extra が返す入口も辿る", func(t *testing.T) {
@@ -86,7 +93,7 @@ func TestDB_Reach(t *testing.T) {
 			return nil, nil
 		})
 		require.NoError(t, err)
-		assert.Equal(t, []string{".makefiles/d.mk", ".makefiles/e.mk"}, got.Files)
+		assert.Equal(t, []string{"@first\n@second", "@true"}, got.Texts)
 	})
 
 	t.Run("辿る入口がデータベースに無ければ ErrUnknownTarget", func(t *testing.T) {
@@ -167,5 +174,21 @@ func Test_makeTargets(t *testing.T) {
 	t.Run("option と代入を除き、シェルの区切りで止める", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"x", "y"}, makeTargets([]string{"@$(MAKE) -s x V=1 y && $(MAKE) -k", "@echo z"}))
+	})
+}
+
+// FuzzParse は、Parse と Reach が、途切れた define や注記と recipe の境界の崩れた入力でも panic せずに返ることを見る。
+func FuzzParse(f *testing.F) {
+	for _, seed := range []string{dbText, "# Files\na:\n", "# makefile (from `x', line 1)\ndefine A\n", "# Files\na: a\n\t$(MAKE) a\n"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(_ *testing.T, in string) {
+		db, err := Parse(in)
+		if err != nil {
+			return
+		}
+		for name := range db.Rules {
+			_, _ = db.Reach([]string{name}, noExtra)
+		}
 	})
 }

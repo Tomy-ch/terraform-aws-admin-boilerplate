@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/checksdecl"
+	"scripts/lib/checkset"
 	"scripts/lib/makedb"
 )
 
@@ -69,24 +71,39 @@ func Test_checksetTargets(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
-	t.Run("知らない組は誤りにする", func(t *testing.T) {
+	t.Run("知らない組は checkset.ErrUnknown", func(t *testing.T) {
 		t.Parallel()
 		_, err := checksetTargets("none", []string{"release/check-set"})
-		require.Error(t, err)
+		require.ErrorIs(t, err, checkset.ErrUnknown)
 	})
 }
 
 func Test_derivePaths(t *testing.T) {
 	t.Parallel()
 
-	t.Run("手で書く部分の後に、import の閉包の lib と辿った mk を続ける", func(t *testing.T) {
+	t.Run("手で書く部分（.makefiles も含む）の後に、import の閉包の lib を続ける", func(t *testing.T) {
 		t.Parallel()
 		repo := derivedRepo(t, "gate-a")
 		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**", "scripts/lib/**", ".makefiles/**", "env/**"}}
 		want, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
 		require.NoError(t, err)
 		assert.Empty(t, findings)
-		assert.Equal(t, []string{"scripts/terraform/gate/**", "env/**", "scripts/lib/x/**", ".makefiles/a.mk", ".makefiles/runner.mk"}, want)
+		assert.Equal(t, []string{"scripts/terraform/gate/**", ".makefiles/**", "env/**", "scripts/lib/x/**"}, want)
+	})
+
+	// workflow が make を通さずに直に build する道具は、make のデータベースに現れない。
+	t.Run("workflow が go build で起動する道具が paths に無ければ文を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{
+			".github/workflows/g.yaml":     "jobs:\n  j:\n    steps:\n      - run: GOWORK=off go -C scripts build -o ../tmp/bin/x ./terraform/extra\n      - run: make gate-a RUNNER_MODE=host\n",
+			"scripts/terraform/gate/m.go":  "package main\n",
+			"scripts/terraform/extra/m.go": "package main\n",
+		})
+		c := checksdecl.Check{Name: "g", Paths: []string{"scripts/terraform/gate/**"}}
+		_, findings, err := derivePaths(repo, c, ".github/workflows/g.yaml", mustDB(t))
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Contains(t, findings[0], "go build で起動する道具 scripts/terraform/extra")
 	})
 
 	// make が起動する道具が paths に無いと、その道具の変更で検査が走らない。
@@ -122,27 +139,30 @@ func Test_derived(t *testing.T) {
 	}
 	ders := map[string]deriver{"a": fixed}
 
-	t.Run("導いたものと違えば、導く途中の文と一緒に返す", func(t *testing.T) {
+	t.Run("導いたものと違えば、導く途中の文を blocking に、違いを drift に返す", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Paths: []string{"y/**"}}}}
-		wants, findings, err := derived("", decl, makedb.DB{}, nil, ders)
+		wants, blocking, drift, err := derived("", decl, makedb.DB{}, nil, ders)
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{"a": {"x/**"}}, wants)
-		require.Len(t, findings, 2)
-		assert.Contains(t, findings[1].Message, "make check-paths-apply")
+		require.Len(t, blocking, 1)
+		assert.Equal(t, "道具の文", blocking[0].Message)
+		require.Len(t, drift, 1)
+		assert.Contains(t, drift[0].Message, "make check-paths-apply")
 	})
 
-	t.Run("導いたものと同じなら導く途中の文だけを返す", func(t *testing.T) {
+	t.Run("導いたものと同じなら drift は無い", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Paths: []string{"x/**"}}}}
-		_, findings, err := derived("", decl, makedb.DB{}, nil, ders)
+		_, blocking, drift, err := derived("", decl, makedb.DB{}, nil, ders)
 		require.NoError(t, err)
-		require.Len(t, findings, 1)
+		assert.Len(t, blocking, 1)
+		assert.Empty(t, drift)
 	})
 
 	t.Run("導く検査が宣言に無ければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := derived("", checksdecl.Decl{}, makedb.DB{}, nil, ders)
+		_, _, _, err := derived("", checksdecl.Decl{}, makedb.DB{}, nil, ders)
 		require.ErrorIs(t, err, errUnreadable)
 	})
 }
@@ -192,5 +212,46 @@ func Test_makeDatabase(t *testing.T) {
 		repo := writeRepo(t, map[string]string{"Makefile": "$(error broken)\n"})
 		_, err := makeDatabase(repo)
 		require.ErrorIs(t, err, errMakeDB)
+	})
+}
+
+func Test_run_apply(t *testing.T) {
+	t.Parallel()
+	decl := "{\n  \"checks\": [\n    {\n      \"name\": \"a\",\n      \"workflow\": \"a.yaml\",\n      \"paths\": [\n        \"old/**\"\n      ],\n      \"scope\": \"tree\",\n      \"required\": true\n    }\n  ]\n}\n"
+	db := func(string) (makedb.DB, error) { return makedb.DB{}, nil }
+	ls := func(tracked ...string) lsFunc { return func(string) ([]string, error) { return tracked, nil } }
+
+	t.Run("-apply は導いた paths を書く", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{checksdecl.File: decl})
+		ders := map[string]deriver{"a": func(string, checksdecl.Check, makedb.DB, []string) ([]string, []string, error) {
+			return []string{"new/**"}, nil, nil
+		}}
+		require.NoError(t, run([]string{"-repo", repo, "-apply"}, &bytes.Buffer{}, ls("a"), nil, db, ders))
+		got, err := checksdecl.ReadDecl(repo)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"new/**"}, got.Checks[0].Paths)
+	})
+
+	// 導く途中の食い違いを残したまま書くと、書いた宣言が道具の入力を欠いたまま成功を報告する。
+	t.Run("-apply は導く途中の食い違いがあれば書かずに落ちる", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{checksdecl.File: decl})
+		ders := map[string]deriver{"a": func(string, checksdecl.Check, makedb.DB, []string) ([]string, []string, error) {
+			return []string{"new/**"}, []string{"道具が paths にありません"}, nil
+		}}
+		err := run([]string{"-repo", repo, "-apply"}, &bytes.Buffer{}, ls("a"), nil, db, ders)
+		require.ErrorIs(t, err, errFindings)
+		raw, rerr := os.ReadFile(filepath.Join(repo, checksdecl.File)) //nolint:gosec // t.TempDir の下
+		require.NoError(t, rerr)
+		assert.Equal(t, decl, string(raw))
+	})
+
+	t.Run("make のデータベースを読めなければ errUnreadable", func(t *testing.T) {
+		t.Parallel()
+		repo := writeRepo(t, map[string]string{checksdecl.File: decl})
+		bad := func(string) (makedb.DB, error) { return makedb.DB{}, errMakeDB }
+		err := run([]string{"-repo", repo}, &bytes.Buffer{}, ls("a"), nil, bad, map[string]deriver{"a": nil})
+		require.ErrorIs(t, err, errUnreadable)
 	})
 }
