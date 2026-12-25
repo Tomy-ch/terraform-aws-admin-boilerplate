@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Make AWS writes outside the Terraform declarations ([ADR-0606](../adr/0606-out-of-band-aws-operations.md)) startable through the CI path (`ops-migrate-<env>.yaml`), and in dev run a real request from the first plan through verification. The workflow's shape and the handling of re-runs are owned by "ops-migrate の job" in [`.github/workflows/README.md`](../../.github/workflows/README.md).
+Make AWS writes outside the Terraform declarations ([ADR-0606](../adr/0606-out-of-band-aws-operations.md)) startable through the CI path (`ops-migrate-<env>.yaml`), and in dev run a real request from the first plan through verification. The workflow's shape and the handling of re-runs are owned by "ops-migrate jobs" in [`.github/workflows/README.md`](../../.github/workflows/README.md#ops-migrate-jobs).
 
 There is one workflow for each of the six envs: dev, admin, security, log-archive, stg, and prd. In dev, the merge into the deploy branch `develop` is the approval, and dev has no environment approval and no `approve` rows (ADR-0606 decision 12). The other five envs receive the apply approval and the re-confirmation of `approve` rows (3.7).
 
@@ -49,7 +49,7 @@ Until the merge, do not run `make setup-environments-apply` from any other check
    make repo-settings-drift
    ```
 
-   In a repository that lowers only the actual approver count ("実態の承認者数だけを下げる" in [`.github/settings/README.md`](../../.github/settings/README.md)), the exception also counts as drift and the run ends in failure, so judge by the drift outside the exception, not by the exit code.
+   In a repository that lowers only the actual approver count ("Lowering only the actual reviewer count" in [`.github/settings/README.md`](../../.github/settings/README.md)), the exception also counts as drift and the run ends in failure, so judge by the drift outside the exception, not by the exit code.
 
 A change that moves an env to the form where the merge into the deploy branch is the approval (removing the `<env>-ops-apply` approver and `<env>-ops-approve` from the declaration) goes in the reverse order.
 

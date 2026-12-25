@@ -401,7 +401,7 @@ Stage 4 is the exception of ADR-0602 decisions 9 and 10. Apply from the commit o
 
 ### Stage 5. Move to CI apply
 
-Changes after stage 4 are applied by CI (`apply-admin-identity` of `terraform-apply.yaml`) when merged into the release line and when the Pull Request from the release line to the deploy branch `admin` (promotion) is merged. Merging into the release line alone does not apply. **Humans do not apply.** The job rules are in "apply の job" of [`.github/workflows/README.md`](../../.github/workflows/README.md). Use the temporary IAM user's commands after running the block of [stage 1, step 1](#stage-1-create-the-state-bucket).
+Changes after stage 4 are applied by CI (`apply-admin-identity` of `terraform-apply.yaml`) when merged into the release line and when the Pull Request from the release line to the deploy branch `admin` (promotion) is merged. Merging into the release line alone does not apply. **Humans do not apply.** The job rules are in "Apply job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#apply-job). Use the temporary IAM user's commands after running the block of [stage 1, step 1](#stage-1-create-the-state-bucket).
 
 Stage 5 consists of three phases.
 
@@ -643,13 +643,13 @@ In step 4 of a retry, what the previous apply created is in the state, so `make 
 
 ### Stage 5 CI apply failed
 
-A failure arrives as a critical deploy notification (`notify.yaml`). Read the cause from the log of the failed step of the run and from the diagnostic lines of the job summary (AWS service, operation, error code, denied Action, and the file and line of a failed condition) (humans cannot read the state. The full text of plan and apply output can be read with the `<project>-terraform-plan` permission set. "plan と apply の全文を読む" of [organization-baseline.md](organization-baseline.md) 3.12).
+A failure arrives as a critical deploy notification (`notify.yaml`). Read the cause from the log of the failed step of the run and from the diagnostic lines of the job summary (AWS service, operation, error code, denied Action, and the file and line of a failed condition) (humans cannot read the state. The full text of plan and apply output can be read with the `<project>-terraform-plan` permission set. "Read the full plan and apply" of [organization-baseline.md](organization-baseline.md) 3.12).
 
 | Symptom | Action |
 | --- | --- |
 | The denial step failed for lack of a secret | Place the secret, and re-run with "Re-run failed jobs". Do not re-run the run of the push that created `admin` in [Pre-apply preparation](#pre-apply-preparation) of stage 4 |
 | The first apply of `admin` failed | There is no successful apply, so no revert branch is prepared. Merge a change that fixes the cause into the release line and promote it. To revert, merge a Pull Request that does `git revert -m 1 <failed-admin-merge>` on top of the head of the release line, then promote |
-| `deploy-source-check-<env>` failed on a promotion Pull Request | Look at the reason in the log. If the default branch is not a release line (during a hotfix, or before cutting the first release line), promote after the default branch returns to a release line. If it is unreachable or the trees do not match, follow "apply の job" of [`.github/workflows/README.md`](../../.github/workflows/README.md) |
+| `deploy-source-check-<env>` failed on a promotion Pull Request | Look at the reason in the log. If the default branch is not a release line (during a hotfix, or before cutting the first release line), promote after the default branch returns to a release line. If it is unreachable or the trees do not match, follow "Apply job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#apply-job) |
 | It failed with `AccessDenied`, and the same apply changes the apply-identity permissions | If, with `make ci-trail PROFILE=<read-only-principal-profile> RUN=<run ID> ATTEMPT=<n>` ("Look up denials in CloudTrail" below), the time of the denial is right after a successful permission update (`PutRolePolicy`, `CreatePolicyVersion`, `AttachRolePolicy`) of the same apply, it is IAM propagation delay. Run it again with "Re-run failed jobs", and when it turns green, delete the prepared revert branch. If the re-run also fails with the same `AccessDenied`, permissions are missing. Promote a change that fixes them |
 | The apply of the change that adds the write denial, or of the change that removes the stage 3 value, failed | Do the diagnosis below |
 
@@ -670,7 +670,7 @@ When the log and the job summary's diagnostic lines are not enough, run `make ci
 | Failure type | Means |
 | --- | --- |
 | IAM denial (`AccessDenied`) | The diagnostic line (denied Action and kind of reason). If not enough, `make ci-trail` |
-| API errors without an IAM denial (`BadRequestException`, `InvalidRequest`, and so on) | The diagnostic line goes only as far as the error code, and the cause is in AWS's message. Read the full text ("plan と apply の全文を読む" of [organization-baseline.md](organization-baseline.md)). The errorMessage of `RAW=1` of `make ci-trail` can be empty |
+| API errors without an IAM denial (`BadRequestException`, `InvalidRequest`, and so on) | The diagnostic line goes only as far as the error code, and the cause is in AWS's message. Read the full text ("Read the full plan and apply" of [organization-baseline.md](organization-baseline.md)). The errorMessage of `RAW=1` of `make ci-trail` can be empty |
 | aws failure in the identity root plan's evaluation of the CI role documents (the `ci-permissions` step) | The diagnostic field (the error code and operation that could be read, and the number of masked fields). The aws error text is at the end of the full text when stderr was not empty and could be added to the full text |
 | Permission propagation delay | Compare the denial time of `make ci-trail` with the time of the successful permission update of the same apply |
 | Failure of a configuration condition, Terraform error | The file and line of the diagnostic line |
@@ -691,7 +691,7 @@ Only the default output (lines of only the fields that fit the allowed grammar. 
 
 | What left the lock | Action |
 | --- | --- |
-| CI apply | Start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`), and re-run the failed apply run with "Re-run failed jobs". It fails on a lock that is too new, so wait and start it again ("lock の解除の job" of [`.github/workflows/README.md`](../../.github/workflows/README.md)) |
+| CI apply | Start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`), and re-run the failed apply run with "Re-run failed jobs". It fails on a lock that is too new, so wait and start it again ("Unlock job" of [`.github/workflows/README.md`](../../.github/workflows/README.md#unlock-job)) |
 | `Terraform Lock Hold` | After the time in the run log's `Terraform Unlock が消せるのは <時刻> より後` has passed, start `Terraform Unlock` from `admin` (`gh workflow run terraform-unlock.yaml --ref admin`) |
 | A human's local apply | The person who ran it releases it with `terraform force-unlock <ID>` |
 | `Terraform Unlock` does not release it | Before the temporary IAM user's writes are denied, [delete the lock file with the temporary IAM user](#delete-the-lock-file-with-the-temporary-iam-user). After the denial, humans cannot delete it |
