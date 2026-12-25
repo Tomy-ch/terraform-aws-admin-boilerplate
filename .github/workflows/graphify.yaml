@@ -154,12 +154,12 @@ jobs:
 
       # graphify の出力はランナーのファイルへ向け、ログへ出さない。
       # 機械の絶対パスで落ちた行は、欄の名前と件数と位置だけを持ち、見つけた値を持たないので、ログへ出す。
-      # 同じ文を含む別の行を拾わないように行の全体で照らし、パスの区切りを含む行は出さない。
+      # 同じ文を含む別の行を拾わないように欄・件数・位置の形まで行の全体で照らし、パスの区切りを含む行は出さない。
       - name: Build the knowledge graph and its provenance
         shell: bash
         run: |
           if ! make graphify-publish RUNNER_MODE=host > /tmp/graphify.log 2>&1; then
-            grep -axE '[^/\\]+: ❌ 共有グラフに機械の絶対パスがあります' /tmp/graphify.log || true
+            grep -axE '([^/\\ ]+ が [0-9]+ 件（最初は [^/\\ ]+）)+: ❌ 共有グラフに機械の絶対パスがあります' /tmp/graphify.log || true
             echo "::error::make graphify-publish failed; the tool output is kept off the public log"
             exit 1
           fi

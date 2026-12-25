@@ -307,6 +307,7 @@ func (g github) runsBy(ctx context.Context, branch, event string) ([]workflowRun
 
 // newestShared は、branch の公開の実行を新しい順に見て、失効していない共有グラフの artifact を持つ最初の実行と、
 // その artifact の ID と、飛ばした実行を返します。次の実行へ進むのは、artifact が無いか失効しているときだけである。
+// artifact の照会で落ちたときも、それまでに飛ばした実行を返す。
 func (g github) newestShared(ctx context.Context, branch string) (r workflowRun, id int64, skipped []workflowRun, err error) {
 	runs, truncated, err := g.publishedRuns(ctx, branch)
 	if err != nil {
@@ -316,7 +317,7 @@ func (g github) newestShared(ctx context.Context, branch string) (r workflowRun,
 	for _, r := range runs {
 		id, ok, err := g.artifactID(ctx, r)
 		if err != nil {
-			return workflowRun{}, 0, nil, err
+			return workflowRun{}, 0, skipped, err
 		}
 
 		if ok {

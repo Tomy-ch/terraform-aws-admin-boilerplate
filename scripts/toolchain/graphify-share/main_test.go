@@ -535,6 +535,20 @@ func Test_fetch(t *testing.T) {
 		assert.Equal(t, "飛ばした実行: 44 の試行 1（graphify-1 が無いか失効している）\n飛ばした実行: 43 の試行 1（graphify-1 が無いか失効している）\n", out.String())
 	})
 
+	t.Run("途中の実行の照会で落ちても、それまでに飛ばした実行を出す", func(t *testing.T) {
+		t.Parallel()
+
+		gh := &scriptedGH{
+			runs: `[{"databaseId":43,"attempt":1,"headSha":"` + shaB + `","event":"push","headBranch":"rel/v1.0.0"},` +
+				`{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}]`,
+			byRun:     map[string]string{artifactsPath(43): `{"total_count":0,"artifacts":[]}`},
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1"}]}`,
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, fetch(t.Context(), repoWithDecl(t), testDecl, "rel/v1.0.0", newGH(gh), &out), errBadResponse)
+		assert.Equal(t, "飛ばした実行: 43 の試行 1（graphify-1 が無いか失効している）\n", out.String())
+	})
+
 	t.Run("最新の実行の照合に落ちたら、前の実行へ遡らない", func(t *testing.T) {
 		t.Parallel()
 

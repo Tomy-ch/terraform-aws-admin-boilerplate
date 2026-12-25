@@ -80,7 +80,7 @@ func Test_checkMachinePaths(t *testing.T) {
 		t.Parallel()
 
 		step := publishStep(t, readWorkflow(t), func(s workflowStep) bool { return strings.Contains(s.Run, "graphify-publish") })
-		pattern := `[^/\\]+: ` + errMachinePath.Error()
+		pattern := `([^/\\ ]+ が [0-9]+ 件（最初は [^/\\ ]+）)+: ` + errMachinePath.Error()
 		assert.Equal(t, strings.Join([]string{
 			"if ! make graphify-publish RUNNER_MODE=host > /tmp/graphify.log 2>&1; then",
 			"  grep -axE '" + pattern + "' /tmp/graphify.log || true",
@@ -91,10 +91,11 @@ func Test_checkMachinePaths(t *testing.T) {
 		}, "\n"), step.Run)
 
 		line := regexp.MustCompile("^(?:" + pattern + ")$")
-		err := checkMachinePaths([]byte(`{"nodes":[{"l":"/home/secret-name/1","/home/secret-name/2":"x"}]}`))
+		err := checkMachinePaths([]byte(`{"nodes":[{"l":"/home/secret-name/1","/home/secret-name/2":"x","m":"/home/secret-name/3"}]}`))
 		require.ErrorIs(t, err, errMachinePath)
 		assert.Regexp(t, line, err.Error())
 		assert.NotRegexp(t, line, "/home/secret-name/x: "+errMachinePath.Error(), "パスを含む別の行")
+		assert.NotRegexp(t, line, "secret-name: "+errMachinePath.Error(), "欄と件数と位置の形でない行")
 		assert.NotRegexp(t, line, `C:\secret-name: `+errMachinePath.Error(), "パスを含む別の行")
 		assert.NotRegexp(t, line, "x: "+errMachinePath.Error()+": secret-name", "後ろに続きがある行")
 	})
@@ -166,6 +167,7 @@ func Test_checkSourceFiles(t *testing.T) {
 		"欄が文字列でない":           `{"nodes":[{"source_file":["/work/x/main.tf"]}]}`,
 		"欄が null":            `{"nodes":[{"source_file":null}]}`,
 		"どの欄も空":              `{"nodes":[{"source_file":""}]}`,
+		"大文字小文字だけが違うキーが欄を持つ": `{"nodes":[{"file":"/work/x"}],"Nodes":[{"source_file":"main.tf"}]}`,
 		"node が無い":           `{"nodes":[]}`,
 	} {
 		t.Run(name+"なら、調べられないとして落とす", func(t *testing.T) {
@@ -178,6 +180,30 @@ func Test_checkSourceFiles(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, checkSourceFiles([]byte(`{"nodes":["/work/x"]}`)), errBadGraph)
 	})
+}
+
+func Test_hasHomePath(t *testing.T) {
+	t.Parallel()
+
+	for _, v := range []string{
+		"/home/x/a", "/Volumes/Macintosh HD/Users/x/a", "/mnt/o'brien/home/x/a", "-I/home/x/a", "-v/home/x:/x", `a\n/home/x/a`,
+		"\x1b[0m/home/x/a", "file:///home/x/a", "a,/home/x/a", "x>/home/x/a", "see modules/users/a", "modules/users/a /home/x/a",
+		"https://example.com/users/x", `C:\Users\x`, "a/c:/users/x",
+	} {
+		t.Run("「"+v+"」は含む", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, hasHomePath(v))
+		})
+	}
+
+	for _, v := range []string{
+		"modules/users/main.tf", "modules/共通/users/main.tf", "共通/home/a", "modules/users/main.tf:12", "a/users/b/home/c", "${path.module}/users/a", "modules/*/users/a", "home/x/a", "/homepage/a", "",
+	} {
+		t.Run("「"+v+"」は含まない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, hasHomePath(v))
+		})
+	}
 }
 
 func Test_absolutePath(t *testing.T) {

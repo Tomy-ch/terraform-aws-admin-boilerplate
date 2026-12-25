@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -30,9 +29,12 @@ var (
 )
 
 var (
-	// homePathRe は、作った機械のホームディレクトリを表すパス。/ で始まるパスだけに当て、modules/users/ のような
-	// 相対パスの途中の要素には当てない。
-	homePathRe = regexp.MustCompile(`(?i)(?:^|[^\w.\-})\]*])/(?:[^\s"']*/)?(?:users|home|root)/|[a-z]:[\\/]+users[\\/]`)
+	// homePathRe は、作った機械のホームディレクトリを通るパス。
+	homePathRe = regexp.MustCompile(`(?i)/(?:users|home|root)/`)
+	// driveHomeRe は、ドライブ名で始まる、ホームディレクトリを通るパス。
+	driveHomeRe = regexp.MustCompile(`(?i)[a-z]:[\\/]+users[\\/]`)
+	// relativeRe は、値の先頭からそこまでが相対パスの途中である形。空白や区切りの記号の後ろは、別のパスの始まりでありうるので含めない。
+	relativeRe = regexp.MustCompile(`^[^/\-\s\\:="',;<>|&\x00-\x1f][^\s\\:="',;<>|&\x00-\x1f]*$`)
 	// drivePathRe は、ドライブ名で始まる絶対パス。
 	drivePathRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	fieldRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -94,16 +96,20 @@ func uniqueKeys(dec *json.Decoder) error {
 // checkSourceFiles は、知識グラフ graph のどの node も元のファイルの欄を文字列で持ち、空でないものが1つ以上あるかを
 // 確かめます。欄の名前か形が変わると、checkMachinePaths がホームの外の絶対パスを1つも見なくなる。
 func checkSourceFiles(graph []byte) error {
-	var g struct {
-		Nodes []map[string]any `json:"nodes"`
-	}
+	// 構造体で受けると、大文字小文字だけが違う別のキーの値で上書きされる。
+	var g map[string]json.RawMessage
 	if err := json.Unmarshal(graph, &g); err != nil {
+		return xerrors.Wrap(errBadGraph, err.Error())
+	}
+
+	var nodes []map[string]any
+	if err := json.Unmarshal(g["nodes"], &nodes); err != nil {
 		return xerrors.Wrap(errBadGraph, err.Error())
 	}
 
 	filled := 0
 
-	for i, n := range g.Nodes {
+	for i, n := range nodes {
 		file, ok := n[sourceFileField].(string)
 		if !ok {
 			return xerrors.Wrapf(errNoSourceFile, "nodes[%d] が文字列の %s を持ちません", i, sourceFileField)
@@ -121,9 +127,21 @@ func checkSourceFiles(graph []byte) error {
 	return nil
 }
 
+// hasHomePath は、v が機械のホームディレクトリを通るパスを含むかを返します。modules/users/ のように、v の先頭からの相対パスの
+// 途中にある同じ名前のディレクトリは数えない。
+func hasHomePath(v string) bool {
+	if driveHomeRe.MatchString(v) {
+		return true
+	}
+
+	return slices.ContainsFunc(homePathRe.FindAllStringIndex(v, -1), func(at []int) bool {
+		return !relativeRe.MatchString(v[:at[0]])
+	})
+}
+
 // absolutePath は、path が、道具を動かす OS に依らず絶対パスの形かを返します。\ で始まる形は UNC を含む。
 func absolutePath(path string) bool {
-	return filepath.IsAbs(path) || drivePathRe.MatchString(path) || strings.HasPrefix(path, `\`)
+	return strings.HasPrefix(path, "/") || drivePathRe.MatchString(path) || strings.HasPrefix(path, `\`)
 }
 
 // checkMachinePaths は、data の文字列（オブジェクトのキーを含む）に機械の絶対パスが無いかを確かめます。
@@ -158,7 +176,7 @@ func (s *pathScan) walk(v any, field, at string) {
 	switch v := v.(type) {
 	case string:
 		s.inspected++
-		if homePathRe.MatchString(v) || (field == sourceFileField && absolutePath(v)) {
+		if hasHomePath(v) || (field == sourceFileField && absolutePath(v)) {
 			s.add(field, at)
 		}
 	case []any:
@@ -175,7 +193,7 @@ func (s *pathScan) walk(v any, field, at string) {
 			child := strings.TrimPrefix(at+"."+name, ".")
 
 			s.inspected++
-			if homePathRe.MatchString(key) {
+			if hasHomePath(key) {
 				s.add(name, child)
 			}
 

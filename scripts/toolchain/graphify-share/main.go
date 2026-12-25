@@ -158,15 +158,16 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	}
 
 	r, id, skipped, err := gh.newestShared(ctx, branch)
-	if err != nil {
-		return err
+
+	// 照会か後の段で落ちても、どの実行を飛ばしたかが分かるように、先に出す。
+	for _, s := range skipped {
+		if _, outErr := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); outErr != nil {
+			return xerrors.Join(err, outErr)
+		}
 	}
 
-	// 後の段で落ちても、どの実行を飛ばして選んだかが分かるように、取得の前に出す。
-	for _, s := range skipped {
-		if _, err := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
 
 	parent := filepath.Join(root, sharedDir)

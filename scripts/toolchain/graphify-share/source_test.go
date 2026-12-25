@@ -522,17 +522,18 @@ func Test_github_runsBy(t *testing.T) {
 	})
 
 	bad := map[string]string{
-		"読めない応答":      `{`,
-		"null":        `null`,
-		"実行 ID が欠ける":  `[{"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
-		"試行が欠ける":      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
-		"commit が欠ける": `[{"databaseId":42,"attempt":1,"event":"push","headBranch":"production"}]`,
-		"commit が短い":  `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production"}]`,
-		"実行 ID が負":    `[{"databaseId":-1,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
-		"試行が負":        `[{"databaseId":42,"attempt":-1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
-		"照会と違う起動の種類":  `[` + runJSON(42, "pull_request") + `]`,
-		"照会と違うブランチ":   `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production-old"}]`,
-		"2件目だけが壊れている": `[` + runJSON(42, "push") + `,{}]`,
+		"読めない応答":             `{`,
+		"null":               `null`,
+		"実行 ID が欠ける":         `[{"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"試行が欠ける":             `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"commit が欠ける":        `[{"databaseId":42,"attempt":1,"event":"push","headBranch":"production"}]`,
+		"commit が短い":         `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production"}]`,
+		"commit が40桁の16進でない": `[{"databaseId":42,"attempt":1,"headSha":"` + strings.Repeat("g", 40) + `","event":"push","headBranch":"production"}]`,
+		"実行 ID が負":           `[{"databaseId":-1,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"試行が負":               `[{"databaseId":42,"attempt":-1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"照会と違う起動の種類":         `[` + runJSON(42, "pull_request") + `]`,
+		"照会と違うブランチ":          `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production-old"}]`,
+		"2件目だけが壊れている":        `[` + runJSON(42, "push") + `,{}]`,
 	}
 	for name, out := range bad {
 		t.Run(name+"なら落とす", func(t *testing.T) {

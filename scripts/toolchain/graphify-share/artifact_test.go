@@ -95,6 +95,14 @@ func Test_graphifyVersion(t *testing.T) {
 		assert.Equal(t, "0.9.130", got)
 	})
 
+	t.Run("名前の大文字小文字を区別しない", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := graphifyVersion(write(t, "Graphifyy[terraform]==0.9.130\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "0.9.130", got)
+	})
+
 	t.Run("途中で読めなくなったら、要求の行が無いとは言わずに落とす", func(t *testing.T) {
 		t.Parallel()
 

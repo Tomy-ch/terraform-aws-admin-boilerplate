@@ -233,8 +233,7 @@ func Test_provenance_matchRun_制御文字(t *testing.T) {
 		p.Branch = "x\x1b[2J\n"
 		err := p.matchRun(testRepo, "rel/v1.0.0", workflowRun{ID: 42, Attempt: 1, HeadSHA: shaA})
 		require.ErrorIs(t, err, errMismatch)
-		assert.NotContains(t, err.Error(), "\x1b")
-		assert.NotContains(t, err.Error(), "\n")
+		assert.Contains(t, err.Error(), `branch が "x\x1b[2J\n"、選んだ実行は "rel/v1.0.0"`)
 	})
 }
 

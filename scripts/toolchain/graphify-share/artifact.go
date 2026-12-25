@@ -21,7 +21,7 @@ const (
 )
 
 // graphifyRequirementRe は、python/graphify.in のうち graphify の要求を持つ行。名前が続く別のパッケージには当てない。
-var graphifyRequirementRe = regexp.MustCompile(`^graphifyy([^A-Za-z0-9._-]|$)`)
+var graphifyRequirementRe = regexp.MustCompile(`(?i)^graphifyy([^A-Za-z0-9._-]|$)`)
 
 var (
 	errBadGraph    = xerrors.New("❌ graph.json が知識グラフの形ではありません（nodes が空か欠けている、または built_at_commit が40桁の16進でない）")
