@@ -275,6 +275,16 @@ func Test_baseMatch(t *testing.T) {
 			assert.Equal(t, c.ambiguous, ambiguous)
 		})
 	}
+
+	t.Run("同じ run でも、照らす宛先が変われば判定が変わる", func(t *testing.T) {
+		t.Parallel()
+		r := withPulls(pullsTo("hotfix/x"))
+		candidate, ambiguous := baseMatch(r, "hotfix/x")
+		assert.True(t, candidate)
+		assert.False(t, ambiguous)
+		candidate, _ = baseMatch(r, prTarget)
+		assert.False(t, candidate)
+	})
 }
 
 func Test_judgeRun(t *testing.T) {
