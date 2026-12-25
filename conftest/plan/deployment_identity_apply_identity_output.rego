@@ -206,6 +206,28 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AIO-04] apply-identity の role に、%s への s3:PutObject だけを許す文がありません", [apply_key])
 }
 
+# 本リポジトリの CI の role に、払い出した Bucket の object の読み書きを与えない（state-backend/ADR-0002 決定4、repository-wide/
+# ADR-0604 決定16）。判定は PLAN-ROLE-07 と同じ lib/service_buckets.rego による。
+deny contains msg if {
+	some a in allows
+	some arn in lib.service_bucket_arns
+	some action in lib.object_actions(a.statement)
+	some resource in lib.object_reaching_resources(a.statement, arn)
+	msg := sprintf("[PLAN-AIO-07] %s: apply-identity の role の Allow が、払い出した Bucket %s の object に当たりうる Resource %s に、s3 の object の操作 %s を許しています（state-backend/ADR-0002 決定4）", [a.path, arn, resource, action])
+}
+
+deny contains msg if {
+	some s in lib.unreadable_provisioned_buckets
+	msg := sprintf("[PLAN-AIO-00] %s: 払い出しの module の Bucket %s が同じファイルに無いか、ARN を plan で読めません。PLAN-AIO-07 がその Bucket を照らせません", [s.path, s.address])
+}
+
+# メンバーの形の instance は、払い出しを置かないもの（state-backend/ADR-0002 決定1）も評価するので、1件以上を求めるのは結合した入力だけである。
+deny contains msg if {
+	not lib.member_form
+	count(lib.provisioned_bucket_arns) == 0
+	msg := "[PLAN-AIO-00] 入力に払い出した Bucket がありません。PLAN-AIO-07 が照らす対象が0件です。払い出しの module の address が変わったなら data.policy_plan.kms_key_policy.provisioned を直してください"
+}
+
 # policy の resource は role を名前で指すので、名前が unknown なものはどの role に付くか読めない。
 attached contains {"path": c.path, "address": c.rc.address, "type": c.rc.type, "after": c.rc.change.after, "unknown": object.get(c.rc.change, "after_unknown", {})} if {
 	some c in lib.changes
