@@ -521,8 +521,9 @@ func Test_checkCommentJob(t *testing.T) {
 	}
 	for name, head := range map[string]string{
 		"待つ job が無ければ、job の if: を問わない": "    if: github.event_name == 'pull_request'\n",
-		"always() なら通る":    "    needs: [scan]\n    if: always() && github.event_name == 'pull_request'\n",
-		"cancelled() なら通る": "    needs: scan\n    if: success() || cancelled()\n",
+		"always() なら通る":       "    needs: [scan]\n    if: always() && github.event_name == 'pull_request'\n",
+		"cancelled() なら通る":    "    needs: scan\n    if: success() || cancelled()\n",
+		"折り畳んだ always() なら通る": "    needs: [scan]\n    if: >-\n      always()\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -537,9 +538,8 @@ func Test_checkCommentJob(t *testing.T) {
 		"if: が無ければ、job の行に違反":       {"    needs: [scan]\n", 2},
 		"イベントだけの if: は、その行に違反":      {"    needs: [scan]\n    if: github.event_name == 'pull_request'\n", 5},
 		"failure() は打ち切りに到達しないので違反": {"    needs: [scan]\n    if: failure()\n", 5},
-		"引用符付きの needs も待つ job":      {"    \"needs\": [scan]\n    if: failure()\n", 5},
+		"引用符付きの needs も待つ job":      {"    \"needs\" : [scan]\n    if: failure()\n", 5},
 		"行末のコメントの always() は数えない":   {"    needs: [scan]\n    if: failure() # always()\n", 5},
-		"折り畳んだ if: は読まずに違反":         {"    needs: [scan]\n    if: >-\n      always()\n", 5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -556,20 +556,18 @@ func Test_checkCommentJob(t *testing.T) {
 	})
 }
 
-func Test_reaches(t *testing.T) {
+func Test_jobNodes(t *testing.T) {
 	t.Parallel()
 
-	for value, want := range map[string]bool{
-		"always() && x":        true,
-		"${{ !cancelled() }}":  true,
-		"x == '#' && always()": true,
-		"failure()":            false,
-		"failure() # always()": false,
-		"":                     false,
-	} {
-		t.Run(value, func(t *testing.T) {
+	t.Run("jobs: の mapping を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotNil(t, mapValue(jobNodes("jobs:\n  a: {}\n"), "a"))
+	})
+
+	for name, src := range map[string]string{"読めない": "jobs: [\n", "空": "", "jobs: が無い": "on: push\n"} {
+		t.Run(name+"なら nil", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, want, reaches(value))
+			assert.Nil(t, jobNodes(src))
 		})
 	}
 }

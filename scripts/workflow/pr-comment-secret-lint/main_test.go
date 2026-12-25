@@ -272,6 +272,13 @@ func Test_scanWorkflow_bodyProducer(t *testing.T) {
 		}, got.findings)
 	})
 
+	t.Run("YAML として読めなければ、照らせないことを違反にする", func(t *testing.T) {
+		t.Parallel()
+		got := scanWorkflow("a.yaml", src+"        with: [\n")
+		require.Len(t, got.findings, 1)
+		assert.Contains(t, got.findings[0].Message, "YAML として読めず")
+	})
+
 	t.Run("コメントしない job が取る artifact の出どころは見ない", func(t *testing.T) {
 		t.Parallel()
 		other := strings.Replace(src, "      - uses: ./.github/actions/upsert-pr-comment\n", "", 1)
@@ -283,27 +290,39 @@ func Test_scanWorkflow_bodyProducer(t *testing.T) {
 func Test_bodyProducers(t *testing.T) {
 	t.Parallel()
 
+	const head = "jobs:\n  comment:\n    steps:\n      - uses: actions/download-artifact@v8\n        with:"
+	producers := func(t *testing.T, src string) (map[string]bool, error) {
+		t.Helper()
+		return bodyProducers(src, []workflow.Job{{ID: "comment"}})
+	}
+
 	for name, c := range map[string]struct {
-		line string
+		with string
 		want map[string]bool
 	}{
-		"artifact-ids が名指す job": {"          artifact-ids: ${{ needs.repo-lint.outputs.body }}", map[string]bool{"repo-lint": true}},
-		"引用符付きのキー":              {"          \"artifact-ids\": ${{ needs.a.outputs.x }}", map[string]bool{"a": true}},
-		"添字形":                   {"          artifact-ids: ${{ needs['a'].outputs.x }}", map[string]bool{"a": true}},
-		"1行に複数の job":            {"          artifact-ids: ${{ needs.a.outputs.x }},${{ needs.b.outputs.x }}", map[string]bool{"a": true, "b": true}},
-		"次の行へ続く値":               {"          artifact-ids: >-\n            ${{ needs.a.outputs.x }},\n\n            ${{ needs.b.outputs.x }}\n          path: ${{ needs.c.outputs.x }}", map[string]bool{"a": true, "b": true}},
-		"出力だけを読む job は含めない":     {"          status: ${{ needs.scan.outputs.status }}", map[string]bool{}},
-		"自分の step の出力は含めない":     {"          artifact-ids: ${{ steps.up.outputs.artifact-id }}", map[string]bool{}},
+		"artifact-ids が名指す job": {"\n          artifact-ids: ${{ needs.repo-lint.outputs.body }}\n", map[string]bool{"repo-lint": true}},
+		"引用符付きのキー":              {"\n          \"artifact-ids\" : ${{ needs.a.outputs.x }}\n", map[string]bool{"a": true}},
+		"フロースタイル":               {" {\"artifact-ids\": \"${{ needs.a.outputs.x }}\"}\n", map[string]bool{"a": true}},
+		"添字形":                   {"\n          artifact-ids: ${{ needs['a'].outputs.x }}\n", map[string]bool{"a": true}},
+		"1行に複数の job":            {"\n          artifact-ids: ${{ needs.a.outputs.x }},${{ needs.b.outputs.x }}\n", map[string]bool{"a": true, "b": true}},
+		"次の行へ続く値":               {"\n          artifact-ids: >-\n            ${{ needs.a.outputs.x }},\n            ${{ needs.b.outputs.x }}\n          path: ${{ needs.c.outputs.x }}\n", map[string]bool{"a": true, "b": true}},
+		"行末のコメントは読まない":          {"\n          artifact-ids: ${{ needs.a.outputs.x }} # needs.b.outputs.x\n", map[string]bool{"a": true}},
+		"出力だけを読む job は含めない":     {"\n          status: ${{ needs.scan.outputs.status }}\n", map[string]bool{}},
+		"自分の step の出力は含めない":     {"\n          artifact-ids: ${{ steps.up.outputs.artifact-id }}\n", map[string]bool{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var lines []workflow.Line
-			for i, text := range strings.Split(c.line, "\n") {
-				lines = append(lines, workflow.Line{Number: i + 1, Text: text})
-			}
-			assert.Equal(t, c.want, bodyProducers([]workflow.Job{{ID: "comment", Lines: lines}}))
+			got, err := producers(t, head+c.with)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
 		})
 	}
+
+	t.Run("読めない YAML はエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := producers(t, "jobs: [\n")
+		require.Error(t, err)
+	})
 }
 
 func Test_usesCommentAction(t *testing.T) {

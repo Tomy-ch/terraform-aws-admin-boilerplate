@@ -27,6 +27,8 @@ import (
 	"regexp"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"scripts/lib/lintreport"
 	"scripts/lib/workflow"
 	"scripts/lib/xerrors"
@@ -40,8 +42,6 @@ const (
 var (
 	jobLevelUses    = regexp.MustCompile(`^ {4}uses:\s*\S`)
 	jobLevelTimeout = regexp.MustCompile(`^ {4}timeout-minutes:\s*\S`)
-	jobLevelNeeds   = regexp.MustCompile(`^ {4}["']?needs["']?:`)
-	jobLevelIf      = regexp.MustCompile(`^ {4}["']?if["']?:[ \t]*(.*)$`)
 	// ステップのキーは列8に並びます。先頭キーだけは "      - " に続けて同じ列から始まります。
 	stepKeyIf     = regexp.MustCompile(`^(?: {6}- | {8})if:[ \t]*(.*)$`)
 	stepKeyTitle  = regexp.MustCompile(`^ {10}title:[ \t]*(.*)$`)
@@ -211,6 +211,7 @@ func scanWorkflow(file, source string) cutOffScan {
 
 	var findings []lintreport.Finding
 	jobs, steps := 0, 0
+	nodes := jobNodes(source)
 
 	for _, job := range split.Jobs {
 		if !callsReusableWorkflow(job) {
@@ -233,36 +234,37 @@ func scanWorkflow(file, source string) cutOffScan {
 			comments = true
 		}
 		if comments {
-			findings = append(findings, checkCommentJob(file, job)...)
+			findings = append(findings, checkCommentJob(file, job, nodes)...)
 		}
 	}
 
 	return cutOffScan{found: true, findings: findings, checkedJobs: jobs, checkedSteps: steps}
 }
 
-// checkCommentJob は、コメント投稿ステップを持つ job がほかの job を待つなら、待つ job が落ちたか打ち切られた後にも走ることを
-// 検査します。if: の値は1行に書いたものだけを読み、折り畳んだ値は到達しない形として返します。
-func checkCommentJob(file string, job workflow.Job) []lintreport.Finding {
-	needs, cond := false, locatedValue{line: job.Number}
-	for _, ln := range job.Lines {
-		needs = needs || jobLevelNeeds.MatchString(ln.Text)
-		if m := jobLevelIf.FindStringSubmatch(ln.Text); m != nil {
-			cond = locatedValue{line: ln.Number, value: m[1]}
-		}
-	}
-	if !needs || reaches(cond.value) {
+// jobNodes は、workflow source の jobs: の mapping を返します。YAML として読めなければ nil で、その所見は [judgeFindings] が出す。
+func jobNodes(source string) *yaml.Node {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(source), &doc); err != nil || len(doc.Content) == 0 {
 		return nil
 	}
-	return []lintreport.Finding{{
-		File: file, Line: cond.line,
-		Message: fmt.Sprintf("job `%s` は %s を使い、ほかの job を待つのに、job の if: が打ち切りに到達しません（always() / cancelled() が要ります。待つ job が落ちると、コメントごと skip されます）", job.ID, commentAction),
-	}}
+	return mapValue(doc.Content[0], "jobs")
 }
 
-// reaches は、if: の行の値が、行末のコメントを除いて、打ち切りに到達する条件を持つかを返します。
-func reaches(value string) bool {
-	code, _ := workflow.StripComment(value)
-	return reachesCancelled.MatchString(code)
+// checkCommentJob は、コメント投稿ステップを持つ job がほかの job を待つなら、待つ job が落ちたか打ち切られた後にも走ることを
+// 検査します。
+func checkCommentJob(file string, job workflow.Job, jobs *yaml.Node) []lintreport.Finding {
+	node := mapValue(jobs, job.ID)
+	if mapValue(node, "needs") == nil || reachesCancelled.MatchString(scalar(node, "if")) {
+		return nil
+	}
+	line := job.Number
+	if cond := mapValue(node, "if"); cond != nil {
+		line = cond.Line
+	}
+	return []lintreport.Finding{{
+		File: file, Line: line,
+		Message: fmt.Sprintf("job `%s` は %s を使い、ほかの job を待つのに、job の if: が打ち切りに到達しません（always() / cancelled() が要ります。待つ job が落ちると、コメントごと skip されます）", job.ID, commentAction),
+	}}
 }
 
 func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Finding {
@@ -275,7 +277,7 @@ func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Findi
 			File: file, Line: step.Number,
 			Message: fmt.Sprintf("job `%s` の %s ステップに if: がありません（暗黙の success() で打ち切り時に skip されます）", jobID, commentAction),
 		})
-	case !reaches(cond.value):
+	case !reachesCancelled.MatchString(cond.value):
 		findings = append(findings, lintreport.Finding{
 			File: file, Line: cond.line,
 			Message: fmt.Sprintf("job `%s` の %s ステップの if: が打ち切りに到達しません（always() / cancelled() が要ります。failure() は cancelled では false です）", jobID, commentAction),
