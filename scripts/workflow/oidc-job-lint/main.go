@@ -1653,7 +1653,7 @@ func valueProblem(k, v *yaml.Node, lines []string) string {
 	if v.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0 {
 		return quotedValueProblem(rest[v.Column-1:])
 	}
-	if text := strings.TrimRight(trailingComment.ReplaceAllString(string(rest[v.Column-1:]), ""), " \t"); text != v.Value {
+	if strings.TrimRight(trailingComment.ReplaceAllString(string(rest[v.Column-1:]), ""), " \t") != v.Value {
 		return "同じ行で終えてください（続きの行に書かない）"
 	}
 	return ""
@@ -3551,7 +3551,7 @@ func rootPathFindings(rootsDir, root string, files []string, sources map[string]
 	count := func(kind string, pullRequestOnly bool) int {
 		return countRootJobs(root, kind, pullRequestOnly, files, sources)
 	}
-	if n := count(cientry.Plan, true); n == 0 {
+	if count(cientry.Plan, true) == 0 {
 		findings = append(findings, lintreport.Finding{File: rootsDir, Line: 1, Message: fmt.Sprintf("root %s を Pull Request で plan する job がありません", root)})
 	}
 	if n := count(cientry.Apply, false); n != 1 {
