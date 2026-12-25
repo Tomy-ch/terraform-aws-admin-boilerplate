@@ -230,10 +230,10 @@ func Test_scanFindings(t *testing.T) {
 	t.Run("木の検査の workflow が、送る reusable workflow を入れ子で呼べば違反", func(t *testing.T) {
 		t.Parallel()
 		inner := scanTool(scanTreePush+"  workflow_call:\n", "", strings.Replace(scanUploadStep, "if: always()", "if: github.event_name == 'schedule'", 1))
-		call := func(name string) string {
-			return "on:\n  push:\njobs:\n  c:\n    uses: ./.github/workflows/" + name + "\n"
+		call := func(event, name string) string {
+			return "on:\n  " + event + ":\njobs:\n  c:\n    uses: ./.github/workflows/" + name + "\n"
 		}
-		got := one(t, map[string]string{"tool.yaml": call("mid.yaml"), "mid.yaml": call("inner.yaml"), "inner.yaml": inner})
+		got := one(t, map[string]string{"tool.yaml": call("push", "mid.yaml"), "mid.yaml": call("workflow_call", "inner.yaml"), "inner.yaml": inner})
 		assert.Equal(t, "wf/tool.yaml", got.file)
 		assert.Equal(t, 4, got.line)
 		assert.Contains(t, got.message, "job `c` が、SARIF を送る reusable workflow mid.yaml を呼びます")

@@ -388,6 +388,7 @@ func Test_readActionDef(t *testing.T) {
 		"ファイルが無い":          {files: map[string]string{"other": "x"}},
 		"YAML として読めない":     {files: map[string]string{"up/action.yml": "runs: [\n"}},
 		"最上位が mapping でない": {files: map[string]string{"up/action.yml": "- x\n"}},
+		"同じキーが2つ在る":        {files: map[string]string{"up/action.yml": "runs:\n  steps:\n    - if: always()\n      uses: x\n      if: false\n"}},
 	} {
 		t.Run(name+"なら errActions", func(t *testing.T) {
 			t.Parallel()

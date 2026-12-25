@@ -97,8 +97,7 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
 		require.NoError(t, run([]string{"check"}, root, list("f"), &bytes.Buffer{}))
 		got := read(t, root, wfD)
-		assert.Contains(t, got, "  push:\n    branches:\n      - 'release/**'\n")
-		assert.NotContains(t, got, "paths:")
+		assert.Contains(t, got, "  # check-triggers:begin\n  push:\n    branches:\n      - 'release/**'\n      - 'hotfix/**'\n  # check-triggers:end\n")
 	})
 
 	for name, tc := range map[string]struct {

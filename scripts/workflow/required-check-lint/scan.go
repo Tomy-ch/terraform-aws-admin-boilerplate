@@ -68,7 +68,7 @@ type uploadSite struct {
 //
 // 線の検証が結果を受け取らない workflow（scorecard.yaml など）は、if: の形も、既定ブランチへの push で送る step に届くかも
 // 検査しない。その job の if: は schedule と既定ブランチをイベントと ref で正当に見ており、形で判定できない。upload-sarif を
-// 内側で使う、リポジトリの外の action も見分けられない。
+// 内側で使う、リポジトリの外の action と reusable workflow も見分けられない。
 func scanFindings(b branchdecl.Branches, decl checksdecl.Decl, docs []wfDoc, actions actionSet) []lintreport.Finding {
 	r := &scanRun{prefixes: b.Lines.Prefixes(), actions: actions}
 	tree := map[string]bool{}
@@ -366,7 +366,7 @@ func readUploadActions(workflowsDir string) (actionSet, error) {
 var actionFiles = []string{"action.yml", "action.yaml"}
 
 // readActionDef は、root（dir を開いたもの）の中の composite action の定義 p を読みます。読めないか、最上位が mapping で
-// なければ errActions を返す。
+// ないか、[opaqueNode] の node を持てば errActions を返す。
 func readActionDef(root *os.Root, dir, p string) (compositeAction, error) {
 	src, err := fs.ReadFile(root.FS(), p)
 	if err != nil {
@@ -378,6 +378,9 @@ func readActionDef(root *os.Root, dir, p string) (compositeAction, error) {
 	}
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return compositeAction{}, xerrors.Wrapf(errActions, "%s: 最上位が mapping ではありません", p)
+	}
+	if line, what := opaqueNode(doc.Content[0]); line != 0 {
+		return compositeAction{}, xerrors.Wrapf(errActions, "%s: %d 行目の%sは使えません", p, line, what)
 	}
 	_, runs := lookup(doc.Content[0], "runs")
 	_, steps := lookup(runs, "steps")

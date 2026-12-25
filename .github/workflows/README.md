@@ -11,7 +11,7 @@ and the check definitions by `.makefiles/`. This directory owns **only the trigg
 | Group | When it runs | What it does |
 | --- | --- | --- |
 | Pull Request gate | Pull Requests targeting a line | Each check's workflow starts itself on that Pull Request, and `pr-gate.yaml` waits for the runs of the checks that must run and stops the merge on lint / tests / drift between declaration and reality |
-| Line verification | Push to a line | Each workflow of the checks determined by the tree alone starts itself on that push without path filtering, and `line-verify.yaml` waits for their runs. Promotion to a deploy branch waits for its success |
+| Line verification | Push to a line | The workflow of each required check determined by the tree alone (for checks started as a group, the grouping workflow) starts on that push without path filtering, and `line-verify.yaml` waits for their runs. Promotion to a deploy branch waits for its success |
 | Scheduled verification | Daily (and manual dispatch) | `scheduled-verify.yaml` runs the same checks as line verification, against the tip of the default branch on schedule and against the chosen ref on manual dispatch (the scheduled-run row of ADR-0401 decision 8). It stops nothing and notifies the maintenance channel of failures |
 | Path to deploy branches | Pull Requests targeting a deploy branch | The per-target `deploy-gate-<env>.yaml` reports the source of the commit entering the deploy branch and the plan of the target env. `deploy-gate.yaml` holds the check common to all targets (`call-trivy-release-gate`) |
 | Supply-chain cooldown | Pull Request (judged by the gate) and weekly | Stops adoption of just-published versions with a window and collects expired bypasses |
@@ -161,7 +161,7 @@ Pull Request does not rerun the code checks; it waits for line verification's `l
   change and promote it to every deploy branch that has an env, then add the shape (ADR-0603 decision 52). Exclusions that the registry-to-entry-point correspondence
   tests need during that time are removed in the change that adds the shape. A line Pull Request with the order reversed is failed by `promotion-compat.yaml`, judged by the gate
   (ADR-0603 decision 50). This check builds the admission tool from `scripts` at the tip of each deploy branch (`refs/remotes/origin/<branch>`)
-  and has it read the merge tree. The `scope` in `checks.json` is `pr`, so line verification does not call it (decision 51)
+  and has it read the merge tree. The `scope` in `checks.json` is `pr`, so line verification does not wait for it (decision 51)
 - `call-trivy-release-gate` calls `trivy-release-gate.yaml` unconditionally, because the trigger's `branches:` limits base
   to deploy branches
 
@@ -236,15 +236,15 @@ the workflow does not skip on its own conditions (ADR-0603 decisions 16, 17, and
   to code scanning includes the lines in its own `push` without path filtering; being called by another workflow does not count. If line verification
   waits for the check, the `if:` of the sending step and of the job holding it (including those of the steps leading to the upload inside the sending
   composite action) is written only with fixed terms that hold no condition on the event or the ref (success of runner preparation, `always()`, existence of the
-  SARIF file at the same path as `with.sarif_file`), and the sending job has `security-events: write`. Such a check does not call a reusable workflow that sends SARIF. However, a workflow whose triggers
+  SARIF file at the same path as `with.sarif_file`), and the sending job has `security-events: write`. Such a check does not call a reusable workflow of this repository that sends SARIF, and is not started as a group. However, a workflow whose triggers
   <!-- github-code-security:replace-begin -->
   include `schedule` and otherwise only `workflow_dispatch` (such as the weekly scan `codeql.yaml`) updates code scanning on the default branch once a week
   by design, so it is outside this rule. Whether the `if:` of a workflow whose result line verification does not wait for
-  (`scorecard.yaml`) reaches the sending step on a push to the default branch, and uploads inside actions outside the repository, are
+  (`scorecard.yaml`) reaches the sending step on a push to the default branch, and uploads inside actions and reusable workflows outside the repository, are
   <!-- github-code-security:replace-with -->
   <!-- = include `schedule` and otherwise only `workflow_dispatch` updates code scanning on the default branch once a week -->
   <!-- = by design, so it is outside this rule. Whether the `if:` of a workflow whose result line verification does not wait for -->
-  <!-- = reaches the sending step on a push to the default branch, and uploads inside actions outside the repository, are -->
+  <!-- = reaches the sending step on a push to the default branch, and uploads inside actions and reusable workflows outside the repository, are -->
   <!-- github-code-security:replace-end -->
   not checked
 
@@ -280,7 +280,7 @@ identity root and workload root. There are two placements.
 | `plan-<env>` of `terraform-plan-<env>.yaml` (`<env>` is `security`, `log-archive`, `dev`, `stg`, `prd`; plans the identity root and the workload root, in this order, in one job) | Called by `plan-gate.yaml` as `call-terraform-plan-<env>` (`terraform-plan-<env>` in `checks.json`). Its `plan_env` is `<env>`, so it runs only on Pull Requests whose base is a `from` line of `<env>` and whose changed files match `paths` | Counts toward the gate's pass/fail |
 | `run-plan-<env>-identity`, `run-plan-<env>-workload` of `deploy-gate-<env>.yaml` | Pull Requests targeting the deploy branch of env `<env>` (same reason as admin) | The judgment jobs `plan-<env>-identity`, `plan-<env>-workload` in the same workflow are directly required by the `deploy-<env>` ruleset (the `contexts` of `terraform-plan-<env>` in `checks.json`) |
 
-Line verification does not call plan ("Line verification").
+Line verification does not wait for plan ("Line verification").
 
 - **The required plan context for a deploy branch is reported by the judgment job.** `deploy-gate-<env>.yaml` has the detection job
   `detect-infra-code`, the plan body `run-plan-<env>-<root>` that waits for its success, and the judgment job

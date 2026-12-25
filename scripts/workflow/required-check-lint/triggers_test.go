@@ -96,20 +96,22 @@ func Test_triggerFindings(t *testing.T) {
 		assert.Empty(t, triggerFindings(in, want, nil, map[string]bool{"a.yaml": true}))
 	})
 
-	t.Run("まとめて起動する木の検査が自身の push を持てば違反にする", func(t *testing.T) {
+	t.Run("まとめて起動する検査が自身の push を持てば違反にする", func(t *testing.T) {
 		t.Parallel()
 		grouped := in
 		c := declCheck("g", "g.yaml", checksdecl.ScopeTree, true)
 		c.Select = checksdecl.SelectRemoval
-		change := declCheck("c", "c.yaml", checksdecl.ScopeChange, true)
-		change.Select = checksdecl.SelectRemoval
-		grouped.decl.Checks = []checksdecl.Check{c, change, declCheck("own", "own.yaml", checksdecl.ScopeTree, true)}
+		plan := declCheck("p", "p.yaml", checksdecl.ScopeTree, true)
+		plan.PlanEnv = "dev"
+		grouped.decl.Checks = []checksdecl.Check{c, plan, declCheck("own", "own.yaml", checksdecl.ScopeTree, true)}
 		src := strings.Replace(triggerBody, "on:\n", "on:\n  push:\n", 1)
-		got := triggerFindings(grouped, nil, []wfDoc{parsed(t, "wf/g.yaml", src), parsed(t, "wf/c.yaml", src), parsed(t, "wf/own.yaml", src), parsed(t, "wf/other.yaml", src)}, nil)
-		require.Len(t, got, 1, messages(got))
-		assert.Equal(t, "wf/g.yaml", got[0].File)
-		assert.Equal(t, 2, got[0].Line)
-		assert.Contains(t, got[0].Message, "まとめる workflow が線への push で起動します")
+		got := triggerFindings(grouped, nil, []wfDoc{parsed(t, "wf/g.yaml", src), parsed(t, "wf/p.yaml", src), parsed(t, "wf/own.yaml", src), parsed(t, "wf/other.yaml", src)}, nil)
+		require.Len(t, got, 2, messages(got))
+		for i, file := range []string{"wf/g.yaml", "wf/p.yaml"} {
+			assert.Equal(t, file, got[i].File)
+			assert.Equal(t, 2, got[i].Line)
+			assert.Contains(t, got[i].Message, "この検査は、まとめる workflow が起動します")
+		}
 		assert.Empty(t, triggerFindings(grouped, nil, []wfDoc{parsed(t, "wf/g.yaml", triggerBody)}, nil))
 	})
 

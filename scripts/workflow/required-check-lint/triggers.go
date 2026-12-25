@@ -28,11 +28,11 @@ func generatedTriggers(in gateInput) (map[string]checktriggers.Regions, []lintre
 }
 
 // triggerFindings は、want の各 workflow が在って [generatedFindings] の形であることと、want に無い workflow に印が残って
-// おらず、まとめて起動する木の検査が自身の push を持たないことを検査します（ADR-0603 決定19）。
+// おらず、まとめて起動する検査が自身の push を持たないことを検査します（ADR-0603 決定19）。
 func triggerFindings(in gateInput, want map[string]checktriggers.Regions, docs []wfDoc, failed map[string]bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	seen, grouped := map[string]bool{}, map[string]bool{}
-	for _, c := range treeChecks(in.decl) {
+	for _, c := range in.decl.Checks {
 		grouped[c.Workflow] = checktriggers.GroupWorkflow(c) != ""
 	}
 	for _, d := range docs {
@@ -41,7 +41,7 @@ func triggerFindings(in gateInput, want map[string]checktriggers.Regions, docs [
 		if !ok {
 			if e, pushed := d.event("push"); pushed && grouped[base] {
 				findings = append(findings, lintreport.Finding{File: d.file, Line: e.line,
-					Message: "push で起動します。この検査は、まとめる workflow が線への push で起動します。検査の起動条件は宣言だけが持ちます"})
+					Message: "push で起動します。この検査は、まとめる workflow が起動します。検査の起動条件は宣言だけが持ちます"})
 			}
 			if checktriggers.HasMarker(docSource(d)) {
 				findings = append(findings, lintreport.Finding{File: d.file, Line: 1,

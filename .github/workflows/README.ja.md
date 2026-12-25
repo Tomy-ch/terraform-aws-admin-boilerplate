@@ -13,7 +13,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | 群 | いつ走るか | 何をするか |
 | --- | --- | --- |
 | Pull Request の gate | 線宛の Pull Request | 各検査の workflow がその Pull Request で自身を起動し、`pr-gate.yaml` が走るべき検査の run を待って、lint / テスト / 宣言と実体のずれで merge を止める |
-| 線の検証 | 線への push | 木だけで決まる検査の workflow が、その push で path で絞らずに自身を起動し、`line-verify.yaml` がその run を待つ。デプロイブランチへの昇格はその成功を待つ |
+| 線の検証 | 線への push | 木だけで決まる required の検査の workflow（まとめて起動する検査では、束ねる workflow）が、その push で path で絞らずに起動し、`line-verify.yaml` がその run を待つ。デプロイブランチへの昇格はその成功を待つ |
 | 定期の検証 | 毎日（と手動の起動） | `scheduled-verify.yaml` が、線の検証と同じ検査を、schedule ではデフォルトブランチの先頭に、手動の起動では選んだ ref に走らせる（ADR-0401 決定8 の定期実行の行）。何も止めず、失敗を保守の系統へ通知する |
 | デプロイブランチへの経路 | デプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
 | 供給網のクールダウン | Pull Request（gate が判定する）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
@@ -163,7 +163,7 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
   変更だけを入れて env を持つすべてのデプロイブランチへ昇格し、その後に形を足す（ADR-0603 決定52）。その間に登録簿と入口の対応の
   テストが要る除外は、形を足す変更で外す。順を逆にした線の Pull Request は、gate が判定する `promotion-compat.yaml` が落とす
   （ADR-0603 決定50）。この検査は各デプロイブランチの先頭（`refs/remotes/origin/<branch>`）の `scripts` から受付の道具を
-  build し、merge の木を読ませる。`checks.json` の `scope` が `pr` なので、線の検証からは呼ばない（決定51）
+  build し、merge の木を読ませる。`checks.json` の `scope` が `pr` なので、線の検証は待たない（決定51）
 - `call-trivy-release-gate` は `trivy-release-gate.yaml` を条件なしで呼ぶ。起動の `branches:` が base を
   デプロイブランチに限るためである
 
@@ -238,15 +238,15 @@ workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）�
   送る workflow は、自身の `push` に線を path で絞らずに含む。ほかの workflow に呼ばれることは数えない。線の検証が待つ検査なら、
   送る step とそれを持つ job の `if:`（送る composite action の中で送信へ至る step のものを含む）は、イベントと ref を条件にしない
   決まった項（runner の準備の成否・`always()`・`with.sarif_file` と同じパスの SARIF のファイルの有無）だけで書き、
-  送る job は `security-events: write` を持つ。その検査は、SARIF を送る reusable workflow を呼ばない。ただし、起動が
+  送る job は `security-events: write` を持つ。その検査は、このリポジトリの SARIF を送る reusable workflow を呼ばず、まとめて起動もしない。ただし、起動が
   <!-- github-code-security:replace-begin -->
   `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflow（週次の走査の `codeql.yaml` など）は、既定ブランチの code scanning を週に1度更新する
   形なので、この規則の対象にしない。線の検証が結果を待たない
-  workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は
+  workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action と reusable workflow の内側の送信は
   <!-- github-code-security:replace-with -->
   <!-- = `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflowは、既定ブランチの code scanning を週に1度更新する -->
   <!-- = 形なので、この規則の対象にしない。線の検証が結果を待たない -->
-  <!-- = workflow の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は -->
+  <!-- = workflow の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action と reusable workflow の内側の送信は -->
   <!-- github-code-security:replace-end -->
   検査しない
 
@@ -282,7 +282,7 @@ identity root と workload root を plan する。置き場は2つある。
 | `terraform-plan-<env>.yaml` の `plan-<env>`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`。identity root と workload root を、この順に1つの job で plan する） | `plan-gate.yaml` が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、`deploy-<env>` の ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
 
-線の検証は plan を呼ばない（「線の検証」）。
+線の検証は plan を待たない（「線の検証」）。
 
 - **デプロイブランチ宛の plan の required の context は、判定の job が報告する。** `deploy-gate-<env>.yaml` は、検出の job
   `detect-infra-code`、その成功を待つ plan の本体 `run-plan-<env>-<root>`、本体だけを `needs` に持つ判定の job
