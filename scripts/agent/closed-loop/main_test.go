@@ -125,14 +125,36 @@ func Test_run(t *testing.T) {
 // noEnv は、どの環境変数も空の getenv。
 func noEnv(string) string { return "" }
 
+// sessionEnvOf は、Claude Code が session を渡すのと同じ getenv。
+func sessionEnvOf(session string) func(string) string {
+	return func(k string) string {
+		if k == "CLAUDE_CODE_SESSION_ID" {
+			return session
+		}
+		return ""
+	}
+}
+
+func Test_sessionOf(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{}
+	getenv := func(k string) string { return env[k] }
+	assert.Empty(t, sessionOf(getenv))
+	// Claude Code が起動した Codex には、両方の変数が渡る。
+	for _, k := range []string{"CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"} {
+		env[k] = k
+		assert.Equal(t, k, sessionOf(getenv))
+	}
+}
+
 func Test_mark(t *testing.T) {
 	t.Parallel()
-	t.Run("いまの窓に打刻して 0", func(t *testing.T) {
+	t.Run("動かしている session の窓に打刻して 0", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
 		require.NoError(t, st.OnEvent(ev, false))
-		assert.Equal(t, 0, run([]string{"mark", "prOpenedAt"}, st, newFake().run, noEnv, &bytes.Buffer{}))
+		assert.Equal(t, 0, run([]string{"mark", "prOpenedAt"}, st, newFake().run, sessionEnvOf("s1"), &bytes.Buffer{}))
 		ws, err := st.Windows()
 		require.NoError(t, err)
 		assert.Len(t, ws[0].Marks["prOpenedAt"], 1)
@@ -146,7 +168,7 @@ func Test_mark(t *testing.T) {
 			if k == "CLOSED_LOOP_MARK" {
 				return "commitAt"
 			}
-			return ""
+			return sessionEnvOf("s1")(k)
 		}
 		assert.Equal(t, 0, run([]string{"mark"}, st, newFake().run, getenv, &bytes.Buffer{}))
 		ws, err := st.Windows()
@@ -154,21 +176,33 @@ func Test_mark(t *testing.T) {
 		assert.Len(t, ws[0].Marks["commitAt"], 1)
 		assert.Equal(t, 2, run([]string{"mark"}, st, newFake().run, noEnv, &bytes.Buffer{}), "名前が空なら一覧の外")
 	})
+	t.Run("session の分からない所では何もせずに 0", func(t *testing.T) {
+		t.Parallel()
+		st := newRepo(t)
+		ev := closedloop.Event{Kind: closedloop.EventSessionStart, Agent: "claude", SessionID: "s1", Source: "startup"}
+		require.NoError(t, st.OnEvent(ev, false))
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"mark", "commitAt"}, st, newFake().run, noEnv, &out))
+		assert.Empty(t, out.String())
+		ws, err := st.Windows()
+		require.NoError(t, err)
+		assert.Empty(t, ws[0].Marks)
+	})
 	t.Run("窓が無ければ何もせずに 0", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		assert.Equal(t, 0, mark(newRepo(t), "commitAt", &out))
+		assert.Equal(t, 0, mark(newRepo(t), "s1", "commitAt", &out))
 		assert.Empty(t, out.String())
 	})
 	t.Run("一覧の外の段は 2", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, 2, mark(newRepo(t), "nopeAt", &bytes.Buffer{}))
+		assert.Equal(t, 2, mark(newRepo(t), "s1", "nopeAt", &bytes.Buffer{}))
 	})
 	t.Run("設定が読めなければ 1", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
 		require.NoError(t, os.Remove(filepath.Join(st.Repo, closedloop.ConfigFile)))
-		assert.Equal(t, 1, mark(st, "commitAt", &bytes.Buffer{}))
+		assert.Equal(t, 1, mark(st, "s1", "commitAt", &bytes.Buffer{}))
 	})
 }
 
