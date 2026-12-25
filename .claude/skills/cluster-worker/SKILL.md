@@ -206,8 +206,8 @@ Write the admission item on the last line when you touched a file that the promo
   permissions, check verdicts, or a new group of tests is not small. If you skip, put a "省略と見積もり" section in the PR
   body and write the skipped skill, the reason, and the expected return. The lead accepts only a record in this form as a
   skip.
-- **To skip one on any other change, you need the owner's answer.** If line 4 of the first instruction has an answer that
-  covers it, follow that. Otherwise raise it to the lead before skipping; the lead asks the owner. Record the answer in the
+- **To skip one on any other change, you need the owner's answer.** If an answer in force covers it (line 4 of the first
+  instruction, or the owner's later answer, which replaces it), follow that. Otherwise raise it to the lead before skipping; the lead asks the owner. Record the answer in the
   same section.
 - **Before a fourth re-review of responses, send the lead three lines**: the findings that remain, why to go on, and a plan
   that changes the design. Go on or stop on the lead's answer.
