@@ -31,6 +31,7 @@ const (
 	toolName     = "check-triggers"
 	workflowsDir = ".github/workflows"
 	filePerm     = 0o644
+	readFailed   = "%s を読めません"
 )
 
 var (
@@ -106,7 +107,7 @@ func apply(fsys fs.FS, root string, want map[string]checktriggers.Regions, out i
 	for _, file := range slices.Sorted(maps.Keys(want)) {
 		src, err := fs.ReadFile(fsys, path.Join(workflowsDir, file))
 		if err != nil {
-			return xerrors.Wrapf(err, "%s を読めません", file)
+			return xerrors.Wrapf(err, readFailed, file)
 		}
 		next, err := checktriggers.Replace(src, want[file])
 		if err != nil {
@@ -129,7 +130,7 @@ func check(fsys fs.FS, root string, d checksdecl.Decl, want map[string]checktrig
 	for _, file := range slices.Sorted(maps.Keys(want)) {
 		src, err := fs.ReadFile(fsys, path.Join(workflowsDir, file))
 		if err != nil {
-			return xerrors.Wrapf(err, "%s を読めません", file)
+			return xerrors.Wrapf(err, readFailed, file)
 		}
 		got, err := checktriggers.Extract(src)
 		switch {
@@ -176,7 +177,7 @@ func staleRegions(fsys fs.FS, want map[string]checktriggers.Regions) ([]string, 
 		}
 		src, err := fs.ReadFile(fsys, p)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s を読めません", file)
+			return nil, xerrors.Wrapf(err, readFailed, file)
 		}
 		if checktriggers.HasMarker(src) {
 			out = append(out, file)

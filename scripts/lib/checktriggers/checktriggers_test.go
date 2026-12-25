@@ -205,6 +205,29 @@ func Test_groupWorkflow(t *testing.T) {
 	assert.Equal(t, PlanWorkflow, groupWorkflow(checksdecl.Check{PlanEnv: "dev"}))
 }
 
+func Test_layout_topKey(t *testing.T) {
+	t.Parallel()
+	r := layout{onAt: -1, jobsAt: -1}
+	require.NoError(t, r.topKey("name: X", 0))
+	require.NoError(t, r.topKey(onLine, 1))
+	require.NoError(t, r.topKey(jobsLine, 2))
+	assert.Equal(t, layout{onAt: 1, jobsAt: 2}, r)
+	require.ErrorIs(t, r.topKey(onLine, 3), ErrMarkers)
+	require.ErrorIs(t, r.topKey(jobsLine, 3), ErrMarkers)
+}
+
+func Test_content(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]struct {
+		body  string
+		depth int
+	}{"  a: 1\n": {"a: 1", 2}, "a:": {"a:", 0}, "   \n": {"", 3}, "\n": {"", 0}, "    # c\n": {"", 0}} {
+		body, depth := content(line)
+		assert.Equal(t, want.body, body, line)
+		assert.Equal(t, want.depth, depth, line)
+	}
+}
+
 func Test_union(t *testing.T) {
 	t.Parallel()
 	a := make([]string, 1, 4)
@@ -249,25 +272,26 @@ func Test_concurrency(t *testing.T) {
 	assert.Equal(t, "concurrency:\n  group: a-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.v && '-v' || '' }}\n  cancel-in-progress: true\n", concurrency("a.yaml", "v"))
 }
 
-func Test_variantInputs(t *testing.T) {
+// remover:begin
+
+func Test_addVariants(t *testing.T) {
 	t.Parallel()
 
-	t.Run("取り除いた後の木の検査が無い宣言では空", func(t *testing.T) {
+	t.Run("取り除いた後の木の検査が無い宣言では何も足さない", func(t *testing.T) {
 		t.Parallel()
-		got, err := variantInputs(decl(check("a", nil)))
-		require.NoError(t, err)
+		got := map[string]string{}
+		require.NoError(t, addVariants(got, decl(check("a", nil))))
 		assert.Empty(t, got)
 	})
 
-	// remover:begin
 	t.Run("取り除いた後の木でも呼ぶ検査だけが、その入力で分かれる", func(t *testing.T) {
 		t.Parallel()
 		cs := []checksdecl.Check{check("a", nil)}
 		for name := range removedtree.Excluded {
 			cs = append(cs, check(name, nil))
 		}
-		got, err := variantInputs(decl(cs...))
-		require.NoError(t, err)
+		got := map[string]string{}
+		require.NoError(t, addVariants(got, decl(cs...)))
 		assert.Equal(t, map[string]string{"a.yaml": removedtree.Input}, got)
 
 		rendered, err := Render(decl(cs...), branches(), Events())
@@ -276,8 +300,9 @@ func Test_variantInputs(t *testing.T) {
 			assert.Equal(t, file == "a.yaml", strings.Contains(r.Concurrency, "inputs."+removedtree.Input), file)
 		}
 	})
-	// remover:end
 }
+
+// remover:end
 
 const (
 	bare   = "name: X\n\non:\n  workflow_call:\n\npermissions:\n  contents: read\n\n# jobs の説明\njobs:\n  a: {}\n"
@@ -308,6 +333,7 @@ var broken = map[string]string{
 	"ほかのイベントの子から始まる on の区間":          "on:\n  workflow_call:\n" + BeginMarker + "\n    inputs: {}\n  push:\n" + EndMarker + "\njobs:\n",
 	"on の区間の値の続きが印の外に在る":             strings.Replace(marked, EndMarker+"\n", EndMarker+"\n\n    # c\n    paths: [x]\n", 1),
 	"concurrency の値の続きが印の外に在る":       strings.Replace(marked, ConcurrencyEndMarker+"\n", ConcurrencyEndMarker+"\n  cancel-in-progress: false\n", 1),
+	"jobs: が2つ":                      marked + "jobs:\n",
 	"on: が2つ":                        marked + "on:\n",
 }
 
@@ -465,6 +491,15 @@ func TestReplace(t *testing.T) {
 			require.ErrorIs(t, err, ErrMarkers)
 		})
 	}
+
+	t.Run("空の区間へも置く", func(t *testing.T) {
+		t.Parallel()
+		empty, err := Replace([]byte(bare), Regions{})
+		require.NoError(t, err)
+		got, err := Replace(empty, body)
+		require.NoError(t, err)
+		assert.Equal(t, marked, string(got))
+	})
 
 	t.Run("印の間だけを置き換える", func(t *testing.T) {
 		t.Parallel()

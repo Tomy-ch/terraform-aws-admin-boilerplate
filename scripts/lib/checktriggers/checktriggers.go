@@ -115,10 +115,12 @@ func Render(d checksdecl.Decl, b branchdecl.Branches, events []Event) (map[strin
 	if len(out) == 0 {
 		return nil, ErrEmpty
 	}
-	variants, err := variantInputs(d)
-	if err != nil {
+	variants := map[string]string{}
+	// remover:begin
+	if err := addVariants(variants, d); err != nil {
 		return nil, err
 	}
+	// remover:end
 	for file, r := range out {
 		r.Concurrency = concurrency(file, variants[file])
 		out[file] = r
@@ -137,22 +139,24 @@ func concurrency(file, variant string) string {
 	return "concurrency:\n  group: " + group + "\n  cancel-in-progress: true\n"
 }
 
-// variantInputs は、1つの run が入力の値を変えて2度呼びうる workflow のファイル名と、その入力の名前を返します。
-func variantInputs(d checksdecl.Decl) (map[string]string, error) {
-	out := map[string]string{}
-	// remover:begin
-	if slices.Contains(d.Names(), removedtree.Check) {
-		checks, err := removedtree.Checks(d)
-		if err != nil {
-			return nil, err
-		}
-		for _, c := range checks {
-			out[c.Workflow] = removedtree.Input
-		}
+// remover:begin
+
+// addVariants は、1つの run が入力の値を変えて2度呼びうる workflow のファイル名と、その入力の名前を out へ足します。
+func addVariants(out map[string]string, d checksdecl.Decl) error {
+	if !slices.Contains(d.Names(), removedtree.Check) {
+		return nil
 	}
-	// remover:end
-	return out, nil
+	checks, err := removedtree.Checks(d)
+	if err != nil {
+		return err
+	}
+	for _, c := range checks {
+		out[c.Workflow] = removedtree.Input
+	}
+	return nil
 }
+
+// remover:end
 
 func uniqueWorkflows(d checksdecl.Decl) error {
 	owner := map[string]string{RemovalWorkflow: "取り除きに関わるかで選ぶ検査", PlanWorkflow: "plan の検査"}
@@ -315,16 +319,11 @@ func locate(lines []string) (layout, error) {
 	inOn := false
 	for i, raw := range lines {
 		l := strings.TrimSuffix(raw, "\n")
-		switch {
-		case l == onLine && r.onAt >= 0, l == jobsLine && r.jobsAt >= 0:
-			return layout{}, xerrors.Wrapf(ErrMarkers, "%d 行目: %s が2つ目です", i+1, l)
-		case l == onLine:
-			r.onAt, inOn = i, true
-		case l != "" && l[0] != ' ' && l[0] != '#':
-			inOn = false
-			if l == jobsLine {
-				r.jobsAt = i
+		if l != "" && l[0] != ' ' && l[0] != '#' {
+			if err := r.topKey(l, i); err != nil {
+				return layout{}, err
 			}
+			inOn = l == onLine
 		}
 		if !strings.Contains(l, markerWord) {
 			continue
@@ -339,16 +338,30 @@ func locate(lines []string) (layout, error) {
 	if r.on.open() || r.concurrency.open() {
 		return layout{}, xerrors.Wrap(ErrMarkers, "begin に対する end がありません")
 	}
+	return r, r.verify(lines)
+}
+
+// topKey は、字下げの無い行 l が `on:` か `jobs:` なら、その位置 i を記録します。
+func (r *layout) topKey(l string, i int) error {
+	at := map[string]*int{onLine: &r.onAt, jobsLine: &r.jobsAt}[l]
+	if at == nil {
+		return nil
+	}
+	if *at >= 0 {
+		return xerrors.Wrapf(ErrMarkers, "%d 行目: %s が2つ目です", i+1, l)
+	}
+	*at = i
+	return nil
+}
+
+func (r layout) verify(lines []string) error {
 	if !r.on.absent() && !r.concurrency.absent() && r.on.begin < r.concurrency.end && r.concurrency.begin < r.on.end {
-		return layout{}, xerrors.Wrap(ErrMarkers, "2つの区間が重なっています")
+		return xerrors.Wrap(ErrMarkers, "2つの区間が重なっています")
 	}
 	if err := r.on.enclosed(lines, 2, string(PullRequest), string(Push)); err != nil {
-		return layout{}, err
+		return err
 	}
-	if err := r.concurrency.enclosed(lines, 0, "concurrency"); err != nil {
-		return layout{}, err
-	}
-	return r, nil
+	return r.concurrency.enclosed(lines, 0, "concurrency")
 }
 
 // enclosed は、区間が字下げ indent の key のうち keys だけを持ち、区間の後ろの行がその key の続きでないことを確かめます。YAML の
@@ -358,20 +371,9 @@ func (s span) enclosed(lines []string, indent int, keys ...string) error {
 		return nil
 	}
 	inKey := false
-	for i := s.begin + 1; i < len(lines); i++ {
-		l := strings.TrimRight(lines[i], "\n")
-		body := strings.TrimLeft(l, " ")
-		if body == "" || body[0] == '#' {
-			continue
-		}
-		depth := len(l) - len(body)
-		if i > s.end {
-			if depth > indent {
-				return xerrors.Wrapf(ErrMarkers, "%d 行目: 区間の値が印の外へ続いています", i+1)
-			}
-			return nil
-		}
-		if depth > indent && inKey {
+	for i := s.begin + 1; i < s.end; i++ {
+		body, depth := content(lines[i])
+		if body == "" || depth > indent && inKey {
 			continue
 		}
 		key, _, ok := strings.Cut(body, ":")
@@ -380,7 +382,25 @@ func (s span) enclosed(lines []string, indent int, keys ...string) error {
 		}
 		inKey = true
 	}
+	for i := s.end + 1; i < len(lines); i++ {
+		if body, depth := content(lines[i]); body != "" {
+			if depth > indent {
+				return xerrors.Wrapf(ErrMarkers, "%d 行目: 区間の値が印の外へ続いています", i+1)
+			}
+			return nil
+		}
+	}
 	return nil
+}
+
+// content は、行 line の字下げを除いた本文と字下げの深さを返します。空行とコメントの行では本文が空。
+func content(line string) (body string, depth int) {
+	l := strings.TrimRight(line, "\n")
+	body = strings.TrimLeft(l, " ")
+	if strings.HasPrefix(body, "#") {
+		return "", 0
+	}
+	return body, len(l) - len(body)
 }
 
 func (s *span) mark(l string, i int, begin, end string, allowed bool) bool {
