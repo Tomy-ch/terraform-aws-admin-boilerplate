@@ -11,6 +11,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 	"scripts/lib/xerrors"
 )
@@ -47,8 +49,9 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 		}
 	}
 	var (
-		edits []workflowEdit
-		marks int
+		edits    []workflowEdit
+		marks    int
+		triggers map[string]checktriggers.Regions
 	)
 	for _, path := range workflow.SelectFiles(names, dir) {
 		src, err := os.ReadFile(filepath.Clean(path))
@@ -56,6 +59,16 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 			return nil, 0, xerrors.Wrapf(err, readFailedFormat, path)
 		}
 		rel, _ := filepath.Rel(root, path)
+		if checktriggers.HasMarker(src) {
+			if triggers == nil {
+				if triggers, err = checkTriggers(root, b); err != nil {
+					return nil, 0, err
+				}
+			}
+			if err := sameTriggers(src, filepath.Base(path), triggers); err != nil {
+				return nil, 0, xerrors.Wrapf(err, "%s", rel)
+			}
+		}
 		rendered, n, err := renderSetLines(string(src), b, slices.Contains(applyPaths, rel))
 		if err != nil {
 			return nil, 0, xerrors.Wrapf(err, "%s", rel)
@@ -68,8 +81,33 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 	return edits, marks, nil
 }
 
+func checkTriggers(root string, b branches) (map[string]checktriggers.Regions, error) {
+	raw, err := os.ReadFile(filepath.Join(filepath.Clean(root), checksdecl.File))
+	if err != nil {
+		return nil, xerrors.Wrapf(err, readFailedFormat, checksdecl.File)
+	}
+	d, err := checksdecl.Parse(raw)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", checksdecl.File)
+	}
+	return checktriggers.Render(d, b, checktriggers.Events())
+}
+
+// [renderSetLines] は区間を読まずに残すので、手で書いた branches を印で囲む抜け道をここで塞ぐ。
+func sameTriggers(src []byte, file string, want map[string]checktriggers.Regions) error {
+	got, err := checktriggers.Extract(src)
+	if err != nil {
+		return xerrors.Join(errBranchSet, err)
+	}
+	if w, ok := want[file]; !ok || got != w {
+		return xerrors.Wrap(errBranchSet, "check-triggers の区間が宣言から生成したものと違います（make check-triggers-apply）")
+	}
+	return nil
+}
+
 // renderSetLines は、1つの workflow の印を持つ行を生成し直した本文と、印の数を返します。isApply は apply の
-// workflow であることで、そのとき on.push.branches は印を持たずに [renderApplyTriggers] が生成する。
+// workflow であることで、そのとき on.push.branches は印を持たずに [renderApplyTriggers] が生成する。check-triggers の印の
+// 間（検査の workflow の起動条件）は scripts/lib/checktriggers が生成するので、読まずにそのまま残す。
 func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
 	r := &setLineRenderer{lines: strings.Split(src, "\n"), b: b, isApply: isApply}
 	if isApply {
@@ -79,8 +117,17 @@ func renderSetLines(src string, b branches, isApply bool) (string, int, error) {
 		}
 		r.applyStart = start - 1
 	}
+	begin, end, generated, err := checktriggers.OnRegion([]byte(src))
+	if err != nil {
+		return "", 0, xerrors.Join(errBranchSet, err)
+	}
 	loose := 0
 	for i := 0; i < len(r.lines); {
+		if generated && i == begin-1 {
+			r.out = append(r.out, r.lines[i:end]...)
+			i = end
+			continue
+		}
 		code, comment := workflow.StripComment(r.lines[i])
 		if branchesLoose.MatchString(code) {
 			loose++

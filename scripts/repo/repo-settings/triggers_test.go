@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/branchdecl"
+	"scripts/lib/checksdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 )
 
@@ -107,11 +109,80 @@ func Test_renderBranchSets(t *testing.T) {
 		require.ErrorIs(t, err, errBranchSet)
 		assert.ErrorContains(t, err, filepath.Join(workflowsDir, "apply.yaml"))
 	})
+	t.Run("check-triggers の区間は、宣言から生成したものと同じなら通し、違えば失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := repo(t, map[string]string{"scan.yaml": scanWorkflow})
+		writeFile(t, root, checksdecl.File, triggerChecks)
+		want, err := checkTriggers(root, setDecl)
+		require.NoError(t, err)
+		good, err := checktriggers.Replace([]byte("on:\n  workflow_call:\njobs:\n"), want["a.yaml"])
+		require.NoError(t, err)
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), string(good))
+		_, marks, err := renderBranchSets(root, setDecl, nil)
+		require.NoError(t, err)
+		assert.Equal(t, 2, marks)
+
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), strings.Replace(string(good), "'rel/**'", "'other/**'", 1))
+		_, _, err = renderBranchSets(root, setDecl, nil)
+		require.ErrorIs(t, err, errBranchSet)
+		require.ErrorContains(t, err, "a.yaml")
+
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), string(good))
+		writeFile(t, root, filepath.Join(workflowsDir, "other.yaml"), string(good))
+		_, _, err = renderBranchSets(root, setDecl, nil)
+		require.ErrorIs(t, err, errBranchSet)
+		assert.ErrorContains(t, err, "other.yaml")
+	})
+	t.Run("check-triggers の印が在るのに検査の宣言が無ければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := renderBranchSets(repo(t, map[string]string{"a.yaml": checktriggers.BeginMarker + "\n"}), setDecl, nil)
+		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
 	t.Run("workflow の置き場が無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := renderBranchSets(t.TempDir(), setDecl, nil)
 		require.ErrorIs(t, err, fs.ErrNotExist)
 	})
+}
+
+const triggerChecks = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`
+
+func Test_checkTriggers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("検査の workflow ごとの区間を返す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, checksdecl.File, triggerChecks)
+		got, err := checkTriggers(root, setDecl)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Contains(t, got["a.yaml"].On, "- 'rel/**'")
+	})
+
+	t.Run("宣言を解釈できなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeFile(t, root, checksdecl.File, "{")
+		_, err := checkTriggers(root, setDecl)
+		require.ErrorIs(t, err, checksdecl.ErrDecl)
+	})
+}
+
+func Test_sameTriggers(t *testing.T) {
+	t.Parallel()
+
+	r := checktriggers.Regions{On: "  push:\n", Concurrency: "concurrency: a\n"}
+	src, err := checktriggers.Replace([]byte("on:\njobs:\n"), r)
+	require.NoError(t, err)
+	require.NoError(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": r}))
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {On: r.On}}), errBranchSet, "concurrency の違い")
+	require.ErrorIs(t, sameTriggers(src, "a.yaml", map[string]checktriggers.Regions{"a.yaml": {Concurrency: r.Concurrency}}), errBranchSet, "on の違い")
+	require.ErrorIs(t, sameTriggers(src, "b.yaml", map[string]checktriggers.Regions{"a.yaml": r}), errBranchSet, "起動しない workflow")
+	empty, err := checktriggers.Replace([]byte("on:\njobs:\n"), checktriggers.Regions{})
+	require.NoError(t, err)
+	require.ErrorIs(t, sameTriggers(empty, "b.yaml", nil), errBranchSet, "起動しない workflow の空の区間")
+	require.ErrorIs(t, sameTriggers([]byte(checktriggers.EndMarker), "a.yaml", nil), checktriggers.ErrMarkers)
 }
 
 func Test_renderSetLines(t *testing.T) {
@@ -122,20 +193,22 @@ func Test_renderSetLines(t *testing.T) {
 		isApply bool
 		wantErr string
 	}{
-		"印の無い branches は拒む":            {"on:\n  push:\n    branches:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"印の無い branches-ignore も拒む":     {"on:\n  push:\n    branches-ignore:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"フロー形式の branches は拒む":          {"on:\n  push:\n    branches: [main] # branch-set: deploy\n", false, "ブロック形式"},
-		"引用符のキーも branches として読む":       {"on:\n  push:\n    \"branches\":\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"読めない書き方の branches は数の食い違いで拒む": {"on:\n  push: {branches: [main]}\n", false, "字面では 1 件"},
-		"要素の無い branches は拒む":           {"on:\n  push:\n    branches: # branch-set: deploy\n  pull_request:\n", false, "要素がありません"},
-		"branches と同じ字下げの列は要素として読まない":  {"on:\n  push:\n    branches: # branch-set: deploy\n    - a\n", false, "要素がありません"},
-		"要素でない行を持つ branches は拒む":       {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      b\n", false, "要素ではありません"},
-		"印の付いた一覧の中のコメント行は拒む":           {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      # c\n      - b\n", false, "コメントを置けません"},
-		"印の付いた一覧の要素の行末コメントは拒む":         {"on:\n  push:\n    branches: # branch-set: deploy\n      - a # why\n", false, "コメントを置けません"},
-		"未知の集合は拒む":                     {"on:\n  push:\n    branches: # branch-set: all\n      - a\n", false, "未知の集合"},
-		"branches と if: 以外の印は拒む":       {"jobs:\n  a:\n    runs-on: x # branch-set: deploy\n", false, "branches か if: の行にだけ"},
-		"apply の workflow の印は拒む":       {applyWorkflowFixture + "    if: ${{ contains(fromJSON('[\"a\"]'), github.base_ref) }} # branch-set: deploy\n", true, "apply の workflow には印を置けません"},
-		"apply の workflow のほかの一覧は拒む":   {strings.Replace(applyWorkflowFixture, "on:\n", "on:\n  pull_request:\n    branches:\n      - x\n", 1), true, "印 `# branch-set: <集合>` の無い branches"},
+		"印の無い branches は拒む":                     {"on:\n  push:\n    branches:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"印の無い branches-ignore も拒む":              {"on:\n  push:\n    branches-ignore:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"フロー形式の branches は拒む":                   {"on:\n  push:\n    branches: [main] # branch-set: deploy\n", false, "ブロック形式"},
+		"引用符のキーも branches として読む":                {"on:\n  push:\n    \"branches\":\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"読めない書き方の branches は数の食い違いで拒む":          {"on:\n  push: {branches: [main]}\n", false, "字面では 1 件"},
+		"要素の無い branches は拒む":                    {"on:\n  push:\n    branches: # branch-set: deploy\n  pull_request:\n", false, "要素がありません"},
+		"branches と同じ字下げの列は要素として読まない":           {"on:\n  push:\n    branches: # branch-set: deploy\n    - a\n", false, "要素がありません"},
+		"要素でない行を持つ branches は拒む":                {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      b\n", false, "要素ではありません"},
+		"印の付いた一覧の中のコメント行は拒む":                    {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      # c\n      - b\n", false, "コメントを置けません"},
+		"印の付いた一覧の要素の行末コメントは拒む":                  {"on:\n  push:\n    branches: # branch-set: deploy\n      - a # why\n", false, "コメントを置けません"},
+		"未知の集合は拒む":                              {"on:\n  push:\n    branches: # branch-set: all\n      - a\n", false, "未知の集合"},
+		"branches と if: 以外の印は拒む":                {"jobs:\n  a:\n    runs-on: x # branch-set: deploy\n", false, "branches か if: の行にだけ"},
+		"check-triggers の印の対が崩れていれば拒む":          {"on:\n" + checktriggers.BeginMarker + "\njobs:\n", false, "check-triggers"},
+		"check-triggers の印の外の印の無い branches は拒む": {"on:\n" + checktriggers.BeginMarker + "\n  pull_request:\n    branches:\n      - 'a'\n" + checktriggers.EndMarker + "\n  push:\n    branches:\n      - main\njobs:\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"apply の workflow の印は拒む":                {applyWorkflowFixture + "    if: ${{ contains(fromJSON('[\"a\"]'), github.base_ref) }} # branch-set: deploy\n", true, "apply の workflow には印を置けません"},
+		"apply の workflow のほかの一覧は拒む":            {strings.Replace(applyWorkflowFixture, "on:\n", "on:\n  pull_request:\n    branches:\n      - x\n", 1), true, "印 `# branch-set: <集合>` の無い branches"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -153,6 +226,20 @@ func Test_renderSetLines(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, marks)
 		assert.Equal(t, src, got)
+	})
+	t.Run("check-triggers の印の対の誤りを、原因ごと返す", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := renderSetLines("on:\n"+checktriggers.BeginMarker+"\njobs:\n", setDecl, false)
+		require.ErrorIs(t, err, errBranchSet)
+		require.ErrorIs(t, err, checktriggers.ErrMarkers)
+	})
+	t.Run("check-triggers の印の間の branches は読まずに残し、外の印は生成する", func(t *testing.T) {
+		t.Parallel()
+		region := checktriggers.BeginMarker + "\n  pull_request:\n    branches:\n      - 'x/**'\n" + checktriggers.EndMarker + "\n"
+		got, marks, err := renderSetLines("on:\n"+region+"  push:\n    branches: # branch-set: deploy\n      - a\njobs:\n", setDecl, false)
+		require.NoError(t, err)
+		assert.Equal(t, 1, marks)
+		assert.Equal(t, "on:\n"+region+"  push:\n    branches: # branch-set: deploy\n      - 'admin'\n      - 'prod'\njobs:\n", got)
 	})
 	t.Run("要素の間の空行は要素と一緒に置き換える", func(t *testing.T) {
 		t.Parallel()
