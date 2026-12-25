@@ -1,4 +1,4 @@
-# ADR-NNNN: <決定の要約>
+# ADR-NNNN: <summary of the decision>
 
 - Status: Proposed | Accepted | Superseded by <scope>/<slug> | Deprecated
 - Date: YYYY-MM-DD
@@ -7,23 +7,23 @@
 
 ## Context
 
-この決定が必要になった背景、制約、前提。
-解決しようとしているユースケースと、現時点で判明している故障モードを書く。
+The background, constraints and premises that made this decision necessary.
+Write the use case being solved and the failure modes known at this point.
 
 ## Decision
 
-決定事項を番号付きの規範文で書く。
-「原則とする」「禁止する」「必須とする」など、適用時に判定可能な表現を用いる。
+Write the decisions as numbered normative statements.
+Use expressions that can be judged when applied, such as "as a rule", "is prohibited" and "is required".
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: <名称>
+### Option A: <name>
 
-内容と、採用しなかった理由。
+What it is, and why it was not adopted.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
 | Security |  |  |  |
 | Testability |  |  |  |
@@ -31,26 +31,26 @@
 | Maintainability |  |  |  |
 | Scope Control |  |  |  |
 
-評価軸の定義は repository-wide/ADR-0101 を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-この決定によって放棄する性質（自由度、表現力、互換性など）を明示する。
+State the properties this decision gives up (freedom, expressiveness, compatibility, and so on).
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること
-- 保証しないこと
+- What is guaranteed
+- What is not guaranteed
 
-## 検証方法
+## Verification
 
-この決定が守られていることを、どのテストレイヤーで機械的に検出するか。
-検証できない決定は、決定として不完全であるとみなす（repository-wide/ADR-0401）。
+Which test layer mechanically detects that this decision is upheld.
+A decision that cannot be verified is regarded as incomplete as a decision (repository-wide/ADR-0401).
 
-## 影響
+## Consequences
 
-実装・運用・利用者への影響。
+The impact on implementation, operation and users.
 
-## 見直し条件
+## Conditions for revisiting
 
-どの事象が観測されたときに本ADRを再検討するか。
+Which observed events cause this ADR to be reconsidered.

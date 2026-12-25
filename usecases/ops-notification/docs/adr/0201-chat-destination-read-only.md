@@ -1,4 +1,4 @@
-# ADR-0201: 通知の宛先を Chatbot の Slack の channel にし、guardrail と channel role を同じ読み取りの policy で絞る
+# ADR-0201: Make the notification destination a Chatbot Slack channel, and narrow the guardrail and the channel role with the same read policy
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,74 +7,74 @@
 
 ## Context
 
-Amazon Q Developer in chat applications（旧 AWS Chatbot。以下 Chatbot）は、Topic を購読して Slack の channel に通知を描く。channel の構成は、Chatbot が引き受ける channel role と、その上限を決める guardrail を持つ。guardrail を省くと AWS managed の `AdministratorAccess` が掛かる（AWS Provider の `aws_chatbot_slack_channel_configuration`、Chatbot API Reference の `CreateSlackChannelConfiguration`）。
+Amazon Q Developer in chat applications (formerly AWS Chatbot; Chatbot below) subscribes to a Topic and renders notifications in a Slack channel. A channel configuration holds the channel role that Chatbot assumes, and the guardrail that sets its upper bound. If the guardrail is omitted, the AWS managed `AdministratorAccess` applies (`aws_chatbot_slack_channel_configuration` of the AWS Provider, `CreateSlackChannelConfiguration` of the Chatbot API Reference).
 
-Chatbot の文書は、通知だけを描く最小の policy として `AWS-Chatbot-NotificationsOnly-Policy`（`cloudwatch:Describe*`・`cloudwatch:Get*`・`cloudwatch:List*` を Resource `"*"` に許す）を示す（Administrator Guide「IAM policies」）。2026-11-19 の Service Authorization Reference では、この3つの部分 wildcard は約60の Action に当たり、alarm と metric の読み取りのほかに、`GetSpaceCredentials`・`GetRecords`（ログとトレースの取得）・`GetTelemetryQueryResults` などのデータへ届く読み取りを含む。
+The Chatbot documentation shows `AWS-Chatbot-NotificationsOnly-Policy` (which allows `cloudwatch:Describe*`, `cloudwatch:Get*` and `cloudwatch:List*` on Resource `"*"`) as the minimal policy that only renders notifications (Administrator Guide "IAM policies"). In the Service Authorization Reference as of 2026-11-19, these three partial wildcards match about 60 Actions. Besides reading alarms and metrics, they include reads that reach data, such as `GetSpaceCredentials`, `GetRecords` (retrieval of logs and traces) and `GetTelemetryQueryResults`.
 
-repository-wide/ADR-0301 (least-privilege-policy) 決定7 は、語彙（`read` など）の Action 集合をユースケースの ADR で定義し、Policy Test で固定するとする。決定8 は Allow の `service:*` と `*` だけを禁じ、部分 wildcard は禁じない。
+repository-wide/ADR-0301 (least-privilege-policy) decision 7 says that the Action set of a vocabulary (such as `read`) is defined in the use case's ADR and fixed by the Policy Test. Decision 8 prohibits only `service:*` and `*` in Allow, and does not prohibit partial wildcards.
 
-Chatbot の API は us-east-2・us-west-2・eu-west-1・ap-southeast-1 にだけ在り、AWS Provider v6.70.0 はほかの region の client を us-west-2 へ寄せる（`internal/service/chatbot/service_package.go`）。
+The Chatbot API exists only in us-east-2, us-west-2, eu-west-1 and ap-southeast-1, and AWS Provider v6.70.0 routes the client of any other region to us-west-2 (`internal/service/chatbot/service_package.go`).
 
 ## Decision
 
-1. 宛先は Chatbot の Slack の channel とし、1つのアカウントに構成を1つ置く（`internal/chat-slack`）。使い手はこのユースケースだけなので、一般 module にしない（repository-wide/ADR-0102 (use-case-centric-scope) 決定12・15）。1つの構成が、provider の region の Topic と、置いたアカウントでは us-east-1 の Topic（ops-notification/ADR-0001 決定1）を購読する。Chatbot の文書は、1つの構成に複数の region の Topic を組み合わせられるとする。
-2. `read` の Action 集合を次の8つと定義する。通知に添えられた alarm と metric を Chatbot が描くのに要る読み取りに限る。
+1. The destination is a Chatbot Slack channel, and one configuration is placed per account (`internal/chat-slack`). Its only user is this use case, so it is not made a general module (repository-wide/ADR-0102 (use-case-centric-scope) decisions 12 and 15). One configuration subscribes to the Topic in the provider's region and, in the accounts that place it, the us-east-1 Topic (ops-notification/ADR-0001 decision 1). The Chatbot documentation says that one configuration can combine Topics in multiple regions.
+2. Define the Action set of `read` as the following eight. It is limited to the reads that Chatbot needs to render the alarms and metrics attached to a notification.
 
    | Action | Resource |
    | --- | --- |
-   | `cloudwatch:DescribeAlarms`・`cloudwatch:DescribeAlarmHistory`・`cloudwatch:ListTagsForResource` | `arn:<partition>:cloudwatch:<region>:<account>:alarm:*`（`<region>` は provider の region と、us-east-1 の Topic を置くアカウントでは us-east-1。resource-level の権限を持つ） |
-   | `cloudwatch:DescribeAlarmsForMetric`・`cloudwatch:GetMetricData`・`cloudwatch:GetMetricStatistics`・`cloudwatch:GetMetricWidgetImage`・`cloudwatch:ListMetrics` | `"*"`（Service Authorization Reference が resource-level の権限を持たないとする。`GetMetricData`・`ListMetrics` の `dataset` は任意の resource type で、metric の読み取りには当たらない） |
+   | `cloudwatch:DescribeAlarms`, `cloudwatch:DescribeAlarmHistory`, `cloudwatch:ListTagsForResource` | `arn:<partition>:cloudwatch:<region>:<account>:alarm:*` (`<region>` is the provider's region and, in the accounts that place the us-east-1 Topic, us-east-1. These have resource-level permissions) |
+   | `cloudwatch:DescribeAlarmsForMetric`, `cloudwatch:GetMetricData`, `cloudwatch:GetMetricStatistics`, `cloudwatch:GetMetricWidgetImage`, `cloudwatch:ListMetrics` | `"*"` (the Service Authorization Reference says these have no resource-level permissions. `dataset` of `GetMetricData` and `ListMetrics` is an optional resource type, and does not apply to reading metrics) |
 
-   Resource `"*"` の5つは `conftest/plan/decl.json` の `resource_wildcard_actions` に置き、別の statement に分ける（repository-wide/ADR-0301 決定9）。
-3. この集合を1つの customer managed policy にし、guardrail と channel role の両方に置く。channel role に付く policy と guardrail は同じ1つだけとする。`user_authorization_required = true` にする。AWS managed policy を使わない（repository-wide/ADR-0301 決定10）。
-4. 決定2 は公式推奨からの逸脱である（下の表。repository-wide/ADR-0207 決定11）。
-5. channel role の信頼は、`chatbot.amazonaws.com` の `sts:AssumeRole` を `aws:SourceAccount`（`StringEquals`、自アカウントの固定値）で限る1文とする。Chatbot の文書は信頼の例を持たず、principal も confused deputy の条件も示さない（confused deputy の頁は無い）。principal は Chatbot の慣行に依り、条件は IAM の一般の指針（cross-service confused deputy prevention）に従う。`aws:SourceArn` は、Chatbot が渡す ARN の形を示す一次資料が無いので置かない。この信頼で Chatbot が role を引き受けられることは、apply の後に心拍が Slack に届くことで確かめる。
-6. 構成の `region` は `us-west-2` を明示する。Provider が寄せる region と宣言を一致させるためで、AWS の文書の推奨ではない。この宛先は、env の配線（#222 PR-B）で egress の宣言に足す。構成は us-west-2 から、provider の region の Topic と、置いたアカウントでは us-east-1 の Topic を購読する。
-7. `logging_level = "NONE"` にする。ログは Terraform の管理の外の Log Group に出る。
-8. Teams はまだ持たない。別の resource 型（`aws_chatbot_teams_channel_configuration`）で、届くことを確かめる tenant が無い（repository-wide/ADR-0401 (testing-policy) 決定3）。入力 `chat` は `teams` を後から足せる形にする。
-9. Chatbot の service-linked role（`AWSServiceRoleForAWSChatbot`）を、このユースケースは作らない。アカウントの前提の構成物として identity root が先に作る（repository-wide/ADR-0602 決定1、repository-wide/ADR-0604 決定3、deployment-identity/ADR-0002）。`internal/chat-slack` は、その role を data source（`aws_iam_role`）で名前で読み、path が `/aws-service-role/management.chatbot.amazonaws.com/` であることを postcondition で確かめ、Chatbot の構成の precondition からその data を参照して、読み取りを構成の作成より前に置く。role が無ければ、data source の読み取りが provider の失敗（`NoSuchEntity`）で plan を落とす。data source の失敗は文言を変えられないので、修復の手順は README の「plan で落ちたときに見るもの」が持つ。`data "aws_iam_roles"`（path_prefix で無くても空で返る）は採らない。`iam:ListRoles` を Resource `"*"` で plan と apply の role に与えることになるからである。
+   The five on Resource `"*"` are placed in `resource_wildcard_actions` of `conftest/plan/decl.json`, and split into a separate statement (repository-wide/ADR-0301 decision 9).
+3. Make this set one customer managed policy, and place it on both the guardrail and the channel role. The policy attached to the channel role and the guardrail is that same single one only. Set `user_authorization_required = true`. Do not use AWS managed policies (repository-wide/ADR-0301 decision 10).
+4. Decision 2 is a deviation from the official recommendation (the table below; repository-wide/ADR-0207 decision 11).
+5. The channel role's trust is a single statement that limits `sts:AssumeRole` by `chatbot.amazonaws.com` with `aws:SourceAccount` (`StringEquals`, a fixed value of the own account). The Chatbot documentation has no trust example, and shows neither the principal nor a confused deputy condition (there is no confused deputy page). The principal follows Chatbot's convention, and the condition follows IAM's general guidance (cross-service confused deputy prevention). `aws:SourceArn` is not set, because no primary source shows the shape of the ARN that Chatbot passes. That Chatbot can assume the role with this trust is confirmed by the heartbeat reaching Slack after apply.
+6. Set the configuration's `region` explicitly to `us-west-2`. This is to make the declaration match the region the Provider routes to, and it is not a recommendation of AWS documentation. This destination is listed in the egress declaration. The configuration subscribes from us-west-2 to the Topic in the provider's region and, in the accounts that place it, the us-east-1 Topic.
+7. Set `logging_level = "NONE"`. Logs go to a Log Group outside Terraform's management.
+8. Teams is not held yet. It is a different resource type (`aws_chatbot_teams_channel_configuration`), and there is no tenant to confirm delivery (repository-wide/ADR-0401 (testing-policy) decision 3). The input `chat` is shaped so that `teams` can be added later.
+9. This use case does not create Chatbot's service-linked role (`AWSServiceRoleForAWSChatbot`). The identity root creates it first as a prerequisite component of the account (repository-wide/ADR-0602 decision 1, repository-wide/ADR-0604 decision 3, deployment-identity/ADR-0002). `internal/chat-slack` reads that role by name through a data source (`aws_iam_role`), confirms in a postcondition that its path is `/aws-service-role/management.chatbot.amazonaws.com/`, and references that data from the precondition of the Chatbot configuration, which places the read before the creation of the configuration. If the role does not exist, the read of the data source fails plan with a provider failure (`NoSuchEntity`). The message of a data source failure cannot be changed, so the repair procedure is held by "What to look at when plan fails" in the README. `data "aws_iam_roles"` (which returns empty with path_prefix even when the role does not exist) is not adopted. This is because it would grant `iam:ListRoles` on Resource `"*"` to the plan and apply roles.
 
-### 公式推奨からの逸脱（repository-wide/ADR-0207 決定11）
+### Deviation from the official recommendation (repository-wide/ADR-0207 decision 11)
 
-| 対象 | 理由 | 影響（security / availability / cost） | 代替案 | 見直し条件 |
+| Target | Reason | Impact (security / availability / cost) | Alternative | Conditions for revisiting |
 | --- | --- | --- | --- | --- |
-| 公式の `AWS-Chatbot-NotificationsOnly-Policy` の `cloudwatch:Describe*`・`Get*`・`List*` を使わず、決定2 の8つに限る | 部分 wildcard は、alarm と metric の読み取りのほかに、ログ・トレース・space の資格情報などデータへ届く読み取りに当たる。通知を描く経路にデータの読み取りを混ぜない。このユースケースの制約は、channel role と guardrail が AWS の外（Slack）の利用者の操作に掛かり、Chatbot が描くのは基盤系の alarm と metric の通知だけであることにある | security は、Slack の利用者と Chatbot が読める範囲が alarm と metric に狭まる。availability は、Chatbot が描画に8つの外の Action を要るなら、その部分が描かれない（apply の後の通知の描画で確かめる）。cost は変わらない | 公式の policy を Service Authorization Reference で列挙に開いた全集合（約60）を使う | 通知の描画が欠けたとき。公式の policy が変わったとき。AWS Provider の major 更新時（repository-wide/ADR-0206 (official-implementations-as-reference) 決定12） |
+| Do not use `cloudwatch:Describe*`, `Get*` and `List*` of the official `AWS-Chatbot-NotificationsOnly-Policy`; limit to the eight of decision 2 | Besides reading alarms and metrics, the partial wildcards match reads that reach data, such as logs, traces and space credentials. Do not mix data reads into the path that renders notifications. The constraint of this use case is that the channel role and the guardrail apply to operations of users outside AWS (Slack), and that what Chatbot renders is only notifications of infrastructure alarms and metrics | Security: the range that Slack users and Chatbot can read narrows to alarms and metrics. Availability: if Chatbot needs Actions outside the eight for rendering, those parts are not rendered (confirmed by the rendering of notifications after apply). Cost: unchanged | Use the full set (about 60) obtained by expanding the official policy into an enumeration with the Service Authorization Reference | When the rendering of a notification is missing parts. When the official policy changes. On a major update of the AWS Provider (repository-wide/ADR-0206 (official-implementations-as-reference) decision 12) |
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 公式の policy の全集合を列挙する
+### Option A: Enumerate the full set of the official policy
 
-公式と同じ範囲になり逸脱は無いが、`read` にデータへ届く読み取りが入る。
+The range equals the official one and there is no deviation, but reads that reach data enter `read`.
 
-### 案B: `CloudWatchReadOnlyAccess`・`ReadOnlyAccess`（AWS managed）
+### Option B: `CloudWatchReadOnlyAccess` or `ReadOnlyAccess` (AWS managed)
 
-AWS が Action を足すと黙って広がる。repository-wide/ADR-0301 決定10 の例外に当たらない。
+It silently widens when AWS adds Actions. It does not fall under the exception of repository-wide/ADR-0301 decision 10.
 
-### 案C: email の subscription
+### Option C: An email subscription
 
-確認待ちの間は届かず、Terraform は確認待ちの subscription を destroy できず残し、メールのリンクから認証なしで解除され、宛先が PII として state に残る。どれも届くことを検査する手段が無い。責務外とする（README の unsupported）。
+Nothing arrives while confirmation is pending. Terraform cannot destroy a pending subscription and leaves it behind. It can be unsubscribed without authentication from the link in the mail. The destination remains in state as PII. None of these has a means to check delivery. It is judged out of scope (unsupported in the README).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- チャットからの書き込みの操作
-- provider の region と us-east-1 の外の alarm を Chatbot が読むこと（alarm の Resource は2つの region に限る）
+- Write operations from chat
+- Chatbot reading alarms outside the provider's region and us-east-1 (the alarm Resource is limited to the two regions)
 
-## 保証範囲
+## Guarantee scope
 
-policy の文書、guardrail と channel role の一致、`user_authorization_required` は Unit Test（`internal/chat-slack/tests/`）と Policy Test（`PLAN-NOTIFY-06`・`07`）が見る。描画に要る Action が8つで足りることは保証しない（apply の後の通知の描画で確かめる）。service-linked role の path は data source の postcondition が、アカウント・partition・`aws-service-role/` の path は Chatbot の構成の precondition が plan で見る（`internal/chat-slack/tests/` が、それぞれ別の実体で落ちることを見る）。role が無いときに plan が落ちることは、provider の data source の読み取りの失敗（`NoSuchEntity`）に依り、mock の Unit Test では確かめない。role が在っても Chatbot が購読を作ることは保証しない。
+The policy document, the match between the guardrail and the channel role, and `user_authorization_required` are seen by the Unit Test (`internal/chat-slack/tests/`) and the Policy Test (`PLAN-NOTIFY-06` and `07`). That eight Actions suffice for rendering is not guaranteed (confirmed by the rendering of notifications after apply). The path of the service-linked role is seen at plan by the postcondition of the data source, and the account, the partition and the `aws-service-role/` path are seen at plan by the precondition of the Chatbot configuration (`internal/chat-slack/tests/` sees that each fails on a separate instance). That plan fails when the role does not exist depends on the failure of the provider's data source read (`NoSuchEntity`), and is not confirmed by the mock Unit Test. That Chatbot creates the subscription even when the role exists is not guaranteed.
 
-## 検証方法
+## Verification
 
-`internal/chat-slack/tests/`（service-linked role の path の postcondition と、アカウント・partition の precondition を含む）、`plan.ops_notification`、`plan.iam_action_wildcard`（`PLAN-IAM-03`・`06`）。
+`internal/chat-slack/tests/` (including the postcondition on the service-linked role's path and the preconditions on the account and the partition), `plan.ops_notification`, `plan.iam_action_wildcard` (`PLAN-IAM-03` and `06`).
 
-## 影響
+## Consequences
 
-Chatbot が描く通知の部分（metric の画像など）が8つの Action で足りなければ、集合を足す本 ADR の変更が要る。
+If the eight Actions do not suffice for the parts of a notification that Chatbot renders (such as metric images), a change to this ADR that adds to the set is needed.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定2 の逸脱の見直し条件
-- Chatbot が信頼の principal か confused deputy の条件を文書で示したとき
-- 2つ目のユースケースが Chatbot の構成を要るとき（一般 module へ移す）
-- Teams の tenant で届くことを確かめる手段ができたとき
-- AWS が、Chatbot の構成の作成と同時の service-linked role の作成で購読が欠けないことを示したとき
+- The conditions for revisiting of the deviation in decision 2
+- When Chatbot documents the trust principal or a confused deputy condition
+- When a second use case needs a Chatbot configuration (move to a general module)
+- When a means exists to confirm delivery on a Teams tenant
+- When AWS shows that creating the service-linked role at the same time as the Chatbot configuration does not leave the subscription missing

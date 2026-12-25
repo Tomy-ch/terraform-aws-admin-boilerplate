@@ -1,11 +1,42 @@
 name: Actions Static Analysis
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows'
+      - '.github/workflows/**'
+      - '.github/actions'
+      - '.github/actions/**'
+      - '.github/zizmor.yml'
+      - '.github/settings/checks.json'
+      - 'Makefile'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: zizmor-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   zizmor:
@@ -13,7 +44,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       pull-requests: write
 
     steps:
@@ -176,6 +207,7 @@ jobs:
             zizmor.sarif
             zizmor.log
 
+      # github-code-security:begin
       - name: Upload zizmor SARIF to code scanning
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always()
         continue-on-error: true
@@ -183,6 +215,7 @@ jobs:
         with:
           sarif_file: zizmor.sarif
           category: zizmor
+      # github-code-security:end
 
       - name: Comment zizmor result on PR
         if: (steps.harden-runner.outcome == 'success' || steps.harden-runner-retry.outcome == 'success') && always() && github.event_name == 'pull_request'

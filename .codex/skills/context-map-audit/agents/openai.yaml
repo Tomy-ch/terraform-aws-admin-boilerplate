@@ -1,0 +1,4 @@
+interface:
+  display_name: "context-map-audit"
+  short_description: "コンテキストマップと実際の接触点のずれを報告する"
+  default_prompt: "$context-map-audit を使い、コンテキストマップと実際の接触点を照合し、ずれと未確定の辺を報告して。"

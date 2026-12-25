@@ -982,7 +982,7 @@ each_key_policy_node(c, at, x) if {
 # その policy の instance のキーにしかならないので、式の添字を読まずに、同じ policy の instance の参照として読む。
 # policy が for_each を持たなければ each.key はその instance のキーではないので、例外に当たらない。
 # indexed_traversal の式の値は、参照の段（refs の先頭が添字を持つ参照、添字の形が each_key ならその中は
-# each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
+# each.key だけ）で決まる（scripts/terraform/hcl-input の syntaxName）。
 each_key_policy(c, at) if {
 	some pc in each_key_policy_targets(c, at)
 	count(resource_attrs(pc, "for_each")) > 0
@@ -1146,7 +1146,7 @@ deny contains msg if {
 	schema_ok
 	some t in declared_parent_types
 	count(schema[t].arguments) == 0
-	msg := sprintf("LY306 [schema の引数が空] 親の型 %s の書ける引数が schema から1つも取れていません → scripts/provider-schema の抜き出しと、terraform providers schema -json の出力を確かめる", [t])
+	msg := sprintf("LY306 [schema の引数が空] 親の型 %s の書ける引数が schema から1つも取れていません → scripts/terraform/provider-schema の抜き出しと、terraform providers schema -json の出力を確かめる", [t])
 }
 
 deny contains msg if {

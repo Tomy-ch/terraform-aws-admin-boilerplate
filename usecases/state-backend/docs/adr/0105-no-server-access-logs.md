@@ -1,4 +1,4 @@
-# ADR-0105: state Bucket と2つの出力の Bucket に、S3 サーバーアクセスログを持たせない
+# ADR-0105: Give the state Bucket and the two output Buckets no S3 server access logs
 
 - Status: Accepted
 - Date: 2026-11-14
@@ -7,81 +7,81 @@
 
 ## Context
 
-Security Hub の S3.9（S3 general purpose buckets should have server access logging enabled）は、汎用の Bucket に S3 サーバーアクセスログを有効にすることを推奨する。S3 サーバーアクセスログは、S3 ではなく CloudWatch Logs へ配送する（repository-wide/ADR-0102 (use-case-centric-scope) 決定26）。
+Security Hub S3.9 (S3 general purpose buckets should have server access logging enabled) recommends enabling S3 server access logs on general purpose Buckets. S3 server access logs are delivered to CloudWatch Logs, not to S3 (repository-wide/ADR-0102 (use-case-centric-scope) decision 26).
 
-state Bucket と2つの出力の Bucket の設定と object を変えられる主体は、CI の apply-identity の role と、管理アカウントの root である。apply-identity の role は、自分を含む CI の role の権限を変えられる（deployment-identity/ADR-0201 (enumerated-permissions) 決定6）。配送の構成物（delivery source・delivery destination・delivery・Log Group とその保持期間）は、同じアカウントの中に置かれる。これらの主体は、Bucket を改変する前に配送を止めるか、Log Group を消すか、保持期間を縮められる。
+The principals that can change the settings and objects of the state Bucket and the two output Buckets are CI's apply-identity role and the management account's root. The apply-identity role can change the permissions of the CI roles, including itself (deployment-identity/ADR-0201 (enumerated-permissions) decision 6). The delivery components (the delivery source, the delivery destination, the delivery, and the Log Group with its retention period) are placed in the same account. These principals can stop the delivery, delete the Log Group, or shorten the retention period before altering a Bucket.
 
 ## Decision
 
-1. state Bucket と2つの出力の Bucket に、S3 サーバーアクセスログを持たせない。`aws_s3_bucket_logging` も、CloudWatch Logs への配送の構成物も置かない。
-2. 理由は、記録が、記録すべき主体に対して効かないことにある。3つの Bucket を改変できる主体は、同じ権限で記録を止められる。そのため、記録はその主体の改変に気づく手段にならない。
-3. 改変には、振る舞いの検知（Amazon GuardDuty）で気づく形を採る。検知はこのユースケースの外に置き、フェーズ1 で入れる（#256）。
-4. API の呼び出しの記録は CloudTrail が持つ。管理イベントは組織の trail（`security-tooling`）が記録し、`audit-evidence` が保管する。object の読み書き（data events）は、組織の trail に selector を足す変更が記録する（security-tooling/ADR-0101 決定2）。
-<!-- sample:replace-begin -->
-5. 決定1 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。Checkov の CKV_AWS_18 と KICS の f861041c を `modules/s3/main.tf` と `internal/plan-output/main.tf` で、SonarCloud の S6258 を `sonar-project.properties` で同じ2つの path に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。各抑止の理由の正本は本 ADR とする。外れる理由となるユースケース上の制約は、3つの Bucket を改変できる主体が、同じアカウントに置かれる配送の構成物も止められることである（Context）。
-<!-- sample:replace-with -->
-<!-- = 5. 決定1 を公式推奨からの逸脱として記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。Checkov の CKV_AWS_18 と KICS の f861041c を `modules/s3/main.tf` と `internal/plan-output/main.tf` で抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。各抑止の理由の正本は本 ADR とする。外れる理由となるユースケース上の制約は、3つの Bucket を改変できる主体が、同じアカウントに置かれる配送の構成物も止められることである（Context）。 -->
-<!-- sample:replace-end -->
+1. Give the state Bucket and the two output Buckets no S3 server access logs. Place neither `aws_s3_bucket_logging` nor the components for delivery to CloudWatch Logs.
+2. The reason is that the record does not work against the principals it should record. The principals that can alter the three Buckets can stop the record with the same permissions. So the record is not a means of noticing their alterations.
+3. Adopt behavioral detection (Amazon GuardDuty) as the way to notice alterations. The detection is placed outside this use case and introduced in phase 1 (#256).
+4. CloudTrail holds the record of API calls. The organization trail (`security-tooling`) records management events, and `audit-evidence` stores them. Object reads and writes (data events) are recorded by the change that adds a selector to the organization trail (security-tooling/ADR-0101 decision 2).
+<!-- sonarcloud:replace-begin -->
+5. Record decision 1 as a deviation from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11). Suppress Checkov CKV_AWS_18 and KICS f861041c in `modules/s3/main.tf` and `internal/plan-output/main.tf`, and SonarCloud S6258 in `sonar-project.properties` limited to the same two paths (repository-wide/ADR-0501 (development-tooling-composition) decision 13). This ADR is the canonical source of the reason for each suppression. The use-case constraint that is the reason for departing is that the principals that can alter the three Buckets can also stop the delivery components placed in the same account (Context).
+<!-- sonarcloud:replace-with -->
+<!-- = 5. Record decision 1 as a deviation from the official recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11). Suppress Checkov CKV_AWS_18 and KICS f861041c in `modules/s3/main.tf` and `internal/plan-output/main.tf` (repository-wide/ADR-0501 (development-tooling-composition) decision 13). This ADR is the canonical source of the reason for each suppression. The use-case constraint that is the reason for departing is that the principals that can alter the three Buckets can also stop the delivery components placed in the same account (Context). -->
+<!-- sonarcloud:replace-end -->
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 同じアカウントの Log Group へ配送する（CloudWatch Logs の vended logs）
+### Option A: Deliver to a Log Group in the same account (CloudWatch Logs vended logs)
 
-決定2 の主体は、配送と Log Group を止められる。Log Group を暗号化する鍵とその Key Policy、配送の権限と、apply の role の Deny が増える。
+The principals of decision 2 can stop the delivery and the Log Group. The key that encrypts the Log Group and its Key Policy, the delivery permissions, and Denies for the apply role are added.
 
-### 案B: 同じアカウントのログ先 Bucket へ配送する（`aws_s3_bucket_logging`）
+### Option B: Deliver to a log destination Bucket in the same account (`aws_s3_bucket_logging`)
 
-案A と同じく、決定2 の主体が止められる。ログ先 Bucket は SSE-KMS を使えない（Amazon S3 User Guide「Enabling Amazon S3 server access logging」）。
+As with Option A, the principals of decision 2 can stop it. The log destination Bucket cannot use SSE-KMS (Amazon S3 User Guide "Enabling Amazon S3 server access logging").
 
-### 案C: 別のアカウントの改ざんできない保管先へ配送する
+### Option C: Deliver to a tamper-proof store in another account
 
-届いた記録は改変から守られる。それでも配送の設定は3つの Bucket のアカウントに在り、決定2 の主体はそれを止められる。保管先は `audit-evidence`（フェーズ1）に依存し、フェーズ0 の bootstrap の構成物がフェーズ1 のユースケースを待つことになる。
+Records that have arrived are protected from alteration. Even so, the delivery settings are in the account of the three Buckets, and the principals of decision 2 can stop them. The store depends on `audit-evidence` (phase 1), and the bootstrap components of phase 0 would wait for a phase 1 use case.
 
-### 案D: このユースケースが3つの Bucket の data events の trail を持つ
+### Option D: This use case has a trail for the data events of the three Buckets
 
-組織の trail と同じ記録を、もう1つ持つことになる。決定2 の主体は trail も止められる。
+It would hold one more copy of the same record as the organization trail. The principals of decision 2 can also stop the trail.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 中（改変する主体が止められる） | 中（同左） | 中（届いた記録は守られるが、止められる） | 中（同左） | 中（検知が入るまで改変に気づけない） |
-| Testability | 低（配送の到着は実環境でしか見えない） | 低 | 低 | 低 | 高 |
-| Contract Clarity | 中（Log Group と配送の ARN が公開契約に入る） | 中 | 低（フェーズ1 への依存） | 中 | 高 |
-| Maintainability | 低（鍵、配送の権限、Deny が増える） | 中 | 低 | 中 | 高 |
-| Scope Control | 中 | 中 | 低 | 低（組織の trail と重なる） | 高 |
+| Security | Medium (the altering principal can stop it) | Medium (same as left) | Medium (records that arrived are protected, but it can be stopped) | Medium (same as left) | Medium (alterations cannot be noticed until detection is introduced) |
+| Testability | Low (arrival of deliveries is visible only in the live environment) | Low | Low | Low | High |
+| Contract Clarity | Medium (the ARNs of the Log Group and delivery enter the public contract) | Medium | Low (dependency on phase 1) | Medium | High |
+| Maintainability | Low (a key, delivery permissions and Denies are added) | Medium | Low | Medium | High |
+| Scope Control | Medium | Medium | Low | Low (overlaps the organization trail) | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 3つの Bucket への要求のうち、CloudTrail が記録しないものの記録（認証に失敗した要求と、lifecycle による移行・失効・復元）
-- 組織の trail の data events と `audit-evidence` が入るまで、3つの Bucket の object の読み書きの記録
+- The record of the requests to the three Buckets that CloudTrail does not record (requests that failed authentication, and transitions, expirations and restores by lifecycle)
+- The record of object reads and writes in the three Buckets until the organization trail's data events and `audit-evidence` are introduced
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: なし。本 ADR は記録を持たないことを決める
-- 保証しないこと: フェーズ1 の GuardDuty が入るまで、3つの Bucket と bootstrap の構成物の改変を即座に知らせる仕組みは無い。GuardDuty が入った後に、どの改変を検知するか（本 ADR では確かめていない。検知のユースケースが決める）。組織の trail の data events と `audit-evidence` が入るまでの object の読み書きの記録
+- Guaranteed: nothing. This ADR decides to have no record
+- Not guaranteed: until phase 1's GuardDuty is introduced, there is no mechanism that immediately reports alterations of the three Buckets and the bootstrap components. Which alterations GuardDuty detects after it is introduced (not confirmed in this ADR; the detection use case decides). The record of object reads and writes until the organization trail's data events and `audit-evidence` are introduced
 
-## 検証方法
+## Verification
 
-<!-- sample:replace-begin -->
-- `modules/s3` と `internal/plan-output` は `aws_s3_bucket_logging` と CloudWatch Logs の配送の resource を持たない。決定5 の抑止が Checkov・KICS・SonarCloud の検出を止めるので、それらの道具はこれを見ない。bootstrap の module に配送の resource を足すと、Policy Test（`make tf-policy`）の `PLAN-APPLY-02` が `conftest/plan/decl.json` での型の分類を求めて落ちる
-<!-- sample:replace-with -->
-<!-- = - `modules/s3` と `internal/plan-output` は `aws_s3_bucket_logging` と CloudWatch Logs の配送の resource を持たない。決定5 の抑止が Checkov・KICS の検出を止めるので、それらの道具はこれを見ない。bootstrap の module に配送の resource を足すと、Policy Test（`make tf-policy`）の `PLAN-APPLY-02` が `conftest/plan/decl.json` での型の分類を求めて落ちる -->
-<!-- sample:replace-end -->
-<!-- sample:replace-begin -->
-- Security: `make checkov` が CKV_AWS_18 を、`make kics` が f861041c を、決定5 の2つの path 以外で報告しないこと。抑止の宣言は各ファイルの `#checkov:skip` と `kics-scan disable`、`sonar-project.properties` が持つ
-<!-- sample:replace-with -->
-<!-- = - Security: `make checkov` が CKV_AWS_18 を、`make kics` が f861041c を、決定5 の2つの path 以外で報告しないこと。抑止の宣言は各ファイルの `#checkov:skip` と `kics-scan disable` が持つ -->
-<!-- sample:replace-end -->
+<!-- sonarcloud:replace-begin -->
+- `modules/s3` and `internal/plan-output` have no `aws_s3_bucket_logging` and no CloudWatch Logs delivery resources. The suppressions of decision 5 stop the detections of Checkov, KICS and SonarCloud, so those tools do not see this. If a delivery resource is added to a bootstrap module, `PLAN-APPLY-02` of the Policy Test (`make tf-policy`) fails by requiring a classification of the type in `conftest/plan/decl.json`
+<!-- sonarcloud:replace-with -->
+<!-- = - `modules/s3` and `internal/plan-output` have no `aws_s3_bucket_logging` and no CloudWatch Logs delivery resources. The suppressions of decision 5 stop the detections of Checkov and KICS, so those tools do not see this. If a delivery resource is added to a bootstrap module, `PLAN-APPLY-02` of the Policy Test (`make tf-policy`) fails by requiring a classification of the type in `conftest/plan/decl.json` -->
+<!-- sonarcloud:replace-end -->
+<!-- sonarcloud:replace-begin -->
+- Security: `make checkov` does not report CKV_AWS_18, and `make kics` does not report f861041c, on paths other than the two paths of decision 5. The `#checkov:skip` and `kics-scan disable` in each file, and `sonar-project.properties`, hold the suppression declarations
+<!-- sonarcloud:replace-with -->
+<!-- = - Security: `make checkov` does not report CKV_AWS_18, and `make kics` does not report f861041c, on paths other than the two paths of decision 5. The `#checkov:skip` and `kics-scan disable` in each file hold the suppression declarations -->
+<!-- sonarcloud:replace-end -->
 
-## 影響
+## Consequences
 
-`deployment-identity` は、CI の role の権限を段4 の構成物に要る分に限る（deployment-identity/ADR-0201 決定3）。CloudWatch Logs と vended logs の権限はそこに含まれない。Security Hub の S3.9 を有効にしたアカウントでは、3つの Bucket が不合格になる。その結果の扱いは Security Hub を持つユースケースが決める。availability への影響は無い。cost は、配送と Log Group の分が掛からない。
+`deployment-identity` limits the permissions of the CI roles to what the stage 4 components need (deployment-identity/ADR-0201 decision 3). The CloudWatch Logs and vended logs permissions are not included in that. In an account with Security Hub S3.9 enabled, the three Buckets fail. The use case that holds Security Hub decides how to handle that result. There is no impact on availability. For cost, there is no charge for the delivery and the Log Group.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 監査か規制の要件が、3つの Bucket への要求のうち CloudTrail が記録しないものの記録を求めたとき
-- 改変の検知（#256）を入れないと決めたとき、または管理アカウントを検知の対象に含めないと決めたとき
-- 配送の設定を、3つの Bucket を改変できる主体が止められない形で置けるようになったとき（案C の前提が変わったとき）
+- When an audit or regulatory requirement demands the record of the requests to the three Buckets that CloudTrail does not record
+- When it is decided not to introduce detection of alterations (#256), or decided not to include the management account in the target of detection
+- When the delivery settings can be placed in a form that the principals that can alter the three Buckets cannot stop (when the premise of Option C changes)

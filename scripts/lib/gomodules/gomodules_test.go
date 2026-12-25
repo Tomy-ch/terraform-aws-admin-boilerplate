@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"scripts/lib/workflow"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -541,4 +541,136 @@ func Test_plain(t *testing.T) {
 			assert.False(t, plain(node(t, text)))
 		})
 	}
+}
+
+func Test_downloadSteps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("本文のコードの行に download を持つ step だけを返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := downloadSteps("action.yaml", []byte(action))
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, []string{"name", "shell", "env", "run"}, got[0].keys)
+		assert.Equal(t, "bash", got[0].Shell)
+	})
+
+	t.Run("YAML として読めなければ ErrUnreadable", func(t *testing.T) {
+		t.Parallel()
+		_, err := downloadSteps("action.yaml", []byte("runs: [\n"))
+		require.ErrorIs(t, err, ErrUnreadable)
+	})
+
+	t.Run("alias の step は ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		_, err := downloadSteps("action.yaml", []byte("x: &a {name: n}\nruns:\n  steps:\n    - *a\n"))
+		require.ErrorIs(t, err, ErrUnsafe)
+	})
+}
+
+func Test_checkDownload(t *testing.T) {
+	t.Parallel()
+
+	valid := func() actionStep {
+		return actionStep{
+			Shell: "bash",
+			Env:   map[string]string{"ATTEMPTS": "4", "DELAY_SECONDS": "15"},
+			Run:   downloadRun,
+			keys:  []string{"name", "shell", "env", "run"},
+		}
+	}
+
+	t.Run("許した形の step は誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkDownload("action.yaml", valid()))
+	})
+
+	t.Run("shell が bash でなければ ErrUnreadable", func(t *testing.T) {
+		t.Parallel()
+		s := valid()
+		s.Shell = "sh"
+		require.ErrorIs(t, checkDownload("action.yaml", s), ErrUnreadable)
+	})
+
+	t.Run("許していない key を持てば ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		s := valid()
+		s.keys = append(s.keys, "if")
+		require.ErrorIs(t, checkDownload("action.yaml", s), ErrUnsafe)
+	})
+
+	t.Run("本文が CR を持てば ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		s := valid()
+		s.Run = strings.ReplaceAll(downloadRun, "\n", "\r\n")
+		require.ErrorIs(t, checkDownload("action.yaml", s), ErrUnsafe)
+	})
+
+	t.Run("許した形に無い行を持てば ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		s := valid()
+		s.Run = downloadRun + "curl example.com\n"
+		require.ErrorIs(t, checkDownload("action.yaml", s), ErrUnsafe)
+	})
+
+	t.Run("env が許した形に無ければ ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		s := valid()
+		s.Env = map[string]string{"ATTEMPTS": "4"}
+		require.ErrorIs(t, checkDownload("action.yaml", s), ErrUnsafe)
+	})
+}
+
+func Test_checkDownloadEnv(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ATTEMPTS と DELAY_SECONDS の整数だけなら誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkDownloadEnv("action.yaml", map[string]string{"ATTEMPTS": "4", "DELAY_SECONDS": "15"}))
+	})
+
+	t.Run("名前の数が違えば ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkDownloadEnv("action.yaml", map[string]string{"ATTEMPTS": "4"}), ErrUnsafe)
+	})
+
+	t.Run("許していない名前は ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkDownloadEnv("action.yaml", map[string]string{"ATTEMPTS": "4", "GOFLAGS": "1"}), ErrUnsafe)
+	})
+
+	t.Run("整数でない値は ErrUnsafe", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkDownloadEnv("action.yaml", map[string]string{"ATTEMPTS": "4", "DELAY_SECONDS": "$(id)"}), ErrUnsafe)
+	})
+}
+
+func Test_scalarEnv(t *testing.T) {
+	t.Parallel()
+
+	node := func(t *testing.T, text string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(text), &doc))
+		return doc.Content[0]
+	}
+
+	t.Run("scalar の値だけの mapping を map にする", func(t *testing.T) {
+		t.Parallel()
+		got, ok := scalarEnv(node(t, "A: \"1\"\nB: x\n"))
+		assert.True(t, ok)
+		assert.Equal(t, map[string]string{"A": "1", "B": "x"}, got)
+	})
+
+	t.Run("mapping でなければ false", func(t *testing.T) {
+		t.Parallel()
+		_, ok := scalarEnv(node(t, "- A\n"))
+		assert.False(t, ok)
+	})
+
+	t.Run("scalar でない値を持てば false", func(t *testing.T) {
+		t.Parallel()
+		_, ok := scalarEnv(node(t, "A: [1]\n"))
+		assert.False(t, ok)
+	})
 }

@@ -3,12 +3,10 @@ name: Image Scan
 # ツールランナーのイメージ（docker/tools/Dockerfile の go_tools・node_tools・python_tools）を組み、OS のパッケージと
 # 道具の既知の脆弱性を Trivy で見る週次の報告。何も止めない（ADR-0501 決定6）。
 #
-# 走査の job は書き込みの権限を持たず、SARIF を artifact に置くだけにする。code scanning へ上げるのは、
-# リポジトリのコードも受け取った artifact も実行しない upload の job だけである。
-#
-# private なリポジトリで GitHub Advanced Security が無い場合、SARIF を code scanning へ送れない。
-# その派生リポジトリはこの workflow と、.github/egress.toml と .github/notify-channels.toml の
-# `image-scan.yaml` の節を同じ変更で削除する（egress だけ残すと make egress-check が落ちる）。
+# 走査の job は書き込みの権限を持たず、SARIF を artifact に置くだけにする。
+# github-code-security:begin
+# code scanning へ上げるのは、リポジトリのコードも受け取った artifact も実行しない upload の job だけである。
+# github-code-security:end
 
 on:
   schedule:
@@ -210,6 +208,7 @@ jobs:
           path: ${{ runner.temp }}/trivy-image.sarif
           if-no-files-found: error
 
+  # github-code-security:begin
   # 1つのイメージの走査が落ちても、ほかのイメージの結果は上げる。落ちたイメージの leg は artifact が無く、download で落ちる。
   upload:
     needs: scan
@@ -307,11 +306,17 @@ jobs:
         with:
           sarif_file: ${{ runner.temp }}/image-scan/trivy-image.sarif
           category: image-${{ matrix.target }}
+  # github-code-security:end
 
   # See README.md の「通知の起動条件」.
   notify-failure:
+    # github-code-security:replace-begin
     needs: [scan, upload]
     if: ${{ always() && github.event_name == 'schedule' && (contains(fromJSON('["failure", "cancelled"]'), needs.scan.result) || contains(fromJSON('["failure", "cancelled"]'), needs.upload.result)) }}
+    # github-code-security:replace-with
+    # = needs: [scan]
+    # = if: ${{ always() && github.event_name == 'schedule' && contains(fromJSON('["failure", "cancelled"]'), needs.scan.result) }}
+    # github-code-security:replace-end
     uses: ./.github/workflows/notify.yaml
     with:
       failed-job: image-scan

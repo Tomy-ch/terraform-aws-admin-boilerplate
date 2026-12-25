@@ -283,7 +283,7 @@ cov4(d, a) if {
 }
 
 # 退役した env の root。env の root のディレクトリが HEAD の木から丸ごと消え、その env がデプロイブランチの宣言
-# （.github/settings/branches.json の deploy。make moved-check が scripts/moved-check envs で lib/branchdecl の読み方の
+# （.github/settings/branches.json の deploy。make moved-check が scripts/terraform/moved-check envs で lib/branchdecl の読み方の
 # env の集合を data の deploy_envs へ渡す）からも消えているときだけ、その root の宣言は移行手段を持たずに消えてよい。
 # state はその env のアカウントと一緒に捨てる。
 root_env(d) := m[0][1] if {

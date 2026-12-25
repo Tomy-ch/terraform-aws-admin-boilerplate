@@ -25,7 +25,7 @@ scripts/go.sum                        @Tomy-ch
 # どの推移的な依存が新しく入ったかは review に残る。
 python/                               @Tomy-ch
 
-# CLI の道具の版の宣言の1つ。`tool-cooldown.yaml` が読む宣言のファイルは `scripts/tool-cooldown` の `declarationPaths` が持ち、言語の runtime はこのファイル自身の宣言で対象外になる。
+# CLI の道具の版の宣言の1つ。`tool-cooldown.yaml` が読む宣言のファイルは `scripts/toolchain/tool-cooldown` の `declarationPaths` が持ち、言語の runtime はこのファイル自身の宣言で対象外になる。
 mise.toml                             @Tomy-ch
 
 # 分岐のパターンの SSOT と、デプロイ先の environment（ADR-0603 決定1・4）。許す分岐が多い environment も、
@@ -37,10 +37,15 @@ scripts/lib/branchdecl/               @Tomy-ch
 .github/settings/private-vulnerability-reporting.json @Tomy-ch
 # デプロイブランチへ入る commit の検査（ADR-0603 決定31）と、宣言から apply の起動条件を生成する道具。
 # 検査は base の commit のコードで走るが、job の定義は Pull Request の側のものである。
-scripts/repo-settings/                @Tomy-ch
+scripts/repo/repo-settings/                @Tomy-ch
 .makefiles/github/setting/repo-settings.mk @Tomy-ch
 # repo-settings-check は repo-lint.yaml の部分として走る。
 .github/workflows/repo-lint.yaml      @Tomy-ch
+
+# 文書の対の検査（ADR-0701 決定6・7）と、その免除と未訳の猶予の宣言。訳の無い文書を免除か猶予に足しても、検査の判定を
+# 緩めても、doc-pair-lint はその文書の訳の欠けを挙げずに通る。
+scripts/lint/doc-pair-lint/           @Tomy-ch
+.agents/doc-pair/doc-pair.toml        @Tomy-ch
 
 # Pull Request の gate と線の検証（ADR-0603 決定17・37）、役割ごとの ruleset の宣言（決定35）。検査の paths を狭めても、
 # required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate-<env>.yaml の出所の検査は
@@ -48,8 +53,9 @@ scripts/repo-settings/                @Tomy-ch
 .github/settings/checks.json          @Tomy-ch
 .github/settings/rulesets/            @Tomy-ch
 scripts/lib/checksdecl/               @Tomy-ch
-scripts/ci-gate/                      @Tomy-ch
+scripts/release/ci-gate/                      @Tomy-ch
 .github/workflows/pr-gate.yaml        @Tomy-ch
+.github/workflows/plan-gate.yaml      @Tomy-ch
 .github/workflows/line-verify.yaml    @Tomy-ch
 .github/workflows/deploy-gate.yaml    @Tomy-ch
 .github/workflows/deploy-gate-admin.yaml @Tomy-ch
@@ -60,7 +66,7 @@ scripts/ci-gate/                      @Tomy-ch
 .github/workflows/deploy-gate-prd.yaml @Tomy-ch
 # 線の Pull Request の互換の検査（ADR-0603 決定50）。受付の読み取りは先頭のコードだが、照らす側は Pull Request の側のコードである。
 .github/workflows/promotion-compat.yaml @Tomy-ch
-scripts/promotion-compat/             @Tomy-ch
+scripts/release/promotion-compat/             @Tomy-ch
 
 # Trivy の秘密の走査（gate の合否に数えない）と、走査の定期実行とその失敗と検出の通知。通知の job を通知の系統の宣言ごと
 # 外しても、検査は通る。
@@ -74,8 +80,8 @@ scripts/promotion-compat/             @Tomy-ch
 # CI の plan・apply・lock の解除の経路（ADR-0602 決定13・14）。これを変える主体が、CI の role の資格情報がどこへ
 # 届くかと、terraform の全文が公開のログに出ないかと、何がいつ apply され、どの lock がいつ外されるかを決める。
 .makefiles/terraform/operation/ci.mk      @Tomy-ch
-scripts/tf-local/                         @Tomy-ch
-scripts/oidc-job-lint/                    @Tomy-ch
+scripts/aws/tf-local/                         @Tomy-ch
+scripts/workflow/oidc-job-lint/                    @Tomy-ch
 scripts/lib/publicdiag/                   @Tomy-ch
 # 出所の検査と判定の job が run: の閉じた集合の外に置ける download の step の正本と、その比べ方。書き換えると、閉じた集合の
 # 外の run: を正本として通せる。
@@ -87,7 +93,7 @@ scripts/lib/ownedattrs/               @Tomy-ch
 # 手順書の人の手順の入口。管理アカウントか bootstrap の一時 IAM user の資格情報で、どの aws・gh の書き込みをどの確かめの
 # 後に起動するかを決める（ADR-0702 決定26・27）。
 .makefiles/setup/                     @Tomy-ch
-scripts/setup/                        @Tomy-ch
+scripts/aws/setup/                        @Tomy-ch
 # 管理アカウントの資格情報で aws を起動する道具が、profile を迂回する資格情報を見つけて止める一覧。
 scripts/lib/awsenv/                   @Tomy-ch
 # bootstrap の確認と手順の実行が tag を付ける AWS services monitor を決める。誤ると、apply の role の Deny が守る
@@ -96,8 +102,8 @@ scripts/lib/anomaly/                  @Tomy-ch
 
 # apply の失敗を戻す revert のブランチの経路。リポジトリへ書き込める token がどの job に届き、何を push するかを決める。
 .makefiles/github/operation/apply-revert.mk @Tomy-ch
-scripts/apply-revert/                       @Tomy-ch
-scripts/contents-write-lint/                @Tomy-ch
+scripts/aws/apply-revert/                       @Tomy-ch
+scripts/workflow/contents-write-lint/                @Tomy-ch
 
 # runner の egress の許可リストの SSOT（bullfrog）。`make egress-apply` が、その job を持つすべての workflow へ書き出す。
 .github/egress.toml                   @Tomy-ch
@@ -119,13 +125,13 @@ Makefile                                   @Tomy-ch
 # scripts/go.mod・scripts/go.sum は上に行があり、同じ検査が対象として求める。
 docker-compose.yaml                        @Tomy-ch
 docker/tools/Dockerfile                    @Tomy-ch
-scripts/compose-run/                       @Tomy-ch
+scripts/toolchain/compose-run/                       @Tomy-ch
 conftest/hcl/                              @Tomy-ch
-scripts/infra-code-gate/                   @Tomy-ch
-scripts/hcl-input/                         @Tomy-ch
-scripts/hcl-tally/                         @Tomy-ch
-scripts/moved-check/                       @Tomy-ch
-scripts/provider-schema/                   @Tomy-ch
+scripts/terraform/infra-code-gate/                   @Tomy-ch
+scripts/terraform/hcl-input/                         @Tomy-ch
+scripts/terraform/hcl-tally/                         @Tomy-ch
+scripts/terraform/moved-check/                       @Tomy-ch
+scripts/terraform/provider-schema/                   @Tomy-ch
 scripts/lib/adrdoc/                        @Tomy-ch
 scripts/lib/atomicwrite/                   @Tomy-ch
 scripts/lib/conftestrule/                  @Tomy-ch
@@ -137,15 +143,16 @@ scripts/lib/mdscan/                        @Tomy-ch
 scripts/lib/requiredchecks/                @Tomy-ch
 scripts/lib/shellcheck/                    @Tomy-ch
 scripts/lib/testenv/                       @Tomy-ch
+scripts/lib/tooldir/                       @Tomy-ch
 scripts/lib/workdir/                       @Tomy-ch
 scripts/lib/workflow/                      @Tomy-ch
 scripts/lib/xerrors/                       @Tomy-ch
-scripts/tf-job-lint/                       @Tomy-ch
+scripts/workflow/tf-job-lint/                       @Tomy-ch
 # Rego のテストを走らせる opa の版を、検出の Conftest の内蔵の OPA と突き合わせる（tf-policy opa-parity。hcl-input.mk が起動する）。
-scripts/tf-policy/                         @Tomy-ch
+scripts/terraform/tf-policy/                         @Tomy-ch
 # Policy の木の Rego のテストと、その CI の job が opa と Conftest のほかを起動しないことの検査（policy-rego-check）。
-scripts/policy-rego/                       @Tomy-ch
-scripts/policy-rego-check/                 @Tomy-ch
+scripts/terraform/policy-rego/                       @Tomy-ch
+scripts/terraform/policy-rego-check/                 @Tomy-ch
 scripts/lib/regotest/                      @Tomy-ch
 scripts/lib/policyresult/                  @Tomy-ch
 scripts/lib/unitresult/                    @Tomy-ch
@@ -154,7 +161,7 @@ scripts/lib/tfexec/                        @Tomy-ch
 scripts/lib/toolrun/                       @Tomy-ch
 scripts/lib/toolrun/tooltest/              @Tomy-ch
 scripts/lib/bootstrapclose/                @Tomy-ch
-scripts/check-set/                         @Tomy-ch
+scripts/release/check-set/                         @Tomy-ch
 scripts/lib/checkset/                      @Tomy-ch
 scripts/lib/cientry/                       @Tomy-ch
 scripts/lib/harden/                        @Tomy-ch
@@ -168,10 +175,16 @@ scripts/lib/tfregion/                      @Tomy-ch
 .makefiles/terraform/layer.mk              @Tomy-ch
 .github/workflows/terraform-gates.yaml     @Tomy-ch
 .github/workflows/infra-code-gate.yaml     @Tomy-ch
-# sample:begin
+# remover:begin
 .github/workflows/sample-remove-check.yaml @Tomy-ch
+.github/workflows/sample-remove-scan.yaml  @Tomy-ch
 .github/workflows/sample-remove-tree.yaml  @Tomy-ch
-# sample:end
+.github/workflows/removal-gate.yaml       @Tomy-ch
+# gate が select の検査を選ぶ判定と、その範囲の宣言（ADR-0603 決定17）。判定を狭めると、取り除いた後の木の検査を省いて通る。
+scripts/lib/removaltouch/                  @Tomy-ch
+scripts/lib/markers/                       @Tomy-ch
+.github/settings/removal-scope.json        @Tomy-ch
+# remover:end
 .github/workflows/terraform-plan.yaml      @Tomy-ch
 .github/workflows/terraform-apply.yaml     @Tomy-ch
 .github/workflows/terraform-unlock.yaml    @Tomy-ch

@@ -14,9 +14,9 @@ import (
 	"slices"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/driftrecord"
-	"terraform-aws-boilerplate/scripts/lib/releasecheckdecl"
-	"terraform-aws-boilerplate/scripts/lib/unitresult"
+	"scripts/lib/driftrecord"
+	"scripts/lib/releasecheckdecl"
+	"scripts/lib/unitresult"
 )
 
 // version は、記録の JSON の形の版。
@@ -224,45 +224,55 @@ func checkRun(label string, r Run, branch, sha string) []string {
 // indexUnits は、段ごとに単位の結果を引ける形にする。読めないファイル、2つのファイルに現れる段、記録が読む段の
 // 欠けは、記録の全体の問題にする。記録が読まない段は読み飛ばす。
 func indexUnits(files []UnitFile) (map[string]map[string]unitresult.Status, []string) {
-	var problems []string
-	stages := map[string]map[string]unitresult.Status{}
-	from := map[string]string{}
-
+	ix := unitIndex{stages: map[string]map[string]unitresult.Status{}, from: map[string]string{}}
 	for _, f := range files {
-		if f.Err != "" {
-			problems = append(problems, fmt.Sprintf("単位の結果 %s を読めません: %s", f.Source, f.Err))
-
-			continue
-		}
-
-		seenHere := map[string]bool{}
-		for _, u := range f.Units {
-			if !slices.Contains(Stages, u.Stage) {
-				continue
-			}
-			if prev, ok := from[u.Stage]; ok && prev != f.Source {
-				if !seenHere[u.Stage] {
-					problems = append(problems, fmt.Sprintf("段 %s の結果が %s と %s の両方にあります", u.Stage, prev, f.Source))
-				}
-				seenHere[u.Stage] = true
-
-				continue
-			}
-			from[u.Stage] = f.Source
-			if stages[u.Stage] == nil {
-				stages[u.Stage] = map[string]unitresult.Status{}
-			}
-			stages[u.Stage][u.Unit] = u.Status
-		}
+		ix.add(f)
 	}
 
 	for _, s := range Stages {
-		if _, ok := from[s]; !ok {
-			problems = append(problems, fmt.Sprintf("段 %s の単位の結果がありません", s))
+		if _, ok := ix.from[s]; !ok {
+			ix.problems = append(ix.problems, fmt.Sprintf("段 %s の単位の結果がありません", s))
 		}
 	}
 
-	return stages, problems
+	return ix.stages, ix.problems
+}
+
+// unitIndex は、indexUnits が集める段ごとの単位の結果（stages）と、段ごとの結果を持つファイル（from）と、問題。
+type unitIndex struct {
+	stages   map[string]map[string]unitresult.Status
+	from     map[string]string
+	problems []string
+}
+
+// add は、単位の結果のファイル f の、記録が読む段の結果を控える。読めないファイルと、別のファイルに既に現れた段は
+// 問題に足す（同じファイルの中の同じ段は1度だけ）。
+func (ix *unitIndex) add(f UnitFile) {
+	if f.Err != "" {
+		ix.problems = append(ix.problems, fmt.Sprintf("単位の結果 %s を読めません: %s", f.Source, f.Err))
+
+		return
+	}
+
+	seenHere := map[string]bool{}
+	for _, u := range f.Units {
+		if !slices.Contains(Stages, u.Stage) {
+			continue
+		}
+		if prev, ok := ix.from[u.Stage]; ok && prev != f.Source {
+			if !seenHere[u.Stage] {
+				ix.problems = append(ix.problems, fmt.Sprintf("段 %s の結果が %s と %s の両方にあります", u.Stage, prev, f.Source))
+			}
+			seenHere[u.Stage] = true
+
+			continue
+		}
+		ix.from[u.Stage] = f.Source
+		if ix.stages[u.Stage] == nil {
+			ix.stages[u.Stage] = map[string]unitresult.Status{}
+		}
+		ix.stages[u.Stage][u.Unit] = u.Status
+	}
 }
 
 // indexDrift は、state ごとに drift の記録を集める。読めないファイルは記録の全体の問題にする。

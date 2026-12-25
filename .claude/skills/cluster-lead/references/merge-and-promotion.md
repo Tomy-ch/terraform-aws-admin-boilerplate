@@ -1,209 +1,242 @@
-# merge の列と昇格（統括）
+# The merge queue and promotion (lead)
 
-`/cluster-lead` §4・§5 の詳細である。merge と昇格の規則そのもの（検証が失敗した PR を merge しない、昇格の見込みとの
-照合）は `AGENTS.md` *Git 規約* と ADR-0601 決定10 が、昇格の PR の merge の手順は `.github/workflows/README.md` の
-「apply の job」の節が持つ。ここに書くのは、複数の PR を統括がまとめて流すときの手順である。
+Details for `/cluster-lead` §4 and §5. The rules of merge and promotion themselves (never merge a PR whose verification
+failed; match against the promotion's expectations) are owned by `AGENTS.md` *Git conventions* and ADR-0601 decision
+10, and the procedure for merging a promotion PR is owned by the `apply の job` (apply job) section of `.github/workflows/README.md`.
+This file holds the procedure for when the lead runs several PRs through together.
 
-**make の target は `make ai-<target>` で呼ぶ**（`AGENTS.md` *使うコマンド*）。ai- は成功のとき何も出さないので、所見・
-件数・最後の判定の行・出力されたコマンドは `tmp/ai-logs/<target>.txt` から読む。出力そのものが値になる target
-（`make base-branch` など）は素で呼ぶ。
+**Call make targets as `make ai-<target>`** (`AGENTS.md` *Commands to use*). The ai- form prints nothing on success,
+so read findings, counts, the final verdict line and printed commands from `tmp/ai-logs/<target>.txt`. Call targets
+whose output is itself the value (`make base-branch` and the like) bare.
 
-統括は、この手順を自動にする補助のスクリプトをリポジトリの外（自分の worktree の `tmp/` の下など）に持ってよい。
-スクリプトに頼るときも、下の照らしを落とさない。
+The lead may keep helper scripts that automate this procedure outside the repository (under `tmp/` in its own
+worktree, for example). Even when relying on a script, do not drop the checks below.
 
-## 1. 「merge 可」を列に入れる前の照らし
+## 1. Checks before putting `merge 可` in the queue
 
-worker の報告を信じて列に入れない。読み直す。
+Do not queue on the strength of the worker's report. Re-read.
 
 ```sh
 gh pr view <PR> --json headRefOid,mergeStateStatus,baseRefName,body,closingIssuesReferences
 gh pr checks <PR> --json name,state,link
 ```
 
-- **head の SHA が報告と一致する。** 違えば worker が後から push している。新しい head で報告し直させる。
-- **CI は取り直した一覧で読む。** 緑の数え方（取り消した sibling の run の扱いを含む）は `/cluster-worker` §3 が持つ。
-- **宣言の必須がその PR で報告されている。** PR の base が古いと、その後に足された検査が走っていない。いまの線の
-  `.github/settings/checks.json` の検査の名前と、PR の check の名前を突き合わせる。path で選ばれずに skip されたものと、
-  存在しないものを分ける。欠けていれば worker にリリース線を取り込ませる。
-- **PR を閉じて開き直しても、merge ref は古い base のままのことがある**（`gh run rerun --failed` も同じ SHA）。base の
-  側の直しを当てにするなら、取り込んだ新しい head を push させ、job のログの checkout の行
-  （`Merge <head> into <いまの線の head>`）で確かめる。開き直しは run の無い head に CI を起動するためだけに使う。
-- **レビューの記録。** 本文に impl と test のレビューの記録（範囲・モデル・所見の扱い）が分かれてある。省いたものは
-  「省略と見積もり」の節の形でだけ受ける（`/cluster-worker` §5）。最後のレビューの後に足した commit（CI の直し、取り込みの
-  解き方を含む）がレビューされている。取り込みや衝突の解消で機能・テストの意味を変える直しを積んでいたら、その直しだけを
-  レビューに掛けさせてから merge する。記録が無ければ列に入れない。merge 済みで記録が無いものは事後レビューに回す。
-- **PR の bot のコメントを読む。** Trivy ほかの道具は所見を check でなくコメントにだけ出すことがある
-  （`.github/workflows/trivy-fs.yaml`）。
-- **公開の文面**（`/cluster-worker` §7）。決定の出どころの字面
-  （`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2）。
-- **状態の読み違いを避ける。**
-  - draft を ready にした直後の BLOCKED は、ready で走り直す必須の検査の実行中であることが多い。終わるのを待つ。code
-    owner の承認を頼まない。
-  - Dependabot の PR は code owner の承認が無いと CLEAN にならない。検査を通してから所有者に承認を頼む。統括が代わりに
-    承認しない。Dependabot の PR へ worker が push すると、所有者の承認は外れる。
-  - push の直後の `mergeStateStatus` は UNKNOWN を返すことがある。間を置いて読み直す。
+- **The head SHA matches the report.** If it differs, the worker pushed afterwards. Have it report again with the new
+  head.
+- **Read CI from a freshly fetched list.** How to count green (including handling cancelled sibling runs) is owned by
+  `/cluster-worker` §3.
+- **The declared required checks reported on that PR.** If the PR's base is old, checks added since then have not run.
+  Match the check names in `.github/settings/checks.json` on the current line against the PR's check names. Separate
+  those skipped because the path did not select them from those that do not exist. If any are missing, have the worker
+  take in the release line.
+- **Closing and reopening a PR can leave the merge ref on the old base** (`gh run rerun --failed` also uses the same
+  SHA). If you are counting on a fix on the base side, have the worker push a new head that takes it in, and confirm it
+  from the checkout line in the job log (`Merge <head> into <current-line-head>`). Use reopening only to start CI on a
+  head that has no run.
+- **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
+  Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
+  after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
+  resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
+  Without records, do not queue it. Send a merged PR with no records to post-hoc review.
+- **Read the bot comments on the PR.** Trivy and other tools sometimes put findings only in comments, not in checks
+  (`.github/workflows/trivy-fs.yaml`).
+- **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
+  (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
+- **Avoid misreading the state.**
+  - BLOCKED right after turning a draft ready usually means the required checks that rerun on ready are running. Wait
+    for them to finish. Do not ask for code owner approval.
+  - A Dependabot PR does not become CLEAN without code owner approval. Ask the owner to approve after the checks pass.
+    The lead does not approve in the owner's place. When a worker pushes to a Dependabot PR, the owner's approval is
+    dismissed.
+  - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
-## 2. 列を流す
+## 2. Running the queue
 
-### 2.1 昇格が走っていないか
+### 2.1 Is a promotion running?
 
-昇格の merge は、確かめた head に固定して行う。昇格の最中に線へ merge すると、走っている昇格が先頭の移動で止まり、
-開き直しになる。**merge の前に、昇格が走っていないかを見る。** 走っていれば merge 可を受け取って並べるだけにし、昇格の
-終わりを待つ。見るものは2つで、どちらかが在れば昇格の最中である。
+A promotion merge is pinned to the confirmed head. Merging into the line in the middle of a promotion moves the head,
+stops the running promotion, and forces it to be reopened. **Before merging, see whether a promotion is running.** If
+one is, only receive the `merge 可` reports and line them up, and wait for the promotion to end. There are two things to
+look at; if either is present, a promotion is in progress.
 
 ```sh
 gh pr list --base <デプロイブランチ> --state open --json number,headRefOid   # デプロイブランチごとに
 gh run list --workflow terraform-apply-<env>.yaml --limit 5 --json status,createdAt   # admin は terraform-apply.yaml。completed でないものを見る
 ```
 
-統括が自分の補助で昇格を回しているなら、その仕掛けが走っていないかも見る。
+If the lead runs promotions with its own helper, also see whether that mechanism is running.
 
-### 2.2 重ねた木で掛ける
+### 2.2 Run on a stacked tree
 
-1本ずつ取り込み直して CI を待つと、本数分の CI の待ちが直列に積もる。代わりに、列の PR を手元で重ねて、組み合わせで
-壊れるものを merge の前に見つける。
+Re-taking-in one PR at a time and waiting for CI piles up one CI wait per PR, serially. Instead, stack the queued PRs
+locally and find what breaks in combination before merging.
 
-1. 活きたリリース線の先頭から、使い捨ての木（統括の worktree の下の detached の worktree か、`git archive` の写し）を作る。
-   この木から push しない。
-2. 列の PR の head を順に merge する。衝突した PR は列から外し、worker に取り込みを頼む。
-3. 重ねた木で、生成物と宣言の検査を掛ける。
+1. From the head of the live release line, make a throwaway tree (a detached worktree under the lead's worktree, or a
+   copy from `git archive`). Never push from this tree.
+2. Merge the heads of the queued PRs in order. Take a PR that conflicts out of the queue and ask its worker to take in
+   the line.
+3. On the stacked tree, run the generated-output and declaration checks.
 
    ```sh
    make ai-makefiles-readme-check ai-agent-rules-check ai-egress-check ai-skill-lint ai-versions-check RUNNER_MODE=host
    ```
 
-   ai- は失敗のときだけログの場所を出す。所見を読むときは `tmp/ai-logs/` の下のログを読む。
-4. 昇格の受付の互換（ADR-0603 決定50）も、重ねた木で照らす。PR ごとの `promotion-compat` の緑は、その PR が単独で入った
-   ときの判定である。GitHub の `pull/<N>/merge` は古い base のままのことがあるので、照らす木には使わない。
-   `make promotion-compat-check` は CI の入口だが、入力を環境変数で渡せば手元でも走る（入力の正本は
-   `scripts/promotion-compat/main.go` の説明）。各デプロイブランチの先頭は `refs/remotes/origin/<branch>` から読み、
-   自分では fetch しないので、先に fetch する。
+   The ai- form prints the log location only on failure. To read findings, read the logs under `tmp/ai-logs/`.
+4. Check promotion-intake compatibility (ADR-0603 decision 50) on the stacked tree too. A green `promotion-compat` per
+   PR is the verdict for that PR going in on its own. GitHub's `pull/<N>/merge` can stay on an old base, so do not use
+   it as the tree to check. `make promotion-compat-check` is the CI entry point, but it also runs locally if you pass
+   the inputs as environment variables (the canonical description of the inputs is in
+   `scripts/release/promotion-compat/main.go`). It reads the head of each deployment branch from
+   `refs/remotes/origin/<branch>` and does not fetch on its own, so fetch first.
 
    ```sh
    git fetch origin <各デプロイブランチ>
    BASE_SHA=<線の先頭の SHA> MERGE_SHA=<重ねた木の最後の merge の SHA> make ai-promotion-compat-check RUNNER_MODE=host
    ```
 
-   各デプロイブランチの先頭の scripts を build するので重い。1窓で同時に1本の上限に数える。
-5. **判定は終了コードで読む。** 出力をファイルに落とし、rc を見てから merge へ進む。`check | tail -2 && merge` の形は、
-   pipefail が無いと tail の終了コードを見るので、落ちても merge が走る。
+   It builds the scripts at the head of each deployment branch, so it is heavy. Count it against the limit of one at a
+   time per window.
+5. **Read the verdict from the exit code.** Write the output to a file, look at rc, then proceed to merge. The form
+   `check | tail -2 && merge` looks at tail's exit code when pipefail is off, so the merge runs even when the check
+   fails.
 
-### 2.3 続けて merge する
+### 2.3 Merge one after another
 
-- 取り込み直しなしで続けて merge する。リリース線は strict でない。CI が終わっていない PR は待ち、fail か、
-  `mergeStateStatus` が CLEAN・UNSTABLE でない PR は飛ばして worker に返す。ただし、取り消された sibling の
-  run の行だけで BLOCKED の PR は、統括がその run を走らせ直す（`/cluster-worker` §3）。
-- merge は照らした head に固定する。ruleset が許す merge の方式は merge だけである（`.github/settings/rulesets/common.json`）。
+- Merge one after another without re-taking-in. The release line is not strict. Wait for PRs whose CI has not
+  finished; skip PRs that fail or whose `mergeStateStatus` is not CLEAN or UNSTABLE, and return them to the worker.
+  However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
+  (`/cluster-worker` §3).
+- Pin the merge to the checked head. The only merge method the ruleset allows is merge
+  (`.github/settings/rulesets/common.json`).
 
   ```sh
   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
   ```
 
-- 先に merge した PR と衝突して DIRTY になった PR は、worker に取り込みを頼み、次の束に入れる。
-- GitHub の GraphQL の一時的な失敗で飛んだ PR は、次の束に入れ直す。
-- 別の PR の merge を前提にする PR は、本文の順に従って後ろに置く。新しい決定で順の縛りの理由が消えたら、順を見直す。
+- For a PR that went DIRTY by conflicting with a PR merged before it, ask the worker to take in the line, and put it in
+  the next batch.
+- Put a PR skipped by a transient GitHub GraphQL failure back into the next batch.
+- Place a PR that presupposes another PR's merge later, following the order in its body. When a new decision removes
+  the reason for the ordering constraint, review the order.
 
-## 3. 昇格
+## 3. Promotion
 
-### 3.1 承認
+### 3.1 Approval
 
-- 昇格の承認者は所有者である。所有者が常設の答えで統括に委ねた範囲だけ、統括が開いて merge する。所有者の不在中は、
-  離れる前に承認された env だけ（`/cluster-lead` §8）。
-- 見込みに無い変更（destroy を含む）と取り消せない変更は、委任があっても merge の前に所有者へ止める（ADR-0601 決定10）。
+- The owner is the approver of promotions. Only within the range the owner delegated to the lead by standing answer
+  does the lead open and merge. While the owner is away, only the envs approved before stepping away
+  (`/cluster-lead` §8).
+- Unexpected changes (including destroy) and irreversible changes are stopped and raised to the owner before merge
+  even when delegated (ADR-0601 decision 10).
 
-### 3.2 束ねる
+### 3.2 Batching
 
-- merge は届くたびに済ませ（後続の worker が新しい線から切れる）、昇格は区切りで1回にまとめる。
-- 昇格する commit は、その commit の線の検証（`line-gate`）が成功してから固定する（`docs/setup/release.md`）。
-- 見込み（plan の行）は、束に入った各 PR の plan の job の行を root ごとに足し合わせる。同じ resource を2つの PR が触る
-  など足し算が成り立たないときは、その env を止めて確かめる。見込みの数は古い base の PR の plan を足すので膨らみやすい。
-  実際の plan が少ないこと自体は止める理由にしない。destroy と、見込みに無い resource が出たら止める。
-- 当てる順が決まっている変更は、普通の束と分け、順の昇格で流す。
-- 受付が読む宣言の形を足す変更（ADR-0603 決定52）は、受付のコードの変更を先に全 env へ昇格させ、その後に宣言を足す
-  PR を merge する。
+- Finish each merge as it arrives (so following workers can cut from the new line), and batch promotion into one run at
+  a break.
+- Pin the commit to promote only after that commit's line verification (`line-gate`) succeeds (`docs/setup/release.md`).
+- The expectation (plan lines) is the sum, per root, of the plan job lines of each PR in the batch. When the sum does
+  not hold, such as two PRs touching the same resource, stop that env and confirm. The expected numbers add up plans of
+  PRs on old bases, so they tend to be inflated. An actual plan that is smaller is not by itself a reason to stop. Stop
+  when a destroy or an unexpected resource appears.
+- Separate changes that must be applied in a set order from ordinary batches, and run them through an ordered
+  promotion.
+- For a change that adds a declaration shape the intake reads (ADR-0603 decision 52), promote the intake code change to
+  every env first, then merge the PR that adds the declaration.
 
-### 3.3 開いて、merge する
+### 3.3 Opening and merging
 
-env を持つデプロイブランチへの昇格は並行に回す（env ごとに別のアカウントへの apply で、互いを待つ理由が無い）。
-env ごとに次を行う。
+Run promotions to deployment branches that have an env in parallel (each env applies to a separate account, so there
+is no reason for them to wait on each other). For each env, do the following.
 
-1. 昇格の PR を開く（例は `docs/setup/bootstrap.md` 段5）。本文に見込み（plan の行と変わる resource）を書く。
+1. Open the promotion PR (an example is in step 5 of `docs/setup/bootstrap.md`). Write the expectation (plan lines and
+   the resources that change) in the body.
 
    ```sh
    gh pr create --base <デプロイブランチ> --head <リリース線> --fill
    ```
 
-2. 必須検査が緑になり、plan の行と変わる resource の一覧が見込みと一致するかを見る。
-3. 宛先ごとの追加の照らし: prd は `make ai-promotion-order-check PR=<番号> HEAD=<SHA>`（ADR-0603 決定43。最後の行が
-   `promotion-order: verdict accept` のときだけ進む）、admin は `make ai-promotion-lock-merge-check PR=<番号> HEAD=<SHA>`
-   （ADR-0603 決定40-42。0 のときだけ進む）。ai- で呼んだときは、判定の行を `tmp/ai-logs/` の下のログから読む。
-4. `git fetch origin` の後で `make ai-promotion-source-check PR=<番号> HEAD=<SHA>` を打つ。0 のときだけ進み、**それが最後に
-   出す merge のコマンド**（`gh pr merge <番号> --repo <owner/name> --merge --match-head-commit <SHA>`）で merge する。
-   ai- で呼んだときは、そのコマンドを `tmp/ai-logs/promotion-source-check.txt` から読む。
-5. merge の後に `git fetch origin` を打ち、`make ai-promotion-reporter-check PR=<番号> HEAD=<SHA>` を打つ。落ちたら次の昇格を
-   止める。
-6. apply の進み具合は、宛先の env の apply の workflow の run で見る。
+2. Check that the required checks turn green, and that the plan lines and the list of changing resources match the
+   expectation.
+3. Additional checks per destination: for prd, `make ai-promotion-order-check PR=<number> HEAD=<SHA>` (ADR-0603 decision
+   43; proceed only when the last line is `promotion-order: verdict accept`); for admin,
+   `make ai-promotion-lock-merge-check PR=<number> HEAD=<SHA>` (ADR-0603 decisions 40-42; proceed only on 0). When called
+   through ai-, read the verdict line from the log under `tmp/ai-logs/`.
+4. After `git fetch origin`, run `make ai-promotion-source-check PR=<number> HEAD=<SHA>`. Proceed only on 0, and merge
+   with **the merge command it prints last** (`gh pr merge <number> --repo <owner/name> --merge --match-head-commit <SHA>`).
+   When called through ai-, read that command from `tmp/ai-logs/promotion-source-check.txt`.
+5. After the merge, run `git fetch origin`, then `make ai-promotion-reporter-check PR=<number> HEAD=<SHA>`. If it fails,
+   stop the next promotion.
+6. Watch apply progress in the run of the destination env's apply workflow.
 
    ```sh
    gh run list --workflow terraform-apply-<env>.yaml --branch <デプロイブランチ> --event push --limit 3
    ```
 
-   admin は `terraform-apply.yaml`。判定は run の conclusion と job の結論で読む。
+   For admin it is `terraform-apply.yaml`. Read the verdict from the run's conclusion and the jobs' conclusions.
 
-### 3.4 止まったとき
+### 3.4 When it stops
 
-- **見込みと違う env だけ止めて諮る。** 他の env は止めない。
-- 昇格の途中で線へ merge して先頭が動いたら、開いたままの古い昇格の PR を閉じてから開き直す（同じ宛先に open な PR が
-  残ると受付が通らない —— ADR-0603 決定46）。
-- 昇格の途中の一時的な失敗は、`gh run rerun --failed` の後に、その env だけ進め直す。
-- apply の失敗の全文は CI の role しか読めないことがある。原因は CloudTrail の拒否のイベントで探す（統括が read-only で
-  引くか、権限の要る読み取りなら所有者の段）。権限の更新の数秒後の AccessDenied は反映の遅れで、失敗した job の走らせ
-  直しで通る。走らせ直しも落ちるなら権限の不足である。
-- admin の apply の失敗の後の回復の承認（所有者が起動する workflow）は、エージェントが起動しない。所有者にコマンドを
-  1つにして頼む。
-- 宣言の許可を使う変更（removed・forget など）は、apply の直後に許可が state と食い違い、無関係の PR の plan まで落とす
-  ことがある。許可だけを外す小さい PR を先に用意させ、昇格の終わりと同時に merge する。
+- **Stop and consult only for the env that differs from the expectation.** Do not stop the other envs.
+- If a merge into the line in the middle of a promotion moves the head, close the old promotion PR that is still open
+  and then reopen it (an open PR left for the same destination fails the intake — ADR-0603 decision 46).
+- For a transient failure in the middle of a promotion, run `gh run rerun --failed`, then move only that env forward
+  again.
+- Sometimes only the CI role can read the full text of an apply failure. Look for the cause in CloudTrail deny events
+  (the lead pulls them read-only, or it is an owner's step if the read needs permissions). AccessDenied a few seconds
+  after a permission update is propagation delay, and rerunning the failed job passes. If the rerun also fails, the
+  permission is missing.
+- Agents do not start the approval for recovery after an admin apply failure (a workflow the owner starts). Ask the
+  owner with a single command.
+- A change that uses a declared permission (removed, forget and the like) can make the permission disagree with state
+  right after apply, and even fail the plan of unrelated PRs. Have a small PR that only removes the permission prepared
+  in advance, and merge it at the same time the promotion ends.
 
-## 4. タグと線
+## 4. Tags and lines
 
-- **リリースノートの PR を merge したら、タグが打たれるまで他の PR を merge しない。** ノートに載らない変更が版に入る。
-  入れてしまったら、ノートを足す PR を挟む。
-- タグは `make tag-patch`・`make tag-minor`・`make tag-major`・`make tag-version` で、`NEXT=` を渡すと次の線まで切る。
-  手順の正本は `docs/setup/release.md`。所有者が打つときは、先に手元の木を origin の線に揃えてもらう。
-- **タグを打ったら、間を置かずに次の線を切る。** 線ができるまでリリース線へ merge しない。線を切る前に、旧い線の
-  未昇格の merge を production まで昇格させる。
-- 線ができたら、open な PR を `gh pr edit <PR> --base <新しい線>` で付け替え、worker に新しい線の取り込みと CI
-  （`promotion-compat` を含む）を頼む。宛先を変えただけでは merge ref は古い base のままである。
-- 統括の補助のスクリプトが線の名前を決め打ちしていたら、線を切った後に直す。
-- **日付の縛りを疑う。** 日付が本当に要る操作（取り消せない予約など）と、それに乗せただけの操作を分ける。版のタグを
-  日付に縛らない。
+- **After merging the release notes PR, merge no other PR until the tag is cut.** Changes not in the notes would get
+  into the version. If one got in, insert a PR that adds to the notes.
+- Cut the tag with `make tag-patch`, `make tag-minor`, `make tag-major` or `make tag-version`; passing `NEXT=` also cuts
+  the next line. The canonical procedure is `docs/setup/release.md`. When the owner cuts it, have the owner first align
+  the local tree with the origin line.
+- **After cutting the tag, cut the next line without delay.** Do not merge into the release line until the line exists.
+  Before cutting the line, promote the old line's unpromoted merges all the way to production.
+- Once the line exists, retarget open PRs with `gh pr edit <PR> --base <new-line>`, and ask the workers to take in the
+  new line and run CI (including `promotion-compat`). Changing the target alone leaves the merge ref on the old base.
+- If the lead's helper scripts hard-code the line name, fix them after cutting the line.
+- **Question date constraints.** Separate operations that truly need a date (an irreversible reservation, for example)
+  from operations that were merely put on it. Do not tie version tags to dates.
 
-## 5. merge の後
+## 5. After the merge
 
-- **issue を閉じるのは統括である**（`/cluster-bootstrap` §2 の `/impl-issue` Step 9 の行）。閉じるキーワードが効くのは、
-  base が既定のブランチのときだけである。merge の後に issue の状態を読み、merge 可の報告の判定が完了で、まだ開いていれば
-  completed で閉じて根拠をコメントする。判定が一部・保留なら閉じない。引き継ぎのコメントは、merge を知らせた worker が書く。
-- 傘の issue や後続の作業が残る issue が、件名の `Fix: #N` や commit の本文の `Closes #N` で閉じてしまったら、開き直して
-  コメントする。
-- 合図の台帳を照らし、渡した worker に merge・昇格の結果を知らせる。
-- 新しく起票された issue を棚卸しして振り分ける（`/cluster-lead` §2.2）。
+- **The lead closes issues** (the `/impl-issue` Step 9 row of `/cluster-bootstrap` §2). Closing keywords work only when
+  the base is the default branch. After the merge, read the issue's state; if the verdict in the `merge 可` report is
+  complete and the issue is still open, close it as completed and comment with the grounds. If the verdict is partial
+  or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.
+- If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
+  commit body, reopen it and comment.
+- Check the signal ledger, and tell the worker who handed the PR over the result of the merge or promotion.
+- Take stock of newly filed issues and sort them (`/cluster-lead` §2.2).
 
-## 6. 待ちの仕掛け
+## 6. Waiting mechanisms
 
-背景のコマンドで merge や昇格の終わりを待つときの落とし穴である。シェルそのものの癖は
-`.claude/skills/cluster-worker/references/checks.md` §8 が持つ。
+Pitfalls when waiting for a merge or promotion to end with a background command. Shell quirks themselves are owned by
+`.claude/skills/cluster-worker/references/checks.md` §8.
 
-- **待ちは1本の直列にする。** 待ちを別の待ちのコマンド行の引数に結び付けない。並べ替えるときは、後ろの待ちを先に全部
-  止めてから起動し直す。止める前に、その待ちがもう merge していないかを `gh pr view --json state` で確かめる。
-- `pgrep -f` で照らす名前を、待ちのコマンド行そのものに書かない。自分に当たり、条件が成り立たないまま待ち続ける。照らす
-  名前はスクリプトのファイルの中にだけ置き、PR の状態は `gh pr view --json state` で見る。
-- 背景の Bash の中で `&` を使わない。仕掛けが切り離され、終わりの知らせが来ない。
-- CI を待つ仕掛けは head の SHA で止める。push で head が動いたら、新しい head で立て直す。
+- **Keep waits in one serial chain.** Do not tie a wait to an argument of another wait's command line. When reordering,
+  stop all the later waits first, then start them again. Before stopping one, confirm with `gh pr view --json state`
+  that it has not already merged.
+- Do not write the name you match with `pgrep -f` in the wait's command line itself. It matches itself and keeps
+  waiting with the condition never satisfied. Put the name to match only inside the script file, and look at the PR's
+  state with `gh pr view --json state`.
+- Do not use `&` inside a background Bash. The mechanism is detached, and the completion notice never comes.
+- Stop a mechanism that waits for CI on the head SHA. When a push moves the head, rebuild it on the new head.
 
-## 7. 環境
+## 7. Environment
 
-- リポジトリ設定や environment を一時的に変えたら、作業の直後と次の merge の前に、実態の required の context を宣言と
-  diff し、件数と名前を確かめる。保護の迂回の資格情報を CI や手元の補助に置かない。
-- 手元の docker の network が溜まると（`all predefined address pools have been fully subnetted`）、pre-push の秘密の走査が
-  落ちる。worker の片付けで compose の network を消させ、prune は所有者の承認の後にだけ行う。
-- 道具の版を上げる PR が線に入ったら、ホストの道具は統括が整える。worker は install も uninstall もしない。
+- When you temporarily change repository settings or an environment, diff the actual required contexts against the
+  declaration right after the work and before the next merge, and confirm the count and the names. Never place
+  credentials that bypass protection in CI or in local helpers.
+- When local docker networks pile up (`all predefined address pools have been fully subnetted`), the pre-push secret
+  scan fails. Have the workers delete the compose networks during cleanup, and prune only after the owner's approval.
+- When a PR that upgrades tool versions enters the line, the lead sets up the host tools. Workers neither install nor
+  uninstall.

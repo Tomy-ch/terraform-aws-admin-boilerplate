@@ -1,583 +1,622 @@
-# ADR-0603: 分岐のパターンと保護設定を単一の宣言で管理し、required checkの基準を定める
+# ADR-0603: Manage branch patterns and protection settings in a single declaration, and set the criteria for required checks
 
 - Status: Accepted
 - Date: 2026-10-21
 - Scope: repository-wide
 - Related: ADR-0601, ADR-0602, ADR-0302, ADR-0702, ADR-0503, ADR-0103, ADR-0606
 
-本ADRは、保護設定を宣言と実態の突合で管理していた先行ADRをsupersedeする。
+This ADR supersedes an earlier ADR that managed protection settings by reconciling the declaration with the actual state.
 
-0021 は保護設定の管理と required check の基準を定めたが、**保護対象のパターンをどこが持つか**を
-定めていなかった。そのパターンは別のADRが持っていたが、そちらは commit message の形式を細かく
-規定しており、**その大半は守られなくても何も壊れないもの**だった。形式の規定ごと落とし、
-残るもの（分岐のパターンの単一宣言と、統合方式の限定）をここへまとめる。
+0021 decided how protection settings are managed and the criteria for required checks, but it did not decide **where the patterns of protected targets live**.
+Another ADR held those patterns, but that ADR prescribed the format of commit messages in detail,
+and **most of that prescription broke nothing when it was not followed**. This ADR drops the format prescription as a whole,
+and gathers what remains (a single declaration of branch patterns, and the restriction of the merge method) here.
 
 ## Context
 
-分岐のパターン —— 保護対象のブランチ、リリース線の形、ブランチ名の接頭辞 —— は、複数の場所が
-読む値である。
+Branch patterns —— the protected branches, the shape of release lines, the prefixes of branch names —— are values that several places
+read.
 
-- 保護設定の宣言（どの ref を保護するか）
-- 変更の経路を解決するツール（どこから切るか）
-- CIの起動条件（どの push で走るか）
-- 作業する主体への規範（どこへ commit してはならないか）
+- The declaration of protection settings (which refs to protect)
+- The tools that resolve the change path (where to branch from)
+- The trigger conditions of CI (which pushes it runs on)
+- The norms for the actors doing the work (where they must not commit)
 
-**同じパターンを複数箇所へ直接書くと、片方だけが更新された状態が生まれる。** そしてこの
-ずれは、保護の穴として現れる。実測された事例がある。
+**When the same pattern is written directly in several places, a state arises where only one of them was updated.** And this
+drift shows up as a hole in protection. There is a measured case.
 
-> 保護設定は `hotfix/**/*` を保護しているのに、ローカルの停止条件は `hotfix` を見ていない。
-> しかも hotfix の運用中はそれがデフォルトブランチになるため、**最も踏みやすい場面でローカルが
-> 止まらない。**
+> The protection settings protect `hotfix/**/*`, but the local stop condition does not look at `hotfix`.
+> And while a hotfix is in operation, that branch becomes the default branch, so **the local check does not stop in the very situation
+> where it is easiest to step on.**
 
-原因は、同じパターンが宣言とローカルの判定に別々に書かれていたことにある。片方を直しても
-もう片方は静かに古いままになり、両方を実行するまで検出できない。
+The cause was that the same pattern was written separately in the declaration and in the local judgment. Fixing one leaves
+the other silently stale, and it cannot be detected until both are run.
 
-保護設定そのものについては、別の問題がある。保護設定はホスティングサービス側が保持する状態で
-あり、リポジトリ内のファイルではない。宣言を置いても、それだけでは実態と一致する保証がない。
-初期化時に1度だけ適用して以後放置すると、次のいずれでも**兆候なくずれる**。
+Protection settings themselves have a separate problem. Protection settings are state the hosting service holds,
+not a file in the repository. Placing a declaration does not by itself guarantee that it matches the actual state.
+If it is applied only once at initialization and left alone afterwards, it **drifts without warning** in any of the following cases.
 
-- 管理画面から設定が外された
-- 宣言を変更したが適用を忘れた
-- 適用が部分的に失敗した
+- A setting was removed from the admin console
+- The declaration was changed but the apply was forgotten
+- The apply partly failed
 
-この状態の宣言が答えるのは「何を強制するつもりか」であって「何を強制しているか」ではない。
-読み手は前者を後者と読む。
+A declaration in this state answers "what it intends to enforce", not "what it enforces".
+Readers read the former as the latter.
 
-required status check には、機構として2つの落とし穴がある。
+Required status checks have two pitfalls as a mechanism.
 
-1. `pull_request` トリガーに `paths:` や `branches:` のフィルタを置くと、除外された Pull Request では
-   run が**1件も起動しない**。報告されなかった context は「該当しない」とは解釈されず、報告を
-   待ち続ける。そのPull Requestは**恒久的にマージ可能にならない**。
-2. requiredに入れる対象の基準が無いと、変更が持ち込んでいない事象（既知の脆弱性、継承した状態）で
-   赤が出て、Pull Requestが人質になる。
+1. When a `paths:` or `branches:` filter is placed on a `pull_request` trigger, **not a single** run starts for an excluded Pull Request.
+   A context that was not reported is not interpreted as "not applicable"; the check keeps waiting for the report.
+   That Pull Request **never becomes mergeable**.
+2. Without criteria for what goes into required, events the change did not bring in (known vulnerabilities, inherited state) turn
+   red, and the Pull Request is held hostage.
 
-さらに本リポジトリには固有の事情がある。ADR-0601 決定4 によりデプロイブランチへの merge が
-apply を起動し、リリース線へ merge した commit はそのままそこへ運ばれるため、
-**requiredの集合が実質的にデプロイのゲートになる**。requiredの選定が、通常のリポジトリより
-重い判断になる。
+This repository also has its own circumstances. Under ADR-0601 decision 4, a merge into a deployment branch
+starts apply, and a commit merged into a release line is carried there as is, so
+**the set of required checks is in effect the deployment gate**. Choosing what is required is a heavier judgment
+than in an ordinary repository.
 
 ## Decision
 
-### 分岐のパターンの単一宣言
-
-1. 保護対象のブランチ、リリース線の形、ブランチ名の接頭辞、env ごとのデプロイブランチ（ADR-0601 決定4）と
-   それが変更を受け取る線を、**単一の宣言が持つ**。
-2. この宣言を読む側は次とする。いずれもパターンを自分で持たない。
-
-   - 保護設定の宣言（決定4 の適用対象。役割ごとの ruleset の対象と、env を持つデプロイブランチの ruleset の
-     required の一覧を含む）
-   - 変更の経路を解決するツール
-   - CIの起動条件のうち、生成できるもの
-   - 作業する主体への規範を述べる文書
-
-3. 生成できる箇所は生成する。生成できない箇所は、実行時に宣言を読む。**同じパターンを2箇所へ
-   直接書かない。**
-
-### 保護設定の宣言と実態
-
-4. 保護設定を宣言としてリポジトリへ置き、適用は宣言から行う。加えて、**実態と宣言を突き合わせる
-   検査を持つ**（ADR-0702 決定10-12）。保護設定は、ブランチの保護規則と、デプロイの environment
-   （名前、deployment branch policy、管理者による保護の迂回の可否、決定49 の承認者）を含む。environment の
-   deployment branch policy のパターンは、決定1 の宣言から生成する（決定3）。
-5. 一方向の適用にしない。初期化時に1度適用して以後突合しない形を採らない。
-6. 実態の取得には通常の読み取り権限で到達できる手段を用い、突合の検査に管理者の資格情報を要求しない。
-7. 宣言には**実際に適用する値**を書く。「あるべき値」を宣言し、実態だけを別の値にする形を採らない。
-   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定49 の承認者の記号は、適用と突合が
-   同じ所有者の ID に解いて使うので、実際に適用する値を書く形に当たる。
-8. 宣言した値が一時的な緩和である場合、その事実・理由・復帰条件を、宣言と同じ場所の `README.md` が
-   持つ。宣言ファイル自身は値のみを持つ。
-
-### requiredに入れる基準
-
-9. required status check に入れる基準を次とする。
-
-   > その赤が、周囲ではなく**変更そのものについての事実**であること。
-
-10. 具体的には、lintの指摘、失敗したテスト、宣言とずれた生成物、宣言と実態のdriftを対象とする。
-
-11. 継承した状態を報告する検査をrequiredに入れない。**変更が持ち込んでいない指摘でPull Requestを
-    人質にしない。** 既知の脆弱性の報告がこれに当たる場合、ブロックの判定は別の契機へ置く。
-
-### `terraform plan` の扱い
-
-12. `terraform plan` の成功を required に含める。線の ruleset では、その線を `from` に持つ env の plan を
-    gate（決定17）が見る。env を持つデプロイブランチの ruleset では、その env の plan を直接 required とする。
-13. **決定12 は決定9 の基準からは導かれない。** planはAWS側の状態に依存し、checkoutのみでは
-    再現しない。基準を満たさないことを認めたうえで、次の理由により例外として置く。
-
-    > ADR-0601 決定4 により、デプロイブランチへの merge が apply を起動する。planが成立しない
-    > 変更をそこへmergeすることは、**何が適用されるか分からないまま適用を起動すること**に等しい。
-    > リリース線へのmergeはapplyを起動しないが、そのcommitは昇格でそのまま適用される。リリース線宛の
-    > planは、そのenvの今の状態（デプロイブランチの木）に対する差分であり、
-    > 未昇格の変更も差分に含む。
-
-14. 決定12 の代償を受け入れる。AWS側の状態変化、credentialsの取得失敗、provider registryへの
-    到達不能により、変更に誤りが無くてもPull Requestがマージ不能になる。ADR-0601 決定9 は実行順序の
-    規定であり、この代償を打ち消さない。
-15. planが赤である原因が変更の外にある場合、requiredから外すことで解決しない。原因を解消するか、
-    変更の側でplanが成立する形にする。この事象が恒常化した場合は本ADRの見直し条件とする。
-
-### トリガーのフィルタ
-
-16. ruleset が直接 required とする context を報告する workflow の `pull_request` トリガーに、`paths:` を
-    置かない。`branches:` は、その context を required とする ruleset の対象と同じ集合を、決定1 の宣言から
-    生成した一覧に限って置ける（決定3）。gate（決定17）が呼ぶ検査の workflow は、`pull_request` で起動しない。
-17. Pull Request の検査は、1つの gate が呼ぶ。gate は、検査と path の対応の単一の宣言を Pull Request の
-    base の commit から読み、その Pull Request で走るべき検査を決める。走るべきでない検査は呼ばない。
-    **検査を走らせるかどうかの条件は gate だけが持つ。** gate が呼ぶ検査は、自身の起動条件で job を skip
-    しない。各検査の結果は、gate と同じ run の job の結果として受け取る。走るべき検査がすべて成功した
-    ときだけ、gate は成功する。required が false の検査は gate の合否に数えず、判定の表にだけ載せる。
-    base の宣言に無く Pull Request の木の宣言にだけ在る検査は、Pull Request の木の宣言の値で走らせ、合否に数える。
-18. gate は次をいずれも失敗とする。
-
-    - 走るべき検査の skipped・cancelled・failure
-    - 走るべきでない検査の failure
-    - 宣言の検査の集合と、run の中の検査の集合の食い違い
-    - 走るべき検査の集合を決められなかったこと
-
-    gate の job は、run が取り消されても走り、取り消しを失敗として報告する。gate の run が起動できない
-    とき（定義の誤りなど）は gate が報告されず、merge は止まる。報告の不在は合格ではなく未報告として
-    扱われる。直すのは gate の定義であり、required から外して解決しない（決定15）。
-
-### 整合の検査
-
-19. ruleset の宣言と、検査と path の対応の宣言を入力とし、次を検査する機構を持つ（ADR-0702）。
-
-    - 直接 required とする各 context を報告する job がちょうど1つ実在し、reusable workflow の中の job で
-      ないこと
-    - その workflow の `pull_request` トリガーが決定16 に従うこと
-    - gate と線の検証（決定37）が受け取る検査の集合が、宣言と両方向で一致すること
-    - gate と線の検証の job が、取り消されても走る形であること
-    - gate が呼ぶ workflow が、`pull_request` で起動せず、自身の起動条件で job を skip せず、呼び手と
-      取り消しの group を共有しないこと
-    - 線の検証の context の名前が、ほかのイベントで起動する workflow に無いこと（決定38）
-
-20. 決定19 の検査と gate と線の検証は、宣言そのものを入力とする。どれも独自の一覧を持たない
-    （ADR-0702 決定12）。
-
-### 承認要件
-
-21. 承認者数の要件には、配布する参照実装の値として1以上を宣言する。満たせる人間がいないことを理由に宣言の値を下げない。
-22. 単独メンテナ体制で承認者数を1以上にすると、自身のPull Requestを自身で承認できないため、保護
-    ブランチ向けのPull Requestが恒久的にマージ不能になる。**この解決に bypass の列挙を用いない。**
-    bypassはその保護設定の全ルールを迂回するため required status check も無効になり、ADR-0601
-    決定10（デプロイブランチへのmergeの可否 = 実環境への適用の可否）が成立しなくなる。ここでいう bypass はブランチの
-    保護規則に列挙する迂回者を指す。environment の管理者による保護の迂回は決定4 の宣言値であり、
-    ADR-0602（bootstrapをCLIとimportで立ち上げ、CI認証をOIDCとする）決定14 がこれを無効とする。
-23. 承認者数の値にかかわらず、次は緩和しない。いずれも承認者数とは独立に効く。
-
-    - 全スレッドの解決
-    - merge方式の限定
-    - fast-forwardでない更新の禁止
-    - 削除の禁止
-    - required status check
-
-    承認者数の値にかかわらず、code owner による review の要求を宣言から外さない。この要求が merge を
-    止めるかは承認者数と独立ではなく、本 ADR はそれを保証しない。
-
-### 統合方式
-
-24. Pull Request の統合方式を merge commit に限定する。squash と rebase merge を許容しない。
-25. 決定24 の理由は、規約の置き場所を1つに保つことにある。squash を許容すると、統合後の subject が
-    Pull Request のタイトルから生成されるため、**commit に課した検査をPull Requestのタイトルにも
-    課す必要が生じる**。同じ規約が2つの対象へ分かれる。
-
-### 履歴の書き換えの禁止
-
-26. force push、rebase merge、履歴の書き換えの禁止を、**サーバ側の宣言として置く**。ローカルの
-    機構で止めない。ローカルでの阻止は迂回手段を持つため、「迂回した者だけが通る」穴を残す。
-27. 作業する主体への規範が同じ禁止を課していることと、決定26 は重複しない。前者は主体への規範、
-    後者は主体を問わない強制である。片方を理由にもう片方を省かない。
-
-### 本ADRで定めないこと
-
-28. **commit message の形式を定めない。** 機械が検査するのは commit の種別を表す語の集合と、
-    その語および要約が空でないことに限る。その値と、なぜその範囲に限るのかは、検査の設定ファイル
-    自身が持つ。
-29. 決定28 の理由は、文体・長さ・構成を機械が課すと、**規約を満たすが伝わらないメッセージ**を
-    量産する側へ倒れることにある。守られなくても何も壊れない規定は、決定として置かない。
-
-### 保護設定の適用の担い手
-
-30. 保護設定の適用は、管理者の資格情報を持つ人が宣言から行う。CI に保護設定を書き込む資格情報を
-    置かない。保護設定を書き込める主体は保護そのものを外せるので、その資格情報を守る仕組みは保護より
-    強くなれない。CI に置けば、保護ブランチへ merge できる主体へそれを渡すことになる。merge の後の
-    適用し忘れは、管理者が適用の後に決定4 の突合を手元で走らせて確かめる。突合を CI に定期実行させない。
-    保護設定を守るのは管理者の資格情報を持つ人であり、CI の補強はその責任の所在をぼかすだけで、
-    ずれを直す権限を持たない。
-
-### デプロイブランチへの経路
-
-31. デプロイブランチ（ADR-0601 決定4）へ入る Pull Request を、次をすべて満たすものに限る。デフォルトブランチが、
-    宣言がそのデプロイブランチに名指す線のどれかであること。head の commit がデフォルトブランチから到達できること。
-    merge の結果の木が head の木と一致すること。head の commit に、その線への push で起動した線の検証（決定37）の
-    run があり、その最新の attempt が成功し、線の検証の job が成功していること —— これは check の名前ではなく、
-    GitHub が run に付ける起動のイベント・ブランチ・workflow のファイル・attempt と、job の結論で確かめる。
-    これによりデプロイブランチの木は、常にその線でレビューされ、線の検証を通った commit の木と一致する。
-    head のブランチ名では限らない —— 保護パターンに当たるブランチは書き込み権限で新しく作れるが、デフォルト
-    ブランチを変えられるのは管理者だけである。ruleset は Pull Request の head を限る規則を持たないので、
-    デプロイブランチの ruleset が直接 required とする check で見る。env を持たないデプロイブランチは置かない
-    （決定36）。検査は base の commit の宣言とコードで走らせる。required の check は名前と報告元でしか照合
-    されず、head の木の workflow が同じ名前の job を走らせれば満たせるので、昇格を merge する手順は merge の前に
-    同じ確かめを行い、merge の後には、required の名前の check が期待する workflow のファイルのほかから出て
-    いないかを確かめ、出ていれば知らせて次の昇格を止める。
-32. **決定31 の検査は決定9 の基準からは導かれない。** デフォルトブランチの名前と到達性はデフォルトブランチの
-    今の状態に、木の一致はデプロイブランチの今の木に依り、どちらも変更の外の状態である。基準を満たさないことを
-    認めたうえで、デプロイブランチへの merge が apply を起動し、レビューを経ない commit とリリース線から分かれた
-    木の apply を止めるものがこの検査のほかに無いことを理由に、例外として置く。この検査を required とするのは
-    env を持つデプロイブランチの ruleset だけなので、決定11 の人質はデプロイブランチ宛の Pull Request に限られる。赤の原因が状態にあるときは
-    required から外さず、状態を直す（決定15 と同じ）。
-33. env が prd のデプロイブランチへ入る Pull Request は、決定43 の受付を経る。env を持つデプロイブランチへ入る Pull Request は、どれも決定46 の受付を経る。
-
-### required check の報告元
-
-34. required とする context は、報告する主体を GitHub Actions に限る（ruleset の `integration_id`）。context の
-    名前だけで照合すると、書き込み権限を持つ主体が commit status の API で同じ名前の status を投稿して
-    required を満たせる。デプロイブランチへの merge が apply を起動する（ADR-0601 決定4）以上、required の
-    偽装はデプロイの迂回である。gate（決定17）と線の検証（決定37）の context も同じとする。`integration_id` は
-    報告した workflow を区別しないので、同じリポジトリの Pull Request が、自身の job で同じ名前の context を
-    報告することは防がない。
-
-### 役割ごとの ruleset と線の検証
-
-35. 保護対象に、役割ごとの ruleset を重ねる。
-
-    - 共通の ruleset は、すべての保護対象に決定21–26 の規則を課す。
-    - 線の ruleset は、各線に gate を required とする。ブランチの作成には gate を求めない（`do_not_enforce_on_create`）。リリースと hotfix の手順（scripts/release）は線を宣言の基点の先頭から切り、その commit は gate を持たないためである。作成の後の更新は、gate を経る。作成時の gate は、決定34 のとおり同じ名前の context の報告で満たせるので、作成の主体や作成元を限る守りにならない。デプロイブランチへの経路は決定31 が守る。
-    - デプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付（決定43・44）と、各宛先の egress の許可の受付（決定46・48）は `deploy-source-check-<宛先>` の中で行い、context を増やさない。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
-
-    どの ruleset の対象も、決定1 の宣言から生成する。
-36. デプロイブランチはどれも env を持つ。決定31 の検査は env を持つデプロイブランチの ruleset が required と
-    する check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。宣言（決定1）の検査が、
-    env を持たないデプロイブランチを落とす。
-37. 線への push ごとに、その commit の木に対して、木だけで決まる検査を path で絞らずにすべて走らせ、1つの
-    context で報告する（線の検証）。同じ線へ後の push が来たら、前の push の run は取り消す。これにより、
-    gate が path で省いた検査も、デプロイブランチへ入る commit については走っている。線の先頭にならなかった
-    commit と、run を取り消された commit は、線への push の run の成功を持たないので、到達できてもデプロイ
-    ブランチへ入らない（決定31 は、成功を名前ではなく run で確かめる）。
-38. 線の検証の context は、線の ref への push で起動した run のものだけを成功とする。その名前は、ほかの
-    イベントで起動する workflow の job に置かない。skip された job の check が、同じ commit の成功として
-    数えられるためである。名前だけでは起動のイベントを区別できないので、デプロイブランチへ入る Pull Request の
-    検査は、名前ではなく run の起動のイベントと workflow のファイルで確かめる（決定31）。
-39. **決定37 は決定9 の基準からは導かれない。** 線の検証は、Pull Request の変更ではなく、merge した結果の木に
-    ついての事実を報告する。基準を満たさないことを認めたうえで、昇格の Pull Request が検査を走らせ直さない
-    とき、デプロイブランチへ入る木が全検査を通ったことを確かめる場所がほかに無いことを理由に、例外として
-    置く。人質は、デプロイブランチ宛の Pull Request に限られる。線の検証が変更の外の理由で赤になると昇格が
-    止まる。この代償を受け入れ、赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15 と
-    同じ）。
-
-### admin への昇格の直列化
-
-40. env が admin のデプロイブランチへ入る Pull Request には、決定31 の検査の job（`deploy-source-check-admin`）で
-    受付を行う。受付は Pull Request の base の commit のコードで次を確かめ、すべてを満たすときだけ成功する。
-
-    - 起動時の base が admin の先頭と一致し、判定の最後に先頭を読み直しても同じである。
-    - その先頭への push で起動した apply の run の最新の attempt が完了し、identity root と workload root の apply の
-      job がどちらも成功している。コードの修正を運ぶ回復では、決定41 の承認をこの成功に代えてよい。
-    - admin を宛先とする open な Pull Request は対象の1件だけであり、draft ではなく、現在の head が判定対象の head と
-      一致する。
-
-    応答を読み切れないとき、または値を特定できないときは失敗とする。受付は、Pull Request、head、base、apply の run と
-    attempt、通常の受付か回復の受付かを記録する。admin の plan の job は受付の成功後に始める。
-
-    admin へ昇格する merge スクリプトは、merge を要求する直前に、この記録を現在の応答と照合する。対象の Pull Request と
-    head、admin の先頭、apply の run と最新の attempt およびその状態が受付の記録と一致し、完了していない admin の apply が
-    なく、admin を宛先とする open な Pull Request が対象の1件だけであることを確かめる。回復の受付では、決定41 の承認も
-    照合する。不一致または判定不能なら merge を要求せず、その plan を使わずに新しい受付から始める。
-41. admin の先頭への apply が失敗した後は、同じ先頭の apply の最新の attempt が決定40 の成功条件を満たしてから、新しい
-    受付を行う。コードの修正を運ぶ回復の昇格に限り、所有者はその1件を名指して承認できる。所有者は承認の workflow を起動し、
-    失敗した base、失敗した apply の run と attempt、回復の Pull Request とその head の5つを指定する。
-
-    回復の受付は、その5つが一致し、起動者が CODEOWNERS の唯一の所有者である成功した承認の run をちょうど1つ確認したとき
-    だけ通す。承認は名指した1回の回復の昇格に限って有効とし、別の attempt、Pull Request または head に引き継がない。
-    base だけの解除は設けない。受付の記録には回復であることを残す。先行する apply の成功を条件に検査を延期できる場合も、
-    回復の受付はその条件を満たさない。
-42. 決定40・41 の受付は決定9 の required の基準に対する例外とする。admin の先頭、apply の試行、open な Pull Request、
-    承認の記録は変更の外の状態だが、先行する apply の結果を次の admin の plan より先に判定する必要がある。受付を決定31 の
-    既存の required の job に置き、required の context は増やさない。状態が原因で受付が失敗したときは、その状態を解消する
-    （決定15）。merge 直前の照合は決定40 の merge スクリプトが行う。
-
-### production への昇格の順序
-
-43. env が prd のデプロイブランチへ入る Pull Request には、決定31 の検査の job（`deploy-source-check-prd`）で受付を行う。決定1 の宣言は、prd のデプロイブランチの先行として develop と staging のデプロイブランチを名指す。受付は Pull Request の base の commit のコードと宣言で、先行のうち少なくとも1つについて次をすべて確かめたときだけ成功する。
-
-    - その先行の先頭の commit が2つの親を持つ merge commit で、第2親が Pull Request の head の commit であり、先頭の木が head の木と一致する。
-    - その先頭への push で起動した apply の run がちょうど1つあり、その最新の attempt が完了し、同じ attempt の identity root と workload root の apply の job がそれぞれ1つずつ成功している。
-    - 受付を返す直前に、その先行の先頭と、apply の run の最新の attempt を読み直しても同じである。
-
-    別の commit の apply の run は数えない。先行の応答を読み切れないとき、または値を特定できないとき、その先行は成立しない。どの先行も成立しないときは失敗とする。受付は、成立した先行、その先頭、apply の run と attempt を記録する。
-44. **決定43 は決定9 の基準からは導かれない。** 先行の先頭と apply の結果は変更の外の状態である。prd へ入る木を、同じリポジトリの木から先行の env 自身の両 root へ先に apply できたことを確かめる場所がほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は prd 宛の Pull Request に限られる。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
-45. どの先行の apply も成功しないときは、先行の側で直す。同じ head の一時的な失敗は先行の apply を再試行し、コードの修正が要るときは修正した head を先行へ昇格し、prd 宛の Pull Request もその head に更新して受付を取り直す。決定43 を外す承認や、先行の成功の代わりとする承認は設けない。決定41 の承認は、admin の失敗が admin を直す昇格を塞ぐ循環を解くためのもので、prd の受付には先行の失敗が先行の修正を塞ぐ循環が無い。
-
-### 昇格の受付での egress の許可
-
-46. env を持つデプロイブランチへ入る Pull Request には、決定31 の検査の job（`deploy-source-check-<宛先>`）で、egress の許可の受付を行う。受付は Pull Request の base の commit のコードで、判定の時点のそのデプロイブランチの先頭の commit の木を基準の木、Pull Request の head の commit の木を候補の木として、次をすべて確かめたときだけ成功する。
-
-    - 基準の先頭と head の merge の結果の木が、衝突せず候補の木と一致する。
-    - 宛先の env の identity root と workload root のそれぞれについて、基準の木がその root に要る宛先を、候補の木でその root の Terraform を実行するすべての job が許す宛先のドメインが通す。要る宛先は、基準の木自身の egress の宣言と Terraform の設定と region から展開する。
-    - その先頭への push で起動した apply の run がちょうど1つあり、その最新の attempt が完了し、同じ attempt のその root の apply の job がちょうど1つ成功していることを確かめられた root には、上だけを課す。run がちょうど1つあり、その最新の attempt が未完了であるか、完了した同じ attempt にその root の apply の job がちょうど1つ在って成功でない root には、加えて、基準の木でその root の Terraform を実行する job が許す宛先のドメインを、候補の木が減らさないことを課す。この追加の条件で受け付けるのは、基準の木の `deploy-source-check-<宛先>` がこの受付を起動する形であるときに限る。そうでない基準の木では、両 root の成功を確かめられたときだけ受け付ける。
-    - 判定の時点で、そのデプロイブランチを宛先とする open な Pull Request が、draft を含めて対象の1件だけであり、その現在の head が判定対象の head と一致する。
-    - open な Pull Request を読んだ後、受付を返す直前に、先頭と、apply の run の最新の attempt と、読んだ job の結果を読み直しても同じである。
-
-    成功の証拠にする apply の job は、基準の木の宣言で、その root の apply の入口を実行するただ1つの job とする。候補の木でも、root ごとにそれがただ1つに解けることを確かめる。候補の木と基準の木は data として読み、その木のコードを実行しない。応答を読み切れないとき、apply の run が無いか2つ以上あるとき、完了した attempt にその root の apply の job が無いとき、木か宣言を読めないとき、root・その root を実行する job・その root に要る宛先のどれかが0件のときは失敗とする。受付は、Pull Request、head、基準の先頭、apply の run と attempt、同じ宛先の open な Pull Request の数、基準の木が受付を起動する形か、root ごとの証拠の状態と課した条件を記録する。
-
-    候補の workflow の実際の許可が候補の宣言と一致することは、この受付では確かめず、同じ head に課す線の検証（決定37）に依る。
+### A single declaration of branch patterns
+
+1. **A single declaration holds** the protected branches, the shape of release lines, the prefixes of branch names, the deployment branch for each env (ADR-0601 decision 4),
+   and the lines from which it receives changes.
+2. The readers of this declaration are the following. None of them holds the patterns itself.
+
+   - The declaration of protection settings (the target of decision 4's apply; including the targets of the rulesets per role, and the
+     required list of the ruleset of each deployment branch that has an env)
+   - The tools that resolve the change path
+   - Those trigger conditions of CI that can be generated
+   - The documents that state the norms for the actors doing the work
+
+3. Places that can be generated are generated. Places that cannot be generated read the declaration at run time. **Do not write the same pattern
+   directly in two places.**
+
+### The declaration and the actual state of protection settings
+
+4. Protection settings are placed in the repository as a declaration, and applied from the declaration. In addition, **the repository holds a check that reconciles
+   the actual state with the declaration** (ADR-0702 decisions 10-12). Protection settings include the branch protection rules and the deployment environments
+   (name, deployment branch policy, whether administrators may bypass protection, and the approvers of decision 49). The pattern of an environment's
+   deployment branch policy is generated from the declaration of decision 1 (decision 3).
+5. The apply is not one-way. Do not adopt the form that applies once at initialization and never reconciles afterwards.
+6. The actual state is obtained by means reachable with ordinary read permission, and the reconciliation check does not require administrator credentials.
+7. The declaration holds **the values actually applied**. Do not adopt the form that declares "the value it should be" while only the actual state has a different value.
+   The reason is that the reconciliation of decision 4 would lose its meaning. The requirement on the number of approvers (decision 21) is excepted. The approver symbol of decision 49 is resolved
+   by both apply and reconciliation to the same owner's ID, so it counts as writing the value actually applied.
+8. When a declared value is a temporary relaxation, the `README.md` in the same place as the declaration holds that fact, the reason and the condition for restoring it.
+   The declaration file itself holds only values.
+
+### The criteria for required
+
+9. The criterion for putting a check into required status checks is the following.
+
+   > That its red is **a fact about the change itself**, not about its surroundings.
+
+10. Concretely, the targets are lint findings, failed tests, generated artifacts that drifted from their declaration, and drift between the declaration and the actual state.
+
+11. Checks that report inherited state are not put into required. **Do not hold a Pull Request hostage over findings the change did not
+    bring in.** When a report of known vulnerabilities falls under this, the blocking judgment is placed at a different trigger.
+
+### Handling of `terraform plan`
+
+12. The success of `terraform plan` is included in required. In a line's ruleset, the gate (decision 17) looks at the plan of each env that has that line as
+    `from`. In the ruleset of a deployment branch that has an env, the plan of that env is required directly.
+13. **Decision 12 is not derived from the criterion of decision 9.** The plan depends on state on the AWS side, and is not reproduced
+    by a checkout alone. Admitting that it does not meet the criterion, it is placed as an exception for the following reason.
+
+    > Under ADR-0601 decision 4, a merge into a deployment branch starts apply. Merging a change whose plan does not succeed
+    > there is equivalent to **starting an apply without knowing what will be applied**.
+    > A merge into a release line does not start apply, but that commit is applied as is on promotion. A plan against a release
+    > line is the diff against that env's current state (the tree of the deployment branch), and
+    > includes changes not yet promoted in the diff.
+
+14. The cost of decision 12 is accepted. Changes in state on the AWS side, failure to obtain credentials, and an unreachable provider registry
+    make a Pull Request unmergeable even when the change has no error. ADR-0601 decision 9 prescribes the order of
+    execution, and does not cancel this cost.
+15. When the cause of a red plan lies outside the change, it is not resolved by removing the plan from required. Remove the cause, or
+    reshape the change so that the plan succeeds. If this situation becomes permanent, it is a condition for revisiting this ADR.
+
+### Trigger filters
+
+16. Do not place `paths:` on the Pull Request trigger of a workflow that reports a context a ruleset requires directly.
+    `branches:` may be placed only as a list generated from the declaration of decision 1 that is the same set as the targets of the rulesets that
+    require that context (decision 3). The workflows of the checks the gate (decision 17) waits for, other than the plan checks, start themselves on `pull_request`, with `branches:`,
+    `paths:` and `types:` and a `concurrency` generated from the declaration of the mapping between checks and paths.
+17. Whether the checks of a Pull Request pass is decided by one gate. The gate reads a single declaration of the mapping between checks and paths from the commit of the Pull Request's
+    base, and decides once, when it starts, the set of checks that must run on that Pull Request.
+    **Only the declaration holds the condition for whether a check runs.** The trigger conditions of each check's workflow are generated from the declaration, and a check
+    does not skip a job by its own trigger condition. The gate receives the result of each check that must run as the conclusion of the run that the Pull Request event started
+    for that check's workflow file against the commit of the Pull Request's head (the latest attempt of the newest run). A run created earlier than one minute before the gate's run
+    was created is not counted, and is treated as not yet created. It does not read commit statuses or check runs.
+    The gate succeeds only when all the checks that must run succeed. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
+    A check absent from the base's declaration and present only in the declaration of the Pull Request's tree runs with the values of the declaration of the Pull Request's tree, and is counted in pass or fail.
+
+    A check that inspects the tree after the samples are removed is marked in the declaration, and is selected not by path but by
+    whether the change concerns the removal. A change that meets any of the following concerns the removal.
+
+    - A changed line is inside a removal region, or within 3 lines of a region marker (checked against both the base and the head versions)
+    - A region marker line is added or deleted
+    - A file declared as the removal tool, a declaration the removal rewrites, or a path to be removed is changed
+    - An added line contains the name of something to be removed
+
+    The checks selected by whether the change concerns the removal are started together by one workflow, which judges by the same rule inside it and calls them only when
+    the change concerns the removal. The plan checks are called together by one workflow after it waits for the detection of in-infrastructure code (ADR-0601 decision 9).
+    The gate receives the checks one workflow calls together through that workflow's run.
+
+    A change to a file whose regions cannot be interpreted is treated as concerning the removal. When the diff cannot be taken, the set
+    of checks that must run is treated as undeterminable (decision 18). The checks skipped for a change that does not concern the removal
+    are run by the line verification (decision 37).
+18. The gate treats each of the following as a failure.
+
+    - the run of a check that must run is not created within 5 minutes of the gate starting (the check is named)
+    - the conclusion of the run of a check that must run is not success (including skipped, cancelled and failure)
+    - failure of the run of a declared check that must not run
+    - failing to determine the set of checks that must run
+    - the runs of the checks that must run are not all completed within 60 minutes of starting (the checks not created and not completed are named)
+
+    When the head of the Pull Request changes, the gate's run for the earlier head is cancelled, and the gate for the new head reports. When the gate's run cannot start
+    (an error in the definition and so on), the gate is not reported, and merge stops. The absence of a report is treated not as a pass but as
+    not reported. What gets fixed is the gate's definition; it is not resolved by removing the gate from required (decision 15).
+
+### Consistency checks
+
+19. The repository holds a mechanism that takes the ruleset declaration and the declaration of the mapping between checks and paths as input, and checks the following (ADR-0702).
+
+    - For each context required directly, exactly one job that reports it exists, and it is not a job inside a reusable
+      workflow
+    - The Pull Request trigger of that workflow follows decision 16
+    - The trigger conditions of each declared check's workflow match those generated from the declaration, and no workflow file is held by two checks.
+      No workflow absent from the declaration starts on a Pull Request into the gate's target branches
+    - The jobs of the gate and the line verification hold only the steps that query the runs
+    - The set of checks the line verification (decision 37) receives matches the declaration in both directions
+    - The workflows whose results the line verification receives (for checks started together, the grouping workflow) start on pushes to the lines without being narrowed by path, and the check workflows do not skip jobs by their own conditions
+    - The name of the line verification's context is not present in workflows that start on other events (decision 38)
+
+20. The checks of decision 19, the gate and the line verification take the declarations themselves as input. None of them holds its own list
+    (ADR-0702 decision 12).
+
+### Approval requirements
+
+21. For the requirement on the number of approvers, declare 1 or more as the value of the distributed reference implementation. Do not lower the declared value on the grounds that no human can satisfy it.
+22. Under a single-maintainer setup, setting the number of approvers to 1 or more means one cannot approve one's own Pull Request, so Pull Requests to
+    protected branches become permanently unmergeable. **Do not use a bypass list to resolve this.**
+    A bypass circumvents all rules of that protection setting, so required status checks are disabled too, and ADR-0601
+    decision 10 (whether to merge into a deployment branch = whether to apply to the real environment) no longer holds. Bypass here means the bypass actors listed in the branch
+    protection rules. An environment's administrator bypass of protection is a declared value of decision 4, and
+    ADR-0602 (Bootstrap with the CLI and import, and authenticate CI with OIDC) decision 14 disables it.
+23. Regardless of the value of the number of approvers, the following are not relaxed. Each works independently of the number of approvers.
+
+    - Resolution of all threads
+    - Restriction of the merge method
+    - Prohibition of non-fast-forward updates
+    - Prohibition of deletion
+    - Required status checks
+
+    Regardless of the value of the number of approvers, the requirement for review by a code owner is not removed from the declaration. Whether this requirement
+    stops merge is not independent of the number of approvers, and this ADR does not guarantee it.
+
+### Merge method
+
+24. The merge method of Pull Requests is limited to merge commits. Squash and rebase merge are not allowed.
+25. The reason for decision 24 is to keep the conventions in one place. If squash were allowed, the subject after merging would be
+    generated from the Pull Request's title, so **the checks imposed on commits would also have to be imposed on Pull Request
+    titles**. The same convention would split into two targets.
+
+### Prohibition of history rewriting
+
+26. The prohibitions of force push, rebase merge and history rewriting are **placed as a server-side declaration**. They are not stopped by a local
+    mechanism. Local blocking has means of circumvention, so it leaves a hole where "only those who circumvent it get through".
+27. That the norms for the actors doing the work impose the same prohibitions does not duplicate decision 26. The former is a norm for actors;
+    the latter is enforcement regardless of actor. Do not omit one on the grounds of the other.
+
+### What this ADR does not decide
+
+28. **This ADR does not decide the format of commit messages.** What the machine checks is limited to the set of words that denote the kind of commit,
+    and that the word and the summary are not empty. Those values, and why the check is limited to that range, are held by the check's configuration file
+    itself.
+29. The reason for decision 28 is that when a machine imposes style, length and structure, it tips toward mass-producing **messages that satisfy the convention
+    but do not communicate**. A prescription that breaks nothing when not followed is not placed as a decision.
+
+### Who applies protection settings
+
+30. Protection settings are applied from the declaration by a person who holds administrator credentials. Do not place credentials that can write protection settings
+    in CI. An actor that can write protection settings can remove the protection itself, so the mechanism protecting those credentials cannot be stronger
+    than the protection. Placing them in CI would hand them to the actors that can merge into protected branches. A forgotten apply after
+    merge is caught by the administrator running the reconciliation of decision 4 locally after the apply. Do not have CI run the reconciliation on a schedule.
+    The one who protects protection settings is the person who holds administrator credentials; reinforcement by CI only blurs where that responsibility lies,
+    and it has no authority to fix the drift.
+
+### The path into deployment branches
+
+31. A Pull Request into a deployment branch (ADR-0601 decision 4) is limited to one that meets all of the following. The default branch is
+    one of the lines the declaration names for that deployment branch. The head commit is reachable from the default branch.
+    The tree of the merge result matches the head's tree. The head commit has a run of the line verification (decision 37) started by a push to that line,
+    whose latest attempt succeeded and whose line verification job succeeded —— this is confirmed not by the name of a check but by
+    the triggering event, branch, workflow file and attempt that GitHub attaches to the run, and by the job's conclusion.
+    As a result, the tree of a deployment branch always matches the tree of a commit that was reviewed on that line and passed the line verification.
+    It is not limited by the head's branch name —— a branch matching a protection pattern can be newly created with write permission, but only administrators
+    can change the default branch. Rulesets have no rule that limits a Pull Request's head, so this is checked
+    by a check the deployment branch's ruleset requires directly. No deployment branch without an env is placed
+    (decision 36). The check runs with the declaration and code of the base's commit. Required checks are matched only by name and
+    reporter, and can be satisfied if the workflow in the head's tree runs a job of the same name, so the procedure that merges a promotion
+    performs the same confirmation before the merge, and after the merge confirms whether a check with a required name has come from a file other than the expected workflow file,
+    and if it has, notifies and stops the next promotion.
+32. **The check of decision 31 is not derived from the criterion of decision 9.** The name and reachability of the default branch depend on the
+    current state of the default branch, and the match of trees depends on the current tree of the deployment branch; both are state outside the change. Admitting that it does not meet the criterion,
+    it is placed as an exception on the grounds that a merge into a deployment branch starts apply, and nothing besides this check stops the apply of commits that skipped review and of trees
+    that diverged from the release line. Only the ruleset of a deployment branch that has an env requires this check, so
+    the hostage-taking of decision 11 is limited to Pull Requests against deployment branches. When the cause of red lies in state,
+    do not remove the check from required; fix the state (the same as decision 15).
+33. A Pull Request into the deployment branch whose env is prd goes through the admission of decision 43. Every Pull Request into a deployment branch that has an env goes through the admission of decision 46.
+
+### Reporters of required checks
+
+34. The actor that reports a required context is limited to GitHub Actions (the ruleset's `integration_id`). If a context is matched only by
+    name, an actor with write permission can post a status of the same name through the commit status API and
+    satisfy required. Since a merge into a deployment branch starts apply (ADR-0601 decision 4), spoofing a required
+    check circumvents the deployment controls. The same applies to the contexts of the gate (decision 17) and the line verification (decision 37). `integration_id` does not
+    distinguish the reporting workflow, so it does not prevent a Pull Request in the same repository from reporting a context of the same name
+    in its own job.
+
+### Rulesets per role and the line verification
+
+35. Rulesets per role are layered on the protected targets.
+
+    - The common ruleset imposes the rules of decisions 21–26 on all protected targets.
+    - The line ruleset requires the gate on each line. Creating a branch does not require the gate (`do_not_enforce_on_create`). The release and hotfix procedure (scripts/release/release) cuts a line from the tip of the declared base point, and that commit has no gate. Updates after creation go through the gate. At creation, the gate can be satisfied by a report of a context of the same name as in decision 34, so it does not guard by limiting the creating actor or the source of creation. Decision 31 guards the path into deployment branches.
+    - The ruleset of each deployment branch directly requires `deploy-source-check-<destination>` (decision 31) for that destination, the plan of that destination's env, and the line verification. The admission for the prd destination (decisions 43 and 44) and the admission of egress allowances for each destination (decisions 46 and 48) run inside `deploy-source-check-<destination>`, and do not add contexts. `<destination>` is the env name the declaration of decision 1 maps to that deployment branch. Each context of the source check and the plan reports only the check result of its corresponding destination.
+
+    The target of every ruleset is generated from the declaration of decision 1.
+36. Every deployment branch has an env. The check of decision 31 is done by a check that the ruleset of a deployment branch that has an env requires,
+    so a deployment branch without an env has no place to impose it. The check of the declaration (decision 1) fails
+    a deployment branch without an env.
+37. On each push to a line, all checks determined by the tree alone run against that commit's tree without being narrowed by path or by whether the change
+    concerns the removal (decision 17), and are reported in one context (the line verification). Each check's workflow starts itself on the push to the line, and the line
+    verification's job receives the conclusions of the runs of the checks that the push of that commit started, querying them in the same form as the gate. When a later push comes to the
+    same line, the runs of the earlier push of each check and of the line verification are cancelled. As a result, the checks
+    the gate skipped have also run for commits that enter a deployment branch. A commit that did not become the tip of the line
+    and a commit whose run was cancelled have no success of a run on a push to the line, so even when reachable they do not enter a deployment
+    branch (decision 31 confirms success by the run, not by the name).
+38. Only a line verification context from a run started by a push to the line's ref counts as success. That name is not placed on a job in a workflow
+    that starts on other events. The reason is that the check of a skipped job is counted as success for the same commit.
+    The name alone cannot distinguish the triggering event, so the check of a Pull Request into a deployment branch
+    confirms by the run's triggering event and workflow file, not by the name (decision 31).
+39. **Decision 37 is not derived from the criterion of decision 9.** The line verification reports facts not about the change of a Pull Request but about
+    the merged tree. Admitting that it does not meet the criterion, it is placed as an exception on the grounds that, when a promotion Pull Request does not re-run
+    the checks, there is no other place to confirm that the tree entering a deployment branch passed all checks. The hostage-taking is limited to Pull Requests
+    against deployment branches. When the line verification turns red for reasons outside the change, promotion
+    stops. This cost is accepted; when the cause of red lies outside the change, do not remove it from required; fix the cause (the same as decision 15).
+
+### Serializing promotion to admin
+
+40. A Pull Request into the deployment branch whose env is admin is admitted in the job of decision 31's check (`deploy-source-check-admin`).
+    The admission confirms the following with the code of the Pull Request's base commit, and succeeds only when all are met.
+
+    - The base at start matches the tip of admin, and is still the same when the tip is re-read at the end of the judgment.
+    - The latest attempt of the apply run started by the push to that tip has completed, and the apply jobs of the identity root and the workload root
+      both succeeded. In a recovery that carries a code fix, the approval of decision 41 may replace this success.
+    - The only open Pull Request with admin as its destination is the target one, it is not a draft, and its current head matches the head being
+      judged.
+
+    When the responses cannot be read in full, or a value cannot be identified, it fails. The admission records the Pull Request, the head, the base, the apply run and
+    attempt, and whether it is a normal admission or a recovery admission. The admin plan job starts after the admission succeeds.
+
+    The merge script that promotes to admin checks this record against the current responses right before requesting the merge. It confirms that the target Pull Request and
+    head, the tip of admin, the apply run and its latest attempt and their status match the admission record, that no admin apply is incomplete,
+    and that the only open Pull Request with admin as its destination is the target one. For a recovery admission, it also checks the approval of decision 41.
+    On a mismatch or when the judgment cannot be made, it does not request the merge, does not use that plan, and starts over from a new admission.
+41. After an apply to the tip of admin fails, a new admission is done only after the latest attempt of the apply of the same tip meets the success condition of decision 40.
+    Only for a recovery promotion that carries a code fix may the owner approve that one by name. The owner starts the approval workflow and
+    specifies five things: the failed base, the failed apply run and attempt, and the recovery Pull Request and its head.
+
+    The recovery admission passes only when those five match and it confirms exactly one successful approval run whose starter is the sole owner in CODEOWNERS.
+    The approval is valid only for the one named recovery promotion, and does not carry over to another attempt, Pull Request or head.
+    No release by base alone is provided. The admission record keeps the fact that it is a recovery. Even where a check can be deferred on the condition of a preceding apply's success,
+    the recovery admission does not meet that condition.
+42. The admissions of decisions 40 and 41 are exceptions to the required criterion of decision 9. The tip of admin, the apply attempts, the open Pull Requests and
+    the approval records are state outside the change, but the result of the preceding apply must be judged before the next admin plan. The admission is placed in
+    the existing required job of decision 31, and does not add required contexts. When the admission fails because of state, that state is resolved
+    (decision 15). The check right before merge is done by the merge script of decision 40.
+
+### Order of promotion to production
+
+43. A Pull Request into the deployment branch whose env is prd is admitted in the job of decision 31's check (`deploy-source-check-prd`). The declaration of decision 1 names the develop and staging deployment branches as the predecessors of the prd deployment branch. The admission succeeds only when, with the code and declaration of the Pull Request's base commit, it confirms all of the following for at least one of the predecessors.
+
+    - The tip commit of that predecessor is a merge commit with two parents, its second parent is the Pull Request's head commit, and the tip's tree matches the head's tree.
+    - There is exactly one apply run started by the push to that tip, its latest attempt has completed, and the apply jobs of the identity root and the workload root in the same attempt each succeeded once.
+    - Right before returning the admission, the tip of that predecessor and the latest attempt of the apply run are still the same when re-read.
+
+    Apply runs of other commits are not counted. When a predecessor's responses cannot be read in full, or a value cannot be identified, that predecessor does not hold. When no predecessor holds, it fails. The admission records the predecessor that held, its tip, and the apply run and attempt.
+44. **Decision 43 is not derived from the criterion of decision 9.** The tip of a predecessor and the result of its apply are state outside the change. It is placed as an exception on the grounds that there is no other place to confirm that the tree entering prd was first applied, from a tree of the same repository, to both roots of the predecessor env itself. The admission is placed in the existing required job of decision 31, and does not add required contexts. The hostage-taking is limited to Pull Requests against prd. When the cause of red lies outside the change, do not remove it from required; fix the cause (the same as decisions 15 and 32).
+45. When no predecessor's apply succeeds, fix it on the predecessor side. A transient failure of the same head retries the predecessor's apply; when a code fix is needed, the fixed head is promoted to the predecessor, and the Pull Request against prd is also updated to that head and the admission is taken again. No approval that removes decision 43, and no approval that substitutes for the predecessor's success, is provided. The approval of decision 41 exists to break the cycle where an admin failure blocks the promotion that fixes admin; the prd admission has no cycle where a predecessor's failure blocks the predecessor's fix.
+
+### Egress allowances in the promotion admission
+
+46. A Pull Request into a deployment branch that has an env goes through the admission of egress allowances in the job of decision 31's check (`deploy-source-check-<destination>`). The admission succeeds only when, with the code of the Pull Request's base commit, taking the tree of the tip commit of that deployment branch at the time of judgment as the baseline tree and the tree of the Pull Request's head commit as the candidate tree, it confirms all of the following.
+
+    - The tree of the merge of the baseline tip and the head matches the candidate tree without conflict.
+    - For each of the identity root and the workload root of the destination's env, the domains of the destinations allowed by every job that runs that root's Terraform in the candidate tree pass the destinations the baseline tree needs for that root. The needed destinations are expanded from the baseline tree's own egress declaration, Terraform configuration and region.
+    - A root for which it could confirm that there is exactly one apply run started by the push to that tip, its latest attempt has completed, and exactly one apply job of that root in the same attempt succeeded, gets only the above. A root for which there is exactly one run and, in addition, either its latest attempt has not completed or the same completed attempt has exactly one apply job of that root that did not succeed, additionally gets the condition that the candidate tree does not reduce the domains of the destinations allowed by the job that runs that root's Terraform in the baseline tree. Admission under this additional condition is limited to when the baseline tree's `deploy-source-check-<destination>` is in a form that starts this admission. For a baseline tree that is not, it admits only when the success of both roots could be confirmed.
+    - At the time of judgment, the only open Pull Request with that deployment branch as its destination, drafts included, is the target one, and its current head matches the head being judged.
+    - After reading the open Pull Requests and right before returning the admission, the tip, the latest attempt of the apply run, and the job results read are still the same when re-read.
+
+    The apply job used as evidence of success is the single job that, in the baseline tree's declaration, runs the apply entry point of that root. In the candidate tree too, it confirms that this resolves to exactly one job per root. The candidate tree and the baseline tree are read as data, and the code of those trees is not run. It fails when the responses cannot be read in full, when there is no apply run or two or more, when the completed attempt has no apply job of that root, when a tree or declaration cannot be read, or when the roots, the jobs that run a root, or the destinations a root needs number zero. The admission records the Pull Request, the head, the baseline tip, the apply run and attempt, the number of open Pull Requests with the same destination, whether the baseline tree is in a form that starts the admission, and the state of the evidence and the conditions imposed for each root.
+
+    That the actual allowances of the candidate's workflows match the candidate's declaration is not confirmed in this admission; it relies on the line verification (decision 37) imposed on the same head.
+
+    No redo right before merge is placed. What connects the admission's success to the tip at the time of merge is the one-Pull-Request condition above. A deployment branch receives changes only through Pull Request merges (ADR-0601 decision 4), and that merge requires the success of `deploy-source-check-<destination>`, which the destination's ruleset requires (decision 35). While another Pull Request with the same destination is open, no admission succeeds. When, after an admission succeeded, a Pull Request with the same destination is created, reopened, or has its base changed, the admission of that Pull Request is redone and fails. A Pull Request that failed because it observed contention is closed and reopened after the others close, to take the admission and the plan again.
+47. In decision 46, the only grounds for not imposing the additional condition on a root is the success of that root's apply job from a push to the tip of the destination env itself. Neither the predecessor success of decision 43 nor the recovery approval of decision 41 substitutes for this evidence. A predecessor's success is a fact about another root and state, and a recovery approval permits carrying a fix after a failure and does not show that the apply of a deletion finished. The admin admission of decisions 40 and 41 and the prd admission of decisions 43 to 45 are imposed on top of decision 46. While the apply does not succeed, promote the fix while keeping the destinations allowed by the jobs that run that root, and carry the change that removes the allowance in a promotion after the success is confirmed. No approval that removes decision 46 is provided.
+48. **Decision 46 is not derived from the criterion of decision 9.** The tip of a deployment branch, the result of its apply, and the open Pull Requests with the same destination are state outside the change. The apply of a deletion is expected to call the destinations of the resource types that remain in state, and the line's tree alone cannot confirm whether the apply of a deletion finished in that root of the destination env. It is placed as an exception on the grounds that nothing besides this admission stops a promotion that narrows a job's allowances before the success of that root's apply is confirmed. The admission is placed in the existing required job of decision 31, and does not add required contexts. The hostage-taking is limited to Pull Requests against deployment branches that have an env. While two or more Pull Requests with the same destination are open, every admission that observed the contention fails. When the cause of red lies outside the change, do not remove it from required; fix the cause (the same as decisions 15 and 32).
+
+### Environment approvers
 
-    merge の直前のやり直しは置かない。受付の成功を merge の時点の先頭へつなぐのは、上の1件の条件である。デプロイブランチは Pull Request の merge だけで変更を受け取り（ADR-0601 決定4）、その merge には宛先の ruleset が required とする `deploy-source-check-<宛先>` の成功が要る（決定35）。同じ宛先にほかの Pull Request が open な間は、どの受付も成功しない。受付が成功した後に同じ宛先へ Pull Request が作られるか、再開されるか、base が付け替えられたときは、その Pull Request の受付がやり直されて失敗する。競合を観測して失敗した Pull Request は、ほかが閉じた後に、閉じて開き直して受付と plan を取り直す。
-47. 決定46 で、その root に追加の条件を課さない根拠にできるのは、宛先の env 自身の先頭への push による、その root の apply の job の成功だけである。決定43 の先行の成功も、決定41 の回復の承認も、この証拠に代えない。先行の成功は別の root と state についての事実であり、回復の承認は失敗の後に修正を運ぶことを認めるもので、削除の apply が終わったことを示さない。決定40・41 の admin の受付と決定43〜45 の prd の受付は、決定46 と重ねて課す。apply が成功しない間は、その root を実行する job が許す宛先を保ったまま修正を昇格し、許可を外す変更は、成功を確かめた後の昇格で運ぶ。決定46 を外す承認は設けない。
-48. **決定46 は決定9 の基準からは導かれない。** デプロイブランチの先頭と apply の結果と、同じ宛先の open な Pull Request は、変更の外の状態である。削除の apply は state に残る resource の型の宛先を呼ぶと見込まれ、線の木だけからは、宛先の env のその root で削除の apply が終わったかを確かめられない。その root の apply の成功を確かめる前に job の許可を狭める昇格を止める場所が、この受付のほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は env を持つデプロイブランチ宛の Pull Request に限られる。同じ宛先に Pull Request が2件以上 open な間は、競合を観測した受付はすべて失敗する。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
+49. Environment approvers are declared only on the environment `<env>-ops-apply` for applying AWS writes outside Terraform (ADR-0606) and
+    the environment `<env>-ops-approve` for reconfirming `approve` rows, and are not placed on other environments. However,
+    for an env whose approval is the merge into the deployment branch (ADR-0606 decision 12; the registry of CI entry points holds this), no approvers are placed on `<env>-ops-apply`, and
+    `<env>-ops-approve` is not declared. The declaration holds not a personal ID but one element, the symbol `repository-owner`. Apply and reconciliation resolve that symbol to the ID of the repository's owner,
+    and fail if the owner is not a personal account. The reason is that the owner's ID is a fact of the repository that uses the declaration, and cannot be written in the
+    distributed declaration.
 
-### environment の承認者
+    The apply sets that one person as the approver, with prevention of self-review and administrator bypass disabled. In operation by a single owner, enabling prevention of
+    self-review means nobody can approve (ADR-0606 decisions 12 and 15). Reconciliation checks that the set of approver IDs is exactly the one owner
+    and that prevention of self-review is disabled, and checks that environments other than the approver environments have no approvers.
+    If the actual state cannot be read, it counts as drift.
 
-49. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
-    `approve` の行の再確認の environment `<env>-ops-approve` に限って宣言し、ほかの environment には置かない。ただし、
-    デプロイブランチの merge を承認とする env（ADR-0606 決定12。CI の入口の登録簿が持つ）では、`<env>-ops-apply` に承認者を置かず、
-    `<env>-ops-approve` を宣言しない。宣言は個人の ID ではなく、記号 `repository-owner` の1要素で持つ。適用と突合は、その記号をリポジトリの所有者の ID に解き、
-    所有者が個人のアカウントでなければ失敗する。所有者の ID は宣言を使うリポジトリの事実であり、配布する宣言に
-    書けないためである。
+    An approval environment has no role, and the kind of its deployment branch policy is the same as its paired `<env>-ops-apply`.
+    When an approval environment is declared, its paired apply environment is declared too. When the apply environment of an env with approvers
+    is declared, its paired approval environment is declared too.
 
-    適用は、承認者をその1人とし、自己レビューの防止と管理者による迂回を無効にして置く。所有者1人の運用で自己レビューの
-    防止を有効にすると、誰も承認できない（ADR-0606 決定12・15）。突合は、承認者の ID の集合がちょうど所有者1人である
-    ことと、自己レビューの防止が無効であることを照らし、承認者のほかの environment に承認者が無いことを照らす。
-    実態を読めなければ、ずれとする。
+### Compatibility of the promotion admission on lines
 
-    承認の environment は role を持たず、その deployment branch policy の種類は、対になる `<env>-ops-apply` と同じに
-    する。承認の environment を宣言するときは、対の apply の environment も宣言する。承認者を持つ env の apply の
-    environment を宣言するときは、対の承認の environment も宣言する。
+50. A Pull Request into a line (decision 1) gets a compatibility check of the promotion admission, and it is required. This check examines the tree of that Pull Request's merge result with the code of the tip, at the time of judgment, of each deployment branch that has an env, and succeeds only when it confirms all of the following.
 
-### 線での昇格の受付の互換
+    - The targets are all the deployment branches that have an env in the declaration of decision 1 of the Pull Request's base commit. That set matches the declaration of the merge result's tree.
+    - The admission of decision 46 in each tip's code reads both trees in full, taking that tip's tree as the baseline tree and the merge result's tree as the candidate tree, with the same extraction and reading as the admission.
+    - The shapes of the workflows, jobs, artifacts, run-names and triggering events that the admissions in each tip's code (decisions 31, 40, 43 and 46) look for on GitHub, and the keys of the admission outputs that later steps use, are present in the workflows of the merge result's tree.
+    - The make entry points called by the steps of the job that checks out the base's commit and runs the admission are present in that tip's Makefile.
 
-50. 線（決定1）へ入る Pull Request には、昇格の受付の互換の検査を置き、required とする。この検査は、env を持つ各デプロイブランチの判定の時点の先頭のコードで、その Pull Request の merge の結果の木を照らし、次をすべて確かめたときだけ成功する。
+    The admission's reading and the list of names the admission looks for are taken from each deployment branch's tip code, and the Pull Request side's code is not used. It fails in the following cases.
 
-    - 対象は、Pull Request の base の commit の決定1 の宣言で env を持つデプロイブランチのすべてとする。merge の結果の木の宣言とその集合が一致する。
-    - 各先頭のコードの決定46 の受付が、その先頭の木を基準の木、merge の結果の木を候補の木として、受付と同じ取り出しと読み取りで両方を読み切る。
-    - 各先頭のコードの受付（決定31・40・43・46）が GitHub で探す workflow・job・artifact・run-name の形と、後の step が使う受付の出力の鍵が、merge の結果の木の workflow に在る。
-    - base の commit を checkout して受付を走らせる job の step が呼ぶ make の入口が、その先頭の Makefile に在る。
+    - When there are zero targets
+    - When the number of targets read in full does not match the number in the declaration
+    - When the tip's code cannot be built
+    - When the tip's code has no entry point for reading
 
-    受付の読み取りと、受付が探す名前の一覧は、各デプロイブランチの先頭のコードから取り、Pull Request の側のコードを使わない。次のときは失敗とする。
+    A success is a fact about each tip at the time of that run.
+51. **Decision 50 is not derived from the criterion of decision 9.**
+    - The tip of a deployment branch is state outside the change. A tip may also roll back the admission's code with a revert.
+    - When a shape of declaration the admission does not know enters a line, promotions carrying that change stop in every env, and after the merge it can be undone only by a revert.
+    - It is placed as an exception on the grounds that there is no other place to stop this before the merge.
 
-    - 対象が0件のとき
-    - 読み切った対象の数が宣言の数と一致しないとき
-    - 先頭のコードを build できないとき
-    - 先頭のコードが読み取りの入口を持たないとき
+    This check is not called from the line verification of decision 37. The reason is not to stop promotion with a red on a push to a line. The hostage-taking is limited to Pull Requests into a line. When the cause of red lies outside the change, do not remove it from required; fix the cause (the same as decisions 15 and 32).
+52. A change that adds a shape of declaration the admission's code reads goes in in the following order.
 
-    成功は、その run の時点の各先頭に対する事実である。
-51. **決定50 は決定9 の基準からは導かれない。**
-    - デプロイブランチの先頭は、変更の外の状態である。先頭は、revert で受付のコードを戻すこともある。
-    - 受付が知らない宣言の形を線へ入れると、その変更を運ぶ昇格はどの env でも止まり、merge の後には revert でしか戻せない。
-    - merge の前にそれを止める場所がほかに無いことを理由に、例外として置く。
+    1. Put in only the change to the admission's code, and promote it to each deployment branch that has an env.
+    2. After that, add the shape of declaration.
 
-    この検査は、決定37 の線の検証からは呼ばない。線への push の赤で、昇格を止めないためである。人質は、線へ入る Pull Request に限られる。赤の原因が変更の外にあるときは、required から外さず、原因を直す（決定15・32 と同じ）。
-52. 受付のコードが読む宣言の形を足す変更は、次の順で入れる。
+    Exclusions that the test of the mapping between the registry and entry points needs in between are removed by the change that adds the shape of declaration. Decision 50 fails a change made in the reverse order.
 
-    1. 受付のコードの変更だけを入れ、env を持つ各デプロイブランチへ昇格する。
-    2. その後に、宣言の形を足す。
+## Alternatives considered
 
-    その間に、登録簿と入口の対応のテストが要する除外は、宣言の形を足す変更で外す。順を逆にした変更は、決定50 が落とす。
+### Option A: Write the patterns directly in each place
 
-## 検討した代替案
+The text is short, and readers do not have the effort of resolving the declaration. But a state where only one side was updated cannot be detected
+until both are run. When this happens to the patterns of protected targets, a **ref believed to be protected is
+not protected**.
 
-### 案A: パターンを各所へ直接書く
+### Option B: Manage protection settings in the hosting service's admin console
 
-記述が短く、読む側が宣言を解決する手間を持たない。ただし片方だけが更新された状態を、両方を実行
-するまで検出できない。保護対象のパターンでこれが起きると、**保護されているつもりの ref が
-保護されていない**状態になる。
+Changes to settings take effect immediately, and drift between the declaration and the actual state cannot arise in principle. But the only way to know the current settings is
+the admin console, and neither the change history nor reviews remain. State that decides the deployment gate would be placed outside ADR-0601 decision 1 (Git is the source of truth).
 
-### 案B: 保護設定をホスティングサービスの管理画面で管理する
+### Option C: Prescribe even the format of commit messages
 
-設定の変更が即座に反映され、宣言と実態のずれが原理的に生じない。ただし現在の設定を知る手段が
-管理画面しかなく、変更の履歴もレビューも残らない。ADR-0601 決定1（Gitを正とする）の外に、
-デプロイのゲートを決める状態が置かれることになる。
+The writing is uniform, and the history looks consistent. But what becomes uniform is the form, not the content. Imposing length or style
+lets through summaries that dropped information to fit the limit, and empty summaries that only polished the style.
+**The check itself hides the gap between passing the check and achieving the goal.**
 
-### 案C: commit message の形式まで規定する
+### Option D: CI applies protection settings with a GitHub App
 
-書き方が揃い、履歴の見た目が均一になる。ただし揃うのは体裁であって内容ではない。長さや文体を
-課すと、上限に収めるために情報を落とした要約や、文体だけを整えた内容の無い要約が検査を通る。
-**検査が通ることと目的が達成されることの乖離を、検査自身が隠す。**
+Merge becomes apply, and no human procedure remains. But credentials that can remove protection are placed in CI. Workflows merged into protected
+branches reach that key, and the actors that reach it can remove protection. Confirming the App's permissions and
+installation target before writing does not work against an actor that uses the key directly.
 
-### 案D: CI が GitHub App で保護設定を適用する
+### Option E: A workflow_run gate attaches a status to the head
 
-merge が適用になり、人の手順が残らない。ただし保護を外せる資格情報を CI に置く。その鍵には保護
-ブランチへ merge された workflow から届き、届いた主体は保護を外せる。書き込みの前に App の権限と
-install 先を確かめても、鍵を直接使う主体には効かない。
+The check of a job started by workflow_run is not counted in the required judgment (GitHub's documentation states this). Whether a status attached through the API
+is counted is not in the documentation. `integration_id` does not distinguish workflows, so even if the gate's definition is on the default branch,
+it does not prevent spoofing.
 
-### 案E: workflow_run の gate が head に status を付ける
+### Option F: The gate calls the checks as reusable workflows
 
-workflow_run で起動した job の check は、必須の判定に数えられない（GitHub の文書が明記する）。API で付けた
-status が数えられるかは文書に無い。`integration_id` は workflow を区別しないので、gate の定義が default branch に
-あっても偽装は防がない。
+One run holds every check's jobs (55 of them), a single check cannot be re-run or cancelled on its own, and the wiring and the network of reconciliation checks that keep
+the calls in step with the declaration are heavy. The adopted form has each check's workflow start itself and the gate query the runs. It answers the objections to a gate that
+waits for the checks as follows. Spoofing: the gate judges only by workflow runs, and a workflow run is created only when GitHub Actions starts that workflow file (it reads no
+commit statuses or check runs). The path judgment: the checks' `paths:` are generated from the declaration, and a check that does not start is named and failed after 5
+minutes (a drift fails closed). Runner occupation and slow checks: the 60-minute timeout and the naming of the checks not created and not completed handle them, and the
+cost (the gate's wait) is accepted.
 
-### 案F: pull_request_target の gate が検査の完了を待つ
+### Option G: Only split rulesets by role
 
-偽装は案E と同じく防げない。待つ間 runner を占め、時間切れを失敗と読むと遅い検査を人質にする。path の判定が、
-GitHub の `paths:` と別の実装になる。
+The form that fills reports by skipping on path remains.
 
-### 案G: ruleset を役割ごとに分けるだけ
+### Option H: Only the gate, with no line verification
 
-path の skip で報告を埋める形が残る。
+If a promotion Pull Request does not re-run the checks, nobody confirms that the tree entering a deployment branch passed all checks.
 
-### 案H: gate だけで、線の検証を置かない
+### Option I: Make the destination's ruleset strict
 
-昇格の Pull Request が検査を走らせ直さないと、デプロイブランチへ入る木が全検査を通ったことを誰も確かめない。
+The destination's tip is the merge commit of the previous promotion, and the head of the next line does not have it as an ancestor. Merging the base into the head fails the
+reachability of decision 31. On the ordinary path, the next promotion does not pass to a destination that was promoted once.
 
-### 案I: 宛先の ruleset を strict にする
+### Option J: Redo the admission with a merge queue
 
-宛先の先頭は直前の昇格の merge commit で、次の線の head はそれを祖先に持たない。head へ base を取り込むと決定31 の
-到達性を満たさない。通常の経路では、一度昇格した宛先へ次の昇格が通らない。
+GitHub's documentation limits merge queues to repositories owned by an Organization. Even if it could be used, every required context would have to be reported again on
+the merge queue event, and the line verification (decision 38) and the admissions of decisions 40 and 43 would be rebuilt.
 
-### 案J: merge queue で受付をやり直す
+### Option K: On a push to the destination, retake the admission of open Pull Requests with the same destination
 
-GitHub の文書は、merge queue を Organization の所有のリポジトリに限る。使えたとしても、required のすべての context を
-merge queue の event で報告し直す必要があり、線の検証（決定38）と決定40・43 の受付を作り直す。
+Until a retake run is created from the push, the earlier success is counted, and if the workflow does not start, it remains. CI needs permission to re-run or to write
+statuses.
 
-### 案K: 宛先への push で、同じ宛先の open な Pull Request の受付を取り直す
+### Evaluation
 
-push から取り直しの run が作られるまで以前の成功が数えられ、workflow が起動しなければ残る。CI に再実行か status の
-書き込みの権限を要る。
-
-### 評価
-
-| 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: pull_request_target の gate | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 採用案 |
+| Axis | Option A: directly in each place | Option B: admin console | Option C: prescribe format | Option D: CI applies with an App | Option E: workflow_run gate | Option F: gate calls reusable workflows | Option G: only split rulesets | Option H: no line verification | Adopted |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 低（保護の穴が生じる） | 低（履歴もレビューも無い） | 中 | 低（保護を外せる鍵を CI に置く） | 中 | 中 | 高 | 低 | 高 |
-| Testability | 低（ずれを検出できない） | 低（検査対象が無い） | 中（体裁だけ検査できる） | 高 | 低（未報告と遅れを区別できない） | 低（未報告と遅れを区別できない） | 高 | 高 | 高 |
-| Contract Clarity | 中 | 低 | 低（検査の通過と目的が乖離） | 高 | 中 | 中 | 中 | 中 | 高 |
-| Scope Control | 高 | 高 | 低（規則が増え続ける） | 中（App と鍵の管理が増える） | 中 | 中 | 高 | 高 | 高 |
-| Cognitive Load | 低 | 低 | 高（体裁への配慮が増える） | 中 | 中 | 高 | 低 | 低 | 低 |
+| Security | Low (holes in protection arise) | Low (no history and no review) | Medium | Low (a key that can remove protection is placed in CI) | Medium | High | High | Low | High |
+| Testability | Low (drift cannot be detected) | Low (nothing to check) | Medium (only the form can be checked) | High | Low (not reported cannot be told from delayed) | High | High | High | High |
+| Contract Clarity | Medium | Low | Low (passing the check diverges from the goal) | High | Medium | High | Medium | Medium | High |
+| Scope Control | High | High | Low (rules keep growing) | Medium (managing the App and key is added) | Medium | Low (the calls and their reconciliation keep growing with the checks) | High | High | High |
+| Cognitive Load | Low | Low | High (more attention to form) | Medium | Medium | High (one run of 55 jobs) | Low | Low | Low |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- パターンを読む側が、宣言を解決せずに値を得られること
-- AWS側に障害がある間もmergeできること
-- 変更と無関係な理由でPull Requestがブロックされない状態
-- 管理画面から保護設定を変更して即座に反映する運用
-- commit message の見た目の均一さ
-- 宣言の merge が、そのまま保護設定の適用になること
-- 各検査が、ruleset の上で個別の required context として見えること（gate の宣言を読めば分かる）
-- 昇格の Pull Request で、全検査を走らせ直すこと（線の検証に置き換える）
-- 検査の workflow が、単独で `pull_request` によって起動すること
+- Readers of the patterns getting values without resolving the declaration
+- Being able to merge while the AWS side has an outage
+- A state where Pull Requests are never blocked for reasons unrelated to the change
+- The operation of changing protection settings in the admin console with immediate effect
+- A uniform look of commit messages
+- A merge of the declaration becoming the apply of protection settings as is
+- Each check being visible on the ruleset as an individual required context (reading the gate's declaration shows it)
+- Re-running all checks in a promotion Pull Request (replaced by the line verification)
+- The gate not occupying a runner while it waits
+- A re-run of a check's run changing the gate's judgment without re-running the gate
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: CI の起動条件と、ref を比べる式について、分岐のパターンの出所が単一であること。
-  宣言された保護設定が、突合の検査を走らせた時点で実態と一致すること。ruleset が直接 required とする context が、
-  その ruleset の対象の Pull Request で必ず報告されること。gate が成功したとき、宣言が走るべきとした検査が、すべて
-  同じ run で成功していること。env を持つデプロイブランチへ入る commit に、線の検証の成功が付いていること。
-  merge されたものについて、適用内容がplanとして確認されていること
-- 保証すること（admin の受付）: admin の受付は、決定40・41 の条件を読み取った応答で確認できた場合にだけ成功する。
-  merge スクリプトは、merge を要求する直前に受付の記録と再取得した応答を照合し、不一致または判定不能なら merge を
-  要求しない。この直前の照合が及ぶのは、同スクリプトを通る merge に限る
-- 保証すること（prd の受付）: prd へ入る head を、develop か staging が先頭の merge commit の第2親として持ち、その先頭への push の apply の最新の attempt で両 root が成功していることを、受付で読み取った応答で確認できた場合にだけ受け付ける。
-- 保証すること（egress の許可の受付）: 受付が成功したとき、受付が読んだ先頭の木と head の木について、その root の Terraform を実行する job が許す宛先のドメインが、その先頭の木がその root に要る宛先を通すこと。その先頭の apply でその root の成功を確かめられなかったときは、その先頭の木の job が許す宛先のドメインを減らしていないこと。受付で読み取った応答と木で確認できた場合にだけ受け付ける。受付は、判定の後に読んだ同じ宛先の open な Pull Request の一覧が対象1件であり、その後に先頭と apply の証拠を読み直して変わっていない場合にだけ成功する。
-- 保証しないこと: 突合の検査を走らせていない間に生じたずれ。planの成功が、applyの成功を意味すること。線が、宣言の基点の先頭から作られること（作成元を限る規則は無い。決定31 がデプロイブランチへの経路を守る）。
-- 保証しないこと（決定49 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
-  commit message の内容が変更を正しく説明していること。merge から管理者による適用までの間に、宣言と
-  実態がずれること（決定30）。検査の後にデプロイブランチかデフォルトブランチが進み、merge の結果が
-  検査した木と違うこと（決定31。required check は base の更新を要求しない）。Pull Request が検査の job の
-  定義を書き換えること（決定31。検査のコードと宣言は base の commit のものだが、job の定義は Pull Request
-  の側のものである）。`env:` へ移した ref の値や、シェルの中の変数を、宣言の外の文字列と比べること。
-  規範と説明の文書がブランチの名前を持つこと（決定2 の4つ目の読み手は検査しない）。
-  承認者数の実態が宣言と一致すること（決定7・21）。検査と path の対応の宣言が、検査の実際の入力を覆っていること
-  （覆っていなければ gate は省き、線の検証が線の push で走らせる）。宣言の「木だけで決まる検査」の分類が正しい
-  こと。同じリポジトリの Pull Request が、gate や線の検証と同じ名前の context を自身の job で報告すること
-  （決定34）。同じ commit に同じ名前の gate の check が複数あるとき（取り消しと再実行）の、必須の判定。gate の判定のコード
-  （scripts/ci-gate）も Pull Request の側のものであること。検査の宣言から検査を外す Pull Request が、外した検査で
-  判定されないこと（外したことは宣言の差分に現れ、code owner の review が受け止める）
-- 保証しないこと（admin の受付）: admin でも、決定40 の照合はデフォルトブランチの先頭や、成立した merge の木を
-  検査しない。admin への手動 merge には required の受付が効くが、GitHub の画面や照合を呼ばないコマンドからの merge には
-  直前の照合が効かない。受付や直前の照合が読む複数の応答は、同一時点の状態を表すとは限らない。古い run の手動再実行を
-  含め、問い合わせの間の状態遷移をすべて検出すること、および照合後から merge 成立までに apply の再実行や別の merge が
-  割り込まないことは保証しない。回復の承認で検査するのは記録された起動者である。同じ資格情報を使った所有者本人と
-  エージェントを識別することは保証しない。承認の workflow の起動は所有者が行う（ADR-0601 決定19）
-- 保証しないこと（prd の受付）: 受付の後に、先行の先頭が動くこと、先行の apply の run が再実行されて失敗すること。先行で通った apply が prd で通ること（env/dev・env/stg と env/prd は別の root と state であり、prd 固有の入力・権限・AWS の状態は見ていない）。merge のスクリプトを通らない merge で、merge の直前に受付が読み直されること。
-- 保証しないこと（egress の許可の受付）: 同じ宛先へ Pull Request が作られるか、再開されるか、base が付け替えられた直後、その受付の run が作られる前に、同じ head の以前の受付の成功で merge が成立すること（GitHub がその間に以前の成功を数えるかは文書に無く、実地でも確かめていない）。ほぼ同時に作られた同じ宛先の2件の Pull Request が、GitHub の一覧の読みの遅れで互いを読まないこと。それらの event で受付の workflow が起動しないこと。受付の後、merge までに apply の run が再実行されて結果が変わること（merge の直前のやり直しを置かない）。実の AWS で削除が終わったこと（見るのは apply の job の結論である）。宛先のドメインのほかの許可（loopback の IP、DNS の policy）。型を経ない呼び出し（backend・資格情報の交換）と、`ci.mk` の入口を経ずに Terraform を実行する job の宛先。Terraform の外で state か実の resource が変わっていること。基準の木がこの受付を起動する形になる前に狭められた許可のうち、先頭の apply が成功していて表に出ないもの以外。候補の生成器と base の読み手が、同じ宣言から違う許可を出すこと。Pull Request が検査の job の定義を書き換えること（決定31 と同じ）。宛先を塞がれた削除の apply が実際にどう失敗するか。
+- Guaranteed: for CI trigger conditions and expressions that compare refs, the branch patterns have a single source.
+  The declared protection settings match the actual state at the time the reconciliation check is run. A context a ruleset requires directly
+  is always reported on the Pull Requests targeted by that ruleset. When the gate succeeds, all the checks the declaration said must run
+  succeeded in the newest runs that the Pull Request's events started against its head. A commit entering a deployment branch that has an env carries a success of the line verification.
+  For what was merged, what gets applied was confirmed as a plan
+- Guaranteed (the admin admission): the admin admission succeeds only when the conditions of decisions 40 and 41 could be confirmed in the responses read.
+  The merge script checks the admission record against re-fetched responses right before requesting the merge, and on a mismatch or when the judgment cannot be made, it does not
+  request the merge. This check right before merge covers only merges that go through that script
+- Guaranteed (the prd admission): it admits only when it could confirm, in the responses read in the admission, that develop or staging has the head entering prd as the second parent of its tip merge commit, and that both roots succeeded in the latest attempt of the apply on the push to that tip.
+- Guaranteed (the admission of egress allowances): when the admission succeeds, for the tip's tree and the head's tree that the admission read, the domains of the destinations allowed by the jobs that run that root's Terraform pass the destinations that tip's tree needs for that root. When the success of that root could not be confirmed in that tip's apply, the domains of the destinations allowed by that tip tree's jobs have not been reduced. It admits only when this could be confirmed in the responses and trees read in the admission. The admission succeeds only when the list of open Pull Requests with the same destination, read after the judgment, is the one target, and the tip and the apply evidence re-read after that have not changed.
+- Not guaranteed: drift that arises while the reconciliation check is not run. That a successful plan means a successful apply. That a line is created from the tip of the declared base point (there is no rule limiting the source of creation; decision 31 guards the path into deployment branches).
+- Not guaranteed (the approvers of decision 49): repositories owned by an Organization are not supported. The approver symbol is resolved to the owner's user ID, and if the owner is not a User, apply and reconciliation stop, naming the reason. The approver declaration is extended when a user who needs it appears.
+  That the content of a commit message correctly explains the change. That the declaration and the actual state drift between merge and the administrator's apply
+  (decision 30). That the deployment branch or the default branch advances after the check, and the merge result differs from the
+  checked tree (decision 31; required checks do not require updating the base). That a Pull Request rewrites the definition of a check's job
+  (decision 31; the check's code and declaration are those of the base's commit, but the job definition is from the Pull Request
+  side). Comparing ref values moved to `env:`, or variables inside a shell, with strings outside the declaration.
+  That norms and explanatory documents hold branch names (the fourth reader of decision 2 is not checked).
+  That the actual number of approvers matches the declaration (decisions 7 and 21). That the declaration of the mapping between checks and paths covers the actual inputs of the checks.
+  That the rule for whether a change concerns the removal catches every change that alters the result on the tree after the removal (in either case,
+  if it does not, the gate skips them, and the line verification runs them on the line's push). That the declaration's classification of "checks determined by the tree alone" is
+  correct. That a Pull Request in the same repository reports a context of the same name as the gate or the line verification in its own job
+  (decision 34). The required judgment when the same commit has several gate checks of the same name (cancellation and re-run). That the gate's judgment code
+  (scripts/release/ci-gate) is also from the Pull Request side. That a Pull Request removing a check from the check declaration is not
+  judged by the removed check (the removal appears in the declaration's diff, and the code owner's review catches it).
+  That GitHub's `paths:` judgment matches the declaration's paths judgment (if they differ, the check is failed after 5 minutes as not started).
+  That a check matching only files beyond the first 3,000 of the diff starts, since GitHub's `paths` evaluation looks at only the first 3,000 files of the diff (the gate fails it as not started, which falls on the side where merge is impossible).
+  That the gate does not count a run that ran against the base before a retarget, when the base of the Pull Request is retargeted within one minute of the runs of the checks for its head being created.
+  That a change to the branch declaration that narrows the targets so that a line no longer carries any plan passes the gate (the gate fails it because the workflow that calls the plans together, which the base's declaration has it wait for, does not start).
+  That the queries fit within the API rate limit (beyond it, the gate waits, and fails on the timeout)
+- Not guaranteed (the admin admission): even for admin, the check of decision 40 does not check the tip of the default branch or the tree of the completed
+  merge. A manual merge into admin is covered by the required admission, but a merge from GitHub's UI or from a command that does not call the check is not
+  covered by the check right before merge. The several responses the admission and the check right before merge read do not necessarily represent the state at the same point in time. It does not guarantee detecting
+  every state transition between queries, including a manual re-run of an old run, nor that an apply re-run or another merge does not cut in between the check and
+  the completion of the merge. What the recovery approval checks is the recorded starter. It does not guarantee distinguishing the owner in person from an
+  agent using the same credentials. The approval workflow is started by the owner (ADR-0601 decision 19)
+- Not guaranteed (the prd admission): that after the admission, the predecessor's tip moves, or the predecessor's apply run is re-run and fails. That an apply that passed on the predecessor passes on prd (env/dev and env/stg are separate roots and state from env/prd, and prd-specific inputs, permissions and AWS state are not examined). That for a merge that does not go through the merge script, the admission is re-read right before the merge.
+- Not guaranteed (the admission of egress allowances): that right after a Pull Request with the same destination is created, reopened, or has its base changed, and before that admission's run is created, a merge completes on an earlier admission success for the same head (whether GitHub counts the earlier success in that interval is not in the documentation, and has not been confirmed in practice either). That two Pull Requests with the same destination created almost at the same time do not read each other because of a delay in reading GitHub's list. That the admission workflow does not start on those events. That between the admission and the merge, the apply run is re-run and its result changes (no redo right before merge is placed). That the deletion finished in real AWS (what is examined is the conclusion of the apply job). Allowances other than destination domains (loopback IPs, DNS policy). Calls that do not go through types (the backend, credential exchange), and the destinations of jobs that run Terraform without going through the `ci.mk` entry points. That state or real resources changed outside Terraform. Allowances narrowed before the baseline tree came to start this admission, other than those that do not surface because the tip's apply succeeded. That the candidate's generator and the base's reader produce different allowances from the same declaration. That a Pull Request rewrites the definition of a check's job (the same as decision 31). How an apply of a deletion whose destinations are blocked actually fails.
 
-## 検証方法
+## Verification
 
-- Static Analysis（make repo-settings-check）: workflow と composite action の起動条件の `branches` /
-  `branches-ignore` の一覧が、決定1 の宣言から生成されていること。式（`${{ }}` と `if:` の値）が、ブランチの
-  名前か ref を値に持つ値（`github` と `inputs` の下の値と、それを関数や演算で加工した値。見分ける規則は
-  make repo-settings-check の検査が持つ）を、宣言から生成していない文字列と比べていないこと。式として
-  読めないものは合格にしない
-- Unit Test: 宣言を実行時に読むツール（base-branch / release / repo-setup）が、宣言のブランチの名前を
-  変えた入力に追随すること
-- 突合の検査: 宣言と実態の差分が存在しないこと（決定4）
-- 整合の検査（make required-check-lint）: 決定19 の各項目。件数は両方向で突き合わせる（決定16-20・38）
-- Unit Test（scripts/ci-gate）: gate が決定18 の各入力で失敗すること。宣言が0件・読めないとき、走るべき検査の
-  集合を決められないときを含む
-- Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。共通の ruleset の
-  対象が、保護対象の全集合であること。env を持つデプロイブランチごとに ruleset がちょうど1つあり、その required が
-  生成した一覧であること
-- 突合の検査: 各 ruleset について、宣言と実態の差分が無いこと。宣言に無い ruleset が実在しないこと
-- Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
-- Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
-- Static Analysis（make repo-settings-check）: 承認者が、承認者を持つ env の `<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
-  デプロイブランチの merge を承認とする env の `<env>-ops-apply` に承認者が無く、`<env>-ops-approve` の宣言が無く、
-  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定49）
-- 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
-  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定49。Unit Test は scripts/repo-settings）
-- Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
-- 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
-- Unit Test（`scripts/repo-settings`）で、head の commit の線の検証の run を、起動のイベントが push でないもの、ブランチが線でないもの、workflow のファイルが違うもの、最新でない attempt、結論が成功でないもの、線の検証の job が skip か失敗のもの、run が0件のものを、どれも成功と数えず失敗すること、読み切れない頁が失敗することを確かめる。昇格の merge の後の確かめで、required の名前の check が期待する workflow のファイルのほかから出ている場合に失敗することを確かめる。宣言の検査で、env を持たないデプロイブランチが失敗することを確かめる（決定31・36）。
-- Unit Test（`scripts/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
-- `make repo-settings-check` で、先行を名指すのが prd のデプロイブランチだけで、名指すのが develop と staging のデプロイブランチであることを確かめる（決定43）。
-- `make required-check-lint` で、`deploy-source-check-prd` の job が `actions: read` を持ち、決定31 の検査の後に受付の入口を条件なしに起動することを確かめる（決定43）。
-- 宣言と workflow の整合検査で、各宛先の ruleset がその宛先の出所の検査と plan を直接 required とし、各 context を対応する宛先の job だけが報告することを確かめる。`make repo-settings-check` で、required の各 context が GitHub Actions の `integration_id` を持つことを確かめる（決定34・35）。
-- `scripts/promotion-lock` の Go のテストでは、偽の GitHub REST 応答を使い、通常と回復の受付、および直前の照合の成功と
-  失敗を確かめる。判定中の先頭の更新、同じ commit の apply の再試行、取消後に残った古い成功、未完了の apply、対象の
-  Pull Request または head の変化、承認の5項目の不一致・所有者以外の起動・承認の重複を扱う。応答に未取得の頁、件数の
-  不一致、必須の欄の欠落、別の問い合わせを指す次頁がある場合は、判定不能として失敗することを確かめる（決定40・41）
-- admin の plan の job が受付の成功を待つ依存関係を `make oidc-job-lint` で検査する。merge の直前の照合の入口
-  （`scripts/promotion-lock` の `merge-check`）が、照合の不一致では終了コード 1、判定不能では 2 を返し、成功のときだけ
-  0 を返すことを、Go のテストで確かめる。make の `promotion-lock-merge-check` を通すと、失敗はどれも make の終了コード
-  2 になる。merge スクリプトがその終了コードで merge を止めることは、このリポジトリでは検査しない。偽の応答によるテストが確認できるのは判定と制御の流れまでである。GitHub の実応答について、承認の run の
-  `display_title` が展開後の `run-name` に一致すること、および `triggering_actor` が判定対象の起動者を表すことは未確認
-  である（決定40・41）
-- 必須の `plan-admin-identity` は、PR の昇格経路から必須段を決める。管理アカウントへの昇格で lock を受け取れなければ失敗とする。通常昇格では先行版の全行評価と候補の権限検査、回復の昇格では有効な解除の照合と延期なしの候補の権限検査を要する。`ci-finish` は各経路の必須段が成功したことを照合し、未実行を失敗とする。`oidc-job-lint` は lock を受け渡す workflow step の欠落を検出する。実行時の値と段の成否は `plan-admin-identity` が検査する。
-- Unit Test（`scripts/promotion-egress`）で、要る宛先の最後の許可を module と同じ変更で外した候補、先頭の apply が失敗・skip・片方の root だけ成功した後に許可を外す候補、型を残して region だけ外した候補（ブロックの region と provider の region の両方）が失敗し、その root の成功の後に不要な許可を外す候補が成功することを確かめる。成功した起点から、第一段の失敗、許可を保つ修正の失敗、第二段の拒否、その root の成功の後の第二段の成功までの連鎖を含める。apply の run の0件と2件以上、読み切れない頁、job の重複と不在、判定の前からの先頭と base のずれ、判定の間の先頭の移動と再実行、読めない木と宣言、root・job・型・宛先の0件、候補で apply の job が解けない場合、受付を起動する形でない基準の木での不成功が失敗することを含める。prd の先行の成功と admin の回復の承認の記録が在っても、宛先の root の成功が無ければ条件が緩まないことを含める。同じ宛先のほかの open な Pull Request（draft を含む）が在る場合、対象が一覧に無い場合、対象の今の head が違う場合、一覧に次頁が在る場合が失敗し、一覧を読んだ後の先頭の移動が読み直しで失敗することを含める（決定46・47）。
-- `make required-check-lint` で、env を持つデプロイブランチごとに、`deploy-source-check-<宛先>` の job が `actions: read` と `pull-requests: read` を持ち、決定31 の検査と決定40・43 の受付の後に、この受付の入口を条件なしに起動することを確かめる。`make oidc-job-lint` で、admin の plan の job が待つ受付の job の `run:` が、決定31・40・46 の入口に限られることを確かめる（決定46）。
-- `scripts/promotion-egress`・`scripts/promotion-order`・`scripts/promotion-lock` の Unit Test で、次を確かめる（決定50）。
-  - 受付の読み取りの入口が、受付と同じ取り出しと読み取りを通り、次を失敗にすること。
-    - 登録簿に無い種別の CI の入口
-    - 入口でないと名指していない `ci-` のターゲット
-    - archive と木の不一致
-    - commit でない SHA
-  - 受付が探す名前と出力の鍵の契約が、受付の実装の探し方と一致すること。
-- `scripts/repo-settings` の Unit Test で、出所の検査（決定31）が探す線の検証の workflow・起動のイベント・job の契約が、出所の検査の実装の探し方と一致することを確かめる（決定50）。
-- 互換の検査の Unit Test で、次が失敗することを確かめる。
-  - 対象の0件
-  - 宣言の集合の不一致
-  - build できない先頭
-  - 入口を持たない先頭
-  - merge の結果の木に無い job・artifact・run-name・出力の鍵・make の入口と、merge の結果の木の workflow が持たない起動のイベント
-- `make required-check-lint` で、互換の検査が線の Pull Request の gate から呼ばれ、線の検証から呼ばれないことを確かめる（決定50・51）。
+- Static Analysis (make repo-settings-check): the lists of `branches` /
+  `branches-ignore` in the trigger conditions of workflows and composite actions are generated from the declaration of decision 1. Expressions (`${{ }}` and the values of `if:`) do not compare
+  values that hold a branch name or ref (values under `github` and `inputs`, and values derived from them by functions or operators; the rule that tells them apart is held by the
+  check of make repo-settings-check) with strings not generated from the declaration. Anything that cannot be read as an expression
+  does not pass
+- Unit Test: the tools that read the declaration at run time (base-branch / release / repo-setup) follow inputs in which the declared branch names
+  were changed
+- Reconciliation check: no difference exists between the declaration and the actual state (decision 4)
+- Consistency check (make required-check-lint): each item of decision 19. Counts are matched in both directions (decisions 16-20 and 38)
+- Unit Test (scripts/release/ci-gate): the gate fails on each input of decision 18. Including when the declaration has zero entries or cannot be read, and when the set of
+  checks that must run cannot be determined
+- Unit Test (scripts/release/ci-gate and the judgment of whether a change concerns the removal): for each of the four ways of matching in decision 17,
+  confirm a change that concerns the removal and one that does not. Confirm the distance from a marker with the boundary pair of 3 and 4 lines.
+  Confirm that a change whose regions cannot be interpreted concerns the removal, and that the gate fails when the diff cannot be taken.
+- Unit Test (the queries of scripts/release/ci-gate): confirm an expected set of zero checks, a run not created within 5 minutes, a conclusion that is not success, the 60-minute timeout,
+  failure of a check that must not run, several runs and attempts of the same workflow (the latest attempt of the newest run is used), and the wait on the rate limit.
+  The runs API and the clock are replaced
+- Static Analysis (make check-triggers-check): the trigger conditions of each check's workflow match those generated from the declaration
+- Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. The target of the common ruleset
+  is the whole set of protected targets. For each deployment branch that has an env there is exactly one ruleset, and its required is
+  the generated list
+- Reconciliation check: for each ruleset, there is no difference between the declaration and the actual state. No ruleset absent from the declaration exists
+- Static Analysis: no bypass list exists in the declaration (decision 22)
+- Static Analysis: in the environment declaration, administrator bypass of protection is disabled (decisions 4 and 22)
+- Static Analysis (make repo-settings-check): approvers exist only on `<env>-ops-apply` and `<env>-ops-approve` of envs with approvers, as one element, the symbol `repository-owner`;
+  `<env>-ops-apply` of an env whose approval is the merge into the deployment branch has no approvers, and has no `<env>-ops-approve` declaration;
+  the paired apply environment of an approval environment is in the declaration, and the kind of deployment branch policy is the same (decision 49)
+- Reconciliation check (make repo-settings-drift): the set of approver IDs is exactly the one owner, and prevention of self-review is disabled. Other environments have
+  no approvers. It fails if the owner is not a personal account (decision 49; the Unit Test is scripts/repo/repo-settings)
+- Static Analysis: each setting decision 23 lists, and the requirement for review by a code owner, exist in the declaration, and the declared number of approvers is 1 or more (decision 21)
+- The required check `deploy-source-check-<destination>` for each destination, using the declaration and code of that destination's base commit, checks that the default branch is one of the declared lines, that the head is reachable from the default branch, and that the tree of the merge result matches the head's tree (decisions 31 and 35).
+- A Unit Test (`scripts/repo/repo-settings`) confirms that line verification runs of the head commit whose triggering event is not push, whose branch is not a line, whose workflow file differs, whose attempt is not the latest, whose conclusion is not success, whose line verification job was skipped or failed, or with zero runs, are none counted as success and fail, and that a page that cannot be read in full fails. It confirms that the confirmation after a promotion merge fails when a check with a required name comes from a file other than the expected workflow file. It confirms that the check of the declaration fails a deployment branch without an env (decisions 31 and 36).
+- A Unit Test (`scripts/release/promotion-order`) confirms, per predecessor, the second parent of the tip merge commit and the match of trees, exactly one apply run, completion of the latest attempt, and one success each of the jobs of both roots, and confirms that it succeeds when one predecessor holds and fails when none holds or the responses cannot be read in full. It includes runs of other commits, incomplete attempts, missing and duplicate jobs, zero and two or more runs, pages that cannot be read in full, the tip moving and re-runs during the judgment, a tip whose tree matches but which is not the second parent, and the cases where one predecessor cannot be read and the other holds and does not hold (decision 43).
+- `make repo-settings-check` confirms that only the prd deployment branch names predecessors, and that what it names are the develop and staging deployment branches (decision 43).
+- `make required-check-lint` confirms that the job of `deploy-source-check-prd` has `actions: read`, and starts the admission entry point unconditionally after the check of decision 31 (decision 43).
+- The consistency check between the declaration and workflows confirms that each destination's ruleset directly requires that destination's source check and plan, and that each context is reported only by the job of the corresponding destination. `make repo-settings-check` confirms that each required context has the GitHub Actions `integration_id` (decisions 34 and 35).
+- The Go tests of `scripts/release/promotion-lock` use fake GitHub REST responses to confirm the normal and recovery admissions, and the success and
+  failure of the check right before merge. They cover the tip updating during the judgment, a retry of the apply of the same commit, a stale success left after cancellation, an incomplete apply, a change of the target
+  Pull Request or head, and a mismatch of the five items of the approval, a start by someone other than the owner, and duplicate approvals. They confirm that responses with unfetched pages, a count
+  mismatch, a missing required field, or a next page pointing to another query fail as undeterminable (decisions 40 and 41)
+- `make oidc-job-lint` checks the dependency by which the admin plan job waits for the admission to succeed. Go tests confirm that the entry point of the check right before merge
+  (`merge-check` of `scripts/release/promotion-lock`) returns exit code 1 on a mismatch, 2 when undeterminable, and 0
+  only on success. Through make's `promotion-lock-merge-check`, every failure becomes make
+  exit code 2. That the merge script stops the merge on that exit code is not checked in this repository. What tests with fake responses can confirm is limited to the judgment and the control flow. For GitHub's real responses, that the approval run's
+  `display_title` matches the expanded `run-name`, and that `triggering_actor` represents the starter being judged, have not been confirmed
+  (decisions 40 and 41)
+- The required `plan-admin-identity` decides the required stages from the PR's promotion path. On a promotion to the management account, it fails if it cannot receive the lock. A normal promotion requires the evaluation of all rows of the preceding version and the permission check of the candidate; a recovery promotion requires checking a valid release and the permission check of the candidate without deferral. `ci-finish` checks that the required stages of each path succeeded, and treats a stage that did not run as a failure. `oidc-job-lint` detects a missing workflow step that hands over the lock. The run-time values and the success of the stages are checked by `plan-admin-identity`.
+- A Unit Test (`scripts/release/promotion-egress`) confirms that a candidate that removes the last allowance for a needed destination in the same change as the module, a candidate that removes an allowance after the tip's apply failed, was skipped, or succeeded for only one root, and a candidate that keeps the type but removes only the region (both the block's region and the provider's region) fail, and that a candidate that removes an unneeded allowance after that root's success succeeds. It includes the chain from a successful starting point through a failure in the first stage, a failure of a fix that keeps the allowance, a rejection of the second stage, and a success of the second stage after that root's success. It includes that zero and two or more apply runs, pages that cannot be read in full, duplicate and missing jobs, drift of the tip and base from before the judgment, the tip moving and re-runs during the judgment, unreadable trees and declarations, zero roots, jobs, types or destinations, a candidate where the apply job does not resolve, and a non-success on a baseline tree not in a form that starts the admission, fail. It includes that even with records of both a prd predecessor's success and an admin recovery approval, the condition is not relaxed without the destination root's success. It includes that the cases where another open Pull Request with the same destination (drafts included) exists, where the target is not in the list, where the target's current head differs, and where the list has a next page fail, and that the tip moving after the list is read fails on the re-read (decisions 46 and 47).
+- `make required-check-lint` confirms that, for each deployment branch that has an env, the job of `deploy-source-check-<destination>` has `actions: read` and `pull-requests: read`, and starts this admission's entry point unconditionally after the check of decision 31 and the admissions of decisions 40 and 43. `make oidc-job-lint` confirms that the `run:` of the admission job the admin plan job waits for is limited to the entry points of decisions 31, 40 and 46 (decision 46).
+- The Unit Tests of `scripts/release/promotion-egress`, `scripts/release/promotion-order` and `scripts/release/promotion-lock` confirm the following (decision 50).
+  - The admission's reading entry point goes through the same extraction and reading as the admission, and fails on the following.
+    - A CI entry point of a kind absent from the registry
+    - A `ci-` target not named as a non-entry point
+    - A mismatch between the archive and the tree
+    - A SHA that is not a commit
+  - The contract of the names the admission looks for and the output keys matches how the admission's implementation looks for them.
+- The Unit Test of `scripts/repo/repo-settings` confirms that the contract of the line verification's workflow, triggering event and job that the source check (decision 31) looks for matches how the source check's implementation looks for them (decision 50).
+- The Unit Test of the compatibility check confirms that the following fail.
+  - Zero targets
+  - A mismatch in the declared set
+  - A tip that cannot be built
+  - A tip without the entry point
+  - Jobs, artifacts, run-names and output keys absent from the merge result's tree, triggering events the workflows of the merge result's tree do not have, and make entry points absent from that tip's Makefile
+- `make required-check-lint` confirms that the compatibility check is called from the gate of Pull Requests into a line, and not from the line verification (decisions 50 and 51).
 
-## 影響
+## Consequences
 
-- 保護設定の変更は、宣言の変更とその適用として行われる。管理画面での変更は、次に突合の検査を走らせたときに差分として現れる。
-- AWS側の事情でPull Requestがマージできない時間帯が生じ得る（決定14）。
-- commit message の形式は検査の設定ファイルが持ち、ADRは関与しない。
-- 宣言を変える Pull Request は、merge の後に管理者が適用する手順を残す（決定30）。
-- 線への merge のたびに、線の検証が全検査を1回走らせる。
-- 昇格の Pull Request は、線の検証が終わるまで merge できない。
-- ruleset の適用は複数になり、適用と突合は ruleset ごとに行う。
-- gate の定義が壊れると、すべての Pull Request の merge が止まる（決定18）。
-- prd の昇格は、develop か staging の apply の完了を待つ。
-- 要る宛先の最後の許可を外す昇格は、受付が読んだ先頭の木がその宛先を要らなくなり、その先頭のその root の apply の成功を確かめられるまで、受付を通らない。
-- egress の宣言の書き方と意味・workflow の job の形・CI の入口の形を変える変更は、読み手を先に各デプロイブランチへ昇格してから使う。順を逆にした変更は、線へ入る Pull Request の段階で互換の検査が落とす（決定50・52）。
-- 線へ入る Pull Request の互換の検査の結果は、デプロイブランチの先頭が動くと変わりうる。緑の後に先頭が受付のコードを戻した場合は、昇格の受付が止める（決定31・46）。
-- 受付を起動する形でない先頭の apply が失敗している env では、受付を足す変更そのものを昇格できない。先に apply を成功させる。
-- 同じデプロイブランチを宛先とする Pull Request が2件以上 open な間は、どれも受付を通らない。残す1件を決め、ほかを閉じた後に、その1件を開き直して受付と plan を取り直す。
+- Changes to protection settings are made as changes to the declaration and their apply. A change in the admin console appears as a difference the next time the reconciliation check is run.
+- There can be periods when Pull Requests cannot be merged because of circumstances on the AWS side (decision 14).
+- The format of commit messages is held by the check's configuration file, and ADRs are not involved.
+- A Pull Request that changes the declaration leaves a procedure for the administrator to apply it after the merge (decision 30).
+- Each merge into a line makes the line verification run all checks once.
+- A promotion Pull Request cannot be merged until the line verification finishes.
+- Ruleset applies become several, and apply and reconciliation are done per ruleset.
+- When the gate's definition breaks, merge stops for every Pull Request (decision 18).
+- Promotion to prd waits for the completion of the apply of develop or staging.
+- A promotion that removes the last allowance for a needed destination does not pass the admission until the tip's tree the admission read no longer needs that destination, and the success of that tip's apply of that root can be confirmed.
+- A change that alters how egress declarations are written and what they mean, the shape of workflow jobs, or the shape of CI entry points is used only after its readers are first promoted to each deployment branch. A change made in the reverse order is failed by the compatibility check at the stage of the Pull Request into the line (decisions 50 and 52).
+- The result of the compatibility check of a Pull Request into a line can change when the tip of a deployment branch moves. If a tip rolls back the admission's code after a green, the promotion admission stops it (decisions 31 and 46).
+- In an env whose tip, not in a form that starts the admission, has a failed apply, the change that adds the admission itself cannot be promoted. Make the apply succeed first.
+- While two or more Pull Requests with the same deployment branch as their destination are open, none passes the admission. Decide the one to keep, close the others, then reopen that one to take the admission and the plan again.
 
-## 見直し条件
+## Conditions for revisiting
 
-- planの赤が、変更の外の理由で恒常的に発生するようになった場合（決定15）
-- メンテナの人数が変わり、承認者数の要件を見直す場合
-- 報告されなかった context の扱いが、ホスティングサービス側で変更された場合
-- 分岐のパターンを読む側が増え、単一の宣言では表現しきれなくなった場合
-- workflow_run の job か、API で付けた status が必須の判定に数えられると文書化された場合
-- merge queue か workflows の規則が、このリポジトリで使えるようになった場合
-- 報告した workflow を区別できる `integration_id` の手段が得られた場合
-- 線の ruleset の gate が待つ plan の数が増え、待ちが長くなった場合
-- develop と staging のどちらの構成も prd と分かれ、先行の apply の成功が prd の apply の見込みを示さなくなったとき（決定43）
-- apply が root ごとの成功を、受付が読める記録として残すようになったとき（決定46 の証拠の読み方）
+- When red plans come to occur permanently for reasons outside the change (decision 15)
+- When the number of maintainers changes and the requirement on the number of approvers is revisited
+- When the hosting service changes how contexts that were not reported are handled
+- When the readers of branch patterns increase and a single declaration can no longer express them
+- When it is documented that workflow_run jobs or statuses attached through the API are counted in the required judgment
+- When merge queues or the `workflows` rule become available in this repository
+- When a means of `integration_id` that can distinguish the reporting workflow becomes available
+- When the number of plans the line ruleset's gate waits for increases and the wait becomes long
+- When the configurations of both develop and staging diverge from prd, and the success of a predecessor's apply no longer indicates the prospects of prd's apply (decision 43)
+- When apply comes to leave each root's success as a record the admission can read (how decision 46 reads the evidence)

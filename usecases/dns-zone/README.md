@@ -1,161 +1,161 @@
 # dns-zone
 
-各環境のアカウント（dev・stg・prd）に、その環境の公開の Route 53 Hosted Zone を1つ持つユースケース。prd の zone は登録したドメインの apex で、dev と stg の zone へ委任する。record は、それが指す先を持つユースケースが書く。アプリケーションの有無に関わらずアカウントに置く層である（[dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)）。
+A use case that owns one public Route 53 Hosted Zone for each environment account (dev, stg, prd). The prd zone is the apex of the registered domain and delegates to the dev and stg zones. Records are written by the use case that owns what they point to. It is a layer placed in the account regardless of whether an application exists ([dns-zone/ADR-0001](docs/adr/0001-one-zone-per-environment-account.md)).
 
-## 解決する問題
+## Problem solved
 
-公開面を持つユースケース（`static-web`、`public-api-alb` など）は、環境ごとの名前を同じ zone に書く。zone の持ち主が record を書くユースケースの1つだと、そのユースケースの destroy で zone が消え、親に残った委任の NS が宙に浮く（dangling delegation。subdomain takeover の経路）。zone を作り直すと name server が変わり、親の委任と食い違う。このユースケースが zone と委任を1つの持ち主として持ち、zone の置換と削除を止め、他のユースケースへは識別子で渡す。
+Use cases with a public surface (`static-web`, `public-api-alb`, and so on) write per-environment names into the same zone. If the zone's owner is one of the use cases that write records, destroying that use case removes the zone, and the delegation NS left in the parent dangles (dangling delegation, a path to subdomain takeover). Recreating the zone changes the name servers, which then disagree with the parent's delegation. This use case owns the zone and the delegation as a single owner, stops replacement and deletion of the zone, and passes it to other use cases by identifier.
 
-## 実行形態とネットワーク境界
+## Execution form and network boundary
 
-- AWS の上で動く処理は無い。資源は Terraform が作る
-- zone は公開の zone だけで、VPC を持たない。private zone（`vpc`）と VPC の関連付けを持たない
-- 公開の DNS への応答は Route 53 の権威サーバが行う。zone は DNSSEC で署名する（[dns-zone/ADR-0302](docs/adr/0302-dnssec-with-own-key.md)）
-- us-east-1 に置く資源（クエリログの Log Group と鍵、resource policy、DNSSEC の鍵、DNSSEC の alarm）は、Route 53 がその region にしか受けないためである。通信の経路ではない（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）
+- No processing runs on AWS. Terraform creates the resources
+- The zone is public only and has no VPC. It does not own private zones (`vpc`) or VPC associations
+- Route 53 authoritative servers answer public DNS. The zone is signed with DNSSEC ([dns-zone/ADR-0302](docs/adr/0302-dnssec-with-own-key.md))
+- Resources placed in us-east-1 (the query log Log Group and key, the resource policy, the DNSSEC key, the DNSSEC alarms) are there because Route 53 accepts them only in that region. It is not a communication path ([dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md))
 
-## 公開契約
+## Public contract
 
-| 入力 | 型 | 意味 |
+| Input | Type | Meaning |
 | --- | --- | --- |
-| `project` | `string`（英小文字と数字、42文字以内） | 名前の先頭の token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
-| `env` | `dev` / `stg` / `prd` | zone を置くアカウントの env の token。prd の zone は `apex_domain`、ほかは `<env>.<apex_domain>` |
-| `apex_domain` | `string`（小文字の FQDN、末尾のドットを持たない、240文字以内） | 登録したドメインの apex。登録は人の手順（[`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)） |
-| `delegations` | `map(object({ name_servers = list(string), ds_record = optional(string) }))` | prd の zone から dev・stg の zone へ委任する値。key は `dev` か `stg`。`name_servers` は子の zone の出力 `name_servers`（Route 53 の name server を重ねずに4つ）、`ds_record` は子の zone の出力 `ds_record`（`<key tag> 13 2 <digest>`）。prd のほかは空の map を渡す（渡すと plan で落ちる） |
-| `query_log_retention_days` | `number` | 公開 DNS のクエリログを残す日数。365 以上の、CloudWatch Logs が受ける値 |
-| `query_log_deletion_protection` | `bool` | クエリログの Log Group の削除を拒むか |
-| `notify_topic_arn` | `string`（us-east-1 の SNS の Topic の ARN） | DNSSEC の alarm の通知先。同じアカウントの us-east-1 の Topic（#421） |
+| `project` | `string` (lowercase letters and digits, up to 42 characters) | The leading token of names. It does not contain a cloud-kind name (`cloud_words` of `modules/project-token`) even as a part ([ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)) |
+| `env` | `dev` / `stg` / `prd` | The env token of the account where the zone is placed. The prd zone is `apex_domain`; the others are `<env>.<apex_domain>` |
+| `apex_domain` | `string` (lowercase FQDN, no trailing dot, up to 240 characters) | The apex of the registered domain. Registration is a human procedure ([`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)) |
+| `delegations` | `map(object({ name_servers = list(string), ds_record = optional(string) }))` | Values for delegating from the prd zone to the dev and stg zones. The key is `dev` or `stg`. `name_servers` is the child zone's output `name_servers` (four Route 53 name servers without duplicates), and `ds_record` is the child zone's output `ds_record` (`<key tag> 13 2 <digest>`). Environments other than prd pass an empty map (passing values fails at plan) |
+| `query_log_retention_days` | `number` | The number of days to keep the public DNS query log. A value of 365 or more that CloudWatch Logs accepts |
+| `query_log_deletion_protection` | `bool` | Whether to refuse deletion of the query log Log Group |
+| `notify_topic_arn` | `string` (ARN of an SNS Topic in us-east-1) | The notification target of the DNSSEC alarms. A Topic in us-east-1 of the same account (#421) |
 
-どの入力も既定値を持たない。
+No input has a default value.
 
-| 出力 | 使う側 |
+| Output | Consumer |
 | --- | --- |
-| `zone_id` | record を書くユースケース（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) 決定2） |
-| `zone_arn` | record を書く role の権限の Resource（`deployment-identity`） |
-| `zone_name` | record を書くユースケースと、record を書く権限の名前の絞り込み。末尾のドットを持たない |
-| `name_servers` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |
-| `ds_record` | dev・stg では prd の `delegations`、prd ではドメインの registrar（人が写す） |
-| `query_log_group_arn` | ログの所在（us-east-1。末尾の `:*` を持たない） |
+| `zone_id` | Use cases that write records ([dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md) decision 2) |
+| `zone_arn` | The Resource of the permissions of the role that writes records (`deployment-identity`) |
+| `zone_name` | Use cases that write records, and the name narrowing of the permission to write records. It has no trailing dot |
+| `name_servers` | `delegations` of prd for dev and stg; the domain's registrar for prd (copied by a human) |
+| `ds_record` | `delegations` of prd for dev and stg; the domain's registrar for prd (copied by a human) |
+| `query_log_group_arn` | Log location (us-east-1, no trailing `:*`) |
 
-- ログの所在: 公開 DNS のクエリログは `query_log_group_arn`（`/aws/route53/<zone の名前>`）。API の呼び出しの記録は CloudTrail が持つ
-- 基盤系アラームの通知先 Topic ARN: `notify_topic_arn` で受ける。us-east-1 の Topic を出す変更は #421
+- Log location: the public DNS query log is `query_log_group_arn` (`/aws/route53/<zone name>`). CloudTrail holds the record of API calls
+- Notification Topic ARN for infrastructure alarms: received through `notify_topic_arn`. The change that outputs the us-east-1 Topic is #421
 
-## 持つもの
+## What it owns
 
-| 構成 | 中身 |
+| Component | Contents |
 | --- | --- |
-| `internal/zone` | 公開の Hosted Zone（`force_destroy = false`、`enable_accelerated_recovery = false`）、クエリログの設定、KSK（`ACTIVE`）と DNSSEC の署名、委任の NS（TTL 3600）と DS（TTL 300）、DNSSEC の2つの alarm（`DNSSECInternalFailure`・`DNSSECKeySigningKeysNeedingAction`、us-east-1） |
-| `internal/query-log` | クエリログの鍵（対称鍵、alias `<project>-<env>-dns-query-logs`）と Key Policy、Log Group（`/aws/route53/<zone の名前>`、class `STANDARD`）、アカウント単位の resource policy（`<project>-<env>-dns-query-logs`）。すべて us-east-1 |
-| `internal/dnssec-key` | KSK の鍵（`ECC_NIST_P256`・`SIGN_VERIFY`、us-east-1、alias `<project>-<env>-dns-dnssec`）と Key Policy |
+| `internal/zone` | The public Hosted Zone (`force_destroy = false`, `enable_accelerated_recovery = false`), the query log configuration, the KSK (`ACTIVE`) and DNSSEC signing, the delegation NS (TTL 3600) and DS (TTL 300), and the two DNSSEC alarms (`DNSSECInternalFailure`, `DNSSECKeySigningKeysNeedingAction`, us-east-1) |
+| `internal/query-log` | The query log key (symmetric key, alias `<project>-<env>-dns-query-logs`) and its Key Policy, the Log Group (`/aws/route53/<zone name>`, class `STANDARD`), and the account-level resource policy (`<project>-<env>-dns-query-logs`). All in us-east-1 |
+| `internal/dnssec-key` | The KSK key (`ECC_NIST_P256`, `SIGN_VERIFY`, us-east-1, alias `<project>-<env>-dns-dnssec`) and its Key Policy |
 
-## まだ持たないもの
+## What it does not own yet
 
-| まだ持たないもの | 足す変更 |
+| Not owned yet | Change that adds it |
 | --- | --- |
-| zone の control plane の accelerated recovery | prd の zone の変更の可用性を要件にしたとき。型付きの bool として足す（[dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)） |
-| record set protection（apex の NS・SOA の変更の保護） | AWS Provider が resource を持ったとき |
-| Resource ごとの resource policy（`resource_arn`）でのクエリログの許可 | Route 53 がその形を受けることを、AWS の文書か実環境で確かめたとき（[dns-zone/ADR-0301](docs/adr/0301-query-logging-in-us-east-1.md)） |
+| Accelerated recovery of the zone's control plane | When availability of changes to the prd zone becomes a requirement. Added as a typed bool ([dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)) |
+| Record set protection (protection against changes to the apex NS and SOA) | When the AWS Provider has a resource for it |
+| Allowing the query log through a per-Resource resource policy (`resource_arn`) | When it is confirmed through AWS documentation or a real environment that Route 53 accepts that form ([dns-zone/ADR-0301](docs/adr/0301-query-logging-in-us-east-1.md)) |
 
 ## supported / unsupported
 
-| 区分 | 項目 |
+| Category | Item |
 | --- | --- |
-| supported | 各環境のアカウントに公開の zone を1つ。prd が apex で、dev と stg へ委任する。DNSSEC の署名とクエリログ |
-| unsupported | NS と DS のほかの record をこのユースケースが書くこと。record は指す先を持つユースケースが書く（[dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md)） |
-| unsupported | zone の record をすべて排他に持つこと（`aws_route53_records_exclusive`）。他のユースケースの record を消す |
-| unsupported | private zone と VPC の関連付け、Route 53 Resolver |
-| unsupported | 孫の委任（dev・stg の zone のさらに下の zone）と、prd のほかの zone からの委任 |
-| unsupported | 別のアカウントの state・provider・role を使った委任の書き込み（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定18）。値は人が env の値へ写す（[dns-zone/ADR-0101](docs/adr/0101-delegation-values-passed-by-input.md)） |
-| unsupported | reusable delegation set、ドメインの登録（Route 53 Domains）、health check と failover の record |
-| unsupported | DNSSEC を使わない zone、クエリログを持たない zone |
-| unsupported | AWS Shield Advanced の zone への適用。アカウントか組織の単位で結ぶ有償の契約で、zone ごとに決めない |
-| unsupported | 国際化ドメイン名の TLD（`xn--` で始まる TLD）。`apex_domain` は英小文字の TLD だけを受ける |
+| supported | One public zone in each environment account. prd is the apex and delegates to dev and stg. DNSSEC signing and the query log |
+| unsupported | This use case writing records other than NS and DS. Records are written by the use case that owns what they point to ([dns-zone/ADR-0102](docs/adr/0102-records-written-by-target-owner.md)) |
+| unsupported | Owning all records of the zone exclusively (`aws_route53_records_exclusive`). It deletes other use cases' records |
+| unsupported | Private zones and VPC associations, Route 53 Resolver |
+| unsupported | Grandchild delegation (zones further below the dev and stg zones), and delegation from zones other than prd |
+| unsupported | Writing delegations using another account's state, provider or role ([ADR-0301](../../docs/adr/0301-least-privilege-policy.md) decision 18). A human copies the values into the env values ([dns-zone/ADR-0101](docs/adr/0101-delegation-values-passed-by-input.md)) |
+| unsupported | Reusable delegation sets, domain registration (Route 53 Domains), health checks and failover records |
+| unsupported | Zones without DNSSEC, zones without a query log |
+| unsupported | Applying AWS Shield Advanced to the zone. It is a paid contract made at the account or organization level and is not decided per zone |
+| unsupported | Internationalized domain name TLDs (TLDs starting with `xn--`). `apex_domain` accepts only TLDs of lowercase letters |
 
-## 所有者
+## Owners
 
-| 資源 | 持ち主 |
+| Resource | Owner |
 | --- | --- |
-| zone、委任の NS と DS、クエリログの設定と Log Group と鍵、DNSSEC の鍵と KSK と署名、DNSSEC の alarm | このユースケース |
-| us-east-1 のアカウント単位の CloudWatch Logs の resource policy の枠（リージョンに10個まで）のうち1つ | このユースケース。同じ region に policy を足すユースケースは、この1つを数に入れる |
-| NS と DS のほかの record | その record が指す先を持つユースケース |
-| record を書く role の権限（`route53:ChangeResourceRecordSets` の名前の絞り込み） | `deployment-identity`（#814） |
-| ドメインの登録、registrar の NS と DS、KSK の rotation | 人（[`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)） |
-| 通知先の us-east-1 の Topic | `ops-notification`（#421） |
+| The zone, the delegation NS and DS, the query log configuration, Log Group and key, the DNSSEC key, KSK and signing, the DNSSEC alarms | This use case |
+| One of the account-level CloudWatch Logs resource policy slots in us-east-1 (up to 10 per region) | This use case. A use case that adds a policy in the same region counts this one |
+| Records other than NS and DS | The use case that owns what the record points to |
+| Permissions of the role that writes records (name narrowing of `route53:ChangeResourceRecordSets`) | `deployment-identity` (#814) |
+| Domain registration, the registrar's NS and DS, KSK rotation | Humans ([`docs/setup/dns-zone.md`](../../docs/setup/dns-zone.md)) |
+| The notification Topic in us-east-1 | `ops-notification` (#421) |
 
-## 依存するユースケースと判断 Issue
+## Dependent use cases and decision Issues
 
-- 依存するユースケース: `ops-notification`（us-east-1 の Topic。#421）。それまで env へ配線できない
-- 判断: #94（共有基盤の持ち主、Route 53 の論点）、#98（常駐層の完了条件）
+- Dependent use case: `ops-notification` (the us-east-1 Topic, #421). Until then, it cannot be wired into an env
+- Decisions: #94 (owner of shared infrastructure, the Route 53 topic), #98 (completion criteria of the resident layer)
 
-## record を書くユースケースへの契約
+## Contract for use cases that write records
 
-- record は `zone_name` の下の名前だけに書く。apex（`zone_name` そのもの）、NS、DS、SOA を書かない
-- record を書く role の `route53:ChangeResourceRecordSets` は、`ForAllValues:StringEquals` か `ForAllValues:StringLike` の `route53:ChangeResourceRecordSetsNormalizedRecordNames` で、そのユースケースが書く名前に限る（Route 53 Developer Guide「[Using IAM policy conditions for fine-grained access control](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html)」）。名前は小文字で末尾のドットを持たず、`*` は `\052` と書く。Deny ではなく Allow で絞る。Policy での検査は、その Allow を足す `deployment-identity` の変更が持つ（#814）
-- record を、指す先と同じユースケースに置き、指す先と一緒に destroy する
+- Write records only for names under `zone_name`. Do not write the apex (`zone_name` itself), NS, DS or SOA
+- Limit `route53:ChangeResourceRecordSets` of the role that writes records to the names that use case writes, with `route53:ChangeResourceRecordSetsNormalizedRecordNames` under `ForAllValues:StringEquals` or `ForAllValues:StringLike` (Route 53 Developer Guide "[Using IAM policy conditions for fine-grained access control](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html)"). Names are lowercase with no trailing dot, and `*` is written as `\052`. Narrow with Allow, not Deny. The Policy check is owned by the `deployment-identity` change that adds that Allow (#814)
+- Place a record in the same use case as what it points to, and destroy it together with that target
 
-## 検証方法
+## Verification
 
-| 層 | 道具 | 何を見るか |
+| Layer | Tool | What it checks |
 | --- | --- | --- |
-| Unit | `internal/*/tests/`、`tests/composition.tftest.hcl` | zone の名前の導出、`force_destroy` と accelerated recovery の固定、委任の NS と DS の名前・型・TTL、DNSSEC の鍵の種別と region と Key Policy、クエリログの Log Group の名前と resource policy と、保持日数と削除の保護が Log Group に届くこと、alarm の metric と region と通知先、prd のほかの環境が委任を持てないこと（`tests/composition.tftest.hcl`） |
-| Contract | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` | 出力の配線、入力の許容値 |
-| Policy | `conftest/plan/dns_zone.rego` と `conftest/plan/stateful_protection.rego`（入力は `reference/tests/policy-input.tftest.hcl` の plan） | 下の表 |
-| Integration / E2E | 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)） | 下の「保証しないもの」の各項 |
+| Unit | `internal/*/tests/`, `tests/composition.tftest.hcl` | Derivation of the zone name, fixing of `force_destroy` and accelerated recovery, the name, type and TTL of the delegation NS and DS, the DNSSEC key's kind, region and Key Policy, the query log Log Group's name and resource policy and that the retention period and deletion protection reach the Log Group, the alarms' metric, region and notification target, and that environments other than prd cannot have delegations (`tests/composition.tftest.hcl`) |
+| Contract | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` | Output wiring, allowed input values |
+| Policy | `conftest/plan/dns_zone.rego` and `conftest/plan/stateful_protection.rego` (input is the plan of `reference/tests/policy-input.tftest.hcl`) | The table below |
+| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | Each item of "What it does not guarantee" below |
 
-| Policy | 何を見るか |
+| Policy | What it checks |
 | --- | --- |
-| `PLAN-STATE-*` | zone・KSK・DNSSEC の署名の置換・削除・管理からの除外を、root の許可の宣言が無い限り止める（[dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)） |
-| `PLAN-DNS-00` | 宣言の形と、宣言した address が宣言どおりの型で入力にあり、alarm と委任の NS・DS の record が宣言した件数であること |
-| `PLAN-DNS-01` | zone の `force_destroy` と accelerated recovery が明示の `false` |
-| `PLAN-DNS-02` | クエリログが、宣言した鍵で暗号化した保持 365 日以上の Log Group を指し、Log Group・その鍵・resource policy が us-east-1 にあり、resource policy が Route 53 にその Log Group だけを許すこと |
-| `PLAN-DNS-03` | DNSSEC の鍵の種別・region・Key Policy と、KSK が宣言した鍵を使うこと |
-| `PLAN-DNS-04` | KSK と署名が有効で、DNSSEC の2つの alarm が us-east-1 にあること |
-| `PLAN-DNS-05` | このユースケースの record が NS か DS で、名前が zone の apex でなく、zone の名前の下の DNS のラベル（各63字以下）だけでできていて、全体が253字以下で、`*` と `\052` を含まないこと |
-| `PLAN-DNS-06` | ユースケースの下に宣言の外の型が無いこと |
+| `PLAN-STATE-*` | Stops replacement, deletion and removal from management of the zone, the KSK and DNSSEC signing unless the root declares permission ([dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)) |
+| `PLAN-DNS-00` | The shape of the declaration, that each declared address is in the input with the declared type, and that the alarms and the delegation NS and DS records are of the declared count |
+| `PLAN-DNS-01` | The zone's `force_destroy` and accelerated recovery are explicit `false` |
+| `PLAN-DNS-02` | The query log points to a Log Group encrypted with the declared key with retention of 365 days or more, the Log Group, its key and the resource policy are in us-east-1, and the resource policy allows only that Log Group to Route 53 |
+| `PLAN-DNS-03` | The DNSSEC key's kind, region and Key Policy, and that the KSK uses the declared key |
+| `PLAN-DNS-04` | The KSK and signing are enabled, and the two DNSSEC alarms are in us-east-1 |
+| `PLAN-DNS-05` | This use case's records are NS or DS, their names are not the zone apex, consist only of DNS labels (each 63 characters or fewer) under the zone name, are 253 characters or fewer in total, and contain neither `*` nor `\052` |
+| `PLAN-DNS-06` | No type outside the declaration exists under the use case |
 
-## 保証しないもの
+## What it does not guarantee
 
-- 実際の AWS での作成と破棄。この変更の時点で、このユースケースを呼ぶ env の root が無い（dev・stg・prd の workload root は在るが呼ばない。配線は #814）
-- Route 53 が、鍵で暗号化した Log Group と、Resource を1つの Log Group に絞った resource policy と `aws:SourceAccount` の条件を受けて、クエリログを書けること
-- DNSSEC の Key Policy の2つの文に `aws:SourceAccount` を置いても、KSK の作成と署名が通ること。KSK を作る role に鍵の権限が要らないこと（AWS の文書は要求を書いていない）
-- CloudWatch の alarm が us-east-1 の Topic へ通知できること（#421）
-- 帯域外の変更（別の手段で足した record、親の委任の書き換え）が次の plan の差分に出ること。このユースケースが持たない record は plan に出ない
-- prd の `delegations` が、子の zone の実際の name server と DS と一致すること。別のアカウントの値で、plan に出ない。zone の置換を止めることで食い違う契機を塞ぐが、許可の宣言を通した置換の後の写し直しは手順が持つ
-- registrar の NS と DS が prd の zone と一致すること、KSK の rotation、DS の不整合からの復旧（人の手順）
-- クエリログがすべての DNS の問い合わせを記録すること。resolver の cache が答えた問い合わせは Route 53 に届かない
-- Policy が掛かるのは reference の plan だけである。env の plan に掛けるかは env への配線（#814）で決める
-- `aws_route53_zone` の `name` の変更が置換になること（Provider の挙動）。置換になれば `PLAN-STATE-*` が止める
+- Creation and destruction in real AWS. At the time of this change, no env root calls this use case (the dev, stg and prd workload roots exist but do not call it; wiring is #814)
+- That Route 53 can write the query log, given a Log Group encrypted with a key, a resource policy whose Resource is narrowed to one Log Group, and an `aws:SourceAccount` condition
+- That KSK creation and signing succeed even with `aws:SourceAccount` placed in the two statements of the DNSSEC Key Policy. That the role creating the KSK needs no key permissions (the AWS documentation does not state a requirement)
+- That the CloudWatch alarms can notify the us-east-1 Topic (#421)
+- That out-of-band changes (records added by other means, rewriting of the parent's delegation) appear in the next plan's diff. Records this use case does not own do not appear in the plan
+- That prd's `delegations` match the child zones' actual name servers and DS. They are values of another account and do not appear in the plan. Stopping zone replacement closes the trigger for disagreement, but re-copying after a replacement through a permission declaration is owned by the procedure
+- That the registrar's NS and DS match the prd zone, KSK rotation, recovery from DS inconsistency (human procedures)
+- That the query log records every DNS query. Queries answered by a resolver cache do not reach Route 53
+- Policy applies only to the reference plan. Whether it applies to the env plan is decided by wiring into the env (#814)
+- That a change to `name` of `aws_route53_zone` becomes a replacement (Provider behavior). If it becomes a replacement, `PLAN-STATE-*` stops it
 
-## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
+## Official implementation reference ([ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) decision 7 and 8)
 
-参照日: 2026-11-20
+Reference date: 2026-11-20
 
-- AWS が publisher の Route 53 の Hosted Zone の Terraform module は Terraform Registry に無い（AWS と HashiCorp が publisher の Route 53 の module は Application Recovery Controller の `aws-ia/route53-recovery-controller` だけ）
-- AWS Provider v6.73.0 の `aws_route53_zone`・`aws_route53_query_log`・`aws_route53_key_signing_key`・`aws_route53_hosted_zone_dnssec`・`aws_route53_record`・`aws_cloudwatch_log_resource_policy` の文書
-- Route 53 Developer Guide（[Protecting against dangling delegation records](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/protection-from-dangling-dns.html)、[Using IAM policy conditions](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html)、[Public DNS query logging](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/query-logs.html)、[Configuring DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec.html)、[Enabling DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-enable-signing.html)、[Disabling DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-disable.html)、[Working with customer managed keys for DNSSEC](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-cmk-requirements.html)、[Identity and access management](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/access-control-managing-permissions.html)、[Best practices for Amazon Route 53 DNS](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/best-practices-dns.html)、[Accelerated recovery](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/accelerated-recovery.html)）
-- AWS Security Hub の Route 53 のコントロール（[Route53.1・Route53.2](https://docs.aws.amazon.com/securityhub/latest/userguide/route53-controls.html)）と KMS のコントロール（[KMS.3・KMS.4](https://docs.aws.amazon.com/securityhub/latest/userguide/kms-controls.html)）
-- CIS AWS Foundations Benchmark（Security Hub の v5.0.0・v3.0.0・v1.4.0・v1.2.0）。Route 53 の項目は無い
-- AWS Well-Architected と AWS SRA の Route 53 に固有の項目は確認していない
+- No Terraform module for Route 53 Hosted Zones with AWS as publisher exists in the Terraform Registry (the only Route 53 module with AWS or HashiCorp as publisher is `aws-ia/route53-recovery-controller` for Application Recovery Controller)
+- AWS Provider v6.73.0 documentation of `aws_route53_zone`, `aws_route53_query_log`, `aws_route53_key_signing_key`, `aws_route53_hosted_zone_dnssec`, `aws_route53_record` and `aws_cloudwatch_log_resource_policy`
+- Route 53 Developer Guide ([Protecting against dangling delegation records](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/protection-from-dangling-dns.html), [Using IAM policy conditions](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/specifying-conditions-route53.html), [Public DNS query logging](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/query-logs.html), [Configuring DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec.html), [Enabling DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-enable-signing.html), [Disabling DNSSEC signing](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-disable.html), [Working with customer managed keys for DNSSEC](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec-cmk-requirements.html), [Identity and access management](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/access-control-managing-permissions.html), [Best practices for Amazon Route 53 DNS](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/best-practices-dns.html), [Accelerated recovery](https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/accelerated-recovery.html))
+- AWS Security Hub Route 53 controls ([Route53.1 and Route53.2](https://docs.aws.amazon.com/securityhub/latest/userguide/route53-controls.html)) and KMS controls ([KMS.3 and KMS.4](https://docs.aws.amazon.com/securityhub/latest/userguide/kms-controls.html))
+- CIS AWS Foundations Benchmark (Security Hub v5.0.0, v3.0.0, v1.4.0, v1.2.0). It has no Route 53 items
+- Route 53-specific items of AWS Well-Architected and AWS SRA were not checked
 
-採用した知見:
+Adopted findings:
 
-- 公開の zone のクエリログ（Route53.2）。Log Group は us-east-1 に置き、resource policy は Route 53 にその Log Group だけを許す
-- 委任の NS を子の zone の name server と一致させ、子の zone を作る前に親へ NS を書かない（dangling delegation）。zone の置換を止める
-- DNSSEC を dangling delegation への追加の防御として有効にし、2つの metric に alarm を置く。DS の TTL を短く始める。無効にするときは DS を先に外す
-- 委任は直近の親からだけ行い、委任の NS の TTL を長めにする（Best practices）
-- record を書く権限を Normalized record names の条件で絞り、Allow で書く。zone の操作を record の書き手に与えない
+- Query logging for public zones (Route53.2). The Log Group is placed in us-east-1, and the resource policy allows only that Log Group to Route 53
+- Make the delegation NS match the child zone's name servers, and do not write the NS to the parent before the child zone is created (dangling delegation). Stop zone replacement
+- Enable DNSSEC as an additional defense against dangling delegation, and place alarms on the two metrics. Start the DS TTL short. When disabling, remove the DS first
+- Delegate only from the immediate parent, and make the TTL of the delegation NS longer (Best practices)
+- Narrow the permission to write records with the Normalized record names condition, and write it as Allow. Do not give zone operations to record writers
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- Route53.1（health check の tag）: health check を持たない
-- reusable delegation set: zone の置換を止める方が宙づりの窓を作らない（[dns-zone/ADR-0101](docs/adr/0101-delegation-values-passed-by-input.md)）
-- accelerated recovery: 可用性の要件に属し、有効な間は zone を削除できない（[dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md)）
-- record set protection: AWS Provider に resource が無い
-- Provider の例の、Key Policy でアカウントの root に `kms:*` を許す形: 暗号操作を IAM の委任に載せない（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定12）
+- Route53.1 (health check tags): it does not own health checks
+- Reusable delegation sets: stopping zone replacement does not create a dangling window ([dns-zone/ADR-0101](docs/adr/0101-delegation-values-passed-by-input.md))
+- Accelerated recovery: it belongs to availability requirements, and the zone cannot be deleted while it is enabled ([dns-zone/ADR-0201](docs/adr/0201-zone-replacement-and-deletion-stopped.md))
+- Record set protection: the AWS Provider has no resource for it
+- The form in the Provider example that allows `kms:*` to the account root in the Key Policy: cryptographic operations are not placed on IAM delegation ([ADR-0301](../../docs/adr/0301-least-privilege-policy.md) decision 12)
 
-## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
+## Deviations from official recommendations ([ADR-0207](../../docs/adr/0207-default-value-policy.md) decision 11)
 
-- **KMS.4（鍵の自動 rotation）が DNSSEC の鍵に Finding を出す場合。** 非対称の鍵は自動 rotation を持てない。外れる推奨は KMS.4、理由は鍵の種別が Route 53 の要件（`ECC_NIST_P256`）で決まること、影響は鍵の rotation を人の手順（KSK の rotation）が持つこと、代替案は無い、見直し条件は KMS が非対称の鍵の自動 rotation を持ったとき。Security Hub の文書は非対称の鍵の扱いを書いておらず、Finding が出るかは確かめていない
+- **If KMS.4 (automatic key rotation) produces a Finding for the DNSSEC key.** Asymmetric keys cannot have automatic rotation. The recommendation departed from is KMS.4; the reason is that the key kind is determined by the Route 53 requirement (`ECC_NIST_P256`); the impact is that key rotation is owned by a human procedure (KSK rotation); there is no alternative; the review condition is when KMS supports automatic rotation of asymmetric keys. The Security Hub documentation does not state how asymmetric keys are treated, and whether a Finding appears has not been confirmed
 
-## 版
+## Versions
 
-- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。resource の `region` 引数（AWS Provider v6）を literal で使う（[dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)）。テストに使う版と reference の lock は `providers/` の正本が持つ
+- Each `versions.tf` of the main module, internal and reference declares the lower bound of the AWS Provider derived from the arguments and behavior each uses (ADR-0205 decision 7). The resource `region` argument (AWS Provider v6) is used as a literal ([dns-zone/ADR-0303](docs/adr/0303-us-east-1-by-region-argument.md)). The version used for tests and the reference lock are held by the canonical source in `providers/`

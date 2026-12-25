@@ -1,192 +1,192 @@
 # account-baseline
 
-アカウントかリージョンに1つしか置けない安全側の設定を、全アカウントの workload root から置くユースケース。組織の側の検知は持たない（[account-baseline/ADR-0001](docs/adr/0001-workload-root-in-every-account.md)）。**experimental** であり、昇格と削除の条件は同 ADR が持つ。
+A use case that places, from the workload root of every account, the safe-side settings that can exist only once per account or per region. It does not own organization-side detection ([account-baseline/ADR-0001](docs/adr/0001-workload-root-in-every-account.md)). It is **experimental**, and the conditions for promotion and deletion are held by the same ADR.
 
-## 解決する問題
+## Problem solved
 
-Security Hub の AWS Foundational Security Best Practices（FSBP）と CIS AWS Foundations Benchmark には、resource ではなくアカウントかアカウント×リージョンを単位に評価するコントロールがある。対応する設定はアカウントかリージョンに1つしか置けず、2つの宣言は互いに上書きする。このユースケースは、それらの設定の唯一の持ち主として、6つのアカウント（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1）に同じ値で置く。
+Security Hub's AWS Foundational Security Best Practices (FSBP) and CIS AWS Foundations Benchmark have controls evaluated per account or per account x region rather than per resource. The corresponding settings can exist only once per account or region, and two declarations overwrite each other. As the sole owner of those settings, this use case places them with the same values in the six accounts ([ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) decision 1).
 
-## 実行形態とネットワーク境界
+## Execution form and network boundary
 
-- AWS の上で動く処理は無い。アカウントとリージョンの設定だけを持つ
-- 外への egress は無い。AWS Config は、AWS のサービスとして log-archive のアカウントの `audit-evidence` の Config の受けの Bucket へ配信する
-- リージョンごとの設定は、partition ごとの既定で有効な全リージョン（aws では17）に置く。provider は1つで、resource の `region` 引数で置く（[account-baseline/ADR-0101](docs/adr/0101-default-regions-per-partition.md)）。Config の記録は、使うリージョン（provider のリージョンと us-east-1）だけに置く（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)）
+- No processing runs on AWS. It owns only account and region settings
+- There is no outbound egress. AWS Config, as an AWS service, delivers to the Config receiving Bucket of `audit-evidence` in the log-archive account
+- Per-region settings are placed in all regions enabled by default for each partition (17 in aws). There is one provider, and the settings are placed through the resource `region` argument ([account-baseline/ADR-0101](docs/adr/0101-default-regions-per-partition.md)). Config recording is placed only in the used regions (the provider's region and us-east-1) ([account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md))
 
-## 公開契約
+## Public contract
 
-| 入力 | 型 | 意味 |
+| Input | Type | Meaning |
 | --- | --- | --- |
-| `project` | `string`（英小文字で始まり、英小文字と数字だけ、234文字以内） | 名前の先頭に置くプロジェクトの token。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
-| `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | 置くアカウントの env の token。`admin` では IAM の password policy と ECR の registry のスキャンの設定を置かない |
-| `config_delivery` | `object({ bucket_name = string, kms_key_arn = string })` | Config の配信先。log-archive の `audit-evidence` の `config_bucket_name`（Config の受けの Bucket）と `kms_key_arn`。鍵は単一リージョンの鍵の ARN だけを受け、alias と multi-Region key（`mrk-`）を受けない。`null` を受けない |
-| `config_history_retention_days` | `number`（30 以上 2557 以下の整数） | Config の構成の履歴を保持する日数。`null` を受けない |
-| `security_contact` | `object({ name, title, email_address, phone_number })`（すべて `string`、`sensitive`） | セキュリティの代替の連絡先。長さと形は PutAlternateContact の API の制約に合わせる。`name` は1文字以上64文字以内、`title` は1文字以上50文字以内、`email_address` は254文字以内のメールアドレス、`phone_number` は `+` と数字で始まる国際形式で25文字以内 |
+| `project` | `string` (starts with a lowercase letter, only lowercase letters and digits, up to 234 characters) | The project token placed at the head of names. It does not contain a cloud-kind name (`cloud_words` of `modules/project-token`) even as a part ([ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)) |
+| `env` | `admin` / `security` / `log-archive` / `dev` / `stg` / `prd` | The env token of the target account. With `admin`, the IAM password policy and the ECR registry scanning configuration are not placed |
+| `config_delivery` | `object({ bucket_name = string, kms_key_arn = string })` | The Config delivery target. `config_bucket_name` (the Config receiving Bucket) and `kms_key_arn` of `audit-evidence` in log-archive. The key accepts only the ARN of a single-Region key, and does not accept an alias or a multi-Region key (`mrk-`). It does not accept `null` |
+| `config_history_retention_days` | `number` (an integer from 30 to 2557) | The number of days to keep the Config configuration history. It does not accept `null` |
+| `security_contact` | `object({ name, title, email_address, phone_number })` (all `string`, `sensitive`) | The alternate security contact. Length and form follow the constraints of the PutAlternateContact API. `name` is 1 to 64 characters, `title` is 1 to 50 characters, `email_address` is an email address of up to 254 characters, and `phone_number` is in international form starting with `+` and a digit, up to 25 characters |
 
-すべての入力は既定値を持たない。`config_delivery` か `config_history_retention_days` が `null` なら、plan で落ちる。リージョン、Config の記録の範囲と頻度、各設定の値は入力にしない。
+No input has a default value. If `config_delivery` or `config_history_retention_days` is `null`, it fails at plan. Regions, the scope and frequency of Config recording, and the value of each setting are not inputs.
 
-名前: Access Analyzer の analyzer は `<project>-<env>-external`、Config の recorder と delivery channel は `<project>-<env>` である。
+Names: the Access Analyzer analyzer is `<project>-<env>-external`, and the Config recorder and delivery channel are `<project>-<env>`.
 
-出力は無い。
+There are no outputs.
 
-- ログの所在: 無い。Config の配信物は `audit-evidence` の Config の受けの Bucket が受け、保管庫へ複製する（audit-evidence/ADR-0106）。設定の変更の記録は組織の trail が持つ
-- 基盤系アラームの通知先 Topic ARN: 受けない。通知に値する metric を出す resource を持たない（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定25）
+- Log location: none. Config deliveries are received by the Config receiving Bucket of `audit-evidence` and replicated to the vault (audit-evidence/ADR-0106). The record of setting changes is held by the organization trail
+- Notification Topic ARN for infrastructure alarms: not received. It owns no resource that emits a metric worth notifying ([ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) decision 25)
 
-## 持つもの
+## What it owns
 
-| 設定 | 単位 | 値 | 対応するコントロール | 置かない env |
+| Setting | Unit | Value | Corresponding control | Env where not placed |
 | --- | --- | --- | --- | --- |
-| S3 Public Access Block | アカウント | 4項目とも `true` | S3.1 | - |
-| セキュリティの代替の連絡先 | アカウント | `security_contact` | Account.1 | - |
-| IAM の password policy | アカウント | 長さ14以上、大文字・小文字・数字・記号、再利用の防止24、90日。`organization-baseline` の break-glass と同じ値 | IAM.7・15・16 | `admin` |
-| EBS の既定の暗号化 | リージョン | 有効 | EC2.7 | - |
-| IAM Access Analyzer | リージョン | type `ACCOUNT` の外部アクセスの analyzer | IAM.28 | - |
-| AWS Config の記録 | アカウント（SLR）とリージョン（recorder・delivery channel・status・retention） | 使うリージョン（provider のリージョンと us-east-1。[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) 決定8）だけに置き、すべての resource を `CONTINUOUS` で記録。グローバルな resource は provider のリージョンだけ（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)） | Config.1 | - |
-| VPC Block Public Access | リージョン | `block-bidirectional` | EC2.172 | - |
-| SSM document の公開共有 | リージョン | `Disable` | SSM.7 | - |
-| SSM Automation のログの出力先 | リージョン | `CloudWatch` | SSM.6 | - |
-| EMR の block public access | リージョン | 有効。公開を許す port は 22 だけ | EMR.2 | - |
-| ECR の registry のスキャンの設定 | リージョン | 使うリージョンだけに置く。`ENHANCED`、規則1つ（`CONTINUOUS_SCAN`、filter `*`）（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)） | ECR.1・Inspector.2 | `admin` |
+| S3 Public Access Block | Account | All four items `true` | S3.1 | - |
+| Alternate security contact | Account | `security_contact` | Account.1 | - |
+| IAM password policy | Account | Length 14 or more, uppercase, lowercase, digits and symbols, reuse prevention 24, 90 days. The same values as the break-glass of `organization-baseline` | IAM.7, 15, 16 | `admin` |
+| EBS default encryption | Region | Enabled | EC2.7 | - |
+| IAM Access Analyzer | Region | An external access analyzer of type `ACCOUNT` | IAM.28 | - |
+| AWS Config recording | Account (SLR) and region (recorder, delivery channel, status, retention) | Placed only in the used regions (the provider's region and us-east-1; [ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) decision 8), recording all resources with `CONTINUOUS`. Global resources only in the provider's region ([account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)) | Config.1 | - |
+| VPC Block Public Access | Region | `block-bidirectional` | EC2.172 | - |
+| Public sharing of SSM documents | Region | `Disable` | SSM.7 | - |
+| SSM Automation log destination | Region | `CloudWatch` | SSM.6 | - |
+| EMR block public access | Region | Enabled. The only port allowed to be public is 22 | EMR.2 | - |
+| ECR registry scanning configuration | Region | Placed only in the used regions. `ENHANCED`, one rule (`CONTINUOUS_SCAN`, filter `*`) ([account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)) | ECR.1, Inspector.2 | `admin` |
 
-このリポジトリの開発に使う組織では、Inspector を止める間、ECR の registry のスキャンの設定を `BASIC` で宣言する（規則は同じ）。切り替えは `internal/registry-scanning/main.tf` の `inspector_on` で、organization-baseline の `inspector_on` と同じ値にする（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
+In the organization used to develop this repository, the ECR registry scanning configuration is declared as `BASIC` while Inspector is stopped (the rule is the same). The switch is `inspector_on` in `internal/registry-scanning/main.tf`, set to the same value as `inspector_on` of organization-baseline ("Operation of this repository" in [account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)). <!-- sample:line -->
 
-service-linked role は、Config のものだけを持つ（[account-baseline/ADR-0103](docs/adr/0103-service-linked-roles-by-arn-reference.md)）。
+The only service-linked role it owns is the one for Config ([account-baseline/ADR-0103](docs/adr/0103-service-linked-roles-by-arn-reference.md)).
 
 ## supported / unsupported
 
 supported:
 
-- 6つのアカウントの workload root から1つずつ呼ぶ構成
-- aws の partition の、既定で有効な17のリージョンだけが有効なアカウント
-- `admin` で password policy と ECR の registry のスキャンの設定を置かない構成
-- Inspector の ECR のスキャンが有効になった後に、メンバーの workload root を apply する順序（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) 決定4）
+- A configuration where each of the six accounts' workload roots calls it once
+- Accounts in the aws partition where only the 17 regions enabled by default are enabled
+- A configuration where `admin` does not place the password policy and the ECR registry scanning configuration
+- The order of applying the member workload roots after Inspector ECR scanning has been enabled ([account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) decision 4)
 
 unsupported:
 
-| 要求 | 理由 |
+| Request | Reason |
 | --- | --- |
-| 組織の側の検知（組織の trail、GuardDuty、Config の集約、組織の analyzer、Inspector、Security Hub、検知の通知） | 委任管理者で持つ `security-tooling`（#473）の責務。検知の有効・無効をアカウントとリージョンへ配る Organizations の policy は `organization-baseline` が持ち、その中身は `security-tooling` が決める（[account-baseline/ADR-0001](docs/adr/0001-workload-root-in-every-account.md)）。Security Hub CSPM の標準と組織の構成は、どのユースケースも持たない（[security-tooling/ADR-0404](../security-tooling/docs/adr/0404-security-hub-cspm-not-managed.md)） |
-| Security Hub CSPM の標準の購読（このリポジトリの開発に使う組織だけ） | `security-tooling` が security のアカウントで、月に1回の点検の間だけ持つ（[security-tooling/ADR-0404](../security-tooling/docs/adr/0404-security-hub-cspm-not-managed.md) の「このリポジトリの運用（公式推奨からの逸脱）」） <!-- sample:line --> |
-| Macie（Security Hub の Macie.1・2） | アカウント単位の安全側の設定ではなく、データの検知である。持つかどうかは `security-tooling`（#473）で決める |
-| AWS Support の role（Security Hub の IAM.18） | 人の到達の経路は `organization-baseline` が持つ。`support` の permission set の割当が、割り当てたアカウントで満たす（[organization-baseline/ADR-0204](../organization-baseline/docs/adr/0204-identity-center-permission-sets.md)） |
-| Access Analyzer の unused access の analyzer | Security Hub のコントロールに無く、有料で、要求する利用者が無い（[ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) 決定6） |
-| Config rule と conformance pack | アカウントごとのルールと pack は置かない。組織に配る形も、`security-tooling` は持たない（[security-tooling/ADR-0301](../security-tooling/docs/adr/0301-no-organization-config-rules.md)） |
-| EBS の既定の暗号化の鍵を customer managed key にすること | 公式推奨に一意の値が無い。一般 module は region を受けない（[ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md) 決定2） |
-| Config の配信先の鍵に multi-Region key（`mrk-`）を使うこと | `audit-evidence` の鍵は単一リージョンの鍵である。`config_delivery.kms_key_arn` の検査は、鍵の ID が UUID の形の ARN だけを受ける |
-| aws の外の partition | 集合を持たない。plan で落ちる（[account-baseline/ADR-0101](docs/adr/0101-default-regions-per-partition.md)） |
-| opt-in のリージョンが有効なアカウント | 同上 |
-| VPC Block Public Access の例外（exclusion） | 例外は Internet Gateway を通す subnet の持ち主の判断で、このユースケースは両向きを止める形だけを持つ |
-| Config の記録の範囲と頻度を選ぶこと | 公式推奨で一意に決まるので固定する（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)） |
-| `env` によらず Config や password policy の有無を選ぶこと | 機能のフラグを置かない（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md)） |
-| 1つのアカウントに複数の env を置く構成 | [ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定1 |
+| Organization-side detection (the organization trail, GuardDuty, Config aggregation, the organization analyzer, Inspector, Security Hub, detection notifications) | The responsibility of `security-tooling` (#473), owned under the delegated administrator. The Organizations policy that distributes enabling and disabling of detection to accounts and regions is owned by `organization-baseline`, and its contents are decided by `security-tooling` ([account-baseline/ADR-0001](docs/adr/0001-workload-root-in-every-account.md)). Security Hub CSPM standards and organization configuration are owned by no use case ([security-tooling/ADR-0404](../security-tooling/docs/adr/0404-security-hub-cspm-not-managed.md)) |
+| Subscription to Security Hub CSPM standards (only in the organization used to develop this repository) | `security-tooling` owns it in the security account, only during the monthly inspection ("Operation of this repository (deviation from official recommendations)" in [security-tooling/ADR-0404](../security-tooling/docs/adr/0404-security-hub-cspm-not-managed.md)) <!-- sample:line --> |
+| Macie (Security Hub Macie.1, 2) | It is data detection, not an account-level safe-side setting. Whether to own it is decided in `security-tooling` (#473) |
+| AWS Support role (Security Hub IAM.18) | The path for human access is owned by `organization-baseline`. The assignment of the `support` permission set satisfies it in the assigned accounts ([organization-baseline/ADR-0204](../organization-baseline/docs/adr/0204-identity-center-permission-sets.md)) |
+| Access Analyzer unused access analyzer | It is not among Security Hub controls, it is paid, and no user requests it ([ADR-0102](../../docs/adr/0102-use-case-centric-scope.md) decision 6) |
+| Config rules and conformance packs | Per-account rules and packs are not placed. `security-tooling` does not own a form that distributes them to the organization either ([security-tooling/ADR-0301](../security-tooling/docs/adr/0301-no-organization-config-rules.md)) |
+| Making the EBS default encryption key a customer managed key | Official recommendations have no unique value. General modules do not accept region ([ADR-0208](../../docs/adr/0208-us-east-1-resources-by-region-argument.md) decision 2) |
+| Using a multi-Region key (`mrk-`) as the Config delivery key | The `audit-evidence` key is a single-Region key. The check on `config_delivery.kms_key_arn` accepts only ARNs whose key ID is in UUID form |
+| Partitions other than aws | It has no set for them. It fails at plan ([account-baseline/ADR-0101](docs/adr/0101-default-regions-per-partition.md)) |
+| Accounts with opt-in regions enabled | Same as above |
+| Exceptions (exclusions) to VPC Block Public Access | An exception is the decision of the owner of the subnet that passes through an Internet Gateway; this use case owns only the form that blocks both directions |
+| Choosing the scope and frequency of Config recording | They are uniquely determined by official recommendations, so they are fixed ([account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)) |
+| Choosing whether Config or the password policy exists independently of `env` | No feature flags are placed ([ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md)) |
+| A configuration that places multiple envs in one account | [ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) decision 1 |
 
-## 所有者
+## Owners
 
-| resource | 所有 |
+| resource | Owner |
 | --- | --- |
-| S3 Public Access Block、代替の連絡先、password policy | [`internal/account-controls`](internal/account-controls/) |
-| EBS の既定の暗号化、analyzer、VPC Block Public Access、SSM の2つのサービス設定、EMR の block public access、既定の VPC が無いことの plan の検査 | [`internal/regional-controls`](internal/regional-controls/) |
-| Config の SLR・recorder・delivery channel・status・retention | [`internal/config-recorder`](internal/config-recorder/) |
-| ECR の registry のスキャンの設定 | [`internal/registry-scanning`](internal/registry-scanning/) |
-| Inspector の有効化 | `security-tooling` が決め、`organization-baseline` の Organizations の policy が配る |
-| 管理アカウントの password policy | `organization-baseline` の break-glass |
-| Config の配信先の Bucket と鍵、その Bucket Policy と Key Policy | `audit-evidence` |
-| AWS Chatbot の service-linked role | `deployment-identity`（#472） |
-| 設定の停止と変更を拒む SCP（`deny-baseline-stop`）、opt-in のリージョンの有効化を拒む SCP（`deny-enable-region` の `DenyEnableRegion`。同じ SCP の使うリージョンの外への要求の拒否は organization-baseline/ADR-0101 決定12 が持つ） | 中身の正本はこのユースケースの [account-baseline/ADR-0201](docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md)。付け先は `organization-baseline` |
+| S3 Public Access Block, alternate contact, password policy | [`internal/account-controls`](internal/account-controls/) |
+| EBS default encryption, analyzer, VPC Block Public Access, the two SSM service settings, EMR block public access, the plan check that no default VPC exists | [`internal/regional-controls`](internal/regional-controls/) |
+| Config SLR, recorder, delivery channel, status, retention | [`internal/config-recorder`](internal/config-recorder/) |
+| ECR registry scanning configuration | [`internal/registry-scanning`](internal/registry-scanning/) |
+| Enabling Inspector | Decided by `security-tooling` and distributed by the Organizations policy of `organization-baseline` |
+| Password policy of the management account | The break-glass of `organization-baseline` |
+| The Config delivery Bucket and key, and their Bucket Policy and Key Policy | `audit-evidence` |
+| AWS Chatbot service-linked role | `deployment-identity` (#472) |
+| The SCP that denies stopping and changing the settings (`deny-baseline-stop`), and the SCP that denies enabling opt-in regions (`DenyEnableRegion` of `deny-enable-region`; denial of requests outside the used regions in the same SCP is owned by organization-baseline/ADR-0101 decision 12) | The canonical source of the contents is this use case's [account-baseline/ADR-0201](docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md). The attachment target is owned by `organization-baseline` |
 
-一般 module は呼ばない。
+It does not call general modules.
 
-## 依存するユースケースと判断 Issue
+## Dependent use cases and decision Issues
 
-- `audit-evidence`: `config_bucket_name` と `kms_key_arn` を `config_delivery` に受ける。`audit-evidence` の `writers.config_source_accounts` に、各アカウントの ID が要る
-- `deployment-identity`: 各アカウントの apply の role が、このユースケースの resource を作る権限を持つ。管理は `<project>-<env>-ci-apply-workload-2`、読み取りは `<project>-<env>-ci-apply-workload-read`（plan の role にも付く）に置く。env の root がこのユースケースへ渡す値（代替の連絡先の parameter と Config の配信先の鍵）の読み取りは `<project>-<env>-ci-apply-workload-read-2`（plan の role にも付く）に置く。リージョンごとの Action は、`aws:RequestedRegion` の Deny で、Config の Action は使うリージョン（`modules/default-regions` の `used_by_partition`）の外を、ほかは repository-wide/ADR-0209 の集合（同 `by_partition`）の外を拒む。アカウントに1つの設定（S3 の Public Access Block・代替の連絡先・password policy）と service-linked role は、リージョンで限らない。password policy の更新は、統制の Deny（deployment-identity/ADR-0201 決定5）が管理アカウントでだけ拒む（[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定5・13・17）
-- 呼ぶ env の root: 各アカウントの workload root（`env/<env>/`）。配線済みは管理アカウントの `env/admin/` と、security・log-archive・dev・stg・prd の `env/security/`・`env/log-archive/`・`env/dev/`・`env/stg/`・`env/prd/` である。log-archive の外の root は Config の配信先を、log-archive のアカウントの ID と audit-evidence の固定の名前から組み、鍵の ARN を alias の ARN から `kms:DescribeKey` で引く。log-archive の root は、同じ root の `audit-evidence` の出力 `config_bucket_name` と `kms_key_arn` を渡す。出力は Bucket Policy と Key Policy の後に決まるので、配信元を広げる更新が delivery channel の作成より先に走る。代替の連絡先は、人が置く parameter `/<project>/account-baseline/security-contact` から読む（[`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md)）
-- リージョンの集合: `modules/default-regions`（[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)）
-- 全リージョンの egress の宣言: `.github/egress.toml` の class `aws-baseline`（`region_set` の `default-regions` の各 region。ECR の API は使うリージョン）。account-baseline を呼ぶ root の job に付ける。class の単位なので、ECR の宛先は管理アカウントの job にも開く
-- 判断 Issue: #98（常駐層の完了条件）、#472（Chatbot の SLR の持ち主）
+- `audit-evidence`: `config_bucket_name` and `kms_key_arn` are received in `config_delivery`. Each account's ID is needed in `writers.config_source_accounts` of `audit-evidence`
+- `deployment-identity`: each account's apply role has the permissions to create this use case's resources. Management is placed in `<project>-<env>-ci-apply-workload-2`, and reading in `<project>-<env>-ci-apply-workload-read` (also attached to the plan role). Reading the values the env root passes to this use case (the alternate contact parameter and the Config delivery key) is placed in `<project>-<env>-ci-apply-workload-read-2` (also attached to the plan role). For per-region Actions, a Deny on `aws:RequestedRegion` denies Config Actions outside the used regions (`used_by_partition` of `modules/default-regions`), and other Actions outside the set of repository-wide/ADR-0209 (`by_partition` of the same). Per-account settings (S3 Public Access Block, alternate contact, password policy) and the service-linked role are not limited by region. Updating the password policy is denied only in the management account by the governance Deny (deployment-identity/ADR-0201 decision 5) ([deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) decision 5, 13 and 17)
+- Calling env roots: each account's workload root (`env/<env>/`). Already wired are `env/admin/` of the management account and `env/security/`, `env/log-archive/`, `env/dev/`, `env/stg/` and `env/prd/` of security, log-archive, dev, stg and prd. Roots other than log-archive build the Config delivery target from the log-archive account ID and the fixed name of audit-evidence, and look up the key ARN from the alias ARN with `kms:DescribeKey`. The log-archive root passes the outputs `config_bucket_name` and `kms_key_arn` of `audit-evidence` in the same root. The outputs are determined after the Bucket Policy and Key Policy, so the update that widens the delivery sources runs before the delivery channel is created. The alternate contact is read from the parameter `/<project>/account-baseline/security-contact` that a human places ([`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md))
+- Region set: `modules/default-regions` ([ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md))
+- Egress declaration for all regions: class `aws-baseline` in `.github/egress.toml` (each region of `default-regions` in `region_set`; the ECR API uses the used regions). It is attached to the jobs of roots that call account-baseline. Because it is per class, the ECR destinations are also opened to the management account's job
+- Decision issues: #98 (completion criteria of the resident layer), #472 (owner of the Chatbot SLR)
 
-## 検証方法
+## Verification
 
-常駐させる設定は破棄せず、Policy Test と drift 0 で確かめる。実環境テスト（Integration / E2E）は持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)）。拒まれるべき操作が実際に拒まれることは確かめない（「保証しないもの」）。
+Resident settings are not destroyed; they are confirmed by Policy Tests and zero drift. It has no real-environment tests (Integration / E2E) ([ADR-0401](../../docs/adr/0401-testing-policy.md)). It does not confirm that operations that must be denied are actually denied ("What it does not guarantee").
 
-| 層 | 何を確かめるか | 道具 |
+| Layer | What it confirms | Tool |
 | --- | --- | --- |
-| Unit | `internal/account-controls` の PAB の4項目・代替の連絡先・password policy の値と有無、`internal/regional-controls` の各リージョンの6つの設定の値と件数・集合の外の有効なリージョンで plan が落ちること・集合の各リージョンで既定の VPC を読み、1つのリージョンにでも在れば postcondition で plan が落ちること（[ADR-0105](docs/adr/0105-no-default-vpc.md) 決定3）・空の集合の拒否、`internal/config-recorder` の SLR・記録の範囲・home だけのグローバルな記録・配信先・status・保持日数・provider のリージョンが集合の外にあるときに recorder の precondition で plan が落ちること・空の集合の拒否、`internal/registry-scanning` の使うリージョンごとに1つと値（`ENHANCED`・`CONTINUOUS_SCAN`・filter `*`）と空の集合の拒否 | `make tf-test`（`internal/*/tests/`） |
-| Contract | env ごとの合成（Config と password policy と ECR の registry のスキャンの設定の件数。`admin` は registry のスキャンの設定が0、ほかは使うリージョンの数で、home が東京の外でも集合が追う）、aws の集合が届くこと、`config_delivery` の届き先、aws の外の partition で plan が落ちること、入力の検査（`project` の形と234文字の境界、代替の連絡先の長さと形の境界） | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` |
-| Policy | `PLAN-ACB-00`-`06`（宣言の形とキーの集合、見る型の変更の存在、単一の型が層の宣言の `singletons` に持ち主 `account-baseline` として在ること、リージョンごとの型と、Config の型を1つでも持つ instance の Config の型と、SSM の2つの設定のそれぞれが宣言のリージョンに過不足なく在ること、設定の値・recorder の `role_arn`・status、グローバルな記録が1つのリージョン、PAB の4項目、password policy の値が `organization-baseline` の break-glass と一致すること）。01-04 の形の検査は account-baseline の reference の plan にだけ掛ける。`PLAN-RSC-*`（`plan.registry_scanning`）が、reference の plan と、メンバーの6つの workload root の実 plan で、ECR の registry のスキャンの設定が `admin` では0、ほかでは使うリージョンのそれぞれにちょうど1つ在り、値が `ENHANCED`・`CONTINUOUS_SCAN`・filter `*` の規則1つであることを見る。`PLAN-ORG-09` が、`deny-baseline-stop` の Action に `ecr:PutRegistryScanningConfiguration` が在ることを見る | `make tf-policy`（reference の root の mock の plan）。`PLAN-RSC-*` の実 plan の分は、メンバーの workload root の CI の plan（`ci-policy`） |
-| Policy（削除の保護） | `PLAN-STATE-*`（`stateful_protection.protected_types` の15型。PAB・代替の連絡先・password policy・account alias・EBS の既定の暗号化・analyzer・SSM のサービス設定・EMR の block public access・VPC Block Public Access・ECR の registry のスキャンの設定・SLR・recorder・delivery channel・recorder の status・retention の削除と置換）。reference の plan は作成しか持たないので、ここでは効かない。型が宣言から外れることは `conftest/plan/stateful_protection_test.rego` が落とす | CI の実 plan（`plan.stateful_protection`）。account-baseline を呼ぶ root（`env/admin/`・`env/security/`・`env/log-archive/`・`env/dev/`・`env/stg/`・`env/prd/`）の plan にだけ効く |
-| Static | 層の規則（アカウントかリージョンに1つの型を、ほかのユースケース・env・一般 module が宣言しないこと（`LY401`）を含む）、型の分類 | `make layer-check`、`make infra-code-gate` |
-| drift | 実 API が読み戻す設定の値が宣言と違わないこと | 各 env の workload root の、apply の後の plan が差分を出さないこと（`terraform-drift.yaml`） |
+| Unit | The values and presence of the four PAB items, the alternate contact and the password policy in `internal/account-controls`; in `internal/regional-controls`, the values and count of the six settings in each region, that plan fails for an enabled region outside the set, that the default VPC is read in each region of the set and plan fails by postcondition if one exists in even one region ([ADR-0105](docs/adr/0105-no-default-vpc.md) decision 3), and rejection of an empty set; in `internal/config-recorder`, the SLR, the recording scope, global recording only in home, the delivery target, status, retention days, that plan fails by the recorder's precondition when the provider's region is outside the set, and rejection of an empty set; in `internal/registry-scanning`, one per used region and its values (`ENHANCED`, `CONTINUOUS_SCAN`, filter `*`), and rejection of an empty set | `make tf-test` (`internal/*/tests/`) |
+| Contract | Composition per env (the counts of Config, the password policy and the ECR registry scanning configuration; `admin` has zero registry scanning configurations, others have the number of used regions, and the set follows even when home is outside Tokyo), that the aws set reaches, where `config_delivery` reaches, that plan fails for partitions other than aws, and input checks (the form of `project` and the 234-character boundary, the length and form boundaries of the alternate contact) | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` |
+| Policy | `PLAN-ACB-00`-`06` (the shape of the declaration and its key set, the existence of changes to the inspected types, that single types are in the layer declaration's `singletons` with owner `account-baseline`, that per-region types, the Config types of any instance holding at least one Config type, and each of the two SSM settings exist in exactly the declared regions, the settings' values, the recorder's `role_arn` and status, global recording in one region, the four PAB items, and that the password policy values match the break-glass of `organization-baseline`). The shape checks of 01-04 apply only to the account-baseline reference plan. `PLAN-RSC-*` (`plan.registry_scanning`) checks, on the reference plan and on the real plans of the six member workload roots, that the ECR registry scanning configuration is zero in `admin` and exactly one in each used region elsewhere, with values of one rule of `ENHANCED`, `CONTINUOUS_SCAN` and filter `*`. `PLAN-ORG-09` checks that `ecr:PutRegistryScanningConfiguration` is in the Actions of `deny-baseline-stop` | `make tf-policy` (mock plan of the reference root). The real-plan part of `PLAN-RSC-*` is the CI plan of the member workload roots (`ci-policy`) |
+| Policy (deletion protection) | `PLAN-STATE-*` (deletion and replacement of the 15 types in `stateful_protection.protected_types`: PAB, alternate contact, password policy, account alias, EBS default encryption, analyzer, SSM service setting, EMR block public access, VPC Block Public Access, ECR registry scanning configuration, SLR, recorder, delivery channel, recorder status, retention). The reference plan holds only creations, so it has no effect here. `conftest/plan/stateful_protection_test.rego` fails if a type drops out of the declaration | The real CI plan (`plan.stateful_protection`). It takes effect only on the plans of roots that call account-baseline (`env/admin/`, `env/security/`, `env/log-archive/`, `env/dev/`, `env/stg/`, `env/prd/`) |
+| Static | Layer rules (including that other use cases, envs and general modules do not declare types that exist once per account or region (`LY401`)), type classification | `make layer-check`, `make infra-code-gate` |
+| drift | That setting values read back by the real API do not differ from the declaration | That the plan after apply of each env's workload root shows no diff (`terraform-drift.yaml`) |
 
-このリポジトリの開発に使う組織では、Inspector を止める間、registry のスキャンの設定の Unit Test と `PLAN-RSC-02` は `ENHANCED` の代わりに `BASIC` を見る（[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md) の「このリポジトリの運用」）。 <!-- sample:line -->
+In the organization used to develop this repository, while Inspector is stopped, the Unit Test of the registry scanning configuration and `PLAN-RSC-02` check `BASIC` instead of `ENHANCED` ("Operation of this repository" in [account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)). <!-- sample:line -->
 
-KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `internal/account-controls/main.tf` と `internal/config-recorder/main.tf` と `internal/registry-scanning/main.tf` で抑止する。KICS はファイルごとに analyzer の宣言を求める。理由と撤回の条件は各ファイルの先頭が持つ。
+KICS e592a0c5 (IAM Access Analyzer) is suppressed in `internal/account-controls/main.tf`, `internal/config-recorder/main.tf` and `internal/registry-scanning/main.tf`, which do not declare an analyzer. KICS requires an analyzer declaration per file. The reason and withdrawal conditions are held at the top of each file.
 
-破棄しない形と mock で検出できない故障モード（[ADR-0401](../../docs/adr/0401-testing-policy.md)）:
+Failure modes that cannot be detected without destroying or with mocks ([ADR-0401](../../docs/adr/0401-testing-policy.md)):
 
-| 故障モード | 起きたときの症状 | 代わりに検出するもの |
+| Failure mode | Symptom when it occurs | What detects it instead |
 | --- | --- | --- |
-| 公開の ACL の要求や暗号化を指定しない EBS volume が、実際には拒まれないか暗号化されない | 設定は在るが効かない | apply の後の人の確認（未実施） |
-| 所有者が今の registry のスキャンの設定を読んでから最初の apply が PUT するまでに、値が変わる | 最初の apply が、前の値を plan に出さずに宣言の値へ揃える | 無い。昇格の直前と再試行の直前に読み直して狭める（`make setup-organization-baseline-inspector-member-status`） |
-| CI の apply の role の、値を変える registry のスキャンの設定の PUT が、組織の Inspector の policy の下で拒まれるか、呼び手の `inspector2:Enable` を要る | ずれを apply が直せず、apply が落ちる | apply の失敗。最初の apply で分かるのは、同じ値の PUT が通ることまで |
-| Inspector の有効化の書き手が SCP の対象で、`deny-baseline-stop` が registry のスキャンの設定の書き込みを拒む | 新しいメンバーか、Inspector を有効にし直したアカウントで、ENHANCED にならない | `make setup-organization-baseline-inspector-check` の Inspector.2 の行と、`inspector-member-status` |
-| Inspector を無効にしてから有効にし直した後の registry のスキャンの設定の値 | 次の plan に差分が出る。apply が宣言の値へ戻す | 定期の plan |
-| 組織の Inspector の policy の下で、メンバーの主体が filter を狭められる | 当たらない repository がスキャンされない | `deny-baseline-stop` が CI の apply の role の外を拒む。拒否の実際の確かめは account-baseline/ADR-0201 の検証方法 |
-| Config の SLR が既に在るアカウントで、SLR の作成が失敗する | apply が落ちる | 配線の前の人の確認（`make setup-account-baseline-preflight-check`） |
-| 既存の代替の連絡先と password policy に対する作成が、上書きでなく失敗する | apply が落ちる | apply の失敗 |
-| SLR の主体での、別のアカウントの Bucket と鍵への配信が拒まれる | Config の配信が届かない | 無い。`audit-evidence` の配信の途絶の alarm は、組織の trail が書き込んでいる間は鳴らない。複製の alarm は受けの Bucket に届いた版の複製しか見ない |
-| 実 API が読み戻す設定の値が宣言と違う | plan が毎回差分を出す | 配線の後の plan |
-| SSM の `setting_id` を `/ssm/...` の形で書いたのに、実 API が ARN の形で読み戻す | plan が毎回差分を出す | 配線の後の plan |
-| 初めて VPC Block Public Access を設定するアカウントとリージョンで、設定の直後の読み取りが `default-state` を返し、provider の待ちが作成を失敗にする（[hashicorp/terraform-provider-aws#49517](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/49517)・[#50832](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50832)） | 設定は宣言どおりに入るが、resource が taint され、state の region が provider の既定のリージョンになる。replace の削除の側は既定のリージョンの設定を外す（[#50838](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50838)） | apply の診断の `kind=bpa-default-state`。replace は `PLAN-STATE-*` が止め、state は、env ごとの state の取り込み直しの workflow（ADR-0602 決定13。手順は [`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md) の 3.3）で取り込み直す。#49517 と #50832 が閉じ、直した版へ provider を上げたら、取り込み直しの workflow と入口（`ci-reimport-<env>-workload`）、`scripts/tf-local` の取り込み直しの段と診断の分類を消す |
-| 別の経路（Security Hub の central configuration、Control Tower など）が先に recorder か delivery channel を作っている | 作成が止まり、apply が落ちる | 配線の前の人の確認（`make setup-account-baseline-preflight-check`。使うリージョンの recorder と delivery channel） |
-| mock の SLR の ARN は手書きで、実 provider の値の形と一致することを確かめていない | `PLAN-ACB-02` の `role_arn` の検査が、実際の値と違う形を見て通る | 無い。どの層も見ていない |
-| opt-in のリージョンの判定を、mock の `aws_regions` の値でしか確かめていない | 実 provider の `aws_regions` が返す集合が mock と違えば、有効な opt-in のリージョンを見逃す | 無い |
-| 適用の後にアカウントで opt-in のリージョンを有効にする | `aws_regions` の postcondition で、destroy の plan も止まる | plan の失敗 |
-| EMR の block public access・SSM の2つの設定・VPC Block Public Access・analyzer が、実際には効かない | 設定は在るが効かない | apply の後の人の確認（未実施） |
+| A request for a public ACL or an EBS volume that does not specify encryption is actually not denied or not encrypted | The setting exists but has no effect | Human confirmation after apply (not performed) |
+| The value changes between the owner reading the current registry scanning configuration and the first apply's PUT | The first apply aligns to the declared value without showing the previous value in the plan | None. Narrowed by re-reading just before promotion and just before a retry (`make setup-organization-baseline-inspector-member-status`) |
+| The CI apply role's PUT that changes the registry scanning configuration value is denied under the organization's Inspector policy, or requires the caller's `inspector2:Enable` | Apply cannot fix the drift, and apply fails | Apply failure. The first apply reveals only that a PUT of the same value succeeds |
+| The writer that enables Inspector is subject to the SCP, and `deny-baseline-stop` denies writes to the registry scanning configuration | It does not become ENHANCED in a new member or in an account where Inspector was re-enabled | The Inspector.2 line of `make setup-organization-baseline-inspector-check`, and `inspector-member-status` |
+| The registry scanning configuration value after Inspector is disabled and re-enabled | A diff appears in the next plan. Apply returns it to the declared value | Periodic plan |
+| Under the organization's Inspector policy, a member principal can narrow the filter | Repositories that do not match are not scanned | `deny-baseline-stop` denies principals other than the CI apply role. Actual confirmation of the denial is the verification method of account-baseline/ADR-0201 |
+| In an account where the Config SLR already exists, creating the SLR fails | Apply fails | Human confirmation before wiring (`make setup-account-baseline-preflight-check`) |
+| Creation against an existing alternate contact and password policy fails instead of overwriting | Apply fails | Apply failure |
+| Delivery by the SLR principal to another account's Bucket and key is denied | Config deliveries do not arrive | None. The delivery-interruption alarm of `audit-evidence` does not fire while the organization trail is writing. The replication alarm sees only replication of versions that reached the receiving Bucket |
+| Setting values read back by the real API differ from the declaration | The plan shows a diff every time | The plan after wiring |
+| SSM `setting_id` is written in the `/ssm/...` form, but the real API reads it back in ARN form | The plan shows a diff every time | The plan after wiring |
+| In an account and region where VPC Block Public Access is set for the first time, a read immediately after setting returns `default-state`, and the provider's wait makes creation fail ([hashicorp/terraform-provider-aws#49517](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/49517), [#50832](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50832)) | The setting is applied as declared, but the resource is tainted and the region in state becomes the provider's default region. The delete side of the replace removes the setting in the default region ([#50838](https://redirect.github.com/hashicorp/terraform-provider-aws/issues/50838)) | `kind=bpa-default-state` in the apply diagnostics. `PLAN-STATE-*` stops the replace, and state is re-imported by the per-env state re-import workflow (ADR-0602 decision 13; the procedure is 3.3 of [`docs/setup/account-baseline.md`](../../docs/setup/account-baseline.md)). Once #49517 and #50832 are closed and the provider is raised to the fixed version, remove the re-import workflow and its entry point (`ci-reimport-<env>-workload`), and the re-import stage and diagnostic classification of `scripts/aws/tf-local` |
+| Another path (Security Hub central configuration, Control Tower, and so on) has already created the recorder or delivery channel | Creation stops and apply fails | Human confirmation before wiring (`make setup-account-baseline-preflight-check`; recorders and delivery channels in the used regions) |
+| The mock SLR ARN is handwritten, and it is not confirmed that it matches the form of the real provider's value | The `role_arn` check of `PLAN-ACB-02` passes while seeing a form different from the actual value | None. No layer checks it |
+| The detection of opt-in regions is confirmed only with mock `aws_regions` values | If the set returned by the real provider's `aws_regions` differs from the mock, an enabled opt-in region is missed | None |
+| An opt-in region is enabled in the account after apply | The postcondition of `aws_regions` stops even the destroy plan | Plan failure |
+| EMR block public access, the two SSM settings, VPC Block Public Access and the analyzer actually have no effect | The setting exists but has no effect | Human confirmation after apply (not performed) |
 
-## 保証しないもの
+## What it does not guarantee
 
-- `PLAN-ACB-*` が見る設定を弱める変更を、CI の実 plan で見ること。`PLAN-ACB-*` は reference の mock の plan にだけ掛かる（ECR の registry のスキャンの設定は `PLAN-RSC-*` がメンバーの実 plan でも見る）。CI の実 plan に掛かる Policy（[`conftest/plan/README.md`](../../conftest/plan/README.md) が列挙する）に `plan.account_baseline` は無い
-- CI の実 plan を通らない apply で、設定の削除と置換を止めること。`plan.stateful_protection` は CI の実 plan にだけ掛かる
-- メンバーアカウントで、`deny-baseline-stop` が設定の停止と変更を実際に拒むこと。SCP の文書は Policy Test が見るが、実際の AWS で拒否を確かめる検査を持たない
-- 管理アカウントでの設定の停止と変更を拒むこと。SCP は管理アカウントに効かない（[account-baseline/ADR-0201](docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定6）
-- 管理アカウントで opt-in のリージョンが有効にされることを拒むこと。管理アカウントには SCP が効かず、有効なリージョンの検出は plan の postcondition だけである
-- SSM Automation が作る既定の Log Group（`/aws/ssm/automation/executeScript`）の暗号化と保持日数。出力先を CloudWatch にする設定だけを持つ
-- 実際の AWS で、apply の role の `aws:RequestedRegion` の Deny が集合の外の要求を拒むこと（[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) の保証しないこと）
-- S3 Public Access Block・EMR の block public access・VPC Block Public Access を、CI の apply の role が外さないこと。これらの削除は作成と同じ Action で行うので、権限で分けられない（同 決定13）
-- `project` の上限（234文字）で組んだ255文字の analyzer の名前を、AWS が実際に受けること。入力の検査の境界は `tests/validation.tftest.hcl` が確かめる
-- Security Hub のコントロールの判定そのもの。Security Hub はこのユースケースが有効にしない
-- repository が実際に継続スキャンされること。registry のスキャンの設定の値までを持ち、Inspector の有効化とスキャンの実行は持たない
-- ECR の registry のスキャンの設定を、CI の apply の role が BASIC に戻さないこと。削除は作成と同じ `ecr:PutRegistryScanningConfiguration` で行うので、権限で分けられない
+- That changes weakening the settings `PLAN-ACB-*` checks are caught on the real CI plan. `PLAN-ACB-*` applies only to the reference mock plan (the ECR registry scanning configuration is also checked by `PLAN-RSC-*` on the members' real plans). `plan.account_baseline` is not among the Policies applied to the real CI plan (listed by [`conftest/plan/README.md`](../../conftest/plan/README.md))
+- That deletion and replacement of settings are stopped in an apply that does not go through the real CI plan. `plan.stateful_protection` applies only to the real CI plan
+- That `deny-baseline-stop` actually denies stopping and changing settings in member accounts. Policy Tests check the SCP document, but there is no check that confirms the denial in real AWS
+- That stopping and changing settings in the management account is denied. SCPs do not apply to the management account ([account-baseline/ADR-0201](docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) decision 6)
+- That enabling an opt-in region in the management account is denied. SCPs do not apply to the management account, and detection of enabled regions is only the plan's postcondition
+- The encryption and retention period of the default Log Group created by SSM Automation (`/aws/ssm/automation/executeScript`). It owns only the setting that makes the destination CloudWatch
+- That, in real AWS, the `aws:RequestedRegion` Deny of the apply role denies requests outside the set (what [ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) does not guarantee)
+- That the CI apply role does not remove S3 Public Access Block, EMR block public access or VPC Block Public Access. Deleting them uses the same Action as creating them, so they cannot be separated by permissions (decision 13 of the same)
+- That AWS actually accepts a 255-character analyzer name built with the upper limit of `project` (234 characters). The boundary of the input check is confirmed by `tests/validation.tftest.hcl`
+- The verdicts of Security Hub controls themselves. This use case does not enable Security Hub
+- That repositories are actually scanned continuously. It owns up to the value of the registry scanning configuration, and does not own enabling Inspector or running scans
+- That the CI apply role does not return the ECR registry scanning configuration to BASIC. Deletion uses the same `ecr:PutRegistryScanningConfiguration` as creation, so they cannot be separated by permissions
 
-## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
+## Official implementation reference ([ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) decision 7 and 8)
 
-参照日: 2026-11-24
+Reference date: 2026-11-24
 
-- AWS / HashiCorp が publisher の Registry module は見つからなかった（`https://registry.terraform.io/v1/modules/search` を `q` = `account-baseline` / `config-recorder` / `access-analyzer` / `ebs-encryption` / `security-baseline`、`provider=aws` で引いた結果に、namespace `aws`・`aws-ia`・`aws-samples`・`hashicorp` が無い）
-- 参照した一次資料: AWS SRA（管理アカウント、Security Tooling のアカウント、Log Archive のアカウント、application の節）、Security Hub の FSBP と CIS AWS Foundations Benchmark（v3.0.0・v5.0.0）の対象の一覧、Security Hub の account・config・ec2・emr・iam・macie・s3・ssm のコントロールの頁、AWS のリージョンの管理の文書（既定で有効なリージョン）、Systems Manager User Guide の document の共有と Automation のログ、AWS Provider 6.70.0 の schema（`terraform providers schema -json`）
+- No Registry module with AWS / HashiCorp as publisher was found (results of querying `https://registry.terraform.io/v1/modules/search` with `q` = `account-baseline` / `config-recorder` / `access-analyzer` / `ebs-encryption` / `security-baseline` and `provider=aws` have no namespace `aws`, `aws-ia`, `aws-samples` or `hashicorp`)
+- Primary sources consulted: AWS SRA (the sections on the management account, the Security Tooling account, the Log Archive account and applications), the lists of controls covered by Security Hub FSBP and CIS AWS Foundations Benchmark (v3.0.0, v5.0.0), the Security Hub control pages for account, config, ec2, emr, iam, macie, s3 and ssm, the AWS region management documentation (regions enabled by default), document sharing and Automation logging in the Systems Manager User Guide, and the AWS Provider 6.70.0 schema (`terraform providers schema -json`)
 
-採用した知見:
+Adopted findings:
 
-- アカウント単位の S3 Public Access Block の4項目と、EBS の既定の暗号化を、全アカウント・全リージョンで有効にする（SRA、S3.1、EC2.7）
-- Config を全アカウントの使うリージョンで記録し、SLR を使い、グローバルな resource は1つのリージョンでだけ記録する（SRA、Config.1。CIS 3.3 から外れる分は「公式推奨からの逸脱」）
-- 外部アクセスの analyzer をアカウントごとに置く。組織の analyzer は IAM.28 に数えられない（IAM.28）
-- 代替の連絡先（Account.1）、password policy（IAM.7・15・16）、VPC Block Public Access（EC2.172）、document の公開共有の無効化（SSM.7）、Automation のログの CloudWatch Logs への出力（SSM.6）、EMR の block public access（EMR.2）
-- 既定のリージョンは無効にできず、opt-in のリージョンだけが集合を広げる（リージョンの管理の文書）
-- ECR の registry のスキャンの設定を、Inspector が有効な範囲（管理アカウントの外、使うリージョン）に、ENHANCED・継続スキャン・全 repository で置く（Amazon Inspector User Guide「Scanning Amazon ECR container images」、Amazon ECR User Guide「Enhanced scanning」、Security Hub の ECR.1・Inspector.2。参照日 2026-12-10。[account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md)）
+- Enable the four account-level S3 Public Access Block items and EBS default encryption in all accounts and all regions (SRA, S3.1, EC2.7)
+- Record Config in the used regions of all accounts, use the SLR, and record global resources in only one region (SRA, Config.1; the part departing from CIS 3.3 is in "Deviations from official recommendations")
+- Place an external access analyzer per account. An organization analyzer does not count for IAM.28 (IAM.28)
+- Alternate contact (Account.1), password policy (IAM.7, 15, 16), VPC Block Public Access (EC2.172), disabling public sharing of documents (SSM.7), Automation log output to CloudWatch Logs (SSM.6), EMR block public access (EMR.2)
+- Default regions cannot be disabled, and only opt-in regions widen the set (region management documentation)
+- Place the ECR registry scanning configuration, within the range where Inspector is enabled (outside the management account, in the used regions), with ENHANCED, continuous scanning and all repositories (Amazon Inspector User Guide "Scanning Amazon ECR container images", Amazon ECR User Guide "Enhanced scanning", Security Hub ECR.1 and Inspector.2; reference date 2026-12-10; [account-baseline/ADR-0104](docs/adr/0104-registry-scanning-in-member-used-regions.md))
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- 自前の IAM role と `aws:PrincipalOrgID` による Config の配信（Config の文書）: Config.1 の SLR の検査で外れる（[account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)）
-- 組織の trail・GuardDuty・Inspector・Security Hub・Config の集約・組織の analyzer を委任管理者で持つこと（SRA）: `security-tooling` の責務
-- Macie.1・2、IAM.18、unused access の analyzer、Config rule と conformance pack、EBS の既定の鍵: 上の unsupported
+- Config delivery through a custom IAM role and `aws:PrincipalOrgID` (Config documentation): it fails the SLR check of Config.1 ([account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md))
+- Owning the organization trail, GuardDuty, Inspector, Security Hub, Config aggregation and the organization analyzer under the delegated administrator (SRA): the responsibility of `security-tooling`
+- Macie.1 and 2, IAM.18, the unused access analyzer, Config rules and conformance packs, the EBS default key: unsupported above
 
-## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
+## Deviations from official recommendations ([ADR-0207](../../docs/adr/0207-default-value-policy.md) decision 11)
 
-| 外れる対象 | 記録 |
+| Departed target | Record |
 | --- | --- |
-| CIS AWS Foundations Benchmark 3.3 の Config の有効化（使うリージョンの外の 15 リージョン） | [account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md)、[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) |
+| Enabling Config per CIS AWS Foundations Benchmark 3.3 (the 15 regions outside the used regions) | [account-baseline/ADR-0102](docs/adr/0102-config-recorder-in-every-account.md), [ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) |
 
-## 版
+## Versions
 
-- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
-- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの object（`project` の validation が読む `modules/project-token` の出力）を読むことの要求である（1.9.0 から）
+- Each `versions.tf` of the main module, internal and reference declares the lower bound of the AWS Provider derived from the arguments and behavior each uses (ADR-0205 decision 7). The version used for tests and the reference lock are held by the canonical source in `providers/`
+- Terraform is `>= 1.9.0, < 2.0.0`. The lower bound is the requirement that a variable's validation reads another object (the output of `modules/project-token` read by the validation of `project`) (since 1.9.0)

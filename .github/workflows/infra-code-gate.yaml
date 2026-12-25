@@ -4,10 +4,85 @@ name: Infra Code Gate
 # paths に当たる変更でだけ呼び、その paths が検出の読む入力を覆うことは infra-code-gate decl が確かめる。
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows'
+      - '.github/workflows/**'
+      - '.github/settings/checks.json'
+      - '.github/settings/rulesets'
+      - '.github/settings/rulesets/**'
+      - '.github/CODEOWNERS'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - 'usecases'
+      - 'usecases/**'
+      - 'modules'
+      - 'modules/**'
+      - 'env'
+      - 'env/**'
+      - '**/*.tf*'
+      - '**/.terraform*'
+      - '**/.terraform*/**'
+      - '**/.terraform.lock.hcl'
+      - '.tflint.hcl'
+      - '.tf-validate-ignore.yaml'
+      - 'mise.toml'
+      - 'mise.lock'
+      - '.makefiles'
+      - '.makefiles/**'
+      - 'Makefile'
+      - 'docker-compose.yaml'
+      - 'docker/tools/Dockerfile'
+      - 'scripts/toolchain/compose-run'
+      - 'scripts/toolchain/compose-run/**'
+      - 'scripts/terraform/infra-code-gate'
+      - 'scripts/terraform/infra-code-gate/**'
+      - 'scripts/workflow/oidc-job-lint'
+      - 'scripts/workflow/oidc-job-lint/**'
+      - 'scripts/workflow/tf-job-lint'
+      - 'scripts/workflow/tf-job-lint/**'
+      - 'scripts/aws/tf-local'
+      - 'scripts/aws/tf-local/**'
+      - 'scripts/terraform/hcl-input'
+      - 'scripts/terraform/hcl-input/**'
+      - 'scripts/terraform/hcl-tally'
+      - 'scripts/terraform/hcl-tally/**'
+      - 'scripts/terraform/provider-schema'
+      - 'scripts/terraform/provider-schema/**'
+      - 'scripts/terraform/tf-policy'
+      - 'scripts/terraform/tf-policy/**'
+      - 'scripts/terraform/policy-rego-check'
+      - 'scripts/terraform/policy-rego-check/**'
+      - 'scripts/release/check-set'
+      - 'scripts/release/check-set/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - 'conftest/hcl'
+      - 'conftest/hcl/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: infra-code-gate-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   infra-code-gate:

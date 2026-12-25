@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"terraform-aws-boilerplate/scripts/lib/branchdecl"
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/branchdecl"
+	"scripts/lib/xerrors"
 )
 
 // SettingsFile は、Claude Code の設定の生成物の path。ファイルの全体を生成器が持つ。

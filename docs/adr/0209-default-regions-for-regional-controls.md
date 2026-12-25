@@ -1,4 +1,4 @@
-# ADR-0209: リージョンごとの安全側の設定は既定で有効な全リージョンに置き、費用の掛かる検知と記録は使うリージョンに限り、その外への要求を拒む
+# ADR-0209: Place per-region safe-side settings in every region enabled by default, limit costly detection and recording to the regions in use, and deny requests outside them
 
 - Status: Accepted
 - Date: 2026-11-25
@@ -7,109 +7,109 @@
 
 ## Context
 
-AWS Security Hub の AWS Foundational Security Best Practices と CIS AWS Foundations Benchmark には、アカウントとリージョンの組を単位に評価するコントロールがある（EC2.7・IAM.28・Config.1・EC2.172・SSM.6・SSM.7・EMR.2、GuardDuty.1 など）。AWS SRA は、EBS の既定の暗号化を「every account and Region」で有効にすることを求める。使わないリージョンでも、主体は資源を作れる。
+The AWS Foundational Security Best Practices and the CIS AWS Foundations Benchmark in AWS Security Hub have controls evaluated per pair of account and region (EC2.7, IAM.28, Config.1, EC2.172, SSM.6, SSM.7, EMR.2, GuardDuty.1, and others). AWS SRA requires default EBS encryption to be enabled in "every account and Region". Principals can create resources even in regions that are not used.
 
-AWS Account Management Reference Guide「Enable or disable AWS Regions in your account」によれば、2019年3月20日より前に提供されたリージョンは既定で有効で、無効にできない。aws の partition では17ある。それより後のリージョンは opt-in である。そのため、既定のリージョンの集合は増えも減りもしない。
+According to "Enable or disable AWS Regions in your account" in the AWS Account Management Reference Guide, regions launched before March 20, 2019 are enabled by default and cannot be disabled. The aws partition has 17 of them. Regions launched after that are opt-in. The set of default regions therefore neither grows nor shrinks.
 
-リージョンごとの設定を置く usecase は複数になる（アカウントごとの統制の設定と、組織の委任管理者の指定）。CI の role の権限と、ランナーの egress の宛先（`.github/egress.toml`）も同じ集合を要する。`make egress-check` は、ブロックの `region` が region の形の literal でなければ落ちた。CI の role の権限は、ADR-0208 決定4 により provider の region と us-east-1 に限られていた。
+More than one use case places per-region settings (the per-account control settings, and the designation of the organization's delegated administrators). The CI role's permissions and the runner's egress destinations (`.github/egress.toml`) need the same set. `make egress-check` failed when a block's `region` was not a region-shaped literal. The CI role's permissions were limited to the provider's region and us-east-1 by ADR-0208 decision 4.
 
-IAM の `aws:RequestedRegion` は、要求が呼んだ endpoint の region を表し、常に要求の文脈に含まれる（IAM User Guide「AWS global condition context keys」）。リージョンごとの資源の ARN の region は、要求を受けた endpoint の region と一致する。
+IAM's `aws:RequestedRegion` represents the region of the endpoint the request called, and is always included in the request context ("AWS global condition context keys" in the IAM User Guide). The region in the ARN of a per-region resource matches the region of the endpoint that received the request.
 
-費用の掛かる検知と記録（AWS Config の記録、GuardDuty、Security Hub、Inspector）は、アカウントとリージョンごとに課金される。使わないリージョンに置くと、資源の無いリージョンの分も払う。AWS Organizations の SCP は、要求のリージョン（`aws:RequestedRegion`）で要求を拒める（AWS の例の SCP）。SCP は管理アカウントと service-linked role に効かない（AWS Organizations User Guide）。
+Costly detection and recording (AWS Config recording, GuardDuty, Security Hub, Inspector) are billed per account and region. Placing them in unused regions means paying for regions that hold no resources. AWS Organizations SCPs can deny requests by the request's region (`aws:RequestedRegion`) (the AWS example SCP). SCPs do not apply to the management account or to service-linked roles (AWS Organizations User Guide).
 
 ## Decision
 
-1. リージョンを単位に評価・適用される安全側の設定のうち、課金の無い統制（EBS の既定の暗号化、アカウントの IAM Access Analyzer の外部アクセスの analyzer、SSM・EMR・VPC の設定ほか）は、決定2 の集合のすべてのリージョンに置く。費用の掛かる検知と記録と、そのための委任管理者の指定と、委任管理者が組織を対象に置く分析（IAM Access Analyzer の組織の外部アクセスの analyzer）は、決定8 の使うリージョンに置く。
-2. 集合は、partition ごとの、AWS が既定で有効とするリージョン（opt-in でないもの）とする。aws は17とする。集合は一般 module `modules/default-regions` の出力 `by_partition`（partition を key にした literal の map）として1つだけ持ち、Terraform のほかの場所に literal で書かない。持たない partition の key は置かない。集合は利用者の入力にしない（ADR-0204 決定2、ADR-0208 決定3）。ADR-0205 決定1・2 が採らないのは外部の module であり、リポジトリの中の相対パスの一般 module（同 決定3）はこれに当たらない。
-3. 置く usecase は、provider を1つのまま、`by_partition[data.aws_partition.<name>.partition]` を `for_each` に取り、resource の `region = each.key` で置く。key の無い partition では、置く usecase が plan を止める。`data.aws_regions` の結果を `for_each` に使わない。
-4. 決定2 の集合に置く resource の CI の role の権限は、その集合のリージョンに限る。決定8 の使うリージョンに置く resource（費用の掛かる検知と記録、委任管理者の指定、委任管理者が組織を対象に置く分析）の CI の role の権限は、使うリージョンに限る。ARN にリージョンを持つ Resource の Allow は、対象のリージョンごとに ARN を列挙する。同じ role の inline policy か、同じ role に付く customer managed policy に、それらの Action を、条件 `StringNotEquals` の `aws:RequestedRegion` が対象の集合の外のとき拒む Deny（Resource `"*"`）を置く。ただし、使うリージョンに置く resource の Action を決定2 の集合に置く resource も使うとき（IAM Access Analyzer の analyzer の作成）は、その Action を使うリージョンの外で拒む Deny を置かず、使うリージョンに置く resource の Allow は、そのリージョンの ARN に限る。ARN のリージョンを列挙すると policy の文字数上限を超え、同じ role の上記の Deny が対象の集合の外でその Allow の全 Action を拒む場合に限り、ARN のリージョンの部分を `*` にできる。許すリージョンの集合と根拠、Deny の Action の被覆を確かめる検査を、当該ユースケースの ADR に記録する（ADR-0301 決定11）。resource-level 権限を持たないリージョンごとの Action も、対象の集合の外を拒む同じ Deny で限る。サービス固有のリージョンの条件キー（`ec2:Region`）を受ける Action は、Allow にも対象の集合を条件として置く。アカウントに1つの設定と global のサービスの Action は Deny に含めない。集合に key の無い partition では、これらの文を置かない。
-5. `make egress-check` は、`region = each.key` を、ブロックの `for_each` を root から静的に解いた集合の各リージョンとして読む。解ける形は閉じた一覧とし（`scripts/README.md` の `egress/` の行）、解けない形、空の集合、リージョンの形でない要素で落ちる。`data.aws_region.<name>.region` は、root の aws の provider の region として解く（決定8 の使うリージョンを、解ける形で組むため）。スカラーの `region` は ADR-0208 決定1 のとおり literal に限る。`.github/egress.toml` は集合の写しを `region_set` に持ち、リージョンごとの宛先を `{<set>}` を含む形で書く。`make egress-check` は、usecase の `reference/` の root でも、リージョンを解けることを確かめる（ADR-0702 決定20）。
-6. 集合の写しは、Terraform を読まない道具のための `.github/egress.toml` の `region_set` と、`conftest/plan/decl.json` の `default_regions` と、使うリージョンの `conftest/plan/decl.json` の `organization_baseline.unused_regions.used_regions` に限る。ずれは `make egress-check` と Policy Test が落とす。`region_set` は、集合に置く root を実行する job を宣言する変更が足す。テストの期待値は写しに数えない（ずれは、そのテストが落とす）。
-7. 集合のどれかのリージョンでサービスが提供されないときは、集合の一部だけに置く形を黙って採らない。ADR-0207 決定11 の逸脱として、置く usecase の ADR に記録する。
-8. 使うリージョンは、呼ぶ側の provider のリージョンと us-east-1 とする。us-east-1 は global のサービスの要求が向かうリージョンである。`modules/default-regions` の出力 `used_by_partition` が、入力 `home_region`（呼ぶ側の `data.aws_region` の値。利用者の入力ではない）から組む。
-9. メンバーアカウントでは、使うリージョンの外への要求を SCP で拒む（文の形は organization-baseline/ADR-0101 (organizational-units-and-policies) 決定12）。SCP の効かない管理アカウントでは、資源を作れる permission set（`organization_admin`）の Deny で、メンバーの SCP と同じ `NotAction` とリージョンの条件の文により拒む（SCP の例外の条件は持たない。organization-baseline/ADR-0204 (identity-center-permission-sets) 決定3）。break-glass と root、管理アカウントの CI の role は permission set の外で、この Deny では限らない。
+1. Among the safe-side settings evaluated and applied per region, the controls with no charge (default EBS encryption, the account's IAM Access Analyzer external access analyzer, the SSM, EMR and VPC settings, and others) are placed in every region of the set of decision 2. Costly detection and recording, the designation of delegated administrators for them, and the analysis the delegated administrator places for the organization (IAM Access Analyzer's organization external access analyzer) are placed in the regions in use of decision 8.
+2. The set is, per partition, the regions AWS enables by default (those that are not opt-in). For aws it is 17. The set is held exactly once, as the output `by_partition` (a literal map keyed by partition) of the general module `modules/default-regions`, and is not written as a literal anywhere else in Terraform. No key is placed for a partition that has no set. The set is not a user input (ADR-0204 decision 2, ADR-0208 decision 3). What ADR-0205 decisions 1 and 2 reject is external modules; a general module referenced by a relative path inside the repository (decision 3 of the same) is not one.
+3. A use case that places the settings keeps a single provider, takes `by_partition[data.aws_partition.<name>.partition]` as `for_each`, and places the resource with `region = each.key`. In a partition with no key, the placing use case stops the plan. Do not use the result of `data.aws_regions` as `for_each`.
+4. The CI role's permissions for resources placed in the set of decision 2 are limited to the regions of that set. The CI role's permissions for resources placed in the regions in use of decision 8 (costly detection and recording, the designation of delegated administrators, and the analysis the delegated administrator places for the organization) are limited to the regions in use. An Allow on a Resource whose ARN carries a region enumerates the ARN for each target region. In the same role's inline policy, or in a customer managed policy attached to the same role, place a Deny (Resource `"*"`) that denies those Actions when the condition `StringNotEquals` on `aws:RequestedRegion` holds outside the target set. However, when an Action of a resource placed in the regions in use is also used by a resource placed in the set of decision 2 (creating an IAM Access Analyzer analyzer), do not place a Deny that denies that Action outside the regions in use, and limit the Allow for the resource placed in the regions in use to the ARN of those regions. Only when enumerating the regions of the ARN exceeds the policy character limit, and the Deny above in the same role denies all Actions of that Allow outside the target set, may the region part of the ARN be `*`. Record the set of allowed regions and its grounds, and the check that confirms the Deny's coverage of Actions, in that use case's ADR (ADR-0301 decision 11). Per-region Actions with no resource-level permissions are also limited by the same Deny that denies outside the target set. For Actions that accept a service-specific region condition key (`ec2:Region`), the Allow also carries the target set as a condition. Settings that exist once per account and Actions of global services are not included in the Deny. In a partition with no key in the set, these statements are not placed.
+5. `make egress-check` reads `region = each.key` as each region of the set obtained by statically resolving the block's `for_each` from the root. The resolvable forms are a closed list (the `egress/` row of `scripts/README.md`), and it fails on an unresolvable form, an empty set, or an element that is not region-shaped. `data.aws_region.<name>.region` is resolved as the region of the root's aws provider (so the regions in use of decision 8 can be built in a resolvable form). A scalar `region` is limited to a literal, per ADR-0208 decision 1. `.github/egress.toml` holds a copy of the set in `region_set`, and writes per-region destinations in a form containing `{<set>}`. `make egress-check` also confirms that regions can be resolved in the use case's `reference/` root (ADR-0702 decision 20).
+6. Copies of the set are limited to `region_set` in `.github/egress.toml` for tools that do not read Terraform, `default_regions` in `conftest/plan/decl.json`, and, for the regions in use, `organization_baseline.unused_regions.used_regions` in `conftest/plan/decl.json`. `make egress-check` and the Policy Test fail on drift. `region_set` is added by the change that declares a job running a root that places resources in the set. Test expectations do not count as copies (drift is caught by that test failing).
+7. When a service is not offered in some region of the set, do not silently adopt a form that places it in only part of the set. Record it in the placing use case's ADR as a deviation under ADR-0207 decision 11.
+8. The regions in use are the caller's provider region and us-east-1. us-east-1 is the region that requests to global services go to. The output `used_by_partition` of `modules/default-regions` builds them from the input `home_region` (the value of the caller's `data.aws_region`; not a user input).
+9. In member accounts, requests outside the regions in use are denied by SCP (the shape of the statement is organization-baseline/ADR-0101 (organizational-units-and-policies) decision 12). In the management account, where SCPs do not apply, they are denied by a Deny in the permission set that can create resources (`organization_admin`), with a statement of the same `NotAction` and region condition as the member SCP (it carries no SCP exception condition; organization-baseline/ADR-0204 (identity-center-permission-sets) decision 3). break-glass, root, and the management account's CI role are outside the permission set and are not limited by this Deny.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 集合を置く usecase ごとの literal として持つ
+### Option A: Hold the set as a literal in each use case that places resources in it
 
-利用者ごとに写しができ、ずれを検査する Policy が利用者ごとに要る。
+A copy is made per user, and a Policy that checks for drift is needed per user.
 
-### 案B: `data.aws_regions` を `for_each` に使う
+### Option B: Use `data.aws_regions` as `for_each`
 
-集合が plan で決まらず、権限と egress を固定できない。opt-in のリージョンが黙って加わる。
+The set is not fixed at plan time, so permissions and egress cannot be pinned. Opt-in regions join silently.
 
-### 案C: 権限の ARN をリージョンごとに列挙する
+### Option C: Enumerate the permission ARNs per region
 
-許す要求は決定4 と同じだが、aws の17では、リージョンごとの統制の読み取りと管理の policy が、customer managed policy の上限の 6,144 文字を超える。policy を足すたびに CI の role を管理する role の inline policy が伸び、上限の 90% を超える。
+It allows the same requests as decision 4, but with the 17 regions of aws, the policies for reading and managing per-region controls exceed the 6,144-character limit of a customer managed policy. Each added policy lengthens the inline policy of the role that manages the CI role, which passes 90% of its limit.
 
-### 案D: リージョンを `*` にした ARN で Allow し、条件を付けない
+### Option D: Allow with ARNs whose region is `*`, without a condition
 
-opt-in のリージョンを含む。SCP の効かない管理アカウントでは、opt-in が有効にされれば届く。
+It includes opt-in regions. In the management account, where SCPs do not apply, they become reachable once an opt-in region is enabled.
 
-### 案E: egress の宛先をリージョンの wildcard で書く
+### Option E: Write egress destinations with a region wildcard
 
-宣言の検査が途中の `*` を拒み、opt-in のリージョンの endpoint にも当たる。宛先のリージョンを読めず、置かれるリージョンとの突き合わせから外れる。
+The declaration check rejects a `*` in the middle. Such a wildcard would also match endpoints of opt-in regions. The destination's region cannot be read, so it falls out of the cross-check against the regions where resources are placed.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 高 | 中 | 高 | 低 | 高 |
-| Testability | 中（写しごとの検査） | 低 | 高 | 中 | 高 |
-| Contract Clarity | 高 | 中 | 高 | 中 | 高 |
-| Maintainability | 低（写しが増える） | 低 | 低（policy が増える） | 高 | 中（Deny と Allow の対応） |
-| Scope Control | 中 | 低 | 中 | 低 | 高 |
+| Security | High | Medium | High | Low | High |
+| Testability | Medium (a check per copy) | Low | High | Medium | High |
+| Contract Clarity | High | Medium | High | Medium | High |
+| Maintainability | Low (copies multiply) | Low | Low (policies multiply) | High | Medium (correspondence between Deny and Allow) |
+| Scope Control | Medium | Low | Medium | Low | High |
 
-評価軸の定義は ADR-0101 を参照する。
+For the definitions of the axes, see ADR-0101.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 使うリージョンの外の、費用の掛かる検知と記録。SCP の例外の主体（CI の plan・apply の role）、`sts:AssumeRoot` の特権のセッション、service-linked role、管理アカウントの主体が使うリージョンの外で動いても、SCP の `NotAction` の Action（`config:*`・`kms:*`・`chatbot:*` ほか。一覧は organization-baseline/ADR-0101 決定12）が使うリージョンの外で打たれても、検知しない
-- opt-in のリージョンを使うこと
-- 集合を持たない partition で、リージョンごとの安全側の設定を置くこと
-- CI の role の Allow を、リージョンを含む完全な ARN の列挙だけで読めること（範囲は Deny と合わせて読む）
+- Costly detection and recording outside the regions in use. It does not detect principals that are SCP exceptions (the CI plan and apply roles), privileged `sts:AssumeRoot` sessions, service-linked roles, or management account principals acting outside the regions in use, nor Actions in the SCP's `NotAction` (`config:*`, `kms:*`, `chatbot:*`, and others; the list is organization-baseline/ADR-0101 decision 12) being called outside the regions in use
+- Using opt-in regions
+- Placing per-region safe-side settings in partitions that have no set
+- Reading the CI role's Allow from an enumeration of complete ARNs including the region alone (the scope is read together with the Deny)
 
-## 公式推奨からの逸脱
+## Deviation from official recommendations
 
-repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
+The record of repository-wide/ADR-0207 (default-value-policy) decision 11.
 
-- 外れる公式推奨: AWS SRA の checklist の "GuardDuty detector MUST be enabled for all Regions."、AWS Security Hub の GuardDuty.1 の "It is highly recommended that you enable GuardDuty in all supported AWS Regions. Doing so allows GuardDuty to generate findings about unauthorized or unusual activity, even in Regions that you do not actively use."、CIS AWS Foundations Benchmark v3.0.0・v5.0.0 の 3.3（全リージョンで AWS Config を有効にする）
-- 外れる理由: 推奨の理由は、使わないリージョンでの不正な活動を見ることである。このリポジトリは、その活動そのものを拒む（決定9）
-- ユースケース上の制約: 使うリージョンは provider のリージョンと us-east-1 だけである
-- 影響
-  - security: 上の「意図的に捨てるもの」の主体の活動を、使うリージョンの外で検知しない
-  - availability: 変わらない
-  - cost: 使うリージョンの外の、アカウントごとの検知と記録の料金が掛からない。額は見積もっていない
-- 代替案: 費用の掛かる検知と記録も決定2 の集合のすべてに置く（この ADR の前の形）
-- 見直し条件: 末尾の「見直し条件」の節
+- Official recommendations deviated from: the AWS SRA checklist's "GuardDuty detector MUST be enabled for all Regions.", AWS Security Hub GuardDuty.1's "It is highly recommended that you enable GuardDuty in all supported AWS Regions. Doing so allows GuardDuty to generate findings about unauthorized or unusual activity, even in Regions that you do not actively use.", and 3.3 of CIS AWS Foundations Benchmark v3.0.0 and v5.0.0 (enable AWS Config in all regions)
+- Why it deviates: the reason for the recommendations is to see unauthorized activity in unused regions. This repository denies that activity itself (decision 9)
+- Use case constraint: the regions in use are only the provider's region and us-east-1
+- Impact
+  - security: the activity of the principals listed in "What is deliberately given up" above is not detected outside the regions in use
+  - availability: unchanged
+  - cost: no per-account detection and recording charges are incurred outside the regions in use. The amount has not been estimated
+- Alternative: also place costly detection and recording in every region of the set of decision 2 (the shape before this ADR)
+- Conditions for revisiting: the "Conditions for revisiting" section at the end
 
-Config.1（"Config.1 requires that AWS Config is enabled in all Regions in which you use Security Hub CSPM."）は、Security Hub も使うリージョンに置くので外れない。EBS の既定の暗号化（SRA の "every account and Region"）は決定1 で全リージョンに置く。
+Config.1 ("Config.1 requires that AWS Config is enabled in all Regions in which you use Security Hub CSPM.") is not deviated from, because Security Hub is also placed in the regions in use. Default EBS encryption (SRA's "every account and Region") is placed in every region by decision 1.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証しないこと: 使うリージョンの写し（`decl.json` の `organization_baseline.unused_regions.used_regions`）が実環境の provider のリージョンと一致すること。Policy Test は、reference の plan（provider のリージョンは東京）の SCP の条件とだけ照らす
-- 保証すること: module を呼ぶ Terraform の消費者が同じ集合を使うこと（同じ module の出力）。写しが Terraform の集合とずれないこと（`decl.json` は Policy Test、`region_set` は集合に置く root を実行する job があるときの `make egress-check`）。CI の role の、ARN のリージョンを `*` にした Allow の Action が、同じ role の inline policy か、同じ role に付く customer managed policy の、集合（使うリージョンに置く resource の Action は、使うリージョン）の外を拒む Deny に含まれ、その Deny の集合が宣言と一致すること（Policy Test）。CI の role の Allow が名指すリージョン（ARN のリージョンが `*` でも `?` を含むものでもないもの）が、使うリージョンに限られること（Policy Test）。決定4 の但し書きの、Deny を置かずに Resource で使うリージョンに限る Allow は、これで限る。決定4 は決定2 の集合のリージョンを列挙する Allow も認めるが、この検査は使うリージョンの外を名指す Allow を落とす。決定2 の集合の列挙を使う最初の変更が、この検査を、Action ごとの対象の集合まで広げる。resource-level 権限を持たないリージョンごとの Action が Deny に含まれること（Unit Test）。`region = each.key` の集合を解けない構成が、CI の root と reference の root で落ちること
-- 保証しないこと: リージョンを列挙した Allow に、同じ role の対象の集合の外を拒む Deny が伴うこと（決定4）。Deny と Allow の対応の Policy Test は、ARN のリージョンを `*` にした Allow だけを見る。列挙した Allow のリージョンが使うリージョンの中に在ることは、上の名指すリージョンの検査が見る
-- 保証しないこと: 消費者が module を呼ばずに同じ集合を literal で書くことを拒むこと。レビューだけが見る
-- 保証しないこと: 実際の AWS で Deny が集合の外の要求を拒むこと（Policy Test が見るのは Deny の文の形であり、実際の要求ではない。ADR-0401 決定5）。集合のすべてのリージョンでサービスが提供されること（決定7 は、置く usecase が着手のときに確かめる）
+- Not guaranteed: that the copy of the regions in use (`organization_baseline.unused_regions.used_regions` in `decl.json`) matches the provider region of the real environment. The Policy Test compares it only with the SCP condition of the reference plan (whose provider region is Tokyo)
+- Guaranteed: Terraform consumers that call the module use the same set (the output of the same module). The copies do not drift from the Terraform set (`decl.json` by the Policy Test; `region_set` by `make egress-check` when there is a job running a root that places resources in the set). The Actions of the CI role's Allow whose ARN region is `*` are included in a Deny, in the same role's inline policy or in a customer managed policy attached to the same role, that denies outside the set (for Actions of resources placed in the regions in use, outside the regions in use), and that Deny's set matches the declaration (Policy Test). The regions named by the CI role's Allow (those whose ARN region is neither `*` nor contains `?`) are limited to the regions in use (Policy Test). The Allow in the proviso of decision 4, limited by Resource to the regions in use without a Deny, is limited by this. Decision 4 also permits an Allow that enumerates the regions of the set of decision 2, but this check fails an Allow that names a region outside the regions in use. The first change that uses an enumeration of the set of decision 2 widens this check to the target set per Action. Per-region Actions with no resource-level permissions are included in the Deny (Unit Test). A configuration whose `region = each.key` set cannot be resolved fails in the CI roots and in the reference roots
+- Not guaranteed: that an Allow enumerating regions is accompanied by a Deny in the same role that denies outside the target set (decision 4). The Policy Test of the correspondence between Deny and Allow looks only at Allows whose ARN region is `*`. That the regions of an enumerating Allow are within the regions in use is checked by the named-region check above
+- Not guaranteed: rejecting a consumer that writes the same set as a literal without calling the module. Only review catches it
+- Not guaranteed: that the Deny actually denies requests outside the set in real AWS (the Policy Test looks at the shape of the Deny statement, not at actual requests; ADR-0401 decision 5). That the service is offered in every region of the set (decision 7 is confirmed by the placing use case when work begins)
 
-## 検証方法
+## Verification
 
-- Unit Test: `modules/default-regions/tests/`（件数と代表の要素）、権限を持つ usecase の文書の完全一致と長さ、Deny の Action とリージョンごとの Allow の Action の一致
-- Policy Test（`make tf-policy`）: 置く usecase の reference の plan のリージョンが `decl.json` の `default_regions` に過不足なく在ること、CI の role の、ARN のリージョンを `*` にした Allow と Deny の対応と Deny の集合、CI の role の Allow が名指すリージョンが使うリージョンに限られること、対象の policy が入力に在ること（`PLAN-REGION-*`）
-- `make egress-check`、`scripts/egress` の Go のテスト
+- Unit Test: `modules/default-regions/tests/` (the count and representative elements), the exact match and length of the documents of use cases that hold the permissions, and the match between the Deny's Actions and the Actions of the per-region Allows
+- Policy Test (`make tf-policy`): the regions of the placing use case's reference plan are in `default_regions` of `decl.json` with nothing missing or extra; the correspondence between the CI role's Allows whose ARN region is `*` and the Deny, and the Deny's set; the regions named by the CI role's Allow are limited to the regions in use; the target policies are present in the input (`PLAN-REGION-*`)
+- `make egress-check`, and the Go tests of `scripts/toolchain/egress`
 
-## 影響
+## Consequences
 
-- 集合に置く usecase は `modules/default-regions` を呼ぶ。新しく集合に置く usecase は、CI の role の Allow を決定4 の形で足し、Deny の Action に足し、置く root の egress の宛先を `region_set` のテンプレートで宣言する
-- 集合に置く resource の instance は、集合の数だけ増える
+- Use cases that place resources in the set call `modules/default-regions`. A use case newly placing resources in the set adds the CI role's Allow in the shape of decision 4, adds to the Deny's Actions, and declares the egress destinations of the placing root with the `region_set` template
+- Instances of resources placed in the set multiply by the number of regions in the set
 
-## 見直し条件
+## Conditions for revisiting
 
-- AWS が既定で有効なリージョンの定義を変えたとき
-- opt-in のリージョンを使う利用者が現れたとき
-- aws の外の partition で使う利用者が現れたとき
-- 集合のリージョンでサービスが提供されない usecase が現れたとき（決定7）
-- 使うリージョンを増やすとき
-- SCP の効かない主体（管理アカウント・service-linked role）が使うリージョンの外で資源を作る経路が要るとき
+- When AWS changes the definition of regions enabled by default
+- When a user who uses opt-in regions appears
+- When a user who uses a partition other than aws appears
+- When a use case appears whose service is not offered in a region of the set (decision 7)
+- When the regions in use are increased
+- When principals that SCPs do not apply to (the management account, service-linked roles) need a path to create resources outside the regions in use

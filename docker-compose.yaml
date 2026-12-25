@@ -49,6 +49,8 @@ services:
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
     volumes:
       - .:/app
+      # commitlint が git で履歴を読む。git worktree の共通の git ディレクトリの置き方は go_tool_runner と同じ。
+      - ${RUNNER_GIT_COMMON_DIR:-./.git}:${RUNNER_GIT_COMMON_DIR:-/tmp/git-common}:ro
     working_dir: /app
     environment:
       HOME: /tmp
@@ -63,6 +65,8 @@ services:
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
     volumes:
       - .:/app
+      # graphify が git で追跡ファイルと HEAD を読む。git worktree の共通の git ディレクトリの置き方は go_tool_runner と同じ。
+      - ${RUNNER_GIT_COMMON_DIR:-./.git}:${RUNNER_GIT_COMMON_DIR:-/tmp/git-common}:ro
     working_dir: /app
     environment:
       HOME: /tmp
@@ -70,7 +74,7 @@ services:
     init: true
 
   # 上流がイメージとして配布する Security の道具（ADR-0503 決定4・7・10）。digest は
-  # make pin-images-apply が docker/images-pin.toml から書く。起動は scripts/iac-scan が
+  # make pin-images-apply が docker/images-pin.toml から書く。起動は scripts/terraform/iac-scan が
   # 行う。ここの service を `docker compose run` では起動しない。
   checkov_runner:
     image: bridgecrew/checkov:3.4.14@sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511

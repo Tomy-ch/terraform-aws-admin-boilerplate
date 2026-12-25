@@ -6,6 +6,13 @@ name: SonarCloud
 # Pull requests only: on the free plan, analysing a branch that is not the organisation's main
 # branch is refused, and reading its quality gate returns 403.
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -15,6 +22,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: sonarcloud-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   sonarcloud:
@@ -234,7 +247,7 @@ jobs:
         shell: bash
 
       # The issues of a pull request analysis are the ones its new code introduced. Every status is
-      # fetched and scripts/sonar-findings leaves out only FIXED, so an issue accepted in the SonarCloud
+      # fetched and scripts/repo/sonar-findings leaves out only FIXED, so an issue accepted in the SonarCloud
       # UI still counts. Every page is kept; a missing page is refused instead of read as no finding.
       - name: Fetch the pull request's issues
         if: steps.token.outputs.configured == 'true' && github.event_name == 'pull_request'
@@ -551,7 +564,7 @@ jobs:
           if [ "${CONFIGURED-}" != "true" ]; then
             echo "status=not-run" >> "$GITHUB_OUTPUT"
             echo "title=## ⚠️ SonarCloud: NOT RUN (SONAR_TOKEN is not set)" >> "$GITHUB_OUTPUT"
-            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-samples." > "$out"
+            echo "Set the SONAR_TOKEN secret to report, or remove the scan with make setup-remove-licensed ONLY=sonarcloud." > "$out"
             exit 0
           fi
           if [ "${SCAN_RESULT-}" != "success" ]; then

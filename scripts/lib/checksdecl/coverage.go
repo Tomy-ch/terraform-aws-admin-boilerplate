@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ErrCoverage は、検査の paths が、その検査が読む入力を覆うかを確かめられないことを表す。
@@ -115,12 +115,12 @@ func CoverageError(decl Decl, name string, inputs []Input) error {
 	for _, in := range missing {
 		names = append(names, in.Name)
 	}
-	return xerrors.Wrapf(ErrCoverage, "検査 %s が読む %s の変化が、%s の paths のどれにも、どの深さでも当たりません。その変更で gate が検査を呼びません（ADR-0603 決定17）",
+	return xerrors.Wrapf(ErrCoverage, "検査 %s が読む %s の変化が、%s の paths のどれにも、どの深さでも当たりません。その変更で検査が起動しません（ADR-0603 決定17）",
 		name, strings.Join(names, "・"), File)
 }
 
-// gatePaths は、どの検査の起動も左右する gate の定義です。gate はこの宣言を読み、pr-gate の changes の job が選ぶ。
-var gatePaths = []string{File, ".github/workflows/pr-gate.yaml"}
+// gatePaths は、どの検査の起動も左右する宣言です。各検査の workflow の起動条件はこの宣言から生成し、gate はこれで走るべき検査を選ぶ。
+var gatePaths = []string{File}
 
 // makePaths は、step が make を起動する検査の入力です。Makefile はすべての .mk を読み込むので、どれか1つの変化で
 // どの target も変わりうる。
@@ -284,7 +284,7 @@ func (w *runWalk) visit(u string) error {
 	return nil
 }
 
-// RunInputs は、workflow（.github/workflows の下の名前）が走らせる検査の、道具の外側の入力を返します。gate の定義
+// RunInputs は、workflow（.github/workflows の下の名前）が走らせる検査の、道具の外側の入力を返します。検査の宣言
 // （gatePaths）、workflow 自身、step が呼ぶリポジトリの中の action と job が呼ぶ再利用の workflow（入れ子も辿る）、どれかが
 // make を起動するなら make の定義（makePaths）、setup-mise を呼ぶなら版の宣言（mise.toml・mise.lock）、go-modules か
 // actions/setup-go を呼ぶなら scripts/go.mod・scripts/go.sum を返す。定義を読めないか、YAML として解釈できないか、
@@ -346,10 +346,10 @@ func GlobInput(p string) Input {
 	return Input{Name: p, Kind: InputGlob, Target: p}
 }
 
-// GoToolInputs は、RUN_SCRIPT が build する Go の道具 tool の入力を返します。道具の package と、それが import しうる
-// scripts/lib の全体と、module の宣言を返す。
-func GoToolInputs(tool string) []Input {
-	return PathInputs("scripts/"+tool+"/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")
+// GoToolInputs は、RUN_SCRIPT が build する Go の道具の入力を返します。dir は道具の置き場（scripts からの相対の
+// <区分>/<道具>。lib/tooldir）。道具の package と、それが import しうる scripts/lib の全体と、module の宣言を返す。
+func GoToolInputs(dir string) []Input {
+	return PathInputs("scripts/"+dir+"/", "scripts/lib/", "scripts/go.mod", "scripts/go.sum")
 }
 
 // CheckInputs は、検査か部分 name の workflow が走らせる検査の [RunInputs] と、道具が読む tool を合わせて返します。
@@ -375,7 +375,7 @@ func ReadDecl(repo string) (Decl, error) {
 }
 
 // CheckCoverage は、リポジトリ repo の宣言を読み、検査か部分 name の paths が、workflow の [RunInputs] と tool を覆うことを
-// 確かめます。覆わない入力があれば、それを名指す ErrCoverage を返す。gate は paths に当たる変更でだけ検査を呼ぶので、
+// 確かめます。覆わない入力があれば、それを名指す ErrCoverage を返す。各検査の workflow は paths に当たる変更でだけ起動するので、
 // 読む入力を覆わない paths では、判定を変える変更で検査が走らない（ADR-0603 決定17）。各道具の check がこれを呼び、
 // 読む入力の定義を読む側の隣に置く。
 func CheckCoverage(repo, name string, tool ...Input) error {
@@ -404,20 +404,19 @@ type AlwaysRunCheck struct {
 // 無い。
 var AlwaysRun = []AlwaysRunCheck{
 	{Name: "actions-lint", Reason: "required-check-lint が、宣言の glob を追跡しているファイルの全体と照らす。どこの削除と改名でも判定が変わる"},
-	{Name: "md-lint", Reason: "plan-ref-lint・doc-router-lint・skill-lint が、追跡しているファイルの全体の中身と在否を読む"},
+	{Name: "md-lint", Reason: "plan-ref-lint・doc-router-lint・doc-pair-lint・skill-lint が、追跡しているファイルの全体の中身と在否を読む"},
 	{Name: "hygiene", Reason: "typos と editorconfig-checker が、追跡しているファイルの全体を走査する"},
-	{Name: "commitlint", Reason: "入力が木のファイルではなく、範囲の commit message である。線の検証も呼ばない"},
+	{Name: "commitlint", Reason: "入力が木のファイルではなく、範囲の commit message である。線への push でも走らない"},
 	{Name: "secret-scan", Reason: "範囲の全 commit の全ファイルを走査する。gate の差分は正味なので、途中の commit で足して消した秘密はどの paths にも現れない"},
 	{Name: "trivy-secret", Reason: "秘密の走査が、拡張子を問わず木の全体を読む"},
-	// sample:begin
-	{Name: "sample-remove-check", Reason: "サンプルの印は中身で決まり、どのファイルにも置ける。取り除いた後の md-lint と git grep も木の全体を読む"},
-	{Name: "removed-tree-verify", Reason: "取り除いた後の木で、常に走る検査（repo-lint の actions-lint・md-lint・hygiene の部分と secret-scan）も呼ぶので、結果はそれらの入力のどの変化でも変わる。sample-remove の導出（derivedPaths）も paths を空にする"},
-	// sample:end
+	// remover:begin
+	{Name: "sample-remove-check", Reason: "サンプルの印は中身で決まり、どのファイルにも置ける。取り除いた後の git grep も木の全体を読む"},
+	// remover:end
 	{Name: "promotion-compat", Reason: "読む場所をデプロイブランチの先頭のコードが決め、先頭は Pull Request と無関係に動く"},
 	{Name: "trivy-release-gate", Reason: "bases が deploy なので、線宛ての gate では paths より先に外れる。デプロイブランチでは deploy-gate が無条件に呼ぶ"},
-	// sample:begin
+	// sonarcloud:begin
 	{Name: "sonarcloud", Reason: "走査は docs と Markdown を除く木の全体（テストの *_test.go と *.tftest.hcl も別に取り込む）で、否定の glob が無いので、省けるのは docs と直下の Markdown だけの変更に限られる"},
-	// sample:end
+	// sonarcloud:end
 	{Name: "trivy-config", Reason: "Trivy の config の走査の Ansible が、拡張子の無いファイルをどこからでも読む（iac-scan trivy-paths が確かめる）"},
 }
 
@@ -450,6 +449,10 @@ func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
 	}
 	var out []string
 	declared := map[string]bool{}
+	selected := map[string]bool{}
+	for _, c := range decl.Checks {
+		selected[c.Name] = c.Select != ""
+	}
 	for _, u := range decl.Units() {
 		declared[u.Name] = true
 		reason, listed := reasons[u.Name]
@@ -457,6 +460,9 @@ func alwaysRunFindings(decl Decl, list []AlwaysRunCheck) []string {
 			out = append(out, fmt.Sprintf("checksdecl.AlwaysRun の検査 %s の理由が空です", u.Name))
 		}
 		switch {
+		case selected[u.Name] && listed:
+			out = append(out, fmt.Sprintf("検査 %s は select で選ぶ検査です。checksdecl.AlwaysRun から外してください", u.Name))
+		case selected[u.Name]:
 		case len(u.Paths) == 0 && !listed:
 			out = append(out, fmt.Sprintf("検査 %s の paths が空です。読む入力を paths に書くか、常に走らせる理由を checksdecl.AlwaysRun に書いてください", u.Name))
 		case len(u.Paths) > 0 && listed:

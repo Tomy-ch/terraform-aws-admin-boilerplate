@@ -22,7 +22,7 @@ jobs:
     uses: ./.github/workflows/trivy-fs.yaml
     permissions:
       contents: read
-      security-events: write
+      security-events: write # github-code-security:line
       actions: read
       pull-requests: write
 

@@ -1,4 +1,4 @@
-module terraform-aws-boilerplate/scripts
+module scripts
 
 go 1.27.5
 

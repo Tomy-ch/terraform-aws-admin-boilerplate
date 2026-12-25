@@ -15,11 +15,11 @@ TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity $(TRIVY_VULN_
 TRIVY_CONFIG_SEVERITY := CRITICAL,HIGH,MEDIUM
 
 .PHONY: trivy-config ## Terraform と Dockerfile の誤設定を検査（閾値は TRIVY_CONFIG_SEVERITY）
-## 引数の実体（閾値の一覧、canary、走査の対象の数え方）は scripts/iac-scan が持つ。走査の前に、検査の宣言の paths が
+## 引数の実体（閾値の一覧、canary、走査の対象の数え方）は scripts/terraform/iac-scan が持つ。走査の前に、検査の宣言の paths が
 ## 走査の読むファイルを覆うことを trivy-paths が確かめる。
 trivy-config:
-	@$(call RUN_SCRIPT,iac-scan,trivy-paths -base "$(TF_BASE)")
-	@$(call RUN_SCRIPT,iac-scan,trivy-config -base "$(TF_BASE)" -severity $(TRIVY_CONFIG_SEVERITY) -format $(TRIVY_FORMAT) $(TF_ROOTS))
+	@$(call RUN_SCRIPT,terraform/iac-scan,trivy-paths -base "$(TF_BASE)")
+	@$(call RUN_SCRIPT,terraform/iac-scan,trivy-config -base "$(TF_BASE)" -severity $(TRIVY_CONFIG_SEVERITY) -format $(TRIVY_FORMAT) $(TF_ROOTS))
 
 .PHONY: trivy-fs ## 依存の既知脆弱性を検査（報告のみ。ブロック判定は trivy-fs-release が持つ）
 trivy-fs:
@@ -49,6 +49,6 @@ trivy-license:
 .PHONY: trivy-secret ## 作業ツリーの秘密を検査（gitleaks との重複は意図的）
 ##
 trivy-secret:
-	@$(call RUN_SCRIPT,secret-scan,"$$@") secret-scan trivy -format "$(TRIVY_FORMAT)"
+	@$(call RUN_SCRIPT,lint/secret-scan,"$$@") secret-scan trivy -format "$(TRIVY_FORMAT)"
 
 override AI_QUIET_EXCLUDE += trivy-fs trivy-license trivy-image

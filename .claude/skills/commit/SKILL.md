@@ -12,7 +12,7 @@ You have been invoked via `/commit`. Argument string: `$ARGUMENTS`
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `CLAUDE.md`.
 
-This command intentionally bypasses lefthook on every commit (`git commit --no-verify`) so that pre-commit checks (`make actions-lint` / `make md-lint` / `make go-test` ほか) do not fire N times during multi-commit splits. Instead, after all commits succeed, Step 6 runs the whole pre-commit hook once via `lefthook run pre-commit --force` plus `make ai-go-fmt` as a single verification pass. The `--force` flag is what makes this work: after this command stages and commits everything the working tree is clean, so a bare `lefthook run pre-commit` would skip every command ("no matching staged files") — `--force` runs the hook anyway. Driving the real hook keeps the gate in sync with `.lefthook.yaml` and runs the commands in parallel.
+This command intentionally bypasses lefthook on every commit (`git commit --no-verify`) so that pre-commit checks (`make actions-lint` / `make md-lint` / `make go-test`, and others) do not fire N times during multi-commit splits. Instead, after all commits succeed, Step 6 runs the whole pre-commit hook once via `lefthook run pre-commit --force` plus `make ai-go-fmt` as a single verification pass. The `--force` flag is what makes this work: after this command stages and commits everything the working tree is clean, so a bare `lefthook run pre-commit` would skip every command ("no matching staged files") — `--force` runs the hook anyway. Driving the real hook keeps the gate in sync with `.lefthook.yaml` and runs the commands in parallel.
 
 ## Step 0. Auto-format
 
@@ -22,8 +22,8 @@ Run `make ai-go-fmt` once at the very start to absorb formatting fixes. This rem
 make ai-go-fmt
 ```
 
-`make go-fmt` は `scripts/` の Go だけを整形する。Markdown の体裁は `make md-fix` が持つが、
-そちらはリポジトリ全体に効くので Step 0 では走らせない —— この変更と無関係なファイルを巻き込む。
+`make go-fmt` formats only the Go under `scripts/`. Markdown formatting belongs to `make md-fix`,
+but that target acts on the whole repository, so Step 0 does not run it — it would sweep in files unrelated to this change.
 
 If `make ai-go-fmt` fails, abort and report the failure to the user. Do not continue. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2.
 
@@ -42,23 +42,23 @@ git rev-parse --verify CHERRY_PICK_HEAD 2>/dev/null  # detect ongoing cherry-pic
 git rev-parse --verify REBASE_HEAD 2>/dev/null       # detect ongoing rebase
 ```
 
-**保護対象のパターンを写さない**（ADR-0603 決定1-3、`AGENTS.md` *Git 規約*）。単一の宣言は
-`.github/settings/branches.json` で、共通の ruleset（`.github/settings/rulesets/common.json`）の include は
-そこから生成され、保護対象の全集合と一致することを `make repo-settings-check` が見る。glob を組み直さずに済む生成側を読む:
+**Do not copy the protected-branch patterns** (ADR-0603 decisions 1-3, `AGENTS.md` *Git conventions*). The single declaration is
+`.github/settings/branches.json`. The include of the common ruleset (`.github/settings/rulesets/common.json`) is
+generated from it, and `make repo-settings-check` verifies that it matches the full set of protected targets. Read the generated side, so you do not reassemble the globs:
 
 ```sh
 git rev-parse --abbrev-ref HEAD
 jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/common.json
 ```
 
-現在のブランチが、その一覧のいずれか（`refs/heads/` を外し、`**/*` を glob として読む）に
-当たるなら保護ブランチである。
+The current branch is a protected branch when it matches any entry in that list (strip `refs/heads/` and read `**/*`
+as a glob).
 
 Save the current HEAD commit hash as `ORIGINAL_HEAD`. This is the rollback target if anything fails during Step 5.
 
 Bail out (do not commit) if any of the following:
 
-- Current branch is a **protected branch**（判定は下記）. Per `AGENTS.md` git rules, never commit to protected branches. Inform the user and ask them to create a feature branch first (e.g., `feature/<issue-or-topic>`).
+- Current branch is a **protected branch** (determined as described above). Per `AGENTS.md` git rules, never commit to protected branches. Inform the user and ask them to create a feature branch first (e.g., `feature/<issue-or-topic>`).
 - Both staged and unstaged porcelain outputs are empty. Tell the user there is nothing to commit and stop.
 - Any of `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` is set. The repository is mid-operation; ask the user to resolve that first.
 
@@ -115,11 +115,11 @@ git diff --name-only
 
 Treat the following as **rider files** — they never form their own commit, but ride along with the source change that produced them:
 
-- 生成区間と生成された宣言: `README.md` の terraform-docs 区間、`.terraform.lock.hcl`、
-  `docker/images-pin.toml`、`.github/actions-pin.toml`、および `make egress-apply` /
-  `make versions-apply` が書くインラインブロック
+- Generated regions and generated declarations: the terraform-docs region of `README.md`, `.terraform.lock.hcl`,
+  `docker/images-pin.toml`, `.github/actions-pin.toml`, and the inline blocks that `make egress-apply` /
+  `make versions-apply` write
 
-Example: a `.github/egress.toml` change brings the regenerated bullfrog `with:` blocks with it in the same commit. A `mise.toml` version bump brings the `docker/tools/Dockerfile` の `FROM` と `scripts/go.mod` の `go` ディレクティブ（`make versions-apply` の出力）in the same commit.
+Example: a `.github/egress.toml` change brings the regenerated bullfrog `with:` blocks with it in the same commit. A `mise.toml` version bump brings the `FROM` of `docker/tools/Dockerfile` and the `go` directive of `scripts/go.mod` (the output of `make versions-apply`) in the same commit.
 
 ## Step 3. Prefix Reference
 
@@ -148,7 +148,7 @@ Do not invent prefixes outside this list. When ambiguous, choose the closest mat
 | `usecases/**/*.tf`, `modules/**/*.tf`, `env/**/*.tf` | `Feat` / `Fix` / `Refactor` (judge from the diff) |
 | `scripts/**/*.go` (non-test) | `Feat` / `Fix` / `Refactor` / `Perf` (judge from the diff) |
 | `**/*_test.go`, `**/*.tftest.hcl` | `Test` |
-| `docs/adr/**` | `Docs`、番号だけが動くなら `Refactor` |
+| `docs/adr/**` | `Docs`; `Refactor` when only the numbers move |
 | `usecases/<use-case>/README.md`, `docs/**/*.md`, `README*.md`, `AGENTS.md` | `Docs` |
 | `Dockerfile`, `docker/**`, `scripts/go.mod`, `scripts/go.sum`, `Makefile`, `.makefiles/**`, `mise.toml` | `Build` |
 | `.github/workflows/**`, `.github/actions/**`, `.lefthook.yaml`, `.github/egress.toml` | `CI` |
@@ -174,7 +174,7 @@ Build a list of proposed commits with appropriate granularity. Each item:
   `make versions-apply` / `make pin-actions-apply` / `make pin-images-apply` belongs in the same
   commit as the declaration that produced it — a declaration committed without its generated blocks
   leaves the check red on the very next commit.
-- **A renumbering of `docs/adr/**` is one commit with every reference it touches** (ADR-0001 決定7).
+- **A renumbering of `docs/adr/**` is one commit with every reference it touches** (ADR-0001 decision 7).
   Split it, and the tree carries broken references for as long as the split lasts.
 - **Formatting-only changes are standalone `Style:` commits.** Output produced by Step 0's `make go-fmt` may be folded into the appropriate existing group when it is clearly part of the same change; if it is unrelated, surface it as a separate `Style:` commit.
 - **`Docs:` is standalone by default.** Exception: when documentation is part of a new feature (e.g., a README added alongside a new package), they may co-locate.
@@ -183,7 +183,7 @@ Build a list of proposed commits with appropriate granularity. Each item:
 ### Lefthook notice
 
 Along with the grouping proposal, display the lefthook commands that will be **skipped** during the commit phase but **re-run together in Step 6** via `lefthook run pre-commit --force` as a verification gate. Read them dynamically from `.lefthook.yaml` (the list is configuration, not hardcoded).
-**出力の形だけを示す** —— 中身を写した例示は、`.lefthook.yaml` が増えた日に黙って古くなる:
+**Show only the shape of the output** — an example that copies the contents goes stale silently on the day `.lefthook.yaml` grows:
 
 ```txt
 This command will run `git commit --no-verify` on every commit.
@@ -194,7 +194,7 @@ re-run together in Step 6 via `lefthook run pre-commit --force` after all commit
 Plus `make go-fmt` as a final formatting pass.
 ```
 
-**列挙を手で書き写さない。** `.lefthook.yaml` が増えたとき、写した一覧は黙って古くなる。
+**Do not hand-copy the list.** When `.lefthook.yaml` grows, a copied list goes stale silently.
 
 ### Confirmation
 
@@ -257,19 +257,19 @@ If `git add` or `git commit` fails for any group (file-path typo, mid-operation 
 
 After all commits succeed, run the full lefthook `pre-commit` hook once with `lefthook run pre-commit --force`, then `make ai-go-fmt` as a final formatting pass. The `--force` flag is essential: the commits were made with `--no-verify` and the working tree is now clean, so a bare `lefthook run pre-commit` skips every command ("no matching staged files"); `--force` runs the whole hook regardless of staging. Driving the real hook (instead of a hand-enumerated command list) keeps this gate in sync with `.lefthook.yaml` — newly added `pre-commit` commands are picked up automatically — and lefthook runs them in parallel (`parallel: true`), which is much faster than a sequential re-run.
 
-`lefthook run pre-commit --force` は `.lefthook.yaml` の `pre-commit.commands.*` をそのまま
-並列で実行する。**手で列挙した一覧に置き換えないこと** —— 置き換えると、新しく足された検査が
-このスキル経由の検証から静かに落ちる。
+`lefthook run pre-commit --force` runs the `pre-commit.commands.*` of `.lefthook.yaml` as they are,
+in parallel. **Do not replace it with a hand-enumerated list** — if you do, newly added checks
+silently drop out of the verification run through this skill.
 
-**hook は CI の代替ではない**（ADR-0501 決定26）。ここが通ったことは、CI が通ることの証拠ではない。
-`.lefthook.yaml` が持つのは「壊れた状態を CI へ到達させない第一段」だけである。
+**The hook is not a substitute for CI** (ADR-0501 decision 26). Passing here is not evidence that CI passes.
+`.lefthook.yaml` holds only "the first stage that keeps a broken state from reaching CI".
 
 ### Procedure
 
 1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make ai-go-fmt`) and note it.
 2. Read lefthook's per-command summary — it lists each command with ✔️ / ❌ and a timing.
 3. Run `make ai-go-fmt`. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
-4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make ai-go-fmt` produced changes. lefthook が落としたコマンドを名指しで報告する —— 「検証が通りました」とだけ書くと、何が通ったのかが消える。
+4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make ai-go-fmt` produced changes. Name in the report each command lefthook failed — writing only "verification passed" erases what actually passed.
 5. If `lefthook run pre-commit --force` exits non-zero (any command failed), report the failing command (from lefthook's summary) and stop. Do NOT roll back commits — the failure is informational; the user decides whether to add fix-up commits or amend. Tell the user explicitly:
 
    ```txt
@@ -316,7 +316,7 @@ If the user passes `--no-verify` to `/commit` itself (a future-compatible flag),
 
 ## Constraints (Summary)
 
-- ❌ Direct commits to a protected branch（`.github/settings/rulesets/common.json` の include が持つ一覧）
+- ❌ Direct commits to a protected branch (the list held by the include of `.github/settings/rulesets/common.json`)
 - ❌ Auto-running `git push` / `git push --force` / `git reset --hard` / `git checkout --` / `git clean -f`
 - ❌ `--no-gpg-sign` / `--amend`
 - ❌ `git add -A` / `git add .` / `git commit -a` (always name files explicitly)

@@ -1,4 +1,4 @@
-# ADR-0001: 通知の Topic を各アカウントの workload root に置き、us-east-1 の Topic は us-east-1 の alarm を持つアカウントにだけ置き、アカウントを越えて送らない
+# ADR-0001: Place the notification Topic in each account's workload root, place the us-east-1 Topic only in accounts that hold us-east-1 alarms, and do not send across accounts
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,66 +7,66 @@
 
 ## Context
 
-基盤系のアラームと検知の通知は、送り手（CloudWatch の alarm、EventBridge の rule、Budgets、Cost Anomaly Detection）と同じアカウントで生まれる。通知の Topic を1つのアカウントに集めると、他のアカウントからの publish を Topic Policy と Key Policy で許すことになり、送り手のアカウントが乗っ取られたときに集約先へ偽の通知を送れる。
+Notifications of infrastructure alarms and detections originate in the same account as their publishers (CloudWatch alarms, EventBridge rules, Budgets, Cost Anomaly Detection). Gathering the notification Topics into one account means allowing publish from other accounts in the Topic Policy and the Key Policy. When a publisher's account is taken over, it can then send forged notifications to the aggregation point.
 
-state は apply する role ごとに root を分ける（repository-wide/ADR-0604 (state-split-by-apply-role) 決定2-5）。このユースケースは bootstrap の構成物ではないので、identity root ではなく workload root に置く。
+State is split into roots per applying role (repository-wide/ADR-0604 (state-split-by-apply-role) decisions 2-5). This use case is not a bootstrap component, so it is placed in the workload root, not the identity root.
 
-いくつかの AWS のサービスは metric を us-east-1 にしか出さない（Route 53 の DNSSEC、CloudFront）。その alarm の通知先の Topic は alarm と同じ region に置く。CloudWatch の alarm が別の region の Topic を action に取れることを、AWS の文書は述べていない（repository-wide/ADR-0208 (us-east-1-resources-by-region-argument)）。
+Some AWS services emit metrics only in us-east-1 (Route 53 DNSSEC, CloudFront). The Topic that is the notification destination of those alarms is placed in the same region as the alarm. AWS documentation does not state that a CloudWatch alarm can take a Topic in another region as its action (repository-wide/ADR-0208 (us-east-1-resources-by-region-argument)).
 
 ## Decision
 
-1. 1つのアカウントに、provider の region の Topic を1つ置き、そのアカウントの workload root から呼ぶ。us-east-1 の Topic は、us-east-1 にしか出ない metric の alarm の通知先であり、その alarm を置くアカウントにだけ1つ置く。置くかどうかは入力 `notify_global_metric_alarms`（必須の bool）で受ける。入力の値は、root が呼ぶ usecase から決まる。us-east-1 にしか出ない metric の alarm を持つ usecase の一覧を root-check の宣言に置き、その usecase を呼ぶ workload root だけが `true` を literal で渡すことを `RT107` が照らす。置かないとき、出力 `us_east_1_topic_arn` は `null` で、それを通知先に受ける usecase の入力（`nullable = false`）が plan で落ちる。us-east-1 の Topic と鍵は resource の `region = "us-east-1"` で置き、`modules/sns`・`modules/kms` と同じ値を `internal/` に写す（repository-wide/ADR-0208 決定1・2）。us-east-1 は aws の partition の region なので、このユースケースは aws の partition の外では動かない（Chatbot の構成の region も同じ。ops-notification/ADR-0201 (chat-destination-read-only) 決定6）。
-2. Topic へ publish できるのは、同じアカウントの AWS のサービス（ops-notification/ADR-0101 (fixed-publishers)）と、IAM で `sns:Publish` を与えた同じアカウントの role（心拍の role）だけとする。他のアカウントからの publish の口を持たない。
-3. 宛先（Chatbot の Slack の channel）は、アカウントごとに構成する。6つのアカウントそれぞれで Slack の workspace の認可が要る。
-4. 管理アカウント（`env = "admin"`）にも、ほかのアカウントと同じく、provider の region の Topic・鍵・心拍・Chatbot の構成と、決定1 の条件の下の us-east-1 の Topic と鍵を置く。AWS Organizations User Guide「Best practices for the management account」は、管理アカウントに置くものを管理アカウントでしかできないものに限ることを勧める。この推奨から外れる。Topic は同じアカウントの送り手の宛先で（決定1・2）、その送り手と同じアカウントで生まれて消える。管理アカウントの送り手（心拍と、管理アカウントにしか置けない構成物の通知）の宛先を別のアカウントに置くと、決定2 が拒む越境の publish を要る。管理アカウントには SCP が効かないので、Topic・鍵・role の守りは Topic Policy・Key Policy・permissions boundary と、apply の role の権限の列挙が持つ。
+1. Place one Topic in the provider's region per account. That account's workload root calls this use case. The us-east-1 Topic is the notification destination of alarms on metrics emitted only in us-east-1. Place one only in the accounts that hold such an alarm. Whether to place it is received through the input `notify_global_metric_alarms` (a required bool). The value of the input is determined by the use cases the root calls. The list of use cases that hold alarms on metrics emitted only in us-east-1 sits in the root-check declaration, and `RT107` checks that only the workload roots that call those use cases pass `true` as a literal. When it is not placed, the output `us_east_1_topic_arn` is `null`, and the input of a use case that takes it as a notification destination (`nullable = false`) fails at plan. The us-east-1 Topic and key are placed with the resource's `region = "us-east-1"`, and the same values as `modules/sns` and `modules/kms` are copied into `internal/` (repository-wide/ADR-0208 decisions 1 and 2). us-east-1 is a region of the aws partition, so this use case does not work outside the aws partition (the same holds for the region of the Chatbot configuration; ops-notification/ADR-0201 (chat-destination-read-only) decision 6).
+2. Only AWS services in the same account (ops-notification/ADR-0101 (fixed-publishers)) and roles in the same account that are granted `sns:Publish` in IAM (the heartbeat role) can publish to the Topic. There is no entry for publish from other accounts.
+3. The destination (a Chatbot Slack channel) is configured per account. Each of the six accounts needs a Slack workspace authorization.
+4. The management account (`env = "admin"`) also holds, like the other accounts, the Topic, key, heartbeat and Chatbot configuration in the provider's region, and the us-east-1 Topic and key under the condition of decision 1. The AWS Organizations User Guide "Best practices for the management account" recommends limiting what is placed in the management account to what can only be done in the management account. This deviates from that recommendation. The Topic is the destination of publishers in the same account (decisions 1 and 2), and it is created and destroyed in the same account as those publishers. Placing the destination of the management account's publishers (the heartbeat, and notifications of components that can only be placed in the management account) in another account requires the cross-account publish that decision 2 rejects. SCPs do not apply to the management account, so the protection of the Topic, key and role is held by the Topic Policy, the Key Policy, the permissions boundary, and the enumeration of the applying role's permissions.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: セキュリティ用のアカウントに Topic を集め、各アカウントから送る
+### Option A: Gather the Topics into the security account and send from each account
 
-Topic Policy と Key Policy が他のアカウントの送り手を許す。送り手のアカウントの主体が集約先へ送れるようになり、`aws:SourceAccount` は送り手のアカウントを名指すだけで、乗っ取られたアカウントからの偽の通知を拒めない。
+The Topic Policy and the Key Policy allow publishers in other accounts. Principals in the publisher's account become able to send to the aggregation point. `aws:SourceAccount` only names the publisher's account, so it cannot reject forged notifications from a taken-over account.
 
-### 案B: 管理アカウントにだけ置く
+### Option B: Place them only in the management account
 
-管理アカウントの外の送り手の通知は、越境を要する。案A と同じ問題を持つ。
+Notifications from publishers outside the management account require cross-account sending. It has the same problem as Option A.
 
-### 案C: us-east-1 の Topic を置かず、us-east-1 の alarm から provider の region の Topic へ送る
+### Option C: Place no us-east-1 Topic, and send from us-east-1 alarms to the Topic in the provider's region
 
-AWS の文書が述べない挙動に依存する。届くことを確かめる手段も無い。
+It depends on behavior that AWS documentation does not state. There is also no means to confirm delivery.
 
-### 案D: us-east-1 の Topic を、provider の region が us-east-1 でないときだけ置く
+### Option D: Place the us-east-1 Topic only when the provider's region is not us-east-1
 
-置く理由は us-east-1 にしか出ない metric の alarm であって、provider の region ではない。provider の region が us-east-1 でも、その alarm が無ければ Topic は要らず、在れば provider の region の Topic とは別に、送り手を `cloudwatch` に限る Topic が要る（ops-notification/ADR-0101 決定1）。
+The reason to place it is alarms on metrics emitted only in us-east-1, not the provider's region. Even when the provider's region is us-east-1, the Topic is not needed if no such alarm exists. If one exists, a Topic that limits publishers to `cloudwatch` is needed separately from the Topic in the provider's region (ops-notification/ADR-0101 decision 1).
 
-### 案E: us-east-1 の Topic を、すべてのアカウントで入力によらず常に置く
+### Option E: Always place the us-east-1 Topic in every account, regardless of input
 
-構造が一様で、テストと Policy の宣言が1つの形で済む。us-east-1 にしか出ない metric の alarm を持たないアカウントでも、Topic・鍵・心拍・購読を持ち、鍵の費用（鍵1本、月 1 USD。AWS KMS の料金の頁）を払い続ける。この案を採らず、テストと Policy の宣言が2つの形（置く・置かない）になる費用を引き受ける。
+The structure is uniform, and the tests and the Policy declarations take a single form. Accounts that hold no alarm on metrics emitted only in us-east-1 still hold the Topic, key, heartbeat and subscription, and keep paying for the key (one key, 1 USD per month; the AWS KMS pricing page). This option is not adopted, and the cost of the tests and the Policy declarations taking two forms (placed and not placed) is accepted.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 通知の集約と、アカウントをまたいだ1つの channel への配送
-- 乗っ取られたアカウントで通知が止められたときに、外から気づくこと（ops-notification/ADR-0102 (daily-heartbeat) の心拍は、来ないことに人が気づく形である）
-- 構造の一様さ。us-east-1 の Topic の有無で、テストと Policy の宣言が2つの形になる
+- Aggregating notifications, and delivering across accounts to one channel
+- Noticing from outside when notifications are stopped in a taken-over account (the heartbeat of ops-notification/ADR-0102 (daily-heartbeat) is a form in which a human notices that it does not arrive)
+- Uniformity of structure. The tests and the Policy declarations take two forms depending on whether the us-east-1 Topic exists
 
-## 保証範囲
+## Guarantee scope
 
-Topic Policy が他のアカウントの主体と、`aws:SourceAccount` が自アカウントでない送り手を許さないことは、Policy Test（`PLAN-SNS-02`・`04`）が reference の plan で見る。
+That the Topic Policy does not allow principals in other accounts, nor publishers whose `aws:SourceAccount` is not the own account, is seen by the Policy Test (`PLAN-SNS-02` and `04`) on the reference plan.
 
-us-east-1 の Topic・鍵・心拍の schedule が、`notify_global_metric_alarms` が true のときだけ全部在り、false のとき1つも無いことは、Policy Test（`PLAN-NOTIFY-00`）が reference の plan の中の、true と false の2つの呼び出しで見る。在るときに us-east-1 に在ることと、Topic Policy・Key Policy が1つ目と同じ形であることは、Unit Test（`internal/us-east-1-topic/tests/`）と Policy Test（`PLAN-NOTIFY-*`、`PLAN-SNS-*`、`plan.kms_key_policy`）が見る。aws の partition の外で止まることは、Unit Test が見る。
+That the us-east-1 Topic, key and heartbeat schedule all exist only when `notify_global_metric_alarms` is true, and none of them exists when it is false, is seen by the Policy Test (`PLAN-NOTIFY-00`) through two calls, true and false, in the reference plan. That they are in us-east-1 when they exist, and that the Topic Policy and the Key Policy have the same form as the first ones, is seen by the Unit Test (`internal/us-east-1-topic/tests/`) and the Policy Test (`PLAN-NOTIFY-*`, `PLAN-SNS-*`, `plan.kms_key_policy`). That it stops outside the aws partition is seen by the Unit Test.
 
-## 検証方法
+## Verification
 
-- Policy Test: `conftest/plan/sns_topic_policy.rego` の Rego のテストと、`make tf-policy` が reference の plan に掛ける `plan.sns_topic_policy`
-- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `ops-notification` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1・4）
-- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT107` が、us-east-1 にしか出ない metric の alarm を持つ usecase を呼ぶ workload root だけが、`notify_global_metric_alarms = true` を literal で渡すことを確かめる（決定1）
+- Policy Test: the Rego tests of `conftest/plan/sns_topic_policy.rego`, and `plan.sns_topic_policy`, which `make tf-policy` applies to the reference plan
+- Static Analysis (`make root-check`): `RT106` of `conftest/hcl/root` confirms that every workload root calls `ops-notification` exactly once, without `count` or `for_each` (decisions 1 and 4)
+- Static Analysis (`make root-check`): `RT107` of `conftest/hcl/root` confirms that only the workload roots that call use cases holding alarms on metrics emitted only in us-east-1 pass `notify_global_metric_alarms = true` as a literal (decision 1)
 
-## 影響
+## Consequences
 
-各アカウントの workload root の apply が、Topic と鍵と心拍と Chatbot の構成を作る。env の配線は `env/<env>/` の workload root が持つ。
+The apply of each account's workload root creates the Topic, key, heartbeat and Chatbot configuration. The env wiring is held by the workload root of `env/<env>/`.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 組織の外に通知の死活を見る仕組み（obp）が稼働したとき
-- AWS が越境の送信に、送り手の主体を名指せる条件を提供したとき
-- 管理アカウントの送り手の通知を、越境の publish なしに別のアカウントで受けられるようになったとき（決定4）
-- CloudWatch の alarm が別の region の Topic を action に取れることを AWS が文書にしたとき（us-east-1 の Topic を外す）
+- When a mechanism outside the organization that watches the liveness of notifications (obp) is in operation
+- When AWS provides a condition that can name the publisher's principal for cross-account sending
+- When notifications from the management account's publishers can be received in another account without cross-account publish (decision 4)
+- When AWS documents that a CloudWatch alarm can take a Topic in another region as its action (remove the us-east-1 Topic)

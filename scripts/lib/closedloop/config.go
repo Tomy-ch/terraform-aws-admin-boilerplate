@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"slices"
 
-	"terraform-aws-boilerplate/scripts/lib/xerrors"
+	"scripts/lib/xerrors"
 )
 
 // ConfigFile は、リポジトリ直下から見た設定の置き場（決定9）。
