@@ -90,6 +90,36 @@ func Test_runBlobs(t *testing.T) {
 		require.ErrorIs(t, err, errFound)
 	})
 
+	t.Run("範囲が merge commit だけでも、その中で足したものを落とす（check は0件として落とす範囲）", func(t *testing.T) {
+		t.Parallel()
+		r := newTopic(t)
+		r.write("a.txt", "a\n")
+		r.commitAll("a")
+		r.git("switch", "-q", "-c", "side", "main")
+		r.write("b.txt", "b\n")
+		r.commitAll("b")
+		r.git("switch", "-q", "main")
+		r.git("merge", "-q", "--no-ff", "-m", "both", "topic", "side")
+		r.git("switch", "-q", "topic")
+		r.git("merge", "-q", "--no-ff", "--no-commit", "side")
+		r.write("tool", elf)
+		r.commitAll("merge")
+		out, err := blobs(t, r)
+		require.ErrorIs(t, err, errFound)
+		assert.Contains(t, out, "検査対象: 1 commit が足した 1 blob")
+		require.ErrorIs(t, runCheck([]string{"-from", "main", "-to", "topic"}, new(bytes.Buffer), command, environ, r.dir), errNoCommits)
+	})
+
+	t.Run("置換 ref が通常のファイルを指していても、履歴に残る元の blob で落とす", func(t *testing.T) {
+		t.Parallel()
+		r := newTopic(t)
+		r.write("tool", elf)
+		r.commitAll("add")
+		r.git("replace", r.git("rev-parse", "topic:tool"), r.git("rev-parse", "main:base.txt"))
+		_, err := blobs(t, r)
+		require.ErrorIs(t, err, errFound)
+	})
+
 	t.Run("既存のファイルを実行形式へ書き換えたものも落とす", func(t *testing.T) {
 		t.Parallel()
 		r := newTopic(t)

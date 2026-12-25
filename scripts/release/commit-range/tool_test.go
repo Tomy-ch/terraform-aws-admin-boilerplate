@@ -13,10 +13,10 @@ func Test_command(t *testing.T) {
 	for step, want := range map[string][]string{
 		stepResolve:  {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch-check=%(objectname) %(objecttype)"},
 		stepCount:    {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", "--no-merges", "--stdin"},
-		stepCountAll: {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--count", "--stdin"},
+		stepCountAll: {"git", "-c", "core.hooksPath=/dev/null", "--no-replace-objects", "rev-list", "--count", "--stdin"},
 		stepShallow:  {"git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--is-shallow-repository"},
-		stepObjects:  {"git", "-c", "core.hooksPath=/dev/null", "rev-list", "--objects", "--stdin"},
-		stepRead:     {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch=%(objectname) %(objecttype) %(objectsize)"},
+		stepObjects:  {"git", "-c", "core.hooksPath=/dev/null", "--no-replace-objects", "rev-list", "--objects", "--stdin"},
+		stepRead:     {"git", "-c", "core.hooksPath=/dev/null", "--no-replace-objects", "cat-file", "--batch=%(objectname) %(objecttype) %(objectsize)"},
 	} {
 		t.Run(step+"は rev を引数に置かない固定の引数で起動する", func(t *testing.T) {
 			t.Parallel()

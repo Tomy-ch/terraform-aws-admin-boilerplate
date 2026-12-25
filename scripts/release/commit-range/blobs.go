@@ -50,7 +50,7 @@ func runBlobs(args []string, w io.Writer, tool toolFunc, env envFunc, root strin
 		fmt.Fprintf(w, "  %q: %s（blob %s）\n", f.path, f.format, f.sha)
 	}
 	fmt.Fprintln(w, "足した commit は git log --find-object=<blob> で分かります。後の commit で外しても、blob は merge で履歴に残ります。")
-	fmt.Fprintln(w, "ベースから新しいブランチを切り、最終の木だけを積み直してください。")
+	fmt.Fprintln(w, "最終の木に残っていれば取り除き、ベースから切った新しいブランチへ、その木だけを積み直してください。")
 
 	return xerrors.Wrapf(errFound, "%d 件", len(found))
 }
