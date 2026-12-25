@@ -57,7 +57,7 @@ Do not write anything that is not in `make help` — writing a target that does 
 | --- | --- |
 | `--mode=lookup` *(default)* | Produce the procedure. Run nothing |
 | `--mode=run` | Carry the operation out, confirming each destructive step individually |
-| `--dry-run` | Prefer the `DRY_RUN=1` form of every step that offers one |
+| `--dry-run` | Use the `DRY_RUN=1` form in every step that offers one |
 
 `--mode` exists for safety, not convenience. Without it, "did they want this run or explained?" is
 inferred from phrasing — and the phrasing that means *do it* and the phrasing that means *show me*

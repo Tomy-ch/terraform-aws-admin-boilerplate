@@ -132,7 +132,7 @@ Vulnerability scanning is corroboration, not an answer — the repo already runs
 trivy image --scanners vuln --severity HIGH,CRITICAL "$IMG" | head -30
 ```
 
-A rebuild that *removes* CVEs and adds none is consistent with a legitimate patch. It cannot detect a
+A rebuild that *removes* CVEs and adds none is consistent with a legitimate patch. Vulnerability scanning cannot detect a
 deliberately planted backdoor, so it never closes axis D on its own.
 
 ## Axis S — surface

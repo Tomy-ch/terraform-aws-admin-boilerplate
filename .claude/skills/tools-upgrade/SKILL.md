@@ -172,7 +172,7 @@ and the output of each gate. **Do not commit or push.**
 
 ## Notes
 
-- **Do not read what upstream could not confirm as "latest".** Do not finish the report while the count is non-zero.
+- **Do not treat an entry whose upstream you could not confirm as "latest".** Do not finish the report while the count is non-zero.
 - **A bypass is the last resort.** Do not suppress what you cannot give a reason for; fix the value itself (ADR-0501 decision 13).
   A bypass needs an expiry, and an expired, over-three-months, or targetless entry fails the gate (ADR-0702 decision 18).
 - Do not take an "upgrade" that lowers a version. A resolved version smaller than the pin is a resolution failure.
