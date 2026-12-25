@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/branchdecl"
+	"scripts/lib/checktriggers"
 	"scripts/lib/workflow"
 )
 
@@ -122,20 +123,22 @@ func Test_renderSetLines(t *testing.T) {
 		isApply bool
 		wantErr string
 	}{
-		"印の無い branches は拒む":            {"on:\n  push:\n    branches:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"印の無い branches-ignore も拒む":     {"on:\n  push:\n    branches-ignore:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"フロー形式の branches は拒む":          {"on:\n  push:\n    branches: [main] # branch-set: deploy\n", false, "ブロック形式"},
-		"引用符のキーも branches として読む":       {"on:\n  push:\n    \"branches\":\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
-		"読めない書き方の branches は数の食い違いで拒む": {"on:\n  push: {branches: [main]}\n", false, "字面では 1 件"},
-		"要素の無い branches は拒む":           {"on:\n  push:\n    branches: # branch-set: deploy\n  pull_request:\n", false, "要素がありません"},
-		"branches と同じ字下げの列は要素として読まない":  {"on:\n  push:\n    branches: # branch-set: deploy\n    - a\n", false, "要素がありません"},
-		"要素でない行を持つ branches は拒む":       {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      b\n", false, "要素ではありません"},
-		"印の付いた一覧の中のコメント行は拒む":           {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      # c\n      - b\n", false, "コメントを置けません"},
-		"印の付いた一覧の要素の行末コメントは拒む":         {"on:\n  push:\n    branches: # branch-set: deploy\n      - a # why\n", false, "コメントを置けません"},
-		"未知の集合は拒む":                     {"on:\n  push:\n    branches: # branch-set: all\n      - a\n", false, "未知の集合"},
-		"branches と if: 以外の印は拒む":       {"jobs:\n  a:\n    runs-on: x # branch-set: deploy\n", false, "branches か if: の行にだけ"},
-		"apply の workflow の印は拒む":       {applyWorkflowFixture + "    if: ${{ contains(fromJSON('[\"a\"]'), github.base_ref) }} # branch-set: deploy\n", true, "apply の workflow には印を置けません"},
-		"apply の workflow のほかの一覧は拒む":   {strings.Replace(applyWorkflowFixture, "on:\n", "on:\n  pull_request:\n    branches:\n      - x\n", 1), true, "印 `# branch-set: <集合>` の無い branches"},
+		"印の無い branches は拒む":                     {"on:\n  push:\n    branches:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"印の無い branches-ignore も拒む":              {"on:\n  push:\n    branches-ignore:\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"フロー形式の branches は拒む":                   {"on:\n  push:\n    branches: [main] # branch-set: deploy\n", false, "ブロック形式"},
+		"引用符のキーも branches として読む":                {"on:\n  push:\n    \"branches\":\n      - main\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"読めない書き方の branches は数の食い違いで拒む":          {"on:\n  push: {branches: [main]}\n", false, "字面では 1 件"},
+		"要素の無い branches は拒む":                    {"on:\n  push:\n    branches: # branch-set: deploy\n  pull_request:\n", false, "要素がありません"},
+		"branches と同じ字下げの列は要素として読まない":           {"on:\n  push:\n    branches: # branch-set: deploy\n    - a\n", false, "要素がありません"},
+		"要素でない行を持つ branches は拒む":                {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      b\n", false, "要素ではありません"},
+		"印の付いた一覧の中のコメント行は拒む":                    {"on:\n  push:\n    branches: # branch-set: deploy\n      - a\n      # c\n      - b\n", false, "コメントを置けません"},
+		"印の付いた一覧の要素の行末コメントは拒む":                  {"on:\n  push:\n    branches: # branch-set: deploy\n      - a # why\n", false, "コメントを置けません"},
+		"未知の集合は拒む":                              {"on:\n  push:\n    branches: # branch-set: all\n      - a\n", false, "未知の集合"},
+		"branches と if: 以外の印は拒む":                {"jobs:\n  a:\n    runs-on: x # branch-set: deploy\n", false, "branches か if: の行にだけ"},
+		"check-triggers の印の対が崩れていれば拒む":          {"on:\n" + checktriggers.BeginMarker + "\njobs:\n", false, "check-triggers"},
+		"check-triggers の印の外の印の無い branches は拒む": {"on:\n" + checktriggers.BeginMarker + "\n  pull_request:\n    branches:\n      - 'a'\n" + checktriggers.EndMarker + "\n  push:\n    branches:\n      - main\njobs:\n", false, "印 `# branch-set: <集合>` の無い branches"},
+		"apply の workflow の印は拒む":                {applyWorkflowFixture + "    if: ${{ contains(fromJSON('[\"a\"]'), github.base_ref) }} # branch-set: deploy\n", true, "apply の workflow には印を置けません"},
+		"apply の workflow のほかの一覧は拒む":            {strings.Replace(applyWorkflowFixture, "on:\n", "on:\n  pull_request:\n    branches:\n      - x\n", 1), true, "印 `# branch-set: <集合>` の無い branches"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -153,6 +156,14 @@ func Test_renderSetLines(t *testing.T) {
 		require.NoError(t, err)
 		assert.Zero(t, marks)
 		assert.Equal(t, src, got)
+	})
+	t.Run("check-triggers の印の間の branches は読まずに残し、外の印は生成する", func(t *testing.T) {
+		t.Parallel()
+		region := checktriggers.BeginMarker + "\n  pull_request:\n    branches:\n      - 'x/**'\n" + checktriggers.EndMarker + "\n"
+		got, marks, err := renderSetLines("on:\n"+region+"  push:\n    branches: # branch-set: deploy\n      - a\njobs:\n", setDecl, false)
+		require.NoError(t, err)
+		assert.Equal(t, 1, marks)
+		assert.Equal(t, "on:\n"+region+"  push:\n    branches: # branch-set: deploy\n      - 'admin'\n      - 'prod'\njobs:\n", got)
 	})
 	t.Run("要素の間の空行は要素と一緒に置き換える", func(t *testing.T) {
 		t.Parallel()
