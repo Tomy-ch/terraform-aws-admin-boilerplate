@@ -204,6 +204,9 @@ func splitNUL(s string) []string {
 	return out
 }
 
+// causeFormat は、errUnreadable に読めなかったパスと元の誤りを添える形です。
+const causeFormat = "%s: %v"
+
 // listTargets は、root/scanRoot の直下のディレクトリの名前を昇順で返します。ディレクトリでないもの（symlink を
 // 含む）は、対象かどうかを決められないので errUnreadable にします。
 func listTargets(root, scanRoot string) ([]string, error) {
@@ -212,7 +215,7 @@ func listTargets(root, scanRoot string) ([]string, error) {
 		return nil, xerrors.Wrapf(errNoRoot, "%s", scanRoot)
 	}
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", scanRoot, err)
+		return nil, xerrors.Wrapf(errUnreadable, causeFormat, scanRoot, err)
 	}
 	var names []string
 	for _, e := range entries {
@@ -281,14 +284,14 @@ func checkTarget(root, path string) ([]lintreport.Finding, error) {
 		return []lintreport.Finding{{File: path, Line: 1, Message: "README.md がありません"}}, nil
 	}
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errUnreadable, causeFormat, path, err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil, xerrors.Wrapf(errUnreadable, "%s は通常のファイルではありません", path)
 	}
 	content, err := os.ReadFile(filepath.Clean(full))
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errUnreadable, causeFormat, path, err)
 	}
 	return checkReadme(path, content)
 }
@@ -389,49 +392,73 @@ func scanReadme(content []byte) scanned {
 	for i, text := range texts {
 		number := i + 1
 		if i <= frontEnd && frontEnd > 0 {
-			if isHeading(text) {
-				sc.hidden = append(sc.hidden, hiddenLine{Line: number, Reason: reasonFrontMatter})
-			}
+			sc.hideHeading(text, number, reasonFrontMatter)
 			sc.lines = append(sc.lines, scanLine{Number: number, Text: text})
 			continue
 		}
 		r := s.Next(mdscan.Line{Number: number, Text: text})
 		if r.Fence {
 			paragraph = false
-			if isHeading(text) {
-				sc.hidden = append(sc.hidden, hiddenLine{Line: number, Reason: reasonFence})
-			}
+			sc.hideHeading(text, number, reasonFence)
 			continue
 		}
 		inComment := r.Comment
 		level := 0
 		if !inComment {
 			level = headingLevel(text)
-			switch {
-			case isHTMLBlockStart(text):
-				sc.unsupported = append(sc.unsupported, lintreport.Finding{Line: number, Message: msgHTMLBlock})
-			case paragraph && isSetextUnderline(text):
-				sc.unsupported = append(sc.unsupported, lintreport.Finding{Line: number, Message: msgSetext})
-			}
+			sc.flagUnsupported(text, number, paragraph)
 		}
-		switch {
-		case !inComment:
-			paragraph = isParagraphLine(text)
-			inlineComment = paragraph
-		case !inlineComment:
-			paragraph = false
-		}
-		if isHeading(text) {
-			if inComment {
-				sc.hidden = append(sc.hidden, hiddenLine{Line: number, Reason: reasonComment})
-			} else {
-				sc.headings = append(sc.headings, len(sc.lines))
-			}
-		}
+		paragraph, inlineComment = nextParagraph(text, inComment, paragraph, inlineComment)
+		sc.recordHeading(text, number, inComment)
 		sc.lines = append(sc.lines, scanLine{Number: number, Text: r.Visible, Level: level})
 	}
 	sc.openedAt = s.Unclosed()
 	return sc
+}
+
+// hideHeading は、text が見出しの形なら、reason で読まなかった行として hidden に足します。
+func (sc *scanned) hideHeading(text string, number int, reason string) {
+	if isHeading(text) {
+		sc.hidden = append(sc.hidden, hiddenLine{Line: number, Reason: reason})
+	}
+}
+
+// flagUnsupported は、コメントの外の行 text が HTML ブロックの開始行か、段落の直後（paragraph）の setext 見出しの
+// 下線なら、unsupported に足します。
+func (sc *scanned) flagUnsupported(text string, number int, paragraph bool) {
+	switch {
+	case isHTMLBlockStart(text):
+		sc.unsupported = append(sc.unsupported, lintreport.Finding{Line: number, Message: msgHTMLBlock})
+	case paragraph && isSetextUnderline(text):
+		sc.unsupported = append(sc.unsupported, lintreport.Finding{Line: number, Message: msgSetext})
+	}
+}
+
+// recordHeading は、text が見出しの形なら、コメントの中（inComment）では hidden に、外では次に足す lines の添字を
+// headings に足します。lines に足す前に呼びます。
+func (sc *scanned) recordHeading(text string, number int, inComment bool) {
+	if !isHeading(text) {
+		return
+	}
+	if inComment {
+		sc.hidden = append(sc.hidden, hiddenLine{Line: number, Reason: reasonComment})
+		return
+	}
+	sc.headings = append(sc.headings, len(sc.lines))
+}
+
+// nextParagraph は、フェンスの外の行 text を読んだ後の paragraph と inlineComment を返します。コメントの外の行は
+// 段落の行かどうかで両方を決め、行頭で開いたコメントの中の行は段落を切り、段落の中で開いたコメントの中の行は
+// どちらも変えません。
+func nextParagraph(text string, inComment, paragraph, inlineComment bool) (bool, bool) {
+	switch {
+	case !inComment:
+		paragraph = isParagraphLine(text)
+		inlineComment = paragraph
+	case !inlineComment:
+		paragraph = false
+	}
+	return paragraph, inlineComment
 }
 
 // headingLevel は、text が ATX 見出しならその段（1-6）を、見出しでなければ 0 を返します。
@@ -992,12 +1019,7 @@ func hasProviderVersion(body []scanLine) bool {
 // 本文が空の項目です。字下げした行は直前の項目の続き、空行は読み飛ばします。それ以外の行は、後ろに項目が続けば
 // 違反で、続かなければ一覧の後の文です。
 func checkList(body []scanLine, label string, needReason bool) []lintreport.Finding {
-	var at []int
-	for i, l := range body {
-		if isLabel(l.Text, label) {
-			at = append(at, i)
-		}
-	}
+	at := labelLines(body, label)
 	switch {
 	case len(at) == 0:
 		return []lintreport.Finding{{Message: fmt.Sprintf("節に %q の行がありません", label)}}
@@ -1015,31 +1037,56 @@ func checkList(body []scanLine, label string, needReason bool) []lintreport.Find
 		if strings.TrimSpace(text) == "" || strings.HasPrefix(text, " ") || strings.HasPrefix(text, "\t") {
 			continue
 		}
-		item, ok := strings.CutPrefix(text, itemPrefix)
+		item, ok := itemBody(text)
 		if !ok {
-			if strings.TrimRight(text, " \t") != strings.TrimSpace(itemPrefix) {
-				prose = append(prose, lintreport.Finding{Line: l.Number, Message: fmt.Sprintf("%q の一覧の途中に項目でない行があります", label)})
-				continue
-			}
-			item = ""
+			prose = append(prose, lintreport.Finding{Line: l.Number, Message: fmt.Sprintf("%q の一覧の途中に項目でない行があります", label)})
+			continue
 		}
 		findings, prose = append(findings, prose...), nil
 		items++
-		if strings.TrimSpace(item) == "" {
-			findings = append(findings, lintreport.Finding{Line: l.Number, Message: fmt.Sprintf("%q の項目の本文が空です", label)})
-			continue
-		}
-		if needReason {
-			knowledge, reason, found := strings.Cut(item, reasonSep)
-			if !found || strings.TrimSpace(knowledge) == "" || strings.TrimSpace(reason) == "" {
-				findings = append(findings, lintreport.Finding{Line: l.Number, Message: fmt.Sprintf("%q の項目が `<知見>: <理由>` の形ではありません", label)})
-			}
+		if msg := itemProblem(item, label, needReason); msg != "" {
+			findings = append(findings, lintreport.Finding{Line: l.Number, Message: msg})
 		}
 	}
 	if items == 0 {
 		findings = append(findings, lintreport.Finding{Line: body[at[0]].Number, Message: fmt.Sprintf("%q の後に項目がありません", label)})
 	}
 	return findings
+}
+
+// labelLines は、body の中の label の行の添字を昇順で返します。
+func labelLines(body []scanLine, label string) []int {
+	var at []int
+	for i, l := range body {
+		if isLabel(l.Text, label) {
+			at = append(at, i)
+		}
+	}
+	return at
+}
+
+// itemBody は、一覧の行 text が項目なら、その本文と true を返します。`-` だけの行は本文が空の項目です。
+func itemBody(text string) (string, bool) {
+	if item, ok := strings.CutPrefix(text, itemPrefix); ok {
+		return item, true
+	}
+	return "", strings.TrimRight(text, " \t") == strings.TrimSpace(itemPrefix)
+}
+
+// itemProblem は、label の一覧の項目の本文 item の違反の文言を返し、違反が無ければ空を返します。needReason なら
+// `<知見>: <理由>` の形も見ます。
+func itemProblem(item, label string, needReason bool) string {
+	if strings.TrimSpace(item) == "" {
+		return fmt.Sprintf("%q の項目の本文が空です", label)
+	}
+	if !needReason {
+		return ""
+	}
+	knowledge, reason, found := strings.Cut(item, reasonSep)
+	if !found || strings.TrimSpace(knowledge) == "" || strings.TrimSpace(reason) == "" {
+		return fmt.Sprintf("%q の項目が `<知見>: <理由>` の形ではありません", label)
+	}
+	return ""
 }
 
 func isLabel(text, label string) bool {

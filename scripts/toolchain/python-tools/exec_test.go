@@ -168,15 +168,7 @@ func Test_runExec(t *testing.T) {
 		t.Parallel()
 		cctx, cancel := context.WithCancel(ctx)
 		e, _ := execSetup(t, allScripts())
-		f := e.f
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			cmd := f.tool(c, dir, env, step, operands...)
-			if step == stepSync {
-				cancel()
-			}
-
-			return cmd
-		}
+		e.d.tool = afterStep(e.f, stepSync, func([]string) { cancel() })
 		e.d.execTool = func(string, []string, []string) error { t.Fatal("起動された"); return nil }
 		require.ErrorIs(t, runExec(cctx, args(e, "graphify"), e.d), errInterrupted)
 	})
@@ -227,24 +219,10 @@ func Test_runExec(t *testing.T) {
 	t.Run("同期が通り道具も在るが、起動の直前に中断を見たら起動せず lock を返す", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
-		f := e.f
 		var staged string
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			if step == stepSync {
-				staged = operands[1]
-			}
-
-			return f.tool(c, dir, env, step, operands...)
-		}
+		e.d.tool = afterStep(e.f, stepSync, func(operands []string) { staged = operands[1] })
 		// 同期の写しが片付いた後（syncLocked が中断を見終えた後）に初めて中断を報告する ctx。
-		cctx := withLateCancel(ctx, func() bool {
-			if staged == "" {
-				return false
-			}
-			_, err := os.Stat(filepath.Dir(staged))
-
-			return os.IsNotExist(err)
-		})
+		cctx := withLateCancel(ctx, func() bool { return stagedRemoved(staged) })
 		calls := 0
 		e.d.execTool = func(string, []string, []string) error { calls++; return nil }
 		require.ErrorIs(t, runExec(cctx, args(e, "graphify"), e.d), errInterrupted)
@@ -387,15 +365,7 @@ func Test_syncLocked(t *testing.T) {
 	t.Run("PATH のインタプリタの版を読めなければ venv を作らず、lock を返す", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
-		f := e.f
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			cmd := f.tool(c, dir, env, step, operands...)
-			if step == stepPyVersion && operands[0] == "/fake/python3.14" {
-				return tooltest.Missing(c, dir, env, step)
-			}
-
-			return cmd
-		}
+		e.d.tool = missingOn(e.f, stepPyVersion, "/fake/python3.14")
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		require.NotErrorIs(t, err, errPythonVersion)
@@ -406,16 +376,8 @@ func Test_syncLocked(t *testing.T) {
 	t.Run("作った venv の python の版を読めなければ同期しない", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
-		f := e.f
 		venvPython := filepath.Join(e.venv, "bin", "python")
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			cmd := f.tool(c, dir, env, step, operands...)
-			if step == stepPyVersion && operands[0] == venvPython {
-				return tooltest.Missing(c, dir, env, step)
-			}
-
-			return cmd
-		}
+		e.d.tool = missingOn(e.f, stepPyVersion, venvPython)
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		require.NotErrorIs(t, err, errPythonVersion)
@@ -426,15 +388,7 @@ func Test_syncLocked(t *testing.T) {
 	t.Run("uv venv を起動できなければ ErrTool で、同期しない", func(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
-		f := e.f
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			cmd := f.tool(c, dir, env, step, operands...)
-			if step == stepVenv {
-				return tooltest.Missing(c, dir, env, step)
-			}
-
-			return cmd
-		}
+		e.d.tool = missingOn(e.f, stepVenv, "")
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		require.NotErrorIs(t, err, errInterrupted)
@@ -445,15 +399,7 @@ func Test_syncLocked(t *testing.T) {
 		t.Parallel()
 		cctx, cancel := context.WithCancel(ctx)
 		e, _ := execSetup(t, allScripts())
-		f := e.f
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			cmd := f.tool(c, dir, env, step, operands...)
-			if step == stepVenv {
-				cancel()
-			}
-
-			return cmd
-		}
+		e.d.tool = afterStep(e.f, stepVenv, func([]string) { cancel() })
 		err := syncLocked(cctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, errInterrupted)
 		require.NotErrorIs(t, err, toolrun.ErrTool)
@@ -464,14 +410,7 @@ func Test_syncLocked(t *testing.T) {
 		t.Parallel()
 		e, _ := execSetup(t, allScripts())
 		withVenv(t, e)
-		f := e.f
-		e.d.tool = func(c context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			if step == stepSync {
-				return tooltest.Missing(c, dir, env, step)
-			}
-
-			return f.tool(c, dir, env, step, operands...)
-		}
+		e.d.tool = missingOn(e.f, stepSync, "")
 		err := syncLocked(ctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 		assert.Equal(t, 2, exitCode(err))
@@ -483,16 +422,7 @@ func Test_syncLocked(t *testing.T) {
 		s[stepSync] = `touch "$(dirname "$1")/started"; exec sleep 30`
 		e, _ := execSetup(t, s)
 		withVenv(t, e)
-		go func() {
-			for {
-				if _, err := os.Stat(filepath.Join(e.venv, "bin", "started")); err == nil {
-					cancel()
-
-					return
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
-		}()
+		go cancelWhenExists(filepath.Join(e.venv, "bin", "started"), cancel)
 		start := time.Now()
 		require.ErrorIs(t, syncLocked(cctx, "pylock.graphify.toml", []byte(fixtureLock), e.venv, e.lock, e.d), errInterrupted)
 		assert.Less(t, time.Since(start), 10*time.Second)
@@ -601,6 +531,53 @@ func Test_ensureVenv(t *testing.T) {
 		require.ErrorIs(t, ensureVenv(cctx, e.venv, "3.14.10", "3.14", e.d), errInterrupted)
 		assert.Empty(t, *lookups)
 	})
+}
+
+// afterStep は、f の台本で起動を組み立て、段が step なら組み立てた後に hook へ operands を渡す toolFunc を返します。
+func afterStep(f *fakeTools, step string, hook func(operands []string)) toolFunc {
+	return func(c context.Context, dir string, env []string, s string, operands ...string) *exec.Cmd {
+		cmd := f.tool(c, dir, env, s, operands...)
+		if s == step {
+			hook(operands)
+		}
+
+		return cmd
+	}
+}
+
+// missingOn は、f の台本で起動を組み立てて呼び出しを記録し、段が step で、first が空でなければ最初の operand も
+// first のときだけ、組み立てたものの代わりに起動できない道具を返す toolFunc を返します。
+func missingOn(f *fakeTools, step, first string) toolFunc {
+	return func(c context.Context, dir string, env []string, s string, operands ...string) *exec.Cmd {
+		cmd := f.tool(c, dir, env, s, operands...)
+		if s == step && (first == "" || operands[0] == first) {
+			return tooltest.Missing(c, dir, env, s)
+		}
+
+		return cmd
+	}
+}
+
+// stagedRemoved は、同期の写し staged が記録され、その置き場が既に消えていれば真を返します。
+func stagedRemoved(staged string) bool {
+	if staged == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Dir(staged))
+
+	return os.IsNotExist(err)
+}
+
+// cancelWhenExists は、path が現れるまで待ってから cancel を呼びます。
+func cancelWhenExists(path string, cancel context.CancelFunc) {
+	for {
+		if _, err := os.Stat(path); err == nil {
+			cancel()
+
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 // withEnv は、f の台本に環境変数 kv を足して起動する toolFunc を返します。

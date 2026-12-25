@@ -505,6 +505,94 @@ func Test_checkModulesAction(t *testing.T) {
 	})
 }
 
+func Test_modulesStepFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("cache の復元と保存だけを使う step は違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, modulesStepFindings("m.yaml", mustSteps(t, goodModules)))
+	})
+	t.Run("ほかの uses: と握り潰しを step ごとに報告する", func(t *testing.T) {
+		t.Parallel()
+		steps := []step{{line: 3, uses: "actions/cache@abc"}, {line: 7, run: "x || true"}}
+		findings := modulesStepFindings("m.yaml", steps)
+		require.Len(t, findings, 2)
+		assert.Equal(t, 3, findings[0].Line)
+		assert.Contains(t, findings[0].Message, "uses: は")
+		assert.Equal(t, 7, findings[1].Line)
+		assert.Contains(t, findings[1].Message, "`|| true` を置けません")
+	})
+}
+
+func Test_modulesOrderFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("揃った4つの step は違反なし", func(t *testing.T) {
+		t.Parallel()
+		s := mustSteps(t, goodModules)
+		assert.Empty(t, modulesOrderFindings("m.yaml", s[1], s[2], s[3], s[4]))
+	})
+	t.Run("復元と保存を取り違えれば両方の行で報告する", func(t *testing.T) {
+		t.Parallel()
+		s := mustSteps(t, goodModules)
+		msgs := messages(modulesOrderFindings("m.yaml", s[4], s[2], s[3], s[1]))
+		assert.Contains(t, msgs, "2つ目の step")
+		assert.Contains(t, msgs, "5つ目の step")
+	})
+}
+
+func Test_jobSteps(t *testing.T) {
+	t.Parallel()
+
+	parse := func(t *testing.T, src string) *yaml.Node {
+		t.Helper()
+		var doc yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(src), &doc))
+		return doc.Content[0]
+	}
+	t.Run("steps を持つ job はその steps を返す", func(t *testing.T) {
+		t.Parallel()
+		steps, ok, err := jobSteps("w.yaml", "a", parse(t, "steps:\n  - uses: actions/setup-go@abc\n  - run: make x\n"))
+		require.NoError(t, err)
+		assert.True(t, ok)
+		require.Len(t, steps, 2)
+		assert.Equal(t, "make x", steps[1].run)
+	})
+	t.Run("uses: で再利用 workflow を呼ぶ job は ok を false で返す", func(t *testing.T) {
+		t.Parallel()
+		steps, ok, err := jobSteps("w.yaml", "a", parse(t, "uses: ./.github/workflows/other.yaml\n"))
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Nil(t, steps)
+	})
+	for name, body := range map[string]string{
+		"mapping でない":        "x",
+		"steps も uses: も無い":  "runs-on: ubuntu\n",
+		"steps が一覧でない":       "steps: x\n",
+		"step が mapping でない": "steps:\n  - plain\n",
+	} {
+		t.Run(name+"なら errUnreadable", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := jobSteps("w.yaml", "a", parse(t, body))
+			require.ErrorIs(t, err, errUnreadable)
+		})
+	}
+}
+
+func Test_countSetupGo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("actions/setup-go を使う step だけを数える", func(t *testing.T) {
+		t.Parallel()
+		steps := []step{{uses: "actions/setup-go@abc"}, {uses: "actions/checkout@abc"}, {run: "actions/setup-go@abc"}, {uses: "actions/setup-go@def"}}
+		assert.Equal(t, 2, countSetupGo(steps))
+	})
+	t.Run("step が無ければ 0", func(t *testing.T) {
+		t.Parallel()
+		assert.Zero(t, countSetupGo(nil))
+	})
+}
+
 func Test_checkSetupMise(t *testing.T) {
 	t.Parallel()
 

@@ -41,10 +41,13 @@ const toolName = "plan-ref-lint"
 // planDir は、計画文書のディレクトリの名前です。
 const planDir = "v1.0" + "-plan"
 
-// 計画文書を名指してよいもの。計画文書そのものと、過去の版のリリースノートです。releaseNotes は git の glob の
-// pathspec で、`*` は `/` を跨ぎません。isExcluded が同じ形を持ちます。
+// 計画文書を名指してよいもの。計画文書そのものと、過去の版のリリースノートと、doc-pair の宣言です。releaseNotes は
+// git の glob の pathspec で、`*` は `/` を跨ぎません。isExcluded が同じ形を持ちます。
+//
+// docPairDecl は、計画文書を対の検査から免除する宣言で、#2376 で計画文書と一緒に外します（所有者の承認、2026-12-25）。
 const (
 	planDocsDir   = "docs/" + planDir + "/"
+	docPairDecl   = ".agents/doc-pair/doc-pair.toml"
 	releaseDir    = ".github/release/"
 	releaseNotes  = releaseDir + "v*.md"
 	releasePrefix = "v"
@@ -183,7 +186,7 @@ func resolveTopLevel(root string, toplevel func(dir string) (string, error)) (st
 }
 
 func isExcluded(path string) bool {
-	if strings.HasPrefix(path, planDocsDir) {
+	if strings.HasPrefix(path, planDocsDir) || path == docPairDecl {
 		return true
 	}
 	name, ok := strings.CutPrefix(path, releaseDir)
@@ -265,7 +268,7 @@ func gitFiles(dir string, isolated func() ([]string, error)) ([]string, error) {
 func gitGrep(dir string, isolated func() ([]string, error)) ([]string, error) {
 	cmd := exec.CommandContext(context.Background(), "git", "-c", "core.quotepath=false",
 		"grep", "-z", "-n", "-a", "-F", "--no-color", "-e", planDir, "--", ".",
-		":(exclude)"+planDocsDir, ":(exclude,glob)"+releaseNotes)
+		":(exclude)"+planDocsDir, ":(exclude,glob)"+releaseNotes, ":(exclude,literal)"+docPairDecl)
 	raw, err := gitOutput(cmd, dir, isolated)
 	return grepPositions(raw, err)
 }

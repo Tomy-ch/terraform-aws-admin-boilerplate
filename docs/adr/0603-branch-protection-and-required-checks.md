@@ -128,6 +128,18 @@ than in an ordinary repository.
     trigger condition. The result of each check is received as the result of a job in the same run as the gate. The gate succeeds only when all the checks that must run
     succeed. A check whose required is false is not counted in the gate's pass or fail, and appears only in the table of the judgment.
     A check absent from the base's declaration and present only in the declaration of the Pull Request's tree runs with the values of the declaration of the Pull Request's tree, and is counted in pass or fail.
+
+    A check that inspects the tree after the samples are removed is marked in the declaration, and is selected not by path but by
+    whether the change concerns the removal. A change that meets any of the following concerns the removal.
+
+    - A changed line is inside a removal region, or within 3 lines of a region marker (checked against both the base and the head versions)
+    - A region marker line is added or deleted
+    - A file declared as the removal tool, a declaration the removal rewrites, or a path to be removed is changed
+    - An added line contains the name of something to be removed
+
+    A change to a file whose regions cannot be interpreted is treated as concerning the removal. When the diff cannot be taken, the set
+    of checks that must run is treated as undeterminable (decision 18). The checks skipped for a change that does not concern the removal
+    are run by the line verification (decision 37).
 18. The gate treats each of the following as a failure.
 
     - skipped, cancelled or failure of a check that must run
@@ -250,9 +262,9 @@ than in an ordinary repository.
 36. Every deployment branch has an env. The check of decision 31 is done by a check that the ruleset of a deployment branch that has an env requires,
     so a deployment branch without an env has no place to impose it. The check of the declaration (decision 1) fails
     a deployment branch without an env.
-37. On each push to a line, all checks determined by the tree alone run against that commit's tree without being narrowed by path, and are reported in one
-    context (the line verification). When a later push comes to the same line, the run of the earlier push is cancelled. As a result, the checks
-    the gate skipped by path have also run for commits that enter a deployment branch. A commit that did not become the tip of the line
+37. On each push to a line, all checks determined by the tree alone run against that commit's tree without being narrowed by path or by whether the change
+    concerns the removal (decision 17), and are reported in one context (the line verification). When a later push comes to the same line, the run of the earlier push is cancelled. As a result, the checks
+    the gate skipped have also run for commits that enter a deployment branch. A commit that did not become the tip of the line
     and a commit whose run was cancelled have no success of a run on a push to the line, so even when reachable they do not enter a deployment
     branch (decision 31 confirms success by the run, not by the name).
 38. Only a line verification context from a run started by a push to the line's ref counts as success. That name is not placed on a job in a workflow
@@ -350,7 +362,7 @@ than in an ordinary repository.
 
     - The targets are all the deployment branches that have an env in the declaration of decision 1 of the Pull Request's base commit. That set matches the declaration of the merge result's tree.
     - The admission of decision 46 in each tip's code reads both trees in full, taking that tip's tree as the baseline tree and the merge result's tree as the candidate tree, with the same extraction and reading as the admission.
-    - The shapes of the workflows, jobs, artifacts and run-names that the admissions in each tip's code (decisions 31, 40, 43 and 46) look for on GitHub, and the keys of the admission outputs that later steps use, are present in the workflows of the merge result's tree.
+    - The shapes of the workflows, jobs, artifacts, run-names and triggering events that the admissions in each tip's code (decisions 31, 40, 43 and 46) look for on GitHub, and the keys of the admission outputs that later steps use, are present in the workflows of the merge result's tree.
     - The make entry points called by the steps of the job that checks out the base's commit and runs the admission are present in that tip's Makefile.
 
     The admission's reading and the list of names the admission looks for are taken from each deployment branch's tip code, and the Pull Request side's code is not used. It fails in the following cases.
@@ -475,8 +487,9 @@ statuses.
   (decision 31; the check's code and declaration are those of the base's commit, but the job definition is from the Pull Request
   side). Comparing ref values moved to `env:`, or variables inside a shell, with strings outside the declaration.
   That norms and explanatory documents hold branch names (the fourth reader of decision 2 is not checked).
-  That the actual number of approvers matches the declaration (decisions 7 and 21). That the declaration of the mapping between checks and paths covers the actual inputs of the checks
-  (if it does not, the gate skips them, and the line verification runs them on the line's push). That the declaration's classification of "checks determined by the tree alone" is
+  That the actual number of approvers matches the declaration (decisions 7 and 21). That the declaration of the mapping between checks and paths covers the actual inputs of the checks.
+  That the rule for whether a change concerns the removal catches every change that alters the result on the tree after the removal (in either case,
+  if it does not, the gate skips them, and the line verification runs them on the line's push). That the declaration's classification of "checks determined by the tree alone" is
   correct. That a Pull Request in the same repository reports a context of the same name as the gate or the line verification in its own job
   (decision 34). The required judgment when the same commit has several gate checks of the same name (cancellation and re-run). That the gate's judgment code
   (scripts/release/ci-gate) is also from the Pull Request side. That a Pull Request removing a check from the check declaration is not
@@ -503,6 +516,9 @@ statuses.
 - Consistency check (make required-check-lint): each item of decision 19. Counts are matched in both directions (decisions 16-20 and 38)
 - Unit Test (scripts/release/ci-gate): the gate fails on each input of decision 18. Including when the declaration has zero entries or cannot be read, and when the set of
   checks that must run cannot be determined
+- Unit Test (scripts/release/ci-gate and the judgment of whether a change concerns the removal): for each of the four ways of matching in decision 17,
+  confirm a change that concerns the removal and one that does not. Confirm the distance from a marker with the boundary pair of 3 and 4 lines.
+  Confirm that a change whose regions cannot be interpreted concerns the removal, and that the gate fails when the diff cannot be taken.
 - Static Analysis (make repo-settings-check): the target of each ruleset is generated from the declaration. The target of the common ruleset
   is the whole set of protected targets. For each deployment branch that has an env there is exactly one ruleset, and its required is
   the generated list
@@ -547,7 +563,7 @@ statuses.
   - A mismatch in the declared set
   - A tip that cannot be built
   - A tip without the entry point
-  - Jobs, artifacts, run-names, output keys and make entry points absent from the merge result's tree, and triggering events the workflows of the merge result's tree do not have
+  - Jobs, artifacts, run-names and output keys absent from the merge result's tree, triggering events the workflows of the merge result's tree do not have, and make entry points absent from that tip's Makefile
 - `make required-check-lint` confirms that the compatibility check is called from the gate of Pull Requests into a line, and not from the line verification (decisions 50 and 51).
 
 ## Consequences

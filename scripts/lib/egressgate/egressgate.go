@@ -112,21 +112,39 @@ func CheckJob(job *yaml.Node, line int, id string) []Finding {
 		add(l, "job `%s` の同じ mapping に同じキーが2つあります。この検査が読む値と、実行される値が食い違えます", id)
 		return out
 	}
-	for _, key := range jobKeys {
-		if k, _ := lookup(job, key); k != nil {
-			add(k.Line, "job `%s` に %s: を置けません。job ごと skip されるか失敗が無視され、受付を走らせないまま required を満たします", id, key)
-		}
-	}
-	for _, p := range permissions {
-		if _, v := lookup(value(job, "permissions"), p[0]); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != "read" {
-			add(line, "job `%s` の permissions に `%s: read` を置いてください。%s", id, p[0], p[1])
-		}
-	}
+	out = append(out, jobKeyFindings(job, line, id)...)
 	steps := value(job, "steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
 		add(line, "job `%s` に steps の一覧がありません", id)
 		return out
 	}
+	source, lastPrior, gates := stepPositions(steps)
+	if len(gates) != 1 {
+		add(line, "job `%s` に `%s` の step がちょうど1つ要ります（実際: %d）", id, Run, len(gates))
+	}
+	return append(out, gateFindings(steps, gates, source, lastPrior)...)
+}
+
+// jobKeyFindings は、job（id、鍵の行 line）が skip か失敗の無視を招くキーを持つ箇所と、permissions に要る `read` を欠く
+// 箇所を返します。
+func jobKeyFindings(job *yaml.Node, line int, id string) []Finding {
+	var out []Finding
+	for _, key := range jobKeys {
+		if k, _ := lookup(job, key); k != nil {
+			out = append(out, Finding{Line: k.Line, Message: fmt.Sprintf("job `%s` に %s: を置けません。job ごと skip されるか失敗が無視され、受付を走らせないまま required を満たします", id, key)})
+		}
+	}
+	for _, p := range permissions {
+		if _, v := lookup(value(job, "permissions"), p[0]); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != "read" {
+			out = append(out, Finding{Line: line, Message: fmt.Sprintf("job `%s` の permissions に `%s: read` を置いてください。%s", id, p[0], p[1])})
+		}
+	}
+	return out
+}
+
+// stepPositions は、steps の一覧のうち、最初の出所の検査の step の位置（無ければ -1）、最後の admin・prd の受付の step の
+// 位置（無ければ -1）、受付の step の位置の一覧を返します。
+func stepPositions(steps *yaml.Node) (int, int, []int) {
 	source, lastPrior := -1, -1
 	var gates []int
 	for i, st := range steps.Content {
@@ -143,20 +161,24 @@ func CheckJob(job *yaml.Node, line int, id string) []Finding {
 			}
 		}
 	}
-	if len(gates) != 1 {
-		add(line, "job `%s` に `%s` の step がちょうど1つ要ります（実際: %d）", id, Run, len(gates))
-	}
+	return source, lastPrior, gates
+}
+
+// gateFindings は、steps の gates の位置の受付の step が、出所の検査（source）と admin・prd の受付（lastPrior）の後の
+// 最後の step でない箇所と、stepFindings の箇所を返します。
+func gateFindings(steps *yaml.Node, gates []int, source, lastPrior int) []Finding {
+	var out []Finding
 	for _, i := range gates {
 		st := steps.Content[i]
 		_, r := lookup(st, "run")
 		if source < 0 || i < source {
-			add(r.Line, "`%s` の step は、`%s` の step の後に置いてください", Run, SourceRun)
+			out = append(out, Finding{Line: r.Line, Message: fmt.Sprintf("`%s` の step は、`%s` の step の後に置いてください", Run, SourceRun)})
 		}
 		if i < lastPrior {
-			add(r.Line, "`%s` の step は、同じ job の admin・prd の受付の step の後に置いてください", Run)
+			out = append(out, Finding{Line: r.Line, Message: fmt.Sprintf("`%s` の step は、同じ job の admin・prd の受付の step の後に置いてください", Run)})
 		}
 		if i != len(steps.Content)-1 {
-			add(r.Line, "`%s` の step は、job の最後の step に置いてください。失敗したとき、後ろの step（受付の記録の upload など）が走りません", Run)
+			out = append(out, Finding{Line: r.Line, Message: fmt.Sprintf("`%s` の step は、job の最後の step に置いてください。失敗したとき、後ろの step（受付の記録の upload など）が走りません", Run)})
 		}
 		out = append(out, stepFindings(st, r.Line)...)
 	}

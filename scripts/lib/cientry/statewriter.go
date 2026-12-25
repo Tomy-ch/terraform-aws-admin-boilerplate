@@ -226,19 +226,26 @@ func countRoleQuotes(src []byte, rng hcl.Range, name string) int {
 		if !ident(in[i], "for") || !ident(in[i+1], name) || !ident(in[i+2], "in") || in[i+3].Type != hclsyntax.TokenOBrack {
 			continue
 		}
-		depth := 0
-		for _, t := range in[i+3:] {
-			switch t.Type {
-			case hclsyntax.TokenOBrack:
-				depth++
-			case hclsyntax.TokenCBrack:
-				depth--
-			case hclsyntax.TokenOQuote:
-				n++
-			}
-			if depth == 0 {
-				break
-			}
+		n += quotesUntilClose(in[i+3:])
+	}
+	return n
+}
+
+// quotesUntilClose は、`[` で始まる字句の列 tokens の、それに対応する `]` までに開く文字列の数を返します。入れ子の `[ ]`
+// の中の文字列も数えます。
+func quotesUntilClose(tokens []hclsyntax.Token) int {
+	n, depth := 0, 0
+	for _, t := range tokens {
+		switch t.Type {
+		case hclsyntax.TokenOBrack:
+			depth++
+		case hclsyntax.TokenCBrack:
+			depth--
+		case hclsyntax.TokenOQuote:
+			n++
+		}
+		if depth == 0 {
+			break
 		}
 	}
 	return n

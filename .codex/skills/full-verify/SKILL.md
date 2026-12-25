@@ -56,15 +56,15 @@ in scope.
 
 When not to use:
 
-- 変更そのもののレビュー → `$impl-review`（差分が主題。こちらはリポジトリ全体）。
-- テストの監査 → `$test-review`。
+- Reviewing the change itself → `$impl-review` (its subject is the diff; this skill's is the whole repository).
+- Auditing tests → `$test-review`.
 - Applying fixes → this skill is read-only. It reports only; it does not fix.
 
 ## Positioning (Division of Labor with Other Skills)
 
 `$full-verify` (whole, non-diff **detection**) → `$full-apply` (**application**) form a pair. Use these
 two when you want to take an overview of the whole and fix it. For diff scope use `$impl-review`
-(adversarial, different model). テストの監査には `$test-review` を使う。
+(adversarial, different model). For auditing tests use `$test-review`.
 
 ## Arguments (with Defaults)
 
@@ -88,7 +88,7 @@ The analysis root is always the repository root, language is always auto-detecte
 verifiers may only list, search and read files.
 
 `file` granularity is one file = one unit. Generated artifacts (`*.gen.*` / `*_mock.go`),
-生成物のディレクトリ（このリポジトリには生成**区間**しか無い —— terraform-docs の区間、`make *-apply` が書くインラインブロック。ディレクトリ単位では除外するものが無い）, and
+generated directories (this repository has only generated **regions** — the terraform-docs regions and the inline blocks that `make *-apply` writes — so there is nothing to exclude per directory), and
 valueless files (LICENSE/lock/images/dotfiles) are always excluded. A unit with zero findings gets a
 single line `問題なし` in `mod_<id>.md`, which is skipped on resume = a completion marker.
 
@@ -123,10 +123,10 @@ situation and confirms with the user where the basis lives. Inspect files and di
 - If none, **prompt the user** to supply `INTENT.md` (adopted architecture, layer conventions,
   allowed dependency direction).
   - Even without it, **do not abort**; proceed with general principles only. All structure-derived
-    findings are explicitly marked "basis: general principles only (intent undocumented)" (`run.sh`
+    findings are explicitly marked `基準: 一般原則のみ（意図未文書化）` (basis: general principles only, intent undocumented) (`run.sh`
     injects the basis into the prompt).
 - **Do not fill in undocumented intent by guessing.** Points that cannot be verified are recorded as
-  "unverifiable (basis missing)."
+  `検証不能（基準欠如）` (unverifiable, basis missing).
 
 > Codex confirms with the user exactly once here:
 > "I detected / did not detect design documents. Will you provide the basis via `INTENT.md` etc.?

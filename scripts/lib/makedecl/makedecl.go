@@ -337,34 +337,70 @@ func readMakefiles(root string) ([]makefile, error) {
 		}
 		files = append(files, makefile{name: rel, content: string(data)})
 
-		for _, l := range logicalLines(string(data)) {
-			text := strings.TrimLeft(l.text, " \t")
-			if optIncludeRe.MatchString(text) {
-				return nil, xerrors.Wrap(ErrShape, rel+": 読めなくても進む include は使わない: "+l.text)
-			}
-			m := includeRe.FindStringSubmatch(text)
-			if m == nil {
-				continue
-			}
-			if strings.HasPrefix(l.text, "\t") {
-				return nil, xerrors.Wrap(ErrShape, rel+": tab で始まる include は recipe と区別できない: "+l.text)
-			}
-			body, _, _ := strings.Cut(m[1], "#")
-			names := strings.Fields(body)
-			if len(names) == 0 {
-				return nil, xerrors.Wrap(ErrShape, rel+": 名前の無い include: "+l.text)
-			}
-			for _, name := range names {
-				clean := path.Clean(name)
-				if strings.ContainsAny(name, "$*?[") || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
-					return nil, xerrors.Wrap(ErrShape, rel+": 展開や外を要する include は辿れない: "+name)
-				}
-				queue = append(queue, clean)
-			}
+		names, err := includedNames(rel, string(data))
+		if err != nil {
+			return nil, err
 		}
+		queue = append(queue, names...)
 	}
 
-	err = fs.WalkDir(r.FS(), MakefilesDir, func(p string, d fs.DirEntry, err error) error {
+	if err := checkAllIncluded(r.FS(), seen); err != nil {
+		return nil, err
+	}
+
+	return files, nil
+}
+
+// includedNames は、ファイル rel の内容（content）の include が名指すファイルを、書いた順に正規化して返します。拒む
+// include は ErrShape。
+func includedNames(rel, content string) ([]string, error) {
+	var out []string
+	for _, l := range logicalLines(content) {
+		names, err := lineIncludes(rel, l)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, names...)
+	}
+
+	return out, nil
+}
+
+// lineIncludes は、論理行 l が include なら名指すファイルを正規化して返し、include でなければ nil を返します。読めなくても
+// 進む include、tab で始まる include、名前の無い include、展開や外を要する include は ErrShape。
+func lineIncludes(rel string, l line) ([]string, error) {
+	text := strings.TrimLeft(l.text, " \t")
+	if optIncludeRe.MatchString(text) {
+		return nil, xerrors.Wrap(ErrShape, rel+": 読めなくても進む include は使わない: "+l.text)
+	}
+	m := includeRe.FindStringSubmatch(text)
+	if m == nil {
+		return nil, nil
+	}
+	if strings.HasPrefix(l.text, "\t") {
+		return nil, xerrors.Wrap(ErrShape, rel+": tab で始まる include は recipe と区別できない: "+l.text)
+	}
+	body, _, _ := strings.Cut(m[1], "#")
+	names := strings.Fields(body)
+	if len(names) == 0 {
+		return nil, xerrors.Wrap(ErrShape, rel+": 名前の無い include: "+l.text)
+	}
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		clean := path.Clean(name)
+		if strings.ContainsAny(name, "$*?[") || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+			return nil, xerrors.Wrap(ErrShape, rel+": 展開や外を要する include は辿れない: "+name)
+		}
+		out = append(out, clean)
+	}
+
+	return out, nil
+}
+
+// checkAllIncluded は、fsys の MakefilesDir の下の .mk がすべて辿ったファイル（seen）に在るかを返します。辿っていない
+// ものが在れば ErrUnincluded、走査できなければ ErrRead。MakefilesDir が無いのは誤りではない。
+func checkAllIncluded(fsys fs.FS, seen map[string]bool) error {
+	err := fs.WalkDir(fsys, MakefilesDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == MakefilesDir && d == nil && xerrors.Is(err, fs.ErrNotExist) {
 				return nil
@@ -380,11 +416,11 @@ func readMakefiles(root string) ([]makefile, error) {
 	})
 	switch {
 	case err == nil:
-		return files, nil
+		return nil
 	case xerrors.Is(err, ErrUnincluded):
-		return nil, err
+		return err
 	default:
-		return nil, xerrors.Wrap(ErrRead, err.Error())
+		return xerrors.Wrap(ErrRead, err.Error())
 	}
 }
 

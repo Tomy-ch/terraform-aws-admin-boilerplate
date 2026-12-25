@@ -178,12 +178,15 @@ func termHits(content string, terms []string) []string {
 	return hits
 }
 
-// derivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査（[removedtree.Check]）の paths を返します。規則は
-// [treeCoverage] と同じで、呼ぶ検査（[removedtree.Checks]）のどれかが常に走る（paths が空）なら空を返す —— 取り除いた後の
+// derivedPaths は、取り除いた後の木で線の検証の検査を走らせる検査（[removedtree.Check]）の paths を返します。その検査が
+// select を持つ（gate が取り除きに関わるかで選ぶ）なら空を返す。そうでなければ規則は [treeCoverage] と同じで、呼ぶ検査（[removedtree.Checks]）のどれかが常に走る（paths が空）なら空を返す —— 取り除いた後の
 // 木の結果は、元の検査を走らせる変更のどれでも変わりうる。そうでなければ、呼ぶ検査の paths、自身の workflow、消すパス
 // （ディレクトリは配下の全部）、印を持つファイル、取り除き方と検査の集合を決める [treeExtras] と宣言のファイルを、字の順に
 // 重ねずに返す。
 func derivedPaths(root string, p plan, decl checksdecl.Decl) ([]string, error) {
+	if i := slices.IndexFunc(decl.Checks, func(c checksdecl.Check) bool { return c.Name == removedtree.Check }); i >= 0 && decl.Checks[i].Select != "" {
+		return []string{}, nil
+	}
 	checks, err := removedtree.Checks(decl)
 	if err != nil {
 		return nil, err

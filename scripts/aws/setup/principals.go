@@ -12,6 +12,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const labelSubject = "label "
+
 var (
 	// labelPattern は、usecases/organization-baseline の identity_center の label の形（variables.tf の validation と同じ）。
 	labelPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
@@ -50,11 +52,11 @@ func parsePrincipalSpec(s string) (map[string]string, error) {
 		case !ok || name == "" || strings.TrimSpace(name) != name:
 			return nil, xerrors.Wrap(errPrincipalSpec, item)
 		case !labelPattern.MatchString(label):
-			return nil, xerrors.Wrap(errPrincipalSpec, "label "+label+" は英小文字で始まり英小文字・数字・ハイフンだけの32文字以内にしてください")
+			return nil, xerrors.Wrap(errPrincipalSpec, labelSubject+label+" は英小文字で始まり英小文字・数字・ハイフンだけの32文字以内にしてください")
 		}
 
 		if _, dup := out[label]; dup {
-			return nil, xerrors.Wrap(errPrincipalSpec, "label "+label+" が2回あります")
+			return nil, xerrors.Wrap(errPrincipalSpec, labelSubject+label+" が2回あります")
 		}
 
 		out[label] = name
@@ -148,24 +150,9 @@ func readPrincipals(c *client, project string) (principalIDs, bool, error) {
 
 // putPrincipals は、3.3 手順6 の手順の実行。入力に無い label は parameter から消える。
 func putPrincipals(o options, c *client, t *terminal) error {
-	users, err := parsePrincipalSpec(o.users)
+	users, groups, err := parsePrincipalInputs(o)
 	if err != nil {
 		return err
-	}
-
-	groups, err := parsePrincipalSpec(o.groups)
-	if err != nil {
-		return err
-	}
-
-	if len(users) == 0 {
-		return xerrors.Wrap(errPrincipalSpec, "user の label が1つも無い（organization_admin の割当が user を名指す）")
-	}
-
-	for label := range users {
-		if _, ok := groups[label]; ok {
-			return xerrors.Wrap(errPrincipalSpec, "label "+label+" が user と group の両方にあります")
-		}
 	}
 
 	store, err := identityStoreID(o, c)
@@ -175,35 +162,12 @@ func putPrincipals(o options, c *client, t *terminal) error {
 
 	desired := principalIDs{Users: map[string]string{}, Groups: map[string]string{}}
 
-	for _, side := range []struct {
-		group bool
-		names map[string]string
-		dst   map[string]string
-	}{{false, users, desired.Users}, {true, groups, desired.Groups}} {
-		for _, label := range slices.Sorted(maps.Keys(side.names)) {
-			id, found, err := resolvePrincipal(c, store, side.group, side.names[label])
-			if err != nil {
-				return err
-			}
+	if err := resolvePrincipalLabels(c, store, false, users, desired.Users); err != nil {
+		return err
+	}
 
-			if !found {
-				kind := map[bool]string{false: "user", true: "group"}[side.group]
-
-				return xerrors.Wrap(errPrecondition, kind+" "+side.names[label]+" は "+errPrincipalMissing.Error())
-			}
-
-			if !idPattern.MatchString(id) {
-				return xerrors.Wrap(errAWSResponse, "identitystore の ID の形が違います: "+id)
-			}
-
-			for other, v := range side.dst {
-				if v == id {
-					return xerrors.Wrap(errPrincipalSpec, "label "+other+" と "+label+" が同じ "+side.names[label]+" を指します")
-				}
-			}
-
-			side.dst[label] = id
-		}
+	if err := resolvePrincipalLabels(c, store, true, groups, desired.Groups); err != nil {
+		return err
 	}
 
 	current, found, err := readPrincipals(c, o.project)
@@ -236,6 +200,37 @@ func putPrincipals(o options, c *client, t *terminal) error {
 	}
 
 	fmt.Fprintf(t.out, "✅ %s を置き、読み直して一致を確かめました\n", principalsParameter(o.project))
+
+	return nil
+}
+
+// resolvePrincipalLabels は、label から user（group が真なら group）の名前への names を、label の順に identitystore の ID へ解いて
+// dst へ置く。見つからなければ errPrecondition、ID の形が違えば errAWSResponse、2つの label が同じ ID を指せば errPrincipalSpec。
+func resolvePrincipalLabels(c *client, store string, group bool, names, dst map[string]string) error {
+	for _, label := range slices.Sorted(maps.Keys(names)) {
+		id, found, err := resolvePrincipal(c, store, group, names[label])
+		if err != nil {
+			return err
+		}
+
+		if !found {
+			kind := map[bool]string{false: "user", true: "group"}[group]
+
+			return xerrors.Wrap(errPrecondition, kind+" "+names[label]+" は "+errPrincipalMissing.Error())
+		}
+
+		if !idPattern.MatchString(id) {
+			return xerrors.Wrap(errAWSResponse, "identitystore の ID の形が違います: "+id)
+		}
+
+		for other, v := range dst {
+			if v == id {
+				return xerrors.Wrap(errPrincipalSpec, labelSubject+other+" と "+label+" が同じ "+names[label]+" を指します")
+			}
+		}
+
+		dst[label] = id
+	}
 
 	return nil
 }
@@ -307,4 +302,30 @@ func removed(cur, want map[string]string) int {
 	}
 
 	return n
+}
+
+// parsePrincipalInputs は、-users と -groups を label から名前への対応に読む。user の label が1つも無いか、同じ label が user と
+// group の両方に在れば errPrincipalSpec。
+func parsePrincipalInputs(o options) (map[string]string, map[string]string, error) {
+	users, err := parsePrincipalSpec(o.users)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	groups, err := parsePrincipalSpec(o.groups)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if len(users) == 0 {
+		return nil, nil, xerrors.Wrap(errPrincipalSpec, "user の label が1つも無い（organization_admin の割当が user を名指す）")
+	}
+
+	for label := range users {
+		if _, ok := groups[label]; ok {
+			return nil, nil, xerrors.Wrap(errPrincipalSpec, labelSubject+label+" が user と group の両方にあります")
+		}
+	}
+
+	return users, groups, nil
 }

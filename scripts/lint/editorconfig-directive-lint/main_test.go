@@ -508,3 +508,36 @@ func Test_candidateRe(t *testing.T) {
 		})
 	}
 }
+
+func Test_classify(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		rest     string
+		open     int
+		wantSay  string
+		wantOpen int
+	}{
+		"行の単位で外す印は所見にし、開いた範囲を保つ":   {rest: "disable-line", open: 3, wantSay: "ファイル・行の単位", wantOpen: 3},
+		"理由のある開く印は所見なしでこの行を開く":     {rest: "disable -- 理由。撤回: 条件", wantOpen: 5},
+		"理由の無い開く印は所見にし、この行を開く":     {rest: "disable", wantSay: "` -- <理由>。撤回: <条件>` が無い", wantOpen: 5},
+		"開いた範囲の中の開く印は所見にし、開いた行を保つ": {rest: "disable -- 理由。撤回: 条件", open: 2, wantSay: "2 行目で開いた範囲", wantOpen: 2},
+		"開いた範囲を閉じる印は所見なしで閉じる":      {rest: "enable", open: 2},
+		"開いていない範囲を閉じる印は所見にする":      {rest: "enable", wantSay: "開いていない範囲を閉じている"},
+		"解釈できない印は所見にし、開いた範囲を保つ":    {rest: "engine", open: 4, wantSay: "印として解釈できない", wantOpen: 4},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			say, open := classify(tt.rest, 5, tt.open)
+			if tt.wantSay == "" {
+				assert.Empty(t, say)
+			} else {
+				assert.Contains(t, say, tt.wantSay)
+			}
+			assert.Equal(t, tt.wantOpen, open)
+		})
+	}
+}

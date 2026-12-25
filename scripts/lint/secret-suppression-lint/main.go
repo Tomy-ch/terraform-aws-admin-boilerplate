@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -204,7 +205,7 @@ func checkGitleaksIgnore(name, body string, commits map[string]bool) ([]lintrepo
 			findings = append(findings, finding(name, i, fmt.Sprintf("commit %s は履歴に無い", m[1])))
 		}
 		if !reasonAbove(lines, i) {
-			findings = append(findings, finding(name, i, "直前のコメントに理由と撤回条件が無い"))
+			findings = append(findings, finding(name, i, msgNoReason))
 		}
 	}
 	return findings, n
@@ -226,7 +227,7 @@ func checkPathRegexes(name, body string, tracked map[string]bool) ([]lintreport.
 		}
 		findings = append(findings, checkPathRegex(name, i, line, tracked)...)
 		if !reasonAbove(lines, i) {
-			findings = append(findings, finding(name, i, "直前のコメントに理由と撤回条件が無い"))
+			findings = append(findings, finding(name, i, msgNoReason))
 		}
 	}
 	return findings, n
@@ -284,6 +285,9 @@ var (
 	tomlLit    = regexp.MustCompile(`'''(.*?)'''|'([^']*)'`)
 )
 
+// msgNoReason は、抑止の直前のコメントに理由と撤回条件が無いときの所見の文言です。
+const msgNoReason = "直前のコメントに理由と撤回条件が無い"
+
 type allowlist struct {
 	line                         int
 	description, condition, rtgt string
@@ -300,69 +304,95 @@ type allowlist struct {
 func checkGitleaksConfig(name, body string, tracked map[string]bool) ([]lintreport.Finding, int) {
 	var findings []lintreport.Finding
 	add := func(i int, msg string) { findings = append(findings, finding(name, i, msg)) }
-	lines := strings.Split(body, "\n")
+	g := gitleaksScan{lines: strings.Split(body, "\n"), add: add}
 
-	var lists []*allowlist
-	var cur *allowlist
-	section := ""
-	for i, raw := range lines {
+	for i, raw := range g.lines {
 		if isSkippable(raw) {
 			continue
 		}
 		line := strings.TrimSpace(raw)
 		if tomlHeader.MatchString(line) {
-			switch line {
-			case "[extend]":
-				section, cur = "extend", nil
-			case "[allowlist]", "[[allowlists]]":
-				section = "allowlist"
-				cur = &allowlist{line: i}
-				lists = append(lists, cur)
-				if !reasonAbove(lines, i) {
-					add(i, "直前のコメントに理由と撤回条件が無い")
-				}
-			default:
-				section, cur = "", nil
-				add(i, fmt.Sprintf("`%s` は受け付けない。規則の追加・置き換えは抑止の範囲を超える", line))
-			}
+			g.header(i, line)
 			continue
 		}
-		m := tomlKey.FindStringSubmatch(line)
-		if m == nil {
-			add(i, "行として解釈できない（値は1行に収める）")
-			continue
-		}
-		key, value := m[1], strings.TrimSpace(m[2])
-		switch section {
-		case "extend":
-			if key != "useDefault" || value != "true" {
-				add(i, fmt.Sprintf("[extend] は useDefault = true だけを受け付ける（`%s`）", line))
-			}
-		case "allowlist":
-			setAllowlistKey(cur, key, value, func(msg string) { add(i, msg) })
-		default:
-			add(i, fmt.Sprintf("テーブルの外のキー `%s` は受け付けない", key))
-		}
+		g.keyLine(i, line)
 	}
 
-	for _, l := range lists {
-		at := func(msg string) { add(l.line, msg) }
-		if l.description == "" {
-			at("description が無い")
-		}
-		if !l.hasPaths || len(l.paths) == 0 {
-			at("paths が無い。抑止はファイルの単位で置く")
-		}
-		if l.hasRegexes && l.condition != "AND" {
-			at("regexes を置くなら condition = \"AND\" にする。OR では regexes がどのファイルにも当たる")
-		}
-		for _, p := range l.paths {
-			for _, f := range checkPathRegex(name, l.line, p, tracked) {
-				at(f.Message)
-			}
+	for _, l := range g.lists {
+		for _, msg := range allowlistProblems(name, l, tracked) {
+			add(l.line, msg)
 		}
 	}
-	return findings, len(lists)
+	return findings, len(g.lists)
+}
+
+// gitleaksScan は、checkGitleaksConfig が .gitleaks.toml を上から読む間の状態です。add は i 行目の所見を足します。
+type gitleaksScan struct {
+	lines   []string
+	lists   []*allowlist
+	cur     *allowlist
+	section string
+	add     func(i int, msg string)
+}
+
+// header は、i 行目のテーブルの見出し line で節を切り替えます。allowlist の見出しは新しい allowlist を開き、
+// 直前のコメントに理由と撤回条件を求めます。
+func (g *gitleaksScan) header(i int, line string) {
+	switch line {
+	case "[extend]":
+		g.section, g.cur = "extend", nil
+	case "[allowlist]", "[[allowlists]]":
+		g.section = "allowlist"
+		g.cur = &allowlist{line: i}
+		g.lists = append(g.lists, g.cur)
+		if !reasonAbove(g.lines, i) {
+			g.add(i, msgNoReason)
+		}
+	default:
+		g.section, g.cur = "", nil
+		g.add(i, fmt.Sprintf("`%s` は受け付けない。規則の追加・置き換えは抑止の範囲を超える", line))
+	}
+}
+
+// keyLine は、i 行目の見出しでない行 line を、いまの節のキーとして読みます。
+func (g *gitleaksScan) keyLine(i int, line string) {
+	m := tomlKey.FindStringSubmatch(line)
+	if m == nil {
+		g.add(i, "行として解釈できない（値は1行に収める）")
+		return
+	}
+	key, value := m[1], strings.TrimSpace(m[2])
+	switch g.section {
+	case "extend":
+		if key != "useDefault" || value != "true" {
+			g.add(i, fmt.Sprintf("[extend] は useDefault = true だけを受け付ける（`%s`）", line))
+		}
+	case "allowlist":
+		setAllowlistKey(g.cur, key, value, func(msg string) { g.add(i, msg) })
+	default:
+		g.add(i, fmt.Sprintf("テーブルの外のキー `%s` は受け付けない", key))
+	}
+}
+
+// allowlistProblems は、読み終えた allowlist l の違反の文言を返します。description と paths を求め、regexes を
+// 置くなら condition = "AND" を求め、paths の各正規表現を checkPathRegex で検めます。
+func allowlistProblems(name string, l *allowlist, tracked map[string]bool) []string {
+	var msgs []string
+	if l.description == "" {
+		msgs = append(msgs, "description が無い")
+	}
+	if !l.hasPaths || len(l.paths) == 0 {
+		msgs = append(msgs, "paths が無い。抑止はファイルの単位で置く")
+	}
+	if l.hasRegexes && l.condition != "AND" {
+		msgs = append(msgs, "regexes を置くなら condition = \"AND\" にする。OR では regexes がどのファイルにも当たる")
+	}
+	for _, p := range l.paths {
+		for _, f := range checkPathRegex(name, l.line, p, tracked) {
+			msgs = append(msgs, f.Message)
+		}
+	}
+	return msgs
 }
 
 func setAllowlistKey(l *allowlist, key, value string, add func(string)) {
@@ -386,31 +416,40 @@ func setAllowlistKey(l *allowlist, key, value string, add func(string)) {
 	case "regexTarget":
 		if s, ok := str(); ok {
 			l.rtgt = s
-			if s != "match" && s != "secret" && s != "line" {
+			if !slices.Contains(regexTargets, s) {
 				add(fmt.Sprintf("regexTarget `%s` は gitleaks の値ではない", s))
 			}
 		}
 	case "paths", "regexes":
-		items, ok := literalArray(value)
-		if !ok {
-			add(key + " は1行のリテラル文字列（'...' か '''...'''）の配列で書く")
-			return
-		}
-		for _, it := range items {
-			if _, err := regexp.Compile(it); err != nil {
-				add(fmt.Sprintf("%s の `%s` を正規表現として解釈できない", key, it))
-			}
-		}
-		if key == "paths" {
-			l.paths, l.hasPaths = items, true
-		} else {
-			l.regexes, l.hasRegexes = items, true
-		}
-		if len(items) == 0 {
-			add(key + " が空である")
-		}
+		setAllowlistArray(l, key, value, add)
 	default:
 		add(fmt.Sprintf("allowlist のキー `%s` は受け付けない", key))
+	}
+}
+
+// regexTargets は、gitleaks の regexTarget が取る値です。
+var regexTargets = []string{"match", "secret", "line"}
+
+// setAllowlistArray は、allowlist のキー key（paths か regexes）の値 value を正規表現の配列として l に入れ、
+// 配列として読めない値・正規表現として読めない要素・空の配列を add で報告します。配列として読めなければ l を変えません。
+func setAllowlistArray(l *allowlist, key, value string, add func(string)) {
+	items, ok := literalArray(value)
+	if !ok {
+		add(key + " は1行のリテラル文字列（'...' か '''...'''）の配列で書く")
+		return
+	}
+	for _, it := range items {
+		if _, err := regexp.Compile(it); err != nil {
+			add(fmt.Sprintf("%s の `%s` を正規表現として解釈できない", key, it))
+		}
+	}
+	if key == "paths" {
+		l.paths, l.hasPaths = items, true
+	} else {
+		l.regexes, l.hasRegexes = items, true
+	}
+	if len(items) == 0 {
+		add(key + " が空である")
 	}
 }
 

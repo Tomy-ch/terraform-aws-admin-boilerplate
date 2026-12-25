@@ -81,67 +81,100 @@ type fileScan struct {
 // その target の規則の行か `.PHONY` の行の直上の塊の印に当たる。define の本文の呼び出しは define の行の直上の塊の印に、
 // それ以外の行（変数の代入）の呼び出しは、その行の直上の塊の印に当たる。
 func scanFile(f makedecl.File) (fileScan, error) {
-	var fs fileScan
-	var block []*marker
-	var rule []string
-	define := ""
+	s := &fileScanner{name: f.Name}
 	for _, l := range makedecl.Lines(f.Content) {
-		trimmed := strings.TrimLeft(l.Text, " \t")
-		recipe := strings.HasPrefix(l.Text, "\t")
-		if !recipe && strings.HasPrefix(trimmed, "#") {
-			if markerCandRe.MatchString(trimmed) {
-				m, err := parseMarker(f.Name, l, trimmed)
-				if err != nil {
-					return fileScan{}, err
-				}
-				block = append(block, m)
-				fs.markers = append(fs.markers, m)
-			}
-			continue
-		}
-		if strings.TrimSpace(l.Text) == "" {
-			block = nil
-			continue
-		}
-		owner, err := ownerOf(l, trimmed, recipe, &rule, &define, block)
-		block = nil
-		if err != nil {
-			return fileScan{}, xerrors.Wrapf(err, "%s:%d", f.Name, l.No)
-		}
-		if name, plain, ok := reservedDef(trimmed); ok && !recipe {
-			if f.Name != runnerFile || !plain {
-				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s は %s の代入でだけ定義する", f.Name, l.No, name, runnerFile)
-			}
-			_, rhs, _ := strings.Cut(trimmed, "=")
-			if countRe.MatchString(rhs) {
-				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置き %s の定義がホストの前置きを参照しています", f.Name, l.No, name)
-			}
-			continue
-		}
-		fs.count += len(countRe.FindAllString(l.Text, -1))
-		if inlineBuildRe.MatchString(l.Text) {
-			return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 前置きを通らずに道具をビルドしています", f.Name, l.No)
-		}
-		for _, idx := range callRe.FindAllStringSubmatchIndex(l.Text, -1) {
-			prefix, tool := l.Text[idx[2]:idx[3]], strings.TrimSpace(l.Text[idx[4]:idx[5]])
-			if !tooldir.Valid(tool) {
-				return fileScan{}, xerrors.Wrapf(errShape, "%s:%d: 道具の名前を字面で読めません", f.Name, l.No)
-			}
-			var targets []string
-			if recipe && define == "" {
-				targets = slices.Clone(rule)
-			}
-			span, err := callSpan(l.Text, idx[0], prefix)
-			if err != nil {
-				return fileScan{}, xerrors.Wrapf(err, "%s:%d", f.Name, l.No)
-			}
-			fs.calls = append(fs.calls, call{File: f.Name, Line: l.No, Prefix: prefix, Tool: tool, text: span, owner: owner, targets: targets})
+		if err := s.line(l); err != nil {
+			return fileScan{}, err
 		}
 	}
-	if define != "" {
+	if s.define != "" {
 		return fileScan{}, xerrors.Wrapf(errShape, "%s: define が endef で閉じていません", f.Name)
 	}
-	return fs, nil
+	return s.fs, nil
+}
+
+// fileScanner は、1つのファイル name を行の順に読む状態。block は直上のコメントの塊の印、rule は直前の規則の target、
+// define は読んでいる define の持ち主（define の外では空）。
+type fileScanner struct {
+	name   string
+	fs     fileScan
+	block  []*marker
+	rule   []string
+	define string
+}
+
+// line は、1行を読み、印か呼び出しを fs に足して状態を進めます。
+func (s *fileScanner) line(l makedecl.Line) error {
+	trimmed := strings.TrimLeft(l.Text, " \t")
+	recipe := strings.HasPrefix(l.Text, "\t")
+	if !recipe && strings.HasPrefix(trimmed, "#") {
+		return s.comment(l, trimmed)
+	}
+	if strings.TrimSpace(l.Text) == "" {
+		s.block = nil
+		return nil
+	}
+	owner, err := ownerOf(l, trimmed, recipe, &s.rule, &s.define, s.block)
+	s.block = nil
+	if err != nil {
+		return xerrors.Wrapf(err, "%s:%d", s.name, l.No)
+	}
+	if name, plain, ok := reservedDef(trimmed); ok && !recipe {
+		return checkReservedDef(s.name, l, trimmed, name, plain)
+	}
+	return s.calls(l, recipe, owner)
+}
+
+// comment は、recipe でないコメントの行を読み、印の候補なら印として塊と fs に足します。
+func (s *fileScanner) comment(l makedecl.Line, trimmed string) error {
+	if !markerCandRe.MatchString(trimmed) {
+		return nil
+	}
+	m, err := parseMarker(s.name, l, trimmed)
+	if err != nil {
+		return err
+	}
+	s.block = append(s.block, m)
+	s.fs.markers = append(s.fs.markers, m)
+	return nil
+}
+
+// calls は、行 l のホストの前置きの字面を数え、呼び出しを持ち主 owner のものとして fs に足します。前置きを通らない
+// ビルド、字面で読めない道具の名前、閉じない呼び出しは errShape です。
+func (s *fileScanner) calls(l makedecl.Line, recipe bool, owner string) error {
+	s.fs.count += len(countRe.FindAllString(l.Text, -1))
+	if inlineBuildRe.MatchString(l.Text) {
+		return xerrors.Wrapf(errShape, "%s:%d: 前置きを通らずに道具をビルドしています", s.name, l.No)
+	}
+	for _, idx := range callRe.FindAllStringSubmatchIndex(l.Text, -1) {
+		prefix, tool := l.Text[idx[2]:idx[3]], strings.TrimSpace(l.Text[idx[4]:idx[5]])
+		if !tooldir.Valid(tool) {
+			return xerrors.Wrapf(errShape, "%s:%d: 道具の名前を字面で読めません", s.name, l.No)
+		}
+		var targets []string
+		if recipe && s.define == "" {
+			targets = slices.Clone(s.rule)
+		}
+		span, err := callSpan(l.Text, idx[0], prefix)
+		if err != nil {
+			return xerrors.Wrapf(err, "%s:%d", s.name, l.No)
+		}
+		s.fs.calls = append(s.fs.calls, call{File: s.name, Line: l.No, Prefix: prefix, Tool: tool, text: span, owner: owner, targets: targets})
+	}
+	return nil
+}
+
+// checkReservedDef は、ファイル file の行 l の前置き name の定義が、runnerFile のふつうの代入で、右辺がホストの前置きを
+// 参照しないことを確かめます。外れれば errShape です。
+func checkReservedDef(file string, l makedecl.Line, trimmed, name string, plain bool) error {
+	if file != runnerFile || !plain {
+		return xerrors.Wrapf(errShape, "%s:%d: 前置き %s は %s の代入でだけ定義する", file, l.No, name, runnerFile)
+	}
+	_, rhs, _ := strings.Cut(trimmed, "=")
+	if countRe.MatchString(rhs) {
+		return xerrors.Wrapf(errShape, "%s:%d: 前置き %s の定義がホストの前置きを参照しています", file, l.No, name)
+	}
+	return nil
 }
 
 // reservedNames は、前置きの名前。runnerFile の代入でだけ定義できる。
@@ -212,23 +245,11 @@ func shellWords(s string) ([]string, int, error) {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if quote != 0 {
+			quote, i = quotedByte(s, i, quote, &cur)
+			continue
+		}
 		switch {
-		case quote == '\'':
-			if c == '\'' {
-				quote = 0
-			} else {
-				cur.WriteByte(c)
-			}
-		case quote == '"':
-			switch {
-			case c == '"':
-				quote = 0
-			case c == '\\' && i+1 < len(s) && strings.IndexByte("$`\"\\", s[i+1]) >= 0:
-				i++
-				cur.WriteByte(s[i])
-			default:
-				cur.WriteByte(c)
-			}
 		case c == '\\' && i+1 < len(s):
 			i++
 			cur.WriteByte(s[i])
@@ -238,13 +259,7 @@ func shellWords(s string) ([]string, int, error) {
 			inWord = true
 		case c == ' ' || c == '\t':
 			flush()
-		case c == '#' && !inWord:
-			flush()
-			return words, i, nil
-		case c == '&' && i > 0 && s[i-1] == '>':
-			cur.WriteByte(c)
-			inWord = true
-		case c == ';' || c == '|' || c == '&':
+		case endsCommand(s, i, inWord):
 			flush()
 			return words, i, nil
 		default:
@@ -258,6 +273,38 @@ func shellWords(s string) ([]string, int, error) {
 	flush()
 	return words, len(s), nil
 }
+
+// quotedByte は、引用 quote の中の s[i] を読み、語に入る文字を cur に書きます。読んだ後の引用（閉じれば 0）と、読んだ
+// 最後の位置を返す。
+func quotedByte(s string, i int, quote byte, cur *strings.Builder) (byte, int) {
+	c := s[i]
+	switch {
+	case c == quote:
+		return 0, i
+	case quote == '"' && c == '\\' && i+1 < len(s) && strings.IndexByte("$`\"\\", s[i+1]) >= 0:
+		cur.WriteByte(s[i+1])
+		return quote, i + 1
+	}
+	cur.WriteByte(c)
+	return quote, i
+}
+
+// endsCommand は、引用の外の s[i] がシェルのコマンドを終えるかを返します。`;`・`|`・`&`（`>&` の `&` を除く）と、語の
+// 始まり（inWord でない）の `#` が終える。
+func endsCommand(s string, i int, inWord bool) bool {
+	switch s[i] {
+	case '#':
+		return !inWord
+	case ';', '|':
+		return true
+	case '&':
+		return i == 0 || s[i-1] != '>'
+	}
+	return false
+}
+
+// targetOwnerPrefix は、規則の target を持ち主とするときの、持ち主の接頭辞。
+const targetOwnerPrefix = "target:"
 
 // ownerOf は、行の持ち主を返し、規則と define の状態を進めます。直上の塊の印に、その持ち主を足す。
 func ownerOf(l makedecl.Line, trimmed string, recipe bool, rule *[]string, define *string, block []*marker) (string, error) {
@@ -275,7 +322,7 @@ func ownerOf(l makedecl.Line, trimmed string, recipe bool, rule *[]string, defin
 		if len(*rule) == 0 {
 			return "", xerrors.Wrap(errShape, "規則の無い recipe の行です")
 		}
-		return "target:" + (*rule)[0], nil
+		return targetOwnerPrefix + (*rule)[0], nil
 	}
 	if m := defineRe.FindStringSubmatch(trimmed); m != nil {
 		*define = "define:" + m[1] + "@" + strconv.Itoa(l.No)
@@ -286,16 +333,16 @@ func ownerOf(l makedecl.Line, trimmed string, recipe bool, rule *[]string, defin
 	if names, ok := phonyNames(trimmed); ok {
 		*rule = nil
 		for _, n := range names {
-			addOwner(block, "target:"+n)
+			addOwner(block, targetOwnerPrefix+n)
 		}
 		return "phony", nil
 	}
 	if names, ok := ruleNames(trimmed); ok {
 		*rule = names
 		for _, n := range names {
-			addOwner(block, "target:"+n)
+			addOwner(block, targetOwnerPrefix+n)
 		}
-		return "target:" + names[0], nil
+		return targetOwnerPrefix + names[0], nil
 	}
 	*rule = nil
 	owner := "line:" + strconv.Itoa(l.No)

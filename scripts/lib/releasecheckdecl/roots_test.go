@@ -196,3 +196,64 @@ func Test_stringLiteral(t *testing.T) {
 		})
 	}
 }
+
+func Test_callScanner_visit(t *testing.T) {
+	t.Parallel()
+
+	entry := func(t *testing.T, fsys fs.FS, p string) fs.DirEntry {
+		t.Helper()
+		info, err := fs.Stat(fsys, p)
+		require.NoError(t, err)
+		return fs.FileInfoToDirEntry(info)
+	}
+
+	t.Run("`.tf` の usecase を呼ぶ source を、その root として控える", func(t *testing.T) {
+		t.Parallel()
+		fsys := envTree(t, map[string]string{"env/dev/main.tf": mod("f", "../../usecases/finops")})
+		s := callScanner{fsys: fsys, found: map[string]map[string]bool{}}
+		require.NoError(t, s.visit("env/dev/main.tf", entry(t, fsys, "env/dev/main.tf"), nil))
+		assert.Equal(t, map[string]map[string]bool{"finops": {"env/dev": true}}, s.found)
+	})
+
+	t.Run("tests と .terraform のディレクトリは飛ばす", func(t *testing.T) {
+		t.Parallel()
+		fsys := envTree(t, map[string]string{"env/dev/tests/a.tf": "", "env/dev/.terraform/a.tf": "", "env/dev/x/a.tf": ""})
+		s := callScanner{fsys: fsys, found: map[string]map[string]bool{}}
+		require.ErrorIs(t, s.visit("env/dev/tests", entry(t, fsys, "env/dev/tests"), nil), fs.SkipDir)
+		require.ErrorIs(t, s.visit("env/dev/.terraform", entry(t, fsys, "env/dev/.terraform"), nil), fs.SkipDir)
+		require.NoError(t, s.visit("env/dev/x", entry(t, fsys, "env/dev/x"), nil))
+	})
+
+	t.Run("`.tf` でないファイルは読まない", func(t *testing.T) {
+		t.Parallel()
+		fsys := envTree(t, map[string]string{"env/dev/README.md": mod("f", "../../usecases/finops")})
+		s := callScanner{fsys: fsys, found: map[string]map[string]bool{}}
+		require.NoError(t, s.visit("env/dev/README.md", entry(t, fsys, "env/dev/README.md"), nil))
+		assert.Empty(t, s.found)
+	})
+
+	t.Run("走査の誤りをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		s := callScanner{found: map[string]map[string]bool{}}
+		require.ErrorIs(t, s.visit("env", nil, fs.ErrPermission), fs.ErrPermission)
+	})
+
+	t.Run("source を読めなければ ErrModuleSource", func(t *testing.T) {
+		t.Parallel()
+		fsys := envTree(t, map[string]string{"env/dev/main.tf": "module \"x\" {\n  source = var.s\n}\n"})
+		s := callScanner{fsys: fsys, found: map[string]map[string]bool{}}
+		require.ErrorIs(t, s.visit("env/dev/main.tf", entry(t, fsys, "env/dev/main.tf"), nil), ErrModuleSource)
+	})
+}
+
+func Test_callScanner_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("usecase に当たる source だけを、重なりを除いて控える", func(t *testing.T) {
+		t.Parallel()
+		s := callScanner{found: map[string]map[string]bool{}}
+		s.add("env/dev", []string{"../../usecases/finops", "../../modules/s3", "../../usecases/finops", "registry/x"})
+		s.add("env/stg", []string{"../../usecases/finops"})
+		assert.Equal(t, map[string]map[string]bool{"finops": {"env/dev": true, "env/stg": true}}, s.found)
+	})
+}

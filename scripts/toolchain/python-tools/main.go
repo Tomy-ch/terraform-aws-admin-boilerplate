@@ -91,6 +91,9 @@ const stopGrace = 10 * time.Second
 
 type toolFunc = toolrun.Func
 
+// uvNoConfig は、uv にリポジトリや利用者の設定ファイルを読ませない option です。どの段の uv にも渡す。
+const uvNoConfig = "--no-config"
+
 const (
 	stepCompile   = "compile"
 	stepVenv      = "venv"
@@ -108,7 +111,7 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 	var cmd *exec.Cmd
 	switch {
 	case step == stepCompile && len(operands) >= 4:
-		fixed := []string{"pip", "compile", "--no-config", "--format", "pylock.toml", "--universal", "--only-binary", ":all:", "--no-header",
+		fixed := []string{"pip", "compile", uvNoConfig, "--format", "pylock.toml", "--universal", "--only-binary", ":all:", "--no-header",
 			"--python-version", operands[2], "--exclude-newer", operands[3]}
 		args := make([]string, 0, len(fixed)+2*len(operands[4:])+4)
 		args = append(args, fixed...)
@@ -118,9 +121,9 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		args = append(args, "-o", operands[1], "--", operands[0])
 		cmd = exec.CommandContext(ctx, "uv", args...) //nolint:gosec // G204: option の値は mise.toml の版から作った major.minor と、この道具が作る時刻と、.in から読んだ名前で、パスは -o と境の後ろだけに置く。道具と option の名前はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
 	case step == stepVenv && len(operands) == 2:
-		cmd = exec.CommandContext(ctx, "uv", "venv", "--no-config", "--clear", "--no-project", "--python", operands[0], "--", operands[1]) //nolint:gosec // G204: インタプリタは PATH から引いて版を確かめたもの、venv は呼び手が渡す絶対パスで、境の後ろに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
+		cmd = exec.CommandContext(ctx, "uv", "venv", uvNoConfig, "--clear", "--no-project", "--python", operands[0], "--", operands[1]) //nolint:gosec // G204: インタプリタは PATH から引いて版を確かめたもの、venv は呼び手が渡す絶対パスで、境の後ろに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
 	case step == stepSync && len(operands) == 2:
-		cmd = exec.CommandContext(ctx, "uv", "pip", "sync", "--no-config", "--require-hashes", "--no-build", "--python", operands[0], "--", operands[1]) //nolint:gosec // G204: python は venv の下のもの、lockfile は呼び手が渡す PEP 751 の名前の絶対パスで、境の後ろに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
+		cmd = exec.CommandContext(ctx, "uv", "pip", "sync", uvNoConfig, "--require-hashes", "--no-build", "--python", operands[0], "--", operands[1]) //nolint:gosec // G204: python は venv の下のもの、lockfile は呼び手が渡す PEP 751 の名前の絶対パスで、境の後ろに置く。道具と option はリテラル。gosec が境の後ろの operand を区別できるようになれば外す
 	case step == stepPyVersion && len(operands) == 1:
 		cmd = exec.CommandContext(ctx, operands[0], "-I", "-c", "import platform; print(platform.python_version())") //nolint:gosec // G204: 起動するのは PATH から引いた python<major.minor> か venv の python で、引数はリテラル。版を確かめるためにそのインタプリタ自身を起動するのがこの段の役目である
 	default:

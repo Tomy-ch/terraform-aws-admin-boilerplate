@@ -44,6 +44,9 @@ const (
 	exprOpen        = "${{"
 	exprClose       = "}}"
 	exprPlaceholder = "GH_EXPR"
+
+	// parseContext は、YAML として読めなかった誤りに、ファイルの名前の前に添える文脈。
+	parseContext = "parse "
 )
 
 var (
@@ -213,7 +216,7 @@ func isActionFile(name string) bool {
 func parseAction(file string, data []byte) ([]step, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, xerrors.Wrap(xerrors.Join(errYAMLParse, err), "parse "+file)
+		return nil, xerrors.Wrap(xerrors.Join(errYAMLParse, err), parseContext+file)
 	}
 	if err := requireSingleDocument(file, data); err != nil {
 		return nil, err
@@ -244,7 +247,7 @@ func requireSingleDocument(file string, data []byte) error {
 		if xerrors.Is(err, io.EOF) {
 			return nil
 		}
-		return xerrors.Wrap(xerrors.Join(errYAMLParse, err), "parse "+file)
+		return xerrors.Wrap(xerrors.Join(errYAMLParse, err), parseContext+file)
 	}
 	var second any
 	switch err := dec.Decode(&second); {
@@ -253,7 +256,7 @@ func requireSingleDocument(file string, data []byte) error {
 	case xerrors.Is(err, io.EOF):
 		return nil
 	default:
-		return xerrors.Wrap(xerrors.Join(errYAMLParse, err), "parse "+file)
+		return xerrors.Wrap(xerrors.Join(errYAMLParse, err), parseContext+file)
 	}
 }
 

@@ -138,14 +138,14 @@ func checkMakeGowork(makefile, dir string) ([]lintreport.Finding, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errUnreadable, targetErrFormat, dir, err)
 	}
 	var findings []lintreport.Finding
 	total := 0
 	for _, f := range files {
 		raw, err := os.ReadFile(filepath.Clean(f))
 		if err != nil {
-			return nil, xerrors.Wrapf(errUnreadable, "%s: %v", f, err)
+			return nil, xerrors.Wrapf(errUnreadable, targetErrFormat, f, err)
 		}
 		n, fs := goworkText(f, 1, stripMakeComments(string(raw)), true)
 		total += n
@@ -173,7 +173,7 @@ func stripMakeComments(text string) string {
 func checkComposeGowork(path string) ([]lintreport.Finding, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errUnreadable, targetErrFormat, path, err)
 	}
 	var doc struct {
 		Services map[string]struct {
@@ -181,7 +181,7 @@ func checkComposeGowork(path string) ([]lintreport.Finding, error) {
 		} `yaml:"services"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, xerrors.Wrapf(errUnreadable, targetErrFormat, path, err)
 	}
 	svc, ok := doc.Services[composeService]
 	if !ok {
@@ -216,7 +216,7 @@ func checkStepsGowork(file string, steps []step) (int, []lintreport.Finding) {
 func checkActionsGowork(dir string) (int, []lintreport.Finding, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0, nil, xerrors.Wrapf(errUnreadable, "%s: %v", dir, err)
+		return 0, nil, xerrors.Wrapf(errUnreadable, targetErrFormat, dir, err)
 	}
 	var findings []lintreport.Finding
 	total := 0
@@ -229,7 +229,7 @@ func checkActionsGowork(dir string) (int, []lintreport.Finding, error) {
 			if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 				continue
 			} else if err != nil {
-				return 0, nil, xerrors.Wrapf(errUnreadable, "%s: %v", p, err)
+				return 0, nil, xerrors.Wrapf(errUnreadable, targetErrFormat, p, err)
 			}
 			steps, err := readSteps(p)
 			if err != nil {

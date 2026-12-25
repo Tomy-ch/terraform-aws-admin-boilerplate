@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -51,4 +52,32 @@ func Test_precheckMake(t *testing.T) {
 			require.ErrorIs(t, precheckMake(dir), errPrecheck)
 		})
 	})
+}
+
+func Test_precheckLine(t *testing.T) {
+	t.Parallel()
+	for name, l := range map[string]string{
+		"recipe の行の $(MAKE)": "\t@$(MAKE) b",
+		"コメントの中の .ONESHELL":  "# .ONESHELL",
+		"行末のコメントの中の file 関数": "x := 1 # $(file >out,x)",
+	} {
+		t.Run(name+"は通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, precheckLine("x.mk", 1, l))
+		})
+	}
+	for name, l := range map[string]string{
+		"+ の接頭辞":           "\t@+echo x",
+		".ONESHELL":        ".ONESHELL:",
+		"file 関数":          "\t$(file >out,x)",
+		"変数の値の $(MAKE)":    "SUB = $(MAKE) -C x",
+		"make の定義を作る rule": "gen.mk: src",
+	} {
+		t.Run(name+"は位置つきで落とす", func(t *testing.T) {
+			t.Parallel()
+			err := precheckLine("x.mk", 7, l)
+			require.ErrorIs(t, err, errPrecheck)
+			assert.Contains(t, err.Error(), "x.mk:7:")
+		})
+	}
 }

@@ -73,17 +73,17 @@ Terraformの再利用資産には、大きく2つの設計方向がある。
 
 7. リポジトリ全体の基本原則を以下とする。各原則の詳細および例外条件は、対応するADRで定義する。
 
-   1. Test everything that can reasonably be tested.（ADR-0401）
-   2. Do not expose raw AWS resources as the public interface.（ADR-0201）
-   3. Do not depend on external Terraform modules, including official modules.（ADR-0205）
-   4. Use the latest official implementations as reference implementations before building our own.（ADR-0206）
-   5. Optimize for supported use cases, not configurability.（ADR-0102）
-   6. Least privilege must be the default.（ADR-0301）
-   7. Configuration must be semantic, typed, and finite.（ADR-0203）
-   8. Raw JSON and untyped configuration are prohibited by default.（ADR-0203）
-   9. Generic escape hatches are prohibited by default.（ADR-0204）
-   10. Expose intent, not provider schema.（ADR-0201）
-   11. Treat the concrete AWS resource topology as an implementation detail whenever possible.（ADR-0202）
+   1. Test everything that can reasonably be tested.（ADR-0401 (testing-policy)）
+   2. Do not expose raw AWS resources as the public interface.（ADR-0201 (public-interface-policy)）
+   3. Do not depend on external Terraform modules, including official modules.（ADR-0205 (module-dependency-policy)）
+   4. Use the latest official implementations as reference implementations before building our own.（ADR-0206 (official-implementations-as-reference)）
+   5. Optimize for supported use cases, not configurability.（ADR-0102 (use-case-centric-scope)）
+   6. Least privilege must be the default.（ADR-0301 (least-privilege-policy)）
+   7. Configuration must be semantic, typed, and finite.（ADR-0203 (typed-configuration-policy)）
+   8. Raw JSON and untyped configuration are prohibited by default.（ADR-0203 (typed-configuration-policy)）
+   9. Generic escape hatches are prohibited by default.（ADR-0204 (no-generic-escape-hatch)）
+   10. Expose intent, not provider schema.（ADR-0201 (public-interface-policy)）
+   11. Treat the concrete AWS resource topology as an implementation detail whenever possible.（ADR-0202 (internal-topology-as-implementation-detail)）
 
 ### 設計レビュー時の確認事項
 
@@ -163,7 +163,7 @@ AWS Provider resourceを薄くラップし、利用者が任意構成を組め�
 
 ## 検証方法
 
-本ADRは上位原則であり、単体で機械検証しない。実効性は各下位ADRの検証手段（ADR-0201 / 0006 / 0007 / 0008 / 0011 / 0012）によって担保する。警戒兆候のうち以下は静的検査の対象とする。
+本ADRは上位原則であり、単体で機械検証しない。実効性は各下位ADRの検証手段（ADR-0201 (public-interface-policy) / ADR-0203 (typed-configuration-policy) / ADR-0204 (no-generic-escape-hatch) / ADR-0205 (module-dependency-policy) / ADR-0301 (least-privilege-policy) / ADR-0401 (testing-policy)）によって担保する。警戒兆候のうち以下は静的検査の対象とする。
 
 - 公開variableにおける `any` 型の出現
 - `extra_` / `additional_` / `override` を含むvariable名の出現
@@ -171,7 +171,7 @@ AWS Provider resourceを薄くラップし、利用者が任意構成を組め�
 
 ## 影響
 
-- 利用者の個別要求は、正式なユースケース化・新規ユースケース化・対象外のいずれかへ分類される（ADR-0102）。
+- 利用者の個別要求は、既存ユースケースの契約への一般化・新規ユースケースへの分離・責務外のいずれかへ分類される（ADR-0102 決定5）。
 - 「できない」ことが設計上の正しい結果になり得る。
 
 ## 見直し条件

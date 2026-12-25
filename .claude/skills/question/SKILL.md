@@ -22,10 +22,10 @@ use it to produce an answer, a procedure, a comparison, or a review of its own.
 
 | | |
 | --- | --- |
-| **Owns** | 問いの意味論的解釈（世界 / 意図 / 対象の 3 軸）、人間への確認、所有スキルへの引き渡し |
-| **Never** | 自分で答える / 手順を組む / 比較する / レビューする / 軸が割れているのに黙って片方を選ぶ |
-| **Starts when** | 問いの読み方が一意でないとき、どのスキルが担当か分からないとき |
-| **Stops when** | 引き渡し先が決まったとき、または該当するスキルが無いと分かったとき |
+| **Owns** | The semantic reading of the question (three axes: world / intent / subject), confirmation with the human, hand-off to the owning skill |
+| **Never** | Answer it itself / build a procedure / compare / review / silently pick one reading when an axis is split |
+| **Starts when** | The question has more than one reading, or it is unclear which skill owns it |
+| **Stops when** | The destination is settled, or it turns out no skill owns the question |
 
 ## Why this exists
 
@@ -35,7 +35,7 @@ skill is for: a question that is genuinely well-formed under two different readi
 destination would produce a competent, confident, and differently-scoped answer, and nothing in the
 output would reveal that the other reading existed.
 
-The commonest form is a bare 「今」: it can mean the world outside this repository, this repository as
+The commonest form is a bare `今` ("now"): it can mean the world outside this repository, this repository as
 it stands, or the diff in this window. Each reading has a different owner, each owner would answer
 competently, and nothing in the sentence chooses. A skill that picks one produces an answer that
 reads as complete — which is exactly why picking is the wrong move and asking is the right one.
@@ -52,13 +52,13 @@ here split on one, occasionally two.
 
 | Axis | Splits into | Signal that it is split |
 | --- | --- | --- |
-| **World** | 外の世界 / このリポジトリ全体 / この窓の差分 | a bare 「今」「最近」「普通」, or a comparison with no stated baseline |
-| **Intent** | 症状 / 目標 / 知識 / 未決の選択 | 「どう」「大丈夫」「どうなってる」 with no verb naming an action or a failure |
-| **Subject** | 実装 / テスト / コメント / ドキュメント / 語彙 / 運用 | a noun that names all of them at once（「品質」「これ」「この機能」） |
+| **World** | the world outside / this repository as a whole / the diff in this window | a bare `今` / `最近` / `普通` ("now" / "recently" / "usual"), or a comparison with no stated baseline |
+| **Intent** | a symptom / a goal / knowledge / an undecided choice | `どう` / `大丈夫` / `どうなってる` ("how is it" / "is it OK" / "what's going on") with no verb naming an action or a failure |
+| **Subject** | implementation / tests / comments / docs / vocabulary / operations | a noun that names all of them at once (`品質` / `これ` / `この機能`, "quality" / "this" / "this feature") |
 
 The axes are independent, so state each one's reading separately rather than jumping to a skill name.
-A reader can correct 「差分ではなくリポジトリ全体の話」 far more easily than 「`repo-truth` ではなく
-`impl-review`」, because the first is about their own question and the second is about a tool they may
+A reader can correct "I meant the whole repository, not the diff" far more easily than "not `repo-truth` but
+`impl-review`", because the first is about their own question and the second is about a tool they may
 not know.
 
 ## Step 1 — Read the question and resolve what you can
@@ -70,7 +70,7 @@ Do this from the sentence and its context, not by reading the codebase. Investig
 is doing the destination's job, and it is also usually futile: no file says which *now* the asker
 meant.
 
-Two contextual facts legitimately settle an axis, and both should be stated when used:
+Two contextual facts legitimately settle an axis, and state each one whenever you use it:
 
 - **An open diff.** Unmerged commits on the branch make the *this window* reading live; a clean tree
   makes it nearly impossible. Check, and say what you found.
@@ -94,7 +94,7 @@ Phrase the options as **readings of their question**, never as skill names:
   - どれでもない — 別の意味だった
 ```
 
-Include a "どれでもない" option. A router that offers only its own three readings will collect one of
+Include a `どれでもない` ("none of these") option. A router that offers only its own three readings will collect one of
 them regardless of whether any was right.
 
 ## Step 3 — Resolve the destination at runtime
@@ -121,9 +121,10 @@ exists at all, `research --stage=dissolve` when they are asking whether the ques
 If no installed skill owns the question, say so plainly and stop. That is a finding — a gap in the
 skill set — not a reason to answer it here.
 
-**The repository's own index is a destination too.** `AGENTS.md` の *正典となる文書* が、決定は
-`docs/adr/README.md`、ユースケースの責務境界は `usecases/<use-case>/README.md`、運用機構の観点は
-`scripts/README.md` が持つと述べている。問いの持ち主がスキルではなく文書であることは珍しくない。
+**The repository's own index is a destination too.** *Canonical documents* in `AGENTS.md` states that
+`docs/adr/README.md` owns the decisions, `usecases/<use-case>/README.md` owns a use case's responsibility
+boundary, and `scripts/README.md` owns the viewpoint of the operations tooling. The owner of a question is
+often a document rather than a skill.
 
 ## Step 4 — Hand off
 
@@ -163,7 +164,7 @@ for the ones that are not.
 
 - ✅ Resolve every axis the sentence settles; ask only about the ones genuinely split.
 - ✅ Phrase options as readings of the question, not as skill names.
-- ✅ Always offer 「どれでもない」.
+- ✅ Always offer `どれでもない`.
 - ✅ Read the installed skills' frontmatter at runtime to resolve the destination.
 - ✅ Pass the resolved reading and the destination's arguments along with the question.
 - ✅ Say when an open diff or the preceding conversation settled an axis for you.
@@ -180,7 +181,7 @@ for the ones that are not.
 
 - [ ] Question restated in one line with a reading per axis.
 - [ ] Diff state and preceding context checked; any axis they settled stated as such.
-- [ ] `AskUserQuestion` used only for genuinely split axes, at most two, with 「どれでもない」.
+- [ ] `AskUserQuestion` used only for genuinely split axes, at most two, with `どれでもない`.
 - [ ] Options phrased as readings of the question, not as skill names.
 - [ ] Installed skills' frontmatter read at runtime; destination confirmed to exist.
 - [ ] Destination arguments derived from the resolved reading and passed along.

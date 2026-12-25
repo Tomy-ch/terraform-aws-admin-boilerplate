@@ -56,7 +56,7 @@ func checkTree(root string) error {
 
 // treeCoverage は、検査 treeCheck の paths が、treeSources の各検査の paths と treeExtras と自身の workflow をすべて字面で
 // 持つことを確かめます。gate は paths に当たる変更でだけ treeCheck を呼ぶので、欠けた path の変更で取り除いた後の木の
-// 検査が走らない（ADR-0603 決定17）。paths が空の treeCheck は常に走るので確かめない。treeCheck か treeSources の検査が
+// 検査が走らない（ADR-0603 決定17）。paths が空の treeCheck は、常に走るか、select で取り除きに関わる変更で走るので確かめない。treeCheck か treeSources の検査が
 // 宣言に無ければ errMissingCheck —— 確かめる相手が無いまま通さない。元の検査の paths が sourceInputs を覆わなければ
 // errSourcePaths にする。
 func treeCoverage(decl checksdecl.Decl) error {

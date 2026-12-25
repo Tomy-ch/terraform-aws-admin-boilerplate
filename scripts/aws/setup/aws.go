@@ -13,6 +13,29 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// AWS の名前と ARN の部品。
+const (
+	kmsAliasPrefix = "alias/"
+	iamARNInfix    = ":iam::"
+)
+
+// aws の CLI の引数の名前。
+const (
+	flagAccountID               = "--account-id"
+	flagBucket                  = "--bucket"
+	flagDomainName              = "--domain-name"
+	flagFilters                 = "--filters"
+	flagIncludeManagedResources = "--include-managed-resources"
+	flagKeyID                   = "--key-id"
+	flagNoPaginate              = "--no-paginate"
+	flagPrefix                  = "--prefix"
+	flagRoleName                = "--role-name"
+	flagStackSetName            = "--stack-set-name"
+	flagUserName                = "--user-name"
+	// flagVersionID は S3 のオブジェクトの版。IAM の policy の版の --version-id は別の識別子なので、これを使わない。
+	flagVersionID = "--version-id"
+)
+
 var (
 	// errNoProfile: 資格情報を変える環境変数を外し、profile を渡すのは make である。
 	errNoProfile         = xerrors.New("AWS_PROFILE が空です。make の setup- の入口から起動してください")

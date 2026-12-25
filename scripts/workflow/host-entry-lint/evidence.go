@@ -132,52 +132,88 @@ func collect(pkgs []pkgFiles) (facts, error) {
 	var fa facts
 	fset := token.NewFileSet()
 	for _, p := range pkgs {
-		files := make([]*ast.File, 0, len(p.Files))
-		for _, name := range p.Files {
-			f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, 0)
-			if err != nil {
-				return facts{}, xerrors.Wrapf(errShape, "%s を Go として読めません", name)
-			}
-			files = append(files, f)
+		files, err := parsePkg(fset, p)
+		if err != nil {
+			return facts{}, err
 		}
 		consts := stringConsts(files)
 		for _, f := range files {
-			osName := importName(f, "os")
-			params := paramFields(f)
-			for _, im := range f.Imports {
-				if v, err := strconv.Unquote(im.Path.Value); err == nil {
-					fa.imports = append(fa.imports, v)
-				}
-			}
-			ast.Inspect(f, func(n ast.Node) bool {
-				switch x := n.(type) {
-				case *ast.CallExpr:
-					for _, a := range x.Args {
-						if v, ok := stringLit(a); ok {
-							fa.callArgs = append(fa.callArgs, v)
-						} else if v, ok := constValue(a, consts); ok {
-							fa.callArgs = append(fa.callArgs, v)
-						}
-					}
-					if envReader(x.Fun, osName, params) && len(x.Args) > 0 {
-						if v, ok := stringLit(x.Args[0]); ok {
-							fa.envReads = append(fa.envReads, v)
-						}
-					}
-				case *ast.BasicLit:
-					if v, ok := stringLit(x); ok {
-						fa.substrs = append(fa.substrs, v)
-					}
-				case *ast.SelectorExpr:
-					if id, ok := x.X.(*ast.Ident); ok && osName != "" && id.Name == osName && id.Obj == nil && x.Sel.Name == "Stdin" {
-						fa.stdin = true
-					}
-				}
-				return true
-			})
+			fa.addFile(f, consts)
 		}
 	}
 	return fa, nil
+}
+
+// parsePkg は、package p の Go のファイルを読みます。読めないファイルがあれば errShape です。
+func parsePkg(fset *token.FileSet, p pkgFiles) ([]*ast.File, error) {
+	files := make([]*ast.File, 0, len(p.Files))
+	for _, name := range p.Files {
+		f, err := parser.ParseFile(fset, filepath.Join(p.Dir, name), nil, 0)
+		if err != nil {
+			return nil, xerrors.Wrapf(errShape, "%s を Go として読めません", name)
+		}
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// addFile は、ファイル f の import と、構文木の各節から集めた事実を fa に足します。consts は同じ package の文字列の定数。
+func (fa *facts) addFile(f *ast.File, consts map[string]string) {
+	osName := importName(f, "os")
+	params := paramFields(f)
+	for _, im := range f.Imports {
+		if v, err := strconv.Unquote(im.Path.Value); err == nil {
+			fa.imports = append(fa.imports, v)
+		}
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		fa.addNode(n, osName, params, consts)
+		return true
+	})
+}
+
+// addNode は、節 n が示す事実（呼び出しの引数と環境の読み出し、文字列の字面、os.Stdin の参照）を fa に足します。
+func (fa *facts) addNode(n ast.Node, osName string, params map[*ast.Field]bool, consts map[string]string) {
+	switch x := n.(type) {
+	case *ast.CallExpr:
+		fa.addCall(x, osName, params, consts)
+	case *ast.BasicLit:
+		if v, ok := stringLit(x); ok {
+			fa.substrs = append(fa.substrs, v)
+		}
+	case *ast.SelectorExpr:
+		if osStdin(x, osName) {
+			fa.stdin = true
+		}
+	}
+}
+
+// addCall は、呼び出し x の文字列の字面か定数の引数を callArgs に、環境の読み出しの第1引数の字面を envReads に足します。
+func (fa *facts) addCall(x *ast.CallExpr, osName string, params map[*ast.Field]bool, consts map[string]string) {
+	for _, a := range x.Args {
+		if v, ok := callArgValue(a, consts); ok {
+			fa.callArgs = append(fa.callArgs, v)
+		}
+	}
+	if envReader(x.Fun, osName, params) && len(x.Args) > 0 {
+		if v, ok := stringLit(x.Args[0]); ok {
+			fa.envReads = append(fa.envReads, v)
+		}
+	}
+}
+
+// callArgValue は、呼び出しの引数 a が文字列の字面か package の水準の文字列の定数なら、その値を返します。
+func callArgValue(a ast.Expr, consts map[string]string) (string, bool) {
+	if v, ok := stringLit(a); ok {
+		return v, true
+	}
+	return constValue(a, consts)
+}
+
+// osStdin は、x が import した os（ファイルの中での名前は osName）の Stdin の参照かを返します。ローカルの同名の名前は数えない。
+func osStdin(x *ast.SelectorExpr, osName string) bool {
+	id, ok := x.X.(*ast.Ident)
+	return ok && osName != "" && id.Name == osName && id.Obj == nil && x.Sel.Name == "Stdin"
 }
 
 // stringConsts は、files の package の水準の、文字列の字面を値に持つ定数を返します。
@@ -185,24 +221,29 @@ func stringConsts(files []*ast.File) map[string]string {
 	out := map[string]string{}
 	for _, f := range files {
 		for _, d := range f.Decls {
-			g, ok := d.(*ast.GenDecl)
-			if !ok || g.Tok != token.CONST {
-				continue
-			}
-			for _, sp := range g.Specs {
-				vs, ok := sp.(*ast.ValueSpec)
-				if !ok || len(vs.Names) != len(vs.Values) {
-					continue
-				}
-				for i, n := range vs.Names {
-					if v, ok := stringLit(vs.Values[i]); ok {
-						out[n.Name] = v
-					}
-				}
-			}
+			addStringConsts(out, d)
 		}
 	}
 	return out
+}
+
+// addStringConsts は、d が定数の宣言なら、文字列の字面を値に持つ名前とその値を out に足します。
+func addStringConsts(out map[string]string, d ast.Decl) {
+	g, ok := d.(*ast.GenDecl)
+	if !ok || g.Tok != token.CONST {
+		return
+	}
+	for _, sp := range g.Specs {
+		vs, ok := sp.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != len(vs.Values) {
+			continue
+		}
+		for i, n := range vs.Names {
+			if v, ok := stringLit(vs.Values[i]); ok {
+				out[n.Name] = v
+			}
+		}
+	}
 }
 
 // constValue は、e が package の水準の文字列の定数を参照する名前なら、その値を返します。同じファイルの中で解けた名前は、

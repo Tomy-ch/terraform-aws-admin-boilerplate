@@ -16,6 +16,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// readCauseFormat は、読めなかった対象と原因を並べる書式です。
+const readCauseFormat = "%s: %v"
+
 var timeoutLine = regexp.MustCompile(`^POLICY_TEST_TIMEOUT = ([0-9]+(?:ms|s|m))$`)
 
 // readTimeout は、timeoutDecl の POLICY_TEST_TIMEOUT の値を返します。ファイルはコメントと空行と
@@ -24,7 +27,7 @@ var timeoutLine = regexp.MustCompile(`^POLICY_TEST_TIMEOUT = ([0-9]+(?:ms|s|m))$
 func readTimeout(root string) (string, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, timeoutDecl)))
 	if err != nil {
-		return "", xerrors.Wrapf(regotest.ErrRead, "%s: %v", timeoutDecl, err)
+		return "", xerrors.Wrapf(regotest.ErrRead, readCauseFormat, timeoutDecl, err)
 	}
 	value := ""
 	for i, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
@@ -65,11 +68,11 @@ func cpuModel(cpuinfo string) string {
 func clearReports(dir string) error {
 	old, err := filepath.Glob(filepath.Join(dir, "verify-*-of-*.json"))
 	if err != nil {
-		return xerrors.Wrapf(regotest.ErrRead, "%s: %v", dir, err)
+		return xerrors.Wrapf(regotest.ErrRead, readCauseFormat, dir, err)
 	}
 	for _, p := range old {
 		if err := os.Remove(p); err != nil {
-			return xerrors.Wrapf(regotest.ErrRead, "%s: %v", p, err)
+			return xerrors.Wrapf(regotest.ErrRead, readCauseFormat, p, err)
 		}
 	}
 
@@ -143,7 +146,7 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	}
 	reports := filepath.Join(root, reportsDir)
 	if err := os.MkdirAll(reports, 0o750); err != nil {
-		return xerrors.Wrapf(regotest.ErrRead, "%s: %v", reports, err)
+		return xerrors.Wrapf(regotest.ErrRead, readCauseFormat, reports, err)
 	}
 	if err := clearReports(reports); err != nil {
 		return err
@@ -153,7 +156,7 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 		return err
 	}
 	if err := os.WriteFile(filepath.Join(reports, regotest.ReportName(k, n)), out, 0o600); err != nil {
-		return xerrors.Wrapf(regotest.ErrRead, "%s: %v", reports, err)
+		return xerrors.Wrapf(regotest.ErrRead, readCauseFormat, reports, err)
 	}
 
 	return judge(w, reports, ids, n, k, &margin{label: fmt.Sprintf("shard %d/%d", k, n), limit: limit, ci: ci})

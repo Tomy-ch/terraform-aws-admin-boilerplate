@@ -111,6 +111,45 @@ func Test_walker_enter(t *testing.T) {
 	assert.Empty(t, w.queue, "module の外の関数は辿らない")
 }
 
+func Test_walker_enterBySig(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	w := testWalker(t)
+	g := w.g
+	hook := g.prog.ImportedPackage(modulePath + "/lib/hook")
+	require.NotNil(t, hook)
+	run := hook.Func("Run")
+	var call ssa.CallInstruction
+	for _, b := range run.Blocks {
+		for _, ins := range b.Instrs {
+			if c, ok := ins.(ssa.CallInstruction); ok && c.Common().StaticCallee() == nil && !c.Common().IsInvoke() {
+				call = c
+			}
+		}
+	}
+	require.NotNil(t, call)
+	w.enterBySig(newEvaluator(g, &frame{fn: run}), call)
+	assert.Len(t, w.unresolved, 1, "解けない呼び出しの位置を記録する")
+	var names []string
+	for _, fr := range w.queue {
+		names = append(names, fr.fn.Name())
+	}
+	assert.Contains(t, names, "Opa", "signature の合う import の閉包の関数を辿る")
+	assert.NotContains(t, names, "Leak", "ほかの道具の関数は辿らない")
+}
+
+func Test_walker_enterCallbacks(t *testing.T) {
+	analyzeMu.Lock()
+	defer analyzeMu.Unlock()
+	w := testWalker(t)
+	g := w.g
+	ev := newEvaluator(g, &frame{fn: g.mains["tool"].Func("run")})
+	w.enterCallbacks(ev, []ssa.Value{g.mains["tool"].Func("gitA"), ssa.NewConst(constant.MakeString("x"), types.Typ[types.String])})
+	require.Len(t, w.queue, 1, "関数値に解ける引数だけを辿る")
+	assert.Equal(t, "gitA", w.queue[0].fn.Name())
+	assert.Empty(t, w.queue[0].params, "引数を束ねない")
+}
+
 func Test_walker_record(t *testing.T) {
 	analyzeMu.Lock()
 	defer analyzeMu.Unlock()

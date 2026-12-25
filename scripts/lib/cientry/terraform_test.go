@@ -739,3 +739,50 @@ func Test_envsText(t *testing.T) {
 		})
 	})
 }
+
+func Test_localsRoles(t *testing.T) {
+	t.Parallel()
+
+	src := []byte("locals {\n  roles = {}\n}\nresource \"x\" \"y\" {\n  roles = 1\n}\nlocals {\n  other = 1\n}\nlocals {\n  roles = 2\n}\n")
+	file, diags := hclsyntax.ParseConfig(src, "x.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors(), diags.Error())
+	got := localsRoles(file.Body.(*hclsyntax.Body))
+	require.Len(t, got, 2, "locals の block の roles だけを数える")
+	assert.Equal(t, 2, got[0].SrcRange.Start.Line)
+	assert.Equal(t, 11, got[1].SrcRange.Start.Line)
+}
+
+func Test_rowFields(t *testing.T) {
+	t.Parallel()
+
+	value := func(t *testing.T, src string) *hclsyntax.ObjectConsExpr {
+		t.Helper()
+		expr, diags := hclsyntax.ParseExpression([]byte(src), "x", hcl.InitialPos)
+		require.False(t, diags.HasErrors(), diags.Error())
+		obj, ok := expr.(*hclsyntax.ObjectConsExpr)
+		require.True(t, ok)
+		return obj
+	}
+
+	t.Run("name・environment・envs を名前で引ける対応にする", func(t *testing.T) {
+		t.Parallel()
+		got, err := rowFields(2, "k", value(t, `{ name = "a", environment = "b", envs = ["dev"] }`))
+		require.NoError(t, err)
+		assert.Len(t, got, 3)
+		assert.Contains(t, got, "envs")
+	})
+
+	t.Run("ほかの属性は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := rowFields(2, "k", value(t, `{ name = "a", other = "b" }`))
+		require.ErrorIs(t, err, ErrTerraformParse)
+		assert.ErrorContains(t, err, "2 行目: k の属性は name と environment と envs に限ります")
+	})
+
+	t.Run("重複した属性は落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := rowFields(2, "k", value(t, `{ name = "a", name = "b" }`))
+		require.ErrorIs(t, err, ErrTerraformParse)
+		assert.ErrorContains(t, err, "2 行目: k の name が重複しています")
+	})
+}

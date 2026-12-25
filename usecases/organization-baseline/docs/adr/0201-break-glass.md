@@ -1,4 +1,4 @@
-# ADR-0201: break-glass を管理アカウントの IAM user と role で持つ
+# ADR-0201: Hold break-glass as IAM users and a role in the management account
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,70 +7,70 @@
 
 ## Context
 
-repository-wide/ADR-0301 (least-privilege-policy) 決定19 は、IAM Identity Center が使えないときの緊急の到達経路を、この usecase が管理アカウントに提供すると決めている。形は、管理アカウントの IAM user 2つ（コンソールだけ、アクセスキーを持たず、フィッシングに強い FIDO の MFA）、すべてのアカウントの break-glass の role（信頼条件は break-glass の user と MFA、権限は `AdministratorAccess`）である。
+repository-wide/ADR-0301 (least-privilege-policy) decision 19 decides that this use case provides, in the management account, the emergency access path for when IAM Identity Center cannot be used. The shape is two IAM users in the management account (console only, no access keys, phishing-resistant FIDO MFA) and a break-glass role in every account (trust condition: the break-glass users and MFA; permission: `AdministratorAccess`).
 
-AWS の whitepaper「Organizing Your AWS Environment Using Multiple Accounts」は、管理アカウントの IAM user を break-glass に使う形を勧める。Well-Architected（2026-11-16 の版）の FND05-BP02 は、平時に使われない専用の非常用アカウントを勧める。SRA のチェックリストは IAM user を使わないことを MUST とし、break-glass を例外とする。Security Hub の IAM.2 は IAM user へ policy を直接付けないこと、IAM.7・IAM.15・IAM.16 はアカウントの password policy を求める。IAM User Guide の、MFA を管理する user の policy の例は、自分の MFA を外すことを MFA で認証したセッションに限る。IAM User Guide は、パスキーとセキュリティキーのようなフィッシングに強い MFA をできる限り使い（"We recommend that you use phishing-resistant MFA such as passkeys and security keys whenever possible"）、物理の装置ならハードウェアの TOTP の代わりにセキュリティキーを使う（"we recommend that you use security keys as an alternative to hardware TOTP devices"）ことを勧める。Security Hub の IAM.6 がハードウェア MFA を求めるのは root だけで、IAM user の IAM.5・IAM.19 は MFA の種類を問わない。
+The AWS whitepaper "Organizing Your AWS Environment Using Multiple Accounts" recommends using IAM users in the management account for break-glass. Well-Architected (the 2026-11-16 edition) FND05-BP02 recommends a dedicated emergency account that is not used in normal operation. The SRA checklist makes not using IAM users a MUST, with break-glass as the exception. Security Hub IAM.2 requires that no policy is attached directly to an IAM user. IAM.7, IAM.15 and IAM.16 require an account password policy. In the IAM User Guide's example policy for users who manage their own MFA, removing one's own MFA is limited to sessions authenticated with MFA. The IAM User Guide recommends using phishing-resistant MFA such as passkeys and security keys whenever possible ("We recommend that you use phishing-resistant MFA such as passkeys and security keys whenever possible"). For physical devices, it recommends security keys instead of hardware TOTP devices ("we recommend that you use security keys as an alternative to hardware TOTP devices"). Security Hub IAM.6 requires hardware MFA only for root. IAM.5 and IAM.19 for IAM users do not ask about the MFA type.
 
-本 ADR は管理アカウントの側（user・group・role・password policy）を決める。メンバーアカウントの break-glass の role の置き方は、organization-baseline/ADR-0202 が決める。
+This ADR decides the management account side (users, group, role, password policy). organization-baseline/ADR-0202 decides how the break-glass role is placed in member accounts.
 
 ## Decision
 
-1. 管理アカウントに、IAM user `break-glass-1`・`break-glass-2` を path `/break-glass/` で置く。パスワードと MFA（FIDO。repository-wide/ADR-0301 決定19）は Terraform で作らず、人が設定して保管する。2つは同じ group に入り同じ権限を持つ対等な user で、片方が使えなくなったとき（MFA を失くしたときを含む）の予備を互いに持つ。片方の MFA を失くしたときは、もう片方でサインインし、管理アカウントの break-glass の role を引き受けて、その MFA を外す（repository-wide/ADR-0301 決定19）。
-2. 権限は IAM group `break-glass` の inline policy で与え、user に policy を直接付けない。与えるのは、各アカウントの break-glass の role の引き受け（MFA を要求）、自分のパスワードと MFA の管理、password policy の読み取りだけとする。自分の MFA を外すこと（`iam:DeactivateMFADevice`）は、MFA で認証したセッションに限る。アクセスキーなど長期の資格情報を作ることを Deny で拒む。
-   repository-wide/ADR-0301 決定19 の `aws login` のために、加えて `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` を、管理アカウントの provider の region の `oauth2/public-client/localhost` に限って与え、`signin:CreateOAuth2Token` の grant を authorization code と refresh token に限る。
-3. role の引き受けの Resource は、アカウントをワイルドカードにした break-glass の role の ARN とする。メンバーアカウントの ID はアカウントを作るまで決まらない（repository-wide/ADR-0301 決定11）。password policy の読み取り（`iam:GetAccountPasswordPolicy`）は resource-level の権限を持たないので、Resource `"*"` で与える（同 決定9）。
-4. 管理アカウントの break-glass の role `<project>-break-glass` を path `/break-glass/` で置き、信頼条件を break-glass の user の ARN と `aws:MultiFactorAuthPresent` に限る。`AdministratorAccess` だけを付け、セッションは1時間とする。
-5. 管理アカウントの IAM の password policy を持つ。14文字以上、24世代の再利用の禁止、英大文字・英小文字・数字・記号を求め、90日で失効させる。失効した user は自分でパスワードを変えられる（`hard_expiry` を有効にしない）。break-glass の user は45日より短い間隔で試すので、その試験でパスワードを替える。メンバーアカウントの password policy は持たない。メンバーでは IAM user の作成を SCP で拒む（organization-baseline/ADR-0101）。
+1. Place the IAM users `break-glass-1` and `break-glass-2` in the management account with path `/break-glass/`. Terraform does not create the passwords and MFA (FIDO; repository-wide/ADR-0301 decision 19). A human sets and stores them. The two are peer users in the same group with the same permissions, and each is the spare for the other when one becomes unusable (including when its MFA is lost). When one user's MFA is lost, sign in with the other, assume the management account's break-glass role, and remove that MFA (repository-wide/ADR-0301 decision 19).
+2. Grant permissions through an inline policy of the IAM group `break-glass`, and do not attach policies directly to users. Grant only assuming each account's break-glass role (with MFA required), managing one's own password and MFA, and reading the password policy. Removing one's own MFA (`iam:DeactivateMFADevice`) is limited to sessions authenticated with MFA. Creating long-term credentials such as access keys is refused with a Deny.
+   For the `aws login` of repository-wide/ADR-0301 decision 19, additionally grant `signin:AuthorizeOAuth2Access` and `signin:CreateOAuth2Token`, limited to `oauth2/public-client/localhost` in the region of the management account's provider, and limit the grants of `signin:CreateOAuth2Token` to authorization code and refresh token.
+3. The Resource for assuming the role is the ARN of the break-glass role with the account as a wildcard. Member account IDs are not fixed until the accounts are created (repository-wide/ADR-0301 decision 11). Reading the password policy (`iam:GetAccountPasswordPolicy`) has no resource-level permissions, so it is granted with Resource `"*"` (decision 9 of the same).
+4. Place the management account's break-glass role `<project>-break-glass` with path `/break-glass/`, and limit its trust condition to the ARNs of the break-glass users and `aws:MultiFactorAuthPresent`. Attach only `AdministratorAccess`, and set the session to one hour.
+5. Hold the IAM password policy of the management account. Require at least 14 characters, prohibit reuse of the last 24 generations, require uppercase letters, lowercase letters, digits and symbols, and expire passwords after 90 days. A user whose password has expired can change it themselves (`hard_expiry` is not enabled). The break-glass users are tested at intervals shorter than 45 days, so the password is changed in that test. Do not hold the password policy of member accounts. In members, an SCP refuses the creation of IAM users (organization-baseline/ADR-0101).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 専用の非常用アカウントに IAM user を置く（Well-Architected FND05-BP02）
+### Option A: Place IAM users in a dedicated emergency account (Well-Architected FND05-BP02)
 
-アカウントが1つ増え、そのアカウントが全アカウントへ届く経路を新たに持つ。管理アカウントは組織のすべてのアカウントへ届く権限をもともと持つので、そこへ置いても到達できる範囲は増えない（repository-wide/ADR-0301 決定19）。
+One more account is added, and that account gains a new path reaching all accounts. The management account already holds permissions reaching every account in the organization, so placing the users there does not widen the reachable range (repository-wide/ADR-0301 decision 19).
 
-### 案B: break-glass の user に policy を直接付ける
+### Option B: Attach policies directly to the break-glass users
 
-Security Hub の IAM.2 の所見になる。
+This becomes a Security Hub IAM.2 finding.
 
-### 案C: password policy に有効期限を置かない
+### Option C: Put no expiry in the password policy
 
-Trivy・Checkov・KICS の既定のルールが、90日を超える有効期限を所見にする。期限を置いても、試験の間隔（45日より短い）のほうが短いので、運用は変わらない。
+The default rules of Trivy, Checkov and KICS report an expiry longer than 90 days as a finding. Even with an expiry, the test interval (shorter than 45 days) is shorter, so the operation does not change.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 中（全アカウントへの経路が増える） | 中 | 中 | 中（管理アカウントは平時も CI が動く） |
-| Testability | 低 | 高 | 高 | 高 |
-| Contract Clarity | 中 | 中 | 中 | 高 |
-| Maintainability | 低 | 中 | 中（所見の抑止が要る） | 高 |
-| Scope Control | 低 | 高 | 高 | 高 |
+| Security | Medium (a path to all accounts is added) | Medium | Medium | Medium (CI runs in the management account in normal operation too) |
+| Testability | Low | High | High | High |
+| Contract Clarity | Medium | Medium | Medium | High |
+| Maintainability | Low | Medium | Medium (needs suppression of findings) | High |
+| Scope Control | Low | High | High | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 平時に使われない（dormant な）専用の非常用アカウント
-- IAM user を1つも持たない組織
-- MFA を失くした user が、自分で MFA を外すこと。もう1つの break-glass の user か `organization_admin` が外す
+- A dedicated emergency account that is not used (dormant) in normal operation
+- An organization with no IAM users at all
+- A user who lost their MFA removing that MFA themselves. The other break-glass user or `organization_admin` removes it
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: break-glass の user がちょうど2つで、長期の資格情報を Terraform で作らないこと、group の Allow が決定2 に限られること（MFA を外すのは MFA のセッションだけ）、role の信頼条件が break-glass の user と MFA に限られること、`AdministratorAccess` を付ける role が break-glass の role だけであること（`plan.organization_baseline_break_glass`）
-- 保証すること: repository-wide/ADR-0301 決定19 の `aws login` について、group の `signin:` の Allow が `oauth2/public-client/localhost` の Resource と2つの Action に限られ、token の grant が authorization code と refresh token に限られること（`plan.organization_baseline_break_glass`）
-- 保証しないこと: user に FIDO の MFA が登録されていること（人の手順。FIDO の装置だけであることは `make setup-organization-baseline-break-glass-check` が、MFA があることは Security Hub の IAM.5・IAM.19 が見る。IAM.5・IAM.19 は種類を問わない）。FIDO のうちどの種類か（API で見分けられない）
+- Guaranteed: there are exactly two break-glass users, and Terraform creates no long-term credentials; the group's Allow is limited to decision 2 (removing MFA only in an MFA session); the role's trust condition is limited to the break-glass users and MFA; the only role with `AdministratorAccess` attached is the break-glass role (`plan.organization_baseline_break_glass`)
+- Guaranteed: for the `aws login` of repository-wide/ADR-0301 decision 19, the group's `signin:` Allow is limited to the Resource `oauth2/public-client/localhost` and the two Actions, and the token grants are limited to authorization code and refresh token (`plan.organization_baseline_break_glass`)
+- Not guaranteed: that FIDO MFA is registered for the users (a human procedure. `make setup-organization-baseline-break-glass-check` checks that only FIDO devices are present, and Security Hub IAM.5 and IAM.19 check that MFA exists. IAM.5 and IAM.19 do not ask about the type). Which kind of FIDO it is (the API cannot tell them apart)
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/break-glass/tests/break-glass.tftest.hcl` が user、group と membership、group の policy、role の信頼条件と、managed policy の attachment と排他、password policy を固定する
-- Policy Test: `conftest/plan/organization_baseline_break_glass.rego`（`PLAN-BG-*`）
-- 実環境: 人が45日より短い間隔（毎月）で、break-glass の user でサインインし、MFA を使って管理アカウントの break-glass の role を引き受ける。その試験で、security のアカウントの Slack の channel に、サインインと role の切り替え（CLI なら引き受け）の通知が届くことを確かめる（security-tooling/ADR-0102）。手順は README が持つ。`make setup-organization-baseline-break-glass-check` が、break-glass の user の MFA が FIDO の装置だけであることを確かめる
+- Unit Test: `internal/break-glass/tests/break-glass.tftest.hcl` pins the users, the group and its membership, the group's policy, the role's trust condition, the managed policy attachment and its exclusivity, and the password policy
+- Policy Test: `conftest/plan/organization_baseline_break_glass.rego` (`PLAN-BG-*`)
+- Live environment: at intervals shorter than 45 days (monthly), a human signs in with a break-glass user and assumes the management account's break-glass role using MFA. In that test, the human confirms that notifications of the sign-in and of the role switch (the assume, for the CLI) arrive in the Slack channel of the security account (security-tooling/ADR-0102). The README holds the procedure. `make setup-organization-baseline-break-glass-check` confirms that the break-glass users' MFA is FIDO devices only
 
-## 影響
+## Consequences
 
-管理アカウントは、IAM user を2つ持つ。CIS AWS Foundations Benchmark は45日使われていない資格情報を無効にするよう求めるので、試さずに置くと break-glass の user のパスワードがその所見になる。
+The management account holds two IAM users. The CIS AWS Foundations Benchmark requires disabling credentials unused for 45 days, so if the users are left untested, the break-glass users' passwords become that finding.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 非常用の専用アカウントを作ると決めたとき
-- 2人目以降の人が break-glass の資格情報を持つとき（パスワードと MFA を別の人が持つ運用）
+- When it is decided to create a dedicated emergency account
+- When a second or further person holds the break-glass credentials (an operation where different people hold the password and the MFA)

@@ -1,4 +1,4 @@
-# ADR-0201: Flow Logs をこのユースケースの鍵で暗号化し、配送 role の DescribeLogGroups だけを Resource "*" にする
+# ADR-0201: Encrypt Flow Logs with this use case's key, and make only the delivery role's DescribeLogGroups Resource "*"
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,50 +7,50 @@
 
 ## Context
 
-`modules/vpc` は VPC 単位の Flow Logs（`ALL`）とその配送 role を持ち、宛先の Log Group の ARN を入力で受ける。`modules/log-group` は鍵による暗号化を必須にする。配送 role の permission policy は、resource-level の権限を持たない `logs:DescribeLogGroups` だけを Resource `"*"` にする（Service Authorization Reference の Amazon CloudWatch Logs）。Policy の `plan.iam_action_wildcard` は、宣言した Action のほかに Resource `"*"` の Allow を認めない（PLAN-IAM-03）。
+`modules/vpc` holds the VPC-level Flow Logs (`ALL`) and their delivery role, and receives the ARN of the destination Log Group as an input. `modules/log-group` makes encryption with a key mandatory. The delivery role's permission policy makes only `logs:DescribeLogGroups`, which has no resource-level permissions, Resource `"*"` (Amazon CloudWatch Logs in the Service Authorization Reference). The Policy `plan.iam_action_wildcard` does not allow an Allow on Resource `"*"` other than for the declared Actions (PLAN-IAM-03).
 
 ## Decision
 
-1. このユースケースが Flow Logs の Log Group 用の鍵を1本持つ（`modules/kms`、alias `<project>-<env>-network-flow-logs`）。鍵の Key Policy は、CloudWatch Logs のサービスに、暗号化コンテキストでこの Log Group だけの暗号化を許す。
-2. 合成の順序は `modules/kms` → `modules/log-group` → `modules/vpc` とする。`modules/vpc` には Log Group の ARN を resource 参照のまま渡し、destroy が Flow Logs、Log Group の順になるようにする。
-3. `conftest/plan/decl.json` の `resource_wildcard_actions` に `logs:DescribeLogGroups` を置く。根拠は Context の Service Authorization Reference である（repository-wide/ADR-0301 (least-privilege-policy) 決定9）。
-4. Flow Logs の `log_format` の項目集合は `modules/vpc` が固定する独自判断（repository-wide/ADR-0207 (default-value-policy) 決定3 の優先順位6）であり、このユースケースが最初の呼び手として引き継ぐ。項目ごとの用途は `modules/vpc/README.md` が持つ。理由は、NAT Gateway など中間の ENI を越えた通信の元の送信元と宛先、接続の試行（SYN）、通信の方向と経路を、事後の調査で判別するためである。
-5. 既定の Security Group の規則が空であること、Flow Logs が `ALL` で CloudWatch Logs 宛てであること、配送 role の trust の Condition、Flow Logs の Log Group がこのユースケースの鍵で暗号化されることを、Policy（`plan.network_foundation` の PLAN-NET-01〜03・05）で固定する。Checkov と Trivy は既定の Security Group の規則を見ない（変異で確かめた）。
+1. This use case holds one key for the Flow Logs Log Group (`modules/kms`, alias `<project>-<env>-network-flow-logs`). The key's Key Policy allows the CloudWatch Logs service to encrypt only this Log Group, through the encryption context.
+2. The composition order is `modules/kms` -> `modules/log-group` -> `modules/vpc`. The ARN of the Log Group is passed to `modules/vpc` as a resource reference, so that destroy goes Flow Logs first, then the Log Group.
+3. Put `logs:DescribeLogGroups` in `resource_wildcard_actions` of `conftest/plan/decl.json`. The basis is the Service Authorization Reference in the Context (repository-wide/ADR-0301 (least-privilege-policy) decision 9).
+4. The field set of the Flow Logs `log_format` is an independent judgment fixed by `modules/vpc` (priority 6 of repository-wide/ADR-0207 (default-value-policy) decision 3), and this use case inherits it as the first caller. The use of each field is held by `modules/vpc/README.md`. The reason is to determine, in after-the-fact investigation, the original source and destination of traffic that crossed an intermediate ENI such as a NAT Gateway, connection attempts (SYN), and the direction and path of traffic.
+5. That the rules of the default Security Group are empty, that Flow Logs are `ALL` and destined for CloudWatch Logs, the Condition of the delivery role's trust, and that the Flow Logs Log Group is encrypted with this use case's key, are fixed by Policy (PLAN-NET-01 to 03 and 05 of `plan.network_foundation`). Checkov and Trivy do not see the rules of the default Security Group (confirmed by mutation).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 他のユースケースの鍵を受ける
+### Option A: Receive another use case's key
 
-アカウント単位のログの鍵を持つユースケースが無い。受けると、Log Group の名前を Key Policy へ渡す経路がユースケースをまたぐ。
+No use case holds an account-level log key. Receiving one would make the path that passes the Log Group's name to the Key Policy cross use cases.
 
-### 案B: AWS が持つ鍵による既定の暗号化
+### Option B: Default encryption with a key held by AWS
 
-`modules/log-group` の不変条件に反する。
+It violates the invariant of `modules/log-group`.
 
-### 案C: `log_format` を AWS の既定（v2）にする
+### Option C: Make `log_format` the AWS default (v2)
 
-NAT Gateway 越しの通信で元の送信元と宛先が分からない。
+The original source and destination of traffic through a NAT Gateway are unknown.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 鍵を Log Group ごとに分けない構成（このユースケースの Log Group は1つ）
-- destroy の後、鍵が削除の猶予のあいだ残ること
+- A configuration that does not split keys per Log Group (this use case has one Log Group)
+- After destroy, the key remains during the deletion grace
 
-## 保証範囲
+## Guarantee scope
 
-- 鍵の alias と Log Group の名前、Log Group の ARN が出力に渡ることは `tests/composition.tftest.hcl` が見る。Log Group がこの鍵で暗号化されることは PLAN-NET-05 が見る。
-- 鍵の Key Policy の形は `plan.kms_key_policy` が、配送 role の Resource `"*"` の範囲は `plan.iam_action_wildcard` が見る。
-- `logs:CreateLogGroup` を持たない配送 role で Flow Logs が届くことは確かめていない（`modules/vpc` の逸脱）。
+- That the key's alias, the Log Group's name and the Log Group's ARN are passed to the outputs is seen by `tests/composition.tftest.hcl`. That the Log Group is encrypted with this key is seen by PLAN-NET-05.
+- The shape of the key's Key Policy is seen by `plan.kms_key_policy`, and the range of the delivery role's Resource `"*"` is seen by `plan.iam_action_wildcard`.
+- That Flow Logs arrive with a delivery role that does not hold `logs:CreateLogGroup` has not been confirmed (a deviation of `modules/vpc`).
 
-## 検証方法
+## Verification
 
-- `conftest/plan/network_foundation_test.rego`・`tests/composition.tftest.hcl`
+- `conftest/plan/network_foundation_test.rego` and `tests/composition.tftest.hcl`
 
-## 影響
+## Consequences
 
-- 環境ごとに鍵が1本あり、鍵の料金が掛かる。
+- There is one key per environment, and the key is charged.
 
-## 見直し条件
+## Conditions for revisiting
 
-- アカウント単位のログの鍵を持つユースケースができたとき。
-- `logs:DescribeLogGroups` が resource-level の権限を持つようになったとき。
+- When a use case that holds an account-level log key exists.
+- When `logs:DescribeLogGroups` gains resource-level permissions.

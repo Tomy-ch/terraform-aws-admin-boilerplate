@@ -80,46 +80,60 @@ func (c *checker) goNeeds(k toolKey, depth int) (map[string]bool, error) {
 	c.goMemo[k] = out // 循環は空で打ち切る
 	for _, s := range res.Sites {
 		if len(s.Names) == 0 {
-			i, ok := c.dynamicFor(s.Fn)
-			if !ok {
-				c.missingDyn[fmt.Sprintf("%s（%s）: 起動する名前を閉じた集合に解けません。宣言の dynamic に、この関数（%s）が何を起動するかを書いてください", s.Pos, k, s.Fn)] = true
-				continue
-			}
-			c.usedDyn[i] = true
-			switch r := c.d.Dynamic[i].Runs; {
-			case r == runsMake:
-				out["make"] = true
-			case r == runsNPM:
-				out["node"] = true
-			case strings.HasPrefix(r, runsName):
-				out[strings.TrimPrefix(r, runsName)] = true
-			case strings.HasPrefix(r, runsTool):
-				sub, err := c.goNeeds(toolKey{Tool: strings.TrimPrefix(r, runsTool)}, depth+1)
-				if err != nil {
-					return nil, err
-				}
-				out["go"] = true
-				for n := range sub {
-					out[n] = true
-				}
+			if err := c.dynamicNeeds(k, s, out, depth); err != nil {
+				return nil, err
 			}
 			continue
 		}
 		if !s.Search {
 			continue // 名前が閉じた集合に解けた syscall.Exec は、PATH を探さない
 		}
-		for _, n := range s.Names {
-			if n == "" || strings.Contains(n, "/") {
-				continue // 空の名前は起動できず、/ を含む名前は PATH を探さない
-			}
-			if i, ok := c.exclusionFor(k, n, s.Fn); ok {
-				c.usedEx[i] = true
-				continue
-			}
+		c.searchNeeds(k, s, out)
+	}
+	return out, nil
+}
+
+// dynamicNeeds は、名前を閉じた集合に解けない起動 s を、宣言の dynamic が書く起動に置き換えて out に足します。dynamic に
+// 無ければ、無いものとして数える。
+func (c *checker) dynamicNeeds(k toolKey, s execSite, out map[string]bool, depth int) error {
+	i, ok := c.dynamicFor(s.Fn)
+	if !ok {
+		c.missingDyn[fmt.Sprintf("%s（%s）: 起動する名前を閉じた集合に解けません。宣言の dynamic に、この関数（%s）が何を起動するかを書いてください", s.Pos, k, s.Fn)] = true
+		return nil
+	}
+	c.usedDyn[i] = true
+	switch r := c.d.Dynamic[i].Runs; {
+	case r == runsMake:
+		out["make"] = true
+	case r == runsNPM:
+		out["node"] = true
+	case strings.HasPrefix(r, runsName):
+		out[strings.TrimPrefix(r, runsName)] = true
+	case strings.HasPrefix(r, runsTool):
+		sub, err := c.goNeeds(toolKey{Tool: strings.TrimPrefix(r, runsTool)}, depth+1)
+		if err != nil {
+			return err
+		}
+		out["go"] = true
+		for n := range sub {
 			out[n] = true
 		}
 	}
-	return out, nil
+	return nil
+}
+
+// searchNeeds は、PATH から名前を探す起動 s の名前を、除外を引いて out に足します。
+func (c *checker) searchNeeds(k toolKey, s execSite, out map[string]bool) {
+	for _, n := range s.Names {
+		if n == "" || strings.Contains(n, "/") {
+			continue // 空の名前は起動できず、/ を含む名前は PATH を探さない
+		}
+		if i, ok := c.exclusionFor(k, n, s.Fn); ok {
+			c.usedEx[i] = true
+			continue
+		}
+		out[n] = true
+	}
 }
 
 // exclusionFor は、道具とサブコマンド k の、関数 fn の中の起動の名前 name を外す除外の位置を返します。
@@ -152,25 +166,8 @@ func (c *checker) checkMake(ctx context.Context, a *analyzer, m stepMake) error 
 		need[name] = "recipe"
 	}
 	for _, t := range n.Tools {
-		k := toolKey{Tool: t.Tool}
-		if len(t.Args) > 0 && t.Args[0] != "" && !strings.HasPrefix(t.Args[0], "-") {
-			k.Sub = t.Args[0]
-		}
-		names, err := c.goNeeds(k, 0)
-		if err != nil {
+		if err := c.toolNeeds(m, t, need); err != nil {
 			return err
-		}
-		need["go"] = "recipe"
-		for name := range names {
-			if cd, ok := c.d.Commands[name]; ok && cd.From == fromBuilt {
-				if !t.PathBin || !t.Built[name] {
-					c.findings = append(c.findings, lintreport.Finding{File: m.Point.Job.File, Line: m.Line, Message: fmt.Sprintf("job %s の make %s で、%s が PATH から探す %s を、起動より前の行で tmp/bin にビルドし PATH の先頭に tmp/bin を置く形になっていません", m.Point.Job.ID, strings.Join(m.Goals, " "), k, name)})
-				}
-				continue
-			}
-			if _, ok := need[name]; !ok {
-				need[name] = k.String()
-			}
 		}
 	}
 	if n.GoTest {
@@ -180,6 +177,44 @@ func (c *checker) checkMake(ctx context.Context, a *analyzer, m stepMake) error 
 			}
 		}
 	}
+	c.checkSupplied(m, need)
+	for _, spec := range n.MiseWhere {
+		if !supplies(m.Point.Supplied, fromMise+spec) {
+			c.findings = append(c.findings, lintreport.Finding{File: m.Point.Job.File, Line: m.Line, Message: fmt.Sprintf("job %s の make %s が mise where で問い合わせる %s を、この step より前の step が供給していません", m.Point.Job.ID, strings.Join(m.Goals, " "), spec)})
+		}
+	}
+	return nil
+}
+
+// toolNeeds は、make の起動 m の中の Go の道具の起動 t が PATH から探す名前を、need にまだ無ければ足します。宣言で built
+// の名前は need に足さず、起動より前の行で tmp/bin にビルドし PATH の先頭に tmp/bin を置く形でなければ所見にする。
+func (c *checker) toolNeeds(m stepMake, t toolRun, need map[string]string) error {
+	k := toolKey{Tool: t.Tool}
+	if len(t.Args) > 0 && t.Args[0] != "" && !strings.HasPrefix(t.Args[0], "-") {
+		k.Sub = t.Args[0]
+	}
+	names, err := c.goNeeds(k, 0)
+	if err != nil {
+		return err
+	}
+	need["go"] = "recipe"
+	for name := range names {
+		if cd, ok := c.d.Commands[name]; ok && cd.From == fromBuilt {
+			if !t.PathBin || !t.Built[name] {
+				c.findings = append(c.findings, lintreport.Finding{File: m.Point.Job.File, Line: m.Line, Message: fmt.Sprintf("job %s の make %s で、%s が PATH から探す %s を、起動より前の行で tmp/bin にビルドし PATH の先頭に tmp/bin を置く形になっていません", m.Point.Job.ID, strings.Join(m.Goals, " "), k, name)})
+			}
+			continue
+		}
+		if _, ok := need[name]; !ok {
+			need[name] = k.String()
+		}
+	}
+	return nil
+}
+
+// checkSupplied は、need の名前ごとに、宣言の commands の供給元を make の起動 m の step より前の step が供給したかを照らし、
+// 供給元が宣言に無いか、供給していなければ所見にします。
+func (c *checker) checkSupplied(m stepMake, need map[string]string) {
 	for _, name := range sortedKeys(need) {
 		cd, ok := c.d.Commands[name]
 		if !ok {
@@ -190,12 +225,6 @@ func (c *checker) checkMake(ctx context.Context, a *analyzer, m stepMake) error 
 			c.findings = append(c.findings, lintreport.Finding{File: m.Point.Job.File, Line: m.Line, Message: fmt.Sprintf("job %s の make %s が起動する %s（%s）を、この step より前の step が供給していません（%s）", m.Point.Job.ID, strings.Join(m.Goals, " "), name, need[name], cd.From)})
 		}
 	}
-	for _, spec := range n.MiseWhere {
-		if !supplies(m.Point.Supplied, fromMise+spec) {
-			c.findings = append(c.findings, lintreport.Finding{File: m.Point.Job.File, Line: m.Line, Message: fmt.Sprintf("job %s の make %s が mise where で問い合わせる %s を、この step より前の step が供給していません", m.Point.Job.ID, strings.Join(m.Goals, " "), spec)})
-		}
-	}
-	return nil
 }
 
 // supplies は、供給の集合が from を満たすかを返します。mise の指定は版の接尾辞（@<版>）を除いて比べる。
@@ -252,22 +281,7 @@ func testNeeds(dir string) (map[string]bool, error) {
 		if err != nil {
 			return err
 		}
-		ast.Inspect(f, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if x, ok := sel.X.(*ast.Ident); ok && x.Name == "testenv" {
-				if name, ok := testEntries[sel.Sel.Name]; ok {
-					out[name] = true
-				}
-			}
-			return true
-		})
+		testenvCalls(f, out)
 		return nil
 	})
 	if err != nil {
@@ -277,4 +291,24 @@ func testNeeds(dir string) (map[string]bool, error) {
 		return nil, xerrors.Wrapf(errGoExec, "テストが lib/testenv の入口を1つも使いません（読み方の誤りか、入口の改名）")
 	}
 	return out, nil
+}
+
+// testenvCalls は、ファイル f の中の lib/testenv の入口の呼び出しが起動する本物の道具の名前を out に足します。
+func testenvCalls(f *ast.File, out map[string]bool) {
+	ast.Inspect(f, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if x, ok := sel.X.(*ast.Ident); ok && x.Name == "testenv" {
+			if name, ok := testEntries[sel.Sel.Name]; ok {
+				out[name] = true
+			}
+		}
+		return true
+	})
 }

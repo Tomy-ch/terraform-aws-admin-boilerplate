@@ -205,3 +205,26 @@ func Test_scalarMap(t *testing.T) {
 	_, err = scalarMap("t", "env", lookup(n, "n"))
 	require.ErrorIs(t, err, errRead)
 }
+
+func Test_crossCheckSteps(t *testing.T) {
+	t.Parallel()
+	src := lines("jobs:", "  a:", "    steps:", "      - run: make x", "      - uses: u")
+	f, err := readWorkflow("t", []byte(src))
+	require.NoError(t, err)
+	tj := workflow.SplitJobs(src).Jobs[0]
+	steps := f.Jobs[0].Steps
+	require.NoError(t, crossCheckSteps("t", f.Jobs[0], tj))
+
+	for name, st := range map[string][]wfStep{
+		"step の数":    steps[:1],
+		"step の行":    {{Line: 99, RunLine: 4}, steps[1]},
+		"run: の有無":   {{Line: 4}, steps[1]},
+		"字面に無い run:": {steps[0], {Line: 5, RunLine: 5}},
+	} {
+		t.Run(name+"が食い違えば誤り", func(t *testing.T) {
+			t.Parallel()
+			err := crossCheckSteps("t", wfJob{ID: "a", Steps: st}, tj)
+			require.ErrorIs(t, err, errMismatch)
+		})
+	}
+}

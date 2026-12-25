@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/toolrun/tooltest"
 )
 
 // tree は files（`/` 区切りの相対パスから中身）を一時ディレクトリに置き、そのパスを返す。macOS の /var の symlink を
@@ -144,4 +146,55 @@ func workWorld(t *testing.T) (world, root, outside string) {
 	require.NoError(t, os.Symlink(outside, filepath.Join(root, "tmp", "out")))
 	require.NoError(t, os.Symlink(filepath.Join(root, "tmp"), filepath.Join(root, "tmp", "self")))
 	return world, root, outside
+}
+
+// missingWhere は、match が真になる作業ディレクトリと段だけを起動できない道具にし、ほかは fake で起動する道具を返す。
+func missingWhere(fake toolFunc, match func(dir, step string) bool) toolFunc {
+	return func(ctx context.Context, d string, env []string, step string, args ...string) *exec.Cmd {
+		if match(d, step) {
+			return tooltest.Missing(ctx, d, env, step)
+		}
+		return fake(ctx, d, env, step, args...)
+	}
+}
+
+// startedSteps は、fakeTool の calls の各行から段を、起動の順に返す。
+func startedSteps(calls []string) []string {
+	var steps []string
+	for _, c := range calls {
+		steps = append(steps, strings.Fields(c)[1])
+	}
+	return steps
+}
+
+// stepDirs は、fakeTool の calls のうち段が step の行の、作業ディレクトリの名前を起動の順に返す。
+func stepDirs(calls []string, step string) []string {
+	var dirs []string
+	for _, c := range calls {
+		if f := strings.Fields(c); f[1] == step {
+			dirs = append(dirs, filepath.Base(f[0]))
+		}
+	}
+	return dirs
+}
+
+// countCalls は、fakeTool の calls のうち suffix で終わる行の数を返す。
+func countCalls(calls []string, suffix string) int {
+	n := 0
+	for _, c := range calls {
+		if strings.HasSuffix(c, suffix) {
+			n++
+		}
+	}
+	return n
+}
+
+// assertUnchangedOutside は、before のパスのうち prefix の下でないものが、after で同じ内容であることを確かめる。
+func assertUnchangedOutside(t *testing.T, before, after map[string]string, prefix string) {
+	t.Helper()
+	for rel, sum := range before {
+		if !strings.HasPrefix(rel, prefix) {
+			assert.Equal(t, sum, after[rel], rel)
+		}
+	}
 }
