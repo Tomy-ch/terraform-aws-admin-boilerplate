@@ -170,10 +170,8 @@ func Test_humanText(t *testing.T) {
 		text string
 		want bool
 	}{
-		"origin.kind が human なら、目印を途中で引用した文でも人の文": {line("human", ""), "この <system-reminder> とは何か", true},
-		"promptSource が人なら、目印を途中で引用した文でも人の文":      {line("", "typed"), "この <system-reminder> とは何か", true},
-		"origin.kind が human でなければ、普通の文でも人の文でない":  {line("task-notification", ""), "done", false},
-		"origin.kind は promptSource より先に決める":      {line("task-notification", "typed"), "done", false},
+		"origin.kind が human でなければ、普通の文でも人の文でない": {line("task-notification", ""), "done", false},
+		"origin.kind は promptSource より先に決める":     {line("task-notification", "typed"), "done", false},
 		"typed は人の文":                {line("", "typed"), "x", true},
 		"suggestion_accepted は人の文":  {line("", "suggestion_accepted"), "x", true},
 		"queued は人の文":               {line("", "queued"), "x", true},
@@ -183,9 +181,10 @@ func Test_humanText(t *testing.T) {
 			l.IsCompactSummary = true
 			return l
 		}(), "x", false},
-		"出所の欄が無く目印も無ければ人の文": {transcriptLine{}, "please", true},
-		"文の途中に在る頭の目印では外さない": {transcriptLine{}, "ログの <bash-stdout> を読んで", true},
-		"頭の目印の前の空白は無視する":    {transcriptLine{}, "\n <bash-stdout>x", false},
+		"出所の欄が無く目印も無ければ人の文":                {transcriptLine{}, "please", true},
+		"文の途中に在る頭の目印では外さない":                {transcriptLine{}, "ログの <bash-stdout> を読んで", true},
+		"文の途中に在る <command-message> では外さない": {transcriptLine{}, "ログの <command-message> を読んで", true},
+		"頭の目印の前の空白は無視する":                   {transcriptLine{}, "\n <bash-stdout>x", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -193,12 +192,18 @@ func Test_humanText(t *testing.T) {
 		})
 	}
 	for _, m := range []string{
-		"<command-message>", "<command-name>", "<system-reminder>", "<bash-input>", "Another Claude session sent a message:",
+		"<task-notification>", "<local-command-caveat>", "<command-name>", "<system-reminder>",
+		"This session is being continued from a previous conversation",
+		"<command-message>", "<bash-input>", "<bash-stdout>", "<bash-stderr>", "<local-command-stdout>", "<local-command-stderr>",
+		"[Subagent hand-back]", "Another Claude session sent a message:",
 	} {
-		t.Run("出所が人の行でも、頭に在れば外す: "+m, func(t *testing.T) {
+		t.Run("出所が人の行でも、頭に在れば外し、途中なら外さない: "+m, func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, humanText(line("human", ""), "\n"+m+"x"), "origin.kind")
-			assert.False(t, humanText(line("", "typed"), "\n"+m+"x"), "promptSource")
+			for _, l := range []transcriptLine{line("human", ""), line("", "typed"), line("human", "typed")} {
+				assert.False(t, humanText(l, "\n"+m+"x"), "%+v", l)
+				assert.False(t, humanText(l, m), "%+v", l)
+				assert.True(t, humanText(l, "ログの "+m+" を読んで"), "%+v", l)
+			}
 		})
 	}
 	for _, m := range []string{

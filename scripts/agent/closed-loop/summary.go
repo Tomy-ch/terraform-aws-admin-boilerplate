@@ -220,9 +220,8 @@ func countUser(c *counts, l transcriptLine, text string, blocks []contentBlock) 
 	}
 }
 
-// humanText は、行 l の空でない文 text を人が打ったかを返します。圧縮の要約は人の文でない。出所の欄（origin.kind、無ければ
-// promptSource）が在れば、その値が人を示さない行は人の文でなく、知らない値も人としない。スラッシュコマンドの行も出所は人に
-// なるので、目印で始まる文は除く。目印を途中で引用しただけの文は除かない。
+// humanText は、行 l の空でない文 text を人が打ったかを返します。知らない出所は人としない。スラッシュコマンドの行も出所は人に
+// なるので、出所が人でも、目印で始まる文は除く。
 func humanText(l transcriptLine, text string) bool {
 	if l.IsCompactSummary {
 		return false
