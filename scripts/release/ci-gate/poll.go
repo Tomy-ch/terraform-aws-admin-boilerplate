@@ -160,7 +160,7 @@ func evaluate(exps []expectation, latest map[string]wfRun, start, now time.Time)
 	for _, e := range exps {
 		r, ok := latest[e.path]
 		st, res := judgeRun(e, r, ok, start, now)
-		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, State: st, RunID: r.ID, URL: r.HTMLURL})
+		rows = append(rows, row{Name: e.name, Required: e.required, Should: e.should, Result: res, State: st, RunID: r.ID, Attempt: r.RunAttempt, URL: r.HTMLURL})
 		if !e.required {
 			continue
 		}
@@ -240,8 +240,11 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 			return last, xerrors.Wrapf(errTimeout, "%s（起動から %s）", checksdecl.JoinNames(waiting(exps, last)), pollTimeout)
 		}
 		runs, rate, err := list(ctx, q)
+		retry := tries.again(err)
 		var limited rateLimitedError
 		switch {
+		case retry:
+			continue
 		case xerrors.As(err, &limited):
 			p.report(c.now(), w.start, waiting(exps, last))
 			if err := waitLimited(ctx, c, limited, deadline); err != nil {
@@ -249,8 +252,6 @@ func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation,
 			}
 			continue
 		case xerrors.Is(err, errRunsChanged):
-			continue
-		case tries.again(err):
 			continue
 		case err != nil:
 			return last, err
@@ -301,13 +302,11 @@ type retries struct {
 	n int
 }
 
-// again は、err が一時的な失敗で、続いた数が maxTransient に満たなければ、1行書いて true を返す。成功（nil）で数え直す。
+// again は、err が一時的な失敗で、続いた数が maxTransient に満たなければ、1行書いて true を返す。それ以外の
+// 結果（成功、rate limit、一覧の変化）を挟めば数え直す。
 func (r *retries) again(err error) bool {
-	if err == nil {
-		r.n = 0
-		return false
-	}
 	if !xerrors.Is(err, errTransient) {
+		r.n = 0
 		return false
 	}
 	r.n++

@@ -26,12 +26,12 @@ type jobStep struct {
 	Conclusion string `json:"conclusion"`
 }
 
-// jobsLister は、ID の run の最新の試行の job の先頭の頁と、job の総数を返す。
-type jobsLister func(ctx context.Context, id int64) ([]runJob, int, error)
+// jobsLister は、ID の run の試行 attempt の job の先頭の頁と、job の総数を返す。
+type jobsLister func(ctx context.Context, id int64, attempt int) ([]runJob, int, error)
 
 // ghJobs は、run の job の一覧の API の先頭の頁を読む。
-func ghJobs(ctx context.Context, client *http.Client, root, token string, id int64) ([]runJob, int, error) {
-	body, _, err := ghGet(ctx, client, root+"/"+strconv.FormatInt(id, 10)+"/jobs?filter=latest&per_page="+strconv.Itoa(runsPerPage), token)
+func ghJobs(ctx context.Context, client *http.Client, root, token string, id int64, attempt int) ([]runJob, int, error) {
+	body, _, err := ghGet(ctx, client, root+"/"+strconv.FormatInt(id, 10)+"/attempts/"+strconv.Itoa(attempt)+"/jobs?per_page="+strconv.Itoa(runsPerPage), token)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -56,7 +56,7 @@ func addFailedJobs(ctx context.Context, list jobsLister, rows []row, out io.Writ
 		}
 		lines, ok := seen[r.RunID]
 		if !ok {
-			jobs, total, err := list(ctx, r.RunID)
+			jobs, total, err := list(ctx, r.RunID, r.Attempt)
 			if err != nil {
 				fmt.Fprintf(out, "⚠️ 失敗した job の一覧を読めませんでした: %v\n", err)
 				r.Failed = []string{"失敗した job の一覧を読めませんでした。run を見てください"}

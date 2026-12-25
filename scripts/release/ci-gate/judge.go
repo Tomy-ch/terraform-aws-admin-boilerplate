@@ -26,9 +26,10 @@ type row struct {
 	Should   bool
 	Result   string
 	State    runState
-	// RunID と URL は、結果を受け取った run。run が無いか、run を問い合わせない判定では零。
-	RunID int64
-	URL   string
+	// RunID・Attempt・URL は、結果を受け取った run の試行。run が無いか、run を問い合わせない判定では零。
+	RunID   int64
+	Attempt int
+	URL     string
 	// Failed は、失敗した run の中で失敗した job と step の一覧（[addFailedJobs]）。
 	Failed []string
 }

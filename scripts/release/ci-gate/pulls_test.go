@@ -101,7 +101,16 @@ func Test_ghPulls(t *testing.T) {
 	})
 
 	for name, h := range map[string]http.HandlerFunc{
-		"権限が無い":      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"権限が無い": func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) },
+		"番号の無い行が在る": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"head": {"sha": "h"}, "base": {"ref": "x"}}]`))
+		},
+		"head の commit の無い行が在る": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"number": 8, "head": {}, "base": {"ref": "x"}}]`))
+		},
+		"base の無い行が在る": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`[{"number": 8, "head": {"sha": "h"}}]`))
+		},
 		"本文が一覧の形でない": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) },
 	} {
 		t.Run(name+"なら errRunsAPI", func(t *testing.T) {

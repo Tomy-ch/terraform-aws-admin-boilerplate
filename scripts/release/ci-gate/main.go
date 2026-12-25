@@ -65,6 +65,7 @@ type options struct {
 	ref     string
 	output  string
 	summary string
+	start   time.Time // このプログラムの起動
 }
 
 func run(args []string, g gitReader, getenv func(string) string, out io.Writer) error {
@@ -79,7 +80,7 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 	sub := args[0]
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
 	fs.SetOutput(out)
-	var o options
+	o := options{start: c.now()}
 	fs.StringVar(&o.declRev, "decl-rev", "", "宣言を読む rev（Pull Request では base の commit）")
 	fs.StringVar(&o.base, "base", "", "差分の基点の commit")
 	fs.StringVar(&o.merge, "merge", "", "changes・poll: Pull Request の merge commit。base と宣言をその第1の親から読む（--decl-rev・--base の代わり）")
@@ -393,7 +394,7 @@ func advice(rows []row) []string {
 		out = append(out, "run の作成が遅れただけなら、この gate を走り直すと合格します。")
 	}
 	if seen[stateAmbiguous] {
-		out = append(out, "同じ head の commit を別の base へ出した Pull Request が在ると、どちらの run か決められません。新しい commit を push すると分かれます。")
+		out = append(out, "同じ head の commit を別の base へ出した Pull Request が在ると、どちらの run か決められません。その Pull Request を閉じてから新しい commit を push すると分かれます。")
 	}
 	return out
 }
@@ -432,7 +433,6 @@ func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string, c
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
 // pull_request の run を問い合わせて判定する。
 func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
-	start := c.now()
 	p, err := planPR(o, g, d, b)
 	if err != nil {
 		return err
@@ -442,13 +442,13 @@ func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, a
 		return err
 	}
 	ctx := context.Background()
-	deadline := start.Add(pollTimeout)
+	deadline := o.start.Add(pollTimeout)
 	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
 	list := attributed(api.list, api.pulls, own)
-	rows, verdict := pollRuns(ctx, list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: start, deadline: deadline}, out)
+	rows, verdict := pollRuns(ctx, list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request", base: o.baseRef}, window{created: created, start: o.start, deadline: deadline}, out)
 	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
@@ -464,14 +464,13 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAP
 		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
 	}
 	ctx := context.Background()
-	start := c.now()
-	deadline := start.Add(pollTimeout)
+	deadline := o.start.Add(pollTimeout)
 	created, err := gateCreated(ctx, api, getenv, c, deadline, out)
 	if err != nil {
 		return err
 	}
 	tree := checksdecl.Decl{Checks: d.TreeCheckDecls()}
-	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{created: created, start: start, deadline: deadline}, out)
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, window{created: created, start: o.start, deadline: deadline}, out)
 	addFailedJobs(ctx, api.jobs, rows, out)
 	return report(o.summary, "line-gate", rows, verdict, out)
 }

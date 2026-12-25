@@ -14,14 +14,13 @@ import (
 func Test_ghJobs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("最新の試行の job と総数を読む", func(t *testing.T) {
+	t.Run("求めた試行の job と総数を読む", func(t *testing.T) {
 		t.Parallel()
 		srv := runsServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
-			assert.Equal(t, "/5/jobs", r.URL.Path)
-			assert.Equal(t, "latest", r.URL.Query().Get("filter"))
+			assert.Equal(t, "/5/attempts/2/jobs", r.URL.Path)
 			_, _ = w.Write([]byte(`{"total_count": 3, "jobs": [{"name": "j", "conclusion": "failure", "steps": [{"name": "s", "conclusion": null}]}]}`))
 		})
-		jobs, total, err := ghJobs(context.Background(), srv.Client(), srv.URL, "tok", 5)
+		jobs, total, err := ghJobs(context.Background(), srv.Client(), srv.URL, "tok", 5, 2)
 		require.NoError(t, err)
 		assert.Equal(t, 3, total)
 		assert.Equal(t, []runJob{{Name: "j", Conclusion: "failure", Steps: []jobStep{{Name: "s"}}}}, jobs)
@@ -34,7 +33,7 @@ func Test_ghJobs(t *testing.T) {
 		t.Run(name+"なら errRunsAPI", func(t *testing.T) {
 			t.Parallel()
 			srv := runsServer(t, nil, h)
-			_, _, err := ghJobs(context.Background(), srv.Client(), srv.URL, "tok", 5)
+			_, _, err := ghJobs(context.Background(), srv.Client(), srv.URL, "tok", 5, 2)
 			require.ErrorIs(t, err, errRunsAPI)
 		})
 	}
@@ -45,21 +44,21 @@ func Test_addFailedJobs(t *testing.T) {
 
 	t.Run("合否に数える、run が失敗した行だけを、run ごとに1度読む", func(t *testing.T) {
 		t.Parallel()
-		var ids []int64
-		list := func(_ context.Context, id int64) ([]runJob, int, error) {
-			ids = append(ids, id)
+		var ids [][2]int64
+		list := func(_ context.Context, id int64, attempt int) ([]runJob, int, error) {
+			ids = append(ids, [2]int64{id, int64(attempt)})
 			return []runJob{{Name: "j", Conclusion: "failure"}}, 1, nil
 		}
 		rows := []row{
-			{Required: true, State: stateFailed, RunID: 1},
-			{Required: true, State: stateFailed, RunID: 1},
+			{Required: true, State: stateFailed, RunID: 1, Attempt: 3},
+			{Required: true, State: stateFailed, RunID: 1, Attempt: 3},
 			{Required: true, State: stateOK, RunID: 2},
 			{State: stateFailed, RunID: 3},
 			{Required: true, State: stateFailed},
 			{Required: true, State: stateAmbiguous, RunID: 4},
 		}
 		addFailedJobs(context.Background(), list, rows, &bytes.Buffer{})
-		assert.Equal(t, []int64{1}, ids)
+		assert.Equal(t, [][2]int64{{1, 3}}, ids)
 		for i, r := range rows {
 			if i < 2 {
 				assert.Equal(t, []string{"j（failure）"}, r.Failed)
@@ -72,7 +71,7 @@ func Test_addFailedJobs(t *testing.T) {
 	t.Run("読めなければ、その旨を行に書いて状態を変えず、残りを読まない", func(t *testing.T) {
 		t.Parallel()
 		n := 0
-		list := func(context.Context, int64) ([]runJob, int, error) {
+		list := func(context.Context, int64, int) ([]runJob, int, error) {
 			n++
 			return nil, 0, errRunsAPI
 		}

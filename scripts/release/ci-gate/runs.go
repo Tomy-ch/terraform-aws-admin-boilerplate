@@ -128,8 +128,8 @@ func ghAPI(client *http.Client, base, repo, token string) runsAPI {
 		pulls: func(ctx context.Context, owner, branch string) ([]listedPull, error) {
 			return ghPulls(ctx, client, repoURL, token, owner, branch)
 		},
-		jobs: func(ctx context.Context, id int64) ([]runJob, int, error) {
-			return ghJobs(ctx, client, root, token, id)
+		jobs: func(ctx context.Context, id int64, attempt int) ([]runJob, int, error) {
+			return ghJobs(ctx, client, root, token, id, attempt)
 		},
 	}
 }

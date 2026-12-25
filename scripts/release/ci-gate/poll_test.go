@@ -414,7 +414,7 @@ func Test_evaluate(t *testing.T) {
 		rows, _, err := evaluate([]expectation{exp("a", wfA, true, true), exp("b", wfB, true, true)}, latestRuns([]wfRun{retried}, prQuery, t0), t0, t0.Add(time.Minute))
 		require.NoError(t, err)
 		assert.Equal(t, []row{
-			{Name: "a", Required: true, Should: true, Result: "success（試行 2）", State: stateOK, RunID: 1},
+			{Name: "a", Required: true, Should: true, Result: "success（試行 2）", State: stateOK, RunID: 1, Attempt: 2},
 			{Name: "b", Required: true, Should: true, Result: "未着", State: statePending},
 		}, rows)
 	})
@@ -660,6 +660,14 @@ func Test_pollRuns(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("API の一時的な失敗は、間に一覧の変化か rate limit の応答を挟めば数え直す", func(t *testing.T) {
+		t.Parallel()
+		list, n := listSeq(t, prQuery, flaky, flaky, fails(errRunsChanged), flaky, flaky, fails(rateLimitedError{retryAfter: time.Second}), flaky, flaky, runs(done(1, wfA, "success")))
+		_, err := pollRuns(context.Background(), list, newFakeClock().clock(), exps, prQuery, fromT0, io.Discard)
+		require.NoError(t, err)
+		assert.Equal(t, 9, *n)
+	})
+
 	t.Run("API の一時的な失敗の間に締切が来たら errTimeout", func(t *testing.T) {
 		t.Parallel()
 		list, n := listSeq(t, prQuery, flaky)
@@ -695,10 +703,10 @@ func Test_retries_again(t *testing.T) {
 		t.Parallel()
 		r := retries{w: io.Discard}
 		var got []bool
-		for _, err := range []error{errTransient, errTransient, errTransient, nil, errTransient} {
+		for _, err := range []error{errTransient, errTransient, errTransient, nil, errTransient, errRunsChanged, errTransient, errTransient} {
 			got = append(got, r.again(err))
 		}
-		assert.Equal(t, []bool{true, true, false, false, true}, got)
+		assert.Equal(t, []bool{true, true, false, false, true, false, true, true}, got)
 	})
 }
 
@@ -753,7 +761,7 @@ func fakeAPI(list runsLister) (runsAPI, *int64) {
 	return runsAPI{list: list, created: func(_ context.Context, id int64) (time.Time, error) {
 		got = id
 		return t0, nil
-	}, jobs: func(context.Context, int64) ([]runJob, int, error) { return nil, 0, nil }}, &got
+	}, jobs: func(context.Context, int64, int) ([]runJob, int, error) { return nil, 0, nil }}, &got
 }
 
 var ciEnv = envOf(map[string]string{"GITHUB_RUN_ID": "42"})
@@ -828,6 +836,22 @@ func Test_runPoll(t *testing.T) {
 		})
 	}
 
+	t.Run("未起動の5分は、宣言を読む時間を含めて数える", func(t *testing.T) {
+		t.Parallel()
+		g := repoOf(repoDecl, map[string]string{"docs/a.md": "x\n"}).reader()
+		fc := newFakeClock()
+		show := g.show
+		g.show = func(rev, path string) ([]byte, error) {
+			fc.t = fc.t.Add(10 * time.Second)
+			return show(rev, path)
+		}
+		r := createdAt(done(1, ".github/workflows/always.yaml", "success"), notStarted+time.Second)
+		r.HeadSHA = "head"
+		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
+		api, _ := fakeAPI(list)
+		require.ErrorIs(t, runWith(prArgv, g, prEnv(t, "head"), &bytes.Buffer{}, api, fc.clock()), errNotStarted)
+	})
+
 	// forkRun は、どの Pull Request にも結び付かない、fork のブランチの run。
 	forkRun := func() wfRun {
 		r := done(1, ".github/workflows/always.yaml", "success")
@@ -866,7 +890,7 @@ func Test_runPoll(t *testing.T) {
 		r.HeadSHA, r.HTMLURL = "head", "https://example.com/runs/5"
 		list, _ := listSeq(t, runsQuery{headSHA: "head", event: "pull_request", base: prTarget}, runs(r))
 		api, _ := fakeAPI(list)
-		api.jobs = func(_ context.Context, id int64) ([]runJob, int, error) {
+		api.jobs = func(_ context.Context, id int64, _ int) ([]runJob, int, error) {
 			assert.Equal(t, int64(5), id)
 			return []runJob{{Name: "lint", Conclusion: "failure", Steps: []jobStep{{Name: "Run", Conclusion: "failure"}}}}, 1, nil
 		}

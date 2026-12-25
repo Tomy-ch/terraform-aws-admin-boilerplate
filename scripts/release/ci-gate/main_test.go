@@ -851,7 +851,7 @@ func Test_advice(t *testing.T) {
 	}{
 		"run が失敗した":    {row{Required: true, State: stateFailed, RunID: 1}, "この gate も走り直してください"},
 		"run が起動していない": {row{Required: true, State: stateNotMade}, "この gate を走り直すと合格します"},
-		"宛先が曖昧":        {row{Required: true, State: stateAmbiguous, RunID: 1}, "新しい commit を push"},
+		"宛先が曖昧":        {row{Required: true, State: stateAmbiguous, RunID: 1}, "閉じてから新しい commit を push"},
 	} {
 		t.Run(name+"なら、その一手だけを案内する", func(t *testing.T) {
 			t.Parallel()

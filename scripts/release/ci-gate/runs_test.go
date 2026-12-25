@@ -66,7 +66,7 @@ func Test_ghAPI(t *testing.T) {
 				writeJSON(t, w, map[string]any{"total_count": 1, "workflow_runs": []wfRun{done(1, wfA, "success")}})
 			case "/repos/o/r/actions/runs/42":
 				writeJSON(t, w, map[string]any{"created_at": t0})
-			case "/repos/o/r/actions/runs/42/jobs":
+			case "/repos/o/r/actions/runs/42/attempts/1/jobs":
 				writeJSON(t, w, map[string]any{"total_count": 1, "jobs": []runJob{{Name: "j"}}})
 			case "/repos/o/r/pulls":
 				writeJSON(t, w, []listedPull{pullOf(7, "head", 100, prTarget)})
@@ -81,7 +81,7 @@ func Test_ghAPI(t *testing.T) {
 		created, err := api.created(context.Background(), 42)
 		require.NoError(t, err)
 		assert.True(t, t0.Equal(created))
-		jobs, total, err := api.jobs(context.Background(), 42)
+		jobs, total, err := api.jobs(context.Background(), 42, 1)
 		require.NoError(t, err)
 		assert.Equal(t, []runJob{{Name: "j"}}, jobs)
 		assert.Equal(t, 1, total)

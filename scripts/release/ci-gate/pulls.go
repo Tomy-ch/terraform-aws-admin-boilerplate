@@ -77,7 +77,8 @@ type listedPull struct {
 // pullsLister は、owner のブランチ branch を head とする Pull Request を、閉じたものも含めて新しい順に1頁返す。
 type pullsLister func(ctx context.Context, owner, branch string) ([]listedPull, error)
 
-// ghPulls は、Pull Request の一覧の API の先頭の頁を読む。
+// ghPulls は、Pull Request の一覧の API の先頭の頁を読む。番号・head の commit・base の欠けた行が在れば errRunsAPI。飛ばすと、
+// 同じ commit を出した別の Pull Request を見落とす。
 func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, branch string) ([]listedPull, error) {
 	v := url.Values{"state": {"all"}, "head": {owner + ":" + branch}, "per_page": {strconv.Itoa(pullsPerPage)}}
 	body, _, err := ghGet(ctx, client, repoURL+"/pulls?"+v.Encode(), token)
@@ -87,6 +88,11 @@ func ghPulls(ctx context.Context, client *http.Client, repoURL, token, owner, br
 	var out []listedPull
 	if err := json.Unmarshal(body, &out); err != nil {
 		return nil, xerrors.Wrapf(errRunsAPI, "Pull Request の一覧: %v", err)
+	}
+	for _, p := range out {
+		if p.Number <= 0 || p.Head.SHA == "" || p.Base.Ref == "" {
+			return nil, xerrors.Wrapf(errRunsAPI, "Pull Request の一覧の %d 番に、番号か head.sha か base.ref がありません", p.Number)
+		}
 	}
 	return out, nil
 }
