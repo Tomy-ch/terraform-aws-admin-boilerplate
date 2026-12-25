@@ -75,6 +75,19 @@ type awsFunc func(args ...string) awsResult
 // それを記録する通信の監視（job summary の表）に文書が丸ごと残る。
 var docFlags = []string{"--policy-input-list", "--resource-policy"}
 
+// 確認が aws に渡すサブコマンドと option。
+const (
+	cmdGetRole         = "get-role"
+	cmdGetBucketPolicy = "get-bucket-policy"
+
+	flagRoleName       = "--role-name"
+	flagUserName       = "--user-name"
+	flagKeyID          = "--key-id"
+	flagResourceARNs   = "--resource-arns"
+	flagContextEntries = "--context-entries"
+	flagActionNames    = "--action-names"
+)
+
 // hostAWS は、bin（名前なら PATH から探す）を子プロセスとして起動する awsFunc を返す。docFlags の値は、作業ディレクトリ
 // （dir）の下に作る一時ディレクトリのファイルへ書き、`file://<絶対パス>` にして渡す。一時ディレクトリは起動の後に消す。
 // 書けない・消せないときは、aws の終了に依らず、起動の失敗（errAWSStart。ExitError を含まない）として返す。
@@ -313,7 +326,7 @@ func (q *query) object(args ...string) (map[string]any, string, error) {
 
 	v, ok := decodeObject(r.stdout)
 	if !ok {
-		return nil, "応答を読めない", nil
+		return nil, reasonUnreadable, nil
 	}
 
 	return v, "", nil
@@ -380,6 +393,9 @@ func firstLine(s string) string {
 	return "不明"
 }
 
+// reasonUnreadable は、aws の応答が想定した形でないときの NG の理由。
+const reasonUnreadable = "応答を読めない"
+
 // verdict は1件の確認の結果。reason は NG に添える理由（判定が偽なだけなら空）。
 type verdict struct {
 	ok     bool
@@ -421,16 +437,16 @@ func accountChecks(user, project string) []check {
 			slices.Sort(names)
 
 			return ok && slices.Equal(names, []string{"AdministratorAccess", "SignInLocalDevelopmentAccess"})
-		}, "iam", "list-attached-user-policies", "--user-name", user),
+		}, "iam", "list-attached-user-policies", flagUserName, user),
 		expectJSON("1-3 一時 IAM user の path が /", func(v map[string]any) bool {
 			return at(v, "User", "Path") == "/"
-		}, "iam", "get-user", "--user-name", user),
+		}, "iam", "get-user", flagUserName, user),
 		expectJSON("1-3 一時 IAM user に MFA が在る", func(v map[string]any) bool {
 			return arrayLen(at(v, "MFADevices")) >= 1
-		}, "iam", "list-mfa-devices", "--user-name", user),
+		}, "iam", "list-mfa-devices", flagUserName, user),
 		expectJSON("1-3 一時 IAM user にアクセスキーが無い", func(v map[string]any) bool {
 			return arrayLen(at(v, "AccessKeyMetadata")) == 0
-		}, "iam", "list-access-keys", "--user-name", user),
+		}, "iam", "list-access-keys", flagUserName, user),
 		expectJSON("1-4 root にアクセスキーが無い", func(v map[string]any) bool {
 			return at(v, "SummaryMap", "AccountAccessKeysPresent") == float64(0)
 		}, "iam", "get-account-summary"),

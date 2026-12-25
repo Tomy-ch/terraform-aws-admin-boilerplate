@@ -1,4 +1,4 @@
-# ADR-0301: 最小権限をdefaultとし、安全な設定をopt-inにしない
+# ADR-0301: Make least privilege the default, and do not make safe settings opt-in
 
 - Status: Accepted
 - Date: 2026-09-15
@@ -7,220 +7,220 @@
 
 ## Context
 
-Least Privilegeは一般にIAMの原則として語られるが、実際の権限境界はIAMだけでは決まらない。ネットワーク到達性、resource policy、暗号鍵のkey policy、secretへのアクセス経路、subnet配置のいずれかが緩ければ、IAMが厳密であっても境界は成立しない。
+Least Privilege is usually described as an IAM principle, but IAM alone does not decide the real permission boundary. If any of network reachability, resource policies, the key policies of encryption keys, the access paths to secrets, or subnet placement is loose, the boundary does not hold even when IAM is strict.
 
-また、安全な設定をopt-inにすると、既定の構成は安全ではない構成になる。利用者が明示的に有効化しなかった箇所が、そのまま脆弱な状態として残る。boilerplateが「安全な構成をエンコードした参照実装」であること（ADR-0101）と、安全性がopt-inであることは両立しない。
+When safe settings are opt-in, the default configuration is an unsafe one. Every place the user did not explicitly enable stays vulnerable as it is. The boilerplate being "a reference implementation that encodes safe configurations" (ADR-0101) and safety being opt-in cannot coexist.
 
-さらに、権限拡張の入力を任意のpolicy JSONとして受け取ると、拡張の内容がboilerplateの検証対象外になる。最小権限であるかどうかを機械的に判定できなくなる。
+When the input for extending permissions is taken as arbitrary policy JSON, the content of the extension falls outside what the boilerplate verifies. Whether the result is least privilege can no longer be judged mechanically.
 
-人の到達経路を IAM Identity Center の1本に限ると、その障害（リージョンの障害、外部 IdP や MFA の設定の誤り、permission set の割当の削除）で、誰もアカウントへ入れなくなる。AWS は、Identity Center を複数のリージョンへ複製していても、Identity Center から独立した緊急の到達経路（break-glass）を持つことを勧めている。本リポジトリは `organization-baseline` で組織と Identity Center の permission set を作るので、その経路を組織の外の運用へ委ねられない。IAM User Guide は、パスキーとセキュリティキーのようなフィッシングに強い MFA をできる限り使い（"We recommend that you use phishing-resistant MFA such as passkeys and security keys whenever possible"）、物理の装置ならハードウェアの TOTP の代わりにセキュリティキーを使う（"we recommend that you use security keys as an alternative to hardware TOTP devices"）ことを勧める。Security Hub の IAM.6 がハードウェア MFA を求めるのは root だけで、IAM user の IAM.5・IAM.19 は MFA の種類を問わない。
+If the only path by which people reach the accounts is IAM Identity Center, a failure of it (a region failure, a misconfigured external IdP or MFA, a deleted permission set assignment) leaves nobody able to enter the accounts. AWS recommends keeping an emergency access path independent of Identity Center (break-glass), even when Identity Center is replicated to several regions. This repository creates the organization and the Identity Center permission sets in `organization-baseline`, so it cannot hand that path to operations outside the organization. The IAM User Guide recommends using phishing-resistant MFA such as passkeys and security keys whenever possible ("We recommend that you use phishing-resistant MFA such as passkeys and security keys whenever possible"), and, for physical devices, using security keys instead of hardware TOTP ("we recommend that you use security keys as an alternative to hardware TOTP devices"). Security Hub's IAM.6 requires hardware MFA only for root, and IAM.5 and IAM.19 for IAM users do not care about the type of MFA.
 
 ## Decision
 
-### 適用範囲
+### Scope of application
 
-1. Least Privilegeを、IAMに限定せずAWSアーキテクチャ全体へ適用する。適用対象は少なくとも以下とする。
+1. Apply Least Privilege to the whole AWS architecture, not only to IAM. The targets include at least the following.
 
    - IAM Policy / IAM Role
    - Resource Policy
    - Security Group
-   - Network ACLを使用する場合の通信範囲
-   - Subnet配置および public / private 境界
+   - The range of traffic when Network ACLs are used
+   - Subnet placement and the public / private boundary
    - KMS Key Policy
-   - Secretへのアクセス
+   - Access to secrets
    - S3 Bucket Policy
-   - Queue / Topic へのアクセス
+   - Access to Queues / Topics
    - Service-to-Service communication
 
-### 基本原則
+### Basic principles
 
-2. 安全な設定をopt-inにしない。安全な状態をdefaultとし、緩和が必要な場合にのみ明示的な入力を要求する。
-3. 緩和のための入力も、任意のPolicy JSON等ではなく、意味論的な型付き契約とする（ADR-0201、ADR-0203）。
-4. Secure by Default の対象として、少なくとも以下をユースケースごとに検討し、公式推奨（ADR-0207）に従って設定する。
+2. Do not make safe settings opt-in. The safe state is the default, and explicit input is required only when relaxation is needed.
+3. The input for relaxation is also a semantic, typed contract, not arbitrary Policy JSON or the like (ADR-0201, ADR-0203).
+4. As targets of Secure by Default, consider at least the following per use case, and set them according to the official recommendation (ADR-0207).
 
    - encryption at rest
    - encryption in transit
    - private network placement
    - public access blocking
    - access logging
-   - TLSの安全なversion
+   - safe TLS versions
    - least privilege IAM
-   - resource policyによる制限
+   - restriction by resource policy
    - deletion protection
    - backup / retention
    - audit logging
    - secret management
-   - instance metadata service等のサービス固有の安全設定
+   - service-specific safe settings such as the instance metadata service
 
-5. 全AWSサービスへ機械的に同一設定を適用しない。各ユースケースにおける公式推奨を確認したうえで決定する。
+5. Do not mechanically apply the same settings to every AWS service. Decide after checking the official recommendation for each use case.
 
 ### IAM
 
-6. IAM policy documentはboilerplate内部で生成する。利用者からpolicy JSONまたはpolicy statementを受け取らない（ADR-0204）。
-7. 権限は意味論で受け取り、必要なActionを内部で導出する（ADR-0201 決定4）。語彙（例: `read` / `write`）の意味は、ユースケースのADRで定義し、対応するAction集合をPolicy Testで固定する。
-8. 権限を与える statement（`Effect` が `Allow`）で、Action wildcard（`service:*` および `*`）を使用しない。拒否する statement（`Deny`）は、対象の Action を漏れなく覆うために wildcard を使ってよい。
-9. Resource wildcard（`"*"`）は、AWS APIがresource-level権限をサポートしないactionに限り許容する。この場合も以下を満たすこと。
+6. IAM policy documents are generated inside the boilerplate. Do not accept policy JSON or policy statements from users (ADR-0204).
+7. Take permissions as semantics, and derive the required Actions internally (ADR-0201 decision 4). The meaning of a vocabulary (for example `read` / `write`) is defined in the use case's ADR, and the corresponding set of Actions is fixed by a Policy Test.
+8. Statements that grant permissions (`Effect` is `Allow`) do not use Action wildcards (`service:*` and `*`). Statements that deny (`Deny`) may use wildcards to cover the target Actions without gaps.
+9. A Resource wildcard (`"*"`) is allowed only for actions for which the AWS API does not support resource-level permissions. Even then, all of the following hold.
 
-   - 当該actionを個別のstatementへ分離する
-   - 可能な限りConditionで対象を限定する
-   - 許容箇所と根拠を当該ユースケースのADRまたは設計記録へ記載する
+   - The action is separated into its own statement
+   - The target is narrowed by Condition wherever possible
+   - The allowed places and their grounds are recorded in the use case's ADR or design record
 
-10. AWS managed policyは原則として採用しない。service-linked role、およびAWSが機能上その使用を要求する場合に限り許容し、根拠を記録する。それ以外はcustomer managed policyを生成する。
+10. As a rule, do not adopt AWS managed policies. They are allowed only for service-linked roles and where AWS functionally requires their use, and the grounds are recorded. Otherwise, generate customer managed policies.
 
-    ただし、人が IAM Identity Center から到達するときの permission set には、AWS managed の職務別 policy を付ける。付けてよい policy と、それを付ける permission set は、`organization-baseline` の設計記録が閉じた一覧として持つ。人の作業は CI の role と違って前もって列挙できず、読み取りの Action を本リポジトリで列挙すると数千に及び、AWS のサービスが増えるたびに追随できないためである。AWS も、職務別の managed policy から始め、使われ方を見て絞ることを勧めている。これらの policy の中の Action wildcard は、本リポジトリが生成する policy document ではないので決定8 の対象外とする。break-glass の role（決定19）も同じ扱いである。
-11. Allow の対象の ARN は、要求に先立って確定できる部分をすべて固定する。完全な ARN を列挙するため、まず resource 参照による依存順序の解決を試みる。公開の出力、入力、公開された命名契約からの組み立ても確かめる。作成、更新、置換、破棄およびそれらに必要な読み取りのどの時点で権限を要するかを考慮する。
+    However, the permission sets through which people reach the accounts from IAM Identity Center carry AWS managed job-function policies. The design record of `organization-baseline` holds, as a closed list, the policies that may be attached and the permission sets they are attached to. Unlike CI roles, human work cannot be enumerated in advance; enumerating the read Actions in this repository would run into the thousands and could not keep up each time AWS adds a service. AWS also recommends starting from job-function managed policies and narrowing them by observed usage. The Action wildcards inside these policies are outside decision 8, because they are not policy documents this repository generates. The break-glass role (decision 19) is treated the same way.
+11. Fix every part of an Allow's target ARN that can be determined before the request. To enumerate full ARNs, first try to resolve the dependency order through resource references. Also check assembly from public outputs, inputs and published naming contracts. Consider at which point the permission is needed: creation, update, replacement, destruction, and the reads each of them requires.
 
-    完全な ARN を列挙できない場合は、可変の部分を必要な範囲に限った ARN pattern を使い、その Action・resource 型・用途の要求で効く Condition で限定し、根拠を記録する。複数の Action または resource 型を含む文は、それぞれについて条件の適用を確かめ、適用範囲が異なるときは文を分ける。
+    When full ARNs cannot be enumerated, use an ARN pattern whose variable part is limited to the needed range, narrow it with Conditions that take effect on requests for that Action, resource type and purpose, and record the grounds. For a statement that contains several Actions or resource types, check that the conditions apply to each, and split the statement when the scopes of application differ.
 
-    その要求をさらに限定できる Condition がない場合に限り、当該ユースケースの ADR に次のすべてを記録し、名指しの例外を置ける。
+    Only when no Condition can narrow that request further may a named exception be placed, by recording all of the following in the use case's ADR.
 
-    1. 完全な ARN を列挙できない理由。必要な要求、可変の部分、その値が得られる時点を示す。一覧・探索のため事前に対象を列挙できない場合は、探索が必要な理由と探索範囲を示す。AWS が ID を採番することや、そのユースケースが名前を決めないことだけでは根拠にならない。
-    2. Condition で限定できない理由。該当する Action と resource 型に適用できるサービス固有・グローバルの条件キー、要求に値が載る時点、必要な要求を保ったまま除ける対象を確認する。所有を表す tag による限定は、作成時に所定の tag を強制でき、既存資源の取り込みと保護 tag の変更・削除を拒める場合に用いる。
-    3. 残る権限と検査。主体または boundary、用途、Action、resource 型、ARN pattern、条件、およびその組で届く範囲を名指す。生成される各 Allow が認めた組に収まり、対象外の組を許す Allow がないことを検査する。別の Deny に依存して範囲を限定する場合は、その Deny の適用主体・Action・Resource・条件も検査する。
+    1. Why full ARNs cannot be enumerated. State the required request, the variable part, and the point at which its value becomes available. When the targets cannot be enumerated in advance because of listing or discovery, state why discovery is needed and the range of discovery. That AWS assigns the ID, or that the use case does not decide the name, is not by itself grounds.
+    2. Why Conditions cannot narrow it. Check the service-specific and global condition keys applicable to the Action and resource type, the point at which the value appears on the request, and the targets that can be excluded while keeping the required request. Narrowing by an ownership tag is used when the designated tag can be enforced at creation and importing existing resources and changing or deleting the protecting tag can be denied.
+    3. The remaining permission and its check. Name the principal or boundary, the purpose, Action, resource type, ARN pattern, conditions, and the range that combination reaches. Check that each generated Allow stays within the allowed combinations and that no Allow permits a combination outside them. When the range is narrowed by relying on a separate Deny, also check that Deny's principals, Action, Resource and conditions.
 
-    拒否する statement の Resource は、確定した ARN を覆う prefix ベースの ARN pattern で書いてよく、Condition での限定を要しない。当該ユースケースの ADR に、対象の ARN をすべて覆うことを確かめる入力の検証か検査、対象の外にも当たる範囲、列挙しない理由を記録する。
+    The Resource of a denying statement may be written as a prefix-based ARN pattern that covers the determined ARNs, and does not need narrowing by Condition. Record in the use case's ADR the input validation or check that confirms it covers all target ARNs, the range it hits beyond the targets, and why the ARNs are not enumerated.
 
-    ARN の region の部分だけを `*` にする既存の但し書きは、region を列挙すると policy の文字数上限を超え、同じ role の `aws:RequestedRegion` による Deny が許可リージョン外でその Allow の全 Action を拒む場合に適用する。許すリージョンの集合と根拠、Deny の Action の被覆を確かめる検査を当該ユースケースの ADR に記録する。
+    The existing proviso that makes only the region part of an ARN `*` applies when enumerating the regions would exceed the policy's character limit and a Deny on the same role by `aws:RequestedRegion` denies all Actions of that Allow outside the allowed regions. Record in the use case's ADR the set of allowed regions and its grounds, and the check that confirms the Deny's coverage of Actions.
 
-    S3 object の複数の key を必要とする Allow は、完全に特定した Bucket の中で、固定した空でない接頭辞の末尾を `/` とし、その下の key を pattern にできる。当該ユースケースの ADR に Bucket、接頭辞、Action、用途、複数の key が必要な理由を記録する。必要な key が一致し、別の Bucket、隣の接頭辞、区切りの直前まで同名の接頭辞および対象外の Action が許可範囲に入らないことを検査する。
+    An Allow that needs several S3 object keys may, inside a fully identified Bucket, end a fixed non-empty prefix with `/` and make the keys under it a pattern. Record in the use case's ADR the Bucket, the prefix, the Actions, the purpose, and why several keys are needed. Check that the needed keys match, and that another Bucket, an adjacent prefix, a prefix with the same name up to just before the delimiter, and Actions outside the target do not fall within the allowed range.
 
-    permissions boundary の Allow にもこの決定を適用する。当該ユースケースの ADR に、文ごとに、その文が許可の上限に含める Action・Resource・条件を記録する。boundary の同じ Action を許す他の文も含めて上限を検査する。
-12. KMS の鍵の暗号操作（`kms:Decrypt`・`kms:Encrypt`・`kms:GenerateDataKey` など）と `kms:CreateGrant` は、IAM policy で与えない。その鍵の Key Policy が、使う principal を名指して許す。IAM Identity Center の permission set の role は、割当の作り直しで ARN の接尾辞が変わる（IAM Identity Center User Guide「Referencing permission sets in resource policies」）ので、Principal を `*` とし、条件 `kms:CallerAccount` を鍵のアカウントの固定値に、`aws:PrincipalArn` を `ArnLike` でその permission set の role の名前の pattern に限って名指す。pattern は決定11 の対象であり、根拠を当該ユースケースの ADR に記録する。Key Policy がアカウントへ委任するのは鍵の管理の Action に限り、暗号操作と `kms:CreateGrant` を含めない。鍵を使う主体の一覧が、鍵ごとに Key Policy の1箇所に揃い、IAM の Allow を足しても鍵を使えるようにはならない。ただし、Key Policy が別のアカウントの IAM の role を ARN の完全一致で名指して暗号操作を許すときは、その role の IAM policy に、同じ鍵の同じ Action を、`kms:ViaService` と暗号化コンテキストの同じ条件で置く。KMS は、別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（AWS KMS Developer Guide「Allowing users in other accounts to use a KMS key」）。この IAM の許可は Key Policy の名指しの写しであり、置く role と文は当該ユースケースの ADR に記録し、`PLAN-IAM-04` の除外として宣言する。
+    This decision also applies to the Allows of permissions boundaries. Record in the use case's ADR, per statement, the Actions, Resources and conditions that statement includes in the upper bound of permissions. Check the upper bound including the boundary's other statements that allow the same Action.
+12. Cryptographic operations on KMS keys (`kms:Decrypt`, `kms:Encrypt`, `kms:GenerateDataKey` and the like) and `kms:CreateGrant` are not granted by IAM policy. The key's Key Policy allows them by naming the principals that use them. The role of an IAM Identity Center permission set changes the suffix of its ARN when the assignment is recreated (IAM Identity Center User Guide "Referencing permission sets in resource policies"), so it is named with Principal `*`, the condition `kms:CallerAccount` limited to the fixed value of the key's account, and `aws:PrincipalArn` limited with `ArnLike` to the name pattern of that permission set's role. The pattern is subject to decision 11, and its grounds are recorded in the use case's ADR. What the Key Policy delegates to the account is limited to the key management Actions and does not include cryptographic operations or `kms:CreateGrant`. The list of principals that use a key sits in one place, the Key Policy, per key, and adding an IAM Allow does not make the key usable. However, when a Key Policy allows cryptographic operations by naming an IAM role in another account with an exact ARN match, put the same Actions on the same key, with the same `kms:ViaService` and encryption context conditions, in that role's IAM policy. KMS requires a principal in another account to be allowed by both the Key Policy and the IAM policy of the principal's account (AWS KMS Developer Guide "Allowing users in other accounts to use a KMS key"). This IAM permission is a copy of the Key Policy's naming; the role and statement it is placed on are recorded in the use case's ADR and declared as exclusions of `PLAN-IAM-04`.
 
-### ネットワーク
+### Network
 
-13. ネットワークの既定をdeny とする。必要な通信のみを許可する。
-14. ingressは、可能な限りsource security groupの参照で限定する。CIDRによる許可は、security group参照が不可能な場合に限る。
-15. `0.0.0.0/0` と `::/0` からのingressは、インターネット公開点として設計されたコンポーネント（ロードバランサ、CDN等）に限る。workload本体への直接ingressを許可しない。
-16. egressについても、ユースケースごとに必要な範囲を定義する。全開放を既定としない。
-17. 利用者が通信経路を追加する必要がある場合は、接続先を意味論的に指定する契約として定義する（ADR-0204 決定7）。
+13. The network default is deny. Allow only the traffic that is needed.
+14. Narrow ingress by referencing source security groups wherever possible. Allowing by CIDR is limited to cases where a security group reference is impossible.
+15. Ingress from `0.0.0.0/0` and `::/0` is limited to components designed as internet-facing points (load balancers, CDNs and the like). Do not allow direct ingress to the workload itself.
+16. Egress is also defined per use case to the range needed. Fully open is not the default.
+17. When users need to add a traffic path, define it as a contract that specifies the destination semantically (ADR-0204 decision 7).
 
-### 越境
+### Crossing boundaries
 
-18. cross-account accessを既定で許容しない。必要な場合は、明示的なユースケースとして設計し、信頼関係の条件（account、Condition、外部ID等）を型付き契約として受け取る。
-19. 人の通常の到達経路（IAM Identity Center）が使えないときの緊急の到達経路（break-glass）を、組織を作るユースケース（`organization-baseline`）が提供する。形を次に限る。
+18. Cross-account access is not allowed by default. When it is needed, design it as an explicit use case, and take the conditions of the trust relationship (account, Condition, external ID and the like) as a typed contract.
+19. The use case that creates the organization (`organization-baseline`) provides the emergency access path (break-glass) for when the normal path by which people reach the accounts (IAM Identity Center) cannot be used. Its shape is limited to the following.
 
-    - 置き場は管理アカウントとする。管理アカウントは組織のすべてのアカウントへ届く権限をもともと持つので、そこへ置いても到達できる範囲は増えない。ほかのアカウントへ置くと、そのアカウントが全アカウントへ届く経路を新たに持つ
-    - 管理アカウントに break-glass の IAM user を2つ置く（1つが使えなくなったときの予備）。コンソールへのサインインだけを持ち、アクセスキーを持たず、自身にアクセスキーを作ることを拒否する。MFA はフィッシングに強い FIDO の MFA（セキュリティキーかパスキー）とし、TOTP（仮想の装置もハードウェアの装置も）は使わない。FIDO の物理のセキュリティキーを強く勧め、次点は端末の外へ同期されないパスキーとする。同期されるパスキーは、break-glass が個人のクラウドのアカウントに頼ることになるので避ける。推奨の側は API で見分けられないので、守るのは FIDO であることだけとする。パスワードと MFA は Terraform で作らず、人が設定して保管する。名前は個人を表さない
-    - IAM user が自身に持つ権限は、各アカウントの break-glass の role を引き受けることと、自身の MFA とパスワードの管理だけとする。管理アカウントの中の作業も、管理アカウントの break-glass の role を経由する
-    - 加えて、break-glass の role を AWS CLI から引き受けるために、IAM user に同じ端末での `aws login` を許す。Action は AWS Sign-In の `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token`、Resource は管理アカウントの、その region の `oauth2/public-client/localhost` に限る。別の端末での認証（`oauth2/public-client/remote`）は許さない。token の発行は authorization code と refresh token の grant に限る
-    - すべてのアカウント（管理アカウントを含む）に break-glass の role を置く。信頼条件は、管理アカウントの break-glass の IAM user に限り、MFA で認証したことを要求する。権限は AWS managed policy の `AdministratorAccess` とする。これは決定8・10 の例外である。緊急時に要る作業を前もって列挙できないためであり、例外は break-glass の role に限る
-    - メンバーアカウントの break-glass の role を SCP の拒否から外すのは、回復を妨げる拒否（state の書き込みの拒否。ADR-0602 決定11）と、立ち上げの中のアカウントでの使うリージョンの外への要求の拒否（立ち上げの手順の書き込みが、使うリージョンの外に届くため。organization-baseline/ADR-0101 決定9）に限り、外すのは break-glass の role の ARN に限る。検知を止めることの拒否と、監査ログとその鍵を守る拒否からは外さない。緊急の作業にそれらは要らず、外すと管理アカウントの側が自分の記録を読めなくする経路になる
-    - break-glass の IAM user のサインインと、break-glass の role の引き受けを、平時には起きない事象として必ず通知する（`ops-notification` の Topic）。管理アカウントの root の使用と `sts:AssumeRoot` の呼び出しも同じく通知する
-    - 管理アカウントの root と、メンバーアカウントの root の集中管理（`sts:AssumeRoot`）は、break-glass が使えないときの最後の手段として残す。管理アカウントで `sts:AssumeRoot` を許す主体は、break-glass の role と、`sts:AssumeRoot` を条件なしの Deny で拒む `AdministratorAccess` の permission set に限る（管理アカウントには SCP が効かないので、IAM で限る）。後者の限定は誤操作の防止であって境界ではない（organization-baseline/ADR-0204）
+    - It is placed in the management account. The management account already holds permissions that reach every account in the organization, so placing it there does not widen the reachable range. Placing it in another account would give that account a new path that reaches all accounts
+    - Place two break-glass IAM users in the management account (a spare for when one becomes unusable). They have console sign-in only, have no access keys, and are denied creating access keys for themselves. MFA is phishing-resistant FIDO MFA (a security key or a passkey); TOTP (neither virtual nor hardware devices) is not used. A physical FIDO security key is strongly recommended, and next best is a passkey that is not synced off the device. Synced passkeys are avoided, because break-glass would then depend on a personal cloud account. The recommended side cannot be distinguished through the API, so what is enforced is only that it is FIDO. The password and MFA are not created by Terraform; a person sets them up and stores them. The names do not represent an individual
+    - The permissions an IAM user holds on itself are limited to assuming each account's break-glass role and managing its own MFA and password. Work inside the management account also goes through the management account's break-glass role
+    - In addition, to assume the break-glass role from the AWS CLI, the IAM user is allowed same-device `aws login`. The Actions are AWS Sign-In's `signin:AuthorizeOAuth2Access` and `signin:CreateOAuth2Token`, and the Resource is limited to the management account's `oauth2/public-client/localhost` in that region. Authentication on another device (`oauth2/public-client/remote`) is not allowed. Token issuance is limited to the authorization code and refresh token grants
+    - Place a break-glass role in every account (the management account included). Its trust condition is limited to the management account's break-glass IAM users and requires that they authenticated with MFA. Its permission is the AWS managed policy `AdministratorAccess`. This is an exception to decisions 8 and 10. It is because the work needed in an emergency cannot be enumerated in advance, and the exception is limited to the break-glass role
+    - Exempting member accounts' break-glass role from SCP denies is limited to denies that would block recovery (the deny on writing state; ADR-0602 decision 11) and the deny on requests outside the regions in use in an account being bootstrapped (because the writes of the bootstrap procedure reach outside the regions in use; organization-baseline/ADR-0101 decision 9), and the exemption is limited to the break-glass role's ARN. It is not exempted from the denies on stopping detection or the denies that protect audit logs and their keys. Emergency work does not need them, and exempting it would become a path by which the management account side makes its own records unreadable
+    - Sign-ins by break-glass IAM users and assumptions of the break-glass role are always notified as events that do not happen in normal times (the `ops-notification` Topic). Use of the management account's root and calls to `sts:AssumeRoot` are notified in the same way
+    - The management account's root and the centralized management of member accounts' root (`sts:AssumeRoot`) are kept as the last resort for when break-glass cannot be used. In the management account, the principals allowed `sts:AssumeRoot` are limited to the break-glass role and the `AdministratorAccess` permission set that denies `sts:AssumeRoot` with an unconditional Deny (SCPs do not apply to the management account, so the limit is made in IAM). The latter limit prevents mistakes; it is not a boundary (organization-baseline/ADR-0204)
 
-### 検証
+### Checking
 
-20. 上記のうち機械判定可能なものは、Policy Testのinvariantとして実装する。invariantを持たない安全性の主張を、保証として扱わない。
+20. Of the above, what can be judged mechanically is implemented as Policy Test invariants. A safety claim without an invariant is not treated as a guarantee.
 
-### IAM の付与の破棄
+### Destroying IAM attachments
 
-21. role に付けた managed policy は、role と policy の破棄と置換で、policy より先に外れる。付与1件ごとに、破棄で付与を外す resource（`aws_iam_role_policy_attachment`）を持たせ、付ける policy を参照させる。帯域外の付与を剥がす排他の resource（`aws_iam_role_policy_attachments_exclusive`）は、破棄で付与を外さない。そのため付与の持ち主にせず、同じ policy を載せて併用する。
+21. A managed policy attached to a role is detached before the policy when the role and policy are destroyed or replaced. Give each attachment a resource that removes the attachment on destruction (`aws_iam_role_policy_attachment`), and make it reference the policy it attaches. The exclusive resource that strips out-of-band attachments (`aws_iam_role_policy_attachments_exclusive`) does not remove attachments on destruction. Therefore it is not made the owner of attachments; it carries the same policies and is used alongside.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 安全な設定をopt-inとし、defaultはAWS / Provider既定に従う
+### Option A: Make safe settings opt-in, and follow the AWS / Provider defaults
 
-利用者の初期導入は容易だが、既定構成が安全でない状態になる。ADR-0101の前提と両立しない。
+Initial adoption is easy for users, but the default configuration is unsafe. It cannot coexist with the premise of ADR-0101.
 
-### 案B: 最小権限をIAMに限定して適用する
+### Option B: Apply least privilege only to IAM
 
-実装範囲は明確だが、ネットワークやresource policyの緩さによって境界が破れるため、実効的な保証にならない。
+The implementation scope is clear, but the boundary is broken by loose networks or resource policies, so it is not an effective guarantee.
 
-### 案C: 安全なdefaultを提供しつつ、policy JSONによる拡張を許容する
+### Option C: Provide safe defaults while allowing extension by policy JSON
 
-拡張要求へ即応できるが、拡張内容が検証対象外となり、最小権限であるかを機械判定できない。ADR-0204に該当する。
+It responds to extension requests immediately, but the content of the extension falls outside verification, and whether it is least privilege cannot be judged mechanically. It falls under ADR-0204.
 
-### 案D: KMS の鍵の Key Policy でアカウントへ `kms:*` を委任し、暗号操作を IAM で与える（決定12 に対して）
+### Option D: Delegate `kms:*` to the account in the KMS key's Key Policy and grant cryptographic operations by IAM (against decision 12)
 
-AWS の既定の Key Policy と、console が作る key users の文（`kms:CreateGrant` を `kms:GrantIsForAWSResource` で限る形）はこの形である。鍵を使える主体が、アカウントの IAM の Allow のどこからでも増え、鍵ごとの一覧が Key Policy に残らない。AWS の「Least-privilege permissions」も、`kms:*` の委任は IAM で更に絞るときに限るとし、Key Policy で principal を名指すことを挙げる。決定12 は後者を採り、前者からの逸脱として次を記録する（ADR-0207 (default-value-policy) 決定11）。
+AWS's default Key Policy and the key users statement the console creates (the form that limits `kms:CreateGrant` by `kms:GrantIsForAWSResource`) take this shape. The principals that can use the key grow from anywhere in the account's IAM Allows, and no per-key list remains in the Key Policy. AWS's "Least-privilege permissions" also limits delegating `kms:*` to cases where IAM narrows it further, and lists naming principals explicitly in the Key Policy as an option. Decision 12 takes the latter, and records the following as a deviation from the former (ADR-0207 (default-value-policy) decision 11).
 
-- どのユースケース上の制約によるか: ユースケースの制約に由来しない。repository-wide の原則である
-- 外れる対象: 既定の Key Policy の `kms:*` のアカウントへの委任、IAM で暗号操作を与える形
-- 理由: 鍵を使う主体を鍵ごとに Key Policy の1箇所で名指し、IAM の Allow や grant から鍵を使う経路を作らない
-- 影響: security は、IAM の Allow を足しても鍵を使えない。availability は、鍵を使う主体を足すたびに Key Policy の変更が要り、AWS のサービスが grant を要る消費者（RDS・ECR など）は `kms:CreateGrant` を `kms:ViaService` と `kms:GrantIsForAWSResource` で限った文を Key Policy に足す変更が要る。Key Policy は 32,768 文字が上限である。cost は変わらない
-- 代替案: 本案D
-- 見直し条件: 下の「見直し条件」
+- Which use case constraint it comes from: it does not come from a use case constraint. It is a repository-wide principle
+- What deviates: the default Key Policy's delegation of `kms:*` to the account, and the form that grants cryptographic operations by IAM
+- Reason: name the principals that use a key in one place, the Key Policy, per key, and create no path to use a key from IAM Allows or grants
+- Impact: for security, adding an IAM Allow does not make the key usable. For availability, every added principal that uses the key needs a Key Policy change, and consumers whose AWS service needs grants (RDS, ECR and the like) need a change that adds to the Key Policy a statement limiting `kms:CreateGrant` by `kms:ViaService` and `kms:GrantIsForAWSResource`. A Key Policy is limited to 32,768 characters. Cost does not change
+- Alternative: this Option D
+- Conditions for revisiting: "Conditions for revisiting" below
 
-### 案E: break-glass を提供せず、責務外とする（決定19 に対して）
+### Option E: Do not provide break-glass, and treat it as out of scope (against decision 19)
 
-長期の資格情報を増やさない。ただし本リポジトリが組織と Identity Center を作るので、組織の外の運用へ委ねる先が無い。残るのは管理アカウントの root と `sts:AssumeRoot` だけで、`sts:AssumeRoot` で行えるのは5つの task policy（root の資格情報の監査・削除、root のパスワードの作成、S3 の Bucket Policy と SQS の Queue Policy の解除）に限られ、アカウントを運用する権限にならない。AWS は root を root でしか行えない作業以外に使わないよう勧めている。
+It adds no long-term credentials. However, this repository creates the organization and Identity Center, so there is nowhere outside the organization to hand it to. What remains is only the management account's root and `sts:AssumeRoot`, and `sts:AssumeRoot` can perform only five task policies (auditing and deleting root credentials, creating the root password, and unlocking S3 Bucket Policies and SQS Queue Policies), which is not the permission to operate an account. AWS recommends not using root for anything other than the work only root can do.
 
-### 案F: break-glass の IAM user をセキュリティのアカウントに置く（決定19 に対して）
+### Option F: Place the break-glass IAM users in the security account (against decision 19)
 
-AWS Well-Architected の旧 Security Pillar（SEC10-BP05）が示した形である。2026-11-16 の改版の後の Framework は、専用の非常用アカウントを置くことを勧める（FND05-BP02）。ただし本リポジトリでは、検知を調べる日常の作業をセキュリティのアカウントで行う（ADR-0604 決定1）。そこへ全アカウントへ届く経路を置くと、日常の出入りがあるアカウントを抜かれた被害が組織全体へ広がる。
+This is the shape the former Security Pillar of AWS Well-Architected (SEC10-BP05) showed. The Framework after the 2026-11-16 revision recommends a dedicated emergency account (FND05-BP02). However, in this repository the daily work of investigating detections happens in the security account (ADR-0604 decision 1). Placing a path that reaches all accounts there spreads the damage of compromising an account with daily traffic to the whole organization.
 
-### 案G: 専用の非常用アカウントへ、外部 IdP から SAML で直接入る（決定19 に対して）
+### Option G: Enter a dedicated emergency account directly from an external IdP by SAML (against decision 19)
 
-IAM Identity Center の文書の手順である。外部 IdP を前提とし、Identity Center の directory を使う構成では成り立たない。外部 IdP の障害には効かない。アカウントが1つ増える。
+This is the procedure in the IAM Identity Center documentation. It assumes an external IdP and does not work in a configuration that uses the Identity Center directory. It does not help against a failure of the external IdP. It adds one account.
 
-### 案H: 人の permission set も customer managed policy で列挙する（決定10 の例外に対して）
+### Option H: Enumerate people's permission sets with customer managed policies too (against the exception in decision 10)
 
-決定10 の原則どおりで、許す Action が本リポジトリの宣言に揃う。ただし、調べる作業に要る読み取りは AWS の全サービスに及び、列挙は数千の Action になる。サービスが増えるたびに追随の変更が要り、漏れは「見えない」故障として現れる。組織の管理者の権限は列挙しても実質 `*` になり、決定8 と正面から当たる。
+It follows the principle of decision 10, and the allowed Actions line up with this repository's declarations. However, the reads needed for investigation span all AWS services, and the enumeration runs to thousands of Actions. Every added service needs a follow-up change, and omissions show up as "cannot see" failures. The permissions of the organization's administrators are effectively `*` even when enumerated, and collide head-on with decision 8.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: opt-in | 案B: IAM限定 | 案C: JSON拡張可 | 採用案: 全面default |
+| Axis | Option A: opt-in | Option B: IAM only | Option C: JSON extension allowed | Adopted: default everywhere |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 中（境界が破れる） | 低 | 高 |
-| Testability | 中 | 中 | 低 | 高（invariant化） |
-| Contract Clarity | 中 | 中 | 低 | 高 |
-| Type Safety | 中 | 中 | 低 | 高 |
-| Cognitive Load | 高 | 中 | 高 | 低 |
-| 拡張の即応性 | 高 | 中 | 高 | 低（意図的） |
+| Security | Low | Medium (boundary breaks) | Low | High |
+| Testability | Medium | Medium | Low | High (made into invariants) |
+| Contract Clarity | Medium | Medium | Low | High |
+| Type Safety | Medium | Medium | Low | High |
+| Cognitive Load | High | Medium | High | Low |
+| Responsiveness to extension | High | Medium | High | Low (deliberate) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 任意のIAM policyおよびネットワークルールを追加できること
-- 既定でcross-account accessを利用できること
-- 人の到達経路を SSO の1本に限ること（break-glass の2つの IAM user が例外として残る）
-- 権限拡張の即時対応
+- Being able to add arbitrary IAM policies and network rules
+- Being able to use cross-account access by default
+- Limiting the path by which people reach the accounts to SSO alone (the two break-glass IAM users remain as the exception)
+- Immediate response to permission extensions
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: boilerplateが生成する権限・通信経路が、意味論的な入力から導出された集合に一致すること
-- 保証すること: break-glass の経路の形（IAM user の数と資格情報の種類、role の信頼条件、決定8・10 の例外の範囲、SCP からの除外の範囲、通知の経路）が宣言どおりであること
-- 保証すること: 人の permission set に付く AWS managed policy が、設計記録の一覧に載ったものだけであること。組織の管理者の permission set が管理アカウントにだけ、ユーザーへ直接割り当てられていること
-- 保証しないこと: boilerplate外部で付与された権限、および利用者アカウント側のIAM運用
-- 保証すること: role への managed policy の付与（`aws_iam_role_policy_attachment`）が、同じ module の `aws_iam_policy` を参照するか、AWS managed policy の ARN を付けること（決定21）。参照が欠けると、破棄と置換で policy の削除が付け外しより先に走り、削除が失敗する
-- 保証しないこと: 人の permission set に付く AWS managed policy の中身。AWS が改訂すると、宣言を変えずに人の権限が変わる
-- 保証しないこと: break-glass のパスワードと MFA の保管。メンテナが1人の間は、パスワードと MFA を別の人に分けて持てない（AWS は管理アカウントの root について、1人が両方を持たないことを勧めている）。break-glass で実際に入れること（MFA が要るので自動では確かめられない。人が定期的に試す）。FIDO の MFA のうち、物理のセキュリティキーか、同期されないパスキーか、同期されるパスキーか（API で見分けられない）
+- Guaranteed: the permissions and traffic paths the boilerplate generates match the set derived from the semantic input
+- Guaranteed: the shape of the break-glass path (the number of IAM users and their kinds of credentials, the role's trust condition, the range of the exception to decisions 8 and 10, the range of the SCP exemption, the notification path) is as declared
+- Guaranteed: the AWS managed policies attached to people's permission sets are only those in the design record's list. The organization administrators' permission set is assigned only in the management account and directly to users
+- Not guaranteed: permissions granted outside the boilerplate, and IAM operations on the user's account side
+- Guaranteed: a managed policy attachment to a role (`aws_iam_role_policy_attachment`) either references an `aws_iam_policy` in the same module or attaches an AWS managed policy ARN (decision 21). Without the reference, on destruction and replacement the policy deletion runs before the detachment, and the deletion fails
+- Not guaranteed: the contents of the AWS managed policies attached to people's permission sets. When AWS revises them, people's permissions change without the declaration changing
+- Not guaranteed: the storage of the break-glass password and MFA. While there is a single maintainer, the password and MFA cannot be held by separate people (for the management account's root, AWS recommends that no one person holds both). That break-glass actually gets in (MFA is required, so it cannot be confirmed automatically; a person tries it periodically). Which kind of FIDO MFA is used: a physical security key, a non-synced passkey, or a synced passkey (the API cannot distinguish them)
 
-## 検証方法
+## Verification
 
-- Policy Test（必須）: 以下をinvariantとして検証する。
-  - policy document の Allow の statement に Action wildcard が存在しないこと
-  - Resource wildcard が、許可リストに登録されたaction以外で使用されていないこと。同じ範囲を与える `NotResource` の Allow が無いこと。許可リストに、使われていない action が残っていないこと
-  - `0.0.0.0/0` と `::/0` からのingressが、インターネット公開点として宣言されたresource以外に存在しないこと
-  - 意味論的権限指定から生成されたActionの集合が、期待集合と完全一致すること
-  - 決定11 の例外表または但し書きへの適合を検証するときは、対象の role・policy・boundary と、その Allow が許す Action・Resource・Condition の組を特定する。生成された policy document の組を、該当する行が認める組と照合する。ある行の検査結果から、検査対象に含まれない文またはほかの行の適合を結論しない。
-  - KMS Key Policy のアカウントへの委任に暗号操作と `kms:CreateGrant` が無いこと。identity-based policy（role・user・group の inline policy と customer managed policy）の Allow に KMS の暗号操作と `kms:CreateGrant` が無いこと
-  - break-glass の IAM user がちょうど2つで、Terraform がアクセスキーと login profile を持たないこと。IAM user の Allow が break-glass の role の `sts:AssumeRole` と自身の MFA・パスワードの管理に限られ、長期の資格情報の作成（`iam:CreateAccessKey`・`iam:CreateServiceSpecificCredential`・`iam:UploadSSHPublicKey`・`iam:UploadSigningCertificate`）を、条件なしで全 Resource について Deny していること
-    - 決定19 の `aws login` のために、IAM user の Allow に、加えて `oauth2/public-client/localhost` の Resource だけに限った `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` が在ってよく、`signin:CreateOAuth2Token` の Allow が grant を authorization code と refresh token に限ること。ほかの Resource とほかの `signin:` の Action を許さないこと
-  - break-glass の role の信頼条件が、break-glass の IAM user の ARN と `aws:MultiFactorAuthPresent` を要求すること
-  - 決定8・10 の例外（`AdministratorAccess`）が break-glass の role にだけ付いていること
-  - SCP の除外が、回復を妨げる拒否についての break-glass の role の ARN に限られること
-  - 管理アカウントで `sts:AssumeRoot` を許す主体が break-glass の role に限られ、`AdministratorAccess` の permission set が `sts:AssumeRoot` を条件なしで Deny すること
-  - permission set に付く AWS managed policy が、設計記録の一覧（permission set ごとの許可リスト）に一致すること。一覧に無い policy の attachment が無いこと、一覧に使われていない項目が残っていないこと
-  - `AdministratorAccess` を付ける permission set の割当が、管理アカウントだけ、かつ `principal_type = "USER"` だけであること。メンバーアカウントへの割当に、`AdministratorAccess` を付けた permission set が無いこと
-  - 排他の resource（`aws_iam_role_policy_attachments_exclusive`）が載せる policy ごとに、同じ role への attachment がちょうど1つ在ること。排他の resource に載らない attachment が無いこと（決定21。`plan.iam_role_attachment_pairing`、`PLAN-ATTACH-*`）
-- Security（ADR-0501 決定6 の道具）: 暗号化・public access block・secure transport 等の Secure by Default の設定が有効であること。道具の既定ルールが本リポジトリの書き方を検出しない設定は、ADR-0402 決定6 の表の下の文により Policy Test が持つ。
-- Unit Test: 権限語彙と入力の組合せに対する導出結果を検証する。
-- 人の手順: break-glass で実際にサインインして role を引き受けることを定期的に試す。通知の確かめは、通知の経路（#610）を配線する変更が足す。手順と頻度は `organization-baseline` の README の検証方法が持つ。
-- Static Analysis（Conftest、HCL のソース。`conftest/hcl/layer/` の `LY309`）: `aws_iam_role_policy_attachment` の `policy_arn` が、`local` と `each` を辿った先で同じ module の `aws_iam_policy` だけを参照するか、partition の部分だけを `data.aws_partition` から組む AWS managed policy の ARN であること（決定21）。Policy Test の入力は構成を持たないので、参照は HCL のソースで見る
-- Static Analysis: policy JSONを受け取るvariableが存在しないことを検査する（ADR-0204と共通）。
+- Policy Test (required): verify the following as invariants.
+  - No Action wildcard exists in an Allow statement of a policy document
+  - Resource wildcards are not used except for actions registered in the allowlist. No `NotResource` Allow grants the same range. No unused action remains in the allowlist
+  - Ingress from `0.0.0.0/0` and `::/0` does not exist except on resources declared as internet-facing points
+  - The set of Actions generated from the semantic permission specification exactly matches the expected set
+  - When verifying conformance to decision 11's exception table or provisos, identify the target role, policy or boundary, and the combinations of Action, Resource and Condition its Allows permit. Compare the combinations of the generated policy document with the combinations the matching row allows. Do not conclude the conformance of statements outside the checked target, or of other rows, from one row's check result.
+  - The KMS Key Policy's delegation to the account has no cryptographic operations and no `kms:CreateGrant`. The Allows of identity-based policies (the inline policies of roles, users and groups, and customer managed policies) have no KMS cryptographic operations and no `kms:CreateGrant`
+  - There are exactly two break-glass IAM users, and Terraform holds no access keys or login profiles for them. The IAM users' Allows are limited to `sts:AssumeRole` on the break-glass role and managing their own MFA and password, and creating long-term credentials (`iam:CreateAccessKey`, `iam:CreateServiceSpecificCredential`, `iam:UploadSSHPublicKey`, `iam:UploadSigningCertificate`) is Denied unconditionally on all Resources
+    - For decision 19's `aws login`, the IAM users' Allows may additionally have `signin:AuthorizeOAuth2Access` and `signin:CreateOAuth2Token` limited to the `oauth2/public-client/localhost` Resource only, and the `signin:CreateOAuth2Token` Allow limits the grants to authorization code and refresh token. No other Resource and no other `signin:` Action are allowed
+  - The break-glass role's trust condition requires the break-glass IAM users' ARNs and `aws:MultiFactorAuthPresent`
+  - The exception to decisions 8 and 10 (`AdministratorAccess`) is attached only to the break-glass role
+  - The SCP exemption is limited to the break-glass role's ARN, for the denies that would block recovery
+  - In the management account, the principals allowed `sts:AssumeRoot` are limited to the break-glass role, and the `AdministratorAccess` permission set Denies `sts:AssumeRoot` unconditionally
+  - The AWS managed policies attached to permission sets match the design record's list (an allowlist per permission set). No attachment of a policy outside the list exists, and no unused entry remains in the list
+  - The assignments of the permission set that carries `AdministratorAccess` are only in the management account and only `principal_type = "USER"`. No assignment to a member account uses a permission set carrying `AdministratorAccess`
+  - For each policy the exclusive resource (`aws_iam_role_policy_attachments_exclusive`) carries, exactly one attachment to the same role exists. No attachment exists that the exclusive resource does not carry (decision 21; `plan.iam_role_attachment_pairing`, `PLAN-ATTACH-*`)
+- Security (the tools of ADR-0501 decision 6): Secure by Default settings such as encryption, public access block and secure transport are enabled. Settings whose detection the tools' default rules miss in the way this repository writes them are held by Policy Tests, per the text under the table in ADR-0402 decision 6.
+- Unit Test: verify the derived results for combinations of permission vocabulary and input.
+- Human procedure: periodically try actually signing in with break-glass and assuming the role. Confirming the notification is added by the change that wires the notification path (#610). The procedure and frequency are held by the Verification of the `organization-baseline` README.
+- Static Analysis (Conftest, on HCL source; `LY309` in `conftest/hcl/layer/`): the `policy_arn` of `aws_iam_role_policy_attachment`, after following `local` and `each`, references only an `aws_iam_policy` in the same module, or is an AWS managed policy ARN that builds only the partition part from `data.aws_partition` (decision 21). The Policy Test input has no configuration, so the reference is checked in the HCL source
+- Static Analysis: check that no variable accepts policy JSON (shared with ADR-0204).
 
-## 影響
+## Consequences
 
-- 権限語彙の拡張は、Policy Testの期待集合の更新を伴う。
-- 意図した通信のみが成立し、意図しない通信が拒否されることは、実環境で検証しない（ADR-0401 決定5）。Policy Test が見るのは plan の上の policy の文書であり、実際の要求が拒まれることではない。
-- 利用者が必要とする権限がboilerplateの語彙に存在しない場合、ADR-0102 決定5の3択で判断される。
+- Extending the permission vocabulary comes with updating the Policy Test's expected set.
+- That only intended traffic succeeds and unintended traffic is denied is not verified in a real environment (ADR-0401 decision 5). What the Policy Test looks at is the policy document in the plan, not whether actual requests are denied.
+- When a permission a user needs does not exist in the boilerplate's vocabulary, it is judged by the three-way choice of ADR-0102 decision 5.
 
-## 見直し条件
+## Conditions for revisiting
 
-- AWS側にresource-level権限が追加され、Resource wildcardの許容箇所が解消できるようになった場合
-- cross-accountを必要とするユースケースが複数発生した場合
-- 意味論的な権限語彙では表現できない権限要求が反復した場合
-- IAM Access Analyzer で、人の permission set が実際に使う Action が十分に集まった場合（customer managed policy へ絞る）。AWS managed policy の改訂で、人の権限が意図せず広がった場合
-- メンテナが2人以上になった場合（パスワードと MFA を分けて持つ形、IAM user を人ごとに名付ける形）。外部 IdP を identity source にした場合（案G の再評価）。AWS が Identity Center から独立した緊急の到達の仕組みを提供した場合
-- IAM で暗号操作を与えないと成り立たない利用者（Key Policy で名指せない主体）が現れた場合。1つの鍵の Key Policy が名指す主体と文で 32,768 文字の上限に近づいた場合。grant を要るサービスの消費者が、Key Policy の文の追加では成り立たなかった場合
+- When AWS adds resource-level permissions and the places where Resource wildcards are allowed can be removed
+- When several use cases that need cross-account access arise
+- When permission requests that the semantic permission vocabulary cannot express recur
+- When IAM Access Analyzer has collected enough of the Actions that people's permission sets actually use (narrow to customer managed policies). When a revision of an AWS managed policy unintentionally widens people's permissions
+- When there are two or more maintainers (the shape where the password and MFA are held separately, and IAM users are named per person). When an external IdP becomes the identity source (re-evaluate Option G). When AWS provides an emergency access mechanism independent of Identity Center
+- When a user appears that cannot work without being granted cryptographic operations by IAM (a principal a Key Policy cannot name). When the principals and statements one key's Key Policy names approach the 32,768-character limit. When a consumer of a service that needs grants could not be served by adding a statement to the Key Policy

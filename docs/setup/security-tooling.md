@@ -140,7 +140,7 @@ make setup-security-tooling-retired-regions-check PROFILE=<security の profile>
 
 Do this with the security account's credentials after the promotion apply that sets the finding export destination on the security workload root, and before alarms or audits (security-tooling/ADR-0104). Before setting the export destination, confirm with the log-archive read-only profile that the GuardDuty receiving Bucket and folders exist in the log-archive workload root (both are readable, not 404). Also read that the receiving Bucket's Bucket Policy (`aws s3api get-bucket-policy`) has the two GuardDuty Allow statements `AWSGuardDutyGetBucketLocation` and `AWSGuardDutyWrite`, that the Resource of `AWSGuardDutyGetBucketLocation` is the receiving Bucket's ARN and the Resource of `AWSGuardDutyWrite` is that ARN with `/*` appended, and that the filter prefix of the replication rule (`aws s3api get-bucket-replication`) is `AWSLogs/<security-account>/GuardDuty/` (audit-evidence/ADR-0102 decision 2, ADR-0106 decision 3). After retrying the creation of the export destination, whether or not it succeeded, record with the log-archive read-only profile the number of versions (`aws s3api list-object-versions`) of the object whose key is exactly `AWSLogs/` in the receiving Bucket, and the size of each version. If there are no versions, record 0 (the verification method of audit-evidence/ADR-0106).
 
-In the organization used to develop this repository, do not place the export destination while the enablement policy stops GuardDuty. `export-check` makes the absence of an export destination in every used region its condition for `✅`. The order for restoring it is owned by "このリポジトリの運用" in [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md). <!-- sample:line -->
+In the organization used to develop this repository, do not place the export destination while the enablement policy stops GuardDuty. `export-check` makes the absence of an export destination in every used region its condition for `✅`. The order for restoring it is owned by "How this repository operates" in [security-tooling/ADR-0104](../../usecases/security-tooling/docs/adr/0104-guardduty-finding-export.md). <!-- sample:line -->
 
 ```sh
 aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/<region>/
@@ -160,7 +160,7 @@ make setup-security-tooling-export-check PROFILE=<security の profile>
 
 ### 3.7 Add existing member accounts as Macie members
 
-Do this once, after the promotion apply that sets Macie on the security workload root (security-tooling/ADR-0403). The organization configuration `autoEnable` enables only accounts that newly join the organization, and does not make existing accounts members (Macie User Guide). Terraform does not own the members ([security-tooling README](../../usecases/security-tooling/README.md#macie-のメンバーを入口で足す理由)).
+Do this once, after the promotion apply that sets Macie on the security workload root (security-tooling/ADR-0403). The organization configuration `autoEnable` enables only accounts that newly join the organization, and does not make existing accounts members (Macie User Guide). Terraform does not own the members ([security-tooling README](../../usecases/security-tooling/README.md#why-macie-members-are-added-through-an-entry-point)).
 
 Prerequisites:
 
@@ -227,7 +227,7 @@ make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
 
 ### 3.11 Confirm the Security Hub CSPM cost
 
-Do this before deciding whether to enable Security Hub CSPM standards across the organization ([README](../../usecases/security-tooling/README.md#security-hub-cspm-の標準を有効にするか)). Do it by reading only.
+Do this before deciding whether to enable Security Hub CSPM standards across the organization ([README](../../usecases/security-tooling/README.md#whether-to-enable-security-hub-cspm-standards)). Do it by reading only.
 
 1. For each used region of the security account, read the enabled standards with `aws securityhub get-enabled-standards`.
 2. For the same account and each region, read Usage in the Security Hub CSPM console. It shows the number of security checks and findings and the remaining free trial period (Security Hub User Guide). The values cover only that account and region.

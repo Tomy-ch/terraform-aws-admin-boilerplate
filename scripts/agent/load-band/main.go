@@ -42,15 +42,28 @@ type check struct {
 	jobs bool
 }
 
+// 任せる先の、.github/settings/checks.json の検査の名前。
+const (
+	ciGoTest         = "go-test"
+	ciTerraformGates = "terraform-gates"
+	ciInfraCodeGate  = "infra-code-gate"
+)
+
+// gate の検査の名前のうち、同じ名前の make の target を起動するもの。
+const (
+	targetGoTest        = "go-test"
+	targetInfraCodeGate = "infra-code-gate"
+)
+
 // checks は、.lefthook.yaml の pre-commit が gate 越しにする検査。
 var checks = map[string]check{
-	"go-test":              {goals: []string{"go-test"}, ci: "go-test"},
-	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: "terraform-gates", jobs: true},
-	"tf-lint":              {goals: []string{"tf-lint"}, ci: "terraform-gates"},
-	"infra-code-gate":      {goals: []string{"-k", "infra-code-gate"}, ci: "infra-code-gate"},
-	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: "terraform-gates"},
-	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: "terraform-gates"},
-	"root-check":           {goals: []string{"-k", "root-check"}, ci: "terraform-gates"},
+	targetGoTest:           {goals: []string{targetGoTest}, ci: ciGoTest},
+	"tf-validate-test":     {goals: []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected"}, ci: ciTerraformGates, jobs: true},
+	"tf-lint":              {goals: []string{"tf-lint"}, ci: ciTerraformGates},
+	targetInfraCodeGate:    {goals: []string{"-k", targetInfraCodeGate}, ci: ciInfraCodeGate},
+	"resource-order-check": {goals: []string{"-k", "resource-order-check"}, ci: ciTerraformGates},
+	"layer-check":          {goals: []string{"-k", "layer-check"}, ci: ciTerraformGates},
+	"root-check":           {goals: []string{"-k", "root-check"}, ci: ciTerraformGates},
 }
 
 // deps は、run が外界から受け取るもの。
@@ -163,59 +176,10 @@ func gate(args []string, d deps) error {
 
 	switch b {
 	case bandDefer:
-		// 任せるのは、この commit の変更で PR の CI がその検査を走らせるときだけ。CI の paths の外の変更を
-		// 任せると、どこでも検査されない。
-		files, err := d.staged()
-		if err != nil {
-			if err := printLines(d.out, fmt.Sprintf("load-band: commit する変更を読めないので、負荷が高くても %s を手元で実行します", name),
-				reasonLine(b, m, 0)+" staged=unknown("+err.Error()+")"); err != nil {
-				return err
-			}
-
-			return d.runChild(*makeBin, goals)
-		}
-
-		// 宣言そのものが動く commit では、CI は base の宣言で選び、手元は動いた宣言で照らすので、食い違う。
-		if slices.Contains(files, checksdecl.File) {
-			if err := printLines(d.out, fmt.Sprintf("load-band: この commit は %s を変えるので、負荷が高くても %s を手元で実行します", checksdecl.File, name),
-				reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files))); err != nil {
-				return err
-			}
-
-			return d.runChild(*makeBin, goals)
-		}
-
-		covered, wf, err := ciCovers(d.index, c.ci, files)
-		if err != nil {
-			return err
-		}
-
-		if !covered {
-			if err := printLines(d.out, fmt.Sprintf("load-band: この commit の変更は CI（%s）の対象外なので、負荷が高くても %s を手元で実行します", wf, name),
-				reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files))); err != nil {
-				return err
-			}
-
-			return d.runChild(*makeBin, goals)
-		}
-
-		return printLines(d.out,
-			fmt.Sprintf("load-band: %s を CI（%s）に任せました。手元では実行していません", name, wf),
-			reasonLine(b, m, 0)+" staged="+strconv.Itoa(len(files)))
+		return deferOrRun(name, c, *makeBin, goals, b, m, d)
 	case bandLimited:
-		jobs := 0
-		// 呼び出し元が TF_GATES_JOBS を決めているなら、それを上書きしない。
-		if v, set := d.lookupEnv("TF_GATES_JOBS"); c.jobs && (!set || v == "") {
-			jobs = jobsFor(m.cpus, activeOrUnknown(m))
-			goals = append(goals, "TF_GATES_JOBS="+strconv.Itoa(jobs))
-		}
-
-		head := fmt.Sprintf("load-band: %s を手元で実行します（負荷は高いが、この検査の並列度は変えません）", name)
-		if jobs > 0 {
-			head = fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を %d に絞ります）", name, jobs)
-		}
-
-		if err := printLines(d.out, head, reasonLine(b, m, jobs)); err != nil {
+		var err error
+		if goals, err = limitGoals(name, c, goals, m, d); err != nil {
 			return err
 		}
 	default:
@@ -225,6 +189,28 @@ func gate(args []string, d deps) error {
 	}
 
 	return d.runChild(*makeBin, goals)
+}
+
+// limitGoals は、limited の帯で起動の前の2行を書き、子へ渡す goals を返します。並列度のつまみを持つ検査には
+// TF_GATES_JOBS を足す。
+func limitGoals(name string, c check, goals []string, m measurement, d deps) ([]string, error) {
+	jobs := 0
+	// 呼び出し元が TF_GATES_JOBS を決めているなら、それを上書きしない。
+	if v, set := d.lookupEnv("TF_GATES_JOBS"); c.jobs && (!set || v == "") {
+		jobs = jobsFor(m.cpus, activeOrUnknown(m))
+		goals = append(goals, "TF_GATES_JOBS="+strconv.Itoa(jobs))
+	}
+
+	head := fmt.Sprintf("load-band: %s を手元で実行します（負荷は高いが、この検査の並列度は変えません）", name)
+	if jobs > 0 {
+		head = fmt.Sprintf("load-band: %s を手元で実行します（負荷が高いので並列度を %d に絞ります）", name, jobs)
+	}
+
+	if err := printLines(d.out, head, reasonLine(bandLimited, m, jobs)); err != nil {
+		return nil, err
+	}
+
+	return goals, nil
 }
 
 // measure は、帯を決める入力を集めます。worktree の数は制限の帯の並列度にだけ使う。
@@ -243,6 +229,53 @@ func activeOrUnknown(m measurement) int {
 	}
 
 	return m.active
+}
+
+// deferOrRun は、defer の帯で、検査を CI に任せるか手元で起動します。任せるのは、この commit の変更で PR の CI が
+// その検査を走らせるときだけ。CI の paths の外の変更を任せると、どこでも検査されない。
+func deferOrRun(name string, c check, makeBin string, goals []string, b band, m measurement, d deps) error {
+	files, err := d.staged()
+	if err != nil {
+		if err := printLines(d.out, fmt.Sprintf("load-band: commit する変更を読めないので、負荷が高くても %s を手元で実行します", name),
+			reasonLine(b, m, 0)+" staged=unknown("+err.Error()+")"); err != nil {
+			return err
+		}
+
+		return d.runChild(makeBin, goals)
+	}
+
+	// 宣言そのものが動く commit では、CI は base の宣言で選び、手元は動いた宣言で照らすので、食い違う。
+	if slices.Contains(files, checksdecl.File) {
+		if err := printLines(d.out, fmt.Sprintf("load-band: この commit は %s を変えるので、負荷が高くても %s を手元で実行します", checksdecl.File, name),
+			stagedReason(b, m, files)); err != nil {
+			return err
+		}
+
+		return d.runChild(makeBin, goals)
+	}
+
+	covered, wf, err := ciCovers(d.index, c.ci, files)
+	if err != nil {
+		return err
+	}
+
+	if !covered {
+		if err := printLines(d.out, fmt.Sprintf("load-band: この commit の変更は CI（%s）の対象外なので、負荷が高くても %s を手元で実行します", wf, name),
+			stagedReason(b, m, files)); err != nil {
+			return err
+		}
+
+		return d.runChild(makeBin, goals)
+	}
+
+	return printLines(d.out,
+		fmt.Sprintf("load-band: %s を CI（%s）に任せました。手元では実行していません", name, wf),
+		stagedReason(b, m, files))
+}
+
+// stagedReason は、根拠の行に、commit する変更の件数を添えます。
+func stagedReason(b band, m measurement, files []string) string {
+	return reasonLine(b, m, 0) + " staged=" + strconv.Itoa(len(files))
 }
 
 // reasonLine は、帯を決めた入力と閾値を key=value で並べた根拠の行を返します。jobs が 0 なら並列度を

@@ -1,55 +1,55 @@
 # default-regions
 
-partition ごとの、AWS が既定で有効とするリージョン（opt-in でないもの）の集合を出力する一般 module（ADR-0102 決定12、[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)）。resource と provider を持たない。リージョンごとの安全側の設定を置く usecase と、それを apply する CI の role の権限が、同じ集合を読む。使うリージョン（呼ぶ側の provider のリージョンと us-east-1）の集合も出す。
+A general module that outputs, per partition, the set of Regions AWS enables by default (those that are not opt-in) (ADR-0102 decision 12, [ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md)). It has no resources and no provider. The use cases that place safe-side per-Region settings, and the permissions of the CI role that applies them, read the same set. It also outputs the set of used Regions (the caller's provider Region and us-east-1).
 
-## 持つもの
+## What it owns
 
-| 出力 | 値 | 使う側 |
+| Output | Value | Consumers |
 | --- | --- | --- |
-| `by_partition` | partition を key にした、既定で有効なリージョンの set。`aws` の17だけを持つ | `account-baseline`（Config の記録の外のリージョンごとの設定の `for_each` と `region = each.key`）、`deployment-identity`（CI の role の `aws:RequestedRegion` の Deny と `ec2:Region` の条件）、`organization-baseline`（対応する partition の確かめ）、`audit-evidence`（GuardDuty の書き出しのリージョンが opt-in でないことの確かめ） |
-| `used_by_partition` | partition を key にした、使うリージョン（入力 `home_region` と us-east-1）の set。`aws` だけを持つ | `organization-baseline`（`deny-enable-region` の `DenyUnusedRegions` の `aws:RequestedRegion`、`organization_admin` の Deny、委任管理者の指定）、`account-baseline`（Config の記録）、`security-tooling`（GuardDuty の finding の書き出し先の `for_each`） |
+| `by_partition` | A set of default-enabled Regions keyed by partition. It holds only the 17 of `aws` | `account-baseline` (`for_each` and `region = each.key` of the per-Region settings outside Config recording), `deployment-identity` (the `aws:RequestedRegion` Deny and the `ec2:Region` condition of the CI role), `organization-baseline` (the check of the supported partition), `audit-evidence` (the check that the GuardDuty export Region is not opt-in) |
+| `used_by_partition` | A set of used Regions (the input `home_region` and us-east-1) keyed by partition. It holds only `aws` | `organization-baseline` (`aws:RequestedRegion` of `DenyUnusedRegions` in `deny-enable-region`, the Deny of `organization_admin`, the delegated administrator designation), `account-baseline` (Config recording), `security-tooling` (`for_each` of the GuardDuty finding export destinations) |
 
-入力は `home_region`（必須。呼ぶ側の provider のリージョン。`data.aws_region` の値を渡す）だけで、集合そのものは入力にしない。`make egress-check` は、`home_region` に渡した `data.aws_region.<name>.region` を root の aws の provider の region として解く
+The only input is `home_region` (required. The caller's provider Region. Pass the value of `data.aws_region`). The set itself is not an input. `make egress-check` resolves the `data.aws_region.<name>.region` passed to `home_region` as the region of the root's aws provider.
 
-既定で有効なリージョンは、2019年3月20日より前に提供されたもので、無効にできない（AWS Account Management Reference Guide「Enable or disable AWS Regions in your account」）。集合は増えも減りもしないので、literal で持つ。
+Default-enabled Regions are those launched before March 20, 2019, and they cannot be disabled (AWS Account Management Reference Guide "Enable or disable AWS Regions in your account"). The set neither grows nor shrinks, so it is held as a literal.
 
-## 持たないもの
+## What it does not own
 
-- `aws` の外の partition の集合。key を置かないので、読む usecase は plan を止めるか、文を置かない（ADR-0209 決定2・4）
-- opt-in のリージョン（ADR-0209 の意図的に捨てるもの）
-- 利用者の入力。集合を入力にしない（ADR-0204 決定2、ADR-0208 決定3）。`home_region` は利用者の入力ではなく、呼ぶ側の provider のリージョンである
+- Sets for partitions other than `aws`. No key is placed, so a reading use case stops the plan or places no statement (ADR-0209 decisions 2 and 4)
+- Opt-in Regions (what ADR-0209 deliberately discards)
+- User input. The set is not an input (ADR-0204 decision 2, ADR-0208 decision 3). `home_region` is not user input; it is the caller's provider Region
 
-## 写し
+## Copies
 
-Terraform を読まない道具のための写しは次の3つに限る（ADR-0209 決定6）。
+Copies for tools that do not read Terraform are limited to the following three (ADR-0209 decision 6).
 
-- `conftest/plan/decl.json` の `default_regions.aws`: account-baseline の reference の plan のリージョンとずれると `PLAN-ACB-01` が、CI の role の Deny（使うリージョンに限る service の外の Action）とずれると `PLAN-REGION-02` が落とす
-- `conftest/plan/decl.json` の `organization_baseline.unused_regions.used_regions`: 使うリージョン（`used_by_partition`）の写し。SCP と Inspector の policy のリージョン（`PLAN-ORG-*`）、account-baseline の Config の型のリージョン（`PLAN-ACB-01`）、CI の role の Deny のうち使うリージョンに限る service の Action のもの（`PLAN-REGION-02`）とずれると落ちる
-- `.github/egress.toml` の `region_set`: 集合に置く root を実行する job を宣言する変更が足す。置く region と宛先の region がずれると `make egress-check` が落とす
+- `default_regions.aws` in `conftest/plan/decl.json`: `PLAN-ACB-01` fails when it drifts from the Regions of the account-baseline reference plan, and `PLAN-REGION-02` fails when it drifts from the CI role's Deny (Actions outside the services limited to used Regions)
+- `organization_baseline.unused_regions.used_regions` in `conftest/plan/decl.json`: a copy of the used Regions (`used_by_partition`). It fails when it drifts from the Regions of the SCP and the Inspector policy (`PLAN-ORG-*`), the Regions of the Config types in account-baseline (`PLAN-ACB-01`), or the part of the CI role's Deny covering Actions of services limited to used Regions (`PLAN-REGION-02`)
+- `region_set` in `.github/egress.toml`: the change that declares a job running a root placed on the set adds it. `make egress-check` fails when the placed region and the destination region drift
 
-## 保証しないもの
+## What it does not guarantee
 
-- 集合が AWS の定義と一致すること。`tests/contract.tftest.hcl` は、テストに書いた17のリージョンとの完全一致を見るので、AWS の定義が変わってもテストは落ちない
-- usecase が、この module を呼ばずに同じ集合を literal で書くことを拒むこと。レビューだけが見る
+- That the set matches the AWS definition. `tests/contract.tftest.hcl` checks exact equality with the 17 Regions written in the test, so the test does not fail when the AWS definition changes
+- That a use case is refused when it writes the same set as a literal without calling this module. Only review checks this
 
-## 版
+## Versions
 
-- Terraform は `>= 1.6.0, < 2.0.0`。provider を持たない。下限はテストが使う `expect_failures` の要求である（`terraform test` の 1.6.0 から）
+- Terraform is `>= 1.6.0, < 2.0.0`. It has no provider. The lower bound is required by `expect_failures`, which the tests use (`terraform test` from 1.6.0)
 
-## 公式実装の参照（ADR-0206 決定7・8）
+## Official implementation reference (ADR-0206 decisions 7 and 8)
 
-参照日: 2026-11-25
+Reference date: 2026-11-25
 
-- 参照した一次資料: AWS Account Management Reference Guide「Enable or disable AWS Regions in your account」（既定で有効な17のリージョンの表と、opt-in のリージョンの表）
-- AWS / HashiCorp が publisher の、リージョンの集合を持つ Registry module は探していない。集合は AWS の定義の写しで、機構を持たないためである
-- AWS Provider v6.70.0: この module は provider を持たず、Provider の文書から取った知見は無い。集合を使う usecase（`account-baseline`・`deployment-identity`）が `for_each` と `region` の引数で使う版である
+- Primary source consulted: AWS Account Management Reference Guide "Enable or disable AWS Regions in your account" (the table of the 17 default-enabled Regions and the table of opt-in Regions)
+- Registry modules holding a set of Regions with AWS / HashiCorp as publisher were not searched for. The set is a copy of the AWS definition and has no mechanism
+- AWS Provider v6.70.0: this module has no provider, and no findings were taken from the Provider documentation. It is the version with which the use cases that use the set (`account-baseline`, `deployment-identity`) use the `for_each` and `region` arguments
 
-採用した知見:
+Adopted findings:
 
-- 集合は、2019年3月20日より前に提供された、既定で有効なリージョンとする。無効にできないので、どのアカウントでも有効である（同ガイド）
-- 集合は増えも減りもしないので、literal で持つ
+- The set is the default-enabled Regions launched before March 20, 2019. They cannot be disabled, so they are enabled in every account (same guide)
+- The set neither grows nor shrinks, so it is held as a literal
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- `data.aws_regions` で有効なリージョンを読むこと: 結果がアカウントの状態で変わり、plan の時点で API を呼ぶ。CI の role の権限と egress の宛先を、固定の集合で列挙できない（[ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) 決定3）
-- SSM の公開 parameter（`/aws/service/global-infrastructure/regions`）から集合を組むこと: opt-in のリージョンも含み、plan の時点で API を呼ぶ。同じ理由で採らない
+- Reading enabled Regions with `data.aws_regions`: the result changes with the account state and calls an API at plan time. The CI role's permissions and the egress destinations cannot be enumerated with a fixed set ([ADR-0209](../../docs/adr/0209-default-regions-for-regional-controls.md) decision 3)
+- Building the set from the SSM public parameter (`/aws/service/global-infrastructure/regions`): it also includes opt-in Regions and calls an API at plan time. Not adopted for the same reason

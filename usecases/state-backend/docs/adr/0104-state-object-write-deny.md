@@ -1,4 +1,4 @@
-# ADR-0104: state Bucket の object の書き込みを、Bucket Policy で CI の role と key と操作の組に限る
+# ADR-0104: Limit object writes to the state Bucket, with the Bucket Policy, to combinations of CI role, object key and operation
 
 - Status: Accepted
 - Date: 2026-11-13
@@ -7,95 +7,95 @@
 
 ## Context
 
-repository-wide/ADR-0604 (state-split-by-apply-role) 決定9 は、各 apply の role が自分の root の key と lock file だけに書き込め、lock の解除の role が対応する root の lock file を消すことだけができ、それ以外の書き込みを state Bucket の bucket policy で role の ARN で拒否するとする。repository-wide/ADR-0602 (bootstrap-and-ci-authentication) 決定11 は、bootstrap の完了後に state backend への書き込みを CI の role に限るとする。IAM の Allow は与えた主体にしか効かず、AdministratorAccess の主体や将来足される IAM の主体を拒めない。
+repository-wide/ADR-0604 (state-split-by-apply-role) decision 9 says that each apply role can write only to its own root's object key and lock file, that the lock release role can only delete the corresponding root's lock file, and that all other writes are denied by role ARN in the state Bucket's bucket policy. repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 11 says that after bootstrap completes, writes to the state backend are limited to the CI roles. An IAM Allow applies only to the principal it is given to, and cannot deny AdministratorAccess principals or IAM principals added in the future.
 
-IAM の条件の評価では、否定の演算子は条件キーが要求に無いとき真になる。`aws:PrincipalArn` は、assume した role の要求で role の ARN を返す。
+In the evaluation of IAM conditions, a negated operator is true when the condition key is absent from the request. `aws:PrincipalArn` returns the role's ARN in a request from an assumed role.
 
-S3 User Guide は、`x-amz-server-side-encryption: aws:kms` を指定して鍵 ID の header を付けない PutObject が AWS 管理鍵 `aws/s3` で暗号化されると述べる箇所と、Bucket の既定の暗号化が鍵を持てばその鍵が使われると読める箇所を、両方持つ。`aws/s3` で暗号化されるなら、`aws/s3` は同じアカウントの主体が S3 経由で使えるので、その object は state の鍵の key policy の外で読める。state-backend/ADR-0101 (sse-kms-with-state-key) は state を state の鍵で暗号化し、読み手を state の鍵の key policy で限る。
+The S3 User Guide has both a passage saying that a PutObject that specifies `x-amz-server-side-encryption: aws:kms` without the key ID header is encrypted with the AWS managed key `aws/s3`, and a passage that reads as saying that if the Bucket's default encryption has a key, that key is used. If it is encrypted with `aws/s3`, then since principals in the same account can use `aws/s3` via S3, that object can be read outside the state key's key policy. state-backend/ADR-0101 (sse-kms-with-state-key) encrypts state with the state key and limits readers with the state key's key policy.
 
 ## Decision
 
-1. state Bucket の bucket policy に、object の書き込み（`s3:PutObject`・`s3:DeleteObject`・`s3:DeleteObjectVersion`、およびレプリケーションによる書き込みの `s3:ReplicateObject`・`s3:ReplicateDelete`）を、identity root と workload root の apply の role と、identity root と workload root の lock の解除の role（unlock-identity と unlock）以外のすべての主体に拒否する Deny を置く。Principal は `"*"`、例外は `aws:PrincipalArn` の `ArnNotEquals` で role の ARN を完全一致で書く。
-2. 決定1 の各 role について、その role が書ける key の外への書き込みを拒否する Deny と、その key への許さない操作を拒否する Deny を置く。apply の role は自分の root の state の key と lock file への `s3:PutObject` と `s3:DeleteObject`、lock の解除の role は自分の root の lock file への `s3:DeleteObject` だけを書ける（unlock-identity は identity root、unlock は workload root）。`s3:DeleteObjectVersion` とレプリケーションによる書き込みはどの role にも許さない。bucket policy はこの外側の層であり、各 role の IAM の Allow はさらに狭い（deployment-identity/ADR-0201 (enumerated-permissions) 決定5・9）。たとえば state の key への `s3:DeleteObject` は IAM が与えない。
-3. 書き込みの Deny の Resource は object の ARN だけとし、Action は決定1 の5つに限る。Bucket の ARN と Bucket の設定の Action を含めない。Bucket Policy を書き換えられる主体が、拒否を誤ったときに直せるようにするためである。
-4. 例外の role・key・操作は、`modules/s3` の型付きの入力で受ける。操作は「書き込み」と「削除だけ」の2値で受け、AWS の Action の文字列を受けない。policy の文を受ける入力を作らない（repository-wide/ADR-0204 (no-generic-escape-hatch) 決定1・2）。
-5. state Bucket への `s3:PutObject` のうち、次のものを全主体に拒否する。暗号化の方式の header が在って `aws:kms` でないもの。鍵 ID の header が在って state の鍵の ARN でないもの。方式の header が `aws:kms` で鍵 ID の header が無いもの。条件キーを持たない要求は拒否しない。条件キーは `Null` で在ることを確かめてから値を比べる。方式の header が `aws:kms` で鍵 ID の header が無い要求をどの鍵で暗号化するかによらず、この拒否は state の鍵以外で書かれる要求だけに当たる。
-6. plan の出力の Bucket には書き込みの Deny を置かない。plan の出力を書く主体は plan の role だけで、repository-wide/ADR-0602 決定13 が IAM で限る。
-7. 新しいアカウントの bootstrap の段4 の実行者（path を持たない IAM user）は、段5 の最初の変更が外すまで、決定1 の例外と、決定2 の identity root の apply の role と同じ key と操作と、決定5 の方式の header の拒否の例外に入る。例外は user の ARN で書く。`aws login` の session の要求で `aws:PrincipalArn` が user の ARN になることは、この repository の bootstrap の手順が `aws sts get-caller-identity` で観測する事実であり、AWS の文書の記述ではない。期間の終わりは、段5 の最初の変更の apply である。
+1. In the state Bucket's bucket policy, place a Deny that denies object writes (`s3:PutObject`, `s3:DeleteObject`, `s3:DeleteObjectVersion`, and the replication writes `s3:ReplicateObject` and `s3:ReplicateDelete`) to every principal other than the apply roles of the identity root and workload root and the lock release roles of the identity root and workload root (unlock-identity and unlock). The Principal is `"*"`, and the exception is written as an exact match on the role ARNs with `ArnNotEquals` on `aws:PrincipalArn`.
+2. For each role of decision 1, place a Deny that denies writes outside the object keys that role may write, and a Deny that denies the operations not allowed on those object keys. An apply role can write only `s3:PutObject` and `s3:DeleteObject` to its own root's state object key and lock file, and a lock release role can write only `s3:DeleteObject` to its own root's lock file (unlock-identity for the identity root, unlock for the workload root). `s3:DeleteObjectVersion` and replication writes are allowed to no role. The bucket policy is this outer layer, and each role's IAM Allow is narrower still (deployment-identity/ADR-0201 (enumerated-permissions) decisions 5 and 9). For example, IAM does not grant `s3:DeleteObject` on the state object key.
+3. The Resource of the write Denies is the object ARNs only, and the Actions are limited to the five of decision 1. They do not include the Bucket's ARN or Actions on the Bucket's settings. This is so that a principal that can rewrite the Bucket Policy can fix a mistaken deny.
+4. The exception roles, object keys and operations are received through typed inputs of `modules/s3`. The operation is received as one of two values, "write" and "delete only", and AWS Action strings are not received. No input that receives policy statements is created (repository-wide/ADR-0204 (no-generic-escape-hatch) decisions 1 and 2).
+5. Of `s3:PutObject` to the state Bucket, deny the following to all principals. A request whose encryption method header is present and is not `aws:kms`. A request whose key ID header is present and is not the state key's ARN. A request whose method header is `aws:kms` and that has no key ID header. A request without the condition keys is not denied. The condition keys are compared by value after confirming with `Null` that they are present. Whichever key a request with the method header `aws:kms` and no key ID header is encrypted with, this deny hits only requests written with a key other than the state key.
+6. Do not place the write Deny on the plan output Bucket. The only principal that writes the plan output is the plan role, and repository-wide/ADR-0602 decision 13 limits it with IAM.
+7. The executor of bootstrap stage 4 in a new account (an IAM user without a path) is in the exception of decision 1, in the same object keys and operations as the identity root's apply role of decision 2, and in the exception to the method header deny of decision 5, until the first change of stage 5 removes it. The exception is written with the user's ARN. That `aws:PrincipalArn` becomes the user's ARN in a request from an `aws login` session is a fact that this repository's bootstrap procedure observes with `aws sts get-caller-identity`, not a statement in the AWS documentation. The period ends with the apply of the first change of stage 5.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: key ごとに持ち主以外を拒む（writer を key に閉じ込めない）
+### Option A: Deny all but the owner per object key (do not confine writers to their object keys)
 
-key ごとに「持ち主の role 以外」を `ArnNotEquals` で拒み、object 全体の例外を Action ごとに分ける。文は1種類で済むが、lock の解除の role が予約されていない key（将来の root の key など）を消すことを bucket policy で拒めず、apply の role も予約外の key に書ける。repository-wide/ADR-0604 決定9 の「それ以外の key と lock file への書き込みは、bucket policy で拒否する」を満たさない。
+Deny "all but the owner role" per object key with `ArnNotEquals`, and split the exceptions for the whole object range per Action. One kind of statement is enough, but the bucket policy cannot deny the lock release role deleting unreserved object keys (such as a future root's object key), and the apply role can also write to unreserved object keys. It does not satisfy "writes to any other object key and lock file are denied in the bucket policy" of repository-wide/ADR-0604 decision 9.
 
-### 案B: `NotPrincipal` で書く
+### Option B: Write it with `NotPrincipal`
 
-IAM User Guide は新しい resource-based policy に `NotPrincipal` を勧めず、permissions boundary を持つ IAM principal を値にかかわらず拒むとする。代わりに `"Principal": "*"` と `aws:PrincipalArn` の `ArnNotEquals` の Deny を例示しており、決定1 はその形である。
+The IAM User Guide does not recommend `NotPrincipal` for new resource-based policies, and says that it denies IAM principals with a permissions boundary regardless of the value. Instead it shows as an example a Deny with `"Principal": "*"` and `ArnNotEquals` on `aws:PrincipalArn`, and decision 1 is that form.
 
-### 案C: 暗号化の header を条件にしない
+### Option C: Do not make the encryption headers a condition
 
-backend の書き込みは鍵の ARN を header で送るので、正しい書き込みは拒まれない。しかし S3 User Guide の一方の読みでは、鍵 ID を付けない `aws:kms` の書き込みが `aws/s3` で暗号化され、state の鍵の key policy で読み手を限る設計（state-backend/ADR-0101）を1つの header の誤りで素通りさせる。もう一方の読みでも、決定5 は正しい書き込みを拒まない。鍵の渡し忘れ（`AES256` の明示）の検出も、運用機構の検査に bucket の側の層を重ねる。
+The backend's writes send the key's ARN in a header, so correct writes are not denied. However, under one reading of the S3 User Guide, an `aws:kms` write without a key ID is encrypted with `aws/s3`, and a single header mistake lets it pass the design that limits readers with the state key's key policy (state-backend/ADR-0101). Under the other reading too, decision 5 does not deny correct writes. Decision 5 also adds a Bucket-side layer over the operations tooling's check for detecting a forgotten key (an explicit `AES256`).
 
-### 案D: 鍵 ID が無い要求も拒む（`Null` を併記しない）
+### Option D: Also deny requests without a key ID (do not add `Null`)
 
-multipart の部分の upload と完了の要求は `s3:PutObject` で認可され、暗号化の header を持たない。否定の演算子はキーが無いと真なので、大きな state の書き込みが落ちうる。
+The part uploads and the completion request of a multipart upload are authorized by `s3:PutObject` and have no encryption header. A negated operator is true when the key is absent, so writes of large state could fail.
 
-### 案E: plan の出力の Bucket にも同じ Deny を置く
+### Option E: Place the same Deny on the plan output Bucket too
 
-plan の出力を書く主体は plan の role だけで、IAM で限られている（repository-wide/ADR-0602 決定13）。plan の出力は保持日数で消え（state-backend/ADR-0201 (plan-output-bucket)）、state ではない。
+The only principal that writes the plan output is the plan role, and it is limited with IAM (repository-wide/ADR-0602 decision 13). The plan output disappears after the retention period (state-backend/ADR-0201 (plan-output-bucket)), and it is not state.
 
-### 案F: 段4 を `-target` で Bucket Policy の外に絞る
+### Option F: Narrow stage 4 to outside the Bucket Policy with `-target`
 
-repository-wide/ADR-0202 (internal-topology-as-implementation-detail) 決定7 は、targeted apply を前提とする運用手順をドキュメント化しない。段4 の PR の plan が変更なしにならず、repository-wide/ADR-0602 決定10 を満たさない。段4 から段5 まで TLS の拒否も無くなる。
+repository-wide/ADR-0202 (internal-topology-as-implementation-detail) decision 7 does not document operating procedures that assume a targeted apply. The plan of the stage 4 PR would not be no-change, and repository-wide/ADR-0602 decision 10 would not be satisfied. The TLS deny would also be absent from stage 4 to stage 5.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 案E | 案F | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Option E | Option F | Adopted |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 中（予約外の key の削除を拒めない） | 中（boundary を持つ主体を誤って拒む） | 中（`aws/s3` の書き込みを拒めない） | 高 | 高 | 低（段4 から段5 まで拒否が無い） | 高 |
-| Testability | 高 | 中 | 高 | 低（multipart が落ちうる） | 中 | 低 | 高 |
-| Contract Clarity | 中 | 低 | 高 | 中 | 中 | 低 | 高 |
-| Maintainability | 高（文が1種類） | 中 | 高 | 中 | 中（Bucket が2つの形を持つ） | 低（手順が target の列挙を持つ） | 中（`NotResource` を読む） |
-| Scope Control | 中 | 中 | 高 | 中 | 低（state でない Bucket に広げる） | 低 | 高 |
+| Security | Medium (cannot deny deletion of unreserved object keys) | Medium (wrongly denies principals with a boundary) | Medium (cannot deny `aws/s3` writes) | High | High | Low (no deny from stage 4 to stage 5) | High |
+| Testability | High | Medium | High | Low (multipart can fail) | Medium | Low | High |
+| Contract Clarity | Medium | Low | High | Medium | Medium | Low | High |
+| Maintainability | High (one kind of statement) | Medium | High | Medium | Medium (Buckets have two shapes) | Low (the procedure carries a list of targets) | Medium (reading `NotResource`) |
+| Scope Control | Medium | Medium | High | Medium | Low (extends to a Bucket that is not state) | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- AWS service principal が state Bucket へ書くこと。`aws:PrincipalArn` を持たない要求は決定1 の Deny に当たる。S3 Lifecycle の失効は Bucket Policy に評価されない
-- apply-identity の role に対する拒否の保証。apply-identity は Bucket Policy を書き換えられる。決定2・5 は apply-identity の誤った書き込みを検出するが、意図した書き換えを止めない
-- alias や鍵 ID で鍵を名指す書き手。決定5 の条件の値は鍵の ARN である
-- 決定1 の5つの Action の外の object の操作。`s3:PutObjectAcl` は Bucket の ACL が無効なので効かない。`s3:PutObjectTagging`・`s3:DeleteObjectTagging` は state の内容を変えない。`s3:AbortMultipartUpload` は writer の進行中の multipart を他の主体が中止できるが、state を書き換えない。`s3:UpdateObjectEncryption` は書いた後の object の鍵を差し替えうるが、state の鍵の復号を要るので、できるのは既に state を読める key policy の主体だけである
+- AWS service principals writing to the state Bucket. A request without `aws:PrincipalArn` hits the Deny of decision 1. S3 Lifecycle expiration is not evaluated by the Bucket Policy
+- The guarantee of the deny against the apply-identity role. apply-identity can rewrite the Bucket Policy. Decisions 2 and 5 detect mistaken writes by apply-identity, but do not stop an intended rewrite
+- Writers that name the key by alias or key ID. The condition value of decision 5 is the key's ARN
+- Object operations outside the five Actions of decision 1. `s3:PutObjectAcl` has no effect because the Bucket's ACLs are disabled. `s3:PutObjectTagging` and `s3:DeleteObjectTagging` do not change the content of state. `s3:AbortMultipartUpload` lets another principal abort a writer's in-progress multipart upload, but does not rewrite state. `s3:UpdateObjectEncryption` can swap the key of an object after it is written, but it requires decryption with the state key, so only principals of the key policy that can already read state can do it
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: Bucket Policy の文書が決定1-5 の形であること（Unit Test と Policy Test）
-- 保証しないこと:
-  - 管理アカウントの root による Bucket Policy の削除（repository-wide/ADR-0602 決定11）。apply-identity による Bucket Policy の書き換え
-  - 実 API での評価のうち、例外の role が通る側は、この決定を入れる apply 自身と、その直後の再実行の plan の変更なしが一度だけ見る。例外に無い主体が拒まれる側は、人が一時 IAM user の、存在しない key への `delete-object` で一度だけ見る。`put-object` は state の鍵の Key Policy でも拒まれうるので、Bucket Policy の拒否と切り分けられない。例外の role が誤った暗号化の header で拒まれる側は、実 API で見ない
-  - 条件キー `s3:x-amz-server-side-encryption-aws-kms-key-id` の値が、ARN 以外で鍵を名指した要求でどう表れるか
-  - multipart の部分の upload と完了の要求で、S3 が暗号化の条件キーを埋めるか、埋めるならどの形か。鍵 ID の形で埋めるなら、state が multipart で書かれる大きさになったとき決定5 が書き込みを拒む
-  - 方式の header が `aws:kms` で鍵 ID の header が無い要求を、S3 が `aws/s3` と既定の暗号化の鍵のどちらで暗号化するか（S3 User Guide の記述が食い違う）
-  - 段4 の実行者の例外が段5 の最初の変更で外れること。Policy Test は env の root を入力にしないので、見るのは `docs/setup/bootstrap.md` 段5 の成功条件だけである
+- Guaranteed: the Bucket Policy document has the shape of decisions 1-5 (Unit Test and Policy Test)
+- Not guaranteed:
+  - Deletion of the Bucket Policy by the management account's root (repository-wide/ADR-0602 decision 11). Rewriting of the Bucket Policy by apply-identity
+  - Of the evaluation on the real API, the side where the exception roles pass is seen only once, by the apply that introduces this decision itself and by the no-change plan of the re-run right after it. The side where principals not in the exception are denied is seen only once, by a person running `delete-object` on a nonexistent object key as the temporary IAM user. `put-object` can also be denied by the state key's Key Policy, so it cannot be separated from the Bucket Policy's deny. The side where an exception role is denied for a wrong encryption header is not seen on the real API
+  - How the value of the condition key `s3:x-amz-server-side-encryption-aws-kms-key-id` appears in a request that names the key by something other than an ARN
+  - Whether S3 fills the encryption condition keys in the part uploads and the completion request of a multipart upload, and if so, in what form. If it fills them in the key ID form, decision 5 denies writes once state grows to a size written with multipart
+  - Whether S3 encrypts a request with the method header `aws:kms` and no key ID header with `aws/s3` or with the default encryption key (the statements of the S3 User Guide disagree)
+  - That the stage 4 executor's exception is removed by the first change of stage 5. The Policy Test does not take the env roots as input, so what sees it is only the success condition of stage 5 in `docs/setup/bootstrap.md`
 
-## 検証方法
+## Verification
 
-- Unit Test: `modules/s3/tests/policy.tftest.hcl` が文書の完全一致を、`tests/writers.tftest.hcl` が入力の検査を見る
-- Policy Test: `plan.state_backend_write_deny`（`PLAN-SBW-00`〜`12`。08 は TLS の拒否が在ること、09 は Deny でない文が無いこと、10 は CI の role の IAM と Key Policy が state の object を同じ範囲に限ること、11 は creating をその instance の state の鍵を作る間だけ宣言すること、12 は出力の2つの Bucket の書き込みの拒否の例外が書き手の role と一致すること。root ごとの `state_backend.instances` に宣言した instance ごとに見る）と、`plan.resource_policy_exclusive`（`PLAN-RPE-00`〜`03`。00 は宣言した resource と policy が入力に在ること、03 は出力の2つの Bucket の Bucket Policy の文の数が宣言と一致すること。03 は state Bucket の Bucket Policy を対象にしない。宣言した Bucket Policy が state Bucket を指し、state Bucket を指す（または指す先が plan で決まらない）`aws_s3_bucket_policy` が宣言した1つだけであること。Bucket Policy は Bucket に1つで、宣言の外の resource が同じ Bucket を指すと置き換えるので、`plan.state_backend_write_deny` が読まない文書が実体になりうる）
-- Contract Test: `ci_role_arns` の apply・apply_identity・unlock_identity・unlock と `bootstrap_executor_user_name` が `modules/s3` の例外へ届くこと
-- 手順: 段5 の成功条件の、例外に無い主体の、存在しない key への `delete-object` が `AccessDenied` を返すこと（`docs/setup/bootstrap.md`）
+- Unit Test: `modules/s3/tests/policy.tftest.hcl` looks at the exact match of the document, and `tests/writers.tftest.hcl` looks at the input checks
+- Policy Test: `plan.state_backend_write_deny` (`PLAN-SBW-00` to `12`; 08 is that the TLS deny is present, 09 is that there is no statement that is not a Deny, 10 is that the CI roles' IAM and the Key Policy limit the state objects to the same range, 11 is that creating is declared only while that instance's state key is being created, and 12 is that the exceptions to the write deny of the two output Buckets match the writer roles; it looks at each instance declared in each root's `state_backend.instances`), and `plan.resource_policy_exclusive` (`PLAN-RPE-00` to `03`; 00 is that the declared resources and policies are in the input, and 03 is that the number of statements in the Bucket Policies of the two output Buckets matches the declaration; 03 does not target the state Bucket's Bucket Policy. It confirms that the declared Bucket Policy points at the state Bucket, and that the declared one is the only `aws_s3_bucket_policy` that points at the state Bucket (or whose target is not determined in the plan). A Bucket has one Bucket Policy, and a resource outside the declaration that points at the same Bucket replaces it, so a document `plan.state_backend_write_deny` does not read could become the real one)
+- Contract Test: apply, apply_identity, unlock_identity and unlock of `ci_role_arns` and `bootstrap_executor_user_name` reach the exceptions of `modules/s3`
+- Procedure: in the success condition of stage 5, `delete-object` on a nonexistent object key by a principal not in the exception returns `AccessDenied` (`docs/setup/bootstrap.md`)
 
-## 影響
+## Consequences
 
-- `ci_role_arns` が `apply` を要る（公開契約の破壊的変更）
-- 段5 の後、残った lock file を消せるのは lock の解除の role（CI の経路）だけになる
-- 新しいアカウントの bootstrap は、段3 で `bootstrap_executor_user_name` を入れ、段5 の最初の変更で外す
+- `ci_role_arns` requires `apply` (a breaking change to the public contract)
+- After stage 5, only the lock release role (the CI path) can delete a leftover lock file
+- Bootstrap of a new account sets `bootstrap_executor_user_name` at stage 3 and removes it at the first change of stage 5
 
-## 見直し条件
+## Conditions for revisiting
 
-- service principal の書き込みを要る消費者が `modules/s3` を使うとき
-- lock を外す主体、または root の数が変わったとき（repository-wide/ADR-0604 決定5・9）
-- root の key の名前（repository-wide/ADR-0604 決定7）が変わったとき
-- state の鍵を alias や鍵 ID で名指す書き手が要るとき（決定5）
-- S3 の文書の食い違い（決定5）が解けたとき
+- When a consumer that needs writes by service principals uses `modules/s3`
+- When the principals that release the lock, or the number of roots, change (repository-wide/ADR-0604 decisions 5 and 9)
+- When the names of the roots' object keys (repository-wide/ADR-0604 decision 7) change
+- When a writer that names the state key by alias or key ID is needed (decision 5)
+- When the disagreement in the S3 documentation (decision 5) is resolved

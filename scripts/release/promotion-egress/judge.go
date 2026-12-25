@@ -132,7 +132,7 @@ func judge(base, cand treeFacts, ev evidence) ([]rootVerdict, error) {
 		if !base.wired && v.state != stateSuccess {
 			v.rule = ruleSuccess
 			v.reasons = append(v.reasons, fmt.Sprintf("基準の木が受付を起動する形でなく、apply の証拠が %s です", v.state))
-			errs = append(errs, xerrors.Wrapf(errNotWired, "%s: %s", v.dir, v.state))
+			errs = append(errs, xerrors.Wrapf(errNotWired, rootErrFormat, v.dir, v.state))
 			continue
 		}
 		reasons, err := conditionA(base, cand, v.kind)
@@ -147,6 +147,9 @@ func judge(base, cand treeFacts, ev evidence) ([]rootVerdict, error) {
 	}
 	return vs, xerrors.Join(errs...)
 }
+
+// rootErrFormat は、判定した root のディレクトリと、拒んだ相手（job か状態）を添える形。
+const rootErrFormat = "%s: %s"
 
 // conditionA は、候補の木で root を実行する job のうち block の job が、基準の木がその root に要る宛先をすべて通すかを判定し、
 // 通さない job と宛先を名指す理由を返します。
@@ -183,31 +186,37 @@ func conditionB(base, cand treeFacts, k cientry.Root) ([]string, error) {
 		if a.audit {
 			continue
 		}
-		var ref []string
-		refAudit := false
 		compared := refs
 		if slices.Contains(refs, job) {
 			compared = []string{job}
 		}
-		for _, r := range compared {
-			prev := base.allowed[r]
-			refAudit = refAudit || prev.audit
-			for _, h := range prev.hosts {
-				if !slices.Contains(ref, h) {
-					ref = append(ref, h)
-				}
-			}
-		}
+		ref, refAudit := unionAllowed(base, compared)
 		if refAudit {
 			reasons = append(reasons, fmt.Sprintf("%s が block です（条件B: 基準の木の %v に audit の job があります）", job, compared))
-			errs = append(errs, xerrors.Wrapf(errAuditB, "%s: %s", base.roots[k].dir, job))
+			errs = append(errs, xerrors.Wrapf(errAuditB, rootErrFormat, base.roots[k].dir, job))
 		}
 		for _, h := range ref {
 			if !egressdecl.Covers(a.hosts, h) {
 				reasons = append(reasons, fmt.Sprintf("%s が %s を通しません（条件B: 基準の木の %v の許可）", job, h, compared))
-				errs = append(errs, xerrors.Wrapf(errAllowB, "%s: %s", base.roots[k].dir, job))
+				errs = append(errs, xerrors.Wrapf(errAllowB, rootErrFormat, base.roots[k].dir, job))
 			}
 		}
 	}
 	return reasons, xerrors.Join(errs...)
+}
+
+// unionAllowed は、基準の木の jobs の許可の宛先の和を、重ねずに現れた順で返します。audit は、jobs のどれかが audit であること。
+func unionAllowed(base treeFacts, jobs []string) ([]string, bool) {
+	var hosts []string
+	audit := false
+	for _, r := range jobs {
+		prev := base.allowed[r]
+		audit = audit || prev.audit
+		for _, h := range prev.hosts {
+			if !slices.Contains(hosts, h) {
+				hosts = append(hosts, h)
+			}
+		}
+	}
+	return hosts, audit
 }

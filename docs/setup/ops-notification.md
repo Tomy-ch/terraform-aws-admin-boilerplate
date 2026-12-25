@@ -12,7 +12,7 @@ Each account delivers platform notifications to a Slack channel ([`usecases/ops-
 
 Perform this in each of the six accounts (admin, security, log-archive, dev, stg, prd) before merging the change that makes that account's workload root call ops-notification. Applying before authorization is expected to make the creation of the Chatbot configuration fail (not verified).
 
-That account's identity root must be applied before the workload root. The Chatbot service-linked role (`AWSServiceRoleForAWSChatbot`) is created by `deployment-identity` in the identity root, and the workload root reads it by name. If it does not exist, the workload root's plan fails ("plan で落ちたときに見るもの" in [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md)). Do not create the role with the CLI or the console. The identity root's apply would then fail on the duplicate name. Confirm the role exists with that account's profile (`ENV` is the env name)
+That account's identity root must be applied before the workload root. The Chatbot service-linked role (`AWSServiceRoleForAWSChatbot`) is created by `deployment-identity` in the identity root, and the workload root reads it by name. If it does not exist, the workload root's plan fails ("What to check when plan fails" in [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md)). Do not create the role with the CLI or the console. The identity root's apply would then fail on the duplicate name. Confirm the role exists with that account's profile (`ENV` is the env name)
 
 ```sh
 make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの profile> ENV=<env>
@@ -77,7 +77,7 @@ Chatbot is in us-west-2, outside the regions in use. The denial of requests outs
    Whether Chatbot resubscribes when the configuration is saved again through the API is not documented. If the entry point ends without being able to confirm the subscription, in the Amazon Q Developer in chat applications console, remove only that Topic from the SNS topics of the configuration `<project>-<env>-ops-chat` and save, then add it again and save. Then redo 1
 3. At the next 9:00 (Asia/Tokyo), confirm that as many heartbeats as placed Topics (one or two) arrive in the channel, and write the result in the Pull Request. One arrives with the provider region in the title, and in accounts that place a us-east-1 Topic, one with `us-east-1`
 4. If none arrives, review the authorization of 3.2 and the IDs and invitation of 3.3
-5. If only one of the two arrives, inspect the Topic, key and schedule of the region that did not arrive. The procedure is "心拍が来なかったときに見るもの" in [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md)
+5. If only one of the two arrives, inspect the Topic, key and schedule of the region that did not arrive. The procedure is "What to check when the heartbeat does not arrive" in [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md)
 
 ## 4. Confirming what remains of the retirement of the old us-east-1 Topic
 

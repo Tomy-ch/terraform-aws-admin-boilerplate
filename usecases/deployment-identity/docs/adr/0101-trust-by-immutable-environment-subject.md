@@ -1,4 +1,4 @@
-# ADR-0101: 信頼条件を immutable 形式の environment の sub と、リポジトリと所有者の ID で限定する
+# ADR-0101: Limit trust conditions to an immutable-format environment sub and the repository and owner IDs
 
 - Status: Accepted
 - Date: 2026-10-25
@@ -7,86 +7,86 @@
 
 ## Context
 
-repository-wide/ADR-0602 (bootstrap-and-ci-authentication) 決定14 は、各 role の信頼条件を GitHub Actions の OIDC の environment claim で限定し、`aud`、リポジトリ、environment 名、リポジトリと所有者の変わらない ID を完全一致で見ることを決め、用いる claim と AWS の条件キーを use-case の ADR に記録することを求める。同 決定15 はワイルドカードを禁じる。
+repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 14 limits each role's trust condition with the environment claim of GitHub Actions OIDC, checks `aud`, the repository, the environment name, and the unchanging IDs of the repository and owner by exact match, and requires the use-case ADR to record the claims and AWS condition keys used. Decision 15 of the same forbids wildcards.
 
-GitHub は、2026-07-15 より後に作られたリポジトリの `sub` を、所有者とリポジトリの名前に数値の ID を添えた immutable 形式にする。それより前のリポジトリは、opt-in するまで旧形式（`repo:<owner>/<repo>:...`）のままである。GitHub の文書が immutable 形式の例として示すのは `ref` 形式の `sub` だけで、environment 形式の例は旧形式のものしか無い。
+For repositories created after 2026-07-15, GitHub makes `sub` the immutable format, which adds numeric IDs to the owner and repository names. Earlier repositories keep the old format (`repo:<owner>/<repo>:...`) until they opt in. GitHub's documentation shows only a `ref`-form `sub` as an example of the immutable format, and its only environment-form examples are in the old format.
 
 ## Decision
 
-1. 信頼条件は1文とし、Principal を当該アカウントの GitHub Actions の OIDC provider、Action を `sts:AssumeRoleWithWebIdentity` とする。条件演算子は `StringEquals` だけを使う。
-2. 条件キーと値を次に固定する。条件キーは、IAM User Guide の「Available keys for OIDC federation」の GitHub の表にあるものに限る。`repository_id` と `repository_owner_id` は同表で信頼条件にだけ使える（Available in session が No）。
+1. The trust condition is one statement, with the Principal being the account's GitHub Actions OIDC provider and the Action being `sts:AssumeRoleWithWebIdentity`. Use only the `StringEquals` condition operator.
+2. Fix the condition keys and values as follows. Condition keys are limited to those in the GitHub table of "Available keys for OIDC federation" in the IAM User Guide. In that table, `repository_id` and `repository_owner_id` are usable only in trust conditions (Available in session is No).
 
-   | 条件キー | 値 |
+   | Condition key | Value |
    | --- | --- |
    | `token.actions.githubusercontent.com:aud` | `sts.amazonaws.com` |
    | `token.actions.githubusercontent.com:sub` | `repo:<owner>@<owner_id>/<repo>@<repo_id>:environment:<environment>` |
-   | `token.actions.githubusercontent.com:repository_id` | リポジトリの ID |
-   | `token.actions.githubusercontent.com:repository_owner_id` | 所有者の ID |
+   | `token.actions.githubusercontent.com:repository_id` | The repository ID |
+   | `token.actions.githubusercontent.com:repository_owner_id` | The owner ID |
 
-3. environment 名は本リポジトリの CI の role（deployment-identity/ADR-0001 (ci-roles-in-management-account) 決定1）ごとに `<env>-<役割>`（役割は README の role の表の役割）に固定し、入力にしない。本リポジトリの CI の role ごとに environment を分けることを、利用者が崩せないようにする。サービス基盤のリポジトリの CI の role の environment は deployment-identity/ADR-0003 (service-ci-roles) 決定2 に従う（apply の backend の role と資源の role は同じ apply の environment を信頼する）。
-4. OIDC provider の audience は `sts.amazonaws.com` の1つに限り、`thumbprint_list` を設定しない。
-5. 旧形式の `sub` と GitHub Enterprise Server を扱わない（`README.md` の unsupported）。
-6. deployment branch policy は `GITHUB_REF` に対して照合され、Pull Request を契機とする job の ref は `refs/pull/<番号>/merge` である（GitHub の文書: <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>、<https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows>）。plan の environment は保護ブランチに加えてこの ref を許し、ほかの CI の role の environment は許さない。ops-migrate の plan の role（ops-plan）の environment は plan の environment に当たらず、この ref を許さない（repository-wide/ADR-0606 決定12）。ops-migrate の3つの role の environment は、その env のデプロイブランチだけを許す。environment の宣言は、保護設定の宣言（repository-wide/ADR-0603 (branch-protection-and-required-checks) 決定4）が持つ。
-7. 実 token の `sub` は決定2 の environment 形式をとる。信頼条件は `StringEquals` で完全一致を見るため、形が異なれば CI の assume が失敗し、その role を使う job は失敗する。この形の検査は、その assume の成否が持つ。
-8. リポジトリを改名する間は、`sub` の値を、改名の後の名前の字面と前の名前の字面の2つにする（`StringEquals` の値の配列で、どちらかと一致すれば通る）。2つは名前の部分だけが違い、所有者の名前・2つの ID・environment 名は同じとする。`repository_id` と `repository_owner_id` は1つの値のまま限るので、前の名前を別のリポジトリが取り直しても、その token は ID で拒まれる。前の名前は入力 `github.previous_repository` で受ける。改名の前に、本リポジトリの CI の role を持つすべてのアカウントへ2つの名前の信頼条件を適用する。改名の後に、各アカウントで改名の後の名前の実 token の `sub` による assume が通り、前の名前の `sub` による assume が無く、すべての CI の role の信頼条件が改名の後の名前の字面を持つことを確かめてから、前の名前を外す。改名の後に起動されていない role の確かめは、決定7 のとおり次の起動の assume が持つ。順序を逆にすると、改名の時点ですべてのアカウントの CI の role を引き受けられなくなり、repository-wide/ADR-0602 決定9 の手元の回復をすべてのアカウントで要する。
+3. The environment name is fixed to `<env>-<role>` (the role being the role column of the README role table) for each of this repository's CI roles (deployment-identity/ADR-0001 (ci-roles-in-management-account) decision 1), and is not input. Users cannot break the separation of environments per CI role of this repository. The environments of the service platform repository's CI roles follow deployment-identity/ADR-0003 (service-ci-roles) decision 2 (the apply backend role and the resource role trust the same apply environment).
+4. The OIDC provider's audience is limited to the single value `sts.amazonaws.com`, and `thumbprint_list` is not set.
+5. Do not handle the old-format `sub` or GitHub Enterprise Server (unsupported in `README.md`).
+6. Deployment branch policies are matched against `GITHUB_REF`, and the ref of a job triggered by a Pull Request is `refs/pull/<number>/merge` (GitHub documentation: <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>, <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows>). The plan environment allows this ref in addition to protected branches, and the environments of the other CI roles do not. The environment of the ops-migrate plan role (ops-plan) is not a plan environment and does not allow this ref (repository-wide/ADR-0606 decision 12). The environments of the three ops-migrate roles allow only that env's deploy branch. The declaration of protection settings (repository-wide/ADR-0603 (branch-protection-and-required-checks) decision 4) holds the declaration of environments.
+7. The real token's `sub` takes the environment form of decision 2. The trust condition checks exact match with `StringEquals`, so if the shape differs, the CI assume fails and the jobs that use that role fail. The success or failure of that assume holds the check of this shape.
+8. While the repository is being renamed, the `sub` value is two strings: the name after the rename and the name before it (an array of `StringEquals` values; matching either passes). The two differ only in the name part, and the owner name, both IDs and the environment name are the same. `repository_id` and `repository_owner_id` stay limited to one value each, so even if another repository takes the old name, its token is rejected by ID. The old name is taken in the input `github.previous_repository`. Before the rename, apply the two-name trust condition to every account that holds this repository's CI roles. After the rename, remove the old name only after confirming, in each account, that an assume with the real token `sub` of the new name succeeds, that there is no assume with the `sub` of the old name, and that every CI role's trust condition carries the new name string. For a role not started since the rename, the assume at its next start holds the confirmation, as in decision 7. If the order is reversed, at the moment of the rename no account's CI roles can be assumed, and every account needs the local recovery of repository-wide/ADR-0602 decision 9.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `StringLike` と `repo:<owner>/<repo>:*` の形（AWS の文書の例）
+### Option A: `StringLike` with the `repo:<owner>/<repo>:*` shape (the example in AWS documentation)
 
-リポジトリの中のどの job でも assume できる。repository-wide/ADR-0602 決定14・15 に反する。
+Any job in the repository can assume the role. This violates repository-wide/ADR-0602 decisions 14 and 15.
 
-### 案B: `token.actions.githubusercontent.com:environment` を `sub` と併記する
+### Option B: State `token.actions.githubusercontent.com:environment` alongside `sub`
 
-`sub` の environment の部分と同じ token の同じ値であり、保証が増えない。値を2箇所で揃える負担が増える。
+It is the same value from the same token as the environment part of `sub`, and adds no guarantee. It adds the burden of keeping the value consistent in two places.
 
-### 案C: 旧形式と immutable 形式の両方を受ける
+### Option C: Accept both the old format and the immutable format
 
-信頼条件の形が2つになり、Policy Test の期待も2つになる。旧形式のリポジトリは opt-in で immutable 形式にできる。
+The trust condition gets two shapes, and Policy Test expectations become two. A repository in the old format can switch to the immutable format by opting in.
 
-### 案D: 決定8 で、入力 `github.repository` を名前の集合にする
+### Option D: In decision 8, make the input `github.repository` a set of names
 
-改名の間だけの2つの名前を、常の入力の形にする。別のリポジトリの名前を並べる形も型が受け、ID で拒まれるとはいえ、入力が1つのリポジトリを表すことが崩れる。
+The two names needed only during a rename become the permanent input shape. The type would also accept a list of other repositories' names, and although those are rejected by ID, the input no longer represents one repository.
 
-### 案E: 決定8 で、改名の間は信頼条件を名前ごとの2文にする
+### Option E: In decision 8, make the trust condition two statements, one per name, during a rename
 
-決定1 の1文が崩れ、Policy Test が文の数を見られなくなる。2文の残りの条件を揃える負担も増える。
+The single statement of decision 1 breaks, and Policy Tests can no longer check the number of statements. It also adds the burden of keeping the remaining conditions of the two statements consistent.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 低（リポジトリの全 job） | 高 | 中（名前の再取得に弱い形が残る） | 高 |
-| Testability | 中 | 中 | 低（期待が2つ） | 高 |
-| Contract Clarity | 低 | 中 | 低 | 高 |
-| Maintainability | 高 | 中 | 低 | 高 |
-| Scope Control | 中 | 高 | 低 | 高 |
+| Security | Low (every job in the repository) | High | Medium (a shape weak to name re-registration remains) | High |
+| Testability | Medium | Medium | Low (two expectations) | High |
+| Contract Clarity | Low | Medium | Low | High |
+| Maintainability | High | Medium | Low | High |
+| Scope Control | Medium | High | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+The axes are defined in repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 旧形式の `sub` のリポジトリと GitHub Enterprise Server で、そのまま使えること
-- environment の名前を利用者が選べること
+- Working as-is with old-format `sub` repositories and GitHub Enterprise Server
+- Letting users choose environment names
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 信頼条件の文書が、入力から決定2 の形に組まれること。`github.previous_repository` を渡したとき、`sub` が名前だけが違う2つの字面になり、ほかの条件が変わらないこと（決定8。Unit Test）
-- 保証しないこと: 決定2 の `sub` の形が実 token と一致すること（Unit Test では見えない。不一致は決定7 の assume の失敗として現れる）。改名の後の実 token の `sub` が、改名の後の名前を持つこと（決定8 の改名の後の assume が確かめる）
+- Guaranteed: the trust condition document is built from the input into the shape of decision 2. When `github.previous_repository` is passed, `sub` becomes two strings that differ only in the name, and the other conditions do not change (decision 8; Unit Test)
+- Not guaranteed: that the `sub` shape of decision 2 matches the real token (Unit Tests cannot see it; a mismatch shows up as the assume failure of decision 7). That the real token's `sub` after the rename carries the new name (the post-rename assume of decision 8 confirms it)
 
-## 検証方法
+## Verification
 
-- Unit Test: `internal/github-oidc/tests/trust.tftest.hcl` が、CI の role の信頼条件の文書を完全一致で（`github.previous_repository` を渡したときの2つの字面の `sub` を含む）、`tests/validation.tftest.hcl` が名前に `*` `?` `:` を含む入力と、`github.repository` と同じ `github.previous_repository` の拒否を確かめる
-- Policy Test（`make tf-policy`）: repository-wide/ADR-0602 の検証方法の、信頼条件のワイルドカードの不在、environment 形式、完全一致の項目。`sub` は、1つの字面か、名前だけが違う2つの字面だけを受ける（決定8）
-- 運用機構（`make repo-settings-check`）: 本リポジトリの CI の role の environment 名が environment の宣言に存在すること
-- 実 token: 決定7。CI の role のそれぞれは、その role を取る CI の入口の job が起動されるたびに、assume できることで確かめる
+- Unit Test: `internal/github-oidc/tests/trust.tftest.hcl` confirms the CI roles' trust condition documents by exact match (including the two-string `sub` when `github.previous_repository` is passed), and `tests/validation.tftest.hcl` confirms the rejection of inputs whose names contain `*` `?` `:` and of a `github.previous_repository` equal to `github.repository`
+- Policy Test (`make tf-policy`): the items of repository-wide/ADR-0602's Verification on the absence of wildcards in trust conditions, the environment form, and exact match. `sub` accepts only one string, or two strings that differ only in the name (decision 8)
+- Operations mechanism (`make repo-settings-check`): the environment names of this repository's CI roles exist in the environment declaration
+- Real token: decision 7. Each CI role is confirmed by being assumable every time a job of the CI entry that takes that role starts
 
-## 影響
+## Consequences
 
-派生したリポジトリは、`sub` の形式を immutable にしてから使う（`docs/setup/bootstrap.md` の段3）。
+A derived repository switches its `sub` format to immutable before use (stage 3 of `docs/setup/bootstrap.md`).
 
-## 見直し条件
+## Conditions for revisiting
 
-- 実 token の `sub` が決定2 の形と違ったとき
-- GitHub が environment 形式の `sub` を廃止または変更したとき
-- AWS が GitHub の OIDC の条件キーを変えたとき
+- When the real token's `sub` differs from the shape of decision 2
+- When GitHub retires or changes the environment-form `sub`
+- When AWS changes the condition keys for GitHub OIDC
