@@ -20,18 +20,24 @@ import (
 	"scripts/lib/makedecl"
 )
 
-// launchTree は、起動部を写した木を建て、その直下を返します。bin は tmp/bin/agent-hook に置くもの（空なら置かない）。
+// launchTree は、起動部を写した木を建て、その直下を返します。binary は置きません。
 func launchTree(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	src, err := os.ReadFile("launch.sh")
-	require.NoError(t, err)
 	dir := filepath.Join(root, "scripts", "agent", "agent-hook")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "launch.sh"), src, 0o700))
+	fakeexec.Copy(t, filepath.Join(dir, "launch.sh"), "launch.sh", 0o700)
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "tmp", "bin"), 0o750))
 
 	return root
+}
+
+// putSelf は、agent-hook として走るテストの binary を、木 root の binary の置き場へ写します。
+func putSelf(t *testing.T, root string) {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	fakeexec.Copy(t, filepath.Join(root, filepath.FromSlash(binaryRel)), self, 0o700)
 }
 
 // runLaunch は、木 root の起動部を引数 args で走らせ、終了値と出力を返します。
@@ -69,9 +75,7 @@ func TestLaunchScript(t *testing.T) {
 		t.Run("実行形式の binary を1度だけ起動し、終了値と出力をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			root := launchTree(t)
-			self, err := os.ReadFile(os.Args[0])
-			require.NoError(t, err)
-			require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+			putSelf(t, root)
 			code, out, errOut := runLaunch(t, root, "no-such-subcommand")
 			assert.Equal(t, 1, code)
 			assert.Empty(t, out)
@@ -134,9 +138,7 @@ func TestLaunchScriptGuard(t *testing.T) {
 	selfTree := func(t *testing.T) string {
 		t.Helper()
 		root := launchTree(t)
-		self, err := os.ReadFile(os.Args[0])
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+		putSelf(t, root)
 
 		return root
 	}
@@ -383,9 +385,7 @@ func TestGeneratedHookCommand(t *testing.T) {
 	tree := func(t *testing.T) string {
 		t.Helper()
 		root := launchTree(t)
-		self, err := os.ReadFile(os.Args[0])
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+		putSelf(t, root)
 		require.NoError(t, os.WriteFile(filepath.Join(root, "scripts", "go.mod"), []byte("module x\n"), 0o600))
 
 		return root

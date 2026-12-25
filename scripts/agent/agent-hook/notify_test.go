@@ -637,9 +637,7 @@ func codexTree(t *testing.T) (string, string) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o750))
 		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	}
-	self, err := os.ReadFile(os.Args[0])
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(root, "tmp", "bin", "agent-hook"), self, 0o700))
+	putSelf(t, root)
 	require.NoError(t, exec.CommandContext(t.Context(), "git", "init", "-q", root).Run())
 	id, err := sourceHash(t.Context(), root)
 	require.NoError(t, err)
