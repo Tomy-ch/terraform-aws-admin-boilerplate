@@ -27,7 +27,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
@@ -68,11 +70,11 @@ type options struct {
 }
 
 func run(args []string, g gitReader, getenv func(string) string, out io.Writer) error {
-	return runWith(args, g, getenv, out, nil, realClock())
+	return runWith(args, g, getenv, out, runsAPI{}, realClock())
 }
 
-// runWith は、run に、workflow runs の API（nil なら [envRuns] で作る）と時計を渡す形。list と c を使うのは poll と line-poll だけ。
-func runWith(args []string, g gitReader, getenv func(string) string, out io.Writer, list runsLister, c clock) error {
+// runWith は、run に、workflow runs の API（零なら [envRuns] で作る）と時計を渡す形。api と c を使うのは poll と line-poll だけ。
+func runWith(args []string, g gitReader, getenv func(string) string, out io.Writer, api runsAPI, c clock) error {
 	if len(args) == 0 {
 		return xerrors.Wrap(errUsage, "ci-gate <changes|judge|line|needs|poll|line-poll> [flags]")
 	}
@@ -119,17 +121,17 @@ func runWith(args []string, g gitReader, getenv func(string) string, out io.Writ
 	case "line":
 		return runLine(o, d, b, getenv, out)
 	case "poll", "line-poll":
-		if list == nil {
-			l, err := envRuns(getenv)
+		if api.list == nil {
+			a, err := envRuns(getenv)
 			if err != nil {
 				return err
 			}
-			list = l
+			api = a
 		}
 		if sub == "poll" {
-			return runPoll(o, g, d, b, list, c, out)
+			return runPoll(o, g, d, b, api, getenv, c, out)
 		}
-		return runLinePoll(o, d, b, list, c, out)
+		return runLinePoll(o, d, b, api, getenv, c, out)
 	default:
 		return xerrors.Wrapf(errUsage, "未知のサブコマンド %q", sub)
 	}
@@ -392,33 +394,47 @@ func yesNo(v bool) string {
 }
 
 // envRuns は、環境変数の GITHUB_API_URL（無ければ https://api.github.com）・GITHUB_REPOSITORY・GITHUB_TOKEN で workflow runs を
-// 読む runsLister を返す。GITHUB_REPOSITORY か GITHUB_TOKEN が無ければ使い方の誤り。
-func envRuns(getenv func(string) string) (runsLister, error) {
+// 読む runsAPI を返す。GITHUB_REPOSITORY か GITHUB_TOKEN が無ければ使い方の誤り。
+func envRuns(getenv func(string) string) (runsAPI, error) {
 	repo, token := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_TOKEN")
 	if repo == "" || token == "" {
-		return nil, xerrors.Wrap(errUsage, "poll と line-poll には GITHUB_REPOSITORY と GITHUB_TOKEN が要ります")
+		return runsAPI{}, xerrors.Wrap(errUsage, "poll と line-poll には GITHUB_REPOSITORY と GITHUB_TOKEN が要ります")
 	}
 	base := getenv("GITHUB_API_URL")
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	return ghRuns(&http.Client{Timeout: gitTimeout}, base, repo, token), nil
+	return ghAPI(&http.Client{Timeout: gitTimeout}, base, repo, token), nil
+}
+
+// gateCreated は、環境変数 GITHUB_RUN_ID の run（gate 自身）が作られた時刻を返す。再実行しても最初の試行の時刻のまま。
+func gateCreated(ctx context.Context, api runsAPI, getenv func(string) string) (time.Time, error) {
+	id, err := strconv.ParseInt(getenv("GITHUB_RUN_ID"), 10, 64)
+	if err != nil || id <= 0 {
+		return time.Time{}, xerrors.Wrapf(errUsage, "GITHUB_RUN_ID=%q が gate の run の ID ではありません", getenv("GITHUB_RUN_ID"))
+	}
+	return api.created(ctx, id)
 }
 
 // runPoll は、poll のサブコマンドの判定を行う。走るべき検査を changes と同じ規則で起動の時に一度だけ決め、head の SHA の
 // pull_request の run を問い合わせて判定する。
-func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, list runsLister, c clock, out io.Writer) error {
+func runPoll(o options, g gitReader, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
 	p, err := planPR(o, g, d, b)
 	if err != nil {
 		return err
 	}
-	rows, verdict := pollRuns(context.Background(), list, c, expectations(p.judged, p.should), o.head, "pull_request")
+	ctx := context.Background()
+	ref, err := gateCreated(ctx, api, getenv)
+	if err != nil {
+		return err
+	}
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(p.judged, p.should), runsQuery{headSHA: o.head, event: "pull_request"}, ref)
 	return report(o.summary, "gate", rows, verdict, out, p.notes...)
 }
 
-// runLinePoll は、line-poll のサブコマンドの判定を行う。線への push でだけ、push した commit（--decl-rev）の木の検査の
-// push の run を問い合わせて判定する。
-func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, list runsLister, c clock, out io.Writer) error {
+// runLinePoll は、line-poll のサブコマンドの判定を行う。線への push でだけ、push した commit（--decl-rev）の木の検査の、
+// その線への push の run を問い合わせて判定する。
+func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, api runsAPI, getenv func(string) string, c clock, out io.Writer) error {
 	if o.event != "push" {
 		return xerrors.Wrapf(errEvent, "event=%q", o.event)
 	}
@@ -426,7 +442,12 @@ func runLinePoll(o options, d checksdecl.Decl, b branchdecl.Branches, list runsL
 	if !ok || !b.IsLine(branch) {
 		return xerrors.Wrapf(errEvent, "ref=%q は線ではありません", o.ref)
 	}
+	ctx := context.Background()
+	ref, err := gateCreated(ctx, api, getenv)
+	if err != nil {
+		return err
+	}
 	tree := checksdecl.Decl{Checks: d.TreeCheckDecls()}
-	rows, verdict := pollRuns(context.Background(), list, c, expectations(tree, tree.Names()), o.declRev, "push")
+	rows, verdict := pollRuns(ctx, api.list, c, expectations(tree, tree.Names()), runsQuery{headSHA: o.declRev, event: "push", branch: branch}, ref)
 	return report(o.summary, "line-gate", rows, verdict, out)
 }

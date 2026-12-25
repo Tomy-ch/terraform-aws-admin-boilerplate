@@ -106,7 +106,7 @@ ci-gate:
 ci-line-gate:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,line --decl-rev "$${GITHUB_SHA:-}" --event "$${GITHUB_EVENT_NAME:-}" --ref "$${GITHUB_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
 
-# GITHUB_REPOSITORY・GITHUB_TOKEN・GITHUB_API_URL は ci-gate が環境変数から読む。
+# GITHUB_REPOSITORY・GITHUB_TOKEN・GITHUB_API_URL・GITHUB_RUN_ID は ci-gate が環境変数から読む（ci-line-poll も同じ）。
 # host(release/ci-gate): ci-runner — CI の runner の環境変数から入力を取り、作業木の外の出力のファイルへ書く
 ci-gate-poll:
 	@$(call RUN_SCRIPT_HOST,release/ci-gate,poll --merge "$${MERGE_SHA:-}" --head "$${HEAD_SHA:-}" --base-ref "$${BASE_REF:-}" --summary "$${GITHUB_STEP_SUMMARY:-}")
