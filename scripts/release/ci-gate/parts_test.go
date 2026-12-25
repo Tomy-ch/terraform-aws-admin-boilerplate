@@ -47,22 +47,6 @@ func Test_run_parts(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "run=[\"lint\",\"lint:any\",\"lint:doc\"]\n", string(got))
 	})
-
-	t.Run("judge は changes の出力が部分を落としていれば不合格にする", func(t *testing.T) {
-		t.Parallel()
-		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"lint\",\"lint:any\"]"}}, "call-lint": {"result": "success"}, "call-go": {"result": "skipped"}}`
-		var out bytes.Buffer
-		err := run(prArgs("judge"), repoOf(partsRepoDecl, map[string]string{"docs/a.md": "x\n"}).reader(), envOf(map[string]string{"NEEDS": needs}), &out)
-		require.ErrorIs(t, err, errFailed)
-		assert.Contains(t, out.String(), "mismatch")
-	})
-
-	t.Run("judge は部分まで一致すれば合格する", func(t *testing.T) {
-		t.Parallel()
-		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"lint\",\"lint:any\",\"lint:doc\"]"}}, "call-lint": {"result": "success"}, "call-go": {"result": "skipped"}}`
-		var out bytes.Buffer
-		require.NoError(t, run(prArgs("judge"), repoOf(partsRepoDecl, map[string]string{"docs/a.md": "x\n"}).reader(), envOf(map[string]string{"NEEDS": needs}), &out))
-	})
 }
 
 func Test_mergeParts(t *testing.T) {
@@ -202,10 +186,6 @@ func Test_run_removedPartOnly(t *testing.T) {
 	got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 	require.NoError(t, err)
 	assert.Equal(t, "run=[\"lint\",\"lint:doc\"]\n", string(got), "外した部分の paths にだけ当たる変更では、残る部分を全部走らせる")
-
-	needs := `{"changes": {"result": "success", "outputs": {"run": "[\"lint\"]"}}, "call-lint": {"result": "success"}}`
-	out.Reset()
-	require.ErrorIs(t, run(prArgs("judge"), repoOf(base, files).reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed, "部分の抜けた出力を拒む")
 }
 
 func Test_runList_noPartSelected(t *testing.T) {
@@ -219,17 +199,4 @@ func Test_mergedParts(t *testing.T) {
 	t.Parallel()
 	got := mergedParts([]checksdecl.Part{{Name: "a", Paths: []string{"x"}}, {Name: "b", Paths: []string{"b/**"}}}, map[string][]string{"a": {"a/**"}})
 	assert.Equal(t, []checksdecl.Part{{Name: "a", Paths: []string{"a/**", "x"}}, {Name: "b", Paths: []string{"b/**"}}}, got)
-}
-
-func Test_changesRow(t *testing.T) {
-	t.Parallel()
-	run := []string{"lint", "lint:any"}
-	assert.True(t, changesRow(need{Result: "success", Outputs: map[string]string{"run": `["lint","lint:any"]`}}, run).OK)
-	r := changesRow(need{Result: "success", Outputs: map[string]string{"run": `["lint"]`}}, run)
-	assert.False(t, r.OK)
-	assert.Equal(t, "mismatch", r.Result)
-	r = changesRow(need{Result: "failure"}, run)
-	assert.False(t, r.OK)
-	assert.Equal(t, "failure", r.Result)
-	assert.False(t, changesRow(need{Result: "success", Outputs: map[string]string{"run": "{"}}, run).OK, "読めない出力は合格にしない")
 }

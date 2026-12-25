@@ -46,11 +46,11 @@ const judged = `jobs:
         run: "true"
       - name: First
         id: first
-        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one'))"
+        if: "!cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:one'))"
         run: echo "status=success" >> "$GITHUB_OUTPUT"
       - name: Second
         id: second
-        if: "!cancelled() && steps.setup.outcome == 'success' && (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two'))"
+        if: "!cancelled() && steps.setup.outcome == 'success' && (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two'))"
         run: "true"
       - name: Clean
         id: clean
@@ -60,8 +60,8 @@ const judged = `jobs:
         if: always()
         env:
           RESULTS: |
-            first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:one')) && 'selected' || 'unselected' }}
-            second ${{ steps.second.outcome }} ${{ (inputs.selected == '' || contains(fromJSON(inputs.selected), 'b:two')) && 'selected' || 'unselected' }}
+            first ${{ steps.first.outcome == 'skipped' && 'skipped' || steps.first.outputs.status || 'missing' }} ${{ (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:one')) && 'selected' || 'unselected' }}
+            second ${{ steps.second.outcome }} ${{ (needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), 'b:two')) && 'selected' || 'unselected' }}
             clean ${{ steps.clean.outcome }} selected
         run: "true"
       - name: Report the check status

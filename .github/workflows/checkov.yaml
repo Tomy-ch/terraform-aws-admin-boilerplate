@@ -5,11 +5,55 @@ name: Checkov
 # #checkov:skip comments. How the tool is run: ADR-0503 決定7, scripts/terraform/iac-scan.
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows/checkov.yaml'
+      - '.github/settings/checks.json'
+      - '.makefiles/security/checkov.mk'
+      - '.makefiles/runner.mk'
+      - '.makefiles/terraform/gates.mk'
+      - 'Makefile'
+      - 'docker-compose.yaml'
+      - 'docker/images-pin.toml'
+      - 'scripts/terraform/iac-scan'
+      - 'scripts/terraform/iac-scan/**'
+      - 'scripts/lib'
+      - 'scripts/lib/**'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - 'mise.toml'
+      - 'mise.lock'
+      - 'usecases'
+      - 'usecases/**'
+      - 'modules'
+      - 'modules/**'
+      - 'env'
+      - 'env/**'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: checkov-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   checkov:

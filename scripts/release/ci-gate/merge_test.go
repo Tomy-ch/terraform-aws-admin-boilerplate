@@ -108,41 +108,51 @@ func Test_run_merge(t *testing.T) {
 		assert.Equal(t, "run=[\"always\",\"new\"]\n", string(got))
 	})
 
-	// 分岐の時の base の宣言で判定すると、merge commit の workflow が呼ぶ検査 new を知らずに needs の余分として落ちる。
-	t.Run("judge は分岐の後に base が足した検査の job を求め、success なら合格する", func(t *testing.T) {
+	// pollMerge は、merge commit の木の always と new の run を、それぞれ always と newResult の結論で返す API で、
+	// --merge を渡した poll を行う。
+	pollMerge := func(t *testing.T, dir, merge, head, newResult string, w *bytes.Buffer) error {
+		t.Helper()
+		always := done(1, ".github/workflows/always.yaml", "success")
+		added := done(2, ".github/workflows/new.yaml", newResult)
+		always.HeadSHA, added.HeadSHA = head, head
+		list, _ := listSeq(t, runsQuery{headSHA: head, event: "pull_request", base: prTarget}, runs(always, added))
+		api, _ := fakeAPI(list)
+		return runWith([]string{"poll", "--merge", merge, "--head", head, "--base-ref", prTarget}, hostGit(dir), ciEnv, w, api, newFakeClock().clock())
+	}
+
+	// 分岐の時の base の宣言で判定すると、merge commit の workflow が呼ぶ検査 new を待たずに合格する。
+	t.Run("poll は分岐の後に base が足した検査の run を待ち、success なら合格する", func(t *testing.T) {
 		t.Parallel()
-		dir, oldBase, merge, head := mergeRepo(t)
-		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "success"}}`
+		dir, _, merge, head := mergeRepo(t)
 		var w bytes.Buffer
-		require.NoError(t, run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w))
-		err := run([]string{"judge", "--decl-rev", oldBase, "--base", oldBase, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &bytes.Buffer{})
-		require.ErrorIs(t, err, errNeeds)
+		require.NoError(t, pollMerge(t, dir, merge, head, "success", &w))
+		assert.Contains(t, w.String(), "| new | はい | はい | success（試行 1） | ✅ |")
 	})
 
 	// base が足した検査を Pull Request が外したと読むと、その検査が skipped のまま合格する。
-	t.Run("judge は分岐の後に base が足した検査が skipped なら不合格にする", func(t *testing.T) {
+	t.Run("poll は分岐の後に base が足した検査が skipped なら不合格にする", func(t *testing.T) {
 		t.Parallel()
 		dir, _, merge, head := mergeRepo(t)
-		needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"new\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-new": {"result": "skipped"}}`
 		var w bytes.Buffer
-		err := run([]string{"judge", "--merge", merge, "--head", head, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": needs}), &w)
-		require.ErrorIs(t, err, errFailed)
-		assert.Contains(t, w.String(), "| new | はい | はい | skipped | ❌ |")
-		assert.Contains(t, w.String(), "| changes | はい | はい | success | ✅ |")
+		require.ErrorIs(t, pollMerge(t, dir, merge, head, "skipped", &w), errFailed)
+		assert.Contains(t, w.String(), "| new | はい | はい | skipped（試行 1） | ❌ |")
+		assert.Contains(t, w.String(), "| always | はい | はい | success（試行 1） | ✅ |")
 	})
 
-	t.Run("judge は第2の親が head と違えば errMerge", func(t *testing.T) {
+	t.Run("poll は第2の親が head と違えば問い合わせずに errMerge", func(t *testing.T) {
 		t.Parallel()
 		dir, oldBase, merge, _ := mergeRepo(t)
-		var w bytes.Buffer
-		err := run([]string{"judge", "--merge", merge, "--head", oldBase, "--base-ref", "release/v0.2.0"}, hostGit(dir), envOf(map[string]string{"NEEDS": `{"changes": {"result": "success"}}`}), &w)
+		list, n := listSeq(t, runsQuery{}, runs())
+		api, _ := fakeAPI(list)
+		err := runWith([]string{"poll", "--merge", merge, "--head", oldBase, "--base-ref", prTarget}, hostGit(dir), ciEnv, &bytes.Buffer{}, api, newFakeClock().clock())
 		require.ErrorIs(t, err, errMerge)
+		assert.Equal(t, 0, *n)
 	})
 
 	for name, args := range map[string][]string{
 		"--merge と --base を一緒に渡す":     {"changes", "--merge", "m", "--base", "b", "--head", "h", "--base-ref", "release/v0.2.0", "--output", "o"},
-		"--merge と --decl-rev を一緒に渡す": {"judge", "--merge", "m", "--decl-rev", "b", "--head", "h", "--base-ref", "release/v0.2.0"},
-		"line に --merge を渡す":          {"line", "--merge", "m", "--event", "push", "--ref", "refs/heads/release/v0.2.0"},
+		"--merge と --decl-rev を一緒に渡す": {"poll", "--merge", "m", "--decl-rev", "b", "--head", "h", "--base-ref", "release/v0.2.0"},
+		"line-poll に --merge を渡す":     {"line-poll", "--merge", "m", "--event", "push", "--ref", "refs/heads/release/v0.2.0"},
 		"needs に --merge を渡す":         {"needs", "--merge", "m"},
 	} {
 		t.Run(name+"なら使い方の誤り", func(t *testing.T) {

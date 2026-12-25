@@ -22,8 +22,6 @@ const (
 	prepareRemovalJob = "prepare-removal"
 	// applyRemovalAction は、checkout の直後に取り除きの差分を当てる composite action の uses:。
 	applyRemovalAction = localActionPrefix + "apply-sample-removal"
-	// checkoutAction は、checkout の action の uses: の `@` より前。
-	checkoutAction = "actions/checkout"
 	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
 	uploadArtifactAction = "actions/upload-artifact"
 	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。
@@ -56,9 +54,14 @@ func removedFindings(in gateInput, byName map[string]wfDoc, failed map[string]bo
 	if len(checks) == 0 {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: in.checksPath + " の、取り除いた後の木で走らせる検査が0件です"})
 	}
+	parted := map[string]bool{}
+	for _, c := range checks {
+		parted[c.Workflow] = len(c.Parts) > 0
+	}
 	spec := gateSpec{
 		file: removedtree.Workflow, checks: checks, setup: prepareRemovalJob,
-		callers: callerTarget(removedtree.Workflow), decl: in.decl, calledShape: removedCalledFindings,
+		callers: callerTarget(removedtree.Workflow), decl: in.decl,
+		calledShape: func(d wfDoc) []lintreport.Finding { return removedCalledFindings(d, parted[filepath.Base(d.file)]) },
 	}
 	return append(findings, gateWorkflowFindings(spec, d, in.checksPath, byName)...)
 }
@@ -67,8 +70,9 @@ func removedFindings(in gateInput, byName map[string]wfDoc, failed map[string]bo
 // checkout するすべての job が、その直後の step で入力が真のときに取り除きの差分を当てることを確かめます。当てない job、
 // checkout する job が1つも無い workflow、入力を渡さずに reusable workflow を呼ぶ job は、取り除く前の木を検査して緑を
 // 返す。artifact を上げる step の名前は入力で分ける —— 同じ run で直接と取り除いた後の木の両方から呼ばれ、同じ名前の
-// artifact は後から上げた側が落ちる。
-func removedCalledFindings(d wfDoc) []lintreport.Finding {
+// artifact は後から上げた側が落ちる。parted（部分を持つ検査の workflow か）が真なら、選びの job は見ない —— 入力が真の
+// ときに何も選ばないことを [selectJobFindings] が見る。
+func removedCalledFindings(d wfDoc, parted bool) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: "取り除いた後の木で呼ばれる workflow " + fmt.Sprintf(format, args...)})
@@ -79,6 +83,9 @@ func removedCalledFindings(d wfDoc) []lintreport.Finding {
 	}
 	checkouts := 0
 	for _, j := range d.jobs {
+		if parted && j.id == checksdecl.SelectJob {
+			continue
+		}
 		checkouts += calledJobFindings(j, add)
 	}
 	if checkouts == 0 {

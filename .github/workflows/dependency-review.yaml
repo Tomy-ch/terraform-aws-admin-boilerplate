@@ -2,10 +2,30 @@ name: Dependency Review
 
 # Blocks a PR before merge when it introduces a dependency with a known vulnerability.
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/workflows'
+      - '.github/workflows/**'
+      - '.github/settings/checks.json'
+      - '**/go.mod'
+      - '**/package.json'
+      - '**/pnpm-lock.yaml'
+  # check-triggers:end
   workflow_call:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: dependency-review-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   dependency-review:

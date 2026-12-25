@@ -767,7 +767,7 @@ func judge(repo string, decl checksdecl.Decl, tracked []string, exts []external)
 		}
 		for _, in := range missing {
 			findings = append(findings, lintreport.Finding{File: checksdecl.File, Line: 1, Message: fmt.Sprintf(
-				"検査 %s の走査器が読む %s の変化が、paths のどれにも、どの深さでも当たりません。その変更で gate が検査を呼びません", e.check, in.Name)})
+				"検査 %s の走査器が読む %s の変化が、paths のどれにも、どの深さでも当たりません。その変更で検査が起動しません", e.check, in.Name)})
 		}
 	}
 	return findings, nil

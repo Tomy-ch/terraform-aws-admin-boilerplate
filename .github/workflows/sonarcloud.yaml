@@ -6,6 +6,13 @@ name: SonarCloud
 # Pull requests only: on the free plan, analysing a branch that is not the organisation's main
 # branch is refused, and reading its quality gate returns 403.
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -15,6 +22,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: sonarcloud-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   sonarcloud:

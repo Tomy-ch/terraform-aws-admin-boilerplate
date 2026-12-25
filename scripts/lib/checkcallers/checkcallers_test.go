@@ -63,22 +63,15 @@ func TestTargets(t *testing.T) {
 	t.Run("検査を呼ぶ workflow を、集める job・待つ job・入力と合わせて持つ", func(t *testing.T) {
 		t.Parallel()
 		got := map[string]string{}
-		gated := map[string]bool{}
 		for _, tg := range Targets() {
 			got[tg.File] = tg.Collector + "|" + strings.Join(tg.Needs, ",") + "|" + fmt.Sprint(tg.Inputs) + "|" + strconv.FormatBool(tg.NoSecrets)
-			gated[tg.File] = tg.Gated
 		}
 		// サンプルの行は字下げの揃えに加わらないよう、literal の外で足す。
 		want := map[string]string{
-			"pr-gate.yaml":          "gate||[]|false",
-			"line-verify.yaml":      "line-gate|settle|[]|false",
 			"scheduled-verify.yaml": "notify-failure||[]|false",
 		}
-		wantGated := map[string]bool{"pr-gate.yaml": true, "line-verify.yaml": false, "scheduled-verify.yaml": false}
 		want["removed-tree-verify.yaml"] = "|prepare-removal|[{remove_samples true}]|true" // remover:line
-		wantGated["removed-tree-verify.yaml"] = false                                      // remover:line
 		assert.Equal(t, want, got)
-		assert.Equal(t, wantGated, gated)
 	})
 }
 
@@ -87,7 +80,7 @@ func TestTarget_Applies(t *testing.T) {
 
 	t.Run("when の無い workflow は、どの宣言でも対象にする", func(t *testing.T) {
 		t.Parallel()
-		assert.True(t, target(t, "pr-gate.yaml").Applies(checksdecl.Decl{}))
+		assert.True(t, target(t, "scheduled-verify.yaml").Applies(checksdecl.Decl{}))
 		assert.True(t, Target{}.Applies(decl()))
 	})
 	t.Run("when を持つ workflow は、その判定に従う", func(t *testing.T) {
@@ -138,13 +131,8 @@ func TestTarget_Checks(t *testing.T) {
 		}
 		return out
 	}
-	t.Run("gate は宣言のすべてを宣言の順に呼ぶ", func(t *testing.T) {
+	t.Run("定期の検証は、required で plan_env を持たない tree の検査だけを呼ぶ", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"a", "p", "c", "n"}, names(t, target(t, "pr-gate.yaml")))
-	})
-	t.Run("線の検証と定期の検証は、required で plan_env を持たない tree の検査だけを呼ぶ", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"a"}, names(t, target(t, "line-verify.yaml")))
 		assert.Equal(t, []string{"a"}, names(t, target(t, "scheduled-verify.yaml")))
 	})
 }
@@ -199,21 +187,12 @@ func TestRender(t *testing.T) {
 		require.ErrorIs(t, err, errNotFound)
 	})
 
-	t.Run("gate は needs と if を持ち、plan_env の検査は detect を待つ", func(t *testing.T) {
+	t.Run("検査を宣言の順に並べ、宣言された secret を渡す", func(t *testing.T) {
 		t.Parallel()
-		r, err := Render(target(t, "pr-gate.yaml"), decl(), read)
+		tg := Target{File: "r.yaml", Collector: "c", checks: func(d checksdecl.Decl) ([]checksdecl.Check, error) { return d.Checks[1:3], nil }}
+		r, err := Render(tg, decl(), read)
 		require.NoError(t, err)
-		assert.Equal(t, "  call-a:\n"+
-			"    needs: changes\n"+
-			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a')) }}\n"+
-			"    uses: ./.github/workflows/a.yaml\n"+
-			"    permissions:\n"+
-			"      contents: read\n"+
-			"      pull-requests: write\n"+
-			"\n"+
-			"  call-p:\n"+
-			"    needs: [changes, detect-infra-code]\n"+
-			"    if: ${{ !cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p')) }}\n"+
+		assert.Equal(t, "  call-p:\n"+
 			"    uses: ./.github/workflows/p.yaml\n"+
 			"    permissions:\n"+
 			"      contents: write\n"+
@@ -223,39 +202,30 @@ func TestRender(t *testing.T) {
 			"      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n"+
 			"\n"+
 			"  call-c:\n"+
-			"    needs: changes\n"+
-			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'c')) }}\n"+
 			"    uses: ./.github/workflows/c.yaml\n"+
 			"    permissions:\n"+
-			"      contents: read\n"+
-			"\n"+
-			"  call-n:\n"+
-			"    needs: changes\n"+
-			"    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'n')) }}\n"+
-			"    uses: ./.github/workflows/n.yaml\n"+
-			"    permissions:\n"+
 			"      contents: read\n", r.Jobs)
-		assert.Equal(t, "      - call-a\n      - call-p\n      - call-c\n      - call-n\n", r.Needs)
+		assert.Equal(t, "      - call-p\n      - call-c\n", r.Needs)
 	})
 
-	t.Run("線の検証は待ちの job を needs に持ち、if を持たない", func(t *testing.T) {
+	t.Run("定期の検証は needs も if も持たない job を作り、集める job の needs に並べる", func(t *testing.T) {
 		t.Parallel()
-		r, err := Render(target(t, "line-verify.yaml"), decl(), read)
+		r, err := Render(target(t, "scheduled-verify.yaml"), decl(), read)
 		require.NoError(t, err)
-		assert.Equal(t, "  call-a:\n    needs: [settle]\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
+		assert.Equal(t, "  call-a:\n    uses: ./.github/workflows/a.yaml\n    permissions:\n      contents: read\n      pull-requests: write\n", r.Jobs)
 		assert.Equal(t, "      - call-a\n", r.Needs)
 	})
 
 	t.Run("呼ぶ検査が0件なら誤り", func(t *testing.T) {
 		t.Parallel()
-		_, err := Render(target(t, "line-verify.yaml"), checksdecl.Decl{Checks: decl().Checks[1:]}, read)
+		_, err := Render(target(t, "scheduled-verify.yaml"), checksdecl.Decl{Checks: decl().Checks[1:]}, read)
 		require.ErrorIs(t, err, ErrEmpty)
 	})
 
 	t.Run("呼ばれる側の workflow を読めなければ誤り", func(t *testing.T) {
 		t.Parallel()
 		d := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "missing.yaml", Scope: "tree", Required: &yes}}}
-		_, err := Render(target(t, "pr-gate.yaml"), d, read)
+		_, err := Render(target(t, "scheduled-verify.yaml"), d, read)
 		require.ErrorIs(t, err, errNotFound)
 	})
 
@@ -265,7 +235,7 @@ func TestRender(t *testing.T) {
 		bad := func(string) ([]byte, error) {
 			return []byte("on:\n  workflow_call:\njobs:\n  x:\n    runs-on: x\n"), nil
 		}
-		_, err := Render(target(t, "pr-gate.yaml"), d, bad)
+		_, err := Render(target(t, "scheduled-verify.yaml"), d, bad)
 		require.ErrorIs(t, err, ErrCalled)
 	})
 }
@@ -325,6 +295,17 @@ func Test_readCalled(t *testing.T) {
 			require.ErrorIs(t, err, ErrCalled)
 		})
 	}
+}
+
+func TestGrants(t *testing.T) {
+	t.Parallel()
+	perms, secrets, err := Grants([]byte("on:\n  workflow_call:\n    secrets:\n      TOKEN:\n        required: true\njobs:\n  a:\n    permissions:\n      contents: read\n  b:\n    permissions:\n      id-token: write\n"))
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"contents": "read", "id-token": "write"}, perms)
+	assert.Equal(t, []string{"TOKEN"}, secrets)
+
+	_, _, err = Grants([]byte("on:\n  workflow_call:\njobs: {}\n"))
+	require.ErrorIs(t, err, ErrCalled)
 }
 
 func Test_jobPerms(t *testing.T) {
@@ -390,12 +371,6 @@ func Test_readSecrets(t *testing.T) {
 func Test_writeHead(t *testing.T) {
 	t.Parallel()
 
-	t.Run("gate は needs と if を書き、with を書かない", func(t *testing.T) {
-		t.Parallel()
-		var b strings.Builder
-		writeHead(&b, Target{Gated: true, Needs: []string{"ignored"}}, checksdecl.Check{Name: "a", Workflow: "a.yaml"})
-		assert.Equal(t, "  call-a:\n    needs: changes\n    if: ${{ "+CallerIf(checksdecl.Check{Name: "a"})+" }}\n    uses: ./.github/workflows/a.yaml\n", b.String())
-	})
 	t.Run("待つ job も入力も無ければ uses だけを書く", func(t *testing.T) {
 		t.Parallel()
 		var b strings.Builder
@@ -444,26 +419,6 @@ func Test_writeJob(t *testing.T) {
 		var b strings.Builder
 		writeJob(&b, target(t, "scheduled-verify.yaml"), checksdecl.Check{Name: "z", Workflow: "z.yaml"}, called{perms: map[string]string{"security-events": "write", "actions": "read", "contents": "read"}})
 		assert.Equal(t, "  call-z:\n    uses: ./.github/workflows/z.yaml\n    permissions:\n      contents: read\n      actions: read\n      security-events: write\n", b.String())
-	})
-}
-
-func TestCallerIf(t *testing.T) {
-	t.Parallel()
-
-	t.Run("plan_env の有無で detect の条件を足す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, "!cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'a'))", CallerIf(checksdecl.Check{Name: "a"}))
-		assert.Equal(t, "!cancelled() && needs.detect-infra-code.result == 'success' && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'p'))", CallerIf(checksdecl.Check{Name: "p", PlanEnv: "dev"}))
-	})
-}
-
-func TestCallerNeeds(t *testing.T) {
-	t.Parallel()
-
-	t.Run("plan_env の有無で detect を足す", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"changes"}, CallerNeeds(checksdecl.Check{Name: "a"}))
-		assert.Equal(t, []string{"changes", "detect-infra-code"}, CallerNeeds(checksdecl.Check{Name: "p", PlanEnv: "dev"}))
 	})
 }
 

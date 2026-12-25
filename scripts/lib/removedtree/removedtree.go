@@ -37,7 +37,7 @@ var Excluded = map[string]string{
 	"kics":                byRemovedIaCScan,
 	"semgrep":             byRemovedIaCScan,
 	"trivy-config":        byRemovedIaCScan,
-	"zizmor":              "結果を SARIF で既定ブランチの code scanning へ送る。取り除いた後の木の結果は送れず、入れ子で呼ぶ送信は required-check-lint が扱わない",
+	"zizmor":              "結果を SARIF で既定ブランチの code scanning へ送る。取り除いた後の木の結果は送れず、送る workflow を木の検査から呼ぶことを required-check-lint が拒む",
 }
 
 // ErrStaleExclusion は、除外が線の検証の検査に無い名前を持つこと。

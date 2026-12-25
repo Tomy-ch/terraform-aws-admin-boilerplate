@@ -121,14 +121,17 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
 ### トリガーのフィルタ
 
-16. ruleset が直接 required とする context を報告する workflow の `pull_request` トリガーに、`paths:` を
+16. ruleset が直接 required とする context を報告する workflow の Pull Request のトリガーに、`paths:` を
     置かない。`branches:` は、その context を required とする ruleset の対象と同じ集合を、決定1 の宣言から
-    生成した一覧に限って置ける（決定3）。gate（決定17）が呼ぶ検査の workflow は、`pull_request` で起動しない。
-17. Pull Request の検査は、1つの gate が呼ぶ。gate は、検査と path の対応の単一の宣言を Pull Request の
-    base の commit から読み、その Pull Request で走るべき検査を決める。走るべきでない検査は呼ばない。
-    **検査を走らせるかどうかの条件は gate だけが持つ。** gate が呼ぶ検査は、自身の起動条件で job を skip
-    しない。各検査の結果は、gate と同じ run の job の結果として受け取る。走るべき検査がすべて成功した
-    ときだけ、gate は成功する。required が false の検査は gate の合否に数えず、判定の表にだけ載せる。
+    生成した一覧に限って置ける（決定3）。gate（決定17）が待つ検査の workflow は、plan の検査を除き、検査と path の対応の
+    宣言から生成した `pull_request` の `branches:`・`paths:`・`types:` と `concurrency` で、自身が起動する。
+17. Pull Request の検査の合否は、1つの gate が決める。gate は、検査と path の対応の単一の宣言を Pull Request の
+    base の commit から読み、起動した時に一度だけ、その Pull Request で走るべき検査の集合を決める。
+    **検査を走らせるかどうかの条件は宣言だけが持つ。** 各検査の workflow の起動条件は宣言から生成し、検査は
+    自身の起動条件で job を skip しない。gate は、走るべき各検査の結果を、Pull Request の head の commit に対する
+    その検査の workflow のファイルの、Pull Request のイベントで起動した run の結論（最も新しい run の最新の試行）で
+    受け取る。gate の run が作られた時刻の1分前より前に作られた run は数えず、まだ作られていないものとして扱う。
+    commit status と check run は読まない。走るべき検査がすべて成功したときだけ、gate は成功する。required が false の検査は gate の合否に数えず、判定の表にだけ載せる。
     base の宣言に無く Pull Request の木の宣言にだけ在る検査は、Pull Request の木の宣言の値で走らせ、合否に数える。
 
     サンプルを取り除いた後の木を検査する検査は、宣言で印を付け、path ではなく、変更が取り除きに関わるかで選ぶ。
@@ -139,16 +142,21 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     - 取り除きの道具、取り除きが書き換える宣言、取り除くパスとして宣言されたファイルを変えた
     - 足した行が、取り除く対象の名前を含む
 
+    取り除きに関わるかで選ぶ検査は、1つの workflow がまとめて起動し、その中で同じ規則で判定して、関わるときだけ呼ぶ。
+    plan の検査は、インフラ内コードの検出を待ってから、1つの workflow がまとめて呼ぶ（ADR-0601 決定9）。
+    1つの workflow がまとめて呼ぶ検査は、gate がその workflow の run で受け取る。
+
     区間を解釈できないファイルの変更は、関わるものとして扱う。差分を取れないときは、走るべき検査の集合を決められなかった
     ものとする（決定18）。関わらない変更で省いた検査は、線の検証（決定37）が走らせる。
 18. gate は次をいずれも失敗とする。
 
-    - 走るべき検査の skipped・cancelled・failure
-    - 走るべきでない検査の failure
-    - 宣言の検査の集合と、run の中の検査の集合の食い違い
+    - 走るべき検査の run が、gate の起動から5分たっても作られないこと（その検査を名指す）
+    - 走るべき検査の run の結論が success でないこと（skipped・cancelled・failure を含む）
+    - 走るべきでない宣言の検査の run の failure
     - 走るべき検査の集合を決められなかったこと
+    - 起動から60分たっても、走るべき検査の run がすべて完了しないこと（未着と未完の検査を名指す）
 
-    gate の job は、run が取り消されても走り、取り消しを失敗として報告する。gate の run が起動できない
+    Pull Request の head が替わったら、前の head の gate の run は取り消し、新しい head の gate が報告する。gate の run が起動できない
     とき（定義の誤りなど）は gate が報告されず、merge は止まる。報告の不在は合格ではなく未報告として
     扱われる。直すのは gate の定義であり、required から外して解決しない（決定15）。
 
@@ -158,11 +166,12 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
     - 直接 required とする各 context を報告する job がちょうど1つ実在し、reusable workflow の中の job で
       ないこと
-    - その workflow の `pull_request` トリガーが決定16 に従うこと
-    - gate と線の検証（決定37）が受け取る検査の集合が、宣言と両方向で一致すること
-    - gate と線の検証の job が、取り消されても走る形であること
-    - gate が呼ぶ workflow が、`pull_request` で起動せず、自身の起動条件で job を skip せず、呼び手と
-      取り消しの group を共有しないこと
+    - その workflow の Pull Request のトリガーが決定16 に従うこと
+    - 宣言の各検査の workflow の起動条件が、宣言から生成したものと一致し、1つの workflow のファイルを2つの検査が持たないこと。
+      宣言に無い workflow が、gate の対象のブランチへの Pull Request で起動しないこと
+    - gate と線の検証の job が、run の問い合わせの step だけを持つこと
+    - 線の検証（決定37）が受け取る検査の集合が、宣言と両方向で一致すること
+    - 線の検証が結果を受け取る検査の workflow（まとめて起動する検査では、まとめる workflow）は、線への push で path で絞らずに起動し、検査の workflow は自身の条件で job を skip しないこと
     - 線の検証の context の名前が、ほかのイベントで起動する workflow に無いこと（決定38）
 
 20. 決定19 の検査と gate と線の検証は、宣言そのものを入力とする。どれも独自の一覧を持たない
@@ -264,8 +273,9 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     する check で行うので、env を持たないデプロイブランチには、それを課す場所が無い。宣言（決定1）の検査が、
     env を持たないデプロイブランチを落とす。
 37. 線への push ごとに、その commit の木に対して、木だけで決まる検査を、path でも取り除きに関わるか（決定17）でも
-    絞らずにすべて走らせ、1つの context で報告する（線の検証）。同じ線へ後の push が来たら、前の push の run は
-    取り消す。これにより、gate が省いた検査も、デプロイブランチへ入る commit については走っている。線の先頭にならなかった
+    絞らずにすべて走らせ、1つの context で報告する（線の検証）。各検査の workflow は線への push で自身が起動し、線の検証の
+    job は、その commit の push で起動した各検査の run の結論を、gate と同じ形で問い合わせて受け取る。同じ線へ後の push が
+    来たら、各検査と線の検証の前の push の run は取り消す。これにより、gate が省いた検査も、デプロイブランチへ入る commit については走っている。線の先頭にならなかった
     commit と、run を取り消された commit は、線への push の run の成功を持たないので、到達できてもデプロイ
     ブランチへ入らない（決定31 は、成功を名前ではなく run で確かめる）。
 38. 線の検証の context は、線の ref への push で起動した run のものだけを成功とする。その名前は、ほかの
@@ -420,10 +430,14 @@ workflow_run で起動した job の check は、必須の判定に数えられ�
 status が数えられるかは文書に無い。`integration_id` は workflow を区別しないので、gate の定義が default branch に
 あっても偽装は防がない。
 
-### 案F: pull_request_target の gate が検査の完了を待つ
+### 案F: gate が検査を reusable workflow として呼ぶ
 
-偽装は案E と同じく防げない。待つ間 runner を占め、時間切れを失敗と読むと遅い検査を人質にする。path の判定が、
-GitHub の `paths:` と別の実装になる。
+1つの run が全検査の job（55個）を持ち、1つの検査だけを再実行も取り消しもできず、呼び出しと、それを宣言と揃える
+照合の網が重い。採用案は、各検査の workflow が自身で起動し、gate がその run を問い合わせる形である。検査の完了を待つ
+gate への反論には、次のように答える。偽装: gate は workflow run だけで判定し、workflow run は GitHub Actions がその
+workflow のファイルを起動したときにだけ作られる（commit status と check run は読まない）。path の判定: 検査の `paths:` は
+宣言から生成し、起動しない検査は5分で名指して落とす（ずれは fail-closed）。runner の占有と遅い検査: 60分の時間切れと、
+未着・未完の検査の名指しで扱い、費用（gate の待ち）は受け入れる。
 
 ### 案G: ruleset を役割ごとに分けるだけ
 
@@ -450,13 +464,13 @@ push から取り直しの run が作られるまで以前の成功が数えら�
 
 ### 評価
 
-| 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: pull_request_target の gate | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 採用案 |
+| 評価軸 | 案A: 各所へ直接 | 案B: 管理画面 | 案C: 形式まで規定 | 案D: CI が App で適用 | 案E: workflow_run の gate | 案F: gate が reusable workflow を呼ぶ | 案G: ruleset を分けるだけ | 案H: 線の検証なし | 採用案 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Security | 低（保護の穴が生じる） | 低（履歴もレビューも無い） | 中 | 低（保護を外せる鍵を CI に置く） | 中 | 中 | 高 | 低 | 高 |
-| Testability | 低（ずれを検出できない） | 低（検査対象が無い） | 中（体裁だけ検査できる） | 高 | 低（未報告と遅れを区別できない） | 低（未報告と遅れを区別できない） | 高 | 高 | 高 |
-| Contract Clarity | 中 | 低 | 低（検査の通過と目的が乖離） | 高 | 中 | 中 | 中 | 中 | 高 |
-| Scope Control | 高 | 高 | 低（規則が増え続ける） | 中（App と鍵の管理が増える） | 中 | 中 | 高 | 高 | 高 |
-| Cognitive Load | 低 | 低 | 高（体裁への配慮が増える） | 中 | 中 | 高 | 低 | 低 | 低 |
+| Security | 低（保護の穴が生じる） | 低（履歴もレビューも無い） | 中 | 低（保護を外せる鍵を CI に置く） | 中 | 高 | 高 | 低 | 高 |
+| Testability | 低（ずれを検出できない） | 低（検査対象が無い） | 中（体裁だけ検査できる） | 高 | 低（未報告と遅れを区別できない） | 高 | 高 | 高 | 高 |
+| Contract Clarity | 中 | 低 | 低（検査の通過と目的が乖離） | 高 | 中 | 高 | 中 | 中 | 高 |
+| Scope Control | 高 | 高 | 低（規則が増え続ける） | 中（App と鍵の管理が増える） | 中 | 低（呼び出しとその照合が検査とともに増え続ける） | 高 | 高 | 高 |
+| Cognitive Load | 低 | 低 | 高（体裁への配慮が増える） | 中 | 中 | 高（1つの run に55の job） | 低 | 低 | 低 |
 
 ## 意図的に捨てるもの
 
@@ -468,14 +482,15 @@ push から取り直しの run が作られるまで以前の成功が数えら�
 - 宣言の merge が、そのまま保護設定の適用になること
 - 各検査が、ruleset の上で個別の required context として見えること（gate の宣言を読めば分かる）
 - 昇格の Pull Request で、全検査を走らせ直すこと（線の検証に置き換える）
-- 検査の workflow が、単独で `pull_request` によって起動すること
+- gate が待つ間、runner を占めないこと
+- 検査の run を再実行したとき、gate を再実行しなくても gate の判定が変わること
 
 ## 保証範囲
 
 - 保証すること: CI の起動条件と、ref を比べる式について、分岐のパターンの出所が単一であること。
   宣言された保護設定が、突合の検査を走らせた時点で実態と一致すること。ruleset が直接 required とする context が、
   その ruleset の対象の Pull Request で必ず報告されること。gate が成功したとき、宣言が走るべきとした検査が、すべて
-  同じ run で成功していること。env を持つデプロイブランチへ入る commit に、線の検証の成功が付いていること。
+  Pull Request のイベントがその head に対して起動した最も新しい run で成功していること。env を持つデプロイブランチへ入る commit に、線の検証の成功が付いていること。
   merge されたものについて、適用内容がplanとして確認されていること
 - 保証すること（admin の受付）: admin の受付は、決定40・41 の条件を読み取った応答で確認できた場合にだけ成功する。
   merge スクリプトは、merge を要求する直前に受付の記録と再取得した応答を照合し、不一致または判定不能なら merge を
@@ -496,7 +511,12 @@ push から取り直しの run が作られるまで以前の成功が数えら�
   こと。同じリポジトリの Pull Request が、gate や線の検証と同じ名前の context を自身の job で報告すること
   （決定34）。同じ commit に同じ名前の gate の check が複数あるとき（取り消しと再実行）の、必須の判定。gate の判定のコード
   （scripts/release/ci-gate）も Pull Request の側のものであること。検査の宣言から検査を外す Pull Request が、外した検査で
-  判定されないこと（外したことは宣言の差分に現れ、code owner の review が受け止める）
+  判定されないこと（外したことは宣言の差分に現れ、code owner の review が受け止める）。
+  GitHub の `paths:` の判定と、宣言の paths の判定が一致すること（食い違えば、起動しない検査として5分で落ちる）。
+  GitHub の paths の判定は差分の先頭 3,000 ファイルしか見ないので、それより後ろのファイルにだけ当たる検査は起動しないこと（gate はその検査を起動していないとして落とし、merge できない側に倒れる）。
+  Pull Request の head の検査の run が作られてから1分以内に base を付け替えたとき、gate が付け替えの前の base で走った run を数えること。
+  分岐の宣言で宛先を狭め、ある線から運ぶ plan が無くなる変更が gate を通ること（gate は、base の宣言で待つ、plan をまとめて呼ぶ workflow が起動しないとして落とす）。
+  API の rate limit の内で問い合わせが収まること（超えたら待ち、時間切れで落ちる）
 - 保証しないこと（admin の受付）: admin でも、決定40 の照合はデフォルトブランチの先頭や、成立した merge の木を
   検査しない。admin への手動 merge には required の受付が効くが、GitHub の画面や照合を呼ばないコマンドからの merge には
   直前の照合が効かない。受付や直前の照合が読む複数の応答は、同一時点の状態を表すとは限らない。古い run の手動再実行を
@@ -522,6 +542,10 @@ push から取り直しの run が作られるまで以前の成功が数えら�
 - Unit Test（scripts/release/ci-gate と、取り除きに関わるかの判定）: 決定17 の4つの当たり方のそれぞれで、関わる変更と関わらない
   変更を確かめる。印からの行数は3行と4行の境界の対で確かめる。区間を解釈できない変更が関わるものになり、差分を取れない
   ときに gate が失敗することを確かめる。
+- Unit Test（scripts/release/ci-gate の問い合わせ）: 期待する集合が0件、run が5分作られない、結論が success でない、60分の時間切れ、
+  走るべきでない検査の failure、同じ workflow の複数の run と試行（最も新しい run の最新の試行を使う）、rate limit の待ちを確かめる。
+  runs の API と時計は差し替える
+- Static Analysis（make check-triggers-check）: 各検査の workflow の起動条件が、宣言から生成したものと一致すること
 - Static Analysis（make repo-settings-check）: 各 ruleset の対象が宣言から生成されていること。共通の ruleset の
   対象が、保護対象の全集合であること。env を持つデプロイブランチごとに ruleset がちょうど1つあり、その required が
   生成した一覧であること

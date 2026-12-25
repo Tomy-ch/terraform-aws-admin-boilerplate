@@ -1,6 +1,33 @@
 name: Go Lint
 
 on:
+  # check-triggers:begin
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+    paths:
+      - '.github/actions/setup-mise'
+      - '.github/actions/setup-mise/**'
+      - '.github/actions/go-modules'
+      - '.github/actions/go-modules/**'
+      - '.github/workflows/go-lint.yaml'
+      - '.github/settings/checks.json'
+      - 'scripts/**/*.go'
+      - 'scripts/go.mod'
+      - 'scripts/go.sum'
+      - '.golangci.yaml'
+      - '.makefiles/go'
+      - '.makefiles/go/**'
+      - 'Makefile'
+      - 'mise.toml'
+      - 'mise.lock'
+  push:
+    branches:
+      - 'release/**'
+      - 'hotfix/**'
+  # check-triggers:end
   workflow_call:
     # remover:begin
     inputs:
@@ -12,6 +39,12 @@ on:
 
 permissions:
   contents: read
+
+# check-triggers-concurrency:begin
+concurrency:
+  group: go-lint-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}${{ inputs.remove_samples && '-remove_samples' || '' }}
+  cancel-in-progress: true
+# check-triggers-concurrency:end
 
 jobs:
   go-lint:

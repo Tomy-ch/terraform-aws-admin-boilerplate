@@ -177,9 +177,11 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
 | `actions-shellcheck` | composite action の run: を検査 |
 | `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
-| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（gate・線の検証・定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
+| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
 | `check-paths-apply` | 検査の宣言のうち paths を導く検査（terraform-gates）の scripts/lib の部分を、道具の import の閉包から導いて書く |
 | `check-paths-lint` | 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持ち、導く検査の paths が導いたものと一致することを検査（ADR-0603 決定17） |
+| `check-triggers-apply` | 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件と concurrency を印の間へ書く |
+| `check-triggers-check` | 各検査の workflow の起動条件と concurrency が、宣言から生成したものと一致することを検査 |
 | `commitlint` | 直近の commit message を検査 |
 | `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
 | `commitlint-range` | Pull Request がベースの上へ積んだ範囲を検査 |
@@ -244,8 +246,8 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `github/setting/`
 
-ブランチ保護・ラベル・リポジトリ設定の適用と、Pull Request の gate と線の検証の判定の入口（`ci-changes`・`ci-gate`・
-`ci-line-gate`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）。
+ブランチ保護・ラベル・リポジトリ設定の適用と、Pull Request の gate と線の検証の判定の入口（`ci-changes`・`ci-gate-poll`・
+`ci-line-poll`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）。
 保護設定の判定と GitHub への書き込みは `scripts/repo/repo-settings` が、gate と線の検証と needs の判定は `scripts/release/ci-gate` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS github/setting/ -->
@@ -253,8 +255,8 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 | Target | Description |
 | --- | --- |
 | `ci-changes` | [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17） |
-| `ci-gate` | [CI] Pull Request の gate の判定（ADR-0603 決定17・18） |
-| `ci-line-gate` | [CI] 線への push の検証の判定（ADR-0603 決定37・38） |
+| `ci-gate-poll` | [CI] Pull Request の gate の判定を、走るべき検査の workflow の run の問い合わせで行う（ADR-0603 決定17・18） |
+| `ci-line-poll` | [CI] 線への push の検証の判定を、木の検査の workflow の push の run の問い合わせで行う（ADR-0603 決定37・38） |
 | `ci-needs-judge` | [CI] needs のすべての job が success であることの判定 |
 | `deploy-branch-exists` | DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前） |
 | `deploy-source-check` | [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31） |
@@ -303,12 +305,13 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 
 ### `hygiene/`
 
-綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形。判定と canary は `scripts/lint/typos-gate`・`scripts/lint/editorconfig-gate`・`scripts/lint/editorconfig-directive-lint` が持つ。
+綴りと `.editorconfig` の一致、editorconfig-checker の無効化の印の形、commit への実行形式の混入。判定と canary は `scripts/lint/typos-gate`・`scripts/lint/editorconfig-gate`・`scripts/lint/editorconfig-directive-lint`・`scripts/release/commit-range` が持つ。
 
 <!-- BEGIN_MAKE_TARGETS hygiene/ -->
 
 | Target | Description |
 | --- | --- |
+| `binary-blob-lint` | Pull Request が積んだ commit の範囲に、実行形式（ELF・Mach-O・PE）の blob が無いことを検査 |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
 | `gate-go-test` | 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |

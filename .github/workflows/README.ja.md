@@ -12,15 +12,15 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 
 | 群 | いつ走るか | 何をするか |
 | --- | --- | --- |
-| Pull Request の gate | 線宛の Pull Request | `pr-gate.yaml` が、その Pull Request で走るべき検査を呼び、lint / テスト / 宣言と実体のずれで merge を止める |
-| 線の検証 | 線への push | `line-verify.yaml` が、木だけで決まる検査を path で絞らずにすべて走らせる。デプロイブランチへの昇格はその成功を待つ |
+| Pull Request の gate | 線宛の Pull Request | 各検査の workflow がその Pull Request で自身を起動し、`pr-gate.yaml` が走るべき検査の run を待って、lint / テスト / 宣言と実体のずれで merge を止める |
+| 線の検証 | 線への push | 木だけで決まる required の検査の workflow（まとめて起動する検査では、束ねる workflow）が、その push で path で絞らずに起動し、`line-verify.yaml` がその run を待つ。デプロイブランチへの昇格はその成功を待つ |
 | 定期の検証 | 毎日（と手動の起動） | `scheduled-verify.yaml` が、線の検証と同じ検査を、schedule ではデフォルトブランチの先頭に、手動の起動では選んだ ref に走らせる（ADR-0401 決定8 の定期実行の行）。何も止めず、失敗を保守の系統へ通知する |
 | デプロイブランチへの経路 | デプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
-| 供給網のクールダウン | Pull Request（gate が呼ぶ）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
-| 走査 | Pull Request（gate が呼ぶ）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
+| 供給網のクールダウン | Pull Request（gate が判定する）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
+| 走査 | Pull Request（gate が判定する）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
 | イメージの走査 | 週次と手動 | `image-scan.yaml` がツールランナーのイメージ（go_tools・node_tools・python_tools）を組み、OS のパッケージと道具の既知の脆弱性を Trivy で見て、所見を job の要約と artifact に置く。何も止めない |
 | イメージの走査の送信 | 同上 | `image-scan.yaml` の `upload` の job が所見を code scanning へ送る。走査の job は書き込みの権限を持たず、この job だけが `security-events: write` を持つ <!-- github-code-security:line --> |
-| リポジトリの衛生 | Pull Request（gate が呼ぶ） | 綴りと `.editorconfig` の宣言とのずれで merge を止める |
+| リポジトリの衛生 | Pull Request（gate が判定する） | 綴り、`.editorconfig` の宣言とのずれ、Pull Request のどれかの commit が足した実行形式の blob（後の commit で外したものを含む。`commitlint.yaml`）で merge を止める |
 | 供給網の衛生の報告 | 週次と既定ブランチ（線のどれか）への push | OpenSSF Scorecard の所見を artifact に置く。何も止めない |
 | 供給網の衛生の報告の送信 | 同上 | OpenSSF Scorecard の所見を code scanning へ送る <!-- github-code-security:line --> |
 | データの流れの報告 | 週次と手動 | `codeql.yaml` が `scripts/`（go）と workflow（actions）を CodeQL で解析し、所見を code scanning へ送る。解析の job は書き込みの権限を持たず、SARIF を上げる job だけが `security-events: write` を持つ。何も止めない <!-- github-code-security:line --> |
@@ -56,60 +56,67 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 
 ## Pull Request の gate
 
-線（印 `# branch-set: gate`）宛の Pull Request の検査は、`pr-gate.yaml` が1つの run で呼び、job `gate` が1つの context で
+線（印 `# branch-set: gate`）宛の Pull Request の検査は、`pr-gate.yaml` の job `gate` が1つの context で
 判定する（ADR-0603 決定17・18）。線の ruleset（`lines`）が required とするのは
 `gate` だけである。どの検査をどの path で走らせるかは [`checks.json`](../settings/checks.json) が持つ（キーの意味は
-[`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate` が持つ。
+[`.github/settings/README.md`](../settings/README.md) の「checks.json」）。判定は `scripts/release/ci-gate`（`poll`）が持つ。
 
-- **走らせる条件は gate だけが持つ。** job `changes`（`make ci-changes`）が、宣言と Pull Request の差分（base と
-  head の merge-base から head まで）から走るべき検査を決め、検査ごとの job `call-<name>` がそれに当たるものだけを
-  reusable workflow として呼ぶ。呼ばれる workflow は `workflow_call` で起動し、走らせるかどうかを自分で決めない
-- **宣言は base の commit から読む。** `changes` と `gate` は、`checks.json` と `branches.json` を Pull Request の
+- **走らせる条件は宣言だけが持つ。** 各検査の workflow は、束ねる workflow が起動するもの（次の項）を除き、`pull_request` で自身を起動する。その `types`・`branches`・`paths`
+  （`# check-triggers:begin` と `# check-triggers:end` の間）と最上位の `concurrency`（`# check-triggers-concurrency:begin` と
+  `# check-triggers-concurrency:end` の間）は、`make check-triggers-apply` が `checks.json` と `branches.json` から書き、`make check-triggers-check`
+  がずれで落とす（[`scripts/README.md`](../../scripts/README.md) の `check-triggers/`・`lib/checktriggers/` の行）。検査は自身の条件で job を飛ばさない
+- **GitHub の起動の条件で選べない検査は、束ねる workflow が起動する。** `select` が `removal` の検査は
+  `removal-gate.yaml` が、plan の検査（`plan_env` を持つ）は `plan-gate.yaml` がまとめて起動する。
+  job `select`（`make ci-changes`）が gate と同じ規則で判定し、検査ごとの job `call-<name>` が選ばれたものだけを `workflow_call` で呼ぶ。
+  `plan-gate.yaml` は `detect-infra-code` の成功の後にだけ plan を呼ぶ（「インフラ内コードの検出への依存」）。gate はそれらの検査を、
+  束ねる workflow の run で受け取る。`select` が成功しなければ、呼び出しは飛ばされ、その run は成功で終わらない
+- **宣言は base の commit から読む。** gate と job `select` は、`checks.json` と `branches.json` を Pull Request の
   base の commit（workflow の定義の木である merge commit `github.sha` の第1の親）の木から読み、両方に在る検査を base の値で判定する。Pull Request の木で判定すると、その Pull Request
   が宣言を1行変えるだけで自分の検査を省ける
 - **検査の増減だけは Pull Request の木の宣言から読む。** Pull Request の木の `checks.json` にだけ在る検査（足した
-  検査）は、その値で走らせて判定し、`needs` に在ることを求める。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
-  では判定せず、`needs` に無くてよく、表に「宣言から外した」と載せる。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定し、`needs` に在ることを求める。どちらの宣言にも無い `call-<name>` が `needs` に
-  在れば失敗する。外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
-- **gate は走るべき検査を決め直す。** job `gate`（`make ci-gate`）は、走るべき検査を `changes` と同じ規則で決め直し、
-  `changes` の出力と照らす。走るべき検査の `success` と、走るべきでない検査の `skipped` か `success` だけを合格とし、
-  `changes` が成功しなかったこと、`needs` の job の集合が宣言と食い違うことも失敗とする。`required` が `false` の
-  検査は判定の表に載せるが、合否に数えない。合否に数える検査が1件も無ければ失敗する。表は job summary に全件を出す
-- **`changes` が成功しなければ、検査は省かれない。** `call-<name>` の `if:` は
-  `!cancelled() && (needs.changes.result != 'success' || ...)` で、判定に届かなかった `changes` は検査を呼ばせる。
-  そのとき gate は失敗する
-- **部分を持つ検査は、job の中の step を入力で選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
-  1つの job の中に部分ごとの step を持つ。`changes` は走る部分を `<検査>:<部分>` の字面で出力に足し、gate の
-  `call-<name>` はそれを入力 `selected` で渡す。部分の step の `if:` は末尾に
-  `(inputs.selected == '' || contains(fromJSON(inputs.selected), '<検査>:<部分>'))` を持ち、入力が空なら全部を走らせる ——
-  gate でない呼び手（線の検証・定期の検証・取り除いた後の木）は渡さず、gate は `changes` が成功しなかったとき空を渡す。
+  検査）は、その値で走らせて判定する。base にだけ在る検査は、base と head の merge-base にも在れば（Pull Request が外した検査）その Pull Request
+  では判定しない。merge-base に無ければ（分岐の後に base が足した検査）base の値で判定する。
+  外したことは宣言の差分に現れ、code owner の review が受け止める（ADR-0603 の保証しないこと）
+- **gate は走るべき検査を一度だけ決め、その run を問い合わせる。** job `gate`（`make ci-gate-poll`）は、起動した時に一度だけ、走るべき検査を
+  `make ci-changes` と同じ規則で決め、その後20秒ごとに Pull Request の head の SHA の `pull_request` の workflow の run のうち、同じ base への Pull Request に結び付いたものと、どの Pull Request にも結び付かないものを問い合わせる。workflow のファイルごとの最も新しい run がこの base だけのものと決められなければ、古い run へ繰り下がらずにその検査を失敗にする。workflow の
+  ファイルごとに最新の run（その最後の attempt）の結論で判定する。gate 自身の run より1分を超えて前に作られた run は数えないので、同じ head で
+  base を付け替えた後に、前の base の run を読まない。commit status と check run は読まない。job の `permissions` は `actions: read` と `contents: read` だけである
+- **gate は、走るべき検査がすべて成功したときだけ合格とする。** 合否に数える検査のうち、走るべきものは `success` で、走るべきでない宣言の検査は
+  run が無ければ合格、在れば完了して `failure` でないことを求める。run の状態と結論の値による判定は、その run がこの base だけのもの（1件以上の Pull Request に結び付き、すべてこの base 宛て）と決まってから行う。要る値の在否は、絞る前に、読んだすべての run で確かめる。走るべき検査の最新の run が5分以内に作られないこと、60分以内に判定が定まらないこと（job の
+  `timeout-minutes` はそれより長い）、走るべき検査の集合を決められないこと、合否に数える検査が1件も無いことも失敗とする。`required` が `false` の
+  検査は判定の表に載せるが、合否に数えない。表は job summary に全件を出す
+- **部分を持つ検査は、job の中の step を選ぶ。** `checks.json` の項目が `parts` を持つ検査（`repo-lint`）は、
+  1つの job の中に部分ごとに1つ以上の step を持つ。先頭の job `select`（`make ci-changes`）が、走る部分を `<検査>:<部分>` の字面で出力に足す。
+  部分の step の `if:` は末尾に
+  `(needs.select.outputs.run == '' || contains(fromJSON(needs.select.outputs.run), '<検査>:<部分>'))` を持ち、出力が空なら全部を走らせる ——
+  `select` は Pull Request でだけ、取り除いた後の木でないときだけ判定するので、線の検証・定期の検証・取り除いた後の木は全部の部分を走らせる。
   判定の step は、選ばれずに飛ばした step だけを成功に数え、選ばれた部分の step が1つも無ければ落とす。gate は
-  `changes` の出力を部分まで決め直して照らす。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
-- **gate は取り消されても判定を報告する。** job `gate` の `if:` は `always()` で、取り消された run では失敗を報告する
+  その run の結論だけを読む。形は `make required-check-lint` と `make actions-cutoff-lint` が見る
+- **新しい head は、前の head の gate を取り消す。** `pr-gate.yaml` の `concurrency` は決まった group と `cancel-in-progress: true` で、新しい head の
+  gate が報告する。gate の run が起動できなければ `gate` は報告されず、merge は止まる（ADR-0603 決定18）
 - **`edited` でも起動する。** 判定は base に依るので、base の付け替えで走り直す。title だけの編集を job の `if:` で飛ばすと、`gate` が skipped（成功と数える）になり失敗した `gate` を上書きできるので、飛ばさない。同じ SHA に `gate` の check が並ぶことは受け入れる（ADR-0603 の保証しないこと）
 
 ### 線の検証
 
-`line-verify.yaml` は、線（印 `# branch-set: lines`）への push ごとに、その commit の木に対して、`checks.json` の
-検査のうち `scope` が `tree` で `required` が `true`、`plan_env` を持たないものを path で絞らずにすべて呼ぶ。job
-`line-gate`（`make ci-line-gate`）が1つの context で報告する（ADR-0603 決定37・38）。宣言は push した commit の
+線への push ごとに、`checks.json` の検査のうち `scope` が `tree` で `required` が `true`、`plan_env` を持たないものの
+workflow が、その commit の木に対して path で絞らずに自身を起動する（束ねる workflow が起動する検査は、その束ねる
+workflow から走る）。`line-verify.yaml`（印 `# branch-set: lines`）は、その commit とその線の `push` の run のうち、自身の run の作成の1分前より後に作られたもの（workflow のファイルごとに最も新しい run）を問い合わせ、ただ1つの job
+`line-gate`（`make ci-line-poll`）が1つの context で報告する（ADR-0603 決定37・38）。宣言は push した commit の
 木から読む。
 
-- 合格は、呼んだ検査がすべて `success` のときだけである。push 以外のイベントと、線でない ref では失敗する
-- 検査の呼び出しは、先頭の job `settle`（`sleep 60` だけを走らせ、権限を `none` にする）の成功を待つ。続けての merge の push は、
-  この待ちの間に前の run を取り消す。待ちの間に取り消された run は呼び出しの job を始めない（呼び出しの実行中に後の
-  push が来れば、その run は取り消される）。待ちが取り消されるか落ちると、呼び出しは skipped になり、`line-gate` は通らない
+- 合格は、それらの検査の run がすべて `success` のときだけである。push 以外のイベントと、線でない ref では失敗する
+- 同じ線へ後の push が来ると、前の push の各検査の run と `line-verify.yaml` の run は取り消される
 - デプロイブランチの ruleset（`deploy-<branch>`）は `line-gate` を required とし、`gate` を required と
   しない。昇格の Pull Request の head は線の先頭の commit で、その push の `line-gate` を待つ。線の先頭に
   ならなかった commit と run を取り消された commit は、線への push の線の検証の成功を持たず、デプロイブランチへ入らない。
   required の check は名前と報告元の app でしか照合されないので、`deploy-source-check-<env>` は名前ではなく run で
   確かめる（「デプロイブランチへの経路」）
-- plan は呼ばない。AWS の状態に依って木だけでは決まらず、Pull Request でだけ走る（「plan の job」）
+- plan は待たない。AWS の状態に依って木だけでは決まらず、Pull Request でだけ走る（「plan の job」）
 - `line-verify.yaml` は push だけで起動し、push を path で絞らない。job の id `line-gate` はこの workflow の外に
   置かない —— skip された job の check は、同じ commit の同じ名前の required の context を成功として満たす
 
-`scheduled-verify.yaml` は、毎日の schedule でデフォルトブランチの先頭に、手動の起動では選んだ ref に、`line-verify.yaml` と
-同じ検査を呼ぶ（ADR-0401 決定8 の定期実行の行）。線が動かない日も、runner のイメージの更新のような木の外の変化で
+`scheduled-verify.yaml` は、毎日の schedule でデフォルトブランチの先頭に、手動の起動では選んだ ref に、`line-verify.yaml` が
+run を待つものと同じ検査を呼ぶ（ADR-0401 決定8 の定期実行の行）。線が動かない日も、runner のイメージの更新のような木の外の変化で
 検査が壊れたことを、次の Pull Request が塞ぐ前に知るためである。判定の job（`line-gate`）は持たない。定期の run の
 check-run を、昇格が待つ `line-gate` の context に混ぜないためである。`make required-check-lint` が、schedule を
 持つこと、push と pull_request で起動しないこと、呼ぶ検査の集合が線の検証と同じで条件（`if:`・`needs:`）なしに
@@ -154,9 +161,9 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
   コードが知らない形（`ci.mk` の入口の種別や入口でないターゲット、egress の宣言の欄、workflow の job・artifact・run-name の名前、
   受付の出力の鍵、base の commit で呼ぶ make の入口）を線へ入れると、その変更を運ぶ昇格はどの宛先でも止まる。先に受付のコードの
   変更だけを入れて env を持つすべてのデプロイブランチへ昇格し、その後に形を足す（ADR-0603 決定52）。その間に登録簿と入口の対応の
-  テストが要る除外は、形を足す変更で外す。順を逆にした線の Pull Request は、gate が呼ぶ `promotion-compat.yaml` が落とす
+  テストが要る除外は、形を足す変更で外す。順を逆にした線の Pull Request は、gate が判定する `promotion-compat.yaml` が落とす
   （ADR-0603 決定50）。この検査は各デプロイブランチの先頭（`refs/remotes/origin/<branch>`）の `scripts` から受付の道具を
-  build し、merge の木を読ませる。`checks.json` の `scope` が `pr` なので、線の検証からは呼ばない（決定51）
+  build し、merge の木を読ませる。`checks.json` の `scope` が `pr` なので、線の検証は待たない（決定51）
 - `call-trivy-release-gate` は `trivy-release-gate.yaml` を条件なしで呼ぶ。起動の `branches:` が base を
   デプロイブランチに限るためである
 
@@ -176,23 +183,29 @@ ruleset が直接 required とする context は、merge の前に**報告され
   するなら `deploy-env`、1つの `deploy-<branch>` だけなら `deploy-env:<その env>`）であること。`deploy-<branch>` の ruleset が required とする context の workflow は、`pull_request` の `types` に
   `opened`・`synchronize`・`reopened`・`edited` を持つこと
 - 線の ruleset の required が `gate` の1つだけであること
-- `pr-gate.yaml`・`line-verify.yaml`・`scheduled-verify.yaml` の check-callers の印の間（`call-<name>` の job と、
-  `gate`・`line-gate`・`notify-failure` の `needs` の呼び出しの並び）が、`make check-callers-apply` が宣言から書くものと
-  同じで、印の間の外に `call-<name>` が無いこと。`gate`・`line-gate` の `needs` がそれらをすべて持ち、`if:` が
-  `always()` であること
-- `gate`・`line-gate`・`changes` の job の steps に、`make ci-gate`・`make ci-line-gate`・`make ci-changes`
-  （`RUNNER_MODE=host`）をそのまま起動する step がちょうど1つあり、その step と job が `continue-on-error` を、
-  step が `if:` を持たず、判定の step が env の `NEEDS` に `${{ toJSON(needs) }}` を受け取ること
+- 自身で起動する検査の workflow と、`removal-gate.yaml`・`plan-gate.yaml` の check-triggers の印の間（起動の条件と workflow の
+  `concurrency`）が、`make check-triggers-apply` が宣言から書くものと同じであること。ほかの workflow が印を持たず、2つの検査が1つの workflow を共有せず、
+  検査が束ねる workflow の名前を使わず、宣言に無い workflow が線への Pull Request で起動しないこと
+- `pr-gate.yaml` が `pull_request` だけで起動し、`concurrency` が決まった group と `cancel-in-progress: true` だけで、job `gate` だけを持つこと。
+  その job が `runs-on`・`timeout-minutes`（問い合わせの上限の60分より長い）・`permissions`（`actions: read` と `contents: read` だけ）・`steps` だけを持ち、
+  その steps が、egress が生成した三つ組のほかに、`ref` の無い checkout・setup-go・Go の module の取得・`make ci-gate-poll` の並びちょうどであること
+- `line-verify.yaml` が `push` だけで起動し、その push がすべての線を path で絞らずに含み、job `line-gate` だけを持つこと。その job が、自分の決まった group・
+  履歴を取らない checkout・`make ci-line-poll` で、`gate` と同じ形であること
+- `removal-gate.yaml`・`plan-gate.yaml` が、各検査を `call-<name>` でちょうど1度ずつ、決まった `needs`・`if:`・`uses:` と、呼ばれる
+  workflow の宣言から組んだ `permissions`・`secrets` で呼び、ほかの job が `select` だけ（`plan-gate.yaml` は `detect-infra-code` も）であること。
+  gate は束ねた run の結論だけを読むので、宣言と違う条件で飛ばされた呼び出しは、検査が走らないまま緑になる。
+  plan の検査の `call-<name>` は、`needs: [select, detect-infra-code]` と、`needs.detect-infra-code.result == 'success'` を積の1項に持つ `if:` を持つ
+  （「インフラ内コードの検出への依存」）
+- `select`（部分を持つ検査の workflow も持つ）が `make ci-changes` の出力をそのまま渡す決まった形で、部分の step の `if:` が
+  その出力を読む選びの式で終わり、その step を持つ job が `needs` に `select` を直接持つこと
+- `scheduled-verify.yaml` の check-callers の印の間（`call-<name>` の job と、
+  `notify-failure` の `needs` の呼び出しの並び）が、`make check-callers-apply` が宣言から書くものと
+  同じで、印の間の外に `call-<name>` が無いこと
 - 印の間の `call-<name>` の job は、`with:` を持たず、`permissions` に呼ばれる側の job の permissions の和を、`secrets:`
-  に呼ばれる側の `workflow_call.secrets` の名前へ `${{ secrets.<名前> }}` を渡す。`pr-gate.yaml` では `needs: changes`
-  と、自分の名前を `contains(fromJSON(needs.changes.outputs.run), '<name>')` で見る決まった形の `if:` を持ち、
-  `scheduled-verify.yaml` では `needs`・`if:` を持たず、`line-verify.yaml` では `needs: [settle]` だけを持ち `if:` を持たない。
-  `settle` は `runs-on`・`timeout-minutes`・すべて `none` の `permissions`・`steps` だけを持ち、egress が生成した三つ組のほかに
-  `sleep <秒>` だけの step をちょうど1つ持つ。plan の検査（`plan_env` を持つ）の
-  `call-<name>` は、`needs: [changes, detect-infra-code]` と、`needs.detect-infra-code.result == 'success'` を積の1項に
-  足した `if:` を持つ（「インフラ内コードの検出への依存」）。この形は `lib/checkcallers` が持ち、手で書かない
-- `checks.json` が名指す workflow が、下の「gate が呼ぶ workflow」の形であること
-- `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
+  に呼ばれる側の `workflow_call.secrets` の名前へ `${{ secrets.<名前> }}` を渡す。
+  `needs`・`if:` は持たない。この形は `lib/checkcallers` が持ち、手で書かない
+- `checks.json` が名指す workflow が、下の「検査の workflow」の形であること
+- job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと
 - plan の context（`checks.json` の `plan_env` を持つ検査の `contexts`）`plan-<env>-<root>` を報告する判定の job が、同じ
   workflow の `make ci-plan-<env>-<root>` を走らせる plan の本体の job だけを `needs` に持ち、`if:` が `always()` で、
@@ -204,36 +217,36 @@ ruleset が直接 required とする context は、merge の前に**報告され
   commit を無条件に1度だけ checkout し、`make deploy-source-check RUNNER_MODE=host` だけの step を無条件に1つ持ち、
   その step の `env` が Pull Request の `BASE_REF`・`BASE_SHA`・`HEAD_SHA`・`DEFAULT_BRANCH` だけであること
 
-### gate が呼ぶ workflow
+### 検査の workflow
 
-`checks.json` が名指す workflow は、`pr-gate.yaml`・`line-verify.yaml`・`scheduled-verify.yaml`・`<x>-schedule.yaml` から `workflow_call` で
-呼ばれる。走らせるかどうかは呼び手が決め、呼ばれた workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）。
+`checks.json` が名指す workflow は、束ねる workflow が起動するものを除き、`pull_request` と、線の検証が待つものは線への push で、自身を起動する。`scheduled-verify.yaml`・`<x>-schedule.yaml` からも `workflow_call` で
+呼ばれ、束ねる workflow が起動する検査は `removal-gate.yaml` か `plan-gate.yaml` から呼ばれる。走らせるかどうかは宣言から生成した起動の条件か呼び手が決め、
+workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）。
 
-- **`pull_request` で起動しない。** Pull Request の検査は gate の run の中で走り、検査ごとの run を持たない。
-  `push`（保護ブランチへの merge の後の code scanning など）と `schedule` の起動は、その workflow 自身が持ってよい
-- **job の `if:` は値がちょうど `always()` のものだけを置ける。** 呼ばれた workflow が job を自身の条件で skip
-  すると、検査しないまま呼び出しが成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
+- **`pull_request` の起動と、線の検証が待つ検査の `push` の起動は、生成したものだけである。** 自身で起動する検査の workflow は、これらを check-triggers の印の間にだけ置く（「Pull Request の gate」）。
+  束ねる workflow が起動する検査は、どちらでも起動しない。
+  `schedule` の起動と、線の検証が待たない検査の `push`（保護ブランチへの merge の後の code scanning など）の起動は、その workflow 自身が持ってよい
+- **job の `if:` は値がちょうど `always()` のものだけを置ける。** 検査の workflow が job を自身の条件で skip
+  すると、検査しないまま run が成功で終わる。`always()` は job を走らせる側の条件で、skip を作らない
   - `sonarcloud.yaml` の `report` がこれを持つ。走査の失敗も Pull Request へ書くためで、イベントは Pull Request へ書く step の `if:` で見る <!-- sonarcloud:line -->
-- **concurrency を持たない。** 呼ばれた workflow の concurrency の group は呼び手の `github` で評価されるので、
-  呼び手か、同じ ref のほかの呼び手（線への push の `line-verify.yaml` と、同じ workflow 自身の `push` の起動）と
-  取り消しの group を共有しうる。呼ばれた run の取り消しは呼び手の group が担う。単独の `push`・`schedule` の
-  run は、同じ ref の後の run に取り消されない
+- **生成した最上位の `concurrency` だけを置く。** 自身で起動する workflow の `concurrency` は、後の起動が前の run を取り消すよう、起動の条件と一緒に生成する。
+  group は、Pull Request と push では ref で、ほかのイベントでは run で分け、同じ run が取り除いた後の木でもう一度呼ぶ検査では入力 `remove_samples` でも分ける。
+  呼ばれた workflow の group は呼び手の `github` で評価される。job は `concurrency` を持たず、`workflow_call` だけで起動する workflow は最上位の `concurrency` も持たない。
+  その run の取り消しは呼び手の group が担う
 - **取り除いた後の木でも呼ばれる。** `removed-tree-verify.yaml` が入力 `remove_samples: true` で呼ぶ workflow は、checkout のすべての直後に取り除きの差分を当てる step を持ち、その回は Pull Request へ結果を書かず、artifact の名前を入力で分ける。呼ぶ検査と除外は `scripts/lib/removedtree` が持ち、形は `required-check-lint` が見る（[scripts/README.md](../../scripts/README.md) の `lib/removedtree/` の行） <!-- remover:line -->
-- **既定ブランチの code scanning は、線の検証の呼び出しが更新する。** 既定ブランチは線のどれかで、`line-verify.yaml` は
-  線への push のたびに検査を path で絞らずに呼ぶ。code scanning へ SARIF を送る workflow は、その呼び出しの run で送れば、
-  自身の `push` に線を含めなくてよい。呼ばれた run の `github` は呼び手の push のものなので、送る step とそれを持つ job の
-  `if:`（送る composite action の中で送信へ至る step のものを含む）は、線の検証の呼び出しでも同じ値になる決まった項（runner の
-  準備の成否・`always()`・`with.sarif_file` と同じパスの SARIF のファイルの有無）だけで書き、
-  `line-verify.yaml` の呼ぶ job と送る job は `security-events: write` を持つ。送る reusable workflow は `line-verify.yaml` から
-  直接呼び、入れ子にしない。線の検証から呼ばれない送る workflow は、自身の `push` が線を path で絞らずに含む。ただし、起動が
+- **既定ブランチの code scanning は、線への push の run が更新する。** 既定ブランチは線のどれかである。code scanning へ SARIF を
+  送る workflow は、自身の `push` に線を path で絞らずに含む。ほかの workflow に呼ばれることは数えない。線の検証が待つ検査なら、
+  送る step とそれを持つ job の `if:`（送る composite action の中で送信へ至る step のものを含む）は、イベントと ref を条件にしない
+  決まった項（runner の準備の成否・`always()`・`with.sarif_file` と同じパスの SARIF のファイルの有無）だけで書き、
+  送る job の実効の permissions（job に無ければ workflow のもの）は `security-events: write` を持つ。その検査は、このリポジトリの SARIF を送る reusable workflow を呼ばず、まとめて起動もしない。ただし、起動が
   <!-- github-code-security:replace-begin -->
   `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflow（週次の走査の `codeql.yaml` など）は、既定ブランチの code scanning を週に1度更新する
-  形なので、この規則の対象にしない。線の検証から呼ばれず自身の `push` が線を含む
-  workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は
+  形なので、この規則の対象にしない。線の検証が結果を待たない
+  workflow（`scorecard.yaml`）の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action と reusable workflow の内側の送信は
   <!-- github-code-security:replace-with -->
   <!-- = `schedule` を含み、ほかには `workflow_dispatch` だけを持つ workflowは、既定ブランチの code scanning を週に1度更新する -->
-  <!-- = 形なので、この規則の対象にしない。線の検証から呼ばれず自身の `push` が線を含む -->
-  <!-- = workflow の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action の内側の送信は -->
+  <!-- = 形なので、この規則の対象にしない。線の検証が結果を待たない -->
+  <!-- = workflow の `if:` が既定ブランチへの push で送る step に届くかと、リポジトリの外の action と reusable workflow の内側の送信は -->
   <!-- github-code-security:replace-end -->
   検査しない
 
@@ -248,14 +261,14 @@ ruleset が直接 required とする context は、merge の前に**報告され
 `make infra-code-gate` を走らせる job を置き、`needs:` で依存する。例外は、`workflow_call` だけで起動する workflow の
 job である。呼ばれた workflow は呼び手の job が始めるまで始まらないので、呼び手の job が、呼び手の workflow の中の
 検出の job を `needs:` に持ち、`if:` を持つなら、その最上位の積（`&&`）の1項に `needs.<検出の id>.result == 'success'`
-を置けば足りる。呼び手が1つも無いか、検出を待たない呼び手が1つでもあれば違反である。`pr-gate.yaml` の
+を置けば足りる。呼び手が1つも無いか、検出を待たない呼び手が1つでもあれば違反である。`plan-gate.yaml` の
 `detect-infra-code` が、plan の workflow（`terraform-plan*.yaml`）の呼び出しのためのこの検出である。job の `if:` を持つなら
 `needs.<id>.result == 'success'` を含め、status の関数（`always()`・`!cancelled()` など）・論理和・否定を置かない
-—— 置くと、検出が落ちても credentials を伴う job が走る。gate が呼ぶ workflow の job は `if:` を持たず、`needs`
+—— 置くと、検出が落ちても credentials を伴う job が走る。検査の workflow の job は `if:` を持たず、`needs`
 の暗黙の成功の条件で待つ。検出の job は、その workflow の中で path で絞らない。判定を変える入力
-（宣言、Rego、ADR、code owner の宣言）が広いためである。gate が呼ぶ workflow の中の検出は、gate がその workflow を
-呼んだときに走る。`infra-code-gate.yaml` は、`checks.json` の検査 `infra-code-gate` の `paths` に当たる Pull Request で
-呼ばれ、その `paths` が検出の読む入力をすべて覆うことは `make infra-code-gate`（`infra-code-gate decl`）が確かめる。
+（宣言、Rego、ADR、code owner の宣言）が広いためである。検査の workflow の中の検出は、その workflow が
+走るときに走る。`infra-code-gate.yaml` は、`checks.json` の検査 `infra-code-gate` の `paths` に当たる Pull Request で
+起動し、その `paths` が検出の読む入力をすべて覆うことは `make infra-code-gate`（`infra-code-gate decl`）が確かめる。
 
 ### plan の job
 
@@ -264,12 +277,12 @@ identity root と workload root を plan する。置き場は2つある。
 
 | job | 起動 | 判定 |
 | --- | --- | --- |
-| `terraform-plan.yaml` の `plan-admin`（identity root と workload root を、この順に1つの job で plan する） | gate が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
+| `terraform-plan.yaml` の `plan-admin`（identity root と workload root を、この順に1つの job で plan する） | `plan-gate.yaml` が `call-terraform-plan-admin` で呼ぶ（`checks.json` の `terraform-plan-admin`）。`plan_env` が `admin` なので、base が `admin` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-admin.yaml` の `run-plan-admin-identity`・`run-plan-admin-workload` | デプロイブランチ `admin` 宛の Pull Request。path で絞らない —— AWS の側の状態は、どのファイルを変えたかと無関係に plan を変える | 同じ workflow の判定の job `plan-admin-identity`・`plan-admin-workload` を、`deploy-admin` の ruleset が直接 required とする（`checks.json` の `terraform-plan-admin` の `contexts`） |
-| `terraform-plan-<env>.yaml` の `plan-<env>`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`。identity root と workload root を、この順に1つの job で plan する） | gate が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
+| `terraform-plan-<env>.yaml` の `plan-<env>`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`。identity root と workload root を、この順に1つの job で plan する） | `plan-gate.yaml` が `call-terraform-plan-<env>` で呼ぶ（`checks.json` の `terraform-plan-<env>`）。`plan_env` が `<env>` なので、base が `<env>` の `from` の線で、変更したファイルが `paths` に当たる Pull Request でだけ走る | gate の合否に数える |
 | `deploy-gate-<env>.yaml` の `run-plan-<env>-identity`・`run-plan-<env>-workload` | env `<env>` のデプロイブランチ宛の Pull Request（admin と同じ理由） | 同じ workflow の判定の job `plan-<env>-identity`・`plan-<env>-workload` を、`deploy-<env>` の ruleset が直接 required とする（`checks.json` の `terraform-plan-<env>` の `contexts`） |
 
-線の検証は plan を呼ばない（「線の検証」）。
+線の検証は plan を待たない（「線の検証」）。
 
 - **デプロイブランチ宛の plan の required の context は、判定の job が報告する。** `deploy-gate-<env>.yaml` は、検出の job
   `detect-infra-code`、その成功を待つ plan の本体 `run-plan-<env>-<root>`、本体だけを `needs` に持つ判定の job
@@ -283,7 +296,7 @@ identity root と workload root を plan する。置き場は2つある。
   checkout した木の管理アカウントの identity root の `removed` block を読む。メンバーの plan は、その env を手放す
   `removed` block があれば、変更なしで、取り込んだ module の resource を持つことを求める。管理アカウントの plan は、
   手放す env のメンバーの plan が gate に数えられることを求める。リリース線へ立ち上げを閉じる Pull Request を
-  merge できるかは、同じ run の `call-terraform-plan-<env>` が決める
+  merge できるかは、同じ `plan-gate.yaml` の run の `call-terraform-plan-<env>` が決める
 
 - **公開されるログに plan の全文を出さない。** 全文は plan の出力の Bucket へ置き、ログと job summary
   には終了コード・件数・object の key・SHA-256・版 ID と、全文から導いた値のうち許可の文法
@@ -435,7 +448,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   `make resource-order-check`（[`conftest/hcl/resource_order/`](../../conftest/hcl/resource_order/README.md)）を、
   `apply-layer-check` が `make layer-check`（[`conftest/hcl/layer/`](../../conftest/hcl/layer/README.md)）を、
   `apply-root-check` が `make root-check`（[`conftest/hcl/root/`](../../conftest/hcl/root/README.md)）を
-  走らせ、apply の job はその成功を `needs` と `if:` で待つ。Pull Request では gate が呼ぶ `terraform-gates.yaml`（`checks.json` で `required` が `true`）の
+  走らせ、apply の job はその成功を `needs` と `if:` で待つ。Pull Request では gate が判定する `terraform-gates.yaml`（`checks.json` で `required` が `true`）の
   `tf-lint` が同じ検査を走らせ、その配線が外れれば `make oidc-job-lint` が落ちる。ただし必須検査は base の
   更新を要求しないので、merge された木は検査されていないことがある。資格情報を取る job が `needs` に置ける job は、次に限る（`make oidc-job-lint`）。`revert-plan` の `needs` には
   検査の job を置かない —— revert は apply の job の結果だけで決まり、検査が落ちた apply の job は `skipped` で終わる
@@ -1001,7 +1014,9 @@ truthy 側へ置く。
 | `go-test.yaml:test-mapping` | 15 | 同上（新設） |
 | `repo-lint.yaml:repo-lint` | 30 | 完了 run がまだ無い。木の全体か宣言を読む軽い検査（部分は `.github/settings/checks.json` の repo-lint の parts）を1つの job で順に走らせる。束ねる前の各 job の直近の所要（1〜2分）の和に、準備を1回に減らした分を見込んで置く |
 | `go-lint.yaml:go-lint`、`go-lint.yaml:go-fmt-check` | 15 | 同上（新設） |
-| `deploy-gate-<env>.yaml:detect-infra-code`、`pr-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
+| `deploy-gate-<env>.yaml:detect-infra-code`、`plan-gate.yaml:detect-infra-code`、`terraform-apply.yaml:apply-infra-code-gate`、`terraform-apply.yaml:apply-resource-order-check`、`terraform-apply.yaml:apply-layer-check`、`terraform-apply.yaml:apply-root-check` | 15 | 同上（新設） |
+| `removal-gate.yaml:select`、`plan-gate.yaml:select`、`repo-lint.yaml:select` | 10 | 実測できる完了 run が無い（新設）。変更の判定（`make ci-changes`）だけを走らせる |
+| `pr-gate.yaml:gate` | 70 | `make ci-gate-poll` の問い合わせの上限の60分より長くし、job が切られる前に gate が自身の判定に届くようにする |
 | `terraform-unlock.yaml` の3 job | 15 | 同上（新設）。apply の job と違い terraform を呼ばない |
 | `terraform-apply.yaml:revert-plan`、`terraform-apply.yaml:revert-push` | 15 | 同上（新設）。terraform を呼ばない |
 | `deploy-gate-admin.yaml` の plan の本体の2 job、`terraform-apply.yaml` の apply の2 job、`terraform-drift.yaml` の drift の2 job | 30 | AWS の API を呼ぶ。role の session（3600 秒）より短く置く |

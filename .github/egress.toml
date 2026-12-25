@@ -415,10 +415,6 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
-# pull_request_target の check run の付き先を確かめる観測だけの job。外へ出ない。
-[job."gate-probe.yaml:gate-probe"]
-classes = []
-
 # github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
@@ -572,6 +568,10 @@ classes = ["terraform"]
 # Trivy は DB と checks バンドルを trivy の先から取る。4つの道具を1つの job で走らせるので、4つの先の和集合を許す。
 [job."sample-remove-scan.yaml:removed-iac-scan"]
 classes = ["trivy", "docker-hub"]
+
+# 宣言と差分を git から読み、取り除きに関わるかで選ぶ検査を呼ぶかを決める。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."removal-gate.yaml:select"]
+classes = ["mise"]
 # remover:end
 
 # terraform 本体は releases.hashicorp.com から入る（aqua registry の hashicorp/terraform）。
@@ -600,22 +600,24 @@ classes = ["mise"]
 [job."infra-code-gate.yaml:infra-code-gate"]
 classes = ["mise"]
 
-# 宣言（checks.json と branches.json）と差分を git から読む。scripts/release/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:changes"]
+# 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
+# scripts/release/ci-gate は setup-go の Go で建てる。
+[job."pr-gate.yaml:gate"]
+classes = ["mise"]
+
+# 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。
+[job."plan-gate.yaml:select"]
 classes = ["mise"]
 
 # plan の workflow を呼ぶ前のインフラ内コードの検出（ADR-0601 決定9）。conftest と opa と go を mise で入れる。
-[job."pr-gate.yaml:detect-infra-code"]
+[job."plan-gate.yaml:detect-infra-code"]
 classes = ["mise"]
 
-[job."pr-gate.yaml:gate"]
+[job."repo-lint.yaml:select"]
 classes = ["mise"]
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
-
-[job."line-verify.yaml:settle"]
-classes = []
 
 [job."deploy-gate-admin.yaml:deploy-source-check-admin"]
 classes = ["mise"]

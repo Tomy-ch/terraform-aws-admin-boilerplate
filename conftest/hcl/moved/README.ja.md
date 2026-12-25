@@ -7,8 +7,8 @@
 [ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として Conftest に割り当てる）。
 何を求めるかは ADR が持ち、ここには再掲しない。
 
-起動は `make moved-check` で、CI では `terraform-gates.yaml` の `tf-lint`（Pull Request の gate・線の検証・定期の検証が
-呼ぶ）が、`moved-verify` を `make tf-static-check` の組の中で、`moved-detect` を別の step で走らせる。
+起動は `make moved-check` で、CI では `terraform-gates.yaml` の `tf-lint`（線への Pull Request・線への push・定期の検証で
+走る）が、`moved-verify` を `make tf-static-check` の組の中で、`moved-detect` を別の step で走らせる。
 
 | 段 | make | 判定するもの |
 | --- | --- | --- |

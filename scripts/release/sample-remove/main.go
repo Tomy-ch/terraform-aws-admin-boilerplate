@@ -134,6 +134,7 @@ var manifest = []domain{
 			"scripts/release/ci-gate/removal.go",
 			"scripts/release/ci-gate/removal_test.go",
 			".github/workflows/sample-remove-scan.yaml",
+			".github/workflows/removal-gate.yaml",
 			".github/settings/removal-scope.json",
 			"scripts/workflow/required-check-lint/removed.go",
 			"scripts/workflow/required-check-lint/removed_test.go",
