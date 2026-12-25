@@ -90,7 +90,22 @@ For skills (`SKILL.md`) and Markdown role definitions, put the move and the Engl
 - `sync-from-translation`. Copy what the translation's diff contains into the English canonical first, then align the translation to the canonical.
 - In addition to the shape of a pair, keep list nesting and table columns. Keep identifiers, file paths, commands, code, and the terms of ADR-0701 decision 8.
 - Put ADR decision numbers and references (ADR-NNNN, `<scope>/ADR-NNNN`) at the same places with the same numbers on both sides.
-- Write English in short declarative sentences, and carry the meaning across without excess or omission.
+- Write English in concise declarative sentences. Put one claim in each sentence. Add no meaning, drop none, and do not soften it. Write "〜しない" as "do not",
+  and "〜する" as an imperative or a present-tense assertion. Do not soften to "should" or "may want to". Keep bold emphasis where the original has it.
+- Align terms with existing English canonicals (正本 canonical, 訳 translation, 決定 decision, 停止点 stop point, トリップワイヤ trip-wire,
+  ユースケース use case, 公開契約 public contract, 生成区間 generated region, 印 marker, 検査 check, 宣言 declaration, 未配線 not wired, and so on).
+  When unsure, confirm how English canonicals use it with the search below. Report any new term.
+
+  ```sh
+  rg -i '<候補>' -g '*.md' -g '!*.ja.md'
+  ```
+
+- Make headings short noun phrases or imperatives. When the same heading appears in several documents, use the same English. Refer to `AGENTS.md` sections by the heading names of its English canonical.
+- Document links in the translation point to the same targets as the canonical (ADR-0701 decision 7). Do not point only the translation at Y.ja.md.
+- For the `=` lines in a removal replace region (the lines that come back after removal), keep the marker kind, namespace and order, and translate only the text after `=`.
+  The text is English in the canonical and Japanese in the translation. Copying Japanese text into the canonical leaves a Japanese sentence in the English document after removal.
+  Do not write a marker's shape (such as `# <namespace>:<word>`) in the text.
+- Do not omit the note in any kind of document. Keep it in README files and documents under docs/ as well.
 
 ### 4. Verify
 

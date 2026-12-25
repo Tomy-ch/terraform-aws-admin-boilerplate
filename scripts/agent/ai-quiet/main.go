@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -223,10 +224,8 @@ func noExec(makeflags string) bool {
 		case f == "--", strings.Contains(f, "="):
 			return false
 		case strings.HasPrefix(f, "--"):
-			for _, l := range noExecLong {
-				if f == l {
-					return true
-				}
+			if slices.Contains(noExecLong, f) {
+				return true
 			}
 		case strings.HasPrefix(f, "-"):
 			if strings.ContainsAny(shortFlags(f[1:]), noExecShort) {

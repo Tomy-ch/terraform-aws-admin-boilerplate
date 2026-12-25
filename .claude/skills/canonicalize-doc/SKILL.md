@@ -92,7 +92,17 @@ as a rename.
 - Keep the heading structure, list nesting, table columns, link targets, code blocks, generated regions and markers as they are.
 - Do not translate: identifiers, file paths, commands, code, and what ADR-0701 decision 8 says stays in English.
 - Put ADR decision numbers, `ADR-NNNN` references and `<scope>/ADR-NNNN` references at the same places with the same numbers on both sides.
-- Write English in short declarative sentences. Add no meaning and drop none.
+- Write English in concise declarative sentences. One claim per sentence. Add no meaning, drop none, and do not soften it ("〜しない" is "do not"; "〜する" is an imperative or a present-tense assertion; do not soften to "should" or "may want to"). Keep bold emphasis where the original has it.
+- Align terms with the translations already used by existing English canonicals (正本 canonical, 訳 translation, 決定 decision, 停止点 stop point, トリップワイヤ
+  trip-wire, ユースケース use case, 公開契約 public contract, 生成区間 generated region, 印 marker, 検査 check, 宣言 declaration,
+  未配線 not wired, and so on). When unsure, check how English canonicals use a term with `rg -i '<candidate>' -g '*.md' -g '!*.ja.md'`. Report any new term.
+- Keep headings short, as noun phrases or imperatives. When the same heading appears in several documents (such as the names of ADR sections), use the same English in every document.
+  Refer to AGENTS.md sections by the heading names of its English canonical.
+- Links in the translation point to the same targets as the canonical (ADR-0701 decision 7: the translation has the same link targets as the canonical). Do not point only the translation at `Y.ja.md`.
+- For the `=` lines of a removal replace region (the lines that come back after removal), keep the marker kind, namespace and order, and translate only the text after `=`.
+  It is English in the canonical and Japanese in the translation — copying Japanese text into the canonical brings a Japanese sentence back into the English canonical after removal. Do not write
+  a marker's shape (such as `# <namespace>:<word>`) in the text.
+- Do not omit the note in any kind of document (README and `docs/**` included).
 
 ### 4. Verify
 

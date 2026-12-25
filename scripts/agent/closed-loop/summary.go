@@ -122,45 +122,61 @@ func countTranscript(path string, from, to time.Time) (counts, error) {
 
 // countLine は、1行を件数へ足します。content が文字列でもブロックの配列でもなければ errTranscript です。
 func countLine(c *counts, l transcriptLine) error {
-	var text string
-	var blocks []contentBlock
 	if l.Type != "user" && l.Type != "assistant" {
 		return nil
 	}
-	if raw := strings.TrimSpace(string(l.Message.Content)); raw == "" || raw == "null" {
-		return xerrors.Wrap(errTranscript, "content の無い行があります")
+	text, blocks, err := lineContent(l)
+	if err != nil {
+		return err
 	}
-	if json.Unmarshal(l.Message.Content, &text) != nil {
-		if err := json.Unmarshal(l.Message.Content, &blocks); err != nil {
-			return xerrors.Wrap(errTranscript, "content を解釈できない行があります")
-		}
-	}
-	switch l.Type {
-	case "assistant":
+	if l.Type == "assistant" {
 		for _, b := range blocks {
 			if b.Type == "tool_use" {
 				c.toolCalls++
 			}
 		}
-	case "user":
-		prompt := text != ""
-		for _, b := range blocks {
-			switch b.Type {
-			case "tool_result":
-				if b.IsError {
-					c.toolFailures++
-				}
-			case "text":
-				text = b.Text
-				prompt = true
+		return nil
+	}
+	countUser(c, text, blocks)
+	return nil
+}
+
+// lineContent は、行の content を、文字列ならその文字列として、そうでなければブロックの配列として返します。content が
+// 無いか、どちらとしても読めなければ errTranscript です。
+func lineContent(l transcriptLine) (string, []contentBlock, error) {
+	var text string
+	var blocks []contentBlock
+	if raw := strings.TrimSpace(string(l.Message.Content)); raw == "" || raw == "null" {
+		return "", nil, xerrors.Wrap(errTranscript, "content の無い行があります")
+	}
+	if json.Unmarshal(l.Message.Content, &text) == nil {
+		return text, nil, nil
+	}
+	if err := json.Unmarshal(l.Message.Content, &blocks); err != nil {
+		return "", nil, xerrors.Wrap(errTranscript, "content を解釈できない行があります")
+	}
+	return "", blocks, nil
+}
+
+// countUser は、user の行を件数へ足します。道具の結果の誤りを数え、文字列か text のブロックがあれば、割り込みの印で
+// 始まるものを割り込みとして、ほかを依頼として数える。
+func countUser(c *counts, text string, blocks []contentBlock) {
+	prompt := text != ""
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_result":
+			if b.IsError {
+				c.toolFailures++
 			}
-		}
-		switch {
-		case strings.HasPrefix(text, interruptPrefix):
-			c.interrupts++
-		case prompt:
-			c.prompts++
+		case "text":
+			text = b.Text
+			prompt = true
 		}
 	}
-	return nil
+	switch {
+	case strings.HasPrefix(text, interruptPrefix):
+		c.interrupts++
+	case prompt:
+		c.prompts++
+	}
 }
