@@ -29,8 +29,6 @@ cluster, and the pitfalls hit while writing documents.
 - For a removal plan (lines to remove at v1.0.0 and the like), do not trust the counts and lists in the issue body;
   recount on the base. PRs after the issue was written may have started using the code slated for removal for another
   purpose. Count every line-head marker with `git grep -c`, and confirm the current callers for each removal candidate.
-- When you add a sentence that disappears at v1.0.0, put `<!-- v1.0.0 で削除: #141 -->` at the end of the line, and add
-  an item to #141.
 
 ## 3. Public text
 
