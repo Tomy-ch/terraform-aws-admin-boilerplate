@@ -32,20 +32,20 @@ service-managed の StackSet は、組織への信頼アクセスを CloudFormat
    - 代替案: 管理アカウントの外の provider（メンバーごとの alias）で role を作る。採らない理由は「検討した代替案」に在る
    - 見直し条件: StackSets の service-managed の stack が service role を持てるようになったとき。メンバーアカウントへ届く provider を、立ち上げの外でもこの root が持つと決めたとき
 
-## ネイティブ統合で解けない理由
+## Why native integration cannot solve it
 
 ネイティブ統合で解けており、コードは持たない。メンバーへ role を配るのは AWS の StackSets で、テンプレートは `AWS::IAM::Role` を1つ宣言するだけの論理リソースの宣言である（repository-wide/ADR-0103 決定4）。`aws_cloudformation_stack_set` は、テンプレートに Lambda のコードを埋め込める型なので、型の分類でインフラ内コードに当たり（同 決定9）、許可リストに載る。テンプレートがコードを持たないことは `PLAN-BG-05` が見る。
 
-## 入出力
+## Inputs and outputs
 
 - 入力: break-glass の role の名前と path、管理アカウントの break-glass の user の ARN（path と名前から組んだもの）、partition
 - 出力: 各メンバーアカウントの IAM role 1つ
 
-## 失敗時の扱い
+## Failure handling
 
 stack instance の作成や更新が失敗すると、Terraform の apply は StackSet の操作の失敗で止まる（AWS Provider の `aws_cloudformation_stack_instances` は操作の完了を待つ）。作成の API が拒まれたときは、resource は state に入らない。API が通って操作が失敗したときは、resource は state に tainted で残り、次の plan は作り直しを求めて `prevent_destroy` で止まる。StackSet と stack instance を作るのは、新しい管理アカウントの段4 の apply である。既に組織を持つ管理アカウントは unsupported で、後から足したアカウントへの配備は自動配備が行う。したがって、tainted で残るのはその apply である。段4 の実行者は、段5 の最初の変更まで state に書ける（state-backend/ADR-0104 決定7）。原因を直してから tainted を外し、失敗したアカウントへは同じテンプレートで StackSet の更新を送って配り直し、段4 をやり直す。段5 の後の CI の apply はこれらを作らないので、作成の失敗で tainted を残すことはない。tainted が残っていれば、人は走らせ直さず、失敗の理由を記録して所有者に返す。IAM の反映の遅れで拒まれたときは、失敗した job を走らせ直す。権限の不足で拒まれたときは、権限を直す変更を昇格し、同じ apply で resource を作る。手順は `docs/setup/organization-baseline.md` が持つ。
 
-## 業務要件の変更で修正が必要にならない理由
+## Why business requirement changes do not require modification
 
 中身は、Identity Center が使えないときの緊急の到達経路（repository-wide/ADR-0301 決定19）だけであり、業務データも業務の判断も持たない。
 

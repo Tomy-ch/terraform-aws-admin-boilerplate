@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -16,6 +18,9 @@ import (
 
 // GitHub の上限。
 const perPage = 100
+
+// reposPrefix は、リポジトリの REST API の path の接頭辞。後ろに owner/name を続ける。
+const reposPrefix = "/repos/"
 
 var (
 	errHTTP               = xerrors.New("GitHub API が失敗を返しました")
@@ -109,6 +114,40 @@ func fetchLive(ctx context.Context, c githubClient, repo string, names []string)
 	return live{Rulesets: rulesets, UndeclaredRulesets: undeclared, Envs: envs}, nil
 }
 
+// rulesetRef は、リポジトリが直に持つ（source_type が Repository の）ruleset の ID と名前。
+type rulesetRef struct {
+	ID   int64
+	Name string
+}
+
+// fetchRepositoryRulesets は、リポジトリの ruleset の一覧をすべてのページについて読み、source_type が Repository の
+// ものを一覧の順で返します。source_type が無い要素があれば、そこで errUnexpectedResponse を返す —— 数えずに進むと、
+// 同名の ruleset を見落として重複して作る。
+func fetchRepositoryRulesets(ctx context.Context, c githubClient, repo string) ([]rulesetRef, error) {
+	var out []rulesetRef
+	for page := 1; ; page++ {
+		var list []struct {
+			ID         int64  `json:"id"`
+			Name       string `json:"name"`
+			SourceType string `json:"source_type"`
+		}
+		if err := c.do(ctx, http.MethodGet, pagedPath(reposPrefix+repo+"/rulesets?includes_parents=false", page), nil, &list); err != nil {
+			return nil, err
+		}
+		for _, r := range list {
+			if r.SourceType == "" {
+				return nil, xerrors.Wrapf(errUnexpectedResponse, "ruleset %d に source_type がありません", r.ID)
+			}
+			if r.SourceType == "Repository" {
+				out = append(out, rulesetRef{ID: r.ID, Name: r.Name})
+			}
+		}
+		if len(list) < perPage {
+			return out, nil
+		}
+	}
+}
+
 // fetchRulesets は、リポジトリが持つ ruleset のうち名前が names のものを読み、names に無い名前を昇順で返します。
 // 実在しない名前は戻り値の map に持ちません。names が空なら何も問わずに失敗します —— 突合する ruleset が無いまま
 // 一致と報せない。
@@ -116,42 +155,38 @@ func fetchRulesets(ctx context.Context, c githubClient, repo string, names []str
 	if len(names) == 0 {
 		return nil, nil, errNoRulesets
 	}
+	refs, err := fetchRepositoryRulesets(ctx, c, repo)
+	if err != nil {
+		return nil, nil, err
+	}
 	declared := map[string]bool{}
 	for _, n := range names {
 		declared[n] = true
 	}
 	ids := map[string][]int64{}
 	undeclared := map[string]bool{}
-	for page := 1; ; page++ {
-		var list []struct {
-			ID         int64  `json:"id"`
-			Name       string `json:"name"`
-			SourceType string `json:"source_type"`
-		}
-		if err := c.do(ctx, http.MethodGet, pagedPath("/repos/"+repo+"/rulesets?includes_parents=false", page), nil, &list); err != nil {
-			return nil, nil, err
-		}
-		for _, r := range list {
-			// source_type が無い要素を数えずに進むと、同名の ruleset を見落として重複して作る。
-			if r.SourceType == "" {
-				return nil, nil, xerrors.Wrapf(errUnexpectedResponse, "ruleset %d に source_type がありません", r.ID)
-			}
-			if r.SourceType != "Repository" {
-				continue
-			}
-			if declared[r.Name] {
-				ids[r.Name] = append(ids[r.Name], r.ID)
-			} else {
-				undeclared[r.Name] = true
-			}
-		}
-		if len(list) < perPage {
-			break
+	for _, r := range refs {
+		if declared[r.Name] {
+			ids[r.Name] = append(ids[r.Name], r.ID)
+		} else {
+			undeclared[r.Name] = true
 		}
 	}
+	out, err := fetchRulesetBodies(ctx, c, repo, names, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	extra := slices.AppendSeq(make([]string, 0, len(undeclared)), maps.Keys(undeclared))
+	sort.Strings(extra)
+	return out, extra, nil
+}
+
+// fetchRulesetBodies は、names の順に、ids が引く ruleset の本体を読みます。ids に無い名前は戻り値に持たない。
+// 本体を1つも読む前に、ID が2件以上ある名前を errAmbiguousRuleset で拒む。
+func fetchRulesetBodies(ctx context.Context, c githubClient, repo string, names []string, ids map[string][]int64) (map[string]liveRuleset, error) {
 	for _, n := range names {
 		if len(ids[n]) > 1 {
-			return nil, nil, xerrors.Wrapf(errAmbiguousRuleset, "%s: %d 件", n, len(ids[n]))
+			return nil, xerrors.Wrapf(errAmbiguousRuleset, "%s: %d 件", n, len(ids[n]))
 		}
 	}
 	out := map[string]liveRuleset{}
@@ -162,19 +197,14 @@ func fetchRulesets(ctx context.Context, c githubClient, repo string, names []str
 		id := ids[n][0]
 		var body map[string]any
 		if err := c.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/rulesets/%d", repo, id), nil, &body); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		if len(body) == 0 {
-			return nil, nil, xerrors.Wrapf(errUnexpectedResponse, "ruleset %d の本体が空です", id)
+			return nil, xerrors.Wrapf(errUnexpectedResponse, "ruleset %d の本体が空です", id)
 		}
 		out[n] = liveRuleset{ID: id, Body: body}
 	}
-	extra := make([]string, 0, len(undeclared))
-	for n := range undeclared {
-		extra = append(extra, n)
-	}
-	sort.Strings(extra)
-	return out, extra, nil
+	return out, nil
 }
 
 const (
@@ -184,7 +214,7 @@ const (
 )
 
 func vulnerabilityReportingPath(repo string) string {
-	return "/repos/" + repo + "/private-vulnerability-reporting"
+	return reposPrefix + repo + "/private-vulnerability-reporting"
 }
 
 // fetchVulnerabilityReporting は Private Vulnerability Reporting の実態を読みます。GET だけを使います。
@@ -193,7 +223,7 @@ func fetchVulnerabilityReporting(ctx context.Context, c githubClient, repo strin
 	var meta struct {
 		Visibility string `json:"visibility"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/repos/"+repo, nil, &meta); err != nil {
+	if err := c.do(ctx, http.MethodGet, reposPrefix+repo, nil, &meta); err != nil {
 		return liveVulnerabilityReporting{}, err
 	}
 	switch meta.Visibility {
@@ -222,7 +252,7 @@ func fetchOwner(ctx context.Context, c githubClient, repo string) (int64, error)
 			Type string `json:"type"`
 		} `json:"owner"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/repos/"+repo, nil, &meta); err != nil {
+	if err := c.do(ctx, http.MethodGet, reposPrefix+repo, nil, &meta); err != nil {
 		return 0, err
 	}
 	switch {
@@ -234,32 +264,38 @@ func fetchOwner(ctx context.Context, c githubClient, repo string) (int64, error)
 	return meta.Owner.ID, nil
 }
 
+// apiReviewer は、environment の required_reviewers の規則の承認者1件の応答。
+type apiReviewer struct {
+	Type     string `json:"type"`
+	Reviewer *struct {
+		ID int64 `json:"id"`
+	} `json:"reviewer"`
+}
+
+// apiProtectionRule は、environment の protection_rules の1件の応答。
+type apiProtectionRule struct {
+	Type              string         `json:"type"`
+	WaitTimer         int            `json:"wait_timer"`
+	Reviewers         *[]apiReviewer `json:"reviewers"`
+	PreventSelfReview *bool          `json:"prevent_self_review"`
+}
+
+// apiEnvironment は、environment の一覧の要素1件の応答。
+type apiEnvironment struct {
+	Name            string               `json:"name"`
+	CanAdminsBypass *bool                `json:"can_admins_bypass"`
+	ProtectionRules *[]apiProtectionRule `json:"protection_rules"`
+	Policy          *branchPolicy        `json:"deployment_branch_policy"`
+}
+
 func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[string]liveEnv, error) {
-	type reviewer struct {
-		Type     string `json:"type"`
-		Reviewer *struct {
-			ID int64 `json:"id"`
-		} `json:"reviewer"`
-	}
-	type rule struct {
-		Type              string      `json:"type"`
-		WaitTimer         int         `json:"wait_timer"`
-		Reviewers         *[]reviewer `json:"reviewers"`
-		PreventSelfReview *bool       `json:"prevent_self_review"`
-	}
-	type env struct {
-		Name            string        `json:"name"`
-		CanAdminsBypass *bool         `json:"can_admins_bypass"`
-		ProtectionRules *[]rule       `json:"protection_rules"`
-		Policy          *branchPolicy `json:"deployment_branch_policy"`
-	}
-	var all []env
+	var all []apiEnvironment
 	for page := 1; ; page++ {
 		var resp struct {
-			TotalCount   *int  `json:"total_count"`
-			Environments []env `json:"environments"`
+			TotalCount   *int             `json:"total_count"`
+			Environments []apiEnvironment `json:"environments"`
 		}
-		if err := c.do(ctx, http.MethodGet, pagedPath("/repos/"+repo+"/environments", page), nil, &resp); err != nil {
+		if err := c.do(ctx, http.MethodGet, pagedPath(reposPrefix+repo+"/environments", page), nil, &resp); err != nil {
 			return nil, err
 		}
 		all = append(all, resp.Environments...)
@@ -276,43 +312,61 @@ func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[st
 		if _, dup := out[e.Name]; dup {
 			return nil, xerrors.Wrapf(errUnexpectedResponse, "environment %q が2回現れました", e.Name)
 		}
-		le := liveEnv{CanAdminsBypass: e.CanAdminsBypass, Policy: e.Policy, RulesMissing: e.ProtectionRules == nil}
-		var rules []rule
-		if e.ProtectionRules != nil {
-			rules = *e.ProtectionRules
-		}
-		for _, r := range rules {
-			switch r.Type {
-			case "required_reviewers":
-				le.ReviewerRule = true
-				if r.Reviewers == nil {
-					le.ReviewersMissing = true
-					le.PreventSelfReview = r.PreventSelfReview
-					continue
-				}
-				for _, rv := range *r.Reviewers {
-					lr := liveReviewer{Type: rv.Type}
-					if rv.Reviewer != nil {
-						lr.ID = rv.Reviewer.ID
-					}
-					le.Reviewers = append(le.Reviewers, lr)
-				}
-				le.PreventSelfReview = r.PreventSelfReview
-			case "wait_timer":
-				le.WaitTimer = r.WaitTimer
-			}
-		}
-		// policy を持たない environment に一覧を問うと 404 になる。custom の時だけ読む。
-		if e.Policy != nil && e.Policy.CustomBranchPolicies {
-			patterns, err := fetchBranchPolicies(ctx, c, repo, e.Name)
-			if err != nil {
-				return nil, err
-			}
-			le.Patterns = patterns
+		le, err := toLiveEnv(ctx, c, repo, e)
+		if err != nil {
+			return nil, err
 		}
 		out[e.Name] = le
 	}
 	return out, nil
+}
+
+// toLiveEnv は、environment の応答 e を実態の形にします。deployment branch policy が custom のときだけ、その一覧を
+// GitHub から読む —— policy を持たない environment に一覧を問うと 404 になる。
+func toLiveEnv(ctx context.Context, c githubClient, repo string, e apiEnvironment) (liveEnv, error) {
+	le := liveEnv{CanAdminsBypass: e.CanAdminsBypass, Policy: e.Policy, RulesMissing: e.ProtectionRules == nil}
+	if e.ProtectionRules != nil {
+		applyProtectionRules(&le, *e.ProtectionRules)
+	}
+	if e.Policy != nil && e.Policy.CustomBranchPolicies {
+		patterns, err := fetchBranchPolicies(ctx, c, repo, e.Name)
+		if err != nil {
+			return liveEnv{}, err
+		}
+		le.Patterns = patterns
+	}
+	return le, nil
+}
+
+// applyProtectionRules は、required_reviewers と wait_timer の規則を le へ写します。ほかの type の規則は読まない。
+func applyProtectionRules(le *liveEnv, rules []apiProtectionRule) {
+	for _, r := range rules {
+		switch r.Type {
+		case "required_reviewers":
+			le.ReviewerRule = true
+			le.PreventSelfReview = r.PreventSelfReview
+			if r.Reviewers == nil {
+				le.ReviewersMissing = true
+				continue
+			}
+			le.Reviewers = append(le.Reviewers, liveReviewers(*r.Reviewers)...)
+		case "wait_timer":
+			le.WaitTimer = r.WaitTimer
+		}
+	}
+}
+
+// liveReviewers は、承認者の応答を実態の形にします。reviewer が無い要素は ID をゼロ値で持つ。
+func liveReviewers(rs []apiReviewer) []liveReviewer {
+	out := make([]liveReviewer, 0, len(rs))
+	for _, rv := range rs {
+		lr := liveReviewer{Type: rv.Type}
+		if rv.Reviewer != nil {
+			lr.ID = rv.Reviewer.ID
+		}
+		out = append(out, lr)
+	}
+	return out
 }
 
 func fetchBranchPolicies(ctx context.Context, c githubClient, repo, name string) (map[string]int64, error) {
@@ -327,7 +381,7 @@ func fetchBranchPolicies(ctx context.Context, c githubClient, repo, name string)
 				Type string `json:"type"`
 			} `json:"branch_policies"`
 		}
-		path := pagedPath("/repos/"+repo+"/environments/"+url.PathEscape(name)+"/deployment-branch-policies", page)
+		path := pagedPath(reposPrefix+repo+"/environments/"+url.PathEscape(name)+"/deployment-branch-policies", page)
 		if err := c.do(ctx, http.MethodGet, path, nil, &resp); err != nil {
 			return nil, err
 		}
