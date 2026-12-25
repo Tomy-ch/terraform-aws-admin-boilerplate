@@ -102,7 +102,7 @@ a target is named for what it does, not for how the goal was phrased.
 
 | Registry | What it holds | Index |
 | --- | --- | --- |
-| make targets | Almost every sanctioned operation | `make help` or the per-area section tables in `.makefiles/README.md` (both are generated from the `.PHONY: <name> ## <description>` declarations, which are **the canonical list**). Which `.mk` handles what is in the prose of the same README |
+| make targets | Almost every sanctioned operation | `make help` or the tables under *Per-area sections* in `.makefiles/README.md` (both are generated from the `.PHONY: <name> ## <description>` declarations, which are **the canonical list**). Which `.mk` handles what is in the prose of the same README |
 | git hooks | What runs on commit / push | `.lefthook.yaml` |
 | CI | What runs on a PR, and in which environment | `.github/workflows/` and the `README.md` in the same directory |
 | Operational machinery | What each tool solves | `scripts/README.md` |
