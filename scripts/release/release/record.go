@@ -118,7 +118,7 @@ func (c recorder) record(decl branchdecl.Branches, base, next string) (recordOut
 	}
 
 	if err := os.MkdirAll(c.dir, 0o750); err != nil {
-		return recordOut{}, xerrors.Wrapf(err, "%s の作成", c.dir)
+		return recordOut{}, xerrors.Wrapf(err, createFormat, c.dir)
 	}
 	if err := realDir(c.dir); err != nil {
 		return recordOut{}, err
@@ -210,7 +210,7 @@ func lock(dir string) (func(), error) {
 		return nil, xerrors.Wrapf(errArtifact, "%s がリンクでないディレクトリではありません", filepath.Dir(dir))
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return nil, xerrors.Wrapf(err, "%s の作成", dir)
+		return nil, xerrors.Wrapf(err, createFormat, dir)
 	}
 	if err := realDir(dir); err != nil {
 		return nil, err
@@ -224,7 +224,7 @@ func lock(dir string) (func(), error) {
 	if err != nil {
 		_ = root.Close()
 
-		return nil, xerrors.Wrapf(errLocked, "%s: %v", dir+".lock", err)
+		return nil, xerrors.Wrapf(errLocked, pathErrFormat, dir+".lock", err)
 	}
 	_ = f.Close()
 
@@ -414,25 +414,39 @@ func (c recorder) waitRun(r ghactions.Run) (ghactions.Run, error) {
 	}
 }
 
+// createFormat は、作れなかったディレクトリを添える形。
+const createFormat = "%s の作成"
+
+// pathErrFormat は、読めないか書けないパスと、その理由を添える形。
+const pathErrFormat = "%s: %v"
+
+// artifactPrefix は、artifact を名指す理由の頭。
+const artifactPrefix = "artifact "
+
 func runRef(workflow string, r ghactions.Run) releaserecord.Run {
 	return releaserecord.Run{
 		Workflow: workflow, ID: r.ID, Attempt: r.RunAttempt, Event: r.Event, Branch: r.HeadBranch, SHA: r.HeadSHA, Status: r.Status,
 	}
 }
 
+// jobRow は、job の一覧の1行のうち読む欄。
+type jobRow struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	RunAttempt int    `json:"run_attempt"`
+	RunID      int64  `json:"run_id"`
+}
+
+// jobsPage は、job の一覧の1頁。
+type jobsPage struct {
+	TotalCount *int      `json:"total_count"`
+	Jobs       *[]jobRow `json:"jobs"`
+}
+
 // jobs は、run の attempt の job の一覧を、すべての頁を読んで返す。件数が total_count と合わない、記録の欠けた行、
 // attempt の違う行は読めない誤り。
 func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
-	type page struct {
-		TotalCount *int `json:"total_count"`
-		Jobs       *[]struct {
-			Name       string `json:"name"`
-			Status     string `json:"status"`
-			Conclusion string `json:"conclusion"`
-			RunAttempt int    `json:"run_attempt"`
-			RunID      int64  `json:"run_id"`
-		} `json:"jobs"`
-	}
 	path := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", r.ID, r.RunAttempt)
 	idBase := ""
 	var out []releaserecord.Job
@@ -443,32 +457,19 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁が繰り返します", path)
 		}
 		seen[u] = true
-		var p page
+		var p jobsPage
 		next, err := c.api.Page(u, &p)
 		if err != nil {
 			return nil, err
 		}
-		if p.TotalCount == nil || p.Jobs == nil || (total >= 0 && *p.TotalCount != total) {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の一覧の形が違います", path)
+		js, err := p.jobs(path, r, total)
+		if err != nil {
+			return nil, err
 		}
 		total = *p.TotalCount
-		for _, j := range *p.Jobs {
-			if j.Name == "" || j.Status == "" || j.RunAttempt != r.RunAttempt || j.RunID != r.ID {
-				return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の記録が欠けているか、run か attempt が違います", path)
-			}
-			conclusion := ""
-			if j.Status == "completed" {
-				conclusion = j.Conclusion
-			}
-			out = append(out, releaserecord.Job{Name: j.Name, Conclusion: conclusion})
-		}
-		if next != "" && c.api.Root != "" && idBase == "" && strings.HasPrefix(next, c.api.Root+"/repositories/") {
-			if idBase, err = c.api.IDBase(); err != nil {
-				return nil, err
-			}
-		}
-		if next != "" && !samePage(next, c.api.Base+path) && (idBase == "" || !samePage(next, idBase+path)) {
-			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁の URL を使えません: %s", path, next)
+		out = append(out, js...)
+		if idBase, err = c.nextJobsPage(path, next, idBase); err != nil {
+			return nil, err
 		}
 		u = next
 	}
@@ -477,6 +478,45 @@ func (c recorder) jobs(r ghactions.Run) ([]releaserecord.Job, error) {
 	}
 
 	return out, nil
+}
+
+// jobs は、run r の job の一覧 path の1頁を読み、job を返す。total は前の頁までの total_count（最初の頁は -1）。形が違う
+// 頁、total_count が前の頁と違う頁、記録の欠けた行、run か attempt の違う行は読めない誤り。
+func (p jobsPage) jobs(path string, r ghactions.Run, total int) ([]releaserecord.Job, error) {
+	if p.TotalCount == nil || p.Jobs == nil || (total >= 0 && *p.TotalCount != total) {
+		return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の一覧の形が違います", path)
+	}
+	out := make([]releaserecord.Job, 0, len(*p.Jobs))
+	for _, j := range *p.Jobs {
+		if j.Name == "" || j.Status == "" || j.RunAttempt != r.RunAttempt || j.RunID != r.ID {
+			return nil, xerrors.Wrapf(ghactions.ErrAPI, "%s の job の記録が欠けているか、run か attempt が違います", path)
+		}
+		conclusion := ""
+		if j.Status == "completed" {
+			conclusion = j.Conclusion
+		}
+		out = append(out, releaserecord.Job{Name: j.Name, Conclusion: conclusion})
+	}
+	return out, nil
+}
+
+// nextJobsPage は、job の一覧 path の次の頁の URL next が、最初の頁の URL（repository の ID の形 idBase を含む）に頁の
+// 番号だけを足したものであることを確かめ、idBase を返す。next が repository の ID の形なら、idBase をまだ持たないときに
+// 読む。next が空なら何もしない。
+func (c recorder) nextJobsPage(path, next, idBase string) (string, error) {
+	if next == "" {
+		return idBase, nil
+	}
+	if c.api.Root != "" && idBase == "" && strings.HasPrefix(next, c.api.Root+"/repositories/") {
+		var err error
+		if idBase, err = c.api.IDBase(); err != nil {
+			return "", err
+		}
+	}
+	if !samePage(next, c.api.Base+path) && (idBase == "" || !samePage(next, idBase+path)) {
+		return "", xerrors.Wrapf(ghactions.ErrAPI, "%s の次の頁の URL を使えません: %s", path, next)
+	}
+	return idBase, nil
 }
 
 // samePage は、u が first と同じ URL の、問いに頁の番号（page）だけを足したものかを返す。問いの並びは問わない。
@@ -531,13 +571,13 @@ func (c recorder) artifact(r ghactions.Run, prefix, work string) (paths []string
 	}
 	switch {
 	case len(hits) == 0:
-		return nil, "artifact " + name + " がありません", nil
+		return nil, artifactPrefix + name + " がありません", nil
 	case len(hits) > 1:
 		return nil, fmt.Sprintf("artifact %s が %d 件あります", name, len(hits)), nil
 	}
 	a := (*list.Artifacts)[hits[0]]
 	if a.Expired {
-		return nil, "artifact " + name + " は期限切れです", nil
+		return nil, artifactPrefix + name + " は期限切れです", nil
 	}
 	if a.Size < 1 || a.Size > artifactLimit {
 		return nil, "", xerrors.Wrapf(errArtifact, "%s の大きさ %d が上限 %d を超えるか空です", name, a.Size, artifactLimit)
@@ -556,7 +596,7 @@ func (c recorder) artifact(r ghactions.Run, prefix, work string) (paths []string
 func extract(body []byte, dir string) ([]string, error) {
 	zr, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
 	if err != nil {
-		return nil, xerrors.Wrapf(errArtifact, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errArtifact, pathErrFormat, dir, err)
 	}
 	if len(zr.File) > entryCount {
 		return nil, xerrors.Wrapf(errArtifact, "%s: ファイルが %d 件あります（上限 %d）", dir, len(zr.File), entryCount)
@@ -614,7 +654,7 @@ func (c recorder) unitFiles(r ghactions.Run, prefix, work string) ([]releasereco
 		return nil, err
 	}
 	if reason == "" && len(paths) == 0 {
-		reason = "artifact " + prefix + " にファイルがありません"
+		reason = artifactPrefix + prefix + " にファイルがありません"
 	}
 	if reason != "" {
 		return []releaserecord.UnitFile{{Source: prefix, Err: reason}}, nil
@@ -665,7 +705,7 @@ func (c recorder) write(rec releaserecord.Record, note string) (recordOut, error
 		return recordOut{}, xerrors.Wrap(err, "記録の組み立て")
 	}
 	if err := os.MkdirAll(c.dir, 0o750); err != nil {
-		return recordOut{}, xerrors.Wrapf(err, "%s の作成", c.dir)
+		return recordOut{}, xerrors.Wrapf(err, createFormat, c.dir)
 	}
 	out := recordOut{SHA: rec.SHA, Record: filepath.Join(c.dir, recordAsset), Body: body}
 	table := rec.Table()
@@ -788,7 +828,7 @@ func resolveRepo(out func(name string, args ...string) (string, error)) (string,
 // export-subst で取り出しが木と違えば errTree（宣言や root の .tf が欠けると、対象が黙って減る）。
 func hostTree(sha, dir string) (fs.FS, error) {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
-		return nil, xerrors.Wrapf(errTree, "%s: %v", dir, err)
+		return nil, xerrors.Wrapf(errTree, pathErrFormat, dir, err)
 	}
 	tarPath := dir + ".tar"
 	if err := run(step{name: "git", args: []string{"archive", "--format=tar", "-o", tarPath, sha}}); err != nil {
@@ -918,7 +958,7 @@ func untar(r io.Reader, dir string) (map[string]string, error) {
 			}
 			data, err := io.ReadAll(io.LimitReader(tr, artifactLimit))
 			if err != nil {
-				return nil, xerrors.Wrapf(errTree, "%s: %v", name, err)
+				return nil, xerrors.Wrapf(errTree, pathErrFormat, name, err)
 			}
 			if err := writeNew(root, name, data); err != nil {
 				return nil, xerrors.Wrapf(errTree, "%v", err)
@@ -932,7 +972,7 @@ func untar(r io.Reader, dir string) (map[string]string, error) {
 func readRecord(p string) (releaserecord.Record, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return releaserecord.Record{}, xerrors.Wrapf(errResumeRecord, "%s: %v", p, err)
+		return releaserecord.Record{}, xerrors.Wrapf(errResumeRecord, pathErrFormat, p, err)
 	}
 
 	return parseRecord(p, raw)
@@ -944,7 +984,7 @@ func parseRecord(p string, raw []byte) (releaserecord.Record, error) {
 	dec.DisallowUnknownFields()
 	var rec releaserecord.Record
 	if err := dec.Decode(&rec); err != nil {
-		return releaserecord.Record{}, xerrors.Wrapf(errResumeRecord, "%s: %v", p, err)
+		return releaserecord.Record{}, xerrors.Wrapf(errResumeRecord, pathErrFormat, p, err)
 	}
 	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
 		return releaserecord.Record{}, xerrors.Wrapf(errResumeRecord, "%s: 記録の後に余分な値があります", p)

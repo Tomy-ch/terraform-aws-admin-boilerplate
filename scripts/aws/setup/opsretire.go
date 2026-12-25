@@ -135,7 +135,7 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return err
 	}
 
-	alias := "alias/" + shape.usEast1Topic
+	alias := kmsAliasPrefix + shape.usEast1Topic
 
 	key, aliasFound, err := usEast1Key(c, alias)
 	if err != nil {
@@ -293,7 +293,7 @@ func describeRetireKey(c *client, id string) (retireKey, bool, error) {
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptionalIn(usEast1Region, kmsNotFound, &resp, "kms", "describe-key", "--key-id", id)
+	found, err := c.readOptionalIn(usEast1Region, kmsNotFound, &resp, "kms", "describe-key", flagKeyID, id)
 	if err != nil {
 		return retireKey{}, false, quietAWS("kms describe-key", err)
 	}

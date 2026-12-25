@@ -1,170 +1,170 @@
 # private-aws-access
 
-各環境のアカウント（dev・stg・prd）の VPC に、AWS の service への VPC Endpoint と、その Security Group・endpoint policy・alarm を持つユースケース。VPC は持たず、`network-foundation` の出力を入力で受ける（[private-aws-access/ADR-0001](docs/adr/0001-endpoints-in-each-environment-vpc.md)）。**experimental** であり、昇格と削除の条件は同 ADR の決定6・7 が持つ。
+A use case that holds, in the VPC of each environment account (dev, stg, prd), VPC Endpoints to AWS services together with their Security Groups, endpoint policies and alarms. It does not hold the VPC; it receives the outputs of `network-foundation` as inputs ([private-aws-access/ADR-0001](docs/adr/0001-endpoints-in-each-environment-vpc.md)). It is **experimental**; decisions 6 and 7 of the same ADR own the conditions for promotion and removal.
 
-## 解決する問題
+## Problem solved
 
-`network-foundation` の VPC は、VPC の外への経路を持たない。VPC の中の workload が ECR から image を pull し、CloudWatch Logs へログを書き、Secrets Manager の secret を読むには、VPC Endpoint が要る。endpoint policy を付けない endpoint は、すべての主体にすべての操作を通すので、VPC の中で資格情報を得た主体が、別のアカウントの資源へデータを書き出せる。private DNS つきの interface 型の endpoint は、1つの VPC に同じ service のものを2つ置けないので、持ち主が1つでなければならない。このユースケースが endpoint を1つの持ち主として持ち、届いてよい消費者と通してよい操作を限る。
+The VPC of `network-foundation` has no route out of the VPC. A workload in the VPC needs VPC Endpoints to pull images from ECR, write logs to CloudWatch Logs, and read secrets from Secrets Manager. An endpoint without an endpoint policy passes every operation from every principal, so a principal that obtains credentials inside the VPC can write data out to resources in another account. An interface endpoint with private DNS cannot exist twice for the same service in one VPC, so it must have exactly one owner. This use case holds the endpoints as that single owner and limits which consumers may reach them and which operations they pass.
 
-## 実行形態とネットワーク境界
+## Execution form and network boundary
 
-- AWS の上で動く処理は無い。資源は Terraform が作る
-- **外部 egress を足さない。** NAT Gateway・Internet Gateway・経路を持たない。足すのは、AWS の service への endpoint だけである
-- interface 型の endpoint へ届けるのは、`ingress_from` に渡した消費者の Security Group からの 443/tcp だけである。規則は、その消費者が使う機能の endpoint にだけ開く（[private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) 決定4）
-- endpoint は、機能の Action だけを、このアカウントの主体からこのアカウントの資源への要求に限って通す（[private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md)）
-- S3 の gateway 型の endpoint は、ECR の layer の Bucket の読み取りだけを通す。gateway 型には Security Group が無いので、どの消費者が S3 へ出られるかは、消費者の Security Group の egress の規則が決める
+- Nothing runs on AWS. Terraform creates the resources
+- **Do not add external egress.** It holds no NAT Gateway, Internet Gateway or route. The only things it adds are endpoints to AWS services
+- Only 443/tcp from the Security Groups of the consumers passed in `ingress_from` reaches the interface endpoints. A rule opens only to the endpoints of the capabilities that consumer uses ([private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) decision 4)
+- An endpoint passes only the Actions of a capability, and only for requests from principals of this account to resources of this account ([private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md))
+- The S3 gateway endpoint passes only reads of the ECR layer Bucket. A gateway endpoint has no Security Group, so the egress rules of the consumer's Security Group decide which consumers can reach S3
 
-## 公開契約
+## Public contract
 
-| 入力 | 型 | 意味 |
+| Input | Type | Meaning |
 | --- | --- | --- |
-| `project` | `string` | 資源の名前の先頭。英小文字と数字で 42 文字以下。クラウドの種類の名前（`modules/project-token` の `cloud_words`）を部分にも含まない（[ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)） |
+| `project` | `string` | The prefix of resource names. Lowercase letters and digits, 42 characters or fewer. It does not contain a cloud-kind name (`cloud_words` of `modules/project-token`) even as a substring ([ADR-0210](../../docs/adr/0210-project-token-names-role-not-cloud.md)) |
 | `env` | `string` | `dev` / `stg` / `prd` |
-| `vpc_id` | `string` | endpoint を置く VPC の ID。`network-foundation` の `vpc_id` |
-| `subnet_ids` | `list(string)` | interface 型の endpoint の ENI を置く subnet の ID。`network-foundation` の `private_subnet_ids`。2 個から 4 個、重ねない |
-| `route_table_ids` | `list(string)` | S3 の gateway 型の endpoint の経路を持たせる Route Table の ID。`network-foundation` の `private_route_table_ids` を欠かさずに渡す。1 個以上、重ねない |
-| `ingress_from` | `map(object({ security_group_id = string, uses = set(string) }))` | endpoint へ届いてよい消費者。キーは消費者の名前（英小文字で始まる、英小文字・数字・アンダースコアの 32 文字以下）。`security_group_id` は消費者ごとに別の Security Group、`uses` はその消費者が使う機能（下の語彙から 1 つ以上）。消費者が居なければ `{}` |
-| `notify_topic_arn` | `string` | endpoint の alarm を通知する SNS の Topic の ARN。endpoint と同じアカウント・region の標準の Topic（`ops-notification` の `topic_arn`） |
+| `vpc_id` | `string` | The ID of the VPC that holds the endpoints. `vpc_id` of `network-foundation` |
+| `subnet_ids` | `list(string)` | The IDs of the subnets that hold the ENIs of the interface endpoints. `private_subnet_ids` of `network-foundation`. 2 to 4 entries, no duplicates |
+| `route_table_ids` | `list(string)` | The IDs of the Route Tables that carry the route of the S3 gateway endpoint. Pass `private_route_table_ids` of `network-foundation` without omission. 1 or more entries, no duplicates |
+| `ingress_from` | `map(object({ security_group_id = string, uses = set(string) }))` | The consumers that may reach the endpoints. The key is the consumer name (starts with a lowercase letter; lowercase letters, digits and underscores, 32 characters or fewer). `security_group_id` is a separate Security Group per consumer; `uses` is the capabilities that consumer uses (one or more from the vocabulary below). `{}` if there is no consumer |
+| `notify_topic_arn` | `string` | The ARN of the SNS Topic that the endpoint alarms notify. A standard Topic in the same account and region as the endpoints (`topic_arn` of `ops-notification`) |
 
-どの入力も既定値を持たない。`uses` は plan の時点で決まる値にする。決まらないと、endpoint の集合を plan で決められず、plan が失敗する。`security_group_id` は apply まで決まらなくてよい。
+No input has a default value. `uses` must be a value known at plan time. Otherwise the set of endpoints cannot be decided at plan, and plan fails. `security_group_id` may remain unknown until apply.
 
-| 機能（`uses` の語彙） | 消費者の行為 | 作る endpoint |
+| Capability (`uses` vocabulary) | Consumer action | Endpoints created |
 | --- | --- | --- |
-| `image_pull` | 同じアカウントの ECR から image を pull する | interface 型の `ecr.api`・`ecr.dkr`、S3 の gateway 型 |
-| `log_write` | 自分の Log Group の stream へログを書く | interface 型の `logs` |
-| `secret_read` | 同じアカウントの Secrets Manager の secret を読む | interface 型の `secretsmanager` |
+| `image_pull` | Pull images from ECR in the same account | Interface `ecr.api` and `ecr.dkr`, S3 gateway |
+| `log_write` | Write logs to streams of its own Log Group | Interface `logs` |
+| `secret_read` | Read secrets from Secrets Manager in the same account | Interface `secretsmanager` |
 
-endpoint は、どれかの消費者が使う機能の分だけ作る。service の名前、有効化の真偽値、CIDR、endpoint policy の文、組織の ID、private DNS の有無、tag は受けない。
+Endpoints are created only for the capabilities some consumer uses. It does not accept service names, enable booleans, CIDRs, endpoint policy statements, organization IDs, a private DNS toggle or tags.
 
-| 出力 | 型 | 使う側 |
+| Output | Type | Used by |
 | --- | --- | --- |
-| `endpoint_security_group_ids` | `map(string)` | 消費者の Security Group の egress の規則の宛先。キーは、どれかの消費者が使う機能 |
-| `s3_prefix_list_id` | `string` | `image_pull` を使う消費者の Security Group の egress の規則の宛先。`image_pull` を使う消費者が居なければ `null` |
+| `endpoint_security_group_ids` | `map(string)` | The destination of the egress rules of the consumer's Security Group. The keys are the capabilities some consumer uses |
+| `s3_prefix_list_id` | `string` | The destination of the egress rules of the Security Group of a consumer that uses `image_pull`. `null` if no consumer uses `image_pull` |
 
-ログの所在は出力に持たない。このユースケースは Log Group を持たない。endpoint の ENI を通る通信は `network-foundation` の VPC Flow Logs（その出力 `flow_logs_log_group_arn`）に残る。endpoint を通った API の呼び出しのうち、管理イベントは組織の trail（`security-tooling`）に残る。データイベント（S3 の object の読み取りなど）は、組織の trail が記録しないので残らない。
+There is no output for log locations. This use case holds no Log Group. Traffic through the endpoint ENIs is recorded in the VPC Flow Logs of `network-foundation` (its output `flow_logs_log_group_arn`). Of the API calls through the endpoints, management events are recorded in the organization trail (`security-tooling`). Data events (such as S3 object reads) are not recorded, because the organization trail does not record them.
 
-## 持つもの
+## What it owns
 
-| 構成 | 中身 |
+| Component | Contents |
 | --- | --- |
-| `internal/interface-endpoints` | 機能ごとの Security Group（`<project>-<env>-vpce-<機能>`）と ingress の規則、interface 型の endpoint と endpoint policy、endpoint ごとの `PacketsDropped` の alarm（`<project>-<env>-vpce-<service>-packets-dropped`。[private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md)） |
-| `internal/gateway-endpoint` | S3 の gateway 型の endpoint と endpoint policy、Route Table への関連付け |
+| `internal/interface-endpoints` | A Security Group per capability (`<project>-<env>-vpce-<capability>`) and its ingress rules, the interface endpoints and endpoint policies, and a `PacketsDropped` alarm per endpoint (`<project>-<env>-vpce-<service>-packets-dropped`. [private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md)) |
+| `internal/gateway-endpoint` | The S3 gateway endpoint and its endpoint policy, and the associations to Route Tables |
 
-## まだ持たないもの
+## What it does not own yet
 
-責務外ではなく、消費者の着手で足すもの。足す変更は、語彙に機能を足し、その機能の service と Action を ADR と Policy の宣言に足す。
+These are not out of scope; they are added when a consumer starts. The change that adds one adds the capability to the vocabulary and adds that capability's service and Actions to the ADR and to the Policy declaration.
 
-| まだ持たないもの | 足す変更 |
+| Not yet held | Change that adds it |
 | --- | --- |
-| Session Manager の機能（`ssm`・`ssmmessages`・`ec2messages`） | `operator-access`（#28） |
-| VPC の中から EC2 の API を呼ぶ機能（`ec2`） | VPC の中に EC2 か EKS を置くユースケース |
-| VPC の中から自分の Bucket を使う機能（S3 の gateway 型の endpoint policy の文） | VPC の中から S3 を使う最初のユースケース |
-| DynamoDB の gateway 型の endpoint | VPC の中から DynamoDB を使う最初のユースケース |
-| Parameter Store の値を secret として読む機能、VPC の中から KMS を直に呼ぶ機能 | それを使う最初のユースケース |
-| `sts`・`sqs`・`sns`・`events`・`scheduler`・`monitoring`・`xray` の endpoint | それを VPC の中から呼ぶ最初のユースケース |
-| endpoint の ID の出力 | 消費者の資源の policy を `aws:SourceVpce` で限る設計を採る最初のユースケース |
-| 同じ組織の別のアカウントが出す PrivateLink の service への endpoint | 持ち主が決まっていない。最初に要るユースケースが現れたときに決める |
-| env への配線 | dev・stg・prd の workload root が `network-foundation` と最初の消費者を呼ぶ変更 |
+| The Session Manager capability (`ssm`, `ssmmessages`, `ec2messages`) | `operator-access` (#28) |
+| The capability to call the EC2 API from inside the VPC (`ec2`) | A use case that places EC2 or EKS in the VPC |
+| The capability to use its own Bucket from inside the VPC (a statement in the S3 gateway endpoint policy) | The first use case that uses S3 from inside the VPC |
+| A DynamoDB gateway endpoint | The first use case that uses DynamoDB from inside the VPC |
+| The capability to read Parameter Store values as secrets, and the capability to call KMS directly from inside the VPC | The first use case that uses it |
+| Endpoints for `sts`, `sqs`, `sns`, `events`, `scheduler`, `monitoring`, `xray` | The first use case that calls it from inside the VPC |
+| An output of the endpoint IDs | The first use case that adopts a design limiting a consumer resource's policy with `aws:SourceVpce` |
+| Endpoints to PrivateLink services offered by another account in the same organization | The owner is not decided. Decide it when the first use case that needs it appears |
+| Wiring into env | The change in which the dev, stg and prd workload roots call `network-foundation` and the first consumer |
 
 ## supported / unsupported
 
-| 区分 | 項目 |
+| Category | Item |
 | --- | --- |
-| supported | `network-foundation` の VPC の private の tier に、機能の語彙から導いた interface 型の endpoint と、S3 の gateway 型の endpoint を置く構成 |
-| unsupported | endpoint の集合を env が選ぶ入力（service の名前、有効化の真偽値）。集合は消費者が使う機能から導く（[private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) 決定1） |
-| unsupported | CIDR か prefix list での endpoint への到達の許可、endpoint policy の文か条件の指定 |
-| unsupported | 同じ組織の別のアカウントの資源（ECR・Secrets Manager・Log Group）への、endpoint を通した到達（[private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) 決定6） |
-| unsupported | S3 と DynamoDB の interface 型の endpoint、オンプレミスや別の VPC から endpoint の名前を解決して使う構成 |
-| unsupported | 別のリージョンの service への、endpoint を通した到達。gateway 型は同じリージョンの S3 だけに届く |
-| unsupported | ECR の pull through cache。初回の pull が VPC の外への経路を要る |
-| unsupported | IPv6 と dualstack の endpoint（`network-foundation` が IPv4 だけ） |
-| unsupported | Gateway Load Balancer 型・Resource 型・Service Network 型の endpoint |
-| unsupported | アカウントの構成の外（組織の外）の PrivateLink の service への endpoint |
+| supported | The configuration that places, in the private tier of the `network-foundation` VPC, interface endpoints derived from the capability vocabulary and an S3 gateway endpoint |
+| unsupported | Inputs with which env selects the set of endpoints (service names, enable booleans). The set is derived from the capabilities consumers use ([private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) decision 1) |
+| unsupported | Permitting reach to the endpoints by CIDR or prefix list, and specifying endpoint policy statements or conditions |
+| unsupported | Reaching, through the endpoints, resources (ECR, Secrets Manager, Log Group) of another account in the same organization ([private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) decision 6) |
+| unsupported | Interface endpoints for S3 and DynamoDB, and configurations that resolve and use the endpoint names from on-premises or another VPC |
+| unsupported | Reaching services in another region through the endpoints. The gateway endpoint reaches only S3 in the same region |
+| unsupported | ECR pull through cache. The first pull needs a route out of the VPC |
+| unsupported | IPv6 and dualstack endpoints (`network-foundation` is IPv4 only) |
+| unsupported | Gateway Load Balancer, Resource and Service Network endpoints |
+| unsupported | Endpoints to PrivateLink services outside the account structure (outside the organization) |
 
-## 所有者
+## Owners
 
-| 資源 | 持ち主 |
+| Resource | Owner |
 | --- | --- |
-| AWS の service への interface 型・gateway 型の VPC Endpoint、その Security Group と ingress の規則、endpoint policy、gateway 型の Route Table への関連付け、endpoint の alarm | このユースケース |
-| VPC、subnet、Route Table、経路、既定の Security Group、VPC Flow Logs | `network-foundation` |
-| 消費者の Security Group と、その egress の規則（endpoint の Security Group への 443、S3 の prefix list への 443） | 消費者の module |
-| NAT Gateway、Network Firewall とその endpoint、DNS Firewall | `controlled-external-egress`（#27） |
-| AWS の service が自分で作る endpoint と ENI（GuardDuty の Runtime Monitoring など） | どのユースケースも持たない |
-| alarm の通知先の Topic | `ops-notification` |
+| Interface and gateway VPC Endpoints to AWS services, their Security Groups and ingress rules, endpoint policies, the gateway endpoint's Route Table associations, the endpoint alarms | This use case |
+| VPC, subnets, Route Tables, routes, the default Security Group, VPC Flow Logs | `network-foundation` |
+| The consumer's Security Group and its egress rules (443 to the endpoint Security Groups, 443 to the S3 prefix list) | The consumer's module |
+| NAT Gateway, Network Firewall and its endpoints, DNS Firewall | `controlled-external-egress` (#27) |
+| Endpoints and ENIs that AWS services create themselves (such as GuardDuty Runtime Monitoring) | No use case holds them |
+| The Topic the alarms notify | `ops-notification` |
 
-## 依存するユースケースと判断 Issue
+## Dependent use cases and decision Issues
 
-- 依存するユースケース: `network-foundation`（`vpc_id`・`private_subnet_ids`・`private_route_table_ids`）、`ops-notification`（`topic_arn`）。どちらも、同じ workload root の中で env が出力を入力へ渡す（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md)）
-- 判断: #94（共有基盤の持ち主）、#83（state の分割）
+- Dependent use cases: `network-foundation` (`vpc_id`, `private_subnet_ids`, `private_route_table_ids`), `ops-notification` (`topic_arn`). For both, env passes the outputs to the inputs inside the same workload root ([ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md))
+- Decisions: #94 (owner of shared foundations), #83 (state split)
 
-## 検証方法
+## Verification
 
-| 層 | 道具 | 何を見るか |
+| Layer | Tool | What it checks |
 | --- | --- | --- |
-| Unit | `internal/interface-endpoints/tests/`、`internal/gateway-endpoint/tests/`、`tests/composition.tftest.hcl` | 消費者と機能から導いた endpoint・Security Group・規則の集合の完全一致、endpoint policy の文の完全一致、private DNS、alarm の形、endpoint policy を持てない service と別のアカウントの Topic の拒否、名前 |
-| Contract | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` | 出力の配線と型とキー、入力の許容値の境界 |
-| Policy | `conftest/plan/private_aws_access.rego`（入力は `reference/tests/policy-input.tftest.hcl` の plan） | reference の構成の endpoint・Security Group・規則・alarm が宣言と両方向で一致すること、Allow の文の条件が宣言のアカウントを指すこと、宣言の外の型が無いこと |
-| Integration / E2E | 持たない（[ADR-0401](../../docs/adr/0401-testing-policy.md)） | 下の「保証しないもの」 |
+| Unit | `internal/interface-endpoints/tests/`, `internal/gateway-endpoint/tests/`, `tests/composition.tftest.hcl` | Exact match of the set of endpoints, Security Groups and rules derived from consumers and capabilities; exact match of the endpoint policy statements; private DNS; the shape of the alarms; rejection of services that cannot carry an endpoint policy and of a Topic in another account; names |
+| Contract | `tests/contract.tftest.hcl`, `tests/validation.tftest.hcl` | Output wiring, types and keys; boundaries of the allowed input values |
+| Policy | `conftest/plan/private_aws_access.rego` (input is the plan of `reference/tests/policy-input.tftest.hcl`) | That the endpoints, Security Groups, rules and alarms of the reference configuration match the declaration in both directions; that the conditions of the Allow statements point at the declared account; that no type outside the declaration exists |
+| Integration / E2E | Not held ([ADR-0401](../../docs/adr/0401-testing-policy.md)) | "What it does not guarantee" below |
 
-## 保証しないもの
+## What it does not guarantee
 
-- このユースケースを呼ぶ env の root は、まだ無い
-- 次は、実際の AWS で確かめるテストを持たない
-  - 作成と破棄、破棄の後に資源が残らないこと
-  - endpoint の状態・private DNS・関連付けの読み戻しと、格納された endpoint policy が宣言と一致すること
-  - alarm の次元が endpoint の ID を指すこと
-  - apply の直後の plan に差分が出ないこと
-  - 帯域外で変えた関連付け（Security Group の追加、subnet と Route Table の追加と取り外し）が plan に出て、apply で戻ること
-- 消費者の Security Group の ID が apply まで決まらないまま plan が通ること。どのテストも見ない
-- **endpoint policy の条件の下で、機能の操作（pull・ログの書き込み・secret の読み取り）が実際に通ること。** 資源を持たない `ecr:GetAuthorizationToken` の要求が `aws:ResourceAccount` の条件を満たすかは、AWS の文書から確かめられていない。暗号化した secret の読み取りが KMS の endpoint なしで通ることも同じである
-- 許可した Security Group からだけ endpoint に届き、ほかからは届かないこと（実物の通信では確かめていない）
-- endpoint の Security Group に帯域外で足された規則が、次の plan の差分に出ること。Security Group は規則を inline で持たないので、Provider は足された規則を差分にしない
-- `subnet_ids` が同じ VPC の、AZ ごとに1つの、private の tier の subnet であること。`route_table_ids` が private の tier の Route Table の全部であること。入力の検査は個数と重複だけを見る。一部の Route Table を渡し忘れると、その subnet からは layer を取得できない
-- stg と prd で同じ機能の endpoint が在ること。集合は env が渡した消費者から導く
-- endpoint の不調のうち、通信の途絶と、endpoint policy・Security Group による拒否を通知すること。alarm が見るのは落とされた packet だけである
-- GuardDuty の Runtime Monitoring が同じ VPC に作る endpoint との、private DNS の衝突の有無と、その endpoint が在る VPC の destroy
-- Policy が掛かるのは reference の plan だけである。env の plan に掛けるかは、env への配線の変更が決める
-- `terraform test` は子の module の resource を assert から参照できないので、このユースケースの直下のテストは子の module の出力だけを見る。resource の中身は、子の module のテストと Policy が見る
+- No env root calls this use case yet
+- The following have no test that checks them on real AWS
+  - Creation and destruction, and that no resource remains after destruction
+  - Reading back the endpoint state, private DNS and associations, and that the stored endpoint policy matches the declaration
+  - That the alarm dimension points at the endpoint ID
+  - That plan right after apply shows no diff
+  - That associations changed out of band (adding a Security Group, adding and removing subnets and Route Tables) appear in plan and are reverted by apply
+- That plan passes while the consumer's Security Group ID remains unknown until apply. No test checks it
+- **That the capability operations (pull, writing logs, reading secrets) actually pass under the endpoint policy conditions.** Whether a request for `ecr:GetAuthorizationToken`, which has no resource, satisfies the `aws:ResourceAccount` condition has not been confirmed from AWS documentation. The same applies to reading an encrypted secret passing without a KMS endpoint
+- That only the permitted Security Groups reach the endpoints and nothing else does (not confirmed with real traffic)
+- That rules added out of band to an endpoint Security Group appear in the diff of the next plan. The Security Group does not hold rules inline, so the Provider does not show added rules as a diff
+- That `subnet_ids` are subnets of the same VPC, one per AZ, in the private tier. That `route_table_ids` are all the Route Tables of the private tier. Input validation checks only count and duplicates. If some Route Table is omitted, subnets using it cannot fetch layers
+- That stg and prd have endpoints for the same capabilities. The set is derived from the consumers env passes
+- Notification of endpoint failures in the form of traffic interruption or denial by endpoint policy or Security Group. The alarm watches only dropped packets
+- Whether private DNS collides with the endpoint that GuardDuty Runtime Monitoring creates in the same VPC, and destroying a VPC in which that endpoint exists
+- Policy applies only to the reference plan. Whether to apply it to the env plan is decided by the change that wires env
+- `terraform test` cannot reference resources of child modules from assertions, so the tests directly under this use case check only the outputs of child modules. The child modules' tests and Policy check the resource contents
 
-## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
+## Official implementation reference ([ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) decisions 7 and 8)
 
-参照日: 2026-12-08
+Reference date: 2026-12-08
 
-- AWS Security Hub の EC2 のコントロール（EC2.10・EC2.55・EC2.56・EC2.57・EC2.58・EC2.60）
-- AWS PrivateLink Guide の「Control access to VPC endpoints using endpoint policies」「Gateway endpoints for Amazon S3」「CloudWatch metrics for AWS PrivateLink」
-- Amazon ECR User Guide の「Amazon ECR interface VPC endpoints」、Amazon ECS Developer Guide の「Amazon ECS task execution IAM role」、AWS Managed Policy Reference の `AmazonECSTaskExecutionRolePolicy`
-- IAM User Guide の「AWS global condition context keys」
-- AWS Provider v6.73.0 の `aws_vpc_endpoint`・`aws_vpc_endpoint_policy`・3つの association 型・`aws_vpc_security_group_ingress_rule`・`aws_vpc_endpoint_service` の文書と、`internal/service/ec2/` の `vpc_endpoint.go`・`vpc_endpoint_policy.go`・`vpc_route_table.go`
-- aws-samples の `data-perimeter-policy-examples` の `vpc_endpoint_policies/`（単独の根拠にしていない）
+- The EC2 controls of AWS Security Hub (EC2.10, EC2.55, EC2.56, EC2.57, EC2.58, EC2.60)
+- "Control access to VPC endpoints using endpoint policies", "Gateway endpoints for Amazon S3" and "CloudWatch metrics for AWS PrivateLink" in the AWS PrivateLink Guide
+- "Amazon ECR interface VPC endpoints" in the Amazon ECR User Guide, "Amazon ECS task execution IAM role" in the Amazon ECS Developer Guide, and `AmazonECSTaskExecutionRolePolicy` in the AWS Managed Policy Reference
+- "AWS global condition context keys" in the IAM User Guide
+- The AWS Provider v6.73.0 documentation of `aws_vpc_endpoint`, `aws_vpc_endpoint_policy`, the three association types, `aws_vpc_security_group_ingress_rule` and `aws_vpc_endpoint_service`, and `vpc_endpoint.go`, `vpc_endpoint_policy.go` and `vpc_route_table.go` under `internal/service/ec2/`
+- `vpc_endpoint_policies/` of aws-samples `data-perimeter-policy-examples` (not used as a sole basis)
 
-AWS が publisher の Terraform Registry の module の endpoint の実装は、参照していない。
+The endpoint implementations of Terraform Registry modules published by AWS were not referenced.
 
-採用した知見:
+Adopted findings:
 
-- endpoint policy を必ず付ける。既定の policy は全許可である（PrivateLink Guide）
-- gateway 型の `Principal` は `"*"` とし、主体を条件キーで限る（PrivateLink Guide）
-- 主体の側と資源の側の両方を条件で限る（data perimeter の例、IAM User Guide）
-- ECR の2つの endpoint に同じ policy を付ける。`ecr.dkr` の private DNS を有効にする（ECR User Guide）
-- S3 の gateway 型の policy を、ECR の layer の Bucket の `s3:GetObject` の1文にする（ECR User Guide の「Minimum Amazon S3 Bucket Permissions for Amazon ECR」）
-- 機能の Action を、Fargate の task execution role が要る Action に合わせる（`AmazonECSTaskExecutionRolePolicy`、ECS Developer Guide）
-- S3 は gateway 型で持つ（PrivateLink Guide。VPC の中からの到達に追加の料金が掛からない）
+- Always attach an endpoint policy. The default policy allows everything (PrivateLink Guide)
+- Set `Principal` of the gateway endpoint to `"*"` and limit principals with condition keys (PrivateLink Guide)
+- Limit both the principal side and the resource side with conditions (data perimeter examples, IAM User Guide)
+- Attach the same policy to both ECR endpoints. Enable private DNS on `ecr.dkr` (ECR User Guide)
+- Make the S3 gateway endpoint policy a single statement of `s3:GetObject` on the ECR layer Bucket ("Minimum Amazon S3 Bucket Permissions for Amazon ECR" in the ECR User Guide)
+- Align the capability Actions with the Actions the Fargate task execution role needs (`AmazonECSTaskExecutionRolePolicy`, ECS Developer Guide)
+- Hold S3 as a gateway endpoint (PrivateLink Guide. Reaching it from inside the VPC incurs no additional charge)
 
-採用しなかった知見と理由:
+Findings not adopted and reasons:
 
-- ECR と ECS の文書の「endpoint の Security Group は、private subnet の CIDR からの 443 を許す」: Security Group の参照なら、送信元を subnet の全体ではなく、許可した消費者に絞れる（[ADR-0301](../../docs/adr/0301-least-privilege-policy.md) 決定14）
-- ECR の文書の「S3 の gateway 型の endpoint は全許可でよい」: [private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) 案D
-- data perimeter の例の `Action` の `"*"` と、組織の単位の条件: 同 案A・案B
-- data perimeter の例の、AWS の service の主体（`aws:PrincipalIsAWSService`）と AWS 所有の Bucket の一覧の文: それを要る呼び出しを VPC の中から行う消費者が居ない
-- `aws_vpc_endpoint_policy` と3つの association 型: [private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) 案D、[ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) 決定5
-- Security Hub の EC2.10・EC2.57・EC2.58・EC2.60: 下の逸脱
+- "The endpoint Security Group allows 443 from the private subnet CIDR" in the ECR and ECS documentation: referencing Security Groups narrows the source to the permitted consumers instead of the whole subnet ([ADR-0301](../../docs/adr/0301-least-privilege-policy.md) decision 14)
+- "The S3 gateway endpoint may allow everything" in the ECR documentation: [private-aws-access/ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) option D
+- `"*"` in `Action` and organization-level conditions in the data perimeter examples: options A and B of the same
+- The statements in the data perimeter examples for AWS service principals (`aws:PrincipalIsAWSService`) and the list of AWS-owned Buckets: no consumer makes the calls that need them from inside the VPC
+- `aws_vpc_endpoint_policy` and the three association types: [private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) option D, [ADR-0201](docs/adr/0201-endpoint-policy-boundary.md) decision 5
+- EC2.10, EC2.57, EC2.58 and EC2.60 of Security Hub: the deviation below
 
-## 公式推奨からの逸脱（[ADR-0207](../../docs/adr/0207-default-value-policy.md) 決定11）
+## Deviations from official recommendations ([ADR-0207](../../docs/adr/0207-default-value-policy.md) decision 11)
 
-AWS Security Hub の EC2.10・EC2.57・EC2.58・EC2.60 に従わない。`image_pull` を使う消費者が居ない VPC では、EC2.55・EC2.56 にも従わない。その service を VPC の中から呼ぶ消費者が居ない endpoint を、コントロールを満たすためだけに置かない。記録は [private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) 決定8 が持つ。
+It does not follow EC2.10, EC2.57, EC2.58 and EC2.60 of AWS Security Hub. In a VPC with no consumer that uses `image_pull`, it does not follow EC2.55 and EC2.56 either. It does not place an endpoint that no consumer calls from inside the VPC merely to satisfy a control. [private-aws-access/ADR-0101](docs/adr/0101-endpoints-derived-from-consumer-capabilities.md) decision 8 owns the record.
 
-alarm の閾値は、AWS の推奨値が無いので、このリポジトリの判断である（[private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md) 決定3）。
+The alarm threshold is this repository's judgment, because AWS has no recommended value ([private-aws-access/ADR-0202](docs/adr/0202-endpoint-alarm.md) decision 3).
 
-## 版
+## Versions
 
-- AWS Provider の下限は、本体・internal・reference のそれぞれが使う引数と振る舞いから導いた版を、各 `versions.tf` が宣言する（ADR-0205 決定7）。テストに使う版と reference の lock は `providers/` の正本が持つ
-- Terraform は `>= 1.9.0, < 2.0.0`。下限は、variable の validation がほかの object（`project` の validation が読む `modules/project-token` の出力）を読むことの要求である（1.9.0 から）
+- Each `versions.tf` declares the lower bound of AWS Provider, derived from the arguments and behavior that the root, internal and reference each use (ADR-0205 decision 7). The canonical source under `providers/` owns the version used for tests and the reference lock
+- Terraform is `>= 1.9.0, < 2.0.0`. The lower bound is required because variable validation reads other objects (the output of `modules/project-token` read by the `project` validation) (from 1.9.0)

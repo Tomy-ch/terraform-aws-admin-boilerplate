@@ -1,4 +1,4 @@
-# ADR-0001: 組織の検知を security のアカウントの委任管理者で持ち、experimental で始める
+# ADR-0001: Hold organization detection in the security account as delegated administrator, and start as experimental
 
 - Status: Accepted
 - Date: 2026-11-27
@@ -7,73 +7,73 @@
 
 ## Context
 
-AWS SRA は、組織の CloudTrail を CloudTrail の委任管理者のアカウントから管理することを求める（「SHOULD be managed from a CloudTrail delegated administrator account」）。本リポジトリは、組織の検知を security のアカウントの委任管理者で持ち、検知を調べる日常の作業を security のアカウントで行い、管理アカウントに入れない（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。
+AWS SRA requires the organization's CloudTrail to be managed from the CloudTrail delegated administrator account ("SHOULD be managed from a CloudTrail delegated administrator account"). This repository holds organization detection in the security account as delegated administrator, does the daily work of examining detections in the security account, and keeps it out of the management account (repository-wide/ADR-0604 (state-split-by-apply-role) decision 1).
 
-組織の trail の所有者は、委任管理者が作っても管理アカウントである（AWS CloudTrail User Guide「Organization trails and event data stores only exist in the management account」）。trail を作るときの CloudWatch Logs の Log Group と、CloudTrail が引き受ける role は、作る呼び出しをしたアカウントに在るものに限られる（同 Guide「Both the CloudWatch Logs log group and log role must exist in the calling account」）。
+The owner of an organization trail is the management account, even when the delegated administrator creates it (AWS CloudTrail User Guide "Organization trails and event data stores only exist in the management account"). The CloudWatch Logs Log Group and the role CloudTrail assumes when the trail is created are limited to those in the account that makes the create call (the same Guide "Both the CloudWatch Logs log group and log role must exist in the calling account").
 
-管理アカウントには SCP が効かない。security のアカウントは Security の OU に在り、SCP で守れる。
+SCPs do not apply to the management account. The security account is in the Security OU and can be protected by SCPs.
 
 ## Decision
 
-1. `security-tooling` は、security のアカウントの workload root（`env/security/`）だけが呼ぶ。管理アカウントとほかのメンバーアカウントの root は呼ばない。
-2. 組織の trail は、CloudTrail の委任管理者の security のアカウントから作る。Log Group と、CloudTrail が引き受ける role も security のアカウントに置く（security-tooling/ADR-0101）。
-3. 管理アカウントの事象の通知（break-glass・root・`sts:AssumeRoot`）も、security のアカウントで持つ（security-tooling/ADR-0102）。
-4. 委任管理者の指定は `organization-baseline` が持ち、CloudTrail の信頼アクセスは人の手順で有効にする（organization-baseline/ADR-0001 決定5）。このユースケースは、そのどちらも持たない。
-5. このユースケースは experimental で始める（repository-wide/ADR-0102 (use-case-centric-scope) 決定19-22）。免除されるのは公開契約の後方互換性だけである。
-6. stable へ昇格する条件は、次のすべてを満たすことである。
-   - security のアカウントへ CI が apply し、その後の CI の plan が変更なしを示す
-   - 組織の trail が logging の状態で、`audit-evidence` の Bucket と Log Group の両方に事象が届く
-   - security-tooling/ADR-0102 の alarm が、`set-alarm-state` で Slack まで届く
-   - 毎月の break-glass の試験（`docs/setup/organization-baseline.md` 3.6）で、サインインと role の引き受けの alarm が鳴る
-   - GuardDuty の sample finding が、provider の region から Slack まで届く（security-tooling/ADR-0103 (guardduty-finding-notification)）
-7. security のアカウントへの配線が、v1.0.0 の版を切るまでに入らないときは、このユースケースを削除する。
+1. Only the workload root of the security account (`env/security/`) calls `security-tooling`. The roots of the management account and the other member accounts do not call it.
+2. The organization trail is created from the security account, the CloudTrail delegated administrator. The Log Group and the role CloudTrail assumes are also placed in the security account (security-tooling/ADR-0101).
+3. Notification of events in the management account (break-glass, root and `sts:AssumeRoot`) is also held in the security account (security-tooling/ADR-0102).
+4. `organization-baseline` holds the delegated administrator designation, and CloudTrail trusted access is enabled by a human procedure (organization-baseline/ADR-0001 decision 5). This use case holds neither.
+5. This use case starts as experimental (repository-wide/ADR-0102 (use-case-centric-scope) decisions 19-22). Only backward compatibility of the public contract is exempted.
+6. The condition for promotion to stable is that all of the following hold.
+   - CI applies to the security account, and the following CI plan shows no changes
+   - The organization trail is in the logging state, and events reach both the `audit-evidence` Bucket and the Log Group
+   - The alarms of security-tooling/ADR-0102 reach Slack through `set-alarm-state`
+   - In the monthly break-glass test (`docs/setup/organization-baseline.md` 3.6), the sign-in and role assumption alarms fire
+   - A GuardDuty sample finding reaches Slack from the provider's region (security-tooling/ADR-0103 (guardduty-finding-notification))
+7. If the wiring to the security account is not in place by the time the v1.0.0 release is cut, this use case is deleted.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 管理アカウントの workload root（`env/admin/`）が組織の trail を作る
+### Option A: The workload root of the management account (`env/admin/`) creates the organization trail
 
-SRA の委任管理者の形から外れる。Log Group と alarm が管理アカウントに入り、SCP で守れない。組織のすべてのアカウントの管理イベントが管理アカウントの Log Group に入り、repository-wide/ADR-0604 (state-split-by-apply-role) 決定1（検知を調べる日常の作業は security のアカウントで行い、管理アカウントに入れない）に反する。security のアカウントの配線を待たずに置ける。
+It departs from the SRA delegated administrator shape. The Log Group and alarms go into the management account and cannot be protected by SCPs. The management events of every account in the organization go into a Log Group in the management account, which contradicts repository-wide/ADR-0604 (state-split-by-apply-role) decision 1 (the daily work of examining detections is done in the security account and kept out of the management account). It can be placed without waiting for the security account's wiring.
 
-### 案B: trail と通知を、管理アカウントの別のユースケースにする
+### Option B: Make the trail and notification a separate use case in the management account
 
-このユースケースの残り（GuardDuty ほか）は security のアカウントに置くので、同じユースケースを2つのアカウントから別の形で呼ぶことを避けるには、分けるしかない。repository-wide/ADR-0102 決定3（1つのユースケースは1つのアーキテクチャ）は満たすが、案A と同じく SRA から外れ、決定1〜3 の配置（trail・Log Group・通知を security のアカウントに置く）を書き換える。
+The rest of this use case (GuardDuty and others) is placed in the security account, so splitting is the only way to avoid calling the same use case from two accounts in different shapes. It satisfies repository-wide/ADR-0102 decision 3 (one use case is one architecture), but like Option A it departs from SRA, and it rewrites the placement of decisions 1-3 (trail, Log Group and notification placed in the security account).
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Criterion | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 低（Log Group と alarm を SCP で守れない） | 低（同左） | 高 |
-| Testability | 中 | 中 | 中（実配信は security と log-archive の配線の後） |
-| Contract Clarity | 中 | 低（組織の検知が2つのユースケースに分かれる） | 高 |
-| Maintainability | 中 | 低 | 高 |
-| Scope Control | 低（管理アカウントに日常の調べ物が入る） | 中 | 高 |
+| Security | Low (the Log Group and alarms cannot be protected by SCPs) | Low (same as left) | High |
+| Testability | Medium | Medium | Medium (real delivery comes after the security and log-archive wiring) |
+| Contract Clarity | Medium | Low (organization detection is split across two use cases) | High |
+| Maintainability | Medium | Low | High |
+| Scope Control | Low (daily investigation enters the management account) | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+The criteria are defined in repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-security のアカウントの配線を待たずに、組織の trail と通知を置くこと。配線までの間、90日を超える監査の記録も、repository-wide/ADR-0301 決定19 の通知も無い。
+Placing the organization trail and notification without waiting for the security account's wiring. Until the wiring, there is neither an audit record beyond 90 days nor the notification of repository-wide/ADR-0301 decision 19.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: `security-tooling` を呼ぶ root が、security のアカウントの workload root（`env/security/`）だけであること（Static Analysis。`conftest/hcl/root` の宣言した env の workload root だけが呼ぶ usecase の規則）
-- 保証しないこと: AWS Provider の `aws_cloudtrail` が、委任管理者のアカウントから作った組織の trail を、作成の直後に読めること（hashicorp/terraform-provider-aws#51505。最初の apply は trail を作ったまま失敗し、state から外して import し直す手順を `security-tooling` の README の失敗の表が持つ）
+- Guaranteed: the only root that calls `security-tooling` is the workload root of the security account (`env/security/`) (Static Analysis. The `conftest/hcl/root` rule that a usecase is called only by the workload roots of the envs it declares)
+- Not guaranteed: that the AWS Provider's `aws_cloudtrail` can read an organization trail created from the delegated administrator account right after creation (hashicorp/terraform-provider-aws#51505. The first apply fails with the trail created, and the failure table in the `security-tooling` README holds the procedure to remove it from state and import it again)
 
-## 検証方法
+## Verification
 
-- 昇格の条件（決定6）は、実環境の観測で確かめる。どのテストも見ない
-- 決定1 の呼び出し元は、`conftest/hcl/root` の規則が見る（`make root-check`）
+- The promotion conditions (decision 6) are confirmed by observation in the real environment. No test looks at them
+- The caller of decision 1 is checked by the `conftest/hcl/root` rule (`make root-check`)
 
-## 影響
+## Consequences
 
-trail を置くには、次が先に要る。
+Placing the trail first requires the following.
 
-- security と log-archive のアカウントの `state-backend`・`deployment-identity`・workload root と、その CI の経路
-- log-archive の `audit-evidence` と、security と log-archive の `ops-notification`
-- 委任管理者の指定と、CloudTrail の信頼アクセス
+- The `state-backend`, `deployment-identity` and workload root of the security and log-archive accounts, and their CI path
+- `audit-evidence` in log-archive, and `ops-notification` in security and log-archive
+- The delegated administrator designation and CloudTrail trusted access
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定6 の条件を満たしたとき（stable へ昇格する）
-- 決定7 の期限に達したとき
-- 委任管理者のアカウントから組織の trail を Terraform で扱えないと分かったとき（保証範囲）
+- When the conditions of decision 6 are met (promote to stable)
+- When the deadline of decision 7 is reached
+- When it turns out that Terraform cannot handle an organization trail from the delegated administrator account (Guarantee scope)

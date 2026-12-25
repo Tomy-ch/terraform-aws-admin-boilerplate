@@ -307,84 +307,129 @@ type env struct {
 // 見出しの参照先の文書が読めないことはエラーです —— 違反として報告すると、読めない文書の見出しを
 // 名指しした参照すべてが、確かめられないまま1件の違反へ畳まれます。
 func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, error) {
-	var findings []lintreport.Finding
-	refs := 0
-	dir := filepath.Dir(doc)
-	home := skillDir(e.skillsDir, doc)
-	finding := func(line int, msg string) {
-		findings = append(findings, lintreport.Finding{File: doc, Line: line, Message: msg})
-	}
-
+	c := &docCheck{doc: doc, dir: filepath.Dir(doc), home: skillDir(e.skillsDir, doc), e: e}
 	for _, line := range mdscan.Lines(content) {
-		spans := e.spans(line.Text)
-		if err := sameSpans(spans, mdscan.InlineCodes(line.Text)); err != nil {
-			return nil, 0, xerrors.Wrapf(err, "%s:%d", doc, line.Number)
-		}
-		// paired は、この行でここまでに `.md` のパスの span が現れたか、pairedFile はその実体です。
-		// 実体が空なら、そのパスは実在しない（違反は既に報告した）か、1つの文書に定まらない。
-		paired, pairedFile := false, ""
-		for _, s := range spans {
-			span := s.text
-			switch {
-			case makeInvocation.MatchString(span):
-				n, problems := makeRefProblems(span, e.targets)
-				refs += n
-				for _, p := range problems {
-					finding(line.Number, p)
-				}
-			case e.skillRef.MatchString(span):
-				refs++
-				name := e.skillRef.FindStringSubmatch(span)[1]
-				if !e.skills[name] {
-					finding(line.Number, "存在しないスキルを参照しています: `"+span+"`")
-					continue
-				}
-				refs += checkSectionRefs(name, span, line.Text[s.end:], e.sections, func(msg string) { finding(line.Number, msg) })
-			case e.skills[span]:
-				refs += checkSectionRefs(span, span, line.Text[s.end:], e.sections, func(msg string) { finding(line.Number, msg) })
-			case headingRef.MatchString(span):
-				var file string
-				switch {
-				case strings.HasSuffix(strings.TrimRight(line.Text[:s.start], " \t"), selfPrefix):
-					file = doc
-				case paired && pairedFile != "":
-					file = pairedFile
-				default:
-					continue // 対になっていない見出しの形は、出力の雛形などであって参照ではない
-				}
-				heads, err := e.headingsOf(file)
-				if err != nil {
-					return nil, 0, err
-				}
-				refs++
-				if !hasHeading(heads, span) {
-					finding(line.Number, "存在しない見出しを参照しています: `"+file+"` の `"+span+"`")
-				}
-			default:
-				base := dir
-				path, ok := asRepoPath(span, e.roots, base, e.root)
-				if !ok && home != "" && home != dir && headOnlyIn(span, e.roots, e.root, dir, home) {
-					base = home
-					path, ok = asRepoPath(span, e.roots, base, e.root)
-				}
-				if !ok {
-					continue
-				}
-				refs++
-				exists := pathExists(e.root, base, path)
-				if !exists {
-					finding(line.Number, "存在しないパスを参照しています: `"+span+"`")
-				}
-				if strings.HasSuffix(path, skillDoc) {
-					paired, pairedFile = true, ""
-					if exists {
-						pairedFile = docFile(e.root, base, path)
-					}
-				}
-			}
+		if err := c.checkLine(line); err != nil {
+			return nil, 0, err
 		}
 	}
-	return findings, refs, nil
+	return c.findings, c.refs, nil
+}
+
+// docCheck は、文書1件の検査で溜めた違反と、実在を確かめた参照の件数です。
+type docCheck struct {
+	doc, dir string
+	// home は、doc が属するスキルのディレクトリです（skillDir）。
+	home     string
+	e        env
+	findings []lintreport.Finding
+	refs     int
+}
+
+// pairedDoc は、行の中でここまでに `.md` のパスの span が現れたか（seen）と、その実体（file）です。
+// file が空なら、そのパスは実在しない（違反は既に報告した）か、1つの文書に定まらない。
+type pairedDoc struct {
+	seen bool
+	file string
+}
+
+// add は、line 行目の違反 msg を溜めます。
+func (c *docCheck) add(line int, msg string) {
+	c.findings = append(c.findings, lintreport.Finding{File: c.doc, Line: line, Message: msg})
+}
+
+// checkLine は、行1つの span を順に照らします。span の抽出が lib/mdscan と食い違うか、見出しの参照先の文書が
+// 読めなければ誤りを返します。
+func (c *docCheck) checkLine(line mdscan.Line) error {
+	spans := c.e.spans(line.Text)
+	if err := sameSpans(spans, mdscan.InlineCodes(line.Text)); err != nil {
+		return xerrors.Wrapf(err, "%s:%d", c.doc, line.Number)
+	}
+	report := func(msg string) { c.add(line.Number, msg) }
+	var paired pairedDoc
+	for _, s := range spans {
+		span := s.text
+		switch {
+		case makeInvocation.MatchString(span):
+			n, findings := makeRefFindings(c.doc, line.Number, span, c.e.targets)
+			c.refs += n
+			c.findings = append(c.findings, findings...)
+		case c.e.skillRef.MatchString(span):
+			c.refs++
+			name := c.e.skillRef.FindStringSubmatch(span)[1]
+			if !c.e.skills[name] {
+				report("存在しないスキルを参照しています: `" + span + "`")
+				continue
+			}
+			c.refs += checkSectionRefs(name, span, line.Text[s.end:], c.e.sections, report)
+		case c.e.skills[span]:
+			c.refs += checkSectionRefs(span, span, line.Text[s.end:], c.e.sections, report)
+		case headingRef.MatchString(span):
+			if err := c.checkHeading(line, s, paired); err != nil {
+				return err
+			}
+		default:
+			c.checkPath(line.Number, span, &paired)
+		}
+	}
+	return nil
+}
+
+// checkHeading は、見出しの span s を、直前の「本書の」なら doc の、そうでなく paired が実体を持てばその文書の
+// 見出しに照らします。どちらでもない見出しの形は、出力の雛形などであって参照ではないので照らしません。
+func (c *docCheck) checkHeading(line mdscan.Line, s codeSpan, paired pairedDoc) error {
+	var file string
+	switch {
+	case strings.HasSuffix(strings.TrimRight(line.Text[:s.start], " \t"), selfPrefix):
+		file = c.doc
+	case paired.seen && paired.file != "":
+		file = paired.file
+	default:
+		return nil
+	}
+	heads, err := c.e.headingsOf(file)
+	if err != nil {
+		return err
+	}
+	c.refs++
+	if !hasHeading(heads, s.text) {
+		c.add(line.Number, "存在しない見出しを参照しています: `"+file+"` の `"+s.text+"`")
+	}
+	return nil
+}
+
+// checkPath は、span をパスとして照らします。`.md` のパスなら、paired をその実体へ置き換えます。
+func (c *docCheck) checkPath(line int, span string, paired *pairedDoc) {
+	base := c.dir
+	path, ok := asRepoPath(span, c.e.roots, base, c.e.root)
+	if !ok && c.home != "" && c.home != c.dir && headOnlyIn(span, c.e.roots, c.e.root, c.dir, c.home) {
+		base = c.home
+		path, ok = asRepoPath(span, c.e.roots, base, c.e.root)
+	}
+	if !ok {
+		return
+	}
+	c.refs++
+	exists := pathExists(c.e.root, base, path)
+	if !exists {
+		c.add(line, "存在しないパスを参照しています: `"+span+"`")
+	}
+	if strings.HasSuffix(path, skillDoc) {
+		*paired = pairedDoc{seen: true}
+		if exists {
+			paired.file = docFile(c.e.root, base, path)
+		}
+	}
+}
+
+// makeRefFindings は `make ...` の span が名指す target を照らし、照らした件数と、file の line 行目の違反を返します。
+func makeRefFindings(file string, line int, span string, targets targetSet) (int, []lintreport.Finding) {
+	n, problems := makeRefProblems(span, targets)
+	findings := make([]lintreport.Finding, 0, len(problems))
+	for _, p := range problems {
+		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: p})
+	}
+	return n, findings
 }
 
 // skillDir は、doc が属するスキルのディレクトリ（skillsDir/<名前>）を返します。無ければ空。
@@ -514,30 +559,47 @@ func (t targetSet) has(name string) bool {
 	if t.exact[name] {
 		return true
 	}
-	if t.quietPrefix != "" {
-		if inner, ok := strings.CutPrefix(name, t.quietPrefix); ok {
-			if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
-				return false
-			}
-
-			return t.has(inner)
-		}
+	if found, quiet := t.hasQuiet(name); quiet {
+		return found
 	}
 	for _, p := range t.patterns {
 		if p.MatchString(name) {
 			return true
 		}
 	}
-	// 文書の側がプレースホルダで書いている場合、指しているのは特定のターゲットではなく形である。
-	// その形に当たる実在のターゲットが1つでもあれば、記述は正しい。
-	if wildcard.MatchString(name) {
-		re := placeholderPattern(name)
-		for exact := range t.exact {
-			if re.MatchString(exact) {
-				return true
-			}
+	return t.hasPlaceholder(name)
+}
+
+// hasQuiet は、name が静かに走らせる入口の接頭辞を持つとき、接頭辞を外した名前が実在の target かを返します。2つ目の値は、
+// name が接頭辞を持つか。接頭辞だけ、接頭辞を重ねたもの、対象外の target を包むものは実在しない。
+func (t targetSet) hasQuiet(name string) (found, quiet bool) {
+	if t.quietPrefix == "" {
+		return false, false
+	}
+	inner, ok := strings.CutPrefix(name, t.quietPrefix)
+	if !ok {
+		return false, false
+	}
+	if inner == "" || strings.HasPrefix(inner, t.quietPrefix) || t.quietExcluded(inner) {
+		return false, true
+	}
+
+	return t.has(inner), true
+}
+
+// hasPlaceholder は、name がプレースホルダで書いた形のとき、その形に当たる実在のターゲットが1つでもあるかを返します。
+// 文書の側がプレースホルダで書いている場合、指しているのは特定のターゲットではなく形である。
+func (t targetSet) hasPlaceholder(name string) bool {
+	if !wildcard.MatchString(name) {
+		return false
+	}
+	re := placeholderPattern(name)
+	for exact := range t.exact {
+		if re.MatchString(exact) {
+			return true
 		}
 	}
+
 	return false
 }
 
@@ -720,36 +782,58 @@ func parseQuiet(content string, set *targetSet) error {
 			continue // レシピ行
 		}
 		line = strings.TrimRight(stripComment(line), " \t")
-		if m := defineStart.FindStringSubmatch(line); m != nil {
-			if depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
-				return xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", i+1, m[1])
-			}
-			depth++
-			continue
+		inDefine, err := quietDefine(line, i+1, &depth)
+		if err != nil {
+			return err
 		}
-		if depth > 0 {
-			if defineEnd.MatchString(line) {
-				depth--
-			}
+		if inDefine {
 			continue // define の本文は make が展開するまで代入ではない
 		}
-		if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
-			if set.quietPrefix != "" {
-				return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", i+1)
-			}
-			set.quietPrefix = m[1]
-			continue
-		}
-		if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
-			set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
-			continue
-		}
-		if quietName.MatchString(line) {
-			return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", i+1, line)
+		if err := quietAssign(line, i+1, set); err != nil {
+			return err
 		}
 	}
 	if depth > 0 {
 		return xerrors.Wrapf(errQuietDecl, "閉じていない define があります")
+	}
+	return nil
+}
+
+// quietDefine は、行 line（n 行目）が define の開き・本文・閉じのどれかなら深さ depth を進めて真を返します。2つの変数を
+// define で書いた行は errQuietDecl。
+func quietDefine(line string, n int, depth *int) (bool, error) {
+	if m := defineStart.FindStringSubmatch(line); m != nil {
+		if *depth == 0 && (m[1] == "AI_QUIET_PREFIX" || m[1] == "AI_QUIET_EXCLUDE") {
+			return false, xerrors.Wrapf(errQuietDecl, "%d 行目: %s を define で書いています", n, m[1])
+		}
+		*depth++
+		return true, nil
+	}
+	if *depth == 0 {
+		return false, nil
+	}
+	if defineEnd.MatchString(line) {
+		*depth--
+	}
+	return true, nil
+}
+
+// quietAssign は、define の外の行 line（n 行目）から、接頭辞と対象外のパターンの代入を set へ読みます。2つの変数を
+// ほかの形で書いた行と、接頭辞の2度目の代入は errQuietDecl。
+func quietAssign(line string, n int, set *targetSet) error {
+	if m := quietPrefixLine.FindStringSubmatch(line); m != nil {
+		if set.quietPrefix != "" {
+			return xerrors.Wrapf(errQuietDecl, "%d 行目: AI_QUIET_PREFIX を2度代入しています", n)
+		}
+		set.quietPrefix = m[1]
+		return nil
+	}
+	if m := quietExcludeLine.FindStringSubmatch(line); m != nil {
+		set.quietExclude = append(set.quietExclude, strings.Fields(m[1])...)
+		return nil
+	}
+	if quietName.MatchString(line) {
+		return xerrors.Wrapf(errQuietDecl, "%d 行目: 読める形（override AI_QUIET_PREFIX := <接頭辞>・override AI_QUIET_EXCLUDE += <パターン>）ではありません: %s", n, line)
 	}
 	return nil
 }

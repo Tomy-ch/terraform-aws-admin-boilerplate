@@ -342,6 +342,25 @@ func Test_judgeTrivyTargets(t *testing.T) {
 	}
 }
 
+func Test_countTargetRoots(t *testing.T) {
+	t.Parallel()
+
+	t.Run("target と同じか、その下のパスの root だけを数える", func(t *testing.T) {
+		t.Parallel()
+		counts := map[string]int{"env/dev": 1}
+		countTargetRoots(counts, "env/dev/main.tf", []string{"env/dev", "env/de", "env"})
+		countTargetRoots(counts, "env", []string{"env/dev", "env"})
+		assert.Equal(t, map[string]int{"env/dev": 2, "env": 2}, counts)
+	})
+
+	t.Run("どの root の下でもなければ数えない", func(t *testing.T) {
+		t.Parallel()
+		counts := map[string]int{}
+		countTargetRoots(counts, "modules/s3", []string{"env"})
+		assert.Empty(t, counts)
+	})
+}
+
 func Test_writeTrivyReport(t *testing.T) {
 	t.Parallel()
 

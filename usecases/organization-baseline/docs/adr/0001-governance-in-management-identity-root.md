@@ -1,4 +1,4 @@
-# ADR-0001: 統制を管理アカウントの identity root に置き、Identity Center と root の中央管理を委任しない
+# ADR-0001: Place governance in the management account's identity root, and do not delegate Identity Center or centralized root management
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,73 +7,73 @@
 
 ## Context
 
-`organization-baseline` は、AWS Organizations の組織・OU・メンバーアカウント、SCP・RCP・declarative policy、root の資格情報の中央管理、break-glass、IAM Identity Center の permission set と割当を持つ。これらは CI と人の到達と権限を組織として縛る仕組みであり、repository-wide/ADR-0602 (bootstrap-and-ci-authentication) 決定1 の統制の構成物に当たる。統制の構成物は管理アカウントの identity root が持ち、apply-identity の role が apply する（同 決定13、repository-wide/ADR-0604 (state-split-by-apply-role) 決定3）。
+`organization-baseline` holds the AWS Organizations organization, its OUs and member accounts, the SCPs, RCPs and declarative policies, centralized management of root credentials, break-glass, and the IAM Identity Center permission sets and assignments. These are the mechanisms that bind CI, human access and permissions at the organization level. They are governance components under repository-wide/ADR-0602 (bootstrap-and-ci-authentication) decision 1. The management account's identity root holds the governance components, and the apply-identity role applies them (decision 13 of the same, repository-wide/ADR-0604 (state-split-by-apply-role) decision 3).
 
-AWS Security Reference Architecture（SRA）は、Identity Center の管理を Shared Services アカウントへ、root の資格情報の中央管理を Security Tooling アカウントへ委任し、管理アカウントで日常の管理を行わないことを勧める。SRA のチェックリストは identity source に企業の IdP を、Identity Center に multi-Region の構成を勧める。本 ADR はこれらから外れる構成を記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
+The AWS Security Reference Architecture (SRA) recommends delegating Identity Center administration to a Shared Services account and centralized root credential management to a Security Tooling account, and not doing day-to-day administration in the management account. The SRA checklist recommends a corporate IdP as the identity source and a multi-Region configuration for Identity Center. This ADR records the configuration that departs from these (repository-wide/ADR-0207 (default-value-policy) decision 11).
 
 ## Decision
 
-1. `organization-baseline` は、管理アカウントの identity root（`env/admin/identity/`）だけが呼ぶ。workload root とメンバーアカウントの root は呼ばない。
-2. IAM Identity Center の管理を委任しない。permission set と割当の変更は、Pull Request と CI（apply-identity の role）でだけ行う。
-3. root の資格情報の中央管理（`RootCredentialsManagement`・`RootSessions`）を委任しない。`sts:AssumeRoot` を呼べる主体は、管理アカウントの break-glass の role に限る（organization-baseline/ADR-0201）。
-4. Identity Center は、この usecase の provider と同じリージョン（`ap-northeast-1`）に、single-Region で、AWS owned key で置く。有効化と identity source の選択は人の手順とし、usecase は data source でインスタンスを読む。
-5. 組織の信頼アクセスは、各サービスの側で有効化する。この usecase は `aws_service_access_principals` を書かず、変更を無視する。root の資格情報の中央管理の前提である IAM の信頼アクセスだけを、`aws_organizations_aws_service_access` で持つ。
+1. Only the management account's identity root (`env/admin/identity/`) calls `organization-baseline`. Workload roots and member account roots do not call it.
+2. Do not delegate IAM Identity Center administration. Change permission sets and assignments only through Pull Requests and CI (the apply-identity role).
+3. Do not delegate centralized management of root credentials (`RootCredentialsManagement` and `RootSessions`). The only principal that can call `sts:AssumeRoot` is the management account's break-glass role (organization-baseline/ADR-0201).
+4. Place Identity Center in the same region as this use case's provider (`ap-northeast-1`), single-Region, with an AWS owned key. Enabling it and choosing the identity source are human procedures, and the use case reads the instance with a data source.
+5. Enable the organization's trusted access on the side of each service. This use case does not write `aws_service_access_principals` and ignores changes to it. It holds only the IAM trusted access, which centralized root credential management requires, with `aws_organizations_aws_service_access`.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: Identity Center の管理を Shared Services アカウントへ委任する（SRA の形）
+### Option A: Delegate Identity Center administration to a Shared Services account (the SRA form)
 
-委任先は全メンバーアカウントへ権限を配れるアカウントになり、統制の構成物が2つのアカウントに分かれる。Shared Services アカウントを新たに作る。
+The delegate becomes an account that can grant permissions to every member account, and the governance components split across two accounts. A Shared Services account has to be newly created.
 
-### 案B: Identity Center の管理と root の中央管理をセキュリティのアカウントへ委任する
+### Option B: Delegate Identity Center administration and centralized root management to the security account
 
-セキュリティのアカウントには検知を調べる日常の作業が入る。そこへ全アカウントへ届く経路（権限の配布と `sts:AssumeRoot`）を置くと、日常の出入りがあるアカウントを抜かれた被害が組織全体へ広がる。break-glass をセキュリティのアカウントに置かなかった理由（repository-wide/ADR-0301 (least-privilege-policy) 案F）と同じである。
+The security account carries day-to-day work investigating detections. Placing paths that reach every account there (permission grants and `sts:AssumeRoot`) means that a compromise of an account with day-to-day traffic spreads damage to the whole organization. This is the same reason break-glass was not placed in the security account (repository-wide/ADR-0301 (least-privilege-policy) Option F).
 
-### 案C: Identity Center を multi-Region にする
+### Option C: Make Identity Center multi-Region
 
-管理アカウントに multi-Region の customer managed key が要り、その Key Policy の誤りが Identity Center 自体に入れなくなる故障を作る。主リージョンの障害は break-glass（IAM。リージョンに依らない）で覆える。複製先の追加と鍵の切り替えは後からできる。
+The management account needs a multi-Region customer managed key, and an error in its Key Policy creates a failure where nobody can get into Identity Center itself. Break-glass (IAM, independent of region) covers an outage of the primary region. Adding replica regions and switching keys can be done later.
 
-### 案D: 信頼アクセスの一覧を Terraform で持つ
+### Option D: Hold the trusted access list in Terraform
 
-`aws_service_access_principals` は authoritative で、一覧に無い principal をサービスの側で有効化すると次の apply が外し、そのサービスが組織で動かなくなる。AWS Organizations User Guide は、信頼アクセスを信頼されるサービスの側で有効化することを強く勧める。
+`aws_service_access_principals` is authoritative. When a principal not in the list is enabled on the service side, the next apply removes it, and that service stops working in the organization. The AWS Organizations User Guide strongly recommends enabling trusted access on the side of the trusted service.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 案D | 採用案 |
+| Axis | Option A | Option B | Option C | Option D | Adopted |
 | --- | --- | --- | --- | --- | --- |
-| Security | 中（統制が2つのアカウントに分かれる） | 低（日常の作業が入るアカウントに全アカウントへの経路） | 中（鍵の誤りで入れなくなる） | 中 | 中（管理アカウントへの到達者が統制を変えられる。変更の正本は CI） |
-| Testability | 低（アカウントが増える） | 中 | 中 | 高 | 高 |
-| Contract Clarity | 中 | 中 | 中 | 中 | 高（統制の構成物が1つの root に揃う） |
-| Maintainability | 低 | 中 | 低 | 低（サービスの有効化が apply と衝突） | 高 |
-| Scope Control | 低（Shared Services アカウントを作る） | 中 | 中 | 中 | 高 |
+| Security | Medium (governance splits across two accounts) | Low (paths to every account in an account with day-to-day work) | Medium (a key error locks everyone out) | Medium | Medium (anyone who reaches the management account can change governance; the canonical source of changes is CI) |
+| Testability | Low (more accounts) | Medium | Medium | High | High |
+| Contract Clarity | Medium | Medium | Medium | Medium | High (the governance components sit in one root) |
+| Maintainability | Low | Medium | Low | Low (enabling a service conflicts with apply) | High |
+| Scope Control | Low (creates a Shared Services account) | Medium | Medium | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+See repository-wide/ADR-0101 (architecture-principles) for the definitions of the axes.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 管理アカウントへ人が入らずに Identity Center を管理すること（SRA の委任の目的）
-- 主リージョンの障害の間、break-glass に頼らずに Identity Center から入り続けること
-- 信頼アクセスの drift を plan で見ること（IAM を除く）
+- Administering Identity Center without people entering the management account (the purpose of the SRA delegation)
+- Staying in through Identity Center during an outage of the primary region without relying on break-glass
+- Seeing trusted access drift in plan (except IAM)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 信頼アクセスの一覧を Terraform が書かないこと（決定5）
-- 保証しないこと: この usecase を管理アカウントの identity root のほかの root が呼ばないこと（決定1）。これを見る検査は無い
-- 保証しないこと: 管理アカウントの `organization_admin` を持つ人が、CI を通さずに Identity Center を変えること。SCP は管理アカウントに効かない
-- 保証しないこと: 決定3 の「`sts:AssumeRoot` を呼べる主体は break-glass の role に限る」を、管理アカウントの `organization_admin`（`AdministratorAccess`）を持つ人に対して保つこと。この限定は、CI の role の権限と、`organization_admin` の permission set の inline の Deny（organization-baseline/ADR-0204）で保つ。`AdministratorAccess` を持つ人は新しい IAM の主体を作って許可を与えれば越えられ、管理アカウントには SCP が効かない。Deny は誤操作を止めるもので、境界ではない
+- Guaranteed: Terraform does not write the trusted access list (decision 5)
+- Not guaranteed: no root other than the management account's identity root calls this use case (decision 1). No check looks at this
+- Not guaranteed: a person with `organization_admin` in the management account does not change Identity Center without going through CI. SCPs do not apply to the management account
+- Not guaranteed: decision 3's "the only principal that can call `sts:AssumeRoot` is the break-glass role" holds against a person with `organization_admin` (`AdministratorAccess`) in the management account. The restriction is kept by the CI roles' permissions and by the inline Deny on the `organization_admin` permission set (organization-baseline/ADR-0204). A person with `AdministratorAccess` can get past it by creating a new IAM principal and granting it permission, and SCPs do not apply to the management account. The Deny stops mistakes and is not a boundary
 
-## 検証方法
+## Verification
 
-- 決定5: `conftest/plan/decl.json` の `inline_arguments` が `aws_organizations_organization` の `aws_service_access_principals` を書く変更を落とす（`plan.stateful_protection` の `PLAN-STATE-08`）
+- Decision 5: `inline_arguments` in `conftest/plan/decl.json` rejects a change that writes `aws_service_access_principals` of `aws_organizations_organization` (`PLAN-STATE-08` in `plan.stateful_protection`)
 
-## 影響
+## Consequences
 
-管理アカウントの `organization_admin` と break-glass の role は、Identity Center と root の中央管理を変えられる。到達者を Identity Center の USER の割当に限り（管理アカウントへの割当は USER だけ）、変更の正本を CI に置く。
+The management account's `organization_admin` and the break-glass role can change Identity Center and centralized root management. Limit who can reach them to Identity Center USER assignments (assignments to the management account are USER only), and keep the canonical source of changes in CI.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 組織の管理者とは別に ID の担当者が現れたとき
-- Shared Services のアカウントを作ると決めたとき（委任先は後から変えると移行が要るので、そのときに一緒に判断する）
-- 2人目以降の人が日常の作業をし、主リージョンの障害の間も break-glass に頼らずに続ける必要が出たとき
-- Identity Center につなぐ AWS managed application を使い始めたとき（customer managed key への対応が条件になる）
-- identity source を外部 IdP にするとき（multi-Region では、IdP が複数の ACS URL を持てるかが効く）
+- When an identity owner separate from the organization administrator appears
+- When it is decided to create a Shared Services account (changing the delegate later requires a migration, so decide it together at that time)
+- When a second or further person does day-to-day work and needs to continue during an outage of the primary region without relying on break-glass
+- When AWS managed applications connected to Identity Center start being used (support for customer managed keys becomes a condition)
+- When the identity source becomes an external IdP (with multi-Region, whether the IdP can hold multiple ACS URLs matters)

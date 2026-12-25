@@ -1,4 +1,4 @@
-# ADR-0101: リージョンごとの設定を repository-wide/ADR-0209 の集合に置き、有効なリージョンが集合の外なら plan を止める
+# ADR-0101: Place per-region settings in the set of repository-wide/ADR-0209, and stop the plan when an enabled region is outside the set
 
 - Status: Accepted
 - Date: 2026-11-24
@@ -7,67 +7,67 @@
 
 ## Context
 
-リージョンごとの設定を置く集合と、その置き方（`for_each` と `region = each.key`）、CI の経路は repository-wide/ADR-0209 (default-regions-for-regional-controls) が持つ。決定1・2 は repository-wide/ADR-0209 決定2・3 の account-baseline への適用であり、account-baseline に固有の決定は決定3 以降である。
+repository-wide/ADR-0209 (default-regions-for-regional-controls) owns the set in which per-region settings are placed, how they are placed (`for_each` and `region = each.key`), and the CI path. Decisions 1 and 2 are the application of repository-wide/ADR-0209 decisions 2 and 3 to account-baseline. The decisions specific to account-baseline are decision 3 onward.
 
-EC2.7・IAM.28・Config.1・EC2.172・SSM.6・SSM.7・EMR.2 はリージョンごとに評価する。AWS SRA は Config を「each member account and AWS Region that contains the resources」で有効にすることを求める。既定のリージョンより後のリージョンは opt-in で、有効にすると、アカウントで使えるリージョンが集合より広がる。
+EC2.7, IAM.28, Config.1, EC2.172, SSM.6, SSM.7 and EMR.2 evaluate per region. AWS SRA requires enabling Config in "each member account and AWS Region that contains the resources". Regions added after the default regions are opt-in. Enabling one widens the regions usable in the account beyond the set.
 
 ## Decision
 
-1. リージョンごとの設定は、repository-wide/ADR-0209 (default-regions-for-regional-controls) の集合（`modules/default-regions` の出力）のすべてに、`for_each` と resource の `region = each.key` で置く。provider は1つのままにする。
-2. `modules/default-regions` が key を持たない partition では、`data.aws_partition` の postcondition で plan を止める。
-3. アカウントで有効なリージョンが集合の外を含むなら、`data.aws_regions`（引数なし）の postcondition で plan を止める。opt-in のリージョンが有効なアカウントには置けない。
-4. opt-in のリージョンの有効化は、メンバーの OU に付ける SCP で拒む。SCP の付け先は `organization-baseline` が持つ。管理アカウントには SCP が効かないので、管理アカウントの opt-in のリージョンは、決定3 の事後の検出だけになる。
-5. internal の module は、全リージョンへ置くリージョンごとの設定を `internal/regional-controls` に、アカウントに1つの設定を `internal/account-controls` にまとめ、集合を受けて `for_each` で展開する場所と、集合を受けない場所を module の境界で分ける。Config の記録は置くリージョンが使うリージョンなので、`internal/config-recorder` に分ける（account-baseline/ADR-0102 (config-recorder-in-every-account) 決定1）。ECR の registry のスキャンの設定も、`env` で有無が変わり、置くリージョンが使うリージョンなので、`internal/registry-scanning` に分ける（account-baseline/ADR-0104）。
+1. Per-region settings are placed in every region of the set of repository-wide/ADR-0209 (default-regions-for-regional-controls) (the output of `modules/default-regions`), with `for_each` and the resource's `region = each.key`. The provider stays single.
+2. In a partition for which `modules/default-regions` has no key, a postcondition of `data.aws_partition` stops the plan.
+3. If the regions enabled in the account include one outside the set, a postcondition of `data.aws_regions` (without arguments) stops the plan. The settings cannot be placed in an account where an opt-in region is enabled.
+4. Enabling opt-in regions is denied by an SCP attached to the member OUs. `organization-baseline` owns where SCPs are attached. SCPs do not apply to the management account, so for opt-in regions in the management account there is only the after-the-fact detection of decision 3.
+5. The internal modules group the per-region settings placed in every region into `internal/regional-controls` and the once-per-account settings into `internal/account-controls`. The module boundary separates the place that receives the set and expands it with `for_each` from the place that does not receive the set. Config recording is placed in the regions in use, so it is separated into `internal/config-recorder` (account-baseline/ADR-0102 (config-recorder-in-every-account) decision 1). The ECR registry scanning configuration also changes presence by `env` and is placed in the regions in use, so it is separated into `internal/registry-scanning` (account-baseline/ADR-0104).
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: provider のリージョンだけに置く
+### Option A: Place only in the provider's region
 
-EC2.7・IAM.28・Config.1 ほかが、ほかのリージョンで外れる。外れることを repository-wide/ADR-0207 (default-value-policy) 決定11 の逸脱として記録することになる。使わないリージョンに作られた資源の暗号化・外部アクセス・構成の履歴を失う。
+EC2.7, IAM.28, Config.1 and others fail in the other regions. The failure would be recorded as a deviation under repository-wide/ADR-0207 (default-value-policy) decision 11. It loses encryption, external access and configuration history for resources created in unused regions.
 
-### 案B: `data.aws_regions` の名前を `for_each` に使う
+### Option B: Use the names from `data.aws_regions` in `for_each`
 
-repository-wide/ADR-0209 (default-regions-for-regional-controls) の案B と同じ理由で採らない。集合が plan で決まらず、opt-in のリージョンが黙って加わる。
+Not adopted, for the same reason as Option B of repository-wide/ADR-0209 (default-regions-for-regional-controls). The set is not decided at plan, and opt-in regions are added silently.
 
-### 案C: 組織の SCP が許すリージョンの集合を入力で受ける
+### Option C: Receive as input the set of regions that the organization's SCP allows
 
-リージョンを許可の一覧で絞る SCP は持たない（`organization-baseline` の SCP は拒否の一覧の方式）。既定のリージョンは無効にできないので、集合を絞っても、そこに資源を作られうることは変わらない。
+It holds no SCP that narrows regions by an allow list (the SCPs of `organization-baseline` are deny lists). The default regions cannot be disabled, so narrowing the set does not change the fact that resources can be created there.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 案C | 採用案 |
+| Axis | Option A | Option B | Option C | Adopted |
 | --- | --- | --- | --- | --- |
-| Security | 低 | 中（集合が黙って変わる） | 中 | 高 |
-| Testability | 高 | 低（集合が plan で決まらない） | 中 | 高 |
-| Contract Clarity | 高 | 中 | 低（AWS の表現を入力に取る） | 高 |
-| Maintainability | 高 | 低 | 中 | 中（17倍の instance） |
-| Scope Control | 中 | 低 | 低 | 高 |
+| Security | Low | Medium (the set changes silently) | Medium | High |
+| Testability | High | Low (the set is not decided at plan) | Medium | High |
+| Contract Clarity | High | Medium | Low (takes an AWS representation as input) | High |
+| Maintainability | High | Low | Medium | Medium (17 times the instances) |
+| Scope Control | Medium | Low | Low | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- opt-in のリージョンを使うこと
-- aws の外の partition で使うこと
+- Using opt-in regions
+- Using it in partitions other than aws
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: reference の plan で、リージョンごとの設定が宣言した集合のリージョンに過不足なく在ること（Config の記録のリージョンは account-baseline/ADR-0102 が持つ）。partition が `aws` でなければ plan で落ちること。アカウントで有効なリージョンが集合の外を含めば plan で落ちること
-- 保証しないこと: 管理アカウントで opt-in のリージョンが有効にされることを拒むこと。決定3 の検出は Terraform の評価であって CI のゲートの Policy ではなく、その plan を走らせない経路では効かない。集合のすべてのリージョンへの apply の role の権限と egress は repository-wide/ADR-0209 決定4・5 が持つ
+- Guaranteed: in the reference plan, the per-region settings exist in exactly the regions of the declared set, with none missing and none extra (account-baseline/ADR-0102 owns the regions of Config recording). The plan fails if the partition is not `aws`. The plan fails if the regions enabled in the account include one outside the set
+- Not guaranteed: denying the enabling of opt-in regions in the management account. The detection of decision 3 is a Terraform evaluation, not a Policy of the CI gate, and it does not work on a path that does not run that plan. The apply role's permissions and the egress for every region of the set are owned by repository-wide/ADR-0209 decisions 4 and 5
 
-## 検証方法
+## Verification
 
-- Unit Test: `tests/contract.tftest.hcl` の `workload_account` が aws の集合（17、opt-in の `af-south-1` を含まない）が届くことを、`unsupported_partition` が aws の外の partition で plan が落ちることを確かめる。`internal/regional-controls/tests/` の `opt_in_region_enabled` が、集合の外の有効なリージョンで plan が落ちることを、`empty_regions` が空の集合を拒むことを確かめる
-- Policy Test（`make tf-policy`）: `PLAN-ACB-01` が、account-baseline の reference の plan の usecase の instance ごとに、リージョンごとの型と、SSM の2つの設定のそれぞれが `conftest/plan/decl.json` の `default_regions.aws` に過不足なく在ることを見る（Config の型は account-baseline/ADR-0102 の検証方法）。region が plan で決まらない変更も落とす
+- Unit Test: `workload_account` in `tests/contract.tftest.hcl` confirms that the aws set (17, not including the opt-in `af-south-1`) arrives, and `unsupported_partition` confirms that the plan fails in a partition other than aws. `opt_in_region_enabled` in `internal/regional-controls/tests/` confirms that the plan fails with an enabled region outside the set, and `empty_regions` confirms that an empty set is rejected
+- Policy Test (`make tf-policy`): `PLAN-ACB-01` checks, for each use case instance in the reference plan of account-baseline, that the per-region types and each of the two SSM settings exist in exactly the regions of `default_regions.aws` in `conftest/plan/decl.json`, with none missing and none extra (for the Config types, see the Verification of account-baseline/ADR-0102). It also fails a change whose region is not decided at plan
 
-## 影響
+## Consequences
 
-- 各リージョンの instance が集合の数だけ増え、apply の role の権限と CI の egress も集合のリージョンについて要る
-- aws の17の集合の正は `modules/default-regions` で、写しのずれは次が落とす
-  - `conftest/plan/decl.json` の `default_regions.aws`: module とずれると、reference の plan に置かれるリージョンと宣言が食い違い、`make tf-policy` の `PLAN-ACB-01` で落ちる
-  - `tests/contract.tftest.hcl` の `workload_account`（件数17、`ap-northeast-1` を含み `af-south-1` を含まない）: 件数かこの2つの要素が変わると `make tf-test` で落ちる。件数を変えずにほかのリージョンを入れ替えることは、このテストでは落ちず、`PLAN-ACB-01` が落とす
+- The per-region instances grow by the number of regions in the set, and the apply role's permissions and the CI egress are also needed for the regions of the set
+- The source of truth for the aws set of 17 is `modules/default-regions`, and the following catch drift in the copies
+  - `default_regions.aws` in `conftest/plan/decl.json`: if it drifts from the module, the regions placed in the reference plan and the declaration differ, and `PLAN-ACB-01` of `make tf-policy` fails
+  - `workload_account` in `tests/contract.tftest.hcl` (count 17, including `ap-northeast-1` and not including `af-south-1`): if the count or these two elements change, `make tf-test` fails. Swapping other regions without changing the count does not fail this test; `PLAN-ACB-01` fails it
 
-## 見直し条件
+## Conditions for revisiting
 
-- opt-in のリージョンを使う利用者が現れたとき
-- aws の外の partition で使う利用者が現れたとき
+- When a user who uses opt-in regions appears
+- When a user who uses it in a partition other than aws appears

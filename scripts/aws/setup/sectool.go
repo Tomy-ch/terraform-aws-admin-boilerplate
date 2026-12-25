@@ -22,6 +22,8 @@ import (
 	"scripts/lib/xerrors"
 )
 
+const alarmSubject = "alarm "
+
 const (
 	sectoolNotificationFile = "notification.tf"
 	securityEnv             = "security"
@@ -106,7 +108,7 @@ func readFindingNotification(o options) (findingNotification, error) {
 	n := findingNotification{
 		rule:  locals["finding_notification_name"],
 		queue: locals["finding_dlq_name"],
-		alias: "alias/" + locals["finding_dlq_name"],
+		alias: kmsAliasPrefix + locals["finding_dlq_name"],
 		topic: accountName(o.project, securityEnv) + opsTopicSuffix,
 	}
 	for _, s := range findingAlarmSuffixes {
@@ -288,7 +290,7 @@ func checkFindingQueue(c *client, n findingNotification, r *report, w io.Writer)
 		} `json:"KeyMetadata"`
 	}
 
-	keyFound, err := c.readOptional(kmsNotFoundCode, &key, "kms", "describe-key", "--key-id", n.alias)
+	keyFound, err := c.readOptional(kmsNotFoundCode, &key, "kms", "describe-key", flagKeyID, n.alias)
 	if err != nil {
 		return "", err
 	}
@@ -385,14 +387,14 @@ func checkFindingAlarms(c *client, n findingNotification, topicARN string, r *re
 	for _, name := range n.alarms {
 		i := slices.IndexFunc(*resp.MetricAlarms, func(a findingAlarm) bool { return a.AlarmName == name })
 		if i < 0 {
-			r.ng("alarm " + name + " が在る")
+			r.ng(alarmSubject + name + " が在る")
 
 			continue
 		}
 
 		a := (*resp.MetricAlarms)[i]
-		r.check(a.ActionsEnabled && a.StateValue != "" && a.StateValue != "ALARM", "alarm "+name+" が、action が有効で、ALARM でない（"+a.StateValue+"）")
-		r.check(findingAlarmMetricOK(n, a), "alarm "+name+" が、rule "+n.rule+" の metric と、決めた式を見ている")
+		r.check(a.ActionsEnabled && a.StateValue != "" && a.StateValue != "ALARM", alarmSubject+name+" が、action が有効で、ALARM でない（"+a.StateValue+"）")
+		r.check(findingAlarmMetricOK(n, a), alarmSubject+name+" が、rule "+n.rule+" の metric と、決めた式を見ている")
 
 		actionsOK := true
 
@@ -407,7 +409,7 @@ func checkFindingAlarms(c *client, n findingNotification, topicARN string, r *re
 			scope = "（queue が無いので名前だけを比べる）"
 		}
 
-		r.check(actionsOK, "alarm "+name+" の3つの action が、それぞれ Topic "+n.topic+" の1件である"+scope)
+		r.check(actionsOK, alarmSubject+name+" の3つの action が、それぞれ Topic "+n.topic+" の1件である"+scope)
 	}
 
 	return nil
@@ -778,7 +780,7 @@ func checkUsageAlarmModule(body *hclsyntax.Body, src []byte) error {
 	}
 
 	if attrSource(found[0], "source", src) != `"`+usageAlarmModuleSource+`"` || attrSource(found[0], "name", src) != "local.name" {
-		return xerrors.Wrap(errDeclShape, "module "+usageAlarmModule+" が、source "+usageAlarmModuleSource+" で name に local.name を渡す形ではありません")
+		return xerrors.Wrap(errDeclShape, moduleSubject+usageAlarmModule+" が、source "+usageAlarmModuleSource+" で name に local.name を渡す形ではありません")
 	}
 
 	return nil
@@ -944,21 +946,21 @@ func requireUsageAlarmReady(o options, c *client, name string) (usageAlarmState,
 	}
 
 	if !found {
-		return usageAlarmState{}, xerrors.Wrap(errPrecondition, "alarm "+name+" がありません")
+		return usageAlarmState{}, xerrors.Wrap(errPrecondition, alarmSubject+name+" がありません")
 	}
 
 	topic := usageTopicARN(o, st)
 	if topic == "" || strings.Split(st.AlarmArn, ":")[3] != c.region {
-		return usageAlarmState{}, xerrors.Wrap(errPrecondition, "alarm "+name+" の ARN が、region "+c.region+" のその alarm のものではありません")
+		return usageAlarmState{}, xerrors.Wrap(errPrecondition, alarmSubject+name+" の ARN が、region "+c.region+" のその alarm のものではありません")
 	}
 
 	if st.StateValue != "OK" {
-		return usageAlarmState{}, xerrors.Wrap(errPrecondition, "alarm "+name+" が OK ではありません（"+st.StateValue+"）。ALARM なら、先に CloudTrail で事象を読んでください")
+		return usageAlarmState{}, xerrors.Wrap(errPrecondition, alarmSubject+name+" が OK ではありません（"+st.StateValue+"）。ALARM なら、先に CloudTrail で事象を読んでください")
 	}
 
 	for _, actions := range [][]string{st.AlarmActions, st.OKActions, st.InsufficientDataActions} {
 		if !st.ActionsEnabled || !slices.Equal(actions, []string{topic}) {
-			return usageAlarmState{}, xerrors.Wrap(errPrecondition, "alarm "+name+" の action が無効か、3つの action のどれかが Topic "+arnName(topic)+" の1件ではありません")
+			return usageAlarmState{}, xerrors.Wrap(errPrecondition, alarmSubject+name+" の action が無効か、3つの action のどれかが Topic "+arnName(topic)+" の1件ではありません")
 		}
 	}
 
@@ -1006,7 +1008,7 @@ func checkUsageAlarmNotify(o options, c *client, t *terminal) error {
 
 	// profile の資格情報の参照先が打ち込みの間に変わると、別のアカウントの同じ名前の alarm を読みうる。
 	if before.AlarmArn != first.AlarmArn {
-		return xerrors.Wrap(errPrecondition, "alarm "+name+" の ARN が、打ち込みの前と違います")
+		return xerrors.Wrap(errPrecondition, alarmSubject+name+" の ARN が、打ち込みの前と違います")
 	}
 
 	if err := c.write("cloudwatch", "set-alarm-state", "--alarm-name", name, "--state-value", "ALARM", "--state-reason", usageAlarmReason); err != nil {

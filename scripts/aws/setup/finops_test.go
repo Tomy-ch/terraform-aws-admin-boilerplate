@@ -831,3 +831,75 @@ func Test_execute_finopsPreflight(t *testing.T) {
 		})
 	}
 }
+
+func Test_pagedList_page(t *testing.T) {
+	t.Parallel()
+
+	list := pagedList{args: []string{"ce", "list"}, field: "Items", nextFlag: "--next-token", nextField: "NextToken"}
+	nullable := list
+	nullable.nullable = true
+
+	resp := func(t *testing.T, raw string) map[string]json.RawMessage {
+		t.Helper()
+
+		var m map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal([]byte(raw), &m))
+
+		return m
+	}
+
+	t.Run("一覧と続きの token を返す", func(t *testing.T) {
+		t.Parallel()
+
+		page, next, err := list.page(resp(t, `{"Items":[1,2],"NextToken":"t"}`), "ce list")
+		require.NoError(t, err)
+		assert.Len(t, page, 2)
+		require.NotNil(t, next)
+		assert.Equal(t, "t", *next)
+	})
+
+	t.Run("続きの token が無ければ nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		page, next, err := list.page(resp(t, `{"Items":[]}`), "ce list")
+		require.NoError(t, err)
+		assert.NotNil(t, page)
+		assert.Len(t, page, 0)
+		assert.Nil(t, next)
+	})
+
+	t.Run("nullable なら、一覧の null を空の頁、続きの token の null を最終の頁として読む", func(t *testing.T) {
+		t.Parallel()
+
+		page, next, err := nullable.page(resp(t, `{"Items":null,"NextToken":null}`), "ce list")
+		require.NoError(t, err)
+		assert.Nil(t, page)
+		assert.Nil(t, next)
+	})
+
+	t.Run("nullable で一覧が null でも、続きの token が在ればそれを返す", func(t *testing.T) {
+		t.Parallel()
+
+		page, next, err := nullable.page(resp(t, `{"Items":null,"NextToken":"t"}`), "ce list")
+		require.NoError(t, err)
+		assert.Nil(t, page)
+		require.NotNil(t, next)
+		assert.Equal(t, "t", *next)
+	})
+
+	for name, raw := range map[string]string{
+		"一覧が無ければ":             `{}`,
+		"一覧が null なら":         `{"Items":null}`,
+		"一覧が配列でなければ":          `{"Items":{}}`,
+		"続きの token が null なら": `{"Items":[],"NextToken":null}`,
+		"続きの token が文字列でなければ": `{"Items":[],"NextToken":1}`,
+	} {
+		t.Run(name+"、errAWSResponse を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := list.page(resp(t, raw), "ce list")
+			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), "ce list: ")
+		})
+	}
+}

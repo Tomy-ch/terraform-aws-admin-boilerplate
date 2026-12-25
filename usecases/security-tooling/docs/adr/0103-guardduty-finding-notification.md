@@ -1,4 +1,4 @@
-# ADR-0103: GuardDuty の finding を、provider の region の1リージョンで、`ops-notification` の Topic へ送る
+# ADR-0103: Send GuardDuty findings to the `ops-notification` Topic from the single provider region
 
 - Status: Accepted
 - Date: 2026-12-08
@@ -7,161 +7,161 @@
 
 ## Context
 
-GuardDuty の finding は、リージョンごとに生まれる。委任管理者のアカウントの EventBridge の default の event bus には、そのリージョンの、メンバーのアカウントの finding の event も出る（GuardDuty User Guide「Processing GuardDuty findings with Amazon EventBridge」）。finding は GuardDuty に 90 日残る（同）。
+GuardDuty findings arise per region. The default event bus of EventBridge in the delegated administrator account also receives the finding events of member accounts in that region (GuardDuty User Guide "Processing GuardDuty findings with Amazon EventBridge"). Findings remain in GuardDuty for 90 days (the same).
 
-GuardDuty User Guide「Getting started with GuardDuty」は、finding の通知の設定を手順に含め、"any of the configuration procedures you follow on this page must be repeated in each Region that you want to monitor with GuardDuty" と書く。GuardDuty の委任管理者は、使うリージョン（provider の region と us-east-1）で security のアカウントに指定している（repository-wide/ADR-0209 (default-regions-for-regional-controls)）。GuardDuty の有効化そのものは、この ADR は決めない。
+GuardDuty User Guide "Getting started with GuardDuty" includes setting up finding notification in its procedure and states "any of the configuration procedures you follow on this page must be repeated in each Region that you want to monitor with GuardDuty". The GuardDuty delegated administrator is designated as the security account in the regions in use (the provider's region and us-east-1) (repository-wide/ADR-0209 (default-regions-for-regional-controls)). This ADR does not decide the enablement of GuardDuty itself.
 
-通知の経路をリージョンごとに置くには、制約が在る。CloudWatch の alarm は別のリージョンの metric を見られない。EventBridge の dead-letter queue は、rule と同じリージョンの標準の queue に限る（EventBridge User Guide「Using dead-letter queues to process undelivered events」）。provider の region のほかのリージョンに通知を置くには、リージョンをまたぐ転送か、リージョンごとの Topic が要り、どちらも、経路そのものの故障を知らせる仕組みをリージョンごとに伴う。
+Placing the notification path per region has constraints. A CloudWatch alarm cannot watch a metric in another region. An EventBridge dead-letter queue is limited to a standard queue in the same region as the rule (EventBridge User Guide "Using dead-letter queues to process undelivered events"). Placing notification in regions other than the provider's region requires cross-region forwarding or a per-region Topic, and either one brings, per region, a mechanism that reports failure of the path itself.
 
-このリポジトリが業務の workload を置くリージョンは、provider の region である。us-east-1 には `ops-notification` の通知の Topic などが在るが、業務の workload を us-east-1 に置く env は無い。
+The region where this repository places business workloads is the provider's region. us-east-1 holds the `ops-notification` notification Topic and others, but no env places business workloads in us-east-1.
 
-SCP `deny-detection-stop` は、通知の rule・alarm・dead-letter queue と、その鍵と alias の変更の Action を、security の CI の apply のほか（dead-letter queue の文は、`sts:AssumeRoot` の root のセッションも除く）に拒む文を持つ（security-tooling/ADR-0201 (detection-stop-denied-by-scp)）。
+SCP `deny-detection-stop` has statements that deny the Actions that change the notification rule, alarms and dead-letter queue, and their key and alias, to everyone except the security CI apply (the dead-letter queue statement also excludes the root session of `sts:AssumeRoot`) (security-tooling/ADR-0201 (detection-stop-denied-by-scp)).
 
-この ADR は、どのリージョンの finding を、どの経路で通知し、経路の故障を何で知るかを決める。
+This ADR decides which regions' findings are notified, by which path, and how failure of the path is known.
 
 ## Decision
 
-1. provider の region の default の event bus に、rule を1つ置く。ほかのリージョンには置かない。event pattern は GuardDuty の finding のすべて（`source` が `aws.guardduty`、`detail-type` が `GuardDuty Finding`）で、severity で絞らず、入力にもしない。絞ると、絞った severity の finding は、この経路では通知されない（独自判断。repository-wide/ADR-0207 (default-value-policy) 決定3・4）。
-2. rule の target は、同じリージョンの `ops-notification` の Topic 1つとし、event を加工せずに送る（input transformer を置かない）。送り手は EventBridge の service principal で、role を使わない（ops-notification/ADR-0101 (fixed-publishers)）。再試行は、既定の値（event の最長の経過 86,400 秒、再試行の上限 185 回）を明示して置く。
-3. target に dead-letter queue を置く。標準の queue とし、名前は `<project>-security-sec-guardduty-dlq` とする。queue policy の Allow は、この rule の ARN を要求元とする EventBridge の `sqs:SendMessage` の1つとし、TLS でない要求を Deny する。保持期間は 14 日（上限）とする。深さの alarm を置かないので長く残しても誤報は増えず、人が読むまでの猶予が連休を挟んでも残る（独自判断）。
-4. dead-letter queue を、顧客管理の鍵で暗号化する。鍵は `modules/kms` で作り、alias は `alias/<project>-security-sec-guardduty-dlq` とする。queue は鍵を alias の名前で指す（鍵の ARN は作成の plan で決まらず、Policy Test が値で見られない。alias の付け替えは、SCP `deny-detection-stop` が security の CI の apply のほかに拒む）。Key Policy は、アカウントへの管理の委任と、次の文だけを持つ。
-   - EventBridge に `kms:Decrypt`・`kms:GenerateDataKey`。文は2つで、1つは要求のアカウント（`aws:SourceAccount`）がこのアカウントであることを、もう1つは要求元（`aws:SourceArn`）がこの rule か dead-letter queue の ARN であることを条件にする。どちらかに当たれば通る。EventBridge がどちらのキーを載せるかは、公式の文書で決まらない
-   - 入力 `dlq_reader_permission_set_name` を渡したとき、その IAM Identity Center の permission set の role に、SQS を経た `kms:Decrypt`。暗号操作を IAM policy で与えない（repository-wide/ADR-0301 (least-privilege-policy) 決定12）。渡さなければ、この構成は人に復号の権限を与えない
-5. 配送を rule の単位で監視する。namespace `AWS/Events`、dimension `RuleName` の metric で、次の4つの alarm を置く。周期は 300 秒、評価は 1 回、欠測は `notBreaching`、ALARM・OK・INSUFFICIENT_DATA の action は同じ Topic とする（値は独自判断）。
-   - `-failed`: `FailedInvocations` の合計が 1 以上
-   - `-dlq-sent`: `InvocationsSentToDlq` の合計が 1 以上。dead-letter queue に入ったことは、queue の深さではなく、これで知らせる。入った message は消さないので、深さの alarm は1通で鳴り続け、2通目を知らせない
-   - `-dlq-failed`: `InvocationsFailedToBeSentToDlq` の合計が 1 以上
-   - `-success-rate`: 配送の試行のうち成功した割合（`100 * SuccessfulInvocationAttempts / InvocationAttempts`。どちらも合計）が 100 未満。再試行で後から成功した失敗も、その周期の点が比べられれば拾う
-6. dead-letter queue の message を人が読む入口を置く（`make setup-security-tooling-dlq-read`）。入口は `sqs:ReceiveMessage` だけを打ち、消さない。**送り直しの経路は持たない。** 公式の頁が挙げる送り直しの手は、どちらも message を消す。SCP `deny-detection-stop` は message の削除・消去・移動の Action を拒む文を持ち、CI の role にもその Action を与えない（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）。経路を直した後は、message の時刻から取りこぼした期間を読み、その期間の finding を GuardDuty で見る。
-7. 経路が Slack まで届くことは、人が、security の break-glass の role から sample finding を打って確かめる（`make setup-security-tooling-sample-findings`）。この手順が使う主体は、security の break-glass の role である。Identity Center の permission set のうち security に割り当てるものの managed policy は `ReadOnlyAccess`・`Billing`・`AWSSupportAccess` で（organization-baseline/ADR-0204 (identity-center-permission-sets) 決定1）、break-glass の role は `AdministratorAccess` を持つ（organization-baseline/ADR-0202 (member-break-glass-via-stacksets) 決定4）。この確かめを、毎月の break-glass の試験（`docs/setup/organization-baseline.md` 3.6）に重ねる。試験で切り替えるメンバーを security にし、その role の profile で入口を打つ。GuardDuty の detector が無い間は、確かめは行えない。CI の role に `guardduty:CreateSampleFindings` を与えない。
-   このリポジトリの開発に使う組織では、有効化の policy が GuardDuty を止める間（security-tooling/ADR-0402 の「このリポジトリの運用（公式推奨からの逸脱）」）、この確かめを行わない。有効に戻した後の最初の毎月の試験で、到達を確かめ直す。 <!-- sample:line -->
-8. 名前は security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定1 の表の名前と接頭辞に置く。
+1. Place one rule on the default event bus of the provider's region. Do not place one in other regions. The event pattern is all GuardDuty findings (`source` is `aws.guardduty`, `detail-type` is `GuardDuty Finding`); it does not filter by severity, and severity is not an input either. If it filtered, findings of the filtered-out severities would not be notified by this path (own judgment. repository-wide/ADR-0207 (default-value-policy) decisions 3 and 4).
+2. The rule's target is one `ops-notification` Topic in the same region, and the event is sent unmodified (no input transformer). The sender is the EventBridge service principal, with no role (ops-notification/ADR-0101 (fixed-publishers)). Retry is set by stating the default values explicitly (maximum event age 86,400 seconds, maximum retries 185).
+3. Place a dead-letter queue on the target. It is a standard queue named `<project>-security-sec-guardduty-dlq`. The queue policy's Allow is a single EventBridge `sqs:SendMessage` whose source is this rule's ARN, and it Denies non-TLS requests. The retention period is 14 days (the maximum). With no depth alarm, keeping messages long does not add false alarms, and the retention gives a human time to read them even across a long holiday (own judgment).
+4. Encrypt the dead-letter queue with a customer managed key. The key is created with `modules/kms`, and its alias is `alias/<project>-security-sec-guardduty-dlq`. The queue refers to the key by the alias name (the key ARN is not fixed at the create plan, so the Policy Test cannot check it by value. Repointing the alias is denied by SCP `deny-detection-stop` to everyone except the security CI apply). The Key Policy holds only the delegation of administration to the account and the following statements.
+   - `kms:Decrypt` and `kms:GenerateDataKey` to EventBridge. There are two statements: one conditions on the requesting account (`aws:SourceAccount`) being this account, and the other on the source (`aws:SourceArn`) being the ARN of this rule or the dead-letter queue. Matching either one passes. Which key EventBridge carries is not settled by the official documentation
+   - When the input `dlq_reader_permission_set_name` is passed, `kms:Decrypt` via SQS to the role of that IAM Identity Center permission set. Cryptographic operations are not granted by IAM policy (repository-wide/ADR-0301 (least-privilege-policy) decision 12). If it is not passed, this configuration grants no human the permission to decrypt
+5. Monitor delivery per rule. Place the following four alarms on metrics of namespace `AWS/Events` with dimension `RuleName`. The period is 300 seconds, evaluation is 1 time, missing data is `notBreaching`, and the ALARM, OK and INSUFFICIENT_DATA actions are the same Topic (the values are own judgment).
+   - `-failed`: the sum of `FailedInvocations` is 1 or more
+   - `-dlq-sent`: the sum of `InvocationsSentToDlq` is 1 or more. Entry into the dead-letter queue is reported by this, not by queue depth. Messages that entered are not deleted, so a depth alarm would keep firing on the first message and not report the second
+   - `-dlq-failed`: the sum of `InvocationsFailedToBeSentToDlq` is 1 or more
+   - `-success-rate`: the proportion of delivery attempts that succeeded (`100 * SuccessfulInvocationAttempts / InvocationAttempts`, both sums) is below 100. It also catches a failure that later succeeded on retry, as long as the points of that period can be compared
+6. Place an entry point for a human to read the dead-letter queue's messages (`make setup-security-tooling-dlq-read`). The entry point calls only `sqs:ReceiveMessage` and does not delete. **There is no redrive path.** Both redrive methods the official pages list delete the messages. SCP `deny-detection-stop` has a statement that denies the Actions that delete, purge and move messages, and the CI role is not granted those Actions either (deployment-identity/ADR-0201 (enumerated-permissions) decision 13). After the path is fixed, read the missed period from the message times, and look at that period's findings in GuardDuty.
+7. That the path reaches Slack is confirmed by a human, who sends a sample finding from the security break-glass role (`make setup-security-tooling-sample-findings`). The principal this procedure uses is the security break-glass role. The managed policies of the Identity Center permission sets assigned to security are `ReadOnlyAccess`, `Billing` and `AWSSupportAccess` (organization-baseline/ADR-0204 (identity-center-permission-sets) decision 1), and the break-glass role has `AdministratorAccess` (organization-baseline/ADR-0202 (member-break-glass-via-stacksets) decision 4). This confirmation is combined with the monthly break-glass test (`docs/setup/organization-baseline.md` 3.6). The member switched to in the test is security, and the entry point is run with that role's profile. While there is no GuardDuty detector, the confirmation cannot be done. The CI role is not granted `guardduty:CreateSampleFindings`.
+   In the organization used to develop this repository, this confirmation is not done while the enablement policy stops GuardDuty ("How this repository operates (departures from official recommendations)" of security-tooling/ADR-0402). At the first monthly test after it is re-enabled, delivery is confirmed again. <!-- sample:line -->
+8. Names are placed within the names and prefixes of the table of security-tooling/ADR-0201 (detection-stop-denied-by-scp) decision 1.
 
-## 公式推奨からの逸脱
+## Departures from official recommendations
 
-repository-wide/ADR-0207 (default-value-policy) 決定11 の記録。
+The record of repository-wide/ADR-0207 (default-value-policy) decision 11.
 
-- 外れる公式推奨: GuardDuty User Guide「Getting started with GuardDuty」が、finding の通知の設定を手順に含め、その頁の手順を、見張るリージョンごとに繰り返すと書くこと。通知は provider の region にだけ置く。外れるのは、委任管理者を指定している使うリージョンのうち、provider の region でない us-east-1 である（provider の region が us-east-1 なら、外れるリージョンは無い）
-- 外れる理由: us-east-1 は、global のサービスの要求が向かうので使うリージョンに入れたリージョンで、このリポジトリが業務の workload を置くリージョンではない。費用の掛かる検知は使うリージョンに置く（repository-wide/ADR-0209 (default-regions-for-regional-controls) 決定1）。通知の経路は、それと別に、要るかで判断した。使うリージョンの外では GuardDuty を有効にしない（同 決定1・9）
-- ユースケース上の制約: 通知の経路をほかのリージョンに置くには、リージョンをまたぐ転送か、リージョンごとの Topic が要り、どちらも、経路そのものの故障を知らせる仕組みを伴う（Context）。us-east-1 の Topic は、EventBridge を送り手に持たない（ops-notification/ADR-0101 (fixed-publishers) 決定1）
-- 影響
-  - security: provider の region が us-east-1 でないとき、us-east-1 で出た finding は、通知されない。委任管理者のアカウントの us-east-1 の GuardDuty に 90 日残り、人がそのリージョンを開いたときにだけ分かる
-  - availability: provider の region が us-east-1 でないとき、通知は、us-east-1 では使えない。provider の region の通知も、alarm の通知も、同じ1つの Topic に依る
-  - cost: provider の region が us-east-1 でないとき、us-east-1 の rule・queue・鍵・alarm と、転送か Topic の分が減る（額は確かめていない）
-- 代替案: 「検討した代替案」の案A・案B・案C
-- 見直し条件: 末尾の「見直し条件」の節
+- Official recommendation departed from: GuardDuty User Guide "Getting started with GuardDuty" includes setting up finding notification in its procedure and says the procedures on that page are repeated in each monitored region. Notification is placed only in the provider's region. The departure covers us-east-1, the region in use where the delegated administrator is designated that is not the provider's region (if the provider's region is us-east-1, no region departs)
+- Reason for departing: us-east-1 is included among the regions in use because requests to global services go there; it is not a region where this repository places business workloads. Costly detection is placed in the regions in use (repository-wide/ADR-0209 (default-regions-for-regional-controls) decision 1). The notification path was judged separately, by whether it is needed. GuardDuty is not enabled outside the regions in use (decisions 1 and 9 of the same)
+- Use case constraint: placing the notification path in other regions requires cross-region forwarding or a per-region Topic, and either one brings a mechanism that reports failure of the path itself (Context). The us-east-1 Topic does not have EventBridge as a sender (ops-notification/ADR-0101 (fixed-publishers) decision 1)
+- Impact
+  - security: when the provider's region is not us-east-1, findings raised in us-east-1 are not notified. They remain for 90 days in GuardDuty in us-east-1 of the delegated administrator account, and are known only when a human opens that region
+  - availability: when the provider's region is not us-east-1, notification is not available in us-east-1. Both the provider region's notification and the alarm notification depend on the same single Topic
+  - cost: when the provider's region is not us-east-1, the us-east-1 rule, queue, key and alarms, and the forwarding or Topic, are saved (the amount has not been confirmed)
+- Alternatives: Options A, B and C in "Alternatives considered"
+- Conditions for revisiting: the "Conditions for revisiting" section at the end
 
-## 検討した代替案
+## Alternatives considered
 
-通知を置くリージョンの範囲について、3つを比べた。dead-letter queue の暗号化は、範囲と独立の選択なので、下に分けて書く。
+Three options were compared for the range of regions where notification is placed. Encryption of the dead-letter queue is a choice independent of the range, so it is written separately below.
 
-### 案A: 使うリージョンの us-east-1 から provider の region の bus へ転送する
+### Option A: Forward from us-east-1 among the regions in use to the provider region's bus
 
-各リージョンに rule と、転送の role を置く。転送の切断を知らせる仕組みが要る。alarm は別のリージョンの metric を見られないので、リージョンごとに alarm と通知先を置くか、心拍を provider の region で数える。
+Place a rule and a forwarding role in each region. A mechanism that reports a broken forward is required. An alarm cannot watch a metric in another region, so either place an alarm and a notification destination per region, or count a heartbeat in the provider's region.
 
-### 案B: 使うリージョンのそれぞれに Topic を置く
+### Option B: Place a Topic in each region in use
 
-`ops-notification` の Topic と鍵を使うリージョンに置き、各リージョンの rule がその Topic へ送る。Chatbot の構成をリージョンごとに要るかは確かめていない。
+Place the `ops-notification` Topic and key in the regions in use, and have each region's rule send to that Topic. Whether a Chatbot configuration is needed per region has not been confirmed.
 
-### 案C: us-east-1 にも置く
+### Option C: Place it in us-east-1 too
 
-`ops-notification` の us-east-1 の Topic の送り手に EventBridge を足す変更（ops-notification/ADR-0101 (fixed-publishers) の変更）と、us-east-1 の rule・queue・鍵・alarm の組を伴う。global のサービスに由来する finding が us-east-1 で生成されることは、確かめていない。
+It brings a change that adds EventBridge to the senders of the `ops-notification` us-east-1 Topic (a change to ops-notification/ADR-0101 (fixed-publishers)), and a set of rule, queue, key and alarms in us-east-1. That findings originating from global services are generated in us-east-1 has not been confirmed.
 
-### 評価
+### Evaluation
 
-| 観点 | 採用案 | 案A | 案B | 案C |
+| Criterion | Adopted | Option A | Option B | Option C |
 | --- | --- | --- | --- | --- |
-| Security | provider の region のほかの finding が通知されない | すべてのリージョンを通知する。転送の role（IAM）が増える | すべてのリージョンを通知する | provider の region と us-east-1 のほかの finding が通知されない |
-| Testability | 1組を mock の plan で固定する | 転送と、その切断の検知を、リージョンをまたいで確かめる手段が要る | 使うリージョンの組が同じ形であることを固定する | 2組。us-east-1 の組は別の module になる |
-| Contract Clarity | 入力は Topic と、読み手の permission set | 同じ。転送の role の boundary が要る | `ops-notification` の公開契約が変わる | `ops-notification` の公開契約が変わる |
-| Scope Control | security-tooling と、security の CI の role の権限（入っている）と、Policy Test の例外（入っている） | 加えて、転送の role と、CI の role の IAM の書き込みの権限と boundary | `ops-notification` に及ぶ | `ops-notification` と、us-east-1 の分の CI の role の権限に及ぶ |
-| 公式推奨との関係 | provider の region のほかで外れる | 沿う | 沿う | provider の region と us-east-1 のほかで外れる |
+| Security | Findings outside the provider's region are not notified | Notifies all regions. The forwarding role (IAM) is added | Notifies all regions | Findings outside the provider's region and us-east-1 are not notified |
+| Testability | One set pinned by the mock plan | Needs a means to confirm forwarding and detection of its breakage across regions | Pin that the sets in the regions in use have the same shape | Two sets. The us-east-1 set becomes a separate module |
+| Contract Clarity | Inputs are the Topic and the reader's permission set | Same. A boundary for the forwarding role is needed | The `ops-notification` public contract changes | The `ops-notification` public contract changes |
+| Scope Control | security-tooling, the permissions of the security CI role (in place) and the Policy Test exceptions (in place) | In addition, the forwarding role, the CI role's IAM write permissions and boundary | Extends to `ops-notification` | Extends to `ops-notification` and the CI role's permissions for us-east-1 |
+| Relation to official recommendations | Departs outside the provider's region | Follows | Follows | Departs outside the provider's region and us-east-1 |
 
-### dead-letter queue の暗号化
+### Encryption of the dead-letter queue
 
-SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むのに鍵の権限が要らない。復号を、queue を読む IAM の権限と別に絞れない。SQS の管理の鍵の queue に EventBridge が書けることを述べる文は見つかっていない。顧客管理の鍵を採った。
+The form that uses the SQS managed key needs no key resource, and a human needs no key permission to read. Decryption cannot be restricted separately from the IAM permission to read the queue. No statement has been found that EventBridge can write to a queue with an SQS managed key. The customer managed key was adopted.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- us-east-1（provider の region でないとき）の finding の通知
-- リージョンをまたぐ転送、転送の role、経路の心拍
-- dead-letter queue の message の送り直し
-- 配送が働くことの、CI による繰り返しの確かめ（配送は、人の毎月の確かめ（決定7）が見る）
+- Notification of findings in us-east-1 (when it is not the provider's region)
+- Cross-region forwarding, the forwarding role and a heartbeat of the path
+- Redrive of the dead-letter queue's messages
+- Repeated confirmation by CI that delivery works (delivery is checked by the human monthly confirmation (decision 7))
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること（reference と env の plan の上の保証である。Unit Test と Policy Test）
-  - rule・target・dead-letter queue が1つずつで、rule が default の event bus に在り、event pattern が決定1 の形であること
-  - target が、同じリージョン・同じアカウントの Topic 1つを向き、role と input transformer を持たず、dead-letter queue がこの queue の ARN であること
-  - queue が標準で、保持期間が 14 日で、鍵を alias の名前で指すこと。queue policy の Allow が決定3 の1つで、TLS でない要求の Deny を持つこと
-  - Key Policy の文が決定4 のとおりで、読み手の文が、入力を渡したときにだけ在ること
-  - alarm が4つで、metric・式・閾値・周期・評価・欠測・action が決定5 のとおりであること
-  - 名前が、security-tooling/ADR-0201 (detection-stop-denied-by-scp) 決定1 の表の名前と接頭辞に入ること（Unit Test が名前を固定する。SCP の側の名前は、organization-baseline の `PLAN-ORG-12` が見る。2つの対応は、名前の文字列の一致である）
-- 保証しないこと
-  - GuardDuty が有効であること。この ADR は有効化を決めず、detector が無ければ rule に当たる event は無い
-  - provider の region のほかのリージョンの finding の通知（公式推奨からの逸脱）。global のサービスに由来する finding が provider の region で生成されること
-  - **EventBridge が、顧客管理の鍵の dead-letter queue へ書けること。** EventBridge がその要求に、Key Policy の条件に当たる値を載せることは、確かめていない。当たらなければ、配送に失敗した event は queue に残らない。知らせは `-dlq-failed` の alarm に依り、その alarm は次の2項に依る。event が残らず、人にも知らされない場合が在りうる。確かめる手段を持たない
-  - dead-letter queue の2つの metric の名前の綴り。公式の頁の間で `Dlq` と `DLQ` が食い違う。誤っていれば、その alarm は欠測のまま鳴らない。event が dead-letter queue へ送られるまで、実物の名前は分からない
-  - alarm の通知が人に届くこと。alarm は、finding と同じ Topic へ送る。Topic・その鍵・購読が壊れたときは、alarm も同じ経路を失う
-  - Topic が publish を受け取った後の配送（Chatbot の購読、描画、Slack）。この区間の失敗は dead-letter queue に残らず、配送の alarm にも出ない
-  - SCP が、実環境で dead-letter queue・鍵・alias への要求を拒むこと（security-tooling/ADR-0201 (detection-stop-denied-by-scp) の「保証しないこと」）。queue policy の Allow のほかの経路（同じアカウントの IAM の Allow）で queue に書けないこと
-  - 経路が壊れていた間の通知が、直った後に送り直されること
-  - dead-letter queue の message が、保持期間が切れるまで残ること（CI の apply の role は queue を消せる。`sts:AssumeRoot` の root のセッションは SCP の例外である）。人が保持期間の内に読むこと
-  - 読み手の permission set の role が、実環境で message を読めること（人の確かめだけが見る）。読み手の pattern は、名前が `<名前>_` で始まる別の permission set の role にも当たる（`modules/kms` の README）
-  - 通知がちょうど1回届くこと。後続の発生の通知の速さ。抑止の規則で自動 archive された finding（EventBridge に出ない）。メンバーのアカウントの finding が通知されること（人の確かめは security 自身の sample finding である）
-  - `-success-rate` が、失敗の在った周期に必ず鳴ること、finding の無い周期に鳴らないこと
-  - 新しい環境で、検知の有効化より先に通知が置かれていること
-  - 経路の作成と破棄が、実際の Provider と AWS の API で通ること。作成の順は security への apply で初めて現れ、破棄は試さない。破棄の後に残る resource（repository-wide/ADR-0401 (testing-policy) 決定12）
-  - 作成した rule・target・queue・alarm の、AWS が持つ配線が宣言と一致すること。作成の後の変化は、env の root の定期の drift の検出が見る
+- Guaranteed (guarantees on the reference and env plans. Unit Test and Policy Test)
+  - There is one each of rule, target and dead-letter queue, the rule is on the default event bus, and the event pattern has the shape of decision 1
+  - The target points to one Topic in the same region and account, has no role and no input transformer, and its dead-letter queue is this queue's ARN
+  - The queue is standard, its retention period is 14 days, and it refers to the key by the alias name. The queue policy's Allow is the one of decision 3, and it has the Deny for non-TLS requests
+  - The Key Policy's statements are as in decision 4, and the reader's statement exists only when the input is passed
+  - There are four alarms, and their metric, expression, threshold, period, evaluation, missing data and actions are as in decision 5
+  - Names fall within the names and prefixes of the table of security-tooling/ADR-0201 (detection-stop-denied-by-scp) decision 1 (the Unit Test pins the names. The names on the SCP side are checked by organization-baseline's `PLAN-ORG-12`. The correspondence between the two is a match of the name strings)
+- Not guaranteed
+  - That GuardDuty is enabled. This ADR does not decide enablement, and without a detector no event matches the rule
+  - Notification of findings in regions other than the provider's region (departure from official recommendations). That findings originating from global services are generated in the provider's region
+  - **That EventBridge can write to a dead-letter queue with a customer managed key.** That EventBridge carries, in that request, values matching the Key Policy conditions has not been confirmed. If they do not match, events that failed delivery do not remain in the queue. The report depends on the `-dlq-failed` alarm, and that alarm depends on the next two items. A case where the event does not remain and no human is told is possible. There is no means to confirm it
+  - The spelling of the names of the two dead-letter queue metrics. The official pages disagree between `Dlq` and `DLQ`. If it is wrong, that alarm stays in missing data and does not fire. The real name is unknown until an event is sent to the dead-letter queue
+  - That alarm notifications reach a human. The alarms send to the same Topic as the findings. When the Topic, its key or the subscription breaks, the alarms lose the same path
+  - Delivery after the Topic accepts a publish (the Chatbot subscription, rendering, Slack). Failures in this section do not remain in the dead-letter queue and do not appear in the delivery alarms either
+  - That the SCP denies requests to the dead-letter queue, key and alias in the real environment ("Not guaranteed" of security-tooling/ADR-0201 (detection-stop-denied-by-scp)). That the queue cannot be written by a path other than the queue policy's Allow (an IAM Allow in the same account)
+  - That notifications from the period when the path was broken are re-sent after it is fixed
+  - That the dead-letter queue's messages remain until the retention period expires (the CI apply role can delete the queue. The root session of `sts:AssumeRoot` is an SCP exception). That a human reads them within the retention period
+  - That the role of the reader's permission set can read messages in the real environment (only the human confirmation checks this). The reader's pattern also matches the role of another permission set whose name starts with `<name>_` (the README of `modules/kms`)
+  - That a notification arrives exactly once. The speed of notification of subsequent occurrences. Findings auto-archived by suppression rules (which do not appear in EventBridge). That findings of member accounts are notified (the human confirmation uses security's own sample finding)
+  - That `-success-rate` always fires in a period that had a failure, and does not fire in a period with no findings
+  - That, in a new environment, notification is placed before detection is enabled
+  - That creation and destruction of the path go through the real Provider and AWS API. The creation order first appears in the apply to security, and destruction is not tried. Resources left after destruction (repository-wide/ADR-0401 (testing-policy) decision 12)
+  - That the wiring AWS holds for the created rule, target, queue and alarms matches the declaration. Change after creation is checked by the env root's periodic drift detection
 
-## 検証方法
+## Verification
 
-- 決定ごとの検査
+- Checks per decision
 
-  | 決定 | Unit Test（`terraform test`、mock の plan） | Policy Test（reference の plan） | plan の外 |
+  | Decision | Unit Test (`terraform test`, mock plan) | Policy Test (reference plan) | Outside the plan |
   | --- | --- | --- | --- |
-  | 1 | rule が1つで、event bus の引数が無く（default）、event pattern が決定1 の JSON とちょうど一致する | `PLAN-SECTOOL-09`: 宣言した rule の名前、default の event bus、`ENABLED`、時刻の式と role が無いこと、event pattern | ほかのリージョンに置かないことは、module が `region` の引数を持たないことで決まる（検査は無い） |
-  | 2 | target が1つで、`arn` が入力の Topic、`role_arn`・`input`・`input_path`・`input_transformer` が無く、再試行の2つの値が決定2 の値 | `PLAN-SECTOOL-10`: その rule の target が宣言した1つだけで、`arn` が、通知の module の外の値から組んだ `<project>-security-ops-notification` の Topic の ARN と一致し、role と event の加工が無く、再試行が決定2 の値。Topic が同じ partition・リージョン・アカウントであることは precondition も見る | 実際に届くことは、人の確かめ（決定7） |
-  | 3 | queue が標準で、保持期間が 1,209,600 秒。queue policy の文書が、Allow 1つ（主体・Action・Resource・要求元の rule の ARN）と Deny 1つ（TLS でない要求）とちょうど一致する | `PLAN-SECTOOL-10`・`11`: target の dead-letter queue が、名前から組んだ queue の ARN の1つ。queue の種類・保持期間・visibility timeout。queue policy の Allow と Deny の形と、queue policy がその queue に付くこと（作成の plan では `configuration` の参照で見る）。queue が policy と redrive の設定を引数で持たないことは、層の検査（`conftest/hcl/layer`）が見る | 実際に書けることは、見ない |
-  | 4 | queue の鍵の引数が alias の名前。Key Policy の文書が、A の答えの文と、読み手の文（入力を渡したとき）とちょうど一致する。入力を渡さないとき、読み手の文が無い | `PLAN-SECTOOL-11`: queue の鍵の引数と、鍵の alias の名前。`PLAN-SECTOOL-14`: Key Policy が、暗号操作を持たないアカウントへの委任1つのほかに、宣言した読み手の permission set の文と、EventBridge の2つの文の、3つだけを持つこと（実 plan でも見る。root が読み手の名前を渡し忘れた plan は落ちる）。`PLAN-KMS-*`: Key Policy の文の形（読み手の文は、宣言した root のこの鍵に限って `PLAN-KMS-01` が受ける）。入力を渡した reference の plan でだけ見る | 実際に復号できることは、人の確かめ（`dlq-read`） |
-  | 5 | alarm が4つで、名前、namespace、metric の名前、dimension、統計、周期、評価の回数、比べ方と閾値、欠測の扱い、`-success-rate` の式、3つの action がちょうど一致する | `PLAN-SECTOOL-12`: 4つの alarm の名前・metric・dimension・統計・周期・閾値・比べ方・欠測の扱い・式・3つの action（Topic 1つ）。`PLAN-ALARM-01`（3つの action が1件ずつで、同じ ARN） | metric の名前が実物と合うことは、見ない |
-  | 6 | — | — | 入口が `sqs:ReceiveMessage` だけを打つことは、入口の Go のテスト（入口ごとの書き込みの一覧）が見る。CI の role が message を読む・消す・移す Action を持たないことは、deployment-identity の Unit Test が見る |
-  | 7 | — | — | 人の確かめ。CI の role が `guardduty:CreateSampleFindings` を持たないことは、deployment-identity の Unit Test が見る（events と sqs のほかの Action が無いこと。GuardDuty の Action の一覧は別の文で固定されている） |
-  | 8 | 名前の完全一致 | `PLAN-SECTOOL-09`-`12` の名前の完全一致と、`PLAN-SECTOOL-13`（宣言した module の下の rule・target・queue・queue policy・queue の redrive の設定・alarm が、宣言と同じ集合） | SCP の文の名前は organization-baseline の検査が見る |
-  | 公開の入力 | Contract Test（`dlq_reader_permission_set_name` の型・既定・validation） | — | — |
+  | 1 | There is one rule, it has no event bus argument (default), and the event pattern exactly matches the JSON of decision 1 | `PLAN-SECTOOL-09`: the declared rule name, the default event bus, `ENABLED`, no schedule expression and no role, the event pattern | Not placing it in other regions is fixed by the module having no `region` argument (no check) |
+  | 2 | There is one target, its `arn` is the input Topic, it has no `role_arn`, `input`, `input_path` or `input_transformer`, and the two retry values are those of decision 2 | `PLAN-SECTOOL-10`: the rule's target is only the declared one, its `arn` matches the ARN of the `<project>-security-ops-notification` Topic built from values outside the notification module, it has no role and no event modification, and retry is the values of decision 2. That the Topic is in the same partition, region and account is also checked by a precondition | Actual delivery is the human confirmation (decision 7) |
+  | 3 | The queue is standard and its retention period is 1,209,600 seconds. The queue policy document exactly matches one Allow (principal, Action, Resource, the source rule's ARN) and one Deny (non-TLS requests) | `PLAN-SECTOOL-10` and `11`: the target's dead-letter queue is the one queue ARN built from the name. The queue type, retention period and visibility timeout. The shape of the queue policy's Allow and Deny, and that the queue policy is attached to that queue (at the create plan, checked via the `configuration` reference). That the queue does not hold the policy and redrive settings as arguments is checked by the layer check (`conftest/hcl/layer`) | Actual writability is not checked |
+  | 4 | The queue's key argument is the alias name. The Key Policy document exactly matches the statements of answer A and the reader's statement (when the input is passed). When the input is not passed, there is no reader's statement | `PLAN-SECTOOL-11`: the queue's key argument and the key's alias name. `PLAN-SECTOOL-14`: besides the one delegation to the account with no cryptographic operations, the Key Policy holds only three statements: the statement for the declared reader permission set and the two EventBridge statements (also checked on the real plan. A plan where the root forgot to pass the reader's name fails). `PLAN-KMS-*`: the shape of the Key Policy's statements (the reader's statement is accepted by `PLAN-KMS-01` only for this key of the declared root). Checked only on the reference plan that passes the input | Actual decryption is the human confirmation (`dlq-read`) |
+  | 5 | There are four alarms, and their names, namespace, metric names, dimension, statistic, period, number of evaluations, comparison and threshold, missing data treatment, the `-success-rate` expression and the three actions match exactly | `PLAN-SECTOOL-12`: the names, metrics, dimension, statistic, period, threshold, comparison, missing data treatment, expression and three actions (one Topic) of the four alarms. `PLAN-ALARM-01` (each of the three actions has one entry, with the same ARN) | That the metric names match the real ones is not checked |
+  | 6 | — | — | That the entry point calls only `sqs:ReceiveMessage` is checked by the entry point's Go test (the list of writes per entry point). That the CI role has no Action to read, delete or move messages is checked by deployment-identity's Unit Test |
+  | 7 | — | — | Human confirmation. That the CI role does not have `guardduty:CreateSampleFindings` is checked by deployment-identity's Unit Test (no Actions besides events and sqs. The list of GuardDuty Actions is pinned by a separate statement) |
+  | 8 | Exact match of names | Exact match of names in `PLAN-SECTOOL-09`-`12`, and `PLAN-SECTOOL-13` (the rules, targets, queues, queue policies, queue redrive settings and alarms under the declared module are the same set as the declaration) | The names in the SCP statements are checked by organization-baseline's check |
+  | Public input | Contract Test (type, default and validation of `dlq_reader_permission_set_name`) | — | — |
 
-- Policy Test は、reference の plan と、security の workload の実 plan に掛かる（`plan.kms_key_policy` は reference の plan だけ）。期待の partition・リージョン・アカウントと project は、通知の module の外の値（CloudTrail が引き受ける role の inline policy と、trail の Log Group の名前）から取る
-- target が queue policy の後に作られることは、`depends_on` の宣言で見る（`conftest/hcl/resource_order`）。queue が鍵の alias と Key Policy の後に作られることは、queue の precondition が鍵の ARN を参照することに依り、検査は無い。実際の AWS での作成と破棄の順は、見ない
-- 実環境（人）: 経路を置いた後と、毎月の break-glass の試験で、`make setup-security-tooling-notification-check` で構成物を読み、`make setup-security-tooling-sample-findings` で sample finding を打ち、Slack に届くことを見る。`make setup-security-tooling-dlq-read` を読み手の role で打ち、読めて、message が消えないことを見る（message が在るとき）。結果を Pull Request か試験の記録に書く。3つの入口は、通知の経路と同じ時に入る別の変更が足す
-- Integration Test と E2E Test は実環境で走らせない（repository-wide/ADR-0401 (testing-policy) 決定5）。plan・昇格の apply・drift のほかに残る観測と、それが見ない故障モードを、同 決定12 の様式で記す。**残る観測は、Integration Test の代わりにならない**（人が月に1回、成功の経路を1通だけ見る）
+- The Policy Test runs on the reference plan and the real plan of the security workload (`plan.kms_key_policy` only on the reference plan). The expected partition, region, account and project are taken from values outside the notification module (the inline policy of the role CloudTrail assumes, and the name of the trail's Log Group)
+- That the target is created after the queue policy is checked by the `depends_on` declaration (`conftest/hcl/resource_order`). That the queue is created after the key alias and Key Policy depends on the queue's precondition referring to the key ARN, and there is no check. The creation and destruction order in real AWS is not checked
+- Real environment (human): after placing the path and at the monthly break-glass test, read the components with `make setup-security-tooling-notification-check`, send a sample finding with `make setup-security-tooling-sample-findings`, and see that it reaches Slack. Run `make setup-security-tooling-dlq-read` with the reader's role, and see that it can read and that messages are not deleted (when there are messages). Write the result in the Pull Request or the test record. The three entry points are added by a separate change that lands at the same time as the notification path
+- Integration Test and E2E Test are not run in the real environment (repository-wide/ADR-0401 (testing-policy) decision 5). The observations that remain besides plan, the promotion apply and drift, and the failure modes they do not see, are recorded in the format of decision 12 of the same. **The remaining observations do not replace an Integration Test** (a human looks at one message on the success path once a month)
 
-  | 故障モード | 残る観測 |
+  | Failure mode | Remaining observation |
   | --- | --- |
-  | Provider と AWS の API の組み合わせの誤り（作成の順、破棄の順） | 作成の順は、security への apply で初めて現れる。破棄の順は何も見ない（security の実体は破棄しない） |
-  | 作成の後の drift | env の root の定期の drift の検出 |
-  | 破棄の失敗と残存 | 何も見ない（security の実体は破棄しない） |
-  | EventBridge が Topic へ publish できること | 人の確かめ（毎月） |
-  | EventBridge が、顧客管理の鍵の dead-letter queue へ書けること | 何も見ない（sample finding は成功の経路だけを通る。`dlq-read` は、既に message が在るときの読み手の確かめである） |
-  | メンバーのアカウントの finding が通知されること | 何も見ない（人の確かめは security 自身の sample finding である） |
-  | 後の変更で経路が壊れたこと | 配線の形の崩れは、mock の test と Policy Test が見る範囲のほかは、変更の後の security への apply と drift の検出まで見ない。配送の崩れは、人の確かめ（毎月）と、その間の配送の alarm だけである。finding が届かないことは、finding が無いことと区別できない |
+  | Errors in the combination of Provider and AWS API (creation order, destruction order) | The creation order first appears in the apply to security. Nothing checks the destruction order (security's real resources are not destroyed) |
+  | Drift after creation | The env root's periodic drift detection |
+  | Failed destruction and leftovers | Nothing checks it (security's real resources are not destroyed) |
+  | That EventBridge can publish to the Topic | Human confirmation (monthly) |
+  | That EventBridge can write to a dead-letter queue with a customer managed key | Nothing checks it (a sample finding goes only through the success path. `dlq-read` confirms the reader when a message already exists) |
+  | That findings of member accounts are notified | Nothing checks it (the human confirmation uses security's own sample finding) |
+  | That a later change broke the path | Breakage of the wiring's shape, beyond what the mock test and Policy Test check, is not seen until the apply to security after the change and drift detection. Breakage of delivery is seen only by the human confirmation (monthly) and the delivery alarms in between. A finding not arriving cannot be distinguished from there being no finding |
 
-## 影響
+## Consequences
 
-- security の CI の role は、rule・target・dead-letter queue の権限を持つ（deployment-identity/ADR-0201 (enumerated-permissions) 決定13）
-- finding の通知は、Chatbot の描画が載せるなら、アカウントの ID と resource の ARN を Slack へ運ぶ
-- GuardDuty のコンソールの「Generate sample findings」は、全部の型の sample finding を作る。event pattern は絞らないので、そのすべてが rule に当たる。手順書は、コンソールで押さず、入口を使うと書く
-- security-tooling の公開の入力が1つ増える（`dlq_reader_permission_set_name`）
-- 毎月の break-glass の試験の手順に、security の break-glass の role の profile で sample finding を打つ手順が要る。いまの 3.6 は、コンソールで、管理アカウントと、メンバーのうち1つの role へ切り替える手順である。CLI でメンバーの break-glass の role を使う先例は無い
+- The security CI role has the permissions for the rule, target and dead-letter queue (deployment-identity/ADR-0201 (enumerated-permissions) decision 13)
+- Finding notifications carry the account ID and resource ARNs to Slack, if Chatbot's rendering includes them
+- "Generate sample findings" in the GuardDuty console creates sample findings of every type. The event pattern does not filter, so all of them match the rule. The runbook says to use the entry point instead of pressing it in the console
+- security-tooling gains one public input (`dlq_reader_permission_set_name`)
+- The monthly break-glass test procedure needs a step that sends a sample finding with the profile of the security break-glass role. The current 3.6 is a procedure that switches, in the console, to the management account and to the role of one of the members. There is no precedent for using a member's break-glass role from the CLI
 
-## 見直し条件
+## Conditions for revisiting
 
-- us-east-1 に業務の workload を置く env が現れたとき
-- provider の region のほかに、業務の workload を置く usecase が現れたとき
-- Security Hub のリージョンをまたぐ集約を採るとき
-- 組織として使うリージョンを SCP で絞るとき
-- provider の region のほかのリージョンで finding が出たと分かったとき
-- 常駐の detector と本物の通知を刺激せずに、rule にだけ当たる event を作れると分かったとき（配送の確かめを CI に置く）
-- dead-letter queue への書き込みか、Topic への publish が、実環境で失敗したと分かったとき
-- AWS が、EventBridge が dead-letter queue への書き込みに載せる要求元のキーを文書にしたとき
-- 通知がほかの警報を埋もれさせたとき
-- finding を自動で処理する消費者を置くとき
+- When an env that places business workloads in us-east-1 appears
+- When a usecase that places business workloads outside the provider's region appears
+- When Security Hub cross-region aggregation is adopted
+- When the organization restricts the regions in use by SCP
+- When it turns out that findings were raised in a region other than the provider's region
+- When it turns out that an event matching only the rule can be produced without stimulating the resident detector and real notification (move the delivery confirmation to CI)
+- When it turns out that writing to the dead-letter queue or publishing to the Topic failed in the real environment
+- When AWS documents the source key EventBridge carries when writing to the dead-letter queue
+- When notifications bury other alerts
+- When a consumer that processes findings automatically is placed

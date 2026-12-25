@@ -84,30 +84,36 @@ func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	}
 	rows := make([]categoryRow, 0, len(byCategory))
 	for c, list := range byCategory {
-		r := categoryRow{name: c, total: len(list)}
-		for _, is := range list {
-			if is.State == "OPEN" {
-				r.open++
-			}
-			if is.ClosedAt == nil {
-				continue
-			}
-			end := is.ClosedAt.Add(remeasureAfter)
-			if now.Before(end) {
-				r.waiting++
-				continue
-			}
-			r.measured++
-			if slices.ContainsFunc(list, func(o feedbackIssue) bool {
-				return o.CreatedAt.After(*is.ClosedAt) && !o.CreatedAt.After(end)
-			}) {
-				r.recurred++
-			}
-		}
-		rows = append(rows, r)
+		rows = append(rows, categoryRowFor(c, list, now))
 	}
 	sortRows(rows)
 	return rows
+}
+
+// categoryRowFor は、分類 name の Issue の list を1行に数えます。閉じてから remeasureAfter が過ぎた close を測り、その間に
+// 同じ分類の Issue が作られていれば再発とする。まだ過ぎていない close は待ちとして数える。
+func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRow {
+	r := categoryRow{name: name, total: len(list)}
+	for _, is := range list {
+		if is.State == "OPEN" {
+			r.open++
+		}
+		if is.ClosedAt == nil {
+			continue
+		}
+		end := is.ClosedAt.Add(remeasureAfter)
+		if now.Before(end) {
+			r.waiting++
+			continue
+		}
+		r.measured++
+		if slices.ContainsFunc(list, func(o feedbackIssue) bool {
+			return o.CreatedAt.After(*is.ClosedAt) && !o.CreatedAt.After(end)
+		}) {
+			r.recurred++
+		}
+	}
+	return r
 }
 
 // fold は、設定の規則に無い分類の行を unknownCategory の1行へ足し合わせます。label の名前は人が付けたもので形が

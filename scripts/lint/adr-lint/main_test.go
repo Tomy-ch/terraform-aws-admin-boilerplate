@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"scripts/lib/lintreport"
+	"scripts/lib/mdscan"
 
 	"scripts/lib/testenv"
 )
@@ -2751,5 +2752,484 @@ func Test_canonicalDocs(t *testing.T) {
 	t.Run("訳だけなら空を返す", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, canonicalDocs([]doc{{name: "0001-a.ja.md", translation: true}}))
+	})
+}
+
+// entryOf は、dir 直下の name の os.DirEntry を返します。
+func entryOf(t *testing.T, dir, name string) os.DirEntry {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name() == name {
+			return e
+		}
+	}
+	require.FailNow(t, name+" が見つかりません")
+	return nil
+}
+
+func Test_isUseCaseEntry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("kebab-case のディレクトリはユースケースである", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(base, "web-2"), 0o750))
+		ok, err := isUseCaseEntry(base, entryOf(t, base, "web-2"))
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
+
+	t.Run("ディレクトリでない項目はユースケースではない", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(base, "README.md"), nil, 0o600))
+		ok, err := isUseCaseEntry(base, entryOf(t, base, "README.md"))
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("解釈できない項目は誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		tests := map[string]struct {
+			setup func(t *testing.T, base string)
+			name  string
+			want  error
+		}{
+			"シンボリックリンク": {
+				setup: func(t *testing.T, base string) {
+					t.Helper()
+					require.NoError(t, os.Mkdir(filepath.Join(base, "real"), 0o750))
+					require.NoError(t, os.Symlink(filepath.Join(base, "real"), filepath.Join(base, "link")))
+				},
+				name: "link", want: errSymlink,
+			},
+			"root scope と同じ名前": {
+				setup: func(t *testing.T, base string) {
+					t.Helper()
+					require.NoError(t, os.Mkdir(filepath.Join(base, rootScope), 0o750))
+				},
+				name: rootScope, want: errReservedScope,
+			},
+			"kebab-case でない名前": {
+				setup: func(t *testing.T, base string) {
+					t.Helper()
+					require.NoError(t, os.Mkdir(filepath.Join(base, "Web_App"), 0o750))
+				},
+				name: "Web_App", want: errScopeName,
+			},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				base := t.TempDir()
+				tt.setup(t, base)
+				ok, err := isUseCaseEntry(base, entryOf(t, base, tt.name))
+				require.ErrorIs(t, err, tt.want)
+				assert.False(t, ok)
+			})
+		}
+	})
+}
+
+func Test_useCaseADRLocation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("docs/adr が在ればその場所を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		want := writeUseCaseADRs(t, repo, "demo", nil)
+		dir, found, err := useCaseADRLocation(filepath.Join(repo, "usecases"), "demo")
+		require.NoError(t, err)
+		assert.True(t, found)
+		assert.Equal(t, want, dir)
+	})
+
+	t.Run("docs/adr が無ければ見つからないとして返す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		require.NoError(t, os.Mkdir(filepath.Join(base, "demo"), 0o750))
+		dir, found, err := useCaseADRLocation(base, "demo")
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, dir)
+	})
+
+	t.Run("docs/adr がファイルなら errNotDirectory を返す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(base, "demo", "docs"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(base, "demo", "docs", "adr"), nil, 0o600))
+		_, found, err := useCaseADRLocation(base, "demo")
+		require.ErrorIs(t, err, errNotDirectory)
+		assert.False(t, found)
+	})
+
+	t.Run("docs/adr がシンボリックリンクなら errSymlink を返す", func(t *testing.T) {
+		t.Parallel()
+		base := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(base, "demo", "docs"), 0o750))
+		require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(base, "demo", "docs", "adr")))
+		_, found, err := useCaseADRLocation(base, "demo")
+		require.ErrorIs(t, err, errSymlink)
+		assert.False(t, found)
+	})
+}
+
+func Test_supersedeProblem(t *testing.T) {
+	t.Parallel()
+
+	slugs := map[string]map[string]bool{
+		rootScope: {"a": true, "b": true},
+		"demo":    {"a": true},
+	}
+	adr := func(status string) doc {
+		return doc{path: "0001-a.md", name: "0001-a.md", slug: "a", source: withStatus(soundADR, status)}
+	}
+
+	t.Run("違反でなければ false を返す", func(t *testing.T) {
+		t.Parallel()
+		tests := map[string]doc{
+			"Superseded でない Status":    adr("Accepted"),
+			"Status 行が無い":              {slug: "a", source: "# ADR-0001\n"},
+			"同じ scope の実在する参照先":        adr("Superseded by repository-wide/b"),
+			"他 scope の同じ slug は自分ではない": adr("Superseded by demo/a"),
+		}
+		for name, d := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				msg, ok := supersedeProblem(d, rootScope, slugs)
+				assert.False(t, ok)
+				assert.Empty(t, msg)
+			})
+		}
+	})
+
+	t.Run("違反なら文言と true を返す", func(t *testing.T) {
+		t.Parallel()
+		tests := map[string]struct {
+			status string
+			want   string
+		}{
+			"形式が違う":           {"Superseded by b", "Status の形式が `Superseded by <scope>/<slug>` ではありません（Superseded by b）"},
+			"宛先の scope が無い":   {"Superseded by nowhere/b", "Superseded by の宛先の scope nowhere が見つかりません"},
+			"自分自身を指す":         {"Superseded by repository-wide/a", "Superseded by が自分自身を指しています"},
+			"宛先の slug が実在しない": {"Superseded by demo/z", "Superseded by の参照先 demo/z が存在しません"},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				msg, ok := supersedeProblem(adr(tt.status), rootScope, slugs)
+				assert.True(t, ok)
+				assert.Equal(t, tt.want, msg)
+			})
+		}
+	})
+}
+
+func Test_docScopedReferences(t *testing.T) {
+	t.Parallel()
+
+	numbers := map[string]map[int]bool{rootScope: {1: true}, "demo": {}}
+	body := func(text string) doc {
+		return doc{path: "0001-x.md", number: 1, source: "本文\n" + text + "\n"}
+	}
+
+	t.Run("実在する参照は違反にせず件数に数える", func(t *testing.T) {
+		t.Parallel()
+		findings, refs, err := docScopedReferences(body("repository-wide/ADR-0001 と repository-wide/ADR-0001"), numbers)
+		require.NoError(t, err)
+		assert.Empty(t, findings)
+		assert.Equal(t, 2, refs)
+	})
+
+	t.Run("Status 行は読まない", func(t *testing.T) {
+		t.Parallel()
+		d := doc{path: "0001-x.md", number: 1, source: withStatus(soundADR, "Superseded by nowhere/ADR-0099")}
+		findings, refs, err := docScopedReferences(d, numbers)
+		require.NoError(t, err)
+		assert.Empty(t, findings)
+		assert.Zero(t, refs)
+	})
+
+	t.Run("scope と番号の不在を行ごとに違反にする", func(t *testing.T) {
+		t.Parallel()
+		findings, refs, err := docScopedReferences(body("nowhere/ADR-0001\ndemo/ADR-0002"), numbers)
+		require.NoError(t, err)
+		assert.Equal(t, 2, refs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "0001-x.md", Line: 2, Message: "参照先 nowhere/ADR-0001 の scope nowhere が見つかりません"},
+			{File: "0001-x.md", Line: 3, Message: "参照先の demo/ADR-0002 が存在しません"},
+		}, findings)
+	})
+
+	t.Run("抽出の件数が食い違う行は errNoScopedRef を返す", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := docScopedReferences(body("名前.v2/ADR-0001"), numbers)
+		require.ErrorIs(t, err, errNoScopedRef)
+	})
+
+	t.Run("抽出が失敗すれば、それより前の行の違反と件数を捨てる", func(t *testing.T) {
+		t.Parallel()
+		findings, refs, err := docScopedReferences(body("nowhere/ADR-0001\n名前.v2/ADR-0001"), numbers)
+		require.ErrorIs(t, err, errNoScopedRef)
+		assert.Nil(t, findings)
+		assert.Zero(t, refs)
+	})
+}
+
+func Test_parseIndex(t *testing.T) {
+	t.Parallel()
+
+	t.Run("群の見出しの下の行を番号ごとに読む", func(t *testing.T) {
+		t.Parallel()
+		content := index(row("0001", "0001-a.md"), rowWithStatus("0102", "0102-b.md", "Proposed"))
+		listed, findings := parseIndex("README.md", content)
+		assert.Empty(t, findings)
+		assert.Equal(t, map[int]indexEntry{
+			1:   {file: "0001-a.md", status: "Accepted", statusOK: true, line: 5},
+			102: {file: "0102-b.md", status: "Proposed", statusOK: true, line: 9},
+		}, listed)
+	})
+
+	t.Run("フェンスの中の行は読まない", func(t *testing.T) {
+		t.Parallel()
+		content := index(row("0001", "0001-a.md")) + "```\n" + row("0002", "0002-b.md") + "\n```\n"
+		listed, findings := parseIndex("README.md", content)
+		assert.Empty(t, findings)
+		assert.Len(t, listed, 1)
+	})
+
+	t.Run("群の外の行と重複した行を違反にし、最初の行を残す", func(t *testing.T) {
+		t.Parallel()
+		content := "# ADR\n" + row("0001", "0001-a.md") + "\n### 00 群\n" + row("0001", "0001-b.md") + "\n"
+		listed, findings := parseIndex("README.md", content)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "README.md", Line: 2, Message: "索引の ADR-0001 の行が群の見出し（`### NN <題>`）の下にありません"},
+			{File: "README.md", Line: 4, Message: "索引に ADR-0001 の行が重複しています（最初の行は 2 行目）"},
+		}, findings)
+		assert.Equal(t, "0001-a.md", listed[1].file)
+	})
+}
+
+func Test_indexGroupFinding(t *testing.T) {
+	t.Parallel()
+
+	t.Run("番号の前二桁が群と一致すれば false を返す", func(t *testing.T) {
+		t.Parallel()
+		_, ok := indexGroupFinding("README.md", 5, 102, 1)
+		assert.False(t, ok)
+	})
+
+	t.Run("群の見出しの下に無ければ違反を返す", func(t *testing.T) {
+		t.Parallel()
+		f, ok := indexGroupFinding("README.md", 5, 1, -1)
+		assert.True(t, ok)
+		assert.Equal(t, lintreport.Finding{
+			File: "README.md", Line: 5,
+			Message: "索引の ADR-0001 の行が群の見出し（`### NN <題>`）の下にありません",
+		}, f)
+	})
+
+	t.Run("番号の前二桁が群と食い違えば違反を返す", func(t *testing.T) {
+		t.Parallel()
+		f, ok := indexGroupFinding("README.md", 7, 200, 1)
+		assert.True(t, ok)
+		assert.Equal(t, "README.md", f.File)
+		assert.Equal(t, 7, f.Line)
+		assert.Contains(t, f.Message, "索引の ADR-0200 が群 01 の見出しの下にあります")
+	})
+}
+
+func Test_parseIndexEntry(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		text string
+		want indexEntry
+	}{
+		"最後のセルを Status として読む": {
+			text: rowWithStatus("0001", "0001-a.md", "Superseded by x/y"),
+			want: indexEntry{file: "0001-a.md", status: "Superseded by x/y", statusOK: true, line: 3},
+		},
+		"Status 列の無い行は statusOK が false": {
+			text: "| [0001](0001-a.md) |",
+			want: indexEntry{file: "0001-a.md", line: 3},
+		},
+		"空の Status は statusOK が false": {
+			text: "| [0001](0001-a.md) | なにか |  |",
+			want: indexEntry{file: "0001-a.md", line: 3},
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, parseIndexEntry("0001-a.md", 3, tt.text))
+		})
+	}
+}
+
+func Test_compareIndex(t *testing.T) {
+	t.Parallel()
+
+	adr := func(number int, name string) doc {
+		return doc{name: name, number: number, source: soundADR}
+	}
+
+	t.Run("一致した行は違反にせず listed から取り除く", func(t *testing.T) {
+		t.Parallel()
+		listed := map[int]indexEntry{
+			1: {file: "0001-a.md", status: "Accepted", statusOK: true, line: 5},
+			2: {file: "0002-b.md", status: "Accepted", statusOK: true, line: 6},
+		}
+		findings := compareIndex("README.md", []doc{adr(1, "0001-a.md")}, listed)
+		assert.Empty(t, findings)
+		assert.Equal(t, map[int]indexEntry{2: {file: "0002-b.md", status: "Accepted", statusOK: true, line: 6}}, listed)
+	})
+
+	t.Run("食い違いをそれぞれの文言で返す", func(t *testing.T) {
+		t.Parallel()
+		listed := map[int]indexEntry{
+			2: {file: "0002-old.md", status: "Accepted", statusOK: true, line: 6},
+			3: {file: "0003-c.md", line: 7},
+			4: {file: "0004-d.md", status: "Proposed", statusOK: true, line: 8},
+		}
+		docs := []doc{adr(1, "0001-a.md"), adr(2, "0002-b.md"), adr(3, "0003-c.md"), adr(4, "0004-d.md")}
+		findings := compareIndex("README.md", docs, listed)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "README.md", Line: 1, Message: "0001-a.md が索引に載っていません"},
+			{File: "README.md", Line: 6, Message: "索引の ADR-0002 が 0002-old.md を指していますが、実ファイルは 0002-b.md です"},
+			{File: "README.md", Line: 7, Message: "索引の ADR-0003 の行から Status 列を読めません"},
+			{File: "README.md", Line: 8, Message: `索引の ADR-0004 の Status は "Proposed" ですが、本文は "Accepted" です`},
+		}, findings)
+		assert.Empty(t, listed)
+	})
+}
+
+func Test_scopeIndexes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("置き場所を repo からの相対で鍵にし、root scope の置き場所を返す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		scopes := []scopeDocs{
+			{scope: scope{name: rootScope, dir: filepath.Join(repo, "docs", "adr")}, docs: []doc{
+				{name: "0001-a.md", number: 1},
+				{name: "0001-a.ja.md", number: 1, translation: true},
+			}},
+			{scope: scope{name: "demo", dir: filepath.Join(repo, "usecases", "demo", "docs", "adr")}, docs: []doc{
+				{name: "0002-b.md", number: 2},
+			}},
+		}
+		indexes, dirs, rootDir, err := scopeIndexes(repo, scopes)
+		require.NoError(t, err)
+		assert.Equal(t, "docs/adr", rootDir)
+		assert.Equal(t, map[string]bool{"docs/adr": true, "usecases/demo/docs/adr": true}, dirs)
+		assert.Equal(t, map[string]map[int]string{
+			"docs/adr":               {1: "0001-a.md"},
+			"usecases/demo/docs/adr": {2: "0002-b.md"},
+		}, indexes)
+	})
+
+	t.Run("repo から相対で表せない置き場所は誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, _, _, err := scopeIndexes(t.TempDir(), []scopeDocs{{scope: scope{name: rootScope, dir: "docs/adr"}}})
+		require.Error(t, err)
+	})
+}
+
+func Test_referencesInFile(t *testing.T) {
+	t.Parallel()
+
+	indexes := map[string]map[int]string{"docs/adr": {1: "0001-a.md"}}
+	dirs := map[string]bool{"docs/adr": true}
+
+	t.Run("リンクを突き合わせ、件数を置き場所ごとに足す", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		content := "[0001](docs/adr/0001-a.md)\n[0002](docs/adr/0001-a.md)\n"
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte(content), 0o600))
+		refs, mentions := map[string]int{}, map[string]int{}
+		findings, err := referencesInFile(repo, "README.md", indexes, dirs, refs, mentions)
+		require.NoError(t, err)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "README.md", Line: 2, Message: "リンクの文言 [0002] が指し先 0001-a.md と食い違っています"},
+		}, findings)
+		assert.Equal(t, map[string]int{"docs/adr": 2}, refs)
+		assert.Equal(t, map[string]int{"docs/adr": 2}, mentions)
+	})
+
+	t.Run("同じ件数のマップへ、ファイルをまたいで足し込む", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "a.md"), []byte("[0001](docs/adr/0001-a.md)\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "b.md"), []byte("[0001](docs/adr/0001-a.md)\nsee docs/adr/0001-a.md\n"), 0o600))
+		refs, mentions := map[string]int{}, map[string]int{}
+		for _, step := range []struct {
+			file           string
+			refs, mentions int
+		}{
+			{"a.md", 1, 1},
+			{"b.md", 2, 3},
+		} {
+			findings, err := referencesInFile(repo, step.file, indexes, dirs, refs, mentions)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			assert.Equal(t, map[string]int{"docs/adr": step.refs}, refs, step.file)
+			assert.Equal(t, map[string]int{"docs/adr": step.mentions}, mentions, step.file)
+		}
+	})
+
+	t.Run("読めないファイルは誤りを返す", func(t *testing.T) {
+		t.Parallel()
+		_, err := referencesInFile(t.TempDir(), "absent.md", indexes, dirs, map[string]int{}, map[string]int{})
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_linkFindings(t *testing.T) {
+	t.Parallel()
+
+	indexes := map[string]map[int]string{"docs/adr": {1: "0001-a.md"}, "usecases/demo/docs/adr": {}}
+	dirs := map[string]bool{"docs/adr": true, "usecases/demo/docs/adr": true}
+	line := func(text string) mdscan.Line { return mdscan.Line{Number: 4, Text: text} }
+
+	t.Run("外から指した ADR のリンクだけを数える", func(t *testing.T) {
+		t.Parallel()
+		refs := map[string]int{}
+		text := "[0001](../../../../docs/adr/0001-a.md) [x](0001-b.md) [y](https://example.com/docs/adr/0009-z.md) [r](../../../../docs/adr/README.md)"
+		findings := linkFindings("usecases/demo/docs/adr/0001-b.md", "usecases/demo/docs/adr", line(text), indexes, dirs, refs)
+		assert.Empty(t, findings)
+		assert.Equal(t, map[string]int{"docs/adr": 1}, refs)
+	})
+
+	t.Run("どの scope にも当たらない置き場所と実在しない ADR を違反にする", func(t *testing.T) {
+		t.Parallel()
+		refs := map[string]int{}
+		text := "[a](usecases/typo/docs/adr/0001-a.md) [b](docs/adr/0002-b.md)"
+		findings := linkFindings("README.md", ".", line(text), indexes, dirs, refs)
+		assert.Equal(t, []lintreport.Finding{
+			{File: "README.md", Line: 4, Message: "どの scope にも当たらない ADR の置き場所を指しています: usecases/typo/docs/adr"},
+			{File: "README.md", Line: 4, Message: "参照先の ADR-0002 が存在しません: 0002-b.md"},
+		}, findings)
+		assert.Equal(t, map[string]int{"docs/adr": 1}, refs)
+	})
+}
+
+func Test_requireReferences(t *testing.T) {
+	t.Parallel()
+
+	t.Run("言及のある置き場所すべてでリンクを取り出せていれば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, requireReferences(map[string]int{"a": 1, "b": 2}, map[string]int{"a": 1, "b": 1}))
+		require.NoError(t, requireReferences(map[string]int{}, map[string]int{}))
+	})
+
+	t.Run("リンクを取り出せない置き場所の最初のものを errNoReference で返す", func(t *testing.T) {
+		t.Parallel()
+		err := requireReferences(map[string]int{"c": 1, "b": 1, "a": 1}, map[string]int{"a": 1})
+		require.ErrorIs(t, err, errNoReference)
+		assert.Contains(t, err.Error(), "b")
 	})
 }

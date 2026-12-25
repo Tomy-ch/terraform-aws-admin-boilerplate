@@ -1,4 +1,4 @@
-# ADR-0208: us-east-1 にしか置けない資源は、resource の region 引数で置く
+# ADR-0208: Place resources that can only live in us-east-1 with the resource's region argument
 
 - Status: Accepted
 - Date: 2026-11-20
@@ -7,53 +7,53 @@
 
 ## Context
 
-いくつかの AWS のサービスは、資源や metric を us-east-1 にしか持たない。Route 53 の公開 Hosted Zone の query log と DNSSEC の鍵と DNSSEC の metric、CloudFront の metric と CloudFront に付ける ACM の証明書がそれに当たる。その metric の alarm と通知先の Topic も、alarm と同じ region に置く。CloudWatch の alarm が別の region の SNS Topic を action に取れることを、AWS の文書は述べていない。
+Some AWS services keep resources or metrics only in us-east-1. These include the query log of a Route 53 public Hosted Zone, the DNSSEC keys and the DNSSEC metrics, and the CloudFront metrics and the ACM certificates attached to CloudFront. The alarms on those metrics and the Topics they notify are also placed in the same region as the alarm. AWS documentation does not state that a CloudWatch alarm can take an SNS Topic in another region as its action.
 
-env の root は provider を1つの region で渡す。usecase や module が `configuration_aliases` で us-east-1 の provider を求めると、そのディレクトリでの `terraform validate` が、渡されない provider を理由に落ちる。CI のランナーが出てよい宛先は `make egress-check` が root から辿る block の `region` から導き、region の形の literal でない `region` を落とす。`region = each.key` だけは、block の `for_each` を検査が閉じた形で解ける集合（literal に辿り着く `local`・呼び手の `var`・module の `output`。形の一覧は `scripts/README.md` の `egress/` の行）として読み、その各 region とする。スカラーの `region` は決定1 のとおり literal に限る。AWS Provider v6 は多くの resource に `region` 引数を持ち、plan の JSON に region が値として現れる。一般 module に `region` の入力を足さないことは、us-east-1 に資源を置くどの usecase にも当たるので、repository-wide に置く（ADR-0001 決定20）。
+An env root passes the provider in a single region. When a use case or module requires a us-east-1 provider through `configuration_aliases`, `terraform validate` in that directory fails because the provider is not passed. The destinations the CI runner may reach are derived by `make egress-check` from the `region` of the blocks it traces from the root, and it fails any `region` that is not a region-shaped literal. Only `region = each.key` is read as the set of the block's `for_each` that the check can resolve in a closed form (a `local` that reaches a literal, the caller's `var`, or a module's `output`; the list of forms is the `egress/` row of `scripts/README.md`), and it means each of those regions. A scalar `region` is limited to a literal, per decision 1. AWS Provider v6 has a `region` argument on many resources, and the region appears as a value in the plan JSON. Not adding a `region` input to general modules applies to every use case that places resources in us-east-1, so this is placed repository-wide (ADR-0001 decision 20).
 
 ## Decision
 
-1. us-east-1 にしか置けない資源と、その資源の metric の alarm の通知先は、usecase の resource に `region = "us-east-1"` を literal で書いて置く。変数・local・`configuration_aliases` を通さない。
-2. 一般 module（`modules/`）に `region` の入力を足さない。us-east-1 に置く資源を一般 module と同じ値で持つ必要がある usecase は、その資源を自分の `internal/` に持つ。この重複は ADR-0205 決定11 の重複であり、値の一致は Policy Test が一般 module と同じ検査で見る。
-3. us-east-1 は、usecase が利用者から受ける入力にしない。region を入力にすると、受け取る値の意味が AWS の表現に依存する（ADR-0204 決定2）。
-4. us-east-1 に資源を置く usecase は、CI の role の権限を provider の region と us-east-1 の2つについて列挙する。ADR-0209 の集合に置く資源の権限は、同 ADR 決定4 に従う。ランナーの egress の宛先は、`make egress-check` が `region` の literal と、`for_each` の集合（同 ADR 決定5）から導くものを宣言する。
-5. us-east-1 は aws の partition の region である。aws の外の partition では、CI の role の権限に us-east-1 を足さない。
+1. Resources that can only live in us-east-1, and the notification targets of the alarms on those resources' metrics, are placed by writing `region = "us-east-1"` as a literal on the use case's resource. It does not go through a variable, a local or `configuration_aliases`.
+2. Do not add a `region` input to general modules (`modules/`). A use case that needs a resource placed in us-east-1 to hold the same values as a general module holds that resource in its own `internal/`. This duplication is the duplication of ADR-0205 decision 11, and the Policy Test checks that the values match with the same checks as the general module.
+3. us-east-1 is not an input the use case receives from its users. Making the region an input makes the meaning of the received value depend on the AWS representation (ADR-0204 decision 2).
+4. A use case that places resources in us-east-1 enumerates the permissions of the CI role for two regions: the provider's region and us-east-1. Permissions for resources placed in the set of ADR-0209 follow decision 4 of the same ADR. For the runner's egress destinations, it declares what `make egress-check` derives from the `region` literal and from the `for_each` set (decision 5 of the same ADR).
+5. us-east-1 is a region of the aws partition. In partitions other than aws, do not add us-east-1 to the permissions of the CI role.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: `configuration_aliases` で us-east-1 の provider を受ける
+### Option A: Receive a us-east-1 provider through `configuration_aliases`
 
-必須のゲートの `terraform validate` が usecase のディレクトリで落ちる。plan の JSON から resource の region を値として読めず、Policy Test が us-east-1 であることを見られない。
+The required gate `terraform validate` fails in the use case directory. The resource's region cannot be read as a value from the plan JSON, so the Policy Test cannot check that it is us-east-1.
 
-### 案B: 一般 module に optional の入力 `region` を足す
+### Option B: Add an optional `region` input to general modules
 
-不変条件を1箇所に保てるが、`region = var.region` は literal でないので、その module を呼ぶすべての root の `make egress-check` が落ちる。egress の検査が module の変数を呼び手の値から解くようになれば取れる。
+The invariant stays in one place, but `region = var.region` is not a literal, so `make egress-check` fails in every root that calls the module. This becomes possible if the egress check learns to resolve module variables from the caller's values.
 
-### 案C: alarm を provider の region に置き、通知先を provider の region の Topic にする
+### Option C: Place the alarm in the provider's region and notify a Topic in the provider's region
 
-us-east-1 にしか出ない metric は、ほかの region の alarm から見えない。
+A metric emitted only in us-east-1 is not visible to an alarm in any other region.
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- us-east-1 に置く資源が、一般 module の変更に自動で追随すること。追随の漏れは、一般 module と同じ Policy Test が落とす範囲に限って検出する。
+- Resources placed in us-east-1 following changes to the general module automatically. A missed follow-up is detected only within the range that the same Policy Test as the general module fails.
 
-## 保証範囲
+## Guarantee scope
 
-- CI の role の権限が provider の region と us-east-1 に及び、aws の外の partition では及ばないことは、CI の role を持つ usecase の Unit Test が見る。
-- us-east-1 に資源を置く usecase の、資源の region と文書の形は、その usecase の Unit Test と Policy Test が見る。属性の値が一般 module と一致することは、両方の Unit Test が同じ値を固定することで保つ。片方の値を変えたときにもう片方を変え忘れても、どの検査も落ちない。
-- `region` 引数を実際の AWS が受けることは、us-east-1 に資源を置く usecase の、デプロイブランチへの昇格の apply が初めて見る（ADR-0401 決定5）。mock の Unit Test は引数の値だけを見る。
+- That the CI role's permissions extend to the provider's region and us-east-1, and do not extend to us-east-1 in partitions other than aws, is checked by the Unit Test of the use case that holds the CI role.
+- The region of the resources and the shape of the documents of a use case that places resources in us-east-1 are checked by that use case's Unit Test and Policy Test. That the attribute values match the general module is kept by both Unit Tests pinning the same values. If one side's value changes and the other side is not changed with it, no check fails.
+- That the real AWS accepts the `region` argument is first seen by the apply on promotion to a deployment branch of a use case that places resources in us-east-1 (ADR-0401 decision 5). The mock Unit Test checks only the argument's value.
 
-## 検証方法
+## Verification
 
-- CI の role を持つ usecase の Unit Test、us-east-1 に資源を置く usecase の `internal/*/tests/` と `conftest/plan/` の Policy、`make egress-check`
+- The Unit Test of the use case that holds the CI role, the `internal/*/tests/` and the `conftest/plan/` Policy of a use case that places resources in us-east-1, and `make egress-check`
 
-## 影響
+## Consequences
 
-- us-east-1 に資源を置く usecase は、`internal/` に一般 module と同じ値を写す。
-- CI の apply・plan の role の権限は us-east-1 を含む。ADR-0209 の集合に置く資源の権限は、その集合に及ぶ。ランナーの egress の us-east-1 の宛先は、us-east-1 に資源を置く root を実行する job に限って持つ（`make egress-check` は root ごとに、置く region の宛先だけを求める）。
+- A use case that places resources in us-east-1 copies the general module's values into `internal/`.
+- The permissions of the CI apply and plan roles include us-east-1. Permissions for resources placed in the set of ADR-0209 extend to that set. The runner's egress destinations for us-east-1 are held only by jobs that run a root placing resources in us-east-1 (`make egress-check` requires, per root, only the destinations of the regions it places resources in).
 
-## 見直し条件
+## Conditions for revisiting
 
-- `terraform validate` が `configuration_aliases` を持つディレクトリを単独で検証できるようになったとき。
-- egress の検査が、スカラーの `region` に渡る module の変数を呼び手の値から解くようになったとき（`for_each` の集合は解くが、スカラーの `region` は決定1 を守るために解かない）。
-- CloudWatch の alarm が別の region の Topic を action に取れることを AWS が文書にしたとき。
+- When `terraform validate` can validate a directory that has `configuration_aliases` on its own.
+- When the egress check resolves module variables passed to a scalar `region` from the caller's values (it resolves the `for_each` set, but does not resolve a scalar `region`, to uphold decision 1).
+- When AWS documents that a CloudWatch alarm can take a Topic in another region as its action.

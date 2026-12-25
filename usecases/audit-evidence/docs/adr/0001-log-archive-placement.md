@@ -1,4 +1,4 @@
-# ADR-0001: 組織の証跡の保管庫を log-archive のアカウントに1つ置き、experimental で始める
+# ADR-0001: Place one organization evidence vault in the log-archive account, and start as experimental
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -7,63 +7,63 @@
 
 ## Context
 
-監査の証跡は、記録される側の主体が消したり読めなくしたりできない場所に置く必要がある。AWS SRA は、組織の証跡を専用の Log Archive のアカウントに集め、そこを改変できない保管にすることを求める（「Log storage in the Log Archive account MUST be immutable」）。本リポジトリは、ログ保管（log-archive）のアカウントを組織の監査ログの保管に充てる（repository-wide/ADR-0604 (state-split-by-apply-role) 決定1）。
+Audit evidence must be placed where the recorded principals cannot delete it or make it unreadable. AWS SRA requires collecting the organization's evidence in a dedicated Log Archive account and making that storage immutable ("Log storage in the Log Archive account MUST be immutable"). This repository uses the log storage (log-archive) account for storing the organization's audit logs (repository-wide/ADR-0604 (state-split-by-apply-role) decision 1).
 
-書き手は、組織の trail（管理アカウントが所有する）と、各アカウントの AWS Config である。書き手の形はまだ動く（GuardDuty の finding の書き出しが加わりうる）。
+The writers are the organization trail (owned by the management account) and AWS Config in each account. The shape of the writers still moves (GuardDuty finding export may be added).
 
 ## Decision
 
-1. 保管の Bucket と鍵は log-archive のアカウントに1組だけ置く。`env` は `log-archive` だけを受ける。
-2. ほかのアカウント（admin・security・dev・stg・prd）に置く構成は持たない。
-3. このユースケースは experimental で始める（repository-wide/ADR-0102 (use-case-centric-scope) 決定19-22）。免除されるのは公開契約の後方互換性だけである。
-4. stable へ昇格する条件は、次のすべてを満たすことである。
-   - log-archive のアカウントへ CI が apply し、その後の CI の plan が変更なしを示す
-   - 組織の trail と Config の配信が届き、配信された object に既定の保持が付いていることを確かめる
-   - 配信の途絶の alarm が OK の状態になる
-5. log-archive のアカウントへの配線が、v1.0.0 の版を切るまでに入らないときは、このユースケースを削除する。
+1. Place exactly one pair of archive Bucket and key in the log-archive account. `env` accepts only `log-archive`.
+2. Do not hold a configuration placed in other accounts (admin, security, dev, stg, prd).
+3. This use case starts as experimental (repository-wide/ADR-0102 (use-case-centric-scope) decisions 19-22). Only backward compatibility of the public contract is exempted.
+4. The condition for promotion to stable is meeting all of the following.
+   - CI applies to the log-archive account, and the CI plan after that shows no changes
+   - The organization trail and Config deliveries arrive, and the delivered objects are confirmed to carry the default retention
+   - The delivery stall alarm reaches the OK state
+5. If the wiring to the log-archive account is not in place by the time the v1.0.0 release is cut, delete this use case.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 各アカウントに保管の Bucket を置く
+### Option A: Place an archive Bucket in each account
 
-記録される側のアカウントの管理者が、鍵を止めて自分の記録を読めなくできる。以後の配信も止められる。
+The administrator of a recorded account can stop the key and make their own records unreadable. They can also stop later deliveries.
 
-### 案B: 管理アカウントに置く
+### Option B: Place it in the management account
 
-最も残したい管理アカウント自身の操作の記録を、操作した主体が握る。
+The principal who performed the operations holds the records of the management account's own operations, which are the records most worth keeping.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 案B | 採用案 |
+| Axis | Option A | Option B | Adopted |
 | --- | --- | --- | --- |
-| Security | 低（記録される側が鍵を握る） | 低（同左） | 高 |
-| Testability | 中 | 中 | 中（実配信は log-archive の配線の後） |
-| Contract Clarity | 低（アカウントごとに契約が散る） | 中 | 高 |
-| Maintainability | 低 | 中 | 高 |
-| Scope Control | 低 | 中 | 高 |
+| Security | Low (the recorded side holds the key) | Low (same as left) | High |
+| Testability | Medium | Medium | Medium (real delivery comes after the log-archive wiring) |
+| Contract Clarity | Low (the contract scatters per account) | Medium | High |
+| Maintainability | Low | Medium | High |
+| Scope Control | Low | Medium | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-アカウントごとに独立した保管庫を持つこと。log-archive のアカウントを失うと、組織の証跡の保管をすべて失う。
+Holding an independent vault per account. Losing the log-archive account loses all storage of the organization's evidence.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: `env` が `log-archive` 以外の値なら plan で落ちること
-- 保証しないこと: このユースケースが実際に log-archive のアカウントに置かれること（呼び出す root の配置が決める）
+- Guaranteed: plan fails when `env` is a value other than `log-archive`
+- Not guaranteed: that this use case is actually placed in the log-archive account (the placement of the calling root decides it)
 
-## 検証方法
+## Verification
 
-- Unit Test: `tests/validation.tftest.hcl` の `rejects_other_env` が、ほかの `env` を拒むことを確かめる
-- 昇格の条件（決定4）は実環境の観測で確かめる。どのテストも見ない
+- Unit Test: `rejects_other_env` in `tests/validation.tftest.hcl` confirms that other `env` values are rejected
+- The promotion condition (decision 4) is confirmed by observing the live environment. No test checks it
 
-## 影響
+## Consequences
 
-このユースケースは log-archive のアカウントの workload root（`env/log-archive`）が呼ぶ。証跡の書き手（組織の trail と各アカウントの Config）は、このアカウントの外から、Bucket Policy と Key Policy の許可で書く。
+The workload root of the log-archive account (`env/log-archive`) calls this use case. The evidence writers (the organization trail and Config in each account) write from outside this account, through the permissions of the Bucket Policy and the Key Policy.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 決定4 の条件を満たしたとき（stable へ昇格する）
-- 決定5 の期限に達したとき
-- 組織を複数の保管庫（リージョンごと、規制の区分ごと）に分ける要求が出たとき
+- When the conditions of decision 4 are met (promote to stable)
+- When the deadline of decision 5 is reached
+- When a requirement arises to split the organization into multiple vaults (per region, per regulatory division)
