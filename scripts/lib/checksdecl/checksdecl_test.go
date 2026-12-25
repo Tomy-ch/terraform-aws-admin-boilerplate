@@ -250,3 +250,17 @@ func TestDecl_TreeChecks(t *testing.T) {
 		})
 	})
 }
+
+func TestFormat(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読んだ宣言を同じ字面で書き戻し、HTML の文字を逃がさない", func(t *testing.T) {
+		t.Parallel()
+		raw := "{\n  \"checks\": [\n    {\n      \"name\": \"a\",\n      \"workflow\": \"a.yaml\",\n      \"paths\": [\n        \"x/y&z/**\"\n      ],\n      \"scope\": \"tree\",\n      \"required\": true\n    }\n  ]\n}\n"
+		d, err := Parse([]byte(raw))
+		require.NoError(t, err)
+		got, err := Format(d)
+		require.NoError(t, err)
+		assert.Equal(t, raw, string(got))
+	})
+}

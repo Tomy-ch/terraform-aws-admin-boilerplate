@@ -3,16 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
-	"go/parser"
-	"go/token"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"scripts/lib/atomicwrite"
 	"scripts/lib/checksdecl"
+	"scripts/lib/goimports"
 	"scripts/lib/releasecheckdecl"
 	"scripts/lib/removaltouch"
 	"scripts/lib/removedtree"
@@ -29,7 +27,7 @@ var selectChecks = []string{"sample-remove-scan", "sample-remove-tree", removedt
 var (
 	errSelectChecks = xerrors.New("❌ select: removal を持つ検査が、取り除いた後の木を検査する検査と違います")
 	errScopeDrift   = xerrors.New("❌ 取り除きの範囲の宣言が、manifest から導いたものと違います（make sample-remove-paths-apply で書き直します）")
-	errImports      = xerrors.New("❌ 取り除く道具が import する package を辿れません")
+	errImports      = goimports.ErrImports
 )
 
 // deriveScope は、残っている domain rest と、それをすべて取り除く plan p から、取り除きの範囲の宣言を導きます（ADR-0603
@@ -52,7 +50,7 @@ func deriveScope(root string, rest []domain, p plan) (removaltouch.Scope, error)
 	if err != nil {
 		return removaltouch.Scope{}, err
 	}
-	deps, err := importClosure(root, tools)
+	deps, err := goimports.Closure(root, tools)
 	if err != nil {
 		return removaltouch.Scope{}, err
 	}
@@ -112,70 +110,6 @@ func hasGoFiles(path string) (bool, error) {
 	return slices.ContainsFunc(entries, func(e os.DirEntry) bool {
 		return !e.IsDir() && strings.HasSuffix(e.Name(), ".go") && !strings.HasSuffix(e.Name(), "_test.go")
 	}), nil
-}
-
-// importClosure は、package pkgs が（テストを除いて）直接・間接に import する scripts の package の、リポジトリ直下からの
-// ディレクトリを字の順に返します。pkgs 自身は含めない（消すパスとして範囲に入る）。辿った package に Go のファイルが無いとき、
-// 読めないときは errImports —— 閉包が縮むと、道具の入力の変更で取り除いた後の木を検査しない。
-func importClosure(root string, pkgs []string) ([]string, error) {
-	seen := map[string]bool{}
-	for _, p := range pkgs {
-		seen[p] = true
-	}
-	queue := slices.Clone(pkgs)
-	var out []string
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		imports, err := packageImports(root, cur)
-		if err != nil {
-			return nil, err
-		}
-		for _, imp := range imports {
-			if !strings.HasPrefix(imp, "scripts/") || seen[imp] {
-				continue
-			}
-			seen[imp] = true
-			queue = append(queue, imp)
-			out = append(out, imp)
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
-// packageImports は、package pkg の、テストでない Go のファイルの import path を返します。
-func packageImports(root, pkg string) ([]string, error) {
-	dir := filepath.Join(root, filepath.FromSlash(pkg))
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, xerrors.Wrapf(errImports, "%s: %v", pkg, err)
-	}
-	var out []string
-	files := 0
-	fset := token.NewFileSet()
-	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		files++
-		f, err := parser.ParseFile(fset, filepath.Join(dir, name), nil, parser.ImportsOnly)
-		if err != nil {
-			return nil, xerrors.Wrapf(errImports, "%s/%s: %v", pkg, name, err)
-		}
-		for _, s := range f.Imports {
-			p, err := strconv.Unquote(s.Path.Value)
-			if err != nil {
-				return nil, xerrors.Wrapf(errImports, "%s/%s: %v", pkg, name, err)
-			}
-			out = append(out, p)
-		}
-	}
-	if files == 0 {
-		return nil, xerrors.Wrapf(errImports, "%s に Go のファイルがありません", pkg)
-	}
-	return out, nil
 }
 
 // renderScope は、宣言の字面（2つの空白で字下げした JSON と、末尾の改行）を返します。

@@ -140,47 +140,6 @@ func Test_toolPackages(t *testing.T) {
 	})
 }
 
-func Test_importClosure(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("起点を含めず、間接の import まで辿る", func(t *testing.T) {
-			t.Parallel()
-			root, _, _ := scopeFixture(t)
-			got, err := importClosure(root, []string{"scripts/tool"})
-			require.NoError(t, err)
-			assert.Equal(t, []string{"scripts/lib/a", "scripts/lib/b"}, got)
-		})
-
-		t.Run("起点が無ければ空", func(t *testing.T) {
-			t.Parallel()
-			got, err := importClosure(t.TempDir(), nil)
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		for name, files := range map[string]map[string]string{
-			"package のディレクトリが無い":    {"scripts/tool/main.go": "package main\n\nimport _ \"scripts/lib/none\"\n"},
-			"package にテストのファイルしか無い": {"scripts/tool/main.go": "package main\n\nimport _ \"scripts/lib/t\"\n", "scripts/lib/t/t_test.go": "package t\n"},
-			"Go のファイルを解釈できない":       {"scripts/tool/main.go": "package main\n\nimport (\n"},
-		} {
-			t.Run(name+"なら errImports", func(t *testing.T) {
-				t.Parallel()
-				root := t.TempDir()
-				writeTree(t, root, files)
-				_, err := importClosure(root, []string{"scripts/tool"})
-				require.ErrorIs(t, err, errImports)
-			})
-		}
-	})
-}
-
 func Test_checkScope(t *testing.T) {
 	t.Parallel()
 
@@ -339,27 +298,5 @@ func Test_hasGoFiles(t *testing.T) {
 		t.Parallel()
 		_, err := hasGoFiles(filepath.Join(root, "none"))
 		require.Error(t, err)
-	})
-}
-
-func Test_packageImports(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	writeTree(t, root, map[string]string{
-		"scripts/p/a.go":      "package p\n\nimport (\n\t\"fmt\"\n\t\"scripts/lib/x\"\n)\n",
-		"scripts/p/a_test.go": "package p\n\nimport _ \"scripts/lib/y\"\n",
-	})
-
-	t.Run("テストでないファイルの import を返す", func(t *testing.T) {
-		t.Parallel()
-		got, err := packageImports(root, "scripts/p")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"fmt", "scripts/lib/x"}, got)
-	})
-
-	t.Run("ディレクトリが無ければ errImports", func(t *testing.T) {
-		t.Parallel()
-		_, err := packageImports(root, "scripts/none")
-		require.ErrorIs(t, err, errImports)
 	})
 }

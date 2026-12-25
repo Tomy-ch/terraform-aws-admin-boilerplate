@@ -66,6 +66,7 @@
     "scripts/lib/branchdecl/**",
     "scripts/lib/checkcallers/**",
     "scripts/lib/checksdecl/**",
+    "scripts/lib/goimports/**",
     "scripts/lib/markers/**",
     "scripts/lib/releasecheckdecl/**",
     "scripts/lib/removaltouch/**",
