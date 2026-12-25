@@ -165,7 +165,9 @@ func TestStore_Collect(t *testing.T) {
 			"s1 10": {"commitAt": {minute(10)}, "planApprovedAt": {minute(15)}},
 			"s1 20": {"commitAt": {minute(20), minute(99)}},
 		}, got)
-		assert.NoDirExists(t, sessionDir(st, "s1"))
+		files, err := os.ReadDir(sessionDir(st, "s1"))
+		require.NoError(t, err, "開いた窓の session の場所は残す")
+		assert.Empty(t, files)
 		require.NoError(t, st.Collect(), "移した後にもう1度移しても増えない")
 	})
 	t.Run("一時置きが無ければ何もしない", func(t *testing.T) {
@@ -251,6 +253,14 @@ func TestStore_newCollector(t *testing.T) {
 	require.NoError(t, os.Remove(filepath.Join(st.Repo, ConfigFile)))
 	_, err = st.newCollector()
 	require.ErrorIs(t, err, ErrConfig)
+}
+
+func Test_collector_open(t *testing.T) {
+	t.Parallel()
+	c := collector{windows: []Window{{SessionID: "s1", Closed: 1}, {SessionID: "s1"}, {SessionID: "s2", Closed: 1}}}
+	assert.True(t, c.open("s1"))
+	assert.False(t, c.open("s2"))
+	assert.False(t, c.open("s3"))
 }
 
 func Test_collector_session(t *testing.T) {

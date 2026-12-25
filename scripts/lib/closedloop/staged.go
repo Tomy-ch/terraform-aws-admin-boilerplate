@@ -68,13 +68,10 @@ func (s Store) stage(w Window, name string, at time.Time) error {
 	}
 	session := stagedSession + w.Agent + "." + w.SessionID
 	file := strconv.FormatInt(at.UnixMilli(), 10) + "." + name + "." + hex.EncodeToString(b)
-	// 開いてから置くまでの間に、回収が空の session を消すことがあるので、やり直す。
-	for range 3 {
-		if err = s.place(session, file, "-\t-\n\n"+from+"\n"); err == nil {
-			return nil
-		}
+	if err := s.place(session, file, "-\t-\n\n"+from+"\n"); err != nil {
+		return xerrors.Wrap(ErrStore, "一時置きに書けません")
 	}
-	return xerrors.Wrap(ErrStore, "一時置きに書けません")
+	return nil
 }
 
 // place は、一時置きの session に、中身 body のファイル file を置きます。書きかけを読ませないよう、読む側が読み飛ばす
@@ -117,7 +114,7 @@ func (s Store) collect() error {
 	}
 	c, err := s.newCollector()
 	if err != nil {
-		return err
+		return xerrors.Join(listErr, err)
 	}
 	errs := []error{listErr}
 	for _, name := range sessions {
@@ -132,8 +129,10 @@ func (s Store) collect() error {
 		}
 		errs = append(errs, c.session(dir, session))
 		_ = dir.Close()
-		// 空になったときだけ消える。
-		_ = root.Remove(name)
+		// 空になったときだけ消える。開いた窓の session は、いま打刻を置いている最中かもしれないので残す。
+		if !c.open(session) {
+			_ = root.Remove(name)
+		}
 	}
 	return xerrors.Join(errs...)
 }
@@ -159,10 +158,18 @@ func (s Store) newCollector() (collector, error) {
 	return collector{st: s, from: from, marks: cfg.Marks, windows: ws}, err
 }
 
+// open は、session に開いた窓があるかを返します。
+func (c collector) open(session string) bool {
+	return slices.ContainsFunc(c.windows, func(w Window) bool { return w.SessionID == session && w.Closed == 0 })
+}
+
 // session は、session の一時置き dir の打刻を移します。
 func (c collector) session(dir *os.Root, session string) error {
-	files, err := list(dir)
-	bad := err != nil
+	files, listErr := list(dir)
+	if listErr != nil && !xerrors.Is(listErr, ErrStaged) {
+		return listErr
+	}
+	bad := listErr != nil
 	for _, file := range files {
 		from, err := stagedFrom(dir, file)
 		if err == nil && from != c.from {
@@ -179,10 +186,10 @@ func (c collector) session(dir *os.Root, session string) error {
 			continue
 		}
 		if err := c.move(session, m[2], ms); err != nil {
-			return err
+			return xerrors.Join(listErr, err)
 		}
 		if err := dir.Remove(file); err != nil {
-			return xerrors.Wrap(ErrStore, "移した一時置きを消せません")
+			return xerrors.Join(listErr, xerrors.Wrap(ErrStore, "移した一時置きを消せません"))
 		}
 	}
 	if bad {
