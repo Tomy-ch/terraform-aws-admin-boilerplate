@@ -162,6 +162,13 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 		return err
 	}
 
+	// 後の段で落ちても、どの実行を飛ばして選んだかが分かるように、取得の前に出す。
+	for _, s := range skipped {
+		if _, err := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); err != nil {
+			return err
+		}
+	}
+
 	parent := filepath.Join(root, sharedDir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return xerrors.Wrap(err, parent)
@@ -193,12 +200,6 @@ func fetch(ctx context.Context, root string, decl branchdecl.Branches, explicit 
 	target := filepath.Join(parent, strconv.FormatInt(id, 10))
 	if err := place(staging, target); err != nil {
 		return err
-	}
-
-	for _, s := range skipped {
-		if _, err := fmt.Fprintf(out, "飛ばした実行: %d の試行 %d（%s が無いか失効している）\n", s.ID, s.Attempt, artifactName(s.Attempt)); err != nil {
-			return err
-		}
 	}
 
 	rel := filepath.Join(sharedDir, strconv.FormatInt(id, 10), graphFile)

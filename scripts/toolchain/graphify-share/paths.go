@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -24,11 +25,14 @@ var (
 	// errMachinePath の文は公開の workflow が拾ってログへ出す。見つけた値を文に足さない。
 	errMachinePath      = xerrors.New("❌ 共有グラフに機械の絶対パスがあります")
 	errNothingInspected = xerrors.New("❌ 共有グラフに、機械の絶対パスを調べる文字列が1つもありません")
+	errNoSourceFile     = xerrors.New("❌ 知識グラフの元のファイルの欄を読めないので、機械の絶対パスを調べられません")
+	errDuplicateKey     = xerrors.New("同じキーを2つ持つオブジェクトがあります")
 )
 
 var (
-	// homePathRe は、作った機械のホームディレクトリを表すパス。
-	homePathRe = regexp.MustCompile(`(?i)/(users|home|root)/|[a-z]:[\\/]+users[\\/]`)
+	// homePathRe は、作った機械のホームディレクトリを表すパス。/ で始まるパスだけに当て、modules/users/ のような
+	// 相対パスの途中の要素には当てない。
+	homePathRe = regexp.MustCompile(`(?i)(?:^|[^\w.\-})\]*])/(?:[^\s"']*/)?(?:users|home|root)/|[a-z]:[\\/]+users[\\/]`)
 	// drivePathRe は、ドライブ名で始まる絶対パス。
 	drivePathRe = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	fieldRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -39,6 +43,87 @@ type pathScan struct {
 	inspected int
 	counts    map[string]int
 	first     map[string]string
+}
+
+// checkUniqueKeys は、data のどのオブジェクトも同じキーを2つ持たないかを確かめます。読み取りは後の値だけを残すので、
+// 重なっていると、先の値が検査を通らずに残る。
+func checkUniqueKeys(data []byte) error {
+	return uniqueKeys(json.NewDecoder(bytes.NewReader(data)))
+}
+
+// uniqueKeys は、dec の次の値を読み切ります。
+func uniqueKeys(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return xerrors.Wrap(err, "JSON の読み取り")
+	}
+
+	open, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+
+	seen := map[json.Token]bool{}
+
+	for dec.More() {
+		if open == '{' {
+			key, err := dec.Token()
+			if err != nil {
+				return xerrors.Wrap(err, "JSON の読み取り")
+			}
+
+			if seen[key] {
+				return errDuplicateKey
+			}
+
+			seen[key] = true
+		}
+
+		if err := uniqueKeys(dec); err != nil {
+			return err
+		}
+	}
+
+	if _, err := dec.Token(); err != nil {
+		return xerrors.Wrap(err, "JSON の読み取り")
+	}
+
+	return nil
+}
+
+// checkSourceFiles は、知識グラフ graph のどの node も元のファイルの欄を文字列で持ち、空でないものが1つ以上あるかを
+// 確かめます。欄の名前か形が変わると、checkMachinePaths がホームの外の絶対パスを1つも見なくなる。
+func checkSourceFiles(graph []byte) error {
+	var g struct {
+		Nodes []map[string]any `json:"nodes"`
+	}
+	if err := json.Unmarshal(graph, &g); err != nil {
+		return xerrors.Wrap(errBadGraph, err.Error())
+	}
+
+	filled := 0
+
+	for i, n := range g.Nodes {
+		file, ok := n[sourceFileField].(string)
+		if !ok {
+			return xerrors.Wrapf(errNoSourceFile, "nodes[%d] が文字列の %s を持ちません", i, sourceFileField)
+		}
+
+		if file != "" {
+			filled++
+		}
+	}
+
+	if filled == 0 {
+		return xerrors.Wrapf(errNoSourceFile, "%s が空でない node がありません", sourceFileField)
+	}
+
+	return nil
+}
+
+// absolutePath は、path が、道具を動かす OS に依らず絶対パスの形かを返します。\ で始まる形は UNC を含む。
+func absolutePath(path string) bool {
+	return filepath.IsAbs(path) || drivePathRe.MatchString(path) || strings.HasPrefix(path, `\`)
 }
 
 // checkMachinePaths は、data の文字列（オブジェクトのキーを含む）に機械の絶対パスが無いかを確かめます。
@@ -73,7 +158,7 @@ func (s *pathScan) walk(v any, field, at string) {
 	switch v := v.(type) {
 	case string:
 		s.inspected++
-		if homePathRe.MatchString(v) || (field == sourceFileField && (filepath.IsAbs(v) || drivePathRe.MatchString(v))) {
+		if homePathRe.MatchString(v) || (field == sourceFileField && absolutePath(v)) {
 			s.add(field, at)
 		}
 	case []any:
@@ -99,7 +184,6 @@ func (s *pathScan) walk(v any, field, at string) {
 	}
 }
 
-// add は、欄 field の件数を1つ増やし、最初の位置を覚えます。
 func (s *pathScan) add(field, at string) {
 	if s.counts[field] == 0 {
 		s.first[field] = at

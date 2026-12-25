@@ -20,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gopkg.in/yaml.v3"
 )
 
 const testDeclBody = `{"deploy": [{"branch": "main-line", "release_base": true}], "lines": {"release": "rel/", "hotfix": "fix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
@@ -109,7 +110,6 @@ func (s *scriptedGH) run(_ context.Context, args ...string) ([]byte, error) {
 	return nil, nil
 }
 
-// artifactsPath は、実行 id の artifact の一覧を照会する path を返します。
 func artifactsPath(id int64) string {
 	return "repos/o/r/actions/runs/" + strconv.FormatInt(id, 10) + "/artifacts?per_page=100"
 }
@@ -134,7 +134,6 @@ func scriptedGit(branch, upstream string) commandFunc {
 	}
 }
 
-// noDownloadLeft は、取得の一時ディレクトリが置き場に残っていないことを確かめる。
 func noDownloadLeft(t *testing.T, root string) {
 	t.Helper()
 
@@ -150,7 +149,6 @@ func noDownloadLeft(t *testing.T, root string) {
 	}
 }
 
-// calledDownload は、偽の gh が run download を受けたかを返す。
 func calledDownload(calls [][]string) bool {
 	for _, c := range calls {
 		if len(c) > 1 && c[0] == "run" && c[1] == "download" {
@@ -159,6 +157,56 @@ func calledDownload(calls [][]string) bool {
 	}
 
 	return false
+}
+
+// workflowStep は、公開の workflow の1つの step のうち、道具と突き合わせる欄である。
+type workflowStep struct {
+	Uses string         `yaml:"uses"`
+	Run  string         `yaml:"run"`
+	With map[string]any `yaml:"with"`
+}
+
+// publishWorkflow は、公開の workflow のうち、道具と突き合わせる部分である。
+type publishWorkflow struct {
+	On          map[string]any `yaml:"on"`
+	Concurrency struct {
+		Group            string `yaml:"group"`
+		CancelInProgress bool   `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
+	Jobs map[string]struct {
+		Steps []workflowStep `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func readWorkflow(t *testing.T) publishWorkflow {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
+	require.NoError(t, err)
+
+	var wf publishWorkflow
+	require.NoError(t, yaml.Unmarshal(data, &wf))
+
+	return wf
+}
+
+// publishStep は、公開の workflow で match に当たるただ1つの step を返します。
+func publishStep(t *testing.T, wf publishWorkflow, match func(workflowStep) bool) workflowStep {
+	t.Helper()
+
+	var found []workflowStep
+
+	for _, job := range wf.Jobs {
+		for _, s := range job.Steps {
+			if match(s) {
+				found = append(found, s)
+			}
+		}
+	}
+
+	require.Len(t, found, 1)
+
+	return found[0]
 }
 
 func envOf(m map[string]string) func(string) string {
@@ -227,7 +275,6 @@ func Test_publish(t *testing.T) {
 		"GITHUB_REF": "refs/heads/rel/v1.0.0", "GITHUB_SHA": shaA, "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "2",
 		"GITHUB_REPOSITORY": "o/r", "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/" + workflowFile + "@refs/heads/rel/v1.0.0",
 	}
-	// envWith は、env の key だけを value に替えたものを返す。
 	envWith := func(key, value string) func(string) string {
 		m := maps.Clone(env)
 		m[key] = value
@@ -288,10 +335,19 @@ func Test_publish(t *testing.T) {
 		require.NotNil(t, m, "tools.mk の graphify-publish が -out を渡していない")
 		publishDir := string(m[1])
 
-		wf, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
-		require.NoError(t, err)
-		assert.Contains(t, string(wf), "          name: "+artifactPrefix+"${{ github.run_attempt }}\n")
-		assert.Contains(t, string(wf), "            "+publishDir+"/"+graphFile+"\n            "+publishDir+"/"+provenanceFile+"\n")
+		upload := publishStep(t, readWorkflow(t), func(s workflowStep) bool { return strings.HasPrefix(s.Uses, "actions/upload-artifact@") })
+		assert.Equal(t, artifactPrefix+"${{ github.run_attempt }}", upload.With["name"])
+		assert.Equal(t, publishDir+"/"+graphFile+"\n"+publishDir+"/"+provenanceFile+"\n", upload.With["path"])
+		assert.Equal(t, "error", upload.With["if-no-files-found"], "成果物の無い公開を緑にしない")
+	})
+
+	t.Run("公開の workflow の起動の種類が、取得が探す種類と同じで、走っている公開を取り消さない", func(t *testing.T) {
+		t.Parallel()
+
+		wf := readWorkflow(t)
+		assert.ElementsMatch(t, publishEvents, slices.Collect(maps.Keys(wf.On)))
+		assert.False(t, wf.Concurrency.CancelInProgress)
+		assert.Equal(t, "graphify-${{ github.ref }}", wf.Concurrency.Group)
 	})
 
 	for _, key := range slices.Sorted(maps.Keys(env)) {
@@ -443,7 +499,6 @@ func Test_fetch(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(root, sharedDir))
 	})
 
-	// 形は正しいが、選んだ実行とは違う値。どの欄も1つだけ替える。
 	t.Run("artifact が失効した実行を飛ばして前の実行を取得し、飛ばした実行を出す", func(t *testing.T) {
 		t.Parallel()
 
@@ -459,6 +514,25 @@ func Test_fetch(t *testing.T) {
 		require.NoError(t, fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &out))
 		assert.FileExists(t, filepath.Join(root, sharedDir, "7", graphFile))
 		assert.Contains(t, out.String(), "飛ばした実行: 43 の試行 2（graphify-2 が無いか失効している）\n取得元: ")
+	})
+
+	t.Run("飛ばした実行を、新しい順にすべて、取得が落ちても出す", func(t *testing.T) {
+		t.Parallel()
+
+		run := func(id string) string {
+			return `{"databaseId":` + id + `,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"rel/v1.0.0"}`
+		}
+		none := `{"total_count":0,"artifacts":[]}`
+		boom := errors.New("download が落ちた")
+		gh := &scriptedGH{
+			runs:      `[` + run("44") + `,` + run("43") + `,` + run("42") + `]`,
+			byRun:     map[string]string{artifactsPath(44): none, artifactsPath(43): none},
+			artifacts: `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-1","expired":false}]}`,
+			dlErr:     boom,
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, fetch(t.Context(), repoWithDecl(t), testDecl, "rel/v1.0.0", newGH(gh), &out), boom)
+		assert.Equal(t, "飛ばした実行: 44 の試行 1（graphify-1 が無いか失効している）\n飛ばした実行: 43 の試行 1（graphify-1 が無いか失効している）\n", out.String())
 	})
 
 	t.Run("最新の実行の照合に落ちたら、前の実行へ遡らない", func(t *testing.T) {
@@ -575,6 +649,36 @@ func Test_fetch(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))
 		noDownloadLeft(t, root)
 	})
+
+	fields, err := provenanceFields()
+	require.NoError(t, err)
+
+	// 版と生成時刻は、独立した値と照らさない。形だけを確かめるので、形に合わない値にする。
+	wrong := map[string]any{
+		"version": 3, "repository": "o/other", "branch": "main-line", "workflow": "other.yaml", "runId": 41, "runAttempt": 2,
+		"sourceCommit": shaB, "graphCommit": shaB, "graphifyVersion": "x", "generatedAt": "x",
+		"promptPin": "x", "semanticCommit": shaA, "semanticDiffBaseCommit": shaA,
+	}
+	require.Equal(t, fields, slices.Sorted(maps.Keys(wrong)), "どの欄にも違う値を用意する")
+
+	for field, value := range wrong {
+		t.Run(field+" だけが違う成果物は置かない", func(t *testing.T) {
+			t.Parallel()
+
+			m := provFields(t)
+			m[field] = value
+			prov, err := json.Marshal(m)
+			require.NoError(t, err)
+
+			root := repoWithDecl(t)
+			gh := &scriptedGH{runs: okRun, artifacts: okArt, rawProv: string(prov)}
+			err = fetch(t.Context(), root, testDecl, "rel/v1.0.0", newGH(gh), &bytes.Buffer{})
+			require.Error(t, err)
+			assert.True(t, errors.Is(err, errBadProvenance) || errors.Is(err, errMismatch), "%v", err)
+			assert.NoDirExists(t, filepath.Join(root, sharedDir, "7"))
+			noDownloadLeft(t, root)
+		})
+	}
 
 	t.Run("同じ artifact を取り直しても成功する", func(t *testing.T) {
 		t.Parallel()

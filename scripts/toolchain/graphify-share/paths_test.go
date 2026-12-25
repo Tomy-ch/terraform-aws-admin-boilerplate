@@ -1,8 +1,9 @@
 package main
 
 import (
-	"os"
-	"path/filepath"
+	"encoding/json"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,9 @@ func Test_checkMachinePaths(t *testing.T) {
 	for name, body := range map[string]string{
 		"相対パスだけ":            `{"nodes":[{"id":"a","source_file":"env/dev/main.tf"}]}`,
 		"AWS の側の / で始まる名前":  `{"nodes":[{"id":"a","name":"/tabp/account-baseline/x"}]}`,
+		"相対パスの途中の users":    `{"nodes":[{"id":"a","source_file":"modules/users/main.tf"}]}`,
+		"式の後ろの users":       `{"nodes":[{"id":"a","source":"${path.module}/users/main.tf"}]}`,
+		"グロブの後ろの users":     `{"nodes":[{"id":"a","glob":"modules/*/users/main.tf"}]}`,
 		"ホームに似た別の名前のディレクトリ": `{"nodes":[{"id":"a","source_file":"modules/homepage/users.tf"}]}`,
 	} {
 		t.Run(name+"なら通す", func(t *testing.T) {
@@ -33,6 +37,11 @@ func Test_checkMachinePaths(t *testing.T) {
 		"文の途中のホーム":           {`{"a":"see file:///home/secret-name/x"}`, "a が 1 件（最初は a）"},
 		"配列の中の文字列":           {`{"a":[["x","/home/secret-name/x"]]}`, "a が 1 件（最初は a[0][1]）"},
 		"ホームの外の絶対パスの元ファイル":   {`{"nodes":[{"source_file":"/secret-name/main.tf"}]}`, "source_file が 1 件（最初は nodes[0].source_file）"},
+		"/ 区切りのドライブ名の元ファイル":  {`{"nodes":[{"source_file":"D:/secret-name/main.tf"}]}`, "source_file が 1 件（最初は nodes[0].source_file）"},
+		"小文字のドライブ名の元ファイル":    {`{"nodes":[{"source_file":"d:\\secret-name\\main.tf"}]}`, "source_file が 1 件（最初は nodes[0].source_file）"},
+		"UNC の元ファイル":         {`{"nodes":[{"source_file":"\\\\secret-name\\share\\main.tf"}]}`, "source_file が 1 件（最初は nodes[0].source_file）"},
+		"別の場所に載せたホーム":        {`{"a":"/mnt/c/Users/secret-name/x"}`, "a が 1 件（最初は a）"},
+		"代入の右辺のホーム":          {`{"a":"HOME=/home/secret-name/x"}`, "a が 1 件（最初は a）"},
 		"ドライブ名で始まる元ファイル":     {`{"nodes":[{"source_file":"D:\\secret-name\\main.tf"}]}`, "source_file が 1 件（最初は nodes[0].source_file）"},
 		"キーの字面のホーム":          {`{"m":{"/home/secret-name/x":1}}`, "(識別子でないキー) が 1 件（最初は m.(識別子でないキー)）"},
 		"パスのキーの下の値":          {`{"m":{"/secret-name":{"k":"/home/secret-name/x"}}}`, "k が 1 件（最初は m.(識別子でないキー).k）"},
@@ -44,8 +53,7 @@ func Test_checkMachinePaths(t *testing.T) {
 
 			err := checkMachinePaths([]byte(tc.body))
 			require.ErrorIs(t, err, errMachinePath)
-			assert.Contains(t, err.Error(), tc.want)
-			assert.NotContains(t, err.Error(), "secret-name")
+			assert.Equal(t, tc.want+": "+errMachinePath.Error(), err.Error())
 		})
 	}
 
@@ -66,14 +74,123 @@ func Test_checkMachinePaths(t *testing.T) {
 		require.ErrorIs(t, checkMachinePaths([]byte(`{`)), errBadGraph)
 	})
 
-	// 公開の workflow は道具の出力をログへ出さず、この文の行だけを拾う。文が食い違うと、落ちた理由がどこにも出ない。
-	t.Run("公開の workflow が同じ文の行を拾う", func(t *testing.T) {
+	// 公開の workflow は道具の出力をログへ出さず、この形の行だけを拾う。本文の全体で照らさないと、出力がログへ漏れる変更も、
+	// 落ちた step が成功する変更も通る。
+	t.Run("公開の workflow が、落ちた理由の行だけをログへ出して落ちる", func(t *testing.T) {
 		t.Parallel()
 
-		wf, err := os.ReadFile(filepath.Join("..", "..", "..", ".github", "workflows", workflowFile))
-		require.NoError(t, err)
-		assert.Contains(t, string(wf), "grep -F '"+errMachinePath.Error()+"' /tmp/graphify.log || true\n")
+		step := publishStep(t, readWorkflow(t), func(s workflowStep) bool { return strings.Contains(s.Run, "graphify-publish") })
+		pattern := `[^/\\]+: ` + errMachinePath.Error()
+		assert.Equal(t, strings.Join([]string{
+			"if ! make graphify-publish RUNNER_MODE=host > /tmp/graphify.log 2>&1; then",
+			"  grep -axE '" + pattern + "' /tmp/graphify.log || true",
+			`  echo "::error::make graphify-publish failed; the tool output is kept off the public log"`,
+			"  exit 1",
+			"fi",
+			"",
+		}, "\n"), step.Run)
+
+		line := regexp.MustCompile("^(?:" + pattern + ")$")
+		err := checkMachinePaths([]byte(`{"nodes":[{"l":"/home/secret-name/1","/home/secret-name/2":"x"}]}`))
+		require.ErrorIs(t, err, errMachinePath)
+		assert.Regexp(t, line, err.Error())
+		assert.NotRegexp(t, line, "/home/secret-name/x: "+errMachinePath.Error(), "パスを含む別の行")
+		assert.NotRegexp(t, line, `C:\secret-name: `+errMachinePath.Error(), "パスを含む別の行")
+		assert.NotRegexp(t, line, "x: "+errMachinePath.Error()+": secret-name", "後ろに続きがある行")
 	})
+}
+
+func Test_checkUniqueKeys(t *testing.T) {
+	t.Parallel()
+
+	for name, body := range map[string]string{
+		"別のオブジェクトの同じキー": `[{"a":1},{"a":{"a":2}}]`,
+		"値だけ":    `"a"`,
+		"空":      `{}`,
+		"同じ値の並び": `["a","a"]`,
+	} {
+		t.Run(name+"は通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkUniqueKeys([]byte(body)))
+		})
+	}
+
+	for name, body := range map[string]string{
+		"直下の重なり":     `{"a":1,"a":2}`,
+		"入れ子の重なり":    `{"nodes":[{"s":"/home/secret-name/x","t":[1],"s":"y"}]}`,
+		"字面の違う同じキー":  `{"a":1,"\u0061":2}`,
+		"値が入れ子でも重なり": `{"a":{"b":1},"a":[]}`,
+	} {
+		t.Run(name+"は、値を出さずに落とす", func(t *testing.T) {
+			t.Parallel()
+
+			err := checkUniqueKeys([]byte(body))
+			require.ErrorIs(t, err, errDuplicateKey)
+			assert.NotContains(t, err.Error(), "secret-name")
+		})
+	}
+
+	for _, body := range []string{``, `{`, `{"a"`, `{"a":`, `[1`} {
+		t.Run("途中で終わる "+body+" は落とす", func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, checkUniqueKeys([]byte(body)))
+		})
+	}
+}
+
+func Test_uniqueKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("次の値を1つだけ読み切る", func(t *testing.T) {
+		t.Parallel()
+
+		dec := json.NewDecoder(strings.NewReader(`{"a":[1]} 2`))
+		require.NoError(t, uniqueKeys(dec))
+
+		tok, err := dec.Token()
+		require.NoError(t, err)
+		assert.InDelta(t, 2.0, tok, 0)
+	})
+}
+
+func Test_checkSourceFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空の欄を持つ node があっても、空でないものが在れば通す", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkSourceFiles([]byte(`{"nodes":[{"source_file":""},{"source_file":"main.tf"}]}`)))
+	})
+
+	for name, body := range map[string]string{
+		"1つの node だけが欄を持たない": `{"nodes":[{"source_file":"main.tf"},{"id":"b","file":"/work/x/main.tf"}]}`,
+		"欄が文字列でない":           `{"nodes":[{"source_file":["/work/x/main.tf"]}]}`,
+		"欄が null":            `{"nodes":[{"source_file":null}]}`,
+		"どの欄も空":              `{"nodes":[{"source_file":""}]}`,
+		"node が無い":           `{"nodes":[]}`,
+	} {
+		t.Run(name+"なら、調べられないとして落とす", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, checkSourceFiles([]byte(body)), errNoSourceFile)
+		})
+	}
+
+	t.Run("nodes がオブジェクトの配列でなければ落とす", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkSourceFiles([]byte(`{"nodes":["/work/x"]}`)), errBadGraph)
+	})
+}
+
+func Test_absolutePath(t *testing.T) {
+	t.Parallel()
+
+	for path, want := range map[string]bool{
+		"/a": true, `\\srv\share`: true, `\a`: true, "C:/a": true, `c:\a`: true, "a/b": false, "": false, "c:a": false, "ab:/c": false,
+	} {
+		t.Run("「"+path+"」を判じる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, absolutePath(path))
+		})
+	}
 }
 
 func Test_pathScan_walk(t *testing.T) {

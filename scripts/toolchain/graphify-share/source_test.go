@@ -353,12 +353,10 @@ func eventGH(byEvent map[string]string, calls *[][]string) commandFunc {
 	}
 }
 
-// runJSON は、event が branch production で起動した試行 1 の実行 id の JSON を返す。
 func runJSON(id int64, event string) string {
-	return `{"databaseId":` + strconv.FormatInt(id, 10) + `,"attempt":1,"headSha":"abc","event":"` + event + `","headBranch":"production"}`
+	return `{"databaseId":` + strconv.FormatInt(id, 10) + `,"attempt":1,"headSha":"` + shaA + `","event":"` + event + `","headBranch":"production"}`
 }
 
-// runList は、event が起動した実行を、ID の from から to まで減らしながら並べた JSON の配列を返す。
 func runList(event string, from, to int64) string {
 	var items []string
 	for id := from; id >= to; id-- {
@@ -455,6 +453,51 @@ func Test_github_publishedRuns(t *testing.T) {
 		assert.Equal(t, int64(1000), got[len(got)-1].ID)
 	})
 
+	t.Run("手動の起動だけが上限に達しても、打ち切りとする", func(t *testing.T) {
+		t.Parallel()
+
+		got, truncated := list(t, map[string]string{
+			"push":              `[` + runJSON(2000, "push") + `,` + runJSON(999, "push") + `]`,
+			"workflow_dispatch": runList("workflow_dispatch", 1000+runLimit-1, 1000),
+		})
+		assert.True(t, truncated)
+		assert.Equal(t, int64(1000), got[len(got)-1].ID)
+	})
+
+	for name, oldest := range map[string]struct{ push, dispatch int64 }{
+		"push の方が新しい": {push: 5000, dispatch: 1000},
+		"手動の起動の方が新しい": {push: 1000, dispatch: 5000},
+	} {
+		t.Run("両方の種類が上限に達し、読めた最も古い実行は"+name+"なら、新しい方より古いものは返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, truncated := list(t, map[string]string{
+				"push":              runList("push", oldest.push+runLimit-1, oldest.push),
+				"workflow_dispatch": runList("workflow_dispatch", oldest.dispatch+runLimit-1, oldest.dispatch),
+			})
+			assert.True(t, truncated)
+			assert.Len(t, got, runLimit)
+			assert.Equal(t, int64(5000), got[len(got)-1].ID)
+		})
+	}
+
+	t.Run("応答の並びに依らず、最も古い実行で切る", func(t *testing.T) {
+		t.Parallel()
+
+		items := []string{runJSON(1000, "push")}
+		for id := int64(1000 + runLimit - 1); id > 1000; id-- {
+			items = append(items, runJSON(id, "push"))
+		}
+
+		got, truncated := list(t, map[string]string{
+			"push":              "[" + strings.Join(items, ",") + "]",
+			"workflow_dispatch": `[` + runJSON(999, "workflow_dispatch") + `]`,
+		})
+		assert.True(t, truncated)
+		assert.Len(t, got, runLimit)
+		assert.Equal(t, int64(1000), got[len(got)-1].ID)
+	})
+
 	t.Run("片方の種類の失敗を返す", func(t *testing.T) {
 		t.Parallel()
 
@@ -473,7 +516,7 @@ func Test_github_runsBy(t *testing.T) {
 		gh := &fakeCommand{out: `[` + runJSON(42, "push") + `]`}
 		got, err := github{gh: gh.run, repo: testRepo}.runsBy(t.Context(), "production", "push")
 		require.NoError(t, err)
-		assert.Equal(t, []workflowRun{{ID: 42, Attempt: 1, HeadSHA: "abc", Event: "push", HeadBranch: "production"}}, got)
+		assert.Equal(t, []workflowRun{{ID: 42, Attempt: 1, HeadSHA: shaA, Event: "push", HeadBranch: "production"}}, got)
 		assert.Equal(t, [][]string{{"run", "list", "-R", "github.com/o/r", "--workflow", workflowFile, "--status", "success",
 			"--event", "push", "--limit", "100", "--json", "databaseId,attempt,headSha,event,headBranch", "--branch", "production"}}, gh.calls)
 	})
@@ -481,11 +524,14 @@ func Test_github_runsBy(t *testing.T) {
 	bad := map[string]string{
 		"読めない応答":      `{`,
 		"null":        `null`,
-		"実行 ID が欠ける":  `[{"attempt":1,"headSha":"abc","event":"push","headBranch":"production"}]`,
-		"試行が欠ける":      `[{"databaseId":42,"headSha":"abc","event":"push","headBranch":"production"}]`,
+		"実行 ID が欠ける":  `[{"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"試行が欠ける":      `[{"databaseId":42,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
 		"commit が欠ける": `[{"databaseId":42,"attempt":1,"event":"push","headBranch":"production"}]`,
+		"commit が短い":  `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production"}]`,
+		"実行 ID が負":    `[{"databaseId":-1,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
+		"試行が負":        `[{"databaseId":42,"attempt":-1,"headSha":"` + shaA + `","event":"push","headBranch":"production"}]`,
 		"照会と違う起動の種類":  `[` + runJSON(42, "pull_request") + `]`,
-		"照会と違うブランチ":   `[{"databaseId":42,"attempt":1,"headSha":"abc","event":"push","headBranch":"production-old"}]`,
+		"照会と違うブランチ":   `[{"databaseId":42,"attempt":1,"headSha":"` + shaA + `","event":"push","headBranch":"production-old"}]`,
 		"2件目だけが壊れている": `[` + runJSON(42, "push") + `,{}]`,
 	}
 	for name, out := range bad {
@@ -576,6 +622,31 @@ func Test_github_newestShared(t *testing.T) {
 		assert.Equal(t, []string{artifactsPath(43)}, seen)
 	})
 
+	t.Run("最新の実行の artifact に名前が無ければ、前の実行へ遡らずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		var seen []string
+		gh := scripted(runList("push", 43, 42), map[string]string{
+			artifactsPath(43): `{"total_count":1,"artifacts":[{"id":8,"expired":false}]}`,
+			artifactsPath(42): art("7", "graphify-1", "false"),
+		}, &seen)
+		_, _, _, err := github{gh: gh, repo: testRepo}.newestShared(t.Context(), "production")
+		require.ErrorIs(t, err, errBadResponse)
+		assert.Equal(t, []string{artifactsPath(43)}, seen)
+	})
+
+	t.Run("上限に達していても、読めた実行に artifact が在れば返す", func(t *testing.T) {
+		t.Parallel()
+
+		var seen []string
+		gh := scripted(runList("push", 1000+runLimit-1, 1000), map[string]string{artifactsPath(1000): art("7", "graphify-1", "false")}, &seen)
+		r, id, skipped, err := github{gh: gh, repo: testRepo}.newestShared(t.Context(), "production")
+		require.NoError(t, err)
+		assert.Equal(t, int64(1000), r.ID)
+		assert.Equal(t, int64(7), id)
+		assert.Len(t, skipped, runLimit-1)
+	})
+
 	t.Run("読み切った実行のどれにも無ければ、ブランチと件数を出して落とす", func(t *testing.T) {
 		t.Parallel()
 
@@ -595,7 +666,6 @@ func Test_github_newestShared(t *testing.T) {
 	})
 }
 
-// run42 は、2回目の試行の実行。
 var run42 = workflowRun{ID: 42, Attempt: 2}
 
 func Test_github_artifactID(t *testing.T) {
@@ -662,6 +732,11 @@ func Test_github_artifactID(t *testing.T) {
 		"頁の間で総数が減り、読んだ件数が後の総数と合う": `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify-2","expired":false}]}`,
 		"総数より多く読む":                    `{"total_count":1,"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify-2","expired":false}]}`,
 		"別名の artifact の ID が頁をまたいで重複": `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false},{"id":7,"name":"graphify-2","expired":false}]}` + "\n" + `{"total_count":3,"artifacts":[{"id":1,"name":"other","expired":false}]}`,
+		"artifact の name が欠ける":        `{"total_count":1,"artifacts":[{"id":7,"expired":false}]}`,
+		"artifact の name が null":      `{"total_count":1,"artifacts":[{"id":7,"name":null,"expired":false}]}`,
+		"artifact の name が空":          `{"total_count":1,"artifacts":[{"id":7,"name":"","expired":false}]}`,
+		"artifact の expired が欠ける":     `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-2"}]}`,
+		"artifact の expired が null":   `{"total_count":1,"artifacts":[{"id":7,"name":"graphify-2","expired":null}]}`,
 		"負の ID の artifact がある":        `{"total_count":1,"artifacts":[{"id":-1,"name":"graphify-2","expired":false}]}`,
 		"artifacts が null":            `{"total_count":0,"artifacts":null}`,
 		"同じ artifact を2回読む":           `{"total_count":2,"artifacts":[{"id":7,"name":"graphify-2","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"graphify-2","expired":false}]}`,

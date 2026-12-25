@@ -51,7 +51,6 @@ type provenance struct {
 	SemanticDiffBaseCommit *string `json:"semanticDiffBaseCommit"`
 }
 
-// provenanceFields は、provenance.json が持つ欄の名前を、名前の順で返します。
 func provenanceFields() ([]string, error) {
 	data, err := json.Marshal(provenance{})
 	if err != nil {
@@ -66,7 +65,7 @@ func provenanceFields() ([]string, error) {
 	return slices.Sorted(maps.Keys(fields)), nil
 }
 
-// readProvenance は、data を共有グラフの生成元の情報として読みます。欄の過不足と、形に合わない値を落とす。
+// readProvenance は、data を共有グラフの生成元の情報として読みます。欄の過不足と重なり、形に合わない値を落とす。
 func readProvenance(data []byte) (provenance, error) {
 	want, err := provenanceFields()
 	if err != nil {
@@ -76,6 +75,10 @@ func readProvenance(data []byte) (provenance, error) {
 	// 欄の名前は字面で照らす。構造体への読み取りは、大文字小文字の違う名前と欄の欠けを受け入れる。
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
+		return provenance{}, xerrors.Wrap(errBadProvenance, err.Error())
+	}
+
+	if err := checkUniqueKeys(data); err != nil {
 		return provenance{}, xerrors.Wrap(errBadProvenance, err.Error())
 	}
 
@@ -91,7 +94,6 @@ func readProvenance(data []byte) (provenance, error) {
 	return p, p.check()
 }
 
-// check は、各欄の値がこの道具の書く形かを確かめます。
 func (p provenance) check() error {
 	at, timeErr := time.Parse(generatedAtLayout, p.GeneratedAt)
 
@@ -133,6 +135,7 @@ func (p provenance) matchGraph(builtAt string) error {
 }
 
 // matchRun は、生成元の情報が、取得元に選んだリポジトリ repo のブランチ branch の実行 r のものかを確かめます。
+// 食い違う値は artifact から来るので、端末の制御文字が効かない字面で出す。
 func (p provenance) matchRun(repo repoRef, branch string, r workflowRun) error {
 	for _, c := range []struct {
 		field     string
@@ -148,7 +151,7 @@ func (p provenance) matchRun(repo repoRef, branch string, r workflowRun) error {
 		{"sourceCommit", p.SourceCommit == r.HeadSHA, p.SourceCommit, r.HeadSHA},
 	} {
 		if !c.ok {
-			return xerrors.Wrapf(errMismatch, "%s が %v、選んだ実行は %v", c.field, c.got, c.want)
+			return xerrors.Wrapf(errMismatch, "%s が %#v、選んだ実行は %#v", c.field, c.got, c.want)
 		}
 	}
 

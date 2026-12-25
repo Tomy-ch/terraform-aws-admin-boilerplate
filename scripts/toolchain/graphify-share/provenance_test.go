@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// provFields は、validProv の JSON を欄ごとに分けたものを返します。
 func provFields(t *testing.T) map[string]any {
 	t.Helper()
 
@@ -90,6 +89,7 @@ func Test_readProvenance(t *testing.T) {
 		"ほかの workflow":                      {"workflow": "other.yaml"},
 		"workflow がパス":                      {"workflow": ".github/workflows/graphify.yaml"},
 		"実行の ID が0":                         {"runId": 0},
+		"実行の ID が負":                         {"runId": -1},
 		"実行の ID が文字列":                       {"runId": "42"},
 		"試行が0":                              {"runAttempt": 0},
 		"生成元の commit が短い":                   {"sourceCommit": "abc"},
@@ -128,6 +128,16 @@ func Test_readProvenance(t *testing.T) {
 			require.ErrorIs(t, err, errBadProvenance)
 		})
 	}
+
+	t.Run("同じ欄が2つあれば、後の値が形に合っても落とす", func(t *testing.T) {
+		t.Parallel()
+
+		data, err := json.Marshal(validProv)
+		require.NoError(t, err)
+
+		_, err = readProvenance([]byte(`{"runId":41,` + string(data[1:])))
+		require.ErrorIs(t, err, errBadProvenance)
+	})
 
 	t.Run("後ろに余分な字句があれば落とす", func(t *testing.T) {
 		t.Parallel()
@@ -211,6 +221,21 @@ func Test_provenance_matchRun(t *testing.T) {
 			assert.Contains(t, err.Error(), field)
 		})
 	}
+}
+
+func Test_provenance_matchRun_制御文字(t *testing.T) {
+	t.Parallel()
+
+	t.Run("食い違う値の制御文字を、そのまま出さない", func(t *testing.T) {
+		t.Parallel()
+
+		p := validProv
+		p.Branch = "x\x1b[2J\n"
+		err := p.matchRun(testRepo, "rel/v1.0.0", workflowRun{ID: 42, Attempt: 1, HeadSHA: shaA})
+		require.ErrorIs(t, err, errMismatch)
+		assert.NotContains(t, err.Error(), "\x1b")
+		assert.NotContains(t, err.Error(), "\n")
+	})
 }
 
 func Test_runProvenance(t *testing.T) {

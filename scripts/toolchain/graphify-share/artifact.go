@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -17,9 +18,10 @@ import (
 
 const (
 	graphFile = "graph.json"
-	// graphifyRequirement は、python/graphify.in のうち graphify の要求を持つ行の接頭辞。
-	graphifyRequirement = "graphifyy"
 )
+
+// graphifyRequirementRe は、python/graphify.in のうち graphify の要求を持つ行。名前が続く別のパッケージには当てない。
+var graphifyRequirementRe = regexp.MustCompile(`^graphifyy([^A-Za-z0-9._-]|$)`)
 
 var (
 	errBadGraph    = xerrors.New("❌ graph.json が知識グラフの形ではありません（nodes が空か欠けている、または built_at_commit が40桁の16進でない）")
@@ -46,6 +48,10 @@ func readGraph(data []byte) (string, error) {
 		return "", errBadGraph
 	}
 
+	if err := checkUniqueKeys(data); err != nil {
+		return "", xerrors.Wrap(errBadGraph, err.Error())
+	}
+
 	return g.BuiltAt, nil
 }
 
@@ -60,7 +66,7 @@ func graphifyVersion(path string) (string, error) {
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
-		if !strings.HasPrefix(line, graphifyRequirement) {
+		if !graphifyRequirementRe.MatchString(line) {
 			continue
 		}
 
@@ -92,7 +98,6 @@ type publishOps struct {
 	rename func(oldpath, newpath string) error
 }
 
-// writeSharedWith は writeShared の本体です。
 func writeSharedWith(dir string, graph []byte, p provenance, ops publishOps) (err error) {
 	prov, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -100,6 +105,10 @@ func writeSharedWith(dir string, graph []byte, p provenance, ops publishOps) (er
 	}
 
 	if _, err := checkShared(graph, prov); err != nil {
+		return err
+	}
+
+	if err := checkSourceFiles(graph); err != nil {
 		return err
 	}
 
@@ -236,7 +245,6 @@ func checkShared(graph, prov []byte) (provenance, error) {
 	return p, p.matchGraph(builtAt)
 }
 
-// readShared は、取得した dir の知識グラフと生成元の情報を確かめ、生成元の情報を返します。
 func readShared(dir string) (provenance, error) {
 	graph, err := os.ReadFile(filepath.Join(dir, graphFile)) //nolint:gosec // dir は道具が作った置き場
 	if err != nil {
@@ -251,7 +259,6 @@ func readShared(dir string) (provenance, error) {
 	return checkShared(graph, prov)
 }
 
-// onlyRegularFiles は、dir の直下が通常のファイルだけかを確かめます。
 func onlyRegularFiles(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

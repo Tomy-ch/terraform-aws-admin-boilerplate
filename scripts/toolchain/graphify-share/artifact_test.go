@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -26,12 +27,10 @@ var validProv = provenance{
 	SourceCommit: shaA, GraphCommit: shaA, GraphifyVersion: "0.9.130", GeneratedAt: "2026-12-23T00:00:00Z",
 }
 
-// graphAt は、commit で作ったことにした知識グラフを返します。
 func graphAt(commit string) string {
-	return `{"nodes":[{"id":"usecases/state-backend"}],"links":[],"built_at_commit":"` + commit + `"}`
+	return `{"nodes":[{"id":"usecases/state-backend","source_file":"usecases/state-backend/main.tf"}],"links":[],"built_at_commit":"` + commit + `"}`
 }
 
-// provAt は、validProv の commit の2欄を commit に替えたものを返します。
 func provAt(commit string) provenance {
 	p := validProv
 	p.SourceCommit, p.GraphCommit = commit, commit
@@ -56,6 +55,7 @@ func Test_readGraph(t *testing.T) {
 		"commit が無い":   `{"nodes":[{"id":"a"}]}`,
 		"commit が短い":   `{"nodes":[{"id":"a"}],"built_at_commit":"abc"}`,
 		"JSON でない":     `nodes`,
+		"キーが重なったもの":    `{"nodes":[{"id":"a","id":"b"}],"built_at_commit":"` + shaA + `"}`,
 		"nodes が配列でない": `{"nodes":{}}`,
 	} {
 		t.Run(name+"は落とす", func(t *testing.T) {
@@ -85,6 +85,22 @@ func Test_graphifyVersion(t *testing.T) {
 		got, err := graphifyVersion(write(t, "# 注記\n\n  graphifyy[terraform]==0.9.130  \n"))
 		require.NoError(t, err)
 		assert.Equal(t, "0.9.130", got)
+	})
+
+	t.Run("名前が続くだけの別のパッケージの要求の行は読まない", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := graphifyVersion(write(t, "graphifyy-extra==9.9\ngraphifyy2==9.8\ngraphifyy.x==9.7\ngraphifyy_x==9.6\ngraphifyy==0.9.130\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "0.9.130", got)
+	})
+
+	t.Run("途中で読めなくなったら、要求の行が無いとは言わずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := graphifyVersion(write(t, "#"+strings.Repeat("x", bufio.MaxScanTokenSize)+"\ngraphifyy==0.9.130\n"))
+		require.ErrorIs(t, err, bufio.ErrTooLong)
+		require.NotErrorIs(t, err, errNoPin)
 	})
 
 	t.Run("要求の行が無ければ落とす", func(t *testing.T) {
@@ -125,6 +141,15 @@ func Test_writeShared(t *testing.T) {
 		assert.Equal(t, validProv, got)
 	})
 
+	t.Run("元のファイルの欄を読めない知識グラフなら、どちらのファイルも書かない", func(t *testing.T) {
+		t.Parallel()
+
+		dir := filepath.Join(t.TempDir(), "publish")
+		graph := `{"nodes":[{"id":"a","file":"/work/x/main.tf"}],"built_at_commit":"` + shaA + `"}`
+		require.ErrorIs(t, writeShared(dir, []byte(graph), validProv), errNoSourceFile)
+		assert.NoDirExists(t, dir)
+	})
+
 	t.Run("知識グラフが壊れていれば、どちらのファイルも書かない", func(t *testing.T) {
 		t.Parallel()
 
@@ -147,7 +172,7 @@ func Test_writeShared(t *testing.T) {
 
 		parent := t.TempDir()
 		bad := validProv
-		bad.Branch = "rel/home/x"
+		bad.Branch = "/home/runner/x"
 		require.ErrorIs(t, writeShared(filepath.Join(parent, "publish"), []byte(validGraph), bad), errMachinePath)
 		assert.Empty(t, entryNames(t, parent))
 	})
@@ -313,7 +338,6 @@ func writeSharedIntruded(t *testing.T) {
 	assert.Equal(t, []string{"publish"}, entryNames(t, parent))
 }
 
-// entryNames は、dir の直下の名前を名前の順で返します。
 func entryNames(t *testing.T, dir string) []string {
 	t.Helper()
 
@@ -365,6 +389,13 @@ func Test_readShared(t *testing.T) {
 
 		_, err := readShared(write(t, map[string]string{graphFile: validGraph}))
 		require.ErrorIs(t, err, fs.ErrNotExist)
+	})
+
+	t.Run("知識グラフだけが別の commit なら落とす", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readShared(write(t, map[string]string{graphFile: graphAt(shaB), provenanceFile: string(prov)}))
+		require.ErrorIs(t, err, errMismatch)
 	})
 
 	t.Run("壊れた知識グラフは落とす", func(t *testing.T) {
@@ -427,7 +458,7 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		require.NoError(t, writeShared(target, []byte(`{"nodes":[{"id":"other"}],"built_at_commit":"`+shaA+`"}`), validProv))
+		require.NoError(t, writeShared(target, []byte(`{"nodes":[{"id":"other","source_file":"other.tf"}],"built_at_commit":"`+shaA+`"}`), validProv))
 		require.NoError(t, os.Mkdir(filepath.Join(target, queryCacheDir), 0o750))
 		require.NoError(t, os.WriteFile(filepath.Join(target, queryCacheDir, "last_query_stamp"), []byte("1"), 0o600))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
@@ -509,13 +540,28 @@ func Test_place(t *testing.T) {
 
 		parent := t.TempDir()
 		target := filepath.Join(parent, "7")
-		otherGraph := `{"nodes":[{"id":"other"}],"built_at_commit":"` + shaA + `"}`
+		otherGraph := `{"nodes":[{"id":"other","source_file":"other.tf"}],"built_at_commit":"` + shaA + `"}`
 		require.NoError(t, writeShared(target, []byte(otherGraph), validProv))
 		require.ErrorIs(t, place(staged(t, parent), target), errStale)
 
 		got, err := os.ReadFile(filepath.Join(target, graphFile)) //nolint:gosec // テストの一時ファイル
 		require.NoError(t, err)
 		assert.Equal(t, otherGraph, string(got))
+	})
+
+	t.Run("知識グラフが同じでも生成元の情報だけが違う置き場は使わずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		parent := t.TempDir()
+		target := filepath.Join(parent, "7")
+		other := validProv
+		other.GeneratedAt = "2026-12-22T00:00:00Z"
+		require.NoError(t, writeShared(target, []byte(validGraph), other))
+		require.ErrorIs(t, place(staged(t, parent), target), errStale)
+
+		got, err := readShared(target)
+		require.NoError(t, err)
+		assert.Equal(t, other, got)
 	})
 }
 
