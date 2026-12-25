@@ -113,11 +113,11 @@ func buildCanaryRepo(r runner, env []string, dir, credentials string) (string, e
 	return from, nil
 }
 
-// fakeAWSCredentials は、AWS の検出器が必ず拾う形の偽の資格情報を乱数で作ります。一様な乱数では、検出器がまれに捨てる
-// 値が混じり、canary が走査器の不全と区別できずに落ちます。捨てる条件は2つで、どちらにも当たらない形だけを作ります。
+// fakeAWSCredentials は、AWS の検出器が捨てない形の偽の資格情報を乱数で作ります。捨てられる値が混じると、canary が
+// 走査器の不全と区別できずに落ちます。検出器は、形が合っていても次の値を捨てます。
 //
 //   - trufflehog は、ID が誤検知の語の一覧（大文字と小文字を区別しない4文字以上の語）のどれかを含むと捨てる。ID の乱数の
-//     部分は、英字を2文字ごとに数字で区切る。
+//     部分は、英字を2文字ごとに数字で区切る。固定の4文字を含めて、この形に入る語は一覧に無い（3.100.1 の一覧で照合）。
 //   - trufflehog は ID と secret の、gitleaks は ID のエントロピーが下限に届かないと捨てる。乱数の文字を重ねない。
 func fakeAWSCredentials() string {
 	digits, letters := randomDistinct("234567", 6), randomDistinct("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 10)
@@ -134,7 +134,8 @@ func fakeGitHubToken() string {
 	return fmt.Sprintf("token = %q\n", "gh"+"p_"+randomString("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 36))
 }
 
-// randomDistinct は、alphabet から重ならない n 文字を乱数で選んで並べます。n は alphabet の長さ以下です。
+// randomDistinct は、alphabet から重ならない n 文字を乱数で選んで並べます。alphabet は重複の無い ASCII の文字列、n は 0 から
+// その長さまでです。
 func randomDistinct(alphabet string, n int) string {
 	b, r := []byte(alphabet), make([]byte, n)
 	_, _ = rand.Read(r) // crypto/rand.Read は失敗しない（Go 1.24 以降）。

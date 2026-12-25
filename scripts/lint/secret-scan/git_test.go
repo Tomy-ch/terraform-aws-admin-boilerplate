@@ -247,13 +247,9 @@ func Test_buildCanaryRepo(t *testing.T) {
 func Test_fakeAWSCredentials(t *testing.T) {
 	t.Parallel()
 
-	t.Run("実行ごとに乱数で作る", func(t *testing.T) {
+	t.Run("検出器が捨てる形の値を作らず、ID と secret のどちらも毎回変わる", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEqual(t, fakeAWSCredentials(), fakeAWSCredentials())
-	})
-
-	t.Run("検出器が捨てる形の値を作らない", func(t *testing.T) {
-		t.Parallel()
+		seen := map[string]bool{}
 		re := regexp.MustCompile(`^\[default\]\naws_access_key_id = AK` + `IA([2-7](?:[A-Z]{2}[2-7]){5})\naws_secret_access_key = ([A-Za-z0-9/+]{40})\n$`)
 		for range 2000 {
 			got := fakeAWSCredentials()
@@ -261,6 +257,8 @@ func Test_fakeAWSCredentials(t *testing.T) {
 			require.NotNil(t, m, "英字が3文字以上続くと、誤検知の語を含みうる: %s", got)
 			for _, part := range m[1:] {
 				require.Len(t, uniqueBytes(part), len(part), "文字が重なると、エントロピーの下限を割りうる: %s", part)
+				require.False(t, seen[part], "同じ値を2度作った: %s", part)
+				seen[part] = true
 			}
 		}
 	})
@@ -290,13 +288,23 @@ func Test_randomDistinct(t *testing.T) {
 		assert.ElementsMatch(t, []byte("abcdef"), []byte(randomDistinct("abcdef", 6)))
 	})
 
-	t.Run("どの文字も先頭に出る", func(t *testing.T) {
+	t.Run("n が 0 なら空", func(t *testing.T) {
 		t.Parallel()
-		first := map[byte]bool{}
+		assert.Empty(t, randomDistinct("abc", 0))
+	})
+
+	t.Run("どの文字も、どの位置にも出る", func(t *testing.T) {
+		t.Parallel()
+		at := [3]map[byte]bool{{}, {}, {}}
 		for range 1000 {
-			first[randomDistinct("abcd", 2)[0]] = true
+			got := randomDistinct("abcd", len(at))
+			for i := range at {
+				at[i][got[i]] = true
+			}
 		}
-		assert.Len(t, first, 4)
+		for i := range at {
+			assert.Len(t, at[i], 4, "位置 %d", i)
+		}
 	})
 }
 
