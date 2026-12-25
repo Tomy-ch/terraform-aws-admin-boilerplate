@@ -257,6 +257,14 @@ func Test_stripState_finish(t *testing.T) {
 		assert.Contains(t, err.Error(), "7 行目")
 	})
 
+	t.Run("replace-with の後で replace-end が無ければ ErrUnbalanced で replace-begin の行を名指す", func(t *testing.T) {
+		t.Parallel()
+		s := stripState{replace: replaceAfter, replaceStart: 5}
+		err := s.finish()
+		require.ErrorIs(t, err, ErrUnbalanced)
+		assert.Contains(t, err.Error(), "5 行目の replace-begin が閉じていません")
+	})
+
 	t.Run("begin の区間が閉じていなければ ErrUnbalanced で開いた行を名指す", func(t *testing.T) {
 		t.Parallel()
 		s := stripState{depth: 1, blockStart: 3}
