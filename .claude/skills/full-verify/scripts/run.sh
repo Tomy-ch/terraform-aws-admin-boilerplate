@@ -76,6 +76,14 @@ parallel_on() {
   fi
   (( 10#$n > 1 ))
 }
+# xargs -P は前後の空白・+・先頭のゼロを受け付けないので、並列で回すときは parallel_on が読んだ十進の数そのものにそろえる。
+# xargs が受け付けない大きさ（上限は xargs の実装による）は、warm-up を回す前にここで止める。ワーカーの終了コードは
+# 単位の失敗（1）と上限（99）を含むので、xargs の起動の失敗とは後から見分けられない。
+if parallel_on; then
+  [[ $PARALLEL =~ ^[[:space:]]*[+]?0*([0-9]+)[[:space:]]*$ ]]
+  PARALLEL=${BASH_REMATCH[1]}
+  xargs -P "$PARALLEL" true < /dev/null 2> /dev/null || { echo "--parallel は xargs -P が受け付ける数: $PARALLEL" >&2; exit 2; }
+fi
 
 # ---- パス確定 ---------------------------------------------------------------
 REPO_ROOT="$(pwd)"
@@ -736,7 +744,7 @@ if parallel_on; then
   # 上限検知/CB で STOP_FLAG が立つと以降のワーカーは即 skip するためキューが速やかに枯れる。
   # 進行状況は per-unit 更新だと競合するため、開始時(既出)と終了時のみ更新する。
   export -f process_module run_one mod_id render log have cb_on_fail cb_reset parallel_on
-  export OUT STRUCT REPO_ROOT SRC PROMPTS EFFORT READONLY_TOOLS TIMEOUT_MIN MAX_TURNS \
+  export OUT OUTREL STRUCT REPO_ROOT SRC PROMPTS EFFORT READONLY_TOOLS TIMEOUT_MIN MAX_TURNS \
           BASIS STOP_FLAG PARALLEL LIMIT_WAIT ARCH_DOC \
           LIMIT_RE CB_FILE CB_FAST_SECS CB_THRESHOLD
   printf '%s\n' "${MODULES[@]}" \
