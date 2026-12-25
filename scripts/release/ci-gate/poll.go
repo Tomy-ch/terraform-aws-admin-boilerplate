@@ -224,7 +224,8 @@ func realClock() clock {
 // errTimeout にする。rate limit で待つべき応答なら待ち、一覧が読む間に変わったら問い合わせ直す（どちらも時間切れを数える）。
 // 問い合わせが成功しても残りが rateFloor を切ったら reset まで待つ。最後の判定の表の行を返す。判定が決まらなかった
 // 問い合わせの後と、rate limit で待つ前は、待っている検査を out へ書く（[progress]）。表は最後にだけ書くので、取り消された run でも進み具合が残る。
-func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, ref, deadline time.Time, out io.Writer) ([]row, error) {
+func pollRuns(ctx context.Context, list runsLister, c clock, exps []expectation, q runsQuery, w window, out io.Writer) ([]row, error) {
+	ref, deadline := w.ref, w.deadline
 	var last []row
 	p := progress{w: out}
 	for {
@@ -287,6 +288,11 @@ func (p *progress) report(now, ref time.Time, names []string) {
 		return
 	}
 	p.last, p.at = line, now
+}
+
+// window は、問い合わせの時間の枠。ref は gate の run の作成、deadline は時間切れの時刻。
+type window struct {
+	ref, deadline time.Time
 }
 
 // waitLimited は、rate limit で待つべき応答 limited の分だけ待つ。deadline を越えない。
