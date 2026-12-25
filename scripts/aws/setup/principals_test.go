@@ -548,3 +548,58 @@ func Test_removed(t *testing.T) {
 		assert.Equal(t, 0, removed(nil, map[string]string{"a": "1"}))
 	})
 }
+
+func Test_resolvePrincipalLabels(t *testing.T) {
+	t.Parallel()
+
+	t.Run("label ごとに名前を ID へ解いて置く", func(t *testing.T) {
+		t.Parallel()
+
+		f := principalsWorld(t, "", wantPrincipals)
+		dst := map[string]string{}
+		require.NoError(t, resolvePrincipalLabels(testClient(f), "d-1", true, map[string]string{"operators": "ops"}, dst))
+		assert.Equal(t, map[string]string{"operators": opsID}, dst)
+	})
+
+	t.Run("2つの label が同じ ID を指せば errPrincipalSpec を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := principalsWorld(t, "", wantPrincipals)
+		err := resolvePrincipalLabels(testClient(f), "d-1", true, map[string]string{"a": "ops", "b": "ops"}, map[string]string{})
+		require.ErrorIs(t, err, errPrincipalSpec)
+	})
+
+	t.Run("名前が見つからなければ errPrecondition を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := principalsWorld(t, "", wantPrincipals)
+		f.responses[getOpsGroupID] = fail(t, "An error occurred (ResourceNotFoundException) when calling the GetGroupId operation: not found")
+		err := resolvePrincipalLabels(testClient(f), "d-1", true, map[string]string{"operators": "ops"}, map[string]string{})
+		require.ErrorIs(t, err, errPrecondition)
+	})
+}
+
+func Test_parsePrincipalInputs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("user と group の label から名前への対応を返す", func(t *testing.T) {
+		t.Parallel()
+
+		users, groups, err := parsePrincipalInputs(principalsOptions("owner=alice", "operators=ops"))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"owner": "alice"}, users)
+		assert.Equal(t, map[string]string{"operators": "ops"}, groups)
+	})
+
+	for name, tc := range map[string][2]string{
+		"user の label が無ければ":              {"", "operators=ops"},
+		"同じ label が user と group の両方に在れば": {"owner=alice", "owner=ops"},
+	} {
+		t.Run(name+"、errPrincipalSpec を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parsePrincipalInputs(principalsOptions(tc[0], tc[1]))
+			require.ErrorIs(t, err, errPrincipalSpec)
+		})
+	}
+}

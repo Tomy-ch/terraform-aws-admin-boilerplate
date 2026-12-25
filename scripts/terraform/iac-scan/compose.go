@@ -23,6 +23,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// createFailedFormat は、ディレクトリやファイルを作れなかった誤りの書式です。
+const createFailedFormat = "%s の作成: %v"
+
 // composeService は、生成する compose.yaml の唯一の service です。
 const composeService = "scan"
 
@@ -167,7 +170,7 @@ func runImage(dir, image string, t imageTool, r runner, log io.Writer) (rc int, 
 		return 0, err
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "out"), 0o750); err != nil {
-		return 0, xerrors.Wrapf(errOutput, "%s の作成: %v", filepath.Join(dir, "out"), err)
+		return 0, xerrors.Wrapf(errOutput, createFailedFormat, filepath.Join(dir, "out"), err)
 	}
 	code, err := runStep(stepCopyOut)
 	if err != nil {
@@ -247,7 +250,7 @@ func prepareWork(base, work string) (string, error) {
 		return "", xerrors.Wrapf(errInput, "%s の作り直し: %v", dir, err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "work", "src"), 0o750); err != nil {
-		return "", xerrors.Wrapf(errInput, "%s の作成: %v", dir, err)
+		return "", xerrors.Wrapf(errInput, createFailedFormat, dir, err)
 	}
 
 	return dir, nil
@@ -289,7 +292,7 @@ func runCanary(name, base, work, fixture, image string, t imageTool, r runner, l
 
 func writeText(p, body string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
-		return xerrors.Wrapf(errInput, "%s の作成: %v", filepath.Dir(p), err)
+		return xerrors.Wrapf(errInput, createFailedFormat, filepath.Dir(p), err)
 	}
 	if err := atomicwrite.Apply(map[string]string{p: body}, 0o600); err != nil {
 		return xerrors.Wrapf(errInput, "%s の書き込み: %v", p, err)

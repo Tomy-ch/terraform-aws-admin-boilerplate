@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1363,43 +1365,14 @@ func Test_ec2KeyAbsent(t *testing.T) {
 func Test_judgeEc2Summary(t *testing.T) {
 	t.Parallel()
 
-	judge := func(t *testing.T, src string, expected int) (string, error) {
-		t.Helper()
+	imdsPaths := []string{ec2TokensPath, ec2HopPath, ec2EnforcedPath}
 
-		var out bytes.Buffer
-		r := newReport(&out, "t")
-		judgeEc2Summary(r, &out, ec2SummaryOf(t, src), ec2Want, expected)
-
-		return out.String(), r.result()
-	}
-
-	const (
-		serial  = "serial_console_access"
-		imds    = "instance_metadata_defaults"
-		hop     = imds + ".http_put_response_hop_limit"
-		tokens  = imds + ".http_tokens"
-		enforce = imds + ".http_tokens_enforced"
-	)
-
-	imdsPaths := []string{tokens, hop, enforce}
-
-	const enforcedSkipped = "  判定しない（report の要約が instance_metadata_defaults の HttpTokensEnforced を返さない。付けた後の値は ec2-defaults-check が直に読む）: " + enforce
-
-	replacedAttr := func(name, attr string) []string {
-		attrs := ec2GoodAttrs()
-		for i, kv := range ec2Good {
-			if kv[0] == name {
-				attrs[i] = attr
-			}
-		}
-
-		return attrs
-	}
+	const enforcedSkipped = "  判定しない（report の要約が instance_metadata_defaults の HttpTokensEnforced を返さない。付けた後の値は ec2-defaults-check が直に読む）: " + ec2EnforcedPath
 
 	t.Run("実測の要約では、値の違う snapshot と、既定の無い IMDS の3項目が ❌ で、ec2-defaults の属性でない3つを判定しない", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, ec2SummaryJSON(1, 0, ec2AttrsOf(1, ec2Measured)...), 1)
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2AttrsOf(1, ec2Measured)...), 1)
 		require.ErrorIs(t, err, errNG)
 
 		lines := strings.Split(out, "\n")
@@ -1436,35 +1409,35 @@ func Test_judgeEc2Summary(t *testing.T) {
 	})
 
 	imdsWith := func(value string) string {
-		return ec2SummaryJSON(1, 0, replacedAttr(imds, ec2AttrOf(1, imds, value, 0, 0, 0))...)
+		return ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2AttrOf(1, ec2IMDSAttr, value, 0, 0, 0))...)
 	}
 
 	t.Run("付けた後の実測の要約（HttpTokensEnforced の無い IMDS）では、その項目だけを判定せず、❌ を出さない", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, imdsWith(`{"HttpTokens":"required","HttpPutResponseHopLimit":2}`), 1)
+		out, err := judgeEc2SummaryOf(t, imdsWith(`{"HttpTokens":"required","HttpPutResponseHopLimit":2}`), 1)
 		require.NoError(t, err)
 		assert.Contains(t, strings.Split(out, "\n"), enforcedSkipped)
-		assert.NotContains(t, out, enforce+" の最も多い値")
-		assert.Contains(t, out, "✅ "+enforce+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
+		assert.NotContains(t, out, ec2EnforcedPath+" の最も多い値")
+		assert.Contains(t, out, "✅ "+ec2EnforcedPath+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
 		assert.NotContains(t, out, "❌")
 	})
 
 	t.Run("HttpTokensEnforced の無い要約でも、揃いの行は判定し、揃っていなければ ❌", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, ec2SummaryJSON(1, 0, replacedAttr(imds, ec2AttrOf(1, imds, `{"HttpTokens":"required","HttpPutResponseHopLimit":2}`, 1, 0, 0))...), 1)
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2AttrOf(1, ec2IMDSAttr, `{"HttpTokens":"required","HttpPutResponseHopLimit":2}`, 1, 0, 0))...), 1)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, strings.Split(out, "\n"), enforcedSkipped)
-		assert.Contains(t, out, "❌ "+enforce+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
+		assert.Contains(t, out, "❌ "+ec2EnforcedPath+" の値が、どのアカウントとリージョンでも最も多い値と揃っている")
 	})
 
 	t.Run("HttpTokensEnforced が要約に在って値が違えば ❌ で、判定しない行を出さない", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, imdsWith(`{"HttpTokens":"required","HttpPutResponseHopLimit":2,"HttpTokensEnforced":"disabled"}`), 1)
+		out, err := judgeEc2SummaryOf(t, imdsWith(`{"HttpTokens":"required","HttpPutResponseHopLimit":2,"HttpTokensEnforced":"disabled"}`), 1)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, `❌ `+enforce+` の最も多い値が "enabled" である（"disabled"）`)
+		assert.Contains(t, out, `❌ `+ec2EnforcedPath+` の最も多い値が "enabled" である（"disabled"）`)
 		assert.NotContains(t, out, "report の要約が")
 		assert.Equal(t, 1, strings.Count(out, "❌ "))
 	})
@@ -1472,13 +1445,13 @@ func Test_judgeEc2Summary(t *testing.T) {
 	t.Run("ほかの項目は、key が無ければ ❌ のまま", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, imdsWith(`{"HttpPutResponseHopLimit":2,"HttpTokensEnforced":"enabled"}`), 1)
+		out, err := judgeEc2SummaryOf(t, imdsWith(`{"HttpPutResponseHopLimit":2,"HttpTokensEnforced":"enabled"}`), 1)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ "+tokens+" の最も多い値の instance_metadata_defaults に HttpTokens が無い（アカウントの既定が無い。付けると値が置かれる）")
+		assert.Contains(t, out, "❌ "+ec2TokensPath+" の最も多い値の instance_metadata_defaults に HttpTokens が無い（アカウントの既定が無い。付けると値が置かれる）")
 		assert.NotContains(t, out, "report の要約が")
 		assert.Equal(t, 1, strings.Count(out, "❌ "))
 
-		out, err = judge(t, ec2SummaryJSON(1, 0, replacedAttr(serial, ec2AttrOf(1, serial, `{}`, 0, 0, 0))...), 1)
+		out, err = judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2SerialAttr, ec2AttrOf(1, ec2SerialAttr, `{}`, 0, 0, 0))...), 1)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ serial_console_access.status の最も多い値の serial_console_access に SerialConsoleAccessEnabled が無い")
 		assert.NotContains(t, out, "report の要約が")
@@ -1487,56 +1460,30 @@ func Test_judgeEc2Summary(t *testing.T) {
 	t.Run("HttpTokensEnforced の項目でも、object として読めない値は判定しない行にせず ❌", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, imdsWith(`null`), 1)
+		out, err := judgeEc2SummaryOf(t, imdsWith(`null`), 1)
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ "+enforce+"（instance_metadata_defaults）の最も多い値を JSON の object として読めない（null）")
+		assert.Contains(t, out, "❌ "+ec2EnforcedPath+"（instance_metadata_defaults）の最も多い値を JSON の object として読めない（null）")
 		assert.NotContains(t, out, "report の要約が")
 	})
 
 	t.Run("期待値がすべて揃えば ✅ だけで、ec2-defaults の属性でない属性は判定しないと出す", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, ec2SummaryJSON(3, 0, append(ec2GoodAttrsOf(3), ec2AttrOf(1, "vpc_block_public_access", `{"InternetGatewayBlockMode":"off"}`, 2, 2))...), 3)
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(3, 0, append(ec2GoodAttrsOf(3), ec2AttrOf(1, "vpc_block_public_access", `{"InternetGatewayBlockMode":"off"}`, 2, 2))...), 3)
 		require.NoError(t, err)
 		assert.Contains(t, out, `判定しない（ec2-defaults が値を課さない属性）: vpc_block_public_access = {"InternetGatewayBlockMode":"off"}`)
 		assert.NotContains(t, out, "❌")
-		assert.NotContains(t, out, "判定しない（ec2-defaults が値を課さない属性）: "+imds)
+		assert.NotContains(t, out, "判定しない（ec2-defaults が値を課さない属性）: "+ec2IMDSAttr)
 	})
 
-	replaced := func(name, attr string) []string {
-		attrs := ec2GoodAttrs()
-		for i, kv := range ec2Good {
-			if kv[0] == name {
-				attrs[i] = attr
-			}
-		}
+	runJudgeEc2SummaryShapeCases(t, imdsPaths)
+}
 
-		return attrs
-	}
-
-	without := func(name string) []string {
-		var attrs []string
-
-		for i, kv := range ec2Good {
-			if kv[0] != name {
-				attrs = append(attrs, ec2GoodAttrs()[i])
-			}
-		}
-
-		return attrs
-	}
+// runJudgeEc2SummaryShapeCases は、judgeEc2Summary の、属性の欠け・重なり・揃い・アカウントとリージョンの数の場合を確かめる。imdsPaths は、IMDS の属性の項目の path。
+func runJudgeEc2SummaryShapeCases(t *testing.T, imdsPaths []string) {
+	t.Helper()
 
 	imdsGood := `{"HttpTokens":"required","HttpPutResponseHopLimit":2,"HttpTokensEnforced":"enabled"}`
-
-	// 項目ごとの行は、IMDS の属性の揃いの ❌ が3項目のすべてに出ることを確かめる。
-	imdsRows := func(suffix string) []string {
-		out := make([]string, 0, len(imdsPaths))
-		for _, p := range imdsPaths {
-			out = append(out, "❌ "+p+suffix)
-		}
-
-		return out
-	}
 
 	bad := map[string]struct {
 		src      string
@@ -1551,29 +1498,29 @@ func Test_judgeEc2Summary(t *testing.T) {
 		"取れなかったアカウントの数が無い": {`{"NumberOfAccounts":1,"AttributeSummaries":[` + strings.Join(ec2GoodAttrs(), ",") + `]}`, 1, []string{"❌ 属性を取れなかったアカウントが無い"}, 1},
 		"属性が1つも無い":         {ec2SummaryJSON(1, 0), 1, []string{"❌ 要約に属性が1つも無い"}, 1 + len(ec2Want)},
 		"続きを残す":            {`{"NumberOfAccounts":1,"NumberOfFailedAccounts":0,"NextToken":"n","AttributeSummaries":[` + strings.Join(ec2GoodAttrs(), ",") + `]}`, 1, []string{"❌ 要約が続き"}, 1},
-		"項目が1つの属性が無い":      {ec2SummaryJSON(1, 0, without(serial)...), 1, []string{"❌ serial_console_access.status（serial_console_access）が要約に見つからない"}, 1},
-		"項目が3つの属性が無い":      {ec2SummaryJSON(1, 0, without(imds)...), 1, imdsRows("（" + imds + "）が要約に見つからない"), 3},
+		"項目が1つの属性が無い":      {ec2SummaryJSON(1, 0, ec2GoodAttrsWithout(ec2SerialAttr)...), 1, []string{"❌ serial_console_access.status（serial_console_access）が要約に見つからない"}, 1},
+		"項目が3つの属性が無い":      {ec2SummaryJSON(1, 0, ec2GoodAttrsWithout(ec2IMDSAttr)...), 1, ec2NGRows(imdsPaths, "（"+ec2IMDSAttr+"）が要約に見つからない"), 3},
 		"同じ属性が2つ在る": {
-			ec2SummaryJSON(1, 0, append(ec2GoodAttrs(), ec2Attr(imds, imdsGood, 0, 0))...), 1, imdsRows("（" + imds + "）が要約に2つ以上在る"), 3,
+			ec2SummaryJSON(1, 0, append(ec2GoodAttrs(), ec2Attr(ec2IMDSAttr, imdsGood, 0, 0))...), 1, ec2NGRows(imdsPaths, "（"+ec2IMDSAttr+"）が要約に2つ以上在る"), 3,
 		},
 		"最も多い値が違う": {
-			ec2SummaryJSON(1, 0, replaced(imds, ec2Attr(imds, `{"HttpTokens":"required","HttpPutResponseHopLimit":1,"HttpTokensEnforced":"enabled"}`, 0, 0))...), 1,
-			[]string{"❌ " + hop + " の最も多い値が 2 である（1）"}, 1,
+			ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2Attr(ec2IMDSAttr, `{"HttpTokens":"required","HttpPutResponseHopLimit":1,"HttpTokensEnforced":"enabled"}`, 0, 0))...), 1,
+			[]string{"❌ " + ec2HopPath + " の最も多い値が 2 である（1）"}, 1,
 		},
 		"最も多い値が object でない": {
-			ec2SummaryJSON(1, 0, replaced(imds, ec2Attr(imds, `[]`, 0, 0))...), 1, imdsRows("（" + imds + "）の最も多い値を JSON の object として読めない（[]）"), 3,
+			ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2Attr(ec2IMDSAttr, `[]`, 0, 0))...), 1, ec2NGRows(imdsPaths, "（"+ec2IMDSAttr+"）の最も多い値を JSON の object として読めない（[]）"), 3,
 		},
-		"揃わないアカウントが在る":   {ec2SummaryJSON(1, 0, replaced(imds, ec2Attr(imds, imdsGood, 1, 0))...), 1, imdsRows(" の値が"), 3},
-		"揃わないリージョンが在る":   {ec2SummaryJSON(1, 0, replaced(imds, ec2Attr(imds, imdsGood, 0, 0, 1))...), 1, imdsRows(" の値が"), 3},
-		"リージョンごとの要約が無い":  {ec2SummaryJSON(1, 0, replaced(imds, ec2Attr(imds, imdsGood, 0))...), 1, imdsRows(" の値が"), 3},
-		"揃わないアカウントの数が無い": {ec2SummaryJSON(1, 0, replaced(serial, `{"AttributeName":"`+serial+`","MostFrequentValue":"{\"SerialConsoleAccessEnabled\":false}","RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`)...), 1, []string{"❌ serial_console_access.status の値が"}, 1},
+		"揃わないアカウントが在る":   {ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2Attr(ec2IMDSAttr, imdsGood, 1, 0))...), 1, ec2NGRows(imdsPaths, " の値が"), 3},
+		"揃わないリージョンが在る":   {ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2Attr(ec2IMDSAttr, imdsGood, 0, 0, 1))...), 1, ec2NGRows(imdsPaths, " の値が"), 3},
+		"リージョンごとの要約が無い":  {ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2IMDSAttr, ec2Attr(ec2IMDSAttr, imdsGood, 0))...), 1, ec2NGRows(imdsPaths, " の値が"), 3},
+		"揃わないアカウントの数が無い": {ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2SerialAttr, `{"AttributeName":"`+ec2SerialAttr+`","MostFrequentValue":"{\"SerialConsoleAccessEnabled\":false}","RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`)...), 1, []string{"❌ serial_console_access.status の値が"}, 1},
 	}
 
 	for name, tc := range bad {
 		t.Run(name+"なら ❌", func(t *testing.T) {
 			t.Parallel()
 
-			out, err := judge(t, tc.src, tc.expected)
+			out, err := judgeEc2SummaryOf(t, tc.src, tc.expected)
 			require.ErrorIs(t, err, errNG)
 
 			for _, row := range tc.rows {
@@ -1587,7 +1534,7 @@ func Test_judgeEc2Summary(t *testing.T) {
 	t.Run("期待値がすべて揃えば、✅ は期待値の項目ごとに2つと要約の3つ", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := judge(t, ec2SummaryJSON(1, 0, ec2GoodAttrs()...), 1)
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrs()...), 1)
 		require.NoError(t, err)
 		assert.Equal(t, 3+2*len(ec2Want), strings.Count(out, "✅ "))
 
@@ -1611,8 +1558,8 @@ func Test_judgeEc2Summary(t *testing.T) {
 	t.Run("リージョンの揃わないアカウントの数が無ければ ❌", func(t *testing.T) {
 		t.Parallel()
 
-		attr := `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1}]}`
-		out, err := judge(t, ec2SummaryJSON(1, 0, replaced(serial, attr)...), 1)
+		attr := `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1}]}`
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2SerialAttr, attr)...), 1)
 		require.ErrorIs(t, err, errNG)
 		assert.Equal(t, 1, strings.Count(out, "❌ "))
 		assert.Contains(t, out, "❌ serial_console_access.status の値が")
@@ -1621,25 +1568,25 @@ func Test_judgeEc2Summary(t *testing.T) {
 	t.Run("リージョンの名前が無ければ ❌", func(t *testing.T) {
 		t.Parallel()
 
-		attr := `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`
-		out, err := judge(t, ec2SummaryJSON(1, 0, replaced(serial, attr)...), 1)
+		attr := `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`
+		out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2SerialAttr, attr)...), 1)
 		require.ErrorIs(t, err, errNG)
 		assert.Equal(t, 1, strings.Count(out, "❌ "))
 		assert.Contains(t, out, "❌ serial_console_access.status の値が")
 	})
 
 	for name, attr := range map[string]string{
-		"リージョンの揃うアカウントの数が無い":           `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`,
-		"リージョンの揃うアカウントの数がアカウントの数より少ない": `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":0,"NumberOfUnmatchedAccounts":0}]}`,
-		"リージョンの揃うアカウントの数がアカウントの数より多い":  `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":2,"NumberOfUnmatchedAccounts":0}]}`,
-		"2つのリージョンの1つだけが揃わない":           `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0},{"RegionName":"s","NumberOfMatchedAccounts":0,"NumberOfUnmatchedAccounts":1}]}`,
-		"属性の揃わないアカウントの数だけが無い":          `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`,
-		"属性の揃わないアカウントの数だけが0でない":        `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":1,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`,
+		"リージョンの揃うアカウントの数が無い":           `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`,
+		"リージョンの揃うアカウントの数がアカウントの数より少ない": `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":0,"NumberOfUnmatchedAccounts":0}]}`,
+		"リージョンの揃うアカウントの数がアカウントの数より多い":  `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":2,"NumberOfUnmatchedAccounts":0}]}`,
+		"2つのリージョンの1つだけが揃わない":           `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0},{"RegionName":"s","NumberOfMatchedAccounts":0,"NumberOfUnmatchedAccounts":1}]}`,
+		"属性の揃わないアカウントの数だけが無い":          `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`,
+		"属性の揃わないアカウントの数だけが0でない":        `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":1,"RegionalSummaries":[{"RegionName":"r","NumberOfMatchedAccounts":1,"NumberOfUnmatchedAccounts":0}]}`,
 	} {
 		t.Run(name+"なら、その属性の項目が ❌", func(t *testing.T) {
 			t.Parallel()
 
-			out, err := judge(t, ec2SummaryJSON(1, 0, replaced(serial, attr)...), 1)
+			out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(1, 0, ec2GoodAttrsReplaced(ec2SerialAttr, attr)...), 1)
 			require.ErrorIs(t, err, errNG)
 			assert.Equal(t, 1, strings.Count(out, "❌ "))
 			assert.Contains(t, out, "❌ serial_console_access.status の値が")
@@ -1647,20 +1594,13 @@ func Test_judgeEc2Summary(t *testing.T) {
 	}
 
 	for name, attr := range map[string]string{
-		"揃うアカウントの数がアカウントの数より少ない": ec2AttrOf(2, serial, `{"SerialConsoleAccessEnabled":false}`, 0, 0),
-		"揃うアカウントの数が無い":           `{"AttributeName":"` + serial + `",` + serialValue + `,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`,
+		"揃うアカウントの数がアカウントの数より少ない": ec2AttrOf(2, ec2SerialAttr, `{"SerialConsoleAccessEnabled":false}`, 0, 0),
+		"揃うアカウントの数が無い":           `{"AttributeName":"` + ec2SerialAttr + `",` + serialValue + `,"NumberOfUnmatchedAccounts":0,"RegionalSummaries":[{"RegionName":"r","NumberOfUnmatchedAccounts":0}]}`,
 	} {
 		t.Run(name+"なら ❌", func(t *testing.T) {
 			t.Parallel()
 
-			attrs := ec2GoodAttrsOf(3)
-			for i, kv := range ec2Good {
-				if kv[0] == serial {
-					attrs[i] = attr
-				}
-			}
-
-			out, err := judge(t, ec2SummaryJSON(3, 0, attrs...), 3)
+			out, err := judgeEc2SummaryOf(t, ec2SummaryJSON(3, 0, ec2AttrsReplaced(ec2GoodAttrsOf(3), ec2SerialAttr, attr)...), 3)
 			require.ErrorIs(t, err, errNG)
 			assert.Equal(t, 1, strings.Count(out, "❌ "))
 			assert.Contains(t, out, "❌ serial_console_access.status の値が")
@@ -2018,4 +1958,142 @@ func Test_cancelEc2Report(t *testing.T) {
 		assert.Equal(t, []string{ec2CancelWrite, otherCancel}, f.writes())
 		assert.NotContains(t, f.joined(), bothAfter)
 	})
+}
+
+func Test_addEc2PolicyItems(t *testing.T) {
+	t.Parallel()
+
+	assign := func(v string) cty.Value {
+		return cty.ObjectVal(map[string]cty.Value{"@@assign": cty.StringVal(v)})
+	}
+
+	t.Run("項目ごとの @@assign の値を <属性>.<項目> で足す", func(t *testing.T) {
+		t.Parallel()
+
+		out := map[string]string{}
+		require.True(t, addEc2PolicyItems(out, "serial_console_access", cty.ObjectVal(map[string]cty.Value{"status": assign("disabled")})))
+		assert.Equal(t, map[string]string{"serial_console_access.status": "disabled"}, out)
+	})
+
+	for name, items := range map[string]cty.Value{
+		"object でなければ":         cty.StringVal("x"),
+		"空の object なら":         cty.EmptyObjectVal,
+		"項目が object でなければ":     cty.ObjectVal(map[string]cty.Value{"status": cty.StringVal("x")}),
+		"項目が @@assign を持たなければ": cty.ObjectVal(map[string]cty.Value{"status": cty.ObjectVal(map[string]cty.Value{"other": cty.StringVal("x")})}),
+		"@@assign が空の文字列なら":    cty.ObjectVal(map[string]cty.Value{"status": assign("")}),
+		"@@assign が文字列でなければ":   cty.ObjectVal(map[string]cty.Value{"status": cty.ObjectVal(map[string]cty.Value{"@@assign": cty.True})}),
+	} {
+		t.Run(name+"、false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, addEc2PolicyItems(map[string]string{}, "a", items))
+		})
+	}
+}
+
+func Test_judgeEc2SummaryItem(t *testing.T) {
+	t.Parallel()
+
+	e := ec2Expectation{attribute: "serial_console_access", key: "SerialConsoleAccessEnabled", value: "false"}
+	summary := func(t *testing.T, raw string) ec2AttributeSummary {
+		t.Helper()
+
+		var a ec2AttributeSummary
+		require.NoError(t, json.Unmarshal([]byte(raw), &a))
+
+		return a
+	}
+
+	judge := func(got []ec2AttributeSummary) (string, int) {
+		var out bytes.Buffer
+
+		r := newReport(&out, "t")
+		judgeEc2SummaryItem(r, &out, "serial_console_access.status", e, got, 1)
+
+		return out.String(), r.ngs
+	}
+
+	t.Run("値が期待どおりで、どのアカウントとリージョンでも揃っていれば ✅ にする", func(t *testing.T) {
+		t.Parallel()
+
+		out, ngs := judge([]ec2AttributeSummary{summary(t, ec2AttrOf(1, e.attribute, `{"SerialConsoleAccessEnabled":false}`, 0, 0, 0))})
+		assert.Zero(t, ngs)
+		assert.Equal(t, 2, strings.Count(out, "✅"))
+	})
+
+	t.Run("要約に無ければ、見つからないとして ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		out, ngs := judge(nil)
+		assert.Equal(t, 1, ngs)
+		assert.Contains(t, out, "serial_console_access.status（serial_console_access）が要約に見つからない")
+	})
+
+	t.Run("要約に2つ以上在れば ❌ にする", func(t *testing.T) {
+		t.Parallel()
+
+		a := summary(t, ec2AttrOf(1, e.attribute, `{"SerialConsoleAccessEnabled":false}`, 0, 0, 0))
+		out, ngs := judge([]ec2AttributeSummary{a, a})
+		assert.Equal(t, 1, ngs)
+		assert.Contains(t, out, "が要約に2つ以上在る")
+	})
+}
+
+// ec2SerialAttr と ec2IMDSAttr は、要約の属性の名前。ec2HopPath は、IMDS の属性の hop limit の項目の path。
+const (
+	ec2SerialAttr = "serial_console_access"
+	ec2IMDSAttr   = "instance_metadata_defaults"
+	ec2HopPath    = ec2IMDSAttr + ".http_put_response_hop_limit"
+)
+
+// judgeEc2SummaryOf は、要約 src を ec2Want と expected のアカウントの数で judgeEc2Summary に通し、出力と結果を返す。
+func judgeEc2SummaryOf(t *testing.T, src string, expected int) (string, error) {
+	t.Helper()
+
+	var out bytes.Buffer
+	r := newReport(&out, "t")
+	judgeEc2Summary(r, &out, ec2SummaryOf(t, src), ec2Want, expected)
+
+	return out.String(), r.result()
+}
+
+// ec2AttrsReplaced は、attrs のうち ec2Good で名前が name の位置の属性を attr に替えた写し。
+func ec2AttrsReplaced(attrs []string, name, attr string) []string {
+	out := slices.Clone(attrs)
+
+	for i, kv := range ec2Good {
+		if kv[0] == name {
+			out[i] = attr
+		}
+	}
+
+	return out
+}
+
+// ec2GoodAttrsReplaced は、ec2GoodAttrs の名前が name の属性を attr に替えた並び。
+func ec2GoodAttrsReplaced(name, attr string) []string {
+	return ec2AttrsReplaced(ec2GoodAttrs(), name, attr)
+}
+
+// ec2GoodAttrsWithout は、ec2GoodAttrs から名前が name の属性を除いた並び。
+func ec2GoodAttrsWithout(name string) []string {
+	var attrs []string
+
+	for i, kv := range ec2Good {
+		if kv[0] != name {
+			attrs = append(attrs, ec2GoodAttrs()[i])
+		}
+	}
+
+	return attrs
+}
+
+// ec2NGRows は、paths の項目ごとの「❌ <path><suffix>」の行。IMDS の属性の揃いの ❌ が、その項目のすべてに出ることを確かめる。
+func ec2NGRows(paths []string, suffix string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, "❌ "+p+suffix)
+	}
+
+	return out
 }

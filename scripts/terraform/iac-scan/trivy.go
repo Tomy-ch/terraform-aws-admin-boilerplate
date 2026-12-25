@@ -59,7 +59,7 @@ func runTrivyConfig(args []string, stdout, log io.Writer, r runner) error {
 		return err
 	}
 	if err := os.MkdirAll(tmp, 0o750); err != nil {
-		return xerrors.Wrapf(errInput, "%s の作成: %v", tmp, err)
+		return xerrors.Wrapf(errInput, createFailedFormat, tmp, err)
 	}
 
 	canary, cleanupCanary, err := workdir.Temp(tmp, "trivy-config-canary.")
@@ -129,11 +129,7 @@ func judgeTrivyTargets(raw []byte, roots []string) error {
 		case "dockerfile":
 			dockerfiles++
 		case "terraform":
-			for _, root := range roots {
-				if res.Target == root || strings.HasPrefix(res.Target, root+"/") {
-					counts[root]++
-				}
-			}
+			countTargetRoots(counts, res.Target, roots)
 		}
 	}
 	for _, root := range roots {
@@ -146,6 +142,15 @@ func judgeTrivyTargets(raw []byte, roots []string) error {
 	}
 
 	return nil
+}
+
+// countTargetRoots は、target が roots のうち下に置く（同じか、その下のパスである）root ごとに counts を1つ増やします。
+func countTargetRoots(counts map[string]int, target string, roots []string) {
+	for _, root := range roots {
+		if target == root || strings.HasPrefix(target, root+"/") {
+			counts[root]++
+		}
+	}
 }
 
 // writeTrivyReport は、本走査の json を stdout へ書きます。convertStep が空でなければ、tmp の下の一時のディレクトリに

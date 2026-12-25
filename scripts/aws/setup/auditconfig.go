@@ -175,7 +175,18 @@ func (s deliveryStatement) account(landingARN string) (string, bool) {
 		return "", false
 	}
 
-	var sourceAccounts []string
+	sourceAccounts, ok := s.sourceAccounts()
+	if !ok {
+		return "", false
+	}
+
+	return id, slices.Equal(sourceAccounts, []string{id})
+}
+
+// sourceAccounts は、Condition の aws:SourceAccount（key の大小文字を問わない）の値を集める。StringEquals の外に在るか、
+// 値が1つの文字列でなければ ok は false。
+func (s deliveryStatement) sourceAccounts() ([]string, bool) {
+	var out []string
 
 	for operator, keys := range s.Condition {
 		for key, raw := range keys {
@@ -185,14 +196,14 @@ func (s deliveryStatement) account(landingARN string) (string, bool) {
 
 			v, ok := oneString(raw)
 			if !ok || operator != "StringEquals" {
-				return "", false
+				return nil, false
 			}
 
-			sourceAccounts = append(sourceAccounts, v)
+			out = append(out, v)
 		}
 	}
 
-	return id, slices.Equal(sourceAccounts, []string{id})
+	return out, true
 }
 
 // checkConfigSourcePolicy は、受けの Bucket の Bucket Policy の配信の文（deliveryStatement.delivers）が、宣言の配信元
@@ -203,7 +214,7 @@ func checkConfigSourcePolicy(c *client, r *report, w io.Writer, v auditVault, so
 		Policy string `json:"Policy"`
 	}
 
-	if err := c.read(&resp, "s3api", "get-bucket-policy", "--bucket", v.landing); err != nil {
+	if err := c.read(&resp, "s3api", "get-bucket-policy", flagBucket, v.landing); err != nil {
 		return false, quietAWS("s3api get-bucket-policy", err)
 	}
 
@@ -215,23 +226,52 @@ func checkConfigSourcePolicy(c *client, r *report, w io.Writer, v auditVault, so
 		return false, xerrors.Wrap(errAWSResponse, "s3api get-bucket-policy: Statement の配列を読めません")
 	}
 
-	delivered := map[string]int{}
-	statements, malformed := 0, 0
+	delivered, statements, malformed := countDeliveries(doc.Statement, v.landingARN)
+	missing, undeclared := deliveryGaps(sources, delivered)
 
-	for _, s := range doc.Statement {
+	matched := len(missing) == 0 && undeclared == 0 && statements == len(sources)
+	r.check(matched, fmt.Sprintf("宣言の配信元と、受けの Bucket の Bucket Policy の配信の文の配信元（Sid・Resource・aws:SourceAccount）が一致する（宣言 %d、Bucket Policy %d）", len(sources), statements))
+
+	if len(missing) > 0 {
+		fmt.Fprintf(w, "  Bucket Policy に配信の文が無い配信元: %s\n", strings.Join(missing, "・"))
+	}
+
+	if undeclared > 0 {
+		fmt.Fprintf(w, "  宣言に無いアカウントの配信の文: %d 件\n", undeclared)
+	}
+
+	if malformed > 0 {
+		fmt.Fprintf(w, "  配信の文の形でない、object の書き込みを許す文か配信の Sid の文（Sid・Effect・principal・Action・Resource・aws:SourceAccount のどれかが違う）: %d 件\n", malformed)
+	}
+
+	return matched, nil
+}
+
+// countDeliveries は、配信の文（deliveryStatement.delivers）を数え、配信元のアカウントごとの文の数と、配信の文の数と、
+// そのうち1つのアカウントの配信の文の形でない文の数を返す。
+func countDeliveries(statements []deliveryStatement, landingARN string) (map[string]int, int, int) {
+	delivered := map[string]int{}
+	count, malformed := 0, 0
+
+	for _, s := range statements {
 		if !s.delivers() {
 			continue
 		}
 
-		statements++
+		count++
 
-		if id, ok := s.account(v.landingARN); ok {
+		if id, ok := s.account(landingARN); ok {
 			delivered[id]++
 		} else {
 			malformed++
 		}
 	}
 
+	return delivered, count, malformed
+}
+
+// deliveryGaps は、配信の文の無い宣言の配信元の env（宣言の順）と、宣言に無いアカウントの数を返す。
+func deliveryGaps(sources []configSource, delivered map[string]int) ([]string, int) {
 	var missing []string
 
 	declared := map[string]bool{}
@@ -252,22 +292,7 @@ func checkConfigSourcePolicy(c *client, r *report, w io.Writer, v auditVault, so
 		}
 	}
 
-	matched := len(missing) == 0 && undeclared == 0 && statements == len(sources)
-	r.check(matched, fmt.Sprintf("宣言の配信元と、受けの Bucket の Bucket Policy の配信の文の配信元（Sid・Resource・aws:SourceAccount）が一致する（宣言 %d、Bucket Policy %d）", len(sources), statements))
-
-	if len(missing) > 0 {
-		fmt.Fprintf(w, "  Bucket Policy に配信の文が無い配信元: %s\n", strings.Join(missing, "・"))
-	}
-
-	if undeclared > 0 {
-		fmt.Fprintf(w, "  宣言に無いアカウントの配信の文: %d 件\n", undeclared)
-	}
-
-	if malformed > 0 {
-		fmt.Fprintf(w, "  配信の文の形でない、object の書き込みを許す文か配信の Sid の文（Sid・Effect・principal・Action・Resource・aws:SourceAccount のどれかが違う）: %d 件\n", malformed)
-	}
-
-	return matched, nil
+	return missing, undeclared
 }
 
 // landingObject は、受けの Bucket の object の key と、作成の時刻。
@@ -299,7 +324,7 @@ func listLanding(c *client, bucket, prefix string, delimited bool, visit func(la
 	token := ""
 
 	for {
-		args := []string{"s3api", "list-objects-v2", "--bucket", bucket, "--prefix", prefix, "--no-paginate"}
+		args := []string{"s3api", listObjectsV2, flagBucket, bucket, flagPrefix, prefix, flagNoPaginate}
 		if delimited {
 			args = append(args, "--delimiter", "/")
 		}
@@ -310,27 +335,11 @@ func listLanding(c *client, bucket, prefix string, delimited bool, visit func(la
 
 		var page landingPage
 		if err := c.read(&page, args...); err != nil {
-			return quietAWS("s3api list-objects-v2", err)
+			return quietAWS(listObjectsRead, err)
 		}
 
-		if page.KeyCount == nil || *page.KeyCount != len(page.Contents)+len(page.CommonPrefixes) || page.IsTruncated == nil {
-			return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: KeyCount か IsTruncated を読めません")
-		}
-
-		for _, o := range page.Contents {
-			if !strings.HasPrefix(o.Key, prefix) {
-				return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: 接頭辞の外の key が在ります")
-			}
-		}
-
-		for _, p := range page.CommonPrefixes {
-			if !strings.HasPrefix(p.Prefix, prefix) || p.Prefix == prefix || !strings.HasSuffix(p.Prefix, "/") {
-				return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: 接頭辞の下の段を読めません")
-			}
-		}
-
-		if *page.IsTruncated != (page.Next != "") || seen[page.Next] {
-			return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: 継続の token を読めません")
+		if err := page.check(prefix, seen); err != nil {
+			return err
 		}
 
 		stop, err := visit(page)
@@ -341,6 +350,32 @@ func listLanding(c *client, bucket, prefix string, delimited bool, visit func(la
 		seen[page.Next] = true
 		token = page.Next
 	}
+}
+
+// check は、頁の KeyCount が key と段の数の和で、IsTruncated が在り、key と段が prefix の下に在り、継続の token が
+// IsTruncated と合って seen に無いことを確かめる。どれかが違えば errAWSResponse。
+func (p landingPage) check(prefix string, seen map[string]bool) error {
+	if p.KeyCount == nil || *p.KeyCount != len(p.Contents)+len(p.CommonPrefixes) || p.IsTruncated == nil {
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": KeyCount か IsTruncated を読めません")
+	}
+
+	for _, o := range p.Contents {
+		if !strings.HasPrefix(o.Key, prefix) {
+			return xerrors.Wrap(errAWSResponse, listObjectsRead+": 接頭辞の外の key が在ります")
+		}
+	}
+
+	for _, cp := range p.CommonPrefixes {
+		if !strings.HasPrefix(cp.Prefix, prefix) || cp.Prefix == prefix || !strings.HasSuffix(cp.Prefix, "/") {
+			return xerrors.Wrap(errAWSResponse, listObjectsRead+": 接頭辞の下の段を読めません")
+		}
+	}
+
+	if *p.IsTruncated != (p.Next != "") || seen[p.Next] {
+		return xerrors.Wrap(errAWSResponse, listObjectsRead+": 継続の token を読めません")
+	}
+
+	return nil
 }
 
 // landingSegments は、prefix の直下の段の名前（末尾の「/」を除く）。
@@ -523,7 +558,7 @@ func checkConfigReplica(c *client, r *report, w io.Writer, v auditVault, label s
 	}
 
 	// replica が無ければ NoSuchKey、在って保持が無ければ NoSuchObjectLockConfiguration で失敗する。
-	err := c.read(&ret, "s3api", "get-object-retention", "--bucket", v.bucket, "--key", obj.key)
+	err := c.read(&ret, "s3api", "get-object-retention", flagBucket, v.bucket, "--key", obj.key)
 	absent := xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), "NoSuchKey")
 	unlocked := xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), "NoSuchObjectLockConfiguration")
 

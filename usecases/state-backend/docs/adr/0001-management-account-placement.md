@@ -1,4 +1,4 @@
-# ADR-0001: 管理アカウント自身の state Bucket を管理アカウントに置く
+# ADR-0001: Place the management account's own state Bucket in the management account
 
 - Status: Accepted
 - Date: 2026-10-25
@@ -7,52 +7,52 @@
 
 ## Context
 
-state Bucket は env ごとに、その env のアカウントに置く（repository-wide/ADR-0604 (state-split-by-apply-role) 決定7）。管理アカウントも state を持つ —— `state-backend`・`deployment-identity`・`organization-baseline` と、メンバーアカウントを立ち上げる間の bootstrap の構成物（同 決定6）である。
+A state Bucket is placed per env, in that env's account (repository-wide/ADR-0604 (state-split-by-apply-role) decision 7). The management account also has state: `state-backend`, `deployment-identity` and `organization-baseline`, and the bootstrap components held while a member account is being brought up (decision 6 of the same).
 
-AWS Organizations のベストプラクティスは、resource を管理アカウント以外へ置くこと、管理アカウントには管理アカウントでなければならないものだけを置くことを勧める。SCP と RCP は管理アカウントの主体と resource に効かない。本 ADR はこの推奨から外れる配置を記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
+The AWS Organizations best practices recommend placing resources outside the management account, and placing in the management account only what must be in the management account. SCPs and RCPs do not apply to the management account's principals and resources. This ADR records a placement that departs from this recommendation (repository-wide/ADR-0207 (default-value-policy) decision 11).
 
 ## Decision
 
-1. 管理アカウント自身の state を、管理アカウントの state Bucket に置く。別のアカウントへ寄せない。
-2. その Bucket に置くのは、管理アカウントの identity root と workload root の state、およびメンバーアカウントを立ち上げる間に管理アカウントの identity root が持つ bootstrap の構成物の state（repository-wide/ADR-0604 (state-split-by-apply-role) 決定6）に限る。メンバーアカウントの恒久の state を置かない。
+1. Place the management account's own state in the management account's state Bucket. Do not move it to another account.
+2. That Bucket holds only the state of the management account's identity root and workload root, and the state of the bootstrap components that the management account's identity root holds while a member account is being brought up (repository-wide/ADR-0604 (state-split-by-apply-role) decision 6). It does not hold the permanent state of member accounts.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: 委任管理者アカウントへ集約する
+### Option A: Consolidate into a delegated administrator account
 
-管理アカウントの state を別アカウントに置く。管理アカウントへの cross-account の書き込みが常設になり、repository-wide/ADR-0301 (least-privilege-policy) 決定18 の明示的なユースケースを1つ増やす。フェーズ0 の時点では、管理アカウントの他にアカウントが存在しない。
+Place the management account's state in another account. Cross-account writes to the management account become permanent, and this adds one explicit use case to repository-wide/ADR-0301 (least-privilege-policy) decision 18. At phase 0, no account exists other than the management account.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A | 採用案 |
+| Axis | Option A | Adopted |
 | --- | --- | --- |
-| Security | 中（cross-account の書き込み経路が常設） | 中（SCP / RCP が効かない） |
-| Testability | 低（アカウントが2つ要る） | 中 |
-| Contract Clarity | 中 | 高（state の境界とアカウントの境界が一致する） |
-| Maintainability | 低 | 高 |
-| Scope Control | 低（フェーズ0 で成立しない） | 高 |
+| Security | Medium (a cross-account write path is permanent) | Medium (SCPs / RCPs do not apply) |
+| Testability | Low (two accounts are needed) | Medium |
+| Contract Clarity | Medium | High (the state boundary matches the account boundary) |
+| Maintainability | Low | High |
+| Scope Control | Low (does not hold at phase 0) | High |
 
-評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+For the definitions of the axes, see repository-wide/ADR-0101 (architecture-principles).
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-管理アカウントの state Bucket を、SCP と RCP で外側から守ること。
+Protecting the management account's state Bucket from outside with SCPs and RCPs.
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 管理アカウントの state が、管理アカウントの外の主体からの書き込み経路を持たないこと
-- 保証しないこと: 管理アカウントの root による bucket policy の削除の防止（`README.md` の unsupported）
+- Guaranteed: the management account's state has no write path from principals outside the management account
+- Not guaranteed: preventing the management account's root from deleting the bucket policy (unsupported in `README.md`)
 
-## 検証方法
+## Verification
 
-- Unit Test: `env/admin/identity/tests/imports.tftest.hcl` が、管理アカウントの identity root の state Bucket の名前が `tabp-admin-tfstate-<account_id>-<region>-an` になることを mock の plan で確かめる
-- 置き場（決定1）は repository-wide/ADR-0604 (state-split-by-apply-role) 決定5・7 の root と key の形に従い、その検証方法が見る
+- Unit Test: `env/admin/identity/tests/imports.tftest.hcl` confirms with a mock plan that the name of the management account's identity root's state Bucket is `tabp-admin-tfstate-<account_id>-<region>-an`
+- The location (decision 1) follows the shape of roots and object keys of repository-wide/ADR-0604 (state-split-by-apply-role) decisions 5 and 7, and the Verification of that ADR covers it
 
-## 影響
+## Consequences
 
-管理アカウントの state Bucket の防御は、bucket policy・key policy・CloudTrail・root の封印に限られる。bucket policy は段3-4（TLS の要求と書き込みの拒否。段4 の実行者は段5 の最初の変更まで例外に入る）、key policy は段4 で入り、既定の暗号化は段4 で入り、state の鍵が state を守り始めるのは段5 で state を書き換える最初の CI の apply からである（`README.md` の「段ごとに持つもの」）。CloudTrail の data events は `audit-evidence` が持つ。
+The defense of the management account's state Bucket is limited to the bucket policy, the key policy, CloudTrail and the sealing of root. The bucket policy enters at stages 3-4 (requiring TLS and denying writes; the stage 4 executor stays in the exception until the first change of stage 5). The key policy enters at stage 4. The default encryption enters at stage 4. The state key starts to protect the state from the first CI apply that rewrites the state at stage 5 ("What each stage has" in `README.md`). `audit-evidence` holds the CloudTrail data events.
 
-## 見直し条件
+## Conditions for revisiting
 
-- Organizations か Identity Center の管理を委任する先のアカウントを立てたとき
-- CI/CD の実行を AWS の上へ移すとき
+- When an account is set up to which the administration of Organizations or Identity Center is delegated
+- When CI/CD execution moves onto AWS

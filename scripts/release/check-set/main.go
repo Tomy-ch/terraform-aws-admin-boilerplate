@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"scripts/lib/checkset"
@@ -113,30 +114,41 @@ func checkMakeFlags(makeflags string) error {
 		if strings.Contains(f, "=") && !strings.HasPrefix(f, "-") {
 			continue
 		}
-		short := ""
-		switch {
-		case strings.HasPrefix(f, "--"):
-			for _, l := range ignoringLong {
-				if f == l || strings.HasPrefix(f, l+"=") {
-					return xerrors.Wrapf(errMakeFlags, "%q", f)
-				}
-			}
-
-			continue
-		case strings.HasPrefix(f, "-") && len(f) > 1:
-			short = f[1:]
-			if k := strings.IndexAny(short, argShort); k >= 0 {
-				short = short[:k]
-			}
-		case i == 0:
-			short = f
-		}
-		if strings.ContainsAny(short, ignoringShort) {
+		if ignoringFlag(i, f) {
 			return xerrors.Wrapf(errMakeFlags, "%q", f)
 		}
 	}
 
 	return nil
+}
+
+// ignoringFlag は、MAKEFLAGS の i 番目の語 f が、失敗を無視するか検査を走らせない flag を持てば真を返します。
+func ignoringFlag(i int, f string) bool {
+	if strings.HasPrefix(f, "--") {
+		return slices.ContainsFunc(ignoringLong, func(l string) bool {
+			return f == l || strings.HasPrefix(f, l+"=")
+		})
+	}
+
+	return strings.ContainsAny(shortFlags(i, f), ignoringShort)
+}
+
+// shortFlags は、MAKEFLAGS の i 番目の語 f が持つ、引数ではない1文字の flag の列を返します。- 付きの語は引数を取る flag
+// の手前まで、- の無い1語目はそのまま、それ以外は空です。
+func shortFlags(i int, f string) string {
+	switch {
+	case strings.HasPrefix(f, "-") && len(f) > 1:
+		short := f[1:]
+		if k := strings.IndexAny(short, argShort); k >= 0 {
+			short = short[:k]
+		}
+
+		return short
+	case i == 0:
+		return f
+	}
+
+	return ""
 }
 
 // report は、検査ごとに印の有無を ✅・❌ の1行で出し、子の make の終了コード code が 0 でないか、印の無い検査が在れば

@@ -23,6 +23,9 @@ import (
 	"scripts/lib/xerrors"
 )
 
+// readingFormat は、ファイルを読めなかった誤りの書式です。
+const readingFormat = "%s の読み取り"
+
 const (
 	dirPerm      = 0o750
 	lockName     = ".terraform.lock.hcl"
@@ -93,21 +96,9 @@ func parseLock(name string, src []byte, provider string) (lockResult, error) {
 		if res.found {
 			return lockResult{}, xerrors.Wrapf(errDuplicateBlock, "%s: %s", b.TypeRange, provider)
 		}
-		attr, ok := b.Body.Attributes["version"]
-		if !ok {
-			return lockResult{}, xerrors.Wrapf(errVersion, "%s: version の属性がありません", b.TypeRange)
-		}
-		tmpl, ok := attr.Expr.(*hclsyntax.TemplateExpr)
-		if !ok || !tmpl.IsStringLiteral() {
-			return lockResult{}, xerrors.Wrapf(errVersion, "%s: version が文字列のリテラルではありません", attr.SrcRange)
-		}
-		v, vd := tmpl.Value(nil)
-		if vd.HasErrors() {
-			return lockResult{}, xerrors.Wrapf(errVersion, "%s: %s", attr.SrcRange, vd.Error())
-		}
-		version := v.AsString()
-		if !versionPattern.MatchString(version) {
-			return lockResult{}, xerrors.Wrapf(errVersion, "%s: version %q は版の形ではありません", attr.SrcRange, version)
+		version, err := lockVersion(b)
+		if err != nil {
+			return lockResult{}, err
 		}
 		r := b.Range()
 		res = lockResult{found: true, version: version, block: append(bytes.Clone(src[r.Start.Byte:r.End.Byte]), '\n')}
@@ -116,12 +107,35 @@ func parseLock(name string, src []byte, provider string) (lockResult, error) {
 	return res, nil
 }
 
+// lockVersion は、lock の provider の block b の version の属性の値を返します。属性が無いか、文字列のリテラルでないか、
+// 版の形でなければ errVersion です。
+func lockVersion(b *hclsyntax.Block) (string, error) {
+	attr, ok := b.Body.Attributes["version"]
+	if !ok {
+		return "", xerrors.Wrapf(errVersion, "%s: version の属性がありません", b.TypeRange)
+	}
+	tmpl, ok := attr.Expr.(*hclsyntax.TemplateExpr)
+	if !ok || !tmpl.IsStringLiteral() {
+		return "", xerrors.Wrapf(errVersion, "%s: version が文字列のリテラルではありません", attr.SrcRange)
+	}
+	v, vd := tmpl.Value(nil)
+	if vd.HasErrors() {
+		return "", xerrors.Wrapf(errVersion, "%s: %s", attr.SrcRange, vd.Error())
+	}
+	version := v.AsString()
+	if !versionPattern.MatchString(version) {
+		return "", xerrors.Wrapf(errVersion, "%s: version %q は版の形ではありません", attr.SrcRange, version)
+	}
+
+	return version, nil
+}
+
 // readListed は、独立に走査したファイルの一覧（hcl-tally inputs の found.txt）を1行に1件で読み、名前が
 // .terraform.lock.hcl の行だけを path.Clean で正規化して返します。空行と、正規化して重なる行は errLockList です。
 func readListed(p string) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Clean(p))
 	if err != nil {
-		return nil, xerrors.Wrapf(err, "%s の読み取り", p)
+		return nil, xerrors.Wrapf(err, readingFormat, p)
 	}
 	if len(raw) == 0 {
 		return nil, nil
@@ -309,7 +323,7 @@ func needsFetch(dir string, lock []byte) (bool, error) {
 	case xerrors.Is(err, fs.ErrNotExist):
 		return true, nil
 	case err != nil:
-		return false, xerrors.Wrapf(err, "%s の読み取り", filepath.Join(dir, lockName))
+		return false, xerrors.Wrapf(err, readingFormat, filepath.Join(dir, lockName))
 	}
 	if !bytes.Equal(old, lock) {
 		return true, nil
@@ -344,72 +358,25 @@ func prepare(args []string, stderr io.Writer, lsLocks lockLister, ignored ignore
 	if err != nil {
 		return err
 	}
-	locks, err := lsLocks(*base, roots)
+	locks, err := collectLocks(*base, roots, *listedPath, lsLocks, ignored)
 	if err != nil {
 		return err
 	}
-	if len(locks) == 0 {
-		return errNoLocks
-	}
-	listed, err := readListed(*listedPath)
+
+	versions, blocks, absent, err := lockVersions(*base, locks, provider.full)
 	if err != nil {
 		return err
-	}
-	if err := reconcile(locks, listed, *base, ignored); err != nil {
-		return err
-	}
-
-	var versions []string
-	blocks := map[string][]byte{}
-	absent := 0
-	for _, rel := range locks {
-		src, err := os.ReadFile(filepath.Join(*base, filepath.FromSlash(rel)))
-		if err != nil {
-			return xerrors.Wrapf(err, "%s の読み取り", rel)
-		}
-		res, err := parseLock(rel, src, provider.full)
-		if err != nil {
-			return err
-		}
-		if !res.found {
-			absent++
-
-			continue
-		}
-		if _, ok := blocks[res.version]; !ok {
-			versions = append(versions, res.version)
-			blocks[res.version] = res.block
-		}
 	}
 	if len(versions) == 0 {
 		return xerrors.Wrapf(errNoVersions, "%s（lock %d 件）", provider.full, len(locks))
 	}
 
-	var fetch []string
-	changes := map[string]string{
-		filepath.Join(*outDir, versionsName): strings.Join(versions, "\n") + "\n",
+	fetch, changes, err := planFetch(*outDir, provider, versions, blocks)
+	if err != nil {
+		return err
 	}
-	for _, v := range versions {
-		dir := filepath.Join(*outDir, v)
-		stale, err := needsFetch(dir, blocks[v])
-		if err != nil {
-			return err
-		}
-		if !stale {
-			continue
-		}
-		fetch = append(fetch, dir)
-		changes[filepath.Join(dir, lockName)] = string(blocks[v])
-		changes[filepath.Join(dir, "versions.tf")] = versionsTF(provider, v)
-	}
-
-	for _, dir := range fetch {
-		if err := os.MkdirAll(dir, dirPerm); err != nil {
-			return xerrors.Wrapf(err, "%s の作成", dir)
-		}
-		if err := os.Remove(filepath.Join(dir, rawName)); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-			return xerrors.Wrapf(err, "%s の削除", filepath.Join(dir, rawName))
-		}
+	if err := resetFetchDirs(fetch); err != nil {
+		return err
 	}
 	var list strings.Builder
 	for _, dir := range fetch {
@@ -427,4 +394,89 @@ func prepare(args []string, stderr io.Writer, lsLocks lockLister, ignored ignore
 		provider.full, strings.Join(versions, " "), len(locks), absent, len(fetch))
 
 	return nil
+}
+
+// collectLocks は、lsLocks が返す base の下の roots の lock を、listedPath の独立の走査と突き合わせてから返します。
+// lock が1つも無ければ errNoLocks です。
+func collectLocks(base string, roots []string, listedPath string, lsLocks lockLister, ignored ignoreChecker) ([]string, error) {
+	locks, err := lsLocks(base, roots)
+	if err != nil {
+		return nil, err
+	}
+	if len(locks) == 0 {
+		return nil, errNoLocks
+	}
+	listed, err := readListed(listedPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := reconcile(locks, listed, base, ignored); err != nil {
+		return nil, err
+	}
+
+	return locks, nil
+}
+
+// planFetch は、outDir の下の版ごとのディレクトリのうち schema を取り直すものを versions の順で返し、
+// versions.txt と、取り直すディレクトリの lock・versions.tf の書き込みの内容を返します。ファイルは書きません。
+func planFetch(outDir string, provider providerAddr, versions []string, blocks map[string][]byte) (fetch []string, changes map[string]string, err error) {
+	changes = map[string]string{
+		filepath.Join(outDir, versionsName): strings.Join(versions, "\n") + "\n",
+	}
+	for _, v := range versions {
+		dir := filepath.Join(outDir, v)
+		stale, err := needsFetch(dir, blocks[v])
+		if err != nil {
+			return nil, nil, err
+		}
+		if !stale {
+			continue
+		}
+		fetch = append(fetch, dir)
+		changes[filepath.Join(dir, lockName)] = string(blocks[v])
+		changes[filepath.Join(dir, "versions.tf")] = versionsTF(provider, v)
+	}
+
+	return fetch, changes, nil
+}
+
+// resetFetchDirs は、fetch のそれぞれのディレクトリを作り、その中の raw.json を消します。最初の誤りで止まります。
+func resetFetchDirs(fetch []string) error {
+	for _, dir := range fetch {
+		if err := os.MkdirAll(dir, dirPerm); err != nil {
+			return xerrors.Wrapf(err, "%s の作成", dir)
+		}
+		if err := os.Remove(filepath.Join(dir, rawName)); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+			return xerrors.Wrapf(err, "%s の削除", filepath.Join(dir, rawName))
+		}
+	}
+
+	return nil
+}
+
+// lockVersions は、base からの相対パス locks の lock を順に読み、provider の版を重ねずに現れた順で、版ごとの最初の block と、
+// provider の block を持たない lock の数とともに返します。
+func lockVersions(base string, locks []string, provider string) (versions []string, blocks map[string][]byte, absent int, err error) {
+	blocks = map[string][]byte{}
+	for _, rel := range locks {
+		src, err := os.ReadFile(filepath.Clean(filepath.Join(base, filepath.FromSlash(rel))))
+		if err != nil {
+			return nil, nil, 0, xerrors.Wrapf(err, readingFormat, rel)
+		}
+		res, err := parseLock(rel, src, provider)
+		if err != nil {
+			return nil, nil, 0, err
+		}
+		if !res.found {
+			absent++
+
+			continue
+		}
+		if _, ok := blocks[res.version]; !ok {
+			versions = append(versions, res.version)
+			blocks[res.version] = res.block
+		}
+	}
+
+	return versions, blocks, absent, nil
 }

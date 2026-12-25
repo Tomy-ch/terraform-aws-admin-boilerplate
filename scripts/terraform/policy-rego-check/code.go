@@ -21,6 +21,10 @@ import (
 const (
 	moduleFile = "scripts/go.mod"
 	toolFile   = "scripts/terraform/policy-rego/tool.go"
+	// pathErrFormat は、読めなかったファイルや置き場のパスと、その原因の誤りを並べる書式です。
+	pathErrFormat = "%s: %v"
+	// execPrefix は、os/exec の名前を名指す違反の、位置に続く前置きです。
+	execPrefix = ": exec."
 )
 
 var (
@@ -51,7 +55,7 @@ var (
 func modulePath(root string) (string, error) {
 	raw, err := os.ReadFile(filepath.Clean(filepath.Join(root, moduleFile)))
 	if err != nil {
-		return "", xerrors.Wrapf(regotest.ErrRead, "%s: %v", moduleFile, err)
+		return "", xerrors.Wrapf(regotest.ErrRead, pathErrFormat, moduleFile, err)
 	}
 	mf, err := modfile.Parse(moduleFile, raw, nil)
 	if err != nil || mf.Module == nil {
@@ -72,7 +76,6 @@ func checkCode(root string) ([]string, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	scriptsDir := filepath.Dir(moduleFile)
 	queue := slices.Clone(commandDirs)
 	seen := map[string]bool{}
 	for _, d := range commandDirs {
@@ -84,35 +87,14 @@ func checkCode(root string) ([]string, int, error) {
 	for len(queue) > 0 {
 		dir := queue[0]
 		queue = queue[1:]
-		names, others, err := packageFiles(filepath.Join(root, dir))
+		pkg, err := checkPackage(root, dir, module)
 		if err != nil {
 			return nil, 0, err
 		}
-		if len(names) == 0 {
-			return nil, 0, xerrors.Wrapf(regotest.ErrRead, "%s に Go のファイルがありません", dir)
-		}
-		for _, o := range others {
-			violations = append(violations, dir+"/"+o+": Go 以外のビルドの入力は、この検査が読めません")
-		}
-		for _, name := range names {
-			rel := filepath.ToSlash(filepath.Join(dir, name))
-			fset := token.NewFileSet()
-			f, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.ParseComments|parser.SkipObjectResolution)
-			if err != nil {
-				return nil, 0, xerrors.Wrapf(regotest.ErrRead, "%s: %v", rel, err)
-			}
-			files++
-			sawTool = sawTool || rel == toolFile
-			v, deps := checkFile(rel, fset, f, module)
-			violations = append(violations, v...)
-			for _, d := range deps {
-				pkgDir := filepath.ToSlash(filepath.Join(scriptsDir, d))
-				if !seen[pkgDir] {
-					seen[pkgDir] = true
-					queue = append(queue, pkgDir)
-				}
-			}
-		}
+		violations = append(violations, pkg.violations...)
+		files += pkg.files
+		sawTool = sawTool || pkg.sawTool
+		queue = appendUnseen(queue, seen, pkg.deps)
 	}
 
 	// tool.go が無ければ、output の形も exec.Cmd の流れも見ないまま通る。
@@ -123,11 +105,65 @@ func checkCode(root string) ([]string, int, error) {
 	return violations, files, nil
 }
 
+// appendUnseen は、dirs のうち seen に無いものを seen に記し、queue の後ろへ足した並びを返します。
+func appendUnseen(queue []string, seen map[string]bool, dirs []string) []string {
+	for _, d := range dirs {
+		if !seen[d] {
+			seen[d] = true
+			queue = append(queue, d)
+		}
+	}
+
+	return queue
+}
+
+// pkgScan は、1つのパッケージを読んだ結果です。deps は、たどる先のパッケージのリポジトリ直下からの相対パスです。
+type pkgScan struct {
+	violations []string
+	deps       []string
+	files      int
+	sawTool    bool
+}
+
+// checkPackage は、リポジトリ直下からの相対パス dir のパッケージの、テストを除く .go を名前の順に読み、違反とたどる先を
+// 返します。Go のファイルが無いか読めなければ ErrRead です。
+func checkPackage(root, dir, module string) (pkgScan, error) {
+	var out pkgScan
+	names, others, err := packageFiles(filepath.Join(root, dir))
+	if err != nil {
+		return out, err
+	}
+	if len(names) == 0 {
+		return out, xerrors.Wrapf(regotest.ErrRead, "%s に Go のファイルがありません", dir)
+	}
+	for _, o := range others {
+		out.violations = append(out.violations, dir+"/"+o+": Go 以外のビルドの入力は、この検査が読めません")
+	}
+	scriptsDir := filepath.Dir(moduleFile)
+	for _, name := range names {
+		rel := filepath.ToSlash(filepath.Join(dir, name))
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.ParseComments|parser.SkipObjectResolution)
+		if err != nil {
+			return out, xerrors.Wrapf(regotest.ErrRead, pathErrFormat, rel, err)
+		}
+		out.files++
+		out.sawTool = out.sawTool || rel == toolFile
+		v, deps := checkFile(rel, fset, f, module)
+		out.violations = append(out.violations, v...)
+		for _, d := range deps {
+			out.deps = append(out.deps, filepath.ToSlash(filepath.Join(scriptsDir, d)))
+		}
+	}
+
+	return out, nil
+}
+
 // packageFiles は、dir の、テストを除く .go の名前と、Go 以外のビルドの入力の名前を、それぞれ名前の順に返します。
 func packageFiles(dir string) ([]string, []string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(regotest.ErrRead, "%s: %v", dir, err)
+		return nil, nil, xerrors.Wrapf(regotest.ErrRead, pathErrFormat, dir, err)
 	}
 	var names, others []string
 	for _, e := range entries {
@@ -148,8 +184,19 @@ func packageFiles(dir string) ([]string, []string, error) {
 
 // checkFile は、1つのファイルの違反と、たどる先のリポジトリのパッケージ（module からの相対パス）を返します。
 func checkFile(rel string, fset *token.FileSet, f *ast.File, module string) ([]string, []string) {
-	var violations, deps []string
 	at := func(n ast.Node) string { return fmt.Sprintf("%s:%d", rel, fset.Position(n.Pos()).Line) }
+	violations := checkDirectives(f, at)
+	imports := checkImports(f, at, rel, module)
+	violations = append(violations, imports.violations...)
+	violations = append(violations, checkExec(f, at, imports.execName, imports.osName, rel == toolFile)...)
+	violations = append(violations, checkInit(f, at, importPaths(f, module))...)
+
+	return violations, imports.deps
+}
+
+// checkDirectives は、コメントに置いた //go:linkname と //go:cgo_ の指示を違反として返します。
+func checkDirectives(f *ast.File, at func(ast.Node) string) []string {
+	var violations []string
 	for _, g := range f.Comments {
 		for _, c := range g.List {
 			if directive.MatchString(c.Text) {
@@ -157,7 +204,22 @@ func checkFile(rel string, fset *token.FileSet, f *ast.File, module string) ([]s
 			}
 		}
 	}
-	execName, osName := "", ""
+
+	return violations
+}
+
+// importScan は、1つのファイルの import を読んだ結果です。execName・osName は os/exec・os を参照する名前で、import
+// していなければ空です。deps は、たどる先のリポジトリのパッケージの module からの相対パスです。
+type importScan struct {
+	violations []string
+	deps       []string
+	execName   string
+	osName     string
+}
+
+// checkImports は、ファイルの import を並びの順に見て、違反と、たどる先と、os/exec・os を参照する名前を返します。
+func checkImports(f *ast.File, at func(ast.Node) string, rel, module string) importScan {
+	var s importScan
 	seenImport := map[string]bool{}
 	for _, imp := range f.Imports {
 		p, _ := strconv.Unquote(imp.Path.Value)
@@ -166,39 +228,43 @@ func checkFile(rel string, fset *token.FileSet, f *ast.File, module string) ([]s
 			name = imp.Name.Name
 		}
 		if (p == "os/exec" || p == "os") && seenImport[p] {
-			violations = append(violations, at(imp)+": "+p+" を2回 import しています（別名で検査を逃れられる）")
+			s.violations = append(s.violations, at(imp)+": "+p+" を2回 import しています（別名で検査を逃れられる）")
 		}
 		seenImport[p] = true
-		switch {
-		case p == "os/exec":
-			if rel != toolFile {
-				violations = append(violations, at(imp)+": os/exec は "+toolFile+" のほかで使えません")
-			}
-			if name == "_" || name == "." {
-				violations = append(violations, at(imp)+": os/exec を _ や . で import しています")
-			}
-			execName = cmpOr(name, "exec")
-		case p == "os":
-			if name == "." {
-				violations = append(violations, at(imp)+": os を . で import しています")
-			}
-			osName = cmpOr(name, "os")
-		case slices.Contains(forbiddenImports, p):
-			violations = append(violations, at(imp)+": "+p+" は使えません（os/exec を通らずに起動できるか、この検査が読めないコードを持ち込む）")
-		case p == module:
-			deps = append(deps, ".")
-		case strings.HasPrefix(p, module+"/"):
-			deps = append(deps, strings.TrimPrefix(p, module+"/"))
-		case strings.Contains(strings.SplitN(p, "/", 2)[0], "."):
-			if !slices.ContainsFunc(allowedExternal, func(a string) bool { return p == a || strings.HasPrefix(p, a+"/") }) {
-				violations = append(violations, at(imp)+": 決めていない外部の module です: "+p)
-			}
+		s.classify(at(imp), p, name, rel, module)
+	}
+
+	return s
+}
+
+// classify は、位置 pos の、パス p を名前 name で import する1つの import を、違反・たどる先・os/exec と os の名前の
+// どれかとして s に記します。
+func (s *importScan) classify(pos, p, name, rel, module string) {
+	switch {
+	case p == "os/exec":
+		if rel != toolFile {
+			s.violations = append(s.violations, pos+": os/exec は "+toolFile+" のほかで使えません")
+		}
+		if name == "_" || name == "." {
+			s.violations = append(s.violations, pos+": os/exec を _ や . で import しています")
+		}
+		s.execName = cmpOr(name, "exec")
+	case p == "os":
+		if name == "." {
+			s.violations = append(s.violations, pos+": os を . で import しています")
+		}
+		s.osName = cmpOr(name, "os")
+	case slices.Contains(forbiddenImports, p):
+		s.violations = append(s.violations, pos+": "+p+" は使えません（os/exec を通らずに起動できるか、この検査が読めないコードを持ち込む）")
+	case p == module:
+		s.deps = append(s.deps, ".")
+	case strings.HasPrefix(p, module+"/"):
+		s.deps = append(s.deps, strings.TrimPrefix(p, module+"/"))
+	case strings.Contains(strings.SplitN(p, "/", 2)[0], "."):
+		if !slices.ContainsFunc(allowedExternal, func(a string) bool { return p == a || strings.HasPrefix(p, a+"/") }) {
+			s.violations = append(s.violations, pos+": 決めていない外部の module です: "+p)
 		}
 	}
-	violations = append(violations, checkExec(f, at, execName, osName, rel == toolFile)...)
-	violations = append(violations, checkInit(f, at, importPaths(f, module))...)
-
-	return violations, deps
 }
 
 // importPaths は、ファイルの import の名前から import のパスへの写しを返します。このリポジトリのパッケージは
@@ -248,25 +314,43 @@ func checkInit(f *ast.File, at func(ast.Node) string, imports map[string]string)
 				violations = append(violations, at(x)+": init 関数は使えません（検査より先に走る）")
 			}
 		case *ast.GenDecl:
-			if x.Tok != token.VAR {
-				continue
-			}
-			for _, s := range x.Specs {
-				for _, v := range s.(*ast.ValueSpec).Values {
-					ast.Inspect(v, func(n ast.Node) bool {
-						if _, ok := n.(*ast.FuncLit); ok {
-							return false
-						}
-						if c, ok := n.(*ast.CallExpr); ok && !initAllowed(c.Fun, imports) {
-							violations = append(violations, at(c)+": パッケージの変数の初期化で "+cmpOr(callName(c.Fun), "関数")+" を呼べません（検査より先に走る）")
-						}
-
-						return true
-					})
-				}
-			}
+			violations = append(violations, checkVarInit(x, at, imports)...)
 		}
 	}
+
+	return violations
+}
+
+// checkVarInit は、var の宣言の初期化の式での initCalls のほかの関数の呼び出しを違反として返します。var でない宣言は
+// 見ない。
+func checkVarInit(d *ast.GenDecl, at func(ast.Node) string, imports map[string]string) []string {
+	if d.Tok != token.VAR {
+		return nil
+	}
+	var violations []string
+	for _, s := range d.Specs {
+		for _, v := range s.(*ast.ValueSpec).Values {
+			violations = append(violations, initCallViolations(v, at, imports)...)
+		}
+	}
+
+	return violations
+}
+
+// initCallViolations は、初期化の式 v の中の initCalls のほかの関数の呼び出しを違反として返します。関数リテラルの中は
+// 初期化では走らないので見ない。
+func initCallViolations(v ast.Expr, at func(ast.Node) string, imports map[string]string) []string {
+	var violations []string
+	ast.Inspect(v, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if c, ok := n.(*ast.CallExpr); ok && !initAllowed(c.Fun, imports) {
+			violations = append(violations, at(c)+": パッケージの変数の初期化で "+cmpOr(callName(c.Fun), "関数")+" を呼べません（検査より先に走る）")
+		}
+
+		return true
+	})
 
 	return violations
 }
@@ -290,8 +374,33 @@ func callName(e ast.Expr) string {
 func checkExec(f *ast.File, at func(ast.Node) string, execName, osName string, tool bool) []string {
 	var violations []string
 	checked := map[ast.Expr]bool{}
-	// exec.Cmd の型を書けるのは、output の引数の型の位置だけ。返す・変数や欄に持つ・別名を付ける・コンテナに入れると、
-	// 同じパッケージの別のファイルが os/exec を import せずに欄を書き換えられる。
+	paramCmd := outputParamTypes(f)
+	if tool {
+		violations = append(violations, checkCmdFlow(f, at, execName)...)
+	}
+	selCheck := execSelectorCheck{at: at, execName: execName, osName: osName, tool: tool, paramCmd: paramCmd, checked: checked}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			violations = append(violations, execCallViolations(x, at, execName, checked)...)
+		case *ast.AssignStmt:
+			if tool {
+				violations = append(violations, cmdAssignViolations(x, at)...)
+			}
+		case *ast.SelectorExpr:
+			violations = append(violations, selCheck.violations(x)...)
+		}
+
+		return true
+	})
+
+	return violations
+}
+
+// outputParamTypes は、パッケージの関数 output の引数の型の式（* を外したもの）の集まりを返します。exec.Cmd の型を
+// 書けるのはここだけ。返す・変数や欄に持つ・別名を付ける・コンテナに入れると、同じパッケージの別のファイルが os/exec を
+// import せずに欄を書き換えられる。
+func outputParamTypes(f *ast.File) map[ast.Expr]bool {
 	paramCmd := map[ast.Expr]bool{}
 	for _, d := range f.Decls {
 		fd, ok := d.(*ast.FuncDecl)
@@ -299,55 +408,87 @@ func checkExec(f *ast.File, at func(ast.Node) string, execName, osName string, t
 			continue
 		}
 		for _, p := range fd.Type.Params.List {
-			e := p.Type
-			if s, ok := e.(*ast.StarExpr); ok {
-				e = s.X
-			}
-			paramCmd[e] = true
+			paramCmd[derefType(p.Type)] = true
 		}
 	}
-	if tool {
-		violations = append(violations, checkCmdFlow(f, at, execName)...)
-	}
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.CallExpr:
-			if sel, ok := x.Fun.(*ast.SelectorExpr); ok && isPkg(sel.X, execName) && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") {
-				checked[x.Fun] = true
-				if v := checkToolCall(x, sel.Sel.Name == "CommandContext"); v != "" {
-					violations = append(violations, at(x)+": "+v)
-				}
-			}
-		case *ast.AssignStmt:
-			if tool {
-				for _, l := range x.Lhs {
-					if sel, ok := l.(*ast.SelectorExpr); ok && !slices.Contains(cmdFields, sel.Sel.Name) {
-						violations = append(violations, at(l)+": "+sel.Sel.Name+" への代入は使えません（"+strings.Join(cmdFields, "・")+" だけ）")
-					}
-				}
-			}
-		case *ast.SelectorExpr:
-			if tool && slices.Contains(cmdFieldsBanned, x.Sel.Name) {
-				violations = append(violations, at(x)+": "+x.Sel.Name+" は参照できません（起動するものを変えうる）")
-			}
-			switch {
-			case isPkg(x.X, execName) && x.Sel.Name == "Cmd":
-				if !tool || !paramCmd[x] {
-					violations = append(violations, at(x)+": exec.Cmd は output の引数の型のほかで使えません")
-				}
-			case isPkg(x.X, execName) && (x.Sel.Name == "Command" || x.Sel.Name == "CommandContext"):
-				if !checked[x] {
-					violations = append(violations, at(x)+": exec."+x.Sel.Name+" を呼び出しのほかで使っています")
-				}
-			case isPkg(x.X, execName) && !slices.Contains(execSelectors, x.Sel.Name):
-				violations = append(violations, at(x)+": exec."+x.Sel.Name+" は使えません")
-			case isPkg(x.X, osName) && x.Sel.Name == "StartProcess":
-				violations = append(violations, at(x)+": os.StartProcess は使えません")
-			}
-		}
 
-		return true
-	})
+	return paramCmd
+}
+
+// derefType は、e が * の型ならその先の型の式を、そうでなければ e を返します。
+func derefType(e ast.Expr) ast.Expr {
+	if s, ok := e.(*ast.StarExpr); ok {
+		return s.X
+	}
+
+	return e
+}
+
+// isCommandSel は、sel が execName の Command か CommandContext を指すかを返します。
+func isCommandSel(sel *ast.SelectorExpr, execName string) bool {
+	return isPkg(sel.X, execName) && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext")
+}
+
+// execCallViolations は、x が exec.Command(Context) の呼び出しなら、その関数の式を checked に記し、許した道具の
+// 呼び出しでなければ違反を返します。
+func execCallViolations(x *ast.CallExpr, at func(ast.Node) string, execName string, checked map[ast.Expr]bool) []string {
+	sel, ok := x.Fun.(*ast.SelectorExpr)
+	if !ok || !isCommandSel(sel, execName) {
+		return nil
+	}
+	checked[x.Fun] = true
+	if v := checkToolCall(x, sel.Sel.Name == "CommandContext"); v != "" {
+		return []string{at(x) + ": " + v}
+	}
+
+	return nil
+}
+
+// cmdAssignViolations は、代入の左辺の欄のうち cmdFields のほかへの代入を違反として返します。
+func cmdAssignViolations(x *ast.AssignStmt, at func(ast.Node) string) []string {
+	var violations []string
+	for _, l := range x.Lhs {
+		if sel, ok := l.(*ast.SelectorExpr); ok && !slices.Contains(cmdFields, sel.Sel.Name) {
+			violations = append(violations, at(l)+": "+sel.Sel.Name+" への代入は使えません（"+strings.Join(cmdFields, "・")+" だけ）")
+		}
+	}
+
+	return violations
+}
+
+// execSelectorCheck は、1つのファイルのセレクタの式を見るための文脈です。checked は、呼び出しとして見た
+// exec.Command(Context) の関数の式で、セレクタより先に記されていなければならない。
+type execSelectorCheck struct {
+	at       func(ast.Node) string
+	execName string
+	osName   string
+	tool     bool
+	paramCmd map[ast.Expr]bool
+	checked  map[ast.Expr]bool
+}
+
+// violations は、セレクタ x が、tool で参照してはならない exec.Cmd の欄、output の引数の型のほかの exec.Cmd、呼び出しの
+// ほかの exec.Command(Context)、execSelectors のほかの os/exec の名前、os.StartProcess のどれかなら違反を返します。
+func (c execSelectorCheck) violations(x *ast.SelectorExpr) []string {
+	var violations []string
+	if c.tool && slices.Contains(cmdFieldsBanned, x.Sel.Name) {
+		violations = append(violations, c.at(x)+": "+x.Sel.Name+" は参照できません（起動するものを変えうる）")
+	}
+	inExec := isPkg(x.X, c.execName)
+	switch {
+	case inExec && x.Sel.Name == "Cmd":
+		if !c.tool || !c.paramCmd[x] {
+			violations = append(violations, c.at(x)+": exec.Cmd は output の引数の型のほかで使えません")
+		}
+	case isCommandSel(x, c.execName):
+		if !c.checked[x] {
+			violations = append(violations, c.at(x)+execPrefix+x.Sel.Name+" を呼び出しのほかで使っています")
+		}
+	case inExec && !slices.Contains(execSelectors, x.Sel.Name):
+		violations = append(violations, c.at(x)+execPrefix+x.Sel.Name+" は使えません")
+	case isPkg(x.X, c.osName) && x.Sel.Name == "StartProcess":
+		violations = append(violations, c.at(x)+": os.StartProcess は使えません")
+	}
 
 	return violations
 }
@@ -369,7 +510,24 @@ var cmdUses = []string{"Dir", "Stdin", "Stdout", "Stderr", "Run"}
 // だけで、output の中で引数の cmd を使えるのは cmdUses の欄とメソッドだけです。別の関数に渡せば、型も欄の名前も
 // 書かずに中身を書き換えられる。
 func checkCmdFlow(f *ast.File, at func(ast.Node) string, execName string) []string {
-	var violations []string
+	violations := commandFlowViolations(f, at, execName)
+	violations = append(violations, outputRedeclarations(f, at)...)
+	// output は tool.go に本体を持つパッケージの関数としてちょうど1つ置く。別のファイルへ移せば、その宣言の型と本体を
+	// ここで見られない。
+	outputs := outputDecls(f)
+	if len(outputs) != 1 {
+		violations = append(violations, fmt.Sprintf("%s: 本体を持つパッケージの関数 output がちょうど1つ要ります（%d 個）", toolFile, len(outputs)))
+	}
+	for _, fd := range outputs {
+		violations = append(violations, outputParamViolations(fd, at, execName)...)
+	}
+
+	return violations
+}
+
+// commandFlowViolations は、exec.Command(Context) の呼び出しのうち、output の呼び出しの第1引数に直接書いていないものを
+// 違反として返します。
+func commandFlowViolations(f *ast.File, at func(ast.Node) string, execName string) []string {
 	direct := map[ast.Expr]bool{}
 	ast.Inspect(f, func(n ast.Node) bool {
 		if c, ok := n.(*ast.CallExpr); ok {
@@ -380,44 +538,28 @@ func checkCmdFlow(f *ast.File, at func(ast.Node) string, execName string) []stri
 
 		return true
 	})
+	var violations []string
 	ast.Inspect(f, func(n ast.Node) bool {
 		c, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
 		}
-		if sel, ok := c.Fun.(*ast.SelectorExpr); ok && isPkg(sel.X, execName) && (sel.Sel.Name == "Command" || sel.Sel.Name == "CommandContext") && !direct[c] {
-			violations = append(violations, at(c)+": exec."+sel.Sel.Name+" の戻り値は output の第1引数に直接渡してください")
+		if sel, ok := c.Fun.(*ast.SelectorExpr); ok && isCommandSel(sel, execName) && !direct[c] {
+			violations = append(violations, at(c)+execPrefix+sel.Sel.Name+" の戻り値は output の第1引数に直接渡してください")
 		}
 
 		return true
 	})
-	// 呼び出しの綴りが output でも、ローカルに同じ名前を宣言すれば、受け取る関数が変わる。tool.go では output という名前を
-	// パッケージの関数のほかに宣言させない。
+
+	return violations
+}
+
+// outputRedeclarations は、output という名前のパッケージの関数のほかの宣言を違反として返します。呼び出しの綴りが output
+// でも、ローカルに同じ名前を宣言すれば、受け取る関数が変わる。
+func outputRedeclarations(f *ast.File, at func(ast.Node) string) []string {
+	var violations []string
 	ast.Inspect(f, func(n ast.Node) bool {
-		var names []*ast.Ident
-		switch x := n.(type) {
-		case *ast.AssignStmt:
-			for _, l := range x.Lhs {
-				if id, ok := l.(*ast.Ident); ok {
-					names = append(names, id)
-				}
-			}
-		case *ast.ValueSpec:
-			names = x.Names
-		case *ast.Field:
-			names = x.Names
-		case *ast.TypeSpec:
-			names = []*ast.Ident{x.Name}
-		case *ast.RangeStmt:
-			if x.Tok == token.DEFINE {
-				for _, e := range []ast.Expr{x.Key, x.Value} {
-					if id, ok := e.(*ast.Ident); ok {
-						names = append(names, id)
-					}
-				}
-			}
-		}
-		for _, id := range names {
+		for _, id := range declaredNames(n) {
 			if id.Name == "output" {
 				violations = append(violations, at(id)+": output という名前は tool.go のパッケージの関数のほかに宣言できません")
 			}
@@ -425,59 +567,98 @@ func checkCmdFlow(f *ast.File, at func(ast.Node) string, execName string) []stri
 
 		return true
 	})
-	// output は tool.go に本体を持つパッケージの関数としてちょうど1つ置く。別のファイルへ移せば、その宣言の型と本体を
-	// ここで見られない。
-	outputs := 0
-	for _, d := range f.Decls {
-		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "output" && fd.Body != nil {
-			outputs++
-		}
-	}
-	if outputs != 1 {
-		violations = append(violations, fmt.Sprintf("%s: 本体を持つパッケージの関数 output がちょうど1つ要ります（%d 個）", toolFile, outputs))
-	}
-	for _, d := range f.Decls {
-		fd, ok := d.(*ast.FuncDecl)
-		if !ok || fd.Recv != nil || fd.Name.Name != "output" || fd.Body == nil {
-			continue
-		}
-		// 第1引数が *exec.Cmd でなければ（インターフェースなど）、下の追跡が空になる。
-		if ps := fd.Type.Params.List; len(ps) == 0 || len(ps[0].Names) == 0 || !isCmdPtr(ps[0].Type, execName) {
-			violations = append(violations, at(fd)+": output の第1引数は *exec.Cmd に限ります")
-		}
-		params := map[string]bool{}
-		for _, p := range fd.Type.Params.List {
-			e := p.Type
-			if s, ok := e.(*ast.StarExpr); ok {
-				e = s.X
-			}
-			if sel, ok := e.(*ast.SelectorExpr); !ok || !isPkg(sel.X, execName) || sel.Sel.Name != "Cmd" {
-				continue
-			}
-			for _, name := range p.Names {
-				params[name.Name] = true
-			}
-		}
-		allowed := map[*ast.Ident]bool{}
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if sel, ok := n.(*ast.SelectorExpr); ok {
-				if id, ok := sel.X.(*ast.Ident); ok && params[id.Name] && slices.Contains(cmdUses, sel.Sel.Name) {
-					allowed[id] = true
-				}
-			}
-
-			return true
-		})
-		ast.Inspect(fd.Body, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok && params[id.Name] && !allowed[id] {
-				violations = append(violations, at(id)+": output の中で "+id.Name+" を使えるのは "+strings.Join(cmdUses, "・")+" だけです")
-			}
-
-			return true
-		})
-	}
 
 	return violations
+}
+
+// declaredNames は、ノード n が宣言する名前（代入の左辺の識別子、var・const の名前、欄と引数、型、:= の range の
+// 鍵と値）を返します。パッケージの関数の名前は含まない。
+func declaredNames(n ast.Node) []*ast.Ident {
+	switch x := n.(type) {
+	case *ast.AssignStmt:
+		return identsOf(x.Lhs)
+	case *ast.ValueSpec:
+		return x.Names
+	case *ast.Field:
+		return x.Names
+	case *ast.TypeSpec:
+		return []*ast.Ident{x.Name}
+	case *ast.RangeStmt:
+		if x.Tok == token.DEFINE {
+			return identsOf([]ast.Expr{x.Key, x.Value})
+		}
+	}
+
+	return nil
+}
+
+// identsOf は、exprs のうち識別子であるものを並びの順に返します。
+func identsOf(exprs []ast.Expr) []*ast.Ident {
+	var out []*ast.Ident
+	for _, e := range exprs {
+		if id, ok := e.(*ast.Ident); ok {
+			out = append(out, id)
+		}
+	}
+
+	return out
+}
+
+// outputDecls は、本体を持つパッケージの関数 output の宣言を並びの順に返します。
+func outputDecls(f *ast.File) []*ast.FuncDecl {
+	var out []*ast.FuncDecl
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && fd.Name.Name == "output" && fd.Body != nil {
+			out = append(out, fd)
+		}
+	}
+
+	return out
+}
+
+// outputParamViolations は、output の第1引数が *exec.Cmd でないことと、output の中で exec.Cmd の引数を cmdUses の欄と
+// メソッドのほかに使うことを違反として返します。
+func outputParamViolations(fd *ast.FuncDecl, at func(ast.Node) string, execName string) []string {
+	var violations []string
+	// 第1引数が *exec.Cmd でなければ（インターフェースなど）、下の追跡が空になる。
+	if ps := fd.Type.Params.List; len(ps) == 0 || len(ps[0].Names) == 0 || !isCmdPtr(ps[0].Type, execName) {
+		violations = append(violations, at(fd)+": output の第1引数は *exec.Cmd に限ります")
+	}
+	params := cmdParamNames(fd, execName)
+	allowed := map[*ast.Ident]bool{}
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && params[id.Name] && slices.Contains(cmdUses, sel.Sel.Name) {
+				allowed[id] = true
+			}
+		}
+
+		return true
+	})
+	ast.Inspect(fd.Body, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && params[id.Name] && !allowed[id] {
+			violations = append(violations, at(id)+": output の中で "+id.Name+" を使えるのは "+strings.Join(cmdUses, "・")+" だけです")
+		}
+
+		return true
+	})
+
+	return violations
+}
+
+// cmdParamNames は、関数の引数のうち型が exec.Cmd か *exec.Cmd であるものの名前の集まりを返します。
+func cmdParamNames(fd *ast.FuncDecl, execName string) map[string]bool {
+	params := map[string]bool{}
+	for _, p := range fd.Type.Params.List {
+		if sel, ok := derefType(p.Type).(*ast.SelectorExpr); !ok || !isPkg(sel.X, execName) || sel.Sel.Name != "Cmd" {
+			continue
+		}
+		for _, name := range p.Names {
+			params[name.Name] = true
+		}
+	}
+
+	return params
 }
 
 func cmpOr(a, b string) string {

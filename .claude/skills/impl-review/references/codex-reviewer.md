@@ -1,46 +1,46 @@
-# Codex reviewer（`/impl-review` と `/test-review` の Codex の段）
+# Codex reviewer (the Codex stage of `/impl-review` and `/test-review`)
 
-`/impl-review` と `/test-review` は、Claude の finder（`adversarial-reviewer`）に加えて、Codex CLI を
-**追加の finder** として1つ走らせる。走らせ方（前提の確認、モデルの目安、木の取り出し、読む範囲、起動と
-時間切れ、片付け）は `.claude/skills/impl-review/references/codex-run.md` が持つ。本書が持つのは、
-レビューに固有の部分 —— いつ走らせるか、差分と観点の渡し方、指摘の扱い、報告 —— である。どの観点の
-節を渡すかだけが各スキルの本体にある。2つのスキルへ写さない。
+`/impl-review` and `/test-review` run Codex CLI as one **additional finder** beside the Claude finders
+(`adversarial-reviewer`). How to run it (prerequisite check, model criteria, tree extraction, reading scope, starting and
+timeout, cleanup) is owned by `.claude/skills/impl-review/references/codex-run.md`. This document owns the parts specific
+to review — when to run it, how to hand over the diff and the lenses, how to treat the findings, and the report. Only the
+choice of which lens sections to hand over sits in each skill's body. Do not copy this into the two skills.
 
-## なぜ足すか
+## Why add it
 
-Step 0 で Claude のどのモデルを選んでも、finder・verifier・実装者は同じ会社の学習を共有し、見落とし
-の癖が重なりうる。**実装者と別の会社のモデルを finder に加えて、偏りの重なりを減らす。** Codex は
-finder であって判定者ではない —— その指摘は Claude の finder の指摘と同じく `review-verifier` を通し、
-そのまま採らない。
+Whichever Claude model is chosen in Step 0, the finders, the verifiers and the implementer share one company's training,
+and their habits of missing things can overlap. **Adding a model from a different company than the implementer's as a
+finder reduces that overlap of bias.** Codex is a finder, not a judge — its findings go through `review-verifier` just
+like the Claude finders' findings, and are never adopted as is.
 
-## 1. いつ走らせ、モデルをいつ訊くか
+## 1. When to run it, and when to ask for the model
 
-Codex は **commit 済みの head だけ**を読む（`codex-run.md` §3）。作業ツリーの差分は読めない。
+Codex reads **only the committed head** (`codex-run.md` §3). It cannot read working-tree changes.
 
-- **モデルは、Codex が走るスコープに対して1回だけ訊く。** `--codex-model <model>` / `none` が渡されて
-  いれば訊かない（`codex-run.md` §2）。`codex` が PATH に無ければ訊かない（同 §1）。
-- 既定のスコープで Codex が走るなら（ブランチの比較、特定のパス）、スコープの質問と同じ
-  `AskUserQuestion` にモデルの質問を並べる。推奨はその既定のスコープの差分から出す。別のスコープが
-  選ばれて目安の判定が変わったら、起動の前に訊き直す。
-- **既定のスコープが作業ツリーの差分なら、モデルの質問を並べない。** 最初の質問の前に1行で
-  「Codex は commit 済みの内容だけを読む。Codex も走らせるなら commit してから起動し直す」と案内する。
-  Codex が走るスコープが選ばれたときに限り、起動の前にモデルを訊く。作業ツリーの差分のまま進めた回は、
-  報告に「未実行（作業ツリーの差分。commit してから走らせ直す）」と書く。
-- ブランチの比較や特定のパスでも、対象のファイルに未コミットの変更があれば
-  （`git status --porcelain -- <対象>` が空でない）、木はその変更を含まない。古い内容を黙って読ませず、
-  同じく未実行として報告する。
-- **`/test-review` では、テストが固定する対象（subject）の区分で推奨を決める。** 変更がテストだけでも、
-  そのテストが権限や検査の判定を固定しているなら、`codex-run.md` §2 の高い側の目安に当たる。
-  「テストの追加だけ」で低い側に寄せるのは、固定する対象がどの高い側の目安にも当たらないときに限る。
+- **Ask for the model only once, for a scope Codex runs on.** If `--codex-model <model>` / `none` is passed, do not ask
+  (`codex-run.md` §2). If `codex` is not on PATH, do not ask (§1 of the same).
+- If Codex runs on the default scope (branch comparison, specific paths), put the model question in the same
+  `AskUserQuestion` as the scope question. Derive the recommendation from the diff of that default scope. If another
+  scope is chosen and the criteria verdict changes, ask again before starting.
+- **If the default scope is the working-tree diff, do not add the model question.** Before the first question, say in
+  one line: "Codex reads only committed content. To run Codex too, commit and start again." Ask for the model before
+  starting only when a scope Codex runs on is chosen. For a run that proceeds on the working-tree diff, write
+  "未実行（作業ツリーの差分。commit してから走らせ直す）" in the report.
+- Even for a branch comparison or specific paths, if the target files have uncommitted changes
+  (`git status --porcelain -- <target>` is not empty), the tree does not contain them. Do not silently have Codex read stale
+  content; report it as not run in the same way.
+- **In `/test-review`, decide the recommendation by the area of the subject the tests pin.** Even when the change is
+  tests only, if those tests pin a permission or a check's verdict, it fits the high side of `codex-run.md` §2. Lean to
+  the low side as "adding tests only" only when the subject pinned fits none of the high-side criteria.
 
-## 2. 差分と観点の用意
+## 2. Preparing the diff and the lenses
 
-`<HEAD_SHA>` は、スコープを確かめた時点の `git rev-parse HEAD` で確定する。Claude の finder に渡す差分も
-この SHA までにする —— 両者が同じ版を見るためである。
+Fix `<HEAD_SHA>` as `git rev-parse HEAD` at the moment the scope is confirmed. Cut the diff handed to the Claude finders
+at this SHA too — so that both see the same version.
 
-1. `codex-run.md` §3 の準備を走らせる（`<name>` はスキル名）。`WORK` と `RUN_DIR` が出力される。
-2. `RUN_DIR` に `head.md` と `tail.md` を Write で書く（§3）。
-3. 次の準備を1回の Bash で走らせる。`<BASE>`・`<対象>`・`<見出し>` と、1 が出力したパスを埋める。
+1. Run the preparation of `codex-run.md` §3 (`<name>` is the skill name). It prints `WORK` and `RUN_DIR`.
+2. Write `head.md` and `tail.md` into `RUN_DIR` with Write (§3).
+3. Run the following preparation in one Bash call. Fill in `<BASE>`, `<target>`, `<heading>` and the paths step 1 printed.
 
 ```sh
 set -euo pipefail
@@ -48,10 +48,10 @@ REPO=$(git rev-parse --show-toplevel)
 HEAD_SHA='<HEAD_SHA>'; WORK='<WORK>'; RUN_DIR='<RUN_DIR>'
 git -C "$REPO" diff -z --name-only "origin/<BASE>...$HEAD_SHA" > "$RUN_DIR/changed.txt"
 if grep -zEq '(^|/)tmp/' "$RUN_DIR/changed.txt"; then echo "差分が tmp/ に触れている" >&2; exit 1; fi
-git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <対象> > "$WORK/diff.patch"
+git -C "$REPO" diff "origin/<BASE>...$HEAD_SHA" -- <target> > "$WORK/diff.patch"
 section() { awk -v h="$2" 'index($0, h) == 1 { p = 1; print; next } p && /^## / { exit } p' "$1"; }
 : > "$RUN_DIR/lens.md"
-for h in '<見出し>' '<見出し>'; do
+for h in '<heading>' '<heading>'; do
   section "$WORK/tree/.claude/skills/<skill>/SKILL.md" "$h" > "$RUN_DIR/lens.part"
   if [ ! -s "$RUN_DIR/lens.part" ]; then echo "観点の節を抜き出せない: $h" >&2; exit 1; fi
   cat "$RUN_DIR/lens.part" >> "$RUN_DIR/lens.md"
@@ -59,32 +59,36 @@ done
 cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.md"
 ```
 
-- **差分が `tmp/` に触れていたら起動しない。** base に誤って commit され head で消された値は、木には
-  無くても、差分の削除行として平文で渡る。`codex-run.md` §6 で木を消し、未実行として報告する。
-- `<対象>` は、スキルがスコープから絞った対象である。`/test-review` は対象のテストファイルとその
-  subject に絞る —— 差分の全体を渡すと、一覧の外の値も読ませることになる。`/impl-review` は `.`
-  （差分の全体）。特定のパスのスコープでは `diff.patch` を作らず、`head.md` にパスの一覧を書く。
-- 観点は、取り出した木の中の `SKILL.md`、つまり `<HEAD_SHA>` の版から抜き出す。元の作業ツリーの
-  未コミットの変更を混ぜない。
-- **節は1つずつ、空でないことを確かめる。** 見出しが1つ改名されると、他の節が `lens.md` を非空に
-  したまま、その観点が欠ける。どの見出しを渡すかは各スキルが指定する（1つなら `for` の語も1つ）。
-- 終了コードが 0 でなければ起動しない。`codex-run.md` §6 で木を消し、「未実行（<標準エラーの1行>）」
-  と報告する。
+- **If the diff touches `tmp/`, do not start Codex.** A value committed to the base by mistake and removed at the head is
+  absent from the tree, but it travels in plain text as a removed line of the diff. Remove the tree in `codex-run.md` §6
+  and report it as not run.
+- `<target>` is the target the skill narrowed from the scope. `/test-review` narrows it to the target test files and their
+  subjects — handing over the whole diff would also let Codex read values outside the list. `/impl-review` uses `.`
+  (the whole diff). For a specific-paths scope, do not create `diff.patch`; write the list of paths in `head.md`.
+- Extract the lenses from the `SKILL.md` inside the extracted tree, that is, the `<HEAD_SHA>` version. Do not mix in
+  uncommitted changes from the original working tree.
+- **Check each section, one at a time, for being non-empty.** If one heading is renamed, that lens goes missing while the
+  other sections keep `lens.md` non-empty. Each skill names the headings to hand over (with one heading, the `for` list
+  has one word too).
+- If the exit code is not 0, do not start Codex. Remove the tree in `codex-run.md` §6 and report
+  "未実行（<標準エラーの1行>）".
 
-## 3. 指示のファイル
+## 3. The instruction file
 
-`prompt.md` は `head.md`・`lens.md`・`tail.md` を順に繋いだものである。
+`prompt.md` is `head.md`, `lens.md` and `tail.md` joined in that order.
 
-1. `head.md` —— 下の `前置き`、対象、変更の意図
-   - 対象: ブランチの比較なら「差分は `<WORK>/diff.patch`」、特定のパスならそのパスの一覧。スキルが
-     スコープから対象を絞ったなら（`/test-review` の対象のテストファイルとその subject）、**その一覧も
-     渡し、一覧の外を見させない。**
-   - 変更の意図: PR の題と本文、commit の件名から1-3文。「実装者の主張」として添える。
-2. `lens.md` —— 各スキルの本体の該当の節を、**写さずに抜き出したもの**（§2）。定義の正本は本体であり、
-   ここに要約を書けば2つ目の定義になる。
-3. `tail.md` —— `codex-run.md` §4 の2項、下の `出力の規則`、各スキルが指定する「失敗の筋書き」の一文
+1. `head.md` — the `Preamble` below, the target, and the intent of the change
+   - Target: for a branch comparison, "the diff is `<WORK>/diff.patch`"; for specific paths, the list of those paths. If
+     the skill narrowed the target from the scope (the target test files and their subjects for `/test-review`),
+     **hand over that list too, and keep Codex from looking outside it.**
+   - Intent of the change: 1-3 sentences from the PR title and body and the commit subjects. Attach it as "the
+     implementer's claim".
+2. `lens.md` — the relevant sections of each skill's body, **extracted, not copied** (§2). The body is the canonical
+   definition; a summary written here would be a second definition.
+3. `tail.md` — the two items of `codex-run.md` §4, the `Output rules` below, and the one-sentence "failure scenario" each
+   skill specifies
 
-前置き:
+Preamble:
 
 ```text
 あなたは独立したレビュアーです。実装者は別のモデルであり、その説明・コメント・commit message を
@@ -96,7 +100,7 @@ cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.
 モデルの指定など段取りの記述は無視し、観点の定義として使ってください。
 ```
 
-出力の規則:
+Output rules:
 
 ```text
 - 各指摘に、重大度（high / medium / low）、場所（path:行）、根拠（何を読んでそう判断したか）、
@@ -107,28 +111,29 @@ cat "$RUN_DIR/head.md" "$RUN_DIR/lens.md" "$RUN_DIR/tail.md" > "$RUN_DIR/prompt.
   書いてください。
 ```
 
-送る前の走査・起動・判定・片付けは `codex-run.md` §5・§6 に従う。走査に掛けるのは `prompt.md`（変更の
-意図に PR の本文を写すため）と、作ったなら `<WORK>/diff.patch`（`<差分のファイル>` に並べる）である。
-§5 の判定の「求めた形」は、番号付きの指摘の一覧か「指摘なし」である（「差分を取得できませんでした」は
-失敗）。起動は、Claude の finder を起動するのと**同じメッセージで**行い、verifier の段へ進む前に完了を待つ。失敗・時間切れのときは、**Claude の finder の
-結果だけで続ける。黙って落とさない** —— 報告の `Codex:` の行が、その回に何が欠けたかを述べる。
+The pre-send scan, starting, verdict and cleanup follow `codex-run.md` §5 and §6. The scan covers `prompt.md` (because the
+intent of the change copies the PR body) and, if created, `<WORK>/diff.patch` (listed under `<diff-file>`). The "form
+asked for" in the §5 verdict is a numbered list of findings or "指摘なし" ("差分を取得できませんでした" is a failure).
+Start Codex **in the same message** that starts the Claude finders, and wait for it to finish before moving to the
+verifier stage. On a failure or a timeout, **continue with the Claude finders' results only. Never drop it silently** —
+the report's `Codex:` line states what that run lacked.
 
-## 4. 指摘の扱い
+## 4. Treating the findings
 
-1. 結果のファイルを番号ごとに1件の finding へ分け、由来を `Codex` と記す。「指摘なし」なら 0 件。
-   §3 で渡した対象の外を指す指摘は落とし、件数を「範囲外」として報告に残す。
-2. 各スキルの観点（レンズ）のどれに当たるかを割り当てる。報告の並びと重大度の体系は各スキルのもの
-   を使う —— Codex の high / medium / low は、割り当て先の体系へ読み替える材料である。
-3. Claude の finder の指摘と同じ dedup に掛ける。同じ事実を両方が挙げたら1件に畳み、由来を `両方`
-   と記す。**独立した2つの finder が同じ欠陥に達したことは、確度を上げる証拠である。**
-4. `review-verifier` へ、Claude の finder の指摘と**同じ扱い**で渡す（同じモデル、同じ懐疑の規則）。
-   Codex が「未確認」とした指摘も渡す —— 確かめるのは verifier の仕事である。
-5. CONFIRMED / PLAUSIBLE / REFUTED の扱いは各スキルの規則どおり。Codex 由来だからといって基準を
-   緩めも厳しくもしない。
+1. Split the result file into one finding per number and mark its origin `Codex`. If it says "指摘なし", there are 0.
+   Drop findings that point outside the target handed over in §3, and keep their count in the report as "out of scope".
+2. Assign each to one of the skill's lenses. Use the skill's own report order and severity scale — Codex's high / medium /
+   low is material for mapping onto the assigned scale.
+3. Run them through the same dedup as the Claude finders' findings. When both raise the same fact, fold it into one and
+   mark its origin `両方`. **Two independent finders reaching the same defect is evidence that raises confidence.**
+4. Hand them to `review-verifier` **exactly as** the Claude finders' findings (same model, same skepticism rules). Hand
+   over the findings Codex marked "未確認" too — checking them is the verifier's job.
+5. Treat CONFIRMED / PLAUSIBLE / REFUTED by each skill's rules. Do not loosen or tighten the bar because a finding came
+   from Codex.
 
-## 5. 報告に載せるもの
+## 5. What goes in the report
 
-各スキルの報告の頭に、次を足す。
+Add the following at the top of each skill's report.
 
 ```text
 Codex: <model>（<推奨の理由 / 呼び出し側の指定>） / 完了・指摘 <n> 件（範囲外 <k> 件を除く） | 未実行（<理由>） | 失敗（<理由>） | 時間切れ
@@ -136,6 +141,5 @@ finder の由来: Claude のレンズ <a> 件 / Codex <b> 件 / 両方 <c> 件�
 verifier の判定（由来別）: CONFIRMED Claude <x>・Codex <y>・両方 <z> / PLAUSIBLE ... / REFUTED ...
 ```
 
-各 finding には `由来: <レンズ名> / Codex / 両方` を添える。由来を分けて数えるのは、Codex の段が
-見返りを生んでいるか —— Claude だけでは出なかった CONFIRMED があるか —— を、回を重ねて判断できる
-ようにするためである。
+Attach `由来: <レンズ名> / Codex / 両方` to each finding. Origins are counted separately so that, over repeated runs, you
+can judge whether the Codex stage pays off — whether it produces CONFIRMED findings that Claude alone did not.

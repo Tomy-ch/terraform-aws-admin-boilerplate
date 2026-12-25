@@ -27,50 +27,80 @@ func git(t *testing.T, repo string, args ...string) {
 	require.NoError(t, err, "git が要ります: %s", out)
 }
 
+// healthyCombined は、検出の規則が評価され違反の無い検出の結果です。
+const healthyCombined = `[{"filename": "Combined", "namespace": "infra_code", "successes": 15}]`
+
+// countRoots は、countRepo の木の走査の root です。
+var countRoots = []string{"usecases", "modules", "env"}
+
+// countRepo は、3つの root を持ち、構成ファイルを追跡しているリポジトリと、combined を書いた検出の結果のパスを返す。
+// extra は root の外などへ足すファイル。
+func countRepo(t *testing.T, combined string, extra ...string) (repo, combinedPath string) {
+	t.Helper()
+	repo = t.TempDir()
+	git(t, repo, "init", "-q")
+	writeFile(t, filepath.Join(repo, "modules/a/main.tf"), "x")
+	writeFile(t, filepath.Join(repo, "env/dev/main.tf"), "x")
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, "usecases"), 0o750))
+	for _, f := range extra {
+		writeFile(t, filepath.Join(repo, f), "x")
+	}
+	git(t, repo, "add", "-A", "-f")
+	combinedPath = filepath.Join(t.TempDir(), "combined.json")
+	writeFile(t, combinedPath, combined)
+	return repo, combinedPath
+}
+
+// countCase は、runCount の異常系の1件です。combined が空なら healthyCombined、args が nil なら -combined と countRoots を渡す。
+type countCase struct {
+	combined  string
+	extra     []string
+	args      func(c string) []string
+	untracked bool
+	want      error
+	msg       string
+}
+
+// assertRunCountCase は、tt の木で runCount を走らせ、tt.want の誤りと、tt.msg を含む出力を確かめる。
+func assertRunCountCase(t *testing.T, tt countCase) {
+	t.Helper()
+	combined := tt.combined
+	if combined == "" {
+		combined = healthyCombined
+	}
+	repo, c := countRepo(t, combined, tt.extra...)
+	if tt.untracked {
+		git(t, repo, "rm", "-q", "-r", "--cached", ".")
+	}
+	args := append([]string{"-combined", c}, countRoots...)
+	if tt.args != nil {
+		args = tt.args(c)
+	}
+	var out bytes.Buffer
+	err := runCount(args, repo, &out)
+	require.ErrorIs(t, err, tt.want)
+	if tt.msg != "" {
+		assert.Contains(t, out.String(), tt.msg)
+	}
+}
+
 func Test_runCount(t *testing.T) {
 	t.Parallel()
 
-	const healthyCombined = `[{"filename": "Combined", "namespace": "infra_code", "successes": 15}]`
-
-	// setup は、3つの root を持ち、構成ファイルを追跡しているリポジトリを建てる。extra は root の外などへ足すファイル。
-	setup := func(t *testing.T, combined string, extra ...string) (repo, combinedPath string) {
-		t.Helper()
-		repo = t.TempDir()
-		git(t, repo, "init", "-q")
-		writeFile(t, filepath.Join(repo, "modules/a/main.tf"), "x")
-		writeFile(t, filepath.Join(repo, "env/dev/main.tf"), "x")
-		require.NoError(t, os.MkdirAll(filepath.Join(repo, "usecases"), 0o750))
-		for _, f := range extra {
-			writeFile(t, filepath.Join(repo, f), "x")
-		}
-		git(t, repo, "add", "-A", "-f")
-		combinedPath = filepath.Join(t.TempDir(), "combined.json")
-		writeFile(t, combinedPath, combined)
-		return repo, combinedPath
-	}
-	roots := []string{"usecases", "modules", "env"}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		repo, c := setup(t, healthyCombined)
+		repo, c := countRepo(t, healthyCombined)
 		var out bytes.Buffer
-		require.NoError(t, runCount(append([]string{"-combined", c}, roots...), repo, &out))
+		require.NoError(t, runCount(append([]string{"-combined", c}, countRoots...), repo, &out))
 		assert.Contains(t, out.String(), "構成ファイル 2 件について検出の規則が評価され")
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		tests := map[string]struct {
-			combined  string
-			extra     []string
-			args      func(c string) []string
-			untracked bool
-			want      error
-			msg       string
-		}{
+		tests := map[string]countCase{
 			"検出の結果の指定が無ければ使い方のエラー": {
-				args: func(_ string) []string { return roots }, want: errUsage,
+				args: func(_ string) []string { return countRoots }, want: errUsage,
 			},
 			"root の指定が無ければ使い方のエラー": {
 				args: func(c string) []string { return []string{"-combined", c} }, want: errUsage,
@@ -84,7 +114,7 @@ func Test_runCount(t *testing.T) {
 				want:     errNoInput,
 			},
 			"検出の結果のファイルが無ければエラー": {
-				args: func(_ string) []string { return append([]string{"-combined", "/no/such"}, roots...) }, want: os.ErrNotExist,
+				args: func(_ string) []string { return append([]string{"-combined", "/no/such"}, countRoots...) }, want: os.ErrNotExist,
 			},
 			"検出の結果を解釈できなければエラー":     {combined: `{}`, want: errResults},
 			"追跡しているファイルが0件なら0件のエラー": {untracked: true, want: errNoInput},
@@ -107,24 +137,7 @@ func Test_runCount(t *testing.T) {
 		for name, tt := range tests {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				combined := tt.combined
-				if combined == "" {
-					combined = healthyCombined
-				}
-				repo, c := setup(t, combined, tt.extra...)
-				if tt.untracked {
-					git(t, repo, "rm", "-q", "-r", "--cached", ".")
-				}
-				args := append([]string{"-combined", c}, roots...)
-				if tt.args != nil {
-					args = tt.args(c)
-				}
-				var out bytes.Buffer
-				err := runCount(args, repo, &out)
-				require.ErrorIs(t, err, tt.want)
-				if tt.msg != "" {
-					assert.Contains(t, out.String(), tt.msg)
-				}
+				assertRunCountCase(t, tt)
 			})
 		}
 	})
