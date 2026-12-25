@@ -46,8 +46,9 @@ gh pr checks <PR> --json name,state,link
     approval one by one. Do not return a PR only
     because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
     (§2.3).
-  - A PR that `local.md` *Names* says waits for an approval does not become CLEAN without it. Ask the approver named there
-    after the checks pass. The lead does not approve in the approver's place.
+  - A PR that waits for an approval does not become CLEAN without it. `local.md` *Names* says which PRs can wait and who
+    approves. When the PR does wait, ask that approver after the checks pass, also when you see it only after turning the
+    PR ready. The lead does not approve in the approver's place.
   - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
 ## 2. Running the queue
@@ -82,7 +83,8 @@ locally and find what breaks in combination before merging.
   finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
   `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
   neither is skipped and returned too.
-  However, for a PR that is BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
+  However, a PR that waits only for an approval goes to the approver (§1), not back to the worker, and for a PR that is
+  BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
   (`/cluster-worker` §3).
 - **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
   *Environment* before this merge.
