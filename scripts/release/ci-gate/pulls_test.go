@@ -234,15 +234,31 @@ func Test_wfRun_unattached(t *testing.T) {
 	})
 }
 
+func Test_wfRun_headKnown(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リポジトリとブランチの両方が分かるときだけ true", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, loose(1, 100, "feature/x").headKnown())
+		assert.False(t, loose(1, 0, "feature/x").headKnown())
+		assert.False(t, loose(1, 100, "").headKnown())
+	})
+}
+
 func Test_attributed(t *testing.T) {
 	t.Parallel()
+	attached := func(id, repo int64, branch string) wfRun {
+		r := loose(id, repo, branch)
+		r.PullRequests = pullsTo(prTarget)
+		return r
+	}
 
 	t.Run("run の一覧の後に Pull Request の一覧を読み、自分の run を結び付ける", func(t *testing.T) {
 		t.Parallel()
 		var calls []string
 		list := func(context.Context, runsQuery) ([]wfRun, rateInfo, error) {
 			calls = append(calls, "runs")
-			return []wfRun{loose(1, 100, "feature/x")}, rateInfo{remaining: 5}, nil
+			return []wfRun{loose(1, 100, "feature/x"), loose(2, 100, "feature/y"), loose(3, 200, "feature/x")}, rateInfo{remaining: 5}, nil
 		}
 		pulls := func(_ context.Context, owner, branch string) ([]listedPull, error) {
 			calls = append(calls, "pulls "+owner+":"+branch)
@@ -252,8 +268,7 @@ func Test_attributed(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"runs", "pulls own:feature/x"}, calls)
 		assert.Equal(t, rateInfo{remaining: 5}, rate)
-		require.Len(t, got, 1)
-		assert.Equal(t, pullsTo(prTarget), got[0].PullRequests)
+		assert.Equal(t, []wfRun{attached(1, 100, "feature/x")}, got)
 	})
 
 	unknown := done(1, wfA, "success")
@@ -266,7 +281,7 @@ func Test_attributed(t *testing.T) {
 	}{
 		"結び付かない run が since より前のものだけ":    {createdAt(loose(1, 100, "feature/x"), -time.Second), self},
 		"pull_requests の欄が無い":            {unknown, self},
-		"どの run も Pull Request に結び付いている": {done(1, wfA, "success"), self},
+		"どの run も Pull Request に結び付いている": {attached(1, 100, "feature/x"), self},
 		"自分の head のリポジトリが分からない":          {loose(1, 0, "feature/x"), gone},
 	} {
 		t.Run(name+"なら Pull Request の一覧を読まない", func(t *testing.T) {
@@ -288,17 +303,23 @@ func Test_attributed(t *testing.T) {
 
 	t.Run("Pull Request に結び付いていても別の head の run は落とし、自分の head の run は残す", func(t *testing.T) {
 		t.Parallel()
-		attached := func(id, repo int64, branch string) wfRun {
-			r := loose(id, repo, branch)
-			r.PullRequests = pullsTo(prTarget)
-			return r
-		}
 		mine := attached(1, 100, "feature/x")
 		for _, own := range []ownPull{self, gone} {
 			list, _ := listSeq(t, prQuery, runs(mine, attached(2, 100, "feature/y"), attached(3, 0, "feature/y")))
 			got, _, err := attributed(list, nil, own, t0)(context.Background(), prQuery)
 			require.NoError(t, err)
 			assert.Equal(t, []wfRun{mine}, got)
+		}
+	})
+
+	t.Run("head のリポジトリかブランチの分からない run は、Pull Request に結び付いていても、自分のものと決めない", func(t *testing.T) {
+		t.Parallel()
+		list, _ := listSeq(t, prQuery, runs(attached(1, 100, ""), attached(2, 0, "feature/x")))
+		got, _, err := attributed(list, nil, self, t0)(context.Background(), prQuery)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		for _, r := range got {
+			assert.Nil(t, r.PullRequests)
 		}
 	})
 

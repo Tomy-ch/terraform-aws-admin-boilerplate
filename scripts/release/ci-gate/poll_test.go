@@ -55,7 +55,7 @@ var prQuery = runsQuery{headSHA: headSHA, event: "pull_request"}
 const prTarget = "release/v0.2.0"
 
 func done(id int64, path, conclusion string) wfRun {
-	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadBranch: "feature/x", RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0, PullRequests: pullsTo(prTarget)}
+	return wfRun{ID: id, Path: path, Event: "pull_request", HeadSHA: headSHA, HeadRepository: repoRef{ID: 100}, HeadBranch: "feature/x", RunAttempt: 1, Status: "completed", Conclusion: conclusion, CreatedAt: t0, PullRequests: pullsTo(prTarget)}
 }
 
 // pullsTo は、宛先が bases の Pull Request の並びを返す。bases が無ければ空の並び（nil ではない）。
