@@ -406,7 +406,7 @@ func resolvePWD(w word, n *syntax.Word, cwd string) word {
 // protect は、f の判定を返します。f が panic すればその起動を判定せず（規則なし）、ほかの起動の判定を失わない。
 func protect(f func() agentrules.Decision) (dec agentrules.Decision) {
 	defer func() {
-		if r := recover(); r != nil {
+		if recover() != nil {
 			dec = none
 		}
 	}()
