@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"regexp"
 	"slices"
@@ -17,6 +18,9 @@ import (
 // 決まらない要素を除いた構造を本文の代わりに使う。
 
 const typeTerraformData = "terraform_data"
+
+// declaredPolicyPrefix は、policy_structures の key に続けて、宣言の policy を指す理由の頭にする。
+const declaredPolicyPrefix = "宣言の policy "
 
 // createdOrganizationTypes は、作ると ARN が plan で決まらない組織の資源の型。
 var createdOrganizationTypes = []string{"aws_organizations_organizational_unit", "aws_organizations_account", "aws_organizations_policy"}
@@ -124,52 +128,50 @@ func structurePlanReason(changes []planChange, d structureDecl, n names) string 
 		return "構造（" + d.structure + "）の input が plan で決まる object ではない"
 	}
 
-	// 決まらない値だけを持つ key も数える。
-	keySet := map[string]bool{}
-	for k := range input {
-		keySet[k] = true
-	}
-
-	for k := range asMap(at(s.unknown, "input")) {
-		keySet[k] = true
-	}
-
-	keys := make([]string, 0, len(keySet))
-	for k := range keySet {
-		keys = append(keys, k)
-	}
-
-	slices.Sort(keys)
-
-	declared := make([]string, 0, len(d.policies))
-	for k := range d.policies {
-		declared = append(declared, k)
-	}
-
-	slices.Sort(declared)
+	keys := structureInputKeys(input, at(s.unknown, "input"))
+	declared := slices.Sorted(maps.Keys(d.policies))
 
 	if !slices.Equal(keys, declared) {
 		return fmt.Sprintf("構造の input の key %v が、宣言の policy %v と合わない", keys, declared)
 	}
 
 	for _, key := range declared {
-		p := d.policies[key]
-
-		c, ok := findChange(changes, p.address)
-		if !ok || c.after == nil {
-			return "宣言の policy " + key + "（" + p.address + "）が plan に無いか、削除される"
-		}
-
-		if c.typ != typeManagedPolicy {
-			return "宣言の policy " + key + "（" + p.address + "）が " + typeManagedPolicy + " ではない"
-		}
-
-		if reason := declaredAttachment(changes, c, key, p, n); reason != "" {
+		if reason := declaredPolicyReason(changes, key, d.policies[key], n); reason != "" {
 			return reason
 		}
 	}
 
 	return ""
+}
+
+// structureInputKeys は、構造の input の決まる値 input と決まらない位置 unknown の key の和（並べ替えたもの）。決まらない値
+// だけを持つ key も数える。
+func structureInputKeys(input map[string]any, unknown any) []string {
+	keySet := map[string]bool{}
+	for k := range input {
+		keySet[k] = true
+	}
+
+	for k := range asMap(unknown) {
+		keySet[k] = true
+	}
+
+	return slices.Sorted(maps.Keys(keySet))
+}
+
+// declaredPolicyReason は、宣言の policy key（p）が plan で消えない aws_iam_policy で、宣言の role の付与に在ることを
+// 照らし、合わなければ理由を返す。
+func declaredPolicyReason(changes []planChange, key string, p structurePolicy, n names) string {
+	c, ok := findChange(changes, p.address)
+	if !ok || c.after == nil {
+		return declaredPolicyPrefix + key + "（" + p.address + "）が plan に無いか、削除される"
+	}
+
+	if c.typ != typeManagedPolicy {
+		return declaredPolicyPrefix + key + "（" + p.address + "）が " + typeManagedPolicy + " ではない"
+	}
+
+	return declaredAttachment(changes, c, key, p, n)
 }
 
 // declaredAttachment は、宣言の role ごとに、その role の排他の付与の policy_arns が、宣言の policy の ARN を持つことを
@@ -179,7 +181,7 @@ func declaredAttachment(changes []planChange, c planChange, key string, p struct
 
 	for _, role := range p.roles {
 		if !slices.Contains(n.ciRoles(), role) {
-			return "宣言の policy " + key + " の role " + role + " が CI の role ではない"
+			return declaredPolicyPrefix + key + " の role " + role + " が CI の role ではない"
 		}
 
 		roleName := n.roleName(role)
@@ -196,7 +198,7 @@ func declaredAttachment(changes []planChange, c planChange, key string, p struct
 		}
 
 		if arn == "" || !slices.Contains(arns, arn) {
-			return "宣言の policy " + key + " が、role " + roleName + " の付与（policy_arns）に無い"
+			return declaredPolicyPrefix + key + " が、role " + roleName + " の付与（policy_arns）に無い"
 		}
 	}
 
@@ -302,27 +304,49 @@ func structuredDocument(input map[string]any, unknown any, created int, address 
 		return "", 0, address + " の構造の Statement が plan で決まらない"
 	}
 
+	kept, pending, reason := structuredStatements(statements, unknownStatements, created, address)
+	if reason != "" {
+		return "", 0, reason
+	}
+
+	doc := map[string]any{"Statement": kept}
+	if v, ok := input["Version"]; ok {
+		doc["Version"] = v
+	}
+
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return "", 0, address + " の構造を JSON にできない"
+	}
+
+	return string(raw), pending, ""
+}
+
+// structuredStatements は、構造の文 statements から Resource の決まらない要素を除いた文と、除いた要素の数の合計。決まる
+// 要素が1つも残らない文は落とす。unknownStatements は文の決まらない位置。文が読めないか、文が丸ごと決まらないか、文ごとの
+// 決まらない要素の数が created を超えれば理由を返す。
+func structuredStatements(statements []any, unknownStatements any, created int, address string) ([]any, int, string) {
 	kept := make([]any, 0, len(statements))
 	pending := 0
 
 	for i, raw := range statements {
 		st, ok := raw.(map[string]any)
 		if !ok {
-			return "", 0, fmt.Sprintf("%s の構造の文 %d が object ではない", address, i)
+			return nil, 0, fmt.Sprintf("%s の構造の文 %d が object ではない", address, i)
 		}
 
 		u := elementAt(unknownStatements, i)
 		if u == true {
-			return "", 0, fmt.Sprintf("%s の構造の文 %d が plan で決まらない", address, i)
+			return nil, 0, fmt.Sprintf("%s の構造の文 %d が plan で決まらない", address, i)
 		}
 
 		resources, dropped, reason := knownResources(st, asMap(u), address, i)
 		if reason != "" {
-			return "", 0, reason
+			return nil, 0, reason
 		}
 
 		if dropped > created {
-			return "", 0, fmt.Sprintf("%s の構造の文 %d の決まらない Resource が %d 個で、この plan で作る組織の資源の %d 個を超える", address, i, dropped, created)
+			return nil, 0, fmt.Sprintf("%s の構造の文 %d の決まらない Resource が %d 個で、この plan で作る組織の資源の %d 個を超える", address, i, dropped, created)
 		}
 
 		pending += dropped
@@ -338,17 +362,7 @@ func structuredDocument(input map[string]any, unknown any, created int, address 
 		kept = append(kept, st)
 	}
 
-	doc := map[string]any{"Statement": kept}
-	if v, ok := input["Version"]; ok {
-		doc["Version"] = v
-	}
-
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		return "", 0, address + " の構造を JSON にできない"
-	}
-
-	return string(raw), pending, ""
+	return kept, pending, ""
 }
 
 // knownResources は、文 st の Resource のうち決まる要素と、除いた決まらない要素の数。u は文の決まらない位置。

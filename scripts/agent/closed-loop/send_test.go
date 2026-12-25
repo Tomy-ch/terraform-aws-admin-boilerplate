@@ -126,18 +126,7 @@ func Test_send(t *testing.T) {
 		var log bytes.Buffer
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &log))
 		require.Len(t, f.creates(), 1)
-		for _, c := range f.calls {
-			if c[0] != "gh" {
-				continue
-			}
-			joined := strings.Join(c, " ")
-			switch c[1] {
-			case "api":
-				assert.Contains(t, joined, "--hostname github.com repos/someone/downstream/labels/")
-			case "issue":
-				assert.Equal(t, "github.com/someone/downstream", flagValue(c, "--repo"), "上流へ送る経路が無い")
-			}
-		}
+		assertGhTargets(t, f.calls, "someone/downstream")
 		c := f.creates()[0]
 		assert.Equal(t, "-", flagValue(c, "--body-file"), "本文はファイルのパスでなく標準入力で渡す")
 		assert.Contains(t, strings.Join(c, " "), "--label feedback --label feedback/tooling")
@@ -189,16 +178,7 @@ func Test_send(t *testing.T) {
 		before := len(f.calls)
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Equal(t, map[string]indexEntry{id: {State: stateSent, Issue: 101}}, indexOf(t, st))
-		var order []string
-		for _, c := range f.calls[before:] {
-			switch {
-			case c[0] == "gh" && c[1] == "api" && slices.Contains(c, "--paginate"):
-				order = append(order, "find")
-			case c[0] == "gh" && c[1] == "issue":
-				order = append(order, c[2])
-			}
-		}
-		assert.Equal(t, []string{"find", "create"}, order, "持ち越した窓は、探してから作る")
+		assert.Equal(t, []string{"find", "create"}, issueOrder(f.calls[before:]), "持ち越した窓は、探してから作る")
 		assert.Len(t, f.bodies, 1, "作れた Issue は1件")
 	})
 	t.Run("作った後に落ちた窓は、label が外れていても本文の識別行で見つけて作り直さない", func(t *testing.T) {
@@ -217,10 +197,8 @@ func Test_send(t *testing.T) {
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		assert.Empty(t, f.creates())
 		assert.Equal(t, indexEntry{State: stateSent, Issue: 77}, indexOf(t, st)[id])
-		for _, c := range f.calls {
-			if c[0] == "gh" && c[1] == "api" && slices.Contains(c, "--paginate") {
-				assert.Equal(t, "repos/someone/downstream/issues?state=all&per_page=100", c[5], "閉じた Issue も探す")
-			}
+		for _, c := range paginatedCalls(f.calls) {
+			assert.Equal(t, "repos/someone/downstream/issues?state=all&per_page=100", c[5], "閉じた Issue も探す")
 		}
 	})
 	t.Run("Issue の応答が null か番号の無い一致なら、作ったかを確かめられないので作り直さない", func(t *testing.T) {
@@ -269,12 +247,7 @@ func Test_send(t *testing.T) {
 		f := newFake()
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
 		require.Len(t, f.bodies, 1)
-		for _, leak := range []string{"arn:", twelveDigits, "prod-admin", "alice", "/Users", secret} {
-			assert.NotContains(t, f.bodies[0], leak)
-			for _, c := range f.calls {
-				assert.NotContains(t, strings.Join(c, " "), leak)
-			}
-		}
+		assertNoLeak(t, f.bodies[0], f.calls, []string{"arn:", twelveDigits, "prod-admin", "alice", "/Users", secret})
 	})
 	t.Run("送り先は origin で、upstream を読まない", func(t *testing.T) {
 		t.Parallel()
@@ -285,19 +258,7 @@ func Test_send(t *testing.T) {
 		f.upstream = "https://github.com/upstream/original.git"
 		f.labels = []string{"feedback"}
 		require.NoError(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}))
-		for _, c := range f.calls {
-			joined := strings.Join(c, " ")
-			assert.NotContains(t, joined, "upstream")
-			if c[0] == "git" {
-				assert.Equal(t, []string{"git", "remote", "get-url", "origin"}, c)
-			}
-			if c[0] == "gh" && c[1] == "issue" {
-				assert.Equal(t, "github.com/me/fork", flagValue(c, "--repo"))
-			}
-			if c[0] == "gh" && c[1] == "api" {
-				assert.Contains(t, joined, "repos/me/fork/labels/")
-			}
-		}
+		assertOriginOnly(t, f.calls, "me/fork")
 		assert.Len(t, f.creates(), 1)
 	})
 	t.Run("Issue を読み切れなければ、作ったかを確かめられないので作り直さない", func(t *testing.T) {
@@ -338,9 +299,7 @@ func Test_send(t *testing.T) {
 		f := newFake()
 		f.origin = ""
 		require.ErrorIs(t, send(st, loadConfig(t, st), f.run, &bytes.Buffer{}), errNoOrigin)
-		for _, c := range f.calls {
-			assert.NotEqual(t, "gh", c[0])
-		}
+		assert.Empty(t, ghCalls(f.calls), "origin が無ければ gh を起動しない")
 	})
 	t.Run("閉じた窓が無ければ何も起動しない", func(t *testing.T) {
 		t.Parallel()
@@ -780,4 +739,76 @@ func Test_sender_prepare(t *testing.T) {
 		_, _, err = sd.prepare(ws[0])
 		require.ErrorIs(t, err, errBody)
 	})
+}
+
+// assertGhTargets は、gh の呼び出しが、label を github.com の repo の下で引き、Issue を repo へだけ作ることを確かめます。
+func assertGhTargets(t *testing.T, calls [][]string, repo string) {
+	t.Helper()
+	for _, c := range ghCalls(calls) {
+		switch c[1] {
+		case "api":
+			assert.Contains(t, strings.Join(c, " "), "--hostname github.com repos/"+repo+"/labels/")
+		case "issue":
+			assert.Equal(t, "github.com/"+repo, flagValue(c, "--repo"), "上流へ送る経路が無い")
+		}
+	}
+}
+
+// assertOriginOnly は、どの呼び出しも upstream を読まず、git は origin だけを引き、gh は repo だけを相手にすることを確かめます。
+func assertOriginOnly(t *testing.T, calls [][]string, repo string) {
+	t.Helper()
+	for _, c := range calls {
+		assert.NotContains(t, strings.Join(c, " "), "upstream")
+		if c[0] == "git" {
+			assert.Equal(t, []string{"git", "remote", "get-url", "origin"}, c)
+		}
+	}
+	assertGhTargets(t, calls, repo)
+}
+
+// assertNoLeak は、本文とどの呼び出しの引数にも、leaks の文字列が出ないことを確かめます。
+func assertNoLeak(t *testing.T, body string, calls [][]string, leaks []string) {
+	t.Helper()
+	for _, leak := range leaks {
+		assert.NotContains(t, body, leak)
+		for _, c := range calls {
+			assert.NotContains(t, strings.Join(c, " "), leak)
+		}
+	}
+}
+
+// ghCalls は、calls のうち gh の呼び出しを返します。
+func ghCalls(calls [][]string) [][]string {
+	var out [][]string
+	for _, c := range calls {
+		if c[0] == "gh" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// paginatedCalls は、calls のうち Issue を探す gh api --paginate の呼び出しを返します。
+func paginatedCalls(calls [][]string) [][]string {
+	var out [][]string
+	for _, c := range ghCalls(calls) {
+		if c[1] == "api" && slices.Contains(c, "--paginate") {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// issueOrder は、calls の Issue に関わる gh の呼び出しの順を、探す（find）と gh issue の下位コマンドの名前で返します。
+func issueOrder(calls [][]string) []string {
+	var order []string
+	for _, c := range ghCalls(calls) {
+		switch {
+		case c[1] == "api" && slices.Contains(c, "--paginate"):
+			order = append(order, "find")
+		case c[1] == "issue":
+			order = append(order, c[2])
+		}
+	}
+	return order
 }

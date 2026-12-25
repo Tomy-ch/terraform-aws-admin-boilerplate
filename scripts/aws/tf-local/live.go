@@ -39,6 +39,8 @@ const (
 
 	liveBin  = "bootstrap-check"
 	liveDecl = "tree/conftest/plan/decl.json"
+	// liveJSON は、作業ディレクトリに置く、実際の本文で評価する plan の JSON の名前。
+	liveJSON = "live.json"
 
 	permissionsAllowDeferral = "allow-deferral"
 
@@ -196,7 +198,7 @@ func ciRunLive(s ciState, d deps, stdout io.Writer, parent string) error {
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return xerrors.Wrapf(errCILiveRun, "root のディレクトリ %s がリポジトリの外", s.Dir)
 	}
-	if err := livePlan(s, d, filepath.Join(tree, rel), work, filepath.Join(work, "live.json")); err != nil {
+	if err := livePlan(s, d, filepath.Join(tree, rel), work, filepath.Join(work, liveJSON)); err != nil {
 		return err
 	}
 	pkg, err := bootstrapCheckDir(tree)
@@ -460,8 +462,8 @@ func liveToolCommand(ctx context.Context, dir, step string, operands []string) *
 		}
 		copy(v[:], operands)
 
-		return exec.CommandContext(ctx, bin, "live-permissions", "-plan", "live.json", "-detail", permissionsDetail, //nolint:gosec // G204: 道具は作業ディレクトリの固定名の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
-			"-project="+v[0], "-region="+v[1], "-run-id="+v[2], "-run-attempt="+v[3], "-head-sha="+v[4])
+		return exec.CommandContext(ctx, bin, "live-permissions", "-plan", liveJSON, "-detail", permissionsDetail, //nolint:gosec // G204: 道具は作業ディレクトリの固定名の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
+			projectFlag+v[0], regionFlag+v[1], "-run-id="+v[2], "-run-attempt="+v[3], "-head-sha="+v[4])
 	case stepCILiveLegacy:
 		var v [2]string
 		if len(operands) != len(v) {
@@ -469,8 +471,8 @@ func liveToolCommand(ctx context.Context, dir, step string, operands []string) *
 		}
 		copy(v[:], operands)
 
-		return exec.CommandContext(ctx, bin, "plan-permissions", "-plan", "live.json", "-decl", liveDecl, "-detail", permissionsDetail, //nolint:gosec // G204: 道具は作業ディレクトリの固定名の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
-			"-project="+v[0], "-region="+v[1])
+		return exec.CommandContext(ctx, bin, "plan-permissions", "-plan", liveJSON, "-decl", liveDecl, "-detail", permissionsDetail, //nolint:gosec // G204: 道具は作業ディレクトリの固定名の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
+			projectFlag+v[0], regionFlag+v[1])
 	}
 
 	return errorCommand(ctx, xerrors.Newf("%s の operand の数が違うか、知らない段（%d 個）", step, len(operands)))
@@ -487,7 +489,7 @@ func liveDriftCommand(ctx context.Context, root string, operands []string) *exec
 		return errorCommand(ctx, err)
 	}
 
-	return exec.CommandContext(ctx, bin, "live-drift", "-plan", "live.json", "-project="+operands[0], "-region="+operands[1]) //nolint:gosec // G204: 道具は root の tmp/bin の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
+	return exec.CommandContext(ctx, bin, "live-drift", "-plan", liveJSON, projectFlag+operands[0], regionFlag+operands[1]) //nolint:gosec // G204: 道具は root の tmp/bin の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
 }
 
 // errorCommand は、起動せずに道具を起動できない（toolrun.ErrTool）とするコマンドです。

@@ -710,24 +710,8 @@ func Test_planPermissionGroups(t *testing.T) {
 
 		groups := planPermissionGroups(n, resolved, true, testKeyARN, "", testInstance, testOrg)
 
-		var headings []string
-		for _, s := range permissionSections(n, testKeyARN, "", testInstance, testOrg) {
-			headings = append(headings, s.heading)
-		}
-
-		total := 0
-
-		for i, g := range groups {
-			assert.Equal(t, headings[i], g.heading)
-
-			for _, it := range g.items {
-				require.NotNil(t, it.row, it.check.desc)
-				assert.Equal(t, resolved[it.row.role].docs, it.row.docs, it.check.desc)
-				assert.Empty(t, it.row.unresolved, it.check.desc)
-
-				total++
-			}
-		}
+		headings := sectionHeadings(permissionSections(n, testKeyARN, "", testInstance, testOrg))
+		total := assertGroupsResolved(t, groups, headings, resolved)
 
 		assert.Len(t, groups, len(headings))
 		assert.Equal(t, planPermTotal, total)
@@ -759,10 +743,7 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("governance-4 が plan で付いていれば、その行を評価せず、作成を対称暗号の鍵に限る行と ok の注記を置く", func(t *testing.T) {
 		t.Parallel()
 
-		p := map[string]rolePolicies{}
-		for k, v := range resolved {
-			p[k] = v
-		}
+		p := maps.Clone(resolved)
 
 		ai := p[n.applyIdentity]
 		ai.managed = append(slices.Clone(ai.managed), "tabp-admin-ci-apply-identity-governance-4")
@@ -795,27 +776,13 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("前提の policy が plan で付いていなければ、注記で通さずに区分ごとに NG を1件置く", func(t *testing.T) {
 		t.Parallel()
 
-		p := map[string]rolePolicies{}
-		for k, v := range resolved {
-			p[k] = v
-		}
+		p := maps.Clone(resolved)
 
 		p[n.applyIdentity] = rolePolicies{docs: []string{"{}"}, managed: []string{"tabp-admin-ci-apply-identity-governance-3", "tabp-admin-ci-apply-identity-manage"}}
 
 		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg)
 
-		var fixed []string
-
-		for _, g := range groups {
-			for _, it := range g.items {
-				if it.row == nil {
-					v, _ := it.check.eval(nil)
-					assert.False(t, v.ok)
-
-					fixed = append(fixed, g.heading+" | "+it.check.desc)
-				}
-			}
-		}
+		fixed := fixedItems(t, groups, false)
 
 		assert.Equal(t, []string{
 			"# 統制の構成物と apply-identity の policy（deployment-identity/ADR-0201 決定3・5・7・22） | この区分の前提の managed policy が plan で付いていない（条件つきの " + strconv.Itoa(governanceGated) + " 行を確かめない）",
@@ -826,29 +793,11 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("Identity Center の policy が plan で付いていなければ、付けない構成として ok を1件置く", func(t *testing.T) {
 		t.Parallel()
 
-		p := map[string]rolePolicies{}
-		for k, v := range resolved {
-			p[k] = v
-		}
+		p := maps.Clone(resolved)
 
-		ai := p[n.applyIdentity]
-		ai.managed = slices.DeleteFunc(slices.Clone(ai.managed), func(m string) bool {
-			return m == "tabp-admin-ci-apply-identity-governance-3"
-		})
-		p[n.applyIdentity] = ai
+		p[n.applyIdentity] = withoutManaged(p[n.applyIdentity], "tabp-admin-ci-apply-identity-governance-3")
 
-		var got []string
-
-		for _, g := range planPermissionGroups(n, p, false, testKeyARN, "", unreadInstance, testOrg) {
-			for _, it := range g.items {
-				if it.row == nil {
-					v, _ := it.check.eval(nil)
-					assert.True(t, v.ok, it.check.desc)
-
-					got = append(got, g.heading+" | "+it.check.desc)
-				}
-			}
-		}
+		got := fixedItems(t, planPermissionGroups(n, p, false, testKeyARN, "", unreadInstance, testOrg), true)
 
 		assert.Equal(t, []string{
 			"# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21） | この区分の前提の managed policy が plan で付いていない（付けない構成。条件つきの " + strconv.Itoa(identityCenterGated) + " 行を確かめない）",
@@ -858,29 +807,11 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("Identity Center の resource が plan に在るのに policy がどちらも付いていなければ、Identity Center の区分に NG を1件置く", func(t *testing.T) {
 		t.Parallel()
 
-		p := map[string]rolePolicies{}
-		for k, v := range resolved {
-			p[k] = v
-		}
+		p := maps.Clone(resolved)
 
-		ai := p[n.applyIdentity]
-		ai.managed = slices.DeleteFunc(slices.Clone(ai.managed), func(m string) bool {
-			return m == "tabp-admin-ci-apply-identity-governance-3"
-		})
-		p[n.applyIdentity] = ai
+		p[n.applyIdentity] = withoutManaged(p[n.applyIdentity], "tabp-admin-ci-apply-identity-governance-3")
 
-		var got []string
-
-		for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", unreadInstance, testOrg) {
-			for _, it := range g.items {
-				if it.row == nil {
-					v, _ := it.check.eval(nil)
-					assert.False(t, v.ok, it.check.desc)
-
-					got = append(got, g.heading+" | "+it.check.desc)
-				}
-			}
-		}
+		got := fixedItems(t, planPermissionGroups(n, p, true, testKeyARN, "", unreadInstance, testOrg), false)
 
 		assert.Equal(t, []string{
 			"# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21） | apply-identity: plan の後に IAM Identity Center の permission set か割当が在るのに、IAM Identity Center の書き込みと読み取りの policy が付いていない",
@@ -890,30 +821,13 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("role の文書を決められなければ、その role の行は理由を持ち、統制・委任管理者・Identity Center の NG を1件ずつ置く", func(t *testing.T) {
 		t.Parallel()
 
-		p := map[string]rolePolicies{}
-		for k, v := range resolved {
-			p[k] = v
-		}
+		p := maps.Clone(resolved)
 
 		p[n.applyIdentity] = rolePolicies{unresolved: "x の文書が plan で決まらない"}
 
 		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg)
 
-		var fixed []string
-
-		for _, g := range groups {
-			for _, it := range g.items {
-				switch {
-				case it.row == nil:
-					fixed = append(fixed, it.check.desc)
-				case it.row.role == n.applyIdentity:
-					assert.Equal(t, "x の文書が plan で決まらない", it.row.unresolved)
-					assert.Empty(t, it.row.docs)
-				default:
-					assert.Empty(t, it.row.unresolved)
-				}
-			}
-		}
+		fixed := assertUnresolvedRoleItems(t, groups, n.applyIdentity, "x の文書が plan で決まらない")
 
 		assert.Equal(t, []string{
 			"apply-identity: plan で managed policy を決められないので、統制の policy とメンバーの role の policy が付いているかを決められない",
@@ -933,33 +847,11 @@ func Test_planPermissionGroups(t *testing.T) {
 		t.Run("workload の gate が "+name+" なら、workload と budgets の区分は表の行と NG 1件だけを持つ", func(t *testing.T) {
 			t.Parallel()
 
-			p := map[string]rolePolicies{}
-			for k, v := range resolved {
-				p[k] = v
-			}
+			p := maps.Clone(resolved)
 
 			p[n.apply] = apply
 
-			var got []int
-
-			for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg) {
-				if !slices.Contains(workloadHeadings, g.heading) {
-					continue
-				}
-
-				fixed := 0
-
-				for _, it := range g.items {
-					if it.row == nil {
-						v, _ := it.check.eval(nil)
-						assert.False(t, v.ok, g.heading)
-
-						fixed++
-					}
-				}
-
-				got = append(got, fixed, len(g.items))
-			}
+			got := failedFixedCounts(t, planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg), workloadHeadings)
 
 			assert.Equal(t, []int{1, len(permWorkloadDescs) + 1, 1, len(permBudgetsDescs) + 1}, got)
 		})
@@ -973,21 +865,145 @@ func Test_planPermissionGroups(t *testing.T) {
 		require.Nil(t, groups[1].items[0].row)
 		assert.Equal(t, "state の鍵の ARN（alias/tabp-admin-tfstate）を読めない", groups[1].items[0].check.desc)
 
-		keyRows := 0
-
-		for _, g := range groups {
-			for _, it := range g.items {
-				if it.row != nil && it.row.resource == "arn:unknown" {
-					assert.Equal(t, "state の鍵の ARN を読めない", it.row.unresolved)
-
-					keyRows++
-				}
-			}
-		}
+		keyRows := assertResourceRowsUnresolved(t, groups, "arn:unknown", "state の鍵の ARN を読めない")
 
 		// 鍵の区分 6、unlock-identity と unlock の各 1。
 		assert.Equal(t, 8, keyRows)
 	})
+}
+
+// sectionHeadings は、sections の見出しの一覧。
+func sectionHeadings(sections []section) []string {
+	headings := make([]string, 0, len(sections))
+	for _, s := range sections {
+		headings = append(headings, s.heading)
+	}
+
+	return headings
+}
+
+// assertGroupsResolved は、groups の見出しが headings の同じ位置の値で、どの項目も role の文書（resolved）を持つ表の行である
+// ことを確かめ、項目の数を返す。
+func assertGroupsResolved(t *testing.T, groups []planGroup, headings []string, resolved map[string]rolePolicies) int {
+	t.Helper()
+
+	total := 0
+
+	for i, g := range groups {
+		assert.Equal(t, headings[i], g.heading)
+
+		for _, it := range g.items {
+			require.NotNil(t, it.row, it.check.desc)
+			assert.Equal(t, resolved[it.row.role].docs, it.row.docs, it.check.desc)
+			assert.Empty(t, it.row.unresolved, it.check.desc)
+
+			total++
+		}
+	}
+
+	return total
+}
+
+// fixedItems は、groups の表の行でない項目の `<見出し> | <説明>` の一覧。どの項目の判定の ok も wantOK であることを確かめる。
+func fixedItems(t *testing.T, groups []planGroup, wantOK bool) []string {
+	t.Helper()
+
+	var got []string
+
+	for _, g := range groups {
+		for _, it := range g.items {
+			if it.row != nil {
+				continue
+			}
+
+			v, _ := it.check.eval(nil)
+			assert.Equal(t, wantOK, v.ok, it.check.desc)
+
+			got = append(got, g.heading+" | "+it.check.desc)
+		}
+	}
+
+	return got
+}
+
+// withoutManaged は、p の managed policy の名前から name を除いたもの。
+func withoutManaged(p rolePolicies, name string) rolePolicies {
+	p.managed = slices.DeleteFunc(slices.Clone(p.managed), func(m string) bool { return m == name })
+
+	return p
+}
+
+// assertUnresolvedRoleItems は、groups の表の行のうち role の行だけが理由 reason を持ち文書を持たないことを確かめ、表の行で
+// ない項目の説明の一覧を返す。
+func assertUnresolvedRoleItems(t *testing.T, groups []planGroup, role, reason string) []string {
+	t.Helper()
+
+	var fixed []string
+
+	for _, g := range groups {
+		for _, it := range g.items {
+			switch {
+			case it.row == nil:
+				fixed = append(fixed, it.check.desc)
+			case it.row.role == role:
+				assert.Equal(t, reason, it.row.unresolved)
+				assert.Empty(t, it.row.docs)
+			default:
+				assert.Empty(t, it.row.unresolved)
+			}
+		}
+	}
+
+	return fixed
+}
+
+// failedFixedCounts は、groups のうち見出しが headings に在る区分ごとの、表の行でない項目の数と項目の数を並べたもの。表の行で
+// ない項目がどれも NG であることを確かめる。
+func failedFixedCounts(t *testing.T, groups []planGroup, headings []string) []int {
+	t.Helper()
+
+	var got []int
+
+	for _, g := range groups {
+		if !slices.Contains(headings, g.heading) {
+			continue
+		}
+
+		fixed := 0
+
+		for _, it := range g.items {
+			if it.row == nil {
+				v, _ := it.check.eval(nil)
+				assert.False(t, v.ok, g.heading)
+
+				fixed++
+			}
+		}
+
+		got = append(got, fixed, len(g.items))
+	}
+
+	return got
+}
+
+// assertResourceRowsUnresolved は、groups の表の行のうち resource を resource にする行が理由 reason を持つことを確かめ、その
+// 行の数を返す。
+func assertResourceRowsUnresolved(t *testing.T, groups []planGroup, resource, reason string) int {
+	t.Helper()
+
+	rows := 0
+
+	for _, g := range groups {
+		for _, it := range g.items {
+			if it.row != nil && it.row.resource == resource {
+				assert.Equal(t, reason, it.row.unresolved)
+
+				rows++
+			}
+		}
+	}
+
+	return rows
 }
 
 func Test_planNGLine(t *testing.T) {
@@ -1257,6 +1273,19 @@ func planSimHandler(t *testing.T, n names, changes []map[string]any, override fu
 }
 
 // planSimHandlerOf は、policies の文書で評価する行に期待どおりの判定を返す simulate。
+// overriddenWant は、行 row に override（nil なら無し）が返す判定。空なら row の want。
+func overriddenWant(row simRow, override func(simRow) string) string {
+	if override == nil {
+		return row.want
+	}
+
+	if d := override(row); d != "" {
+		return d
+	}
+
+	return row.want
+}
+
 func planSimHandlerOf(t *testing.T, n names, policies map[string]rolePolicies, override func(simRow) string) func(args []string) (awsResult, bool) {
 	t.Helper()
 
@@ -1272,18 +1301,11 @@ func planSimHandlerOf(t *testing.T, n names, policies map[string]rolePolicies, o
 				continue
 			}
 
-			want := it.row.want
-			if override != nil {
-				if d := override(*it.row); d != "" {
-					want = d
-				}
-			}
-
 			key := strings.Join(it.row.args(n), " ")
 			_, dup := wants[key]
 			require.False(t, dup, "同じ引数の行が2つある: %s", it.row.desc())
 
-			wants[key] = want
+			wants[key] = overriddenWant(*it.row, override)
 		}
 	}
 
@@ -1301,21 +1323,10 @@ func Test_checkPlanPermissions(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	opts := planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion}
-	keyKey := jsonKey("kms", "describe-key", "--key-id", testAlias)
-	baseResponses := func() map[string]awsResult {
-		return map[string]awsResult{stsAccountKey: okResult(testAccount), keyKey: okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)}
-	}
-	setup := func(t *testing.T, changes []map[string]any, override func(simRow) string) (*fakeAWS, deps) {
-		t.Helper()
-
-		f := &fakeAWS{t: t, responses: baseResponses(), handler: planSimHandler(t, n, changes, override)}
-
-		return f, verifyDeps(f, planFiles(planOf(changes)))
-	}
-	lines := func(out bytes.Buffer) []string {
-		return strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	}
+	opts := planPermOpts
+	keyKey := describeKeyKey
+	setup := planPermSetup
+	lines := outLines
 
 	t.Run("組織の ARN を読めなければ、それを Resource にする行を simulate せずに NG にして落ちる", func(t *testing.T) {
 		t.Parallel()
@@ -1329,10 +1340,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Contains(t, out.String(), "組織の ARN を読めない: アカウント "+testProject+"-security の親の応答を読めない")
 		assert.Contains(t, out.String(), "件のうち NG 8 件\n")
 
-		for _, c := range f.calls {
-			assert.NotContains(t, c, unreadOrg.account, "読めなかった組織の行を simulate しない")
-			assert.NotContains(t, c, unreadOrg.ou, "読めなかった組織の行を simulate しない")
-		}
+		assertNoUnreadOrgCalls(t, f.calls)
 	})
 
 	t.Run("すべて期待どおりなら、区分ごとの件数と結果の行だけを出し、resource の ARN と context の値を出さない", func(t *testing.T) {
@@ -1358,29 +1366,14 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.NotContains(t, out.String(), "ContextKey")
 		assert.NotContains(t, out.String(), testAccount)
 
-		sims := 0
-
-		for _, c := range f.calls {
-			if strings.HasPrefix(c, "iam simulate-custom-policy ") {
-				sims++
-			}
-
-			assert.NotContains(t, c, "simulate-principal-policy")
-		}
-
-		assert.Equal(t, planPermTotal+1, sims, "落ちるべき文書の1回と、表の行の数")
+		assertNoCallContains(t, f.calls, "simulate-principal-policy")
+		assert.Equal(t, planPermTotal+1, countSimulations(f.calls), "落ちるべき文書の1回と、表の行の数")
 	})
 
 	t.Run("表の行の判定が違えば、role・action・期待・理由だけの NG の行を出して errMismatch", func(t *testing.T) {
 		t.Parallel()
 
-		_, d := setup(t, identityPlanChanges(), func(r simRow) string {
-			if slices.Equal(r.actions, []string{"iam:SimulateCustomPolicy"}) {
-				return implicitDeny
-			}
-
-			return ""
-		})
+		_, d := setup(t, identityPlanChanges(), denyRowsWithActions("iam:SimulateCustomPolicy"))
 
 		var out bytes.Buffer
 
@@ -1390,41 +1383,8 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal)+" 件のうち NG 1 件", lines(out)[len(lines(out))-1])
 	})
 
-	// governance-4 を apply-identity に付ける plan。withAllow なら governance-4 の文書が対称暗号の鍵の作成を許す文を持つ。
-	governance4Changes := func(withAllow bool) []map[string]any {
-		name := "tabp-admin-ci-apply-identity-governance-4"
-		arn := "arn:aws:iam::" + testAccount + ":policy/" + name
-
-		doc := testDoc(name)
-		if withAllow {
-			doc = `{"Version":"2012-10-17","Statement":[{"Sid":"CreateEc2ReportKey","Effect":"Allow","Action":"kms:CreateKey","Resource":"*",` +
-				`"Condition":{"StringEquals":{"kms:KeySpec":"SYMMETRIC_DEFAULT","kms:KeyUsage":"ENCRYPT_DECRYPT"}}}]}`
-		}
-
-		arns := []string{}
-		for _, a := range []string{"governance", "governance-2", "manage", "members", "governance-3", "governance-4"} {
-			arns = append(arns, "arn:aws:iam::"+testAccount+":policy/tabp-admin-ci-apply-identity-"+a)
-		}
-
-		changes := withChange(identityPlanChanges(), `aws_iam_role_policy_attachments_exclusive.this["apply_identity"]`,
-			setAfter(jsonOf(map[string]any{"role_name": "tabp-admin-ci-apply-identity", "policy_arns": arns}), `{}`))
-
-		return append(changes, planRC("aws_iam_policy.governance_4[0]", typeManagedPolicy, `["no-op"]`, jsonOf(map[string]any{"name": name, "path": "/", "arn": arn, "policy": doc}), `{}`))
-	}
-	// createKeyByDoc は、対称暗号の鍵の作成の行に、文書がその作成を許す文を持たなければ implicitDeny を返す simulate。
-	createKeyByDoc := func(r simRow) string {
-		if !slices.Equal(r.actions, []string{"kms:CreateKey"}) || !slices.Contains(r.context, ctxEntry("kms:KeySpec", "SYMMETRIC_DEFAULT", "string")) || r.want != allowed {
-			return ""
-		}
-
-		for _, doc := range r.docs {
-			if strings.Contains(doc, `"Sid":"CreateEc2ReportKey"`) {
-				return ""
-			}
-		}
-
-		return implicitDeny
-	}
+	governance4Changes := governance4PlanChanges
+	createKeyByDoc := createKeyByDocument
 	keyPropertySummary := "# 鍵の性質の条件で限った作成と設定（deployment-identity/ADR-0201 決定3・4）: ok "
 	governance4Total := planPermTotal - keyPropertyRows + keyPropertyGated + 1
 
@@ -1458,15 +1418,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 		t.Parallel()
 
 		f, d := setup(t, identityPlanChanges(), nil)
-		inner := f.handler
-		f.handler = func(args []string) (awsResult, bool) {
-			if slices.Contains(args, "--action-names") && slices.Contains(args, "iam:SimulateCustomPolicy") {
-				return failed("\nAn error occurred (AccessDenied) when calling the SimulateCustomPolicy operation: User: arn:aws:sts::" + testAccount +
-					":assumed-role/tabp-admin-ci-plan/s is not authorized to perform: iam:SimulateCustomPolicy\n"), true
-			}
-
-			return inner(args)
-		}
+		deniedSimulate(f)
 
 		var out bytes.Buffer
 
@@ -1509,6 +1461,15 @@ func Test_checkPlanPermissions(t *testing.T) {
 		// Identity Center の区分は、付けない構成の ok を1件置く。
 		assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal-governanceGated-delegatedGated-identityCenterGated+3)+" 件のうち NG 2 件", lines(out)[len(lines(out))-1])
 	})
+
+}
+
+func Test_checkPlanPermissions_identityCenter(t *testing.T) {
+	t.Parallel()
+
+	opts := planPermOpts
+	setup := planPermSetup
+	lines := outLines
 
 	for name, r := range map[string]awsResult{
 		"インスタンスが 0 個": okResult(`{"Instances":[]}`),
@@ -1588,6 +1549,14 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.NotContains(t, f.calls, listInstancesKey)
 	})
 
+}
+
+func Test_checkPlanPermissions_canary(t *testing.T) {
+	t.Parallel()
+
+	opts := planPermOpts
+	baseResponses := planPermBase
+
 	t.Run("落ちるべき文書が NG にならなければ、本走査をせずに errCanary", func(t *testing.T) {
 		t.Parallel()
 
@@ -1603,15 +1572,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Equal(t, 2, exitCode(err))
 		assert.NotContains(t, out.String(), "# 結果")
 
-		sims := 0
-
-		for _, c := range f.calls {
-			if strings.HasPrefix(c, "iam simulate-custom-policy ") {
-				sims++
-			}
-		}
-
-		assert.Equal(t, 1, sims)
+		assert.Equal(t, 1, countSimulations(f.calls))
 	})
 
 	for name, canary := range map[string]awsResult{
@@ -1635,17 +1596,20 @@ func Test_checkPlanPermissions(t *testing.T) {
 			assert.NotContains(t, err.Error(), "arn:")
 			assert.NotContains(t, out.String(), "# 結果")
 
-			sims := 0
-
-			for _, c := range f.calls {
-				if strings.HasPrefix(c, "iam simulate-custom-policy ") {
-					sims++
-				}
-			}
-
-			assert.Equal(t, 1, sims, "落ちるべき文書の1回だけ")
+			assert.Equal(t, 1, countSimulations(f.calls), "落ちるべき文書の1回だけ")
 		})
 	}
+
+}
+
+func Test_checkPlanPermissions_inputs(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	opts := planPermOpts
+	keyKey := describeKeyKey
+	setup := planPermSetup
+	lines := outLines
 
 	for name, tc := range map[string]struct {
 		files map[string]string
@@ -1724,13 +1688,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 			t.Parallel()
 
 			f, d := setup(t, identityPlanChanges(), nil)
-			d.aws = func(args ...string) awsResult {
-				if strings.Contains(strings.Join(args, " "), failing) {
-					return awsResult{err: os.ErrNotExist}
-				}
-
-				return f.fn(args...)
-			}
+			d.aws = startFailingOn(f.fn, failing)
 
 			require.ErrorIs(t, checkPlanPermissions(opts, &bytes.Buffer{}, d), errAWSStart)
 		})
@@ -1795,38 +1753,23 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Contains(t, lines(out), "NG  apply-identity: s3:PutObject が allowed（違う判定: s3:PutObject=implicitDeny）")
 		assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal)+" 件のうち NG 2 件", lines(out)[len(lines(out))-1])
 
-		for _, v := range []string{"arn:", "ContextKey", "s3:prefix", "terraform.tfstate", testAccount, testBucket} {
-			assert.NotContains(t, out.String(), v)
-		}
+		assertNotContainsAny(t, out.String(), "arn:", "ContextKey", "s3:prefix", "terraform.tfstate", testAccount, testBucket)
 	})
 
-	// withMissing は、simulate-custom-policy の各結果の MissingContextValues に keys を足す handler。
-	withMissing := func(inner func([]string) (awsResult, bool), keys ...string) func([]string) (awsResult, bool) {
-		return func(args []string) (awsResult, bool) {
-			r, ok := inner(args)
-			if !ok || r.failed() {
-				return r, ok
-			}
+}
 
-			var v map[string][]map[string]any
-			require.NoError(t, json.Unmarshal(r.stdout, &v))
+func Test_checkPlanPermissions_context(t *testing.T) {
+	t.Parallel()
 
-			for _, e := range v["EvaluationResults"] {
-				e["MissingContextValues"] = keys
-			}
-
-			b, err := json.Marshal(v)
-			require.NoError(t, err)
-
-			return okResult(string(b)), true
-		}
-	}
+	opts := planPermOpts
+	setup := planPermSetup
+	lines := outLines
 
 	t.Run("simulate-custom-policy が文書のすべての条件キーを足りないと返しても、行に関わらないキーは数えない", func(t *testing.T) {
 		t.Parallel()
 
 		f, d := setup(t, identityPlanChanges(), nil)
-		f.handler = withMissing(f.handler, "kms:BypassPolicyLockoutSafetyCheck", "iam:PolicyARN", "aws:TagKeys")
+		f.handler = withMissingAll(t, f.handler, "kms:BypassPolicyLockoutSafetyCheck", "iam:PolicyARN", "aws:TagKeys")
 
 		var out bytes.Buffer
 
@@ -1842,7 +1785,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 		changes := withChange(identityPlanChanges(), `aws_iam_role_policy.this["unlock_identity"]`,
 			setAfter(jsonOf(map[string]any{"name": "unlock_identity", "role": "tabp-admin-ci-unlock-identity", "policy": doc}), `{}`))
 		f, d := setup(t, changes, nil)
-		f.handler = withMissing(f.handler, "aws:RequestedRegion", "kms:KeySpec")
+		f.handler = withMissingAll(t, f.handler, "aws:RequestedRegion", "kms:KeySpec")
 
 		var out bytes.Buffer
 
@@ -1857,54 +1800,24 @@ func Test_checkPlanPermissions(t *testing.T) {
 		t.Parallel()
 
 		f, d := setup(t, identityPlanChanges(), nil)
-		inner := f.handler
-		f.handler = func(args []string) (awsResult, bool) {
-			if slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "ContextKeyName=iam:PolicyARN,") }) {
-				entry := args[slices.Index(args, "--context-entries")+1]
-
-				return failed("\nAn error occurred (ValidationError) when calling the SimulateCustomPolicy operation: Invalid context entry " + entry +
-					" for resource arn:aws:iam::" + testAccount + ":role/tabp-admin-ci-apply in account " + testAccount + "\n"), true
-			}
-
-			return inner(args)
-		}
+		f.handler = policyARNValidationError(f.handler)
 
 		var out bytes.Buffer
 
 		require.ErrorIs(t, checkPlanPermissions(opts, &out, d), errMismatch)
 		assert.Contains(t, lines(out), "NG  apply-identity: iam:AttachRolePolicy が allowed（呼び出しが失敗: kind=cli; operation=SimulateCustomPolicy; code=ValidationError）")
 
-		for _, v := range []string{"arn:", "ContextKey", testAccount, "tabp-admin-ci-apply-identity-governance", "AdministratorAccess", "Invalid context entry"} {
-			assert.NotContains(t, out.String(), v)
-		}
+		assertNotContainsAny(t, out.String(), "arn:", "ContextKey", testAccount, "tabp-admin-ci-apply-identity-governance", "AdministratorAccess", "Invalid context entry")
 	})
 
-	deniedSimulate := func(f *fakeAWS) {
-		inner := f.handler
-		f.handler = func(args []string) (awsResult, bool) {
-			if slices.Contains(args, "--action-names") && slices.Contains(args, "iam:SimulateCustomPolicy") {
-				return failed("\nAn error occurred (AccessDenied) when calling the SimulateCustomPolicy operation: User: arn:aws:sts::" + testAccount +
-					":assumed-role/tabp-admin-ci-plan/s is not authorized to perform: iam:SimulateCustomPolicy\n"), true
-			}
+}
 
-			return inner(args)
-		}
-	}
-	type written struct {
-		path string
-		body string
-		mode os.FileMode
-	}
-	recordWrites := func(d *deps) *[]written {
-		var got []written
-		d.writeFile = func(path string, body []byte, mode os.FileMode) error {
-			got = append(got, written{path, string(body), mode})
+func Test_checkPlanPermissions_detail(t *testing.T) {
+	t.Parallel()
 
-			return nil
-		}
-
-		return &got
-	}
+	opts := planPermOpts
+	setup := planPermSetup
+	lines := outLines
 
 	t.Run("-detail が在れば、aws の error の文そのものを、同じ文を1度だけ、所有者だけが読める権限でそのファイルへ書く", func(t *testing.T) {
 		t.Parallel()
@@ -1969,10 +1882,8 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Equal(t, 1, exitCode(err))
 		assert.Contains(t, out.String(), errPlanPermDetail.Error()+"\n")
 
-		for _, v := range []string{"/secret", "@", "arn:", testAccount} {
-			assert.NotContains(t, out.String(), v)
-			assert.NotContains(t, err.Error(), v)
-		}
+		assertNotContainsAny(t, out.String(), "/secret", "@", "arn:", testAccount)
+		assertNotContainsAny(t, err.Error(), "/secret", "@", "arn:", testAccount)
 	})
 
 	t.Run("評価できない失敗に -detail の書き込みの失敗が重なれば、両方を残して終了コード 2", func(t *testing.T) {
@@ -1998,23 +1909,14 @@ func Test_checkPlanPermissions(t *testing.T) {
 
 		assert.Equal(t, err.Error()+"\n", out.String())
 
-		for _, v := range []string{"/secret", "@", "quota", "ident-xyz", "arn:", testAccount} {
-			assert.NotContains(t, out.String(), v)
-		}
+		assertNotContainsAny(t, out.String(), "/secret", "@", "quota", "ident-xyz", "arn:", testAccount)
 	})
 
 	t.Run("aws の失敗の stderr が空白だけなら、-detail が在ってもファイルを書かず、判定は残す", func(t *testing.T) {
 		t.Parallel()
 
 		f, d := setup(t, identityPlanChanges(), nil)
-		inner := f.handler
-		f.handler = func(args []string) (awsResult, bool) {
-			if slices.Contains(args, "--action-names") && slices.Contains(args, "iam:SimulateCustomPolicy") {
-				return failed(" \n"), true
-			}
-
-			return inner(args)
-		}
+		f.handler = failSimulateCustomPolicy(f.handler, " \n")
 		writes := recordWrites(&d)
 		o := opts
 		o.detail = "detail.txt"
@@ -2036,10 +1938,8 @@ func Test_checkPlanPermissions(t *testing.T) {
 		require.ErrorIs(t, err, errNoAccount)
 		assert.Equal(t, 2, exitCode(err))
 
-		for _, v := range []string{"arn:", testAccount, "user/x"} {
-			assert.NotContains(t, out.String(), v)
-			assert.NotContains(t, err.Error(), v)
-		}
+		assertNotContainsAny(t, out.String(), "arn:", testAccount, "user/x")
+		assertNotContainsAny(t, err.Error(), "arn:", testAccount, "user/x")
 	})
 
 	t.Run("CI の role の1つだけ文書が決まらなければ、その role の行を NG にし、ほかの行は評価して errMismatch", func(t *testing.T) {
@@ -2060,16 +1960,180 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Contains(t, lines(out), "# unlock の role: ok 0 件、NG "+strconv.Itoa(len(permUnlockDescs))+" 件")
 		assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal)+" 件のうち NG "+strconv.Itoa(len(permUnlockDescs))+" 件", lines(out)[len(lines(out))-1])
 
-		sims := 0
+		assert.Equal(t, planPermTotal-len(permUnlockDescs)+1, countSimulations(f.calls), "決まらない role の行は aws を呼ばない")
+	})
+}
 
-		for _, c := range f.calls {
-			if strings.HasPrefix(c, "iam simulate-custom-policy ") {
-				sims++
-			}
+// planPermOpts は、checkPlanPermissions のテストの既定の引数。
+var planPermOpts = planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion}
+
+// describeKeyKey は、state の鍵の alias の describe-key の呼び出しの鍵。
+var describeKeyKey = jsonKey("kms", "describe-key", "--key-id", testAlias)
+
+// planPermBase は、checkPlanPermissions の前提の読み取り（アカウント ID・state の鍵・Identity Center のインスタンス）の応答。
+func planPermBase() map[string]awsResult {
+	return map[string]awsResult{stsAccountKey: okResult(testAccount), describeKeyKey: okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)}
+}
+
+// planPermSetup は、changes の plan の文書で評価する行に期待どおり（override が空でない判定を返せばそれ）の判定を返す aws と、
+// その plan を読む依存。
+func planPermSetup(t *testing.T, changes []map[string]any, override func(simRow) string) (*fakeAWS, deps) {
+	t.Helper()
+
+	f := &fakeAWS{t: t, responses: planPermBase(), handler: planSimHandler(t, testNames(""), changes, override)}
+
+	return f, verifyDeps(f, planFiles(planOf(changes)))
+}
+
+// outLines は、出力 out の行。
+func outLines(out bytes.Buffer) []string {
+	return strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+}
+
+// countSimulations は、calls のうち simulate-custom-policy の呼び出しの数。
+func countSimulations(calls []string) int {
+	sims := 0
+
+	for _, c := range calls {
+		if strings.HasPrefix(c, "iam simulate-custom-policy ") {
+			sims++
+		}
+	}
+
+	return sims
+}
+
+// denyRowsWithActions は、action の並びが actions の行に implicitDeny を返す、planSimHandler の override。
+func denyRowsWithActions(actions ...string) func(simRow) string {
+	return func(r simRow) string {
+		if slices.Equal(r.actions, actions) {
+			return implicitDeny
 		}
 
-		assert.Equal(t, planPermTotal-len(permUnlockDescs)+1, sims, "決まらない role の行は aws を呼ばない")
-	})
+		return ""
+	}
+}
+
+// governance4PlanChanges は、governance-4 を apply-identity に付ける plan。withAllow なら governance-4 の文書が対称暗号の鍵の作成を許す文を持つ。
+func governance4PlanChanges(withAllow bool) []map[string]any {
+	name := "tabp-admin-ci-apply-identity-governance-4"
+	arn := "arn:aws:iam::" + testAccount + ":policy/" + name
+
+	doc := testDoc(name)
+	if withAllow {
+		doc = `{"Version":"2012-10-17","Statement":[{"Sid":"CreateEc2ReportKey","Effect":"Allow","Action":"kms:CreateKey","Resource":"*",` +
+			`"Condition":{"StringEquals":{"kms:KeySpec":"SYMMETRIC_DEFAULT","kms:KeyUsage":"ENCRYPT_DECRYPT"}}}]}`
+	}
+
+	arns := []string{}
+	for _, a := range []string{"governance", "governance-2", "manage", "members", "governance-3", "governance-4"} {
+		arns = append(arns, "arn:aws:iam::"+testAccount+":policy/tabp-admin-ci-apply-identity-"+a)
+	}
+
+	changes := withChange(identityPlanChanges(), `aws_iam_role_policy_attachments_exclusive.this["apply_identity"]`,
+		setAfter(jsonOf(map[string]any{"role_name": "tabp-admin-ci-apply-identity", "policy_arns": arns}), `{}`))
+
+	return append(changes, planRC("aws_iam_policy.governance_4[0]", typeManagedPolicy, `["no-op"]`, jsonOf(map[string]any{"name": name, "path": "/", "arn": arn, "policy": doc}), `{}`))
+}
+
+// createKeyByDocument は、対称暗号の鍵の作成の行に、文書がその作成を許す文を持たなければ implicitDeny を返す simulate。
+func createKeyByDocument(r simRow) string {
+	if !slices.Equal(r.actions, []string{"kms:CreateKey"}) || !slices.Contains(r.context, ctxEntry("kms:KeySpec", "SYMMETRIC_DEFAULT", "string")) || r.want != allowed {
+		return ""
+	}
+
+	for _, doc := range r.docs {
+		if strings.Contains(doc, `"Sid":"CreateEc2ReportKey"`) {
+			return ""
+		}
+	}
+
+	return implicitDeny
+}
+
+// assertNotContainsAny は、s が subs のどれも含まないことを確かめる。
+func assertNotContainsAny(t *testing.T, s string, subs ...string) {
+	t.Helper()
+
+	for _, v := range subs {
+		assert.NotContains(t, s, v)
+	}
+}
+
+// withMissingAll は、inner が返した成功の結果の、各評価の結果の MissingContextValues に keys を足す handler。
+func withMissingAll(t *testing.T, inner func([]string) (awsResult, bool), keys ...string) func([]string) (awsResult, bool) {
+	t.Helper()
+
+	return func(args []string) (awsResult, bool) {
+		r, ok := inner(args)
+		if !ok || r.failed() {
+			return r, ok
+		}
+
+		var v map[string][]map[string]any
+		require.NoError(t, json.Unmarshal(r.stdout, &v))
+
+		for _, e := range v["EvaluationResults"] {
+			e["MissingContextValues"] = keys
+		}
+
+		b, err := json.Marshal(v)
+		require.NoError(t, err)
+
+		return okResult(string(b)), true
+	}
+}
+
+// policyARNValidationError は、iam:PolicyARN の context を持つ呼び出しを ValidationError（stderr に context と ARN を含む）で
+// 失敗させ、ほかを inner に委ねる handler。
+func policyARNValidationError(inner func([]string) (awsResult, bool)) func([]string) (awsResult, bool) {
+	return func(args []string) (awsResult, bool) {
+		if !slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "ContextKeyName=iam:PolicyARN,") }) {
+			return inner(args)
+		}
+
+		entry := args[slices.Index(args, "--context-entries")+1]
+
+		return failed("\nAn error occurred (ValidationError) when calling the SimulateCustomPolicy operation: Invalid context entry " + entry +
+			" for resource arn:aws:iam::" + testAccount + ":role/tabp-admin-ci-apply in account " + testAccount + "\n"), true
+	}
+}
+
+// failSimulateCustomPolicy は、action に iam:SimulateCustomPolicy を持つ行の評価を stderr で失敗させ、ほかを inner に委ねる
+// handler。
+func failSimulateCustomPolicy(inner func([]string) (awsResult, bool), stderr string) func([]string) (awsResult, bool) {
+	return func(args []string) (awsResult, bool) {
+		if slices.Contains(args, "--action-names") && slices.Contains(args, "iam:SimulateCustomPolicy") {
+			return failed(stderr), true
+		}
+
+		return inner(args)
+	}
+}
+
+// deniedSimulate は、f の iam:SimulateCustomPolicy の行の評価を、stderr に ARN を含む AccessDenied で失敗させる。
+func deniedSimulate(f *fakeAWS) {
+	f.handler = failSimulateCustomPolicy(f.handler, "\nAn error occurred (AccessDenied) when calling the SimulateCustomPolicy operation: User: arn:aws:sts::"+testAccount+
+		":assumed-role/tabp-admin-ci-plan/s is not authorized to perform: iam:SimulateCustomPolicy\n")
+}
+
+// written は、writeFile に渡った1回の書き込み。
+type written struct {
+	path string
+	body string
+	mode os.FileMode
+}
+
+// recordWrites は、d の writeFile を、書き込みを記録して成功するものに替え、その記録を返す。
+func recordWrites(d *deps) *[]written {
+	var got []written
+	d.writeFile = func(path string, body []byte, mode os.FileMode) error {
+		got = append(got, written{path, string(body), mode})
+
+		return nil
+	}
+
+	return &got
 }
 
 func Test_relevantMissing(t *testing.T) {
@@ -2165,4 +2229,250 @@ func Test_wildcardMatch(t *testing.T) {
 			assert.Equal(t, tc.want, wildcardMatch(tc.pattern, tc.s))
 		})
 	}
+}
+
+// resolverFixture は、構造 s の key k に structureDoc("a", nil) を持ち、その2つめの Resource が決まらない plan の変更と、
+// k を構造を持つ policy p として宣言した宣言。
+func resolverFixture(allowDeferral bool) ([]planChange, structureDecl) {
+	s := planChange{address: "s", typ: typeTerraformData, after: map[string]any{"input": map[string]any{"k": structureDoc("a", nil)}},
+		unknown: map[string]any{"input": map[string]any{"k": map[string]any{"Statement": []any{map[string]any{"Resource": []any{false, true}}}}}}}
+	decl := structureDecl{structure: "s", policies: map[string]structurePolicy{"k": {address: "p", roles: []string{"plan"}}}, allowDeferral: allowDeferral}
+
+	return []planChange{s}, decl
+}
+
+func Test_planDocResolver_document(t *testing.T) {
+	t.Parallel()
+
+	known := `{"Statement":[{"Action":"organizations:DescribeOrganizationalUnit","Effect":"Allow","Resource":["a"],"Sid":"Read"}],"Version":"2012-10-17"}`
+	deferred := planChange{address: "p", typ: typeManagedPolicy, after: map[string]any{"name": "x"}, unknown: map[string]any{"policy": true}}
+
+	t.Run("構造を持たない policy は、plan の本文をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		changes, decl := resolverFixture(true)
+		d := &planDocResolver{changes: changes, structures: decl}
+
+		doc, reason := d.document(planChange{address: "q", after: map[string]any{"policy": `{"Statement":[]}`}})
+
+		assert.Empty(t, reason)
+		assert.JSONEq(t, `{"Statement":[]}`, doc)
+	})
+
+	t.Run("本文が延期され、延期を許す入口なら、構造の決まる部分を文書にし、除いた数を足す", func(t *testing.T) {
+		t.Parallel()
+
+		changes, decl := resolverFixture(true)
+		d := &planDocResolver{changes: changes, structures: decl, created: 1, pending: 2}
+
+		doc, reason := d.document(deferred)
+
+		require.Empty(t, reason)
+		assert.Equal(t, known, doc)
+		assert.Equal(t, 3, d.pending)
+	})
+
+	for name, tc := range map[string]struct {
+		c             planChange
+		allowDeferral bool
+		changes       []planChange
+		reason        string
+	}{
+		"本文が決まり、構造と違う": {planChange{address: "p", after: map[string]any{"policy": `{"Statement":[]}`}}, true, nil,
+			"p の本文と構造（s）が同じ値ではない"},
+		"延期を許さない入口":    {deferred, false, nil, "p の文書が plan で決まらない（この入口は延期を許さない）"},
+		"削除される":        {planChange{address: "p"}, true, nil, "p が削除される"},
+		"構造が plan に無い": {deferred, true, []planChange{}, "p の構造（s）が plan に無い"},
+	} {
+		t.Run(name+"なら理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			changes, decl := resolverFixture(tc.allowDeferral)
+			if tc.changes != nil {
+				changes = tc.changes
+			}
+
+			d := &planDocResolver{changes: changes, structures: decl, created: 1}
+
+			doc, reason := d.document(tc.c)
+
+			assert.Empty(t, doc)
+			assert.Equal(t, tc.reason, reason)
+			assert.Zero(t, d.pending)
+		})
+	}
+
+	t.Run("本文と構造が同じなら、本文を返す", func(t *testing.T) {
+		t.Parallel()
+
+		changes, decl := resolverFixture(true)
+		changes[0].after = map[string]any{"input": map[string]any{"k": structureDoc("a")}}
+		d := &planDocResolver{changes: changes, structures: decl}
+
+		doc, reason := d.document(planChange{address: "p", after: map[string]any{"policy": known}})
+
+		assert.Empty(t, reason)
+		assert.Equal(t, known, doc)
+	})
+}
+
+func Test_planDocResolver_documents(t *testing.T) {
+	t.Parallel()
+
+	a := planChange{address: "a", after: map[string]any{"policy": `{"Sid":"a"}`}}
+	b := planChange{address: "b", after: map[string]any{"policy": `{"Sid":"b"}`}}
+	d := &planDocResolver{}
+
+	docs, reason := d.documents([]planChange{b, a})
+	assert.Empty(t, reason)
+	assert.Equal(t, []string{`{"Sid":"b"}`, `{"Sid":"a"}`}, docs, "変更の順")
+
+	docs, reason = d.documents([]planChange{a, {address: "c"}})
+	assert.Nil(t, docs)
+	assert.Equal(t, "c が削除される", reason)
+
+	docs, reason = d.documents(nil)
+	assert.Empty(t, reason)
+	assert.Empty(t, docs)
+}
+
+func Test_planDocResolver_managedDocuments(t *testing.T) {
+	t.Parallel()
+
+	arn := func(name string) string { return "arn:aws:iam::" + testAccount + ":policy/" + name }
+	policy := func(name, doc string) planChange {
+		return planChange{address: "aws_iam_policy." + name, typ: typeManagedPolicy, after: map[string]any{"arn": arn(name), "policy": doc}}
+	}
+	d := &planDocResolver{changes: []planChange{
+		policy("a", `{"Sid":"a"}`), policy("b", `{"Sid":"b"}`), policy("dup", `{}`), policy("dup", `{}`), policy("broken", "x"),
+		{address: "other", typ: typeRolePolicy, after: map[string]any{"arn": arn("other")}},
+	}}
+
+	t.Run("ARN の順に、plan にちょうど1つ在る policy の文書と名前を返し、ほかの ARN は飛ばす", func(t *testing.T) {
+		t.Parallel()
+
+		docs, managed, reason := d.managedDocuments("att", []string{arn("b"), arn("missing"), arn("dup"), arn("other"), arn("a")}, testAccount)
+
+		assert.Empty(t, reason)
+		assert.Equal(t, []string{`{"Sid":"b"}`, `{"Sid":"a"}`}, docs)
+		assert.Equal(t, []string{"b", "a"}, managed)
+	})
+
+	t.Run("同じ ARN が2つあれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+
+		docs, managed, reason := d.managedDocuments("att", []string{arn("a"), arn("b"), arn("a")}, testAccount)
+
+		assert.Equal(t, "att の policy_arns に同じ policy が2つある", reason)
+		assert.Nil(t, docs, "それまでに読んだ文書を返さない")
+		assert.Nil(t, managed, "それまでに読んだ名前を返さない")
+	})
+
+	t.Run("文書を決められなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+
+		docs, managed, reason := d.managedDocuments("att", []string{arn("a"), arn("broken")}, testAccount)
+
+		assert.Equal(t, "aws_iam_policy.broken の文書を JSON の object として読めない", reason)
+		assert.Nil(t, docs, "それまでに読んだ文書を返さない")
+		assert.Nil(t, managed, "それまでに読んだ名前を返さない")
+	})
+}
+
+func Test_planRowItems(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	policies := map[string]rolePolicies{"plan": {docs: []string{"{}"}}, "apply": {unresolved: "決まらない"}}
+	rows := []simRow{
+		sim(allowed, "plan", "arn:x", "s3:A"),
+		sim(allowed, "apply", "arn:x", "s3:A"),
+		sim(allowed, "plan", testKeyARN, "kms:Decrypt"),
+	}
+
+	t.Run("各行に role の文書と、決められない理由を与える", func(t *testing.T) {
+		t.Parallel()
+
+		items := planRowItems(rows, policies, n, testKeyARN, "")
+
+		require.Len(t, items, 3)
+		assert.Equal(t, []string{"{}"}, items[0].row.docs)
+		assert.Empty(t, items[0].row.unresolved)
+		assert.Equal(t, "決まらない", items[1].row.unresolved)
+		assert.Empty(t, items[2].row.unresolved)
+		assert.Equal(t, rows[0].desc(), items[0].check.desc)
+	})
+
+	t.Run("state の鍵の ARN を読めなければ、それを resource とする行に理由を与える", func(t *testing.T) {
+		t.Parallel()
+
+		items := planRowItems(rows, policies, n, testKeyARN, "読めない")
+
+		assert.Empty(t, items[0].row.unresolved)
+		assert.Equal(t, "state の鍵の ARN を読めない", items[2].row.unresolved)
+	})
+}
+
+func Test_planGatedItems(t *testing.T) {
+	t.Parallel()
+
+	ng := fixedCheck("gate の NG", verdict{reason: "x"})
+	s := section{gate: gateGovernance, gated: []simRow{sim(allowed, "plan", "arn:g", "s3:A")}, absentRows: nil}
+	withAbsentRows := s
+	withAbsentRows.absentRows = []simRow{sim(implicitDeny, "plan", "arn:a", "s3:A")}
+	withAbsentRows.attachedNote = "  付いている"
+	absentOK := s
+	absentOK.absentOK = true
+	rowItems := func(rows []simRow) []planItem {
+		return planRowItems(rows, map[string]rolePolicies{}, testNames(""), testKeyARN, "")
+	}
+
+	for name, tc := range map[string]struct {
+		s    section
+		g    gateResult
+		want []string
+	}{
+		"gate の無い区分は何も置かない":       {section{gate: gateNone, gated: s.gated}, gateResult{state: gateAttached}, nil},
+		"付いていれば、条件つきの行を置く":        {s, gateResult{state: gateAttached}, []string{"row arn:g"}},
+		"付いていて注記があれば、行の後に ok を置く": {withAbsentRows, gateResult{state: gateAttached}, []string{"row arn:g", "ok 付いている"}},
+		"付いていなければ、付いていないときの行を置く":  {withAbsentRows, gateResult{state: gateAbsent}, []string{"row arn:a"}},
+		"付いていない構成が正しい区分は ok を置く":  {absentOK, gateResult{state: gateAbsent}, []string{"ok この区分の前提の managed policy が plan で付いていない（付けない構成。条件つきの 1 行を確かめない）"}},
+		"付いていなければ NG を置く":         {s, gateResult{state: gateAbsent}, []string{"NG この区分の前提の managed policy が plan で付いていない（条件つきの 1 行を確かめない）"}},
+		"決められず、gate の NG があれば置く":  {s, gateResult{state: gateUnknown, ng: ng}, []string{"NG gate の NG"}},
+		"決められず、gate の NG が無ければ NG を置く": {withAbsentRows, gateResult{state: gateUnknown},
+			[]string{"NG この区分の前提の managed policy の付き方を決められない（上の区分の NG。条件つきの 2 行を確かめない）"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, itemSummaries(t, planGatedItems(tc.s, tc.g, rowItems)))
+		})
+	}
+}
+
+// itemSummaries は、items を、表の行なら `row <resource>`、ほかは判定と説明で縮めたもの。
+func itemSummaries(t *testing.T, items []planItem) []string {
+	t.Helper()
+
+	var out []string
+
+	for _, it := range items {
+		if it.row != nil {
+			out = append(out, "row "+it.row.resource)
+
+			continue
+		}
+
+		v, err := it.check.eval(nil)
+		require.NoError(t, err)
+
+		mark := "NG "
+		if v.ok {
+			mark = "ok "
+		}
+
+		out = append(out, mark+it.check.desc)
+	}
+
+	return out
 }
