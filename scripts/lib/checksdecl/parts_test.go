@@ -51,7 +51,8 @@ func TestParse_parts(t *testing.T) {
 		"部分の名前が検査の名前と重なる":      {`{"name": "pa",`, `{"name": "solo",`, "重なっています"},
 		"部分の名前が束の検査の名前と重なる":    {`{"name": "pa",`, `{"name": "bundle",`, "重なっています"},
 		"部分の名前が他の部分と重なる":       {`{"name": "pb",`, `{"name": "pa",`, "重なっています"},
-		"部分の未知のキー":             {`{"name": "pa",`, `{"x": 1, "name": "pa",`, "unknown field"},
+		"部分の未知のキー":             {`{"name": "pa",`, `{"x": 1, "name": "pa",`, `キー "x"`},
+		"部分に検査のキー":             {`{"name": "pa",`, `{"scope": "tree", "name": "pa",`, "unknown field"},
 		"plan_env を持つ検査に部分を置く": {`"required": true, "parts"`, `"required": true, "plan_env": "dev", "contexts": ["x"], "parts"`, "plan_env を持たない検査にだけ"},
 	} {
 		t.Run(name+"なら ErrDecl", func(t *testing.T) {

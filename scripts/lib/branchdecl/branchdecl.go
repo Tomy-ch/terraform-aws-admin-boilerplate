@@ -462,7 +462,7 @@ func DecodeStrict(path string, out any, keys map[string]bool) error {
 	if err != nil {
 		return xerrors.Wrapf(err, "%s の読み取り", path)
 	}
-	if err := checkKeys(json.NewDecoder(bytes.NewReader(src)), keys); err != nil {
+	if err := CheckKeys(src, keys); err != nil {
 		return xerrors.Wrapf(err, "%s", path)
 	}
 	dec := json.NewDecoder(bytes.NewReader(src))
@@ -474,6 +474,12 @@ func DecodeStrict(path string, out any, keys map[string]bool) error {
 		return xerrors.Wrapf(ErrDeclaration, "%s: 値の後に余分な内容があります", path)
 	}
 	return nil
+}
+
+// CheckKeys は、JSON の値 src のどの深さの object も、keys に在るキーだけを、字面どおりに、重複なく持つことを確かめます。
+// 満たさなければ ErrDeclaration。
+func CheckKeys(src []byte, keys map[string]bool) error {
+	return checkKeys(json.NewDecoder(bytes.NewReader(src)), keys)
 }
 
 func checkKeys(dec *json.Decoder, keys map[string]bool) error {

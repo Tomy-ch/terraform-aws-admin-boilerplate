@@ -1,6 +1,8 @@
 package checksdecl
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -50,6 +52,10 @@ func TestParse(t *testing.T) {
 		for name, body := range map[string]string{
 			"JSON として読めない":            `{"checks": [`,
 			"未知のキー":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"最上位のキーの重複":               `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}], "checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"検査のキーの重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "required": false}]}`,
+			"部分のキーの重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "scope": "tree", "required": true, "parts": [{"name": "p", "paths": ["y"], "paths": ["x"]}]}]}`,
+			"大文字だけが違うキー":              `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "Paths": [], "scope": "tree", "required": true}]}`,
 			"name が規則に合わない":           `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"name の重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"workflow が yaml でない":     `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,
@@ -262,5 +268,21 @@ func TestFormat(t *testing.T) {
 		got, err := Format(d)
 		require.NoError(t, err)
 		assert.Equal(t, raw, string(got))
+	})
+}
+
+func Test_declKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言の型の json の名前とちょうど一致する", func(t *testing.T) {
+		t.Parallel()
+		want := map[string]bool{}
+		for _, typ := range []reflect.Type{reflect.TypeFor[Decl](), reflect.TypeFor[Check](), reflect.TypeFor[Part]()} {
+			for i := range typ.NumField() {
+				name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+				want[name] = true
+			}
+		}
+		assert.Equal(t, want, declKeys)
 	})
 }
