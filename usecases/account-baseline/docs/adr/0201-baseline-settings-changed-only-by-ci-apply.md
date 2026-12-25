@@ -45,7 +45,7 @@ SCPs do not apply to the management account. The only SCPs that make the break-g
 
 ### Option A: Also make the break-glass role an exception
 
-Even when the CI path is unusable, break-glass could fix the settings. However, break-glass has `AdministratorAccess`, and making it an exception adds one more principal that can stop the settings. It would change the decision that limits the SCPs that make break-glass an exception to `deny-state-write`, and `PLAN-ORG-05`.
+Even when the CI path is unusable, break-glass could fix the settings. However, break-glass has `AdministratorAccess`, and making it an exception adds one more principal that can stop the settings. It would change the decision that limits the SCPs that make break-glass an exception to `deny-state-write` and the bootstrap-time denial of requests outside the used regions, and `PLAN-ORG-05`.
 
 ### Option B: Place a CI apply role exception on `deny-enable-region`
 
@@ -84,7 +84,7 @@ For the definitions of the axes, see repository-wide/ADR-0101 (architecture-prin
 ## Verification
 
 - Unit Test: `baseline_scps` in `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` pins the two statements of `deny-baseline-stop` (the statement for the Actions of decision 1 and the statement for creating a default VPC) and the `DenyEnableRegion` statement of `deny-enable-region`
-- Policy Test (`make tf-policy`): `PLAN-ORG-09` checks that `deny-baseline-stop` has only two statements, the statement for the Actions of decision 1 and the statement for creating a default VPC, that the keys of each statement have the fixed form, and that it denies all the Actions of decision 1 on Resource `*`. It checks that the exception of the decision 1 statement is only `aws:PrincipalArn` with `ArnNotLike` and matches the CI apply roles of the member envs. It checks that `deny-enable-region` denies without conditions. `PLAN-ORG-05` checks that the only SCP that makes the break-glass role an exception is `deny-state-write`. `PLAN-ORG-01` checks the attachment targets
+- Policy Test (`make tf-policy`): `PLAN-ORG-09` checks that `deny-baseline-stop` has only two statements, the statement for the Actions of decision 1 and the statement for creating a default VPC, that the keys of each statement have the fixed form, and that it denies all the Actions of decision 1 on Resource `*`. It checks that the exception of the decision 1 statement is only `aws:PrincipalArn` with `ArnNotLike` and matches the CI apply roles of the member envs. It checks that `deny-enable-region` denies without conditions. `PLAN-ORG-05` checks that `deny-state-write` makes the break-glass role's any-account ARN an exception, and that no other SCP places a value that could match that ARN in the exceptions of a negated `aws:PrincipalArn` condition. The break-glass role exceptions pinned to the account IDs of envs still being bootstrapped are checked by `PLAN-ORG-15`, as exceptions of the `deny-enable-region` denial of requests outside the used regions. `PLAN-ORG-01` checks the attachment targets
 - Live environment: the denial is not confirmed. The Unit Test and the Policy Test check the CI apply role exception in the document. If the exception is missing, a member's CI apply that later calls an Action of decision 1 is denied, and the failure of that run reveals it
 
 ## Unconfirmed

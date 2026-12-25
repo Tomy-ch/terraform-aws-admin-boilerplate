@@ -47,7 +47,7 @@ SCP は管理アカウントに効かない。break-glass の role を SCP の�
 
 ### 案A: break-glass の role も例外にする
 
-CI の経路が使えないときにも、break-glass で設定を直せる。しかし break-glass は `AdministratorAccess` を持ち、例外にすると設定を止められる主体が1つ増える。break-glass を例外にする SCP を `deny-state-write` に限る決定と `PLAN-ORG-05` を変えることになる。
+CI の経路が使えないときにも、break-glass で設定を直せる。しかし break-glass は `AdministratorAccess` を持ち、例外にすると設定を止められる主体が1つ増える。break-glass を例外にする SCP を `deny-state-write` と立ち上げの中の使うリージョンの外への要求の拒否に限る決定と `PLAN-ORG-05` を変えることになる。
 
 ### 案B: `deny-enable-region` に CI の apply の role の例外を置く
 
@@ -86,7 +86,7 @@ CI の経路が使えないときにも、break-glass で設定を直せる。�
 ## 検証方法
 
 - Unit Test: `usecases/organization-baseline/internal/organization/tests/organization.tftest.hcl` の `baseline_scps` が、`deny-baseline-stop` の2つの文（決定1 の Action の文と、既定の VPC の作成の文）と、`deny-enable-region` の `DenyEnableRegion` の文を固定する
-- Policy Test（`make tf-policy`）: `PLAN-ORG-09` が、`deny-baseline-stop` が決定1 の Action の文と既定の VPC の作成の文の2つだけを持ち、それぞれの文の key が決まった形で、決定1 の Action のすべてを Resource `*` について拒むことを見る。決定1 の文の例外が `ArnNotLike` の `aws:PrincipalArn` だけで、メンバーの env の CI の apply の role に一致することを見る。`deny-enable-region` が条件なしに拒むことを見る。`PLAN-ORG-05` が、break-glass の role を例外にする SCP が `deny-state-write` だけであることを見る。`PLAN-ORG-01` が付け先を見る
+- Policy Test（`make tf-policy`）: `PLAN-ORG-09` が、`deny-baseline-stop` が決定1 の Action の文と既定の VPC の作成の文の2つだけを持ち、それぞれの文の key が決まった形で、決定1 の Action のすべてを Resource `*` について拒むことを見る。決定1 の文の例外が `ArnNotLike` の `aws:PrincipalArn` だけで、メンバーの env の CI の apply の role に一致することを見る。`deny-enable-region` が条件なしに拒むことを見る。`PLAN-ORG-05` が、`deny-state-write` が break-glass の role の、どのアカウントにも当たる ARN を例外に持ち、ほかの SCP がその ARN に当たりうる値を `aws:PrincipalArn` の否定の条件の例外に置かないことを見る。立ち上げの中の env の、アカウントの ID で限った break-glass の role の例外は、`PLAN-ORG-15` が `deny-enable-region` の、使うリージョンの外への要求の拒否の例外として見る。`PLAN-ORG-01` が付け先を見る
 - 実環境: 拒否は確かめない。CI の apply の role の例外は、Unit Test と Policy Test が文書で見る。例外が欠けていれば、その後に決定1 の Action を呼ぶメンバーの CI の apply が拒まれ、その run の失敗で気づく
 
 ## 未確認
