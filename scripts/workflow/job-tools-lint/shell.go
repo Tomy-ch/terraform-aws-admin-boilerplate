@@ -148,58 +148,93 @@ func unwrapCallEnv(c shCall) (out shCall, wrapped []string, cleared bool, err er
 			wrapped = append(wrapped, "exec")
 			c = c.from(1)
 		case "command":
-			// command -v・-V は起動先の問い合わせで、起動しない。command [-p] [--] <コマンド> は起動する。
-			i := 1
-			for i < len(c.Words) && (c.Words[i] == "-p" || c.Words[i] == "--") {
-				i++
-			}
-			if isCommandQuery(c) || i == len(c.Words) {
-				return c, wrapped, cleared, nil
-			}
-			if strings.HasPrefix(c.Words[i], "-") {
-				return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "command の option %s は読めません", c.Words[i])
+			next, ok, err := unwrapCommand(c)
+			if !ok {
+				return c, wrapped, cleared, err
 			}
 			wrapped = append(wrapped, "command")
-			c = c.from(i)
+			c = next
 		case "env":
 			wrapped = append(wrapped, "env")
-			assigns, prefixes := map[string]string{}, map[string]string{}
-			for k, v := range c.Assigns {
-				assigns[k], prefixes[k] = v, c.AssignPrefix[k]
+			next, rest, envCleared, err := unwrapEnv(c)
+			cleared = cleared || envCleared
+			if !rest {
+				return next, wrapped, cleared, err
 			}
-			i := 1
-			for i < len(c.Words) {
-				switch {
-				case !c.Literal[i] && i < len(c.Subst) && c.Subst[i]:
-					// -u の並びで変数を消す。どれを消すかは env に依るので、後ろの make の env は写せない。
-					cleared = true
-				case !c.Literal[i] && envAssign.MatchString(c.Prefix[i]):
-					name, prefix, _ := strings.Cut(c.Prefix[i], "=")
-					assigns[name], prefixes[name] = shcall.DynamicValue, prefix
-				case !c.Literal[i]:
-					return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
-				case envAssign.MatchString(c.Words[i]):
-					name, value, _ := strings.Cut(c.Words[i], "=")
-					assigns[name], prefixes[name] = value, value
-				case c.Words[i] == "-i":
-					cleared = true
-				case strings.HasPrefix(c.Words[i], "-"):
-					return c, wrapped, cleared, xerrors.Wrapf(shcall.ErrShell, "env の option %s は読めません", c.Words[i])
-				default:
-					goto done
-				}
-				i++
-			}
-		done:
-			if i == len(c.Words) {
-				return shCall{}, wrapped, cleared, nil
-			}
-			c = c.from(i)
-			c.Assigns, c.AssignPrefix = assigns, prefixes
+			c = next
 		default:
 			return c, wrapped, cleared, nil
 		}
 	}
+}
+
+// unwrapCommand は、command の起動 c から、command [-p] [--] の後ろのコマンドの起動を返します。ok は外したかで、command -v・
+// -V（起動先の問い合わせで、起動しない）と、後ろにコマンドの無い形と、読めない option の形では false（読めない option は
+// err も返す）。
+func unwrapCommand(c shCall) (next shCall, ok bool, err error) {
+	i := 1
+	for i < len(c.Words) && (c.Words[i] == "-p" || c.Words[i] == "--") {
+		i++
+	}
+	if isCommandQuery(c) || i == len(c.Words) {
+		return c, false, nil
+	}
+	if strings.HasPrefix(c.Words[i], "-") {
+		return c, false, xerrors.Wrapf(shcall.ErrShell, "command の option %s は読めません", c.Words[i])
+	}
+	return c.from(i), true, nil
+}
+
+// unwrapEnv は、env の起動 c の option と代入を読み、後ろのコマンドの起動を、代入を前置きの代入に足して返します。rest は
+// 後ろにコマンドがあるかで、無ければ next は空の起動、読めない語があれば next は c で err も返す。cleared は、env を写せない
+// 形で変えたか（env -i、-u の並びに展開する置換）です。
+func unwrapEnv(c shCall) (next shCall, rest, cleared bool, err error) {
+	assigns, prefixes := map[string]string{}, map[string]string{}
+	for k, v := range c.Assigns {
+		assigns[k], prefixes[k] = v, c.AssignPrefix[k]
+	}
+	i := 1
+	for ; i < len(c.Words); i++ {
+		stop, wordCleared, wordErr := envWord(c, i, assigns, prefixes)
+		cleared = cleared || wordCleared
+		if wordErr != nil {
+			return c, false, cleared, wordErr
+		}
+		if stop {
+			break
+		}
+	}
+	if i == len(c.Words) {
+		return shCall{}, false, cleared, nil
+	}
+	next = c.from(i)
+	next.Assigns, next.AssignPrefix = assigns, prefixes
+	return next, true, cleared, nil
+}
+
+// envWord は、env の起動 c の i 番目の語を読み、代入なら assigns と prefixes に足します。stop は、その語が後ろのコマンドの
+// 始まりかで、cleared は、その語が env を写せない形で変えるかです。読めない語は誤り。
+func envWord(c shCall, i int, assigns, prefixes map[string]string) (stop, cleared bool, err error) {
+	switch {
+	case !c.Literal[i] && i < len(c.Subst) && c.Subst[i]:
+		// -u の並びで変数を消す。どれを消すかは env に依るので、後ろの make の env は写せない。
+		return false, true, nil
+	case !c.Literal[i] && envAssign.MatchString(c.Prefix[i]):
+		name, prefix, _ := strings.Cut(c.Prefix[i], "=")
+		assigns[name], prefixes[name] = shcall.DynamicValue, prefix
+	case !c.Literal[i]:
+		return false, false, xerrors.Wrapf(shcall.ErrShell, "env の語 %d が、option・代入・コマンドのどれか字面で決まりません", i)
+	case envAssign.MatchString(c.Words[i]):
+		name, value, _ := strings.Cut(c.Words[i], "=")
+		assigns[name], prefixes[name] = value, value
+	case c.Words[i] == "-i":
+		return false, true, nil
+	case strings.HasPrefix(c.Words[i], "-"):
+		return false, false, xerrors.Wrapf(shcall.ErrShell, "env の option %s は読めません", c.Words[i])
+	default:
+		return true, false, nil
+	}
+	return false, false, nil
 }
 
 // isCommandQuery は、command -v・-V（起動先の問い合わせ）の形かを返します。

@@ -394,18 +394,21 @@ func readHookFile(root string) ([]byte, error) {
 	return r.ReadFile(hookFile)
 }
 
+// braceMismatch は、波括弧の対応が取れない glob を errHookConfig に添えるときの前置きである。
+const braceMismatch = "波括弧の対応が取れません: "
+
 // expandBraces は glob の `{a,b}` を候補ごとに展開する。入れ子と複数の組を扱う。対応の取れない
 // 波括弧はエラーにする —— 展開できない glob を文字列のまま比べると、覆っているかを判定できない。
 func expandBraces(glob string) ([]string, error) {
 	open := strings.IndexByte(glob, '{')
 	if open < 0 {
 		if strings.IndexByte(glob, '}') >= 0 {
-			return nil, xerrors.Wrap(errHookConfig, "波括弧の対応が取れません: "+glob)
+			return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
 		}
 		return []string{glob}, nil
 	}
 	if strings.IndexByte(glob[:open], '}') >= 0 {
-		return nil, xerrors.Wrap(errHookConfig, "波括弧の対応が取れません: "+glob)
+		return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
 	}
 
 	var alts []string
@@ -424,19 +427,23 @@ func expandBraces(glob string) ([]string, error) {
 			if depth > 0 {
 				continue
 			}
-			alts = append(alts, glob[start:i])
-			var out []string
-			for _, a := range alts {
-				expanded, err := expandBraces(glob[:open] + a + glob[i+1:])
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, expanded...)
-			}
-			return out, nil
+			return expandAlts(glob[:open], append(alts, glob[start:i]), glob[i+1:])
 		}
 	}
-	return nil, xerrors.Wrap(errHookConfig, "波括弧の対応が取れません: "+glob)
+	return nil, xerrors.Wrap(errHookConfig, braceMismatch+glob)
+}
+
+// expandAlts は prefix + 候補 + suffix を候補ごとに expandBraces で展開し、候補の順に繋いで返す。
+func expandAlts(prefix string, alts []string, suffix string) ([]string, error) {
+	var out []string
+	for _, a := range alts {
+		expanded, err := expandBraces(prefix + a + suffix)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, expanded...)
+	}
+	return out, nil
 }
 
 // detectLooseRefs は固定対象として解釈できない参照の行番号を返す。

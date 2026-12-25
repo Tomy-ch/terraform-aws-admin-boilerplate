@@ -304,18 +304,57 @@ func Test_lockTools(t *testing.T) {
 	})
 }
 
+// fakeLock は、版の段に照らす版を答え、lock が空でなければ mise lock の段で lock を書く台本を返す。
+func fakeLock(t *testing.T, lock string) *tooltest.Fake {
+	t.Helper()
+	f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ] && [ -e "$ctl/lock.src" ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
+	f.Set(stepMiseVersion, "out", lockMiseVersionOut)
+	if lock != "" {
+		f.Set("lock", "src", lock)
+	}
+	return f
+}
+
+// setRC は、rc が空でなければ段 step の終了コードを rc にする。
+func setRC(f *tooltest.Fake, step, rc string) {
+	if rc != "" {
+		f.Set(step, "rc", rc)
+	}
+}
+
+// optionalLock は、start が空なら nil を、そうでなければ start を指すポインタを返す。
+func optionalLock(start string) *string {
+	if start == "" {
+		return nil
+	}
+	return &start
+}
+
+// assertLockFile は、root の lock が want の中身であることを確かめる。want が nil なら lock が無いことを確かめる。
+func assertLockFile(t *testing.T, root string, want *string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
+	if want == nil {
+		require.ErrorIs(t, err, os.ErrNotExist)
+		return
+	}
+	require.NoError(t, err)
+	assert.Equal(t, *want, string(got))
+}
+
+// adjustStep は、fake で組み立てた起動のうち、段が step のものを adjust で書き換える toolFunc を返す。
+func adjustStep(fake toolFunc, step string, adjust func(*exec.Cmd)) toolFunc {
+	return func(ctx context.Context, dir string, env []string, s string, operands ...string) *exec.Cmd {
+		c := fake(ctx, dir, env, s, operands...)
+		if s == step {
+			adjust(c)
+		}
+		return c
+	}
+}
+
 func Test_writeLock(t *testing.T) {
 	t.Parallel()
-
-	fakeLock := func(t *testing.T, lock string) *tooltest.Fake {
-		t.Helper()
-		f := tooltest.New(t, tooltest.WithPrelude(`if [ "$step" = mise-lock ] && [ -e "$ctl/lock.src" ]; then cp "$ctl/lock.src" ./mise.lock; fi`))
-		f.Set(stepMiseVersion, "out", lockMiseVersionOut)
-		if lock != "" {
-			f.Set("lock", "src", lock)
-		}
-		return f
-	}
 
 	t.Run("disable_tools を除いた道具を名指して mise lock を起動し、書けた lock を検める", func(t *testing.T) {
 		t.Parallel()
@@ -396,9 +435,7 @@ func Test_writeLock(t *testing.T) {
 				root := lockRepo(t, tt.mise, tt.start)
 				f := fakeLock(t, lockSound)
 				f.Set(stepMiseVersion, "out", tt.out)
-				if tt.rc != "" {
-					f.Set(stepMiseVersion, "rc", tt.rc)
-				}
+				setRC(f, stepMiseVersion, tt.rc)
 				verify := func(string, io.Writer) error {
 					t.Error("版を照らせないのに署名の照合を走らせた")
 					return nil
@@ -407,13 +444,7 @@ func Test_writeLock(t *testing.T) {
 				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, verify), tt.want)
 
 				assert.Equal(t, tt.args, f.Args(), "mise lock を起動しない")
-				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
-				if tt.start == "" {
-					require.ErrorIs(t, err, os.ErrNotExist)
-				} else {
-					require.NoError(t, err)
-					assert.Equal(t, tt.start, string(got))
-				}
+				assertLockFile(t, root, optionalLock(tt.start))
 				assert.Empty(t, candidates(t, root))
 			})
 		}
@@ -451,14 +482,7 @@ func Test_writeLock(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "old\n")
 		f := fakeLock(t, lockSound)
-		fake := f.Tool()
-		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			c := fake(ctx, dir, env, step, operands...)
-			if step == stepMiseLock {
-				c.Dir = filepath.Join(t.TempDir(), "nonexistent")
-			}
-			return c
-		}
+		tool := adjustStep(f.Tool(), stepMiseLock, func(c *exec.Cmd) { c.Dir = filepath.Join(t.TempDir(), "nonexistent") })
 
 		require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, tool, lockTables, passVerify), toolrun.ErrTool)
 
@@ -471,14 +495,9 @@ func Test_writeLock(t *testing.T) {
 		t.Parallel()
 		root := lockRepo(t, lockMise, "")
 		f := fakeLock(t, lockSound)
-		fake := f.Tool()
-		tool := func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-			c := fake(ctx, dir, env, step, operands...)
-			if step == stepMiseLock {
-				c.Path, c.Err = "/nonexistent/other-mise", xerrors.New("2回目の PATH の検索の誤り")
-			}
-			return c
-		}
+		tool := adjustStep(f.Tool(), stepMiseLock, func(c *exec.Cmd) {
+			c.Path, c.Err = "/nonexistent/other-mise", xerrors.New("2回目の PATH の検索の誤り")
+		})
 
 		require.NoError(t, writeLock(root, &bytes.Buffer{}, tool, lockTables, passVerify))
 
@@ -558,9 +577,7 @@ func Test_writeLock(t *testing.T) {
 				t.Parallel()
 				root := lockRepo(t, lockMise, "old\n")
 				f := fakeLock(t, tt.lock)
-				if tt.rc != "" {
-					f.Set("mise-lock", "rc", tt.rc)
-				}
+				setRC(f, "mise-lock", tt.rc)
 
 				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, tt.verify), tt.want)
 
@@ -593,13 +610,7 @@ func Test_writeLock(t *testing.T) {
 
 				require.ErrorIs(t, writeLock(root, &bytes.Buffer{}, f.Tool(), lockTables, passVerify), errLockStale)
 
-				got, err := os.ReadFile(filepath.Join(root, misetoml.LockFile))
-				if tt.want == nil {
-					require.ErrorIs(t, err, os.ErrNotExist)
-				} else {
-					require.NoError(t, err)
-					assert.Equal(t, *tt.want, string(got))
-				}
+				assertLockFile(t, root, tt.want)
 				assert.Empty(t, candidates(t, root))
 			})
 		}

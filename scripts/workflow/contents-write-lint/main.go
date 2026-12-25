@@ -134,21 +134,9 @@ func run(dir string, out io.Writer) error {
 
 // check は、1つの workflow の対象の job の数と違反を返します。
 func check(file, source string) (int, []lintreport.Finding) {
-	var findings []lintreport.Finding
-	for i, text := range strings.Split(source, "\n") {
-		if !commentLine.MatchString(text) && writeAll.MatchString(text) {
-			findings = append(findings, lintreport.Finding{File: file, Line: i + 1, Message: "write-all を置かないでください。権限を1行ずつ書きます"})
-		}
-	}
+	findings := writeAllFindings(file, source)
 	split := workflow.SplitJobs(source)
-	if values, at, ok := permissions(split.Preamble, ""); ok {
-		for _, v := range values {
-			if anyWrite.MatchString(v) {
-				findings = append(findings, lintreport.Finding{File: file, Line: at,
-					Message: fmt.Sprintf("workflow 全体の permissions に write を置かないでください（%s）。要る job の permissions に置きます", v)})
-			}
-		}
-	}
+	findings = append(findings, preambleWriteFindings(file, split.Preamble)...)
 
 	targets, attributed := 0, 0
 	for _, job := range split.Jobs {
@@ -170,6 +158,33 @@ func check(file, source string) (int, []lintreport.Finding) {
 			Message: fmt.Sprintf("contents: write の行 %d 件のうち、job の permissions として読めたのは %d 件です", n, attributed)})
 	}
 	return targets, findings
+}
+
+// writeAllFindings は、コメントでない行の write-all の違反を返します。
+func writeAllFindings(file, source string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for i, text := range strings.Split(source, "\n") {
+		if !commentLine.MatchString(text) && writeAll.MatchString(text) {
+			findings = append(findings, lintreport.Finding{File: file, Line: i + 1, Message: "write-all を置かないでください。権限を1行ずつ書きます"})
+		}
+	}
+	return findings
+}
+
+// preambleWriteFindings は、workflow 全体の permissions に置いた write の違反を返します。
+func preambleWriteFindings(file string, preamble []workflow.Line) []lintreport.Finding {
+	values, at, ok := permissions(preamble, "")
+	if !ok {
+		return nil
+	}
+	var findings []lintreport.Finding
+	for _, v := range values {
+		if anyWrite.MatchString(v) {
+			findings = append(findings, lintreport.Finding{File: file, Line: at,
+				Message: fmt.Sprintf("workflow 全体の permissions に write を置かないでください（%s）。要る job の permissions に置きます", v)})
+		}
+	}
+	return findings
 }
 
 // isContentsWrite は、行が contents の権限を read と none 以外の値で与えるかを返します。
@@ -194,6 +209,9 @@ func countContentsWrite(preamble []workflow.Line, jobs []workflow.Job) int {
 	}
 	return n
 }
+
+// findingFunc は、job の名前を前に置いた違反を作ります。
+type findingFunc func(line int, format string, args ...any) lintreport.Finding
 
 func checkJob(file string, job workflow.Job, values []string, split workflow.Split) []lintreport.Finding {
 	finding := func(line int, format string, args ...any) lintreport.Finding {
@@ -226,7 +244,7 @@ func checkJob(file string, job workflow.Job, values []string, split workflow.Spl
 	return findings
 }
 
-func checkNeeds(job workflow.Job, jobs []workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+func checkNeeds(job workflow.Job, jobs []workflow.Job, finding findingFunc) []lintreport.Finding {
 	ids := needs(job)
 	if len(ids) != 1 {
 		return []lintreport.Finding{finding(job.Number, "needs: に make ci-revert-plan を走らせる job をちょうど1つ置いてください（%d 件）", len(ids))}
@@ -244,74 +262,118 @@ func checkNeeds(job workflow.Job, jobs []workflow.Job, finding func(int, string,
 	return []lintreport.Finding{finding(job.Number, "needs: の %s は make ci-revert-plan RUNNER_MODE=host を走らせる job ではありません", ids[0])}
 }
 
-func checkSteps(job workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+func checkSteps(job workflow.Job, finding findingFunc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	runs := 0
 	// egress が生成した bullfrog の三つ組の continue-on-error:・if:・run: は見逃し、run: の数にも入れない
 	// （harden.GeneratedLines。ADR-0702 決定20）。
 	generated := harden.GeneratedLines(job)
 	for _, step := range workflow.SplitSteps(job) {
-		inEnv, checkout, persistOff := false, false, false
-		for _, l := range step.Lines {
-			if commentLine.MatchString(l.Text) {
-				continue
-			}
-			if m := stepHides.FindStringSubmatch(l.Text); m != nil && !generated[l.Number] {
-				findings = append(findings, finding(l.Number, "step に %s: を置かないでください", m[1]))
-			}
-			if anyUses.MatchString(l.Text) {
-				m := stepUses.FindStringSubmatch(l.Text)
-				switch {
-				case m == nil || !slices.Contains(allowedUses, m[1]):
-					findings = append(findings, finding(l.Number, "uses: は %s だけにしてください", strings.Join(allowedUses, " と ")))
-				case m[1] == "actions/checkout":
-					checkout = true
-				}
-			}
-			if noPersist.MatchString(l.Text) {
-				persistOff = true
-			}
-			if m := stepRun.FindStringSubmatch(l.Text); m != nil && !generated[l.Number] {
-				runs++
-				if !pushRun.MatchString(m[1]) {
-					findings = append(findings, finding(l.Number, "run: は make ci-revert-push RUNNER_MODE=host だけにしてください"))
-				}
-			}
-			if m := stepEnv.FindStringSubmatch(l.Text); m != nil {
-				inEnv = true
-				if m[1] != "" {
-					findings = append(findings, finding(l.Number, "step の env: は1行に1つずつ書いてください"))
-				}
-				continue
-			}
-			if inEnv {
-				if m := envKey.FindStringSubmatch(l.Text); m != nil {
-					if !slices.Contains(pushEnvKeys, m[1]) {
-						findings = append(findings, finding(l.Number, "step の env: に %s を置かないでください（%s だけ）", m[1], strings.Join(pushEnvKeys, "・")))
-					}
-					continue
-				}
-				inEnv = false
-			}
-		}
-		if checkout && !persistOff {
-			findings = append(findings, finding(step.Number, "checkout は persist-credentials: false にしてください"))
-		}
+		f, n := checkStep(step, generated, finding)
+		findings = append(findings, f...)
+		runs += n
 	}
 	if runs != 1 {
 		findings = append(findings, finding(job.Number, "run: を持つ step をちょうど1つにしてください（%d 件）", runs))
 	}
 	// step として読めない run:（1行に詰めた step など）は、上の検査を受けないまま走る。
+	if mentions := countRunMentions(job, generated); mentions != runs {
+		findings = append(findings, finding(job.Number, "run: の行 %d 件のうち、step の run: として読めたのは %d 件です", mentions, runs))
+	}
+	return findings
+}
+
+// checkStep は、1つの step の違反を行の順に返し、生成した行を除いた run: の数を返します。
+func checkStep(step workflow.Step, generated map[int]bool, finding findingFunc) ([]lintreport.Finding, int) {
+	var findings []lintreport.Finding
+	runs := 0
+	inEnv, checkout, persistOff := false, false, false
+	for _, l := range step.Lines {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		findings = append(findings, hidesFindings(l, generated, finding)...)
+		f, isCheckout := usesFindings(l, finding)
+		findings = append(findings, f...)
+		checkout = checkout || isCheckout
+		persistOff = persistOff || noPersist.MatchString(l.Text)
+		f, ran := runFindings(l, generated, finding)
+		findings = append(findings, f...)
+		if ran {
+			runs++
+		}
+		f, inEnv = envFindings(l, inEnv, finding)
+		findings = append(findings, f...)
+	}
+	if checkout && !persistOff {
+		findings = append(findings, finding(step.Number, "checkout は persist-credentials: false にしてください"))
+	}
+	return findings, runs
+}
+
+// hidesFindings は、生成していない行の step の if:・continue-on-error:・shell:・working-directory: の違反を返します。
+func hidesFindings(l workflow.Line, generated map[int]bool, finding findingFunc) []lintreport.Finding {
+	if m := stepHides.FindStringSubmatch(l.Text); m != nil && !generated[l.Number] {
+		return []lintreport.Finding{finding(l.Number, "step に %s: を置かないでください", m[1])}
+	}
+	return nil
+}
+
+// usesFindings は、行の uses: が許可の外なら違反を返し、actions/checkout を使う行なら真を返します。
+func usesFindings(l workflow.Line, finding findingFunc) ([]lintreport.Finding, bool) {
+	if !anyUses.MatchString(l.Text) {
+		return nil, false
+	}
+	m := stepUses.FindStringSubmatch(l.Text)
+	if m == nil || !slices.Contains(allowedUses, m[1]) {
+		return []lintreport.Finding{finding(l.Number, "uses: は %s だけにしてください", strings.Join(allowedUses, " と "))}, false
+	}
+	return nil, m[1] == "actions/checkout"
+}
+
+// runFindings は、生成していない step の run: の行なら真を返し、その値が push の入口でなければ違反を返します。
+func runFindings(l workflow.Line, generated map[int]bool, finding findingFunc) ([]lintreport.Finding, bool) {
+	m := stepRun.FindStringSubmatch(l.Text)
+	if m == nil || generated[l.Number] {
+		return nil, false
+	}
+	if !pushRun.MatchString(m[1]) {
+		return []lintreport.Finding{finding(l.Number, "run: は make ci-revert-push RUNNER_MODE=host だけにしてください")}, true
+	}
+	return nil, true
+}
+
+// envFindings は、step の env: の行の違反と、次の行が env: の block の中かを返します。inEnv は、この行が
+// env: の block の中で読まれるかである。
+func envFindings(l workflow.Line, inEnv bool, finding findingFunc) ([]lintreport.Finding, bool) {
+	if m := stepEnv.FindStringSubmatch(l.Text); m != nil {
+		if m[1] != "" {
+			return []lintreport.Finding{finding(l.Number, "step の env: は1行に1つずつ書いてください")}, true
+		}
+		return nil, true
+	}
+	if !inEnv {
+		return nil, false
+	}
+	m := envKey.FindStringSubmatch(l.Text)
+	if m == nil {
+		return nil, false
+	}
+	if !slices.Contains(pushEnvKeys, m[1]) {
+		return []lintreport.Finding{finding(l.Number, "step の env: に %s を置かないでください（%s だけ）", m[1], strings.Join(pushEnvKeys, "・"))}, true
+	}
+	return nil, true
+}
+
+// countRunMentions は、step の切り出しとは別に、コメントでも生成した行でもない run: の行を数えます。
+func countRunMentions(job workflow.Job, generated map[int]bool) int {
 	mentions := 0
 	for _, l := range job.Lines {
 		if !commentLine.MatchString(l.Text) && !generated[l.Number] && anyRun.MatchString(l.Text) {
 			mentions++
 		}
 	}
-	if mentions != runs {
-		findings = append(findings, finding(job.Number, "run: の行 %d 件のうち、step の run: として読めたのは %d 件です", mentions, runs))
-	}
-	return findings
+	return mentions
 }
 
 // permissions は、indent の深さの permissions: の値を1行ずつ返します。
@@ -349,21 +411,26 @@ func triggers(preamble []workflow.Line) ([]string, int) {
 		if m[1] != "" {
 			return []string{strings.Trim(m[1], `"'`)}, l.Number
 		}
-		var names []string
-		for _, next := range preamble[i+1:] {
-			if commentLine.MatchString(next.Text) || strings.TrimSpace(next.Text) == "" {
-				continue
-			}
-			if !strings.HasPrefix(next.Text, "  ") {
-				break
-			}
-			if k := triggerKey.FindStringSubmatch(next.Text); k != nil {
-				names = append(names, k[1])
-			}
-		}
-		return names, l.Number
+		return blockTriggers(preamble[i+1:]), l.Number
 	}
 	return nil, 1
+}
+
+// blockTriggers は、on: の block の行 lines から起動の名前を返します。
+func blockTriggers(lines []workflow.Line) []string {
+	var names []string
+	for _, next := range lines {
+		if commentLine.MatchString(next.Text) || strings.TrimSpace(next.Text) == "" {
+			continue
+		}
+		if !strings.HasPrefix(next.Text, "  ") {
+			break
+		}
+		if k := triggerKey.FindStringSubmatch(next.Text); k != nil {
+			names = append(names, k[1])
+		}
+	}
+	return names
 }
 
 func needs(job workflow.Job) []string {
@@ -372,29 +439,39 @@ func needs(job workflow.Job) []string {
 		if m == nil {
 			continue
 		}
-		if v := m[1]; v != "" {
-			v = strings.Trim(v, "[] ")
-			var ids []string
-			for _, id := range strings.Split(v, ",") {
-				if id = strings.Trim(strings.TrimSpace(id), `"'`); id != "" {
-					ids = append(ids, id)
-				}
-			}
-			return ids
+		if m[1] != "" {
+			return flowNeeds(m[1])
 		}
-		// job の名前として読めない項目も、項目として数える。読めない項目で止めると、件数が縮んで「ちょうど1つ」を通る。
-		var ids []string
-		for _, next := range job.Lines[i+1:] {
-			if commentLine.MatchString(next.Text) || strings.TrimSpace(next.Text) == "" {
-				continue
-			}
-			item := needsItem.FindStringSubmatch(next.Text)
-			if item == nil {
-				break
-			}
-			ids = append(ids, strings.Trim(strings.TrimSpace(item[1]), `"'`))
-		}
-		return ids
+		return blockNeeds(job.Lines[i+1:])
 	}
 	return nil
+}
+
+// flowNeeds は、1行に書いた needs: の値 v（フロー記法の list か1つの名前）の job の名前を返します。
+func flowNeeds(v string) []string {
+	v = strings.Trim(v, "[] ")
+	var ids []string
+	for _, id := range strings.Split(v, ",") {
+		if id = strings.Trim(strings.TrimSpace(id), `"'`); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// blockNeeds は、needs: の block の行 lines の項目を返します。job の名前として読めない項目も、項目として
+// 数える。読めない項目で止めると、件数が縮んで「ちょうど1つ」を通る。
+func blockNeeds(lines []workflow.Line) []string {
+	var ids []string
+	for _, next := range lines {
+		if commentLine.MatchString(next.Text) || strings.TrimSpace(next.Text) == "" {
+			continue
+		}
+		item := needsItem.FindStringSubmatch(next.Text)
+		if item == nil {
+			break
+		}
+		ids = append(ids, strings.Trim(strings.TrimSpace(item[1]), `"'`))
+	}
+	return ids
 }

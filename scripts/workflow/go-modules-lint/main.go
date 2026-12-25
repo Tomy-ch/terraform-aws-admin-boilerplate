@@ -56,6 +56,9 @@ const (
 	failClosed  = "exit 1"
 	attemptsEnv = "ATTEMPTS"
 	delayEnv    = "DELAY_SECONDS"
+
+	// targetErrFormat は、読めなかった対象と、その原因の誤りを並べる書式です。
+	targetErrFormat = "%s: %v"
 )
 
 var (
@@ -155,7 +158,7 @@ func run(args []string, out io.Writer) error {
 
 	entries, err := os.ReadDir(*workflowsDir)
 	if err != nil {
-		return xerrors.Wrapf(errUnreadable, "%s: %v", *workflowsDir, err)
+		return xerrors.Wrapf(errUnreadable, targetErrFormat, *workflowsDir, err)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -226,29 +229,15 @@ func readJobs(path string) (map[string][]step, error) {
 	out := map[string][]step{}
 	extracted := 0
 	for i := 0; i+1 < len(jobs.Content); i += 2 {
-		id, body := jobs.Content[i].Value, jobs.Content[i+1]
-		if body.Kind != yaml.MappingNode {
-			return nil, xerrors.Wrapf(errUnreadable, "%s: job %s を mapping として読めません", path, id)
-		}
-		_, seq := lookup(body, "steps")
-		if seq == nil {
-			if scalar(body, "uses") == "" {
-				return nil, xerrors.Wrapf(errUnreadable, "%s: job %s は steps も uses: も持ちません", path, id)
-			}
-			continue
-		}
-		if seq.Kind != yaml.SequenceNode {
-			return nil, xerrors.Wrapf(errUnreadable, "%s: job %s の steps を読み取れません", path, id)
-		}
-		steps, err := parseSteps(path, seq)
+		id := jobs.Content[i].Value
+		steps, ok, err := jobSteps(path, id, jobs.Content[i+1])
 		if err != nil {
 			return nil, err
 		}
-		for _, s := range steps {
-			if strings.HasPrefix(s.uses, setupGoUses) {
-				extracted++
-			}
+		if !ok {
+			continue
 		}
+		extracted += countSetupGo(steps)
 		out[id] = steps
 	}
 	if text := len(setupGoText.FindAllIndex(raw, -1)); text != extracted {
@@ -257,17 +246,51 @@ func readJobs(path string) (map[string][]step, error) {
 	return out, nil
 }
 
+// jobSteps は、job の本文の steps を返します。uses: で再利用 workflow を呼ぶ job は、steps を持たないので
+// ok を false で返します。steps も uses: も持たない job と、読めない job は errUnreadable にします。
+func jobSteps(path, id string, body *yaml.Node) ([]step, bool, error) {
+	if body.Kind != yaml.MappingNode {
+		return nil, false, xerrors.Wrapf(errUnreadable, "%s: job %s を mapping として読めません", path, id)
+	}
+	_, seq := lookup(body, "steps")
+	if seq == nil {
+		if scalar(body, "uses") == "" {
+			return nil, false, xerrors.Wrapf(errUnreadable, "%s: job %s は steps も uses: も持ちません", path, id)
+		}
+		return nil, false, nil
+	}
+	if seq.Kind != yaml.SequenceNode {
+		return nil, false, xerrors.Wrapf(errUnreadable, "%s: job %s の steps を読み取れません", path, id)
+	}
+	steps, err := parseSteps(path, seq)
+	if err != nil {
+		return nil, false, err
+	}
+	return steps, true, nil
+}
+
+// countSetupGo は、steps のうち actions/setup-go を使う step の数を返します。
+func countSetupGo(steps []step) int {
+	n := 0
+	for _, s := range steps {
+		if strings.HasPrefix(s.uses, setupGoUses) {
+			n++
+		}
+	}
+	return n
+}
+
 // readDoc は、path を1つの YAML の mapping として読みます。複数の文書、アンカー・エイリアス・マージキーは、
 // 検査が読む値と GitHub が読む値を食い違わせうるので読めないとします。
 func readDoc(path string) (*yaml.Node, []byte, error) {
 	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
-		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, nil, xerrors.Wrapf(errUnreadable, targetErrFormat, path, err)
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	var doc yaml.Node
 	if err := dec.Decode(&doc); err != nil {
-		return nil, nil, xerrors.Wrapf(errUnreadable, "%s: %v", path, err)
+		return nil, nil, xerrors.Wrapf(errUnreadable, targetErrFormat, path, err)
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -321,22 +344,35 @@ func parseSteps(path string, seq *yaml.Node) ([]step, error) {
 
 // checkModulesAction は、go-modules の action が 復元 → download → verify → 保存 の順を保つことを検査します。
 func checkModulesAction(file string, steps []step) []lintreport.Finding {
+	findings := modulesStepFindings(file, steps)
+	const want = 5
+	if len(steps) != want {
+		return append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf(
+			"go-modules の action の step は、path の解決・復元・download・verify・保存の %d つです（実際: %d）", want, len(steps))})
+	}
+	return append(findings, modulesOrderFindings(file, steps[1], steps[2], steps[3], steps[4])...)
+}
+
+// modulesStepFindings は、go-modules の action の各 step について、握り潰しと、cache の復元・保存の外の uses: を返します。
+func modulesStepFindings(file string, steps []step) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, s := range steps {
+		findings = append(findings, swallowFindings(file, "go-modules の action", s)...)
+		if s.uses != "" && !strings.HasPrefix(s.uses, restoreUses) && !strings.HasPrefix(s.uses, saveUses) {
+			findings = append(findings, lintreport.Finding{File: file, Line: s.line, Message: fmt.Sprintf(
+				"go-modules の action に置ける uses: は %s と %s だけです（%s）", restoreUses, saveUses, s.uses)})
+		}
+	}
+	return findings
+}
+
+// modulesOrderFindings は、go-modules の action の 復元・download・verify・保存 の4つの step が、それぞれの形と、
+// 復元と保存で同じ key・path を持つかを確かめ、違反を返します。
+func modulesOrderFindings(file string, restore, download, verify, save step) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
 		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf(format, args...)})
 	}
-	for _, s := range steps {
-		findings = append(findings, swallowFindings(file, "go-modules の action", s)...)
-		if s.uses != "" && !strings.HasPrefix(s.uses, restoreUses) && !strings.HasPrefix(s.uses, saveUses) {
-			add(s.line, "go-modules の action に置ける uses: は %s と %s だけです（%s）", restoreUses, saveUses, s.uses)
-		}
-	}
-	const want = 5
-	if len(steps) != want {
-		add(1, "go-modules の action の step は、path の解決・復元・download・verify・保存の %d つです（実際: %d）", want, len(steps))
-		return findings
-	}
-	restore, download, verify, save := steps[1], steps[2], steps[3], steps[4]
 	if !strings.HasPrefix(restore.uses, restoreUses) || restore.id != "restore" {
 		add(restore.line, "2つ目の step は id: restore の %s にします", restoreUses)
 	}

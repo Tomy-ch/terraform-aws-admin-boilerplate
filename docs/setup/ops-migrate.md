@@ -1,225 +1,225 @@
-# ops-migrate 手順書
+# ops-migrate runbook
 
-## 1. 設定の概要
+## 1. Overview
 
-Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of-band-aws-operations.md)）を、CI の経路（`ops-migrate-<env>.yaml`）で起動できる状態にし、dev で最初の plan から照合までを実際の要求で通す。workflow の形と再実行の扱いは [`.github/workflows/README.md`](../../.github/workflows/README.md) の「ops-migrate の job」が持つ。
+Make AWS writes outside the Terraform declarations ([ADR-0606](../adr/0606-out-of-band-aws-operations.md)) startable through the CI path (`ops-migrate-<env>.yaml`), and in dev run a real request from the first plan through verification. The workflow's shape and the handling of re-runs are owned by "ops-migrate jobs" in [`.github/workflows/README.md`](../../.github/workflows/README.md#ops-migrate-jobs).
 
-workflow は、dev・admin・security・log-archive・stg・prd の6つの env に1つずつ在る。dev は、デプロイブランチ `develop` への merge を承認とし、environment の承認と `approve` の行を持たない（ADR-0606 決定12）。ほかの5つの env は、apply の承認と `approve` の行の再確認を受ける（3.7）。
+There is one workflow for each of the six envs: dev, admin, security, log-archive, stg, and prd. In dev, the merge into the deploy branch `develop` is the approval, and dev has no environment approval and no `approve` rows (ADR-0606 decision 12). The other five envs receive the apply approval and the re-confirmation of `approve` rows (3.7).
 
-| 実施者 | 担当 |
+| Performed by | Responsibility |
 | --- | --- |
-| 所有者 | environment の適用と突合、secret の配置、workflow の起動と、承認者を持つ env での承認 |
-| log-archive の読み取りの profile を持つ人 | 記録の Bucket と鍵の値を読んで secret に置く入口の起動 |
-| 管理アカウントの profile を持つ人 | ops の environment の `AWS_ACCOUNT_ID` の配置 |
+| Owner | Apply and reconcile environments, place secrets, start workflows, and approve in envs that have approvers |
+| A person with the log-archive read-only profile | Start the entry point that reads the ledger Bucket and key values and places them in secrets |
+| A person with the management account profile | Place `AWS_ACCOUNT_ID` in the ops environments |
 
-エージェントは、この手順書の入口も workflow も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
+Agents start neither the entry points of this runbook nor the workflows (Trip-wire 8 in [AGENTS.md](../../AGENTS.md)).
 
-前提:
+Prerequisites:
 
-- [`ops-ledger.md`](ops-ledger.md) の 3.3（段2）までが済んでいること。記録の Bucket と鍵が log-archive に在り、各 env の ops-migrate の role の IAM policy が鍵の完全な ARN を名指す
-- 手元の `gh` が、対象のリポジトリの管理者として認証されていること（environment と secret を書く）
-- 手元の端末に、log-archive のアカウントの `<project>-read-only` の profile と、管理アカウントの profile が在ること
+- [`ops-ledger.md`](ops-ledger.md) is done through 3.3 (stage 2). The ledger Bucket and key exist in log-archive, and the IAM policy of each env's ops-migrate role names the key's full ARN
+- The local `gh` is authenticated as an administrator of the target repository (it writes environments and secrets)
+- The local terminal has the `<project>-read-only` profile of the log-archive account and the management account profile
 
-## 2. 設定完了後の状態
+## 2. State after setup
 
-- GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-verify` が6つの env に在り、`-ops-approve` が dev を除く5つの env に在る。dev を除く env の `-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人で、`dev-ops-apply` は承認者を持たない。`make repo-settings-drift` の、ADR-0603 決定7 の例外（承認者数の要件）の外のずれが0件である
-- 6つの env の ops の environment に、secret `AWS_ACCOUNT_ID`・`OPS_LEDGER_BUCKET`（plan・apply・照合）と `OPS_LEDGER_KEY_ARN`（照合）が在る。`-ops-approve` には secret を置かない
-- dev で、受け入れの移行のファイルの plan・apply・verify が通り、3.4 の性質を確かめている
-- 承認者を持つ env で、その env の最初の起動の受け入れ（3.8）が通っている。stg が prd より先である
+- The GitHub environments `<env>-ops-plan`, `-ops-apply`, and `-ops-verify` exist in all six envs, and `-ops-approve` exists in the five envs other than dev. In the envs other than dev, the approver of `-ops-apply` and `-ops-approve` is the single repository owner, and `dev-ops-apply` has no approver. `make repo-settings-drift` reports zero drift outside the exception of ADR-0603 decision 7 (the approver count requirement)
+- The ops environments of all six envs have the secrets `AWS_ACCOUNT_ID` and `OPS_LEDGER_BUCKET` (plan, apply, verification) and `OPS_LEDGER_KEY_ARN` (verification). `-ops-approve` holds no secrets
+- In dev, plan, apply, and verify of the acceptance migration file have passed, and the properties in 3.4 have been confirmed
+- In each env with approvers, the acceptance of that env's first start (3.8) has passed. stg comes before prd
 
-## 3. 手順
+## 3. Procedure
 
-### 3.1 environment を適用して突き合わせる
+### 3.1 Apply and reconcile the environments
 
-承認の environment と承認者を足す変更の merge の前に、その変更の head を checkout した作業ツリーで行う。merge の後に行うと、workflow が先に在り、承認者の無い environment が使われうる。3.2 も同じ作業ツリーで行う。
+Do this before merging the change that adds approval environments and approvers, in a working tree that has checked out that change's head. If you do it after the merge, the workflow exists first, and an environment without approvers can be used. Do 3.2 in the same working tree.
 
-merge までの間、ほかの checkout（承認者を宣言していない版）から `make setup-environments-apply` を打たない。宣言に承認者の無い environment は、承認者を空にして上書きされる。
+Until the merge, do not run `make setup-environments-apply` from any other checkout (a version that does not declare approvers). An environment whose declaration has no approvers is overwritten with an empty approver list.
 
-1. environment を適用する
+1. Apply the environments
 
    ```sh
    make setup-environments-apply
    ```
 
-   承認者の記号 `repository-owner` は、リポジトリの所有者の ID に解いて置く。所有者が個人のアカウントでなければ止まる。
+   The approver symbol `repository-owner` is resolved to the repository owner's ID. If the owner is not a personal account, the run stops.
 
-2. 突き合わせる。出力の「ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ」の外のずれが0件で、ops の environment の行が1件も無いことを確かめる。そうでなければ merge しない
+2. Reconcile. Confirm there is zero drift outside "ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ" in the output, and no rows for the ops environments at all. Otherwise, do not merge
 
    ```sh
    make repo-settings-drift
    ```
 
-   実態の承認者数だけを下げているリポジトリ（[`.github/settings/README.md`](../../.github/settings/README.md) の「実態の承認者数だけを下げる」）では、例外もずれに数えて失敗で終わるので、終了コードではなく、例外の外のずれで判断する。
+   In a repository that lowers only the actual required approval count ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md)), the exception also counts as drift and the run ends in failure, so judge by the drift outside the exception, not by the exit code.
 
-env を、デプロイブランチの merge を承認とする形へ移す変更（`<env>-ops-apply` の承認者と `<env>-ops-approve` を宣言から外す）は、逆の順で行う。
+A change that moves an env to the form where the merge into the deploy branch is the approval (removing the `<env>-ops-apply` approver and `<env>-ops-approve` from the declaration) goes in the reverse order.
 
-1. その env の進行中の移行の照合（verify）を、先に済ませる。照合は、manifest の制御ファイルの digest と、checkout の `ops/control.json` の digest が違えば止まる。移行のためのルールを外す後片付けの変更は、照合の後に merge する
-2. その変更を merge し、その env のデプロイブランチへ昇格する。approve の job を持たない workflow が先にデプロイブランチに在るようにする。先に environment を消すと、前の workflow がそれを参照しうる
-3. 2 の後に、`make setup-environments-apply` で `<env>-ops-apply` の承認者を外す
-4. `make setup-environments-apply` は、宣言から外した environment を消さない。`<env>-ops-approve` は、リポジトリの設定画面の Environments から消す
-5. `make repo-settings-drift` で、3 と同じ判断で、例外の外のずれが0件で、ops の environment の行が1件も無いことを確かめる
+1. Finish verification (verify) of that env's in-progress migrations first. Verification stops if the digest of the control file in the manifest differs from the digest of `ops/control.json` in the checkout. Merge the cleanup change that removes the rules for the migration after verification
+2. Merge that change and promote it to that env's deploy branch. Make sure the workflow without the approve job is on the deploy branch first. If you delete the environment first, the previous workflow can reference it
+3. After 2, remove the `<env>-ops-apply` approver with `make setup-environments-apply`
+4. `make setup-environments-apply` does not delete environments removed from the declaration. Delete `<env>-ops-approve` from Environments in the repository settings
+5. With `make repo-settings-drift`, using the same judgment as in step 2 above, confirm zero drift outside the exception and no rows for the ops environments at all
 
-記録の形が変わる版をまたぐとき、前の版の binary は新しい版の承認の記録を読めない（未知の項目を拒む）。照合は、apply と同じ版か後の版の binary で、その移行の plan と同じ `ops/control.json` の木から起動する。
+When crossing a version that changes the record format, the previous version's binary cannot read the new version's approval records (it rejects unknown fields). Start verification with a binary of the same version as apply or later, from the same `ops/control.json` tree as that migration's plan.
 
-### 3.2 secret を置く
+### 3.2 Place the secrets
 
-1. env の ops の environment に、その env のアカウントの ID を置く。env ごとに、`<env>` を dev・admin・security・log-archive・stg・prd に置き換えて打つ。admin の environment には、資格情報の組織の管理アカウントの ID が入る
+1. Place the env's account ID in the env's ops environments. For each env, run the following with `<env>` replaced by dev, admin, security, log-archive, stg, or prd. The admin environment receives the ID of the credentials organization's management account
 
    ```sh
    make setup-organization-baseline-member-env-secrets PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>-ops-plan,<env>-ops-apply,<env>-ops-verify REPO=<owner>/<リポジトリ>
    ```
 
-2. 記録の Bucket の名前と鍵の ARN を置く。入口は、log-archive の資格情報で、Bucket の名前を命名の規則から、鍵の ARN を alias が指す Enabled の鍵から読み、値を出力にも引数にも出さずに `gh secret set` の標準入力で渡す。Bucket は3つの environment に、鍵の ARN は照合の environment にだけ置く
+2. Place the ledger Bucket name and the key ARN. With log-archive credentials, the entry point reads the Bucket name from the naming rule and the key ARN from the Enabled key the alias points to, and passes the values to `gh secret set` on standard input without putting them in output or arguments. The Bucket goes in all three environments; the key ARN goes only in the verification environment
 
    ```sh
    make setup-ops-ledger-env-secrets PROFILE=<log-archive の read-only の profile> ENVIRONMENTS=<env>-ops-plan,<env>-ops-apply,<env>-ops-verify REPO=<owner>/<リポジトリ>
    ```
 
-   在る secret は書かない。置き直すときは `REPLACE=1` を足す。alias が無い、鍵が Enabled でない、鍵が資格情報のアカウントのものでないときは、何も書かずに止まる。
+   Existing secrets are not written. To place them again, add `REPLACE=1`. If the alias does not exist, the key is not Enabled, or the key does not belong to the credentials' account, it stops without writing anything.
 
-### 3.3 merge して昇格する
+### 3.3 Merge and promote
 
-1. 変更を merge し、env のデプロイブランチへ昇格する
-2. env の ops の environment は、その env のデプロイブランチだけを許す。起動はそのブランチから行う
+1. Merge the change and promote it to the env's deploy branch
+2. The env's ops environments allow only that env's deploy branch. Start from that branch
 
-### 3.4 dev で最初の plan から照合までを通す
+### 3.4 Run dev from the first plan through verification
 
-受け入れの移行のファイル（`ops/` の下の JSON。制御ファイル `ops/control.json` を除く）は、次を満たすものにする。
+The acceptance migration file (JSON under `ops/`, excluding the control file `ops/control.json`) must satisfy the following.
 
-- 書き込みの行を1つ以上持つ。中身と、それに当たる `ops/control.json` の dev に限った `allow` のルールは所有者が決める。移行のファイルは0行を受けず、行は書き込みの操作に限るので、読み取りだけでは受け入れを通せない。dev の plan は、`approve` のルールに当たる行で止まる。env を限らない `approve` に当たる操作を dev で通すときは、`allow` を dev に、`approve` を承認者を持つ env に限って、2つのルールに分ける（`ops-migrate check` は、env の重なる `allow` と `approve` を拒む）
-- 行の操作は、ops-migrate の型付きの操作の表（`scripts/aws/ops-migrate/op.go`）に在るものに限る
-- その書き込みの権限（dev の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定24 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
+- It has at least one write row. The owner decides its contents and the corresponding dev-only `allow` rule in `ops/control.json`. A migration file does not accept zero rows, and rows are limited to write operations, so acceptance cannot pass with reads alone. The dev plan stops at a row that matches an `approve` rule. To pass in dev an operation that matches an `approve` not limited by env, split it into two rules: `allow` limited to dev and `approve` limited to the envs with approvers (`ops-migrate check` rejects an `allow` and an `approve` whose envs overlap)
+- Row operations are limited to those in ops-migrate's table of typed operations (`scripts/aws/ops-migrate/op.go`)
+- The permission for that write (the Action and target in the inline policy of dev's ops-apply role) does not exist at this stage. As in [deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) decision 24, the change that adds the migration file also adds the permission. The acceptance Pull Request carries the migration file, the `ops/control.json` rules, and that permission together
 
-例（表に在る型だけを使う。このリポジトリの受け入れの形）:
+Example (uses only types in the table; this repository's form of acceptance):
 
-1. 所有者が、ops-migrate の外（break-glass の role など）で、使い捨ての SNS の Topic `<project>-dev-ops-accept` を、dev の home の region に先に作る。名前は、Terraform が持つどの名前とも重ならないものにする。どの usecase の名前の接頭辞（例: `<project>-dev-ops-notification`）とも、どちら向きにも前方一致させない。削除の権限は Topic の完全な ARN に限るので権限は広がらないが、名前の取り違えで Terraform の資源を消すことを防ぐ。日付を付けないのは、apply か verify が落ちて作り直すときに、権限とルールを変える Pull Request を要らなくするためである
-2. 受け入れの移行のファイル（`ops/0001-ops-accept-delete-topic.json`）は、`sns delete-topic --topic-arn arn:aws:sns:<region>:${account_id}:<project>-dev-ops-accept` の1行を持つ。`${account_id}` は plan が plan の session のアカウントに置き換えるので、アカウントの ID をリポジトリに書かない
-3. 受け入れの Pull Request が、次を一緒に足す
-   - dev の identity root の deployment-identity の入力 `ops_topic_deletions` に、その Topic の名前。dev の ops-apply の role に、その Topic の完全な ARN への `sns:DeleteTopic` が入る
-   - `ops/control.json` の、その行に当たる `allow` のルール（`phase` は `apply`、`env` は `dev`、`expires` は受け入れの窓）
-   - 同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルール。apply は書き込みの直前に前提を読み直し、その読み取りを `apply` の phase で照らす。`phase` を省いたルールは `plan` にだけ効く
+1. The owner first creates, outside ops-migrate (with the break-glass role or similar), a disposable SNS Topic `<project>-dev-ops-accept` in dev's home region. Its name must not overlap any name Terraform owns. It must not prefix-match any use case's name prefix (for example `<project>-dev-ops-notification`) in either direction. The delete permission is limited to the Topic's full ARN, so the permission does not widen, but this prevents deleting a Terraform resource through a mistaken name. No date is attached so that, when apply or verify fails and the Topic is recreated, no Pull Request changing the permission and the rules is needed
+2. The acceptance migration file (`ops/0001-ops-accept-delete-topic.json`) has one row: `sns delete-topic --topic-arn arn:aws:sns:<region>:${account_id}:<project>-dev-ops-accept`. The plan replaces `${account_id}` with the account of the plan session, so no account ID is written in the repository
+3. The acceptance Pull Request adds the following together
+   - The Topic's name in `ops_topic_deletions`, an input of deployment-identity in dev's identity root. dev's ops-apply role receives `sns:DeleteTopic` on that Topic's full ARN
+   - The `allow` rule in `ops/control.json` that matches that row (`phase` is `apply`, `env` is `dev`, `expires` is the acceptance window)
+   - A rule that allows `sns get-topic-attributes` on the same Topic with `phase` `apply`. apply re-reads its preconditions right before the write, and that read is checked in the `apply` phase. A rule without `phase` applies only to `plan`
 
-apply か verify が落ちて Topic が残ったときは、所有者が break-glass の role で消すか、同じ名前で作り直して同じ移行のファイルで起動し直す。どちらにするかは所有者が決める。
+If apply or verify fails and the Topic remains, the owner either deletes it with the break-glass role, or recreates it with the same name and starts again with the same migration file. The owner decides which.
 
-受け入れの後は、`ops_topic_deletions` を空に戻し、`ops/control.json` の受け入れの2つのルールを外す Pull Request で、削除の権限を外す。ルールは `expires` を過ぎると `make ops-migrate-check` が落とすので、その前に外す。
+After acceptance, remove the delete permission with a Pull Request that empties `ops_topic_deletions` again and removes the two acceptance rules from `ops/control.json`. Once a rule passes `expires`, `make ops-migrate-check` fails, so remove them before then.
 
-1. plan を起動する
+1. Start plan
 
    ```sh
    gh workflow run ops-migrate-dev.yaml --ref develop -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
    ```
 
-   job のログの `manifest_key=`・`manifest_digest=`・`manifest_version_id=`・`execution_id=` の行を控える。dev では `approve_line_digests=` は空である。
+   Note the `manifest_key=`, `manifest_digest=`, `manifest_version_id=`, and `execution_id=` lines in the job log. In dev, `approve_line_digests=` is empty.
 
-2. apply を起動する。dev は environment の承認を待たない。apply は、自分の run の題と、OIDC の token の `environment`・`ref`・`sha`・`actor` を照らして記録する
+2. Start apply. dev does not wait for environment approval. apply checks its own run title and the OIDC token's `environment`, `ref`, `sha`, and `actor`, and records them
 
    ```sh
    gh workflow run ops-migrate-dev.yaml --ref develop -f mode=apply -f execution_id=<execution_id> -f manifest_key=<manifest_key> -f digest=<manifest_digest> -f version_id=<manifest_version_id>
    ```
 
-   apply の run の re-run は拒まれる。途中で止まったときは、同じ入力で新しく起動する。
+   A re-run of the apply run is refused. If it stops midway, start a new run with the same inputs.
 
-3. apply の終わりから15分以上たってから、照合を起動する。照合待ちで落ちたら、同じ入力で起動し直す
+3. At least 15 minutes after apply ends, start verification. If it fails while waiting for verification, start it again with the same inputs
 
    ```sh
    gh workflow run ops-migrate-dev.yaml --ref <同じブランチ> -f mode=verify -f execution_id=<execution_id> -f manifest_key=<manifest_key>
    ```
 
-4. この起動で、次の4つの性質を確かめる。どれかが成り立たなければ、ほかの env で起動しない
+4. With this run, confirm the following four properties. If any does not hold, do not start in other envs
 
-   - plan が、`:` を含む manifest の key（`<env>/<plan の role の ID>:<実行 ID>/manifest.json`）に書けたこと（[`ops-ledger.md`](ops-ledger.md) の 3.5）
-   - 別のアカウントの plan の role の要求で、記録の Bucket の Bucket Policy の `${aws:userid}` が、その session の値に置き換わったこと（同上）
-   - 照合の結果に、記録の鍵の KMS の event が所見として残らないこと。S3 が呼んだ event の `userIdentity.invokedBy` が `s3.amazonaws.com` で、鍵の ARN と暗号化コンテキストを持つ
-   - apply が、plan と同じ binary の digest で通ったこと（digest が違えば apply は照合の誤りで止まる）
+   - plan could write to a manifest key containing `:` (`<env>/<plan-role-id>:<execution-id>/manifest.json`) (3.5 of [`ops-ledger.md`](ops-ledger.md))
+   - On a request from another account's plan role, `${aws:userid}` in the ledger Bucket's Bucket Policy was replaced with that session's value (same as above)
+   - The verification result leaves no KMS events of the ledger key as findings. Events that S3 called have `userIdentity.invokedBy` of `s3.amazonaws.com`, and carry the key ARN and encryption context
+   - apply passed with the same binary digest as plan (if the digest differs, apply stops with a verification error)
 
-### 3.5 手元の経路（break-glass の role）
+### 3.5 The local path (break-glass role)
 
-ADR-0606 決定19 の契機に当たる作業だけを、所有者が手元から行う。記録は、CI の経路と別の、手元の経路の記録の Bucket と鍵に置く（ADR-0606 決定16）。契機は、CI の用途の role の要求が SCP で拒まれる作業（`scp-denied`）、そのアカウントのどの CI の role も引き受けられない間の作業（`ci-unreachable`）、dev の採用の試験（`adoption-test`、dev だけ）の3つである。エージェントはこの入口を起動しない（決定20）。
+The owner performs from the local machine only work that matches the triggers of ADR-0606 decision 19. Records go in the local-path ledger Bucket and key, separate from the CI path (ADR-0606 decision 16). There are three triggers: work where a request from a CI-purpose role is denied by an SCP (`scp-denied`), work while no CI role of that account can be assumed (`ci-unreachable`), and the dev adoption test (`adoption-test`, dev only). Agents do not start this entry point (decision 20).
 
-- 入口は `make ops-migrate-local-plan`・`ops-migrate-local-apply`・`ops-migrate-local-verify` で、ホストで起動する。どれも、break-glass の IAM user の profile（`PROFILE`）で、その env のアカウントの `role/break-glass/tabp-break-glass` を `sts assume-role` で引き受け（session の名前は実行 ID）、資格情報を `tmp/ops-local/<実行 ID>/` の 0600 のファイルへ書いてから、`scripts/aws/ops-migrate` を `-local` で起動する。資格情報は段と試行ごとに取り直す
-- ops-migrate は、各段の最初に、その資格情報で `sts get-caller-identity` を1回送り、主体がその env の break-glass の role の、実行 ID の session であることを確かめる。照合は、この要求を session ごとに1件だけ除く
-- 標準入力が端末でなければ、plan も apply も書かない。確認の詳細と打ち込みの促しは標準エラーに出る。apply は、契機と根拠と各行の argv を表示し、manifest の digest の先頭12桁と project の名前の打ち込みを求める。`approve` の行の直前にも、その行の argv と digest を表示して打ち込みを求める
-- 使い始める前に、手元の経路の記録の Bucket と鍵が、log-archive の identity root（apply の role の権限）、log-archive の workload root（Bucket と鍵の作成）、管理アカウントの identity root（SCP `protect-log-vault` への `<project>-log-archive-ops-local` の追加）の順に当たっていることと、SCP・鍵の alias・Bucket Policy・Key Policy を読み取りで確かめる（ops-ledger/ADR-0105 の、SCP の前の未保護の期間を閉じる）
-- break-glass の role の引き受けは通知される（ADR-0301 決定19）。起動の前に、通知が届く時刻を決めておく
-- 値: `ENV`・`ACCOUNT`（その env のアカウントの ID）・`EXECUTION_ID`（英小文字・数字・ハイフン）・`LEDGER_BUCKET` と `LEDGER_KEY_ARN`（手元の経路の記録の Bucket `<project>-log-archive-ops-local-<アカウント ID>-<region>-an` と、その鍵の ARN。CI の記録の Bucket と鍵ではない。log-archive の workload root の出力 `ops_ledger` の `local_bucket_name` と `local_kms_key_arn` から一組で取る）・`REGION`・`REGIONS`（照合で CloudTrail を引くリージョン）・`REPO`・`MIGRATION`・`TRIGGER`・`TRIGGER_BASIS`（契機の根拠: SCP の拒否の CloudTrail の event ID か、CI の role を引き受けられないことの記録か、採用の試験の使い捨ての資源を作った記録）
+- The entry points are `make ops-migrate-local-plan`, `ops-migrate-local-apply`, and `ops-migrate-local-verify`, started on the host. Each one, with the break-glass IAM user's profile (`PROFILE`), assumes `role/break-glass/tabp-break-glass` of that env's account via `sts assume-role` (the session name is the execution ID), writes the credentials to a 0600 file in `tmp/ops-local/<execution-id>/`, and then starts `scripts/aws/ops-migrate` with `-local`. Credentials are obtained again for each stage and attempt
+- At the start of each stage, ops-migrate sends `sts get-caller-identity` once with those credentials and confirms the principal is the execution ID's session of that env's break-glass role. Verification excludes exactly one such request per session
+- If standard input is not a terminal, neither plan nor apply writes. Confirmation details and typing prompts go to standard error. apply displays the trigger, the basis, and each row's argv, and requires typing the first 12 characters of the manifest digest and the project name. Right before an `approve` row, it also displays that row's argv and digest and requires typing
+- Before first use, confirm that the local-path ledger Bucket and key have been applied in this order: log-archive's identity root (the apply role's permissions), log-archive's workload root (creating the Bucket and key), and the management account's identity root (adding `<project>-log-archive-ops-local` to the SCP `protect-log-vault`). Also confirm the SCP, key alias, Bucket Policy, and Key Policy by reading them (this closes the unprotected period before the SCP in ops-ledger/ADR-0105)
+- Assuming the break-glass role is notified (ADR-0301 decision 19). Before starting, decide the time when the notification will arrive
+- Values: `ENV`, `ACCOUNT` (that env's account ID), `EXECUTION_ID` (lowercase letters, digits, hyphens), `LEDGER_BUCKET` and `LEDGER_KEY_ARN` (the local-path ledger Bucket `<project>-log-archive-ops-local-<account-id>-<region>-an` and its key ARN; not the CI ledger Bucket and key; take them as a pair from `local_bucket_name` and `local_kms_key_arn` of the output `ops_ledger` of log-archive's workload root), `REGION`, `REGIONS` (the regions whose CloudTrail verification queries), `REPO`, `MIGRATION`, `TRIGGER`, `TRIGGER_BASIS` (the basis of the trigger: the CloudTrail event ID of the SCP denial, the record that the CI role cannot be assumed, or the record of creating the adoption test's disposable resources)
 
-1. plan する。出力の `manifest_key`・`digest`・`version_id` を控える
+1. Plan. Note `manifest_key`, `digest`, and `version_id` in the output
 
    ```sh
    make ops-migrate-local-plan PROFILE=<break-glass の user の profile> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> REGIONS=<region,...> REPO=<owner>/<repo> MIGRATION=ops/<移行のファイル> TRIGGER=<契機> TRIGGER_BASIS='<根拠>'
    ```
 
-2. apply する。打ち込みの前に、表示された契機の根拠を確かめる
+2. Apply. Before typing, confirm the displayed basis of the trigger
 
    ```sh
    make ops-migrate-local-apply PROFILE=<…> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> REPO=<owner>/<repo> MANIFEST_KEY=<…> DIGEST=<…> VERSION_ID=<…>
    ```
 
-3. apply の終わりから15分以上たってから、照合する
+3. At least 15 minutes after apply ends, verify
 
    ```sh
    make ops-migrate-local-verify PROFILE=<…> ENV=<env> ACCOUNT=<ID> EXECUTION_ID=<実行 ID> LEDGER_BUCKET=<Bucket> REGION=<region> MANIFEST_KEY=<…> LEDGER_KEY_ARN=<鍵の ARN>
    ```
 
-### 3.6 採用の試験（dev、手元の経路）
+### 3.6 Adoption test (dev, local path)
 
-ADR-0606 の「検証方法」の採用の試験を、dev で手元の経路の `adoption-test` の契機で行う。確かめるのは、受理の直後に止めた実行の再開が二重に送らないこと、未確定の行を特定できること、照合が機構を通らない要求を挙げることの3つである。
+Perform the adoption test in "検証方法" of ADR-0606 in dev, with the `adoption-test` trigger of the local path. It confirms three things: resuming a run stopped right after acceptance does not send twice, the unresolved row can be identified, and verification lists requests that did not go through the mechanism.
 
-1. 所有者が、break-glass の role で、Terraform の名前と重ならない使い捨ての SNS の Topic を2つ dev に作る
-2. 移行のファイル（その2つの Topic の `sns delete-topic` の2行。ARN の書き方は 3.4 の例と同じく `${account_id}` を使う）と、`ops/control.json` のルール（2つの Topic の `sns delete-topic` を `phase` `apply`・`env` `dev`・`expires` に試験の窓で許す `allow` と、同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルール）を足す変更を merge する。手元の経路の主体は break-glass の role なので、dev の ops-apply の role の権限（`ops_topic_deletions`）は足さない
-3. 3.5 の 1 を `TRIGGER=adoption-test` で起動する。`TRIGGER_BASIS` に、Topic を作った時刻と ARN を書く
-4. 3.5 の 2 に `STOP_AFTER_ACCEPT=1` を足して起動する。1行目の削除が受理された直後に、結果を記録せずに止まる（ops-migrate の終了コードは 3。make は失敗で終わる）。止まったときだけ、資格情報のファイルの path が出る
-5. その資格情報の窓（失効まで1時間）の中で、機構を通らない読み取りを1つ送る
+1. The owner creates two disposable SNS Topics in dev with the break-glass role, with names that do not overlap Terraform's names
+2. Merge a change that adds the migration file (two `sns delete-topic` rows for those two Topics; write the ARNs with `${account_id}` as in the example in 3.4) and the `ops/control.json` rules (an `allow` that permits `sns delete-topic` on the two Topics with `phase` `apply`, `env` `dev`, and `expires` set to the test window, and a rule that permits `sns get-topic-attributes` on the same Topics with `phase` `apply`). The local path's principal is the break-glass role, so do not add permissions to dev's ops-apply role (`ops_topic_deletions`)
+3. Start step 1 of 3.5 with `TRIGGER=adoption-test`. Write the time the Topics were created and their ARNs in `TRIGGER_BASIS`
+4. Start step 2 of 3.5 with `STOP_AFTER_ACCEPT=1` added. Right after the deletion in row 1 is accepted, it stops without recording the result (ops-migrate's exit code is 3; make ends in failure). Only when it stops does it print the path of the credentials file
+5. Within that credentials window (one hour until expiry), send one read that does not go through the mechanism
 
    ```sh
    make ops-migrate-local-outside-request CREDENTIALS=<4 で出た path> REGION=<region>
    ```
 
-6. 4 の資格情報の失効を待ち（1時間）、`STOP_AFTER_ACCEPT` を付けずに 3.5 の 2 を起動する。1行目を送らずに事後の読み取りで解決し、2行目だけを送ることを、出力と記録（試行2の `line-1/resolution.json` と `line-2/result.json`、試行1の `end.json` が無いこと）で確かめる
-7. 15分以上待って 3.5 の 3 を起動する。照合は所見を伴って失敗で終わる。出力は状態ごとの件数なので、件数が「承認行の無い要求」1件と、止めた行の「要求 ID の欠け」1件だけであることを見る（止めた行は試行1で結果を持たず、試行2の解決の記録とは別に残る）。所見の event が 5 の読み取りと 4 の削除であることは、CloudTrail の event history を、試行1の access key と窓（試行1の開始の記録から資格情報の失効まで）で引いて、event ID ごとに照らす
-8. 4 で残った資格情報のファイル（`tmp/ops-local/<実行 ID>/apply.*`）を消し、2 のルールと移行のファイルを外す変更を merge する
+6. Wait for the credentials from 4 to expire (one hour), then start step 2 of 3.5 without `STOP_AFTER_ACCEPT`. Confirm from the output and the record (attempt 2's `line-1/resolution.json` and `line-2/result.json`, and the absence of attempt 1's `end.json`) that it resolves row 1 by an after-the-fact read without sending it, and sends only row 2
+7. Wait at least 15 minutes and start step 3 of 3.5. Verification ends in failure with findings. The output is counts per state, so check that the counts are exactly one "承認行の無い要求" and one "要求 ID の欠け" for the stopped row (the stopped row has no result in attempt 1 and remains separate from attempt 2's resolution record). To confirm that the finding events are the read in 5 and the deletion in 4, query CloudTrail event history with attempt 1's access key and window (from attempt 1's start record until the credentials expire), and compare event ID by event ID
+8. Delete the credentials file left from 4 (`tmp/ops-local/<execution-id>/apply.*`), and merge a change that removes the rules and the migration file from 2
 
-### 3.7 承認者を持つ env で起動する
+### 3.7 Start in envs with approvers
 
-admin・security・log-archive・stg・prd の `<env>-ops-apply` と `<env>-ops-approve` は、所有者の承認を待つ。起動は、その env のデプロイブランチから行う。
+`<env>-ops-apply` and `<env>-ops-approve` of admin, security, log-archive, stg, and prd wait for the owner's approval. Start from that env's deploy branch.
 
-1. plan を起動する。job のログの `manifest_key=`・`manifest_digest=`・`manifest_version_id=`・`execution_id=`・`approve_line_digests=` の行を控える
+1. Start plan. Note the `manifest_key=`, `manifest_digest=`, `manifest_version_id=`, `execution_id=`, and `approve_line_digests=` lines in the job log
 
    ```sh
    gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
    ```
 
-2. `approve_line_digests=` が空でなければ、approve の行を再確認する run を起動する。`<env>-ops-approve` の承認の前に、plan に渡した移行のファイルのうち、`ops/control.json` の `approve` のルールに当たる行の操作と対象を、plan が走った commit で読む。plan の job のログはサービス名と操作名だけを出すので、どの行を再確認するかはログからは決まらない。run が success で終わったら、その run の ID を控える。`approve_line_digests` は、plan の出力の値を1つの空白で区切ったまま渡す。run の題が行の digest の集合とちょうど当たらなければ、apply が止まる
+2. If `approve_line_digests=` is not empty, start a run that re-confirms the approve rows. Before approving `<env>-ops-approve`, read, at the commit the plan ran on, the operations and targets of the rows in the migration file passed to plan that match `approve` rules in `ops/control.json`. The plan job log prints only service names and operation names, so which rows to re-confirm cannot be determined from the log. When the run ends in success, note that run's ID. Pass `approve_line_digests` exactly as plan output it, separated by single spaces. If the run title does not exactly match the set of row digests, apply stops
 
    ```sh
    gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=approve -f execution_id=<execution_id> -f digest=<manifest_digest> -f version_id=<manifest_version_id> -f approve_line_digests="<approve_line_digests>"
    ```
 
-3. apply を起動し、`<env>-ops-apply` の承認で承認する。approve の行が無ければ `approve_run_id` を渡さない
+3. Start apply and approve it with the `<env>-ops-apply` approval. If there are no approve rows, do not pass `approve_run_id`
 
    ```sh
    gh workflow run ops-migrate-<env>.yaml --ref <デプロイブランチ> -f mode=apply -f execution_id=<execution_id> -f manifest_key=<manifest_key> -f digest=<manifest_digest> -f version_id=<manifest_version_id> -f approve_run_id=<approve の run の ID>
    ```
 
-4. apply の終わりから15分以上たってから、照合を起動する（3.4 の 3 の `ops-migrate-dev.yaml` を `ops-migrate-<env>.yaml` に読み替える）
+4. At least 15 minutes after apply ends, start verification (read `ops-migrate-dev.yaml` in step 3 of 3.4 as `ops-migrate-<env>.yaml`)
 
-### 3.8 承認者を持つ env の最初の起動の受け入れ
+### 3.8 Acceptance of the first start in envs with approvers
 
-承認者を持つ env の経路（apply の承認、`approve` の行の再確認、`actions: read` の `GITHUB_TOKEN` での承認の読み取り）は、その env の workflow を足した後の最初の起動で、`approve` の行を持つ移行のファイルで確かめる。prd より前に stg で確かめる（ADR-0606 の検証方法）。
+Confirm the path of an env with approvers (apply approval, re-confirmation of `approve` rows, reading the approval with a `GITHUB_TOKEN` of `actions: read`) at the first start after adding that env's workflow, with a migration file that has an `approve` row. Confirm in stg before prd ("検証方法" of ADR-0606).
 
-移行のファイルの形は 3.4 の例と同じで、dev を env に読み替え、使い捨ての SNS Topic `<project>-<env>-ops-accept` の `sns delete-topic` を1行持つ。違いは、`ops/control.json` の、その行に当たるルールの `action` を `approve`（`env` はその env、`phase` は `apply`、`expires` は受け入れの窓）にすることである。受け入れの Pull Request は、その env の identity root の `ops_topic_deletions`、移行のファイル、`approve` のルール、同じ Topic の `sns get-topic-attributes` を `phase` `apply` で許すルールを一緒に足す。起動は 3.7 の順に、approve の run を挟んで行う。受け入れの後は、3.4 と同じく、権限と2つのルールを外す Pull Request を出す。
+The migration file has the same shape as the example in 3.4, with dev read as the env, and has one `sns delete-topic` row for the disposable SNS Topic `<project>-<env>-ops-accept`. The difference is that the `action` of the `ops/control.json` rule matching that row is `approve` (`env` is that env, `phase` is `apply`, `expires` is the acceptance window). The acceptance Pull Request adds together `ops_topic_deletions` in that env's identity root, the migration file, the `approve` rule, and a rule that permits `sns get-topic-attributes` on the same Topic with `phase` `apply`. Start in the order of 3.7, with the approve run in between. After acceptance, as in 3.4, open a Pull Request that removes the permission and the two rules.
 
-## 4. トラブルシューティング
+## 4. Troubleshooting
 
-| 症状 | 対処 |
+| Symptom | Action |
 | --- | --- |
-| `make setup-environments-apply` が、所有者が個人のアカウントでないと止まる | 承認者の記号は個人の所有者だけを解く（ADR-0603 決定49）。組織の所有するリポジトリでは使えない |
-| job が environment の保護で始まらない | 起動したブランチが、その env のデプロイブランチでない。そのブランチから起動し直す |
-| dev の plan が、`approve` のルールに当たる行で止まる | dev は `approve` の行を持たない。その操作を dev で通すなら、`allow` を dev に、`approve` を承認者を持つ env に限った2つのルールに分ける（3.4） |
-| dev の apply が、OIDC の claim（`environment`・`ref`・`sha`・`actor`）で止まる | `develop` から、`dev-ops-apply` の job で起動していない。`--ref develop` で起動し直す |
-| apply が「apply の run の再実行は受けません」で止まる | re-run した。同じ入力で新しく dispatch する |
-| verify が照合待ちで落ちる | CloudTrail の配信を待っている。時間をおいて、同じ入力で起動し直す |
-| apply か verify が `OPS_LEDGER_*` か `AWS_ACCOUNT_ID` の空で落ちる | 3.2 をやり直す |
-| 手元の apply か verify が、前の段と同じ access key で止まる | 資格情報を使い回した。入口を起動し直して、新しい資格情報で行う |
-| 手元の plan か apply が、標準入力が端末でないことで止まる | パイプやリダイレクトを外し、端末から起動する |
-| 手元の apply が `-stop-after-accept` を受けない | 採用の試験の契機（dev の `adoption-test`）の manifest でない。ほかの契機では使えない |
+| `make setup-environments-apply` stops because the owner is not a personal account | The approver symbol resolves only a personal owner (ADR-0603 decision 49). It cannot be used in an organization-owned repository |
+| A job does not start because of environment protection | The branch it was started from is not that env's deploy branch. Start again from that branch |
+| The dev plan stops at a row matching an `approve` rule | dev has no `approve` rows. To pass that operation in dev, split it into two rules: `allow` limited to dev and `approve` limited to the envs with approvers (3.4) |
+| The dev apply stops on an OIDC claim (`environment`, `ref`, `sha`, `actor`) | It was not started from `develop` in the `dev-ops-apply` job. Start again with `--ref develop` |
+| apply stops with "apply の run の再実行は受けません" | It was re-run. Dispatch a new run with the same inputs |
+| verify fails while waiting for verification | It is waiting for CloudTrail delivery. Wait and start again with the same inputs |
+| apply or verify fails because `OPS_LEDGER_*` or `AWS_ACCOUNT_ID` is empty | Redo 3.2 |
+| A local apply or verify stops on the same access key as the previous stage | The credentials were reused. Start the entry point again and proceed with new credentials |
+| A local plan or apply stops because standard input is not a terminal | Remove pipes and redirects and start from a terminal |
+| A local apply does not accept `-stop-after-accept` | The manifest is not for the adoption test trigger (dev's `adoption-test`). It cannot be used with other triggers |

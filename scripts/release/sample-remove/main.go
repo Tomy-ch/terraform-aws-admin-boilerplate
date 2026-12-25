@@ -1,9 +1,9 @@
 // Package main は、boilerplate のサンプルと費用の掛かる道具を、区分ごとに派生リポジトリから取り除くツール。
 //
-//	check            印の形と manifest と、取り除いた後の木の検査の paths と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
+//	check            印の形と manifest と、取り除いた後の木の検査の paths と取り除きの範囲の宣言と、取り除いたものの名前が残らないことを確かめる（書き換えなし・CI 用）
 //	apply [--class=sample|licensed] [--only=a,b] [--dry-run]
 //	                 選んだ区分の印の区間を取り除き、manifest のパスを消し、使われなくなった pin を外す
-//	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths を、manifest と印から導いて書く
+//	paths-apply      取り除いた後の木で線の検証の検査を走らせる検査の paths と取り除きの範囲の宣言を、manifest と印から導いて書く
 //
 // 取り除くものは区分に分かれる。サンプルは派生リポジトリが自分の構成に差し替えるもの、licensed は private の
 // リポジトリで費用が掛かる道具で、派生リポジトリは区分ごとに取り除くかを決める。ファイルごと消すものは manifest が、
@@ -35,6 +35,7 @@ import (
 	"scripts/lib/checksdecl"
 	"scripts/lib/markers"
 	"scripts/lib/releasecheckdecl"
+	"scripts/lib/removaltouch"
 	"scripts/lib/removedtree"
 	"scripts/lib/xerrors"
 )
@@ -129,11 +130,16 @@ var manifest = []domain{
 			".github/workflows/removed-tree-verify.yaml",
 			".github/actions/apply-sample-removal",
 			"scripts/lib/removedtree",
+			"scripts/lib/removaltouch",
+			"scripts/release/ci-gate/removal.go",
+			"scripts/release/ci-gate/removal_test.go",
+			".github/workflows/sample-remove-scan.yaml",
+			".github/settings/removal-scope.json",
 			"scripts/workflow/required-check-lint/removed.go",
 			"scripts/workflow/required-check-lint/removed_test.go",
 			".makefiles/github/operation/sample-remove.mk",
 		},
-		checks: []string{"sample-remove-check", "sample-remove-tree", "removed-tree-verify"},
+		checks: []string{"sample-remove-check", "sample-remove-scan", "sample-remove-tree", "removed-tree-verify"},
 		leftovers: []leftover{
 			{makefilesReadme, makefilesReadmeLeftover},
 		},
@@ -221,10 +227,18 @@ func run(args []string, root string, ds []domain, list func(string) ([]string, e
 		if err != nil {
 			return err
 		}
+		// 範囲の宣言を導けないなら、検査の宣言も書かない。
+		scope, err := deriveScope(root, rest, p)
+		if err != nil {
+			return err
+		}
 		if err := writeDerivedPaths(root, p); err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths を書きました\n", checksdecl.File, removedtree.Check)
+		if err := writeScope(root, scope); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "✅ sample-remove paths-apply: %s の %s の paths と、%s を書きました\n", checksdecl.File, removedtree.Check, removaltouch.File)
 		return nil
 	case args[0] == "apply":
 		a, err := parseApplyArgs(args[1:], ds)
@@ -268,8 +282,8 @@ func remaining(root string, ds []domain, list func(string) ([]string, error)) ([
 	return present(root, ds, files)
 }
 
-// runCheck は、残っている domain をすべて取り除く木で印・manifest・取り除いた後の木の検査の paths を確かめ、
-// [scenarios] の取り除き方ごとに名前の残りを照らします。何も書き換えない。
+// runCheck は、残っている domain をすべて取り除く木で印・manifest・取り除いた後の木の検査の paths・取り除きの範囲の宣言を
+// 確かめ、[scenarios] の取り除き方ごとに名前の残りを照らします。何も書き換えない。
 func runCheck(root string, ds []domain, list func(string) ([]string, error), w io.Writer) error {
 	rest, err := remaining(root, ds, list)
 	if err != nil {
@@ -299,6 +313,9 @@ func runCheck(root string, ds []domain, list func(string) ([]string, error), w i
 		}
 	}
 	if err := checkDerivedPaths(root, p); err != nil {
+		return err
+	}
+	if err := checkScope(root, rest, p); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "✅ sample-remove check: 印 %d 個（%d ファイル）、manifest のパス %d 件、pin の action %d 件を確認しました\n",

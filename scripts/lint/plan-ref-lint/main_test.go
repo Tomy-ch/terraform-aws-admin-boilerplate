@@ -189,6 +189,21 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, out.String(), "1 ファイル")
 	})
 
+	t.Run("doc-pair の宣言の参照は見ず、同じディレクトリのほかのファイルの参照は違反になる", func(t *testing.T) {
+		t.Parallel()
+		root, tracked := buildTree(t, map[string]string{
+			".agents/doc-pair/doc-pair.toml": ref + "\n",
+			".agents/doc-pair/other.toml":    ref + "\n",
+		})
+		var out bytes.Buffer
+		err := run([]string{"-root", root}, &out, fixedSources(tracked, []string{".agents/doc-pair/other.toml:1"}))
+		require.ErrorIs(t, err, errViolations)
+		got := out.String()
+		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 1 件の違反\n"), got)
+		assert.Contains(t, got, "  .agents/doc-pair/other.toml\n    :1  ")
+		assert.NotContains(t, got, "doc-pair.toml")
+	})
+
 	t.Run("作業ツリーから消えた追跡ファイルは外す", func(t *testing.T) {
 		t.Parallel()
 		root, tracked := buildTree(t, map[string]string{"a.md": "a\n"})
@@ -309,22 +324,26 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, err.Error(), `git grep にだけ在る ["b.md:3"]`)
 	})
 
-	t.Run("実物の git の2つの経路は、CRLF・末尾の改行なし・NUL を含む行とリリースノートの除外で一致する", func(t *testing.T) {
+	t.Run("実物の git の2つの経路は、CRLF・末尾の改行なし・NUL を含む行と、リリースノートと doc-pair の宣言の除外で一致する", func(t *testing.T) {
 		t.Parallel()
 		root := gitRepo(t, map[string]string{
-			"a.md":                       "a\r\n" + ref + "\r\n",
-			"b.bin":                      "\x00x\n" + ref,
-			"日本語.md":                     "x\n",
-			"docs/" + wantPlan + "/x.md": ref + "\n",
-			".github/release/v0.1.0.md":  ref + "\n",
-			".github/release/README.md":  ref + "\n",
-			".github/release/x/v1.md":    ref + "\n",
-			".github/release/v1.txt":     ref + "\n",
+			"a.md":                           "a\r\n" + ref + "\r\n",
+			"b.bin":                          "\x00x\n" + ref,
+			"日本語.md":                         "x\n",
+			"docs/" + wantPlan + "/x.md":     ref + "\n",
+			".github/release/v0.1.0.md":      ref + "\n",
+			".github/release/README.md":      ref + "\n",
+			".github/release/x/v1.md":        ref + "\n",
+			".github/release/v1.txt":         ref + "\n",
+			".agents/doc-pair/doc-pair.toml": ref + "\n",
+			".agents/doc-pair/other.toml":    ref + "\n",
 		})
 		var out bytes.Buffer
 		require.ErrorIs(t, run([]string{"-root", root}, &out, realSources(root)), errViolations)
 		got := out.String()
-		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 5 件の違反\n"), got)
+		assert.True(t, strings.HasPrefix(got, "❌ plan-ref-lint: 6 件の違反\n"), got)
+		assert.Contains(t, got, "  .agents/doc-pair/other.toml\n")
+		assert.NotContains(t, got, "doc-pair.toml")
 		assert.Contains(t, got, "  .github/release/README.md\n")
 		assert.Contains(t, got, "  .github/release/v1.txt\n")
 		assert.Contains(t, got, "  .github/release/x/v1.md\n")
@@ -385,6 +404,10 @@ func Test_isExcluded(t *testing.T) {
 		{"別のディレクトリの下の同名のディレクトリは見る", "docs/adr/" + wantPlan + "/x", false},
 		{"関係の無いパスは見る", ".github/workflows/x.yaml", false},
 		{"計画文書のパスを途中に含むだけのものは見る", "x/docs/" + wantPlan + "/a.md", false},
+		{"doc-pair の宣言は外す", ".agents/doc-pair/doc-pair.toml", true},
+		{"doc-pair の宣言と名前が前方で重なるファイルは見る", ".agents/doc-pair/doc-pair.toml.bak", false},
+		{"doc-pair の宣言と同じディレクトリのほかのファイルは見る", ".agents/doc-pair/other.toml", false},
+		{"doc-pair の宣言のパスを途中に含むだけのものは見る", "x/.agents/doc-pair/doc-pair.toml", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

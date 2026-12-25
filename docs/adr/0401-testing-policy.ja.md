@@ -148,7 +148,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
 - 新しい公開設定の追加は、検証手段の追加を伴う。
 - 実環境で Integration / E2E を走らせないため、Provider更新時のレビュー範囲が重要になる（ADR-0206 決定12）。
 - referenceの追加・変更はテスト資産の変更として扱われる。
-- Integration / E2E が担う故障の種類は、本番相当より前には、develop か staging への昇格の apply で初めて現れる。その apply の失敗の回復は、リリース線への revert とその昇格になる（ADR-0601）。
+- Integration Test が担う故障の種類のうち昇格の apply で見るもの（決定5）は、本番相当より前には、develop か staging への昇格の apply で初めて現れる。その apply の失敗の回復は、リリース線への revert とその昇格になる（ADR-0601）。
 - ユースケースの ADR は、決定12 の「保証しないこと」を持つ。
 
 ## 見直し条件

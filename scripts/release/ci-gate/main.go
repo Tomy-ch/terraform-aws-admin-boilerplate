@@ -133,7 +133,16 @@ func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.B
 	if err != nil {
 		return err
 	}
-	should, err := selectChecks(judged, d, files, o.baseRef, b, func() (branchdecl.Branches, error) {
+	// remover:replace-begin
+	ch, notes, err := prChange(g, judged, d, o, files)
+	if err != nil {
+		return err
+	}
+	// remover:replace-with
+	// = // 取り除いた後の木には取り除きの判定が無いので、select の検査は省かずに走らせる。
+	// = ch, notes := checksdecl.Change{Files: files, RemovalTouched: true}, []string(nil)
+	// remover:replace-end
+	should, err := selectChecks(judged, d, ch, o.baseRef, b, func() (branchdecl.Branches, error) {
 		_, hb, err := readDecls(g, o.head)
 		return hb, err
 	})
@@ -142,14 +151,14 @@ func runPR(sub string, o options, g gitReader, d checksdecl.Decl, b branchdecl.B
 	}
 	run := runList(judged, files, should)
 	if sub == "changes" {
-		return writeChanges(o.output, run, len(files), out)
+		return writeChanges(o.output, run, len(files), notes, out)
 	}
 	needs, err := parseNeeds(getenv("NEEDS"))
 	if err != nil {
 		return err
 	}
 	rows, verdict := judgePR(judged, removed, should, run, needs)
-	return report(o.summary, "gate", rows, verdict, out)
+	return report(o.summary, "gate", rows, verdict, out, notes...)
 }
 
 // runLine は、line のサブコマンドの判定を行う。線への push でだけ、宣言 d の木の検査がすべて success であることを見る。
@@ -232,7 +241,7 @@ func runList(judged checksdecl.Decl, files, should []string) []string {
 }
 
 // writeChanges は、走るべき検査と部分を JSON の配列で output へ追記する。0件は null ではなく [] と書く。
-func writeChanges(output string, should []string, nFiles int, out io.Writer) error {
+func writeChanges(output string, should []string, nFiles int, notes []string, out io.Writer) error {
 	if should == nil {
 		should = []string{}
 	}
@@ -241,6 +250,9 @@ func writeChanges(output string, should []string, nFiles int, out io.Writer) err
 		return xerrors.Wrap(err, "出力の組み立て")
 	}
 	fmt.Fprintf(out, "ℹ️ ci-gate changes: 変更したファイル %d 件、走るべき検査 %d 件: %s\n", nFiles, len(should), checksdecl.JoinNames(should))
+	for _, n := range notes {
+		fmt.Fprintf(out, "ℹ️ %s\n", n)
+	}
 	if output == "" {
 		return xerrors.Wrap(errUsage, "出力先がありません")
 	}
@@ -255,10 +267,14 @@ func writeChanges(output string, should []string, nFiles int, out io.Writer) err
 	return nil
 }
 
-// report は判定の表を out と summary へ全件書き、verdict を返す。行を落とさない。
-func report(summary, title string, rows []row, verdict error, out io.Writer) error {
+// report は判定の表を out と summary へ全件書き、verdict を返す。notes は表の前に1行ずつ書く。
+func report(summary, title string, rows []row, verdict error, out io.Writer, notes ...string) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "## %s\n\n| 検査 | 合否に数える | 走るべき | 結果 | 判定 |\n| --- | --- | --- | --- | --- |\n", title)
+	fmt.Fprintf(&b, "## %s\n\n", title)
+	for _, n := range notes {
+		fmt.Fprintf(&b, "%s\n\n", n)
+	}
+	fmt.Fprint(&b, "| 検査 | 合否に数える | 走るべき | 結果 | 判定 |\n| --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
 		mark := "✅"
 		if !r.OK {
