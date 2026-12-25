@@ -1,4 +1,4 @@
-# ADR-0601: 変更経路を Git に限定し、apply を merge 後の CI/CD で行う
+# ADR-0601: Limit the change path to Git, and apply through CI/CD after merge
 
 - Status: Accepted
 - Date: 2026-10-21
@@ -7,25 +7,25 @@
 
 ## Context
 
-Terraform は、誰がどこから実行しても同じ state を書き換えられる。実行経路を決めないと次が起きる。
+Terraform lets anyone, running it from anywhere, rewrite the same state. If the execution path is not decided, the following happens.
 
-- ローカルからの apply と CI からの apply が競合する
-- 適用されている構成に対応する commit が特定できない
-- レビューを経ていない構成が実環境に存在する
-- Git と state と AWS の三者が互いに食い違い、どれが正かを判定できない
+- An apply from a local machine and an apply from CI conflict
+- The commit that corresponds to the applied configuration cannot be identified
+- Configuration that has not been reviewed exists in the real environment
+- Git, the state and AWS disagree with one another, and which of them is right cannot be determined
 
-ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実行され、何が通ったときに実環境へ反映されるかは決めていない。ADR-0202 は公開契約の安定性を保証するが、その保証は「適用される構成が Git 上の構成と一致する」ことを前提にしている。前提が成立しなければ、契約の保証は実環境に対して意味を持たない。
+ADR-0401 defined the verification layers, but did not decide when verification runs, or what must pass before a change reaches the real environment. ADR-0202 guarantees the stability of the public contract, but that guarantee assumes that "the applied configuration matches the configuration in Git". If the assumption does not hold, the contract's guarantee means nothing for the real environment.
 
-また、AWS Console や外部システムによる Git 外の変更は、リポジトリ側の設計では防止できない。検出できるかどうかだけが設計の対象になる。
+Changes outside Git, made through the AWS Console or by external systems, cannot be prevented by the repository's design. Only whether they can be detected is a subject of the design.
 
-アプリケーションの成果物（コンテナイメージ）の版は、インフラの構成とは別の主体が、別の頻度で変える。利用側のリポジトリの CI（発火側）が成果物を作り、マイグレーション等の単発のタスクを実行し、その成功を確かめてから Service を更新する。ECS では、新しいイメージで単発のタスクを実行するには、そのイメージを指す Task 定義の revision が要る。RunTask の override はコンテナのイメージを変えられない（AWS API Reference の `ContainerOverride`）。版の選択まで Git の経路に載せると、発火側は単発のタスクと Service の更新を1つの発火で続けて行えない。
+The version of the application's artifact (the container image) is changed by a different party from the one that changes the infrastructure configuration, and at a different frequency. The CI of the consuming repository (the triggering side) builds the artifact, runs one-off tasks such as migrations, confirms that they succeeded, and then updates the Service. In ECS, running a one-off task with a new image requires a Task definition revision that points to that image. A RunTask override cannot change a container's image (`ContainerOverride` in the AWS API Reference). If the choice of version were also put on the Git path, the triggering side could not run the one-off task and the Service update in succession from one trigger.
 
 ## Decision
 
 ### Desired State
 
-1. インフラの正となる状態を、Git リポジトリ上の Terraform コードが宣言する資源とその属性とする。ただし、実行中のアプリケーションの成果物の版の選択は、発火側が所有する外部の状態として除く。除く属性は決定20 の一覧に限る。また、既に在る組織のアカウントを、使うリージョンで、Amazon Macie の委任管理者からメンバーとして初回に登録することは、宣言の外とする（決定11）。
-2. 基本の流れを次とする。
+1. The authoritative state of the infrastructure is the resources, and their attributes, that the Terraform code in the Git repository declares. However, the choice of the version of the running application's artifact is excluded, as external state that the triggering side owns. The excluded attributes are limited to the list in decision 20. In addition, the first registration of an existing organization account as a member from the Amazon Macie delegated administrator, in the regions in use, is outside the declarations (decision 11).
+2. The basic flow is as follows.
 
    ```text
    Pull Request（リリース線へ）
@@ -47,184 +47,184 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
    terraform apply
    ```
 
-3. Pull Request で実行するのは `terraform plan` までとする。
+3. A Pull Request runs only up to `terraform plan`.
 
-### 実行の主体
+### Who executes
 
-4. env ごとに、固定名の保護ブランチを1つ、その env のデプロイブランチとして置く。デプロイブランチへの merge の後、CI/CD がその env へ apply する。リリース線と hotfix の線は変更を集める線であり、デプロイブランチを持つ env へ apply しない。デプロイブランチは、宣言がそのブランチに名指す線のどれかがデフォルトブランチである間に、デフォルトブランチから到達できる commit を運ぶ Pull Request の merge だけで変更を受け取る（ADR-0603 決定31）。どの env にどのデプロイブランチを置くかは、分岐のパターンの単一宣言（ADR-0603 決定1）が持つ。
+4. For each env, one protected branch with a fixed name is placed as that env's deployment branch. After a merge into the deployment branch, CI/CD applies to that env. The release line and the hotfix line are lines that collect changes, and do not apply to an env that has a deployment branch. A deployment branch receives changes only through the merge of a Pull Request that carries a commit reachable from the default branch, while one of the lines the declaration names for that branch is the default branch (ADR-0603 decision 31). Which deployment branch is placed for which env is held by the single declaration of branch patterns (ADR-0603 decision 1).
 
-    リリースされていない変更を本番の前に実環境へ当てる確かめは、prd の受付が develop か staging の apply の成功を求めることで行う（ADR-0603 決定43）。
-5. 人がローカル環境から本番環境へ直接 apply しない。
-6. apply 対象の Terraform コードは、merge された commit と一致しなければならない。plan を取得した commit と apply する commit が異なる経路を作らない。
-7. 本番相当の環境への適用に、承認を要する機構（environment protection 等）を用いてよい。
+    The check that applies unreleased changes to a real environment before production is done by prd's admission requiring a successful apply of develop or staging (ADR-0603 decision 43).
+5. People do not apply directly from a local environment to the production environment.
+6. The Terraform code to be applied must match the merged commit. Do not create a path in which the commit the plan was taken from differs from the commit that is applied.
+7. Applying to production-equivalent environments may use a mechanism that requires approval (environment protection and the like).
 
-### 検証との関係
+### Relation to verification
 
-8. Pull Request 契機で実行するレイヤーは ADR-0401 決定8 に従う。本 ADR はそこへ `terraform plan` と Infracost（ADR-0501 決定24）を加える。
-9. AWS credentials を要する検証を、要さない検証より先に実行しない。credentials の取得失敗によって ADR-0401 決定6 のレイヤーが巻き添えで失敗する順序を採らない。`terraform` を AWS credentials 付きで実行する job（`terraform plan` を含む）は、ADR-0103 のコード実行の検出の成功に依存させる。
-10. 検証が失敗した Pull Request を merge しない。デプロイブランチへの merge は apply を起動するので、その merge の可否は実環境への適用の可否と同義である。リリース線へ merge した commit は、昇格でそのままデプロイブランチへ入る（決定4）ので、リリース線への merge にも同じ検証を課す。昇格の Pull Request は、線の検証（ADR-0603 決定37）の成功が付いた commit だけを運び、コードの検査を走らせ直さない。昇格の Pull Request は、その CI の plan の行と変わる resource の一覧が、本文に書いた見込みと一致することを確かめて merge する。見込みに無い変更（destroy を含む）と、取り消せない変更を含むときは、merge の前に人が止める。env が admin のデプロイブランチへの昇格には、ADR-0603 決定40・41 の受付を加える。
+8. The layers run on a Pull Request follow ADR-0401 decision 8. This ADR adds `terraform plan` and Infracost (ADR-0501 decision 24) to them.
+9. Verification that needs AWS credentials is not run before verification that does not. Do not adopt an order in which a failure to obtain credentials drags down the layers of ADR-0401 decision 6 with it. A job that runs `terraform` with AWS credentials (including `terraform plan`) depends on the success of the code-execution detection of ADR-0103.
+10. Do not merge a Pull Request whose verification failed. A merge into a deployment branch starts an apply, so whether to merge it is the same as whether to apply to the real environment. A commit merged into the release line enters the deployment branch as is on promotion (decision 4), so the same verification is imposed on merges into the release line. A promotion Pull Request carries only commits that have a success of the line verification (ADR-0603 decision 37), and does not rerun the code checks. A promotion Pull Request is merged after confirming that the plan lines of its CI and the list of resources that change match the expectation written in its body. When it contains a change not in the expectation (including a destroy) or a change that cannot be undone, a person stops it before the merge. A promotion to the deployment branch whose env is admin additionally goes through the admission of ADR-0603 decisions 40 and 41.
 
 ### Drift
 
-11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0105 決定2）と、どの root の宣言にも無い資源と state から外した資源への書き込みを、承認した manifest の行だけとして ADR-0606 の機構で行うこと（その経路と記録と照合は ADR-0606 が持つ）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
-12. Drift Detection を、宣言か state に在る resource についての次の検出に用いる。
+11. Drift Detection is not used as a substitute for the deployment mechanism. Normal changes are reflected only through the Git → CI/CD → AWS path. The only exceptions are: the triggering side changing the attributes in the list of decision 20; the first registration of an existing organization account as a member from the Amazon Macie delegated administrator, in the regions in use (repository-wide/ADR-0209 decision 8); the owner deleting, once, through the write entry point of ADR-0702 decision 27, the default VPCs of an existing account in the regions of the set of repository-wide/ADR-0209, limited to account-region pairs with no dependencies (account-baseline/ADR-0105 decision 2); and writes, through the mechanism of ADR-0606, to resources that are in no root's declarations and to resources removed from state, limited to the rows of an approved manifest (ADR-0606 holds that path, its record and its reconciliation). The Macie registration is done by the owner through the write entry point of ADR-0702 decision 27, only for pairs not yet registered, and only when that registration cannot be held as a Terraform declaration. Suspending, disassociating or deleting a member is not included in this exception. Deleting a default VPC does not include re-creating it or deleting other resources.
+12. Drift Detection is used to detect the following about resources that are in the declarations or in the state.
 
-    - AWS Console からの手動変更
-    - 外部システムによる変更
-    - AWS 側で変更された属性
-    - Terraform 管理外の変更のうち、管理下の resource の属性か、一覧を排他的に持つ resource に現れるもの
-    - 管理下の resource の、Terraform の外での削除
+    - Manual changes from the AWS Console
+    - Changes by external systems
+    - Attributes changed on the AWS side
+    - Changes outside Terraform's management that appear in an attribute of a managed resource, or in a resource that exclusively holds a list
+    - Deletion of a managed resource outside Terraform
 
-    検出は、env のデプロイブランチの先頭の木に対する plan で行い、宣言との差と前回の state との差の両方を drift とする。決定20 の一覧の属性の変化は発火側の正規の変更であり、検出の対象としない。外すのは一覧の resource type と属性の組だけで、同じ resource のほかの属性は外さない。その属性が指す先の中身は除かない。中身の検出は決定23 による。role（`aws_iam_role`）の `inline_policy` と `managed_policy_arns` は、同じ module の inline policy（`aws_iam_role_policy`）と付与（`aws_iam_role_policy_attachment`）の Terraform 自身の写しであり、refresh した値が、同じ plan で refresh したそれらの resource の集合とちょうど一致し、前回の state の値の inline policy の名前と付与の ARN がどれもその集合に在り、同じ module に同じ名前の role が1つだけのときの前回の state との差は、写しの古さとして検出の対象としない。バケット（`aws_s3_bucket`）の `policy` と `server_side_encryption_configuration` は、同じ module の bucket policy（`aws_s3_bucket_policy`）と暗号化の設定（`aws_s3_bucket_server_side_encryption_configuration`）の Terraform 自身の写しである。変わった属性がこの2つに限られ、refresh した値が、同じ plan で refresh した同じ bucket 名のそれらの resource の値に一致し、それらの resource の plan が変更なし（宣言どおり）で、同じ module に同じ bucket 名のバケットとそれぞれの resource が1つずつだけのとき、前回の state との差は写しの古さとして検出の対象としない。実態の変化は、それらの resource と、一覧を排他的に持つ resource の側の差として検出する。drift の検出の plan は、決定23 の `check` block の結果を読まない。決定11 の Macie のメンバーの登録は、宣言にも state にも無いので、drift の検出の対象にならない。その状態は、所有者が ADR-0702 決定26 の読み取りの入口で確かめる。
+    Detection is done by a plan against the tree at the head of the env's deployment branch, and both the difference from the declarations and the difference from the previous state count as drift. A change in an attribute in the list of decision 20 is a legitimate change by the triggering side, and is not a detection target. Only the pairs of resource type and attribute in the list are excluded; other attributes of the same resource are not excluded. The content that the attribute points to is not excluded. Content is detected per decision 23. A role's (`aws_iam_role`) `inline_policy` and `managed_policy_arns` are Terraform's own copies of the inline policies (`aws_iam_role_policy`) and attachments (`aws_iam_role_policy_attachment`) in the same module. When the refreshed value exactly matches the set of those resources refreshed in the same plan, every inline policy name and attachment ARN in the previous state's value is in that set, and there is only one role with that name in the same module, the difference from the previous state is staleness of the copy and is not a detection target. A bucket's (`aws_s3_bucket`) `policy` and `server_side_encryption_configuration` are Terraform's own copies of the bucket policy (`aws_s3_bucket_policy`) and the encryption configuration (`aws_s3_bucket_server_side_encryption_configuration`) in the same module. When the changed attributes are limited to these two, the refreshed values match the values of those resources with the same bucket name refreshed in the same plan, the plans of those resources show no change (as declared), and the same module has exactly one bucket with that bucket name and one of each of those resources, the difference from the previous state is staleness of the copy and is not a detection target. Changes in reality are detected as differences on the side of those resources and of the resources that exclusively hold lists. The drift-detection plan does not read the results of the `check` blocks of decision 23. The Macie member registration of decision 11 is in neither the declarations nor the state, so it is not a target of drift detection. The owner confirms that state through the read entry point of ADR-0702 decision 26.
 
-13. drift の解消も Git を経由する。Git 側を実態へ合わせるか、実態を Git の宣言へ戻すかのいずれかを Pull Request として提出する。検出箇所へ直接 apply して差分を黙らせない。
-14. drift の自動修復を行わない。検出は通知であり、適用の起動条件としない。
+13. Resolving drift also goes through Git. Either aligning Git with reality or returning reality to Git's declarations is submitted as a Pull Request. Do not apply directly where the drift was detected to silence the difference.
+14. Drift is not repaired automatically. Detection is a notification, and is not a condition that starts an apply.
 
-### 本 ADR で決定しない事項
+### Matters this ADR does not decide
 
-15. state backend の選定は本 ADR の対象外とし、別 ADR で決定する。state の分割単位は ADR-0604 が決める。環境（dev / stg / prd 等）の表現方法は ADR-0102 決定11-12 が決める。
-16. 本 ADR が前提とするのは、apply が排他制御（lock）のもとで実行されることのみとする。この前提を満たさない backend を採用する場合、決定6 の保証は成立しない。
+15. The choice of state backend is outside the scope of this ADR and is decided in a separate ADR. The unit of state split is decided by ADR-0604. How environments (dev / stg / prd and so on) are represented is decided by ADR-0102 decisions 11-12.
+16. The only assumption this ADR makes is that apply runs under mutual exclusion (a lock). If a backend that does not meet this assumption is adopted, the guarantee of decision 6 does not hold.
 
-### apply の失敗
+### Apply failure
 
-17. identity root の apply で、apply を行う role 自身の inline policy の作成・更新、その role への管理 policy の新規付与、またはその role に付いている customer managed policy の本文の更新が、その role に許可を加えたときは、CI は同じ job の同じ attempt で1回に限り、plan からやり直してよい。初回の apply のすべてのエラーが、identity-based policy の Allow が無いことを理由とする拒否であり、拒まれた操作ごとに、その操作の開始より前に対応する権限変更が完了したことを、初回の plan と apply の記録で確かめる。拒まれた Action、対象 resource および許可の条件に使う要求値について、その変更による許可が変更前にはなく、変更後にはあることを確かめる。管理 policy を作って付けるため初回の plan で ARN が決まらないときは、構成の参照と作成の完了記録から同じ policy の instance と ARN を特定し、その付与の完了を確かめる。待機の後、同じ env の同じ root について、決定6 の同じ commit が対象の線の先頭にあることを確かめ、現在の state から plan を取り直す。新しい plan の state で許可の根拠となった本文とその role への適用を再確認し、その入口が要する検査を新しい plan に掛ける。新しい plan の書き込みは、初回の plan にあり、初回の apply で完了していない同じ resource instance の同じ作成または更新の部分集合に限る。書き込み先と変更内容が初回の範囲に収まり、初回に決まっていた値が保たれ、初回に未確定だった書き込み入力を初回の参照先と照合できることを確かめる。新しい plan の drift は、初回の apply に同じ操作の完了の記録がちょうど1つある書き込みが別の resource の計算された属性に写ったものと、初回の apply で作成を完了した resource の空の tag の表し方（null と空の map）の違いに限って許す。写る先は次に限る。inline policy の作成・更新と管理 policy の付与の作成は、その付け先の role（inline policy の名前と本文の組、付いた管理 policy の ARN）に写る。管理 policy の付与の作成は、その role の一覧を排他的に持つ resource（付いた管理 policy の ARN）と、その管理 policy（付与の数）にも写る。Key Policy の作成・更新は、その鍵（Key Policy の本文）に写る。写った値は、初回の plan の変更後の値と一致することを確かめる。それは、inline policy の名前と本文、付与の ARN（初回の plan で決まっていなければ、構成の参照と作成の完了の記録から決めたもの。新しい plan の state でも同じであること）、または Key Policy の本文である。一覧は要素を減らさないことを確かめる。一覧を排他的に持つ resource の一覧は、1つ以上増えることも確かめる。付与の数は、初回の apply で作成を完了した管理 policy で、0 から、完了した付与の付け先の role の数になることを確かめる。それ以外の drift、output の変更、provider の action、取り込み、移動、手放し、削除または置換があればやり直しの apply を行わない。各 apply は決定16 の排他のもとで行う。条件を確かめられないとき、またはやり直しが失敗したときは、その job を失敗とする。
+17. In an apply of an identity root, when the creation or update of an inline policy of the role performing the apply itself, a new attachment of a managed policy to that role, or an update to the body of a customer managed policy attached to that role added a permission to that role, CI may redo the run from the plan, once only, in the same attempt of the same job. Every error of the first apply must be a denial whose reason is the absence of an Allow in an identity-based policy, and for each denied operation, confirm from the records of the first plan and apply that the corresponding permission change completed before that operation started. For the denied Action, the target resource and the request values used in the permission's conditions, confirm that the permission from that change did not exist before the change and exists after it. When the ARN is not determined in the first plan because a managed policy is created and attached, identify the same policy instance and ARN from the configuration's references and the completion record of the creation, and confirm the completion of that attachment. After waiting, confirm that the same commit of decision 6 is at the head of the target line for the same root of the same env, and take the plan again from the current state. In the new plan's state, reconfirm the body that grounded the permission and its application to that role, and apply to the new plan the checks that the entry point requires. The writes of the new plan are limited to a subset of the same creations or updates of the same resource instances that were in the first plan and did not complete in the first apply. Confirm that the write targets and the change contents fall within the first scope, that values decided in the first run are kept, and that write inputs undetermined in the first run can be matched against the first run's references. Drift in the new plan is allowed only when it is a write that has exactly one completion record of the same operation in the first apply, copied into a computed attribute of another resource, or a difference in how empty tags are represented (null and an empty map) on a resource whose creation completed in the first apply. The copy targets are limited to the following. The creation or update of an inline policy and the creation of a managed policy attachment are copied into the role they are attached to (the pair of inline policy name and body, the ARN of the attached managed policy). The creation of a managed policy attachment is also copied into the resource that exclusively holds that role's list (the ARN of the attached managed policy) and into that managed policy (the attachment count). The creation or update of a Key Policy is copied into that key (the body of the Key Policy). Confirm that the copied value matches the after-change value in the first plan. That value is the name and body of the inline policy, the ARN of the attachment (when not determined in the first plan, the one determined from the configuration's references and the completion record of the creation, which must be the same in the new plan's state), or the body of the Key Policy. Confirm that a list does not lose elements. For the list of a resource that exclusively holds a list, also confirm that it grows by one or more. Confirm that the attachment count, for a managed policy whose creation completed in the first apply, goes from 0 to the number of roles the completed attachments are attached to. If there is any other drift, an output change, a provider action, an import, a move, a forget, a deletion or a replacement, do not perform the redo apply. Each apply runs under the mutual exclusion of decision 16. When the conditions cannot be confirmed, or when the redo fails, the job fails.
 
-    デプロイブランチへの merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合は、前段の判定とやり直しを終えた結果で revert の要否を決める。その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。この経路でコードの修正を admin へ運ぶとき、先行する apply が失敗したままなら、その回復の昇格の受付に ADR-0603 決定41 の所有者の承認を要する。
-18. revert のブランチを用意するために CI が持つリポジトリへの書き込みの資格情報は、その run の間だけ有効な `GITHUB_TOKEN` の `contents: write` に限る。それを持つ job は判定を持たず、道具を導入せず、決まった commit の revert と push だけを行う。戻すかどうかと戻す範囲は、読み取りの権限だけを持つ job が決める。
-19. apply の失敗は、revert が merge されるまで後続の apply を止めない。apply は常にデプロイブランチの先頭の木全体を適用するので、後続の apply が成功すれば実環境は Git と一致する。後続の apply はそのブランチへの merge でだけ起きるので、止める必要があるときは、人がそこへの merge を止める。ただし env が admin のデプロイブランチでは、先頭の apply の失敗後、同じ先頭の最新の試行が成功するまで、新しい昇格の受付を失敗させる。例外は ADR-0603 決定41 で所有者が名指した1回の回復の昇格に限る。承認の workflow は所有者が起動し、エージェントは起動しない。
+    When an apply after a merge into a deployment branch fails after the commit's declarations have been evaluated against AWS, whether to revert is decided by the result after the preceding determination and the redo have finished. Recovery from that state is done through the Git path. CI does not re-apply the commit of the last successful apply (decision 6). CI prepares only a revert branch that returns the declarations to the commit of the last successful apply; opening and merging the Pull Request is done by a person (decision 10). The revert branch is cut from the release-line commit that the merge of the failed apply carried, and targets the release line. Do not revert on the deployment branch. Reverting only there would mean the next merge carried from the release line does not carry the reverted change again, and the two trees diverge. A revert merged into the release line is carried to the deployment branch through the path of decision 4. When a code fix is carried to admin through this path while the preceding apply is still failed, the admission of that recovery promotion requires the owner's approval of ADR-0603 decision 41.
+18. The credential for writing to the repository that CI holds to prepare a revert branch is limited to `contents: write` of the `GITHUB_TOKEN`, valid only for that run. The job that holds it makes no determinations, introduces no tools, and only reverts and pushes a fixed commit. Whether to revert and the scope of the revert are decided by a job that holds only read permission.
+19. An apply failure does not stop subsequent applies until the revert is merged. An apply always applies the whole tree at the head of the deployment branch, so if a subsequent apply succeeds, the real environment matches Git. A subsequent apply happens only through a merge into that branch, so when it needs to be stopped, a person stops merges into it. However, on the deployment branch whose env is admin, after the apply of the head fails, the admission of new promotions fails until the latest attempt for the same head succeeds. The only exception is the one recovery promotion that the owner named under ADR-0603 decision 41. The owner starts the approval workflow; agents do not start it.
 
-### 発火側が所有する状態
+### State the triggering side owns
 
-20. Desired State から除く属性を、次の一覧に限る。一覧に無い属性を `lifecycle.ignore_changes` に入れない。属性の全体を表す `all` を用いない。一覧への追加と変更は、本 ADR の変更とする。
+20. The attributes excluded from the Desired State are limited to the following list. Do not put attributes not in the list into `lifecycle.ignore_changes`. Do not use `all`, which stands for all attributes. Adding to or changing the list is a change to this ADR.
 
-    | resource type | 属性 | 発火側が行う操作 |
+    | resource type | Attribute | Operation the triggering side performs |
     | --- | --- | --- |
-    | `aws_ecs_service` | `task_definition` | 成果物の版を差し替えた Task 定義の revision の登録と、Service の更新 |
-    | `aws_organizations_organization` | `aws_service_access_principals` | 各サービスの側で組織への信頼アクセスを有効にする（人。organization-baseline/ADR-0001） |
+    | `aws_ecs_service` | `task_definition` | Registering a Task definition revision with the artifact version replaced, and updating the Service |
+    | `aws_organizations_organization` | `aws_service_access_principals` | Enabling trusted access to the organization on each service's side (a person. organization-baseline/ADR-0001) |
 
-    `aws_organizations_organization` の行の操作は人が行い、決定21-23 は当たらない。有効にしたサービスの一覧は、Terraform が宣言しない。
+    The operation in the `aws_organizations_organization` row is performed by a person, and decisions 21-23 do not apply to it. Terraform does not declare the list of enabled services.
 
-21. 除いた属性が指す先の中身は、Terraform が宣言する。発火側が登録する revision は、Terraform が最後に登録した revision から、成果物の版（コンテナイメージの digest）だけを差し替えたものとする。決定20 の一覧を使う use-case は、元にする revision の識別子を出力として発火側へ渡し、Terraform の宣言の変更が実行中の Service へ届く経路（発火側の次の更新）を、公開契約として README に持つ。
-22. 発火側の資格情報は、決定20 の操作と、成果物の push と、デプロイの前のスキャン結果の読み取りに要るものに限る。Task 定義へ渡せる Role を当該 use-case の Task Role と Execution Role に限り、渡し先を ECS のタスクに限る。Service の更新を当該 use-case の Service に限る。
-23. 発火側が登録した revision の中身と Terraform の宣言との差は、plan に現れない。これを、当該 use-case の `check` block と、AWS Config の評価による Security Hub の ECS のコントロールで、事後に検出する。Config を常駐させない環境では `check` block だけが残る。
+21. The content that an excluded attribute points to is declared by Terraform. The revision that the triggering side registers is the revision Terraform last registered, with only the artifact version (the container image digest) replaced. A use-case that uses the list of decision 20 passes the identifier of the base revision to the triggering side as an output, and holds in its README, as a public contract, the path by which a change in Terraform's declarations reaches the running Service (the triggering side's next update).
+22. The triggering side's credentials are limited to what the operations of decision 20, pushing the artifact, and reading scan results before deployment require. The Roles that can be passed to the Task definition are limited to the use-case's Task Role and Execution Role, and the pass target is limited to ECS tasks. Updating a Service is limited to the use-case's Service.
+23. The difference between the content of a revision the triggering side registered and Terraform's declarations does not appear in the plan. It is detected after the fact by the use-case's `check` block and by Security Hub's ECS controls evaluated through AWS Config. In an environment where Config is not kept running, only the `check` block remains.
 
-### 管理アカウントへの昇格の受理
+### Accepting promotions to the management account
 
-24. 管理アカウントへの通常昇格は、promotion-lock が指定した先行 identity apply について、deployment-identity/ADR-0201 決定23の5と候補自身の plan の権限検査が必須の `plan-admin-identity` で成功した場合に限り受理する。先行 apply 直後の照合の失敗・未実行・中断は、対象を変更する理由にも、5を免除する理由にもならない。先行 apply 失敗後に所有者が1回に限り解除する回復の昇格は、決定26の6に従う。排他と merge 直前の照合は promotion-lock の決定が所有する。これらの受理条件を機械的に強制してから構造による延期を有効にする。
+24. A normal promotion to the management account is accepted only when, for the preceding identity apply that promotion-lock designated, `plan-admin-identity`, for which item 5 of deployment-identity/ADR-0201 decision 23 and the permission check of the candidate's own plan are required, succeeded. A failure, non-execution or interruption of the reconciliation right after the preceding apply is neither a reason to change the target nor a reason to exempt item 5. A recovery promotion that the owner releases, once only, after the preceding apply fails follows item 6 of decision 26. Mutual exclusion and the reconciliation right before merge are owned by the decision of promotion-lock. Deferral by structure is enabled only after these acceptance conditions are enforced by machine.
 
-### Release の契機
+### What triggers a release
 
-25. Release のタグは、基点のブランチ（ADR-0603 決定1 の宣言の `release_base`）の先頭の commit を固定し、その commit について、管理側の各ユースケースに宣言した必須の検査を変更の path で絞らずに走らせた結果を確かめてから打つ。必須の検査と、その検査の中の対象の単位は、ユースケースごとの単一の宣言が持つ。記録を作る道具は、固定した commit の run と attempt に属する、対象の単位ごとの実際の結果を宣言と突き合わせる。各ユースケースに必須の検査が1つ以上あり、宣言したすべての対象の単位の実行と成功を確かめたときに限り、タグを打つ。宣言の対象が0件、結果の欠け・重複・読めない、未実行・スキップ・中断・失敗が1つでもあれば、理由を報告して、タグの作成の前に止まる（repository-wide/ADR-0702 (repository-operations-substrate) 決定13-16）。Release には、固定した commit、run の識別子、ユースケースと必須の検査と結果の対応を、機械で読める asset として添え、同じ記録から作った達否の表を本文に載せる。Pull Request でだけ走る検査（plan）は、デプロイブランチの先頭の木の定期の plan（決定12）の run の結果で代える。その run の同じ attempt で各 root が実際に plan した commit の木が、固定した commit の木と一致し、判定が差の無いものであるときに限り、その root を満たしたとする。
+25. A Release tag fixes the head commit of the base branch (`release_base` in the declaration of ADR-0603 decision 1), and is created only after confirming, for that commit, the results of running the required checks declared for each management-side use case without narrowing them by changed paths. The required checks, and the target units within those checks, are held by a single declaration per use case. The tool that builds the record matches the actual results per target unit, belonging to the run and attempt of the fixed commit, against the declaration. The tag is created only when each use case has at least one required check, and the execution and success of every declared target unit have been confirmed. If the declaration has zero targets, or if there is even one result that is missing, duplicated or unreadable, or one that was not run, skipped, interrupted or failed, report the reason and stop before creating the tag (repository-wide/ADR-0702 (repository-operations-substrate) decisions 13-16). The Release carries, as a machine-readable asset, the fixed commit, the run identifier, and the mapping of use cases to required checks and results, and its body shows a pass/fail table built from the same record. Checks that run only on Pull Requests (plan) are replaced by the results of the run of the scheduled plan of the tree at the head of the deployment branch (decision 12). A root is satisfied only when the tree of the commit that each root actually planned in the same attempt of that run matches the tree of the fixed commit, and the verdict is that there is no difference.
 
-## 検討した代替案
+## Alternatives considered
 
-### 案A: ローカルからの apply を許容する
+### Option A: Allow apply from a local machine
 
-緊急時の反映が速く、CI の配線に依存しない。ただし適用された構成に対応する commit が特定できず、レビューを経ない構成が実環境に存在し得る。ADR-0202 の公開契約の保証が、実環境に対して意味を持たなくなる。
+Emergency changes reach the environment fast and do not depend on CI wiring. However, the commit that corresponds to the applied configuration cannot be identified, and unreviewed configuration can exist in the real environment. The guarantee of the public contract in ADR-0202 stops meaning anything for the real environment.
 
-### 案B: Pull Request 上で apply まで行い、merge を事後手続きとする
+### Option B: Apply on the Pull Request, and treat merge as an after-the-fact formality
 
-実環境での結果を merge 前に確認できる。ただし main に存在しない構成が実環境へ適用され、Git が Desired State である前提が崩れる。Pull Request を閉じた場合に実環境へ何が残るかが定義できない。
+The result in the real environment can be checked before merge. However, configuration that does not exist in main is applied to the real environment, and the premise that Git is the Desired State breaks. What remains in the real environment when the Pull Request is closed cannot be defined.
 
-### 案C: drift を検出したら自動的に修復する
+### Option C: Repair drift automatically when detected
 
-Git と実態の乖離が自動的に収束する。ただし drift の原因（意図的な緊急対応か、外部システムの正当な変更か、攻撃か）を判定せずに上書きすることになり、インシデント対応中の変更を巻き戻し得る。検出と適用を分離しないため、Drift Detection が deployment 機構になる。
+Divergence between Git and reality converges automatically. However, it overwrites without determining the cause of the drift (an intentional emergency response, a legitimate change by an external system, or an attack), and can roll back changes made during incident response. Because detection and application are not separated, Drift Detection becomes a deployment mechanism.
 
-### 案D: apply の失敗の後、CI が最後に成功した commit を apply し直す
+### Option D: After an apply failure, CI re-applies the last successful commit
 
-実環境を速く直前の状態へ近づけられる。ただし apply する commit がデプロイブランチの先頭と一致しなくなり、決定6 と古い commit の拒否（ADR-0602 決定14）に反する。Terraform は部分的に適用された変更を取り消す手段を持たないので、直前の commit の apply も同じ理由で失敗しうる。
+The real environment can be brought back toward the previous state quickly. However, the applied commit no longer matches the head of the deployment branch, which violates decision 6 and the rejection of old commits (ADR-0602 decision 14). Terraform has no means of undoing a partially applied change, so an apply of the previous commit can fail for the same reason.
 
-### 案E: CI が revert の Pull Request まで作る
+### Option E: CI goes as far as creating the revert Pull Request
 
-人の手順が1つ減る。ただし GitHub Actions に Pull Request の作成を許す設定は承認も同時に許し、長期の資格情報（fine-grained PAT）は ADR-0602 の「CI が長期の資格情報を保持しない」に反する。どちらも、承認者数の要件を CI が満たしうる状態を作る。
+One human step fewer. However, the setting that lets GitHub Actions create Pull Requests also lets it approve them, and a long-lived credential (a fine-grained PAT) violates ADR-0602's "CI does not hold long-lived credentials". Both create a state in which CI can satisfy the required number of approvers.
 
-### 案F: リリース線への merge で apply する
+### Option F: Apply on merge into the release line
 
-デプロイブランチを置かずに済む。ただし変更を集めることと実環境へ当てることを分けられず、止めるにはデフォルトブランチを動かすしかない。リリース線は版ごとに名前が変わるので、apply の environment を固定名へ狭められず、保護パターンに当たる新しいブランチから apply 系の environment に届く。
+No deployment branch is needed. However, collecting changes and applying them to the real environment cannot be separated, and the only way to stop is to move the default branch. The release line changes its name with each version, so the apply environment cannot be narrowed to a fixed name, and a new branch matching the protection pattern reaches the apply environments.
 
-### 案G: feature のブランチをデプロイブランチへ直接 merge する
+### Option G: Merge feature branches directly into the deployment branch
 
-リリース線を待たずに当てられる。ただし同じ変更がリリース線とデプロイブランチへ別々に merge され、2本の木が分かれる。どちらの木が Desired State か（決定1）が決まらなくなる。hotfix の線から直接入れる形も同じである。
+Changes can be applied without waiting for the release line. However, the same change is merged separately into the release line and the deployment branch, and the two trees diverge. Which tree is the Desired State (decision 1) can no longer be decided. Merging directly from the hotfix line is the same.
 
-### 案H: 成果物の版を env の値として Git に置き、CI の apply が反映する
+### Option H: Put the artifact version in Git as an env value, and let the CI apply reflect it
 
-決定1・11 を例外なしに保てる。実行中の版に対応する commit が常に1つあり、plan と Policy Test が実際にデプロイされる Task 定義に掛かる。ただし、マイグレーション等の単発のタスクを Service の更新より先に実行するには、単発のタスクの版と Service の版を別の値にし、env ごとに2回の変更の経路（リリース線とデプロイブランチへの merge と apply）を通す必要がある。発火側は単発のタスクと Service の更新を1つの発火で続けて行えない。
+Decisions 1 and 11 are kept without exceptions. There is always exactly one commit that corresponds to the running version, and the plan and the Policy Test apply to the Task definition actually deployed. However, to run one-off tasks such as migrations before the Service update, the one-off task's version and the Service's version must be separate values, and each env must go through the change path twice (merge into the release line and the deployment branch, and apply). The triggering side cannot run the one-off task and the Service update in succession from one trigger.
 
-### 案I: 発火側が版を SSM Parameter へ書き、Terraform が読んで CI が apply する
+### Option I: The triggering side writes the version to an SSM Parameter, Terraform reads it, and CI applies
 
-`ignore_changes` が要らず、Service を変えるのは常に Terraform である。ただし Git は版を持たず（決定1）、plan の時点で読む値が apply までに変わりうる（決定6）。単発のタスクの順序のために案H と同じく2回の apply が要り、発火側が apply の workflow を起動する資格情報も要る。案H と本決定の欠点を併せ持つ。
+No `ignore_changes` is needed, and the Service is always changed by Terraform. However, Git does not hold the version (decision 1), and the value read at plan time can change before apply (decision 6). Ordering the one-off task needs two applies as in Option H, and the triggering side also needs credentials to start the apply workflow. It combines the drawbacks of Option H and of this decision.
 
-### 評価
+### Evaluation
 
-| 評価軸 | 案A: ローカル apply | 案B: merge 前 apply | 案C: 自動修復 | 採用案: merge 後 apply |
+| Axis | Option A: local apply | Option B: apply before merge | Option C: automatic repair | Adopted: apply after merge |
 | --- | --- | --- | --- | --- |
-| Security | 低（未レビュー構成が通る） | 中 | 低（判定なしの上書き） | 高 |
-| Testability | 低（検証の通過が前提でない） | 中 | 中 | 高（merge が検証通過と同義） |
-| Contract Clarity | 低（適用 commit が不定） | 低（Git が正でなくなる） | 中 | 高 |
-| Scope Control | 低 | 中 | 低（Drift が deployment 化） | 高 |
-| Reproducibility | 低 | 中 | 中 | 高 |
-| 反映の即時性 | 高 | 高 | 高 | 低（意図的） |
+| Security | Low (unreviewed configuration gets through) | Medium | Low (overwriting without determination) | High |
+| Testability | Low (passing verification is not a precondition) | Medium | Medium | High (merge is the same as passing verification) |
+| Contract Clarity | Low (the applied commit is undefined) | Low (Git stops being authoritative) | Medium | High |
+| Scope Control | Low | Medium | Low (Drift becomes deployment) | High |
+| Reproducibility | Low | Medium | Medium | High |
+| Immediacy of reflection | High | High | High | Low (intentional) |
 
-## 意図的に捨てるもの
+## What is deliberately given up
 
-- 緊急時にローカルから即座に適用できること
-- merge 前に実環境での適用結果を確認できること
-- AWS 側で行われた手動変更がそのまま維持されること
-- drift の自動的な収束
-- リリース線への merge が、そのまま実環境へ届くこと。当てるのは、リリース線からデプロイブランチへの Pull Request の merge である
-- hotfix の修正を、リリース線を経ずに当てること。hotfix の間（デフォルトブランチがリリース線でない間）は、デプロイブランチへ昇格できない
-- 1つの env へ、複数のブランチから apply すること
-- 実行中のアプリケーションの成果物の版を Git が知っていること。版の記録は、発火側のパイプラインと ECS の Service の履歴が持つ
-- Terraform の apply の時点で、Task 定義の変更が実行中の Service へ届くこと。届くのは発火側の次の更新の時点である（決定21）
+- Applying immediately from a local machine in an emergency
+- Checking the result of applying to the real environment before merge
+- Manual changes made on the AWS side staying as they are
+- Automatic convergence of drift
+- A merge into the release line reaching the real environment as is. What applies is the merge of the Pull Request from the release line into the deployment branch
+- Applying a hotfix without going through the release line. During a hotfix (while the default branch is not the release line), promotion to deployment branches is not possible
+- Applying to one env from multiple branches
+- Git knowing the version of the running application's artifact. The record of versions is held by the triggering side's pipeline and the ECS Service's history
+- A change to the Task definition reaching the running Service at the time of Terraform's apply. It reaches it at the time of the triggering side's next update (decision 21)
 
-## 保証範囲
+## Guarantee scope
 
-- 保証すること: 決定20 の一覧の属性を除き、実環境へ適用された構成が、デプロイブランチ上の commit に対応し、その木がリリース線でレビューされた commit の木と一致すること（ADR-0603 決定31 の検査が通った merge に限る）。適用が検証を通過した構成であること
-- 保証しないこと: Git 外で行われた変更が発生しないこと（検出のみを保証する）。検出から解消までの間、実態が Git と一致していること
-- 保証しないこと: apply の失敗から revert の merge まで、または後続の apply の成功までの間、実態が Git と一致していること。revert の apply が成功すること
-- 保証しないこと: Terraform の外で作られ、宣言にも state にも無い resource（import 漏れを含む）を、drift として検出すること。plan はそれを扱わない
-- 保証しないこと: drift の定期実行が走ること。GitHub の schedule は遅延し、落とされ、public のリポジトリでは 60 日の無活動で無効になる。失敗と取り消しは通知する
-- 保証しないこと: 実行中の Task 定義の revision が、Terraform が登録した revision であること。発火側が登録した revision の中身が Terraform の宣言と一致すること（事後の検出のみ。決定23）
-- 保証しないこと: Terraform の宣言の変更が、発火側の次の更新より前に、実行中の Service へ届くこと（決定21）
-- 保証しないこと: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）。実環境では確かめない。Contract Test は発火側が元にする revision の識別子が出力されることだけを見る
-- 保証しないこと: Release の記録が、固定した commit の木の実環境への apply の成功を示すこと。drift の clean は、plan の時点で差が無いことだけを示す。drift の plan は Policy を掛けないので、Policy の結果は線の検証の Policy の検査（mock の plan）の記録による（決定25）
+- Guaranteed: except for the attributes in the list of decision 20, the configuration applied to the real environment corresponds to a commit on the deployment branch, and its tree matches the tree of a commit reviewed on the release line (limited to merges that passed the check of ADR-0603 decision 31). What is applied is configuration that passed verification
+- Not guaranteed: that changes outside Git do not occur (only detection is guaranteed). That reality matches Git between detection and resolution
+- Not guaranteed: that reality matches Git between an apply failure and the merge of the revert, or until a subsequent apply succeeds. That the apply of the revert succeeds
+- Not guaranteed: that resources created outside Terraform and in neither the declarations nor the state (including missed imports) are detected as drift. The plan does not handle them
+- Not guaranteed: that the scheduled drift run runs. GitHub's schedule is delayed, dropped, and disabled after 60 days of inactivity in public repositories. Failures and cancellations are notified
+- Not guaranteed: that the running Task definition revision is a revision Terraform registered. That the content of a revision the triggering side registered matches Terraform's declarations (only detection after the fact. decision 23)
+- Not guaranteed: that a change in Terraform's declarations reaches the running Service before the triggering side's next update (decision 21)
+- Not guaranteed: that, in a use-case that uses the list of decision 20, after Terraform changes the Task definition, the change reaches the running tasks through the triggering side's update (decision 21). Verification does not include checking this in a real environment. The Contract Test checks only that the identifier of the revision the triggering side uses as its base is output
+- Not guaranteed: that the Release record shows a successful apply of the fixed commit's tree to the real environment. A clean drift result shows only that there was no difference at plan time. The drift plan does not apply Policy, so the Policy result relies on the record of the Policy check of the line verification (a mock plan) (decision 25)
 
-## 検証方法
+## Verification
 
-- Static Analysis: apply を行う workflow の契機が、デプロイブランチへの push と、ref や commit を入力に取らない手動の起動に限定されていること（ADR-0602 決定14）。push のブランチが宣言から生成されたものと一致すること（make repo-settings-check）
-- 整合の検査（宛先ごとの required の `deploy-source-check-<宛先>`、ADR-0603 決定35）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
-- 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
-- Static Analysis で、Pull Request 契機の workflow が apply を含まないことを確かめる。
-- Static Analysis: 検証ジョブの実行順序が決定9 を満たすこと
-- Static Analysis（make oidc-job-lint）: plan の job を持つ root ごとに drift の job がちょうど1つあり、schedule と入力の無い手動の起動だけで起動し、資格情報を取る前に env のデプロイブランチの先頭の commit を checkout し、結果を GitHub の issue と通知に残すこと（報告の job と失敗・drift の通知の job の存在と `if:` の形）
-- Static Analysis: リポジトリへの書き込みの資格情報（`contents: write`）を持つ job が、決定18 の形に限られること（`make contents-write-lint`）
-- Static Analysis（HCL）: `lifecycle.ignore_changes` が、決定20 の一覧の resource type と属性の組にだけ現れ、`all` を含まないこと
-- Policy Test: 発火側の role の `iam:PassRole` の Resource が当該 use-case の Task Role と Execution Role に限られ、`iam:PassedToService` の条件で ECS のタスクに限られること。`ecs:UpdateService` の Resource が当該 Service に限られること（決定22）
-- Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
-- Unit Test（scripts/aws/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
-- Unit Test（scripts/aws/tf-local）: role の `inline_policy` と `managed_policy_arns` だけが変わった drift を、同じ plan で refresh した同じ module の inline policy と付与の集合にちょうど一致するときに限って外し、子の resource が state に無い、本文が違う（本文は空白・キーの順・数の書き方によらず、値で比べる）、要素の過不足、前回の値にだけ在る inline policy の名前・付与の ARN、ほかの属性が混ざる、同じ module の同名の role、読めない子の場合は外さず、子の resource と一覧を排他的に持つ resource の側の drift は残すこと（決定12）
-- Unit Test（scripts/aws/tf-local）: バケットの `policy` と `server_side_encryption_configuration` だけが変わった drift を、同じ plan で refresh した同じ module の同じ bucket 名の bucket policy と暗号化の設定に値で一致し、それらの plan が変更なしのときに限って外す。兄弟の resource が state に無い、値が違う（policy は空白・キーの順・数の書き方によらず値で比べる）、兄弟の plan に変更がある、ほかの属性が混ざる、同じ module に同じ bucket 名が重複する、兄弟を読めない、写しが空、の場合は外さず、兄弟の resource の側の drift は残すこと（決定12）
-- Unit Test（scripts/aws/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole`、条件を持たない `iam:CreatePolicy` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
-- Unit Test（scripts/aws/tf-local）で、再 plan の state に初回の権限変更が残り、書き込みが初回に未完了の作成・更新の部分集合である場合に限り、新しい plan を apply することを確かめる。拒否に続いて未着手だった変更、残りが空の場合、初回の参照と完了記録に一致する ARN の確定を含める。完了済みの変更の再出現、書き込み先・操作・既知値の変化、更新で書き換える属性の増加、未確定値の照合不能、初回の apply の書き込みで説明できない drift（書き込みの無い role、ほかの属性の変化、本文の違い、完了していない付与の ARN、要素の減少、増えない一覧、0 から始まらないか完了した付与の数と合わない付与の数、作成していない管理 policy の付与の数、別の鍵の Key Policy と完了していない Key Policy、作成していない resource の tag の変化と値の入った tag、読めない形）、output の変更、provider の action、取り込み・移動・手放し・削除・置換では apply に進まないことを確かめる。作成を完了した role と管理 policy の写しと空の tag の表し方、着手されなかった一覧を排他的に持つ resource の付与の ARN、鍵の Key Policy の写しを含む、説明できる drift だけのときは部分集合の照合へ進み、説明できない drift の理由には address（key を伏せる）と変わった最上位の属性の名前を値を出さずに入れることと、開始だけで終わった書き込みを説明の元にしないことを確かめる。
-- Unit Test（scripts/aws/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、待機後も同じ commit が先頭にあり、期限内に新しい plan の検査をすべて通った場合にだけ、同じ job の同じ attempt で1回行われることを確かめる。workload root、先頭の変更、期限切れ、検査の欠落、2回目の失敗を含める。初回と最終の結果が記録に残り、finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
-- Unit Test（scripts/release/release）: 宣言の対象が0件、結果の欠け・重複・読めない、未実行・スキップ・中断・失敗、固定した commit と違う run、plan した木が固定した commit の木と違う drift の記録、clean でない drift の記録のどれでも、タグを作らずに止まること。すべての対象の単位が成功したときに限り、固定した commit にタグを打ち、記録を asset として添えること（決定25）
+- Static Analysis: the triggers of the workflow that performs apply are limited to a push to the deployment branch and a manual dispatch that takes no ref or commit as input (ADR-0602 decision 14). The push branches match those generated from the declaration (make repo-settings-check)
+- Consistency check (the required `deploy-source-check-<destination>` per destination, ADR-0603 decision 35): for a Pull Request into a deployment branch, the default branch is a line in the declaration, the head is reachable from the default branch, and the tree of the merge result matches the tree of the head (decision 4, ADR-0603 decision 31)
+- Operations substrate (make repo-settings-check): in the declaration, each env that has a deployment branch has exactly one deployment branch, and the lines a deployment branch receives are lines in the declaration (decision 4)
+- Static Analysis confirms that workflows triggered by Pull Requests do not include apply.
+- Static Analysis: the execution order of verification jobs satisfies decision 9
+- Static Analysis (make oidc-job-lint): for each root that has a plan job, there is exactly one drift job, it is started only by a schedule and a manual dispatch with no inputs, it checks out the head commit of the env's deployment branch before obtaining credentials, and it leaves its result in a GitHub issue and a notification (the existence of the report job and of the failure and drift notification jobs, and the shape of `if:`)
+- Static Analysis: jobs that hold the credential for writing to the repository (`contents: write`) are limited to the shape of decision 18 (`make contents-write-lint`)
+- Static Analysis (HCL): `lifecycle.ignore_changes` appears only for the pairs of resource type and attribute in the list of decision 20, and does not contain `all`
+- Policy Test: the Resource of the triggering role's `iam:PassRole` is limited to the use-case's Task Role and Execution Role, and to ECS tasks by the `iam:PassedToService` condition. The Resource of `ecs:UpdateService` is limited to that Service (decision 22)
+- Contract Test: a use-case that uses the list of decision 20 outputs the identifier of the revision the triggering side uses as its base (decision 21)
+- Unit Test (scripts/aws/tf-local, scripts/lib/ownedattrs): the excluded pairs are read from the table of decision 20, and attributes outside the table and other attributes of the same resource are not excluded
+- Unit Test (scripts/aws/tf-local): drift in which only a role's `inline_policy` and `managed_policy_arns` changed is excluded only when it exactly matches the set of inline policies and attachments of the same module refreshed in the same plan. It is not excluded when a child resource is not in the state, the body differs (bodies are compared by value, regardless of whitespace, key order or how numbers are written), elements are missing or extra, an inline policy name or attachment ARN exists only in the previous value, other attributes are mixed in, there is a role with the same name in the same module, or a child cannot be read. Drift on the side of the child resources and the resources that exclusively hold lists remains (decision 12)
+- Unit Test (scripts/aws/tf-local): drift in which only a bucket's `policy` and `server_side_encryption_configuration` changed is excluded only when it matches by value the bucket policy and encryption configuration with the same bucket name in the same module refreshed in the same plan, and their plans show no change. It is not excluded when a sibling resource is not in the state, the values differ (policy is compared by value regardless of whitespace, key order or how numbers are written), a sibling's plan has a change, other attributes are mixed in, the same bucket name is duplicated in the same module, a sibling cannot be read, or the copy is empty. Drift on the side of the sibling resources remains (decision 12)
+- Unit Test (scripts/aws/tf-local) confirms, for the creation or update of the role's own inline policy, a new attachment of a managed policy to itself, and an update to the body of a customer managed policy attached to itself, the addition of the permission corresponding to each denial, and the order from the completion of the permission change to the start of the denied operation. It includes the creation and attachment of a policy whose ARN is undetermined in the first run, `iam:AttachRolePolicy` conditioned on `iam:PolicyARN`, `iam:CreateRole` conditioned on the per-role `iam:PermissionsBoundary`, and `iam:CreatePolicy` without conditions. It confirms that the run does not proceed to waiting in any of the following cases: a different role, policy or instance, a creation without an attachment, an update that does not change the body, a different target or condition value, an Allow that already existed, a request that cannot be evaluated, an explicit Deny, a mix of other kinds of errors, a missing or duplicated diagnostic or completion record, or an operation that started earlier in parallel.
+- Unit Test (scripts/aws/tf-local) confirms that the new plan is applied only when the first permission change remains in the state of the re-plan and the writes are a subset of the creations and updates that did not complete in the first run. It includes changes that were not started after the denial, an empty remainder, and an ARN determined to match the first run's references and completion record. It confirms that the run does not proceed to apply on the reappearance of a completed change; a change in write target, operation or known value; an increase in the attributes an update rewrites; an undetermined value that cannot be matched; drift that the first apply's writes cannot explain (a role with no write, a change in another attribute, a difference in body, the ARN of an attachment that did not complete, a loss of elements, a list that does not grow, an attachment count that does not start at 0 or does not match the completed attachments, the attachment count of a managed policy that was not created, the Key Policy of a different key and a Key Policy that did not complete, a tag change on a resource that was not created and tags with values, an unreadable shape); an output change; a provider action; or an import, move, forget, deletion or replacement. It confirms that when there is only explainable drift, including copies into a role and managed policy whose creation completed and the representation of empty tags, the attachment ARN of a resource that exclusively holds a list, where the operation on that resource was not started, and the copy of a key's Key Policy, the run proceeds to the subset matching; that the reason for unexplainable drift includes the address (with the key masked) and the names of the changed top-level attributes without their values; and that a write that only started is not used as the basis of an explanation.
+- Unit Test (scripts/aws/tf-local) confirms that the redo of decision 17 is limited to identity roots at the apply entry point, and runs once in the same attempt of the same job only when the same commit is still at the head after waiting and all checks of the new plan pass within the deadline. It includes workload roots, a change of head, an expired deadline, a missing check, and a second failure. It confirms that the first and final results remain in the record, and that finish writes `failure` in the outputs of the apply job from the final result. The start of the workload reads the success of the identity root's apply job that the Static Analysis above confirms, and the revert determination on the deployment branch reads its outputs.
+- Unit Test (scripts/release/release): it stops without creating a tag in every case of zero declared targets; a missing, duplicated or unreadable result; one not run, skipped, interrupted or failed; a run different from the fixed commit; a drift record whose planned tree differs from the fixed commit's tree; or a drift record that is not clean. Only when every target unit succeeded does it create the tag on the fixed commit and attach the record as an asset (decision 25)
 
-## 影響
+## Consequences
 
-- 反映の最短時間は、レビューと merge を含む時間になる。
-- 実環境で先に手を入れて後から Git へ写す運用は、drift として検出され、Pull Request として処理される。
-- state backend を決める ADR が別途必要になる（決定15）。
-- 実環境へ当てるたびに、リリース線からデプロイブランチへの Pull Request が要る。apply の失敗の回復は、リリース線への revert とその昇格の2つの merge になる。
-- アプリケーションの成果物の版の更新は、Pull Request を要さない。その代わり、発火側の資格情報が本番で動くコードを決める資格情報になる。その範囲を決定22 が限る。
-- 決定17 の拒否に当たると、identity root の apply の job が待機と再計画の間も workflow の排他を持つ。その間、同じ排他を取る後続の run は待つ。待機を経ても IAM が要求を拒むことがある。その場合も初回に成功した変更は実環境に残り、デプロイブランチでは最終失敗の後に revert の要否を判定する。
+- The shortest time to reflect a change becomes the time including review and merge.
+- Practices that change the real environment first and copy to Git afterwards are detected as drift and handled as Pull Requests.
+- A separate ADR that decides the state backend is required (decision 15).
+- Each application to the real environment needs a Pull Request from the release line into the deployment branch. Recovery from an apply failure becomes two merges: a revert into the release line and its promotion.
+- Updating the version of the application's artifact does not require a Pull Request. In exchange, the triggering side's credentials become credentials that decide the code running in production. Decision 22 limits their scope.
+- When the denial of decision 17 is hit, the identity root's apply job holds the workflow's mutual exclusion during the wait and the re-plan. Meanwhile, subsequent runs that take the same mutual exclusion wait. IAM may still deny the request after the wait. Even then, changes that succeeded in the first run remain in the real environment, and on the deployment branch, whether to revert is determined after the final failure.
 
-## 見直し条件
+## Conditions for revisiting
 
-- 検証の所要時間が、インシデント対応で許容できる時間を超えた場合
-- 環境の数が増え、単一の apply 経路では表現できなくなった場合
-- state backend の決定が、決定16 の前提（排他制御）を満たせない方向へ動いた場合
-- GitHub が、Pull Request の作成だけを許し承認を許さない権限を `GITHUB_TOKEN` に与えた場合（決定17 の「人が開く」を見直す）
-- hotfix の間に、デプロイブランチへ当てる必要が生じたとき（決定4。hotfix の間はデフォルトブランチがリリース線でない）
-- 決定21 の経路（Terraform の宣言の変更が、発火側の次の更新で実行中の Service へ届くこと）が成り立たないと分かったとき。案H を再検討する
-- RunTask がコンテナのイメージを override できるようになったとき（Context。発火側が revision を登録する理由が消える）
-- AWS Provider が、組織のメンバーの Macie の登録を読み戻して置換を出さずに持てるようになったとき（決定11 の Macie の例外を外し、宣言へ移す）
+- When the time verification takes exceeds what incident response can tolerate
+- When the number of environments grows and a single apply path can no longer express it
+- When the state backend decision moves in a direction that cannot meet the assumption of decision 16 (mutual exclusion)
+- When GitHub gives `GITHUB_TOKEN` a permission that allows only creating Pull Requests and not approving them (revisit "a person opens it" in decision 17)
+- When a need arises to apply to a deployment branch during a hotfix (decision 4. During a hotfix, the default branch is not the release line)
+- When the path of decision 21 (a change in Terraform's declarations reaches the running Service at the triggering side's next update) turns out not to hold. Reconsider Option H
+- When RunTask becomes able to override a container's image (Context. The reason for the triggering side to register a revision disappears)
+- When the AWS Provider becomes able to read back an organization member's Macie registration and hold it without proposing a replacement (remove the Macie exception of decision 11 and move it into the declarations)
