@@ -74,7 +74,6 @@ reason = "移行中の未訳（区分 E: 文書・ユースケースの README�
 
 [[pending]]
 paths = [
-  "scripts/**",
   ".github/**",
   ".makefiles/**",
   "conftest/**",
