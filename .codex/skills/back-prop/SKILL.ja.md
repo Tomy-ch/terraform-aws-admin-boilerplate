@@ -22,7 +22,7 @@
 - **1つの変更のレビュー** —— `$impl-review`。`doc-accuracy` と `declaration-drift` の finder は、その変更が触れた範囲の
   ずれを見る。こちらは変更に依らず層ごとに掃く。
 - **コメントの在庫** —— `settle-comments`。
-- **`公式実装の参照` の節と公式のいまの言い分の一致** —— `interpretation-audit`。
+- **`Official implementation reference` の節と公式のいまの言い分の一致** —— `interpretation-audit`。
 - **実装コードの修正。** 所見は示す。直すのはユーザーである。
 
 ## 形: 並行の detector と、統合役の承認
@@ -158,7 +158,7 @@ back-prop drift の検出結果（範囲: <X>、種別: <選んだ種別>）
 | --- | --- |
 | Contract の表と木の食い違い | 下の段落 |
 | supported / unsupported の変更 | 要求を責務外と判断することは停止点である（[ADR-0102](../../../docs/adr/0102-use-case-centric-scope.md) 決定5・7、`AGENTS.md` *手を止めてよい場所*） |
-| `公式実装の参照` の節 | `interpretation-audit` が持つ（[ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) 決定8・12・13） |
+| `Official implementation reference` の節 | `interpretation-audit` が持つ（[ADR-0206](../../../docs/adr/0206-official-implementations-as-reference.md) 決定8・12・13） |
 | terraform-docs の生成区間 | 生成物である（`AGENTS.md` *トリップワイヤ* 4） |
 | `AGENTS.md`、ADR の本文 | 保護された文書である（`AGENTS.md` *保護された文書*） |
 | 実装コード | このスキルの範囲の外 |
@@ -200,7 +200,7 @@ detector は一切書き込まない。
 - 書く前に、理由と変更の前と後の下書きを見せる
 - スキルの編集対象と変更案を示して編集の承認を取り、承認済みの案を Claude 側の /manage-skill で行うようユーザーに返す
 - detector に書かせたり、ユーザーに訊かせたりしない
-- 実装コード・ADR の本文・`AGENTS.md`・supported / unsupported・`公式実装の参照` の節・生成区間を書かない
+- 実装コード・ADR の本文・`AGENTS.md`・supported / unsupported・`Official implementation reference` の節・生成区間を書かない
 - 該当が3か所未満の (B) を所見にしない
 - 検出には共有の基準を参照する
 - commit / push しない

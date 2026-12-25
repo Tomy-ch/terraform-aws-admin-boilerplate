@@ -78,7 +78,7 @@ Do not judge from memory. **The premise you write down is what a human uses to r
 
    A line that states the "primary sources referenced" or the result of a Registry search is a list of sources, not a pair.
    Give it no verdict. Use it as a lead to find the sources of pairs. If a document such a list points to can no longer
-   be opened, write that under "Noticed" in the report.
+   be opened, write that under `気づいたこと（判定の外）` in the report.
 
    **Before judging, count every pair in scope per README.** Use that number as the `items` count of the `Follow-up review:` line.
 2. **The source side.** Start from the source and version the pair names. ADR-0206 decision 3 defines the kinds of source.
@@ -178,7 +178,7 @@ unjudged: <n>（<README の項目と原典> —— <原典に届かなかった�
 - <env や internal/ の利用箇所と呼び出し経路> —— <対応する参照記録の README>
 
 ### 書いた行
-- <README>: `Follow-up review: ...`（`make ref-record-lint`・`make md-lint` の exit code）
+- <README>: `Follow-up review: ...`（`make ai-ref-record-lint`・`make ai-md-lint` の exit code）
 
 ### 範囲の外・未判定
 - <抽出で期限の来ていなかった README と日付 / 日付を読めない README と理由 / 確かめなかった項目>

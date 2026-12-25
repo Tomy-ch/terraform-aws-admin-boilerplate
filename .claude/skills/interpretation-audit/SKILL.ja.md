@@ -164,7 +164,7 @@ no difference: <n> / deviation declared: <n> / difference: <n>
 - <README> の <項目> ↔ <原典> —— 宣言: <usecase の ADR と決定番号 / module の README の節と項目>
 
 ### 書いた行
-- <README>: `Follow-up review: ...`（`make ref-record-lint`・`make md-lint` の exit code）
+- <README>: `Follow-up review: ...`（`make ai-ref-record-lint`・`make ai-md-lint` の exit code）
 
 ### 範囲の外・未判定
 - <抽出で期限の来ていなかった README と日付 / 確かめなかった項目>
