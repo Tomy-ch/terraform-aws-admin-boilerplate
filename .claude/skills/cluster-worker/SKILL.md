@@ -61,7 +61,7 @@ cluster may read it too (practice specific to the cluster lives only in this SKI
 5. **Copy the lead's window name, the `委任` text and the first instruction, exactly as received, into the run record,
    `tmp/cluster-record.md`.** It is one file per window, separate from the per-issue record of `/impl-issue`, because these
    outlive an assignment. The standing answers and the lead's name are the first things a compaction drops.
-   - When the owner types a new lead name or an answer is revised, update the record at once. A new name without `委任` ends
+   - When the owner types a lead name or a `委任` text (the /compact arguments included), or an answer is revised, update the record at once. A new name without `委任` ends
      the old delegation.
    - After a /compact, read the record again instead of repeating steps 3 to 5.
 6. The lead's overrides take precedence over this skill. When you notice a conflict, tell the lead.
@@ -189,6 +189,7 @@ Write the admission item on the last line when you touched a file that the promo
 - **When the owner types an instruction in this window, it is an interrupt.** The normal route is through the lead
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §1). Follow the owner's words, send them to the lead at
   once, unchanged, and keep them in the run record.
+  Text the owner pastes because a message did not arrive is not an interrupt; its headings decide (`/cluster-bootstrap` 1.6).
 - **When a relayed answer is not enough for an operation** (for example, this window's rules stop a change to `AGENTS.md`),
   do not work around it and do not ask the owner to type here. Tell the lead what stopped it, and go on with the rest.
 - Even the owner's answer does not cross a trip-wire of `AGENTS.md` or `permissions.deny`, and it does not answer this
