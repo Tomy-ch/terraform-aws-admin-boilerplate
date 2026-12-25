@@ -76,13 +76,15 @@ parallel_on() {
   fi
   (( 10#$n > 1 ))
 }
-# xargs -P は前後の空白・+・先頭のゼロを受け付けないので、並列で回すときは parallel_on が読んだ十進の数そのものにそろえる。
-# xargs が受け付けない大きさ（上限は xargs の実装による）は、warm-up を回す前にここで止める。ワーカーの終了コードは
-# 単位の失敗（1）と上限（99）を含むので、xargs の起動の失敗とは後から見分けられない。
-if parallel_on; then
-  [[ $PARALLEL =~ ^[[:space:]]*[+]?0*([0-9]+)[[:space:]]*$ ]]
+# xargs -P は前後の空白・+・先頭のゼロを受け付けないので、正の十進の数は数字だけの表記にそろえる。2 以上なら、xargs が
+# 受け付ける大きさか（上限は xargs の実装による）を warm-up を回す前にここで確かめる。2 以上かは桁数でも見るので、bash の
+# 整数の範囲を超える値も逐次へ落とさずに止められる。ワーカーの終了コードは単位の失敗（1）と上限（99）を含むので、xargs の
+# 起動の失敗とは後から見分けられない。
+if [[ $PARALLEL =~ ^[[:space:]]*[+]?0*([0-9]+)[[:space:]]*$ ]]; then
   PARALLEL=${BASH_REMATCH[1]}
-  xargs -P "$PARALLEL" true < /dev/null 2> /dev/null || { echo "--parallel は xargs -P が受け付ける数: $PARALLEL" >&2; exit 2; }
+  if (( ${#PARALLEL} > 1 )) || [[ $PARALLEL != [01] ]]; then
+    xargs -P "$PARALLEL" true < /dev/null 2> /dev/null || { echo "--parallel は xargs -P が受け付ける数: $PARALLEL" >&2; exit 2; }
+  fi
 fi
 
 # ---- パス確定 ---------------------------------------------------------------
