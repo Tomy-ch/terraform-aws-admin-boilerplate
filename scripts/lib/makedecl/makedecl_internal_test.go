@@ -1,6 +1,7 @@
 package makedecl
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -327,3 +328,100 @@ func Test_ruleHead(t *testing.T) {
 		}
 	})
 }
+
+func Test_includedNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("include が名指すファイルを書いた順に正規化して返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := includedNames("Makefile", "A\ninclude ./.makefiles/a.mk .makefiles/x/../b.mk\n  include .makefiles/c.mk # 注釈\n")
+		require.NoError(t, err)
+		assert.Equal(t, []string{".makefiles/a.mk", ".makefiles/b.mk", ".makefiles/c.mk"}, got)
+	})
+
+	t.Run("include が無ければ nil", func(t *testing.T) {
+		t.Parallel()
+		got, err := includedNames("Makefile", "all:\n\t@true\n")
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("拒む include を持てば ErrShape", func(t *testing.T) {
+		t.Parallel()
+		_, err := includedNames("Makefile", "include .makefiles/a.mk\n-include .makefiles/b.mk\n")
+		require.ErrorIs(t, err, ErrShape)
+	})
+}
+
+func Test_lineIncludes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("include でない行は nil", func(t *testing.T) {
+		t.Parallel()
+		got, err := lineIncludes("Makefile", line{no: 1, text: "A := include"})
+		require.NoError(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("字下げした include の名前を正規化して返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := lineIncludes("Makefile", line{no: 1, text: "  include ./a.mk b.mk # c.mk"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a.mk", "b.mk"}, got)
+	})
+
+	for name, text := range map[string]string{
+		"読めなくても進む include":  "-include a.mk",
+		"sinclude":          "sinclude a.mk",
+		"tab で始まる include":  "\tinclude a.mk",
+		"名前の無い include":     "include # 注釈",
+		"展開を要する include":    "include $(X).mk",
+		"glob を要する include": "include *.mk",
+		"絶対パスの include":     "include /etc/a.mk",
+		"外を名指す include":     "include ../a.mk",
+		"親そのものの include":    "include x/../..",
+	} {
+		t.Run(name+"は ErrShape", func(t *testing.T) {
+			t.Parallel()
+			_, err := lineIncludes("Makefile", line{no: 1, text: text})
+			require.ErrorIs(t, err, ErrShape)
+		})
+	}
+}
+
+func Test_checkAllIncluded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("MakefilesDir の .mk がすべて辿ったものなら誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{".makefiles/a.mk": "", ".makefiles/README.md": ""})
+		require.NoError(t, checkAllIncluded(os.DirFS(root), map[string]bool{".makefiles/a.mk": true}))
+	})
+
+	t.Run("MakefilesDir が無ければ誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkAllIncluded(os.DirFS(t.TempDir()), map[string]bool{}))
+	})
+
+	t.Run("辿っていない .mk が在れば ErrUnincluded", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		writeTree(t, root, map[string]string{".makefiles/a.mk": "", ".makefiles/x/b.mk": ""})
+		err := checkAllIncluded(os.DirFS(root), map[string]bool{".makefiles/a.mk": true})
+		require.ErrorIs(t, err, ErrUnincluded)
+		assert.Contains(t, err.Error(), ".makefiles/x/b.mk")
+	})
+
+	t.Run("走査できなければ ErrRead", func(t *testing.T) {
+		t.Parallel()
+		err := checkAllIncluded(deniedFS{}, map[string]bool{})
+		require.ErrorIs(t, err, ErrRead)
+		assert.NotErrorIs(t, err, ErrUnincluded)
+	})
+}
+
+// deniedFS は、どの名前を開いても fs.ErrPermission を返す fs.FS。
+type deniedFS struct{}
+
+func (deniedFS) Open(string) (fs.File, error) { return nil, fs.ErrPermission }

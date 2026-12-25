@@ -332,3 +332,139 @@ func Test_markSeen(t *testing.T) {
 		require.NoError(t, markSeen(seen, "linux-arm64", "url"))
 	})
 }
+
+func Test_lockParser_line(t *testing.T) {
+	t.Parallel()
+
+	t.Run("版・entry・platform・中身の行を順に読む", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		for _, line := range []string{
+			`lockfile_version = 3`,
+			`[[tools.go]]`,
+			`version = "1"`,
+			`backend = "core:go"`,
+			`[tools.go."platforms.linux-x64"]`,
+			`url = "https://x/1"`,
+		} {
+			require.NoError(t, p.line(line, line))
+		}
+		require.Len(t, p.entries, 1)
+		assert.Equal(t, LockEntry{Key: "go", Version: "1", Backend: "core:go", Platforms: map[string]LockPlatform{"linux-x64": {URL: "https://x/1"}}}, p.entries[0])
+	})
+
+	t.Run("中身の行の誤りに行の位置を添える", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.NoError(t, p.line(`[[tools.go]]`, "1"))
+		err := p.line(`url = "https://x/1"`, "2行目: x")
+		require.ErrorIs(t, err, ErrInvalidLock)
+		assert.Contains(t, err.Error(), "2行目: x")
+	})
+}
+
+func Test_lockParser_entry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("entry を開き、platform と見た key を新しくする", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}, platform: "linux-x64", fields: map[string]bool{"x": true}}
+		require.NoError(t, p.entry("go", "1行目"))
+		require.NotNil(t, p.cur)
+		assert.Equal(t, "go", p.cur.Key)
+		assert.Empty(t, p.platform)
+		assert.Empty(t, p.fields)
+	})
+
+	t.Run("同じ道具の2つ目の entry は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.NoError(t, p.entry("go", "1行目"))
+		require.ErrorIs(t, p.entry("go", "2行目"), ErrInvalidLock)
+	})
+}
+
+func Test_lockParser_platformHeader(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読んでいる entry の platform を開く", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.NoError(t, p.entry("go", "1行目"))
+		require.NoError(t, p.platformHeader("go", "linux-x64", "2行目"))
+		assert.Equal(t, "linux-x64", p.platform)
+		assert.Contains(t, p.cur.Platforms, "linux-x64")
+	})
+
+	t.Run("entry の外の platform は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.ErrorIs(t, p.platformHeader("go", "linux-x64", "1行目"), ErrInvalidLock)
+	})
+
+	t.Run("別の道具の platform は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.NoError(t, p.entry("go", "1行目"))
+		require.ErrorIs(t, p.platformHeader("node", "linux-x64", "2行目"), ErrInvalidLock)
+	})
+
+	t.Run("同じ platform の2つ目は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{seen: map[string]bool{}}
+		require.NoError(t, p.entry("go", "1行目"))
+		require.NoError(t, p.platformHeader("go", "linux-x64", "2行目"))
+		require.ErrorIs(t, p.platformHeader("go", "linux-x64", "3行目"), ErrInvalidLock)
+	})
+}
+
+func Test_lockParser_formatLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読める版の lockfile_version を控える", func(t *testing.T) {
+		t.Parallel()
+		var p lockParser
+		require.NoError(t, p.formatLine(`lockfile_version = 3`, "1行目"))
+		assert.True(t, p.format)
+	})
+
+	t.Run("2つ目の lockfile_version は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{format: true}
+		require.ErrorIs(t, p.formatLine(`lockfile_version = 3`, "2行目"), ErrInvalidLock)
+	})
+
+	t.Run("読めない版は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		var p lockParser
+		require.ErrorIs(t, p.formatLine(`lockfile_version = 4`, "1行目"), ErrInvalidLock)
+	})
+
+	t.Run("lockfile_version でない行は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		var p lockParser
+		require.ErrorIs(t, p.formatLine(`version = "1"`, "1行目"), ErrInvalidLock)
+	})
+}
+
+func Test_lockParser_finish(t *testing.T) {
+	t.Parallel()
+
+	t.Run("版を読み、entry がどれも version と backend を持てば誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{format: true, entries: []LockEntry{{Key: "go", Version: "1", Backend: "core:go"}}}
+		require.NoError(t, p.finish())
+	})
+
+	t.Run("lockfile_version が無ければ ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		var p lockParser
+		require.ErrorIs(t, p.finish(), ErrInvalidLock)
+	})
+
+	t.Run("backend の無い entry は ErrInvalidLock", func(t *testing.T) {
+		t.Parallel()
+		p := lockParser{format: true, entries: []LockEntry{{Key: "go", Version: "1"}}}
+		require.ErrorIs(t, p.finish(), ErrInvalidLock)
+	})
+}

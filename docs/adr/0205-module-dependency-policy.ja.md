@@ -58,7 +58,7 @@ Terraformには、AWS公式・HashiCorp公式・community製の再利用module�
 
 ### 案A: 公式moduleを実行時依存として採用する
 
-実装コストと初期の網羅性で優位。ただし公開契約・default値・内部構成の決定権が外部へ移り、ADR-0201 / 0005 / 0006 / 0010 / 0011 のいずれも、外部module層では保証できない。security fixの適用タイミングも外部のrelease cycleに従属する。
+実装コストと初期の網羅性で優位。ただし公開契約・default値・内部構成の決定権が外部へ移り、ADR-0201 / 0202 / 0203 / 0207 / 0301 のいずれも、外部module層では保証できない。security fixの適用タイミングも外部のrelease cycleに従属する。
 
 ### 案B: 公式moduleをforkして利用する
 

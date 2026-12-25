@@ -29,6 +29,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"scripts/lib/lintreport"
@@ -36,7 +37,11 @@ import (
 	"scripts/lib/xerrors"
 )
 
-const defaultWorkflowsDir = ".github/workflows"
+const (
+	defaultWorkflowsDir = ".github/workflows"
+	// readErrFormat は、読み取れなかったディレクトリかファイルの名前を添える誤りの書式です。
+	readErrFormat = "%s の読み取り"
+)
 
 var allowedUses = []string{
 	"bullfrogsec/bullfrog@",
@@ -89,12 +94,12 @@ func main() {
 func run(dir string, out io.Writer) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", dir)
+		return xerrors.Wrapf(err, readErrFormat, dir)
 	}
 	defer func() { _ = root.Close() }()
 	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
-		return xerrors.Wrapf(err, "%s の読み取り", dir)
+		return xerrors.Wrapf(err, readErrFormat, dir)
 	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -108,7 +113,7 @@ func run(dir string, out io.Writer) error {
 	for _, p := range workflow.SelectFiles(names, dir) {
 		raw, err := root.ReadFile(filepath.Base(p))
 		if err != nil {
-			return xerrors.Wrapf(err, "%s の読み取り", p)
+			return xerrors.Wrapf(err, readErrFormat, p)
 		}
 		n, f := check(p, string(raw))
 		targets += n
@@ -281,13 +286,7 @@ func checkUses(file string, job workflow.Job) []lintreport.Finding {
 			}
 			continue
 		}
-		allowed := false
-		for _, a := range allowedUses {
-			if m[1] == a || (strings.HasSuffix(a, "@") && strings.HasPrefix(m[1], a)) {
-				allowed = true
-			}
-		}
-		if !allowed {
+		if !usesAllowed(m[1]) {
 			findings = append(findings, lintreport.Finding{File: file, Line: l.Number,
 				Message: fmt.Sprintf("job %s の %s は、credentials を持たずに terraform を走らせる job に置けない action です（ADR-0103 決定11）", job.ID, m[1])})
 		}
@@ -295,35 +294,59 @@ func checkUses(file string, job workflow.Job) []lintreport.Finding {
 	return findings
 }
 
+// usesAllowed は、uses: の参照が allowedUses のどれかに当たるかを返します。`@` で終わる項目は前方一致、
+// それ以外は完全一致で比べます。
+func usesAllowed(ref string) bool {
+	return slices.ContainsFunc(allowedUses, func(a string) bool {
+		return ref == a || (strings.HasSuffix(a, "@") && strings.HasPrefix(ref, a))
+	})
+}
+
 // checkCheckout は、job の `actions/checkout` がすべて `persist-credentials: false` を持つことを検査します。
 func checkCheckout(file string, job workflow.Job) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, step := range workflow.SplitSteps(job) {
-		uses, persists, persistsTrue := false, false, false
-		withIndent := -1
-		for _, l := range step.Lines {
-			if commentLine.MatchString(l.Text) {
-				continue
-			}
-			indent := len(l.Text) - len(strings.TrimLeft(l.Text, " "))
-			if withIndent >= 0 && strings.TrimSpace(l.Text) != "" && indent <= withIndent {
-				withIndent = -1
-			}
-			if m := withKey.FindStringSubmatch(l.Text); m != nil {
-				withIndent = len(m[1])
-				continue
-			}
-			uses = uses || checkoutUses.MatchString(l.Text)
-			// with: の外の persist-credentials は action に渡らない。
-			if withIndent >= 0 {
-				persists = persists || noPersist.MatchString(l.Text)
-				persistsTrue = persistsTrue || persistTrue.MatchString(l.Text)
-			}
-		}
-		if uses && (!persists || persistsTrue) {
+		if checkoutPersistsCredentials(step.Lines) {
 			findings = append(findings, lintreport.Finding{File: file, Line: step.Number,
 				Message: fmt.Sprintf("job %s の actions/checkout に persist-credentials: false がありません（ADR-0103 決定11）", job.ID)})
 		}
 	}
 	return findings
+}
+
+// checkoutPersistsCredentials は、step が actions/checkout を使い、その with: に persist-credentials: false を
+// 持たないか、persist-credentials: true を持つかを返します。
+func checkoutPersistsCredentials(lines []workflow.Line) bool {
+	if !slices.ContainsFunc(lines, func(l workflow.Line) bool {
+		return !commentLine.MatchString(l.Text) && checkoutUses.MatchString(l.Text)
+	}) {
+		return false
+	}
+	// with: の外の persist-credentials は action に渡らない。
+	with := withLines(lines)
+	return !slices.ContainsFunc(with, func(l workflow.Line) bool { return noPersist.MatchString(l.Text) }) ||
+		slices.ContainsFunc(with, func(l workflow.Line) bool { return persistTrue.MatchString(l.Text) })
+}
+
+// withLines は、step の行のうち with: の下に在る行を、コメントの行と with: の行そのものを除いて返します。
+func withLines(lines []workflow.Line) []workflow.Line {
+	var out []workflow.Line
+	withIndent := -1
+	for _, l := range lines {
+		if commentLine.MatchString(l.Text) {
+			continue
+		}
+		indent := len(l.Text) - len(strings.TrimLeft(l.Text, " "))
+		if withIndent >= 0 && strings.TrimSpace(l.Text) != "" && indent <= withIndent {
+			withIndent = -1
+		}
+		if m := withKey.FindStringSubmatch(l.Text); m != nil {
+			withIndent = len(m[1])
+			continue
+		}
+		if withIndent >= 0 {
+			out = append(out, l)
+		}
+	}
+	return out
 }

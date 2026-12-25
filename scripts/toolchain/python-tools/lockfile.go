@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"maps"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,19 +135,11 @@ func parseIn(b []byte) (declaration, error) {
 			return declaration{}, xerrors.Wrapf(errInLine, "%d行目: %s の重複", lineNo, name)
 		}
 		direct[name] = m[3]
-		req := name
-		if m[2] != "" {
-			extras := strings.Split(m[2], ",")
-			for i, e := range extras {
-				if e == "" {
-					return declaration{}, xerrors.Wrapf(errInLine, "%d行目: 空の extra", lineNo)
-				}
-				extras[i] = normalizeName(e)
-			}
-			sort.Strings(extras)
-			req += "[" + strings.Join(extras, ",") + "]"
+		extras, err := extrasSuffix(m[2], lineNo)
+		if err != nil {
+			return declaration{}, err
 		}
-		reqs = append(reqs, req+"=="+m[3])
+		reqs = append(reqs, name+extras+"=="+m[3])
 	}
 	if err := sc.Err(); err != nil {
 		return declaration{}, xerrors.Wrap(err, ".in の走査")
@@ -156,6 +150,24 @@ func parseIn(b []byte) (declaration, error) {
 	sort.Strings(reqs)
 
 	return declaration{direct: direct, requirements: strings.Join(reqs, "; ")}, nil
+}
+
+// extrasSuffix は .in の lineNo 行目の extras の字面 raw（`a,b`）を正規化して並べ替えた `[a,b]` を返します。raw が空なら
+// 空を返し、空の extra があれば errInLine で落とす。
+func extrasSuffix(raw string, lineNo int) (string, error) {
+	if raw == "" {
+		return "", nil
+	}
+	extras := strings.Split(raw, ",")
+	for i, e := range extras {
+		if e == "" {
+			return "", xerrors.Wrapf(errInLine, "%d行目: 空の extra", lineNo)
+		}
+		extras[i] = normalizeName(e)
+	}
+	sort.Strings(extras)
+
+	return "[" + strings.Join(extras, ",") + "]", nil
 }
 
 // normalizeName は PEP 503 の正規化をします。
@@ -169,98 +181,130 @@ func normalizeName(name string) string {
 // 入る。wheel 以外の配布物の key は読めない行ではなく、照合で落とすために控える。コメントは1行目の requirements の行
 // だけを受け、それ以外のコメントは読めない行とする。
 func parseLock(b []byte) (lockFile, error) {
-	var (
-		pkgs     []lockPackage
-		cur      *lockPackage
-		seen     map[string]bool
-		inWheels bool
-		empty    bool
-		req      string
-		hasReq   bool
-	)
-	top := map[string]bool{}
+	p := lockParser{top: map[string]bool{}}
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for lineNo := 1; sc.Scan(); lineNo++ {
-		line := sc.Text()
-		where := strconv.Itoa(lineNo) + "行目: " + line
-		if inWheels {
-			if line == "]" {
-				inWheels = false
-
-				continue
-			}
-			m := wheelItemRe.FindStringSubmatch(line)
-			if m == nil {
-				return lockFile{}, xerrors.Wrap(errLockLine, where)
-			}
-			w, err := parseWheel(m[1])
-			if err != nil {
-				return lockFile{}, xerrors.Wrap(err, where)
-			}
-			cur.wheels = append(cur.wheels, w)
-
-			continue
-		}
-		if strings.HasPrefix(line, "#") {
-			m := requirementsRe.FindStringSubmatch(line)
-			if m == nil {
-				return lockFile{}, xerrors.Wrap(errLockLine, "1行目の requirements の行のほかにコメントは書けません "+where)
-			}
-			if lineNo != 1 {
-				return lockFile{}, xerrors.Wrap(errRequirementsDrift, "requirements の行は1行目に1つだけ書けます "+where)
-			}
-			req, hasReq = m[1], true
-
-			continue
-		}
-		if line == "" {
-			continue
-		}
-		if line == "[[packages]]" {
-			if empty {
-				return lockFile{}, xerrors.Wrap(errLockLine, "packages = [] の後の [[packages]] "+where)
-			}
-			pkgs = append(pkgs, lockPackage{line: lineNo})
-			cur, seen = &pkgs[len(pkgs)-1], map[string]bool{}
-
-			continue
-		}
-		if cur == nil {
-			if err := topLine(line, top, &empty); err != nil {
-				return lockFile{}, xerrors.Wrap(err, where)
-			}
-
-			continue
-		}
-		if m := nonWheelRe.FindStringSubmatch(line); m != nil {
-			cur.nonWheel = append(cur.nonWheel, m[1])
-
-			continue
-		}
-		key, inline, err := packageLine(cur, line)
-		if err != nil {
-			return lockFile{}, xerrors.Wrap(err, where)
-		}
-		if seen[key] {
-			return lockFile{}, xerrors.Wrap(errLockLine, key+" の重複 "+where)
-		}
-		seen[key] = true
-		if key == "wheels" && !inline {
-			inWheels = true
+		if err := p.line(lineNo, sc.Text()); err != nil {
+			return lockFile{}, err
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return lockFile{}, xerrors.Wrap(err, "lockfile の走査")
 	}
-	if inWheels {
+	if p.inWheels {
 		return lockFile{}, xerrors.Wrap(errLockLine, "wheels の ] がありません")
 	}
-	if !top["lock-version"] {
+	if !p.top["lock-version"] {
 		return lockFile{}, xerrors.Wrap(errLockLine, "lock-version がありません")
 	}
 
-	return lockFile{requirements: req, hasRequirements: hasReq, packages: pkgs}, nil
+	return lockFile{requirements: p.req, hasRequirements: p.hasReq, packages: p.pkgs}, nil
+}
+
+// lockParser は parseLock が lockfile を1行ずつ読む間の状態です。cur は読んでいる [[packages]]（まだ無ければ nil）、
+// seen は cur で見た key、inWheels は複数行の wheels の中か、empty は `packages = []` を見たか、top は
+// [[packages]] より前で見た key です。
+type lockParser struct {
+	pkgs     []lockPackage
+	cur      *lockPackage
+	seen     map[string]bool
+	inWheels bool
+	empty    bool
+	req      string
+	hasReq   bool
+	top      map[string]bool
+}
+
+// line は lockfile の lineNo 行目 line を読み、状態を進めます。誤りには行番号と行を添える。
+func (p *lockParser) line(lineNo int, line string) error {
+	where := strconv.Itoa(lineNo) + "行目: " + line
+	switch {
+	case p.inWheels:
+		return p.wheelLine(line, where)
+	case strings.HasPrefix(line, "#"):
+		return p.commentLine(lineNo, line, where)
+	case line == "":
+		return nil
+	case line == "[[packages]]":
+		return p.startPackage(lineNo, where)
+	case p.cur == nil:
+		if err := topLine(line, p.top, &p.empty); err != nil {
+			return xerrors.Wrap(err, where)
+		}
+
+		return nil
+	}
+
+	return p.packageBodyLine(line, where)
+}
+
+// wheelLine は複数行の wheels の中の1行を読みます。`]` なら wheels を閉じ、それ以外は wheel の1要素として cur へ足す。
+func (p *lockParser) wheelLine(line, where string) error {
+	if line == "]" {
+		p.inWheels = false
+
+		return nil
+	}
+	m := wheelItemRe.FindStringSubmatch(line)
+	if m == nil {
+		return xerrors.Wrap(errLockLine, where)
+	}
+	w, err := parseWheel(m[1])
+	if err != nil {
+		return xerrors.Wrap(err, where)
+	}
+	p.cur.wheels = append(p.cur.wheels, w)
+
+	return nil
+}
+
+// commentLine はコメントの行を読みます。受けるのは1行目の requirements の行だけである。
+func (p *lockParser) commentLine(lineNo int, line, where string) error {
+	m := requirementsRe.FindStringSubmatch(line)
+	if m == nil {
+		return xerrors.Wrap(errLockLine, "1行目の requirements の行のほかにコメントは書けません "+where)
+	}
+	if lineNo != 1 {
+		return xerrors.Wrap(errRequirementsDrift, "requirements の行は1行目に1つだけ書けます "+where)
+	}
+	p.req, p.hasReq = m[1], true
+
+	return nil
+}
+
+// startPackage は lineNo 行目の [[packages]] で新しいパッケージを始めます。`packages = []` の後なら落とす。
+func (p *lockParser) startPackage(lineNo int, where string) error {
+	if p.empty {
+		return xerrors.Wrap(errLockLine, "packages = [] の後の [[packages]] "+where)
+	}
+	p.pkgs = append(p.pkgs, lockPackage{line: lineNo})
+	p.cur, p.seen = &p.pkgs[len(p.pkgs)-1], map[string]bool{}
+
+	return nil
+}
+
+// packageBodyLine は [[packages]] の中の1行を cur へ読みます。wheel 以外の配布物の key は照合で落とすために控え、
+// 同じ key の2度目は落とす。
+func (p *lockParser) packageBodyLine(line, where string) error {
+	if m := nonWheelRe.FindStringSubmatch(line); m != nil {
+		p.cur.nonWheel = append(p.cur.nonWheel, m[1])
+
+		return nil
+	}
+	key, inline, err := packageLine(p.cur, line)
+	if err != nil {
+		return xerrors.Wrap(err, where)
+	}
+	if p.seen[key] {
+		return xerrors.Wrap(errLockLine, key+" の重複 "+where)
+	}
+	p.seen[key] = true
+	if key == "wheels" && !inline {
+		p.inWheels = true
+	}
+
+	return nil
 }
 
 // topLine は、[[packages]] より前の1行を読みます。empty は `packages = []` を見たかどうかです。
@@ -477,35 +521,60 @@ func verify(lock []byte, decl declaration, now time.Time) (int, error) {
 		}
 		name := normalizeName(p.name)
 		found[name] = append(found[name], p.version)
-		for _, k := range p.nonWheel {
-			errs = append(errs, xerrors.Wrapf(errNotWheel, "%s: %s", where, k))
-		}
-		if len(p.wheels) == 0 {
-			errs = append(errs, xerrors.Wrap(errNoWheels, where))
-		}
 		_, isDirect := direct[name]
-		for _, w := range p.wheels {
-			if u, err := url.Parse(w.url); err != nil || w.url == "" || !strings.HasSuffix(u.Path, ".whl") {
-				errs = append(errs, xerrors.Wrapf(errNotWheel, "%s: %q", where, w.url))
-			}
-			if !sha256Re.MatchString(w.sha256) {
-				errs = append(errs, xerrors.Wrapf(errNoHash, "%s: %s", where, w.url))
-			}
-			switch {
-			case w.uploaded.IsZero():
-				errs = append(errs, xerrors.Wrapf(errNoUploadTime, "%s: %s", where, w.url))
-			case !isDirect && w.uploaded.After(cutoff):
-				errs = append(errs, xerrors.Wrapf(errTooNew, "%s: %s は %s に公開（窓の境は %s）",
-					where, w.url, w.uploaded.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339)))
-			}
-		}
+		errs = append(errs, packageErrs(p, where, isDirect, cutoff)...)
 	}
-	names := make([]string, 0, len(direct))
-	for name := range direct {
-		names = append(names, name)
+	errs = append(errs, directDriftErrs(direct, found)...)
+
+	return len(pkgs), xerrors.Join(errs...)
+}
+
+// whereDetail は、違反の置き場 where に、違反した配布物の key か URL を添える書式です。
+const whereDetail = "%s: %s"
+
+// packageErrs は、置き場 where のパッケージ p の配布物が wheel だけで、どの wheel も sha256 と公開時刻を持ち、
+// 直接の依存でなければ cutoff より後に公開されていないことを確かめ、違反をすべて返します。
+func packageErrs(p lockPackage, where string, isDirect bool, cutoff time.Time) []error {
+	var errs []error
+	for _, k := range p.nonWheel {
+		errs = append(errs, xerrors.Wrapf(errNotWheel, whereDetail, where, k))
 	}
-	sort.Strings(names)
-	for _, name := range names {
+	if len(p.wheels) == 0 {
+		errs = append(errs, xerrors.Wrap(errNoWheels, where))
+	}
+	for _, w := range p.wheels {
+		errs = append(errs, wheelErrs(w, where, isDirect, cutoff)...)
+	}
+
+	return errs
+}
+
+// wheelErrs は、置き場 where の wheel w の URL が .whl を指し、sha256 と公開時刻を持ち、isDirect でなければ cutoff より
+// 後に公開されていないことを確かめ、違反をすべて返します。
+func wheelErrs(w wheel, where string, isDirect bool, cutoff time.Time) []error {
+	var errs []error
+	if u, err := url.Parse(w.url); err != nil || w.url == "" || !strings.HasSuffix(u.Path, ".whl") {
+		errs = append(errs, xerrors.Wrapf(errNotWheel, "%s: %q", where, w.url))
+	}
+	if !sha256Re.MatchString(w.sha256) {
+		errs = append(errs, xerrors.Wrapf(errNoHash, whereDetail, where, w.url))
+	}
+	switch {
+	case w.uploaded.IsZero():
+		errs = append(errs, xerrors.Wrapf(errNoUploadTime, whereDetail, where, w.url))
+	case !isDirect && w.uploaded.After(cutoff):
+		errs = append(errs, xerrors.Wrapf(errTooNew, "%s: %s は %s に公開（窓の境は %s）",
+			where, w.url, w.uploaded.UTC().Format(time.RFC3339), cutoff.UTC().Format(time.RFC3339)))
+	}
+
+	return errs
+}
+
+// directDriftErrs は、.in の直接の依存 direct のどれもが lockfile の版 found に宣言と同じ版だけで載っていることを、
+// 名前の順に確かめ、違反をすべて返します。
+func directDriftErrs(direct map[string]string, found map[string][]string) []error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(direct)) {
 		vers := found[name]
 		if len(vers) == 0 {
 			errs = append(errs, xerrors.Wrapf(errLockDrift, "%s が lockfile にありません", name))
@@ -517,5 +586,5 @@ func verify(lock []byte, decl declaration, now time.Time) (int, error) {
 		}
 	}
 
-	return len(pkgs), xerrors.Join(errs...)
+	return errs
 }

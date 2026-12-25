@@ -57,3 +57,21 @@ func Test_groups(t *testing.T) {
 		}, got)
 	})
 }
+
+func Test_groupResult(t *testing.T) {
+	t.Parallel()
+
+	t.Run("すべて満たせば達成の行を返し、理由を返さない", func(t *testing.T) {
+		t.Parallel()
+		line, reasons := groupResult("finops", group{check: "tf-validate", rows: []Row{{Check: "tf-validate", Unit: "a", Status: Met}, {Check: "tf-validate", Unit: "b", Status: Met}}})
+		assert.Equal(t, "| finops | tf-validate | 2/2 | 達成 |\n", line)
+		assert.Empty(t, reasons)
+	})
+
+	t.Run("満たさない単位があれば未達の行と、単位ごとの理由を返す", func(t *testing.T) {
+		t.Parallel()
+		line, reasons := groupResult("finops", group{check: "tf-validate", rows: []Row{{Check: "tf-validate", Unit: "a", Status: Met}, {Check: "tf-validate", Unit: "b", Status: Unmet, Reason: "落ちた"}}})
+		assert.Equal(t, "| finops | tf-validate | 1/2 | 未達 |\n", line)
+		assert.Equal(t, []string{"- finops・tf-validate・b: 落ちた"}, reasons)
+	})
+}

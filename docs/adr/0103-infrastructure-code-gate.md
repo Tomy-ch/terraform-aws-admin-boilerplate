@@ -140,7 +140,7 @@ For the definitions of the axes, see ADR-0101 (Prefer guaranteeability over free
 ## Guarantee scope
 
 - Guaranteed:
-  - A type not in the classification of decision 9, infrastructure code not on the allowlist, infrastructure code detected for a reason the allowlist entry does not list, and an allowlist entry and its reasons that match no component do not pass the detection check
+  - A type not in the classification of decision 9, infrastructure code not on the allowlist, infrastructure code detected for a reason the allowlist entry does not list, an allowlist entry that matches no component, and a reason an entry lists that does not match the detection of that component do not pass the detection check
   - An entry owned by this repository references an ADR whose Status is `Accepted` and that has the headings of decision 13
 - Not guaranteed:
   - That infrastructure code contains no business logic, and the validity of what each section of decision 13 says. The check looks at the presence of the sections, not their content

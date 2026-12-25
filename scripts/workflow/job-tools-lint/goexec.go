@@ -188,14 +188,8 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	if err != nil {
 		return nil, xerrors.Wrapf(errGoExec, "%v", err)
 	}
-	var loadErrs []string
-	packages.Visit(pkgs, nil, func(p *packages.Package) {
-		for _, e := range p.Errors {
-			loadErrs = append(loadErrs, e.Error())
-		}
-	})
-	if len(loadErrs) > 0 {
-		return nil, xerrors.Wrapf(errGoExec, "%s", strings.Join(loadErrs, "; "))
+	if err := packageErrors(pkgs); err != nil {
+		return nil, err
 	}
 	prog, ssaPkgs := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
 	prog.Build()
@@ -214,17 +208,26 @@ func loadGoProgram(dir string, tools []string) (*goProgram, error) {
 	sort.Slice(g.module, func(i, j int) bool { return g.module[i].String() < g.module[j].String() })
 	g.bySig = map[string][]*ssa.Function{}
 	for _, fn := range g.module {
-		if fn.Signature.Recv() != nil && fn.Parent() == nil {
-			// method は、method 値として関数値になりうるので、受け手を除いた signature でも引けるようにする
-			k := sigKey(fn.Signature)
-			g.bySig[k] = append(g.bySig[k], fn)
-			continue
-		}
+		// method は、method 値として関数値になりうるので、受け手を除いた signature でも引けるようにする
 		k := sigKey(fn.Signature)
 		g.bySig[k] = append(g.bySig[k], fn)
 	}
 	g.indexFieldFuncs()
 	return g, nil
+}
+
+// packageErrors は、読み込んだ package とその依存の誤りを、1つの誤りにまとめて返します。誤りが無ければ nil。
+func packageErrors(pkgs []*packages.Package) error {
+	var loadErrs []string
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		for _, e := range p.Errors {
+			loadErrs = append(loadErrs, e.Error())
+		}
+	})
+	if len(loadErrs) > 0 {
+		return xerrors.Wrapf(errGoExec, "%s", strings.Join(loadErrs, "; "))
+	}
+	return nil
 }
 
 func inModule(path string) bool {
@@ -246,28 +249,34 @@ func (g *goProgram) indexFieldFuncs() {
 		ev := newEvaluator(g, &frame{fn: fn})
 		for _, b := range fn.Blocks {
 			for _, ins := range b.Instrs {
-				st, ok := ins.(*ssa.Store)
-				if !ok {
-					continue
-				}
-				fa, ok := st.Addr.(*ssa.FieldAddr)
-				if !ok {
-					continue
-				}
-				if _, isFunc := st.Val.Type().Underlying().(*types.Signature); !isFunc {
-					continue
-				}
-				k := fieldKey(fa.X.Type(), fa.Field)
-				v := ev.eval(st.Val)
-				// field から field への写しは、写し元に後から入る値を、索引の1回の走査では運べない。写し先を不明とする。
-				if dependsOnField(st.Val, map[ssa.Value]bool{}) || v.unknown || len(v.funcs) == 0 {
-					g.fieldUnknown[k] = true
-					continue
-				}
-				g.fieldFuncs[k] = append(g.fieldFuncs[k], v.funcs...)
+				g.indexStore(ev, ins)
 			}
 		}
 	}
+}
+
+// indexStore は、命令 ins が struct の func 型の field に値を入れる Store なら、入れる関数値を field の索引に足します。
+// 関数値に解けなければ、その field を不明とする。
+func (g *goProgram) indexStore(ev *evaluator, ins ssa.Instruction) {
+	st, ok := ins.(*ssa.Store)
+	if !ok {
+		return
+	}
+	fa, ok := st.Addr.(*ssa.FieldAddr)
+	if !ok {
+		return
+	}
+	if _, isFunc := st.Val.Type().Underlying().(*types.Signature); !isFunc {
+		return
+	}
+	k := fieldKey(fa.X.Type(), fa.Field)
+	v := ev.eval(st.Val)
+	// field から field への写しは、写し元に後から入る値を、索引の1回の走査では運べない。写し先を不明とする。
+	if dependsOnField(st.Val, map[ssa.Value]bool{}) || v.unknown || len(v.funcs) == 0 {
+		g.fieldUnknown[k] = true
+		return
+	}
+	g.fieldFuncs[k] = append(g.fieldFuncs[k], v.funcs...)
 }
 
 // frame は、関数を、引数と closure の自由変数の抽象を束ねて読む単位です。
@@ -339,15 +348,7 @@ func (e *evaluator) eval1(v ssa.Value) absVal {
 	case *ssa.Function:
 		return absVal{funcs: []funcVal{{fn: x}}}
 	case *ssa.MakeClosure:
-		fn, ok := x.Fn.(*ssa.Function)
-		if !ok {
-			return unknownVal
-		}
-		fv := funcVal{fn: fn}
-		for _, b := range x.Bindings {
-			fv.free = append(fv.free, e.eval(b))
-		}
-		return absVal{funcs: []funcVal{fv}}
+		return e.evalMakeClosure(x)
 	case *ssa.Phi:
 		vals := make([]absVal, 0, len(x.Edges))
 		for _, ed := range x.Edges {
@@ -357,39 +358,13 @@ func (e *evaluator) eval1(v ssa.Value) absVal {
 	case *ssa.ChangeType:
 		return e.eval(x.X)
 	case *ssa.Convert:
-		a := e.eval(x.X)
-		if a.unknown || len(a.consts) == 0 {
-			return unknownVal
-		}
-		out := absVal{consts: map[string]constant.Value{}}
-		for _, c := range a.consts {
-			if c.Kind() != constant.String {
-				return unknownVal
-			}
-			out.consts[c.ExactString()] = c
-		}
-		return out
+		return e.evalConvert(x)
 	case *ssa.MakeInterface:
 		return e.eval(x.X)
 	case *ssa.UnOp:
 		return e.evalUnOp(x)
 	case *ssa.Slice:
-		a := e.eval(x.X)
-		if a.argv == nil || x.High != nil || x.Max != nil {
-			return unknownVal
-		}
-		lo := 0
-		if x.Low != nil {
-			n, ok := intOf(e.eval(x.Low))
-			if !ok {
-				return unknownVal
-			}
-			lo = n
-		}
-		if lo > len(a.argv.elems) {
-			return unknownVal
-		}
-		return absVal{argv: &argvVal{elems: a.argv.elems[lo:], open: a.argv.open}}
+		return e.evalSlice(x)
 	case *ssa.BinOp:
 		return e.evalBinOp(x)
 	case *ssa.Call:
@@ -397,30 +372,85 @@ func (e *evaluator) eval1(v ssa.Value) absVal {
 	case *ssa.Field:
 		return e.fieldFuncsOf(x.X.Type(), x.Field, x.Type())
 	case *ssa.Alloc:
-		// closure が捕まえる変数の置き場。入れた値の和を、置き場の値とする（置き場を読み書きする命令だけを見る）。
-		var vals []absVal
-		for _, r := range *x.Referrers() {
-			switch st := r.(type) {
-			case *ssa.Store:
-				if st.Addr != x {
-					return unknownVal
-				}
-				vals = append(vals, e.eval(st.Val))
-			case *ssa.UnOp, *ssa.MakeClosure, *ssa.DebugRef:
-			default:
-				return unknownVal
-			}
-		}
-		if len(vals) == 0 {
-			return unknownVal
-		}
-		return union(vals...)
+		return e.evalAlloc(x)
 	case *ssa.Extract:
 		if call, ok := x.Tuple.(*ssa.Call); ok {
 			return e.callResult(call, x.Index)
 		}
 	}
 	return unknownVal
+}
+
+// evalMakeClosure は、closure を、自由変数に束ねる値の抽象つきの関数値に解きます。
+func (e *evaluator) evalMakeClosure(x *ssa.MakeClosure) absVal {
+	fn, ok := x.Fn.(*ssa.Function)
+	if !ok {
+		return unknownVal
+	}
+	fv := funcVal{fn: fn}
+	for _, b := range x.Bindings {
+		fv.free = append(fv.free, e.eval(b))
+	}
+	return absVal{funcs: []funcVal{fv}}
+}
+
+// evalConvert は、型の変換を、変換する値が文字列の定数の集合のときだけ同じ集合に解きます。ほかは unknown。
+func (e *evaluator) evalConvert(x *ssa.Convert) absVal {
+	a := e.eval(x.X)
+	if a.unknown || len(a.consts) == 0 {
+		return unknownVal
+	}
+	out := absVal{consts: map[string]constant.Value{}}
+	for _, c := range a.consts {
+		if c.Kind() != constant.String {
+			return unknownVal
+		}
+		out.consts[c.ExactString()] = c
+	}
+	return out
+}
+
+// evalSlice は、os.Args の列の x[lo:] の形を、lo から後ろの列に解きます。上限を持つ形と、lo が決まらないか列の長さを
+// 超える形は unknown。
+func (e *evaluator) evalSlice(x *ssa.Slice) absVal {
+	a := e.eval(x.X)
+	if a.argv == nil || x.High != nil || x.Max != nil {
+		return unknownVal
+	}
+	lo := 0
+	if x.Low != nil {
+		n, ok := intOf(e.eval(x.Low))
+		if !ok {
+			return unknownVal
+		}
+		lo = n
+	}
+	if lo > len(a.argv.elems) {
+		return unknownVal
+	}
+	return absVal{argv: &argvVal{elems: a.argv.elems[lo:], open: a.argv.open}}
+}
+
+// evalAlloc は、closure が捕まえる変数の置き場を、入れた値の和に解きます。置き場を読み書きする命令のほかに使われるか、
+// 何も入れなければ unknown。
+func (e *evaluator) evalAlloc(x *ssa.Alloc) absVal {
+	var vals []absVal
+	for _, r := range *x.Referrers() {
+		switch st := r.(type) {
+		case *ssa.Store:
+			if st.Addr != x {
+				return unknownVal
+			}
+			vals = append(vals, e.eval(st.Val))
+		case *ssa.UnOp, *ssa.MakeClosure, *ssa.DebugRef:
+		default:
+			return unknownVal
+		}
+	}
+	if len(vals) == 0 {
+		return unknownVal
+	}
+	return union(vals...)
 }
 
 func (e *evaluator) evalUnOp(x *ssa.UnOp) absVal {
@@ -439,18 +469,7 @@ func (e *evaluator) evalUnOp(x *ssa.UnOp) absVal {
 			return absVal{argv: &argvVal{elems: e.g.argv, open: true}}
 		}
 	case *ssa.IndexAddr:
-		a := e.eval(addr.X)
-		if a.argv == nil {
-			return unknownVal
-		}
-		n, ok := intOf(e.eval(addr.Index))
-		if !ok || n < 0 || n >= len(a.argv.elems) {
-			return unknownVal
-		}
-		if a.argv.elems[n] == "" {
-			return unknownVal
-		}
-		return constVal(constant.MakeString(a.argv.elems[n]))
+		return e.evalArgvIndex(addr)
 	case *ssa.FieldAddr:
 		return e.fieldFuncsOf(addr.X.Type(), addr.Field, x.Type())
 	case *ssa.Alloc, *ssa.FreeVar:
@@ -458,6 +477,23 @@ func (e *evaluator) evalUnOp(x *ssa.UnOp) absVal {
 		return e.eval(addr)
 	}
 	return unknownVal
+}
+
+// evalArgvIndex は、os.Args の列の要素の読み出しを、字面で決まる要素の文字列の定数に解きます。列でない値、決まらないか
+// 範囲の外の位置、字面で決まらない要素は unknown。
+func (e *evaluator) evalArgvIndex(addr *ssa.IndexAddr) absVal {
+	a := e.eval(addr.X)
+	if a.argv == nil {
+		return unknownVal
+	}
+	n, ok := intOf(e.eval(addr.Index))
+	if !ok || n < 0 || n >= len(a.argv.elems) {
+		return unknownVal
+	}
+	if a.argv.elems[n] == "" {
+		return unknownVal
+	}
+	return constVal(constant.MakeString(a.argv.elems[n]))
 }
 
 // fieldFuncsOf は、func 型の field の読み出しを、その field に入れられうる関数値の集合に解きます。
@@ -488,26 +524,31 @@ func (e *evaluator) evalBinOp(x *ssa.BinOp) absVal {
 	out := absVal{consts: map[string]constant.Value{}}
 	for _, a := range l.consts {
 		for _, b := range r.consts {
-			var c constant.Value
-			switch x.Op {
-			case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
-				if a.Kind() != b.Kind() {
-					return unknownVal
-				}
-				c = constant.MakeBool(constant.Compare(a, x.Op, b))
-			case token.ADD:
-				if a.Kind() == constant.String && b.Kind() == constant.String {
-					c = constant.MakeString(constant.StringVal(a) + constant.StringVal(b))
-				} else {
-					return unknownVal
-				}
-			default:
+			c, ok := binOpConst(x.Op, a, b)
+			if !ok {
 				return unknownVal
 			}
 			out.consts[c.ExactString()] = c
 		}
 	}
 	return out
+}
+
+// binOpConst は、定数 a と b の二項演算 op の結果を返します。比較は同じ種類の定数どうし、+ は文字列どうしの連結だけを
+// 解き、ほかは false を返す。
+func binOpConst(op token.Token, a, b constant.Value) (constant.Value, bool) {
+	switch op {
+	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if a.Kind() != b.Kind() {
+			return nil, false
+		}
+		return constant.MakeBool(constant.Compare(a, op, b)), true
+	case token.ADD:
+		if a.Kind() == constant.String && b.Kind() == constant.String {
+			return constant.MakeString(constant.StringVal(a) + constant.StringVal(b)), true
+		}
+	}
+	return nil, false
 }
 
 // evalCall は、呼び出しの結果を求めます。len(argv) は長さ、module の関数は、引数を束ねて return の値を求める。
@@ -611,22 +652,26 @@ func reachableBlocks(e *evaluator) []*ssa.BasicBlock {
 		}
 		seen[b] = true
 		out = append(out, b)
-		if len(b.Instrs) == 0 {
-			continue
-		}
-		if iff, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok {
-			if v, known := boolOf(e.eval(iff.Cond)); known {
-				if v {
-					queue = append(queue, b.Succs[0])
-				} else {
-					queue = append(queue, b.Succs[1])
-				}
-				continue
-			}
-		}
-		queue = append(queue, b.Succs...)
+		queue = append(queue, successors(e, b)...)
 	}
 	return out
+}
+
+// successors は、基本ブロック b の後に辿るブロックを返します。b の終わりの if の条件が frame の束ねで決まれば、決まる側だけ
+// を返す。命令の無いブロックは何も返さない。
+func successors(e *evaluator, b *ssa.BasicBlock) []*ssa.BasicBlock {
+	if len(b.Instrs) == 0 {
+		return nil
+	}
+	if iff, ok := b.Instrs[len(b.Instrs)-1].(*ssa.If); ok {
+		if v, known := boolOf(e.eval(iff.Cond)); known {
+			if v {
+				return b.Succs[:1]
+			}
+			return b.Succs[1:2]
+		}
+	}
+	return b.Succs
 }
 
 // sigKey は、受け手を除いた signature の鍵です。

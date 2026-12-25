@@ -41,26 +41,40 @@ func DeclaredTests(files []File) ([]TestID, error) {
 		if !f.Test {
 			continue
 		}
-		pkg := ""
-		for line := range strings.SplitSeq(f.Src, "\n") {
-			if m := packageLine.FindStringSubmatch(line); m != nil && pkg == "" {
-				pkg = m[1]
-
-				continue
-			}
-			if name := testName.FindString(line); name != "" {
-				if pkg == "" {
-					return nil, xerrors.Wrapf(ErrRead, "%s: package の行より前にテストがあります", f.Rel)
-				}
-				ids = append(ids, TestID{Pkg: pkg, Name: name})
-			}
+		got, err := fileTests(f)
+		if err != nil {
+			return nil, err
 		}
+		ids = append(ids, got...)
 	}
 	slices.SortFunc(ids, compareTestID)
 	for i := 1; i < len(ids); i++ {
 		if ids[i] == ids[i-1] {
 			return nil, xerrors.Wrapf(ErrRead, "テスト %s が2回宣言されています", ids[i])
 		}
+	}
+
+	return ids, nil
+}
+
+// fileTests は、テストの rego の f が宣言するテストを、書かれた順に返します。最初の package の行より前のテストは ErrRead。
+func fileTests(f File) ([]TestID, error) {
+	var ids []TestID
+	pkg := ""
+	for line := range strings.SplitSeq(f.Src, "\n") {
+		if m := packageLine.FindStringSubmatch(line); m != nil && pkg == "" {
+			pkg = m[1]
+
+			continue
+		}
+		name := testName.FindString(line)
+		if name == "" {
+			continue
+		}
+		if pkg == "" {
+			return nil, xerrors.Wrapf(ErrRead, "%s: package の行より前にテストがあります", f.Rel)
+		}
+		ids = append(ids, TestID{Pkg: pkg, Name: name})
 	}
 
 	return ids, nil
@@ -144,79 +158,24 @@ func ReadShardReports(dir string, ids []TestID, total, only int, w io.Writer) ([
 	if total < 1 || total > len(ids) || only < 0 || only > total {
 		return nil, 0, xerrors.Wrapf(ErrUsage, "shard の本数 %d（宣言 %d 件）と番号 %d が合いません", total, len(ids), only)
 	}
-	shards := []int{only}
-	if only == 0 {
-		shards = shards[:0]
-		for k := 1; k <= total; k++ {
-			shards = append(shards, k)
-		}
-	}
-	var want []string
-	for _, k := range shards {
-		want = append(want, ReportName(k, total))
-	}
-	dirents, err := os.ReadDir(filepath.Clean(dir))
-	if err != nil {
-		return nil, 0, xerrors.Wrapf(ErrRead, "%s: %v", dir, err)
-	}
-	var got []string
-	for _, e := range dirents {
-		got = append(got, e.Name())
-	}
-	slices.Sort(got)
-	slices.Sort(want)
-	if !slices.Equal(got, want) {
-		if len(got) == 0 {
-			return nil, 0, xerrors.Wrapf(ErrNoInput, "%s: shard の報告がありません", dir)
-		}
-
-		return nil, 0, xerrors.Wrapf(ErrRead, "%s: shard の報告は %s が要ります（あったもの: %s）", dir, strings.Join(want, "・"), strings.Join(got, "・"))
+	shards := reportShards(total, only)
+	if err := checkReportNames(dir, shards, total); err != nil {
+		return nil, 0, err
 	}
 	assigned := AssignShards(ids, total)
-	for _, k := range shards {
-		if len(assigned[k-1]) == 0 {
-			return nil, 0, xerrors.Wrapf(ErrNoInput, "shard %d/%d に割り当てた Rego のテストがありません（宣言 %d 件）", k, total, len(ids))
-		}
+	if err := checkAssigned(assigned, shards, total, len(ids)); err != nil {
+		return nil, 0, err
 	}
 	seen := map[TestID]int{}
 	var all []Entry
 	declared := 0
 	for _, k := range shards {
-		path := filepath.Join(dir, ReportName(k, total))
-		raw, err := os.ReadFile(filepath.Clean(path))
+		entries, got, err := readShardReport(dir, k, total, seen)
 		if err != nil {
-			return nil, 0, xerrors.Wrapf(ErrRead, "%s: %v", path, err)
+			return nil, 0, err
 		}
-		entries, err := ParseVerify(raw)
-		if err != nil {
-			return nil, 0, xerrors.Wrapf(err, "shard %d/%d", k, total)
-		}
-		if len(entries) == 0 {
-			return nil, 0, xerrors.Wrapf(ErrNoInput, "shard %d/%d が Rego のテストを1件も報告していません", k, total)
-		}
-		got := make([]TestID, 0, len(entries))
-		for _, e := range entries {
-			id := TestID{Pkg: strings.TrimPrefix(e.Package, "data."), Name: e.Name}
-			if prev, dup := seen[id]; dup {
-				return nil, 0, xerrors.Wrapf(ErrFailed, "テスト %s が shard %d と %d の両方で報告されました", id, prev, k)
-			}
-			seen[id] = k
-			// todo_ の名前の skip は宣言に数えないので、割り当てと比べない。通った数にも入らない（JudgeEntries）。ほかの skip は
-			// 比べて、割り当てに無いものとして落とす。
-			if !e.Skip || !strings.HasPrefix(e.Name, "todo_") {
-				got = append(got, id)
-			}
-		}
-		slices.SortFunc(got, compareTestID)
-		if missing, extra := diffTestIDs(assigned[k-1], got); len(missing)+len(extra) > 0 {
-			for _, id := range missing {
-				fmt.Fprintf(w, "  shard %d/%d が報告していない: %s\n", k, total, id)
-			}
-			for _, id := range extra {
-				fmt.Fprintf(w, "  shard %d/%d に割り当てていない: %s\n", k, total, id)
-			}
-
-			return nil, 0, xerrors.Wrapf(ErrFailed, "shard %d/%d の報告が割り当てと一致しません（欠け %d 件、余分 %d 件）", k, total, len(missing), len(extra))
+		if err := reportDiff(w, k, total, assigned[k-1], got); err != nil {
+			return nil, 0, err
 		}
 		all = append(all, entries...)
 		declared += len(assigned[k-1])
@@ -228,6 +187,109 @@ func ReadShardReports(dir string, ids []TestID, total, only int, w io.Writer) ([
 	}
 
 	return all, declared, nil
+}
+
+// reportShards は、突き合わせる shard の番号を返します。only が 0 なら 1 から total まで、そうでなければ only だけ。
+func reportShards(total, only int) []int {
+	if only != 0 {
+		return []int{only}
+	}
+	shards := make([]int, 0, total)
+	for k := 1; k <= total; k++ {
+		shards = append(shards, k)
+	}
+
+	return shards
+}
+
+// checkReportNames は、dir の下のファイルが shards の本数 total の報告ちょうどであるかを返します。dir が空なら
+// ErrNoInput、読めないか過不足があれば ErrRead。
+func checkReportNames(dir string, shards []int, total int) error {
+	want := make([]string, 0, len(shards))
+	for _, k := range shards {
+		want = append(want, ReportName(k, total))
+	}
+	dirents, err := os.ReadDir(filepath.Clean(dir))
+	if err != nil {
+		return xerrors.Wrapf(ErrRead, pathErrFormat, dir, err)
+	}
+	var got []string
+	for _, e := range dirents {
+		got = append(got, e.Name())
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if slices.Equal(got, want) {
+		return nil
+	}
+	if len(got) == 0 {
+		return xerrors.Wrapf(ErrNoInput, "%s: shard の報告がありません", dir)
+	}
+
+	return xerrors.Wrapf(ErrRead, "%s: shard の報告は %s が要ります（あったもの: %s）", dir, strings.Join(want, "・"), strings.Join(got, "・"))
+}
+
+// checkAssigned は、shards のどれにも宣言（declared 件）のテストが割り当てられているかを返します。割り当てが空の
+// shard が在れば ErrNoInput。
+func checkAssigned(assigned [][]TestID, shards []int, total, declared int) error {
+	for _, k := range shards {
+		if len(assigned[k-1]) == 0 {
+			return xerrors.Wrapf(ErrNoInput, "shard %d/%d に割り当てた Rego のテストがありません（宣言 %d 件）", k, total, declared)
+		}
+	}
+
+	return nil
+}
+
+// readShardReport は、dir の下の shard k/total の報告を読み、その要素と、割り当てと比べるテストを並べて返します。
+// seen は shard をまたいで報告したテストと shard の番号を控えます。読めなければ ErrRead、0件なら ErrNoInput、
+// 別の shard と同じテストを報告すれば ErrFailed。
+func readShardReport(dir string, k, total int, seen map[TestID]int) ([]Entry, []TestID, error) {
+	path := filepath.Join(dir, ReportName(k, total))
+	raw, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return nil, nil, xerrors.Wrapf(ErrRead, pathErrFormat, path, err)
+	}
+	entries, err := ParseVerify(raw)
+	if err != nil {
+		return nil, nil, xerrors.Wrapf(err, "shard %d/%d", k, total)
+	}
+	if len(entries) == 0 {
+		return nil, nil, xerrors.Wrapf(ErrNoInput, "shard %d/%d が Rego のテストを1件も報告していません", k, total)
+	}
+	got := make([]TestID, 0, len(entries))
+	for _, e := range entries {
+		id := TestID{Pkg: strings.TrimPrefix(e.Package, "data."), Name: e.Name}
+		if prev, dup := seen[id]; dup {
+			return nil, nil, xerrors.Wrapf(ErrFailed, "テスト %s が shard %d と %d の両方で報告されました", id, prev, k)
+		}
+		seen[id] = k
+		// todo_ の名前の skip は宣言に数えないので、割り当てと比べない。通った数にも入らない（JudgeEntries）。ほかの skip は
+		// 比べて、割り当てに無いものとして落とす。
+		if !e.Skip || !strings.HasPrefix(e.Name, "todo_") {
+			got = append(got, id)
+		}
+	}
+	slices.SortFunc(got, compareTestID)
+
+	return entries, got, nil
+}
+
+// reportDiff は、shard k/total の割り当て（assigned）と報告したテスト（got）が一致するかを返します。一致しなければ、
+// 欠けと余分を1件ずつ w へ書き、ErrFailed を返します。
+func reportDiff(w io.Writer, k, total int, assigned, got []TestID) error {
+	missing, extra := diffTestIDs(assigned, got)
+	if len(missing)+len(extra) == 0 {
+		return nil
+	}
+	for _, id := range missing {
+		fmt.Fprintf(w, "  shard %d/%d が報告していない: %s\n", k, total, id)
+	}
+	for _, id := range extra {
+		fmt.Fprintf(w, "  shard %d/%d に割り当てていない: %s\n", k, total, id)
+	}
+
+	return xerrors.Wrapf(ErrFailed, "shard %d/%d の報告が割り当てと一致しません（欠け %d 件、余分 %d 件）", k, total, len(missing), len(extra))
 }
 
 // diffTestIDs は、並べた want と got を突き合わせ、want にだけあるものと got にだけあるものを返します。

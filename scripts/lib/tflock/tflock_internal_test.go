@@ -86,3 +86,104 @@ func Test_sortedKeys(t *testing.T) {
 
 	assert.Equal(t, []string{"a", "b", "c"}, sortedKeys(map[string]int{"c": 1, "a": 2, "b": 3}))
 }
+
+func Test_declParser_line(t *testing.T) {
+	t.Parallel()
+
+	t.Run("節の見出しと key の行を読む", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{seen: map[string]bool{}}
+		require.NoError(t, p.line(`[aws]`, "1"))
+		require.NoError(t, p.line(`source = "hashicorp/aws"`, "2"))
+		require.NoError(t, p.line(`version = "6.0.0"`, "3"))
+		assert.Equal(t, []Decl{{Name: "aws", Source: "hashicorp/aws", Version: "6.0.0"}}, p.decls)
+	})
+
+	t.Run("最初の節より前の key の行は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{seen: map[string]bool{}}
+		require.ErrorIs(t, p.line(`source = "hashicorp/aws"`, "1"), ErrInvalidDecl)
+	})
+
+	t.Run("節の見出しでも key の行でもない行は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{seen: map[string]bool{}}
+		require.NoError(t, p.line(`[aws]`, "1"))
+		require.ErrorIs(t, p.line(`source = hashicorp/aws`, "2"), ErrInvalidDecl)
+	})
+}
+
+func Test_declParser_section(t *testing.T) {
+	t.Parallel()
+
+	t.Run("節を開き、節の中で見た key を新しくする", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{seen: map[string]bool{}, fields: map[string]bool{"source": true}}
+		require.NoError(t, p.section("aws", "1"))
+		assert.Equal(t, []Decl{{Name: "aws"}}, p.decls)
+		assert.Empty(t, p.fields)
+	})
+
+	t.Run("同じ名前の2つ目の節は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		p := declParser{seen: map[string]bool{}}
+		require.NoError(t, p.section("aws", "1"))
+		require.ErrorIs(t, p.section("aws", "2"), ErrInvalidDecl)
+	})
+}
+
+func Test_declParser_field(t *testing.T) {
+	t.Parallel()
+
+	open := func(t *testing.T) *declParser {
+		t.Helper()
+		p := &declParser{seen: map[string]bool{}}
+		require.NoError(t, p.section("aws", "1"))
+		return p
+	}
+
+	t.Run("source と version を読んでいる節に書く", func(t *testing.T) {
+		t.Parallel()
+		p := open(t)
+		require.NoError(t, p.field("source", "hashicorp/aws", "2"))
+		require.NoError(t, p.field("version", "6.0.0", "3"))
+		assert.Equal(t, Decl{Name: "aws", Source: "hashicorp/aws", Version: "6.0.0"}, p.decls[0])
+	})
+
+	for name, kv := range map[string][2]string{
+		"<namespace>/<type> でない source": {"source", "aws"},
+		"完全一致でない version":               {"version", "~> 6.0"},
+		"知らない key":                      {"alias", "x"},
+	} {
+		t.Run(name+"は ErrInvalidDecl", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, open(t).field(kv[0], kv[1], "2"), ErrInvalidDecl)
+		})
+	}
+
+	t.Run("節の中の key の重複は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		p := open(t)
+		require.NoError(t, p.field("source", "hashicorp/aws", "2"))
+		require.ErrorIs(t, p.field("source", "hashicorp/aws", "3"), ErrInvalidDecl)
+	})
+}
+
+func Test_checkDecls(t *testing.T) {
+	t.Parallel()
+
+	t.Run("source と version の揃った、source の重ならない宣言は誤りを返さない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, checkDecls([]Decl{{Name: "aws", Source: "hashicorp/aws", Version: "6.0.0"}, {Name: "tls", Source: "hashicorp/tls", Version: "4.0.0"}}))
+	})
+
+	t.Run("version の無い宣言は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkDecls([]Decl{{Name: "aws", Source: "hashicorp/aws"}}), ErrInvalidDecl)
+	})
+
+	t.Run("source の重複は ErrInvalidDecl", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, checkDecls([]Decl{{Name: "a", Source: "hashicorp/aws", Version: "6.0.0"}, {Name: "b", Source: "hashicorp/aws", Version: "6.0.0"}}), ErrInvalidDecl)
+	})
+}

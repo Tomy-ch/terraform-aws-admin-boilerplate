@@ -31,13 +31,15 @@ import (
 )
 
 const (
-	miseFile       = "mise.toml"
-	dockerfile     = "docker/tools/Dockerfile"
-	actionFile     = ".github/actions/setup-mise/action.yaml"
-	filePerm       = 0o644
-	miseRepo       = "jdx/mise"
-	defaultAPIBase = "https://api.github.com"
-	requestTimeout = 60 * time.Second
+	miseFile   = "mise.toml"
+	dockerfile = "docker/tools/Dockerfile"
+	actionFile = ".github/actions/setup-mise/action.yaml"
+	// actionSHA256Label は action の MISE_SHA256 を報告やエラーで名指す名前。
+	actionSHA256Label = actionFile + " の MISE_SHA256"
+	filePerm          = 0o644
+	miseRepo          = "jdx/mise"
+	defaultAPIBase    = "https://api.github.com"
+	requestTimeout    = 60 * time.Second
 	// keyDigestLength は action のキャッシュキーへ埋める照合値の先頭の桁数（scripts/workflow/actions-mise-pin-lint と同じ）。
 	keyDigestLength = 8
 )
@@ -217,7 +219,7 @@ func readAction(content string) (actionPins, error) {
 	if err != nil {
 		return actionPins{}, err
 	}
-	s, err := findOne(envVarRe("MISE_SHA256"), content, actionFile+" の MISE_SHA256")
+	s, err := findOne(envVarRe("MISE_SHA256"), content, actionSHA256Label)
 	if err != nil {
 		return actionPins{}, err
 	}
@@ -244,7 +246,7 @@ func check(version string, d dockerPins, a actionPins) []string {
 	for _, v := range []struct{ name, got string }{
 		{dockerfile + " の mise_sha256_amd64", d.amd64},
 		{dockerfile + " の mise_sha256_arm64", d.arm64},
-		{actionFile + " の MISE_SHA256", a.sha256},
+		{actionSHA256Label, a.sha256},
 	} {
 		if !sha256Re.MatchString(v.got) {
 			bad = append(bad, fmt.Sprintf("%s=%q（sha256 の形ではない）", v.name, v.got))
@@ -330,7 +332,7 @@ func detectReplaced(d dockerPins, a actionPins, want dockerPins) error {
 	}{
 		{dockerfile + " の mise_sha256_amd64", d.version, d.amd64, want.amd64},
 		{dockerfile + " の mise_sha256_arm64", d.version, d.arm64, want.arm64},
-		{actionFile + " の MISE_SHA256", a.version, a.sha256, want.amd64},
+		{actionSHA256Label, a.version, a.sha256, want.amd64},
 	} {
 		if c.version != want.version || !sha256Re.MatchString(c.got) || c.got == c.want {
 			continue

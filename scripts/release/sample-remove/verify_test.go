@@ -285,6 +285,21 @@ func Test_derivedPaths(t *testing.T) {
 			assert.Equal(t, slices.Compact(want), got)
 		})
 
+		t.Run("取り除いた後の木の線の検証の検査が select を持てば、呼ぶ検査を問わず空を返す", func(t *testing.T) {
+			t.Parallel()
+			root, _, p := fixturePlan(t)
+			d := withExcluded(treeFixture())
+			for i := range d.Checks {
+				if d.Checks[i].Name == removedtree.Check {
+					d.Checks[i].Select = checksdecl.SelectRemoval
+				}
+			}
+			d.Checks = append(d.Checks, lint("a/**"))
+			got, err := derivedPaths(root, p, d)
+			require.NoError(t, err)
+			assert.Equal(t, []string{}, got)
+		})
+
 		t.Run("先の無いリンクの消すパスは、リンクの名前そのままで返す", func(t *testing.T) {
 			t.Parallel()
 			root, _, p := fixturePlan(t)

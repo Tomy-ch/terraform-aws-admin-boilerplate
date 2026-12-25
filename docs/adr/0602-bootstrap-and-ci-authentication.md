@@ -331,7 +331,7 @@ after the identity root's apply returns those two to their declared form, the re
 - Static Analysis: the job that runs plan and the job that runs apply assume different roles (decision 13)
 - Static Analysis: the job that runs plan does not upload artifacts and does not comment the full plan text on the Pull Request (decision 13)
 - Unit Test (`scripts/lib/publicdiag` and `scripts/aws/tf-local`): each line put on a public surface matches the allow grammar from line start to line end, for both synthetic inputs and adversarial inputs built randomly from a fixed seed, and contains no 12-digit number and no `@`. The number of error lines in the full text equals the sum of the diagnostic lines put out and the error lines that could not be read as JSON, and if they do not match, that fact is put on the public surface (decision 13)
-- Policy Test: the plan role's mutating Actions are limited to `s3:PutObject` to the plan output location (decision 13)
+- Policy Test: the plan role's non-read Actions are limited to `s3:PutObject` to the plan output location and `sts:AssumeRole` to the read-only role of a member account being bootstrapped (decision 13)
 - Static Analysis: a job that assumes a role declares `environment` (decision 14)
 - Static Analysis: the job that runs plan and the job that runs apply declare different `environment`s (decision 14)
 - Static Analysis: a job that assumes the apply-identity role declares a role and `environment` different from a job that assumes the apply role (decisions 13-14)

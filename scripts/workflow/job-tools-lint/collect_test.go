@@ -461,3 +461,72 @@ func Test_shCall_add(t *testing.T) {
 	assert.Equal(t, []string{"a", ""}, c.Prefix)
 	assert.Equal(t, []string{"", "@"}, c.Params)
 }
+
+func Test_collectTrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("字面で決まる本文を起動として読む", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		require.NoError(t, collectTrap(call0(t, "trap 'rm -f z' EXIT"), n))
+		assert.Equal(t, map[string]bool{"rm": true}, n.Names)
+	})
+
+	for name, src := range map[string]string{"本文の無い形": "trap", "- の形": "trap - EXIT", "option の形": "trap -p"} {
+		t.Run(name+"は読まない", func(t *testing.T) {
+			t.Parallel()
+			n := newNeeds()
+			require.NoError(t, collectTrap(call0(t, src), n))
+			assert.Empty(t, n.Names)
+		})
+	}
+
+	t.Run("本文が字面で決まらなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, collectTrap(call0(t, `trap "$cleanup" EXIT`), newNeeds()), errCollect)
+	})
+
+	t.Run("本文を読めなければ誤り", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, collectTrap(call0(t, `trap 'if' EXIT`), newNeeds()), errCollect)
+	})
+}
+
+func Test_stageBuild(t *testing.T) {
+	t.Parallel()
+
+	t.Run("一時の出力へのビルドと、その出力の置き換えを組にする", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		stageBuild(call0(t, `go -C scripts build -o "$d/x" ./g/x`), n)
+		assert.Equal(t, map[string]string{"x": `"$d/x"`}, n.staged)
+		stageBuild(call0(t, `mv -f "$d/x" tmp/bin/x`), n)
+		assert.Equal(t, map[string]bool{"x": true}, n.Built)
+	})
+
+	t.Run("同じ出力へ別の道具をビルドし直せば、前の道具の組を外す", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		stageBuild(call0(t, `go -C scripts build -o "$d/out" ./g/x`), n)
+		stageBuild(call0(t, `go -C scripts build -o "$d/out" ./g/y`), n)
+		assert.Equal(t, map[string]string{"y": `"$d/out"`}, n.staged)
+		stageBuild(call0(t, `mv -f "$d/out" tmp/bin/x`), n)
+		assert.Empty(t, n.Built, "x の出力ではない")
+	})
+
+	t.Run("ビルドの出力と違う元の置き換えは組にしない", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		stageBuild(call0(t, `go -C scripts build -o "$d/x" ./g/x`), n)
+		stageBuild(call0(t, `mv -f "$e/x" tmp/bin/x`), n)
+		assert.Empty(t, n.Built)
+	})
+
+	t.Run("ほかの起動は何も変えない", func(t *testing.T) {
+		t.Parallel()
+		n := newNeeds()
+		stageBuild(call0(t, "opa test"), n)
+		assert.Empty(t, n.staged)
+		assert.Empty(t, n.Built)
+	})
+}

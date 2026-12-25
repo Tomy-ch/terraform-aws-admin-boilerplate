@@ -91,40 +91,13 @@ func callerGateProblem(source string, job workflow.Job) string {
 // とき、job・needs・if: のキーが2つ在るとき、needs が名前か名前の列でないとき、if: が1行の文字列でない（ブロック
 // スカラーを含む）ときは、委ねない理由を problem に返す。
 func callerKeys(source, id string) (names []string, cond string, hasIf bool, problem string) {
-	dec := yaml.NewDecoder(strings.NewReader(source))
-	var doc yaml.Node
-	if err := dec.Decode(&doc); err != nil {
-		return nil, "", false, fmt.Sprintf("workflow を YAML として読めません（%v）", err)
+	job, problem := callerJob(source, id)
+	if problem != "" {
+		return nil, "", false, problem
 	}
-	var extra yaml.Node
-	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return nil, "", false, "workflow を1つの YAML の文書として読めません"
-	}
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, "", false, "workflow の最上位が mapping ではありません"
-	}
-	jobs, n := mappingValue(doc.Content[0], "jobs")
-	if n != 1 {
-		return nil, "", false, "jobs: をちょうど1つ持つ workflow ではありません"
-	}
-	job, n := mappingValue(jobs, id)
-	if n != 1 || job.Kind != yaml.MappingNode {
-		return nil, "", false, fmt.Sprintf("job %s をちょうど1つの mapping として読めません", id)
-	}
-	switch v, n := mappingValue(job, "needs"); {
-	case n > 1:
-		return nil, "", false, "needs: を2つ持ちます"
-	case n == 1 && v.Kind == yaml.ScalarNode:
-		names = []string{v.Value}
-	case n == 1 && v.Kind == yaml.SequenceNode:
-		for _, c := range v.Content {
-			if c.Kind != yaml.ScalarNode {
-				return nil, "", false, "needs: を名前の列として読めません"
-			}
-			names = append(names, c.Value)
-		}
-	case n == 1:
-		return nil, "", false, "needs: を名前の列として読めません"
+	names, problem = needsNames(job)
+	if problem != "" {
+		return nil, "", false, problem
 	}
 	switch v, n := mappingValue(job, "if"); {
 	case n > 1:
@@ -135,6 +108,54 @@ func callerKeys(source, id string) (names []string, cond string, hasIf bool, pro
 		return names, v.Value, true, ""
 	}
 	return names, "", false, ""
+}
+
+// callerJob は、workflow の本文 source を1つの YAML の文書として読み、jobs: の job id の mapping を返します。読めないとき、
+// 最上位が mapping でないとき、jobs: か job がちょうど1つでないとき、job が mapping でないときは、その理由を problem に返す。
+func callerJob(source, id string) (job *yaml.Node, problem string) {
+	dec := yaml.NewDecoder(strings.NewReader(source))
+	var doc yaml.Node
+	if err := dec.Decode(&doc); err != nil {
+		return nil, fmt.Sprintf("workflow を YAML として読めません（%v）", err)
+	}
+	var extra yaml.Node
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, "workflow を1つの YAML の文書として読めません"
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, "workflow の最上位が mapping ではありません"
+	}
+	jobs, n := mappingValue(doc.Content[0], "jobs")
+	if n != 1 {
+		return nil, "jobs: をちょうど1つ持つ workflow ではありません"
+	}
+	job, n = mappingValue(jobs, id)
+	if n != 1 || job.Kind != yaml.MappingNode {
+		return nil, fmt.Sprintf("job %s をちょうど1つの mapping として読めません", id)
+	}
+	return job, ""
+}
+
+// needsNames は、job の mapping の needs の名前を返します。needs が無ければ空を返す。needs: を2つ持つか、needs が名前か
+// 名前の列でなければ、その理由を problem に返す。
+func needsNames(job *yaml.Node) (names []string, problem string) {
+	switch v, n := mappingValue(job, "needs"); {
+	case n > 1:
+		return nil, "needs: を2つ持ちます"
+	case n == 1 && v.Kind == yaml.ScalarNode:
+		return []string{v.Value}, ""
+	case n == 1 && v.Kind == yaml.SequenceNode:
+		for _, c := range v.Content {
+			if c.Kind != yaml.ScalarNode {
+				return nil, "needs: を名前の列として読めません"
+			}
+			names = append(names, c.Value)
+		}
+		return names, ""
+	case n == 1:
+		return nil, "needs: を名前の列として読めません"
+	}
+	return nil, ""
 }
 
 // mappingValue は、mapping m のデコードしたキーが key の値と、そのキーの数を返します。m が mapping でなければ 0 件。
@@ -204,14 +225,10 @@ func topConjuncts(expr string) ([]string, bool) {
 		case c == '(' || c == '[':
 			open = append(open, c)
 		case c == ')' || c == ']':
-			want := byte('(')
-			if c == ']' {
-				want = '['
-			}
-			if len(open) == 0 || open[len(open)-1] != want {
+			var ok bool
+			if open, ok = popBracket(open, c); !ok {
 				return nil, false
 			}
-			open = open[:len(open)-1]
 		case len(open) == 0 && i+1 < len(expr) && expr[i:i+2] == "||":
 			return nil, false
 		case len(open) == 0 && i+1 < len(expr) && expr[i:i+2] == "&&":
@@ -224,6 +241,19 @@ func topConjuncts(expr string) ([]string, bool) {
 		return nil, false
 	}
 	return append(parts, strings.TrimSpace(expr[start:])), true
+}
+
+// popBracket は、閉じ括弧 c（`)` か `]`）が、開いた括弧の並び open の最後と対になれば、それを除いた並びと真を返します。
+// 対にならなければ偽を返す。
+func popBracket(open []byte, c byte) ([]byte, bool) {
+	want := byte('(')
+	if c == ']' {
+		want = '['
+	}
+	if len(open) == 0 || open[len(open)-1] != want {
+		return nil, false
+	}
+	return open[:len(open)-1], true
 }
 
 // conjunctRequires は、if: の値 cond がちょうど1つの ${{ }} の式（[singleExpression]）で、その最上位の && の項の1つが、
