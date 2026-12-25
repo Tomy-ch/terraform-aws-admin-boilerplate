@@ -73,10 +73,10 @@ func Test_run(t *testing.T) {
 		root := tree(t, nil)
 		var out bytes.Buffer
 		require.NoError(t, run([]string{"apply"}, root, list("x/f"), &out))
-		require.NoError(t, run([]string{"check"}, root, list("x/f"), &out))
+		require.NoError(t, run([]string{"check"}, root, list("x/f", "x"), &out))
 		require.NoError(t, run([]string{"apply"}, root, list("x/f"), &out))
 		assert.Equal(t, "✅ check-triggers: workflow 2 件を確かめ、2 件を書き換えました\n"+
-			"✅ check-triggers: workflow 2 件の起動条件が宣言と一致し、ファイル 1 件で paths の判定が一致しました\n"+
+			"✅ check-triggers: workflow 2 件の起動条件が宣言と一致し、ファイル 2 件で paths の判定が一致しました\n"+
 			"✅ check-triggers: workflow 2 件を確かめ、0 件を書き換えました\n", out.String())
 		assert.Contains(t, read(t, root, wfA), "    paths:\n      - 'x'\n      - 'x/**'\n      - '.github/workflows/a.yaml'\n")
 	})
@@ -159,6 +159,18 @@ func Test_check(t *testing.T) {
 		assert.Contains(t, out.String(), wfA+": check-triggers の印がありません\n")
 		assert.Contains(t, out.String(), wfB+": 印の間が生成したものと違います\n")
 		assert.Contains(t, out.String(), "old.yml: 宣言から起動しない workflow に印が残っています\n")
+	})
+
+	t.Run("on だけのずれも、その workflow だけを挙げて失敗し、apply で戻る", func(t *testing.T) {
+		t.Parallel()
+		root := applied(t)
+		want := read(t, root, wfB)
+		write(t, root, wfB, strings.Replace(want, "      - 'release/**'\n", "\n", 1))
+		var out bytes.Buffer
+		require.ErrorIs(t, run([]string{"check"}, root, list("f"), &out), errDrift)
+		assert.Equal(t, wfB+": 印の間が生成したものと違います\n", out.String())
+		require.NoError(t, run([]string{"apply"}, root, list("f"), &bytes.Buffer{}))
+		assert.Equal(t, want, read(t, root, wfB))
 	})
 
 	t.Run("concurrency だけのずれも、その workflow だけを挙げて失敗する", func(t *testing.T) {

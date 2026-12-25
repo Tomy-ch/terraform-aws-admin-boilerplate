@@ -122,6 +122,12 @@ func Test_renderBranchSets(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, marks)
 
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), strings.Replace(string(good), "'rel/**'", "'other/**'", 1))
+		_, _, err = renderBranchSets(root, setDecl, nil)
+		require.ErrorIs(t, err, errBranchSet)
+		require.ErrorContains(t, err, "a.yaml")
+
+		writeFile(t, root, filepath.Join(workflowsDir, "a.yaml"), string(good))
 		writeFile(t, root, filepath.Join(workflowsDir, "other.yaml"), string(good))
 		_, _, err = renderBranchSets(root, setDecl, nil)
 		require.ErrorIs(t, err, errBranchSet)

@@ -81,7 +81,6 @@ func renderBranchSets(root string, b branches, applyPaths []string) ([]workflowE
 	return edits, marks, nil
 }
 
-// checkTriggers は、root の検査の宣言と分岐の宣言 b から、check-triggers の区間を持つ workflow とその本文を返します。
 func checkTriggers(root string, b branches) (map[string]checktriggers.Regions, error) {
 	raw, err := os.ReadFile(filepath.Join(filepath.Clean(root), checksdecl.File))
 	if err != nil {
@@ -94,7 +93,6 @@ func checkTriggers(root string, b branches) (map[string]checktriggers.Regions, e
 	return checktriggers.Render(d, b, checktriggers.Events())
 }
 
-// sameTriggers は、workflow のファイル file の本文 src の check-triggers の区間が、生成した want と同じことを確かめます。
 // [renderSetLines] は区間を読まずに残すので、手で書いた branches を印で囲む抜け道をここで塞ぐ。
 func sameTriggers(src []byte, file string, want map[string]checktriggers.Regions) error {
 	got, err := checktriggers.Extract(src)
