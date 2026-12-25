@@ -697,9 +697,11 @@ func Test_moduleInfo_addBlock(t *testing.T) {
 	t.Run("module の source を読めなければ落とす", func(t *testing.T) {
 		t.Parallel()
 		body := fileBody(t, "module \"m\" {\n  source = var.x\n}\n")
-		err := newInfo().addBlock(body.Blocks[0])
+		m := newInfo()
+		err := m.addBlock(body.Blocks[0])
 		require.ErrorIs(t, err, errModuleSource)
 		assert.ErrorContains(t, err, "1 行目: module \"m\"")
+		assert.NotContains(t, m.calls, "m")
 	})
 }
 

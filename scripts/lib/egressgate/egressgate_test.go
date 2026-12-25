@@ -240,6 +240,19 @@ func Test_gateFindings(t *testing.T) {
 		}
 		assert.Equal(t, want, gateFindings(stepsOf(t, gateStep), []int{0}, -1, -1))
 	})
+
+	t.Run("受付が2つなら、受付の順にそれぞれの診断を返す", func(t *testing.T) {
+		t.Parallel()
+		badGate := "      - name: Egress2\n        env:\n          GH_TOKEN: x\n          BASE_REF: ${{ github.base_ref }}\n" +
+			"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n" +
+			"          EXTRA: y\n        run: make promotion-egress-gate RUNNER_MODE=host\n"
+		want := []Finding{
+			{Line: 10, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step は、job の最後の step に置いてください。失敗したとき、後ろの step（受付の記録の upload など）が走りません"},
+			{Line: 18, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step の env の `GH_TOKEN` を `${{ github.token }}` にしてください"},
+			{Line: 17, Message: "`make promotion-egress-gate RUNNER_MODE=host` の step の env に `EXTRA` を置けません。make の振る舞いを替えます"},
+		}
+		assert.Equal(t, want, gateFindings(stepsOf(t, sourceStep, gateStep, badGate), []int{1, 2}, 0, -1))
+	})
 }
 
 func Test_opaque(t *testing.T) {
