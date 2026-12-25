@@ -18,83 +18,8 @@ path = ".github/pull_request_template.md"
 reason = "GitHub が雛形として読むのは pull_request_template.md の1本だけで、対にすると日本語で書く PR 本文（ADR-0701 決定9）の雛形が英語になる"
 
 # 未訳の猶予は、段1 の区分ごとに1つの表を持つ。区分を訳し終えた PR は、自分の表の path だけを外す（ほかの区分の進みに
-# 左右されない）。E の docs/** は A の docs/adr/** を含むが、どちらを先に外しても、残る文書はもう片方の path が覆う。
+# 左右されない）。
 # 期限はどの表も同じ日である。
-[[pending]]
-paths = [
-  "docs/adr/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 A: root の ADR。v1.0.0 のタグの前に訳す）"
-
-[[pending]]
-paths = [
-  ".claude/skills/commit/**",
-  ".claude/skills/impl-issue/**",
-  ".claude/skills/impl-review/**",
-  ".claude/skills/new-issue/**",
-  ".claude/skills/scaffold-test/**",
-  ".claude/skills/settle-comments/**",
-  ".claude/skills/submit-pr/**",
-  ".claude/skills/test-review/**",
-  ".codex/skills/commit/**",
-  ".codex/skills/impl-issue/**",
-  ".codex/skills/impl-review/**",
-  ".codex/skills/new-issue/**",
-  ".codex/skills/scaffold-test/**",
-  ".codex/skills/settle-comments/**",
-  ".codex/skills/submit-pr/**",
-  ".codex/skills/test-review/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 D の2本目: レビューと PR の流れのスキル。v1.0.0 のタグの前に訳す）"
-
-[[pending]]
-paths = [
-  ".claude/skills/actions-pin/**",
-  ".claude/skills/back-prop/**",
-  ".claude/skills/dep-vuln-upgrade/**",
-  ".claude/skills/full-apply/**",
-  ".claude/skills/full-verify/**",
-  ".claude/skills/go-upgrade/**",
-  ".claude/skills/graphify/**",
-  ".claude/skills/how-to/**",
-  ".claude/skills/images-pin/**",
-  ".claude/skills/interpretation-audit/**",
-  ".claude/skills/question/**",
-  ".claude/skills/release-notes/**",
-  ".claude/skills/repo-ops/**",
-  ".claude/skills/repo-truth/**",
-  ".claude/skills/research/**",
-  ".claude/skills/resolve-merge/**",
-  ".claude/skills/supply-chain-triage/**",
-  ".claude/skills/sync-readme/**",
-  ".claude/skills/tool-map/**",
-  ".claude/skills/tools-upgrade/**",
-  ".codex/skills/actions-pin/**",
-  ".codex/skills/back-prop/**",
-  ".codex/skills/dep-vuln-upgrade/**",
-  ".codex/skills/full-apply/**",
-  ".codex/skills/full-verify/**",
-  ".codex/skills/go-upgrade/**",
-  ".codex/skills/graphify/**",
-  ".codex/skills/how-to/**",
-  ".codex/skills/images-pin/**",
-  ".codex/skills/interpretation-audit/**",
-  ".codex/skills/question/**",
-  ".codex/skills/release-notes/**",
-  ".codex/skills/repo-ops/**",
-  ".codex/skills/repo-truth/**",
-  ".codex/skills/research/**",
-  ".codex/skills/resolve-merge/**",
-  ".codex/skills/supply-chain-triage/**",
-  ".codex/skills/sync-readme/**",
-  ".codex/skills/tool-map/**",
-  ".codex/skills/tools-upgrade/**",
-]
-expires = "2027-01-31"
-reason = "移行中の未訳（区分 D の3本目: ほかのスキル。v1.0.0 のタグの前に訳す）"
-
 [[pending]]
 paths = [
   "README.md",

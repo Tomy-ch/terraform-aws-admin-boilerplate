@@ -23,7 +23,7 @@ Which cost is heavier depends on what a number is.
 - If a number is an **identifier**, it must not be closed up, because the target a reference resolves to changes
 - If a number is an **order**, it may be closed up, because the identifier is something else
 
-The preceding ADR took the former, but **a number is weak as an identifier**. Numbers collide across scopes (decision 10), and readers cannot guess a decision's content from its number alone. The latter half of the file name (the kebab-case title), on the other hand, rarely collides across scopes and shows the content.
+The preceding ADR took the former, but **a number is weak as an identifier**. Numbers collide across scopes (decision 11), and readers cannot guess a decision's content from its number alone. The latter half of the file name (the kebab-case title), on the other hand, rarely collides across scopes and shows the content.
 
 Therefore, moving identity to the title in the file name and treating the number as an order fits the reality better.
 

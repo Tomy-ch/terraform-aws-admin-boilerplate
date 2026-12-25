@@ -1,7 +1,7 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under the Review Phase Protocol in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
+  Local adversarial, low-bias review of THE CHANGE ITSELF, run on a model different from the implementer's, with lenses for ADR conformance and placement, gate discipline, security, correctness, declaration drift and documentation accuracy — plus a mechanical stage that actually runs the gates the change touches. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start, along with the model of an additional Codex CLI reviewer whenever the chosen scope lets it run (`--codex-model <model>` presets it, `--codex-model none` disables it); findings are reported in Japanese and posted to the branch's PR as inline comments by default (`--no-comment` to skip). Read-only on source — every lens reports and the user fixes. Use before commit / PR to get an independent second opinion the implementer's own model would not surface. Its subject is the implementation and nothing else: it carries no test lens and no comment lens and chains no other skill — `/test-review` is the peer asked for separately under *Review arrangement* in `AGENTS.md`, and the comment stock is `/settle-comments`, which runs as the last step of implementing rather than as a review. Do NOT use it to review tests (`test-review`) or comments (`settle-comments`).
 ---
 
 # Impl Review
@@ -11,8 +11,8 @@ Independent, adversarial, **different-model** code review you can run locally. T
 ## When to Use
 
 - Before committing / opening a PR, to get a second opinion the implementer's model would not produce on its own.
-- 決定を持つ領域（`docs/adr/**`、`.github/settings/**`、`mise.toml`、`.github/egress.toml`、`*-pin.toml`）に触れたとき。宣言と実体のずれは、テストが通ったままで成立する。
-- 検査そのもの（`scripts/**` のツール、`.makefiles/**`、workflow）を足したり直したりしたとき。**ゲートは「何も見ずに緑を報告する」方向へ壊れる**ので、通ったことは働いていることの証拠にならない。
+- When the change touches an area that holds decisions (`docs/adr/**`, `.github/settings/**`, `mise.toml`, `.github/egress.toml`, `*-pin.toml`). Drift between a declaration and reality holds while the tests keep passing.
+- When the change adds or fixes a check itself (the tools in `scripts/**`, `.makefiles/**`, workflows). **Gates break toward "reporting green while looking at nothing"**, so passing is no evidence that a gate works.
 
 Do NOT use this skill for:
 
@@ -24,10 +24,10 @@ Do NOT use this skill for:
 
 | | |
 | --- | --- |
-| **Owns** | 変更そのもの（adr-conformance / gate-discipline / security / correctness / declaration-drift / doc-accuracy） |
-| **Never** | テスト観点（`test-review`）/ コメント観点（`settle-comments`）/ 他スキルの呼び出し |
-| **Starts when** | レビュー可能な差分とその意図が存在するとき |
-| **Stops when** | tier 1 の finding が人間の設計判断を要するとき |
+| **Owns** | The change itself (adr-conformance / adr-placement / gate-discipline / security / correctness / declaration-drift / doc-accuracy) |
+| **Never** | The test viewpoint (`test-review`) / the comment viewpoint (`settle-comments`) / invoking other skills |
+| **Starts when** | A reviewable diff and its intent exist |
+| **Stops when** | A tier 1 finding needs a human design decision |
 
 ## Core Idea — reviewer ≠ implementer
 
@@ -36,12 +36,12 @@ Bias reduction is the design constraint, not a nicety. Reviewers therefore run a
 - The reviewer agents (`adversarial-reviewer`, `review-verifier`) default to **`sonnet`** in their frontmatter, which differs from the usual Opus implementer.
 - **The reviewer model is chosen by the user in Step 0.** The options are `fable` (Fable 5) / `sonnet` / `opus` / `haiku`, plus an *auto* default that resolves to a model ≠ the session's implementer. Pass the chosen model to every reviewer subagent via the `Agent` tool's `model` parameter (it takes precedence over the agent file's `sonnet` default) — e.g. `opus` for depth, `haiku` for a cheap divergent pass, `fable` for a fresh independent perspective.
 - **The orchestrator MUST guarantee reviewer ≠ implementer.** If the user selects the same model as the session's implementer, warn that it undermines the different-model bias reduction and confirm before proceeding. Never silently let reviewer and implementer be the same model.
-- **Claude のどのモデルを選んでも、finder・verifier・実装者は同じ会社の学習を共有する。** 偏りの重なりを減らすため、Codex CLI（別の会社のモデル）を追加の finder として並行に走らせる（Step 2a）。その指摘も `review-verifier` を通し、そのまま採らない。手順は `.claude/skills/impl-review/references/codex-reviewer.md` が持つ。
+- **Whichever Claude model is chosen, the finders, the verifiers and the implementer share one company's training.** To reduce that overlap of bias, run Codex CLI (a model from another company) in parallel as an additional finder (Step 2a). Its findings also go through `review-verifier`; never adopt them as is. The procedure is owned by `.claude/skills/impl-review/references/codex-reviewer.md`.
 - Reviewer subagents are **read-only** (their agent files grant no Edit/Write) — they only return findings, and this skill never mutates source at all. What to change is the user's call, made from the report.
 
 **This skill audits the change and nothing else.** It has no test lens and no comment lens, and it
 invokes no other skill. Those are `/test-review`'s and `/settle-comments`'s subjects, each asked for and
-run in its own right beside this one, per the Review Phase Protocol in `AGENTS.md`. A review skill
+run in its own right beside this one, per *Review arrangement* in `AGENTS.md`. A review skill
 that offers to run the next one makes the subjects stop being independently answerable and lets a
 drift in one skill's question silently drop the other two from every flow that went through it.
 
@@ -53,13 +53,13 @@ called it "high". The tiers in the Step 2 table are that ranking:
 
 | Tier | Lenses | What it decides |
 | --- | --- | --- |
-| 1 | `adr-conformance`, `adr-placement` | 決定に従っているか、その決定が正しい範囲を拘束しているか —— コードが**何であるべきか** |
-| 2 | `gate-discipline`, `security`, `correctness` | それが**働くか** —— とくに、検査が黙って範囲を縮めていないか |
-| 3 | `declaration-drift`, `doc-accuracy` | 宣言と実態が**離れていないか** |
+| 1 | `adr-conformance`, `adr-placement` | Whether the change follows the decisions, and whether those decisions bind the right scope — what the code **should be** |
+| 2 | `gate-discipline`, `security`, `correctness` | Whether it **works** — above all, whether a check silently narrows its scope |
+| 3 | `declaration-drift`, `doc-accuracy` | Whether the declaration and reality **have drifted apart** |
 
 **A change at a higher tier propagates downward; a lower tier does not, as a rule, act on a higher
-one.** ADR に反する実装を直せば、その実装に対して検証した振る舞いは無効になる。命名の指摘が決定を
-覆すことはない。 Four consequences follow, and each of them is a rule, not a
+one.** Fixing an implementation that violates an ADR invalidates the behavior verified against that
+implementation. A naming finding never overturns a decision. Four consequences follow, and each of them is a rule, not a
 suggestion:
 
 1. **Order the report by tier, then by severity within a tier** — never by severity alone. A tier-3
@@ -131,10 +131,10 @@ model is passed to every `adversarial-reviewer` / `review-verifier` `Agent` call
 
 ### Codex model selection
 
-既定のスコープで Codex が走るなら（未マージの commit があり、ブランチの比較が既定のとき）、同じ
-`AskUserQuestion` に3つ目の質問として Codex のモデルを並べる。いつ訊くか・訊かないか（作業ツリーの差分、
-`--codex-model`、`codex` の不在）は `.claude/skills/impl-review/references/codex-reviewer.md` §1、推奨の選び方（難易度の目安）と
-選択肢の形は `.claude/skills/impl-review/references/codex-run.md` §2 が持つ。
+If Codex runs on the default scope (there are unmerged commits and the branch comparison is the default), add the
+Codex model as a third question in the same `AskUserQuestion`. When to ask and when not to (working-tree diff,
+`--codex-model`, `codex` absent) is owned by `.claude/skills/impl-review/references/codex-reviewer.md` §1. How to choose the recommendation (difficulty criteria) and
+the shape of the options are owned by `.claude/skills/impl-review/references/codex-run.md` §2.
 
 **Three questions, and no more.** There is no test question and no comment question here. Those
 subjects belong to `/test-review` and `/settle-comments`, which the user asks for separately; folding
@@ -143,7 +143,7 @@ skill the single point through which the other two are remembered.
 
 ### Flags
 
-- `--codex-model <model>` — Step 2a の Codex のモデルを固定し、Codex の質問を出さない。`none` なら Step 2a を走らせない。
+- `--codex-model <model>` — fixes the Codex model for Step 2a and skips the Codex question. With `none`, Step 2a does not run.
 - `--no-comment` — suppress Step 6 (do not post to the PR); produce the local report only. **Default is opt-out**: when an open PR exists for the current branch, Step 6 posts the surviving findings as inline review comments unless this flag is given.
 
 ## Step 1 — Gather Context
@@ -152,24 +152,24 @@ skill the single point through which the other two are remembered.
 make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に段を打刻する（ADR-0703 決定7）。失敗しても止めない
 ```
 
-- Resolve the base ref and produce the review target: `git diff <base>...HEAD`（未コミットなら `git diff`）、
-  および変更ファイル一覧（`git diff --name-only ...`）。
-- **触れた区分を判定する。** 区分ごとに走るレンズが変わる。
+- Resolve the base ref and produce the review target: `git diff <base>...HEAD` (`git diff` if uncommitted),
+  and the list of changed files (`git diff --name-only ...`).
+- **Determine the areas touched.** The lenses that run differ by area.
 
-  | 区分 | パス | 何が壊れ得るか |
+  | Area | Path | What can break |
   | --- | --- | --- |
-  | 決定（root） | `docs/adr/**` | 決定と実装の乖離、supersede の連鎖、番号参照、**ユースケース固有の判断が root へ漏れていないか** |
-  | 決定（use-case） | `usecases/<use-case>/docs/adr/**` | root ADR の上書き、昇格すべき判断の据え置き |
-  | 運用機構 | `scripts/**` | **検査が対象を失ったまま緑を返す** |
-  | 宣言 | `mise.toml` / `.github/settings/**` / `.github/egress.toml` / `*-pin.toml` | 宣言と実態のずれ |
-  | CI | `.github/workflows/**` / `.github/actions/**` | 起動しない check、権限の過剰、補間の注入 |
-  | 実行形態 | `docker/**` / `docker-compose.yaml` / `.makefiles/**` | 版の出所の二重化、検査の定義の重複 |
-  | インフラ | `usecases/**` / `modules/**` / `env/**` / `*.tf` | 公開契約、最小権限、Policy invariant、テスト層の割当 |
+  | Decision (root) | `docs/adr/**` | Divergence between decision and implementation, supersede chains, number references, **whether a use-case-specific judgment has leaked into root** |
+  | Decision (use-case) | `usecases/<use-case>/docs/adr/**` | Overriding a root ADR, leaving in place a judgment that should be promoted |
+  | Operations tooling | `scripts/**` | **A check that has lost its target and still returns green** |
+  | Declaration | `mise.toml` / `.github/settings/**` / `.github/egress.toml` / `*-pin.toml` | Drift between declaration and reality |
+  | CI | `.github/workflows/**` / `.github/actions/**` | Checks that never start, excess permissions, interpolation injection |
+  | Execution environment | `docker/**` / `docker-compose.yaml` / `.makefiles/**` | Duplicated version sources, duplicated check definitions |
+  | Infrastructure | `usecases/**` / `modules/**` / `env/**` / `*.tf` | Public contract, least privilege, Policy invariants, test-layer assignment |
 
-- **宣言を触った変更は、それを読む側をすべて洗う。** 版・パターン・許可リストは複数箇所が読む。
-  片方だけが更新された状態は、両方を実行するまで検出できない。
+- **For a change that touches a declaration, sweep every reader of it.** Versions, patterns and allowlists are read in
+  several places. A state where only one side was updated cannot be detected until both are run.
 
-- **どの ADR 集合が支配するかを先に決める。** ADR は2階層である（ADR-0001 決定12-14）。
+- **Decide first which set of ADRs governs.** ADRs have two tiers (ADR-0001 decisions 12-14).
 
   ```sh
   # root
@@ -178,9 +178,9 @@ make -s closed-loop-mark NAME=reviewStartedAt >/dev/null 2>&1 || true   # 窓に
   ls usecases/<use-case>/docs/adr/*.md 2>/dev/null
   ```
 
-  **配置そのものが所有範囲を表す**（決定14）ので、「どこに置かれているか」は読み飛ばす書式ではなく、
-  その決定が誰を拘束するかの宣言である。usecases/foo/ を触った変更は、root ADR と
-  usecases/foo/docs/adr/ の**両方**に拘束される。usecases/bar/docs/adr/ には拘束されない。
+  **The placement itself expresses the scope of ownership** (decision 14), so "where it sits" is not formatting to skip
+  over; it is the declaration of whom the decision binds. A change that touches usecases/foo/ is bound by **both** the
+  root ADRs and usecases/foo/docs/adr/. It is not bound by usecases/bar/docs/adr/.
 
 ## Step 2 — Fan-out Finders (different model, concurrent)
 
@@ -188,76 +188,78 @@ Spawn all finders concurrently (issue every `Agent` call in a single message). A
 from Core Idea — pass the Step 0 user-selected reviewer model to every `Agent` call via the `model`
 parameter.
 
-`doc-accuracy` のほかは `adversarial-reviewer` を使う（`agentType: "adversarial-reviewer"`、`label` は `find:<lens>`）。
-`doc-accuracy` は散文の主張を実物で確かめる専用の役 `doc-reviewer` を使う（`agentType: "doc-reviewer"`、`label` は `find:doc-accuracy`）。
-どちらにも Step 0 で選んだ reviewer のモデルを渡し、所見は同じく Step 3 の `review-verifier` を通す。
-`doc-accuracy` には、上の共通の中身に加えて、対象の文書の一覧と行の方針（diff の範囲なら変わった行を含む文、明示のパスなら
-文書の全体）と、照合に使う木（既定は作業ツリー、commit を名指すならその時点の木）を渡す。Step 2a の Codex にも同じ条件を渡す。
-対象の文書の一覧には英語の正本だけを入れ、日本語の訳（`*.ja.md`）は入れない —— 訳と正本の構造の一致は `make doc-pair-lint` が
-機械で見る（ADR-0701 決定7）。訳の文の意味のずれは、訳を変えた変更の中で `/canonicalize-doc` の読み合わせが持つ。
-**同じメッセージで Step 2a の Codex を background で起動する。**
+Every lens except `doc-accuracy` uses `adversarial-reviewer` (`agentType: "adversarial-reviewer"`, `label` is `find:<lens>`).
+`doc-accuracy` uses `doc-reviewer`, the dedicated role that checks prose claims against the real files (`agentType: "doc-reviewer"`, `label` is `find:doc-accuracy`).
+Pass both the reviewer model chosen in Step 0, and send their findings through the same Step 3 `review-verifier`.
+In addition to the common content, give `doc-accuracy` the list of target documents, the line policy (for a diff scope, the sentences
+that contain changed lines; for explicit paths, the whole document), and the tree to check against (the working tree by default; the
+tree at that commit when a commit is named). Give the Codex of Step 2a the same conditions.
+Put only the English canonicals in the list of target documents, not the Japanese translations (`*.ja.md`) — `make doc-pair-lint`
+checks mechanically that a translation's structure matches its canonical (ADR-0701 decision 7). Semantic drift in a translation's
+sentences is owned by the side-by-side reading of `/canonicalize-doc` within the change that altered the translation.
+**In the same message, start the Codex of Step 2a in the background.**
 
-| Finder | Tier | Run when | 見るもの |
+| Finder | Tier | Run when | What it looks at |
 | --- | --- | --- | --- |
-| `adr-conformance` | 1 | always | 変更が触れた領域を所有する ADR の決定に反していないか。**ADR を読まずに書けるなら、それはこのレンズの対象ではない** |
-| `adr-placement` | 1 | `docs/adr/**` または `usecases/*/docs/adr/**` を触れたとき | 決定が正しい階層に置かれているか、依存方向が root → use-case を保っているか |
-| `gate-discipline` | 2 | `scripts/**` / `.makefiles/**` / `.github/workflows/**` を触れたとき | 検査が**対象を持たないまま成功で返る**経路、握り潰した戻り値、黙って範囲を縮める分岐 |
-| `security` | 2 | always | 最小権限、資格情報の経路、秘密の露出、注入 |
-| `correctness` | 2 | always | 論理の誤り、境界、エラーの扱い |
-| `declaration-drift` | 3 | 宣言を触れたとき | 宣言を読む側がすべて追随しているか。版・パターン・許可リストの二重化 |
-| `doc-accuracy` | 3 | 文書（`**/README.md`・`docs/**`・`usecases/*/docs/**`。`.claude/**`・`.codex/**` を除く）を触れたとき | 変わった散文の主張が木と合っているか、検査手段の無い主張を足していないか（ADR-0701 決定12・13）。変わった宣言を読む側への波及は `declaration-drift` が見る。2つが同じ事実を返したら1件に畳み、`declaration-drift` の枠で書く |
+| `adr-conformance` | 1 | always | Whether the change violates a decision of the ADRs that own the areas it touches. **If it can be written without reading an ADR, it is not this lens's subject** |
+| `adr-placement` | 1 | When `docs/adr/**` or `usecases/*/docs/adr/**` is touched | Whether the decision sits at the right tier, and whether the dependency direction stays root → use-case |
+| `gate-discipline` | 2 | When `scripts/**` / `.makefiles/**` / `.github/workflows/**` is touched | Paths where a check **returns success with nothing to inspect**, swallowed return values, branches that silently narrow scope |
+| `security` | 2 | always | Least privilege, credential paths, secret exposure, injection |
+| `correctness` | 2 | always | Logic errors, boundaries, error handling |
+| `declaration-drift` | 3 | When a declaration is touched | Whether every reader of the declaration follows it. Duplicated versions, patterns and allowlists |
+| `doc-accuracy` | 3 | When documents (`**/README.md`, `docs/**`, `usecases/*/docs/**`; excluding `.claude/**` and `.codex/**`) are touched | Whether the changed prose claims match the tree, and whether the change adds claims with no means of checking (ADR-0701 decisions 12 and 13). The ripple to readers of a changed declaration is `declaration-drift`'s. When the two return the same fact, fold it into one and write it in `declaration-drift`'s frame |
 
-各プロンプトには必ず含める: レンズ名とその定義、base ref と変更ファイル一覧と diff、そして
-**その領域を所有する ADR へのポインタ**（`docs/adr/README.md` と、該当する ADR のパス）。
+Every prompt must include: the lens name and its definition, the base ref, the changed-file list and the diff, and
+**pointers to the ADRs that own the area** (`docs/adr/README.md` and the paths of the relevant ADRs).
 
-### `adr-placement` レンズの定義
+### `adr-placement` lens definition
 
-ADR-0001 の配置・所有権・依存方向・昇格を見る。**ADR の中身の是非ではなく、その決定が誰を拘束する
-ことになっているか**が主題である。
+It looks at ADR-0001's placement, ownership, dependency direction and promotion. **The subject is not whether the ADR's
+content is right, but whom the decision is set to bind.**
 
-- **配置**（決定12-14）—— repository-wide なら `docs/adr/`、特定ユースケースの内部実装に関する判断なら
-  `usecases/<use-case>/docs/adr/`。resource 単位の root ADR を新設していないか（決定16）。
-- **主語**（決定15）—— 主語が AWS resource になっていないか。「Security Group をどう作るか」ではなく
-  「当該ユースケースのネットワーク境界をどう保証するか」であるべき。
-- **依存方向**（決定17-19）—— **root ADR が特定ユースケースの実装詳細へ依存していないか。** 例示として
-  触れる場合も、その存在を前提とした記述になっていないか。これは `make adr-lint` の検査項目5が
-  `usecases/<use-case>/` そのもの、またはその配下の path への参照を機械的に見るが、**path を書かずに前提だけ持ち込む形は
-  機械では捕まらない** —— そこがこのレンズの取り分である。
-- **昇格**（決定20-22）—— 2つ以上のユースケースへ同じ原則が当たっているのに use-case ADR のままか。
-  逆に、「同じ resource を使っている」「実装が似ている」だけを根拠に root へ上げていないか（決定21）。
-  **昇格の判断そのものは停止点である**（`AGENTS.md`）—— finding として挙げ、勝手に決めない。
-- **何を ADR にしないか**（決定24-25）—— 守られなくても何も壊れない規定が ADR に入っていないか。
-  「その規定が破られたとき、何が壊れるか」を述べられるかで判定する。
+- **Placement** (decisions 12-14) — `docs/adr/` if repository-wide; `usecases/<use-case>/docs/adr/` if the judgment
+  concerns the internal implementation of a specific use case. Whether a per-resource root ADR has been newly created (decision 16).
+- **Subject** (decision 15) — whether the subject is an AWS resource. It should be "how the use case guarantees its
+  network boundary", not "how to build a Security Group".
+- **Dependency direction** (decisions 17-19) — **whether a root ADR depends on the implementation details of a specific
+  use case.** Even where it mentions one as an example, whether the text presumes its existence. Item 5 of `make adr-lint`
+  mechanically checks references to `usecases/<use-case>/` itself or to paths under it, but **a form that brings in only the premise without writing a path
+  is not caught by the machine** — that is this lens's share.
+- **Promotion** (decisions 20-22) — whether it stays a use-case ADR although the same principle applies to two or more use cases.
+  Conversely, whether it was raised to root only on the grounds that "it uses the same resource" or "the implementation is similar" (decision 21).
+  **The promotion judgment itself is a stop point** (`AGENTS.md`) — raise it as a finding; do not decide it yourself.
+- **What not to make an ADR** (decisions 24-25) — whether an ADR contains a rule whose breach breaks nothing.
+  Judge by whether you can state "what breaks when the rule is broken".
 
-### `gate-discipline` レンズの定義
+### `gate-discipline` lens definition
 
-このリポジトリの署名的な故障モードを見るレンズであり、他のリポジトリから持ち込んだものではない。
+This lens looks at this repository's signature failure mode; it was not brought in from another repository.
 
-> ゲートは *inspecting nothing and reporting a clean run* の方向へ壊れる。
+> Gates break toward *inspecting nothing and reporting a clean run*.
 
-具体的に探すもの:
+What to look for specifically:
 
-- 検査対象が 0 件のときに成功で返る経路（番兵が無い、または番兵を迂回できる）
-- 解釈できない入力を**取りこぼし**として扱う（エラーにしていない）
-- 戻り値のエラーを握り潰している
-- 抽出を伴う検査で、抽出件数を独立した経路と突き合わせていない
-- 検査の定義が2箇所にあり、片方だけが更新され得る
-- 抑止に理由と撤回条件が無い、または抑止の単位が広すぎる（規則やスキャナ単位）
+- A path that returns success when the check has 0 targets (no sentinel, or the sentinel can be bypassed)
+- Treating unparsable input as **silently dropped** (not as an error)
+- Swallowing returned errors
+- In a check that involves extraction, not reconciling the extracted count against an independent path
+- A check defined in two places, where only one of them can be updated
+- A suppression with no reason and no withdrawal condition, or a suppression unit that is too broad (per rule or per scanner)
 
 **No lens here audits the tests or the comments.** A finding that the change is untested belongs to
 `/test-review`, and one about a comment's content belongs to `/settle-comments`. If a lens surfaces
 either in passing, say so in the 補足 section as an observation and name the skill that owns it.
 
-## Step 2a — Codex reviewer（別の会社のモデル、並行）
+## Step 2a — Codex reviewer (a model from another company, concurrent)
 
-手順は `.claude/skills/impl-review/references/codex-reviewer.md`（差分と観点の渡し方、指摘の扱い、報告）と、そこが指す
-`.claude/skills/impl-review/references/codex-run.md`（木の取り出し、起動と時間切れ、片付け）に従う。Step 1 の差分も、そこで確定する
-head の SHA までで取る。このスキルが決めるのは次の3つだけである。
+Follow `.claude/skills/impl-review/references/codex-reviewer.md` (how to hand over the diff and the lenses, how to treat findings, the report) and the
+`.claude/skills/impl-review/references/codex-run.md` it points to (tree extraction, starting and timeout, cleanup). Cut the Step 1 diff at the head SHA
+fixed there too. This skill decides only these three things.
 
-- **差分の対象**: `.`（差分の全体）。
-- **観点として埋める節**: 本書の `## Step 2 —` で始まる節（finder の表と、各レンズの定義）。表の
-  「Run when」の列も渡す —— 当たらない区分のレンズは Codex にも見させない。
-- **失敗の筋書き**: 「どの入力・状態で何が起きるか」。
+- **Diff target**: `.` (the whole diff).
+- **Sections embedded as lenses**: the section of this document whose heading starts with `## Step 2 —` (the finder table and
+  each lens definition). Hand over the table's "Run when" column too — Codex does not look at lenses for areas that do not apply either.
+- **Failure scenario**: "with which input or state, what happens".
 
 ## Step 3 — Adversarial Verify
 
@@ -269,29 +271,29 @@ an architecture violation and as a type-design suggestion, and shipping both dou
 - Keep **CONFIRMED** and **PLAUSIBLE** findings. Drop **REFUTED** (but keep a count for the report).
 - For a critical/high finding where a single verdict feels shaky, spawn 2–3 verifiers and go by majority — diversity beats one opinion on the findings that matter.
 
-## Step 4 — Mechanical Verification（ゲートを実際に走らせる）
+## Step 4 — Mechanical Verification (actually run the gates)
 
-**レンズの報告より、決定的な検査の出力が上位に立つ。** 触れた区分に対応するゲートを実際に走らせ、
-その結果を報告へ載せる。走らせずに「通るはず」と書かない。
+**Deterministic check output outranks the lenses' reports.** Actually run the gates that match the areas touched, and
+put their results in the report. Never write "it should pass" without running them.
 
-| 触れた区分 | 走らせるもの |
+| Area touched | What to run |
 | --- | --- |
 | `scripts/**` | `make ai-go-test` / `make ai-go-lint` / `make ai-go-fmt-check` / `make ai-test-mapping` / `make ai-cover-gate` |
 | `docs/adr/**` / `usecases/*/docs/adr/**` | `make ai-adr-lint` |
 | `.github/**` | `make ai-actions-lint` / `make ai-zizmor` / `make ai-egress-check` / `make ai-pin-actions-check` / `make ai-pin-images-check` / `make ai-pin-runners-check` |
 | `.github/settings/**` | `make ai-required-check-lint` |
 | `docker/**` | `make ai-docker-lint` / `make ai-trivy-config` |
-| `*.md` | `make ai-md-lint`。`.claude/skills/**` なら `make ai-skill-lint` も |
+| `*.md` | `make ai-md-lint`; also `make ai-skill-lint` for `.claude/skills/**` |
 | `usecases/**` / `modules/**` | `make ai-ref-record-lint` |
 | `usecases/**` / `modules/**` / `env/**` / `*.tf` | `make ai-tf-fmt-check` / `make ai-tf-validate` / `make ai-tf-test` / `make ai-tf-lint` / `make ai-trivy-config` / `make ai-checkov` / `make ai-kics` / `make ai-semgrep` / `make ai-tf-policy` |
-| `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate`（本走査の前に canary を走らせる）/ `make ai-tf-policy` |
+| `.makefiles/terraform/**` / `scripts/terraform/tf-gates/**` / `scripts/terraform/tf-policy/**` | `make ai-tf-validate` (run the canary before the main sweep) / `make ai-tf-policy` |
 
-**走らせる前に `make help` で対象が実在するか確かめる**（表の `ai-` を外した名前で照らす）。 この表は現時点の配線であり、`make` が
-持っていないターゲットを走らせたつもりで報告しない。何が未配線かは `AGENTS.md` *現在の配線状態* が持つ
-—— 無いものを「通った」と書くのが、このスキルが最も避けるべき報告である。
+**Before running, confirm with `make help` that each target exists** (match the name with `ai-` removed). This table is the
+current wiring; do not report having run a target that `make` does not have. What is not wired is owned by `AGENTS.md` *Current wiring state*
+— writing "passed" for something that does not exist is the report this skill must avoid most.
 
-**結果はそれ自身が報告したとおりに載せる。** 行や件数を落とすフィルタ越しに報告しない。
-ゲートが落ちた場合、その出力はレンズの findings より先に置く。
+**Report results exactly as they themselves reported.** Do not report through a filter that drops lines or counts.
+When a gate fails, put its output before the lenses' findings.
 
 ## Step 5 — Synthesize Report (Japanese)
 
@@ -401,14 +403,14 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - ✅ Run finders concurrently (one message, multiple `Agent` calls) — `adversarial-reviewer` for every lens except `doc-accuracy`, which runs on `doc-reviewer` — and launch the Codex reviewer (Step 2a) in the same message.
 - ✅ Count findings by origin (Claude のレンズ / Codex / 両方), and state on the `Codex:` line which model ran and why — or why it did not run.
 - ✅ Independently verify every finding before reporting; drop REFUTED.
-- ✅ 触れた区分に対応するゲートを実際に走らせ、その出力を**それ自身が報告したとおりに**載せる。落ちたゲートは findings より先に置く。
+- ✅ Actually run the gates that match the areas touched, and put their output in **exactly as they themselves reported**. Put failed gates before the findings.
 - ✅ State on the `未監査の観点:` line of every report that the tests and the comment stock were not audited here.
 - ✅ By default, post the CONFIRMED + PLAUSIBLE findings to the branch's PR as inline review comments (Step 6); suppress with `--no-comment` or when no open PR exists.
 - ✅ Confirm once before posting to the PR (outward action); anchor each comment to its `path:line`, fold off-diff findings into the review summary.
 - ❌ Post REFUTED findings, or use `REQUEST_CHANGES` / `APPROVE` — the posted review is advisory `COMMENT` only.
 - ❌ Mutate source at all — every lens reports, the user fixes.
 - ❌ Grow a lens that audits the tests or the comments, or invoke `/test-review` or `/settle-comments` from here.
-- ❌ ゲートを走らせずに「通るはず」と書く、またはゲートの判定を行や件数を落とすフィルタ越しに報告する。
+- ❌ Write "it should pass" without running a gate, or report a gate's verdict through a filter that drops lines or counts.
 - ❌ Order the report by severity alone, report one fact as two findings from two tiers, let a lower-tier lens raise a higher finding's severity, or silently reorder the tiers when a lower finding looks critical — present both and ask.
 - ❌ Let a reviewer run on the same model as the implementer.
 - ❌ Adopt a Codex finding without `review-verifier`, show Codex a tree that contains `tmp/`, or drop a failed / timed-out Codex run silently.
@@ -419,10 +421,10 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - [ ] Scope confirmed via `AskUserQuestion`; base ref resolved.
 - [ ] Reviewer model selected in Step 0 and verified ≠ implementer model (warn + confirm if same).
 - [ ] Codex model recommended from the change with a reason (or taken from `--codex-model`); Step 2a run on a tree taken out by `git archive` (no `.git`, no `tmp/`) that was removed afterwards — or its absence / failure reported.
-- [ ] Finders fanned out concurrently via `adversarial-reviewer`（触れた区分に応じて `gate-discipline` / `declaration-drift` を含める）と、文書を触れたときの `doc-reviewer`（`doc-accuracy`）— no test lens, no comment lens.
+- [ ] Finders fanned out concurrently via `adversarial-reviewer` (including `gate-discipline` / `declaration-drift` according to the areas touched) and, when documents were touched, `doc-reviewer` (`doc-accuracy`) — no test lens, no comment lens.
 - [ ] Duplicate facts folded into the higher tier; report ordered by tier then severity; lower-tier findings waiting on a higher one marked `保留`.
 - [ ] Every finding independently verified — Codex's included; REFUTED dropped (count kept, by origin).
-- [ ] 触れた区分のゲートを実際に走らせ、その出力を報告へ載せた（落ちたゲートは findings より先）。
+- [ ] Actually ran the gates of the areas touched and put their output in the report (failed gates before the findings).
 - [ ] No other skill invoked from this run.
-- [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, 実行したゲートと走らせなかったゲートを明記, `未監査の観点:` line present.
+- [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, gates run and gates not run stated explicitly, `未監査の観点:` line present.
 - [ ] Unless `--no-comment` / no PR: confirmed once, then posted CONFIRMED + PLAUSIBLE as inline PR comments (off-diff → summary body); REFUTED excluded; `event: COMMENT`.

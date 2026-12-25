@@ -31,29 +31,48 @@ func (s *ssot) checkEndpoints(repo string, ran map[string]egressdecl.RootRuns) e
 	used := map[string]bool{}
 	called := map[string]bool{}
 	for _, name := range s.Roots() {
-		jobs := s.RootJobs(name)
-		if len(jobs) == 0 {
-			return xerrors.Wrap(errRootNoJobs, name)
-		}
-		runners := slices.DeleteFunc(jobs, func(key string) bool { return !ran[key][name] })
-		if len(runners) == 0 {
-			return xerrors.Wrap(errRootNoTerraform, name)
-		}
-		hosts, err := s.RootHosts(repo, name)
-		if err != nil {
+		if err := s.checkRootEndpoints(repo, name, ran, used, called); err != nil {
 			return err
 		}
-		for _, prefix := range slices.Sorted(maps.Keys(hosts)) {
-			used[prefix] = true
-			if err := s.requireHosts(runners, hosts[prefix]); err != nil {
-				return xerrors.Wrap(err, fmt.Sprintf("root %s: %s", name, prefix))
-			}
-			for _, h := range hosts[prefix] {
-				called[prefix+" "+h] = true
-			}
+	}
+	if err := s.requireHostsPlaced(used, called); err != nil {
+		return err
+	}
+	if err := s.requireTypesUsed(used); err != nil {
+		return err
+	}
+	return s.requireRoots(ran)
+}
+
+// checkRootEndpoints は root name で型が呼ぶ宛先が、その root で Terraform を実行するジョブの許可リストにあることを確かめ、
+// 突き合わせた type の接頭辞を used へ、「接頭辞 宛先」を called へ書き足す。
+func (s *ssot) checkRootEndpoints(repo, name string, ran map[string]egressdecl.RootRuns, used, called map[string]bool) error {
+	jobs := s.RootJobs(name)
+	if len(jobs) == 0 {
+		return xerrors.Wrap(errRootNoJobs, name)
+	}
+	runners := slices.DeleteFunc(jobs, func(key string) bool { return !ran[key][name] })
+	if len(runners) == 0 {
+		return xerrors.Wrap(errRootNoTerraform, name)
+	}
+	hosts, err := s.RootHosts(repo, name)
+	if err != nil {
+		return err
+	}
+	for _, prefix := range slices.Sorted(maps.Keys(hosts)) {
+		used[prefix] = true
+		if err := s.requireHosts(runners, hosts[prefix]); err != nil {
+			return xerrors.Wrap(err, fmt.Sprintf("root %s: %s", name, prefix))
+		}
+		for _, h := range hosts[prefix] {
+			called[prefix+" "+h] = true
 		}
 	}
-	// どの root も呼ばない宛先を、許可リストに残さない。
+	return nil
+}
+
+// requireHostsPlaced は、どれかの root が使う type の宛先のうち、どの root も呼ばないものが SSOT に残っていないことを見る。
+func (s *ssot) requireHostsPlaced(used, called map[string]bool) error {
 	for _, name := range s.Types() {
 		for _, h := range s.TypeHosts(name) {
 			if used[name] && !called[name+" "+h] {
@@ -61,6 +80,11 @@ func (s *ssot) checkEndpoints(repo string, ran map[string]egressdecl.RootRuns) e
 			}
 		}
 	}
+	return nil
+}
+
+// requireTypesUsed は、SSOT の type がどれも used に在る（どれかの root の型に当たる）ことを見る。
+func (s *ssot) requireTypesUsed(used map[string]bool) error {
 	var orphans []string
 	for _, name := range s.Types() {
 		if !used[name] {
@@ -70,7 +94,7 @@ func (s *ssot) checkEndpoints(repo string, ran map[string]egressdecl.RootRuns) e
 	if len(orphans) > 0 {
 		return xerrors.Wrap(errTypeOrphan, strings.Join(orphans, ", ")+"（"+ssotFile+" の該当エントリを削除してください）")
 	}
-	return s.requireRoots(ran)
+	return nil
 }
 
 // requireRoots は、いずれかの type の宛先を許すジョブが、どれかの root に名指されていることを見る。

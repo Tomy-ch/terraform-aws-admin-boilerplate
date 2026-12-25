@@ -34,7 +34,7 @@ CI が持ち、並行の worker が1つずつ同じ判定を計算し直すこ�
   あなたは渡された文書の散文を判定するのであって、層を掃かない。
 - **コードコメント** —— `comment-reviewer`（`settle-comments` が起動する）。コメントには How と経緯の厳しい制限が
   あるが、文書は Why と How を書いてよい。
-- **`公式実装の参照` の節の中身と公式との一致** —— `interpretation-audit`（ADR-0206 決定12・13）。
+- **`Official implementation reference` の節の中身と公式との一致** —— `interpretation-audit`（ADR-0206 決定12・13）。
 
 ## 入力
 
