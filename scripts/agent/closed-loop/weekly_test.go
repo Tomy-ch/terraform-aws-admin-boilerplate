@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,18 +18,25 @@ var weeklyConfig = closedloop.Config{Rules: []closedloop.Rule{
 	{Signal: "interrupts", Min: 1, Label: "feedback/ai-misread"},
 }}
 
-// issueJSON は、gh issue list の1件を組みます。closed が負なら閉じていない。日は t0 からの日数。
+// issueJSON は、gh issue list の1件を組みます。closed が負なら閉じていない。閉じた理由は完了。日は t0 からの日数。
 func issueJSON(n, created, closed int, labels ...string) map[string]any {
 	ls := make([]map[string]string, len(labels))
 	for i, l := range labels {
 		ls[i] = map[string]string{"name": l}
 	}
-	m := map[string]any{"number": n, "state": "OPEN", "createdAt": t0.AddDate(0, 0, created).Format(time.RFC3339), "labels": ls, "closedAt": nil}
+	m := map[string]any{"number": n, "state": "OPEN", "createdAt": t0.AddDate(0, 0, created).Format(time.RFC3339), "labels": ls, "closedAt": nil, "stateReason": ""}
 	if closed >= 0 {
 		m["state"] = "CLOSED"
+		m["stateReason"] = reasonCompleted
 		m["closedAt"] = t0.AddDate(0, 0, closed).Format(time.RFC3339)
 	}
 	return m
+}
+
+// closedAs は、issue の閉じた理由を reason に替えます。
+func closedAs(reason string, issue map[string]any) map[string]any {
+	issue["stateReason"] = reason
+	return issue
 }
 
 func listOf(t *testing.T, items ...map[string]any) string {
@@ -53,11 +61,12 @@ func Test_weekly(t *testing.T) {
 		f.list = listOf(t, issueJSON(1, 0, 1, "feedback", "feedback/tooling"), issueJSON(2, 5, -1, "feedback", "feedback/tooling"))
 		var out bytes.Buffer
 		require.NoError(t, weekly(f.run, weeklyConfig, t0.AddDate(0, 0, 30), &out))
-		assert.Contains(t, out.String(), "| feedback/tooling | 1 | 2 | 1 | 1 | 0 |")
+		assert.Contains(t, out.String(), "| feedback/tooling | 1 | 2 | 1 | 1 | 0 | 0 |")
 		for _, c := range f.calls {
 			if c[0] == "gh" {
 				assert.Equal(t, []string{"issue", "list"}, c[1:3], "gh は issue list だけ")
 				assert.Equal(t, "github.com/someone/downstream", flagValue(c, "--repo"))
+				assert.Contains(t, strings.Split(flagValue(c, "--json"), ","), "stateReason")
 			}
 		}
 	})
@@ -80,6 +89,16 @@ func Test_weekly(t *testing.T) {
 		f = newFake()
 		f.list = "null"
 		require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &bytes.Buffer{}), errWeekly, "null は0件と区別する")
+	})
+	t.Run("閉じた理由が知らない値か空の Issue があれば、何も出さずに errWeekly", func(t *testing.T) {
+		t.Parallel()
+		for _, reason := range []string{"", "completed", "SOMETHING_NEW"} {
+			f := newFake()
+			f.list = listOf(t, issueJSON(1, 0, -1, "feedback"), closedAs(reason, issueJSON(2, 0, 1, "feedback")))
+			var out bytes.Buffer
+			require.ErrorIs(t, weekly(f.run, weeklyConfig, t0, &out), errWeekly, reason)
+			assert.Empty(t, out.String(), reason)
+		}
 	})
 	t.Run("上限の1つ手前は集計し、上限に達したら何も出さずに errWeekly", func(t *testing.T) {
 		t.Parallel()
@@ -119,6 +138,24 @@ func Test_aggregate(t *testing.T) {
 		rows := aggregate(issues, t0.AddDate(0, 0, 30))
 		require.Len(t, rows, 1)
 		assert.Equal(t, categoryRow{name: "feedback/tooling", total: 2, measured: 2, recurred: 1}, rows[0])
+	})
+	for _, reason := range []string{reasonNotPlanned, reasonDuplicate} {
+		t.Run("完了でない理由で閉じた Issue は、測った close・再発・待ちに入れない: "+reason, func(t *testing.T) {
+			t.Parallel()
+			rows := aggregate(parseIssues(t,
+				closedAs(reason, issueJSON(1, -5, 0, "feedback", "feedback/tooling")),
+				closedAs(reason, issueJSON(2, 1, 29, "feedback", "feedback/tooling")),
+			), t0.AddDate(0, 0, 30))
+			assert.Equal(t, []categoryRow{{name: "feedback/tooling", total: 2, dropped: 2}}, rows)
+		})
+	}
+	t.Run("完了で閉じた後に作られた Issue は、重複で閉じられていても再発に数える", func(t *testing.T) {
+		t.Parallel()
+		rows := aggregate(parseIssues(t,
+			issueJSON(1, -5, 0, "feedback", "feedback/tooling"),
+			closedAs(reasonDuplicate, issueJSON(2, 1, 2, "feedback", "feedback/tooling")),
+		), t0.AddDate(0, 0, 30))
+		assert.Equal(t, []categoryRow{{name: "feedback/tooling", total: 2, measured: 1, recurred: 1, dropped: 1}}, rows)
 	})
 	t.Run("14日ちょうどに作られた Issue は再発で、それを過ぎたら再発でない", func(t *testing.T) {
 		t.Parallel()
@@ -160,12 +197,12 @@ func Test_fold(t *testing.T) {
 		t.Parallel()
 		rows := fold([]categoryRow{
 			{name: "feedback/tooling", open: 1, total: 1},
-			{name: "feedback/x /home/user | a", total: 2, measured: 1},
-			{name: "feedback/other", open: 1, total: 1, waiting: 1},
+			{name: "feedback/x /home/user | a", total: 2, measured: 1, dropped: 1},
+			{name: "feedback/other", open: 1, total: 1, waiting: 1, dropped: 2},
 			{name: uncategorized, total: 1},
 		}, weeklyConfig)
 		assert.Equal(t, []categoryRow{
-			{name: unknownCategory, open: 1, total: 3, measured: 1, waiting: 1},
+			{name: unknownCategory, open: 1, total: 3, measured: 1, waiting: 1, dropped: 3},
 			{name: "feedback/tooling", open: 1, total: 1},
 			{name: uncategorized, total: 1},
 		}, rows)
@@ -188,8 +225,8 @@ func Test_fold(t *testing.T) {
 
 func Test_renderWeekly(t *testing.T) {
 	t.Parallel()
-	out := renderWeekly([]categoryRow{{name: "feedback/ci", open: 1, total: 3, measured: 2, recurred: 1, waiting: 1}})
-	assert.Contains(t, out, "| feedback/ci | 1 | 3 | 2 | 1 | 1 |\n")
+	out := renderWeekly([]categoryRow{{name: "feedback/ci", open: 1, total: 3, measured: 2, recurred: 1, waiting: 4, dropped: 5}})
+	assert.Contains(t, out, "| 分類 | 未解決 | 合計 | 測った close | 14日以内に再発 | 測り直し待ち | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- |\n| feedback/ci | 1 | 3 | 2 | 1 | 4 | 5 |\n")
 	assert.Contains(t, renderWeekly(nil), "0件")
 }
 
@@ -202,4 +239,30 @@ func Test_sortRows(t *testing.T) {
 		names = append(names, r.name)
 	}
 	assert.Equal(t, []string{"d", "c", "a", "b"}, names, "未解決・合計の多い順、同じなら名前の順")
+}
+
+func Test_checkReasons(t *testing.T) {
+	t.Parallel()
+	closed := t0
+	for name, c := range map[string]struct {
+		is feedbackIssue
+		ok bool
+	}{
+		"開いている Issue は理由を見ない": {feedbackIssue{State: "OPEN", StateReason: "REOPENED"}, true},
+		"完了":     {feedbackIssue{State: "CLOSED", StateReason: reasonCompleted, ClosedAt: &closed}, true},
+		"対応しない":  {feedbackIssue{State: "CLOSED", StateReason: reasonNotPlanned, ClosedAt: &closed}, true},
+		"重複":     {feedbackIssue{State: "CLOSED", StateReason: reasonDuplicate, ClosedAt: &closed}, true},
+		"知らない理由": {feedbackIssue{State: "CLOSED", StateReason: "X", ClosedAt: &closed}, false},
+		"閉じた時刻の無い閉じた Issue": {feedbackIssue{State: "CLOSED", StateReason: reasonCompleted}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := checkReasons([]feedbackIssue{c.is})
+			if c.ok {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, errWeekly)
+		})
+	}
 }

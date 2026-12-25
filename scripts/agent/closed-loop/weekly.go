@@ -29,17 +29,26 @@ const (
 var errWeekly = xerrors.New("feedback の Issue を読み切れません")
 
 type feedbackIssue struct {
-	Number    int        `json:"number"`
-	State     string     `json:"state"`
-	CreatedAt time.Time  `json:"createdAt"`
-	ClosedAt  *time.Time `json:"closedAt"`
-	Labels    []struct {
+	Number      int        `json:"number"`
+	State       string     `json:"state"`
+	StateReason string     `json:"stateReason"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	ClosedAt    *time.Time `json:"closedAt"`
+	Labels      []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
 }
 
-// categoryRow は、1つの分類の集計です。measured は閉じてから remeasureAfter が経った close の数、recurred はそのうち
-// remeasureAfter の間に同じ分類の Issue が新しく作られた close の数、waiting はまだ remeasureAfter が経たない close の数。
+// Issue を閉じた理由（gh の stateReason）。直して閉じたのは reasonCompleted だけです。
+const (
+	reasonCompleted  = "COMPLETED"
+	reasonNotPlanned = "NOT_PLANNED"
+	reasonDuplicate  = "DUPLICATE"
+)
+
+// categoryRow は、1つの分類の集計です。measured は完了で閉じてから remeasureAfter が経った close の数、recurred はそのうち
+// remeasureAfter の間に同じ分類の Issue が新しく作られた close の数、waiting は完了で閉じてまだ remeasureAfter が経たない
+// close の数、dropped は完了のほかの理由で閉じた Issue の数。
 type categoryRow struct {
 	name     string
 	open     int
@@ -47,6 +56,7 @@ type categoryRow struct {
 	measured int
 	recurred int
 	waiting  int
+	dropped  int
 }
 
 // weekly は、origin の feedback の Issue を分類ごとに集計し、Markdown の表を out へ出します。Issue を読むだけで、
@@ -57,7 +67,7 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 		return err
 	}
 	data, err := run(nil, "gh", "issue", "list", "--repo", ghRepo(repo), "--label", closedloop.BaseLabel, "--state", "all",
-		"--limit", strconv.Itoa(issueLimit), "--json", "number,state,createdAt,closedAt,labels")
+		"--limit", strconv.Itoa(issueLimit), "--json", "number,state,stateReason,createdAt,closedAt,labels")
 	if err != nil {
 		return xerrors.Wrap(errWeekly, "gh issue list が失敗しました")
 	}
@@ -68,7 +78,24 @@ func weekly(run runFunc, cfg closedloop.Config, now time.Time, out io.Writer) er
 	if len(issues) >= issueLimit {
 		return xerrors.Wrapf(errWeekly, "上限の %d 件に達しました", issueLimit)
 	}
+	if err := checkReasons(issues); err != nil {
+		return err
+	}
 	fmt.Fprint(out, renderWeekly(fold(aggregate(issues, now), cfg)))
+	return nil
+}
+
+// checkReasons は、閉じた Issue がどれも、知っている理由と閉じた時刻を持つことを確かめます。知らない理由を黙ってどちらかの列に
+// 数えない。
+func checkReasons(issues []feedbackIssue) error {
+	for _, is := range issues {
+		if is.State == "OPEN" {
+			continue
+		}
+		if is.ClosedAt == nil || !slices.Contains([]string{reasonCompleted, reasonNotPlanned, reasonDuplicate}, is.StateReason) {
+			return xerrors.Wrapf(errWeekly, "#%d の閉じた理由か時刻が分かりません", is.Number)
+		}
+	}
 	return nil
 }
 
@@ -90,15 +117,17 @@ func aggregate(issues []feedbackIssue, now time.Time) []categoryRow {
 	return rows
 }
 
-// categoryRowFor は、分類 name の Issue の list を1行に数えます。閉じてから remeasureAfter が過ぎた close を測り、その間に
-// 同じ分類の Issue が作られていれば再発とする。まだ過ぎていない close は待ちとして数える。
+// categoryRowFor は、分類 name の Issue の list を1行に数えます。測るのは完了で閉じた close だけ。再発の側は、閉じた理由に
+// よらず、作られた Issue をすべて見る。
 func categoryRowFor(name string, list []feedbackIssue, now time.Time) categoryRow {
 	r := categoryRow{name: name, total: len(list)}
 	for _, is := range list {
 		if is.State == "OPEN" {
 			r.open++
+			continue
 		}
-		if is.ClosedAt == nil {
+		if is.StateReason != reasonCompleted {
+			r.dropped++
 			continue
 		}
 		end := is.ClosedAt.Add(remeasureAfter)
@@ -132,6 +161,7 @@ func fold(rows []categoryRow, cfg closedloop.Config) []categoryRow {
 		unknown.measured += r.measured
 		unknown.recurred += r.recurred
 		unknown.waiting += r.waiting
+		unknown.dropped += r.dropped
 	}
 	if unknown.total > 0 {
 		out = append(out, unknown)
@@ -174,10 +204,10 @@ func renderWeekly(rows []categoryRow) string {
 		b.WriteString("feedback の Issue は0件です。\n")
 		return b.String()
 	}
-	b.WriteString("閉じてから14日が経った close について、その14日の間に同じ分類の Issue が作られたかを数えます。\n\n")
-	b.WriteString("| 分類 | 未解決 | 合計 | 測った close | 14日以内に再発 | 測り直し待ち |\n| --- | --- | --- | --- | --- | --- |\n")
+	b.WriteString("完了で閉じてから14日が経った close について、その14日の間に同じ分類の Issue が作られたかを数えます。\n\n")
+	b.WriteString("| 分類 | 未解決 | 合計 | 測った close | 14日以内に再発 | 測り直し待ち | 対応せずに閉じた |\n| --- | --- | --- | --- | --- | --- | --- |\n")
 	for _, r := range rows {
-		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d |\n", r.name, r.open, r.total, r.measured, r.recurred, r.waiting)
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %d | %d | %d |\n", r.name, r.open, r.total, r.measured, r.recurred, r.waiting, r.dropped)
 	}
 	return b.String()
 }

@@ -120,10 +120,10 @@ func Test_categoryRowFor(t *testing.T) {
 		list := []feedbackIssue{
 			{Number: 1, State: "OPEN", CreatedAt: *at(40)},
 			// 30日前に閉じ、その14日の間（25日前）に同じ分類の Issue が作られた: 測って再発。
-			{Number: 2, State: "CLOSED", CreatedAt: *at(35), ClosedAt: at(30)},
-			{Number: 3, State: "CLOSED", CreatedAt: *at(25), ClosedAt: at(24)},
+			{Number: 2, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(35), ClosedAt: at(30)},
+			{Number: 3, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(25), ClosedAt: at(24)},
 			// 5日前に閉じた: まだ待ち。作られたのは #3 の close の14日の後なので、#3 の再発に数えない。
-			{Number: 4, State: "CLOSED", CreatedAt: *at(9), ClosedAt: at(5)},
+			{Number: 4, State: "CLOSED", StateReason: reasonCompleted, CreatedAt: *at(9), ClosedAt: at(5)},
 		}
 		r := categoryRowFor("bug", list, now)
 		assert.Equal(t, categoryRow{name: "bug", total: 4, open: 1, measured: 2, recurred: 1, waiting: 1}, r)
