@@ -48,32 +48,7 @@ func collectBucketSiblings(m driftStateModule) bucketSiblings {
 	var walk func(m driftStateModule)
 	walk = func(m driftStateModule) {
 		for _, r := range m.Resources {
-			if r.Mode != "managed" {
-				continue
-			}
-			name, _ := r.Values["bucket"].(string)
-			k := bucketKey{Module: m.Address, Bucket: name}
-			switch r.Type {
-			case bucketType:
-				if name == "" {
-					out.Broken[m.Address] = true
-
-					continue
-				}
-				out.Buckets[k]++
-			case bucketPolicyType, bucketEncryptionType:
-				if name == "" || r.Address == "" {
-					out.Broken[m.Address] = true
-
-					continue
-				}
-				s := bucketSibling{Address: r.Address, Values: r.Values}
-				if r.Type == bucketPolicyType {
-					out.Policy[k] = append(out.Policy[k], s)
-				} else {
-					out.Encryption[k] = append(out.Encryption[k], s)
-				}
-			}
+			out.add(m.Address, r)
 		}
 		for _, c := range m.ChildModules {
 			walk(c)
@@ -82,6 +57,37 @@ func collectBucketSiblings(m driftStateModule) bucketSiblings {
 	walk(m)
 
 	return out
+}
+
+// add は、module の address が module の管理下の resource r が、バケットか写しの元なら集合へ足します。bucket 名か
+// 写しの元の address を読めなければ、module を Broken にする。
+func (b bucketSiblings) add(module string, r driftStateResource) {
+	if r.Mode != "managed" {
+		return
+	}
+	name, _ := r.Values["bucket"].(string)
+	k := bucketKey{Module: module, Bucket: name}
+	switch r.Type {
+	case bucketType:
+		if name == "" {
+			b.Broken[module] = true
+
+			return
+		}
+		b.Buckets[k]++
+	case bucketPolicyType, bucketEncryptionType:
+		if name == "" || r.Address == "" {
+			b.Broken[module] = true
+
+			return
+		}
+		s := bucketSibling{Address: r.Address, Values: r.Values}
+		if r.Type == bucketPolicyType {
+			b.Policy[k] = append(b.Policy[k], s)
+		} else {
+			b.Encryption[k] = append(b.Encryption[k], s)
+		}
+	}
 }
 
 // plannedActions は、plan の resource_changes の address ごとの actions を "+" で繋いだものです。同じ address が2度
@@ -133,22 +139,21 @@ func bucketCopyStale(r resourceDrift, attrs []string, sib bucketSiblings, planne
 	if planned[policy.Address] != "no-op" || planned[encryption.Address] != "no-op" {
 		return false
 	}
-	for _, a := range attrs {
-		switch a {
-		case bucketPolicyAttr:
-			if !policyCopyMatches(after[a], policy) {
-				return false
-			}
-		case bucketEncryptionAttr:
-			if !encryptionCopyMatches(after[a], encryption) {
-				return false
-			}
-		default:
-			return false
-		}
+
+	return !slices.ContainsFunc(attrs, func(a string) bool { return !bucketAttrStale(a, after[a], policy, encryption) })
+}
+
+// bucketAttrStale は、バケットの属性 a の refresh した値 copied が、対応する写しの元（policy か encryption）の写しの古さかを
+// 返します（bucketCopyStale）。a が policy と server_side_encryption_configuration でなければ偽です。
+func bucketAttrStale(a string, copied any, policy, encryption bucketSibling) bool {
+	switch a {
+	case bucketPolicyAttr:
+		return policyCopyMatches(copied, policy)
+	case bucketEncryptionAttr:
+		return encryptionCopyMatches(copied, encryption)
 	}
 
-	return true
+	return false
 }
 
 // policyCopyMatches は、バケットの policy の写し copied が、bucket policy の本文と JSON の値として一致するかを返します。

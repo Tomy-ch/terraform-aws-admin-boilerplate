@@ -475,24 +475,9 @@ func allowedRegions(src []byte, partition, region string) ([]string, error) {
 		if b.Type != "output" || len(b.Labels) != 1 || b.Labels[0] != "by_partition" {
 			continue
 		}
-		value, ok := b.Body.Attributes["value"]
-		if !ok {
-			return nil, xerrors.Wrap(errRegionSet, "value がありません")
-		}
-		obj, ok := value.Expr.(*hclsyntax.ObjectConsExpr)
-		if !ok {
-			return nil, xerrors.Wrap(errRegionSet, "object ではありません")
-		}
-		// 読めない key を、対象の partition の key が無いこと（region だけに落とす）と取り違えない。
-		var found hclsyntax.Expression
-		for _, item := range obj.Items {
-			key, diags := item.KeyExpr.Value(nil)
-			if diags.HasErrors() || key.Type() != cty.String || key.IsNull() {
-				return nil, xerrors.Wrap(errRegionSet, "partition の key が文字列の literal ではありません")
-			}
-			if key.AsString() == partition && found == nil {
-				found = item.ValueExpr
-			}
+		found, err := partitionValue(b, partition)
+		if err != nil {
+			return nil, err
 		}
 		if found != nil {
 			return regionLiterals(found)
@@ -502,6 +487,32 @@ func allowedRegions(src []byte, partition, region string) ([]string, error) {
 	}
 
 	return nil, xerrors.Wrap(errRegionSet, "output by_partition がありません")
+}
+
+// partitionValue は、output の block b の value の object から、partition の key の最初の値の式を返します。key が無ければ
+// nil です。value が無いか object でないか、文字列の literal でない key を含めば errRegionSet。
+func partitionValue(b *hclsyntax.Block, partition string) (hclsyntax.Expression, error) {
+	value, ok := b.Body.Attributes["value"]
+	if !ok {
+		return nil, xerrors.Wrap(errRegionSet, "value がありません")
+	}
+	obj, ok := value.Expr.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return nil, xerrors.Wrap(errRegionSet, "object ではありません")
+	}
+	// 読めない key を、対象の partition の key が無いこと（region だけに落とす）と取り違えない。
+	var found hclsyntax.Expression
+	for _, item := range obj.Items {
+		key, diags := item.KeyExpr.Value(nil)
+		if diags.HasErrors() || key.Type() != cty.String || key.IsNull() {
+			return nil, xerrors.Wrap(errRegionSet, "partition の key が文字列の literal ではありません")
+		}
+		if key.AsString() == partition && found == nil {
+			found = item.ValueExpr
+		}
+	}
+
+	return found, nil
 }
 
 func regionLiterals(expr hclsyntax.Expression) ([]string, error) {

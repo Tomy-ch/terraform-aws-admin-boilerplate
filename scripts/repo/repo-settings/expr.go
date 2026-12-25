@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -35,6 +36,8 @@ var (
 	exprIdent  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*`)
 	// exprPuncts は長いものを先に置く。`!=` を `!` と `=` に、`<=` を `<` と `=` に分けない。
 	exprPuncts = []string{"==", "!=", "<=", ">=", "&&", "||", "<", ">", "!", "(", ")", "[", "]", ".", ",", "*"}
+	// exprKeywords は、識別子の形のうち tokKeyword と読む語（小文字）。
+	exprKeywords = []string{"true", "false", "null"}
 )
 
 // lexExpr は、式の本文（`${{ }}` を外したもの）を字句の列にします。文字列リテラルは `'` で囲み、`'` を2つ重ねて
@@ -47,25 +50,12 @@ func lexExpr(src string) ([]exprToken, error) {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
 			i++
 		case c == '\'':
-			var b strings.Builder
-			j := i + 1
-			for {
-				if j >= len(src) {
-					return nil, xerrors.Wrapf(errExpression, "%d 文字目からの文字列リテラルが閉じていません", i+1)
-				}
-				if src[j] == '\'' {
-					if j+1 < len(src) && src[j+1] == '\'' {
-						b.WriteByte('\'')
-						j += 2
-						continue
-					}
-					break
-				}
-				b.WriteByte(src[j])
-				j++
+			t, err := lexString(src, i)
+			if err != nil {
+				return nil, err
 			}
-			out = append(out, exprToken{kind: tokString, text: b.String(), start: i, end: j + 1})
-			i = j + 1
+			out = append(out, t)
+			i = t.end
 		case exprNumber.MatchString(src[i:]):
 			m := exprNumber.FindString(src[i:])
 			out = append(out, exprToken{kind: tokNumber, text: m, start: i, end: i + len(m)})
@@ -73,28 +63,41 @@ func lexExpr(src string) ([]exprToken, error) {
 		case exprIdent.MatchString(src[i:]):
 			m := exprIdent.FindString(src[i:])
 			kind := tokIdent
-			switch strings.ToLower(m) {
-			case "true", "false", "null":
+			if slices.Contains(exprKeywords, strings.ToLower(m)) {
 				kind = tokKeyword
 			}
 			out = append(out, exprToken{kind: kind, text: m, start: i, end: i + len(m)})
 			i += len(m)
 		default:
-			p := ""
-			for _, q := range exprPuncts {
-				if strings.HasPrefix(src[i:], q) {
-					p = q
-					break
-				}
-			}
-			if p == "" {
+			k := slices.IndexFunc(exprPuncts, func(q string) bool { return strings.HasPrefix(src[i:], q) })
+			if k < 0 {
 				return nil, xerrors.Wrapf(errExpression, "%d 文字目の %q は式の字句ではありません", i+1, string(c))
 			}
+			p := exprPuncts[k]
 			out = append(out, exprToken{kind: tokPunct, text: p, start: i, end: i + len(p)})
 			i += len(p)
 		}
 	}
 	return out, nil
+}
+
+// lexString は、src の i 文字目の `'` から始まる文字列リテラルを、引用符を外し `”` を `'` に戻した字句にします。
+// 字句の end は閉じる `'` の次の位置である。閉じなければ errExpression で失敗する。
+func lexString(src string, i int) (exprToken, error) {
+	var b strings.Builder
+	for j := i + 1; j < len(src); j++ {
+		if src[j] != '\'' {
+			b.WriteByte(src[j])
+			continue
+		}
+		if j+1 < len(src) && src[j+1] == '\'' {
+			b.WriteByte('\'')
+			j++
+			continue
+		}
+		return exprToken{kind: tokString, text: b.String(), start: i, end: j + 1}, nil
+	}
+	return exprToken{}, xerrors.Wrapf(errExpression, "%d 文字目からの文字列リテラルが閉じていません", i+1)
 }
 
 type nodeKind int
@@ -266,34 +269,7 @@ func (p *exprParser) parsePrimary() (*exprNode, error) {
 		if !p.peek("(") {
 			return &exprNode{kind: nodeIdent, text: t.text, start: t.start, end: t.end}, nil
 		}
-		name := strings.ToLower(t.text)
-		arity, ok := exprFunctions[name]
-		if !ok {
-			return nil, xerrors.Wrapf(errExpression, "%d 文字目の関数 %s は Actions の式にありません", t.start+1, t.text)
-		}
-		p.pos++
-		var args []*exprNode
-		if !p.peek(")") {
-			for {
-				a, err := p.parseBinary(1)
-				if err != nil {
-					return nil, err
-				}
-				args = append(args, a)
-				if !p.peek(",") {
-					break
-				}
-				p.pos++
-			}
-		}
-		end, err := p.expect(")")
-		if err != nil {
-			return nil, err
-		}
-		if len(args) < arity[0] || (arity[1] >= 0 && len(args) > arity[1]) || (name == "case" && len(args)%2 == 0) {
-			return nil, xerrors.Wrapf(errExpression, "%d 文字目の %s の引数の数（%d）が合いません", t.start+1, t.text, len(args))
-		}
-		return &exprNode{kind: nodeCall, op: name, args: args, start: t.start, end: end.end}, nil
+		return p.parseCall(t)
 	case tokPunct:
 		if t.text == "(" {
 			p.pos++
@@ -311,6 +287,48 @@ func (p *exprParser) parsePrimary() (*exprNode, error) {
 		}
 	}
 	return nil, p.unexpected()
+}
+
+// parseCall は、関数名の字句 t の後ろの `(` から、引数の列と閉じる `)` までを読みます。関数は [exprFunctions] に
+// 在るものだけを、その引数の数で受け付ける。
+func (p *exprParser) parseCall(t exprToken) (*exprNode, error) {
+	name := strings.ToLower(t.text)
+	arity, ok := exprFunctions[name]
+	if !ok {
+		return nil, xerrors.Wrapf(errExpression, "%d 文字目の関数 %s は Actions の式にありません", t.start+1, t.text)
+	}
+	p.pos++
+	args, err := p.parseArgs()
+	if err != nil {
+		return nil, err
+	}
+	end, err := p.expect(")")
+	if err != nil {
+		return nil, err
+	}
+	if len(args) < arity[0] || (arity[1] >= 0 && len(args) > arity[1]) || (name == "case" && len(args)%2 == 0) {
+		return nil, xerrors.Wrapf(errExpression, "%d 文字目の %s の引数の数（%d）が合いません", t.start+1, t.text, len(args))
+	}
+	return &exprNode{kind: nodeCall, op: name, args: args, start: t.start, end: end.end}, nil
+}
+
+// parseArgs は、`,` で区切った引数の式の列を、閉じる `)` の手前まで読みます。`)` は読まない。
+func (p *exprParser) parseArgs() ([]*exprNode, error) {
+	if p.peek(")") {
+		return nil, nil
+	}
+	var args []*exprNode
+	for {
+		a, err := p.parseBinary(1)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, a)
+		if !p.peek(",") {
+			return args, nil
+		}
+		p.pos++
+	}
 }
 
 // refSegment は、ブランチの名前か ref を値に持つ property の名前を、単語を `_` で区切った小文字で表す。
@@ -339,34 +357,44 @@ func isRefRoot(name string) bool {
 // contextPath は、n が context の根から `.名前` と添字だけで続くパスなら、その根と区間を返します。区間は名前、
 // 文字列リテラルの添字はその値、数の添字と `.*` は空文字列である。リテラルでない添字を含むと ok は false。
 func contextPath(n *exprNode) (root string, segs []string, ok bool) {
-	for {
-		switch n.kind {
-		case nodeIdent:
-			for l, r := 0, len(segs)-1; l < r; l, r = l+1, r-1 {
-				segs[l], segs[r] = segs[r], segs[l]
-			}
-			return n.text, segs, true
-		case nodeMember:
-			if n.text == "*" {
-				segs = append(segs, "")
-			} else {
-				segs = append(segs, n.text)
-			}
-		case nodeIndex:
-			i := n.args[1]
-			if i.kind != nodeLiteral || (i.litKind != tokString && i.litKind != tokNumber) {
-				return "", nil, false
-			}
-			if i.litKind == tokString {
-				segs = append(segs, i.text)
-			} else {
-				segs = append(segs, "")
-			}
-		default:
+	for n.kind != nodeIdent {
+		seg, ok := pathSegment(n)
+		if !ok {
 			return "", nil, false
 		}
+		segs = append(segs, seg)
 		n = n.args[0]
 	}
+	slices.Reverse(segs)
+	return n.text, segs, true
+}
+
+// pathSegment は、`.名前` / `.*` / 添字の節 n が [contextPath] に足す区間を返します。名前の区間は名前、文字列
+// リテラルの添字はその値、数の添字と `.*` は空文字列である。リテラルでない添字とほかの種類の節は ok が false。
+func pathSegment(n *exprNode) (string, bool) {
+	switch n.kind {
+	case nodeMember:
+		if n.text == "*" {
+			return "", true
+		}
+		return n.text, true
+	case nodeIndex:
+		i := n.args[1]
+		if !literalIndex(i) {
+			return "", false
+		}
+		if i.litKind == tokString {
+			return i.text, true
+		}
+		return "", true
+	default:
+		return "", false
+	}
+}
+
+// literalIndex は、添字の式 i が文字列か数のリテラルかを判定します。
+func literalIndex(i *exprNode) bool {
+	return i.kind == nodeLiteral && (i.litKind == tokString || i.litKind == tokNumber)
 }
 
 // refPath は、根 root から区間 segs で続くパスが、ブランチの名前か ref を値に持つかを判定します。区間のどれかが
@@ -411,26 +439,28 @@ func refDerived(n *exprNode, serialized bool) bool {
 		}
 		return refDerived(n.args[0], serialized)
 	case nodeCall:
-		switch n.op {
-		case "format", "join", "fromjson", "tojson":
-			for _, a := range n.args {
-				if refDerived(a, serialized || n.op == "tojson") {
-					return true
-				}
-			}
-		case "case":
-			for _, a := range caseResults(n) {
-				if refDerived(a, serialized) {
-					return true
-				}
-			}
-		}
+		return callRefDerived(n, serialized)
 	case nodeBinary:
 		if n.op == "&&" || n.op == "||" {
 			return refDerived(n.args[0], serialized) || refDerived(n.args[1], serialized)
 		}
 	}
 	return false
+}
+
+// callRefDerived は、呼び出しの節 n の値がブランチの名前か ref に由来しうるかを判定します。format / join /
+// toJSON / fromJSON は引数のどれかが、case は結果の引数のどれかが [refDerived] であるときに真。toJSON の引数は
+// serialized として見る。
+func callRefDerived(n *exprNode, serialized bool) bool {
+	switch n.op {
+	case "format", "join", "fromjson", "tojson":
+		inner := serialized || n.op == "tojson"
+		return slices.ContainsFunc(n.args, func(a *exprNode) bool { return refDerived(a, inner) })
+	case "case":
+		return slices.ContainsFunc(caseResults(n), func(a *exprNode) bool { return refDerived(a, serialized) })
+	default:
+		return false
+	}
 }
 
 // constString は、n の値が式の中で作った空でない文字列でありうるかを判定します。空でない文字列リテラルと、
@@ -450,11 +480,7 @@ func constString(n *exprNode) bool {
 		case "format", "join", "fromjson", "tojson":
 			return literalOnly(n) && hasStringLiteral(n)
 		case "case":
-			for _, a := range caseResults(n) {
-				if constString(a) {
-					return true
-				}
-			}
+			return slices.ContainsFunc(caseResults(n), constString)
 		}
 	case nodeBinary:
 		if n.op == "&&" || n.op == "||" {
@@ -518,59 +544,82 @@ type exprCounts struct {
 // 項（fromJSON の表を ref で引くのは比較と同じ）を、src の中の字面で返します。辿った節の件数も返す。根が
 // github か inputs のパスの添字がリテラルでなければ失敗する —— 添字の先が ref かを決められない。
 func walkExpr(root *exprNode, src string) ([]string, exprCounts, error) {
-	var (
-		found []string
-		c     exprCounts
-		visit func(n *exprNode) error
-	)
-	pair := func(n, a, b *exprNode) {
-		if (refDerived(a, false) && constString(b)) || (refDerived(b, false) && constString(a)) {
-			found = append(found, src[n.start:n.end])
-		}
-	}
-	visit = func(n *exprNode) error {
-		switch n.kind {
-		case nodeIdent:
-			if isRefRoot(n.text) {
-				c.roots++
-			}
-		case nodeMember:
-			c.members++
-		case nodeIndex:
-			c.indexes++
-			base := n.args[0]
-			for base.kind == nodeMember || base.kind == nodeIndex {
-				base = base.args[0]
-			}
-			i := n.args[1]
-			if base.kind == nodeIdent && isRefRoot(base.text) && (i.kind != nodeLiteral || (i.litKind != tokString && i.litKind != tokNumber)) {
-				return xerrors.Wrapf(errExpression, "%s の添字がリテラルではありません。添字の先が ref かを決められません", src[n.start:n.end])
-			}
-			if constString(n.args[0]) && refDerived(i, false) {
-				found = append(found, src[n.start:n.end])
-			}
-		case nodeCall:
-			if n.op == "contains" || n.op == "startswith" || n.op == "endswith" {
-				c.predicates++
-				pair(n, n.args[0], n.args[1])
-			}
-		case nodeBinary:
-			if binaryPrec[n.op] >= binaryPrec["=="] {
-				c.compares++
-				pair(n, n.args[0], n.args[1])
-			}
-		}
-		for _, a := range n.args {
-			if err := visit(a); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-	if err := visit(root); err != nil {
+	w := &exprWalker{src: src}
+	if err := w.visit(root); err != nil {
 		return nil, exprCounts{}, err
 	}
-	return found, c, nil
+	return w.found, w.counts, nil
+}
+
+// exprWalker は、[walkExpr] が辿った節の件数と、見つけた項の字面を持つ。
+type exprWalker struct {
+	src    string
+	found  []string
+	counts exprCounts
+}
+
+// visit は、n を数えてから、その子を左から順に辿ります。
+func (w *exprWalker) visit(n *exprNode) error {
+	if err := w.count(n); err != nil {
+		return err
+	}
+	for _, a := range n.args {
+		if err := w.visit(a); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// count は、節 n 1つを件数に足し、n が比較か述語の呼び出しか添字なら、見つけた項を足します。子は辿らない。
+func (w *exprWalker) count(n *exprNode) error {
+	switch n.kind {
+	case nodeIdent:
+		if isRefRoot(n.text) {
+			w.counts.roots++
+		}
+	case nodeMember:
+		w.counts.members++
+	case nodeIndex:
+		return w.index(n)
+	case nodeCall:
+		if n.op == "contains" || n.op == "startswith" || n.op == "endswith" {
+			w.counts.predicates++
+			w.pair(n)
+		}
+	case nodeBinary:
+		if binaryPrec[n.op] >= binaryPrec["=="] {
+			w.counts.compares++
+			w.pair(n)
+		}
+	}
+	return nil
+}
+
+// index は、添字の節 n を数え、[constString] の値を [refDerived] の添字で引く項なら見つけた項に足します。根が github か
+// inputs のパスの添字がリテラルでなければ errExpression を返す。
+func (w *exprWalker) index(n *exprNode) error {
+	w.counts.indexes++
+	base := n.args[0]
+	for base.kind == nodeMember || base.kind == nodeIndex {
+		base = base.args[0]
+	}
+	i := n.args[1]
+	if base.kind == nodeIdent && isRefRoot(base.text) && !literalIndex(i) {
+		return xerrors.Wrapf(errExpression, "%s の添字がリテラルではありません。添字の先が ref かを決められません", w.src[n.start:n.end])
+	}
+	if constString(n.args[0]) && refDerived(i, false) {
+		w.found = append(w.found, w.src[n.start:n.end])
+	}
+	return nil
+}
+
+// pair は、二項の節 n の片側が [refDerived] でもう片側が [constString] なら、n の字面を見つけた項に足します。
+func (w *exprWalker) pair(n *exprNode) {
+	a, b := n.args[0], n.args[1]
+	if (refDerived(a, false) && constString(b)) || (refDerived(b, false) && constString(a)) {
+		w.found = append(w.found, w.src[n.start:n.end])
+	}
 }
 
 var (

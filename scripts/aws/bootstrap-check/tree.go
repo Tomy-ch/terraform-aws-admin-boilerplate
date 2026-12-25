@@ -64,16 +64,7 @@ func bootstrapFreeTree(base string, listDir func(string) ([]string, error), read
 		return verdict{reason: dir + " を列挙できない: " + err.Error()}
 	}
 
-	var files, others []string
-
-	for _, n := range names {
-		switch {
-		case strings.HasSuffix(n, ".tf.json"), n == "override.tf", strings.HasSuffix(n, "_override.tf"):
-			others = append(others, path.Join(dir, n))
-		case strings.HasSuffix(n, ".tf"):
-			files = append(files, path.Join(dir, n))
-		}
-	}
+	files, others := classifyTreeFiles(dir, names)
 
 	if len(others) > 0 {
 		slices.Sort(others)
@@ -87,74 +78,12 @@ func bootstrapFreeTree(base string, listDir func(string) ([]string, error), read
 
 	slices.Sort(files)
 
-	parsed := make([]treeFile, 0, len(files))
-	locals := map[string]hclsyntax.Expression{}
-
-	for _, f := range files {
-		src, err := readFile(f)
-		if err != nil {
-			return verdict{reason: f + " を読めない: " + err.Error()}
-		}
-
-		file, diags := hclsyntax.ParseConfig(src, f, hcl.InitialPos)
-		if diags.HasErrors() {
-			return verdict{reason: f + " を HCL として読めない: " + diags.Error()}
-		}
-
-		body, ok := file.Body.(*hclsyntax.Body)
-		if !ok {
-			return verdict{reason: f + " を HCL として読めない"}
-		}
-
-		parsed = append(parsed, treeFile{name: f, body: body})
-
-		for _, b := range body.Blocks {
-			if b.Type != "locals" {
-				continue
-			}
-
-			for name, attr := range b.Body.Attributes {
-				if _, dup := locals[name]; dup {
-					return verdict{reason: f + ": local " + name + " が2か所で定義されている"}
-				}
-
-				locals[name] = attr.Expr
-			}
-		}
+	parsed, locals, reason := parseTreeFiles(files, readFile)
+	if reason != "" {
+		return verdict{reason: reason}
 	}
 
-	var (
-		orgModules []string
-		problems   []string
-	)
-
-	for _, f := range parsed {
-		for _, b := range f.body.Blocks {
-			switch b.Type {
-			case "module":
-				target, outside := moduleTarget(moduleSource(b))
-				if outside {
-					problems = append(problems, fmt.Sprintf("%s: module %s の source が木の外を経る（%s）", f.name, strings.Join(b.Labels, " "), moduleSource(b)))
-
-					continue
-				}
-
-				if target != orgBaselineDir {
-					continue
-				}
-
-				orgModules = append(orgModules, f.name+" の module "+strings.Join(b.Labels, " "))
-
-				if p := bootstrappingProblem(b); p != "" {
-					problems = append(problems, f.name+": "+p)
-				}
-			case "provider":
-				if refs := moduleRefs(b.Body, locals); len(refs) > 0 {
-					problems = append(problems, fmt.Sprintf("%s: provider %s が module の出力（%s）を参照する", f.name, providerName(b), strings.Join(refs, "・")))
-				}
-			}
-		}
-	}
+	orgModules, problems := treeProblems(parsed, locals)
 
 	if len(orgModules) != 1 {
 		found := "無い"
@@ -170,6 +99,126 @@ func bootstrapFreeTree(base string, listDir func(string) ([]string, error), read
 	}
 
 	return verdict{ok: true}
+}
+
+// classifyTreeFiles は、dir の直下の項目の名前 names を、この検査が読む .tf（files）と、読まない形の .tf.json と
+// override のファイル（others）に分けた、dir からのパス。どちらでもない名前は捨てる。
+func classifyTreeFiles(dir string, names []string) ([]string, []string) {
+	var files, others []string
+
+	for _, n := range names {
+		switch {
+		case strings.HasSuffix(n, ".tf.json"), n == "override.tf", strings.HasSuffix(n, "_override.tf"):
+			others = append(others, path.Join(dir, n))
+		case strings.HasSuffix(n, ".tf"):
+			files = append(files, path.Join(dir, n))
+		}
+	}
+
+	return files, others
+}
+
+// parseTreeFiles は、files を順に HCL として読んだものと、すべての locals の block の local の式。読めないか、同じ local が
+// 2か所で定義されていれば理由を返す。
+func parseTreeFiles(files []string, readFile func(string) ([]byte, error)) ([]treeFile, map[string]hclsyntax.Expression, string) {
+	parsed := make([]treeFile, 0, len(files))
+	locals := map[string]hclsyntax.Expression{}
+
+	for _, f := range files {
+		src, err := readFile(f)
+		if err != nil {
+			return nil, nil, f + " を読めない: " + err.Error()
+		}
+
+		file, diags := hclsyntax.ParseConfig(src, f, hcl.InitialPos)
+		if diags.HasErrors() {
+			return nil, nil, f + " を HCL として読めない: " + diags.Error()
+		}
+
+		body, ok := file.Body.(*hclsyntax.Body)
+		if !ok {
+			return nil, nil, f + " を HCL として読めない"
+		}
+
+		parsed = append(parsed, treeFile{name: f, body: body})
+
+		if reason := addLocals(locals, f, body); reason != "" {
+			return nil, nil, reason
+		}
+	}
+
+	return parsed, locals, ""
+}
+
+// addLocals は、ファイル f の body の locals の block の local の式を locals へ足す。locals に既に在る local があれば
+// 理由を返す。
+func addLocals(locals map[string]hclsyntax.Expression, f string, body *hclsyntax.Body) string {
+	for _, b := range body.Blocks {
+		if b.Type != "locals" {
+			continue
+		}
+
+		for name, attr := range b.Body.Attributes {
+			if _, dup := locals[name]; dup {
+				return f + ": local " + name + " が2か所で定義されている"
+			}
+
+			locals[name] = attr.Expr
+		}
+	}
+
+	return ""
+}
+
+// treeProblems は、parsed の block のうち organization-baseline を指す module の説明（orgModules）と、ファイルと block の
+// 順の問題の理由（problems）。
+func treeProblems(parsed []treeFile, locals map[string]hclsyntax.Expression) ([]string, []string) {
+	var orgModules, problems []string
+
+	for _, f := range parsed {
+		for _, b := range f.body.Blocks {
+			org, problem := blockFinding(f.name, b, locals)
+			if org != "" {
+				orgModules = append(orgModules, org)
+			}
+
+			if problem != "" {
+				problems = append(problems, problem)
+			}
+		}
+	}
+
+	return orgModules, problems
+}
+
+// blockFinding は、ファイル file の block b が organization-baseline を指す module ならその説明を、module の source が
+// 木の外を経るか、bootstrapping が空でないか、provider が module の出力を参照すれば、その理由を返す。
+func blockFinding(file string, b *hclsyntax.Block, locals map[string]hclsyntax.Expression) (string, string) {
+	switch b.Type {
+	case "module":
+		target, outside := moduleTarget(moduleSource(b))
+		if outside {
+			return "", fmt.Sprintf("%s: module %s の source が木の外を経る（%s）", file, strings.Join(b.Labels, " "), moduleSource(b))
+		}
+
+		if target != orgBaselineDir {
+			return "", ""
+		}
+
+		org := file + " の module " + strings.Join(b.Labels, " ")
+
+		if p := bootstrappingProblem(b); p != "" {
+			return org, file + ": " + p
+		}
+
+		return org, ""
+	case "provider":
+		if refs := moduleRefs(b.Body, locals); len(refs) > 0 {
+			return "", fmt.Sprintf("%s: provider %s が module の出力（%s）を参照する", file, providerName(b), strings.Join(refs, "・"))
+		}
+	}
+
+	return "", ""
 }
 
 // moduleTarget は、identity root から見た相対の source を、木の根からの path に解いたもの。相対でなければ空、木の外
@@ -224,48 +273,57 @@ func bootstrappingProblem(b *hclsyntax.Block) string {
 // moduleRefs は、node（入れ子の block を含む）の式が参照する module の名前を、重複を除いて名前の順に返す。local の参照は、
 // locals の式をたどって、その先の module の参照も数える。
 func moduleRefs(node hclsyntax.Node, locals map[string]hclsyntax.Expression) []string {
-	var refs []string
+	w := &moduleRefWalker{locals: locals, seen: map[string]bool{}}
 
-	seen := map[string]bool{}
+	w.walk(node)
+	slices.Sort(w.refs)
 
-	var walk func(n hclsyntax.Node)
+	return w.refs
+}
 
-	walk = func(n hclsyntax.Node) {
-		_ = hclsyntax.VisitAll(n, func(n hclsyntax.Node) hcl.Diagnostics {
-			expr, ok := n.(hclsyntax.Expression)
-			if !ok {
-				return nil
-			}
+// moduleRefWalker は、式をたどって module の参照を集める。refs は見つけた参照（重複なし、見つけた順）、seen はたどった local。
+type moduleRefWalker struct {
+	locals map[string]hclsyntax.Expression
+	refs   []string
+	seen   map[string]bool
+}
 
-			for _, t := range expr.Variables() {
-				name := ""
-				if len(t) > 1 {
-					if a, ok := t[1].(hcl.TraverseAttr); ok {
-						name = a.Name
-					}
-				}
-
-				switch t.RootName() {
-				case "module":
-					if ref := "module." + name; !slices.Contains(refs, ref) {
-						refs = append(refs, ref)
-					}
-				case "local":
-					if e, ok := locals[name]; ok && !seen[name] {
-						seen[name] = true
-						walk(e)
-					}
-				}
-			}
-
+// walk は、n（入れ子を含む）のすべての式の参照を add に渡す。
+func (w *moduleRefWalker) walk(n hclsyntax.Node) {
+	_ = hclsyntax.VisitAll(n, func(n hclsyntax.Node) hcl.Diagnostics {
+		expr, ok := n.(hclsyntax.Expression)
+		if !ok {
 			return nil
-		})
+		}
+
+		for _, t := range expr.Variables() {
+			w.add(t)
+		}
+
+		return nil
+	})
+}
+
+// add は、参照 t が module の参照なら refs へ足し、まだたどっていない local の参照なら、その local の式をたどる。
+func (w *moduleRefWalker) add(t hcl.Traversal) {
+	name := ""
+	if len(t) > 1 {
+		if a, ok := t[1].(hcl.TraverseAttr); ok {
+			name = a.Name
+		}
 	}
 
-	walk(node)
-	slices.Sort(refs)
-
-	return refs
+	switch t.RootName() {
+	case "module":
+		if ref := "module." + name; !slices.Contains(w.refs, ref) {
+			w.refs = append(w.refs, ref)
+		}
+	case "local":
+		if e, ok := w.locals[name]; ok && !w.seen[name] {
+			w.seen[name] = true
+			w.walk(e)
+		}
+	}
 }
 
 // providerName は、provider の名前と、在れば alias の直書き。

@@ -595,6 +595,55 @@ func Test_activeOrUnknown(t *testing.T) {
 	})
 }
 
+func Test_limitGoals(t *testing.T) {
+	t.Parallel()
+
+	t.Run("並列度のつまみを持つ検査には TF_GATES_JOBS を足し、絞った並列度を書く", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		c := checks["tf-validate-test"]
+		goals, err := limitGoals("tf-validate-test", c, c.goals, measure(f.d), f.d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"-k", "tf-validate", "tf-test", "tf-policy", "check-plan-expected", "TF_GATES_JOBS=2"}, goals)
+		assert.True(t, strings.HasPrefix(f.out.String(), "load-band: tf-validate-test を手元で実行します（負荷が高いので並列度を 2 に絞ります）\nreason=load-threshold band=limited "))
+		assert.Contains(t, f.out.String(), " jobs=2\n")
+	})
+
+	t.Run("呼び出し元が TF_GATES_JOBS を決めていれば goals を変えない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		f.env["TF_GATES_JOBS"] = "1"
+		c := checks["tf-validate-test"]
+		goals, err := limitGoals("tf-validate-test", c, c.goals, measure(f.d), f.d)
+		require.NoError(t, err)
+		assert.Equal(t, c.goals, goals)
+		assert.Contains(t, f.out.String(), "（負荷は高いが、この検査の並列度は変えません）\n")
+		assert.Contains(t, f.out.String(), " jobs=none\n")
+	})
+
+	t.Run("並列度のつまみの無い検査は goals を変えない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		c := checks["go-test"]
+		goals, err := limitGoals("go-test", c, c.goals, measure(f.d), f.d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"go-test"}, goals)
+	})
+
+	t.Run("書けなければ誤り", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFixture(t, 12, nil, nil, true)
+		f.d.out = failWriter{}
+		c := checks["tf-validate-test"]
+		_, err := limitGoals("tf-validate-test", c, c.goals, measure(f.d), f.d)
+		require.ErrorIs(t, err, errClosed)
+	})
+}
+
 func Test_reasonLine(t *testing.T) {
 	t.Parallel()
 

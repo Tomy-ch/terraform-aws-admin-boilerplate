@@ -228,7 +228,7 @@ func bpaTaintedRegions(values map[string]bpaShown) ([]string, error) {
 func bpaCheckRegions(d deps, s ciState, regions []string, stdout io.Writer) error {
 	work, cleanup, err := workdir.Temp("", "tf-local-bpa-")
 	if err != nil {
-		return xerrors.Wrap(err, "作業ディレクトリ")
+		return xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	for _, r := range regions {

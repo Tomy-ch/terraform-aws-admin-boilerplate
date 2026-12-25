@@ -301,7 +301,7 @@ func driftLockHeld(d deps, s ciState) (bool, error) {
 	}
 	work, cleanup, err := workdir.Temp("", "tf-local-drift-lock-")
 	if err != nil {
-		return false, xerrors.Wrap(err, "作業ディレクトリ")
+		return false, xerrors.Wrap(err, workDirDetail)
 	}
 	defer cleanup()
 	etag, err := l.etag(d, work)
@@ -428,53 +428,91 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 		buckets = collectBucketSiblings(p.PriorState.Values.RootModule)
 	}
 	planned := plannedActions(p.ResourceChanges)
+	ctx := driftContext{owned: owned, children: children, buckets: buckets, planned: planned}
 	var out []driftItem
 	for _, r := range p.ResourceDrift {
-		if r.Address == "" || r.Change == nil || len(r.Change.Actions) == 0 {
-			return nil, xerrors.Wrap(errDriftJSON, "address か change.actions の無い項目があります")
+		item, keep, err := ctx.item(r)
+		if err != nil {
+			return nil, err
 		}
-		op := strings.Join(r.Change.Actions, "+")
-		switch op {
-		case "no-op":
-			continue
-		case "delete+create", "create+delete":
-			op = "replace"
+		if keep {
+			out = append(out, item)
 		}
-		item := driftItem{Op: op, Address: publicdiag.MaskAddress(r.Address, addressKey)}
-		if op == "update" {
-			attrs, err := changedAttrs(r.Change.Before, r.Change.After)
-			if err != nil {
-				return nil, err
-			}
-			if len(attrs) > 0 && !slices.ContainsFunc(attrs, func(a string) bool { return !owned.Has(r.Type, a) }) {
-				continue
-			}
-			if roleCopyStale(r, attrs, children) || bucketCopyStale(r, attrs, buckets, planned) {
-				continue
-			}
-			// schema の属性の名前の形でない key は伏せる。
-			for _, a := range attrs {
-				if !attrPattern.MatchString(a) {
-					a = "<伏せた属性>"
-				}
-				item.Attrs = append(item.Attrs, a)
-			}
-		}
-		out = append(out, item)
 	}
 
 	return out, nil
 }
 
+// driftContext は、resource_drift の項目を外すかの判断に使う、owned の組と refresh した state から集めた値です。
+type driftContext struct {
+	owned    ownedattrs.Set
+	children roleChildren
+	buckets  bucketSiblings
+	planned  map[string]string
+}
+
+// item は、resource_drift の1件 r の項目と、それを数えるか（keep）を返します。no-op と外す update は keep が偽です。
+// address か change.actions が無ければ errDriftJSON です。
+func (c driftContext) item(r resourceDrift) (driftItem, bool, error) {
+	if r.Address == "" || r.Change == nil || len(r.Change.Actions) == 0 {
+		return driftItem{}, false, xerrors.Wrap(errDriftJSON, "address か change.actions の無い項目があります")
+	}
+	op := strings.Join(r.Change.Actions, "+")
+	switch op {
+	case "no-op":
+		return driftItem{}, false, nil
+	case "delete+create", "create+delete":
+		op = "replace"
+	}
+	item := driftItem{Op: op, Address: publicdiag.MaskAddress(r.Address, addressKey)}
+	if op != "update" {
+		return item, true, nil
+	}
+	attrs, keep, err := c.updateAttrs(r)
+	if err != nil || !keep {
+		return driftItem{}, false, err
+	}
+	item.Attrs = attrs
+
+	return item, true, nil
+}
+
+// updateAttrs は、update の項目 r の変わった最上位の属性（schema の属性の名前の形でない key は伏せる）と、それを数えるか
+// （keep）を返します。変わった属性のすべてが owned の組のときと、role とバケットの写しの古さのときは keep が偽です。
+func (c driftContext) updateAttrs(r resourceDrift) ([]string, bool, error) {
+	attrs, err := changedAttrs(r.Change.Before, r.Change.After)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(attrs) > 0 && !slices.ContainsFunc(attrs, func(a string) bool { return !c.owned.Has(r.Type, a) }) {
+		return nil, false, nil
+	}
+	if roleCopyStale(r, attrs, c.children) || bucketCopyStale(r, attrs, c.buckets, c.planned) {
+		return nil, false, nil
+	}
+	var masked []string
+	for _, a := range attrs {
+		if !attrPattern.MatchString(a) {
+			a = "<伏せた属性>"
+		}
+		masked = append(masked, a)
+	}
+
+	return masked, true, nil
+}
+
 type driftStateModule struct {
-	Address   string `json:"address"`
-	Resources []struct {
-		Address string         `json:"address"`
-		Mode    string         `json:"mode"`
-		Type    string         `json:"type"`
-		Values  map[string]any `json:"values"`
-	} `json:"resources"`
-	ChildModules []driftStateModule `json:"child_modules"`
+	Address      string               `json:"address"`
+	Resources    []driftStateResource `json:"resources"`
+	ChildModules []driftStateModule   `json:"child_modules"`
+}
+
+// driftStateResource は、refresh した state の module の resource の1つです。
+type driftStateResource struct {
+	Address string         `json:"address"`
+	Mode    string         `json:"mode"`
+	Type    string         `json:"type"`
+	Values  map[string]any `json:"values"`
 }
 
 // roleKey の Module は、root module では空です。
@@ -501,22 +539,8 @@ func collectRoleChildren(m driftStateModule) roleChildren {
 	out := roleChildren{Sets: map[roleKey]*roleChildSet{}, Roles: map[roleKey]int{}, Broken: map[string]bool{}}
 	var walk func(m driftStateModule)
 	walk = func(m driftStateModule) {
-		for _, r := range m.Resources {
-			if r.Mode != "managed" || r.Type != roleType {
-				continue
-			}
-			name, _ := r.Values["name"].(string)
-			out.Roles[roleKey{Module: m.Address, Role: name}]++
-		}
-		for _, r := range m.Resources {
-			if r.Mode != "managed" || (r.Type != inlinePolicyType && r.Type != attachmentType) {
-				continue
-			}
-			role, _ := r.Values["role"].(string)
-			if role == "" || !out.at(roleKey{Module: m.Address, Role: role}).add(r.Type, r.Values) {
-				out.Broken[m.Address] = true
-			}
-		}
+		out.countRoles(m)
+		out.addChildren(m)
 		for _, c := range m.ChildModules {
 			walk(c)
 		}
@@ -524,6 +548,31 @@ func collectRoleChildren(m driftStateModule) roleChildren {
 	walk(m)
 
 	return out
+}
+
+// countRoles は、module m（子の module を含まない）の管理下の role を、名前ごとに Roles へ数えます。
+func (c roleChildren) countRoles(m driftStateModule) {
+	for _, r := range m.Resources {
+		if r.Mode != "managed" || r.Type != roleType {
+			continue
+		}
+		name, _ := r.Values["name"].(string)
+		c.Roles[roleKey{Module: m.Address, Role: name}]++
+	}
+}
+
+// addChildren は、module m（子の module を含まない）の管理下の inline policy と付与を、role ごとの集合へ足します。role の
+// 名前か子の値を読めなければ、m を Broken にする。
+func (c roleChildren) addChildren(m driftStateModule) {
+	for _, r := range m.Resources {
+		if r.Mode != "managed" || (r.Type != inlinePolicyType && r.Type != attachmentType) {
+			continue
+		}
+		role, _ := r.Values["role"].(string)
+		if role == "" || !c.at(roleKey{Module: m.Address, Role: role}).add(r.Type, r.Values) {
+			c.Broken[m.Address] = true
+		}
+	}
 }
 
 // at は、組 k の集合を返し、無ければ空の集合を作ります。Sets は初期化しておく。
@@ -576,26 +625,27 @@ func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool 
 		return false
 	}
 	set := children.Sets[k]
-	for _, a := range attrs {
-		switch a {
-		case "inline_policy":
-			was, okWas := retryInlineEntries(before[a])
-			got, ok := retryInlineEntries(after[a])
-			if !okWas || !ok || !maps.Equal(got, set.Inline) || !subsetOf(was, set.Inline) {
-				return false
-			}
-		case "managed_policy_arns":
-			was, okWas := retryStringSet(before[a])
-			got, ok := retryStringSet(after[a])
-			if !okWas || !ok || !maps.Equal(got, set.Attached) || !subsetOf(was, set.Attached) {
-				return false
-			}
-		default:
-			return false
-		}
+
+	return !slices.ContainsFunc(attrs, func(a string) bool { return !roleAttrStale(a, before[a], after[a], set) })
+}
+
+// roleAttrStale は、role の属性 a の前回の値 was と refresh した値 got が、子の集合 set の写しの古さかを返します
+// （roleCopyStale）。a が inline_policy と managed_policy_arns でなければ偽です。
+func roleAttrStale(a string, was, got any, set *roleChildSet) bool {
+	switch a {
+	case "inline_policy":
+		before, okWas := retryInlineEntries(was)
+		after, ok := retryInlineEntries(got)
+
+		return okWas && ok && maps.Equal(after, set.Inline) && subsetOf(before, set.Inline)
+	case "managed_policy_arns":
+		before, okWas := retryStringSet(was)
+		after, ok := retryStringSet(got)
+
+		return okWas && ok && maps.Equal(after, set.Attached) && subsetOf(before, set.Attached)
 	}
 
-	return true
+	return false
 }
 
 func subsetOf[V1, V2 any](a map[string]V1, b map[string]V2) bool {
@@ -664,32 +714,9 @@ func ciFinishDrift(s ciState, d deps) (string, error) {
 		}
 	}
 	if s.Stage != "" {
-		err := errCIUnfinish
-		if slices.Contains(s.Done, stageUpload) {
-			err = errCIFailed
-		}
-		if !s.Established {
-			err = xerrors.Wrapf(errCINotEstablished, "%v", err)
-		}
-		// plan と apply の入口と同じく、失敗の経路でも job summary に診断を書く。書けなくても失敗の種類は変えない。
-		failed := fmt.Sprintf("### %s\n\n失敗の段: %s\n\n%s", s.Root, s.Stage, diagSection(s.Diag))
-		if s.Key != "" && slices.Contains(s.Done, stageUpload) {
-			failed += fmt.Sprintf("- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Key, s.SHA, s.Version)
-		}
-		if werr := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), failed); werr != nil {
-			_, _ = fmt.Fprintln(d.stderr, "⚠️ job summary に書けません")
-		}
-
-		return "", xerrors.Wrapf(err, "失敗の段: %s", s.Stage)
+		return "", driftFailure(s, d)
 	}
-	list := ""
-	if len(s.Drift) > 0 {
-		lines := make([]string, len(s.Drift))
-		for i, item := range s.Drift {
-			lines[i] = item.String()
-		}
-		list = "<pre>\n" + html.EscapeString(strings.Join(lines, "\n")) + "\n</pre>\n\n"
-	}
+	list := driftList(s.Drift)
 	summary := fmt.Sprintf("### %s\n\ndrift の判定: %s（%d 件）\n\n%s\n\n%s%s- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Root, s.Verdict, s.Count, s.Summary, list, diagSection(s.Diag), s.Key, s.SHA, s.Version)
 	err := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), summary)
 	err = xerrors.Join(err, appendGitHub(envValue(d.environ, "GITHUB_OUTPUT"), fmt.Sprintf("result=%s\ncount=%d\ndigest=%s\n", s.Verdict, s.Count, s.Digest)))
@@ -706,6 +733,40 @@ func ciFinishDrift(s ciState, d deps) (string, error) {
 	}
 
 	return "", xerrors.Wrap(errCIState, "drift の判定がありません")
+}
+
+// driftFailure は、段 s.Stage で落ちた drift の入口の失敗を返し、plan と apply の入口と同じく job summary に失敗の段と
+// 診断を書きます。job summary に書けなくても、失敗の種類は変えない（d.stderr に警告を出す）。
+func driftFailure(s ciState, d deps) error {
+	err := errCIUnfinish
+	if slices.Contains(s.Done, stageUpload) {
+		err = errCIFailed
+	}
+	if !s.Established {
+		err = xerrors.Wrapf(errCINotEstablished, "%v", err)
+	}
+	failed := fmt.Sprintf("### %s\n\n失敗の段: %s\n\n%s", s.Root, s.Stage, diagSection(s.Diag))
+	if s.Key != "" && slices.Contains(s.Done, stageUpload) {
+		failed += fmt.Sprintf("- key: `%s`\n- sha256: `%s`\n- 版 ID: `%s`\n", s.Key, s.SHA, s.Version)
+	}
+	if werr := appendGitHub(envValue(d.environ, "GITHUB_STEP_SUMMARY"), failed); werr != nil {
+		_, _ = fmt.Fprintln(d.stderr, "⚠️ job summary に書けません")
+	}
+
+	return xerrors.Wrapf(err, "失敗の段: %s", s.Stage)
+}
+
+// driftList は、drift の項目を job summary の <pre> の区間（HTML の escape 済み）にして返します。項目が無ければ空文字。
+func driftList(items []driftItem) string {
+	if len(items) == 0 {
+		return ""
+	}
+	lines := make([]string, len(items))
+	for i, item := range items {
+		lines[i] = item.String()
+	}
+
+	return "<pre>\n" + html.EscapeString(strings.Join(lines, "\n")) + "\n</pre>\n\n"
 }
 
 // needsJob は、needs の JSON（`toJSON(needs)`）の job 1つです。
@@ -905,33 +966,14 @@ func jobOutcome(n needsJob, o *rootOutcome) string {
 // 前回の issue の印と違うときだけ通知し、印を今回の値にする（集合が無くなれば閉じる）のは通知が届いた後である。届かなければ
 // 印は前回のまま残り、次の回も通知する。
 func decideReport(outcomes []rootOutcome, prev *openIssue) driftReport {
-	for _, o := range outcomes {
-		if o.kind == outcomeFailure {
-			return driftReport{State: "keep", Notify: "failure", FailedJob: o.job}
-		}
+	if i := slices.IndexFunc(outcomes, func(o rootOutcome) bool { return o.kind == outcomeFailure }); i >= 0 {
+		return driftReport{State: "keep", Notify: "failure", FailedJob: outcomes[i].job}
 	}
-	var lines, parts []string
-	for _, o := range outcomes {
-		if o.kind == outcomeUnpromoted {
-			continue
-		}
-		lines = append(lines, fmt.Sprintf("- %s: %d 件", o.root, o.count))
-		if o.kind == outcomeDrift {
-			parts = append(parts, o.root+"="+o.digest)
-		}
-	}
+	lines, parts := outcomeLines(outcomes)
 	if len(lines) == 0 {
 		return driftReport{State: "keep", Notify: "none"}
 	}
-	prevDigest, link := "", ""
-	if prev != nil {
-		if m := digestMarker.FindStringSubmatch(prev.Body); m != nil {
-			prevDigest = m[1]
-		}
-		if strings.HasPrefix(prev.URL, "https://") {
-			link = "- issue: " + prev.URL
-		}
-	}
+	prevDigest, link := prevMarks(prev)
 	if len(parts) == 0 {
 		if prev == nil {
 			return driftReport{State: "close", Notify: "none"}
@@ -943,21 +985,92 @@ func decideReport(outcomes []rootOutcome, prev *openIssue) driftReport {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
 	digest := hex.EncodeToString(sum[:])
 	details := strings.Join(lines, "\n")
-	body := func(digest string) string {
-		b := "Terraform の定期 plan が、宣言か前回の state と実態の差（drift）を検出しました（ADR-0601 決定12）。\n" +
-			"変わる resource と属性の名前は、下の実行の job summary にあります。解消は Pull Request で行います（同 決定13）。\n\n" + details + "\n"
-		if digest != "" {
-			b += "\n<!-- drift-digest: " + digest + " -->\n"
-		}
-
-		return b
-	}
+	body := func(digest string) string { return driftIssueBody(details, digest) }
 	if prev != nil && prevDigest == digest {
 		return driftReport{State: "open", Notify: "none", Body: body(digest)}
 	}
 
 	return driftReport{State: "open", Notify: "drift", Headline: "Terraform の drift を検出しました", Details: strings.TrimSpace(details + "\n" + link),
 		Body: body(prevDigest), MarkState: "open", MarkBody: body(digest)}
+}
+
+// outcomeLines は、昇格していない root を除く root ごとの件数の行と、drift の root の `<root>=<digest>` の組を返します。
+func outcomeLines(outcomes []rootOutcome) (lines, parts []string) {
+	for _, o := range outcomes {
+		if o.kind == outcomeUnpromoted {
+			continue
+		}
+		lines = append(lines, fmt.Sprintf("- %s: %d 件", o.root, o.count))
+		if o.kind == outcomeDrift {
+			parts = append(parts, o.root+"="+o.digest)
+		}
+	}
+
+	return lines, parts
+}
+
+// prevMarks は、開いている issue prev の本文の drift の集合の印と、通知に添える issue の行を返します。prev が無いか、
+// 印か https の URL が無ければ、それぞれ空文字。
+func prevMarks(prev *openIssue) (digest, link string) {
+	if prev == nil {
+		return "", ""
+	}
+	if m := digestMarker.FindStringSubmatch(prev.Body); m != nil {
+		digest = m[1]
+	}
+	if strings.HasPrefix(prev.URL, "https://") {
+		link = "- issue: " + prev.URL
+	}
+
+	return digest, link
+}
+
+// driftIssueBody は、root ごとの件数の行 details を載せた drift の issue の本文を返します。digest が空でなければ、
+// drift の集合の印を末尾に置く。
+func driftIssueBody(details, digest string) string {
+	b := "Terraform の定期 plan が、宣言か前回の state と実態の差（drift）を検出しました（ADR-0601 決定12）。\n" +
+		"変わる resource と属性の名前は、下の実行の job summary にあります。解消は Pull Request で行います（同 決定13）。\n\n" + details + "\n"
+	if digest != "" {
+		b += "\n<!-- drift-digest: " + digest + " -->\n"
+	}
+
+	return b
+}
+
+// writeDriftRecord は、入口 e が drift の入口なら、その job の outputs から記録を dir の下に書き、書いたかを返します。
+// plan した commit と木を出さなかった job の記録は書かない。needs に e の job が無いか、書けなければ errDriftReport です。
+func writeDriftRecord(e cientry.Entry, needs map[string]needsJob, dir string) (bool, error) {
+	if e.Kind.Name != cientry.Drift {
+		return false, nil
+	}
+	root := e.Env + "-" + string(e.Root)
+	n, ok := needs[driftJobPrefix+root]
+	if !ok {
+		return false, xerrors.Wrapf(errDriftReport, "needs に %s がありません", driftJobPrefix+root)
+	}
+	sha, tree := n.Outputs["planned-sha"], n.Outputs["planned-tree"]
+	if sha == "" || tree == "" {
+		return false, nil
+	}
+	path := filepath.Join(dir, "drift-record-"+root+".json")
+	if err := driftrecord.Write(path, driftrecord.Record{State: root, SHA: sha, Tree: tree, Result: driftRecordResult(n)}); err != nil {
+		return false, xerrors.Wrapf(errDriftReport, pathErrFormat, path, err)
+	}
+
+	return true, nil
+}
+
+// driftRecordResult は、drift の job n の記録の判定を返します。clean は job が成功したときだけで、result を書かずに落ちた
+// job（段が終わらなかった）は failed。drift と未確定の job は result を書いてから落ちる。
+func driftRecordResult(n needsJob) driftrecord.Result {
+	switch v := n.Outputs["result"]; {
+	case v == verdictClean && n.Result == "success":
+		return driftrecord.Clean
+	case v == verdictDrift || v == verdictInconclusive:
+		return driftrecord.Result(v)
+	}
+
+	return driftrecord.Failed
 }
 
 // reportSummary は、報告の job summary です。root ごとの結果と、issue と通知の決定を並べる。
@@ -1024,31 +1137,13 @@ func ciDriftRecordsStep(args []string, d deps) (string, error) {
 	}
 	written := 0
 	for _, e := range entries {
-		if e.Kind.Name != cientry.Drift {
-			continue
+		wrote, err := writeDriftRecord(e, needs, *out)
+		if err != nil {
+			return "", err
 		}
-		root := e.Env + "-" + string(e.Root)
-		n, ok := needs[driftJobPrefix+root]
-		if !ok {
-			return "", xerrors.Wrapf(errDriftReport, "needs に %s がありません", driftJobPrefix+root)
+		if wrote {
+			written++
 		}
-		sha, tree := n.Outputs["planned-sha"], n.Outputs["planned-tree"]
-		if sha == "" || tree == "" {
-			continue
-		}
-		// result を書かずに落ちた job（段が終わらなかった）は failed。drift と未確定の job は result を書いてから落ちる。
-		result := driftrecord.Failed
-		switch v := n.Outputs["result"]; {
-		case v == verdictClean && n.Result == "success":
-			result = driftrecord.Clean
-		case v == verdictDrift || v == verdictInconclusive:
-			result = driftrecord.Result(v)
-		}
-		path := filepath.Join(*out, "drift-record-"+root+".json")
-		if err := driftrecord.Write(path, driftrecord.Record{State: root, SHA: sha, Tree: tree, Result: result}); err != nil {
-			return "", xerrors.Wrapf(errDriftReport, "%s: %v", path, err)
-		}
-		written++
 	}
 	if written == 0 {
 		return "⚠️ plan した commit と木を出した drift の job が1つもありません。記録を書きませんでした", nil
