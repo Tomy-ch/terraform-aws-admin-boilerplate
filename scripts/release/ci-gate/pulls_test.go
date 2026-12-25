@@ -178,11 +178,13 @@ func Test_ownPull_foreign(t *testing.T) {
 		run  wfRun
 		want bool
 	}{
-		"head が同じ":          {loose(1, 100, "feature/x"), false},
-		"リポジトリが違う":          {loose(1, 200, "feature/x"), true},
+		"head が同じ": {loose(1, 100, "feature/x"), false},
+		"リポジトリが違う": {loose(1, 200, "feature/x"), true},
+		"リポジトリが分からなくても、ブランチが違う": {loose(1, 0, "feature/y"), true},
+		"ブランチが分からなくても、リポジトリが違う": {loose(1, 200, ""), true},
 		"ブランチが違う":           {loose(1, 100, "feature/y"), true},
-		"リポジトリが分からなければ言えない": {loose(1, 0, "feature/y"), false},
-		"ブランチが分からなければ言えない":  {loose(1, 200, ""), false},
+		"リポジトリが分からなければ言えない": {loose(1, 0, "feature/x"), false},
+		"ブランチが分からなければ言えない":  {loose(1, 100, ""), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -209,24 +211,10 @@ func Test_attribute(t *testing.T) {
 		assert.Equal(t, in, attribute(in, self, false))
 	})
 
-	t.Run("別のリポジトリか別のブランチの run は、決められるかによらず落とす", func(t *testing.T) {
-		t.Parallel()
-		in := []wfRun{loose(1, 200, "feature/x"), loose(2, 100, "feature/y")}
-		assert.Empty(t, attribute(in, self, true))
-		assert.Empty(t, attribute(in, self, false))
-	})
-
 	t.Run("head のリポジトリかブランチの分からない run は、結び付けずに残す", func(t *testing.T) {
 		t.Parallel()
 		in := []wfRun{loose(1, 0, "feature/x"), loose(2, 100, "")}
 		assert.Equal(t, in, attribute(in, self, true))
-	})
-
-	t.Run("同じ base の Pull Request に結び付いていても、別のブランチの run は落とす", func(t *testing.T) {
-		t.Parallel()
-		sibling := done(3, wfA, "success")
-		sibling.HeadRepository.ID, sibling.HeadBranch = 100, "feature/y"
-		assert.Empty(t, attribute([]wfRun{sibling}, self, false))
 	})
 
 	t.Run("既に Pull Request に結び付いている run は変えない", func(t *testing.T) {
@@ -296,6 +284,22 @@ func Test_attributed(t *testing.T) {
 		got, _, err := attributed(list, nil, self, t0)(context.Background(), prQuery)
 		require.NoError(t, err)
 		assert.Empty(t, got)
+	})
+
+	t.Run("Pull Request に結び付いていても別の head の run は落とし、自分の head の run は残す", func(t *testing.T) {
+		t.Parallel()
+		attached := func(id, repo int64, branch string) wfRun {
+			r := loose(id, repo, branch)
+			r.PullRequests = pullsTo(prTarget)
+			return r
+		}
+		mine := attached(1, 100, "feature/x")
+		for _, own := range []ownPull{self, gone} {
+			list, _ := listSeq(t, prQuery, runs(mine, attached(2, 100, "feature/y"), attached(3, 0, "feature/y")))
+			got, _, err := attributed(list, nil, own, t0)(context.Background(), prQuery)
+			require.NoError(t, err)
+			assert.Equal(t, []wfRun{mine}, got)
+		}
 	})
 
 	t.Run("自分の Pull Request の作成より前の run は、結び付きによらず落とし、作成と同時の run は残す", func(t *testing.T) {

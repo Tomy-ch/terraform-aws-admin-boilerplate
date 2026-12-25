@@ -87,7 +87,7 @@ only `gate`. Which checks run on which paths is owned by [`checks.json`](../sett
   pass when they have no run, and otherwise must be completed and not `failure`. A run's state and conclusion are judged by value only once it is attributed to this base alone (tied to at least one Pull Request, all into this base); the presence of required fields is checked for every run read, before narrowing. It fails when the newest run of a check that must run is not created within 5 minutes, when the verdict is not settled within
   60 minutes (the job's `timeout-minutes` is longer than that; both are counted from the start of the judgment program, a little after the job starts), when the set of checks that must run cannot be determined, and when no check counts toward pass/fail. Checks whose `required` is `false`
   appear in the judgment table but do not count toward pass/fail. The table lists every entry in the job summary,
-  with links to the runs, the failed jobs and steps, and the next step for checks that failed, were not created, or could not be attributed
+  with links to the runs, the failed jobs and steps, and the next step for counted checks that failed, were not created, or could not be attributed
 - **Rerun the gate after rerunning a failed check.** A rerun of a check does not start the gate. Once the check has succeeded, rerun the gate. Its 5 and 60 minutes are counted anew
 - **A check with parts selects steps within its job.** A check whose `checks.json` entry has `parts` (`repo-lint`)
   has one or more steps per part within one job. Its leading job `select` (`make ci-changes`) adds the parts to run to its output as the literal `<check>:<part>`.
