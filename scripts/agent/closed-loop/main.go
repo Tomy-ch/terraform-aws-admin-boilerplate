@@ -1,4 +1,4 @@
-// closed-loop は、閉じた窓の件数と分類と参照だけを、checkout の origin の issue tracker へ送ります（ADR-0703）。
+// closed-loop は、閉じた窓の件数と分類とエージェントの種類と時刻と参照だけを、checkout の origin の issue tracker へ送ります（ADR-0703）。
 //
 //	closed-loop send
 //	    閉じて未送出の窓を Feedback Issue として送る。SessionStart の hook が背景で起動する。標準出力に何も出さず、

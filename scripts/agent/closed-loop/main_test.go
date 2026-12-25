@@ -123,6 +123,7 @@ func Test_run(t *testing.T) {
 	t.Run("report と send-dry は索引が壊れていれば 1", func(t *testing.T) {
 		t.Parallel()
 		st := newRepo(t)
+		require.NoError(t, os.MkdirAll(st.Root, 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(st.Root, indexFile), []byte("{"), 0o600))
 		assert.Equal(t, 1, run([]string{"report"}, st, newFake().run, noEnv, &bytes.Buffer{}))
 		assert.Equal(t, 1, run([]string{"send-dry"}, st, newFake().run, noEnv, &bytes.Buffer{}))
