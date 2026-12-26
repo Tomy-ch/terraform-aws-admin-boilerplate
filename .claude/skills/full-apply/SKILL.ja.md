@@ -53,12 +53,11 @@
 
 1. `--reviews-dir`（既定 `tmp/skills/reviews`）に `mod_*.md` があることを確かめる。無ければユーザーに
    「先に `full-verify` を走らせる」と伝えて終える。
-2. **go の toolchain がつながるかを確かめる**（このリポジトリは Go で、mise で管理している）。`make ai-go-fmt` / `make
-   ai-go-lint` / `make ai-go-test` が正規の経路である。GOROOT が壊れているか version がずれていて `go`/`make` が
+2. **go の toolchain がつながるかを確かめる**（このリポジトリは Go で、mise で管理している）。`go version` で確かめる。GOROOT が壊れているか version がずれていて `go`/`make` が
    失敗するなら、mise が管理する go を明示する —— `mise exec go -- go
    version` でつながりを確かめ、pin がずれているなら `mise install` で揃える。特定の機械の mise の導入先を
-   直接探り回らない（環境に依存する細工を残さない）。始める前に
-   `go build/vet/test` が通ることを確かめる。pin がずれているとき、「`mise.toml` を実態に揃えるか」を
+   直接探り回らない（環境に依存する細工を残さない）。ここでは
+   build・vet・テストを走らせない。pin がずれているとき、「`mise.toml` を実態に揃えるか」を
    ユーザーに訊いてよい（自分の判断で直さない）。
 
 ### 1. スコープ／重大度／止まる粒度を確かめる（1度だけ）
@@ -120,7 +119,7 @@ done
 5. **保留するなら**: 触らない。台帳と mod に、理由を付けて ⏭️ を記録する。
 6. 次の所見／次のファイルへ進む。
 
-ファイル（またはディレクトリ）の修正が揃ったら、**5. 検証 → 6. commit → 7. 記録**を行う。
+ディレクトリの修正が揃ったら、**5. 検証**を1回行い、続けて **6. commit → 7. 記録**を行う。
 
 ### 判断の方針（直す vs 疑わしい = 保留）
 
@@ -158,17 +157,16 @@ done
 
 ### 5. 検証
 
-直した package について、少なくとも **gofmt / build / vet / test** を通す。
+`make ai-go-fmt` で整形する。続けて、修正のたびではなくディレクトリごとに1回、直した package の
+テストを走らせる（`go test` はコンパイルも兼ねる）。
 
 ```bash
-gofmt -l <changed.go>            # empty output = formatting OK
-go build ./path/to/pkg/...
-go vet ./path/to/pkg/...
-go test ./path/to/pkg/...
+go -C scripts test ./<fixed package>
 ```
 
-できれば正規の `make ai-go-fmt` → `make ai-go-lint` → `make ai-go-test` を使う。テストが既存の実装の特定の
-構造に依存しているなら、修正がそれを壊していないことを必ず確かめる。緑にならない修正は
+検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める。lint、
+テストの全件、Terraform の検査は CI に任せ、報告には「CI で確かめる」と書く。テストが既存の実装の特定の
+構造に依存しているなら、修正がそれを壊していないことを必ず確かめる。テストの落ちる修正は
 commit しない。原因に判断を要するなら、保留へ戻す。
 
 ### 6. commit
@@ -181,7 +179,7 @@ commit の仕組み（接頭辞の規約、分割中の `--no-verify`、`Co-Auth
 - **`Refs:` footer**: commit を所見の md に対応づけるため、本文に `Refs: <reviews-dir>/mod_*.md (severity…)` を
   置く（`commit` スキルもこの footer を認識する）。
 - 論理的な単位は多くの場合 **mod ごとかファイルごと**である（止まる粒度 `dir` と整合する）。
-  検証は 5. で済んでいる。
+  package のテストは 5. で走らせてある。残りは CI に任せる。
 
 commit した後、短い hash を `git rev-parse --short HEAD` で得る（7. の記録で使う）。
 

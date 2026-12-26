@@ -1,7 +1,7 @@
 ---
 name: tools-upgrade
 description: >-
-  Audit the tool versions pinned in `mise.toml` `[tools]` (and the Terraform provider versions pinned in `providers/providers.toml`) against upstream latest and apply the ones the user approves. The classification is not re-derived here — `make tool-cooldown-outdated` already resolves each tool's backend through `mise registry`, applies the window that backend deserves (14 days for GitHub Releases, 7 for package registries), and reports upgradable now / held by the window / upstream unconfirmed. This skill reads that verdict, hands every window-held entry to `/supply-chain-triage` when the answer would change what the user does, confirms the set, edits `mise.toml`, and re-runs the gates. Use on a routine cadence or after a security advisory. Do NOT use it to upgrade the Go runtime (`/go-upgrade` — the downstream propagation differs), to pin GitHub Actions or Docker images (`/actions-pin`, `/images-pin`), or to patch one advisory-named dependency.
+  Audit the tool versions pinned in `mise.toml` `[tools]` (and the Terraform provider versions pinned in `providers/providers.toml`) against upstream latest and apply the ones the user approves. The classification is not re-derived here — `make tool-cooldown-outdated` already resolves each tool's backend through `mise registry`, applies the window that backend deserves (14 days for GitHub Releases, 7 for package registries), and reports upgradable now / held by the window / upstream unconfirmed. This skill reads that verdict, hands every window-held entry to `/supply-chain-triage` when the answer would change what the user does, confirms the set, edits `mise.toml`, and re-runs the cooldown gate. Use on a routine cadence or after a security advisory. Do NOT use it to upgrade the Go runtime (`/go-upgrade` — the downstream propagation differs), to pin GitHub Actions or Docker images (`/actions-pin`, `/images-pin`), or to patch one advisory-named dependency.
 ---
 
 # Tool Version Upgrade
@@ -154,10 +154,10 @@ make ai-py-lock-check
 ```sh
 make tool-cooldown-audit     # 全件を並べる。窓では落とさない
 make ai-tool-cooldown-gate BASE=origin/$(make -s base-branch)
-make ai-versions-check
-make ai-go-lint
-make ai-go-test
 ```
+
+`versions-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as
+「CI で確かめる」.
 
 `gate` compares against the base ref and fails. **If the window catches something, it is working correctly.** Go back
 to §2 before writing a bypass.
@@ -168,7 +168,7 @@ months, or match nothing**. An invalid entry loses its effect, so an expired byp
 ### 7. Report
 
 The versions upgraded, the versions the window held back with the dates they clear, the triage verdict if triage ran,
-and the output of each gate. **Do not commit or push.**
+the output of each gate you ran, and the gates left to CI. **Do not commit or push.**
 
 ## Notes
 
@@ -189,7 +189,7 @@ and the output of each gate. **Do not commit or push.**
 - [ ] If a runtime was upgraded, ran `make ai-versions-apply` (sent `go` to `/go-upgrade`)
 - [ ] If an `npm:` tool was upgraded, ran `make ai-versions-apply` and `make ai-node-tools-lock`, and `make ai-node-tools-lock-check` passed
 - [ ] If a `pypi:` tool was upgraded, ran `make ai-versions-apply` and `make ai-py-lock`, and `make ai-py-lock-check` passed
-- [ ] Ran `tool-cooldown-audit` / `gate` / `versions-check` / `go-lint` / `go-test` and reported the output
-      as is
+- [ ] Ran `tool-cooldown-audit` / `gate` and reported the output as is, and reported `versions-check` / `go-lint` / `go-test`
+      as 「CI で確かめる」
 - [ ] If a bypass was written, wrote its reason and expiry
 - [ ] Did not commit / push

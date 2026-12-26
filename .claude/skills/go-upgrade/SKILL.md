@@ -129,7 +129,6 @@ image while believing it was upgraded to the new version".
 
 ```sh
 go -C scripts mod tidy
-make ai-go-tidy-check
 ```
 
 ### 7. (Optional) Refresh the Go module dependencies
@@ -149,13 +148,8 @@ version stops at the 7-day window. If it stops, read `repo-ops` §5. **Bypass on
 
 ### 8. Verify
 
-```sh
-make ai-go-fmt-check
-make ai-go-lint
-make ai-go-test
-make ai-versions-check
-make ai-pin-images-check
-```
+`versions-check` ran in step 4 and `pin-images-check` in step 5, right after the files they compare were written; do not run them
+again. `go-tidy-check`, `go-fmt-check`, `go-lint` and `go-test` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as 「CI で確かめる」.
 
 If `make` fails with `go: command not found`, see `repo-ops` §1. Report a failed gate exactly as it reported
 itself — **never report through a filter that drops lines or counts**.
@@ -163,7 +157,7 @@ itself — **never report through a filter that drops lines or counts**.
 ### 9. Report
 
 The version upgraded to, that the copies are in line, the digest state (re-pinned, or stopped at the window, and if stopped, when it passes),
-the scope of the dependency refresh if any, and each gate's verdict. **Do not commit or push** — `/commit` and `/submit-pr` are
+the scope of the dependency refresh if any, the verdict of each gate you ran, and the gates left to CI. **Do not commit or push** — `/commit` and `/submit-pr` are
 their owners.
 
 ## Notes
@@ -186,8 +180,8 @@ their owners.
 - [ ] Rewrote `mise.lock` with `make ai-mise-lock`, and `versions-check` passed
 - [ ] Re-pinned the digest. **If rule 3 closed it, that is the expected result for a new image**
       — handed the choice between waiting and `days=0` back to a human, did not force it through, and left no tag/digest drift
-- [ ] `go -C scripts mod tidy` + `make ai-go-tidy-check`
+- [ ] `go -C scripts mod tidy`
 - [ ] (Optional) Confirmed the dependency refresh with `AskUserQuestion`, and reported the verdict of `go-cooldown-gate`
-- [ ] Ran `go-fmt-check` / `go-lint` / `go-test` / `versions-check` / `pin-images-check` and
-      reported the output as is
+- [ ] Reported the output of `versions-check` / `pin-images-check` as is, and `go-tidy-check` / `go-fmt-check` / `go-lint` /
+      `go-test` as 「CI で確かめる」
 - [ ] Did not commit or push

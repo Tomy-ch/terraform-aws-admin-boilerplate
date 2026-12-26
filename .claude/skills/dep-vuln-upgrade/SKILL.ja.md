@@ -93,20 +93,21 @@ make ai-go-cooldown-gate BASE=origin/$(make -s base-branch)
 
 ### 5. 検証
 
+勧告を出したスキャナを1回走らせ、当該 CVE を**報告しなくなったこと**を確かめる。どちらのスキャナも必須の検査ではないので、
+CI が緑でも、このことは分からない。
+
 ```sh
-make ai-go-tidy-check
-make ai-go-test
-make ai-go-lint
-make trivy-fs
-make govulncheck
+make trivy-fs       # govulncheck が出した勧告なら make govulncheck
 ```
 
-`trivy-fs` が当該 CVE を**報告しなくなったこと**を確かめる。勧告が `govulncheck` から来たなら、`govulncheck` でも同じことを確かめる。報告が消えない場合、上げた版が
+報告が消えない場合、上げた版が
 修正版でないか、別経路で古い版が残っている（`go -C scripts mod graph | grep <module>`）。
+
+`go-tidy-check`・`go-test`・`go-lint` は CI に任せる（検査を手元で走らせるかは、`AGENTS.md` の *使うコマンド* が決める）。「CI で確かめる」と報告する。
 
 ### 6. 報告
 
-上げたモジュールと版、勧告 ID、`trivy-fs` の前後、クールダウンで見送ったものとその明ける日付、
+上げたモジュールと版、勧告 ID、スキャナの出力の前後、CI に任せた検査、クールダウンで見送ったものとその明ける日付、
 巻き込んだ親があるならその理由。**commit も push もしない。**
 
 ## 注意
@@ -125,7 +126,7 @@ make govulncheck
 - [ ] **名指しされたものだけ**を上げた（`go get -u ./...` を混ぜていない）
 - [ ] major をまたぐ版上げ、親を巻き込む版上げは `AskUserQuestion` で確認した
 - [ ] `make ai-go-cooldown-gate` を走らせ、捕まったなら判断をユーザーへ返した
-- [ ] `go-tidy-check` / `go-test` / `go-lint` / `trivy-fs` を走らせ、出力をそのまま報告した
-- [ ] `trivy-fs` が当該 CVE を報告しなくなったことを確かめた
+- [ ] 勧告を出したスキャナを走らせ、出力をそのまま報告し、当該 CVE を報告しなくなったことを確かめた
+- [ ] `go-tidy-check` / `go-test` / `go-lint` を「CI で確かめる」と報告した
 - [ ] 抑止を足したなら、理由・影響・撤回条件を書いた
 - [ ] commit / push をしていない

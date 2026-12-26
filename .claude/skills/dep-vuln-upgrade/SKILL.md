@@ -98,20 +98,22 @@ design decision, and constraint 2 of `AGENTS.md` requires a human gate for it.
 
 ### 5. Verify
 
+Run the scanner the advisory came from, once, and confirm that it **no longer reports** the CVE. Neither scanner is a required
+check, so a green CI does not show this.
+
 ```sh
-make ai-go-tidy-check
-make ai-go-test
-make ai-go-lint
-make trivy-fs
-make govulncheck
+make trivy-fs       # govulncheck が出した勧告なら make govulncheck
 ```
 
-Confirm that `trivy-fs` **no longer reports** the CVE. If the advisory came from `govulncheck`, confirm the same with `govulncheck`. If the report does not go away, either the version you bumped to
+If the report does not go away, either the version you bumped to
 is not the fixed version, or an old version remains through another path (`go -C scripts mod graph | grep <module>`).
+
+`go-tidy-check`, `go-test` and `go-lint` are left to CI (*Commands to use* in `AGENTS.md` decides whether to run a check locally). Report them as
+「CI で確かめる」.
 
 ### 6. Report
 
-The modules and versions you bumped, the advisory IDs, `trivy-fs` before and after, what the cooldown deferred and
+The modules and versions you bumped, the advisory IDs, the scanner's output before and after, the checks left to CI, what the cooldown deferred and
 the date its window opens, and, if you dragged in a parent, the reason. **Do not commit or push.**
 
 ## Notes
@@ -130,7 +132,7 @@ the date its window opens, and, if you dragged in a parent, the reason. **Do not
 - [ ] Bumped **only what is named** (did not mix in `go get -u ./...`)
 - [ ] Confirmed bumps that cross a major version or drag in a parent with `AskUserQuestion`
 - [ ] Ran `make ai-go-cooldown-gate`, and returned the decision to the user if it caught something
-- [ ] Ran `go-tidy-check` / `go-test` / `go-lint` / `trivy-fs` and reported their output as is
-- [ ] Confirmed that `trivy-fs` no longer reports the CVE
+- [ ] Ran the scanner the advisory came from, reported its output as is, and confirmed that it no longer reports the CVE
+- [ ] Reported `go-tidy-check` / `go-test` / `go-lint` as 「CI で確かめる」
 - [ ] If a suppression was added, wrote the reason, the impact and the condition for withdrawal
 - [ ] Did not commit / push

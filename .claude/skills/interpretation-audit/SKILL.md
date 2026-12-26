@@ -153,8 +153,9 @@ Follow-up review: 2027-01-20 (trigger: yearly; scope: all items; versions read: 
   `Adopted findings:` / `Findings not adopted and reasons:` lists, the table of Security Hub controls checked, `.tf`,
   ADRs. Adding, removing or correcting a finding is later work that goes through ADR-0207, the same as changing a setting.
 
-After writing, run `make ai-ref-record-lint` (it takes no arguments and checks all of `usecases/` and `modules/`) and
-`make ai-md-lint` narrowed to the READMEs you wrote, and confirm by exit code. What `ref-record-lint` checks on a
+After writing, run `make ai-md-lint` once, narrowed with `MD_GLOBS` to the READMEs you wrote, and confirm by exit code.
+`ref-record-lint` takes no arguments and checks all of `usecases/` and `modules/`, so leave it to CI and report it as 「CI で確かめる」
+(*Commands to use* in `AGENTS.md` decides whether to run a check locally). What `ref-record-lint` checks on a
 follow-up line is only the form (date, trigger, scope, versions read, counts), that the date is on or after the
 reference date, that the counts sum to the items count, and the placement. It does not check whether you counted
 without dropping pairs, or whether the verdicts and the reading of the sources are right — do not report its success as evidence of those.
@@ -179,7 +180,7 @@ no difference: <n> / deviation declared: <n> / difference: <n>
 - <README> の <項目> ↔ <原典> —— 宣言: <usecase の ADR と決定番号 / module の README の節と項目>
 
 ### 書いた行
-- <README>: `Follow-up review: ...`（`make ai-ref-record-lint`・`make ai-md-lint` の exit code）
+- <README>: `Follow-up review: ...`（`make ai-md-lint` の exit code。`ref-record-lint` は CI で確かめる）
 
 ### 範囲の外・未判定
 - <抽出で期限の来ていなかった README と日付 / 確かめなかった項目>
@@ -198,7 +199,7 @@ start explaining which is better, you have left this skill's scope.
 - ✅ Read both sides, in this run, from what you actually opened
 - ✅ For each pair, write the premise before the verdict
 - ✅ Only three values. Report a source you could not reach as unread
-- ✅ Write only the `Follow-up review:` line. After writing, run `make ai-ref-record-lint` and `make ai-md-lint`
+- ✅ Write only the `Follow-up review:` line. After writing, run `make ai-md-lint` once on the READMEs you wrote
 - ❌ Rewrite `.tf`, ADRs, the finding lists, or `Reference date:`
 - ❌ Recommend which side moves
 - ❌ Mark a source you could not reach as "no difference"
