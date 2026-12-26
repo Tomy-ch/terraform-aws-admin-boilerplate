@@ -49,28 +49,41 @@ func Test_run(t *testing.T) {
 
 		t.Run("違反が無ければ件数を添えて成功する", func(t *testing.T) {
 			t.Parallel()
+			files := soundRepo()
+			files[".claude/skills/commit/references/note.md"] = ""
+			files[".claude/skills/cluster-worker/SKILL.md"] = "`/commit`\n"
+			files[".codex/skills/cluster-worker/SKILL.md"] = "---\nname: cluster-worker\ndescription: 説明\n---\n"
+			files[".codex/skills/cluster-worker/"+codexSkillMeta] = "interface:\n  display_name: cluster-worker\n  short_description: 説明\n"
 			var out bytes.Buffer
-			require.NoError(t, run([]string{"-root", fixture(t, withCore(soundRepo()))}, &out, nil))
-			assert.Contains(t, out.String(), "✅ skill-lint")
-			assert.Contains(t, out.String(), "文書 4 件の参照 6 件と、役の本文 2 件の make の参照 2 件")
-			assert.Contains(t, out.String(), "スキル 2 件・エージェント 1 件")
+			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
+			assert.Equal(t, "✅ skill-lint: 文書 5 件の参照 7 件と、役の本文 2 件の make の参照 2 件が実在し、スキル 2 件・エージェント 1 件が両方の環境に揃っていることを確認しました\n", out.String())
+		})
+
+		t.Run("スキルとエージェントを別々に数える", func(t *testing.T) {
+			t.Parallel()
+			files := soundRepo()
+			files[".claude/agents/second.md"] = ""
+			files[".codex/agents/second.toml"] = "name = \"second\"\ndescription = \"説明\"\ndeveloper_instructions = \"x\"\n"
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
+			assert.Contains(t, out.String(), "スキル 1 件・エージェント 2 件")
 		})
 
 		t.Run("例外の表に理由とともに宣言したスキルは、片方にだけ在っても通す", func(t *testing.T) {
 			t.Parallel()
-			files := withCore(soundRepo())
+			files := soundRepo()
 			files[".claude/skills/solo/SKILL.md"] = "`/commit`\n"
 			exemptions := map[subject]string{{kind: kindSkill, name: "solo"}: "Claude Code の側でだけ意味を持つ"}
 			var out bytes.Buffer
 			require.NoError(t, run([]string{"-root", fixture(t, files)}, &out, exemptions))
-			assert.Contains(t, out.String(), "スキル 3 件")
+			assert.Contains(t, out.String(), "スキル 2 件・エージェント 1 件")
 		})
 
 		// #2399 の基準: 素の呼び出しは、対象外でも検査の名前を挙げる文でも通す。寄せるべき行が素のまま残る向きは
 		// 字面では分けられないので、ここで落とさない。
 		t.Run("役の本文の素の呼び出しと接頭辞つきの実在の呼び出しは通し、フェンスの中は照らさない", func(t *testing.T) {
 			t.Parallel()
-			files := withCore(soundRepo())
+			files := soundRepo()
 			files[".claude/agents/reviewer.md"] = "---\nname: reviewer\n---\n`make md-lint` で検査する。`make help` は素で呼ぶ。\n```sh\nmake ai-help\n`make ai-no-such`\n```\n"
 			files[".codex/agents/reviewer.toml"] = "name = \"reviewer\"\ndescription = \"説明\"\ndeveloper_instructions = '''\n`make ai-md-lint` を打つ。\n'''\n"
 			var out bytes.Buffer
@@ -80,7 +93,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("フェンスの中は検査しない", func(t *testing.T) {
 			t.Parallel()
-			files := withCore(soundRepo())
+			files := soundRepo()
 			files[".claude/skills/commit/SKILL.md"] = "```sh\n`make no-such`\n```\n`make md-lint`\n"
 			var out bytes.Buffer
 			assert.NoError(t, run([]string{"-root", fixture(t, files)}, &out, nil))
@@ -187,6 +200,17 @@ func Test_run(t *testing.T) {
 					"  .codex/agents/solo.toml\n" +
 					"    :0  エージェントの宣言の `name` がファイル名と食い違います: `other`\n",
 			},
+			"スキルの文書の違反と役の本文の違反": {
+				mutate: func(f map[string]string) {
+					f[".claude/skills/commit/SKILL.md"] = "`make no-such`\n"
+					f[".claude/agents/reviewer.md"] = "`make md-lnt`\n"
+				},
+				wantOut: "❌ skill-lint: 2 件の不整合\n\n" +
+					"  .claude/agents/reviewer.md\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make md-lnt`\n\n" +
+					"  .claude/skills/commit/SKILL.md\n" +
+					"    :1  存在しない make ターゲットを参照しています: `make no-such`\n",
+			},
 			"Codex の文書の $ の参照に続く、節を宣言しないスキルの節": {
 				mutate: func(f map[string]string) {
 					f[".codex/skills/commit/SKILL.md"] = "---\nname: commit\ndescription: 説明\n---\n`$commit` §2\n"
@@ -197,7 +221,7 @@ func Test_run(t *testing.T) {
 		for name, tt := range violations {
 			t.Run(name+"を違反として返す", func(t *testing.T) {
 				t.Parallel()
-				files := withCore(soundRepo())
+				files := soundRepo()
 				tt.mutate(files)
 				var out bytes.Buffer
 				err := run([]string{"-root", fixture(t, files)}, &out, nil)
@@ -579,6 +603,20 @@ func Test_checkTree(t *testing.T) {
 			require.NoError(t, os.Chmod(doc, 0o000))
 			_, _, _, err := checkTree(root, codexTree, skills, map[string]bool{}, targets)
 			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+
+		// SKILL.md は節の読み取りが先に開くので、文書の読み取りの失敗はほかの文書で確かめる。
+		t.Run("SKILL.md のほかの文書が読めなければ、飛ばさずにパスを添えてエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":        "`/commit`\n",
+				".claude/skills/commit/references/a.md": "`/commit`\n",
+			})
+			link := filepath.Join(root, ".claude", "skills", "commit", "references", "broken.md")
+			require.NoError(t, os.Symlink(filepath.Join(root, "無い.md"), link))
+			_, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{}, targets)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			assert.ErrorContains(t, err, "broken.md")
 		})
 	})
 }
@@ -1410,6 +1448,7 @@ func Test_collectDocs(t *testing.T) {
 		t.Run("配下の Markdown を並べ替えて集める", func(t *testing.T) {
 			t.Parallel()
 			files := soundRepo()
+			files[".claude/skills/commit/references/SKILL.md"] = ""
 			files[".claude/skills/commit/references/note.md"] = ""
 			files[".claude/skills/commit/script.sh"] = ""
 			root := fixture(t, files)
@@ -1417,6 +1456,7 @@ func Test_collectDocs(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{
 				".claude/skills/commit/SKILL.md",
+				".claude/skills/commit/references/SKILL.md",
 				".claude/skills/commit/references/note.md",
 			}, docs, "root からの相対パスで、並べ替えて返す")
 		})
@@ -1429,6 +1469,18 @@ func Test_collectDocs(t *testing.T) {
 			t.Parallel()
 			_, err := collectDocs(t.TempDir(), claudeTree.skillsDir)
 			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+
+		t.Run("走査できないディレクトリは、飛ばさずにパスを添えてエラーにする", func(t *testing.T) {
+			t.Parallel()
+			testenv.RequireNonRoot(t, "root は権限の無いディレクトリも読める")
+			root := fixture(t, soundRepo())
+			closed := filepath.Join(root, ".claude", "skills", "closed")
+			require.NoError(t, os.Mkdir(closed, 0o000))
+			t.Cleanup(func() { assert.NoError(t, os.Chmod(closed, 0o755)) })
+			_, err := collectDocs(root, claudeTree.skillsDir)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.ErrorContains(t, err, "closed")
 		})
 	})
 }
