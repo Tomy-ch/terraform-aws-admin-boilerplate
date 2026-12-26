@@ -185,7 +185,8 @@ func (inv inventory) pairOf(k kind) pair {
 }
 
 // checkCodexLayout は、Codex のスキルが SKILL.md と agents/openai.yaml の両方を持ち、それぞれが Codex の
-// 読む宣言（SKILL.md の front matter、openai.yaml の interface）を持つかを検査します。
+// 読む宣言（SKILL.md の front matter、openai.yaml の interface）を持つかを検査します。エラーのときも、それまでに
+// 見つけた違反は返します。
 func checkCodexLayout(root string, skills map[string]bool) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	for _, name := range sortedUnion(skills, nil) {
@@ -198,14 +199,14 @@ func checkCodexLayout(root string, skills map[string]bool) ([]lintreport.Finding
 				findings = append(findings, lintreport.Finding{File: dir + "/", Message: "Codex のスキルに `" + want + "` がありません"})
 				continue
 			case err != nil:
-				return nil, xerrors.Wrapf(err, "%s/%s の読み取り", dir, want)
+				return findings, xerrors.Wrapf(err, "%s/%s の読み取り", dir, want)
 			case !info.Mode().IsRegular():
 				findings = append(findings, lintreport.Finding{File: dir + "/", Message: "Codex のスキルの `" + want + "` が通常のファイルではありません"})
 				continue
 			}
 			content, err := os.ReadFile(filepath.Clean(path))
 			if err != nil {
-				return nil, xerrors.Wrapf(err, "%s/%s の読み取り", dir, want)
+				return findings, xerrors.Wrapf(err, "%s/%s の読み取り", dir, want)
 			}
 			var problems []string
 			if want == skillEntry {
@@ -222,18 +223,19 @@ func checkCodexLayout(root string, skills map[string]bool) ([]lintreport.Finding
 }
 
 // checkAgentFiles は、Codex のエージェントの宣言がすべて TOML として読め、Codex が読むキーを持つかを
-// 検査します。TOML として読めないものはエラー、読めてキーが欠けるものは違反として返します。
+// 検査します。TOML として読めないものはエラー、読めてキーが欠けるものは違反として返します。エラーのときも、
+// それまでに見つけた違反は返します。
 func checkAgentFiles(root string, agents map[string]bool) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	for _, name := range sortedUnion(agents, nil) {
 		file := codexAgentsDir + "/" + name + codexAgentExt
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, filepath.FromSlash(file))))
 		if err != nil {
-			return nil, xerrors.Wrapf(err, readFailure, file)
+			return findings, xerrors.Wrapf(err, readFailure, file)
 		}
 		values, err := parseTOML(content)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "%s", file)
+			return findings, xerrors.Wrapf(err, "%s", file)
 		}
 		for _, p := range checkAgentDecl(name, values) {
 			findings = append(findings, lintreport.Finding{File: file, Message: p})

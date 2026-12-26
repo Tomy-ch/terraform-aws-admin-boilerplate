@@ -75,7 +75,7 @@ In addition, the AWS Provider schema changes with the version. Guessing an argum
    The criterion for adding a tool is that the origin of its rules differs from every existing one. A tool with the same origin (one that imports the same rule set) is not added.
 
    <!-- sonarcloud:begin -->
-   SonarCloud is used alongside as a non-authoritative aid, to report maintainability viewpoints (duplication, complexity) that no layer in the table of decision 4 holds. It is not a required check (the gate of PR Gate does not stop a merge). The check fails if a finding newly reported by the PR analysis has an impact severity of BLOCKER or HIGH. The quality gate result alone does not fail it. When a finding overlaps with the Security tools (decision 6) or TFLint, the judgment follows the tools in the table of decision 4. SonarCloud needs external credentials and, for a private repository, costs money depending on the size analyzed, so the operations substrate holds a means for a derived repository to remove it.
+   SonarCloud is used alongside as a non-authoritative aid, to report maintainability viewpoints (duplication, complexity) that no layer in the table of decision 4 holds. It is not a required check (`ci-gate` of CI Gate does not stop a merge). The check fails if a finding newly reported by the PR analysis has an impact severity of BLOCKER or HIGH. The quality gate result alone does not fail it. When a finding overlaps with the Security tools (decision 6) or TFLint, the judgment follows the tools in the table of decision 4. SonarCloud needs external credentials and, for a private repository, costs money depending on the size analyzed, so the operations substrate holds a means for a derived repository to remove it.
    <!-- sonarcloud:end -->
 
    <!-- github-code-security:replace-begin -->
@@ -175,19 +175,19 @@ In addition, the AWS Provider schema changes with the version. Guessing an argum
 
 24. Infracost is used to visualize cost differences, and is not an absolute condition for refusing deployment. It is treated as detection of unintended high-cost resources and as review support.
 25. The documentation terraform-docs generates is not a quality assurance mechanism of this repository. Do not maintain generatable documentation by hand as a duplicate.
-26. Local git hooks are placed for fast feedback and are not a substitute for CI. CI owns enforcement (ADR-0601).
+26. The checks placed in local git hooks are limited to what is too late to find after a push: a secret or a widened suppression of its scan, a commit message whose fix requires rewriting history, and a workflow that starts running before CI fails it (an unpinned action, a job without an outbound restriction, widened permissions or token exposure). Other checks are not placed in hooks. Hooks are not a substitute for CI. CI owns enforcement (ADR-0601).
 27. Do not implement complex expressions by guessing alone. Evaluate them with `terraform console`.
 
 ### Required runs on change
 
-28. After changing Terraform code, run at least the following.
+28. A change to Terraform code passes at least the following before it is merged. CI runs them on the Pull Request (decision 26). A local run does not replace them.
 
     - `terraform fmt`
     - `terraform validate`
     - TFLint
     - `terraform test`
 
-    When security / policy tools are wired, run them too.
+    When security / policy tools are wired, the change passes them too.
 
 29. When changing an existing resource, first add or update the test layer (Unit / Contract / Policy) that corresponds to the kind of change.
 30. Do not create resources in real AWS for what a Unit Test can confirm. The order of priority is mock → plan → real provider → real AWS.
@@ -255,7 +255,7 @@ Suppressions gather in one place, and the number of findings is also minimal. Ho
 - Static Analysis: the job of each tool of decision 6 is declared as a required context
 - Static Analysis: no recipe / hook definition contains `<manager> exec` (decision 20)
 - Static Analysis: the cooldown of each ecosystem in `.github/dependabot.yml` is not below the resolution window applied when taking in that ecosystem (decision 17)
-- Review: the results of the runs of decision 28 are recorded in the Pull Request
+- Review: the Pull Request shows the CI results of decision 28, and its body does not report a check that was not run as passed
 - Review: a Pull Request that removes a check or loosens a threshold comes with a change to this ADR (decision 14)
 
 ## Consequences

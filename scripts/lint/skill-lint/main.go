@@ -189,15 +189,15 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		return err
 	}
 	layout, err := checkCodexLayout(*root, inv.skills.codex)
-	if err != nil {
-		return err
-	}
 	findings = append(findings, layout...)
-	agents, err := checkAgentFiles(*root, inv.agents.codex)
 	if err != nil {
-		return err
+		return withFindings(out, findings, err)
 	}
+	agents, err := checkAgentFiles(*root, inv.agents.codex)
 	findings = append(findings, agents...)
+	if err != nil {
+		return withFindings(out, findings, err)
+	}
 	bodies, err := collectAgentBodies(*root, inv.agents)
 	if err != nil {
 		return withFindings(out, findings, err)
@@ -214,10 +214,10 @@ func run(args []string, out io.Writer, exemptions map[subject]string) error {
 		skills map[string]bool
 	}{{claudeTree, inv.skills.claude}, {codexTree, inv.skills.codex}} {
 		f, docs, n, err := checkTree(*root, t.tree, t.skills, roots, targets)
-		if err != nil {
-			return err
-		}
 		findings = append(findings, f...)
+		if err != nil {
+			return withFindings(out, findings, err)
+		}
 		docCount += docs
 		refs += n
 	}
@@ -248,7 +248,7 @@ func withFindings(out io.Writer, findings []lintreport.Finding, err error) error
 // checkTree は、1つの環境の文書をすべて検査し、違反と、文書の件数と、確かめた参照の件数を返します。
 //
 // 文書0件と参照0件は環境ごとに番兵で返します。合算で見ると、片方の環境の抽出が壊れた日も
-// もう片方の件数で緑になります。
+// もう片方の件数で緑になります。エラーのときも、それまでに見つけた違反は返します。
 func checkTree(root string, t tree, skills, roots map[string]bool, targets targetSet) ([]lintreport.Finding, int, int, error) {
 	docs, err := collectDocs(root, t.skillsDir)
 	if err != nil {
@@ -268,20 +268,20 @@ func checkTree(root string, t tree, skills, roots map[string]bool, targets targe
 	for _, doc := range docs {
 		content, err := os.ReadFile(filepath.Clean(filepath.Join(root, doc)))
 		if err != nil {
-			return nil, 0, 0, xerrors.Wrapf(err, readFailure, doc)
+			return findings, 0, 0, xerrors.Wrapf(err, readFailure, doc)
 		}
 		f, n, err := checkDoc(doc, content, e)
-		if err != nil {
-			return nil, 0, 0, err
-		}
 		findings = append(findings, f...)
+		if err != nil {
+			return findings, 0, 0, err
+		}
 		refs += n
 	}
 
 	// 対象の文書が在るのに参照が1件も取れないなら、壊れているのは抽出の側である。
 	// ここを塞がないと、span を1つも取り出せなくなった日に「参照 0 件」で緑を返す。
 	if refs == 0 {
-		return nil, 0, 0, xerrors.Wrapf(errNoReference, "%s", t.skillsDir)
+		return findings, 0, 0, xerrors.Wrapf(errNoReference, "%s", t.skillsDir)
 	}
 	return findings, len(docs), refs, nil
 }
@@ -305,12 +305,12 @@ type env struct {
 //
 // 0 件が意味するもの（抽出の破損）とその扱いは、checkTree の errNoReference の分岐が持ちます。
 // 見出しの参照先の文書が読めないことはエラーです —— 違反として報告すると、読めない文書の見出しを
-// 名指しした参照すべてが、確かめられないまま1件の違反へ畳まれます。
+// 名指しした参照すべてが、確かめられないまま1件の違反へ畳まれます。エラーのときも、それまでに見つけた違反は返します。
 func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, error) {
 	c := &docCheck{doc: doc, dir: filepath.Dir(doc), home: skillDir(e.skillsDir, doc), e: e}
 	for _, line := range mdscan.Lines(content) {
 		if err := c.checkLine(line); err != nil {
-			return nil, 0, err
+			return c.findings, 0, err
 		}
 	}
 	return c.findings, c.refs, nil

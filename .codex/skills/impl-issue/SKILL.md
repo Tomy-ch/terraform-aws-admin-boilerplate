@@ -197,6 +197,8 @@ finding it rejected, a judgment it deferred. Step 9 owes all of them to a PR com
 
 **They go in a file, appended as they happen** — beside the plan, under the gitignored `tmp/`, named
 for the issue. Not into the conversation.
+Before the first entry, confirm that `tmp/` is a real directory inside the worktree and not a
+symlink (3b — Research and draft explains why).
 
 A long run outlives its own context. Whatever is only remembered gets summarized away somewhere in
 the middle, and the failure is silent in both directions: Step 9 still writes a confident PR comment,
@@ -375,8 +377,9 @@ It owes an answer to **every** 3a question — either how it decided, or that th
 apply here.
 
 The plan is a written artifact, not a chat message, because Step 5 compares against it mechanically.
-Write it under the repo's gitignored `tmp/` (it may be a symlink to a directory outside the repo if
-the operator prefers). It must contain:
+Write it under the gitignored `tmp/`, a real directory inside the worktree. Do not make `tmp/` a symlink
+to a directory outside the worktree. Writing outside the Codex sandbox requires approval and stops an
+unattended run. It must contain:
 
 | Section | Why it is required |
 | --- | --- |
@@ -442,7 +445,8 @@ a decision was significant is exactly how drift goes unreported.
 | 1′ | The same **outside them** (repository-root configuration files, `.github/`, `scripts/`, `.makefiles/`, `docker/`) | **Halt** | The plan is the permitted surface. Widening it is the human's call |
 | 2 | Adopting an option the plan rejected, or a third option | **Halt** | The rejection had a reason. Overturning it silently throws that reason away |
 | 3 | A lint / CI failure rooted in a **design rule** | **Halt** | It is not formatting. Satisfying it changes the design |
-| 4 | Rejecting a reviewer's finding, or fixing it differently than proposed | **Halt** | Even a correct finding can come with a harmful proposed fix. That call is not one person's |
+| 4 | Rejecting a reviewer's finding, or fixing it differently than proposed, **when it concerns design, safety (security included) or the public contract, or when you cannot tell whether it does** | **Halt** | Even a correct finding can come with a harmful proposed fix. That call is not one person's |
+| 4′ | The same for any other finding | Record | Write the reason for each one in the PR body, where a reader can overturn it |
 | 5 | Skipping a gate | Record | Step 6 already requires writing it in the PR |
 | **6** | **Hitting any of the `AGENTS.md` *Trip-wires*** | **Halt** | Stop the work whatever the judgment says. **Continuing is itself the error** |
 
@@ -486,14 +490,14 @@ Run this before the gates. Compare:
 
 - `git diff --name-only` against the plan's file list — report additions and untouched entries.
 - Options actually taken against the plan's chosen/rejected lists.
-- Gate table entries against what you actually ran.
+- Gate table entries against what you ran and what you are leaving to CI.
 
 Present the deltas. A long run drifts for good reasons; the problem is drift the user never saw. If
 nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-Format Go changes with `make ai-go-fmt`. `lefthook run pre-commit --force` owns the full set of pre-commit checks. Following CODEX.md, run the checks that correspond to the change locally, and confirm the rest from the CI results. Confirm the hook and CI checks in `.lefthook.yaml` and the workflows, and read pass or fail from unfiltered output and the exit code (`$repo-ops` §9).
+`make ai-go-fmt` formats the Go under `scripts/`. This step runs no checks. CI runs them. *Commands to use* in `AGENTS.md` decides whether to run a check locally.
 
 If anything was not run locally, **say so in the PR**. Silence reads as "verified".
 
@@ -530,7 +534,7 @@ trickling: the user sees the shape of the whole run at once.
 
 ## Step 8 — PR, then runtime verification, then merge
 
-Open the PR first via `$submit-pr`, so CI starts while you verify locally.
+Open the PR first via `$submit-pr` so CI can run the checks.
 
 ### Link the issue to the PR's Development field
 
@@ -550,7 +554,7 @@ before proceeding to the merge.
 
 ### The merge gate — what counts as evidence that it works
 
-Run the checks that correspond to the change, and record what they covered and their results. A human
+Read the results of the applicable checks from the Pull Request's CI and record their coverage and verdicts. *Commands to use* in `AGENTS.md` decides whether to run a check locally. A human
 carries the apply to a real environment.
 
 ```bash
@@ -663,7 +667,7 @@ decision points this skill exists to create.
 - Pass every sub-skill its settled answers, apply mode included.
 - Once the PR exists, write the result of `$submit-pr`'s `closingIssuesReferences` matching into the run
   record, and re-read whatever remains before the merge.
-- Say explicitly which gates ran and which did not.
+- Say explicitly which gates ran locally and which are left to CI (「CI で確かめる」).
 - Read gate output and check its coverage.
 - Verify a finding at runtime before filing an issue for it.
 - Do NOT: Merge when required verification failed or is missing.
@@ -697,7 +701,7 @@ decision points this skill exists to create.
 - [ ] No stop outside the five listed places, and no turn ended at a phase boundary or on a
       progress report.
 - [ ] Plan reconciled against the actual diff.
-- [ ] Local gates run, or their delegation to CI stated in the PR.
+- [ ] The PR lists the checks run locally with their results, and the checks left to CI as 「CI で確かめる」.
 - [ ] The comment pass run unconditionally at the end of Step 4. The two review skills each estimated
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.

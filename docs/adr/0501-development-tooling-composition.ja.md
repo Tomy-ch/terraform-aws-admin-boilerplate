@@ -95,7 +95,7 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
    道具を足すかどうかの基準は、規則の出どころが既存のどれとも違うことである。出どころが同じ道具（同じ規則集合を取り込んだもの）は足さない。
 
    <!-- sonarcloud:begin -->
-   SonarCloud は、決定4 の表のどの層も持たない保守性の観点（重複・複雑度）を報告するために、権威を持たない補助として併用する。必須検査にしない（PR Gate の gate では merge を止めない）。PR の解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば検査を失敗させる。quality gate の結果だけでは失敗させない。所見が Security の道具（決定6）・TFLint と重なる場合、判定は決定4 の表の道具に従う。SonarCloud は外部の資格情報を要し、private のリポジトリでは解析する規模によって費用が掛かるので、派生リポジトリが外せる手段を運用機構として持つ。
+   SonarCloud は、決定4 の表のどの層も持たない保守性の観点（重複・複雑度）を報告するために、権威を持たない補助として併用する。必須検査にしない（CI Gate の `ci-gate` では merge を止めない）。PR の解析が新しく報告した所見に影響の重大度 BLOCKER か HIGH があれば検査を失敗させる。quality gate の結果だけでは失敗させない。所見が Security の道具（決定6）・TFLint と重なる場合、判定は決定4 の表の道具に従う。SonarCloud は外部の資格情報を要し、private のリポジトリでは解析する規模によって費用が掛かるので、派生リポジトリが外せる手段を運用機構として持つ。
    <!-- sonarcloud:end -->
 
    <!-- github-code-security:replace-begin -->
@@ -195,19 +195,19 @@ Security は事情が違う。誤設定の規則は道具ごとに独立に書�
 
 24. Infracost はコスト差分の可視化に用い、deployment 拒否の絶対条件としない。意図しない高コスト resource の検出とレビュー支援として扱う。
 25. terraform-docs が生成するドキュメントは、本リポジトリの品質保証機構ではない。生成可能なドキュメントを手作業で重複管理しない。
-26. ローカルの git hook は fast feedback のために置き、CI の代替としない。強制は CI が持つ（ADR-0601）。
+26. ローカルの git hook に置く検査は、push の後に見つけても遅いものに限る。秘密の混入とその走査の抑止を広げる変更、直すのに履歴の書き換えが要る commit message、CI が落とす前に動き始める workflow（固定していない action、通信先を制限していない job、権限と token の渡し先の広がり）である。ほかの検査は hook に置かない。hook は CI の代替としない。強制は CI が持つ（ADR-0601）。
 27. 複雑な expression を推測だけで実装しない。`terraform console` で評価する。
 
 ### 変更時の必須実行
 
-28. Terraform コードを変更したあと、最低限次を実行する。
+28. Terraform コードの変更は、merge の前に、最低限次を通す。走らせるのは Pull Request の CI である（決定26）。手元での実行は、その代わりにならない。
 
     - `terraform fmt`
     - `terraform validate`
     - TFLint
     - `terraform test`
 
-    security / policy の道具が配線されている場合、それらも実行する。
+    security / policy の道具が配線されている場合、それらも通す。
 
 29. 既存 resource を変更する場合、変更の種類に対応するテスト層（Unit / Contract / Policy）を先に追加または更新する。
 30. Unit Test で確認できる内容について、実 AWS へ resource を作成しない。優先順位を mock → plan → 実 provider → 実 AWS とする。
@@ -275,7 +275,7 @@ Terraform Cloud / Spacelift 等が提供する検証と実行に統合する。�
 - Static Analysis: 決定6 の各道具のジョブが required context として宣言されていること
 - Static Analysis: `<manager> exec` を含む recipe / hook 定義が存在しないこと（決定20）
 - Static Analysis: `.github/dependabot.yml` の各 ecosystem の cooldown が、その ecosystem を取り込むときの解決の窓を下回らないこと（決定17）
-- レビュー: 決定28 の実行結果を Pull Request に記録すること
+- レビュー: 決定28 の CI の結果が Pull Request に出ていて、走らせていない検査を通ったと本文に書いていないこと
 - レビュー: 検査の削除または閾値の緩和を含む Pull Request が、本 ADR の変更を伴うこと（決定14）
 
 ## 影響

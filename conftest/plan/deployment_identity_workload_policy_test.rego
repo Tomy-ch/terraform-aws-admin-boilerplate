@@ -627,19 +627,31 @@ test_pass_every_role_write_with_boundary if {
 	count(messages(replace(valid_workload, 1, s))) == 0
 }
 
-test_violation_role_write_without_boundary if {
+# 条件 c を付けた role の書き込みの Action が、どれも PLAN-AWP-02 の違反になる。
+role_writes_denied_with(c) if {
 	every a in array.concat([a | some a in p.role_writes], ["iam:*", "iam:Create*"]) {
-		every c in [
-			{},
-			{"StringEquals": {"iam:PermissionsBoundary": []}},
-			{"StringEquals": {"iam:PermissionsBoundary": [sprintf("%s:policy/other", [iam])]}},
-			{"StringEquals": {"iam:PermissionsBoundary": [boundary_arn, sprintf("%s:policy/other", [iam])]}},
-			{"StringEqualsIfExists": {"iam:PermissionsBoundary": [boundary_arn]}},
-			{"StringLike": {"iam:PermissionsBoundary": [boundary_arn]}},
-		] {
-			s := {"Effect": "Allow", "Action": a, "Resource": [ops_roles], "Condition": c}
-			fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が %s を", [workload_address, lower(a)]), messages(replace(valid_workload, 1, s)))
-		}
+		s := {"Effect": "Allow", "Action": a, "Resource": [ops_roles], "Condition": c}
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が %s を", [workload_address, lower(a)]), messages(replace(valid_workload, 1, s)))
+	}
+}
+
+test_violation_role_write_without_boundary if {
+	every c in [
+		{},
+		{"StringEquals": {"iam:PermissionsBoundary": []}},
+		{"StringEquals": {"iam:PermissionsBoundary": [sprintf("%s:policy/other", [iam])]}},
+	] {
+		role_writes_denied_with(c)
+	}
+}
+
+test_violation_role_write_boundary_not_pinned if {
+	every c in [
+		{"StringEquals": {"iam:PermissionsBoundary": [boundary_arn, sprintf("%s:policy/other", [iam])]}},
+		{"StringEqualsIfExists": {"iam:PermissionsBoundary": [boundary_arn]}},
+		{"StringLike": {"iam:PermissionsBoundary": [boundary_arn]}},
+	] {
+		role_writes_denied_with(c)
 	}
 }
 

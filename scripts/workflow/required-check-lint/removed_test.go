@@ -53,7 +53,6 @@ jobs:
 
 // editorconfig-checker-enable
 
-// removedDecl は、除外の名前をすべて線の検証の検査として持ち、検査 a と extra を足した宣言を返す。
 func removedDecl(extra ...checksdecl.Check) checksdecl.Decl {
 	names := make([]string, 0, len(removedtree.Excluded))
 	for n := range removedtree.Excluded {
@@ -148,7 +147,7 @@ func Test_removedFindings(t *testing.T) {
 			files := map[string]string{removedtree.Workflow: removedCallerSrc, "a.yaml": removedCalledSrc, "b.yaml": removedCalledSrc}
 			in, byName := removedInput(t, removedDecl(declCheck("b", "b.yaml", checksdecl.ScopeTree, true)), files)
 			msgs := messages(removedFindings(in, byName, map[string]bool{}))
-			assert.Contains(t, msgs, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います")
+			assert.Contains(t, msgs, removedtree.Workflow+" の check-callers の区間が、checks.json から作ったものと違います")
 			assert.Contains(t, msgs, "call-* の job は 1 件、checks.json の検査は 2 件です")
 		})
 
@@ -165,7 +164,7 @@ func Test_removedFindings(t *testing.T) {
 				in, byName := removedInput(t, removedDecl(), map[string]string{removedtree.Workflow: src, "a.yaml": removedCalledSrc})
 				got := removedFindings(in, byName, map[string]bool{})
 				require.Len(t, got, 1, messages(got))
-				assert.Equal(t, removedtree.Workflow+" の check-callers の jobs の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します", got[0].Message)
+				assert.Equal(t, removedtree.Workflow+" の check-callers の区間が、checks.json から作ったものと違います。make check-callers-apply で書き直します", got[0].Message)
 			})
 		}
 
@@ -249,6 +248,17 @@ func Test_removedCalledFindings(t *testing.T) {
 			assert.Contains(t, messages(removedCalledFindings(parsed(t, "a.yaml", src), false)), "に checkout する job が1つもありません")
 		})
 
+		t.Run("結果を書く job だけが checkout すれば、checkout する検査の job が無いものとして落とす", func(t *testing.T) {
+			t.Parallel()
+			src := "on:\n  workflow_call:\n    inputs:\n      remove_samples:\n        type: boolean\n        default: false\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make a\n" +
+				strings.Replace(commentSrc("a"), " == 'pull_request'\n", " == 'pull_request' && !inputs.remove_samples\n", 1)
+			d := parsed(t, "a.yaml", src)
+			require.True(t, isCommentJob(d, d.jobs[1]))
+			got := removedCalledFindings(d, false)
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "に checkout する job が1つもありません")
+		})
+
 		t.Run("steps が step の並びでなければ落とす", func(t *testing.T) {
 			t.Parallel()
 			src := removedCalledSrc + "  b:\n    runs-on: x\n    steps: x\n"
@@ -310,22 +320,6 @@ func Test_inputFinding(t *testing.T) {
 				assert.Contains(t, inputFinding(parsed(t, "a.yaml", c.src)), c.want)
 			})
 		}
-	})
-}
-
-func Test_stepUses(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("uses: の値を返し、無いか mapping でなければ空を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "actions/checkout@x", stepUses(yamlNode(t, "uses: actions/checkout@x\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "run: make a\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "- a\n")))
-			assert.Empty(t, stepUses(yamlNode(t, "uses: [a]\n")))
-		})
 	})
 }
 
@@ -493,30 +487,5 @@ func Test_skipsWhenRemoved(t *testing.T) {
 				assert.False(t, skipsWhenRemoved(yamlNode(t, c.src)))
 			})
 		}
-	})
-}
-
-func Test_topLevelAnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧と引用符の中を除いて && で分ける", func(t *testing.T) {
-			t.Parallel()
-			got, ok := topLevelAnd("(a && b) && c == 'x && y' && d")
-			require.True(t, ok)
-			assert.Equal(t, []string{"(a && b)", "c == 'x && y'", "d"}, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("括弧の外に || があれば偽", func(t *testing.T) {
-			t.Parallel()
-			_, ok := topLevelAnd("a || b && c")
-			assert.False(t, ok)
-		})
 	})
 }

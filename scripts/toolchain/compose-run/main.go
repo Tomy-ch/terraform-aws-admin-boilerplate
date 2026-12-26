@@ -1,13 +1,21 @@
-// Package main は、ツールランナー（docker compose の service）のイメージを組んでから、その service で道具を起動する
+// Package main は、ツールランナー（docker compose の service）のイメージを用意して、その service で道具を起動する
 // ツール（ADR-0503 決定4・8）。
 //
-//	compose-run -lock <abs> <service> [command...]
+//	compose-run run <service> [command...]
+//	compose-run check-build -target <段> -tag <ref> [-iidfile <path>] <service>
+//	compose-run prune
 //
-// make の COMPOSE_RUN（.makefiles/runner.mk）が、RUNNER_MODE=container のときにホストで起動する。
+// イメージの名前は、組み立ての入力のハッシュを持つ（localhost/tool-image/<target>:<key>）。同じ入力の worktree は同じ
+// イメージを使い、在れば組まない。組み立てへ渡すのはハッシュに入れたファイルだけなので、入れ忘れた入力は COPY が落ちる。
+//
+//   - run は make の COMPOSE_RUN（.makefiles/runner.mk）が、RUNNER_MODE=container のときにホストで起動する。
+//   - check-build は、run と同じ読み取りと文脈で、層の cache を使わずに組む。CI が起動する。
+//   - prune は、run が記録したイメージのうち、しばらく使われていないものを消す。
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -15,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -24,29 +31,24 @@ import (
 	"scripts/lib/xerrors"
 )
 
-const (
-	lockPoll = 500 * time.Millisecond
-	// lockWait は、錠を待つ上限です。キャッシュの効かないイメージの組み立て1回より長く取る。
-	lockWait = 30 * time.Minute
-	// stopGrace は、中断で組み立てへ SIGTERM を送ってから、出力のパイプを手放すまで待つ時間です。
-	stopGrace = 10 * time.Second
-	// interruptedExit は、SIGINT で終わったときの慣例の終了コードです。
-	interruptedExit = 130
-)
+// interruptedExit は、SIGINT で終わったときの慣例の終了コードです。
+const interruptedExit = 130
 
 var (
-	errUsage       = xerrors.New("usage: compose-run -lock <abs> <service> [command...]")
-	errLockBusy    = xerrors.New("イメージの組み立ての錠を30分待っても取れません。同じ worktree で docker compose build が動いたままでないか確かめてください")
-	errLock        = xerrors.New("イメージの組み立ての錠を取れません")
+	errUsage       = xerrors.New("usage: compose-run run <service> [command...] | check-build -target <段> -tag <ref> [-iidfile <path>] <service> | prune")
+	errTarget      = xerrors.New("service が組む段が、検査する段と違います")
 	errInterrupted = xerrors.New("シグナルで中断しました")
 )
 
 type deps struct {
+	root     string
 	tool     toolrun.Func
 	execTool func(argv, env []string) error
 	environ  func() []string
+	cacheDir func() (string, error)
 	now      func() time.Time
 	sleep    func(time.Duration)
+	stdout   io.Writer
 	stderr   io.Writer
 }
 
@@ -55,11 +57,14 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	d := deps{
+		root:     ".",
 		tool:     command,
 		execTool: execDocker,
 		environ:  os.Environ,
+		cacheDir: os.UserCacheDir,
 		now:      time.Now,
 		sleep:    time.Sleep,
+		stdout:   os.Stdout,
 		stderr:   os.Stderr,
 	}
 	code, err := run(ctx, os.Args[1:], d)
@@ -70,135 +75,137 @@ func main() {
 	os.Exit(code)
 }
 
-// run は、lock の錠を取って service のイメージを組み、錠を返してから service で command を起動します。組み立てが
-// 落ちれば、その出力を stderr へ出し、組み立ての終了コードで戻ります（起動しない）。起動に成功すれば戻りません。
-//
-// 錠を置くのは、同じ worktree の並行の起動（並行の hook の段、make -j）が同じ名前のイメージを同時に書き出すと、後の側が
-// 「already exists」で落ちるためである。
+// run は、サブコマンドを起動し、終了コードを返します。中断は interruptedExit、ほかのエラーは 2 です。
 func run(ctx context.Context, args []string, d deps) (int, error) {
-	fs := flag.NewFlagSet("compose-run", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	lock := fs.String("lock", "", "組み立ての錠にするファイル（絶対パス）")
-	if err := fs.Parse(args); err != nil {
-		return 2, xerrors.Wrapf(errUsage, "%v", err)
-	}
-	if !filepath.IsAbs(*lock) || fs.NArg() == 0 {
+	if len(args) == 0 {
 		return 2, errUsage
 	}
-	service := fs.Arg(0)
+	var code int
+	var err error
+	switch rest := args[1:]; args[0] {
+	case "run":
+		code, err = runService(ctx, rest, d)
+	case "check-build":
+		code, err = runCheckBuild(ctx, rest, d)
+	case "prune":
+		err = runPrune(ctx, rest, d)
+	default:
+		err = errUsage
+	}
+	if ctx.Err() != nil && (err != nil || code != 0) {
+		return interruptedExit, errInterrupted
+	}
+	if err != nil {
+		return 2, err
+	}
 
-	code, err := buildLocked(ctx, *lock, service, d)
+	return code, nil
+}
+
+// runService は、service のイメージを用意してから、その service で command を起動します。組み立てが落ちれば、その出力を
+// stderr へ出し、組み立ての終了コードで戻ります（起動しない）。起動に成功すれば戻りません。
+//
+// 使用中の錠は、イメージが在るかを見る前に取り、docker へ継がせて道具の終わりまで持つ。後から取ると、在ると確かめた
+// 直後に prune が消しうる。
+func runService(ctx context.Context, args []string, d deps) (int, error) {
+	service, command, ok := cutService(args)
+	if !ok {
+		return 0, errUsage
+	}
+	img, err := resolveImage(ctx, service, d)
+	if err != nil {
+		return 0, err
+	}
+	st, err := openStore(d)
+	if err != nil {
+		return 0, err
+	}
+	use, err := st.hold(ctx, img, d)
+	if err != nil {
+		return 0, err
+	}
+	defer releaseLock(use)
+
+	code, err := ensureImage(ctx, st, img, d)
 	if err != nil || code != 0 {
 		return code, err
 	}
-	argv := append([]string{"docker", "compose", "run", "--rm", "-T", service}, fs.Args()[1:]...)
+	override, err := st.writeOverride(service, img)
+	if err != nil {
+		return 0, err
+	}
+	argv := append([]string{"docker", "compose", "-f", composeFile, "-f", override, "run", "--rm", "-T", service}, command...)
 	env := runEnv(d.environ())
 	if ctx.Err() != nil {
-		return interruptedExit, errInterrupted
+		return 0, errInterrupted
+	}
+	// 複製した fd は close-on-exec を持たないので、置き換えた後の docker が錠を持ち続ける。
+	if _, err := syscall.Dup(int(use.Fd())); err != nil {
+		return 0, xerrors.Wrapf(errLock, "%v", err)
 	}
 	if err := d.execTool(argv, env); err != nil {
-		return 2, xerrors.Wrap(toolrun.ErrTool, err.Error())
+		return 0, xerrors.Wrap(toolrun.ErrTool, err.Error())
 	}
 
 	return 0, nil
 }
 
-// runEnv は、environ から GitHub の token の変数を外します。token は docker-compose.yaml がイメージの build の secret に
-// だけ渡すもので、起動には要らない（ADR-0503 決定4・12）。
+// cutService は、run の引数を service と、その中で起動する command に分けます。
+func cutService(args []string) (string, []string, bool) {
+	for i, service := range args {
+		return service, args[i+1:], service != "" && !strings.HasPrefix(service, "-")
+	}
+
+	return "", nil, false
+}
+
+// runCheckBuild は、service のイメージを層の cache を使わずに組み、出力をそのまま見せて、組み立ての終了コードを返します。
+// service が組む段が -target と違えば errTarget にする。段を compose だけから取ると、別の段を組んで通る。
+func runCheckBuild(ctx context.Context, args []string, d deps) (int, error) {
+	fset := flag.NewFlagSet("compose-run check-build", flag.ContinueOnError)
+	fset.SetOutput(io.Discard)
+	target := fset.String("target", "", "service が組むはずの段")
+	tag := fset.String("tag", "", "組んだイメージに付ける名前")
+	iid := fset.String("iidfile", "", "組んだイメージの ID を書くファイル")
+	if err := fset.Parse(args); err != nil {
+		return 0, xerrors.Wrapf(errUsage, "%v", err)
+	}
+	if *target == "" || *tag == "" || fset.NArg() != 1 {
+		return 0, errUsage
+	}
+	img, err := resolveImage(ctx, fset.Arg(0), d)
+	if err != nil {
+		return 0, err
+	}
+	if img.target != *target {
+		return 0, xerrors.Wrapf(errTarget, "%s: %s（検査するのは %s）", fset.Arg(0), img.target, *target)
+	}
+	operands := append(img.buildArgs(*tag, d.environ()), "--no-cache")
+	if *iid != "" {
+		operands = append(operands, "--iidfile="+*iid)
+	}
+	cmd, err := img.buildCommand(ctx, d, operands)
+	if err != nil {
+		return 0, err
+	}
+	cmd.Stdout, cmd.Stderr = d.stdout, d.stderr
+
+	return toolrun.Exec(cmd)
+}
+
+// runEnv は、environ から GitHub の token の変数を外します。token はイメージの build の secret にだけ渡すもので、
+// 起動には要らない（ADR-0503 決定4・12）。
 func runEnv(environ []string) []string {
 	out := make([]string, 0, len(environ))
 	for _, kv := range environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "GITHUB_TOKEN" || name == "GH_TOKEN" {
-			continue
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "GITHUB_TOKEN", "GH_TOKEN":
+		default:
+			out = append(out, kv)
 		}
-		out = append(out, kv)
 	}
 
 	return out
-}
-
-// buildLocked は、lock の錠を取ってから service のイメージを組み、錠を返してから戻ります。出力は落ちたときだけ見せる
-// （compose の --quiet-build は落ちた段の出力も消す）。錠の fd は組み立ての子にも継がせ、この process だけが先に
-// 落ちても、子が生きている間は錠が残るようにする。
-func buildLocked(ctx context.Context, lock, service string, d deps) (int, error) {
-	f, err := acquireLock(ctx, lock, d)
-	if err != nil {
-		if xerrors.Is(err, errInterrupted) {
-			return interruptedExit, err
-		}
-		return 2, err
-	}
-	defer releaseLock(f)
-
-	cmd := d.tool(ctx, "", nil, stepBuild, service)
-	cmd.ExtraFiles = []*os.File{f}
-	r, err := toolrun.Run(cmd)
-	if ctx.Err() != nil {
-		return interruptedExit, errInterrupted
-	}
-	if err != nil {
-		return 2, err
-	}
-	if r.Code != 0 {
-		fmt.Fprint(d.stderr, r.Combined)
-	}
-
-	return r.Code, nil
-}
-
-// acquireLock は、lock のファイルを開き、排他の flock を lockPoll ごとに取りに行きます。lockWait を過ぎれば、それ以上
-// 取りに行かず errLockBusy で戻る。錠は、その fd を持つ process がすべて閉じれば OS が外す。
-func acquireLock(ctx context.Context, lock string, d deps) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(lock), 0o750); err != nil {
-		return nil, xerrors.Wrapf(errLock, "%v", err)
-	}
-	f, err := os.OpenFile(filepath.Clean(lock), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, xerrors.Wrapf(errLock, "%v", err)
-	}
-	deadline := d.now().Add(lockWait)
-	for first := true; ; first = false {
-		if ctx.Err() != nil {
-			_ = f.Close()
-			return nil, errInterrupted
-		}
-		if !first && !d.now().Before(deadline) {
-			_ = f.Close()
-			return nil, xerrors.Wrap(errLockBusy, lock)
-		}
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) //nolint:gosec // G115: fd は小さい非負の値
-		if err == nil {
-			return f, nil
-		}
-		if !xerrors.Is(err, syscall.EWOULDBLOCK) {
-			_ = f.Close()
-			return nil, xerrors.Wrapf(errLock, "%s: %v", lock, err)
-		}
-		d.sleep(min(lockPoll, deadline.Sub(d.now())))
-	}
-}
-
-// releaseLock は、f を閉じて錠を手放します。LOCK_UN は使わない —— 錠は fd を継いだ子孫と共有しており、外すと、まだ
-// 組み立てを続ける子孫がいても次の組み立てが錠を取れる。ファイルは消さない（消すと、別の process が開いた同じ名前の
-// 新しいファイルの錠と並び立つ）。
-func releaseLock(f *os.File) {
-	_ = f.Close()
-}
-
-const stepBuild = "build"
-
-func command(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-	if step != stepBuild {
-		panic(fmt.Sprintf("compose-run: 知らない段 %q", step))
-	}
-	cmd := exec.CommandContext(ctx, "docker", append([]string{"compose", "build", "--progress=plain", "--"}, operands...)...) //nolint:gosec // 起動するのは docker compose build に固定し、service の名前は境の後ろにだけ置く
-	cmd.Dir, cmd.Env = dir, env
-	// 中断では SIGKILL ではなく SIGTERM を送り、compose が自分の子を止めてから終われるようにする。
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = stopGrace
-
-	return cmd
 }
 
 // execDocker は、この process を docker に置き換えます。戻るのは置き換えに失敗したときだけです。
@@ -209,4 +216,37 @@ func execDocker(argv, env []string) error {
 	}
 
 	return syscall.Exec(bin, argv, env) //nolint:gosec // 起動するのは docker compose run に固定し、道具の引数を渡すのがこの前置きの役目である
+}
+
+// runPrune は、記録したイメージのうち pruneAfter 以上使われていないものを消し、件数を出します。使用中の錠を取れない
+// もの、コンテナが使っているもの、記録の無いものは残す。
+func runPrune(ctx context.Context, args []string, d deps) error {
+	if len(args) != 0 {
+		return errUsage
+	}
+	st, err := openStore(d)
+	if err != nil {
+		return err
+	}
+	refs, err := st.recorded()
+	if err != nil {
+		return err
+	}
+	count := map[pruned]int{}
+	var failures []error
+	for _, r := range refs {
+		if ctx.Err() != nil {
+			return errInterrupted
+		}
+		got, err := pruneOne(ctx, st, r, d)
+		if err != nil {
+			failures = append(failures, err)
+
+			continue
+		}
+		count[got]++
+	}
+	fmt.Fprintf(d.stdout, "tool-image-prune: %d 件を消しました。使用中か、最後の起動から %d 日以内の記録 %d 件は残しました\n", count[pruneRemoved], int(pruneAfter.Hours()/24), count[pruneKept])
+
+	return errors.Join(failures...)
 }

@@ -108,13 +108,10 @@ nothing and exits 0. On failure it prints one line with the log location and the
 
 ### Relation to local hooks
 
-`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the hooks
-exist for fast feedback ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26).
+`.lefthook.yaml` only calls `make <target>` and defines no checks. Authority lies with CI; the checks placed in
+hooks are limited to what is too late to find after a push ([0501](../docs/adr/0501-development-tooling-composition.md) decision 26):
+the message at commit, and the leak of secrets and the shape of workflows at push. `make push-hook-lint` checks that no push skips them.
 **Do not create a check that holds only in a hook** ([0702](../docs/adr/0702-repository-operations-substrate.md) decision 19).
-
-Heavy pre-commit checks are called through `gate-<name>` in `hygiene/load-band.mk`. Only when the host is saturated and the PR's
-CI will run that check for the change being committed, it skips running locally and prints that it delegated. The details of the judgment are in `scripts/README.md`'s
-load-band row. CI does not call `gate-*`; it calls the original entry points.
 
 ## Per-area sections
 
@@ -133,10 +130,11 @@ and the build of the Claude Code hook binary. What lives where is owned by `.cod
 | `agent-rules-apply` | エージェントに走らせない・確かめてから走らせる操作の Codex の rules（.codex/rules/）と、hook の表を含む Claude Code の設定（.claude/settings.json）と Codex の hook（.codex/hooks.json）を宣言から生成 |
 | `agent-rules-check` | .codex/rules/ と .claude/settings.json と .codex/hooks.json が宣言どおりか検証（書き換えなし。無い生成物もずれとする） |
 | `clean-ai-logs` | make ai-&lt;target&gt; のログ（tmp/ai-logs）を消す |
-| `closed-loop-mark` | いまの窓に段の時刻を打刻する（NAME=&lt;.agents/closed-loop/config.json の段の名前&gt;。開いた窓が無ければ何もしない） |
-| `closed-loop-report` | 閉じて未送出の窓について、送る予定の Feedback Issue の題と本文を出す（gh を起動せず、何も書かない） |
-| `closed-loop-send` | 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は tmp/closed-loop/send.log） |
-| `closed-loop-weekly` | origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す） |
+| `closed-loop-mark` | 動かしている session の開いた窓に段の時刻を打刻する（NAME=&lt;.agents/closed-loop/config.json の段の名前&gt;。開いた窓が無ければ何もしない） |
+| `closed-loop-report` | この clone の窓の、送出の状態と、段の間の秒数と、所見（閉じていない、打刻が前後しているなど）を出す（何も書かない） |
+| `closed-loop-send` | 閉じて未送出の窓を、origin の issue tracker へ Feedback Issue として送る（結果は git の共通ディレクトリの下の closed-loop/send.log） |
+| `closed-loop-send-dry` | closed-loop-send が送る予定の宛先と label の候補と題と本文を出す（gh を起動せず、何も書かない） |
+| `closed-loop-weekly` | origin の feedback の Issue を分類ごとに集計して Markdown の表を出す（Issue を読むだけ。週次の workflow が Job Summary へ写す）。期間は FROM=・TO=（YYYY-MM-DD。JST の完了した日で両端を含む。既定は直近に完了した月曜から日曜） |
 | `sync-ai-handoff` | sync-ai の移植の契約を Codex へ非対話で渡し、対象の変更を報告する（CONTRACT=&lt;tmp/skills/sync-ai/ の下の契約&gt; TARGETS="&lt;.codex/skills/&lt;name&gt; か .codex/agents/&lt;file&gt;&gt; ..."、モデルは MODEL=、上限は TIMEOUT=&lt;Go の期間&gt;） |
 
 <!-- END_MAKE_TARGETS agents/ -->
@@ -153,11 +151,11 @@ Dockerfile and compose checks, and image digest pinning.
 | `mise-npm-disabled-check` | mise が mise.toml の npm: の道具を入れる対象にしていないか検証 |
 | `node-tools-image-check` | node_tools のイメージを組み、pnpm の照合と lockfile の frozen install を実際に通す |
 | `node-tools-lock` | docker/tools/node の lockfile を package.json から作り直す |
-| `node-tools-lock-check` | docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI/hook用） |
+| `node-tools-lock-check` | docker/tools/node の lockfile が package.json と供給網の窓に合うか検証（書き換えなし・CI用） |
 | `pin-images-apply` | lockfile を元に FROM / compose image を digest へ正規化 |
-| `pin-images-check` | FROM / compose image が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-images-check` | FROM / compose image が lockfile 通り固定済みか検証（書き換えなし・CI用） |
 | `pin-images-resolve` | FROM / compose image の tag を digest へ解決し lockfile を更新 |
-| `pin-pnpm-check` | Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-pnpm-check` | Dockerfile の pnpm の版と照合値が宣言どおりか検証（書き換えなし・CI用） |
 | `pin-pnpm-resolve` | mise.toml の pnpm の版と配布物の sha256 を Dockerfile へ書く |
 
 <!-- END_MAKE_TARGETS docker/ -->
@@ -176,13 +174,14 @@ Checks for workflows and actions, commit messages, the egress SSOT, pinning of a
 | `actions-mise-pin-lint` | mise 導入 action の版・digest・キャッシュキーの三点一致を検査 |
 | `actions-shellcheck` | composite action の run: を検査 |
 | `base-branch` | 最新のリリースラインのブランチ名を1行で出力する（線の形は branches.json） |
-| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（定期の検証ほか）の呼び出しの job と集める job の needs を印の間へ書く |
+| `check-callers-apply` | 検査の宣言（checks.json）から、検査を呼ぶ workflow（手動の検証ほか）の呼び出しの job を印の間へ書く |
 | `check-paths-apply` | 検査の宣言のうち paths を導く検査（terraform-gates）の scripts/lib の部分を、道具の import の閉包から導いて書く |
 | `check-paths-lint` | 検査の宣言の paths が、道具の外の走査器が読む入力を覆い、空の paths が常に走らせる理由を持ち、導く検査の paths が導いたものと一致することを検査（ADR-0603 決定17） |
-| `check-triggers-apply` | 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件と concurrency を印の間へ書く |
-| `check-triggers-check` | 各検査の workflow の起動条件と concurrency が、宣言から生成したものと一致することを検査 |
+| `check-triggers-apply` | 検査の宣言（checks.json）と分岐の宣言（branches.json）から、各検査の workflow の起動条件・題・concurrency を印の間へ書く |
+| `check-triggers-check` | 各検査の workflow の起動条件・題・concurrency が、宣言から生成したものと一致することを検査 |
 | `commitlint` | 直近の commit message を検査 |
 | `commitlint-msg` | 標準入力の commit message を検査（lefthook の commit-msg が呼ぶ） |
+| `commitlint-push` | push する範囲の commit message を検査（lefthook の pre-push が呼ぶ。commit が0件の範囲は通す） |
 | `commitlint-range` | Pull Request がベースの上へ積んだ範囲を検査 |
 | `contents-write-lint` | リポジトリへ書き込める token（contents: write）を持つ job の形を検査 |
 | `egress-apply` | .github/egress.toml を各 job の先頭の bullfrog の step の三つ組へ反映 |
@@ -195,10 +194,11 @@ Checks for workflows and actions, commit messages, the egress SSOT, pinning of a
 | `pin-actions-check` | uses: が lockfile 通り固定済みか検証（書き換えなし・CI/hook用） |
 | `pin-actions-resolve` | uses: の tag を SHA へ解決し lockfile を更新 |
 | `pin-runners-apply` | .github/runners-pin.toml を各 workflow の runs-on へ反映 |
-| `pin-runners-check` | runs-on が宣言通り固定済みか検証（書き換えなし・CI/hook用） |
+| `pin-runners-check` | runs-on が宣言通り固定済みか検証（書き換えなし・CI用） |
 | `policy-rego-check` | CI の Rego のテストの job が terraform を走らせない形か（届くコードと workflow）を検査 |
 | `pr-comment-fence-lint` | PR コメント本文が Markdown を壊さないことを検査 |
 | `pr-comment-secret-lint` | PR へコメントする job に GITHUB_TOKEN 以外の secret を渡していないか検査 |
+| `push-hook-lint` | 手元の pre-push が、push の後では遅い検査を push の差分によらず毎回起動する形であることを検査（ADR-0501 決定26） |
 | `release-checks-lint` | usecase ごとの必須の検査の宣言（release-checks.json）を、usecase・検査・Policy の package・env の呼び出しと突き合わせる |
 | `required-check-lint` | 保護設定が required とした context の報告 job と起動条件を検査 |
 | `runner-token-lint` | GitHub の token が運用機構のビルドとコンテナの環境に渡らず、起動した道具と build の secret にだけ渡ることを検査（ADR-0503 決定4・12） |
@@ -268,7 +268,7 @@ The protection-settings judgment and writes to GitHub are owned by `scripts/repo
 | `promotion-reporter-check` | 昇格の merge の後に、required の名前の check の報告元の workflow を、merge の前の宛先の先頭の木の期待で照らす（PR=・HEAD=。先に git fetch） |
 | `promotion-source-check` | 昇格の merge の前に、出所の検査と線の検証の run の成功を今の応答で照らし、head を固定した merge のコマンドを出す（PR=・HEAD=。先に git fetch） |
 | `repo-settings-apply` | branches.json と checks.json から ruleset の宣言（rulesets/）の生成する区間と workflow の起動条件（apply の workflow と印 branch-set の行）を生成 |
-| `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI/hook用） |
+| `repo-settings-check` | 保護設定の宣言が整合しているか検証（書き換えなし・CI用） |
 | `repo-settings-drift` | 保護設定の宣言と GitHub の実態を突き合わせる（読み取りのみ） |
 | `setup-branch-protection-apply` | ruleset の宣言（rulesets/）を対象リポジトリの ruleset へ適用（宣言に無い ruleset は消さない） |
 | `setup-deploy-branch-create` | DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回） |
@@ -313,15 +313,7 @@ Spelling, conformance to `.editorconfig`, the form of editorconfig-checker disab
 | `binary-blob-lint` | Pull Request が積んだ commit の範囲に、実行形式（ELF・Mach-O・PE）の blob が無いことを検査 |
 | `editorconfig-check` | ファイルが .editorconfig の宣言に一致することを検査 |
 | `editorconfig-directive-lint` | editorconfig-checker の無効化の印が、理由つきの閉じた範囲だけであることを検査 |
-| `gate-go-test` | 負荷が飽和していなければ go-test を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-infra-code-gate` | 負荷が飽和していなければ infra-code-gate を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-layer-check` | 負荷が飽和していなければ layer-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-resource-order-check` | 負荷が飽和していなければ resource-order-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-root-check` | 負荷が飽和していなければ root-check を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-tf-lint` | 負荷が飽和していなければ tf-lint を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
-| `gate-tf-validate-test` | 負荷が飽和していなければ tf-validate・tf-test・tf-policy・check-plan-expected を走らせ、飽和していれば、この commit で CI が走らせるときだけ任せる |
 | `host-entry-lint` | ホストで起動する入口が決定4 の区分の印を持ち、道具がその区分の前提を使うコードを持つかを検査 |
-| `load-status` | ホストの負荷の帯と、帯を決めた根拠を出す |
 | `typos` | 綴りの誤りが無いことを検査 |
 
 <!-- END_MAKE_TARGETS hygiene/ -->
@@ -349,14 +341,14 @@ Markdown style, ADR structure, existence of skill references, and this document'
 
 ### `python/`
 
-Lockfile generation and verification for PyPI-side tools, and the knowledge graph ([0503](../docs/adr/0503-tool-execution-form.md) decisions 14-18). `graphify`, `graphify-query`, `graphify-fetch`, and `graphify-publish` are not placed on the required-check path.
+Lockfile generation and verification for PyPI-side tools, and the knowledge graph ([0503](../docs/adr/0503-tool-execution-form.md) decisions 14-18). `graphify-update`, `graphify-query`, `graphify-fetch`, `graphify-source-branch`, and `graphify-publish` are not placed on the required-check path.
 
 The knowledge graph of the public branches (the deployment branch of `branches.json`'s release_base, and each line) is published by `graphify.yaml` on every push
 as an artifact (retained for 90 days). Running `make graphify-fetch` in a working worktree uses `GRAPHIFY_BRANCH` if set;
 otherwise it searches for a public branch in the order working branch → the base chain of open Pull Requests in the same repository → the `origin` upstream at the stage with no PR,
-and fetches the shared graph of the last successful run into `tmp/graphify/shared/<artifact ID>/`. On a detached HEAD, multiple PRs, a cycle, or
-failure to reach a public branch, it does not guess and asks for `GRAPHIFY_BRANCH=<public-branch>`. Check the branch on the output's "取得元" (source) line against the working
-base (the Pull Request's base), and the "生成元の commit" (generated-from commit) against the commit you are examining, then ask with the
+and fetches the shared graph of the newest successful run that still holds an artifact into `tmp/graphify/shared/<artifact ID>/`, printing the runs it skipped. On a detached HEAD, multiple PRs, a cycle, or
+failure to reach a public branch, it does not guess and asks for `GRAPHIFY_BRANCH=<public-branch>`. `make graphify-source-branch` prints only the branch chosen this way. Check the branch on the output's "取得元" (source) line against the working
+base (the Pull Request's base), and read on the "鮮度" (freshness) line how the "生成元の commit" (generated-from commit) relates to your `HEAD` (`一致` same, `古い` behind, `先行` ahead, `分岐` diverged, `不明` unknown), then ask with the
 `make graphify-query GRAPH=<fetched graph.json> Q='問い'` that the output shows. Fetching uses the user's `gh` authentication. A fine-grained
 token needs Actions read permission.
 
@@ -364,12 +356,13 @@ token needs Actions read permission.
 
 | Target | Description |
 | --- | --- |
-| `graphify` | Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
-| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチと生成元の commit を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
-| `graphify-publish` | 知識グラフと生成元のメタデータを tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす） |
-| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
+| `graphify-fetch` | 作業のベースの公開ブランチの共有グラフを取得し、取得元のブランチ・生成元の commit・手元の HEAD との関係（一致・古い・先行・分岐・不明）を出す（GRAPHIFY_BRANCH で明示。照合の手順は /graphify） |
+| `graphify-publish` | 知識グラフと生成元の情報（provenance.json）を tmp/graphify/publish/ へ書く（公開の workflow 用。公開ブランチの ref 以外では落とす） |
+| `graphify-query` | 知識グラフへ問う（Q='問い'。既定は make graphify-update の出力、GRAPH=&lt;graph.json&gt; で make graphify-fetch の取得分。LLM を呼ばない） |
+| `graphify-source-branch` | make graphify-fetch が取得元にする公開ブランチの名前だけを出す（GRAPHIFY_BRANCH で明示） |
+| `graphify-update` | 手元の木から Terraform の構成の知識グラフを tmp/graphify/ へ作る（LLM を呼ばない。必須の検査ではない） |
 | `py-lock` | python/ の宣言から lockfile を作り直す（PyPI を引くので手元で走らせる） |
-| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI/hook用） |
+| `py-lock-check` | python/ の lockfile が wheel だけ・ハッシュつき・宣言どおり・供給網の窓の外か検証（書き換えなし・CI用） |
 | `python-tools-image-check` | python_tools のイメージを組み、lockfile のハッシュ照合つきの同期を実際に通す |
 
 <!-- END_MAKE_TARGETS python/ -->
@@ -387,6 +380,7 @@ Secret scanning, vulnerability and configuration scanning, and the supply-chain 
 | `go-cooldown-gate` | go.mod の差分で追加/更新した direct モジュールが cooldown を満たすか検査(違反でfail) |
 | `govulncheck` | 運用機構（scripts/）の Go の依存のうち、呼び出し経路が届く既知脆弱性を検査（報告のみ） |
 | `kics` | Terraform の誤設定を KICS で検査（所見があれば落ちる） |
+| `push-refs` | push する commit が、secret-scan の範囲（HEAD まで）か公開済みかを検査（標準入力は git が pre-push へ渡す ref の一覧） |
 | `secret-scan` | push 予定の commit 範囲に秘密が無いことを検査 |
 | `secret-scan-history` | 全履歴を走査（検出ルールの更新で過去が対象になるため定期実行する） |
 | `secret-scan-line` | HEAD から届く履歴を走査（線への push。ADR-0302 決定6） |
@@ -739,7 +733,7 @@ The `Makefile` at the repository root (the `include` sequence and `help`, which 
 
 Rewrite `mise.lock` with `make mise-lock`. A plain local `mise install` (including mise's automatic install) rebuilds the whole lock,
 and may rewrite `mise.lock` to include even the `disable_tools` tools. `make versions-check`
-(pre-commit and CI) fails a rewritten `mise.lock` before commit, so restore it with `git restore mise.lock`.
+(CI) fails a rewritten `mise.lock`, so restore it with `git restore mise.lock`.
 
 If `make mise-lock` cannot confirm that the host's `mise` is the `min_version` version in `mise.toml`, it does not write `mise.lock` and
 fails. To build with the declared version without replacing your local mise, run the following command. It fetches the declared version's artifact, under the gitignored `tmp/`,
@@ -764,10 +758,11 @@ PATH="$d:$PATH" make mise-lock' _ <版> <OS>-<arch>
 | --- | --- |
 | `aws-cli-signature-check` | mise.lock の AWS CLI の Linux の照合値を配布元の署名で照らす（BASE を渡すと、照合の入力が BASE と同じ変更では照らさない） |
 | `mise-lock` | mise.toml の版から mise.lock を書き直す（上流の API を引くので手元で走らせる。AWS CLI の署名を照らせた lock だけを置く） |
-| `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用） |
+| `pin-mise-check` | Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI用） |
 | `pin-mise-resolve` | mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く |
 | `setup-host-tools-install` | ホストで実行する道具を mise.toml の版で導入 |
+| `tool-image-prune` | 14日使われていないツールランナーの共有のイメージを消す（使用中のものと、起動の記録が無いものは残す） |
 | `versions-apply` | mise.toml の版を Dockerfile / go.mod の写しへ反映 |
-| `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI/hook用） |
+| `versions-check` | 写しと mise.lock が mise.toml 通りか検証（書き換えなし・CI用） |
 
 <!-- END_MAKE_TARGETS . -->

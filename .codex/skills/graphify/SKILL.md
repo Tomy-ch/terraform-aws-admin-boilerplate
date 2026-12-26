@@ -22,24 +22,39 @@ When asked about repository facts in general, point to `$repo-truth`.
 To ask about the structure of the work's base (the Pull Request's base), fetch the shared graph that CI built for each published branch
 with `make graphify-fetch`. The source is resolved in order from the working branch, the chain of open PR bases, then the tracking branch on `origin`.
 You can specify it explicitly with `GRAPHIFY_BRANCH=<publish-branch>`.
+`make graphify-source-branch` takes the same `GRAPHIFY_BRANCH` and prints only the published branch that the fetch would use, without fetching the graph.
 
 - Confirm that the source branch in the output (`取得元`) matches the work's base. If it differs, specify it again with `GRAPHIFY_BRANCH`.
-- Check the generating commit in the output (`生成元の commit`) against the commit you are examining. Later changes and uncommitted changes are not included.
-  When you answer, state which commit's graph you used.
-- When the resolution stops, when the shared graph is missing or expired, or when `gh` has no authentication, show the output and stop.
-  Do not guess and pick another branch.
+- The shared graph describes the tree at the generating commit (`生成元の commit`). Read its relation to `HEAD` from the freshness line (`鮮度`)
+  and follow the table before answering. In the answer, state which commit's graph you used and its freshness.
+
+  | `鮮度` | Relation to `HEAD` | What to do |
+  | --- | --- | --- |
+  | `一致` | The same commit | Use the graph as is |
+  | `古い` | The graph is behind `HEAD` | Read the code affected by the difference |
+  | `先行` | The graph includes changes absent from `HEAD` | Bring in the base or build the graph locally |
+  | `分岐` | Each side has changes absent from the other | Build the graph locally |
+  | `不明` | The commit cannot be compared with local history, for example when it is missing or the history is shallow | Run `git fetch` (`git fetch --unshallow` in a shallow clone) and fetch the graph again. If it still says `不明`, say so in the answer |
+
+  Uncommitted changes are never included in the shared graph or counted in freshness.
+- When an artifact is missing or expired, the fetch tries an older run and prints a `飛ばした実行` line for each skipped run.
+  If that line appears, say in the answer that the graph is from an older publication.
+- If the fetch stops, relay its output as is and stop. Do not pick another branch or work around the check.
+  The main cases are when the source cannot be resolved (detached HEAD, two or more PRs, a cycle, or no published branch reached), when no shared graph remains,
+  when it reads 100 runs of one trigger without finding a graph (`読み切れず`), when the provenance is invalid or does not match the selected run or graph
+  (`食い違います`, `形ではありません`), or when `gh` has no authentication.
 - The fetch destination is `tmp/graphify/shared/<artifact-id>/`. Ask with the `GRAPH=` the output shows.
 
 To ask with your local changes included, build the graph with one of the two, matching the runtime that is already set up.
 
 | Runtime | Command |
 | --- | --- |
-| Container (default) | `make ai-graphify` runs in the `python_tools` image |
-| Host | `make ai-graphify RUNNER_MODE=host` syncs from the lockfile into `tmp/python-tools/venv` with uv and Python, then runs |
+| Container (default) | `make ai-graphify-update` runs in the `python_tools` image |
+| Host | `make ai-graphify-update RUNNER_MODE=host` syncs from the lockfile into `tmp/python-tools/venv` with uv and Python, then runs |
 
 It extracts the whole repository with `--code-only`. It does not read `tmp/` and the other paths `.gitignore` excludes.
 `graph.json`, analysis helper files and the AST cache are written to `tmp/graphify/graphify-out/`.
-If nothing changed, the cache is reused. Do not commit `tmp/graphify/`. If it is deleted, the next `make graphify` rebuilds it.
+If nothing changed, the cache is reused. Do not commit `tmp/graphify/`. If it is deleted, the next `make graphify-update` rebuilds it.
 
 **If building fails, report and stop.** Do not repair it, and do not retry by another path.
 
@@ -62,7 +77,7 @@ make graphify-query Q='aws_s3_bucket.this を参照しているもの'
 make graphify-query GRAPH=tmp/graphify/shared/<ID>/graph.json Q='...'
 ```
 
-- If no graph exists, it fails and asks you to run `make graphify` or `make graphify-fetch` first.
+- If no graph exists, it fails and asks you to run `make graphify-update` or `make graphify-fetch` first.
 - If the name is ambiguous and graphify returns exit code 3 with candidates, tell the targets apart by `source_file`, pick one candidate, and ask again.
 - From the breadth-first traversal result, take each node's `source_file` and `source_location` (`L<line>`).
   **Open the relevant location in the original `.tf`, confirm the definition or reference, and quote it.** Never assert anything from the graph alone.
