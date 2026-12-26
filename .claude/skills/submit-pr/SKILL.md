@@ -38,12 +38,12 @@ Bail out if any of the following:
 - `gh auth status` fails → tell the user to run `gh auth login`.
 
 **Do not copy the protected-branch patterns** (ADR-0603 decisions 1-3, `AGENTS.md` *Git conventions*). The single declaration is
-`.github/settings/branches.json`. The include of the common ruleset (`.github/settings/rulesets/common.json`) is
-generated from it, and `make repo-settings-check` verifies that it matches the full set of protected targets. Read the generated side, so you do not reassemble the globs:
+`.github/settings/branches.json`. The include of each ruleset under `.github/settings/rulesets/` is
+generated from it, and `make repo-settings-check` verifies that together they match the full set of protected targets. Read the generated side, so you do not reassemble the globs:
 
 ```sh
 git rev-parse --abbrev-ref HEAD
-jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/common.json
+jq -r '.conditions.ref_name.include[]' .github/settings/rulesets/*.json
 ```
 
 The current branch is a protected branch when it matches any entry in that list (strip `refs/heads/` and read `**/*`
@@ -266,10 +266,10 @@ Never use `--force` or `--force-with-lease` unless the user has explicitly reque
 
 On push failure (non-fast-forward, permission denied, network error, etc.), report the error verbatim to the user and stop. Do not attempt automatic recovery.
 
-### pre-push checks only for leaked secrets
+### What pre-push checks
 
-`pre-push` runs only `make secret-scan` and `make trufflehog-scan` (`.lefthook.yaml`). **The heavy gates do not pass through here.**
-`pre-commit` and CI own them, so a push is not "the last check".
+`pre-push` runs only what is too late to find after a push: the scan for secrets, the commit messages, and the shape of the workflows
+(`.lefthook.yaml`). **The other checks do not pass through here.** CI owns them, so a push is not "the last check".
 
 When a leak is detected, the first move is to **revoke** the credential, not to remove it from history
 ([ADR-0302](../../../docs/adr/0302-secret-leak-detection.md) decision 4). Once it is pushed,
@@ -441,7 +441,7 @@ target that handles docker networks.
 
 ## Constraints
 
-- ❌ Push to a protected branch (the list held by the include of `.github/settings/rulesets/common.json`)
+- ❌ Push to a protected branch (the list held by the include of each ruleset under `.github/settings/rulesets/`)
 - ❌ `git push --force` / `--force-with-lease` (only with explicit user instruction)
 - ❌ Auto-update an existing PR's title or body (only on explicit user request, or a keyword fix approved separately at Step 5)
 - ❌ Push while the working tree has uncommitted changes

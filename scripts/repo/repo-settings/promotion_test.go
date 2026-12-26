@@ -235,11 +235,11 @@ jobs:
   line-gate:
     runs-on: x
 `
-	prGateFixture = `on:
+	ciGateFixture = `on:
   pull_request:
 jobs:
-  gate:
-    name: gate
+  ci-gate:
+    name: ci-gate
     runs-on: x
 `
 )
@@ -252,7 +252,7 @@ func writeReporterTree(t *testing.T, root string) {
 	writeFile(t, root, checksdecl.File, reporterChecks)
 	writeFile(t, root, workflowsDir+"/deploy-gate-admin.yaml", gateAdminWorkflow)
 	writeFile(t, root, workflowsDir+"/line-verify.yaml", lineVerifyFixture)
-	writeFile(t, root, workflowsDir+"/pr-gate.yaml", prGateFixture)
+	writeFile(t, root, workflowsDir+"/ci-gate.yaml", ciGateFixture)
 	writeFile(t, root, workflowsDir+"/README.md", "line-gate:\n")
 }
 
@@ -392,8 +392,8 @@ func Test_mergedReporters(t *testing.T) {
 	}{
 		"line-gate を Pull Request の workflow が報告している": {
 			append([]checkRunFixture{{5, "line-gate", githubActionsAppID, 400}}, expectedRuns...),
-			map[int64]string{100: expectedSuites[100], 200: expectedSuites[200], 400: workflowsDir + "/pr-gate.yaml"},
-			"check run 5（line-gate）を .github/workflows/pr-gate.yaml が報告しています（期待するのは .github/workflows/line-verify.yaml）",
+			map[int64]string{100: expectedSuites[100], 200: expectedSuites[200], 400: workflowsDir + "/ci-gate.yaml"},
+			"check run 5（line-gate）を .github/workflows/ci-gate.yaml が報告しています（期待するのは .github/workflows/line-verify.yaml）",
 		},
 		"出所の検査の名前を別の workflow が報告している": {
 			append([]checkRunFixture{{6, "deploy-source-check-admin", githubActionsAppID, 500}}, expectedRuns...),
@@ -482,7 +482,7 @@ func Test_mergedReporters(t *testing.T) {
 	t.Run("期待する workflow を merge の前の先頭の木から1つに決められなければ、check run を読まずに失敗する", func(t *testing.T) {
 		t.Parallel()
 		dup := newReporterRepo(t, nil)
-		writeFile(t, dup.dir, workflowsDir+"/pr-gate.yaml", prGateFixture+"  line-gate:\n    runs-on: x\n")
+		writeFile(t, dup.dir, workflowsDir+"/ci-gate.yaml", ciGateFixture+"  line-gate:\n    runs-on: x\n")
 		gitT(t, dup.dir, "commit", "-q", "-am", "dup")
 		dup.base = gitT(t, dup.dir, "rev-parse", "HEAD")
 		f, c := newFakeGitHub(t, reporterRoutes(t, dup, expectedRuns, expectedSuites))
@@ -515,7 +515,7 @@ func Test_trustedRoot(t *testing.T) {
 		dir, cleanup, err := trustedRoot(git, moved.dir, moved.base)
 		require.NoError(t, err)
 		t.Cleanup(cleanup)
-		for _, f := range []string{branchesFile, checksdecl.File, workflowsDir + "/line-verify.yaml", workflowsDir + "/deploy-gate-admin.yaml", workflowsDir + "/pr-gate.yaml"} {
+		for _, f := range []string{branchesFile, checksdecl.File, workflowsDir + "/line-verify.yaml", workflowsDir + "/deploy-gate-admin.yaml", workflowsDir + "/ci-gate.yaml"} {
 			assert.FileExists(t, filepath.Join(dir, f))
 		}
 		assert.NoFileExists(t, filepath.Join(dir, workflowsDir, "evil.yaml"), "merge の後の木の workflow は書き出さない")
@@ -607,10 +607,10 @@ func Test_expectedReporters(t *testing.T) {
 	t.Run("name: で context の名前を名乗る job も数える", func(t *testing.T) {
 		t.Parallel()
 		root := reporterRoot(t)
-		writeFile(t, root, workflowsDir+"/pr-gate.yaml", prGateFixture+"  other:\n    name: \"line-gate\"\n    runs-on: x\n")
+		writeFile(t, root, workflowsDir+"/ci-gate.yaml", ciGateFixture+"  other:\n    name: \"line-gate\"\n    runs-on: x\n")
 		_, err := expectedReporters(root, []string{"line-gate"})
 		require.ErrorIs(t, err, errNoReporter)
-		assert.Contains(t, err.Error(), "line-verify.yaml, .github/workflows/pr-gate.yaml")
+		assert.Contains(t, err.Error(), "ci-gate.yaml, .github/workflows/line-verify.yaml")
 	})
 	t.Run("どの workflow にも無い context は失敗する", func(t *testing.T) {
 		t.Parallel()

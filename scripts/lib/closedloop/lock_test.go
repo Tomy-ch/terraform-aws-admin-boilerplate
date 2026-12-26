@@ -4,10 +4,13 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"scripts/lib/xerrors"
 )
 
 func TestTryLock(t *testing.T) {
@@ -69,4 +72,24 @@ func TestTryLock(t *testing.T) {
 		_, _, err := TryLock(filepath.Join(file, "l"))
 		require.ErrorIs(t, err, ErrStore)
 	})
+}
+
+func Test_unwritable(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"EPERM（sandbox の拒否）": {&os.PathError{Op: "open", Path: "x", Err: syscall.EPERM}, true},
+		"EACCES":             {&os.PathError{Op: "open", Path: "x", Err: syscall.EACCES}, true},
+		"EROFS":              {&os.PathError{Op: "open", Path: "x", Err: syscall.EROFS}, true},
+		"ほかの誤り":              {&os.PathError{Op: "open", Path: "x", Err: syscall.ENOSPC}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := unwritable(tc.err, "説明")
+			require.ErrorIs(t, got, ErrStore)
+			assert.Equal(t, tc.want, xerrors.Is(got, errUnwritable))
+		})
+	}
 }

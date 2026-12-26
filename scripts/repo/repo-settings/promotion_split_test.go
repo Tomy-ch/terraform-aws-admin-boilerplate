@@ -122,7 +122,7 @@ func Test_trustedExpectation(t *testing.T) {
 	t.Run("報告する workflow を1つに決められなければ errNoReporter", func(t *testing.T) {
 		t.Parallel()
 		root := reporterRoot(t)
-		writeFile(t, root, workflowsDir+"/pr-gate.yaml", prGateFixture+"  line-gate:\n    runs-on: x\n")
+		writeFile(t, root, workflowsDir+"/ci-gate.yaml", ciGateFixture+"  line-gate:\n    runs-on: x\n")
 		_, _, _, err := trustedExpectation(root, mergedPR("", "admin"), "7")
 		require.ErrorIs(t, err, errNoReporter)
 	})

@@ -44,7 +44,7 @@ func sharedWorkflowFindings(decl checksdecl.Decl, checksPath string) []lintrepor
 // prStarters は、線への Pull Request で起動してよい workflow のファイル名の集合を返します: 起動条件を宣言から生成する
 // workflow（want）と、gate の workflow。want を作れなかったときは、宣言の検査の workflow で代える。
 func prStarters(decl checksdecl.Decl, want map[string]checktriggers.Regions) map[string]bool {
-	out := map[string]bool{prGateFile: true}
+	out := map[string]bool{ciGateFile: true}
 	for file := range want {
 		out[file] = true
 	}

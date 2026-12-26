@@ -1,12 +1,21 @@
 name: Closed-loop Weekly
 
-# エージェントの作業の観測の Feedback Issue を、分類ごとに週次で集計して Job Summary に出す（ADR-0703 決定22-23）。
+# エージェントの作業の観測の Feedback Issue を、分類ごとに週次で集計して Job Summary とログに出す（ADR-0703 決定22-23）。
 # Issue を読むだけで書き換えず、必須の検査には入れない。
 
 on:
   schedule:
     - cron: '15 5 * * 1'
   workflow_dispatch:
+    inputs:
+      from:
+        description: 期間の初日（YYYY-MM-DD、JST）。空なら、最終日までの7日間か既定の週
+        required: false
+        type: string
+      to:
+        description: 期間の最終日（YYYY-MM-DD、JST の完了した日）。空なら、初日を指定したときは実行の前日
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -146,7 +155,11 @@ jobs:
       - name: Aggregate feedback issues
         env:
           GH_TOKEN: ${{ github.token }}
-        run: make -s closed-loop-weekly RUNNER_MODE=host >> "${GITHUB_STEP_SUMMARY}"
+          FROM: ${{ inputs.from }}
+          TO: ${{ inputs.to }}
+        run: |
+          set -o pipefail
+          make -s closed-loop-weekly RUNNER_MODE=host | tee -a "${GITHUB_STEP_SUMMARY}"
 
   # 理由は README.md の「通知の起動条件」。
   notify-failure:

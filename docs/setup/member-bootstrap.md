@@ -24,7 +24,7 @@ Perform this after creating the accounts in 3.8 of [`organization-baseline.md`](
 
 - Each member account has a state Bucket, a state key, a Bucket for plan and apply output, a GitHub OIDC provider, and the five CI roles
 - The environments `<env>-plan`, `<env>-apply`, `<env>-apply-identity`, `<env>-unlock-identity` and `<env>-unlock` exist, and each has the secret `AWS_ACCOUNT_ID` (the ID of that member account)
-- The env's deploy branch `<branch>` exists and a ruleset protects it. `<branch>` is the name `.github/settings/branches.json` maps to the env: the same as the env for security and log-archive, and `develop`, `staging` and `production` for dev, stg and prd
+- The env's deploy branch `<branch>` exists and a ruleset protects it. The Pull Request that adds a deploy branch to `.github/settings/branches.json` also adds its ruleset, `.github/settings/rulesets/<branch>.json` ("rulesets/" in [`.github/settings/README.md`](../../.github/settings/README.md)). `<branch>` is the name `.github/settings/branches.json` maps to the env: the same as the env for security and log-archive, and `develop`, `staging` and `production` for dev, stg and prd
 - Each member account's workload root (`env/<env>`) places `ops-notification`, and notifications reach the same Slack channel as the management account
 
 ## 3. Procedure
@@ -80,7 +80,7 @@ Before the management account lets go of them with a `removed` block (`destroy =
 
 After that Pull Request is merged, do the following. `<env>` is each env being bootstrapped.
 
-1. The repository administrator adds `plan-<env>-identity` to the `deploy-<branch>` ruleset with `make setup-branch-protection-apply`. If you lowered the actual required approval count by hand, lower it again after applying ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md))
+1. The repository administrator adds `plan-<env>-identity` to the `<branch>` ruleset with `make setup-branch-protection-apply`. If you lowered the actual required approval count by hand, lower it again after applying ("Lowering only the actual required approval count" in [`.github/settings/README.md`](../../.github/settings/README.md))
 2. Confirm with `make repo-settings-drift` that the declaration and the actual state differ in nothing but the approver-count exception (same section), and write its output in the promotion Pull Request
 3. In the promotion Pull Request from release to `<branch>`, confirm that `plan-<env>-identity` shows the same counts as above, then merge. After the merge, confirm that the `apply-<env>-identity` job succeeded
 4. Confirm that the CI `plan-<env>-identity` of the next Pull Request shows no changes, and write this in the Pull Request. The CI of the Pull Request that closes the bootstrap requires the same (3.4)
@@ -159,7 +159,7 @@ After that Pull Request is merged into release, the repository administrator doe
    make setup-organization-baseline-member-env-secrets PROFILE=<管理アカウントの profile> ENVIRONMENTS=<env>-apply,<env>-unlock REPO=<owner>/<リポジトリ>
    ```
 
-4. Add `plan-<env>-workload` to the `deploy-<branch>` ruleset with `make setup-branch-protection-apply`. Do this before the promotion Pull Request to `<branch>`. A promotion opened before applying can be merged even if `plan-<env>-workload` is red, and that merge starts the apply. No check enforces this order, so once the promotion Pull Request is open, confirm that `plan-<env>-workload` is in the list of `gh pr checks <number> --required`, and write that output in the Pull Request
+4. Add `plan-<env>-workload` to the `<branch>` ruleset with `make setup-branch-protection-apply`. Do this before the promotion Pull Request to `<branch>`. A promotion opened before applying can be merged even if `plan-<env>-workload` is red, and that merge starts the apply. No check enforces this order, so once the promotion Pull Request is open, confirm that `plan-<env>-workload` is in the list of `gh pr checks <number> --required`, and write that output in the Pull Request
 5. Confirm with `make repo-settings-drift` that the declaration and the actual state do not differ, and write its output in the promotion Pull Request
 
 On promotion to `<branch>`, do the following.

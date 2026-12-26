@@ -10,7 +10,6 @@ import (
 
 	"scripts/lib/branchdecl"
 	"scripts/lib/checksdecl"
-	"scripts/lib/xerrors"
 )
 
 func judgeDecl() checksdecl.Decl {
@@ -63,41 +62,71 @@ func Test_mergeDecls(t *testing.T) {
 		return checksdecl.Check{Name: name, Paths: append([]string{}, paths...), Scope: checksdecl.ScopeTree, Required: boolp(required)}
 	}
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("木に在る検査を木の宣言の順に返し、どちらかが合否に数えれば数える", func(t *testing.T) {
 		t.Parallel()
+		base := checksdecl.Decl{Checks: []checksdecl.Check{check("loosened", true), check("tightened", false), check("optional", false), check("gone", true)}}
+		tree := checksdecl.Decl{Checks: []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", false), check("optional", false)}}
+		assert.Equal(t, []checksdecl.Check{check("added", false), check("tightened", true), check("loosened", true), check("optional", false)}, mergeDecls(base, tree).Checks)
+	})
 
-		t.Run("両方に在る検査は base の値で、head にだけ在る検査は head の値で判定する", func(t *testing.T) {
-			t.Parallel()
-			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true, "a/**"), check("gone", true)}}
-			head := checksdecl.Decl{Checks: []checksdecl.Check{check("added", false, "b/**"), check("kept", false)}}
-			judged := mergeDecls(base, base, head)
-			assert.Equal(t, []checksdecl.Check{check("kept", true, "a/**"), check("added", false, "b/**")}, judged.Checks, "head で外した gone は判定しない")
-		})
+	t.Run("workflow は木の値を使う", func(t *testing.T) {
+		t.Parallel()
+		base := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Workflow: "old.yaml"}}}
+		tree := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "a", Workflow: "new.yaml"}}}
+		assert.Equal(t, "new.yaml", mergeDecls(base, tree).Checks[0].Workflow)
+	})
 
-		t.Run("宣言が同じなら base の宣言をそのまま返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, judgeDecl(), mergeDecls(judgeDecl(), judgeDecl(), judgeDecl()))
-		})
+	t.Run("木が全部を外せば判定する検査は0件になる", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, mergeDecls(judgeDecl(), checksdecl.Decl{}).Checks)
+	})
 
-		t.Run("head が全部を外せば判定する検査は0件になる", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, mergeDecls(judgeDecl(), judgeDecl(), checksdecl.Decl{}).Checks)
-		})
+	t.Run("木の宣言を書き換えない", func(t *testing.T) {
+		t.Parallel()
+		tree := checksdecl.Decl{Checks: []checksdecl.Check{check("a", false)}}
+		mergeDecls(checksdecl.Decl{Checks: []checksdecl.Check{check("a", true)}}, tree)
+		assert.False(t, tree.Checks[0].IsRequired())
+	})
+}
 
-		// base と head だけで比べると、分岐の後に base が足した検査を Pull Request が外したと読み、判定から落とす。
-		t.Run("分岐の後に base が足した検査は、head に無くても base の値で判定する", func(t *testing.T) {
-			t.Parallel()
-			mb := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true)}}
-			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true), check("new", true, "n/**")}}
-			assert.Equal(t, []checksdecl.Check{check("kept", true), check("new", true, "n/**")}, mergeDecls(base, mb, mb).Checks)
-		})
+func Test_removedChecks(t *testing.T) {
+	t.Parallel()
 
-		t.Run("分岐の後に base が外した検査は、head に在れば head の値で判定する", func(t *testing.T) {
-			t.Parallel()
-			mb := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true), check("old", true)}}
-			base := checksdecl.Decl{Checks: []checksdecl.Check{check("kept", true)}}
-			assert.Equal(t, []checksdecl.Check{check("kept", true), check("old", true)}, mergeDecls(base, mb, mb).Checks)
-		})
+	t.Run("base にだけ在る検査を base の順に返す", func(t *testing.T) {
+		t.Parallel()
+		decl := func(names ...string) checksdecl.Decl {
+			var d checksdecl.Decl
+			for _, n := range names {
+				d.Checks = append(d.Checks, checksdecl.Check{Name: n})
+			}
+			return d
+		}
+		assert.Equal(t, decl("z", "a").Checks, removedChecks(decl("z", "kept", "a"), decl("added", "kept")))
+		assert.Empty(t, removedChecks(decl("kept"), decl("kept", "added")))
+	})
+}
+
+func Test_judgeRemoved(t *testing.T) {
+	t.Parallel()
+	why := "使わない"
+
+	t.Run("外れた検査が無ければ何も添えない", func(t *testing.T) {
+		t.Parallel()
+		notes, err := judgeRemoved(nil)
+		require.NoError(t, err)
+		assert.Empty(t, notes)
+	})
+
+	t.Run("印のある検査は理由を添えて通し、印の無い検査だけを名指して errRemoved", func(t *testing.T) {
+		t.Parallel()
+		notes, err := judgeRemoved([]checksdecl.Check{{Name: "marked", Removable: checksdecl.Reason(why)}, {Name: "lost"}, {Name: "gone"}})
+		require.ErrorIs(t, err, errRemoved)
+		require.ErrorContains(t, err, "lost")
+		require.ErrorContains(t, err, "gone")
+		require.NotContains(t, err.Error(), "marked")
+		require.Len(t, notes, 1)
+		assert.Contains(t, notes[0], "marked")
+		assert.Contains(t, notes[0], why)
 	})
 }
 
@@ -123,85 +152,66 @@ func Test_selectChecks(t *testing.T) {
 	}
 	plain := checksdecl.Check{Name: "always", Paths: []string{}, Scope: checksdecl.ScopeTree, Required: boolp(true)}
 	files := []string{"env/qa/main.tf"}
-	errLoad := xerrors.New("読めない")
+	decl := func(cs ...checksdecl.Check) checksdecl.Decl { return checksdecl.Decl{Checks: cs} }
+	ch := checksdecl.Change{Files: files}
+	const line = "release/v0.2.0"
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("同じ変更が足したデプロイブランチの env の検査を、木の分岐の宣言で選び、judged の順に返す", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("足した検査は、同じ変更が足したデプロイブランチの env を Pull Request の木の分岐の宣言で選ぶ", func(t *testing.T) {
-			t.Parallel()
-			base := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev")}}
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev"), plan("plan-qa", "qa")}}
-			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
-			got, err := selectChecks(judged, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
-			require.NoError(t, err)
-			assert.Equal(t, []string{"always", "plan-dev", "plan-qa"}, got)
-		})
-
-		t.Run("同じ変更で足した2件の検査を Pull Request の木の分岐の宣言で選び、宣言の順に両方返す", func(t *testing.T) {
-			t.Parallel()
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev"), plan("plan-qa", "qa"), plan("plan-extra", "extra")}}
-			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }, { "branch": "extra", "env": "extra", "from": ["release/"] }`)
-			calls := 0
-			got, err := selectChecks(judged, checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev")}}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { calls++; return head, nil })
-			require.NoError(t, err)
-			assert.Equal(t, []string{"plan-dev", "plan-qa", "plan-extra"}, got)
-			assert.Equal(t, 1, calls)
-		})
-
-		t.Run("足した検査が無ければ Pull Request の木の分岐の宣言を読まない", func(t *testing.T) {
-			t.Parallel()
-			base := checksdecl.Decl{Checks: []checksdecl.Check{plain, plan("plan-dev", "dev")}}
-			got, err := selectChecks(base, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
-			require.NoError(t, err)
-			assert.Equal(t, []string{"always", "plan-dev"}, got)
-		})
-
-		t.Run("検査を足し、Pull Request の木で dev の線を hotfix だけに変えても、base に在る plan-dev は base の分岐の宣言で選ぶ", func(t *testing.T) {
-			t.Parallel()
-			base := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev")}}
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-dev", "dev"), plain}}
-			head := branchesDev(t, "hotfix/", "")
-			got, err := selectChecks(judged, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
-			require.NoError(t, err)
-			assert.Equal(t, []string{"plan-dev", "always"}, got)
-		})
-
-		t.Run("足した検査が線から運ばれない env を名指すなら選ばない", func(t *testing.T) {
-			t.Parallel()
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
-			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["hotfix/"] }`)
-			got, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
+		tree := decl(plan("plan-qa", "qa"), plain, plan("plan-dev", "dev"))
+		head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
+		got, err := selectChecks(tree, ch, line, selector{decl(plain, plan("plan-dev", "dev")), branchesWith(t, "")}, selector{tree, head})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"plan-qa", "always", "plan-dev"}, got)
 	})
 
-	t.Run("異常系", func(t *testing.T) {
+	for name, c := range map[string]struct{ baseFrom, treeFrom string }{
+		"木で dev の線を hotfix だけに変えても、base の宣言で選ぶ":  {"release/", "hotfix/"},
+		"base で dev の線が hotfix だけでも、木の宣言で広げれば選ぶ": {"hotfix/", "release/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := decl(plan("plan-dev", "dev"))
+			got, err := selectChecks(d, ch, line, selector{d, branchesDev(t, c.baseFrom, "")}, selector{d, branchesDev(t, c.treeFrom, "")})
+			require.NoError(t, err)
+			assert.Equal(t, []string{"plan-dev"}, got)
+		})
+	}
+
+	t.Run("どちらの宣言でも走らない検査は選ばない", func(t *testing.T) {
 		t.Parallel()
+		d := decl(plan("plan-dev", "dev"))
+		hotfix := branchesDev(t, "hotfix/", "")
+		got, err := selectChecks(d, ch, line, selector{d, hotfix}, selector{d, hotfix})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
 
-		t.Run("Pull Request の木の分岐の宣言を読めなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
-			_, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return branchdecl.Branches{}, errLoad })
-			require.ErrorIs(t, err, errLoad)
-		})
+	t.Run("木で足した plan の env へこの線からは運ばなければ、選ばない", func(t *testing.T) {
+		t.Parallel()
+		tree := decl(plain, plan("plan-qa", "qa"))
+		hotfix := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["hotfix/"] }`)
+		got, err := selectChecks(tree, ch, line, selector{decl(plain), branchesWith(t, "")}, selector{tree, hotfix})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"always"}, got)
+	})
 
-		t.Run("足した検査の env が Pull Request の木の宣言にも無ければ ErrPlanEnv で失敗する", func(t *testing.T) {
-			t.Parallel()
-			judged := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
-			head := branchesWith(t, "")
-			_, err := selectChecks(judged, checksdecl.Decl{}, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
-			require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
-		})
+	t.Run("judged に無い検査は、base で走るべきでも返さない", func(t *testing.T) {
+		t.Parallel()
+		got, err := selectChecks(decl(), ch, line, selector{decl(plain), branchesWith(t, "")}, selector{decl(), branchesWith(t, "")})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
 
-		t.Run("base に在る検査の env が base の宣言に無ければ、Pull Request の木に在っても ErrPlanEnv で失敗する", func(t *testing.T) {
-			t.Parallel()
-			base := checksdecl.Decl{Checks: []checksdecl.Check{plan("plan-qa", "qa")}}
-			head := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
-			_, err := selectChecks(base, base, checksdecl.Change{Files: files}, "release/v0.2.0", branchesWith(t, ""), func() (branchdecl.Branches, error) { return head, nil })
-			require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
-		})
+	t.Run("検査の env が、組になる分岐の宣言に無ければ ErrPlanEnv で失敗する", func(t *testing.T) {
+		t.Parallel()
+		qa := branchesWith(t, `, { "branch": "qa", "env": "qa", "from": ["release/"] }`)
+		withQA := selector{decl(plan("plan-qa", "qa")), qa}
+		without := selector{decl(plan("plan-qa", "qa")), branchesWith(t, "")}
+		_, err := selectChecks(withQA.checks, ch, line, without, withQA)
+		require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
+		_, err = selectChecks(withQA.checks, ch, line, withQA, without)
+		require.ErrorIs(t, err, checksdecl.ErrPlanEnv)
 	})
 }
 
@@ -213,8 +223,8 @@ func Test_judgeNeeds(t *testing.T) {
 		rows, err := judgeNeeds(map[string]need{"b": {Result: "success"}, "a": {Result: "success"}})
 		require.NoError(t, err)
 		assert.Equal(t, []row{
-			{Name: "a", Required: true, Should: true, Result: "success", OK: true},
-			{Name: "b", Required: true, Should: true, Result: "success", OK: true},
+			{Name: "a", Required: true, Should: true, Result: "success", State: stateOK},
+			{Name: "b", Required: true, Should: true, Result: "success", State: stateOK},
 		}, rows)
 	})
 
@@ -231,7 +241,7 @@ func Test_judgeNeeds(t *testing.T) {
 			require.ErrorIs(t, err, errFailed)
 			require.Len(t, rows, 2)
 			assert.Equal(t, row{Name: "b", Required: true, Should: true, Result: b.Result}, rows[1])
-			assert.True(t, rows[0].OK)
+			assert.Equal(t, stateOK, rows[0].State)
 		})
 	}
 

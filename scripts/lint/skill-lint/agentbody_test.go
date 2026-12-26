@@ -240,5 +240,23 @@ func Test_checkAgentBodies(t *testing.T) {
 			require.ErrorIs(t, err, errSpanMismatch)
 			assert.Contains(t, err.Error(), "y の developer_instructions:2")
 		})
+
+		t.Run("span の抽出が途中の行で食い違えば、先の本文と同じ本文の先の行の違反を一緒に返す", func(t *testing.T) {
+			t.Parallel()
+			partial := func(line string) []codeSpan {
+				if line == "`make md-lint`" {
+					return nil
+				}
+				return codeSpans(line)
+			}
+			findings, _, err := checkAgentBodies([]agentBody{
+				claude("x.md", "`make no-such`\n"),
+				claude("y.md", "`make no-other`\n`make md-lint`\n"),
+			}, targets, partial)
+			require.ErrorIs(t, err, errSpanMismatch)
+			require.Len(t, findings, 2)
+			assert.Equal(t, "x.md", findings[0].File)
+			assert.Equal(t, "y.md", findings[1].File)
+		})
 	})
 }

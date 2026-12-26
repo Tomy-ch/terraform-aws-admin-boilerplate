@@ -53,4 +53,3 @@
 "job:partitions-drift-report.yaml:notify-failure" = "maintenance"
 "job:closed-loop-weekly.yaml:notify-failure" = "maintenance"
 "job:go-fuzz-schedule.yaml:notify-failure" = "maintenance"
-"job:scheduled-verify.yaml:notify-failure" = "maintenance"

@@ -1,6 +1,8 @@
 package checksdecl
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,8 +50,13 @@ func TestParse(t *testing.T) {
 		t.Parallel()
 
 		for name, body := range map[string]string{
-			"JSON として読めない":            `{"checks": [`,
-			"未知のキー":                   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"JSON として読めない": `{"checks": [`,
+			"未知のキー":        `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "x": 1}]}`,
+			"最上位のキーの重複":    `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}], "checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
+			"検査のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true, "required": false}]}`,
+			"部分のキーの重複":     `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "scope": "tree", "required": true, "parts": [{"name": "p", "paths": ["y"], "paths": ["x"]}]}]}`,
+			"大文字だけが違うキー":   `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": ["x"], "Paths": [], "scope": "tree", "required": true}]}`,
+			"正しい綴りを併記しない、大文字だけが違うキー":  `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "Required": true}]}`,
 			"name が規則に合わない":           `{"checks": [{"name": "A", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"name の重複":                `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true}, {"name": "a", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true}]}`,
 			"workflow が yaml でない":     `{"checks": [{"name": "a", "workflow": "a.yml", "paths": [], "scope": "tree", "required": true}]}`,
@@ -82,6 +89,32 @@ func TestParse(t *testing.T) {
 			require.ErrorIs(t, err, ErrNoChecks)
 		})
 	})
+}
+
+func TestParse_removable(t *testing.T) {
+	t.Parallel()
+	parse := func(removable string) (Decl, error) {
+		return Parse([]byte(`{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true` + removable + `}]}`))
+	}
+
+	t.Run("理由を読み、書かなければ空にする", func(t *testing.T) {
+		t.Parallel()
+		d, err := parse(`, "removable": "使わない"`)
+		require.NoError(t, err)
+		assert.Equal(t, Reason("使わない"), d.Checks[0].Removable)
+		d, err = parse("")
+		require.NoError(t, err)
+		assert.Empty(t, d.Checks[0].Removable)
+	})
+
+	for name, v := range map[string]string{"空": `""`, "空白だけ": `" "`, "前に空白": `" a"`, "2行": `"a\nb"`, "復帰": `"a\rb"`, "真偽値": `true`, "null": `null`} {
+		t.Run("値が"+name+"なら ErrDecl", func(t *testing.T) {
+			t.Parallel()
+			_, err := parse(`, "removable": ` + v)
+			require.ErrorIs(t, err, ErrDecl)
+			assert.ErrorContains(t, err, "removable の値 "+v)
+		})
+	}
 }
 
 func TestCheck_IsRequired(t *testing.T) {
@@ -263,4 +296,42 @@ func TestFormat(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, raw, string(got))
 	})
+}
+
+func Test_declKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言の型の json の名前とちょうど一致する", func(t *testing.T) {
+		t.Parallel()
+		want := map[string]bool{}
+		for _, typ := range []reflect.Type{reflect.TypeFor[Decl](), reflect.TypeFor[Check](), reflect.TypeFor[Part]()} {
+			for i := range typ.NumField() {
+				name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
+				want[name] = true
+			}
+		}
+		assert.Equal(t, want, declKeys)
+	})
+}
+
+func Test_Reason_UnmarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前後に空白の無い1行を読む", func(t *testing.T) {
+		t.Parallel()
+		var r Reason
+		require.NoError(t, r.UnmarshalJSON([]byte(`"a b"`)))
+		assert.Equal(t, Reason("a b"), r)
+	})
+
+	for name, raw := range map[string]string{
+		"null": `null`, "空": `""`, "前の空白": `" a"`, "後ろの空白": `"a "`, "LF": `"a\nb"`, "CR": `"a\rb"`, "文字列でない値": `1`,
+	} {
+		t.Run(name+"なら、値を名指して失敗し、前の値を書き換えない", func(t *testing.T) {
+			t.Parallel()
+			r := Reason("前")
+			require.ErrorContains(t, r.UnmarshalJSON([]byte(raw)), "removable の値 "+raw)
+			assert.Equal(t, Reason("前"), r)
+		})
+	}
 }

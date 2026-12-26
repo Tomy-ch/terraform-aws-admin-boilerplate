@@ -68,6 +68,27 @@ func Test_runCheck(t *testing.T) {
 		require.ErrorIs(t, runCheck([]string{"-from", "main", "-to", "only-merge"}, new(bytes.Buffer), command, environ, m.dir), errNoCommits)
 	})
 
+	t.Run("-allow-empty は、両端が解決できた0件を、件数を出して errEmptyRange にする", func(t *testing.T) {
+		t.Parallel()
+		for from, to := range map[string]string{head: "HEAD", "HEAD": base} {
+			var out bytes.Buffer
+			require.ErrorIs(t, runCheck([]string{"-allow-empty", "-from", from, "-to", to}, &out, command, environ, r.dir), errEmptyRange)
+			assert.Equal(t, "検査対象: 0 commit ("+from+".."+to+")\n", out.String())
+		}
+	})
+
+	t.Run("-allow-empty でも、commit が在れば nil", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, runCheck([]string{"-allow-empty", "-from", base, "-to", head}, new(bytes.Buffer), command, environ, r.dir))
+	})
+
+	t.Run("-allow-empty でも、解決できない端は errUnresolved、空の起点は errNoBase", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorIs(t, runCheck([]string{"-allow-empty", "-from", "origin/does-not-exist", "-to", head}, new(bytes.Buffer), command, environ, r.dir), errUnresolved)
+		require.ErrorIs(t, runCheck([]string{"-allow-empty", "-from", base, "-to", "does-not-exist"}, new(bytes.Buffer), command, environ, r.dir), errUnresolved)
+		require.ErrorIs(t, runCheck([]string{"-allow-empty", "-from", "", "-to", head}, new(bytes.Buffer), command, environ, r.dir), errNoBase)
+	})
+
 	t.Run("終点が起点の祖先でも0件で errNoCommits", func(t *testing.T) {
 		t.Parallel()
 		require.ErrorIs(t, runCheck([]string{"-from", head, "-to", base}, new(bytes.Buffer), command, environ, r.dir), errNoCommits)
@@ -112,6 +133,18 @@ func Test_runCheck(t *testing.T) {
 		f.Set(stepResolve, "out", base+" commit\n")
 		f.Set(stepCount, "out", "0\n")
 		require.ErrorIs(t, runCheck([]string{"-from", base, "-to", head}, new(bytes.Buffer), f.Tool(), environ, r.dir), errNoCommits)
+	})
+
+	t.Run("-allow-empty でも、数える git が落ちれば errGit で、0件に化けさせない", func(t *testing.T) {
+		t.Parallel()
+		f := tooltest.New(t)
+		f.Set(stepResolve, "out", base+" commit\n")
+		f.Set(stepCount, "rc", "128")
+		var out bytes.Buffer
+		err := runCheck([]string{"-allow-empty", "-from", base, "-to", head}, &out, f.Tool(), environ, r.dir)
+		require.ErrorIs(t, err, errGit)
+		require.NotErrorIs(t, err, errEmptyRange)
+		assert.Empty(t, out.String())
 	})
 
 	t.Run("起点が空なら git を起動せずに errNoBase", func(t *testing.T) {

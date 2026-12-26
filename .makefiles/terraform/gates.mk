@@ -5,7 +5,7 @@
 ## 持つ。ここが持つのは段を起動する順だけである（ADR-0702 決定24・25）。terraform を起動する段はホストで走る
 ## （terraform は提供段のコンテナに無い）。tf-lint は TFLint のあるツールランナーで走る。
 ##
-## 走査の対象が0件なら失敗する（tf-no-targets を除く）。
+## 走査の対象が0件なら失敗する。
 ##
 ## tf-validate と tf-test は tf-init を共有するので、1回の make で一緒に呼ぶ。別々の make を
 ## 並行させると、同じディレクトリの init と provider のキャッシュが競合する。
@@ -91,8 +91,3 @@ tf-test: tf-init
 .PHONY: tf-lint ## TFLint で Terraform を検査
 tf-lint: tool-cooldown-check
 	@$(call RUN_SCRIPT,terraform/tf-gates,lint -base "$(TF_BASE)" $(call TF_UNITS_FLAG,tf-lint) -config .tflint.hcl -ruleset "$(TFLINT_RULESET_$(RUNNER_MODE))" -mise mise.toml $(TF_ROOTS))
-
-# .lefthook.yaml の skip 条件。対象が0件のときだけ成功する。
-.PHONY: tf-no-targets
-tf-no-targets:
-	@$(call TF_GATES,none) >/dev/null 2>&1

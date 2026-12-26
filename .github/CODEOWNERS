@@ -54,7 +54,7 @@ scripts/lint/doc-pair-lint/           @Tomy-ch
 .github/settings/rulesets/            @Tomy-ch
 scripts/lib/checksdecl/               @Tomy-ch
 scripts/release/ci-gate/                      @Tomy-ch
-.github/workflows/pr-gate.yaml        @Tomy-ch
+.github/workflows/ci-gate.yaml        @Tomy-ch
 .github/workflows/plan-gate.yaml      @Tomy-ch
 .github/workflows/line-verify.yaml    @Tomy-ch
 .github/workflows/deploy-gate.yaml    @Tomy-ch

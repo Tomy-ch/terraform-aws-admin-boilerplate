@@ -5,11 +5,14 @@
 #
 # terraform 本体はここに居ない（ADR-0503 決定5、docker/tools/README.md）。
 
+# ツールランナー（*_tool_runner）は make から起動する（scripts/README.md の compose-run）。compose だけで起動すると、古い
+# 入力のイメージで黙って走りうるので、pull_policy: build と在らない context を組み合わせて落とす。
 services:
   # 運用機構（scripts/）と、workflow・シェル・Terraform・コンテナ定義の検査（ADR-0503 決定6）。
   go_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: go_tools
       secrets:
@@ -42,8 +45,9 @@ services:
     init: true
 
   node_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: node_tools
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
@@ -58,8 +62,9 @@ services:
     init: true
 
   python_tool_runner:
+    pull_policy: build
     build:
-      context: .
+      context: ./tmp/run-via-make
       dockerfile: docker/tools/Dockerfile
       target: python_tools
     user: "${RUNNER_UID:-1000}:${RUNNER_GID:-1000}"
@@ -80,10 +85,10 @@ services:
     image: bridgecrew/checkov:3.4.14@sha256:3f1d4443b31f76a125764803a786f1370a0fe84627d531e8890b7b5d35f73511
 
   kics_runner:
-    image: checkmarx/kics:v2.2.2@sha256:fee5214efedb1793cca218d7b8c056cb4a0cdd53a869797b5a2366bf058da2c9
+    image: checkmarx/kics:v2.2.3@sha256:3a4b37f6dc3e76b0169130e670f439f6d58e3a297734ff9ce1ceac5430634120
 
   semgrep_runner:
-    image: semgrep/semgrep:1.188.0@sha256:6b9720fe4840fd9469f9189ce61a8cfa5ff6200c786e7ef5a822c3ec58f880c8
+    image: semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
 
 volumes:
   go_mod_cache:

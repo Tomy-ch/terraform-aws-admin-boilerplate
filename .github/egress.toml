@@ -415,6 +415,9 @@ classes = []
 [job."commitlint.yaml:commitlint"]
 classes = ["mise"]
 
+[job."commitlint.yaml:comment"]
+classes = []
+
 # github-code-security:begin
 [job."dependency-review.yaml:dependency-review"]
 classes = ["deps-dev"]
@@ -425,6 +428,9 @@ classes = ["deps-dev"]
 extra = [
   "api.securityscorecards.dev",
 ]
+
+[job."dependency-review.yaml:comment"]
+classes = []
 # github-code-security:end
 
 [job."promotion-compat.yaml:promotion-compat"]
@@ -444,6 +450,9 @@ classes = ["mise"]
 [job."go-test.yaml:test-mapping"]
 classes = ["mise"]
 
+[job."go-test.yaml:comment"]
+classes = []
+
 # 週次の fuzz。setup-go で Go の toolchain を、go-modules で module を取る（go-test.yaml:go-test と同じ取り方）。
 [job."go-fuzz-schedule.yaml:go-fuzz"]
 classes = ["mise"]
@@ -453,6 +462,9 @@ classes = ["mise"]
 
 [job."go-lint.yaml:go-fmt-check"]
 classes = ["mise"]
+
+[job."go-lint.yaml:comment"]
+classes = []
 
 [job."notify.yaml:notify"]
 classes = []
@@ -478,6 +490,9 @@ classes = ["mise", "docker-hub"]
 # git を入れる apt の取得元（deb.debian.org）。
 extra = ["cdn.alpinelinux.org", "ghcr.io", "pkg-containers.githubusercontent.com", "files.pythonhosted.org", "deb.debian.org"]
 
+[job."versions-check.yaml:comment"]
+classes = []
+
 [job."graphify.yaml:graphify-publish"]
 classes = ["mise"]
 # lockfile（python/pylock.graphify.toml）の wheel の配布元。wheel の直の URL から取るので、PyPI の索引は引かない。
@@ -486,8 +501,14 @@ extra = ["files.pythonhosted.org"]
 [job."secret-scan.yaml:secret-scan"]
 classes = ["mise"]
 
+[job."secret-scan.yaml:comment"]
+classes = []
+
 [job."trivy-secret.yaml:trivy-secret"]
 classes = ["mise"]
+
+[job."trivy-secret.yaml:comment"]
+classes = []
 
 [job."tool-cooldown.yaml:tool-cooldown"]
 classes = ["mise"]
@@ -524,7 +545,7 @@ extra = [
 [job."sonarcloud.yaml:findings"]
 classes = ["go"]
 
-[job."sonarcloud.yaml:report"]
+[job."sonarcloud.yaml:comment"]
 classes = []
 
 # 既定のブランチへの push で main branch を解析する。宛先と取得元は sonarcloud.yaml:sonarcloud と同じ。
@@ -602,7 +623,7 @@ classes = ["mise"]
 
 # 宣言（checks.json と branches.json）を git から読み、検査の workflow の run を GitHub の API で問い合わせる。
 # scripts/release/ci-gate は setup-go の Go で建てる。
-[job."pr-gate.yaml:gate"]
+[job."ci-gate.yaml:ci-gate"]
 classes = ["mise"]
 
 # 宣言と差分を git から読み、plan の検査のうち呼ぶものを選ぶ。scripts/release/ci-gate は setup-go の Go で建てる。
@@ -615,6 +636,9 @@ classes = ["mise"]
 
 [job."repo-lint.yaml:select"]
 classes = ["mise"]
+
+[job."repo-lint.yaml:comment"]
+classes = []
 
 [job."line-verify.yaml:line-gate"]
 classes = ["mise"]
@@ -1225,21 +1249,39 @@ classes = ["mise", "aws-state"]
 [job."trivy-config.yaml:trivy-config"]
 classes = ["trivy"]
 
+[job."trivy-config.yaml:comment"]
+classes = []
+
 [job."checkov.yaml:checkov"]
 classes = ["go", "docker-hub"]
 
+[job."checkov.yaml:comment"]
+classes = []
+
 [job."kics.yaml:kics"]
 classes = ["go", "docker-hub"]
+
+[job."kics.yaml:comment"]
+classes = []
 
 # rule は codeload.github.com（base）から commit を固定して取る。走査そのものは network を持たない。
 [job."semgrep.yaml:semgrep"]
 classes = ["go", "docker-hub"]
 
+[job."semgrep.yaml:comment"]
+classes = []
+
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["trivy"]
 
+[job."trivy-fs.yaml:comment"]
+classes = []
+
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["trivy"]
+
+[job."trivy-release-gate.yaml:comment"]
+classes = []
 
 # ツールランナーのイメージを組んで走査する。ベースイメージ（Docker Hub と ghcr.io）、go_tools と python_tools の段の apt
 # （deb.debian.org）と mise の道具、node_tools の段の apk、python_tools の段の lockfile の wheel の配布元。
@@ -1258,8 +1300,14 @@ extra = [
   "vuln.go.dev",
 ]
 
+[job."govulncheck.yaml:comment"]
+classes = []
+
 [job."zizmor.yaml:zizmor"]
 classes = ["mise"]
+
+[job."zizmor.yaml:comment"]
+classes = []
 
 # github-code-security:begin
 # CodeQL の解析。CodeQL の bundle は base の GitHub の配布元から取る。go の job は scripts/ を組むために、setup-go で

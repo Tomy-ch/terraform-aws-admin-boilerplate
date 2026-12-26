@@ -24,8 +24,6 @@ const (
 	applyRemovalAction = localActionPrefix + "apply-sample-removal"
 	// uploadArtifactAction は、artifact を上げる action の uses: の `@` より前。
 	uploadArtifactAction = "actions/upload-artifact"
-	// prCommentAction は、Pull Request へ結果を書く composite action の uses:。
-	prCommentAction = localActionPrefix + "upsert-pr-comment"
 )
 
 // removedFindings は、取り除いた後の木で線の検証の検査を走らせる workflow（[removedtree.Workflow]）が、
@@ -70,7 +68,8 @@ func removedFindings(in gateInput, byName map[string]wfDoc, failed map[string]bo
 // checkout するすべての job が、その直後の step で入力が真のときに取り除きの差分を当てることを確かめます。当てない job、
 // checkout する job が1つも無い workflow、入力を渡さずに reusable workflow を呼ぶ job は、取り除く前の木を検査して緑を
 // 返す。artifact を上げる step の名前は入力で分ける —— 同じ run で直接と取り除いた後の木の両方から呼ばれ、同じ名前の
-// artifact は後から上げた側が落ちる。parted（部分を持つ検査の workflow か）が真なら、選びの job は見ない —— 入力が真の
+// artifact は後から上げた側が落ちる。結果を Pull Request へ書くだけの job（[isCommentJob]）は、入力が真のときに走らないので見ない。
+// parted（部分を持つ検査の workflow か）が真なら、選びの job は見ない —— 入力が真の
 // ときに何も選ばないことを [selectJobFindings] が見る。
 func removedCalledFindings(d wfDoc, parted bool) []lintreport.Finding {
 	var findings []lintreport.Finding
@@ -84,6 +83,9 @@ func removedCalledFindings(d wfDoc, parted bool) []lintreport.Finding {
 	checkouts := 0
 	for _, j := range d.jobs {
 		if parted && j.id == checksdecl.SelectJob {
+			continue
+		}
+		if isCommentJob(d, j) {
 			continue
 		}
 		checkouts += calledJobFindings(j, add)
@@ -157,32 +159,6 @@ func skipsWhenRemoved(st *yaml.Node) bool {
 	return ok && slices.Contains(terms, "!inputs."+removedtree.Input)
 }
 
-// topLevelAnd は、式 expr を括弧の外の `&&` で分けた項を、前後の空白を除いて返します。括弧の外に `||` があれば偽を返す。
-// 引用符の中は見ない。
-func topLevelAnd(expr string) ([]string, bool) {
-	var terms []string
-	depth, start := 0, 0
-	inQuote := false
-	for i := 0; i < len(expr); i++ {
-		switch c := expr[i]; {
-		case c == '\'':
-			inQuote = !inQuote
-		case inQuote:
-		case c == '(':
-			depth++
-		case c == ')':
-			depth--
-		case depth == 0 && strings.HasPrefix(expr[i:], "||"):
-			return nil, false
-		case depth == 0 && strings.HasPrefix(expr[i:], "&&"):
-			terms = append(terms, strings.TrimSpace(expr[start:i]))
-			start = i + 2
-			i++
-		}
-	}
-	return append(terms, strings.TrimSpace(expr[start:])), true
-}
-
 // inputFinding は、workflow_call の入力 [removedtree.Input] が boolean で既定が false でなければ、その理由を返します。
 func inputFinding(d wfDoc) string {
 	e, ok := d.event("workflow_call")
@@ -201,17 +177,6 @@ func inputFinding(d wfDoc) string {
 	_, def := lookup(in, "default")
 	if typ == nil || typ.Value != "boolean" || def == nil || def.Value != "false" {
 		return fmt.Sprintf("の入力 `%s` は `type: boolean` と `default: false` にします", removedtree.Input)
-	}
-	return ""
-}
-
-// stepUses は、step の uses: の値を返します。無ければ空。
-func stepUses(st *yaml.Node) string {
-	if st.Kind != yaml.MappingNode {
-		return ""
-	}
-	if _, v := lookup(st, "uses"); v != nil && v.Kind == yaml.ScalarNode {
-		return v.Value
 	}
 	return ""
 }

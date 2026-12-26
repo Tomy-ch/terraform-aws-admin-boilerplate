@@ -164,20 +164,3 @@ func runDirs(args []string, w io.Writer) error {
 
 	return nil
 }
-
-// runNone は、対象が0件なら成功し、在れば errTargets で失敗します（lefthook の skip の条件）。
-func runNone(args []string, w io.Writer) error {
-	s, err := parseCommon("none", args, w, nil)
-	if err != nil {
-		return err
-	}
-	targets, err := listDirs(s)
-	if err != nil {
-		return err
-	}
-	if len(targets) > 0 {
-		return xerrors.Wrapf(errTargets, "%d 件", len(targets))
-	}
-
-	return nil
-}

@@ -18,7 +18,7 @@ import (
 	"scripts/lib/xerrors"
 )
 
-// runFunc は、外部の道具（git・gh）を、stdin を渡して起動し、stdout を返します。テストが差し替えます。
+// runFunc は、git・gh に stdin を渡し、stdout を返します。
 type runFunc func(stdin []byte, name string, args ...string) ([]byte, error)
 
 // 送らずに終える理由。どれも失敗ではなく、窓は未送出のまま次の回に持ち越す（決定14・16・17）。
@@ -32,14 +32,13 @@ var (
 	errIndex    = xerrors.New("送出索引を読み書きできません")
 )
 
-// skipped は、err が送らずに終える理由（失敗でない）かを返します。
 func skipped(err error) bool {
 	return xerrors.Is(err, errNoOrigin) || xerrors.Is(err, errNoGh) || xerrors.Is(err, errNoLabel) || xerrors.Is(err, errLocked)
 }
 
 // 送出索引の窓の状態。sending は Issue を作る直前に書き、作った後に sent へ進める。sending のまま残った窓は、作った後に
-// 落ちた回かもしれないので、次の回に作る前に送り先の最近の Issue を本文の識別行の完全一致で探す。empty は打刻も活動も
-// 無く送らなかった窓で、そう決めたときの窓の開き直した回数を持つ。
+// 落ちた回かもしれないので、次の回に作る前に送り先の Issue を本文の識別行の完全一致で探す。empty は decide が
+// 送らないと決めた窓。
 const (
 	stateSending = "sending"
 	stateSent    = "sent"
@@ -50,21 +49,17 @@ const (
 	indexFile = "sent.json"
 	lockFile  = "send.lock"
 	// ghHost は、送り先のホスト。gh の --repo と --hostname にいつも明示し、GH_HOST などの環境で宛先が変わらないようにする。
-	ghHost = "github.com"
-	// ghHostFlag は、gh に問い合わせる host を名指す flag。
+	ghHost     = "github.com"
 	ghHostFlag = "--hostname"
-	// retryWindow は、打刻が無く transcript を読めない Claude の窓を、次の回まで待つ間。過ぎたら送らずに empty とする。
+	// retryWindow は、decide が、件数の欠測した窓を閉じてから待つ期間。
 	retryWindow = 7 * 24 * time.Hour
 )
 
 type indexEntry struct {
 	State string `json:"state"`
 	Issue int    `json:"issue,omitempty"`
-	// Resumes は、empty と決めたときの窓の開き直した回数。resume で窓が伸びれば食い違うので、判定し直す。
-	Resumes int `json:"resumes,omitempty"`
 }
 
-// githubRemote は、origin の URL のうち github.com のリポジトリを指す形。
 var githubRemote = regexp.MustCompile(`^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$`)
 
 // originRepo は、checkout の origin だけから送り先の owner/name を決めます（決定14）。
@@ -80,18 +75,16 @@ func originRepo(run runFunc) (string, error) {
 	return m[1], nil
 }
 
-// ghRepo は、gh の --repo に渡す、ホストを含む送り先です。
 func ghRepo(repo string) string { return ghHost + "/" + repo }
 
-// pending は、閉じていて索引で sent でなく、いまの開き直した回数で empty と決めていない窓を、識別子の順に返します。
+// pending は、閉じていて、索引で sent でも empty でもない窓を、識別子の順に返します。
 func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Window {
 	var out []closedloop.Window
 	for _, w := range ws {
 		if w.Closed == 0 {
 			continue
 		}
-		e := idx[w.ID]
-		if e.State == stateSent || e.State == stateEmpty && e.Resumes == w.Resumes {
+		if st := idx[w.ID].State; st == stateSent || st == stateEmpty {
 			continue
 		}
 		out = append(out, w)
@@ -99,7 +92,6 @@ func pending(ws []closedloop.Window, idx map[string]indexEntry) []closedloop.Win
 	return out
 }
 
-// verdict は、窓を送るか・送らずに empty と記録するか・次の回まで待つかです。
 type verdict int
 
 const (
@@ -108,15 +100,15 @@ const (
 	retryLater
 )
 
-// decide は、summary をどう扱うかを決めます。打刻が無く件数が分かって活動も無い窓は empty。打刻が無く Claude の
-// transcript を読めなかった窓は、閉じてから retryWindow の間は次の回まで待ち、過ぎたら empty。Codex の窓は件数を
-// 数えないので、打刻が無ければ empty。
+// decide は、summary をどう扱うかを決めます。打刻が無く、件数が分かって発話もツールの呼び出しも失敗も
+// 中断も0の窓は empty。打刻が無く Claude の transcript を数えられなかった窓は、閉じてから retryWindow の間は次の回まで
+// 待ち、過ぎたら empty。Codex の窓は件数を数えないので、打刻が無ければ empty。
 func decide(s summary, sinceClose time.Duration) verdict {
-	if len(s.marks) > 0 {
+	if s.marked {
 		return sendIt
 	}
 	if s.counts.known {
-		if s.counts.prompts+s.counts.toolFailures+s.counts.interrupts > 0 {
+		if s.counts.prompts+s.counts.toolCalls+s.counts.toolFailures+s.counts.interrupts > 0 {
 			return sendIt
 		}
 		return recordEmpty
@@ -127,31 +119,6 @@ func decide(s summary, sinceClose time.Duration) verdict {
 	return recordEmpty
 }
 
-// report は、送る予定の題と本文を out へ出します。gh を起動せず、索引も窓の凍結も書きません。
-func report(st closedloop.Store, cfg closedloop.Config, out io.Writer) error {
-	ws, err := st.Windows()
-	if err != nil {
-		return err
-	}
-	idx, err := readIndex(st.Root)
-	if err != nil {
-		return err
-	}
-	for _, w := range pending(ws, idx) {
-		s := summarize(w, cfg)
-		if decide(s, st.Now().Sub(time.UnixMilli(w.Closed))) != sendIt {
-			continue
-		}
-		title, body := render(s, cfg)
-		if err := validate(title, body); err != nil {
-			return xerrors.Wrapf(err, "%s", w.ID)
-		}
-		fmt.Fprintf(out, "%s\n\n%s\n", title, body)
-	}
-	return nil
-}
-
-// sender は、1回の送出の宛先と状態です。
 type sender struct {
 	st     closedloop.Store
 	cfg    closedloop.Config
@@ -172,6 +139,10 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 		return errLocked
 	}
 	defer release()
+	if err := st.Collect(); err != nil {
+		// 移せない打刻のために、ほかの窓の送出を止めない。
+		fmt.Fprintf(log, "closed-loop: %v\n", err)
+	}
 	ws, err := st.Windows()
 	if err != nil {
 		return err
@@ -205,14 +176,10 @@ func send(st closedloop.Store, cfg closedloop.Config, run runFunc, log io.Writer
 	return xerrors.Join(errs...)
 }
 
-// one は、閉じた窓 w を1件送ります。窓を凍結するのは送ると決めた後だけで、凍結した窓は resume で伸びず新しい窓を開く。
-// 待つ窓・empty の窓・本文が形に当たらない窓は凍結しないので、resume で同じ窓が続く。
+// one は、閉じた窓 w を1件送ります。
 // sending のまま残った窓は、何を送るかを決める前に、作った Issue が在るかを先に確かめる。
 func (sd sender) one(w closedloop.Window) error {
 	id := w.ID
-	if w.Closed == 0 {
-		return nil
-	}
 	sending := sd.idx[id].State == stateSending
 	if sending {
 		n, err := findIssue(sd.run, sd.repo, id)
@@ -233,17 +200,11 @@ func (sd sender) one(w closedloop.Window) error {
 			return nil
 		}
 		if v == recordEmpty {
-			return sd.record(id, indexEntry{State: stateEmpty, Resumes: w.Resumes})
+			return sd.record(id, indexEntry{State: stateEmpty})
 		}
 		return nil
 	}
-	// 数えた窓のまま凍結する。数えた後に resume で開き直されていれば凍結せず、次の回に数え直す。
-	if err := sd.st.Freeze(w); xerrors.Is(err, closedloop.ErrOpen) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	title, body := render(s, sd.cfg)
+	title, body := render(s)
 	if err := sd.record(id, indexEntry{State: stateSending}); err != nil {
 		return err
 	}
@@ -265,14 +226,13 @@ func (sd sender) one(w closedloop.Window) error {
 	return sd.record(id, indexEntry{State: stateSent, Issue: n})
 }
 
-// prepare は、窓 w を数えてどう扱うかを決め、送るなら本文が決まった形に当たることを確かめます（決定20）。
 func (sd sender) prepare(w closedloop.Window) (summary, verdict, error) {
 	s := summarize(w, sd.cfg)
 	v := decide(s, sd.st.Now().Sub(time.UnixMilli(w.Closed)))
 	if v != sendIt {
 		return s, v, nil
 	}
-	if err := validate(render(s, sd.cfg)); err != nil {
+	if err := validate(render(s)); err != nil {
 		return s, v, xerrors.Wrapf(err, "%s", w.ID)
 	}
 	return s, v, nil
@@ -348,7 +308,7 @@ func issueNumber(repo, u string) (int, error) {
 	return n, nil
 }
 
-// readIndex は送出索引を読みます。解釈できない項目は、中身を出さずに誤りにします。
+// readIndex は、解釈できない項目の中身を誤りに含めません。
 func readIndex(root string) (map[string]indexEntry, error) {
 	data, err := os.ReadFile(filepath.Clean(filepath.Join(root, indexFile)))
 	if os.IsNotExist(err) {

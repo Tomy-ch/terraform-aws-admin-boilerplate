@@ -16,7 +16,7 @@ func Test_decodeArtifactPages(t *testing.T) {
 		out := `{"total_count":2,"artifacts":[{"id":1,"name":"a","expired":false}]}` + "\n" + `{"total_count":2,"artifacts":[{"id":7,"name":"b","expired":true}]}`
 		got, err := decodeArtifactPages([]byte(out))
 		require.NoError(t, err)
-		assert.Equal(t, []listedArtifact{{ID: 1, Name: "a"}, {ID: 7, Name: "b", Expired: true}}, got)
+		assert.Equal(t, []listedArtifact{{ID: 1, Name: new("a"), Expired: new(false)}, {ID: 7, Name: new("b"), Expired: new(true)}}, got)
 	})
 
 	t.Run("総数が 0 の頁なら空を返す", func(t *testing.T) {
@@ -50,7 +50,7 @@ func Test_checkArtifactPage(t *testing.T) {
 	page := func(total int, ids ...int64) artifactPage {
 		arts := []listedArtifact{}
 		for _, id := range ids {
-			arts = append(arts, listedArtifact{ID: id, Name: "a"})
+			arts = append(arts, listedArtifact{ID: id, Name: new("a"), Expired: new(false)})
 		}
 
 		return artifactPage{TotalCount: &total, Artifacts: &arts}
@@ -81,6 +81,8 @@ func Test_checkArtifactPage(t *testing.T) {
 		"総数が負":                {page(-1), -1, map[int64]bool{}},
 		"前の頁と総数が違う":           {page(2, 1), 3, map[int64]bool{}},
 		"ID の無い artifact":     {page(1, 0), -1, map[int64]bool{}},
+		"名前の無い artifact":      {artifactPage{TotalCount: new(1), Artifacts: &[]listedArtifact{{ID: 1, Expired: new(false)}}}, -1, map[int64]bool{}},
+		"失効の有無の無い artifact":   {artifactPage{TotalCount: new(1), Artifacts: &[]listedArtifact{{ID: 1, Name: new("a")}}}, -1, map[int64]bool{}},
 		"既に読んだ ID の artifact": {page(1, 7), -1, map[int64]bool{7: true}},
 	}
 	for name, tc := range bad {

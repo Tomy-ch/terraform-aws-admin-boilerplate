@@ -323,6 +323,24 @@ func Test_readBranches(t *testing.T) {
 	})
 }
 
+func Test_deployInclude(t *testing.T) {
+	t.Parallel()
+
+	t.Run("そのブランチだけに当たる ref を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "refs/heads/log-archive", deployInclude("log-archive"))
+	})
+}
+
+func Test_lineInclude(t *testing.T) {
+	t.Parallel()
+
+	t.Run("接頭辞の下の、どの階層にも当たるパターンを返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "refs/heads/release/**/*", lineInclude("release/"))
+	})
+}
+
 func Test_rulesetIncludes(t *testing.T) {
 	t.Parallel()
 

@@ -32,6 +32,7 @@ const testRoutes = "docs/* = docs/adr/README.md # 決定の一覧\n"
 func hookTree(t *testing.T) (string, string) {
 	t.Helper()
 	root := t.TempDir()
+	initRepo(t, root)
 	for rel, body := range map[string]string{
 		"scripts/go.mod":     "module x\n",
 		docrouter.File:       testRoutes,
